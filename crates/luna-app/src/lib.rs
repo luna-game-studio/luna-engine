@@ -1,0 +1,13 @@
+//! App: World + Schedule + modules, plugins and the capability catalog.
+
+mod app;
+mod capability;
+mod core_module;
+mod module;
+pub mod reflect;
+pub mod testing;
+
+pub use app::App;
+pub use core_module::CORE;
+pub use capability::{CapError, CapabilityDesc, CapabilityFn, CapabilityRegistry, Effects, Example};
+pub use module::{Module, ModuleContext, ModuleError, ModuleInfo, ModuleManifest, ModuleState, Plugin};
