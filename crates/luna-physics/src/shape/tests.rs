@@ -433,7 +433,7 @@ fn scaling_a_shape_rebuilds_children_whose_scale_is_invalid() {
     let fixed = scale_shape(&compound, v(1.0, 3.0, -2.0)).unwrap();
     assert_vec_approx(
         fixed.center_of_mass(),
-        v(-0.446_274_04, 3.107_451_7, -4.071_634_8),
+        v(-0.446_274_04, 3.107_451_7, -4.071_635),
         tolerance,
     );
     let children = fixed.as_compound().unwrap().sub_shapes();

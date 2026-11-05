@@ -50,7 +50,7 @@ fn car_drives_brakes_and_turns_like_the_reference_build() {
                 assert_approx(p.y, 0.8551329, 1.0e-4);
                 // The landing neither rolls nor pitches the car, nor moves it sideways.
                 let q = c.body(body).rotation();
-                for x in [q.x, q.z, p.x as f32, p.z as f32] {
+                for x in [q.x, q.z, p.x, p.z] {
                     assert_approx(x, 0.0, 1.0e-7);
                 }
                 assert_eq!(gear, 0);

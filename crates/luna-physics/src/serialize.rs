@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, LazyLock, RwLock};
 
-use crate::constraints::{PathConstraintPath, PathConstraintPathHermite};
+use crate::constraints::{PathConstraintPath, PathConstraintPathHermite, UserConstraintSettings};
 use crate::layers::{GroupFilter, GroupFilterTable};
 use crate::material::{MaterialRef, PhysicsMaterial, PhysicsMaterialSimple, default_material};
 use crate::math::Vec3A;
@@ -145,13 +145,20 @@ pub fn restore_object_reference<T: ?Sized>(
 /// Reads an object written by its `save_binary_state`.
 pub type RestoreFn<T> = fn(&mut dyn StreamIn) -> Result<Arc<T>, RestoreError>;
 
-/// Restore functions by type name.
-struct Registry<T: ?Sized + 'static> {
-    map: LazyLock<RwLock<HashMap<&'static str, RestoreFn<T>>>>,
+/// Reads an object of the type it is registered for.
+type RegisteredFn<O> = fn(&mut dyn StreamIn) -> Result<O, RestoreError>;
+
+/// Restore functions (returning `O`) by type name.
+struct Registry<O: 'static> {
+    map: LazyLock<RwLock<HashMap<&'static str, RegisteredFn<O>>>>,
 }
 
-impl<T: ?Sized + 'static> Registry<T> {
-    fn register(&self, name: &'static str, restore: RestoreFn<T>) {
+impl<O: 'static> Registry<O> {
+    fn register(
+        &self,
+        name: &'static str,
+        restore: fn(&mut dyn StreamIn) -> Result<O, RestoreError>,
+    ) {
         self.map.write().unwrap().insert(name, restore);
     }
 
@@ -160,7 +167,7 @@ impl<T: ?Sized + 'static> Registry<T> {
         save(out);
     }
 
-    fn restore(&self, kind: &str, inp: &mut dyn StreamIn) -> Result<Arc<T>, RestoreError> {
+    fn restore(&self, kind: &str, inp: &mut dyn StreamIn) -> Result<O, RestoreError> {
         let name: String = inp.read_value();
         if inp.is_failed() {
             return Err(RestoreError::new(format!("Failed to read {kind} type")));
@@ -179,7 +186,7 @@ impl<T: ?Sized + 'static> Registry<T> {
     }
 }
 
-static MATERIALS: Registry<dyn PhysicsMaterial> = Registry {
+static MATERIALS: Registry<Arc<dyn PhysicsMaterial>> = Registry {
     map: LazyLock::new(|| {
         let mut m = HashMap::new();
         m.insert(
@@ -190,7 +197,7 @@ static MATERIALS: Registry<dyn PhysicsMaterial> = Registry {
     }),
 };
 
-static GROUP_FILTERS: Registry<dyn GroupFilter> = Registry {
+static GROUP_FILTERS: Registry<Arc<dyn GroupFilter>> = Registry {
     map: LazyLock::new(|| {
         let mut m = HashMap::new();
         m.insert(
@@ -201,7 +208,7 @@ static GROUP_FILTERS: Registry<dyn GroupFilter> = Registry {
     }),
 };
 
-static PATHS: Registry<dyn PathConstraintPath> = Registry {
+static PATHS: Registry<Arc<dyn PathConstraintPath>> = Registry {
     map: LazyLock::new(|| {
         let mut m = HashMap::new();
         m.insert(
@@ -212,7 +219,7 @@ static PATHS: Registry<dyn PathConstraintPath> = Registry {
     }),
 };
 
-static VEHICLE_CONTROLLERS: Registry<dyn VehicleControllerSettings> = Registry {
+static VEHICLE_CONTROLLERS: Registry<Arc<dyn VehicleControllerSettings>> = Registry {
     map: LazyLock::new(|| {
         use crate::vehicle::serialize::restore_controller;
         let mut m = HashMap::new();
@@ -230,6 +237,10 @@ static VEHICLE_CONTROLLERS: Registry<dyn VehicleControllerSettings> = Registry {
         );
         RwLock::new(m)
     }),
+};
+
+static CONSTRAINTS: Registry<Box<dyn UserConstraintSettings>> = Registry {
+    map: LazyLock::new(|| RwLock::new(HashMap::new())),
 };
 
 fn restore_material_simple(inp: &mut dyn StreamIn) -> Result<MaterialRef, RestoreError> {
@@ -272,6 +283,29 @@ pub fn register_path_type<P: PathConstraintPath + 'static>(
     restore: RestoreFn<dyn PathConstraintPath>,
 ) {
     PATHS.register(std::any::type_name::<P>(), restore);
+}
+
+/// Reads settings of a user constraint written by its `save_binary_state`.
+pub type RestoreConstraintFn =
+    fn(&mut dyn StreamIn) -> Result<Box<dyn UserConstraintSettings>, RestoreError>;
+
+/// Registers the restore function of user constraint settings type `C`. The shared constraint
+/// settings are restored after it.
+pub fn register_constraint_type<C: UserConstraintSettings>(restore: RestoreConstraintFn) {
+    CONSTRAINTS.register(std::any::type_name::<C>(), restore);
+}
+
+/// Writes user constraint settings: their type name, then their data.
+pub(crate) fn save_user_constraint(settings: &dyn UserConstraintSettings, out: &mut dyn StreamOut) {
+    CONSTRAINTS.save(settings.type_name(), out, |out| {
+        settings.save_binary_state(out)
+    });
+}
+
+pub(crate) fn restore_user_constraint(
+    inp: &mut dyn StreamIn,
+) -> Result<Box<dyn UserConstraintSettings>, RestoreError> {
+    CONSTRAINTS.restore("constraint", inp)
 }
 
 /// Registers the restore function of vehicle controller settings type `C`.

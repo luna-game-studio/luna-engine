@@ -12,11 +12,46 @@ use crate::constraints::{
     SpringSettings, SwingTwistConstraint, SwingTwistConstraintSettings, SwingType,
     TwoBodyConstraintSettings,
 };
-use crate::serialize::{RestoreError, enum_from, restore_path, save_path};
+use std::any::Any;
+use std::fmt::Debug;
+
+use crate::serialize::{
+    RestoreError, enum_from, restore_path, restore_user_constraint, save_path, save_user_constraint,
+};
 use crate::stream::{StreamIn, StreamOut, StreamValue};
 
-/// Settings of any built-in two body constraint, so they can be stored, serialized and
-/// created without knowing the type.
+/// Settings of a two body constraint type from outside this crate. Register how to restore
+/// them with [`register_constraint_type`](crate::serialize::register_constraint_type).
+pub trait UserConstraintSettings: TwoBodyConstraintSettings + Any + Debug + Send + Sync {
+    /// Name the restore function is registered under.
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
+    /// The sub type of the constraints these settings create.
+    fn sub_type(&self) -> ConstraintSubType {
+        ConstraintSubType::User1
+    }
+
+    fn common(&self) -> &ConstraintSettings;
+
+    fn common_mut(&mut self) -> &mut ConstraintSettings;
+
+    fn clone_box(&self) -> Box<dyn UserConstraintSettings>;
+
+    /// Writes the settings of the type (the shared ones are written by the caller), which the
+    /// registered restore function reads back. Nothing by default.
+    fn save_binary_state(&self, _out: &mut dyn StreamOut) {}
+}
+
+impl Clone for Box<dyn UserConstraintSettings> {
+    fn clone(&self) -> Self {
+        self.clone_box()
+    }
+}
+
+/// Settings of any two body constraint, so they can be stored, serialized and created without
+/// knowing the type.
 // Settings are not stored in bulk, so the size of the largest variant does not matter.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
@@ -33,11 +68,15 @@ pub enum AnyConstraintSettings {
     Gear(GearConstraintSettings),
     RackAndPinion(RackAndPinionConstraintSettings),
     Pulley(PulleyConstraintSettings),
+    /// A constraint type from outside this crate.
+    User(Box<dyn UserConstraintSettings>),
 }
 
+/// Applies `$e` to the settings of a built-in variant, or `$user` to a user variant.
 macro_rules! each {
-    ($self:expr, $s:ident => $e:expr) => {
+    ($self:expr, $s:ident => $e:expr, $user:expr) => {
         match $self {
+            AnyConstraintSettings::User($s) => $user,
             AnyConstraintSettings::Point($s) => $e,
             AnyConstraintSettings::Distance($s) => $e,
             AnyConstraintSettings::Fixed($s) => $e,
@@ -81,7 +120,7 @@ from_settings!(
 
 impl TwoBodyConstraintSettings for AnyConstraintSettings {
     fn create(&self, body1: &Body, body2: &Body) -> Box<dyn Constraint> {
-        each!(self, s => s.create(body1, body2))
+        each!(self, s => s.create(body1, body2), s.create(body1, body2))
     }
 }
 
@@ -320,6 +359,7 @@ fn fields(s: &mut AnyConstraintSettings, rw: &mut Rw) -> Result<(), RestoreError
             rw.v(&mut s.slider_axis);
             rw.v(&mut s.ratio);
         }
+        A::User(_) => unreachable!("user settings write their own fields"),
         A::Pulley(s) => {
             rw.space(&mut s.space)?;
             rw.v(&mut s.body_point1);
@@ -351,21 +391,23 @@ impl AnyConstraintSettings {
             A::Gear(_) => T::Gear,
             A::RackAndPinion(_) => T::RackAndPinion,
             A::Pulley(_) => T::Pulley,
+            A::User(s) => s.sub_type(),
         }
     }
 
     /// The settings every constraint has.
     pub fn common(&self) -> &ConstraintSettings {
-        each!(self, s => &s.common)
+        each!(self, s => &s.common, s.common())
     }
 
     pub fn common_mut(&mut self) -> &mut ConstraintSettings {
-        each!(self, s => &mut s.common)
+        each!(self, s => &mut s.common, s.common_mut())
     }
 
     /// The settings a constraint was made with, as it is now (in the space of its bodies'
-    /// centers of mass). `None` for path constraints, which cannot give theirs back, and for
-    /// constraints that are not built in.
+    /// centers of mass). Constraints from outside this crate give theirs through
+    /// [`Constraint::user_settings`]. `None` for path constraints, which cannot give theirs back,
+    /// and for vehicles, which are not two body constraints.
     pub fn from_constraint(c: &dyn Constraint) -> Option<Self> {
         Some(match c.sub_type() {
             ConstraintSubType::Point => c.downcast_ref::<PointConstraint>()?.settings().into(),
@@ -386,13 +428,20 @@ impl AnyConstraintSettings {
                 .settings()
                 .into(),
             ConstraintSubType::Pulley => c.downcast_ref::<PulleyConstraint>()?.settings().into(),
-            _ => return None,
+            ConstraintSubType::Path | ConstraintSubType::Vehicle => return None,
+            _ => Self::User(c.user_settings()?),
         })
     }
 
-    /// Writes the constraint type, the shared settings and the type's own settings.
+    /// Writes the constraint type, the shared settings and the type's own settings (for a user
+    /// constraint, its type name and its data).
     pub fn save_binary_state(&self, out: &mut dyn StreamOut) {
         out.write(&(self.sub_type() as u8));
+        if let Self::User(s) = self {
+            out.write(s.common());
+            save_user_constraint(&**s, out);
+            return;
+        }
         let mut s = self.clone();
         let mut rw = Rw::W(out);
         rw.v(s.common_mut());
@@ -422,9 +471,22 @@ impl AnyConstraintSettings {
                 T::RackAndPinion,
                 T::Gear,
                 T::Pulley,
+                T::User1,
+                T::User2,
+                T::User3,
+                T::User4,
             ],
             "constraint type",
         )? {
+            T::User1 | T::User2 | T::User3 | T::User4 => {
+                let common: ConstraintSettings = inp.read_value();
+                if inp.is_failed() {
+                    return Err(RestoreError::new("Failed to restore constraint settings"));
+                }
+                let mut s = restore_user_constraint(inp)?;
+                *s.common_mut() = common;
+                return Ok(Self::User(s));
+            }
             T::Fixed => FixedConstraintSettings::default().into(),
             T::Point => PointConstraintSettings::default().into(),
             T::Hinge => HingeConstraintSettings::default().into(),

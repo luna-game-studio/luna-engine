@@ -286,6 +286,12 @@ macro_rules! any_constraint {
             fn to_object(&self, w: &mut WriteContext) -> Object {
                 match self {
                     $(AnyConstraintSettings::$variant(s) => s.to_object(w),)+
+                    // shortcut: user constraint settings have no attribute table, so only their
+                    // class name is written; give them one once types can register tables.
+                    AnyConstraintSettings::User(s) => Object {
+                        class: s.type_name().into(),
+                        fields: Default::default(),
+                    },
                 }
             }
             fn from_object(o: &Object, r: &mut ReadContext) -> Result<Option<Self>> {
