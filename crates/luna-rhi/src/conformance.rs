@@ -168,6 +168,27 @@ pub fn async_readback_after_submitted_work(device: &mut Device) {
     assert!(read.take().is_none());
 }
 
+/// On a GPU, starting an asynchronous readback neither waits for the GPU nor delivers the bytes:
+/// a later poll does. A read still in flight when the device goes away is released with it.
+pub fn async_readback_does_not_wait_for_the_gpu(device: &mut Device) {
+    let usage = BufferUsage::COPY_SRC | BufferUsage::COPY_DST;
+    let a = buffer(device, 16, usage);
+    device.write_buffer(a, 0, &bytes(&[1, 2, 3, 4])).unwrap();
+    let mut list = CommandList::new();
+    list.push(Command::ClearBuffer {
+        buffer: a,
+        offset: 8,
+        size: 8,
+    });
+    device.submit(&list).unwrap();
+    let read = device.read_buffer_async(a, 0, 16).unwrap();
+    assert!(read.take().is_none(), "delivered before any poll");
+    device.wait_idle().unwrap();
+    device.poll();
+    assert_eq!(words(&read.take().unwrap().unwrap()), [1, 2, 0, 0]);
+    let _in_flight = device.read_buffer_async(a, 0, 16).unwrap();
+}
+
 /// A compute shader writes every element of a storage buffer.
 pub fn compute_writes_storage_buffer(device: &mut Device) {
     let out = buffer(device, 64 * 4, BufferUsage::STORAGE | BufferUsage::COPY_SRC);

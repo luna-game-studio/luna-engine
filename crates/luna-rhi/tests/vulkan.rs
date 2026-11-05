@@ -257,3 +257,8 @@ fn host_transfers_check_usage_and_bounds() {
 fn async_readback() {
     on_gpu(conformance::async_readback_after_submitted_work);
 }
+
+#[test]
+fn async_readback_does_not_wait() {
+    on_gpu(conformance::async_readback_does_not_wait_for_the_gpu);
+}

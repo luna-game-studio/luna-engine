@@ -643,15 +643,18 @@ LunaStatus luna_physics_apply_impulse(struct LunaApp *app,
 // `app` must be a live App and `out` a valid pointer.
 LunaStatus luna_physics_stats(struct LunaApp *app, struct LunaPhysicsStats *out);
 
-// Saves the simulation state (every body's pose, velocity and sleep state, the contact cache and
-// the gravity) into `out`; free it with `luna_buf_free`.
+// Saves the simulation state (every body's pose, velocity and sleep state, the contact cache,
+// the gravity and the running state of every hair, read back from the GPU and waited for) into
+// `out`; free it with `luna_buf_free`.
 //
 // # Safety
 // `app` must be a live App and `out` a valid pointer.
 LunaStatus luna_physics_save_state(struct LunaApp *app, struct LunaBuf *out);
 
 // Rolls the simulation back to a state from `luna_physics_save_state` and moves the entities
-// with it. `LUNA_ERR_INVALID` when the data is cut off or a saved body was removed since.
+// with it; each saved hair continues from its state (hair saved for an entity that has no such
+// hair now does once it has again; other hair keeps running). `LUNA_ERR_INVALID` when the data
+// is cut off or a saved body was removed since.
 //
 // # Safety
 // `app` must be a live App and `data` point to `len` readable bytes.
