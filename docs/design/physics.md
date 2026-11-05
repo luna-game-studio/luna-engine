@@ -157,8 +157,38 @@ What the decorated/compound and narrow phase tickets built on top of the shape c
 - **Known narrow phase gaps**:
   - Static compound tree nodes store `f32` bounds instead of half floats (twice the node memory).
   - `collect_transformed_shapes`, `TransformedShape` and `scale_shape` belong to the body/query slice and are not here.
-  - Tests that need a mesh (casts against a triangle mesh, deepest penetration at fraction 0, mesh variants in the triangle tests) wait for the mesh slice. Jolt's body-level tests (layers, filters, broad phase) are mirrored at shape level.
+  - Jolt's body-level tests (layers, filters, broad phase) are mirrored at shape level. The mesh-dependent tests (sphere cast vs a mesh triangle, deepest penetration at fraction 0, mesh variants in the triangle tests) arrived with the mesh slice.
   - The sub shape id bits test uses a stand-in leaf that reports a height field's 21 bits.
+
+## Implementation notes: mesh and height field
+
+What the mesh and height field ticket added. Both shapes are static only (no mass, `must_be_static`), and both feed their triangles to the narrow phase triangle colliders.
+
+- **Shared triangle walk** (`shape::triangle_queries`): a shape implements `WalkTriangles`, which walks its bounds hierarchy closest first and hands each triangle (vertices, active edge bits, sub shape id) to a `TriangleVisitor`. A visitor scores 4 child bounds at once, so the walk can prune against the collector's early-out value. The visitors cover ray casts (with and without a collector), `get_triangles`, soft body vertices, convex and sphere collide, and convex and sphere casts. `triangle_queries::register` adds (convex, X), (X, convex) and the sphere fast path to the dispatch table for both shapes.
+- **`MeshShape`** (`MeshShapeSettings`, `geometry::indexify`, `geometry::Triangle`/`IndexedTriangle`):
+  - Settings weld vertices and remove degenerate, quantized-degenerate and duplicate triangles, as Jolt's `Sanitize` does. Up to 32 materials and optional per-triangle user data.
+  - The tree builder uses Jolt's binning SAH splitter (or the mean splitter for `BuildQuality::FavorBuildSpeed`) with up to 8 triangles per leaf, and packs the same buffer as Jolt: 4-wide nodes with half-float bounds rounded outwards, triangle blocks of 4 with 8-bit vertex indices, and vertices quantized to 21 bits per axis.
+  - Active edges are precomputed per triangle from `active_edge_cos_threshold_angle`. Unshared edges and edges with 3 or more triangles are always active.
+  - Sub shape id: the block offset, then 3 bits for the triangle in the block.
+  - `save_binary_state` / `restore_binary_state` write the packed tree as is (sub type, user data, tree length, tree bytes); materials are passed back on restore.
+  - `collide_point` counts ray crossings (odd means inside), so it only makes sense for closed meshes.
+  - Memory: a 100 x 100 quad grid (20,000 triangles) packs into 293,176 tree bytes, byte for byte the same as Jolt. With the shape struct that is 14.66 B per triangle, against Jolt's 14.66 (struct 56 B against 80 B). Tests pin the tree size and id bits of three grids to Jolt's numbers.
+- **`HeightFieldShape`** (`HeightFieldShapeSettings`), ported from Jolt master:
+  - Samples are quantized to 16 bits, then stored with `bits_per_sample` bits relative to the range of their `block_size` block. A hierarchy of 2 x 2 range blocks culls queries; the leaf level is split once more into 4 quarter blocks at query time. `NO_COLLISION_VALUE` makes a hole, and the sample count is padded with holes to a multiple of the block size.
+  - Active edges are 3 bits per cell (the upper triangle reuses its neighbours' bits). Material indices are bit-packed per cell, up to 256 materials.
+  - Sub shape id: `(x + y * sample_count) * 2 + triangle`.
+  - `get_heights` / `set_heights` read and replace block-aligned regions. `set_heights` recompresses the region and the blocks before it, recomputes active edges around it and propagates the ranges up (with the master fix: coarser levels use a stride of `2^level`). `get_materials` / `set_materials` grow the bits per index when new materials are added. Edits take `&mut self`; `Clone` gives an editable copy.
+  - Also: `position`, `is_no_collision`, `project_onto_surface`, `sub_shape_coordinates`, `min_height_value` / `max_height_value`, `calculate_bits_per_sample_for_error`.
+  - Memory: the packed buffers are the same size as Jolt's (pinned by a test on three configurations). 1024 x 1024 samples take 1.36 B per triangle with 2 x 2 blocks and 0.86 B with 4 x 4 blocks at 8 bits per sample.
+- **Soft body hook**: `Shape::collide_soft_body_vertices` has a no-op default; mesh and height field find the closest triangle per vertex (`CollideSoftBodyVerticesVsTriangles`, `SOFT_BODY_TRIANGLE_THICKNESS`).
+- **Deviations from Jolt**:
+  - Height field settings also check the length of `height_samples` and `material_indices`, which Jolt does not.
+  - `get_triangles` sends triangles to a callback instead of Jolt's resumable `GetTrianglesStart`/`GetTrianglesNext` context.
+  - `get_heights` / `set_heights` take a positive row stride only.
+- **Known mesh and height field gaps**:
+  - Binary save/restore exists for the mesh only, and restore checks the header but not the whole tree.
+  - The body-level tests that slide a dynamic body over a mesh or height field (the remaining active edge tests) need the rigid dynamics slice.
+  - `InternalEdgeRemovingCollector` is not implemented.
 
 ## ECS integration (`luna.physics`)
 

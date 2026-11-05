@@ -13,7 +13,9 @@ pub mod convex;
 mod convex_hull;
 mod cylinder;
 mod empty;
+mod height_field;
 mod mass_properties;
+mod mesh;
 mod mutable_compound;
 mod offset_center_of_mass;
 mod plane;
@@ -30,6 +32,7 @@ mod test_helpers;
 #[cfg(test)]
 mod tests;
 mod triangle;
+mod triangle_queries;
 mod triangles;
 
 use std::any::Any;
@@ -44,7 +47,15 @@ pub use convex::{ConvexShape, ShapeSupport, SupportFunction, SupportMode};
 pub use convex_hull::{ConvexHullShape, ConvexHullShapeSettings, HullSupport};
 pub use cylinder::{CylinderShape, CylinderShapeSettings};
 pub use empty::{EmptyShape, EmptyShapeSettings};
+pub use height_field::{
+    HeightFieldShape, HeightFieldShapeSettings, MAX_BITS_PER_SAMPLE, MAX_HEIGHT_FIELD_MATERIALS,
+    NO_COLLISION_VALUE,
+};
 pub use mass_properties::MassProperties;
+pub use mesh::{
+    BuildQuality, DEFAULT_ACTIVE_EDGE_COS_THRESHOLD_ANGLE, MAX_MESH_MATERIALS,
+    MAX_TRIANGLES_PER_LEAF, MeshShape, MeshShapeSettings,
+};
 pub use mutable_compound::{MutableCompoundShape, MutableCompoundShapeSettings};
 pub use offset_center_of_mass::{OffsetCenterOfMassShape, OffsetCenterOfMassShapeSettings};
 pub use plane::{PlaneShape, PlaneShapeSettings};
@@ -58,8 +69,8 @@ pub use tapered_cylinder::{TaperedCylinderShape, TaperedCylinderShapeSettings};
 pub use triangle::{TriangleShape, TriangleShapeSettings};
 
 use crate::collision::{
-    CastRayCollector, CollidePointCollector, DispatchTable, RayCast, RayCastResult,
-    RayCastSettings, ShapeFilter,
+    CastRayCollector, CollidePointCollector, CollideSoftBodyVertex, DispatchTable, RayCast,
+    RayCastResult, RayCastSettings, ShapeFilter,
 };
 use crate::geometry::AABox;
 use crate::material::MaterialRef;
@@ -280,6 +291,8 @@ pub(crate) fn register_collision_functions(table: &mut DispatchTable) {
     mutable_compound::register(table);
     static_compound::register(table);
     triangle::register(table);
+    mesh::register(table);
+    height_field::register(table);
     plane::register(table);
     rotated_translated::register(table);
     offset_center_of_mass::register(table);
@@ -404,6 +417,17 @@ pub trait Shape: Any + Send + Sync + Debug {
         scale: Vec3A,
         sink: &mut TriangleSink,
     );
+
+    /// Collides soft body vertices with the shape (scaled by `scale`, placed by `com_transform`),
+    /// keeping the deepest collision plane per vertex. Shapes without support leave them alone.
+    fn collide_soft_body_vertices(
+        &self,
+        _com_transform: &Affine3A,
+        _scale: Vec3A,
+        _vertices: &mut [CollideSoftBodyVertex],
+        _colliding_shape_index: i32,
+    ) {
+    }
 
     fn stats(&self) -> ShapeStats;
 
