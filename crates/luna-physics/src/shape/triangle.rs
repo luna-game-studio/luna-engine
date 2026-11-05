@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
 use crate::collision::{
-    BackFaceMode, CastRayCollector, CollidePointCollector, RayCast, RayCastResult, RayCastSettings,
-    ShapeFilter,
+    BackFaceMode, CastConvexVsTriangles, CastRayCollector, CastShapeCollector,
+    CastSphereVsTriangles, CollideConvexVsTriangles, CollidePointCollector, CollideShapeCollector,
+    CollideShapeSettings, CollideSphereVsTriangles, DispatchTable, RayCast, RayCastResult,
+    RayCastSettings, ShapeCast, ShapeCastSettings, ShapeFilter, reversed_cast_shape,
+    reversed_collide_shape,
 };
 use crate::geometry::AABox;
 use crate::geometry::ray::ray_triangle;
@@ -11,8 +14,8 @@ use crate::math::{Affine3A, Quat, Vec3A};
 use crate::shape::convex::{ConvexCommon, convex_density, convex_shape_common};
 use crate::shape::{
     ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats,
-    ShapeSubType, ShapeSupport, SubShapeId, SubShapeIdCreator, SupportMode, SupportingFace,
-    TriangleSink, scale_helpers,
+    ShapeSubType, ShapeSupport, SphereShape, SubShapeId, SubShapeIdCreator, SupportMode,
+    SupportingFace, TriangleSink, scale_helpers,
 };
 
 /// Settings for a [`TriangleShape`].
@@ -259,6 +262,135 @@ impl ConvexShape for TriangleShape {
         };
         ShapeSupport::Triangle { vertices, radius }
     }
+}
+
+fn triangle_shape(shape: &dyn Shape) -> &TriangleShape {
+    shape
+        .downcast_ref::<TriangleShape>()
+        .expect("shape must be a triangle")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collide_convex_vs_triangle(
+    shape1: &dyn Shape,
+    shape2: &dyn Shape,
+    scale1: Vec3A,
+    scale2: Vec3A,
+    transform1: &Affine3A,
+    transform2: &Affine3A,
+    id_creator1: SubShapeIdCreator,
+    id_creator2: SubShapeIdCreator,
+    settings: &CollideShapeSettings,
+    collector: &mut CollideShapeCollector,
+    _filter: &dyn ShapeFilter,
+) {
+    let t = triangle_shape(shape2);
+    let convex = shape1.as_convex().expect("shape 1 must be convex");
+    CollideConvexVsTriangles::new(
+        convex,
+        scale1,
+        scale2,
+        transform1,
+        transform2,
+        id_creator1.id(),
+        settings,
+        collector,
+    )
+    .collide(t.v1, t.v2, t.v3, 0b111, id_creator2.id());
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collide_sphere_vs_triangle(
+    shape1: &dyn Shape,
+    shape2: &dyn Shape,
+    scale1: Vec3A,
+    scale2: Vec3A,
+    transform1: &Affine3A,
+    transform2: &Affine3A,
+    id_creator1: SubShapeIdCreator,
+    id_creator2: SubShapeIdCreator,
+    settings: &CollideShapeSettings,
+    collector: &mut CollideShapeCollector,
+    _filter: &dyn ShapeFilter,
+) {
+    let t = triangle_shape(shape2);
+    let sphere = shape1
+        .downcast_ref::<SphereShape>()
+        .expect("shape 1 must be a sphere");
+    CollideSphereVsTriangles::new(
+        sphere,
+        scale1,
+        scale2,
+        transform1,
+        transform2,
+        id_creator1.id(),
+        settings,
+        collector,
+    )
+    .collide(t.v1, t.v2, t.v3, 0b111, id_creator2.id());
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cast_convex_vs_triangle(
+    shape_cast: &ShapeCast,
+    settings: &ShapeCastSettings,
+    shape: &dyn Shape,
+    scale: Vec3A,
+    _filter: &dyn ShapeFilter,
+    transform2: &Affine3A,
+    id_creator1: SubShapeIdCreator,
+    id_creator2: SubShapeIdCreator,
+    collector: &mut CastShapeCollector,
+) {
+    let t = triangle_shape(shape);
+    CastConvexVsTriangles::new(
+        shape_cast,
+        settings,
+        scale,
+        transform2,
+        id_creator1,
+        collector,
+    )
+    .cast(t.v1, t.v2, t.v3, 0b111, id_creator2.id());
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cast_sphere_vs_triangle(
+    shape_cast: &ShapeCast,
+    settings: &ShapeCastSettings,
+    shape: &dyn Shape,
+    scale: Vec3A,
+    _filter: &dyn ShapeFilter,
+    transform2: &Affine3A,
+    id_creator1: SubShapeIdCreator,
+    id_creator2: SubShapeIdCreator,
+    collector: &mut CastShapeCollector,
+) {
+    let t = triangle_shape(shape);
+    CastSphereVsTriangles::new(
+        shape_cast,
+        settings,
+        scale,
+        transform2,
+        id_creator1,
+        collector,
+    )
+    .cast(t.v1, t.v2, t.v3, 0b111, id_creator2.id());
+}
+
+pub(crate) fn register(table: &mut DispatchTable) {
+    use ShapeSubType::{Sphere, Triangle};
+    for s in ShapeSubType::CONVEX {
+        table.register_collide(s, Triangle, collide_convex_vs_triangle);
+        table.register_cast(s, Triangle, cast_convex_vs_triangle);
+        // Triangle vs triangle must not be reversed onto itself.
+        if s != Triangle {
+            table.register_collide(Triangle, s, reversed_collide_shape);
+            table.register_cast(Triangle, s, reversed_cast_shape);
+        }
+    }
+    table.register_collide(Sphere, Triangle, collide_sphere_vs_triangle);
+    table.register_cast(Sphere, Triangle, cast_sphere_vs_triangle);
 }
 
 #[cfg(test)]

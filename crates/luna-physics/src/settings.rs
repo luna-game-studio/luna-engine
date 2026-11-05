@@ -8,3 +8,5 @@ pub const DEFAULT_PENETRATION_TOLERANCE: f32 = 1.0e-4;
 pub const DEFAULT_CONVEX_RADIUS: f32 = 0.05;
 /// A capsule axis within this of perpendicular to a direction returns a 2 point supporting face.
 pub const CAPSULE_PROJECTION_SLOP: f32 = 0.02;
+/// Vertices closer than this (squared, m^2) count as shared by internal edge removal.
+pub const DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ: f32 = 1.0e-8;

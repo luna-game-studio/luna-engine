@@ -3,16 +3,22 @@
 use std::ops::ControlFlow;
 
 use crate::collision::{
-    BackFaceMode, CastRayCollector, CollidePointCollector, CollidePointResult, RayCast,
-    RayCastResult, RayCastSettings, ShapeFilter,
+    BackFaceMode, CastRayCollector, CastShapeCollector, CollectFacesMode, CollidePointCollector,
+    CollidePointResult, CollideShapeCollector, CollideShapeResult, CollideShapeSettings,
+    DispatchTable, RayCast, RayCastResult, RayCastSettings, ShapeCast, ShapeCastResult,
+    ShapeCastSettings, ShapeFilter,
 };
 use crate::geometry::{
-    AABox, ConvexObject, GjkClosestPoint, PointConvexSupport, TriangleConvexSupport,
+    AABox, AddConvexRadius, ConvexObject, EpaPenetrationDepth, EpaStatus, GjkClosestPoint,
+    OrientedBox, PointConvexSupport, TransformedConvexObject, TriangleConvexSupport,
 };
 use crate::material::MaterialRef;
-use crate::math::{Affine3A, Quat, Vec3A};
+use crate::math::{Affine3A, Quat, Vec3A, inverse_rotation_translation, is_near_zero};
 use crate::settings::DEFAULT_COLLISION_TOLERANCE;
-use crate::shape::{HullSupport, Shape, SubShapeIdCreator, TriangleSink, scale_helpers, triangles};
+use crate::shape::{
+    HullSupport, Shape, ShapeSubType, SubShapeId, SubShapeIdCreator, TriangleSink, scale_helpers,
+    triangles,
+};
 
 /// Which part of the rounded shape a support function describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -402,6 +408,227 @@ pub fn collide_point_gjk(
             sub_shape_id2: id_creator.id(),
             ..Default::default()
         });
+    }
+}
+
+/// Collides two convex shapes: GJK on the shrunk shapes, EPA on the full shapes when the cores overlap.
+#[allow(clippy::too_many_arguments)]
+pub fn collide_convex_vs_convex(
+    shape1: &dyn Shape,
+    shape2: &dyn Shape,
+    scale1: Vec3A,
+    scale2: Vec3A,
+    center_of_mass_transform1: &Affine3A,
+    center_of_mass_transform2: &Affine3A,
+    sub_shape_id_creator1: SubShapeIdCreator,
+    sub_shape_id_creator2: SubShapeIdCreator,
+    settings: &CollideShapeSettings,
+    collector: &mut CollideShapeCollector,
+    _filter: &dyn ShapeFilter,
+) {
+    let shape1 = shape1.as_convex().expect("shape 1 must be convex");
+    let shape2 = shape2.as_convex().expect("shape 2 must be convex");
+
+    let transform_2_to_1 =
+        inverse_rotation_translation(center_of_mass_transform1) * *center_of_mass_transform2;
+
+    let mut max_separation_distance = settings.max_separation_distance;
+    let mut bounds1 = shape1.local_bounds().scaled(scale1);
+    bounds1.expand_by(Vec3A::splat(max_separation_distance));
+    let bounds2 = shape2.local_bounds().scaled(scale2);
+    if !OrientedBox::from_aabox(&transform_2_to_1, &bounds2).overlaps_aabox(&bounds1, 1.0e-6) {
+        return;
+    }
+
+    // Shape 2 is most likely pushed out along the line between the centers of mass.
+    let mut penetration_axis = transform_2_to_1.translation;
+    if is_near_zero(penetration_axis, 1.0e-12) {
+        penetration_axis = Vec3A::X;
+    }
+
+    let (mut point1, mut point2) = (Vec3A::ZERO, Vec3A::ZERO);
+    let mut pen_depth = EpaPenetrationDepth::default();
+    let status = {
+        let s1 = shape1.support_function(SupportMode::ExcludeConvexRadius, scale1);
+        let s2 = shape2.support_function(SupportMode::ExcludeConvexRadius, scale2);
+        let transformed2 = TransformedConvexObject::new(transform_2_to_1, &s2);
+        pen_depth.penetration_depth_step_gjk(
+            &s1,
+            s1.convex_radius() + max_separation_distance,
+            &transformed2,
+            s2.convex_radius(),
+            settings.collision_tolerance,
+            &mut penetration_axis,
+            &mut point1,
+            &mut point2,
+        )
+    };
+
+    match status {
+        EpaStatus::Colliding => {}
+        EpaStatus::NotColliding => return,
+        EpaStatus::Indeterminate => {
+            // The shapes overlap, but EPA may numerically find them apart; a small inflation
+            // (at most 1) prevents missing the collision without blowing up the shape.
+            max_separation_distance = max_separation_distance.min(1.0);
+            let s1 = shape1.support_function(SupportMode::IncludeConvexRadius, scale1);
+            let s2 = shape2.support_function(SupportMode::IncludeConvexRadius, scale2);
+            let inflated1 = AddConvexRadius::new(&s1, max_separation_distance);
+            let transformed2 = TransformedConvexObject::new(transform_2_to_1, &s2);
+            if !pen_depth.penetration_depth_step_epa(
+                &inflated1,
+                &transformed2,
+                settings.penetration_tolerance,
+                &mut penetration_axis,
+                &mut point1,
+                &mut point2,
+            ) {
+                return;
+            }
+        }
+    }
+
+    let penetration_depth = (point2 - point1).length() - max_separation_distance;
+    if -penetration_depth >= collector.early_out_fraction() {
+        return;
+    }
+
+    // Remove the added separation distance from point 1.
+    let axis_len = penetration_axis.length();
+    if axis_len > 0.0 {
+        point1 -= penetration_axis * (max_separation_distance / axis_len);
+    }
+
+    let t1 = center_of_mass_transform1;
+    let mut result = CollideShapeResult::new(
+        t1.transform_point3a(point1),
+        t1.transform_point3a(point2),
+        t1.transform_vector3a(penetration_axis),
+        penetration_depth,
+        sub_shape_id_creator1.id(),
+        sub_shape_id_creator2.id(),
+    );
+    if settings.collect_faces_mode == CollectFacesMode::CollectFaces {
+        shape1.supporting_face(
+            SubShapeId::EMPTY,
+            -penetration_axis,
+            scale1,
+            t1,
+            &mut result.shape1_face,
+        );
+        shape2.supporting_face(
+            SubShapeId::EMPTY,
+            transform_2_to_1
+                .matrix3
+                .transpose()
+                .mul_vec3a(penetration_axis),
+            scale2,
+            center_of_mass_transform2,
+            &mut result.shape2_face,
+        );
+    }
+    collector.add_hit(&result);
+}
+
+/// Casts a convex shape against a convex shape (GJK ray cast on the Minkowski difference).
+#[allow(clippy::too_many_arguments)]
+pub fn cast_convex_vs_convex(
+    shape_cast: &ShapeCast,
+    settings: &ShapeCastSettings,
+    shape: &dyn Shape,
+    scale: Vec3A,
+    _filter: &dyn ShapeFilter,
+    center_of_mass_transform2: &Affine3A,
+    sub_shape_id_creator1: SubShapeIdCreator,
+    sub_shape_id_creator2: SubShapeIdCreator,
+    collector: &mut CastShapeCollector,
+) {
+    let cast_shape = shape_cast
+        .shape
+        .as_convex()
+        .expect("cast shape must be convex");
+    let shape = shape.as_convex().expect("target shape must be convex");
+
+    let mode = if settings.use_shrunken_shape_and_convex_radius {
+        SupportMode::ExcludeConvexRadius
+    } else {
+        SupportMode::Default
+    };
+    let cast_support = cast_shape.support_function(mode, shape_cast.scale);
+    let target_support = shape.support_function(mode, scale);
+
+    let mut epa = EpaPenetrationDepth::default();
+    let mut fraction = collector.early_out_fraction();
+    let (mut point_a, mut point_b, mut contact_normal) = (Vec3A::ZERO, Vec3A::ZERO, Vec3A::ZERO);
+    if !epa.cast_shape(
+        &shape_cast.center_of_mass_start,
+        shape_cast.direction,
+        settings.collision_tolerance,
+        settings.penetration_tolerance,
+        &cast_support,
+        &target_support,
+        cast_support.convex_radius() + settings.extra_convex_radius,
+        target_support.convex_radius(),
+        settings.return_deepest_point,
+        &mut fraction,
+        &mut point_a,
+        &mut point_b,
+        &mut contact_normal,
+    ) {
+        return;
+    }
+    // Moving away from the hit means it is a back face.
+    if settings.back_face_mode_convex == BackFaceMode::IgnoreBackFaces
+        && contact_normal.dot(shape_cast.direction) < 0.0
+    {
+        return;
+    }
+
+    let t2 = center_of_mass_transform2;
+    let mut result = ShapeCastResult::new(
+        fraction,
+        t2.transform_point3a(point_a),
+        t2.transform_point3a(point_b),
+        t2.transform_vector3a(contact_normal),
+        false,
+        sub_shape_id_creator1.id(),
+        sub_shape_id_creator2.id(),
+    );
+    if fraction == 0.0 && -result.penetration_depth >= collector.early_out_fraction() {
+        return;
+    }
+
+    if settings.collect_faces_mode == CollectFacesMode::CollectFaces {
+        let mut transform_1_to_2 = shape_cast.center_of_mass_start;
+        transform_1_to_2.translation += fraction * shape_cast.direction;
+        cast_shape.supporting_face(
+            SubShapeId::EMPTY,
+            transform_1_to_2
+                .matrix3
+                .transpose()
+                .mul_vec3a(-contact_normal),
+            shape_cast.scale,
+            &(*t2 * transform_1_to_2),
+            &mut result.shape1_face,
+        );
+        shape.supporting_face(
+            SubShapeId::EMPTY,
+            contact_normal,
+            scale,
+            t2,
+            &mut result.shape2_face,
+        );
+    }
+    collector.add_hit(&result);
+}
+
+/// Registers convex vs convex for every pair of convex sub types.
+pub(crate) fn register(table: &mut DispatchTable) {
+    for s1 in ShapeSubType::CONVEX {
+        for s2 in ShapeSubType::CONVEX {
+            table.register_collide(s1, s2, collide_convex_vs_convex);
+            table.register_cast(s1, s2, cast_convex_vs_convex);
+        }
     }
 }
 

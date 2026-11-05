@@ -1,9 +1,35 @@
-//! Query types shared by shapes and (later) the narrow phase: rays, results, collectors, filters.
+//! Query types shared by shapes and the narrow phase: rays, results, collectors, filters, and the
+//! shape vs shape dispatch (collide and cast) with its convex/triangle algorithms.
 
+pub mod active_edges;
 mod collector;
+mod collide_shape;
+mod dispatch;
+mod manifold;
+mod shape_cast;
+#[cfg(test)]
+mod tests;
+mod triangles;
 
 pub use collector::{
-    AllHitCollector, AnyHitCollector, ClosestHitCollector, CollisionCollector, CollisionResult,
+    AllHitCollector, AnyHitCollector, ClosestHitCollector, ClosestHitPerBodyCollector,
+    CollisionCollector, CollisionResult,
+};
+pub use collide_shape::{
+    ActiveEdgeMode, CollectFacesMode, CollideShapeCollector, CollideShapeResult,
+    CollideShapeSettings,
+};
+pub(crate) use dispatch::DispatchTable;
+pub use dispatch::{
+    CastShapeFn, CollideShapeFn, ReversedShapeFilter, cast_shape_vs_shape_local_space,
+    cast_shape_vs_shape_world_space, collide_shape_vs_shape, register_cast_shape,
+    register_collide_shape, reversed_cast_shape, reversed_collide_shape,
+};
+pub use manifold::{ContactPoints, manifold_between_two_faces, prune_contact_points};
+pub use shape_cast::{CastShapeCollector, ShapeCast, ShapeCastResult, ShapeCastSettings};
+pub use triangles::{
+    CastConvexVsTriangles, CastSphereVsTriangles, CollideConvexVsTriangles,
+    CollideSphereVsTriangles,
 };
 
 use crate::body::BodyId;

@@ -1,5 +1,7 @@
 //! Collectors receive query hits and steer early out.
 
+use crate::body::BodyId;
+
 /// A query result. Its kind fixes how "better" hits are ordered (smaller early-out fraction wins).
 pub trait CollisionResult: Clone {
     /// Early-out fraction of a fresh collector (accepts every hit).
@@ -41,6 +43,12 @@ pub trait CollisionCollector<R: CollisionResult> {
     fn positive_early_out_fraction(&self) -> f32 {
         self.early_out_fraction().max(f32::MIN_POSITIVE)
     }
+
+    /// Called by body-level queries before the hits of `body` are reported.
+    fn on_body(&mut self, _body: BodyId) {}
+
+    /// Called by body-level queries after the last hit of the current body.
+    fn on_body_end(&mut self) {}
 }
 
 /// Collects every hit.
@@ -180,5 +188,110 @@ impl<R: CollisionResult> CollisionCollector<R> for AnyHitCollector<R> {
     }
     fn reset_early_out_fraction(&mut self, fraction: f32) {
         self.early_out = fraction;
+    }
+}
+
+/// Keeps the best hit of every body. Body-level queries call `on_body`/`on_body_end` around the
+/// hits of each body; within a body the early-out fraction drops to the best hit so far.
+#[derive(Clone, Debug)]
+pub struct ClosestHitPerBodyCollector<R: CollisionResult> {
+    pub hits: Vec<R>,
+    early_out: f32,
+    previous_early_out: f32,
+    had_hit: bool,
+}
+
+impl<R: CollisionResult> Default for ClosestHitPerBodyCollector<R> {
+    fn default() -> Self {
+        Self {
+            hits: Vec::new(),
+            early_out: R::INITIAL_EARLY_OUT_FRACTION,
+            previous_early_out: R::INITIAL_EARLY_OUT_FRACTION,
+            had_hit: false,
+        }
+    }
+}
+
+impl<R: CollisionResult> ClosestHitPerBodyCollector<R> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Orders hits best first.
+    pub fn sort(&mut self) {
+        self.hits
+            .sort_by(|a, b| a.early_out_fraction().total_cmp(&b.early_out_fraction()));
+    }
+
+    pub fn had_hit(&self) -> bool {
+        !self.hits.is_empty()
+    }
+}
+
+impl<R: CollisionResult> CollisionCollector<R> for ClosestHitPerBodyCollector<R> {
+    fn add_hit(&mut self, hit: &R) {
+        let f = hit.early_out_fraction();
+        if !self.had_hit || f < self.early_out {
+            self.update_early_out_fraction(f);
+            if self.had_hit {
+                *self.hits.last_mut().expect("hit of the current body") = hit.clone();
+            } else {
+                self.hits.push(hit.clone());
+                self.had_hit = true;
+            }
+        }
+    }
+    fn early_out_fraction(&self) -> f32 {
+        self.early_out
+    }
+    fn reset_early_out_fraction(&mut self, fraction: f32) {
+        self.early_out = fraction;
+    }
+    fn on_body(&mut self, _body: BodyId) {
+        self.previous_early_out = self.early_out;
+    }
+    fn on_body_end(&mut self) {
+        if self.had_hit {
+            // Accept hits at any distance again for the next body.
+            self.early_out = self.previous_early_out;
+            self.had_hit = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collision::RayCastResult;
+
+    fn hit(fraction: f32) -> RayCastResult {
+        RayCastResult {
+            fraction,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn closest_hit_per_body_keeps_one_hit_per_body_and_restores_early_out() {
+        let mut c = ClosestHitPerBodyCollector::new();
+        c.on_body(BodyId::new(1, 1));
+        c.add_hit(&hit(0.5));
+        c.add_hit(&hit(0.3));
+        assert_eq!(c.early_out_fraction(), 0.3);
+        c.add_hit(&hit(0.4));
+        c.on_body_end();
+        assert_eq!(c.early_out_fraction(), 1.0 + f32::EPSILON);
+
+        c.on_body(BodyId::new(2, 1));
+        c.add_hit(&hit(0.9));
+        c.on_body_end();
+
+        c.sort();
+        let fractions: Vec<f32> = c.hits.iter().map(|h| h.fraction).collect();
+        assert_eq!(fractions, [0.3, 0.9]);
     }
 }

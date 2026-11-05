@@ -124,6 +124,25 @@ pub fn is_near_zero(v: Vec3A, max_dist_sq: f32) -> bool {
     v.length_squared() <= max_dist_sq
 }
 
+/// Inverse of a rotation + translation (the rotation is transposed, not inverted).
+#[inline]
+pub fn inverse_rotation_translation(m: &Affine3A) -> Affine3A {
+    let r = m.matrix3.transpose();
+    Affine3A {
+        matrix3: r,
+        translation: -(r * m.translation),
+    }
+}
+
+/// `m * translation(t)`: translates in the local space of `m`.
+#[inline]
+pub fn pre_translated(m: &Affine3A, t: Vec3A) -> Affine3A {
+    Affine3A {
+        matrix3: m.matrix3,
+        translation: m.translation + m.matrix3 * t,
+    }
+}
+
 /// Index of the largest component; on ties between X and Y this picks Y, matching Jolt.
 #[inline]
 pub fn highest_component_index(v: Vec3A) -> usize {

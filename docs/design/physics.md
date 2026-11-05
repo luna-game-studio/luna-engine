@@ -72,9 +72,39 @@ What the foundation ticket built, and the shape contract every later shape plugs
   - buoyancy: submerged volume
   - soft bodies: vertex collision
 - **Known foundation gaps**:
-  - A `TaperedCapsuleShape` whose small sphere sits inside the big sphere off center returns an error. Jolt returns a rotated, translated sphere there, which needs the decorated shapes.
   - Settings don't cache the created shape.
   - The test random sequences differ from Jolt's mt19937.
+
+## Implementation notes: narrow phase
+
+What the decorated/compound and narrow phase tickets built on top of the shape contract.
+
+- **Decorated shapes** (`ScaledShape`, `RotatedTranslatedShape`, `OffsetCenterOfMassShape`) implement `DecoratedShape` (`as_decorated()` returns the inner shape). Each forwards queries to its inner shape with an adjusted transform and scale, and follows Jolt's scale validity rules: a rotation only accepts a non-uniform scale that it maps onto the axes. A `TaperedCapsuleShape` whose spheres nest off center now becomes a translated sphere.
+- **Compounds** implement `CompoundShape` (`as_compound()`). Children are `SubShape`s stored around the compound's center of mass, and the child index takes `ceil(log2(n))` sub shape id bits.
+  - `StaticCompoundShape` builds Jolt's 4-wide bounding volume tree (same partitioning, same depth-first node order). The walk visits the closest child first, so casts can early out.
+  - `MutableCompoundShape` keeps a flat list of child bounds. Edits take `&mut self`: clone the shape (or own it uniquely) to change it. `adjust_center_of_mass` recenters the children; bodies must then be told the center of mass moved.
+  - All compound queries go through one visitor trait (`CompoundVisitor`). A visitor scores a child's bounds (a ray distance, or 0/`f32::MAX` for overlap tests), and the walk prunes children that cannot beat the collector's early-out value.
+- **`EmptyShape`** collides with nothing and reports mass 1 with unit inertia. **`PlaneShape`** is static only: its negative half space is solid, and its bounds are a `half_extent` square plus that depth below it.
+- **Dispatch** (`collision::dispatch`): a global table of collide and cast function pointers indexed by (`ShapeSubType`, `ShapeSubType`). Built-in shapes register in Jolt's order, so later registrations override earlier ones. `register_collide_shape` and `register_cast_shape` let applications add or replace pairs. `reversed_collide_shape` and `reversed_cast_shape` swap a pair's arguments and flip the results. A pair with no entry asserts in debug builds and does nothing in release builds.
+- **Collide shape** (`collide_shape_vs_shape`):
+  - Convex pairs run GJK on the shrunk shapes and fall back to EPA on the full shapes when the cores overlap.
+  - `CollideShapeResult` has contact points on both shapes, a penetration axis and depth, both sub shape ids, and optional supporting faces (`CollectFacesMode`).
+  - `max_separation_distance` also reports shapes that are this close (negative depth).
+  - `manifold_between_two_faces` clips faces into a contact manifold, and `prune_contact_points` reduces it to 4 points.
+- **Cast shape** (`cast_shape_vs_shape_local_space` / `_world_space`):
+  - Convex pairs use the GJK cast on the Minkowski difference. `ShapeCastResult` adds `fraction` and `is_back_face_hit`.
+  - When the shapes overlap at the start, `return_deepest_point` runs EPA, and the penetration ordering puts the deepest hit first.
+  - `use_shrunken_shape_and_convex_radius` and `extra_convex_radius` behave as in Jolt.
+- **Triangles**: `CollideConvexVsTriangles`, `CollideSphereVsTriangles`, `CastConvexVsTriangles` and `CastSphereVsTriangles` take one triangle at a time with its active edge bits. Meshes and height fields feed them. `active_edges::fix_normal` replaces the normal of a hit on an inactive edge. Degenerate (zero area) triangles follow Jolt master: a fixed start axis and no active edge fix.
+- **Collectors**: `ClosestHitPerBodyCollector` joins the all, closest and any collectors. Body-level queries call the new provided methods `on_body`/`on_body_end` around each body's hits. The shape-level functions never need a body or a `TransformedShape`.
+- **Deviations from Jolt**:
+  - A convex cast onto a rotated plane adds the travelled distance in the plane's space. Jolt adds it in world space, which only agrees when the plane is not rotated.
+  - `get_triangles` recurses through decorated and compound shapes. Jolt leaves that to `TransformedShape`.
+- **Known narrow phase gaps**:
+  - Static compound tree nodes store `f32` bounds instead of half floats (twice the node memory).
+  - `collect_transformed_shapes`, `TransformedShape` and `scale_shape` belong to the body/query slice and are not here.
+  - Tests that need a mesh (casts against a triangle mesh, deepest penetration at fraction 0, mesh variants in the triangle tests) wait for the mesh slice. Jolt's body-level tests (layers, filters, broad phase) are mirrored at shape level.
+  - The sub shape id bits test uses a stand-in leaf that reports a height field's 21 bits.
 
 ## ECS integration (`luna.physics`)
 
