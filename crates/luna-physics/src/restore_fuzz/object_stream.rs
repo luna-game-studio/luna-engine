@@ -58,7 +58,13 @@ fn fuzz_object_streams(cases: usize) {
     let mut failures = Vec::new();
     let f = &mut failures;
     fuzz_file(f, "reference/shapes.tof", cases, 2000, use_shape_settings);
-    fuzz_file(f, "reference/settings_scene.tof", cases, 2010, use_read_scene);
+    fuzz_file(
+        f,
+        "reference/settings_scene.tof",
+        cases,
+        2010,
+        use_read_scene,
+    );
     fuzz_file(f, "reference/bodies_scene.tof", cases, 2020, use_read_scene);
     fuzz_file::<RagdollSettings>(f, "reference/ragdoll.tof", cases, 2030, use_ragdoll);
     for (i, name) in ["wheeled_vehicle", "motorcycle", "tracked_vehicle"]

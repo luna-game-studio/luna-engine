@@ -34,6 +34,10 @@ os_class!(Skeleton = "Skeleton" {
     "mJoints": joints,
 } finish = |s| {
     s.calculate_parent_joint_indices();
+    // Poses, mappers and ragdolls walk the joints parents first.
+    if !s.are_joints_correctly_ordered() {
+        return Err(ObjectStreamError::new("Skeleton joints are not ordered parents first"));
+    }
     Ok(())
 };);
 

@@ -22,8 +22,8 @@
 //!
 //! Other crates add their own classes with [`register_class`] (and the `os_class!` macro), and
 //! classes that a polymorphic reference can hold with [`register_shape_settings`],
-//! [`register_material`], [`register_path`], [`register_constraint`] and
-//! [`register_vehicle_controller`].
+//! [`register_material`], [`register_path`], [`register_constraint`],
+//! [`register_vehicle_controller`] and [`register_group_filter`].
 
 mod binary;
 mod bodies;
@@ -549,6 +549,12 @@ family!(
     USER_CONSTRAINTS,
     register_constraint,
     crate::constraints::UserConstraintSettings
+);
+family!(
+    /// Registers group filter class `T`, so collision groups can hold it.
+    GROUP_FILTERS,
+    register_group_filter,
+    crate::layers::GroupFilter
 );
 family!(
     /// Registers vehicle controller settings class `T`, so vehicle constraint settings can

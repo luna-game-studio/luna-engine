@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use super::fields::required_ref;
 use super::{
-    ClassDecl, Fields, Object, OsClass, OsObject, OsRef, ReadContext, Result, WriteContext,
-    abstract_decl, os_class, os_enum,
+    ClassDecl, Fields, Object, ObjectStreamError, OsClass, OsObject, OsRef, ReadContext, Result,
+    WriteContext, abstract_decl, os_class, os_enum,
 };
 use crate::constraints::{
     AnyConstraintSettings, ConeConstraintSettings, ConstraintSettings, ConstraintSpace,
@@ -269,6 +269,9 @@ impl OsObject for Arc<dyn PathConstraintPath> {
         for p in a.points {
             path.add_point(p.position, p.tangent, p.normal);
         }
+        if !crate::serialize::is_valid_hermite_path(path.points(), false) {
+            return Err(ObjectStreamError::new("Invalid path"));
+        }
         Ok(Some(Arc::new(path)))
     }
 }
@@ -299,11 +302,17 @@ macro_rules! any_constraint {
                 }
             }
             fn from_object(o: &Object, r: &mut ReadContext) -> Result<Option<Self>> {
-                $(if o.class == <$t>::NAME {
-                    return Ok(Some(AnyConstraintSettings::$variant(<$t>::read_fields(&o.fields, r)?)));
-                })+
-                let user = super::USER_CONSTRAINTS.read(o, r)?;
-                Ok(user.map(|s| AnyConstraintSettings::User(s.clone_box())))
+                let settings = 'read: {
+                    $(if o.class == <$t>::NAME {
+                        break 'read Some(AnyConstraintSettings::$variant(<$t>::read_fields(&o.fields, r)?));
+                    })+
+                    let user = super::USER_CONSTRAINTS.read(o, r)?;
+                    user.map(|s| AnyConstraintSettings::User(s.clone_box()))
+                };
+                if let Some(s) = &settings {
+                    s.validate().map_err(|e| ObjectStreamError::new(e.0))?;
+                }
+                Ok(settings)
             }
         }
     };

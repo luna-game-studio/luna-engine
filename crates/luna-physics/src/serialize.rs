@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, LazyLock, RwLock};
 
-use crate::constraints::{PathConstraintPath, PathConstraintPathHermite, UserConstraintSettings};
+use crate::constraints::{
+    HermitePoint, PathConstraintPath, PathConstraintPathHermite, UserConstraintSettings,
+};
 use crate::layers::{GroupFilter, GroupFilterTable};
 use crate::material::{MaterialRef, PhysicsMaterial, PhysicsMaterialSimple, default_material};
 use crate::math::{LARGE_FLOAT, Mat3A, Quat, Vec3A};
@@ -257,27 +259,31 @@ fn restore_path_hermite(
 ) -> Result<Arc<dyn PathConstraintPath>, RestoreError> {
     let mut path = PathConstraintPathHermite::new();
     let len: u32 = inp.read_value();
-    let mut points = Vec::new();
     for _ in 0..len {
         let [position, tangent, normal]: [Vec3A; 3] = inp.read_value();
         if inp.is_failed() {
             break;
         }
-        points.push(position);
         path.add_point(position, tangent, normal);
-        // Evaluating the path normalizes the tangent and normal.
-        let usable = |v: Vec3A| v.is_finite() && v.length_squared() > 1.0e-12;
-        check(
-            fits(position) && usable(tangent) && usable(normal),
-            "path point",
-        )?;
     }
     let looping: bool = inp.read_value();
     path.set_is_looping(looping);
-    // A path runs between at least two points, and a loop needs distinct ends.
-    let valid = points.len() >= 2 && !(looping && points.first() == points.last());
-    check(inp.is_failed() || valid, "path")?;
+    check(
+        inp.is_failed() || is_valid_hermite_path(path.points(), looping),
+        "path",
+    )?;
     Ok(Arc::new(path))
+}
+
+/// True when a path through `points` can be evaluated: at least two points that fit the world,
+/// tangents and normals that can be normalized, and distinct ends when it loops.
+pub(crate) fn is_valid_hermite_path(points: &[HermitePoint], looping: bool) -> bool {
+    let usable = |v: Vec3A| v.is_finite() && v.length_squared() > 1.0e-12;
+    points.len() >= 2
+        && points
+            .iter()
+            .all(|p| fits(p.position) && usable(p.tangent) && usable(p.normal))
+        && !(looping && points.first().map(|p| p.position) == points.last().map(|p| p.position))
 }
 
 /// Registers the restore function of material type `M` (whose `save_binary_state` wrote the data).

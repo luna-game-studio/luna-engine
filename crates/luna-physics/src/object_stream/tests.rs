@@ -882,7 +882,7 @@ fn vehicles_written_by_the_reference_engine_read_and_write_back() {
     let wheeled: VehicleConstraintSettings = check_reference("wheeled_vehicle");
     assert_eq!(wheeled.max_pitch_roll_angle, 1.25);
     assert_eq!(wheeled.anti_roll_bars[0].stiffness, 500.0);
-    assert!(matches!(wheeled.wheels[2], WheelSettingsKind::Base(_)));
+    assert!(matches!(wheeled.wheels[2], WheelSettingsKind::Wheeled(_)));
     let WheelSettingsKind::Wheeled(w) = &wheeled.wheels[1] else {
         panic!("wheeled wheel expected");
     };

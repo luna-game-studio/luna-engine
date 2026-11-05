@@ -4,7 +4,7 @@ use glam::{Mat4, Vec3};
 
 use super::shared_settings::{
     DihedralBend, Edge, Face, InvBind, Lra, RodBendTwist, RodStretchShear, SkinWeight, Skinned,
-    SoftBodySharedSettings, UpdateGroup, Vertex, Volume,
+    SoftBodySharedSettings, UpdateGroup, Vertex, Volume, ZERO_QUAT,
 };
 use crate::math::{PI, Quat};
 use crate::serialize::{MAX_RESTORED_EXTENT, fits};
@@ -330,8 +330,8 @@ impl SoftBodySharedSettings {
                     && length(&c.length)
                     && inv_mass(c.inv_mass)
                     && compliance(&c.compliance)
-                    && c.bishop.is_finite()
-                    && c.bishop.is_normalized()
+                    // A zero frame is one still to be calculated.
+                    && (c.bishop == ZERO_QUAT || c.bishop.is_normalized())
             })
             && self.rod_bend_twist_constraints.iter().all(|c| {
                 c.rod.iter().all(|&r| u64::from(r) < num_rods)
