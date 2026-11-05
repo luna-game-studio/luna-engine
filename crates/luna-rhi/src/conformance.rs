@@ -27,6 +27,18 @@ pub const ALL: &[(&str, Check)] = &[
         r32uint_color_target_with_depth,
     ),
     ("pass_timestamps", pass_timestamps),
+    (
+        "render_target_is_sampled_then_copied",
+        render_target_is_sampled_then_copied,
+    ),
+    (
+        "texture_upload_is_sampled_by_compute",
+        texture_upload_is_sampled_by_compute,
+    ),
+    (
+        "dynamic_offset_selects_uniform_slice",
+        dynamic_offset_selects_uniform_slice,
+    ),
 ];
 
 fn bytes(words: &[u32]) -> Vec<u8> {
@@ -253,8 +265,13 @@ fn target(device: &mut Device, format: TextureFormat) -> (TextureHandle, Texture
     (texture, view)
 }
 
-/// Appends the transition to copy source and a copy of the whole target into a new buffer.
-fn copy_out(device: &mut Device, list: &mut CommandList, texture: TextureHandle) -> BufferHandle {
+/// Appends the transition from `before` to copy source and a copy of the whole target into a new buffer.
+fn copy_out(
+    device: &mut Device,
+    list: &mut CommandList,
+    texture: TextureHandle,
+    before: ResourceState,
+) -> BufferHandle {
     let out = buffer(
         device,
         (ROW * SIZE) as u64,
@@ -265,7 +282,7 @@ fn copy_out(device: &mut Device, list: &mut CommandList, texture: TextureHandle)
         textures: vec![TextureBarrier {
             texture,
             range: TextureRange::ALL,
-            before: ResourceState::ColorTarget,
+            before,
             after: ResourceState::CopySrc,
         }],
     })
@@ -373,7 +390,7 @@ pub fn render_triangle_to_texture(device: &mut Device) {
             first_instance: 0,
         })
         .push(Command::EndRenderPass);
-    let out = copy_out(device, &mut list, texture);
+    let out = copy_out(device, &mut list, texture, ResourceState::ColorTarget);
     device.submit(&list).unwrap();
 
     assert_eq!(
@@ -461,7 +478,7 @@ pub fn draw_indirect_pulls_vertices_from_storage(device: &mut Device) {
             count: 2,
         })
         .push(Command::EndRenderPass);
-    let out = copy_out(device, &mut list, texture);
+    let out = copy_out(device, &mut list, texture, ResourceState::ColorTarget);
     device.submit(&list).unwrap();
 
     assert_eq!(
@@ -553,7 +570,7 @@ pub fn r32uint_color_target_with_depth(device: &mut Device) {
             first_instance: 0,
         })
         .push(Command::EndRenderPass);
-    let out = copy_out(device, &mut list, texture);
+    let out = copy_out(device, &mut list, texture, ResourceState::ColorTarget);
     device.submit(&list).unwrap();
 
     assert_eq!(
@@ -620,4 +637,280 @@ pub fn pass_timestamps(device: &mut Device) {
         .map(|c| u64::from_le_bytes(*c))
         .collect();
     assert!(ticks[1] >= ticks[0], "{ticks:?}");
+}
+
+/// A compute pipeline that writes `pack4x8unorm(textureLoad(tex, id.xy))` of each texel of a
+/// `width`-wide texture into a storage buffer, and its bind group over `view` and `out`.
+fn texel_reader(
+    device: &mut Device,
+    view: TextureViewHandle,
+    out: BufferHandle,
+    width: u32,
+) -> (ComputePipelineHandle, BindGroupHandle) {
+    let entries = [
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::COMPUTE,
+            kind: BindingKind::SampledTexture {
+                sample_type: SampleType::Float,
+                dimension: ViewDimension::D2,
+            },
+        },
+        storage(1, ShaderStages::COMPUTE, false),
+    ];
+    let bgl = device.create_bind_group_layout(&entries).unwrap();
+    let layout = device.create_pipeline_layout(&[bgl]).unwrap();
+    let group = device
+        .create_bind_group(&BindGroupDesc {
+            layout: bgl,
+            entries: vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::whole(out),
+                },
+            ],
+        })
+        .unwrap();
+    let shader = device
+        .create_shader(&format!(
+            "@group(0) @binding(0) var tex: texture_2d<f32>;
+             @group(0) @binding(1) var<storage, read_write> out: array<u32>;
+             @compute @workgroup_size({width}, {width}) fn main(@builtin(global_invocation_id) id: vec3u) {{
+                 out[id.y * {width}u + id.x] = pack4x8unorm(textureLoad(tex, id.xy, 0));
+             }}"
+        ))
+        .unwrap();
+    let pipeline = device
+        .create_compute_pipeline(&ComputePipelineDesc {
+            layout,
+            compute: ShaderEntry::new(shader, "main"),
+        })
+        .unwrap();
+    (pipeline, group)
+}
+
+fn dispatch_once(list: &mut CommandList, pipeline: ComputePipelineHandle, group: BindGroupHandle) {
+    list.push(Command::BeginComputePass(ComputePassDesc::default()))
+        .push(Command::SetComputePipeline(pipeline))
+        .push(Command::SetBindGroup {
+            index: 0,
+            group,
+            dynamic_offsets: vec![],
+        })
+        .push(Command::Dispatch { x: 1, y: 1, z: 1 })
+        .push(Command::EndComputePass);
+}
+
+/// One texture used as render target, then sampled by a compute shader, then copied to a buffer:
+/// the cleared color survives every transition.
+pub fn render_target_is_sampled_then_copied(device: &mut Device) {
+    let texture = device
+        .create_texture(&TextureDesc::d2(
+            TextureFormat::Rgba8Unorm,
+            SIZE,
+            SIZE,
+            TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED | TextureUsage::COPY_SRC,
+        ))
+        .unwrap();
+    let view = device
+        .create_texture_view(&TextureViewDesc::whole(texture))
+        .unwrap();
+    let sampled = buffer(
+        device,
+        (SIZE * SIZE * 4) as u64,
+        BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+    );
+    let (pipeline, group) = texel_reader(device, view, sampled, SIZE);
+    let read = ResourceState::ShaderRead(ShaderStages::COMPUTE);
+
+    let mut list = CommandList::new();
+    list.push(to_target(texture))
+        .push(Command::BeginRenderPass(RenderPassDesc {
+            color: vec![ColorAttachment {
+                view,
+                load: LoadOp::Clear([1.0, 0.0, 1.0, 1.0]),
+                store: StoreOp::Store,
+            }],
+            ..Default::default()
+        }))
+        .push(Command::EndRenderPass)
+        .push(Command::Barrier {
+            buffers: vec![],
+            textures: vec![TextureBarrier {
+                texture,
+                range: TextureRange::ALL,
+                before: ResourceState::ColorTarget,
+                after: read,
+            }],
+        });
+    dispatch_once(&mut list, pipeline, group);
+    list.push(Command::Barrier {
+        buffers: vec![BufferBarrier {
+            buffer: sampled,
+            before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+            after: ResourceState::CopySrc,
+        }],
+        textures: vec![],
+    });
+    let copied = copy_out(device, &mut list, texture, read);
+    device.submit(&list).unwrap();
+
+    let magenta = [255, 0, 255, 255];
+    let texels = words(
+        &device
+            .read_buffer(sampled, 0, (SIZE * SIZE * 4) as u64)
+            .unwrap(),
+    );
+    assert!(
+        texels.iter().all(|&t| t == u32::from_le_bytes(magenta)),
+        "sampled: {texels:x?}"
+    );
+    assert_eq!(pixel(device, copied, SIZE - 1, SIZE - 1), magenta, "copied");
+}
+
+/// `write_texture` leaves the written texels in `CopyDst`; after a transition a compute shader
+/// reads them back exactly.
+pub fn texture_upload_is_sampled_by_compute(device: &mut Device) {
+    const W: u32 = 4;
+    let texture = device
+        .create_texture(&TextureDesc::d2(
+            TextureFormat::Rgba8Unorm,
+            W,
+            W,
+            TextureUsage::COPY_DST | TextureUsage::SAMPLED,
+        ))
+        .unwrap();
+    let view = device
+        .create_texture_view(&TextureViewDesc::whole(texture))
+        .unwrap();
+    let data: Vec<u8> = (0..W * W)
+        .flat_map(|i| [i as u8, 255 - i as u8, 7, 255])
+        .collect();
+    device
+        .write_texture(
+            TextureRegion {
+                texture,
+                mip: 0,
+                origin: [0; 3],
+                size: [W, W, 1],
+            },
+            &data,
+            W * 4,
+        )
+        .unwrap();
+    let out = buffer(
+        device,
+        (W * W * 4) as u64,
+        BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+    );
+    let (pipeline, group) = texel_reader(device, view, out, W);
+
+    let mut list = CommandList::new();
+    list.push(Command::Barrier {
+        buffers: vec![],
+        textures: vec![TextureBarrier {
+            texture,
+            range: TextureRange::ALL,
+            before: ResourceState::CopyDst,
+            after: ResourceState::ShaderRead(ShaderStages::COMPUTE),
+        }],
+    });
+    dispatch_once(&mut list, pipeline, group);
+    list.push(Command::Barrier {
+        buffers: vec![BufferBarrier {
+            buffer: out,
+            before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+            after: ResourceState::CopySrc,
+        }],
+        textures: vec![],
+    });
+    device.submit(&list).unwrap();
+
+    assert_eq!(
+        device.read_buffer(out, 0, (W * W * 4) as u64).unwrap(),
+        data
+    );
+}
+
+/// A dynamic offset given at `SetBindGroup` selects which 256-byte slice of a uniform buffer the
+/// shader reads; the bind group is set before the pipeline.
+pub fn dynamic_offset_selects_uniform_slice(device: &mut Device) {
+    let uniforms = buffer(device, 512, BufferUsage::UNIFORM | BufferUsage::COPY_DST);
+    device
+        .write_buffer(uniforms, 0, &bytes(&[7, 0, 0, 0]))
+        .unwrap();
+    device
+        .write_buffer(uniforms, 256, &bytes(&[42, 0, 0, 0]))
+        .unwrap();
+    let out = buffer(device, 4, BufferUsage::STORAGE | BufferUsage::COPY_SRC);
+    let entries = [
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::COMPUTE,
+            kind: BindingKind::UniformBuffer {
+                dynamic_offset: true,
+            },
+        },
+        storage(1, ShaderStages::COMPUTE, false),
+    ];
+    let bgl = device.create_bind_group_layout(&entries).unwrap();
+    let layout = device.create_pipeline_layout(&[bgl]).unwrap();
+    let group = device
+        .create_bind_group(&BindGroupDesc {
+            layout: bgl,
+            entries: vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::Buffer {
+                        buffer: uniforms,
+                        offset: 0,
+                        size: Some(16),
+                    },
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::whole(out),
+                },
+            ],
+        })
+        .unwrap();
+    let shader = device
+        .create_shader(
+            "@group(0) @binding(0) var<uniform> u: vec4u;
+             @group(0) @binding(1) var<storage, read_write> out: u32;
+             @compute @workgroup_size(1) fn main() { out = u.x; }",
+        )
+        .unwrap();
+    let pipeline = device
+        .create_compute_pipeline(&ComputePipelineDesc {
+            layout,
+            compute: ShaderEntry::new(shader, "main"),
+        })
+        .unwrap();
+
+    let mut list = CommandList::new();
+    list.push(Command::BeginComputePass(ComputePassDesc::default()))
+        .push(Command::SetBindGroup {
+            index: 0,
+            group,
+            dynamic_offsets: vec![256],
+        })
+        .push(Command::SetComputePipeline(pipeline))
+        .push(Command::Dispatch { x: 1, y: 1, z: 1 })
+        .push(Command::EndComputePass)
+        .push(Command::Barrier {
+            buffers: vec![BufferBarrier {
+                buffer: out,
+                before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+                after: ResourceState::CopySrc,
+            }],
+            textures: vec![],
+        });
+    device.submit(&list).unwrap();
+
+    assert_eq!(words(&device.read_buffer(out, 0, 4).unwrap()), [42]);
 }

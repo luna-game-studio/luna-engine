@@ -50,6 +50,21 @@ fn pass_timestamps() {
 }
 
 #[test]
+fn render_target_is_sampled_then_copied() {
+    on_gpu(conformance::render_target_is_sampled_then_copied);
+}
+
+#[test]
+fn texture_upload_is_sampled_by_compute() {
+    on_gpu(conformance::texture_upload_is_sampled_by_compute);
+}
+
+#[test]
+fn dynamic_offset_selects_uniform_slice() {
+    on_gpu(conformance::dynamic_offset_selects_uniform_slice);
+}
+
+#[test]
 fn capabilities_report_webgpu_limits_and_no_native_only_features() {
     on_gpu(|device| {
         let caps = device.capabilities();
