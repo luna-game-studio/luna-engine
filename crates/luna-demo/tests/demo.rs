@@ -1,0 +1,158 @@
+//! The demo App on the null backend: scene contents and fly-camera controls, no window or GPU.
+
+use std::time::Duration;
+
+use glam::{Quat, Vec3};
+use luna::luna_platform::Instant;
+use luna::luna_renderer::{Backend, Camera, RendererConfig, Target, Transform};
+use luna::{App, Input, KeyCode, MouseButton, Time, step};
+use serde_json::json;
+
+fn demo() -> App {
+    luna_demo::app(RendererConfig {
+        target: Target::Offscreen {
+            width: 64,
+            height: 48,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    })
+}
+
+/// A frame clock whose last frame took `secs`.
+fn time(secs: f32) -> Time {
+    let start = Instant::now();
+    let mut time = Time::new(start);
+    time.tick(start + Duration::from_secs_f32(secs));
+    time
+}
+
+fn camera(app: &mut App) -> Transform {
+    let mut found = None;
+    app.world
+        .query::<(&Transform, &Camera)>()
+        .for_each(&mut app.world, |(t, c)| {
+            if c.active != 0 {
+                found = Some(*t);
+            }
+        });
+    found.expect("the demo has an active camera")
+}
+
+fn forward(t: &Transform) -> Vec3 {
+    Quat::from_array(t.rotation) * Vec3::NEG_Z
+}
+
+fn up(t: &Transform) -> Vec3 {
+    Quat::from_array(t.rotation) * Vec3::Y
+}
+
+fn translation(t: &Transform) -> Vec3 {
+    Vec3::from_array(t.translation)
+}
+
+#[test]
+fn the_scene_has_spheres_a_ground_and_lights_in_view() {
+    let mut app = demo();
+    step(&mut app, &Input::default(), &time(0.016));
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["error"], json!(null));
+    assert_eq!(stats["instances"], 26, "25 spheres and the ground");
+    assert_eq!(stats["lights"], 5, "the sun and 4 point lights");
+    assert!(stats["visible_instances"].as_u64().unwrap() >= 20);
+    let assets = app
+        .world
+        .resource::<luna::luna_renderer::RenderAssets>()
+        .unwrap();
+    let sphere_clusters = assets.meshes()[0].clusters.len();
+    assert!(
+        sphere_clusters > 1000,
+        "the sphere is high-poly ({sphere_clusters} clusters)"
+    );
+}
+
+#[test]
+fn the_platform_capabilities_are_available() {
+    let mut app = demo();
+    step(&mut app, &Input::default(), &time(0.016));
+    let info = app.invoke("platform.info", json!({})).unwrap();
+    assert_eq!(info["frame"], 1);
+}
+
+#[test]
+fn holding_w_flies_forward_and_d_strafes_right() {
+    let mut app = demo();
+    let before = camera(&mut app);
+    let mut input = Input::default();
+    input.keys.press(KeyCode::KeyW);
+    step(&mut app, &input, &time(0.5));
+    let after = camera(&mut app);
+    let moved = translation(&after) - translation(&before);
+    assert!(moved.length() > 1.0, "moved {moved}");
+    assert!(moved.normalize().dot(forward(&before)) > 0.999);
+
+    let mut input = Input::default();
+    input.keys.press(KeyCode::KeyD);
+    step(&mut app, &input, &time(0.5));
+    let strafed = translation(&camera(&mut app)) - translation(&after);
+    let right = forward(&after).cross(up(&after)).normalize();
+    assert!(strafed.normalize().dot(right) > 0.999);
+}
+
+#[test]
+fn dragging_the_mouse_right_turns_the_view_right() {
+    let mut app = demo();
+    let before = camera(&mut app);
+    let mut input = Input::default();
+    input.mouse_buttons.press(MouseButton::Left);
+    input.cursor = Some((100.0, 100.0));
+    step(&mut app, &input, &time(0.016));
+    input.cursor = Some((140.0, 100.0));
+    step(&mut app, &input, &time(0.016));
+    let after = camera(&mut app);
+    assert_eq!(after.translation, before.translation);
+    let right = forward(&before).cross(Vec3::Y).normalize();
+    assert!(forward(&after).dot(right) > 0.05, "the view turned right");
+}
+
+#[test]
+fn moving_the_cursor_without_a_button_held_does_not_turn() {
+    let mut app = demo();
+    let before = camera(&mut app);
+    let mut input = Input {
+        cursor: Some((100.0, 100.0)),
+        ..Input::default()
+    };
+    step(&mut app, &input, &time(0.016));
+    input.cursor = Some((300.0, 250.0));
+    step(&mut app, &input, &time(0.016));
+    assert_eq!(camera(&mut app).rotation, before.rotation);
+}
+
+#[test]
+fn dragging_far_up_stops_short_of_looking_straight_up() {
+    let mut app = demo();
+    let mut input = Input::default();
+    input.mouse_buttons.press(MouseButton::Right);
+    input.cursor = Some((100.0, 5000.0));
+    step(&mut app, &input, &time(0.016));
+    input.cursor = Some((100.0, 0.0));
+    step(&mut app, &input, &time(0.016));
+    let after = camera(&mut app);
+    assert!(forward(&after).y > 0.9, "looking up");
+    assert!(up(&after).y > 0.0, "the view did not flip over");
+}
+
+#[test]
+fn scrolling_the_wheel_moves_along_the_view() {
+    let mut app = demo();
+    let before = camera(&mut app);
+    let input = Input {
+        wheel: (0.0, 2.0),
+        ..Input::default()
+    };
+    step(&mut app, &input, &time(0.016));
+    let moved = translation(&camera(&mut app)) - translation(&before);
+    assert!(moved.length() > 0.5);
+    assert!(moved.normalize().dot(forward(&before)) > 0.999);
+}

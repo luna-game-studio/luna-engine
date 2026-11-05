@@ -41,6 +41,7 @@ All crates live under `crates/`. Arrows point at dependencies.
 | `luna-mcp` | Native binary: MCP server over stdio (rmcp), four meta tools, BM25 doc index, WebSocket server for engine links | rmcp, tokio | no |
 | `luna-capi` | `cdylib` + `staticlib` C ABI over World, modules and capabilities; header generated to `include/luna.h` | luna-app | no |
 | `luna` | Facade: re-exports and `DefaultPlugins` | all engine crates | yes |
+| `luna-demo` | Demo scene (spheres, lights, fly camera) as a native binary and a wasm cdylib; see `docs/demo.md` | luna, luna-vgeo (builder at build time) | yes |
 
 ## Rules
 
