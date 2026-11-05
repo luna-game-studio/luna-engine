@@ -125,7 +125,7 @@
 - [x] 软体参与岛屿和 CCD — #47
 
 ### C13 调试绘制与工具（P20，inventory §10.7）
-- [ ] DebugRenderer 映射到 luna 渲染器；刚体、约束、骨骼、载具、软体的绘制；录制与回放 — #48
+- [x] DebugRenderer 映射到 luna 渲染器；刚体、约束、骨骼、载具、软体的绘制；录制与回放 — #48
 
 ### C14 头发（P21，inventory §10.9）
 - [x] GPU 上的 Cosserat 头发，跑在 luna-rhi compute 上（wgpu、Vulkan；与 Jolt CPU compute 后端对照）— #49
@@ -135,7 +135,7 @@
 - [ ] 约束、角色、软体、载具、布娃娃、头发的能力、C 接口和 demo 场景 — #51（状态保存/恢复见下，#42）
 - [x] `physics.shape_cast`、`physics.get_body`；创建后修改 `RigidBody` 能生效；可配置的层、自由度、碰撞组 — #50
 - [x] `physics.save_state`、`physics.restore_state`，`luna_physics_save_state`、`luna_physics_restore_state` — #42
-- [ ] `physics.debug_draw` — #48
+- [x] `physics.debug_draw`、`luna_physics_set_debug_draw` — #48
 
 ## D. 遗留缺口
 
@@ -146,8 +146,11 @@
 | 高级物理功能没有 MCP 能力和 C 接口（布娃娃也没有 ECS 组件） | #41 #43 #45 #46 #47 | #51 |
 | 头发没有 ECS 集成、MCP 能力和 C 接口，运行中状态不能保存/恢复 | #49 | #51 |
 | 头发的浏览器（WebGPU）路径只编译未实跑（随头发 demo 场景一起进浏览器冒烟） | #49 | #51 |
-| 头发调试绘制 | #49 | #48 |
-| 骨骼姿态（`SkeletonPose::Draw`）和布娃娃的调试绘制 | #45 | #48 |
+| `physics.debug_draw` 只绘制物理世界（刚体、约束、接触、宽相）；角色、布娃娃、骨骼姿态、头发不是 ECS 对象，只能直接调用各自的 `draw` | #48 | #51 |
+| 渲染器模块禁用而物理调试绘制开着时，`DebugDraw` 的逐帧条目只由渲染系统清空，会一直累积 | #48 | #51 |
+| 步进中的调试绘制（接触点、支撑面、接触点缩减、线性投射、窄相查询）、CharacterVirtual 更新过程中的轨迹、GJK/EPA 调试构建器没有移植 | #48 | #53 |
+| 调试覆盖层不画阴影、文字不做深度测试、创建或销毁批次时重传全部批次 | #48 | #53 |
+| 没有网格实例的场景在 wgpu 上校验失败 | #48 | #53 |
 | 碰撞层只在模块加载时读取，没有运行时修改的能力；碰撞组过滤器只能从 Rust 注册；`LunaPhysicsBodyDesc` 缺少自由度、碰撞组、步数覆盖字段 | #50 | #51 |
 | 用户约束、载具约束（含控制器设置）、路径约束的设置不能序列化（`from_physics_world` 跳过路径约束）；Jolt 能序列化 VehicleConstraintSettings | #42 #44 | #51 |
 | 载具在落地时有约 1e-5 rad 的侧倾、Jolt 没有，9 秒后横向差 1.2 cm；原因未证实（疑为 FMA） | #44 | #51 |

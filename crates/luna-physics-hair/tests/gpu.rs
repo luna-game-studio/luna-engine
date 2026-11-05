@@ -14,7 +14,7 @@ use luna_physics::math::{RVec3, Vec3A};
 use luna_physics::shape::{
     ScaledShapeSettings, ShapeSettings, SphereShapeSettings, StaticCompoundShapeSettings,
 };
-use luna_physics_hair::{Gradient, Hair, HairSettings, Material};
+use luna_physics_hair::{Gradient, Hair, HairDrawSettings, HairSettings, Material};
 use luna_rhi::{BufferDesc, BufferUsage};
 
 #[test]
@@ -389,5 +389,33 @@ fn render_strands_follow_their_simulated_strand_also_into_an_external_buffer() {
         let tip = hair.positions()[settings.sim_strands[0].end_vtx as usize - 1];
         assert!(tip.y < -0.1, "tip {tip}");
         check(&hair, &hair_external, false);
+    });
+}
+
+#[test]
+fn drawing_a_simulated_strand_draws_its_rods_at_the_read_back_positions() {
+    use luna_physics::debug::DebugRendererRecorder;
+    on_gpus(|device, shaders| {
+        let settings = horizontal_strand(soft_material(), 10, 0.05, |_| {});
+        let strand = settings.sim_strands[0];
+        let world = world();
+        let position = RVec3::new(0.0, 1.0, 0.0);
+        let mut hair = new_hair(device, settings, position, Quat::IDENTITY);
+        simulate(&mut hair, device, shaders, &world, 0.5);
+        let mut rec = DebugRendererRecorder::new(Vec::new());
+        let ds = HairDrawSettings {
+            draw_initial_gravity: false,
+            ..Default::default()
+        };
+        hair.draw(&ds, &mut rec);
+        let lines = &rec.current_frame().lines;
+        assert_eq!(lines.len() as u32, strand.vertex_count() - 1);
+        let tip = hair.positions()[strand.end_vtx as usize - 1];
+        let drawn_tip = lines.last().unwrap().to;
+        assert!(
+            (drawn_tip - (position + luna_physics::math::to_rvec3(Vec3A::from(tip)))).length()
+                < 1e-5
+        );
+        hair.destroy(device).unwrap();
     });
 }

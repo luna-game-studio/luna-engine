@@ -90,6 +90,8 @@ pub struct WheeledVehicleController {
     differential_limited_slip_ratio: f32,
     previous_delta_time: f32,
     tire_max_impulse: TireMaxImpulseCallback,
+    /// Where (body space) and how big the RPM meter is drawn.
+    rpm_meter: (crate::math::Vec3A, f32),
 }
 
 impl fmt::Debug for WheeledVehicleController {
@@ -130,6 +132,7 @@ impl WheeledVehicleController {
             differential_limited_slip_ratio: settings.differential_limited_slip_ratio,
             previous_delta_time: 0.0,
             tire_max_impulse: default_tire_max_impulse(),
+            rpm_meter: (crate::math::Vec3A::Y, 0.5),
         }
     }
 
@@ -675,6 +678,18 @@ impl VehicleController for WheeledVehicleController {
 
     fn restore_state(&mut self, inp: &mut dyn StreamIn) {
         self.restore(inp);
+    }
+}
+
+impl WheeledVehicleController {
+    /// Places the RPM meter debug drawing shows at `position` (body space), `size` across.
+    pub fn set_rpm_meter(&mut self, position: crate::math::Vec3A, size: f32) {
+        self.rpm_meter = (position, size);
+    }
+
+    /// Position (body space) and size of the drawn RPM meter.
+    pub fn rpm_meter(&self) -> (crate::math::Vec3A, f32) {
+        self.rpm_meter
     }
 }
 

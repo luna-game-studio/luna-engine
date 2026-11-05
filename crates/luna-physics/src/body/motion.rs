@@ -84,6 +84,17 @@ impl MotionProperties {
         self.island_index
     }
 
+    /// How long the body has stayed within the sleep movement tolerance (s).
+    pub fn sleep_test_timer(&self) -> f32 {
+        self.sleep_test_timer
+    }
+
+    /// The spheres the 3 sleep test points stayed in since the timer started, with centers
+    /// relative to the returned offset.
+    pub fn sleep_test_spheres(&self) -> (RVec3, [Sphere; 3]) {
+        (self.sleep_test_offset, self.sleep_test_spheres)
+    }
+
     pub fn allow_sleeping(&self) -> bool {
         self.allow_sleeping
     }

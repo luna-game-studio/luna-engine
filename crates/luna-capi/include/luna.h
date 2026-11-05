@@ -581,6 +581,15 @@ LunaStatus luna_physics_get_body(struct LunaApp *app,
 // `app` must be a live App.
 LunaStatus luna_physics_set_gravity(struct LunaApp *app, float x, float y, float z);
 
+// Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw`
+// settings (`{"enabled": true, "contacts": true}`; fields left out keep their value). It draws
+// into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values,
+// which change nothing.
+//
+// # Safety
+// `app` must be a live App; `json` must point to `len` bytes.
+LunaStatus luna_physics_set_debug_draw(struct LunaApp *app, const char *json, size_t len);
+
 // Applies an impulse (N·s) at the center of mass of a dynamic body and wakes it.
 // `LUNA_ERR_INVALID` for entities without a dynamic body.
 //

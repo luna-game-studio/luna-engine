@@ -1363,6 +1363,7 @@ dependencies = [
 name = "luna-physics-module"
 version = "0.1.0"
 dependencies = [
+ "glam",
  "luna-app",
  "luna-ecs",
  "luna-physics",

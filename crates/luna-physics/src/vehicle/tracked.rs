@@ -66,6 +66,8 @@ pub struct TrackedVehicleController {
     engine: VehicleEngine,
     transmission: VehicleTransmission,
     tracks: [VehicleTrack; 2],
+    /// Where (body space) and how big the RPM meter is drawn.
+    rpm_meter: (crate::math::Vec3A, f32),
 }
 
 impl TrackedVehicleController {
@@ -82,6 +84,7 @@ impl TrackedVehicleController {
             engine: VehicleEngine::new(settings.engine.clone()),
             transmission: VehicleTransmission::new(settings.transmission.clone()),
             tracks: settings.tracks.clone().map(VehicleTrack::new),
+            rpm_meter: (crate::math::Vec3A::Y, 0.5),
         }
     }
 
@@ -433,5 +436,17 @@ impl VehicleController for TrackedVehicleController {
         for t in &mut self.tracks {
             inp.read(&mut t.angular_velocity);
         }
+    }
+}
+
+impl TrackedVehicleController {
+    /// Places the RPM meter debug drawing shows at `position` (body space), `size` across.
+    pub fn set_rpm_meter(&mut self, position: crate::math::Vec3A, size: f32) {
+        self.rpm_meter = (position, size);
+    }
+
+    /// Position (body space) and size of the drawn RPM meter.
+    pub fn rpm_meter(&self) -> (crate::math::Vec3A, f32) {
+        self.rpm_meter
     }
 }

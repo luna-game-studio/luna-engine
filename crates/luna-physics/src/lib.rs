@@ -11,6 +11,7 @@ pub mod character;
 pub mod collision;
 pub mod constraints;
 pub mod contact;
+pub mod debug;
 mod disjoint;
 pub mod geometry;
 mod island;
