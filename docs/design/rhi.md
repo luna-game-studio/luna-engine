@@ -36,8 +36,8 @@ Object-safe, `Send + Sync` (the `Device` lives in the World as a resource). All 
 | Create | `create_buffer`, `create_texture`, `create_texture_view`, `create_sampler`, `create_shader`, `create_bind_group_layout`, `create_pipeline_layout`, `create_bind_group`, `create_compute_pipeline`, `create_render_pipeline`, `create_query_set` |
 | Update | `update_bind_group(group, &[BindGroupWrite])` (binding array slots) |
 | Destroy | `destroy(AnyHandle)` |
-| Host transfer | `write_buffer(buffer, offset, &[u8])`, `write_texture(TextureRegion, &[u8], bytes_per_row)`, `read_buffer(buffer, offset, size) -> Vec<u8>` (blocking) |
-| Work | `submit(&CommandList)`, `wait_idle()` |
+| Host transfer | `write_buffer(buffer, offset, &[u8])`, `write_texture(TextureRegion, &[u8], bytes_per_row)`, `read_buffer(buffer, offset, size) -> Vec<u8>` (blocking), `read_buffer_async(buffer, offset, size) -> PendingRead` |
+| Work | `submit(&CommandList)`, `wait_idle()`, `poll()` (delivers finished async reads without waiting) |
 | Present | `create_surface(Box<dyn SurfaceWindow>)`, `configure_surface(surface, SurfaceConfig) -> TextureFormat`, `acquire_frame(surface) -> SurfaceFrame`, `present(surface)` |
 
 `Device` derefs to `dyn Backend` and adds an inherent `submit` that runs `CommandList::validate(&capabilities)` first, so structural rules hold on every backend.
@@ -46,7 +46,8 @@ Object-safe, `Send + Sync` (the `Device` lives in the World as a resource). All 
 
 - `write_buffer` / `write_texture` take effect before the next `submit` and are visible to it (WebGPU `queue.writeBuffer`; Vulkan: staging copy plus a barrier owned by the backend).
 - `write_texture` leaves the written subresources in `CopyDst`; the caller transitions them from there.
-- `read_buffer` waits for all submitted work, then copies. It needs `COPY_SRC` usage. It blocks, so it is unavailable on wasm32 (`RhiError::Unsupported`). Async readback is a later addition.
+- `read_buffer` waits for all submitted work, then copies. It needs `COPY_SRC` usage. It blocks, so it is unavailable on wasm32 (`RhiError::Unsupported`).
+- `read_buffer_async` queues the copy after the work submitted so far and returns at once; the bytes land in the `PendingRead` (`take()` returns them once) during a later `poll` natively, or a browser task on wasm32, where it is the only readback. wgpu copies into a staging buffer and maps it; Vulkan copies into a host-visible staging buffer and `poll` delivers it once the timeline semaphore passed the copy's submission; the null backend (the trait default) reads at once.
 - Offsets and sizes of buffer writes, reads, copies and clears are multiples of 4. `bytes_per_row` of buffer↔texture copies is a multiple of 256 (WebGPU rule, adopted for both backends).
 
 ## Resources
@@ -132,7 +133,7 @@ Render paths derived from capabilities: see `docs/research/virtual-geometry.md` 
 
 ## Testing
 
-- `luna_rhi::conformance` holds backend-generic checks, each a `conformance::Check = fn(&mut Device)` and listed in `conformance::ALL`: buffer round trip, compute writes a storage buffer, dispatch indirect with GPU-written arguments, triangle render-to-texture with pixel readback, multi-draw indirect with vertex pulling and a zeroed (culled) argument slot, draw indirect count reading its count from a buffer (skipped without the capability), `R32Uint` color target with reverse-Z depth and an all-ones integer clear, pass timestamps (skipped without the capability), a render target sampled by compute and then copied (layout sequence), a `write_texture` upload sampled by compute, a dynamic uniform offset set before the pipeline, and (skipped without `bindless`) a partially bound storage buffer array read with per-invocation indices from a buffer, a sampled texture array plus sampler array sampled with such indices, and `update_bind_group` replacing one slot and filling an unbound one between two submits. The WebGPU and Vulkan backends run the same functions.
+- `luna_rhi::conformance` holds backend-generic checks, each a `conformance::Check = fn(&mut Device)` and listed in `conformance::ALL`: buffer round trip, compute writes a storage buffer, dispatch indirect with GPU-written arguments, triangle render-to-texture with pixel readback, multi-draw indirect with vertex pulling and a zeroed (culled) argument slot, draw indirect count reading its count from a buffer (skipped without the capability), `R32Uint` color target with reverse-Z depth and an all-ones integer clear, pass timestamps (skipped without the capability), a render target sampled by compute and then copied (layout sequence), a `write_texture` upload sampled by compute, a dynamic uniform offset set before the pipeline, and (skipped without `bindless`) a partially bound storage buffer array read with per-invocation indices from a buffer, a sampled texture array plus sampler array sampled with such indices, and `update_bind_group` replacing one slot and filling an unbound one between two submits. The WebGPU and Vulkan backends run the same functions. Two async readback checks run beside them: `async_readback_after_submitted_work` (also on the null backend) and `async_readback_does_not_wait_for_the_gpu` (nothing delivered before a poll; GPU backends only).
 - The checks follow WebGPU usage scopes. Example: a buffer written as storage and then read as indirect arguments must not be bound as storage in the dispatch that reads it, so writer and reader get separate bind groups.
 - WebGPU backend tests run natively on wgpu+Vulkan with WebGPU limits on whatever adapter wgpu picks; the binding array checks run on `webgpu_native_extended()` (B580, lavapipe with `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`). Without an adapter they print a skip message and pass.
 - Vulkan backend tests (`--features vulkan`) run the conformance checks plus capability, shader and barrier-error checks on the default Vulkan device (B580 here) and on lavapipe; without a Vulkan 1.3 device they print a skip message and pass. Error-level debug-utils messages (validation layer, when installed) fail the test.
@@ -140,4 +141,4 @@ Render paths derived from capabilities: see `docs/research/virtual-geometry.md` 
 
 ## Out of v1
 
-MSAA, viewport/scissor commands, immediates/push constants, stencil, mesh-shader commands, async compute queue, async readback, render bundles, barrier state validation in the null backend.
+MSAA, viewport/scissor commands, immediates/push constants, stencil, mesh-shader commands, async compute queue, render bundles, barrier state validation in the null backend.
