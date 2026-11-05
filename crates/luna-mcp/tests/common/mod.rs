@@ -1,0 +1,175 @@
+#![allow(dead_code)]
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use luna_mcp::catalog::CapabilityDesc;
+use luna_mcp::link::{Catalog, EngineLink, LinkConfig};
+use serde_json::{Value, json};
+use tokio::sync::{Notify, mpsc};
+use tokio_tungstenite::tungstenite::Message;
+
+pub fn docs_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs")
+}
+
+pub fn catalog_json() -> Value {
+    json!([
+        {
+            "id": "ecs.spawn",
+            "title": "Spawn entity",
+            "summary": "Create an entity with the given components and return its id.",
+            "description": "Spawns one entity. Components are given by name with field values.",
+            "keywords": ["create", "entity", "new"],
+            "input_schema": {
+                "type": "object",
+                "required": ["components"],
+                "properties": {
+                    "components": {"type": "object", "description": "Component name to field values."}
+                }
+            },
+            "output_schema": {"type": "object", "properties": {"entity": {"type": "integer"}}},
+            "effects": "mutating",
+            "idempotent": false,
+            "examples": [{"args": {"components": {"Position": {"x": 0.0, "y": 0.0}}}, "note": "spawn at origin"}],
+            "docs": ["doc:design/ecs.md#entities"]
+        },
+        {
+            "id": "ecs.despawn",
+            "title": "Despawn entity",
+            "summary": "Remove an entity and all its components.",
+            "description": "Despawns one entity by id.",
+            "keywords": ["delete", "remove"],
+            "input_schema": {
+                "type": "object",
+                "required": ["entity"],
+                "properties": {"entity": {"type": "integer", "description": "Entity id from ecs.spawn."}}
+            },
+            "effects": "destructive",
+            "idempotent": true,
+            "examples": [{"args": {"entity": 4294967296u64}, "note": ""}],
+            "docs": []
+        },
+        {
+            "id": "render.set_debug_view",
+            "title": "Set debug view",
+            "summary": "Show one G-Buffer channel or the cluster LOD overlay instead of the lit image.",
+            "description": "Switches the renderer's final output.",
+            "keywords": ["gbuffer", "visualize"],
+            "input_schema": {
+                "type": "object",
+                "required": ["view"],
+                "properties": {"view": {"type": "string", "enum": ["lit", "albedo", "normal", "clusters"], "description": "Which channel to show."}}
+            },
+            "effects": "mutating",
+            "idempotent": true,
+            "examples": [{"args": {"view": "normal"}, "note": "show normals"}],
+            "docs": []
+        }
+    ])
+}
+
+pub fn catalog() -> Vec<CapabilityDesc> {
+    serde_json::from_value(catalog_json()).unwrap()
+}
+
+/// An engine stand-in that speaks the engine-link protocol over a real WebSocket.
+/// `ecs.spawn` answers `{"entity": 42}`, `ecs.despawn` fails with invalid params,
+/// and `test.hang` never answers.
+pub struct FakeEngine {
+    notify: mpsc::UnboundedSender<Value>,
+    catalog: Arc<Mutex<Value>>,
+    pub closed: Arc<Notify>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for FakeEngine {
+    fn drop(&mut self) {
+        self.tasks.iter().for_each(|t| t.abort());
+    }
+}
+
+impl FakeEngine {
+    pub async fn connect(addr: SocketAddr, capabilities: Value) -> FakeEngine {
+        let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+            .await
+            .unwrap();
+        let (mut sink, mut stream) = ws.split();
+        let (notify, mut outbox) = mpsc::unbounded_channel::<Value>();
+        let catalog = Arc::new(Mutex::new(capabilities));
+        let closed = Arc::new(Notify::new());
+        notify
+            .send(json!({"jsonrpc": "2.0", "method": "hello",
+                "params": {"engine_version": "0.1.0", "target": "native", "catalog_version": 1}}))
+            .unwrap();
+        let reply = notify.clone();
+        let served = catalog.clone();
+        let on_close = closed.clone();
+        let writer = tokio::spawn(async move {
+            while let Some(msg) = outbox.recv().await {
+                if sink.send(Message::text(msg.to_string())).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let reader = tokio::spawn(async move {
+            while let Some(Ok(Message::Text(text))) = stream.next().await {
+                let req: Value = serde_json::from_str(&text).unwrap();
+                let id = req["id"].clone();
+                let response = match req["method"].as_str().unwrap() {
+                    "catalog" => json!({"jsonrpc": "2.0", "id": id,
+                        "result": {"version": 1, "capabilities": served.lock().unwrap().clone()}}),
+                    "invoke" => match req["params"]["id"].as_str().unwrap() {
+                        "ecs.spawn" => {
+                            json!({"jsonrpc": "2.0", "id": id, "result": {"value": {"entity": 42}}})
+                        }
+                        "test.hang" => continue,
+                        other => json!({"jsonrpc": "2.0", "id": id,
+                            "error": {"code": -32602, "message": format!("{other}: missing field `entity`")}}),
+                    },
+                    other => panic!("unexpected method {other}"),
+                };
+                reply.send(response).unwrap();
+            }
+            on_close.notify_one();
+        });
+        FakeEngine {
+            notify,
+            catalog,
+            closed,
+            tasks: vec![writer, reader],
+        }
+    }
+
+    pub fn change_catalog(&self, capabilities: Value) {
+        *self.catalog.lock().unwrap() = capabilities;
+        self.notify
+            .send(json!({"jsonrpc": "2.0", "method": "catalog_changed", "params": {"version": 2}}))
+            .unwrap();
+    }
+}
+
+pub async fn wait_for_catalog(link: &EngineLink, pred: impl Fn(&Catalog) -> bool) -> Arc<Catalog> {
+    let mut rx = link.watch_catalog();
+    let found = tokio::time::timeout(
+        Duration::from_secs(5),
+        rx.wait_for(|c| c.as_ref().is_some_and(|c| pred(c))),
+    )
+    .await
+    .expect("catalog did not arrive")
+    .unwrap();
+    found.clone().unwrap()
+}
+
+pub async fn bind_link(timeout: Duration) -> EngineLink {
+    EngineLink::bind(LinkConfig {
+        port: 0,
+        invoke_timeout: timeout,
+        ..LinkConfig::default()
+    })
+    .await
+    .unwrap()
+}

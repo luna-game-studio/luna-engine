@@ -66,6 +66,9 @@ The set of Capabilities currently registered by enabled Modules.
 **MCP Bridge**:
 The native process that speaks MCP to the agent and forwards Capability invocations to a running engine.
 
+**Engine Link**:
+The WebSocket connection a running engine opens to the MCP Bridge; the Bridge fetches the Capability Catalog and invokes Capabilities over it.
+
 ## Rendering
 
 **RHI**:
