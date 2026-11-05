@@ -291,6 +291,60 @@ fn internal_edge_removal_shows_accepted_faces_and_the_voided_edge_hit_it_drops()
     assert_eq!(c.w.num_contact_constraints(), 1);
 }
 
+/// A flat 8 x 8 height field at (10, 0, 0) and a box resting on it at (13.5, 0.49, 3.5).
+fn box_on_height_field() -> Ctx {
+    use crate::shape::HeightFieldShapeSettings;
+    let mut c = Ctx::default();
+    let samples = [0.0; 64];
+    let hf = HeightFieldShapeSettings::new(&samples, Vec3A::ZERO, Vec3A::ONE, 8)
+        .create()
+        .unwrap();
+    c.create_shape_body(
+        hf,
+        Vec3A::new(10.0, 0.0, 0.0),
+        Quat::IDENTITY,
+        MotionType::Static,
+        MotionQuality::Discrete,
+        layers::NON_MOVING,
+        Activation::DontActivate,
+    );
+    c.create_box(
+        Vec3A::new(13.5, 0.49, 3.5),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+        layers::MOVING,
+        Vec3A::splat(0.5),
+    );
+    c
+}
+
+#[test]
+fn a_height_field_walk_shows_the_boxes_it_tests_and_the_triangles_it_visits() {
+    let mut c = box_on_height_field();
+    let d = drawing(
+        &mut c,
+        StepDrawSettings {
+            height_field_walk: true,
+            ..Default::default()
+        },
+    );
+    let in_height_field = |p: Vec3A| {
+        (10.0..=17.0).contains(&p.x) && (0.0..=7.0).contains(&p.z) && p.y.abs() < 1e-5
+    };
+    // The triangles visited lie in the height field, around the box.
+    let white = lines_of(&d, Color::WHITE);
+    assert!(!white.is_empty() && white.len() % 3 == 0);
+    assert!(white.iter().all(|l| in_height_field(l.0) && in_height_field(l.1)));
+    assert!(white.iter().any(|l| (l.0 - Vec3A::new(13.5, 0.0, 3.5)).length() < 1.5));
+    // The grid cells and quarter blocks tested, as boxes in the height field.
+    for color in [Color::GREEN, Color::YELLOW] {
+        let boxes = lines_of(&d, color);
+        assert!(!boxes.is_empty() && boxes.len() % 12 == 0, "{color:?}");
+        assert!(boxes.iter().all(|l| in_height_field(l.0)), "{color:?}");
+    }
+    assert!(d.triangles.is_empty() && d.texts.is_empty());
+}
+
 #[test]
 fn drawing_is_kept_until_the_next_update_and_gone_when_turned_off() {
     let mut c = box_on_floor();

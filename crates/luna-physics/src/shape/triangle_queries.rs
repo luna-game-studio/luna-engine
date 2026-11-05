@@ -13,7 +13,8 @@ use crate::collision::{
 use crate::geometry::aabox4::{Bounds4, mask_to_distances};
 use crate::geometry::ray::{RayInvDirection, ray_triangle};
 use crate::geometry::{AABox, OrientedBox};
-use crate::math::{Affine3A, Quat, Vec3A, Vec4, inverse_rotation_translation};
+use crate::debug::Color;
+use crate::math::{Affine3A, Quat, Vec3A, Vec4, inverse_rotation_translation, to_rvec3, to_vec3a};
 use crate::shape::{
     Shape, ShapeSubType, SphereShape, SubShapeId, SubShapeIdCreator, TriangleSink, scale_helpers,
 };
@@ -31,6 +32,76 @@ pub(crate) trait TriangleVisitor {
     fn visit_triangle(&mut self, v: [Vec3A; 3], active_edges: u8, id: SubShapeId);
     /// True when no better hit can be found anymore.
     fn should_abort(&self) -> bool;
+    /// 4 boxes a height field walk is about to test: of its quarter blocks (`leaf`) or of its
+    /// grid cells.
+    fn draw_bounds(&self, _bounds: &Bounds4, _leaf: bool) {}
+}
+
+fn draws_walk(s: &crate::debug::StepDrawSettings) -> bool {
+    s.height_field_walk
+}
+
+/// Passes a height field walk on to `inner` and draws it: the boxes tested and the triangles
+/// visited, placed by `transform` (unscaled shape space to the query's space).
+struct DrawWalk<'a, V> {
+    inner: &'a mut V,
+    transform: Affine3A,
+}
+
+impl<V: TriangleVisitor> TriangleVisitor for DrawWalk<'_, V> {
+    fn test_bounds(&self, bounds: &Bounds4) -> Vec4 {
+        self.inner.test_bounds(bounds)
+    }
+    fn early_out(&self) -> f32 {
+        self.inner.early_out()
+    }
+    fn visit_triangle(&mut self, v: [Vec3A; 3], active_edges: u8, id: SubShapeId) {
+        crate::debug::query_draw(draws_walk, |r, base| {
+            let [a, b, c] = v.map(|p| base + to_rvec3(self.transform.transform_point3a(p)));
+            r.draw_wire_triangle(a, b, c, Color::WHITE);
+        });
+        self.inner.visit_triangle(v, active_edges, id);
+    }
+    fn should_abort(&self) -> bool {
+        self.inner.should_abort()
+    }
+    fn draw_bounds(&self, bounds: &Bounds4, leaf: bool) {
+        let invalid = bounds.invalid_mask();
+        let color = if leaf { Color::YELLOW } else { Color::GREEN };
+        crate::debug::query_draw(draws_walk, |r, base| {
+            let m = Affine3A::from_translation(to_vec3a(base).into()) * self.transform;
+            for i in (0..4).filter(|i| invalid & (1 << i) == 0) {
+                let b = AABox::new(
+                    Vec3A::new(bounds.min_x[i], bounds.min_y[i], bounds.min_z[i]),
+                    Vec3A::new(bounds.max_x[i], bounds.max_y[i], bounds.max_z[i]),
+                );
+                r.draw_wire_box_transformed(&m, &b, color);
+            }
+        });
+    }
+}
+
+/// Walks the triangles of `shape` for `visitor`. While the query running on this thread draws
+/// height field walks, a height field's walk is drawn, placed by `transform` and `scale`.
+fn walk<T: WalkTriangles, V: TriangleVisitor>(
+    shape: &T,
+    id_creator: SubShapeIdCreator,
+    visitor: &mut V,
+    transform: &Affine3A,
+    scale: Vec3A,
+) {
+    if shape.sub_type() == ShapeSubType::HeightField && crate::debug::query_draws(draws_walk) {
+        let transform = *transform * Affine3A::from_scale(scale.into());
+        shape.walk_triangles(
+            id_creator,
+            &mut DrawWalk {
+                inner: visitor,
+                transform,
+            },
+        );
+    } else {
+        shape.walk_triangles(id_creator, visitor);
+    }
 }
 
 /// A shape made of triangles that can walk them for a visitor.
@@ -278,14 +349,12 @@ pub(crate) fn collide_convex_vs<T: WalkTriangles>(
         collector,
     );
     let bounds1 = collider.bounds_of1_in_space_of2();
-    shape2.walk_triangles(
-        id_creator2,
-        &mut CollideConvexVisitor {
-            collider,
-            scale2,
-            bounds1,
-        },
-    );
+    let mut visitor = CollideConvexVisitor {
+        collider,
+        scale2,
+        bounds1,
+    };
+    walk(shape2, id_creator2, &mut visitor, transform2, scale2);
 }
 
 struct CollideSphereVisitor<'a, 'c> {
@@ -342,15 +411,13 @@ pub(crate) fn collide_sphere_vs<T: WalkTriangles>(
         collector,
     );
     let (center, radius_sq) = collider.sphere_in_space_of2();
-    shape2.walk_triangles(
-        id_creator2,
-        &mut CollideSphereVisitor {
-            collider,
-            scale2,
-            center,
-            radius_sq,
-        },
-    );
+    let mut visitor = CollideSphereVisitor {
+        collider,
+        scale2,
+        center,
+        radius_sq,
+    };
+    walk(shape2, id_creator2, &mut visitor, transform2, scale2);
 }
 
 struct CastConvexVisitor<'a, 'c> {
@@ -411,7 +478,7 @@ pub(crate) fn cast_convex_vs<T: WalkTriangles>(
         box_center: bounds.center(),
         box_extent: bounds.extent() + Vec3A::splat(settings.extra_convex_radius),
     };
-    shape.walk_triangles(id_creator2, &mut visitor);
+    walk(shape, id_creator2, &mut visitor, transform2, scale);
 }
 
 struct CastSphereVisitor<'a, 'c> {
@@ -471,7 +538,7 @@ pub(crate) fn cast_sphere_vs<T: WalkTriangles>(
         start,
         radius,
     };
-    shape.walk_triangles(id_creator2, &mut visitor);
+    walk(shape, id_creator2, &mut visitor, transform2, scale);
 }
 
 /// Registers convex shapes (with a sphere fast path) against triangle shape `T` both ways.

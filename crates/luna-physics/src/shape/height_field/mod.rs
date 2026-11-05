@@ -1240,6 +1240,7 @@ impl WalkTriangles for HeightFieldShape {
                     max_y: axis(&bmax, 1),
                     max_z: axis(&bmax, 2),
                 };
+                visitor.draw_bounds(&bounds, true);
                 let (sorted, count) =
                     sort_reverse(self.cull_invalid(visitor, &bounds), visitor.early_out());
                 // Closest first.
@@ -1314,6 +1315,7 @@ impl WalkTriangles for HeightFieldShape {
                     base + (1 << NUM_BITS_XY),
                     base + (1 << NUM_BITS_XY) + 1,
                 ];
+                visitor.draw_bounds(&bounds, false);
                 let (sorted, count) =
                     sort_reverse(self.cull_invalid(visitor, &bounds), visitor.early_out());
                 assert!(top + 4 < STACK_SIZE, "height field walk too deep");
