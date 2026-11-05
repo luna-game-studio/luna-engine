@@ -357,7 +357,7 @@ fn run(world: &mut World, hairs: &mut PhysicsHairs, renderer: &mut Renderer) {
             g.read = None;
             match bytes {
                 Ok(b) => {
-                    g.positions = bytemuck_vec3(&b);
+                    g.positions = vec3s(&b);
                     g.at = Mat4::from_rotation_translation(rotation, position);
                 }
                 Err(err) => hairs.error = Some(format!("hair read back failed: {err}")),
@@ -373,8 +373,11 @@ fn run(world: &mut World, hairs: &mut PhysicsHairs, renderer: &mut Renderer) {
     hairs.error = None;
 }
 
-fn bytemuck_vec3(b: &[u8]) -> Vec<Vec3> {
-    b.chunks_exact(12)
+/// Packed little endian `f32` xyz triples.
+fn vec3s(b: &[u8]) -> Vec<Vec3> {
+    b.as_chunks::<12>()
+        .0
+        .iter()
         .map(|c| {
             let f = |i: usize| f32::from_le_bytes(c[i..i + 4].try_into().unwrap());
             Vec3::new(f(0), f(4), f(8))

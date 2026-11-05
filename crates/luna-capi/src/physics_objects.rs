@@ -379,8 +379,10 @@ pub unsafe extern "C" fn luna_physics_soft_pin(
         let e = live(app, entity)?;
         let raw = bytes(vertices.cast(), count * 4, "vertices")?;
         let list: Vec<u32> = raw
-            .chunks_exact(4)
-            .map(|c| u32::from_ne_bytes(c.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| u32::from_ne_bytes(c))
             .collect();
         let n = pin_soft_body_vertices(&mut app.world, e, &list, pinned != 0)
             .or_else(|e| err(LUNA_ERR_INVALID, e))?;
@@ -432,8 +434,8 @@ pub unsafe extern "C" fn luna_physics_soft_vertices(
             non_null(out_xyz, "out_xyz")?;
             // SAFETY: the caller provides room for `3 * capacity` floats.
             let out = unsafe { std::slice::from_raw_parts_mut(out_xyz, 3 * n) };
-            for (o, p) in out.chunks_exact_mut(3).zip(&v) {
-                o.copy_from_slice(p);
+            for (o, p) in out.as_chunks_mut::<3>().0.iter_mut().zip(&v) {
+                *o = *p;
             }
         }
         put(out_count, v.len(), "out_count")
@@ -656,7 +658,9 @@ pub unsafe extern "C" fn luna_physics_add_group_filter(
         physics_running(app)?;
         let raw = bytes(disabled_pairs.cast(), pair_count * 8, "disabled_pairs")?;
         let pairs: Vec<[u32; 2]> = raw
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|c| {
                 let w = |i: usize| u32::from_ne_bytes(c[i..i + 4].try_into().unwrap());
                 [w(0), w(4)]

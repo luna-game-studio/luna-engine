@@ -401,7 +401,7 @@ pub(crate) fn reapply_vertex_masses(physics: &mut Physics) {
     }
 }
 
-fn object<'a>(physics: &'a Physics, entity: Entity) -> Result<&'a SoftObject, String> {
+fn object(physics: &Physics, entity: Entity) -> Result<&SoftObject, String> {
     physics
         .objects
         .soft_bodies

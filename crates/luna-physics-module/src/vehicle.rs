@@ -178,7 +178,6 @@ fn car(f: &Fields) -> Result<Recipe, String> {
         transmission: transmission(f, d.transmission.clone())?,
         differentials,
         differential_limited_slip_ratio: 1.4,
-        ..d
     };
     let anti_roll_bars = if anti_roll {
         vec![
