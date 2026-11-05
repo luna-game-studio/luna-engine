@@ -471,6 +471,17 @@ impl PhysicsWorld {
                 dynamic_active_index(c.body2()),
             )
         });
+        for &i in self.constraints.active_positions() {
+            let c = self.constraints.at(i);
+            let Some(first) = dynamic_active_index(c.body1()) else {
+                continue;
+            };
+            for &id in c.other_bodies() {
+                if let Some(other) = dynamic_active_index(id) {
+                    islands.link_bodies(first, other);
+                }
+            }
+        }
         islands.link_contacts(&self.contacts.constraints, |c| {
             let (a, b) = dynamic_bodies(c);
             (a.map(active_index), b.map(active_index))
