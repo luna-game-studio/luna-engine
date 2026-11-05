@@ -353,7 +353,10 @@ fn a_height_field_walk_shows_the_boxes_it_tests_and_the_triangles_it_visits() {
     // The grid cells and quarter blocks tested, as boxes in the height field.
     for color in [Color::GREEN, Color::YELLOW] {
         let boxes = lines_of(&d, color);
-        assert!(!boxes.is_empty() && boxes.len().is_multiple_of(12), "{color:?}");
+        assert!(
+            !boxes.is_empty() && boxes.len().is_multiple_of(12),
+            "{color:?}"
+        );
         assert!(boxes.iter().all(|l| in_height_field(l.0)), "{color:?}");
     }
     assert!(d.triangles.is_empty() && d.texts.is_empty());
