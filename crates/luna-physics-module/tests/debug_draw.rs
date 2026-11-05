@@ -124,6 +124,33 @@ fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
 }
 
 #[test]
+fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_world_and_the_bodies() {
+    use luna_physics_module::Physics;
+    let mut app = app();
+    let names = [
+        "mesh_triangle_groups",
+        "step_internal_edge_removal",
+        "step_height_field_walk",
+        "step_submerged_volumes",
+    ];
+    let s = debug_draw(&mut app, json!({"enabled": true}));
+    assert!(names.iter().all(|n| s[n] == false));
+    let on: serde_json::Map<_, _> = names.iter().map(|n| (n.to_string(), json!(true))).collect();
+    let s = debug_draw(&mut app, Value::Object(on));
+    assert!(names.iter().all(|n| s[n] == true));
+    frame(&mut app);
+    let step = app
+        .world
+        .resource::<Physics>()
+        .unwrap()
+        .world
+        .step_draw_settings();
+    assert!(step.internal_edge_removal && step.height_field_walk && step.submerged_volumes);
+    let settings = app.world.resource::<PhysicsDebugDraw>().unwrap().settings;
+    assert!(settings.bodies.draw_mesh_triangle_groups);
+}
+
+#[test]
 fn bad_settings_are_rejected_and_change_nothing() {
     let mut app = app();
     for args in [
