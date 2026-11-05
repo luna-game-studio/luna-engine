@@ -1580,6 +1580,7 @@ impl CharacterVirtual {
 
     /// Slides the shape from `position` with `velocity` for `dt` and returns where it ends up.
     /// With `store_contacts` the contacts found become the active contacts.
+    #[allow(clippy::too_many_arguments)]
     fn move_shape(
         &mut self,
         world: &mut PhysicsWorld,

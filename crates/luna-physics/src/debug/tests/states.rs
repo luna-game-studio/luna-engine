@@ -90,7 +90,7 @@ fn drawn_gjk_finds_the_same_closest_points_and_draws_them() {
         .filter(|l| l.2 == Color::PURPLE)
         .collect();
     assert_eq!(purple.len(), 3);
-    let center = to_vec3a(0.5 * (purple[0].0 + purple[0].1));
+    let center = 0.5 * (purple[0].0 + purple[0].1);
     assert_vec_approx(
         center.with_x(center.x % 6.0),
         Vec3A::new(2.0, 0.0, 0.0),

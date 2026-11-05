@@ -790,7 +790,7 @@ impl PhysicsWorld {
                         let r = &mut self.buffers.drawn;
                         let hit = c.fraction * c.delta_position;
                         draw_body_shape(r, body1, hit, Color::YELLOW);
-                        let slop = c.fraction_plus_slop * c.delta_position;
+                        let slop = ccd.bodies[i].fraction_plus_slop * c.delta_position;
                         draw_body_shape(r, body1, slop, Color::ORANGE);
                         let p2 = c.contact_point_on2;
                         r.draw_arrow(p2, p2 - to_rvec3(c.contact_normal), Color::YELLOW, 0.1);
