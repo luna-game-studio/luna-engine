@@ -4,7 +4,8 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 
 ## Start here
 
-- [Requirements](requirements.md): what the engine must do (R1–R8).
+- [Requirements](requirements.md): what the engine must do (R1–R9).
+- [Checklist](checklist.md): every requirement and Jolt capability with its status, open gaps and their owning tickets, and the final acceptance checks.
 - [Architecture](design/architecture.md): layers, crates and what can be hot-plugged.
 - [Glossary](../GLOSSARY.md): the project's vocabulary.
 - [Module authoring guide](guides/module-authoring.md): how to write a static module, a hot module and its agent capabilities.
