@@ -139,6 +139,15 @@ pub enum Command {
         offset: u64,
         count: u32,
     },
+    /// Up to `max_count` tightly packed 16-byte argument blocks; the GPU reads how many from the
+    /// `u32` at `count_offset` in `count_buffer`. Needs `Capabilities::draw_indirect_count`.
+    DrawIndirectCount {
+        buffer: BufferHandle,
+        offset: u64,
+        count_buffer: BufferHandle,
+        count_offset: u64,
+        max_count: u32,
+    },
     Dispatch {
         x: u32,
         y: u32,

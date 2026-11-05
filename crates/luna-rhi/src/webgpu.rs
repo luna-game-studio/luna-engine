@@ -359,6 +359,19 @@ impl WgpuBackend {
                     offset,
                     count,
                 } => open(&mut render)?.multi_draw_indexed_indirect(buf(buffer)?, offset, count),
+                &Command::DrawIndirectCount {
+                    buffer,
+                    offset,
+                    count_buffer,
+                    count_offset,
+                    max_count,
+                } => open(&mut render)?.multi_draw_indirect_count(
+                    buf(buffer)?,
+                    offset,
+                    buf(count_buffer)?,
+                    count_offset,
+                    max_count,
+                ),
                 &Command::Dispatch { x, y, z } => open(&mut compute)?.dispatch_workgroups(x, y, z),
                 &Command::DispatchIndirect { buffer, offset } => {
                     open(&mut compute)?.dispatch_workgroups_indirect(buf(buffer)?, offset)

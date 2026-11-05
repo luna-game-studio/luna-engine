@@ -180,6 +180,15 @@ impl CommandList {
                         return fail(i, "draw without a render pipeline");
                     }
                 }
+                Command::DrawIndirectCount { .. } => {
+                    needs(Pass::Render, "draw")?;
+                    if !pipeline_set {
+                        return fail(i, "draw without a render pipeline");
+                    }
+                    if !caps.draw_indirect_count {
+                        return fail(i, "draw indirect count is not supported");
+                    }
+                }
                 Command::Dispatch { .. } | Command::DispatchIndirect { .. } => {
                     needs(Pass::Compute, "dispatch")?;
                     if !pipeline_set {

@@ -383,6 +383,17 @@ impl NullBackend {
             } => self
                 .range(*b, *offset, 20 * *count as u64, BufferUsage::INDIRECT)
                 .map(drop),
+            Command::DrawIndirectCount {
+                buffer: b,
+                offset,
+                count_buffer,
+                count_offset,
+                max_count,
+            } => {
+                self.range(*b, *offset, 16 * *max_count as u64, BufferUsage::INDIRECT)?;
+                self.range(*count_buffer, *count_offset, 4, BufferUsage::INDIRECT)
+                    .map(drop)
+            }
             Command::DispatchIndirect { buffer: b, offset } => {
                 self.range(*b, *offset, 12, BufferUsage::INDIRECT).map(drop)
             }

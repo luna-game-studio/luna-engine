@@ -49,6 +49,11 @@ fn draw_indirect_pulls_vertices_from_storage() {
 }
 
 #[test]
+fn draw_indirect_count_reads_the_draw_count_from_a_buffer() {
+    on_gpu(conformance::draw_indirect_count_reads_the_draw_count_from_a_buffer);
+}
+
+#[test]
 fn r32uint_color_target_with_depth() {
     on_gpu(conformance::r32uint_color_target_with_depth);
 }
