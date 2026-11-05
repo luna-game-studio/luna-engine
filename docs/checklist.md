@@ -128,8 +128,8 @@
 
 ### C13 调试绘制与工具（P20，inventory §10.7）
 - [x] DebugRenderer 映射到 luna 渲染器；刚体、约束、骨骼、载具、软体的绘制；录制与回放 — #48
-- [x] 步进中的调试绘制（接触点、支撑面、接触点归约、接触流形、LinearCast）、角色跟踪绘制 — #53
-- [x] 其余 Jolt 调试绘制开关：内部边消除、高度场遍历、浸没体积、GJK/EPA/凸包构建过程、Mesh 三角形分组 — #56
+- [x] 步进中的调试绘制（接触点、支撑面、接触点归约、接触流形、LinearCast）、角色跟踪绘制、GJK/EPA/凸包构建过程绘制、叠加层调试三角形投射阴影 — #53
+- [x] 其余 Jolt 调试绘制开关：内部边消除、高度场遍历、浸没体积、Mesh 三角形分组 — #56
 
 ### C14 头发（P21，inventory §10.9）
 - [x] GPU 上的 Cosserat 头发，跑在 luna-rhi compute 上（wgpu、Vulkan；与 Jolt CPU compute 后端对照）— #49
