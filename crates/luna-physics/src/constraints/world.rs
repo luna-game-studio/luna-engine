@@ -3,8 +3,10 @@
 use rayon::prelude::*;
 
 use crate::body::{Body, BodyId, BodyManager};
+use crate::constraints::body::constraint_body;
 use crate::constraints::{
-    Constraint, ConstraintBody, ConstraintId, ConstraintManager, TwoBodyConstraintSettings,
+    Constraint, ConstraintBody, ConstraintId, ConstraintManager, OtherBodies,
+    TwoBodyConstraintSettings,
 };
 use crate::disjoint::{BodySlots, DisjointSlice};
 use crate::island::SolverSteps;
@@ -95,15 +97,14 @@ impl PhysicsWorld {
         let bodies = &self.bodies;
         let body = |id| body_or_world(bodies, id).expect("constraint bodies exist");
         self.constraints.gather_active(|c| {
-            let (b1, b2) = (body(c.body1()), body(c.body2()));
             c.is_active()
-                && (b1.is_active() || b2.is_active())
-                && (b1.is_dynamic() || b2.is_dynamic())
+                && all_bodies(c).any(|id| body(id).is_active())
+                && all_bodies(c).any(|id| body(id).is_dynamic())
         });
         let to_activate = &mut self.buffers.to_activate;
         to_activate.clear();
         for c in self.constraints.active() {
-            for b in [body(c.body1()), body(c.body2())] {
+            for b in all_bodies(c).map(body) {
                 if b.is_dynamic() && !b.is_active() {
                     to_activate.push(b.id());
                 }
@@ -117,10 +118,16 @@ impl PhysicsWorld {
                 let b = body_or_world(bodies, id).unwrap();
                 !b.is_dynamic() || b.is_active()
             };
-            self.constraints
-                .retain_active(|c| awake(c.body1()) && awake(c.body2()));
+            self.constraints.retain_active(|c| all_bodies(c).all(awake));
         }
     }
+}
+
+/// Body 1, body 2 and the other bodies of a constraint.
+fn all_bodies(c: &dyn Constraint) -> impl Iterator<Item = BodyId> + '_ {
+    [c.body1(), c.body2()]
+        .into_iter()
+        .chain(c.other_bodies().iter().copied())
 }
 
 /// A body, or the fixed world body for `BodyId::INVALID`.
@@ -150,7 +157,7 @@ pub(crate) fn setup_velocity_constraints(
                 c.update_linked_bodies(bodies);
                 let b1 = body_or_world(bodies, c.body1()).unwrap();
                 let b2 = body_or_world(bodies, c.body2()).unwrap();
-                c.setup_velocity_constraint(b1, b2, dt);
+                c.setup_velocity_constraint_with_others(b1, b2, bodies, dt);
             }
         });
 }
@@ -193,41 +200,44 @@ impl<'a> ConstraintSolver<'a> {
         unsafe { &**self.constraints.get(self.active[item as usize] as usize) }
     }
 
-    /// # Safety
-    /// A dynamic body is only passed to the task that owns its island.
-    unsafe fn body(&self, id: BodyId) -> ConstraintBody<'a> {
-        if !id.is_valid() {
-            return ConstraintBody::Fixed(Body::fixed_to_world());
-        }
-        // SAFETY: reading the motion type; nothing changes it during the solve.
-        let dynamic = unsafe { self.bodies.get(id.index()) }.is_dynamic();
-        if dynamic {
-            // SAFETY: the island owning this constraint owns its dynamic bodies.
-            ConstraintBody::Dynamic(unsafe { self.bodies.get_mut(id.index()) })
-        } else {
-            // SAFETY: static and kinematic bodies are only read while solving.
-            ConstraintBody::Fixed(unsafe { self.bodies.get(id.index()) })
-        }
-    }
-
-    /// Runs `f` on every constraint in `order` with its two bodies.
+    /// Runs `f` on every constraint in `order` with its two bodies and its other bodies.
     fn for_each(
         &self,
         order: &[u32],
-        mut f: impl FnMut(&mut dyn Constraint, &mut ConstraintBody, &mut ConstraintBody),
+        mut f: impl FnMut(
+            &mut dyn Constraint,
+            &mut ConstraintBody,
+            &mut ConstraintBody,
+            &mut OtherBodies,
+        ),
     ) {
         for &item in order {
-            // SAFETY: the caller's task owns these items and their dynamic bodies.
+            // SAFETY: the caller's task owns these items and their dynamic bodies (the island
+            // owning a constraint owns its dynamic bodies, other bodies included).
             let c = unsafe { self.get_mut(item) };
-            let (mut b1, mut b2) = unsafe { (self.body(c.body1()), self.body(c.body2())) };
-            f(&mut **c, &mut b1, &mut b2);
+            let (mut b1, mut b2) = unsafe {
+                (
+                    constraint_body(self.bodies, c.body1()),
+                    constraint_body(self.bodies, c.body2()),
+                )
+            };
+            f(
+                &mut **c,
+                &mut b1,
+                &mut b2,
+                &mut OtherBodies::new(self.bodies),
+            );
         }
     }
 
-    /// Active indices of the dynamic bodies item `item` moves.
+    /// Active indices of the dynamic bodies item `item` moves; `(None, None)` for a constraint
+    /// with other bodies, which the large island splitter leaves to its non-parallel split.
     pub fn dynamic_bodies(&self, item: u32) -> (Option<u32>, Option<u32>) {
         // SAFETY: only reads; nothing writes constraints while islands are built.
         let c = unsafe { self.get(item) };
+        if !c.other_bodies().is_empty() {
+            return (None, None);
+        }
         let index = |id: BodyId| {
             if !id.is_valid() {
                 return None;
@@ -259,16 +269,16 @@ impl<'a> ConstraintSolver<'a> {
     }
 
     pub fn warm_start(&self, order: &[u32], ratio: f32) {
-        self.for_each(order, |c, b1, b2| {
-            c.warm_start_velocity_constraint(b1, b2, ratio)
+        self.for_each(order, |c, b1, b2, others| {
+            c.warm_start_velocity_constraint_with_others(b1, b2, others, ratio)
         });
     }
 
     /// One velocity iteration; true if any impulse was applied.
     pub fn solve_velocity(&self, order: &[u32], dt: f32) -> bool {
         let mut any = false;
-        self.for_each(order, |c, b1, b2| {
-            any |= c.solve_velocity_constraint(b1, b2, dt)
+        self.for_each(order, |c, b1, b2, others| {
+            any |= c.solve_velocity_constraint_with_others(b1, b2, others, dt)
         });
         any
     }
@@ -276,8 +286,8 @@ impl<'a> ConstraintSolver<'a> {
     /// One position iteration; true if any body was moved.
     pub fn solve_position(&self, order: &[u32], dt: f32, baumgarte: f32) -> bool {
         let mut any = false;
-        self.for_each(order, |c, b1, b2| {
-            any |= c.solve_position_constraint(b1, b2, dt, baumgarte)
+        self.for_each(order, |c, b1, b2, others| {
+            any |= c.solve_position_constraint_with_others(b1, b2, others, dt, baumgarte)
         });
         any
     }

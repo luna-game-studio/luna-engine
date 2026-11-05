@@ -187,7 +187,6 @@ impl IslandBuilder {
     }
 
     /// Puts two active bodies in the same island. Safe to call from many threads at once.
-    #[cfg(test)]
     pub fn link_bodies(&self, first: u32, second: u32) {
         link(&self.links, first, second);
     }

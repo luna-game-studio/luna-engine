@@ -108,9 +108,9 @@
 - [x] 角色的 SaveState/RestoreState — #42
 
 ### C10 载具（P16，inventory §7）
-- [ ] VehicleConstraint 与步进监听器、车轮、悬挂、碰撞检测器（射线、球、圆柱）— #44
-- [ ] WheeledVehicleController（引擎、自动/手动变速器、离合、差速器含限滑、防倾杆、轮胎摩擦曲线）— #44
-- [ ] Motorcycle、Tracked — #44
+- [x] VehicleConstraint 与步进监听器、车轮、悬挂、碰撞检测器（射线、球、圆柱）— #44
+- [x] WheeledVehicleController（引擎、自动/手动变速器、离合、差速器含限滑、防倾杆、轮胎摩擦曲线）— #44
+- [x] Motorcycle、Tracked — #44
 
 ### C11 骨骼与布娃娃（P17，inventory §9）
 - [x] Skeleton、SkeletonPose、SkeletalAnimation、SkeletonMapper — #45
@@ -150,7 +150,8 @@
 | 骨骼姿态（`SkeletonPose::Draw`）和布娃娃的调试绘制 | #45 | #48 |
 | 碰撞层只在模块加载时读取，没有运行时修改的能力；碰撞组过滤器只能从 Rust 注册；`LunaPhysicsBodyDesc` 缺少自由度、碰撞组、步数覆盖字段 | #50 | #51 |
 | 软体蒙皮状态不保存；软体没有浮力 | #42 | #47 |
-| 用户约束、载具约束、路径约束的设置不能序列化（`from_physics_world` 跳过路径约束） | #42 | #44（载具）、#51（路径、用户约束） |
+| 用户约束、载具约束（含控制器设置）、路径约束的设置不能序列化（`from_physics_world` 跳过路径约束）；Jolt 能序列化 VehicleConstraintSettings | #42 #44 | #51 |
+| 载具在落地时有约 1e-5 rad 的侧倾、Jolt 没有，9 秒后横向差 1.2 cm；原因未证实（疑为 FMA） | #44 | #51 |
 | `fix_invalid_scales` 只报告不修复 | #42 | #51 |
 | Mesh、HeightField、Plane 的浸没体积为 0 | #42 | #51 |
 

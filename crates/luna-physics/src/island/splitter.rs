@@ -56,7 +56,8 @@ impl IslandSplits {
                     m.fetch_or(1 << split, Relaxed);
                     split
                 }
-                (None, None) => unreachable!("a constraint moves a dynamic body"),
+                // A constraint with bodies the masks do not track.
+                (None, None) => NON_PARALLEL_SPLIT as u32,
             }
         };
         let mut contact_counts = [0u32; NUM_SPLITS];
