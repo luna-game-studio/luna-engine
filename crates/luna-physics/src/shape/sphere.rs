@@ -80,6 +80,21 @@ impl SphereShape {
 
 impl Shape for SphereShape {
     convex_shape_common!(ShapeSubType::Sphere);
+    fn collide_soft_body_vertices(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [crate::soft_body::SoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        super::soft_body_vertices::sphere(
+            self,
+            com_transform,
+            scale,
+            vertices,
+            colliding_shape_index,
+        );
+    }
 
     fn local_bounds(&self) -> AABox {
         AABox::from_center_radius(Vec3A::ZERO, self.radius)

@@ -77,6 +77,20 @@ impl DecoratedShape for ScaledShape {
 }
 
 impl Shape for ScaledShape {
+    fn collide_soft_body_vertices(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [crate::soft_body::SoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        self.inner.collide_soft_body_vertices(
+            com_transform,
+            scale * self.scale,
+            vertices,
+            colliding_shape_index,
+        );
+    }
     fn shape_type(&self) -> ShapeType {
         ShapeType::Decorated
     }

@@ -1,5 +1,6 @@
-//! Soft body tests: the reference engine's soft body tests that need no rigid body collision or
-//! skinning, acceptance scenes, grouping invariants and determinism across thread counts.
+//! Soft body tests: the reference engine's soft body tests, acceptance scenes, cross-checks
+//! against the reference engine, queries, grouping invariants and determinism across thread
+//! counts.
 
 use std::sync::Arc;
 
@@ -11,6 +12,9 @@ use crate::shape::BoxShape;
 use crate::step::tests::Ctx;
 use crate::test_util::{assert_approx, assert_vec_approx};
 
+mod acceptance;
+mod collision;
+mod queries;
 mod scenes;
 
 /// A cloth in the XZ plane with faces pointing up, like the reference tests build it.
@@ -512,14 +516,22 @@ fn a_restored_soft_body_state_simulates_the_same_again() {
             add_soft_body(&mut c, &sb)
         })
         .collect();
-    for _ in 0..10 {
+    // The first body is skinned to a joint that rises every step (hard skinned at first).
+    let skin = |c: &mut Ctx, step: u32| {
+        let joint = glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.01 * step as f32, 0.0));
+        c.w.skin_soft_body_vertices(bodies[0], &[joint], step == 0);
+    };
+    skin(&mut c, 0);
+    for i in 0..10 {
+        skin(&mut c, i);
         c.simulate_single_step();
     }
     let mut state = StateRecorder::new();
     c.w.save_state(&mut state, StateRecorderState::ALL, None);
 
     let simulate_and_record = |c: &mut Ctx| {
-        for _ in 10..30 {
+        for i in 10..30 {
+            skin(c, i);
             c.simulate_single_step();
         }
         let mut result = Vec::new();
