@@ -1,6 +1,10 @@
 //! Four axis aligned boxes in SoA form (one `Vec4` per axis and side), tested together.
 //! Bounding volume trees (broadphase, mesh, height field) use them for their child boxes.
 
+// `Vec4` comparisons give a `BVec4` when glam runs without SIMD.
+#[cfg(feature = "cross-platform-deterministic")]
+use glam::BVec4 as BVec4A;
+#[cfg(not(feature = "cross-platform-deterministic"))]
 use glam::BVec4A;
 
 use crate::geometry::ray::RayInvDirection;

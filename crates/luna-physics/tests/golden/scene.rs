@@ -13,8 +13,8 @@ use luna_physics::character::{
 };
 use luna_physics::constraints::{
     AnyConstraintSettings, ConstraintId, DistanceConstraintSettings, HingeConstraint,
-    HingeConstraintSettings, MotorSettings, MotorState, PointConstraintSettings,
-    SliderConstraint, SliderConstraintSettings, SwingTwistConstraintSettings,
+    HingeConstraintSettings, MotorSettings, MotorState, PointConstraintSettings, SliderConstraint,
+    SliderConstraintSettings, SwingTwistConstraintSettings,
 };
 use luna_physics::layers::{
     BroadPhaseLayer, BroadPhaseLayerInterfaceTable, ObjectLayer, ObjectLayerPairFilterTable,
@@ -22,9 +22,7 @@ use luna_physics::layers::{
 };
 use luna_physics::math::{Quat, RVec3, Vec3, Vec3A, to_rvec3};
 use luna_physics::ragdoll::{RagdollPart, RagdollSettings};
-use luna_physics::shape::{
-    BoxShape, CapsuleShape, OffsetCenterOfMassShape, ShapeRef, SphereShape,
-};
+use luna_physics::shape::{BoxShape, CapsuleShape, OffsetCenterOfMassShape, ShapeRef, SphereShape};
 use luna_physics::skeleton::Skeleton;
 use luna_physics::soft_body::{SoftBodyCreationSettings, SoftBodySharedSettings};
 use luna_physics::vehicle::{
@@ -75,7 +73,13 @@ fn cube(half: f32) -> ShapeRef {
 fn build() -> Scene {
     let mut w = world();
     let floor = Arc::new(BoxShape::new(Vec3A::new(60.0, 1.0, 60.0), 0.0));
-    add(&mut w, floor, Vec3A::new(0.0, -1.0, 0.0), Quat::IDENTITY, MotionType::Static);
+    add(
+        &mut w,
+        floor,
+        Vec3A::new(0.0, -1.0, 0.0),
+        Quat::IDENTITY,
+        MotionType::Static,
+    );
 
     // Box pyramids, hit by fast linear cast bodies and debris.
     for (k, cx) in [-8.0f32, 0.0].into_iter().enumerate() {
@@ -84,7 +88,11 @@ fn build() -> Scene {
             let offset = -0.5 * (n as f32 - 1.0);
             for x in 0..n {
                 for z in 0..n {
-                    let p = Vec3A::new(cx + offset + x as f32, 0.5 + layer as f32, offset + z as f32);
+                    let p = Vec3A::new(
+                        cx + offset + x as f32,
+                        0.5 + layer as f32,
+                        offset + z as f32,
+                    );
                     add(&mut w, cube(0.5), p, Quat::IDENTITY, MotionType::Dynamic);
                 }
             }
@@ -137,7 +145,13 @@ fn build() -> Scene {
     }
 
     // A sled on a slider driven back and forth by a position motor.
-    let sled = add(&mut w, cube(0.4), Vec3A::new(0.0, 0.4, 8.0), Quat::IDENTITY, MotionType::Dynamic);
+    let sled = add(
+        &mut w,
+        cube(0.4),
+        Vec3A::new(0.0, 0.4, 8.0),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+    );
     let slider = SliderConstraintSettings {
         auto_detect_point: true,
         slider_axis1: Vec3A::X,
@@ -155,7 +169,13 @@ fn build() -> Scene {
     let mut prev = BodyId::INVALID;
     for i in 0..12 {
         let p = Vec3A::new(-6.0 + 0.3 * (i as f32 + 0.5), 8.0, -8.0);
-        let link = add(&mut w, Arc::new(SphereShape::new(0.1)), p, Quat::IDENTITY, MotionType::Dynamic);
+        let link = add(
+            &mut w,
+            Arc::new(SphereShape::new(0.1)),
+            p,
+            Quat::IDENTITY,
+            MotionType::Dynamic,
+        );
         let joint = to_rvec3(p - Vec3A::new(0.15, 0.0, 0.0));
         let settings: AnyConstraintSettings = match i % 3 {
             0 => PointConstraintSettings {
@@ -186,7 +206,10 @@ fn build() -> Scene {
     }
 
     // A soft body cube and a pressurized one dropping onto the floor and a pyramid.
-    for (p, pressure) in [(Vec3A::new(4.0, 3.0, -4.0), 0.0), (Vec3A::new(-8.0, 7.0, 0.0), 500.0)] {
+    for (p, pressure) in [
+        (Vec3A::new(4.0, 3.0, -4.0), 0.0),
+        (Vec3A::new(-8.0, 7.0, 0.0), 500.0),
+    ] {
         let mut s = SoftBodyCreationSettings::new(
             Arc::new(SoftBodySharedSettings::create_cube(4, 0.25)),
             to_rvec3(p),
@@ -194,7 +217,8 @@ fn build() -> Scene {
             MOVING,
         );
         s.pressure = pressure;
-        w.create_and_add_soft_body(&s, Activation::Activate).unwrap();
+        w.create_and_add_soft_body(&s, Activation::Activate)
+            .unwrap();
     }
 
     // A ragdoll with motorized swing twist joints, dropped tumbling.
@@ -210,10 +234,34 @@ fn build() -> Scene {
     let lying = Quat::from_rotation_z(0.5 * std::f32::consts::PI);
     let parts = [
         (Vec3A::new(0.0, 0.0, 0.0), lying, 0.15, 0.12, Vec3A::ZERO),
-        (Vec3A::new(0.0, 0.45, 0.0), lying, 0.18, 0.14, Vec3A::new(0.0, 0.25, 0.0)),
-        (Vec3A::new(0.0, 0.85, 0.0), Quat::IDENTITY, 0.02, 0.12, Vec3A::new(0.0, 0.7, 0.0)),
-        (Vec3A::new(-0.12, -0.5, 0.0), Quat::IDENTITY, 0.25, 0.07, Vec3A::new(-0.12, -0.15, 0.0)),
-        (Vec3A::new(0.12, -0.5, 0.0), Quat::IDENTITY, 0.25, 0.07, Vec3A::new(0.12, -0.15, 0.0)),
+        (
+            Vec3A::new(0.0, 0.45, 0.0),
+            lying,
+            0.18,
+            0.14,
+            Vec3A::new(0.0, 0.25, 0.0),
+        ),
+        (
+            Vec3A::new(0.0, 0.85, 0.0),
+            Quat::IDENTITY,
+            0.02,
+            0.12,
+            Vec3A::new(0.0, 0.7, 0.0),
+        ),
+        (
+            Vec3A::new(-0.12, -0.5, 0.0),
+            Quat::IDENTITY,
+            0.25,
+            0.07,
+            Vec3A::new(-0.12, -0.15, 0.0),
+        ),
+        (
+            Vec3A::new(0.12, -0.5, 0.0),
+            Quat::IDENTITY,
+            0.25,
+            0.07,
+            Vec3A::new(0.12, -0.15, 0.0),
+        ),
     ];
     let mut motor = MotorSettings::new(10.0, 1.0, f32::MAX, 200.0);
     motor.set_force_limits(-f32::MAX, f32::MAX);
@@ -261,10 +309,22 @@ fn build() -> Scene {
     // A virtual character walking into the boxes and a rigid character pushing the sled.
     let mut settings = CharacterVirtualSettings::new(Arc::new(CapsuleShape::new(0.5, 0.3)));
     settings.id = CharacterId::new(1);
-    let walker = CharacterVirtual::new(&settings, RVec3::new(-8.0, 0.8, 6.0), Quat::IDENTITY, 0, &mut w);
+    let walker = CharacterVirtual::new(
+        &settings,
+        RVec3::new(-8.0, 0.8, 6.0),
+        Quat::IDENTITY,
+        0,
+        &mut w,
+    );
     let mut settings = CharacterSettings::new(Arc::new(CapsuleShape::new(0.5, 0.3)));
     settings.layer = MOVING;
-    let pusher = Character::new(&settings, RVec3::new(-4.0, 0.8, 8.0), Quat::IDENTITY, 0, &mut w);
+    let pusher = Character::new(
+        &settings,
+        RVec3::new(-4.0, 0.8, 8.0),
+        Quat::IDENTITY,
+        0,
+        &mut w,
+    );
     pusher.add_to_physics_system(&mut w, Activation::Activate);
 
     Scene {
@@ -281,10 +341,19 @@ fn build() -> Scene {
 fn car(w: &mut PhysicsWorld, p: Vec3A) -> ConstraintId {
     let (half_width, half_height, half_length) = (0.9, 0.2, 2.0);
     let shape = Arc::new(OffsetCenterOfMassShape::new(
-        Arc::new(BoxShape::new(Vec3A::new(half_width, half_height, half_length), 0.05)),
+        Arc::new(BoxShape::new(
+            Vec3A::new(half_width, half_height, half_length),
+            0.05,
+        )),
         Vec3A::new(0.0, -half_height, 0.0),
     ));
-    let mut b = BodyCreationSettings::new(shape, to_rvec3(p), Quat::IDENTITY, MotionType::Dynamic, MOVING);
+    let mut b = BodyCreationSettings::new(
+        shape,
+        to_rvec3(p),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+        MOVING,
+    );
     b.override_mass_properties = OverrideMassProperties::CalculateInertia;
     b.mass_properties_override.mass = 1500.0;
     let body = w.create_and_add_body(&b, Activation::Activate).unwrap();
@@ -341,13 +410,19 @@ impl Scene {
     /// Drives the motors, the car and the characters, then steps the world one frame.
     fn step(&mut self, frame: u32) {
         let w = &mut self.w;
-        let hinge = w.constraint_as_mut::<HingeConstraint>(self.motor_hinge).unwrap();
+        let hinge = w
+            .constraint_as_mut::<HingeConstraint>(self.motor_hinge)
+            .unwrap();
         hinge.set_motor_state(MotorState::Velocity);
         hinge.set_target_angular_velocity(3.0);
-        let slider = w.constraint_as_mut::<SliderConstraint>(self.slider).unwrap();
+        let slider = w
+            .constraint_as_mut::<SliderConstraint>(self.slider)
+            .unwrap();
         slider.set_motor_state(MotorState::Position);
         slider.set_target_position(if (frame / 60) % 2 == 0 { 2.5 } else { -2.5 });
-        let vehicle = w.constraint_as_mut::<VehicleConstraint>(self.vehicle).unwrap();
+        let vehicle = w
+            .constraint_as_mut::<VehicleConstraint>(self.vehicle)
+            .unwrap();
         let steer = if (frame / 90) % 2 == 0 { 0.4 } else { -0.4 };
         vehicle
             .controller_as_mut::<WheeledVehicleController>()
@@ -372,7 +447,8 @@ impl Scene {
             &CollideWith::layer(MOVING),
         );
         let pv = self.pusher.linear_velocity(w);
-        self.pusher.set_linear_velocity(Vec3A::new(0.0, pv.y, -1.5), w);
+        self.pusher
+            .set_linear_velocity(Vec3A::new(0.0, pv.y, -1.5), w);
 
         w.update(DT, 1);
         self.pusher.post_simulation(0.05, w);
@@ -394,7 +470,12 @@ impl Scene {
                 }
             }
         }
-        h.reals(self.walker.position().to_array().map(|c| c.to_bits() as u64));
+        h.reals(
+            self.walker
+                .position()
+                .to_array()
+                .map(|c| c.to_bits() as u64),
+        );
         h.floats(&self.walker.rotation().to_array());
         h.floats(&self.walker.linear_velocity().to_array());
         h.0

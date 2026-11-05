@@ -40,7 +40,14 @@ fn features() -> Vec<&'static str> {
 fn build_wasm() -> Option<PathBuf> {
     let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("golden-wasm");
     let out = Command::new(env!("CARGO"))
-        .args(["build", "--release", "-p", "luna-physics", "--example", "golden_state"])
+        .args([
+            "build",
+            "--release",
+            "-p",
+            "luna-physics",
+            "--example",
+            "golden_state",
+        ])
         .args(["--target", WASM_TARGET, "--no-default-features"])
         .arg(format!("--features={}", features().join(",")))
         .arg("--target-dir")
@@ -55,7 +62,11 @@ fn build_wasm() -> Option<PathBuf> {
         }
         panic!("building the wasm32 module failed:\n{stderr}");
     }
-    Some(target_dir.join(WASM_TARGET).join("release/examples/golden_state.wasm"))
+    Some(
+        target_dir
+            .join(WASM_TARGET)
+            .join("release/examples/golden_state.wasm"),
+    )
 }
 
 fn wasm_frame_hashes(module: &Path) -> Vec<u64> {
