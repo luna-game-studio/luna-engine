@@ -521,7 +521,7 @@ impl HeightFieldShape {
     /// inside its buffers.
     pub(in crate::shape) fn is_valid_layout(&self) -> bool {
         let valid = (2..=8).contains(&self.block_size)
-            && self.sample_count % self.block_size == 0
+            && self.sample_count.is_multiple_of(self.block_size)
             && (2..=1 << NUM_BITS_XY).contains(&self.num_blocks())
             && self.sub_shape_id_bits() <= SubShapeId::MAX_BITS
             && (1..=MAX_BITS_PER_SAMPLE).contains(&self.bits_per_sample)
