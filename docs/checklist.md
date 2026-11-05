@@ -146,7 +146,8 @@
 | 物理调试绘制缺 Jolt 的 `MeshShape::sDrawTriangleGroups`、`Shape::sDrawSubmergedVolumes`，以及内部边移除收集器和高度场遍历的编译期调试绘制 | #53 | #56 |
 | ObjectStream 只能写读 `GroupFilterTable` 一种碰撞组过滤器，其他类型不能注册（`GroupFilter` 没有 `Any`）；用户约束类没有对照 Jolt 验证 | #51 | #55 |
 | 损坏的凸包、Mesh、HeightField 数据恢复后首次使用会 panic；恢复的载具设置不校验车轮索引越界 | #42 #51 | #55 |
-| 软体在 demo 里仍用沿边的细长方块绘制（每条边一个 CPU 实体），渲染器没有逐帧更新的动态网格路径；头发已由渲染器直接从 GPU 缓冲绘制 | #51 #54 | — |
+| 软体在 demo 里仍用沿边的细长方块绘制（每条边一个 CPU 实体），渲染器没有逐帧更新的动态网格路径；头发已由渲染器直接从 GPU 缓冲绘制 | #51 #54 | #57 |
+| C 接口的 `luna_physics_save_state`/`restore_state` 不含头发运行状态；`physics.hair.get` 每帧回读渲染位置，在 Vulkan 上会等 GPU | #54 | #57 |
 
 已知且接受的偏差（不算缺口）：
 - CCD 只处理直线运动，高速旋转的物体仍可能穿透，Jolt 也一样。
