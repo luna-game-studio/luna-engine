@@ -77,6 +77,53 @@ impl CapabilityDesc {
         }
     }
 
+    /// Parses the shape [`CapabilityDesc::to_json`] produces. `id` and `effects` are required;
+    /// missing text and lists are empty and a missing input schema is an empty object schema.
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let text = |key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let strings = |key: &str| -> Vec<String> {
+            let items = v.get(key).and_then(Value::as_array).into_iter().flatten();
+            items.filter_map(|s| s.as_str().map(String::from)).collect()
+        };
+        let Some(id) = v.get("id").and_then(Value::as_str) else {
+            return Err("capability descriptor needs a string `id`".into());
+        };
+        let effects = [Effects::ReadOnly, Effects::Mutating, Effects::Destructive]
+            .into_iter()
+            .find(|e| v.get("effects").and_then(Value::as_str) == Some(e.as_str()))
+            .ok_or_else(|| {
+                format!("capability `{id}`: `effects` must be read_only, mutating or destructive")
+            })?;
+        let examples = v
+            .get("examples")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        let mut desc = CapabilityDesc::new(id, effects);
+        if let Some(schema) = v.get("input_schema") {
+            desc.input_schema = schema.clone();
+        }
+        Ok(CapabilityDesc {
+            title: text("title"),
+            summary: text("summary"),
+            description: text("description"),
+            keywords: strings("keywords"),
+            output_schema: v.get("output_schema").filter(|s| !s.is_null()).cloned(),
+            idempotent: v
+                .get("idempotent")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            examples: examples
+                .map(|e| Example {
+                    args: e.get("args").cloned().unwrap_or(Value::Null),
+                    note: e.get("note").and_then(Value::as_str).unwrap_or("").into(),
+                })
+                .collect(),
+            docs: strings("docs"),
+            ..desc
+        })
+    }
+
     pub fn to_json(&self) -> Value {
         let examples: Vec<Value> = self
             .examples

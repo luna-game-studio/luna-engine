@@ -3,6 +3,7 @@
 mod app;
 mod capability;
 mod core_module;
+mod hot;
 mod module;
 pub mod reflect;
 pub mod testing;

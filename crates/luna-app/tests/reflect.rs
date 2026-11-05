@@ -79,3 +79,18 @@ fn write_rejects_values_that_do_not_fit_the_descriptor() {
     assert!(rejects(json!([1, 2])).contains("object"));
     assert!(reflect::write(&desc, &json!({}), &mut bytes.clone()).is_ok());
 }
+
+#[test]
+fn a_described_component_parses_back_to_the_same_descriptor() {
+    let desc = Sample::descriptor();
+    assert_eq!(
+        reflect::parse_descriptor(&reflect::describe(&desc)).unwrap(),
+        desc
+    );
+}
+
+#[test]
+fn a_descriptor_with_an_unknown_field_kind_is_rejected() {
+    let v = json!({ "name": "x::X", "size": 4, "align": 4, "fields": [{ "name": "a", "offset": 0, "kind": "u128" }] });
+    assert!(reflect::parse_descriptor(&v).is_err());
+}

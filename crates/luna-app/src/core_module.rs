@@ -32,6 +32,7 @@ fn state_name(s: ModuleState) -> &'static str {
     match s {
         ModuleState::Enabled => "enabled",
         ModuleState::Disabled => "disabled",
+        ModuleState::Faulted => "faulted",
     }
 }
 

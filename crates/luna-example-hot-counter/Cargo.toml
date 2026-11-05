@@ -1,0 +1,17 @@
+[package]
+name = "luna-example-hot-counter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Increments counters by 2 instead of 1, to check that a reload runs new code.
+v2 = []
+# Stores the counter as u64, a different component layout.
+wide = []
+
+[dependencies]
+luna-abi = { path = "../luna-abi" }

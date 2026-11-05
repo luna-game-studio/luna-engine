@@ -103,3 +103,26 @@ fn the_catalog_serializes_to_json_with_its_version() {
         })
     );
 }
+
+#[test]
+fn a_capability_descriptor_round_trips_through_json() {
+    let desc = CapabilityDesc {
+        title: "Spawn".into(),
+        summary: "Spawns things.".into(),
+        description: "Long text.".into(),
+        keywords: vec!["spawn".into()],
+        input_schema: json!({ "type": "object", "properties": { "n": { "type": "integer" } }, "required": ["n"] }),
+        output_schema: Some(json!({ "type": "object" })),
+        idempotent: true,
+        examples: vec![Example::new(json!({ "n": 1 }), "one")],
+        docs: vec!["docs.spawning".into()],
+        ..CapabilityDesc::new("game.spawn", Effects::Destructive)
+    };
+    assert_eq!(CapabilityDesc::from_json(&desc.to_json()).unwrap(), desc);
+}
+
+#[test]
+fn a_capability_descriptor_needs_an_id_and_known_effects() {
+    assert!(CapabilityDesc::from_json(&json!({ "effects": "read_only" })).is_err());
+    assert!(CapabilityDesc::from_json(&json!({ "id": "a.b", "effects": "sometimes" })).is_err());
+}

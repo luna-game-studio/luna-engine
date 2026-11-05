@@ -3,7 +3,7 @@
 //! A component is a JSON object with one entry per field. Fields with `count > 1` are arrays.
 //! Entity fields are their 64-bit id (`0` is no entity). Bytes are in native byte order.
 
-use luna_ecs::{ComponentDesc, ScalarKind};
+use luna_ecs::{ComponentDesc, FieldDesc, ScalarKind};
 use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +105,65 @@ pub fn describe(desc: &ComponentDesc) -> Value {
         .map(|f| json!({ "name": f.name, "offset": f.offset, "kind": kind_name(f.kind), "count": f.count }))
         .collect();
     json!({ "name": desc.name, "size": desc.size, "align": desc.align, "fields": fields })
+}
+
+/// Parses a descriptor in the shape [`describe`] produces. `count` defaults to 1.
+pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
+    let u32_of = |v: &Value, key: &str| {
+        v.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+    };
+    let Some(name) = v.get("name").and_then(Value::as_str) else {
+        return err("component descriptor needs a string `name`".into());
+    };
+    let (Some(size), Some(align)) = (u32_of(v, "size"), u32_of(v, "align")) else {
+        return err(format!(
+            "component `{name}` needs integer `size` and `align`"
+        ));
+    };
+    let mut fields = Vec::new();
+    for f in v
+        .get("fields")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let kind = f
+            .get("kind")
+            .and_then(Value::as_str)
+            .and_then(kind_from_name);
+        match (
+            f.get("name").and_then(Value::as_str),
+            u32_of(f, "offset"),
+            kind,
+        ) {
+            (Some(field), Some(offset), Some(kind)) => fields.push(FieldDesc {
+                name: field.to_string(),
+                offset,
+                kind,
+                count: u32_of(f, "count").unwrap_or(1),
+            }),
+            _ => {
+                return err(format!(
+                    "component `{name}`: each field needs `name`, `offset` and a `kind` of u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool or entity"
+                ));
+            }
+        }
+    }
+    Ok(ComponentDesc {
+        name: name.to_string(),
+        size,
+        align,
+        fields,
+    })
+}
+
+fn kind_from_name(name: &str) -> Option<ScalarKind> {
+    use ScalarKind::*;
+    [U8, U16, U32, U64, I8, I16, I32, I64, F32, F64, Bool, Entity]
+        .into_iter()
+        .find(|k| kind_name(*k) == name)
 }
 
 fn expects(kind: ScalarKind, count: u32) -> String {

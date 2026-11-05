@@ -15,7 +15,9 @@ Resolves the map ticket "Module and plugin contract with hot-plug". Evidence: `d
 
 - `app.add_plugin(plugin)` / `app.add_module(module)` registers and enables modules in dependency order.
 - `app.disable_module(name)` / `app.enable_module(name)` run `unload` / `load` on a static module.
-- `app.load_hot_module(path)`, `app.unload_module(name)`, `app.reload_module(name)` handle hot modules.
+- `app.load_hot_module(path)` loads a native library, or a `.wasm` file, and returns the module name (the file stem without a `lib` prefix). `app.load_hot_module_wasm(name, bytes)` loads wasm from memory. A module that fails to load is not registered.
+- `app.unload_module(name)` unloads a module but keeps it registered; `app.reload_module(name)` unloads it and loads its file again (a fresh shadow copy natively), so new code is picked up.
+- A module whose code fails while running is unloaded after the current `update` or `invoke` and reported as `ModuleState::Faulted`. Its dependents stay enabled. `enable_module` / `reload_module` try again.
 - `app.update()` runs the schedule once; `app.invoke(capability_id, json)` runs a capability.
 
 ## What unload does
@@ -49,9 +51,9 @@ Module exports (native symbol name = wasm export name):
 | `luna_module_unload` | `() -> i32` | last call before the code goes away |
 | `luna_module_run_chunk` | `(system: u32, run: u64, len: u32, entities: *const u64, columns: *const *mut u8, column_count: u32) -> i32` | process one chunk of the system's query |
 | `luna_module_invoke` | `(capability: u32, run: u64, args: *const u8, args_len: u32) -> i32` | run a capability; the result goes through `set_result` |
-| `luna_module_alloc` | `(size: u32, align: u32) -> *mut u8` | wasm only: buffer the host copies chunk data into |
+| `luna_module_alloc` | `(size: u32, align: u32) -> *mut u8` | wasm only: buffer the host copies chunk data and invoke arguments into. The SDK returns one reused scratch buffer, valid until the next `alloc`, so the host allocates one region per call |
 
-Host functions (`LunaHostV1` table natively; imports module `luna_host_v1` on wasm). Status `0` is ok, negative is an error.
+Host functions (`LunaHostV1` table natively; imports module `luna_host_v1` on wasm). The table starts with `size: u32`, the host's `size_of::<LunaHostV1>()`, so functions can be appended later. Status `0` is ok, negative is an error: `-1` failed, `-2` invalid arguments, `-3` not found, `-4` wrong phase (the function is not valid in this call), `-5` the module panicked.
 
 | Function | Valid during | Purpose |
 |---|---|---|
@@ -66,11 +68,20 @@ Host functions (`LunaHostV1` table natively; imports module `luna_host_v1` on wa
 | `get(run, entity, component, dst, len)` | invoke | copy a component out (exclusive World access) |
 | `component_id(run, name_ptr, name_len, out_id)` | invoke / load | look a component up by name |
 | `set_result(run, json_ptr, json_len)` | invoke | the capability's JSON result |
+| `query(run, json_ptr, json_len, system: u32)` | invoke | run the query `{terms, with, without}` now and call `luna_module_run_chunk(system, ..)` per chunk, one after another. Each chunk gets its own `run` handle; its commands join the invoke's |
 
-In a parallel system natively, each chunk gets its own `run` handle with its own command buffer. Buffers are applied in chunk order after the system finishes. On wasm the host copies the chunk's columns into module memory (`luna_module_alloc`), calls `run_chunk`, and copies written columns back. wasm modules run chunks one at a time.
+`ctx` and `run` handles are host addresses of the call's state. On wasm the host only accepts the handle of the call in progress, so a module cannot forge one.
 
-Manifest: native and wasm hot modules carry the manifest as the capability-free descriptor returned at load (`register_*` calls), plus the module name and dependencies passed to `load_hot_module` by the caller or a sidecar `module.toml`. v1 reads only `name` and `dependencies` from the sidecar.
+Statuses: a negative `run_chunk` status, a caught panic or a wasm trap faults the module. A capability returning `-2` is an invalid-arguments error and any other negative status a failed capability (the text passed to `set_result` becomes the message); neither faults the module, only `-5` or a trap does. A failing `load` is a load error. Commands of a failed call are dropped.
+
+In a parallel system natively, the host collects the query's chunks, cuts them into parts of at most 4096 rows and runs them on rayon's pool. Each part gets its own `run` handle with its own command buffer. Buffers are applied in chunk order after the system finishes. On wasm the host copies the chunk's columns into module memory (`luna_module_alloc`), calls `run_chunk`, and copies written columns back. wasm modules run chunks one at a time.
+
+Native libraries load from a shadow copy `<temp>/luna-hot-<pid>/<stem>-<n>.<ext>`, deleted when the library closes, so the original can be rebuilt while loaded and the OS loader never hands back a cached image. wasm modules run in wasmi (features `stable` and `auto-dispatch`; tail-call dispatch overflows the stack in debug builds).
+
+Manifest: the module name comes from the file name (or the caller for wasm bytes); hot modules have no dependencies yet. A sidecar `module.toml` with `name` and `dependencies` is not implemented.
 
 ## Rust SDK for hot modules
 
 `luna-abi` contains the `#[repr(C)] LunaHostV1` table, status codes, and the `luna_module!` macro, which generates the exports from a Rust type implementing `luna_abi::HotModule`. A `Host` handle wraps the native table or the wasm imports, so the same module source builds as `cdylib` for native and for `wasm32-unknown-unknown`.
+
+`HotModule` has no `self`: `load(host)`, `unload()`, `run_chunk(system, chunk)` and `invoke(capability, host, args)`. `Chunk` hands out the entity ids and typed column slices. `component_json`, `System`, `Query` and `Capability` build the descriptor JSON without serde. `crates/luna-example-hot-counter` is a complete example (feature `v2` changes its behavior, `wide` its component layout; the `luna-app` hot-module tests build and load both variants).

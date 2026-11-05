@@ -1,0 +1,702 @@
+//! Hot modules: native libraries and wasm files that speak the `luna-abi` C ABI.
+//!
+//! Every host call carries a handle (`ctx` or `run`) that is the address of a [`Scope`]: what
+//! the call may touch (the module context during load, a command buffer during `run_chunk`,
+//! the World during `invoke`).
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+mod wasm;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use luna_abi::status;
+use luna_ecs::{Access, ComponentId, Entity, QueryDesc, QueryState, RawChunk, Stage, World};
+use serde_json::Value;
+
+use crate::{App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest};
+
+pub(crate) enum Source {
+    /// A native library, or a wasm file if the extension is `.wasm`.
+    Path(PathBuf),
+    Wasm(Vec<u8>),
+}
+
+/// A hot module as the App's module list sees it. `load` opens the code (a fresh shadow copy
+/// for native libraries) and `unload` closes it.
+pub(crate) struct HotModule {
+    name: String,
+    source: Source,
+    code: Option<Arc<Code>>,
+}
+
+impl HotModule {
+    pub(crate) fn new(name: String, source: Source) -> Self {
+        HotModule {
+            name,
+            source,
+            code: None,
+        }
+    }
+}
+
+impl Module for HotModule {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new(&self.name, "hot", &[])
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let failed =
+            |why: String| ModuleError::Failed(format!("hot module `{}`: {why}", self.name));
+        let code = Arc::new(Code::open(&self.name, &self.source).map_err(failed)?);
+        let mut scope = Scope::Load {
+            ctx,
+            code: code.clone(),
+            error: None,
+        };
+        let h = handle(&mut scope);
+        let status = match &code.kind {
+            #[cfg(not(target_arch = "wasm32"))]
+            Kind::Native(lib) => Ok(lib.load(h)),
+            Kind::Wasm(m) => lock(m).load(h).map_err(|e| e.to_string()),
+        };
+        let Scope::Load { error, .. } = scope else {
+            unreachable!()
+        };
+        match status {
+            Ok(s) if s >= 0 => {
+                self.code = Some(code);
+                Ok(())
+            }
+            Ok(s) => {
+                Err(failed(error.unwrap_or_else(|| {
+                    format!("luna_module_load returned status {s}")
+                })))
+            }
+            Err(trap) => Err(failed(format!("luna_module_load trapped: {trap}"))),
+        }
+    }
+
+    fn unload(&mut self, _world: &mut World) {
+        let Some(code) = self.code.take() else { return };
+        if code.faulted() {
+            return;
+        }
+        let status = match &code.kind {
+            #[cfg(not(target_arch = "wasm32"))]
+            Kind::Native(lib) => Ok(lib.unload()),
+            Kind::Wasm(m) => lock(m).unload().map_err(|e| e.to_string()),
+        };
+        if !matches!(status, Ok(s) if s >= 0) {
+            eprintln!(
+                "hot module `{}`: luna_module_unload failed: {status:?}",
+                self.name
+            );
+        }
+    }
+
+    fn faulted(&self) -> bool {
+        self.code.as_ref().is_some_and(|c| c.faulted())
+    }
+}
+
+/// The loaded code of one hot module. Systems and capabilities hold it, so it stays open until
+/// the last of them is removed.
+pub(crate) struct Code {
+    name: String,
+    faulted: AtomicBool,
+    kind: Kind,
+}
+
+// One per loaded module, behind an Arc, so the size difference costs nothing.
+#[allow(clippy::large_enum_variant)]
+enum Kind {
+    #[cfg(not(target_arch = "wasm32"))]
+    Native(native::Library),
+    Wasm(Mutex<wasm::Instance>),
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Code {
+    fn open(name: &str, source: &Source) -> Result<Code, String> {
+        let kind = match source {
+            Source::Wasm(bytes) => Kind::Wasm(Mutex::new(wasm::Instance::new(bytes)?)),
+            Source::Path(p) if p.extension().is_some_and(|e| e == "wasm") => {
+                let bytes =
+                    std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+                Kind::Wasm(Mutex::new(wasm::Instance::new(&bytes)?))
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Source::Path(p) => Kind::Native(native::Library::open(p)?),
+            #[cfg(target_arch = "wasm32")]
+            Source::Path(p) => {
+                return Err(format!(
+                    "{} is not a .wasm file; native hot modules cannot load on wasm32",
+                    p.display()
+                ));
+            }
+        };
+        Ok(Code {
+            name: name.to_string(),
+            faulted: AtomicBool::new(false),
+            kind,
+        })
+    }
+
+    fn faulted(&self) -> bool {
+        self.faulted.load(Ordering::Acquire)
+    }
+
+    /// Stops all calls into the module; the App unloads it after the current update or invoke.
+    fn fault(&self, why: &str) {
+        if !self.faulted.swap(true, Ordering::AcqRel) {
+            eprintln!(
+                "hot module `{}` faulted and will be unloaded: {why}",
+                self.name
+            );
+        }
+    }
+}
+
+/// A deferred structural change recorded during `run_chunk` or `invoke`.
+pub(crate) enum Op {
+    Spawn(Vec<(ComponentId, Vec<u8>)>),
+    Despawn(Entity),
+    Insert(Entity, ComponentId, Vec<u8>),
+    Remove(Entity, ComponentId),
+}
+
+fn apply(world: &mut World, ops: Vec<Op>) -> Result<(), String> {
+    for op in ops {
+        match op {
+            Op::Spawn(parts) => {
+                let parts: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_slice())).collect();
+                world.spawn_raw(&parts).map_err(|e| e.to_string())?;
+            }
+            Op::Despawn(e) => {
+                world.despawn(e);
+            }
+            Op::Insert(e, id, bytes) => {
+                world
+                    .insert_raw(e, &[(id, &bytes)])
+                    .map_err(|e| e.to_string())?;
+            }
+            Op::Remove(e, id) => {
+                world.remove_raw(e, id);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What one host call may touch; its address is the call's `ctx`/`run` handle.
+pub(crate) enum Scope<'a, 'c> {
+    Load {
+        ctx: &'a mut ModuleContext<'c>,
+        code: Arc<Code>,
+        /// Why the last failing host call failed, reported if load fails.
+        error: Option<String>,
+    },
+    Chunk {
+        /// Size of every registered component, by id.
+        sizes: &'a [u32],
+        ops: Vec<Op>,
+    },
+    Invoke {
+        world: *mut World,
+        /// For native `query`, which calls back into the library.
+        #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+        code: Arc<Code>,
+        ops: Vec<Op>,
+        result: Option<String>,
+        /// A `query` is running; the World is borrowed by it.
+        busy: bool,
+    },
+}
+
+fn handle(scope: &mut Scope) -> u64 {
+    scope as *mut Scope as u64
+}
+
+/// # Safety
+/// `h` must be 0 or the handle of a scope that is alive and not otherwise borrowed.
+unsafe fn resolve<'x>(h: u64) -> Option<&'x mut Scope<'x, 'x>> {
+    unsafe { (h as *mut Scope<'x, 'x>).as_mut() }
+}
+
+fn parse(json: &[u8]) -> Result<Value, String> {
+    serde_json::from_slice(json).map_err(|e| format!("invalid JSON: {e}"))
+}
+
+fn component_by_name(world: &World, name: &str) -> Result<ComponentId, String> {
+    world
+        .component_id_by_name(name)
+        .ok_or_else(|| format!("no component named `{name}`"))
+}
+
+/// `{terms: [{access, component}], with, without}` with components by name.
+fn parse_query(world: &World, v: &Value) -> Result<QueryDesc, String> {
+    let names = |key: &str| -> Result<Vec<ComponentId>, String> {
+        let items = v.get(key).and_then(Value::as_array).into_iter().flatten();
+        items
+            .map(|n| component_by_name(world, n.as_str().unwrap_or("")))
+            .collect()
+    };
+    let mut terms = Vec::new();
+    for t in v
+        .get("terms")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let component = || {
+            component_by_name(
+                world,
+                t.get("component").and_then(Value::as_str).unwrap_or(""),
+            )
+        };
+        terms.push(match t.get("access").and_then(Value::as_str) {
+            Some("entity") => Access::Entity,
+            Some("read") => Access::Read(component()?),
+            Some("write") => Access::Write(component()?),
+            other => {
+                return Err(format!(
+                    "unknown term access {other:?}; use entity, read or write"
+                ));
+            }
+        });
+    }
+    Ok(QueryDesc {
+        terms,
+        with: names("with")?,
+        without: names("without")?,
+        changed: Vec::new(),
+    })
+}
+
+fn parse_stage(s: &str) -> Option<Stage> {
+    Some(match s {
+        "startup" => Stage::Startup,
+        "first" => Stage::First,
+        "pre_update" => Stage::PreUpdate,
+        "update" => Stage::Update,
+        "post_update" => Stage::PostUpdate,
+        "render" => Stage::Render,
+        "last" => Stage::Last,
+        _ => return None,
+    })
+}
+
+/// Per query term: bytes per row and whether the term is written.
+pub(crate) struct Terms {
+    sizes: Vec<usize>,
+    writes: Vec<bool>,
+}
+
+impl Terms {
+    fn new(world: &World, desc: &QueryDesc) -> Terms {
+        let size = |id: ComponentId| world.component_desc(id).map_or(0, |d| d.size as usize);
+        Terms {
+            sizes: desc
+                .terms
+                .iter()
+                .map(|t| match *t {
+                    Access::Entity => size_of::<Entity>(),
+                    Access::Read(id) | Access::Write(id) => size(id),
+                })
+                .collect(),
+            writes: desc
+                .terms
+                .iter()
+                .map(|t| matches!(t, Access::Write(_)))
+                .collect(),
+        }
+    }
+}
+
+fn component_sizes(world: &World) -> Vec<u32> {
+    world.components().map(|(_, d)| d.size).collect()
+}
+
+/// Calls `call(handle, chunk)` for each chunk with a fresh chunk scope, one after another, and
+/// returns the chunks' commands in chunk order plus the first negative status (which stops it).
+fn serial_chunks<E>(
+    query: &mut QueryState,
+    world: &mut World,
+    mut call: impl FnMut(u64, &RawChunk) -> Result<i32, E>,
+) -> Result<(Vec<Op>, i32), E> {
+    let sizes = component_sizes(world);
+    let (mut ops, mut status, mut err) = (Vec::new(), status::OK, None);
+    query.for_each_chunk_raw(world, |chunk| {
+        if status < 0 || err.is_some() {
+            return;
+        }
+        let mut scope = Scope::Chunk {
+            sizes: &sizes,
+            ops: Vec::new(),
+        };
+        match call(handle(&mut scope), &chunk) {
+            Ok(s) if s < 0 => status = s,
+            Ok(_) => {}
+            Err(e) => err = Some(e),
+        }
+        if let Scope::Chunk { ops: o, .. } = scope {
+            ops.extend(o);
+        }
+    });
+    match err {
+        Some(e) => Err(e),
+        None => Ok((ops, status)),
+    }
+}
+
+/// The host functions, shared by the native table and the wasm imports. Errors are statuses.
+impl Scope<'_, '_> {
+    fn fail(&mut self, why: String) -> i32 {
+        if let Scope::Load { error, .. } = self {
+            *error = Some(why);
+        }
+        status::FAILED
+    }
+
+    pub(crate) fn register_component(&mut self, json: &[u8]) -> Result<u32, i32> {
+        let Scope::Load { ctx, .. } = self else {
+            return Err(status::WRONG_PHASE);
+        };
+        let r = parse(json)
+            .and_then(|v| crate::reflect::parse_descriptor(&v).map_err(|e| e.0))
+            .and_then(|d| ctx.world().register_dynamic(d).map_err(|e| e.to_string()));
+        r.map(|id| id.0).map_err(|e| self.fail(e))
+    }
+
+    pub(crate) fn register_system(&mut self, json: &[u8], system: u32) -> i32 {
+        let Scope::Load { ctx, code, .. } = self else {
+            return status::WRONG_PHASE;
+        };
+        let code = code.clone();
+        let r = (|| {
+            let v = parse(json)?;
+            let name = v
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("system needs a string `name`")?;
+            let stage = v.get("stage").and_then(Value::as_str).unwrap_or("update");
+            let stage = parse_stage(stage)
+                .ok_or_else(|| format!("system `{name}`: unknown stage `{stage}`"))?;
+            let desc = parse_query(ctx.world(), &v).map_err(|e| format!("system `{name}`: {e}"))?;
+            let mut sys = HotSystem {
+                terms: Terms::new(ctx.world(), &desc),
+                query: ctx.world().query_dynamic(desc).map_err(|e| e.to_string())?,
+                code,
+                system,
+                parallel: v.get("parallel").and_then(Value::as_bool).unwrap_or(false),
+            };
+            ctx.add_system(stage, name, move |w| sys.run(w));
+            Ok::<_, String>(())
+        })();
+        r.map_or_else(|e| self.fail(e), |()| status::OK)
+    }
+
+    pub(crate) fn register_capability(&mut self, json: &[u8], capability: u32) -> i32 {
+        let Scope::Load { ctx, code, .. } = self else {
+            return status::WRONG_PHASE;
+        };
+        let code = code.clone();
+        let r = parse(json)
+            .and_then(|v| CapabilityDesc::from_json(&v))
+            .and_then(|desc| {
+                ctx.capability(desc, move |app, args| invoke(&code, capability, app, args))
+                    .map_err(|e| e.to_string())
+            });
+        r.map_or_else(|e| self.fail(e), |()| status::OK)
+    }
+
+    /// Size of component `id`, for checking command data.
+    pub(crate) fn component_size(&self, id: u32) -> Result<usize, i32> {
+        let size = match self {
+            Scope::Chunk { sizes, .. } => sizes.get(id as usize).copied(),
+            Scope::Invoke {
+                world, busy: false, ..
+            } => {
+                // SAFETY: the invoke owns the World exclusively while no query runs.
+                unsafe { &**world }
+                    .component_desc(ComponentId(id))
+                    .map(|d| d.size)
+            }
+            _ => return Err(status::WRONG_PHASE),
+        };
+        size.map(|s| s as usize).ok_or(status::NOT_FOUND)
+    }
+
+    fn ops(&mut self) -> Result<&mut Vec<Op>, i32> {
+        match self {
+            Scope::Chunk { ops, .. }
+            | Scope::Invoke {
+                ops, busy: false, ..
+            } => Ok(ops),
+            _ => Err(status::WRONG_PHASE),
+        }
+    }
+
+    /// `data` holds the components' bytes back to back in `ids` order.
+    pub(crate) fn spawn(&mut self, ids: &[u32], data: &[u8]) -> i32 {
+        let mut parts = Vec::with_capacity(ids.len());
+        let mut at = 0;
+        for &id in ids {
+            let size = match self.component_size(id) {
+                Ok(s) => s,
+                Err(s) => return s,
+            };
+            let Some(bytes) = data.get(at..at + size) else {
+                return status::INVALID_ARGS;
+            };
+            parts.push((ComponentId(id), bytes.to_vec()));
+            at += size;
+        }
+        self.push(Op::Spawn(parts))
+    }
+
+    fn push(&mut self, op: Op) -> i32 {
+        match self.ops() {
+            Ok(ops) => {
+                ops.push(op);
+                status::OK
+            }
+            Err(s) => s,
+        }
+    }
+
+    pub(crate) fn despawn(&mut self, entity: u64) -> i32 {
+        match Entity::from_bits(entity) {
+            Some(e) => self.push(Op::Despawn(e)),
+            None => status::INVALID_ARGS,
+        }
+    }
+
+    pub(crate) fn insert(&mut self, entity: u64, component: u32, bytes: &[u8]) -> i32 {
+        let Some(e) = Entity::from_bits(entity) else {
+            return status::INVALID_ARGS;
+        };
+        match self.component_size(component) {
+            Ok(size) if size == bytes.len() => {
+                self.push(Op::Insert(e, ComponentId(component), bytes.to_vec()))
+            }
+            Ok(_) => status::INVALID_ARGS,
+            Err(s) => s,
+        }
+    }
+
+    pub(crate) fn remove(&mut self, entity: u64, component: u32) -> i32 {
+        let Some(e) = Entity::from_bits(entity) else {
+            return status::INVALID_ARGS;
+        };
+        match self.component_size(component) {
+            Ok(_) => self.push(Op::Remove(e, ComponentId(component))),
+            Err(s) => s,
+        }
+    }
+
+    /// The component's bytes; the caller copies them out right away.
+    pub(crate) fn get(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
+        let Scope::Invoke {
+            world, busy: false, ..
+        } = self
+        else {
+            return Err(status::WRONG_PHASE);
+        };
+        // SAFETY: the invoke owns the World exclusively while no query runs.
+        let world = unsafe { &**world };
+        let e = Entity::from_bits(entity).ok_or(status::INVALID_ARGS)?;
+        let id = ComponentId(component);
+        let size = world.component_desc(id).ok_or(status::NOT_FOUND)?.size as usize;
+        let p = world.get_raw(e, id).ok_or(status::NOT_FOUND)?;
+        // SAFETY: the entity has the component, whose column row holds `size` bytes.
+        Ok(unsafe { std::slice::from_raw_parts(p, size) })
+    }
+
+    pub(crate) fn component_id(&mut self, name: &[u8]) -> Result<u32, i32> {
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID_ARGS)?;
+        let world: &World = match self {
+            Scope::Load { ctx, .. } => ctx.world(),
+            // SAFETY: as in `get`.
+            Scope::Invoke {
+                world, busy: false, ..
+            } => unsafe { &**world },
+            _ => return Err(status::WRONG_PHASE),
+        };
+        world
+            .component_id_by_name(name)
+            .map(|id| id.0)
+            .ok_or(status::NOT_FOUND)
+    }
+
+    pub(crate) fn set_result(&mut self, json: &[u8]) -> i32 {
+        let Scope::Invoke {
+            result,
+            busy: false,
+            ..
+        } = self
+        else {
+            return status::WRONG_PHASE;
+        };
+        match std::str::from_utf8(json) {
+            Ok(s) => {
+                *result = Some(s.to_string());
+                status::OK
+            }
+            Err(_) => status::INVALID_ARGS,
+        }
+    }
+
+    /// Runs the query in `json` and calls `call(handle, chunk, terms)` per chunk. Returns the
+    /// status for the module; `E` is a wasm trap to pass through.
+    pub(crate) fn query<E>(
+        &mut self,
+        json: &[u8],
+        mut call: impl FnMut(u64, &RawChunk, &Terms) -> Result<i32, E>,
+    ) -> Result<i32, E> {
+        let Scope::Invoke {
+            world,
+            ops,
+            busy: busy @ false,
+            ..
+        } = self
+        else {
+            return Ok(status::WRONG_PHASE);
+        };
+        // SAFETY: the invoke owns the World; `busy` keeps host calls on this scope away from it.
+        let world = unsafe { &mut **world };
+        let Ok(desc) = parse(json).and_then(|v| parse_query(world, &v)) else {
+            return Ok(status::INVALID_ARGS);
+        };
+        let terms = Terms::new(world, &desc);
+        let Ok(mut q) = world.query_dynamic(desc) else {
+            return Ok(status::INVALID_ARGS);
+        };
+        *busy = true;
+        let r = serial_chunks(&mut q, world, |h, c| call(h, c, &terms));
+        *busy = false;
+        let (chunk_ops, status) = r?;
+        ops.extend(chunk_ops);
+        Ok(status)
+    }
+}
+
+pub(crate) fn log(level: u32, msg: &[u8]) {
+    let level = ["error", "warn", "info", "debug"]
+        .get(level as usize)
+        .unwrap_or(&"trace");
+    eprintln!("[hot module {level}] {}", String::from_utf8_lossy(msg));
+}
+
+/// A system registered by a hot module.
+struct HotSystem {
+    code: Arc<Code>,
+    system: u32,
+    query: QueryState,
+    terms: Terms,
+    /// Native modules run the chunks of a parallel system on several threads.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    parallel: bool,
+}
+
+impl HotSystem {
+    fn run(&mut self, world: &mut World) {
+        if self.code.faulted() {
+            return;
+        }
+        let system = self.system;
+        let ran: Result<(Vec<Op>, i32), String> = match &self.code.kind {
+            #[cfg(not(target_arch = "wasm32"))]
+            Kind::Native(lib) if self.parallel => Ok(native::parallel_chunks(
+                &mut self.query,
+                world,
+                &self.terms,
+                |h, c| lib.run_chunk(system, h, c),
+            )),
+            #[cfg(not(target_arch = "wasm32"))]
+            Kind::Native(lib) => serial_chunks(&mut self.query, world, |h, c| {
+                Ok::<_, String>(lib.run_chunk(system, h, c))
+            }),
+            Kind::Wasm(m) => {
+                let mut inst = lock(m);
+                serial_chunks(&mut self.query, world, |h, c| {
+                    inst.run_chunk(system, h, c, &self.terms)
+                        .map_err(|e| format!("run_chunk trapped: {e}"))
+                })
+            }
+        };
+        let done = ran.and_then(|(ops, s)| match s {
+            s if s < 0 => Err(format!("run_chunk of system {system} returned status {s}")),
+            _ => apply(world, ops),
+        });
+        if let Err(why) = done {
+            self.code.fault(&why);
+        }
+    }
+}
+
+fn invoke(
+    code: &Arc<Code>,
+    capability: u32,
+    app: &mut App,
+    args: Value,
+) -> Result<Value, CapError> {
+    let gone = || {
+        CapError::Failed(format!(
+            "hot module `{}` faulted and is being unloaded",
+            code.name
+        ))
+    };
+    if code.faulted() {
+        return Err(gone());
+    }
+    let args = args.to_string();
+    let mut scope = Scope::Invoke {
+        world: &mut app.world,
+        code: code.clone(),
+        ops: Vec::new(),
+        result: None,
+        busy: false,
+    };
+    let h = handle(&mut scope);
+    let ran = match &code.kind {
+        #[cfg(not(target_arch = "wasm32"))]
+        Kind::Native(lib) => Ok(lib.invoke(capability, h, args.as_bytes())),
+        Kind::Wasm(m) => lock(m).invoke(capability, h, args.as_bytes()),
+    };
+    let Scope::Invoke { ops, result, .. } = scope else {
+        unreachable!()
+    };
+    let message = |s: i32| {
+        result
+            .clone()
+            .unwrap_or_else(|| format!("capability failed with status {s}"))
+    };
+    match ran {
+        Err(trap) => {
+            code.fault(&format!("invoke trapped: {trap}"));
+            Err(gone())
+        }
+        Ok(status::PANIC) => {
+            code.fault("invoke panicked");
+            Err(gone())
+        }
+        Ok(status::INVALID_ARGS) => Err(CapError::InvalidArgs(message(status::INVALID_ARGS))),
+        Ok(s) if s < 0 => Err(CapError::Failed(message(s))),
+        Ok(_) => {
+            apply(&mut app.world, ops).map_err(CapError::Failed)?;
+            match result {
+                Some(json) => serde_json::from_str(&json).map_err(|e| {
+                    CapError::Failed(format!("capability returned invalid JSON: {e}"))
+                }),
+                None => Ok(Value::Null),
+            }
+        }
+    }
+}
