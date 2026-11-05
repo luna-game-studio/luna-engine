@@ -3,12 +3,17 @@
 use std::sync::Arc;
 
 use glam::{Quat, Vec3A};
-use luna_physics::body::{BodyCreationSettings, MotionType};
+use luna_physics::body::{Body, BodyCreationSettings, MotionType};
+use luna_physics::constraints::{
+    AnyConstraintSettings, Constraint, ConstraintSettings, TwoBodyConstraintSettings,
+    UserConstraintSettings,
+};
 use luna_physics::material::PhysicsMaterial;
 use luna_physics::object_stream::{
-    StreamType, read_object, register_class, register_material, register_shape_settings,
-    write_object,
+    StreamType, read_object, register_class, register_constraint, register_material,
+    register_shape_settings, write_object,
 };
+use luna_physics::scene::PhysicsScene;
 use luna_physics::shape::{CapsuleShape, ShapeResult, ShapeSettings, ShapeSubType};
 
 /// A shape settings type of the application.
@@ -135,4 +140,66 @@ fn registering_twice_changes_nothing() {
     };
     let data = write_object(&spawn, StreamType::Text).unwrap();
     assert_eq!(read_object::<SpawnPoint>(&data).unwrap(), spawn);
+}
+
+/// Settings of a constraint type of the application.
+#[derive(Clone, Debug, Default)]
+struct TetherSettings {
+    common: ConstraintSettings,
+    length: f32,
+}
+
+impl TwoBodyConstraintSettings for TetherSettings {
+    fn create(&self, _: &Body, _: &Body) -> Box<dyn Constraint> {
+        unimplemented!("only streamed")
+    }
+}
+
+impl UserConstraintSettings for TetherSettings {
+    fn common(&self) -> &ConstraintSettings {
+        &self.common
+    }
+    fn common_mut(&mut self) -> &mut ConstraintSettings {
+        &mut self.common
+    }
+    fn clone_box(&self) -> Box<dyn UserConstraintSettings> {
+        Box::new(self.clone())
+    }
+}
+
+luna_physics::os_class!(TetherSettings = "TetherSettings" [common] {
+    "mLength": length,
+});
+
+#[test]
+fn registered_constraint_settings_stream_in_scenes() {
+    register_constraint::<TetherSettings>();
+    let ball = BodyCreationSettings::new(
+        Arc::new(CapsuleShape::new(0.5, 0.25)),
+        Default::default(),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+        0,
+    );
+    let mut scene = PhysicsScene::new();
+    scene.add_body(ball.clone());
+    scene.add_body(ball);
+    let mut tether = TetherSettings {
+        length: 2.5,
+        ..Default::default()
+    };
+    tether.common.constraint_priority = 4;
+    scene.add_constraint(AnyConstraintSettings::User(Box::new(tether)), 0, 1);
+    for stream_type in [StreamType::Text, StreamType::Binary] {
+        let data = write_object(&scene, stream_type).unwrap();
+        let back: PhysicsScene = read_object(&data).unwrap();
+        let AnyConstraintSettings::User(user) = &back.constraints[0].settings else {
+            panic!("{:?}", back.constraints[0].settings);
+        };
+        let tether = (user.as_ref() as &dyn std::any::Any)
+            .downcast_ref::<TetherSettings>()
+            .expect("the application's constraint settings");
+        assert_eq!((tether.length, tether.common.constraint_priority), (2.5, 4));
+        assert_eq!(write_object(&back, stream_type).unwrap(), data);
+    }
 }

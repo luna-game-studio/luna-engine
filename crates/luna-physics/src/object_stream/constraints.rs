@@ -287,19 +287,23 @@ macro_rules! any_constraint {
             fn to_object(&self, w: &mut WriteContext) -> Object {
                 match self {
                     $(AnyConstraintSettings::$variant(s) => s.to_object(w),)+
-                    // shortcut: user constraint settings have no attribute table, so only their
-                    // class name is written; give them one once types can register tables.
-                    AnyConstraintSettings::User(s) => Object {
-                        class: s.type_name().into(),
-                        fields: Default::default(),
-                    },
+                    AnyConstraintSettings::User(s) => {
+                        super::USER_CONSTRAINTS.write(&**s, w).unwrap_or_else(|| {
+                            w.fail(format!("Constraint settings {s:?} cannot be written"));
+                            Object {
+                                class: "TwoBodyConstraintSettings".into(),
+                                fields: Default::default(),
+                            }
+                        })
+                    }
                 }
             }
             fn from_object(o: &Object, r: &mut ReadContext) -> Result<Option<Self>> {
                 $(if o.class == <$t>::NAME {
                     return Ok(Some(AnyConstraintSettings::$variant(<$t>::read_fields(&o.fields, r)?)));
                 })+
-                Ok(None)
+                let user = super::USER_CONSTRAINTS.read(o, r)?;
+                Ok(user.map(|s| AnyConstraintSettings::User(s.clone_box())))
             }
         }
     };

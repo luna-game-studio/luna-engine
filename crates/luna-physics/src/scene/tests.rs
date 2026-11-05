@@ -11,7 +11,7 @@ use crate::layers::{CollisionGroup, GroupFilter, GroupFilterTable};
 use crate::math::{Quat, RVec3, to_rvec3};
 use crate::shape::{
     BoxShape, CompoundShapeSettings, DecoratedShape, RotatedTranslatedShape, ScaledShape, ShapeRef,
-    ShapeSettings, SphereShape, StaticCompoundShapeSettings,
+    ShapeSettings, SphereShape, SphereShapeSettings, StaticCompoundShapeSettings,
 };
 use crate::soft_body::SoftBodySharedSettings;
 use crate::stream::StreamReader;
@@ -254,8 +254,12 @@ fn invalid_scales_are_fixed() {
         rotated,
         Vec3A::new(2.0, 1.0, 1.0),
     ));
-    scene.add_body(body(&sheared, Vec3A::ZERO, MotionType::Dynamic));
+    let mut b = body(&sheared, Vec3A::ZERO, MotionType::Dynamic);
+    b.shape_settings = Some(Arc::new(SphereShapeSettings::new(1.0)));
+    scene.add_body(b);
     assert!(scene.fix_invalid_scales());
+    // The settings the old shape came from no longer describe the new one.
+    assert!(scene.bodies.last().unwrap().shape_settings.is_none());
     let fixed = &scene.bodies.last().unwrap().shape;
     assert!(fixed.is_valid_scale(Vec3A::ONE));
     // The box keeps its rotation and gets the scale closest to the sheared one.
