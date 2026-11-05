@@ -36,7 +36,8 @@ pub struct PhysicsDebugSettings {
     /// The bounds of the broadphase tree nodes.
     pub broad_phase: bool,
     /// What the step draws while it runs (contact points, supporting faces, contact point
-    /// reduction, manifolds, linear cast sweeps); drawn from the next update on.
+    /// reduction, manifolds, linear cast sweeps, internal edge removal, height field walks,
+    /// submerged volumes of applied buoyancy); drawn from the next update on.
     pub step: StepDrawSettings,
     /// Virtual characters' shapes, colored by ground state (rigid characters are bodies).
     pub characters: bool,
@@ -360,6 +361,9 @@ const FLAGS: &[Flag] = &[
         &mut s.bodies.draw_triangle_outlines
     }),
     ("face_outlines", |s| &mut s.bodies.draw_face_outlines),
+    ("mesh_triangle_groups", |s| {
+        &mut s.bodies.draw_mesh_triangle_groups
+    }),
     ("soft_body_vertices", |s| {
         &mut s.bodies.draw_soft_body_vertices
     }),
@@ -409,6 +413,11 @@ const FLAGS: &[Flag] = &[
     ("step_linear_cast", |s| {
         &mut s.step.motion_quality_linear_cast
     }),
+    ("step_internal_edge_removal", |s| {
+        &mut s.step.internal_edge_removal
+    }),
+    ("step_height_field_walk", |s| &mut s.step.height_field_walk),
+    ("step_submerged_volumes", |s| &mut s.step.submerged_volumes),
     ("characters", |s| &mut s.characters),
     ("skeletons", |s| &mut s.skeletons),
     ("character_constraints", |s| {
@@ -554,11 +563,13 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             description: "Turns physics debug drawing on or off and picks what it shows; \
                  fields left out keep their value and `{}` reads the settings. Shapes, \
                  bounding boxes, transforms, velocities, mass and inertia, sleep state and \
-                 every soft body part, mesh triangle and hull face outlines can be drawn per \
-                 body; constraints with their limits and reference frames; the contacts of \
-                 the last step; the broadphase tree bounds; and what the step draws while it \
-                 runs (`step_*`: every contact point, supporting faces, contact point \
-                 reduction, manifolds as they are made, linear cast sweeps); virtual \
+                 every soft body part, mesh triangle and hull face outlines and mesh \
+                 triangles colored per tree leaf can be drawn per body; constraints with \
+                 their limits and reference frames; the contacts of the last step; the \
+                 broadphase tree bounds; and what the step draws while it runs (`step_*`: \
+                 every contact point, supporting faces, contact point reduction, manifolds \
+                 as they are made, linear cast sweeps, internal edge removal, height field \
+                 walks, submerged volumes of applied buoyancy); virtual \
                  characters (`characters`), ragdoll skeletons (`skeletons`) and what \
                  characters draw while they move (`character_*`: constraints, stair walks, \
                  sticking to the floor, supporting volume). It draws into the renderer's \

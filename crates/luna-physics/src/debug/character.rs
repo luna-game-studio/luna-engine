@@ -44,7 +44,7 @@ impl CharacterVirtual {
                 rotation,
                 to_vec3a(self.center_of_mass_position()).into(),
             );
-            draw_shape(r, self.shape(), &com, Vec3A::ONE, color, false, true);
+            draw_shape(r, self.shape(), &com, Vec3A::ONE, color, false, false, true);
         }
         if settings.draw_supporting_volume {
             let (point, normal) = self.supporting_volume_plane();
@@ -142,7 +142,7 @@ impl CharacterVirtual {
         let com = self.center_of_mass_at(position, self.rotation(), &*shape);
         let m = Affine3A::from_rotation_translation(self.rotation(), to_vec3a(com).into());
         if let Some(r) = self.tracer(on) {
-            draw_shape(r, &shape, &m, Vec3A::ONE, color, false, true);
+            draw_shape(r, &shape, &m, Vec3A::ONE, color, false, false, true);
         }
     }
 }

@@ -294,7 +294,10 @@ fn debug_draw_settings_set_from_c_are_what_physics_debug_draw_reports() {
     let set = |json: &str| unsafe {
         luna_physics_set_debug_draw(app.0, json.as_ptr().cast(), json.len())
     };
-    assert_eq!(set(r#"{"enabled": true, "contacts": true}"#), LUNA_OK);
+    assert_eq!(
+        set(r#"{"enabled": true, "contacts": true, "step_submerged_volumes": true}"#),
+        LUNA_OK
+    );
     assert_eq!(set(r#"{"enabled": false, "glow": true}"#), LUNA_ERR_INVALID);
     assert_eq!(set("not json"), LUNA_ERR_INVALID);
     let id = "physics.debug_draw";
@@ -315,5 +318,6 @@ fn debug_draw_settings_set_from_c_are_what_physics_debug_draw_reports() {
     unsafe { luna_buf_free(&mut out) };
     assert_eq!(settings["enabled"], true);
     assert_eq!(settings["contacts"], true);
+    assert_eq!(settings["step_submerged_volumes"], true);
     assert_eq!(settings["broad_phase"], false);
 }
