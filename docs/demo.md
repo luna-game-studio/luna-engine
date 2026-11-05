@@ -1,0 +1,70 @@
+# Demo (`luna-demo`)
+
+A field of 25 high-poly spheres (196,608 triangles each, cluster LODs) on a ground plane, lit by a sun and four colored point lights, seen through a fly camera. The same App runs as a native binary and in the browser, and both open the agent link, so an agent can drive either through `luna-mcp`.
+
+## What it contains
+
+- Modules: `luna.platform` (`PlatformModule`), `luna.renderer` (`Target::Window`, `Backend::Auto`), `luna.agent_link` (`AgentLink`).
+- Meshes are cooked at build time: `build.rs` runs the `luna-vgeo` builder on `cube_sphere(128)` and a 64 x 64 ground grid and writes LVGM files to `OUT_DIR`; the crate embeds them with `include_bytes!`. The browser build has no mesh builder, so both targets load the same embedded assets with `VgMesh::from_bytes`.
+- `luna_demo::app(RendererConfig)` builds the App without the agent link or a window, so tests run it headless on the null backend.
+
+## Controls
+
+| Input | Effect |
+|---|---|
+| `W` `A` `S` `D` | fly forward / left / back / right along the view (8 m/s) |
+| drag with the left or right mouse button | turn (pitch stops at ±86°) |
+| mouse wheel | move along the view, 1 m per line |
+
+The camera's yaw and pitch are read back from its `Transform` every frame, so a camera moved by an agent stays where the agent put it.
+
+## Native
+
+```sh
+cargo run -p luna-demo --release                    # wgpu (Vulkan through wgpu)
+cargo run -p luna-demo --release --features vulkan  # the engine's own Vulkan backend
+```
+
+`Backend::Auto` picks the Vulkan backend when built with `vulkan` and a device exists, then wgpu, then the null backend. `render.stats` reports which one runs. The agent link connects to `ws://127.0.0.1:7710`; set `LUNA_MCP_PORT=<port>` to use another bridge port. The demo keeps running without a bridge and reconnects when one appears.
+
+## Web
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version <the wasm-bindgen version in Cargo.lock>
+crates/luna-demo/scripts/build_web.sh               # writes crates/luna-demo/web/pkg (gitignored)
+python3 -m http.server 8080 -d crates/luna-demo/web
+```
+
+Open `http://localhost:8080/` in a browser with WebGPU. The page has `<canvas id="luna-canvas">`, which the platform window binds to; CSS sizes it to the page and the renderer follows the canvas size. `?luna_mcp=<port>` picks the bridge port (default 7710). Serve from `localhost` or `127.0.0.1`: the bridge only accepts those origins by default, and WebGPU needs a secure context.
+
+In the browser `render.stats` returns `null` for `visible_clusters` and `visible_triangles` (no blocking GPU readback), and `render.screenshot` fails; everything else works as natively.
+
+Checked with headed Chrome for Testing on Linux (Intel Arc, hardware Vulkan): `agent-browser --headed --webgpu --args "--no-sandbox,--use-vulkan=native,--use-webgpu-adapter=default" open <url>`. Headless Chrome with the SwiftShader preset leaves `requestAdapter()` pending, so the renderer never gets a device there: frames run, `render.stats` shows `backend: null`.
+
+## Agents: connecting through `luna-mcp`
+
+`luna-mcp` is the MCP server (stdio) the agent talks to; the running demo connects to it as a WebSocket client. Start order does not matter. For Claude Code, put this in `.mcp.json` at the repository root:
+
+```json
+{
+  "mcpServers": {
+    "luna": {
+      "command": "cargo",
+      "args": ["run", "-q", "--release", "-p", "luna-mcp"]
+    }
+  }
+}
+```
+
+Then run the demo (native or web). The agent sees four tools: `luna_search`, `luna_describe`, `luna_invoke`, `luna_read_doc`. A typical session:
+
+1. `luna_search {"query": "render stats"}` → `render.stats`.
+2. `luna_invoke {"id": "render.stats", "args": {}}` → backend, frame time, visible instances, clusters, triangles.
+3. `luna_invoke {"id": "render.set_debug_view", "args": {"view": "lod"}}` to see the LOD cut, `render.set_lod_threshold` to change it.
+4. `luna_invoke {"id": "render.screenshot", "args": {"path": "/abs/path/shot.png"}}` (native) and look at the file.
+5. `luna_invoke {"id": "platform.exit", "args": {}}` closes the demo.
+
+## Smoke test
+
+`crates/luna-demo/scripts/mcp_smoke.py [--features vulkan]` does the above end to end: it builds both binaries in release, starts `luna-mcp --port 0`, starts the demo pointed at it, calls `render.stats`, `render.screenshot` (into `target/demo-smoke/`) and `platform.exit` over MCP stdio, and fails unless frames render without error, the screenshot is more than sky and the demo exits with 0. It needs a display and Pillow.

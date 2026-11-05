@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>luna demo</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #111; color: #ccc; font: 14px sans-serif; }
+    /* !important wins over the inline size winit gives the canvas, so it fills the page. */
+    canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none; }
+    #help { position: fixed; left: 8px; bottom: 8px; opacity: 0.7; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <canvas id="luna-canvas" tabindex="0"></canvas>
+  <div id="help">WASD fly · drag to look · wheel to move · ?luna_mcp=&lt;port&gt; picks the bridge port</div>
+  <script type="module">
+    import init from "./pkg/luna_demo.js";
+    if (!navigator.gpu) console.error("luna-demo: this browser has no WebGPU (navigator.gpu is missing)");
+    document.getElementById("luna-canvas").focus();
+    init();
+  </script>
+</body>
+</html>

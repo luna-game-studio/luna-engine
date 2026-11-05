@@ -1294,6 +1294,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-demo"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "luna",
+ "luna-vgeo",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "luna-ecs"
 version = "0.1.0"
 dependencies = [
