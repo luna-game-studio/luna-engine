@@ -14,6 +14,7 @@ pub use creation_settings::{
 pub use filter::{BodyFilter, IgnoreMultipleBodiesFilter, IgnoreSingleBodyFilter};
 pub use manager::{BodyActivationListener, BodyManager};
 pub use motion::MotionProperties;
+pub(crate) use motion::angular_velocity_of;
 pub use rigid::Body;
 
 /// Generational body handle: low 32 bits index, high 32 bits generation (starting at 1, so 0 is invalid).
