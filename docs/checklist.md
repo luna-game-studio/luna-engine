@@ -26,7 +26,7 @@
 - [x] 虚拟几何体（R5.4）— #14 #20 #24 #26
 - [x] 面向 Agent：每个功能都有 MCP 能力，渐进式暴露，可查文档（R6）— #15 #22 #48 #51
 - [x] 尽可能提供 C 接口，为脚本语言做准备（R7）— #16 #21 #51
-- [~] 参考 Jolt 实现物理，采用相同的优化和性能策略（R9.1）— 见 C 节
+- [x] 参考 Jolt 实现物理，采用相同的优化和性能策略（R9.1）— #36 #38 #39 #50
 - [~] Jolt 的全部能力都要实现（R9.0）— 见 C 节
 - [x] 全程自主决策（R8.3）
 
@@ -44,7 +44,7 @@
 | R7.1、R7.2 | [x] | #16 #21 #40 #51 |
 | R8.1–R8.3 | [x] | 地图 #1 |
 | R9.0 | [~] | 见 C 节 |
-| R9.1 | [~] | 分层 broadphase、对象层过滤、岛屿与大岛拆分、warm starting、接触缓存、休眠、CCD、多线程分阶段、SIMD 数学 [x]（#36 #38 #39）；帧临时分配（预热后缓冲不再增长）[x]（#38 #39） |
+| R9.1 | [x] | 分层 broadphase、对象层过滤、岛屿与大岛拆分、warm starting、接触缓存、休眠、CCD、多线程分阶段、SIMD 数学 [x]（#36 #38 #39）；帧临时分配（预热后缓冲不再增长）[x]（#38 #39） |
 | R9.2 | [x] | #40 |
 | R9.3 | [x] | #39（1 线程与 8 线程逐位一致） |
 | R9.4 | [x] | 刚体 #40；调试绘制 #48；约束、角色、软体、载具、布娃娃、头发、运行时碰撞层 #51 |
@@ -124,18 +124,24 @@
 - [x] 软体与刚体碰撞（全部形状的 CollideSoftBodyVertices、碰撞平面、摩擦、恢复、双向耦合、顶点半径）— #47
 - [x] SoftBodyContactListener、传感器、蒙皮（SkinVertices、back stop）、状态保存/恢复、软体查询 — #47
 - [x] 软体参与岛屿和 CCD — #47
+- [x] 软体作为动态网格渲染（布料的面、绳子的管状网格），命令数与顶点数无关 — #57
 
 ### C13 调试绘制与工具（P20，inventory §10.7）
 - [x] DebugRenderer 映射到 luna 渲染器；刚体、约束、骨骼、载具、软体的绘制；录制与回放 — #48
+- [x] 步进中的调试绘制（接触点、支撑面、接触点归约、接触流形、LinearCast）、角色跟踪绘制、GJK/EPA/凸包构建过程绘制、叠加层调试三角形投射阴影 — #53
+- [x] 其余 Jolt 调试绘制开关：内部边消除、高度场遍历、浸没体积、Mesh 三角形分组 — #56
 
 ### C14 头发（P21，inventory §10.9）
 - [x] GPU 上的 Cosserat 头发，跑在 luna-rhi compute 上（wgpu、Vulkan；与 Jolt CPU compute 后端对照）— #49
+- [x] 头发运行状态异步读回与恢复（禁用/启用、`physics.save_state`/`restore_state` 逐位继续），头发线条渲染 — #54
+- [x] `physics.hair.get` 不等待 GPU（Vulkan 异步读回）— #57
 
 ### C15 物理的 Agent 与 C 接口（R9.4）
 - [x] 刚体：ECS 模块、11 个 `physics.*` 能力、`luna_physics_*` C 接口、demo — #40
 - [x] 约束、角色、软体、载具、布娃娃、头发的能力、C 接口和 demo 场景；运行时修改碰撞层、注册碰撞组过滤器 — #51
 - [x] `physics.shape_cast`、`physics.get_body`；创建后修改 `RigidBody` 能生效；可配置的层、自由度、碰撞组 — #50
 - [x] `physics.save_state`、`physics.restore_state`，`luna_physics_save_state`、`luna_physics_restore_state` — #42
+- [x] C 接口的存档/恢复包含头发状态 — #57
 - [x] `physics.debug_draw`、`luna_physics_set_debug_draw` — #48
 
 ## D. 遗留缺口

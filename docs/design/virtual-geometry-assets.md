@@ -1,6 +1,6 @@
 # Virtual geometry assets (`luna-vgeo`)
 
-Asset half of the map ticket "Virtual geometry design" (the runtime half, culling and raster passes, is added later). Evidence: `docs/research/virtual-geometry.md` §1, §2, §8.2, §8.3. Requirement R5.4.
+Asset half of the map ticket "Virtual geometry design" (the runtime half, culling and raster passes, is `docs/design/virtual-geometry-runtime.md`). Evidence: `docs/research/virtual-geometry.md` §1, §2, §8.2, §8.3. Requirement R5.4.
 
 ## Crate shape
 
@@ -36,7 +36,7 @@ Error semantics (same as Nanite / clusterlod):
 - Draw iff `project(parent_error, group sphere) > τ && project(self_error, self sphere) ≤ τ`.
 - Offline guarantees (tested): `group.parent_error ≥ self_error` of each member, group LOD sphere contains each member's self LOD sphere, BVH node error is the max of its children and its sphere contains theirs.
 
-`cull_sphere` is the tight sphere of the cluster's own triangles (`meshopt_computeClusterBounds`) and is only for frustum/occlusion culling. `cone` is the same call's normal cone (`cone_axis_s8`, `cone_cutoff_s8`, rounded conservatively by meshoptimizer). `VgCluster::faces_away_from(eye)` is the back-face test the cull shader runs, for a mesh-space eye: `dot(c - eye, axis) >= cutoff * |c - eye| + r` with `(c, r)` the cull sphere; every triangle of a cluster it accepts faces away (tested on the decoded positions). BVH node spheres are LOD spheres, which only approximately bound the geometry; the runtime design decides whether nodes need separate cull bounds.
+`cull_sphere` is the tight sphere of the cluster's own triangles (`meshopt_computeClusterBounds`) and is only for frustum/occlusion culling. `cone` is the same call's normal cone (`cone_axis_s8`, `cone_cutoff_s8`, rounded conservatively by meshoptimizer). `VgCluster::faces_away_from(eye)` is the back-face test the cull shader runs, for a mesh-space eye: `dot(c - eye, axis) >= cutoff * |c - eye| + r` with `(c, r)` the cull sphere; every triangle of a cluster it accepts faces away (tested on the decoded positions). BVH node spheres are LOD spheres, which only approximately bound the geometry, so the renderer computes separate node cull spheres at upload (`node_bounds`, see `docs/design/renderer.md`).
 
 ## Serialization
 
@@ -73,7 +73,7 @@ Total 803 clusters, 52 groups, 10 levels, 62 BVH nodes, 65 847 vertices. Cut at 
 
 ## CPU reference cut
 
-`select_cut(mesh, imperceptible)` tests every cluster with the draw condition above and returns cluster indices in order; `imperceptible(sphere, error)` does the projection and threshold. It is the oracle for the GPU cull shader. A test also traverses the BVH forest the way the GPU will (descend while `max_parent_error` is perceptible, test the leaf group's clusters by `self_error`) and checks it finds the same cut.
+`select_cut(mesh, imperceptible)` tests every cluster with the draw condition above and returns cluster indices in order; `imperceptible(sphere, error)` does the projection and threshold. It is the oracle for the GPU cull shader. A test also traverses the BVH forest the way the GPU does (descend while `max_parent_error` is perceptible, test the leaf group's clusters by `self_error`) and checks it finds the same cut.
 
 ## Not yet done
 

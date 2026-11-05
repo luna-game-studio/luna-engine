@@ -51,6 +51,20 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 - Resources are typed singletons (`insert_resource`, `resource`, `resource_mut`) for Rust code. Resources visible through the ABI are components on a named singleton entity (handled in `luna-app`).
 - `Schedule` holds systems in fixed stages: `Startup` (runs once), `First`, `PreUpdate`, `Update`, `PostUpdate`, `Render`, `Last`. Within a stage systems run in insertion order. A system is `Box<dyn FnMut(&mut World) + Send>` with a name. `add_system` returns a `SystemId`; `remove_system(id)` removes it (used when a module is disabled or unloaded).
 
+## Agent capabilities
+
+`luna-ecs` knows nothing about capabilities; `luna-app`'s `luna.core` module exposes the World through reflection (component names and field values as JSON):
+
+| Id | Effects | Args | Returns |
+|---|---|---|---|
+| `ecs.components` | read-only | — | `components`: every registered type with size, alignment and fields (`kind` u8 … f64, bool, entity; `count` > 1 for arrays) |
+| `ecs.spawn` | mutating | `components`: component name → field values (missing fields are zero) | `entity` |
+| `ecs.despawn` | destructive | `entity` | `despawned` (false if it did not exist) |
+| `ecs.get` | read-only | `entity` | `entity`, `components`: name → field values; fails if it does not exist |
+| `ecs.query` | read-only | `components` (names, all required; empty matches every entity), `limit` (default 100) | `entities` (up to `limit`), `total` |
+
+Entity ids are `Entity::to_bits()` (see Entities).
+
 ## Out of v1
 
 Sparse-set storage, relationships, observers, per-row added ticks, freeing empty tables.
