@@ -124,7 +124,7 @@ What the bodies/layers/broadphase/queries ticket (P6) built.
   - Randomized: the quad tree against the brute force over 4 seeds of adds (batch and single), moves, layer changes, removes, activations and every query type. Exact match after `optimize` or incremental rebuilds. Before that the tree may report more bodies, never fewer. Pair finding always matches exactly, once per pair.
 - **Known gaps**:
   - `collect_transformed_shapes` reports one shape per body until shapes can split compounds and decorators into their leaves.
-  - No `SetShape`/`NotifyShapeChanged`.
+  - No `NotifyShapeChanged` (`set_shape` came with the characters ticket).
   - No fixed node capacity, so the pool grows instead of reporting "out of nodes".
   - `BodyLockMulti` has no equivalent: borrowing does the job.
 
@@ -305,6 +305,32 @@ What the islands ticket (P9, P10) built: simulation islands with the large islan
   - No joint constraints yet, so islands link through contacts only and the second overlap of the pipeline (constraint setup ∥ find collisions) has nothing to overlap.
   - No soft bodies in islands or CCD.
   - `MotionQuality::LinearCast` sweeps only translate; fast rotation can still tunnel, as in Jolt.
+
+## Implementation notes: characters
+
+What the characters ticket (P15) built in the `character` module: `CharacterVirtual`, the rigid body `Character` and their shared `CharacterBase`. It follows Jolt master.
+
+- **Shared base** (`CharacterBase`, `CharacterBaseSettings`): up axis, max slope angle (stored as its cosine; at or above 0.9999 every slope is walkable), supporting volume plane, shape, and the ground: `GroundState` (`OnGround`, `OnSteepGround`, `NotSupported`, `InAir`), body, sub shape, position, normal, velocity, material and user data. Both characters deref to it.
+- **`CharacterVirtual`** is not a body and the world does not own it. Every operation takes `&mut PhysicsWorld` (queries reborrow it as `&`) plus a `CollideWith`:
+  - `CollideWith` bundles the layer filters, body filter, shape filter and the other characters. `LayerFilters::Layer(layer)` builds the world's default filters inside each query, so the filters never borrow the world while it is mutated. `CollideWith::layer(layer)` is the usual value.
+  - `update` is collide and slide: up to `max_collision_iterations` rounds of gathering contacts (`collide_shape` with the predictive distance plus padding, internal edge removal on request, sorted by body, character and sub shape id, hit reduction merging same-body hits within `hit_reduction_cos_max_angle` when `max_num_hits` is exceeded), dropping opposing penetrating contacts, turning contacts into planes (plus a vertical plane for steep slopes), solving the planes (time of impact order, plane pairs slide along their crease, velocity reversal and min time remaining stop it), and a sweep that checks the path, corrected for the padding against the hit face. First contacts are validated, reported and push dynamic bodies with impulses bounded by `max_strength * dt`; what the character stands on is pressed down with `mass * g`. The ground velocity follows kinematic platforms along the arc of their rotation.
+  - `extended_update` adds `cancel_velocity_towards_steep_slopes`, `stick_to_floor` and `walk_stairs` (with `can_walk_stairs`, the forward test and the turn towards the most opposing contact). Also: `refresh_contacts`, `update_ground_velocity`, `set_shape` (refused when the new shape would penetrate more than the given depth), `check_collision`, `active_contacts`, `has_collided_with(_character)`, `character_virtual_settings`.
+  - Contact tracking: `start_tracking_contact_changes` / `finish_tracking_contact_changes` nest, so a sequence of operations reports each contact once (added, then persisted at most once, removed at the outermost finish). The listener's view is a `BTreeMap`, so removal callbacks come in key order.
+  - The inner body is a kinematic body that never sleeps, created with the character (optionally with a chosen id) and moved by every operation that moves the character. Setters that move the character (`set_position`, `set_rotation`, `set_shape_offset`) and `set_user_data` take the world for it; `destroy` removes it. Character queries ignore it.
+- **`CharacterContactListener`** (`Send + Sync`, `&self`): all of Jolt's callbacks. `on_contact_solve` and `on_character_contact_solve` take the `CharacterContact` instead of its fields. Sensor contacts reach this listener only (one added callback, then the character passes through).
+- **Character vs character**: `CharacterVsCharacterCollision` collides and casts a character against others and hands hits to a `CharacterCollector` with the other character. `CharacterVsCharacterCollisionSimple` holds `&CharacterVirtual`s and is passed per call through `CollideWith`, so the character being moved is borrowed mutably and the others immutably (Jolt keeps raw pointers on the character). A contact keeps the other character's id, padding, shape and pose; `CharacterId` is a global counter starting at 1.
+- **`Character`** is a dynamic body (mass and inertia provided, translation only by default) created with the character and added with `add_to_physics_system`. `post_simulation` collides the shape (sensors and its own body excluded, back faces ignored) and picks the hit whose normal points up most; the supporting volume and the slope give the ground state. Velocity, impulse, position and layer setters forward to the world; `set_shape` refuses a shape that would penetrate more than the given depth.
+- **World additions**: `PhysicsWorld::set_shape` (keeps the body origin, optionally takes the new mass and inertia, drops cached contacts, updates the broadphase, wakes on request) for the inner body and the rigid character. `RotatedTranslatedShape::transform_scale` became public for the padding correction.
+- **Tests**:
+  - Mirrored from Jolt: `CharacterVirtualTests`, all 11 (falling and jumping, moving on slope for 8 angles, stick to floor, walk stairs at 60 to 360 Hz, rotating platform, moving platform up, contact point limit, stair walk along wall, initially intersecting twice, character vs character), with the logging listener. Same scenarios, values and tolerances. Removing the padding, stair walking, platform following, hit reduction, steep slope planes, plane pairs, recovery speed or character collision each fails at least one of them.
+  - Samples as scenarios: walking up stairs, sliding down a steep slope, a sideways moving platform, pushing a box (and no push without strength), pressing down on a floating raft, a conveyor belt, a sensor and a rejected wall through the listener, crouching under a ceiling, the inner body seen by ray casts, walking around a planet with a changing up axis, standing on a flying, tumbling space ship (velocity cancelled by `on_adjust_body_velocity`), smooth walking over a mesh with enhanced internal edge removal, and for `Character`: landing and walking without tipping, steep and unsupported contacts, shape and layer changes, and the character gathering sample (8 characters walking to the middle of a bumpy height field).
+  - Checked against a build of Jolt master: walking up the 10 stairs at 60 Hz matches Jolt within 2 mm at every 10th step for 1.5 s. Pushing a 10 kg box at 2 m/s keeps the same 0.57 m separation and sideways drift; the push speed is 1.888 m/s against Jolt's 1.894 m/s (2 cm apart after 2 s).
+- **Deviations from Jolt**:
+  - Contacts and constraints are sorted with a stable sort, so ties may come out in another order than Jolt's quick sort.
+  - Nothing borrows the world between calls: there is no `mSystem`, and the other characters come with each call.
+- **Known gaps**:
+  - No `SaveState` / `RestoreState` (the state slice adds them) and no debug drawing.
+  - The contact gathering uses `self.position` as base offset while moving (Jolt's moves with it); this only changes float rounding.
 
 ## ECS integration (`luna.physics`)
 

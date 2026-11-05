@@ -331,6 +331,36 @@ impl PhysicsWorld {
         }
     }
 
+    /// Gives a body another shape (its origin stays put), optionally with the new shape's mass
+    /// and inertia. Its cached contacts are dropped and its broadphase bounds updated.
+    pub fn set_shape(
+        &mut self,
+        id: BodyId,
+        shape: crate::shape::ShapeRef,
+        update_mass_properties: bool,
+        activation: Activation,
+    ) {
+        let Some(body) = self.bodies.get_mut(id) else {
+            return;
+        };
+        if Arc::ptr_eq(body.shape(), &shape) {
+            return;
+        }
+        body.set_shape_internal(shape, update_mass_properties);
+        let (in_broad_phase, wake) = (
+            body.is_in_broad_phase(),
+            activation == Activation::Activate && !body.is_static(),
+        );
+        self.invalidate_contact_cache(id);
+        if in_broad_phase {
+            self.broad_phase
+                .notify_bodies_aabb_changed(&self.bodies, &[id]);
+            if wake {
+                self.bodies.activate_bodies(&[id]);
+            }
+        }
+    }
+
     /// Moves a body to another object layer (and broadphase tree if that changes too).
     pub fn set_object_layer(&mut self, id: BodyId, layer: ObjectLayer) {
         let Some(body) = self.bodies.get_mut(id) else {

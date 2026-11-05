@@ -81,7 +81,7 @@ impl RotatedTranslatedShape {
     }
 
     /// `scale` (of this shape) in the space of the inner shape.
-    fn transform_scale(&self, scale: Vec3A) -> Vec3A {
+    pub fn transform_scale(&self, scale: Vec3A) -> Vec3A {
         if self.is_rotation_identity || scale_helpers::is_uniform_scale(scale) {
             scale
         } else {
