@@ -1180,3 +1180,48 @@ fn debug_lines_and_text_draw_over_the_sky() {
         );
     }
 }
+
+#[test]
+fn a_scene_without_mesh_instances_renders_only_sky() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        for bindless in [false, true] {
+            let Some(mut app) = new_app_with(backend, SIZE, bindless) else {
+                continue;
+            };
+            app.world.spawn((
+                Transform::from_translation([0.0, 0.0, 3.0]),
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                },
+            ));
+            app.world.spawn((DirectionalLight {
+                direction: [0.0, 0.0, -1.0],
+                color: [1.0; 3],
+                illuminance: 3.0,
+            },));
+            app.update();
+            app.update();
+            let s = stats(&mut app);
+            assert_eq!(s["visible_triangles"], json!(0), "{backend:?}: {s}");
+            let image = frame(&mut app);
+            let sky = image.pixel(0, 0);
+            assert_eq!(not_sky(&image, sky), 0, "{backend:?} bindless {bindless}");
+            // A mesh asset that no instance draws changes nothing.
+            let sphere = app
+                .world
+                .resource_mut::<RenderAssets>()
+                .unwrap()
+                .add_mesh(sphere_mesh());
+            app.update();
+            stats(&mut app);
+            assert_eq!(
+                not_sky(&frame(&mut app), sky),
+                0,
+                "{backend:?} mesh {sphere}"
+            );
+        }
+    }
+}

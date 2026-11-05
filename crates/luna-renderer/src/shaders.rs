@@ -1476,6 +1476,30 @@ mod tests {
     }
 
     #[test]
+    fn every_storage_binding_fits_in_the_smallest_buffer_the_renderer_makes() {
+        for (name, shader) in all(Variant::Portable) {
+            let module = naga::front::wgsl::parse_str(&shader.source).unwrap();
+            let mut layouter = naga::proc::Layouter::default();
+            layouter.update(module.to_ctx()).unwrap();
+            for (_, var) in module.global_variables.iter() {
+                if !matches!(var.space, naga::AddressSpace::Storage { .. }) {
+                    continue;
+                }
+                // A runtime-sized array binds at least one element, a struct its whole size.
+                let min = match module.types[var.ty].inner {
+                    naga::TypeInner::Array { stride, .. } => stride,
+                    _ => layouter[var.ty].size,
+                };
+                assert!(
+                    u64::from(min) <= crate::gpu::MIN_BUFFER_SIZE,
+                    "{name}: {:?} needs {min} bytes",
+                    var.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_pass_shader_is_valid_portable_wgsl() {
         for (name, shader) in all(Variant::Portable) {
             assert!(

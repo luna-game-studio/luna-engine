@@ -118,10 +118,14 @@ pub(crate) struct GpuBuffer {
     desc: BufferDesc,
 }
 
+/// Smallest buffer size: a storage binding must hold at least one element of the array the
+/// shader declares, also while its pool is empty.
+pub(crate) const MIN_BUFFER_SIZE: u64 = 256;
+
 impl GpuBuffer {
     pub fn new(device: &mut Device, size: u64, usage: BufferUsage) -> Result<Self> {
         let desc = BufferDesc {
-            size: size.max(16),
+            size: size.max(MIN_BUFFER_SIZE),
             usage: usage | BufferUsage::COPY_DST,
         };
         Ok(GpuBuffer {

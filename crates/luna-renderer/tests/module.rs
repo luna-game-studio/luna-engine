@@ -44,6 +44,23 @@ fn scene() -> App {
 }
 
 #[test]
+fn a_scene_without_mesh_instances_renders_frames_without_error() {
+    let mut app = App::new();
+    app.add_module(RendererModule::new(config())).unwrap();
+    app.world.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera::default(),
+    ));
+    app.update();
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(
+        (stats["frames"].clone(), stats["error"].clone()),
+        (json!(2), json!(null))
+    );
+}
+
+#[test]
 fn renderer_capabilities_pass_the_capability_check() {
     check_capabilities(scene, RENDERER).unwrap();
 }
