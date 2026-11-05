@@ -353,7 +353,7 @@ mod tests {
         let orange = of(&traced(&ch), Color::ORANGE);
         // The arrow down by 0.2, then the capsule standing on the floor.
         assert!((orange[0].0 - to_vec3a(up)).length() < 1e-5);
-        assert!((orange[0].1.y - ch.position().y as f32).abs() < 1e-5);
+        assert!((orange[0].1.y - to_vec3a(ch.position()).y).abs() < 1e-5);
         let lowest = orange
             .iter()
             .flat_map(|l| [l.0.y, l.1.y])

@@ -22,7 +22,7 @@ impl<'a> StateDrawer<'a> {
 }
 
 /// Hull builders draw everything 10 times as large, so small hulls stay readable.
-pub(crate) const BUILDER_DRAW_SCALE: Real = 10.0;
+pub(crate) const BUILDER_DRAW_SCALE: f32 = 10.0;
 
 /// The states a hull builder went through, recorded while it builds: each state one hull width
 /// right of the previous, the first one right of the origin (where the final hull goes).
@@ -58,7 +58,7 @@ impl BuilderStates {
 
     /// Where position `p` of the current state is drawn.
     pub fn at(&self, p: Vec3A) -> RVec3 {
-        BUILDER_DRAW_SCALE * (self.offset + to_rvec3(p))
+        BUILDER_DRAW_SCALE as Real * (self.offset + to_rvec3(p))
     }
 
     /// Moves on to the next state.

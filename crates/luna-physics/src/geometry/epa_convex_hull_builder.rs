@@ -163,13 +163,13 @@ pub struct EpaDraw<'d, 'r> {
 
 impl EpaDraw<'_, '_> {
     pub fn at(&self, p: Vec3A) -> RVec3 {
-        BUILDER_DRAW_SCALE * (self.drawer.offset + to_rvec3(p))
+        BUILDER_DRAW_SCALE as Real * (self.drawer.offset + to_rvec3(p))
     }
 
     /// A text marking the next stage, then moves right.
     pub fn label(&mut self, text: &str) {
         let at = self.at(Vec3A::ZERO);
-        let height = 0.1 * BUILDER_DRAW_SCALE as f32;
+        let height = 0.1 * BUILDER_DRAW_SCALE;
         self.drawer
             .renderer
             .draw_text_3d(at, text, Color::WHITE, height);
@@ -178,7 +178,7 @@ impl EpaDraw<'_, '_> {
 
     /// A geometry (e.g. the Minkowski difference) at the offset, then moves right past it.
     pub fn geometry(&mut self, geometry: &GeometryRef, color: Color) {
-        let s = BUILDER_DRAW_SCALE as f32;
+        let s = BUILDER_DRAW_SCALE;
         let m = Affine3A::from_scale_rotation_translation(
             Vec3::splat(s),
             Quat::IDENTITY,
