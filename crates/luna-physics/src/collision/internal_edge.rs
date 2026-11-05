@@ -96,7 +96,8 @@ impl<'a, 'c> InternalEdgeRemovingCollector<'a, 'c> {
                 && (v1 == v2 || self.is_voided(r.sub_shape_id1, face[v2]));
             if self.draw {
                 let color_of = |voided| if voided { Color::RED } else { Color::YELLOW };
-                let ends = [v1, v2].map(|v| (face[v], color_of(self.is_voided(r.sub_shape_id1, face[v]))));
+                let ends =
+                    [v1, v2].map(|v| (face[v], color_of(self.is_voided(r.sub_shape_id1, face[v]))));
                 query_draw(draws, |d, base| {
                     let at = base + to_rvec3(r.contact_point_on2);
                     let text = format!("{i}: {}", r.penetration_depth);

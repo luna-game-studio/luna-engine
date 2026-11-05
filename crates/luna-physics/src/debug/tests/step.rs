@@ -1,9 +1,12 @@
 //! What the world draws while it steps.
 
 use super::*;
-use crate::body::BodyCreationSettings;
+use crate::body::{BodyCreationSettings, BodyId};
+use crate::math::to_rvec3;
 use crate::shape::{ConvexHullShapeSettings, ShapeRef, SphereShape};
 use crate::step::tests::parallel::{busy_scene, hash_bodies, pool};
+use crate::step::{PhysicsStepListener, StepListenerContext};
+use crate::world::PhysicsWorld;
 
 /// A box resting on the floor, its bottom 1 cm into it.
 fn box_on_floor() -> Ctx {
@@ -270,7 +273,11 @@ fn internal_edge_removal_shows_accepted_faces_and_the_voided_edge_hit_it_drops()
     // The face contact with the right triangle: its outline and the penetration axis (green).
     let green = lines_of(&d, Color::GREEN);
     assert_eq!(green.len(), 3 + 3);
-    assert!(green[..3].iter().all(|l| l.0.y.abs() < 1e-6 && l.0.x > -1e-6));
+    assert!(
+        green[..3]
+            .iter()
+            .all(|l| l.0.y.abs() < 1e-6 && l.0.x > -1e-6)
+    );
     assert_vec_approx(green[3].1 - green[3].0, -Vec3A::Y, 1e-3);
     // The edge hit with the left triangle touches only voided vertices: drawn red with its
     // index and depth, outline, axis and both edge vertices, and dropped.
@@ -328,14 +335,21 @@ fn a_height_field_walk_shows_the_boxes_it_tests_and_the_triangles_it_visits() {
             ..Default::default()
         },
     );
-    let in_height_field = |p: Vec3A| {
-        (10.0..=17.0).contains(&p.x) && (0.0..=7.0).contains(&p.z) && p.y.abs() < 1e-5
-    };
+    let in_height_field =
+        |p: Vec3A| (10.0..=17.0).contains(&p.x) && (0.0..=7.0).contains(&p.z) && p.y.abs() < 1e-5;
     // The triangles visited lie in the height field, around the box.
     let white = lines_of(&d, Color::WHITE);
     assert!(!white.is_empty() && white.len() % 3 == 0);
-    assert!(white.iter().all(|l| in_height_field(l.0) && in_height_field(l.1)));
-    assert!(white.iter().any(|l| (l.0 - Vec3A::new(13.5, 0.0, 3.5)).length() < 1.5));
+    assert!(
+        white
+            .iter()
+            .all(|l| in_height_field(l.0) && in_height_field(l.1))
+    );
+    assert!(
+        white
+            .iter()
+            .any(|l| (l.0 - Vec3A::new(13.5, 0.0, 3.5)).length() < 1.5)
+    );
     // The grid cells and quarter blocks tested, as boxes in the height field.
     for color in [Color::GREEN, Color::YELLOW] {
         let boxes = lines_of(&d, color);
@@ -407,7 +421,10 @@ fn shape_center_of_buoyancy(d: &DebugDrawList) -> Vec3A {
         b.encapsulate(l.1);
         b
     });
-    assert!((b.extent() - Vec3A::splat(0.05)).abs().max_element() < 1e-4, "{b:?}");
+    assert!(
+        (b.extent() - Vec3A::splat(0.05)).abs().max_element() < 1e-4,
+        "{b:?}"
+    );
     b.center()
 }
 
@@ -425,7 +442,11 @@ fn submerged_volumes_show_the_cut_through_a_box_and_its_center_of_buoyancy() {
         .sum();
     assert!((area - 4.0).abs() < 1e-4, "{area}");
     assert_eq!(lines_of(&d, Color::WHITE).len(), 3 * cut.len() + 3);
-    assert_vec_approx(shape_center_of_buoyancy(&d), Vec3A::new(0.0, 4.5, 0.0), 1e-4);
+    assert_vec_approx(
+        shape_center_of_buoyancy(&d),
+        Vec3A::new(0.0, 4.5, 0.0),
+        1e-4,
+    );
     assert_body_center_of_buoyancy(&d, Vec3A::new(0.0, 4.5, 0.0), "4.000 / 8.000");
     // Drawn before an update, it is kept through that update and gone after the next.
     c.simulate_single_step();
@@ -509,4 +530,115 @@ fn drawing_changes_no_body_and_draws_the_same_on_one_and_on_eight_threads() {
         assert!(one[f].1 == eight[f].1, "frame {f} drew differently");
     }
     assert!(one.iter().any(|f| !f.1.lines.is_empty()));
+}
+
+/// Applies buoyancy below y = 1 to its bodies before every collision step.
+struct Water(Vec<BodyId>);
+
+impl PhysicsStepListener for Water {
+    fn on_step(&self, context: &StepListenerContext, world: &mut PhysicsWorld) {
+        for &id in &self.0 {
+            world.apply_buoyancy_impulse(
+                id,
+                RVec3::new(0.0, 1.0, 0.0),
+                Vec3A::Y,
+                1.5,
+                0.5,
+                0.05,
+                Vec3A::ZERO,
+                Vec3A::new(0.0, -9.81, 0.0),
+                context.delta_time,
+            );
+        }
+    }
+}
+
+/// Boxes and spheres falling into water on a bumpy height field, every other one with enhanced
+/// internal edge removal and every fifth one fast and swept by linear casts.
+fn water_scene() -> (Ctx, Vec<BodyId>) {
+    use crate::shape::HeightFieldShapeSettings;
+    let mut c = Ctx::default();
+    let n = 32;
+    let samples: Vec<f32> = (0..n * n)
+        .map(|i| 0.4 * ((i % n) as f32 * 0.7).sin() * ((i / n) as f32 * 0.5).cos())
+        .collect();
+    let hf = HeightFieldShapeSettings::new(&samples, Vec3A::new(-16.0, 0.0, -16.0), Vec3A::ONE, n)
+        .create()
+        .unwrap();
+    let mut ids = vec![c.create_shape_body(
+        hf,
+        Vec3A::ZERO,
+        Quat::IDENTITY,
+        MotionType::Static,
+        MotionQuality::Discrete,
+        layers::NON_MOVING,
+        Activation::DontActivate,
+    )];
+    for i in 0..60u32 {
+        let shape: ShapeRef = if i % 2 == 0 {
+            Arc::new(BoxShape::new(Vec3A::splat(0.4), 0.05))
+        } else {
+            Arc::new(SphereShape::new(0.4))
+        };
+        let grid = Vec3A::new(
+            (i % 8) as f32,
+            2.0 + 1.2 * (i / 8) as f32,
+            ((i * 3) % 8) as f32,
+        );
+        let p = to_rvec3(2.0 * grid - Vec3A::new(8.0, 2.0, 8.0));
+        let mut s = BodyCreationSettings::new(
+            shape,
+            p,
+            Quat::from_rotation_x(0.3 * i as f32),
+            MotionType::Dynamic,
+            layers::MOVING,
+        );
+        s.enhanced_internal_edge_removal = i % 2 == 0;
+        if i % 5 == 0 {
+            s.motion_quality = MotionQuality::LinearCast;
+            s.linear_velocity = Vec3A::new(0.0, -40.0, 0.0);
+        }
+        ids.push(c.create_body(&s, Activation::Activate));
+    }
+    c.w.add_step_listener(Arc::new(Water(ids[1..].to_vec())));
+    (c, ids)
+}
+
+#[test]
+fn query_drawing_changes_no_body_and_draws_the_same_on_one_and_on_eight_threads() {
+    let all = StepDrawSettings {
+        internal_edge_removal: true,
+        height_field_walk: true,
+        submerged_volumes: true,
+        ..Default::default()
+    };
+    let run = |threads: usize, settings: StepDrawSettings| {
+        pool(threads).install(|| {
+            let (mut c, ids) = water_scene();
+            c.w.set_step_draw_settings(settings);
+            (0..90)
+                .map(|_| {
+                    c.simulate_single_step();
+                    (hash_bodies(&c, &ids), c.w.step_drawing().clone())
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let off = run(8, StepDrawSettings::default());
+    let one = run(1, all);
+    let eight = run(8, all);
+    for f in 0..off.len() {
+        assert!(off[f].1.is_empty());
+        assert_eq!(one[f].0, off[f].0, "frame {f} moved bodies differently");
+        assert_eq!(eight[f].0, off[f].0, "frame {f} moved bodies differently");
+        assert!(one[f].1 == eight[f].1, "frame {f} drew differently");
+    }
+    // Every part drew at some point: walks (white triangles), internal edge removal (green
+    // faces), submerged cuts (green triangles) and the bodies' volumes.
+    let drew = |f: &dyn Fn(&DebugDrawList) -> bool| one.iter().any(|(_, d)| f(d));
+    assert!(drew(&|d| !lines_of(d, Color::WHITE).is_empty()));
+    assert!(drew(&|d| !lines_of(d, Color::YELLOW).is_empty()));
+    assert!(drew(&|d| !triangles_of(d, Color::GREEN).is_empty()));
+    assert!(drew(&|d| d.texts.iter().any(|t| t.1.contains(" / "))));
+    assert!(drew(&|d| d.texts.iter().any(|t| t.1.starts_with("0: "))));
 }

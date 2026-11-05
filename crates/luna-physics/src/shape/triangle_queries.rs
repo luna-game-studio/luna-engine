@@ -10,10 +10,10 @@ use crate::collision::{
     DispatchTable, RayCast, RayCastResult, RayCastSettings, ShapeCast, ShapeCastSettings,
     ShapeFilter, reversed_cast_shape, reversed_collide_shape,
 };
+use crate::debug::Color;
 use crate::geometry::aabox4::{Bounds4, mask_to_distances};
 use crate::geometry::ray::{RayInvDirection, ray_triangle};
 use crate::geometry::{AABox, OrientedBox};
-use crate::debug::Color;
 use crate::math::{Affine3A, Quat, Vec3A, Vec4, inverse_rotation_translation, to_rvec3, to_vec3a};
 use crate::shape::{
     Shape, ShapeSubType, SphereShape, SubShapeId, SubShapeIdCreator, TriangleSink, scale_helpers,

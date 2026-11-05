@@ -202,7 +202,16 @@ impl PhysicsWorld {
             let wireframe = s.draw_shape_wireframe || body.is_sensor();
             let materials = s.draw_shape_color == ShapeColor::MaterialColor;
             let groups = s.draw_mesh_triangle_groups;
-            draw_shape(r, shape, &com, Vec3A::ONE, color, materials, groups, wireframe);
+            draw_shape(
+                r,
+                shape,
+                &com,
+                Vec3A::ONE,
+                color,
+                materials,
+                groups,
+                wireframe,
+            );
         }
         if s.draw_triangle_outlines || s.draw_face_outlines {
             let (triangles, faces) = (s.draw_triangle_outlines, s.draw_face_outlines);

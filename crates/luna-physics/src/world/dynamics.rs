@@ -252,18 +252,19 @@ impl PhysicsWorld {
         }
         let draw = self.contacts.step_draw;
         let base_offset = body.center_of_mass_position();
-        let (applied, mut drawn) = with_query_draw(draw.submerged_volumes, draw, base_offset, || {
-            body.apply_buoyancy_impulse(
-                surface_position,
-                surface_normal,
-                buoyancy,
-                linear_drag,
-                angular_drag,
-                fluid_velocity,
-                gravity,
-                dt,
-            )
-        });
+        let (applied, mut drawn) =
+            with_query_draw(draw.submerged_volumes, draw, base_offset, || {
+                body.apply_buoyancy_impulse(
+                    surface_position,
+                    surface_normal,
+                    buoyancy,
+                    linear_drag,
+                    angular_drag,
+                    fluid_velocity,
+                    gravity,
+                    dt,
+                )
+            });
         self.buffers.drawn.backend.append(&mut drawn);
         if !applied {
             return false;
