@@ -131,8 +131,73 @@ static int physics(void) {
     return 0;
 }
 
+/* A hinge, a walking character, a car, a cloth, a ragdoll and hair, all driven from C. */
+static int physics_objects(void) {
+    LunaApp *app = NULL;
+    CHECK(luna_app_create(&app) == LUNA_OK);
+    CHECK(luna_physics_add_module(app) == LUNA_OK);
+    LunaPhysicsBodyDesc floor = {
+        .shape = LUNA_SHAPE_BOX, .size = {20, 0.5f, 20}, .motion_type = LUNA_MOTION_STATIC,
+        .position = {0, -0.5f, 0}};
+    LunaPhysicsBodyDesc ball = {
+        .shape = LUNA_SHAPE_SPHERE, .size = {0.25f}, .motion_type = LUNA_MOTION_DYNAMIC,
+        .position = {6, 3, 0}, .allowed_dofs = 0x3f};
+    uint64_t floor_e, ball_e, hinge, character, car, cloth, doll, head;
+    CHECK(luna_physics_create_body(app, &floor, &floor_e) == LUNA_OK);
+    CHECK(luna_physics_create_body(app, &ball, &ball_e) == LUNA_OK);
+    const char *hinge_settings =
+        "{\"point1\": [5, 3, 0], \"hinge_axis1\": [0, 0, 1], \"normal_axis1\": [1, 0, 0]}";
+    CHECK(luna_physics_constraint_create(app, STR("hinge"), 0, ball_e, STR(hinge_settings),
+                                         &hinge) == LUNA_OK);
+    CHECK(luna_physics_character_create(app, STR("{\"position\": [-4, 0.9, 0]}"), &character) ==
+          LUNA_OK);
+    float walk[3] = {2, 0, 0};
+    CHECK(luna_physics_character_move(app, character, walk, 0) == LUNA_OK);
+    CHECK(luna_physics_vehicle_create(app, STR("{\"kind\": \"car\", \"position\": [0, 1, 6]}"),
+                                      &car) == LUNA_OK);
+    CHECK(luna_physics_vehicle_drive(app, car, 1, 0, 0, 0) == LUNA_OK);
+    CHECK(luna_physics_soft_create(
+              app, STR("{\"preset\": \"cloth\", \"size_x\": 6, \"position\": [0, 2, -4]}"),
+              &cloth) == LUNA_OK);
+    CHECK(luna_physics_ragdoll_create(app, STR("{\"position\": [-6, 0, -6]}"), &doll) == LUNA_OK);
+    CHECK(luna_physics_ragdoll_set_pose(app, doll, STR("{\"mode\": \"kinematic\"}")) == LUNA_OK);
+    CHECK(luna_physics_hair_add_module(app) == LUNA_OK);
+    CHECK(luna_physics_hair_create(app, STR("{\"strands\": 16, \"position\": [0, 1.5, 2]}"),
+                                   &head) == LUNA_OK);
+    for (int i = 0; i < 90; i++) CHECK(luna_app_update(app) == LUNA_OK);
+
+    LunaPhysicsBodyInfo info;
+    CHECK(luna_physics_get_body(app, ball_e, &info) == LUNA_OK);
+    CHECK(info.position[1] < 2.5f);
+    LunaPhysicsCharacterState cs;
+    CHECK(luna_physics_character_state(app, character, &cs) == LUNA_OK);
+    CHECK(cs.ground_state == 0 && cs.ground_entity == floor_e && cs.position[0] > -2.5f);
+    LunaPhysicsVehicleState vs;
+    CHECK(luna_physics_vehicle_state(app, car, &vs) == LUNA_OK);
+    CHECK(vs.speed > 1 && vs.wheels_in_contact == 4);
+    float xyz[3 * 36];
+    size_t count = 0;
+    CHECK(luna_physics_soft_vertices(app, cloth, xyz, 36, &count) == LUNA_OK && count == 36);
+    CHECK(xyz[1] > 1.99f && xyz[1] < 2.01f);
+    LunaBuf json = {0};
+    CHECK(luna_physics_ragdoll_get(app, doll, &json) == LUNA_OK);
+    CHECK(strstr((const char *)json.ptr, "\"drive\":\"kinematic\"") != NULL);
+    CHECK(luna_buf_free(&json) == LUNA_OK);
+    CHECK(luna_physics_hair_get(app, head, &json) == LUNA_OK);
+    CHECK(strstr((const char *)json.ptr, "\"strands\":16") != NULL);
+    CHECK(luna_buf_free(&json) == LUNA_OK);
+    uint32_t pair[2] = {0, 1}, filter = 0;
+    CHECK(luna_physics_add_group_filter(app, 2, pair, 1, &filter) == LUNA_OK);
+    CHECK(luna_physics_set_layers(app, STR("{\"disable\": [1, 1]}")) == LUNA_OK);
+    CHECK(luna_physics_remove(app, hinge) == LUNA_OK);
+    CHECK(luna_physics_remove(app, doll) == LUNA_OK);
+    CHECK(luna_app_destroy(app) == LUNA_OK);
+    return 0;
+}
+
 int main(void) {
     if (physics() != 0) return 1;
+    if (physics_objects() != 0) return 1;
     LunaApp *app = NULL;
     CHECK(luna_app_create(&app) == LUNA_OK);
     CHECK(luna_component_register(app, STR(POS), &pos_id) == LUNA_OK);

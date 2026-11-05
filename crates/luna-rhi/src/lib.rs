@@ -90,6 +90,22 @@ pub trait Backend: Send + Sync {
     fn write_texture(&mut self, dst: TextureRegion, data: &[u8], bytes_per_row: u32) -> Result<()>;
     /// Waits for all submitted work, then returns the bytes. Needs `COPY_SRC`. Blocking, so not on wasm32.
     fn read_buffer(&mut self, buffer: BufferHandle, offset: u64, size: u64) -> Result<Vec<u8>>;
+    /// Starts copying the bytes back after the submitted work without waiting; the only readback
+    /// on wasm32. The result lands in the [`PendingRead`] during a later [`Backend::poll`]
+    /// (natively) or browser task (wasm32). Needs `COPY_SRC`; `size` a multiple of 4. Backends
+    /// without it read at once.
+    fn read_buffer_async(
+        &mut self,
+        buffer: BufferHandle,
+        offset: u64,
+        size: u64,
+    ) -> Result<PendingRead> {
+        let read = PendingRead::default();
+        read.finish(self.read_buffer(buffer, offset, size));
+        Ok(read)
+    }
+    /// Delivers the results of finished asynchronous work without waiting.
+    fn poll(&mut self) {}
 
     /// Translates and runs a list that already passed `CommandList::validate`.
     fn submit(&mut self, list: &CommandList) -> Result<()>;
@@ -104,6 +120,22 @@ pub trait Backend: Send + Sync {
     ) -> Result<TextureFormat>;
     fn acquire_frame(&mut self, surface: SurfaceHandle) -> Result<SurfaceFrame>;
     fn present(&mut self, surface: SurfaceHandle) -> Result<()>;
+}
+
+/// Bytes on their way back from the GPU (see [`Backend::read_buffer_async`]).
+#[derive(Clone, Default)]
+pub struct PendingRead(std::sync::Arc<std::sync::Mutex<Option<Result<Vec<u8>>>>>);
+
+impl PendingRead {
+    /// The bytes, or why the read failed, once it finished; `None` before and after taking them.
+    pub fn take(&self) -> Option<Result<Vec<u8>>> {
+        self.0.lock().unwrap().take()
+    }
+
+    /// Delivers the result; backends call it.
+    pub fn finish(&self, result: Result<Vec<u8>>) {
+        *self.0.lock().unwrap() = Some(result);
+    }
 }
 
 /// The engine's GPU device. Derefs to the backend; `submit` validates the list first.

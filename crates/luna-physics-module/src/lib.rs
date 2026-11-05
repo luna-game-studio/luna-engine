@@ -14,6 +14,8 @@ mod args;
 mod caps;
 pub mod character;
 mod character_caps;
+pub mod hair;
+mod hair_caps;
 pub mod joint;
 mod joint_caps;
 pub mod layers;

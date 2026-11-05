@@ -113,7 +113,8 @@ typedef LunaStatus (*LunaCapabilityFn)(void *user_data,
 
 // A body for `luna_physics_create_body`. `size` is the box's half extents, the sphere's radius
 // in `size[0]`, or the capsule's / cylinder's half height and radius in `size[0]` and `size[1]`
-// (meters, Y up). `rotation` is a quaternion x, y, z, w; all zeros means no rotation.
+// (meters, Y up). `rotation` is a quaternion x, y, z, w; all zeros means no rotation. Zero
+// fields after `angular_velocity` keep the defaults.
 typedef struct LunaPhysicsBodyDesc {
   // `LUNA_SHAPE_*`
   uint32_t shape;
@@ -124,6 +125,18 @@ typedef struct LunaPhysicsBodyDesc {
   float rotation[4];
   float linear_velocity[3];
   float angular_velocity[3];
+  // Object layer plus one; 0 is the default layer of the motion type (non-moving for static
+  // bodies, moving otherwise).
+  uint32_t layer;
+  // Degrees of freedom: bits 0-2 translation X, Y, Z, bits 3-5 rotation X, Y, Z; 0 is all.
+  uint32_t allowed_dofs;
+  // Handle from `luna_physics_add_group_filter` plus one; 0 is no collision group filter.
+  uint32_t group_filter;
+  uint32_t group_id;
+  uint32_t sub_group_id;
+  // Solver iterations of the body's island (0 uses the world settings).
+  uint32_t num_velocity_steps_override;
+  uint32_t num_position_steps_override;
 } LunaPhysicsBodyDesc;
 
 // The first hit of `luna_physics_raycast`; `hit` is 0 when nothing was hit.
@@ -200,6 +213,29 @@ typedef struct LunaPhysicsStats {
   float step_ms;
   uint64_t steps;
 } LunaPhysicsStats;
+
+// What `luna_physics_character_state` reports. `ground_state` is 0 on ground, 1 on a slope too
+// steep, 2 not supported (touching something but sliding off), 3 in the air.
+typedef struct LunaPhysicsCharacterState {
+  uint32_t ground_state;
+  // The entity of the body stood on, 0 for none.
+  uint64_t ground_entity;
+  float ground_normal[3];
+  float ground_velocity[3];
+  float position[3];
+  float velocity[3];
+  // Bodies touched in the last update.
+  uint32_t contacts;
+} LunaPhysicsCharacterState;
+
+// What `luna_physics_vehicle_state` reports. `gear` is -1 reverse, 0 neutral, 1 and up forward;
+// `speed` is along the vehicle's forward axis (m/s).
+typedef struct LunaPhysicsVehicleState {
+  float engine_rpm;
+  int32_t gear;
+  float speed;
+  uint32_t wheels_in_contact;
+} LunaPhysicsVehicleState;
 
 #define LUNA_OK 0
 
@@ -611,6 +647,243 @@ LunaStatus luna_physics_save_state(struct LunaApp *app, struct LunaBuf *out);
 // # Safety
 // `app` must be a live App and `data` point to `len` readable bytes.
 LunaStatus luna_physics_restore_state(struct LunaApp *app, const uint8_t *data, size_t len);
+
+// Removes a physics object and despawns its entity: a body, constraint, character, vehicle,
+// soft body or ragdoll (its root or any part). `LUNA_ERR_NOT_FOUND` for an entity that is not
+// live.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_physics_remove(struct LunaApp *app, uint64_t entity);
+
+// Creates a constraint of `type` (`fixed`, `point`, `distance`, `hinge`, `slider`, `cone`,
+// `swing_twist`, `six_dof`, `path`, `pulley`, `gear`, `rack_and_pinion`) between `body1` (0
+// for the world) and `body2` with the settings of `physics.constraint.create` (a JSON object,
+// empty for the defaults) and writes the constraint's entity.
+//
+// # Safety
+// `app` must be a live App; `type` and `settings` point to their lengths in bytes;
+// `out_entity` valid.
+LunaStatus luna_physics_constraint_create(struct LunaApp *app,
+                                          const char *type,
+                                          size_t type_len,
+                                          uint64_t body1,
+                                          uint64_t body2,
+                                          const char *settings,
+                                          size_t settings_len,
+                                          uint64_t *out_entity);
+
+// Turns a constraint on (1) or off (0).
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_physics_constraint_set_enabled(struct LunaApp *app,
+                                               uint64_t entity,
+                                               uint32_t enabled);
+
+// Sets a constraint's motor state and targets from the JSON object of
+// `physics.constraint.set_motor` (without `entity`).
+//
+// # Safety
+// `app` must be a live App; `motor` points to `motor_len` bytes.
+LunaStatus luna_physics_constraint_set_motor(struct LunaApp *app,
+                                             uint64_t entity,
+                                             const char *motor,
+                                             size_t motor_len);
+
+// Writes a constraint's type, bodies, enabled state, motor state and the impulses (lambdas) of
+// its last step as JSON to `out`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_constraint_get(struct LunaApp *app, uint64_t entity, struct LunaBuf *out);
+
+// Writes every constraint (`{constraints: [...]}`) as JSON to `out`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_constraint_list(struct LunaApp *app, struct LunaBuf *out);
+
+// Spawns a character with the settings of `physics.character.create` (JSON, empty for a virtual
+// capsule character at the origin) and writes its entity.
+//
+// # Safety
+// `app` must be a live App; `settings` points to `settings_len` bytes; `out_entity` valid.
+LunaStatus luna_physics_character_create(struct LunaApp *app,
+                                         const char *settings,
+                                         size_t settings_len,
+                                         uint64_t *out_entity);
+
+// Sets the character's desired horizontal `velocity` (3 floats, m/s) and a `jump` speed (m/s,
+// 0 for none, applied once when on the ground), used from the next update on.
+//
+// # Safety
+// `app` must be a live App and `velocity` point to 3 floats.
+LunaStatus luna_physics_character_move(struct LunaApp *app,
+                                       uint64_t entity,
+                                       const float *velocity,
+                                       float jump);
+
+// Writes the character's ground state, position, velocity and contact count of the last update.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_character_state(struct LunaApp *app,
+                                        uint64_t entity,
+                                        struct LunaPhysicsCharacterState *out);
+
+// Spawns a soft body with the settings of `physics.soft.create` (JSON with a `preset`: cloth,
+// rope, sphere, cube or mesh) and writes its entity.
+//
+// # Safety
+// `app` must be a live App; `settings` points to `settings_len` bytes; `out_entity` valid.
+LunaStatus luna_physics_soft_create(struct LunaApp *app,
+                                    const char *settings,
+                                    size_t settings_len,
+                                    uint64_t *out_entity);
+
+// Pins (`pinned` 1) or unpins (0) `count` vertices of a soft body and writes how many are pinned
+// now to `out_pinned` (may be null).
+//
+// # Safety
+// `app` must be a live App; `vertices` points to `count` indices.
+LunaStatus luna_physics_soft_pin(struct LunaApp *app,
+                                 uint64_t entity,
+                                 const uint32_t *vertices,
+                                 size_t count,
+                                 uint32_t pinned,
+                                 uint32_t *out_pinned);
+
+// Writes a soft body's counts, bounds, lowest point, volume and pinned vertices as JSON to `out`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_soft_get(struct LunaApp *app, uint64_t entity, struct LunaBuf *out);
+
+// Copies up to `capacity` world space vertex positions (3 floats each) of a soft body into
+// `out_xyz` and writes the vertex count to `out_count`; call with `capacity` 0 to size the array.
+//
+// # Safety
+// `app` must be a live App, `out_xyz` point to `3 * capacity` floats (or be null when
+// `capacity` is 0) and `out_count` be valid.
+LunaStatus luna_physics_soft_vertices(struct LunaApp *app,
+                                      uint64_t entity,
+                                      float *out_xyz,
+                                      size_t capacity,
+                                      size_t *out_count);
+
+// Spawns a vehicle with the settings of `physics.vehicle.create` (JSON with `kind`: car,
+// motorcycle or tank) and writes its (chassis) entity.
+//
+// # Safety
+// `app` must be a live App; `settings` points to `settings_len` bytes; `out_entity` valid.
+LunaStatus luna_physics_vehicle_create(struct LunaApp *app,
+                                       const char *settings,
+                                       size_t settings_len,
+                                       uint64_t *out_entity);
+
+// Sets the driver input: `forward` -1..1 (throttle, negative reverses), `right` -1..1
+// (steering; a tank turns its tracks), `brake` and `hand_brake` 0..1.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_physics_vehicle_drive(struct LunaApp *app,
+                                      uint64_t entity,
+                                      float forward,
+                                      float right,
+                                      float brake,
+                                      float hand_brake);
+
+// Writes the engine rpm, gear, forward speed and wheels touching the ground.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_vehicle_state(struct LunaApp *app,
+                                      uint64_t entity,
+                                      struct LunaPhysicsVehicleState *out);
+
+// Spawns a ragdoll with the settings of `physics.ragdoll.create` (JSON, empty for Jolt's human at
+// the origin) and writes its root entity.
+//
+// # Safety
+// `app` must be a live App; `settings` points to `settings_len` bytes; `out_entity` valid.
+LunaStatus luna_physics_ragdoll_create(struct LunaApp *app,
+                                       const char *settings,
+                                       size_t settings_len,
+                                       uint64_t *out_entity);
+
+// Poses a ragdoll or drives it to a pose: the JSON of `physics.ragdoll.set_pose` without
+// `entity` (`mode` teleport, kinematic, motors or off; `turns`).
+//
+// # Safety
+// `app` must be a live App; `pose` points to `pose_len` bytes.
+LunaStatus luna_physics_ragdoll_set_pose(struct LunaApp *app,
+                                         uint64_t entity,
+                                         const char *pose,
+                                         size_t pose_len);
+
+// Wakes every body of a ragdoll.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_physics_ragdoll_activate(struct LunaApp *app, uint64_t entity);
+
+// Writes a ragdoll's root pose, bounds, drive mode and parts as JSON to `out`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_ragdoll_get(struct LunaApp *app, uint64_t entity, struct LunaBuf *out);
+
+// Replaces the object layers and which layer pairs collide: the JSON of `physics.layer.set`
+// (`layers`, `collide`, `enable`, `disable`). The world is rebuilt with every body kept.
+//
+// # Safety
+// `app` must be a live App; `layers` points to `layers_len` bytes.
+LunaStatus luna_physics_set_layers(struct LunaApp *app, const char *layers, size_t layers_len);
+
+// Writes the object layers and colliding layer pairs as JSON to `out`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_get_layers(struct LunaApp *app, struct LunaBuf *out);
+
+// Registers a collision group filter of `sub_groups` sub groups that all collide except the
+// `pair_count` pairs at `disabled_pairs` (2 indices each) and writes its handle; pass the handle
+// plus one as `LunaPhysicsBodyDesc::group_filter`.
+//
+// # Safety
+// `app` must be a live App; `disabled_pairs` points to `2 * pair_count` indices; `out_handle`
+// valid.
+LunaStatus luna_physics_add_group_filter(struct LunaApp *app,
+                                         uint32_t sub_groups,
+                                         const uint32_t *disabled_pairs,
+                                         size_t pair_count,
+                                         uint32_t *out_handle);
+
+// Adds and enables the `luna.physics_hair` module (GPU hair on the renderer's device); needs
+// `luna.physics`. Without `luna.renderer` it first adds one that renders offscreen (1 x 1) on
+// the first GPU found, so the hair has a device; without a GPU hair is not simulated.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_physics_hair_add_module(struct LunaApp *app);
+
+// Grows hair with the settings of `physics.hair.create` (JSON: `entity` to grow on, or
+// `position` of a new head; `strands`, `segments`, `length`, `radius`) and writes the entity.
+//
+// # Safety
+// `app` must be a live App; `settings` points to `settings_len` bytes; `out_entity` valid.
+LunaStatus luna_physics_hair_create(struct LunaApp *app,
+                                    const char *settings,
+                                    size_t settings_len,
+                                    uint64_t *out_entity);
+
+// Writes a groom's counts, whether it is simulated (and why not), frames, bounds and lowest tip
+// as JSON to `out`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_hair_get(struct LunaApp *app, uint64_t entity, struct LunaBuf *out);
 
 #ifdef __cplusplus
 }  // extern "C"
