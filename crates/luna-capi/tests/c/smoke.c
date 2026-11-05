@@ -1,0 +1,128 @@
+/* Drives the engine through the C API only. Exit code 0 means every check passed. */
+#include <stdio.h>
+#include <string.h>
+
+#include "luna.h"
+
+#define CHECK(cond)                                                                    \
+    do {                                                                               \
+        if (!(cond)) {                                                                 \
+            LunaBuf err = {0};                                                         \
+            luna_last_error(&err);                                                     \
+            fprintf(stderr, "%s:%d: check failed: %s (last error: %s)\n", __FILE__,    \
+                    __LINE__, #cond, err.ptr ? (const char *)err.ptr : "");            \
+            luna_buf_free(&err);                                                       \
+            return 1;                                                                  \
+        }                                                                              \
+    } while (0)
+
+#define STR(s) s, strlen(s)
+
+typedef struct { float x, y; } Vec2;
+
+static const char *POS = "{\"name\":\"smoke::Pos\",\"size\":8,\"align\":4,\"fields\":["
+                         "{\"name\":\"x\",\"offset\":0,\"kind\":\"f32\"},"
+                         "{\"name\":\"y\",\"offset\":4,\"kind\":\"f32\"}]}";
+static const char *VEL = "{\"name\":\"smoke::Vel\",\"size\":8,\"align\":4,\"fields\":["
+                         "{\"name\":\"x\",\"offset\":0,\"kind\":\"f32\"},"
+                         "{\"name\":\"y\",\"offset\":4,\"kind\":\"f32\"}]}";
+
+static uint32_t pos_id, vel_id;
+static int chunk_calls;
+
+/* Parallel system: pos += vel. Runs concurrently on disjoint chunks. */
+static LunaStatus integrate(void *user, const LunaChunk *chunk, LunaCommands *cmds) {
+    (void)user;
+    (void)cmds;
+    Vec2 *pos = (Vec2 *)chunk->columns[0];
+    const Vec2 *vel = (const Vec2 *)chunk->columns[1];
+    for (size_t i = 0; i < chunk->len; i++) {
+        pos[i].x += vel[i].x;
+        pos[i].y += vel[i].y;
+    }
+    __atomic_fetch_add(&chunk_calls, 1, __ATOMIC_RELAXED);
+    return LUNA_OK;
+}
+
+static LunaStatus sum_x_chunk(void *user, const LunaChunk *chunk, LunaCommands *cmds) {
+    (void)cmds;
+    double *sum = user;
+    const Vec2 *pos = (const Vec2 *)chunk->columns[0];
+    for (size_t i = 0; i < chunk->len; i++) *sum += pos[i].x;
+    return LUNA_OK;
+}
+
+/* Capability `smoke.sum_x`: sums Pos.x over all entities through a query on the same App. */
+static LunaStatus sum_x(void *user, LunaApp *app, const char *args, size_t args_len,
+                        LunaResult *result) {
+    (void)user;
+    (void)args;
+    (void)args_len;
+    LunaTerm terms[] = {{LUNA_ACCESS_READ, pos_id}};
+    LunaQueryDesc desc = {terms, 1, NULL, 0, NULL, 0, NULL, 0};
+    LunaQuery *q = NULL;
+    LunaStatus s = luna_query_create(app, &desc, &q);
+    if (s != LUNA_OK) return s;
+    double sum = 0;
+    s = luna_query_for_each_chunk(app, q, sum_x_chunk, &sum);
+    luna_query_destroy(q);
+    if (s != LUNA_OK) return s;
+    char json[64];
+    int n = snprintf(json, sizeof json, "{\"sum_x\":%ld}", (long)sum);
+    return luna_result_set(result, json, (size_t)n);
+}
+
+int main(void) {
+    LunaApp *app = NULL;
+    CHECK(luna_app_create(&app) == LUNA_OK);
+    CHECK(luna_component_register(app, STR(POS), &pos_id) == LUNA_OK);
+    CHECK(luna_component_register(app, STR(VEL), &vel_id) == LUNA_OK);
+
+    enum { N = 1000 };
+    uint64_t first = 0;
+    for (int i = 0; i < N; i++) {
+        Vec2 data[2] = {{(float)i, 0.0f}, {1.0f, 2.0f}};
+        uint32_t ids[2] = {pos_id, vel_id};
+        uint64_t e;
+        CHECK(luna_entity_spawn(app, ids, 2, (const uint8_t *)data, sizeof data, &e) == LUNA_OK);
+        if (i == 0) first = e;
+    }
+
+    CHECK(luna_module_begin(app, STR("c.smoke")) == LUNA_OK);
+    LunaTerm terms[] = {{LUNA_ACCESS_WRITE, pos_id}, {LUNA_ACCESS_READ, vel_id}};
+    LunaQueryDesc desc = {terms, 2, NULL, 0, NULL, 0, NULL, 0};
+    uint64_t sys;
+    CHECK(luna_system_add(app, STR("integrate"), LUNA_STAGE_UPDATE, &desc, integrate, NULL, true,
+                          &sys) == LUNA_OK);
+    const char *cap = "{\"id\":\"smoke.sum_x\",\"effects\":\"read_only\","
+                      "\"summary\":\"Sums the x of every position.\"}";
+    CHECK(luna_capability_register(app, STR(cap), sum_x, NULL) == LUNA_OK);
+    CHECK(luna_module_end(app) == LUNA_OK);
+
+    CHECK(luna_app_update(app) == LUNA_OK);
+    CHECK(luna_app_update(app) == LUNA_OK);
+    CHECK(chunk_calls >= 2);
+
+    const uint8_t *bytes;
+    size_t len;
+    CHECK(luna_entity_get(app, first, pos_id, &bytes, &len) == LUNA_OK);
+    Vec2 p;
+    CHECK(len == sizeof p);
+    memcpy(&p, bytes, sizeof p);
+    CHECK(p.x == 2.0f && p.y == 4.0f);
+
+    LunaBuf out = {0};
+    CHECK(luna_capability_invoke(app, STR("smoke.sum_x"), NULL, 0, &out) == LUNA_OK);
+    /* sum of 0..999 plus 2 per entity */
+    CHECK(strcmp((const char *)out.ptr, "{\"sum_x\":501500}") == 0);
+    luna_buf_free(&out);
+
+    CHECK(luna_capability_invoke(app, STR("no.such"), NULL, 0, &out) == LUNA_ERR_NOT_FOUND);
+    LunaBuf err = {0};
+    CHECK(luna_last_error(&err) == LUNA_OK && strstr((const char *)err.ptr, "no.such"));
+    luna_buf_free(&err);
+
+    CHECK(luna_app_destroy(app) == LUNA_OK);
+    puts("smoke ok");
+    return 0;
+}

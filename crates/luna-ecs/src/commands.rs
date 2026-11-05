@@ -33,6 +33,11 @@ impl Commands {
         e
     }
 
+    /// Reserves an entity that becomes live, without components, when the buffer is applied.
+    pub fn spawn_empty(&mut self) -> Entity {
+        self.alloc.reserve()
+    }
+
     pub fn despawn(&mut self, e: Entity) {
         self.push(move |w| {
             w.despawn(e);

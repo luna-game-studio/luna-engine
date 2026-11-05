@@ -491,6 +491,23 @@ impl<Q: QueryData> QueryState<Q> {
             p.chunks(s, e, last, this, &f)
         });
     }
+
+    /// Like `par_for_each_chunk_raw`, with a per-range command buffer applied afterwards in row order.
+    pub fn par_for_each_chunk_with_commands(
+        &mut self,
+        world: &mut World,
+        f: impl Fn(&mut Commands, RawChunk<'_>) + Send + Sync,
+    ) {
+        let alloc = world.commands().allocator();
+        let buffers = self.par_run(world, |p, s, e, last, this| {
+            let mut cmds = Commands::new(alloc.clone());
+            unsafe { p.chunks(s, e, last, this, |c| f(&mut cmds, c)) };
+            cmds
+        });
+        for cmds in buffers {
+            cmds.apply(world);
+        }
+    }
 }
 
 impl World {

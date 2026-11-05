@@ -312,3 +312,37 @@ fn module_list_reports_manifest_plugin_state_and_owned_registrations() {
         (None, ModuleState::Disabled, vec![])
     );
 }
+
+#[test]
+fn registrations_added_to_an_enabled_module_after_load_are_owned_by_it() {
+    let mut app = App::new();
+    app.add_module(Counter).unwrap();
+    let sys = app
+        .with_module("game.counter", |ctx| {
+            ctx.capability(
+                CapabilityDesc::new("counter.twice", Effects::ReadOnly),
+                |app, _| Ok(json!(2 * app.world.resource::<Count>().unwrap().0)),
+            )
+            .unwrap();
+            ctx.add_system(Stage::Update, "count_again", |w| {
+                w.resource_mut::<Count>().unwrap().0 += 1
+            })
+        })
+        .unwrap();
+    app.update();
+    assert_eq!(app.invoke("counter.twice", json!({})).unwrap(), json!(4));
+    assert_eq!(
+        app.module("game.counter").unwrap().systems,
+        vec!["count", "count_again"]
+    );
+
+    assert!(app.remove_system(sys));
+    assert!(!app.remove_system(sys));
+    assert_eq!(app.module("game.counter").unwrap().systems, vec!["count"]);
+    app.update();
+    assert_eq!(app.invoke("counter.get", json!({})).unwrap(), json!(3));
+
+    app.disable_module("game.counter").unwrap();
+    assert!(app.invoke("counter.twice", json!({})).is_err());
+    assert!(app.with_module("game.counter", |_| ()).is_err());
+}

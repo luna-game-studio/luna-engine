@@ -168,6 +168,40 @@ impl App {
         Ok(())
     }
 
+    /// Runs `f` with the context of an enabled module, as during its `load`: what `f` registers is
+    /// owned by the module and removed when it is disabled.
+    pub fn with_module<R>(
+        &mut self,
+        name: &str,
+        f: impl FnOnce(&mut ModuleContext) -> R,
+    ) -> Result<R, ModuleError> {
+        let i = self.index(name)?;
+        let rec = &mut self.modules[i];
+        if !rec.enabled {
+            return Err(ModuleError::Failed(format!(
+                "module `{name}` is not enabled"
+            )));
+        }
+        let mut ctx = ModuleContext {
+            world: &mut self.world,
+            schedule: &mut self.schedule,
+            caps: &mut self.capabilities,
+            module: &rec.manifest.name,
+            systems: Vec::new(),
+        };
+        let r = f(&mut ctx);
+        rec.systems.extend(ctx.systems);
+        Ok(r)
+    }
+
+    /// Removes a system from the schedule and from the module that owns it.
+    pub fn remove_system(&mut self, id: SystemId) -> bool {
+        for rec in &mut self.modules {
+            rec.systems.retain(|(s, _)| *s != id);
+        }
+        self.schedule.remove_system(id)
+    }
+
     fn remove_registrations(&mut self, i: usize) {
         let rec = &mut self.modules[i];
         for (id, _) in rec.systems.drain(..) {
