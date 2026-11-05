@@ -138,3 +138,25 @@ fn skeletons_draw_the_pose_of_every_ragdoll() {
     // 11 joint-to-parent lines and an arrow per axis of each of the 12 joints.
     assert!(frame(&mut app).0 >= 11 + 12 * 3);
 }
+
+#[test]
+fn without_a_consumer_clearing_the_overlay_its_items_stop_growing() {
+    let mut app = app();
+    debug_draw(
+        &mut app,
+        json!({"enabled": true, "bounding_boxes": true, "constraints": false}),
+    );
+    app.update();
+    let draw = app.world.resource::<DebugDraw>().unwrap();
+    let one_frame = (draw.lines(), draw.batch_draws());
+    assert!(one_frame.0 > 0 && one_frame.1 > 0);
+    // Nothing clears the overlay, as with the renderer module disabled.
+    for _ in 0..10 {
+        app.update();
+    }
+    let draw = app.world.resource::<DebugDraw>().unwrap();
+    assert_eq!((draw.lines(), draw.batch_draws()), one_frame);
+    // Once something clears it again, drawing resumes.
+    frame(&mut app);
+    assert_eq!(frame(&mut app).0, one_frame.0);
+}

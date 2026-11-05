@@ -36,6 +36,11 @@ pub struct PhysicsDebugSettings {
     pub characters: bool,
     /// The pose of every ragdoll as a skeleton.
     pub skeletons: bool,
+    /// Hair (`luna.physics_hair`): the simulated rods and the render strands, from a state read
+    /// back asynchronously (a frame or more late).
+    pub hair: bool,
+    /// The hair's velocity and density grid too.
+    pub hair_grid: bool,
     /// Hide what is behind scene geometry (text is always on top).
     pub depth_test: bool,
 }
@@ -55,6 +60,8 @@ impl Default for PhysicsDebugSettings {
             broad_phase: false,
             characters: true,
             skeletons: false,
+            hair: true,
+            hair_grid: false,
             depth_test: true,
         }
     }
@@ -66,6 +73,8 @@ pub struct PhysicsDebugDraw {
     pub settings: PhysicsDebugSettings,
     cache: DebugGeometryCache,
     released: Arc<Mutex<Vec<DebugBatchId>>>,
+    /// `DebugDraw::cleared` when this last drew.
+    drawn_at: Option<u64>,
 }
 
 /// A batch in the renderer overlay; dropping the last reference queues it for destruction.
@@ -194,8 +203,8 @@ fn camera_position(world: &mut World) -> Option<Vec3A> {
 }
 
 /// `PostUpdate`, after sync-out: draws what the settings ask for into the renderer overlay.
-/// Without the renderer (no `DebugDraw`) or while disabled it does nothing; turning it off
-/// releases the overlay batches it made.
+/// Without the renderer (no `DebugDraw`), while disabled or while nothing clears the overlay
+/// between frames it does nothing; turning it off releases the overlay batches it made.
 pub fn debug_draw(world: &mut World) {
     let Some(state) = world.resource_mut::<PhysicsDebugDraw>() else {
         return;
@@ -209,11 +218,20 @@ pub fn debug_draw(world: &mut World) {
         }
         return;
     }
-    if world.resource::<DebugDraw>().is_none() || world.resource::<Physics>().is_none() {
+    let Some(cleared) = world.resource::<DebugDraw>().map(DebugDraw::cleared) else {
+        return;
+    };
+    if world.resource::<Physics>().is_none() {
         return;
     }
     let camera = camera_position(world);
     let mut state = world.remove_resource::<PhysicsDebugDraw>().unwrap();
+    // The last frame's items were not consumed (no renderer): adding more would pile up.
+    if state.drawn_at == Some(cleared) {
+        world.insert_resource(state);
+        return;
+    }
+    state.drawn_at = Some(cleared);
     let mut draw = world.remove_resource::<DebugDraw>().unwrap();
     let physics = world.remove_resource::<Physics>().unwrap();
     let s = state.settings;
@@ -256,6 +274,11 @@ pub fn debug_draw(world: &mut World) {
                 &Affine3A::IDENTITY,
             );
         }
+    }
+    if s.hair
+        && let Some(hairs) = world.resource::<crate::hair::PhysicsHairs>()
+    {
+        hairs.draw(&mut r, s.hair_grid);
     }
     r.next_frame();
     for id in state.released.lock().unwrap().drain(..) {
@@ -328,6 +351,8 @@ const FLAGS: &[Flag] = &[
     }),
     ("contacts", |s| &mut s.contacts),
     ("broad_phase", |s| &mut s.broad_phase),
+    ("hair", |s| &mut s.hair),
+    ("hair_grid", |s| &mut s.hair_grid),
     ("characters", |s| &mut s.characters),
     ("skeletons", |s| &mut s.skeletons),
     ("depth_test", |s| &mut s.depth_test),

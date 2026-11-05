@@ -1180,3 +1180,94 @@ fn debug_lines_and_text_draw_over_the_sky() {
         );
     }
 }
+
+/// The lit sphere of `scene` (on the bindless path when the device has it) with a vertical
+/// strand of 8 segments from y = -2 to 2 through the view's center at depth `z`, 0.3 m wide,
+/// read from GPU buffers.
+fn sphere_with_strand(backend: Backend, z: Option<f32>) -> Option<Image> {
+    let material = Material {
+        base_color: [0.9, 0.2, 0.2, 1.0],
+        roughness: 0.6,
+        ..Material::default()
+    };
+    let app = new_app(backend, SIZE)?;
+    let mut app = scene_in(
+        app,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        3.0,
+        [0.0, 0.0, -1.0],
+    );
+    if let Some(z) = z {
+        let device = app
+            .world
+            .resource_mut::<Renderer>()
+            .unwrap()
+            .device()
+            .unwrap();
+        let mut buffer = |data: &[u8]| {
+            let usage = luna_rhi::BufferUsage::STORAGE | luna_rhi::BufferUsage::COPY_DST;
+            let size = data.len() as u64;
+            let b = device
+                .create_buffer(&luna_rhi::BufferDesc { size, usage })
+                .unwrap();
+            device.write_buffer(b, 0, data).unwrap();
+            b
+        };
+        let points: Vec<[f32; 3]> = (0..9).map(|i| [0.0, -2.0 + 0.5 * i as f32, 0.0]).collect();
+        let draw = StrandDraw {
+            positions: buffer(bytemuck::cast_slice(&points)),
+            vertices: 9,
+            segments: buffer(bytemuck::cast_slice(&(0..8u32).collect::<Vec<_>>())),
+            segment_count: 8,
+            world_from_local: glam::Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
+            color: [0.6, 0.3, 0.1],
+            width: 0.3,
+        };
+        let strands = app.world.resource_mut::<RenderStrands>().unwrap();
+        strands.0.insert(1, draw);
+        app.update();
+        assert_eq!(stats(&mut app)["strand_segments"], 8);
+    }
+    Some(frame(&mut app))
+}
+
+#[test]
+fn strands_draw_lit_ribbons_in_front_of_the_scene_and_hide_behind_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(plain) = sphere_with_strand(backend, None) else {
+            continue;
+        };
+        let front = sphere_with_strand(backend, Some(1.5)).unwrap();
+        let behind = sphere_with_strand(backend, Some(-1.5)).unwrap();
+        let c = center(&front);
+        println!("{backend:?}: strand {c:?}, sphere {:?}", center(&plain));
+        // Brown: lit by the light it faces, red over green over blue.
+        assert!(
+            c[0] > c[1] && c[1] > c[2] && c[0] > 60,
+            "{backend:?}: {c:?}"
+        );
+        assert_ne!(c, center(&plain), "{backend:?}");
+        // At 1.5 m from the eye a 0.3 m ribbon spans about 9 of 96 pixels; 4 off center is
+        // the sphere again.
+        assert_eq!(
+            front.pixel(SIZE / 2 + 8, SIZE / 2),
+            plain.pixel(SIZE / 2 + 8, SIZE / 2)
+        );
+        // Behind the sphere it is hidden; above the sphere (16 pixels high) it shows.
+        assert_eq!(center(&behind), center(&plain), "{backend:?}");
+        let above = SIZE / 2 - 19;
+        assert_eq!(
+            plain.pixel(SIZE / 2, above),
+            plain.pixel(0, 0),
+            "{backend:?}"
+        );
+        assert_ne!(
+            behind.pixel(SIZE / 2, above),
+            plain.pixel(0, 0),
+            "{backend:?}"
+        );
+    }
+}

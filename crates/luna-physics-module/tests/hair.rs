@@ -5,8 +5,10 @@ use luna_app::App;
 use luna_app::testing::check_capabilities;
 use luna_ecs::Entity;
 use luna_physics_module::PhysicsModule;
-use luna_physics_module::hair::PhysicsHairModule;
-use luna_renderer::{Backend, RendererConfig, RendererModule, Target, Transform};
+use luna_physics_module::hair::{PHYSICS_HAIR, PhysicsHairModule, hair_state};
+use luna_renderer::{
+    Backend, DirectionalLight, MeshInstance, RendererConfig, RendererModule, Target, Transform,
+};
 use serde_json::{Value, json};
 
 fn app(backend: Backend) -> Option<App> {
@@ -123,4 +125,99 @@ fn hair_hangs_around_the_head_without_entering_it_and_follows_it() {
     run(&mut app, 60);
     let info = invoke(&mut app, "physics.hair.get", json!({"entity": head}));
     assert!(f(&info["bounds_min"][0]) > 2.0 - 0.5, "{info}");
+}
+
+/// A GPU app with a 24 strand head that ran `frames` frames; `None` without an adapter.
+fn hair_app(frames: u32) -> Option<(App, Entity)> {
+    let mut app = app(Backend::WebGpu)?;
+    let args = json!({"position": [0.0, 1.5, 0.0], "strands": 24, "segments": 8});
+    let head = invoke(&mut app, "physics.hair.create", args)["entity"]
+        .as_u64()
+        .unwrap();
+    run(&mut app, frames);
+    Some((app, Entity::from_bits(head).unwrap()))
+}
+
+fn frames(app: &mut App, head: Entity) -> f64 {
+    f(&invoke(app, "physics.hair.get", json!({"entity": head.to_bits()}))["frames"])
+}
+
+#[test]
+fn disabling_and_enabling_the_hair_module_continues_the_simulation_bit_identically() {
+    let Some((mut app, head)) = hair_app(30) else {
+        return;
+    };
+    app.disable_module(PHYSICS_HAIR).unwrap();
+    app.enable_module(PHYSICS_HAIR).unwrap();
+    run(&mut app, 30);
+    let (mut straight, _) = hair_app(60).unwrap();
+    assert_eq!(frames(&mut app, head), 60.0);
+    let a = hair_state(&mut app.world, head).unwrap();
+    let b = hair_state(&mut straight.world, head).unwrap();
+    assert!(a == b, "the hair diverged after disable and enable");
+}
+
+#[test]
+fn restoring_a_saved_physics_state_rewinds_the_hair_bit_identically() {
+    let Some((mut app, head)) = hair_app(30) else {
+        return;
+    };
+    invoke(&mut app, "physics.save_state", json!({"name": "s"}));
+    run(&mut app, 30);
+    let first = hair_state(&mut app.world, head).unwrap();
+    invoke(&mut app, "physics.restore_state", json!({"name": "s"}));
+    run(&mut app, 30);
+    let again = hair_state(&mut app.world, head).unwrap();
+    assert_eq!(frames(&mut app, head), 60.0);
+    assert!(first == again, "the rewound hair diverged");
+}
+
+#[test]
+fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_strands() {
+    let Some((mut app, _)) = hair_app(0) else {
+        return;
+    };
+    // A mesh and a light in the scene too (wgpu refuses frames without them).
+    let mesh = invoke(
+        &mut app,
+        "render.add_mesh_sphere",
+        json!({"subdivisions": 2}),
+    )["mesh"]
+        .as_u64()
+        .unwrap() as u32;
+    let at = Transform::from_translation([0.0, 0.0, -5.0]);
+    app.world.spawn((at, MeshInstance { mesh, material: 0 }));
+    app.world.spawn((DirectionalLight {
+        direction: [0.0, -1.0, 0.0],
+        color: [1.0; 3],
+        illuminance: 3.0,
+    },));
+    run(&mut app, 2);
+    let stats = |app: &mut App| invoke(app, "render.stats", json!({}));
+    // 24 strands of 8 segments, one draw.
+    let s = stats(&mut app);
+    assert_eq!(s["error"], json!(null), "{s}");
+    assert_eq!(
+        (f(&s["strand_draws"]), f(&s["strand_segments"])),
+        (1.0, 192.0)
+    );
+    let only_hair = json!({"enabled": true, "wireframe": false, "constraints": false,
+        "constraint_limits": false, "characters": false});
+    invoke(&mut app, "physics.debug_draw", only_hair);
+    // The rods and the render strands once a state came back.
+    let mut lines = 0.0;
+    for _ in 0..30 {
+        run(&mut app, 1);
+        lines = f(&stats(&mut app)["debug_lines"]);
+        if lines > 0.0 {
+            break;
+        }
+    }
+    assert_eq!(lines, 2.0 * 192.0);
+    invoke(&mut app, "physics.debug_draw", json!({"hair": false}));
+    run(&mut app, 1);
+    assert_eq!(f(&stats(&mut app)["debug_lines"]), 0.0);
+    app.disable_module(PHYSICS_HAIR).unwrap();
+    run(&mut app, 1);
+    assert_eq!(f(&stats(&mut app)["strand_draws"]), 0.0);
 }

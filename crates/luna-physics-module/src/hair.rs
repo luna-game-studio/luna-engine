@@ -1,24 +1,37 @@
 //! The `luna.physics_hair` module: grooms of GPU simulated strands (`luna-physics-hair`) on the
 //! renderer's device, rooted on a sphere around an entity they follow and colliding with the
-//! convex hull bodies of `luna.physics`. Strand positions come back to the CPU asynchronously
-//! (one or more frames late), for drawing and inspection.
+//! convex hull bodies of `luna.physics`. The renderer draws the strands straight from the GPU
+//! buffer the simulation writes (`RenderStrands`). Strand positions also come back to the CPU
+//! asynchronously (one or more frames late), for inspection and debug drawing. The running
+//! state is saved when the module is disabled and by `physics.save_state`; it comes back from
+//! the GPU asynchronously, and a groom waits (unsimulated) until it arrived.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use glam::Mat4;
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{Entity, Stage, World, component};
+use luna_physics::debug::DebugRenderer;
 use luna_physics::math::{Quat, Vec3, to_rvec3, unit_sphere};
 use luna_physics::shape::{ConvexHullShapeSettings, ShapeSettings};
-use luna_physics_hair::{Gradient, Hair, HairSettings, HairShaders, Material, SStrand, SVertex};
+use luna_physics_hair::{
+    Gradient, Hair, HairDrawSettings, HairSettings, HairShaders, HairStateRead, Material, SStrand,
+    SVertex,
+};
 use luna_platform::Time;
-use luna_renderer::{RENDERER, Renderer, Transform};
-use luna_rhi::{BackendKind, Device, PendingRead};
+use luna_renderer::{RENDERER, RenderStrands, Renderer, StrandDraw, Transform};
+use luna_rhi::{BackendKind, BufferDesc, BufferHandle, BufferUsage, Device, PendingRead};
 use serde_json::{Value, json};
 
 use crate::args::Fields;
-use crate::{LAYER_MOVING, MotionType, PHYSICS, Physics, PhysicsShapes, RigidBody};
+use crate::{
+    LAYER_MOVING, MotionType, PHYSICS, Physics, PhysicsDebugDraw, PhysicsShapes, RigidBody,
+};
+
+/// Linear color and width (meters) the renderer draws strands with.
+const HAIR_COLOR: [f32; 3] = [0.16, 0.08, 0.035];
+const HAIR_WIDTH: f32 = 0.003;
 
 /// The module name.
 pub const PHYSICS_HAIR: &str = "luna.physics_hair";
@@ -35,25 +48,114 @@ component! {
     }
 }
 
+/// A read back in flight, with the hair's transform when it was made.
+enum Read {
+    /// The render positions only.
+    Render(PendingRead, Mat4),
+    /// The whole state, for debug drawing.
+    State(HairStateRead, Mat4),
+}
+
 /// One groom on the GPU.
 struct Groom {
     spec: PhysicsHair,
     hair: Hair,
-    read: Option<PendingRead>,
+    read: Option<Read>,
     /// The latest render vertex positions read back, hair space.
     positions: Vec<Vec3>,
     /// The transform `positions` were simulated at.
     at: Mat4,
+    /// The hair's whole state was read back since debug drawing began.
+    drawable: bool,
     frames: u64,
+    /// A saved state to continue from; the groom is not simulated until its bytes arrived.
+    restore: Option<Arc<SavedGroom>>,
+    /// Per render segment its first vertex, for the renderer.
+    segments: BufferHandle,
+    segment_count: u32,
 }
+
+/// A groom's state from the GPU: on its way, or arrived (or failed).
+enum Saved {
+    Reading(HairStateRead),
+    Done(Result<Vec<u8>, String>),
+}
+
+/// A groom's running state, saved when the module is disabled or by `physics.save_state`.
+pub struct SavedGroom {
+    spec: PhysicsHair,
+    frames: u64,
+    state: Mutex<Saved>,
+}
+
+impl SavedGroom {
+    fn new(g: &Groom, device: &mut Device) -> Result<Arc<Self>, String> {
+        let read = g
+            .hair
+            .read_state_async(device, false)
+            .map_err(|e| e.to_string())?;
+        Ok(Arc::new(SavedGroom {
+            spec: g.spec,
+            frames: g.frames,
+            state: Mutex::new(Saved::Reading(read)),
+        }))
+    }
+
+    /// The state's bytes once they arrived: natively it waits for the GPU, on wasm32 it is
+    /// `None` until a browser task delivered them.
+    fn bytes(&self, device: &mut Device) -> Option<Result<Vec<u8>, String>> {
+        let mut state = self.state.lock().unwrap();
+        if let Saved::Reading(read) = &mut *state {
+            device.poll();
+            let mut got = read.poll();
+            if got.is_none() && cfg!(not(target_arch = "wasm32")) {
+                let _ = device.wait_idle();
+                device.poll();
+                got = read.poll();
+            }
+            *state = Saved::Done(got?.map_err(|e| e.to_string()));
+        }
+        match &*state {
+            Saved::Done(result) => Some(result.clone()),
+            Saved::Reading(_) => None,
+        }
+    }
+}
+
+/// Grooms saved when `luna.physics_hair` was disabled, by entity; enabling it continues them.
+pub struct PhysicsHairSnapshot(BTreeMap<Entity, Arc<SavedGroom>>);
+
+/// Hair states saved with `physics.save_state`, by state name and entity. World data: it
+/// survives the module being disabled.
+#[derive(Default)]
+pub struct PhysicsHairSavedStates(BTreeMap<String, BTreeMap<Entity, Arc<SavedGroom>>>);
 
 /// The hair module's state, a World resource while `luna.physics_hair` is enabled.
 #[derive(Default)]
 pub struct PhysicsHairs {
     shaders: Option<HairShaders>,
     grooms: BTreeMap<Entity, Groom>,
+    /// Saved states for grooms not created yet.
+    restoring: BTreeMap<Entity, Arc<SavedGroom>>,
     /// Why nothing is simulated, when nothing is.
     error: Option<String>,
+}
+
+impl PhysicsHairs {
+    /// Draws every groom whose state was read back for debug drawing: its simulated rods and
+    /// render strands, and with `grid` its grid's density and velocity.
+    pub(crate) fn draw(&self, r: &mut dyn DebugRenderer, grid: bool) {
+        let settings = HairDrawSettings {
+            draw_render_strands: true,
+            draw_grid_density: grid,
+            draw_grid_velocity: grid,
+            draw_initial_gravity: false,
+            ..HairDrawSettings::default()
+        };
+        for g in self.grooms.values().filter(|g| g.drawable) {
+            g.hair.draw(&settings, r);
+        }
+    }
 }
 
 /// The strands of a groom: Fibonacci points on the sphere above 20% below its equator, each
@@ -230,24 +332,6 @@ pub fn hair_info(world: &World, e: Entity, positions: bool) -> Result<Value, Str
     Ok(out)
 }
 
-/// The world space segments of every groom's last read back strands, for drawing.
-pub fn hair_segments(world: &World) -> Vec<[[f32; 3]; 2]> {
-    let Some(hairs) = world.resource::<PhysicsHairs>() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for g in hairs.grooms.values().filter(|g| !g.positions.is_empty()) {
-        for s in &g.hair.settings().render_strands {
-            for v in s.start_vtx + 1..s.end_vtx {
-                let a = g.at.transform_point3(g.positions[v as usize - 1]);
-                let b = g.at.transform_point3(g.positions[v as usize]);
-                out.push([a.to_array(), b.to_array()]);
-            }
-        }
-    }
-    out
-}
-
 fn new_groom(device: &mut Device, spec: PhysicsHair, at: (Vec3, Quat)) -> Result<Groom, String> {
     let mut settings = groom_settings(&spec);
     settings.init_compute(device).map_err(|e| e.to_string())?;
@@ -258,20 +342,107 @@ fn new_groom(device: &mut Device, spec: PhysicsHair, at: (Vec3, Quat)) -> Result
         LAYER_MOVING as _,
     );
     hair.init(device).map_err(|e| e.to_string())?;
+    let first: Vec<u32> = hair
+        .settings()
+        .render_strands
+        .iter()
+        .flat_map(|s| s.start_vtx..s.end_vtx.saturating_sub(1))
+        .collect();
+    let segments = device
+        .create_buffer(&BufferDesc {
+            size: (4 * first.len() as u64).max(16),
+            usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
+        })
+        .map_err(|e| e.to_string())?;
+    let bytes: Vec<u8> = first.iter().flat_map(|v| v.to_le_bytes()).collect();
+    device
+        .write_buffer(segments, 0, &bytes)
+        .map_err(|e| e.to_string())?;
     Ok(Groom {
         spec,
         hair,
         read: None,
         positions: Vec::new(),
         at: Mat4::from_rotation_translation(at.1, at.0),
+        drawable: false,
         frames: 0,
+        restore: None,
+        segments,
+        segment_count: first.len() as u32,
     })
 }
 
 fn destroy(groom: Groom, device: &mut Device) {
     let mut settings = (**groom.hair.settings()).clone();
+    let _ = device.destroy(groom.segments);
     let _ = groom.hair.destroy(device);
     let _ = settings.destroy_compute(device);
+}
+
+/// The groom's saved state if it still waits for one, else its running state.
+fn save(g: &Groom, device: &mut Device) -> Option<Arc<SavedGroom>> {
+    g.restore
+        .clone()
+        .or_else(|| SavedGroom::new(g, device).ok())
+}
+
+/// The running simulation state of `entity`'s groom as bytes (what saving it stores), read back
+/// from the GPU and waited for; native only.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn hair_state(world: &mut World, entity: Entity) -> Result<Vec<u8>, String> {
+    let hairs = world
+        .remove_resource::<PhysicsHairs>()
+        .ok_or("luna.physics_hair is not running")?;
+    let device = world.resource_mut::<Renderer>().and_then(|r| r.device());
+    let result = match (hairs.grooms.get(&entity), device) {
+        (Some(g), Some(device)) => SavedGroom::new(g, device).and_then(|s| {
+            s.bytes(device)
+                .unwrap_or_else(|| Err("the read never finished".into()))
+        }),
+        _ => Err(format!("entity {} has no simulated hair", entity.to_bits())),
+    };
+    world.insert_resource(hairs);
+    result
+}
+
+/// `physics.save_state`: starts reading every groom's state back under `name` (states saved
+/// without the module running hold no hair).
+pub(crate) fn save_states(world: &mut World, name: &str) {
+    let mut saved = BTreeMap::new();
+    if let Some(hairs) = world.remove_resource::<PhysicsHairs>() {
+        if let Some(device) = world.resource_mut::<Renderer>().and_then(|r| r.device()) {
+            for (&e, g) in &hairs.grooms {
+                saved.extend(save(g, device).map(|s| (e, s)));
+            }
+        }
+        world.insert_resource(hairs);
+    }
+    if let Some(states) = world.resource_mut::<PhysicsHairSavedStates>() {
+        states.0.insert(name.to_owned(), saved);
+    }
+}
+
+/// `physics.restore_state`: grooms saved under `name` continue from their saved state (once it
+/// arrived); others keep running.
+pub(crate) fn restore_states(world: &mut World, name: &str) {
+    let Some(saved) = world
+        .resource::<PhysicsHairSavedStates>()
+        .and_then(|s| s.0.get(name))
+        .cloned()
+    else {
+        return;
+    };
+    let Some(hairs) = world.resource_mut::<PhysicsHairs>() else {
+        return;
+    };
+    for (e, s) in saved {
+        match hairs.grooms.get_mut(&e) {
+            Some(g) if g.spec == s.spec => g.restore = Some(s),
+            _ => {
+                hairs.restoring.insert(e, s);
+            }
+        }
+    }
 }
 
 /// Steps every groom on the renderer's device after the physics step and collects read backs.
@@ -317,7 +488,7 @@ fn run(world: &mut World, hairs: &mut PhysicsHairs, renderer: &mut Renderer) {
         .filter(|(e, g)| !wanted.iter().any(|(w, s)| w == *e && *s == g.spec))
         .map(|(e, _)| *e)
         .collect();
-    for e in gone {
+    for &e in &gone {
         destroy(hairs.grooms.remove(&e).unwrap(), device);
     }
     for (e, spec) in wanted {
@@ -325,12 +496,18 @@ fn run(world: &mut World, hairs: &mut PhysicsHairs, renderer: &mut Renderer) {
             continue;
         }
         match new_groom(device, spec, transform_of(world, e)) {
-            Ok(g) => {
+            Ok(mut g) => {
+                g.restore = hairs.restoring.remove(&e).filter(|s| s.spec == spec);
                 hairs.grooms.insert(e, g);
             }
             Err(err) => hairs.error = Some(format!("hair of entity {}: {err}", e.to_bits())),
         }
     }
+    let debug = world
+        .resource::<PhysicsDebugDraw>()
+        .map(|d| d.settings)
+        .filter(|s| s.enabled && s.hair);
+    let mut draws = Vec::new();
     let Some(physics) = world.resource::<Physics>() else {
         hairs.error = Some("luna.physics is not running".into());
         return;
@@ -341,6 +518,23 @@ fn run(world: &mut World, hairs: &mut PhysicsHairs, renderer: &mut Renderer) {
     let shaders = hairs.shaders.as_ref().unwrap();
     device.poll();
     for (&e, g) in &mut hairs.grooms {
+        if let Some(saved) = &g.restore {
+            // Not simulated until the saved state is back from the GPU.
+            let Some(bytes) = saved.bytes(device) else {
+                continue;
+            };
+            match bytes.and_then(|b| g.hair.restore_state(device, &b).map_err(|e| e.to_string())) {
+                Ok(()) => {
+                    g.frames = saved.frames;
+                    g.read = None;
+                    g.drawable = false;
+                    g.positions = g.hair.render_positions().to_vec();
+                    g.at = Mat4::from(g.hair.world_transform());
+                }
+                Err(err) => hairs.error = Some(format!("restoring hair failed: {err}")),
+            }
+            g.restore = None;
+        }
         let (position, rotation) = transform_of(world, e);
         g.hair.set_position(to_rvec3(position.into()));
         g.hair.set_rotation(rotation);
@@ -353,24 +547,65 @@ fn run(world: &mut World, hairs: &mut PhysicsHairs, renderer: &mut Renderer) {
             continue;
         }
         g.frames += 1;
-        if let Some(bytes) = g.read.as_ref().and_then(PendingRead::take) {
-            g.read = None;
-            match bytes {
-                Ok(b) => {
-                    g.positions = vec3s(&b);
-                    g.at = Mat4::from_rotation_translation(rotation, position);
-                }
-                Err(err) => hairs.error = Some(format!("hair read back failed: {err}")),
+        let at = Mat4::from(g.hair.world_transform());
+        if let Some(buffer) = g.hair.render_positions_buffer() {
+            draws.push((
+                e.to_bits(),
+                StrandDraw {
+                    positions: buffer,
+                    vertices: g.hair.settings().render_vertices.len() as u32,
+                    segments: g.segments,
+                    segment_count: g.segment_count,
+                    world_from_local: at,
+                    color: HAIR_COLOR,
+                    width: HAIR_WIDTH,
+                },
+            ));
+        }
+        let landed = match &mut g.read {
+            Some(Read::Render(read, at)) => read.take().map(|r| r.map(|b| (vec3s(&b), *at, false))),
+            Some(Read::State(read, at)) => read.poll().map(|r| {
+                r.and_then(|b| g.hair.set_read_back(&b))
+                    .map(|()| (g.hair.render_positions().to_vec(), *at, true))
+            }),
+            None => None,
+        };
+        match landed {
+            Some(Ok((positions, at, whole))) => {
+                (g.positions, g.at, g.drawable) = (positions, at, whole);
+                g.read = None;
             }
+            Some(Err(err)) => {
+                hairs.error = Some(format!("hair read back failed: {err}"));
+                g.read = None;
+            }
+            None => {}
+        }
+        if debug.is_none() {
+            g.drawable = false;
         }
         if g.read.is_none() {
-            let n = g.hair.settings().render_vertices.len() as u64 * 12;
-            if let Some(buffer) = g.hair.render_positions_buffer() {
-                g.read = device.read_buffer_async(buffer, 0, n).ok();
-            }
+            g.read = match debug {
+                Some(s) => g
+                    .hair
+                    .read_state_async(device, s.hair_grid)
+                    .ok()
+                    .map(|r| Read::State(r, at)),
+                None => g.hair.render_positions_buffer().and_then(|buffer| {
+                    let n = g.hair.settings().render_vertices.len() as u64 * 12;
+                    let read = device.read_buffer_async(buffer, 0, n).ok()?;
+                    Some(Read::Render(read, at))
+                }),
+            };
         }
     }
     hairs.error = None;
+    if let Some(strands) = world.resource_mut::<RenderStrands>() {
+        for e in gone {
+            strands.0.remove(&e.to_bits());
+        }
+        strands.0.extend(draws);
+    }
 }
 
 /// Packed little endian `f32` xyz triples.
@@ -401,19 +636,37 @@ impl Module for PhysicsHairModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let world = ctx.world();
         world.register::<PhysicsHair>();
-        world.insert_resource(PhysicsHairs::default());
+        if world.resource::<PhysicsHairSavedStates>().is_none() {
+            world.insert_resource(PhysicsHairSavedStates::default());
+        }
+        let restoring = world
+            .remove_resource::<PhysicsHairSnapshot>()
+            .map_or_else(BTreeMap::new, |s| s.0);
+        world.insert_resource(PhysicsHairs {
+            restoring,
+            ..PhysicsHairs::default()
+        });
         ctx.add_system(Stage::Update, "luna.physics_hair.update", update);
         crate::hair_caps::register(ctx)
     }
 
+    /// Saves every groom's running state (read back asynchronously) for the next enable.
     fn unload(&mut self, world: &mut World) {
-        let Some(mut hairs) = world.remove_resource::<PhysicsHairs>() else {
+        let Some(hairs) = world.remove_resource::<PhysicsHairs>() else {
             return;
         };
+        let mut saved = hairs.restoring;
+        if let Some(strands) = world.resource_mut::<RenderStrands>() {
+            for e in hairs.grooms.keys() {
+                strands.0.remove(&e.to_bits());
+            }
+        }
         if let Some(device) = world.resource_mut::<Renderer>().and_then(|r| r.device()) {
-            for (_, g) in std::mem::take(&mut hairs.grooms) {
+            for (e, g) in hairs.grooms {
+                saved.extend(save(&g, device).map(|s| (e, s)));
                 destroy(g, device);
             }
         }
+        world.insert_resource(PhysicsHairSnapshot(saved));
     }
 }

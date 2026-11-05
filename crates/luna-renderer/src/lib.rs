@@ -17,6 +17,7 @@ mod gpu;
 mod instances;
 mod lod;
 mod shaders;
+mod strands;
 mod textures;
 
 use std::sync::Arc;
@@ -32,6 +33,7 @@ use serde_json::{Value, json};
 pub use debug_draw::{DebugBatchId, DebugCull, DebugDraw, DebugDrawVertex};
 pub use gpu::GpuCounters;
 pub use lod::LodProjection;
+pub use strands::{RenderStrands, StrandDraw};
 pub use textures::checker;
 
 /// Name of the renderer module.
@@ -75,7 +77,9 @@ impl Transform {
 }
 
 component! {
-    /// A perspective camera looking down its local -Z. Nonzero `active` marks the main camera.
+    /// A perspective camera looking down its local -Z with vertical field of view `fov_y`
+    /// (radians); views wider than 16:9 keep the horizontal field of view of 16:9 instead.
+    /// Nonzero `active` marks the main camera.
     pub struct Camera {
         pub fov_y: f32,
         pub near: f32,
@@ -564,6 +568,8 @@ impl Renderer {
             "debug_texts": s.debug_texts,
             "debug_batches": s.debug_batches,
             "debug_batch_draws": s.debug_batch_draws,
+            "strand_draws": s.strand_draws,
+            "strand_segments": s.strand_segments,
             "error": error,
         })
     }
@@ -612,6 +618,9 @@ impl Module for RendererModule {
         }
         if world.resource::<DebugDraw>().is_none() {
             world.insert_resource(DebugDraw::default());
+        }
+        if world.resource::<RenderStrands>().is_none() {
+            world.insert_resource(RenderStrands::default());
         }
         let renderer = Renderer::new(self.config).map_err(ModuleError::Failed)?;
         world.insert_resource(renderer);

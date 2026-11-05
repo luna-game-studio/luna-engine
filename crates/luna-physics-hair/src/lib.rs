@@ -18,7 +18,7 @@ mod state;
 
 pub use draw::{HairDrawSettings, RenderStrandColor};
 pub use gpu::SettingsBuffers;
-pub use hair::Hair;
+pub use hair::{Hair, HairStateRead};
 pub use settings::*;
 pub use shaders::{HairShaders, Kernel};
 

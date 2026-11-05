@@ -15,8 +15,9 @@ use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 use crate::bindless::{Binder, Bindless, Layout};
 use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu};
 use crate::instances::Instances;
-use crate::lod::{LodProjection, frustum_planes};
+use crate::lod::{LodProjection, frustum_planes, perspective};
 use crate::shaders::{self, Shader, Variant};
+use crate::strands::{RenderStrands, StrandFrame, StrandGpu};
 use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
 use crate::{
     Camera, DirectionalLight, Material, NO_TEXTURE, PointLight, RenderAssets, RenderSettings,
@@ -574,6 +575,9 @@ pub(crate) struct FrameStats {
     pub debug_texts: u32,
     pub debug_batches: u32,
     pub debug_batch_draws: u32,
+    /// What the strand pass drew.
+    pub strand_draws: u32,
+    pub strand_segments: u32,
 }
 
 /// Everything the renderer owns on the GPU. Dropping it releases the device and all objects.
@@ -615,6 +619,10 @@ pub(crate) struct Gpu {
     debug: Option<DebugGpu>,
     /// What the last frame's overlay drew; `None` when it drew nothing.
     last_debug: Option<DebugFrame>,
+    /// The strand pass, made on the first frame with strands.
+    strands: Option<StrandGpu>,
+    /// What the last frame's strand pass drew; `None` when it drew nothing.
+    last_strands: Option<StrandFrame>,
 }
 
 impl Gpu {
@@ -696,6 +704,8 @@ impl Gpu {
             max_triangles: config.max_visible_triangles.max(1),
             debug: None,
             last_debug: None,
+            strands: None,
+            last_strands: None,
         })
     }
 
@@ -1051,14 +1061,10 @@ impl Gpu {
         let world_from_view =
             Mat4::from_rotation_translation(Quat::from_array(cam_t.rotation), eye);
         let near = cam.near.max(1e-4);
-        let proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(
-            cam.fov_y,
-            width as f32 / height as f32,
-            near,
-        );
+        let (proj, fov_y) = perspective(cam.fov_y, width, height, near);
         let clip_from_world = proj * world_from_view.inverse();
         let planes = frustum_planes(&clip_from_world);
-        let lod = LodProjection::new(eye, cam.fov_y, height, near, settings.lod_threshold_px);
+        let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
         let mut hzb = self.ensure_hzb(width, height)?;
         // A camera cut leaves nothing for the previous depth to predict.
         hzb.valid &= settings.occlusion && cam_entity == self.prev_camera;
@@ -1180,6 +1186,22 @@ impl Gpu {
             }
             _ => None,
         };
+        // No strands add no pass.
+        let strands = match world.resource::<RenderStrands>() {
+            Some(s) if s.0.values().any(|d| d.segment_count > 0) => {
+                if self.strands.is_none() {
+                    self.strands = Some(StrandGpu::new(&mut self.device, self.variants)?);
+                }
+                Some(
+                    self.strands
+                        .as_mut()
+                        .unwrap()
+                        .prepare(&mut self.device, s)?,
+                )
+            }
+            _ => None,
+        };
+        let strand_counts = strands.as_ref().map_or((0, 0), StrandFrame::counts);
         let target = match &self.surface {
             Some(s) if window.is_some() => {
                 Some((self.device.acquire_frame(s.handle)?, s.present, s.handle))
@@ -1195,6 +1217,7 @@ impl Gpu {
             hzb,
             target.map(|(f, p, _)| (f, p)),
             debug.clone(),
+            strands.clone(),
         );
         let result = graph
             .compile()
@@ -1220,6 +1243,7 @@ impl Gpu {
         self.prev_clip_from_world = clip_from_world;
         self.last_frame = Some(frame);
         self.last_debug = debug;
+        self.last_strands = strands;
         self.stats = FrameStats {
             frames: self.stats.frames + 1,
             frame_ms: start.elapsed().as_secs_f32() * 1000.0,
@@ -1235,6 +1259,8 @@ impl Gpu {
             debug_texts: debug_counts[2],
             debug_batches: debug_counts[3],
             debug_batch_draws: debug_counts[4],
+            strand_draws: strand_counts.0,
+            strand_segments: strand_counts.1,
         };
         Ok(())
     }
@@ -1247,7 +1273,14 @@ impl Gpu {
                 .ok_or(RhiError::Validation(
                     "no frame has been rendered yet".into(),
                 ))?;
-        let graph = self.graph(frame, output, hzb, None, self.last_debug.clone());
+        let graph = self.graph(
+            frame,
+            output,
+            hzb,
+            None,
+            self.last_debug.clone(),
+            self.last_strands.clone(),
+        );
         Ok(graph.compile()?.describe())
     }
 
@@ -1336,6 +1369,7 @@ impl Gpu {
         hzb_state: Hzb,
         surface: Option<(SurfaceFrame, Render)>,
         debug: Option<DebugFrame>,
+        strands: Option<StrandFrame>,
     ) -> RenderGraph<'static> {
         let p = self.pipelines;
         let b = &self.buffers;
@@ -1416,7 +1450,8 @@ impl Gpu {
         let albedo = texture("albedo_metal", TextureFormat::Rgba8Unorm, storage);
         let normal = texture("normal_rough", TextureFormat::Rgba16Float, storage);
         let emissive = texture("emissive", TextureFormat::Rgba16Float, storage);
-        let hdr = texture("hdr", TextureFormat::Rgba16Float, storage);
+        // Strands draw into it after lighting.
+        let hdr = texture("hdr", TextureFormat::Rgba16Float, storage | target);
         let out = output.import(&mut g);
         let hzb = hzb_state.import(&mut g);
 
@@ -1760,6 +1795,10 @@ impl Gpu {
                     Ok(())
                 }
             });
+
+        if let Some(strands) = strands {
+            strands.add_pass(&mut g, binder, view, lights, hdr, depth);
+        }
 
         g.add_pass("tonemap", PassKind::Render)
             .buffer(view, Access::Uniform(FS))
