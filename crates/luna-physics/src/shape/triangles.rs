@@ -1,6 +1,7 @@
 //! Template triangle lists used to triangulate rounded shapes (vertex triples, counter clockwise from outside).
 
 use std::ops::ControlFlow;
+use std::sync::OnceLock;
 
 use crate::material::MaterialRef;
 use crate::math::{Affine3A, PI, Vec3A, cos, sin};
@@ -40,6 +41,16 @@ pub fn half_unit_sphere_bottom(level: u32) -> Vec<Vec3A> {
     unit_sphere_helper(&mut v, x, -y, -z, level);
     unit_sphere_helper(&mut v, -y, -x, -z, level);
     v
+}
+
+/// Level 2 unit sphere (both halves, 128 triangles), the template for spheres and support-sampled shapes.
+pub fn unit_sphere() -> &'static [Vec3A] {
+    static VERTS: OnceLock<Vec<Vec3A>> = OnceLock::new();
+    VERTS.get_or_init(|| {
+        let mut v = half_unit_sphere_top(2);
+        v.extend(half_unit_sphere_bottom(2));
+        v
+    })
 }
 
 /// Open unit cylinder side from y = 1 down to y = -1 with `4 * 2^level` segments.

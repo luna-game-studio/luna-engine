@@ -1,13 +1,13 @@
 //! Convex shapes: the support function interface and the default queries built on GJK.
 
 use std::ops::ControlFlow;
-use std::sync::OnceLock;
 
 use crate::collision::{
     BackFaceMode, CastRayCollector, CollidePointCollector, CollidePointResult, RayCast, RayCastResult,
     RayCastSettings, ShapeFilter,
 };
 use crate::geometry::{AABox, ConvexObject, GjkClosestPoint, PointConvexSupport, TriangleConvexSupport};
+use crate::material::MaterialRef;
 use crate::math::{Affine3A, Quat, Vec3A};
 use crate::settings::DEFAULT_COLLISION_TOLERANCE;
 use crate::shape::{HullSupport, Shape, SubShapeIdCreator, TriangleSink, scale_helpers, triangles};
@@ -166,6 +166,75 @@ impl SupportFunction for ShapeSupport<'_> {
     }
 }
 
+/// Fields every convex shape carries.
+#[derive(Clone, Debug)]
+pub struct ConvexCommon {
+    pub user_data: u64,
+    pub material: Option<MaterialRef>,
+    /// Uniform interior density (kg/m^3).
+    pub density: f32,
+}
+
+impl Default for ConvexCommon {
+    fn default() -> Self {
+        Self {
+            user_data: 0,
+            material: None,
+            density: 1000.0,
+        }
+    }
+}
+
+/// Implements the `Shape` methods that are identical for all convex shapes storing a `common: ConvexCommon` field.
+macro_rules! convex_shape_common {
+    ($sub_type:expr) => {
+        fn shape_type(&self) -> $crate::shape::ShapeType {
+            $crate::shape::ShapeType::Convex
+        }
+        fn sub_type(&self) -> $crate::shape::ShapeSubType {
+            $sub_type
+        }
+        fn user_data(&self) -> u64 {
+            self.common.user_data
+        }
+        fn set_user_data(&mut self, user_data: u64) {
+            self.common.user_data = user_data;
+        }
+        fn sub_shape_id_bits_recursive(&self) -> u32 {
+            0
+        }
+        fn leaf_shape(
+            &self,
+            id: $crate::shape::SubShapeId,
+        ) -> Option<(&dyn $crate::shape::Shape, $crate::shape::SubShapeId)> {
+            Some((self, id))
+        }
+        fn material(&self, _id: $crate::shape::SubShapeId) -> &$crate::material::MaterialRef {
+            $crate::material::material_or_default(&self.common.material)
+        }
+        fn as_convex(&self) -> Option<&dyn $crate::shape::ConvexShape> {
+            Some(self)
+        }
+    };
+}
+pub(crate) use convex_shape_common;
+
+/// Implements the density and material setters of `ConvexShape` for shapes storing a `common: ConvexCommon` field.
+macro_rules! convex_density {
+    () => {
+        fn density(&self) -> f32 {
+            self.common.density
+        }
+        fn set_density(&mut self, density: f32) {
+            self.common.density = density;
+        }
+        fn set_material(&mut self, material: Option<$crate::material::MaterialRef>) {
+            self.common.material = material;
+        }
+    };
+}
+pub(crate) use convex_density;
+
 /// A shape that GJK/EPA can collide through its support function.
 pub trait ConvexShape: Shape {
     /// Support function of the shape scaled by `scale` (local space, around the center of mass).
@@ -175,6 +244,9 @@ pub trait ConvexShape: Shape {
     fn density(&self) -> f32;
 
     fn set_density(&mut self, density: f32);
+
+    /// Replaces the material (`None` = default material).
+    fn set_material(&mut self, material: Option<MaterialRef>);
 }
 
 /// Ray cast through GJK on the full support function; the fallback for shapes without an analytic test.
@@ -260,16 +332,6 @@ pub fn collide_point_gjk(
     }
 }
 
-/// Triangles of a level 2 subdivided unit sphere (both halves), deformed through the support function.
-fn unit_sphere_triangles() -> &'static [Vec3A] {
-    static VERTS: OnceLock<Vec<Vec3A>> = OnceLock::new();
-    VERTS.get_or_init(|| {
-        let mut v = triangles::half_unit_sphere_top(2);
-        v.extend(triangles::half_unit_sphere_bottom(2));
-        v
-    })
-}
-
 /// Triangulates a convex shape by sampling its support function in the directions of a unit sphere mesh.
 pub fn get_triangles_from_support(
     shape: &dyn ConvexShape,
@@ -284,7 +346,7 @@ pub fn get_triangles_from_support(
     let inside_out = scale_helpers::is_inside_out(scale);
     let support = shape.support_function(SupportMode::IncludeConvexRadius, Vec3A::ONE);
     let material = shape.material(Default::default());
-    for t in unit_sphere_triangles().chunks_exact(3) {
+    for t in triangles::unit_sphere().chunks_exact(3) {
         let p = |v: Vec3A| local_to_world.transform_point3a(support.support(v));
         let tri = if inside_out {
             [p(t[0]), p(t[2]), p(t[1])]

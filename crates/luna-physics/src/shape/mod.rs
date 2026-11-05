@@ -6,11 +6,20 @@
 //! validates the input and reports the same errors as Jolt; concrete types can be recovered with
 //! [`downcast_ref`](trait.Shape.html#method.downcast_ref).
 
+mod box_shape;
+mod capsule;
 pub mod convex;
 mod convex_hull;
+mod cylinder;
 mod mass_properties;
 pub mod scale_helpers;
+mod sphere;
 mod sub_shape_id;
+mod tapered_capsule;
+mod tapered_cylinder;
+#[cfg(test)]
+mod test_helpers;
+mod triangle;
 mod triangles;
 
 use std::any::Any;
@@ -18,10 +27,17 @@ use std::fmt::{self, Debug};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+pub use box_shape::{BoxShape, BoxShapeSettings};
+pub use capsule::{CapsuleShape, CapsuleShapeSettings};
 pub use convex::{ConvexShape, ShapeSupport, SupportFunction, SupportMode};
 pub use convex_hull::{ConvexHullShape, ConvexHullShapeSettings, HullSupport};
+pub use cylinder::{CylinderShape, CylinderShapeSettings};
 pub use mass_properties::MassProperties;
+pub use sphere::{SphereShape, SphereShapeSettings};
 pub use sub_shape_id::{SubShapeId, SubShapeIdCreator};
+pub use tapered_capsule::{TaperedCapsuleShape, TaperedCapsuleShapeSettings};
+pub use tapered_cylinder::{TaperedCylinderShape, TaperedCylinderShapeSettings};
+pub use triangle::{TriangleShape, TriangleShapeSettings};
 
 use crate::collision::{CastRayCollector, CollidePointCollector, RayCast, RayCastResult, RayCastSettings, ShapeFilter};
 use crate::geometry::AABox;

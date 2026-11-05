@@ -98,16 +98,18 @@ pub fn ray_sphere(origin: Vec3A, direction: Vec3A, center: Vec3A, radius: f32) -
     }
 }
 
-/// Entry and exit fractions of the infinite line (may be negative); `None` when it misses.
-pub fn ray_sphere_min_max(origin: Vec3A, direction: Vec3A, center: Vec3A, radius: f32) -> Option<(f32, f32)> {
+/// Number of intersections (0..=2) of the infinite line with the sphere and the entry/exit
+/// fractions (may be negative). A line through an origin inside the sphere without roots counts as one hit at 0.
+pub fn ray_sphere_min_max(origin: Vec3A, direction: Vec3A, center: Vec3A, radius: f32) -> (u32, f32, f32) {
     let co = origin - center;
     let a = direction.length_squared();
     let b = 2.0 * direction.dot(co);
     let c = co.length_squared() - radius * radius;
     match find_root(a, b, c) {
-        (0, _, _) => (c <= 0.0).then_some((0.0, 0.0)),
-        (1, f, _) => Some((f, f)),
-        (_, f1, f2) => Some((f1.min(f2), f1.max(f2))),
+        (0, _, _) if c <= 0.0 => (1, 0.0, 0.0),
+        (0, _, _) => (0, 0.0, 0.0),
+        (1, f, _) => (1, f, f),
+        (_, f1, f2) => (2, f1.min(f2), f1.max(f2)),
     }
 }
 
