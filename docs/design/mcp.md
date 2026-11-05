@@ -16,7 +16,7 @@ agent ──stdio, MCP (both eras, rmcp)──> luna-mcp ──ws://127.0.0.1:77
 
 ## Capability descriptor (engine side)
 
-`luna-app` owns the registry; this is the JSON shape every Capability has in the catalog. Ids are `<module>.<verb_noun>`, matching `^[a-z0-9_]+\.[a-z0-9_]+$`, unique and stable.
+`luna-app` owns the registry; this is the JSON shape every Capability has in the catalog. Ids are `<area>.<verb_noun>`, or `<area>.<group>.<verb_noun>` when an area has groups of related capabilities (`physics.constraint.create`), matching `^[a-z0-9_]+(\.[a-z0-9_]+){1,2}$`, unique and stable.
 
 ```json
 {

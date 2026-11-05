@@ -716,3 +716,27 @@ fn motors_drive_the_ragdoll_to_a_pose() {
         ragdoll.remove_from_physics_system(&mut c.w);
     }
 }
+
+#[test]
+fn a_ragdoll_assembled_from_its_bodies_and_constraints_poses_them() {
+    let mut c = Ctx::default();
+    let settings = Arc::new(create_settings(MotionType::Dynamic, None));
+    let mut original = settings.create_ragdoll(1, 0, &mut c.w).unwrap();
+    original.add_to_physics_system(&mut c.w, Activation::Activate);
+    let bodies = original.body_ids().to_vec();
+    let constraints: Vec<ConstraintId> = (0..original.constraint_count())
+        .map(|i| original.constraint_id(i).unwrap())
+        .collect();
+    let ragdoll = Ragdoll::from_parts(settings.clone(), bodies.clone(), constraints.clone());
+    assert_eq!(ragdoll.body_ids(), &bodies[..]);
+    assert_eq!(ragdoll.constraint_id(1), Some(constraints[1]));
+    let mut pose = SkeletonPose::new(settings.skeleton.clone());
+    ragdoll.get_pose(&c.w, &mut pose);
+    pose.set_root_offset(pose.root_offset() + RVec3::new(0.0, 3.0, 0.0));
+    ragdoll.set_pose(&mut c.w, &pose);
+    assert_vec_approx(
+        to_vec3a(c.w.body(bodies[0]).unwrap().position()),
+        Vec3A::new(0.0, 3.0, 0.0),
+        1.0e-5,
+    );
+}

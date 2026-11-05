@@ -107,3 +107,34 @@ fn bad_settings_are_rejected_and_change_nothing() {
     assert_eq!(s["shape_color"], "sleep");
     assert_eq!(s["soft_body_constraint_color"], "type");
 }
+
+#[test]
+fn virtual_characters_are_drawn_unless_turned_off() {
+    let mut app = app();
+    let args = json!({"position": [3.0, 0.9, 0.0], "inner_body": false});
+    app.invoke("physics.character.create", args).unwrap();
+    let s = debug_draw(&mut app, json!({"enabled": true}));
+    assert_eq!(s["characters"], true);
+    // The floor, the ball and the character's capsule (its cylinder and two caps).
+    assert_eq!(frame(&mut app).1, 2 + 3);
+    debug_draw(&mut app, json!({"characters": false}));
+    assert_eq!(frame(&mut app).1, 2);
+}
+
+#[test]
+fn skeletons_draw_the_pose_of_every_ragdoll() {
+    let mut app = app();
+    app.invoke(
+        "physics.ragdoll.create",
+        json!({"position": [3.0, 0.0, 0.0]}),
+    )
+    .unwrap();
+    let only_skeletons = json!({"enabled": true, "shapes": false, "wireframe": false,
+        "constraints": false, "constraint_limits": false});
+    let s = debug_draw(&mut app, only_skeletons);
+    assert_eq!(s["skeletons"], false);
+    assert_eq!(frame(&mut app).0, 0);
+    debug_draw(&mut app, json!({"skeletons": true}));
+    // 11 joint-to-parent lines and an arrow per axis of each of the 12 joints.
+    assert!(frame(&mut app).0 >= 11 + 12 * 3);
+}

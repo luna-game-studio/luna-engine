@@ -123,6 +123,16 @@ impl Character {
         }
     }
 
+    /// A character driving a body that already exists (one `new` made, recreated with its id),
+    /// e.g. when a world is rebuilt from saved bodies. The ground state starts empty.
+    pub fn from_body(settings: &CharacterSettings, body_id: BodyId) -> Self {
+        Self {
+            base: CharacterBase::new(&settings.base),
+            body_id,
+            layer: settings.layer,
+        }
+    }
+
     /// Removes (if added) and destroys the body.
     pub fn destroy(self, world: &mut PhysicsWorld) {
         world.remove_body(self.body_id);

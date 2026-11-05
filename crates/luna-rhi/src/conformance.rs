@@ -136,6 +136,38 @@ pub fn buffer_round_trip(device: &mut Device) {
     );
 }
 
+/// An asynchronous readback delivers the bytes a submitted copy wrote, once, after polling.
+pub fn async_readback_after_submitted_work(device: &mut Device) {
+    let usage = BufferUsage::COPY_SRC | BufferUsage::COPY_DST;
+    let a = buffer(device, 32, usage);
+    let b = buffer(device, 32, usage);
+    device.write_buffer(a, 0, &bytes(&[7, 8, 9, 10])).unwrap();
+    let mut list = CommandList::new();
+    list.push(Command::CopyBufferToBuffer {
+        src: a,
+        src_offset: 0,
+        dst: b,
+        dst_offset: 16,
+        size: 16,
+    });
+    device.submit(&list).unwrap();
+    let read = device.read_buffer_async(b, 16, 16).unwrap();
+    let start = std::time::Instant::now();
+    let got = loop {
+        device.poll();
+        if let Some(r) = read.take() {
+            break r.unwrap();
+        }
+        assert!(
+            start.elapsed().as_secs() < 10,
+            "the readback never finished"
+        );
+        std::thread::yield_now();
+    };
+    assert_eq!(words(&got), [7, 8, 9, 10]);
+    assert!(read.take().is_none());
+}
+
 /// A compute shader writes every element of a storage buffer.
 pub fn compute_writes_storage_buffer(device: &mut Device) {
     let out = buffer(device, 64 * 4, BufferUsage::STORAGE | BufferUsage::COPY_SRC);
