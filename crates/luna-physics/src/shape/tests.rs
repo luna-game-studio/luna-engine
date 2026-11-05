@@ -366,6 +366,102 @@ fn scale_validity_follows_each_shapes_symmetry() {
     );
 }
 
+/// The scale of `shape` if it is a scaled shape, and the shape it scales.
+fn unscaled(shape: &ShapeRef) -> (Vec3A, &ShapeRef) {
+    match shape.downcast_ref::<ScaledShape>() {
+        Some(s) => (s.scale(), s.inner_shape()),
+        None => (Vec3A::ONE, shape),
+    }
+}
+
+#[test]
+fn scaling_a_shape_rebuilds_children_whose_scale_is_invalid() {
+    // Expected values printed by the reference engine's ScaleShape for the same shapes.
+    let tolerance = 1.0e-6;
+
+    // A valid scale only wraps the shape; a unit scale keeps it.
+    let box_shape: ShapeRef = Arc::new(BoxShape::new(Vec3A::ONE, DEFAULT_CONVEX_RADIUS));
+    let scaled = scale_shape(&box_shape, v(1.0, 2.0, 3.0)).unwrap();
+    assert_eq!(unscaled(&scaled).0, v(1.0, 2.0, 3.0));
+    assert!(Arc::ptr_eq(
+        &scale_shape(&box_shape, Vec3A::ONE).unwrap(),
+        &box_shape
+    ));
+    assert_eq!(
+        scale_shape(&sphere(1.0), Vec3A::ZERO).unwrap_err().0,
+        "Can't use zero scale!"
+    );
+
+    // A stretched sphere becomes a uniformly scaled one.
+    let stretched: ShapeRef = Arc::new(ScaledShape::new(sphere(1.0), v(2.0, 1.0, 1.0)));
+    let fixed = scale_shape(&stretched, Vec3A::ONE).unwrap();
+    let (scale, inner) = unscaled(&fixed);
+    assert_vec_approx(scale, Vec3A::splat(1.333_333_4), tolerance);
+    assert_eq!(inner.sub_type(), ShapeSubType::Sphere);
+
+    // A non-uniform scale around a rotated box would shear it: the box gets the rotation and
+    // the scale closest to it.
+    let rotated: ShapeRef = Arc::new(RotatedTranslatedShape::new(
+        Vec3A::ZERO,
+        rot(Vec3A::Z, 0.7),
+        Arc::new(BoxShape::new(Vec3A::ONE, 0.05)),
+    ));
+    let sheared: ShapeRef = Arc::new(ScaledShape::new(rotated, v(2.0, 1.0, 1.0)));
+    let fixed = scale_shape(&sheared, Vec3A::ONE).unwrap();
+    let rt = fixed.downcast_ref::<RotatedTranslatedShape>().unwrap();
+    assert_vec_approx(rt.position(), Vec3A::ZERO, tolerance);
+    assert_vec_approx(
+        rt.rotation().xyz().into(),
+        v(0.0, 0.0, 0.197_983_31),
+        tolerance,
+    );
+    let (scale, inner) = unscaled(rt.inner_shape());
+    assert_vec_approx(scale, v(1.659_804_5, 1.204_961_3, 1.0), tolerance);
+    assert_eq!(inner.sub_type(), ShapeSubType::Box);
+    assert!(fixed.is_valid_scale(Vec3A::ONE));
+
+    // A mirrored, non-uniform scale of a compound.
+    let mut settings = StaticCompoundShapeSettings::new();
+    settings.add_shape(
+        v(1.0, 2.0, 3.0),
+        rot(Vec3A::X, 0.3),
+        Arc::new(BoxShape::new(v(0.5, 1.0, 1.5), DEFAULT_CONVEX_RADIUS)),
+        0,
+    );
+    settings.add_shape(v(-2.0, 0.0, 1.0), Quat::IDENTITY, sphere(1.0), 0);
+    let compound = settings.create().unwrap();
+    let fixed = scale_shape(&compound, v(1.0, 3.0, -2.0)).unwrap();
+    assert_vec_approx(
+        fixed.center_of_mass(),
+        v(-0.446_274_04, 3.107_451_7, -4.071_635),
+        tolerance,
+    );
+    let children = fixed.as_compound().unwrap().sub_shapes();
+    assert_eq!(children.len(), 2);
+    assert_vec_approx(
+        children[0].position_com(),
+        v(1.446_274, 2.892_548_3, -1.928_365_2),
+        tolerance,
+    );
+    assert_vec_approx(
+        children[0].rotation().xyz().into(),
+        v(-0.101_511_43, 0.0, 0.0),
+        tolerance,
+    );
+    let (scale, inner) = unscaled(&children[0].shape);
+    assert_vec_approx(scale, v(1.0, 2.926_318_2, -2.050_357_8), tolerance);
+    assert_eq!(inner.sub_type(), ShapeSubType::Box);
+    assert_vec_approx(
+        children[1].position_com(),
+        v(-1.553_726, -3.107_451_7, 2.071_634_8),
+        tolerance,
+    );
+    assert_eq!(children[1].rotation(), Quat::IDENTITY);
+    let (scale, inner) = unscaled(&children[1].shape);
+    assert_vec_approx(scale, v(2.0, 2.0, -2.0), tolerance);
+    assert_eq!(inner.sub_type(), ShapeSubType::Sphere);
+}
+
 #[test]
 fn shape_owned_by_value_answers_queries_and_failed_creation_reports_error() {
     let settings = ConvexHullShapeSettings::new(vec![Vec3A::ZERO, Vec3A::X, Vec3A::Y, Vec3A::Z]);

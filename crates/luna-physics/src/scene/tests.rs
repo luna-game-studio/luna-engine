@@ -10,8 +10,8 @@ use crate::layers::tests::{layers, test_layer_setup};
 use crate::layers::{CollisionGroup, GroupFilter, GroupFilterTable};
 use crate::math::{Quat, RVec3, to_rvec3};
 use crate::shape::{
-    BoxShape, CompoundShapeSettings, ShapeRef, ShapeSettings, SphereShape,
-    StaticCompoundShapeSettings,
+    BoxShape, CompoundShapeSettings, DecoratedShape, RotatedTranslatedShape, ScaledShape, ShapeRef,
+    ShapeSettings, SphereShape, SphereShapeSettings, StaticCompoundShapeSettings,
 };
 use crate::soft_body::SoftBodySharedSettings;
 use crate::stream::StreamReader;
@@ -236,9 +236,14 @@ fn creating_bodies_in_a_full_world_fails_without_constraints() {
 }
 
 #[test]
-fn invalid_scales_are_reported() {
+fn invalid_scales_are_fixed() {
     let mut scene = scene();
+    let shapes: Vec<ShapeRef> = scene.bodies.iter().map(|b| b.shape.clone()).collect();
     assert!(scene.fix_invalid_scales());
+    // Valid shapes stay as they are.
+    for (b, s) in scene.bodies.iter().zip(&shapes) {
+        assert!(Arc::ptr_eq(&b.shape, s));
+    }
     // A non-uniform scale around a rotated child shears it.
     let rotated: ShapeRef = Arc::new(crate::shape::RotatedTranslatedShape::new(
         Vec3A::ZERO,
@@ -249,8 +254,18 @@ fn invalid_scales_are_reported() {
         rotated,
         Vec3A::new(2.0, 1.0, 1.0),
     ));
-    scene.add_body(body(&sheared, Vec3A::ZERO, MotionType::Dynamic));
-    assert!(!scene.fix_invalid_scales());
+    let mut b = body(&sheared, Vec3A::ZERO, MotionType::Dynamic);
+    b.shape_settings = Some(Arc::new(SphereShapeSettings::new(1.0)));
+    scene.add_body(b);
+    assert!(scene.fix_invalid_scales());
+    // The settings the old shape came from no longer describe the new one.
+    assert!(scene.bodies.last().unwrap().shape_settings.is_none());
+    let fixed = &scene.bodies.last().unwrap().shape;
+    assert!(fixed.is_valid_scale(Vec3A::ONE));
+    // The box keeps its rotation and gets the scale closest to the sheared one.
+    let rt = fixed.downcast_ref::<RotatedTranslatedShape>().unwrap();
+    let scaled = rt.inner_shape().downcast_ref::<ScaledShape>().unwrap();
+    assert!((scaled.scale() - Vec3A::new(1.659_804_5, 1.204_961_3, 1.0)).length() < 1.0e-6);
 }
 
 #[test]

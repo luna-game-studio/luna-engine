@@ -15,8 +15,15 @@
 //! group filters, constraint settings, paths, wheels, vehicle controllers) pick the type from
 //! the class name of the referenced object.
 //!
-//! Bodies hold built shapes, so writing a body turns its shape back into shape settings; mesh,
-//! height field and user shapes cannot be turned back and fail to write.
+//! A body writes the shape settings it was made from (`BodyCreationSettings::shape_settings`,
+//! which reading fills). Without them its built shape is turned back into settings; mesh, height
+//! field and user shapes cannot be turned back and are written as no shape, as the reference
+//! engine writes a body that holds only a built shape.
+//!
+//! Other crates add their own classes with [`register_class`] (and the `os_class!` macro), and
+//! classes that a polymorphic reference can hold with [`register_shape_settings`],
+//! [`register_material`], [`register_path`], [`register_constraint`] and
+//! [`register_vehicle_controller`].
 
 mod binary;
 mod bodies;
@@ -33,7 +40,7 @@ pub(crate) mod tests;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, RwLock};
 
 pub use read::ReadContext;
 pub use write::WriteContext;
@@ -298,6 +305,12 @@ pub trait Codec<F> {
     fn decl() -> TypeDecl;
     fn write(f: &F, w: &mut WriteContext) -> Value;
     fn read(v: &Value, r: &mut ReadContext) -> Result<F>;
+    /// Reads into an existing value; an encoding of the whole object (`(self) as Codec`)
+    /// overrides this to set only the fields it covers.
+    fn read_into(f: &mut F, v: &Value, r: &mut ReadContext) -> Result<()> {
+        *f = Self::read(v, r)?;
+        Ok(())
+    }
 }
 
 /// A type with an attribute table: Jolt's class name and attributes.
@@ -397,21 +410,153 @@ impl<T: OsClass> OsObject for std::sync::Arc<T> {
     }
 }
 
+/// The classes of this crate, by name.
+static BUILT_IN: LazyLock<HashMap<&'static str, ClassDecl>> = LazyLock::new(|| {
+    let mut decls = Vec::new();
+    shapes::class_decls(&mut decls);
+    bodies::class_decls(&mut decls);
+    constraints::class_decls(&mut decls);
+    vehicle::class_decls(&mut decls);
+    skeleton::class_decls(&mut decls);
+    #[cfg(test)]
+    tests::class_decls(&mut decls);
+    decls.into_iter().map(|d| (d.name, d)).collect()
+});
+
+/// Classes registered from outside this crate, by name.
+static REGISTERED: LazyLock<RwLock<HashMap<&'static str, &'static ClassDecl>>> =
+    LazyLock::new(Default::default);
+
+/// Makes streams know class `T`, so it can be read and written as a main object, an embedded
+/// object or the target of a reference. The classes its attributes use must be known too.
+/// Registering a class again, or a class this crate already knows, changes nothing.
+pub fn register_class<T: OsClass>() {
+    if BUILT_IN.contains_key(T::NAME) {
+        return;
+    }
+    REGISTERED
+        .write()
+        .unwrap()
+        .entry(T::NAME)
+        .or_insert_with(|| Box::leak(Box::new(T::declaration())));
+}
+
 /// Every class a stream can contain, by name.
 pub(crate) fn class_decl(name: &str) -> Option<&'static ClassDecl> {
-    static CLASSES: LazyLock<HashMap<&'static str, ClassDecl>> = LazyLock::new(|| {
-        let mut decls = Vec::new();
-        shapes::class_decls(&mut decls);
-        bodies::class_decls(&mut decls);
-        constraints::class_decls(&mut decls);
-        vehicle::class_decls(&mut decls);
-        skeleton::class_decls(&mut decls);
-        #[cfg(test)]
-        tests::class_decls(&mut decls);
-        decls.into_iter().map(|d| (d.name, d)).collect()
-    });
-    CLASSES.get(name)
+    BUILT_IN
+        .get(name)
+        .or_else(|| REGISTERED.read().unwrap().get(name).copied())
 }
+
+/// The classes registered for a polymorphic reference (a trait object): writing picks the
+/// registered class of the object's type, reading the one named in the stream.
+pub(crate) struct Family<B: ?Sized + 'static>(LazyLock<RwLock<Vec<Member<B>>>>);
+
+struct Member<B: ?Sized> {
+    name: &'static str,
+    write: fn(&B, &mut WriteContext) -> Option<Object>,
+    read: fn(&Object, &mut ReadContext) -> Result<std::sync::Arc<B>>,
+}
+
+impl<B: ?Sized> Clone for Member<B> {
+    fn clone(&self) -> Self {
+        Self { ..*self }
+    }
+}
+
+impl<B: ?Sized + 'static> Family<B> {
+    const fn new() -> Self {
+        Self(LazyLock::new(Default::default))
+    }
+
+    fn add(&self, member: Member<B>) {
+        let mut members = self.0.write().unwrap();
+        if members.iter().all(|m| m.name != member.name) {
+            members.push(member);
+        }
+    }
+
+    // Copied out, as writing and reading may recurse into the same family.
+    fn members(&self) -> Vec<Member<B>> {
+        self.0.read().unwrap().clone()
+    }
+
+    /// The object of the registered class that `object` is, if any.
+    pub(crate) fn write(&self, object: &B, w: &mut WriteContext) -> Option<Object> {
+        self.members().iter().find_map(|m| (m.write)(object, w))
+    }
+
+    /// Reads `object` if its class is registered; `None` otherwise.
+    pub(crate) fn read(
+        &self,
+        object: &Object,
+        r: &mut ReadContext,
+    ) -> Result<Option<std::sync::Arc<B>>> {
+        let member = self.members().into_iter().find(|m| m.name == object.class);
+        member.map(|m| (m.read)(object, r)).transpose()
+    }
+}
+
+/// Defines a family and the function that registers a class into it.
+macro_rules! family {
+    ($(#[$doc:meta])* $family:ident, $register:ident, $tr:path) => {
+        pub(crate) static $family: Family<dyn $tr> = Family::new();
+
+        $(#[$doc])*
+        pub fn $register<T: $tr + OsClass>() {
+            fn write<T: $tr + OsClass>(object: &dyn $tr, w: &mut WriteContext) -> Option<Object> {
+                let any: &dyn std::any::Any = object;
+                any.downcast_ref::<T>().map(|t| t.to_object(w))
+            }
+            fn read<T: $tr + OsClass>(
+                object: &Object,
+                r: &mut ReadContext,
+            ) -> Result<std::sync::Arc<dyn $tr>> {
+                Ok(std::sync::Arc::new(T::read_fields(&object.fields, r)?))
+            }
+            register_class::<T>();
+            $family.add(Member {
+                name: T::NAME,
+                write: write::<T>,
+                read: read::<T>,
+            });
+        }
+    };
+}
+
+family!(
+    /// Registers shape settings class `T` (whose attributes start with `ShapeSettings`'s
+    /// `"mUserData"`), so references to shape settings can hold it.
+    SHAPE_SETTINGS,
+    register_shape_settings,
+    crate::shape::ShapeSettings
+);
+family!(
+    /// Registers material class `T`, so references to materials can hold it.
+    MATERIALS,
+    register_material,
+    crate::material::PhysicsMaterial
+);
+family!(
+    /// Registers path class `T`, so path constraint settings can hold it.
+    PATHS,
+    register_path,
+    crate::constraints::PathConstraintPath
+);
+family!(
+    /// Registers two body constraint settings class `T` (whose attributes start with
+    /// `ConstraintSettings`'s), so constraint settings in scenes and ragdolls can hold it.
+    USER_CONSTRAINTS,
+    register_constraint,
+    crate::constraints::UserConstraintSettings
+);
+family!(
+    /// Registers vehicle controller settings class `T`, so vehicle constraint settings can
+    /// hold it.
+    VEHICLE_CONTROLLERS,
+    register_vehicle_controller,
+    crate::vehicle::VehicleControllerSettings
+);
 
 /// The declaration of a class Jolt only uses as a base: never created, with these attributes.
 pub(crate) fn abstract_decl(
@@ -449,17 +594,29 @@ pub fn codec_decl<S, F, C: Codec<F>>(_f: fn(&S) -> &F) -> TypeDecl {
 /// os_class!(Type = "JoltName" [base_field, ...] {
 ///     "mAttribute": field.path,
 ///     "mOther": other as Codec,
+///     "mWhole": (self) as Codec,
 /// } new = expr; finish = |s| expr;);
 /// ```
 ///
 /// Base fields (classes Jolt derives from) come first; `new` (default `Default::default()`) is
-/// the value attributes are read into, `finish` checks and completes it.
+/// the value attributes are read into, `finish` checks and completes it. `(self)` gives a codec
+/// the whole object, for an attribute that maps to more than one field.
+#[macro_export]
+#[doc(hidden)]
 macro_rules! os_class {
+    (@path $s:ident, (self)) => {
+        (*$s)
+    };
+    (@path $s:ident, $($field:tt).+) => {
+        $s.$($field).+
+    };
     (@decl , $($field:tt).+) => {
-        $crate::object_stream::field_decl(|s: &Self| &s.$($field).+)
+        $crate::object_stream::field_decl(|s: &Self| &$crate::os_class!(@path s, $($field).+))
     };
     (@decl $codec:ty, $($field:tt).+) => {
-        $crate::object_stream::codec_decl::<Self, _, $codec>(|s: &Self| &s.$($field).+)
+        $crate::object_stream::codec_decl::<Self, _, $codec>(
+            |s: &Self| &$crate::os_class!(@path s, $($field).+),
+        )
     };
     (@write , $f:expr, $w:ident) => {
         $crate::object_stream::OsField::write(&$f, $w)
@@ -467,11 +624,11 @@ macro_rules! os_class {
     (@write $codec:ty, $f:expr, $w:ident) => {
         <$codec as $crate::object_stream::Codec<_>>::write(&$f, $w)
     };
-    (@read , $v:ident, $r:ident) => {
-        $crate::object_stream::OsField::read($v, $r)
+    (@read , $f:expr, $v:ident, $r:ident) => {
+        $f = $crate::object_stream::OsField::read($v, $r)?
     };
-    (@read $codec:ty, $v:ident, $r:ident) => {
-        <$codec as $crate::object_stream::Codec<_>>::read($v, $r)
+    (@read $codec:ty, $f:expr, $v:ident, $r:ident) => {
+        <$codec as $crate::object_stream::Codec<_>>::read_into(&mut $f, $v, $r)?
     };
     (@new) => {
         Default::default()
@@ -491,7 +648,7 @@ macro_rules! os_class {
 
             fn attributes(out: &mut Vec<(&'static str, $crate::object_stream::TypeDecl)>) {
                 $($($crate::object_stream::base_attributes(|s: &Self| &s.$($base).+, out);)+)?
-                $(out.push(($attr, os_class!(@decl $($codec)?, $($field).+)));)*
+                $(out.push(($attr, $crate::os_class!(@decl $($codec)?, $($field).+)));)*
             }
 
             #[allow(unused_variables)]
@@ -500,8 +657,11 @@ macro_rules! os_class {
                 w: &mut $crate::object_stream::WriteContext,
                 out: &mut $crate::object_stream::Fields,
             ) {
-                $($(self.$($base).+.write_attributes(w, out);)+)?
-                $(out.push($attr, os_class!(@write $($codec)?, self.$($field).+, w));)*
+                $($($crate::object_stream::OsClass::write_attributes(&self.$($base).+, w, out);)+)?
+                $(out.push(
+                    $attr,
+                    $crate::os_class!(@write $($codec)?, $crate::os_class!(@path self, $($field).+), w),
+                );)*
             }
 
             #[allow(unused_variables)]
@@ -510,15 +670,15 @@ macro_rules! os_class {
                 fields: &$crate::object_stream::Fields,
                 r: &mut $crate::object_stream::ReadContext,
             ) -> $crate::object_stream::Result<()> {
-                $($(self.$($base).+.read_attributes(fields, r)?;)+)?
+                $($($crate::object_stream::OsClass::read_attributes(&mut self.$($base).+, fields, r)?;)+)?
                 $(if let Some(v) = fields.get($attr) {
-                    self.$($field).+ = os_class!(@read $($codec)?, v, r)?;
+                    $crate::os_class!(@read $($codec)?, $crate::os_class!(@path self, $($field).+), v, r);
                 })*
                 Ok(())
             }
 
             fn new_for_read() -> Self {
-                os_class!(@new $($new)?)
+                $crate::os_class!(@new $($new)?)
             }
 
             $(fn finish_read(&mut self) -> $crate::object_stream::Result<()> {
@@ -528,9 +688,11 @@ macro_rules! os_class {
         }
     };
 }
-pub(crate) use os_class;
+pub use crate::os_class;
 
 /// Implements [`OsField`] for a field-less enum streamed as `uint32`.
+#[macro_export]
+#[doc(hidden)]
 macro_rules! os_enum {
     ($ty:ty { $($variant:ident = $value:literal),+ $(,)? }) => {
         impl $crate::object_stream::OsField for $ty {
@@ -555,7 +717,7 @@ macro_rules! os_enum {
         }
     };
 }
-pub(crate) use os_enum;
+pub use crate::os_enum;
 
 mod fields;
 pub use fields::{Color, Double3, Float4, Pointer};

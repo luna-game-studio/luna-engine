@@ -13,6 +13,14 @@ use crate::world::PhysicsWorld;
 pub trait VehicleControllerSettings: Any + Debug + Send + Sync {
     /// The controller for a vehicle with these wheels (which must be of the controller's kind).
     fn construct_controller(&self, wheels: &[WheelSettingsKind]) -> Box<dyn VehicleController>;
+
+    /// Name the restore function is registered under (see `serialize`).
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
+    /// Writes the data the registered restore function reads back. Nothing by default.
+    fn save_binary_state(&self, _out: &mut dyn StreamOut) {}
 }
 
 /// Accelerates, brakes and steers a vehicle. The vehicle calls it from its step (with the

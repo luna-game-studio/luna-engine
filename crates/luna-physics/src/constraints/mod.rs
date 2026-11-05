@@ -45,7 +45,7 @@ pub use path::{
 pub use point::{PointConstraint, PointConstraintSettings};
 pub use pulley::{PulleyConstraint, PulleyConstraintSettings};
 pub use rack_and_pinion::{RackAndPinionConstraint, RackAndPinionConstraintSettings};
-pub use serialize::AnyConstraintSettings;
+pub use serialize::{AnyConstraintSettings, UserConstraintSettings};
 pub use six_dof::{SixDofAxis, SixDofConstraint, SixDofConstraintSettings};
 pub use slider::{SliderConstraint, SliderConstraintSettings};
 pub use spring::{MotorSettings, MotorState, SpringMode, SpringSettings};
@@ -295,6 +295,12 @@ pub trait Constraint: Any + Send + Sync + Debug {
     /// The settings shared by all constraints, as they are now.
     fn constraint_settings(&self) -> ConstraintSettings {
         self.base().settings
+    }
+
+    /// Settings that create a constraint like this one, for constraint types from outside this
+    /// crate (see [`AnyConstraintSettings::from_constraint`]). None by default.
+    fn user_settings(&self) -> Option<Box<dyn UserConstraintSettings>> {
+        None
     }
 
     /// Bodies besides body 1 and body 2 the constraint acts on this step (the ground under the
