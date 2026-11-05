@@ -187,9 +187,35 @@ fn sleeping_bodies_are_not_written_again() {
 fn disabling_and_enabling_the_module_continues_the_simulation_exactly() {
     let scene = |app: &mut App| {
         ground(app);
-        (0..5)
+        let mut bodies: Vec<Entity> = (0..5)
             .map(|i| ball(app, [0.3 * i as f32, 1.0 + 1.1 * i as f32, 0.0]))
-            .collect::<Vec<_>>()
+            .collect();
+        // Shapes whose inertia is not uniform, tumbling in.
+        for (i, desc) in [
+            ShapeDesc::Box {
+                half_extents: [0.7, 0.2, 0.3],
+            },
+            ShapeDesc::Capsule {
+                half_height: 0.4,
+                radius: 0.2,
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let s = shape(app, desc);
+            let mut t = Transform::from_translation([2.0 + i as f32, 2.0, 0.5]);
+            t.rotation = [0.3, 0.1, 0.2, 0.927];
+            bodies.push(app.world.spawn((
+                t,
+                RigidBody::new(s, MotionType::Dynamic),
+                Velocity {
+                    linear: [0.0; 3],
+                    angular: [1.0, 2.0, 3.0],
+                },
+            )));
+        }
+        bodies
     };
     let mut straight = app();
     let balls = scene(&mut straight);
@@ -287,4 +313,36 @@ fn restoring_a_state_fails_when_its_bodies_are_gone() {
     app.update();
     assert!(luna_physics_module::restore_state(&mut app.world, &saved).is_err());
     assert!(luna_physics_module::restore_state(&mut app.world, &saved[..3]).is_err());
+}
+
+#[test]
+fn a_body_despawned_while_disabled_is_gone_after_enabling_and_settings_survive() {
+    let mut app = app();
+    ground(&mut app);
+    let a = ball(&mut app, [0.0, 2.0, 0.0]);
+    let b = ball(&mut app, [3.0, 2.0, 0.0]);
+    run(&mut app, 5);
+    app.invoke(
+        "physics.set_settings",
+        serde_json::json!({"num_velocity_steps": 17}),
+    )
+    .unwrap();
+    app.invoke(
+        "physics.set_gravity",
+        serde_json::json!({"gravity": [0.0, -3.0, 0.0]}),
+    )
+    .unwrap();
+    app.disable_module("luna.physics").unwrap();
+    app.world.despawn(a);
+    app.enable_module("luna.physics").unwrap();
+    app.update();
+    assert_eq!(stat(&mut app, "bodies"), 2);
+    let settings = app
+        .invoke("physics.set_settings", serde_json::json!({}))
+        .unwrap();
+    assert_eq!(settings["num_velocity_steps"], 17);
+    assert_eq!(settings["gravity"], serde_json::json!([0.0, -3.0, 0.0]));
+    let y0 = y(&app, b);
+    run(&mut app, 5);
+    assert!(y(&app, b) < y0, "still falling");
 }

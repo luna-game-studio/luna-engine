@@ -48,6 +48,7 @@ pub fn on_gpus(test: impl Fn(&mut Device, &HairShaders)) {
     let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Error));
     ERRORS.lock().unwrap().clear();
 
+    #[cfg_attr(not(feature = "vulkan"), allow(unused_mut))]
     let mut devices: Vec<(&str, Result<Device, RhiError>)> =
         vec![("wgpu", pollster::block_on(Device::webgpu()))];
     #[cfg(feature = "vulkan")]

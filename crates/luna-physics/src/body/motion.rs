@@ -144,6 +144,16 @@ impl MotionProperties {
         self.inv_inertia
     }
 
+    /// Sets the inverse mass directly (no allowed DOF masking).
+    pub fn set_inverse_mass(&mut self, inv_mass: f32) {
+        self.inv_mass = inv_mass;
+    }
+
+    /// Sets the body space inverse inertia directly (no allowed DOF masking).
+    pub fn set_local_space_inverse_inertia(&mut self, inv_inertia: Mat3A) {
+        self.inv_inertia = inv_inertia;
+    }
+
     pub fn gravity_factor(&self) -> f32 {
         self.gravity_factor
     }
