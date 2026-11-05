@@ -63,6 +63,9 @@ fn capabilities_report_webgpu_limits_and_no_native_only_features() {
 #[test]
 fn invalid_wgsl_is_an_error_not_a_panic() {
     on_gpu(|device| {
-        assert!(matches!(device.create_shader("fn broken( {"), Err(RhiError::Backend(_))));
+        assert!(matches!(
+            device.create_shader("fn broken( {"),
+            Err(RhiError::Backend(_))
+        ));
     });
 }

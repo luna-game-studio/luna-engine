@@ -19,9 +19,19 @@ impl CommandList {
         let mut pass = Pass::None;
         let mut pipeline_set = false;
         for (i, command) in self.commands.iter().enumerate() {
-            let needs = |p: Pass, what: &str| if pass == p { Ok(()) } else { fail(i, &format!("{what} needs {p:?} pass, found {pass:?}")) };
+            let needs = |p: Pass, what: &str| {
+                if pass == p {
+                    Ok(())
+                } else {
+                    fail(i, &format!("{what} needs {p:?} pass, found {pass:?}"))
+                }
+            };
             let timestamps = |t: &Option<PassTimestamps>| {
-                if t.is_some() && caps.timestamps == Timestamps::None { fail(i, "pass timestamps are not supported") } else { Ok(()) }
+                if t.is_some() && caps.timestamps == Timestamps::None {
+                    fail(i, "pass timestamps are not supported")
+                } else {
+                    Ok(())
+                }
             };
             match command {
                 Command::BeginRenderPass(desc) => {
@@ -58,8 +68,13 @@ impl CommandList {
                         return fail(i, "bind group index exceeds max_bind_groups");
                     }
                 }
-                Command::SetVertexBuffer { .. } | Command::SetIndexBuffer { .. } => needs(Pass::Render, "set vertex/index buffer")?,
-                Command::Draw { .. } | Command::DrawIndexed { .. } | Command::DrawIndirect { .. } | Command::DrawIndexedIndirect { .. } => {
+                Command::SetVertexBuffer { .. } | Command::SetIndexBuffer { .. } => {
+                    needs(Pass::Render, "set vertex/index buffer")?
+                }
+                Command::Draw { .. }
+                | Command::DrawIndexed { .. }
+                | Command::DrawIndirect { .. }
+                | Command::DrawIndexedIndirect { .. } => {
                     needs(Pass::Render, "draw")?;
                     if !pipeline_set {
                         return fail(i, "draw without a render pipeline");
@@ -76,7 +91,9 @@ impl CommandList {
                 | Command::CopyTextureToBuffer { .. }
                 | Command::ClearBuffer { .. }
                 | Command::Barrier { .. }
-                | Command::ResolveQuerySet { .. } => needs(Pass::None, "transfer, barrier or query resolve")?,
+                | Command::ResolveQuerySet { .. } => {
+                    needs(Pass::None, "transfer, barrier or query resolve")?
+                }
                 Command::WriteTimestamp { .. } => {
                     needs(Pass::None, "write timestamp")?;
                     if caps.timestamps != Timestamps::Anywhere {

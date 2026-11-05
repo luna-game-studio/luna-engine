@@ -10,7 +10,11 @@ pub(crate) struct Pool<T> {
 
 impl<T> Pool<T> {
     pub fn new(kind: &'static str) -> Self {
-        Pool { kind, slots: Vec::new(), free: Vec::new() }
+        Pool {
+            kind,
+            slots: Vec::new(),
+            free: Vec::new(),
+        }
     }
 
     pub fn insert(&mut self, value: T) -> u64 {
@@ -27,11 +31,15 @@ impl<T> Pool<T> {
     }
 
     fn slot(&self, id: u64) -> Option<&(u32, Option<T>)> {
-        self.slots.get(id as u32 as usize).filter(|s| s.0 == (id >> 32) as u32)
+        self.slots
+            .get(id as u32 as usize)
+            .filter(|s| s.0 == (id >> 32) as u32)
     }
 
     pub fn get(&self, id: u64) -> Result<&T, RhiError> {
-        self.slot(id).and_then(|s| s.1.as_ref()).ok_or(RhiError::InvalidHandle(self.kind))
+        self.slot(id)
+            .and_then(|s| s.1.as_ref())
+            .ok_or(RhiError::InvalidHandle(self.kind))
     }
 
     pub fn get_mut(&mut self, id: u64) -> Result<&mut T, RhiError> {

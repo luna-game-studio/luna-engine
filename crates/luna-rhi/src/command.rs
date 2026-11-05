@@ -98,28 +98,98 @@ pub enum Command {
 
     SetRenderPipeline(RenderPipelineHandle),
     SetComputePipeline(ComputePipelineHandle),
-    SetBindGroup { index: u32, group: BindGroupHandle, dynamic_offsets: Vec<u32> },
-    SetVertexBuffer { slot: u32, buffer: BufferHandle, offset: u64 },
-    SetIndexBuffer { buffer: BufferHandle, offset: u64, format: IndexFormat },
+    SetBindGroup {
+        index: u32,
+        group: BindGroupHandle,
+        dynamic_offsets: Vec<u32>,
+    },
+    SetVertexBuffer {
+        slot: u32,
+        buffer: BufferHandle,
+        offset: u64,
+    },
+    SetIndexBuffer {
+        buffer: BufferHandle,
+        offset: u64,
+        format: IndexFormat,
+    },
 
-    Draw { vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32 },
-    DrawIndexed { index_count: u32, instance_count: u32, first_index: u32, base_vertex: i32, first_instance: u32 },
+    Draw {
+        vertex_count: u32,
+        instance_count: u32,
+        first_vertex: u32,
+        first_instance: u32,
+    },
+    DrawIndexed {
+        index_count: u32,
+        instance_count: u32,
+        first_index: u32,
+        base_vertex: i32,
+        first_instance: u32,
+    },
     /// `count` tightly packed 16-byte argument blocks.
-    DrawIndirect { buffer: BufferHandle, offset: u64, count: u32 },
+    DrawIndirect {
+        buffer: BufferHandle,
+        offset: u64,
+        count: u32,
+    },
     /// `count` tightly packed 20-byte argument blocks.
-    DrawIndexedIndirect { buffer: BufferHandle, offset: u64, count: u32 },
-    Dispatch { x: u32, y: u32, z: u32 },
-    DispatchIndirect { buffer: BufferHandle, offset: u64 },
+    DrawIndexedIndirect {
+        buffer: BufferHandle,
+        offset: u64,
+        count: u32,
+    },
+    Dispatch {
+        x: u32,
+        y: u32,
+        z: u32,
+    },
+    DispatchIndirect {
+        buffer: BufferHandle,
+        offset: u64,
+    },
 
-    CopyBufferToBuffer { src: BufferHandle, src_offset: u64, dst: BufferHandle, dst_offset: u64, size: u64 },
-    CopyBufferToTexture { src: BufferHandle, src_offset: u64, bytes_per_row: u32, dst: TextureRegion },
-    CopyTextureToBuffer { src: TextureRegion, dst: BufferHandle, dst_offset: u64, bytes_per_row: u32 },
-    ClearBuffer { buffer: BufferHandle, offset: u64, size: u64 },
+    CopyBufferToBuffer {
+        src: BufferHandle,
+        src_offset: u64,
+        dst: BufferHandle,
+        dst_offset: u64,
+        size: u64,
+    },
+    CopyBufferToTexture {
+        src: BufferHandle,
+        src_offset: u64,
+        bytes_per_row: u32,
+        dst: TextureRegion,
+    },
+    CopyTextureToBuffer {
+        src: TextureRegion,
+        dst: BufferHandle,
+        dst_offset: u64,
+        bytes_per_row: u32,
+    },
+    ClearBuffer {
+        buffer: BufferHandle,
+        offset: u64,
+        size: u64,
+    },
 
-    Barrier { buffers: Vec<BufferBarrier>, textures: Vec<TextureBarrier> },
+    Barrier {
+        buffers: Vec<BufferBarrier>,
+        textures: Vec<TextureBarrier>,
+    },
 
-    WriteTimestamp { query_set: QuerySetHandle, index: u32 },
-    ResolveQuerySet { query_set: QuerySetHandle, first: u32, count: u32, dst: BufferHandle, dst_offset: u64 },
+    WriteTimestamp {
+        query_set: QuerySetHandle,
+        index: u32,
+    },
+    ResolveQuerySet {
+        query_set: QuerySetHandle,
+        first: u32,
+        count: u32,
+        dst: BufferHandle,
+        dst_offset: u64,
+    },
 }
 
 /// Commands recorded for one `submit`.

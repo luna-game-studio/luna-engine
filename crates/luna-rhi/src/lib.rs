@@ -54,11 +54,21 @@ pub trait Backend: Send + Sync {
     fn create_sampler(&mut self, desc: &SamplerDesc) -> Result<SamplerHandle>;
     /// Compiles WGSL source.
     fn create_shader(&mut self, wgsl: &str) -> Result<ShaderHandle>;
-    fn create_bind_group_layout(&mut self, entries: &[BindGroupLayoutEntry]) -> Result<BindGroupLayoutHandle>;
-    fn create_pipeline_layout(&mut self, groups: &[BindGroupLayoutHandle]) -> Result<PipelineLayoutHandle>;
+    fn create_bind_group_layout(
+        &mut self,
+        entries: &[BindGroupLayoutEntry],
+    ) -> Result<BindGroupLayoutHandle>;
+    fn create_pipeline_layout(
+        &mut self,
+        groups: &[BindGroupLayoutHandle],
+    ) -> Result<PipelineLayoutHandle>;
     fn create_bind_group(&mut self, desc: &BindGroupDesc) -> Result<BindGroupHandle>;
-    fn create_compute_pipeline(&mut self, desc: &ComputePipelineDesc) -> Result<ComputePipelineHandle>;
-    fn create_render_pipeline(&mut self, desc: &RenderPipelineDesc) -> Result<RenderPipelineHandle>;
+    fn create_compute_pipeline(
+        &mut self,
+        desc: &ComputePipelineDesc,
+    ) -> Result<ComputePipelineHandle>;
+    fn create_render_pipeline(&mut self, desc: &RenderPipelineDesc)
+    -> Result<RenderPipelineHandle>;
     /// A set of `count` timestamp queries.
     fn create_query_set(&mut self, count: u32) -> Result<QuerySetHandle>;
     fn destroy(&mut self, handle: AnyHandle) -> Result<()>;
@@ -76,7 +86,11 @@ pub trait Backend: Send + Sync {
 
     fn create_surface(&mut self, window: Box<dyn SurfaceWindow>) -> Result<SurfaceHandle>;
     /// Returns the format the frames will have.
-    fn configure_surface(&mut self, surface: SurfaceHandle, config: &SurfaceConfig) -> Result<TextureFormat>;
+    fn configure_surface(
+        &mut self,
+        surface: SurfaceHandle,
+        config: &SurfaceConfig,
+    ) -> Result<TextureFormat>;
     fn acquire_frame(&mut self, surface: SurfaceHandle) -> Result<SurfaceFrame>;
     fn present(&mut self, surface: SurfaceHandle) -> Result<()>;
 }

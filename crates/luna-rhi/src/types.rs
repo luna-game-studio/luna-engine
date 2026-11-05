@@ -100,14 +100,18 @@ impl TextureFormat {
         match self {
             R8Unorm => 1,
             Depth16Unorm => 2,
-            Rgba8Unorm | Rgba8UnormSrgb | Bgra8Unorm | Bgra8UnormSrgb | R32Uint | R32Float | Depth32Float => 4,
+            Rgba8Unorm | Rgba8UnormSrgb | Bgra8Unorm | Bgra8UnormSrgb | R32Uint | R32Float
+            | Depth32Float => 4,
             Rg32Uint | Rg32Float | Rgba16Float => 8,
             Rgba32Uint | Rgba32Float => 16,
         }
     }
 
     pub fn is_depth(self) -> bool {
-        matches!(self, TextureFormat::Depth16Unorm | TextureFormat::Depth32Float)
+        matches!(
+            self,
+            TextureFormat::Depth16Unorm | TextureFormat::Depth32Float
+        )
     }
 }
 
@@ -132,7 +136,15 @@ pub struct TextureDesc {
 impl TextureDesc {
     /// A single-layer, single-mip 2D texture.
     pub fn d2(format: TextureFormat, width: u32, height: u32, usage: TextureUsage) -> Self {
-        TextureDesc { format, dimension: TextureDimension::D2, width, height, depth_or_layers: 1, mip_count: 1, usage }
+        TextureDesc {
+            format,
+            dimension: TextureDimension::D2,
+            width,
+            height,
+            depth_or_layers: 1,
+            mip_count: 1,
+            usage,
+        }
     }
 }
 
@@ -147,10 +159,19 @@ pub struct TextureRange {
 
 impl TextureRange {
     pub const REMAINING: u32 = u32::MAX;
-    pub const ALL: TextureRange = TextureRange { base_mip: 0, mip_count: Self::REMAINING, base_layer: 0, layer_count: Self::REMAINING };
+    pub const ALL: TextureRange = TextureRange {
+        base_mip: 0,
+        mip_count: Self::REMAINING,
+        base_layer: 0,
+        layer_count: Self::REMAINING,
+    };
 
     pub fn mip(mip: u32) -> Self {
-        TextureRange { base_mip: mip, mip_count: 1, ..Self::ALL }
+        TextureRange {
+            base_mip: mip,
+            mip_count: 1,
+            ..Self::ALL
+        }
     }
 }
 
@@ -173,7 +194,11 @@ pub struct TextureViewDesc {
 impl TextureViewDesc {
     /// A 2D view of the whole texture.
     pub fn whole(texture: TextureHandle) -> Self {
-        TextureViewDesc { texture, dimension: ViewDimension::D2, range: TextureRange::ALL }
+        TextureViewDesc {
+            texture,
+            dimension: ViewDimension::D2,
+            range: TextureRange::ALL,
+        }
     }
 }
 
@@ -238,10 +263,22 @@ pub enum SamplerKind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BindingKind {
-    UniformBuffer { dynamic_offset: bool },
-    StorageBuffer { read_only: bool, dynamic_offset: bool },
-    SampledTexture { sample_type: SampleType, dimension: ViewDimension },
-    StorageTexture { format: TextureFormat, access: StorageAccess, dimension: ViewDimension },
+    UniformBuffer {
+        dynamic_offset: bool,
+    },
+    StorageBuffer {
+        read_only: bool,
+        dynamic_offset: bool,
+    },
+    SampledTexture {
+        sample_type: SampleType,
+        dimension: ViewDimension,
+    },
+    StorageTexture {
+        format: TextureFormat,
+        access: StorageAccess,
+        dimension: ViewDimension,
+    },
     Sampler(SamplerKind),
 }
 
@@ -255,14 +292,22 @@ pub struct BindGroupLayoutEntry {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BindingResource {
     /// `size: None` binds to the end of the buffer.
-    Buffer { buffer: BufferHandle, offset: u64, size: Option<u64> },
+    Buffer {
+        buffer: BufferHandle,
+        offset: u64,
+        size: Option<u64>,
+    },
     TextureView(TextureViewHandle),
     Sampler(SamplerHandle),
 }
 
 impl BindingResource {
     pub fn whole(buffer: BufferHandle) -> Self {
-        BindingResource::Buffer { buffer, offset: 0, size: None }
+        BindingResource::Buffer {
+            buffer,
+            offset: 0,
+            size: None,
+        }
     }
 }
 
@@ -286,7 +331,10 @@ pub struct ShaderEntry {
 
 impl ShaderEntry {
     pub fn new(shader: ShaderHandle, entry: &str) -> Self {
-        ShaderEntry { shader, entry: entry.to_owned() }
+        ShaderEntry {
+            shader,
+            entry: entry.to_owned(),
+        }
     }
 }
 
@@ -421,6 +469,17 @@ pub struct SurfaceFrame {
 
 /// A window that a surface can be created on: any `raw-window-handle` window and display
 /// (for example `Arc<winit::window::Window>`).
-pub trait SurfaceWindow: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + Send + Sync + 'static {}
+pub trait SurfaceWindow:
+    raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + Send + Sync + 'static
+{
+}
 
-impl<T: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + Send + Sync + 'static> SurfaceWindow for T {}
+impl<
+    T: raw_window_handle::HasWindowHandle
+        + raw_window_handle::HasDisplayHandle
+        + Send
+        + Sync
+        + 'static,
+> SurfaceWindow for T
+{
+}
