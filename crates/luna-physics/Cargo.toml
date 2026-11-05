@@ -11,6 +11,8 @@ double-precision = []
 # libm trigonometry so results match bit for bit across platforms (native and wasm32).
 # Rust never fuses multiply-adds on its own, so no FMA is emitted either way.
 cross-platform-deterministic = ["glam/libm", "dep:libm"]
+# `ObjectLayer` becomes u32 (16 group + 16 mask bits for the mask filters) instead of u16.
+object-layer-u32 = []
 
 [dependencies]
 glam = "0.34"

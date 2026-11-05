@@ -76,6 +76,60 @@ What the foundation ticket built, and the shape contract every later shape plugs
   - Settings don't cache the created shape.
   - The test random sequences differ from Jolt's mt19937.
 
+## Implementation notes: bodies and broadphase
+
+What the bodies/layers/broadphase/queries ticket (P6) built.
+
+- **Modules**: `layers` (layers, layer filters, collision groups), `body` (ids, settings, storage), `broadphase` (quad tree and brute force), `query` (`TransformedShape`, `NarrowPhaseQuery`), `world` (`PhysicsWorld`). `settings::PhysicsSettings` holds Jolt's simulation defaults.
+- **`PhysicsWorld`** merges Jolt's `PhysicsSystem` and `BodyInterface`. Edits take `&mut self` and queries take `&self`, so there are no body locks. It is built from a max body count plus the three layer objects (`BroadPhaseLayerInterface`, `ObjectVsBroadPhaseLayerFilter`, `ObjectLayerPairFilter`), which it owns.
+- **Ids and storage** (`BodyManager`):
+  - Slots are a `Vec<Option<Body>>` reserved to `max_bodies`. `create_body` returns `None` when it is full.
+  - Freed slots go on a LIFO free list and keep their generation. The generation goes up by one on every reuse and wraps past 0.
+  - `create_body_with_id` takes a chosen slot (pulling it out of the free list, or putting the skipped slots on it) and sets the slot's generation.
+  - `create_body_without_id` returns a `Body` value. `assign_body_id` brings it in, and `unassign_body_id` takes it back out. Dropping it destroys it.
+- **`Body`** is `#[repr(C, align(16))]` with the hot data first: center of mass position, rotation, world bounds. It is 144 bytes (160 with `double-precision`): the fat `Arc<dyn Shape>`, the 64-bit id and the `Arc` group filter don't fit Jolt's 128. Flags are a `u8` bit set, as in Jolt.
+- **Motion properties**: kinematic and dynamic bodies (or static ones created with `allow_dynamic_or_kinematic`) own a `Box<MotionProperties>`, `#[repr(C, align(64))]`. Hot fields come first: velocities, inverse inertia, inverse mass, gravity factor, active index, quality, DOFs. Cold fields follow: damping, limits, step overrides. Inverse inertia is a full body-space `Mat3A`, not Jolt's principal axes.
+- **Active list**: a `Vec<BodyId>` plus each body's `index_in_active_bodies`. Removal swaps with the last entry. Deactivating zeroes the velocities. Static bodies, and bodies not in the broadphase, are never activated. Activation listeners are not ported yet.
+- **`BodyCreationSettings`** has every Jolt field and default. The shape is a `ShapeRef` (call `ShapeSettings::create` first). `mass_properties()` follows the three override modes. `Body::body_creation_settings` round-trips with `PartialEq` (shape and group filter compare by identity).
+- **Layers**:
+  - `ObjectLayer` is `u16`, or `u32` with `object-layer-u32`. The mask filters split it into equal group and mask halves.
+  - Both the table and the mask implementations exist for all three layer interfaces. `ObjectVsBroadPhaseLayerFilterMask` keeps its own copy of the mapping instead of borrowing it.
+  - Query filters are `BroadPhaseLayerFilter`, `ObjectLayerFilter` and `body::BodyFilter`. `NoFilter` accepts everything. Default and specified filters exist as in Jolt.
+  - `CollisionGroup` holds an `Option<Arc<dyn GroupFilter>>`. `GroupFilterTable` matches Jolt bit for bit.
+- **Quad tree** (`BroadPhaseQuadTree`):
+  - One tree per broadphase layer. Nodes live in a shared pool (`Vec` plus free list) and are 128 bytes, 64-byte aligned, with `[f32; 4]` per axis.
+  - All box, point, sphere, oriented box (15-axis SAT) and ray/swept box tests run 4 children at a time on `Vec4`, and hit children come out as a `bitmask()`.
+  - A child is a node index (top bit set) or a body *index*, so ids stay 32-bit. The id, layers and node slot of each body live in a tracking table indexed by body index.
+- **Prepare/finalize**:
+  - `add_bodies_prepare(&self)` sorts the batch by broadphase layer and builds each layer's subtree into a standalone `PreparedTree`, using Jolt's split (midpoint of the longest axis of the centers, applied three times for 4 groups). It changes nothing, so dropping the `AddState` aborts the add.
+  - `add_bodies_finalize(&mut self)` copies the nodes into the pool and puts the subtree in a free root slot, or under a new root. The old root gets its exact bounds, not Jolt's infinite ones, which only exist for lock freedom.
+  - `update_prepare(&self)` rebuilds the next dirty tree (round robin) off to the side. Unchanged subtrees are reused whole, and the top 5 levels are always rebuilt. `update_finalize` swaps the new tree in and frees the old nodes immediately: with `&mut` no query can still be on them.
+  - A finalize whose tree was edited after its prepare is dropped (a revision counter), so the tree stays dirty.
+  - `optimize` fully rebuilds every tree.
+- **Moving bodies** only grow node bounds up the parent chain and mark nodes changed. Removing a body leaves an empty slot with no-hit bounds. `notify_bodies_layer_changed` moves a body to another tree only when its broadphase layer changed.
+- **Pair finding**: active bodies are sorted by object layer. Each run queries only the trees `ObjectVsBroadPhaseLayerFilter` allows, with bounds grown by the speculative distance. Candidates are re-checked against the real body bounds and against `Body::find_colliding_pairs_can_collide`, Jolt's rule: the pair is reported only from the body with the lower active index, inactive and static bodies always pass, and collision groups apply. The world uses `PhysicsSettings::speculative_contact_distance`.
+- **Brute force** (`BroadPhaseBruteForce`) copies each body's bounds and layers when it is added or notified, and tests all of them. Unlike Jolt's, it applies the broadphase layer filters, so its results can be compared one to one with the tree's.
+- **Queries**:
+  - `BroadPhaseQuery` (`cast_ray`, `collide_aabox`, `collide_sphere`, `collide_point`, `collide_oriented_box`, `cast_aabox`) is object safe, and both broadphases implement it.
+  - Ray hits use `BroadPhaseCastResult`. Swept boxes use `BroadPhaseShapeCastResult`, which keeps going below fraction 0 like Jolt's cast-shape collectors. Overlap queries collect `BodyId`s.
+  - `NarrowPhaseQuery` offers `cast_ray` (closest hit, returns true only when it found a closer hit), `cast_ray_with_collector`, `collide_point` and `collect_transformed_shapes`. Each forwards broadphase candidates that pass the body filter and are in the broadphase to `Body::transformed_shape()`.
+  - `TransformedShape` (center of mass position in `RVec3`, rotation, scale, body id, sub shape id prefix) moves rays and points into shape space and stamps the body id on the hits.
+  - World rays are `query::RRayCast` (`RVec3` origin).
+- **Tests mirrored**:
+  - `BroadPhaseTests::TestBroadPhaseOptimize`, `ObjectLayerPairFilterTableTests` (both), `ObjectLayerPairFilterMaskTests::ObjectLayerPairFilterMaskTest` and `CollisionGroupTests` (both): same values.
+  - `PhysicsTests` 55, 195, 210, 233, 308, 1603, 1639, 2374: same scenarios. Sequence numbers keep counting past 255 because generations are 32-bit.
+  - `PhysicsTests` 350: the rotated, translated box is a convex hull at an offset.
+  - `PhysicsTests` 2476: the settings round trip only, no simulation.
+  - `PhysicsTests` 1412 and `ThreeFloorTest`: their layer bookkeeping and pair-finding parts.
+  - `TransformedShapeTests`: the decorated transform is set directly on the `TransformedShape`.
+  - Randomized: the quad tree against the brute force over 4 seeds of adds (batch and single), moves, layer changes, removes, activations and every query type. Exact match after `optimize` or incremental rebuilds. Before that the tree may report more bodies, never fewer. Pair finding always matches exactly, once per pair.
+- **Known gaps**:
+  - `collide_shape` and `cast_shape` through `NarrowPhaseQuery` wait for the shape-vs-shape narrow phase. They will be `collect_transformed_shapes` / `cast_aabox` plus the per-shape call.
+  - `collect_transformed_shapes` reports one shape per body until shapes can split compounds and decorators into their leaves.
+  - No contact-cache invalidation flag, no activation listener, no `SetShape`/`NotifyShapeChanged`, no `MoveKinematic` or velocity setters on the world (dynamics slice).
+  - No fixed node capacity, so the pool grows instead of reporting "out of nodes".
+  - `BodyLockMulti` has no equivalent: borrowing does the job.
+
 ## ECS integration (`luna.physics`)
 
 - POD components:
