@@ -3,7 +3,7 @@
 // Coordinates are kept digit for digit from recorded problem cases.
 #![allow(clippy::excessive_precision)]
 
-mod active_edges;
+pub(crate) mod active_edges;
 mod cast_shape;
 mod collide_shape;
 mod convex_vs_triangles;

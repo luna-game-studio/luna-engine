@@ -13,6 +13,7 @@ mod quad_tree;
 mod tests;
 
 pub use brute_force::BroadPhaseBruteForce;
+pub(crate) use quad_tree::FindPairsScratch;
 pub use quad_tree::{AddState, BroadPhaseQuadTree, UpdateState};
 
 use crate::body::BodyId;

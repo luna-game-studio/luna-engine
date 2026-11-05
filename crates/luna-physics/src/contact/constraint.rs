@@ -188,9 +188,9 @@ impl AxisPart {
     #[allow(clippy::too_many_arguments)]
     pub fn solve_position<const M1: u8, const M2: u8>(
         &self,
-        body1: &mut Body,
+        body1: Option<&mut Body>,
         inv_m1: f32,
-        body2: &mut Body,
+        body2: Option<&mut Body>,
         inv_m2: f32,
         axis: Vec3A,
         c: f32,
@@ -200,11 +200,11 @@ impl AxisPart {
             return false;
         }
         let lambda = -self.effective_mass * baumgarte * c;
-        if M1 == DYNAMIC {
+        if let (DYNAMIC, Some(body1)) = (M1, body1) {
             body1.sub_position_step((lambda * inv_m1) * axis);
             body1.sub_rotation_step(lambda * self.inv_i1_r1_plus_u_x_axis);
         }
-        if M2 == DYNAMIC {
+        if let (DYNAMIC, Some(body2)) = (M2, body2) {
             body2.add_position_step((lambda * inv_m2) * axis);
             body2.add_rotation_step(lambda * self.inv_i2_r2_x_axis);
         }

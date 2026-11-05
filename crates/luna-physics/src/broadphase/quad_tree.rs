@@ -339,6 +339,20 @@ impl AddState {
     }
 }
 
+/// Buffers `find_colliding_pairs_with` reuses between calls.
+#[derive(Default)]
+pub(crate) struct FindPairsScratch {
+    sorted: Vec<(ObjectLayer, BodyId)>,
+    stack: Vec<NodeId>,
+}
+
+impl FindPairsScratch {
+    #[cfg(test)]
+    pub fn capacities(&self) -> [usize; 2] {
+        [self.sorted.capacity(), self.stack.capacity()]
+    }
+}
+
 /// A rebuilt tree waiting to replace the current one (`None` layer = nothing to do).
 #[derive(Debug)]
 pub struct UpdateState {
@@ -819,12 +833,37 @@ impl BroadPhaseQuadTree {
         pair_filter: &dyn ObjectLayerPairFilter,
         collector: &mut dyn CollisionCollector<BodyPair>,
     ) {
-        let mut sorted: Vec<(ObjectLayer, BodyId)> = active
-            .iter()
-            .map(|&id| (self.tracking[id.index() as usize].object_layer, id))
-            .collect();
+        self.find_colliding_pairs_with(
+            &mut FindPairsScratch::default(),
+            bodies,
+            active,
+            speculative_distance,
+            obj_vs_bp,
+            pair_filter,
+            collector,
+        );
+    }
+
+    /// `find_colliding_pairs` with reusable scratch buffers.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn find_colliding_pairs_with(
+        &self,
+        scratch: &mut FindPairsScratch,
+        bodies: &BodyManager,
+        active: &[BodyId],
+        speculative_distance: f32,
+        obj_vs_bp: &dyn ObjectVsBroadPhaseLayerFilter,
+        pair_filter: &dyn ObjectLayerPairFilter,
+        collector: &mut dyn CollisionCollector<BodyPair>,
+    ) {
+        let FindPairsScratch { sorted, stack } = scratch;
+        sorted.clear();
+        sorted.extend(
+            active
+                .iter()
+                .map(|&id| (self.tracking[id.index() as usize].object_layer, id)),
+        );
         sorted.sort_unstable();
-        let mut stack = Vec::with_capacity(128);
         for run in sorted.chunk_by(|a, b| a.0 == b.0) {
             let object_layer = run[0].0;
             for layer in 0..self.layers.len() {

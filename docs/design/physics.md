@@ -124,7 +124,7 @@ What the bodies/layers/broadphase/queries ticket (P6) built.
   - Randomized: the quad tree against the brute force over 4 seeds of adds (batch and single), moves, layer changes, removes, activations and every query type. Exact match after `optimize` or incremental rebuilds. Before that the tree may report more bodies, never fewer. Pair finding always matches exactly, once per pair.
 - **Known gaps**:
   - `collect_transformed_shapes` reports one shape per body until shapes can split compounds and decorators into their leaves.
-  - No activation listener and no `SetShape`/`NotifyShapeChanged`.
+  - No `SetShape`/`NotifyShapeChanged`.
   - No fixed node capacity, so the pool grows instead of reporting "out of nodes".
   - `BodyLockMulti` has no equivalent: borrowing does the job.
 
@@ -187,7 +187,6 @@ What the mesh and height field ticket added. Both shapes are static only (no mas
 - **Known mesh and height field gaps**:
   - Binary save/restore exists for the mesh only, and restore checks the header but not the whole tree.
   - The body-level tests that slide a dynamic body over a mesh or height field (the remaining active edge tests) need the rigid dynamics slice.
-  - `InternalEdgeRemovingCollector` is not implemented.
 
 ## Implementation notes: dynamics and contacts
 
@@ -195,7 +194,7 @@ What the rigid dynamics ticket (P7, P8) built: `PhysicsWorld::update`, motion in
 
 - **Step** (`step` module): `update(dt, collision_steps)` runs a fixed phase list (`STEP_PHASES`).
   - The phases, per collision step: step listeners, broad phase prepare, apply gravity, find collisions, broad phase finalize, solve velocity constraints, integrate velocity, contact removed callbacks, solve position constraints.
-  - Each phase walks the active bodies or the contact constraints in fixed-size batches (64 bodies for gravity and integration, 16 for finding collisions). The phases are single threaded now. The batch boundaries are where the islands ticket will split the work over rayon.
+  - Each phase walks the active bodies or the contact constraints in fixed-size batches (64 bodies for gravity and integration, 16 for finding collisions). The islands ticket runs these batches on rayon (see below).
   - Scratch lists (body pairs, manifolds, constraint order, bodies to wake) live in `StepBuffers` and are reused. After warm-up, a step allocates nothing.
   - With no active bodies and no step listeners (or `dt <= 0`), only the broad phase is updated. The contact cache is finalized only when `dt > 0`, so a zero step sends no callbacks.
   - Warm starting scales the cached impulses by `min(dt / previous_dt, 4)` on the first collision step only.
@@ -248,11 +247,64 @@ What the rigid dynamics ticket (P7, P8) built: `PhysicsWorld::update`, motion in
   - The friction cone clamp uses an exact square root instead of Jolt's approximate reciprocal square root.
   - The test context draws random numbers from SplitMix64, not Jolt's mt19937, so the randomized tests use other values.
 - **Known gaps**:
-  - No islands yet: all contacts are solved as one island. This gives the same result, except that per-island velocity and position step overrides use the maximum over all bodies.
-  - No sleeping, so stacks never fully stop.
-  - No sensor-only contact pass and no CCD: `LinearCast` bodies are simulated as discrete.
-  - Enhanced internal edge removal is not wired into the default body-vs-body collision.
   - `collect_transformed_shapes` still reports one shape per body.
+  - Islands, sleeping, CCD and enhanced internal edge removal came with the next ticket (below).
+
+## Implementation notes: islands, sleeping, parallel step, CCD
+
+What the islands ticket (P9, P10) built: simulation islands with the large island splitter, sleeping, the sensor rules, the step on rayon, linear cast CCD and enhanced internal edge removal. It follows Jolt master.
+
+- **Step phases**, per collision step: step listeners, apply gravity, find collisions (the broad phase tree rebuild runs beside the first narrow phase round in a `rayon::join`), broad phase finalize, build islands, solve velocity constraints, integrate velocity, find CCD contacts, resolve CCD contacts, contact removed callbacks, solve position constraints (which also updates bounds, runs the sleep test and puts islands to sleep).
+- **Islands** (`island` module):
+  - `IslandBuilder` keeps one `AtomicU32` link per active body. Linking two bodies points the higher root at the lower one with a compare-and-swap and shortens both chains with `fetch_min`, so the root of an island is its lowest active index whatever order the threads link in.
+  - Only contacts between two dynamic bodies link. A contact belongs to the island of its first dynamic body; kinematic bodies and sensors stay in islands of their own.
+  - `finalize` numbers islands from low to high root, buckets bodies and contacts with prefix sums, resets the links, and sorts the islands by contact count (largest first, stable). The island index of a body is its position in that order; sleeping bodies have `INACTIVE`.
+  - Velocity and position step overrides take the maximum over the island's bodies.
+- **Large island splitter** (`island::splitter`): islands with at least 128 contacts are split into 32 groups by greedy coloring with a 32-bit mask per body, so no group touches a dynamic body twice. Group 31 and groups under 32 contacts go to a non-parallel group. Groups are solved one after another, each in batches of 16 contacts on all threads; iteration 0 is the warm start and split solving never stops early. The position solve reuses the groups.
+- **Sleeping**:
+  - Each body keeps three sleep test spheres (center of mass plus two points along the two largest axes of its local bounds, Jolt's tie rule). A sphere that has to grow beyond `point_velocity_sleep_threshold * time_before_sleep` resets the timer. The timer advances by the collision step only on the last collision step.
+  - An island sleeps when all its bodies have been at rest for `time_before_sleep`. Sensors and bodies with `allow_sleeping == false` never sleep. Sleeping zeroes the velocities and calls `BodyActivationListener::on_body_deactivated`.
+  - Activation resets the sleep timer, also of bodies that are already awake, and calls `on_body_activated` for newly woken bodies. A contact with a sleeping dynamic body wakes it, and its pairs are found in another narrow phase round of the same step. Forces, impulses, `move_kinematic`, position changes and `activate_bodies_in_aabox` wake bodies as in Jolt.
+- **Sensors**: a sensor contact is reported but never becomes a constraint and never links islands. A kinematic body collides with sensors; static and kinematic sensors detect static bodies only with `collide_kinematic_vs_non_dynamic`. A contact listener can make any contact a sensor contact, also for linear cast bodies.
+- **Parallel step** (rayon; the same code runs on one thread on wasm32, where rayon falls back to the current thread):
+  - Gravity and integration run in `par_chunks` of 64 active bodies. The narrow phase runs in batches of 16 active bodies, each writing its own output (body pairs, manifolds, constraints, persisted marks, bodies to wake).
+  - `ContactConstraintManager::merge` concatenates the batch outputs in batch order: the copying runs in parallel into precomputed ranges, the two cache lookups fill side by side. Capacity limits are checked during the narrow phase with atomic counters, each on its own cache line.
+  - Island linking runs in parallel over the constraints. Islands are solved in parallel, one task per island, large islands first; large islands spread over all threads through their split groups.
+  - Disjoint parallel writes to bodies and constraints go through `DisjointSlice` / `BodySlots`, which carry the safety argument (a body or constraint belongs to one island or one batch).
+  - Determinism does not depend on the thread count: batch outputs merge in batch order, island roots are lowest indices, island order is a stable sort, splits are built serially per island, CCD bodies are sorted by active index and resolved by (fraction, body id), deactivation is serial.
+- **CCD** (`step::ccd`, `MotionQuality::LinearCast`):
+  - Integration rotates every body but does not move a dynamic, non-sensor linear cast body whose movement exceeds `linear_cast_threshold` times its inner radius. That body is swept instead, allowing `min(penetration_slop, linear_cast_max_penetration * inner_radius)` of penetration.
+  - The sweep casts the shape (shrunken by its convex radius, back faces ignored, deepest point, faces collected, active edges per `check_active_edges`) through the broad phase. Candidates are skipped for the same body, a swept body with a lower id (it handles the pair), collision groups, sensors, relative motion below the threshold and a ray against the grown bounds that starts later than the best hit. Hits are validated with the contact listener and corrected for the motion of body 2.
+  - The contact added callbacks run serially in active index order (`on_ccd_contact_added`, Jolt's semantics: combined friction and restitution, persisted or added, a cached manifold without points). A listener that makes the contact a sensor lets the body pass.
+  - Resolution sorts by (fraction plus slop, body id). When two swept bodies hit each other, the later one stops where it was hit. The impact applies one non-penetration impulse (with restitution above `min_velocity_for_restitution`) and one friction impulse along the tangential relative velocity bounded by friction times the normal impulse. Hit dynamic bodies are woken. Each swept body then moves to its hit plus the allowed penetration ("time stealing": the rest of its motion is lost for this step).
+- **Enhanced internal edge removal**:
+  - `InternalEdgeRemovingCollector` passes face contacts (normal within 1° of the triangle normal, or faces with fewer than three vertices or degenerate) at once and records their vertices as voided, per sub shape of shape 1. The other hits wait for `flush` and are handled deepest first: a hit whose closest vertex or edge consists of voided vertices is dropped; either way its vertices become voided.
+  - `collide_shape_vs_shape_with_internal_edge_removal` and `NarrowPhaseQuery::collide_shape_with_internal_edge_removal` wrap it. The default body-vs-body collision uses it (with `ActiveEdgeMode::CollideWithAll`) when either body has `enhanced_internal_edge_removal`.
+- **API**: `BodyActivationListener` and `PhysicsWorld::set_body_activation_listener`; `Body::allow_sleeping` / `set_allow_sleeping`; `MotionProperties::island_index`; `InternalEdgeRemovingCollector`, `collide_shape_vs_shape_with_internal_edge_removal`, `NarrowPhaseQuery::collide_shape_with_internal_edge_removal`.
+- **Tests**:
+  - Mirrored from Jolt:
+    - `PhysicsTests`: activation and deactivation (three step configurations), activate during step (both orders), broad phase layers (settling to sleep), multiple physics systems, contacts vs simulation islands (all 27 motion type combinations).
+    - `SensorTests`: all, including sub shapes, sensor vs static, the contact listener making a sensor (discrete and CCD) and `SimCollideBodyVsBody` on Jolt's floor of mesh pyramids.
+    - `MotionQualityLinearCastTests`: all. `OffsetCenterOfMassShapeTests`: linear cast vs offset center of mass. `ActiveEdgesTests`: the discrete and linear cast cube slides over the mesh and the height field, unscaled and scaled by (-1, 1, 1).
+    - `PhysicsStepListenerTests`: activating in a step listener (already there).
+  - Checked against a build of Jolt master:
+    - A ten box stack falls asleep after 106 steps in Jolt. Here it sleeps within 100 to 112 steps, at positions within 2 mm of Jolt's, and stays put afterwards.
+    - A box sliding over a mesh whose edges are all active, with enhanced internal edge removal: Jolt ends at (2.999228, 0.080606, 0.000277) after 2 s, this engine within 2 mm of that.
+  - Islands: links made from 8 threads give the connected components, island numbering and link reset, and no parallel split group touches a body twice (randomized).
+  - Parallel:
+    - A busy scene (4 pyramids of 55 boxes, 48 falling boxes and spheres of which 16 are linear cast, a sensor; large split islands and sleeping) gives bit-identical body states every frame for 240 frames on 1 and on 8 threads.
+    - A settled scene stepped on 8 threads grows no buffer after warm-up (also the existing single threaded test).
+    - `step_time_by_thread_count` (ignored, run with `--release --ignored --nocapture`) prints ms per step for 1, 2, 4, 8 and 16 threads on 36 pyramids plus debris (2412 awake bodies). On a 16 core machine: 10.4, 5.8, 3.3, 2.3 and 2.0 ms.
+- **Deviations from Jolt**:
+  - Contacts are collected per batch and merged in order instead of written into lock-free hash maps. The hash map inserts of the merge are serial (about 0.4 ms of the 2.0 ms step above).
+  - Islands are linked in a parallel pass over the merged constraints, not while the narrow phase adds them (constraint indices are only final after the merge).
+  - Bodies hit by CCD are woken after all CCD contacts are resolved, not in batches of 64 while resolving. The bodies, velocities and callbacks are the same.
+  - The contact validate callback passes the body with the higher or equal motion type first; the narrow phase breaks ties by lower id and a linear cast sweep passes the swept body first (Jolt's contract is the same).
+  - The per leaf variant of the `SimCollideBodyVsBody` test keeps one hit per compound child with a collector, since shapes cannot collect their leaves yet.
+- **Known gaps**:
+  - No joint constraints yet, so islands link through contacts only and the second overlap of the pipeline (constraint setup ∥ find collisions) has nothing to overlap.
+  - No soft bodies in islands or CCD.
+  - `MotionQuality::LinearCast` sweeps only translate; fast rotation can still tunnel, as in Jolt.
 
 ## ECS integration (`luna.physics`)
 

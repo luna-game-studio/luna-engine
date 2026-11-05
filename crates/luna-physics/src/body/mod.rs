@@ -10,7 +10,7 @@ pub use creation_settings::{
     AllowedDofs, BodyCreationSettings, MotionQuality, MotionType, OverrideMassProperties,
 };
 pub use filter::{BodyFilter, IgnoreMultipleBodiesFilter, IgnoreSingleBodyFilter};
-pub use manager::BodyManager;
+pub use manager::{BodyActivationListener, BodyManager};
 pub use motion::MotionProperties;
 pub use rigid::Body;
 

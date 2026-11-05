@@ -16,4 +16,5 @@ object-layer-u32 = []
 
 [dependencies]
 glam = "0.34"
+rayon.workspace = true
 libm = { version = "0.2", optional = true }

@@ -1,5 +1,6 @@
 use crate::body::{AllowedDofs, MotionQuality};
-use crate::math::{Mat3A, Quat, Vec3A, acos};
+use crate::geometry::Sphere;
+use crate::math::{Mat3A, Quat, RVec3, Vec3A, acos, to_vec3a};
 use crate::shape::MassProperties;
 
 /// Motion state of a kinematic or dynamic body (static bodies have none unless created with
@@ -33,6 +34,14 @@ pub struct MotionProperties {
     pub(crate) max_angular_velocity: f32,
     pub(crate) num_velocity_steps_override: u32,
     pub(crate) num_position_steps_override: u32,
+    /// Island of the last step (sorted position), `INACTIVE` when not in one.
+    pub(crate) island_index: u32,
+    /// The sleep test spheres are relative to this point, so far away bodies keep precision.
+    sleep_test_offset: RVec3,
+    /// Spheres around where the 3 sleep test points have been since the timer started.
+    sleep_test_spheres: [Sphere; 3],
+    /// How long the body has stayed within the sleep movement tolerance (s).
+    sleep_test_timer: f32,
 }
 
 impl MotionProperties {
@@ -58,7 +67,50 @@ impl MotionProperties {
             max_angular_velocity: 0.0,
             num_velocity_steps_override: 0,
             num_position_steps_override: 0,
+            island_index: Self::INACTIVE,
+            sleep_test_offset: RVec3::ZERO,
+            sleep_test_spheres: [Sphere::new(Vec3A::ZERO, 0.0); 3],
+            sleep_test_timer: 0.0,
         }
+    }
+
+    /// Simulation island the body was solved in during the last step (islands are numbered
+    /// largest first), `INACTIVE` while the body sleeps.
+    pub fn island_index(&self) -> u32 {
+        self.island_index
+    }
+
+    pub fn allow_sleeping(&self) -> bool {
+        self.allow_sleeping
+    }
+
+    /// Restarts the sleep test around the given test points.
+    pub(crate) fn reset_sleep_test_spheres(&mut self, points: &[RVec3; 3]) {
+        self.sleep_test_offset = points[0];
+        for (sphere, &p) in self.sleep_test_spheres.iter_mut().zip(points) {
+            *sphere = Sphere::new(to_vec3a(p - points[0]), 0.0);
+        }
+        self.sleep_test_timer = 0.0;
+    }
+
+    /// Grows the sleep test spheres to the new test points. Returns true when the body has been
+    /// within `max_movement` for `time_before_sleep` seconds.
+    pub(crate) fn update_sleep_state(
+        &mut self,
+        points: &[RVec3; 3],
+        dt: f32,
+        max_movement: f32,
+        time_before_sleep: f32,
+    ) -> bool {
+        for (sphere, &p) in self.sleep_test_spheres.iter_mut().zip(points) {
+            sphere.encapsulate_point(to_vec3a(p - self.sleep_test_offset));
+            if sphere.radius > max_movement {
+                self.reset_sleep_test_spheres(points);
+                return false;
+            }
+        }
+        self.sleep_test_timer += dt;
+        self.sleep_test_timer >= time_before_sleep
     }
 
     pub fn linear_velocity(&self) -> Vec3A {

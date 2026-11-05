@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::PhysicsWorld;
-use crate::body::{Activation, Body, BodyId, MotionQuality};
+use crate::body::{Activation, Body, BodyActivationListener, BodyId, MotionQuality};
 use crate::contact::{CombineFunction, ContactListener};
 use crate::math::{Quat, RVec3, Vec3A, is_near_zero};
 use crate::step::{PhysicsStepListener, SimCollideBodyVsBody, SimShapeFilter};
@@ -37,6 +37,18 @@ impl PhysicsWorld {
     /// Replaces how two bodies' restitutions combine (default: the larger one).
     pub fn set_combine_restitution(&mut self, f: CombineFunction) {
         self.contacts.combine_restitution = f;
+    }
+
+    /// Told whenever a body wakes up or falls asleep.
+    pub fn set_body_activation_listener(
+        &mut self,
+        listener: Option<Arc<dyn BodyActivationListener>>,
+    ) {
+        self.bodies.activation_listener = listener;
+    }
+
+    pub fn body_activation_listener(&self) -> Option<&Arc<dyn BodyActivationListener>> {
+        self.bodies.activation_listener.as_ref()
     }
 
     pub fn add_step_listener(&mut self, listener: Arc<dyn PhysicsStepListener>) {

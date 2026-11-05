@@ -22,7 +22,12 @@ fn probe() -> CapsuleShape {
 }
 
 /// 7 x 7 flat quads around the origin; only the outer edges are active.
-pub(super) fn flat_mesh() -> ShapeRef {
+pub(crate) fn flat_mesh() -> ShapeRef {
+    flat_mesh_settings().create().unwrap()
+}
+
+/// Settings of [`flat_mesh`].
+pub(crate) fn flat_mesh_settings() -> MeshShapeSettings {
     let mut triangles = Vec::new();
     for z in 0..7 {
         for x in 0..7 {
@@ -40,8 +45,6 @@ pub(super) fn flat_mesh() -> ShapeRef {
         }
     }
     MeshShapeSettings::from_triangles(&triangles, Vec::new())
-        .create()
-        .unwrap()
 }
 
 trait Hit {
@@ -310,7 +313,7 @@ fn capsule_cast_vs_mesh_reports_face_normals_on_internal_edges() {
 }
 
 /// 8 x 8 flat samples laid out like [`flat_mesh`].
-fn flat_height_field() -> ShapeRef {
+pub(crate) fn flat_height_field() -> ShapeRef {
     HeightFieldShapeSettings::new(&[0.0; 64], v(-3.5, 0.0, -3.5), Vec3A::ONE, 8)
         .create()
         .unwrap()

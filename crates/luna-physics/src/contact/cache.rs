@@ -4,14 +4,39 @@
 //! hasher, so iteration (removed callbacks) is deterministic and nothing depends on a random seed.
 
 use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::BuildHasherDefault;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::body::BodyId;
 use crate::contact::SubShapeIdPair;
 use crate::math::{Quat, Vec3A};
 
-type FixedState = BuildHasherDefault<DefaultHasher>;
+/// A fast multiply-rotate hash for the small integer keys of the cache (no random seed).
+#[derive(Default)]
+pub(crate) struct FastHasher(u64);
+
+impl Hasher for FastHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0u8; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(v as u64);
+    }
+
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FixedState = BuildHasherDefault<FastHasher>;
 
 /// Marks the end of a manifold list.
 pub(crate) const INVALID_HANDLE: u32 = u32::MAX;
@@ -50,12 +75,21 @@ pub(crate) struct CachedBodyPair {
 #[derive(Default)]
 pub(crate) struct ManifoldCache {
     pub body_pairs: Vec<CachedBodyPair>,
-    body_pair_lookup: HashMap<(BodyId, BodyId), u32, FixedState>,
+    pub body_pair_lookup: HashMap<(BodyId, BodyId), u32, FixedState>,
     pub manifolds: Vec<CachedManifold>,
-    manifold_lookup: HashMap<SubShapeIdPair, u32, FixedState>,
+    pub manifold_lookup: HashMap<SubShapeIdPair, u32, FixedState>,
 }
 
 impl ManifoldCache {
+    #[cfg(test)]
+    pub fn capacities(&self) -> [usize; 3] {
+        [
+            self.body_pairs.capacity(),
+            self.manifolds.capacity(),
+            self.manifold_lookup.capacity() + self.body_pair_lookup.capacity(),
+        ]
+    }
+
     pub fn clear(&mut self) {
         self.body_pairs.clear();
         self.body_pair_lookup.clear();
@@ -65,13 +99,6 @@ impl ManifoldCache {
 
     pub fn find_body_pair(&self, key: (BodyId, BodyId)) -> Option<u32> {
         self.body_pair_lookup.get(&key).copied()
-    }
-
-    pub fn create_body_pair(&mut self, key: (BodyId, BodyId), pair: CachedBodyPair) -> u32 {
-        let handle = self.body_pairs.len() as u32;
-        self.body_pairs.push(pair);
-        self.body_pair_lookup.insert(key, handle);
-        handle
     }
 
     pub fn find_manifold(&self, key: &SubShapeIdPair) -> Option<u32> {

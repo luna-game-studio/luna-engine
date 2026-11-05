@@ -544,6 +544,76 @@ impl Body {
         self.bounds = self
             .shape
             .world_space_bounds(&self.center_of_mass_transform(), Vec3A::ONE);
+        if self.motion.is_some() {
+            self.reset_sleep_timer();
+        }
+    }
+
+    pub fn allow_sleeping(&self) -> bool {
+        self.motion.as_ref().is_some_and(|m| m.allow_sleeping)
+    }
+
+    /// Lets the body sleep or keeps it awake; allowing it restarts the sleep timer.
+    pub fn set_allow_sleeping(&mut self, allow: bool) {
+        self.motion
+            .as_deref_mut()
+            .expect("movable bodies have motion properties")
+            .allow_sleeping = allow;
+        if allow {
+            self.reset_sleep_timer();
+        }
+    }
+
+    /// Restarts the sleep test, so the body stays awake at least `time_before_sleep`.
+    pub(crate) fn reset_sleep_timer(&mut self) {
+        let points = self.sleep_test_points();
+        self.motion
+            .as_deref_mut()
+            .expect("movable bodies have motion properties")
+            .reset_sleep_test_spheres(&points);
+    }
+
+    /// The center of mass plus the two largest axes of the local bounds: if none of these
+    /// points moves, the body is at rest.
+    fn sleep_test_points(&self) -> [RVec3; 3] {
+        let extent = self.shape.local_bounds().extent();
+        let axis = |i: usize, length: f32| to_rvec3(self.rotation * (Vec3A::AXES[i] * length));
+        // Same tie breaking as the reference engine: a cube drops its y axis.
+        let lowest = if extent.x < extent.y {
+            if extent.z < extent.x { 2 } else { 0 }
+        } else if extent.z < extent.y {
+            2
+        } else {
+            1
+        };
+        let (a, b) = match lowest {
+            0 => (1, 2),
+            1 => (0, 2),
+            _ => (0, 1),
+        };
+        [
+            self.position,
+            self.position + axis(a, extent[a]),
+            self.position + axis(b, extent[b]),
+        ]
+    }
+
+    /// Updates the sleep test; true when the body has been at rest long enough to sleep.
+    /// Bodies that may not sleep and sensors (they would miss sleeping bodies) never can.
+    pub(crate) fn update_sleep_state(
+        &mut self,
+        dt: f32,
+        max_movement: f32,
+        time_before_sleep: f32,
+    ) -> bool {
+        if !self.allow_sleeping() || self.is_sensor() {
+            return false;
+        }
+        let points = self.sleep_test_points();
+        self.motion
+            .as_deref_mut()
+            .expect("movable bodies have motion properties")
+            .update_sleep_state(&points, dt, max_movement, time_before_sleep)
     }
 
     /// The shape placed in the world, for queries.

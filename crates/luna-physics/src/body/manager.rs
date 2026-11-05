@@ -1,5 +1,20 @@
+use std::sync::Arc;
+
 use crate::body::{Body, BodyId, MotionProperties};
 use crate::math::Vec3A;
+
+/// Told when bodies wake up or fall asleep. Called from the thread that changes the active body
+/// list (the step runs these changes serially).
+pub trait BodyActivationListener: Send + Sync {
+    fn on_body_activated(&self, id: BodyId, user_data: u64);
+    fn on_body_deactivated(&self, id: BodyId, user_data: u64);
+}
+
+impl std::fmt::Debug for dyn BodyActivationListener {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BodyActivationListener")
+    }
+}
 
 /// Owns the bodies, hands out ids and keeps the active body list.
 ///
@@ -13,6 +28,7 @@ pub struct BodyManager {
     max_bodies: u32,
     num_bodies: u32,
     active: Vec<BodyId>,
+    pub(crate) activation_listener: Option<Arc<dyn BodyActivationListener>>,
 }
 
 impl BodyManager {
@@ -25,6 +41,7 @@ impl BodyManager {
             max_bodies,
             num_bodies: 0,
             active: Vec::with_capacity(max_bodies as usize),
+            activation_listener: None,
         }
     }
 
@@ -151,7 +168,8 @@ impl BodyManager {
         &self.active
     }
 
-    /// Wakes the bodies; static, unknown and not-added bodies are skipped.
+    /// Wakes the bodies and restarts their sleep timers (also of bodies already awake); static,
+    /// unknown and not-added bodies are skipped.
     pub fn activate_bodies(&mut self, ids: &[BodyId]) {
         for &id in ids {
             let next = self.active.len() as u32;
@@ -161,12 +179,17 @@ impl BodyManager {
             if body.is_static() || !body.is_in_broad_phase() {
                 continue;
             }
+            body.reset_sleep_timer();
+            let user_data = body.user_data();
             let mp = body
                 .motion_properties_mut()
                 .expect("movable bodies have motion properties");
             if mp.index_in_active_bodies == MotionProperties::INACTIVE {
                 mp.index_in_active_bodies = next;
                 self.active.push(id);
+                if let Some(l) = &self.activation_listener {
+                    l.on_body_activated(id, user_data);
+                }
             }
         }
     }
@@ -174,7 +197,11 @@ impl BodyManager {
     /// Puts the bodies to sleep, which also zeroes their velocities.
     pub fn deactivate_bodies(&mut self, ids: &[BodyId]) {
         for &id in ids {
-            let Some(mp) = self.get_mut(id).and_then(|b| b.motion_properties_mut()) else {
+            let Some(body) = self.get_mut(id) else {
+                continue;
+            };
+            let user_data = body.user_data();
+            let Some(mp) = body.motion_properties_mut() else {
                 continue;
             };
             let index = mp.index_in_active_bodies;
@@ -182,6 +209,7 @@ impl BodyManager {
                 continue;
             }
             mp.index_in_active_bodies = MotionProperties::INACTIVE;
+            mp.island_index = MotionProperties::INACTIVE;
             mp.linear_velocity = Vec3A::ZERO;
             mp.angular_velocity = Vec3A::ZERO;
             self.active.swap_remove(index as usize);
@@ -192,6 +220,18 @@ impl BodyManager {
                     .expect("active bodies have motion properties");
                 mp.index_in_active_bodies = index;
             }
+            if let Some(l) = &self.activation_listener {
+                l.on_body_deactivated(id, user_data);
+            }
         }
+    }
+
+    /// The body slots and the active list at once, for the step's parallel phases.
+    pub(crate) fn slots_and_active(&mut self) -> (&mut [Option<Body>], &[BodyId]) {
+        (&mut self.bodies, &self.active)
+    }
+
+    pub(crate) fn slots_mut(&mut self) -> &mut [Option<Body>] {
+        &mut self.bodies
     }
 }

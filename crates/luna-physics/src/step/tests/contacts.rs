@@ -1020,6 +1020,10 @@ fn friction_and_restitution_combine_through_replaceable_functions() {
 #[test]
 fn stepping_after_warm_up_does_not_grow_the_step_buffers() {
     let mut c = Ctx::default();
+    // Awake bodies, so the later steps do the same work as the warm-up ones.
+    let mut settings = *c.w.settings();
+    settings.allow_sleeping = false;
+    c.w.set_settings(settings);
     c.create_floor();
     for i in 0..5 {
         c.create_box(
@@ -1031,9 +1035,10 @@ fn stepping_after_warm_up_does_not_grow_the_step_buffers() {
         );
     }
     c.simulate(1.0);
-    let before = c.w.buffers.capacities();
+    let capacities = |c: &Ctx| (c.w.buffers.capacities(), c.w.contacts.capacities());
+    let before = capacities(&c);
     c.simulate(1.0);
-    assert_eq!(c.w.buffers.capacities(), before);
+    assert_eq!(capacities(&c), before);
 }
 
 #[test]
