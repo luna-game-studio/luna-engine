@@ -1,0 +1,482 @@
+//! Drawing shapes: the shape itself, its support function and its supporting faces.
+
+use std::collections::HashMap;
+use std::ops::ControlFlow;
+use std::sync::Arc;
+
+use super::{
+    CacheKey, CastShadow, Color, CullMode, DebugRenderer, DebugTriangle, DrawMode, Geometry,
+};
+use crate::geometry::{AABox, AddConvexRadius, ConvexObject};
+use crate::math::{Affine3A, Quat, Vec3, Vec3A, normalized_perpendicular, to_rvec3, unit_sphere};
+use crate::shape::scale_helpers::is_inside_out;
+use crate::shape::{
+    BoxShape, CapsuleShape, CylinderShape, DecoratedShape, EmptyShape, OffsetCenterOfMassShape,
+    PlaneShape, RotatedTranslatedShape, ScaledShape, Shape, ShapeRef, ShapeSubType, SphereShape,
+    SupportFunction, SupportMode, SupportingFace, TaperedCapsuleShape, TaperedCylinderShape,
+    TriangleShape,
+};
+
+/// Debug color of a shape type, used by [`super::ShapeColor::ShapeTypeColor`].
+pub fn shape_type_color(sub_type: ShapeSubType) -> Color {
+    use ShapeSubType::*;
+    match sub_type {
+        Sphere | Box | Triangle | Capsule | TaperedCapsule | Cylinder | ConvexHull
+        | TaperedCylinder => Color::GREEN,
+        StaticCompound => Color::ORANGE,
+        MutableCompound => Color::DARK_ORANGE,
+        RotatedTranslated => Color::BLUE,
+        Scaled => Color::YELLOW,
+        OffsetCenterOfMass => Color::CYAN,
+        Mesh => Color::RED,
+        HeightField => Color::PURPLE,
+        SoftBody => Color::DARK_GREEN,
+        Plane => Color::DARK_RED,
+        Empty => Color::BLACK,
+        _ => Color::GREY,
+    }
+}
+
+fn scale_matrix(scale: Vec3A) -> Affine3A {
+    Affine3A::from_scale(scale.into())
+}
+
+fn draw_mode(wireframe: bool) -> DrawMode {
+    if wireframe {
+        DrawMode::Wireframe
+    } else {
+        DrawMode::Solid
+    }
+}
+
+/// Draws `shape` scaled by `scale` and placed by its center of mass transform `com`. With
+/// `use_material_colors` the shape's materials give the color instead of `color`.
+///
+/// Primitives use the renderer's standard geometries; convex hulls, meshes, height fields and
+/// user shapes draw a batch of their triangles, made once and kept in the renderer's cache while
+/// the shape is drawn every frame. Soft bodies draw their current triangles.
+pub fn draw_shape(
+    r: &mut dyn DebugRenderer,
+    shape: &ShapeRef,
+    com: &Affine3A,
+    scale: Vec3A,
+    color: Color,
+    use_material_colors: bool,
+    wireframe: bool,
+) {
+    let s: &dyn Shape = &**shape;
+    let mode = draw_mode(wireframe);
+    let material_color = || Color::from_array(s.material(Default::default()).debug_color());
+    let c = if use_material_colors {
+        material_color()
+    } else {
+        color
+    };
+    let shadow = CastShadow::On;
+    match s.sub_type() {
+        ShapeSubType::Sphere => {
+            let sphere = s.downcast_ref::<SphereShape>().unwrap();
+            let m = *com * Affine3A::from_scale(Vec3::splat(sphere.radius() * scale.x.abs()));
+            r.draw_unit_sphere(&m, c, shadow, mode);
+        }
+        ShapeSubType::Box => {
+            let b = s.downcast_ref::<BoxShape>().unwrap();
+            r.draw_box_transformed(
+                &(*com * scale_matrix(scale.abs())),
+                &b.local_bounds(),
+                c,
+                shadow,
+                mode,
+            );
+        }
+        ShapeSubType::Capsule => {
+            let cap = s.downcast_ref::<CapsuleShape>().unwrap();
+            let m = *com * Affine3A::from_scale(Vec3::splat(scale.x.abs()));
+            r.draw_capsule(
+                &m,
+                cap.half_height_of_cylinder(),
+                cap.radius(),
+                c,
+                shadow,
+                mode,
+            );
+        }
+        ShapeSubType::Cylinder => {
+            let cyl = s.downcast_ref::<CylinderShape>().unwrap();
+            let m = *com * scale_matrix(scale.abs());
+            r.draw_cylinder(&m, cyl.half_height(), cyl.radius(), c, shadow, mode);
+        }
+        ShapeSubType::TaperedCylinder => {
+            let t = s.downcast_ref::<TaperedCylinderShape>().unwrap();
+            let m = *com * scale_matrix(flip_x_if_inside_out(scale));
+            // The cylinder is centered on its center of mass, `half_height` up and down.
+            let (top, bottom) = (t.half_height(), -t.half_height());
+            let offset = -t.center_of_mass().y;
+            let m = m * Affine3A::from_translation(Vec3::new(0.0, offset, 0.0));
+            r.draw_tapered_cylinder(
+                &m,
+                top,
+                bottom,
+                t.top_radius(),
+                t.bottom_radius(),
+                c,
+                shadow,
+                mode,
+            );
+        }
+        ShapeSubType::TaperedCapsule => {
+            let t = s.downcast_ref::<TaperedCapsuleShape>().unwrap();
+            let key = CacheKey::Shape(Arc::as_ptr(shape) as *const () as usize, false);
+            let geometry = match r.geometry_cache().get(key) {
+                Some(g) => g,
+                None => {
+                    let convex = s.as_convex().unwrap();
+                    let support =
+                        convex.support_function(SupportMode::IncludeConvexRadius, Vec3A::ONE);
+                    let g = r.create_triangle_geometry_for_convex(&|d| support.support(d));
+                    r.geometry_cache()
+                        .insert(key, Some(g.clone()), Some(shape.clone()));
+                    Some(g)
+                }
+            };
+            let Some(geometry) = geometry else { return };
+            let m = *com * scale_matrix(flip_x_if_inside_out(scale));
+            let bounds = s.world_space_bounds(com, scale);
+            let lod = t.top_radius().max(t.bottom_radius());
+            r.draw_geometry(
+                &m,
+                &bounds,
+                lod * lod,
+                c,
+                &geometry,
+                CullMode::CullBackFace,
+                shadow,
+                mode,
+            );
+        }
+        ShapeSubType::Triangle => {
+            let t = s.downcast_ref::<TriangleShape>().unwrap();
+            let [mut v1, mut v2, v3] = t
+                .vertices()
+                .map(|v| to_rvec3(com.transform_point3a(scale * v)));
+            if is_inside_out(scale) {
+                std::mem::swap(&mut v1, &mut v2);
+            }
+            if wireframe {
+                r.draw_wire_triangle(v1, v2, v3, c);
+            } else {
+                r.draw_triangle(v1, v2, v3, c, CastShadow::Off);
+            }
+        }
+        ShapeSubType::Plane => {
+            let p = s.downcast_ref::<PlaneShape>().unwrap();
+            let mut v = plane_vertices(p);
+            if is_inside_out(scale) {
+                v.swap(0, 3);
+                v.swap(1, 2);
+            }
+            let m = *com * scale_matrix(scale);
+            let v = v.map(|p| to_rvec3(m.transform_point3a(p)));
+            if wireframe {
+                r.draw_wire_triangle(v[0], v[1], v[2], c);
+                r.draw_wire_triangle(v[0], v[2], v[3], c);
+            } else {
+                r.draw_triangle(v[0], v[1], v[2], c, shadow);
+                r.draw_triangle(v[0], v[2], v[3], c, shadow);
+            }
+        }
+        ShapeSubType::Empty => {
+            let _ = s.downcast_ref::<EmptyShape>();
+            r.draw_marker(to_rvec3(com.translation), color, scale.x.abs() * 0.1);
+        }
+        ShapeSubType::RotatedTranslated => {
+            let rt = s.downcast_ref::<RotatedTranslatedShape>().unwrap();
+            let m = *com * Affine3A::from_quat(rt.rotation());
+            let inner = rt.inner_shape();
+            draw_shape(
+                r,
+                inner,
+                &m,
+                rt.transform_scale(scale),
+                color,
+                use_material_colors,
+                wireframe,
+            );
+        }
+        ShapeSubType::Scaled => {
+            let sc = s.downcast_ref::<ScaledShape>().unwrap();
+            draw_shape(
+                r,
+                sc.inner_shape(),
+                com,
+                scale * sc.scale(),
+                color,
+                use_material_colors,
+                wireframe,
+            );
+        }
+        ShapeSubType::OffsetCenterOfMass => {
+            let o = s.downcast_ref::<OffsetCenterOfMassShape>().unwrap();
+            let m = crate::math::pre_translated(com, -scale * o.offset());
+            draw_shape(
+                r,
+                o.inner_shape(),
+                &m,
+                scale,
+                color,
+                use_material_colors,
+                wireframe,
+            );
+        }
+        ShapeSubType::SoftBody => {
+            let mut sink = |t: &[Vec3A; 3], _: &crate::material::MaterialRef| {
+                let [a, b, c2] = t.map(to_rvec3);
+                if wireframe {
+                    r.draw_wire_triangle(a, b, c2, color);
+                } else {
+                    r.draw_triangle(a, b, c2, color, shadow);
+                }
+                ControlFlow::Continue(())
+            };
+            let (_, rotation, translation) = com.to_scale_rotation_translation();
+            s.get_triangles(
+                &AABox::biggest(),
+                translation.into(),
+                rotation,
+                scale,
+                &mut sink,
+            );
+        }
+        _ if s.as_compound().is_some() => {
+            for sub in s.as_compound().unwrap().sub_shapes() {
+                let m = *com * sub.local_transform_no_scale(scale);
+                draw_shape(
+                    r,
+                    &sub.shape,
+                    &m,
+                    sub.transform_scale(scale),
+                    color,
+                    use_material_colors,
+                    wireframe,
+                );
+            }
+        }
+        _ => draw_triangles(r, shape, com, scale, color, use_material_colors, mode),
+    }
+}
+
+/// Draws the shape's triangles as one cached batch (convex hulls, meshes, height fields, user
+/// shapes).
+fn draw_triangles(
+    r: &mut dyn DebugRenderer,
+    shape: &ShapeRef,
+    com: &Affine3A,
+    scale: Vec3A,
+    color: Color,
+    use_material_colors: bool,
+    mode: DrawMode,
+) {
+    let key = CacheKey::Shape(
+        Arc::as_ptr(shape) as *const () as usize,
+        use_material_colors,
+    );
+    let geometry = match r.geometry_cache().get(key) {
+        Some(g) => g,
+        None => {
+            let mut triangles = Vec::new();
+            let mut sink = |t: &[Vec3A; 3], m: &crate::material::MaterialRef| {
+                let c = if use_material_colors {
+                    Color::from_array(m.debug_color())
+                } else {
+                    Color::WHITE
+                };
+                triangles.push(DebugTriangle::new(t[0], t[1], t[2], c));
+                ControlFlow::Continue(())
+            };
+            shape.get_triangles(
+                &AABox::biggest(),
+                Vec3A::ZERO,
+                Quat::IDENTITY,
+                Vec3A::ONE,
+                &mut sink,
+            );
+            let g = (!triangles.is_empty()).then(|| {
+                let batch = r.create_triangle_batch(&triangles);
+                Arc::new(Geometry::from_batch(batch, shape.local_bounds()))
+            });
+            r.geometry_cache()
+                .insert(key, g.clone(), Some(shape.clone()));
+            g
+        }
+    };
+    let Some(geometry) = geometry else { return };
+    let cull = if is_inside_out(scale) {
+        CullMode::CullFrontFace
+    } else {
+        CullMode::CullBackFace
+    };
+    let m = *com * scale_matrix(scale);
+    let c = if use_material_colors {
+        Color::WHITE
+    } else {
+        color
+    };
+    r.draw_geometry_placed(&m, c, &geometry, cull, CastShadow::On, mode);
+}
+
+fn flip_x_if_inside_out(scale: Vec3A) -> Vec3A {
+    if is_inside_out(scale) {
+        scale * Vec3A::new(-1.0, 1.0, 1.0)
+    } else {
+        scale
+    }
+}
+
+/// The 4 corners of a plane shape's square, counter clockwise seen from the front.
+fn plane_vertices(p: &PlaneShape) -> [Vec3A; 4] {
+    let normal = p.plane().normal();
+    let mut perp1 = normalized_perpendicular(normal);
+    let perp2 = normal.cross(perp1).normalize();
+    perp1 = perp2.cross(normal);
+    let (perp1, perp2) = (perp1 * p.half_extent(), perp2 * p.half_extent());
+    let point = -normal * p.plane().constant();
+    [
+        point + perp1 + perp2,
+        point + perp1 - perp2,
+        point - perp1 - perp2,
+        point - perp1 + perp2,
+    ]
+}
+
+/// Calls `leaf` for every convex leaf of `shape` with its center of mass transform and scale.
+fn for_each_convex(
+    shape: &dyn Shape,
+    com: &Affine3A,
+    scale: Vec3A,
+    leaf: &mut dyn FnMut(&dyn Shape, &Affine3A, Vec3A),
+) {
+    if shape.as_convex().is_some() {
+        leaf(shape, com, scale);
+    } else if let Some(rt) = shape.downcast_ref::<RotatedTranslatedShape>() {
+        let m = *com * Affine3A::from_quat(rt.rotation());
+        for_each_convex(&**rt.inner_shape(), &m, rt.transform_scale(scale), leaf);
+    } else if let Some(sc) = shape.downcast_ref::<ScaledShape>() {
+        for_each_convex(&**sc.inner_shape(), com, scale * sc.scale(), leaf);
+    } else if let Some(o) = shape.downcast_ref::<OffsetCenterOfMassShape>() {
+        let m = crate::math::pre_translated(com, -scale * o.offset());
+        for_each_convex(&**o.inner_shape(), &m, scale, leaf);
+    } else if let Some(c) = shape.as_compound() {
+        for sub in c.sub_shapes() {
+            let m = *com * sub.local_transform_no_scale(scale);
+            for_each_convex(&*sub.shape, &m, sub.transform_scale(scale), leaf);
+        }
+    }
+}
+
+/// Draws the support function of every convex leaf (convex radius included) as a convex
+/// geometry; with `draw_support_direction` also an arrow per sampled direction at the point it
+/// maps to.
+pub fn draw_shape_get_support_function(
+    r: &mut dyn DebugRenderer,
+    shape: &dyn Shape,
+    com: &Affine3A,
+    scale: Vec3A,
+    color: Color,
+    draw_support_direction: bool,
+) {
+    for_each_convex(shape, com, scale, &mut |leaf, com, scale| {
+        let convex = leaf.as_convex().unwrap();
+        let support = convex.support_function(SupportMode::ExcludeConvexRadius, scale);
+        let add = AddConvexRadius::new(&support, support.convex_radius());
+        let geometry = r.create_triangle_geometry_for_convex(&|d| add.support(d));
+        let bounds = geometry.bounds.transformed(com);
+        let lod_scale_sq = geometry.bounds.extent().length_squared();
+        r.draw_geometry(
+            com,
+            &bounds,
+            lod_scale_sq,
+            color,
+            &geometry,
+            CullMode::CullBackFace,
+            CastShadow::On,
+            DrawMode::Solid,
+        );
+        if draw_support_direction {
+            for &v in unit_sphere() {
+                let direction = 0.05 * v;
+                let pos = add.support(direction);
+                let from = to_rvec3(com.transform_point3a(pos));
+                let to = to_rvec3(com.transform_point3a(pos + direction));
+                r.draw_marker(from, Color::WHITE, 0.001);
+                r.draw_arrow(from, to, Color::WHITE, 0.001);
+            }
+        }
+    });
+}
+
+/// Draws the supporting faces of every convex leaf: each distinct face found for the sampled
+/// directions in its own color, with its normal and the directions that found it.
+pub fn draw_shape_get_supporting_face(
+    r: &mut dyn DebugRenderer,
+    shape: &dyn Shape,
+    com: &Affine3A,
+    scale: Vec3A,
+) {
+    for_each_convex(shape, com, scale, &mut |leaf, com, scale| {
+        // Faces in the order first found, with the directions that found them.
+        let mut faces: Vec<(Vec<Vec3A>, Vec<Vec3A>)> = Vec::new();
+        let mut index: HashMap<Vec<[u32; 3]>, usize> = HashMap::new();
+        for &v in unit_sphere() {
+            let direction = 0.05 * v;
+            let mut face = SupportingFace::new();
+            leaf.supporting_face(
+                Default::default(),
+                direction,
+                scale,
+                &Affine3A::IDENTITY,
+                &mut face,
+            );
+            if face.is_empty() {
+                continue;
+            }
+            let points: Vec<Vec3A> = face.iter().copied().collect();
+            let key = points
+                .iter()
+                .map(|p| p.to_array().map(f32::to_bits))
+                .collect();
+            let i = *index.entry(key).or_insert_with(|| {
+                faces.push((points, Vec::new()));
+                faces.len() - 1
+            });
+            faces[i].1.push(direction);
+        }
+        let origin = Affine3A::from_translation(com.translation.into());
+        for (k, (mut face, directions)) in faces.into_iter().enumerate() {
+            let color = Color::distinct(k as u32);
+            let normal = if face.len() >= 3 {
+                (face[2] - face[1])
+                    .cross(face[0] - face[1])
+                    .try_normalize()
+                    .unwrap_or(Vec3A::ZERO)
+            } else {
+                Vec3A::ZERO
+            };
+            // Moved forward a little so the face is visible on the shape.
+            let displacement = 0.001 * normal;
+            let mut center = Vec3A::ZERO;
+            for v in &mut face {
+                *v = com.matrix3 * (*v + displacement);
+                center += *v;
+            }
+            let center = to_rvec3(com.translation + center / face.len() as f32);
+            let arrow = if face.len() >= 3 { 0.001 } else { 0.0 };
+            r.draw_wire_polygon(&origin, &face, color, arrow);
+            if face.len() >= 3 {
+                r.draw_arrow(center, center + to_rvec3(com.matrix3 * normal), color, 0.01);
+            }
+            for d in directions {
+                r.draw_arrow(center, center + to_rvec3(com.matrix3 * -d), color, 0.001);
+            }
+        }
+    });
+}
