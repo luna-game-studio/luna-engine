@@ -1042,6 +1042,75 @@ fn present_linear(@builtin(position) frag: vec4f) -> @location(0) vec4f {
 }
 "#;
 
+const DEBUG_DRAW: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+// Batch vertices: xyz position bits, w RGBA8 color.
+@group(0) @binding(1) var<storage, read> debug_vertices: array<vec4u>;
+// Batch triangle and line indices, relative to the batch's first vertex.
+@group(0) @binding(2) var<storage, read> debug_indices: array<u32>;
+// Five per draw: the model matrix columns as float bits, then (color, first index or
+// NO_INDEX, first vertex, unlit).
+@group(0) @binding(3) var<storage, read> debug_items: array<vec4u>;
+// Immediate vertices, already in world space.
+@group(0) @binding(4) var<storage, read> debug_immediate: array<vec4u>;
+
+const NO_INDEX: u32 = 0xffffffffu;
+
+struct DebugOut {
+    @builtin(position) position: vec4f,
+    @location(0) color: vec4f,
+    @location(1) world: vec3f,
+    @location(2) @interpolate(flat) unlit: u32,
+}
+
+fn srgb_to_linear(c: vec3f) -> vec3f {
+    return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+}
+
+@vertex
+fn debug_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u32) -> DebugOut {
+    let base = 5u * item;
+    let m = mat4x4f(
+        bitcast<vec4f>(debug_items[base]),
+        bitcast<vec4f>(debug_items[base + 1u]),
+        bitcast<vec4f>(debug_items[base + 2u]),
+        bitcast<vec4f>(debug_items[base + 3u]),
+    );
+    let params = debug_items[base + 4u];
+    var v: vec4u;
+    if params.y == NO_INDEX {
+        v = debug_immediate[params.z + index];
+    } else {
+        v = debug_vertices[params.z + debug_indices[params.y + index]];
+    }
+    let world = (m * vec4f(bitcast<vec3f>(v.xyz), 1.0)).xyz;
+    let c = unpack4x8unorm(v.w) * unpack4x8unorm(params.x);
+    return DebugOut(
+        view.clip_from_world * vec4f(world, 1.0),
+        vec4f(srgb_to_linear(c.rgb), c.a),
+        world,
+        params.w,
+    );
+}
+
+@fragment
+fn debug_line_fs(in: DebugOut) -> @location(0) vec4f {
+    return in.color;
+}
+
+// Flat shading from the face normal against the view direction, so solids read as 3D.
+@fragment
+fn debug_triangle_fs(in: DebugOut) -> @location(0) vec4f {
+    let face = cross(dpdx(in.world), dpdy(in.world));
+    let to_eye = view.eye.xyz - in.world;
+    var shade = 1.0;
+    if in.unlit == 0u && dot(face, face) > 0.0 && dot(to_eye, to_eye) > 0.0 {
+        shade = 0.45 + 0.55 * abs(dot(normalize(face), normalize(to_eye)));
+    }
+    return vec4f(in.color.rgb * shade, in.color.a);
+}
+"#;
+
 /// Which resource binding model a shader is written for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Variant {
@@ -1092,9 +1161,10 @@ const RESOLVE_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RESOLVE];
 const LIGHTING_PARTS: &[&str] = &[PRELUDE, LIGHTING];
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[FULLSCREEN, PRESENT];
+const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, DEBUG_DRAW];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 12] = [
+const ALL_PARTS: [&[&str]; 13] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -1107,6 +1177,7 @@ const ALL_PARTS: [&[&str]; 12] = [
     LIGHTING_PARTS,
     TONEMAP_PARTS,
     PRESENT_PARTS,
+    DEBUG_DRAW_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -1162,6 +1233,9 @@ pub(crate) fn tonemap(v: Variant) -> Shader {
 pub(crate) fn present(v: Variant) -> Shader {
     variant(v, PRESENT_PARTS)
 }
+pub(crate) fn debug_draw(v: Variant) -> Shader {
+    variant(v, DEBUG_DRAW_PARTS)
+}
 
 /// Every pass shader of one variant, by name.
 #[cfg(test)]
@@ -1179,6 +1253,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("lighting", lighting(v)),
         ("tonemap", tonemap(v)),
         ("present", present(v)),
+        ("debug_draw", debug_draw(v)),
     ]
 }
 
