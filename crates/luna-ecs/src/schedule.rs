@@ -37,11 +37,24 @@ impl Schedule {
         Self::default()
     }
 
-    pub fn add_system(&mut self, stage: Stage, name: impl Into<String>, run: impl FnMut(&mut World) + Send + 'static) -> SystemId {
+    pub fn add_system(
+        &mut self,
+        stage: Stage,
+        name: impl Into<String>,
+        run: impl FnMut(&mut World) + Send + 'static,
+    ) -> SystemId {
         let id = SystemId(self.next_id);
         self.next_id += 1;
         let at = self.systems.partition_point(|s| s.stage <= stage);
-        self.systems.insert(at, System { id, stage, name: name.into(), run: Box::new(run) });
+        self.systems.insert(
+            at,
+            System {
+                id,
+                stage,
+                name: name.into(),
+                run: Box::new(run),
+            },
+        );
         id
     }
 
@@ -56,7 +69,10 @@ impl Schedule {
     }
 
     pub fn run(&mut self, world: &mut World) {
-        let startup: Vec<System> = self.systems.extract_if(.., |s| s.stage == Stage::Startup).collect();
+        let startup: Vec<System> = self
+            .systems
+            .extract_if(.., |s| s.stage == Stage::Startup)
+            .collect();
         for mut s in startup {
             (s.run)(world);
         }

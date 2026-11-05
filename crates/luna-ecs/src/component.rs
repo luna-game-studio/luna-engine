@@ -55,7 +55,12 @@ pub struct ComponentDesc {
 impl ComponentDesc {
     /// A descriptor without field information (opaque bytes).
     pub fn opaque(name: impl Into<String>, size: u32, align: u32) -> Self {
-        ComponentDesc { name: name.into(), size, align, fields: Vec::new() }
+        ComponentDesc {
+            name: name.into(),
+            size,
+            align,
+            fields: Vec::new(),
+        }
     }
 }
 

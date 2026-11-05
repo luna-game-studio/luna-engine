@@ -21,7 +21,10 @@ fn systems_run_by_stage_then_insertion_order_and_startup_runs_once() {
     s.run(&mut world);
     assert_eq!(
         world.resource::<Log>().unwrap().0,
-        vec!["startup", "first", "update-a", "update-b", "last", "first", "update-a", "update-b", "last"]
+        vec![
+            "startup", "first", "update-a", "update-b", "last", "first", "update-a", "update-b",
+            "last"
+        ]
     );
 }
 
@@ -37,7 +40,10 @@ fn removed_systems_stop_running() {
     assert!(!s.remove_system(a));
     s.run(&mut world);
     assert_eq!(world.resource::<Log>().unwrap().0, vec!["a", "b", "b"]);
-    assert_eq!(s.system_names().collect::<Vec<_>>(), vec![(Stage::Update, "b")]);
+    assert_eq!(
+        s.system_names().collect::<Vec<_>>(),
+        vec![(Stage::Update, "b")]
+    );
 }
 
 #[test]

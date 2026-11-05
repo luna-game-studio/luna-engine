@@ -22,7 +22,11 @@ impl Entity {
     }
     /// Returns `None` for bit patterns that can never be an entity (generation 0).
     pub fn from_bits(bits: u64) -> Option<Self> {
-        if bits >> 32 == 0 { None } else { NonZeroU64::new(bits).map(Entity) }
+        if bits >> 32 == 0 {
+            None
+        } else {
+            NonZeroU64::new(bits).map(Entity)
+        }
     }
 }
 
@@ -85,7 +89,13 @@ impl Entities {
     fn slot_mut(&mut self, e: Entity) -> &mut Slot {
         let i = e.index() as usize;
         if i >= self.slots.len() {
-            self.slots.resize_with(i + 1, || Slot { generation: 1, loc: Location { table: DEAD, row: 0 } });
+            self.slots.resize_with(i + 1, || Slot {
+                generation: 1,
+                loc: Location {
+                    table: DEAD,
+                    row: 0,
+                },
+            });
         }
         let slot = &mut self.slots[i];
         slot.generation = e.generation();

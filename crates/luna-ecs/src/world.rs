@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use crate::entity::{Entities, Location};
 use crate::table::Table;
-use crate::{Commands, Component, ComponentDesc, ComponentId, Entity, EcsError};
+use crate::{Commands, Component, ComponentDesc, ComponentId, EcsError, Entity};
 
 pub struct World {
     entities: Entities,
@@ -83,12 +83,24 @@ impl World {
     /// Registers a component by descriptor. Same name + same layout returns the existing id.
     pub fn register_dynamic(&mut self, desc: ComponentDesc) -> Result<ComponentId, EcsError> {
         if let Some(&id) = self.by_name.get(&desc.name) {
-            return if self.components[id.0 as usize] == desc { Ok(id) } else { Err(EcsError::LayoutMismatch(desc.name)) };
+            return if self.components[id.0 as usize] == desc {
+                Ok(id)
+            } else {
+                Err(EcsError::LayoutMismatch(desc.name))
+            };
         }
-        if desc.name.is_empty() || !desc.align.is_power_of_two() || desc.align > 16 || !desc.size.is_multiple_of(desc.align) {
+        if desc.name.is_empty()
+            || !desc.align.is_power_of_two()
+            || desc.align > 16
+            || !desc.size.is_multiple_of(desc.align)
+        {
             return Err(EcsError::InvalidDescriptor(desc.name));
         }
-        if desc.fields.iter().any(|f| f.offset + f.kind.size() * f.count > desc.size) {
+        if desc
+            .fields
+            .iter()
+            .any(|f| f.offset + f.kind.size() * f.count > desc.size)
+        {
             return Err(EcsError::InvalidDescriptor(desc.name));
         }
         let id = ComponentId(self.components.len() as u32);
@@ -102,13 +114,18 @@ impl World {
         if let Some(&id) = self.by_type.get(&TypeId::of::<T>()) {
             return id;
         }
-        let id = self.register_dynamic(T::descriptor()).unwrap_or_else(|e| panic!("cannot register {}: {e}", T::NAME));
+        let id = self
+            .register_dynamic(T::descriptor())
+            .unwrap_or_else(|e| panic!("cannot register {}: {e}", T::NAME));
         self.by_type.insert(TypeId::of::<T>(), id);
         id
     }
 
     pub fn component_id<T: Component>(&self) -> Option<ComponentId> {
-        self.by_type.get(&TypeId::of::<T>()).copied().or_else(|| self.by_name.get(T::NAME).copied())
+        self.by_type
+            .get(&TypeId::of::<T>())
+            .copied()
+            .or_else(|| self.by_name.get(T::NAME).copied())
     }
 
     pub fn component_id_by_name(&self, name: &str) -> Option<ComponentId> {
@@ -120,7 +137,10 @@ impl World {
     }
 
     pub fn components(&self) -> impl Iterator<Item = (ComponentId, &ComponentDesc)> {
-        self.components.iter().enumerate().map(|(i, d)| (ComponentId(i as u32), d))
+        self.components
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (ComponentId(i as u32), d))
     }
 
     // ---- tables ----
@@ -129,9 +149,13 @@ impl World {
         if let Some(&t) = self.table_by_ids.get(sorted_ids) {
             return t;
         }
-        let sizes: Vec<usize> = sorted_ids.iter().map(|id| self.components[id.0 as usize].size as usize).collect();
+        let sizes: Vec<usize> = sorted_ids
+            .iter()
+            .map(|id| self.components[id.0 as usize].size as usize)
+            .collect();
         let t = self.tables.len() as u32;
-        self.tables.push(Table::new(sorted_ids.into(), sizes.into_iter()));
+        self.tables
+            .push(Table::new(sorted_ids.into(), sizes.into_iter()));
         self.table_by_ids.insert(sorted_ids.into(), t);
         t
     }
@@ -188,7 +212,9 @@ impl World {
     }
 
     pub fn despawn(&mut self, e: Entity) -> bool {
-        let Some(loc) = self.entities.location(e) else { return false };
+        let Some(loc) = self.entities.location(e) else {
+            return false;
+        };
         self.remove_row(loc);
         self.entities.free(e);
         true
@@ -214,7 +240,11 @@ impl World {
     }
 
     /// Inserts or overwrites components from raw bytes.
-    pub fn insert_raw(&mut self, e: Entity, parts: &[(ComponentId, &[u8])]) -> Result<bool, EcsError> {
+    pub fn insert_raw(
+        &mut self,
+        e: Entity,
+        parts: &[(ComponentId, &[u8])],
+    ) -> Result<bool, EcsError> {
         self.check_raw(parts)?;
         let ptrs: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_ptr())).collect();
         // SAFETY: sizes checked above.
@@ -223,9 +253,16 @@ impl World {
 
     fn check_raw(&self, parts: &[(ComponentId, &[u8])]) -> Result<(), EcsError> {
         for (id, bytes) in parts {
-            let desc = self.components.get(id.0 as usize).ok_or(EcsError::UnknownComponent(*id))?;
+            let desc = self
+                .components
+                .get(id.0 as usize)
+                .ok_or(EcsError::UnknownComponent(*id))?;
             if bytes.len() != desc.size as usize {
-                return Err(EcsError::SizeMismatch { name: desc.name.clone(), expected: desc.size, got: bytes.len() as u32 });
+                return Err(EcsError::SizeMismatch {
+                    name: desc.name.clone(),
+                    expected: desc.size,
+                    got: bytes.len() as u32,
+                });
             }
         }
         Ok(())
@@ -233,11 +270,24 @@ impl World {
 
     /// # Safety
     /// Each pointer must point to `size` readable bytes of a valid value of that component.
-    pub(crate) unsafe fn insert_ptrs(&mut self, e: Entity, parts: &[(ComponentId, *const u8)]) -> bool {
-        let Some(mut loc) = self.entities.location(e) else { return false };
+    pub(crate) unsafe fn insert_ptrs(
+        &mut self,
+        e: Entity,
+        parts: &[(ComponentId, *const u8)],
+    ) -> bool {
+        let Some(mut loc) = self.entities.location(e) else {
+            return false;
+        };
         let current = &self.tables[loc.table as usize].ids;
-        if parts.iter().any(|(id, _)| current.binary_search(id).is_err()) {
-            let mut ids: Vec<_> = current.iter().copied().chain(parts.iter().map(|p| p.0)).collect();
+        if parts
+            .iter()
+            .any(|(id, _)| current.binary_search(id).is_err())
+        {
+            let mut ids: Vec<_> = current
+                .iter()
+                .copied()
+                .chain(parts.iter().map(|p| p.0))
+                .collect();
             ids.sort_unstable();
             ids.dedup();
             let target = self.table_for(&ids);
@@ -266,12 +316,21 @@ impl World {
                 let size = self.components[id.0 as usize].size as usize;
                 let s = &src.columns[si];
                 // SAFETY: both rows are in bounds of their columns, columns have the same size.
-                unsafe { std::ptr::copy_nonoverlapping(s.row_ptr(loc.row as usize), dst.columns[i].row_ptr_mut(row), size) };
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        s.row_ptr(loc.row as usize),
+                        dst.columns[i].row_ptr_mut(row),
+                        size,
+                    )
+                };
                 dst.columns[i].ticks[row] = s.ticks[loc.row as usize];
             }
         }
         self.remove_row(loc);
-        let new = Location { table: target, row: row as u32 };
+        let new = Location {
+            table: target,
+            row: row as u32,
+        };
         self.entities.set(e, new);
         new
     }
@@ -285,7 +344,9 @@ impl World {
 
     /// Removes one component. Returns false if the entity is dead or lacks it.
     pub fn remove_raw(&mut self, e: Entity, id: ComponentId) -> bool {
-        let Some(loc) = self.entities.location(e) else { return false };
+        let Some(loc) = self.entities.location(e) else {
+            return false;
+        };
         let ids = &self.tables[loc.table as usize].ids;
         if ids.binary_search(&id).is_err() {
             return false;
@@ -299,7 +360,9 @@ impl World {
     // ---- access ----
 
     pub fn has(&self, e: Entity, id: ComponentId) -> bool {
-        self.entities.location(e).is_some_and(|l| self.tables[l.table as usize].column_index(id).is_some())
+        self.entities
+            .location(e)
+            .is_some_and(|l| self.tables[l.table as usize].column_index(id).is_some())
     }
 
     /// Pointer to a component's bytes, valid until the next structural change.
@@ -354,7 +417,10 @@ impl World {
     }
 
     pub fn remove_resource<R: Send + Sync + 'static>(&mut self) -> Option<R> {
-        self.resources.remove(&TypeId::of::<R>()).and_then(|b| b.downcast().ok()).map(|b| *b)
+        self.resources
+            .remove(&TypeId::of::<R>())
+            .and_then(|b| b.downcast().ok())
+            .map(|b| *b)
     }
 }
 

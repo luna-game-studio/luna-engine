@@ -22,7 +22,9 @@ fn for_each_visits_every_matching_entity_across_tables() {
     let mut q = world.query::<(&mut Pos, &Vel)>();
     q.for_each(&mut world, |(p, v)| p.x += v.x);
     let mut xs = Vec::new();
-    world.query::<(&Pos,)>().for_each(&mut world, |(p,)| xs.push(p.x));
+    world
+        .query::<(&Pos,)>()
+        .for_each(&mut world, |(p,)| xs.push(p.x));
     xs.sort_by(f32::total_cmp);
     assert_eq!(xs, vec![0.0, 1.0, 2.0]);
 }
@@ -33,9 +35,15 @@ fn with_and_without_filter_tables() {
     let a = world.spawn((Pos { x: 1.0 }, Frozen {}));
     let b = world.spawn((Pos { x: 2.0 },));
     let mut frozen = Vec::new();
-    world.query::<(Entity, &Pos)>().with::<Frozen>().for_each(&mut world, |(e, _)| frozen.push(e));
+    world
+        .query::<(Entity, &Pos)>()
+        .with::<Frozen>()
+        .for_each(&mut world, |(e, _)| frozen.push(e));
     let mut thawed = Vec::new();
-    world.query::<(Entity, &Pos)>().without::<Frozen>().for_each(&mut world, |(e, _)| thawed.push(e));
+    world
+        .query::<(Entity, &Pos)>()
+        .without::<Frozen>()
+        .for_each(&mut world, |(e, _)| thawed.push(e));
     assert_eq!((frozen, thawed), (vec![a], vec![b]));
 }
 
@@ -77,7 +85,10 @@ fn a_query_writing_and_filtering_the_same_component_does_not_retrigger_itself() 
     assert_eq!(q.count(&mut world), 1);
     let mut n = 0;
     q.for_each(&mut world, |_| n += 1);
-    assert_eq!(n, 0, "rows stamped by the count run are older than the count's own last run");
+    assert_eq!(
+        n, 0,
+        "rows stamped by the count run are older than the count's own last run"
+    );
 }
 
 #[test]
@@ -92,12 +103,16 @@ fn par_for_each_processes_all_rows_using_several_threads() {
         }
     }
     let threads = Mutex::new(HashSet::new());
-    world.query::<(&mut Pos, &Vel)>().par_for_each(&mut world, |(p, v)| {
-        p.x += v.x;
-        threads.lock().unwrap().insert(std::thread::current().id());
-    });
+    world
+        .query::<(&mut Pos, &Vel)>()
+        .par_for_each(&mut world, |(p, v)| {
+            p.x += v.x;
+            threads.lock().unwrap().insert(std::thread::current().id());
+        });
     let mut sum = 0.0f64;
-    world.query::<(&Pos,)>().for_each(&mut world, |(p,)| sum += p.x as f64);
+    world
+        .query::<(&Pos,)>()
+        .for_each(&mut world, |(p,)| sum += p.x as f64);
     assert_eq!(sum, (0..count).map(|i| i as f64 + 1.0).sum::<f64>());
     if rayon::current_num_threads() > 1 {
         assert!(threads.lock().unwrap().len() > 1);
@@ -107,26 +122,37 @@ fn par_for_each_processes_all_rows_using_several_threads() {
 #[test]
 fn commands_from_parallel_chunks_apply_in_row_order_whatever_the_thread_count() {
     let run = |threads: usize| {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
         pool.install(|| {
             let mut world = World::new();
             for i in 0..n(20_000) {
                 world.spawn((Pos { x: i as f32 },));
             }
             let step = n(20_000) / 20;
-            world.query::<(Entity, &Pos)>().par_for_each_with_commands(&mut world, |cmds, (e, p)| {
-                if (p.x as u32).is_multiple_of(step) {
-                    cmds.spawn((Spawned { from: p.x as u32 },));
-                    cmds.despawn(e);
-                }
-            });
+            world.query::<(Entity, &Pos)>().par_for_each_with_commands(
+                &mut world,
+                |cmds, (e, p)| {
+                    if (p.x as u32).is_multiple_of(step) {
+                        cmds.spawn((Spawned { from: p.x as u32 },));
+                        cmds.despawn(e);
+                    }
+                },
+            );
             // Rows of the Spawned table are in command application order.
             let mut order = Vec::new();
-            world.query::<(&Spawned,)>().for_each(&mut world, |(s,)| order.push(s.from));
+            world
+                .query::<(&Spawned,)>()
+                .for_each(&mut world, |(s,)| order.push(s.from));
             (world.entity_count(), order)
         })
     };
-    let expected = (n(20_000) as usize, (0..20).map(|i| i * (n(20_000) / 20)).collect::<Vec<_>>());
+    let expected = (
+        n(20_000) as usize,
+        (0..20).map(|i| i * (n(20_000) / 20)).collect::<Vec<_>>(),
+    );
     assert_eq!(run(1), expected);
     assert_eq!(run(8), expected);
 }
@@ -134,11 +160,18 @@ fn commands_from_parallel_chunks_apply_in_row_order_whatever_the_thread_count() 
 #[test]
 fn dynamic_query_hands_out_raw_chunks() {
     let mut world = World::new();
-    let score = world.register_dynamic(ComponentDesc::opaque("script::Score", 4, 4)).unwrap();
+    let score = world
+        .register_dynamic(ComponentDesc::opaque("script::Score", 4, 4))
+        .unwrap();
     for i in 0..1000u32 {
         world.spawn_raw(&[(score, &i.to_ne_bytes())]).unwrap();
     }
-    let mut q = world.query_dynamic(QueryDesc { terms: vec![Access::Write(score)], ..Default::default() }).unwrap();
+    let mut q = world
+        .query_dynamic(QueryDesc {
+            terms: vec![Access::Write(score)],
+            ..Default::default()
+        })
+        .unwrap();
     q.par_for_each_chunk_raw(&mut world, |chunk| {
         let col = chunk.columns[0] as *mut u32;
         for r in 0..chunk.len {
@@ -149,7 +182,9 @@ fn dynamic_query_hands_out_raw_chunks() {
     q.for_each_chunk_raw(&mut world, |chunk| {
         assert_eq!(chunk.entities.len(), chunk.len);
         let col = chunk.columns[0] as *const u32;
-        total += (0..chunk.len).map(|r| unsafe { *col.add(r) } as u64).sum::<u64>();
+        total += (0..chunk.len)
+            .map(|r| unsafe { *col.add(r) } as u64)
+            .sum::<u64>();
     });
     assert_eq!(total, 2 * (0..1000u64).sum::<u64>());
 }
@@ -157,9 +192,25 @@ fn dynamic_query_hands_out_raw_chunks() {
 #[test]
 fn conflicting_access_is_rejected() {
     let mut world = World::new();
-    let id = world.register_dynamic(ComponentDesc::opaque("x", 4, 4)).unwrap();
-    assert!(world.query_dynamic(QueryDesc { terms: vec![Access::Read(id), Access::Write(id)], ..Default::default() }).is_err());
-    assert!(world.query_dynamic(QueryDesc { terms: vec![Access::Write(id), Access::Write(id)], ..Default::default() }).is_err());
+    let id = world
+        .register_dynamic(ComponentDesc::opaque("x", 4, 4))
+        .unwrap();
+    assert!(
+        world
+            .query_dynamic(QueryDesc {
+                terms: vec![Access::Read(id), Access::Write(id)],
+                ..Default::default()
+            })
+            .is_err()
+    );
+    assert!(
+        world
+            .query_dynamic(QueryDesc {
+                terms: vec![Access::Write(id), Access::Write(id)],
+                ..Default::default()
+            })
+            .is_err()
+    );
 }
 
 component! { pub struct Child { pub parent: Entity } }
@@ -167,26 +218,36 @@ component! { pub struct Child { pub parent: Entity } }
 #[test]
 fn entities_spawned_from_parallel_chunks_get_unique_ids_usable_right_away() {
     let mut world = World::new();
-    let parents: Vec<Entity> = (0..n(50_000)).map(|i| world.spawn((Pos { x: i as f32 },))).collect();
+    let parents: Vec<Entity> = (0..n(50_000))
+        .map(|i| world.spawn((Pos { x: i as f32 },)))
+        .collect();
     // Free some indices so reservations come from both the free list and fresh indices.
     for p in parents.iter().step_by(7) {
         world.despawn(*p);
     }
-    world.query::<(Entity, &Pos)>().par_for_each_with_commands(&mut world, |cmds, (e, _)| {
-        let child = cmds.spawn((Child { parent: e },));
-        cmds.insert(child, (Vel { x: 1.0 },));
-    });
+    world
+        .query::<(Entity, &Pos)>()
+        .par_for_each_with_commands(&mut world, |cmds, (e, _)| {
+            let child = cmds.spawn((Child { parent: e },));
+            cmds.insert(child, (Vel { x: 1.0 },));
+        });
     let mut seen = HashSet::new();
     let mut children = 0;
-    world.query::<(Entity, &Child, &Vel)>().for_each(&mut world, |(e, c, _)| {
-        assert!(seen.insert(e), "duplicate entity id {e:?}");
-        children += 1;
-        let _ = c;
-    });
+    world
+        .query::<(Entity, &Child, &Vel)>()
+        .for_each(&mut world, |(e, c, _)| {
+            assert!(seen.insert(e), "duplicate entity id {e:?}");
+            children += 1;
+            let _ = c;
+        });
     let parents_alive = parents.iter().filter(|p| world.contains(**p)).count();
     assert_eq!(children, parents_alive);
     for e in &seen {
-        assert!(world.get::<Child>(*e).is_some_and(|c| world.contains(c.parent)));
+        assert!(
+            world
+                .get::<Child>(*e)
+                .is_some_and(|c| world.contains(c.parent))
+        );
     }
     assert_eq!(world.entity_count(), 2 * parents_alive);
 }

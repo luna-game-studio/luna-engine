@@ -14,7 +14,10 @@ pub struct Commands {
 
 impl Commands {
     pub(crate) fn new(alloc: Arc<Allocator>) -> Self {
-        Commands { ops: Vec::new(), alloc }
+        Commands {
+            ops: Vec::new(),
+            alloc,
+        }
     }
 
     pub fn push(&mut self, op: impl FnOnce(&mut World) + Send + 'static) {

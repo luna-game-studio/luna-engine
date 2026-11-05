@@ -13,7 +13,11 @@ pub(crate) struct Column {
 
 impl Column {
     fn new(size: usize) -> Self {
-        Column { data: Vec::new(), size, ticks: Vec::new() }
+        Column {
+            data: Vec::new(),
+            size,
+            ticks: Vec::new(),
+        }
     }
 
     pub fn size(&self) -> usize {
@@ -49,7 +53,13 @@ impl Column {
         if row != last && self.size > 0 {
             // SAFETY: both rows are in bounds and distinct.
             let base = self.ptr_mut();
-            unsafe { std::ptr::copy_nonoverlapping(base.add(last * self.size), base.add(row * self.size), self.size) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    base.add(last * self.size),
+                    base.add(row * self.size),
+                    self.size,
+                )
+            };
         }
         self.ticks.swap_remove(row);
     }
@@ -63,7 +73,11 @@ pub(crate) struct Table {
 
 impl Table {
     pub fn new(ids: Box<[ComponentId]>, sizes: impl Iterator<Item = usize>) -> Self {
-        Table { ids, columns: sizes.map(Column::new).collect(), entities: Vec::new() }
+        Table {
+            ids,
+            columns: sizes.map(Column::new).collect(),
+            entities: Vec::new(),
+        }
     }
 
     pub fn len(&self) -> usize {

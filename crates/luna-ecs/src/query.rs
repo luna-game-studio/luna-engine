@@ -24,7 +24,9 @@ impl QueryDesc {
     fn validate(&self) -> Result<(), EcsError> {
         for (i, t) in self.terms.iter().enumerate() {
             if let Access::Write(id) = t {
-                let clash = self.terms.iter().enumerate().any(|(j, o)| j != i && matches!(o, Access::Read(x) | Access::Write(x) if x == id));
+                let clash = self.terms.iter().enumerate().any(|(j, o)| {
+                    j != i && matches!(o, Access::Read(x) | Access::Write(x) if x == id)
+                });
                 if clash {
                     return Err(EcsError::AccessConflict(*id));
                 }
@@ -38,7 +40,9 @@ impl QueryDesc {
             Access::Read(id) | Access::Write(id) => Some(*id),
             Access::Entity => None,
         });
-        terms.chain(self.with.iter().copied()).chain(self.changed.iter().copied())
+        terms
+            .chain(self.with.iter().copied())
+            .chain(self.changed.iter().copied())
     }
 }
 
@@ -173,9 +177,20 @@ impl TablePtrs {
     ///
     /// # Safety
     /// Rows `start..end` must be in bounds and not visited concurrently by another call.
-    unsafe fn rows(&self, start: usize, end: usize, last_run: u32, stamp: Option<u32>, mut f: impl FnMut(usize)) {
+    unsafe fn rows(
+        &self,
+        start: usize,
+        end: usize,
+        last_run: u32,
+        stamp: Option<u32>,
+        mut f: impl FnMut(usize),
+    ) {
         for row in start..end {
-            if !self.changed_ticks.iter().all(|t| is_newer(unsafe { *t.add(row) }, last_run)) {
+            if !self
+                .changed_ticks
+                .iter()
+                .all(|t| is_newer(unsafe { *t.add(row) }, last_run))
+            {
                 continue;
             }
             if let Some(tick) = stamp {
@@ -191,12 +206,28 @@ impl TablePtrs {
     ///
     /// # Safety
     /// As for [`TablePtrs::rows`].
-    unsafe fn chunks(&self, start: usize, end: usize, last_run: u32, stamp: u32, mut f: impl FnMut(RawChunk<'_>)) {
+    unsafe fn chunks(
+        &self,
+        start: usize,
+        end: usize,
+        last_run: u32,
+        stamp: u32,
+        mut f: impl FnMut(RawChunk<'_>),
+    ) {
         let mut emit = |s: usize, e: usize| {
-            let columns: Vec<*mut u8> = self.cols.iter().zip(&self.sizes).map(|(c, size)| c.wrapping_add(s * size)).collect();
+            let columns: Vec<*mut u8> = self
+                .cols
+                .iter()
+                .zip(&self.sizes)
+                .map(|(c, size)| c.wrapping_add(s * size))
+                .collect();
             // SAFETY: the entity pointer covers every row of the table.
             let entities = unsafe { std::slice::from_raw_parts(self.entities.add(s), e - s) };
-            f(RawChunk { entities, columns: &columns, len: e - s });
+            f(RawChunk {
+                entities,
+                columns: &columns,
+                len: e - s,
+            });
         };
         let mut run: Option<(usize, usize)> = None;
         unsafe {
@@ -234,13 +265,19 @@ fn split_ranges(lens: &[usize], threads: usize) -> Vec<(usize, usize, usize)> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn run_tasks<R: Send>(ranges: Vec<(usize, usize, usize)>, task: impl Fn((usize, usize, usize)) -> R + Send + Sync) -> Vec<R> {
+fn run_tasks<R: Send>(
+    ranges: Vec<(usize, usize, usize)>,
+    task: impl Fn((usize, usize, usize)) -> R + Send + Sync,
+) -> Vec<R> {
     use rayon::prelude::*;
     ranges.into_par_iter().map(task).collect()
 }
 
 #[cfg(target_arch = "wasm32")]
-fn run_tasks<R: Send>(ranges: Vec<(usize, usize, usize)>, task: impl Fn((usize, usize, usize)) -> R + Send + Sync) -> Vec<R> {
+fn run_tasks<R: Send>(
+    ranges: Vec<(usize, usize, usize)>,
+    task: impl Fn((usize, usize, usize)) -> R + Send + Sync,
+) -> Vec<R> {
     ranges.into_iter().map(task).collect()
 }
 
@@ -266,7 +303,14 @@ pub struct QueryState<Q = ()> {
 impl<Q: QueryData> QueryState<Q> {
     pub(crate) fn new(desc: QueryDesc) -> Result<Self, EcsError> {
         desc.validate()?;
-        Ok(QueryState { desc, pending: Vec::new(), matched: Vec::new(), seen_tables: 0, last_run: 0, _q: PhantomData })
+        Ok(QueryState {
+            desc,
+            pending: Vec::new(),
+            matched: Vec::new(),
+            seen_tables: 0,
+            last_run: 0,
+            _q: PhantomData,
+        })
     }
 
     pub fn desc(&self) -> &QueryDesc {
@@ -369,24 +413,38 @@ impl<Q: QueryData> QueryState<Q> {
         for p in self.table_ptrs(world) {
             let fetch = Q::fetch(&mut p.cols.iter());
             // SAFETY: single-threaded, rows in bounds, access validated at construction.
-            unsafe { p.rows(0, p.len, self.last_run, Some(this_run), |row| f(Q::item(fetch, row))) };
+            unsafe {
+                p.rows(0, p.len, self.last_run, Some(this_run), |row| {
+                    f(Q::item(fetch, row))
+                })
+            };
         }
         self.last_run = this_run;
     }
 
     /// Runs `task` over row ranges in parallel; results come back in range order.
-    fn par_run<R: Send>(&mut self, world: &mut World, task: impl Fn(&TablePtrs, usize, usize, u32, u32) -> R + Send + Sync) -> Vec<R> {
+    fn par_run<R: Send>(
+        &mut self,
+        world: &mut World,
+        task: impl Fn(&TablePtrs, usize, usize, u32, u32) -> R + Send + Sync,
+    ) -> Vec<R> {
         let this_run = self.prepare(world);
         let tables = self.table_ptrs(world);
         let lens: Vec<usize> = tables.iter().map(|p| p.len).collect();
         let last_run = self.last_run;
-        let out = run_tasks(split_ranges(&lens, thread_count()), |(t, s, e)| task(&tables[t], s, e, last_run, this_run));
+        let out = run_tasks(split_ranges(&lens, thread_count()), |(t, s, e)| {
+            task(&tables[t], s, e, last_run, this_run)
+        });
         self.last_run = this_run;
         out
     }
 
     /// Processes matching rows in parallel row ranges.
-    pub fn par_for_each(&mut self, world: &mut World, f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync) {
+    pub fn par_for_each(
+        &mut self,
+        world: &mut World,
+        f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync,
+    ) {
         self.par_run(world, |p, s, e, last, this| {
             let fetch = Q::fetch(&mut p.cols.iter());
             // SAFETY: ranges are disjoint, so items handed to different tasks never alias.
@@ -395,12 +453,20 @@ impl<Q: QueryData> QueryState<Q> {
     }
 
     /// Like `par_for_each`, with a per-range command buffer applied afterwards in row order.
-    pub fn par_for_each_with_commands(&mut self, world: &mut World, f: impl for<'a> Fn(&mut Commands, Q::Item<'a>) + Send + Sync) {
+    pub fn par_for_each_with_commands(
+        &mut self,
+        world: &mut World,
+        f: impl for<'a> Fn(&mut Commands, Q::Item<'a>) + Send + Sync,
+    ) {
         let alloc = world.commands().allocator();
         let buffers = self.par_run(world, |p, s, e, last, this| {
             let mut cmds = Commands::new(alloc.clone());
             let fetch = Q::fetch(&mut p.cols.iter());
-            unsafe { p.rows(s, e, last, Some(this), |row| f(&mut cmds, Q::item(fetch, row))) };
+            unsafe {
+                p.rows(s, e, last, Some(this), |row| {
+                    f(&mut cmds, Q::item(fetch, row))
+                })
+            };
             cmds
         });
         for cmds in buffers {
@@ -416,8 +482,14 @@ impl<Q: QueryData> QueryState<Q> {
         self.last_run = this_run;
     }
 
-    pub fn par_for_each_chunk_raw(&mut self, world: &mut World, f: impl Fn(RawChunk<'_>) + Send + Sync) {
-        self.par_run(world, |p, s, e, last, this| unsafe { p.chunks(s, e, last, this, &f) });
+    pub fn par_for_each_chunk_raw(
+        &mut self,
+        world: &mut World,
+        f: impl Fn(RawChunk<'_>) + Send + Sync,
+    ) {
+        self.par_run(world, |p, s, e, last, this| unsafe {
+            p.chunks(s, e, last, this, &f)
+        });
     }
 }
 
@@ -426,13 +498,21 @@ impl World {
     pub fn query<Q: QueryData>(&mut self) -> QueryState<Q> {
         let mut terms = Vec::new();
         Q::terms(self, &mut terms);
-        QueryState::new(QueryDesc { terms, ..Default::default() }).unwrap_or_else(|e| panic!("invalid query: {e}"))
+        QueryState::new(QueryDesc {
+            terms,
+            ..Default::default()
+        })
+        .unwrap_or_else(|e| panic!("invalid query: {e}"))
     }
 
     /// Builds a query from a runtime description (C ABI, hot modules, scripts).
     pub fn query_dynamic(&mut self, desc: QueryDesc) -> Result<QueryState<()>, EcsError> {
         let known = |id: &ComponentId| self.component_desc(*id).is_some();
-        if let Some(id) = desc.required().chain(desc.without.iter().copied()).find(|id| !known(id)) {
+        if let Some(id) = desc
+            .required()
+            .chain(desc.without.iter().copied())
+            .find(|id| !known(id))
+        {
             return Err(EcsError::UnknownComponent(id));
         }
         QueryState::new(desc)
