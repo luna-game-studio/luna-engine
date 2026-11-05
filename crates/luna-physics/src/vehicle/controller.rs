@@ -10,7 +10,7 @@ use crate::vehicle::{VehicleConstraint, WheelSettingsKind};
 use crate::world::PhysicsWorld;
 
 /// Creates the controller of a vehicle.
-pub trait VehicleControllerSettings: Debug + Send + Sync {
+pub trait VehicleControllerSettings: Any + Debug + Send + Sync {
     /// The controller for a vehicle with these wheels (which must be of the controller's kind).
     fn construct_controller(&self, wheels: &[WheelSettingsKind]) -> Box<dyn VehicleController>;
 }

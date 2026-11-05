@@ -372,3 +372,67 @@ fn invalid_textures_and_materials_are_rejected() {
     let assets = app.world.resource::<RenderAssets>().unwrap();
     assert!(assets.materials().is_empty() && assets.textures().is_empty());
 }
+
+fn debug(app: &mut App) -> &mut DebugDraw {
+    app.world.resource_mut::<DebugDraw>().unwrap()
+}
+
+#[test]
+fn an_empty_debug_overlay_adds_no_pass_and_no_commands() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut plain = scene();
+    let mut cleared = scene();
+    // Drawn into and cleared before the frame: nothing to draw.
+    let d = debug(&mut cleared);
+    d.line(glam::Vec3::ZERO, glam::Vec3::X, [255; 4], true);
+    d.clear();
+    plain.update();
+    cleared.update();
+    assert!(!live_passes(&mut cleared).contains(&"debug_draw".to_owned()));
+    assert_eq!(
+        stats(&mut plain)["commands"],
+        stats(&mut cleared)["commands"]
+    );
+    assert_eq!(stats(&mut cleared)["debug_lines"], 0);
+}
+
+#[test]
+fn debug_geometry_draws_in_a_pass_after_tonemap_for_one_frame_while_batches_stay() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut app = scene();
+    let before = stats(&mut app)["commands"].as_u64().unwrap();
+    let d = debug(&mut app);
+    let v = [DebugDrawVertex::default(); 3];
+    let batch = d.create_batch(&v, &[0, 1, 2]);
+    d.draw_batch(
+        batch,
+        glam::Mat4::IDENTITY,
+        [255; 4],
+        DebugCull::Back,
+        false,
+        true,
+    );
+    d.line(glam::Vec3::ZERO, glam::Vec3::X, [255; 4], false);
+    d.text(glam::Vec3::ZERO, "luna", [255; 4], 0.2);
+    app.update();
+    let passes = live_passes(&mut app);
+    assert_eq!(&passes[passes.len() - 2..], ["tonemap", "debug_draw"]);
+    let s = stats(&mut app);
+    assert_eq!(
+        [
+            &s["debug_lines"],
+            &s["debug_texts"],
+            &s["debug_batch_draws"]
+        ],
+        [&json!(1), &json!(1), &json!(1)]
+    );
+    // Lines, text and the batch: one pipeline and draw each.
+    assert!(s["commands"].as_u64().unwrap() > before);
+    // The render system cleared the immediate items; the batch is kept.
+    assert!(debug(&mut app).is_empty());
+    assert_eq!(debug(&mut app).batch_count(), 1);
+    app.update();
+    assert!(!live_passes(&mut app).contains(&"debug_draw".to_owned()));
+    assert_eq!(stats(&mut app)["commands"].as_u64().unwrap(), before);
+    assert_eq!(stats(&mut app)["debug_batches"], 1);
+}

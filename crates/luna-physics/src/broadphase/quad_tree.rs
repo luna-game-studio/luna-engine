@@ -1117,3 +1117,32 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         b
     }
 }
+
+impl BroadPhaseQuadTree {
+    /// Calls `f(layer, depth, bounds, is_body)` for every child slot in use, top down: node
+    /// slots with the bounds of their subtree, body slots with the bounds stored for the body.
+    pub fn for_each_child_bounds(&self, f: &mut dyn FnMut(usize, u32, &AABox, bool)) {
+        fn visit(
+            t: &BroadPhaseQuadTree,
+            node: u32,
+            layer: usize,
+            depth: u32,
+            f: &mut dyn FnMut(usize, u32, &AABox, bool),
+        ) {
+            let n = &t.pool.nodes[node as usize];
+            for slot in 0..4 {
+                let c = n.children[slot];
+                if !c.is_valid() {
+                    continue;
+                }
+                f(layer, depth, &n.child_bounds(slot), c.is_body());
+                if c.is_node() {
+                    visit(t, c.index(), layer, depth + 1, f);
+                }
+            }
+        }
+        for (layer, l) in self.layers.iter().enumerate() {
+            visit(self, l.root, layer, 0, f);
+        }
+    }
+}

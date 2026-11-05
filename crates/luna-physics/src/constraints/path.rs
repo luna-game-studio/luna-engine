@@ -28,7 +28,7 @@ pub struct PathPoint {
 }
 
 /// A path in the space of body 1, parametrized by a fraction in `[0, max_fraction]`.
-pub trait PathConstraintPath: Send + Sync + Debug {
+pub trait PathConstraintPath: std::any::Any + Send + Sync + Debug {
     /// The fraction at the end of the path.
     fn path_max_fraction(&self) -> f32;
     /// The fraction of the point on the path closest to `position`; `fraction_hint` is the
@@ -839,5 +839,18 @@ impl Constraint for PathConstraint {
             ),
         };
         pos || limit || rot
+    }
+}
+
+impl PathConstraint {
+    /// What drawing needs from the last step: path to body 1 transform, the anchor offsets from
+    /// both centers of mass, and the path tangent, normal and binormal at the closest point.
+    pub(crate) fn draw_state(&self) -> (Affine3A, Vec3A, Vec3A, [Vec3A; 3]) {
+        (
+            self.path_to_body1,
+            self.r1,
+            self.r2,
+            [self.path_tangent, self.path_normal, self.path_binormal],
+        )
     }
 }

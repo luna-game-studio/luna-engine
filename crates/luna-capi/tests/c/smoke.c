@@ -78,6 +78,8 @@ static int physics(void) {
     CHECK(luna_app_create(&app) == LUNA_OK);
     CHECK(luna_physics_add_module(app) == LUNA_OK);
     CHECK(luna_physics_set_gravity(app, 0.0f, -9.81f, 0.0f) == LUNA_OK);
+    const char *debug = "{\"enabled\": true, \"contacts\": true}";
+    CHECK(luna_physics_set_debug_draw(app, debug, strlen(debug)) == LUNA_OK);
     LunaPhysicsBodyDesc floor = {
         .shape = LUNA_SHAPE_BOX, .size = {10, 0.5f, 10}, .motion_type = LUNA_MOTION_STATIC,
         .position = {0, -0.5f, 0}};

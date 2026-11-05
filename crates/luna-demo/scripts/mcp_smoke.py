@@ -4,11 +4,12 @@
 Starts `luna-mcp` on a free port, starts `luna-demo` pointed at it, then speaks MCP over the
 bridge's stdio: `luna_search` for the body-dropping capability, `luna_invoke` of
 `physics.create_body` (a box and a ball dropped into the scene), `render.stats`, `physics.stats`,
-`render.screenshot`, then builds the advanced physics scene (`advanced_scene.json`: a jointed
-chain, a walking character, a cloth, a car, a ragdoll and GPU hair), checks each object moves and
-screenshots it and the hair, then `platform.exit`. Fails unless the demo connects, renders frames
-without error, the dropped bodies exist, the screenshot shows more than sky, the advanced objects
-behave, and the demo exits when asked.
+`render.screenshot`, `physics.debug_draw` with a second screenshot, then builds the advanced
+physics scene (`advanced_scene.json`: a jointed chain, a walking character, a cloth, a car, a
+ragdoll and GPU hair), checks each object moves and screenshots it and the hair, then
+`platform.exit`. Fails unless the demo connects, renders frames without error, the dropped bodies
+exist, the screenshot shows more than sky, the debug overlay draws, the advanced objects behave,
+and the demo exits when asked.
 
     python3 crates/luna-demo/scripts/mcp_smoke.py [--features vulkan] [--out target/demo-smoke]
 
@@ -171,6 +172,36 @@ def look_at(bridge, eye, target):
         raise RuntimeError(f"ecs.spawn camera: {body}")
 
 
+def debug_draw(bridge, shot, screenshot=None):
+    """Turns physics debug drawing on (wireframe bodies, constraints, contacts), checks that the
+    overlay drew batches and lines, saves a screenshot to `shot` (through `render.screenshot`
+    unless a `screenshot(path)` is given) and turns it off again."""
+    settings = {"enabled": True, "contacts": True, "velocity": True}
+    err, body = bridge.invoke("physics.debug_draw", settings)
+    if err or not body.get("enabled"):
+        raise RuntimeError(f"physics.debug_draw: {body}")
+    deadline = time.time() + 20
+    while True:
+        err, stats = bridge.invoke("render.stats")
+        drawn = {k: stats.get(k, 0) for k in ("debug_lines", "debug_batches", "debug_batch_draws")}
+        if not err and drawn["debug_batch_draws"] > 0 and drawn["debug_lines"] > 0:
+            break
+        if err or stats.get("error") or time.time() > deadline:
+            raise RuntimeError(f"no physics debug drawing in render.stats: {stats}")
+        time.sleep(0.25)
+    shot = Path(shot).resolve()
+    if screenshot:
+        screenshot(shot)
+    else:
+        err, body = bridge.invoke("render.screenshot", {"path": str(shot)})
+        if err:
+            raise RuntimeError(f"render.screenshot: {body}")
+    err, body = bridge.invoke("physics.debug_draw", {"enabled": False})
+    if err:
+        raise RuntimeError(f"physics.debug_draw: {body}")
+    return {**drawn, "screenshot": str(shot)}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--features", default="", help="luna-demo features, e.g. vulkan")
@@ -254,6 +285,8 @@ def main():
         report["non_sky_fraction"] = round(non_sky_fraction(shot), 3)
         if report["non_sky_fraction"] < 0.05:
             raise RuntimeError(f"the screenshot is (almost) only sky: {shot}")
+
+        report["debug_draw"] = debug_draw(bridge, out / f"{label}-debug-draw.png")
 
         # The chain, character, cloth, car, ragdoll and hair, seen from the start, then the hair.
         named = build_advanced_scene(bridge)

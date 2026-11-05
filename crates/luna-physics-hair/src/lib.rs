@@ -8,6 +8,7 @@
 //! `init_compute`, share it in an `Arc`; create [`HairShaders`] once per device; per groom create a
 //! [`Hair`], `init` it and call `update` every frame.
 
+mod draw;
 mod gpu;
 mod hair;
 mod math;
@@ -15,6 +16,7 @@ mod settings;
 mod shaders;
 mod state;
 
+pub use draw::{HairDrawSettings, RenderStrandColor};
 pub use gpu::SettingsBuffers;
 pub use hair::Hair;
 pub use settings::*;

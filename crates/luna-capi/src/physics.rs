@@ -1,10 +1,12 @@
 //! Rigid body physics (`luna.physics`): bodies, ray and shape casts, gravity, impulses and stats.
 
+use std::ffi::c_char;
+
 use luna_ecs::{Entity, World};
 use luna_physics_module::luna_physics::math::{Quat, Vec3A};
 use luna_physics_module::{
-    MotionType, Physics, PhysicsModule, RigidBody, ShapeDesc, Velocity, apply_impulse, body_info,
-    remove_body, restore_state, save_state, spawn_body,
+    MotionType, Physics, PhysicsDebugDraw, PhysicsModule, RigidBody, ShapeDesc, Velocity,
+    apply_impulse, body_info, remove_body, restore_state, save_state, spawn_body,
 };
 use luna_renderer::Transform;
 
@@ -412,6 +414,36 @@ pub unsafe extern "C" fn luna_physics_set_gravity(
         physics(&mut app.world)?
             .world
             .set_gravity(Vec3A::new(x, y, z));
+        Ok(())
+    })
+}
+
+/// Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw`
+/// settings (`{"enabled": true, "contacts": true}`; fields left out keep their value). It draws
+/// into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values,
+/// which change nothing.
+///
+/// # Safety
+/// `app` must be a live App; `json` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_physics_set_debug_draw(
+    app: *mut LunaApp,
+    json: *const c_char,
+    len: usize,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        let args = json_arg(json, len, "json")?;
+        let Some(state) = app.world.resource_mut::<PhysicsDebugDraw>() else {
+            return err(
+                LUNA_ERR_FAILED,
+                "luna.physics is not running; call luna_physics_add_module first",
+            );
+        };
+        state.settings = state
+            .settings
+            .with_json(&args)
+            .or_else(|e| err(LUNA_ERR_INVALID, e))?;
         Ok(())
     })
 }

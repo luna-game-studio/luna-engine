@@ -1,6 +1,7 @@
 //! Turns manifolds into contact constraints, keeps the contact cache across steps and solves the
 //! constraints with sequential impulses.
 
+mod draw;
 mod state;
 
 use std::sync::Arc;
