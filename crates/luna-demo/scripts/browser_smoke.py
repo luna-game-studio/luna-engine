@@ -9,7 +9,9 @@ the WebGPU backend, drops a box with `physics.create_body` and follows it down w
 `platform.set_title`, saves a browser screenshot (into `target/browser-smoke/`), then opens the
 page again with a WebGPU adapter request that never finishes and waits for `render.stats` to report
 that the renderer gave up on the device while physics keeps stepping. Fails unless all of that
-worked and the screenshot shows more than sky.
+worked and the screenshot shows more than sky. In between it builds the advanced physics scene
+(`advanced_scene.json`: chain, character, cloth, car, ragdoll, GPU hair), checks each object
+moves and screenshots it and the hair.
 
     python3 crates/luna-demo/scripts/browser_smoke.py [--skip-build] [--out target/browser-smoke]
 
@@ -28,7 +30,7 @@ import threading
 import time
 from pathlib import Path
 
-from mcp_smoke import ROOT, Bridge, non_sky_fraction
+from mcp_smoke import ROOT, Bridge, build_advanced_scene, check_advanced_scene, look_at, non_sky_fraction
 
 WEB = ROOT / "crates" / "luna-demo" / "web"
 # Hardware WebGPU in headless Chrome on Linux: Vulkan through ANGLE and Dawn, no GPU blocklist.
@@ -187,6 +189,20 @@ def main():
         report["non_sky_fraction"] = round(non_sky_fraction(shot), 3)
         if report["non_sky_fraction"] < 0.05:
             raise RuntimeError(f"the screenshot is (almost) only sky: {shot}")
+
+        # The chain, character, cloth, car, ragdoll and GPU hair (read back asynchronously).
+        named = build_advanced_scene(bridge)
+        time.sleep(4)
+        report["advanced"] = check_advanced_scene(bridge, named)
+        for name, eye, target in [
+            ("advanced", [0.0, 4.0, 17.0], [0.5, 1.5, 8.5]),
+            ("hair", [1.5, 1.75, 11.6], [1.5, 1.5, 10.5]),
+        ]:
+            look_at(bridge, eye, target)
+            time.sleep(1)
+            path = (out / f"chrome-webgpu-{name}.png").resolve()
+            browser.run("screenshot", str(path))
+            report[f"{name}_screenshot"] = str(path)
         browser.close()
 
         # Without a GPU the renderer gives up waiting with an error; the rest keeps running.

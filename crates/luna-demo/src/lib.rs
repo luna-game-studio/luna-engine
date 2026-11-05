@@ -13,6 +13,12 @@ use luna::luna_renderer::{
 use luna::{
     AgentLink, App, Entity, Input, KeyCode, MouseButton, PlatformModule, Stage, Time, World,
 };
+use luna_physics_module::character::Character;
+use luna_physics_module::hair::{PhysicsHairModule, hair_segments};
+use luna_physics_module::luna_physics::shape::{ShapeRef, ShapeSubType};
+use luna_physics_module::ragdoll::RagdollPart;
+use luna_physics_module::soft::{SoftBody, soft_body_edges, soft_body_vertices};
+use luna_physics_module::vehicle::{Vehicle, vehicle_wheels};
 use luna_physics_module::{
     MotionType, PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, Velocity,
 };
@@ -46,12 +52,17 @@ pub fn app(renderer: RendererConfig) -> App {
     app.add_module(RendererModule::new(renderer))
         .expect("renderer module");
     app.add_module(PhysicsModule).expect("physics module");
+    app.add_module(PhysicsHairModule)
+        .expect("physics hair module");
     spawn_scene(&mut app.world);
+    app.world.insert_resource(Extras(Vec::new()));
     app.world.insert_resource(DragCursor(None));
     app.schedule
         .add_system(Stage::Update, "luna_demo.fly_camera", fly_camera);
     app.schedule
         .add_system(Stage::Update, "luna_demo.draw_bodies", draw_bodies);
+    app.schedule
+        .add_system(Stage::PostUpdate, "luna_demo.draw_extras", draw_extras);
     app
 }
 
@@ -142,10 +153,26 @@ fn spawn_scene(world: &mut World) {
             })
         })
         .collect();
+    let mut flat = |base_color: [f32; 3], roughness: f32| {
+        let [r, g, b] = base_color;
+        assets.add_material(Material {
+            base_color: [r, g, b, 1.0],
+            roughness,
+            ..Material::default()
+        })
+    };
+    let (cloth, hair, tire) = (
+        flat([0.9, 0.85, 0.7], 0.8),
+        flat([0.35, 0.2, 0.08], 0.5),
+        flat([0.08, 0.08, 0.08], 0.9),
+    );
     world.insert_resource(BodyMeshes {
         sphere,
         cube,
         materials: body_materials.clone(),
+        cloth,
+        hair,
+        tire,
     });
 
     let shapes = world
@@ -265,21 +292,55 @@ fn spawn_scene(world: &mut World) {
     ));
 }
 
-/// Meshes and materials for drawing rigid bodies that come without a `MeshInstance`.
+/// Meshes and materials for drawing physics objects that come without a `MeshInstance`.
 struct BodyMeshes {
     sphere: u32,
     cube: u32,
     materials: Vec<u32>,
+    cloth: u32,
+    hair: u32,
+    tire: u32,
 }
 
-/// Gives rigid bodies added without a mesh (by an agent's `physics.create_body`, say) a sphere
-/// or cube mesh scaled to their shape. Capsules and cylinders are drawn as stretched spheres.
+/// The mesh and scale drawing `shape`: a box, a sphere stretched over a capsule or cylinder,
+/// and for other shapes a sphere (convex hulls) or box over their bounds.
+fn mesh_for(meshes: &BodyMeshes, shape: &ShapeRef) -> (u32, [f32; 3]) {
+    match ShapeDesc::of(shape) {
+        Some(ShapeDesc::Box { half_extents }) => (meshes.cube, half_extents),
+        Some(ShapeDesc::Sphere { radius }) => (meshes.sphere, [radius; 3]),
+        Some(ShapeDesc::Capsule {
+            half_height,
+            radius,
+        }) => (meshes.sphere, [radius, half_height + radius, radius]),
+        Some(ShapeDesc::Cylinder {
+            half_height,
+            radius,
+        }) => (meshes.sphere, [radius, half_height, radius]),
+        None => {
+            let b = shape.local_bounds();
+            let half = (0.5 * (b.max - b.min)).to_array();
+            let hull = shape.sub_type() == ShapeSubType::ConvexHull;
+            (if hull { meshes.sphere } else { meshes.cube }, half)
+        }
+    }
+}
+
+/// Gives rigid bodies added without a mesh (by an agent's `physics.create_body`, say), ragdoll
+/// parts and characters a sphere or cube mesh scaled to their shape.
 fn draw_bodies(world: &mut World) {
     let mut bare: Vec<(Entity, u32)> = Vec::new();
     world
         .query::<(Entity, &RigidBody)>()
         .without::<MeshInstance>()
         .for_each(world, |(e, rb)| bare.push((e, rb.shape)));
+    world
+        .query::<(Entity, &RagdollPart)>()
+        .without::<MeshInstance>()
+        .for_each(world, |(e, p)| bare.push((e, p.shape)));
+    world
+        .query::<(Entity, &Character)>()
+        .without::<MeshInstance>()
+        .for_each(world, |(e, c)| bare.push((e, c.shape)));
     let (Some(meshes), Some(shapes)) = (
         world.resource::<BodyMeshes>(),
         world.resource::<PhysicsShapes>(),
@@ -289,18 +350,7 @@ fn draw_bodies(world: &mut World) {
     let drawn: Vec<(Entity, MeshInstance, [f32; 3])> = bare
         .into_iter()
         .filter_map(|(e, shape)| {
-            let (mesh, scale) = match ShapeDesc::of(shapes.get(shape)?)? {
-                ShapeDesc::Box { half_extents } => (meshes.cube, half_extents),
-                ShapeDesc::Sphere { radius } => (meshes.sphere, [radius; 3]),
-                ShapeDesc::Capsule {
-                    half_height,
-                    radius,
-                } => (meshes.sphere, [radius, half_height + radius, radius]),
-                ShapeDesc::Cylinder {
-                    half_height,
-                    radius,
-                } => (meshes.sphere, [radius, half_height, radius]),
-            };
+            let (mesh, scale) = mesh_for(meshes, shapes.get(shape)?);
             let material = meshes.materials[e.index() as usize % meshes.materials.len()];
             Some((e, MeshInstance { mesh, material }, scale))
         })
@@ -311,6 +361,99 @@ fn draw_bodies(world: &mut World) {
             t.scale = scale;
         }
     }
+}
+
+/// Entities drawing what has no entity of its own: soft body edges, hair strands, vehicle wheels.
+struct Extras(Vec<Entity>);
+
+/// A box of `thickness` from `a` to `b`, or none for a zero length segment.
+fn segment(a: [f32; 3], b: [f32; 3], thickness: f32) -> Option<Transform> {
+    let (a, b) = (Vec3::from_array(a), Vec3::from_array(b));
+    let d = b - a;
+    let len = d.length();
+    (len > 1.0e-5).then(|| Transform {
+        translation: (0.5 * (a + b)).to_array(),
+        rotation: Quat::from_rotation_arc(Vec3::X, d / len).to_array(),
+        scale: [0.5 * len, thickness, thickness],
+    })
+}
+
+/// Draws soft bodies as thin boxes along their edges, hair as thin boxes along its strands and
+/// vehicle wheels as flattened spheres, reusing a pool of entities.
+fn draw_extras(world: &mut World) {
+    let Some(meshes) = world.resource::<BodyMeshes>() else {
+        return;
+    };
+    let (cube, sphere, cloth, hair, tire) = (
+        meshes.cube,
+        meshes.sphere,
+        meshes.cloth,
+        meshes.hair,
+        meshes.tire,
+    );
+    let mut soft = Vec::new();
+    world
+        .query::<(Entity, &SoftBody)>()
+        .for_each(world, |(e, _)| soft.push(e));
+    let mut vehicles = Vec::new();
+    world
+        .query::<(Entity, &Vehicle)>()
+        .for_each(world, |(e, _)| vehicles.push(e));
+    let mut items: Vec<(MeshInstance, Transform)> = Vec::new();
+    for e in soft {
+        let (Ok(v), Ok(edges)) = (soft_body_vertices(world, e), soft_body_edges(world, e)) else {
+            continue;
+        };
+        let instance = MeshInstance {
+            mesh: cube,
+            material: cloth,
+        };
+        items.extend(
+            edges
+                .iter()
+                .filter_map(|&[a, b]| segment(v[a as usize], v[b as usize], 0.012))
+                .map(|t| (instance, t)),
+        );
+    }
+    let instance = MeshInstance {
+        mesh: cube,
+        material: hair,
+    };
+    items.extend(
+        hair_segments(world)
+            .into_iter()
+            .filter_map(|[a, b]| segment(a, b, 0.004))
+            .map(|t| (instance, t)),
+    );
+    for e in vehicles {
+        let instance = MeshInstance {
+            mesh: sphere,
+            material: tire,
+        };
+        for w in vehicle_wheels(world, e).unwrap_or_default() {
+            let t = Transform {
+                translation: w.position,
+                rotation: w.rotation,
+                scale: [w.radius, 0.5 * w.width, w.radius],
+            };
+            items.push((instance, t));
+        }
+    }
+    let mut pool = world
+        .remove_resource::<Extras>()
+        .unwrap_or(Extras(Vec::new()));
+    while pool.0.len() > items.len() {
+        world.despawn(pool.0.pop().unwrap());
+    }
+    for (i, (instance, t)) in items.into_iter().enumerate() {
+        match pool.0.get(i) {
+            Some(&e) => {
+                world.insert(e, (instance, t));
+            }
+            None => pool.0.push(world.spawn((t, instance))),
+        }
+    }
+    world.insert_resource(pool);
 }
 
 /// The cursor position of the previous frame while a drag button was held.
