@@ -46,7 +46,7 @@ agent ──stdio, MCP (both eras, rmcp)──> luna-mcp ──ws://127.0.0.1:77
 | `examples` | no (`[]`) | 1–3 `{args, note}`; `args` must validate against `input_schema` |
 | `docs` | no (`[]`) | related doc ids (`doc:<path>#<slug>`) |
 
-The handler side stays engine-internal: `fn(&mut World, serde_json::Value) -> Result<Value, CapError>`. The bridge skips (and logs) a catalog entry that does not parse, and keeps the rest.
+The handler side stays engine-internal: `fn(&mut App, serde_json::Value) -> Result<Value, CapError>`. The bridge skips (and logs) a catalog entry that does not parse, and keeps the rest.
 
 ## Engine link protocol
 
@@ -64,6 +64,14 @@ JSON-RPC 2.0, one message per WebSocket text frame. The engine connects to `ws:/
 - `invoke` errors are `{code, message, data?}`. Codes: `-32602` arguments rejected (message is the deserializer's text, e.g. ``missing field `entity` ``), `-32601` unknown capability, any other code for a failure inside the capability.
 - The engine queues `invoke` requests and runs them between frames on the thread that owns the World. The bridge waits 30 s, then reports a timeout; it keeps serving other calls meanwhile.
 - When the current engine disconnects, the catalog is cleared and in-flight invocations fail with "disconnected".
+
+### Engine side (`luna-agent-link`)
+
+- A static module `luna.agent_link` (`AgentLink { port }`, `Default` = 7710 or the page's `?luna_mcp=`). Enabling it opens the link; disabling it closes it. It registers `agent_link.status` (`{connected, url}`).
+- The app loop calls `luna_agent_link::pump(&mut app)` once per frame after `app.update()`. `pump` drains the queued messages, answers `catalog` and `invoke` with `App::catalog_json` / `App::invoke`, and sends `catalog_changed` when `App::catalog_version` differs from what the bridge last heard. Capability handlers take `&mut App`, which a system cannot reach, so the drain is an app-level call rather than a system; `luna-app` is unchanged.
+- `invoke` error mapping: `CapError::InvalidArgs` → `-32602`, `CapError::Unknown` → `-32601`, `CapError::Failed` → `-32000`, each with the error's message. An unknown method is `-32601`.
+- Every (re)connect sends `hello`. Replies are tagged with the connection they answer and dropped if that connection has closed, so a newer connection never sees them.
+- Native: a background thread runs a blocking `tungstenite` client and exchanges messages with `pump` over channels; it reconnects with backoff from 100 ms doubling to 5 s and stops when the module is disabled. Web: the browser `WebSocket`, whose callbacks push into a queue `pump` drains; it reconnects with the same backoff through `setTimeout`.
 
 ### Port and Origin
 
