@@ -721,6 +721,55 @@ impl Shape for ConvexHullShape {
         }
     }
 
+    fn submerged_volume(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        surface: &crate::geometry::Plane,
+    ) -> crate::shape::SubmergedVolume {
+        use crate::shape::{PolyhedronSubmergedVolumeCalculator, SubmergedPoint};
+        let abs = scale.abs();
+        let total_volume = self.volume * abs.x * abs.y * abs.z;
+        let inside_out = scale_helpers::is_inside_out(scale);
+        let mut buffer = [SubmergedPoint::default(); MAX_POINTS_IN_HULL];
+        let transform = *com_transform * Affine3A::from_scale(scale.into());
+        let mut calc = PolyhedronSubmergedVolumeCalculator::new(
+            &transform,
+            self.points.iter().map(|p| p.position),
+            surface,
+            &mut buffer,
+        );
+        let (submerged_volume, center_of_buoyancy) = if calc.are_all_above() {
+            (0.0, Vec3A::ZERO)
+        } else if calc.are_all_below() {
+            (total_volume, com_transform.translation)
+        } else {
+            let reference = calc.reference_point_index();
+            for f in &self.faces {
+                let start = f.first_vertex as usize;
+                let idx = &self.vertex_idx[start..start + f.num_vertices as usize];
+                // A face through the reference point adds no volume.
+                if idx.iter().any(|&v| v as usize == reference) {
+                    continue;
+                }
+                for w in idx[1..].windows(2) {
+                    let (i1, i2, i3) = (idx[0] as usize, w[0] as usize, w[1] as usize);
+                    if inside_out {
+                        calc.add_face(i1, i3, i2);
+                    } else {
+                        calc.add_face(i1, i2, i3);
+                    }
+                }
+            }
+            calc.result()
+        };
+        crate::shape::SubmergedVolume {
+            total_volume,
+            submerged_volume,
+            center_of_buoyancy,
+        }
+    }
+
     fn volume(&self) -> f32 {
         self.volume
     }

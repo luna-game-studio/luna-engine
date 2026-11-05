@@ -1,5 +1,6 @@
 //! Bodies: identity, creation settings, per-body state and the storage that hands out ids.
 
+mod buoyancy;
 mod creation_settings;
 mod filter;
 mod manager;

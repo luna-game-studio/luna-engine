@@ -25,6 +25,7 @@ mod scaled;
 mod sphere;
 mod static_compound;
 mod sub_shape_id;
+mod submerged_volume;
 mod tapered_capsule;
 mod tapered_cylinder;
 #[cfg(test)]
@@ -64,6 +65,7 @@ pub use scaled::{ScaledShape, ScaledShapeSettings};
 pub use sphere::{SphereShape, SphereShapeSettings};
 pub use static_compound::{StaticCompoundShape, StaticCompoundShapeSettings};
 pub use sub_shape_id::{SubShapeId, SubShapeIdCreator};
+pub use submerged_volume::{PolyhedronSubmergedVolumeCalculator, SubmergedPoint, SubmergedVolume};
 pub use tapered_capsule::{TaperedCapsuleShape, TaperedCapsuleShapeSettings};
 pub use tapered_cylinder::{TaperedCylinderShape, TaperedCylinderShapeSettings};
 pub use triangle::{TriangleShape, TriangleShapeSettings};
@@ -72,7 +74,7 @@ use crate::collision::{
     CastRayCollector, CollidePointCollector, CollideSoftBodyVertex, DispatchTable, RayCast,
     RayCastResult, RayCastSettings, ShapeFilter,
 };
-use crate::geometry::AABox;
+use crate::geometry::{AABox, Plane};
 use crate::material::MaterialRef;
 use crate::math::{Affine3A, Quat, StaticArray, Vec3A};
 
@@ -427,6 +429,30 @@ pub trait Shape: Any + Send + Sync + Debug {
         _vertices: &mut [CollideSoftBodyVertex],
         _colliding_shape_index: i32,
     ) {
+    }
+
+    /// The part of the shape (scaled by `scale`, placed by `com_transform`) below `surface`,
+    /// whose normal points up out of the fluid; positions are in the space of `com_transform`.
+    /// Convex shapes use their bounding box unless they know better, compounds sum their
+    /// children, and shapes without volume (triangle, mesh, height field, plane, empty) report 0.
+    fn submerged_volume(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        surface: &Plane,
+    ) -> SubmergedVolume {
+        if self.as_convex().is_some() {
+            submerged_volume::bounding_box_submerged_volume(
+                &self.local_bounds(),
+                com_transform,
+                scale,
+                surface,
+            )
+        } else if let Some(compound) = self.as_compound() {
+            submerged_volume::compound_submerged_volume(compound, com_transform, scale, surface)
+        } else {
+            SubmergedVolume::default()
+        }
     }
 
     fn stats(&self) -> ShapeStats;
