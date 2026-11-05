@@ -323,8 +323,7 @@ fn name_of<T: PartialEq + Copy>(table: &[(&'static str, T)], v: T) -> &'static s
     table.iter().find(|e| e.1 == v).map_or("", |e| e.0)
 }
 
-/// The settings as `physics.debug_draw` reports them.
-pub fn settings_json(s: &PhysicsDebugSettings) -> Value {
+fn settings_json(s: &PhysicsDebugSettings) -> Value {
     let mut copy = *s;
     let mut map = Map::new();
     for (name, flag) in FLAGS {
@@ -352,12 +351,20 @@ fn constraint_color_names() -> Vec<&'static str> {
     CONSTRAINT_COLORS.iter().map(|c| c.0).collect()
 }
 
-/// `s` with the fields of `args` applied; an unknown field or a wrong value is an error and
-/// changes nothing.
-pub fn apply_settings(
-    s: &PhysicsDebugSettings,
-    args: &Value,
-) -> Result<PhysicsDebugSettings, String> {
+impl PhysicsDebugSettings {
+    /// The settings as `physics.debug_draw` reports them.
+    pub fn to_json(&self) -> Value {
+        settings_json(self)
+    }
+
+    /// These settings with the fields of a `physics.debug_draw` argument object applied; an
+    /// unknown field or a wrong value is an error.
+    pub fn with_json(&self, args: &Value) -> Result<Self, String> {
+        apply_settings(self, args)
+    }
+}
+
+fn apply_settings(s: &PhysicsDebugSettings, args: &Value) -> Result<PhysicsDebugSettings, String> {
     let empty = Map::new();
     let args = match args {
         Value::Null => &empty,
@@ -398,8 +405,11 @@ fn set_debug_draw(app: &mut App, args: Value) -> Result<Value, CapError> {
         .world
         .resource_mut::<PhysicsDebugDraw>()
         .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))?;
-    state.settings = apply_settings(&state.settings, &args).map_err(CapError::InvalidArgs)?;
-    Ok(settings_json(&state.settings))
+    state.settings = state
+        .settings
+        .with_json(&args)
+        .map_err(CapError::InvalidArgs)?;
+    Ok(state.settings.to_json())
 }
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
