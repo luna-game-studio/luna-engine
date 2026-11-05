@@ -6,7 +6,7 @@ use std::sync::Arc;
 use glam::{Mat4, Quat, Vec3};
 
 use super::fields::{Mat44From3, required_ref};
-use super::shapes::ShapeAsSettings;
+use super::shapes::BodyShape;
 use super::{
     ClassDecl, Codec, Color, DataType, Fields, Object, ObjectStreamError, OsClass, OsField,
     OsObject, OsRef, ReadContext, Result, TypeDecl, Value, WriteContext, abstract_decl, os_class,
@@ -79,13 +79,15 @@ impl PhysicsMaterial for PlainMaterial {}
 
 impl OsObject for MaterialRef {
     fn to_object(&self, w: &mut WriteContext) -> Object {
-        match (self.as_ref() as &dyn Any).downcast_ref::<PhysicsMaterialSimple>() {
-            Some(m) => m.to_object(w),
-            None => Object {
+        if let Some(m) = (self.as_ref() as &dyn Any).downcast_ref::<PhysicsMaterialSimple>() {
+            return m.to_object(w);
+        }
+        super::MATERIALS
+            .write(&**self, w)
+            .unwrap_or_else(|| Object {
                 class: "PhysicsMaterial".into(),
                 fields: Fields::default(),
-            },
-        }
+            })
     }
     fn from_object(o: &Object, r: &mut ReadContext) -> Result<Option<Self>> {
         Ok(match o.class.as_str() {
@@ -93,7 +95,7 @@ impl OsObject for MaterialRef {
                 Some(Arc::new(PhysicsMaterialSimple::read_fields(&o.fields, r)?))
             }
             "PhysicsMaterial" => Some(Arc::new(PlainMaterial)),
-            _ => None,
+            _ => super::MATERIALS.read(o, r)?,
         })
     }
 }
@@ -239,7 +241,7 @@ os_class!(BodyCreationSettings = "BodyCreationSettings" {
     "mLinearVelocity": linear_velocity,
     "mAngularVelocity": angular_velocity,
     "mUserData": user_data,
-    "mShape": shape as ShapeAsSettings,
+    "mShape": (self) as BodyShape,
     "mCollisionGroup": collision_group,
     "mObjectLayer": object_layer as Layer,
     "mMotionType": motion_type,
