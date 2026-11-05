@@ -335,6 +335,7 @@ impl SoftBodySharedSettings {
             })
             && self.rod_bend_twist_constraints.iter().all(|c| {
                 c.rod.iter().all(|&r| u64::from(r) < num_rods)
+                    && c.rod[0] != c.rod[1]
                     && finite(&c.compliance)
                     && c.omega0.is_finite()
             })

@@ -6,6 +6,7 @@ use crate::object_stream::tests::jolt_asset;
 use crate::object_stream::{OsObject, StreamType, read_object, write_object};
 use crate::ragdoll::RagdollSettings;
 use crate::shape::ShapeSettings;
+use crate::shape::serialize::check_restored;
 use crate::skeleton::{SkeletalAnimation, Skeleton};
 use crate::vehicle::VehicleConstraintSettings;
 
@@ -38,17 +39,24 @@ fn fuzz_file<T: OsObject>(
     }
 }
 
-/// A scene read from a stream, with its soft body settings optimized as the reader leaves to
-/// the caller.
+/// A scene read from a stream, with its soft body settings prepared (rods framed, constraints
+/// grouped) as the reader leaves to the caller.
 fn use_read_scene(mut scene: crate::scene::PhysicsScene) {
     for b in &mut scene.soft_bodies {
-        Arc::make_mut(&mut b.settings).optimize();
+        let settings = Arc::make_mut(&mut b.settings);
+        settings.calculate_rod_properties();
+        settings.optimize();
     }
     super::settings::use_scene(scene);
 }
 
 fn use_shape_settings(settings: Arc<dyn ShapeSettings>) {
-    if let Ok(shape) = settings.create() {
+    // Bodies check the shapes they create from read settings the same way.
+    let shape = settings
+        .create()
+        .ok()
+        .filter(|s| check_restored(&**s).is_ok());
+    if let Some(shape) = shape {
         use_shape(shape);
     }
 }

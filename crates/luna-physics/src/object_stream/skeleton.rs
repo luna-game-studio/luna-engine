@@ -64,7 +64,8 @@ os_class!(SkeletalAnimation = "SkeletalAnimation" {
 
 os_class!(RagdollPart = "RagdollSettings::Part" [body] {
     "mToParent": to_parent,
-} new = RagdollPart { body: BodyCreationSettings::new_for_read(), to_parent: None };);
+} new = RagdollPart { body: BodyCreationSettings::new_for_read(), to_parent: None };
+finish = |s| s.body.validate().map_err(|e| ObjectStreamError::new(e.0)););
 
 os_class!(AdditionalConstraint = "RagdollSettings::AdditionalConstraint" {
     "mBodyIdx": body_idx as Int,
