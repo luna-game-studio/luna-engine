@@ -1,0 +1,488 @@
+//! GPU-driven deferred renderer (`luna.renderer`).
+//!
+//! All opaque geometry is drawn as clusters of `luna-vgeo` meshes: a compute pass selects the LOD
+//! cut and frustum-culls clusters, an expand pass lists their triangles, one indirect draw writes
+//! a visibility buffer, a compute material resolve rebuilds the G-buffer from it, a compute pass
+//! lights it and a fullscreen pass tonemaps it (or shows a debug view). Each frame is a render
+//! graph.
+
+mod caps;
+mod gpu;
+mod lod;
+mod shaders;
+
+use std::sync::Arc;
+
+use glam::{Mat4, Quat, Vec3};
+use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_ecs::{Stage, World, component};
+use luna_platform::log;
+use luna_rhi::{BackendKind, Device};
+use luna_vgeo::VgMesh;
+use serde_json::{Value, json};
+
+pub use gpu::GpuCounters;
+pub use lod::LodProjection;
+
+/// Name of the renderer module.
+pub const RENDERER: &str = "luna.renderer";
+
+component! {
+    /// Position, orientation (quaternion xyzw) and scale of an entity.
+    pub struct Transform {
+        pub translation: [f32; 3],
+        pub rotation: [f32; 4],
+        pub scale: [f32; 3],
+    }
+}
+
+impl Transform {
+    pub const IDENTITY: Transform = Transform {
+        translation: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0; 3],
+    };
+
+    pub fn from_translation(translation: [f32; 3]) -> Self {
+        Transform {
+            translation,
+            ..Self::IDENTITY
+        }
+    }
+
+    pub fn world_from_local(&self) -> Mat4 {
+        Mat4::from_scale_rotation_translation(
+            Vec3::from_array(self.scale),
+            Quat::from_array(self.rotation),
+            Vec3::from_array(self.translation),
+        )
+    }
+
+    /// Largest absolute axis scale: what errors and bounding radii are scaled by.
+    pub fn max_scale(&self) -> f32 {
+        Vec3::from_array(self.scale).abs().max_element()
+    }
+}
+
+component! {
+    /// A perspective camera looking down its local -Z. Nonzero `active` marks the main camera.
+    pub struct Camera {
+        pub fov_y: f32,
+        pub near: f32,
+        pub active: u32,
+    }
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Camera {
+            fov_y: 1.0,
+            near: 0.1,
+            active: 1,
+        }
+    }
+}
+
+component! {
+    /// Draws mesh `mesh` of [`RenderAssets`] with material `material` at the entity's `Transform`.
+    pub struct MeshInstance {
+        pub mesh: u32,
+        pub material: u32,
+    }
+}
+
+component! {
+    /// Light arriving from infinitely far along `direction` (the way it travels).
+    pub struct DirectionalLight {
+        pub direction: [f32; 3],
+        pub color: [f32; 3],
+        pub illuminance: f32,
+    }
+}
+
+component! {
+    /// Light emitted from the entity's `Transform` position, fading out at `range`.
+    pub struct PointLight {
+        pub color: [f32; 3],
+        pub intensity: f32,
+        pub range: f32,
+    }
+}
+
+/// Parameters of an opaque surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Material {
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: [f32; 3],
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Material {
+            base_color: [0.8, 0.8, 0.8, 1.0],
+            metallic: 0.0,
+            roughness: 0.5,
+            emissive: [0.0; 3],
+        }
+    }
+}
+
+/// Meshes and materials that `MeshInstance`s refer to by index. World data: it survives the
+/// renderer being disabled, and the renderer uploads it again when re-enabled.
+#[derive(Default)]
+pub struct RenderAssets {
+    meshes: Vec<VgMesh>,
+    materials: Vec<Material>,
+}
+
+impl RenderAssets {
+    pub fn add_mesh(&mut self, mesh: VgMesh) -> u32 {
+        self.meshes.push(mesh);
+        self.meshes.len() as u32 - 1
+    }
+
+    pub fn add_material(&mut self, material: Material) -> u32 {
+        self.materials.push(material);
+        self.materials.len() as u32 - 1
+    }
+
+    pub fn meshes(&self) -> &[VgMesh] {
+        &self.meshes
+    }
+
+    pub fn materials(&self) -> &[Material] {
+        &self.materials
+    }
+}
+
+/// What the final pass shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum DebugView {
+    #[default]
+    Lit = 0,
+    Albedo = 1,
+    Normal = 2,
+    /// One color per cluster.
+    Clusters = 3,
+    /// One color per LOD DAG depth.
+    Lod = 4,
+}
+
+impl DebugView {
+    pub const ALL: [DebugView; 5] = [
+        DebugView::Lit,
+        DebugView::Albedo,
+        DebugView::Normal,
+        DebugView::Clusters,
+        DebugView::Lod,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            DebugView::Lit => "lit",
+            DebugView::Albedo => "albedo",
+            DebugView::Normal => "normal",
+            DebugView::Clusters => "clusters",
+            DebugView::Lod => "lod",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.name() == name)
+    }
+}
+
+/// Renderer settings agents and games may change while running. World data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderSettings {
+    pub debug_view: DebugView,
+    /// Largest screen-space error, in pixels, a drawn cluster may have.
+    pub lod_threshold_px: f32,
+}
+
+impl Default for RenderSettings {
+    fn default() -> Self {
+        RenderSettings {
+            debug_view: DebugView::Lit,
+            lod_threshold_px: 1.0,
+        }
+    }
+}
+
+/// Where frames go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// An offscreen image only (headless runs, tests, screenshots).
+    Offscreen { width: u32, height: u32 },
+    /// The window in the [`RenderWindow`] resource; frames are skipped while it is missing.
+    Window,
+}
+
+/// Which graphics backend the renderer's device uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    /// Native: Vulkan when built with the `vulkan` feature and a device exists, else wgpu; web:
+    /// WebGPU. Without any GPU the null backend, which records and validates but draws nothing.
+    Auto,
+    /// wgpu: the browser's WebGPU on wasm32, wgpu on Vulkan natively.
+    WebGpu,
+    /// The native Vulkan backend; wgpu when built without the `vulkan` feature.
+    Vulkan,
+    /// No GPU: frames are recorded and validated, nothing is drawn.
+    Null,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RendererConfig {
+    pub target: Target,
+    pub backend: Backend,
+    /// Visible clusters per frame; more are dropped and counted in `render.stats`.
+    pub max_visible_clusters: u32,
+    /// Visible triangles per frame; more are dropped and counted in `render.stats`.
+    pub max_visible_triangles: u32,
+}
+
+impl Default for RendererConfig {
+    fn default() -> Self {
+        RendererConfig {
+            target: Target::Window,
+            backend: Backend::Auto,
+            max_visible_clusters: 1 << 20,
+            max_visible_triangles: 1 << 24,
+        }
+    }
+}
+
+/// The window the renderer presents to with `Target::Window`. The platform runner inserts it.
+pub struct RenderWindow(pub Arc<luna_platform::Window>);
+
+/// One rendered frame as sRGB RGBA8, rows top to bottom.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Image {
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * self.width + x) * 4) as usize;
+        self.rgba[i..i + 4].try_into().unwrap()
+    }
+}
+
+fn vulkan_device() -> Result<Device, String> {
+    #[cfg(all(feature = "vulkan", not(target_arch = "wasm32")))]
+    return Device::vulkan().map_err(|e| e.to_string());
+    #[allow(unreachable_code)]
+    Err("built without the `vulkan` feature".into())
+}
+
+async fn create_device(backend: Backend) -> Result<Device, String> {
+    let webgpu = async || Device::webgpu().await.map_err(|e| e.to_string());
+    match backend {
+        Backend::Null => Ok(Device::null()),
+        Backend::WebGpu => webgpu().await,
+        Backend::Vulkan if cfg!(feature = "vulkan") => vulkan_device(),
+        Backend::Vulkan => webgpu().await,
+        Backend::Auto => {
+            if let Ok(device) = vulkan_device() {
+                return Ok(device);
+            }
+            match webgpu().await {
+                Ok(device) => Ok(device),
+                Err(e) => {
+                    log::warn!("renderer falls back to the null backend: {e}");
+                    Ok(Device::null())
+                }
+            }
+        }
+    }
+}
+
+/// The renderer's GPU state, a World resource while `luna.renderer` is enabled. It owns the
+/// `luna_rhi::Device`; disabling the module drops it and every GPU object with it.
+pub struct Renderer {
+    config: RendererConfig,
+    gpu: Option<gpu::Gpu>,
+    /// The last frame's error, kept so it is logged once and reported by `render.stats`.
+    error: Option<String>,
+    /// The device being created asynchronously (the browser cannot block on it).
+    #[cfg(target_arch = "wasm32")]
+    pending: Arc<std::sync::Mutex<Option<Result<Device, String>>>>,
+}
+
+impl Renderer {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn new(config: RendererConfig) -> Result<Self, String> {
+        let device = pollster::block_on(create_device(config.backend))?;
+        let gpu = gpu::Gpu::new(device, &config).map_err(|e| e.to_string())?;
+        Ok(Renderer {
+            config,
+            gpu: Some(gpu),
+            error: None,
+        })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn new(config: RendererConfig) -> Result<Self, String> {
+        let pending = Arc::new(std::sync::Mutex::new(None));
+        let slot = pending.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            *slot.lock().unwrap() = Some(create_device(config.backend).await);
+        });
+        Ok(Renderer {
+            config,
+            gpu: None,
+            error: None,
+            pending,
+        })
+    }
+
+    pub fn config(&self) -> &RendererConfig {
+        &self.config
+    }
+
+    /// The device, once it exists (on the web it is created asynchronously).
+    pub fn device(&mut self) -> Option<&mut Device> {
+        self.gpu.as_mut().map(|g| &mut g.device)
+    }
+
+    pub fn backend(&self) -> Option<BackendKind> {
+        self.gpu.as_ref().map(|g| g.device.capabilities().backend)
+    }
+
+    fn frame(&mut self, world: &mut World) {
+        #[cfg(target_arch = "wasm32")]
+        if self.gpu.is_none() {
+            let ready = self.pending.lock().unwrap().take();
+            match ready {
+                Some(Ok(device)) => match gpu::Gpu::new(device, &self.config) {
+                    Ok(gpu) => self.gpu = Some(gpu),
+                    Err(e) => self.report(Err(e.to_string())),
+                },
+                Some(Err(e)) => self.report(Err(e)),
+                None => {}
+            }
+        }
+        let Some(gpu) = &mut self.gpu else { return };
+        let result = gpu.render(world, &self.config).map_err(|e| e.to_string());
+        self.report(result);
+    }
+
+    fn report(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.error = None,
+            Err(e) => {
+                if self.error.as_ref() != Some(&e) {
+                    log::error!("renderer: {e}");
+                }
+                self.error = Some(e);
+            }
+        }
+    }
+
+    /// The cull pass's counts of the last frame. Native only (blocking readback).
+    pub fn counters(&mut self) -> Result<GpuCounters, String> {
+        let gpu = self.gpu.as_mut().ok_or("the device is not ready yet")?;
+        gpu.counters().map_err(|e| e.to_string())
+    }
+
+    /// Reads the last frame back. Native only (blocking readback).
+    pub fn read_frame(&mut self) -> Result<Image, String> {
+        let gpu = self.gpu.as_mut().ok_or("the device is not ready yet")?;
+        let (width, height, rgba) = gpu.read_output().map_err(|e| e.to_string())?;
+        Ok(Image {
+            width,
+            height,
+            rgba,
+        })
+    }
+
+    /// The last frame's render graph as `describe()` JSON: passes, resources, barriers.
+    pub fn describe_frame(&self) -> Result<Value, String> {
+        let gpu = self.gpu.as_ref().ok_or("the device is not ready yet")?;
+        gpu.describe_frame().map_err(|e| e.to_string())
+    }
+
+    /// Backend, frame time and the last frame's instance, cluster and triangle counts.
+    pub fn stats(&mut self) -> Value {
+        let error = self.error.clone();
+        let Some(gpu) = &mut self.gpu else {
+            return json!({ "backend": null, "frames": 0, "error": error });
+        };
+        let caps = gpu.device.capabilities();
+        let (backend, adapter) = (format!("{:?}", caps.backend), caps.adapter_name.clone());
+        let s = gpu.stats;
+        let counters = gpu.counters().ok();
+        let count = |f: fn(&GpuCounters) -> u32| counters.as_ref().map(f);
+        json!({
+            "backend": backend,
+            "adapter": adapter,
+            "frames": s.frames,
+            "frame_ms": s.frame_ms,
+            "width": s.width,
+            "height": s.height,
+            "instances": s.instances,
+            "visible_instances": s.visible_instances,
+            "candidate_clusters": s.candidate_clusters,
+            "visible_clusters": count(|c| c.visible_clusters),
+            "visible_triangles": count(|c| c.visible_triangles),
+            "dropped_clusters": count(|c| c.dropped_clusters),
+            "dropped_triangles": count(|c| c.dropped_triangles),
+            "lights": s.lights,
+            "error": error,
+        })
+    }
+}
+
+fn render_system(world: &mut World) {
+    let Some(mut renderer) = world.remove_resource::<Renderer>() else {
+        return;
+    };
+    renderer.frame(world);
+    world.insert_resource(renderer);
+}
+
+/// The `luna.renderer` static module.
+pub struct RendererModule {
+    config: RendererConfig,
+}
+
+impl RendererModule {
+    pub fn new(config: RendererConfig) -> Self {
+        RendererModule { config }
+    }
+}
+
+impl Module for RendererModule {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new(RENDERER, env!("CARGO_PKG_VERSION"), &[])
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let world = ctx.world();
+        world.register::<Transform>();
+        world.register::<Camera>();
+        world.register::<MeshInstance>();
+        world.register::<DirectionalLight>();
+        world.register::<PointLight>();
+        if world.resource::<RenderAssets>().is_none() {
+            world.insert_resource(RenderAssets::default());
+        }
+        if world.resource::<RenderSettings>().is_none() {
+            world.insert_resource(RenderSettings::default());
+        }
+        let renderer = Renderer::new(self.config).map_err(ModuleError::Failed)?;
+        world.insert_resource(renderer);
+        ctx.add_system(Stage::Render, "luna.renderer.render", render_system);
+        caps::register(ctx)
+    }
+
+    fn unload(&mut self, world: &mut World) {
+        world.remove_resource::<Renderer>();
+    }
+}
