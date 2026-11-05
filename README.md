@@ -1,0 +1,11 @@
+# luna-engine
+
+A Rust game engine for native (Vulkan) and the browser (WebGPU): archetype ECS with row-range parallel queries, hot-pluggable modules and plugins, an RHI with Vulkan and WebGPU backends, a render graph driving a GPU-driven visibility-buffer deferred renderer with virtual geometry, MCP access for agents with progressive disclosure and doc query, and a C API.
+
+Documentation: [docs/README.md](docs/README.md).
+
+```sh
+cargo test --workspace                      # all tests (GPU tests skip without an adapter)
+cargo test -p luna-renderer --features vulkan
+cargo run -p luna-mcp                       # MCP bridge for agents (stdio)
+```
