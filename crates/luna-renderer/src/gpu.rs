@@ -540,6 +540,8 @@ pub(crate) struct FrameStats {
     pub instances: u32,
     /// Instance slots written to the GPU this frame.
     pub uploaded_instances: u32,
+    /// Instance entities the CPU looked at this frame: the changed ones, not every instance.
+    pub scanned_instances: u32,
     /// Commands the frame recorded; independent of the instance count.
     pub commands: u32,
     pub lights: u32,
@@ -1146,6 +1148,7 @@ impl Gpu {
             height,
             instances: self.instances.len(),
             uploaded_instances: uploaded,
+            scanned_instances: self.instances.scanned,
             commands,
             lights: lights.len() as u32,
         };

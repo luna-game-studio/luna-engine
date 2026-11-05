@@ -504,6 +504,7 @@ impl Renderer {
             "height": s.height,
             "instances": s.instances,
             "uploaded_instances": s.uploaded_instances,
+            "scanned_instances": s.scanned_instances,
             "commands": s.commands,
             "visible_instances": count(|c| c.visible_instances),
             "visible_clusters": count(|c| c.visible_clusters),

@@ -357,6 +357,22 @@ impl<Q: QueryData> QueryState<Q> {
         world.next_tick()
     }
 
+    /// Hands the rows this run stamped to the change logs of the components it writes.
+    fn log_writes(&self, world: &mut World, this_run: u32) {
+        let written: Vec<ComponentId> = self
+            .desc
+            .terms
+            .iter()
+            .filter_map(|t| match t {
+                Access::Write(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        if !written.is_empty() {
+            world.log_stamped(&self.matched, &written, this_run);
+        }
+    }
+
     fn table_ptrs(&self, world: &mut World) -> Vec<TablePtrs> {
         let desc = &self.desc;
         self.matched
@@ -419,6 +435,7 @@ impl<Q: QueryData> QueryState<Q> {
                 })
             };
         }
+        self.log_writes(world, this_run);
         self.last_run = this_run;
     }
 
@@ -435,6 +452,7 @@ impl<Q: QueryData> QueryState<Q> {
         let out = run_tasks(split_ranges(&lens, thread_count()), |(t, s, e)| {
             task(&tables[t], s, e, last_run, this_run)
         });
+        self.log_writes(world, this_run);
         self.last_run = this_run;
         out
     }
@@ -479,6 +497,7 @@ impl<Q: QueryData> QueryState<Q> {
         for p in self.table_ptrs(world) {
             unsafe { p.chunks(0, p.len, self.last_run, this_run, &mut f) };
         }
+        self.log_writes(world, this_run);
         self.last_run = this_run;
     }
 
