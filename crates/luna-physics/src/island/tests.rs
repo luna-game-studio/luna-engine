@@ -142,7 +142,7 @@ fn islands_are_numbered_by_their_lowest_body_and_links_reset_for_the_next_step()
 }
 
 #[test]
-fn contacts_in_a_parallel_split_never_share_a_dynamic_body() {
+fn constraints_and_contacts_in_a_parallel_split_never_share_a_dynamic_body() {
     for seed in 0..10 {
         let mut rng = TestRandom::new(seed);
         let n = 200 + (rng.next_u64() % 200) as usize;
@@ -160,20 +160,38 @@ fn contacts_in_a_parallel_split_never_share_a_dynamic_body() {
         let masks: Vec<AtomicU32> = (0..n).map(|_| AtomicU32::new(0)).collect();
         let order: Vec<u32> = (0..contacts.len() as u32).collect();
         let mut splits = IslandSplits::default();
-        splits.build(&order, &masks, |c| {
+        // The first quarter are constraints, the rest contacts (both index `contacts`).
+        let (constraint_order, contact_order) = order.split_at(order.len() / 4);
+        let bodies = |c: u32| {
             let (a, b) = contacts[c as usize];
             (Some(a), b)
-        });
+        };
+        splits.build(constraint_order, contact_order, &masks, bodies, bodies);
 
         let mut all = Vec::new();
         for s in 0..=splits.num_parallel_splits() {
-            let split = splits.split(s);
-            // Order within a split follows the solve order.
+            let (split_constraints, split_contacts) = splits.split(s);
+            // Order within a split follows the solve order, constraints first.
+            let split: Vec<u32> = split_constraints
+                .iter()
+                .chain(split_contacts)
+                .copied()
+                .collect();
             assert!(split.windows(2).all(|w| w[0] < w[1]));
+            assert!(
+                split_constraints
+                    .iter()
+                    .all(|&c| (c as usize) < order.len() / 4)
+            );
+            assert!(
+                split_contacts
+                    .iter()
+                    .all(|&c| (c as usize) >= order.len() / 4)
+            );
             if s < splits.num_parallel_splits() {
                 assert!(split.len() >= 32);
                 let mut used = BTreeSet::new();
-                for &c in split {
+                for &c in &split {
                     let (a, b) = contacts[c as usize];
                     assert!(used.insert(a), "seed {seed}: body {a} twice in split {s}");
                     if let Some(b) = b {
@@ -181,7 +199,7 @@ fn contacts_in_a_parallel_split_never_share_a_dynamic_body() {
                     }
                 }
             }
-            all.extend_from_slice(split);
+            all.extend_from_slice(&split);
         }
         all.sort_unstable();
         assert_eq!(all, order);

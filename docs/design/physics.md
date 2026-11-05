@@ -16,7 +16,7 @@ Re-implement **every** Jolt Physics capability in Rust using Jolt's data structu
   - `body`: `BodyId`, body storage, creation settings, interface.
   - `broadphase`: per-layer 4-wide quad trees, plus a brute-force reference used by tests.
   - `contact`: manifolds, caches, listener.
-  - `constraint`: framework and all constraint types.
+  - `constraints`: framework, parts and all constraint types.
   - `island`: union-find builder, large island splitter, sleeping.
   - `step`: the fixed phase pipeline.
   - `character`, `vehicle`, `softbody`, `skeleton`/`ragdoll`, `buoyancy`.
@@ -302,7 +302,6 @@ What the islands ticket (P9, P10) built: simulation islands with the large islan
   - The contact validate callback passes the body with the higher or equal motion type first; the narrow phase breaks ties by lower id and a linear cast sweep passes the swept body first (Jolt's contract is the same).
   - The per leaf variant of the `SimCollideBodyVsBody` test keeps one hit per compound child with a collector, since shapes cannot collect their leaves yet.
 - **Known gaps**:
-  - No joint constraints yet, so islands link through contacts only and the second overlap of the pipeline (constraint setup ∥ find collisions) has nothing to overlap.
   - No soft bodies in islands or CCD.
   - `MotionQuality::LinearCast` sweeps only translate; fast rotation can still tunnel, as in Jolt.
 
@@ -412,6 +411,39 @@ What the soft bodies I ticket (P18) built: the soft body model, its XPBD solver 
   - No collision with rigid bodies, `SoftBodyContactListener`, sensors, friction and restitution, vertex radius in use, two-way coupling, skinning (`SkinVertices`, skin and back stop constraints), soft body state save/restore, and the soft body shape for queries.
   - `SaveWithMaterials`/`sRestoreWithMaterials` wait for material serialization (state and serialization ticket).
   - No soft vs soft collision (as in Jolt).
+
+## Implementation notes: constraints
+
+What the constraints ticket (P11, P12) built: the constraint framework, every constraint part, every two-body joint, and constraints in the step. It follows Jolt master. Everything lives in `constraints`.
+
+- **Framework**:
+  - `Constraint` is the solver interface (`setup_velocity_constraint`, `warm_start_velocity_constraint`, `solve_velocity_constraint`, `solve_position_constraint`, `reset_warm_start`, `notify_shape_changed`, constraint-to-body matrices) plus the shared state through `ConstraintBase`: enabled, priority, velocity and position step overrides, draw size, user data. `is_active` is enabled (a path constraint also needs a path). `dyn Constraint` downcasts to the joint types.
+  - `TwoBodyConstraintSettings::create(body1, body2)` makes a joint from its settings. Every settings type has Jolt's fields and defaults, and every joint gives its settings back with `settings()` (in `LocalToBodyCom` space).
+  - `ConstraintManager` stores boxed constraints in a dense list with generational `ConstraintId`s (removal swaps). `PhysicsWorld`: `add_constraint`, `create_constraint(settings, body1, body2)` (`BodyId::INVALID` is the world, `Body::fixed_to_world()`; `None` for missing or soft bodies), `remove_constraint`, `constraint(_mut)`, `constraint_as(_mut)::<T>`, `with_constraint::<T>(id, |c, b1, b2| ..)` for calls that read the bodies, `activate_constraint`.
+  - While solving, a joint sees its bodies as `ConstraintBody`: dynamic bodies are writable, static and kinematic ones are read only (shared by every island).
+  - `SpringSettings` (frequency and damping, stiffness and damping, mass normalized stiffness and damping) and `MotorSettings`/`MotorState` (off, velocity, position, position and velocity).
+- **Parts** (`constraints::parts`): `AxisConstraintPart`, `AngleConstraintPart`, `PointConstraintPart`, `DualAxisConstraintPart`, `HingeRotationConstraintPart`, `RotationEulerConstraintPart`, `RotationQuatConstraintPart`, `SwingTwistConstraintPart` (cone and pyramid swing), `IndependentAxisConstraintPart`, `GearConstraintPart`, `RackAndPinionConstraintPart` and `SpringPart`. Soft parts take the spring settings for limits and motors as Jolt does; a 3x3 or 2x2 effective mass that cannot be inverted deactivates the part.
+- **Joints**: `Point`, `Distance`, `Fixed` (auto detected anchor), `Hinge`, `Slider`, `Cone`, `SwingTwist`, `SixDof` (free, limited, fixed and spring axes, friction, every motor), `Path` (`PathConstraintPathHermite`, the six rotation types, friction and position/velocity motor), `Gear`, `RackAndPinion` and `Pulley`, each with its limits, limit springs, friction, motors and total lambda getters.
+  - Gears and racks take copies of their hinges and slider (`set_constraints`). The bodies of those joints are read at setup; a body that the gear itself solves is read live in the position solve.
+- **Step**:
+  - A `DetermineActiveConstraints` phase after the step listeners keeps the constraints that are active, have a body awake and a dynamic body, and wakes their sleeping dynamic bodies so their contacts are found the same step.
+  - Find collisions runs the velocity constraint setup in a `rayon::join` beside the broadphase tree rebuild and the first narrow phase round (in `par_chunks` of 256).
+  - Build islands links the dynamic bodies of every constraint before the contacts. Islands are sorted by constraints plus contacts; an island takes the largest step override of its constraints and of the bodies of its contacts.
+  - Per island the constraints are sorted by (priority, position in the dense list), warm started, and solved before the contacts in every velocity and position iteration. The large island splitter (128 items) assigns contacts first, then constraints, and solves each split's constraints before its contacts.
+  - Constraints never reach a soft body, so the soft body islands and their phase are untouched.
+- **Tests**:
+  - Mirrored from Jolt: `DistanceConstraintTests`, `HingeConstraintTests`, all 14 `SliderConstraintTests`, `TestPhysicsConstraintUserData`, `SixDOFConstraintTests` (springs on every axis combination, damping only motor, locked rotation) and `PathConstraintTests` (Hermite closest point). The springs follow implicit Euler to 5e-6.
+  - Checked against a build of Jolt master: 3 link chains of point, distance, hinge, fixed, cone and swing twist joints falling for 0.5 s and 1 s, and the gear scene of Jolt's sample (2 spheres hinged to the world, 100 and 400 teeth, gear 2 spun at 3 rad/s), give the same positions to 1e-4 and rotations to 1e-5 (in practice about 1e-6).
+  - Acceptance, after Jolt's samples: 10 link chains of every joint type stay within 8 cm while swinging; a hinge pendulum keeps its length; cone and swing twist (cone and pyramid) limits hold within 2°; swing twist velocity and position motors reach their targets; gears turn at their tooth ratio and the gear position correction removes drift; a rack follows its pinion; a pulley keeps its rope length while the heavier side pulls the lighter up; unique priorities make the result independent of the add order; bodies teleported into the poses of Jolt's singularity sample are pulled back; a joint wakes the sleeping body it holds; path motors and every path rotation type.
+  - Parallel: the busy scene gets a 150 link chain of mixed joints with mixed priorities per pyramid, which makes large split islands with constraints and contacts; it stays bit identical on 1 and 8 threads, and grows no buffer once settled.
+  - `step_time_by_thread_count` without chains: 10.5, 5.8, 3.3, 2.3 and 2.0 ms on 1, 2, 4, 8 and 16 threads, the same as before constraints (10.3, 5.9, 3.3, 2.2, 2.1). With the chains (7812 awake bodies): 34.9, 19.6, 12.0, 8.9 and 8.2 ms.
+- **Deviations from Jolt**:
+  - Gears and racks read the other bodies of their hinges and slider as of the setup of the step, not live; with static frames (the usual case) this is the same.
+  - Path constraints have no `settings()` round trip (Jolt does not implement it either), and `set_path` takes the two bodies.
+  - Lambda clamps take the maximum and then the minimum like Jolt's `Clamp`, so limits with min > max (a pulling CCD contact) do not panic.
+- **Known gaps**:
+  - No `SetShape` on the world, so `notify_shape_changed` is only called by hand (`constraint_mut(id).notify_shape_changed(body, delta_com)`), as in Jolt's `ConstraintVsCOMChange` sample.
+  - Vehicle constraints (vehicles ticket), constraint state save/restore and serialization (state ticket), constraint debug drawing (debug ticket), and constraints on soft bodies (none in Jolt either).
 
 ## ECS integration (`luna.physics`)
 

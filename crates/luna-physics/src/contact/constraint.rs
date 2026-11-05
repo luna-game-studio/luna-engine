@@ -177,9 +177,11 @@ impl AxisPart {
         min_lambda: f32,
         max_lambda: f32,
     ) -> bool {
+        // max then min, not clamp: a pulling CCD contact gives friction limits with min > max.
         let total = self
             .solve_total_lambda::<M1, M2>(v, axis)
-            .clamp(min_lambda, max_lambda);
+            .max(min_lambda)
+            .min(max_lambda);
         self.apply_total_lambda::<M1, M2>(v, inv_m1, inv_m2, axis, total)
     }
 
@@ -301,7 +303,7 @@ impl AngularFrictionPart {
             jv -= axis.dot(v.angular2);
         }
         let lambda = self.effective_mass * (jv - self.bias);
-        let new_lambda = (self.total_lambda + lambda).clamp(min_lambda, max_lambda);
+        let new_lambda = (self.total_lambda + lambda).max(min_lambda).min(max_lambda);
         let delta = new_lambda - self.total_lambda;
         self.total_lambda = new_lambda;
         self.apply::<M1, M2>(v, delta)
