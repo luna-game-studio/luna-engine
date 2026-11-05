@@ -1,0 +1,14 @@
+# Hot modules speak a C ABI of integers, byte ranges and JSON, and keep no state of their own
+
+Hot modules are loaded as native `cdylib`s and as `.wasm` files run by wasmi on both native and the browser. One ABI has to serve function-pointer tables and wasm imports, where pointers are offsets into a separate memory. So every host function takes only integers and `(ptr, len)` ranges, and descriptors (components, systems, capabilities) travel as JSON text, parsed once at registration. Hot modules also keep no state outside the World. There is no `save_state` hook: reload means unload the code and load it again against the same World data.
+
+## Considered options
+
+- **`#[repr(C)]` descriptor structs**: rejected. The wasm host would have to decode wasm32 struct layouts from guest memory.
+- **abi_stable / stabby / Rust `dylib`**: rejected. They cannot unload, or they pass Rust-shaped types that C and scripts cannot use.
+- **Browser-native `WebAssembly.instantiate` for web hot modules**: deferred. It is faster, but it can only be tested in a browser. wasmi gives one tested path on every target. Browser-native instantiation can be added later behind the same ABI.
+
+## Consequences
+
+- Hot-module chunk access on wasm costs a copy in and out per chunk. Native access is zero-copy.
+- Unload is cheap and safe because the World holds every piece of state.
