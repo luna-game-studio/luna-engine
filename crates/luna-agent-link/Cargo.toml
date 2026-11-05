@@ -1,0 +1,21 @@
+[package]
+name = "luna-agent-link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+luna-app = { path = "../luna-app" }
+luna-ecs = { path = "../luna-ecs" }
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "WebSocket", "MessageEvent", "CloseEvent"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+luna-mcp = { path = "../luna-mcp" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
