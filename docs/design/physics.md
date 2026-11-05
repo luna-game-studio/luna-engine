@@ -337,8 +337,9 @@ What the ECS module ticket (R9.2–R9.4) built: `crates/luna-physics-module` (th
   | `physics.apply_impulse` | mutating | `{entity, impulse, point?}` on a dynamic body → its new velocity |
   | `physics.set_velocity` | mutating | `{entity, linear?, angular?}` |
   | `physics.pause` / `physics.step` | mutating | pause or resume; run `steps` fixed steps now (with sync-in before and sync-out after) |
+  | `physics.save_state` / `physics.restore_state` | mutating | `{name?}` (slot, default `default`): save the simulation state, or roll back to it (see the state notes below) |
 
-  Not yet: `physics.shape_cast`, `physics.get_body`, `physics.save_state` / `restore_state` (state ticket), `physics.debug_draw` (debug rendering ticket). `physics.settings` of the design is `physics.set_settings`, `physics.add_body` is `physics.create_body`.
+  Not yet: `physics.shape_cast`, `physics.get_body`, `physics.debug_draw` (debug rendering ticket). `physics.settings` of the design is `physics.set_settings`, `physics.add_body` is `physics.create_body`.
 - **C API** (`crates/luna-capi/src/physics.rs`, in `include/luna.h`): `luna_physics_add_module`, `luna_physics_create_body` (`LunaPhysicsBodyDesc`), `luna_physics_remove_body`, `luna_physics_raycast` (`LunaPhysicsRayHit`), `luna_physics_set_gravity`, `luna_physics_apply_impulse`, `luna_physics_stats` (`LunaPhysicsStats`). They share `spawn_body`, `remove_body`, `apply_impulse`, `Physics::raycast` and `Physics::stats` with the capabilities. `luna-capi` now links the renderer through `luna-physics-module` (for `Transform`).
 - **Demo**: the 25 spheres are dynamic bodies on a static 80 x 1 x 80 slab, next to a pyramid of 28 boxes; two heavy linear cast balls are thrown into its sides at the start. The demo system `luna_demo.draw_bodies` gives `RigidBody` entities without a mesh (bodies an agent drops with `physics.create_body`) a cube or sphere mesh scaled to the shape. On wasm32 the same code runs on one thread.
 - **Tests**: `crates/luna-physics-module/tests/module.rs` (falling and resting, removal by despawn or component removal, rebuild, velocity and teleport input, kinematic targets, untouched sleeping bodies, exact continuation after disable/enable, fixed step accumulation and clamping, bad shape handles), `tests/caps.rs` (`check_capabilities` plus every capability, including island and contact counts), `crates/luna-capi/tests/physics.rs` and the C program `tests/c/smoke.c`, `crates/luna-demo/tests/demo.rs` (the scene's bodies, a box dropped through `physics.create_body` is drawn and lands), and `crates/luna-demo/scripts/mcp_smoke.py` over MCP.
@@ -366,7 +367,7 @@ What the characters ticket (P15) built in the `character` module: `CharacterVirt
   - Contacts and constraints are sorted with a stable sort, so ties may come out in another order than Jolt's quick sort.
   - Nothing borrows the world between calls: there is no `mSystem`, and the other characters come with each call.
 - **Known gaps**:
-  - No `SaveState` / `RestoreState` (the state slice adds them) and no debug drawing.
+  - No debug drawing. (`SaveState` / `RestoreState` came with the state ticket.)
   - The contact gathering uses `self.position` as base offset while moving (Jolt's moves with it); this only changes float rounding.
 
 ## Implementation notes: soft bodies I
@@ -443,7 +444,7 @@ What the constraints ticket (P11, P12) built: the constraint framework, every co
   - Lambda clamps take the maximum and then the minimum like Jolt's `Clamp`, so limits with min > max (a pulling CCD contact) do not panic.
 - **Known gaps**:
   - No `SetShape` on the world, so `notify_shape_changed` is only called by hand (`constraint_mut(id).notify_shape_changed(body, delta_com)`), as in Jolt's `ConstraintVsCOMChange` sample.
-  - Vehicle constraints (vehicles ticket), constraint state save/restore and serialization (state ticket), constraint debug drawing (debug ticket), and constraints on soft bodies (none in Jolt either).
+  - Vehicle constraints (vehicles ticket), constraint debug drawing (debug ticket), and constraints on soft bodies (none in Jolt either).
 
 ## ECS integration (`luna.physics`)
 
@@ -459,8 +460,8 @@ What the constraints ticket (P11, P12) built: the constraint framework, every co
   - **sync-out**: writes `Transform` and `Velocity` of active dynamic bodies, using row-range parallelism.
 - On disable, the module saves the world state into a `PhysicsSnapshot` resource. On enable, it restores the snapshot, so a disable/enable or reload continues the simulation exactly (rule 2 of `docs/design/modules.md`).
 - Capabilities:
-  - read-only: `physics.stats`, `physics.raycast`, `physics.shape_cast`, `physics.overlap`, `physics.get_body`, `physics.save_state`;
-  - mutating: `physics.add_body`, `physics.remove_body`, `physics.apply_impulse`, `physics.set_velocity`, `physics.set_gravity`, `physics.settings`, `physics.restore_state`, `physics.debug_draw`;
+  - read-only: `physics.stats`, `physics.raycast`, `physics.shape_cast`, `physics.overlap`, `physics.get_body`;
+  - mutating: `physics.add_body`, `physics.remove_body`, `physics.apply_impulse`, `physics.set_velocity`, `physics.set_gravity`, `physics.settings`, `physics.save_state`, `physics.restore_state`, `physics.debug_draw`;
   - plus character, vehicle and ragdoll capabilities in their slices.
 
 ## Implementation tasks (map tickets)
