@@ -1,0 +1,9 @@
+[package]
+name = "luna-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+luna-ecs = { path = "../luna-ecs" }
+serde_json = "1"
