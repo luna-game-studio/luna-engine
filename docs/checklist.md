@@ -64,7 +64,7 @@
 - [x] 用户形状与可注册的碰撞分派表 — #35
 - [x] 子形状 ID、缩放规则、质量属性、材质 — #34 #35
 - [ ] SoftBodyShape（软体的查询视图）— #47
-- [ ] 形状的二进制保存/恢复（全部形状，含 ID 映射）— #42（Mesh、HeightField、软体共享设置已有）
+- [x] 形状的二进制保存/恢复（全部形状，含 ID 映射）— #42
 - [ ] StaticCompound 的半精度节点 — #50
 
 ### C3 碰撞查询（P3 P6，inventory §2）
@@ -96,7 +96,7 @@
 
 ### C7 确定性、状态、序列化（P13，inventory §10.2 §10.3）
 - [x] StateRecorder（过滤器、校验模式、分段恢复），刚体、接触、约束、软体顶点的 Save/RestoreState — #42
-- [ ] 形状、约束、刚体设置、PhysicsScene 的二进制保存/恢复 — #42
+- [x] 形状、材质、组过滤器、约束设置（含 Path）、刚体与软体设置、PhysicsScene 的二进制保存/恢复 — #42
 - [x] 跨运行确定性测试（PhysicsDeterminismTests，1 与 16 线程逐步一致）— #42
 - [x] 回滚（存档、前进、恢复、重跑逐位一致）— #42
 
@@ -130,7 +130,7 @@
 
 ### C15 物理的 Agent 与 C 接口（R9.4）
 - [x] 刚体：ECS 模块、11 个 `physics.*` 能力、`luna_physics_*` C 接口、demo — #40
-- [ ] 约束、角色、软体、载具、布娃娃、头发、状态保存/恢复的能力、C 接口和 demo 场景 — #51
+- [ ] 约束、角色、软体、载具、布娃娃、头发的能力、C 接口和 demo 场景 — #51（状态保存/恢复见下，#42）
 - [ ] `physics.shape_cast`、`physics.get_body`；创建后修改 `RigidBody` 能生效；可配置的层、自由度、碰撞组 — #50
 - [x] `physics.save_state`、`physics.restore_state`，`luna_physics_save_state`、`luna_physics_restore_state` — #42
 - [ ] `physics.debug_draw` — #48
@@ -151,12 +151,10 @@
 | 没有逐叶子形状碰撞 | #39 | #50 |
 | StaticCompound 没有半精度节点 | #35 | #50 |
 | Mesh 的 convex-vs-triangle CastShape 用例和 DeepestPenetrationAtFraction0 待确认是否已镜像 | #37 | #50 |
-| 物理模块：快照存的是运行中的世界而非二进制状态 | #40 | #42 |
 | 物理模块：创建后修改 RigidBody 无效；只有两个层；没有暴露自由度、碰撞组、步数覆盖 | #40 | #50 |
 | 软体没有参与岛屿和 CCD | #39 #46 | #47 |
 | 软体内部的分组在单线程上串行求解 | #46 | #47 |
 | 高级物理功能没有 MCP 能力和 C 接口 | #41 #43 #46 | #51 |
-| 约束的 SaveState/RestoreState 与序列化 | #41 | #42 |
 | 约束步数覆盖没有专门测试 | #41 | #50 |
 
 已知且接受的偏差（不算缺口）：

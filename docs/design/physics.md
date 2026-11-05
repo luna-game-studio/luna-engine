@@ -321,7 +321,7 @@ What the ECS module ticket (R9.2–R9.4) built: `crates/luna-physics-module` (th
   - `luna.physics.step` (`Update`): adds `Time::delta_secs` to an accumulator and runs `floor(acc / fixed_dt)` fixed steps of `fixed_dt` (default 1/60 s) with `collision_steps` sub-steps (default 1), at most `max_steps_per_frame` (default 4; the rest of a long frame is dropped). Without a `Time` resource (headless Apps, the C API) every update runs one fixed step. Paused, nothing runs.
   - `luna.physics.sync_out` (`PostUpdate`): writes `Transform` translation/rotation and `Velocity` of the bodies awake now or after the previous sync-out (so a body that fell asleep gets its zero velocity once). Sleeping and static bodies are not touched, so their change ticks stay and the renderer does not upload them again. This is a serial loop over the awake bodies: the work per body is a few copies, and a parallel query would have stamped every row.
   - Anything that changes a body directly (`physics.apply_impulse`, `Physics::write_back`) copies the result back into the components, since sync-in treats the components as the truth.
-- **Disable, enable, unload**: `unload` moves `Physics` into a `PhysicsSnapshot` resource; `load` takes it back, so a disable/enable or reload continues bit for bit (tested against an uninterrupted run). Components and `PhysicsShapes` stay in the World; entities despawned while disabled lose their bodies at the next sync-in. Shortcut: the snapshot holds the live `PhysicsWorld`, not serialized state, until the state ticket adds the binary format.
+- **Disable, enable, unload**: `unload` moves `Physics` into a `PhysicsSnapshot` resource; `load` takes it back, so a disable/enable or reload continues bit for bit (tested against an uninterrupted run). Components and `PhysicsShapes` stay in the World; entities despawned while disabled lose their bodies at the next sync-in. Since the state ticket the snapshot is bytes, not the live world (see the state notes).
 - **`luna-physics` API added**: `PhysicsWorld::num_islands` and `num_contact_constraints` (of the last step that had awake bodies).
 - **Capabilities** (`physics.*`, keywords and examples for `luna_search`; each describes itself through `luna_describe`, and links here):
 
@@ -340,7 +340,7 @@ What the ECS module ticket (R9.2–R9.4) built: `crates/luna-physics-module` (th
   | `physics.save_state` / `physics.restore_state` | mutating | `{name?}` (slot, default `default`): save the simulation state, or roll back to it (see the state notes below) |
 
   Not yet: `physics.shape_cast`, `physics.get_body`, `physics.debug_draw` (debug rendering ticket). `physics.settings` of the design is `physics.set_settings`, `physics.add_body` is `physics.create_body`.
-- **C API** (`crates/luna-capi/src/physics.rs`, in `include/luna.h`): `luna_physics_add_module`, `luna_physics_create_body` (`LunaPhysicsBodyDesc`), `luna_physics_remove_body`, `luna_physics_raycast` (`LunaPhysicsRayHit`), `luna_physics_set_gravity`, `luna_physics_apply_impulse`, `luna_physics_stats` (`LunaPhysicsStats`). They share `spawn_body`, `remove_body`, `apply_impulse`, `Physics::raycast` and `Physics::stats` with the capabilities. `luna-capi` now links the renderer through `luna-physics-module` (for `Transform`).
+- **C API** (`crates/luna-capi/src/physics.rs`, in `include/luna.h`): `luna_physics_add_module`, `luna_physics_create_body` (`LunaPhysicsBodyDesc`), `luna_physics_remove_body`, `luna_physics_raycast` (`LunaPhysicsRayHit`), `luna_physics_set_gravity`, `luna_physics_apply_impulse`, `luna_physics_stats` (`LunaPhysicsStats`), and since the state ticket `luna_physics_save_state` / `luna_physics_restore_state`. They share `spawn_body`, `remove_body`, `apply_impulse`, `Physics::raycast` and `Physics::stats` with the capabilities. `luna-capi` now links the renderer through `luna-physics-module` (for `Transform`).
 - **Demo**: the 25 spheres are dynamic bodies on a static 80 x 1 x 80 slab, next to a pyramid of 28 boxes; two heavy linear cast balls are thrown into its sides at the start. The demo system `luna_demo.draw_bodies` gives `RigidBody` entities without a mesh (bodies an agent drops with `physics.create_body`) a cube or sphere mesh scaled to the shape. On wasm32 the same code runs on one thread.
 - **Tests**: `crates/luna-physics-module/tests/module.rs` (falling and resting, removal by despawn or component removal, rebuild, velocity and teleport input, kinematic targets, untouched sleeping bodies, exact continuation after disable/enable, fixed step accumulation and clamping, bad shape handles), `tests/caps.rs` (`check_capabilities` plus every capability, including island and contact counts), `crates/luna-capi/tests/physics.rs` and the C program `tests/c/smoke.c`, `crates/luna-demo/tests/demo.rs` (the scene's bodies, a box dropped through `physics.create_body` is drawn and lands), and `crates/luna-demo/scripts/mcp_smoke.py` over MCP.
 
@@ -445,6 +445,80 @@ What the constraints ticket (P11, P12) built: the constraint framework, every co
 - **Known gaps**:
   - No `SetShape` on the world, so `notify_shape_changed` is only called by hand (`constraint_mut(id).notify_shape_changed(body, delta_com)`), as in Jolt's `ConstraintVsCOMChange` sample.
   - Vehicle constraints (vehicles ticket), constraint debug drawing (debug ticket), and constraints on soft bodies (none in Jolt either).
+
+## Implementation notes: state, serialization, buoyancy
+
+What the determinism, state, serialization and buoyancy ticket (P13, P14) built. It follows Jolt master.
+
+- **Streams** (`stream`): `StreamOut` and `StreamIn` are object-safe byte sinks and sources (little endian). `StreamValue` types write themselves and read back in place (`out.write(&v)`, `inp.read(&mut v)`): primitives, `bool`, arrays, `Vec`, `String`, `Vec3`/`Vec3A` (3 floats), `DVec3`, `Vec4`, `Quat`, `Mat3A`, `Mat4`, `BodyId`, `SubShapeId`, the constraint parts and the spring and motor types. `Vec<u8>` is a `StreamOut`; `StreamReader` reads a slice. A reader that runs out of data fails, keeps the value and keeps failing, so restores check `is_failed()` once. Lengths are read element by element, so corrupt data cannot allocate more than the stream holds.
+- **State recording** (`state`):
+  - `StateRecorder` is the in-memory stream (`data` / `from_data`, `rewind`, `clear`, `is_equal`). `StateRecorderState` is the bit set `GLOBAL | BODIES | CONTACTS | CONSTRAINTS` (`ALL`). `StateRecorderFilter` picks the bodies, constraints and contacts to save and the contacts to restore. `set_is_last_part(false)` restores a state in parts.
+  - Validating mode keeps the first difference as a `StateMismatch` (offset, current bytes, recorded bytes) and restores the recorded value. A world restore saves the current state with the same flags and compares the bytes before restoring. Values read in place (characters, user data) are compared one by one.
+  - `PhysicsWorld::save_state(recorder, state, filter)` / `restore_state(recorder, filter) -> bool` write the flags, then:
+    - global: the previous step's delta time and gravity;
+    - bodies: every body in the broadphase in slot order, with id, awake flag, center of mass position and rotation, velocities, accumulated force and torque, sleep test offset, spheres and timer, allow sleeping, and for soft bodies the vertices, rod rotations and bounds;
+    - contacts and constraints, below.
+  - Restoring a body recomputes its bounds, and the last part tells the broadphase. A body that was awake or asleep is put on or taken off the active list without touching its restored velocities and sleep timer and without activation callbacks. `save_body_state` / `restore_body_state` do one body. A recording that names a missing body or constraint, or is cut off, returns false.
+  - **Contact cache**: the cache the next step reads. Body pairs come sorted by body ids, each with the relative transform the body pair skip compares against. Each pair's manifolds come sorted by sub shape ids, with the normal, the friction and angular friction impulses, and every point's local positions and normal impulse. The CCD contacts follow. A restore fills the write cache, and the last part turns it into the read cache. Sorting makes the bytes independent of insertion order, so a state restored in parts saves the same bytes as the original.
+  - **Constraints**: `Constraint::save_state` / `restore_state` are provided methods that cover the enabled flag. Every joint writes Jolt's fields through the `constraint_state!` macro: the accumulated impulse of every part, motor states and targets, the normals kept from the last step (distance, cone, pulley), and for the path its friction, motor settings, target and current fraction.
+  - **Characters**: `CharacterBase::save_state` covers the ground state, body, sub shape, position, normal and velocity; material and user data come back as defaults. `CharacterVirtual::save_state` adds position, rotation, velocity, the last time step, the hits-exceeded flag and the contacts that had a collision. `Character::save_state` is the base, since its body is in the world state. Save characters into the same recorder after the world.
+  - Only simulation state is recorded. Settings, shapes and the set of bodies and constraints must be the same on restore.
+- **Determinism and rollback**: save, step k frames, restore, step again gives bit-identical bodies, on 1 or 8 threads, with bodies falling asleep in between. The step does not depend on the order of the active list (contacts sort by key, islands are independent, CCD resolves by fraction and id) or on the order of the cache vectors.
+- **Binary serialization** (`serialize`, `shape::serialize`, `scene`):
+  - Every save takes a `StreamOut`, every restore a `StreamIn` and returns `Result<_, RestoreError>`.
+  - Polymorphic objects are tagged:
+    - shapes by their sub type, restored through a registry that user shapes join with `register_shape_serializer`;
+    - materials, group filters and paths by a `type_name()`, with `register_material_type`, `register_group_filter_type` and `register_path_type`. `PhysicsMaterialSimple`, `GroupFilterTable` and `PathConstraintPathHermite` are registered by default.
+  - **Shapes**: `save_binary_state`, `save_sub_shape_state` / `restore_sub_shape_state` and `save_material_state` / `restore_material_state` on `dyn Shape`. `save_shape_with_children` / `restore_shape_with_children` write each shared shape and material once, through `ShapeToIdMap` / `MaterialToIdMap` and the restore lists. Every built-in shape is covered. Compounds keep their trees as saved; mesh and height field write their packed buffers.
+  - **Settings**: `BodyCreationSettings` and `SoftBodyCreationSettings` have `save_binary_state` / `restore_binary_state` and `save_with_children` / `restore_with_children`, which include the shape, materials, group filter and shared settings maps. `SoftBodySharedSettings::save_with_materials`. `AnyConstraintSettings` is an enum over the 12 joint settings with `save_binary_state` / `restore_binary_state` and `from_constraint`.
+  - **`PhysicsScene`**: bodies, soft bodies and `ConnectedConstraint`s that name body indices or `FIXED_TO_WORLD`. Methods: `from_physics_world`, `create_bodies`, `fix_invalid_scales`, `save_binary_state` and `restore_from_binary_state`.
+- **Buoyancy**:
+  - `Shape::submerged_volume(com_transform, scale, surface) -> SubmergedVolume { total_volume, submerged_volume, center_of_buoyancy }`:
+    - convex shapes clip their scaled local bounds, Jolt's approximation;
+    - the sphere computes the cap exactly;
+    - the convex hull clips its real faces with `PolyhedronSubmergedVolumeCalculator`, which is public for user shapes;
+    - the triangle has no volume;
+    - decorated shapes forward with their transform and scale, and compounds add up their children;
+    - mesh, height field and plane report 0.
+  - `Body::submerged_volume`, `Body::apply_buoyancy_impulse` and `apply_buoyancy_impulse_with_volume` follow Jolt's formulas, including the quadratic linear drag, the angular drag and both clamps. `PhysicsWorld::apply_buoyancy_impulse` wakes the body, or restarts its sleep timer, when it applies an impulse.
+- **ECS module**:
+  - `physics.save_state` / `physics.restore_state` use named slots in `PhysicsSavedStates`, which is World data.
+  - `luna_physics_module::save_state` / `restore_state` work on bytes. A restore writes every body's pose and velocity back into its entity.
+  - The C functions are `luna_physics_save_state(app, LunaBuf*)` and `luna_physics_restore_state(app, data, len)`.
+  - `PhysicsSnapshot`, the disabled-module state, holds bytes: every body's id, its creation settings (with children) and its exact inverse mass and inertia, then the world state. Rebuilding mass properties from settings would invert the inertia twice and lose bits. `load` recreates the bodies with their ids and restores the state, so the run continues bit for bit. `MotionProperties::set_inverse_mass` and `set_local_space_inverse_inertia` were added for this.
+- **Tests**:
+  - Mirrored from Jolt, all passing:
+    - `PhysicsTests`: `TestSelectiveStateSaveAndRestore` (both modes) and `TestMultiPartRestoreState`.
+    - `PhysicsDeterminismTests`: all three (discrete, linear cast and constrained grids), comparing 1 and 16 threads after every step for 5 s.
+    - `SoftBodyTests`: `TestSoftBodySaveRestoreState`, without skinning.
+    - `ConvexHullShapeTests`: save/restore and the submerged volume.
+    - `ShapeTests`: `TestSaveMeshShape` and `TestGetSubmergedVolume` (all 18 cases).
+  - Further tests:
+    - rollback of the busy scene (chains, CCD, sleeping) on 1 and 8 threads;
+    - validating restores, which find nothing after a deterministic rerun and report a changed velocity;
+    - every joint type with motors resuming bit for bit, and failing without the constraint state;
+    - motor states and targets restored;
+    - `CharacterVirtual` pushing a box resuming bit for bit, and a `Character` restoring its ground;
+    - round trips of every shape, material, group filter, body and soft body settings, constraint settings and scene;
+    - a world built from a restored scene stepping bit-identically to the original;
+    - floating boxes, spheres and tetrahedra at the draft their density gives;
+    - the Boat sample righting itself.
+  - Checked against a build of Jolt master:
+    - submerged volumes and centers of buoyancy of 7 shapes on an oblique surface agree to about 1e-6;
+    - a box tumbling in a current for 300 steps follows Jolt's trajectory to 6–7 digits.
+- **Deviations from Jolt**:
+  - The byte formats are not Jolt's, and they are tied to the build (`RVec3` and `ObjectLayer` follow the feature flags).
+  - Validation compares the whole state bytes first, instead of each read.
+  - The contact cache saves manifolds in sorted order, so after a restore a pair's manifolds sit in that order rather than insertion order. This changes only the order of callbacks.
+  - `EmptyShape` also saves its center of mass. With-children saves always write shapes and group filters.
+  - `from_physics_world` skips path constraints, which cannot give back their settings (Jolt asserts there).
+  - The buoyancy acceptance scenes give the bodies some linear damping. With Jolt's sample drag alone, light bodies keep bobbing for a long time.
+- **Known gaps**:
+  - Soft body skin state is not saved: there is no skinning yet.
+  - `fix_invalid_scales` only reports invalid scales.
+  - User and vehicle constraint settings cannot be serialized.
+  - A restore checks headers and enum values, but not the inner indices of hulls, meshes and height fields. Corrupt data there can panic when first used.
+  - Soft bodies get no buoyancy, since there is no soft body shape yet.
 
 ## ECS integration (`luna.physics`)
 
