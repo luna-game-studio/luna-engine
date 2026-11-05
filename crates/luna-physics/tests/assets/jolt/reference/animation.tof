@@ -1,0 +1,40 @@
+TOS 1.00
+
+declare SkeletalAnimation 2
+  mAnimatedJoints array instance SkeletalAnimation::AnimatedJoint 
+  mIsLooping bool
+
+declare SkeletalAnimation::AnimatedJoint 2
+  mJointName string
+  mKeyframes array instance SkeletalAnimation::Keyframe 
+
+declare SkeletalAnimation::Keyframe 3
+  mRotation quat
+  mTranslation vec3
+  mTime float
+
+object SkeletalAnimation 00000001
+  2
+      "Root"
+      3
+          0 0 0 1
+          0 0 0
+          0
+          0 0.0998334214 0 0.995004177
+          0.100000001 0 0
+          0.5
+          0 0.198669329 0 0.980066597
+          0.200000003 0 0
+          1
+      "Arm"
+      3
+          0 0.47942555 0 0.87758255
+          0 1 0
+          0
+          0 0.564642489 0 0.825335622
+          0.100000001 1 0
+          0.5
+          0 0.64421767 0 0.764842212
+          0.200000003 1 0
+          1
+  false

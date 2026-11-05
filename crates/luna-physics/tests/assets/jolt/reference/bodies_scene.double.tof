@@ -1,0 +1,968 @@
+TOS 1.00
+
+declare PhysicsScene 3
+  mBodies array instance BodyCreationSettings 
+  mConstraints array instance PhysicsScene::ConnectedConstraint 
+  mSoftBodies array instance SoftBodyCreationSettings 
+
+declare BodyCreationSettings 30
+  mPosition dvec3
+  mRotation quat
+  mLinearVelocity vec3
+  mAngularVelocity vec3
+  mUserData uint64
+  mShape instance ShapeSettings 
+  mCollisionGroup instance CollisionGroup 
+  mObjectLayer uint32
+  mMotionType uint32
+  mAllowedDOFs uint32
+  mAllowDynamicOrKinematic bool
+  mIsSensor bool
+  mSensorDetectsStatic bool
+  mUseManifoldReduction bool
+  mApplyGyroscopicForce bool
+  mMotionQuality uint32
+  mEnhancedInternalEdgeRemoval bool
+  mAllowSleeping bool
+  mFriction float
+  mRestitution float
+  mLinearDamping float
+  mAngularDamping float
+  mMaxLinearVelocity float
+  mMaxAngularVelocity float
+  mGravityFactor float
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mOverrideMassProperties uint32
+  mInertiaMultiplier float
+  mMassPropertiesOverride instance MassProperties 
+
+declare PhysicsScene::ConnectedConstraint 3
+  mSettings instance TwoBodyConstraintSettings 
+  mBody1 uint32
+  mBody2 uint32
+
+declare SoftBodyCreationSettings 18
+  mSettings instance SoftBodySharedSettings 
+  mPosition dvec3
+  mRotation quat
+  mUserData uint64
+  mObjectLayer uint32
+  mCollisionGroup instance CollisionGroup 
+  mNumIterations uint32
+  mLinearDamping float
+  mMaxLinearVelocity float
+  mRestitution float
+  mFriction float
+  mPressure float
+  mGravityFactor float
+  mVertexRadius float
+  mUpdatePosition bool
+  mMakeRotationIdentity bool
+  mAllowSleeping bool
+  mFacesDoubleSided bool
+
+declare ShapeSettings 1
+  mUserData uint64
+
+declare CollisionGroup 3
+  mGroupFilter instance GroupFilter 
+  mGroupID uint32
+  mSubGroupID uint32
+
+declare MassProperties 2
+  mMass float
+  mInertia mat44
+
+declare TwoBodyConstraintSettings 6
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+
+declare SoftBodySharedSettings 11
+  mVertices array instance SoftBodySharedSettings::Vertex 
+  mFaces array instance SoftBodySharedSettings::Face 
+  mEdgeConstraints array instance SoftBodySharedSettings::Edge 
+  mDihedralBendConstraints array instance SoftBodySharedSettings::DihedralBend 
+  mVolumeConstraints array instance SoftBodySharedSettings::Volume 
+  mSkinnedConstraints array instance SoftBodySharedSettings::Skinned 
+  mInvBindMatrices array instance SoftBodySharedSettings::InvBind 
+  mLRAConstraints array instance SoftBodySharedSettings::LRA 
+  mRodStretchShearConstraints array instance SoftBodySharedSettings::RodStretchShear 
+  mRodBendTwistConstraints array instance SoftBodySharedSettings::RodBendTwist 
+  mMaterials array instance PhysicsMaterial 
+
+declare GroupFilter 0
+
+declare SoftBodySharedSettings::Vertex 3
+  mPosition float3
+  mVelocity float3
+  mInvMass float
+
+declare SoftBodySharedSettings::Face 2
+  mVertex array uint32
+  mMaterialIndex uint32
+
+declare SoftBodySharedSettings::Edge 3
+  mVertex array uint32
+  mRestLength float
+  mCompliance float
+
+declare SoftBodySharedSettings::DihedralBend 3
+  mVertex array uint32
+  mCompliance float
+  mInitialAngle float
+
+declare SoftBodySharedSettings::Volume 3
+  mVertex array uint32
+  mSixRestVolume float
+  mCompliance float
+
+declare SoftBodySharedSettings::Skinned 5
+  mVertex uint32
+  mWeights array instance SoftBodySharedSettings::SkinWeight 
+  mMaxDistance float
+  mBackStopDistance float
+  mBackStopRadius float
+
+declare SoftBodySharedSettings::InvBind 2
+  mJointIndex uint32
+  mInvBind mat44
+
+declare SoftBodySharedSettings::LRA 2
+  mVertex array uint32
+  mMaxDistance float
+
+declare SoftBodySharedSettings::RodStretchShear 5
+  mVertex array uint32
+  mLength float
+  mInvMass float
+  mCompliance float
+  mBishop quat
+
+declare SoftBodySharedSettings::RodBendTwist 3
+  mRod array uint32
+  mCompliance float
+  mOmega0 quat
+
+declare PhysicsMaterial 0
+
+declare SoftBodySharedSettings::SkinWeight 2
+  mInvBindIndex uint32
+  mWeight float
+
+object PhysicsScene 00000001
+  15
+      0 2 1234.56789
+      0 0 0 1
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1000
+      00000002
+        00000003
+        3
+        0
+      1
+      0
+      63
+      false
+      false
+      false
+      true
+      false
+      1
+      false
+      true
+      0.300000012
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      2
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      0.5 3 1235.56789
+      0 0.0353406072 0.0353406072 0.998750269
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1001
+      00000004
+        00000003
+        3
+        1
+      1
+      1
+      35
+      true
+      false
+      false
+      true
+      false
+      0
+      false
+      true
+      0.310000002
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      0
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      1 4 1236.56789
+      0 0.0705928877 0.0705928877 0.995004177
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1002
+      00000005
+        00000003
+        3
+        2
+      1
+      2
+      63
+      false
+      true
+      false
+      true
+      false
+      1
+      false
+      true
+      0.320000023
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      0
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      1.5 5 1237.56789
+      0 0.105668724 0.105668724 0.988771081
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1003
+      00000006
+        00000003
+        3
+        0
+      1
+      0
+      63
+      true
+      false
+      true
+      true
+      false
+      0
+      false
+      true
+      0.330000013
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      2
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      2 6 1238.56789
+      0 0.140480429 0.140480429 0.980066597
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1004
+      00000007
+        00000003
+        3
+        1
+      1
+      1
+      63
+      false
+      false
+      false
+      false
+      false
+      1
+      false
+      true
+      0.340000004
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      0
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      2.5 7 1239.56789
+      0 0.174941018 0.174941018 0.968912423
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1005
+      00000008
+        00000003
+        3
+        2
+      1
+      2
+      63
+      true
+      false
+      false
+      true
+      true
+      0
+      false
+      true
+      0.350000024
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      0
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      3 8 1240.56789
+      0 0.208964348 0.208964348 0.955336511
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1006
+      00000009
+        00000003
+        3
+        0
+      1
+      0
+      63
+      false
+      false
+      false
+      true
+      false
+      1
+      true
+      true
+      0.360000014
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      2
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      4 10 1242.56789
+      0 0.275360346 0.275360346 0.921060979
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1008
+      0000000A
+        00000003
+        3
+        2
+      1
+      0
+      63
+      false
+      false
+      false
+      true
+      false
+      1
+      false
+      true
+      0.379999995
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      0
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      4.5 11 1243.56789
+      0 0.30756709 0.30756709 0.900447071
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1009
+      0000000B
+        00000003
+        3
+        0
+      1
+      0
+      63
+      true
+      false
+      false
+      true
+      false
+      0
+      false
+      true
+      0.390000015
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      2
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      6 14 1246.56789
+      0 0.399262518 0.399262518 0.825335622
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1012
+      0000000C
+        00000003
+        3
+        0
+      1
+      0
+      63
+      false
+      false
+      false
+      true
+      false
+      1
+      false
+      true
+      0.420000017
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      2
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      6.5 15 1247.56789
+      0 0.427931458 0.427931458 0.796083808
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1013
+      0000000D
+        00000003
+        3
+        1
+      1
+      1
+      63
+      true
+      false
+      false
+      true
+      false
+      0
+      false
+      true
+      0.430000007
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      0
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      7 16 1248.56789
+      0 0.455530673 0.455530673 0.764842212
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1014
+      0000000E
+        00000003
+        3
+        2
+      1
+      2
+      63
+      false
+      false
+      false
+      true
+      false
+      1
+      false
+      true
+      0.439999998
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      0
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      7.5 17 1249.56789
+      0 0.48199138 0.48199138 0.731688857
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1015
+      0000000F
+        00000003
+        3
+        0
+      1
+      0
+      63
+      true
+      false
+      false
+      true
+      false
+      0
+      false
+      true
+      0.449999988
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      2
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      8 18 1250.56789
+      0 0.507247329 0.507247329 0.696706712
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1016
+      00000002
+        00000003
+        3
+        1
+      1
+      1
+      63
+      false
+      false
+      false
+      true
+      false
+      1
+      false
+      true
+      0.460000008
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      0
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+      8.5 19 1251.56789
+      0 0.531235456 0.531235456 0.659983099
+      1 2 3
+      -0.100000001 0.200000003 0.300000012
+      1017
+      00000010
+        00000003
+        3
+        2
+      1
+      2
+      63
+      true
+      false
+      false
+      true
+      false
+      0
+      false
+      true
+      0.470000029
+      0.100000001
+      0.0700000003
+      0.0799999982
+      200
+      30
+      0.899999976
+      2
+      3
+      0
+      1.5
+        5
+        1 0 0 0 0 2 0 0 0 0 3 0 0 0 0 1
+  1
+      00000011
+      1
+      2
+  0
+
+declare SphereShapeSettings 4
+  mUserData uint64
+  mDensity float
+  mMaterial instance PhysicsMaterial 
+  mRadius float
+
+object SphereShapeSettings 00000002
+  81985529216486895
+  1234.5
+  00000012
+  0.5
+
+declare GroupFilterTable 2
+  mNumSubGroups uint32
+  mTable array uint8
+
+object GroupFilterTable 00000003
+  3
+  1
+    254
+
+declare BoxShapeSettings 5
+  mUserData uint64
+  mDensity float
+  mMaterial instance PhysicsMaterial 
+  mHalfExtent vec3
+  mConvexRadius float
+
+object BoxShapeSettings 00000004
+  0
+  1000
+  00000013
+  1 2 3
+  0.0500000007
+
+declare CapsuleShapeSettings 5
+  mUserData uint64
+  mDensity float
+  mMaterial instance PhysicsMaterial 
+  mRadius float
+  mHalfHeightOfCylinder float
+
+object CapsuleShapeSettings 00000005
+  0
+  1000
+  00000012
+  0.25
+  0.75
+
+declare TaperedCapsuleShapeSettings 6
+  mUserData uint64
+  mDensity float
+  mMaterial instance PhysicsMaterial 
+  mHalfHeightOfTaperedCylinder float
+  mTopRadius float
+  mBottomRadius float
+
+object TaperedCapsuleShapeSettings 00000006
+  0
+  1000
+  00000000
+  0.600000024
+  0.300000012
+  0.200000003
+
+declare CylinderShapeSettings 6
+  mUserData uint64
+  mDensity float
+  mMaterial instance PhysicsMaterial 
+  mHalfHeight float
+  mRadius float
+  mConvexRadius float
+
+object CylinderShapeSettings 00000007
+  0
+  1000
+  00000000
+  0.800000012
+  0.400000006
+  0.0199999996
+
+declare TaperedCylinderShapeSettings 7
+  mUserData uint64
+  mDensity float
+  mMaterial instance PhysicsMaterial 
+  mHalfHeight float
+  mTopRadius float
+  mBottomRadius float
+  mConvexRadius float
+
+object TaperedCylinderShapeSettings 00000008
+  0
+  1000
+  00000000
+  0.699999988
+  0.300000012
+  0.5
+  0.00999999978
+
+declare TriangleShapeSettings 7
+  mUserData uint64
+  mDensity float
+  mMaterial instance PhysicsMaterial 
+  mV1 vec3
+  mV2 vec3
+  mV3 vec3
+  mConvexRadius float
+
+object TriangleShapeSettings 00000009
+  0
+  1000
+  00000000
+  0 0 0
+  1 0 0
+  0 1 0
+  0.00999999978
+
+declare PlaneShapeSettings 4
+  mUserData uint64
+  mPlane instance Plane 
+  mMaterial instance PhysicsMaterial 
+  mHalfExtent float
+
+declare Plane 1
+  mNormalAndConstant vec4
+
+object PlaneShapeSettings 0000000A
+  0
+    0 0.707106769 0.707106769 -2
+  00000013
+  50
+
+declare EmptyShapeSettings 2
+  mUserData uint64
+  mCenterOfMass vec3
+
+object EmptyShapeSettings 0000000B
+  0
+  1 2 3
+
+declare RotatedTranslatedShapeSettings 4
+  mUserData uint64
+  mInnerShape instance ShapeSettings 
+  mPosition vec3
+  mRotation quat
+
+object RotatedTranslatedShapeSettings 0000000C
+  0
+  00000004
+  0.5 0 0
+  0 0 0.149438143 0.988771081
+
+declare ScaledShapeSettings 3
+  mUserData uint64
+  mInnerShape instance ShapeSettings 
+  mScale vec3
+
+object ScaledShapeSettings 0000000D
+  0
+  00000005
+  2 2 2
+
+declare OffsetCenterOfMassShapeSettings 3
+  mUserData uint64
+  mInnerShape instance ShapeSettings 
+  mOffset vec3
+
+object OffsetCenterOfMassShapeSettings 0000000E
+  0
+  00000002
+  0.100000001 0.200000003 0.300000012
+
+declare MutableCompoundShapeSettings 2
+  mUserData uint64
+  mSubShapes array instance CompoundShapeSettings::SubShapeSettings 
+
+declare CompoundShapeSettings::SubShapeSettings 4
+  mShape instance ShapeSettings 
+  mPosition vec3
+  mRotation quat
+  mUserData uint32
+
+object MutableCompoundShapeSettings 0000000F
+  0
+  2
+      00000002
+      1 0 0
+      0 0 0 1
+      3
+      00000004
+      -1 0 0
+      0.47942555 0 0 0.87758255
+      4
+
+declare StaticCompoundShapeSettings 2
+  mUserData uint64
+  mSubShapes array instance CompoundShapeSettings::SubShapeSettings 
+
+object StaticCompoundShapeSettings 00000010
+  0
+  2
+      00000014
+      1 0 0
+      0 0 0 1
+      0
+      00000015
+      -1 0.25 0
+      0 0 0.247403964 0.968912423
+      9
+
+declare HingeConstraintSettings 18
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mPoint1 dvec3
+  mHingeAxis1 vec3
+  mNormalAxis1 vec3
+  mPoint2 dvec3
+  mHingeAxis2 vec3
+  mNormalAxis2 vec3
+  mLimitsMin float
+  mLimitsMax float
+  mLimitsSpringSettings instance SpringSettings 
+  mMaxFrictionTorque float
+  mMotorSettings instance MotorSettings 
+
+declare SpringSettings 3
+  mMode uint32
+  mFrequency float
+  mDamping float
+
+declare MotorSettings 7
+  mSpringMode uint32
+  mFrequency float
+  mDamping float
+  mMinForceLimit float
+  mMaxForceLimit float
+  mMinTorqueLimit float
+  mMaxTorqueLimit float
+
+object HingeConstraintSettings 00000011
+  false
+  0.310000002
+  8
+  3
+  4
+  100
+  1
+  0.25 1.5 1234.5
+  0 1 0
+  1 0 0
+  0.25 1.5 1234.5
+  0 1 0
+  1 0 0
+  -3.14159274
+  3.14159274
+    0
+    0
+    0
+  0
+    0
+    2
+    1
+    -3.40282347e+38
+    3.40282347e+38
+    -3.40282347e+38
+    3.40282347e+38
+
+declare PhysicsMaterialSimple 2
+  mDebugName string
+  mDebugColor instance Color 
+
+declare Color 4
+  r uint8
+  g uint8
+  b uint8
+  a uint8
+
+object PhysicsMaterialSimple 00000012
+  "Mat1"
+    10
+    20
+    30
+    40
+
+object PhysicsMaterialSimple 00000013
+  "Mat \"two\"\n\tescaped \\"
+    250
+    0
+    5
+    255
+
+object BoxShapeSettings 00000014
+  0
+  1000
+  00000000
+  0.5 0.25 0.125
+  0.0500000007
+
+object BoxShapeSettings 00000015
+  0
+  1000
+  00000000
+  0.5 0.25 0.125
+  0.0500000007

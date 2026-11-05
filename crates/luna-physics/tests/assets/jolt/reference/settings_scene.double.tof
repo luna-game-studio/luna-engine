@@ -1,0 +1,905 @@
+TOS 1.00
+
+declare PhysicsScene 3
+  mBodies array instance BodyCreationSettings 
+  mConstraints array instance PhysicsScene::ConnectedConstraint 
+  mSoftBodies array instance SoftBodyCreationSettings 
+
+declare BodyCreationSettings 30
+  mPosition dvec3
+  mRotation quat
+  mLinearVelocity vec3
+  mAngularVelocity vec3
+  mUserData uint64
+  mShape instance ShapeSettings 
+  mCollisionGroup instance CollisionGroup 
+  mObjectLayer uint32
+  mMotionType uint32
+  mAllowedDOFs uint32
+  mAllowDynamicOrKinematic bool
+  mIsSensor bool
+  mSensorDetectsStatic bool
+  mUseManifoldReduction bool
+  mApplyGyroscopicForce bool
+  mMotionQuality uint32
+  mEnhancedInternalEdgeRemoval bool
+  mAllowSleeping bool
+  mFriction float
+  mRestitution float
+  mLinearDamping float
+  mAngularDamping float
+  mMaxLinearVelocity float
+  mMaxAngularVelocity float
+  mGravityFactor float
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mOverrideMassProperties uint32
+  mInertiaMultiplier float
+  mMassPropertiesOverride instance MassProperties 
+
+declare PhysicsScene::ConnectedConstraint 3
+  mSettings instance TwoBodyConstraintSettings 
+  mBody1 uint32
+  mBody2 uint32
+
+declare SoftBodyCreationSettings 18
+  mSettings instance SoftBodySharedSettings 
+  mPosition dvec3
+  mRotation quat
+  mUserData uint64
+  mObjectLayer uint32
+  mCollisionGroup instance CollisionGroup 
+  mNumIterations uint32
+  mLinearDamping float
+  mMaxLinearVelocity float
+  mRestitution float
+  mFriction float
+  mPressure float
+  mGravityFactor float
+  mVertexRadius float
+  mUpdatePosition bool
+  mMakeRotationIdentity bool
+  mAllowSleeping bool
+  mFacesDoubleSided bool
+
+declare ShapeSettings 1
+  mUserData uint64
+
+declare CollisionGroup 3
+  mGroupFilter instance GroupFilter 
+  mGroupID uint32
+  mSubGroupID uint32
+
+declare MassProperties 2
+  mMass float
+  mInertia mat44
+
+declare TwoBodyConstraintSettings 6
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+
+declare SoftBodySharedSettings 11
+  mVertices array instance SoftBodySharedSettings::Vertex 
+  mFaces array instance SoftBodySharedSettings::Face 
+  mEdgeConstraints array instance SoftBodySharedSettings::Edge 
+  mDihedralBendConstraints array instance SoftBodySharedSettings::DihedralBend 
+  mVolumeConstraints array instance SoftBodySharedSettings::Volume 
+  mSkinnedConstraints array instance SoftBodySharedSettings::Skinned 
+  mInvBindMatrices array instance SoftBodySharedSettings::InvBind 
+  mLRAConstraints array instance SoftBodySharedSettings::LRA 
+  mRodStretchShearConstraints array instance SoftBodySharedSettings::RodStretchShear 
+  mRodBendTwistConstraints array instance SoftBodySharedSettings::RodBendTwist 
+  mMaterials array instance PhysicsMaterial 
+
+declare GroupFilter 0
+
+declare SoftBodySharedSettings::Vertex 3
+  mPosition float3
+  mVelocity float3
+  mInvMass float
+
+declare SoftBodySharedSettings::Face 2
+  mVertex array uint32
+  mMaterialIndex uint32
+
+declare SoftBodySharedSettings::Edge 3
+  mVertex array uint32
+  mRestLength float
+  mCompliance float
+
+declare SoftBodySharedSettings::DihedralBend 3
+  mVertex array uint32
+  mCompliance float
+  mInitialAngle float
+
+declare SoftBodySharedSettings::Volume 3
+  mVertex array uint32
+  mSixRestVolume float
+  mCompliance float
+
+declare SoftBodySharedSettings::Skinned 5
+  mVertex uint32
+  mWeights array instance SoftBodySharedSettings::SkinWeight 
+  mMaxDistance float
+  mBackStopDistance float
+  mBackStopRadius float
+
+declare SoftBodySharedSettings::InvBind 2
+  mJointIndex uint32
+  mInvBind mat44
+
+declare SoftBodySharedSettings::LRA 2
+  mVertex array uint32
+  mMaxDistance float
+
+declare SoftBodySharedSettings::RodStretchShear 5
+  mVertex array uint32
+  mLength float
+  mInvMass float
+  mCompliance float
+  mBishop quat
+
+declare SoftBodySharedSettings::RodBendTwist 3
+  mRod array uint32
+  mCompliance float
+  mOmega0 quat
+
+declare PhysicsMaterial 0
+
+declare SoftBodySharedSettings::SkinWeight 2
+  mInvBindIndex uint32
+  mWeight float
+
+object PhysicsScene 00000001
+  0
+  12
+      00000002
+      0
+      1
+      00000003
+      1
+      2
+      00000004
+      2
+      3
+      00000005
+      0
+      1
+      00000006
+      1
+      2
+      00000007
+      2
+      4294967295
+      00000008
+      0
+      1
+      00000009
+      1
+      2
+      0000000A
+      2
+      3
+      0000000B
+      0
+      1
+      0000000C
+      1
+      2
+      0000000D
+      2
+      3
+  2
+      0000000E
+      1 2 1234.56789
+      0 0 0.0499791689 0.998750269
+      77
+      1
+        0000000F
+        5
+        0
+      9
+      0.200000003
+      100
+      0.300000012
+      0.600000024
+      10
+      0.5
+      0.00999999978
+      false
+      false
+      false
+      true
+      0000000E
+      1 2 1235.56789
+      0 0 0.0499791689 0.998750269
+      78
+      2
+        0000000F
+        5
+        1
+      9
+      0.200000003
+      100
+      0.300000012
+      0.600000024
+      10
+      0.5
+      0.00999999978
+      false
+      false
+      false
+      true
+
+declare PointConstraintSettings 9
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mPoint1 dvec3
+  mPoint2 dvec3
+
+object PointConstraintSettings 00000002
+  true
+  0.300000012
+  7
+  3
+  4
+  99
+  0
+  1.25 2.5 3.75
+  4 5 1234.56789
+
+declare DistanceConstraintSettings 14
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mPoint1 dvec3
+  mPoint2 dvec3
+  mMinDistance float
+  mMaxDistance float
+  mSpringMode uint32
+  mFrequency float
+  mDamping float
+
+object DistanceConstraintSettings 00000003
+  false
+  0.310000002
+  8
+  3
+  4
+  100
+  1
+  1 0 0
+  0 1 0
+  0.5
+  2
+  1
+  100
+  0.5
+
+declare FixedConstraintSettings 14
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mAutoDetectPoint bool
+  mPoint1 dvec3
+  mAxisX1 vec3
+  mAxisY1 vec3
+  mPoint2 dvec3
+  mAxisX2 vec3
+  mAxisY2 vec3
+
+object FixedConstraintSettings 00000004
+  true
+  0.320000023
+  9
+  3
+  4
+  101
+  1
+  true
+  1 2 3
+  0 1 0
+  -1 0 0
+  3 2 1
+  0 0 1
+  0 1 0
+
+declare HingeConstraintSettings 18
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mPoint1 dvec3
+  mHingeAxis1 vec3
+  mNormalAxis1 vec3
+  mPoint2 dvec3
+  mHingeAxis2 vec3
+  mNormalAxis2 vec3
+  mLimitsMin float
+  mLimitsMax float
+  mLimitsSpringSettings instance SpringSettings 
+  mMaxFrictionTorque float
+  mMotorSettings instance MotorSettings 
+
+declare SpringSettings 3
+  mMode uint32
+  mFrequency float
+  mDamping float
+
+declare MotorSettings 7
+  mSpringMode uint32
+  mFrequency float
+  mDamping float
+  mMinForceLimit float
+  mMaxForceLimit float
+  mMinTorqueLimit float
+  mMaxTorqueLimit float
+
+object HingeConstraintSettings 00000005
+  false
+  0.330000013
+  10
+  3
+  4
+  102
+  1
+  0.5 0 0
+  0 0 1
+  1 0 0
+  0 0.5 0
+  0 1 0
+  0 0 1
+  -1
+  1.5
+    0
+    2
+    0.100000001
+  3
+    1
+    101
+    0.5
+    -201
+    201
+    -301
+    301
+
+declare SliderConstraintSettings 21
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mAutoDetectPoint bool
+  mPoint1 dvec3
+  mSliderAxis1 vec3
+  mNormalAxis1 vec3
+  mPoint2 dvec3
+  mSliderAxis2 vec3
+  mNormalAxis2 vec3
+  mLimitsMin float
+  mLimitsMax float
+  mSpringMode uint32
+  mFrequency float
+  mDamping float
+  mMaxFrictionForce float
+  mMotorSettings instance MotorSettings 
+
+object SliderConstraintSettings 00000006
+  true
+  0.340000004
+  11
+  3
+  4
+  103
+  1
+  true
+  1 1 1
+  1 0 0
+  0 1 0
+  2 2 2
+  0 1 0
+  0 0 1
+  -2
+  3
+  1
+  50
+  0.25
+  7
+    1
+    102
+    0.5
+    -202
+    202
+    -302
+    302
+
+declare ConeConstraintSettings 12
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mPoint1 dvec3
+  mTwistAxis1 vec3
+  mPoint2 dvec3
+  mTwistAxis2 vec3
+  mHalfConeAngle float
+
+object ConeConstraintSettings 00000007
+  false
+  0.350000024
+  12
+  3
+  4
+  104
+  1
+  0 1 0
+  0 1 0
+  0 2 0
+  1 0 0
+  0.699999988
+
+declare SwingTwistConstraintSettings 21
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mPosition1 dvec3
+  mTwistAxis1 vec3
+  mPlaneAxis1 vec3
+  mPosition2 dvec3
+  mTwistAxis2 vec3
+  mPlaneAxis2 vec3
+  mSwingType uint32
+  mNormalHalfConeAngle float
+  mPlaneHalfConeAngle float
+  mTwistMinAngle float
+  mTwistMaxAngle float
+  mMaxFrictionTorque float
+  mSwingMotorSettings instance MotorSettings 
+  mTwistMotorSettings instance MotorSettings 
+
+object SwingTwistConstraintSettings 00000008
+  true
+  0.360000014
+  13
+  3
+  4
+  105
+  1
+  0 1 2
+  0 1 0
+  1 0 0
+  0 1 2.5
+  0 0 1
+  0 1 0
+  1
+  0.400000006
+  0.600000024
+  -0.200000003
+  0.300000012
+  1.5
+    1
+    103
+    0.5
+    -203
+    203
+    -303
+    303
+    1
+    104
+    0.5
+    -204
+    204
+    -304
+    304
+
+declare SixDOFConstraintSettings 19
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mPosition1 dvec3
+  mAxisX1 vec3
+  mAxisY1 vec3
+  mPosition2 dvec3
+  mAxisX2 vec3
+  mAxisY2 vec3
+  mMaxFriction array float
+  mSwingType uint32
+  mLimitMin array float
+  mLimitMax array float
+  mLimitsSpringSettings array instance SpringSettings 
+  mMotorSettings array instance MotorSettings 
+
+object SixDOFConstraintSettings 00000009
+  false
+  0.370000005
+  14
+  3
+  4
+  106
+  1
+  1 0 0
+  0 1 0
+  -1 0 0
+  2 0 0
+  0 0 1
+  0 1 0
+  6
+    1
+    2
+    3
+    4
+    5
+    6
+  1
+  6
+    -0.100000001
+    -0.200000003
+    -0.300000012
+    -0.400000006
+    -0.5
+    -0.600000024
+  6
+    0.200000003
+    0.400000006
+    0.600000024
+    0.800000012
+    1
+    1.20000005
+  3
+      0
+      1
+      0
+      0
+      2
+      0.100000001
+      0
+      3
+      0.200000003
+  6
+      1
+      110
+      0.5
+      -210
+      210
+      -310
+      310
+      1
+      111
+      0.5
+      -211
+      211
+      -311
+      311
+      1
+      112
+      0.5
+      -212
+      212
+      -312
+      312
+      1
+      113
+      0.5
+      -213
+      213
+      -313
+      313
+      1
+      114
+      0.5
+      -214
+      214
+      -314
+      314
+      1
+      115
+      0.5
+      -215
+      215
+      -315
+      315
+
+declare PathConstraintSettings 13
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mPath instance PathConstraintPath 
+  mPathPosition vec3
+  mPathRotation quat
+  mPathFraction float
+  mMaxFrictionForce float
+  mPositionMotorSettings instance MotorSettings 
+  mRotationConstraintType uint32
+
+declare PathConstraintPath 0
+
+object PathConstraintSettings 0000000A
+  true
+  0.379999995
+  15
+  3
+  4
+  107
+  00000010
+  0.5 1 1.5
+  0 0.12467473 0 0.992197692
+  0.75
+  4
+    1
+    105
+    0.5
+    -205
+    205
+    -305
+    305
+  2
+
+declare GearConstraintSettings 10
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mHingeAxis1 vec3
+  mHingeAxis2 vec3
+  mRatio float
+
+object GearConstraintSettings 0000000B
+  false
+  0.390000015
+  16
+  3
+  4
+  108
+  0
+  1 0 0
+  0 1 0
+  2.5
+
+declare RackAndPinionConstraintSettings 10
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mHingeAxis vec3
+  mSliderAxis vec3
+  mRatio float
+
+object RackAndPinionConstraintSettings 0000000C
+  true
+  0.400000006
+  17
+  3
+  4
+  109
+  1
+  0 0 1
+  1 0 0
+  0.125
+
+declare PulleyConstraintSettings 14
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mSpace uint32
+  mBodyPoint1 dvec3
+  mFixedPoint1 dvec3
+  mBodyPoint2 dvec3
+  mFixedPoint2 dvec3
+  mRatio float
+  mMinLength float
+  mMaxLength float
+
+object PulleyConstraintSettings 0000000D
+  false
+  0.410000026
+  18
+  3
+  4
+  110
+  1
+  1 0 0
+  1 5 0
+  -1 0 0
+  -1 5 0
+  1.5
+  1
+  9
+
+object SoftBodySharedSettings 0000000E
+  4
+      0 0 0
+      0 1 0
+      1
+      1 0 0
+      0 0 0
+      1
+      0 1 0
+      0 0 0
+      0.5
+      0 0 1
+      0 0 0
+      0
+  2
+      3
+        0
+        1
+        2
+      0
+      3
+        0
+        2
+        3
+      1
+  2
+      2
+        0
+        1
+      1
+      0.00100000005
+      2
+        1
+        2
+      1.41421354
+      0
+  1
+      4
+        0
+        1
+        2
+        3
+      0.00999999978
+      1.5
+  1
+      4
+        0
+        1
+        2
+        3
+      1
+      0.0199999996
+  1
+      3
+      4
+          0
+          0.25
+          1
+          0.5
+          0
+          0.75
+          1
+          1
+      0.5
+      0.100000001
+      0.200000003
+  2
+      0
+      1 0 0 0 0 1 0 0 0 0 1 0 1 2 3 1
+      1
+      0.87758255 0.47942555 0 0 -0.47942555 0.87758255 0 0 0 0 1 0 0 0 0 1
+  1
+      2
+        0
+        3
+      1.25
+  2
+      2
+        0
+        1
+      1
+      2
+      0.00300000003
+      0 0.247403964 0 0.968912423
+      2
+        1
+        2
+      1
+      1
+      0
+      0 0 0 0
+  1
+      2
+        0
+        1
+      0.00400000019
+      0.12467473 0 0 0.992197692
+  2
+    00000011
+    00000012
+
+declare GroupFilterTable 2
+  mNumSubGroups uint32
+  mTable array uint8
+
+object GroupFilterTable 0000000F
+  3
+  1
+    253
+
+declare PathConstraintPathHermite 1
+  mPoints array instance PathConstraintPathHermite::Point 
+
+declare PathConstraintPathHermite::Point 3
+  mPosition vec3
+  mTangent vec3
+  mNormal vec3
+
+object PathConstraintPathHermite 00000010
+  3
+      0 0 0
+      1 0 0
+      0 1 0
+      2 0.5 0
+      1 1 0
+      0 1 0
+      4 0 1
+      1 0 1
+      0 1 0
+
+declare PhysicsMaterialSimple 2
+  mDebugName string
+  mDebugColor instance Color 
+
+declare Color 4
+  r uint8
+  g uint8
+  b uint8
+  a uint8
+
+object PhysicsMaterialSimple 00000011
+  "Mat1"
+    10
+    20
+    30
+    40
+
+object PhysicsMaterialSimple 00000012
+  "Mat \"two\"\n\tescaped \\"
+    250
+    0
+    5
+    255

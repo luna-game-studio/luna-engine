@@ -287,11 +287,6 @@ fn replace_constraint(
     }
 }
 
-/// The rest pose, with joint states and model space matrices.
-pub(super) fn rest_pose(settings: &RagdollSettings) -> SkeletonPose {
-    posed(settings, &[])
-}
-
 /// The pose of the human's bodies: the rest pose with joints turned around world axes through
 /// their constraint points, each joint carrying its children along. `turns` lists (joint,
 /// axis, angle); a joint listed twice turns twice.
@@ -369,31 +364,4 @@ pub(super) fn walk_animation(settings: &RagdollSettings) -> SkeletalAnimation {
         animated_joints,
         is_looping: true,
     }
-}
-
-/// One of four "dead" poses: lying on the back with the legs spread, knees and elbows a little
-/// bent and the head tilted, so ragdolls stacked 0.6 m apart do not start inside each other.
-pub(super) fn dead_pose(settings: &RagdollSettings, variant: usize) -> SkeletonPose {
-    let bends: [[f32; 5]; 4] = [
-        [0.4, 0.5, 0.3, 0.4, 0.2],
-        [-0.3, 0.3, 0.6, 0.2, -0.3],
-        [0.2, 0.4, 0.8, 0.5, 0.1],
-        [-0.5, 0.2, 0.2, 0.3, 0.3],
-    ];
-    let [hip, knee, shoulder, elbow, head] = bends[variant % 4];
-    posed(
-        settings,
-        &[
-            ("LowerBody", Vec3A::X, -0.5 * PI),
-            ("UpperLegL", Vec3A::Z, -hip),
-            ("UpperLegR", Vec3A::Z, 0.5 * hip),
-            ("LowerLegL", Vec3A::X, -knee),
-            ("LowerLegR", Vec3A::X, -0.7 * knee),
-            ("UpperArmL", Vec3A::Z, -shoulder),
-            ("UpperArmR", Vec3A::Z, shoulder),
-            ("LowerArmL", Vec3A::Y, elbow),
-            ("LowerArmR", Vec3A::Y, -0.5 * elbow),
-            ("Head", Vec3A::X, head),
-        ],
-    )
 }
