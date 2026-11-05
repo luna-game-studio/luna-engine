@@ -33,19 +33,23 @@ struct View {
     // visible triangle budget, nonzero when the HZB holds the previous frame's depth, node queue
     // capacity, mesh count
     budgets: vec4u,
+    // material count, nonzero when back-face culling is on, unused, unused
+    extra: vec4u,
 }
 
 struct Cluster {
     vertex_offset: u32,
     triangle_offset: u32,
-    // vertex count in byte 0, triangle count in byte 1
+    // vertex count in byte 0, triangle count in byte 1, material slot in byte 2
     counts: u32,
     group: u32,
     cull_sphere: vec4f,
     self_lod_sphere: vec4f,
     self_error: f32,
     parent_error: f32,
-    pad: vec2u,
+    // normal cone, snorm8: axis xyz, cutoff
+    cone: u32,
+    pad: u32,
 }
 
 struct Group {
@@ -56,13 +60,26 @@ struct Group {
     depth: u32,
 }
 
+// unorm16 position and texture coordinates inside the mesh's quantization bounds
 struct Vertex {
-    px: f32,
-    py: f32,
-    pz: f32,
+    position_xy: u32,
+    position_z: u32,
     normal_oct: u32,
-    u: f32,
-    v: f32,
+    uv: u32,
+}
+
+struct Mesh {
+    // mesh-space sphere around every cluster
+    bounds: vec4f,
+    // the BVH roots, one per LOD level, are nodes[node_offset..][..level_count]
+    node_offset: u32,
+    level_count: u32,
+    pad: vec2u,
+    // a quantized position is position_min + position_extent * q / 65535
+    position_min: vec4f,
+    position_extent: vec4f,
+    // texture coordinates: min in xy, extent in zw
+    uv: vec4f,
 }
 
 struct Instance {
@@ -124,15 +141,26 @@ struct CounterValues {
     visible_instances: u32,
     instance_candidates: u32,
     occluded_instances: u32,
-    pad: array<u32, 11>,
+    // clusters whose normal cone faces away from the eye
+    backfacing: u32,
+    pad: array<u32, 10>,
 }
 
 fn triangle_count(c: Cluster) -> u32 {
     return (c.counts >> 8u) & 0xffu;
 }
 
-fn vertex_position(v: Vertex) -> vec3f {
-    return vec3f(v.px, v.py, v.pz);
+fn material_slot(c: Cluster) -> u32 {
+    return (c.counts >> 16u) & 0xffu;
+}
+
+fn vertex_position(v: Vertex, m: Mesh) -> vec3f {
+    let q = vec3f(unpack2x16unorm(v.position_xy), unpack2x16unorm(v.position_z).x);
+    return m.position_min.xyz + m.position_extent.xyz * q;
+}
+
+fn vertex_uv(v: Vertex, m: Mesh) -> vec2f {
+    return m.uv.xy + m.uv.zw * unpack2x16unorm(v.uv);
 }
 
 fn unpack_normal(packed: u32) -> vec3f {
@@ -199,7 +227,8 @@ struct Counters {
     visible_instances: atomic<u32>,
     instance_candidates: atomic<u32>,
     occluded_instances: atomic<u32>,
-    pad: array<u32, 11>,
+    backfacing: atomic<u32>,
+    pad: array<u32, 10>,
 }
 
 fn hzb_depth(p: vec2u, mip: u32) -> f32 {
@@ -366,14 +395,6 @@ fn traverse_second(
 "#;
 
 const INSTANCES: &str = r#"
-struct Mesh {
-    // mesh-space sphere around every cluster
-    bounds: vec4f,
-    // the BVH roots, one per LOD level, are nodes[node_offset..][..level_count]
-    node_offset: u32,
-    level_count: u32,
-    pad: vec2u,
-}
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> meshes: array<Mesh>;
@@ -461,6 +482,19 @@ fn in_cut_and_frustum(inst: Instance, c: Cluster) -> bool {
         && !outside_frustum(inst, c.cull_sphere);
 }
 
+// Whether every triangle of the cluster faces away from the eye, by its normal cone. Tested in
+// mesh space, which keeps facing under any instance transform, mirrors and non-uniform scale too.
+fn faces_away(inst: Instance, c: Cluster) -> bool {
+    if view.extra.y == 0u {
+        return false;
+    }
+    // normal_from_local is the transposed inverse of world_from_local.
+    let eye = (transpose(inst.normal_from_local) * vec4f(view.eye.xyz, 1.0)).xyz;
+    let cone = unpack4x8snorm(c.cone);
+    let d = c.cull_sphere.xyz - eye;
+    return dot(d, cone.xyz) >= cone.w * length(d) + c.cull_sphere.w;
+}
+
 fn draw(item: vec2u, c: Cluster) {
     let n = triangle_count(c);
     let slot = atomicAdd(&counters.clusters, 1u);
@@ -499,6 +533,10 @@ fn cull_first(
     if !in_cut_and_frustum(inst, c) {
         return;
     }
+    if faces_away(inst, c) {
+        atomicAdd(&counters.backfacing, 1u);
+        return;
+    }
     if view.budgets.y != 0u && hidden_before(inst, c.cull_sphere) {
         work[atomicAdd(&counters.work, 1u)] = item;
         return;
@@ -522,6 +560,10 @@ fn cull_second(
     let c = clusters[item.y];
     let inst = instances[item.x];
     if !in_cut_and_frustum(inst, c) {
+        return;
+    }
+    if faces_away(inst, c) {
+        atomicAdd(&counters.backfacing, 1u);
         return;
     }
     if hidden_now(inst, c.cull_sphere) {
@@ -694,6 +736,7 @@ const RASTER: &str = r#"
 @group(0) @binding(4) var<storage, read> vertices: array<Vertex>;
 @group(0) @binding(5) var<storage, read> triangles: array<u32>;
 @group(0) @binding(6) var<storage, read> instances: array<Instance>;
+@group(0) @binding(7) var<storage, read> meshes: array<Mesh>;
 
 struct RasterOut {
     @builtin(position) position: vec4f,
@@ -704,9 +747,16 @@ struct RasterOut {
 fn raster_vs(@builtin(vertex_index) index: u32) -> RasterOut {
     let id = visible_triangles[index / 3u];
     let v = visible[id >> 7u];
-    let p = vertex_position(corner(clusters[v.y], id & 127u, index % 3u));
-    let world = instances[v.x].world_from_local * vec4f(p, 1.0);
-    return RasterOut(view.clip_from_world * world, id);
+    let inst = instances[v.x];
+    // A mirroring transform reverses the winding; swapping two corners keeps front faces
+    // counter-clockwise for back-face culling.
+    let m = inst.world_from_local;
+    var k = index % 3u;
+    if determinant(mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz)) < 0.0 && k != 0u {
+        k = 3u - k;
+    }
+    let p = vertex_position(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]);
+    return RasterOut(view.clip_from_world * (m * vec4f(p, 1.0)), id);
 }
 
 @fragment
@@ -727,6 +777,7 @@ const RESOLVE: &str = r#"
 @group(0) @binding(8) var albedo_metal: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(9) var normal_rough: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(10) var emissive: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(11) var<storage, read> meshes: array<Mesh>;
 
 // Barycentrics of the hit of the ray `origin + t * dir` with the triangle's plane.
 fn barycentrics(origin: vec3f, dir: vec3f, p0: vec3f, p1: vec3f, p2: vec3f) -> vec3f {
@@ -790,14 +841,15 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     let v = visible[id >> 7u];
     let c = clusters[v.y];
     let inst = instances[v.x];
+    let mesh = meshes[inst.mesh];
     var p: array<vec3f, 3>;
     var n: array<vec3f, 3>;
     var uv: array<vec2f, 3>;
     for (var k = 0u; k < 3u; k++) {
         let vert = corner(c, id & 127u, k);
-        p[k] = (inst.world_from_local * vec4f(vertex_position(vert), 1.0)).xyz;
+        p[k] = (inst.world_from_local * vec4f(vertex_position(vert, mesh), 1.0)).xyz;
         n[k] = unpack_normal(vert.normal_oct);
-        uv[k] = vec2f(vert.u, vert.v);
+        uv[k] = vertex_uv(vert, mesh);
     }
     let fsize = vec2f(size);
     let pixel = vec2f(gid.xy) + 0.5;
@@ -812,7 +864,12 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     let ddx = bx.x * uv[0] + bx.y * uv[1] + bx.z * uv[2] - t;
     let ddy = by.x * uv[0] + by.y * uv[1] + by.z * uv[2] - t;
 
-    let m = materials[inst.material];
+    // The cluster's slot picks among the instance's materials, which start at its own.
+    var material = inst.material + material_slot(c);
+    if material >= view.extra.x {
+        material = inst.material;
+    }
+    let m = materials[material];
     var base_color = m.base_color.rgb;
     var metallic = m.metallic;
     var roughness = m.roughness;
@@ -837,8 +894,8 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
 /// Material texture fetch of the portable resolve: one 2D array texture with a layer per
 /// texture.
 const FETCH_PORTABLE: &str = r#"
-@group(0) @binding(11) var material_textures: texture_2d_array<f32>;
-@group(0) @binding(12) var material_sampler: sampler;
+@group(0) @binding(12) var material_textures: texture_2d_array<f32>;
+@group(0) @binding(13) var material_sampler: sampler;
 
 fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {
     return textureSampleGrad(material_textures, material_sampler, uv, texture, ddx, ddy);

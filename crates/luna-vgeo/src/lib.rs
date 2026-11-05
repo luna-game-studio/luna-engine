@@ -7,5 +7,6 @@ mod format;
 
 pub use cut::select_cut;
 pub use format::{
-    VgBvhNode, VgCluster, VgError, VgGroup, VgMesh, VgVertex, decode_oct_normal, encode_oct_normal,
+    VgBvhNode, VgCluster, VgError, VgGroup, VgMesh, VgQuantization, VgVertex, decode_oct_normal,
+    encode_oct_normal,
 };
