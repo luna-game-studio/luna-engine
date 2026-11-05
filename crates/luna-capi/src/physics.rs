@@ -23,7 +23,8 @@ pub const LUNA_MOTION_DYNAMIC: u32 = 2;
 
 /// A body for `luna_physics_create_body`. `size` is the box's half extents, the sphere's radius
 /// in `size[0]`, or the capsule's / cylinder's half height and radius in `size[0]` and `size[1]`
-/// (meters, Y up). `rotation` is a quaternion x, y, z, w; all zeros means no rotation.
+/// (meters, Y up). `rotation` is a quaternion x, y, z, w; all zeros means no rotation. Zero
+/// fields after `angular_velocity` keep the defaults.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LunaPhysicsBodyDesc {
@@ -36,6 +37,18 @@ pub struct LunaPhysicsBodyDesc {
     pub rotation: [f32; 4],
     pub linear_velocity: [f32; 3],
     pub angular_velocity: [f32; 3],
+    /// Object layer plus one; 0 is the default layer of the motion type (non-moving for static
+    /// bodies, moving otherwise).
+    pub layer: u32,
+    /// Degrees of freedom: bits 0-2 translation X, Y, Z, bits 3-5 rotation X, Y, Z; 0 is all.
+    pub allowed_dofs: u32,
+    /// Handle from `luna_physics_add_group_filter` plus one; 0 is no collision group filter.
+    pub group_filter: u32,
+    pub group_id: u32,
+    pub sub_group_id: u32,
+    /// Solver iterations of the body's island (0 uses the world settings).
+    pub num_velocity_steps_override: u32,
+    pub num_position_steps_override: u32,
 }
 
 /// The first hit of `luna_physics_raycast`; `hit` is 0 when nothing was hit.
@@ -222,7 +235,20 @@ pub unsafe extern "C" fn luna_physics_create_body(
             linear: d.linear_velocity,
             angular: d.angular_velocity,
         };
-        let body = RigidBody::new(0, motion);
+        let mut body = RigidBody::new(0, motion);
+        if d.layer != 0 {
+            body.layer = d.layer - 1;
+        }
+        if d.allowed_dofs != 0 {
+            body.allowed_dofs = d.allowed_dofs;
+        }
+        if d.group_filter != 0 {
+            body.group_filter = d.group_filter - 1;
+            body.group_id = d.group_id;
+            body.sub_group_id = d.sub_group_id;
+        }
+        body.num_velocity_steps_override = d.num_velocity_steps_override;
+        body.num_position_steps_override = d.num_position_steps_override;
         let e = spawn_body(&mut app.world, shape, body, transform, velocity)
             .or_else(|e| err(LUNA_ERR_INVALID, e))?;
         put(out_entity, e.to_bits(), "out_entity")

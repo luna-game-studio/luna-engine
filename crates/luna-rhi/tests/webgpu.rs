@@ -137,3 +137,8 @@ fn invalid_wgsl_is_an_error_not_a_panic() {
         ));
     });
 }
+
+#[test]
+fn async_readback() {
+    on_gpu(conformance::async_readback_after_submitted_work);
+}

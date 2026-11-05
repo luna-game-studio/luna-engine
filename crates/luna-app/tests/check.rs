@@ -70,6 +70,8 @@ impl Module for Sloppy {
             ..CapabilityDesc::new(id, Effects::ReadOnly)
         };
         ctx.capability(good("sloppy.fine"), ok)?;
+        ctx.capability(good("sloppy.group.fine"), ok)?;
+        ctx.capability(good("sloppy..empty_group"), ok)?;
         ctx.capability(
             CapabilityDesc {
                 summary: " ".into(),
@@ -123,11 +125,13 @@ fn the_capability_check_reports_every_broken_rule() {
             .count()
     };
     assert_eq!(about("sloppy.fine"), 0, "{problems:#?}");
+    assert_eq!(about("sloppy.group.fine"), 0, "{problems:#?}");
     for id in [
         "sloppy.no_summary",
         "sloppy.bad_schema",
         "sloppy.no_examples",
         "Sloppy.BadId",
+        "sloppy..empty_group",
         "sloppy.missing_arg",
         "sloppy.fails",
     ] {

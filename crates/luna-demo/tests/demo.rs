@@ -221,3 +221,46 @@ fn scrolling_the_wheel_moves_along_the_view() {
     assert!(moved.length() > 0.5);
     assert!(moved.normalize().dot(forward(&before)) > 0.999);
 }
+
+/// Runs the steps of `scripts/advanced_scene.json`; returns the named entities.
+fn build_advanced_scene(app: &mut App) -> std::collections::BTreeMap<String, u64> {
+    let scene: serde_json::Value =
+        serde_json::from_str(include_str!("../scripts/advanced_scene.json")).unwrap();
+    let mut named = std::collections::BTreeMap::<String, u64>::new();
+    for step in scene["steps"].as_array().unwrap() {
+        let mut args = step["args"].to_string();
+        for (name, e) in &named {
+            args = args.replace(&format!("\"${name}\""), &e.to_string());
+        }
+        let call = step["call"].as_str().unwrap();
+        let result = app
+            .invoke(call, serde_json::from_str(&args).unwrap())
+            .unwrap_or_else(|e| panic!("{call}: {e}"));
+        if let Some(name) = step["as"].as_str() {
+            named.insert(name.to_string(), result["entity"].as_u64().unwrap());
+        }
+    }
+    named
+}
+
+#[test]
+fn the_advanced_scene_draws_chain_character_cloth_car_ragdoll_and_hair() {
+    let mut app = demo();
+    step(&mut app, &Input::default(), &time(0.016));
+    let named = build_advanced_scene(&mut app);
+    for _ in 0..60 {
+        step(&mut app, &Input::default(), &time(1.0 / 60.0));
+    }
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["error"], json!(null));
+    // 56 scene bodies, 5 links, the walker, the car body and its 4 wheels, 12 ragdoll parts, the
+    // head and the cloth's edges (hair is not simulated on the null backend).
+    let instances = stats["instances"].as_u64().unwrap();
+    assert_eq!(instances, 56 + 5 + 1 + 1 + 4 + 12 + 1 + 705, "{stats}");
+    // The chain swung down from its pivot.
+    assert!(translation_of(&app, named["link4"]).y < 3.5);
+    let hair = app
+        .invoke("physics.hair.get", json!({"entity": named["head"]}))
+        .unwrap();
+    assert_eq!(hair["strands"], 128);
+}

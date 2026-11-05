@@ -56,9 +56,7 @@ fn body(shape: u32, size: [f32; 3], motion_type: u32, position: [f32; 3]) -> Lun
         size,
         motion_type,
         position,
-        rotation: [0.0; 4],
-        linear_velocity: [0.0; 3],
-        angular_velocity: [0.0; 3],
+        ..LunaPhysicsBodyDesc::default()
     }
 }
 

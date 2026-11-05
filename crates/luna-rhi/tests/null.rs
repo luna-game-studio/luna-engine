@@ -519,3 +519,8 @@ fn binding_array_writes_check_slot_range_and_resource_type() {
         Err(RhiError::InvalidHandle("buffer"))
     );
 }
+
+#[test]
+fn async_readback_delivers_the_copied_bytes() {
+    conformance::async_readback_after_submitted_work(&mut Device::null());
+}

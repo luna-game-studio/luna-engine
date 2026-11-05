@@ -1175,6 +1175,45 @@ impl Backend for WgpuBackend {
         Ok(data)
     }
 
+    fn read_buffer_async(
+        &mut self,
+        buffer: BufferHandle,
+        offset: u64,
+        size: u64,
+    ) -> Result<PendingRead> {
+        let src = self.buffers.get(buffer.0)?;
+        let read = PendingRead::default();
+        if size == 0 {
+            read.finish(Ok(Vec::new()));
+            return Ok(read);
+        }
+        let staging = self.scoped(|s| {
+            let staging = s.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = s.device.create_command_encoder(&Default::default());
+            enc.copy_buffer_to_buffer(src, offset, &staging, 0, size);
+            s.queue.submit([enc.finish()]);
+            staging
+        })?;
+        let (mapped, out) = (staging.clone(), read.clone());
+        staging.map_async(wgpu::MapMode::Read, .., move |r| {
+            let bytes = r.map_err(|e| e.to_string()).and_then(|()| {
+                let range = mapped.get_mapped_range(..).map_err(|e| e.to_string())?;
+                Ok(range.to_vec())
+            });
+            out.finish(bytes.map_err(RhiError::Backend));
+        });
+        Ok(read)
+    }
+
+    fn poll(&mut self) {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
     fn submit(&mut self, list: &CommandList) -> Result<()> {
         let commands = self.scoped(|s| s.record(list))??;
         self.scoped(|s| {

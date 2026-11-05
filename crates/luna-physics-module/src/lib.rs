@@ -10,8 +10,23 @@
 //! - **sync-out** (`PostUpdate`): writes `Transform` and `Velocity` of awake bodies and of bodies
 //!   that fell asleep since the last frame, so sleeping and static bodies keep their change ticks.
 
+mod args;
 mod caps;
+pub mod character;
+mod character_caps;
 mod debug_draw;
+pub mod hair;
+mod hair_caps;
+pub mod joint;
+mod joint_caps;
+pub mod layers;
+pub mod objects;
+pub mod ragdoll;
+mod ragdoll_caps;
+pub mod soft;
+mod soft_caps;
+pub mod vehicle;
+mod vehicle_caps;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -26,6 +41,7 @@ use luna_physics::collision::{
     CollideShapeSettings, DefaultShapeFilter, RayCastResult, ShapeCast, ShapeCastResult,
     ShapeCastSettings,
 };
+use luna_physics::constraints::{Constraint, ConstraintId};
 use luna_physics::layers::{
     BroadPhaseLayer, BroadPhaseLayerInterfaceTable, CollisionGroup, GroupFilter, NoFilter,
     ObjectLayer, ObjectLayerPairFilterTable, ObjectVsBroadPhaseLayerFilterTable,
@@ -37,6 +53,7 @@ use luna_physics::shape::{
     BoxShape, BoxShapeSettings, CapsuleShape, CapsuleShapeSettings, CylinderShape,
     CylinderShapeSettings, ShapeRef, ShapeSettings, SphereShape, SphereShapeSettings,
 };
+use luna_physics::soft_body::SoftBodyCreationSettings;
 use luna_physics::state::{StateRecorder, StateRecorderState};
 use luna_physics::stream::{StreamIn, StreamOut, StreamReader};
 use luna_physics::world::PhysicsWorld;
@@ -374,6 +391,8 @@ pub struct Physics {
     kinematic_targets: Vec<(BodyId, RVec3, Quat)>,
     steps: u64,
     step_ms: f32,
+    /// Constraints, characters, vehicles, ragdolls and soft bodies, by entity.
+    pub(crate) objects: objects::Objects,
 }
 
 impl Default for Physics {
@@ -437,6 +456,7 @@ impl Physics {
             kinematic_targets: Vec::new(),
             steps: 0,
             step_ms: 0.0,
+            objects: objects::Objects::default(),
         })
     }
 
@@ -612,7 +632,9 @@ impl Physics {
                         .set_linear_and_angular_velocity(id, Vec3A::ZERO, Vec3A::ZERO);
                 }
             }
+            objects::pre_step(self, self.fixed_dt);
             self.world.update(self.fixed_dt, self.collision_steps);
+            objects::post_step(self);
         }
         // A kinematic body moved to a pose stops there.
         for (id, ..) in self.kinematic_targets.drain(..) {
@@ -851,6 +873,7 @@ pub fn save_state(world: &World) -> Result<Vec<u8>, String> {
     physics
         .world
         .save_state(&mut recorder, StateRecorderState::ALL, None);
+    character::save_states(physics, &mut recorder);
     Ok(recorder.into_data())
 }
 
@@ -864,11 +887,13 @@ pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
     sync_in(world);
     let mut physics = world.remove_resource::<Physics>().unwrap();
     let mut recorder = StateRecorder::from_data(data.to_vec());
-    let ok = physics.world.restore_state(&mut recorder, None);
+    let ok = physics.world.restore_state(&mut recorder, None)
+        && character::restore_states(&mut physics, &mut recorder);
     physics.kinematic_targets.clear();
     for &e in physics.entities.values() {
         physics.write_back(world, e);
     }
+    objects::sync_out(world, &mut physics);
     physics.awake = physics.world.active_bodies().to_vec();
     world.insert_resource(physics);
     if ok {
@@ -880,11 +905,16 @@ pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
 
 /// The physics state saved into the World while `luna.physics` is disabled; enabling the module
 /// continues from it. The world is kept as bytes: every body's id and creation settings (shapes
-/// and materials written once), then its saved state; the module's own bookkeeping stays as is.
+/// and materials written once; soft bodies with their shared settings), then its saved state.
+/// Constraints are taken out of the world as values (vehicle and path settings cannot be written
+/// as bytes) and put back in their order; their state is in the bytes too. The module's own
+/// bookkeeping, characters and ragdolls included, stays as is.
 pub struct PhysicsSnapshot {
     bodies: Vec<u8>,
     state: Vec<u8>,
     settings: PhysicsSettings,
+    /// In constraint list order, with the ids they had.
+    constraints: Vec<(ConstraintId, Box<dyn Constraint>)>,
     /// The module data, with an empty world.
     module: Physics,
 }
@@ -893,13 +923,19 @@ impl PhysicsSnapshot {
     fn save(mut physics: Physics) -> Self {
         let world = &physics.world;
         let mut bodies = Vec::new();
-        let (mut shapes, mut materials, mut filters) = Default::default();
+        let (mut shapes, mut materials, mut filters, mut shared) = Default::default();
         let ids: Vec<BodyId> = world.bodies().iter().map(|b| b.id()).collect();
         (&mut bodies as &mut dyn StreamOut).write(&(ids.len() as u32));
         for id in ids {
             let out: &mut dyn StreamOut = &mut bodies;
             out.write(&id);
             let body = world.body(id).unwrap();
+            if let Some(soft) = body.soft_body_creation_settings() {
+                out.write(&true);
+                soft.save_with_children(out, &mut shared, &mut materials, &mut filters);
+                continue;
+            }
+            out.write(&false);
             body.body_creation_settings().save_with_children(
                 out,
                 &mut shapes,
@@ -914,6 +950,14 @@ impl PhysicsSnapshot {
         let mut state = StateRecorder::new();
         world.save_state(&mut state, StateRecorderState::ALL, None);
         let settings = *world.settings();
+        // Removing from the back keeps the list order of the others.
+        let ids = world.constraints().ids().to_vec();
+        let mut constraints: Vec<(ConstraintId, Box<dyn Constraint>)> = ids
+            .into_iter()
+            .rev()
+            .map(|id| (id, physics.world.remove_constraint(id).unwrap()))
+            .collect();
+        constraints.reverse();
         // The world of an empty module with the same layers (valid: the world was built with them).
         physics.world = Physics::with_layers(physics.layers.clone())
             .expect("the layers built a world before")
@@ -922,6 +966,7 @@ impl PhysicsSnapshot {
             bodies,
             state: state.into_data(),
             settings,
+            constraints,
             module: physics,
         }
     }
@@ -933,11 +978,26 @@ impl PhysicsSnapshot {
         world.set_settings(self.settings);
         let mut inp = StreamReader::new(&self.bodies);
         let inp: &mut dyn StreamIn = &mut inp;
-        let (mut shapes, mut materials, mut filters) = Default::default();
+        let (mut shapes, mut materials, mut filters, mut shared) = Default::default();
         let n: u32 = inp.read_value();
         let mut ids = Vec::new();
         for _ in 0..n {
             let id: BodyId = inp.read_value();
+            if inp.read_value::<bool>() {
+                let s = SoftBodyCreationSettings::restore_with_children(
+                    inp,
+                    &mut shared,
+                    &mut materials,
+                    &mut filters,
+                )
+                .map_err(|e| e.0)?;
+                let body = world.create_soft_body_without_id(&s);
+                world
+                    .assign_body_id(body, Some(id))
+                    .map_err(|_| "a saved body id is taken")?;
+                ids.push(id);
+                continue;
+            }
             let settings = BodyCreationSettings::restore_with_children(
                 inp,
                 &mut shapes,
@@ -957,7 +1017,18 @@ impl PhysicsSnapshot {
         }
         let state = world.add_bodies_prepare(&ids);
         world.add_bodies_finalize(state, Activation::DontActivate);
-        if !world.restore_state(&mut StateRecorder::from_data(self.state), None) {
+        let map = self
+            .constraints
+            .into_iter()
+            .map(|(old, c)| (old, world.add_constraint(c)))
+            .collect();
+        physics.objects.remap(&map);
+        vehicle::add_step_listeners(&mut physics);
+        soft::reapply_vertex_masses(&mut physics);
+        if !physics
+            .world
+            .restore_state(&mut StateRecorder::from_data(self.state), None)
+        {
             return Err("the saved physics state does not match its bodies".into());
         }
         Ok(physics)
@@ -1109,6 +1180,7 @@ pub fn sync_in(world: &mut World) {
     let Some(mut physics) = world.remove_resource::<Physics>() else {
         return;
     };
+    objects::sync_in(world, &mut physics);
     remove_stale_bodies(world, &mut physics);
     create_bodies(world, &mut physics);
     apply_changes(world, &mut physics);
@@ -1120,6 +1192,8 @@ fn remove_stale_bodies(world: &mut World, physics: &mut Physics) {
         .entities
         .iter()
         .map(|(&id, &e)| (id, e))
+        // Bodies of other objects (ragdoll parts, characters, soft bodies) are theirs to remove.
+        .filter(|(id, _)| physics.applied.contains_key(id))
         .filter(|&(id, e)| {
             let owned = world.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits());
             !(owned && world.get::<RigidBody>(e).is_some())
@@ -1129,11 +1203,9 @@ fn remove_stale_bodies(world: &mut World, physics: &mut Physics) {
         return;
     }
     let ids: Vec<BodyId> = stale.iter().map(|&(id, _)| id).collect();
-    physics.world.remove_bodies(&ids);
-    physics.world.destroy_bodies(&ids);
+    objects::destroy_bodies(physics, &ids);
+    objects::prune(world, physics);
     for (id, e) in stale {
-        physics.entities.remove(&id);
-        physics.applied.remove(&id);
         if world.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits()) {
             world.remove::<PhysicsBody>(e);
         }
@@ -1268,11 +1340,9 @@ fn apply_changes(world: &mut World, physics: &mut Physics) {
     }
     // Bodies that cannot take their edit in place are made again from their components.
     let ids: Vec<BodyId> = rebuild.iter().map(|&(_, id)| id).collect();
-    physics.world.remove_bodies(&ids);
-    physics.world.destroy_bodies(&ids);
-    for (e, id) in rebuild {
-        physics.entities.remove(&id);
-        physics.applied.remove(&id);
+    objects::destroy_bodies(physics, &ids);
+    objects::prune(world, physics);
+    for (e, _) in rebuild {
         world.remove::<PhysicsBody>(e);
     }
     create_bodies(world, physics);
@@ -1303,6 +1373,7 @@ pub fn sync_out(world: &mut World) {
     ids.clear();
     ids.extend_from_slice(physics.world.active_bodies());
     physics.awake = ids;
+    objects::sync_out(world, &mut physics);
     world.insert_resource(physics);
 }
 
@@ -1331,6 +1402,16 @@ impl Module for PhysicsModule {
         world.register::<RigidBody>();
         world.register::<PhysicsBody>();
         world.register::<Velocity>();
+        world.register::<joint::PhysicsJoint>();
+        world.register::<character::Character>();
+        world.register::<character::CharacterInput>();
+        world.register::<character::CharacterState>();
+        world.register::<vehicle::Vehicle>();
+        world.register::<vehicle::VehicleInput>();
+        world.register::<vehicle::VehicleState>();
+        world.register::<soft::SoftBody>();
+        world.register::<ragdoll::Ragdoll>();
+        world.register::<ragdoll::RagdollPart>();
         if world.resource::<PhysicsShapes>().is_none() {
             world.insert_resource(PhysicsShapes::default());
         }
@@ -1361,6 +1442,12 @@ impl Module for PhysicsModule {
             debug_draw::debug_draw,
         );
         caps::register(ctx)?;
+        joint_caps::register(ctx)?;
+        character_caps::register(ctx)?;
+        vehicle_caps::register(ctx)?;
+        soft_caps::register(ctx)?;
+        ragdoll_caps::register(ctx)?;
+        layers::register(ctx)?;
         debug_draw::register(ctx)
     }
 
