@@ -2,8 +2,8 @@
 //!
 //! Layering: [`math`] (glam aliases) → [`geometry`] (primitives, GJK/EPA, hull building) →
 //! [`shape`] (collision shapes) → [`collision`] (query types) → [`layers`] / [`body`] →
-//! [`broadphase`] → [`query`] → [`contact`] / [`constraints`] → [`step`] → [`world`]. [`character`]
-//! and [`soft_body`] build on these.
+//! [`broadphase`] → [`query`] → [`contact`] / [`constraints`] → [`step`] → [`world`]. [`character`],
+//! [`soft_body`], [`vehicle`] and [`ragdoll`] (on [`skeleton`]) build on these.
 
 pub mod body;
 pub mod broadphase;
@@ -18,14 +18,17 @@ pub mod layers;
 pub mod material;
 pub mod math;
 pub mod query;
+pub mod ragdoll;
 pub mod scene;
 pub mod serialize;
 pub mod settings;
 pub mod shape;
+pub mod skeleton;
 pub mod soft_body;
 pub mod state;
 pub mod step;
 pub mod stream;
+pub mod vehicle;
 pub mod world;
 
 #[cfg(test)]

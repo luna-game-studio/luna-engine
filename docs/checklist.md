@@ -100,6 +100,8 @@
 - [x] 跨运行确定性测试（PhysicsDeterminismTests，1 与 16 线程逐步一致）— #42
 - [x] 回滚（存档、前进、恢复、重跑逐位一致）— #42
 
+- [ ] Jolt ObjectStream（文本 `.tof`、二进制 `.bof`）读写全部可序列化设置类型，能加载 Jolt 样例资产 — #52
+
 ### C8 浮力（P14，inventory §10.1）
 - [x] 逐形状浸没体积、ApplyBuoyancyImpulse（两种变体）— #42
 
@@ -108,13 +110,13 @@
 - [x] 角色的 SaveState/RestoreState — #42
 
 ### C10 载具（P16，inventory §7）
-- [ ] VehicleConstraint 与步进监听器、车轮、悬挂、碰撞检测器（射线、球、圆柱）— #44
-- [ ] WheeledVehicleController（引擎、自动/手动变速器、离合、差速器含限滑、防倾杆、轮胎摩擦曲线）— #44
-- [ ] Motorcycle、Tracked — #44
+- [x] VehicleConstraint 与步进监听器、车轮、悬挂、碰撞检测器（射线、球、圆柱）— #44
+- [x] WheeledVehicleController（引擎、自动/手动变速器、离合、差速器含限滑、防倾杆、轮胎摩擦曲线）— #44
+- [x] Motorcycle、Tracked — #44
 
 ### C11 骨骼与布娃娃（P17，inventory §9）
-- [ ] Skeleton、SkeletonPose、SkeletalAnimation、SkeletonMapper — #45
-- [ ] RagdollSettings（Stabilize、DisableParentChildCollisions、保存/恢复）、Ragdoll（姿态、运动学或马达驱动）— #45
+- [x] Skeleton、SkeletonPose、SkeletalAnimation、SkeletonMapper — #45
+- [x] RagdollSettings（Stabilize、DisableParentChildCollisions、保存/恢复）、Ragdoll（姿态、运动学或马达驱动）— #45
 
 ### C12 软体（P18 P19，inventory §8）
 - [x] 共享设置（全部约束类型、并行分组）、XPBD 子步求解、休眠 — #46
@@ -141,12 +143,14 @@
 
 | 缺口 | 来源 | 负责 |
 |---|---|---|
-| 高级物理功能没有 MCP 能力和 C 接口 | #41 #43 #46 #47 | #51 |
+| 高级物理功能没有 MCP 能力和 C 接口（布娃娃也没有 ECS 组件） | #41 #43 #45 #46 #47 | #51 |
 | 头发没有 ECS 集成、MCP 能力和 C 接口，运行中状态不能保存/恢复 | #49 | #51 |
 | 头发的浏览器（WebGPU）路径只编译未实跑（随头发 demo 场景一起进浏览器冒烟） | #49 | #51 |
 | 头发调试绘制 | #49 | #48 |
+| 骨骼姿态（`SkeletonPose::Draw`）和布娃娃的调试绘制 | #45 | #48 |
 | 碰撞层只在模块加载时读取，没有运行时修改的能力；碰撞组过滤器只能从 Rust 注册；`LunaPhysicsBodyDesc` 缺少自由度、碰撞组、步数覆盖字段 | #50 | #51 |
-| 用户约束、载具约束、路径约束的设置不能序列化（`from_physics_world` 跳过路径约束） | #42 | #44（载具）、#51（路径、用户约束） |
+| 用户约束、载具约束（含控制器设置）、路径约束的设置不能序列化（`from_physics_world` 跳过路径约束）；Jolt 能序列化 VehicleConstraintSettings | #42 #44 | #51 |
+| 载具在落地时有约 1e-5 rad 的侧倾、Jolt 没有，9 秒后横向差 1.2 cm；原因未证实（疑为 FMA） | #44 | #51 |
 | `fix_invalid_scales` 只报告不修复 | #42 | #51 |
 | Mesh、HeightField、Plane 的浸没体积为 0 | #42 | #51 |
 
@@ -157,6 +161,7 @@
 - 软体的查询视图（SoftBodyShape）在每次更新后刷新，`vertices_mut()` 直接改的位置要到下次更新才能被查询看到。
 - 头发：模拟子集用固定种子 xorshift 选取（Jolt 用 mt19937）；头皮最近三角形用暴力搜索；网格耦合场景 1 秒后与 Jolt 相差 2.8e-3（定点舍入放大）。
 - Gear、RackAndPinion 读取搭档铰链/滑块刚体的位姿取自步进开始时，而不是实时值；搭档固定时与 Jolt 一致。
+- 布娃娃样例的验收用代码生成的人体（Jolt 的 `RagdollLoader::sCreate`）和程序生成的动画，代替 Jolt 文本 ObjectStream 格式的 `Human.tof` 及动画资产（ObjectStream 由 #52 移植后改为加载真实资产）；`RagdollSettings` 的二进制保存总是包含形状和碰撞组过滤器。
 
 明确不做：
 - [-] 软件光栅化（64 位原子）。设计上是可选层级，"never required"，见 `docs/design/virtual-geometry-runtime.md`。
