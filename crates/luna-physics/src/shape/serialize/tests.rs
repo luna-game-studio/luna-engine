@@ -88,7 +88,7 @@ fn height_field_shape(material: MaterialRef) -> ShapeRef {
 }
 
 /// One shape of every built-in type, with materials and user data.
-fn all_shapes() -> Vec<ShapeRef> {
+pub(crate) fn all_shapes() -> Vec<ShapeRef> {
     let mut shapes: Vec<ShapeRef> = Vec::new();
     let mut sphere = SphereShapeSettings::new(0.75);
     sphere.material = Some(red());

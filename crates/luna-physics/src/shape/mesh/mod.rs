@@ -33,6 +33,9 @@ use codec::{
     block_offset, header, node, property_offset,
 };
 
+/// Entries of the stack the triangle walk keeps.
+const WALK_STACK_SIZE: usize = 128;
+
 /// Triangle flag bits holding the material index; the 3 bits above hold the active edges.
 const FLAGS_MATERIAL_BITS: u32 = 5;
 const FLAGS_MATERIAL_MASK: u32 = (1 << FLAGS_MATERIAL_BITS) - 1;
@@ -234,9 +237,21 @@ impl MeshShape {
         TriangleDecoder::new(&self.tree).user_data(block, index)
     }
 
-    /// Whether a restored tree is long enough to hold its headers.
-    pub(in crate::shape) fn is_valid_tree_size(len: usize) -> bool {
-        len >= codec::NODE_HEADER_SIZE + codec::TRIANGLE_HEADER_SIZE
+    /// Whether a restored tree can be walked without reading outside it.
+    pub(in crate::shape) fn is_valid_tree(tree: &[u8]) -> bool {
+        codec::triangle_blocks(tree, WALK_STACK_SIZE).is_some()
+    }
+
+    /// The highest material index any triangle uses.
+    pub(in crate::shape) fn max_material_index(&self) -> usize {
+        let decoder = TriangleDecoder::new(&self.tree);
+        codec::triangle_blocks(&self.tree, WALK_STACK_SIZE)
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|(block, count)| (0..count).map(move |i| (block, i)))
+            .map(|(block, i)| (u32::from(decoder.flags(block, i)) & FLAGS_MATERIAL_MASK) as usize)
+            .max()
+            .unwrap_or(0)
     }
 
     fn block_id_bits(&self) -> u32 {
@@ -259,7 +274,7 @@ impl MeshShape {
 
 impl WalkTriangles for MeshShape {
     fn walk_triangles<V: TriangleVisitor>(&self, id_creator: SubShapeIdCreator, visitor: &mut V) {
-        const STACK_SIZE: usize = 128;
+        const STACK_SIZE: usize = WALK_STACK_SIZE;
         let header = header(&self.tree);
         let decoder = TriangleDecoder::new(&self.tree);
         // Node properties and the entry distance they were pushed with.

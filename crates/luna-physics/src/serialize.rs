@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 use crate::constraints::{PathConstraintPath, PathConstraintPathHermite, UserConstraintSettings};
 use crate::layers::{GroupFilter, GroupFilterTable};
 use crate::material::{MaterialRef, PhysicsMaterial, PhysicsMaterialSimple, default_material};
-use crate::math::Vec3A;
+use crate::math::{LARGE_FLOAT, Quat, Vec3A};
 use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::{
     MotorcycleControllerSettings, TrackedVehicleControllerSettings, VehicleControllerSettings,
@@ -439,6 +439,33 @@ pub(crate) fn read_bytes(inp: &mut dyn StreamIn) -> Vec<u8> {
         left -= n;
     }
     v
+}
+
+/// Largest coordinate a restored position, shape bound or center of mass may have, so a body
+/// made from them still fits the broadphase.
+pub(crate) const MAX_RESTORED_EXTENT: f32 = LARGE_FLOAT / 16.0;
+
+/// True when `v` is finite and within [`MAX_RESTORED_EXTENT`].
+pub(crate) fn fits(v: Vec3A) -> bool {
+    v.is_finite() && v.abs().max_element() <= MAX_RESTORED_EXTENT
+}
+
+pub(crate) fn is_valid_rotation(q: Quat) -> bool {
+    q.is_finite() && q.is_normalized()
+}
+
+/// True when `x` is finite and at least `min`.
+pub(crate) fn at_least(x: f32, min: f32) -> bool {
+    x.is_finite() && x >= min
+}
+
+/// `Ok` when `valid`, otherwise an error naming `what`.
+pub(crate) fn check(valid: bool, what: &str) -> Result<(), RestoreError> {
+    if valid {
+        Ok(())
+    } else {
+        Err(RestoreError::new(format!("Invalid {what}")))
+    }
 }
 
 /// The enum value with index `v` in `all`.
