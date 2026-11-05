@@ -995,3 +995,188 @@ fn a_quantized_sphere_covers_its_analytic_silhouette() {
         );
     }
 }
+
+/// `scene`'s lit sphere on the bindless path or not, with `draw` adding debug geometry before
+/// the frame; `None` without a device.
+fn sphere_with_debug(
+    backend: Backend,
+    bindless: bool,
+    draw: impl Fn(&mut DebugDraw),
+) -> Option<Image> {
+    let material = Material {
+        base_color: [0.9, 0.2, 0.2, 1.0],
+        roughness: 0.6,
+        ..Material::default()
+    };
+    let app = new_app_with(backend, SIZE, bindless)?;
+    let mut app = scene_in(
+        app,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        3.0,
+        [0.0, 0.0, -1.0],
+    );
+    draw(app.world.resource_mut::<DebugDraw>().unwrap());
+    app.update();
+    stats(&mut app);
+    Some(frame(&mut app))
+}
+
+/// A camera at distance 3 on +Z seeing only sky (the scene's sphere is out of view), with
+/// `draw` adding debug geometry before the frame.
+fn sky_with_debug(backend: Backend, draw: impl Fn(&mut DebugDraw)) -> Option<Image> {
+    let mut app = scene_with(
+        backend,
+        SIZE,
+        sphere_mesh(),
+        Transform::from_translation([100.0, 0.0, 0.0]),
+        3.0,
+        [0.0, 0.0, -1.0],
+    )?;
+    draw(app.world.resource_mut::<DebugDraw>().unwrap());
+    app.update();
+    stats(&mut app);
+    Some(frame(&mut app))
+}
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+
+/// A quad facing the camera at depth `z`, `half` wide and tall each way.
+fn quad(d: &mut DebugDraw, z: f32, half: f32, color: [u8; 4], depth_test: bool) {
+    let p = |x: f32, y: f32| Vec3::new(x * half, y * half, z);
+    d.triangle(p(-1.0, -1.0), p(1.0, -1.0), p(1.0, 1.0), color, depth_test);
+    d.triangle(p(-1.0, -1.0), p(1.0, 1.0), p(-1.0, 1.0), color, depth_test);
+}
+
+fn is_green(p: [u8; 4]) -> bool {
+    p[1] > 200 && p[0] < 40 && p[2] < 40
+}
+
+#[test]
+fn debug_triangles_draw_in_front_and_hide_behind_the_scene_only_when_depth_tested() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        for bindless in [false, true] {
+            let tag = format!("{backend:?}, bindless {bindless}");
+            let Some(plain) = sphere_with_debug(backend, bindless, |_| {}) else {
+                continue;
+            };
+            let front = sphere_with_debug(backend, bindless, |d| {
+                let (a, b, c) = (
+                    Vec3::new(-0.3, -0.3, 1.5),
+                    Vec3::new(0.3, -0.3, 1.5),
+                    Vec3::new(0.0, 0.3, 1.5),
+                );
+                d.triangle(a, b, c, [0, 0, 255, 255], true);
+            })
+            .unwrap();
+            let c = center(&front);
+            println!(
+                "{tag}: triangle in front {c:?}, sphere {:?}",
+                center(&plain)
+            );
+            assert!(c[2] > 200 && c[0] < 40 && c[1] < 40, "{tag}: {c:?}");
+
+            // A quad behind the sphere: hidden where the sphere is when depth tested.
+            let behind =
+                sphere_with_debug(backend, bindless, |d| quad(d, -2.0, 3.0, GREEN, true)).unwrap();
+            assert_eq!(center(&behind), center(&plain), "{tag}");
+            // Beside the sphere's silhouette, inside the quad.
+            assert!(is_green(behind.pixel(25, SIZE / 2)), "{tag}");
+            assert_eq!(behind.pixel(5, SIZE / 2), plain.pixel(5, SIZE / 2), "{tag}");
+            let over =
+                sphere_with_debug(backend, bindless, |d| quad(d, -2.0, 3.0, GREEN, false)).unwrap();
+            assert!(is_green(center(&over)), "{tag}: {:?}", center(&over));
+        }
+    }
+}
+
+fn not_sky(image: &Image, sky: [u8; 4]) -> usize {
+    image.rgba.chunks(4).filter(|p| *p != sky).count()
+}
+
+#[test]
+fn a_debug_batch_lands_where_its_transform_puts_it_and_wireframe_draws_its_edges() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(sky) = sky_with_debug(backend, |_| {}) else {
+            continue;
+        };
+        let sky = sky.pixel(0, 0);
+        let draw = |wireframe: bool| {
+            move |d: &mut DebugDraw| {
+                let v = |x: f32, y: f32| DebugDrawVertex {
+                    position: Vec3::new(x, y, 0.0),
+                    color: [255; 4],
+                };
+                let batch = d.create_batch(&[v(-0.5, -0.5), v(0.5, -0.5), v(0.0, 0.5)], &[0, 1, 2]);
+                let m = glam::Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0));
+                d.draw_batch(batch, m, GREEN, DebugCull::Back, wireframe, true);
+            }
+        };
+        let solid = sky_with_debug(backend, draw(false)).unwrap();
+        let wire = sky_with_debug(backend, draw(true)).unwrap();
+        // The triangle's centroid (1, -1/6, 0) seen from (0, 0, 3).
+        let scale = SIZE as f32 / 2.0 / (3.0 * (FOV / 2.0).tan());
+        let (x, y) = (
+            (SIZE as f32 / 2.0 + scale) as u32,
+            (SIZE as f32 / 2.0 + scale / 6.0) as u32,
+        );
+        let (n_solid, n_wire) = (not_sky(&solid, sky), not_sky(&wire, sky));
+        println!("{backend:?}: solid {n_solid} pixels, wireframe {n_wire}");
+        assert!(
+            is_green(solid.pixel(x, y)),
+            "{backend:?}: {:?}",
+            solid.pixel(x, y)
+        );
+        assert_eq!(wire.pixel(x, y), sky, "{backend:?}");
+        assert!(n_wire > 20 && n_wire < n_solid / 2, "{backend:?}");
+        // Moved to +X: the left half of the image stays sky.
+        for image in [&solid, &wire] {
+            for py in 0..SIZE {
+                for px in 0..SIZE / 2 {
+                    assert_eq!(image.pixel(px, py), sky, "{backend:?} at {px}, {py}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn debug_lines_and_text_draw_over_the_sky() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(sky) = sky_with_debug(backend, |_| {}) else {
+            continue;
+        };
+        let sky = sky.pixel(0, 0);
+        let line = sky_with_debug(backend, |d| {
+            d.line(
+                Vec3::new(-1.0, 0.0, 0.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                RED,
+                false,
+            )
+        })
+        .unwrap();
+        let text = sky_with_debug(backend, |d| {
+            d.text(Vec3::new(-1.0, 0.0, 0.0), "LUNA", RED, 0.4)
+        })
+        .unwrap();
+        let (n_line, n_text) = (not_sky(&line, sky), not_sky(&text, sky));
+        println!("{backend:?}: line {n_line} pixels, text {n_text}");
+        // The line spans 2 m at distance 3: about 31 pixels in one row.
+        assert!((25..=40).contains(&n_line), "{backend:?}: {n_line}");
+        // On the boundary of the two middle rows.
+        let red = |y| line.pixel(SIZE / 2, y)[0] > 200;
+        assert!(red(SIZE / 2 - 1) || red(SIZE / 2), "{backend:?}");
+        // 4 glyphs 0.4 m tall, about 6 pixels: some of their 7 x 5 cells lit.
+        assert!(n_text > 40, "{backend:?}: {n_text}");
+        assert!(
+            text.rgba.chunks(4).any(|p| p[0] > 200 && p[2] < 40),
+            "{backend:?}"
+        );
+    }
+}

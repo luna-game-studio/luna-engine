@@ -289,3 +289,33 @@ fn a_state_saved_from_c_rolls_the_simulation_back() {
     );
     unsafe { luna_buf_free(&mut state) };
 }
+
+#[test]
+fn debug_draw_settings_set_from_c_are_what_physics_debug_draw_reports() {
+    let app = App::with_physics();
+    let set = |json: &str| unsafe {
+        luna_physics_set_debug_draw(app.0, json.as_ptr().cast(), json.len())
+    };
+    assert_eq!(set(r#"{"enabled": true, "contacts": true}"#), LUNA_OK);
+    assert_eq!(set(r#"{"enabled": false, "glow": true}"#), LUNA_ERR_INVALID);
+    assert_eq!(set("not json"), LUNA_ERR_INVALID);
+    let id = "physics.debug_draw";
+    let mut out = LunaBuf::default();
+    let status = unsafe {
+        luna_capability_invoke(
+            app.0,
+            id.as_ptr().cast(),
+            id.len(),
+            ptr::null(),
+            0,
+            &mut out,
+        )
+    };
+    assert_eq!(status, LUNA_OK);
+    let bytes = unsafe { std::slice::from_raw_parts(out.ptr, out.len) };
+    let settings: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    unsafe { luna_buf_free(&mut out) };
+    assert_eq!(settings["enabled"], true);
+    assert_eq!(settings["contacts"], true);
+    assert_eq!(settings["broad_phase"], false);
+}

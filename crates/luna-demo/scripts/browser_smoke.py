@@ -6,7 +6,8 @@ localhost port, starts the bridge, opens the page in headless Chrome through `ag
 (hardware Vulkan, not SwiftShader), then speaks MCP over the bridge's stdio: waits for frames on
 the WebGPU backend, drops a box with `physics.create_body` and follows it down with
 `physics.raycast`, reads `physics.stats` and `render.stats`, renames the page with
-`platform.set_title`, saves a browser screenshot (into `target/browser-smoke/`), then opens the
+`platform.set_title`, saves a browser screenshot (into `target/browser-smoke/`) and a second one
+with `physics.debug_draw` on, then opens the
 page again with a WebGPU adapter request that never finishes and waits for `render.stats` to report
 that the renderer gave up on the device while physics keeps stepping. Fails unless all of that
 worked and the screenshot shows more than sky.
@@ -28,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 
-from mcp_smoke import ROOT, Bridge, non_sky_fraction
+from mcp_smoke import ROOT, Bridge, debug_draw, non_sky_fraction
 
 WEB = ROOT / "crates" / "luna-demo" / "web"
 # Hardware WebGPU in headless Chrome on Linux: Vulkan through ANGLE and Dawn, no GPU blocklist.
@@ -187,6 +188,11 @@ def main():
         report["non_sky_fraction"] = round(non_sky_fraction(shot), 3)
         if report["non_sky_fraction"] < 0.05:
             raise RuntimeError(f"the screenshot is (almost) only sky: {shot}")
+        report["debug_draw"] = debug_draw(
+            bridge,
+            shot.with_name(shot.stem + "-debug-draw.png"),
+            lambda path: browser.run("screenshot", str(path)),
+        )
         browser.close()
 
         # Without a GPU the renderer gives up waiting with an error; the rest keeps running.

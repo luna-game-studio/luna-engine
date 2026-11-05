@@ -11,6 +11,7 @@
 //!   that fell asleep since the last frame, so sleeping and static bodies keep their change ticks.
 
 mod caps;
+mod debug_draw;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -42,6 +43,7 @@ use luna_physics::world::PhysicsWorld;
 use luna_platform::{Instant, Time, log};
 use luna_renderer::Transform;
 
+pub use debug_draw::{PhysicsDebugDraw, PhysicsDebugSettings};
 pub use luna_physics;
 pub use luna_physics::body::MotionType;
 
@@ -1338,6 +1340,9 @@ impl Module for PhysicsModule {
         if world.resource::<PhysicsGroupFilters>().is_none() {
             world.insert_resource(PhysicsGroupFilters::default());
         }
+        if world.resource::<PhysicsDebugDraw>().is_none() {
+            world.insert_resource(PhysicsDebugDraw::default());
+        }
         let physics = match world.remove_resource::<PhysicsSnapshot>() {
             Some(snapshot) => snapshot
                 .restore()
@@ -1350,7 +1355,13 @@ impl Module for PhysicsModule {
         ctx.add_system(Stage::PreUpdate, "luna.physics.sync_in", sync_in);
         ctx.add_system(Stage::Update, "luna.physics.step", step);
         ctx.add_system(Stage::PostUpdate, "luna.physics.sync_out", sync_out);
-        caps::register(ctx)
+        ctx.add_system(
+            Stage::PostUpdate,
+            "luna.physics.debug_draw",
+            debug_draw::debug_draw,
+        );
+        caps::register(ctx)?;
+        debug_draw::register(ctx)
     }
 
     fn unload(&mut self, world: &mut World) {

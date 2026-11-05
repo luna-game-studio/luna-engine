@@ -13,6 +13,7 @@ use luna_rhi::*;
 use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 
 use crate::bindless::{Binder, Bindless, Layout};
+use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu};
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes};
 use crate::shaders::{self, Shader, Variant};
@@ -31,7 +32,7 @@ const VS: ShaderStages = ShaderStages::VERTEX;
 const FS: ShaderStages = ShaderStages::FRAGMENT;
 /// The state imported buffers rest in between frames.
 const REST: ResourceState = ResourceState::ShaderRead(ALL_STAGES);
-const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+pub(crate) const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 /// Edge of each layer of the portable path's material texture array; textures are resized to it.
 const LAYER_SIZE: u32 = 1024;
 
@@ -112,13 +113,13 @@ struct MeshInfo {
 
 /// A buffer the renderer keeps across frames.
 #[derive(Clone, Copy)]
-struct GpuBuffer {
+pub(crate) struct GpuBuffer {
     handle: BufferHandle,
     desc: BufferDesc,
 }
 
 impl GpuBuffer {
-    fn new(device: &mut Device, size: u64, usage: BufferUsage) -> Result<Self> {
+    pub fn new(device: &mut Device, size: u64, usage: BufferUsage) -> Result<Self> {
         let desc = BufferDesc {
             size: size.max(16),
             usage: usage | BufferUsage::COPY_DST,
@@ -130,7 +131,7 @@ impl GpuBuffer {
     }
 
     /// Writes `data` from offset 0, replacing the buffer with a larger one when it does not fit.
-    fn write(&mut self, device: &mut Device, data: &[u8]) -> Result<()> {
+    pub fn write(&mut self, device: &mut Device, data: &[u8]) -> Result<()> {
         if data.len() as u64 > self.desc.size {
             device.destroy(self.handle)?;
             *self = GpuBuffer::new(
@@ -145,7 +146,7 @@ impl GpuBuffer {
         Ok(())
     }
 
-    fn import(&self, graph: &mut RenderGraph, name: &str) -> BufferId {
+    pub fn import(&self, graph: &mut RenderGraph, name: &str) -> BufferId {
         graph.import_buffer(name, self.handle, self.desc, REST, REST)
     }
 }
@@ -245,7 +246,7 @@ fn layout(
 /// Which shader variant pipelines are made of; bindless pipelines share the layouts of the global
 /// arrays (group 0) and the pass slot table (group 1).
 #[derive(Clone, Copy)]
-struct Variants {
+pub(crate) struct Variants {
     variant: Variant,
     bindless: Option<(BindGroupLayoutHandle, PipelineLayoutHandle)>,
 }
@@ -253,7 +254,7 @@ struct Variants {
 impl Variants {
     /// The shader's source, its group 0 layout and its pipeline layout; portable layouts come
     /// from `kinds`, the bindings of the portable shader.
-    fn layouts(
+    pub fn layouts(
         self,
         device: &mut Device,
         shader: fn(Variant) -> Shader,
@@ -567,6 +568,12 @@ pub(crate) struct FrameStats {
     /// Commands the frame recorded; independent of the instance count.
     pub commands: u32,
     pub lights: u32,
+    /// What the debug draw overlay drew.
+    pub debug_lines: u32,
+    pub debug_triangles: u32,
+    pub debug_texts: u32,
+    pub debug_batches: u32,
+    pub debug_batch_draws: u32,
 }
 
 /// Everything the renderer owns on the GPU. Dropping it releases the device and all objects.
@@ -604,6 +611,10 @@ pub(crate) struct Gpu {
     pub stats: FrameStats,
     max_clusters: u32,
     max_triangles: u32,
+    /// The debug draw overlay, made on the first frame that draws something.
+    debug: Option<DebugGpu>,
+    /// What the last frame's overlay drew; `None` when it drew nothing.
+    last_debug: Option<DebugFrame>,
 }
 
 impl Gpu {
@@ -683,6 +694,8 @@ impl Gpu {
             // A visible cluster index must fit in 25 bits of the visibility buffer.
             max_clusters: config.max_visible_clusters.clamp(1, 1 << 25),
             max_triangles: config.max_visible_triangles.max(1),
+            debug: None,
+            last_debug: None,
         })
     }
 
@@ -1145,6 +1158,28 @@ impl Gpu {
             occlusion: settings.occlusion,
             backface_culling: settings.backface_culling,
         };
+        // An empty overlay adds no pass and uploads nothing.
+        let debug_counts = world.resource::<DebugDraw>().map_or([0; 5], |d| {
+            [
+                d.lines(),
+                d.triangles(),
+                d.texts(),
+                d.batch_count(),
+                d.batch_draws(),
+            ]
+            .map(|n| n as u32)
+        });
+        let debug = match world.resource::<DebugDraw>() {
+            Some(d) if !d.is_empty() => {
+                if self.debug.is_none() {
+                    self.debug = Some(DebugGpu::new(&mut self.device, self.variants)?);
+                }
+                let rotation = Quat::from_array(cam_t.rotation);
+                let gpu = self.debug.as_mut().unwrap();
+                Some(gpu.prepare(&mut self.device, d, rotation * Vec3::X, rotation * Vec3::Y)?)
+            }
+            _ => None,
+        };
         let target = match &self.surface {
             Some(s) if window.is_some() => {
                 Some((self.device.acquire_frame(s.handle)?, s.present, s.handle))
@@ -1154,7 +1189,13 @@ impl Gpu {
         if let Binder::Bindless(b) = &self.binder {
             b.lock().unwrap().begin_frame(&mut self.device)?;
         }
-        let graph = self.graph(frame, output, hzb, target.map(|(f, p, _)| (f, p)));
+        let graph = self.graph(
+            frame,
+            output,
+            hzb,
+            target.map(|(f, p, _)| (f, p)),
+            debug.clone(),
+        );
         let result = graph
             .compile()
             .and_then(|g| g.execute(&mut self.device, &mut self.pool));
@@ -1178,6 +1219,7 @@ impl Gpu {
         self.prev_camera = cam_entity;
         self.prev_clip_from_world = clip_from_world;
         self.last_frame = Some(frame);
+        self.last_debug = debug;
         self.stats = FrameStats {
             frames: self.stats.frames + 1,
             frame_ms: start.elapsed().as_secs_f32() * 1000.0,
@@ -1188,6 +1230,11 @@ impl Gpu {
             scanned_instances: self.instances.scanned,
             commands,
             lights: lights.len() as u32,
+            debug_lines: debug_counts[0],
+            debug_triangles: debug_counts[1],
+            debug_texts: debug_counts[2],
+            debug_batches: debug_counts[3],
+            debug_batch_draws: debug_counts[4],
         };
         Ok(())
     }
@@ -1200,7 +1247,8 @@ impl Gpu {
                 .ok_or(RhiError::Validation(
                     "no frame has been rendered yet".into(),
                 ))?;
-        Ok(self.graph(frame, output, hzb, None).compile()?.describe())
+        let graph = self.graph(frame, output, hzb, None, self.last_debug.clone());
+        Ok(graph.compile()?.describe())
     }
 
     /// Reads the cull pass's counters of the last frame. Native only (blocking readback).
@@ -1287,6 +1335,7 @@ impl Gpu {
         output: Output,
         hzb_state: Hzb,
         surface: Option<(SurfaceFrame, Render)>,
+        debug: Option<DebugFrame>,
     ) -> RenderGraph<'static> {
         let p = self.pipelines;
         let b = &self.buffers;
@@ -1736,6 +1785,10 @@ impl Gpu {
                     Ok(())
                 }
             });
+
+        if let Some(debug) = debug {
+            debug.add_pass(&mut g, binder, view, out, depth);
+        }
 
         if let Some((frame, present)) = surface {
             let desc = TextureDesc::d2(

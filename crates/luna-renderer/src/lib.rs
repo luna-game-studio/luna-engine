@@ -12,6 +12,7 @@
 
 mod bindless;
 mod caps;
+mod debug_draw;
 mod gpu;
 mod instances;
 mod lod;
@@ -28,6 +29,7 @@ use luna_rhi::{BackendKind, Device};
 use luna_vgeo::VgMesh;
 use serde_json::{Value, json};
 
+pub use debug_draw::{DebugBatchId, DebugCull, DebugDraw, DebugDrawVertex};
 pub use gpu::GpuCounters;
 pub use lod::LodProjection;
 pub use textures::checker;
@@ -557,6 +559,11 @@ impl Renderer {
             "occluded_instances": count(|c| c.occluded_instances),
             "backfacing_clusters": count(|c| c.backfacing_clusters),
             "lights": s.lights,
+            "debug_lines": s.debug_lines,
+            "debug_triangles": s.debug_triangles,
+            "debug_texts": s.debug_texts,
+            "debug_batches": s.debug_batches,
+            "debug_batch_draws": s.debug_batch_draws,
             "error": error,
         })
     }
@@ -568,6 +575,10 @@ fn render_system(world: &mut World) {
     };
     renderer.frame(world);
     world.insert_resource(renderer);
+    // Immediate debug geometry lasts one frame, drawn or not.
+    if let Some(debug) = world.resource_mut::<DebugDraw>() {
+        debug.clear();
+    }
 }
 
 /// The `luna.renderer` static module.
@@ -598,6 +609,9 @@ impl Module for RendererModule {
         }
         if world.resource::<RenderSettings>().is_none() {
             world.insert_resource(RenderSettings::default());
+        }
+        if world.resource::<DebugDraw>().is_none() {
+            world.insert_resource(DebugDraw::default());
         }
         let renderer = Renderer::new(self.config).map_err(ModuleError::Failed)?;
         world.insert_resource(renderer);
