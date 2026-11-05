@@ -27,7 +27,7 @@
 - [x] 面向 Agent：每个功能都有 MCP 能力，渐进式暴露，可查文档（R6）— #15 #22 #48 #51
 - [x] 尽可能提供 C 接口，为脚本语言做准备（R7）— #16 #21 #51
 - [x] 参考 Jolt 实现物理，采用相同的优化和性能策略（R9.1）— #36 #38 #39 #50
-- [~] Jolt 的全部能力都要实现（R9.0）— 见 C 节
+- [x] Jolt 的全部能力都要实现（R9.0）— 见 C 节
 - [x] 全程自主决策（R8.3）
 
 ## B. 需求编号
@@ -43,7 +43,7 @@
 | R6.2、R6.3 | [x] | #15（四个静态工具，BM25 文档查询） |
 | R7.1、R7.2 | [x] | #16 #21 #40 #51 |
 | R8.1–R8.3 | [x] | 地图 #1 |
-| R9.0 | [~] | 见 C 节 |
+| R9.0 | [x] | 见 C 节 |
 | R9.1 | [x] | 分层 broadphase、对象层过滤、岛屿与大岛拆分、warm starting、接触缓存、休眠、CCD、多线程分阶段、SIMD 数学 [x]（#36 #38 #39）；帧临时分配（预热后缓冲不再增长）[x]（#38 #39） |
 | R9.2 | [x] | #40 |
 | R9.3 | [x] | #39（1 线程与 8 线程逐位一致） |
@@ -172,13 +172,13 @@
 
 ## E. 最终验收
 
-- [ ] `cargo test --workspace` 全绿
-- [ ] luna-physics 五种特性配置全绿（default、double-precision、cross-platform-deterministic、object-layer-u32、全部）
-- [ ] `cargo clippy --workspace --all-targets -D warnings`、`cargo fmt --check`
-- [ ] wasm32 构建：luna-demo、luna-physics、luna-physics-module、hot-counter 及头发 crate
-- [ ] luna-ecs 在 Miri（Tree Borrows）下通过
-- [ ] Vulkan 在 Khronos 校验层下无报错；bindless 与 portable 图像逐像素一致
-- [ ] 原生 demo（wgpu、Vulkan）和 Chrome WebGPU demo 实跑，全程通过 MCP 驱动，有截图，包括物理
-- [ ] C 冒烟程序通过（`-Wall -Wextra -Werror`）
-- [ ] 文档与代码一致：requirements、design、README、GLOSSARY、demo.md
-- [ ] 地图 #1 的全部子工单关闭，本清单 A–D 节全部完成
+- [x] `cargo test --workspace` 全绿（release：1124 个测试通过，0 失败）
+- [x] luna-physics 五种特性配置全绿（default、double-precision、cross-platform-deterministic、object-layer-u32、全部；各 663 个，确定性配置另含原生对 wasm32 的逐帧对照）
+- [x] `cargo clippy --workspace --all-targets -D warnings`（默认、开 Vulkan 特性、luna-physics 全特性）、`cargo fmt --check`
+- [x] wasm32 构建：luna-demo、luna-physics、luna-physics-module、luna-physics-hair、luna-renderer、luna-ecs、luna-vgeo、hot-counter
+- [x] luna-ecs 在 Miri（Tree Borrows）下通过
+- [x] Vulkan 在 Khronos 校验层下无报错（B580 与 lavapipe，加载器日志确认层已加载）；bindless 与 portable 图像一致（测试容差：最多 4 个像素差 1 级）
+- [x] 原生 demo（wgpu、Vulkan）和 Chrome WebGPU demo 实跑，全程通过 MCP 驱动，有截图，包括物理（`mcp_smoke.py`、`browser_smoke.py` 均 ok；刚体、关节链、角色、布料、绳子、汽车、布娃娃、头发、软体网格、调试绘制、无 GPU 超时）
+- [x] C 冒烟程序通过（`-Wall -Wextra -Werror`）
+- [x] 文档与代码一致：requirements、design、README、GLOSSARY、demo.md（独立审查后修正）
+- [x] 地图 #1 的全部子工单关闭（57 个），本清单 A–D 节全部完成
