@@ -1,0 +1,542 @@
+//! WGSL for every pass. Each shader is the shared prelude plus its own bindings and entry points;
+//! only core WebGPU features are used.
+
+/// Structs mirroring the Rust GPU structs, and helpers that only take parameters.
+const PRELUDE: &str = r#"
+const PI: f32 = 3.14159265;
+const NO_TRIANGLE: u32 = 0xffffffffu;
+
+struct View {
+    clip_from_world: mat4x4f,
+    world_from_clip: mat4x4f,
+    // left, right, bottom, top, near; xyz normal pointing inside, w distance
+    planes: array<vec4f, 5>,
+    // xyz eye position, w near plane distance
+    eye: vec4f,
+    // width, height, projection scale (pixels per unit at distance 1), LOD threshold in pixels
+    viewport: vec4f,
+    sky: vec4f,
+    // chunk count, light count, debug view, visible cluster budget
+    counts: vec4u,
+    // visible triangle budget
+    budgets: vec4u,
+}
+
+struct Cluster {
+    vertex_offset: u32,
+    triangle_offset: u32,
+    // vertex count in byte 0, triangle count in byte 1
+    counts: u32,
+    group: u32,
+    cull_sphere: vec4f,
+    self_lod_sphere: vec4f,
+    self_error: f32,
+    parent_error: f32,
+    pad: vec2u,
+}
+
+struct Group {
+    lod_sphere: vec4f,
+    parent_error: f32,
+    first_cluster: u32,
+    cluster_count: u32,
+    depth: u32,
+}
+
+struct Vertex {
+    px: f32,
+    py: f32,
+    pz: f32,
+    normal_oct: u32,
+    u: f32,
+    v: f32,
+}
+
+struct Instance {
+    world_from_local: mat4x4f,
+    normal_from_local: mat4x4f,
+    material: u32,
+    max_scale: f32,
+    pad: vec2u,
+}
+
+struct Material {
+    base_color: vec4f,
+    emissive: vec3f,
+    metallic: f32,
+    roughness: f32,
+}
+
+struct Light {
+    // directional: xyz direction the light travels, w = 0; point: xyz position, w = 1
+    position: vec4f,
+    // rgb radiance scale, w = range (point lights)
+    color: vec4f,
+}
+
+// visible cluster count, reserved triangles, kept triangles, dropped clusters, dropped triangles
+struct CounterValues {
+    clusters: u32,
+    reserved: u32,
+    triangles: u32,
+    dropped_clusters: u32,
+    dropped_triangles: u32,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+}
+
+fn triangle_count(c: Cluster) -> u32 {
+    return (c.counts >> 8u) & 0xffu;
+}
+
+fn vertex_position(v: Vertex) -> vec3f {
+    return vec3f(v.px, v.py, v.pz);
+}
+
+fn unpack_normal(packed: u32) -> vec3f {
+    let e = unpack2x16snorm(packed);
+    var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
+    if n.z < 0.0 {
+        let s = select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0));
+        n = vec3f((1.0 - abs(n.yx)) * s, n.z);
+    }
+    return normalize(n);
+}
+
+// Whether `error` at a mesh-space LOD sphere projects to at most the threshold, seen from the
+// sphere's closest point; the same formula as the CPU `LodProjection`.
+fn imperceptible(view: View, inst: Instance, sphere: vec4f, error: f32) -> bool {
+    let center = (inst.world_from_local * vec4f(sphere.xyz, 1.0)).xyz;
+    let d = max(distance(view.eye.xyz, center) - sphere.w * inst.max_scale, view.eye.w);
+    return error * inst.max_scale * view.viewport.z <= view.viewport.w * d;
+}
+
+fn workgroup_index(wg: vec3u, groups: vec3u) -> u32 {
+    return wg.x + wg.y * groups.x;
+}
+"#;
+
+/// Helpers reading the geometry pools; shaders using them bind `clusters`, `vertices`, `triangles`.
+const GEOMETRY: &str = r#"
+// Local vertex index stored at byte `byte` of the triangle pool.
+fn local_index(byte: u32) -> u32 {
+    return (triangles[byte >> 2u] >> ((byte & 3u) * 8u)) & 0xffu;
+}
+
+fn corner(c: Cluster, triangle: u32, k: u32) -> Vertex {
+    return vertices[c.vertex_offset + local_index(c.triangle_offset + triangle * 3u + k)];
+}
+"#;
+
+const CULL: &str = r#"
+struct Counters {
+    clusters: atomic<u32>,
+    reserved: atomic<u32>,
+    triangles: atomic<u32>,
+    dropped_clusters: atomic<u32>,
+    dropped_triangles: atomic<u32>,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+}
+
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> clusters: array<Cluster>;
+@group(0) @binding(2) var<storage, read> groups: array<Group>;
+@group(0) @binding(3) var<storage, read> instances: array<Instance>;
+// (instance, first cluster, cluster count, 0): up to 64 clusters of one instance
+@group(0) @binding(4) var<storage, read> chunks: array<vec4u>;
+// (instance, cluster, first triangle slot, triangle count)
+@group(0) @binding(5) var<storage, read_write> visible: array<vec4u>;
+@group(0) @binding(6) var<storage, read_write> counters: Counters;
+
+@compute @workgroup_size(64)
+fn cull(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let chunk_index = workgroup_index(wg, groups_count);
+    if chunk_index >= view.counts.x {
+        return;
+    }
+    let chunk = chunks[chunk_index];
+    if lane >= chunk.z {
+        return;
+    }
+    let ci = chunk.y + lane;
+    let c = clusters[ci];
+    let inst = instances[chunk.x];
+    if imperceptible(view, inst, groups[c.group].lod_sphere, c.parent_error)
+        || !imperceptible(view, inst, c.self_lod_sphere, c.self_error) {
+        return;
+    }
+    let center = (inst.world_from_local * vec4f(c.cull_sphere.xyz, 1.0)).xyz;
+    let radius = c.cull_sphere.w * inst.max_scale;
+    for (var i = 0u; i < 5u; i++) {
+        if dot(view.planes[i].xyz, center) + view.planes[i].w < -radius {
+            return;
+        }
+    }
+    let n = triangle_count(c);
+    let slot = atomicAdd(&counters.clusters, 1u);
+    if slot >= view.counts.w {
+        atomicAdd(&counters.dropped_clusters, 1u);
+        atomicAdd(&counters.dropped_triangles, n);
+        return;
+    }
+    // Reservations past the budget fail from the first failing one on, so kept triangles stay
+    // contiguous from slot 0.
+    let first = atomicAdd(&counters.reserved, n);
+    var kept = n;
+    if first + n > view.budgets.x {
+        atomicAdd(&counters.dropped_triangles, n);
+        kept = 0u;
+    } else {
+        atomicAdd(&counters.triangles, n);
+    }
+    visible[slot] = vec4u(chunk.x, ci, first, kept);
+}
+"#;
+
+const FINALIZE: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> counters: CounterValues;
+// draw indirect (vertex count, instance count, first vertex, first instance), then dispatch (x, y, z)
+@group(0) @binding(2) var<storage, read_write> args: array<u32, 8>;
+
+@compute @workgroup_size(1)
+fn finalize() {
+    let n = min(counters.clusters, view.counts.w);
+    args[0] = 3u * counters.triangles;
+    args[1] = 1u;
+    args[2] = 0u;
+    args[3] = 0u;
+    args[4] = min(n, 65535u);
+    args[5] = (n + 65534u) / 65535u;
+    args[6] = 1u;
+}
+"#;
+
+const EXPAND: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> counters: CounterValues;
+@group(0) @binding(2) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(3) var<storage, read_write> visible_triangles: array<u32>;
+
+@compute @workgroup_size(128)
+fn expand(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let slot = workgroup_index(wg, groups_count);
+    if slot >= min(counters.clusters, view.counts.w) {
+        return;
+    }
+    let v = visible[slot];
+    if lane < v.w {
+        visible_triangles[v.z + lane] = (slot << 7u) | lane;
+    }
+}
+"#;
+
+const RASTER: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> visible_triangles: array<u32>;
+@group(0) @binding(2) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(3) var<storage, read> clusters: array<Cluster>;
+@group(0) @binding(4) var<storage, read> vertices: array<Vertex>;
+@group(0) @binding(5) var<storage, read> triangles: array<u32>;
+@group(0) @binding(6) var<storage, read> instances: array<Instance>;
+
+struct RasterOut {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) id: u32,
+}
+
+@vertex
+fn raster_vs(@builtin(vertex_index) index: u32) -> RasterOut {
+    let id = visible_triangles[index / 3u];
+    let v = visible[id >> 7u];
+    let p = vertex_position(corner(clusters[v.y], id & 127u, index % 3u));
+    let world = instances[v.x].world_from_local * vec4f(p, 1.0);
+    return RasterOut(view.clip_from_world * world, id);
+}
+
+@fragment
+fn raster_fs(in: RasterOut) -> @location(0) u32 {
+    return in.id;
+}
+"#;
+
+const RESOLVE: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var vis: texture_2d<u32>;
+@group(0) @binding(2) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(3) var<storage, read> clusters: array<Cluster>;
+@group(0) @binding(4) var<storage, read> vertices: array<Vertex>;
+@group(0) @binding(5) var<storage, read> triangles: array<u32>;
+@group(0) @binding(6) var<storage, read> instances: array<Instance>;
+@group(0) @binding(7) var<storage, read> materials: array<Material>;
+@group(0) @binding(8) var albedo_metal: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(9) var normal_rough: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(10) var emissive: texture_storage_2d<rgba16float, write>;
+
+// Barycentrics of the hit of the ray `origin + t * dir` with the triangle's plane.
+fn barycentrics(origin: vec3f, dir: vec3f, p0: vec3f, p1: vec3f, p2: vec3f) -> vec3f {
+    let e1 = p1 - p0;
+    let e2 = p2 - p0;
+    let h = cross(dir, e2);
+    let a = dot(e1, h);
+    if abs(a) < 1e-12 {
+        return vec3f(1.0 / 3.0);
+    }
+    let s = origin - p0;
+    let u = dot(s, h) / a;
+    let w = dot(dir, cross(s, e1)) / a;
+    return vec3f(1.0 - u - w, u, w);
+}
+
+@compute @workgroup_size(8, 8)
+fn resolve(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(vis);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
+    }
+    let id = textureLoad(vis, gid.xy, 0).r;
+    if id == NO_TRIANGLE {
+        textureStore(albedo_metal, gid.xy, vec4f(0.0));
+        textureStore(normal_rough, gid.xy, vec4f(0.0));
+        textureStore(emissive, gid.xy, vec4f(0.0));
+        return;
+    }
+    let v = visible[id >> 7u];
+    let c = clusters[v.y];
+    let inst = instances[v.x];
+    var p: array<vec3f, 3>;
+    var n: array<vec3f, 3>;
+    for (var k = 0u; k < 3u; k++) {
+        let vert = corner(c, id & 127u, k);
+        p[k] = (inst.world_from_local * vec4f(vertex_position(vert), 1.0)).xyz;
+        n[k] = unpack_normal(vert.normal_oct);
+    }
+    let ndc = vec2f(
+        (f32(gid.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
+        1.0 - (f32(gid.y) + 0.5) / f32(size.y) * 2.0,
+    );
+    // Reverse-Z: NDC depth 1 is the near plane.
+    let near = view.world_from_clip * vec4f(ndc, 1.0, 1.0);
+    let dir = normalize(near.xyz / near.w - view.eye.xyz);
+    let b = barycentrics(view.eye.xyz, dir, p[0], p[1], p[2]);
+    let local_normal = b.x * n[0] + b.y * n[1] + b.z * n[2];
+    let normal = normalize((inst.normal_from_local * vec4f(local_normal, 0.0)).xyz);
+    let m = materials[inst.material];
+    textureStore(albedo_metal, gid.xy, vec4f(m.base_color.rgb, m.metallic));
+    textureStore(normal_rough, gid.xy, vec4f(normal, m.roughness));
+    textureStore(emissive, gid.xy, vec4f(m.emissive, 0.0));
+}
+"#;
+
+const LIGHTING: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var depth: texture_depth_2d;
+@group(0) @binding(2) var albedo_metal: texture_2d<f32>;
+@group(0) @binding(3) var normal_rough: texture_2d<f32>;
+@group(0) @binding(4) var emissive: texture_2d<f32>;
+@group(0) @binding(5) var<storage, read> lights: array<Light>;
+@group(0) @binding(6) var hdr: texture_storage_2d<rgba16float, write>;
+
+const AMBIENT: f32 = 0.03;
+
+// Cook-Torrance GGX specular plus Lambert diffuse for one light.
+fn shade(n: vec3f, v: vec3f, l: vec3f, radiance: vec3f, albedo: vec3f, metallic: f32, roughness: f32) -> vec3f {
+    let nl = max(dot(n, l), 0.0);
+    if nl <= 0.0 {
+        return vec3f(0.0);
+    }
+    let h = normalize(v + l);
+    let nv = max(dot(n, v), 1e-4);
+    let nh = max(dot(n, h), 0.0);
+    let vh = max(dot(v, h), 0.0);
+    let a = max(roughness * roughness, 1e-3);
+    let a2 = a * a;
+    let dd = nh * nh * (a2 - 1.0) + 1.0;
+    let d = a2 / (PI * dd * dd);
+    let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    let g = nv / (nv * (1.0 - k) + k) * nl / (nl * (1.0 - k) + k);
+    let f0 = mix(vec3f(0.04), albedo, metallic);
+    let f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    let specular = d * g * f / max(4.0 * nv * nl, 1e-4);
+    let kd = (1.0 - f) * (1.0 - metallic);
+    return (kd * albedo / PI + specular) * radiance * nl;
+}
+
+@compute @workgroup_size(8, 8)
+fn lighting(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(depth);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
+    }
+    let z = textureLoad(depth, gid.xy, 0);
+    if z <= 0.0 {
+        textureStore(hdr, gid.xy, vec4f(view.sky.rgb, 1.0));
+        return;
+    }
+    let ndc = vec2f(
+        (f32(gid.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
+        1.0 - (f32(gid.y) + 0.5) / f32(size.y) * 2.0,
+    );
+    let h = view.world_from_clip * vec4f(ndc, z, 1.0);
+    let position = h.xyz / h.w;
+    let am = textureLoad(albedo_metal, gid.xy, 0);
+    let nr = textureLoad(normal_rough, gid.xy, 0);
+    let n = normalize(nr.xyz);
+    let v = normalize(view.eye.xyz - position);
+    var color = AMBIENT * am.rgb + textureLoad(emissive, gid.xy, 0).rgb;
+    for (var i = 0u; i < view.counts.y; i++) {
+        let light = lights[i];
+        if light.position.w == 0.0 {
+            color += shade(n, v, -normalize(light.position.xyz), light.color.rgb, am.rgb, am.a, nr.a);
+        } else {
+            let to_light = light.position.xyz - position;
+            let d2 = max(dot(to_light, to_light), 1e-4);
+            let range = light.color.w;
+            let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
+            let radiance = light.color.rgb * window * window / d2;
+            color += shade(n, v, to_light / sqrt(d2), radiance, am.rgb, am.a, nr.a);
+        }
+    }
+    textureStore(hdr, gid.xy, vec4f(color, 1.0));
+}
+"#;
+
+const FULLSCREEN: &str = r#"
+@vertex
+fn fullscreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+"#;
+
+const TONEMAP: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var hdr: texture_2d<f32>;
+@group(0) @binding(2) var albedo_metal: texture_2d<f32>;
+@group(0) @binding(3) var normal_rough: texture_2d<f32>;
+@group(0) @binding(4) var vis: texture_2d<u32>;
+@group(0) @binding(5) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(6) var<storage, read> clusters: array<Cluster>;
+@group(0) @binding(7) var<storage, read> groups: array<Group>;
+
+// Narkowicz's ACES filmic fit.
+fn aces(x: vec3f) -> vec3f {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
+}
+
+fn hash_color(x: u32) -> vec3f {
+    var h = x * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return vec3f(f32(h & 255u), f32((h >> 8u) & 255u), f32((h >> 16u) & 255u)) / 255.0;
+}
+
+// Output is linear; the sRGB target encodes it.
+@fragment
+fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+    let p = vec2u(frag.xy);
+    let id = textureLoad(vis, p, 0).r;
+    var color = aces(textureLoad(hdr, p, 0).rgb);
+    if id != NO_TRIANGLE {
+        switch view.counts.z {
+            case 1u: { color = textureLoad(albedo_metal, p, 0).rgb; }
+            case 2u: { color = textureLoad(normal_rough, p, 0).xyz * 0.5 + 0.5; }
+            case 3u: { color = hash_color(visible[id >> 7u].y); }
+            case 4u: { color = hash_color(groups[clusters[visible[id >> 7u].y].group].depth + 7u); }
+            default: {}
+        }
+    }
+    return vec4f(color, 1.0);
+}
+"#;
+
+const PRESENT: &str = r#"
+@group(0) @binding(0) var image: texture_2d<f32>;
+
+@fragment
+fn present_srgb(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+    return textureLoad(image, vec2u(frag.xy), 0);
+}
+
+// For targets without hardware sRGB encoding.
+@fragment
+fn present_linear(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+    let c = textureLoad(image, vec2u(frag.xy), 0);
+    let lo = c.rgb * 12.92;
+    let hi = 1.055 * pow(c.rgb, vec3f(1.0 / 2.4)) - 0.055;
+    return vec4f(select(hi, lo, c.rgb <= vec3f(0.0031308)), c.a);
+}
+"#;
+
+fn compose(parts: &[&str]) -> String {
+    parts.concat()
+}
+
+pub(crate) fn cull() -> String {
+    compose(&[PRELUDE, CULL])
+}
+pub(crate) fn finalize() -> String {
+    compose(&[PRELUDE, FINALIZE])
+}
+pub(crate) fn expand() -> String {
+    compose(&[PRELUDE, EXPAND])
+}
+pub(crate) fn raster() -> String {
+    compose(&[PRELUDE, GEOMETRY, RASTER])
+}
+pub(crate) fn resolve() -> String {
+    compose(&[PRELUDE, GEOMETRY, RESOLVE])
+}
+pub(crate) fn lighting() -> String {
+    compose(&[PRELUDE, LIGHTING])
+}
+pub(crate) fn tonemap() -> String {
+    compose(&[PRELUDE, FULLSCREEN, TONEMAP])
+}
+pub(crate) fn present() -> String {
+    compose(&[FULLSCREEN, PRESENT])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn validate(name: &str, source: &str) {
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+    }
+
+    #[test]
+    fn every_pass_shader_is_valid_portable_wgsl() {
+        for (name, source) in [
+            ("cull", cull()),
+            ("finalize", finalize()),
+            ("expand", expand()),
+            ("raster", raster()),
+            ("resolve", resolve()),
+            ("lighting", lighting()),
+            ("tonemap", tonemap()),
+            ("present", present()),
+        ] {
+            assert!(!source.contains("enable "), "{name} uses an extension");
+            validate(name, &source);
+        }
+    }
+}
