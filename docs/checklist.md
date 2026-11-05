@@ -89,10 +89,10 @@
 - [ ] 合并接触结果时的哈希插入改为并行（性能）— #50
 
 ### C6 约束（P11 P12，inventory §5）
-- [~] 框架：ConstraintManager、约束部件、优先级、步数覆盖、启用/禁用、SpringSettings 三种模式、MotorSettings 四种状态、GetTotalLambda* — #41
-- [~] Point、Distance、Fixed、Hinge、Slider — #41
-- [~] Cone、SwingTwist（cone/pyramid）、SixDOF、Path + Hermite、Gear、RackAndPinion、Pulley — #41
-- [~] 约束参与岛屿划分和大岛拆分；约束 setup 与 find collisions 并行重叠 — #41
+- [x] 框架：ConstraintManager、约束部件、优先级、步数覆盖、启用/禁用、SpringSettings 三种模式、MotorSettings 四种状态、GetTotalLambda* — #41
+- [x] Point、Distance、Fixed、Hinge、Slider — #41
+- [x] Cone、SwingTwist（cone/pyramid）、SixDOF、Path + Hermite、Gear、RackAndPinion、Pulley — #41
+- [x] 约束参与岛屿划分和大岛拆分；约束 setup 与 find collisions 并行重叠 — #41
 
 ### C7 确定性、状态、序列化（P13，inventory §10.2 §10.3）
 - [ ] StateRecorder（过滤器、校验模式），刚体、接触、约束的 Save/RestoreState — #42
@@ -156,11 +156,14 @@
 | 软体内部的分组在单线程上串行求解 | #46 | #47 |
 | 角色的 SaveState/RestoreState | #43 | #42 |
 | 高级物理功能没有 MCP 能力和 C 接口 | #41 #43 #46 | #51 |
+| 约束的 SaveState/RestoreState 与序列化 | #41 | #42 |
+| 约束步数覆盖没有专门测试 | #41 | #50 |
 
 已知且接受的偏差（不算缺口）：
 - CCD 只处理直线运动，高速旋转的物体仍可能穿透，Jolt 也一样。
 - 40×40 布料在测地距离恰好相等时，LRA 约束的顺序和 Jolt 不同，因为 Jolt 的构建用了 FMA。
 - 排序中键值相等的元素，顺序可能和 Jolt 不同。
+- Gear、RackAndPinion 读取搭档铰链/滑块刚体的位姿取自步进开始时，而不是实时值；搭档固定时与 Jolt 一致。
 
 明确不做：
 - [-] 软件光栅化（64 位原子）。设计上是可选层级，"never required"，见 `docs/design/virtual-geometry-runtime.md`。
