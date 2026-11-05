@@ -1478,3 +1478,178 @@ fn a_scene_without_mesh_instances_renders_only_sky() {
         }
     }
 }
+
+const RED_MATERIAL: Material = Material {
+    base_color: [0.9, 0.2, 0.2, 1.0],
+    emissive: [0.0; 3],
+    metallic: 0.0,
+    roughness: 0.6,
+    base_color_tex: NO_TEXTURE,
+    normal_tex: NO_TEXTURE,
+    metal_rough_tex: NO_TEXTURE,
+};
+
+/// The camera and light of `scene`, material 0 red and material 1 green, with the unit sphere as
+/// a static instance when `sphere` (at the LOD of its source triangles), then `meshes` drawn as
+/// dynamic meshes.
+fn dynamic_scene(
+    backend: Backend,
+    bindless: bool,
+    sphere: bool,
+    light: [f32; 3],
+    meshes: Vec<DynamicMesh>,
+) -> Option<Image> {
+    let mut app = new_app_with(backend, SIZE, bindless)?;
+    app.world
+        .resource_mut::<RenderSettings>()
+        .unwrap()
+        .lod_threshold_px = 0.02;
+    let assets = app.world.resource_mut::<RenderAssets>().unwrap();
+    let mesh = assets.add_mesh(sphere_mesh());
+    let material = assets.add_material(RED_MATERIAL);
+    assets.add_material(Material {
+        base_color: [0.1, 0.8, 0.2, 1.0],
+        ..RED_MATERIAL
+    });
+    app.world.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+        },
+    ));
+    if sphere {
+        app.world
+            .spawn((Transform::IDENTITY, MeshInstance { mesh, material }));
+    }
+    app.world.spawn((DirectionalLight {
+        direction: light,
+        color: [1.0; 3],
+        illuminance: 3.0,
+    },));
+    let n = meshes.len();
+    let dynamic = app.world.resource_mut::<RenderDynamicMeshes>().unwrap();
+    dynamic.0.extend((0..).zip(meshes));
+    app.update();
+    assert_eq!(stats(&mut app)["dynamic_meshes"], json!(n));
+    Some(frame(&mut app))
+}
+
+/// The source triangles of `sphere_mesh` as a dynamic mesh.
+fn dynamic_sphere() -> DynamicMesh {
+    let source = builder::cube_sphere(32);
+    DynamicMesh {
+        vertices: source
+            .positions
+            .iter()
+            .zip(&source.normals)
+            .map(|(&position, &normal)| DynamicVertex { position, normal })
+            .collect(),
+        indices: source.indices,
+        material: 0,
+    }
+}
+
+/// A square of `half` size at depth `z` facing +Z in green, its normals and winding facing -Z
+/// when `flipped`.
+fn dynamic_quad(z: f32, half: f32, flipped: bool) -> DynamicMesh {
+    let normal = [0.0, 0.0, if flipped { -1.0 } else { 1.0 }];
+    let vertex = |x: f32, y: f32| DynamicVertex {
+        position: [x * half, y * half, z],
+        normal,
+    };
+    let indices = if flipped {
+        vec![0, 2, 1, 1, 2, 3]
+    } else {
+        vec![0, 1, 2, 1, 3, 2]
+    };
+    DynamicMesh {
+        vertices: vec![
+            vertex(-1.0, -1.0),
+            vertex(1.0, -1.0),
+            vertex(-1.0, 1.0),
+            vertex(1.0, 1.0),
+        ],
+        indices,
+        material: 1,
+    }
+}
+
+fn channel_difference(a: [u8; 4], b: [u8; 4]) -> u8 {
+    (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap()
+}
+
+#[test]
+fn a_dynamic_mesh_is_lit_like_the_same_static_mesh() {
+    let _gpu = one_at_a_time();
+    let light = [-0.5, -0.4, -1.0];
+    for backend in backends() {
+        for bindless in [false, true] {
+            let Some(stat) = dynamic_scene(backend, bindless, true, light, vec![]) else {
+                continue;
+            };
+            let dynamic =
+                dynamic_scene(backend, bindless, false, light, vec![dynamic_sphere()]).unwrap();
+            let sky = stat.pixel(0, 0);
+            let covered = stat.rgba.chunks(4).filter(|p| p[..3] != sky[..3]).count();
+            let differing = (0..SIZE * SIZE)
+                .filter(|i| {
+                    let (x, y) = (i % SIZE, i / SIZE);
+                    channel_difference(stat.pixel(x, y), dynamic.pixel(x, y)) > 8
+                })
+                .count();
+            println!(
+                "{backend:?} bindless {bindless}: center {:?} vs {:?}, {differing} of {covered} \
+                 pixels differ",
+                center(&stat),
+                center(&dynamic)
+            );
+            assert!(covered > 500, "{backend:?}: {covered}");
+            assert!(
+                channel_difference(center(&stat), center(&dynamic)) <= 2,
+                "{backend:?} bindless {bindless}"
+            );
+            // At most a few silhouette pixels move (the static mesh is quantized).
+            assert!(
+                differing * 100 <= covered,
+                "{backend:?} bindless {bindless}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_dynamic_quad_is_lit_on_both_sides_and_hides_behind_the_scene() {
+    let _gpu = one_at_a_time();
+    // The light travels away from the eye, so the side the eye sees is lit.
+    let light = [0.0, 0.0, -1.0];
+    for backend in backends() {
+        for bindless in [false, true] {
+            let Some(plain) = dynamic_scene(backend, bindless, true, light, vec![]) else {
+                continue;
+            };
+            let scene = |meshes| dynamic_scene(backend, bindless, true, light, meshes).unwrap();
+            let front = scene(vec![dynamic_quad(1.5, 0.5, false)]);
+            let back = scene(vec![dynamic_quad(1.5, 0.5, true)]);
+            let behind = scene(vec![dynamic_quad(-1.5, 3.0, false)]);
+            let c = center(&front);
+            println!(
+                "{backend:?} bindless {bindless}: quad {c:?}, back {:?}",
+                center(&back)
+            );
+            assert!(c[1] > c[0] + 40 && c[1] > c[2] + 40, "{backend:?}: {c:?}");
+            assert!(
+                channel_difference(c, center(&back)) <= 1,
+                "{backend:?} bindless {bindless}: {:?}",
+                center(&back)
+            );
+            // Behind the sphere the quad is hidden; beside it, where the sky was, it shows.
+            assert_eq!(center(&behind), center(&plain), "{backend:?}");
+            let beside = (SIZE / 2 + 22, SIZE / 2);
+            assert_eq!(plain.pixel(beside.0, beside.1), plain.pixel(0, 0));
+            let p = behind.pixel(beside.0, beside.1);
+            assert!(p[1] > p[0] + 40, "{backend:?} bindless {bindless}: {p:?}");
+        }
+    }
+}

@@ -14,6 +14,8 @@ use luna_rhi::{
 const PRELUDE: &str = r#"
 const PI: f32 = 3.14159265;
 const NO_TRIANGLE: u32 = 0xffffffffu;
+// What dynamic meshes write into the visibility buffer; no visible cluster id reaches it.
+const DYNAMIC_MESH: u32 = 0xfffffffeu;
 const NO_TEXTURE: u32 = 0xffffffffu;
 
 struct View {
@@ -1063,8 +1065,15 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         switch view.counts.z {
             case 1u: { color = textureLoad(albedo_metal, p, 0).rgb; }
             case 2u: { color = textureLoad(normal_rough, p, 0).xyz * 0.5 + 0.5; }
-            case 3u: { color = hash_color(visible[id >> 7u].y); }
-            case 4u: { color = hash_color(groups[clusters[visible[id >> 7u].y].group].depth + 7u); }
+            case 3u, 4u: {
+                if id == DYNAMIC_MESH {
+                    color = textureLoad(albedo_metal, p, 0).rgb;
+                } else if view.counts.z == 3u {
+                    color = hash_color(visible[id >> 7u].y);
+                } else {
+                    color = hash_color(groups[clusters[visible[id >> 7u].y].group].depth + 7u);
+                }
+            }
             default: {}
         }
     }
@@ -1257,6 +1266,59 @@ fn strand_fs(in: StrandOut) -> @location(0) vec4f {
 }
 "#;
 
+const DYNAMIC_MESHES: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> materials: array<Material>;
+// Six per vertex: world position xyz, then normal xyz.
+@group(0) @binding(2) var<storage, read> dynamic_vertices: array<f32>;
+// Three per triangle, into the vertices of every dynamic mesh.
+@group(0) @binding(3) var<storage, read> dynamic_indices: array<u32>;
+
+struct DynamicOut {
+    @builtin(position) position: vec4f,
+    @location(0) world: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) @interpolate(flat) material: u32,
+}
+
+struct GBuffer {
+    @location(0) albedo_metal: vec4f,
+    @location(1) normal_rough: vec4f,
+    @location(2) emissive: vec4f,
+    @location(3) vis: u32,
+}
+
+// The draw's first instance is its material.
+@vertex
+fn dynamic_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) material: u32) -> DynamicOut {
+    let v = 6u * dynamic_indices[index];
+    let p = vec3f(dynamic_vertices[v], dynamic_vertices[v + 1u], dynamic_vertices[v + 2u]);
+    let n = vec3f(dynamic_vertices[v + 3u], dynamic_vertices[v + 4u], dynamic_vertices[v + 5u]);
+    return DynamicOut(view.clip_from_world * vec4f(p, 1.0), p, n, material);
+}
+
+@fragment
+fn dynamic_fs(in: DynamicOut) -> GBuffer {
+    // Both sides are lit: the normal turns to the side of the triangle the eye sees.
+    let face = cross(dpdx(in.world), dpdy(in.world));
+    var n = normalize(in.normal);
+    if dot(n, face) * dot(face, view.eye.xyz - in.world) < 0.0 {
+        n = -n;
+    }
+    var material = in.material;
+    if material >= view.extra.x {
+        material = 0u;
+    }
+    let m = materials[material];
+    return GBuffer(
+        vec4f(m.base_color.rgb, m.metallic),
+        vec4f(n, m.roughness),
+        vec4f(m.emissive, 0.0),
+        DYNAMIC_MESH,
+    );
+}
+"#;
+
 /// Which resource binding model a shader is written for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Variant {
@@ -1310,9 +1372,10 @@ const TONEMAP_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, DEBUG_DRAW];
 const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS];
+const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 15] = [
+const ALL_PARTS: [&[&str]; 16] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -1328,6 +1391,7 @@ const ALL_PARTS: [&[&str]; 15] = [
     DEBUG_DRAW_PARTS,
     STRANDS_PARTS,
     LIGHTING_SHADOWED_PARTS,
+    DYNAMIC_MESHES_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -1393,6 +1457,9 @@ pub(crate) fn debug_draw(v: Variant) -> Shader {
 pub(crate) fn strands(v: Variant) -> Shader {
     variant(v, STRANDS_PARTS)
 }
+pub(crate) fn dynamic_meshes(v: Variant) -> Shader {
+    variant(v, DYNAMIC_MESHES_PARTS)
+}
 
 /// Every pass shader of one variant, by name.
 #[cfg(test)]
@@ -1413,6 +1480,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("debug_draw", debug_draw(v)),
         ("strands", strands(v)),
         ("lighting_shadowed", lighting_shadowed(v)),
+        ("dynamic_meshes", dynamic_meshes(v)),
     ]
 }
 

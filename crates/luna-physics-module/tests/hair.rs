@@ -11,6 +11,13 @@ use luna_renderer::{
 };
 use serde_json::{Value, json};
 
+/// Held by each GPU test: GPU devices created and dropped on parallel threads crash the Vulkan
+/// loader.
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn app(backend: Backend) -> Option<App> {
     let mut app = App::new();
     let config = RendererConfig {
@@ -93,9 +100,19 @@ fn without_a_gpu_the_hair_exists_but_says_why_it_is_not_simulated() {
     );
 }
 
+/// On wgpu and, with `--features luna-renderer/vulkan`, Vulkan. `physics.hair.get` reads no GPU
+/// memory: it reports the render positions the module's asynchronous read back last delivered
+/// (polled each frame without waiting, then started again).
 #[test]
 fn hair_hangs_around_the_head_without_entering_it_and_follows_it() {
-    let Some(mut app) = app(Backend::WebGpu) else {
+    let _gpu = one_at_a_time();
+    for backend in [Backend::WebGpu, Backend::Vulkan] {
+        hangs_and_follows(backend);
+    }
+}
+
+fn hangs_and_follows(backend: Backend) {
+    let Some(mut app) = app(backend) else {
         return;
     };
     let head = invoke(
@@ -144,6 +161,7 @@ fn frames(app: &mut App, head: Entity) -> f64 {
 
 #[test]
 fn disabling_and_enabling_the_hair_module_continues_the_simulation_bit_identically() {
+    let _gpu = one_at_a_time();
     let Some((mut app, head)) = hair_app(30) else {
         return;
     };
@@ -159,6 +177,7 @@ fn disabling_and_enabling_the_hair_module_continues_the_simulation_bit_identical
 
 #[test]
 fn restoring_a_saved_physics_state_rewinds_the_hair_bit_identically() {
+    let _gpu = one_at_a_time();
     let Some((mut app, head)) = hair_app(30) else {
         return;
     };
@@ -174,6 +193,7 @@ fn restoring_a_saved_physics_state_rewinds_the_hair_bit_identically() {
 
 #[test]
 fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_strands() {
+    let _gpu = one_at_a_time();
     let Some((mut app, _)) = hair_app(0) else {
         return;
     };

@@ -432,6 +432,97 @@ pub(crate) fn restore_states(world: &mut World, name: &str) {
     else {
         return;
     };
+    restore_saved(world, saved);
+}
+
+/// Every groom's running state as bytes for [`restore_hair_bytes`]: what `physics.save_state`
+/// keeps under a name, read back from the GPU and waited for (natively; on wasm32 it fails
+/// while a state is still on its way). Empty of grooms while `luna.physics_hair` is not running.
+pub fn save_hair_bytes(world: &mut World) -> Result<Vec<u8>, String> {
+    let mut grooms = Vec::new();
+    if let Some(hairs) = world.remove_resource::<PhysicsHairs>() {
+        if let Some(device) = world.resource_mut::<Renderer>().and_then(|r| r.device()) {
+            grooms = hairs
+                .grooms
+                .iter()
+                .filter_map(|(&e, g)| save(g, device).map(|s| (e, s)))
+                .collect();
+            for (_, s) in &grooms {
+                s.bytes(device);
+            }
+        }
+        world.insert_resource(hairs);
+    }
+    let mut out = (grooms.len() as u32).to_le_bytes().to_vec();
+    for (e, s) in grooms {
+        let bytes = match &*s.state.lock().unwrap() {
+            Saved::Done(result) => result.clone()?,
+            Saved::Reading(_) => return Err("a hair state is still on its way from the GPU".into()),
+        };
+        let p = s.spec;
+        out.extend(e.to_bits().to_le_bytes());
+        for word in [
+            p.strands,
+            p.segments,
+            p.length.to_bits(),
+            p.radius.to_bits(),
+        ] {
+            out.extend(word.to_le_bytes());
+        }
+        out.extend(s.frames.to_le_bytes());
+        out.extend((bytes.len() as u64).to_le_bytes());
+        out.extend(bytes);
+    }
+    Ok(out)
+}
+
+/// Hands each groom in `bytes` (from [`save_hair_bytes`]) its saved state, like
+/// `physics.restore_state`: the groom of the same entity and `PhysicsHair` continues from it,
+/// a groom that no longer exists does once its entity has the same hair again, others keep
+/// running. Fails, changing nothing, on cut off or trailing bytes.
+pub fn restore_hair_bytes(world: &mut World, bytes: &[u8]) -> Result<(), String> {
+    let cut = || "the hair state is cut off".to_string();
+    let mut rest = bytes;
+    let mut take = |n: usize| -> Result<&[u8], String> {
+        let (head, tail) = rest.split_at_checked(n).ok_or_else(cut)?;
+        rest = tail;
+        Ok(head)
+    };
+    let u32_at = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
+    let u64_at = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
+    let count = u32_at(take(4)?);
+    let mut saved = BTreeMap::new();
+    for _ in 0..count {
+        let e = Entity::from_bits(u64_at(take(8)?)).ok_or("the hair state names no entity")?;
+        let w: Vec<u32> = (0..4)
+            .map(|_| take(4).map(u32_at))
+            .collect::<Result<_, _>>()?;
+        let spec = PhysicsHair {
+            strands: w[0],
+            segments: w[1],
+            length: f32::from_bits(w[2]),
+            radius: f32::from_bits(w[3]),
+        };
+        let frames = u64_at(take(8)?);
+        let len = usize::try_from(u64_at(take(8)?)).map_err(|_| cut())?;
+        let state = take(len)?.to_vec();
+        saved.insert(
+            e,
+            Arc::new(SavedGroom {
+                spec,
+                frames,
+                state: Mutex::new(Saved::Done(Ok(state))),
+            }),
+        );
+    }
+    if !rest.is_empty() {
+        return Err("the hair state has trailing bytes".into());
+    }
+    restore_saved(world, saved);
+    Ok(())
+}
+
+fn restore_saved(world: &mut World, saved: BTreeMap<Entity, Arc<SavedGroom>>) {
     let Some(hairs) = world.resource_mut::<PhysicsHairs>() else {
         return;
     };

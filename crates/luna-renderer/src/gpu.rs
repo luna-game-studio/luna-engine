@@ -14,6 +14,7 @@ use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 
 use crate::bindless::{Binder, Bindless, Layout};
 use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu};
+use crate::dynamic_meshes::{DynamicFrame, DynamicGpu, RenderDynamicMeshes, any_drawable};
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes, perspective};
 use crate::shaders::{self, Shader, Variant};
@@ -593,6 +594,9 @@ pub(crate) struct FrameStats {
     /// What the strand pass drew.
     pub strand_draws: u32,
     pub strand_segments: u32,
+    /// What the dynamic mesh pass drew.
+    pub dynamic_meshes: u32,
+    pub dynamic_triangles: u32,
     /// Bytes of batch vertices and indices uploaded for the frame.
     pub debug_uploaded_batch_bytes: u64,
 }
@@ -640,6 +644,10 @@ pub(crate) struct Gpu {
     strands: Option<StrandGpu>,
     /// What the last frame's strand pass drew; `None` when it drew nothing.
     last_strands: Option<StrandFrame>,
+    /// The dynamic mesh pass, made on the first frame with dynamic meshes.
+    dynamic: Option<DynamicGpu>,
+    /// What the last frame's dynamic mesh pass drew; `None` when it drew nothing.
+    last_dynamic: Option<DynamicFrame>,
 }
 
 impl Gpu {
@@ -716,13 +724,16 @@ impl Gpu {
             prev_camera: None,
             prev_clip_from_world: Mat4::IDENTITY,
             stats: FrameStats::default(),
-            // A visible cluster index must fit in 25 bits of the visibility buffer.
-            max_clusters: config.max_visible_clusters.clamp(1, 1 << 25),
+            // A visible cluster index must fit in 25 bits of the visibility buffer, below the
+            // ids that mark no triangle and dynamic meshes.
+            max_clusters: config.max_visible_clusters.clamp(1, (1 << 25) - 1),
             max_triangles: config.max_visible_triangles.max(1),
             debug: None,
             last_debug: None,
             strands: None,
             last_strands: None,
+            dynamic: None,
+            last_dynamic: None,
         })
     }
 
@@ -1228,6 +1239,18 @@ impl Gpu {
             _ => None,
         };
         let strand_counts = strands.as_ref().map_or((0, 0), StrandFrame::counts);
+        // No dynamic meshes add no pass.
+        let dynamic = match world.resource::<RenderDynamicMeshes>() {
+            Some(m) if any_drawable(m) => {
+                if self.dynamic.is_none() {
+                    self.dynamic = Some(DynamicGpu::new(&mut self.device, self.variants)?);
+                }
+                let gpu = self.dynamic.as_mut().unwrap();
+                Some(gpu.prepare(&mut self.device, m)?)
+            }
+            _ => None,
+        };
+        let dynamic_counts = dynamic.as_ref().map_or((0, 0), DynamicFrame::counts);
         let target = match &self.surface {
             Some(s) if window.is_some() => {
                 Some((self.device.acquire_frame(s.handle)?, s.present, s.handle))
@@ -1244,6 +1267,7 @@ impl Gpu {
             target.map(|(f, p, _)| (f, p)),
             debug.clone(),
             strands.clone(),
+            dynamic.clone(),
         );
         let result = graph
             .compile()
@@ -1270,6 +1294,7 @@ impl Gpu {
         self.last_frame = Some(frame);
         self.last_debug = debug;
         self.last_strands = strands;
+        self.last_dynamic = dynamic;
         self.stats = FrameStats {
             frames: self.stats.frames + 1,
             frame_ms: start.elapsed().as_secs_f32() * 1000.0,
@@ -1287,6 +1312,8 @@ impl Gpu {
             debug_batch_draws: debug_counts[4],
             strand_draws: strand_counts.0,
             strand_segments: strand_counts.1,
+            dynamic_meshes: dynamic_counts.0,
+            dynamic_triangles: dynamic_counts.1,
             debug_uploaded_batch_bytes: match (&self.last_debug, &self.debug) {
                 (Some(_), Some(d)) => d.uploaded_batch_bytes,
                 _ => 0,
@@ -1310,6 +1337,7 @@ impl Gpu {
             None,
             self.last_debug.clone(),
             self.last_strands.clone(),
+            self.last_dynamic.clone(),
         );
         Ok(graph.compile()?.describe())
     }
@@ -1392,6 +1420,7 @@ impl Gpu {
         Ok((width, height, pixels))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn graph(
         &self,
         f: Frame,
@@ -1400,6 +1429,7 @@ impl Gpu {
         surface: Option<(SurfaceFrame, Render)>,
         debug: Option<DebugFrame>,
         strands: Option<StrandFrame>,
+        dynamic: Option<DynamicFrame>,
     ) -> RenderGraph<'static> {
         let p = self.pipelines;
         let b = &self.buffers;
@@ -1477,9 +1507,10 @@ impl Gpu {
         let storage = TextureUsage::STORAGE;
         let vis = texture("vis", TextureFormat::R32Uint, target);
         let depth = texture("depth", TextureFormat::Depth32Float, target);
-        let albedo = texture("albedo_metal", TextureFormat::Rgba8Unorm, storage);
-        let normal = texture("normal_rough", TextureFormat::Rgba16Float, storage);
-        let emissive = texture("emissive", TextureFormat::Rgba16Float, storage);
+        // Dynamic meshes draw into the G-buffer after the material resolve.
+        let albedo = texture("albedo_metal", TextureFormat::Rgba8Unorm, storage | target);
+        let normal = texture("normal_rough", TextureFormat::Rgba16Float, storage | target);
+        let emissive = texture("emissive", TextureFormat::Rgba16Float, storage | target);
         // Strands draw into it after lighting.
         let hdr = texture("hdr", TextureFormat::Rgba16Float, storage | target);
         let out = output.import(&mut g);
@@ -1801,6 +1832,11 @@ impl Gpu {
                     Ok(())
                 }
             });
+
+        if let Some(dynamic) = dynamic {
+            let gbuffer = [albedo, normal, emissive];
+            dynamic.add_pass(&mut g, binder, view, materials, gbuffer, vis, depth);
+        }
 
         let debug = debug.map(|d| {
             let buffers = d.import(&mut g);
