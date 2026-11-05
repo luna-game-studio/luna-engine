@@ -118,10 +118,13 @@ impl DebugRenderer for Overlay<'_> {
         self.draw.line(v3(from), v3(to), color.to_array(), depth);
     }
 
-    fn draw_triangle(&mut self, v1: RVec3, v2: RVec3, v3_: RVec3, color: Color, _: CastShadow) {
+    fn draw_triangle(&mut self, v1: RVec3, v2: RVec3, v3_: RVec3, color: Color, s: CastShadow) {
         let depth = self.state.settings.depth_test;
-        self.draw
-            .triangle(v3(v1), v3(v2), v3(v3_), color.to_array(), depth);
+        let (a, b, c, color) = (v3(v1), v3(v2), v3(v3_), color.to_array());
+        match s {
+            CastShadow::On => self.draw.triangle_casting_shadow(a, b, c, color, depth),
+            CastShadow::Off => self.draw.triangle(a, b, c, color, depth),
+        }
     }
 
     fn create_triangle_batch(&mut self, triangles: &[DebugTriangle]) -> Batch {
@@ -160,7 +163,7 @@ impl DebugRenderer for Overlay<'_> {
         color: Color,
         geometry: &GeometryRef,
         cull: CullMode,
-        _: CastShadow,
+        cast_shadow: CastShadow,
         mode: DrawMode,
     ) {
         let lod = match self.camera {
@@ -177,9 +180,15 @@ impl DebugRenderer for Overlay<'_> {
         };
         let depth = self.state.settings.depth_test;
         let wireframe = mode == DrawMode::Wireframe;
-        let m = glam::Mat4::from(*model);
-        self.draw
-            .draw_batch(batch.id, m, color.to_array(), cull, wireframe, depth);
+        let (m, color) = (glam::Mat4::from(*model), color.to_array());
+        match cast_shadow {
+            CastShadow::On => self
+                .draw
+                .draw_batch_casting_shadow(batch.id, m, color, cull, wireframe, depth),
+            CastShadow::Off => self
+                .draw
+                .draw_batch(batch.id, m, color, cull, wireframe, depth),
+        }
     }
 
     fn draw_text_3d(&mut self, position: RVec3, text: &str, color: Color, height: f32) {

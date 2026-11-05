@@ -263,6 +263,14 @@ impl DebugDraw {
     pub fn batch_draws(&self) -> usize {
         self.draws.len()
     }
+
+    /// Triangles and batch draws this frame that cast a shadow.
+    pub fn shadow_casters(&self) -> usize {
+        let triangles = (self.triangles[triangle_list(false, true)].len()
+            + self.triangles[triangle_list(true, true)].len())
+            / 3;
+        triangles + self.draws.iter().filter(|d| d.cast_shadow).count()
+    }
 }
 
 /// Which of `DebugDraw::triangles` holds triangles of this depth mode that do or do not cast

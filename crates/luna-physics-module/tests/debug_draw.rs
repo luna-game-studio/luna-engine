@@ -60,6 +60,15 @@ fn enabled_drawing_draws_each_body_shape_as_a_batch_every_frame() {
 }
 
 #[test]
+fn body_shapes_cast_shadows_onto_the_scene() {
+    let mut app = app();
+    debug_draw(&mut app, json!({"enabled": true}));
+    app.update();
+    let draw = app.world.resource::<DebugDraw>().unwrap();
+    assert_eq!((draw.batch_draws(), draw.shadow_casters()), (2, 2));
+}
+
+#[test]
 fn turning_debug_drawing_off_releases_its_overlay_batches() {
     let mut app = app();
     debug_draw(&mut app, json!({"enabled": true}));
