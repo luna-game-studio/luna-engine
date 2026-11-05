@@ -93,6 +93,9 @@ fn corpus_includes_docs_tree_and_glossary() {
             .iter()
             .any(|s| s.id == "doc:GLOSSARY.md#agent-access")
     );
+    // The section every advanced physics capability links to.
+    assert!(sections.iter().any(|s| s.id
+        == "doc:design/physics.md#implementation-notes-advanced-feature-exposure"));
 }
 
 #[test]

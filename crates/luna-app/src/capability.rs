@@ -41,7 +41,7 @@ impl Example {
 /// Describes a capability to agents: what it does, its JSON arguments and result, and examples.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CapabilityDesc {
-    /// `<area>.<verb_noun>`, unique and stable.
+    /// `<area>.<verb_noun>` or `<area>.<group>.<verb_noun>`, unique and stable.
     pub id: String,
     pub title: String,
     /// One line shown in search hits.

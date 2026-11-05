@@ -12,18 +12,18 @@ use crate::{
     save_state, spawn_body, sync_in, sync_out,
 };
 
-fn physics(app: &mut App) -> Result<&mut Physics, CapError> {
+pub(crate) fn physics(app: &mut App) -> Result<&mut Physics, CapError> {
     app.world
         .resource_mut::<Physics>()
         .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))
 }
 
-fn invalid(msg: impl Into<String>) -> CapError {
+pub(crate) fn invalid(msg: impl Into<String>) -> CapError {
     CapError::InvalidArgs(msg.into())
 }
 
 /// `args[key]` as `N` finite numbers, `default` when absent.
-fn floats<const N: usize>(
+pub(crate) fn floats<const N: usize>(
     args: &Value,
     key: &str,
     default: [f32; N],
@@ -40,14 +40,14 @@ fn floats<const N: usize>(
     Ok(out)
 }
 
-fn vec3(args: &Value, key: &str) -> Result<Vec3A, CapError> {
+pub(crate) fn vec3(args: &Value, key: &str) -> Result<Vec3A, CapError> {
     if args.get(key).is_none() {
         return Err(invalid(format!("`{key}` is required")));
     }
     Ok(Vec3A::from_array(floats(args, key, [0.0; 3])?))
 }
 
-fn number(args: &Value, key: &str, default: f32) -> Result<f32, CapError> {
+pub(crate) fn number(args: &Value, key: &str, default: f32) -> Result<f32, CapError> {
     match args.get(key) {
         None => Ok(default),
         Some(v) => v
@@ -58,7 +58,7 @@ fn number(args: &Value, key: &str, default: f32) -> Result<f32, CapError> {
     }
 }
 
-fn integer(args: &Value, key: &str, default: u32) -> Result<u32, CapError> {
+pub(crate) fn integer(args: &Value, key: &str, default: u32) -> Result<u32, CapError> {
     match args.get(key) {
         None => Ok(default),
         Some(v) => v
@@ -68,7 +68,7 @@ fn integer(args: &Value, key: &str, default: u32) -> Result<u32, CapError> {
     }
 }
 
-fn boolean(args: &Value, key: &str, default: bool) -> Result<bool, CapError> {
+pub(crate) fn boolean(args: &Value, key: &str, default: bool) -> Result<bool, CapError> {
     match args.get(key) {
         None => Ok(default),
         Some(v) => v
@@ -78,7 +78,7 @@ fn boolean(args: &Value, key: &str, default: bool) -> Result<bool, CapError> {
 }
 
 /// `args.rotation` as a normalized quaternion, identity when absent.
-fn rotation_arg(args: &Value) -> Result<Quat, CapError> {
+pub(crate) fn rotation_arg(args: &Value) -> Result<Quat, CapError> {
     let q = Quat::from_array(floats(args, "rotation", [0.0, 0.0, 0.0, 1.0])?);
     if q.length_squared() < 1.0e-12 {
         return Err(invalid(
@@ -88,14 +88,14 @@ fn rotation_arg(args: &Value) -> Result<Quat, CapError> {
     Ok(q.normalize())
 }
 
-fn entity_arg(args: &Value) -> Result<Entity, CapError> {
+pub(crate) fn entity_arg(args: &Value) -> Result<Entity, CapError> {
     args.get("entity")
         .and_then(Value::as_u64)
         .and_then(Entity::from_bits)
         .ok_or_else(|| invalid("`entity` must be an entity id (from physics.create_body)"))
 }
 
-fn shape_arg(v: Option<&Value>) -> Result<ShapeDesc, CapError> {
+pub(crate) fn shape_arg(v: Option<&Value>) -> Result<ShapeDesc, CapError> {
     let v = v.ok_or_else(|| invalid("`shape` is required"))?;
     let size = |key: &str| {
         v.get(key)
@@ -128,7 +128,7 @@ fn shape_arg(v: Option<&Value>) -> Result<ShapeDesc, CapError> {
     Ok(desc)
 }
 
-fn shape_schema() -> Value {
+pub(crate) fn shape_schema() -> Value {
     json!({
         "type": "object",
         "description": "box {half_extents}, sphere {radius}, capsule {half_height, radius} (half height of the cylinder part) or cylinder {half_height, radius}; meters, Y up.",
@@ -142,7 +142,7 @@ fn shape_schema() -> Value {
     })
 }
 
-fn vec3_schema(description: &str) -> Value {
+pub(crate) fn vec3_schema(description: &str) -> Value {
     json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": description})
 }
 
@@ -511,7 +511,7 @@ fn desc(
     }
 }
 
-fn entity_schema() -> Value {
+pub(crate) fn entity_schema() -> Value {
     json!({"type": "integer", "description": "Entity id from physics.create_body or ecs.query."})
 }
 
@@ -558,7 +558,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     "sensor": {"type": "boolean", "default": false, "description": "Detects contacts without colliding."},
                     "allow_sleeping": {"type": "boolean", "default": true},
                     "allowed_dofs": {"type": "integer", "minimum": 1, "maximum": 63, "default": 63, "description": "Bits 0-2 translation X, Y, Z, bits 3-5 rotation X, Y, Z; 35 keeps a body in the XY plane."},
-                    "group_filter": {"type": "integer", "minimum": 0, "description": "Handle of a collision group filter the application registered (PhysicsGroupFilters); default none."},
+                    "group_filter": {"type": "integer", "minimum": 0, "description": "Handle from physics.group_filter.create (or one registered in PhysicsGroupFilters); default none."},
                     "group_id": {"type": "integer", "minimum": 0, "description": "Collision group the filter is asked about."},
                     "sub_group_id": {"type": "integer", "minimum": 0},
                     "num_velocity_steps_override": {"type": "integer", "minimum": 0, "maximum": 255, "default": 0, "description": "Solver velocity iterations of an island this body touches; 0 uses the settings."},

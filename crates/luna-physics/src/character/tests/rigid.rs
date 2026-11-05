@@ -249,3 +249,18 @@ fn a_rigid_character_restores_its_ground_with_the_world() {
     assert_eq!(character.ground_body_id(), floor);
     assert_approx(to_vec3a(character.position(&c.w)).y, 0.0, 0.03);
 }
+
+#[test]
+fn a_character_takes_over_an_existing_body() {
+    let mut c = Ctx::default();
+    c.create_floor();
+    let original = spawn(&mut c, Vec3A::new(0.0, 2.0, 0.0));
+    let id = original.body_id();
+    let mut character = Character::from_body(&character_settings(), id);
+    assert_eq!(character.body_id(), id);
+    assert_eq!(character.layer(), layers::MOVING);
+    for _ in 0..120 {
+        step(&mut c, &mut character);
+    }
+    assert_eq!(character.ground_state(), GroundState::OnGround);
+}

@@ -55,10 +55,37 @@ fn run(app: &mut App, frames: u32) {
 
 #[test]
 fn physics_capabilities_pass_the_capability_check() {
-    // Examples name entity 0 (generation 1): a ball resting on nothing yet.
+    // Examples name entities (generation 1): 0 and 1 balls, 2 a hinge, 3 a character, 4 a car,
+    // 5 a human ragdoll (parts 6 to 17), 18 a cloth.
     let fixture = || {
         let mut app = app();
         ball(&mut app, [0.0, 2.0, 0.0]);
+        ball(&mut app, [1.5, 2.0, 0.0]);
+        let id = |app: &mut App, cap: &str, args: Value| {
+            invoke(app, cap, args)["entity"].as_u64().unwrap() as u32
+        };
+        let hinge = json!({"type": "hinge", "body2": (1u64 << 32) | 1, "settings": {"point1": [1.5, 3.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]}});
+        assert_eq!(id(&mut app, "physics.constraint.create", hinge), 2);
+        let character = json!({"position": [-3.0, 0.0, 0.0]});
+        assert_eq!(id(&mut app, "physics.character.create", character), 3);
+        assert_eq!(
+            id(
+                &mut app,
+                "physics.vehicle.create",
+                json!({"kind": "car", "position": [0.0, 1.0, 6.0]})
+            ),
+            4
+        );
+        assert_eq!(
+            id(
+                &mut app,
+                "physics.ragdoll.create",
+                json!({"position": [6.0, 0.0, 0.0]})
+            ),
+            5
+        );
+        let cloth = json!({"preset": "cloth", "position": [0.0, 4.0, -4.0]});
+        assert_eq!(id(&mut app, "physics.soft.create", cloth), 18);
         // The state the restore example rolls back to.
         invoke(
             &mut app,

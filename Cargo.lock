@@ -1367,8 +1367,10 @@ dependencies = [
  "luna-app",
  "luna-ecs",
  "luna-physics",
+ "luna-physics-hair",
  "luna-platform",
  "luna-renderer",
+ "luna-rhi",
  "serde_json",
 ]
 
