@@ -30,6 +30,8 @@ pub trait SupportFunction: ConvexObject {
 
 /// Support function of a convex shape. Built-in shapes use an inline variant so collision code
 /// never allocates; user convex shapes return `Custom`.
+// The shrunk hull variant holds up to 256 points inline, like Jolt's fixed support buffer.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum ShapeSupport<'a> {
     /// The origin; the sphere radius is the convex radius.
