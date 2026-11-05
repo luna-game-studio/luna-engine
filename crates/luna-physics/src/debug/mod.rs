@@ -32,7 +32,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub use bodies::{BodyDrawFilter, BodyDrawSettings, ShapeColor, SoftBodyConstraintColor};
-pub use character::CharacterVirtualDrawSettings;
+pub(crate) use character::CharacterTrace;
+pub use character::{CharacterVirtualDrawSettings, CharacterVirtualTraceSettings};
 pub use recorder::{
     DebugRendererPlayback, DebugRendererRecorder, GeometryBlob, LineBlob, RecordedFrame, TextBlob,
     TriangleBlob,

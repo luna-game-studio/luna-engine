@@ -12,6 +12,7 @@ use crate::collision::{
     CollisionCollector, CollisionResult, ShapeCast, ShapeCastResult, ShapeCastSettings,
     ShapeFilter,
 };
+use crate::debug::{CharacterTrace, CharacterVirtualTraceSettings, Color, DebugRenderer};
 use crate::geometry::{
     AddConvexRadius, ConvexObject, GjkClosestPoint, Plane, PolygonConvexSupport,
 };
@@ -20,7 +21,7 @@ use crate::layers::{
     ObjectLayer, ObjectLayerFilter,
 };
 use crate::material::default_material;
-use crate::math::{Affine3A, Quat, RVec3, Vec3A, is_near_zero, square, to_rvec3, to_vec3a};
+use crate::math::{Affine3A, Quat, RVec3, Real, Vec3A, is_near_zero, square, to_rvec3, to_vec3a};
 use crate::query::TransformedShape;
 use crate::settings::DEFAULT_COLLISION_TOLERANCE;
 use crate::shape::{
@@ -261,6 +262,8 @@ pub struct CharacterVirtual {
     max_hits_exceeded: bool,
     user_data: u64,
     inner_body_id: BodyId,
+    /// What the character draws while it moves, when turned on.
+    pub(crate) trace: Option<Box<CharacterTrace>>,
 }
 
 impl Deref for CharacterVirtual {
@@ -314,6 +317,7 @@ impl CharacterVirtual {
             max_hits_exceeded: false,
             user_data,
             inner_body_id: BodyId::INVALID,
+            trace: None,
         };
         if let Some(shape) = &settings.inner_body_shape {
             let mut s = BodyCreationSettings::new(
@@ -542,7 +546,12 @@ impl CharacterVirtual {
 
     /// Center of mass placement of `shape` at `position` (without the padding correction of the
     /// distances, with the padding offset along up).
-    fn center_of_mass_at(&self, position: RVec3, rotation: Quat, shape: &dyn Shape) -> RVec3 {
+    pub(crate) fn center_of_mass_at(
+        &self,
+        position: RVec3,
+        rotation: Quat,
+        shape: &dyn Shape,
+    ) -> RVec3 {
         position
             + to_rvec3(
                 rotation * (self.shape_offset + shape.center_of_mass())
@@ -1223,6 +1232,7 @@ impl CharacterVirtual {
         contacts: &mut [CharacterContact],
         constraints: &mut [Constraint],
         ignored: &mut Vec<CharacterContactKey>,
+        draw: bool,
     ) -> (f32, Vec3A) {
         if constraints.is_empty() {
             return (time_remaining, velocity * time_remaining);
@@ -1238,7 +1248,7 @@ impl CharacterVirtual {
         // Constraints hit without moving a significant distance since.
         let mut previous: Vec<usize> = Vec::with_capacity(self.max_constraint_iterations as usize);
 
-        for _ in 0..self.max_constraint_iterations {
+        for iteration in 0..self.max_constraint_iterations {
             for c in constraints.iter_mut() {
                 c.projected_velocity = c.plane.normal().dot(c.linear_velocity - velocity);
                 c.toi = if c.projected_velocity < 1.0e-6 {
@@ -1371,6 +1381,19 @@ impl CharacterVirtual {
                     listener.on_character_contact_solve(self, contact, velocity, &mut new_velocity);
                 } else {
                     listener.on_contact_solve(self, contact, velocity, &mut new_velocity);
+                }
+            }
+
+            if draw {
+                let at = self.position + RVec3::new(0.0, 0.0, 2.5 * (iteration + 1) as Real);
+                let other_normal = other.map(|oi| constraints[oi].plane.normal());
+                if let Some(r) = self.tracer(|s| s.constraints) {
+                    r.draw_plane(at, plane_normal, Color::CYAN, 1.0);
+                    if let Some(n) = other_normal {
+                        r.draw_plane(at, n, Color::BLUE, 1.0);
+                    }
+                    r.draw_arrow(at, at + to_rvec3(velocity), Color::GREEN, 0.05);
+                    r.draw_arrow(at, at + to_rvec3(new_velocity), Color::RED, 0.05);
                 }
             }
 
@@ -1529,6 +1552,7 @@ impl CharacterVirtual {
                     &mut contacts,
                     &mut constraints,
                     &mut ignored,
+                    false,
                 );
                 let min_required_displacement_sq = square(0.6 * self.last_delta_time);
                 if time_simulated < 0.001
@@ -1563,6 +1587,7 @@ impl CharacterVirtual {
         velocity: Vec3A,
         dt: f32,
         store_contacts: bool,
+        draw_constraints: bool,
         with: &CollideWith,
     ) -> RVec3 {
         let movement_direction = velocity.normalize_or_zero();
@@ -1584,6 +1609,23 @@ impl CharacterVirtual {
             let mut ignored = Vec::with_capacity(contacts.len());
             self.remove_conflicting_contacts(&mut contacts, &mut ignored);
             let mut constraints = self.determine_constraints(&contacts, dt);
+            let draw = draw_constraints && iteration == 1;
+            if draw {
+                let position = self.position;
+                if let Some(r) = self.tracer(|s| s.constraints) {
+                    for c in &constraints {
+                        let contact = &contacts[c.contact];
+                        let to_plane = to_rvec3(-c.plane.constant() * c.plane.normal());
+                        r.draw_marker(contact.position, Color::YELLOW, 0.05);
+                        let surface = contact.position - to_plane;
+                        r.draw_arrow(contact.position, surface, Color::YELLOW, 0.05);
+                        let at = position + to_plane;
+                        r.draw_plane(at, c.plane.normal(), Color::CYAN, 1.0);
+                        let normal = at + to_rvec3(contact.surface_normal);
+                        r.draw_arrow(at, normal, Color::RED, 0.05);
+                    }
+                }
+            }
             let (mut time_simulated, mut displacement) = self.solve_constraints(
                 world,
                 velocity,
@@ -1592,6 +1634,7 @@ impl CharacterVirtual {
                 &mut contacts,
                 &mut constraints,
                 &mut ignored,
+                draw,
             );
             // The colliding contacts are marked now.
             if store_contacts {
@@ -1717,9 +1760,18 @@ impl CharacterVirtual {
         if dt <= 0.0 {
             return;
         }
+        self.start_trace();
         self.start_tracking_contact_changes();
         self.last_delta_time = dt;
-        self.position = self.move_shape(world, self.position, self.linear_velocity, dt, true, with);
+        self.position = self.move_shape(
+            world,
+            self.position,
+            self.linear_velocity,
+            dt,
+            true,
+            true,
+            with,
+        );
         self.update_supporting_contact(world, false);
         self.update_inner_body_transform(world);
 
@@ -1916,6 +1968,8 @@ impl CharacterVirtual {
             up *= contact.fraction;
         }
         let up_position = self.position + to_rvec3(up);
+        let walk_stairs = |s: &CharacterVirtualTraceSettings| s.walk_stairs;
+        self.trace_arrow(walk_stairs, self.position, up_position, Color::WHITE);
 
         // Steep slopes we push into (before `move_shape` changes the active contacts).
         let character_velocity = step_forward / dt;
@@ -1935,7 +1989,15 @@ impl CharacterVirtual {
         }
 
         // Horizontal movement.
-        let new_position = self.move_shape(world, up_position, character_velocity, dt, false, with);
+        let new_position = self.move_shape(
+            world,
+            up_position,
+            character_velocity,
+            dt,
+            false,
+            false,
+            with,
+        );
         let horizontal_movement = to_vec3a(new_position - up_position);
         let horizontal_movement_sq = horizontal_movement.length_squared();
         if horizontal_movement_sq < 1.0e-8 {
@@ -1960,6 +2022,7 @@ impl CharacterVirtual {
         if !made_progress {
             return false;
         }
+        self.trace_arrow(walk_stairs, up_position, new_position, Color::WHITE);
 
         // Down as far as we went up, plus the extra.
         let down = -up + step_down_extra;
@@ -1970,27 +2033,48 @@ impl CharacterVirtual {
         };
         let final_position = new_position + to_rvec3(contact.fraction * down);
         let mut surface_normal = contact.surface_normal;
+        let too_steep = self.base.is_slope_too_steep(surface_normal);
+        let color = if too_steep { Color::RED } else { Color::WHITE };
+        self.trace_arrow(walk_stairs, new_position, final_position, color);
+        let normal = contact.position + to_rvec3(contact.surface_normal);
+        self.trace_arrow(walk_stairs, contact.position, normal, color);
+        self.trace_shape_at(walk_stairs, final_position, color);
 
-        if self.base.is_slope_too_steep(surface_normal) {
+        if too_steep {
             if is_near_zero(step_forward_test, 1.0e-12) {
                 return false;
             }
             // A small step forward may hit the edge of the step with a too horizontal normal:
             // test the floor further along.
-            let test_position =
-                self.move_shape(world, up_position, step_forward_test / dt, dt, false, with);
+            let test_position = self.move_shape(
+                world,
+                up_position,
+                step_forward_test / dt,
+                dt,
+                false,
+                false,
+                with,
+            );
             let test_horizontal_movement_sq =
                 to_vec3a(test_position - up_position).length_squared();
             if test_horizontal_movement_sq <= horizontal_movement_sq + 1.0e-8 {
                 return false;
             }
+            self.trace_arrow(walk_stairs, up_position, test_position, Color::CYAN);
             let Some(test_contact) =
                 self.get_first_contact_for_sweep(world, test_position, down, &[], with)
             else {
                 return false;
             };
             surface_normal = test_contact.surface_normal;
-            if self.base.is_slope_too_steep(surface_normal) {
+            let too_steep = self.base.is_slope_too_steep(surface_normal);
+            let landed = test_position + to_rvec3(test_contact.fraction * down);
+            let color = if too_steep { Color::RED } else { Color::CYAN };
+            self.trace_arrow(walk_stairs, test_position, landed, color);
+            let normal = test_contact.position + to_rvec3(test_contact.surface_normal);
+            self.trace_arrow(walk_stairs, test_contact.position, normal, color);
+            self.trace_shape_at(walk_stairs, landed, color);
+            if too_steep {
                 return false;
             }
         }
@@ -2020,6 +2104,9 @@ impl CharacterVirtual {
             match self.get_first_contact_for_sweep(world, self.position, step_down, &[], with) {
                 Some(contact) => {
                     let new_position = self.position + to_rvec3(contact.fraction * step_down);
+                    let stick = |s: &CharacterVirtualTraceSettings| s.stick_to_floor;
+                    self.trace_arrow(stick, self.position, new_position, Color::ORANGE);
+                    self.trace_shape_at(stick, new_position, Color::ORANGE);
                     self.move_to_contact(world, new_position, &contact, with);
                     true
                 }
