@@ -59,6 +59,22 @@ fn stats_report_the_backend_and_the_instances_of_the_last_frame() {
 }
 
 /// `scene()` with `n - 1` more instances of its sphere, behind and beside the camera too.
+#[test]
+fn gpu_counts_are_unknown_on_the_null_backend_which_runs_no_shaders() {
+    let mut app = scene();
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["backend"], json!("Null"));
+    for key in [
+        "visible_instances",
+        "visible_clusters",
+        "visible_triangles",
+        "tested_clusters",
+    ] {
+        assert_eq!(stats[key], json!(null), "{key}");
+    }
+}
+
 fn scene_with_instances(n: u32) -> App {
     let mut app = scene();
     for i in 1..n {

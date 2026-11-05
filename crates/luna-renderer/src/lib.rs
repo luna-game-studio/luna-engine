@@ -422,7 +422,10 @@ impl Renderer {
         let caps = gpu.device.capabilities();
         let (backend, adapter) = (format!("{:?}", caps.backend), caps.adapter_name.clone());
         let s = gpu.stats;
-        let counters = gpu.counters().ok();
+        // The null backend runs no shaders, so its counters say nothing about visibility.
+        let counters = (caps.backend != luna_rhi::BackendKind::Null)
+            .then(|| gpu.counters().ok())
+            .flatten();
         let count = |f: fn(&GpuCounters) -> u32| counters.as_ref().map(f);
         json!({
             "backend": backend,

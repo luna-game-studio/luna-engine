@@ -61,7 +61,10 @@ fn the_scene_has_spheres_a_ground_and_lights_in_view() {
     assert_eq!(stats["lights"], 5, "the sun and 4 point lights");
     // Visibility is counted on the GPU; the headless null backend reports no count.
     if let Some(visible) = stats["visible_instances"].as_u64() {
-        assert!(visible >= 20, "most spheres face the camera ({visible} visible)");
+        assert!(
+            visible >= 20,
+            "most spheres face the camera ({visible} visible)"
+        );
     }
     let assets = app
         .world
