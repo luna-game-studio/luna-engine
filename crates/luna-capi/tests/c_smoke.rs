@@ -33,7 +33,11 @@ fn a_c_program_drives_the_engine_through_the_header_and_library() {
         "cc failed:\n{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let run = Command::new(&exe).output().unwrap();
+    // Cargo's library path also lists target/<profile>, which may hold an older copy of the cdylib.
+    let run = Command::new(&exe)
+        .env("LD_LIBRARY_PATH", &lib_dir)
+        .output()
+        .unwrap();
     assert!(
         run.status.success(),
         "smoke failed ({}):\n{}{}",
