@@ -474,7 +474,7 @@ impl Scene {
     fn hash(&self) -> u64 {
         let mut h = Fnv(0xcbf2_9ce4_8422_2325);
         for b in self.w.bodies().iter() {
-            h.reals(b.position().to_array().map(|c| c.to_bits() as u64));
+            h.reals(b.position());
             h.floats(&b.rotation().to_array());
             h.floats(&b.linear_velocity().to_array());
             h.floats(&b.angular_velocity().to_array());
@@ -486,12 +486,7 @@ impl Scene {
                 }
             }
         }
-        h.reals(
-            self.walker
-                .position()
-                .to_array()
-                .map(|c| c.to_bits() as u64),
-        );
+        h.reals(self.walker.position());
         h.floats(&self.walker.rotation().to_array());
         h.floats(&self.walker.linear_velocity().to_array());
         h.0
@@ -511,9 +506,12 @@ impl Fnv {
         v.iter().for_each(|c| self.add(c.to_bits() as u64));
     }
 
-    /// World positions: f32 or f64 bits depending on the precision.
-    fn reals<const N: usize>(&mut self, bits: [u64; N]) {
-        bits.into_iter().for_each(|b| self.add(b));
+    /// World positions, widened (exactly) to f64.
+    #[allow(clippy::unnecessary_cast)] // `Real` is f64 in double precision builds.
+    fn reals(&mut self, v: RVec3) {
+        for c in v.to_array() {
+            self.add((c as f64).to_bits());
+        }
     }
 }
 
