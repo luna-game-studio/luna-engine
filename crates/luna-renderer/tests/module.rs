@@ -517,6 +517,70 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
     assert_eq!(commands(&mut many), commands(&mut plain));
 }
 
+/// A dynamic mesh of `n` triangles in a row, each with its own three vertices.
+fn dynamic_mesh(n: u32) -> DynamicMesh {
+    let vertex = |x: f32, y: f32| DynamicVertex {
+        position: [x, y, 0.0],
+        normal: [0.0, 0.0, 1.0],
+    };
+    let vertices = (0..n)
+        .flat_map(|i| {
+            let x = i as f32 * 1e-4;
+            [vertex(x, 0.0), vertex(x + 1e-4, 0.0), vertex(x, 1e-4)]
+        })
+        .collect();
+    DynamicMesh {
+        vertices,
+        indices: (0..3 * n).collect(),
+        material: 0,
+    }
+}
+
+#[test]
+fn dynamic_meshes_draw_into_the_g_buffer_with_commands_independent_of_their_size() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let commands = |app: &mut App| stats(app)["commands"].as_u64().unwrap();
+    let mut plain = scene();
+    plain.update();
+    assert!(!live_passes(&mut plain).contains(&"dynamic_meshes".to_owned()));
+    let mut few = scene();
+    let mut many = scene();
+    let insert = |app: &mut App, id: u64, n: u32| {
+        let meshes = app.world.resource_mut::<RenderDynamicMeshes>().unwrap();
+        meshes.0.insert(id, dynamic_mesh(n));
+    };
+    insert(&mut few, 1, 1);
+    insert(&mut many, 1, 100_000);
+    few.update();
+    many.update();
+    let passes = live_passes(&mut few);
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert_eq!(at("dynamic_meshes"), at("material_resolve") + 1);
+    assert_eq!(at("lighting"), at("dynamic_meshes") + 1);
+    assert_eq!(commands(&mut few), commands(&mut many));
+    assert!(commands(&mut few) > commands(&mut plain));
+    let s = stats(&mut many);
+    assert_eq!(
+        (&s["dynamic_meshes"], &s["dynamic_triangles"]),
+        (&json!(1), &json!(100_000))
+    );
+    // A second mesh adds one draw's worth of commands, whatever its size.
+    insert(&mut few, 2, 1);
+    insert(&mut many, 2, 50_000);
+    few.update();
+    many.update();
+    assert_eq!(commands(&mut few), commands(&mut many));
+    // Meshes stay until their owner removes them; without any the frame is the plain one.
+    many.world
+        .resource_mut::<RenderDynamicMeshes>()
+        .unwrap()
+        .0
+        .clear();
+    many.update();
+    assert_eq!(commands(&mut many), commands(&mut plain));
+    assert!(!live_passes(&mut many).contains(&"dynamic_meshes".to_owned()));
+}
+
 #[test]
 fn creating_or_destroying_a_debug_batch_uploads_only_what_changed() {
     let uploaded = |app: &mut App| {

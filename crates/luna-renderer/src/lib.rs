@@ -13,6 +13,7 @@
 mod bindless;
 mod caps;
 mod debug_draw;
+mod dynamic_meshes;
 mod gpu;
 mod instances;
 mod lod;
@@ -31,6 +32,7 @@ use luna_vgeo::VgMesh;
 use serde_json::{Value, json};
 
 pub use debug_draw::{DebugBatchId, DebugCull, DebugDraw, DebugDrawVertex};
+pub use dynamic_meshes::{DynamicMesh, DynamicVertex, RenderDynamicMeshes};
 pub use gpu::GpuCounters;
 pub use lod::LodProjection;
 pub use strands::{RenderStrands, StrandDraw};
@@ -570,6 +572,8 @@ impl Renderer {
             "debug_batch_draws": s.debug_batch_draws,
             "strand_draws": s.strand_draws,
             "strand_segments": s.strand_segments,
+            "dynamic_meshes": s.dynamic_meshes,
+            "dynamic_triangles": s.dynamic_triangles,
             "debug_uploaded_batch_bytes": s.debug_uploaded_batch_bytes,
             "error": error,
         })
@@ -622,6 +626,9 @@ impl Module for RendererModule {
         }
         if world.resource::<RenderStrands>().is_none() {
             world.insert_resource(RenderStrands::default());
+        }
+        if world.resource::<RenderDynamicMeshes>().is_none() {
+            world.insert_resource(RenderDynamicMeshes::default());
         }
         let renderer = Renderer::new(self.config).map_err(ModuleError::Failed)?;
         world.insert_resource(renderer);
