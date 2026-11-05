@@ -100,7 +100,7 @@
 - [x] 跨运行确定性测试（PhysicsDeterminismTests，1 与 16 线程逐步一致）— #42
 - [x] 回滚（存档、前进、恢复、重跑逐位一致）— #42
 
-- [ ] Jolt ObjectStream（文本 `.tof`、二进制 `.bof`）读写全部可序列化设置类型，能加载 Jolt 样例资产 — #52
+- [x] Jolt ObjectStream（文本 `.tof`、二进制 `.bof`）读写全部可序列化设置类型，能加载 Jolt 样例资产 — #52
 
 ### C8 浮力（P14，inventory §10.1）
 - [x] 逐形状浸没体积、ApplyBuoyancyImpulse（两种变体）— #42
@@ -152,6 +152,8 @@
 | 用户约束、载具约束（含控制器设置）、路径约束的设置不能序列化（`from_physics_world` 跳过路径约束）；Jolt 能序列化 VehicleConstraintSettings | #42 #44 | #51 |
 | 载具在落地时有约 1e-5 rad 的侧倾、Jolt 没有，9 秒后横向差 1.2 cm；原因未证实（疑为 FMA） | #44 | #51 |
 | `fix_invalid_scales` 只报告不修复 | #42 | #51 |
+| ObjectStream：构建后的 Mesh、HeightField、用户形状只能读不能写；刚体形状从构建后的形状写出（凸包丢失输入点顺序和容差）；类型集合封闭，外部无法注册；头发设置未覆盖 | #52 | #51 |
+| 对照 Jolt 的探针程序（joltprobe、sbprobe、ragprobe、osprobe）只在临时目录，不在仓库，参考值无法复现 | #38–#52 | #51 |
 | Mesh、HeightField、Plane 的浸没体积为 0 | #42 | #51 |
 
 已知且接受的偏差（不算缺口）：
@@ -162,7 +164,8 @@
 - 头发：模拟子集用固定种子 xorshift 选取（Jolt 用 mt19937）；头皮最近三角形用暴力搜索；网格耦合场景 1 秒后与 Jolt 相差 2.8e-3（定点舍入放大）。
 - Gear、RackAndPinion 读取搭档铰链/滑块刚体的位姿取自步进开始时，而不是实时值；搭档固定时与 Jolt 一致。
 - 调试绘制：Jolt 在步进过程中绘制的开关（接触点、支撑面、接触点缩减、线性投射、窄相查询）、CharacterVirtual 更新过程中的轨迹（走台阶、贴地、每轮迭代的约束平面）和 GJK/EPA 调试构建器没有移植；接触在步进后从缓存的流形绘制。覆盖层不画阴影（忽略 `CastShadow`），文字不做深度测试。
-- 布娃娃样例的验收用代码生成的人体（Jolt 的 `RagdollLoader::sCreate`）和程序生成的动画，代替 Jolt 文本 ObjectStream 格式的 `Human.tof` 及动画资产（ObjectStream 由 #52 移植后改为加载真实资产）；`RagdollSettings` 的二进制保存总是包含形状和碰撞组过滤器。
+- 布娃娃样例的验收里，运动学、软关键帧、骨架映射和堆叠测试经 ObjectStream 加载 Jolt 的 `Human.tof` 及动画资产；约束类型、二进制存档和动力驱动测试仍用代码生成的人体（Jolt 的 `RagdollLoader::sCreate`）和程序生成的走路动画；`RagdollSettings` 的二进制保存总是包含形状和碰撞组过滤器。
+- ObjectStream 写刚体时由已构建的形状反推形状设置：凸包按构建后的顶点写出、不保留 hull tolerance，复合形状子形状位置经质心换算可能差最后一位；已构建的网格、高度场和用户形状无法写出（读取正常）。
 
 明确不做：
 - [-] 软件光栅化（64 位原子）。设计上是可选层级，"never required"，见 `docs/design/virtual-geometry-runtime.md`。

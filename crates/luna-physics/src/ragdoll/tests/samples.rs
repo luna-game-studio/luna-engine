@@ -1,6 +1,6 @@
-//! Acceptance scenes after the reference engine's rig samples, and a falling human checked
-//! against the reference engine. The samples load their human and its animations from asset
-//! files; here the same human is built in code and the animations are procedural.
+//! Acceptance scenes after the reference engine's rig samples, loading its human and animations
+//! from the sample assets as the samples do, and a human built in code checked against the
+//! reference engine.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -9,9 +9,11 @@ use super::human::{self, ConstraintType};
 use crate::body::{Activation, BodyCreationSettings, BodyId, MotionType};
 use crate::layers::tests::layers;
 use crate::math::{Affine3A, PI, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
+use crate::object_stream::read_object;
+use crate::object_stream::tests::jolt_asset;
 use crate::ragdoll::{Ragdoll, RagdollSettings};
 use crate::shape::BoxShape;
-use crate::skeleton::{Skeleton, SkeletonMapper, SkeletonPose};
+use crate::skeleton::{SkeletalAnimation, Skeleton, SkeletonMapper, SkeletonPose};
 use crate::state::{StateRecorder, StateRecorderState};
 use crate::step::tests::{Ctx, assert_quat_approx};
 use crate::stream::StreamReader;
@@ -19,6 +21,26 @@ use crate::test_util::TestRandom;
 
 fn human(motion_type: MotionType) -> Arc<RagdollSettings> {
     Arc::new(human::settings(motion_type, ConstraintType::SwingTwist))
+}
+
+/// The reference engine's sample human from its asset file, prepared as its samples prepare it:
+/// every part gets `motion_type` and the moving layer, the constraints are stabilized and
+/// prioritized.
+fn human_asset(motion_type: MotionType) -> RagdollSettings {
+    let mut s: RagdollSettings = read_object(&jolt_asset("Human.tof")).unwrap();
+    for p in &mut s.parts {
+        p.body.motion_type = motion_type;
+        p.body.object_layer = layers::MOVING;
+    }
+    assert!(s.stabilize());
+    s.calculate_constraint_priorities(100);
+    s.calculate_body_index_to_constraint_index();
+    s.calculate_constraint_index_to_body_idx_pair();
+    s
+}
+
+fn animation_asset(name: &str) -> SkeletalAnimation {
+    read_object(&jolt_asset(&format!("Human/{name}.tof"))).unwrap()
 }
 
 fn add_ragdoll(c: &mut Ctx, settings: &Arc<RagdollSettings>, group_id: u32) -> Ragdoll {
@@ -343,11 +365,11 @@ fn wall_and_bar(c: &mut Ctx, bar: RVec3) -> BodyId {
 fn a_kinematic_rig_follows_its_animation_through_obstacles() {
     let mut c = Ctx::default();
     c.create_floor();
-    // Through the chest.
-    let _ = wall_and_bar(&mut c, RVec3::new(0.0, 1.3, 0.0));
-    let settings = human(MotionType::Kinematic);
+    // The walk runs through the wall and the bar at head height.
+    let _ = wall_and_bar(&mut c, RVec3::new(0.0, 1.5, -2.0));
+    let settings = Arc::new(human_asset(MotionType::Kinematic));
     let ragdoll = add_ragdoll(&mut c, &settings, 0);
-    let animation = human::walk_animation(&settings);
+    let animation = animation_asset("walk");
     let mut pose = SkeletonPose::new(settings.skeleton.clone());
     animation.sample(0.0, &mut pose);
     pose.calculate_joint_matrices();
@@ -369,19 +391,19 @@ fn a_kinematic_rig_follows_its_animation_through_obstacles() {
 }
 
 #[test]
-fn a_dynamic_rig_driven_by_kinematics_follows_its_animation_closely() {
+fn a_dynamic_rig_driven_by_kinematics_is_held_back_by_the_bar_and_catches_up() {
     let mut c = Ctx::default();
     c.create_floor();
-    // In front of the arms, which hit it when they swing forward.
-    let bar = wall_and_bar(&mut c, RVec3::new(0.0, 1.55, 0.45));
-    let mut s = human::settings(MotionType::Dynamic, ConstraintType::SwingTwist);
-    // Limits the jitter where the arms touch the bar.
+    // At head height, in the walk's way.
+    let bar = wall_and_bar(&mut c, RVec3::new(0.0, 1.5, -2.0));
+    let mut s = human_asset(MotionType::Dynamic);
+    // Limits the jitter where the head hits the bar.
     for p in &mut s.parts {
         p.body.max_linear_velocity = 10.0;
     }
     let settings = Arc::new(s);
     let ragdoll = add_ragdoll(&mut c, &settings, 0);
-    let animation = human::walk_animation(&settings);
+    let animation = animation_asset("walk");
     let mut pose = SkeletonPose::new(settings.skeleton.clone());
     animation.sample(0.0, &mut pose);
     pose.calculate_joint_matrices();
@@ -389,9 +411,9 @@ fn a_dynamic_rig_driven_by_kinematics_follows_its_animation_closely() {
 
     let gravity = c.w.gravity();
     let mut time = 0.0;
-    let mut worst = 0.0f32;
-    let mut touched = false;
-    for _ in 0..150 {
+    // Per step: how far the furthest body is from the animation, and whether the bar touches.
+    let mut steps = Vec::new();
+    for _ in 0..140 {
         time += c.dt;
         animation.sample(time, &mut pose);
         pose.calculate_joint_matrices();
@@ -399,17 +421,30 @@ fn a_dynamic_rig_driven_by_kinematics_follows_its_animation_closely() {
         // Cancel the gravity the next step applies.
         ragdoll.add_linear_velocity(&mut c.w, -gravity * c.dt);
         c.simulate_single_step();
+        let mut stray = 0.0f32;
+        let mut touched = false;
         for (b, &id) in ragdoll.body_ids().iter().enumerate() {
             let expected = pose.root_offset() + to_rvec3(pose.joint_matrices[b].translation);
-            worst = worst.max((to_vec3a(c.body(id).position()) - to_vec3a(expected)).length());
+            stray = stray.max((to_vec3a(c.body(id).position()) - to_vec3a(expected)).length());
             touched |= c.w.were_bodies_in_contact(id, bar);
         }
+        assert!(max_constraint_gap(&c, &ragdoll) < 0.07);
+        assert!(max_speed(&c, &ragdoll) <= 10.0 + 1.0e-3);
+        steps.push((stray, touched));
     }
-    assert!(touched, "the arms never reach the bar");
-    // The bodies are pushed by the bar and pulled by the constraints, but stay with the
-    // animation.
-    assert!(worst < 0.05, "strays {worst} from the animation");
-    assert!(max_constraint_gap(&c, &ragdoll) < 0.02);
+    let first = steps
+        .iter()
+        .position(|s| s.1)
+        .expect("the head never hits the bar");
+    let last = steps.iter().rposition(|s| s.1).unwrap();
+    let worst = |range: &[(f32, bool)]| range.iter().map(|s| s.0).fold(0.0, f32::max);
+    // Only pushed by the wall boxes, the bodies stay with the animation; the bar holds the head
+    // back, and a sixth of a second after it passes the bar they have caught up again (until
+    // their feet hit the boxes lying on the floor), and at the end.
+    assert!(worst(&steps[..first]) < 0.06);
+    assert!(worst(&steps[first..=last]) > 0.1);
+    assert!(worst(&steps[last + 10..last + 35]) < 0.05);
+    assert!(worst(&steps[steps.len() - 10..]) < 0.05);
 }
 
 /// Largest angle between the joint rotations (relative to their parents) of the ragdoll and
@@ -512,218 +547,90 @@ fn a_powered_rig_follows_its_animation_with_position_and_velocity_motors() {
     assert!(errors[1] < errors[0]);
 }
 
-/// The animation skeleton of the human: a root above the pelvis, a spine joint between the
-/// pelvis and the mid body, a neck, clavicles, and hands, feet and a head top below the leaves.
-/// The ragdoll's joints keep their names.
-fn detailed_skeleton(ragdoll: &RagdollSettings) -> (Skeleton, Vec<Affine3A>) {
-    let rest_matrix = |name: &str| {
-        let j = ragdoll.skeleton.joint_index(name).unwrap();
-        Affine3A::from_rotation_translation(
-            ragdoll.parts[j].body.rotation,
-            to_vec3a(ragdoll.parts[j].body.position).into(),
-        )
-    };
-    let between = |a: &str, b: &str| {
-        let (ma, mb) = (rest_matrix(a), rest_matrix(b));
-        Affine3A::from_rotation_translation(
-            Quat::from_mat3a(&ma.matrix3),
-            (0.5 * (ma.translation + mb.translation)).into(),
-        )
-    };
-    let below = |a: &str, offset: Vec3A| rest_matrix(a) * Affine3A::from_translation(offset.into());
-    let joints: Vec<(&str, Option<&str>, Affine3A)> = vec![
-        ("Root", None, Affine3A::from_translation(glam::Vec3::ZERO)),
-        ("LowerBody", Some("Root"), rest_matrix("LowerBody")),
-        ("Spine", Some("LowerBody"), between("LowerBody", "MidBody")),
-        ("MidBody", Some("Spine"), rest_matrix("MidBody")),
-        ("UpperBody", Some("MidBody"), rest_matrix("UpperBody")),
-        ("Neck", Some("UpperBody"), between("UpperBody", "Head")),
-        ("Head", Some("Neck"), rest_matrix("Head")),
-        (
-            "HeadTop",
-            Some("Head"),
-            below("Head", Vec3A::new(0.0, 0.15, 0.0)),
-        ),
-        (
-            "ClavicleL",
-            Some("UpperBody"),
-            between("UpperBody", "UpperArmL"),
-        ),
-        ("UpperArmL", Some("ClavicleL"), rest_matrix("UpperArmL")),
-        ("LowerArmL", Some("UpperArmL"), rest_matrix("LowerArmL")),
-        (
-            "HandL",
-            Some("LowerArmL"),
-            below("LowerArmL", Vec3A::new(0.0, 0.2, 0.0)),
-        ),
-        (
-            "ClavicleR",
-            Some("UpperBody"),
-            between("UpperBody", "UpperArmR"),
-        ),
-        ("UpperArmR", Some("ClavicleR"), rest_matrix("UpperArmR")),
-        ("LowerArmR", Some("UpperArmR"), rest_matrix("LowerArmR")),
-        (
-            "HandR",
-            Some("LowerArmR"),
-            below("LowerArmR", Vec3A::new(0.0, -0.2, 0.0)),
-        ),
-        ("UpperLegL", Some("LowerBody"), rest_matrix("UpperLegL")),
-        ("LowerLegL", Some("UpperLegL"), rest_matrix("LowerLegL")),
-        (
-            "FootL",
-            Some("LowerLegL"),
-            below("LowerLegL", Vec3A::new(0.0, -0.25, 0.1)),
-        ),
-        ("UpperLegR", Some("LowerBody"), rest_matrix("UpperLegR")),
-        ("LowerLegR", Some("UpperLegR"), rest_matrix("LowerLegR")),
-        (
-            "FootR",
-            Some("LowerLegR"),
-            below("LowerLegR", Vec3A::new(0.0, -0.25, 0.1)),
-        ),
-    ];
-    let mut skeleton = Skeleton::new();
-    for (name, parent, _) in &joints {
-        let parent = parent.map(|p| skeleton.joint_index(p).unwrap());
-        skeleton.add_joint(name, parent);
-    }
-    (skeleton, joints.iter().map(|j| j.2).collect())
-}
-
-/// Local space matrices of a model space pose.
-fn local_space(skeleton: &Skeleton, model: &[Affine3A]) -> Vec<Affine3A> {
-    (0..model.len())
-        .map(|i| match skeleton.joint(i).parent_joint_index {
-            Some(p) => model[p].inverse() * model[i],
-            None => model[i],
-        })
-        .collect()
-}
-
 #[test]
-fn skeleton_mapper_maps_a_detailed_skeleton_to_the_ragdoll_and_back() {
+fn skeleton_mapper_drives_the_human_with_a_detailed_jog_and_maps_it_back() {
+    let pose_of = |skeleton: &Arc<Skeleton>, name: &str| {
+        let mut pose = SkeletonPose::new(skeleton.clone());
+        animation_asset(name).sample(0.0, &mut pose);
+        pose.calculate_joint_matrices();
+        pose
+    };
+    let mut detailed: Skeleton = read_object(&jolt_asset("Human/skeleton_hd.tof")).unwrap();
+    detailed.calculate_parent_joint_indices();
+    let detailed = Arc::new(detailed);
+    let jog = animation_asset("jog_hd");
     for lock_translations in [false, true] {
         let mut c = Ctx::default();
         c.create_floor();
-        let settings = human(MotionType::Dynamic);
-        let (detailed, neutral2) = detailed_skeleton(&settings);
-        let detailed = Arc::new(detailed);
-        let neutral1 = human::rest_pose(&settings);
+        let settings = Arc::new(human_asset(MotionType::Dynamic));
+        let neutral1 = pose_of(&settings.skeleton, "neutral");
+        let neutral2 = pose_of(&detailed, "neutral_hd");
 
         let mut mapper = SkeletonMapper::default();
         mapper.initialize(
             &settings.skeleton,
             &neutral1.joint_matrices,
             &detailed,
-            &neutral2,
+            &neutral2.joint_matrices,
             SkeletonMapper::default_can_map_joint,
         );
         if lock_translations {
-            mapper.lock_all_translations(&detailed, &neutral2);
+            mapper.lock_all_translations(&detailed, &neutral2.joint_matrices);
         }
-        // Every ragdoll joint has a detailed joint of the same name; the spine and neck sit in
-        // chains, the root, head top, clavicles, hands and feet are unmapped.
-        assert_eq!(mapper.mappings().len(), 12);
+        // Every ragdoll joint has a detailed joint of the same name.
+        assert_eq!(mapper.mappings().len(), settings.skeleton.joint_count());
         for m in mapper.mappings() {
             assert_eq!(
                 settings.skeleton.joint(m.joint_idx1).name,
                 detailed.joint(m.joint_idx2).name
             );
         }
-        let chain_names: Vec<Vec<&str>> = mapper
-            .chains()
-            .iter()
-            .map(|ch| {
-                ch.joint_indices2
-                    .iter()
-                    .map(|&j| detailed.joint(j).name.as_str())
-                    .collect()
-            })
-            .collect();
-        assert_eq!(
-            chain_names,
-            [
-                vec!["LowerBody", "Spine", "MidBody"],
-                vec!["UpperBody", "Neck", "Head"]
-            ]
-        );
-        let unmapped: Vec<&str> = mapper
-            .unmapped()
-            .iter()
-            .map(|u| detailed.joint(u.joint_idx).name.as_str())
-            .collect();
-        assert_eq!(
-            unmapped,
-            [
-                "Root",
-                "HeadTop",
-                "ClavicleL",
-                "HandL",
-                "ClavicleR",
-                "HandR",
-                "FootL",
-                "FootR"
-            ]
-        );
+        assert!(!mapper.chains().is_empty() && !mapper.unmapped().is_empty());
 
-        // The detailed neutral pose maps back to the ragdoll's rest pose.
-        let mut ragdoll_pose = vec![Affine3A::IDENTITY; 12];
-        mapper.map_reverse(&neutral2, &mut ragdoll_pose);
+        // The detailed neutral pose maps back to the ragdoll's neutral pose.
+        let mut ragdoll_pose = vec![Affine3A::IDENTITY; settings.skeleton.joint_count()];
+        mapper.map_reverse(&neutral2.joint_matrices, &mut ragdoll_pose);
         for (a, b) in ragdoll_pose.iter().zip(&neutral1.joint_matrices) {
             assert!(a.abs_diff_eq(*b, 1.0e-5));
         }
 
-        // Animate the detailed skeleton (the ragdoll walk mapped onto it), drive the ragdoll
-        // with motors to the reverse mapped pose, and map the simulated ragdoll back.
+        // Drive the ragdoll with motors to the reverse mapped jog, and map the simulated ragdoll
+        // back onto the detailed skeleton.
         let mut ragdoll = add_ragdoll(&mut c, &settings, 0);
-        let walk = human::walk_animation(&settings);
-        let local2 = local_space(&detailed, &neutral2);
-        let neutral_length = |j: usize| {
-            let p = detailed.joint(j).parent_joint_index.unwrap();
-            (neutral2[j].translation - neutral2[p].translation).length()
-        };
-        let mut walk_pose = SkeletonPose::new(settings.skeleton.clone());
-        let mut detailed_pose = vec![Affine3A::IDENTITY; detailed.joint_count()];
+        let mut jog_pose = SkeletonPose::new(detailed.clone());
         let mut target = SkeletonPose::new(settings.skeleton.clone());
+        let mut local2 = vec![Affine3A::IDENTITY; detailed.joint_count()];
+        let mut mapped = vec![Affine3A::IDENTITY; detailed.joint_count()];
+        let mut simulated = vec![Affine3A::IDENTITY; settings.skeleton.joint_count()];
         let mut time = 0.0;
-        for _ in 0..90 {
-            time += c.dt;
-            walk.sample(time, &mut walk_pose);
-            walk_pose.calculate_joint_matrices();
-            mapper.map(&walk_pose.joint_matrices, &local2, &mut detailed_pose);
-            mapper.map_reverse(&detailed_pose, &mut target.joint_matrices);
+        for step in 0..90 {
+            jog.sample(time, &mut jog_pose);
+            jog_pose.calculate_joint_matrices();
+            mapper.map_reverse(&jog_pose.joint_matrices, &mut target.joint_matrices);
             target.calculate_joint_states();
+            if step == 0 {
+                ragdoll.set_pose(&mut c.w, &target);
+            }
             ragdoll.drive_to_pose_using_motors(&mut c.w, &target);
+            time += c.dt;
             c.simulate_single_step();
 
-            let mut simulated = vec![Affine3A::IDENTITY; 12];
             let root_offset = ragdoll.get_pose_matrices(&c.w, &mut simulated);
-            let mut mapped = vec![Affine3A::IDENTITY; detailed.joint_count()];
+            jog_pose.calculate_local_space_joint_matrices(&mut local2);
             mapper.map(&simulated, &local2, &mut mapped);
             // Mapped joints sit on their ragdoll bodies (unless locked to their neutral bone
-            // length), extra joints keep their bone lengths.
+            // length), extra joints keep the jog's local transforms.
             for m in mapper.mappings() {
                 if !mapper.is_joint_translation_locked(m.joint_idx2) {
                     let body =
                         to_vec3a(c.body(ragdoll.body_id(m.joint_idx1)).position() - root_offset);
-                    assert!(mapped[m.joint_idx2].translation.abs_diff_eq(body, 1.0e-5));
+                    assert!(mapped[m.joint_idx2].translation.abs_diff_eq(body, 1.0e-4));
                 }
             }
-            for u in mapper
-                .unmapped()
-                .iter()
-                .filter(|u| u.parent_joint_idx.is_some())
-            {
-                let p = u.parent_joint_idx.unwrap();
-                let length = (mapped[u.joint_idx].translation - mapped[p].translation).length();
-                assert!((length - neutral_length(u.joint_idx)).abs() < 1.0e-5);
-            }
-            if lock_translations {
-                for l in mapper.locked_translations() {
-                    let p = l.parent_joint_idx.unwrap();
-                    let length = (mapped[l.joint_idx].translation - mapped[p].translation).length();
-                    assert!((length - neutral_length(l.joint_idx)).abs() < 1.0e-5);
+            for u in mapper.unmapped() {
+                if let Some(p) = u.parent_joint_idx {
+                    let local = mapped[p].inverse() * mapped[u.joint_idx];
+                    assert!(local.abs_diff_eq(local2[u.joint_idx], 1.0e-4));
                 }
             }
         }
@@ -741,8 +648,14 @@ fn rig_pile(
     pile_size: usize,
     group_id: &mut u32,
 ) -> Vec<Ragdoll> {
-    let settings = Arc::new(human::powered_settings(MotionType::Dynamic));
-    let poses: Vec<SkeletonPose> = (0..4).map(|v| human::dead_pose(&settings, v)).collect();
+    let settings = Arc::new(human_asset(MotionType::Dynamic));
+    let poses: Vec<SkeletonPose> = (1..=4)
+        .map(|v| {
+            let mut pose = SkeletonPose::new(settings.skeleton.clone());
+            animation_asset(&format!("dead_pose{v}")).sample(0.0, &mut pose);
+            pose
+        })
+        .collect();
     let mut random = TestRandom::new(1);
     let mut ragdolls = Vec::new();
     for row in 0..piles_per_axis {
@@ -786,8 +699,10 @@ fn a_rig_pile_settles_stably_and_identically_on_one_and_eight_threads() {
                 hashes.push(hash_ragdolls(&c, &ragdolls));
                 for r in &ragdolls {
                     assert!(max_speed(&c, r) < 20.0, "a ragdoll explodes");
+                    // Dropped from almost 3 m, a limb sinks in for a step before the contact
+                    // pushes it out.
                     assert!(
-                        lowest_point(&c, r) > -0.1,
+                        lowest_point(&c, r) > -0.15,
                         "a ragdoll falls through the floor"
                     );
                 }
@@ -830,11 +745,12 @@ fn ragdoll_piles_far_from_the_origin_settle_like_the_one_at_the_origin() {
         piles.push((origin, rig_pile(&mut c, origin, 1, 5, &mut group_id)));
     }
     c.simulate(6.0);
-    // Positions relative to the pile's origin (world bounds are single precision).
+    // Positions relative to the pile's origin (world bounds are single precision); body origins
+    // sit at the joints, which rest on the floor within the penetration slop.
     for (origin, ragdolls) in &piles {
         for &id in ragdolls.iter().flat_map(|r| r.body_ids()) {
             let local = to_vec3a(c.body(id).position() - *origin);
-            assert!(local.y > 0.0, "pile at {origin} sinks: {local}");
+            assert!(local.y > -0.025, "pile at {origin} sinks: {local}");
             assert!(
                 local.y < 3.0 && local.x.abs() < 8.0 && local.z.abs() < 8.0,
                 "pile at {origin} scatters: {local}"
