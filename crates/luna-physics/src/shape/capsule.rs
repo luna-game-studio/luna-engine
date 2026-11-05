@@ -68,9 +68,9 @@ impl ShapeSettings for CapsuleShapeSettings {
 /// Capsule along the Y axis: a cylinder of `2 * half_height_of_cylinder` capped by hemispheres.
 #[derive(Clone, Debug)]
 pub struct CapsuleShape {
-    radius: f32,
-    half_height_of_cylinder: f32,
-    common: ConvexCommon,
+    pub(super) radius: f32,
+    pub(super) half_height_of_cylinder: f32,
+    pub(super) common: ConvexCommon,
 }
 
 struct CapsuleTriangles {

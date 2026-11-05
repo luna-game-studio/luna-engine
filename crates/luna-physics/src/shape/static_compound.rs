@@ -66,9 +66,9 @@ const STACK_SIZE: usize = 128;
 /// Tree node with 4 children.
 // shortcut: child bounds are f32 instead of half floats rounded outwards (twice the node memory); compress when compound memory matters.
 #[derive(Clone, Copy, Debug)]
-struct Node {
-    bounds: [AABox; 4],
-    properties: [u32; 4],
+pub(super) struct Node {
+    pub(super) bounds: [AABox; 4],
+    pub(super) properties: [u32; 4],
 }
 
 impl Default for Node {
@@ -153,8 +153,8 @@ fn build(
 /// so the compound is centered around its center of mass.
 #[derive(Clone, Debug)]
 pub struct StaticCompoundShape {
-    compound: CompoundData,
-    nodes: Vec<Node>,
+    pub(super) compound: CompoundData,
+    pub(super) nodes: Vec<Node>,
 }
 
 impl StaticCompoundShape {

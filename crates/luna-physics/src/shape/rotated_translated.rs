@@ -49,11 +49,11 @@ impl ShapeSettings for RotatedTranslatedShapeSettings {
 /// center of mass, so only the rotation is stored.
 #[derive(Clone, Debug)]
 pub struct RotatedTranslatedShape {
-    inner: ShapeRef,
-    center_of_mass: Vec3A,
-    rotation: Quat,
-    is_rotation_identity: bool,
-    user_data: u64,
+    pub(super) inner: ShapeRef,
+    pub(super) center_of_mass: Vec3A,
+    pub(super) rotation: Quat,
+    pub(super) is_rotation_identity: bool,
+    pub(super) user_data: u64,
 }
 
 impl RotatedTranslatedShape {

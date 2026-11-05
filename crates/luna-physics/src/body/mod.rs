@@ -6,6 +6,7 @@ mod filter;
 mod manager;
 mod motion;
 mod rigid;
+pub(crate) mod serialize;
 
 pub use creation_settings::{
     AllowedDofs, BodyCreationSettings, MotionQuality, MotionType, OverrideMassProperties,

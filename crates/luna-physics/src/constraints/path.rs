@@ -37,6 +37,14 @@ pub trait PathConstraintPath: Send + Sync + Debug {
     fn point_on_path(&self, fraction: f32) -> PathPoint;
     /// A looping path continues from its end at its start.
     fn is_looping(&self) -> bool;
+
+    /// Name the restore function is registered under (see `serialize`).
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
+    /// Writes the data the registered restore function reads back. Nothing by default.
+    fn save_binary_state(&self, _out: &mut dyn crate::stream::StreamOut) {}
 }
 
 /// A point of a Hermite spline path.
@@ -260,6 +268,16 @@ impl PathConstraintPath for PathConstraintPathHermite {
 
     fn is_looping(&self) -> bool {
         self.looping
+    }
+
+    fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&(self.points.len() as u32));
+        for p in &self.points {
+            out.write(&p.position);
+            out.write(&p.tangent);
+            out.write(&p.normal);
+        }
+        out.write(&self.looping);
     }
 }
 

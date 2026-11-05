@@ -377,6 +377,14 @@ impl ObjectVsBroadPhaseLayerFilter for ObjectVsBroadPhaseLayerFilterMask {
 /// Decides whether two collision groups collide. Called on the first group that has a filter.
 pub trait GroupFilter: Send + Sync + Debug {
     fn can_collide(&self, group1: &CollisionGroup, group2: &CollisionGroup) -> bool;
+
+    /// Name the restore function is registered under (see `serialize`).
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
+    /// Writes the data the registered restore function reads back. Nothing by default.
+    fn save_binary_state(&self, _out: &mut dyn crate::stream::StreamOut) {}
 }
 
 /// Group, sub group and the filter that interprets them. Bodies with no filter on either side collide.
@@ -489,5 +497,30 @@ impl GroupFilter for GroupFilterTable {
             return false;
         }
         self.is_collision_enabled(group1.sub_group_id, group2.sub_group_id)
+    }
+
+    fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&self.num_sub_groups);
+        out.write(&self.table.0);
+    }
+}
+
+impl GroupFilterTable {
+    /// Reads what `save_binary_state` wrote.
+    pub(crate) fn restore_binary_state(
+        inp: &mut dyn crate::stream::StreamIn,
+    ) -> Result<Arc<dyn GroupFilter>, crate::serialize::RestoreError> {
+        let num_sub_groups: u32 = inp.read_value();
+        let bits: Vec<u8> = inp.read_value();
+        let n = num_sub_groups as u64;
+        if bits.len() as u64 != (n * n.saturating_sub(1) / 2).div_ceil(8) {
+            return Err(crate::serialize::RestoreError::new(
+                "Group filter table size mismatch",
+            ));
+        }
+        Ok(Arc::new(Self {
+            num_sub_groups,
+            table: TriangleBits(bits),
+        }))
     }
 }

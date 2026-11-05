@@ -66,10 +66,10 @@ impl ShapeSettings for CylinderShapeSettings {
 /// Cylinder along the Y axis from `-half_height` to `half_height`.
 #[derive(Clone, Debug)]
 pub struct CylinderShape {
-    half_height: f32,
-    radius: f32,
-    convex_radius: f32,
-    common: ConvexCommon,
+    pub(super) half_height: f32,
+    pub(super) radius: f32,
+    pub(super) convex_radius: f32,
+    pub(super) common: ConvexCommon,
 }
 
 /// Octagon approximating the top cap (y = 1).

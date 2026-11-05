@@ -18,6 +18,8 @@ pub mod layers;
 pub mod material;
 pub mod math;
 pub mod query;
+pub mod scene;
+pub mod serialize;
 pub mod settings;
 pub mod shape;
 pub mod soft_body;

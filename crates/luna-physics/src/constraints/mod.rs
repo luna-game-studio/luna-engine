@@ -19,6 +19,7 @@ mod path;
 mod point;
 mod pulley;
 mod rack_and_pinion;
+mod serialize;
 mod six_dof;
 mod slider;
 mod spring;
@@ -44,6 +45,7 @@ pub use path::{
 pub use point::{PointConstraint, PointConstraintSettings};
 pub use pulley::{PulleyConstraint, PulleyConstraintSettings};
 pub use rack_and_pinion::{RackAndPinionConstraint, RackAndPinionConstraintSettings};
+pub use serialize::AnyConstraintSettings;
 pub use six_dof::{SixDofAxis, SixDofConstraint, SixDofConstraintSettings};
 pub use slider::{SliderConstraint, SliderConstraintSettings};
 pub use spring::{MotorSettings, MotorState, SpringMode, SpringSettings};

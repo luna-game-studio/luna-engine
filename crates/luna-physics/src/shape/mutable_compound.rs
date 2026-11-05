@@ -54,9 +54,9 @@ impl ShapeSettings for MutableCompoundShapeSettings {
 /// uniquely owned) to change; sub shape ids of other children may change with an edit.
 #[derive(Clone, Debug, Default)]
 pub struct MutableCompoundShape {
-    compound: CompoundData,
+    pub(super) compound: CompoundData,
     /// Bounds of every child in compound space.
-    sub_shape_bounds: Vec<AABox>,
+    pub(super) sub_shape_bounds: Vec<AABox>,
 }
 
 impl MutableCompoundShape {
