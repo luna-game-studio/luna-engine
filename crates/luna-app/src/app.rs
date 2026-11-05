@@ -1,7 +1,10 @@
+use std::path::Path;
+
 use luna_ecs::{Schedule, SystemId, World};
 use serde_json::Value;
 
 use crate::core_module::{CORE, CoreModule};
+use crate::hot::{HotModule, Source};
 use crate::{
     CapError, CapabilityRegistry, Module, ModuleContext, ModuleError, ModuleInfo, ModuleManifest,
     ModuleState, Plugin,
@@ -12,6 +15,8 @@ struct ModuleRecord {
     plugin: Option<String>,
     module: Box<dyn Module>,
     enabled: bool,
+    /// Unloaded because its code failed; cleared when it is enabled again.
+    faulted: bool,
     /// Systems registered by the module's last `load`.
     systems: Vec<(SystemId, String)>,
 }
@@ -44,9 +49,63 @@ impl App {
         app
     }
 
-    /// Runs the schedule once.
+    /// Runs the schedule once, then unloads modules whose code faulted during it.
     pub fn update(&mut self) {
         self.schedule.run(&mut self.world);
+        self.unload_faulted();
+    }
+
+    /// Unloads faulted modules, leaving their dependents enabled.
+    // shortcut: dependents keep running without the faulted module, add cascading unload when a
+    // dependent needs it.
+    fn unload_faulted(&mut self) {
+        for i in 0..self.modules.len() {
+            if self.modules[i].enabled && self.modules[i].module.faulted() {
+                self.unload_at(i);
+                self.modules[i].faulted = true;
+            }
+        }
+    }
+
+    /// Loads a hot module from a native dynamic library or a `.wasm` file and enables it.
+    /// Its name is the file stem without a `lib` prefix (`libfoo.so` and `foo.wasm` are `foo`).
+    /// A module that fails to load is not registered.
+    pub fn load_hot_module(&mut self, path: impl AsRef<Path>) -> Result<String, ModuleError> {
+        let path = path.as_ref();
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let name = stem.strip_prefix("lib").unwrap_or(&stem).to_string();
+        self.add_hot(&name, Source::Path(path.to_path_buf()))?;
+        Ok(name)
+    }
+
+    /// Loads a wasm hot module from its bytes under `name` and enables it.
+    pub fn load_hot_module_wasm(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), ModuleError> {
+        self.add_hot(name, Source::Wasm(bytes))
+    }
+
+    fn add_hot(&mut self, name: &str, source: Source) -> Result<(), ModuleError> {
+        let r = self.add_module(HotModule::new(name.to_string(), source));
+        if let Err(e) = &r
+            && !matches!(e, ModuleError::Duplicate(_))
+            && let Ok(i) = self.index(name)
+        {
+            self.modules.remove(i);
+        }
+        r
+    }
+
+    /// Removes the module's systems and capabilities and runs its unload; a hot module's code
+    /// is closed. World data stays. The module stays registered, so it can be reloaded.
+    pub fn unload_module(&mut self, name: &str) -> Result<(), ModuleError> {
+        self.disable_module(name)
+    }
+
+    /// Unloads the module and loads it again; a hot module loads its file again, picking up
+    /// new code. Components re-bind by name. If loading fails (e.g. a component changed its
+    /// layout) the module stays unloaded and the error is returned.
+    pub fn reload_module(&mut self, name: &str) -> Result<(), ModuleError> {
+        self.disable_module(name)?;
+        self.enable_module(name)
     }
 
     /// Registers a module and enables it.
@@ -73,6 +132,7 @@ impl App {
                 plugin: plugin.clone(),
                 module,
                 enabled: false,
+                faulted: false,
                 systems: Vec::new(),
             })
             .collect();
@@ -165,6 +225,7 @@ impl App {
             return Err(e);
         }
         self.modules[i].enabled = true;
+        self.modules[i].faulted = false;
         Ok(())
     }
 
@@ -202,11 +263,15 @@ impl App {
                 dependents,
             });
         }
+        self.unload_at(i);
+        Ok(())
+    }
+
+    fn unload_at(&mut self, i: usize) {
         self.remove_registrations(i);
         let rec = &mut self.modules[i];
         rec.module.unload(&mut self.world);
         rec.enabled = false;
-        Ok(())
     }
 
     fn plugin_modules(&self, plugin: &str) -> Result<Vec<String>, ModuleError> {
@@ -266,10 +331,10 @@ impl App {
         ModuleInfo {
             manifest: m.manifest.clone(),
             plugin: m.plugin.clone(),
-            state: if m.enabled {
-                ModuleState::Enabled
-            } else {
-                ModuleState::Disabled
+            state: match (m.enabled, m.faulted) {
+                (true, _) => ModuleState::Enabled,
+                (false, true) => ModuleState::Faulted,
+                (false, false) => ModuleState::Disabled,
             },
             systems: m.systems.iter().map(|(_, n)| n.clone()).collect(),
             capabilities: self
@@ -302,6 +367,8 @@ impl App {
                 suggestions: self.capabilities.closest(id, 3),
             });
         };
-        handler(self, args)
+        let r = handler(self, args);
+        self.unload_faulted();
+        r
     }
 }

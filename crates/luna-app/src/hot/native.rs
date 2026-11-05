@@ -1,0 +1,338 @@
+//! Native hot modules: a shadow copy of a `cdylib` opened with libloading, and the host table.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use luna_abi::{AbiFn, InvokeFn, LoadFn, LunaHostV1, RunChunkFn, UnloadFn, export, status};
+use luna_ecs::{Entity, QueryState, RawChunk, World};
+use rayon::prelude::*;
+
+use super::{Op, Scope, Terms, component_sizes, handle, resolve};
+
+pub(crate) struct Library {
+    lib: Option<libloading::Library>,
+    shadow: PathBuf,
+    load: LoadFn,
+    unload: UnloadFn,
+    run_chunk: RunChunkFn,
+    invoke: InvokeFn,
+}
+
+/// Copies `path` to `<temp>/luna-hot-<pid>/<stem>-<n>.<ext>` so every load maps a fresh file:
+/// the original can be rebuilt while loaded, and the loader cannot hand back a cached image.
+fn shadow_copy(path: &Path) -> Result<PathBuf, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!("luna-hot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = path.extension().unwrap_or_default().to_string_lossy();
+    let shadow = dir.join(format!(
+        "{stem}-{}.{ext}",
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::copy(path, &shadow).map_err(|e| format!("cannot copy {}: {e}", path.display()))?;
+    Ok(shadow)
+}
+
+impl Library {
+    pub(crate) fn open(path: &Path) -> Result<Library, String> {
+        let shadow = shadow_copy(path)?;
+        let opened = Self::open_shadow(&shadow);
+        if opened.is_err() {
+            let _ = std::fs::remove_file(&shadow);
+        }
+        let (lib, load, unload, run_chunk, invoke) =
+            opened.map_err(|e| format!("cannot load {}: {e}", path.display()))?;
+        Ok(Library {
+            lib: Some(lib),
+            shadow,
+            load,
+            unload,
+            run_chunk,
+            invoke,
+        })
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn open_shadow(
+        shadow: &Path,
+    ) -> Result<(libloading::Library, LoadFn, UnloadFn, RunChunkFn, InvokeFn), String> {
+        let e = |e: libloading::Error| e.to_string();
+        // SAFETY: loading runs the library's initializers (hot modules are trusted native code);
+        // the symbols have the luna-abi signatures and are only called while `lib` is loaded.
+        unsafe {
+            let lib = libloading::Library::new(shadow).map_err(e)?;
+            let abi = (*lib.get::<AbiFn>(export::ABI).map_err(e)?)();
+            if abi != luna_abi::ABI_VERSION {
+                return Err(format!(
+                    "built for hot module ABI {abi}, the engine speaks {}",
+                    luna_abi::ABI_VERSION
+                ));
+            }
+            Ok((
+                *lib.get::<LoadFn>(export::LOAD).map_err(e)?,
+                *lib.get::<UnloadFn>(export::UNLOAD).map_err(e)?,
+                *lib.get::<RunChunkFn>(export::RUN_CHUNK).map_err(e)?,
+                *lib.get::<InvokeFn>(export::INVOKE).map_err(e)?,
+            ))
+            .map(|(l, u, r, i)| (lib, l, u, r, i))
+        }
+    }
+
+    pub(crate) fn load(&self, ctx: u64) -> i32 {
+        // SAFETY: `HOST` is static and `ctx` is a live load scope.
+        unsafe { (self.load)(&HOST, ctx) }
+    }
+
+    pub(crate) fn unload(&self) -> i32 {
+        unsafe { (self.unload)() }
+    }
+
+    pub(crate) fn run_chunk(&self, system: u32, run: u64, c: &RawChunk) -> i32 {
+        // SAFETY: the chunk's pointers cover `len` rows of every column for this call; entity
+        // ids are `u64` (`Entity` is a transparent `NonZeroU64`).
+        unsafe {
+            (self.run_chunk)(
+                system,
+                run,
+                c.len as u32,
+                c.entities.as_ptr() as *const u64,
+                c.columns.as_ptr(),
+                c.columns.len() as u32,
+            )
+        }
+    }
+
+    pub(crate) fn invoke(&self, capability: u32, run: u64, args: &[u8]) -> i32 {
+        unsafe { (self.invoke)(capability, run, args.as_ptr(), args.len() as u32) }
+    }
+}
+
+impl Drop for Library {
+    fn drop(&mut self) {
+        drop(self.lib.take());
+        let _ = std::fs::remove_file(&self.shadow);
+    }
+}
+
+/// Rows per chunk handed to one worker thread.
+const PAR_CHUNK: usize = 4096;
+
+/// A chunk's pointers, sent to a worker thread.
+struct Part {
+    entities: *const Entity,
+    columns: Vec<*mut u8>,
+    len: usize,
+}
+
+// SAFETY: parts cover disjoint rows, and the World stays borrowed until all of them are done.
+unsafe impl Send for Part {}
+unsafe impl Sync for Part {}
+
+/// Runs the query's chunks on rayon's pool, each with its own command buffer. Returns the
+/// buffers concatenated in chunk order and the first negative status in chunk order.
+pub(crate) fn parallel_chunks(
+    query: &mut QueryState,
+    world: &mut World,
+    terms: &Terms,
+    call: impl Fn(u64, &RawChunk) -> i32 + Sync,
+) -> (Vec<Op>, i32) {
+    let sizes = component_sizes(world);
+    let mut parts = Vec::new();
+    query.for_each_chunk_raw(world, |c| {
+        for start in (0..c.len).step_by(PAR_CHUNK) {
+            parts.push(Part {
+                entities: c.entities[start..].as_ptr(),
+                columns: c
+                    .columns
+                    .iter()
+                    .zip(&terms.sizes)
+                    .map(|(p, s)| p.wrapping_add(start * s))
+                    .collect(),
+                len: (c.len - start).min(PAR_CHUNK),
+            });
+        }
+    });
+    let results: Vec<(Vec<Op>, i32)> = parts
+        .par_iter()
+        .map(|p| {
+            let mut scope = Scope::Chunk {
+                sizes: &sizes,
+                ops: Vec::new(),
+            };
+            // SAFETY: `entities` points at `len` ids of a table that no one changes meanwhile.
+            let entities = unsafe { std::slice::from_raw_parts(p.entities, p.len) };
+            let chunk = RawChunk {
+                entities,
+                columns: &p.columns,
+                len: p.len,
+            };
+            let s = call(handle(&mut scope), &chunk);
+            let Scope::Chunk { ops, .. } = scope else {
+                unreachable!()
+            };
+            (ops, s)
+        })
+        .collect();
+    let status = results
+        .iter()
+        .map(|r| r.1)
+        .find(|s| *s < 0)
+        .unwrap_or(status::OK);
+    (results.into_iter().flat_map(|r| r.0).collect(), status)
+}
+
+static HOST: LunaHostV1 = LunaHostV1 {
+    size: size_of::<LunaHostV1>() as u32,
+    log: host_log,
+    register_component: host_register_component,
+    register_system: host_register_system,
+    register_capability: host_register_capability,
+    spawn: host_spawn,
+    despawn: host_despawn,
+    insert: host_insert,
+    remove: host_remove,
+    get: host_get,
+    component_id: host_component_id,
+    set_result: host_set_result,
+    query: host_query,
+};
+
+/// # Safety
+/// `p` must point to `len` readable bytes (or `len` is 0).
+unsafe fn bytes<'a>(p: *const u8, len: u32) -> &'a [u8] {
+    if len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(p, len as usize) }
+    }
+}
+
+/// Runs `f` on the scope behind handle `h`; a null handle is a wrong-phase call.
+fn with<'x>(h: u64, f: impl FnOnce(&'x mut Scope<'x, 'x>) -> i32) -> i32 {
+    // SAFETY: native modules pass back the handles the host gave them for the current call.
+    match unsafe { resolve(h) } {
+        Some(scope) => f(scope),
+        None => status::WRONG_PHASE,
+    }
+}
+
+fn out_u32(r: Result<u32, i32>, out: *mut u32) -> i32 {
+    match r {
+        Ok(v) => {
+            // SAFETY: `out` points to a u32 the module owns for this call.
+            unsafe { *out = v };
+            status::OK
+        }
+        Err(s) => s,
+    }
+}
+
+unsafe extern "C" fn host_log(level: u32, p: *const u8, len: u32) {
+    super::log(level, unsafe { bytes(p, len) })
+}
+
+unsafe extern "C" fn host_register_component(
+    ctx: u64,
+    p: *const u8,
+    len: u32,
+    out: *mut u32,
+) -> i32 {
+    with(ctx, |s| {
+        out_u32(s.register_component(unsafe { bytes(p, len) }), out)
+    })
+}
+
+unsafe extern "C" fn host_register_system(ctx: u64, p: *const u8, len: u32, system: u32) -> i32 {
+    with(ctx, |s| s.register_system(unsafe { bytes(p, len) }, system))
+}
+
+unsafe extern "C" fn host_register_capability(ctx: u64, p: *const u8, len: u32, cap: u32) -> i32 {
+    with(ctx, |s| {
+        s.register_capability(unsafe { bytes(p, len) }, cap)
+    })
+}
+
+unsafe extern "C" fn host_spawn(run: u64, ids: *const u32, data: *const u8, count: u32) -> i32 {
+    with(run, |s| {
+        let ids: &[u32] = if count == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(ids, count as usize) }
+        };
+        let mut total = 0;
+        for &id in ids {
+            match s.component_size(id) {
+                Ok(n) => total += n,
+                Err(e) => return e,
+            }
+        }
+        s.spawn(ids, unsafe { bytes(data, total as u32) })
+    })
+}
+
+unsafe extern "C" fn host_despawn(run: u64, entity: u64) -> i32 {
+    with(run, |s| s.despawn(entity))
+}
+
+unsafe extern "C" fn host_insert(
+    run: u64,
+    entity: u64,
+    component: u32,
+    p: *const u8,
+    len: u32,
+) -> i32 {
+    with(run, |s| {
+        s.insert(entity, component, unsafe { bytes(p, len) })
+    })
+}
+
+unsafe extern "C" fn host_remove(run: u64, entity: u64, component: u32) -> i32 {
+    with(run, |s| s.remove(entity, component))
+}
+
+unsafe extern "C" fn host_get(
+    run: u64,
+    entity: u64,
+    component: u32,
+    dst: *mut u8,
+    len: u32,
+) -> i32 {
+    with(run, |s| match s.get(entity, component) {
+        Ok(b) if b.len() == len as usize => {
+            // SAFETY: `dst` points to `len` writable bytes the module owns.
+            unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), dst, b.len()) };
+            status::OK
+        }
+        Ok(_) => status::INVALID_ARGS,
+        Err(e) => e,
+    })
+}
+
+unsafe extern "C" fn host_component_id(run: u64, p: *const u8, len: u32, out: *mut u32) -> i32 {
+    with(run, |s| {
+        out_u32(s.component_id(unsafe { bytes(p, len) }), out)
+    })
+}
+
+unsafe extern "C" fn host_set_result(run: u64, p: *const u8, len: u32) -> i32 {
+    with(run, |s| s.set_result(unsafe { bytes(p, len) }))
+}
+
+unsafe extern "C" fn host_query(run: u64, p: *const u8, len: u32, system: u32) -> i32 {
+    with(run, |s| {
+        let Scope::Invoke { code, .. } = &*s else {
+            return status::WRONG_PHASE;
+        };
+        let code = code.clone();
+        let super::Kind::Native(lib) = &code.kind else {
+            return status::WRONG_PHASE;
+        };
+        let r = s.query(unsafe { bytes(p, len) }, |h, c, _| {
+            Ok::<_, std::convert::Infallible>(lib.run_chunk(system, h, c))
+        });
+        match r {
+            Ok(status) => status,
+        }
+    })
+}

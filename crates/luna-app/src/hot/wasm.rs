@@ -1,0 +1,370 @@
+//! wasm hot modules run in wasmi. Host functions are imports from `luna_host_v1`; pointers are
+//! offsets into the module's memory, so chunk columns are copied in before `run_chunk` and
+//! written columns copied back after.
+
+use luna_abi::{HOST_IMPORT_MODULE as HOST, export, status};
+use luna_ecs::RawChunk;
+use wasmi::{AsContext, AsContextMut, Caller, Engine, Linker, Memory, Module, Store, TypedFunc};
+
+use super::{Scope, Terms, resolve};
+
+type Error = wasmi::Error;
+
+#[derive(Clone, Copy)]
+struct Funcs {
+    memory: Memory,
+    alloc: TypedFunc<(i32, i32), i32>,
+    load: TypedFunc<(i32, i64), i32>,
+    unload: TypedFunc<(), i32>,
+    run_chunk: TypedFunc<(i32, i64, i32, i32, i32, i32), i32>,
+    invoke: TypedFunc<(i32, i64, i32, i32), i32>,
+}
+
+#[derive(Default)]
+struct State {
+    /// The handle the module may use right now; host calls with any other handle are refused,
+    /// so a module cannot make the host dereference a forged handle.
+    scope: u64,
+    funcs: Option<Funcs>,
+}
+
+pub(crate) struct Instance {
+    store: Store<State>,
+    funcs: Funcs,
+}
+
+impl Instance {
+    pub(crate) fn new(bytes: &[u8]) -> Result<Instance, String> {
+        let engine = Engine::default();
+        let module =
+            Module::new(&engine, bytes).map_err(|e| format!("invalid wasm module: {e}"))?;
+        let mut linker = Linker::new(&engine);
+        link(&mut linker).map_err(|e| e.to_string())?;
+        let mut store = Store::new(&engine, State::default());
+        let inst = linker
+            .instantiate_and_start(&mut store, &module)
+            .map_err(|e| format!("cannot instantiate wasm module: {e}"))?;
+        let missing = |name: &'static str| move |e: Error| format!("export `{name}`: {e}");
+        let abi = inst
+            .get_typed_func::<(), i32>(&store, export::ABI)
+            .and_then(|f| f.call(&mut store, ()))
+            .map_err(missing(export::ABI))? as u32;
+        if abi != luna_abi::ABI_VERSION {
+            return Err(format!(
+                "built for hot module ABI {abi}, the engine speaks {}",
+                luna_abi::ABI_VERSION
+            ));
+        }
+        let funcs = Funcs {
+            memory: inst
+                .get_memory(&store, "memory")
+                .ok_or("the wasm module exports no `memory`")?,
+            alloc: inst
+                .get_typed_func(&store, export::ALLOC)
+                .map_err(missing(export::ALLOC))?,
+            load: inst
+                .get_typed_func(&store, export::LOAD)
+                .map_err(missing(export::LOAD))?,
+            unload: inst
+                .get_typed_func(&store, export::UNLOAD)
+                .map_err(missing(export::UNLOAD))?,
+            run_chunk: inst
+                .get_typed_func(&store, export::RUN_CHUNK)
+                .map_err(missing(export::RUN_CHUNK))?,
+            invoke: inst
+                .get_typed_func(&store, export::INVOKE)
+                .map_err(missing(export::INVOKE))?,
+        };
+        store.data_mut().funcs = Some(funcs);
+        Ok(Instance { store, funcs })
+    }
+
+    pub(crate) fn load(&mut self, ctx: u64) -> Result<i32, Error> {
+        let f = self.funcs.load;
+        in_scope(&mut self.store, ctx, |cx| f.call(cx, (0, ctx as i64)))
+    }
+
+    pub(crate) fn unload(&mut self) -> Result<i32, Error> {
+        self.funcs.unload.call(&mut self.store, ())
+    }
+
+    pub(crate) fn run_chunk(
+        &mut self,
+        system: u32,
+        run: u64,
+        c: &RawChunk,
+        terms: &Terms,
+    ) -> Result<i32, Error> {
+        let funcs = self.funcs;
+        run_chunk(&mut self.store, &funcs, system, run, c, terms)
+    }
+
+    pub(crate) fn invoke(&mut self, capability: u32, run: u64, args: &[u8]) -> Result<i32, Error> {
+        let f = self.funcs;
+        let base = alloc(&mut self.store, &f, args.len())?;
+        f.memory.write(&mut self.store, base, args)?;
+        in_scope(&mut self.store, run, |cx| {
+            f.invoke.call(
+                cx,
+                (
+                    capability as i32,
+                    run as i64,
+                    base as i32,
+                    args.len() as i32,
+                ),
+            )
+        })
+    }
+}
+
+/// Runs `f` with `h` as the handle the module may use, then restores the previous one.
+fn in_scope<C: AsContextMut<Data = State>, R>(
+    cx: &mut C,
+    h: u64,
+    f: impl FnOnce(&mut C) -> R,
+) -> R {
+    let prev = std::mem::replace(&mut cx.as_context_mut().data_mut().scope, h);
+    let r = f(cx);
+    cx.as_context_mut().data_mut().scope = prev;
+    r
+}
+
+/// A buffer of `size` bytes in module memory, valid until the next `alloc`.
+fn alloc<C: AsContextMut<Data = State>>(
+    cx: &mut C,
+    f: &Funcs,
+    size: usize,
+) -> Result<usize, Error> {
+    let size32 = i32::try_from(size).map_err(|_| Error::new("chunk too large for wasm memory"))?;
+    let base = f.alloc.call(&mut *cx, (size32, 16))? as u32 as usize;
+    if base == 0 || base + size > f.memory.data_size(cx.as_context()) {
+        return Err(Error::new("luna_module_alloc returned an invalid buffer"));
+    }
+    Ok(base)
+}
+
+/// Copies the chunk into module memory as `[column pointers][entities][column 0][column 1]..`,
+/// calls `run_chunk`, and copies written columns back.
+fn run_chunk<C: AsContextMut<Data = State>>(
+    cx: &mut C,
+    f: &Funcs,
+    system: u32,
+    run: u64,
+    c: &RawChunk,
+    terms: &Terms,
+) -> Result<i32, Error> {
+    let n = c.len;
+    let a16 = |x: usize| x.next_multiple_of(16);
+    let ent = a16(4 * c.columns.len());
+    let mut offs = Vec::with_capacity(c.columns.len());
+    let mut end = a16(ent + 8 * n);
+    for s in &terms.sizes {
+        offs.push(end);
+        end = a16(end + n * s);
+    }
+    let base = alloc(cx, f, end)?;
+    let region = &mut f.memory.data_mut(cx.as_context_mut())[base..base + end];
+    for (i, o) in offs.iter().enumerate() {
+        region[4 * i..4 * i + 4].copy_from_slice(&((base + o) as u32).to_le_bytes());
+    }
+    // SAFETY: the chunk's entity list and columns hold `n` rows of the term sizes.
+    unsafe {
+        region[ent..ent + 8 * n].copy_from_slice(std::slice::from_raw_parts(
+            c.entities.as_ptr() as *const u8,
+            8 * n,
+        ));
+        for ((col, o), s) in c.columns.iter().zip(&offs).zip(&terms.sizes) {
+            region[*o..o + n * s].copy_from_slice(std::slice::from_raw_parts(*col, n * s));
+        }
+    }
+    let args = (
+        system as i32,
+        run as i64,
+        n as i32,
+        (base + ent) as i32,
+        base as i32,
+        c.columns.len() as i32,
+    );
+    let status = in_scope(cx, run, |cx| f.run_chunk.call(cx, args))?;
+    let mem = f.memory.data(cx.as_context());
+    for (i, s) in terms
+        .sizes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| terms.writes[*i])
+    {
+        let src = &mem[base + offs[i]..base + offs[i] + n * s];
+        // SAFETY: write terms hand out their column for writing during the query run.
+        unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), c.columns[i], n * s) };
+    }
+    Ok(status)
+}
+
+fn read(c: &Caller<State>, p: i32, len: i32) -> Option<Vec<u8>> {
+    let mem = c.data().funcs?.memory.data(c.as_context());
+    let (p, len) = (p as u32 as usize, len as u32 as usize);
+    mem.get(p..p.checked_add(len)?).map(<[u8]>::to_vec)
+}
+
+fn write(c: &mut Caller<State>, p: i32, bytes: &[u8]) -> i32 {
+    let Some(f) = c.data().funcs else {
+        return status::FAILED;
+    };
+    match f.memory.write(c.as_context_mut(), p as u32 as usize, bytes) {
+        Ok(()) => status::OK,
+        Err(_) => status::INVALID_ARGS,
+    }
+}
+
+fn scope<'x>(c: &Caller<State>, h: i64) -> Option<&'x mut Scope<'x, 'x>> {
+    if h as u64 != c.data().scope {
+        return None;
+    }
+    // SAFETY: the handle is the one the host set for the call in progress.
+    unsafe { resolve(h as u64) }
+}
+
+/// Reads `(p, len)` and resolves the handle, or returns the error status.
+fn args<'x>(
+    c: &Caller<State>,
+    h: i64,
+    p: i32,
+    len: i32,
+) -> Result<(&'x mut Scope<'x, 'x>, Vec<u8>), i32> {
+    let bytes = read(c, p, len).ok_or(status::INVALID_ARGS)?;
+    Ok((scope(c, h).ok_or(status::WRONG_PHASE)?, bytes))
+}
+
+fn out_u32(c: &mut Caller<State>, r: Result<u32, i32>, out: i32) -> i32 {
+    match r {
+        Ok(v) => write(c, out, &v.to_le_bytes()),
+        Err(s) => s,
+    }
+}
+
+fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
+    l.func_wrap(
+        HOST,
+        "log",
+        |c: Caller<State>, level: i32, p: i32, len: i32| {
+            if let Some(msg) = read(&c, p, len) {
+                super::log(level as u32, &msg)
+            }
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "register_component",
+        |mut c: Caller<State>, h: i64, p: i32, len: i32, out: i32| match args(&c, h, p, len) {
+            Ok((s, json)) => out_u32(&mut c, s.register_component(&json), out),
+            Err(e) => e,
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "register_system",
+        |c: Caller<State>, h: i64, p: i32, len: i32, system: i32| {
+            args(&c, h, p, len)
+                .map_or_else(|e| e, |(s, json)| s.register_system(&json, system as u32))
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "register_capability",
+        |c: Caller<State>, h: i64, p: i32, len: i32, cap: i32| {
+            args(&c, h, p, len)
+                .map_or_else(|e| e, |(s, json)| s.register_capability(&json, cap as u32))
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "spawn",
+        |c: Caller<State>, h: i64, ids: i32, data: i32, count: i32| {
+            let (s, ids) = match args(&c, h, ids, count.saturating_mul(4)) {
+                Ok(a) => a,
+                Err(e) => return e,
+            };
+            let ids: Vec<u32> = ids
+                .as_chunks()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
+                .collect();
+            let mut total = 0usize;
+            for &id in &ids {
+                match s.component_size(id) {
+                    Ok(n) => total += n,
+                    Err(e) => return e,
+                }
+            }
+            match read(&c, data, total as i32) {
+                Some(data) => s.spawn(&ids, &data),
+                None => status::INVALID_ARGS,
+            }
+        },
+    )?;
+    l.func_wrap(HOST, "despawn", |c: Caller<State>, h: i64, entity: i64| {
+        scope(&c, h).map_or(status::WRONG_PHASE, |s| s.despawn(entity as u64))
+    })?;
+    l.func_wrap(
+        HOST,
+        "insert",
+        |c: Caller<State>, h: i64, entity: i64, comp: i32, p: i32, len: i32| {
+            args(&c, h, p, len)
+                .map_or_else(|e| e, |(s, b)| s.insert(entity as u64, comp as u32, &b))
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "remove",
+        |c: Caller<State>, h: i64, entity: i64, comp: i32| {
+            scope(&c, h).map_or(status::WRONG_PHASE, |s| {
+                s.remove(entity as u64, comp as u32)
+            })
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "get",
+        |mut c: Caller<State>, h: i64, entity: i64, comp: i32, dst: i32, len: i32| {
+            let Some(s) = scope(&c, h) else {
+                return status::WRONG_PHASE;
+            };
+            match s.get(entity as u64, comp as u32).map(<[u8]>::to_vec) {
+                Ok(b) if b.len() == len as u32 as usize => write(&mut c, dst, &b),
+                Ok(_) => status::INVALID_ARGS,
+                Err(e) => e,
+            }
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "component_id",
+        |mut c: Caller<State>, h: i64, p: i32, len: i32, out: i32| match args(&c, h, p, len) {
+            Ok((s, name)) => out_u32(&mut c, s.component_id(&name), out),
+            Err(e) => e,
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "set_result",
+        |c: Caller<State>, h: i64, p: i32, len: i32| {
+            args(&c, h, p, len).map_or_else(|e| e, |(s, json)| s.set_result(&json))
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "query",
+        |mut c: Caller<State>, h: i64, p: i32, len: i32, system: i32| -> Result<i32, Error> {
+            let (s, json) = match args(&c, h, p, len) {
+                Ok(a) => a,
+                Err(e) => return Ok(e),
+            };
+            let funcs = c.data().funcs.expect("set at instantiation");
+            s.query(&json, |run, chunk, terms| {
+                run_chunk(&mut c, &funcs, system as u32, run, chunk, terms)
+            })
+        },
+    )?;
+    Ok(())
+}

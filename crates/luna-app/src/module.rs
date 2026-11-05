@@ -30,6 +30,11 @@ pub trait Module: Send + 'static {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError>;
     /// Runs after the module's systems and capabilities are removed. World data stays.
     fn unload(&mut self, _world: &mut World) {}
+    /// True once the module's code failed while running (a panic or an error status). The App
+    /// then unloads it and reports it as [`ModuleState::Faulted`].
+    fn faulted(&self) -> bool {
+        false
+    }
 }
 
 /// What a module sees while loading.
@@ -157,6 +162,8 @@ impl Plugin {
 pub enum ModuleState {
     Enabled,
     Disabled,
+    /// Unloaded because its code failed while running; enabling or reloading it tries again.
+    Faulted,
 }
 
 /// A snapshot of one registered module.
