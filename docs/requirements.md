@@ -32,8 +32,9 @@
 
 - R5.1 RenderGraph：用声明式的 pass 和资源依赖描述一帧，自动推导 barrier、资源生命周期和执行顺序。
 - R5.2 延迟渲染（G-Buffer 或 visibility buffer + 材质解析 + 光照 pass）。
-- R5.3 GPU 驱动渲染：剔除、LOD 选择、绘制参数生成都在 GPU 上完成，CPU 只提交少量间接绘制。
+- R5.3 GPU 驱动渲染：实例剔除、cluster 剔除、LOD 选择、绘制参数生成都在 GPU 上完成。CPU 只上传有变化的数据，每帧提交的命令数量与场景规模无关。
 - R5.4 虚拟几何体：网格离线切成 cluster（meshlet）并构建 LOD 层级（DAG），运行时在 GPU 上按屏幕误差选择 cluster。
+- R5.5 Vulkan 路径全面 bindless：所有缓冲、纹理、采样器通过一个全局描述符集按索引访问（descriptor indexing）。WebGPU 没有 bindless，走绑定组 + 纹理数组的降级路径。
 
 ## R6 面向 Agent
 
