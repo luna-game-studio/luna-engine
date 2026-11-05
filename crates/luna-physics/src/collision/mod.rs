@@ -31,7 +31,7 @@ pub use dispatch::{
 pub use internal_edge::{
     InternalEdgeRemovingCollector, collide_shape_vs_shape_with_internal_edge_removal,
 };
-pub use manifold::{ContactPoints, manifold_between_two_faces, prune_contact_points};
+pub use manifold::{ContactPoints, ManifoldDraw, manifold_between_two_faces, prune_contact_points};
 pub use per_leaf::{SingleHitCollector, collide_shape_vs_shape_per_leaf};
 pub use shape_cast::{CastShapeCollector, ShapeCast, ShapeCastResult, ShapeCastSettings};
 pub(crate) use soft_body_vertex::CollideSoftBodyVerticesVsTriangles;

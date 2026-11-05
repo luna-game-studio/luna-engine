@@ -15,10 +15,11 @@ use crate::body::{Body, BodyId, BodyManager, MotionQuality, MotionType};
 use crate::broadphase::{AABoxCast, BroadPhaseQuery, BroadPhaseShapeCastResult};
 use crate::collision::{
     ActiveEdgeMode, CollectFacesMode, CollideShapeResult, CollisionCollector, CollisionResult,
-    ShapeCast, ShapeCastResult, ShapeCastSettings, manifold_between_two_faces,
+    ManifoldDraw, ShapeCast, ShapeCastResult, ShapeCastSettings, manifold_between_two_faces,
 };
 use crate::contact::constraint::{AxisPart, DYNAMIC, KINEMATIC, STATIC, Velocities, motion_code};
 use crate::contact::{ContactConstraintManager, ContactManifold, ContactSettings, ValidateResult};
+use crate::debug::{Color, DebugDrawRecorder, DebugRenderer, draw_shape};
 use crate::geometry::ray::{RayInvDirection, ray_aabox};
 use crate::layers::{DefaultBroadPhaseLayerFilter, DefaultObjectLayerFilter};
 use crate::math::{Affine3A, Mat3A, RVec3, Vec3A, is_near_zero, to_rvec3, to_vec3a};
@@ -92,6 +93,8 @@ pub(crate) struct CcdBuffers {
     active_to_ccd: Vec<u32>,
     order: Vec<u32>,
     to_activate: Vec<BodyId>,
+    /// What the sweep of each body drew (only while the step draws manifolds).
+    draws: Vec<DebugDrawRecorder>,
 }
 
 impl CcdBuffers {
@@ -117,6 +120,13 @@ impl CcdBuffers {
             .get(body.index_in_active_bodies() as usize)?;
         (ccd != NO_CCD_BODY).then_some(ccd as usize)
     }
+}
+
+/// The shape of `body` as a wireframe, its center of mass moved by `offset`.
+fn draw_body_shape(r: &mut dyn DebugRenderer, body: &Body, offset: Vec3A, color: Color) {
+    let mut com = body.center_of_mass_transform();
+    com.translation += offset;
+    draw_shape(r, body.shape(), &com, Vec3A::ONE, color, false, true);
 }
 
 /// How far a body moves this step after integration: swept bodies have not moved yet.
@@ -530,9 +540,25 @@ impl PhysicsWorld {
         let broad_phase = &self.broad_phase;
         let (obj_vs_bp, pair_filter) = (&*self.obj_vs_bp, &*self.pair_filter);
         let sim_shape_filter = self.sim_shape_filter.as_deref();
+        let step_draw = self.contacts.step_draw;
+        if step_draw.motion_quality_linear_cast {
+            let r = &mut self.buffers.drawn;
+            for c in &ccd.bodies {
+                let body = bodies.get(c.body_id1).expect("swept body exists");
+                let from = body.center_of_mass_position();
+                draw_body_shape(r, body, Vec3A::ZERO, Color::GREEN);
+                r.draw_arrow(from, from + to_rvec3(c.delta_position), Color::GREEN, 0.1);
+                draw_body_shape(r, body, c.delta_position, Color::RED);
+            }
+        }
+        let draw_manifolds = step_draw.contact_point || step_draw.supporting_faces;
+        if draw_manifolds {
+            ccd.draws.resize_with(ccd.bodies.len(), Default::default);
+        }
         let CcdBuffers {
             bodies: ccd_bodies,
             active_to_ccd,
+            draws,
             ..
         } = ccd;
         let lookup = CcdBuffers {
@@ -541,7 +567,7 @@ impl PhysicsWorld {
         };
         let ccd_index = |b: &Body| lookup.ccd_index(b);
 
-        ccd_bodies.par_iter_mut().for_each(|ccd| {
+        let sweep = |ccd: &mut CcdBody, draw: Option<&mut DebugDrawRecorder>| {
             let body = bodies.get(ccd.body_id1).expect("swept body exists");
             let delta_position = ccd.delta_position;
             let base_offset = body.center_of_mass_position();
@@ -604,11 +630,28 @@ impl PhysicsWorld {
                     &hit.shape2_face,
                     &mut manifold.relative_contact_points_on1,
                     &mut manifold.relative_contact_points_on2,
+                    draw.map(|r| ManifoldDraw {
+                        renderer: r,
+                        base_offset,
+                        settings: step_draw,
+                    })
+                    .as_mut(),
                 );
                 ccd.hit_point_on2 = hit.contact_point_on2;
                 ccd.manifold = Some(manifold);
             }
-        });
+        };
+        if draw_manifolds {
+            ccd_bodies
+                .par_iter_mut()
+                .zip(draws.par_iter_mut())
+                .for_each(|(ccd, draw)| sweep(ccd, Some(draw)));
+            for d in draws.iter_mut() {
+                self.buffers.drawn.backend.append(&mut d.backend);
+            }
+        } else {
+            ccd_bodies.par_iter_mut().for_each(|ccd| sweep(ccd, None));
+        }
         self.buffers.ccd.active_to_ccd = lookup.active_to_ccd;
 
         // Contact callbacks in a fixed order.
@@ -742,6 +785,19 @@ impl PhysicsWorld {
                     }
                     if body2.motion_type() == MotionType::Dynamic && !body2.is_active() {
                         ccd.to_activate.push(c.body_id2);
+                    }
+                    if self.contacts.step_draw.motion_quality_linear_cast {
+                        let r = &mut self.buffers.drawn;
+                        let hit = c.fraction * c.delta_position;
+                        draw_body_shape(r, body1, hit, Color::YELLOW);
+                        let slop = c.fraction_plus_slop * c.delta_position;
+                        draw_body_shape(r, body1, slop, Color::ORANGE);
+                        let p2 = c.contact_point_on2;
+                        r.draw_arrow(p2, p2 - to_rvec3(c.contact_normal), Color::YELLOW, 0.1);
+                        let at = body1.center_of_mass_position() + to_rvec3(hit);
+                        let (v, w) = (body1.linear_velocity(), body1.angular_velocity());
+                        r.draw_arrow(at, at + to_rvec3(v), Color::ORANGE, 0.1);
+                        r.draw_arrow(at, at + to_rvec3(w), Color::PURPLE, 0.1);
                     }
                 }
             }

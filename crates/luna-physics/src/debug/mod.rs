@@ -22,6 +22,7 @@ mod shapes;
 mod simple;
 mod skeleton;
 mod soft_body;
+mod step;
 #[cfg(test)]
 mod tests;
 mod vehicle;
@@ -39,6 +40,7 @@ pub use recorder::{
 pub use shapes::{draw_shape, draw_shape_get_support_function, draw_shape_get_supporting_face};
 pub use simple::{DebugRendererSimple, SimpleRenderer};
 pub use skeleton::SkeletonPoseDrawSettings;
+pub use step::{DebugDrawList, DebugDrawRecorder, StepDrawSettings};
 
 use crate::geometry::{AABox, OrientedBox, Plane};
 use crate::math::{

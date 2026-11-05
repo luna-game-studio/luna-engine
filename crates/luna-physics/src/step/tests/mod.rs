@@ -6,7 +6,7 @@ mod determinism;
 mod islands;
 mod listener;
 mod motion;
-mod parallel;
+pub(crate) mod parallel;
 mod scenarios;
 mod sensors;
 mod state;

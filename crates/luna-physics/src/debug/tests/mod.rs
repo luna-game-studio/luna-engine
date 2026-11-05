@@ -1,6 +1,7 @@
 //! Debug drawing through the public seams: what a world draws into a recording renderer.
 
 mod constraints;
+mod step;
 mod world;
 
 use super::*;
