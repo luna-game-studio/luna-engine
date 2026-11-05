@@ -376,7 +376,7 @@ fn unscaled(shape: &ShapeRef) -> (Vec3A, &ShapeRef) {
 
 #[test]
 fn scaling_a_shape_rebuilds_children_whose_scale_is_invalid() {
-    // Expected values printed by Jolt's Shape::ScaleShape for the same shapes.
+    // Expected values printed by the reference engine's ScaleShape for the same shapes.
     let tolerance = 1.0e-6;
 
     // A valid scale only wraps the shape; a unit scale keeps it.

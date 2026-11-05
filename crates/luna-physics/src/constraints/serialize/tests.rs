@@ -369,7 +369,7 @@ fn user_constraints_give_their_settings_back_and_path_constraints_do_not() {
         panic!("{taken:?}");
     };
     assert_eq!(format!("{user:?}"), format!("{tether:?}"));
-    // As in Jolt, a path constraint cannot give its settings back.
+    // As in the reference engine, a path constraint cannot give its settings back.
     let mut path = PathConstraintPathHermite::new();
     path.add_point(Vec3A::ZERO, Vec3A::X, Vec3A::Y);
     path.add_point(Vec3A::X, Vec3A::X, Vec3A::Y);
