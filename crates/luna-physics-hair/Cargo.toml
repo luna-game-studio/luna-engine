@@ -1,0 +1,21 @@
+[package]
+name = "luna-physics-hair"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "GPU hair: Cosserat rod guide strands simulated in WGSL compute on luna-rhi, colliding with luna-physics bodies"
+
+[features]
+# Runs the GPU tests on the native Vulkan backend too.
+vulkan = ["luna-rhi/vulkan"]
+
+[dependencies]
+luna-physics = { path = "../luna-physics" }
+luna-rhi = { path = "../luna-rhi" }
+glam = { version = "0.34", features = ["bytemuck"] }
+bytemuck = { version = "1.25", features = ["derive"] }
+
+[dev-dependencies]
+pollster = "0.4"
+naga = { version = "30.0.1", features = ["wgsl-in"] }
+log = "0.4"

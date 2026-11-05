@@ -909,6 +909,7 @@ version = "0.34.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54af5066834d6c2d404eb26ea036a15b15d9ff80db510b9a73ff95ab07f30831"
 dependencies = [
+ "bytemuck",
  "libm",
 ]
 
@@ -1343,6 +1344,19 @@ dependencies = [
  "glam",
  "libm",
  "rayon",
+]
+
+[[package]]
+name = "luna-physics-hair"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "log",
+ "luna-physics",
+ "luna-rhi",
+ "naga",
+ "pollster",
 ]
 
 [[package]]
