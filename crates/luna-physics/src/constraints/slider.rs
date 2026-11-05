@@ -13,7 +13,7 @@ use crate::constraints::parts::{
 use crate::constraints::point::local_point;
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, MotorSettings, MotorState,
-    SpringSettings, constraint_base, two_body_settings,
+    SpringSettings, constraint_base, constraint_state, two_body_settings,
 };
 use crate::math::{
     Affine3A, Mat3A, Quat, RVec3, Vec3A, normalized_perpendicular, to_rvec3, to_vec3a,
@@ -432,6 +432,15 @@ impl SliderConstraint {
 
 impl Constraint for SliderConstraint {
     constraint_base!(Slider);
+    constraint_state!(
+        motor_part,
+        position_part,
+        rotation_part,
+        position_limits_part,
+        motor_state,
+        target_velocity,
+        target_position
+    );
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         Affine3A::from_mat3_translation(

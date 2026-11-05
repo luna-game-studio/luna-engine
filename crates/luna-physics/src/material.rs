@@ -15,6 +15,14 @@ pub trait PhysicsMaterial: Any + Send + Sync + Debug {
     fn debug_color(&self) -> [u8; 4] {
         GREY
     }
+
+    /// Name the restore function is registered under (see `serialize`).
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
+    /// Writes the data the registered restore function reads back. Nothing by default.
+    fn save_binary_state(&self, _out: &mut dyn crate::stream::StreamOut) {}
 }
 
 /// Shared material handle.
@@ -44,6 +52,11 @@ impl PhysicsMaterial for PhysicsMaterialSimple {
     }
     fn debug_color(&self) -> [u8; 4] {
         self.debug_color
+    }
+
+    fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&self.debug_name);
+        out.write(&self.debug_color);
     }
 }
 

@@ -13,7 +13,7 @@ use crate::constraints::parts::{
 use crate::constraints::util::quat_from_mat;
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, MotorSettings, MotorState, constraint_base,
-    two_body_settings,
+    constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, Mat3A, Quat, Vec3A, to_rvec3, to_vec3a};
 
@@ -37,6 +37,14 @@ pub trait PathConstraintPath: Send + Sync + Debug {
     fn point_on_path(&self, fraction: f32) -> PathPoint;
     /// A looping path continues from its end at its start.
     fn is_looping(&self) -> bool;
+
+    /// Name the restore function is registered under (see `serialize`).
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
+    /// Writes the data the registered restore function reads back. Nothing by default.
+    fn save_binary_state(&self, _out: &mut dyn crate::stream::StreamOut) {}
 }
 
 /// A point of a Hermite spline path.
@@ -260,6 +268,16 @@ impl PathConstraintPath for PathConstraintPathHermite {
 
     fn is_looping(&self) -> bool {
         self.looping
+    }
+
+    fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&(self.points.len() as u32));
+        for p in &self.points {
+            out.write(&p.position);
+            out.write(&p.tangent);
+            out.write(&p.normal);
+        }
+        out.write(&self.looping);
     }
 }
 
@@ -642,6 +660,19 @@ impl PathConstraint {
 
 impl Constraint for PathConstraint {
     constraint_base!(Path);
+    constraint_state!(
+        position_part,
+        position_limits_part,
+        position_motor_part,
+        hinge_part,
+        rotation_part,
+        max_friction_force,
+        position_motor_settings,
+        position_motor_state,
+        target_velocity,
+        target_path_fraction,
+        path_fraction
+    );
 
     fn is_active(&self) -> bool {
         self.enabled() && self.path.is_some()

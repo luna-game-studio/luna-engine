@@ -59,11 +59,11 @@ impl ShapeSettings for PlaneShapeSettings {
 /// bodies; collisions outside its bounds (`half_extent`) are not found.
 #[derive(Clone, Debug)]
 pub struct PlaneShape {
-    plane: Plane,
-    half_extent: f32,
-    local_bounds: AABox,
-    material: Option<MaterialRef>,
-    user_data: u64,
+    pub(super) plane: Plane,
+    pub(super) half_extent: f32,
+    pub(super) local_bounds: AABox,
+    pub(super) material: Option<MaterialRef>,
+    pub(super) user_data: u64,
 }
 
 /// Two unit vectors perpendicular to `normal` and each other.

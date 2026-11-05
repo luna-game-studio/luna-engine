@@ -228,6 +228,42 @@ impl PhysicsWorld {
         });
     }
 
+    /// Applies buoyancy and fluid drag to a dynamic body (see [`Body::apply_buoyancy_impulse`])
+    /// and wakes it, or keeps it awake, when it is in the fluid. Returns whether it was.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_buoyancy_impulse(
+        &mut self,
+        id: BodyId,
+        surface_position: RVec3,
+        surface_normal: Vec3A,
+        buoyancy: f32,
+        linear_drag: f32,
+        angular_drag: f32,
+        fluid_velocity: Vec3A,
+        gravity: Vec3A,
+        dt: f32,
+    ) -> bool {
+        let Some(body) = self.bodies.get_mut(id) else {
+            return false;
+        };
+        if !body.is_dynamic()
+            || !body.apply_buoyancy_impulse(
+                surface_position,
+                surface_normal,
+                buoyancy,
+                linear_drag,
+                angular_drag,
+                fluid_velocity,
+                gravity,
+                dt,
+            )
+        {
+            return false;
+        }
+        self.bodies.activate_bodies(&[id]);
+        true
+    }
+
     pub fn set_gravity_factor(&mut self, id: BodyId, factor: f32) {
         if let Some(mp) = self
             .bodies

@@ -190,9 +190,35 @@ fn sleeping_bodies_are_not_written_again() {
 fn disabling_and_enabling_the_module_continues_the_simulation_exactly() {
     let scene = |app: &mut App| {
         ground(app);
-        (0..5)
+        let mut bodies: Vec<Entity> = (0..5)
             .map(|i| ball(app, [0.3 * i as f32, 1.0 + 1.1 * i as f32, 0.0]))
-            .collect::<Vec<_>>()
+            .collect();
+        // Shapes whose inertia is not uniform, tumbling in.
+        for (i, desc) in [
+            ShapeDesc::Box {
+                half_extents: [0.7, 0.2, 0.3],
+            },
+            ShapeDesc::Capsule {
+                half_height: 0.4,
+                radius: 0.2,
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let s = shape(app, desc);
+            let mut t = Transform::from_translation([2.0 + i as f32, 2.0, 0.5]);
+            t.rotation = [0.3, 0.1, 0.2, 0.927];
+            bodies.push(app.world.spawn((
+                t,
+                RigidBody::new(s, MotionType::Dynamic),
+                Velocity {
+                    linear: [0.0; 3],
+                    angular: [1.0, 2.0, 3.0],
+                },
+            )));
+        }
+        bodies
     };
     let mut straight = app();
     let balls = scene(&mut straight);
@@ -442,4 +468,121 @@ fn bad_physics_layers_keep_the_default_layers() {
     let b = ball(&mut app, [0.0, 2.0, 0.0]);
     run(&mut app, 120);
     assert!((y(&app, b) - 0.5).abs() < 0.03);
+}
+
+fn translations(app: &App, entities: &[Entity]) -> Vec<[f32; 3]> {
+    entities
+        .iter()
+        .map(|&e| app.world.get::<Transform>(e).unwrap().translation)
+        .collect()
+}
+
+#[test]
+fn restoring_a_saved_state_rolls_bodies_and_entities_back_and_replays_exactly() {
+    let mut app = app();
+    ground(&mut app);
+    let balls: Vec<Entity> = (0..4)
+        .map(|i| ball(&mut app, [0.3 * i as f32, 1.0 + 1.1 * i as f32, 0.0]))
+        .collect();
+    run(&mut app, 20);
+    let at_save = translations(&app, &balls);
+    let saved = luna_physics_module::save_state(&app.world).unwrap();
+    let replay = |app: &mut App| {
+        (0..40)
+            .map(|_| {
+                app.update();
+                translations(app, &balls)
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = replay(&mut app);
+    assert_ne!(translations(&app, &balls), at_save);
+
+    luna_physics_module::restore_state(&mut app.world, &saved).unwrap();
+    assert_eq!(translations(&app, &balls), at_save);
+    assert_eq!(replay(&mut app), first);
+}
+
+#[test]
+fn restoring_a_state_fails_when_its_bodies_are_gone() {
+    let mut app = app();
+    ground(&mut app);
+    let b = ball(&mut app, [0.0, 2.0, 0.0]);
+    run(&mut app, 2);
+    let saved = luna_physics_module::save_state(&app.world).unwrap();
+    app.world.despawn(b);
+    app.update();
+    assert!(luna_physics_module::restore_state(&mut app.world, &saved).is_err());
+    assert!(luna_physics_module::restore_state(&mut app.world, &saved[..3]).is_err());
+}
+
+#[test]
+fn a_body_despawned_while_disabled_is_gone_after_enabling_and_settings_survive() {
+    let mut app = app();
+    ground(&mut app);
+    let a = ball(&mut app, [0.0, 2.0, 0.0]);
+    let b = ball(&mut app, [3.0, 2.0, 0.0]);
+    run(&mut app, 5);
+    app.invoke(
+        "physics.set_settings",
+        serde_json::json!({"num_velocity_steps": 17}),
+    )
+    .unwrap();
+    app.invoke(
+        "physics.set_gravity",
+        serde_json::json!({"gravity": [0.0, -3.0, 0.0]}),
+    )
+    .unwrap();
+    app.disable_module("luna.physics").unwrap();
+    app.world.despawn(a);
+    app.enable_module("luna.physics").unwrap();
+    app.update();
+    assert_eq!(stat(&mut app, "bodies"), 2);
+    let settings = app
+        .invoke("physics.set_settings", serde_json::json!({}))
+        .unwrap();
+    assert_eq!(settings["num_velocity_steps"], 17);
+    assert_eq!(settings["gravity"], serde_json::json!([0.0, -3.0, 0.0]));
+    let y0 = y(&app, b);
+    run(&mut app, 5);
+    assert!(y(&app, b) < y0, "still falling");
+}
+
+#[test]
+fn live_edits_keep_working_after_the_module_is_disabled_and_enabled() {
+    let mut app = app();
+    let b = ball(&mut app, [0.0, 3.0, 0.0]);
+    let filter = app
+        .world
+        .resource_mut::<PhysicsGroupFilters>()
+        .unwrap()
+        .add(std::sync::Arc::new(GroupFilterTable::new(4)));
+    {
+        let rb = &mut *app.world.get_mut::<RigidBody>(b).unwrap();
+        rb.group_filter = filter;
+        rb.sub_group_id = 2;
+        rb.allowed_dofs = (AllowedDofs::TRANSLATION_X | AllowedDofs::TRANSLATION_Y).0 as u32;
+    }
+    run(&mut app, 3);
+    let id = body_id(&app, b);
+    app.disable_module("luna.physics").unwrap();
+    app.enable_module("luna.physics").unwrap();
+    run(&mut app, 2);
+    assert_eq!(body_id(&app, b), id, "restored, not rebuilt");
+    with_body(&app, b, |body| {
+        assert_eq!(body.collision_group().sub_group_id, 2);
+        assert!(body.collision_group().group_filter.is_some());
+        assert_eq!(
+            body.motion_properties().unwrap().allowed_dofs(),
+            AllowedDofs::TRANSLATION_X | AllowedDofs::TRANSLATION_Y
+        );
+    });
+    app.world.get_mut::<RigidBody>(b).unwrap().gravity_factor = 0.0;
+    app.world.get_mut::<RigidBody>(b).unwrap().friction = 0.7;
+    app.update();
+    assert_eq!(body_id(&app, b), id);
+    with_body(&app, b, |body| {
+        assert_eq!(body.motion_properties().unwrap().gravity_factor(), 0.0);
+        assert_eq!(body.friction(), 0.7);
+    });
 }

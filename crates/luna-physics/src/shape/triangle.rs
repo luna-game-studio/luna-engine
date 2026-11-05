@@ -64,11 +64,11 @@ impl ShapeSettings for TriangleShapeSettings {
 /// A single triangle as a convex shape. It has no volume (and no mass); point queries never hit.
 #[derive(Clone, Debug)]
 pub struct TriangleShape {
-    v1: Vec3A,
-    v2: Vec3A,
-    v3: Vec3A,
-    convex_radius: f32,
-    common: ConvexCommon,
+    pub(super) v1: Vec3A,
+    pub(super) v2: Vec3A,
+    pub(super) v3: Vec3A,
+    pub(super) convex_radius: f32,
+    pub(super) common: ConvexCommon,
 }
 
 impl TriangleShape {
@@ -229,6 +229,16 @@ impl Shape for TriangleShape {
             size_bytes: std::mem::size_of::<Self>(),
             num_triangles: 1,
         }
+    }
+
+    fn submerged_volume(
+        &self,
+        _com_transform: &Affine3A,
+        _scale: Vec3A,
+        _surface: &crate::geometry::Plane,
+    ) -> crate::shape::SubmergedVolume {
+        // A triangle has no volume (unlike other convex shapes, not even its bounding box).
+        crate::shape::SubmergedVolume::default()
     }
 
     fn volume(&self) -> f32 {

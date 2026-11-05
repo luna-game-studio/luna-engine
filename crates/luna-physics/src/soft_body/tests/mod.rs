@@ -491,3 +491,53 @@ fn custom_update_moves_a_soft_body_that_is_not_in_the_world() {
     );
     c.w.destroy_body(id);
 }
+
+#[test]
+fn a_restored_soft_body_state_simulates_the_same_again() {
+    use crate::state::{StateRecorder, StateRecorderState};
+    let mut c = Ctx::default();
+    let mut chain = create_rod_chain();
+    chain.optimize();
+    let bodies: Vec<BodyId> = [create_settings_with_all_constraint_types(), chain]
+        .into_iter()
+        .enumerate()
+        .map(|(i, settings)| {
+            let mut sb = SoftBodyCreationSettings::new(
+                Arc::new(settings),
+                RVec3::new(5.0 * i as crate::math::Real, 0.0, 0.0),
+                Quat::IDENTITY,
+                layers::MOVING,
+            );
+            sb.allow_sleeping = false;
+            add_soft_body(&mut c, &sb)
+        })
+        .collect();
+    for _ in 0..10 {
+        c.simulate_single_step();
+    }
+    let mut state = StateRecorder::new();
+    c.w.save_state(&mut state, StateRecorderState::ALL, None);
+
+    let simulate_and_record = |c: &mut Ctx| {
+        for _ in 10..30 {
+            c.simulate_single_step();
+        }
+        let mut result = Vec::new();
+        for &id in &bodies {
+            let mp = soft(c, id);
+            for v in mp.vertices() {
+                result.extend([v.position, v.velocity]);
+            }
+            for r in 0..mp.settings().rod_stretch_shear_constraints.len() {
+                result.extend([
+                    Vec3A::from(mp.rod_rotation(r).xyz()),
+                    mp.rod_angular_velocity(r),
+                ]);
+            }
+        }
+        result
+    };
+    let expected = simulate_and_record(&mut c);
+    assert!(c.w.restore_state(&mut state, None));
+    assert_eq!(simulate_and_record(&mut c), expected);
+}

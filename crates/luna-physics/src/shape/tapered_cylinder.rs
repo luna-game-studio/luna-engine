@@ -94,12 +94,12 @@ impl ShapeSettings for TaperedCylinderShapeSettings {
 /// Truncated cone along Y, recentered on its center of mass.
 #[derive(Clone, Debug)]
 pub struct TaperedCylinderShape {
-    top: f32,
-    bottom: f32,
-    top_radius: f32,
-    bottom_radius: f32,
-    convex_radius: f32,
-    common: ConvexCommon,
+    pub(super) top: f32,
+    pub(super) bottom: f32,
+    pub(super) top_radius: f32,
+    pub(super) bottom_radius: f32,
+    pub(super) convex_radius: f32,
+    pub(super) common: ConvexCommon,
 }
 
 /// Octagon approximating a cap (y = 0).

@@ -50,9 +50,9 @@ impl ShapeSettings for ScaledShapeSettings {
 /// `scale * p`. Negative scale mirrors the shape.
 #[derive(Clone, Debug)]
 pub struct ScaledShape {
-    inner: ShapeRef,
-    scale: Vec3A,
-    user_data: u64,
+    pub(super) inner: ShapeRef,
+    pub(super) scale: Vec3A,
+    pub(super) user_data: u64,
 }
 
 impl ScaledShape {
@@ -242,6 +242,16 @@ impl Shape for ScaledShape {
             num_triangles: 0,
         }
     }
+    fn submerged_volume(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        surface: &crate::geometry::Plane,
+    ) -> crate::shape::SubmergedVolume {
+        self.inner
+            .submerged_volume(com_transform, scale * self.scale, surface)
+    }
+
     fn volume(&self) -> f32 {
         (self.scale.x * self.scale.y * self.scale.z).abs() * self.inner.volume()
     }

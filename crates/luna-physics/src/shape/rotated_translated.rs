@@ -49,11 +49,11 @@ impl ShapeSettings for RotatedTranslatedShapeSettings {
 /// center of mass, so only the rotation is stored.
 #[derive(Clone, Debug)]
 pub struct RotatedTranslatedShape {
-    inner: ShapeRef,
-    center_of_mass: Vec3A,
-    rotation: Quat,
-    is_rotation_identity: bool,
-    user_data: u64,
+    pub(super) inner: ShapeRef,
+    pub(super) center_of_mass: Vec3A,
+    pub(super) rotation: Quat,
+    pub(super) is_rotation_identity: bool,
+    pub(super) user_data: u64,
 }
 
 impl RotatedTranslatedShape {
@@ -270,6 +270,18 @@ impl Shape for RotatedTranslatedShape {
             num_triangles: 0,
         }
     }
+    fn submerged_volume(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        surface: &crate::geometry::Plane,
+    ) -> crate::shape::SubmergedVolume {
+        // The inner shape shares our center of mass; only the rotation differs.
+        let transform = *com_transform * Affine3A::from_quat(self.rotation);
+        self.inner
+            .submerged_volume(&transform, self.transform_scale(scale), surface)
+    }
+
     fn volume(&self) -> f32 {
         self.inner.volume()
     }

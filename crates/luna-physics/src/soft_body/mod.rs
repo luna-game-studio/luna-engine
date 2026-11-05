@@ -7,6 +7,7 @@
 //! them after the rigid bodies, in parallel, one body per task.
 
 mod motion;
+mod serialize;
 mod shared_settings;
 mod sort;
 mod state;
@@ -14,6 +15,7 @@ mod state;
 mod tests;
 
 pub use motion::{SoftBodyMotionProperties, SoftBodyVertex};
+pub use serialize::{IdToSharedSettingsMap, SharedSettingsToIdMap};
 pub use shared_settings::{
     BendType, DEFAULT_ANGLE_TOLERANCE, DihedralBend, Edge, Face, InvBind, Lra, LraType,
     OptimizationResults, RodBendTwist, RodStretchShear, SkinWeight, Skinned,

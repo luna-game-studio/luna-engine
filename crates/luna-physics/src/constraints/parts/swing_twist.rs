@@ -532,3 +532,16 @@ impl SwingTwistConstraintPart {
         self.twist_limit_part.total_lambda()
     }
 }
+
+impl crate::stream::StreamValue for SwingTwistConstraintPart {
+    fn write_to(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&self.swing_limit_y_part);
+        out.write(&self.swing_limit_z_part);
+        out.write(&self.twist_limit_part);
+    }
+    fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+        inp.read(&mut self.swing_limit_y_part);
+        inp.read(&mut self.swing_limit_z_part);
+        inp.read(&mut self.twist_limit_part);
+    }
+}

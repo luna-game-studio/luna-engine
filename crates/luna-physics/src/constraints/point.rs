@@ -5,7 +5,7 @@ use crate::constraints::body::{ConstraintBody, rotation_matrix, to_local_point};
 use crate::constraints::parts::PointConstraintPart;
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, constraint_base,
-    two_body_settings,
+    constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, RVec3, Vec3A, to_rvec3, to_vec3a};
 
@@ -94,6 +94,7 @@ impl PointConstraint {
 
 impl Constraint for PointConstraint {
     constraint_base!(Point);
+    constraint_state!(point_part);
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         Affine3A::from_translation(self.local_space_position1.into())

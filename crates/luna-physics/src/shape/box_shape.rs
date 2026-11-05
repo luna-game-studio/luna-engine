@@ -61,9 +61,9 @@ impl ShapeSettings for BoxShapeSettings {
 /// Box centered at the origin with rounded edges of `convex_radius`.
 #[derive(Clone, Debug)]
 pub struct BoxShape {
-    half_extent: Vec3A,
-    convex_radius: f32,
-    common: ConvexCommon,
+    pub(super) half_extent: Vec3A,
+    pub(super) convex_radius: f32,
+    pub(super) common: ConvexCommon,
 }
 
 /// Unit cube triangles (counter clockwise from outside).

@@ -2,6 +2,7 @@ use crate::body::{AllowedDofs, MotionQuality};
 use crate::geometry::Sphere;
 use crate::math::{Mat3A, Quat, RVec3, Vec3A, acos, to_vec3a};
 use crate::shape::MassProperties;
+use crate::stream::{StreamIn, StreamOut};
 
 /// Motion state of a kinematic or dynamic body (static bodies have none unless created with
 /// `allow_dynamic_or_kinematic`).
@@ -141,6 +142,16 @@ impl MotionProperties {
     /// Body space inverse inertia around the center of mass.
     pub fn local_space_inverse_inertia(&self) -> Mat3A {
         self.inv_inertia
+    }
+
+    /// Sets the inverse mass directly (no allowed DOF masking).
+    pub fn set_inverse_mass(&mut self, inv_mass: f32) {
+        self.inv_mass = inv_mass;
+    }
+
+    /// Sets the body space inverse inertia directly (no allowed DOF masking).
+    pub fn set_local_space_inverse_inertia(&mut self, inv_inertia: Mat3A) {
+        self.inv_inertia = inv_inertia;
     }
 
     pub fn gravity_factor(&self) -> f32 {
@@ -373,6 +384,42 @@ impl MotionProperties {
             Mat3A::from_diagonal(d.recip().into())
         };
         MassProperties { mass, inertia }
+    }
+
+    /// Writes what the simulation changes: velocities, accumulated force and torque, the sleep
+    /// test and whether the body may sleep (plus the vertices of a soft body).
+    pub fn save_state(&self, out: &mut dyn StreamOut) {
+        out.write(&self.linear_velocity);
+        out.write(&self.angular_velocity);
+        out.write(&self.force);
+        out.write(&self.torque);
+        out.write(&self.sleep_test_offset);
+        for s in &self.sleep_test_spheres {
+            out.write(&s.center);
+            out.write(&s.radius);
+        }
+        out.write(&self.sleep_test_timer);
+        out.write(&self.allow_sleeping);
+        if let Some(soft) = &self.soft {
+            soft.save_state(out);
+        }
+    }
+
+    pub fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        inp.read(&mut self.linear_velocity);
+        inp.read(&mut self.angular_velocity);
+        inp.read(&mut self.force);
+        inp.read(&mut self.torque);
+        inp.read(&mut self.sleep_test_offset);
+        for s in &mut self.sleep_test_spheres {
+            inp.read(&mut s.center);
+            inp.read(&mut s.radius);
+        }
+        inp.read(&mut self.sleep_test_timer);
+        inp.read(&mut self.allow_sleeping);
+        if let Some(soft) = &mut self.soft {
+            soft.restore_state(inp);
+        }
     }
 }
 

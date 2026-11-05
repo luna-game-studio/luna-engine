@@ -11,7 +11,7 @@ const CHAIN_LINKS: usize = 150;
 /// jointed chain over every pyramid: large islands that get split (with constraints and
 /// contacts), many small ones, sleeping and waking. `size` scales the scene. A `swinging` chain
 /// starts horizontal, otherwise it hangs straight down at rest.
-fn busy_scene(size: u32, swinging: bool) -> (Ctx, Vec<BodyId>) {
+pub(super) fn busy_scene(size: u32, swinging: bool) -> (Ctx, Vec<BodyId>) {
     let side = 1 + size;
     let (bp, obj_vs_bp, pairs) = test_layer_setup();
     let max_bodies = 2 + side * side * (70 + CHAIN_LINKS as u32);
@@ -154,7 +154,7 @@ fn hanging_chain(c: &mut Ctx, start: Vec3A, direction: Vec3A, n: usize) -> Vec<B
 }
 
 /// Bit exact hash of the state of every body.
-fn hash_bodies(c: &Ctx, ids: &[BodyId]) -> u64 {
+pub(super) fn hash_bodies(c: &Ctx, ids: &[BodyId]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for &id in ids {
         let b = c.body(id);
@@ -177,7 +177,7 @@ fn hash_bodies(c: &Ctx, ids: &[BodyId]) -> u64 {
     h.finish()
 }
 
-fn pool(threads: usize) -> rayon::ThreadPool {
+pub(super) fn pool(threads: usize) -> rayon::ThreadPool {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()

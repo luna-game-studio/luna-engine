@@ -67,10 +67,10 @@ const STACK_SIZE: usize = 128;
 /// Tree node with 4 children. Child bounds are half floats rounded outwards, so they never
 /// shrink; an unused child has `HALF_FLT_MAX` bounds and `INVALID_NODE` properties.
 #[derive(Clone, Copy, Debug)]
-struct Node {
+pub(super) struct Node {
     /// Min x, y, z then max x, y, z, each for the 4 children.
-    bounds: [[u16; 4]; 6],
-    properties: [u32; 4],
+    pub(super) bounds: [[u16; 4]; 6],
+    pub(super) properties: [u32; 4],
 }
 
 impl Default for Node {
@@ -171,8 +171,8 @@ fn build(
 /// so the compound is centered around its center of mass.
 #[derive(Clone, Debug)]
 pub struct StaticCompoundShape {
-    compound: CompoundData,
-    nodes: Vec<Node>,
+    pub(super) compound: CompoundData,
+    pub(super) nodes: Vec<Node>,
 }
 
 impl StaticCompoundShape {

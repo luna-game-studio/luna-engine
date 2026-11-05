@@ -598,6 +598,20 @@ LunaStatus luna_physics_apply_impulse(struct LunaApp *app,
 // `app` must be a live App and `out` a valid pointer.
 LunaStatus luna_physics_stats(struct LunaApp *app, struct LunaPhysicsStats *out);
 
+// Saves the simulation state (every body's pose, velocity and sleep state, the contact cache and
+// the gravity) into `out`; free it with `luna_buf_free`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_save_state(struct LunaApp *app, struct LunaBuf *out);
+
+// Rolls the simulation back to a state from `luna_physics_save_state` and moves the entities
+// with it. `LUNA_ERR_INVALID` when the data is cut off or a saved body was removed since.
+//
+// # Safety
+// `app` must be a live App and `data` point to `len` readable bytes.
+LunaStatus luna_physics_restore_state(struct LunaApp *app, const uint8_t *data, size_t len);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

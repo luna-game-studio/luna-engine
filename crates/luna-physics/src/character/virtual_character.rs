@@ -2389,3 +2389,40 @@ impl<const IGNORE_INITIAL_OVERLAP: bool> CharacterCollector<ShapeCastResult>
         self.consider(contact, hit.fraction);
     }
 }
+
+impl CharacterVirtual {
+    /// Writes what moving the character changes: the ground, position, rotation, velocity, the
+    /// last time step and the contacts it collided with (used at the start of the next update).
+    pub fn save_state(&self, out: &mut dyn crate::stream::StreamOut) {
+        self.base.save_state(out);
+        out.write(&self.position);
+        out.write(&self.rotation);
+        out.write(&self.linear_velocity);
+        out.write(&self.last_delta_time);
+        out.write(&self.max_hits_exceeded);
+        let contacts: Vec<_> = self
+            .active_contacts
+            .iter()
+            .filter(|c| c.had_collision)
+            .collect();
+        out.write(&(contacts.len() as u32));
+        for c in contacts {
+            out.write(c);
+        }
+    }
+
+    /// Reads what [`save_state`](Self::save_state) wrote. The inner body is not moved: restore
+    /// the world state too, or call `set_position`.
+    pub fn restore_state(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+        self.base.restore_state(inp);
+        inp.read(&mut self.position);
+        inp.read(&mut self.rotation);
+        inp.read(&mut self.linear_velocity);
+        inp.read(&mut self.last_delta_time);
+        inp.read(&mut self.max_hits_exceeded);
+        // Only contacts with a collision were saved; drop the others so a validating read
+        // compares like with like.
+        self.active_contacts.retain(|c| c.had_collision);
+        inp.read(&mut self.active_contacts);
+    }
+}
