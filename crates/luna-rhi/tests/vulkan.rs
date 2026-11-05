@@ -1,0 +1,223 @@
+//! The conformance checks and Vulkan-specific behavior on the ash backend, on the default Vulkan
+//! device (`LUNA_VK_DEVICE` / `VK_ICD_FILENAMES` select another). Vulkan validation errors reported
+//! through debug-utils fail the test that caused them.
+#![cfg(all(feature = "vulkan", not(target_arch = "wasm32")))]
+
+use std::cell::RefCell;
+
+use luna_rhi::*;
+
+thread_local! {
+    static ERRORS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Collects error-level log records per thread; Vulkan reports validation messages on the calling thread.
+struct ErrorLog;
+
+impl log::Log for ErrorLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Warn
+    }
+    fn log(&self, record: &log::Record) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        // Printed now too, in case the check panics before the errors are asserted.
+        eprintln!("{}: {}", record.level(), record.args());
+        if record.level() == log::Level::Error {
+            ERRORS.with(|e| e.borrow_mut().push(record.args().to_string()));
+        }
+    }
+    fn flush(&self) {}
+}
+
+static LOGGER: ErrorLog = ErrorLog;
+
+fn on_gpu(check: impl FnOnce(&mut Device)) {
+    let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Warn));
+    match Device::vulkan() {
+        Ok(mut device) => {
+            println!("adapter: {}", device.capabilities().adapter_name);
+            check(&mut device);
+            drop(device);
+            let errors = ERRORS.with(|e| e.take());
+            assert!(errors.is_empty(), "Vulkan reported errors: {errors:#?}");
+        }
+        Err(RhiError::NoAdapter) => println!("skipping: no Vulkan 1.3 device"),
+        Err(e) => panic!("device creation failed: {e}"),
+    }
+}
+
+#[test]
+fn buffer_round_trip() {
+    on_gpu(conformance::buffer_round_trip);
+}
+
+#[test]
+fn compute_writes_storage_buffer() {
+    on_gpu(conformance::compute_writes_storage_buffer);
+}
+
+#[test]
+fn dispatch_indirect_uses_gpu_written_arguments() {
+    on_gpu(conformance::dispatch_indirect_uses_gpu_written_arguments);
+}
+
+#[test]
+fn render_triangle_to_texture() {
+    on_gpu(conformance::render_triangle_to_texture);
+}
+
+#[test]
+fn draw_indirect_pulls_vertices_from_storage() {
+    on_gpu(conformance::draw_indirect_pulls_vertices_from_storage);
+}
+
+#[test]
+fn r32uint_color_target_with_depth() {
+    on_gpu(conformance::r32uint_color_target_with_depth);
+}
+
+#[test]
+fn pass_timestamps() {
+    on_gpu(conformance::pass_timestamps);
+}
+
+#[test]
+fn render_target_is_sampled_then_copied() {
+    on_gpu(conformance::render_target_is_sampled_then_copied);
+}
+
+#[test]
+fn texture_upload_is_sampled_by_compute() {
+    on_gpu(conformance::texture_upload_is_sampled_by_compute);
+}
+
+#[test]
+fn dynamic_offset_selects_uniform_slice() {
+    on_gpu(conformance::dynamic_offset_selects_uniform_slice);
+}
+
+#[test]
+fn capabilities_report_raw_vulkan_features() {
+    on_gpu(|device| {
+        let caps = device.capabilities();
+        assert_eq!(caps.backend, BackendKind::Vulkan);
+        assert_eq!(caps.timestamps, Timestamps::Anywhere);
+        assert!(caps.limits.max_bind_groups >= 4);
+        assert!(caps.limits.max_storage_buffer_binding_size >= 128 << 20);
+        let subgroups = caps.subgroups.expect("Vulkan 1.3 reports subgroup sizes");
+        assert!(subgroups.min <= subgroups.max);
+        if caps.adapter_name.contains("B580") {
+            assert!(caps.multi_draw_indirect && caps.draw_indirect_count);
+            assert_eq!(
+                caps.int64_atomics,
+                Int64Atomics::All,
+                "buffer int64 atomics"
+            );
+            assert!(
+                !caps.shared_int64_atomics,
+                "no workgroup-memory int64 atomics"
+            );
+            assert!(caps.image_int64_atomics && caps.mesh_shader);
+        }
+        if caps.adapter_name.contains("llvmpipe") {
+            assert!(caps.multi_draw_indirect);
+            assert_eq!(caps.int64_atomics, Int64Atomics::All);
+            assert!(caps.shared_int64_atomics);
+            assert_eq!(caps.limits.max_storage_buffer_binding_size, 128 << 20);
+        }
+    });
+}
+
+#[test]
+fn shaders_using_int64_atomics_compile_when_supported() {
+    on_gpu(|device| {
+        let source = "@group(0) @binding(0) var<storage, read_write> v: atomic<u64>;
+             @compute @workgroup_size(1) fn main() { atomicMax(&v, 7lu); }";
+        let result = device.create_shader(source);
+        if device.capabilities().int64_atomics == Int64Atomics::All {
+            result.unwrap();
+        } else {
+            assert!(result.is_err());
+        }
+    });
+}
+
+#[test]
+fn invalid_wgsl_is_an_error_not_a_panic() {
+    on_gpu(|device| {
+        assert!(matches!(
+            device.create_shader("fn broken( {"),
+            Err(RhiError::Backend(_))
+        ));
+    });
+}
+
+#[test]
+fn render_pass_on_a_texture_without_a_color_target_barrier_is_rejected() {
+    on_gpu(|device| {
+        let texture = device
+            .create_texture(&TextureDesc::d2(
+                TextureFormat::Rgba8Unorm,
+                4,
+                4,
+                TextureUsage::RENDER_TARGET,
+            ))
+            .unwrap();
+        let view = device
+            .create_texture_view(&TextureViewDesc::whole(texture))
+            .unwrap();
+        let mut list = CommandList::new();
+        list.push(Command::BeginRenderPass(RenderPassDesc {
+            color: vec![ColorAttachment {
+                view,
+                load: LoadOp::Clear([0.0; 4]),
+                store: StoreOp::Store,
+            }],
+            ..Default::default()
+        }))
+        .push(Command::EndRenderPass);
+        assert!(matches!(device.submit(&list), Err(RhiError::Validation(_))));
+
+        // The rejected list left no state behind: the same pass works after the barrier.
+        let mut fixed = CommandList::new();
+        fixed.push(Command::Barrier {
+            buffers: vec![],
+            textures: vec![TextureBarrier {
+                texture,
+                range: TextureRange::ALL,
+                before: ResourceState::Undefined,
+                after: ResourceState::ColorTarget,
+            }],
+        });
+        fixed.commands.extend(list.commands);
+        device.submit(&fixed).unwrap();
+        device.wait_idle().unwrap();
+    });
+}
+
+#[test]
+fn host_transfers_check_usage_and_bounds() {
+    on_gpu(|device| {
+        let b = device
+            .create_buffer(&BufferDesc {
+                size: 16,
+                usage: BufferUsage::COPY_DST,
+            })
+            .unwrap();
+        assert!(matches!(
+            device.write_buffer(b, 12, &[0; 8]),
+            Err(RhiError::Validation(_))
+        ));
+        assert!(matches!(
+            device.read_buffer(b, 0, 4),
+            Err(RhiError::Validation(_))
+        ));
+        device.destroy(b).unwrap();
+        assert_eq!(
+            device.write_buffer(b, 0, &[0; 4]),
+            Err(RhiError::InvalidHandle("buffer"))
+        );
+    });
+}

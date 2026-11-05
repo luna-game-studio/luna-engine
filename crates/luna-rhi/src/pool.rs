@@ -51,6 +51,15 @@ impl<T> Pool<T> {
             .ok_or(RhiError::InvalidHandle(kind))
     }
 
+    /// Takes every live value out, for backend teardown.
+    #[cfg_attr(
+        not(all(feature = "vulkan", not(target_arch = "wasm32"))),
+        allow(dead_code)
+    )]
+    pub fn drain(&mut self) -> impl Iterator<Item = T> + '_ {
+        self.slots.iter_mut().filter_map(|s| s.1.take())
+    }
+
     pub fn remove(&mut self, id: u64) -> Result<T, RhiError> {
         self.get(id)?;
         let index = id as u32;

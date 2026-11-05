@@ -1,5 +1,5 @@
 //! Render hardware interface: Copy handles, recorded command lists and a small object-safe
-//! `Backend` trait with a null backend and a WebGPU (wgpu) backend.
+//! `Backend` trait with a null backend, a WebGPU (wgpu) backend and a native Vulkan (ash) backend.
 
 mod caps;
 mod command;
@@ -8,6 +8,8 @@ mod null;
 mod pool;
 mod types;
 mod validate;
+#[cfg(all(feature = "vulkan", not(target_arch = "wasm32")))]
+mod vulkan;
 #[cfg(feature = "webgpu")]
 mod webgpu;
 
@@ -15,6 +17,8 @@ pub use caps::*;
 pub use command::*;
 pub use null::NullBackend;
 pub use types::*;
+#[cfg(all(feature = "vulkan", not(target_arch = "wasm32")))]
+pub use vulkan::VulkanBackend;
 #[cfg(feature = "webgpu")]
 pub use webgpu::WgpuBackend;
 
@@ -113,6 +117,13 @@ impl Device {
     #[cfg(feature = "webgpu")]
     pub async fn webgpu() -> Result<Self> {
         Ok(Device::new(Box::new(WgpuBackend::new().await?)))
+    }
+
+    /// Native Vulkan 1.3 on the preferred device: discrete, integrated, then CPU;
+    /// `LUNA_VK_DEVICE=<name substring>` picks another.
+    #[cfg(all(feature = "vulkan", not(target_arch = "wasm32")))]
+    pub fn vulkan() -> Result<Self> {
+        Ok(Device::new(Box::new(VulkanBackend::new()?)))
     }
 
     pub fn submit(&mut self, list: &CommandList) -> Result<()> {
