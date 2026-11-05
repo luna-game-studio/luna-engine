@@ -787,7 +787,7 @@ What the debug rendering ticket (P20) built: Jolt's debug renderer and every `Dr
   - What Jolt draws during the step is recorded and drawn afterwards (`draw_step`), in batch order rather than as threads get to it; character traces likewise (`draw_trace`). The algorithm drawings are separate `*_drawn` calls instead of compile time switches.
   - Ragdolls and the broadphase have no `Draw` in Jolt; ours draw their bodies and constraints and the quad tree nodes.
   - The character's supporting volume is rotated with the character; hair strands get `Color::distinct` per strand and the grid loops use the x, y and z sizes in order.
-  - The overlay ignores `CastShadow` (it draws no shadows) and text is never depth tested.
+  - Shadows of `CastShadow::On` overlay triangles fall on the lit scene only, not on other overlay items, and come from the first directional light; text is depth tested only when drawn with `DebugDraw::text_depth_tested`.
 - **Known gaps**:
   - Not ported: `MeshShape::sDrawTriangleGroups` (mesh colors per leaf block), `Shape::sDrawSubmergedVolumes` (buoyancy), and the compile time debug drawing of `InternalEdgeRemovingCollector` and the height field walk (`JPH_INTERNAL_EDGE_REMOVING_COLLECTOR_DEBUG`, `JPH_DEBUG_HEIGHT_FIELD`). `NarrowPhaseQuery` and the collide / cast visitors have no draw toggles in Jolt.
   - The module draws the world, virtual characters (`characters`, on by default) and ragdoll skeletons (`skeletons`, off by default; added with the advanced feature exposure ticket). Hair is not drawn: `Hair::draw` reads the blocking `read_back_gpu_state`, and `luna.physics_hair` only reads render positions back asynchronously.

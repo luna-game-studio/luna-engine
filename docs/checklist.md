@@ -147,8 +147,6 @@
 | `physics.debug_draw` 不画头发（`Hair::draw` 依赖阻塞的 GPU 回读，`luna.physics_hair` 只异步回读渲染位置）；角色和布娃娃骨骼已能绘制 | #48 #51 | #54 |
 | 渲染器模块禁用而物理调试绘制开着时，`DebugDraw` 的逐帧条目只由渲染系统清空，会一直累积 | #48 | #54 |
 | 物理调试绘制缺 Jolt 的 `MeshShape::sDrawTriangleGroups`、`Shape::sDrawSubmergedVolumes`，以及内部边移除收集器和高度场遍历的编译期调试绘制 | #53 | 待定 |
-| 调试覆盖层不画阴影、文字不做深度测试、创建或销毁批次时重传全部批次 | #48 | #53 |
-| 没有网格实例的场景在 wgpu 上校验失败 | #48 | #53 |
 | 头发和软体在 demo 里用细长方块代替真实的发丝和网格渲染，头发靠 CPU 回读、滞后一帧以上 | #51 | #54 |
 | 浏览器画面横向拉伸（Chrome 截图里球体偏宽，默认相机也有） | #51 | #54 |
 | 用户约束、载具约束（含控制器设置）、路径约束的设置不能序列化（`from_physics_world` 跳过路径约束）；Jolt 能序列化 VehicleConstraintSettings | #42 #44 | #51 |
