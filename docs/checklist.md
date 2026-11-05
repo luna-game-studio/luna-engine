@@ -126,7 +126,7 @@
 - [ ] DebugRenderer 映射到 luna 渲染器；刚体、约束、骨骼、载具、软体的绘制；录制与回放 — #48
 
 ### C14 头发（P21，inventory §10.9）
-- [~] GPU 上的 Cosserat 头发，跑在 luna-rhi compute 上 — #49
+- [x] GPU 上的 Cosserat 头发，跑在 luna-rhi compute 上（wgpu、Vulkan；与 Jolt CPU compute 后端对照）— #49
 
 ### C15 物理的 Agent 与 C 接口（R9.4）
 - [x] 刚体：ECS 模块、11 个 `physics.*` 能力、`luna_physics_*` C 接口、demo — #40
@@ -158,11 +158,15 @@
 | 高级物理功能没有 MCP 能力和 C 接口 | #41 #43 #46 | #51 |
 | 约束的 SaveState/RestoreState 与序列化 | #41 | #42 |
 | 约束步数覆盖没有专门测试 | #41 | #50 |
+| 头发没有 ECS 集成、MCP 能力和 C 接口，运行中状态不能保存/恢复 | #49 | #51 |
+| 头发的浏览器（WebGPU）路径只编译未实跑 | #49 | #50 |
+| 头发调试绘制 | #49 | #48 |
 
 已知且接受的偏差（不算缺口）：
 - CCD 只处理直线运动，高速旋转的物体仍可能穿透，Jolt 也一样。
 - 40×40 布料在测地距离恰好相等时，LRA 约束的顺序和 Jolt 不同，因为 Jolt 的构建用了 FMA。
 - 排序中键值相等的元素，顺序可能和 Jolt 不同。
+- 头发：模拟子集用固定种子 xorshift 选取（Jolt 用 mt19937）；头皮最近三角形用暴力搜索；网格耦合场景 1 秒后与 Jolt 相差 2.8e-3（定点舍入放大）。
 - Gear、RackAndPinion 读取搭档铰链/滑块刚体的位姿取自步进开始时，而不是实时值；搭档固定时与 Jolt 一致。
 
 明确不做：
