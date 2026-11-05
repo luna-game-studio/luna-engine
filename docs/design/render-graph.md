@@ -116,7 +116,7 @@ Step 9's `LoadOp::Load` on both attachments yields `ColorTarget → ColorTarget`
 ```
 
 - Passes are listed in execution order with culled passes flagged, so an agent can see why a pass did not run. Texture uses and barriers add `mips` / `layers` as `[first, count]`.
-- The renderer module will keep the last frame's `describe()` and expose it as a Capability (e.g. `render.graph.describe`) through the Capability Catalog; the graph crate itself knows nothing about MCP.
+- The renderer module keeps the last frame's `describe()` and exposes it as the capability `render.describe_frame`; the graph crate itself knows nothing about MCP.
 
 ## Testing
 

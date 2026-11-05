@@ -20,6 +20,18 @@ Resolves the map ticket "Module and plugin contract with hot-plug". Evidence: `d
 - A module whose code fails while running is unloaded after the current `update` or `invoke` and reported as `ModuleState::Faulted`. Its dependents stay enabled. `enable_module` / `reload_module` try again.
 - `app.update()` runs the schedule once; `app.invoke(capability_id, json)` runs a capability.
 
+## Module capabilities
+
+Every App has the static module `luna.core`, which cannot be disabled. It registers the `ecs.*` capabilities (see `ecs.md`) and these:
+
+| Id | Effects | Args | Returns |
+|---|---|---|---|
+| `module.list` | read-only | — | `modules`, in dependency order: version, dependencies, plugin, state, and the systems and capabilities each owns (none while disabled) |
+| `module.disable` | mutating | `name` | `name`, `state`; fails while an enabled module depends on it; disabling a disabled module does nothing |
+| `module.enable` | mutating | `name` | `name`, `state`; fails if a dependency is not enabled |
+| `module.load_hot` | mutating | `path` (`.so`/`.dll`/`.dylib` or `.wasm`) | `name` (file stem without `lib`), `state` |
+| `module.reload` | mutating | `name` | `name`, `state`; disables and re-enables, a hot module picks up the new code from its file and keeps its World data |
+
 ## What unload does
 
 Unloading removes **code-bound registrations** owned by the module: its systems and its capabilities. Then `unload` runs, and for hot modules the library is closed or the wasm instance dropped.

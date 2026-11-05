@@ -114,11 +114,25 @@ A set of adjacent Clusters simplified together to produce the next coarser LOD l
 **Visibility Buffer**:
 A screen-sized 32-bit target holding the visible cluster and triangle per pixel, resolved into material data later.
 
+**Dynamic Mesh**:
+A triangle mesh whose vertices change every frame (a soft body), handed to the renderer through `RenderDynamicMeshes` and drawn into the G-buffer with the cluster geometry.
+
 ## Physics
 
 **Body**:
-A simulated rigid object of the physics world: shape, motion type (static, kinematic, dynamic), pose and velocities. An entity gets one through a `RigidBody` component.
+A simulated object of the physics world: shape, motion type (static, kinematic, dynamic), pose and velocities. An entity gets a rigid one through a `RigidBody` component; soft bodies, ragdoll parts and characters are bodies too, made by the `luna.physics` module for their own entities.
 _Avoid_: Collider, actor
+
+**Soft Body**:
+A Body made of vertices held together by constraints (cloth, rope, pressurized volumes), simulated with XPBD.
+_Avoid_: Deformable, cloth body
+
+**Groom**:
+The hair of one entity: guide strands simulated on the GPU by `luna.physics_hair` and the render strands that follow them.
+_Avoid_: Hair system, hair asset
+
+**Strand**:
+One hair: a chain of vertices from a root on the scalp. The renderer draws strands as camera-facing ribbons straight from GPU buffers (`RenderStrands`).
 
 **Fixed Step**:
 One simulation advance of a constant duration (default 1/60 s); a frame runs as many as its time adds up to.
