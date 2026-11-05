@@ -97,6 +97,18 @@ impl DecoratedShape for RotatedTranslatedShape {
 }
 
 impl Shape for RotatedTranslatedShape {
+    fn collide_soft_body_vertices(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [crate::soft_body::SoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        // The inner shape shares our center of mass; the scale is passed on as is.
+        let transform = *com_transform * Affine3A::from_quat(self.rotation);
+        self.inner
+            .collide_soft_body_vertices(&transform, scale, vertices, colliding_shape_index);
+    }
     fn shape_type(&self) -> ShapeType {
         ShapeType::Decorated
     }

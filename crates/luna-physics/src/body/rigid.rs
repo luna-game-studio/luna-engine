@@ -512,6 +512,13 @@ impl Body {
         self.calculate_world_space_bounds();
     }
 
+    /// Points a soft body's shape at its current vertices (rigid bodies are left alone).
+    pub(crate) fn update_soft_body_shape(&mut self) {
+        if let Some(soft) = self.motion.as_deref().and_then(|m| m.soft_body()) {
+            crate::soft_body::update_shape(&mut self.shape, soft);
+        }
+    }
+
     /// Recomputes the world bounds from the current transform.
     pub(crate) fn calculate_world_space_bounds(&mut self) {
         let com = self.center_of_mass_transform();
@@ -603,6 +610,7 @@ impl Body {
         if let Some(mp) = self.motion.as_deref_mut() {
             mp.restore_state(inp);
         }
+        self.update_soft_body_shape();
         self.calculate_world_space_bounds();
     }
 

@@ -13,8 +13,8 @@ pub use tree_builder::BuildQuality;
 
 use crate::collision::active_edges::is_edge_active;
 use crate::collision::{
-    CastRayCollector, CollidePointCollector, CollideSoftBodyVertex, DispatchTable, RayCast,
-    RayCastResult, RayCastSettings, ShapeFilter,
+    CastRayCollector, CollidePointCollector, DispatchTable, RayCast, RayCastResult,
+    RayCastSettings, ShapeFilter,
 };
 use crate::geometry::aabox4::sort_reverse;
 use crate::geometry::{
@@ -27,6 +27,7 @@ use crate::shape::{
     MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats, ShapeSubType,
     ShapeType, SubShapeId, SubShapeIdCreator, SupportingFace, TriangleSink, scale_helpers,
 };
+use crate::soft_body::SoftBodyVertex;
 use codec::{
     NUM_TRIANGLE_BITS, Quantizer, TRIANGLE_COUNT_MASK, TRIANGLE_COUNT_SHIFT, TriangleDecoder,
     block_offset, header, node, property_offset,
@@ -478,7 +479,7 @@ impl Shape for MeshShape {
         &self,
         com_transform: &Affine3A,
         scale: Vec3A,
-        vertices: &mut [CollideSoftBodyVertex],
+        vertices: &mut [SoftBodyVertex],
         colliding_shape_index: i32,
     ) {
         triangle_queries::collide_soft_body_vertices(

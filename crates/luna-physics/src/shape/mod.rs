@@ -23,6 +23,7 @@ mod rotated_translated;
 pub mod scale_helpers;
 mod scaled;
 mod serialize;
+mod soft_body_vertices;
 mod sphere;
 mod static_compound;
 mod sub_shape_id;
@@ -34,7 +35,7 @@ mod test_helpers;
 #[cfg(test)]
 mod tests;
 mod triangle;
-mod triangle_queries;
+pub(crate) mod triangle_queries;
 mod triangles;
 
 use std::any::Any;
@@ -78,13 +79,14 @@ pub use triangle::{TriangleShape, TriangleShapeSettings};
 
 use crate::body::BodyId;
 use crate::collision::{
-    CastRayCollector, CollidePointCollector, CollideSoftBodyVertex, CollisionCollector,
-    DispatchTable, RayCast, RayCastResult, RayCastSettings, ShapeFilter,
+    CastRayCollector, CollidePointCollector, CollisionCollector, DispatchTable, RayCast,
+    RayCastResult, RayCastSettings, ShapeFilter,
 };
 use crate::geometry::{AABox, Plane};
 use crate::material::MaterialRef;
 use crate::math::{Affine3A, Quat, StaticArray, Vec3A, to_rvec3};
 use crate::query::TransformedShape;
+use crate::soft_body::SoftBodyVertex;
 
 /// Shared, immutable shape handle. Shapes can be shared between bodies and worlds.
 pub type ShapeRef = Arc<dyn Shape>;
@@ -307,6 +309,7 @@ pub(crate) fn register_collision_functions(table: &mut DispatchTable) {
     rotated_translated::register(table);
     offset_center_of_mass::register(table);
     scaled::register(table);
+    crate::soft_body::register_collision_functions(table);
     empty::register(table);
 }
 
@@ -429,14 +432,26 @@ pub trait Shape: Any + Send + Sync + Debug {
     );
 
     /// Collides soft body vertices with the shape (scaled by `scale`, placed by `com_transform`),
-    /// keeping the deepest collision plane per vertex. Shapes without support leave them alone.
+    /// keeping the deepest collision plane per vertex. Compounds pass the vertices to every
+    /// child; other shapes without support leave them alone.
     fn collide_soft_body_vertices(
         &self,
-        _com_transform: &Affine3A,
-        _scale: Vec3A,
-        _vertices: &mut [CollideSoftBodyVertex],
-        _colliding_shape_index: i32,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [SoftBodyVertex],
+        colliding_shape_index: i32,
     ) {
+        if let Some(compound) = self.as_compound() {
+            for sub in compound.sub_shapes() {
+                let transform = *com_transform * sub.local_transform_no_scale(scale);
+                sub.shape.collide_soft_body_vertices(
+                    &transform,
+                    sub.transform_scale(scale),
+                    vertices,
+                    colliding_shape_index,
+                );
+            }
+        }
     }
 
     /// The part of the shape (scaled by `scale`, placed by `com_transform`) below `surface`,

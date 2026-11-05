@@ -41,6 +41,8 @@ pub struct PhysicsWorld {
     pub(crate) step_listeners: Vec<Arc<dyn PhysicsStepListener>>,
     pub(crate) sim_collide: SimCollideBodyVsBody,
     pub(crate) sim_shape_filter: Option<Arc<dyn SimShapeFilter>>,
+    pub(crate) soft_body_contact_listener:
+        Option<Arc<dyn crate::soft_body::SoftBodyContactListener>>,
     pub(crate) previous_step_dt: f32,
     /// Bodies whose contact cache is invalid until the end of the next step.
     pub(crate) bodies_cache_invalid: Vec<BodyId>,
@@ -76,6 +78,7 @@ impl PhysicsWorld {
             step_listeners: Vec::new(),
             sim_collide: default_sim_collide_body_vs_body,
             sim_shape_filter: None,
+            soft_body_contact_listener: None,
             previous_step_dt: 0.0,
             bodies_cache_invalid: Vec::new(),
             buffers: StepBuffers::default(),

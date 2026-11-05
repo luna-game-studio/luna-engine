@@ -133,11 +133,11 @@ fn side_normal(
 }
 
 /// Scaled shape parameters with top above bottom.
-struct Scaled {
-    top: f32,
-    bottom: f32,
-    top_radius: f32,
-    bottom_radius: f32,
+pub(super) struct Scaled {
+    pub(super) top: f32,
+    pub(super) bottom: f32,
+    pub(super) top_radius: f32,
+    pub(super) bottom_radius: f32,
     convex_radius: f32,
 }
 
@@ -158,7 +158,7 @@ impl TaperedCylinderShape {
         0.5 * (self.top - self.bottom)
     }
 
-    fn scaled(&self, scale: Vec3A) -> Scaled {
+    pub(super) fn scaled(&self, scale: Vec3A) -> Scaled {
         debug_assert!(self.is_valid_scale(scale));
         let abs = scale.abs();
         let scale_xz = abs.x;
@@ -180,6 +180,21 @@ impl TaperedCylinderShape {
 
 impl Shape for TaperedCylinderShape {
     convex_shape_common!(ShapeSubType::TaperedCylinder);
+    fn collide_soft_body_vertices(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [crate::soft_body::SoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        super::soft_body_vertices::tapered_cylinder(
+            self,
+            com_transform,
+            scale,
+            vertices,
+            colliding_shape_index,
+        );
+    }
 
     fn center_of_mass(&self) -> Vec3A {
         Vec3A::new(0.0, -0.5 * (self.top + self.bottom), 0.0)

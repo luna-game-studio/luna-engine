@@ -6,9 +6,9 @@
 use crate::collision::{
     BackFaceMode, CastConvexVsTriangles, CastRayCollector, CastShapeCollector,
     CastSphereVsTriangles, CollideConvexVsTriangles, CollideShapeCollector, CollideShapeSettings,
-    CollideSoftBodyVertex, CollideSoftBodyVerticesVsTriangles, CollideSphereVsTriangles,
-    CollisionCollector, DispatchTable, RayCast, RayCastResult, RayCastSettings, ShapeCast,
-    ShapeCastSettings, ShapeFilter, reversed_cast_shape, reversed_collide_shape,
+    CollideSoftBodyVerticesVsTriangles, CollideSphereVsTriangles, CollisionCollector,
+    DispatchTable, RayCast, RayCastResult, RayCastSettings, ShapeCast, ShapeCastSettings,
+    ShapeFilter, reversed_cast_shape, reversed_collide_shape,
 };
 use crate::geometry::aabox4::{Bounds4, mask_to_distances};
 use crate::geometry::ray::{RayInvDirection, ray_triangle};
@@ -17,6 +17,7 @@ use crate::math::{Affine3A, Quat, Vec3A, Vec4, inverse_rotation_translation};
 use crate::shape::{
     Shape, ShapeSubType, SphereShape, SubShapeId, SubShapeIdCreator, TriangleSink, scale_helpers,
 };
+use crate::soft_body::SoftBodyVertex;
 
 /// Receives the triangles of a hierarchy walk and steers which parts are visited.
 pub(crate) trait TriangleVisitor {
@@ -216,7 +217,7 @@ pub(crate) fn collide_soft_body_vertices<T: WalkTriangles>(
     shape: &T,
     com_transform: &Affine3A,
     scale: Vec3A,
-    vertices: &mut [CollideSoftBodyVertex],
+    vertices: &mut [SoftBodyVertex],
     colliding_shape_index: i32,
 ) {
     let mut visitor = SoftBodyVisitor(CollideSoftBodyVerticesVsTriangles::new(
@@ -249,7 +250,7 @@ impl TriangleVisitor for CollideConvexVisitor<'_, '_> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn collide_convex_vs<T: WalkTriangles>(
+pub(crate) fn collide_convex_vs<T: WalkTriangles>(
     shape1: &dyn Shape,
     shape2: &dyn Shape,
     scale1: Vec3A,
@@ -311,7 +312,7 @@ impl TriangleVisitor for CollideSphereVisitor<'_, '_> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn collide_sphere_vs<T: WalkTriangles>(
+pub(crate) fn collide_sphere_vs<T: WalkTriangles>(
     shape1: &dyn Shape,
     shape2: &dyn Shape,
     scale1: Vec3A,
@@ -381,7 +382,7 @@ impl TriangleVisitor for CastConvexVisitor<'_, '_> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cast_convex_vs<T: WalkTriangles>(
+pub(crate) fn cast_convex_vs<T: WalkTriangles>(
     shape_cast: &ShapeCast,
     settings: &ShapeCastSettings,
     shape: &dyn Shape,
@@ -440,7 +441,7 @@ impl TriangleVisitor for CastSphereVisitor<'_, '_> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cast_sphere_vs<T: WalkTriangles>(
+pub(crate) fn cast_sphere_vs<T: WalkTriangles>(
     shape_cast: &ShapeCast,
     settings: &ShapeCastSettings,
     shape: &dyn Shape,

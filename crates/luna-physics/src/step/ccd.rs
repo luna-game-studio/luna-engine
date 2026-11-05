@@ -4,6 +4,8 @@
 //! radius in a step is rotated but not moved by the integration. Its shape is then swept along
 //! the motion; on a hit the body only travels to the hit plus a little penetration (it "steals"
 //! the rest of the step's time) and the impact is resolved with a one-off contact impulse.
+//! Swept bodies hit soft bodies too (on a face, whose three vertices take the impulse); soft
+//! bodies are never swept themselves.
 
 use rayon::prelude::*;
 
@@ -21,6 +23,9 @@ use crate::geometry::ray::{RayInvDirection, ray_aabox};
 use crate::layers::{DefaultBroadPhaseLayerFilter, DefaultObjectLayerFilter};
 use crate::math::{Affine3A, Mat3A, RVec3, Vec3A, is_near_zero, to_rvec3, to_vec3a};
 use crate::shape::SubShapeId;
+use crate::soft_body::{
+    SoftBodyContactListener, SoftBodyContactSettings, SoftBodyShape, SoftBodyValidateResult,
+};
 use crate::world::PhysicsWorld;
 
 const NO_CCD_BODY: u32 = u32::MAX;
@@ -102,6 +107,10 @@ impl CcdBuffers {
 
     /// The swept body of `body`, if it has one this step.
     fn ccd_index(&self, body: &Body) -> Option<usize> {
+        // A soft body's active index counts in the soft body list.
+        if body.is_soft_body() {
+            return None;
+        }
         // Bodies woken after the sweep started have an index past the table.
         let ccd = *self
             .active_to_ccd
@@ -139,6 +148,7 @@ fn as_collide_result(r: &ShapeCastResult) -> CollideShapeResult {
 struct NarrowPhaseCollector<'a> {
     bodies: &'a BodyManager,
     contacts: &'a ContactConstraintManager,
+    soft_listener: Option<&'a dyn SoftBodyContactListener>,
     ccd: &'a mut CcdBody,
     result: &'a mut Option<ShapeCastResult>,
     dt: f32,
@@ -164,7 +174,30 @@ impl CollisionCollector<ShapeCastResult> for NarrowPhaseCollector<'_> {
             return;
         }
         let body2 = self.bodies.get(hit.body_id2).expect("hit body exists");
-        if self.validate_pair {
+        if self.validate_pair && body2.is_soft_body() {
+            let body1 = self
+                .bodies
+                .get(self.ccd.body_id1)
+                .expect("swept body exists");
+            // The soft body listener validates every hit of this pair at once; a contact it
+            // turns into a sensor is ignored.
+            let mut sb = SoftBodyContactSettings::default();
+            let accept = self.soft_listener.is_none_or(|l| {
+                l.on_soft_body_contact_validate(body2, body1, &mut sb)
+                    == SoftBodyValidateResult::AcceptContact
+            });
+            if !accept || sb.is_sensor {
+                self.reject_all = true;
+                self.force_early_out();
+                return;
+            }
+            // The soft body is body 1 for the listener.
+            let s = &mut self.ccd.contact_settings;
+            s.inv_mass_scale1 = sb.inv_mass_scale2;
+            s.inv_mass_scale2 = sb.inv_mass_scale1;
+            s.inv_inertia_scale1 = sb.inv_inertia_scale2;
+            self.validate_pair = false;
+        } else if self.validate_pair {
             let body1 = self
                 .bodies
                 .get(self.ccd.body_id1)
@@ -390,6 +423,79 @@ fn solve_ccd_contact<const M2: u8>(
     }
 }
 
+/// Applies a one-off contact impulse between a swept body and the face of a soft body it hit:
+/// the face is a point mass of its three vertices, moving with their interpolated velocity.
+/// With a soft body listener the vertices remember the contact.
+#[allow(clippy::too_many_arguments)]
+fn solve_ccd_contact_vs_soft_body(
+    body1: &mut Body,
+    v1: Vec3A,
+    inv_m1: f32,
+    inv_i1: &Mat3A,
+    r1_plus_u: Vec3A,
+    body2: &mut Body,
+    c: &CcdBody,
+    min_velocity_for_restitution: f32,
+    mark_contact: bool,
+) {
+    let normal = c.contact_normal;
+    let face_index = body2
+        .shape()
+        .downcast_ref::<SoftBodyShape>()
+        .expect("soft bodies have a soft body shape")
+        .face_index(c.sub_shape_id2) as usize;
+    let rotation2 = body2.rotation();
+    let inverse_rotation2 = rotation2.conjugate();
+    let local_contact =
+        inverse_rotation2 * to_vec3a(c.contact_point_on2 - body2.center_of_mass_position());
+    let soft = body2.soft_body_mut().unwrap();
+    let face = soft.faces()[face_index].vertex;
+    let [x0, x1, x2] = face.map(|i| *soft.vertex(i as usize));
+    let mass = |v: &crate::soft_body::SoftBodyVertex| {
+        if v.inv_mass > 0.0 {
+            1.0 / v.inv_mass
+        } else {
+            1.0e10
+        }
+    };
+    let inv_m2 = 1.0 / (mass(&x0) + mass(&x1) + mass(&x2));
+    let (u, v, w, _) = crate::geometry::closest_point::barycentric_triangle(
+        x0.position - local_contact,
+        x1.position - local_contact,
+        x2.position - local_contact,
+    );
+    let point_velocity2 = rotation2 * (u * x0.velocity + v * x1.velocity + w * x2.velocity);
+    let mp1 = body1.motion_properties_mut().unwrap();
+    let normal_velocity = (point_velocity2 - v1).dot(normal);
+    let restitution = c.contact_settings.combined_restitution;
+    let bias = if restitution > 0.0 && normal_velocity < -min_velocity_for_restitution {
+        restitution * normal_velocity
+    } else {
+        0.0
+    };
+    // An axis constraint without the inertia of body 2 (a point mass).
+    let r1_plus_u_x_n = r1_plus_u.cross(normal);
+    let invi1_r1_plus_u_x_n = *inv_i1 * r1_plus_u_x_n;
+    let jv = r1_plus_u_x_n.dot(mp1.angular_velocity()) - normal_velocity - bias;
+    let inv_effective_mass = inv_m1 + inv_m2 + invi1_r1_plus_u_x_n.dot(r1_plus_u_x_n);
+    let lambda = jv / inv_effective_mass;
+    mp1.set_linear_velocity_clamped(mp1.linear_velocity() - (lambda * inv_m1) * normal);
+    mp1.set_angular_velocity_clamped(mp1.angular_velocity() - lambda * invi1_r1_plus_u_x_n);
+    let delta_v2 = inverse_rotation2 * (lambda * normal);
+    for i in face {
+        let vertex = soft.vertex_mut(i as usize);
+        vertex.velocity += delta_v2 * vertex.inv_mass;
+    }
+    // The soft body update that follows will likely find the contact again and replace this.
+    if mark_contact {
+        let plane = crate::geometry::Plane::from_point_and_normal(
+            local_contact,
+            inverse_rotation2 * normal,
+        );
+        soft.mark_ccd_contact(face_index, c.body_id1, plane);
+    }
+}
+
 impl PhysicsWorld {
     pub(super) fn phase_find_ccd_contacts(&mut self, ctx: &mut StepContext) {
         let ccd = &mut self.buffers.ccd;
@@ -420,6 +526,7 @@ impl PhysicsWorld {
         let manifold_tolerance = self.settings.manifold_tolerance;
         let bodies = &self.bodies;
         let contacts = &self.contacts;
+        let soft_listener = self.soft_body_contact_listener.as_deref();
         let broad_phase = &self.broad_phase;
         let (obj_vs_bp, pair_filter) = (&*self.obj_vs_bp, &*self.pair_filter);
         let sim_shape_filter = self.sim_shape_filter.as_deref();
@@ -457,6 +564,7 @@ impl PhysicsWorld {
                 np: NarrowPhaseCollector {
                     bodies,
                     contacts,
+                    soft_listener,
                     ccd,
                     result: &mut result,
                     dt,
@@ -510,7 +618,21 @@ impl PhysicsWorld {
             };
             let body1 = self.bodies.get(ccd.body_id1).unwrap();
             let body2 = self.bodies.get(ccd.body_id2).unwrap();
-            ccd.contact_settings = self.contacts.on_ccd_contact_added(body1, body2, &manifold);
+            if body2.is_soft_body() {
+                // The mass scales came from the soft body listener. Soft bodies get no friction
+                // here, and restitution is the same for the whole body.
+                let s = &mut ccd.contact_settings;
+                s.combined_friction = 0.0;
+                s.combined_restitution = (self.contacts.combine_restitution)(
+                    body1,
+                    SubShapeId::EMPTY,
+                    body2,
+                    SubShapeId::EMPTY,
+                );
+                s.is_sensor = false;
+            } else {
+                ccd.contact_settings = self.contacts.on_ccd_contact_added(body1, body2, &manifold);
+            }
             if ccd.contact_settings.is_sensor {
                 // Made a sensor by the listener: pass through.
                 ccd.fraction_plus_slop = 1.0;
@@ -589,19 +711,34 @@ impl PhysicsWorld {
                     };
                     let friction_direction = relative_velocity - normal_velocity * c.contact_normal;
                     let args = (r1_plus_u, r2, c.contact_normal, bias, friction_direction);
-                    match motion_code(body2.motion_type()) {
-                        STATIC => solve_ccd_contact::<STATIC>(
-                            body1, inv_m1, &inv_i1, args.0, body2, args.1, args.2, args.3, args.4,
-                            s,
-                        ),
-                        KINEMATIC => solve_ccd_contact::<KINEMATIC>(
-                            body1, inv_m1, &inv_i1, args.0, body2, args.1, args.2, args.3, args.4,
-                            s,
-                        ),
-                        _ => solve_ccd_contact::<DYNAMIC>(
-                            body1, inv_m1, &inv_i1, args.0, body2, args.1, args.2, args.3, args.4,
-                            s,
-                        ),
+                    if body2.is_soft_body() {
+                        let mark = self.soft_body_contact_listener.is_some();
+                        solve_ccd_contact_vs_soft_body(
+                            body1,
+                            v1,
+                            inv_m1,
+                            &inv_i1,
+                            r1_plus_u,
+                            body2,
+                            &c,
+                            min_velocity_for_restitution,
+                            mark,
+                        );
+                    } else {
+                        match motion_code(body2.motion_type()) {
+                            STATIC => solve_ccd_contact::<STATIC>(
+                                body1, inv_m1, &inv_i1, args.0, body2, args.1, args.2, args.3,
+                                args.4, s,
+                            ),
+                            KINEMATIC => solve_ccd_contact::<KINEMATIC>(
+                                body1, inv_m1, &inv_i1, args.0, body2, args.1, args.2, args.3,
+                                args.4, s,
+                            ),
+                            _ => solve_ccd_contact::<DYNAMIC>(
+                                body1, inv_m1, &inv_i1, args.0, body2, args.1, args.2, args.3,
+                                args.4, s,
+                            ),
+                        }
                     }
                     if body2.motion_type() == MotionType::Dynamic && !body2.is_active() {
                         ccd.to_activate.push(c.body_id2);

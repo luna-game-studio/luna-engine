@@ -94,6 +94,21 @@ impl TriangleShape {
 
 impl Shape for TriangleShape {
     convex_shape_common!(ShapeSubType::Triangle);
+    fn collide_soft_body_vertices(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [crate::soft_body::SoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        super::soft_body_vertices::triangle(
+            self,
+            com_transform,
+            scale,
+            vertices,
+            colliding_shape_index,
+        );
+    }
 
     fn local_bounds(&self) -> AABox {
         let mut b = AABox::new(self.v1, self.v1);

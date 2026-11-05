@@ -108,6 +108,21 @@ impl BoxShape {
 
 impl Shape for BoxShape {
     convex_shape_common!(ShapeSubType::Box);
+    fn collide_soft_body_vertices(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [crate::soft_body::SoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        super::soft_body_vertices::box_shape(
+            self,
+            com_transform,
+            scale,
+            vertices,
+            colliding_shape_index,
+        );
+    }
 
     fn local_bounds(&self) -> AABox {
         AABox::new(-self.half_extent, self.half_extent)

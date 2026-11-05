@@ -176,6 +176,21 @@ impl TaperedCapsuleShape {
 
 impl Shape for TaperedCapsuleShape {
     convex_shape_common!(ShapeSubType::TaperedCapsule);
+    fn collide_soft_body_vertices(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [crate::soft_body::SoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        super::soft_body_vertices::tapered_capsule(
+            self,
+            com_transform,
+            scale,
+            vertices,
+            colliding_shape_index,
+        );
+    }
 
     fn center_of_mass(&self) -> Vec3A {
         self.center_of_mass

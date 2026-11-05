@@ -402,11 +402,11 @@ What the soft bodies I ticket (P18) built: the soft body model, its XPBD solver 
   - Parallel: two cloths, a pressurized sphere, a cube and a rod chain among falling boxes give bit-identical states every frame for 120 frames on 1 and on 8 threads (the rigid body test still passes too).
   - `soft_body_step_time_by_thread_count` (ignored, run with `--release --ignored --nocapture`): 32 cloths of 900 vertices. On a 16 core machine: 3.9, 2.5, 1.5, 0.8 and 0.5 ms per step for 1, 2, 4, 8 and 16 threads.
 - **Deviations from Jolt**:
-  - Update groups of one body are solved one after another on one thread; Jolt spreads the groups of a big body over threads. The groups share no vertex, so the result is the same.
+  - Update groups of one body are solved one after another on one thread; Jolt spreads the groups of a big body over threads. The groups share no vertex, so the result is the same. (Soft bodies II runs them in parallel.)
   - `MulRSqrtApproximate` is an exact division by the square root (Jolt's cross-platform deterministic form).
   - `restore_binary_state` returns `None` for cut off data or trailing bytes.
   - A custom update always sets the body position (refreshing its bounds), also when `update_position` is off.
-- **Known gaps** (next ticket unless noted):
+- **Known gaps** (next ticket unless noted; soft bodies II closed the first):
   - No collision with rigid bodies, `SoftBodyContactListener`, sensors, friction and restitution, vertex radius in use, two-way coupling, skinning (`SkinVertices`, skin and back stop constraints), soft body state save/restore, and the soft body shape for queries.
   - `SaveWithMaterials`/`sRestoreWithMaterials` wait for material serialization (state and serialization ticket).
   - No soft vs soft collision (as in Jolt).
@@ -488,7 +488,7 @@ What the determinism, state, serialization and buoyancy ticket (P13, P14) built.
   - Mirrored from Jolt, all passing:
     - `PhysicsTests`: `TestSelectiveStateSaveAndRestore` (both modes) and `TestMultiPartRestoreState`.
     - `PhysicsDeterminismTests`: all three (discrete, linear cast and constrained grids), comparing 1 and 16 threads after every step for 5 s.
-    - `SoftBodyTests`: `TestSoftBodySaveRestoreState`, without skinning.
+    - `SoftBodyTests`: `TestSoftBodySaveRestoreState`, without skinning (soft bodies II added it).
     - `ConvexHullShapeTests`: save/restore and the submerged volume.
     - `ShapeTests`: `TestSaveMeshShape` and `TestGetSubmergedVolume` (all 18 cases).
   - Further tests:
@@ -512,11 +512,11 @@ What the determinism, state, serialization and buoyancy ticket (P13, P14) built.
   - `from_physics_world` skips path constraints, which cannot give back their settings (Jolt asserts there).
   - The buoyancy acceptance scenes give the bodies some linear damping. With Jolt's sample drag alone, light bodies keep bobbing for a long time.
 - **Known gaps**:
-  - Soft body skin state is not saved: there is no skinning yet.
+  - Soft body skin state is not saved: there is no skinning yet. (Saved since soft bodies II.)
   - `fix_invalid_scales` only reports invalid scales.
   - User and vehicle constraint settings cannot be serialized.
   - A restore checks headers and enum values, but not the inner indices of hulls, meshes and height fields. Corrupt data there can panic when first used.
-  - Soft bodies get no buoyancy, since there is no soft body shape yet.
+  - Soft bodies get no buoyancy, since there is no soft body shape yet. (Soft bodies II matches Jolt: the soft body shape has no submerged volume.)
 
 ## Implementation notes: leftover gaps
 
@@ -536,6 +536,45 @@ What the leftover gaps ticket closed in the physics library and its module.
   - `PhysicsLayers` (World data) lists the object layers (`ObjectLayerDesc { broad_phase, static_only }`) and the pairs that collide; the world is built from it when the module loads without a snapshot (`Physics::with_layers`; invalid layers log a warning and fall back to the default two). `static_only` replaces the old rule that a moving body may not use layer 0.
   - `physics.shape_cast` / `luna_physics_shape_cast` sweep a primitive shape (deepest point on, so a start inside reports its penetration) and return the closest hit; `physics.get_body` / `luna_physics_get_body` read the live body (`body_info`).
 - **Deviations from Jolt**: the contact cache is still filled after the narrow phase from batch outputs (in parallel), not by the narrow phase itself, so constraint order stays the batch order.
+
+## Implementation notes: soft bodies II
+
+What the soft bodies II ticket (P19) added: soft bodies colliding with rigid bodies, their contact listener, sensors, skinning, the soft body shape for queries, CCD against soft bodies and parallel groups within a body. It follows Jolt master.
+
+- **Vertices**: `SoftBodyVertex` (in `soft_body`) holds the previous position, position, velocity and inverse mass plus the collision state of the step: the collision plane, the colliding shape index, whether it touched and its largest penetration (read through `collision_plane`, `colliding_shape_index`, `has_contact`, `largest_penetration`). The old `CollideSoftBodyVertex` is gone; `Shape::collide_soft_body_vertices` takes `&mut [SoftBodyVertex]`.
+- **`collide_soft_body_vertices` for every shape**: sphere, box, capsule, tapered capsule, cylinder, tapered cylinder (through its scaled form), convex hull (planes, inside out when the scale flips), triangle, plane, mesh and height field. Scaled, rotated translated and offset center of mass shapes forward to their child as in Jolt; compounds (static and mutable) loop their children. A vertex keeps the deepest plane over all shapes; kinematic vertices are skipped.
+- **Collision in the step**: the soft body phase now has three parts.
+  1. On all threads, read only: each active soft body gathers its colliding shapes (`DetermineCollidingShapes`): a broadphase query with the predicted bounds (bounds grown by the step's velocity and gravity), the object layer, broadphase and pair filters and the collision group. Soft bodies are skipped (no soft vs soft, as in Jolt). Hits are sorted by body id, so the result does not depend on the broadphase layout. Each body's leaf shapes (`collect_transformed_shapes`, with the simulation shape filter) are kept relative to the soft body. Sensors go to a separate list; other bodies are validated by the `SoftBodyContactListener` (`on_soft_body_contact_validate`, which may reject, scale the inverse masses and inertia or turn the contact into a sensor contact) and get the combined friction and restitution of the world.
+  2. On all threads: each body finds its collision planes, runs its iterations and, when a vertex touched something and a listener is set, calls `on_soft_body_contact_added` with a `SoftBodyManifold` (vertices, `has_contact`, `local_contact_point`, `contact_normal`, `contact_body_id`, sensor contacts). Sensors report only when a vertex is inside.
+  3. Serially, in body id order: the velocity changes on dynamic rigid bodies are applied (clamped; a body that is moving and in the broadphase is woken), then the bodies move, get new bounds and sleep.
+  - Collision constraints run after the other constraints in every iteration: a vertex below its plane (minus `vertex_radius`) is pushed onto it, then friction (Mueller's XPBD friction with Jolt's mass term) and restitution (only above `2 |g| dt_sub` approach speed) change its velocity. Against a dynamic body the impulse goes both ways through the body's mass and inertia at the start of the step.
+  - The buffers of the phase (per body colliding shapes, leaves, sensors, hits) are kept in the world, so the step allocates nothing after warm-up.
+- **Skinning**: `SoftBodyMotionProperties::skin_vertices(com_position, com_rotation, joint_matrices, hard_skin_all)` (and `PhysicsWorld::skin_soft_body_vertices(id, joints, hard_skin_all)`, which also refreshes the shape) skins the `Skinned` vertices with their inverse binds and weights, computes skin normals from the surrounding faces and keeps the previous skin for interpolation. Kinematic and hard skinned vertices (zero max distance) are placed directly; `hard_skin_all` places every skinned vertex and zeroes its velocity.
+  - The skin constraint moves from the previous to the current skin over the iterations, enforces the back stop (a sphere of `back_stop_radius` behind the skin by `back_stop_distance`) and the max distance (times `skinned_max_distance_multiplier`). `set_enable_skin_constraints(false)` keeps only the kinematic vertices following.
+  - Accessors: `skinned_vertex_transform`, `skinned_vertex_positions`, `skinned_vertex_previous_positions`, `skinned_vertex_normals`.
+  - The skin state is part of the soft body state (save/restore), after the rods.
+- **`SoftBodyShape`**: every soft body has one. It keeps the settings and a copy of the vertex positions, refreshed after every update, custom update, restore and world level skinning (in place when nobody else holds the `Arc`). The sub shape id of a hit is its face index (`face_index`, `sub_shape_id_bits`: enough bits for the faces).
+  - `cast_ray` (back faces too when `faces_double_sided`), `collide_point` (ray parity, for closed bodies), `get_triangles`, the triangle walk used by convex shape collision and casts (convex vs soft body and back, with the sphere fast path), bounds and mass properties. It has no buoyancy (submerged volume 0, as in Jolt) and collides with nothing in `collide_soft_body_vertices`.
+- **CCD**: soft bodies are never swept, and `ccd_index` is `None` for them. A linear cast rigid body hits a soft body face: the soft body listener validates the pair (with the soft body first; a sensor result rejects it), friction is 0 and restitution combined, and the impulse goes onto the face's three vertices as one point mass moving with their interpolated velocity. With a listener the vertices remember the contact for `on_soft_body_contact_added`.
+- **Islands and sleeping**: as in Jolt, soft bodies are in no island. A rigid body in the broadphase pair wakes a sleeping soft body; a soft body wakes a rigid body by changing its velocity.
+- **Parallel groups**: the parallel update groups of one body run on rayon when there are several (on one thread on wasm32); the last group runs after them. The groups are checked to share no vertex and no rod when the body is made (otherwise it solves them in order), which is what keeps the shared vertex access sound and the result the same on any thread count.
+- **Tests**:
+  - Mirrored from Jolt's `SoftBodyTests`: `TestLinearCastSphereVsSoftBody` (a linear cast sphere bounces off a soft body; a discrete one tunnels), `TestSkinnedConstraints` (hard skinning, hanging within the max distance, back stops, following the joint, zero multiplier, skin constraints off), `TestSoftBodySaveRestoreState` (now with skinning), `TestSoftBodyVsSensor` and `TestSoftBodyVsConvexHull` (a cube resting on a hull, the hull twice as big, scaled 2x and scaled inside out). `HeightFieldShapeTests:849` was mirrored already.
+  - Shapes: every convex shape reports the closest surface as a plane (inside and outside), a hull box matches the box (scaled, inside out), flat shapes, decorators and compounds report their surface, and the deepest shape wins.
+  - Queries: a ray hits a cloth on the face below it and follows it while it falls; back faces count only when double sided; points inside a closed soft body collide; a sphere collides with and sweeps onto a cloth; the shape hands out its faces.
+  - Acceptance: a 3 x 3 m cloth drapes over a static sphere and over a box and falls asleep on top, no vertex ever inside them or the floor; a pressurized ball bounces on a mesh terrain, never below it, and settles keeping its volume; a skinned cape (Jolt's `SoftBodySkinnedConstraintTest`: 10 x 50 vertices, 11 animated joints) stays within 2 m of its skin and outside its back stops while the joints wave it; a moving soft cube wakes and pushes a light sleeping box, unless the listener makes the box immovable; friction slows a sliding cube; a vertex radius holds a cube that far above the floor; a cube dropped on every shape type (sphere, box, capsule, tapered capsule, cylinder, tapered cylinder, hull, compound, mesh, height field) never ends inside it.
+  - Checked against a build of Jolt master:
+    - a box dropped on a soft cube: after 30 steps cube, corner vertex and box agree to 1e-5 (volume to 1e-7); after 120 steps, when the box has slid off, to 1e-3;
+    - a soft cube dropped with restitution 0 and 0.9: heights at landing, peak and rest agree to 1e-4. Restitution acts per vertex, so in both engines the cube as a whole rebounds less with 0.9;
+    - the skinned cape agrees to 4e-5 after 40 steps (the whipping cloth amplifies rounding afterwards);
+    - the cloth draped over the sphere and the box ends within 3 mm of Jolt's center vertex. With stiff edges and friction 0.2 both engines slide the cloth off the sphere and push a corner into the floor at the same step; the scene uses compliance 1e-4 and friction 1.
+  - Parallel: the mixed scene of soft bodies I now has boxes landing on a cloth and on the cube and a linear cast sphere shot at the ball, and stays bit identical every frame on 1 and on 8 threads. Kept awake after settling, it steps without growing any buffer.
+  - `soft_body_step_time_by_thread_count` (loaded 16 core machine): 32 cloths of 900 vertices take 3.8, 1.9, 1.0, 0.7 and 0.5 ms per step on 1, 2, 4, 8 and 16 threads; one cloth of 22500 vertices takes 3.3, 2.2, 1.7, 1.5 and 1.5 ms (its last, serial group and the per vertex work limit it).
+- **Deviations from Jolt**:
+  - The shape holds a copy of the positions, not the live vertices: positions changed through `vertices_mut()` reach queries at the next update.
+  - Colliding bodies are sorted by id before use.
+  - Rigid body velocity changes are applied serially after all soft bodies, in body id order.
+- **Known gaps**: none in the ticket's scope. Soft body drawing is the debug rendering ticket (#48); soft body capabilities and C interface are #51.
 
 ## ECS integration (`luna.physics`)
 
