@@ -1,0 +1,367 @@
+//! `physics.constraint.*`: joints between entities, invoked as an agent would.
+
+use luna_app::App;
+use luna_physics_module::PhysicsModule;
+use luna_renderer::Transform;
+use serde_json::{Value, json};
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_module(PhysicsModule).unwrap();
+    app
+}
+
+fn invoke(app: &mut App, id: &str, args: Value) -> Value {
+    app.invoke(id, args)
+        .unwrap_or_else(|e| panic!("{id} failed: {e}"))
+}
+
+fn body(app: &mut App, shape: Value, at: [f32; 3]) -> u64 {
+    invoke(
+        app,
+        "physics.create_body",
+        json!({"shape": shape, "position": at}),
+    )["entity"]
+        .as_u64()
+        .unwrap()
+}
+
+fn ball(app: &mut App, at: [f32; 3]) -> u64 {
+    body(app, json!({"kind": "sphere", "radius": 0.2}), at)
+}
+
+fn joint(app: &mut App, kind: &str, body1: Option<u64>, body2: u64, settings: Value) -> u64 {
+    invoke(
+        app,
+        "physics.constraint.create",
+        json!({"type": kind, "body1": body1, "body2": body2, "settings": settings}),
+    )["entity"]
+        .as_u64()
+        .unwrap()
+}
+
+fn position(app: &App, e: u64) -> [f32; 3] {
+    let e = luna_ecs::Entity::from_bits(e).unwrap();
+    app.world.get::<Transform>(e).unwrap().translation
+}
+
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y) * (x - y))
+        .sum::<f32>()
+        .sqrt()
+}
+
+fn run(app: &mut App, frames: u32) {
+    for _ in 0..frames {
+        app.update();
+    }
+}
+
+#[test]
+fn a_hinge_to_the_world_swings_a_ball_on_a_circle() {
+    let mut app = app();
+    let b = ball(&mut app, [1.0, 3.0, 0.0]);
+    let j = joint(
+        &mut app,
+        "hinge",
+        None,
+        b,
+        json!({"point1": [0.0, 3.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]}),
+    );
+    let mut lowest = f32::MAX;
+    for _ in 0..90 {
+        run(&mut app, 1);
+        let p = position(&app, b);
+        assert!(
+            (distance(p, [0.0, 3.0, 0.0]) - 1.0).abs() < 0.01,
+            "left the circle: {p:?}"
+        );
+        assert!(p[2].abs() < 1.0e-3, "left the hinge plane: {p:?}");
+        lowest = lowest.min(p[1]);
+    }
+    assert!(lowest < 2.1, "swung down to {lowest}");
+    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    assert_eq!(info["type"], "hinge");
+    assert_eq!(info["body1"], 0);
+    assert_eq!(info["body2"], b);
+    assert!(
+        info["current"]["angle"].as_f64().unwrap().abs() > 0.3,
+        "{info}"
+    );
+    let pull = info["lambdas"]["position"].as_array().unwrap();
+    assert!(
+        pull.iter().any(|l| l.as_f64().unwrap().abs() > 1.0e-3),
+        "{info}"
+    );
+}
+
+#[test]
+fn a_velocity_motor_spins_a_hinged_wheel_at_its_target_speed() {
+    let mut app = app();
+    invoke(
+        &mut app,
+        "physics.set_gravity",
+        json!({"gravity": [0.0, 0.0, 0.0]}),
+    );
+    let wheel = body(
+        &mut app,
+        json!({"kind": "cylinder", "half_height": 0.1, "radius": 0.5}),
+        [0.0, 2.0, 0.0],
+    );
+    let j = joint(
+        &mut app,
+        "hinge",
+        None,
+        wheel,
+        json!({"point1": [0.0, 2.0, 0.0], "hinge_axis1": [0.0, 1.0, 0.0], "normal_axis1": [1.0, 0.0, 0.0],
+               "motor": {"max_torque_limit": 1000.0, "min_torque_limit": -1000.0}}),
+    );
+    let motor = invoke(
+        &mut app,
+        "physics.constraint.set_motor",
+        json!({"entity": j, "state": "velocity", "target_angular_velocity": 2.0}),
+    );
+    assert_eq!(motor["state"], "velocity");
+    run(&mut app, 60);
+    let w = invoke(&mut app, "physics.get_body", json!({"entity": wheel}))["angular_velocity"][1]
+        .as_f64()
+        .unwrap();
+    assert!((w - 2.0).abs() < 0.05, "spins at {w} rad/s");
+    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    assert_eq!(info["motor"]["target_angular_velocity"], 2.0);
+}
+
+#[test]
+fn a_chain_of_point_joints_hangs_together() {
+    let mut app = app();
+    let mut prev = None;
+    let mut links = Vec::new();
+    for i in 0..6 {
+        let x = 0.5 * i as f32;
+        let link = body(
+            &mut app,
+            json!({"kind": "box", "half_extents": [0.2, 0.05, 0.05]}),
+            [x + 0.25, 5.0, 0.0],
+        );
+        joint(
+            &mut app,
+            "point",
+            prev,
+            link,
+            json!({"point1": [x, 5.0, 0.0]}),
+        );
+        prev = Some(link);
+        links.push(link);
+    }
+    run(&mut app, 240);
+    let end = position(&app, *links.last().unwrap());
+    // 6 links of 0.5 m hanging from x = 0: the end is at most 3 m away and below the pivot.
+    assert!(
+        distance(end, [0.0, 5.0, 0.0]) < 3.08,
+        "stretched to {end:?}"
+    );
+    assert!(end[1] < 3.0, "does not hang: {end:?}");
+    let list = invoke(&mut app, "physics.constraint.list", json!({}));
+    assert_eq!(list["constraints"].as_array().unwrap().len(), 6);
+}
+
+#[test]
+fn a_disabled_joint_lets_go_and_enabling_it_again_holds() {
+    let mut app = app();
+    let b = ball(&mut app, [0.0, 3.0, 0.0]);
+    let j = joint(
+        &mut app,
+        "fixed",
+        None,
+        b,
+        json!({"auto_detect_point": true}),
+    );
+    run(&mut app, 30);
+    assert!((position(&app, b)[1] - 3.0).abs() < 1.0e-3);
+    invoke(
+        &mut app,
+        "physics.constraint.set_enabled",
+        json!({"entity": j, "enabled": false}),
+    );
+    run(&mut app, 30);
+    assert!(
+        position(&app, b)[1] < 2.0,
+        "fell to {:?}",
+        position(&app, b)
+    );
+    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    assert_eq!(info["enabled"], false);
+}
+
+#[test]
+fn removing_a_body_removes_its_joints_and_their_entities() {
+    let mut app = app();
+    let a = ball(&mut app, [0.0, 3.0, 0.0]);
+    let b = ball(&mut app, [1.0, 3.0, 0.0]);
+    let j = joint(
+        &mut app,
+        "distance",
+        Some(a),
+        b,
+        json!({"point1": [0.0, 3.0, 0.0], "point2": [1.0, 3.0, 0.0]}),
+    );
+    invoke(&mut app, "physics.remove_body", json!({"entity": a}));
+    let list = invoke(&mut app, "physics.constraint.list", json!({}));
+    assert_eq!(list["constraints"], json!([]));
+    assert!(!app.world.contains(luna_ecs::Entity::from_bits(j).unwrap()));
+    run(&mut app, 5);
+    // And despawning a joint entity removes its constraint.
+    let c = ball(&mut app, [2.0, 3.0, 0.0]);
+    let j = joint(
+        &mut app,
+        "point",
+        None,
+        c,
+        json!({"point1": [2.0, 3.0, 0.0]}),
+    );
+    app.world.despawn(luna_ecs::Entity::from_bits(j).unwrap());
+    run(&mut app, 30);
+    assert!(position(&app, c)[1] < 2.9, "still held");
+}
+
+#[test]
+fn every_joint_type_can_be_created_from_json() {
+    let mut app = app();
+    let a = ball(&mut app, [0.0, 2.0, 0.0]);
+    let b = ball(&mut app, [1.0, 2.0, 0.0]);
+    let at = json!([0.5, 2.0, 0.0]);
+    let hinge_a = joint(
+        &mut app,
+        "hinge",
+        None,
+        a,
+        json!({"point1": [0.0, 2.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]}),
+    );
+    let hinge_b = joint(
+        &mut app,
+        "hinge",
+        None,
+        b,
+        json!({"point1": [1.0, 2.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]}),
+    );
+    let slider_b = joint(
+        &mut app,
+        "slider",
+        None,
+        b,
+        json!({"point1": [1.0, 2.0, 0.0], "slider_axis1": [1.0, 0.0, 0.0], "normal_axis1": [0.0, 1.0, 0.0]}),
+    );
+    let cases = [
+        ("point", json!({"point1": at})),
+        (
+            "distance",
+            json!({"point1": [0.0, 2.0, 0.0], "point2": [1.0, 2.0, 0.0], "min_distance": 0.5, "max_distance": 1.5, "limits_spring": {"frequency_or_stiffness": 2.0, "damping": 0.5}}),
+        ),
+        ("fixed", json!({"auto_detect_point": true})),
+        (
+            "hinge",
+            json!({"point1": at, "hinge_axis1": [0.0, 1.0, 0.0], "normal_axis1": [1.0, 0.0, 0.0], "limits_min": -1.0, "limits_max": 1.0}),
+        ),
+        (
+            "slider",
+            json!({"point1": at, "slider_axis1": [1.0, 0.0, 0.0], "normal_axis1": [0.0, 1.0, 0.0], "limits_min": -0.2, "limits_max": 0.2, "motor": {"max_force_limit": 100.0, "min_force_limit": -100.0}}),
+        ),
+        (
+            "cone",
+            json!({"point1": at, "twist_axis1": [1.0, 0.0, 0.0], "half_cone_angle": 0.5}),
+        ),
+        (
+            "swing_twist",
+            json!({"position1": at, "twist_axis1": [1.0, 0.0, 0.0], "plane_axis1": [0.0, 0.0, 1.0], "swing_type": "pyramid", "normal_half_cone_angle": 0.3, "plane_half_cone_angle": 0.4, "twist_min_angle": -0.2, "twist_max_angle": 0.2}),
+        ),
+        (
+            "six_dof",
+            json!({"position1": at, "fixed": ["translation_y"], "free": ["rotation_x"], "limit_min": [-0.1, 0.0, -0.1, 0.0, -0.5, -0.5], "limit_max": [0.1, 0.0, 0.1, 0.0, 0.5, 0.5], "motors": {"rotation_x": {"max_torque_limit": 10.0}}}),
+        ),
+        (
+            "path",
+            json!({"path": {"points": [{"position": [0.0, 0.0, 0.0], "tangent": [1.0, 0.0, 0.0], "normal": [0.0, 1.0, 0.0]}, {"position": [2.0, 0.0, 0.0], "tangent": [1.0, 0.0, 0.0], "normal": [0.0, 1.0, 0.0]}]}, "path_fraction": 0.5, "rotation_constraint_type": "constrain_around_tangent"}),
+        ),
+        (
+            "gear",
+            json!({"hinge_axis1": [0.0, 0.0, 1.0], "hinge_axis2": [0.0, 0.0, 1.0], "ratio": 2.0, "hinge1": hinge_a, "hinge2": hinge_b}),
+        ),
+        (
+            "rack_and_pinion",
+            json!({"hinge_axis": [0.0, 0.0, 1.0], "slider_axis": [1.0, 0.0, 0.0], "ratio": 3.0, "hinge": hinge_a, "slider": slider_b}),
+        ),
+        (
+            "pulley",
+            json!({"body_point1": [0.0, 2.0, 0.0], "fixed_point1": [0.0, 4.0, 0.0], "body_point2": [1.0, 2.0, 0.0], "fixed_point2": [1.0, 4.0, 0.0]}),
+        ),
+    ];
+    for (kind, settings) in cases {
+        let j = joint(&mut app, kind, Some(a), b, settings);
+        let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+        assert_eq!(info["type"], kind);
+        run(&mut app, 2);
+        invoke(&mut app, "physics.constraint.remove", json!({"entity": j}));
+    }
+    for (kind, settings, what) in [
+        (
+            "hinge",
+            json!({"hinge_axis": [0.0, 0.0, 1.0]}),
+            "settings.hinge_axis",
+        ),
+        ("spring", json!({}), "unknown joint type"),
+        (
+            "hinge",
+            json!({"motor": {"spring": {"mode": "stiff"}}}),
+            "settings.motor.spring.mode",
+        ),
+        ("gear", json!({"hinge1": hinge_a}), "both joints"),
+    ] {
+        let e = app
+            .invoke(
+                "physics.constraint.create",
+                json!({"type": kind, "body2": b, "settings": settings}),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(what), "{kind}: {e}");
+    }
+    let e = app
+        .invoke(
+            "physics.constraint.set_motor",
+            json!({"entity": hinge_a, "state": "on"}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("state"), "{e}");
+}
+
+#[test]
+fn a_slider_position_motor_moves_its_body_to_the_target() {
+    let mut app = app();
+    invoke(
+        &mut app,
+        "physics.set_gravity",
+        json!({"gravity": [0.0, 0.0, 0.0]}),
+    );
+    let b = ball(&mut app, [0.0, 2.0, 0.0]);
+    let j = joint(
+        &mut app,
+        "slider",
+        None,
+        b,
+        json!({"point1": [0.0, 2.0, 0.0], "slider_axis1": [1.0, 0.0, 0.0], "normal_axis1": [0.0, 1.0, 0.0],
+               "motor": {"spring": {"frequency_or_stiffness": 2.0, "damping": 1.0}, "min_force_limit": -1000.0, "max_force_limit": 1000.0}}),
+    );
+    invoke(
+        &mut app,
+        "physics.constraint.set_motor",
+        json!({"entity": j, "state": "position", "target_position": 0.8}),
+    );
+    run(&mut app, 180);
+    let p = position(&app, b);
+    assert!((p[0] - 0.8).abs() < 0.02, "at {p:?}");
+    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    assert!((info["current"]["position"].as_f64().unwrap() - 0.8).abs() < 0.02);
+}

@@ -6,7 +6,7 @@ use crate::{App, CapabilityDesc};
 
 /// Checks that `module` describes what it does well enough for agents:
 /// it registers at least one capability, and each capability has an id of the form
-/// `<area>.<name>` (`a-z`, `0-9`, `_`), a non-empty summary, an object input schema and at least
+/// `<area>.<name>` or `<area>.<group>.<name>` (`a-z`, `0-9`, `_`), a non-empty summary, an object input schema and at least
 /// one example. Each example must name the schema's required arguments and run successfully
 /// on its own fresh App from `make_app`, which must contain the module.
 ///
@@ -22,7 +22,7 @@ pub fn check_capabilities(make_app: impl Fn() -> App, module: &str) -> Result<()
         let id = &d.id;
         if !valid_id(id) {
             problems.push(format!(
-                "`{id}`: id must be `<area>.<name>` using only a-z, 0-9 and _"
+                "`{id}`: id must be `<area>.<name>` or `<area>.<group>.<name>` using only a-z, 0-9 and _"
             ));
         }
         if d.summary.trim().is_empty() {
@@ -69,5 +69,6 @@ fn valid_id(id: &str) -> bool {
             && s.bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     };
-    id.split_once('.').is_some_and(|(a, b)| part(a) && part(b))
+    let parts: Vec<&str> = id.split('.').collect();
+    (2..=3).contains(&parts.len()) && parts.iter().all(|p| part(p))
 }

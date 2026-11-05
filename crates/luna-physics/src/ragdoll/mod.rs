@@ -477,6 +477,22 @@ pub struct Ragdoll {
 }
 
 impl Ragdoll {
+    /// A ragdoll that is in the world already: its bodies in part order and its constraints in
+    /// the order `create_ragdoll` makes them (parent constraints, then additional ones), e.g. when
+    /// a world is rebuilt from saved bodies and constraints.
+    pub fn from_parts(
+        settings: Arc<RagdollSettings>,
+        body_ids: Vec<BodyId>,
+        constraint_ids: Vec<ConstraintId>,
+    ) -> Self {
+        Ragdoll {
+            settings,
+            body_ids,
+            detached: Vec::new(),
+            constraint_ids,
+        }
+    }
+
     pub fn settings(&self) -> &Arc<RagdollSettings> {
         &self.settings
     }
