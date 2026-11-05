@@ -175,6 +175,111 @@ fn members(mesh: &VgMesh, group: usize) -> &[luna_vgeo::VgCluster] {
     &mesh.clusters[g.first_cluster as usize..(g.first_cluster + g.cluster_count) as usize]
 }
 
+#[test]
+fn welding_lets_an_unindexed_triangle_soup_simplify_like_the_indexed_mesh() {
+    let indexed = cube_sphere(16);
+    let corner = |i: &u32| *i as usize;
+    let soup = SourceMesh {
+        positions: indexed
+            .indices
+            .iter()
+            .map(|i| indexed.positions[corner(i)])
+            .collect(),
+        normals: indexed
+            .indices
+            .iter()
+            .map(|i| indexed.normals[corner(i)])
+            .collect(),
+        uvs: indexed
+            .indices
+            .iter()
+            .map(|i| indexed.uvs[corner(i)])
+            .collect(),
+        indices: (0..indexed.indices.len() as u32).collect(),
+        ..Default::default()
+    };
+    let (a, b) = (build(&indexed), build(&soup));
+    assert!(a.level_count >= 3, "{}", a.level_count);
+    assert_eq!(b.level_count, a.level_count);
+    assert_eq!(b.vertices.len(), a.vertices.len());
+    assert_eq!(b.clusters.len(), a.clusters.len());
+}
+
+#[test]
+fn the_cooked_sphere_is_a_quarter_smaller_than_with_float_vertices() {
+    // 1 930 608 bytes when every vertex was a 24-byte float position, normal and UV.
+    let bytes = sphere().1.to_bytes().len();
+    assert!(bytes * 4 < 1_930_608 * 3, "{bytes} bytes");
+}
+
+/// Decoded corners of triangle `t` of cluster `c`.
+fn corners(mesh: &VgMesh, c: &luna_vgeo::VgCluster, t: usize) -> [[f32; 3]; 3] {
+    std::array::from_fn(|k| {
+        let local = mesh.triangles[c.triangle_offset as usize + 3 * t + k];
+        let vertex = &mesh.vertices[(c.vertex_offset + u32::from(local)) as usize];
+        mesh.quantization.position(vertex)
+    })
+}
+
+#[test]
+fn every_triangle_of_a_cluster_facing_away_faces_away() {
+    let (_, mesh) = sphere();
+    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    for eye in [[0.0, 0.0, 1.5], [0.0, 0.0, 4.0], [3.0, -2.0, 30.0]] {
+        let mut away = 0;
+        for c in &mesh.clusters {
+            if !c.faces_away_from(eye) {
+                continue;
+            }
+            away += 1;
+            for t in 0..c.triangle_count as usize {
+                let [p0, p1, p2] = corners(mesh, c, t);
+                let (e1, e2) = (sub(p1, p0), sub(p2, p0));
+                let n = [
+                    e1[1] * e2[2] - e1[2] * e2[1],
+                    e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0],
+                ];
+                let to = sub(p0, eye);
+                let facing = n[0] * to[0] + n[1] * to[1] + n[2] * to[2];
+                assert!(facing >= 0.0, "{c:?} {eye:?}");
+            }
+        }
+        println!(
+            "{away} of {} clusters face away from {eye:?}",
+            mesh.clusters.len()
+        );
+        assert!(away * 4 > mesh.clusters.len(), "{away} from {eye:?}");
+    }
+}
+
+#[test]
+fn per_triangle_material_slots_end_up_in_clusters_of_one_material() {
+    let n = 16;
+    let mut source = cube_sphere(n);
+    // Triangles of the +Z and -Z cube faces (the last two of six) get slot 1.
+    let per_face = 2 * n * n;
+    source.materials = (0..6 * per_face)
+        .map(|t| u8::from(t / per_face >= 4))
+        .collect();
+    let mesh = build(&source);
+    let mut finest = [0; 2];
+    for c in &mesh.clusters {
+        assert!(c.material <= 1, "{c:?}");
+        if mesh.groups[c.group as usize].depth == 0 {
+            finest[c.material as usize] += c.triangle_count as u32;
+        }
+        for t in 0..c.triangle_count as usize {
+            let p = corners(&mesh, c, t);
+            let centroid: [f32; 3] = std::array::from_fn(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0);
+            let on_z = centroid[2].abs() + 1e-4 >= centroid[0].abs().max(centroid[1].abs());
+            assert_eq!(on_z, c.material == 1, "{centroid:?} in {c:?}");
+        }
+    }
+    assert_eq!(finest, [4 * per_face, 2 * per_face]);
+    assert!(mesh.level_count >= 3);
+}
+
 fn contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
     let d = (0..3)
         .map(|k| (outer[k] - inner[k]).powi(2))

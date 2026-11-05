@@ -1,5 +1,6 @@
 use luna_vgeo::{
-    VgBvhNode, VgCluster, VgError, VgGroup, VgMesh, VgVertex, decode_oct_normal, encode_oct_normal,
+    VgBvhNode, VgCluster, VgError, VgGroup, VgMesh, VgQuantization, VgVertex, decode_oct_normal,
+    encode_oct_normal,
 };
 use std::mem::size_of;
 
@@ -8,7 +9,7 @@ fn gpu_structs_have_the_sizes_shaders_expect() {
     assert_eq!(size_of::<VgCluster>(), 64);
     assert_eq!(size_of::<VgGroup>(), 32);
     assert_eq!(size_of::<VgBvhNode>(), 32);
-    assert_eq!(size_of::<VgVertex>(), 24);
+    assert_eq!(size_of::<VgVertex>(), 16);
 }
 
 #[test]
@@ -30,13 +31,43 @@ fn octahedral_normals_pack_axes_exactly_and_round_trip_any_direction() {
     }
 }
 
+#[test]
+fn quantized_positions_and_uvs_decode_within_half_a_step_of_the_source() {
+    let positions = [[-2.0f32, 0.5, 3.0], [4.0, 0.5, -1.0], [0.3, 0.5, 1.7]];
+    let uvs = [[0.0f32, 1.0], [0.25, -3.0], [0.9, 0.1]];
+    let q = VgQuantization::covering(&positions, &uvs);
+    assert_eq!(q.position_min, [-2.0, 0.5, -1.0]);
+    assert_eq!(q.position_extent, [6.0, 0.0, 4.0]);
+    for (p, uv) in positions.iter().zip(&uvs) {
+        let v = VgVertex {
+            position: q.quantize_position(*p),
+            uv: q.quantize_uv(*uv),
+            ..Default::default()
+        };
+        let (back, back_uv) = (q.position(&v), q.uv(&v));
+        for k in 0..3 {
+            assert!((back[k] - p[k]).abs() <= 6.0 / 65535.0, "{p:?} -> {back:?}");
+        }
+        for k in 0..2 {
+            assert!(
+                (back_uv[k] - uv[k]).abs() <= 4.0 / 65535.0,
+                "{uv:?} -> {back_uv:?}"
+            );
+        }
+    }
+}
+
 fn one_triangle_mesh() -> VgMesh {
+    let quantization =
+        VgQuantization::covering(&[[0.0; 3], [1.0, 1.0, 0.0]], &[[0.0; 2], [1.0; 2]]);
     let vertex = |x: f32, y: f32| VgVertex {
-        position: [x, y, 0.0],
+        position: quantization.quantize_position([x, y, 0.0]),
         normal_oct: 0x7fff_0000,
-        uv: [x, y],
+        uv: quantization.quantize_uv([x, y]),
+        ..Default::default()
     };
     VgMesh {
+        quantization,
         clusters: vec![VgCluster {
             vertex_count: 3,
             triangle_count: 1,
@@ -77,12 +108,14 @@ fn reading_rejects_foreign_newer_and_truncated_bytes() {
     foreign[0] = b'X';
     assert_eq!(VgMesh::from_bytes(&foreign), Err(VgError::BadMagic));
 
-    let mut newer = bytes.clone();
-    newer[4..8].copy_from_slice(&2u32.to_le_bytes());
-    assert_eq!(
-        VgMesh::from_bytes(&newer),
-        Err(VgError::UnsupportedVersion(2))
-    );
+    for version in [1u32, 3] {
+        let mut other = bytes.clone();
+        other[4..8].copy_from_slice(&version.to_le_bytes());
+        assert_eq!(
+            VgMesh::from_bytes(&other),
+            Err(VgError::UnsupportedVersion(version))
+        );
+    }
 
     assert_eq!(
         VgMesh::from_bytes(&bytes[..bytes.len() - 1]),
