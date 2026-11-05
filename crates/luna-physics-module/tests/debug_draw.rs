@@ -84,7 +84,7 @@ fn settings_add_contacts_bounds_and_broadphase_lines() {
     assert_eq!(s["contacts"], true);
     let (lines, draws, _) = frame(&mut app);
     // Two bounding boxes of 12 lines, at least one broadphase node box, and the ball's contact.
-    assert!(lines >= 2 * 12 + 12 + 1, "{lines}");
+    assert!(lines > 2 * 12 + 12, "{lines}");
     assert_eq!(draws, 2);
 }
 
