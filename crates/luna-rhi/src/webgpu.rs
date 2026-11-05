@@ -1,11 +1,72 @@
 //! wgpu backend: the browser's WebGPU on wasm32, Vulkan natively. The device is restricted to
-//! WebGPU-standard features and default limits so native runs see what a browser allows.
+//! WebGPU-standard features and default limits so native runs see what a browser allows; the
+//! extended variant adds binding arrays where the adapter has them.
+//!
+//! wgpu bind groups are immutable, so a group with binding arrays keeps its resources and is
+//! rebuilt on `update_bind_group`; recorded work keeps the old group alive.
 
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
 use crate::pool::Pool;
 use crate::*;
+
+struct Layout {
+    raw: wgpu::BindGroupLayout,
+    entries: Vec<BindGroupLayoutEntry>,
+}
+
+/// One bound descriptor.
+#[derive(Clone)]
+enum Slot {
+    Buffer(wgpu::Buffer, u64, Option<std::num::NonZeroU64>),
+    View(wgpu::TextureView),
+    Sampler(wgpu::Sampler),
+}
+
+impl Slot {
+    // Validation guarantees every slot of a binding has the binding's kind.
+    fn buffer(&self) -> wgpu::BufferBinding<'_> {
+        match self {
+            Slot::Buffer(buffer, offset, size) => wgpu::BufferBinding {
+                buffer,
+                offset: *offset,
+                size: *size,
+            },
+            _ => unreachable!("buffer binding holds another kind"),
+        }
+    }
+
+    fn view(&self) -> &wgpu::TextureView {
+        match self {
+            Slot::View(v) => v,
+            _ => unreachable!("texture binding holds another kind"),
+        }
+    }
+
+    fn sampler(&self) -> &wgpu::Sampler {
+        match self {
+            Slot::Sampler(s) => s,
+            _ => unreachable!("sampler binding holds another kind"),
+        }
+    }
+}
+
+struct Group {
+    /// `None` while a binding array has no slot bound (wgpu rejects empty arrays).
+    raw: Option<wgpu::BindGroup>,
+    layout: wgpu::BindGroupLayout,
+    entries: Vec<BindGroupLayoutEntry>,
+    /// Per binding, its slots (one for a binding that is not an array).
+    slots: Vec<(u32, Vec<Option<Slot>>)>,
+}
+
+/// Features that make up `Capabilities::bindless` on wgpu.
+const BINDLESS: wgpu::Features = wgpu::Features::TEXTURE_BINDING_ARRAY
+    .union(wgpu::Features::BUFFER_BINDING_ARRAY)
+    .union(wgpu::Features::STORAGE_RESOURCE_BINDING_ARRAY)
+    .union(wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY)
+    .union(wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
 
 struct Surface {
     surface: wgpu::Surface<'static>,
@@ -24,9 +85,9 @@ pub struct WgpuBackend {
     views: Pool<wgpu::TextureView>,
     samplers: Pool<wgpu::Sampler>,
     shaders: Pool<wgpu::ShaderModule>,
-    bind_group_layouts: Pool<wgpu::BindGroupLayout>,
+    bind_group_layouts: Pool<Layout>,
     pipeline_layouts: Pool<wgpu::PipelineLayout>,
-    bind_groups: Pool<wgpu::BindGroup>,
+    bind_groups: Pool<Group>,
     compute_pipelines: Pool<wgpu::ComputePipeline>,
     render_pipelines: Pool<wgpu::RenderPipeline>,
     query_sets: Pool<wgpu::QuerySet>,
@@ -47,7 +108,17 @@ fn open<T>(pass: &mut Option<T>) -> Result<&mut T> {
 }
 
 impl WgpuBackend {
+    /// WebGPU-standard features and default limits only.
     pub async fn new() -> Result<Self> {
+        Self::create(false).await
+    }
+
+    /// As `new`, plus binding arrays (`bindless`) when the adapter has them.
+    pub async fn new_extended() -> Result<Self> {
+        Self::create(true).await
+    }
+
+    async fn create(extended: bool) -> Result<Self> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = if cfg!(target_arch = "wasm32") {
             wgpu::Backends::BROWSER_WEBGPU
@@ -62,11 +133,22 @@ impl WgpuBackend {
             })
             .await
             .map_err(|_| RhiError::NoAdapter)?;
-        let features = adapter.features() & wgpu::Features::all_webgpu_mask();
+        let mut features = adapter.features() & wgpu::Features::all_webgpu_mask();
+        let mut limits = wgpu::Limits::default();
+        let bindless = extended && adapter.features().contains(BINDLESS);
+        if bindless {
+            let extra = wgpu::Features::STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING;
+            features |= BINDLESS | (adapter.features() & extra);
+            let a = adapter.limits();
+            limits.max_binding_array_elements_per_shader_stage =
+                a.max_binding_array_elements_per_shader_stage;
+            limits.max_binding_array_sampler_elements_per_shader_stage =
+                a.max_binding_array_sampler_elements_per_shader_stage;
+        }
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 required_features: features,
-                required_limits: wgpu::Limits::default(),
+                required_limits: limits,
                 ..Default::default()
             })
             .await
@@ -82,6 +164,7 @@ impl WgpuBackend {
             },
             timestamp_period_ns: queue.get_timestamp_period(),
             shader_f16: features.contains(wgpu::Features::SHADER_F16),
+            bindless,
             limits: Limits {
                 max_bind_groups: l.max_bind_groups,
                 max_buffer_size: l.max_buffer_size,
@@ -92,6 +175,9 @@ impl WgpuBackend {
                 max_compute_workgroups_per_dimension: l.max_compute_workgroups_per_dimension,
                 max_texture_dimension_2d: l.max_texture_dimension_2d,
                 max_color_attachments: l.max_color_attachments,
+                max_binding_array_elements: l.max_binding_array_elements_per_shader_stage,
+                max_binding_array_sampler_elements: l
+                    .max_binding_array_sampler_elements_per_shader_stage,
             },
             ..Capabilities::baseline(BackendKind::WebGpu, &adapter.get_info().name)
         };
@@ -214,7 +300,9 @@ impl WgpuBackend {
                     group,
                     dynamic_offsets,
                 } => {
-                    let group = self.bind_groups.get(group.0)?;
+                    let group = self.bind_groups.get(group.0)?.raw.as_ref().ok_or(
+                        RhiError::Unsupported("a bind group with an empty binding array"),
+                    )?;
                     match (&mut render, &mut compute) {
                         (Some(r), _) => r.set_bind_group(*index, group, dynamic_offsets),
                         (_, Some(c)) => c.set_bind_group(*index, group, dynamic_offsets),
@@ -334,6 +422,107 @@ impl WgpuBackend {
         }
         drop((render, compute));
         Ok(enc.finish())
+    }
+
+    /// The descriptors a resource binds, in slot order.
+    fn slots(&self, resource: &BindingResource) -> Result<Vec<Slot>> {
+        let buffer = |b: BufferHandle, offset: u64, size: Option<u64>| {
+            Ok(Slot::Buffer(
+                self.buffers.get(b.0)?.clone(),
+                offset,
+                size.and_then(std::num::NonZeroU64::new),
+            ))
+        };
+        let view = |v: &TextureViewHandle| Ok(Slot::View(self.views.get(v.0)?.clone()));
+        let sampler = |s: &SamplerHandle| Ok(Slot::Sampler(self.samplers.get(s.0)?.clone()));
+        match resource {
+            &BindingResource::Buffer {
+                buffer: b,
+                offset,
+                size,
+            } => Ok(vec![buffer(b, offset, size)?]),
+            BindingResource::TextureView(v) => Ok(vec![view(v)?]),
+            BindingResource::Sampler(s) => Ok(vec![sampler(s)?]),
+            BindingResource::BufferArray(a) => a
+                .iter()
+                .map(|b| buffer(b.buffer, b.offset, b.size))
+                .collect(),
+            BindingResource::TextureViewArray(a) => a.iter().map(view).collect(),
+            BindingResource::SamplerArray(a) => a.iter().map(sampler).collect(),
+        }
+    }
+
+    /// A wgpu bind group over `slots`, or `None` while a binding array has no slot bound. wgpu
+    /// arrays bind slots `0..n` without holes, so unbound slots below the last bound one repeat
+    /// the first bound descriptor; shaders never read unbound slots.
+    fn build(
+        &self,
+        layout: &wgpu::BindGroupLayout,
+        entries: &[BindGroupLayoutEntry],
+        slots: &[(u32, Vec<Option<Slot>>)],
+    ) -> Result<Option<wgpu::BindGroup>> {
+        let mut bound = Vec::new();
+        for (binding, s) in slots {
+            let Some(first) = s.iter().flatten().next() else {
+                return Ok(None);
+            };
+            let end = s.iter().rposition(Option::is_some).unwrap() + 1;
+            let filled: Vec<&Slot> = s[..end]
+                .iter()
+                .map(|x| x.as_ref().unwrap_or(first))
+                .collect();
+            let is_array = entries
+                .iter()
+                .any(|e| e.binding == *binding && e.count.is_some());
+            bound.push((*binding, is_array, filled));
+        }
+        let buffers: Vec<Vec<wgpu::BufferBinding>> = bound
+            .iter()
+            .map(|(.., f)| match f[0] {
+                Slot::Buffer(..) => f.iter().map(|s| s.buffer()).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let views: Vec<Vec<&wgpu::TextureView>> = bound
+            .iter()
+            .map(|(.., f)| match f[0] {
+                Slot::View(_) => f.iter().map(|s| s.view()).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let samplers: Vec<Vec<&wgpu::Sampler>> = bound
+            .iter()
+            .map(|(.., f)| match f[0] {
+                Slot::Sampler(_) => f.iter().map(|s| s.sampler()).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let wgpu_entries: Vec<_> = bound
+            .iter()
+            .enumerate()
+            .map(|(i, (binding, is_array, f))| {
+                use wgpu::BindingResource as W;
+                let resource = match (f[0], is_array) {
+                    (Slot::Buffer(..), true) => W::BufferArray(&buffers[i]),
+                    (Slot::View(_), true) => W::TextureViewArray(&views[i]),
+                    (Slot::Sampler(_), true) => W::SamplerArray(&samplers[i]),
+                    (Slot::Buffer(..), false) => W::Buffer(buffers[i][0].clone()),
+                    (Slot::View(_), false) => W::TextureView(views[i][0]),
+                    (Slot::Sampler(_), false) => W::Sampler(samplers[i][0]),
+                };
+                wgpu::BindGroupEntry {
+                    binding: *binding,
+                    resource,
+                }
+            })
+            .collect();
+        self.scoped(|s| {
+            Some(s.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout,
+                entries: &wgpu_entries,
+            }))
+        })
     }
 
     fn texel_copy(&self, region: &TextureRegion) -> Result<wgpu::TexelCopyTextureInfo<'_>> {
@@ -669,23 +858,29 @@ impl Backend for WgpuBackend {
         &mut self,
         entries: &[BindGroupLayoutEntry],
     ) -> Result<BindGroupLayoutHandle> {
-        let entries: Vec<_> = entries
+        validate::check_layout(&self.caps, entries)?;
+        let wgpu_entries: Vec<_> = entries
             .iter()
             .map(|e| wgpu::BindGroupLayoutEntry {
                 binding: e.binding,
                 visibility: stages(e.visibility),
                 ty: binding_type(e.kind),
-                count: None,
+                count: e.count,
             })
             .collect();
-        let l = self.scoped(|s| {
+        let raw = self.scoped(|s| {
             s.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: None,
-                    entries: &entries,
+                    entries: &wgpu_entries,
                 })
         })?;
-        Ok(BindGroupLayoutHandle(self.bind_group_layouts.insert(l)))
+        Ok(BindGroupLayoutHandle(self.bind_group_layouts.insert(
+            Layout {
+                raw,
+                entries: entries.to_vec(),
+            },
+        )))
     }
 
     fn create_pipeline_layout(
@@ -694,7 +889,7 @@ impl Backend for WgpuBackend {
     ) -> Result<PipelineLayoutHandle> {
         let groups = groups
             .iter()
-            .map(|g| self.bind_group_layouts.get(g.0).map(Some))
+            .map(|g| self.bind_group_layouts.get(g.0).map(|l| Some(&l.raw)))
             .collect::<Result<Vec<_>>>()?;
         let l = self.scoped(|s| {
             s.device
@@ -709,41 +904,56 @@ impl Backend for WgpuBackend {
 
     fn create_bind_group(&mut self, desc: &BindGroupDesc) -> Result<BindGroupHandle> {
         let layout = self.bind_group_layouts.get(desc.layout.0)?;
-        let entries = desc
-            .entries
-            .iter()
-            .map(|e| {
-                let resource = match e.resource {
-                    BindingResource::Buffer {
-                        buffer,
-                        offset,
-                        size,
-                    } => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: self.buffers.get(buffer.0)?,
-                        offset,
-                        size: size.and_then(std::num::NonZeroU64::new),
-                    }),
-                    BindingResource::TextureView(v) => {
-                        wgpu::BindingResource::TextureView(self.views.get(v.0)?)
-                    }
-                    BindingResource::Sampler(s) => {
-                        wgpu::BindingResource::Sampler(self.samplers.get(s.0)?)
-                    }
-                };
-                Ok(wgpu::BindGroupEntry {
-                    binding: e.binding,
-                    resource,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let g = self.scoped(|s| {
-            s.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout,
-                entries: &entries,
-            })
-        })?;
-        Ok(BindGroupHandle(self.bind_groups.insert(g)))
+        if desc.entries.len() != layout.entries.len() {
+            return Err(RhiError::Validation(format!(
+                "bind group has {} entries, its layout {}",
+                desc.entries.len(),
+                layout.entries.len()
+            )));
+        }
+        let mut slots = Vec::new();
+        for e in &desc.entries {
+            let entry = validate::check_binding(&layout.entries, e.binding, 0, &e.resource)?;
+            let mut s = vec![None; entry.count.map_or(1, |n| n.get() as usize)];
+            for (slot, new) in s.iter_mut().zip(self.slots(&e.resource)?) {
+                *slot = Some(new);
+            }
+            slots.push((e.binding, s));
+        }
+        let raw = self.build(&layout.raw, &layout.entries, &slots)?;
+        let group = Group {
+            raw,
+            layout: layout.raw.clone(),
+            entries: layout.entries.clone(),
+            slots,
+        };
+        Ok(BindGroupHandle(self.bind_groups.insert(group)))
+    }
+
+    fn update_bind_group(
+        &mut self,
+        group: BindGroupHandle,
+        writes: &[BindGroupWrite],
+    ) -> Result<()> {
+        let g = self.bind_groups.get(group.0)?;
+        let mut slots = g.slots.clone();
+        for w in writes {
+            validate::check_write(&g.entries, w)?;
+            let (_, s) = slots
+                .iter_mut()
+                .find(|(b, _)| *b == w.binding)
+                .expect("a group has slots for every layout binding");
+            for (slot, new) in s[w.array_index as usize..]
+                .iter_mut()
+                .zip(self.slots(&w.resource)?)
+            {
+                *slot = Some(new);
+            }
+        }
+        let raw = self.build(&g.layout, &g.entries, &slots)?;
+        let g = self.bind_groups.get_mut(group.0)?;
+        (g.raw, g.slots) = (raw, slots);
+        Ok(())
     }
 
     fn create_compute_pipeline(

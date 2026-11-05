@@ -15,6 +15,7 @@ fn storage(binding: u32, visibility: ShaderStages, read_only: bool) -> BindGroup
             read_only,
             dynamic_offset: false,
         },
+        count: None,
     }
 }
 

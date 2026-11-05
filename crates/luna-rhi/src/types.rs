@@ -287,9 +287,31 @@ pub struct BindGroupLayoutEntry {
     pub binding: u32,
     pub visibility: ShaderStages,
     pub kind: BindingKind,
+    /// `Some(n)`: a binding array of up to `n` descriptors, partially bound and updatable after
+    /// bind. Needs `Capabilities::bindless`; not for uniform buffers or dynamic offsets, and a
+    /// layout holding an array holds neither.
+    pub count: Option<std::num::NonZeroU32>,
 }
 
+/// A buffer range; `size: None` binds to the end of the buffer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BufferBinding {
+    pub buffer: BufferHandle,
+    pub offset: u64,
+    pub size: Option<u64>,
+}
+
+impl BufferBinding {
+    pub fn whole(buffer: BufferHandle) -> Self {
+        BufferBinding {
+            buffer,
+            offset: 0,
+            size: None,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BindingResource {
     /// `size: None` binds to the end of the buffer.
     Buffer {
@@ -299,6 +321,11 @@ pub enum BindingResource {
     },
     TextureView(TextureViewHandle),
     Sampler(SamplerHandle),
+    /// Consecutive slots of a binding array, from slot 0 in a bind group or from
+    /// `BindGroupWrite::array_index` in a write. Slots not written stay unbound.
+    BufferArray(Vec<BufferBinding>),
+    TextureViewArray(Vec<TextureViewHandle>),
+    SamplerArray(Vec<SamplerHandle>),
 }
 
 impl BindingResource {
@@ -309,11 +336,29 @@ impl BindingResource {
             size: None,
         }
     }
+
+    /// The number of descriptors: the array length, or 1.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            BindingResource::BufferArray(a) => a.len(),
+            BindingResource::TextureViewArray(a) => a.len(),
+            BindingResource::SamplerArray(a) => a.len(),
+            _ => 1,
+        }
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct BindGroupEntry {
     pub binding: u32,
+    pub resource: BindingResource,
+}
+
+/// Writes `resource` into slots `array_index..` of the binding array at `binding`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BindGroupWrite {
+    pub binding: u32,
+    pub array_index: u32,
     pub resource: BindingResource,
 }
 

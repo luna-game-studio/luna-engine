@@ -43,6 +43,11 @@ pub struct Limits {
     pub max_compute_workgroups_per_dimension: u32,
     pub max_texture_dimension_2d: u32,
     pub max_color_attachments: u32,
+    /// Most descriptors a shader stage reaches through binding arrays other than samplers;
+    /// one binding array's `count` is at most this. 0 without `bindless`.
+    pub max_binding_array_elements: u32,
+    /// The same for sampler binding arrays.
+    pub max_binding_array_sampler_elements: u32,
 }
 
 impl Limits {
@@ -57,6 +62,8 @@ impl Limits {
         max_compute_workgroups_per_dimension: 65535,
         max_texture_dimension_2d: 8192,
         max_color_attachments: 8,
+        max_binding_array_elements: 0,
+        max_binding_array_sampler_elements: 0,
     };
 }
 
@@ -70,6 +77,8 @@ pub struct Capabilities {
     pub indirect_first_instance: bool,
     /// Push constant / immediate bytes; 0 means none.
     pub immediate_size: u32,
+    /// Binding arrays (`BindGroupLayoutEntry::count`): partially bound, updatable after bind and
+    /// non-uniformly indexable for sampled textures and storage buffers.
     pub bindless: bool,
     pub subgroups: Option<SubgroupSize>,
     pub int64_atomics: Int64Atomics,

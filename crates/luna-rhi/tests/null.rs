@@ -276,3 +276,163 @@ fn surface_frames_are_valid_until_present() {
         "presenting without an acquired frame"
     );
 }
+
+fn storage_array(binding: u32, count: u32) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        kind: BindingKind::StorageBuffer {
+            read_only: true,
+            dynamic_offset: false,
+        },
+        count: std::num::NonZeroU32::new(count),
+    }
+}
+
+fn bindless_null() -> Device {
+    let mut caps = Capabilities::baseline(BackendKind::Null, "null");
+    caps.bindless = true;
+    caps.limits.max_binding_array_elements = 16;
+    caps.limits.max_binding_array_sampler_elements = 16;
+    Device::new(Box::new(NullBackend::with_capabilities(caps)))
+}
+
+#[test]
+fn binding_arrays_are_rejected_without_the_bindless_capability() {
+    let mut device = Device::null();
+    assert!(!device.capabilities().bindless);
+    assert!(matches!(
+        device.create_bind_group_layout(&[storage_array(0, 4)]),
+        Err(RhiError::Validation(_))
+    ));
+}
+
+#[test]
+fn binding_array_layouts_respect_limits_and_exclude_uniforms_and_dynamic_offsets() {
+    let mut device = bindless_null();
+    device
+        .create_bind_group_layout(&[storage_array(0, 16)])
+        .unwrap();
+    let rejected = |device: &mut Device, entries: &[BindGroupLayoutEntry]| {
+        matches!(
+            device.create_bind_group_layout(entries),
+            Err(RhiError::Validation(_))
+        )
+    };
+    assert!(
+        rejected(&mut device, &[storage_array(0, 17)]),
+        "over the limit"
+    );
+    let uniform = BindGroupLayoutEntry {
+        binding: 1,
+        visibility: ShaderStages::COMPUTE,
+        kind: BindingKind::UniformBuffer {
+            dynamic_offset: false,
+        },
+        count: None,
+    };
+    assert!(rejected(&mut device, &[storage_array(0, 4), uniform]));
+    let dynamic = BindGroupLayoutEntry {
+        kind: BindingKind::StorageBuffer {
+            read_only: true,
+            dynamic_offset: true,
+        },
+        ..uniform
+    };
+    assert!(rejected(&mut device, &[storage_array(0, 4), dynamic]));
+    assert!(rejected(
+        &mut device,
+        &[BindGroupLayoutEntry {
+            count: std::num::NonZeroU32::new(2),
+            ..uniform
+        }]
+    ));
+}
+
+#[test]
+fn binding_array_writes_check_slot_range_and_resource_type() {
+    let mut device = bindless_null();
+    let plain = BindGroupLayoutEntry {
+        count: None,
+        ..storage_array(1, 1)
+    };
+    let layout = device
+        .create_bind_group_layout(&[storage_array(0, 4), plain])
+        .unwrap();
+    let b = buffer(&mut device, BufferUsage::STORAGE);
+    let group = device
+        .create_bind_group(&BindGroupDesc {
+            layout,
+            entries: vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::BufferArray(vec![BufferBinding::whole(b); 2]),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::whole(b),
+                },
+            ],
+        })
+        .unwrap();
+
+    let write = |array_index, resource| BindGroupWrite {
+        binding: 0,
+        array_index,
+        resource,
+    };
+    device
+        .update_bind_group(group, &[write(3, BindingResource::whole(b))])
+        .unwrap();
+    device
+        .update_bind_group(
+            group,
+            &[write(
+                2,
+                BindingResource::BufferArray(vec![BufferBinding::whole(b); 2]),
+            )],
+        )
+        .unwrap();
+
+    let invalid = |device: &mut Device, w: BindGroupWrite| {
+        matches!(
+            device.update_bind_group(group, &[w]),
+            Err(RhiError::Validation(_))
+        )
+    };
+    assert!(
+        invalid(&mut device, write(4, BindingResource::whole(b))),
+        "past the end"
+    );
+    assert!(
+        invalid(
+            &mut device,
+            write(
+                3,
+                BindingResource::BufferArray(vec![BufferBinding::whole(b); 2])
+            )
+        ),
+        "array runs past the end"
+    );
+    let sampler = device.create_sampler(&SamplerDesc::default()).unwrap();
+    assert!(
+        invalid(&mut device, write(0, BindingResource::Sampler(sampler))),
+        "sampler into a buffer array"
+    );
+    let other = |binding| BindGroupWrite {
+        binding,
+        array_index: 0,
+        resource: BindingResource::whole(b),
+    };
+    assert!(
+        invalid(&mut device, other(1)),
+        "binding that is not an array"
+    );
+    assert!(invalid(&mut device, other(7)), "binding not in the layout");
+
+    device.destroy(b).unwrap();
+    assert_eq!(
+        device.update_bind_group(group, &[write(0, BindingResource::whole(b))]),
+        Err(RhiError::InvalidHandle("buffer"))
+    );
+}

@@ -99,6 +99,21 @@ fn dynamic_offset_selects_uniform_slice() {
 }
 
 #[test]
+fn binding_array_indexes_storage_buffers_non_uniformly() {
+    on_gpu(conformance::binding_array_indexes_storage_buffers_non_uniformly);
+}
+
+#[test]
+fn binding_array_samples_textures_non_uniformly() {
+    on_gpu(conformance::binding_array_samples_textures_non_uniformly);
+}
+
+#[test]
+fn update_bind_group_changes_the_next_submit() {
+    on_gpu(conformance::update_bind_group_changes_the_next_submit);
+}
+
+#[test]
 fn capabilities_report_raw_vulkan_features() {
     on_gpu(|device| {
         let caps = device.capabilities();
@@ -107,6 +122,17 @@ fn capabilities_report_raw_vulkan_features() {
         assert!(caps.limits.max_bind_groups >= 4);
         assert!(caps.limits.max_storage_buffer_binding_size >= 128 << 20);
         let subgroups = caps.subgroups.expect("Vulkan 1.3 reports subgroup sizes");
+        println!(
+            "bindless: {}, binding array elements: {}, samplers: {}",
+            caps.bindless,
+            caps.limits.max_binding_array_elements,
+            caps.limits.max_binding_array_sampler_elements
+        );
+        if caps.adapter_name.contains("B580") || caps.adapter_name.contains("llvmpipe") {
+            assert!(caps.bindless, "descriptor indexing");
+            assert!(caps.limits.max_binding_array_elements >= 1 << 16);
+            assert!(caps.limits.max_binding_array_sampler_elements >= 2);
+        }
         assert!(subgroups.min <= subgroups.max);
         if caps.adapter_name.contains("B580") {
             assert!(caps.multi_draw_indirect && caps.draw_indirect_count);

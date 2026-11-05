@@ -67,6 +67,13 @@ pub trait Backend: Send + Sync {
         groups: &[BindGroupLayoutHandle],
     ) -> Result<PipelineLayoutHandle>;
     fn create_bind_group(&mut self, desc: &BindGroupDesc) -> Result<BindGroupHandle>;
+    /// Rewrites slots of binding arrays in an existing group. Visible to the next `submit`; a slot
+    /// must not be rewritten while submitted work may still read it.
+    fn update_bind_group(
+        &mut self,
+        group: BindGroupHandle,
+        writes: &[BindGroupWrite],
+    ) -> Result<()>;
     fn create_compute_pipeline(
         &mut self,
         desc: &ComputePipelineDesc,
@@ -117,6 +124,13 @@ impl Device {
     #[cfg(feature = "webgpu")]
     pub async fn webgpu() -> Result<Self> {
         Ok(Device::new(Box::new(WgpuBackend::new().await?)))
+    }
+
+    /// As `webgpu`, plus binding arrays (`bindless`) when the adapter has them, which only
+    /// native adapters do.
+    #[cfg(feature = "webgpu")]
+    pub async fn webgpu_native_extended() -> Result<Self> {
+        Ok(Device::new(Box::new(WgpuBackend::new_extended().await?)))
     }
 
     /// Native Vulkan 1.3 on the preferred device: discrete, integrated, then CPU;

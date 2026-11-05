@@ -16,9 +16,10 @@ pub struct NullBackend {
     views: Pool<TextureViewDesc>,
     samplers: Pool<()>,
     shaders: Pool<()>,
-    bind_group_layouts: Pool<()>,
+    bind_group_layouts: Pool<Vec<BindGroupLayoutEntry>>,
     pipeline_layouts: Pool<()>,
-    bind_groups: Pool<()>,
+    /// The layout entries of each group.
+    bind_groups: Pool<Vec<BindGroupLayoutEntry>>,
     compute_pipelines: Pool<()>,
     render_pipelines: Pool<()>,
     query_sets: Pool<u32>,
@@ -27,8 +28,13 @@ pub struct NullBackend {
 
 impl NullBackend {
     pub fn new() -> Self {
+        Self::with_capabilities(Capabilities::baseline(BackendKind::Null, "null"))
+    }
+
+    /// A null backend that reports and validates against `caps`.
+    pub fn with_capabilities(caps: Capabilities) -> Self {
         NullBackend {
-            caps: Capabilities::baseline(BackendKind::Null, "null"),
+            caps,
             buffers: Pool::new("buffer"),
             textures: Pool::new("texture"),
             views: Pool::new("texture view"),
@@ -116,9 +122,12 @@ impl Backend for NullBackend {
 
     fn create_bind_group_layout(
         &mut self,
-        _entries: &[BindGroupLayoutEntry],
+        entries: &[BindGroupLayoutEntry],
     ) -> Result<BindGroupLayoutHandle> {
-        Ok(BindGroupLayoutHandle(self.bind_group_layouts.insert(())))
+        validate::check_layout(&self.caps, entries)?;
+        Ok(BindGroupLayoutHandle(
+            self.bind_group_layouts.insert(entries.to_vec()),
+        ))
     }
 
     fn create_pipeline_layout(
@@ -132,15 +141,26 @@ impl Backend for NullBackend {
     }
 
     fn create_bind_group(&mut self, desc: &BindGroupDesc) -> Result<BindGroupHandle> {
-        self.bind_group_layouts.get(desc.layout.0)?;
+        let layout = self.bind_group_layouts.get(desc.layout.0)?;
         for e in &desc.entries {
-            match e.resource {
-                BindingResource::Buffer { buffer, .. } => self.buffers.get(buffer.0).map(drop)?,
-                BindingResource::TextureView(v) => self.views.get(v.0).map(drop)?,
-                BindingResource::Sampler(s) => self.samplers.get(s.0).map(drop)?,
-            }
+            validate::check_binding(layout, e.binding, 0, &e.resource)?;
+            self.check_resource(&e.resource)?;
         }
-        Ok(BindGroupHandle(self.bind_groups.insert(())))
+        let layout = layout.clone();
+        Ok(BindGroupHandle(self.bind_groups.insert(layout)))
+    }
+
+    fn update_bind_group(
+        &mut self,
+        group: BindGroupHandle,
+        writes: &[BindGroupWrite],
+    ) -> Result<()> {
+        let layout = self.bind_groups.get(group.0)?;
+        for w in writes {
+            validate::check_write(layout, w)?;
+            self.check_resource(&w.resource)?;
+        }
+        Ok(())
     }
 
     fn create_compute_pipeline(
@@ -175,9 +195,9 @@ impl Backend for NullBackend {
             TextureViewHandle(h) => self.views.remove(h.0).map(drop),
             SamplerHandle(h) => self.samplers.remove(h.0),
             ShaderHandle(h) => self.shaders.remove(h.0),
-            BindGroupLayoutHandle(h) => self.bind_group_layouts.remove(h.0),
+            BindGroupLayoutHandle(h) => self.bind_group_layouts.remove(h.0).map(drop),
             PipelineLayoutHandle(h) => self.pipeline_layouts.remove(h.0),
-            BindGroupHandle(h) => self.bind_groups.remove(h.0),
+            BindGroupHandle(h) => self.bind_groups.remove(h.0).map(drop),
             ComputePipelineHandle(h) => self.compute_pipelines.remove(h.0),
             RenderPipelineHandle(h) => self.render_pipelines.remove(h.0),
             QuerySetHandle(h) => self.query_sets.remove(h.0).map(drop),
@@ -300,6 +320,21 @@ struct Surface {
 }
 
 impl NullBackend {
+    /// Every handle the resource names exists.
+    fn check_resource(&self, resource: &BindingResource) -> Result<()> {
+        let buffer = |b: BufferHandle| self.buffers.get(b.0).map(drop);
+        let view = |v: &TextureViewHandle| self.views.get(v.0).map(drop);
+        let sampler = |s: &SamplerHandle| self.samplers.get(s.0).map(drop);
+        match resource {
+            BindingResource::Buffer { buffer: b, .. } => buffer(*b),
+            BindingResource::TextureView(v) => view(v),
+            BindingResource::Sampler(s) => sampler(s),
+            BindingResource::BufferArray(a) => a.iter().try_for_each(|b| buffer(b.buffer)),
+            BindingResource::TextureViewArray(a) => a.iter().try_for_each(view),
+            BindingResource::SamplerArray(a) => a.iter().try_for_each(sampler),
+        }
+    }
+
     /// Every handle a command names exists, and buffers have the usage the command needs.
     fn check(&self, command: &Command) -> Result<()> {
         let view = |v: TextureViewHandle| self.views.get(v.0).map(drop);
