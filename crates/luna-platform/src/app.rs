@@ -14,11 +14,23 @@ use crate::{Input, Time, init_logging};
 /// Id of the page canvas the window binds to on the web; without it a canvas is appended to `<body>`.
 pub const CANVAS_ID: &str = "luna-canvas";
 
+/// Title of the window [`PlatformApp::window_attributes`] opens by default.
+pub const DEFAULT_TITLE: &str = "luna";
+
+/// Renames the window: its title bar natively, the page's `document.title` on the web.
+pub fn set_title(window: &Window, title: &str) {
+    window.set_title(title);
+    #[cfg(target_arch = "wasm32")]
+    if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+        document.set_title(title);
+    }
+}
+
 /// A game or engine driven by the platform event loop.
 pub trait PlatformApp: 'static {
     fn window_attributes(&self) -> WindowAttributes {
         Window::default_attributes()
-            .with_title("luna")
+            .with_title(DEFAULT_TITLE)
             .with_inner_size(LogicalSize::new(1280.0, 720.0))
     }
 

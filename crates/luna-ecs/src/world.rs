@@ -14,6 +14,27 @@ pub struct World {
     table_by_ids: HashMap<Box<[ComponentId]>, u32>,
     resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     change_tick: u32,
+    /// Per component id: the log of entities that changed it, while someone tracks it.
+    change_logs: Vec<Option<ChangeLog>>,
+}
+
+/// Entities whose component was inserted, written or removed, oldest first.
+struct ChangeLog {
+    /// Position of `entities[0]` in the whole log since tracking started.
+    start: u64,
+    entities: Vec<Entity>,
+    /// Length at which the oldest entries are dropped.
+    limit: usize,
+}
+
+/// Smallest log length that triggers a trim.
+const MIN_LOG_LIMIT: usize = 4096;
+
+/// Where a reader stopped in one component's change log; see [`World::track_changes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangeCursor {
+    component: ComponentId,
+    next: u64,
 }
 
 impl Default for World {
@@ -61,6 +82,7 @@ impl World {
             table_by_ids: HashMap::new(),
             resources: HashMap::new(),
             change_tick: 0,
+            change_logs: Vec::new(),
         };
         w.table_for(&[]); // table 0 holds entities without components
         w
@@ -215,6 +237,11 @@ impl World {
         let Some(loc) = self.entities.location(e) else {
             return false;
         };
+        if !self.change_logs.is_empty() {
+            for id in self.tables[loc.table as usize].ids.clone() {
+                self.log_change(id, e);
+            }
+        }
         self.remove_row(loc);
         self.entities.free(e);
         true
@@ -303,6 +330,9 @@ impl World {
             unsafe { std::ptr::copy_nonoverlapping(src, col.row_ptr_mut(loc.row as usize), size) };
             col.ticks[loc.row as usize] = tick;
         }
+        for &(id, _) in parts {
+            self.log_change(id, e);
+        }
         true
     }
 
@@ -354,6 +384,7 @@ impl World {
         let ids: Vec<_> = ids.iter().copied().filter(|&c| c != id).collect();
         let target = self.table_for(&ids);
         self.move_entity(e, loc, target);
+        self.log_change(id, e);
         true
     }
 
@@ -380,7 +411,9 @@ impl World {
         let c = table.column_index(id)?;
         let col = &mut table.columns[c];
         col.ticks[loc.row as usize] = tick;
-        Some(col.row_ptr_mut(loc.row as usize))
+        let ptr = col.row_ptr_mut(loc.row as usize);
+        self.log_change(id, e);
+        Some(ptr)
     }
 
     /// Change tick of one component of an entity.
@@ -400,6 +433,85 @@ impl World {
         let p = self.get_raw_mut(e, id)?;
         // SAFETY: as in `get`, and `&mut self` guarantees exclusivity.
         Some(unsafe { &mut *(p as *mut T) })
+    }
+
+    // ---- change logs ----
+
+    /// Starts logging the entities whose `id` component is inserted, written (also through a
+    /// query with write access) or removed, including by despawning; tracking a component again
+    /// keeps its log. Returns a cursor at the log's end for [`World::read_changes`].
+    pub fn track_changes(&mut self, id: ComponentId) -> ChangeCursor {
+        let i = id.0 as usize;
+        if self.change_logs.len() <= i {
+            self.change_logs.resize_with(i + 1, || None);
+        }
+        let log = self.change_logs[i].get_or_insert_with(|| ChangeLog {
+            start: 0,
+            entities: Vec::new(),
+            limit: MIN_LOG_LIMIT,
+        });
+        ChangeCursor {
+            component: id,
+            next: log.start + log.entities.len() as u64,
+        }
+    }
+
+    /// The entities logged for the cursor's component since the cursor, oldest first (an entity
+    /// may repeat; look each one up to see what it holds now), and moves the cursor to the end.
+    /// `None` when the log dropped entries the cursor had not read: the reader missed changes and
+    /// must look at every entity again. A log keeps at least four entries per live entity.
+    pub fn read_changes(&self, cursor: &mut ChangeCursor) -> Option<&[Entity]> {
+        let log = self
+            .change_logs
+            .get(cursor.component.0 as usize)?
+            .as_ref()?;
+        let end = log.start + log.entities.len() as u64;
+        let skipped = cursor.next < log.start;
+        let from = (cursor.next.max(log.start) - log.start) as usize;
+        cursor.next = end;
+        (!skipped).then(|| &log.entities[from.min(log.entities.len())..])
+    }
+
+    /// Appends `e` to the change log of `id` if it is tracked, dropping the older half of the
+    /// log once it outgrows its limit.
+    pub(crate) fn log_change(&mut self, id: ComponentId, e: Entity) {
+        let Some(Some(log)) = self.change_logs.get_mut(id.0 as usize) else {
+            return;
+        };
+        log.entities.push(e);
+        if log.entities.len() <= log.limit {
+            return;
+        }
+        let limit = MIN_LOG_LIMIT.max(4 * self.entity_count());
+        let log = self.change_logs[id.0 as usize].as_mut().unwrap();
+        log.limit = limit;
+        if log.entities.len() > limit {
+            let dropped = log.entities.len() - limit / 2;
+            log.entities.drain(..dropped);
+            log.start += dropped as u64;
+        }
+    }
+
+    /// Logs the rows of `tables` whose `written` columns a query run stamped with `tick`.
+    pub(crate) fn log_stamped(&mut self, tables: &[u32], written: &[ComponentId], tick: u32) {
+        for &id in written {
+            if !matches!(self.change_logs.get(id.0 as usize), Some(Some(_))) {
+                continue;
+            }
+            let mut stamped = vec![];
+            for &t in tables {
+                let table = &self.tables[t as usize];
+                let ticks = &table.column(id).unwrap().ticks;
+                stamped.extend(
+                    (0..table.len())
+                        .filter(|&row| ticks[row] == tick)
+                        .map(|row| table.entities[row]),
+                );
+            }
+            for e in stamped {
+                self.log_change(id, e);
+            }
+        }
     }
 
     // ---- resources ----

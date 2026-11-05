@@ -68,6 +68,15 @@ fn set_occlusion(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({ "enabled": enabled }))
 }
 
+fn set_backface_culling(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let enabled = args
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| CapError::InvalidArgs("`enabled` must be a boolean".into()))?;
+    settings(app).backface_culling = enabled;
+    Ok(json!({ "enabled": enabled }))
+}
+
 fn describe_frame(app: &mut App, _: Value) -> Result<Value, CapError> {
     renderer(app)?.describe_frame().map_err(CapError::Failed)
 }
@@ -281,8 +290,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  `visible_instances` passed the GPU instance cull; `tested_clusters` reached the \
                  cluster test through the BVH traversal; `occluded_instances` / `_nodes` / \
                  `_clusters` were in the frustum (clusters: and the LOD cut) but hidden behind \
-                 closer geometry; `dropped_*` exceeded the per-frame budgets. \
+                 closer geometry; `backfacing_clusters` were in the LOD cut and the frustum but \
+                 faced away from the eye; `dropped_*` exceeded the per-frame budgets. \
                  `uploaded_instances` were written to the GPU this frame (only changed ones), \
+                 `scanned_instances` the instance entities the CPU looked at (only changed ones), \
                  `commands` is the frame's recorded command count. `bindless` tells whether \
                  passes read resources by slot from global binding arrays (Vulkan, native wgpu \
                  with binding arrays) or bind a group per pass. `error` is the last frame's \
@@ -361,6 +372,30 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         set_occlusion,
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            input_schema: json!({
+                "type": "object",
+                "properties": { "enabled": { "type": "boolean" } },
+                "required": ["enabled"],
+            }),
+            idempotent: true,
+            examples: vec![Example::new(
+                json!({ "enabled": false }),
+                "Draw back faces too, e.g. to compare cluster counts",
+            )],
+            ..desc(
+                "render.set_backface_culling",
+                Effects::Mutating,
+                "Set back-face culling",
+                "Turns culling of back-facing clusters and triangles on or off (default on).",
+                "Clusters whose normal cone faces away from the eye are skipped on the GPU and \
+                 back-facing triangles are not rasterized. Closed meshes look the same either \
+                 way; compare `visible_clusters` and `backfacing_clusters` in `render.stats`.",
+            )
+        },
+        set_backface_culling,
     )?;
     ctx.capability(
         CapabilityDesc {

@@ -8,7 +8,7 @@ mod logging;
 mod tasks;
 mod time;
 
-pub use app::{CANVAS_ID, Platform, PlatformApp, PlatformError, run};
+pub use app::{CANVAS_ID, DEFAULT_TITLE, Platform, PlatformApp, PlatformError, run, set_title};
 pub use assets::{AssetError, AssetRequest, AssetResult, Assets};
 pub use input::{Buttons, Input};
 pub use logging::init_logging;
