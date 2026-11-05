@@ -12,7 +12,6 @@ use crate::world::PhysicsWorld;
 
 /// Draws a vehicle constraint (called by `PhysicsWorld::draw_constraints`): the controller's RPM
 /// meter and state text, and per wheel its suspension, basis, wheel and contact.
-#[allow(dead_code)]
 pub(crate) fn draw_vehicle_constraint(
     r: &mut dyn DebugRenderer,
     vehicle: &VehicleConstraint,

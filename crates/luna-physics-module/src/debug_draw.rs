@@ -1,0 +1,457 @@
+//! Physics debug drawing through the renderer's overlay: each frame the enabled parts of the
+//! world (bodies, constraints, contacts, broadphase) are drawn into `luna_renderer::DebugDraw`.
+
+use std::sync::{Arc, Mutex};
+
+use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
+use luna_ecs::World;
+use luna_physics::debug::{
+    Batch, BodyDrawSettings, CastShadow, Color, CullMode, DebugGeometryCache, DebugRenderer,
+    DebugTriangle, DebugVertex, DrawMode, GeometryRef, ShapeColor, SoftBodyConstraintColor,
+};
+use luna_physics::geometry::AABox;
+use luna_physics::math::{Affine3A, RVec3, Vec3A, to_vec3a};
+use luna_renderer::{Camera, DebugBatchId, DebugCull, DebugDraw, DebugDrawVertex, Transform};
+use serde_json::{Map, Value, json};
+
+use crate::Physics;
+
+/// What physics debug drawing shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PhysicsDebugSettings {
+    pub enabled: bool,
+    /// What each body draws (its shape by default).
+    pub bodies: BodyDrawSettings,
+    pub constraints: bool,
+    pub constraint_limits: bool,
+    pub constraint_reference_frames: bool,
+    /// The contact constraints of the last step.
+    pub contacts: bool,
+    /// The bounds of the broadphase tree nodes.
+    pub broad_phase: bool,
+    /// Hide what is behind scene geometry (text is always on top).
+    pub depth_test: bool,
+}
+
+impl Default for PhysicsDebugSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bodies: BodyDrawSettings {
+                draw_shape_wireframe: true,
+                ..BodyDrawSettings::default()
+            },
+            constraints: true,
+            constraint_limits: true,
+            constraint_reference_frames: false,
+            contacts: false,
+            broad_phase: false,
+            depth_test: true,
+        }
+    }
+}
+
+/// Physics debug drawing: its settings and the renderer batches made for it. World data.
+#[derive(Default)]
+pub struct PhysicsDebugDraw {
+    pub settings: PhysicsDebugSettings,
+    cache: DebugGeometryCache,
+    released: Arc<Mutex<Vec<DebugBatchId>>>,
+}
+
+/// A batch in the renderer overlay; dropping the last reference queues it for destruction.
+struct OverlayBatch {
+    id: DebugBatchId,
+    released: Arc<Mutex<Vec<DebugBatchId>>>,
+}
+
+impl Drop for OverlayBatch {
+    fn drop(&mut self) {
+        self.released.lock().unwrap().push(self.id);
+    }
+}
+
+/// Draws into the renderer overlay.
+struct Overlay<'a> {
+    draw: &'a mut DebugDraw,
+    state: &'a mut PhysicsDebugDraw,
+    camera: Option<Vec3A>,
+}
+
+fn v3(p: RVec3) -> glam::Vec3 {
+    to_vec3a(p).into()
+}
+
+impl Overlay<'_> {
+    fn batch(&mut self, vertices: Vec<DebugDrawVertex>, indices: &[u32]) -> Batch {
+        let id = self.draw.create_batch(&vertices, indices);
+        Arc::new(OverlayBatch {
+            id,
+            released: self.state.released.clone(),
+        })
+    }
+}
+
+impl DebugRenderer for Overlay<'_> {
+    fn draw_line(&mut self, from: RVec3, to: RVec3, color: Color) {
+        let depth = self.state.settings.depth_test;
+        self.draw.line(v3(from), v3(to), color.to_array(), depth);
+    }
+
+    fn draw_triangle(&mut self, v1: RVec3, v2: RVec3, v3_: RVec3, color: Color, _: CastShadow) {
+        let depth = self.state.settings.depth_test;
+        self.draw
+            .triangle(v3(v1), v3(v2), v3(v3_), color.to_array(), depth);
+    }
+
+    fn create_triangle_batch(&mut self, triangles: &[DebugTriangle]) -> Batch {
+        let vertices = triangles
+            .iter()
+            .flat_map(|t| t.v)
+            .map(|v| DebugDrawVertex {
+                position: v.position,
+                color: v.color.to_array(),
+            })
+            .collect();
+        let indices: Vec<u32> = (0..3 * triangles.len() as u32).collect();
+        self.batch(vertices, &indices)
+    }
+
+    fn create_triangle_batch_indexed(
+        &mut self,
+        vertices: &[DebugVertex],
+        indices: &[u32],
+    ) -> Batch {
+        let vertices = vertices
+            .iter()
+            .map(|v| DebugDrawVertex {
+                position: v.position,
+                color: v.color.to_array(),
+            })
+            .collect();
+        self.batch(vertices, indices)
+    }
+
+    fn draw_geometry(
+        &mut self,
+        model: &Affine3A,
+        world_bounds: &AABox,
+        lod_scale_sq: f32,
+        color: Color,
+        geometry: &GeometryRef,
+        cull: CullMode,
+        _: CastShadow,
+        mode: DrawMode,
+    ) {
+        let lod = match self.camera {
+            Some(camera) => geometry.lod(camera, world_bounds, lod_scale_sq),
+            None => &geometry.lods[0],
+        };
+        let Some(batch) = lod.batch.downcast_ref::<OverlayBatch>() else {
+            return;
+        };
+        let cull = match cull {
+            CullMode::CullBackFace => DebugCull::Back,
+            CullMode::CullFrontFace => DebugCull::Front,
+            CullMode::Off => DebugCull::None,
+        };
+        let depth = self.state.settings.depth_test;
+        let wireframe = mode == DrawMode::Wireframe;
+        let m = glam::Mat4::from(*model);
+        self.draw
+            .draw_batch(batch.id, m, color.to_array(), cull, wireframe, depth);
+    }
+
+    fn draw_text_3d(&mut self, position: RVec3, text: &str, color: Color, height: f32) {
+        self.draw.text(v3(position), text, color.to_array(), height);
+    }
+
+    fn geometry_cache(&mut self) -> &mut DebugGeometryCache {
+        &mut self.state.cache
+    }
+}
+
+/// The position of the active camera, for choosing levels of detail.
+fn camera_position(world: &mut World) -> Option<Vec3A> {
+    let mut eye = None;
+    world
+        .query::<(&Transform, &Camera)>()
+        .for_each(world, |(t, c)| {
+            if eye.is_none() && c.active != 0 {
+                eye = Some(Vec3A::from_array(t.translation));
+            }
+        });
+    eye
+}
+
+/// `PostUpdate`, after sync-out: draws what the settings ask for into the renderer overlay.
+/// Without the renderer (no `DebugDraw`) or while disabled it does nothing; turning it off
+/// releases the overlay batches it made.
+pub fn debug_draw(world: &mut World) {
+    let Some(state) = world.resource_mut::<PhysicsDebugDraw>() else {
+        return;
+    };
+    if !state.settings.enabled {
+        // Dropping the cached geometry releases its batches.
+        state.cache = DebugGeometryCache::new();
+        let released: Vec<_> = state.released.lock().unwrap().drain(..).collect();
+        if let Some(draw) = world.resource_mut::<DebugDraw>() {
+            released.into_iter().for_each(|id| draw.destroy_batch(id));
+        }
+        return;
+    }
+    if world.resource::<DebugDraw>().is_none() || world.resource::<Physics>().is_none() {
+        return;
+    }
+    let camera = camera_position(world);
+    let mut state = world.remove_resource::<PhysicsDebugDraw>().unwrap();
+    let mut draw = world.remove_resource::<DebugDraw>().unwrap();
+    let physics = world.remove_resource::<Physics>().unwrap();
+    let s = state.settings;
+    let w = &physics.world;
+    let mut r = Overlay {
+        draw: &mut draw,
+        state: &mut state,
+        camera,
+    };
+    w.draw_bodies(&s.bodies, &mut r, None);
+    if s.constraints {
+        w.draw_constraints(&mut r);
+    }
+    if s.constraint_limits {
+        w.draw_constraint_limits(&mut r);
+    }
+    if s.constraint_reference_frames {
+        w.draw_constraint_reference_frame(&mut r);
+    }
+    if s.contacts {
+        w.draw_contact_manifolds(&mut r);
+    }
+    if s.broad_phase {
+        w.draw_broad_phase(&mut r, false);
+    }
+    r.next_frame();
+    for id in state.released.lock().unwrap().drain(..) {
+        draw.destroy_batch(id);
+    }
+    world.insert_resource(physics);
+    world.insert_resource(draw);
+    world.insert_resource(state);
+}
+
+/// Boolean settings by their name in `physics.debug_draw`.
+type Flag = (&'static str, fn(&mut PhysicsDebugSettings) -> &mut bool);
+
+const FLAGS: &[Flag] = &[
+    ("enabled", |s| &mut s.enabled),
+    ("shapes", |s| &mut s.bodies.draw_shape),
+    ("wireframe", |s| &mut s.bodies.draw_shape_wireframe),
+    ("bounding_boxes", |s| &mut s.bodies.draw_bounding_box),
+    ("center_of_mass", |s| {
+        &mut s.bodies.draw_center_of_mass_transform
+    }),
+    ("world_transform", |s| &mut s.bodies.draw_world_transform),
+    ("velocity", |s| &mut s.bodies.draw_velocity),
+    ("mass_and_inertia", |s| &mut s.bodies.draw_mass_and_inertia),
+    ("sleep_stats", |s| &mut s.bodies.draw_sleep_stats),
+    ("support_function", |s| {
+        &mut s.bodies.draw_get_support_function
+    }),
+    ("support_direction", |s| {
+        &mut s.bodies.draw_support_direction
+    }),
+    ("supporting_face", |s| {
+        &mut s.bodies.draw_get_supporting_face
+    }),
+    ("soft_body_vertices", |s| {
+        &mut s.bodies.draw_soft_body_vertices
+    }),
+    ("soft_body_vertex_velocities", |s| {
+        &mut s.bodies.draw_soft_body_vertex_velocities
+    }),
+    ("soft_body_edge_constraints", |s| {
+        &mut s.bodies.draw_soft_body_edge_constraints
+    }),
+    ("soft_body_bend_constraints", |s| {
+        &mut s.bodies.draw_soft_body_bend_constraints
+    }),
+    ("soft_body_volume_constraints", |s| {
+        &mut s.bodies.draw_soft_body_volume_constraints
+    }),
+    ("soft_body_skin_constraints", |s| {
+        &mut s.bodies.draw_soft_body_skin_constraints
+    }),
+    ("soft_body_lra_constraints", |s| {
+        &mut s.bodies.draw_soft_body_lra_constraints
+    }),
+    ("soft_body_rods", |s| &mut s.bodies.draw_soft_body_rods),
+    ("soft_body_rod_states", |s| {
+        &mut s.bodies.draw_soft_body_rod_states
+    }),
+    ("soft_body_rod_bend_twist_constraints", |s| {
+        &mut s.bodies.draw_soft_body_rod_bend_twist_constraints
+    }),
+    ("soft_body_predicted_bounds", |s| {
+        &mut s.bodies.draw_soft_body_predicted_bounds
+    }),
+    ("constraints", |s| &mut s.constraints),
+    ("constraint_limits", |s| &mut s.constraint_limits),
+    ("constraint_reference_frames", |s| {
+        &mut s.constraint_reference_frames
+    }),
+    ("contacts", |s| &mut s.contacts),
+    ("broad_phase", |s| &mut s.broad_phase),
+    ("depth_test", |s| &mut s.depth_test),
+];
+
+const SHAPE_COLORS: [(&str, ShapeColor); 6] = [
+    ("instance", ShapeColor::InstanceColor),
+    ("shape_type", ShapeColor::ShapeTypeColor),
+    ("motion_type", ShapeColor::MotionTypeColor),
+    ("sleep", ShapeColor::SleepColor),
+    ("island", ShapeColor::IslandColor),
+    ("material", ShapeColor::MaterialColor),
+];
+
+const CONSTRAINT_COLORS: [(&str, SoftBodyConstraintColor); 3] = [
+    ("type", SoftBodyConstraintColor::ConstraintType),
+    ("group", SoftBodyConstraintColor::ConstraintGroup),
+    ("order", SoftBodyConstraintColor::ConstraintOrder),
+];
+
+fn name_of<T: PartialEq + Copy>(table: &[(&'static str, T)], v: T) -> &'static str {
+    table.iter().find(|e| e.1 == v).map_or("", |e| e.0)
+}
+
+/// The settings as `physics.debug_draw` reports them.
+pub fn settings_json(s: &PhysicsDebugSettings) -> Value {
+    let mut copy = *s;
+    let mut map = Map::new();
+    for (name, flag) in FLAGS {
+        map.insert((*name).into(), json!(*flag(&mut copy)));
+    }
+    map.insert(
+        "shape_color".into(),
+        json!(name_of(&SHAPE_COLORS, s.bodies.draw_shape_color)),
+    );
+    map.insert(
+        "soft_body_constraint_color".into(),
+        json!(name_of(
+            &CONSTRAINT_COLORS,
+            s.bodies.draw_soft_body_constraint_color
+        )),
+    );
+    Value::Object(map)
+}
+
+fn shape_color_names() -> Vec<&'static str> {
+    SHAPE_COLORS.iter().map(|c| c.0).collect()
+}
+
+fn constraint_color_names() -> Vec<&'static str> {
+    CONSTRAINT_COLORS.iter().map(|c| c.0).collect()
+}
+
+/// `s` with the fields of `args` applied; an unknown field or a wrong value is an error and
+/// changes nothing.
+pub fn apply_settings(
+    s: &PhysicsDebugSettings,
+    args: &Value,
+) -> Result<PhysicsDebugSettings, String> {
+    let empty = Map::new();
+    let args = match args {
+        Value::Null => &empty,
+        Value::Object(m) => m,
+        _ => return Err("the settings must be an object".into()),
+    };
+    let mut out = *s;
+    for (key, value) in args {
+        if let Some((_, flag)) = FLAGS.iter().find(|f| f.0 == key) {
+            *flag(&mut out) = value
+                .as_bool()
+                .ok_or_else(|| format!("`{key}` must be true or false"))?;
+        } else if key == "shape_color" || key == "soft_body_constraint_color" {
+            let name = value.as_str().unwrap_or_default();
+            let bad = |names: Vec<&str>| format!("`{key}` must be one of {}", names.join(", "));
+            if key == "shape_color" {
+                out.bodies.draw_shape_color = SHAPE_COLORS
+                    .iter()
+                    .find(|c| c.0 == name)
+                    .ok_or_else(|| bad(shape_color_names()))?
+                    .1;
+            } else {
+                out.bodies.draw_soft_body_constraint_color = CONSTRAINT_COLORS
+                    .iter()
+                    .find(|c| c.0 == name)
+                    .ok_or_else(|| bad(constraint_color_names()))?
+                    .1;
+            }
+        } else {
+            return Err(format!("unknown debug draw setting `{key}`"));
+        }
+    }
+    Ok(out)
+}
+
+fn set_debug_draw(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let state = app
+        .world
+        .resource_mut::<PhysicsDebugDraw>()
+        .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))?;
+    state.settings = apply_settings(&state.settings, &args).map_err(CapError::InvalidArgs)?;
+    Ok(settings_json(&state.settings))
+}
+
+pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+    let mut properties = Map::new();
+    for (name, _) in FLAGS {
+        properties.insert((*name).into(), json!({"type": "boolean"}));
+    }
+    properties.insert(
+        "shape_color".into(),
+        json!({"enum": shape_color_names(), "description": "How body shapes are colored (default motion_type)."}),
+    );
+    properties.insert(
+        "soft_body_constraint_color".into(),
+        json!({"enum": constraint_color_names(), "description": "How soft body constraints are colored (default type)."}),
+    );
+    ctx.capability(
+        CapabilityDesc {
+            title: "Physics debug drawing".into(),
+            summary: "Draw bodies, constraints, contacts and the broadphase over the scene.".into(),
+            description: "Turns physics debug drawing on or off and picks what it shows; \
+                 fields left out keep their value and `{}` reads the settings. Shapes, \
+                 bounding boxes, transforms, velocities, mass and inertia, sleep state and \
+                 every soft body part can be drawn per body; constraints with their limits \
+                 and reference frames; the contacts of the last step; and the broadphase \
+                 tree bounds. It draws into the renderer's debug overlay each frame, depth \
+                 tested against the scene unless `depth_test` is false."
+                .into(),
+            keywords: vec![
+                "physics".into(),
+                "debug".into(),
+                "draw".into(),
+                "overlay".into(),
+                "wireframe".into(),
+                "visualize".into(),
+            ],
+            docs: vec!["doc:design/physics.md#implementation-notes-debug-rendering".into()],
+            input_schema: json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": properties,
+            }),
+            idempotent: true,
+            examples: vec![
+                Example::new(json!({"enabled": true}), "show body wireframes and constraints"),
+                Example::new(
+                    json!({"enabled": true, "contacts": true, "velocity": true, "depth_test": false}),
+                    "contacts and velocities, visible through walls",
+                ),
+                Example::new(json!({"enabled": false}), "turn it off"),
+            ],
+            ..CapabilityDesc::new("physics.debug_draw", Effects::Mutating)
+        },
+        set_debug_draw,
+    )
+}

@@ -31,12 +31,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub use bodies::{BodyDrawFilter, BodyDrawSettings, ShapeColor, SoftBodyConstraintColor};
+pub use character::CharacterVirtualDrawSettings;
 pub use recorder::{
     DebugRendererPlayback, DebugRendererRecorder, GeometryBlob, LineBlob, RecordedFrame, TextBlob,
     TriangleBlob,
 };
 pub use shapes::{draw_shape, draw_shape_get_support_function, draw_shape_get_supporting_face};
 pub use simple::{DebugRendererSimple, SimpleRenderer};
+pub use skeleton::SkeletonPoseDrawSettings;
 
 use crate::geometry::{AABox, OrientedBox, Plane};
 use crate::math::{
