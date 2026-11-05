@@ -177,3 +177,79 @@ fn physics_calls_fail_until_the_module_is_added() {
     assert_eq!(unsafe { luna_physics_stats(app, &mut s) }, LUNA_OK);
     unsafe { luna_app_destroy(app) };
 }
+
+#[test]
+fn a_shape_cast_from_c_reports_the_first_body_in_the_way() {
+    let app = App::with_physics();
+    let g = ground(&app);
+    let mut cast = LunaPhysicsShapeCast {
+        shape: LUNA_SHAPE_SPHERE,
+        size: [0.5, 0.0, 0.0],
+        position: [1.0, 5.0, 0.0],
+        rotation: [0.0; 4],
+        direction: [0.0, -10.0, 0.0],
+    };
+    let mut hit = LunaPhysicsShapeCastHit::default();
+    assert_eq!(
+        unsafe { luna_physics_shape_cast(app.0, &cast, &mut hit) },
+        LUNA_OK
+    );
+    assert_eq!((hit.hit, hit.entity), (1, g));
+    assert!((hit.fraction - 0.45).abs() < 1e-3, "{hit:?}");
+    assert!(hit.point[1].abs() < 1e-3 && (hit.normal[1] - 1.0).abs() < 1e-3);
+    cast.direction = [0.0, 10.0, 0.0];
+    assert_eq!(
+        unsafe { luna_physics_shape_cast(app.0, &cast, &mut hit) },
+        LUNA_OK
+    );
+    assert_eq!(hit.hit, 0);
+    cast.direction = [0.0; 3];
+    assert_eq!(
+        unsafe { luna_physics_shape_cast(app.0, &cast, &mut hit) },
+        LUNA_ERR_INVALID
+    );
+    cast.shape = 9;
+    cast.direction = [0.0, -1.0, 0.0];
+    assert_eq!(
+        unsafe { luna_physics_shape_cast(app.0, &cast, &mut hit) },
+        LUNA_ERR_INVALID
+    );
+}
+
+#[test]
+fn get_body_from_c_reads_the_live_body() {
+    let app = App::with_physics();
+    let g = ground(&app);
+    let ball = app
+        .create(body(
+            LUNA_SHAPE_SPHERE,
+            [0.5, 0.0, 0.0],
+            LUNA_MOTION_DYNAMIC,
+            [0.0, 3.0, 0.0],
+        ))
+        .unwrap();
+    app.update(10);
+    let mut info = LunaPhysicsBodyInfo::default();
+    assert_eq!(
+        unsafe { luna_physics_get_body(app.0, ball, &mut info) },
+        LUNA_OK
+    );
+    assert_eq!(info.motion_type, LUNA_MOTION_DYNAMIC);
+    assert_eq!((info.active, info.layer, info.allowed_dofs), (1, 1, 63));
+    assert!(
+        info.position[1] < 3.0 && info.linear_velocity[1] < -1.0,
+        "{info:?}"
+    );
+    // A 0.5 m sphere at 1000 kg/m³.
+    assert!((info.mass - 523.6).abs() < 0.1, "{info:?}");
+    assert_eq!(
+        unsafe { luna_physics_get_body(app.0, g, &mut info) },
+        LUNA_OK
+    );
+    assert_eq!((info.motion_type, info.mass), (LUNA_MOTION_STATIC, 0.0));
+    assert_eq!(unsafe { luna_physics_remove_body(app.0, ball) }, LUNA_OK);
+    assert_eq!(
+        unsafe { luna_physics_get_body(app.0, ball, &mut info) },
+        LUNA_ERR_NOT_FOUND
+    );
+}

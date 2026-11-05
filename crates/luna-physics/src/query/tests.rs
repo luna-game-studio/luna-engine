@@ -36,6 +36,114 @@ fn to_r(v: Vec3A) -> RVec3 {
     to_rvec3(v)
 }
 
+/// A body whose shape is a compound of a box, a scaled sphere and a box with an offset center of
+/// mass; returns the body, the leaf shapes and the leaves' world transforms.
+fn body_with_decorated_compound(w: &mut PhysicsWorld) -> (BodyId, [ShapeRef; 3], [Affine3A; 3]) {
+    use crate::shape::{
+        BoxShape, CompoundShapeSettings, OffsetCenterOfMassShape, ScaledShape,
+        StaticCompoundShapeSettings,
+    };
+    let leaves: [ShapeRef; 3] = [
+        Arc::new(BoxShape::new(Vec3A::new(0.5, 1.0, 1.5), 0.05)),
+        Arc::new(SphereShape::new(0.5)),
+        Arc::new(BoxShape::new(Vec3A::splat(0.25), 0.05)),
+    ];
+    let children: [ShapeRef; 3] = [
+        leaves[0].clone(),
+        Arc::new(ScaledShape::new(leaves[1].clone(), Vec3A::splat(2.0))),
+        Arc::new(OffsetCenterOfMassShape::new(
+            leaves[2].clone(),
+            Vec3A::new(0.1, 0.2, 0.3),
+        )),
+    ];
+    let positions = [
+        Vec3A::new(-3.0, 0.0, 0.0),
+        Vec3A::new(3.0, 1.0, 0.0),
+        Vec3A::new(0.0, 0.0, 4.0),
+    ];
+    let rotations = [
+        Quat::from_axis_angle(glam::Vec3::Z, 0.3 * PI),
+        Quat::IDENTITY,
+        Quat::from_axis_angle(glam::Vec3::X, 0.2 * PI),
+    ];
+    let mut settings = CompoundShapeSettings::default();
+    for i in 0..3 {
+        settings.add_shape(positions[i], rotations[i], children[i].clone(), 0);
+    }
+    let shape = StaticCompoundShapeSettings(settings).create().unwrap();
+    let (position, rotation) = (
+        Vec3A::new(10.0, 2.0, -5.0),
+        Quat::from_axis_angle(glam::Vec3::Y, 0.4 * PI),
+    );
+    let s = BodyCreationSettings::new(
+        shape,
+        to_r(position),
+        rotation,
+        MotionType::Static,
+        layers::NON_MOVING,
+    );
+    let body = w.create_and_add_body(&s, Activation::DontActivate).unwrap();
+    let body_transform = Affine3A::from_rotation_translation(rotation, position.into());
+    let scales = [Vec3A::ONE, Vec3A::splat(2.0), Vec3A::ONE];
+    let transforms = std::array::from_fn(|i| {
+        body_transform
+            * Affine3A::from_scale_rotation_translation(
+                scales[i].into(),
+                rotations[i],
+                positions[i].into(),
+            )
+    });
+    (body, leaves, transforms)
+}
+
+#[test]
+fn collecting_transformed_shapes_splits_compounds_and_decorators_into_placed_leaves() {
+    let mut w = test_world();
+    let (body, leaves, transforms) = body_with_decorated_compound(&mut w);
+    let collect = |bounds: &AABox| {
+        let mut collector = AllHitCollector::new();
+        w.narrow_phase_query().collect_transformed_shapes(
+            bounds,
+            &mut collector,
+            &NoFilter,
+            &NoFilter,
+            &NoFilter,
+            &DefaultShapeFilter,
+        );
+        collector.hits
+    };
+
+    let all = collect(&AABox::biggest());
+    assert_eq!(all.len(), 3);
+    for (leaf, transform) in leaves.iter().zip(&transforms) {
+        let ts = all.iter().find(|ts| Arc::ptr_eq(&ts.shape, leaf)).unwrap();
+        assert_eq!(ts.body_id, body);
+        assert!(ts.world_transform().abs_diff_eq(*transform, 1.0e-5));
+        // The sub shape id of a leaf is the one a ray hit on it reports.
+        let center = transform.transform_point3a(leaf.center_of_mass());
+        let ray = RRayCast::new(to_r(center + Vec3A::new(0.0, 20.0, 0.0)), -40.0 * Vec3A::Y);
+        let mut hit = RayCastResult::default();
+        assert!(
+            w.narrow_phase_query()
+                .cast_ray(&ray, &mut hit, &NoFilter, &NoFilter, &NoFilter)
+        );
+        assert_eq!(hit.sub_shape_id2, ts.sub_shape_id_creator.id());
+        // The direct child of the body's shape for that id, then its leaf.
+        let body_ts = w.body(body).unwrap().transformed_shape();
+        let (child, remainder) = body_ts.sub_shape_transformed_shape(hit.sub_shape_id2);
+        let (leaf_ts, rest) = child.sub_shape_transformed_shape(remainder);
+        let (leaf_again, _) = leaf_ts.sub_shape_transformed_shape(rest);
+        assert!(Arc::ptr_eq(&leaf_again.shape, leaf));
+        assert!(leaf_again.world_transform().abs_diff_eq(*transform, 1.0e-5));
+    }
+
+    // A box around the sphere only.
+    let sphere_center = transforms[1].transform_point3a(Vec3A::ZERO);
+    let near_sphere = collect(&AABox::from_center_radius(sphere_center, 0.5));
+    assert_eq!(near_sphere.len(), 1);
+    assert!(Arc::ptr_eq(&near_sphere[0].shape, &leaves[1]));
+}
+
 #[test]
 fn transformed_shape_places_the_shape_and_answers_rays_normals_and_materials() {
     let half_extents = Vec3A::new(0.5, 1.0, 1.5);
@@ -71,6 +179,7 @@ fn transformed_shape_places_the_shape_and_answers_rays_normals_and_materials() {
         &NoFilter,
         &NoFilter,
         &NoFilter,
+        &DefaultShapeFilter,
     );
     assert_eq!(collector.hits.len(), 1);
     let mut ts = collector.hits.pop().unwrap();

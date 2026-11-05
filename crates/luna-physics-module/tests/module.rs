@@ -3,8 +3,11 @@
 
 use luna_app::App;
 use luna_ecs::Entity;
+use luna_physics_module::luna_physics::body::{AllowedDofs, Body, MotionQuality};
+use luna_physics_module::luna_physics::layers::GroupFilterTable;
 use luna_physics_module::{
-    MotionType, PhysicsBody, PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, Velocity,
+    MotionType, ObjectLayerDesc, Physics, PhysicsBody, PhysicsGroupFilters, PhysicsLayers,
+    PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, Velocity,
 };
 use luna_renderer::Transform;
 
@@ -241,4 +244,202 @@ fn a_rigid_body_with_an_unknown_shape_gets_no_body() {
     app.update();
     assert_eq!(app.world.get::<PhysicsBody>(e).unwrap().id, 0);
     assert_eq!(stat(&mut app, "bodies"), 0);
+}
+
+fn body_id(app: &App, e: Entity) -> u64 {
+    app.world.get::<PhysicsBody>(e).unwrap().id
+}
+
+/// The simulated body of `e`.
+fn with_body<R>(app: &App, e: Entity, f: impl FnOnce(&Body) -> R) -> R {
+    let bits = body_id(app, e);
+    let id = luna_physics_module::luna_physics::body::BodyId::new(bits as u32, (bits >> 32) as u32);
+    f(app
+        .world
+        .resource::<Physics>()
+        .unwrap()
+        .world
+        .body(id)
+        .unwrap())
+}
+
+#[test]
+fn editing_the_rigid_body_of_a_live_body_changes_that_body() {
+    let mut app = app();
+    let b = ball(&mut app, [0.0, 3.0, 0.0]);
+    let filter = app
+        .world
+        .resource_mut::<PhysicsGroupFilters>()
+        .unwrap()
+        .add(std::sync::Arc::new(GroupFilterTable::new(4)));
+    app.update();
+    let id = body_id(&app, b);
+    {
+        let rb = &mut *app.world.get_mut::<RigidBody>(b).unwrap();
+        rb.motion_quality = 1;
+        rb.mass = 7.0;
+        rb.friction = 0.9;
+        rb.restitution = 0.4;
+        rb.linear_damping = 0.3;
+        rb.angular_damping = 0.6;
+        rb.gravity_factor = 0.5;
+        rb.sensor = true;
+        rb.allow_sleeping = false;
+        rb.allowed_dofs = (AllowedDofs::TRANSLATION_X | AllowedDofs::TRANSLATION_Y).0 as u32;
+        rb.group_filter = filter;
+        rb.group_id = 3;
+        rb.sub_group_id = 2;
+        rb.num_velocity_steps_override = 12;
+        rb.num_position_steps_override = 4;
+    }
+    app.update();
+    assert_eq!(body_id(&app, b), id, "the same body, changed in place");
+    with_body(&app, b, |body| {
+        let mp = body.motion_properties().unwrap();
+        assert_eq!(mp.motion_quality(), MotionQuality::LinearCast);
+        assert_eq!(mp.inverse_mass(), 1.0 / 7.0);
+        assert_eq!((body.friction(), body.restitution()), (0.9, 0.4));
+        assert_eq!((mp.linear_damping(), mp.angular_damping()), (0.3, 0.6));
+        assert_eq!(mp.gravity_factor(), 0.5);
+        assert!(body.is_sensor() && !body.allow_sleeping());
+        assert_eq!(
+            mp.allowed_dofs(),
+            AllowedDofs::TRANSLATION_X | AllowedDofs::TRANSLATION_Y
+        );
+        let group = body.collision_group();
+        assert!(group.group_filter.is_some());
+        assert_eq!((group.group_id, group.sub_group_id), (3, 2));
+        assert_eq!(
+            (
+                mp.num_velocity_steps_override(),
+                mp.num_position_steps_override()
+            ),
+            (12, 4)
+        );
+    });
+}
+
+#[test]
+fn a_new_shape_handle_swaps_the_shape_of_the_live_body() {
+    let mut app = app();
+    ground(&mut app);
+    let b = ball(&mut app, [0.0, 0.5, 0.0]);
+    run(&mut app, 30);
+    let id = body_id(&app, b);
+    let big = shape(&mut app, ShapeDesc::Sphere { radius: 1.0 });
+    app.world.get_mut::<RigidBody>(b).unwrap().shape = big;
+    run(&mut app, 120);
+    assert_eq!(body_id(&app, b), id);
+    let expected = app
+        .world
+        .resource::<PhysicsShapes>()
+        .unwrap()
+        .get(big)
+        .unwrap()
+        .clone();
+    with_body(&app, b, |body| {
+        assert!(std::sync::Arc::ptr_eq(body.shape(), &expected));
+        // A sphere of radius 1 at 1000 kg/m³.
+        let mass = 1.0 / body.motion_properties().unwrap().inverse_mass();
+        assert!((mass - 4188.79).abs() < 1.0, "mass {mass}");
+    });
+    assert!(
+        (y(&app, b) - 1.0).abs() < 0.03,
+        "rests on its new radius: {}",
+        y(&app, b)
+    );
+}
+
+#[test]
+fn changing_the_motion_type_lets_a_static_body_fall_and_freezes_a_dynamic_one() {
+    let mut app = app();
+    let s = shape(&mut app, ShapeDesc::Sphere { radius: 0.5 });
+    let frozen = app.world.spawn((
+        Transform::from_translation([0.0, 10.0, 0.0]),
+        RigidBody::new(s, MotionType::Static),
+    ));
+    let falling = ball(&mut app, [5.0, 10.0, 0.0]);
+    run(&mut app, 10);
+    for (e, motion) in [(frozen, MotionType::Dynamic), (falling, MotionType::Static)] {
+        let rb = &mut *app.world.get_mut::<RigidBody>(e).unwrap();
+        rb.motion_type = motion as u32;
+        rb.layer = RigidBody::new(0, motion).layer;
+    }
+    run(&mut app, 30);
+    assert!(y(&app, frozen) < 9.0, "now falls: {}", y(&app, frozen));
+    let y_static = y(&app, falling);
+    run(&mut app, 30);
+    assert_eq!(y(&app, falling), y_static, "now static");
+    with_body(&app, frozen, |b| assert!(b.is_dynamic()));
+    with_body(&app, falling, |b| assert!(b.is_static()));
+}
+
+#[test]
+fn an_edit_the_body_cannot_take_leaves_it_as_it_was() {
+    let mut app = app();
+    let b = ball(&mut app, [0.0, 3.0, 0.0]);
+    app.update();
+    // A moving body in the static-only layer, then an unknown shape.
+    app.world.get_mut::<RigidBody>(b).unwrap().layer = luna_physics_module::LAYER_NON_MOVING;
+    app.update();
+    app.world.get_mut::<RigidBody>(b).unwrap().shape = 99;
+    app.update();
+    with_body(&app, b, |body| {
+        assert_eq!(
+            body.object_layer() as u32,
+            luna_physics_module::LAYER_MOVING
+        );
+        assert!(body.is_dynamic());
+    });
+    assert!(y(&app, b) < 3.0, "still falling");
+}
+
+#[test]
+fn object_layers_from_the_physics_layers_resource_decide_what_collides() {
+    // 0 ground (static only), 1 moving, 2 ghosts: moving bodies that pass through the ground.
+    let mut app = App::new();
+    app.world.insert_resource(PhysicsLayers {
+        layers: vec![
+            ObjectLayerDesc {
+                broad_phase: 0,
+                static_only: true,
+            },
+            ObjectLayerDesc {
+                broad_phase: 1,
+                static_only: false,
+            },
+            ObjectLayerDesc {
+                broad_phase: 1,
+                static_only: false,
+            },
+        ],
+        collide: vec![[1, 0], [1, 1], [1, 2], [2, 2]],
+    });
+    app.add_module(PhysicsModule).unwrap();
+    ground(&mut app);
+    let solid = ball(&mut app, [0.0, 2.0, 0.0]);
+    let ghost = ball(&mut app, [3.0, 2.0, 0.0]);
+    app.world.get_mut::<RigidBody>(ghost).unwrap().layer = 2;
+    run(&mut app, 120);
+    assert!(
+        (y(&app, solid) - 0.5).abs() < 0.03,
+        "rests: {}",
+        y(&app, solid)
+    );
+    assert!(y(&app, ghost) < -5.0, "fell through: {}", y(&app, ghost));
+    with_body(&app, ghost, |b| assert_eq!(b.object_layer() as u32, 2));
+}
+
+#[test]
+fn bad_physics_layers_keep_the_default_layers() {
+    let mut app = App::new();
+    app.world.insert_resource(PhysicsLayers {
+        layers: Vec::new(),
+        collide: vec![[0, 5]],
+    });
+    app.add_module(PhysicsModule).unwrap();
+    ground(&mut app);
+    let b = ball(&mut app, [0.0, 2.0, 0.0]);
+    run(&mut app, 120);
+    assert!((y(&app, b) - 0.5).abs() < 0.03);
 }

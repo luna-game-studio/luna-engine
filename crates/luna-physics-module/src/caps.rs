@@ -7,8 +7,8 @@ use luna_renderer::Transform;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    LAYER_MOVING, LAYER_NON_MOVING, MotionType, Physics, RigidBody, ShapeDesc, Velocity,
-    apply_impulse, remove_body, spawn_body, sync_in, sync_out,
+    LAYER_MOVING, LAYER_NON_MOVING, MotionType, NO_GROUP_FILTER, Physics, RigidBody, ShapeDesc,
+    Velocity, apply_impulse, body_info, remove_body, spawn_body, sync_in, sync_out,
 };
 
 fn physics(app: &mut App) -> Result<&mut Physics, CapError> {
@@ -54,6 +54,16 @@ fn number(args: &Value, key: &str, default: f32) -> Result<f32, CapError> {
             .filter(|f| f.is_finite() && *f >= 0.0)
             .map(|f| f as f32)
             .ok_or_else(|| invalid(format!("`{key}` must be a number >= 0"))),
+    }
+}
+
+fn integer(args: &Value, key: &str, default: u32) -> Result<u32, CapError> {
+    match args.get(key) {
+        None => Ok(default),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| invalid(format!("`{key}` must be an integer >= 0"))),
     }
 }
 
@@ -171,18 +181,25 @@ fn create_body(app: &mut App, args: Value) -> Result<Value, CapError> {
         Some(Some("linear_cast")) => 1,
         _ => return Err(invalid("`motion_quality` must be discrete or linear_cast")),
     };
-    if let Some(layer) = args.get("layer") {
-        body.layer = layer
-            .as_u64()
-            .filter(|&l| l == LAYER_MOVING as u64 || (l == 0 && motion == MotionType::Static))
-            .ok_or_else(|| invalid("`layer` must be 1, or 0 for static bodies"))?
-            as u32;
+    body.layer = integer(&args, "layer", body.layer)?;
+    if !physics(app)?.layers().allows(body.layer, motion) {
+        return Err(invalid(
+            "`layer` must be an object layer that allows the motion type (by default 1, or 0 \
+             for static bodies)",
+        ));
     }
     body.mass = number(&args, "mass", 0.0)?;
     body.friction = number(&args, "friction", body.friction)?;
     body.restitution = number(&args, "restitution", body.restitution)?;
     body.gravity_factor = number(&args, "gravity_factor", body.gravity_factor)?;
     body.sensor = boolean(&args, "sensor", false)?;
+    body.allow_sleeping = boolean(&args, "allow_sleeping", body.allow_sleeping)?;
+    body.allowed_dofs = integer(&args, "allowed_dofs", body.allowed_dofs)?;
+    body.group_filter = integer(&args, "group_filter", NO_GROUP_FILTER)?;
+    body.group_id = integer(&args, "group_id", body.group_id)?;
+    body.sub_group_id = integer(&args, "sub_group_id", body.sub_group_id)?;
+    body.num_velocity_steps_override = integer(&args, "num_velocity_steps_override", 0)?;
+    body.num_position_steps_override = integer(&args, "num_position_steps_override", 0)?;
     let rotation = rotation_arg(&args)?;
     let transform = Transform {
         translation: floats(&args, "position", [0.0; 3])?,
@@ -215,6 +232,66 @@ fn raycast(app: &mut App, args: Value) -> Result<Value, CapError> {
             "normal": h.normal,
         }),
     })
+}
+
+fn shape_cast(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let shape = shape_arg(args.get("shape"))?.create().map_err(invalid)?;
+    let position = Vec3A::from_array(floats(&args, "position", [0.0; 3])?);
+    let rotation = rotation_arg(&args)?;
+    let direction = vec3(&args, "direction")?;
+    if direction.length_squared() == 0.0 {
+        return Err(invalid("`direction` must not be zero"));
+    }
+    Ok(
+        match physics(app)?.shape_cast(&shape, position, rotation, direction) {
+            None => json!({ "hit": false }),
+            Some(h) => json!({
+                "hit": true,
+                "entity": h.entity.to_bits(),
+                "fraction": h.fraction,
+                "distance": h.distance,
+                "point": h.point,
+                "normal": h.normal,
+                "penetration_depth": h.penetration_depth,
+            }),
+        },
+    )
+}
+
+fn get_body(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let e = entity_arg(&args)?;
+    physics(app)?;
+    let b = body_info(&app.world, e).map_err(invalid)?;
+    let motion = ["static", "kinematic", "dynamic"][b.motion_type as usize];
+    let quality = ["discrete", "linear_cast"][b.motion_quality as usize];
+    Ok(json!({
+        "entity": e.to_bits(),
+        "body": b.body,
+        "shape": b.shape,
+        "motion_type": motion,
+        "motion_quality": quality,
+        "layer": b.layer,
+        "active": b.active,
+        "sensor": b.sensor,
+        "position": b.position,
+        "rotation": b.rotation,
+        "linear_velocity": b.linear_velocity,
+        "angular_velocity": b.angular_velocity,
+        "mass": b.mass,
+        "friction": b.friction,
+        "restitution": b.restitution,
+        "gravity_factor": b.gravity_factor,
+        "linear_damping": b.linear_damping,
+        "angular_damping": b.angular_damping,
+        "allow_sleeping": b.allow_sleeping,
+        "allowed_dofs": b.allowed_dofs,
+        "group_id": b.group_id,
+        "sub_group_id": b.sub_group_id,
+        "num_velocity_steps_override": b.num_velocity_steps_override,
+        "num_position_steps_override": b.num_position_steps_override,
+        "bounds_min": b.bounds_min,
+        "bounds_max": b.bounds_max,
+    }))
 }
 
 fn overlap(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -432,12 +509,19 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "Quaternion [x, y, z, w] (default identity)."},
                     "linear_velocity": vec3_schema("m/s"),
                     "angular_velocity": vec3_schema("rad/s"),
-                    "layer": {"type": "integer", "enum": [LAYER_NON_MOVING, LAYER_MOVING], "description": "0 non-moving (static only, default for static), 1 moving (default otherwise)."},
+                    "layer": {"type": "integer", "minimum": 0, "description": format!("Object layer; by default {LAYER_NON_MOVING} non-moving (static only, default for static) and {LAYER_MOVING} moving (default otherwise).")},
                     "mass": {"type": "number", "minimum": 0, "description": "kg; 0 or absent uses density 1000 kg/m³."},
                     "friction": {"type": "number", "minimum": 0, "default": 0.2},
                     "restitution": {"type": "number", "minimum": 0, "default": 0.0},
                     "gravity_factor": {"type": "number", "minimum": 0, "default": 1.0},
                     "sensor": {"type": "boolean", "default": false, "description": "Detects contacts without colliding."},
+                    "allow_sleeping": {"type": "boolean", "default": true},
+                    "allowed_dofs": {"type": "integer", "minimum": 1, "maximum": 63, "default": 63, "description": "Bits 0-2 translation X, Y, Z, bits 3-5 rotation X, Y, Z; 35 keeps a body in the XY plane."},
+                    "group_filter": {"type": "integer", "minimum": 0, "description": "Handle of a collision group filter the application registered (PhysicsGroupFilters); default none."},
+                    "group_id": {"type": "integer", "minimum": 0, "description": "Collision group the filter is asked about."},
+                    "sub_group_id": {"type": "integer", "minimum": 0},
+                    "num_velocity_steps_override": {"type": "integer", "minimum": 0, "maximum": 255, "default": 0, "description": "Solver velocity iterations of an island this body touches; 0 uses the settings."},
+                    "num_position_steps_override": {"type": "integer", "minimum": 0, "maximum": 255, "default": 0},
                 },
             }),
             output_schema: Some(json!({"type": "object", "properties": {"entity": {"type": "integer"}, "shape": {"type": "integer"}}})),
@@ -452,9 +536,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Create body",
                 "Spawn an entity with a rigid body (box, sphere, capsule, cylinder) and return its id.",
                 "The entity gets `Transform`, `RigidBody`, `PhysicsBody` and `Velocity`; the body \
-                 exists when the call returns. Moving bodies collide with everything, static \
-                 bodies only with moving ones. In the demo the new entity is drawn as a box or \
-                 sphere.",
+                 exists when the call returns. With the default layers moving bodies collide with \
+                 everything, static bodies only with moving ones. Editing the entity's \
+                 `RigidBody` later changes the body. In the demo the new entity is drawn as a \
+                 box or sphere.",
             )
         },
         create_body,
@@ -484,6 +569,69 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         raycast,
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            keywords: vec!["physics".into(), "sweep".into(), "shape cast".into(), "will it fit".into(), "move".into(), "hit".into()],
+            input_schema: json!({
+                "type": "object",
+                "required": ["shape", "direction"],
+                "properties": {
+                    "shape": shape_schema(),
+                    "position": vec3_schema("Start position of the shape (default origin)."),
+                    "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "Rotation of `shape`, quaternion [x, y, z, w]."},
+                    "direction": vec3_schema("Sweep, meters: its length is how far the shape moves."),
+                },
+            }),
+            output_schema: Some(json!({"type": "object", "properties": {"hit": {"type": "boolean"}, "entity": {"type": "integer"}, "fraction": {"type": "number"}, "distance": {"type": "number"}, "point": {"type": "array"}, "normal": {"type": "array"}, "penetration_depth": {"type": "number"}}})),
+            idempotent: true,
+            examples: vec![Example::new(
+                json!({"shape": {"kind": "sphere", "radius": 0.25}, "position": [0.0, 10.0, 0.0], "direction": [0.0, -20.0, 0.0]}),
+                "sweep a ball shape down and see what it lands on",
+            )],
+            ..desc(
+                "physics.shape_cast",
+                Effects::ReadOnly,
+                "Shape cast",
+                "Sweep a shape along a direction and report the first body it touches.",
+                "`fraction` is the part of `direction` done at the hit (the shape's position \
+                 there is position + fraction * direction), `point` and `normal` are on the body \
+                 that was hit. A shape that starts inside a body hits it at fraction 0 with \
+                 its deepest `penetration_depth`. Returns `{hit: false}` when nothing is in the \
+                 way.",
+            )
+        },
+        shape_cast,
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            keywords: vec!["physics".into(), "inspect".into(), "body".into(), "mass".into(), "velocity".into(), "state".into()],
+            input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": entity_schema()}}),
+            output_schema: Some(json!({"type": "object", "properties": {
+                "entity": {"type": "integer"}, "body": {"type": "integer"}, "shape": {"type": "integer"},
+                "motion_type": {"type": "string"}, "motion_quality": {"type": "string"}, "layer": {"type": "integer"},
+                "active": {"type": "boolean"}, "sensor": {"type": "boolean"},
+                "position": {"type": "array"}, "rotation": {"type": "array"},
+                "linear_velocity": {"type": "array"}, "angular_velocity": {"type": "array"},
+                "mass": {"type": "number"}, "friction": {"type": "number"}, "restitution": {"type": "number"},
+                "gravity_factor": {"type": "number"}, "linear_damping": {"type": "number"}, "angular_damping": {"type": "number"},
+                "allow_sleeping": {"type": "boolean"}, "allowed_dofs": {"type": "integer"},
+                "group_id": {"type": "integer"}, "sub_group_id": {"type": "integer"},
+                "num_velocity_steps_override": {"type": "integer"}, "num_position_steps_override": {"type": "integer"},
+                "bounds_min": {"type": "array"}, "bounds_max": {"type": "array"}}})),
+            idempotent: true,
+            examples: vec![Example::new(json!({"entity": 4294967296u64}), "inspect the body of entity 0 (generation 1)")],
+            ..desc(
+                "physics.get_body",
+                Effects::ReadOnly,
+                "Get body",
+                "The live state of an entity's body: pose, velocities, mass, material, layer, sleep state.",
+                "Reads the simulated body, not the components: `active` is false while it sleeps, \
+                 `mass` is 0 for static and kinematic bodies. Fails when the entity has no physics \
+                 body.",
+            )
+        },
+        get_body,
     )?;
     ctx.capability(
         CapabilityDesc {
