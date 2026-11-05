@@ -492,3 +492,53 @@ fn creating_or_destroying_a_debug_batch_uploads_only_what_changed() {
     app.update();
     assert_eq!(uploaded(&mut app), 0);
 }
+
+#[test]
+fn debug_triangles_casting_shadows_add_a_shadow_pass_before_lighting() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut app = scene();
+    let plain = stats(&mut app)["commands"].as_u64().unwrap();
+    let (a, b, c) = (glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Y);
+    // Without shadow casters there is no shadow pass.
+    debug(&mut app).triangle(a, b, c, [255; 4], true);
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
+    debug(&mut app).triangle_casting_shadow(a, b, c, [255; 4], true);
+    app.update();
+    let passes = live_passes(&mut app);
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert_eq!(at("debug_shadow") + 1, at("lighting"), "{passes:?}");
+    // A batch draw casts too; the frame after is the plain frame again.
+    let d = debug(&mut app);
+    let batch = d.create_batch(&[DebugDrawVertex::default(); 3], &[0, 1, 2]);
+    d.draw_batch_casting_shadow(
+        batch,
+        glam::Mat4::IDENTITY,
+        [255; 4],
+        DebugCull::None,
+        true,
+        true,
+    );
+    app.update();
+    assert!(live_passes(&mut app).contains(&"debug_shadow".to_owned()));
+    app.update();
+    assert!(!live_passes(&mut app).contains(&"debug_shadow".to_owned()));
+    assert_eq!(stats(&mut app)["commands"].as_u64().unwrap(), plain);
+}
+
+#[test]
+fn shadow_casting_debug_triangles_without_a_directional_light_add_no_shadow_pass() {
+    let mut app = App::new();
+    app.add_module(RendererModule::new(config())).unwrap();
+    app.world.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera::default(),
+    ));
+    let (a, b, c) = (glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Y);
+    debug(&mut app).triangle_casting_shadow(a, b, c, [255; 4], true);
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(passes.contains(&"debug_draw".to_owned()), "{passes:?}");
+    assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
+}

@@ -1169,7 +1169,7 @@ fn debug_batches_made_and_destroyed_over_frames_keep_their_own_triangles() {
         let blue = [0, 0, 255, 255];
         let at = |x: f32| glam::Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
         // Draws `left` at x = -1 and `right` at x = 1 and returns the colors at their centroids.
-        let mut draw = |app: &mut App, left, right| {
+        let draw = |app: &mut App, left, right| {
             let d = app.world.resource_mut::<DebugDraw>().unwrap();
             d.draw_batch(left, at(-1.0), [255; 4], DebugCull::None, false, false);
             d.draw_batch(right, at(1.0), [255; 4], DebugCull::None, false, false);
@@ -1230,6 +1230,79 @@ fn depth_tested_text_behind_the_sphere_is_hidden_and_other_text_shows_over_it() 
         );
         assert_eq!(green(&hidden), 0, "{backend:?}");
         assert!(green(&shown) > 10, "{backend:?}");
+    }
+}
+
+/// The sphere lit from +X with `draw` adding debug geometry; the pixel at 10 pixels right of the
+/// center (the lit side) and the image.
+fn sphere_lit_from_the_side(
+    backend: Backend,
+    bindless: bool,
+    draw: impl Fn(&mut DebugDraw),
+) -> Option<([u8; 4], Image)> {
+    let material = Material {
+        base_color: [0.9, 0.9, 0.9, 1.0],
+        roughness: 0.6,
+        ..Material::default()
+    };
+    let app = new_app_with(backend, SIZE, bindless)?;
+    let mut app = scene_in(
+        app,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        3.0,
+        [-1.0, 0.0, 0.0],
+    );
+    draw(app.world.resource_mut::<DebugDraw>().unwrap());
+    app.update();
+    stats(&mut app);
+    let image = frame(&mut app);
+    Some((image.pixel(SIZE / 2 + 10, SIZE / 2), image))
+}
+
+/// A 3 m square in the plane x = 2.5, between the light and the sphere and beside the view of it.
+fn wall(d: &mut DebugDraw, cast_shadow: bool) {
+    let p = |y: f32, z: f32| Vec3::new(2.5, y, z);
+    let tris = [
+        [p(-1.5, -1.5), p(1.5, -1.5), p(1.5, 1.5)],
+        [p(-1.5, -1.5), p(1.5, 1.5), p(-1.5, 1.5)],
+    ];
+    for [a, b, c] in tris {
+        if cast_shadow {
+            d.triangle_casting_shadow(a, b, c, GREEN, true);
+        } else {
+            d.triangle(a, b, c, GREEN, true);
+        }
+    }
+}
+
+#[test]
+fn a_debug_wall_casting_a_shadow_darkens_the_sphere_behind_it_and_one_that_does_not_leaves_it() {
+    let _gpu = one_at_a_time();
+    for (backend, bindless) in backends().into_iter().flat_map(|b| [(b, false), (b, true)]) {
+        let Some((lit, plain)) = sphere_lit_from_the_side(backend, bindless, |_| {}) else {
+            continue;
+        };
+        let (passing, image) =
+            sphere_lit_from_the_side(backend, bindless, |d| wall(d, false)).unwrap();
+        let (shadowed, _) = sphere_lit_from_the_side(backend, bindless, |d| wall(d, true)).unwrap();
+        println!("{backend:?} bindless {bindless}: lit {lit:?}, shadowed {shadowed:?}");
+        // The wall shows only right of the sphere; elsewhere the image is the plain one.
+        assert_eq!(passing, lit, "{backend:?} bindless {bindless}");
+        let changed = (0..SIZE * SIZE)
+            .filter(|i| image.pixel(i % SIZE, i / SIZE) != plain.pixel(i % SIZE, i / SIZE))
+            .map(|i| i % SIZE)
+            .min();
+        assert!(
+            changed.is_some_and(|x| x > SIZE * 3 / 4),
+            "{backend:?}: {changed:?}"
+        );
+        // In the shadow only the ambient term is left.
+        assert!(
+            luminance(shadowed) * 4 < luminance(lit),
+            "{backend:?} bindless {bindless}: {shadowed:?} against {lit:?}"
+        );
     }
 }
 
