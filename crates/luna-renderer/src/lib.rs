@@ -370,6 +370,43 @@ async fn create_device(backend: Backend) -> Result<Device, String> {
     }
 }
 
+/// How long the renderer waits for an asynchronously created device (the browser's WebGPU
+/// adapter request can stay pending forever) before it reports an error.
+#[cfg(any(test, target_arch = "wasm32"))]
+const DEVICE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A device being created asynchronously; the browser cannot block on it.
+#[cfg(any(test, target_arch = "wasm32"))]
+struct PendingDevice {
+    slot: Arc<std::sync::Mutex<Option<Result<Device, String>>>>,
+    started: luna_platform::Instant,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl PendingDevice {
+    fn new(started: luna_platform::Instant) -> Self {
+        PendingDevice {
+            slot: Arc::default(),
+            started,
+        }
+    }
+
+    /// The device or the error creating it once there is one; an error once `DEVICE_TIMEOUT`
+    /// passed without either. A device arriving after that is still taken.
+    fn poll(&self, now: luna_platform::Instant) -> Option<Result<Device, String>> {
+        if let Some(ready) = self.slot.lock().unwrap().take() {
+            return Some(ready);
+        }
+        (now.duration_since(self.started) >= DEVICE_TIMEOUT).then(|| {
+            Err(format!(
+                "no GPU device after {} s: the adapter request never finished (WebGPU missing, \
+                 blocked or without a usable adapter); frames are skipped",
+                DEVICE_TIMEOUT.as_secs()
+            ))
+        })
+    }
+}
+
 /// The renderer's GPU state, a World resource while `luna.renderer` is enabled. It owns the
 /// `luna_rhi::Device`; disabling the module drops it and every GPU object with it.
 pub struct Renderer {
@@ -379,7 +416,7 @@ pub struct Renderer {
     error: Option<String>,
     /// The device being created asynchronously (the browser cannot block on it).
     #[cfg(target_arch = "wasm32")]
-    pending: Arc<std::sync::Mutex<Option<Result<Device, String>>>>,
+    pending: PendingDevice,
 }
 
 impl Renderer {
@@ -396,8 +433,8 @@ impl Renderer {
 
     #[cfg(target_arch = "wasm32")]
     fn new(config: RendererConfig) -> Result<Self, String> {
-        let pending = Arc::new(std::sync::Mutex::new(None));
-        let slot = pending.clone();
+        let pending = PendingDevice::new(luna_platform::Instant::now());
+        let slot = pending.slot.clone();
         wasm_bindgen_futures::spawn_local(async move {
             *slot.lock().unwrap() = Some(create_device(config.backend).await);
         });
@@ -425,8 +462,7 @@ impl Renderer {
     fn frame(&mut self, world: &mut World) {
         #[cfg(target_arch = "wasm32")]
         if self.gpu.is_none() {
-            let ready = self.pending.lock().unwrap().take();
-            match ready {
+            match self.pending.poll(luna_platform::Instant::now()) {
                 Some(Ok(device)) => match gpu::Gpu::new(device, &self.config) {
                     Ok(gpu) => self.gpu = Some(gpu),
                     Err(e) => self.report(Err(e.to_string())),
@@ -566,5 +602,23 @@ impl Module for RendererModule {
 
     fn unload(&mut self, world: &mut World) {
         world.remove_resource::<Renderer>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_device_that_never_arrives_is_an_error_after_the_timeout_and_still_taken_later() {
+        let start = luna_platform::Instant::now();
+        let pending = PendingDevice::new(start);
+        assert!(pending.poll(start + Duration::from_secs(9)).is_none());
+        let error = pending.poll(start + DEVICE_TIMEOUT).unwrap().err().unwrap();
+        assert!(error.contains("no GPU device after 10 s"), "{error}");
+        *pending.slot.lock().unwrap() = Some(Ok(Device::null()));
+        let late = pending.poll(start + Duration::from_secs(30));
+        assert!(matches!(late, Some(Ok(_))));
     }
 }
