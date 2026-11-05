@@ -98,6 +98,8 @@ pub struct DebugDraw {
     live_batches: usize,
     /// Changes whenever a batch is created or destroyed.
     generation: u64,
+    /// Counts `clear` calls: the frames a consumer took.
+    cleared: u64,
 }
 
 impl DebugDraw {
@@ -233,6 +235,13 @@ impl DebugDraw {
         self.triangles.iter_mut().for_each(Vec::clear);
         self.texts.clear();
         self.draws.clear();
+        self.cleared += 1;
+    }
+
+    /// How often `clear` ran. A producer that sees it unchanged since its last frame knows
+    /// nothing consumed that frame and can stop adding items.
+    pub fn cleared(&self) -> u64 {
+        self.cleared
     }
 
     /// True when the next frame has nothing to draw.

@@ -1174,6 +1174,89 @@ fn debug_triangle_fs(in: DebugOut) -> @location(0) vec4f {
 }
 "#;
 
+const STRANDS: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> lights: array<Light>;
+// Five per draw: the model matrix columns, then (linear rgb color, width in meters).
+@group(0) @binding(2) var<storage, read> strand_items: array<vec4f>;
+// Packed xyz per vertex, local space.
+@group(0) @binding(3) var<storage, read> strand_positions: array<f32>;
+// Per segment, the first of its two vertices.
+@group(0) @binding(4) var<storage, read> strand_segments: array<u32>;
+
+struct StrandOut {
+    @builtin(position) position: vec4f,
+    @location(0) world: vec3f,
+    @location(1) tangent: vec3f,
+    @location(2) @interpolate(flat) item: u32,
+}
+
+fn strand_point(m: mat4x4f, v: u32) -> vec3f {
+    let p = vec3f(strand_positions[3u * v], strand_positions[3u * v + 1u], strand_positions[3u * v + 2u]);
+    return (m * vec4f(p, 1.0)).xyz;
+}
+
+// Six corners per segment: two triangles of a ribbon facing the eye.
+@vertex
+fn strand_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u32) -> StrandOut {
+    let m = mat4x4f(strand_items[5u * item], strand_items[5u * item + 1u], strand_items[5u * item + 2u], strand_items[5u * item + 3u]);
+    let width = strand_items[5u * item + 4u].w;
+    let first = strand_segments[index / 6u];
+    let corner = index % 6u;
+    // Corners 1, 2 and 4 sit at the segment's end; 2, 4 and 5 on its positive side.
+    let at_end = ((22u >> corner) & 1u) == 1u;
+    let side = select(-1.0, 1.0, ((52u >> corner) & 1u) == 1u);
+    let a = strand_point(m, first);
+    let b = strand_point(m, first + 1u);
+    let p = select(a, b, at_end);
+    let along = b - a;
+    let tangent = select(vec3f(0.0, 1.0, 0.0), normalize(along), dot(along, along) > 0.0);
+    let to_eye = view.eye.xyz - p;
+    let across = cross(tangent, to_eye);
+    let dir = select(vec3f(0.0), normalize(across), dot(across, across) > 0.0);
+    // view.viewport.z is pixels per meter at distance 1.
+    let half_width = 0.5 * max(width, 1.5 * length(to_eye) / view.viewport.z);
+    let world = p + side * half_width * dir;
+    return StrandOut(view.clip_from_world * vec4f(world, 1.0), world, tangent, item);
+}
+
+const HAIR_AMBIENT: f32 = 0.06;
+const HAIR_SHININESS: f32 = 80.0;
+const HAIR_SPECULAR: f32 = 0.08;
+
+// Kajiya-Kay: diffuse from the sine between strand and light, specular from the sine between
+// strand and half vector.
+fn kajiya_kay(t: vec3f, v: vec3f, l: vec3f, radiance: vec3f, albedo: vec3f) -> vec3f {
+    let tl = dot(t, l);
+    let diffuse = sqrt(max(1.0 - tl * tl, 0.0));
+    let th = dot(t, normalize(l + v));
+    let specular = pow(sqrt(max(1.0 - th * th, 0.0)), HAIR_SHININESS);
+    return (albedo * diffuse / PI + HAIR_SPECULAR * specular) * radiance;
+}
+
+@fragment
+fn strand_fs(in: StrandOut) -> @location(0) vec4f {
+    let albedo = strand_items[5u * in.item + 4u].rgb;
+    let t = normalize(in.tangent);
+    let v = normalize(view.eye.xyz - in.world);
+    var color = HAIR_AMBIENT * albedo;
+    for (var i = 0u; i < view.counts.y; i++) {
+        let light = lights[i];
+        if light.position.w == 0.0 {
+            color += kajiya_kay(t, v, -normalize(light.position.xyz), light.color.rgb, albedo);
+        } else {
+            let to_light = light.position.xyz - in.world;
+            let d2 = max(dot(to_light, to_light), 1e-4);
+            let range = light.color.w;
+            let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
+            let radiance = light.color.rgb * window * window / d2;
+            color += kajiya_kay(t, v, to_light / sqrt(d2), radiance, albedo);
+        }
+    }
+    return vec4f(color, 1.0);
+}
+"#;
+
 /// Which resource binding model a shader is written for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Variant {
@@ -1226,9 +1309,10 @@ const LIGHTING_SHADOWED_PARTS: &[&str] = &[PRELUDE, LIGHTING, SHADOWED];
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, DEBUG_DRAW];
+const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 14] = [
+const ALL_PARTS: [&[&str]; 15] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -1242,6 +1326,7 @@ const ALL_PARTS: [&[&str]; 14] = [
     TONEMAP_PARTS,
     PRESENT_PARTS,
     DEBUG_DRAW_PARTS,
+    STRANDS_PARTS,
     LIGHTING_SHADOWED_PARTS,
 ];
 
@@ -1305,6 +1390,9 @@ pub(crate) fn present(v: Variant) -> Shader {
 pub(crate) fn debug_draw(v: Variant) -> Shader {
     variant(v, DEBUG_DRAW_PARTS)
 }
+pub(crate) fn strands(v: Variant) -> Shader {
+    variant(v, STRANDS_PARTS)
+}
 
 /// Every pass shader of one variant, by name.
 #[cfg(test)]
@@ -1323,6 +1411,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("tonemap", tonemap(v)),
         ("present", present(v)),
         ("debug_draw", debug_draw(v)),
+        ("strands", strands(v)),
         ("lighting_shadowed", lighting_shadowed(v)),
     ]
 }

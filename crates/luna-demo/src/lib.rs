@@ -14,7 +14,7 @@ use luna::{
     AgentLink, App, Entity, Input, KeyCode, MouseButton, PlatformModule, Stage, Time, World,
 };
 use luna_physics_module::character::Character;
-use luna_physics_module::hair::{PhysicsHairModule, hair_segments};
+use luna_physics_module::hair::PhysicsHairModule;
 use luna_physics_module::luna_physics::shape::{ShapeRef, ShapeSubType};
 use luna_physics_module::ragdoll::RagdollPart;
 use luna_physics_module::soft::{SoftBody, soft_body_edges, soft_body_vertices};
@@ -161,17 +161,12 @@ fn spawn_scene(world: &mut World) {
             ..Material::default()
         })
     };
-    let (cloth, hair, tire) = (
-        flat([0.9, 0.85, 0.7], 0.8),
-        flat([0.35, 0.2, 0.08], 0.5),
-        flat([0.08, 0.08, 0.08], 0.9),
-    );
+    let (cloth, tire) = (flat([0.9, 0.85, 0.7], 0.8), flat([0.08, 0.08, 0.08], 0.9));
     world.insert_resource(BodyMeshes {
         sphere,
         cube,
         materials: body_materials.clone(),
         cloth,
-        hair,
         tire,
     });
 
@@ -298,7 +293,6 @@ struct BodyMeshes {
     cube: u32,
     materials: Vec<u32>,
     cloth: u32,
-    hair: u32,
     tire: u32,
 }
 
@@ -363,7 +357,7 @@ fn draw_bodies(world: &mut World) {
     }
 }
 
-/// Entities drawing what has no entity of its own: soft body edges, hair strands, vehicle wheels.
+/// Entities drawing what has no entity of its own: soft body edges and vehicle wheels.
 struct Extras(Vec<Entity>);
 
 /// A box of `thickness` from `a` to `b`, or none for a zero length segment.
@@ -378,19 +372,13 @@ fn segment(a: [f32; 3], b: [f32; 3], thickness: f32) -> Option<Transform> {
     })
 }
 
-/// Draws soft bodies as thin boxes along their edges, hair as thin boxes along its strands and
-/// vehicle wheels as flattened spheres, reusing a pool of entities.
+/// Draws soft bodies as thin boxes along their edges and vehicle wheels as flattened spheres,
+/// reusing a pool of entities. (The renderer draws hair from its GPU buffers.)
 fn draw_extras(world: &mut World) {
     let Some(meshes) = world.resource::<BodyMeshes>() else {
         return;
     };
-    let (cube, sphere, cloth, hair, tire) = (
-        meshes.cube,
-        meshes.sphere,
-        meshes.cloth,
-        meshes.hair,
-        meshes.tire,
-    );
+    let (cube, sphere, cloth, tire) = (meshes.cube, meshes.sphere, meshes.cloth, meshes.tire);
     let mut soft = Vec::new();
     world
         .query::<(Entity, &SoftBody)>()
@@ -415,16 +403,6 @@ fn draw_extras(world: &mut World) {
                 .map(|t| (instance, t)),
         );
     }
-    let instance = MeshInstance {
-        mesh: cube,
-        material: hair,
-    };
-    items.extend(
-        hair_segments(world)
-            .into_iter()
-            .filter_map(|[a, b]| segment(a, b, 0.004))
-            .map(|t| (instance, t)),
-    );
     for e in vehicles {
         let instance = MeshInstance {
             mesh: sphere,

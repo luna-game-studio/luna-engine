@@ -17,8 +17,8 @@ use luna_physics::shape::{
 use luna_physics::world::PhysicsWorld;
 use luna_rhi::{
     BindGroupDesc, BindGroupEntry, BindGroupHandle, BindingResource, BufferBarrier, BufferDesc,
-    BufferHandle, BufferUsage, Command, CommandList, ComputePassDesc, Device, ResourceState,
-    RhiError, ShaderStages,
+    BufferHandle, BufferUsage, Command, CommandList, ComputePassDesc, Device, PendingRead,
+    ResourceState, RhiError, ShaderStages,
 };
 
 use crate::gpu::*;
@@ -89,6 +89,56 @@ struct ReadBack {
     angular_velocities: Vec<Vec3>,
     velocity_and_density: Vec<Vec4>,
     render_positions: Vec<Vec3>,
+}
+
+/// The first bytes of a saved hair state.
+const STATE_MAGIC: &[u8; 4] = b"LHS1";
+
+/// A saved state split into its transforms and the raw contents of the buffers it holds:
+/// positions, velocities, global pose transforms, render positions, scalp vertices (or none) and
+/// the grid (or none).
+struct ParsedState<'a> {
+    prev_position: RVec3,
+    position: RVec3,
+    prev_rotation: Quat,
+    rotation: Quat,
+    teleported: bool,
+    parts: [&'a [u8]; 6],
+}
+
+/// The simulation state of a hair on its way back from the GPU (see `Hair::read_state_async`).
+pub struct HairStateRead {
+    header: Vec<u8>,
+    parts: Vec<(PendingRead, Option<Vec<u8>>)>,
+}
+
+impl HairStateRead {
+    /// Once every buffer arrived (natively during `Device::poll`, on wasm32 in a browser task),
+    /// the state as bytes for `Hair::restore_state`, or why a copy failed. `None` before, and
+    /// after it returned the result once.
+    pub fn poll(&mut self) -> Option<Result<Vec<u8>, RhiError>> {
+        if self.header.is_empty() {
+            return None;
+        }
+        for (read, part) in &mut self.parts {
+            if part.is_none() {
+                match read.take()? {
+                    Ok(bytes) => *part = Some(bytes),
+                    Err(e) => {
+                        self.header.clear();
+                        return Some(Err(e));
+                    }
+                }
+            }
+        }
+        let mut out = std::mem::take(&mut self.header);
+        for (_, part) in self.parts.drain(..) {
+            let part = part.unwrap();
+            out.extend_from_slice(&(part.len() as u32).to_le_bytes());
+            out.extend_from_slice(&part);
+        }
+        Some(Ok(out))
+    }
 }
 
 /// A simulated hair groom. Its settings are shared; positions are in hair space (the space of the
@@ -847,33 +897,45 @@ impl Hair {
         };
 
         let num_vertices = s.num_vertices_padded() as usize;
-        let positions: Vec<GpuPosition> = bytemuck::pod_collect_to_vec(&read(
-            device,
-            b.positions,
-            num_vertices * size_of::<GpuPosition>(),
-        )?);
-        let velocities: Vec<GpuVelocity> = bytemuck::pod_collect_to_vec(&read(
+        let positions = read(device, b.positions, num_vertices * size_of::<GpuPosition>())?;
+        let velocities = read(
             device,
             b.velocities,
             num_vertices * size_of::<GpuVelocity>(),
-        )?);
-        let vec3s = |bytes: Vec<u8>| -> Vec<Vec3> { bytemuck::pod_collect_to_vec(&bytes) };
-        let render_positions = vec3s(read(
-            device,
-            b.render_positions,
-            s.render_vertices.len() * 12,
-        )?);
-        let grid: Vec<[f32; 4]> = bytemuck::pod_collect_to_vec(&read(
-            device,
-            b.velocity_and_density,
-            s.neutral_density.len() * 16,
-        )?);
+        )?;
+        let render_positions = read(device, b.render_positions, s.render_vertices.len() * 12)?;
+        let grid = read(device, b.velocity_and_density, s.neutral_density.len() * 16)?;
         let scalp_vertices = match self.scalp_vertices {
             Some(buffer) if !s.scalp_vertices.is_empty() => {
-                vec3s(read(device, buffer, s.scalp_vertices.len() * 12)?)
+                read(device, buffer, s.scalp_vertices.len() * 12)?
             }
             _ => Vec::new(),
         };
+        self.fill_read_back(
+            &positions,
+            &velocities,
+            &render_positions,
+            &grid,
+            &scalp_vertices,
+        );
+        Ok(())
+    }
+
+    /// Sets what the accessors return from raw buffer contents (positions and velocities
+    /// transposed as on the GPU).
+    fn fill_read_back(
+        &mut self,
+        positions: &[u8],
+        velocities: &[u8],
+        render_positions: &[u8],
+        grid: &[u8],
+        scalp_vertices: &[u8],
+    ) {
+        let s = &*self.settings;
+        let positions: Vec<GpuPosition> = bytemuck::pod_collect_to_vec(positions);
+        let velocities: Vec<GpuVelocity> = bytemuck::pod_collect_to_vec(velocities);
+        let vec3s = |bytes: &[u8]| -> Vec<Vec3> { bytemuck::pod_collect_to_vec(bytes) };
+        let grid: Vec<[f32; 4]> = bytemuck::pod_collect_to_vec(grid);
 
         // Undo the transposition
         let n = s.sim_vertices.len();
@@ -893,10 +955,155 @@ impl Hair {
                 r.angular_velocities[o] = Vec3::from(velocities[i].angular_velocity);
             }
         }
-        r.render_positions = render_positions;
+        r.render_positions = vec3s(render_positions);
         r.velocity_and_density = grid.into_iter().map(Vec4::from).collect();
-        r.scalp_vertices = scalp_vertices;
+        r.scalp_vertices = vec3s(scalp_vertices);
+    }
+
+    /// Starts copying the running simulation state back without waiting (the way to save it on
+    /// wasm32): positions, rotations, velocities, angular velocities, the skinned roots and
+    /// scalp, the render positions, with `grid` also the velocity and density grid, and the
+    /// hair's transforms. The copy holds the state as of the work submitted so far; updates made
+    /// while it travels do not change it.
+    pub fn read_state_async(
+        &self,
+        device: &mut Device,
+        grid: bool,
+    ) -> Result<HairStateRead, RhiError> {
+        let s = &*self.settings;
+        let b = self.buffers.as_ref().expect("Hair::init must run first");
+        let num_vertices = s.num_vertices_padded() as u64;
+        let pos_size = size_of::<GpuPosition>() as u64;
+        let none = (b.positions, 0);
+        let own_scalp = match self.scalp_vertices {
+            Some(buffer) if b.scalp_joint_matrices.is_some() => {
+                (buffer, s.scalp_vertices.len() as u64 * 12)
+            }
+            _ => none,
+        };
+        let grid = if grid {
+            (b.velocity_and_density, s.neutral_density.len() as u64 * 16)
+        } else {
+            none
+        };
+        let parts = [
+            (b.positions, num_vertices * pos_size),
+            (b.velocities, num_vertices * size_of::<GpuVelocity>() as u64),
+            (
+                b.global_pose_transforms,
+                s.sim_strands.len() as u64 * pos_size,
+            ),
+            (b.render_positions, s.render_vertices.len() as u64 * 12),
+            own_scalp,
+            grid,
+        ];
+        let mut header = STATE_MAGIC.to_vec();
+        for p in [self.prev_position, self.position] {
+            for c in [p.x, p.y, p.z] {
+                header.extend_from_slice(&f64::from(c).to_le_bytes());
+            }
+        }
+        for q in [self.prev_rotation, self.rotation] {
+            header.extend_from_slice(bytemuck::bytes_of(&q.to_array()));
+        }
+        header.push(self.teleported as u8);
+        Ok(HairStateRead {
+            header,
+            parts: parts
+                .into_iter()
+                .map(|(buffer, size)| Ok((device.read_buffer_async(buffer, 0, size)?, None)))
+                .collect::<Result<_, RhiError>>()?,
+        })
+    }
+
+    /// Continues from a state of `read_state_async` (of a hair with the same settings): writes it
+    /// into the GPU buffers before the next update and sets the transforms, so the next updates
+    /// run as they would have after the read. The accessors return the state too. Fails, changing
+    /// nothing, for cut off or trailing bytes or a state of other settings.
+    pub fn restore_state(&mut self, device: &mut Device, state: &[u8]) -> Result<(), RhiError> {
+        let st = self.parse_state(state)?;
+        let b = self.buffers.as_ref().expect("Hair::init must run first");
+        let mut writes = vec![
+            (b.positions, st.parts[0]),
+            (b.velocities, st.parts[1]),
+            (b.global_pose_transforms, st.parts[2]),
+            (b.render_positions, st.parts[3]),
+            (b.velocity_and_density, st.parts[5]),
+        ];
+        if let Some(scalp) = self.scalp_vertices {
+            writes.push((scalp, st.parts[4]));
+        }
+        for (buffer, data) in writes {
+            if !data.is_empty() {
+                device.write_buffer(buffer, 0, data)?;
+            }
+        }
+        (self.prev_position, self.position) = (st.prev_position, st.position);
+        (self.prev_rotation, self.rotation) = (st.prev_rotation, st.rotation);
+        self.teleported = st.teleported;
+        let p = st.parts;
+        self.fill_read_back(p[0], p[1], p[3], p[5], p[4]);
         Ok(())
+    }
+
+    /// Makes the accessors (and `draw`) return a state of `read_state_async` without touching
+    /// the GPU; for inspecting and drawing a running hair on every target.
+    pub fn set_read_back(&mut self, state: &[u8]) -> Result<(), RhiError> {
+        let p = self.parse_state(state)?.parts;
+        self.fill_read_back(p[0], p[1], p[3], p[5], p[4]);
+        Ok(())
+    }
+
+    fn parse_state<'a>(&self, state: &'a [u8]) -> Result<ParsedState<'a>, RhiError> {
+        let bad =
+            || RhiError::Validation("hair state is cut off, too long or of other settings".into());
+        let s = &*self.settings;
+        let mut rest = state.strip_prefix(STATE_MAGIC).ok_or_else(bad)?;
+        let mut take = |n: usize| -> Result<&'a [u8], RhiError> {
+            let (head, tail) = rest.split_at_checked(n).ok_or_else(bad)?;
+            rest = tail;
+            Ok(head)
+        };
+        let mut positions = [RVec3::ZERO; 2];
+        for p in &mut positions {
+            let c = take(24)?;
+            let f = |i: usize| f64::from_le_bytes(c[8 * i..8 * i + 8].try_into().unwrap());
+            *p = RVec3::new(f(0) as _, f(1) as _, f(2) as _);
+        }
+        let mut rotations = [Quat::IDENTITY; 2];
+        for q in &mut rotations {
+            *q = Quat::from_array(bytemuck::pod_read_unaligned(take(16)?));
+        }
+        let teleported = take(1)?[0] != 0;
+        let num_vertices = s.num_vertices_padded() as usize;
+        let pos_size = size_of::<GpuPosition>();
+        let sizes: [&[usize]; 6] = [
+            &[num_vertices * pos_size],
+            &[num_vertices * size_of::<GpuVelocity>()],
+            &[s.sim_strands.len() * pos_size],
+            &[s.render_vertices.len() * 12],
+            &[0, s.scalp_vertices.len() * 12],
+            &[0, s.neutral_density.len() * 16],
+        ];
+        let mut parts = [&[][..]; 6];
+        for (part, allowed) in parts.iter_mut().zip(sizes) {
+            let len = u32::from_le_bytes(take(4)?.try_into().unwrap()) as usize;
+            if !allowed.contains(&len) {
+                return Err(bad());
+            }
+            *part = take(len)?;
+        }
+        if !rest.is_empty() {
+            return Err(bad());
+        }
+        Ok(ParsedState {
+            prev_position: positions[0],
+            position: positions[1],
+            prev_rotation: rotations[0],
+            rotation: rotations[1],
+            teleported,
+            parts,
+        })
     }
 
     /// Skinned scalp vertices (after `read_back_gpu_state`).
