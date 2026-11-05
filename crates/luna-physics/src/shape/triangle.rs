@@ -64,11 +64,11 @@ impl ShapeSettings for TriangleShapeSettings {
 /// A single triangle as a convex shape. It has no volume (and no mass); point queries never hit.
 #[derive(Clone, Debug)]
 pub struct TriangleShape {
-    v1: Vec3A,
-    v2: Vec3A,
-    v3: Vec3A,
-    convex_radius: f32,
-    common: ConvexCommon,
+    pub(super) v1: Vec3A,
+    pub(super) v2: Vec3A,
+    pub(super) v3: Vec3A,
+    pub(super) convex_radius: f32,
+    pub(super) common: ConvexCommon,
 }
 
 impl TriangleShape {

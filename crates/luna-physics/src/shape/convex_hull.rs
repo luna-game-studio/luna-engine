@@ -64,38 +64,38 @@ impl ShapeSettings for ConvexHullShapeSettings {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct Point {
-    position: Vec3A,
+pub(super) struct Point {
+    pub(super) position: Vec3A,
     /// Neighbouring faces with the biggest difference in normal (used to shift the vertex by the convex radius).
-    num_faces: usize,
-    faces: [usize; 3],
+    pub(super) num_faces: usize,
+    pub(super) faces: [usize; 3],
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Face {
-    first_vertex: u16,
-    num_vertices: u16,
+pub(super) struct Face {
+    pub(super) first_vertex: u16,
+    pub(super) num_vertices: u16,
 }
 
 /// A convex polyhedron centered around its center of mass.
 #[derive(Clone, Debug)]
 pub struct ConvexHullShape {
-    center_of_mass: Vec3A,
+    pub(super) center_of_mass: Vec3A,
     /// Inertia for density 1.
-    inertia: Mat3A,
-    local_bounds: AABox,
-    points: Vec<Point>,
-    faces: Vec<Face>,
+    pub(super) inertia: Mat3A,
+    pub(super) local_bounds: AABox,
+    pub(super) points: Vec<Point>,
+    pub(super) faces: Vec<Face>,
     /// One plane per face.
-    planes: Vec<Plane>,
+    pub(super) planes: Vec<Plane>,
     /// Vertex indices (into `points`) of all faces.
-    vertex_idx: Vec<u8>,
-    convex_radius: f32,
-    volume: f32,
-    inner_radius: f32,
-    user_data: u64,
-    material: Option<MaterialRef>,
-    density: f32,
+    pub(super) vertex_idx: Vec<u8>,
+    pub(super) convex_radius: f32,
+    pub(super) volume: f32,
+    pub(super) inner_radius: f32,
+    pub(super) user_data: u64,
+    pub(super) material: Option<MaterialRef>,
+    pub(super) density: f32,
 }
 
 impl ConvexHullShape {

@@ -54,8 +54,8 @@ impl ShapeSettings for SphereShapeSettings {
 /// Sphere around its center of mass.
 #[derive(Clone, Debug)]
 pub struct SphereShape {
-    radius: f32,
-    common: ConvexCommon,
+    pub(super) radius: f32,
+    pub(super) common: ConvexCommon,
 }
 
 impl SphereShape {

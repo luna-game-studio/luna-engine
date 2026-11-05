@@ -35,8 +35,8 @@ impl ShapeSettings for EmptyShapeSettings {
 /// anchor): no volume, no hits, mass 1 with unit inertia so a dynamic body stays simulatable.
 #[derive(Clone, Debug, Default)]
 pub struct EmptyShape {
-    center_of_mass: Vec3A,
-    user_data: u64,
+    pub(super) center_of_mass: Vec3A,
+    pub(super) user_data: u64,
 }
 
 impl EmptyShape {

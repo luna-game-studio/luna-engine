@@ -7,6 +7,7 @@ use crate::collision::{
 };
 use crate::material::PhysicsMaterialSimple;
 use crate::shape::{BoxShape, StaticCompoundShapeSettings};
+use crate::stream::StreamReader;
 use crate::test_util::TestRandom;
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -53,8 +54,10 @@ fn restored_mesh_keeps_triangles_bounds_and_ray_hits() {
         }
     }
 
-    let data = shape.save_binary_state();
-    let restored = MeshShape::restore_binary_state(&data, Vec::new()).unwrap();
+    let mut data = Vec::new();
+    (&shape as &dyn Shape).save_binary_state(&mut data);
+    let restored =
+        crate::shape::restore_shape_from_binary_state(&mut StreamReader::new(&data)).unwrap();
 
     assert_eq!(restored.stats().num_triangles, triangles.len() as u32);
     assert_eq!(restored.local_bounds(), expected_bounds);
@@ -74,10 +77,19 @@ fn restored_mesh_keeps_triangles_bounds_and_ray_hits() {
 
 #[test]
 fn restoring_garbage_fails() {
-    assert!(MeshShape::restore_binary_state(&[1, 2, 3], Vec::new()).is_err());
-    let mut data = mesh(&grid(2, 1.0)).save_binary_state();
+    let restore = |data: &[u8]| {
+        crate::shape::restore_shape_from_binary_state(&mut StreamReader::new(data)).is_err()
+    };
+    assert!(restore(&[1, 2, 3]));
+    let mut data = Vec::new();
+    (&mesh(&grid(2, 1.0)) as &dyn Shape).save_binary_state(&mut data);
     data.truncate(data.len() - 1);
-    assert!(MeshShape::restore_binary_state(&data, Vec::new()).is_err());
+    assert!(restore(&data));
+    // A tree too short for its headers.
+    let mut short = data[..9].to_vec();
+    short.extend_from_slice(&4u32.to_le_bytes());
+    short.extend_from_slice(&[0; 4]);
+    assert!(restore(&short));
 }
 
 #[test]

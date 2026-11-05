@@ -50,9 +50,9 @@ impl ShapeSettings for ScaledShapeSettings {
 /// `scale * p`. Negative scale mirrors the shape.
 #[derive(Clone, Debug)]
 pub struct ScaledShape {
-    inner: ShapeRef,
-    scale: Vec3A,
-    user_data: u64,
+    pub(super) inner: ShapeRef,
+    pub(super) scale: Vec3A,
+    pub(super) user_data: u64,
 }
 
 impl ScaledShape {

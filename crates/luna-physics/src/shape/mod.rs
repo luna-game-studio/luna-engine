@@ -22,6 +22,7 @@ mod plane;
 mod rotated_translated;
 pub mod scale_helpers;
 mod scaled;
+mod serialize;
 mod sphere;
 mod static_compound;
 mod sub_shape_id;
@@ -61,6 +62,11 @@ pub use offset_center_of_mass::{OffsetCenterOfMassShape, OffsetCenterOfMassShape
 pub use plane::{PlaneShape, PlaneShapeSettings};
 pub use rotated_translated::{RotatedTranslatedShape, RotatedTranslatedShapeSettings};
 pub use scaled::{ScaledShape, ScaledShapeSettings};
+pub use serialize::{
+    IdToShapeMap, RestoreShapeFn, SetMaterialsFn, ShapeSerializer, ShapeToIdMap,
+    register_shape_serializer, restore_shape_from_binary_state, restore_shape_with_children,
+    save_shape_with_children,
+};
 pub use sphere::{SphereShape, SphereShapeSettings};
 pub use static_compound::{StaticCompoundShape, StaticCompoundShapeSettings};
 pub use sub_shape_id::{SubShapeId, SubShapeIdCreator};

@@ -185,9 +185,9 @@ impl ShapeSettings for HeightFieldShapeSettings {
 
 /// Height range of a 2 x 2 group of blocks (left top, right top, left bottom, right bottom).
 #[derive(Clone, Copy, Debug, Default)]
-struct RangeBlock {
-    min: [u16; 4],
-    max: [u16; 4],
+pub(super) struct RangeBlock {
+    pub(super) min: [u16; 4],
+    pub(super) max: [u16; 4],
 }
 
 /// A static height field. Samples are stored per `block_size^2` block with `bits_per_sample`
@@ -199,29 +199,29 @@ struct RangeBlock {
 /// shared, then hand the clone to the bodies using it.
 #[derive(Clone, Debug)]
 pub struct HeightFieldShape {
-    offset: Vec3A,
-    scale: Vec3A,
-    sample_count: u32,
-    block_size: u32,
-    bits_per_sample: u32,
+    pub(super) offset: Vec3A,
+    pub(super) scale: Vec3A,
+    pub(super) sample_count: u32,
+    pub(super) block_size: u32,
+    pub(super) bits_per_sample: u32,
     /// All bits of a sample set; the value of a hole.
-    sample_mask: u16,
+    pub(super) sample_mask: u16,
     /// Quantized height range of the whole field, for the bounds.
-    min_sample: u16,
-    max_sample: u16,
+    pub(super) min_sample: u16,
+    pub(super) max_sample: u16,
     /// Grid levels of range blocks, level n at `GRID_OFFSETS[n]` (the finest level has a stride
     /// of `(num_blocks + 1) / 2`, the others `2^n`).
-    range_blocks: Vec<RangeBlock>,
+    pub(super) range_blocks: Vec<RangeBlock>,
     /// `bits_per_sample` per sample (+2 bytes so 3 bytes can always be read). Empty when the
     /// field has no collision at all.
-    height_samples: Vec<u8>,
+    pub(super) height_samples: Vec<u8>,
     /// 3 bits per cell for its lower left triangle (+1 byte so 2 bytes can always be read).
-    active_edges: Vec<u8>,
-    materials: Vec<MaterialRef>,
+    pub(super) active_edges: Vec<u8>,
+    pub(super) materials: Vec<MaterialRef>,
     /// `num_bits_per_material_index` bits per cell (+1 byte).
-    material_indices: Vec<u8>,
-    num_bits_per_material_index: u32,
-    user_data: u64,
+    pub(super) material_indices: Vec<u8>,
+    pub(super) num_bits_per_material_index: u32,
+    pub(super) user_data: u64,
 }
 
 fn read_bits16(data: &[u8], bit: usize) -> u16 {

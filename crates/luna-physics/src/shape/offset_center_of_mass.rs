@@ -47,9 +47,9 @@ impl ShapeSettings for OffsetCenterOfMassShapeSettings {
 /// mass); the geometry stays where it is.
 #[derive(Clone, Debug)]
 pub struct OffsetCenterOfMassShape {
-    inner: ShapeRef,
-    offset: Vec3A,
-    user_data: u64,
+    pub(super) inner: ShapeRef,
+    pub(super) offset: Vec3A,
+    pub(super) user_data: u64,
 }
 
 impl OffsetCenterOfMassShape {
