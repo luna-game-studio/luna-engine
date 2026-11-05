@@ -1,8 +1,11 @@
 //! Geometry kernel: primitives, ray tests, closest points, GJK/EPA, hull building, clipping.
 
 mod aabox;
+pub mod closest_point;
 mod convex_support;
 mod ellipse;
+mod epa;
+pub mod epa_convex_hull_builder;
 mod gjk;
 mod plane;
 pub mod ray;
@@ -14,6 +17,7 @@ pub use convex_support::{
     TransformedConvexObject, TriangleConvexSupport,
 };
 pub use ellipse::Ellipse;
+pub use epa::{EpaPenetrationDepth, EpaStatus};
 pub use gjk::GjkClosestPoint;
 pub use plane::Plane;
 pub use sphere::Sphere;
