@@ -571,3 +571,36 @@ fn making_a_body_static_stops_it_and_a_convertible_static_body_can_fall() {
     c.simulate(0.5);
     assert!(to_vec3a(c.body(sphere).position()).y < 10.0);
 }
+
+#[test]
+fn two_worlds_simulate_independently() {
+    let mut worlds = [Ctx::default(), Ctx::default()];
+    let starts = [Vec3A::new(1.0, 2.0, 3.0), Vec3A::new(4.0, 5.0, 6.0)];
+    let velocities = [Vec3A::new(1.0, 0.0, 0.0), Vec3A::new(2.0, 0.0, 0.0)];
+    let ids: Vec<BodyId> = worlds
+        .iter_mut()
+        .zip(starts.iter().zip(&velocities))
+        .map(|(c, (&p, &v))| {
+            c.zero_gravity();
+            let id = c.create_box(
+                p,
+                Quat::IDENTITY,
+                MotionType::Dynamic,
+                layers::MOVING,
+                Vec3A::ONE,
+            );
+            c.body_mut(id).set_linear_velocity(v);
+            id
+        })
+        .collect();
+    for c in &mut worlds {
+        c.simulate(1.0);
+    }
+    for i in 0..2 {
+        assert_vec_approx(
+            worlds[i].position(ids[i]),
+            starts[i] + velocities[i],
+            1.0e-5,
+        );
+    }
+}

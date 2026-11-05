@@ -2,12 +2,12 @@
 //! the double-buffered contact cache and the contact constraints the solver works on.
 
 mod cache;
-mod constraint;
+pub(crate) mod constraint;
 mod estimate;
 pub(crate) mod manager;
 
 pub use estimate::{CollisionEstimationResult, estimate_collision_response};
-pub(crate) use manager::{ContactConstraintManager, StepInfo};
+pub(crate) use manager::{ContactBatch, ContactConstraintManager, ContactWriter, StepInfo};
 
 use crate::body::{Body, BodyId};
 use crate::collision::{CollideShapeResult, ContactPoints};
@@ -135,8 +135,9 @@ impl SubShapeIdPair {
 
 /// Receives contact events during a step.
 ///
-/// Call order per body pair: `on_contact_validate` for each hit (body 1 has the higher motion
-/// type, ties broken by lower id), then `on_contact_added` or `on_contact_persisted` once per
+/// Call order per body pair: `on_contact_validate` for each hit (body 1 has the higher or equal
+/// motion type; the narrow phase breaks ties by lower id, a linear cast sweep passes the swept
+/// body first), then `on_contact_added` or `on_contact_persisted` once per
 /// sub shape pair (body 1 has the lower id). `on_contact_removed` fires when the cache is
 /// swapped for contacts of the previous step that were not seen again. Callbacks must not assume
 /// any order between different body pairs.

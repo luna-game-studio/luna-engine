@@ -5,11 +5,12 @@ pub mod active_edges;
 mod collector;
 mod collide_shape;
 mod dispatch;
+mod internal_edge;
 mod manifold;
 mod shape_cast;
 mod soft_body_vertex;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod triangles;
 
 pub use collector::{
@@ -25,6 +26,9 @@ pub use dispatch::{
     CastShapeFn, CollideShapeFn, ReversedShapeFilter, cast_shape_vs_shape_local_space,
     cast_shape_vs_shape_world_space, collide_shape_vs_shape, register_cast_shape,
     register_collide_shape, reversed_cast_shape, reversed_collide_shape,
+};
+pub use internal_edge::{
+    InternalEdgeRemovingCollector, collide_shape_vs_shape_with_internal_edge_removal,
 };
 pub use manifold::{ContactPoints, manifold_between_two_faces, prune_contact_points};
 pub use shape_cast::{CastShapeCollector, ShapeCast, ShapeCastResult, ShapeCastSettings};

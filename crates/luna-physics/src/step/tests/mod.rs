@@ -1,14 +1,21 @@
 //! Simulation tests: a test context like the reference physics tests use, and the scenarios.
 
+mod ccd;
 mod contacts;
+mod islands;
 mod listener;
 mod motion;
+mod parallel;
 mod scenarios;
+mod sensors;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use crate::body::{Activation, Body, BodyCreationSettings, BodyId, MotionQuality, MotionType};
+use crate::body::{
+    Activation, Body, BodyActivationListener, BodyCreationSettings, BodyId, MotionQuality,
+    MotionType,
+};
 use crate::collision::CollideShapeResult;
 use crate::contact::{
     ContactListener, ContactManifold, ContactSettings, PhysicsUpdateError, SubShapeIdPair,
@@ -306,8 +313,7 @@ impl ContactListener for LoggingContactListener {
         _: &CollideShapeResult,
     ) -> ValidateResult {
         assert!(
-            b1.motion_type() > b2.motion_type()
-                || (b1.motion_type() == b2.motion_type() && b1.id() < b2.id()),
+            b1.motion_type() >= b2.motion_type(),
             "validate gets the body with the higher motion type first"
         );
         self.push(
@@ -365,5 +371,54 @@ impl ContactListener for LoggingContactListener {
 pub(crate) fn log_contacts(w: &mut PhysicsWorld) -> Arc<LoggingContactListener> {
     let l = LoggingContactListener::new();
     w.set_contact_listener(Some(l.clone()));
+    l
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActivationEvent {
+    Activated(BodyId),
+    Deactivated(BodyId),
+}
+
+/// Records every activation and deactivation.
+#[derive(Default)]
+pub(crate) struct LoggingActivationListener {
+    log: Mutex<Vec<ActivationEvent>>,
+}
+
+impl LoggingActivationListener {
+    pub fn count(&self) -> usize {
+        self.log.lock().unwrap().len()
+    }
+
+    pub fn contains(&self, event: ActivationEvent) -> bool {
+        self.log.lock().unwrap().contains(&event)
+    }
+
+    pub fn clear(&self) {
+        self.log.lock().unwrap().clear();
+    }
+}
+
+impl BodyActivationListener for LoggingActivationListener {
+    fn on_body_activated(&self, id: BodyId, _user_data: u64) {
+        self.log
+            .lock()
+            .unwrap()
+            .push(ActivationEvent::Activated(id));
+    }
+
+    fn on_body_deactivated(&self, id: BodyId, _user_data: u64) {
+        self.log
+            .lock()
+            .unwrap()
+            .push(ActivationEvent::Deactivated(id));
+    }
+}
+
+/// Installs a fresh activation listener on the world and returns it.
+pub(crate) fn log_activations(w: &mut PhysicsWorld) -> Arc<LoggingActivationListener> {
+    let l = Arc::new(LoggingActivationListener::default());
+    w.set_body_activation_listener(Some(l.clone()));
     l
 }

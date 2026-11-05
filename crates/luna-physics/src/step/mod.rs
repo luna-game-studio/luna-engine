@@ -1,22 +1,34 @@
 //! The simulation step: a fixed list of phases run once per collision step.
 //!
-//! Every phase works over batches of active bodies, body pairs or constraints. The executor
-//! here runs them on the calling thread in order; the batch boundaries and the reused buffers
-//! are where a parallel executor plugs in.
+//! The phases run on the current rayon thread pool. Work is split into fixed batches (of active
+//! bodies, contacts or islands) whose results are combined in batch order, so the outcome is the
+//! same for any number of threads. Without threads (wasm32) the same code runs on one thread.
 
+mod ccd;
 mod narrow_phase;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use ccd::CcdBuffers;
 pub(crate) use narrow_phase::{NarrowPhase, ReductionManifold};
 pub use narrow_phase::{SimCollideBodyVsBody, SimShapeFilter, default_sim_collide_body_vs_body};
 
-use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+use std::sync::{Arc, Mutex};
 
-use crate::body::{BodyId, BodyPair};
-use crate::broadphase::UpdateState;
+use rayon::prelude::*;
+
+use crate::body::{BodyId, BodyManager, BodyPair, MotionQuality};
+use crate::broadphase::{BroadPhaseQuadTree, FindPairsScratch, UpdateState};
 use crate::collision::AllHitCollector;
-use crate::contact::{PhysicsUpdateError, StepInfo};
+use crate::contact::manager::{
+    dynamic_bodies, solve_position, solve_velocity, solver_steps, sort_contacts, warm_start,
+};
+use crate::contact::{ContactBatch, ContactConstraintManager, PhysicsUpdateError, StepInfo};
+use crate::disjoint::{BodySlots, DisjointSlice};
+use crate::island::{IslandBuilder, IslandSplits, LARGE_ISLAND_THRESHOLD, SPLIT_BATCH_SIZE};
+use crate::layers::{ObjectLayerPairFilter, ObjectVsBroadPhaseLayerFilter};
+use crate::settings::PhysicsSettings;
 use crate::world::PhysicsWorld;
 
 /// What a step listener is told about the collision step that is about to run.
@@ -39,36 +51,46 @@ pub enum StepPhase {
     /// Step listeners; the active body count is snapshotted first (bodies they wake get no
     /// gravity this step).
     StepListeners,
-    /// Rebuilds one dirty broadphase tree off to the side.
-    BroadPhasePrepare,
     /// Gravity, forces, gyroscopic torque, damping and velocity limits of dynamic bodies that
     /// were active at the start of the step (batches of 64).
     ApplyGravity,
     /// Broadphase pairs of the active bodies (batches of 16) and their narrow phase: contact
-    /// cache reuse, manifolds, contact constraints. Bodies woken by contacts join the batches.
+    /// cache reuse, manifolds, contact constraints. One dirty broadphase tree is rebuilt
+    /// alongside. Bodies woken by contacts are processed in another round.
     FindCollisions,
     /// Swaps in the rebuilt broadphase tree.
     BroadPhaseFinalize,
-    /// Sorts the contacts, warm starts them and runs the velocity iterations.
+    /// Links the dynamic bodies of every contact (lock-free union-find) and groups bodies and
+    /// contacts into islands, the ones with most contacts first.
+    BuildIslands,
+    /// Per island: sorts the contacts, warm starts them and runs the velocity iterations. Large
+    /// islands are split into groups of contacts that share no body and solve in parallel.
     SolveVelocityConstraints,
-    /// Clamps velocities and moves the active bodies (batches of 64).
+    /// Clamps velocities and moves the active bodies (batches of 64); fast linear cast bodies
+    /// are only rotated and left for continuous collision detection.
     IntegrateVelocity,
+    /// Sweeps every fast linear cast body along its motion.
+    FindCcdContacts,
+    /// Moves the swept bodies to their first hit (earliest first) and applies the impact.
+    ResolveCcdContacts,
     /// Swaps the contact cache and reports contacts that were not seen again.
     ContactRemovedCallbacks,
-    /// Position iterations, then new bounds for the broadphase (and forces reset after the last
-    /// collision step).
+    /// Per island: position iterations, new bounds, and in the last collision step the sleep
+    /// test (an island sleeps when all its bodies can); then the broadphase gets the bounds.
     SolvePositionConstraints,
 }
 
 /// The fixed phase list of a collision step.
-pub const STEP_PHASES: [StepPhase; 9] = [
+pub const STEP_PHASES: [StepPhase; 11] = [
     StepPhase::StepListeners,
-    StepPhase::BroadPhasePrepare,
     StepPhase::ApplyGravity,
     StepPhase::FindCollisions,
     StepPhase::BroadPhaseFinalize,
+    StepPhase::BuildIslands,
     StepPhase::SolveVelocityConstraints,
     StepPhase::IntegrateVelocity,
+    StepPhase::FindCcdContacts,
+    StepPhase::ResolveCcdContacts,
     StepPhase::ContactRemovedCallbacks,
     StepPhase::SolvePositionConstraints,
 ];
@@ -77,25 +99,80 @@ const APPLY_GRAVITY_BATCH: usize = 64;
 const ACTIVE_BODIES_BATCH: usize = 16;
 const INTEGRATE_VELOCITY_BATCH: usize = 64;
 
+/// Scratch of one narrow phase batch.
+#[derive(Default)]
+struct NarrowPhaseBatch {
+    contacts: ContactBatch,
+    pairs: AllHitCollector<BodyPair>,
+    manifolds: Vec<ReductionManifold>,
+    scratch: FindPairsScratch,
+}
+
+/// Everything the narrow phase batches read.
+struct FindCollisions<'a> {
+    bodies: &'a BodyManager,
+    broad_phase: &'a BroadPhaseQuadTree,
+    contacts: &'a ContactConstraintManager,
+    narrow_phase: NarrowPhase<'a>,
+    obj_vs_bp: &'a dyn ObjectVsBroadPhaseLayerFilter,
+    pair_filter: &'a dyn ObjectLayerPairFilter,
+}
+
+impl FindCollisions<'_> {
+    fn run(&self, batch: &mut NarrowPhaseBatch, active: &[BodyId]) {
+        batch.pairs.reset();
+        self.broad_phase.find_colliding_pairs_with(
+            &mut batch.scratch,
+            self.bodies,
+            active,
+            self.narrow_phase.settings.speculative_contact_distance,
+            self.obj_vs_bp,
+            self.pair_filter,
+            &mut batch.pairs,
+        );
+        for &pair in &batch.pairs.hits {
+            self.narrow_phase.process_body_pair(
+                self.bodies,
+                self.contacts,
+                &mut batch.contacts,
+                &mut batch.manifolds,
+                pair,
+            );
+        }
+    }
+}
+
 /// Buffers reused by every step so stepping does not allocate once warmed up.
 #[derive(Default)]
 pub(crate) struct StepBuffers {
-    pairs: AllHitCollector<BodyPair>,
-    manifolds: Vec<ReductionManifold>,
-    contact_order: Vec<u32>,
+    batches: Vec<NarrowPhaseBatch>,
     to_activate: Vec<BodyId>,
+    islands: IslandBuilder,
+    splits: Vec<IslandSplits>,
+    split_masks: Vec<AtomicU32>,
+    ccd: CcdBuffers,
+    sleeping: Vec<BodyId>,
 }
 
 impl StepBuffers {
     /// Capacity of every buffer (to check that warmed up steps do not grow them).
     #[cfg(test)]
-    pub fn capacities(&self) -> [usize; 4] {
-        [
-            self.pairs.hits.capacity(),
-            self.manifolds.capacity(),
-            self.contact_order.capacity(),
+    pub fn capacities(&self) -> Vec<usize> {
+        let mut c = vec![
+            self.batches.capacity(),
             self.to_activate.capacity(),
-        ]
+            self.splits.capacity(),
+            self.split_masks.capacity(),
+            self.sleeping.capacity(),
+        ];
+        for b in &self.batches {
+            c.extend(b.contacts.capacities());
+            c.extend([b.pairs.hits.capacity(), b.manifolds.capacity()]);
+            c.extend(b.scratch.capacities());
+        }
+        c.extend(self.islands.capacities());
+        c.extend(self.ccd.capacities());
+        c
     }
 }
 
@@ -107,12 +184,33 @@ pub(crate) struct StepContext {
     pub warm_start_ratio: f32,
     pub num_active_at_start: usize,
     pub broad_phase_update: Option<UpdateState>,
-    pub num_position_steps: u32,
+}
+
+/// Number of islands that the large island splitter splits (they come first).
+fn num_large_islands(islands: &IslandBuilder, settings: &PhysicsSettings) -> usize {
+    if !settings.use_large_island_splitter {
+        return 0;
+    }
+    islands
+        .islands
+        .iter()
+        .take_while(|i| i.contacts.len() >= LARGE_ISLAND_THRESHOLD)
+        .count()
+}
+
+/// Runs `f` on every split of a large island: the parallel splits batch by batch on all
+/// threads, then the non-parallel split.
+fn for_each_split_batch(splits: &IslandSplits, f: impl Fn(&[u32]) + Sync + Send) {
+    for s in 0..splits.num_parallel_splits() {
+        splits.split(s).par_chunks(SPLIT_BATCH_SIZE).for_each(&f);
+    }
+    f(splits.split(splits.num_parallel_splits()));
 }
 
 impl PhysicsWorld {
-    /// Advances the simulation by `dt` seconds in `collision_steps` equal collision steps.
-    /// Returns which fixed capacities overflowed (contacts were dropped then).
+    /// Advances the simulation by `dt` seconds in `collision_steps` equal collision steps, using
+    /// the current rayon thread pool. Returns which fixed capacities overflowed (contacts were
+    /// dropped then).
     pub fn update(&mut self, dt: f32, collision_steps: u32) -> PhysicsUpdateError {
         assert!(collision_steps > 0, "need at least one collision step");
         assert!(dt >= 0.0, "time cannot run backwards");
@@ -149,7 +247,6 @@ impl PhysicsWorld {
                 },
                 num_active_at_start: 0,
                 broad_phase_update: None,
-                num_position_steps: 0,
             };
             for phase in STEP_PHASES {
                 self.run_phase(phase, &mut ctx);
@@ -161,9 +258,6 @@ impl PhysicsWorld {
     fn run_phase(&mut self, phase: StepPhase, ctx: &mut StepContext) {
         match phase {
             StepPhase::StepListeners => self.phase_step_listeners(ctx),
-            StepPhase::BroadPhasePrepare => {
-                ctx.broad_phase_update = Some(self.broad_phase.update_prepare(&self.bodies));
-            }
             StepPhase::ApplyGravity => self.phase_apply_gravity(ctx),
             StepPhase::FindCollisions => self.phase_find_collisions(ctx),
             StepPhase::BroadPhaseFinalize => {
@@ -171,8 +265,11 @@ impl PhysicsWorld {
                     self.broad_phase.update_finalize(state);
                 }
             }
+            StepPhase::BuildIslands => self.phase_build_islands(),
             StepPhase::SolveVelocityConstraints => self.phase_solve_velocity(ctx),
             StepPhase::IntegrateVelocity => self.phase_integrate(ctx),
+            StepPhase::FindCcdContacts => self.phase_find_ccd_contacts(ctx),
+            StepPhase::ResolveCcdContacts => self.phase_resolve_ccd_contacts(),
             StepPhase::ContactRemovedCallbacks => {
                 for id in self.bodies_cache_invalid.drain(..) {
                     if let Some(b) = self.bodies.get_mut(id) {
@@ -205,24 +302,27 @@ impl PhysicsWorld {
     }
 
     fn phase_apply_gravity(&mut self, ctx: &mut StepContext) {
-        let gravity = self.gravity;
-        for start in (0..ctx.num_active_at_start).step_by(APPLY_GRAVITY_BATCH) {
-            let end = (start + APPLY_GRAVITY_BATCH).min(ctx.num_active_at_start);
-            for i in start..end {
-                let id = self.bodies.active_bodies()[i];
-                let body = self.bodies.get_mut(id).expect("active body exists");
-                if !body.is_dynamic() {
-                    continue;
+        let (gravity, dt) = (self.gravity, ctx.dt);
+        let (slots, active) = self.bodies.slots_and_active();
+        let bodies = BodySlots::new(slots);
+        active[..ctx.num_active_at_start]
+            .par_chunks(APPLY_GRAVITY_BATCH)
+            .for_each(|chunk| {
+                for &id in chunk {
+                    // SAFETY: a body is in the active list once.
+                    let body = unsafe { bodies.get_mut(id.index()) };
+                    if !body.is_dynamic() {
+                        continue;
+                    }
+                    let rotation = body.rotation();
+                    let gyroscopic = body.apply_gyroscopic_force();
+                    let mp = body.motion_properties_mut().unwrap();
+                    if gyroscopic {
+                        mp.apply_gyroscopic_force(rotation, dt);
+                    }
+                    mp.apply_force_torque_and_drag(rotation, gravity, dt);
                 }
-                let rotation = body.rotation();
-                let gyroscopic = body.apply_gyroscopic_force();
-                let mp = body.motion_properties_mut().unwrap();
-                if gyroscopic {
-                    mp.apply_gyroscopic_force(rotation, ctx.dt);
-                }
-                mp.apply_force_torque_and_drag(rotation, gravity, ctx.dt);
-            }
-        }
+            });
     }
 
     fn phase_find_collisions(&mut self, ctx: &mut StepContext) {
@@ -233,100 +333,288 @@ impl PhysicsWorld {
             },
             &self.settings,
         );
-        let narrow_phase = NarrowPhase {
-            settings: &self.settings,
-            sim_collide: self.sim_collide,
-            sim_shape_filter: self.sim_shape_filter.as_deref(),
-        };
-        let buffers = &mut self.buffers;
+        let mut used = 0;
         let mut read = 0;
-        // The active list grows while contacts wake bodies; they are picked up here too.
-        while read < self.bodies.active_bodies().len() {
-            let end = (read + ACTIVE_BODIES_BATCH).min(self.bodies.active_bodies().len());
-            buffers.pairs.reset();
-            self.broad_phase.find_colliding_pairs(
-                &self.bodies,
-                &self.bodies.active_bodies()[read..end],
-                self.settings.speculative_contact_distance,
-                &*self.obj_vs_bp,
-                &*self.pair_filter,
-                &mut buffers.pairs,
-            );
-            read = end;
-            for &pair in &buffers.pairs.hits {
-                narrow_phase.process_body_pair(
-                    &self.bodies,
-                    &mut self.contacts,
-                    &mut buffers.manifolds,
-                    pair,
-                );
+        // Contacts wake sleeping bodies; their pairs are found in the next round.
+        loop {
+            let end = self.bodies.active_bodies().len();
+            if read == end {
+                break;
             }
-            buffers.to_activate.clear();
-            buffers.to_activate.append(&mut self.contacts.to_activate);
-            self.bodies.activate_bodies(&buffers.to_activate);
+            let n = (end - read).div_ceil(ACTIVE_BODIES_BATCH);
+            if self.buffers.batches.len() < used + n {
+                self.buffers
+                    .batches
+                    .resize_with(used + n, NarrowPhaseBatch::default);
+            }
+            let find = FindCollisions {
+                bodies: &self.bodies,
+                broad_phase: &self.broad_phase,
+                contacts: &self.contacts,
+                narrow_phase: NarrowPhase {
+                    settings: &self.settings,
+                    sim_collide: self.sim_collide,
+                    sim_shape_filter: self.sim_shape_filter.as_deref(),
+                },
+                obj_vs_bp: &*self.obj_vs_bp,
+                pair_filter: &*self.pair_filter,
+            };
+            let batches = &mut self.buffers.batches[used..used + n];
+            let active = &self.bodies.active_bodies()[read..end];
+            let mut run_batches = || {
+                batches
+                    .par_iter_mut()
+                    .zip(active.par_chunks(ACTIVE_BODIES_BATCH))
+                    .for_each(|(batch, ids)| find.run(batch, ids));
+            };
+            if ctx.broad_phase_update.is_none() {
+                // The tree rebuild only reads, so it runs beside the narrow phase.
+                let (state, ()) =
+                    rayon::join(|| find.broad_phase.update_prepare(find.bodies), run_batches);
+                ctx.broad_phase_update = Some(state);
+            } else {
+                run_batches();
+            }
+            let woken = &mut self.buffers.to_activate;
+            woken.clear();
+            for b in &mut self.buffers.batches[used..used + n] {
+                woken.append(&mut b.contacts.to_activate);
+            }
+            self.bodies.activate_bodies(woken);
+            used += n;
+            read = end;
+        }
+        let batches = &mut self.buffers.batches[..used];
+        self.contacts.merge(batches, |b| &b.contacts);
+        batches.iter_mut().for_each(|b| b.contacts.clear());
+    }
+
+    fn phase_build_islands(&mut self) {
+        let islands = &mut self.buffers.islands;
+        let bodies = &self.bodies;
+        islands.prepare(bodies.active_bodies().len());
+        let active_index = |i: u32| bodies.get_by_index(i).unwrap().index_in_active_bodies();
+        islands.link_contacts(&self.contacts.constraints, |c| {
+            let (a, b) = dynamic_bodies(c);
+            (a.map(active_index), b.map(active_index))
+        });
+        islands.finalize(bodies.active_bodies());
+        for (index, island) in islands.islands.iter().enumerate() {
+            for &id in
+                &islands.body_islands[island.bodies.start as usize..island.bodies.end as usize]
+            {
+                let mp = self.bodies.get_mut(id).unwrap().motion_properties_mut();
+                mp.unwrap().island_index = index as u32;
+            }
         }
     }
 
     fn phase_solve_velocity(&mut self, ctx: &mut StepContext) {
-        // shortcut: all contacts form one island; per-island solving comes with the island builder.
-        let order = &mut self.buffers.contact_order;
-        order.clear();
-        order.extend(0..self.contacts.constraints.len() as u32);
-        if order.is_empty() {
-            ctx.num_position_steps = 0;
-            return;
+        let settings = self.settings;
+        let ratio = ctx.warm_start_ratio;
+        let num_large = num_large_islands(&self.buffers.islands, &settings);
+        let (slots, active) = self.bodies.slots_and_active();
+        let num_active = active.len();
+        let bodies = BodySlots::new(slots);
+        let constraints = DisjointSlice::new(&mut self.contacts.constraints);
+        let StepBuffers {
+            islands,
+            splits,
+            split_masks,
+            ..
+        } = &mut self.buffers;
+        let IslandBuilder {
+            islands,
+            contact_islands,
+            ..
+        } = islands;
+        let contact_lists = DisjointSlice::new(contact_islands);
+        if num_large > 0 {
+            split_masks.resize_with(num_active.max(split_masks.len()), Default::default);
+            split_masks.iter_mut().for_each(|m| *m.get_mut() = 0);
         }
-        self.contacts.sort_contacts(order);
-        let (num_velocity, num_position) = self.contacts.solver_steps(&self.bodies, order);
-        ctx.num_position_steps = num_position;
-        self.contacts
-            .warm_start(&mut self.bodies, order, ctx.warm_start_ratio, &mut |_| {});
-        for _ in 0..num_velocity {
-            if !self.contacts.solve_velocity(&mut self.bodies, order) {
-                break;
-            }
+        if splits.len() < num_large {
+            splits.resize_with(num_large, Default::default);
         }
-        self.contacts.store_applied_impulses(order);
+        let masks = &split_masks[..];
+        let num_solved = islands
+            .iter()
+            .take_while(|i| !i.contacts.is_empty())
+            .count();
+        let (large, small) = islands[..num_solved].split_at_mut(num_large);
+        rayon::join(
+            || {
+                large
+                    .par_iter_mut()
+                    .zip(splits[..num_large].par_iter_mut())
+                    .with_max_len(1)
+                    .for_each(|(island, split)| {
+                        let range = island.contacts.start as usize..island.contacts.end as usize;
+                        // SAFETY: islands own disjoint ranges of the contact list.
+                        let contacts = unsafe { contact_lists.slice_mut(range) };
+                        sort_contacts(constraints, contacts);
+                        let active_index = |i: u32| {
+                            // SAFETY: only reads the active index, which nothing writes now.
+                            unsafe { bodies.get(i) }.index_in_active_bodies()
+                        };
+                        split.build(contacts, masks, |c| {
+                            // SAFETY: only reads; this island owns the constraint.
+                            let (a, b) = dynamic_bodies(unsafe { constraints.get(c as usize) });
+                            (a.map(active_index), b.map(active_index))
+                        });
+                        let (num_velocity, num_position) =
+                            solver_steps(constraints, bodies, contacts, &settings);
+                        island.num_position_steps = num_position;
+                        // Iteration 0 warm starts; split solving never stops early.
+                        for iteration in 0..=num_velocity {
+                            for_each_split_batch(split, |batch| {
+                                if iteration == 0 {
+                                    warm_start(constraints, bodies, batch, ratio);
+                                } else {
+                                    solve_velocity(constraints, bodies, batch);
+                                }
+                            });
+                        }
+                    });
+            },
+            || {
+                small.par_iter_mut().with_max_len(1).for_each(|island| {
+                    let range = island.contacts.start as usize..island.contacts.end as usize;
+                    // SAFETY: islands own disjoint ranges of the contact list.
+                    let contacts = unsafe { contact_lists.slice_mut(range) };
+                    sort_contacts(constraints, contacts);
+                    let (num_velocity, num_position) =
+                        solver_steps(constraints, bodies, contacts, &settings);
+                    island.num_position_steps = num_position;
+                    warm_start(constraints, bodies, contacts, ratio);
+                    for _ in 0..num_velocity {
+                        if !solve_velocity(constraints, bodies, contacts) {
+                            break;
+                        }
+                    }
+                });
+            },
+        );
+        self.contacts.store_applied_impulses();
     }
 
     fn phase_integrate(&mut self, ctx: &mut StepContext) {
-        let num_active = self.bodies.active_bodies().len();
-        for start in (0..num_active).step_by(INTEGRATE_VELOCITY_BATCH) {
-            for i in start..(start + INTEGRATE_VELOCITY_BATCH).min(num_active) {
-                let id = self.bodies.active_bodies()[i];
-                let body = self.bodies.get_mut(id).expect("active body exists");
-                if body.is_dynamic() {
-                    let mp = body.motion_properties_mut().unwrap();
-                    mp.clamp_linear_velocity();
-                    mp.clamp_angular_velocity();
+        let dt = ctx.dt;
+        let settings = &self.settings;
+        let (slots, active) = self.bodies.slots_and_active();
+        let bodies = BodySlots::new(slots);
+        let ccd_bodies = Mutex::new(&mut self.buffers.ccd.bodies);
+        active
+            .par_chunks(INTEGRATE_VELOCITY_BATCH)
+            .enumerate()
+            .for_each(|(chunk_index, chunk)| {
+                for (i, &id) in chunk.iter().enumerate() {
+                    // SAFETY: a body is in the active list once.
+                    let body = unsafe { bodies.get_mut(id.index()) };
+                    if body.is_dynamic() {
+                        let mp = body.motion_properties_mut().unwrap();
+                        mp.clamp_linear_velocity();
+                        mp.clamp_angular_velocity();
+                    }
+                    // Rotate first, then translate (symplectic Euler on the new velocities). A
+                    // swept body rotates now so it can turn away from what it hits.
+                    body.add_rotation_step(body.angular_velocity() * dt);
+                    let delta = body.linear_velocity() * dt;
+                    let quality = body.motion_properties().unwrap().motion_quality();
+                    // Kinematic bodies cannot be stopped and sensors are never swept.
+                    if quality == MotionQuality::LinearCast
+                        && body.is_dynamic()
+                        && !body.is_sensor()
+                    {
+                        let inner_radius = body.shape().inner_radius();
+                        debug_assert!(inner_radius > 0.0, "a swept shape needs an inner radius");
+                        let threshold_sq = (settings.linear_cast_threshold * inner_radius).powi(2);
+                        if delta.length_squared() > threshold_sq {
+                            let max_penetration = settings
+                                .penetration_slop
+                                .min(settings.linear_cast_max_penetration * inner_radius);
+                            ccd_bodies.lock().unwrap().push(ccd::CcdBody::new(
+                                (chunk_index * INTEGRATE_VELOCITY_BATCH + i) as u32,
+                                id,
+                                delta,
+                                threshold_sq,
+                                max_penetration,
+                            ));
+                            continue;
+                        }
+                    }
+                    body.add_position_step(delta);
                 }
-                // Rotate first, then translate (symplectic Euler on the new velocities).
-                // shortcut: linear cast bodies move like discrete ones until continuous collision detection exists.
-                body.add_rotation_step(body.angular_velocity() * ctx.dt);
-                body.add_position_step(body.linear_velocity() * ctx.dt);
-            }
-        }
+            });
     }
 
     fn phase_solve_position(&mut self, ctx: &mut StepContext) {
-        let order = &self.buffers.contact_order;
-        for _ in 0..ctx.num_position_steps {
-            if !self.contacts.solve_position(&mut self.bodies, order) {
-                break;
-            }
-        }
-        let num_active = self.bodies.active_bodies().len();
-        for i in 0..num_active {
-            let id = self.bodies.active_bodies()[i];
-            let body = self.bodies.get_mut(id).expect("active body exists");
-            body.calculate_world_space_bounds();
-            if ctx.is_last {
-                body.motion_properties_mut()
-                    .unwrap()
-                    .reset_force_and_torque();
-            }
-        }
+        let settings = self.settings;
+        let (dt, is_last) = (ctx.dt, ctx.is_last);
+        let num_large = num_large_islands(&self.buffers.islands, &settings);
+        let max_movement = settings.point_velocity_sleep_threshold * settings.time_before_sleep;
+        let (constraints, manifolds) = self.contacts.constraints_and_manifolds();
+        let constraints = DisjointSlice::new(constraints);
+        let bodies = BodySlots::new(self.bodies.slots_mut());
+        let IslandBuilder {
+            islands,
+            body_islands,
+            contact_islands,
+            ..
+        } = &mut self.buffers.islands;
+        let splits = &self.buffers.splits;
+        let body_islands = &body_islands[..];
+        let contact_islands = &contact_islands[..];
+        islands
+            .par_iter_mut()
+            .enumerate()
+            // One island per task: the big ones come first and must not end up in one task.
+            .with_max_len(1)
+            .for_each(|(index, island)| {
+                let contacts =
+                    &contact_islands[island.contacts.start as usize..island.contacts.end as usize];
+                if index < num_large {
+                    for _ in 0..island.num_position_steps {
+                        for_each_split_batch(&splits[index], |batch| {
+                            solve_position(constraints, bodies, manifolds, batch, &settings);
+                        });
+                    }
+                } else if !contacts.is_empty() {
+                    for _ in 0..island.num_position_steps {
+                        if !solve_position(constraints, bodies, manifolds, contacts, &settings) {
+                            break;
+                        }
+                    }
+                }
+                let mut all_can_sleep = settings.allow_sleeping;
+                for &id in &body_islands[island.bodies.start as usize..island.bodies.end as usize] {
+                    // SAFETY: a body is in one island, which this task owns.
+                    let body = unsafe { bodies.get_mut(id.index()) };
+                    body.calculate_world_space_bounds();
+                    if is_last {
+                        let can_sleep =
+                            body.update_sleep_state(dt, max_movement, settings.time_before_sleep);
+                        all_can_sleep &= can_sleep;
+                        body.motion_properties_mut()
+                            .unwrap()
+                            .reset_force_and_torque();
+                    }
+                }
+                island.can_sleep = is_last && all_can_sleep;
+            });
+
+        let islands = &self.buffers.islands;
         self.broad_phase
-            .notify_bodies_aabb_changed(&self.bodies, self.bodies.active_bodies());
+            .notify_bodies_aabb_changed(&self.bodies, &islands.body_islands);
+        if is_last {
+            let sleeping = &mut self.buffers.sleeping;
+            sleeping.clear();
+            for island in islands.islands.iter().filter(|i| i.can_sleep) {
+                sleeping.extend_from_slice(
+                    &islands.body_islands[island.bodies.start as usize..island.bodies.end as usize],
+                );
+            }
+            self.bodies.deactivate_bodies(sleeping);
+        }
     }
 }

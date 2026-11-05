@@ -20,9 +20,9 @@ use crate::broadphase::{
     AABoxCast, BroadPhaseCastResult, BroadPhaseQuery, BroadPhaseShapeCastResult,
 };
 use crate::collision::{
-    CastRayCollector, CastShapeCollector, CollidePointCollector, CollideShapeCollector,
-    CollideShapeSettings, CollisionCollector, RayCast, RayCastResult, RayCastSettings, ShapeCast,
-    ShapeCastSettings, ShapeFilter,
+    ActiveEdgeMode, CastRayCollector, CastShapeCollector, CollectFacesMode, CollidePointCollector,
+    CollideShapeCollector, CollideShapeSettings, CollisionCollector, InternalEdgeRemovingCollector,
+    RayCast, RayCastResult, RayCastSettings, ShapeCast, ShapeCastSettings, ShapeFilter,
 };
 use crate::geometry::AABox;
 use crate::layers::{BroadPhaseLayerFilter, ObjectLayerFilter};
@@ -254,6 +254,46 @@ impl<'a> NarrowPhaseQuery<'a> {
         };
         self.broad_phase
             .collide_aabox(&bounds, &mut forward, bp_filter, object_filter);
+    }
+
+    /// [`collide_shape`](Self::collide_shape) without the hits against internal edges of the
+    /// bodies' triangles ("ghost collisions"); always collides with all edges and collects faces.
+    #[allow(clippy::too_many_arguments)]
+    pub fn collide_shape_with_internal_edge_removal(
+        &self,
+        shape: &dyn crate::shape::Shape,
+        scale: Vec3A,
+        transform: &crate::math::Affine3A,
+        settings: &CollideShapeSettings,
+        base_offset: RVec3,
+        collector: &mut CollideShapeCollector,
+        bp_filter: &dyn BroadPhaseLayerFilter,
+        object_filter: &dyn ObjectLayerFilter,
+        body_filter: &dyn BodyFilter,
+        shape_filter: &dyn ShapeFilter,
+    ) {
+        let settings = CollideShapeSettings {
+            active_edge_mode: ActiveEdgeMode::CollideWithAll,
+            collect_faces_mode: CollectFacesMode::CollectFaces,
+            ..*settings
+        };
+        let mut wrapper = InternalEdgeRemovingCollector::new(
+            collector,
+            settings.internal_edge_removal_vertex_tolerance_sq,
+        );
+        // Flushed at the end of every body.
+        self.collide_shape(
+            shape,
+            scale,
+            transform,
+            &settings,
+            base_offset,
+            &mut wrapper,
+            bp_filter,
+            object_filter,
+            body_filter,
+            shape_filter,
+        );
     }
 
     /// Sweeps `shape_cast` (relative to `base_offset`) through the bodies; hits are relative to

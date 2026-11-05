@@ -1,14 +1,17 @@
 use std::sync::Arc;
 
 use crate::body::{Activation, BodyCreationSettings, BodyId, MotionType};
+use crate::collision::tests::active_edges::flat_mesh_settings;
 use crate::collision::{
-    AllHitCollector, BackFaceMode, ClosestHitCollector, ClosestHitPerBodyCollector,
-    CollideShapeResult, CollideShapeSettings, DefaultShapeFilter, ShapeCast, ShapeCastResult,
-    ShapeCastSettings,
+    ActiveEdgeMode, AllHitCollector, BackFaceMode, ClosestHitCollector, ClosestHitPerBodyCollector,
+    CollectFacesMode, CollideShapeResult, CollideShapeSettings, DefaultShapeFilter, ShapeCast,
+    ShapeCastResult, ShapeCastSettings,
 };
 use crate::layers::NoFilter;
 use crate::layers::tests::{layers, test_layer_setup};
 use crate::math::{Affine3A, PI, Quat, RVec3, Vec3A, to_rvec3};
+use crate::query::NarrowPhaseQuery;
+use crate::shape::ShapeSettings;
 use crate::shape::{
     BoxShape, ScaledShape, ShapeRef, SphereShape, StaticCompoundShape, StaticCompoundShapeSettings,
 };
@@ -271,4 +274,55 @@ fn collide_shape_reports_each_overlapping_body_relative_to_the_base_offset() {
         3,
         "within the max separation distance counts"
     );
+}
+
+#[test]
+fn collide_shape_with_internal_edge_removal_drops_hits_on_edges_shared_with_touched_faces() {
+    let mut w = test_world();
+    let mut mesh = flat_mesh_settings();
+    // Every edge active: nothing but the removal keeps the internal edges out.
+    mesh.active_edge_cos_threshold_angle = -1.0;
+    static_body(&mut w, mesh.create().unwrap(), Vec3A::ZERO, Quat::IDENTITY);
+    // 0.05 deep, and reaching 0.02 over the internal edge at x = 0.5: the triangles past it are
+    // only touched on that edge, which pushes sideways.
+    let probe = BoxShape::new(Vec3A::new(0.5, 0.5, 0.3), 0.0);
+    let transform = Affine3A::from_translation(glam::Vec3::new(0.02, 0.45, 0.0));
+    let settings = CollideShapeSettings {
+        active_edge_mode: ActiveEdgeMode::CollideWithAll,
+        collect_faces_mode: CollectFacesMode::CollectFaces,
+        ..Default::default()
+    };
+    let collide = |remove: bool| {
+        let mut c = AllHitCollector::<CollideShapeResult>::default();
+        let q = w.narrow_phase_query();
+        let f = if remove {
+            NarrowPhaseQuery::collide_shape_with_internal_edge_removal
+        } else {
+            NarrowPhaseQuery::collide_shape
+        };
+        f(
+            &q,
+            &probe,
+            Vec3A::ONE,
+            &transform,
+            &settings,
+            RVec3::ZERO,
+            &mut c,
+            &NoFilter,
+            &NoFilter,
+            &NoFilter,
+            &DefaultShapeFilter,
+        );
+        c.hits
+    };
+    let is_up = |h: &CollideShapeResult| -h.penetration_axis.normalize().y > 0.999;
+
+    let all = collide(false);
+    assert!(all.iter().any(|h| !is_up(h)), "a sideways hit on the edge");
+    let kept = collide(true);
+    assert!(!kept.is_empty());
+    assert!(kept.iter().all(is_up), "{kept:?}");
+    for h in &kept {
+        assert_approx(h.penetration_depth, 0.05, 1.0e-4);
+    }
 }

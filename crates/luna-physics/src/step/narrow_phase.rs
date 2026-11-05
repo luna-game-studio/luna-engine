@@ -5,9 +5,12 @@ use crate::body::{Body, BodyManager, BodyPair};
 use crate::collision::{
     ActiveEdgeMode, CollectFacesMode, CollideShapeCollector, CollideShapeResult,
     CollideShapeSettings, CollisionCollector, ShapeFilter, collide_shape_vs_shape,
-    manifold_between_two_faces, prune_contact_points,
+    collide_shape_vs_shape_with_internal_edge_removal, manifold_between_two_faces,
+    prune_contact_points,
 };
-use crate::contact::{ContactConstraintManager, ContactManifold, ValidateResult};
+use crate::contact::{
+    ContactBatch, ContactConstraintManager, ContactManifold, ContactWriter, ValidateResult,
+};
 use crate::math::{Affine3A, Vec3A, to_vec3a};
 use crate::settings::PhysicsSettings;
 use crate::shape::{Shape, SubShapeId, SubShapeIdCreator};
@@ -24,8 +27,8 @@ pub type SimCollideBodyVsBody = fn(
     shape_filter: &dyn ShapeFilter,
 );
 
-/// The default body vs body collision: the whole shapes through the dispatch table.
-// shortcut: enhanced internal edge removal is not applied yet; it comes with the internal edge removing collector.
+/// The default body vs body collision: the whole shapes through the dispatch table, without
+/// internal edge hits when either body asks for enhanced internal edge removal.
 pub fn default_sim_collide_body_vs_body(
     body1: &Body,
     body2: &Body,
@@ -35,7 +38,14 @@ pub fn default_sim_collide_body_vs_body(
     collector: &mut CollideShapeCollector,
     shape_filter: &dyn ShapeFilter,
 ) {
-    collide_shape_vs_shape(
+    let collide =
+        if body1.enhanced_internal_edge_removal() || body2.enhanced_internal_edge_removal() {
+            settings.active_edge_mode = ActiveEdgeMode::CollideWithAll;
+            collide_shape_vs_shape_with_internal_edge_removal
+        } else {
+            collide_shape_vs_shape
+        };
+    collide(
         &**body1.shape(),
         &**body2.shape(),
         Vec3A::ONE,
@@ -65,10 +75,10 @@ pub trait SimShapeFilter: Send + Sync {
 }
 
 /// Forwards shape filter calls to a [`SimShapeFilter`] with the bodies filled in.
-struct SimShapeFilterWrapper<'a> {
-    filter: Option<&'a dyn SimShapeFilter>,
-    body1: &'a Body,
-    body2: &'a Body,
+pub(crate) struct SimShapeFilterWrapper<'a> {
+    pub filter: Option<&'a dyn SimShapeFilter>,
+    pub body1: &'a Body,
+    pub body2: &'a Body,
 }
 
 impl ShapeFilter for SimShapeFilterWrapper<'_> {
@@ -241,8 +251,8 @@ impl CollisionCollector<CollideShapeResult> for ReductionCollector<'_> {
     }
 }
 
-struct NonReductionCollector<'a> {
-    contacts: &'a mut ContactConstraintManager,
+struct NonReductionCollector<'a, 'w> {
+    writer: &'a mut ContactWriter<'w>,
     settings: &'a PhysicsSettings,
     body1: &'a Body,
     body2: &'a Body,
@@ -252,11 +262,11 @@ struct NonReductionCollector<'a> {
     early_out: f32,
 }
 
-impl CollisionCollector<CollideShapeResult> for NonReductionCollector<'_> {
+impl CollisionCollector<CollideShapeResult> for NonReductionCollector<'_, '_> {
     fn add_hit(&mut self, hit: &CollideShapeResult) {
         debug_assert!(self.body1.motion_type() >= self.body2.motion_type());
         let (keep, stop) = validate(
-            self.contacts,
+            self.writer.mgr,
             &mut self.validate_pair,
             self.body1,
             self.body2,
@@ -293,7 +303,7 @@ impl CollisionCollector<CollideShapeResult> for NonReductionCollector<'_> {
                 &mut manifold.relative_contact_points_on2,
             );
         }
-        self.contacts.add_contact_constraint(
+        self.writer.add_contact_constraint(
             &mut self.link_and_activate,
             self.body_pair,
             self.body1,
@@ -319,14 +329,16 @@ pub(crate) struct NarrowPhase<'a> {
 }
 
 impl NarrowPhase<'_> {
-    /// Finds the contacts of a broadphase pair (`body_a` is active) and adds them to `contacts`.
+    /// Finds the contacts of a broadphase pair (`body_a` is active) and adds them to `out`.
     pub fn process_body_pair(
         &self,
         bodies: &BodyManager,
-        contacts: &mut ContactConstraintManager,
+        contacts: &ContactConstraintManager,
+        out: &mut ContactBatch,
         manifolds: &mut Vec<ReductionManifold>,
         pair: BodyPair,
     ) {
+        let mut writer = ContactWriter { mgr: contacts, out };
         let mut body1 = bodies.get(pair.body_a).expect("pair body exists");
         let mut body2 = bodies.get(pair.body_b).expect("pair body exists");
         debug_assert!(body1.is_active());
@@ -342,13 +354,13 @@ impl NarrowPhase<'_> {
         let settings = self.settings;
         if settings.use_body_pair_contact_cache
             && !(body1.is_collision_cache_invalid() || body2.is_collision_cache_invalid())
-            && contacts.get_contacts_from_cache(body1, body2)
+            && writer.get_contacts_from_cache(body1, body2)
         {
             return;
         }
 
         // Remembered even when nothing is found, so the cache knows the pair was apart.
-        let Some(body_pair) = contacts.add_body_pair(body1, body2) else {
+        let Some(body_pair) = writer.add_body_pair(body1, body2) else {
             return;
         };
 
@@ -415,11 +427,11 @@ impl NarrowPhase<'_> {
                         &mut m.relative_contact_points_on2,
                     );
                 }
-                contacts.add_contact_constraint(&mut link_and_activate, body_pair, body1, body2, m);
+                writer.add_contact_constraint(&mut link_and_activate, body_pair, body1, body2, m);
             }
         } else {
             let mut collector = NonReductionCollector {
-                contacts,
+                writer: &mut writer,
                 settings,
                 body1,
                 body2,

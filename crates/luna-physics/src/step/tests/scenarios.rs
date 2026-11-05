@@ -25,12 +25,15 @@ fn horizontal(v: Vec3A) -> f32 {
     (v * Vec3A::new(1.0, 0.0, 1.0)).length()
 }
 
-// Without sleeping a tall stack never fully stops: like the reference engine's, its upper boxes
+// With sleeping disabled a tall stack never fully stops: like the reference engine's, its upper boxes
 // keep swaying by centimeters. Resting here means the stack stays put on the floor, no box slips
 // off or tips, and the boxes sink no further than the penetration slop allows.
 #[test]
 fn a_stack_of_ten_boxes_comes_to_rest_without_drifting() {
     let mut c = Ctx::default();
+    let mut settings = *c.w.settings();
+    settings.allow_sleeping = false;
+    c.w.set_settings(settings);
     c.create_floor();
     let slop = c.w.settings().penetration_slop;
     let start: Vec<(BodyId, Vec3A)> = (0..10)
@@ -64,7 +67,8 @@ fn a_stack_of_ten_boxes_comes_to_rest_without_drifting() {
         );
         assert_quat_approx(c.body(id).rotation(), Quat::IDENTITY, 0.05);
     }
-    // The reference engine's top box sways at most 0.0910 m in the first ten seconds.
+    // With sleeping disabled the reference engine's top box sways at most 0.0910 m in the first
+    // ten seconds.
     assert!(
         (top_sway_first_10s - 0.0910).abs() < 1.0e-3,
         "sway {top_sway_first_10s}"
