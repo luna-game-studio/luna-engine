@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 use crate::constraints::{PathConstraintPath, PathConstraintPathHermite, UserConstraintSettings};
 use crate::layers::{GroupFilter, GroupFilterTable};
 use crate::material::{MaterialRef, PhysicsMaterial, PhysicsMaterialSimple, default_material};
-use crate::math::{LARGE_FLOAT, Quat, Vec3A};
+use crate::math::{LARGE_FLOAT, Mat3A, Quat, Vec3A};
 use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::{
     MotorcycleControllerSettings, TrackedVehicleControllerSettings, VehicleControllerSettings,
@@ -452,6 +452,23 @@ pub(crate) fn fits(v: Vec3A) -> bool {
 
 pub(crate) fn is_valid_rotation(q: Quat) -> bool {
     q.is_finite() && q.is_normalized()
+}
+
+/// True when a body can move with this inertia: it is finite, and when a body would invert it
+/// (it is not singular), the single precision inverse is accurate. An inaccurate inverse, as
+/// from a center of mass far outside the shape, makes velocities blow up.
+pub(crate) fn is_usable_inertia(inertia: &Mat3A) -> bool {
+    if !inertia.is_finite() {
+        return false;
+    }
+    let det = inertia.determinant();
+    if !det.is_finite() || det == 0.0 {
+        return true;
+    }
+    // The product in double precision measures the inverse, not the rounding of the product.
+    let to_f64 = |m: Mat3A| glam::DMat3::from_cols_array(&m.to_cols_array().map(f64::from));
+    let error = to_f64(*inertia) * to_f64(inertia.inverse()) - glam::DMat3::IDENTITY;
+    error.is_finite() && error.abs().to_cols_array().iter().all(|e| *e <= 1.0e-3)
 }
 
 /// True when `x` is finite and at least `min`.

@@ -22,8 +22,9 @@ impl Values {
         self.0 += 1.25;
         self.0
     }
+    /// A wheel index: every vehicle here has two wheels.
     fn i(&mut self) -> usize {
-        self.f() as usize
+        self.f() as usize % 2
     }
     fn v(&mut self) -> Vec3A {
         Vec3A::new(self.f(), -self.f(), self.f())
@@ -100,14 +101,14 @@ impl Values {
         VehicleConstraintSettings {
             common: ConstraintSettings {
                 enabled: false,
-                constraint_priority: self.i() as u32,
+                constraint_priority: self.f() as u32,
                 num_velocity_steps_override: 3,
                 num_position_steps_override: 5,
                 draw_constraint_size: self.f(),
                 user_data: 0xdead_beef_1234,
             },
-            up: self.v(),
-            forward: self.v(),
+            up: self.v().normalize(),
+            forward: self.v().normalize(),
             max_pitch_roll_angle: self.f(),
             wheels: Vec::new(),
             anti_roll_bars: vec![
@@ -173,7 +174,6 @@ fn all_vehicles() -> Vec<VehicleConstraintSettings> {
         };
         tank.wheels.push(w.into());
     }
-    tank.wheels.push(WheelSettingsKind::Base(x.wheel()));
     vec![car, bike, tank]
 }
 
@@ -231,6 +231,7 @@ fn restore_hover(
 fn a_registered_controller_type_round_trips_and_an_unknown_one_is_rejected() {
     let s = VehicleConstraintSettings {
         controller: Arc::new(HoverControllerSettings { lift: 9.5 }),
+        wheels: vec![WheelSettingsKind::Base(Values(0.0).wheel())],
         ..Default::default()
     };
     let mut out = Vec::new();
@@ -246,4 +247,54 @@ fn a_registered_controller_type_round_trips_and_an_unknown_one_is_rejected() {
     register_vehicle_controller_type::<HoverControllerSettings>(restore_hover);
     let r = VehicleConstraintSettings::restore_binary_state(&mut StreamReader::new(&out)).unwrap();
     assert_eq!(format!("{r:?}"), format!("{s:?}"));
+}
+
+fn restores(s: &VehicleConstraintSettings) -> bool {
+    let mut out = Vec::new();
+    s.save_binary_state(&mut out);
+    VehicleConstraintSettings::restore_binary_state(&mut StreamReader::new(&out)).is_ok()
+}
+
+#[test]
+fn wheel_indices_out_of_range_and_wheels_the_controller_cannot_drive_are_rejected() {
+    let [car, _, tank] = all_vehicles().try_into().unwrap();
+    assert!(restores(&car) && restores(&tank));
+
+    let mut bar = car.clone();
+    bar.anti_roll_bars[0].right_wheel = 2;
+    assert!(!restores(&bar));
+
+    let mut wheeled = Values(0.0).wheeled();
+    wheeled.differentials[1].left_wheel = Some(2);
+    let differential = VehicleConstraintSettings {
+        controller: Arc::new(wheeled),
+        ..car.clone()
+    };
+    assert!(!restores(&differential));
+
+    for (driven, wheel) in [(2, 0), (0, 2)] {
+        let mut x = Values(0.0);
+        let track = VehicleTrackSettings {
+            driven_wheel: driven,
+            wheels: vec![wheel, 1],
+            ..Default::default()
+        };
+        let tracked = TrackedVehicleControllerSettings {
+            engine: x.engine(),
+            transmission: x.transmission(),
+            tracks: [track.clone(), track],
+        };
+        let bad = VehicleConstraintSettings {
+            controller: Arc::new(tracked),
+            ..tank.clone()
+        };
+        assert!(!restores(&bad));
+    }
+
+    let mut kinds = tank;
+    kinds.wheels.push(car.wheels[0].clone());
+    assert!(!restores(&kinds));
+    let mut none = car;
+    none.wheels.clear();
+    assert!(!restores(&none));
 }

@@ -6,7 +6,7 @@ use crate::constraints::{ConstraintBody, OtherBodies};
 use crate::math::PI;
 use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::powertrain::ANGULAR_VELOCITY_TO_RPM;
-use crate::vehicle::wheeled::{assert_wheel_kinds, sign};
+use crate::vehicle::wheeled::{assert_wheel_kinds, sign, wheel_kinds_match};
 use crate::vehicle::{
     TrackSide, TransmissionMode, VehicleConstraint, VehicleController, VehicleControllerSettings,
     VehicleEngine, VehicleEngineSettings, VehicleTrack, VehicleTrackSettings, VehicleTransmission,
@@ -53,6 +53,13 @@ impl VehicleControllerSettings for TrackedVehicleControllerSettings {
 
     fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
         out.write(self);
+    }
+
+    fn can_drive(&self, wheels: &[WheelSettingsKind]) -> bool {
+        wheel_kinds_match(wheels, false)
+            && self.tracks.iter().all(|t| {
+                t.driven_wheel < wheels.len() && t.wheels.iter().all(|&w| w < wheels.len())
+            })
     }
 }
 

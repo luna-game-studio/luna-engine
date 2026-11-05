@@ -21,7 +21,7 @@ use crate::material::{MaterialRef, default_material};
 use crate::math::Mat3A;
 use crate::serialize::{
     IdToMaterialMap, IdToObjectMap, MaterialToIdMap, NULL_ID, ObjectToIdMap, RestoreError,
-    at_least, check, fits, is_valid_rotation, read_bytes, restore_material_list,
+    at_least, check, fits, is_usable_inertia, is_valid_rotation, read_bytes, restore_material_list,
     save_material_list, write_bytes,
 };
 use crate::stream::{StreamIn, StreamOut};
@@ -152,7 +152,7 @@ pub(crate) fn check_restored(shape: &dyn Shape) -> Result<(), RestoreError> {
         && shape.sub_shape_id_bits_recursive() <= SubShapeId::MAX_BITS;
     if valid && !shape.must_be_static() {
         let mp = shape.mass_properties();
-        valid = at_least(mp.mass, 0.0) && mp.inertia.is_finite();
+        valid = at_least(mp.mass, 0.0) && is_usable_inertia(&mp.inertia);
     }
     check(valid, "shape data")
 }

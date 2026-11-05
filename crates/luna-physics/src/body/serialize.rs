@@ -7,8 +7,8 @@ use crate::layers::CollisionGroup;
 use crate::math::{Quat, RVec3, Vec3A, to_vec3a};
 use crate::serialize::{
     GroupFilterToIdMap, IdToGroupFilterMap, IdToMaterialMap, MaterialToIdMap, RestoreError,
-    at_least, check, enum_from, fits, is_valid_rotation, restore_group_filter_reference,
-    save_group_filter_reference,
+    at_least, check, enum_from, fits, is_usable_inertia, is_valid_rotation,
+    restore_group_filter_reference, save_group_filter_reference,
 };
 use crate::shape::{
     EmptyShape, IdToShapeMap, MassProperties, ShapeToIdMap, restore_shape_with_children,
@@ -208,7 +208,7 @@ impl BodyCreationSettings {
             let mp = self.mass_properties();
             let moves = self.allowed_dofs.translation_mask() != Vec3A::ZERO;
             valid = self.allowed_dofs.0 & AllowedDofs::ALL.0 != 0
-                && mp.inertia.is_finite()
+                && is_usable_inertia(&mp.inertia)
                 && if moves {
                     at_least(mp.mass, MIN_MASS)
                 } else {

@@ -354,6 +354,127 @@ fn restore_rejects_unknown_types_and_bad_ids() {
     );
 }
 
+fn restores(shape: impl Shape) -> bool {
+    let shape: ShapeRef = Arc::new(shape);
+    let mut out = Vec::new();
+    save_shape_with_children(
+        &shape,
+        &mut out,
+        &mut ShapeToIdMap::new(),
+        &mut MaterialToIdMap::new(),
+    );
+    let mut inp = StreamReader::new(&out);
+    restore_shape_with_children(
+        &mut inp,
+        &mut IdToShapeMap::new(),
+        &mut IdToMaterialMap::new(),
+    )
+    .is_ok()
+}
+
+fn built<T: Shape + Clone>(shape: ShapeRef) -> T {
+    shape.downcast_ref::<T>().unwrap().clone()
+}
+
+#[test]
+fn hulls_with_indices_out_of_range_are_rejected() {
+    let hull: ConvexHullShape = built(
+        ConvexHullShapeSettings::new(sphere_hull_points(1.0))
+            .create()
+            .unwrap(),
+    );
+    assert!(restores(hull.clone()));
+    let mut bad_face = hull.clone();
+    bad_face.points[3].faces[0] = hull.faces.len();
+    assert!(!restores(bad_face));
+    let mut bad_vertex = hull.clone();
+    bad_vertex.vertex_idx[0] = hull.points.len() as u8;
+    assert!(!restores(bad_vertex));
+    let mut bad_range = hull.clone();
+    bad_range.faces[0].first_vertex = u16::MAX;
+    assert!(!restores(bad_range));
+    let mut no_planes = hull;
+    no_planes.planes.pop();
+    assert!(!restores(no_planes));
+}
+
+#[test]
+fn compound_trees_that_loop_or_point_outside_are_rejected() {
+    let shapes = all_shapes();
+    let compound: StaticCompoundShape = built(shapes[13].clone());
+    assert!(restores(compound.clone()));
+    let mut cycle = compound.clone();
+    cycle.nodes.push(Node::default());
+    cycle.nodes[0].properties[0] = 0;
+    assert!(!restores(cycle));
+    let mut child = compound.clone();
+    child.nodes[0].properties[0] = 0x8000_0000 | 99;
+    assert!(!restores(child));
+    let mut bounds: MutableCompoundShape = built(shapes[14].clone());
+    bounds.sub_shape_bounds.pop();
+    assert!(!restores(bounds));
+}
+
+#[test]
+fn meshes_whose_tree_leaves_the_buffer_or_names_missing_materials_are_rejected() {
+    let mesh: MeshShape = built(mesh_shape(red()));
+    assert!(restores(mesh.clone()));
+    let mut cut = mesh.clone();
+    cut.tree.truncate(cut.tree.len() - 8);
+    assert!(!restores(cut));
+    let mut root = mesh.clone();
+    root.tree[24..28].copy_from_slice(&0x0fff_ffffu32.to_le_bytes());
+    assert!(!restores(root));
+    let mut materials = mesh;
+    materials.materials.pop();
+    assert!(!restores(materials));
+}
+
+#[test]
+fn height_fields_whose_buffers_disagree_with_their_size_are_rejected() {
+    let field: HeightFieldShape = built(height_field_shape(red()));
+    assert!(restores(field.clone()));
+    let mut samples = field.clone();
+    samples.height_samples.pop();
+    assert!(!restores(samples));
+    let mut count = field.clone();
+    count.sample_count *= 2;
+    assert!(!restores(count));
+    // Two materials take one bit per cell; with three bits every cell names material 7.
+    let mut materials = field;
+    materials.num_bits_per_material_index = 3;
+    let cells = (materials.sample_count as usize - 1).pow(2);
+    materials.material_indices = vec![0xff; (cells * 3).div_ceil(8) + 1];
+    assert!(!restores(materials));
+}
+
+#[test]
+fn values_a_world_cannot_use_are_rejected() {
+    let mut sphere = SphereShape::new(1.0);
+    sphere.radius = f32::NAN;
+    assert!(!restores(sphere));
+    let mut box_shape = BoxShape::new(Vec3A::ONE, 0.0);
+    box_shape.half_extent.y = -1.0;
+    assert!(!restores(box_shape));
+    let inner: ShapeRef = Arc::new(BoxShape::new(Vec3A::new(0.5, 1.0, 1.5), 0.05));
+    assert!(restores(OffsetCenterOfMassShape::new(
+        inner.clone(),
+        Vec3A::new(0.1, -0.2, 0.3)
+    )));
+    // The inertia about a center of mass this far away cannot be inverted in single precision.
+    assert!(!restores(OffsetCenterOfMassShape::new(
+        inner.clone(),
+        Vec3A::new(0.1, 2.0e6, 0.3)
+    )));
+    assert!(!restores(RotatedTranslatedShape {
+        inner,
+        center_of_mass: Vec3A::ZERO,
+        rotation: Quat::from_xyzw(0.0, 0.0, 0.0, 2.0),
+        is_rotation_identity: false,
+        user_data: 0,
+    }));
+}
+
 /// A user shape: a sphere of a given radius that reports a user sub type.
 #[derive(Debug)]
 struct Ball {

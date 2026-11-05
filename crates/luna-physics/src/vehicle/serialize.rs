@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::serialize::{
-    RestoreError, enum_from, restore_vehicle_controller, save_vehicle_controller,
+    RestoreError, check, enum_from, restore_vehicle_controller, save_vehicle_controller,
 };
 use crate::stream::{StreamIn, StreamOut, StreamValue};
 use crate::vehicle::{
@@ -248,6 +248,23 @@ impl VehicleConstraintSettings {
             return Err(RestoreError::new("Failed to restore vehicle settings"));
         }
         s.controller = restore_vehicle_controller(inp)?;
+        s.validate()?;
         Ok(s)
+    }
+
+    /// Rejects settings a vehicle cannot be made from: no wheels, an up or forward direction
+    /// that is not normalized, an anti-roll bar or controller wheel index out of range, or
+    /// wheels the controller cannot drive.
+    pub(crate) fn validate(&self) -> Result<(), RestoreError> {
+        let n = self.wheels.len();
+        let valid = n > 0
+            && self.up.is_normalized()
+            && self.forward.is_normalized()
+            && self
+                .anti_roll_bars
+                .iter()
+                .all(|b| b.left_wheel < n && b.right_wheel < n)
+            && self.controller.can_drive(&self.wheels);
+        check(valid, "vehicle settings")
     }
 }

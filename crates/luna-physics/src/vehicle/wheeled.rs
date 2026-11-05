@@ -43,15 +43,19 @@ impl Default for WheeledVehicleControllerSettings {
     }
 }
 
+pub(crate) fn wheel_kinds_match(wheels: &[WheelSettingsKind], wheeled: bool) -> bool {
+    wheels.iter().all(|w| match w {
+        WheelSettingsKind::Wheeled(_) => wheeled,
+        WheelSettingsKind::Tracked(_) => !wheeled,
+        WheelSettingsKind::Base(_) => false,
+    })
+}
+
 pub(crate) fn assert_wheel_kinds(wheels: &[WheelSettingsKind], wheeled: bool) {
-    for w in wheels {
-        let ok = match w {
-            WheelSettingsKind::Wheeled(_) => wheeled,
-            WheelSettingsKind::Tracked(_) => !wheeled,
-            WheelSettingsKind::Base(_) => false,
-        };
-        assert!(ok, "the wheel settings do not match the controller");
-    }
+    assert!(
+        wheel_kinds_match(wheels, wheeled),
+        "the wheel settings do not match the controller"
+    );
 }
 
 impl VehicleControllerSettings for WheeledVehicleControllerSettings {
@@ -62,6 +66,16 @@ impl VehicleControllerSettings for WheeledVehicleControllerSettings {
 
     fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
         out.write(self);
+    }
+
+    fn can_drive(&self, wheels: &[WheelSettingsKind]) -> bool {
+        wheel_kinds_match(wheels, true)
+            && self.differentials.iter().all(|d| {
+                [d.left_wheel, d.right_wheel]
+                    .iter()
+                    .flatten()
+                    .all(|&w| w < wheels.len())
+            })
     }
 }
 

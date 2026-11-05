@@ -53,6 +53,10 @@ impl VehicleControllerSettings for MotorcycleControllerSettings {
     fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
         out.write(self);
     }
+
+    fn can_drive(&self, wheels: &[WheelSettingsKind]) -> bool {
+        self.wheeled.can_drive(wheels)
+    }
 }
 
 /// A [`WheeledVehicleController`] (through `Deref`) whose lean spring keeps the bike upright,
