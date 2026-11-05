@@ -18,10 +18,14 @@ pub mod layers;
 pub mod material;
 pub mod math;
 pub mod query;
+pub mod scene;
+pub mod serialize;
 pub mod settings;
 pub mod shape;
 pub mod soft_body;
+pub mod state;
 pub mod step;
+pub mod stream;
 pub mod vehicle;
 pub mod world;
 

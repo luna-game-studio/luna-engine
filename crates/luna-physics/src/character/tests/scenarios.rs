@@ -640,3 +640,76 @@ fn settings_round_trip() {
     assert_eq!(back.inner_body_id_override, character.inner_body_id());
     assert_eq!(c.w.user_data(character.inner_body_id()), 7);
 }
+
+#[test]
+fn a_character_pushing_a_box_resumes_bit_for_bit_after_a_rollback() {
+    use crate::state::{StateRecorder, StateRecorderState};
+    use crate::stream::{StreamIn, StreamOut};
+    let mut c = Ctx::default();
+    c.create_floor();
+    let pushed = c.create_body(
+        &dynamic_box(Vec3A::new(1.0, 0.5, 0.0), Vec3A::new(0.25, 0.5, 0.25), 10.0),
+        Activation::Activate,
+    );
+    let mut character = TestCharacter::new();
+    character.create(&mut c);
+    character.horizontal_speed = Vec3A::new(2.0, 0.0, 0.0);
+    for _ in 0..30 {
+        character.step(&mut c);
+    }
+    let mut saved = StateRecorder::new();
+    c.w.save_state(&mut saved, StateRecorderState::ALL, None);
+    character.ch().save_state(&mut saved as &mut dyn StreamOut);
+    let run = |character: &mut TestCharacter, c: &mut Ctx| {
+        (0..40)
+            .map(|_| {
+                character.step(c);
+                let ch = character.ch();
+                (
+                    ch.position(),
+                    ch.linear_velocity(),
+                    ch.ground_state(),
+                    ch.active_contacts().len(),
+                    c.body(pushed).center_of_mass_position(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = run(&mut character, &mut c);
+    assert!(c.position(pushed).x > 1.5, "the box was pushed");
+
+    let mut saved = StateRecorder::from_data(saved.into_data());
+    assert!(c.w.restore_state(&mut saved, None));
+    character
+        .ch_mut()
+        .restore_state(&mut saved as &mut dyn StreamIn);
+    assert!(saved.is_eof() && !saved.is_failed());
+    assert_eq!(run(&mut character, &mut c), first);
+}
+
+#[test]
+fn a_validating_character_restore_reports_a_changed_velocity() {
+    use crate::state::StateRecorder;
+    use crate::stream::{StreamIn, StreamOut};
+    let mut c = Ctx::default();
+    c.create_floor();
+    let mut character = TestCharacter::new();
+    character.create(&mut c);
+    character.simulate(&mut c, 0.5);
+    let mut saved = StateRecorder::new();
+    character.ch().save_state(&mut saved as &mut dyn StreamOut);
+    saved.set_validating(true);
+    character
+        .ch_mut()
+        .restore_state(&mut saved as &mut dyn StreamIn);
+    assert_eq!(saved.first_mismatch(), None);
+
+    saved.rewind();
+    let v = character.ch().linear_velocity();
+    character.ch_mut().set_linear_velocity(v + Vec3A::X);
+    character
+        .ch_mut()
+        .restore_state(&mut saved as &mut dyn StreamIn);
+    assert!(saved.first_mismatch().is_some());
+    assert_eq!(character.ch().linear_velocity(), v);
+}

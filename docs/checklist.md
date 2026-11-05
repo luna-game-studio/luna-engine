@@ -64,7 +64,7 @@
 - [x] 用户形状与可注册的碰撞分派表 — #35
 - [x] 子形状 ID、缩放规则、质量属性、材质 — #34 #35
 - [ ] SoftBodyShape（软体的查询视图）— #47
-- [ ] 形状的二进制保存/恢复（全部形状，含 ID 映射）— #42（Mesh、HeightField、软体共享设置已有）
+- [x] 形状的二进制保存/恢复（全部形状，含 ID 映射）— #42
 - [x] StaticCompound 的半精度节点 — #50
 
 ### C3 碰撞查询（P3 P6，inventory §2）
@@ -95,17 +95,17 @@
 - [x] 约束参与岛屿划分和大岛拆分；约束 setup 与 find collisions 并行重叠 — #41
 
 ### C7 确定性、状态、序列化（P13，inventory §10.2 §10.3）
-- [ ] StateRecorder（过滤器、校验模式），刚体、接触、约束的 Save/RestoreState — #42
-- [ ] 形状、约束、刚体设置、PhysicsScene 的二进制保存/恢复 — #42
-- [ ] 跨运行确定性测试（PhysicsDeterminismTests）— #42
-- [ ] 回滚 — #42
+- [x] StateRecorder（过滤器、校验模式、分段恢复），刚体、接触、约束、软体顶点的 Save/RestoreState — #42
+- [x] 形状、材质、组过滤器、约束设置（含 Path）、刚体与软体设置、PhysicsScene 的二进制保存/恢复 — #42
+- [x] 跨运行确定性测试（PhysicsDeterminismTests，1 与 16 线程逐步一致）— #42
+- [x] 回滚（存档、前进、恢复、重跑逐位一致）— #42
 
 ### C8 浮力（P14，inventory §10.1）
-- [ ] 逐形状浸没体积、ApplyBuoyancyImpulse（两种变体）— #42
+- [x] 逐形状浸没体积、ApplyBuoyancyImpulse（两种变体）— #42
 
 ### C9 角色（P15，inventory §6）
 - [x] CharacterVirtual 全部能力，刚体版 Character — #43
-- [ ] 角色的 SaveState/RestoreState — #42
+- [x] 角色的 SaveState/RestoreState — #42
 
 ### C10 载具（P16，inventory §7）
 - [x] VehicleConstraint 与步进监听器、车轮、悬挂、碰撞检测器（射线、球、圆柱）— #44
@@ -130,9 +130,10 @@
 
 ### C15 物理的 Agent 与 C 接口（R9.4）
 - [x] 刚体：ECS 模块、11 个 `physics.*` 能力、`luna_physics_*` C 接口、demo — #40
-- [ ] 约束、角色、软体、载具、布娃娃、头发、状态保存/恢复的能力、C 接口和 demo 场景 — #51
+- [ ] 约束、角色、软体、载具、布娃娃、头发的能力、C 接口和 demo 场景 — #51（状态保存/恢复见下，#42）
 - [x] `physics.shape_cast`、`physics.get_body`；创建后修改 `RigidBody` 能生效；可配置的层、自由度、碰撞组 — #50
-- [ ] `physics.save_state`、`physics.restore_state` — #42；`physics.debug_draw` — #48
+- [x] `physics.save_state`、`physics.restore_state`，`luna_physics_save_state`、`luna_physics_restore_state` — #42
+- [ ] `physics.debug_draw` — #48
 
 ## D. 遗留缺口
 
@@ -140,15 +141,17 @@
 
 | 缺口 | 来源 | 负责 |
 |---|---|---|
-| 物理模块：快照存的是运行中的世界而非二进制状态 | #40 | #42 |
 | 软体没有参与岛屿和 CCD | #39 #46 | #47 |
 | 软体内部的分组在单线程上串行求解 | #46 | #47 |
-| 角色的 SaveState/RestoreState | #43 | #42 |
 | 高级物理功能没有 MCP 能力和 C 接口 | #41 #43 #46 | #51 |
-| 约束的 SaveState/RestoreState 与序列化 | #41 | #42 |
 | 头发没有 ECS 集成、MCP 能力和 C 接口，运行中状态不能保存/恢复 | #49 | #51 |
 | 头发的浏览器（WebGPU）路径只编译未实跑（随头发 demo 场景一起进浏览器冒烟） | #49 | #51 |
 | 头发调试绘制 | #49 | #48 |
+| 碰撞层只在模块加载时读取，没有运行时修改的能力；碰撞组过滤器只能从 Rust 注册；`LunaPhysicsBodyDesc` 缺少自由度、碰撞组、步数覆盖字段 | #50 | #51 |
+| 软体蒙皮状态不保存；软体没有浮力 | #42 | #47 |
+| 用户约束、载具约束、路径约束的设置不能序列化（`from_physics_world` 跳过路径约束） | #42 | #44（载具）、#51（路径、用户约束） |
+| `fix_invalid_scales` 只报告不修复 | #42 | #51 |
+| Mesh、HeightField、Plane 的浸没体积为 0 | #42 | #51 |
 
 已知且接受的偏差（不算缺口）：
 - CCD 只处理直线运动，高速旋转的物体仍可能穿透，Jolt 也一样。

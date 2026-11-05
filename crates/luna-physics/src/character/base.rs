@@ -6,6 +6,7 @@ use crate::geometry::Plane;
 use crate::material::{MaterialRef, default_material};
 use crate::math::{PI, RVec3, Vec3A, acos, cos};
 use crate::shape::{ShapeRef, SubShapeId};
+use crate::stream::{StreamIn, StreamOut};
 
 /// At or above this cosine of the max slope angle every slope is walkable.
 pub(super) const NO_MAX_SLOPE_ANGLE: f32 = 0.9999;
@@ -168,5 +169,45 @@ impl CharacterBase {
     /// User data of the body the character stands on.
     pub fn ground_user_data(&self) -> u64 {
         self.ground_user_data
+    }
+}
+
+impl crate::stream::StreamValue for GroundState {
+    fn write_to(&self, out: &mut dyn StreamOut) {
+        out.write(&(*self as u8));
+    }
+    fn read_from(&mut self, inp: &mut dyn StreamIn) {
+        let mut v = *self as u8;
+        inp.read(&mut v);
+        *self = match v {
+            0 => Self::OnGround,
+            1 => Self::OnSteepGround,
+            2 => Self::NotSupported,
+            _ => Self::InAir,
+        };
+    }
+}
+
+impl CharacterBase {
+    /// Writes the ground state and contact (not its material and user data, which are reset on
+    /// restore).
+    pub fn save_state(&self, out: &mut dyn StreamOut) {
+        out.write(&self.ground_state);
+        out.write(&self.ground_body_id);
+        out.write(&self.ground_sub_shape_id);
+        out.write(&self.ground_position);
+        out.write(&self.ground_normal);
+        out.write(&self.ground_velocity);
+    }
+
+    pub fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        inp.read(&mut self.ground_state);
+        inp.read(&mut self.ground_body_id);
+        inp.read(&mut self.ground_sub_shape_id);
+        inp.read(&mut self.ground_position);
+        inp.read(&mut self.ground_normal);
+        inp.read(&mut self.ground_velocity);
+        self.ground_user_data = 0;
+        self.ground_material = default_material().clone();
     }
 }

@@ -64,38 +64,38 @@ impl ShapeSettings for ConvexHullShapeSettings {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct Point {
-    position: Vec3A,
+pub(super) struct Point {
+    pub(super) position: Vec3A,
     /// Neighbouring faces with the biggest difference in normal (used to shift the vertex by the convex radius).
-    num_faces: usize,
-    faces: [usize; 3],
+    pub(super) num_faces: usize,
+    pub(super) faces: [usize; 3],
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Face {
-    first_vertex: u16,
-    num_vertices: u16,
+pub(super) struct Face {
+    pub(super) first_vertex: u16,
+    pub(super) num_vertices: u16,
 }
 
 /// A convex polyhedron centered around its center of mass.
 #[derive(Clone, Debug)]
 pub struct ConvexHullShape {
-    center_of_mass: Vec3A,
+    pub(super) center_of_mass: Vec3A,
     /// Inertia for density 1.
-    inertia: Mat3A,
-    local_bounds: AABox,
-    points: Vec<Point>,
-    faces: Vec<Face>,
+    pub(super) inertia: Mat3A,
+    pub(super) local_bounds: AABox,
+    pub(super) points: Vec<Point>,
+    pub(super) faces: Vec<Face>,
     /// One plane per face.
-    planes: Vec<Plane>,
+    pub(super) planes: Vec<Plane>,
     /// Vertex indices (into `points`) of all faces.
-    vertex_idx: Vec<u8>,
-    convex_radius: f32,
-    volume: f32,
-    inner_radius: f32,
-    user_data: u64,
-    material: Option<MaterialRef>,
-    density: f32,
+    pub(super) vertex_idx: Vec<u8>,
+    pub(super) convex_radius: f32,
+    pub(super) volume: f32,
+    pub(super) inner_radius: f32,
+    pub(super) user_data: u64,
+    pub(super) material: Option<MaterialRef>,
+    pub(super) density: f32,
 }
 
 impl ConvexHullShape {
@@ -718,6 +718,55 @@ impl Shape for ConvexHullShape {
                 + self.planes.len() * size_of::<Plane>()
                 + self.vertex_idx.len(),
             num_triangles: self.faces.iter().map(|f| f.num_vertices as u32 - 2).sum(),
+        }
+    }
+
+    fn submerged_volume(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        surface: &crate::geometry::Plane,
+    ) -> crate::shape::SubmergedVolume {
+        use crate::shape::{PolyhedronSubmergedVolumeCalculator, SubmergedPoint};
+        let abs = scale.abs();
+        let total_volume = self.volume * abs.x * abs.y * abs.z;
+        let inside_out = scale_helpers::is_inside_out(scale);
+        let mut buffer = [SubmergedPoint::default(); MAX_POINTS_IN_HULL];
+        let transform = *com_transform * Affine3A::from_scale(scale.into());
+        let mut calc = PolyhedronSubmergedVolumeCalculator::new(
+            &transform,
+            self.points.iter().map(|p| p.position),
+            surface,
+            &mut buffer,
+        );
+        let (submerged_volume, center_of_buoyancy) = if calc.are_all_above() {
+            (0.0, Vec3A::ZERO)
+        } else if calc.are_all_below() {
+            (total_volume, com_transform.translation)
+        } else {
+            let reference = calc.reference_point_index();
+            for f in &self.faces {
+                let start = f.first_vertex as usize;
+                let idx = &self.vertex_idx[start..start + f.num_vertices as usize];
+                // A face through the reference point adds no volume.
+                if idx.iter().any(|&v| v as usize == reference) {
+                    continue;
+                }
+                for w in idx[1..].windows(2) {
+                    let (i1, i2, i3) = (idx[0] as usize, w[0] as usize, w[1] as usize);
+                    if inside_out {
+                        calc.add_face(i1, i3, i2);
+                    } else {
+                        calc.add_face(i1, i2, i3);
+                    }
+                }
+            }
+            calc.result()
+        };
+        crate::shape::SubmergedVolume {
+            total_volume,
+            submerged_volume,
+            center_of_buoyancy,
         }
     }
 

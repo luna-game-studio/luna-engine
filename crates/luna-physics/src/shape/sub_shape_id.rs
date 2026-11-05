@@ -11,6 +11,15 @@ impl Default for SubShapeId {
     }
 }
 
+impl crate::stream::StreamValue for SubShapeId {
+    fn write_to(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&self.0);
+    }
+    fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+        inp.read(&mut self.0);
+    }
+}
+
 impl SubShapeId {
     /// The id of a root that has no sub shapes.
     pub const EMPTY: Self = Self(u32::MAX);

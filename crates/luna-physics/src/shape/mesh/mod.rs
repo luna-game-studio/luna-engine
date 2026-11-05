@@ -135,9 +135,9 @@ impl ShapeSettings for MeshShapeSettings {
 /// A sub shape id selects a triangle block and the triangle in it.
 #[derive(Clone, Debug)]
 pub struct MeshShape {
-    tree: Vec<u8>,
-    materials: Vec<MaterialRef>,
-    user_data: u64,
+    pub(super) tree: Vec<u8>,
+    pub(super) materials: Vec<MaterialRef>,
+    pub(super) user_data: u64,
 }
 
 impl MeshShape {
@@ -233,41 +233,9 @@ impl MeshShape {
         TriangleDecoder::new(&self.tree).user_data(block, index)
     }
 
-    /// Serializes the shape: sub type, user data and the packed tree (materials are kept by
-    /// the caller and passed back to [`restore_binary_state`](Self::restore_binary_state)).
-    pub fn save_binary_state(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(13 + self.tree.len());
-        out.push(ShapeSubType::Mesh as u8);
-        out.extend_from_slice(&self.user_data.to_le_bytes());
-        out.extend_from_slice(&(self.tree.len() as u32).to_le_bytes());
-        out.extend_from_slice(&self.tree);
-        out
-    }
-
-    /// Restores a shape written by [`save_binary_state`](Self::save_binary_state).
-    // shortcut: only the header sizes are validated; a corrupt tree panics (never undefined
-    // behavior) on the first query. Validate the walk when loading untrusted files.
-    pub fn restore_binary_state(
-        data: &[u8],
-        materials: Vec<MaterialRef>,
-    ) -> Result<Self, ShapeError> {
-        let error = || ShapeError::new("Failed to restore shape");
-        if data.len() < 13 || data[0] != ShapeSubType::Mesh as u8 {
-            return Err(error());
-        }
-        let user_data = u64::from_le_bytes(data[1..9].try_into().unwrap());
-        let len = u32::from_le_bytes(data[9..13].try_into().unwrap()) as usize;
-        let tree = data.get(13..13 + len).ok_or_else(error)?.to_vec();
-        if tree.len() < codec::NODE_HEADER_SIZE + codec::TRIANGLE_HEADER_SIZE
-            || materials.len() > MAX_MESH_MATERIALS
-        {
-            return Err(error());
-        }
-        Ok(Self {
-            tree,
-            materials,
-            user_data,
-        })
+    /// Whether a restored tree is long enough to hold its headers.
+    pub(in crate::shape) fn is_valid_tree_size(len: usize) -> bool {
+        len >= codec::NODE_HEADER_SIZE + codec::TRIANGLE_HEADER_SIZE
     }
 
     fn block_id_bits(&self) -> u32 {

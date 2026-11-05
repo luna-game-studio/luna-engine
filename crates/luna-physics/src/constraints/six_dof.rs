@@ -11,7 +11,7 @@ use crate::constraints::point::local_point;
 use crate::constraints::util::{from_euler_angles, quat_from_mat, swing_twist, twist};
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, MotorSettings, MotorState,
-    SpringSettings, constraint_base, two_body_settings,
+    SpringSettings, constraint_base, constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, Mat3A, PI, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
 
@@ -729,6 +729,19 @@ impl SixDofConstraint {
 
 impl Constraint for SixDofConstraint {
     constraint_base!(SixDof);
+    constraint_state!(
+        translation_parts,
+        point_part,
+        swing_twist_part,
+        rotation_part,
+        motor_translation_parts,
+        motor_rotation_parts,
+        motor_state,
+        target_velocity,
+        target_angular_velocity,
+        target_position,
+        target_orientation
+    );
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         Affine3A::from_rotation_translation(

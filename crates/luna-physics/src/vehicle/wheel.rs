@@ -6,8 +6,8 @@ use crate::constraints::parts::AxisConstraintPart;
 use crate::constraints::{ConstraintBody, OtherBodies, SpringMode, SpringSettings};
 use crate::math::{RVec3, Real, Vec3A};
 use crate::shape::SubShapeId;
+use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::LinearCurve;
-use crate::vehicle::state::{StateValue, read_into};
 
 /// Settings every wheel has, in the space of the vehicle body.
 #[derive(Clone, Debug, PartialEq)]
@@ -459,36 +459,34 @@ impl Wheel {
         self.lateral_part.deactivate();
     }
 
-    pub(crate) fn save_state(&self, out: &mut Vec<u8>) {
-        self.angular_velocity.write(out);
-        self.angle.write(out);
-        self.contact_body_id.write(out);
-        self.contact_position.write(out);
-        self.contact_normal.write(out);
-        self.contact_lateral.write(out);
-        self.suspension_length.write(out);
+    pub(crate) fn save_state(&self, out: &mut dyn StreamOut) {
+        out.write(&self.angular_velocity);
+        out.write(&self.angle);
+        out.write(&self.contact_body_id);
+        out.write(&self.contact_position);
+        out.write(&self.contact_normal);
+        out.write(&self.contact_lateral);
+        out.write(&self.suspension_length);
         for part in self.parts() {
-            part.total_lambda().write(out);
+            out.write(part);
         }
     }
 
-    pub(crate) fn restore_state(&mut self, data: &mut &[u8]) {
-        read_into(data, &mut self.angular_velocity);
-        read_into(data, &mut self.angle);
-        read_into(data, &mut self.contact_body_id);
-        read_into(data, &mut self.contact_position);
-        read_into(data, &mut self.contact_normal);
-        read_into(data, &mut self.contact_lateral);
-        read_into(data, &mut self.suspension_length);
+    pub(crate) fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        inp.read(&mut self.angular_velocity);
+        inp.read(&mut self.angle);
+        inp.read(&mut self.contact_body_id);
+        inp.read(&mut self.contact_position);
+        inp.read(&mut self.contact_normal);
+        inp.read(&mut self.contact_lateral);
+        inp.read(&mut self.suspension_length);
         for part in [
             &mut self.suspension_part,
             &mut self.suspension_max_up_part,
             &mut self.longitudinal_part,
             &mut self.lateral_part,
         ] {
-            let mut lambda = part.total_lambda();
-            read_into(data, &mut lambda);
-            part.set_total_lambda(lambda);
+            inp.read(part);
         }
     }
 

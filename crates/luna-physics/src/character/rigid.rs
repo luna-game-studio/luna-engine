@@ -83,6 +83,15 @@ impl BodyFilter for CharacterBodyFilter {
 }
 
 impl Character {
+    /// Writes the ground state; the body is part of the world state.
+    pub fn save_state(&self, out: &mut dyn crate::stream::StreamOut) {
+        self.base.save_state(out);
+    }
+
+    pub fn restore_state(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+        self.base.restore_state(inp);
+    }
+
     /// Creates the body (not yet in the world: call `add_to_physics_system`).
     pub fn new(
         settings: &CharacterSettings,

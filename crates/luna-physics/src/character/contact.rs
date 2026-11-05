@@ -450,3 +450,60 @@ impl CharacterVsCharacterCollision for CharacterVsCharacterCollisionSimple<'_> {
         }
     }
 }
+
+impl crate::stream::StreamValue for CharacterId {
+    fn write_to(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&self.0);
+    }
+    fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+        inp.read(&mut self.0);
+    }
+}
+
+/// The state of a contact the character collided with (the other character, user data and
+/// material are not saved: they come back empty and default).
+impl crate::stream::StreamValue for CharacterContact {
+    fn write_to(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&self.body_b);
+        out.write(&self.character_id_b);
+        out.write(&self.sub_shape_id_b);
+        out.write(&self.position);
+        out.write(&self.linear_velocity);
+        out.write(&self.contact_normal);
+        out.write(&self.surface_normal);
+        out.write(&self.distance);
+        out.write(&self.fraction);
+        out.write(&(self.motion_type_b as u8));
+        out.write(&self.is_sensor_b);
+        out.write(&self.had_collision);
+        out.write(&self.was_discarded);
+        out.write(&self.can_push_character);
+        out.write(&self.is_back_facing_contact);
+    }
+    fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+        inp.read(&mut self.body_b);
+        inp.read(&mut self.character_id_b);
+        inp.read(&mut self.sub_shape_id_b);
+        inp.read(&mut self.position);
+        inp.read(&mut self.linear_velocity);
+        inp.read(&mut self.contact_normal);
+        inp.read(&mut self.surface_normal);
+        inp.read(&mut self.distance);
+        inp.read(&mut self.fraction);
+        let mut motion = self.motion_type_b as u8;
+        inp.read(&mut motion);
+        self.motion_type_b = match motion {
+            0 => MotionType::Static,
+            1 => MotionType::Kinematic,
+            _ => MotionType::Dynamic,
+        };
+        inp.read(&mut self.is_sensor_b);
+        inp.read(&mut self.had_collision);
+        inp.read(&mut self.was_discarded);
+        inp.read(&mut self.can_push_character);
+        inp.read(&mut self.is_back_facing_contact);
+        self.character_b = None;
+        self.user_data = 0;
+        self.material = default_material().clone();
+    }
+}

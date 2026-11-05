@@ -395,11 +395,6 @@ impl AxisConstraintPart {
         self.total_lambda
     }
 
-    /// Restores the accumulated impulse (state rollback).
-    pub fn set_total_lambda(&mut self, lambda: f32) {
-        self.total_lambda = lambda;
-    }
-
     /// Baumgarte correction of the error `c` (skipped for springs).
     pub fn solve_position_constraint(
         &self,
@@ -504,11 +499,6 @@ impl AngleConstraintPart {
 
     pub fn total_lambda(&self) -> f32 {
         self.total_lambda
-    }
-
-    /// Restores the accumulated impulse (state rollback).
-    pub fn set_total_lambda(&mut self, lambda: f32) {
-        self.total_lambda = lambda;
     }
 
     pub fn solve_position_constraint(
@@ -1511,3 +1501,29 @@ impl RackAndPinionConstraintPart {
         true
     }
 }
+
+/// The state a part keeps between steps is its accumulated impulse (for warm starting).
+macro_rules! part_state {
+    ($($part:ty),*) => {$(
+        impl crate::stream::StreamValue for $part {
+            fn write_to(&self, out: &mut dyn crate::stream::StreamOut) {
+                out.write(&self.total_lambda);
+            }
+            fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+                inp.read(&mut self.total_lambda);
+            }
+        }
+    )*};
+}
+part_state!(
+    AxisConstraintPart,
+    AngleConstraintPart,
+    PointConstraintPart,
+    DualAxisConstraintPart,
+    HingeRotationConstraintPart,
+    RotationEulerConstraintPart,
+    RotationQuatConstraintPart,
+    IndependentAxisConstraintPart,
+    GearConstraintPart,
+    RackAndPinionConstraintPart
+);

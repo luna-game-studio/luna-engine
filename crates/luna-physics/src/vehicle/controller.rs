@@ -5,6 +5,7 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use crate::constraints::{ConstraintBody, OtherBodies};
+use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::{VehicleConstraint, WheelSettingsKind};
 use crate::world::PhysicsWorld;
 
@@ -40,10 +41,10 @@ pub trait VehicleController: Any + Debug + Send + Sync {
     ) -> bool;
 
     /// Appends the state carried from step to step (rollback).
-    fn save_state(&self, out: &mut Vec<u8>);
+    fn save_state(&self, out: &mut dyn StreamOut);
 
     /// Reads what `save_state` wrote.
-    fn restore_state(&mut self, data: &mut &[u8]);
+    fn restore_state(&mut self, inp: &mut dyn StreamIn);
 }
 
 impl dyn VehicleController {

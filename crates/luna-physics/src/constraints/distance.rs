@@ -6,7 +6,7 @@ use crate::constraints::parts::AxisConstraintPart;
 use crate::constraints::point::local_point;
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, SpringSettings,
-    constraint_base, two_body_settings,
+    constraint_base, constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, RVec3, Vec3A, to_rvec3, to_vec3a};
 
@@ -183,6 +183,7 @@ impl DistanceConstraint {
 
 impl Constraint for DistanceConstraint {
     constraint_base!(Distance);
+    constraint_state!(axis_part, world_space_normal);
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         Affine3A::from_translation(self.local_space_position1.into())

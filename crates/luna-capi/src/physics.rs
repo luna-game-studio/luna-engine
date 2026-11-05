@@ -4,7 +4,7 @@ use luna_ecs::{Entity, World};
 use luna_physics_module::luna_physics::math::{Quat, Vec3A};
 use luna_physics_module::{
     MotionType, Physics, PhysicsModule, RigidBody, ShapeDesc, Velocity, apply_impulse, body_info,
-    remove_body, spawn_body,
+    remove_body, restore_state, save_state, spawn_body,
 };
 use luna_renderer::Transform;
 
@@ -434,5 +434,44 @@ pub unsafe extern "C" fn luna_physics_stats(
             steps: s.steps,
         };
         put(out, stats, "out")
+    })
+}
+
+/// Saves the simulation state (every body's pose, velocity and sleep state, the contact cache and
+/// the gravity) into `out`; free it with `luna_buf_free`.
+///
+/// # Safety
+/// `app` must be a live App and `out` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_physics_save_state(
+    app: *mut LunaApp,
+    out: *mut LunaBuf,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        physics(&mut app.world)?;
+        non_null(out, "out")?;
+        luna_physics_module::sync_in(&mut app.world);
+        let data = save_state(&app.world).or_else(|e| err(LUNA_ERR_FAILED, e))?;
+        put_buf(out, data)
+    })
+}
+
+/// Rolls the simulation back to a state from `luna_physics_save_state` and moves the entities
+/// with it. `LUNA_ERR_INVALID` when the data is cut off or a saved body was removed since.
+///
+/// # Safety
+/// `app` must be a live App and `data` point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_physics_restore_state(
+    app: *mut LunaApp,
+    data: *const u8,
+    len: usize,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        let data = bytes(data, len, "data")?;
+        physics(&mut app.world)?;
+        restore_state(&mut app.world, data).or_else(|e| err(LUNA_ERR_INVALID, e))
     })
 }

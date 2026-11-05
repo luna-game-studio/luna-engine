@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use crate::constraints::{ConstraintBody, OtherBodies};
 use crate::math::PI;
+use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::powertrain::ANGULAR_VELOCITY_TO_RPM;
-use crate::vehicle::state::{StateValue, read_into};
 use crate::vehicle::wheeled::{assert_wheel_kinds, sign};
 use crate::vehicle::{
     TrackSide, TransmissionMode, VehicleConstraint, VehicleController, VehicleControllerSettings,
@@ -407,27 +407,27 @@ impl VehicleController for TrackedVehicleController {
         impulse
     }
 
-    fn save_state(&self, out: &mut Vec<u8>) {
-        self.forward_input.write(out);
-        self.left_ratio.write(out);
-        self.right_ratio.write(out);
-        self.brake_input.write(out);
+    fn save_state(&self, out: &mut dyn StreamOut) {
+        out.write(&self.forward_input);
+        out.write(&self.left_ratio);
+        out.write(&self.right_ratio);
+        out.write(&self.brake_input);
         self.engine.save_state(out);
         self.transmission.save_state(out);
         for t in &self.tracks {
-            t.angular_velocity.write(out);
+            out.write(&t.angular_velocity);
         }
     }
 
-    fn restore_state(&mut self, data: &mut &[u8]) {
-        read_into(data, &mut self.forward_input);
-        read_into(data, &mut self.left_ratio);
-        read_into(data, &mut self.right_ratio);
-        read_into(data, &mut self.brake_input);
-        self.engine.restore_state(data);
-        self.transmission.restore_state(data);
+    fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        inp.read(&mut self.forward_input);
+        inp.read(&mut self.left_ratio);
+        inp.read(&mut self.right_ratio);
+        inp.read(&mut self.brake_input);
+        self.engine.restore_state(inp);
+        self.transmission.restore_state(inp);
         for t in &mut self.tracks {
-            read_into(data, &mut t.angular_velocity);
+            inp.read(&mut t.angular_velocity);
         }
     }
 }

@@ -21,7 +21,6 @@ mod controller;
 mod curve;
 mod motorcycle;
 mod powertrain;
-mod state;
 mod tester;
 mod tracked;
 mod wheel;

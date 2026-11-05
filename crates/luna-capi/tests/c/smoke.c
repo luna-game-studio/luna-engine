@@ -111,6 +111,19 @@ static int physics(void) {
     LunaPhysicsStats stats;
     CHECK(luna_physics_stats(app, &stats) == LUNA_OK);
     CHECK(stats.bodies == 2 && stats.steps == 180);
+
+    /* Save, throw the ball up, roll back: the ray finds it resting again. */
+    LunaBuf state = {0};
+    CHECK(luna_physics_save_state(app, &state) == LUNA_OK && state.len > 0);
+    CHECK(luna_physics_apply_impulse(app, ball_e, 0, 5000, 0) == LUNA_OK);
+    for (int i = 0; i < 10; i++) CHECK(luna_app_update(app) == LUNA_OK);
+    CHECK(luna_physics_raycast(app, origin, down, 100, &hit) == LUNA_OK);
+    CHECK(hit.point[1] > 1.5f);
+    CHECK(luna_physics_restore_state(app, state.ptr, state.len) == LUNA_OK);
+    CHECK(luna_buf_free(&state) == LUNA_OK);
+    CHECK(luna_physics_raycast(app, origin, down, 100, &hit) == LUNA_OK);
+    CHECK(hit.hit == 1 && hit.entity == ball_e);
+    CHECK(hit.point[1] > 0.95f && hit.point[1] < 1.05f);
     CHECK(luna_physics_remove_body(app, ball_e) == LUNA_OK);
     CHECK(luna_physics_raycast(app, origin, down, 100, &hit) == LUNA_OK);
     CHECK(hit.hit == 1 && hit.entity == floor_e);

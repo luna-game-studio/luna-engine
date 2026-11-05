@@ -3,8 +3,8 @@
 use std::ops::{Deref, DerefMut};
 
 use crate::math::PI;
+use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::LinearCurve;
-use crate::vehicle::state::{StateValue, read_into};
 
 /// Rotation rate in rad/s times this is revolutions per minute.
 pub const ANGULAR_VELOCITY_TO_RPM: f32 = 60.0 / (2.0 * PI);
@@ -117,12 +117,12 @@ impl VehicleEngine {
         self.current_rpm <= 1.01 * self.min_rpm
     }
 
-    pub(crate) fn save_state(&self, out: &mut Vec<u8>) {
-        self.current_rpm.write(out);
+    pub(crate) fn save_state(&self, out: &mut dyn StreamOut) {
+        out.write(&self.current_rpm);
     }
 
-    pub(crate) fn restore_state(&mut self, data: &mut &[u8]) {
-        read_into(data, &mut self.current_rpm);
+    pub(crate) fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        inp.read(&mut self.current_rpm);
     }
 }
 
@@ -312,20 +312,20 @@ impl VehicleTransmission {
             && self.gear_switch_latency_time_left <= 0.0
     }
 
-    pub(crate) fn save_state(&self, out: &mut Vec<u8>) {
-        self.current_gear.write(out);
-        self.clutch_friction.write(out);
-        self.gear_switch_time_left.write(out);
-        self.clutch_release_time_left.write(out);
-        self.gear_switch_latency_time_left.write(out);
+    pub(crate) fn save_state(&self, out: &mut dyn StreamOut) {
+        out.write(&self.current_gear);
+        out.write(&self.clutch_friction);
+        out.write(&self.gear_switch_time_left);
+        out.write(&self.clutch_release_time_left);
+        out.write(&self.gear_switch_latency_time_left);
     }
 
-    pub(crate) fn restore_state(&mut self, data: &mut &[u8]) {
-        read_into(data, &mut self.current_gear);
-        read_into(data, &mut self.clutch_friction);
-        read_into(data, &mut self.gear_switch_time_left);
-        read_into(data, &mut self.clutch_release_time_left);
-        read_into(data, &mut self.gear_switch_latency_time_left);
+    pub(crate) fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        inp.read(&mut self.current_gear);
+        inp.read(&mut self.clutch_friction);
+        inp.read(&mut self.gear_switch_time_left);
+        inp.read(&mut self.clutch_release_time_left);
+        inp.read(&mut self.gear_switch_latency_time_left);
     }
 }
 

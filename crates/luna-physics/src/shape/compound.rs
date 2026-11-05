@@ -57,9 +57,9 @@ impl CompoundShapeSettings {
 pub struct SubShape {
     pub shape: ShapeRef,
     pub user_data: u32,
-    position_com: Vec3A,
-    rotation: Quat,
-    is_rotation_identity: bool,
+    pub(super) position_com: Vec3A,
+    pub(super) rotation: Quat,
+    pub(super) is_rotation_identity: bool,
 }
 
 impl SubShape {

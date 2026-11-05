@@ -253,3 +253,39 @@ fn get_body_from_c_reads_the_live_body() {
         LUNA_ERR_NOT_FOUND
     );
 }
+
+#[test]
+fn a_state_saved_from_c_rolls_the_simulation_back() {
+    let app = App::with_physics();
+    ground(&app);
+    let ball = app
+        .create(body(
+            LUNA_SHAPE_SPHERE,
+            [0.5, 0.0, 0.0],
+            LUNA_MOTION_DYNAMIC,
+            [0.0, 5.0, 0.0],
+        ))
+        .unwrap();
+    app.update(5);
+    let mut state = LunaBuf::default();
+    assert_eq!(
+        unsafe { luna_physics_save_state(app.0, &mut state) },
+        LUNA_OK
+    );
+    assert!(state.len > 0);
+    let height = || app.ray_down(0.0, 0.0).point[1];
+    let at_save = height();
+    app.update(30);
+    assert!(height() < at_save - 0.5);
+    let restored = unsafe { luna_physics_restore_state(app.0, state.ptr, state.len) };
+    assert_eq!(restored, LUNA_OK);
+    assert_eq!(height(), at_save);
+    assert_eq!(app.ray_down(0.0, 0.0).entity, ball);
+    let cut = unsafe { luna_physics_restore_state(app.0, state.ptr, 3) };
+    assert_eq!(cut, LUNA_ERR_INVALID);
+    assert_eq!(
+        unsafe { luna_physics_restore_state(app.0, ptr::null(), 4) },
+        LUNA_ERR_NULL
+    );
+    unsafe { luna_buf_free(&mut state) };
+}

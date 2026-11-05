@@ -29,12 +29,15 @@ use luna_physics::layers::{
     BroadPhaseLayer, BroadPhaseLayerInterfaceTable, CollisionGroup, GroupFilter, NoFilter,
     ObjectLayer, ObjectLayerPairFilterTable, ObjectVsBroadPhaseLayerFilterTable,
 };
-use luna_physics::math::{Affine3A, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
+use luna_physics::math::{Affine3A, Mat3A, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
 use luna_physics::query::RRayCast;
+use luna_physics::settings::PhysicsSettings;
 use luna_physics::shape::{
     BoxShape, BoxShapeSettings, CapsuleShape, CapsuleShapeSettings, CylinderShape,
     CylinderShapeSettings, ShapeRef, ShapeSettings, SphereShape, SphereShapeSettings,
 };
+use luna_physics::state::{StateRecorder, StateRecorderState};
+use luna_physics::stream::{StreamIn, StreamOut, StreamReader};
 use luna_physics::world::PhysicsWorld;
 use luna_platform::{Instant, Time, log};
 use luna_renderer::Transform;
@@ -831,11 +834,133 @@ pub fn apply_impulse(
     Ok(*world.get::<Velocity>(entity).unwrap())
 }
 
+/// States saved by `physics.save_state`, by name. World data: it survives the module being
+/// disabled.
+#[derive(Default)]
+pub struct PhysicsSavedStates(pub BTreeMap<String, Vec<u8>>);
+
+/// The simulation state of the running module (every body's pose, velocity and sleep state, the
+/// contact cache, constraints and gravity) as bytes for [`restore_state`].
+pub fn save_state(world: &World) -> Result<Vec<u8>, String> {
+    let physics = world
+        .resource::<Physics>()
+        .ok_or("luna.physics is not running")?;
+    let mut recorder = StateRecorder::new();
+    physics
+        .world
+        .save_state(&mut recorder, StateRecorderState::ALL, None);
+    Ok(recorder.into_data())
+}
+
+/// Rolls the simulation back to a state from [`save_state`] and writes every body's pose and
+/// velocity into its entity. Fails, possibly halfway, when the data is cut off or names a body
+/// that no longer exists; bodies created since keep their state.
+pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
+    if world.resource::<Physics>().is_none() {
+        return Err("luna.physics is not running".into());
+    }
+    sync_in(world);
+    let mut physics = world.remove_resource::<Physics>().unwrap();
+    let mut recorder = StateRecorder::from_data(data.to_vec());
+    let ok = physics.world.restore_state(&mut recorder, None);
+    physics.kinematic_targets.clear();
+    for &e in physics.entities.values() {
+        physics.write_back(world, e);
+    }
+    physics.awake = physics.world.active_bodies().to_vec();
+    world.insert_resource(physics);
+    if ok {
+        Ok(())
+    } else {
+        Err("the state does not match the bodies (cut off, or a body was removed since)".into())
+    }
+}
+
 /// The physics state saved into the World while `luna.physics` is disabled; enabling the module
-/// continues from it.
-// shortcut: holds the live world instead of serialized state; switch to the binary state format
-// once luna-physics can save and restore its state.
-pub struct PhysicsSnapshot(pub Physics);
+/// continues from it. The world is kept as bytes: every body's id and creation settings (shapes
+/// and materials written once), then its saved state; the module's own bookkeeping stays as is.
+pub struct PhysicsSnapshot {
+    bodies: Vec<u8>,
+    state: Vec<u8>,
+    settings: PhysicsSettings,
+    /// The module data, with an empty world.
+    module: Physics,
+}
+
+impl PhysicsSnapshot {
+    fn save(mut physics: Physics) -> Self {
+        let world = &physics.world;
+        let mut bodies = Vec::new();
+        let (mut shapes, mut materials, mut filters) = Default::default();
+        let ids: Vec<BodyId> = world.bodies().iter().map(|b| b.id()).collect();
+        (&mut bodies as &mut dyn StreamOut).write(&(ids.len() as u32));
+        for id in ids {
+            let out: &mut dyn StreamOut = &mut bodies;
+            out.write(&id);
+            let body = world.body(id).unwrap();
+            body.body_creation_settings().save_with_children(
+                out,
+                &mut shapes,
+                &mut materials,
+                &mut filters,
+            );
+            // Exact, since rebuilding them from the settings inverts the inertia twice.
+            let mp = body.motion_properties();
+            out.write(&mp.map_or(0.0, |m| m.inverse_mass()));
+            out.write(&mp.map_or(Mat3A::ZERO, |m| m.local_space_inverse_inertia()));
+        }
+        let mut state = StateRecorder::new();
+        world.save_state(&mut state, StateRecorderState::ALL, None);
+        let settings = *world.settings();
+        // The world of an empty module with the same layers (valid: the world was built with them).
+        physics.world = Physics::with_layers(physics.layers.clone())
+            .expect("the layers built a world before")
+            .world;
+        PhysicsSnapshot {
+            bodies,
+            state: state.into_data(),
+            settings,
+            module: physics,
+        }
+    }
+
+    /// Rebuilds the world: the bodies with their ids, then their state.
+    fn restore(self) -> Result<Physics, String> {
+        let mut physics = self.module;
+        let world = &mut physics.world;
+        world.set_settings(self.settings);
+        let mut inp = StreamReader::new(&self.bodies);
+        let inp: &mut dyn StreamIn = &mut inp;
+        let (mut shapes, mut materials, mut filters) = Default::default();
+        let n: u32 = inp.read_value();
+        let mut ids = Vec::new();
+        for _ in 0..n {
+            let id: BodyId = inp.read_value();
+            let settings = BodyCreationSettings::restore_with_children(
+                inp,
+                &mut shapes,
+                &mut materials,
+                &mut filters,
+            )
+            .map_err(|e| e.0)?;
+            let (inv_mass, inv_inertia): (f32, Mat3A) = (inp.read_value(), inp.read_value());
+            world
+                .create_body_with_id(id, &settings)
+                .ok_or("a saved body id is taken")?;
+            if let Some(mp) = world.body_mut(id).and_then(|b| b.motion_properties_mut()) {
+                mp.set_inverse_mass(inv_mass);
+                mp.set_local_space_inverse_inertia(inv_inertia);
+            }
+            ids.push(id);
+        }
+        let state = world.add_bodies_prepare(&ids);
+        world.add_bodies_finalize(state, Activation::DontActivate);
+        if !world.restore_state(&mut StateRecorder::from_data(self.state), None) {
+            return Err("the saved physics state does not match its bodies".into());
+        }
+        Ok(physics)
+    }
+}
 
 pub(crate) fn body_id(bits: u64) -> BodyId {
     BodyId::new(bits as u32, (bits >> 32) as u32)
@@ -1207,11 +1332,16 @@ impl Module for PhysicsModule {
         if world.resource::<PhysicsShapes>().is_none() {
             world.insert_resource(PhysicsShapes::default());
         }
+        if world.resource::<PhysicsSavedStates>().is_none() {
+            world.insert_resource(PhysicsSavedStates::default());
+        }
         if world.resource::<PhysicsGroupFilters>().is_none() {
             world.insert_resource(PhysicsGroupFilters::default());
         }
         let physics = match world.remove_resource::<PhysicsSnapshot>() {
-            Some(PhysicsSnapshot(p)) => p,
+            Some(snapshot) => snapshot
+                .restore()
+                .map_err(|e| ModuleError::Failed(format!("luna.physics: {e}")))?,
             None => world
                 .remove_resource::<Physics>()
                 .unwrap_or_else(|| new_physics(world.resource::<PhysicsLayers>())),
@@ -1225,7 +1355,7 @@ impl Module for PhysicsModule {
 
     fn unload(&mut self, world: &mut World) {
         if let Some(physics) = world.remove_resource::<Physics>() {
-            world.insert_resource(PhysicsSnapshot(physics));
+            world.insert_resource(PhysicsSnapshot::save(physics));
         }
     }
 }

@@ -3,7 +3,6 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::constraints::Constraint;
 use crate::test_util::assert_approx;
 use crate::vehicle::{VehicleCollisionTester, VehicleCollisionTesterCastCylinder};
 
@@ -204,7 +203,9 @@ fn a_car_held_on_the_brake_with_the_throttle_down_stays_awake() {
 }
 
 #[test]
-fn restoring_saved_vehicle_and_body_state_replays_the_same_drive() {
+fn restoring_the_world_state_replays_the_same_drive() {
+    use crate::state::{StateRecorder, StateRecorderState};
+
     let mut c = Ctx::default();
     c.create_floor();
     let (id, body) = add_car(&mut c, &CarSettings::default());
@@ -213,35 +214,29 @@ fn restoring_saved_vehicle_and_body_state_replays_the_same_drive() {
     c.w.activate_body(body);
     c.simulate(1.0);
 
-    let mut saved = Vec::new();
-    vehicle(&mut c, id).save_state(&mut saved);
-    let b = c.body(body);
-    let (p, q, v, w) = (
-        b.position(),
-        b.rotation(),
-        b.linear_velocity(),
-        b.angular_velocity(),
-    );
+    let mut saved = StateRecorder::new();
+    c.w.save_state(&mut saved, StateRecorderState::ALL, None);
     let run = |c: &mut Ctx| {
         (0..60)
             .map(|_| {
                 c.simulate_single_step();
+                let wheel = vehicle(c, id).wheel(FL);
+                let wheel = (wheel.angular_velocity(), wheel.suspension_lambda());
+                let rpm = controller(c, id).engine().current_rpm();
                 let b = c.body(body);
-                (
-                    b.position(),
-                    b.rotation(),
-                    controller(c, id).engine().current_rpm(),
-                )
+                (b.position(), b.rotation(), wheel, rpm)
             })
             .collect::<Vec<_>>()
     };
     let first = run(&mut c);
 
-    vehicle(&mut c, id).restore_state(&mut saved.as_slice());
-    c.w.set_position_and_rotation(body, p, q, Activation::Activate);
-    c.w.set_linear_and_angular_velocity(body, v, w);
-    let mut again = Vec::new();
-    vehicle(&mut c, id).save_state(&mut again);
-    assert_eq!(again, saved);
+    // The driver input is vehicle state too.
+    controller(&mut c, id).set_driver_input(0.0, 0.0, 1.0, 0.0);
+    saved.rewind();
+    assert!(c.w.restore_state(&mut saved, None));
+    assert_eq!(controller(&mut c, id).forward_input(), 1.0);
+    let mut again = StateRecorder::new();
+    c.w.save_state(&mut again, StateRecorderState::ALL, None);
+    assert!(again.is_equal(&saved));
     assert_eq!(run(&mut c), first);
 }

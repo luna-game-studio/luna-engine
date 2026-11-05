@@ -126,3 +126,7 @@ _Avoid_: Tick, physics frame
 
 **Physics Snapshot**:
 The physics state the `luna.physics` module leaves in the World when disabled, from which enabling it continues.
+
+**Saved State**:
+What the simulation changes (poses, velocities, sleep timers, cached contacts, constraint impulses, gravity) recorded as bytes, so a world with the same bodies and constraints can roll back to it and repeat the run bit for bit. Settings, shapes and the set of bodies are not part of it.
+_Avoid_: Savegame, checkpoint

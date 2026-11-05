@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use crate::constraints::{ConstraintBody, OtherBodies};
 use crate::math::{Quat, Vec3A, acos, asin};
+use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::constraint::normalized_or;
-use crate::vehicle::state::{StateValue, read_into};
 use crate::vehicle::wheeled::{assert_wheel_kinds, sign};
 use crate::vehicle::{
     VehicleConstraint, VehicleController, VehicleControllerSettings, WheelSettingsKind,
@@ -337,13 +337,13 @@ impl VehicleController for MotorcycleController {
         impulse
     }
 
-    fn save_state(&self, out: &mut Vec<u8>) {
+    fn save_state(&self, out: &mut dyn StreamOut) {
         self.wheeled.save(out);
-        self.target_lean.write(out);
+        out.write(&self.target_lean);
     }
 
-    fn restore_state(&mut self, data: &mut &[u8]) {
-        self.wheeled.restore(data);
-        read_into(data, &mut self.target_lean);
+    fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        self.wheeled.restore(inp);
+        inp.read(&mut self.target_lean);
     }
 }

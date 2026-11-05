@@ -8,7 +8,7 @@ use crate::constraints::parts::{
 use crate::constraints::point::local_point;
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, constraint_base,
-    two_body_settings,
+    constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, Quat, RVec3, Real, Vec3A, to_rvec3};
 
@@ -136,6 +136,7 @@ impl FixedConstraint {
 
 impl Constraint for FixedConstraint {
     constraint_base!(Fixed);
+    constraint_state!(rotation_part, point_part);
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         Affine3A::from_translation(self.local_space_position1.into())

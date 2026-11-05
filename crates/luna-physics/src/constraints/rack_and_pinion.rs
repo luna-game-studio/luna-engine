@@ -8,7 +8,7 @@ use crate::constraints::parts::RackAndPinionConstraintPart;
 use crate::constraints::util::center_angle_around_zero;
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, HingeConstraint,
-    SliderConstraint, constraint_base, two_body_settings,
+    SliderConstraint, constraint_base, constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, PI, Vec3A};
 
@@ -120,6 +120,7 @@ impl RackAndPinionConstraint {
 
 impl Constraint for RackAndPinionConstraint {
     constraint_base!(RackAndPinion);
+    constraint_state!(part);
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         axis_frame(self.local_space_hinge_axis)

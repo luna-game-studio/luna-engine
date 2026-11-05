@@ -128,6 +128,37 @@ impl ConstraintManager {
     }
 
     /// The constraint list and the active positions at once.
+    /// Writes the state of every constraint (or those the filter keeps), each after its position
+    /// in the list.
+    pub(crate) fn save_state(
+        &self,
+        out: &mut dyn crate::stream::StreamOut,
+        filter: Option<&dyn crate::state::StateRecorderFilter>,
+    ) {
+        let saved: Vec<_> = (0..self.constraints.len())
+            .filter(|&i| filter.is_none_or(|f| f.should_save_constraint(&*self.constraints[i])))
+            .collect();
+        out.write(&(saved.len() as u32));
+        for i in saved {
+            out.write(&(i as u32));
+            self.constraints[i].save_state(out);
+        }
+    }
+
+    /// Reads what [`save_state`](Self::save_state) wrote; false when it names a constraint that
+    /// does not exist (constraints cannot be added or removed in between) or the data ends.
+    pub(crate) fn restore_state(&mut self, inp: &mut dyn crate::stream::StreamIn) -> bool {
+        let n: u32 = inp.read_value();
+        for _ in 0..n {
+            let i: u32 = inp.read_value();
+            match self.constraints.get_mut(i as usize) {
+                Some(c) if !inp.is_failed() => c.restore_state(inp),
+                _ => return false,
+            }
+        }
+        !inp.is_failed()
+    }
+
     pub(crate) fn dense_mut_and_active(&mut self) -> (&mut [Box<dyn Constraint>], &[u32]) {
         (&mut self.constraints, &self.active)
     }

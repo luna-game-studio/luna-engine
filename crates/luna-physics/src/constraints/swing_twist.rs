@@ -10,7 +10,7 @@ use crate::constraints::point::local_point;
 use crate::constraints::util::{quat_from_mat, swing_twist};
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, MotorSettings, MotorState,
-    constraint_base, two_body_settings,
+    constraint_base, constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, Mat3A, Quat, RVec3, Vec3A, Vec4, to_rvec3};
 
@@ -391,6 +391,15 @@ fn rotation_in_constraint_space(b1: &Body, b2: &Body, c1: Quat, c2: Quat) -> Qua
 
 impl Constraint for SwingTwistConstraint {
     constraint_base!(SwingTwist);
+    constraint_state!(
+        point_part,
+        swing_twist_part,
+        motor_part,
+        swing_motor_state,
+        twist_motor_state,
+        target_angular_velocity,
+        target_orientation
+    );
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         Affine3A::from_rotation_translation(

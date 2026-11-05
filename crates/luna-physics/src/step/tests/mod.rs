@@ -2,12 +2,14 @@
 
 mod ccd;
 mod contacts;
+mod determinism;
 mod islands;
 mod listener;
 mod motion;
 mod parallel;
 mod scenarios;
 mod sensors;
+mod state;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};

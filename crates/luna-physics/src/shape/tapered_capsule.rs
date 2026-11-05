@@ -88,15 +88,15 @@ impl ShapeSettings for TaperedCapsuleShapeSettings {
 /// Tapered capsule along Y, recentered on its (approximate) center of mass.
 #[derive(Clone, Debug)]
 pub struct TaperedCapsuleShape {
-    center_of_mass: Vec3A,
-    top_radius: f32,
-    bottom_radius: f32,
-    top_center: f32,
-    bottom_center: f32,
-    convex_radius: f32,
-    sin_alpha: f32,
-    tan_alpha: f32,
-    common: ConvexCommon,
+    pub(super) center_of_mass: Vec3A,
+    pub(super) top_radius: f32,
+    pub(super) bottom_radius: f32,
+    pub(super) top_center: f32,
+    pub(super) bottom_center: f32,
+    pub(super) convex_radius: f32,
+    pub(super) sin_alpha: f32,
+    pub(super) tan_alpha: f32,
+    pub(super) common: ConvexCommon,
 }
 
 impl TaperedCapsuleShape {

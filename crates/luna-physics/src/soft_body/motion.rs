@@ -13,6 +13,7 @@ use crate::material::MaterialRef;
 use crate::math::{Mat3A, PI, Quat, Vec3A, Vec4, square};
 use crate::settings::PhysicsSettings;
 use crate::shape::MassProperties;
+use crate::stream::{StreamIn, StreamOut};
 
 /// A simulated particle; positions and velocities are relative to the body's center of mass
 /// transform. Change the velocity or inverse mass to drive it; moving it directly can skip
@@ -65,6 +66,37 @@ fn multiply_imaginary(v: Vec3A, q: Quat) -> Quat {
 }
 
 impl SoftBodyMotionProperties {
+    /// Writes the vertex positions and velocities, rod rotations and the bounds.
+    pub fn save_state(&self, out: &mut dyn StreamOut) {
+        for v in &self.vertices {
+            out.write(&v.position);
+            out.write(&v.velocity);
+        }
+        for r in &self.rod_states {
+            out.write(&r.rotation);
+            out.write(&r.angular_velocity);
+        }
+        for b in [&self.local_bounds, &self.local_predicted_bounds] {
+            out.write(&b.min);
+            out.write(&b.max);
+        }
+    }
+
+    pub fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        for v in &mut self.vertices {
+            inp.read(&mut v.position);
+            inp.read(&mut v.velocity);
+        }
+        for r in &mut self.rod_states {
+            inp.read(&mut r.rotation);
+            inp.read(&mut r.angular_velocity);
+        }
+        for b in [&mut self.local_bounds, &mut self.local_predicted_bounds] {
+            inp.read(&mut b.min);
+            inp.read(&mut b.max);
+        }
+    }
+
     pub(crate) fn new(s: &SoftBodyCreationSettings) -> Self {
         assert!(
             s.settings.is_optimized(),

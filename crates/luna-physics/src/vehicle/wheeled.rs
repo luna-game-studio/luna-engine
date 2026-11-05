@@ -6,9 +6,9 @@ use std::sync::Arc;
 use crate::body::Body;
 use crate::constraints::{ConstraintBody, OtherBodies};
 use crate::math::{PI, acos};
+use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::constraint::CombineFriction;
 use crate::vehicle::powertrain::ANGULAR_VELOCITY_TO_RPM;
-use crate::vehicle::state::{StateValue, read_into};
 use crate::vehicle::{
     TransmissionMode, VehicleConstraint, VehicleController, VehicleControllerSettings,
     VehicleDifferentialSettings, VehicleEngine, VehicleEngineSettings, VehicleTransmission,
@@ -506,24 +506,24 @@ impl WheeledVehicleController {
         impulse
     }
 
-    pub(crate) fn save(&self, out: &mut Vec<u8>) {
-        self.forward_input.write(out);
-        self.right_input.write(out);
-        self.brake_input.write(out);
-        self.hand_brake_input.write(out);
-        self.previous_delta_time.write(out);
+    pub(crate) fn save(&self, out: &mut dyn StreamOut) {
+        out.write(&self.forward_input);
+        out.write(&self.right_input);
+        out.write(&self.brake_input);
+        out.write(&self.hand_brake_input);
+        out.write(&self.previous_delta_time);
         self.engine.save_state(out);
         self.transmission.save_state(out);
     }
 
-    pub(crate) fn restore(&mut self, data: &mut &[u8]) {
-        read_into(data, &mut self.forward_input);
-        read_into(data, &mut self.right_input);
-        read_into(data, &mut self.brake_input);
-        read_into(data, &mut self.hand_brake_input);
-        read_into(data, &mut self.previous_delta_time);
-        self.engine.restore_state(data);
-        self.transmission.restore_state(data);
+    pub(crate) fn restore(&mut self, inp: &mut dyn StreamIn) {
+        inp.read(&mut self.forward_input);
+        inp.read(&mut self.right_input);
+        inp.read(&mut self.brake_input);
+        inp.read(&mut self.hand_brake_input);
+        inp.read(&mut self.previous_delta_time);
+        self.engine.restore_state(inp);
+        self.transmission.restore_state(inp);
     }
 }
 
@@ -665,12 +665,12 @@ impl VehicleController for WheeledVehicleController {
         self.solve_tires(vehicle, body, others, dt)
     }
 
-    fn save_state(&self, out: &mut Vec<u8>) {
+    fn save_state(&self, out: &mut dyn StreamOut) {
         self.save(out);
     }
 
-    fn restore_state(&mut self, data: &mut &[u8]) {
-        self.restore(data);
+    fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        self.restore(inp);
     }
 }
 

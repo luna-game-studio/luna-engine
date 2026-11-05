@@ -15,7 +15,7 @@ use crate::math::{Affine3A, Mat3A, PI, Quat, Vec3A, acos, cos, normalized_perpen
 use crate::math::{to_rvec3, to_vec3a};
 use crate::shape::SubShapeId;
 use crate::step::{PhysicsStepListener, StepListenerContext};
-use crate::vehicle::state::{StateValue, read_into};
+use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::{
     VehicleCollisionTester, VehicleController, VehicleControllerSettings, Wheel, WheelContact,
     WheelSettingsKind, WheeledVehicleControllerSettings,
@@ -897,26 +897,28 @@ impl Constraint for VehicleConstraint {
         impulse
     }
 
-    fn save_state(&self, out: &mut Vec<u8>) {
+    fn save_state(&self, out: &mut dyn StreamOut) {
+        out.write(&Constraint::enabled(self));
         self.controller().save_state(out);
         for w in &self.wheels {
             w.save_state(out);
         }
-        self.pitch_roll_rotation_axis.write(out);
-        self.pitch_roll_part.total_lambda().write(out);
-        self.current_step.write(out);
+        out.write(&self.pitch_roll_rotation_axis);
+        out.write(&self.pitch_roll_part);
+        out.write(&self.current_step);
     }
 
-    fn restore_state(&mut self, data: &mut &[u8]) {
-        self.controller_mut().restore_state(data);
+    fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        let mut enabled = Constraint::enabled(self);
+        inp.read(&mut enabled);
+        self.set_enabled(enabled);
+        self.controller_mut().restore_state(inp);
         for w in &mut self.wheels {
-            w.restore_state(data);
+            w.restore_state(inp);
         }
-        read_into(data, &mut self.pitch_roll_rotation_axis);
-        let mut lambda = self.pitch_roll_part.total_lambda();
-        read_into(data, &mut lambda);
-        self.pitch_roll_part.set_total_lambda(lambda);
-        read_into(data, &mut self.current_step);
+        inp.read(&mut self.pitch_roll_rotation_axis);
+        inp.read(&mut self.pitch_roll_part);
+        inp.read(&mut self.current_step);
         self.update_other_bodies();
     }
 }
