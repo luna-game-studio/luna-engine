@@ -89,3 +89,6 @@ impl Default for PhysicsSettings {
         }
     }
 }
+
+/// Vertices closer than this (squared, m^2) count as shared by internal edge removal.
+pub const DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ: f32 = 1.0e-8;

@@ -9,16 +9,15 @@ use crate::math::{Affine3A, Quat, Vec3A};
 use crate::settings::CAPSULE_PROJECTION_SLOP;
 use crate::shape::convex::{self, ConvexCommon, convex_density, convex_shape_common};
 use crate::shape::{
-    CapsuleShapeSettings, ConvexShape, MassProperties, Shape, ShapeError, ShapeResult,
-    ShapeSettings, ShapeStats, ShapeSubType, ShapeSupport, SphereShape, SubShapeId,
-    SubShapeIdCreator, SupportMode, SupportingFace, TriangleSink, scale_helpers,
+    CapsuleShapeSettings, ConvexShape, MassProperties, RotatedTranslatedShapeSettings, Shape,
+    ShapeError, ShapeResult, ShapeSettings, ShapeStats, ShapeSubType, ShapeSupport, SphereShape,
+    SubShapeId, SubShapeIdCreator, SupportMode, SupportingFace, TriangleSink, scale_helpers,
 };
 
 /// Settings for a [`TaperedCapsuleShape`]: two spheres of different radius on the Y axis and their hull.
 ///
 /// Equal radii create a [`CapsuleShape`](crate::shape::CapsuleShape); when one sphere contains the
-/// other a [`SphereShape`] is created if it is centered, otherwise creation fails until offset
-/// (rotated/translated) shapes exist.
+/// other a [`SphereShape`] is created (wrapped in a rotated/translated shape when off center).
 #[derive(Clone, Debug)]
 pub struct TaperedCapsuleShapeSettings {
     /// Half the distance between the sphere centers.
@@ -63,14 +62,16 @@ impl ShapeSettings for TaperedCapsuleShapeSettings {
             } else {
                 (self.bottom_radius, -h)
             };
-            if center.abs() > 1.0e-6 {
-                // shortcut: an off-center sphere needs a rotated/translated decorator; add it with decorated shapes.
-                return Err(ShapeError::new(
-                    "One sphere embedded in other sphere, please use sphere shape instead",
-                ));
-            }
             let mut sphere = SphereShape::new(radius);
             sphere.set_material(self.material.clone());
+            if center.abs() > 1.0e-6 {
+                return RotatedTranslatedShapeSettings::new(
+                    Vec3A::new(0.0, center, 0.0),
+                    Quat::IDENTITY,
+                    Arc::new(sphere),
+                )
+                .create();
+            }
             return Ok(Arc::new(sphere));
         }
         if self.top_radius == self.bottom_radius {
@@ -367,12 +368,14 @@ mod tests {
     }
 
     #[test]
-    fn off_center_embedded_sphere_is_rejected_for_now() {
-        assert!(
-            TaperedCapsuleShapeSettings::new(1.0, 2.0, 4.0)
-                .create()
-                .is_err()
-        );
+    fn off_center_embedded_sphere_becomes_translated_sphere() {
+        let shape = TaperedCapsuleShapeSettings::new(1.0, 2.0, 4.0)
+            .create()
+            .unwrap();
+        assert_eq!(shape.sub_type(), ShapeSubType::RotatedTranslated);
+        assert_eq!(shape.center_of_mass(), Vec3A::new(0.0, -1.0, 0.0));
+        let inner = shape.as_decorated().unwrap().inner_shape();
+        assert_eq!(inner.downcast_ref::<SphereShape>().unwrap().radius(), 4.0);
     }
 
     #[test]

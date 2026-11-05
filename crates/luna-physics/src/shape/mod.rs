@@ -8,17 +8,27 @@
 
 mod box_shape;
 mod capsule;
+mod compound;
 pub mod convex;
 mod convex_hull;
 mod cylinder;
+mod empty;
 mod mass_properties;
+mod mutable_compound;
+mod offset_center_of_mass;
+mod plane;
+mod rotated_translated;
 pub mod scale_helpers;
+mod scaled;
 mod sphere;
+mod static_compound;
 mod sub_shape_id;
 mod tapered_capsule;
 mod tapered_cylinder;
 #[cfg(test)]
 mod test_helpers;
+#[cfg(test)]
+mod tests;
 mod triangle;
 mod triangles;
 
@@ -29,18 +39,27 @@ use std::sync::Arc;
 
 pub use box_shape::{BoxShape, BoxShapeSettings};
 pub use capsule::{CapsuleShape, CapsuleShapeSettings};
+pub use compound::{CompoundShape, CompoundShapeSettings, SubShape, SubShapeSettings};
 pub use convex::{ConvexShape, ShapeSupport, SupportFunction, SupportMode};
 pub use convex_hull::{ConvexHullShape, ConvexHullShapeSettings, HullSupport};
 pub use cylinder::{CylinderShape, CylinderShapeSettings};
+pub use empty::{EmptyShape, EmptyShapeSettings};
 pub use mass_properties::MassProperties;
+pub use mutable_compound::{MutableCompoundShape, MutableCompoundShapeSettings};
+pub use offset_center_of_mass::{OffsetCenterOfMassShape, OffsetCenterOfMassShapeSettings};
+pub use plane::{PlaneShape, PlaneShapeSettings};
+pub use rotated_translated::{RotatedTranslatedShape, RotatedTranslatedShapeSettings};
+pub use scaled::{ScaledShape, ScaledShapeSettings};
 pub use sphere::{SphereShape, SphereShapeSettings};
+pub use static_compound::{StaticCompoundShape, StaticCompoundShapeSettings};
 pub use sub_shape_id::{SubShapeId, SubShapeIdCreator};
 pub use tapered_capsule::{TaperedCapsuleShape, TaperedCapsuleShapeSettings};
 pub use tapered_cylinder::{TaperedCylinderShape, TaperedCylinderShapeSettings};
 pub use triangle::{TriangleShape, TriangleShapeSettings};
 
 use crate::collision::{
-    CastRayCollector, CollidePointCollector, RayCast, RayCastResult, RayCastSettings, ShapeFilter,
+    CastRayCollector, CollidePointCollector, DispatchTable, RayCast, RayCastResult,
+    RayCastSettings, ShapeFilter,
 };
 use crate::geometry::AABox;
 use crate::material::MaterialRef;
@@ -74,6 +93,48 @@ impl std::error::Error for ShapeError {}
 /// Compound shapes take children as `Arc<dyn ShapeSettings>` or as already built shapes.
 pub trait ShapeSettings: Send + Sync + Debug {
     fn create(&self) -> ShapeResult;
+}
+
+/// A child of a compound or decorated shape: an existing shape, or settings that are created
+/// together with the parent.
+#[derive(Clone, Debug)]
+pub enum ShapeSource {
+    Shape(ShapeRef),
+    Settings(Arc<dyn ShapeSettings>),
+}
+
+impl ShapeSource {
+    /// The shape, creating it from the settings if needed.
+    pub fn create(&self) -> ShapeResult {
+        match self {
+            ShapeSource::Shape(shape) => Ok(shape.clone()),
+            ShapeSource::Settings(settings) => settings.create(),
+        }
+    }
+}
+
+impl From<ShapeRef> for ShapeSource {
+    fn from(shape: ShapeRef) -> Self {
+        ShapeSource::Shape(shape)
+    }
+}
+
+impl<T: Shape> From<Arc<T>> for ShapeSource {
+    fn from(shape: Arc<T>) -> Self {
+        ShapeSource::Shape(shape)
+    }
+}
+
+impl From<Arc<dyn ShapeSettings>> for ShapeSource {
+    fn from(settings: Arc<dyn ShapeSettings>) -> Self {
+        ShapeSource::Settings(settings)
+    }
+}
+
+impl<T: ShapeSettings + 'static> From<T> for ShapeSource {
+    fn from(settings: T) -> Self {
+        ShapeSource::Settings(Arc::new(settings))
+    }
 }
 
 /// Shape family, used to pick collision algorithms.
@@ -135,6 +196,95 @@ pub enum ShapeSubType {
 impl ShapeSubType {
     /// Number of sub types (size of a dispatch table axis).
     pub const COUNT: usize = ShapeSubType::Empty as usize + 1;
+
+    /// Every sub type.
+    pub const ALL: [ShapeSubType; Self::COUNT] = {
+        use ShapeSubType::*;
+        [
+            Sphere,
+            Box,
+            Triangle,
+            Capsule,
+            TaperedCapsule,
+            Cylinder,
+            ConvexHull,
+            StaticCompound,
+            MutableCompound,
+            RotatedTranslated,
+            Scaled,
+            OffsetCenterOfMass,
+            Mesh,
+            HeightField,
+            SoftBody,
+            User1,
+            User2,
+            User3,
+            User4,
+            User5,
+            User6,
+            User7,
+            User8,
+            UserConvex1,
+            UserConvex2,
+            UserConvex3,
+            UserConvex4,
+            UserConvex5,
+            UserConvex6,
+            UserConvex7,
+            UserConvex8,
+            Plane,
+            TaperedCylinder,
+            Empty,
+        ]
+    };
+
+    /// Sub types of convex shapes (built-in and user).
+    pub const CONVEX: [ShapeSubType; 16] = {
+        use ShapeSubType::*;
+        [
+            Sphere,
+            Box,
+            Triangle,
+            Capsule,
+            TaperedCapsule,
+            Cylinder,
+            ConvexHull,
+            TaperedCylinder,
+            UserConvex1,
+            UserConvex2,
+            UserConvex3,
+            UserConvex4,
+            UserConvex5,
+            UserConvex6,
+            UserConvex7,
+            UserConvex8,
+        ]
+    };
+
+    /// Sub types of compound shapes.
+    pub const COMPOUND: [ShapeSubType; 2] = [Self::StaticCompound, Self::MutableCompound];
+
+    /// Sub types of shapes that decorate a single inner shape.
+    pub const DECORATOR: [ShapeSubType; 3] = [
+        Self::RotatedTranslated,
+        Self::Scaled,
+        Self::OffsetCenterOfMass,
+    ];
+}
+
+/// Fills the dispatch table with the built-in shape pairs. Later registrations override earlier
+/// ones, so the order decides which function handles e.g. a decorator vs a compound.
+pub(crate) fn register_collision_functions(table: &mut DispatchTable) {
+    compound::register(table);
+    convex::register(table);
+    mutable_compound::register(table);
+    static_compound::register(table);
+    triangle::register(table);
+    plane::register(table);
+    rotated_translated::register(table);
+    offset_center_of_mass::register(table);
+    scaled::register(table);
+    empty::register(table);
 }
 
 /// Face of a shape facing a direction, at most 32 vertices, in world space.
@@ -274,6 +424,21 @@ pub trait Shape: Any + Send + Sync + Debug {
     fn as_convex(&self) -> Option<&dyn ConvexShape> {
         None
     }
+
+    /// This shape as a compound shape, when it is one.
+    fn as_compound(&self) -> Option<&dyn CompoundShape> {
+        None
+    }
+
+    /// This shape as a decorator of another shape, when it is one.
+    fn as_decorated(&self) -> Option<&dyn DecoratedShape> {
+        None
+    }
+}
+
+/// A shape that wraps one inner shape (scaled, rotated/translated, offset center of mass).
+pub trait DecoratedShape: Shape {
+    fn inner_shape(&self) -> &ShapeRef;
 }
 
 impl dyn Shape {
