@@ -5,6 +5,9 @@
 //! [`broadphase`] → [`query`] → [`contact`] / [`constraints`] → [`step`] → [`world`]. [`character`],
 //! [`soft_body`], [`vehicle`] and [`ragdoll`] (on [`skeleton`]) build on these.
 
+// Tests may use the platform math library; the simulation goes through `math`.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 pub mod body;
 pub mod broadphase;
 pub mod character;

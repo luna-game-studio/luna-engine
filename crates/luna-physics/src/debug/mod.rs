@@ -807,7 +807,7 @@ pub trait DebugRenderer {
         mode: DrawMode,
     ) {
         let axis_v = half_angle.signum() * length * axis;
-        let scale = length * half_angle.abs().tan();
+        let scale = length * crate::math::tan(half_angle.abs());
         if scale != 0.0 {
             let perp1 = scale * perpendicular;
             let perp2 = scale * axis.cross(perpendicular);

@@ -419,11 +419,19 @@ impl Scene {
             .constraint_as_mut::<SliderConstraint>(self.slider)
             .unwrap();
         slider.set_motor_state(MotorState::Position);
-        slider.set_target_position(if (frame / 60) % 2 == 0 { 2.5 } else { -2.5 });
+        slider.set_target_position(if (frame / 60).is_multiple_of(2) {
+            2.5
+        } else {
+            -2.5
+        });
         let vehicle = w
             .constraint_as_mut::<VehicleConstraint>(self.vehicle)
             .unwrap();
-        let steer = if (frame / 90) % 2 == 0 { 0.4 } else { -0.4 };
+        let steer = if (frame / 90).is_multiple_of(2) {
+            0.4
+        } else {
+            -0.4
+        };
         vehicle
             .controller_as_mut::<WheeledVehicleController>()
             .unwrap()
@@ -433,7 +441,15 @@ impl Scene {
         w.activate_body(car);
 
         let gravity = w.gravity();
-        let mut v = Vec3A::new(2.0, 0.0, if (frame / 45) % 2 == 0 { -1.0 } else { 1.0 });
+        let mut v = Vec3A::new(
+            2.0,
+            0.0,
+            if (frame / 45).is_multiple_of(2) {
+                -1.0
+            } else {
+                1.0
+            },
+        );
         v.y = self.walker.linear_velocity().y + gravity.y * DT;
         if self.walker.is_supported() {
             v.y = v.y.max(0.0);
