@@ -21,7 +21,9 @@ pub mod query;
 pub mod settings;
 pub mod shape;
 pub mod soft_body;
+pub mod state;
 pub mod step;
+pub mod stream;
 pub mod world;
 
 #[cfg(test)]
