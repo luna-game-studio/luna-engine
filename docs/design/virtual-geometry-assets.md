@@ -73,7 +73,7 @@ Total 803 clusters, 52 groups, 10 levels, 62 BVH nodes, 65 847 vertices. Cut at 
 
 ## CPU reference cut
 
-`select_cut(mesh, imperceptible)` tests every cluster with the draw condition above and returns cluster indices in order; `imperceptible(sphere, error)` does the projection and threshold. It is the oracle for the GPU cull shader. A test also traverses the BVH forest the way the GPU will (descend while `max_parent_error` is perceptible, test the leaf group's clusters by `self_error`) and checks it finds the same cut.
+`select_cut(mesh, imperceptible)` tests every cluster with the draw condition above and returns cluster indices in order; `imperceptible(sphere, error)` does the projection and threshold. It is the oracle for the GPU cull shader. A test also traverses the BVH forest the way the GPU does (descend while `max_parent_error` is perceptible, test the leaf group's clusters by `self_error`) and checks it finds the same cut.
 
 ## Not yet done
 
