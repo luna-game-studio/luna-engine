@@ -1,0 +1,125 @@
+//! Render hardware interface: Copy handles, recorded command lists and a small object-safe
+//! `Backend` trait with a null backend and a WebGPU (wgpu) backend.
+
+mod caps;
+mod command;
+pub mod conformance;
+mod null;
+mod pool;
+mod types;
+mod validate;
+#[cfg(feature = "webgpu")]
+mod webgpu;
+
+pub use caps::*;
+pub use command::*;
+pub use null::NullBackend;
+pub use types::*;
+#[cfg(feature = "webgpu")]
+pub use webgpu::WgpuBackend;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RhiError {
+    NoAdapter,
+    /// The handle was never created on this device or was destroyed; names the handle kind.
+    InvalidHandle(&'static str),
+    Validation(String),
+    Unsupported(&'static str),
+    Backend(String),
+}
+
+impl std::fmt::Display for RhiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RhiError::NoAdapter => write!(f, "no suitable GPU adapter"),
+            RhiError::InvalidHandle(kind) => write!(f, "invalid or destroyed {kind} handle"),
+            RhiError::Validation(msg) => write!(f, "validation failed: {msg}"),
+            RhiError::Unsupported(what) => write!(f, "unsupported: {what}"),
+            RhiError::Backend(msg) => write!(f, "backend error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for RhiError {}
+
+pub type Result<T, E = RhiError> = std::result::Result<T, E>;
+
+/// One graphics API implementation. Object-safe so `Device` can hold any backend.
+pub trait Backend: Send + Sync {
+    fn capabilities(&self) -> &Capabilities;
+
+    fn create_buffer(&mut self, desc: &BufferDesc) -> Result<BufferHandle>;
+    fn create_texture(&mut self, desc: &TextureDesc) -> Result<TextureHandle>;
+    fn create_texture_view(&mut self, desc: &TextureViewDesc) -> Result<TextureViewHandle>;
+    fn create_sampler(&mut self, desc: &SamplerDesc) -> Result<SamplerHandle>;
+    /// Compiles WGSL source.
+    fn create_shader(&mut self, wgsl: &str) -> Result<ShaderHandle>;
+    fn create_bind_group_layout(&mut self, entries: &[BindGroupLayoutEntry]) -> Result<BindGroupLayoutHandle>;
+    fn create_pipeline_layout(&mut self, groups: &[BindGroupLayoutHandle]) -> Result<PipelineLayoutHandle>;
+    fn create_bind_group(&mut self, desc: &BindGroupDesc) -> Result<BindGroupHandle>;
+    fn create_compute_pipeline(&mut self, desc: &ComputePipelineDesc) -> Result<ComputePipelineHandle>;
+    fn create_render_pipeline(&mut self, desc: &RenderPipelineDesc) -> Result<RenderPipelineHandle>;
+    /// A set of `count` timestamp queries.
+    fn create_query_set(&mut self, count: u32) -> Result<QuerySetHandle>;
+    fn destroy(&mut self, handle: AnyHandle) -> Result<()>;
+
+    /// Takes effect before the next `submit`. Needs `COPY_DST`.
+    fn write_buffer(&mut self, buffer: BufferHandle, offset: u64, data: &[u8]) -> Result<()>;
+    /// Takes effect before the next `submit`. Needs `COPY_DST`.
+    fn write_texture(&mut self, dst: TextureRegion, data: &[u8], bytes_per_row: u32) -> Result<()>;
+    /// Waits for all submitted work, then returns the bytes. Needs `COPY_SRC`. Blocking, so not on wasm32.
+    fn read_buffer(&mut self, buffer: BufferHandle, offset: u64, size: u64) -> Result<Vec<u8>>;
+
+    /// Translates and runs a list that already passed `CommandList::validate`.
+    fn submit(&mut self, list: &CommandList) -> Result<()>;
+    fn wait_idle(&mut self) -> Result<()>;
+
+    fn create_surface(&mut self, window: Box<dyn SurfaceWindow>) -> Result<SurfaceHandle>;
+    /// Returns the format the frames will have.
+    fn configure_surface(&mut self, surface: SurfaceHandle, config: &SurfaceConfig) -> Result<TextureFormat>;
+    fn acquire_frame(&mut self, surface: SurfaceHandle) -> Result<SurfaceFrame>;
+    fn present(&mut self, surface: SurfaceHandle) -> Result<()>;
+}
+
+/// The engine's GPU device. Derefs to the backend; `submit` validates the list first.
+pub struct Device {
+    backend: Box<dyn Backend>,
+}
+
+impl Device {
+    pub fn new(backend: Box<dyn Backend>) -> Self {
+        Device { backend }
+    }
+
+    pub fn null() -> Self {
+        Device::new(Box::new(NullBackend::new()))
+    }
+
+    /// wgpu on the browser's WebGPU (wasm32) or on Vulkan (native), restricted to WebGPU features and limits.
+    #[cfg(feature = "webgpu")]
+    pub async fn webgpu() -> Result<Self> {
+        Ok(Device::new(Box::new(WgpuBackend::new().await?)))
+    }
+
+    pub fn submit(&mut self, list: &CommandList) -> Result<()> {
+        list.validate(self.backend.capabilities())?;
+        self.backend.submit(list)
+    }
+
+    pub fn destroy(&mut self, handle: impl Into<AnyHandle>) -> Result<()> {
+        self.backend.destroy(handle.into())
+    }
+}
+
+impl std::ops::Deref for Device {
+    type Target = dyn Backend;
+    fn deref(&self) -> &Self::Target {
+        &*self.backend
+    }
+}
+
+impl std::ops::DerefMut for Device {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut *self.backend
+    }
+}
