@@ -133,6 +133,17 @@ static int physics(void) {
     return 0;
 }
 
+/* The frames the hair on `head` was simulated, from `luna_physics_hair_get`; -1 on error. */
+static int hair_frames(LunaApp *app, uint64_t head) {
+    LunaBuf json = {0};
+    if (luna_physics_hair_get(app, head, &json) != LUNA_OK) return -1;
+    const char *at = strstr((const char *)json.ptr, "\"frames\":");
+    int frames = -1;
+    if (at) sscanf(at + 9, "%d", &frames);
+    luna_buf_free(&json);
+    return frames;
+}
+
 /* A hinge, a walking character, a car, a cloth, a ragdoll and hair, all driven from C. */
 static int physics_objects(void) {
     LunaApp *app = NULL;
@@ -188,6 +199,17 @@ static int physics_objects(void) {
     CHECK(luna_physics_hair_get(app, head, &json) == LUNA_OK);
     CHECK(strstr((const char *)json.ptr, "\"strands\":16") != NULL);
     CHECK(luna_buf_free(&json) == LUNA_OK);
+
+    /* The saved state holds the hair: restored, it continues from the saved frame count. */
+    int saved_frames = hair_frames(app, head);
+    LunaBuf state = {0};
+    CHECK(luna_physics_save_state(app, &state) == LUNA_OK && state.len > 0);
+    for (int i = 0; i < 5; i++) CHECK(luna_app_update(app) == LUNA_OK);
+    CHECK(luna_physics_restore_state(app, state.ptr, state.len) == LUNA_OK);
+    CHECK(luna_buf_free(&state) == LUNA_OK);
+    CHECK(luna_app_update(app) == LUNA_OK);
+    /* Without a GPU the hair is never simulated and counts no frames. */
+    CHECK(hair_frames(app, head) == (saved_frames ? saved_frames + 1 : 0));
     uint32_t pair[2] = {0, 1}, filter = 0;
     CHECK(luna_physics_add_group_filter(app, 2, pair, 1, &filter) == LUNA_OK);
     CHECK(luna_physics_set_layers(app, STR("{\"disable\": [1, 1]}")) == LUNA_OK);

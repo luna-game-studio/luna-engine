@@ -244,7 +244,7 @@ fn build_advanced_scene(app: &mut App) -> std::collections::BTreeMap<String, u64
 }
 
 #[test]
-fn the_advanced_scene_draws_chain_character_cloth_car_ragdoll_and_hair() {
+fn the_advanced_scene_draws_chain_character_soft_bodies_car_ragdoll_and_hair() {
     let mut app = demo();
     step(&mut app, &Input::default(), &time(0.016));
     let named = build_advanced_scene(&mut app);
@@ -253,10 +253,19 @@ fn the_advanced_scene_draws_chain_character_cloth_car_ragdoll_and_hair() {
     }
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["error"], json!(null));
-    // 56 scene bodies, 5 links, the walker, the car body and its 4 wheels, 12 ragdoll parts, the
-    // head and the cloth's edges (hair is not simulated on the null backend).
+    // 56 scene bodies, 5 links, the walker, the car body and its 4 wheels, 12 ragdoll parts and
+    // the head (hair is not simulated on the null backend).
     let instances = stats["instances"].as_u64().unwrap();
-    assert_eq!(instances, 56 + 5 + 1 + 1 + 4 + 12 + 1 + 705, "{stats}");
+    assert_eq!(instances, 56 + 5 + 1 + 1 + 4 + 12 + 1, "{stats}");
+    // The cloth, the rope, the soft sphere and the soft cube are dynamic meshes: the 16 x 16
+    // cloth's 450 triangles, 20 rope segments of 8 quads, the sphere's 320 and the cube's 6
+    // faces of 4 x 4 quads.
+    assert_eq!(stats["dynamic_meshes"], 4, "{stats}");
+    assert_eq!(
+        stats["dynamic_triangles"],
+        450 + 20 * 16 + 320 + 6 * 32,
+        "{stats}"
+    );
     // The chain swung down from its pivot.
     assert!(translation_of(&app, named["link4"]).y < 3.5);
     let hair = app

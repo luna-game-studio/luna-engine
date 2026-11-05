@@ -8,16 +8,16 @@ use glam::{EulerRot, Quat, Vec3};
 use luna::luna_platform;
 use luna::luna_renderer::{
     Camera, DirectionalLight, Material, MeshInstance, NO_TEXTURE, PointLight, RenderAssets,
-    RendererConfig, RendererModule, Transform, checker,
+    RenderDynamicMeshes, RendererConfig, RendererModule, Transform, checker,
 };
 use luna::{
     AgentLink, App, Entity, Input, KeyCode, MouseButton, PlatformModule, Stage, Time, World,
 };
 use luna_physics_module::character::Character;
-use luna_physics_module::hair::{PhysicsHairModule, hair_segments};
+use luna_physics_module::hair::PhysicsHairModule;
 use luna_physics_module::luna_physics::shape::{ShapeRef, ShapeSubType};
 use luna_physics_module::ragdoll::RagdollPart;
-use luna_physics_module::soft::{SoftBody, soft_body_edges, soft_body_vertices};
+use luna_physics_module::soft::{SoftBody, soft_body_mesh};
 use luna_physics_module::vehicle::{Vehicle, vehicle_wheels};
 use luna_physics_module::{
     MotionType, PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, Velocity,
@@ -55,7 +55,7 @@ pub fn app(renderer: RendererConfig) -> App {
     app.add_module(PhysicsHairModule)
         .expect("physics hair module");
     spawn_scene(&mut app.world);
-    app.world.insert_resource(Extras(Vec::new()));
+    app.world.insert_resource(Extras::default());
     app.world.insert_resource(DragCursor(None));
     app.schedule
         .add_system(Stage::Update, "luna_demo.fly_camera", fly_camera);
@@ -161,17 +161,12 @@ fn spawn_scene(world: &mut World) {
             ..Material::default()
         })
     };
-    let (cloth, hair, tire) = (
-        flat([0.9, 0.85, 0.7], 0.8),
-        flat([0.35, 0.2, 0.08], 0.5),
-        flat([0.08, 0.08, 0.08], 0.9),
-    );
+    let (cloth, tire) = (flat([0.9, 0.85, 0.7], 0.8), flat([0.08, 0.08, 0.08], 0.9));
     world.insert_resource(BodyMeshes {
         sphere,
         cube,
         materials: body_materials.clone(),
         cloth,
-        hair,
         tire,
     });
 
@@ -298,7 +293,6 @@ struct BodyMeshes {
     cube: u32,
     materials: Vec<u32>,
     cloth: u32,
-    hair: u32,
     tire: u32,
 }
 
@@ -363,34 +357,24 @@ fn draw_bodies(world: &mut World) {
     }
 }
 
-/// Entities drawing what has no entity of its own: soft body edges, hair strands, vehicle wheels.
-struct Extras(Vec<Entity>);
-
-/// A box of `thickness` from `a` to `b`, or none for a zero length segment.
-fn segment(a: [f32; 3], b: [f32; 3], thickness: f32) -> Option<Transform> {
-    let (a, b) = (Vec3::from_array(a), Vec3::from_array(b));
-    let d = b - a;
-    let len = d.length();
-    (len > 1.0e-5).then(|| Transform {
-        translation: (0.5 * (a + b)).to_array(),
-        rotation: Quat::from_rotation_arc(Vec3::X, d / len).to_array(),
-        scale: [0.5 * len, thickness, thickness],
-    })
+/// What draws objects without a mesh of their own: entities for vehicle wheels, and the ids of
+/// the soft body meshes handed to the renderer.
+#[derive(Default)]
+struct Extras {
+    wheels: Vec<Entity>,
+    soft: Vec<u64>,
 }
 
-/// Draws soft bodies as thin boxes along their edges, hair as thin boxes along its strands and
-/// vehicle wheels as flattened spheres, reusing a pool of entities.
+/// Radius of the tube a rope is drawn as.
+const ROPE_RADIUS: f32 = 0.03;
+
+/// Draws soft bodies as lit dynamic meshes from their faces (ropes as tubes) and vehicle wheels
+/// as flattened spheres from a pool of entities. (The renderer draws hair from its GPU buffers.)
 fn draw_extras(world: &mut World) {
     let Some(meshes) = world.resource::<BodyMeshes>() else {
         return;
     };
-    let (cube, sphere, cloth, hair, tire) = (
-        meshes.cube,
-        meshes.sphere,
-        meshes.cloth,
-        meshes.hair,
-        meshes.tire,
-    );
+    let (sphere, cloth, tire) = (meshes.sphere, meshes.cloth, meshes.tire);
     let mut soft = Vec::new();
     world
         .query::<(Entity, &SoftBody)>()
@@ -399,32 +383,22 @@ fn draw_extras(world: &mut World) {
     world
         .query::<(Entity, &Vehicle)>()
         .for_each(world, |(e, _)| vehicles.push(e));
-    let mut items: Vec<(MeshInstance, Transform)> = Vec::new();
-    for e in soft {
-        let (Ok(v), Ok(edges)) = (soft_body_vertices(world, e), soft_body_edges(world, e)) else {
-            continue;
-        };
-        let instance = MeshInstance {
-            mesh: cube,
-            material: cloth,
-        };
-        items.extend(
-            edges
-                .iter()
-                .filter_map(|&[a, b]| segment(v[a as usize], v[b as usize], 0.012))
-                .map(|t| (instance, t)),
-        );
+    let mut extras = world.remove_resource::<Extras>().unwrap_or_default();
+    let soft_meshes: Vec<_> = soft
+        .into_iter()
+        .filter_map(|e| Some((e.to_bits(), soft_body_mesh(world, e, ROPE_RADIUS).ok()?)))
+        .collect();
+    if let Some(dynamic) = world.resource_mut::<RenderDynamicMeshes>() {
+        for id in extras.soft.drain(..) {
+            dynamic.0.remove(&id);
+        }
+        for (id, mut mesh) in soft_meshes {
+            mesh.material = cloth;
+            dynamic.0.insert(id, mesh);
+            extras.soft.push(id);
+        }
     }
-    let instance = MeshInstance {
-        mesh: cube,
-        material: hair,
-    };
-    items.extend(
-        hair_segments(world)
-            .into_iter()
-            .filter_map(|[a, b]| segment(a, b, 0.004))
-            .map(|t| (instance, t)),
-    );
+    let mut items: Vec<(MeshInstance, Transform)> = Vec::new();
     for e in vehicles {
         let instance = MeshInstance {
             mesh: sphere,
@@ -439,21 +413,19 @@ fn draw_extras(world: &mut World) {
             items.push((instance, t));
         }
     }
-    let mut pool = world
-        .remove_resource::<Extras>()
-        .unwrap_or(Extras(Vec::new()));
-    while pool.0.len() > items.len() {
-        world.despawn(pool.0.pop().unwrap());
+    let pool = &mut extras.wheels;
+    while pool.len() > items.len() {
+        world.despawn(pool.pop().unwrap());
     }
     for (i, (instance, t)) in items.into_iter().enumerate() {
-        match pool.0.get(i) {
+        match pool.get(i) {
             Some(&e) => {
                 world.insert(e, (instance, t));
             }
-            None => pool.0.push(world.spawn((t, instance))),
+            None => pool.push(world.spawn((t, instance))),
         }
     }
-    world.insert_resource(pool);
+    world.insert_resource(extras);
 }
 
 /// The cursor position of the previous frame while a drag button was held.

@@ -475,7 +475,8 @@ fn save(app: &mut App, args: Value) -> Result<Value, CapError> {
         .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))?
         .0;
     saved.insert(name.clone(), data);
-    let names: Vec<&String> = saved.keys().collect();
+    let names: Vec<String> = saved.keys().cloned().collect();
+    crate::hair::save_states(&mut app.world, &name);
     Ok(json!({ "name": name, "bytes": bytes, "steps": steps, "saved": names }))
 }
 
@@ -489,6 +490,7 @@ fn restore(app: &mut App, args: Value) -> Result<Value, CapError> {
         .cloned()
         .ok_or_else(|| invalid(format!("no state saved as `{name}`")))?;
     restore_state(&mut app.world, &data).map_err(CapError::Failed)?;
+    crate::hair::restore_states(&mut app.world, &name);
     Ok(json!({ "name": name, "bytes": data.len() }))
 }
 

@@ -419,3 +419,87 @@ fn drawing_a_simulated_strand_draws_its_rods_at_the_read_back_positions() {
         hair.destroy(device).unwrap();
     });
 }
+
+#[test]
+fn a_hair_restored_from_its_saved_state_continues_bit_identically() {
+    on_gpus(|device, shaders| {
+        // Grid coupled strands colliding with a floor, on a moving head.
+        let m = Material {
+            grid_velocity_factor: Gradient::constant(0.05),
+            grid_density_force_factor: 0.1,
+            hair_radius: Gradient::constant(0.01),
+            ..soft_material()
+        };
+        let mut vertices = Vec::new();
+        let mut strands = Vec::new();
+        for i in 0..3 {
+            let root = Vec3::new(0.0, 0.0, 0.1 * i as f32);
+            add_strand(&mut vertices, &mut strands, root, Vec3::X * 0.05, 10, 0);
+        }
+        let mut settings = create_settings(&vertices, &strands, vec![m], |s| {
+            s.simulation_bounds_padding = Vec3::splat(0.5);
+        });
+        settings.init_compute(device).unwrap();
+        let settings = Arc::new(settings);
+        let mut world = world();
+        let floor = BodyCreationSettings::new(
+            box_hull(Vec3A::new(1.0, 0.05, 1.0)),
+            RVec3::new(0.3, -0.2, 0.0),
+            Quat::IDENTITY,
+            MotionType::Static,
+            NON_MOVING,
+        );
+        world
+            .create_and_add_body(&floor, Activation::DontActivate)
+            .unwrap();
+        let step = |hair: &mut Hair, device: &mut luna_rhi::Device, frame: u32| {
+            hair.set_position(RVec3::new(0.005 * frame as f32, 0.0, 0.0));
+            hair.set_rotation(Quat::from_rotation_y(0.01 * frame as f32));
+            let dt = if frame == 0 { 0.0 } else { 1.0 / 60.0 };
+            hair.update(dt, &glam::Mat4::IDENTITY, None, &world, shaders, device)
+                .unwrap();
+        };
+        let bits = |hair: &Hair| -> Vec<u32> {
+            let v3 = |v: &[Vec3]| v.iter().flat_map(|p| p.to_array()).collect::<Vec<_>>();
+            let mut all = v3(hair.positions());
+            all.extend(v3(hair.velocities()));
+            all.extend(v3(hair.angular_velocities()));
+            all.extend(hair.rotations().iter().flat_map(|q| q.to_array()));
+            all.extend(v3(hair.render_positions()));
+            all.into_iter().map(f32::to_bits).collect()
+        };
+
+        let mut hair = hair_for(device, settings.clone(), RVec3::ZERO, Quat::IDENTITY);
+        for frame in 0..30 {
+            step(&mut hair, device, frame);
+        }
+        // The read holds the state of when it was made, whatever runs after it.
+        let mut read = hair.read_state_async(device, true).unwrap();
+        for frame in 30..60 {
+            step(&mut hair, device, frame);
+        }
+        hair.read_back_gpu_state(device).unwrap();
+        device.wait_idle().unwrap();
+        device.poll();
+        let state = read.poll().expect("the read landed").unwrap();
+
+        let mut restored = hair_for(device, settings.clone(), RVec3::splat(3.0), Quat::IDENTITY);
+        restored.restore_state(device, &state).unwrap();
+        for frame in 30..60 {
+            step(&mut restored, device, frame);
+        }
+        restored.read_back_gpu_state(device).unwrap();
+        assert!(hair.positions()[9].y < -0.05, "{}", hair.positions()[9]);
+        assert!(bits(&hair) == bits(&restored), "the restored hair diverged");
+
+        // Cut off or trailing bytes are refused.
+        assert!(
+            restored
+                .restore_state(device, &state[..state.len() - 1])
+                .is_err()
+        );
+        let mut longer = state.clone();
+        longer.push(0);
+        assert!(restored.restore_state(device, &longer).is_err());
+    });
+}

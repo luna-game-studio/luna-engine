@@ -337,3 +337,41 @@ fn hair_from_c_hangs_on_its_head_on_a_gpu_or_says_why_not() {
         );
     }
 }
+
+/// The bytes `luna_physics_save_state` gives.
+fn saved(app: &App) -> Vec<u8> {
+    let mut buf = LunaBuf::default();
+    let status = unsafe { luna_physics_save_state(app.0, &mut buf) };
+    assert_eq!(status, LUNA_OK, "{}", last_error());
+    let bytes = unsafe { std::slice::from_raw_parts(buf.ptr, buf.len) }.to_vec();
+    unsafe { luna_buf_free(&mut buf) };
+    bytes
+}
+
+#[test]
+fn a_state_saved_from_c_holds_the_hair_and_restoring_it_continues_the_hair_exactly() {
+    let app = App::with_physics();
+    assert_eq!(unsafe { luna_physics_hair_add_module(app.0) }, LUNA_OK);
+    let head = app.create(
+        luna_physics_hair_create,
+        r#"{"strands": 8, "position": [0.0, 1.0, 0.0]}"#,
+    );
+    app.update(20);
+    if app.json(luna_physics_hair_get, head)["simulated"] != true {
+        println!("skipping: hair is not simulated without a GPU");
+        return;
+    }
+    // Only the hair moves (its head is kinematic and still), so the bytes change with it.
+    let start = saved(&app);
+    app.update(10);
+    let ahead = saved(&app);
+    assert_ne!(start, ahead);
+    let status = unsafe { luna_physics_restore_state(app.0, start.as_ptr(), start.len()) };
+    assert_eq!(status, LUNA_OK, "{}", last_error());
+    app.update(10);
+    assert_eq!(saved(&app), ahead);
+    assert_eq!(app.json(luna_physics_hair_get, head)["frames"], 30);
+    // Cut off hair bytes are refused.
+    let cut = unsafe { luna_physics_restore_state(app.0, start.as_ptr(), start.len() - 1) };
+    assert_eq!(cut, LUNA_ERR_INVALID);
+}

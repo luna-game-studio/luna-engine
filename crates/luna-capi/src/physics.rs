@@ -3,6 +3,7 @@
 use std::ffi::c_char;
 
 use luna_ecs::{Entity, World};
+use luna_physics_module::hair::{restore_hair_bytes, save_hair_bytes};
 use luna_physics_module::luna_physics::math::{Quat, Vec3A};
 use luna_physics_module::{
     MotionType, Physics, PhysicsDebugDraw, PhysicsModule, RigidBody, ShapeDesc, Velocity,
@@ -495,8 +496,9 @@ pub unsafe extern "C" fn luna_physics_stats(
     })
 }
 
-/// Saves the simulation state (every body's pose, velocity and sleep state, the contact cache and
-/// the gravity) into `out`; free it with `luna_buf_free`.
+/// Saves the simulation state (every body's pose, velocity and sleep state, the contact cache,
+/// the gravity and the running state of every hair, read back from the GPU and waited for) into
+/// `out`; free it with `luna_buf_free`.
 ///
 /// # Safety
 /// `app` must be a live App and `out` a valid pointer.
@@ -510,13 +512,19 @@ pub unsafe extern "C" fn luna_physics_save_state(
         physics(&mut app.world)?;
         non_null(out, "out")?;
         luna_physics_module::sync_in(&mut app.world);
-        let data = save_state(&app.world).or_else(|e| err(LUNA_ERR_FAILED, e))?;
+        let world = save_state(&app.world).or_else(|e| err(LUNA_ERR_FAILED, e))?;
+        let hair = save_hair_bytes(&mut app.world).or_else(|e| err(LUNA_ERR_FAILED, e))?;
+        let mut data = (world.len() as u64).to_le_bytes().to_vec();
+        data.extend(world);
+        data.extend(hair);
         put_buf(out, data)
     })
 }
 
 /// Rolls the simulation back to a state from `luna_physics_save_state` and moves the entities
-/// with it. `LUNA_ERR_INVALID` when the data is cut off or a saved body was removed since.
+/// with it; each saved hair continues from its state (hair saved for an entity that has no such
+/// hair now does once it has again; other hair keeps running). `LUNA_ERR_INVALID` when the data
+/// is cut off or a saved body was removed since.
 ///
 /// # Safety
 /// `app` must be a live App and `data` point to `len` readable bytes.
@@ -530,6 +538,11 @@ pub unsafe extern "C" fn luna_physics_restore_state(
         let app = self::app(app)?;
         let data = bytes(data, len, "data")?;
         physics(&mut app.world)?;
-        restore_state(&mut app.world, data).or_else(|e| err(LUNA_ERR_INVALID, e))
+        let cut = || Error(LUNA_ERR_INVALID, "the state is cut off".into());
+        let (len, rest) = data.split_first_chunk::<8>().ok_or_else(cut)?;
+        let len = usize::try_from(u64::from_le_bytes(*len)).map_err(|_| cut())?;
+        let (world, hair) = rest.split_at_checked(len).ok_or_else(cut)?;
+        restore_state(&mut app.world, world).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        restore_hair_bytes(&mut app.world, hair).or_else(|e| err(LUNA_ERR_INVALID, e))
     })
 }

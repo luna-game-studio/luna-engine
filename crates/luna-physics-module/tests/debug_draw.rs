@@ -124,6 +124,33 @@ fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
 }
 
 #[test]
+fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_world_and_the_bodies() {
+    use luna_physics_module::Physics;
+    let mut app = app();
+    let names = [
+        "mesh_triangle_groups",
+        "step_internal_edge_removal",
+        "step_height_field_walk",
+        "step_submerged_volumes",
+    ];
+    let s = debug_draw(&mut app, json!({"enabled": true}));
+    assert!(names.iter().all(|n| s[n] == false));
+    let on: serde_json::Map<_, _> = names.iter().map(|n| (n.to_string(), json!(true))).collect();
+    let s = debug_draw(&mut app, Value::Object(on));
+    assert!(names.iter().all(|n| s[n] == true));
+    frame(&mut app);
+    let step = app
+        .world
+        .resource::<Physics>()
+        .unwrap()
+        .world
+        .step_draw_settings();
+    assert!(step.internal_edge_removal && step.height_field_walk && step.submerged_volumes);
+    let settings = app.world.resource::<PhysicsDebugDraw>().unwrap().settings;
+    assert!(settings.bodies.draw_mesh_triangle_groups);
+}
+
+#[test]
 fn bad_settings_are_rejected_and_change_nothing() {
     let mut app = app();
     for args in [
@@ -190,4 +217,26 @@ fn skeletons_draw_the_pose_of_every_ragdoll() {
     debug_draw(&mut app, json!({"skeletons": true}));
     // 11 joint-to-parent lines and an arrow per axis of each of the 12 joints.
     assert!(frame(&mut app).0 >= 11 + 12 * 3);
+}
+
+#[test]
+fn without_a_consumer_clearing_the_overlay_its_items_stop_growing() {
+    let mut app = app();
+    debug_draw(
+        &mut app,
+        json!({"enabled": true, "bounding_boxes": true, "constraints": false}),
+    );
+    app.update();
+    let draw = app.world.resource::<DebugDraw>().unwrap();
+    let one_frame = (draw.lines(), draw.batch_draws());
+    assert!(one_frame.0 > 0 && one_frame.1 > 0);
+    // Nothing clears the overlay, as with the renderer module disabled.
+    for _ in 0..10 {
+        app.update();
+    }
+    let draw = app.world.resource::<DebugDraw>().unwrap();
+    assert_eq!((draw.lines(), draw.batch_draws()), one_frame);
+    // Once something clears it again, drawing resumes.
+    frame(&mut app);
+    assert_eq!(frame(&mut app).0, one_frame.0);
 }

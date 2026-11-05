@@ -36,9 +36,11 @@ from mcp_smoke import (
     Bridge,
     build_advanced_scene,
     check_advanced_scene,
+    HAIR_DEBUG,
     debug_draw,
     look_at,
     non_sky_fraction,
+    sphere_roundness,
 )
 
 WEB = ROOT / "crates" / "luna-demo" / "web"
@@ -204,12 +206,21 @@ def main():
             lambda path: browser.run("screenshot", str(path)),
         )
 
-        # The chain, character, cloth, car, ragdoll and GPU hair (read back asynchronously).
+        # Square pixels: canvas, surface and camera agree on the aspect ratio.
+        report["sphere"] = sphere_roundness(
+            bridge, out / "chrome-webgpu-sphere.png", lambda path: browser.run("screenshot", str(path))
+        )
+        if abs(report["sphere"]["roundness"] - 1) > 0.03:
+            raise RuntimeError(f"a ball straight ahead is not round on screen: {report['sphere']}")
+
+        # The chain, character, soft bodies, car, ragdoll and GPU hair (read back
+        # asynchronously).
         named = build_advanced_scene(bridge)
         time.sleep(4)
         report["advanced"] = check_advanced_scene(bridge, named)
         for name, eye, target in [
             ("advanced", [0.0, 4.0, 17.0], [0.5, 1.5, 8.5]),
+            ("soft", [-1.0, 3.8, 12.5], [-1.0, 1.6, 9.0]),
             ("hair", [1.5, 1.75, 11.6], [1.5, 1.5, 10.5]),
         ]:
             look_at(bridge, eye, target)
@@ -217,6 +228,12 @@ def main():
             path = (out / f"chrome-webgpu-{name}.png").resolve()
             browser.run("screenshot", str(path))
             report[f"{name}_screenshot"] = str(path)
+        report["hair_debug_draw"] = debug_draw(
+            bridge,
+            out / "chrome-webgpu-hair-debug-draw.png",
+            lambda path: browser.run("screenshot", str(path)),
+            HAIR_DEBUG,
+        )
         browser.close()
 
         # Without a GPU the renderer gives up waiting with an error; the rest keeps running.

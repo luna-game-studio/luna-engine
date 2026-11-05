@@ -11,7 +11,7 @@ use crate::collision::{
 use crate::contact::{
     ContactBatch, ContactConstraintManager, ContactManifold, ContactWriter, ValidateResult,
 };
-use crate::debug::{DebugDrawRecorder, StepDrawSettings};
+use crate::debug::{DebugDrawRecorder, StepDrawSettings, with_query_draw};
 use crate::math::{Affine3A, RVec3, Vec3A, to_vec3a};
 use crate::settings::PhysicsSettings;
 use crate::shape::{Shape, SubShapeId, SubShapeIdCreator};
@@ -423,6 +423,8 @@ impl NarrowPhase<'_> {
 
         // Relative to body 1's center of mass, which keeps double precision worlds accurate.
         let offset = body1.center_of_mass_position();
+        let step_draw = contacts.step_draw;
+        let draw_queries = step_draw.internal_edge_removal || step_draw.height_field_walk;
         let transform1 = Affine3A::from_quat(body1.rotation());
         let transform2 = Affine3A::from_rotation_translation(
             body2.rotation(),
@@ -441,15 +443,18 @@ impl NarrowPhase<'_> {
                 early_out: f32::MAX,
                 draw: &mut writer.out.draw,
             };
-            (self.sim_collide)(
-                body1,
-                body2,
-                &transform1,
-                &transform2,
-                &mut collide_settings,
-                &mut collector,
-                &filter,
-            );
+            let ((), mut drawn) = with_query_draw(draw_queries, step_draw, offset, || {
+                (self.sim_collide)(
+                    body1,
+                    body2,
+                    &transform1,
+                    &transform2,
+                    &mut collide_settings,
+                    &mut collector,
+                    &filter,
+                )
+            });
+            writer.out.draw.backend.append(&mut drawn);
             let mut link_and_activate = true;
             for m in manifolds.iter_mut() {
                 let m = &mut m.manifold;
@@ -478,15 +483,18 @@ impl NarrowPhase<'_> {
                 link_and_activate: true,
                 early_out: f32::MAX,
             };
-            (self.sim_collide)(
-                body1,
-                body2,
-                &transform1,
-                &transform2,
-                &mut collide_settings,
-                &mut collector,
-                &filter,
-            );
+            let ((), mut drawn) = with_query_draw(draw_queries, step_draw, offset, || {
+                (self.sim_collide)(
+                    body1,
+                    body2,
+                    &transform1,
+                    &transform2,
+                    &mut collide_settings,
+                    &mut collector,
+                    &filter,
+                )
+            });
+            writer.out.draw.backend.append(&mut drawn);
         }
     }
 }

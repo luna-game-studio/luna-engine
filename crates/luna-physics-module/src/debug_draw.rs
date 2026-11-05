@@ -36,12 +36,18 @@ pub struct PhysicsDebugSettings {
     /// The bounds of the broadphase tree nodes.
     pub broad_phase: bool,
     /// What the step draws while it runs (contact points, supporting faces, contact point
-    /// reduction, manifolds, linear cast sweeps); drawn from the next update on.
+    /// reduction, manifolds, linear cast sweeps, internal edge removal, height field walks,
+    /// submerged volumes of applied buoyancy); drawn from the next update on.
     pub step: StepDrawSettings,
     /// Virtual characters' shapes, colored by ground state (rigid characters are bodies).
     pub characters: bool,
     /// The pose of every ragdoll as a skeleton.
     pub skeletons: bool,
+    /// Hair (`luna.physics_hair`): the simulated rods and the render strands, from a state read
+    /// back asynchronously (a frame or more late).
+    pub hair: bool,
+    /// The hair's velocity and density grid too.
+    pub hair_grid: bool,
     /// What virtual characters draw while they move (constraints, stair walks, sticking to the
     /// floor, the supporting volume); drawn from their next update on.
     pub character_traces: CharacterVirtualTraceSettings,
@@ -65,6 +71,8 @@ impl Default for PhysicsDebugSettings {
             step: StepDrawSettings::default(),
             characters: true,
             skeletons: false,
+            hair: true,
+            hair_grid: false,
             character_traces: CharacterVirtualTraceSettings::default(),
             depth_test: true,
         }
@@ -77,6 +85,8 @@ pub struct PhysicsDebugDraw {
     pub settings: PhysicsDebugSettings,
     cache: DebugGeometryCache,
     released: Arc<Mutex<Vec<DebugBatchId>>>,
+    /// `DebugDraw::cleared` when this last drew.
+    drawn_at: Option<u64>,
 }
 
 /// A batch in the renderer overlay; dropping the last reference queues it for destruction.
@@ -225,8 +235,8 @@ fn set_character_traces(physics: &mut Physics, traces: CharacterVirtualTraceSett
 }
 
 /// `PostUpdate`, after sync-out: draws what the settings ask for into the renderer overlay.
-/// Without the renderer (no `DebugDraw`) or while disabled it does nothing; turning it off
-/// releases the overlay batches it made.
+/// Without the renderer (no `DebugDraw`), while disabled or while nothing clears the overlay
+/// between frames it does nothing; turning it off releases the overlay batches it made.
 pub fn debug_draw(world: &mut World) {
     let Some(state) = world.resource_mut::<PhysicsDebugDraw>() else {
         return;
@@ -246,11 +256,20 @@ pub fn debug_draw(world: &mut World) {
         }
         return;
     }
-    if world.resource::<DebugDraw>().is_none() || world.resource::<Physics>().is_none() {
+    let Some(cleared) = world.resource::<DebugDraw>().map(DebugDraw::cleared) else {
+        return;
+    };
+    if world.resource::<Physics>().is_none() {
         return;
     }
     let camera = camera_position(world);
     let mut state = world.remove_resource::<PhysicsDebugDraw>().unwrap();
+    // The last frame's items were not consumed (no renderer): adding more would pile up.
+    if state.drawn_at == Some(cleared) {
+        world.insert_resource(state);
+        return;
+    }
+    state.drawn_at = Some(cleared);
     let mut draw = world.remove_resource::<DebugDraw>().unwrap();
     let mut physics = world.remove_resource::<Physics>().unwrap();
     let s = state.settings;
@@ -300,6 +319,11 @@ pub fn debug_draw(world: &mut World) {
             );
         }
     }
+    if s.hair
+        && let Some(hairs) = world.resource::<crate::hair::PhysicsHairs>()
+    {
+        hairs.draw(&mut r, s.hair_grid);
+    }
     r.next_frame();
     for id in state.released.lock().unwrap().drain(..) {
         draw.destroy_batch(id);
@@ -337,6 +361,9 @@ const FLAGS: &[Flag] = &[
         &mut s.bodies.draw_triangle_outlines
     }),
     ("face_outlines", |s| &mut s.bodies.draw_face_outlines),
+    ("mesh_triangle_groups", |s| {
+        &mut s.bodies.draw_mesh_triangle_groups
+    }),
     ("soft_body_vertices", |s| {
         &mut s.bodies.draw_soft_body_vertices
     }),
@@ -375,6 +402,8 @@ const FLAGS: &[Flag] = &[
     }),
     ("contacts", |s| &mut s.contacts),
     ("broad_phase", |s| &mut s.broad_phase),
+    ("hair", |s| &mut s.hair),
+    ("hair_grid", |s| &mut s.hair_grid),
     ("step_contact_points", |s| &mut s.step.contact_point),
     ("step_supporting_faces", |s| &mut s.step.supporting_faces),
     ("step_contact_point_reduction", |s| {
@@ -384,6 +413,11 @@ const FLAGS: &[Flag] = &[
     ("step_linear_cast", |s| {
         &mut s.step.motion_quality_linear_cast
     }),
+    ("step_internal_edge_removal", |s| {
+        &mut s.step.internal_edge_removal
+    }),
+    ("step_height_field_walk", |s| &mut s.step.height_field_walk),
+    ("step_submerged_volumes", |s| &mut s.step.submerged_volumes),
     ("characters", |s| &mut s.characters),
     ("skeletons", |s| &mut s.skeletons),
     ("character_constraints", |s| {
@@ -529,11 +563,13 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             description: "Turns physics debug drawing on or off and picks what it shows; \
                  fields left out keep their value and `{}` reads the settings. Shapes, \
                  bounding boxes, transforms, velocities, mass and inertia, sleep state and \
-                 every soft body part, mesh triangle and hull face outlines can be drawn per \
-                 body; constraints with their limits and reference frames; the contacts of \
-                 the last step; the broadphase tree bounds; and what the step draws while it \
-                 runs (`step_*`: every contact point, supporting faces, contact point \
-                 reduction, manifolds as they are made, linear cast sweeps); virtual \
+                 every soft body part, mesh triangle and hull face outlines and mesh \
+                 triangles colored per tree leaf can be drawn per body; constraints with \
+                 their limits and reference frames; the contacts of the last step; the \
+                 broadphase tree bounds; and what the step draws while it runs (`step_*`: \
+                 every contact point, supporting faces, contact point reduction, manifolds \
+                 as they are made, linear cast sweeps, internal edge removal, height field \
+                 walks, submerged volumes of applied buoyancy); virtual \
                  characters (`characters`), ragdoll skeletons (`skeletons`) and what \
                  characters draw while they move (`character_*`: constraints, stair walks, \
                  sticking to the floor, supporting volume). It draws into the renderer's \

@@ -11,7 +11,7 @@ use luna_physics::soft_body::{
     BendType, DEFAULT_ANGLE_TOLERANCE, Face, LraType, RodBendTwist, RodStretchShear,
     SoftBodyCreationSettings, SoftBodySharedSettings, Vertex, VertexAttributes,
 };
-use luna_renderer::Transform;
+use luna_renderer::{DynamicMesh, DynamicVertex, Transform};
 use serde_json::{Value, json};
 
 use crate::args::Fields;
@@ -467,6 +467,89 @@ pub fn soft_body_vertices(world: &World, entity: Entity) -> Result<Vec<[f32; 3]>
         .iter()
         .map(|v| m.transform_point3a(v.position).to_array())
         .collect())
+}
+
+/// Sides of the tube a rope is drawn as.
+const TUBE_SIDES: u32 = 8;
+
+/// A soft body's surface in world space for the renderer (material 0): its faces with area
+/// weighted vertex normals, or for a body without faces (a rope, whose vertices form a chain in
+/// index order) a tube of `rope_radius` around its vertices.
+pub fn soft_body_mesh(
+    world: &World,
+    entity: Entity,
+    rope_radius: f32,
+) -> Result<DynamicMesh, String> {
+    let points: Vec<Vec3> = soft_body_vertices(world, entity)?
+        .into_iter()
+        .map(Vec3::from_array)
+        .collect();
+    let physics = world.resource::<Physics>().unwrap();
+    let body = physics.world.body(object(physics, entity)?.id).unwrap();
+    let faces = body.soft_body().unwrap().faces();
+    if faces.is_empty() {
+        return Ok(tube(&points, rope_radius));
+    }
+    let mut normals = vec![Vec3::ZERO; points.len()];
+    for face in faces {
+        let [a, b, c] = face.vertex.map(|i| i as usize);
+        let n = (points[b] - points[a]).cross(points[c] - points[a]);
+        for i in [a, b, c] {
+            normals[i] += n;
+        }
+    }
+    Ok(DynamicMesh {
+        vertices: points
+            .iter()
+            .zip(normals)
+            .map(|(p, n)| DynamicVertex {
+                position: p.to_array(),
+                normal: n.try_normalize().unwrap_or(Vec3::Y).to_array(),
+            })
+            .collect(),
+        indices: faces.iter().flat_map(|f| f.vertex).collect(),
+        material: 0,
+    })
+}
+
+/// A tube of `radius` along the chain `points`: a ring of [`TUBE_SIDES`] vertices around each
+/// point, oriented by parallel transport so the rings do not twist, joined by quads.
+fn tube(points: &[Vec3], radius: f32) -> DynamicMesh {
+    let n = points.len();
+    let mut vertices = Vec::with_capacity(n * TUBE_SIDES as usize);
+    let mut side = Vec3::ZERO;
+    for i in 0..n {
+        let along = points[(i + 1).min(n - 1)] - points[i.saturating_sub(1)];
+        let tangent = along.try_normalize().unwrap_or(Vec3::X);
+        // Keep the last ring's side, turned perpendicular to this tangent.
+        side = (side - tangent * side.dot(tangent))
+            .try_normalize()
+            .unwrap_or_else(|| tangent.any_orthonormal_vector());
+        let up = tangent.cross(side);
+        for k in 0..TUBE_SIDES {
+            let a = 2.0 * PI * k as f32 / TUBE_SIDES as f32;
+            let normal = a.cos() * side + a.sin() * up;
+            vertices.push(DynamicVertex {
+                position: (points[i] + radius * normal).to_array(),
+                normal: normal.to_array(),
+            });
+        }
+    }
+    let ring = |i: usize, k: u32| i as u32 * TUBE_SIDES + k % TUBE_SIDES;
+    let indices = (1..n)
+        .flat_map(|i| {
+            (0..TUBE_SIDES).flat_map(move |k| {
+                let (a, b) = (ring(i - 1, k), ring(i - 1, k + 1));
+                let (c, d) = (ring(i, k), ring(i, k + 1));
+                [a, b, c, b, d, c]
+            })
+        })
+        .collect();
+    DynamicMesh {
+        vertices,
+        indices,
+        material: 0,
+    }
 }
 
 /// The vertex pairs drawn for a soft body (face edges, or the rods of a rope).

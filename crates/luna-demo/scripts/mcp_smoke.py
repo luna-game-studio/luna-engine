@@ -100,6 +100,45 @@ def non_sky_fraction(path):
     return off / len(pixels)
 
 
+def sphere_roundness(bridge, shot, screenshot=None):
+    """Puts a static ball in the sky far from the scene, looks straight at it, saves a screenshot
+    to `shot` (through `render.screenshot` unless a `screenshot(path)` is given) and returns the
+    width / height of its bounding box on screen, which is 1 when pixels are square. Removes the
+    ball and leaves the camera looking at it."""
+    from PIL import Image
+
+    ball = {"shape": {"kind": "sphere", "radius": 1.0}, "motion_type": "static", "position": [500.0, 44.0, 0.0]}
+    err, body = bridge.invoke("physics.create_body", ball)
+    if err:
+        raise RuntimeError(f"physics.create_body: {body}")
+    # Looking up at the ball keeps the far away ground out of the picture.
+    look_at(bridge, [500.0, 40.0, 8.0], ball["position"])
+    time.sleep(1)
+    shot = Path(shot).resolve()
+    if screenshot:
+        screenshot(shot)
+    else:
+        err, out = bridge.invoke("render.screenshot", {"path": str(shot)})
+        if err:
+            raise RuntimeError(f"render.screenshot: {out}")
+    bridge.invoke("physics.remove_body", {"entity": body["entity"]})
+    img = Image.open(shot).convert("RGB")
+    w, h = img.size
+    sky = img.getpixel((0, 0))
+    xs, ys = [], []
+    # The middle of the image only: the page's help text sits in a corner.
+    r = int(0.4 * min(w, h))
+    for y in range(h // 2 - r, h // 2 + r):
+        for x in range(w // 2 - r, w // 2 + r):
+            if sum(abs(a - b) for a, b in zip(img.getpixel((x, y)), sky)) > 24:
+                xs.append(x)
+                ys.append(y)
+    if not xs:
+        raise RuntimeError(f"the ball is not on screen: {shot}")
+    width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+    return {"image": [w, h], "ball": [width, height], "roundness": round(width / height, 3), "screenshot": str(shot)}
+
+
 SCENE = Path(__file__).resolve().parent / "advanced_scene.json"
 
 
@@ -136,6 +175,10 @@ def check_advanced_scene(bridge, named, gpu_hair=True):
     found["cloth_lowest"] = round(cloth["lowest"], 2)
     if err or cloth["lowest"] > 2.95:
         raise RuntimeError(f"the cloth does not sag: {cloth}")
+    err, rope = bridge.invoke("physics.soft.get", {"entity": named["rope"]})
+    found["rope_lowest"] = round(rope["lowest"], 2)
+    if err or rope["lowest"] > 3.0:
+        raise RuntimeError(f"the rope does not hang: {rope}")
     err, car = bridge.invoke("physics.vehicle.get", {"entity": named["car"]})
     found["car"] = {"speed": round(car["speed"], 2), "wheels": car["wheels_in_contact"]}
     if err or car["wheels_in_contact"] < 3 or abs(car["speed"]) < 0.5:
@@ -148,6 +191,15 @@ def check_advanced_scene(bridge, named, gpu_hair=True):
     found["hair"] = {k: hair.get(k) for k in ("simulated", "frames", "lowest_tip", "reason")}
     if err or (gpu_hair and not (hair.get("simulated") and hair.get("lowest_tip", 9) < 1.6)):
         raise RuntimeError(f"the hair does not hang: {hair}")
+    # The renderer draws the strands straight from the simulation's GPU buffer.
+    err, stats = bridge.invoke("render.stats")
+    found["strands"] = {k: stats.get(k) for k in ("strand_draws", "strand_segments")}
+    if err or (gpu_hair and not stats.get("strand_draws")):
+        raise RuntimeError(f"the renderer draws no strands: {stats}")
+    # The cloth, rope, soft sphere and soft cube are dynamic meshes in the G-buffer.
+    found["dynamic"] = {k: stats.get(k) for k in ("dynamic_meshes", "dynamic_triangles")}
+    if stats.get("dynamic_meshes") != 4:
+        raise RuntimeError(f"the renderer does not draw the 4 soft bodies as meshes: {stats}")
     return found
 
 
@@ -172,11 +224,17 @@ def look_at(bridge, eye, target):
         raise RuntimeError(f"ecs.spawn camera: {body}")
 
 
-def debug_draw(bridge, shot, screenshot=None):
+# Debug drawing for the hair close-up: body wireframes and the hair's rods and render strands,
+# without the contacts, velocities and vehicle meters that crowd a close view.
+HAIR_DEBUG = {"enabled": True, "contacts": False, "velocity": False, "constraints": False, "constraint_limits": False}
+
+
+def debug_draw(bridge, shot, screenshot=None, settings=None):
     """Turns physics debug drawing on (wireframe bodies, constraints, contacts), checks that the
     overlay drew batches and lines, saves a screenshot to `shot` (through `render.screenshot`
-    unless a `screenshot(path)` is given) and turns it off again."""
-    settings = {"enabled": True, "contacts": True, "velocity": True}
+    unless a `screenshot(path)` is given) and turns it off again. `settings` replaces what is
+    turned on."""
+    settings = settings or {"enabled": True, "contacts": True, "velocity": True}
     err, body = bridge.invoke("physics.debug_draw", settings)
     if err or not body.get("enabled"):
         raise RuntimeError(f"physics.debug_draw: {body}")
@@ -287,13 +345,18 @@ def main():
             raise RuntimeError(f"the screenshot is (almost) only sky: {shot}")
 
         report["debug_draw"] = debug_draw(bridge, out / f"{label}-debug-draw.png")
+        report["sphere"] = sphere_roundness(bridge, out / f"{label}-sphere.png")
+        if abs(report["sphere"]["roundness"] - 1) > 0.03:
+            raise RuntimeError(f"a ball straight ahead is not round on screen: {report['sphere']}")
 
-        # The chain, character, cloth, car, ragdoll and hair, seen from the start, then the hair.
+        # The chain, character, soft bodies, car, ragdoll and hair, seen from the start, then the
+        # soft bodies and the hair.
         named = build_advanced_scene(bridge)
         time.sleep(args.seconds)
         report["advanced"] = check_advanced_scene(bridge, named)
         for name, eye, target in [
             ("advanced", [0.0, 4.0, 17.0], [0.5, 1.5, 8.5]),
+            ("soft", [-1.0, 3.8, 12.5], [-1.0, 1.6, 9.0]),
             ("hair", [1.5, 1.75, 11.6], [1.5, 1.5, 10.5]),
         ]:
             look_at(bridge, eye, target)
@@ -303,6 +366,8 @@ def main():
             if err:
                 raise RuntimeError(f"render.screenshot: {body}")
             report[f"{name}_screenshot"] = str(path)
+        # Debug drawing of the hair: its simulated rods and render strands over it.
+        report["hair_debug_draw"] = debug_draw(bridge, out / f"{label}-hair-debug-draw.png", settings=HAIR_DEBUG)
 
         err, body = bridge.invoke("platform.exit")
         report["exit"] = body

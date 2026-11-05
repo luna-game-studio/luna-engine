@@ -74,6 +74,7 @@ pub use serialize::{
 pub use sphere::{SphereShape, SphereShapeSettings};
 pub use static_compound::{StaticCompoundShape, StaticCompoundShapeSettings};
 pub use sub_shape_id::{SubShapeId, SubShapeIdCreator};
+pub(crate) use submerged_volume::draws as draws_submerged_volumes;
 pub use submerged_volume::{PolyhedronSubmergedVolumeCalculator, SubmergedPoint, SubmergedVolume};
 pub use tapered_capsule::{TaperedCapsuleShape, TaperedCapsuleShapeSettings};
 pub use tapered_cylinder::{TaperedCylinderShape, TaperedCylinderShapeSettings};

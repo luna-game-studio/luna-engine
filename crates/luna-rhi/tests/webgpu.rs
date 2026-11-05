@@ -142,3 +142,8 @@ fn invalid_wgsl_is_an_error_not_a_panic() {
 fn async_readback() {
     on_gpu(conformance::async_readback_after_submitted_work);
 }
+
+#[test]
+fn async_readback_does_not_wait() {
+    on_gpu(conformance::async_readback_does_not_wait_for_the_gpu);
+}

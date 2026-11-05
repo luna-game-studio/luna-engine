@@ -264,6 +264,9 @@ pub struct VulkanBackend {
     pending: Vec<Garbage>,
     /// Freed once the timeline reaches the value.
     garbage: Vec<(u64, Garbage)>,
+    /// Asynchronous readbacks: delivered from the first `usize` bytes of their staging buffer
+    /// once the timeline reaches the value.
+    reads: Vec<(u64, vk::Buffer, Allocation, usize, PendingRead)>,
     /// Binary semaphores (swapchain acquires) the next submission waits on.
     waits: Vec<vk::Semaphore>,
     buffers: Pool<Buffer>,
@@ -610,6 +613,7 @@ impl VulkanBackend {
             upload: None,
             pending: Vec::new(),
             garbage: Vec::new(),
+            reads: Vec::new(),
             waits: Vec::new(),
             buffers: Pool::new("buffer"),
             textures: Pool::new("texture"),
@@ -912,6 +916,64 @@ impl VulkanBackend {
         self.garbage
             .extend(self.pending.drain(..).map(|g| (value, g)));
         Ok(value)
+    }
+
+    /// Submits a copy of `size` bytes of `buffer` from `offset` into a new host-visible
+    /// staging buffer after all submitted work; returns the timeline value that marks it done.
+    fn copy_to_staging(
+        &mut self,
+        buffer: BufferHandle,
+        offset: u64,
+        size: u64,
+    ) -> Result<(u64, vk::Buffer, Allocation)> {
+        let src = self.buffer_range(buffer, offset, size, BufferUsage::COPY_SRC)?;
+        let (staging, alloc) = self.raw_buffer(
+            size,
+            vk::BufferUsageFlags::TRANSFER_DST,
+            MemoryLocation::GpuToCpu,
+        )?;
+        let copied = self.begin_commands().and_then(|cb| {
+            let before = [vk::MemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+                .src_access_mask(vk::AccessFlags2::MEMORY_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+                .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)];
+            let after = [vk::MemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+                .dst_access_mask(vk::AccessFlags2::HOST_READ)];
+            unsafe {
+                self.device.cmd_pipeline_barrier2(
+                    cb,
+                    &vk::DependencyInfo::default().memory_barriers(&before),
+                );
+                self.device.cmd_copy_buffer(
+                    cb,
+                    src,
+                    staging,
+                    &[vk::BufferCopy {
+                        src_offset: offset,
+                        dst_offset: 0,
+                        size,
+                    }],
+                );
+                self.device.cmd_pipeline_barrier2(
+                    cb,
+                    &vk::DependencyInfo::default().memory_barriers(&after),
+                );
+                self.device.end_command_buffer(cb)
+            }
+            .map_err(vk_err("recording a readback"))?;
+            self.flush(Some(cb), None)
+        });
+        match copied {
+            Ok(value) => Ok((value, staging, alloc)),
+            Err(e) => {
+                self.destroy_now(Garbage::Buffer(staging, alloc));
+                Err(e)
+            }
+        }
     }
 
     fn wait(&mut self, value: u64) -> Result<()> {
@@ -1867,54 +1929,48 @@ impl Backend for VulkanBackend {
     }
 
     fn read_buffer(&mut self, buffer: BufferHandle, offset: u64, size: u64) -> Result<Vec<u8>> {
-        let src = self.buffer_range(buffer, offset, size, BufferUsage::COPY_SRC)?;
         if size == 0 {
+            self.buffer_range(buffer, offset, size, BufferUsage::COPY_SRC)?;
             return Ok(Vec::new());
         }
-        let (staging, alloc) = self.raw_buffer(
-            size,
-            vk::BufferUsageFlags::TRANSFER_DST,
-            MemoryLocation::GpuToCpu,
-        )?;
-        let copied = self.begin_commands().and_then(|cb| {
-            let before = [vk::MemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-                .src_access_mask(vk::AccessFlags2::MEMORY_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
-                .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)];
-            let after = [vk::MemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
-                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::HOST)
-                .dst_access_mask(vk::AccessFlags2::HOST_READ)];
-            unsafe {
-                self.device.cmd_pipeline_barrier2(
-                    cb,
-                    &vk::DependencyInfo::default().memory_barriers(&before),
-                );
-                self.device.cmd_copy_buffer(
-                    cb,
-                    src,
-                    staging,
-                    &[vk::BufferCopy {
-                        src_offset: offset,
-                        dst_offset: 0,
-                        size,
-                    }],
-                );
-                self.device.cmd_pipeline_barrier2(
-                    cb,
-                    &vk::DependencyInfo::default().memory_barriers(&after),
-                );
-                self.device.end_command_buffer(cb)
-            }
-            .map_err(vk_err("recording a readback"))?;
-            let value = self.flush(Some(cb), None)?;
-            self.wait(value)
-        });
-        let data = copied.map(|()| alloc.mapped_slice().unwrap()[..size as usize].to_vec());
+        let (value, staging, alloc) = self.copy_to_staging(buffer, offset, size)?;
+        let data = self
+            .wait(value)
+            .map(|()| alloc.mapped_slice().unwrap()[..size as usize].to_vec());
         self.destroy_now(Garbage::Buffer(staging, alloc));
         data
+    }
+
+    fn read_buffer_async(
+        &mut self,
+        buffer: BufferHandle,
+        offset: u64,
+        size: u64,
+    ) -> Result<PendingRead> {
+        let read = PendingRead::default();
+        if size == 0 {
+            self.buffer_range(buffer, offset, size, BufferUsage::COPY_SRC)?;
+            read.finish(Ok(Vec::new()));
+            return Ok(read);
+        }
+        let (value, staging, alloc) = self.copy_to_staging(buffer, offset, size)?;
+        self.reads
+            .push((value, staging, alloc, size as usize, read.clone()));
+        Ok(read)
+    }
+
+    fn poll(&mut self) {
+        let Ok(done) = (unsafe { self.device.get_semaphore_counter_value(self.timeline) }) else {
+            return;
+        };
+        let (ready, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.reads)
+            .into_iter()
+            .partition(|r| r.0 <= done);
+        self.reads = later;
+        for (_, staging, alloc, size, read) in ready {
+            read.finish(Ok(alloc.mapped_slice().unwrap()[..size].to_vec()));
+            self.destroy_now(Garbage::Buffer(staging, alloc));
+        }
     }
 
     fn submit(&mut self, list: &CommandList) -> Result<()> {
@@ -2211,6 +2267,11 @@ impl Drop for VulkanBackend {
             }
             let mut all: Vec<_> = self.garbage.drain(..).map(|(_, g)| g).collect();
             all.append(&mut self.pending);
+            all.extend(
+                self.reads
+                    .drain(..)
+                    .map(|(_, staging, alloc, _, _)| Garbage::Buffer(staging, alloc)),
+            );
             all.extend(self.views.drain().map(|v| Garbage::View(v.raw)));
             all.extend(
                 self.buffers

@@ -172,3 +172,41 @@ fn a_soft_cube_and_a_mesh_tetrahedron_rest_on_the_ground() {
         bodies - 1.0
     );
 }
+
+#[test]
+fn a_soft_body_mesh_has_its_faces_with_vertex_normals_and_a_rope_becomes_a_tube() {
+    use luna_physics_module::soft::soft_body_mesh;
+    let mut app = app();
+    let cloth = soft(
+        &mut app,
+        json!({"preset": "cloth", "position": [0.0, 3.0, 0.0], "size_x": 4, "spacing": 0.1}),
+    );
+    let rope = soft(
+        &mut app,
+        json!({"preset": "rope", "position": [0.0, 2.0, 0.0], "segments": 4, "length": 1.0}),
+    );
+    let entity = |bits| luna_ecs::Entity::from_bits(bits).unwrap();
+    // The flat cloth: 16 vertices, 18 triangles, every normal straight up or down.
+    let m = soft_body_mesh(&app.world, entity(cloth), 0.02).unwrap();
+    assert_eq!((m.vertices.len(), m.indices.len()), (16, 54));
+    for v in &m.vertices {
+        let [x, y, z] = v.normal;
+        assert!(x.abs() < 1e-5 && (y.abs() - 1.0).abs() < 1e-5 && z.abs() < 1e-5);
+        assert!((v.position[1] - 3.0).abs() < 1e-5);
+    }
+    // The rope along +X: a ring of 8 vertices around each of its 5 vertices, 0.02 out along
+    // their normals, joined by 4 x 8 quads.
+    let m = soft_body_mesh(&app.world, entity(rope), 0.02).unwrap();
+    assert_eq!((m.vertices.len(), m.indices.len()), (40, 4 * 8 * 6));
+    assert!(m.indices.iter().all(|&i| i < 40));
+    let positions = &get(&mut app, rope)["positions"];
+    for (i, v) in m.vertices.iter().enumerate() {
+        let axis = &positions[i / 8];
+        let out: Vec<f32> = (0..3).map(|k| v.position[k] - f(&axis[k]) as f32).collect();
+        assert!(out[0].abs() < 1e-4, "{i}: {out:?}");
+        assert!((out[1].hypot(out[2]) - 0.02).abs() < 1e-5, "{i}: {out:?}");
+        for (n, o) in v.normal.iter().zip(&out) {
+            assert!((n - o / 0.02).abs() < 1e-3, "{i}: {v:?}");
+        }
+    }
+}
