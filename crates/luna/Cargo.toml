@@ -1,0 +1,12 @@
+[package]
+name = "luna"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "luna-engine facade: re-exports and the platform runner"
+
+[dependencies]
+luna-ecs = { path = "../luna-ecs" }
+luna-app = { path = "../luna-app" }
+luna-platform = { path = "../luna-platform" }
+luna-agent-link = { path = "../luna-agent-link" }
