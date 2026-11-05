@@ -206,6 +206,34 @@ impl Shape for SphereShape {
         }
     }
 
+    fn submerged_volume(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        surface: &crate::geometry::Plane,
+    ) -> crate::shape::SubmergedVolume {
+        let radius = self.scaled_radius(scale);
+        let total_volume = (4.0 / 3.0 * PI) * radius * radius * radius;
+        let center = com_transform.translation;
+        let distance = surface.signed_distance(center);
+        let (submerged_volume, center_of_buoyancy) = if distance >= radius {
+            (0.0, Vec3A::ZERO)
+        } else if distance <= -radius {
+            (total_volume, center)
+        } else {
+            // A spherical cap of height h; its center lies z below the sphere center.
+            let h = radius - distance;
+            let volume = (PI / 3.0) * h * h * (3.0 * radius - h);
+            let z = 0.75 * (2.0 * radius - h) * (2.0 * radius - h) / (3.0 * radius - h);
+            (volume, center - z * surface.normal())
+        };
+        crate::shape::SubmergedVolume {
+            total_volume,
+            submerged_volume,
+            center_of_buoyancy,
+        }
+    }
+
     fn volume(&self) -> f32 {
         4.0 / 3.0 * PI * self.radius.powi(3)
     }

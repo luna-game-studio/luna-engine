@@ -201,6 +201,16 @@ impl Shape for ScaledShape {
             num_triangles: 0,
         }
     }
+    fn submerged_volume(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        surface: &crate::geometry::Plane,
+    ) -> crate::shape::SubmergedVolume {
+        self.inner
+            .submerged_volume(com_transform, scale * self.scale, surface)
+    }
+
     fn volume(&self) -> f32 {
         (self.scale.x * self.scale.y * self.scale.z).abs() * self.inner.volume()
     }

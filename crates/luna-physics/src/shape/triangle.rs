@@ -231,6 +231,16 @@ impl Shape for TriangleShape {
         }
     }
 
+    fn submerged_volume(
+        &self,
+        _com_transform: &Affine3A,
+        _scale: Vec3A,
+        _surface: &crate::geometry::Plane,
+    ) -> crate::shape::SubmergedVolume {
+        // A triangle has no volume (unlike other convex shapes, not even its bounding box).
+        crate::shape::SubmergedVolume::default()
+    }
+
     fn volume(&self) -> f32 {
         0.0
     }

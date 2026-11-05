@@ -207,6 +207,16 @@ impl Shape for OffsetCenterOfMassShape {
             num_triangles: 0,
         }
     }
+    fn submerged_volume(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        surface: &crate::geometry::Plane,
+    ) -> crate::shape::SubmergedVolume {
+        let transform = pre_translated(com_transform, -scale * self.offset);
+        self.inner.submerged_volume(&transform, scale, surface)
+    }
+
     fn volume(&self) -> f32 {
         self.inner.volume()
     }
