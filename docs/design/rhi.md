@@ -1,0 +1,114 @@
+# RHI (`luna-rhi`)
+
+Resolves the map ticket "RHI abstraction and backend strategy". Evidence: `docs/research/rhi-vulkan-webgpu.md`, `docs/research/virtual-geometry.md` §8. Requirements R4.1–R4.3, R5.1, R5.3, R5.4. Decision record: ADR 0002.
+
+## Shape
+
+```
+ render graph / renderer
+        │  CommandList (Vec<Command>) + handles
+        ▼
+ Device ── owns Box<dyn Backend>, validates every CommandList before submit
+        │
+        ├── NullBackend    no GPU: checks handles, usages and bounds, emulates buffer memory
+        ├── WgpuBackend    feature `webgpu` (default): wgpu 30, browser WebGPU on wasm32, Vulkan natively
+        └── (VulkanBackend, later: ash 0.38, dynamic rendering, sync2 barriers)
+```
+
+- The RHI is modelled on the explicit (Vulkan) side; the WebGPU backend degrades (drops barriers, emulates what it lacks).
+- Everything the upper layers see is plain data: handles, descriptors, `Command` enums, `Capabilities`.
+
+## Handles
+
+- `BufferHandle`, `TextureHandle`, `TextureViewHandle`, `SamplerHandle`, `ShaderHandle`, `BindGroupLayoutHandle`, `PipelineLayoutHandle`, `BindGroupHandle`, `ComputePipelineHandle`, `RenderPipelineHandle`, `QuerySetHandle`, `SurfaceHandle`.
+- Each is `#[repr(transparent)] struct X(pub u64)`, `Copy + Eq + Hash`. Low 32 bits: slot index; high 32 bits: generation, starting at 1. `0` is never valid (the C null handle).
+- Backends store objects in a generational `Pool<T>`; a destroyed handle fails with `RhiError::InvalidHandle` instead of aliasing a new object.
+- `Device::destroy(handle)` takes any handle (`impl Into<AnyHandle>`). Destroying a texture does not destroy its views.
+
+## Backend trait
+
+Object-safe, `Send + Sync` (the `Device` lives in the World as a resource). All methods take `&mut self`.
+
+| Group | Methods |
+|---|---|
+| Info | `capabilities() -> &Capabilities` |
+| Create | `create_buffer`, `create_texture`, `create_texture_view`, `create_sampler`, `create_shader`, `create_bind_group_layout`, `create_pipeline_layout`, `create_bind_group`, `create_compute_pipeline`, `create_render_pipeline`, `create_query_set` |
+| Destroy | `destroy(AnyHandle)` |
+| Host transfer | `write_buffer(buffer, offset, &[u8])`, `write_texture(TextureRegion, &[u8], bytes_per_row)`, `read_buffer(buffer, offset, size) -> Vec<u8>` (blocking) |
+| Work | `submit(&CommandList)`, `wait_idle()` |
+| Present | `create_surface(Box<dyn SurfaceWindow>)`, `configure_surface(surface, SurfaceConfig) -> TextureFormat`, `acquire_frame(surface) -> SurfaceFrame`, `present(surface)` |
+
+`Device` derefs to `dyn Backend` and adds an inherent `submit` that runs `CommandList::validate(&capabilities)` first, so structural rules hold on every backend.
+
+### Ordering
+
+- `write_buffer` / `write_texture` take effect before the next `submit` and are visible to it (WebGPU `queue.writeBuffer`; Vulkan: staging copy plus a barrier owned by the backend).
+- `read_buffer` waits for all submitted work, then copies. It needs `COPY_SRC` usage. It blocks, so it is unavailable on wasm32 (`RhiError::Unsupported`). Async readback is a later addition.
+- Offsets and sizes of buffer writes, reads, copies and clears are multiples of 4. `bytes_per_row` of buffer↔texture copies is a multiple of 256 (WebGPU rule, adopted for both backends).
+
+## Resources
+
+- Buffer: `size`, `BufferUsage` (`VERTEX`, `INDEX`, `UNIFORM`, `STORAGE`, `INDIRECT`, `COPY_SRC`, `COPY_DST`, `QUERY_RESOLVE`).
+- Texture: 2D (with array layers) or 3D, mips, `TextureFormat`, `TextureUsage` (`COPY_SRC`, `COPY_DST`, `SAMPLED`, `STORAGE`, `RENDER_TARGET`). One sample per pixel: no MSAA in v1 (the visibility buffer does not need it).
+- Formats: `R8Unorm`, `Rgba8Unorm(Srgb)`, `Bgra8Unorm(Srgb)`, `R32Uint`, `Rg32Uint`, `Rgba32Uint`, `R32Float`, `Rg32Float`, `Rgba16Float`, `Rgba32Float`, `Depth16Unorm`, `Depth32Float`. `R32Uint` is a valid color target (visibility buffer), `R32Float` a valid storage texture (HZB).
+- Texture view: `texture`, `dimension`, `TextureRange { base_mip, mip_count, base_layer, layer_count }` (`REMAINING = u32::MAX`, as Vulkan).
+- Shader: WGSL source text. The WebGPU backend passes it through; the Vulkan backend compiles it with naga (wgsl-in → spv-out). Portable shaders never use `enable wgpu_*` extensions.
+- Binding: bind group layout = Vulkan descriptor set layout, ≤ 4 groups in portable code. Entry kinds: uniform buffer, storage buffer (read-only or read-write), sampled texture, storage texture, sampler; each with `ShaderStages` visibility and optional dynamic offsets.
+- Pipelines: compute (shader + entry + layout); render (vertex state with optional vertex buffer layouts, optional fragment state with color targets and a `BlendMode`, primitive state, optional depth state). Layouts are always explicit (no auto layout: Vulkan needs them up front).
+- Query sets: timestamp queries only.
+
+## Command list
+
+`CommandList { commands: Vec<Command> }`, recorded with `push`. `Command` variants:
+
+- Passes: `BeginRenderPass(RenderPassDesc)` / `EndRenderPass` (attachments with `LoadOp`/`StoreOp`, optional pass timestamps; Vulkan: dynamic rendering), `BeginComputePass(ComputePassDesc)` / `EndComputePass` (WebGPU needs them; Vulkan only uses them for timestamps).
+- State: `SetRenderPipeline`, `SetComputePipeline`, `SetBindGroup { index, group, dynamic_offsets }`, `SetVertexBuffer`, `SetIndexBuffer`.
+- Draws (render pass only): `Draw`, `DrawIndexed`, `DrawIndirect { buffer, offset, count }`, `DrawIndexedIndirect { buffer, offset, count }`. `count > 1` is multi-draw: native on Vulkan, a loop of single indirect draws on WebGPU; `capabilities.multi_draw_indirect` says which.
+- Dispatch (compute pass only): `Dispatch { x, y, z }`, `DispatchIndirect { buffer, offset }`.
+- Transfer (outside passes): `CopyBufferToBuffer`, `CopyBufferToTexture`, `CopyTextureToBuffer`, `ClearBuffer`.
+- Sync (outside passes): `Barrier { buffers, textures }` with `ResourceState` before/after.
+- Queries: `WriteTimestamp` (outside passes, needs `Timestamps::Anywhere`), `ResolveQuerySet` (outside passes).
+
+Indirect argument layouts are the WebGPU/Vulkan ones: draw = 4 × u32 (`vertex_count, instance_count, first_vertex, first_instance`), indexed draw = 5 × u32 (`index_count, instance_count, first_index, base_vertex: i32, first_instance`), dispatch = 3 × u32. Non-zero `first_instance` needs `indirect_first_instance`.
+
+`CommandList::validate(&Capabilities)` checks: passes do not nest and are closed by the end of the list; draws happen in a render pass after a render pipeline is set; dispatches happen in a compute pass after a compute pipeline is set; transfer, barrier and query commands happen outside passes; timestamp commands match `capabilities.timestamps`.
+
+### Barriers and resource states
+
+`ResourceState`: `Undefined`, `CopySrc`, `CopyDst`, `VertexBuffer`, `IndexBuffer`, `IndirectArgs`, `ShaderRead(ShaderStages)`, `ShaderReadWrite(ShaderStages)`, `ColorTarget`, `DepthWrite`, `DepthRead`, `Present`.
+
+- `ShaderRead` covers uniform reads, read-only storage buffers and sampled textures (Vulkan layout `SHADER_READ_ONLY_OPTIMAL`). `ShaderReadWrite` covers writable storage buffers and any storage texture (layout `GENERAL`). The stages select the Vulkan pipeline stages.
+- Texture barriers carry a `TextureRange`, so a HZB build can transition one mip at a time.
+- The caller (the render graph) states every transition; the RHI tracks no state. New resources start `Undefined`.
+- The WebGPU backend ignores barriers. The render graph must still obey WebGPU usage scopes (no storage-write and sampled use of one subresource in the same render pass), so it splits passes where Vulkan alone would only need a barrier.
+
+## Capabilities (R4.3)
+
+`Capabilities` is filled per adapter at device creation; upper layers branch on it.
+
+- `backend: BackendKind` (`Null`, `WebGpu`, `Vulkan`), `adapter_name`.
+- Features: `multi_draw_indirect`, `draw_indirect_count`, `indirect_first_instance`, `immediate_size` (push constants; 0 = none), `bindless`, `subgroups: Option<SubgroupSize { min, max }>`, `int64_atomics: Int64Atomics { None, MinMax, All }`, `shared_int64_atomics`, `image_int64_atomics`, `mesh_shader`, `timestamps: Timestamps { None, PassBoundaries, Anywhere }`, `timestamp_period_ns`, `async_compute`, `shader_f16`.
+- `limits: Limits`: `max_bind_groups`, `max_buffer_size`, `max_storage_buffer_binding_size`, `max_storage_buffers_per_stage`, `max_compute_workgroup_storage_size`, `max_compute_invocations_per_workgroup`, `max_compute_workgroups_per_dimension`, `max_texture_dimension_2d`, `max_color_attachments`.
+
+The WebGPU backend requests only WebGPU-standard features the adapter supports (`Features::all_webgpu_mask()`) and the WebGPU default limits (`Limits::default()`), natively too, so native tests see what a browser allows. Under that rule: `multi_draw_indirect = false` (emulated), `draw_indirect_count = false`, `subgroups = None`, `int64_atomics = None`, `mesh_shader = false`, `immediate_size = 0`, `timestamps = PassBoundaries` when `timestamp-query` exists. The Vulkan backend reports raw Vulkan feature bits (e.g. buffer int64 atomics on the Arc B580 that wgpu hides).
+
+Render paths derived from capabilities: see `docs/research/virtual-geometry.md` §8.5. The base tier (compute culling, `DrawIndirect` with vertex pulling into an `R32Uint` visibility target, `DispatchIndirect`) runs on every backend.
+
+## Surfaces
+
+`create_surface` takes a `Box<dyn SurfaceWindow>` (any `raw-window-handle` 0.6 window + display, e.g. `Arc<winit::Window>`; on the web a winit window bound to a canvas). `configure_surface` returns the chosen format. `acquire_frame` returns `SurfaceFrame { texture, view }`; both handles are valid until `present`. The caller transitions the frame texture to `Present` before presenting.
+
+## Errors
+
+`RhiError`: `NoAdapter`, `InvalidHandle(&'static str)`, `Validation(String)`, `Unsupported(&'static str)`, `Backend(String)`. The WebGPU backend wraps wgpu calls in validation error scopes and returns their errors (natively; on the web errors reach the uncaptured-error handler).
+
+## Testing
+
+- `luna_rhi::conformance` holds backend-generic checks, each a `conformance::Check = fn(&mut Device)` and listed in `conformance::ALL`: buffer round trip, compute writes a storage buffer, dispatch indirect with GPU-written arguments, triangle render-to-texture with pixel readback, multi-draw indirect with vertex pulling and a zeroed (culled) argument slot, `R32Uint` color target with reverse-Z depth and an all-ones integer clear, pass timestamps (skipped without the capability). The Vulkan backend will run the same functions.
+- The checks follow WebGPU usage scopes. Example: a buffer written as storage and then read as indirect arguments must not be bound as storage in the dispatch that reads it, so writer and reader get separate bind groups.
+- WebGPU backend tests run natively on wgpu+Vulkan with WebGPU limits on whatever adapter wgpu picks (B580, lavapipe with `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`). Without an adapter they print a skip message and pass.
+- The null backend is tested for command-list validation and handle checks; render graph tests use it. It emulates buffer bytes (host writes, reads, buffer copies, clears) but not textures or shaders.
+
+## Out of v1
+
+MSAA, viewport/scissor commands, immediates/push constants, stencil, multi-draw-indirect-count and mesh-shader commands, async compute queue, async readback, render bundles, barrier state validation in the null backend, the Vulkan backend itself.

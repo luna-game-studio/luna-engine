@@ -71,6 +71,22 @@ The native process that speaks MCP to the agent and forwards Capability invocati
 **RHI**:
 The engine's graphics API over the Vulkan and WebGPU backends.
 
+**Backend**:
+One implementation of the RHI (null, WebGPU, Vulkan) behind the `Backend` trait.
+_Avoid_: Driver, API (for an implementation)
+
+**Handle**:
+A Copy 64-bit id (slot index + generation) naming a GPU object owned by the Backend.
+_Avoid_: Resource id, pointer
+
+**Command List**:
+The recorded, backend-agnostic sequence of GPU commands handed to the Backend at submit.
+_Avoid_: Command buffer (the backend-native object)
+
+**Capabilities**:
+The features and limits a device negotiated with its adapter, which upper layers branch on.
+_Avoid_: Caps (in prose), feature set
+
 **Render Graph**:
 A per-frame description of passes and the resources they read and write, from which order and synchronization are derived.
 

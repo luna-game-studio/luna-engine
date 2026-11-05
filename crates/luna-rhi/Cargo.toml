@@ -1,0 +1,22 @@
+[package]
+name = "luna-rhi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["webgpu"]
+webgpu = ["dep:wgpu"]
+
+[dependencies]
+bitflags = "2.6"
+raw-window-handle = "0.6"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "30.0.1", optional = true, default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "30.0.1", optional = true, default-features = false, features = ["std", "webgpu", "wgsl", "fragile-send-sync-non-atomic-wasm"] }
+
+[dev-dependencies]
+pollster = "0.4"
