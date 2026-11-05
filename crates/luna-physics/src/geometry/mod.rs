@@ -3,6 +3,8 @@
 mod aabox;
 pub mod clip_poly;
 pub mod closest_point;
+mod convex_hull_builder;
+mod convex_hull_builder_2d;
 mod convex_support;
 mod ellipse;
 mod epa;
@@ -14,6 +16,8 @@ pub mod ray;
 mod sphere;
 
 pub use aabox::AABox;
+pub use convex_hull_builder::{ConvexHullBuilder, ConvexHullResult, HullError, HullFace};
+pub use convex_hull_builder_2d::{ConvexHull2dResult, ConvexHullBuilder2D};
 pub use oriented_box::OrientedBox;
 pub use convex_support::{
     AddConvexRadius, ConvexObject, MinkowskiDifference, PointConvexSupport, PolygonConvexSupport,
