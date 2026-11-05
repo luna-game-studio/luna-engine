@@ -1,0 +1,40 @@
+//! Archetype ECS: POD components described by name and layout, tables per component set,
+//! row-range parallel iteration inside sequentially scheduled systems.
+
+mod commands;
+mod component;
+mod entity;
+mod query;
+mod schedule;
+mod table;
+mod world;
+
+pub use component::{Component, ComponentDesc, ComponentId, FieldDesc, FieldType, ScalarKind};
+pub use commands::Commands;
+pub use entity::Entity;
+pub use query::{Access, QueryData, QueryDesc, QueryState, RawChunk};
+pub use schedule::{Schedule, Stage, SystemId};
+pub use world::{Bundle, World};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EcsError {
+    LayoutMismatch(String),
+    InvalidDescriptor(String),
+    UnknownComponent(ComponentId),
+    SizeMismatch { name: String, expected: u32, got: u32 },
+    AccessConflict(ComponentId),
+}
+
+impl std::fmt::Display for EcsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EcsError::LayoutMismatch(n) => write!(f, "component `{n}` is already registered with a different layout"),
+            EcsError::InvalidDescriptor(n) => write!(f, "component descriptor `{n}` is invalid (empty name, bad align/size or field out of bounds)"),
+            EcsError::UnknownComponent(id) => write!(f, "component id {} is not registered", id.0),
+            EcsError::SizeMismatch { name, expected, got } => write!(f, "component `{name}` expects {expected} bytes, got {got}"),
+            EcsError::AccessConflict(id) => write!(f, "component id {} is both read and written by one query", id.0),
+        }
+    }
+}
+
+impl std::error::Error for EcsError {}

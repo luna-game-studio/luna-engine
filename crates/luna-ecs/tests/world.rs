@@ -1,0 +1,94 @@
+use luna_ecs::{Entity, World, component};
+
+component! {
+    pub struct Position { pub x: f32, pub y: f32 }
+}
+component! {
+    pub struct Velocity { pub x: f32, pub y: f32 }
+}
+component! {
+    pub struct Player {}
+}
+
+#[test]
+fn spawned_entity_has_its_components() {
+    let mut world = World::new();
+    let e = world.spawn((Position { x: 1.0, y: 2.0 }, Velocity { x: 3.0, y: 4.0 }));
+    assert!(world.contains(e));
+    assert_eq!(world.get::<Position>(e), Some(&Position { x: 1.0, y: 2.0 }));
+    assert_eq!(world.get::<Velocity>(e), Some(&Velocity { x: 3.0, y: 4.0 }));
+    assert_eq!(world.get::<Player>(e), None);
+}
+
+#[test]
+fn despawned_entity_is_gone_and_its_index_is_reused_with_new_generation() {
+    let mut world = World::new();
+    let a = world.spawn((Position { x: 1.0, y: 1.0 },));
+    assert!(world.despawn(a));
+    assert!(!world.contains(a));
+    assert!(!world.despawn(a));
+    assert_eq!(world.get::<Position>(a), None);
+
+    let b = world.spawn((Position { x: 2.0, y: 2.0 },));
+    assert_eq!(b.index(), a.index());
+    assert_ne!(b.generation(), a.generation());
+    assert!(!world.contains(a));
+    assert_eq!(world.get::<Position>(b), Some(&Position { x: 2.0, y: 2.0 }));
+}
+
+#[test]
+fn entity_bits_round_trip_and_zero_is_never_an_entity() {
+    let mut world = World::new();
+    let e = world.spawn((Player {},));
+    assert_ne!(e.to_bits(), 0);
+    assert_eq!(Entity::from_bits(e.to_bits()), Some(e));
+    assert_eq!(Entity::from_bits(0), None);
+    assert_eq!(e.generation(), 1);
+}
+
+#[test]
+fn despawn_keeps_other_entities_in_the_same_table_intact() {
+    let mut world = World::new();
+    let a = world.spawn((Position { x: 1.0, y: 0.0 },));
+    let b = world.spawn((Position { x: 2.0, y: 0.0 },));
+    let c = world.spawn((Position { x: 3.0, y: 0.0 },));
+    world.despawn(a);
+    assert_eq!(world.get::<Position>(b).unwrap().x, 2.0);
+    assert_eq!(world.get::<Position>(c).unwrap().x, 3.0);
+}
+
+#[test]
+fn insert_and_remove_move_the_entity_between_tables() {
+    let mut world = World::new();
+    let e = world.spawn((Position { x: 1.0, y: 2.0 },));
+    world.insert(e, (Velocity { x: 5.0, y: 6.0 },));
+    assert_eq!(world.get::<Position>(e), Some(&Position { x: 1.0, y: 2.0 }));
+    assert_eq!(world.get::<Velocity>(e), Some(&Velocity { x: 5.0, y: 6.0 }));
+
+    world.insert(e, (Velocity { x: 7.0, y: 8.0 },));
+    assert_eq!(world.get::<Velocity>(e), Some(&Velocity { x: 7.0, y: 8.0 }));
+
+    assert!(world.remove::<Velocity>(e));
+    assert_eq!(world.get::<Velocity>(e), None);
+    assert_eq!(world.get::<Position>(e), Some(&Position { x: 1.0, y: 2.0 }));
+    assert!(!world.remove::<Velocity>(e));
+}
+
+#[test]
+fn get_mut_changes_the_stored_value() {
+    let mut world = World::new();
+    let e = world.spawn((Position { x: 1.0, y: 2.0 },));
+    world.get_mut::<Position>(e).unwrap().x = 10.0;
+    assert_eq!(world.get::<Position>(e).unwrap().x, 10.0);
+}
+
+#[test]
+fn typed_resources_are_singletons() {
+    struct Gravity(f32);
+    let mut world = World::new();
+    assert!(world.resource::<Gravity>().is_none());
+    world.insert_resource(Gravity(9.8));
+    world.resource_mut::<Gravity>().unwrap().0 = 1.6;
+    assert_eq!(world.resource::<Gravity>().unwrap().0, 1.6);
+    assert_eq!(world.remove_resource::<Gravity>().map(|g| g.0), Some(1.6));
+}

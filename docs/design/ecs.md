@@ -20,7 +20,7 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 - One **table** per sorted set of component ids. A table holds the entity list and one column per component.
 - A column is a 16-byte aligned byte buffer plus a `u32` changed tick per row.
 - Removing a row is swap-remove (memcpy of the last row). Moving an entity between tables copies the shared columns.
-- Each table caches `add` / `remove` edges (`ComponentId -> TableId`) filled on first use; a `HashMap<sorted ids, TableId>` finds tables the first time.
+- Tables are found by a `HashMap<sorted ids, TableId>`. Per-table add/remove edge caches are a later optimization once profiling asks for them.
 
 ## Change ticks
 
