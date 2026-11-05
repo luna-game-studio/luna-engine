@@ -347,6 +347,7 @@ fn pipeline_index(lines: bool, cull: DebugCull, depth_test: bool) -> usize {
 #[derive(Clone, Copy)]
 struct Placed {
     base_vertex: u32,
+    vertices: u32,
     first_triangle: u32,
     triangles: u32,
     first_line: u32,
@@ -384,6 +385,12 @@ pub(crate) struct DebugGpu {
     /// The batch generation the pools hold.
     generation: Option<u64>,
     placed: Vec<Option<Placed>>,
+    /// Pool entries in use, including those of destroyed batches, and those of destroyed
+    /// batches alone: (vertices, indices).
+    used: (u32, u32),
+    dead: (u32, u32),
+    /// Batch pool bytes the last `prepare` wrote.
+    pub uploaded_batch_bytes: u64,
 }
 
 const STORAGE: BufferUsage = BufferUsage::STORAGE;
@@ -465,7 +472,77 @@ impl DebugGpu {
             immediate: GpuBuffer::new(device, 16, STORAGE)?,
             generation: None,
             placed: vec![],
+            used: (0, 0),
+            dead: (0, 0),
+            uploaded_batch_bytes: 0,
         })
+    }
+
+    /// Brings the batch pools up to date: new batches are appended and destroyed ones only
+    /// forgotten. The pools are written again from scratch, compacted, only when the new batches
+    /// do not fit or destroyed batches take more room than live ones.
+    fn update_pools(&mut self, device: &mut Device, debug: &DebugDraw) -> Result<()> {
+        for (placed, batch) in self.placed.iter_mut().zip(&debug.batches) {
+            if batch.is_none()
+                && let Some(p) = placed.take()
+            {
+                self.dead.0 += p.vertices;
+                self.dead.1 += p.triangles + p.lines;
+            }
+        }
+        let new = &debug.batches[self.placed.len()..];
+        let (mut vertices, mut indices) = self.used;
+        for b in new.iter().flatten() {
+            vertices += b.vertices.len() as u32;
+            indices += (b.triangles.len() + b.lines.len()) as u32;
+        }
+        let fits = u64::from(vertices) * 16 <= self.vertices.size()
+            && u64::from(indices) * 4 <= self.indices.size();
+        let mostly_dead = 2 * self.dead.0 > self.used.0 || 2 * self.dead.1 > self.used.1;
+        let (from, mut v, mut i) = if fits && !mostly_dead {
+            (self.placed.len(), self.used.0, self.used.1)
+        } else {
+            self.placed.clear();
+            self.dead = (0, 0);
+            (0, 0, 0)
+        };
+        let (first_vertex, first_index) = (v, i);
+        let (mut vertex_data, mut index_data): (Vec<Packed>, Vec<u32>) = (vec![], vec![]);
+        for b in &debug.batches[from..] {
+            self.placed.push(b.as_ref().map(|b| {
+                let p = Placed {
+                    base_vertex: v,
+                    vertices: b.vertices.len() as u32,
+                    first_triangle: i,
+                    triangles: b.triangles.len() as u32,
+                    first_line: i + b.triangles.len() as u32,
+                    lines: b.lines.len() as u32,
+                };
+                vertex_data.extend_from_slice(&b.vertices);
+                index_data.extend_from_slice(&b.triangles);
+                index_data.extend_from_slice(&b.lines);
+                v += p.vertices;
+                i += p.triangles + p.lines;
+                p
+            }));
+        }
+        let (vertex_bytes, index_bytes) = (
+            bytemuck::cast_slice::<Packed, u8>(&vertex_data),
+            bytemuck::cast_slice::<u32, u8>(&index_data),
+        );
+        if from == 0 {
+            self.vertices.write(device, vertex_bytes)?;
+            self.indices.write(device, index_bytes)?;
+        } else {
+            let at = |n: u32, size: u64| u64::from(n) * size;
+            self.vertices
+                .write_at(device, at(first_vertex, 16), vertex_bytes)?;
+            self.indices
+                .write_at(device, at(first_index, 4), index_bytes)?;
+        }
+        self.used = (v, i);
+        self.uploaded_batch_bytes = (vertex_bytes.len() + index_bytes.len()) as u64;
+        Ok(())
     }
 
     /// Uploads what `debug` draws this frame (and the batch pools when batches changed) and
@@ -477,31 +554,9 @@ impl DebugGpu {
         right: Vec3,
         up: Vec3,
     ) -> Result<DebugFrame> {
+        self.uploaded_batch_bytes = 0;
         if self.generation != Some(debug.generation) {
-            // shortcut: every batch is uploaded again when any batch is created or destroyed;
-            // sub-allocate the pools if batches change every frame.
-            let (mut vertices, mut indices) = (vec![], vec![]);
-            self.placed = debug
-                .batches
-                .iter()
-                .map(|b| {
-                    let b = b.as_ref()?;
-                    let p = Placed {
-                        base_vertex: vertices.len() as u32,
-                        first_triangle: indices.len() as u32,
-                        triangles: b.triangles.len() as u32,
-                        first_line: (indices.len() + b.triangles.len()) as u32,
-                        lines: b.lines.len() as u32,
-                    };
-                    vertices.extend_from_slice(&b.vertices);
-                    indices.extend_from_slice(&b.triangles);
-                    indices.extend_from_slice(&b.lines);
-                    Some(p)
-                })
-                .collect();
-            self.vertices
-                .write(device, bytemuck::cast_slice(&vertices))?;
-            self.indices.write(device, bytemuck::cast_slice(&indices))?;
+            self.update_pools(device, debug)?;
             self.generation = Some(debug.generation);
         }
 

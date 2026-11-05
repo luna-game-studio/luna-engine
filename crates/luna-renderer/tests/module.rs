@@ -453,3 +453,42 @@ fn debug_geometry_draws_in_a_pass_after_tonemap_for_one_frame_while_batches_stay
     assert_eq!(stats(&mut app)["commands"].as_u64().unwrap(), before);
     assert_eq!(stats(&mut app)["debug_batches"], 1);
 }
+
+#[test]
+fn creating_or_destroying_a_debug_batch_uploads_only_what_changed() {
+    let uploaded = |app: &mut App| {
+        app.invoke("render.stats", json!({})).unwrap()["debug_uploaded_batch_bytes"]
+            .as_u64()
+            .unwrap()
+    };
+    let mut app = scene();
+    let v = [DebugDrawVertex::default(); 3];
+    // 3 vertices of 16 bytes, 3 triangle and 6 edge indices of 4 bytes.
+    const BATCH: u64 = 3 * 16 + 9 * 4;
+    let draw = |d: &mut DebugDraw, id| {
+        d.draw_batch(
+            id,
+            glam::Mat4::IDENTITY,
+            [255; 4],
+            DebugCull::None,
+            false,
+            true,
+        )
+    };
+    let mut ids = vec![];
+    for n in 0..4 {
+        let d = debug(&mut app);
+        ids.push(d.create_batch(&v, &[0, 1, 2]));
+        draw(d, ids[0]);
+        app.update();
+        assert_eq!(uploaded(&mut app), BATCH, "batch {n}");
+    }
+    // Unchanged batches upload nothing; a destroyed one uploads nothing either.
+    draw(debug(&mut app), ids[0]);
+    app.update();
+    assert_eq!(uploaded(&mut app), 0);
+    debug(&mut app).destroy_batch(ids[1]);
+    draw(debug(&mut app), ids[0]);
+    app.update();
+    assert_eq!(uploaded(&mut app), 0);
+}

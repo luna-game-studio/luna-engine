@@ -150,6 +150,19 @@ impl GpuBuffer {
         Ok(())
     }
 
+    /// Writes `data` at byte `offset`, which with `data` must fit in the buffer.
+    pub fn write_at(&mut self, device: &mut Device, offset: u64, data: &[u8]) -> Result<()> {
+        debug_assert!(offset + data.len() as u64 <= self.desc.size);
+        if !data.is_empty() {
+            device.write_buffer(self.handle, offset, data)?;
+        }
+        Ok(())
+    }
+
+    pub fn size(&self) -> u64 {
+        self.desc.size
+    }
+
     pub fn import(&self, graph: &mut RenderGraph, name: &str) -> BufferId {
         graph.import_buffer(name, self.handle, self.desc, REST, REST)
     }
@@ -578,6 +591,8 @@ pub(crate) struct FrameStats {
     pub debug_texts: u32,
     pub debug_batches: u32,
     pub debug_batch_draws: u32,
+    /// Bytes of batch vertices and indices uploaded for the frame.
+    pub debug_uploaded_batch_bytes: u64,
 }
 
 /// Everything the renderer owns on the GPU. Dropping it releases the device and all objects.
@@ -1239,6 +1254,10 @@ impl Gpu {
             debug_texts: debug_counts[2],
             debug_batches: debug_counts[3],
             debug_batch_draws: debug_counts[4],
+            debug_uploaded_batch_bytes: match (&self.last_debug, &self.debug) {
+                (Some(_), Some(d)) => d.uploaded_batch_bytes,
+                _ => 0,
+            },
         };
         Ok(())
     }

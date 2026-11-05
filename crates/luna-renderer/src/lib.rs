@@ -564,6 +564,7 @@ impl Renderer {
             "debug_texts": s.debug_texts,
             "debug_batches": s.debug_batches,
             "debug_batch_draws": s.debug_batch_draws,
+            "debug_uploaded_batch_bytes": s.debug_uploaded_batch_bytes,
             "error": error,
         })
     }

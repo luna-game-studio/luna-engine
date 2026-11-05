@@ -1145,6 +1145,66 @@ fn a_debug_batch_lands_where_its_transform_puts_it_and_wireframe_draws_its_edges
 }
 
 #[test]
+fn debug_batches_made_and_destroyed_over_frames_keep_their_own_triangles() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene_with(
+            backend,
+            SIZE,
+            sphere_mesh(),
+            Transform::from_translation([100.0, 0.0, 0.0]),
+            3.0,
+            [0.0, 0.0, -1.0],
+        ) else {
+            continue;
+        };
+        // A triangle of one vertex color around the origin.
+        let make = |d: &mut DebugDraw, color: [u8; 4]| {
+            let v = |x: f32, y: f32| DebugDrawVertex {
+                position: Vec3::new(x, y, 0.0),
+                color,
+            };
+            d.create_batch(&[v(-0.5, -0.5), v(0.5, -0.5), v(0.0, 0.5)], &[0, 1, 2])
+        };
+        let blue = [0, 0, 255, 255];
+        let at = |x: f32| glam::Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
+        // Draws `left` at x = -1 and `right` at x = 1 and returns the colors at their centroids.
+        let mut draw = |app: &mut App, left, right| {
+            let d = app.world.resource_mut::<DebugDraw>().unwrap();
+            d.draw_batch(left, at(-1.0), [255; 4], DebugCull::None, false, false);
+            d.draw_batch(right, at(1.0), [255; 4], DebugCull::None, false, false);
+            app.update();
+            stats(app);
+            let image = frame(app);
+            let scale = SIZE as f32 / 2.0 / (3.0 * (FOV / 2.0).tan());
+            let y = (SIZE as f32 / 2.0 + scale / 6.0) as u32;
+            let x = |dx: f32| (SIZE as f32 / 2.0 + dx * scale) as u32;
+            // Shading darkens the triangles a little; name the color by its brightest channel.
+            let name = |p: [u8; 4]| match p {
+                [r, _, _, _] if r > 200 => RED,
+                [_, g, _, _] if g > 200 => GREEN,
+                [_, _, b, _] if b > 200 => blue,
+                other => other,
+            };
+            (name(image.pixel(x(-1.0), y)), name(image.pixel(x(1.0), y)))
+        };
+        let d = app.world.resource_mut::<DebugDraw>().unwrap();
+        let (a, b) = (make(d, RED), make(d, blue));
+        assert_eq!(draw(&mut app, a, b), (RED, blue), "{backend:?}");
+        // Appended after the others.
+        let d = app.world.resource_mut::<DebugDraw>().unwrap();
+        let c = make(d, GREEN);
+        d.destroy_batch(a);
+        assert_eq!(draw(&mut app, b, c), (blue, GREEN), "{backend:?}");
+        // Most of the pool is destroyed batches now: written again without them.
+        let d = app.world.resource_mut::<DebugDraw>().unwrap();
+        d.destroy_batch(b);
+        let e = make(d, RED);
+        assert_eq!(draw(&mut app, c, e), (GREEN, RED), "{backend:?}");
+    }
+}
+
+#[test]
 fn debug_lines_and_text_draw_over_the_sky() {
     let _gpu = one_at_a_time();
     for backend in backends() {
