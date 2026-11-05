@@ -127,6 +127,11 @@ impl ContactConstraintManager {
         }
     }
 
+    /// Drops what restores since the last part added to the cache.
+    pub(crate) fn discard_restored_contacts(&mut self) {
+        self.caches[self.write].clear();
+    }
+
     /// Reads what [`save_state`](Self::save_state) wrote into the cache. Parts restored one after
     /// another add up; the last part makes the result the cache the next step reads. Returns
     /// false on corrupt data.

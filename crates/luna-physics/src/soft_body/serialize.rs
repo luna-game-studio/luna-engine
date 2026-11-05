@@ -4,14 +4,15 @@
 use std::sync::Arc;
 
 use super::{SoftBodyCreationSettings, SoftBodySharedSettings};
+use crate::body::serialize::MAX_STEPS_OVERRIDE;
 use crate::body::serialize::{restore_collision_group, save_collision_group};
 use crate::material::default_material;
-use crate::math::{Quat, RVec3};
+use crate::math::{Quat, RVec3, to_vec3a};
 use crate::serialize::{
     GroupFilterToIdMap, IdToGroupFilterMap, IdToMaterialMap, IdToObjectMap, MaterialToIdMap,
-    ObjectToIdMap, RestoreError, read_bytes, restore_group_filter_reference, restore_material_list,
-    restore_object_reference, save_group_filter_reference, save_material_list,
-    save_object_reference, write_bytes,
+    ObjectToIdMap, RestoreError, at_least, check, fits, is_valid_rotation, read_bytes,
+    restore_group_filter_reference, restore_material_list, restore_object_reference,
+    save_group_filter_reference, save_material_list, save_object_reference, write_bytes,
 };
 use crate::stream::{StreamIn, StreamOut};
 
@@ -47,6 +48,7 @@ impl SoftBodySharedSettings {
                 .into_iter()
                 .map(|m| m.unwrap_or_else(|| default_material().clone()))
                 .collect();
+            check(s.is_valid(), "soft body face material")?;
             Ok(Arc::new(s))
         })
     }
@@ -158,7 +160,29 @@ impl SoftBodyCreationSettings {
         s.settings = SoftBodySharedSettings::restore_with_materials(inp, shared, materials)?
             .ok_or_else(|| RestoreError::new("Soft body has no shared settings"))?;
         s.collision_group.group_filter = restore_group_filter_reference(inp, group_filters)?;
+        s.validate()?;
         Ok(s)
+    }
+
+    /// Rejects settings a world cannot make a soft body from: values that are not finite, a
+    /// rotation that is not normalized, a position outside the broadphase or more iterations
+    /// than a soft body may ask for.
+    pub(crate) fn validate(&self) -> Result<(), RestoreError> {
+        let floats = [
+            self.linear_damping,
+            self.max_linear_velocity,
+            self.restitution,
+            self.friction,
+            self.pressure,
+            self.gravity_factor,
+        ];
+        let valid = floats.iter().all(|f| f.is_finite())
+            && at_least(self.vertex_radius, 0.0)
+            && self.position.is_finite()
+            && fits(to_vec3a(self.position))
+            && is_valid_rotation(self.rotation)
+            && self.num_iterations <= MAX_STEPS_OVERRIDE;
+        check(valid, "soft body creation settings")
     }
 }
 

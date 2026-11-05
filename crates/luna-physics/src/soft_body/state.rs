@@ -134,8 +134,8 @@ impl SoftBodySharedSettings {
     }
 
     /// Restores settings written by [`save_binary_state`](Self::save_binary_state), with the
-    /// default material; `None` when the data is cut off or has bytes left over.
-    // shortcut: indices are not checked against the vertex count; bad ones panic on use.
+    /// default material; `None` when the data is cut off, has bytes left over or is not valid
+    /// apart from the face materials (see [`is_valid`](Self::is_valid)).
     pub fn restore_binary_state(data: &[u8]) -> Option<Self> {
         let mut r = Reader(data);
         let mut s = Self::default();
@@ -247,6 +247,107 @@ impl SoftBodySharedSettings {
                 inv_bind: Mat4::from_cols_array(&r.floats()?),
             })
         })?;
-        r.0.is_empty().then_some(s)
+        (r.0.is_empty() && s.is_valid_without_materials()).then_some(s)
+    }
+
+    /// True when a soft body can be made from these settings: at least one vertex, every
+    /// vertex, face, constraint, rod, inverse bind matrix and material index in range, update
+    /// groups that end in order within their constraints, and finite values.
+    pub fn is_valid(&self) -> bool {
+        self.is_valid_without_materials()
+            && self
+                .faces
+                .iter()
+                .all(|f| (f.material_index as usize) < self.materials.len())
+    }
+
+    fn is_valid_without_materials(&self) -> bool {
+        let n = self.vertices.len() as u64;
+        let v = |i: &u32| u64::from(*i) < n;
+        let finite = |f: &f32| f.is_finite();
+        let num_rods = self.rod_stretch_shear_constraints.len() as u64;
+        let num_faces = self.faces.len() as u64;
+        let mut ends = [0u32; 7];
+        let lens = [
+            self.edge_constraints.len(),
+            self.lra_constraints.len(),
+            self.rod_stretch_shear_constraints.len(),
+            self.rod_bend_twist_constraints.len(),
+            self.dihedral_bend_constraints.len(),
+            self.volume_constraints.len(),
+            self.skinned_constraints.len(),
+        ];
+        n > 0
+            && self.vertices.iter().all(|x| {
+                x.position.is_finite()
+                    && x.velocity.is_finite()
+                    && x.inv_mass >= 0.0
+                    && x.inv_mass.is_finite()
+            })
+            && self.faces.iter().all(|f| f.vertex.iter().all(v))
+            && self
+                .edge_constraints
+                .iter()
+                .all(|c| c.vertex.iter().all(v) && finite(&c.rest_length) && finite(&c.compliance))
+            && self.dihedral_bend_constraints.iter().all(|c| {
+                c.vertex.iter().all(v) && finite(&c.compliance) && finite(&c.initial_angle)
+            })
+            && self.volume_constraints.iter().all(|c| {
+                c.vertex.iter().all(v) && finite(&c.six_rest_volume) && finite(&c.compliance)
+            })
+            && self.skinned_constraints.iter().all(|c| {
+                let normals = (c.normal_info & 0xff_ffff) as usize..;
+                let num_normals = (c.normal_info >> 24) as usize;
+                v(&c.vertex)
+                    && c.weights.iter().all(|w| {
+                        w.weight.is_finite()
+                            && (w.weight == 0.0
+                                || (w.inv_bind_index as usize) < self.inv_bind_matrices.len())
+                    })
+                    && [c.max_distance, c.back_stop_distance, c.back_stop_radius]
+                        .iter()
+                        .all(|f| !f.is_nan())
+                    && self
+                        .skinned_constraint_normals
+                        .get(normals)
+                        .is_some_and(|f| f.len() >= num_normals)
+            })
+            && self
+                .skinned_constraint_normals
+                .iter()
+                .all(|&f| u64::from(f) < num_faces)
+            && self
+                .lra_constraints
+                .iter()
+                .all(|c| c.vertex.iter().all(v) && !c.max_distance.is_nan())
+            && self.rod_stretch_shear_constraints.iter().all(|c| {
+                c.vertex.iter().all(v)
+                    && [c.length, c.inv_mass, c.compliance].iter().all(finite)
+                    && c.bishop.is_finite()
+                    && c.bishop.is_normalized()
+            })
+            && self.rod_bend_twist_constraints.iter().all(|c| {
+                c.rod.iter().all(|&r| u64::from(r) < num_rods)
+                    && finite(&c.compliance)
+                    && c.omega0.is_finite()
+            })
+            && self
+                .inv_bind_matrices
+                .iter()
+                .all(|b| b.inv_bind.is_finite())
+            && self.update_groups.iter().all(|g| {
+                let group = [
+                    g.edge_end,
+                    g.lra_end,
+                    g.rod_stretch_shear_end,
+                    g.rod_bend_twist_end,
+                    g.dihedral_bend_end,
+                    g.volume_end,
+                    g.skinned_end,
+                ];
+                let in_order = (0..7).all(|i| ends[i] <= group[i] && group[i] as usize <= lens[i]);
+                ends = group;
+                in_order
+            })
     }
 }
