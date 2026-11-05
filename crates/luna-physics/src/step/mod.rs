@@ -176,6 +176,18 @@ impl StepBuffers {
     }
 }
 
+impl PhysicsWorld {
+    /// Simulation islands of the last collision step that had awake bodies.
+    pub fn num_islands(&self) -> usize {
+        self.buffers.islands.islands.len()
+    }
+
+    /// Contact constraints of the last collision step that had awake bodies.
+    pub fn num_contact_constraints(&self) -> usize {
+        self.contacts.constraints.len()
+    }
+}
+
 /// State of one collision step shared between its phases.
 pub(crate) struct StepContext {
     pub dt: f32,

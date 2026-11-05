@@ -10,9 +10,11 @@ use serde_json::{Value, json};
 
 mod ecs;
 mod module;
+mod physics;
 
 pub use ecs::*;
 pub use module::*;
+pub use physics::*;
 
 /// `0` is success, negative values are errors; `luna_last_error` has the message.
 pub type LunaStatus = i32;

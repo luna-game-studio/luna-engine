@@ -37,11 +37,13 @@ All crates live under `crates/`. Arrows point at dependencies.
 | `luna-app` | App (World + Schedule + modules), Module and Plugin model, ModuleManager with ownership tracking, HostApi implementation, CapabilityRegistry, native dylib loader (libloading) and wasm module loader (wasmi) | luna-ecs, luna-abi | yes |
 | `luna-vgeo` | Virtual geometry asset format (POD, GPU layout) and the offline cluster LOD DAG builder (`builder` feature, native only, meshopt) | meshopt (optional) | format only |
 | `luna-renderer` | Engine module: ECS scene extraction, GPU scene buffers, GPU-driven deferred pipeline as render graph passes | luna-app, luna-render-graph, luna-vgeo | yes |
+| `luna-physics` | Rigid body physics modeled on Jolt (shapes, broadphase, contacts, solver, islands, sleeping, CCD); no ECS | glam, rayon | yes (serial) |
+| `luna-physics-module` | Engine module `luna.physics`: rigid body components, transform sync, fixed step, `physics.*` capabilities | luna-physics, luna-app, luna-renderer (`Transform`) | yes |
 | `luna-agent-link` | Peripheral module: WebSocket client from the engine to the MCP bridge, runs capability invocations between frames | luna-app | yes |
 | `luna-mcp` | Native binary: MCP server over stdio (rmcp), four meta tools, BM25 doc index, WebSocket server for engine links | rmcp, tokio | no |
-| `luna-capi` | `cdylib` + `staticlib` C ABI over World, modules and capabilities; header generated to `include/luna.h` | luna-app | no |
+| `luna-capi` | `cdylib` + `staticlib` C ABI over World, modules, capabilities and physics; header generated to `include/luna.h` | luna-app, luna-physics-module | no |
 | `luna` | Facade: re-exports and `DefaultPlugins` | all engine crates | yes |
-| `luna-demo` | Demo scene (spheres, lights, fly camera) as a native binary and a wasm cdylib; see `docs/demo.md` | luna, luna-vgeo (builder at build time) | yes |
+| `luna-demo` | Demo scene (spheres and a box pyramid driven by physics, lights, fly camera) as a native binary and a wasm cdylib; see `docs/demo.md` | luna, luna-physics-module, luna-vgeo (builder at build time) | yes |
 
 ## Rules
 

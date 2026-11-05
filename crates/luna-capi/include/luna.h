@@ -29,6 +29,20 @@
 
 #define LUNA_STAGE_LAST 6
 
+#define LUNA_SHAPE_BOX 0
+
+#define LUNA_SHAPE_SPHERE 1
+
+#define LUNA_SHAPE_CAPSULE 2
+
+#define LUNA_SHAPE_CYLINDER 3
+
+#define LUNA_MOTION_STATIC 0
+
+#define LUNA_MOTION_KINEMATIC 1
+
+#define LUNA_MOTION_DYNAMIC 2
+
 // A running game. Created by `luna_app_create`, used from one thread at a time.
 typedef struct LunaApp LunaApp;
 
@@ -96,6 +110,40 @@ typedef LunaStatus (*LunaCapabilityFn)(void *user_data,
                                        const char *args,
                                        size_t args_len,
                                        struct LunaResult *result);
+
+// A body for `luna_physics_create_body`. `size` is the box's half extents, the sphere's radius
+// in `size[0]`, or the capsule's / cylinder's half height and radius in `size[0]` and `size[1]`
+// (meters, Y up). `rotation` is a quaternion x, y, z, w; all zeros means no rotation.
+typedef struct LunaPhysicsBodyDesc {
+  // `LUNA_SHAPE_*`
+  uint32_t shape;
+  float size[3];
+  // `LUNA_MOTION_*`
+  uint32_t motion_type;
+  float position[3];
+  float rotation[4];
+  float linear_velocity[3];
+  float angular_velocity[3];
+} LunaPhysicsBodyDesc;
+
+// The first hit of `luna_physics_raycast`; `hit` is 0 when nothing was hit.
+typedef struct LunaPhysicsRayHit {
+  uint32_t hit;
+  uint64_t entity;
+  float distance;
+  float point[3];
+  float normal[3];
+} LunaPhysicsRayHit;
+
+// Counts of the simulation, as the `physics.stats` capability reports them.
+typedef struct LunaPhysicsStats {
+  uint32_t bodies;
+  uint32_t active_bodies;
+  uint32_t islands;
+  uint32_t contacts;
+  float step_ms;
+  uint64_t steps;
+} LunaPhysicsStats;
 
 #define LUNA_OK 0
 
@@ -421,6 +469,61 @@ LunaStatus luna_capability_register(struct LunaApp *app,
 // # Safety
 // `result` must be the pointer passed to the running callback; `json` must point to `len` bytes.
 LunaStatus luna_result_set(struct LunaResult *result, const char *json, size_t len);
+
+// Adds and enables the `luna.physics` module; enables it again if it was disabled.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_physics_add_module(struct LunaApp *app);
+
+// Spawns an entity with a rigid body and writes its id to `out_entity`. The body exists when
+// the call returns.
+//
+// # Safety
+// `app` must be a live App, `desc` and `out_entity` valid pointers.
+LunaStatus luna_physics_create_body(struct LunaApp *app,
+                                    const struct LunaPhysicsBodyDesc *desc,
+                                    uint64_t *out_entity);
+
+// Removes the entity's body and despawns the entity. `LUNA_ERR_NOT_FOUND` when it has no body.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_physics_remove_body(struct LunaApp *app, uint64_t entity);
+
+// Casts a ray from `origin` along `direction` (3 floats each; the length of `direction` does
+// not matter) up to `max_distance` and writes the first hit to `out`.
+//
+// # Safety
+// `app` must be a live App, `origin` and `direction` point to 3 floats, `out` a valid pointer.
+LunaStatus luna_physics_raycast(struct LunaApp *app,
+                                const float *origin,
+                                const float *direction,
+                                float max_distance,
+                                struct LunaPhysicsRayHit *out);
+
+// Sets the world's gravity (m/s²; the default is 0, -9.81, 0).
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_physics_set_gravity(struct LunaApp *app, float x, float y, float z);
+
+// Applies an impulse (N·s) at the center of mass of a dynamic body and wakes it.
+// `LUNA_ERR_INVALID` for entities without a dynamic body.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_physics_apply_impulse(struct LunaApp *app,
+                                      uint64_t entity,
+                                      float x,
+                                      float y,
+                                      float z);
+
+// Writes body, awake body, island and contact counts and the last step time to `out`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_stats(struct LunaApp *app, struct LunaPhysicsStats *out);
 
 #ifdef __cplusplus
 }  // extern "C"

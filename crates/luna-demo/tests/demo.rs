@@ -57,7 +57,10 @@ fn the_scene_has_spheres_a_ground_and_lights_in_view() {
     step(&mut app, &Input::default(), &time(0.016));
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["error"], json!(null));
-    assert_eq!(stats["instances"], 26, "25 spheres and the ground");
+    assert_eq!(
+        stats["instances"], 56,
+        "25 spheres, the ground, a pyramid of 28 boxes and 2 thrown balls"
+    );
     assert_eq!(stats["lights"], 5, "the sun and 4 point lights");
     // Visibility is counted on the GPU; the headless null backend reports no count.
     if let Some(visible) = stats["visible_instances"].as_u64() {
@@ -81,6 +84,56 @@ fn the_scene_has_spheres_a_ground_and_lights_in_view() {
         .filter(|m| m.base_color_tex == 0)
         .count();
     assert_eq!(textured, 5, "the diagonal spheres wear the checker texture");
+}
+
+fn translation_of(app: &App, entity: u64) -> Vec3 {
+    let e = luna::Entity::from_bits(entity).unwrap();
+    translation(app.world.get::<Transform>(e).unwrap())
+}
+
+#[test]
+fn every_scene_object_is_a_physics_body_and_the_thrown_balls_move() {
+    let mut app = demo();
+    step(&mut app, &Input::default(), &time(0.016));
+    let stats = app.invoke("physics.stats", json!({})).unwrap();
+    assert_eq!(stats["bodies"], 56);
+    let before = stats["steps"].as_u64().unwrap();
+    for _ in 0..30 {
+        step(&mut app, &Input::default(), &time(1.0 / 60.0));
+    }
+    let after = app.invoke("physics.stats", json!({})).unwrap();
+    assert!(after["steps"].as_u64().unwrap() >= before + 29, "{after}");
+    assert!(
+        after["active_bodies"].as_u64().unwrap() >= 2,
+        "the balls fall"
+    );
+}
+
+#[test]
+fn a_box_dropped_through_physics_create_body_is_drawn_and_lands() {
+    let mut app = demo();
+    step(&mut app, &Input::default(), &time(0.016));
+    let created = app
+        .invoke(
+            "physics.create_body",
+            json!({"shape": {"kind": "box", "half_extents": [0.4, 0.4, 0.4]}, "position": [10.0, 3.0, 8.0]}),
+        )
+        .unwrap();
+    let e = created["entity"].as_u64().unwrap();
+    for _ in 0..120 {
+        step(&mut app, &Input::default(), &time(1.0 / 60.0));
+    }
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["instances"], 57, "the new box is drawn");
+    let t = app
+        .world
+        .get::<Transform>(luna::Entity::from_bits(e).unwrap())
+        .unwrap();
+    assert_eq!(t.scale, [0.4; 3], "drawn at its size");
+    assert!(
+        (translation_of(&app, e).y - 0.4).abs() < 0.03,
+        "resting on the ground"
+    );
 }
 
 #[test]

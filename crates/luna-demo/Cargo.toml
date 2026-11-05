@@ -3,7 +3,7 @@ name = "luna-demo"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Demo scene: high-poly spheres, lights and a fly camera, natively and in the browser"
+description = "Demo scene: high-poly spheres and a box pyramid driven by physics, lights and a fly camera, natively and in the browser"
 publish = false
 
 [lib]
@@ -15,6 +15,7 @@ vulkan = ["luna/vulkan"]
 
 [dependencies]
 luna = { path = "../luna" }
+luna-physics-module = { path = "../luna-physics-module" }
 luna-vgeo = { path = "../luna-vgeo" }
 glam = "0.34"
 

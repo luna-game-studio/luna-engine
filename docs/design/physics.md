@@ -306,6 +306,44 @@ What the islands ticket (P9, P10) built: simulation islands with the large islan
   - No soft bodies in islands or CCD.
   - `MotionQuality::LinearCast` sweeps only translate; fast rotation can still tunnel, as in Jolt.
 
+## Implementation notes: ECS module, capabilities, C API
+
+What the ECS module ticket (R9.2–R9.4) built: `crates/luna-physics-module` (the static module `luna.physics`), the `physics.*` capabilities, `luna_physics_*` in `luna-capi`, and physics in the demo. The design is the section below; this records what it became.
+
+- **Components** (POD, registered in `load`; names `luna-physics-module::<Type>`):
+  - `RigidBody { shape, motion_type, motion_quality, layer, mass, friction, restitution, linear_damping, angular_damping, gravity_factor, sensor, allow_sleeping }`. `shape` is a `PhysicsShapes` handle; `motion_type` 0 static, 1 kinematic, 2 dynamic; `motion_quality` 0 discrete, 1 linear cast; `mass` 0 takes the mass from the shape (density 1000). `RigidBody::new(shape, MotionType)` fills Jolt's defaults (friction 0.2, damping 0.05).
+  - `PhysicsBody { id }`: the `BodyId` bits, written by sync-in. `0` marks a `RigidBody` that could not get a body (unknown shape, a moving body in the non-moving layer, a bad constant, a full world); it is logged once and not retried until `PhysicsBody` is removed.
+  - `Velocity { linear, angular }`, inserted with `PhysicsBody`. A `Velocity` already on the entity is the body's start velocity.
+  - The body's pose is the entity's `Transform` (`luna-renderer`'s; scale is ignored by physics). Allowed DOFs, collision groups and per-body step overrides are not exposed yet.
+- **Resources**: `PhysicsShapes` (shapes by `u32` handle, `add`, `add_desc(ShapeDesc)` for box, sphere, capsule, cylinder; World data that survives disabling) and `Physics` (the `PhysicsWorld`, fixed step settings, the body → entity map, kinematic targets, step counters).
+- **Layers**: two object layers, `LAYER_NON_MOVING` (0) and `LAYER_MOVING` (1), each its own broadphase layer; non-moving pairs never collide. Room for 65,536 bodies.
+- **Systems**:
+  - `luna.physics.sync_in` (`PreUpdate`): removes bodies whose entity is gone, lost its `RigidBody`, or no longer carries the body's id (removing `PhysicsBody` rebuilds the body from the current `RigidBody`, the way to apply `RigidBody` edits); creates bodies for `RigidBody` + `Transform` entities without `PhysicsBody` in one `add_bodies_prepare`/`finalize` batch; then compares every body with its entity's `Transform` and `Velocity` in a `par_for_each` over row ranges (read-only terms, so no change ticks are stamped). Differences are applied in entity order: velocities with `set_linear_and_angular_velocity`, a moved kinematic body becomes a target that `move_kinematic` reaches in the next fixed step (it stops there), other moved bodies are placed with `set_position_and_rotation` and woken.
+  - `luna.physics.step` (`Update`): adds `Time::delta_secs` to an accumulator and runs `floor(acc / fixed_dt)` fixed steps of `fixed_dt` (default 1/60 s) with `collision_steps` sub-steps (default 1), at most `max_steps_per_frame` (default 4; the rest of a long frame is dropped). Without a `Time` resource (headless Apps, the C API) every update runs one fixed step. Paused, nothing runs.
+  - `luna.physics.sync_out` (`PostUpdate`): writes `Transform` translation/rotation and `Velocity` of the bodies awake now or after the previous sync-out (so a body that fell asleep gets its zero velocity once). Sleeping and static bodies are not touched, so their change ticks stay and the renderer does not upload them again. This is a serial loop over the awake bodies: the work per body is a few copies, and a parallel query would have stamped every row.
+  - Anything that changes a body directly (`physics.apply_impulse`, `Physics::write_back`) copies the result back into the components, since sync-in treats the components as the truth.
+- **Disable, enable, unload**: `unload` moves `Physics` into a `PhysicsSnapshot` resource; `load` takes it back, so a disable/enable or reload continues bit for bit (tested against an uninterrupted run). Components and `PhysicsShapes` stay in the World; entities despawned while disabled lose their bodies at the next sync-in. Shortcut: the snapshot holds the live `PhysicsWorld`, not serialized state, until the state ticket adds the binary format.
+- **`luna-physics` API added**: `PhysicsWorld::num_islands` and `num_contact_constraints` (of the last step that had awake bodies).
+- **Capabilities** (`physics.*`, keywords and examples for `luna_search`; each describes itself through `luna_describe`, and links here):
+
+  | Id | Effects | What |
+  |---|---|---|
+  | `physics.stats` | read_only | bodies, awake bodies, islands, contacts, last frame's step ms, fixed steps so far, paused |
+  | `physics.raycast` | read_only | `{origin, direction, max_distance?}` → `{hit, entity, distance, point, normal}` |
+  | `physics.overlap` | read_only | `{point}` or `{shape, position?, rotation?}` → entities in id order |
+  | `physics.create_body` | mutating | `{shape: {kind, half_extents / radius / half_height}, motion_type?, motion_quality?, position?, rotation?, linear_velocity?, angular_velocity?, layer?, mass?, friction?, restitution?, gravity_factor?, sensor?}` → `{entity, shape}`; the body exists on return |
+  | `physics.remove_body` | destructive | removes the body and despawns the entity |
+  | `physics.set_gravity` | mutating | `{gravity: [x, y, z]}` |
+  | `physics.set_settings` | mutating | reads (`{}`) or changes `fixed_dt`, `collision_steps`, `max_steps_per_frame`, solver iterations, Baumgarte, slop, speculative distance, restitution threshold and sleep settings; unknown keys and out-of-range values change nothing |
+  | `physics.apply_impulse` | mutating | `{entity, impulse, point?}` on a dynamic body → its new velocity |
+  | `physics.set_velocity` | mutating | `{entity, linear?, angular?}` |
+  | `physics.pause` / `physics.step` | mutating | pause or resume; run `steps` fixed steps now (with sync-in before and sync-out after) |
+
+  Not yet: `physics.shape_cast`, `physics.get_body`, `physics.save_state` / `restore_state` (state ticket), `physics.debug_draw` (debug rendering ticket). `physics.settings` of the design is `physics.set_settings`, `physics.add_body` is `physics.create_body`.
+- **C API** (`crates/luna-capi/src/physics.rs`, in `include/luna.h`): `luna_physics_add_module`, `luna_physics_create_body` (`LunaPhysicsBodyDesc`), `luna_physics_remove_body`, `luna_physics_raycast` (`LunaPhysicsRayHit`), `luna_physics_set_gravity`, `luna_physics_apply_impulse`, `luna_physics_stats` (`LunaPhysicsStats`). They share `spawn_body`, `remove_body`, `apply_impulse`, `Physics::raycast` and `Physics::stats` with the capabilities. `luna-capi` now links the renderer through `luna-physics-module` (for `Transform`).
+- **Demo**: the 25 spheres are dynamic bodies on a static 80 x 1 x 80 slab, next to a pyramid of 28 boxes; two heavy linear cast balls are thrown into its sides at the start. The demo system `luna_demo.draw_bodies` gives `RigidBody` entities without a mesh (bodies an agent drops with `physics.create_body`) a cube or sphere mesh scaled to the shape. On wasm32 the same code runs on one thread.
+- **Tests**: `crates/luna-physics-module/tests/module.rs` (falling and resting, removal by despawn or component removal, rebuild, velocity and teleport input, kinematic targets, untouched sleeping bodies, exact continuation after disable/enable, fixed step accumulation and clamping, bad shape handles), `tests/caps.rs` (`check_capabilities` plus every capability, including island and contact counts), `crates/luna-capi/tests/physics.rs` and the C program `tests/c/smoke.c`, `crates/luna-demo/tests/demo.rs` (the scene's bodies, a box dropped through `physics.create_body` is drawn and lands), and `crates/luna-demo/scripts/mcp_smoke.py` over MCP.
+
 ## ECS integration (`luna.physics`)
 
 - POD components:

@@ -2,9 +2,10 @@
 """Runs the native demo in a window and drives it through the MCP bridge like an agent would.
 
 Starts `luna-mcp` on a free port, starts `luna-demo` pointed at it, then speaks MCP over the
-bridge's stdio: `luna_invoke` of `render.stats`, `render.screenshot` and `platform.exit`. Fails
-unless the demo connects, renders frames without error, the screenshot shows more than sky, and
-the demo exits when asked.
+bridge's stdio: `luna_search` for the body-dropping capability, `luna_invoke` of
+`physics.create_body` (a box and a ball dropped into the scene), `render.stats`, `physics.stats`,
+`render.screenshot` and `platform.exit`. Fails unless the demo connects, renders frames without
+error, the dropped bodies exist, the screenshot shows more than sky, and the demo exits when asked.
 
     python3 crates/luna-demo/scripts/mcp_smoke.py [--features vulkan] [--out target/demo-smoke]
 
@@ -144,8 +145,29 @@ def main():
             if time.time() > deadline:
                 raise RuntimeError(f"no rendered frame through the bridge: {body}")
             time.sleep(0.25)
+        found = bridge.request(
+            "tools/call",
+            {"name": "luna_search", "arguments": {"query": "drop a rigid body", "kind": "capability"}},
+        )
+        hits = [h["id"] for h in found["structuredContent"]["hits"]]
+        report["search"] = hits[:3]
+        if "physics.create_body" not in hits[:3]:
+            raise RuntimeError(f"luna_search did not find physics.create_body: {hits}")
+        drops = [
+            {"shape": {"kind": "box", "half_extents": [0.6, 0.6, 0.6]}, "position": [0.0, 6.0, 0.0],
+             "angular_velocity": [1.0, 2.0, 0.5]},
+            {"shape": {"kind": "sphere", "radius": 0.7}, "position": [3.0, 8.0, 0.2]},
+        ]
+        for drop in drops:
+            err, body = bridge.invoke("physics.create_body", drop)
+            if err:
+                raise RuntimeError(f"physics.create_body: {body}")
         time.sleep(args.seconds)
 
+        err, physics = bridge.invoke("physics.stats")
+        report["physics"] = physics
+        if err or physics.get("bodies", 0) < 58:
+            raise RuntimeError(f"physics.stats: {physics}")
         err, stats = bridge.invoke("render.stats")
         report["stats"] = stats
         if err or stats.get("error"):
