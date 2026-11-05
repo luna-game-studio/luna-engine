@@ -18,9 +18,10 @@ struct View {
     // width, height, projection scale (pixels per unit at distance 1), LOD threshold in pixels
     viewport: vec4f,
     sky: vec4f,
-    // chunk count, light count, debug view, visible cluster budget
+    // instance slots, light count, debug view, visible cluster budget
     counts: vec4u,
-    // visible triangle budget, nonzero when the HZB holds the previous frame's depth
+    // visible triangle budget, nonzero when the HZB holds the previous frame's depth, node queue
+    // capacity, mesh count
     budgets: vec4u,
 }
 
@@ -60,7 +61,9 @@ struct Instance {
     prev_world_from_local: mat4x4f,
     material: u32,
     max_scale: f32,
-    pad: vec2u,
+    // index into the meshes; free slots hold an index past the last mesh
+    mesh: u32,
+    pad: u32,
 }
 
 struct Material {
@@ -77,20 +80,37 @@ struct Light {
     color: vec4f,
 }
 
-// visible cluster count, reserved triangles, kept triangles, dropped clusters, dropped triangles,
-// pass 2 candidates, clusters culled by occlusion, and the visible clusters and kept triangles of
-// pass 1 (written after it)
 struct CounterValues {
+    // visible cluster slots taken, reserved triangles, kept triangles, dropped clusters and
+    // triangles, clusters culled by occlusion
     clusters: u32,
     reserved: u32,
     triangles: u32,
     dropped_clusters: u32,
     dropped_triangles: u32,
-    candidates: u32,
     occluded: u32,
+    // the visible clusters and kept triangles of pass 1, written after it
     first_clusters: u32,
     first_triangles: u32,
-    pad: array<u32, 7>,
+    // children queued after the seeds, nodes left for pass 2, the current level's queue range,
+    // and where the next level starts
+    nodes: u32,
+    node_candidates: u32,
+    level_start: u32,
+    level_end: u32,
+    mark: u32,
+    // clusters queued for the cluster cull, the range the current cull pass covers, clusters
+    // reaching the cluster test, and nodes culled by occlusion
+    work: u32,
+    work_start: u32,
+    work_end: u32,
+    tested: u32,
+    occluded_nodes: u32,
+    // instances seeding the traversal, left by pass 1 for pass 2, culled by occlusion
+    visible_instances: u32,
+    instance_candidates: u32,
+    occluded_instances: u32,
+    pad: array<u32, 11>,
 }
 
 fn triangle_count(c: Cluster) -> u32 {
@@ -141,34 +161,32 @@ fn corner(c: Cluster, triangle: u32, k: u32) -> Vertex {
 }
 "#;
 
-const CULL: &str = r#"
+const CULL_COMMON: &str = r#"
+// Same layout as `CounterValues`, with the counters the cull passes add to as atomics.
 struct Counters {
     clusters: atomic<u32>,
     reserved: atomic<u32>,
     triangles: atomic<u32>,
     dropped_clusters: atomic<u32>,
     dropped_triangles: atomic<u32>,
-    candidates: atomic<u32>,
     occluded: atomic<u32>,
     first_clusters: u32,
     first_triangles: u32,
-    pad: array<u32, 7>,
+    nodes: atomic<u32>,
+    node_candidates: atomic<u32>,
+    level_start: u32,
+    level_end: u32,
+    mark: u32,
+    work: atomic<u32>,
+    work_start: u32,
+    work_end: u32,
+    tested: atomic<u32>,
+    occluded_nodes: atomic<u32>,
+    visible_instances: atomic<u32>,
+    instance_candidates: atomic<u32>,
+    occluded_instances: atomic<u32>,
+    pad: array<u32, 11>,
 }
-
-@group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> clusters: array<Cluster>;
-@group(0) @binding(2) var<storage, read> groups: array<Group>;
-@group(0) @binding(3) var<storage, read> instances: array<Instance>;
-// (instance, first cluster, cluster count, 0): up to 64 clusters of one instance
-@group(0) @binding(4) var<storage, read> chunks: array<vec4u>;
-// (instance, cluster, first triangle slot, triangle count)
-@group(0) @binding(5) var<storage, read_write> visible: array<vec4u>;
-@group(0) @binding(6) var<storage, read_write> counters: Counters;
-// (instance, cluster) that pass 1 found hidden in the previous frame's HZB
-@group(0) @binding(7) var<storage, read_write> candidates: array<vec2u>;
-// R32Float depth pyramid: texel (x, y) of mip m holds the farthest (smallest reverse-Z) depth of
-// the pixels [x, x + 1] * 2^(m + 1) by [y, y + 1] * 2^(m + 1)
-@group(0) @binding(8) var hzb: texture_2d<f32>;
 
 fn hzb_depth(p: vec2u, mip: u32) -> f32 {
     return textureLoad(hzb, min(p, textureDimensions(hzb, mip) - 1u), mip).r;
@@ -215,34 +233,221 @@ fn hidden(clip_from_world: mat4x4f, center: vec3f, radius: f32) -> bool {
     return nearest < farthest;
 }
 
-// Whether the cluster is in the LOD cut and its cull sphere touches the frustum.
-fn in_cut_and_frustum(inst: Instance, c: Cluster) -> bool {
-    if imperceptible(view, inst, groups[c.group].lod_sphere, c.parent_error)
-        || !imperceptible(view, inst, c.self_lod_sphere, c.self_error) {
-        return false;
-    }
-    let center = (inst.world_from_local * vec4f(c.cull_sphere.xyz, 1.0)).xyz;
-    let radius = c.cull_sphere.w * inst.max_scale;
+// For a mesh-space bounding sphere of an instance.
+fn outside_frustum(inst: Instance, sphere: vec4f) -> bool {
+    let center = (inst.world_from_local * vec4f(sphere.xyz, 1.0)).xyz;
+    let radius = sphere.w * inst.max_scale;
     for (var i = 0u; i < 5u; i++) {
         if dot(view.planes[i].xyz, center) + view.planes[i].w < -radius {
-            return false;
+            return true;
         }
     }
-    return true;
+    return false;
 }
 
-fn hidden_now(inst: Instance, c: Cluster) -> bool {
-    let center = (inst.world_from_local * vec4f(c.cull_sphere.xyz, 1.0)).xyz;
-    return hidden(view.clip_from_world, center, c.cull_sphere.w * inst.max_scale);
+fn hidden_now(inst: Instance, sphere: vec4f) -> bool {
+    let center = (inst.world_from_local * vec4f(sphere.xyz, 1.0)).xyz;
+    return hidden(view.clip_from_world, center, sphere.w * inst.max_scale);
 }
 
-// Tests where the cluster was in the previous frame, which is what the HZB at the frame start shows.
-fn hidden_before(inst: Instance, c: Cluster) -> bool {
-    let center = (inst.prev_world_from_local * vec4f(c.cull_sphere.xyz, 1.0)).xyz;
-    return hidden(view.prev_clip_from_world, center, c.cull_sphere.w * inst.max_scale);
+// Tests where the sphere was in the previous frame, which is what the HZB at the frame start shows.
+fn hidden_before(inst: Instance, sphere: vec4f) -> bool {
+    let center = (inst.prev_world_from_local * vec4f(sphere.xyz, 1.0)).xyz;
+    return hidden(view.prev_clip_from_world, center, sphere.w * inst.max_scale);
 }
 
-fn draw(instance: u32, ci: u32, c: Cluster) {
+fn thread_index(wg: vec3u, groups_count: vec3u, lane: u32) -> u32 {
+    return workgroup_index(wg, groups_count) * 64u + lane;
+}
+"#;
+
+const TRAVERSE: &str = r#"
+struct Node {
+    lod_sphere: vec4f,
+    max_parent_error: f32,
+    child_offset: u32,
+    child_count: u32,
+    group: u32,
+}
+
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> groups: array<Group>;
+@group(0) @binding(2) var<storage, read> instances: array<Instance>;
+@group(0) @binding(3) var<storage, read> nodes: array<Node>;
+// mesh-space sphere around the cull spheres of every cluster below the node
+@group(0) @binding(4) var<storage, read> node_bounds: array<vec4f>;
+// (instance, node): the roots of visible instances and the children found so far from index 0;
+// from index `view.budgets.z` the nodes pass 1 left for pass 2 and the roots of instances pass 2
+// found visible
+@group(0) @binding(5) var<storage, read_write> node_queue: array<vec2u>;
+// (instance, cluster) for the cluster cull
+@group(0) @binding(6) var<storage, read_write> work: array<vec2u>;
+@group(0) @binding(7) var<storage, read_write> counters: Counters;
+@group(0) @binding(8) var hzb: texture_2d<f32>;
+
+// Drops the node's subtree when it holds no cluster of the LOD cut or is outside the frustum or
+// hidden; otherwise queues its children, or for a leaf its group's clusters.
+fn visit(item: vec2u, second: bool) {
+    let inst = instances[item.x];
+    let node = nodes[item.y];
+    // Below a node whose largest parent error is imperceptible no cluster is in the cut. The
+    // widening absorbs the slack the offline builder allows in nesting LOD spheres.
+    let lod = vec4f(node.lod_sphere.xyz, node.lod_sphere.w * 1.0001 + 1e-6);
+    if imperceptible(view, inst, lod, node.max_parent_error) {
+        return;
+    }
+    let bounds = node_bounds[item.y];
+    if outside_frustum(inst, bounds) {
+        return;
+    }
+    if second {
+        if hidden_now(inst, bounds) {
+            atomicAdd(&counters.occluded_nodes, 1u);
+            return;
+        }
+    } else if view.budgets.y != 0u && hidden_before(inst, bounds) {
+        node_queue[view.budgets.z + atomicAdd(&counters.node_candidates, 1u)] = item;
+        return;
+    }
+    if node.child_count == 0u {
+        let g = groups[node.group];
+        let first = atomicAdd(&counters.work, g.cluster_count);
+        atomicAdd(&counters.tested, g.cluster_count);
+        for (var k = 0u; k < g.cluster_count; k++) {
+            work[first + k] = vec2u(item.x, g.first_cluster + k);
+        }
+    } else {
+        let first = atomicAdd(&counters.nodes, node.child_count);
+        for (var k = 0u; k < node.child_count; k++) {
+            node_queue[first + k] = vec2u(item.x, node.child_offset + k);
+        }
+    }
+}
+
+// Pass 1 visits one BVH level; subtrees hidden in the previous frame's HZB wait for pass 2.
+@compute @workgroup_size(64)
+fn traverse_first(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let i = counters.level_start + thread_index(wg, groups_count, lane);
+    if i < counters.level_end {
+        visit(node_queue[i], false);
+    }
+}
+
+// Pass 2 visits one level, starting from the nodes pass 1 left, against the current HZB.
+@compute @workgroup_size(64)
+fn traverse_second(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let i = counters.level_start + thread_index(wg, groups_count, lane);
+    if i < counters.level_end {
+        visit(node_queue[i], true);
+    }
+}
+"#;
+
+const INSTANCES: &str = r#"
+struct Mesh {
+    // mesh-space sphere around every cluster
+    bounds: vec4f,
+    // the BVH roots, one per LOD level, are nodes[node_offset..][..level_count]
+    node_offset: u32,
+    level_count: u32,
+    pad: vec2u,
+}
+
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> meshes: array<Mesh>;
+@group(0) @binding(2) var<storage, read> instances: array<Instance>;
+@group(0) @binding(3) var<storage, read_write> node_queue: array<vec2u>;
+// instance slots pass 1 found hidden in the previous frame's HZB
+@group(0) @binding(4) var<storage, read_write> instance_candidates: array<u32>;
+@group(0) @binding(5) var<storage, read_write> counters: Counters;
+@group(0) @binding(6) var hzb: texture_2d<f32>;
+
+// Queues the instance's BVH roots at `first`.
+fn seed(slot: u32, mesh: Mesh, first: u32) {
+    atomicAdd(&counters.visible_instances, 1u);
+    for (var r = 0u; r < mesh.level_count; r++) {
+        node_queue[first + r] = vec2u(slot, mesh.node_offset + r);
+    }
+}
+
+// Pass 1: instances in the frustum seed the traversal, unless the previous frame's HZB hid them.
+@compute @workgroup_size(64)
+fn instance_cull_first(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let slot = thread_index(wg, groups_count, lane);
+    if slot >= view.counts.x {
+        return;
+    }
+    let inst = instances[slot];
+    if inst.mesh >= view.budgets.w {
+        return;
+    }
+    let mesh = meshes[inst.mesh];
+    if outside_frustum(inst, mesh.bounds) {
+        return;
+    }
+    if view.budgets.y != 0u && hidden_before(inst, mesh.bounds) {
+        instance_candidates[atomicAdd(&counters.instance_candidates, 1u)] = slot;
+        return;
+    }
+    seed(slot, mesh, atomicAdd(&counters.nodes, mesh.level_count));
+}
+
+// Pass 2: the instances pass 1 left, against the HZB of what pass 1 drew.
+@compute @workgroup_size(64)
+fn instance_cull_second(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let i = thread_index(wg, groups_count, lane);
+    if i >= atomicLoad(&counters.instance_candidates) {
+        return;
+    }
+    let slot = instance_candidates[i];
+    let inst = instances[slot];
+    let mesh = meshes[inst.mesh];
+    if hidden_now(inst, mesh.bounds) {
+        atomicAdd(&counters.occluded_instances, 1u);
+        return;
+    }
+    seed(slot, mesh, view.budgets.z + atomicAdd(&counters.node_candidates, mesh.level_count));
+}
+"#;
+
+const CULL: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> clusters: array<Cluster>;
+@group(0) @binding(2) var<storage, read> groups: array<Group>;
+@group(0) @binding(3) var<storage, read> instances: array<Instance>;
+// (instance, cluster) queued by the traversal, then the clusters pass 1 left for pass 2
+@group(0) @binding(4) var<storage, read_write> work: array<vec2u>;
+// (instance, cluster, first triangle slot, triangle count)
+@group(0) @binding(5) var<storage, read_write> visible: array<vec4u>;
+@group(0) @binding(6) var<storage, read_write> counters: Counters;
+// R32Float depth pyramid: texel (x, y) of mip m holds the farthest (smallest reverse-Z) depth of
+// the pixels [x, x + 1] * 2^(m + 1) by [y, y + 1] * 2^(m + 1)
+@group(0) @binding(7) var hzb: texture_2d<f32>;
+
+// Whether the cluster is in the LOD cut and its cull sphere touches the frustum.
+fn in_cut_and_frustum(inst: Instance, c: Cluster) -> bool {
+    return !imperceptible(view, inst, groups[c.group].lod_sphere, c.parent_error)
+        && imperceptible(view, inst, c.self_lod_sphere, c.self_error)
+        && !outside_frustum(inst, c.cull_sphere);
+}
+
+fn draw(item: vec2u, c: Cluster) {
     let n = triangle_count(c);
     let slot = atomicAdd(&counters.clusters, 1u);
     if slot >= view.counts.w {
@@ -260,7 +465,7 @@ fn draw(instance: u32, ci: u32, c: Cluster) {
     } else {
         atomicAdd(&counters.triangles, n);
     }
-    visible[slot] = vec4u(instance, ci, first, kept);
+    visible[slot] = vec4u(item, first, kept);
 }
 
 // Pass 1: clusters hidden in the previous frame's HZB wait for pass 2, the rest are drawn.
@@ -270,54 +475,57 @@ fn cull_first(
     @builtin(num_workgroups) groups_count: vec3u,
     @builtin(local_invocation_index) lane: u32,
 ) {
-    let chunk_index = workgroup_index(wg, groups_count);
-    if chunk_index >= view.counts.x {
+    let i = counters.work_start + thread_index(wg, groups_count, lane);
+    if i >= counters.work_end {
         return;
     }
-    let chunk = chunks[chunk_index];
-    if lane >= chunk.z {
-        return;
-    }
-    let ci = chunk.y + lane;
-    let c = clusters[ci];
-    let inst = instances[chunk.x];
+    let item = work[i];
+    let c = clusters[item.y];
+    let inst = instances[item.x];
     if !in_cut_and_frustum(inst, c) {
         return;
     }
-    if view.budgets.y != 0u && hidden_before(inst, c) {
-        candidates[atomicAdd(&counters.candidates, 1u)] = vec2u(chunk.x, ci);
+    if view.budgets.y != 0u && hidden_before(inst, c.cull_sphere) {
+        work[atomicAdd(&counters.work, 1u)] = item;
         return;
     }
-    draw(chunk.x, ci, c);
+    draw(item, c);
 }
 
-// Pass 2: candidates are tested against the HZB of what pass 1 drew.
+// Pass 2: the clusters pass 1 left and those of the subtrees it left, against the HZB of what
+// pass 1 drew.
 @compute @workgroup_size(64)
 fn cull_second(
     @builtin(workgroup_id) wg: vec3u,
     @builtin(num_workgroups) groups_count: vec3u,
     @builtin(local_invocation_index) lane: u32,
 ) {
-    let index = workgroup_index(wg, groups_count) * 64u + lane;
-    if index >= atomicLoad(&counters.candidates) {
+    let i = counters.work_start + thread_index(wg, groups_count, lane);
+    if i >= counters.work_end {
         return;
     }
-    let candidate = candidates[index];
-    let c = clusters[candidate.y];
-    if hidden_now(instances[candidate.x], c) {
+    let item = work[i];
+    let c = clusters[item.y];
+    let inst = instances[item.x];
+    if !in_cut_and_frustum(inst, c) {
+        return;
+    }
+    if hidden_now(inst, c.cull_sphere) {
         atomicAdd(&counters.occluded, 1u);
         return;
     }
-    draw(candidate.x, candidate.y, c);
+    draw(item, c);
 }
 "#;
 
+// Single-thread passes that turn counters into the ranges and indirect arguments of the next pass.
 const FINALIZE: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read_write> counters: CounterValues;
 // u32 offsets: 0 pass 1 draw (vertex count, instance count, first vertex, first instance),
-// 4 pass 1 expand, 8 pass 2 cull and 12 pass 2 expand dispatches (x, y, z, unused), 16 pass 2 draw
-@group(0) @binding(2) var<storage, read_write> args: array<u32, 20>;
+// 4 pass 1 expand, 8 cluster cull, 12 pass 2 expand, 20 traversal and 24 pass 2 instance cull
+// dispatches (x, y, z, unused), 16 pass 2 draw
+@group(0) @binding(2) var<storage, read_write> args: array<u32, 28>;
 
 fn draw_args(base: u32, first_triangle: u32, triangles: u32) {
     args[base] = 3u * triangles;
@@ -333,6 +541,45 @@ fn dispatch_args(base: u32, n: u32) {
     args[base + 2u] = g.z;
 }
 
+// Next traversal level: node_queue[start, end). The cluster cull covers what this cull pass has
+// queued so far, so after the last level it covers all of it.
+fn level(start: u32, end: u32) {
+    counters.level_start = start;
+    counters.level_end = end;
+    dispatch_args(20u, (end - start + 63u) / 64u);
+    counters.work_end = counters.work;
+    dispatch_args(8u, (counters.work_end - counters.work_start + 63u) / 64u);
+}
+
+// Pass 1 starts at the roots the instance cull queued.
+@compute @workgroup_size(1)
+fn traverse_seeds() {
+    counters.work_start = 0u;
+    counters.mark = counters.nodes;
+    level(0u, counters.nodes);
+}
+
+// Pass 2 starts at the nodes pass 1 left and the roots of the instances it left, and culls the
+// clusters queued after pass 1's.
+@compute @workgroup_size(1)
+fn traverse_candidates() {
+    counters.work_start = counters.work_end;
+    counters.mark = counters.nodes;
+    level(view.budgets.z, view.budgets.z + counters.node_candidates);
+}
+
+@compute @workgroup_size(1)
+fn traverse_next() {
+    let end = counters.nodes;
+    level(counters.mark, end);
+    counters.mark = end;
+}
+
+@compute @workgroup_size(1)
+fn instance_args() {
+    dispatch_args(24u, (counters.instance_candidates + 63u) / 64u);
+}
+
 @compute @workgroup_size(1)
 fn finalize_first() {
     let n = min(counters.clusters, view.counts.w);
@@ -340,7 +587,6 @@ fn finalize_first() {
     counters.first_triangles = counters.triangles;
     draw_args(0u, 0u, counters.triangles);
     dispatch_args(4u, n);
-    dispatch_args(8u, (counters.candidates + 63u) / 64u);
 }
 
 @compute @workgroup_size(1)
@@ -664,8 +910,14 @@ fn compose(parts: &[&str]) -> String {
     parts.concat()
 }
 
+pub(crate) fn instance_cull() -> String {
+    compose(&[PRELUDE, CULL_COMMON, INSTANCES])
+}
+pub(crate) fn traverse() -> String {
+    compose(&[PRELUDE, CULL_COMMON, TRAVERSE])
+}
 pub(crate) fn cull() -> String {
-    compose(&[PRELUDE, CULL])
+    compose(&[PRELUDE, CULL_COMMON, CULL])
 }
 pub(crate) fn finalize() -> String {
     compose(&[PRELUDE, FINALIZE])
@@ -713,6 +965,8 @@ mod tests {
     #[test]
     fn every_pass_shader_is_valid_portable_wgsl() {
         for (name, source) in [
+            ("instance_cull", instance_cull()),
+            ("traverse", traverse()),
             ("cull", cull()),
             ("finalize", finalize()),
             ("expand", expand()),

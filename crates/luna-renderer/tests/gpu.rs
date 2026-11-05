@@ -343,6 +343,14 @@ fn walled_scene(
     Some((app, camera, ball.unwrap()))
 }
 
+/// Instances, BVH nodes and clusters occlusion culling dropped.
+fn occluded(stats: &serde_json::Value) -> u64 {
+    ["occluded_instances", "occluded_nodes", "occluded_clusters"]
+        .map(|k| count(stats, k))
+        .iter()
+        .sum()
+}
+
 fn count(stats: &serde_json::Value, key: &str) -> u64 {
     stats[key]
         .as_u64()
@@ -359,7 +367,7 @@ fn occlusion_culling_skips_the_clusters_hidden_behind_a_wall() {
         app.update();
         app.update();
         let off = stats(&mut app);
-        assert_eq!(count(&off, "occluded_clusters"), 0, "{backend:?}: {off}");
+        assert_eq!(occluded(&off), 0, "{backend:?}: {off}");
 
         app.invoke("render.set_occlusion", json!({ "enabled": true }))
             .unwrap();
@@ -368,11 +376,13 @@ fn occlusion_culling_skips_the_clusters_hidden_behind_a_wall() {
         app.update();
         let on = stats(&mut app);
         println!(
-            "{backend:?}: occlusion off {} clusters / {} triangles, on {} clusters / {} triangles, {} occluded",
+            "{backend:?}: occlusion off {} clusters / {} triangles, on {} clusters / {} triangles, {} instances / {} nodes / {} clusters occluded",
             count(&off, "visible_clusters"),
             count(&off, "visible_triangles"),
             count(&on, "visible_clusters"),
             count(&on, "visible_triangles"),
+            count(&on, "occluded_instances"),
+            count(&on, "occluded_nodes"),
             count(&on, "occluded_clusters"),
         );
         assert!(
@@ -383,7 +393,7 @@ fn occlusion_culling_skips_the_clusters_hidden_behind_a_wall() {
             count(&on, "visible_triangles") * 4 < count(&off, "visible_triangles"),
             "{backend:?}: off {off}, on {on}"
         );
-        assert!(count(&on, "occluded_clusters") > 0, "{backend:?}: {on}");
+        assert!(occluded(&on) > 0, "{backend:?}: {on}");
     }
 }
 
@@ -397,7 +407,7 @@ fn occlusion_culling_never_changes_the_image_while_the_camera_and_a_ball_move() 
         let Some((mut off, camera_off, ball_off)) = walled_scene(backend, 3.0, false) else {
             continue;
         };
-        let mut occluded = 0;
+        let mut hidden = 0;
         for step in 0..10 {
             let t = step as f32 / 9.0;
             for (app, camera, ball) in [
@@ -410,7 +420,7 @@ fn occlusion_culling_never_changes_the_image_while_the_camera_and_a_ball_move() 
                     [-6.75 + 9.0 * t, -6.75 + 6.0 * t, -3.0];
                 app.update();
             }
-            occluded += count(&stats(&mut on), "occluded_clusters");
+            hidden += occluded(&stats(&mut on));
             let (a, b) = (frame(&mut on), frame(&mut off));
             let differing = a
                 .rgba
@@ -420,7 +430,108 @@ fn occlusion_culling_never_changes_the_image_while_the_camera_and_a_ball_move() 
                 .count();
             assert_eq!(differing, 0, "{backend:?}: step {step}");
         }
-        println!("{backend:?}: {occluded} clusters occluded over 10 frames");
-        assert!(occluded > 0, "{backend:?}: the wall hides some balls");
+        println!("{backend:?}: {hidden} instances, nodes and clusters occluded over 10 frames");
+        assert!(hidden > 0, "{backend:?}: the wall hides some balls");
+    }
+}
+
+#[test]
+fn bvh_traversal_tests_far_fewer_clusters_than_a_distant_dense_mesh_has() {
+    let _gpu = one_at_a_time();
+    let mesh = builder::build(&builder::cube_sphere(64));
+    let total = mesh.clusters.len() as u64;
+    for backend in backends() {
+        let mut tested = vec![];
+        for distance in [1.4, 40.0] {
+            let Some(mut app) = scene_with(
+                backend,
+                512,
+                mesh.clone(),
+                Transform::IDENTITY,
+                distance,
+                [0.0, 0.0, -1.0],
+            ) else {
+                return;
+            };
+            let s = stats(&mut app);
+            let (t, visible) = (count(&s, "tested_clusters"), count(&s, "visible_clusters"));
+            println!(
+                "{backend:?} distance {distance}: {t} of {total} clusters tested, {visible} visible"
+            );
+            assert!(visible > 0 && t >= visible, "{backend:?}: {s}");
+            tested.push(t);
+        }
+        assert!(
+            tested[1] * 10 < total,
+            "{backend:?}: {} of {total} clusters tested from far away",
+            tested[1]
+        );
+        assert!(tested[1] < tested[0], "{backend:?}: {tested:?}");
+    }
+}
+
+#[test]
+fn a_despawned_instance_is_no_longer_drawn() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let sky = frame(&mut app).pixel(0, 0);
+        let mut instance = vec![];
+        app.world
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.world, |(e, _)| instance.push(e));
+        app.world.despawn(instance[0]);
+        app.update();
+        assert_eq!(center(&frame(&mut app)), sky, "{backend:?}");
+        let s = stats(&mut app);
+        assert_eq!(
+            (s["instances"].clone(), s["visible_instances"].clone()),
+            (json!(0), json!(0))
+        );
+    }
+}
+
+#[test]
+fn occlusion_culling_skips_the_back_of_a_sphere_without_changing_the_image() {
+    let _gpu = one_at_a_time();
+    let mesh = builder::build(&builder::cube_sphere(64));
+    for backend in backends() {
+        let run = |occlusion: bool| {
+            let mut app = scene_with(
+                backend,
+                512,
+                mesh.clone(),
+                Transform::IDENTITY,
+                1.6,
+                [0.0, 0.0, -1.0],
+            )?;
+            app.invoke("render.set_occlusion", json!({ "enabled": occlusion }))
+                .unwrap();
+            app.update();
+            app.update();
+            Some((stats(&mut app), frame(&mut app)))
+        };
+        let (Some((on, image_on)), Some((off, image_off))) = (run(true), run(false)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: {} clusters with occlusion, {} without; {} nodes and {} clusters occluded",
+            count(&on, "visible_clusters"),
+            count(&off, "visible_clusters"),
+            count(&on, "occluded_nodes"),
+            count(&on, "occluded_clusters"),
+        );
+        assert_eq!(count(&on, "occluded_instances"), 0, "{backend:?}");
+        assert!(
+            count(&on, "occluded_nodes") + count(&on, "occluded_clusters") > 0,
+            "{backend:?}: {on}"
+        );
+        assert!(
+            count(&on, "visible_clusters") < count(&off, "visible_clusters"),
+            "{backend:?}"
+        );
+        assert!(image_on == image_off, "{backend:?}");
     }
 }

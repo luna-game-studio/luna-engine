@@ -54,25 +54,65 @@ fn stats_report_the_backend_and_the_instances_of_the_last_frame() {
     assert_eq!(stats["backend"], "Null");
     assert_eq!(stats["frames"], 1);
     assert_eq!(stats["instances"], 1);
-    assert_eq!(stats["visible_instances"], 1);
     assert_eq!(stats["lights"], 1);
     assert_eq!(stats["error"], json!(null));
 }
 
-#[test]
-fn an_instance_behind_the_camera_is_culled_on_the_cpu() {
+/// `scene()` with `n - 1` more instances of its sphere, behind and beside the camera too.
+fn scene_with_instances(n: u32) -> App {
     let mut app = scene();
-    app.world.spawn((
-        Transform::from_translation([0.0, 0.0, 10.0]),
-        MeshInstance {
-            mesh: 0,
-            material: 0,
-        },
-    ));
+    for i in 1..n {
+        let (x, z) = ((i % 40) as f32 - 20.0, (i / 40) as f32 * 2.0 - 20.0);
+        app.world.spawn((
+            Transform::from_translation([x, 0.0, z]),
+            MeshInstance {
+                mesh: 0,
+                material: 0,
+            },
+        ));
+    }
+    app.update();
+    app
+}
+
+#[test]
+fn the_cpu_records_the_same_frame_for_one_and_for_a_thousand_instances() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut one = scene_with_instances(1);
+    let mut many = scene_with_instances(1000);
+    assert_eq!(stats(&mut many)["instances"], 1000);
+    // The instance buffer grew, so every slot was written.
+    assert_eq!(stats(&mut many)["uploaded_instances"], 1000);
+    one.update();
+    many.update();
+    let (one, many) = (stats(&mut one), stats(&mut many));
+    assert_eq!(many["uploaded_instances"], 0, "nothing changed");
+    assert!(one["commands"].as_u64().unwrap() > 0);
+    assert_eq!(one["commands"], many["commands"]);
+}
+
+#[test]
+fn only_changed_instances_are_uploaded() {
+    let mut app = scene_with_instances(100);
+    let mut moved = vec![];
+    app.world
+        .query::<(luna_ecs::Entity, &MeshInstance)>()
+        .for_each(&mut app.world, |(e, _)| moved.push(e));
+    for &e in &moved[..3] {
+        app.world.get_mut::<Transform>(e).unwrap().translation[1] += 1.0;
+    }
+    app.world.despawn(moved[3]);
     app.update();
     let stats = app.invoke("render.stats", json!({})).unwrap();
-    assert_eq!(stats["instances"], 2);
-    assert_eq!(stats["visible_instances"], 1);
+    assert_eq!(stats["instances"], 99);
+    assert_eq!(stats["uploaded_instances"], 4, "3 moved, 1 removed");
+    // The moved ones once more, now that their previous transform is their current one.
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["uploaded_instances"], 3);
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["uploaded_instances"], 0);
 }
 
 fn live_passes(app: &mut App) -> Vec<String> {
@@ -89,16 +129,37 @@ fn live_passes(app: &mut App) -> Vec<String> {
 #[test]
 fn describe_frame_lists_the_deferred_passes_in_order() {
     let mut app = scene();
-    // A 32 x 24 frame has a 16 x 12 HZB: 5 mips.
+    // A 32 x 24 frame has a 16 x 12 HZB: 5 mips. The 4-subdivision sphere's BVH trees are
+    // single leaves: one traversal level.
     let hzb = |prefix: &'static str| (0..5).map(move |i| format!("{prefix}_{i}"));
-    let expected: Vec<String> = ["clear", "cluster_cull", "finalize_args", "expand", "raster"]
-        .map(String::from)
-        .into_iter()
-        .chain(hzb("hzb"))
-        .chain(["cluster_cull_2", "finalize_args_2", "expand_2", "raster_2"].map(String::from))
-        .chain(hzb("next_hzb"))
-        .chain(["material_resolve", "lighting", "tonemap"].map(String::from))
-        .collect();
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let expected: Vec<String> = names(&[
+        "clear",
+        "instance_cull",
+        "bvh_args_0",
+        "bvh_0",
+        "bvh_args_1",
+        "cluster_cull",
+        "finalize_args",
+        "expand",
+        "raster",
+    ])
+    .into_iter()
+    .chain(hzb("hzb"))
+    .chain(names(&[
+        "instance_args_2",
+        "instance_cull_2",
+        "bvh_2_args_0",
+        "bvh_2_0",
+        "bvh_2_args_1",
+        "cluster_cull_2",
+        "finalize_args_2",
+        "expand_2",
+        "raster_2",
+    ]))
+    .chain(hzb("next_hzb"))
+    .chain(names(&["material_resolve", "lighting", "tonemap"]))
+    .collect();
     assert_eq!(live_passes(&mut app), expected);
 }
 
@@ -112,6 +173,10 @@ fn without_occlusion_culling_the_frame_has_one_cull_and_raster_pass() {
         live_passes(&mut app),
         [
             "clear",
+            "instance_cull",
+            "bvh_args_0",
+            "bvh_0",
+            "bvh_args_1",
             "cluster_cull",
             "finalize_args",
             "expand",
@@ -165,7 +230,10 @@ fn disabling_releases_the_gpu_state_and_enabling_recreates_it_keeping_world_data
     app.update();
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["frames"], 1, "a fresh renderer starts counting again");
-    assert_eq!(stats["visible_instances"], 1, "meshes are uploaded again");
+    assert_eq!(
+        stats["uploaded_instances"], 1,
+        "instances are uploaded again"
+    );
     assert_eq!(
         app.world
             .resource::<RenderSettings>()

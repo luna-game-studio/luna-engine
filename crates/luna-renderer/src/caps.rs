@@ -148,10 +148,15 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::ReadOnly,
                 "Renderer statistics",
                 "Backend, frame time and the last frame's visible instances, clusters and triangles.",
-                "`visible_clusters` / `visible_triangles` come from the GPU cull pass (null where \
-                 readback is unavailable, e.g. in the browser). `dropped_*` count what exceeded \
-                 the per-frame budgets. `occluded_clusters` were in the LOD cut and the frustum \
-                 but hidden behind closer geometry. `error` is the last frame's error, if any.",
+                "`visible_*`, `tested_clusters`, `occluded_*` and `dropped_*` come from the GPU \
+                 cull passes (null where readback is unavailable, e.g. in the browser). \
+                 `visible_instances` passed the GPU instance cull; `tested_clusters` reached the \
+                 cluster test through the BVH traversal; `occluded_instances` / `_nodes` / \
+                 `_clusters` were in the frustum (clusters: and the LOD cut) but hidden behind \
+                 closer geometry; `dropped_*` exceeded the per-frame budgets. \
+                 `uploaded_instances` were written to the GPU this frame (only changed ones), \
+                 `commands` is the frame's recorded command count. `error` is the last frame's \
+                 error, if any.",
             )
         },
         stats,

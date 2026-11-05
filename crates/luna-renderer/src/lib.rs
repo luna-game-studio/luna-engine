@@ -1,13 +1,15 @@
 //! GPU-driven deferred renderer (`luna.renderer`).
 //!
-//! All opaque geometry is drawn as clusters of `luna-vgeo` meshes: a compute pass selects the LOD
-//! cut and frustum-culls clusters, an expand pass lists their triangles, indirect draws write a
-//! visibility buffer (two passes with HZB occlusion culling in between), a compute material resolve rebuilds the G-buffer from it, a compute pass
-//! lights it and a fullscreen pass tonemaps it (or shows a debug view). Each frame is a render
-//! graph.
+//! All opaque geometry is drawn as clusters of `luna-vgeo` meshes, selected on the GPU: compute
+//! passes cull instances, traverse each visible instance's BVH down to the LOD cut and cull its
+//! clusters; an expand pass lists their triangles and indirect draws write a visibility buffer
+//! (two passes with HZB occlusion culling in between). A compute material resolve rebuilds the
+//! G-buffer from it, a compute pass lights it and a fullscreen pass tonemaps it (or shows a debug
+//! view). Each frame is a render graph.
 
 mod caps;
 mod gpu;
+mod instances;
 mod lod;
 mod shaders;
 
@@ -430,13 +432,17 @@ impl Renderer {
             "width": s.width,
             "height": s.height,
             "instances": s.instances,
-            "visible_instances": s.visible_instances,
-            "candidate_clusters": s.candidate_clusters,
+            "uploaded_instances": s.uploaded_instances,
+            "commands": s.commands,
+            "visible_instances": count(|c| c.visible_instances),
             "visible_clusters": count(|c| c.visible_clusters),
             "visible_triangles": count(|c| c.visible_triangles),
             "dropped_clusters": count(|c| c.dropped_clusters),
             "dropped_triangles": count(|c| c.dropped_triangles),
+            "tested_clusters": count(|c| c.tested_clusters),
             "occluded_clusters": count(|c| c.occluded_clusters),
+            "occluded_nodes": count(|c| c.occluded_nodes),
+            "occluded_instances": count(|c| c.occluded_instances),
             "lights": s.lights,
             "error": error,
         })
