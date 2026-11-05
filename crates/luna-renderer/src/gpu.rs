@@ -1,6 +1,8 @@
 //! GPU state of the renderer: pipelines, the global geometry pools, per-frame buffers, and the
 //! render graph of one frame.
 
+use std::sync::{Arc, Mutex};
+
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3, Vec4};
 use luna_ecs::Entity;
@@ -10,11 +12,14 @@ use luna_render_graph::{
 use luna_rhi::*;
 use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 
+use crate::bindless::{Binder, Bindless, Layout};
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes};
+use crate::shaders::{self, Shader, Variant};
+use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
 use crate::{
-    Camera, DirectionalLight, Material, PointLight, RenderAssets, RenderSettings, RendererConfig,
-    Transform,
+    Camera, DirectionalLight, Material, NO_TEXTURE, PointLight, RenderAssets, RenderSettings,
+    RendererConfig, TextureData, Transform,
 };
 
 /// Linear HDR color of pixels no geometry covers.
@@ -27,6 +32,8 @@ const FS: ShaderStages = ShaderStages::FRAGMENT;
 /// The state imported buffers rest in between frames.
 const REST: ResourceState = ResourceState::ShaderRead(ALL_STAGES);
 const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+/// Edge of each layer of the portable path's material texture array; textures are resized to it.
+const LAYER_SIZE: u32 = 1024;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -52,13 +59,15 @@ struct MeshGpu {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
 struct MaterialGpu {
     base_color: [f32; 4],
     emissive: [f32; 3],
     metallic: f32,
     roughness: f32,
-    pad: [f32; 3],
+    base_color_tex: u32,
+    normal_tex: u32,
+    metal_rough_tex: u32,
 }
 
 #[repr(C)]
@@ -150,8 +159,8 @@ struct Buffers {
     args: GpuBuffer,
 }
 
-type Compute = (BindGroupLayoutHandle, ComputePipelineHandle);
-type Render = (BindGroupLayoutHandle, RenderPipelineHandle);
+type Compute = (Layout, ComputePipelineHandle);
+type Render = (Layout, RenderPipelineHandle);
 
 #[derive(Clone, Copy)]
 struct Pipelines {
@@ -223,24 +232,58 @@ fn layout(
     device.create_bind_group_layout(&entries)
 }
 
+/// Which shader variant pipelines are made of; bindless pipelines share the layouts of the global
+/// arrays (group 0) and the pass slot table (group 1).
+#[derive(Clone, Copy)]
+struct Variants {
+    variant: Variant,
+    bindless: Option<(BindGroupLayoutHandle, PipelineLayoutHandle)>,
+}
+
+impl Variants {
+    /// The shader's source, its group 0 layout and its pipeline layout; portable layouts come
+    /// from `kinds`, the bindings of the portable shader.
+    fn layouts(
+        self,
+        device: &mut Device,
+        shader: fn(Variant) -> Shader,
+        stages: ShaderStages,
+        kinds: &[BindingKind],
+    ) -> Result<(ShaderHandle, Layout, PipelineLayoutHandle)> {
+        let shader = shader(self.variant);
+        let module = device.create_shader(&shader.source)?;
+        Ok(match self.bindless {
+            Some((group, pipeline_layout)) => (
+                module,
+                Layout::bindless(group, &shader.arrays),
+                pipeline_layout,
+            ),
+            None => {
+                let bgl = layout(device, stages, kinds)?;
+                let pipeline_layout = device.create_pipeline_layout(&[bgl])?;
+                (module, Layout::portable(bgl), pipeline_layout)
+            }
+        })
+    }
+}
+
 fn compute(
     device: &mut Device,
-    source: &str,
+    variants: Variants,
+    shader: fn(Variant) -> Shader,
     entry: &str,
     kinds: &[BindingKind],
 ) -> Result<Compute> {
-    let shader = device.create_shader(source)?;
-    let bgl = layout(device, CS, kinds)?;
-    let pipeline_layout = device.create_pipeline_layout(&[bgl])?;
+    let (module, layout, pipeline_layout) = variants.layouts(device, shader, CS, kinds)?;
     let pipeline = device.create_compute_pipeline(&ComputePipelineDesc {
         layout: pipeline_layout,
-        compute: ShaderEntry::new(shader, entry),
+        compute: ShaderEntry::new(module, entry),
     })?;
-    Ok((bgl, pipeline))
+    Ok((layout, pipeline))
 }
 
 struct RenderDesc<'s> {
-    source: &'s str,
+    shader: fn(Variant) -> Shader,
     vertex: &'s str,
     fragment: &'s str,
     stages: ShaderStages,
@@ -249,15 +292,14 @@ struct RenderDesc<'s> {
     depth: Option<DepthState>,
 }
 
-fn render(device: &mut Device, d: RenderDesc) -> Result<Render> {
-    let shader = device.create_shader(d.source)?;
-    let bgl = layout(device, d.stages, d.kinds)?;
-    let pipeline_layout = device.create_pipeline_layout(&[bgl])?;
+fn render(device: &mut Device, variants: Variants, d: RenderDesc) -> Result<Render> {
+    let (module, layout, pipeline_layout) =
+        variants.layouts(device, d.shader, d.stages, d.kinds)?;
     let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
         layout: pipeline_layout,
-        vertex: ShaderEntry::new(shader, d.vertex),
+        vertex: ShaderEntry::new(module, d.vertex),
         vertex_buffers: vec![],
-        fragment: Some(ShaderEntry::new(shader, d.fragment)),
+        fragment: Some(ShaderEntry::new(module, d.fragment)),
         color_targets: vec![ColorTarget {
             format: d.target,
             blend: BlendMode::Replace,
@@ -265,12 +307,11 @@ fn render(device: &mut Device, d: RenderDesc) -> Result<Render> {
         primitive: PrimitiveState::default(),
         depth: d.depth,
     })?;
-    Ok((bgl, pipeline))
+    Ok((layout, pipeline))
 }
 
 impl Pipelines {
-    fn new(device: &mut Device) -> Result<Self> {
-        use crate::shaders;
+    fn new(device: &mut Device, v: Variants) -> Result<Self> {
         let hzb = sampled(SampleType::UnfilterableFloat);
         let traverse = [UNIFORM, READ, READ, READ, READ, WRITE, WRITE, WRITE, hzb];
         let cull = [UNIFORM, READ, READ, READ, WRITE, WRITE, WRITE, hzb];
@@ -278,49 +319,54 @@ impl Pipelines {
         let finalize = [UNIFORM, WRITE, WRITE];
         let instance_cull = [UNIFORM, READ, READ, WRITE, WRITE, WRITE, hzb];
         let instance = |device: &mut Device, entry| {
-            compute(device, &shaders::instance_cull(), entry, &instance_cull)
+            compute(device, v, shaders::instance_cull, entry, &instance_cull)
         };
         Ok(Pipelines {
             instance_cull_first: instance(device, "instance_cull_first")?,
             instance_cull_second: instance(device, "instance_cull_second")?,
-            instance_args: compute(device, &shaders::finalize(), "instance_args", &finalize)?,
-            traverse_seeds: compute(device, &shaders::finalize(), "traverse_seeds", &finalize)?,
+            instance_args: compute(device, v, shaders::finalize, "instance_args", &finalize)?,
+            traverse_seeds: compute(device, v, shaders::finalize, "traverse_seeds", &finalize)?,
             traverse_candidates: compute(
                 device,
-                &shaders::finalize(),
+                v,
+                shaders::finalize,
                 "traverse_candidates",
                 &finalize,
             )?,
-            traverse_next: compute(device, &shaders::finalize(), "traverse_next", &finalize)?,
-            traverse_first: compute(device, &shaders::traverse(), "traverse_first", &traverse)?,
-            traverse_second: compute(device, &shaders::traverse(), "traverse_second", &traverse)?,
-            cull_first: compute(device, &shaders::cull(), "cull_first", &cull)?,
-            cull_second: compute(device, &shaders::cull(), "cull_second", &cull)?,
-            finalize_first: compute(device, &shaders::finalize(), "finalize_first", &finalize)?,
-            finalize_second: compute(device, &shaders::finalize(), "finalize_second", &finalize)?,
+            traverse_next: compute(device, v, shaders::finalize, "traverse_next", &finalize)?,
+            traverse_first: compute(device, v, shaders::traverse, "traverse_first", &traverse)?,
+            traverse_second: compute(device, v, shaders::traverse, "traverse_second", &traverse)?,
+            cull_first: compute(device, v, shaders::cull, "cull_first", &cull)?,
+            cull_second: compute(device, v, shaders::cull, "cull_second", &cull)?,
+            finalize_first: compute(device, v, shaders::finalize, "finalize_first", &finalize)?,
+            finalize_second: compute(device, v, shaders::finalize, "finalize_second", &finalize)?,
             expand_first: compute(
                 device,
-                &shaders::expand(),
+                v,
+                shaders::expand,
                 "expand_first",
                 &[UNIFORM, READ, READ, WRITE],
             )?,
             expand_second: compute(
                 device,
-                &shaders::expand(),
+                v,
+                shaders::expand,
                 "expand_second",
                 &[UNIFORM, READ, READ, WRITE],
             )?,
             hzb_from_depth: compute(
                 device,
-                &shaders::hzb_from_depth(),
+                v,
+                shaders::hzb_from_depth,
                 "hzb",
                 &[sampled(SampleType::Depth), hzb_mip],
             )?,
-            hzb_from_mip: compute(device, &shaders::hzb_from_mip(), "hzb", &[hzb, hzb_mip])?,
+            hzb_from_mip: compute(device, v, shaders::hzb_from_mip, "hzb", &[hzb, hzb_mip])?,
             raster: render(
                 device,
+                v,
                 RenderDesc {
-                    source: &shaders::raster(),
+                    shader: shaders::raster,
                     vertex: "raster_vs",
                     fragment: "raster_fs",
                     stages: VS,
@@ -335,7 +381,8 @@ impl Pipelines {
             )?,
             resolve: compute(
                 device,
-                &shaders::resolve(),
+                v,
+                shaders::resolve,
                 "resolve",
                 &[
                     UNIFORM,
@@ -349,11 +396,17 @@ impl Pipelines {
                     storage_texture(TextureFormat::Rgba8Unorm),
                     storage_texture(TextureFormat::Rgba16Float),
                     storage_texture(TextureFormat::Rgba16Float),
+                    BindingKind::SampledTexture {
+                        sample_type: SampleType::Float,
+                        dimension: ViewDimension::D2Array,
+                    },
+                    BindingKind::Sampler(SamplerKind::Filtering),
                 ],
             )?,
             lighting: compute(
                 device,
-                &shaders::lighting(),
+                v,
+                shaders::lighting,
                 "lighting",
                 &[
                     UNIFORM,
@@ -367,8 +420,9 @@ impl Pipelines {
             )?,
             tonemap: render(
                 device,
+                v,
                 RenderDesc {
-                    source: &shaders::tonemap(),
+                    shader: shaders::tonemap,
                     vertex: "fullscreen",
                     fragment: "tonemap",
                     stages: FS,
@@ -394,6 +448,7 @@ impl Pipelines {
 #[derive(Clone, Copy)]
 struct Output {
     texture: TextureHandle,
+    view: TextureViewHandle,
     desc: TextureDesc,
     /// False until the first frame wrote it.
     written: bool,
@@ -443,6 +498,14 @@ impl Hzb {
     }
 }
 
+/// The portable path's material textures: one layer per texture, `LAYER_SIZE` square (1 x 1
+/// while there are none), with mips.
+#[derive(Clone, Copy)]
+struct MaterialArray {
+    texture: TextureHandle,
+    view: TextureViewHandle,
+}
+
 struct Surface {
     handle: SurfaceHandle,
     size: (u32, u32),
@@ -486,14 +549,28 @@ pub(crate) struct FrameStats {
 pub(crate) struct Gpu {
     pub device: Device,
     pool: TransientPool,
+    variants: Variants,
+    binder: Binder,
     pipelines: Pipelines,
     buffers: Buffers,
     meshes: Vec<MeshInfo>,
     /// Height of the tallest BVH tree of any mesh.
     bvh_depth: u32,
-    materials_uploaded: usize,
+    /// What the materials buffer holds; empty before the first upload.
+    materials: Vec<MaterialGpu>,
+    textures_uploaded: usize,
+    /// Bindless: one texture per material texture, at its index in the material array.
+    material_textures: Vec<(TextureHandle, TextureViewHandle)>,
+    /// Portable: every material texture in one array texture.
+    material_array: Option<MaterialArray>,
+    /// Linear, repeating, mipmapped: how material textures are sampled.
+    sampler: SamplerHandle,
     output: Option<Output>,
     hzb: Option<Hzb>,
+    /// Views of the HZB: all mips, then each mip.
+    hzb_views: Vec<TextureViewHandle>,
+    /// The commands the last frame recorded.
+    pub last_commands: Vec<Command>,
     surface: Option<Surface>,
     last_frame: Option<Frame>,
     instances: Instances,
@@ -507,11 +584,41 @@ pub(crate) struct Gpu {
 
 impl Gpu {
     pub fn new(mut device: Device, config: &RendererConfig) -> Result<Self> {
-        let pipelines = Pipelines::new(&mut device)?;
+        let sampler = device.create_sampler(&SamplerDesc {
+            mag_filter: Filter::Linear,
+            min_filter: Filter::Linear,
+            mip_filter: Filter::Linear,
+            address_mode: AddressMode::Repeat,
+            compare: None,
+        })?;
+        let view = GpuBuffer::new(
+            &mut device,
+            size_of::<ViewGpu>() as u64,
+            BufferUsage::UNIFORM,
+        )?;
+        let caps = device.capabilities();
+        let bindless = config.bindless
+            && caps.bindless
+            && caps.limits.max_binding_array_elements >= shaders::MATERIAL_SLOTS;
+        let (variants, binder) = if bindless {
+            let b = Bindless::new(&mut device, view.handle, sampler)?;
+            let variants = Variants {
+                variant: Variant::Bindless,
+                bindless: Some((b.layout, b.pipeline_layout)),
+            };
+            (variants, Binder::Bindless(Arc::new(Mutex::new(b))))
+        } else {
+            let variants = Variants {
+                variant: Variant::Portable,
+                bindless: None,
+            };
+            (variants, Binder::Portable)
+        };
+        let pipelines = Pipelines::new(&mut device, variants)?;
         let storage = BufferUsage::STORAGE;
         let mut buffer = |size, usage| GpuBuffer::new(&mut device, size, usage);
         let buffers = Buffers {
-            view: buffer(size_of::<ViewGpu>() as u64, BufferUsage::UNIFORM)?,
+            view,
             clusters: buffer(0, storage)?,
             groups: buffer(0, storage)?,
             nodes: buffer(0, storage)?,
@@ -523,18 +630,26 @@ impl Gpu {
             lights: buffer(0, storage)?,
             materials: buffer(0, storage)?,
             counters: buffer(128, storage | BufferUsage::COPY_SRC)?,
-            args: buffer(112, storage | BufferUsage::INDIRECT | BufferUsage::COPY_SRC)?,
+            args: buffer(128, storage | BufferUsage::INDIRECT | BufferUsage::COPY_SRC)?,
         };
         Ok(Gpu {
             device,
             pool: TransientPool::default(),
+            variants,
+            binder,
             pipelines,
             buffers,
             meshes: vec![],
             bvh_depth: 0,
-            materials_uploaded: usize::MAX,
+            materials: vec![],
+            textures_uploaded: 0,
+            material_textures: vec![],
+            material_array: None,
+            sampler,
             output: None,
             hzb: None,
+            hzb_views: vec![],
+            last_commands: vec![],
             surface: None,
             last_frame: None,
             instances: Instances::default(),
@@ -547,34 +662,116 @@ impl Gpu {
         })
     }
 
-    /// Re-uploads the geometry pools when meshes were added, and the materials when they changed.
+    /// Bindless: whether passes read their resources from the global binding arrays.
+    pub fn bindless(&self) -> bool {
+        self.variants.variant == Variant::Bindless
+    }
+
+    /// Re-uploads the geometry pools when meshes were added, uploads new textures, and the
+    /// materials when they changed.
     fn sync_assets(&mut self, assets: &RenderAssets) -> Result<()> {
         if assets.meshes().len() != self.meshes.len() {
             self.upload_meshes(assets.meshes())?;
         }
-        if assets.materials().len() != self.materials_uploaded {
-            let default = [Material::default()];
-            let materials = if assets.materials().is_empty() {
-                &default[..]
-            } else {
-                assets.materials()
-            };
-            let gpu: Vec<MaterialGpu> = materials
-                .iter()
-                .map(|m| MaterialGpu {
-                    base_color: m.base_color,
-                    emissive: m.emissive,
-                    metallic: m.metallic,
-                    roughness: m.roughness,
-                    pad: [0.0; 3],
-                })
-                .collect();
+        self.sync_textures(assets.textures())?;
+        let default = [Material::default()];
+        let materials = if assets.materials().is_empty() {
+            &default[..]
+        } else {
+            assets.materials()
+        };
+        let textures = assets.textures().len() as u32;
+        let texture = |t: u32| if t < textures { t } else { NO_TEXTURE };
+        let gpu: Vec<MaterialGpu> = materials
+            .iter()
+            .map(|m| MaterialGpu {
+                base_color: m.base_color,
+                emissive: m.emissive,
+                metallic: m.metallic,
+                roughness: m.roughness,
+                base_color_tex: texture(m.base_color_tex),
+                normal_tex: texture(m.normal_tex),
+                metal_rough_tex: texture(m.metal_rough_tex),
+            })
+            .collect();
+        if gpu != self.materials {
             let b = &mut self.buffers.materials;
             b.write(&mut self.device, bytemuck::cast_slice(&gpu))?;
-            self.materials_uploaded = assets.materials().len();
-            // Instances clamp their material index to the materials that exist.
-            self.instances.invalidate();
+            if gpu.len() != self.materials.len() {
+                // Instances clamp their material index to the materials that exist.
+                self.instances.invalidate();
+            }
+            self.materials = gpu;
         }
+        Ok(())
+    }
+
+    /// Uploads textures added since the last call: bindless, each into its own mipmapped
+    /// texture at its index of the material array; portable, all of them again into one array
+    /// texture with a layer per texture.
+    fn sync_textures(&mut self, textures: &[TextureData]) -> Result<()> {
+        let portable_ready = self.bindless() || self.material_array.is_some();
+        if textures.len() == self.textures_uploaded && portable_ready {
+            return Ok(());
+        }
+        let d = &mut self.device;
+        match &self.binder {
+            Binder::Bindless(bindless) => {
+                for t in &textures[self.textures_uploaded..] {
+                    let levels = mip_chain(t.width, t.height, &t.rgba);
+                    let texture = d.create_texture(&TextureDesc {
+                        mip_count: levels.len() as u32,
+                        ..TextureDesc::d2(
+                            TextureFormat::Rgba8Unorm,
+                            t.width,
+                            t.height,
+                            TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+                        )
+                    })?;
+                    write_levels(d, texture, 0, &levels)?;
+                    ready_for_sampling(d, &[texture])?;
+                    let view = d.create_texture_view(&TextureViewDesc::whole(texture))?;
+                    bindless.lock().unwrap().add_material_texture(d, view)?;
+                    self.material_textures.push((texture, view));
+                }
+            }
+            Binder::Portable => {
+                if let Some(old) = self.material_array.take() {
+                    d.destroy(old.view)?;
+                    d.destroy(old.texture)?;
+                }
+                let size = if textures.is_empty() { 1 } else { LAYER_SIZE };
+                let texture = d.create_texture(&TextureDesc {
+                    depth_or_layers: textures.len().max(1) as u32,
+                    mip_count: 32 - size.leading_zeros(),
+                    ..TextureDesc::d2(
+                        TextureFormat::Rgba8Unorm,
+                        size,
+                        size,
+                        TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+                    )
+                })?;
+                if textures.is_empty() {
+                    write_levels(d, texture, 0, &mip_chain(1, 1, &[255; 4]))?;
+                }
+                for (layer, t) in textures.iter().enumerate() {
+                    let image = if (t.width, t.height) == (size, size) {
+                        t.rgba.clone()
+                    } else {
+                        resize(t.width, t.height, &t.rgba, size, size)
+                    };
+                    write_levels(d, texture, layer as u32, &mip_chain(size, size, &image))?;
+                }
+                ready_for_sampling(d, &[texture])?;
+                let view = d.create_texture_view(&TextureViewDesc {
+                    texture,
+                    dimension: ViewDimension::D2Array,
+                    range: TextureRange::ALL,
+                })?;
+                self.material_array = Some(MaterialArray { texture, view });
+            }
+        }
+        self.textures_uploaded = textures.len();
         Ok(())
     }
 
@@ -646,6 +843,7 @@ impl Gpu {
             return Ok(o);
         }
         if let Some(o) = self.output.take() {
+            self.device.destroy(o.view)?;
             self.device.destroy(o.texture)?;
         }
         let desc = TextureDesc::d2(
@@ -654,8 +852,12 @@ impl Gpu {
             height,
             TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED | TextureUsage::COPY_SRC,
         );
+        let texture = self.device.create_texture(&desc)?;
         let output = Output {
-            texture: self.device.create_texture(&desc)?,
+            texture,
+            view: self
+                .device
+                .create_texture_view(&TextureViewDesc::whole(texture))?,
             desc,
             written: false,
         };
@@ -672,6 +874,9 @@ impl Gpu {
             return Ok(hzb);
         }
         if let Some(hzb) = self.hzb.take() {
+            for view in self.hzb_views.drain(..) {
+                self.device.destroy(view)?;
+            }
             self.device.destroy(hzb.texture)?;
         }
         let desc = TextureDesc {
@@ -689,6 +894,16 @@ impl Gpu {
             written: false,
             valid: false,
         };
+        let ranges =
+            std::iter::once(TextureRange::ALL).chain((0..desc.mip_count).map(TextureRange::mip));
+        for range in ranges {
+            self.hzb_views
+                .push(self.device.create_texture_view(&TextureViewDesc {
+                    texture: hzb.texture,
+                    dimension: ViewDimension::D2,
+                    range,
+                })?);
+        }
         self.hzb = Some(hzb);
         Ok(hzb)
     }
@@ -700,7 +915,10 @@ impl Gpu {
             self.surface = Some(Surface {
                 handle,
                 size: (0, 0),
-                present: (BindGroupLayoutHandle(0), RenderPipelineHandle(0)),
+                present: (
+                    Layout::portable(BindGroupLayoutHandle(0)),
+                    RenderPipelineHandle(0),
+                ),
             });
         }
         let surface = self.surface.as_mut().unwrap();
@@ -719,8 +937,9 @@ impl Gpu {
             );
             surface.present = render(
                 &mut self.device,
+                self.variants,
                 RenderDesc {
-                    source: &crate::shaders::present(),
+                    shader: shaders::present,
                     vertex: "fullscreen",
                     fragment: if srgb {
                         "present_srgb"
@@ -760,8 +979,9 @@ impl Gpu {
         if let Some(window) = &window {
             self.ensure_surface(window, (width, height))?;
         }
-        if let Some(assets) = world.resource::<RenderAssets>() {
-            self.sync_assets(assets)?;
+        match world.resource::<RenderAssets>() {
+            Some(assets) => self.sync_assets(assets)?,
+            None => self.sync_assets(&RenderAssets::default())?,
         }
         let settings = world
             .resource::<RenderSettings>()
@@ -794,7 +1014,7 @@ impl Gpu {
         hzb.valid &= settings.occlusion && cam_entity == self.prev_camera;
 
         // Instance slots: only those that changed are written.
-        let material_count = self.materials_uploaded.max(1) as u32;
+        let material_count = self.materials.len() as u32;
         let dirty = self.instances.sync(world, material_count);
         let instance_bytes = size_of::<crate::instances::InstanceGpu>() as u64;
         let needed = instance_bytes * u64::from(self.instances.slot_count());
@@ -892,6 +1112,9 @@ impl Gpu {
             }
             _ => None,
         };
+        if let Binder::Bindless(b) = &self.binder {
+            b.lock().unwrap().begin_frame(&mut self.device)?;
+        }
         let graph = self.graph(frame, output, hzb, target.map(|(f, p, _)| (f, p)));
         let result = graph
             .compile()
@@ -899,7 +1122,12 @@ impl Gpu {
         if let Some((_, _, surface)) = target {
             self.device.present(surface)?;
         }
-        let commands = result?.commands.len() as u32;
+        let list = result?;
+        if let Binder::Bindless(b) = &self.binder {
+            b.lock().unwrap().end_frame();
+        }
+        let commands = list.commands.len() as u32;
+        self.last_commands = list.commands;
         if let Some(o) = &mut self.output {
             o.written = true;
         }
@@ -1021,6 +1249,19 @@ impl Gpu {
     ) -> RenderGraph<'static> {
         let p = self.pipelines;
         let b = &self.buffers;
+        let binder = &self.binder;
+        let hzb_view = self.hzb_views[0];
+        let mip_views = self.hzb_views[1..].to_vec();
+        let output_view = output.view;
+        // The portable resolve binds the material array texture and its sampler.
+        let material_fetch = match (binder, self.material_array) {
+            (Binder::Portable, Some(a)) => vec![
+                BindingResource::TextureView(a.view),
+                BindingResource::Sampler(self.sampler),
+            ],
+            _ => vec![],
+        };
+        let indirect_count = self.device.capabilities().draw_indirect_count;
         let mut g = RenderGraph::new();
         let view = b.view.import(&mut g, "view");
         let clusters = b.clusters.import(&mut g, "clusters");
@@ -1114,16 +1355,18 @@ impl Gpu {
                 .buffer(visible, Access::StorageWrite(CS))
                 .buffer(counters, Access::StorageWrite(CS))
                 .texture(hzb, Access::Sampled(CS))
-                .record(move |ctx| {
-                    let ids = [view, clusters, groups, instances, work, visible, counters];
-                    let mut res = buffers(ctx, &ids);
-                    res.push(tex(ctx, hzb)?);
-                    let group = bind(ctx, pipeline.0, &res)?;
-                    let buffer = ctx.buffer(args);
-                    ctx.push(Command::SetComputePipeline(pipeline.1));
-                    set_group(ctx, group);
-                    ctx.push(Command::DispatchIndirect { buffer, offset: 32 });
-                    Ok(())
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let ids = [view, clusters, groups, instances, work, visible, counters];
+                        let mut res = buffers(ctx, &ids);
+                        res.push(BindingResource::TextureView(hzb_view));
+                        let buffer = ctx.buffer(args);
+                        ctx.push(Command::SetComputePipeline(pipeline.1));
+                        binder.bind(ctx, pipeline.0, &res)?;
+                        ctx.push(Command::DispatchIndirect { buffer, offset: 32 });
+                        Ok(())
+                    }
                 });
         };
 
@@ -1132,12 +1375,15 @@ impl Gpu {
                 .buffer(view, Access::Uniform(CS))
                 .buffer(counters, Access::StorageWrite(CS))
                 .buffer(args, Access::StorageWrite(CS))
-                .record(move |ctx| {
-                    let group = bind(ctx, pipeline.0, &buffers(ctx, &[view, counters, args]))?;
-                    ctx.push(Command::SetComputePipeline(pipeline.1));
-                    set_group(ctx, group);
-                    ctx.push(Command::Dispatch { x: 1, y: 1, z: 1 });
-                    Ok(())
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let res = buffers(ctx, &[view, counters, args]);
+                        ctx.push(Command::SetComputePipeline(pipeline.1));
+                        binder.bind(ctx, pipeline.0, &res)?;
+                        ctx.push(Command::Dispatch { x: 1, y: 1, z: 1 });
+                        Ok(())
+                    }
                 });
         };
 
@@ -1162,25 +1408,27 @@ impl Gpu {
                     .buffer(work, Access::StorageWrite(CS))
                     .buffer(counters, Access::StorageWrite(CS))
                     .texture(hzb, Access::Sampled(CS))
-                    .record(move |ctx| {
-                        let ids = [
-                            view,
-                            groups,
-                            instances,
-                            nodes,
-                            node_bounds,
-                            node_queue,
-                            work,
-                            counters,
-                        ];
-                        let mut res = buffers(ctx, &ids);
-                        res.push(tex(ctx, hzb)?);
-                        let group = bind(ctx, pipeline.0, &res)?;
-                        let buffer = ctx.buffer(args);
-                        ctx.push(Command::SetComputePipeline(pipeline.1));
-                        set_group(ctx, group);
-                        ctx.push(Command::DispatchIndirect { buffer, offset: 80 });
-                        Ok(())
+                    .record({
+                        let binder = binder.clone();
+                        move |ctx| {
+                            let ids = [
+                                view,
+                                groups,
+                                instances,
+                                nodes,
+                                node_bounds,
+                                node_queue,
+                                work,
+                                counters,
+                            ];
+                            let mut res = buffers(ctx, &ids);
+                            res.push(BindingResource::TextureView(hzb_view));
+                            let buffer = ctx.buffer(args);
+                            ctx.push(Command::SetComputePipeline(pipeline.1));
+                            binder.bind(ctx, pipeline.0, &res)?;
+                            ctx.push(Command::DispatchIndirect { buffer, offset: 80 });
+                            Ok(())
+                        }
                     });
             }
         };
@@ -1199,31 +1447,33 @@ impl Gpu {
                     .buffer(instance_candidates, Access::StorageWrite(CS))
                     .buffer(counters, Access::StorageWrite(CS))
                     .texture(hzb, Access::Sampled(CS))
-                    .record(move |ctx| {
-                        let ids = [
-                            view,
-                            meshes,
-                            instances,
-                            node_queue,
-                            instance_candidates,
-                            counters,
-                        ];
-                        let mut res = buffers(ctx, &ids);
-                        res.push(tex(ctx, hzb)?);
-                        let group = bind(ctx, pipeline.0, &res)?;
-                        let buffer = ctx.buffer(args);
-                        ctx.push(Command::SetComputePipeline(pipeline.1));
-                        set_group(ctx, group);
-                        ctx.push(if second {
-                            Command::DispatchIndirect { buffer, offset: 96 }
-                        } else {
-                            Command::Dispatch {
-                                x: slots.clamp(1, MAX_GROUPS_PER_DIM),
-                                y: slots.div_ceil(MAX_GROUPS_PER_DIM).max(1),
-                                z: 1,
-                            }
-                        });
-                        Ok(())
+                    .record({
+                        let binder = binder.clone();
+                        move |ctx| {
+                            let ids = [
+                                view,
+                                meshes,
+                                instances,
+                                node_queue,
+                                instance_candidates,
+                                counters,
+                            ];
+                            let mut res = buffers(ctx, &ids);
+                            res.push(BindingResource::TextureView(hzb_view));
+                            let buffer = ctx.buffer(args);
+                            ctx.push(Command::SetComputePipeline(pipeline.1));
+                            binder.bind(ctx, pipeline.0, &res)?;
+                            ctx.push(if second {
+                                Command::DispatchIndirect { buffer, offset: 96 }
+                            } else {
+                                Command::Dispatch {
+                                    x: slots.clamp(1, MAX_GROUPS_PER_DIM),
+                                    y: slots.div_ceil(MAX_GROUPS_PER_DIM).max(1),
+                                    z: 1,
+                                }
+                            });
+                            Ok(())
+                        }
                     });
             };
 
@@ -1234,14 +1484,16 @@ impl Gpu {
                 .buffer(counters, Access::StorageRead(CS))
                 .buffer(visible, Access::StorageRead(CS))
                 .buffer(visible_triangles, Access::StorageWrite(CS))
-                .record(move |ctx| {
-                    let ids = [view, counters, visible, visible_triangles];
-                    let group = bind(ctx, pipeline.0, &buffers(ctx, &ids))?;
-                    let buffer = ctx.buffer(args);
-                    ctx.push(Command::SetComputePipeline(pipeline.1));
-                    set_group(ctx, group);
-                    ctx.push(Command::DispatchIndirect { buffer, offset });
-                    Ok(())
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let res = buffers(ctx, &[view, counters, visible, visible_triangles]);
+                        let buffer = ctx.buffer(args);
+                        ctx.push(Command::SetComputePipeline(pipeline.1));
+                        binder.bind(ctx, pipeline.0, &res)?;
+                        ctx.push(Command::DispatchIndirect { buffer, offset });
+                        Ok(())
+                    }
                 });
         };
 
@@ -1266,26 +1518,40 @@ impl Gpu {
                 .buffer(instances, Access::StorageRead(VS))
                 .color_attachment(vis, vis_load, StoreOp::Store)
                 .depth_attachment(depth, depth_load, StoreOp::Store, true)
-                .record(move |ctx| {
-                    let ids = [
-                        view,
-                        visible_triangles,
-                        visible,
-                        clusters,
-                        vertices,
-                        triangles,
-                        instances,
-                    ];
-                    let group = bind(ctx, p.raster.0, &buffers(ctx, &ids))?;
-                    let buffer = ctx.buffer(args);
-                    ctx.push(Command::SetRenderPipeline(p.raster.1));
-                    set_group(ctx, group);
-                    ctx.push(Command::DrawIndirect {
-                        buffer,
-                        offset,
-                        count: 1,
-                    });
-                    Ok(())
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let ids = [
+                            view,
+                            visible_triangles,
+                            visible,
+                            clusters,
+                            vertices,
+                            triangles,
+                            instances,
+                        ];
+                        let res = buffers(ctx, &ids);
+                        let buffer = ctx.buffer(args);
+                        ctx.push(Command::SetRenderPipeline(p.raster.1));
+                        binder.bind(ctx, p.raster.0, &res)?;
+                        // One draw record per raster bin, counted on the GPU where draws can be.
+                        ctx.push(if indirect_count {
+                            Command::DrawIndirectCount {
+                                buffer,
+                                offset,
+                                count_buffer: buffer,
+                                count_offset: if second { 116 } else { 112 },
+                                max_count: 1,
+                            }
+                        } else {
+                            Command::DrawIndirect {
+                                buffer,
+                                offset,
+                                count: 1,
+                            }
+                        });
+                        Ok(())
+                    }
                 });
         };
 
@@ -1301,16 +1567,18 @@ impl Gpu {
                 } else {
                     pass.subresource(hzb, TextureRange::mip(mip - 1), Access::Sampled(CS))
                 };
+                let binder = binder.clone();
+                let views = mip_views.clone();
                 pass.record(move |ctx| {
                     let (src, pipeline) = if mip == 0 {
                         (tex(ctx, depth)?, p.hzb_from_depth)
                     } else {
-                        (mip_view(ctx, hzb, mip - 1)?, p.hzb_from_mip)
+                        let src = BindingResource::TextureView(views[mip as usize - 1]);
+                        (src, p.hzb_from_mip)
                     };
-                    let dst = mip_view(ctx, hzb, mip)?;
-                    let group = bind(ctx, pipeline.0, &[src, dst])?;
+                    let dst = BindingResource::TextureView(views[mip as usize]);
                     ctx.push(Command::SetComputePipeline(pipeline.1));
-                    set_group(ctx, group);
+                    binder.bind(ctx, pipeline.0, &[src, dst])?;
                     ctx.push(Command::Dispatch {
                         x: w.div_ceil(8),
                         y: h.div_ceil(8),
@@ -1353,18 +1621,21 @@ impl Gpu {
             .texture(albedo, Access::StorageWrite(CS))
             .texture(normal, Access::StorageWrite(CS))
             .texture(emissive, Access::StorageWrite(CS))
-            .record(move |ctx| {
-                let ids = [visible, clusters, vertices, triangles, instances, materials];
-                let mut res = vec![BindingResource::whole(ctx.buffer(view)), tex(ctx, vis)?];
-                res.extend(buffers(ctx, &ids));
-                for t in [albedo, normal, emissive] {
-                    res.push(tex(ctx, t)?);
+            .record({
+                let binder = binder.clone();
+                move |ctx| {
+                    let ids = [visible, clusters, vertices, triangles, instances, materials];
+                    let mut res = vec![BindingResource::whole(ctx.buffer(view)), tex(ctx, vis)?];
+                    res.extend(buffers(ctx, &ids));
+                    for t in [albedo, normal, emissive] {
+                        res.push(tex(ctx, t)?);
+                    }
+                    res.extend(material_fetch);
+                    ctx.push(Command::SetComputePipeline(p.resolve.1));
+                    binder.bind(ctx, p.resolve.0, &res)?;
+                    ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
+                    Ok(())
                 }
-                let group = bind(ctx, p.resolve.0, &res)?;
-                ctx.push(Command::SetComputePipeline(p.resolve.1));
-                set_group(ctx, group);
-                ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
-                Ok(())
             });
 
         g.add_pass("lighting", PassKind::Compute)
@@ -1375,18 +1646,20 @@ impl Gpu {
             .texture(emissive, Access::Sampled(CS))
             .buffer(lights, Access::StorageRead(CS))
             .texture(hdr, Access::StorageWrite(CS))
-            .record(move |ctx| {
-                let mut res = vec![BindingResource::whole(ctx.buffer(view))];
-                for t in [depth, albedo, normal, emissive] {
-                    res.push(tex(ctx, t)?);
+            .record({
+                let binder = binder.clone();
+                move |ctx| {
+                    let mut res = vec![BindingResource::whole(ctx.buffer(view))];
+                    for t in [depth, albedo, normal, emissive] {
+                        res.push(tex(ctx, t)?);
+                    }
+                    res.push(BindingResource::whole(ctx.buffer(lights)));
+                    res.push(tex(ctx, hdr)?);
+                    ctx.push(Command::SetComputePipeline(p.lighting.1));
+                    binder.bind(ctx, p.lighting.0, &res)?;
+                    ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
+                    Ok(())
                 }
-                res.push(BindingResource::whole(ctx.buffer(lights)));
-                res.push(tex(ctx, hdr)?);
-                let group = bind(ctx, p.lighting.0, &res)?;
-                ctx.push(Command::SetComputePipeline(p.lighting.1));
-                set_group(ctx, group);
-                ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
-                Ok(())
             });
 
         g.add_pass("tonemap", PassKind::Render)
@@ -1399,17 +1672,19 @@ impl Gpu {
             .buffer(clusters, Access::StorageRead(FS))
             .buffer(groups, Access::StorageRead(FS))
             .color_attachment(out, LoadOp::Clear([0.0; 4]), StoreOp::Store)
-            .record(move |ctx| {
-                let mut res = vec![BindingResource::whole(ctx.buffer(view))];
-                for t in [hdr, albedo, normal, vis] {
-                    res.push(tex(ctx, t)?);
+            .record({
+                let binder = binder.clone();
+                move |ctx| {
+                    let mut res = vec![BindingResource::whole(ctx.buffer(view))];
+                    for t in [hdr, albedo, normal, vis] {
+                        res.push(tex(ctx, t)?);
+                    }
+                    res.extend(buffers(ctx, &[visible, clusters, groups]));
+                    ctx.push(Command::SetRenderPipeline(p.tonemap.1));
+                    binder.bind(ctx, p.tonemap.0, &res)?;
+                    ctx.push(fullscreen());
+                    Ok(())
                 }
-                res.extend(buffers(ctx, &[visible, clusters, groups]));
-                let group = bind(ctx, p.tonemap.0, &res)?;
-                ctx.push(Command::SetRenderPipeline(p.tonemap.1));
-                set_group(ctx, group);
-                ctx.push(fullscreen());
-                Ok(())
             });
 
         if let Some((frame, present)) = surface {
@@ -1429,22 +1704,19 @@ impl Gpu {
             g.add_pass("present", PassKind::Render)
                 .texture(out, Access::Sampled(FS))
                 .color_attachment(swapchain, LoadOp::Clear([0.0; 4]), StoreOp::Store)
-                .record(move |ctx| {
-                    let res = [tex(ctx, out)?];
-                    let group = bind(ctx, present.0, &res)?;
-                    ctx.push(Command::SetRenderPipeline(present.1));
-                    set_group(ctx, group);
-                    ctx.push(fullscreen());
-                    Ok(())
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let res = [BindingResource::TextureView(output_view)];
+                        ctx.push(Command::SetRenderPipeline(present.1));
+                        binder.bind(ctx, present.0, &res)?;
+                        ctx.push(fullscreen());
+                        Ok(())
+                    }
                 });
         }
         g
     }
-}
-
-fn mip_view(ctx: &mut PassContext, id: TextureId, mip: u32) -> Result<BindingResource> {
-    let view = ctx.texture_view(id, ViewDimension::D2, TextureRange::mip(mip))?;
-    Ok(BindingResource::TextureView(view))
 }
 
 fn fullscreen() -> Command {
@@ -1465,30 +1737,6 @@ fn buffers(ctx: &PassContext, ids: &[BufferId]) -> Vec<BindingResource> {
 fn tex(ctx: &mut PassContext, id: luna_render_graph::TextureId) -> Result<BindingResource> {
     let view = ctx.texture_view(id, ViewDimension::D2, TextureRange::ALL)?;
     Ok(BindingResource::TextureView(view))
-}
-
-fn bind(
-    ctx: &mut PassContext,
-    layout: BindGroupLayoutHandle,
-    resources: &[BindingResource],
-) -> Result<BindGroupHandle> {
-    let entries = resources
-        .iter()
-        .enumerate()
-        .map(|(i, resource)| BindGroupEntry {
-            binding: i as u32,
-            resource: resource.clone(),
-        })
-        .collect();
-    ctx.bind_group(&BindGroupDesc { layout, entries })
-}
-
-fn set_group(ctx: &mut PassContext, group: BindGroupHandle) {
-    ctx.push(Command::SetBindGroup {
-        index: 0,
-        group,
-        dynamic_offsets: vec![],
-    });
 }
 
 /// A mesh-space sphere around every cluster's cull sphere.

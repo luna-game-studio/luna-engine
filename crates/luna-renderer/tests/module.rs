@@ -15,6 +15,7 @@ fn config() -> RendererConfig {
         backend: Backend::Null,
         max_visible_clusters: 1024,
         max_visible_triangles: 1 << 16,
+        bindless: true,
     }
 }
 
@@ -257,4 +258,90 @@ fn disabling_releases_the_gpu_state_and_enabling_recreates_it_keeping_world_data
             .lod_threshold_px,
         3.0
     );
+}
+
+#[test]
+fn agents_build_a_textured_material_from_a_checker_texture() {
+    let mut app = scene();
+    let added = app
+        .invoke(
+            "render.add_checker_texture",
+            json!({ "size": 32, "cells": 4, "colors": [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]] }),
+        )
+        .unwrap();
+    assert_eq!(added["texture"], 0);
+    // The next material index adds a material; an existing one is changed.
+    let set = app
+        .invoke(
+            "render.set_material",
+            json!({ "material": 0, "base_color_tex": 0, "roughness": 0.3 }),
+        )
+        .unwrap();
+    assert_eq!(set["material"], 0);
+    app.invoke(
+        "render.set_material",
+        json!({ "material": 0, "metallic": 1.0, "emissive": [0.5, 0.5, 0.5] }),
+    )
+    .unwrap();
+    let assets = app.world.resource::<RenderAssets>().unwrap();
+    let texture = &assets.textures()[0];
+    assert_eq!((texture.width, texture.height), (32, 32));
+    assert_eq!(&texture.rgba[..4], &[255, 0, 0, 255]);
+    assert_eq!(
+        &texture.rgba[8 * 4..][..4],
+        &[0, 0, 255, 255],
+        "the next cell"
+    );
+    assert_eq!(
+        assets.materials(),
+        &[Material {
+            base_color_tex: 0,
+            roughness: 0.3,
+            metallic: 1.0,
+            emissive: [0.5; 3],
+            ..Material::default()
+        }]
+    );
+    app.invoke(
+        "render.set_material",
+        json!({ "material": 0, "base_color_tex": null }),
+    )
+    .unwrap();
+    let assets = app.world.resource::<RenderAssets>().unwrap();
+    assert_eq!(assets.materials()[0].base_color_tex, NO_TEXTURE);
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["error"], json!(null));
+    assert_eq!(
+        stats["bindless"],
+        json!(false),
+        "the null backend has no binding arrays"
+    );
+}
+
+#[test]
+fn invalid_textures_and_materials_are_rejected() {
+    let mut app = scene();
+    for args in [
+        json!({ "size": 0 }),
+        json!({ "size": 5000 }),
+        json!({ "colors": [[1.0, 0.0, 0.0]] }),
+        json!({ "colors": [[1.0, 0.0], [0.0, 0.0, 1.0]] }),
+    ] {
+        let result = app.invoke("render.add_checker_texture", args.clone());
+        assert!(result.is_err(), "{args}");
+    }
+    for args in [
+        json!({ "material": 1 }),
+        json!({ "material": 0, "base_color_tex": 0 }),
+        json!({ "material": 0, "roughness": "rough" }),
+        json!({ "material": 0, "base_color": [1.0] }),
+    ] {
+        assert!(
+            app.invoke("render.set_material", args.clone()).is_err(),
+            "{args}"
+        );
+    }
+    let assets = app.world.resource::<RenderAssets>().unwrap();
+    assert!(assets.materials().is_empty() && assets.textures().is_empty());
 }

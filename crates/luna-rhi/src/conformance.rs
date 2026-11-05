@@ -433,7 +433,11 @@ pub fn draw_indirect_pulls_vertices_from_storage(device: &mut Device) {
         }
     });
     assert_eq!(drawn, [0, 255, 0, 255], "drawn by the first argument block");
-    assert_eq!(culled, [0, 0, 0, 255], "the zero-vertex block draws nothing");
+    assert_eq!(
+        culled,
+        [0, 0, 0, 255],
+        "the zero-vertex block draws nothing"
+    );
 }
 
 /// `DrawIndirectCount` draws as many argument blocks as the count word in a buffer says, up to
@@ -454,8 +458,16 @@ pub fn draw_indirect_count_reads_the_draw_count_from_a_buffer(device: &mut Devic
             max_count: 2,
         }
     });
-    assert_eq!(drawn, [0, 255, 0, 255], "the first block is within the count");
-    assert_eq!(skipped, [0, 0, 0, 255], "the second block is past the count");
+    assert_eq!(
+        drawn,
+        [0, 255, 0, 255],
+        "the first block is within the count"
+    );
+    assert_eq!(
+        skipped,
+        [0, 0, 0, 255],
+        "the second block is past the count"
+    );
 }
 
 /// Draws green with `draw` over indirect arguments `args`, pulling vertices 0..3 (the top-right
@@ -481,7 +493,11 @@ fn draw_halves(
         )
         .unwrap();
     let args_size = 4 * args_words.len() as u64;
-    let args = buffer(device, args_size, BufferUsage::INDIRECT | BufferUsage::COPY_DST);
+    let args = buffer(
+        device,
+        args_size,
+        BufferUsage::INDIRECT | BufferUsage::COPY_DST,
+    );
     device.write_buffer(args, 0, &bytes(args_words)).unwrap();
 
     let (layout, group) = bind_buffers(

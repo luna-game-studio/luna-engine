@@ -1,10 +1,16 @@
-//! Offscreen frames on real GPUs, read back and checked. Each test runs on wgpu and, when built
-//! with the `vulkan` feature, on the Vulkan backend; without an adapter it prints a skip message.
+//! Offscreen frames on real GPUs, read back and checked. Each test runs on wgpu, wgpu with binding
+//! arrays and, when built with the `vulkan` feature, on the Vulkan backend; without an adapter it
+//! prints a skip message. Vulkan validation errors (when the layer is installed) fail the test
+//! that caused them.
 #![cfg(not(target_arch = "wasm32"))]
+
+use std::sync::{Mutex, MutexGuard};
 
 use glam::Vec3;
 use luna_app::{App, ModuleError};
+use luna_platform::log;
 use luna_renderer::*;
+use luna_rhi::Command;
 use luna_vgeo::{VgMesh, builder, select_cut};
 use serde_json::json;
 
@@ -12,15 +18,51 @@ const SIZE: u32 = 96;
 const FOV: f32 = 1.6;
 const NEAR: f32 = 0.05;
 
-/// Serializes the tests: devices created and dropped on parallel threads crash inside the
-/// Vulkan loader when wgpu names objects.
-fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    GPU.lock().unwrap_or_else(|e| e.into_inner())
+static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Collects error-level log records: the Vulkan backend reports validation errors through them.
+struct ErrorLog;
+
+impl log::Log for ErrorLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Error
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("{}: {}", record.level(), record.args());
+            ERRORS.lock().unwrap().push(record.args().to_string());
+        }
+    }
+    fn flush(&self) {}
 }
 
+static LOGGER: ErrorLog = ErrorLog;
+
+/// Held by each test: serializes them (devices created and dropped on parallel threads crash
+/// inside the Vulkan loader when wgpu names objects) and fails a passing test that logged errors.
+struct OneAtATime(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+impl Drop for OneAtATime {
+    fn drop(&mut self) {
+        let errors = std::mem::take(&mut *ERRORS.lock().unwrap());
+        if !std::thread::panicking() {
+            assert!(errors.is_empty(), "errors were logged: {errors:#?}");
+        }
+    }
+}
+
+fn one_at_a_time() -> OneAtATime {
+    static GPU: Mutex<()> = Mutex::new(());
+    let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Error));
+    let guard = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    ERRORS.lock().unwrap().clear();
+    OneAtATime(guard)
+}
+
+/// Plain wgpu (the portable path), wgpu with binding arrays and Vulkan (the bindless path where
+/// the adapter has them).
 fn backends() -> Vec<Backend> {
-    let mut b = vec![Backend::WebGpu];
+    let mut b = vec![Backend::WebGpu, Backend::WebGpuExtended];
     if cfg!(feature = "vulkan") {
         b.push(Backend::Vulkan);
     }
@@ -46,6 +88,11 @@ fn scene(backend: Backend, distance: f32, light: [f32; 3]) -> Option<App> {
 
 /// An empty App with the renderer drawing `size`² offscreen; `None` without a device.
 fn new_app(backend: Backend, size: u32) -> Option<App> {
+    new_app_with(backend, size, true)
+}
+
+/// `new_app`, on the bindless path only when `bindless` and the device has binding arrays.
+fn new_app_with(backend: Backend, size: u32, bindless: bool) -> Option<App> {
     let mut app = App::new();
     let config = RendererConfig {
         target: Target::Offscreen {
@@ -53,6 +100,7 @@ fn new_app(backend: Backend, size: u32) -> Option<App> {
             height: size,
         },
         backend,
+        bindless,
         ..RendererConfig::default()
     };
     match app.add_module(RendererModule::new(config)) {
@@ -73,14 +121,27 @@ fn scene_with(
     distance: f32,
     light: [f32; 3],
 ) -> Option<App> {
-    let mut app = new_app(backend, size)?;
-    let assets = app.world.resource_mut::<RenderAssets>().unwrap();
-    let mesh = assets.add_mesh(mesh);
-    let material = assets.add_material(Material {
+    let material = Material {
         base_color: [0.9, 0.2, 0.2, 1.0],
         roughness: 0.6,
         ..Material::default()
-    });
+    };
+    let app = new_app(backend, size)?;
+    Some(scene_in(app, mesh, material, instance, distance, light))
+}
+
+/// `scene_with` in `app`, drawing the instance with `material`.
+fn scene_in(
+    mut app: App,
+    mesh: VgMesh,
+    material: Material,
+    instance: Transform,
+    distance: f32,
+    light: [f32; 3],
+) -> App {
+    let assets = app.world.resource_mut::<RenderAssets>().unwrap();
+    let mesh = assets.add_mesh(mesh);
+    let material = assets.add_material(material);
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, distance]),
         Camera {
@@ -96,7 +157,7 @@ fn scene_with(
         illuminance: 3.0,
     },));
     app.update();
-    Some(app)
+    app
 }
 
 fn frame(app: &mut App) -> Image {
@@ -533,5 +594,205 @@ fn occlusion_culling_skips_the_back_of_a_sphere_without_changing_the_image() {
             "{backend:?}"
         );
         assert!(image_on == image_off, "{backend:?}");
+    }
+}
+
+/// The bindless backends and whether their device has binding arrays here.
+fn bindless_backends() -> Vec<Backend> {
+    backends()
+        .into_iter()
+        .filter(|&b| b != Backend::WebGpu)
+        .collect()
+}
+
+/// The lit sphere of `scene`, on the bindless path or not. `None` without a device, or when the
+/// bindless path was asked for and the device has no binding arrays.
+fn lit_sphere(backend: Backend, bindless: bool) -> Option<App> {
+    let material = Material {
+        base_color: [0.9, 0.2, 0.2, 1.0],
+        roughness: 0.6,
+        ..Material::default()
+    };
+    let app = new_app_with(backend, SIZE, bindless)?;
+    let mut app = scene_in(
+        app,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        3.0,
+        [0.0, 0.0, -1.0],
+    );
+    if stats(&mut app)["bindless"] != json!(bindless) {
+        println!("skipping {backend:?}: no binding arrays");
+        return None;
+    }
+    Some(app)
+}
+
+#[test]
+fn the_bindless_path_renders_the_lit_sphere_like_the_portable_path() {
+    let _gpu = one_at_a_time();
+    for backend in bindless_backends() {
+        let (Some(mut bindless), Some(mut portable)) =
+            (lit_sphere(backend, true), lit_sphere(backend, false))
+        else {
+            continue;
+        };
+        let (a, b) = (frame(&mut bindless), frame(&mut portable));
+        let diffs: Vec<u8> = a
+            .rgba
+            .iter()
+            .zip(&b.rgba)
+            .map(|(x, y)| x.abs_diff(*y))
+            .collect();
+        let differing = diffs.chunks(4).filter(|p| p.iter().any(|&d| d > 0)).count();
+        let max = diffs.iter().copied().max().unwrap();
+        println!(
+            "{backend:?}: {differing} of {} pixels differ, by at most {max}",
+            SIZE * SIZE
+        );
+        assert!(max <= 1, "{backend:?}: max channel difference {max}");
+        assert!(differing <= 4, "{backend:?}: {differing} pixels differ");
+    }
+}
+
+/// The commands between each pass's begin and end.
+fn passes(commands: &[Command]) -> Vec<&[Command]> {
+    let mut passes = vec![];
+    let mut start = None;
+    for (i, c) in commands.iter().enumerate() {
+        match c {
+            Command::BeginRenderPass(_) | Command::BeginComputePass(_) => start = Some(i),
+            Command::EndRenderPass | Command::EndComputePass => {
+                passes.push(&commands[start.take().unwrap()..i]);
+            }
+            _ => {}
+        }
+    }
+    passes
+}
+
+#[test]
+fn on_the_bindless_path_each_pass_binds_group_0_once_and_vulkan_binds_one_global_group() {
+    let _gpu = one_at_a_time();
+    for backend in bindless_backends() {
+        let Some(mut app) = lit_sphere(backend, true) else {
+            continue;
+        };
+        app.update();
+        let renderer = app.world.resource::<Renderer>().unwrap();
+        let commands = renderer.last_commands();
+        let mut groups = vec![];
+        for pass in passes(commands) {
+            let sets: Vec<_> = pass
+                .iter()
+                .filter_map(|c| match c {
+                    Command::SetBindGroup { index, group, .. } => Some((*index, *group)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                sets.iter().map(|s| s.0).collect::<Vec<_>>(),
+                [0, 1],
+                "{backend:?}: group 0 (the arrays), then group 1 (the pass's slots)"
+            );
+            groups.push(sets[0].1);
+        }
+        groups.dedup();
+        println!(
+            "{backend:?}: {} passes, {} distinct group 0 bind groups",
+            passes(commands).len(),
+            groups.len()
+        );
+        if backend == Backend::Vulkan {
+            assert_eq!(groups.len(), 1, "one global group for every pass");
+        }
+    }
+}
+
+#[test]
+fn every_path_records_the_same_frame_for_one_and_for_a_hundred_instances() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        for bindless in [false, true] {
+            let Some(mut app) = lit_sphere(backend, bindless) else {
+                continue;
+            };
+            app.update();
+            let one = stats(&mut app)["commands"].clone();
+            for i in 1..100 {
+                let (x, y) = ((i % 10) as f32 - 5.0, (i / 10) as f32 - 5.0);
+                app.world.spawn((
+                    Transform::from_translation([x * 2.0, y * 2.0, -4.0]),
+                    MeshInstance {
+                        mesh: 0,
+                        material: 0,
+                    },
+                ));
+            }
+            app.update();
+            app.update();
+            let many = stats(&mut app);
+            assert_eq!(many["instances"], 100);
+            assert_eq!(one, many["commands"], "{backend:?}, bindless {bindless}");
+        }
+    }
+}
+
+/// Where the point of the unit sphere with texture coordinates `uv` on its +Z cube face shows,
+/// seen from `scene`'s camera at distance 3.
+fn pixel_of(u: f32, v: f32) -> (u32, u32) {
+    let p = Vec3::new(2.0 * u - 1.0, 2.0 * v - 1.0, 1.0).normalize();
+    let scale = 1.0 / (FOV / 2.0).tan();
+    let ndc = (p.x / (3.0 - p.z) * scale, p.y / (3.0 - p.z) * scale);
+    let x = (ndc.0 * 0.5 + 0.5) * SIZE as f32;
+    let y = (0.5 - ndc.1 * 0.5) * SIZE as f32;
+    (x as u32, y as u32)
+}
+
+#[test]
+fn a_checker_textured_sphere_shows_both_checker_colors_on_every_path() {
+    let _gpu = one_at_a_time();
+    let (red, blue) = ([230, 40, 40, 255], [40, 60, 230, 255]);
+    let mut paths = vec![(Backend::WebGpu, false), (Backend::WebGpuExtended, true)];
+    if cfg!(feature = "vulkan") {
+        paths.extend([(Backend::Vulkan, true), (Backend::Vulkan, false)]);
+    }
+    for (backend, bindless) in paths {
+        let Some(mut app) = new_app_with(backend, SIZE, bindless) else {
+            continue;
+        };
+        let assets = app.world.resource_mut::<RenderAssets>().unwrap();
+        // 4 x 4 cells over each cube face of the sphere.
+        let texture = assets.add_texture(64, 64, checker(64, 4, [red, blue]));
+        let material = Material {
+            base_color: [1.0; 4],
+            base_color_tex: texture,
+            ..Material::default()
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        if stats(&mut app)["bindless"] != json!(bindless) {
+            println!("skipping {backend:?}: no binding arrays");
+            continue;
+        }
+        app.invoke("render.set_debug_view", json!({ "view": "albedo" }))
+            .unwrap();
+        app.update();
+        let image = frame(&mut app);
+        // Cell (1, 2) is the second color, cell (2, 2) the first.
+        let (bx, by) = pixel_of(0.375, 0.625);
+        let (rx, ry) = pixel_of(0.625, 0.625);
+        let (b, r) = (image.pixel(bx, by), image.pixel(rx, ry));
+        println!("{backend:?}, bindless {bindless}: {b:?} at ({bx}, {by}), {r:?} at ({rx}, {ry})");
+        let close = |p: [u8; 4], q: [u8; 4]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 12);
+        assert!(close(b, blue), "{backend:?}, bindless {bindless}: {b:?}");
+        assert!(close(r, red), "{backend:?}, bindless {bindless}: {r:?}");
     }
 }
