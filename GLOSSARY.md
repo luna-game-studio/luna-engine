@@ -93,6 +93,17 @@ _Avoid_: Caps (in prose), feature set
 **Render Graph**:
 A per-frame description of passes and the resources they read and write, from which order and synchronization are derived.
 
+**Pass**:
+One node of the Render Graph: a render, compute or transfer step that declares its resource accesses and records commands.
+_Avoid_: Node, job
+
+**Transient Resource**:
+A buffer or texture the Render Graph allocates for one frame from a pool; its contents start undefined.
+
+**Imported Resource**:
+A buffer or texture that outlives the frame (swapchain image, GPU scene buffers), handed to the Render Graph with its initial and final states.
+_Avoid_: External resource, persistent resource
+
 **Cluster**:
 A small patch of up to 128 triangles, the unit of culling and LOD selection in virtual geometry.
 _Avoid_: Meshlet (except when quoting other engines)
