@@ -1,0 +1,53 @@
+# ECS core (`luna-ecs`)
+
+Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetype.md`. Requirements R2.1–R2.4.
+
+## Entities
+
+- `Entity` is a `u64`: low 32 bits index, high 32 bits generation. Generations start at 1, so the bit pattern `0` is never a live entity (`LUNA_NULL_ENTITY` in C, `Option<Entity>` niche through `NonZeroU64`).
+- Despawn bumps the slot's generation and pushes the index on a free list. Spawn pops the free list first.
+- An entity location table maps `index -> {generation, table, row}`.
+
+## Components
+
+- A component is POD: `Copy + Send + Sync + 'static`, no drop, no pointers into other memory. Every component has a `ComponentDesc { name, size, align, fields }`. `fields` lists `{name, offset, kind, count}` with `kind` from a closed set of scalar kinds (`u8..u64`, `i8..i64`, `f32`, `f64`, `bool`, `entity`). The descriptor is what C, hot modules and scripts see; it also drives reflection and layout migration.
+- Components are identified by their stable **name**, never by `TypeId`. Registering a name a second time with an identical descriptor returns the existing `ComponentId`; a different layout is `EcsError::LayoutMismatch`.
+- Rust components are declared with the `component!` macro, which emits `#[repr(C)]`, `Clone + Copy`, and a `Component` impl whose descriptor is computed with `offset_of!`. The default name is `<crate>::<Type>`.
+- `align` is at most 16. Larger alignment is rejected at registration (columns are stored in 16-byte aligned blocks). Zero-sized components (tags) are allowed.
+
+## Storage
+
+- One **table** per sorted set of component ids. A table holds the entity list and one column per component.
+- A column is a 16-byte aligned byte buffer plus a `u32` changed tick per row.
+- Removing a row is swap-remove (memcpy of the last row). Moving an entity between tables copies the shared columns.
+- Each table caches `add` / `remove` edges (`ComponentId -> TableId`) filled on first use; a `HashMap<sorted ids, TableId>` finds tables the first time.
+
+## Change ticks
+
+- The world has a `u32` change tick. Every query run and every direct write (`insert`, `get_mut`, raw writes) takes a fresh tick.
+- A query term with write access stamps the changed tick of every row it hands out (the closure might write through the reference, and C/script writes cannot be intercepted).
+- `Changed<T>` matches rows whose tick is newer than the query's last run, compared wrap-safely (`tick.wrapping_sub(last) as i32 > 0`).
+
+## Queries
+
+- `QueryDesc { reads, writes, with, without, changed }` over `ComponentId` is the single query engine. A term may not be both read and written (`EcsError::AccessConflict` at build time).
+- Typed queries build a `QueryDesc` from a tuple of `&T`, `&mut T` and `Entity`, plus filters `.with::<T>()`, `.without::<T>()`, `.changed::<T>()`.
+- `QueryState` caches matched tables and scans only tables created since its last run.
+- Iteration: `for_each`, `for_each_chunk` (whole column slices), `par_for_each`, `par_for_each_chunk`, and raw chunk variants that hand out `RawChunk { entities, columns: [*mut u8], len }` for the C ABI.
+
+## Multithreading (R2.3)
+
+- Systems run one after another; a system has `&mut World`.
+- Inside a system, `par_for_each*` splits the matched rows into **row ranges** and processes them on rayon's pool. Chunk size: `clamp(ceil(largest_table / (threads * 4)), 256, 16384)`. Large tables are cut into chunk-sized ranges; whole small tables become one range each.
+- Ranges are disjoint, so each task gets disjoint `&mut [T]` slices. Closures are `Fn + Send + Sync`.
+- On wasm32 (no threads) and with one thread the same code runs serially.
+- Structural changes during iteration go to a per-chunk `Commands` buffer (boxed `FnOnce(&mut World) + Send`). After the parallel loop the buffers are applied in chunk order, so the result does not depend on the thread count.
+
+## Resources and schedule
+
+- Resources are typed singletons (`insert_resource`, `resource`, `resource_mut`) for Rust code. Resources visible through the ABI are components on a named singleton entity (handled in `luna-app`).
+- `Schedule` holds systems in fixed stages: `Startup` (runs once), `First`, `PreUpdate`, `Update`, `PostUpdate`, `Render`, `Last`. Within a stage systems run in insertion order. A system is `Box<dyn FnMut(&mut World) + Send>` with a name. `add_system` returns a `SystemId`; `remove_system(id)` removes it (used when a module is disabled or unloaded).
+
+## Out of v1
+
+Sparse-set storage, relationships, observers, per-row added ticks, entity reservation from worker threads (commands cannot return the id of a spawned entity yet), freeing empty tables.

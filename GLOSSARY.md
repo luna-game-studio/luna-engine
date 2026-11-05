@@ -1,0 +1,85 @@
+# luna-engine
+
+A Rust game engine for native (Vulkan) and the browser (WebGPU), built on an archetype ECS, modular and hot-pluggable, operable by agents through MCP.
+
+## ECS
+
+**World**:
+The container of all entities, components, resources and the schedule of one running game.
+_Avoid_: Scene, registry
+
+**Entity**:
+A 64-bit id (index + generation) naming a row of components in the World.
+_Avoid_: Object, actor, handle
+
+**Component**:
+A named POD value type with a layout descriptor, stored per entity.
+_Avoid_: Property, attribute
+
+**Component Descriptor**:
+The name, size, alignment and field list that describe a Component's layout to Rust, C, hot modules and scripts.
+_Avoid_: Type info, schema
+
+**Table**:
+The storage for all entities that have exactly the same set of Components, one column per Component.
+_Avoid_: Archetype (when meaning the storage), chunk
+
+**Chunk**:
+A contiguous range of rows of one Table handed to a single task during iteration.
+_Avoid_: Batch, block
+
+**System**:
+A function run by the Schedule with exclusive access to the World.
+
+**Resource**:
+A singleton value owned by the World rather than by an Entity.
+
+## Modules
+
+**Module**:
+A unit of engine functionality with a manifest, dependencies and a lifecycle; it registers Components, Systems and Capabilities and owns them.
+_Avoid_: Subsystem, feature, plugin (for a single unit)
+
+**Plugin**:
+A named set of Modules that is enabled or disabled together.
+_Avoid_: Package, bundle
+
+**Static Module**:
+A Module compiled into the engine binary; it can be disabled and re-enabled while running.
+
+**Hot Module**:
+A Module loaded from a file at runtime (native dynamic library or wasm) through the Host API; it can be loaded, unloaded and reloaded while running.
+_Avoid_: DLL plugin, mod
+
+**Host API**:
+The versioned C function table through which a Hot Module reaches the engine.
+
+## Agent access
+
+**Capability**:
+A named, schema-described operation a Module exposes to agents, invoked with JSON arguments.
+_Avoid_: Tool (reserved for the four MCP tools), command, endpoint
+
+**Capability Catalog**:
+The set of Capabilities currently registered by enabled Modules.
+
+**MCP Bridge**:
+The native process that speaks MCP to the agent and forwards Capability invocations to a running engine.
+
+## Rendering
+
+**RHI**:
+The engine's graphics API over the Vulkan and WebGPU backends.
+
+**Render Graph**:
+A per-frame description of passes and the resources they read and write, from which order and synchronization are derived.
+
+**Cluster**:
+A small patch of up to 128 triangles, the unit of culling and LOD selection in virtual geometry.
+_Avoid_: Meshlet (except when quoting other engines)
+
+**Cluster Group**:
+A set of adjacent Clusters simplified together to produce the next coarser LOD level.
+
+**Visibility Buffer**:
+A screen-sized 32-bit target holding the visible cluster and triangle per pixel, resolved into material data later.
