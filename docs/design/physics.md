@@ -637,25 +637,25 @@ What the soft bodies II ticket (P19) added: soft bodies colliding with rigid bod
   - The shape holds a copy of the positions, not the live vertices: positions changed through `vertices_mut()` reach queries at the next update.
   - Colliding bodies are sorted by id before use.
   - Rigid body velocity changes are applied serially after all soft bodies, in body id order.
-- **Known gaps**: none in the ticket's scope. Soft body capabilities and C interface are #51.
+- **Known gaps**: none in the ticket's scope. Soft body capabilities and the C interface came with #51 (see the advanced feature exposure notes).
 
 ## ECS integration (`luna.physics`)
 
 - POD components:
-  - `RigidBody`: shape handle, motion type, motion quality, mass, friction, restitution, layer, gravity factor, damping, allowed DOFs, sensor flag, …
-  - `PhysicsBody`: the `BodyId` written by the module.
-  - `Velocity`: linear and angular, read and written.
-  - Plus small components for characters and vehicles.
-- Shapes live in a `PhysicsShapes` resource and are referenced by a `u32` handle.
+  - `RigidBody`: shape handle, motion type, motion quality, mass, friction, restitution, layer, gravity factor, damping, allowed DOFs, sensor flag, collision group, step overrides;
+  - `PhysicsBody`: the `BodyId` written by the module;
+  - `Velocity`: linear and angular, read and written;
+  - one entity per constraint (`PhysicsJoint`), character (`Character`, `CharacterInput`, `CharacterState`), vehicle (`Vehicle`, `VehicleInput`, `VehicleState` on the chassis), soft body (`SoftBody`), ragdoll (`Ragdoll` on the root, `RagdollPart` per body) and groom (`PhysicsHair`, module `luna.physics_hair`); despawning the entity removes the object.
+- Shapes live in a `PhysicsShapes` resource and are referenced by a `u32` handle; collision group filters in `PhysicsGroupFilters`; the layers in `PhysicsLayers`, which `physics.layer.set` changes at runtime.
 - Systems:
-  - **sync-in** (`Stage::PreUpdate`): creates bodies for new `RigidBody` entities in batches, removes despawned ones, and turns kinematic `Transform` changes into `move_kinematic`;
-  - **step** (`Stage::Update`, fixed timestep with an accumulator and collision sub-steps);
-  - **sync-out**: writes `Transform` and `Velocity` of active dynamic bodies, using row-range parallelism.
-- On disable, the module saves the world state into a `PhysicsSnapshot` resource. On enable, it restores the snapshot, so a disable/enable or reload continues the simulation exactly (rule 2 of `docs/design/modules.md`).
+  - **sync-in** (`Stage::PreUpdate`): creates bodies for new `RigidBody` entities in batches, removes despawned ones and the objects of despawned entities, applies joint `enabled`, character and vehicle input, and turns kinematic `Transform` changes into `move_kinematic`;
+  - **step** (`Stage::Update`, fixed timestep with an accumulator and collision sub-steps; characters and ragdoll drives update around each fixed step); the hair module's update runs after it;
+  - **sync-out** (`Stage::PostUpdate`): writes `Transform` and `Velocity` of awake bodies, soft body poses and the character and vehicle state components.
+- On disable, the module saves the world (bodies, soft bodies, constraints as values) into a `PhysicsSnapshot` resource. On enable, it restores the snapshot, so a disable/enable or reload continues the simulation exactly (rule 2 of `docs/design/modules.md`); see the advanced feature exposure notes.
 - Capabilities:
-  - read-only: `physics.stats`, `physics.raycast`, `physics.shape_cast`, `physics.overlap`, `physics.get_body`;
-  - mutating: `physics.add_body`, `physics.remove_body`, `physics.apply_impulse`, `physics.set_velocity`, `physics.set_gravity`, `physics.settings`, `physics.save_state`, `physics.restore_state`, `physics.debug_draw`;
-  - plus character, vehicle and ragdoll capabilities in their slices.
+  - read-only: `physics.stats`, `physics.raycast`, `physics.shape_cast`, `physics.overlap`, `physics.get_body`, `physics.layer.get`, and `get`/`list` of each group;
+  - mutating: `physics.create_body`, `physics.remove_body`, `physics.apply_impulse`, `physics.set_velocity`, `physics.set_gravity`, `physics.set_settings`, `physics.pause`, `physics.step`, `physics.save_state`, `physics.restore_state`, `physics.layer.set`, `physics.group_filter.create`, `physics.debug_draw` (debug rendering ticket);
+  - grouped: `physics.constraint.*`, `physics.character.*`, `physics.vehicle.*`, `physics.soft.*`, `physics.ragdoll.*`, `physics.hair.*`.
 
 ## Implementation tasks (map tickets)
 
@@ -727,11 +727,10 @@ What the hair ticket (P21) built: Jolt master's hair system, with the simulation
   - Compound children are culled by their bounds, not by an oriented box test.
   - WGSL `round` rounds half to even.
 - **Known gaps**:
-  - No MCP capability or C API: neither the `luna.physics` module nor `luna-capi` owns a compute device yet.
-  - No ECS integration and no save/restore of a hair instance's simulation state.
+  - MCP capabilities, C API and ECS integration came with the module `luna.physics_hair` (see the advanced feature exposure notes); a hair instance's simulation state is still not saved or restored.
   - No render-positions format converter. (`Hair::draw` came with the debug rendering ticket.)
   - Only convex hulls collide (as in Jolt).
-  - `read_back_gpu_state` blocks, so it is native only. On wasm32, read the buffers through the renderer instead.
+  - `read_back_gpu_state` blocks, so it is native only. On wasm32, read the buffers with `Device::read_buffer_async` (what `luna.physics_hair` does).
   - Not ported: Jolt's LOD and wind (not in Jolt master's hair either).
 
 ## Implementation notes: object streams
@@ -784,5 +783,54 @@ What the debug rendering ticket (P20) built: Jolt's debug renderer and every `Dr
   - The overlay ignores `CastShadow` (it draws no shadows) and text is never depth tested.
 - **Known gaps**:
   - Not ported: the flags Jolt draws during the step (`ContactConstraintManager::sDrawContactPoint`, supporting faces, contact point reduction, `sDrawContactManifolds` during the step, linear cast draws, `NarrowPhaseQuery` debug draws), `CharacterVirtual`'s in-update traces (walk stairs, stick to floor, constraint planes per iteration) and the GJK/EPA debug builders.
-  - The module draws only the world: characters, ragdolls, skeletons and hair are not ECS objects yet, so they are drawn by calling their `draw` directly.
+  - The module draws the world, virtual characters (`characters`, on by default) and ragdoll skeletons (`skeletons`, off by default; added with the advanced feature exposure ticket). Hair is not drawn: `Hair::draw` reads the blocking `read_back_gpu_state`, and `luna.physics_hair` only reads render positions back asynchronously.
   - Immediate overlay items are cleared by the render system only; with the renderer disabled and debug drawing on they accumulate in `DebugDraw`.
+
+## Implementation notes: advanced feature exposure
+
+What the ticket "Physics: MCP capabilities and C API for advanced features" (R6.1, R6.4, R7.1, R9.4) built: constraints, characters, vehicles, soft bodies, ragdolls and hair as ECS objects of `luna.physics` (hair: the new module `luna.physics_hair`), each with `physics.<group>.*` capabilities, `luna_physics_*` C functions and a demo scene, plus collision layers and group filters changed at runtime.
+
+- **Every object is an entity.** Module data (`Physics::objects`) maps the entity to the live object (constraint ids, `CharacterVirtual`/`Character`, vehicle constraint and step listener, `Ragdoll`, soft body id). Despawning the entity removes the object at the next sync-in; removing a body first removes every constraint touching it, and then joints and vehicles that lost a body despawn too. Bodies the module creates for these objects (ragdoll parts, the rigid character's body, the virtual character's inner body, soft bodies) are in the body → entity map, so queries and `physics.get_body` report their entity, but they are not `RigidBody` entities.
+- **POD components** (names `luna-physics-module::<Type>`):
+
+  | Component | On | Fields |
+  |---|---|---|
+  | `PhysicsJoint` | constraint entity | `body1`, `body2` (entity bits, 0 = world), `kind` (index of `JOINT_TYPES`), `enabled` (edit to toggle) |
+  | `Character` | character | `kind` (0 virtual, 1 rigid), `shape`, `layer` |
+  | `CharacterInput` | character | `velocity` (desired, m/s), `jump` (m/s, used up when on ground) |
+  | `CharacterState` | character | `ground_state` (0 on ground, 1 steep, 2 not supported, 3 in air), `ground_entity`, `ground_normal`, `ground_velocity`, `velocity`, `contacts` |
+  | `Vehicle` / `VehicleInput` / `VehicleState` | chassis (a `RigidBody` entity) | `kind` (car, motorcycle, tank), `wheels`; `forward`, `right`, `brake`, `hand_brake`; `engine_rpm`, `gear`, `speed`, `wheels_in_contact` |
+  | `SoftBody` | soft body | `preset`, `vertices`, `faces`, `pinned`; `Transform` follows the body |
+  | `Ragdoll` / `RagdollPart` | root / each part | `parts`; `ragdoll` (root entity), `joint` (skeleton index), `shape` |
+  | `PhysicsHair` | head (any entity) | `strands`, `segments`, `length`, `radius` |
+- **Disable/enable and save/restore.** The byte `PhysicsSnapshot` now also stores soft bodies (a tag per body, then `SoftBodyCreationSettings::save_with_children`) and takes every constraint out of the world as a value in list order; restore re-adds them, remaps the ids in the module data (`Ragdoll::from_parts`), re-adds vehicle step listeners in creation order and re-applies vertex pins changed at runtime, then restores the world state. Characters stay live objects in the module data; `physics.save_state` appends their state to the world's. A test runs one of everything 30 frames, disables and re-enables the module, runs 30 more and compares every `Transform`, the cloth vertices and character states bit for bit with an uninterrupted run; another rewinds them with `physics.restore_state`. Hair restarts from its modeled pose after a disable/enable.
+- **Capabilities.** Capability ids may now have a group: `<area>.<group>.<name>` (`luna-app`'s check accepts two or three segments). Every new capability has a schema, examples run by `check_capabilities` against a fixture (`tests/caps.rs`: balls 0 and 1, hinge 2, character 3, car 4, human ragdoll 5 with parts 6–17, cloth 18; `tests/hair.rs`: a head 0) and links here.
+
+  | Id | What |
+  |---|---|
+  | `physics.constraint.create` | `{type, body1?, body2, settings}`: all 12 types (`point`, `distance`, `fixed`, `hinge`, `slider`, `cone`, `swing_twist`, `six_dof`, `path`, `gear`, `rack_and_pinion`, `pulley`), Jolt's settings fields in JSON (world space by default; unknown keys are errors); `gear` and `rack_and_pinion` name the hinge/slider joint entities they couple |
+  | `physics.constraint.remove` / `.set_enabled` / `.set_motor` / `.get` / `.list` | remove; turn on/off; motor state (`off`, `velocity`, `position`) and targets per axis; type, bodies, enabled, motor state and last step's lambdas |
+  | `physics.character.create` / `.move` / `.get` / `.remove` | virtual (default) or rigid character with shape, mass, slope, step, stick-to-floor settings; per-frame `velocity` and `jump`; ground state, contacts, velocity |
+  | `physics.vehicle.create` / `.drive` / `.get` / `.remove` | car, motorcycle or tank (Jolt's sample settings, overridable); driver input; rpm, gear, speed, wheel contacts and poses |
+  | `physics.soft.create` / `.pin` / `.get` / `.remove` | cloth (pinned corners/edge), rope (Cosserat rods), pressurized sphere, cube, or explicit vertices and faces; pin/unpin vertices; counts, bounds, lowest point, volume, positions |
+  | `physics.ragdoll.create` / `.set_pose` / `.activate` / `.get` / `.remove` | Jolt's 12-part human (swing twist joints, motors) or custom parts; pose by teleport, kinematics or motors from `turns` around joint points; wake; parts and drive mode |
+  | `physics.layer.get` / `physics.layer.set` | the object layers and colliding pairs; replace them, or `enable`/`disable` one pair |
+  | `physics.group_filter.create` | a `GroupFilterTable` with disabled sub group pairs → handle for `group_filter` |
+  | `physics.hair.create` / `.get` / `.remove` (`luna.physics_hair`) | strands on a sphere around an entity or a new kinematic head; counts, simulated or why not, frames, bounds, lowest tip, positions |
+- **Runtime layers.** `layers::set_layers` validates the new `PhysicsLayers` like `Physics::with_layers`, refuses (changing nothing) when a body would sit in a layer that no longer exists or no longer allows its motion type, then rebuilds the world through the snapshot round trip with the new layer tables, wakes the moving bodies (what held them may no longer collide) and stores the layers as the `PhysicsLayers` resource. `add_group_filter` registers a `GroupFilterTable` in `PhysicsGroupFilters`.
+- **Hair module.** `luna.physics_hair` (`PhysicsHairModule`, depends on `luna.physics` and `luna.renderer`) builds a groom per `PhysicsHair` entity on the renderer's device: Fibonacci roots on the sphere above 20% below its equator, strands straight outward, all simulated, no global pose, full gravity, bend compliance 1e-4. Its `Update` system (after the physics step) moves the hair to the entity's `Transform`, runs `Hair::update` against the physics world (the default head is a kinematic convex hull body, which hair collides with) and keeps one asynchronous read back of the render positions in flight. `luna-rhi` gained `Backend::read_buffer_async` → `PendingRead` and `Backend::poll`: wgpu copies into a staging buffer and maps it (a browser task delivers it on wasm32, `poll` natively); other backends read at once. On the null backend or before the device exists the hair is not simulated and `physics.hair.get` says why.
+- **C API** (`crates/luna-capi/src/physics_objects.rs`): settings go in as the JSON objects of the capabilities, per-frame data as structs and arrays.
+  - `luna_physics_remove` (any physics object), `luna_physics_constraint_create` / `_set_enabled` / `_set_motor` / `_get` / `_list`.
+  - `luna_physics_character_create` / `_move` / `_state` (`LunaPhysicsCharacterState`).
+  - `luna_physics_vehicle_create` / `_drive` / `_state` (`LunaPhysicsVehicleState`).
+  - `luna_physics_soft_create` / `_pin` / `_get` / `_vertices` (world space positions into a caller array).
+  - `luna_physics_ragdoll_create` / `_set_pose` / `_activate` / `_get`.
+  - `luna_physics_set_layers`, `luna_physics_get_layers`, `luna_physics_add_group_filter`.
+  - `luna_physics_hair_add_module` (adds a 1 x 1 offscreen renderer on the first GPU when there is no renderer), `luna_physics_hair_create`, `luna_physics_hair_get`.
+  - `LunaPhysicsBodyDesc` gained `layer` (plus one; 0 = default), `allowed_dofs` (0 = all), `group_filter` (handle plus one; 0 = none), `group_id`, `sub_group_id` and the two step overrides, so a zeroed desc keeps the old meaning.
+- **Demo.** `luna_demo.draw_bodies` also draws ragdoll parts and characters from their shapes; shapes other than box, sphere, capsule and cylinder get a sphere (convex hulls) or box over their bounds. The new `luna_demo.draw_extras` (`PostUpdate`) keeps a pool of entities that draw soft body edges and hair strands as thin boxes and vehicle wheels as flattened spheres; this works unchanged on every backend. `crates/luna-demo/scripts/advanced_scene.json` lists the capability calls of the advanced scene (a 5-link chain on a hinge, a walking character, a cloth, a car driving in circles, a tipped human ragdoll, a head with 128 strands); `tests/demo.rs`, `mcp_smoke.py` and `browser_smoke.py` build it.
+- **`luna-physics` API added**: `Character::from_body` (wrap an existing body after a rebuild) and `Ragdoll::from_parts`.
+- **Tests**: `crates/luna-physics-module/tests/constraints.rs`, `characters.rs`, `vehicles.rs`, `soft_bodies.rs`, `ragdolls.rs`, `layers.rs`, `continuity.rs`, `hair.rs` (GPU; skipped without an adapter), `caps.rs`; `crates/luna-capi/tests/physics_objects.rs` and `tests/c/smoke.c`; `luna-rhi`'s `async_readback_after_submitted_work` conformance check on null, wgpu and Vulkan.
+- **Known gaps**:
+  - A hair's running simulation state is not saved: disabling the module or restoring a physics state restarts or keeps it.
+  - Hair is drawn from CPU read backs a frame or more late, as thin boxes; the renderer has no strand pipeline.

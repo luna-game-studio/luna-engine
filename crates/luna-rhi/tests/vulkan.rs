@@ -252,3 +252,8 @@ fn host_transfers_check_usage_and_bounds() {
         );
     });
 }
+
+#[test]
+fn async_readback() {
+    on_gpu(conformance::async_readback_after_submitted_work);
+}

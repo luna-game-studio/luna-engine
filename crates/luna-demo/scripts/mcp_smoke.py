@@ -4,9 +4,12 @@
 Starts `luna-mcp` on a free port, starts `luna-demo` pointed at it, then speaks MCP over the
 bridge's stdio: `luna_search` for the body-dropping capability, `luna_invoke` of
 `physics.create_body` (a box and a ball dropped into the scene), `render.stats`, `physics.stats`,
-`render.screenshot`, `physics.debug_draw` with a second screenshot, and `platform.exit`. Fails
-unless the demo connects, renders frames without error, the dropped bodies exist, the screenshot
-shows more than sky, the debug overlay draws, and the demo exits when asked.
+`render.screenshot`, `physics.debug_draw` with a second screenshot, then builds the advanced
+physics scene (`advanced_scene.json`: a jointed chain, a walking character, a cloth, a car, a
+ragdoll and GPU hair), checks each object moves and screenshots it and the hair, then
+`platform.exit`. Fails unless the demo connects, renders frames without error, the dropped bodies
+exist, the screenshot shows more than sky, the debug overlay draws, the advanced objects behave,
+and the demo exits when asked.
 
     python3 crates/luna-demo/scripts/mcp_smoke.py [--features vulkan] [--out target/demo-smoke]
 
@@ -95,6 +98,78 @@ def non_sky_fraction(path):
     pixels = list(img.get_flattened_data() if hasattr(img, "get_flattened_data") else img.getdata())
     off = sum(1 for p in pixels if sum(abs(a - b) for a, b in zip(p, sky)) > 24)
     return off / len(pixels)
+
+
+SCENE = Path(__file__).resolve().parent / "advanced_scene.json"
+
+
+def build_advanced_scene(bridge):
+    """Runs the steps of advanced_scene.json through `luna_invoke`; returns the named entities."""
+    named = {}
+    for step in json.loads(SCENE.read_text())["steps"]:
+        args = json.dumps(step["args"])
+        for name, entity in named.items():
+            args = args.replace(f'"${name}"', str(entity))
+        err, body = bridge.invoke(step["call"], json.loads(args))
+        if err:
+            raise RuntimeError(f"{step['call']}: {body}")
+        if "as" in step:
+            named[step["as"]] = body["entity"]
+    return named
+
+
+def check_advanced_scene(bridge, named, gpu_hair=True):
+    """Reads back every object of the advanced scene; fails unless each moves as it should."""
+    found = {}
+    err, link = bridge.invoke("physics.get_body", {"entity": named["link4"]})
+    found["chain_tip_y"] = round(link["position"][1], 2)
+    if err or link["position"][1] > 3.5:
+        raise RuntimeError(f"the chain did not swing down: {link}")
+    err, pivot = bridge.invoke("physics.constraint.get", {"entity": named["pivot"]})
+    if err or pivot.get("type") != "hinge":
+        raise RuntimeError(f"physics.constraint.get: {pivot}")
+    err, walker = bridge.invoke("physics.character.get", {"entity": named["walker"]})
+    found["walker"] = {"ground": walker.get("ground_state"), "z": round(walker["position"][2], 2)}
+    if err or walker["position"][2] > 9.3 or walker.get("ground_state") != "on_ground":
+        raise RuntimeError(f"the character did not walk: {walker}")
+    err, cloth = bridge.invoke("physics.soft.get", {"entity": named["cloth"]})
+    found["cloth_lowest"] = round(cloth["lowest"], 2)
+    if err or cloth["lowest"] > 2.95:
+        raise RuntimeError(f"the cloth does not sag: {cloth}")
+    err, car = bridge.invoke("physics.vehicle.get", {"entity": named["car"]})
+    found["car"] = {"speed": round(car["speed"], 2), "wheels": car["wheels_in_contact"]}
+    if err or car["wheels_in_contact"] < 3 or abs(car["speed"]) < 0.5:
+        raise RuntimeError(f"the car is not driving: {car}")
+    err, doll = bridge.invoke("physics.ragdoll.get", {"entity": named["ragdoll"]})
+    found["ragdoll_top"] = round(doll["bounds_max"][1], 2)
+    if err or doll["bounds_max"][1] > 1.2:
+        raise RuntimeError(f"the ragdoll is still standing: {doll}")
+    err, hair = bridge.invoke("physics.hair.get", {"entity": named["head"]})
+    found["hair"] = {k: hair.get(k) for k in ("simulated", "frames", "lowest_tip", "reason")}
+    if err or (gpu_hair and not (hair.get("simulated") and hair.get("lowest_tip", 9) < 1.6)):
+        raise RuntimeError(f"the hair does not hang: {hair}")
+    return found
+
+
+def look_at(bridge, eye, target):
+    """Replaces the active camera with one at `eye` looking at `target`."""
+    import math
+
+    err, cams = bridge.invoke("ecs.query", {"components": ["luna-renderer::Camera"]})
+    for e in cams.get("entities", []):
+        bridge.invoke("ecs.despawn", {"entity": e})
+    d = [t - e for t, e in zip(target, eye)]
+    n = math.sqrt(sum(c * c for c in d))
+    d = [c / n for c in d]
+    yaw, pitch = math.atan2(-d[0], -d[2]), math.asin(d[1])
+    sy, cy, sx, cx = math.sin(yaw / 2), math.cos(yaw / 2), math.sin(pitch / 2), math.cos(pitch / 2)
+    camera = {
+        "luna-renderer::Transform": {"translation": eye, "rotation": [cy * sx, sy * cx, -sy * sx, cy * cx], "scale": [1, 1, 1]},
+        "luna-renderer::Camera": {"fov_y": 0.9, "near": 0.05, "active": 1},
+    }
+    err, body = bridge.invoke("ecs.spawn", {"components": camera})
+    if err:
+        raise RuntimeError(f"ecs.spawn camera: {body}")
 
 
 def debug_draw(bridge, shot, screenshot=None):
@@ -212,6 +287,22 @@ def main():
             raise RuntimeError(f"the screenshot is (almost) only sky: {shot}")
 
         report["debug_draw"] = debug_draw(bridge, out / f"{label}-debug-draw.png")
+
+        # The chain, character, cloth, car, ragdoll and hair, seen from the start, then the hair.
+        named = build_advanced_scene(bridge)
+        time.sleep(args.seconds)
+        report["advanced"] = check_advanced_scene(bridge, named)
+        for name, eye, target in [
+            ("advanced", [0.0, 4.0, 17.0], [0.5, 1.5, 8.5]),
+            ("hair", [1.5, 1.75, 11.6], [1.5, 1.5, 10.5]),
+        ]:
+            look_at(bridge, eye, target)
+            time.sleep(0.5)
+            path = (out / f"{label}-{name}.png").resolve()
+            err, body = bridge.invoke("render.screenshot", {"path": str(path)})
+            if err:
+                raise RuntimeError(f"render.screenshot: {body}")
+            report[f"{name}_screenshot"] = str(path)
 
         err, body = bridge.invoke("platform.exit")
         report["exit"] = body

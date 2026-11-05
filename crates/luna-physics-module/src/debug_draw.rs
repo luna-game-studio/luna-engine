@@ -1,5 +1,6 @@
 //! Physics debug drawing through the renderer's overlay: each frame the enabled parts of the
-//! world (bodies, constraints, contacts, broadphase) are drawn into `luna_renderer::DebugDraw`.
+//! world (bodies, constraints, contacts, broadphase), virtual characters and ragdoll skeletons are
+//! drawn into `luna_renderer::DebugDraw`.
 
 use std::sync::{Arc, Mutex};
 
@@ -9,8 +10,10 @@ use luna_physics::debug::{
     Batch, BodyDrawSettings, CastShadow, Color, CullMode, DebugGeometryCache, DebugRenderer,
     DebugTriangle, DebugVertex, DrawMode, GeometryRef, ShapeColor, SoftBodyConstraintColor,
 };
+use luna_physics::debug::{CharacterVirtualDrawSettings, SkeletonPoseDrawSettings};
 use luna_physics::geometry::AABox;
 use luna_physics::math::{Affine3A, RVec3, Vec3A, to_vec3a};
+use luna_physics::skeleton::SkeletonPose;
 use luna_renderer::{Camera, DebugBatchId, DebugCull, DebugDraw, DebugDrawVertex, Transform};
 use serde_json::{Map, Value, json};
 
@@ -29,6 +32,10 @@ pub struct PhysicsDebugSettings {
     pub contacts: bool,
     /// The bounds of the broadphase tree nodes.
     pub broad_phase: bool,
+    /// Virtual characters' shapes, colored by ground state (rigid characters are bodies).
+    pub characters: bool,
+    /// The pose of every ragdoll as a skeleton.
+    pub skeletons: bool,
     /// Hide what is behind scene geometry (text is always on top).
     pub depth_test: bool,
 }
@@ -46,6 +53,8 @@ impl Default for PhysicsDebugSettings {
             constraint_reference_frames: false,
             contacts: false,
             broad_phase: false,
+            characters: true,
+            skeletons: false,
             depth_test: true,
         }
     }
@@ -230,6 +239,24 @@ pub fn debug_draw(world: &mut World) {
     if s.broad_phase {
         w.draw_broad_phase(&mut r, false);
     }
+    if s.characters {
+        for c in physics.objects.characters.values() {
+            if let crate::character::Kind::Virtual(v) = &c.kind {
+                v.draw(&CharacterVirtualDrawSettings::default(), &mut r);
+            }
+        }
+    }
+    if s.skeletons {
+        for o in physics.objects.ragdolls.values() {
+            let mut pose = SkeletonPose::new(o.ragdoll.settings().skeleton.clone());
+            o.ragdoll.get_pose(w, &mut pose);
+            pose.draw(
+                &SkeletonPoseDrawSettings::default(),
+                &mut r,
+                &Affine3A::IDENTITY,
+            );
+        }
+    }
     r.next_frame();
     for id in state.released.lock().unwrap().drain(..) {
         draw.destroy_batch(id);
@@ -301,6 +328,8 @@ const FLAGS: &[Flag] = &[
     }),
     ("contacts", |s| &mut s.contacts),
     ("broad_phase", |s| &mut s.broad_phase),
+    ("characters", |s| &mut s.characters),
+    ("skeletons", |s| &mut s.skeletons),
     ("depth_test", |s| &mut s.depth_test),
 ];
 
