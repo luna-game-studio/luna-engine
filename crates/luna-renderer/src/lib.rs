@@ -258,6 +258,9 @@ pub struct RenderSettings {
     pub lod_threshold_px: f32,
     /// Two-pass occlusion culling against a depth pyramid (HZB). Never changes the image.
     pub occlusion: bool,
+    /// Culls clusters whose normal cone faces away from the eye and back-facing triangles.
+    /// Does not change the image of closed meshes.
+    pub backface_culling: bool,
 }
 
 impl Default for RenderSettings {
@@ -266,6 +269,7 @@ impl Default for RenderSettings {
             debug_view: DebugView::Lit,
             lod_threshold_px: 1.0,
             occlusion: true,
+            backface_culling: true,
         }
     }
 }
@@ -551,6 +555,7 @@ impl Renderer {
             "occluded_clusters": count(|c| c.occluded_clusters),
             "occluded_nodes": count(|c| c.occluded_nodes),
             "occluded_instances": count(|c| c.occluded_instances),
+            "backfacing_clusters": count(|c| c.backfacing_clusters),
             "lights": s.lights,
             "error": error,
         })
