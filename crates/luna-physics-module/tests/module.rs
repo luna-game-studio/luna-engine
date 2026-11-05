@@ -242,3 +242,49 @@ fn a_rigid_body_with_an_unknown_shape_gets_no_body() {
     assert_eq!(app.world.get::<PhysicsBody>(e).unwrap().id, 0);
     assert_eq!(stat(&mut app, "bodies"), 0);
 }
+
+fn translations(app: &App, entities: &[Entity]) -> Vec<[f32; 3]> {
+    entities
+        .iter()
+        .map(|&e| app.world.get::<Transform>(e).unwrap().translation)
+        .collect()
+}
+
+#[test]
+fn restoring_a_saved_state_rolls_bodies_and_entities_back_and_replays_exactly() {
+    let mut app = app();
+    ground(&mut app);
+    let balls: Vec<Entity> = (0..4)
+        .map(|i| ball(&mut app, [0.3 * i as f32, 1.0 + 1.1 * i as f32, 0.0]))
+        .collect();
+    run(&mut app, 20);
+    let at_save = translations(&app, &balls);
+    let saved = luna_physics_module::save_state(&app.world).unwrap();
+    let replay = |app: &mut App| {
+        (0..40)
+            .map(|_| {
+                app.update();
+                translations(app, &balls)
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = replay(&mut app);
+    assert_ne!(translations(&app, &balls), at_save);
+
+    luna_physics_module::restore_state(&mut app.world, &saved).unwrap();
+    assert_eq!(translations(&app, &balls), at_save);
+    assert_eq!(replay(&mut app), first);
+}
+
+#[test]
+fn restoring_a_state_fails_when_its_bodies_are_gone() {
+    let mut app = app();
+    ground(&mut app);
+    let b = ball(&mut app, [0.0, 2.0, 0.0]);
+    run(&mut app, 2);
+    let saved = luna_physics_module::save_state(&app.world).unwrap();
+    app.world.despawn(b);
+    app.update();
+    assert!(luna_physics_module::restore_state(&mut app.world, &saved).is_err());
+    assert!(luna_physics_module::restore_state(&mut app.world, &saved[..3]).is_err());
+}

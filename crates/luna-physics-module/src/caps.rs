@@ -7,8 +7,8 @@ use luna_renderer::Transform;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    LAYER_MOVING, LAYER_NON_MOVING, MotionType, Physics, RigidBody, ShapeDesc, Velocity,
-    apply_impulse, remove_body, spawn_body, sync_in, sync_out,
+    LAYER_MOVING, LAYER_NON_MOVING, MotionType, Physics, PhysicsSavedStates, RigidBody, ShapeDesc,
+    Velocity, apply_impulse, remove_body, restore_state, save_state, spawn_body, sync_in, sync_out,
 };
 
 fn physics(app: &mut App) -> Result<&mut Physics, CapError> {
@@ -374,6 +374,46 @@ fn step(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({ "steps": n, "total_steps": total }))
 }
 
+fn state_name(args: &Value) -> Result<String, CapError> {
+    match args.get("name") {
+        None => Ok("default".into()),
+        Some(v) => v
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| invalid("`name` must be a non-empty string")),
+    }
+}
+
+fn save(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let name = state_name(&args)?;
+    physics(app)?;
+    sync_in(&mut app.world);
+    let data = save_state(&app.world).map_err(CapError::Failed)?;
+    let (bytes, steps) = (data.len(), physics(app)?.steps());
+    let saved = &mut app
+        .world
+        .resource_mut::<PhysicsSavedStates>()
+        .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))?
+        .0;
+    saved.insert(name.clone(), data);
+    let names: Vec<&String> = saved.keys().collect();
+    Ok(json!({ "name": name, "bytes": bytes, "steps": steps, "saved": names }))
+}
+
+fn restore(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let name = state_name(&args)?;
+    physics(app)?;
+    let data = app
+        .world
+        .resource::<PhysicsSavedStates>()
+        .and_then(|s| s.0.get(&name))
+        .cloned()
+        .ok_or_else(|| invalid(format!("no state saved as `{name}`")))?;
+    restore_state(&mut app.world, &data).map_err(CapError::Failed)?;
+    Ok(json!({ "name": name, "bytes": data.len() }))
+}
+
 fn desc(
     id: &str,
     effects: Effects,
@@ -664,5 +704,42 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         step,
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            keywords: vec!["physics".into(), "snapshot".into(), "checkpoint".into(), "rollback".into(), "save".into()],
+            input_schema: json!({"type": "object", "properties": {"name": {"type": "string", "default": "default", "description": "Slot to save into; an existing slot is replaced."}}}),
+            output_schema: Some(json!({"type": "object", "properties": {"name": {"type": "string"}, "bytes": {"type": "integer"}, "steps": {"type": "integer"}, "saved": {"type": "array", "items": {"type": "string"}}}})),
+            examples: vec![Example::new(json!({"name": "before_throw"}), "checkpoint the simulation")],
+            ..desc(
+                "physics.save_state",
+                Effects::Mutating,
+                "Save physics state",
+                "Save the simulation state under a name, for physics.restore_state.",
+                "Saves every body's pose, velocity and sleep state, the contact cache (so warm \
+                 starting resumes exactly) and the gravity, but not settings or the set of \
+                 bodies. Slots live in the World while the app runs; `saved` lists them.",
+            )
+        },
+        save,
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            keywords: vec!["physics".into(), "snapshot".into(), "rollback".into(), "rewind".into(), "load".into()],
+            input_schema: json!({"type": "object", "properties": {"name": {"type": "string", "default": "default"}}}),
+            output_schema: Some(json!({"type": "object", "properties": {"name": {"type": "string"}, "bytes": {"type": "integer"}}})),
+            examples: vec![Example::new(json!({"name": "before_throw"}), "roll back to the checkpoint")],
+            ..desc(
+                "physics.restore_state",
+                Effects::Mutating,
+                "Restore physics state",
+                "Roll the simulation back to a state saved by physics.save_state.",
+                "Bodies get their saved pose, velocity and sleep state, and the entities' \
+                 `Transform` and `Velocity` follow; stepping again from there repeats the \
+                 simulation bit for bit. Fails for an unknown name, or when a saved body was \
+                 removed since (bodies added since keep their state).",
+            )
+        },
+        restore,
     )
 }

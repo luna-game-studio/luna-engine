@@ -59,6 +59,12 @@ fn physics_capabilities_pass_the_capability_check() {
     let fixture = || {
         let mut app = app();
         ball(&mut app, [0.0, 2.0, 0.0]);
+        // The state the restore example rolls back to.
+        invoke(
+            &mut app,
+            "physics.save_state",
+            json!({"name": "before_throw"}),
+        );
         app
     };
     check_capabilities(fixture, "luna.physics").unwrap();
@@ -273,4 +279,28 @@ fn pause_stops_time_and_step_advances_by_fixed_steps() {
     invoke(&mut app, "physics.pause", json!({"paused": false}));
     run(&mut app, 1);
     assert!(translation(&app, b)[1] < y);
+}
+
+#[test]
+fn save_state_and_restore_state_roll_the_simulation_back_by_name() {
+    let mut app = app();
+    ground(&mut app);
+    let b = ball(&mut app, [0.0, 5.0, 0.0]);
+    run(&mut app, 5);
+    let saved = invoke(&mut app, "physics.save_state", json!({"name": "before"}));
+    assert_eq!(saved["name"], "before");
+    assert!(saved["bytes"].as_u64().unwrap() > 0);
+    let at_save = translation(&app, b);
+    run(&mut app, 30);
+    assert_ne!(translation(&app, b), at_save);
+    let restored = invoke(&mut app, "physics.restore_state", json!({"name": "before"}));
+    assert_eq!(restored["name"], "before");
+    assert_eq!(translation(&app, b), at_save);
+    // The default name.
+    invoke(&mut app, "physics.save_state", json!({}));
+    invoke(&mut app, "physics.restore_state", json!({}));
+    assert!(
+        app.invoke("physics.restore_state", json!({"name": "nope"}))
+            .is_err()
+    );
 }

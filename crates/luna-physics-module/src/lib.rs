@@ -34,6 +34,7 @@ use luna_physics::shape::{
     BoxShape, BoxShapeSettings, CapsuleShape, CapsuleShapeSettings, CylinderShape,
     CylinderShapeSettings, ShapeRef, ShapeSettings, SphereShape, SphereShapeSettings,
 };
+use luna_physics::state::{StateRecorder, StateRecorderState};
 use luna_physics::world::PhysicsWorld;
 use luna_platform::{Instant, Time, log};
 use luna_renderer::Transform;
@@ -560,6 +561,48 @@ pub fn apply_impulse(
     Ok(*world.get::<Velocity>(entity).unwrap())
 }
 
+/// States saved by `physics.save_state`, by name. World data: it survives the module being
+/// disabled.
+#[derive(Default)]
+pub struct PhysicsSavedStates(pub BTreeMap<String, Vec<u8>>);
+
+/// The simulation state of the running module (every body's pose, velocity and sleep state, the
+/// contact cache, constraints and gravity) as bytes for [`restore_state`].
+pub fn save_state(world: &World) -> Result<Vec<u8>, String> {
+    let physics = world
+        .resource::<Physics>()
+        .ok_or("luna.physics is not running")?;
+    let mut recorder = StateRecorder::new();
+    physics
+        .world
+        .save_state(&mut recorder, StateRecorderState::ALL, None);
+    Ok(recorder.into_data())
+}
+
+/// Rolls the simulation back to a state from [`save_state`] and writes every body's pose and
+/// velocity into its entity. Fails, possibly halfway, when the data is cut off or names a body
+/// that no longer exists; bodies created since keep their state.
+pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
+    if world.resource::<Physics>().is_none() {
+        return Err("luna.physics is not running".into());
+    }
+    sync_in(world);
+    let mut physics = world.remove_resource::<Physics>().unwrap();
+    let mut recorder = StateRecorder::from_data(data.to_vec());
+    let ok = physics.world.restore_state(&mut recorder, None);
+    physics.kinematic_targets.clear();
+    for &e in physics.entities.values() {
+        physics.write_back(world, e);
+    }
+    physics.awake = physics.world.active_bodies().to_vec();
+    world.insert_resource(physics);
+    if ok {
+        Ok(())
+    } else {
+        Err("the state does not match the bodies (cut off, or a body was removed since)".into())
+    }
+}
+
 /// The physics state saved into the World while `luna.physics` is disabled; enabling the module
 /// continues from it.
 // shortcut: holds the live world instead of serialized state; switch to the binary state format
@@ -793,6 +836,9 @@ impl Module for PhysicsModule {
         world.register::<Velocity>();
         if world.resource::<PhysicsShapes>().is_none() {
             world.insert_resource(PhysicsShapes::default());
+        }
+        if world.resource::<PhysicsSavedStates>().is_none() {
+            world.insert_resource(PhysicsSavedStates::default());
         }
         let physics = match world.remove_resource::<PhysicsSnapshot>() {
             Some(PhysicsSnapshot(p)) => p,
