@@ -42,6 +42,40 @@ Re-implement **every** Jolt Physics capability in Rust using Jolt's data structu
 - **State**: save and restore covers bodies, contacts and constraints (rollback and hot reload), and shapes and settings have a binary format.
 - **Not ported**: Jolt's text `ObjectStream` format. Binary state covers serialization.
 
+## Implementation notes: foundation
+
+What the foundation ticket built, and the shape contract every later shape plugs into.
+
+- **Math**: glam `Vec3A`/`Quat`/`Mat3A`/`Affine3A` for shape-local work. `Real`/`RVec3` switch to `f64`/`DVec3` under `double-precision`, for world positions only. Under `cross-platform-deterministic`, `math::{sin, cos, acos, atan2}` and glam use `libm`.
+- **Geometry kernel** (`geometry`): `AABox`, `OrientedBox` (SAT), `Plane`, `Sphere`, `Ellipse`, ray tests, `closest_point`, `GjkClosestPoint`, `EpaPenetrationDepth`, `ConvexHullBuilder` (3D and 2D) and `clip_poly`. GJK and EPA work on any `ConvexObject` (one `support(dir)` method), composed with `TransformedConvexObject`, `AddConvexRadius` and `MinkowskiDifference`.
+- **`Shape`** is an object-safe trait (`Any + Send + Sync + Debug`), shared as `ShapeRef = Arc<dyn Shape>`. Every shape answers:
+  - identity: `shape_type`, `sub_type` and user data
+  - bounds and mass: local and world bounds, inner radius, center of mass, `MassProperties`, volume and stats
+  - sub-shapes: `sub_shape_id_bits_recursive`, `leaf_shape(id)`, `material(id)` and `surface_normal(id, p)`
+  - contact data: `supporting_face`
+  - queries: `cast_ray` (closest hit), `cast_ray_with_collector`, `collide_point` and `get_triangles`
+  - scale validation: `is_valid_scale` and `make_scale_valid`
+- **Creating shapes**: `ShapeSettings::create() -> Result<ShapeRef, ShapeError>`. The error carries Jolt's message text. Primitive shapes also have a `new` constructor that skips validation. `ConvexHullShape::new(&settings)` returns the `Result` directly. Downcast with `<dyn Shape>::downcast_ref::<T>()`.
+- **Convex shapes** also implement `ConvexShape` (`as_convex()` returns it). `support_function(mode, scale)` returns `ShapeSupport<'_>`, an enum over the built-in support functions, so GJK runs without allocation or virtual calls. Its `Custom(Box<dyn SupportFunctionDebug>)` variant lets user convex shapes plug in. Generic GJK-based fallbacks (`cast_ray_gjk`, `collide_point_gjk`, `get_triangles_from_support`) live in `shape::convex`.
+- **Queries**:
+  - Results go through `CollisionCollector<R>`. `AllHitCollector`, `ClosestHitCollector` and `AnyHitCollector` handle early-out fractions the way Jolt does.
+  - `ShapeFilter` can reject any shape or sub-shape.
+  - Results carry a `BodyId`. Shapes leave it `INVALID`, and the body-level query layer fills it in.
+  - `SubShapeIdCreator` is passed by value while descending into a shape. Leaf convex shapes use 0 bits.
+- **Triangles**: `get_triangles` pushes into a `TriangleSink` callback, which returns `ControlFlow::Break` to stop. Jolt's resumable context is not ported.
+- **Materials**: `MaterialRef = Arc<dyn PhysicsMaterial>`. A shape with no material reports the shared `default_material()`.
+- **Extending the trait**: a later slice adds a capability as a provided method with a safe default, so existing shapes keep compiling. Planned additions:
+  - decorated and compound shapes: `collect_transformed_shapes`, `scale_shape`, and ids built through `leaf_shape`/`SubShapeIdCreator`
+  - the narrow phase: a dispatch table indexed by `ShapeSubType`
+  - meshes and height fields: active edges
+  - binary state: save and restore
+  - buoyancy: submerged volume
+  - soft bodies: vertex collision
+- **Known foundation gaps**:
+  - A `TaperedCapsuleShape` whose small sphere sits inside the big sphere off center returns an error. Jolt returns a rotated, translated sphere there, which needs the decorated shapes.
+  - Settings don't cache the created shape.
+  - The test random sequences differ from Jolt's mt19937.
+
 ## ECS integration (`luna.physics`)
 
 - POD components:
