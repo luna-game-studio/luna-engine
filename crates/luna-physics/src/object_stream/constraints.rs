@@ -252,23 +252,24 @@ impl OsObject for Arc<dyn PathConstraintPath> {
                 points: p.points().to_vec(),
             }
             .to_object(w),
-            None => {
+            None => super::PATHS.write(&**self, w).unwrap_or_else(|| {
                 w.fail(format!("Path {self:?} cannot be written"));
                 Object {
                     class: "PathConstraintPath".into(),
                     fields: Fields::default(),
                 }
-            }
+            }),
         }
     }
     fn from_object(o: &Object, r: &mut ReadContext) -> Result<Option<Self>> {
-        Ok(HermiteAttributes::from_object(o, r)?.map(|a| {
-            let mut path = PathConstraintPathHermite::new();
-            for p in a.points {
-                path.add_point(p.position, p.tangent, p.normal);
-            }
-            Arc::new(path) as Arc<dyn PathConstraintPath>
-        }))
+        let Some(a) = HermiteAttributes::from_object(o, r)? else {
+            return super::PATHS.read(o, r);
+        };
+        let mut path = PathConstraintPathHermite::new();
+        for p in a.points {
+            path.add_point(p.position, p.tangent, p.normal);
+        }
+        Ok(Some(Arc::new(path)))
     }
 }
 
@@ -286,13 +287,23 @@ macro_rules! any_constraint {
             fn to_object(&self, w: &mut WriteContext) -> Object {
                 match self {
                     $(AnyConstraintSettings::$variant(s) => s.to_object(w),)+
+                    AnyConstraintSettings::User(s) => {
+                        super::USER_CONSTRAINTS.write(&**s, w).unwrap_or_else(|| {
+                            w.fail(format!("Constraint settings {s:?} cannot be written"));
+                            Object {
+                                class: "TwoBodyConstraintSettings".into(),
+                                fields: Default::default(),
+                            }
+                        })
+                    }
                 }
             }
             fn from_object(o: &Object, r: &mut ReadContext) -> Result<Option<Self>> {
                 $(if o.class == <$t>::NAME {
                     return Ok(Some(AnyConstraintSettings::$variant(<$t>::read_fields(&o.fields, r)?)));
                 })+
-                Ok(None)
+                let user = super::USER_CONSTRAINTS.read(o, r)?;
+                Ok(user.map(|s| AnyConstraintSettings::User(s.clone_box())))
             }
         }
     };

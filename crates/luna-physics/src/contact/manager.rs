@@ -22,6 +22,7 @@ use crate::contact::{
     CombineFunction, ContactListener, ContactManifold, ContactSettings, PhysicsUpdateError,
     SubShapeIdPair, ValidateResult, default_combine_friction, default_combine_restitution,
 };
+use crate::debug::{Color, DebugDrawRecorder, StepDrawSettings};
 use crate::disjoint::{BodySlots, DisjointSlice};
 use crate::math::{Mat3A, RVec3, Vec3A, normalized_perpendicular, to_vec3a};
 use crate::settings::PhysicsSettings;
@@ -109,6 +110,8 @@ pub(crate) struct ContactConstraintManager {
     num_constraints: PaddedCounter,
     /// Scratch of `merge`: where each batch's body pairs, manifolds and constraints go.
     merge_starts: Vec<[usize; 3]>,
+    /// What the step draws while it runs.
+    pub step_draw: StepDrawSettings,
 }
 
 /// What one narrow phase batch found: new cache entries and constraints, with handles local to
@@ -124,6 +127,8 @@ pub(crate) struct ContactBatch {
     /// Sleeping bodies a new contact wants awake.
     pub to_activate: Vec<BodyId>,
     errors: PhysicsUpdateError,
+    /// What the narrow phase of this batch drew; the step moves it out in batch order.
+    pub draw: DebugDrawRecorder,
 }
 
 impl ContactBatch {
@@ -175,6 +180,7 @@ impl ContactConstraintManager {
             num_manifolds: PaddedCounter::default(),
             num_constraints: PaddedCounter::default(),
             merge_starts: Vec::new(),
+            step_draw: StepDrawSettings::default(),
         }
     }
 
@@ -1017,6 +1023,7 @@ fn copy_cached_manifolds<const M1: u8, const M2: u8>(
             c.angular_friction
                 .set_total_lambda(output.angular_friction_lambda);
             setup_friction::<M1, M2>(c, &inv_i1, &inv_i2, &r1, &r2, &settings);
+            w.draw_new_constraint(ci, body1, body2, Color::YELLOW);
         }
     }
     w.out.body_pairs[output_pair as usize].first_manifold = output_handle;
@@ -1170,6 +1177,7 @@ fn add_constraint<const M1: u8, const M2: u8>(
         c.friction2.set_total_lambda(f[1]);
         c.angular_friction.set_total_lambda(af);
         setup_friction::<M1, M2>(c, &inv_i1, &inv_i2, &r1, &r2, &settings);
+        w.draw_new_constraint(ci, body1, body2, Color::ORANGE);
     }
 
     let pair = &mut w.out.body_pairs[body_pair as usize];

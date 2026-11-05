@@ -1,5 +1,8 @@
 //! The reference tests' car driving on the floor, against values printed by a build of the
-//! reference implementation.
+//! reference implementation without fused multiply-adds (as this crate computes).
+//!
+//! Braking with locked rear wheels is chaotic: a sideways start velocity of 1e-7 m/s moves the
+//! car by up to 8 cm by the end, so the later steps are checked to 10 cm.
 
 use super::*;
 use crate::test_util::assert_approx;
@@ -45,27 +48,32 @@ fn car_drives_brakes_and_turns_like_the_reference_build() {
             // At rest on the suspension.
             60 => {
                 assert_approx(p.y, 0.8551329, 1.0e-4);
+                // The landing neither rolls nor pitches the car, nor moves it sideways.
+                let q = c.body(body).rotation();
+                for x in [q.x, q.z, p.x, p.z] {
+                    assert_approx(x, 0.0, 1.0e-7);
+                }
                 assert_eq!(gear, 0);
             }
             // Top of first gear at full throttle.
             300 => {
                 assert_approx(p.y, 0.8442821, 1.0e-4);
-                assert_approx(p.z, 14.267759, 0.02);
-                assert_approx(v.z, 6.974789, 0.005);
+                assert_approx(p.z, 14.26785, 1.0e-3);
+                assert_approx(v.z, 6.974811, 1.0e-4);
                 assert_eq!(gear, 1);
                 assert_approx(rpm, 6000.0, 0.01);
             }
             // Braked to a stop.
             420 => {
-                assert_approx(p.z, 22.233376, 0.05);
-                assert_approx(v.z, -0.0443235, 0.01);
+                assert_approx(p.z, 22.241833, 0.1);
+                assert_approx(v.z, -0.0442217, 0.01);
                 assert_eq!(gear, 0);
             }
             // Turning right: clockwise seen from above.
             540 => {
-                assert_approx(p.x, -2.0517561, 0.03);
-                assert_approx(p.z, 24.923386, 0.03);
-                assert_approx(w.y, -0.6363006, 0.005);
+                assert_approx(p.x, -2.0682704, 0.1);
+                assert_approx(p.z, 24.928108, 0.1);
+                assert_approx(w.y, -0.6363053, 0.005);
                 assert_eq!(gear, 1);
             }
             _ => return,

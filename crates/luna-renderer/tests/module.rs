@@ -44,6 +44,23 @@ fn scene() -> App {
 }
 
 #[test]
+fn a_scene_without_mesh_instances_renders_frames_without_error() {
+    let mut app = App::new();
+    app.add_module(RendererModule::new(config())).unwrap();
+    app.world.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera::default(),
+    ));
+    app.update();
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(
+        (stats["frames"].clone(), stats["error"].clone()),
+        (json!(2), json!(null))
+    );
+}
+
+#[test]
 fn renderer_capabilities_pass_the_capability_check() {
     check_capabilities(scene, RENDERER).unwrap();
 }
@@ -498,4 +515,93 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
         .clear();
     many.update();
     assert_eq!(commands(&mut many), commands(&mut plain));
+}
+
+#[test]
+fn creating_or_destroying_a_debug_batch_uploads_only_what_changed() {
+    let uploaded = |app: &mut App| {
+        app.invoke("render.stats", json!({})).unwrap()["debug_uploaded_batch_bytes"]
+            .as_u64()
+            .unwrap()
+    };
+    let mut app = scene();
+    let v = [DebugDrawVertex::default(); 3];
+    // 3 vertices of 16 bytes, 3 triangle and 6 edge indices of 4 bytes.
+    const BATCH: u64 = 3 * 16 + 9 * 4;
+    let draw = |d: &mut DebugDraw, id| {
+        d.draw_batch(
+            id,
+            glam::Mat4::IDENTITY,
+            [255; 4],
+            DebugCull::None,
+            false,
+            true,
+        )
+    };
+    let mut ids = vec![];
+    for n in 0..4 {
+        let d = debug(&mut app);
+        ids.push(d.create_batch(&v, &[0, 1, 2]));
+        draw(d, ids[0]);
+        app.update();
+        assert_eq!(uploaded(&mut app), BATCH, "batch {n}");
+    }
+    // Unchanged batches upload nothing; a destroyed one uploads nothing either.
+    draw(debug(&mut app), ids[0]);
+    app.update();
+    assert_eq!(uploaded(&mut app), 0);
+    debug(&mut app).destroy_batch(ids[1]);
+    draw(debug(&mut app), ids[0]);
+    app.update();
+    assert_eq!(uploaded(&mut app), 0);
+}
+
+#[test]
+fn debug_triangles_casting_shadows_add_a_shadow_pass_before_lighting() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut app = scene();
+    let plain = stats(&mut app)["commands"].as_u64().unwrap();
+    let (a, b, c) = (glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Y);
+    // Without shadow casters there is no shadow pass.
+    debug(&mut app).triangle(a, b, c, [255; 4], true);
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
+    debug(&mut app).triangle_casting_shadow(a, b, c, [255; 4], true);
+    app.update();
+    let passes = live_passes(&mut app);
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert_eq!(at("debug_shadow") + 1, at("lighting"), "{passes:?}");
+    // A batch draw casts too; the frame after is the plain frame again.
+    let d = debug(&mut app);
+    let batch = d.create_batch(&[DebugDrawVertex::default(); 3], &[0, 1, 2]);
+    d.draw_batch_casting_shadow(
+        batch,
+        glam::Mat4::IDENTITY,
+        [255; 4],
+        DebugCull::None,
+        true,
+        true,
+    );
+    app.update();
+    assert!(live_passes(&mut app).contains(&"debug_shadow".to_owned()));
+    app.update();
+    assert!(!live_passes(&mut app).contains(&"debug_shadow".to_owned()));
+    assert_eq!(stats(&mut app)["commands"].as_u64().unwrap(), plain);
+}
+
+#[test]
+fn shadow_casting_debug_triangles_without_a_directional_light_add_no_shadow_pass() {
+    let mut app = App::new();
+    app.add_module(RendererModule::new(config())).unwrap();
+    app.world.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera::default(),
+    ));
+    let (a, b, c) = (glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Y);
+    debug(&mut app).triangle_casting_shadow(a, b, c, [255; 4], true);
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(passes.contains(&"debug_draw".to_owned()), "{passes:?}");
+    assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
 }

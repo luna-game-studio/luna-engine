@@ -50,6 +50,10 @@ impl VehicleControllerSettings for TrackedVehicleControllerSettings {
         assert_wheel_kinds(wheels, false);
         Box::new(TrackedVehicleController::new(self))
     }
+
+    fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(self);
+    }
 }
 
 /// Drives a vehicle with tracks ([`WheelSettingsTv`](crate::vehicle::WheelSettingsTv)).

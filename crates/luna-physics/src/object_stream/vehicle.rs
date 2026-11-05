@@ -235,6 +235,8 @@ impl OsObject for Arc<dyn VehicleControllerSettings> {
             s.to_object(w)
         } else if let Some(s) = any.downcast_ref::<TrackedVehicleControllerSettings>() {
             s.to_object(w)
+        } else if let Some(o) = super::VEHICLE_CONTROLLERS.write(&**self, w) {
+            o
         } else {
             w.fail(format!(
                 "Vehicle controller settings {self:?} cannot be written"
@@ -257,7 +259,7 @@ impl OsObject for Arc<dyn VehicleControllerSettings> {
             "TrackedVehicleControllerSettings" => Some(Arc::new(
                 TrackedVehicleControllerSettings::read_fields(fields, r)?,
             )),
-            _ => None,
+            _ => super::VEHICLE_CONTROLLERS.read(o, r)?,
         })
     }
 }

@@ -1,6 +1,8 @@
 //! Debug drawing through the public seams: what a world draws into a recording renderer.
 
 mod constraints;
+mod states;
+mod step;
 mod world;
 
 use super::*;
@@ -432,6 +434,69 @@ fn a_mesh_is_made_into_a_batch_once_and_reused_while_drawn() {
     rec.next_frame();
     rec.next_frame();
     assert_eq!(rec.geometry_cache().cached_geometries(), 0);
+}
+
+#[test]
+fn triangle_outlines_show_active_mesh_edges_and_face_outlines_the_hull_faces() {
+    use crate::geometry::IndexedTriangle;
+    use crate::shape::{ConvexHullShapeSettings, MeshShapeSettings};
+    let mut c = Ctx::default();
+    // A flat quad: its 4 border edges are active, the shared diagonal is not.
+    let vertices = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::new(1.0, 0.0, 1.0),
+    ];
+    let triangles = vec![IndexedTriangle::new(0, 2, 1), IndexedTriangle::new(1, 2, 3)];
+    let mesh = MeshShapeSettings::new(vertices, triangles, Vec::new())
+        .create()
+        .unwrap();
+    let corners = (0..8)
+        .map(|i| Vec3A::new((i & 1) as f32, ((i >> 1) & 1) as f32, (i >> 2) as f32))
+        .collect();
+    let hull = ConvexHullShapeSettings::new(corners).create().unwrap();
+    for (shape, y) in [(mesh, 1.0), (hull, 5.0)] {
+        c.create_shape_body(
+            shape,
+            Vec3A::new(0.0, y, 0.0),
+            Quat::IDENTITY,
+            MotionType::Static,
+            MotionQuality::Discrete,
+            layers::NON_MOVING,
+            Activation::DontActivate,
+        );
+    }
+    let s = BodyDrawSettings {
+        draw_shape: false,
+        draw_triangle_outlines: true,
+        draw_face_outlines: true,
+        ..Default::default()
+    };
+    let mut r = simple();
+    c.w.draw_bodies(&s, &mut r, None);
+    let lines = &r.backend.lines;
+    let of = |color| lines.iter().filter(move |l| l.2 == color);
+    // 4 active edges as arrows of 3 lines, all in the mesh at y = 1.
+    assert_eq!(of(Color::GREEN).count(), 4 * 3);
+    assert!(of(Color::GREEN).all(|l| l.1.y == 1.0));
+    // The diagonal once per triangle, and the hull's 6 square faces.
+    let grey: Vec<_> = of(Color::GREY).collect();
+    assert_eq!(grey.len(), 2 + 6 * 4);
+    assert_eq!(grey.iter().filter(|l| l.0.y == 1.0).count(), 2);
+    assert!(nothing_drawn_without(
+        BodyDrawSettings {
+            draw_shape: false,
+            ..Default::default()
+        },
+        &c
+    ));
+}
+
+fn nothing_drawn_without(s: BodyDrawSettings, c: &Ctx) -> bool {
+    let mut r = simple();
+    c.w.draw_bodies(&s, &mut r, None);
+    r.backend.lines.is_empty() && r.backend.triangles.is_empty()
 }
 
 #[test]

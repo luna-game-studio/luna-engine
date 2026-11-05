@@ -143,16 +143,10 @@
 
 | 缺口 | 来源 | 负责 |
 |---|---|---|
-| 步进中的调试绘制（接触点、支撑面、接触点缩减、线性投射、窄相查询）、CharacterVirtual 更新过程中的轨迹、GJK/EPA 调试构建器没有移植 | #48 | #53 |
-| 调试覆盖层不画阴影、文字不做深度测试、创建或销毁批次时重传全部批次 | #48 | #53 |
-| 没有网格实例的场景在 wgpu 上校验失败 | #48 | #53 |
+| 物理调试绘制缺 Jolt 的 `MeshShape::sDrawTriangleGroups`、`Shape::sDrawSubmergedVolumes`，以及内部边移除收集器和高度场遍历的编译期调试绘制 | #53 | #56 |
+| ObjectStream 只能写读 `GroupFilterTable` 一种碰撞组过滤器，其他类型不能注册（`GroupFilter` 没有 `Any`）；用户约束类没有对照 Jolt 验证 | #51 | #55 |
+| 损坏的凸包、Mesh、HeightField 数据恢复后首次使用会 panic；恢复的载具设置不校验车轮索引越界 | #42 #51 | #55 |
 | 软体在 demo 里仍用沿边的细长方块绘制（每条边一个 CPU 实体），渲染器没有逐帧更新的动态网格路径；头发已由渲染器直接从 GPU 缓冲绘制 | #51 #54 | — |
-| 用户约束、载具约束（含控制器设置）、路径约束的设置不能序列化（`from_physics_world` 跳过路径约束）；Jolt 能序列化 VehicleConstraintSettings | #42 #44 | #51 |
-| 载具在落地时有约 1e-5 rad 的侧倾、Jolt 没有，9 秒后横向差 1.2 cm；原因未证实（疑为 FMA） | #44 | #51 |
-| `fix_invalid_scales` 只报告不修复 | #42 | #51 |
-| ObjectStream：构建后的 Mesh、HeightField、用户形状只能读不能写；刚体形状从构建后的形状写出（凸包丢失输入点顺序和容差）；类型集合封闭，外部无法注册；头发设置未覆盖 | #52 | #51 |
-| 对照 Jolt 的探针程序（joltprobe、sbprobe、ragprobe、osprobe）只在临时目录，不在仓库，参考值无法复现 | #38–#52 | #51 |
-| Mesh、HeightField、Plane 的浸没体积为 0 | #42 | #51 |
 
 已知且接受的偏差（不算缺口）：
 - CCD 只处理直线运动，高速旋转的物体仍可能穿透，Jolt 也一样。
@@ -162,7 +156,10 @@
 - 头发：模拟子集用固定种子 xorshift 选取（Jolt 用 mt19937）；头皮最近三角形用暴力搜索；网格耦合场景 1 秒后与 Jolt 相差 2.8e-3（定点舍入放大）。
 - Gear、RackAndPinion 读取搭档铰链/滑块刚体的位姿取自步进开始时，而不是实时值；搭档固定时与 Jolt 一致。
 - 布娃娃样例的验收里，运动学、软关键帧、骨架映射和堆叠测试经 ObjectStream 加载 Jolt 的 `Human.tof` 及动画资产；约束类型、二进制存档和动力驱动测试仍用代码生成的人体（Jolt 的 `RagdollLoader::sCreate`）和程序生成的走路动画；`RagdollSettings` 的二进制保存总是包含形状和碰撞组过滤器。
-- ObjectStream 写刚体时由已构建的形状反推形状设置：凸包按构建后的顶点写出、不保留 hull tolerance，复合形状子形状位置经质心换算可能差最后一位；已构建的网格、高度场和用户形状无法写出（读取正常）。
+- ObjectStream：没有保留形状设置的刚体由已构建的形状反推设置（凸包丢失输入点顺序和容差，复合形状子形状位置可能差最后一位）；无法反推的网格、高度场和用户形状写为空形状，读回时报错，与 Jolt 一致。
+- Mesh、HeightField、Plane 的浸没体积为 0：Jolt 也不支持（断言 "Not supported"）。
+- `from_physics_world` 跳过路径约束和载具：Jolt 的路径约束不给出设置，场景也只收两体约束。
+- 载具对照场景里锁死后轮刹车的阶段是混沌的（1e-7 m/s 的初速扰动在 9 秒后差 8 cm），7–9 秒处与不用 FMA 的 Jolt 构建差 3–5 cm；之前的落地侧倾已修复（位置求解对每个轮子都用修正前的车身位姿）。
 
 明确不做：
 - [-] 软件光栅化（64 位原子）。设计上是可选层级，"never required"，见 `docs/design/virtual-geometry-runtime.md`。

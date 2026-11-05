@@ -570,6 +570,7 @@ impl Renderer {
             "debug_batch_draws": s.debug_batch_draws,
             "strand_draws": s.strand_draws,
             "strand_segments": s.strand_segments,
+            "debug_uploaded_batch_bytes": s.debug_uploaded_batch_bytes,
             "error": error,
         })
     }

@@ -4,14 +4,15 @@
 use crate::body::{Body, BodyManager, BodyPair};
 use crate::collision::{
     ActiveEdgeMode, CollectFacesMode, CollideShapeCollector, CollideShapeResult,
-    CollideShapeSettings, CollisionCollector, ShapeFilter, collide_shape_vs_shape,
+    CollideShapeSettings, CollisionCollector, ManifoldDraw, ShapeFilter, collide_shape_vs_shape,
     collide_shape_vs_shape_with_internal_edge_removal, manifold_between_two_faces,
     prune_contact_points,
 };
 use crate::contact::{
     ContactBatch, ContactConstraintManager, ContactManifold, ContactWriter, ValidateResult,
 };
-use crate::math::{Affine3A, Vec3A, to_vec3a};
+use crate::debug::{DebugDrawRecorder, StepDrawSettings};
+use crate::math::{Affine3A, RVec3, Vec3A, to_vec3a};
 use crate::settings::PhysicsSettings;
 use crate::shape::{Shape, SubShapeId, SubShapeIdCreator};
 
@@ -137,6 +138,20 @@ fn validate(
     }
 }
 
+/// Where the manifold building of a pair draws, if the step draws any of it.
+fn manifold_draw<'a>(
+    draw: &'a mut DebugDrawRecorder,
+    settings: StepDrawSettings,
+    base_offset: RVec3,
+) -> Option<ManifoldDraw<'a>> {
+    (settings.contact_point || settings.supporting_faces || settings.contact_point_reduction)
+        .then_some(ManifoldDraw {
+            renderer: draw,
+            base_offset,
+            settings,
+        })
+}
+
 /// A manifold being built by merging hits with similar normals.
 #[derive(Clone, Copy)]
 pub(crate) struct ReductionManifold {
@@ -155,6 +170,7 @@ struct ReductionCollector<'a> {
     validate_pair: bool,
     manifolds: &'a mut Vec<ReductionManifold>,
     early_out: f32,
+    draw: &'a mut DebugDrawRecorder,
 }
 
 impl CollisionCollector<CollideShapeResult> for ReductionCollector<'_> {
@@ -222,6 +238,7 @@ impl CollisionCollector<CollideShapeResult> for ReductionCollector<'_> {
             }
         };
         let m = &mut self.manifolds[index];
+        let mut draw = manifold_draw(self.draw, self.contacts.step_draw, m.manifold.base_offset);
         manifold_between_two_faces(
             hit.contact_point_on1,
             hit.contact_point_on2,
@@ -231,6 +248,7 @@ impl CollisionCollector<CollideShapeResult> for ReductionCollector<'_> {
             &hit.shape2_face,
             &mut m.manifold.relative_contact_points_on1,
             &mut m.manifold.relative_contact_points_on2,
+            draw.as_mut(),
         );
         // Prune early so the next hit cannot overflow the point arrays.
         if m.manifold.relative_contact_points_on1.len() > 32 {
@@ -238,6 +256,7 @@ impl CollisionCollector<CollideShapeResult> for ReductionCollector<'_> {
                 m.first_normal,
                 &mut m.manifold.relative_contact_points_on1,
                 &mut m.manifold.relative_contact_points_on2,
+                draw.as_mut(),
             );
         }
     }
@@ -286,6 +305,12 @@ impl CollisionCollector<CollideShapeResult> for NonReductionCollector<'_, '_> {
             sub_shape_id2: hit.sub_shape_id2,
             ..Default::default()
         };
+        let out = &mut *self.writer.out;
+        let mut draw = manifold_draw(
+            &mut out.draw,
+            self.writer.mgr.step_draw,
+            manifold.base_offset,
+        );
         manifold_between_two_faces(
             hit.contact_point_on1,
             hit.contact_point_on2,
@@ -295,12 +320,14 @@ impl CollisionCollector<CollideShapeResult> for NonReductionCollector<'_, '_> {
             &hit.shape2_face,
             &mut manifold.relative_contact_points_on1,
             &mut manifold.relative_contact_points_on2,
+            draw.as_mut(),
         );
         if manifold.relative_contact_points_on1.len() > 4 {
             prune_contact_points(
                 manifold.world_space_normal,
                 &mut manifold.relative_contact_points_on1,
                 &mut manifold.relative_contact_points_on2,
+                draw.as_mut(),
             );
         }
         self.writer.add_contact_constraint(
@@ -412,6 +439,7 @@ impl NarrowPhase<'_> {
                 validate_pair: true,
                 manifolds,
                 early_out: f32::MAX,
+                draw: &mut writer.out.draw,
             };
             (self.sim_collide)(
                 body1,
@@ -428,10 +456,13 @@ impl NarrowPhase<'_> {
                 // The normal is a sum over the merged hits.
                 m.world_space_normal = m.world_space_normal.normalize();
                 if m.relative_contact_points_on1.len() > 4 {
+                    let mut draw =
+                        manifold_draw(&mut writer.out.draw, contacts.step_draw, m.base_offset);
                     prune_contact_points(
                         m.world_space_normal,
                         &mut m.relative_contact_points_on1,
                         &mut m.relative_contact_points_on2,
+                        draw.as_mut(),
                     );
                 }
                 writer.add_contact_constraint(&mut link_and_activate, body_pair, body1, body2, m);

@@ -21,6 +21,7 @@ mod controller;
 mod curve;
 mod motorcycle;
 mod powertrain;
+pub(crate) mod serialize;
 mod tester;
 mod tracked;
 mod wheel;

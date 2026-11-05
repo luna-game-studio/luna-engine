@@ -2,8 +2,9 @@
 //! Penetration Depth Computation on 3D Game Objects"). Instead of splitting triangles at edges it
 //! rebuilds the hull around each new support point, which avoids long slivers.
 
+use crate::debug::{Color, StateDrawer};
 use crate::geometry::epa_convex_hull_builder::{
-    EpaConvexHullBuilder, MAX_POINTS, NewTriangles, Points, TriangleId,
+    EpaConvexHullBuilder, EpaDraw, MAX_POINTS, NewTriangles, Points, TriangleId,
 };
 use crate::geometry::{AddConvexRadius, ConvexObject, GjkClosestPoint, TransformedConvexObject};
 use crate::math::{Affine3A, Quat, Vec3A, is_near_zero, normalized_perpendicular};
@@ -111,6 +112,55 @@ impl EpaPenetrationDepth {
         point_a: &mut Vec3A,
         point_b: &mut Vec3A,
     ) -> bool {
+        self.penetration_depth_step_epa_impl(a, b, tolerance, v_out, point_a, point_b, None)
+    }
+
+    /// [`penetration_depth_step_epa`](Self::penetration_depth_step_epa) that also draws the
+    /// hull it builds, step by step, at 10 times the drawer's offset: the triangles colored by
+    /// the step that made them, the horizon of every point added (yellow), the Minkowski
+    /// difference (yellow), the support points added while growing the hull around the origin
+    /// (red) and after (purple), labels for the stages and the closest triangle (white).
+    #[allow(clippy::too_many_arguments)]
+    pub fn penetration_depth_step_epa_drawn<
+        AI: ConvexObject + ?Sized,
+        BI: ConvexObject + ?Sized,
+    >(
+        &mut self,
+        a: &AI,
+        b: &BI,
+        tolerance: f32,
+        v_out: &mut Vec3A,
+        point_a: &mut Vec3A,
+        point_b: &mut Vec3A,
+        draw: &mut StateDrawer,
+    ) -> bool {
+        let mut draw = EpaDraw {
+            drawer: draw,
+            iteration: 0,
+        };
+        self.penetration_depth_step_epa_impl(
+            a,
+            b,
+            tolerance,
+            v_out,
+            point_a,
+            point_b,
+            Some(&mut draw),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn penetration_depth_step_epa_impl<AI: ConvexObject + ?Sized, BI: ConvexObject + ?Sized>(
+        &mut self,
+        a: &AI,
+        b: &BI,
+        tolerance: f32,
+        v_out: &mut Vec3A,
+        point_a: &mut Vec3A,
+        point_b: &mut Vec3A,
+        mut draw: Option<&mut EpaDraw>,
+    ) -> bool {
         debug_assert!(tolerance >= f32::EPSILON);
 
         let mut sp = SupportPoints {
@@ -157,17 +207,33 @@ impl EpaPenetrationDepth {
 
         debug_assert!(sp.y.len() >= 3);
         let mut hull = EpaConvexHullBuilder::default();
-        hull.initialize(0, 1, 2, &sp.y);
+        hull.initialize(0, 1, 2, &sp.y, draw.as_deref_mut());
         for i in 3..sp.y.len() {
             let (t, _) = hull.find_facing_triangle(sp.y[i]);
             if let Some(t) = t {
                 let mut new_triangles = NewTriangles::new();
                 // Old triangles are already unlinked, so a failure can't be undone. The shapes
                 // touch in a point or plane: no penetration.
-                if !hull.add_point(t, i, f32::MAX, &sp.y, &mut new_triangles) {
+                if !hull.add_point(
+                    t,
+                    i,
+                    f32::MAX,
+                    &sp.y,
+                    &mut new_triangles,
+                    draw.as_deref_mut(),
+                ) {
                     return false;
                 }
             }
+        }
+        if let Some(d) = draw.as_deref_mut() {
+            d.label("Complete hull");
+            let geometry = d
+                .drawer
+                .renderer
+                .create_triangle_geometry_for_convex(&|dir| a.support(dir) - b.support(-dir));
+            d.geometry(&geometry, Color::YELLOW);
+            d.label("Ensure origin in hull");
         }
 
         // Grow the hull until it contains the origin.
@@ -189,14 +255,29 @@ impl EpaPenetrationDepth {
                 break;
             }
 
+            if let Some(d) = draw.as_deref_mut() {
+                d.label("Next iteration");
+            }
             // Pop first: adding points may put a new closest triangle at the front.
             hull.pop_closest_triangle_from_queue();
 
             let normal = hull.triangle(t).normal;
             let (w, new_index) = sp.add(a, b, normal);
+            if let Some(d) = draw.as_deref_mut() {
+                d.marker(w, Color::RED, 1.0);
+                hull.draw_wire_triangle(d, t, &sp.y, Color::RED);
+                hull.draw_state(d, &sp.y);
+            }
             let mut new_triangles = NewTriangles::new();
             if !hull.triangle(t).is_facing(w)
-                || !hull.add_point(t, new_index, f32::MAX, &sp.y, &mut new_triangles)
+                || !hull.add_point(
+                    t,
+                    new_index,
+                    f32::MAX,
+                    &sp.y,
+                    &mut new_triangles,
+                    draw.as_deref_mut(),
+                )
             {
                 return false;
             }
@@ -209,6 +290,9 @@ impl EpaPenetrationDepth {
             }
         }
 
+        if let Some(d) = draw.as_deref_mut() {
+            d.label("Main algorithm");
+        }
         let mut closest_dist_sq = f32::MAX;
         let mut last: Option<TriangleId> = None;
         let mut flip_v_sign = false;
@@ -230,6 +314,9 @@ impl EpaPenetrationDepth {
                     hull.free_triangle(l);
                 }
                 last = Some(t);
+                if let Some(d) = draw.as_deref_mut() {
+                    d.label("Next iteration");
+                }
 
                 // Probing along the normal has the same direction as the closest point but loses less precision.
                 let (w, new_index) = sp.add(a, b, tri.normal);
@@ -241,6 +328,11 @@ impl EpaPenetrationDepth {
                 }
 
                 let dist_sq = dot * dot / tri.normal.length_squared();
+                if let Some(d) = draw.as_deref_mut() {
+                    d.marker(w, Color::PURPLE, 1.0);
+                    hull.draw_wire_triangle(d, t, &sp.y, Color::PURPLE);
+                    hull.draw_state(d, &sp.y);
+                }
                 if dist_sq - tri.closest_len_sq < tri.closest_len_sq * tolerance {
                     break;
                 }
@@ -253,7 +345,14 @@ impl EpaPenetrationDepth {
                 }
 
                 let mut new_triangles = NewTriangles::new();
-                if !hull.add_point(t, new_index, closest_dist_sq, &sp.y, &mut new_triangles) {
+                if !hull.add_point(
+                    t,
+                    new_index,
+                    closest_dist_sq,
+                    &sp.y,
+                    &mut new_triangles,
+                    draw.as_deref_mut(),
+                ) {
                     break;
                 }
 
@@ -281,6 +380,18 @@ impl EpaPenetrationDepth {
         let Some(last) = last else {
             return false;
         };
+        if let Some(d) = draw {
+            d.label("Closest found");
+            hull.draw_wire_triangle(d, last, &sp.y, Color::WHITE);
+            let t = hull.triangle(last);
+            d.arrow(
+                t.centroid,
+                t.centroid + t.normal.normalize_or_zero(),
+                Color::WHITE,
+                0.1,
+            );
+            hull.draw_state(d, &sp.y);
+        }
         let last = *hull.triangle(last);
 
         let mut v = (last.centroid.dot(last.normal) / last.normal.length_squared()) * last.normal;

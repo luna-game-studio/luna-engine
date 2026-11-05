@@ -401,6 +401,122 @@ fn built_hulls_and_compounds_write_as_settings_that_rebuild_them() {
     }
 }
 
+#[test]
+fn bodies_write_the_shape_settings_they_were_made_from() {
+    use crate::body::{BodyCreationSettings, MotionType};
+    use crate::geometry::IndexedTriangle;
+    use crate::shape::{
+        ConvexHullShapeSettings, HeightFieldShapeSettings, MeshShapeSettings, ShapeSettings,
+    };
+
+    // Input points in an order the built hull does not keep, and a tolerance it does not keep.
+    let points = vec![
+        Vec3A::new(0.5, 3.0, 0.25),
+        Vec3A::new(1.0, 0.0, 0.0),
+        Vec3A::new(0.0, 0.0, 0.0),
+        Vec3A::new(0.5, 1.0, 0.25),
+        Vec3A::new(0.0, 0.0, 1.0),
+        Vec3A::new(1.0, 0.0, 1.0),
+    ];
+    let hull = ConvexHullShapeSettings {
+        hull_tolerance: 0.01,
+        ..ConvexHullShapeSettings::new(points)
+    };
+    let mesh = MeshShapeSettings::new(
+        vec![Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::new(1.0, 0.0, 1.0)],
+        vec![IndexedTriangle::new(0, 2, 1), IndexedTriangle::new(1, 2, 3)],
+        Vec::new(),
+    );
+    let samples: Vec<f32> = (0..16).map(|i| (i as f32 * 0.7).sin()).collect();
+    let height_field = HeightFieldShapeSettings::new(&samples, Vec3A::ZERO, Vec3A::ONE, 4);
+    let all: [Arc<dyn ShapeSettings>; 3] = [Arc::new(hull), Arc::new(mesh), Arc::new(height_field)];
+    for settings in all {
+        let mut body = BodyCreationSettings::new(
+            settings.create().unwrap(),
+            Default::default(),
+            Quat::IDENTITY,
+            MotionType::Static,
+            0,
+        );
+        body.shape_settings = Some(settings.clone());
+        for stream_type in [StreamType::Text, StreamType::Binary] {
+            let data = write_object(&body, stream_type).unwrap();
+            let back: BodyCreationSettings = read_object(&data).unwrap();
+            let kept = back.shape_settings.as_ref().expect("settings kept");
+            assert_eq!(format!("{kept:?}"), format!("{settings:?}"));
+            assert_eq!(back.shape.sub_type(), body.shape.sub_type());
+            assert_eq!(write_object(&back, stream_type).unwrap(), data);
+        }
+    }
+}
+
+#[test]
+fn built_meshes_and_height_fields_without_settings_are_written_as_no_shape() {
+    use crate::body::{BodyCreationSettings, MotionType};
+    use crate::geometry::IndexedTriangle;
+    use crate::shape::{
+        CompoundShapeSettings, HeightFieldShapeSettings, MeshShapeSettings, ShapeSettings,
+        SphereShape, StaticCompoundShapeSettings,
+    };
+
+    let mesh = MeshShapeSettings::new(
+        vec![Vec3::ZERO, Vec3::X, Vec3::Z],
+        vec![IndexedTriangle::new(0, 2, 1)],
+        Vec::new(),
+    )
+    .create()
+    .unwrap();
+    let height_field = HeightFieldShapeSettings::new(&[0.0; 16], Vec3A::ZERO, Vec3A::ONE, 4)
+        .create()
+        .unwrap();
+    let mut compound = CompoundShapeSettings::default();
+    compound.add_shape(
+        Vec3A::ZERO,
+        Quat::IDENTITY,
+        Arc::new(SphereShape::new(0.5)),
+        0,
+    );
+    compound.add_shape(Vec3A::X, Quat::IDENTITY, mesh.clone(), 0);
+    let compound = StaticCompoundShapeSettings(compound).create().unwrap();
+    for shape in [mesh, height_field, compound] {
+        let body = BodyCreationSettings::new(
+            shape,
+            Default::default(),
+            Quat::IDENTITY,
+            MotionType::Static,
+            0,
+        );
+        for stream_type in [StreamType::Text, StreamType::Binary] {
+            let data = write_object(&body, stream_type).unwrap();
+            let text = String::from_utf8_lossy(&data);
+            assert!(!text.contains("MeshShapeSettings") && !text.contains("HeightFieldShape"));
+            let e = read_object::<BodyCreationSettings>(&data).unwrap_err();
+            assert!(e.0.contains("Missing shape settings"), "{e}");
+        }
+    }
+}
+
+#[test]
+fn a_body_made_from_a_built_mesh_writes_like_the_reference_engine() {
+    use crate::body::{BodyCreationSettings, MotionType};
+    use crate::shape::{MeshShapeSettings, ShapeSettings};
+
+    let triangle = crate::geometry::Triangle::new(Vec3::ZERO, Vec3::Z, Vec3::X);
+    let mesh = MeshShapeSettings::from_triangles(&[triangle], Vec::new());
+    let body = BodyCreationSettings::new(
+        mesh.create().unwrap(),
+        Default::default(),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+        0,
+    );
+    for (ext, stream_type) in [("tof", StreamType::Text), ("bof", StreamType::Binary)] {
+        let name = format!("built_shape_body{OWN_PRECISION}.{ext}");
+        let expected = jolt_asset(&format!("reference/{name}"));
+        assert_same_stream(&write_object(&body, stream_type).unwrap(), &expected, &name);
+    }
+}
+
 /// The large terrain scenes of the reference engine's samples are not copied; this reads them
 /// from the asset directory in `LUNA_JOLT_ASSETS`.
 #[test]

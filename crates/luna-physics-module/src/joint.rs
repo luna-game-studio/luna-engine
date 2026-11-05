@@ -530,20 +530,7 @@ pub fn create_joint(
 }
 
 fn s_enabled(s: &AnyConstraintSettings) -> bool {
-    match s {
-        AnyConstraintSettings::Point(s) => s.common.enabled,
-        AnyConstraintSettings::Distance(s) => s.common.enabled,
-        AnyConstraintSettings::Fixed(s) => s.common.enabled,
-        AnyConstraintSettings::Hinge(s) => s.common.enabled,
-        AnyConstraintSettings::Slider(s) => s.common.enabled,
-        AnyConstraintSettings::Cone(s) => s.common.enabled,
-        AnyConstraintSettings::SwingTwist(s) => s.common.enabled,
-        AnyConstraintSettings::SixDof(s) => s.common.enabled,
-        AnyConstraintSettings::Path(s) => s.common.enabled,
-        AnyConstraintSettings::Gear(s) => s.common.enabled,
-        AnyConstraintSettings::RackAndPinion(s) => s.common.enabled,
-        AnyConstraintSettings::Pulley(s) => s.common.enabled,
-    }
+    s.common().enabled
 }
 
 /// Hands a gear or rack its coupled hinges and slider.

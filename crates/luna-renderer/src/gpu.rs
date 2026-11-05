@@ -50,6 +50,8 @@ struct ViewGpu {
     counts: [u32; 4],
     budgets: [u32; 4],
     extra: [u32; 4],
+    shadow_from_world: [f32; 16],
+    shadow: [f32; 4],
 }
 
 #[repr(C)]
@@ -119,10 +121,14 @@ pub(crate) struct GpuBuffer {
     desc: BufferDesc,
 }
 
+/// Smallest buffer size: a storage binding must hold at least one element of the array the
+/// shader declares, also while its pool is empty.
+pub(crate) const MIN_BUFFER_SIZE: u64 = 256;
+
 impl GpuBuffer {
     pub fn new(device: &mut Device, size: u64, usage: BufferUsage) -> Result<Self> {
         let desc = BufferDesc {
-            size: size.max(16),
+            size: size.max(MIN_BUFFER_SIZE),
             usage: usage | BufferUsage::COPY_DST,
         };
         Ok(GpuBuffer {
@@ -145,6 +151,19 @@ impl GpuBuffer {
             device.write_buffer(self.handle, 0, data)?;
         }
         Ok(())
+    }
+
+    /// Writes `data` at byte `offset`, which with `data` must fit in the buffer.
+    pub fn write_at(&mut self, device: &mut Device, offset: u64, data: &[u8]) -> Result<()> {
+        debug_assert!(offset + data.len() as u64 <= self.desc.size);
+        if !data.is_empty() {
+            device.write_buffer(self.handle, offset, data)?;
+        }
+        Ok(())
+    }
+
+    pub fn size(&self) -> u64 {
+        self.desc.size
     }
 
     pub fn import(&self, graph: &mut RenderGraph, name: &str) -> BufferId {
@@ -201,6 +220,16 @@ struct Pipelines {
 const UNIFORM: BindingKind = BindingKind::UniformBuffer {
     dynamic_offset: false,
 };
+/// The bindings of the lighting shader.
+pub(crate) const LIGHTING_KINDS: [BindingKind; 7] = [
+    UNIFORM,
+    sampled(SampleType::Depth),
+    sampled(SampleType::Float),
+    sampled(SampleType::Float),
+    sampled(SampleType::Float),
+    READ,
+    storage_texture(TextureFormat::Rgba16Float),
+];
 const READ: BindingKind = BindingKind::StorageBuffer {
     read_only: true,
     dynamic_offset: false,
@@ -279,7 +308,7 @@ impl Variants {
     }
 }
 
-fn compute(
+pub(crate) fn compute(
     device: &mut Device,
     variants: Variants,
     shader: fn(Variant) -> Shader,
@@ -425,21 +454,7 @@ impl Pipelines {
                     BindingKind::Sampler(SamplerKind::Filtering),
                 ],
             )?,
-            lighting: compute(
-                device,
-                v,
-                shaders::lighting,
-                "lighting",
-                &[
-                    UNIFORM,
-                    sampled(SampleType::Depth),
-                    sampled(SampleType::Float),
-                    sampled(SampleType::Float),
-                    sampled(SampleType::Float),
-                    READ,
-                    storage_texture(TextureFormat::Rgba16Float),
-                ],
-            )?,
+            lighting: compute(device, v, shaders::lighting, "lighting", &LIGHTING_KINDS)?,
             tonemap: render(
                 device,
                 v,
@@ -578,6 +593,8 @@ pub(crate) struct FrameStats {
     /// What the strand pass drew.
     pub strand_draws: u32,
     pub strand_segments: u32,
+    /// Bytes of batch vertices and indices uploaded for the frame.
+    pub debug_uploaded_batch_bytes: u64,
 }
 
 /// Everything the renderer owns on the GPU. Dropping it releases the device and all objects.
@@ -1117,6 +1134,32 @@ impl Gpu {
                 });
             });
 
+        // An empty overlay adds no pass and uploads nothing.
+        let debug_counts = world.resource::<DebugDraw>().map_or([0; 5], |d| {
+            [
+                d.lines(),
+                d.triangles(),
+                d.texts(),
+                d.batch_count(),
+                d.batch_draws(),
+            ]
+            .map(|n| n as u32)
+        });
+        let debug = match world.resource::<DebugDraw>() {
+            Some(d) if !d.is_empty() => {
+                if self.debug.is_none() {
+                    self.debug = Some(DebugGpu::new(&mut self.device, self.variants)?);
+                }
+                let rotation = Quat::from_array(cam_t.rotation);
+                let gpu = self.debug.as_mut().unwrap();
+                let light = lights.first().filter(|l| l.position[3] == 0.0);
+                let light = light.map(|l| Vec3::from_slice(&l.position[..3]));
+                let up = rotation * Vec3::Y;
+                Some(gpu.prepare(&mut self.device, d, rotation * Vec3::X, up, light)?)
+            }
+            _ => None,
+        };
+        let (debug, shadow) = debug.map_or((None, None), |(f, s)| (Some(f), s));
         let view = ViewGpu {
             clip_from_world: clip_from_world.to_cols_array(),
             world_from_clip: clip_from_world.inverse().to_cols_array(),
@@ -1148,6 +1191,11 @@ impl Gpu {
                 self.meshes.len() as u32,
             ],
             extra: [material_count, settings.backface_culling as u32, 0, 0],
+            shadow_from_world: shadow
+                .as_ref()
+                .map_or(Mat4::IDENTITY, |s| s.shadow_from_world)
+                .to_cols_array(),
+            shadow: shadow.map_or([0.0; 4], |s| s.params),
         };
         let (d, b) = (&mut self.device, &mut self.buffers);
         b.view.write(d, bytemuck::bytes_of(&view))?;
@@ -1163,28 +1211,6 @@ impl Gpu {
             bvh_depth: self.bvh_depth,
             occlusion: settings.occlusion,
             backface_culling: settings.backface_culling,
-        };
-        // An empty overlay adds no pass and uploads nothing.
-        let debug_counts = world.resource::<DebugDraw>().map_or([0; 5], |d| {
-            [
-                d.lines(),
-                d.triangles(),
-                d.texts(),
-                d.batch_count(),
-                d.batch_draws(),
-            ]
-            .map(|n| n as u32)
-        });
-        let debug = match world.resource::<DebugDraw>() {
-            Some(d) if !d.is_empty() => {
-                if self.debug.is_none() {
-                    self.debug = Some(DebugGpu::new(&mut self.device, self.variants)?);
-                }
-                let rotation = Quat::from_array(cam_t.rotation);
-                let gpu = self.debug.as_mut().unwrap();
-                Some(gpu.prepare(&mut self.device, d, rotation * Vec3::X, rotation * Vec3::Y)?)
-            }
-            _ => None,
         };
         // No strands add no pass.
         let strands = match world.resource::<RenderStrands>() {
@@ -1261,6 +1287,10 @@ impl Gpu {
             debug_batch_draws: debug_counts[4],
             strand_draws: strand_counts.0,
             strand_segments: strand_counts.1,
+            debug_uploaded_batch_bytes: match (&self.last_debug, &self.debug) {
+                (Some(_), Some(d)) => d.uploaded_batch_bytes,
+                _ => 0,
+            },
         };
         Ok(())
     }
@@ -1772,29 +1802,45 @@ impl Gpu {
                 }
             });
 
-        g.add_pass("lighting", PassKind::Compute)
+        let debug = debug.map(|d| {
+            let buffers = d.import(&mut g);
+            (d, buffers)
+        });
+        let shadow = debug
+            .as_ref()
+            .and_then(|(d, buffers)| d.add_shadow_pass(&mut g, binder, view, *buffers));
+        let lighting = shadow.map_or(p.lighting, |(_, pipeline)| pipeline);
+        let shadow_map = shadow.map(|(map, _)| map);
+        let mut lighting_pass = g
+            .add_pass("lighting", PassKind::Compute)
             .buffer(view, Access::Uniform(CS))
             .texture(depth, Access::Sampled(CS))
             .texture(albedo, Access::Sampled(CS))
             .texture(normal, Access::Sampled(CS))
             .texture(emissive, Access::Sampled(CS))
             .buffer(lights, Access::StorageRead(CS))
-            .texture(hdr, Access::StorageWrite(CS))
-            .record({
-                let binder = binder.clone();
-                move |ctx| {
-                    let mut res = vec![BindingResource::whole(ctx.buffer(view))];
-                    for t in [depth, albedo, normal, emissive] {
-                        res.push(tex(ctx, t)?);
-                    }
-                    res.push(BindingResource::whole(ctx.buffer(lights)));
-                    res.push(tex(ctx, hdr)?);
-                    ctx.push(Command::SetComputePipeline(p.lighting.1));
-                    binder.bind(ctx, p.lighting.0, &res)?;
-                    ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
-                    Ok(())
+            .texture(hdr, Access::StorageWrite(CS));
+        if let Some(map) = shadow_map {
+            lighting_pass = lighting_pass.texture(map, Access::Sampled(CS));
+        }
+        lighting_pass.record({
+            let binder = binder.clone();
+            move |ctx| {
+                let mut res = vec![BindingResource::whole(ctx.buffer(view))];
+                for t in [depth, albedo, normal, emissive] {
+                    res.push(tex(ctx, t)?);
                 }
-            });
+                res.push(BindingResource::whole(ctx.buffer(lights)));
+                res.push(tex(ctx, hdr)?);
+                if let Some(map) = shadow_map {
+                    res.push(tex(ctx, map)?);
+                }
+                ctx.push(Command::SetComputePipeline(lighting.1));
+                binder.bind(ctx, lighting.0, &res)?;
+                ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
+                Ok(())
+            }
+        });
 
         if let Some(strands) = strands {
             strands.add_pass(&mut g, binder, view, lights, hdr, depth);
@@ -1825,8 +1871,8 @@ impl Gpu {
                 }
             });
 
-        if let Some(debug) = debug {
-            debug.add_pass(&mut g, binder, view, out, depth);
+        if let Some((debug, buffers)) = debug {
+            debug.add_pass(&mut g, binder, view, buffers, out, depth);
         }
 
         if let Some((frame, present)) = surface {

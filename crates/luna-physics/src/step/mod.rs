@@ -26,6 +26,7 @@ use crate::contact::manager::{
     dynamic_bodies, solve_position, solve_velocity, solver_steps, sort_contacts, warm_start,
 };
 use crate::contact::{ContactBatch, ContactConstraintManager, PhysicsUpdateError, StepInfo};
+use crate::debug::DebugDrawRecorder;
 use crate::disjoint::{BodySlots, DisjointSlice};
 use crate::island::{
     Island, IslandBuilder, IslandSplits, LARGE_ISLAND_THRESHOLD, SPLIT_BATCH_SIZE, SolverSteps,
@@ -166,6 +167,8 @@ pub(crate) struct StepBuffers {
     ccd: CcdBuffers,
     sleeping: Vec<BodyId>,
     pub(crate) soft_bodies: crate::soft_body::SoftBodyStepBuffers,
+    /// What the last update drew while it ran.
+    pub(crate) drawn: DebugDrawRecorder,
 }
 
 impl StepBuffers {
@@ -261,6 +264,9 @@ impl PhysicsWorld {
     pub fn update(&mut self, dt: f32, collision_steps: u32) -> PhysicsUpdateError {
         assert!(collision_steps > 0, "need at least one collision step");
         assert!(dt >= 0.0, "time cannot run backwards");
+        if self.contacts.step_draw.any() {
+            self.clear_step_drawing();
+        }
 
         let nothing_awake = self.bodies.active_bodies().is_empty()
             && self.bodies.active_soft_bodies().is_empty()
@@ -453,6 +459,14 @@ impl PhysicsWorld {
         let batches = &mut self.buffers.batches[..used];
         self.contacts.merge(batches, |b| &b.contacts);
         batches.iter_mut().for_each(|b| b.contacts.clear());
+        if self.contacts.step_draw.any() {
+            for b in batches {
+                self.buffers
+                    .drawn
+                    .backend
+                    .append(&mut b.contacts.draw.backend);
+            }
+        }
     }
 
     fn phase_build_islands(&mut self) {

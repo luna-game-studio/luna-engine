@@ -22,6 +22,8 @@ mod shapes;
 mod simple;
 mod skeleton;
 mod soft_body;
+mod states;
+mod step;
 #[cfg(test)]
 mod tests;
 mod vehicle;
@@ -31,7 +33,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub use bodies::{BodyDrawFilter, BodyDrawSettings, ShapeColor, SoftBodyConstraintColor};
-pub use character::CharacterVirtualDrawSettings;
+pub(crate) use character::CharacterTrace;
+pub use character::{CharacterVirtualDrawSettings, CharacterVirtualTraceSettings};
 pub use recorder::{
     DebugRendererPlayback, DebugRendererRecorder, GeometryBlob, LineBlob, RecordedFrame, TextBlob,
     TriangleBlob,
@@ -39,6 +42,9 @@ pub use recorder::{
 pub use shapes::{draw_shape, draw_shape_get_support_function, draw_shape_get_supporting_face};
 pub use simple::{DebugRendererSimple, SimpleRenderer};
 pub use skeleton::SkeletonPoseDrawSettings;
+pub use states::StateDrawer;
+pub(crate) use states::{BUILDER_DRAW_SCALE, BuilderStates};
+pub use step::{DebugDrawList, DebugDrawRecorder, StepDrawSettings};
 
 use crate::geometry::{AABox, OrientedBox, Plane};
 use crate::math::{
