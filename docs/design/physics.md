@@ -485,3 +485,57 @@ The inventory's 22 slices are merged into the tickets below. A later ticket star
 | Soft bodies II | P19 | soft bodies I, state |
 | Debug rendering and tooling | P20 | soft bodies II, ECS module |
 | Hair on the GPU | P21 | soft bodies I |
+
+## Implementation notes: hair
+
+What the hair ticket (P21) built: Jolt master's hair system, with the simulation as WGSL compute shaders on `luna-rhi`. It lives in a new crate, `crates/luna-physics-hair`, which depends on `luna-physics` and `luna-rhi`, so `luna-physics` stays GPU-free. The crate builds for wasm32. Feature `vulkan` enables the Vulkan backend.
+
+- **`HairSettings`** has every Jolt field and default (360 iterations per second, max delta time 1/30, grid 32³, bounds padding 0.1, initial gravity -9.81 Y), and so does `Material` (gradients, LRA, damping, compliances, grid factors, global pose, skin global pose, gravity preload).
+  - `init_render_and_simulation_strands` picks a fraction of the strands per material as guide strands and attaches each render vertex to up to 3 guide vertices.
+  - `resample`, `init` (strand fractions, rod lengths, Bishop frames, rest rotations, gravity preload, simulation bounds, neutral density, scalp attach points), `prepare_for_scalp_skinning` and `skin_scalp_vertices`.
+  - `save_binary_state` / `restore_binary_state` (little endian; `None` for cut off data or trailing bytes).
+  - `init_compute(device)` uploads the settings once. Several hairs share them through an `Arc`.
+- **`Hair`**: `new(settings, position, rotation, layer)`, `init(device)`, `update(dt, joint_to_hair, joint_matrices, world, shaders, device)`, `read_back_gpu_state(device)`, then `positions`, `rotations`, `velocities`, `angular_velocities`, `grid_velocity_and_density`, `render_positions` and `scalp_vertices`. It also has buffer getters for rendering straight from the GPU, external scalp and render position buffers, `set_scalp_to_head`, `on_teleported` and `destroy`.
+- **`HairShaders::new(device)`** builds the 15 compute pipelines. They are created once per device and shared by every hair.
+- **Update**: Jolt's dispatch sequence. Steps:
+  - teleport or delta transform, skinning of the scalp and roots, global pose, collision planes;
+  - per iteration: grid clear, accumulate and normalize, integrate, update roots, update strands, update velocity (fused with the next integrate);
+  - render positions last.
+  - Every dispatch runs in its own compute pass, followed by a compute-to-compute barrier on the buffers it wrote. Bind groups are cached per kernel and buffer set.
+- **Collision**: the CPU gathers bodies whose bounds overlap the simulation bounds through the broadphase, using the hair's layer filters. It skips soft bodies and sensors. It collects leaf convex hulls through static and mutable compounds, scaled, rotated-translated and offset-center-of-mass shapes, and uploads their planes and velocities into buffers that grow on demand. Other shape types are ignored, as in Jolt.
+- **WGSL port**: the shaders port Jolt's HLSL kernels one to one, sharing snippets (static data access, global pose, integrate, update velocity). To stay within WebGPU's 8 storage buffers per stage:
+  - all static settings data (fixed flags, strand fractions, vertex counts, material indices, modeled positions, Bishop frames, rest rotations, lengths, neutral density) is packed into one `u32` buffer, with word offsets in the context uniform;
+  - float3 arrays are packed `f32`;
+  - quaternions are compressed to 9 bits per component as in Jolt;
+  - a 256-byte dynamic uniform offset selects the per-iteration context;
+  - the grid accumulates fixed point ×1024 with `atomic<i32>`.
+  - A naga test validates every kernel and checks its binding count.
+- **Tests** pass on wgpu (WebGPU limits) and Vulkan, both on an Intel Arc B580 and on lavapipe. Vulkan runs them with the Khronos validation layer, which reports no errors. Without an adapter, the tests print a skip message.
+  - Mirrored from Jolt's `HairTests`: strand under gravity and teleport, settings binary round trip, global pose only, world transform influence, delta time clamp, grid mass and stability, collision with convex hulls (6 shape setups including buffer growth, sensors, spheres and disabled collision), render strands into an external buffer. Jolt's ObjectStream test has no counterpart.
+  - Checked against Jolt master's CPU compute backend (the same HLSL), largest vertex distance after 1 s at 60 Hz:
+
+    | Scenario | Distance |
+    |---|---|
+    | Falling strand | 8e-5 |
+    | Strand on a hull floor | 4e-7 |
+    | Curly strand, default material, on a moving and turning head | 2.4e-4 |
+    | 3 strands coupled by the grid, after 1 frame | 4e-8 |
+    | 3 strands coupled by the grid, after 1 s | 2.8e-3 |
+
+    The grid's density force acts on fixed point rounding, so fused multiply-add differences grow.
+  - Acceptance (Jolt's hair samples):
+    - a kinematic compound of two plates sweeping through a rotated hanging strand pushes its tip ahead;
+    - zig-zag and helix strands with and without gravity preload stay stable, stretch less than 5% without LRA, the preloaded strand sags less, and the mean sag matches Jolt to 2 mm;
+    - 8 strands on a skinned scalp patch above an animated kinematic convex-hull head: the roots and scalp follow the scalp joint, no vertex enters the head, the hair touches it and sags, and the stretch stays below 5%.
+- **Deviations from Jolt**:
+  - Choosing the simulated subset uses a fixed-seed xorshift shuffle instead of mt19937 with `std::shuffle`, so another subset is picked when the fraction is below 1.
+  - The closest scalp triangle is found by testing every triangle instead of walking an AABB tree.
+  - Compound children are culled by their bounds, not by an oriented box test.
+  - WGSL `round` rounds half to even.
+- **Known gaps**:
+  - No MCP capability or C API: neither the `luna.physics` module nor `luna-capi` owns a compute device yet.
+  - No ECS integration and no save/restore of a hair instance's simulation state.
+  - No render-positions format converter and no debug draw.
+  - Only convex hulls collide (as in Jolt).
+  - `read_back_gpu_state` blocks, so it is native only. On wasm32, read the buffers through the renderer instead.
+  - Not ported: Jolt's LOD and wind (not in Jolt master's hair either).
