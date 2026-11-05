@@ -339,7 +339,7 @@ fn a_height_field_walk_shows_the_boxes_it_tests_and_the_triangles_it_visits() {
         |p: Vec3A| (10.0..=17.0).contains(&p.x) && (0.0..=7.0).contains(&p.z) && p.y.abs() < 1e-5;
     // The triangles visited lie in the height field, around the box.
     let white = lines_of(&d, Color::WHITE);
-    assert!(!white.is_empty() && white.len() % 3 == 0);
+    assert!(!white.is_empty() && white.len().is_multiple_of(3));
     assert!(
         white
             .iter()
@@ -353,7 +353,7 @@ fn a_height_field_walk_shows_the_boxes_it_tests_and_the_triangles_it_visits() {
     // The grid cells and quarter blocks tested, as boxes in the height field.
     for color in [Color::GREEN, Color::YELLOW] {
         let boxes = lines_of(&d, color);
-        assert!(!boxes.is_empty() && boxes.len() % 12 == 0, "{color:?}");
+        assert!(!boxes.is_empty() && boxes.len().is_multiple_of(12), "{color:?}");
         assert!(boxes.iter().all(|l| in_height_field(l.0)), "{color:?}");
     }
     assert!(d.triangles.is_empty() && d.texts.is_empty());
@@ -376,7 +376,7 @@ fn buoyancy_drawing(shape: ShapeRef, surface_y: f32) -> (Ctx, DebugDrawList) {
         submerged_volumes: true,
         ..Default::default()
     });
-    let surface = RVec3::new(0.0, surface_y.into(), 0.0);
+    let surface = to_rvec3(Vec3A::new(0.0, surface_y, 0.0));
     let gravity = Vec3A::new(0.0, -9.81, 0.0);
     let dt = 1.0 / 60.0;
     assert!(c.w.apply_buoyancy_impulse(
