@@ -139,7 +139,7 @@ impl DynamicGpu {
 
 fn drawable(m: &DynamicMesh) -> bool {
     let n = m.vertices.len() as u32;
-    !m.indices.is_empty() && m.indices.len() % 3 == 0 && m.indices.iter().all(|&i| i < n)
+    !m.indices.is_empty() && m.indices.len().is_multiple_of(3) && m.indices.iter().all(|&i| i < n)
 }
 
 /// Whether any mesh would be drawn.

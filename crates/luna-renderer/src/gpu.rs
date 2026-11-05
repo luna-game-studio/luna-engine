@@ -1420,6 +1420,7 @@ impl Gpu {
         Ok((width, height, pixels))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn graph(
         &self,
         f: Frame,

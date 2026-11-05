@@ -205,8 +205,8 @@ fn a_soft_body_mesh_has_its_faces_with_vertex_normals_and_a_rope_becomes_a_tube(
         let out: Vec<f32> = (0..3).map(|k| v.position[k] - f(&axis[k]) as f32).collect();
         assert!(out[0].abs() < 1e-4, "{i}: {out:?}");
         assert!((out[1].hypot(out[2]) - 0.02).abs() < 1e-5, "{i}: {out:?}");
-        for k in 0..3 {
-            assert!((v.normal[k] - out[k] / 0.02).abs() < 1e-3, "{i}: {v:?}");
+        for (n, o) in v.normal.iter().zip(&out) {
+            assert!((n - o / 0.02).abs() < 1e-3, "{i}: {v:?}");
         }
     }
 }

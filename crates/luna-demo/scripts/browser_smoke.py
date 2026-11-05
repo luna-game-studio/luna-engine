@@ -213,12 +213,14 @@ def main():
         if abs(report["sphere"]["roundness"] - 1) > 0.03:
             raise RuntimeError(f"a ball straight ahead is not round on screen: {report['sphere']}")
 
-        # The chain, character, cloth, car, ragdoll and GPU hair (read back asynchronously).
+        # The chain, character, soft bodies, car, ragdoll and GPU hair (read back
+        # asynchronously).
         named = build_advanced_scene(bridge)
         time.sleep(4)
         report["advanced"] = check_advanced_scene(bridge, named)
         for name, eye, target in [
             ("advanced", [0.0, 4.0, 17.0], [0.5, 1.5, 8.5]),
+            ("soft", [-1.0, 3.8, 12.5], [-1.0, 1.6, 9.0]),
             ("hair", [1.5, 1.75, 11.6], [1.5, 1.5, 10.5]),
         ]:
             look_at(bridge, eye, target)

@@ -175,6 +175,10 @@ def check_advanced_scene(bridge, named, gpu_hair=True):
     found["cloth_lowest"] = round(cloth["lowest"], 2)
     if err or cloth["lowest"] > 2.95:
         raise RuntimeError(f"the cloth does not sag: {cloth}")
+    err, rope = bridge.invoke("physics.soft.get", {"entity": named["rope"]})
+    found["rope_lowest"] = round(rope["lowest"], 2)
+    if err or rope["lowest"] > 3.0:
+        raise RuntimeError(f"the rope does not hang: {rope}")
     err, car = bridge.invoke("physics.vehicle.get", {"entity": named["car"]})
     found["car"] = {"speed": round(car["speed"], 2), "wheels": car["wheels_in_contact"]}
     if err or car["wheels_in_contact"] < 3 or abs(car["speed"]) < 0.5:
@@ -192,6 +196,10 @@ def check_advanced_scene(bridge, named, gpu_hair=True):
     found["strands"] = {k: stats.get(k) for k in ("strand_draws", "strand_segments")}
     if err or (gpu_hair and not stats.get("strand_draws")):
         raise RuntimeError(f"the renderer draws no strands: {stats}")
+    # The cloth, rope, soft sphere and soft cube are dynamic meshes in the G-buffer.
+    found["dynamic"] = {k: stats.get(k) for k in ("dynamic_meshes", "dynamic_triangles")}
+    if stats.get("dynamic_meshes") != 4:
+        raise RuntimeError(f"the renderer does not draw the 4 soft bodies as meshes: {stats}")
     return found
 
 
@@ -341,12 +349,14 @@ def main():
         if abs(report["sphere"]["roundness"] - 1) > 0.03:
             raise RuntimeError(f"a ball straight ahead is not round on screen: {report['sphere']}")
 
-        # The chain, character, cloth, car, ragdoll and hair, seen from the start, then the hair.
+        # The chain, character, soft bodies, car, ragdoll and hair, seen from the start, then the
+        # soft bodies and the hair.
         named = build_advanced_scene(bridge)
         time.sleep(args.seconds)
         report["advanced"] = check_advanced_scene(bridge, named)
         for name, eye, target in [
             ("advanced", [0.0, 4.0, 17.0], [0.5, 1.5, 8.5]),
+            ("soft", [-1.0, 3.8, 12.5], [-1.0, 1.6, 9.0]),
             ("hair", [1.5, 1.75, 11.6], [1.5, 1.5, 10.5]),
         ]:
             look_at(bridge, eye, target)
