@@ -12,7 +12,7 @@ pub use luna_app::{
 };
 pub use luna_ecs::{Commands, Component, Entity, QueryState, Schedule, Stage, World, component};
 pub use luna_platform::{Input, KeyCode, MouseButton, Time, Window};
-pub use {luna_agent_link, luna_app, luna_ecs, luna_platform};
+pub use {luna_agent_link, luna_app, luna_ecs, luna_platform, luna_renderer};
 
 /// Insert this resource to stop the platform loop after the current frame.
 pub struct AppExit;
@@ -36,9 +36,11 @@ struct Runner {
 
 impl luna_platform::PlatformApp for Runner {
     fn init(&mut self, platform: &mut luna_platform::Platform) {
+        let window = platform.window().clone();
         self.app
             .world
-            .insert_resource(MainWindow(platform.window().clone()));
+            .insert_resource(luna_renderer::RenderWindow(window.clone()));
+        self.app.world.insert_resource(MainWindow(window));
     }
 
     fn frame(&mut self, platform: &mut luna_platform::Platform) {
