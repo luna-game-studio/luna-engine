@@ -10,3 +10,4 @@ luna-ecs = { path = "../luna-ecs" }
 luna-app = { path = "../luna-app" }
 luna-platform = { path = "../luna-platform" }
 luna-agent-link = { path = "../luna-agent-link" }
+serde_json = "1"

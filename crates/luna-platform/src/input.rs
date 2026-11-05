@@ -28,6 +28,11 @@ impl<T: Copy + Eq + Hash> Buttons<T> {
         self.just_released.contains(&t)
     }
 
+    /// Every button currently held, in no particular order.
+    pub fn iter_pressed(&self) -> impl Iterator<Item = T> + '_ {
+        self.pressed.iter().copied()
+    }
+
     pub fn press(&mut self, t: T) {
         if self.pressed.insert(t) {
             self.just_pressed.insert(t);

@@ -2,6 +2,9 @@
 
 use std::sync::Arc;
 
+mod platform_module;
+pub use platform_module::PlatformModule;
+
 pub use luna_agent_link::AgentLink;
 pub use luna_app::{
     App, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError, ModuleManifest,
