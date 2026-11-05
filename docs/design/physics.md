@@ -337,7 +337,7 @@ What the ECS module ticket (R9.2–R9.4) built: `crates/luna-physics-module` (th
   | `physics.pause` / `physics.step` | mutating | pause or resume; run `steps` fixed steps now (with sync-in before and sync-out after) |
   | `physics.save_state` / `physics.restore_state` | mutating | `{name?}` (slot, default `default`): save the simulation state, or roll back to it (see the state notes below) |
 
-  Not yet: `physics.debug_draw` (debug rendering ticket). `physics.settings` of the design is `physics.set_settings`, `physics.add_body` is `physics.create_body`.
+  `physics.debug_draw` came with the debug rendering ticket. `physics.settings` of the design is `physics.set_settings`, `physics.add_body` is `physics.create_body`.
 - **C API** (`crates/luna-capi/src/physics.rs`, in `include/luna.h`): `luna_physics_add_module`, `luna_physics_create_body` (`LunaPhysicsBodyDesc`), `luna_physics_remove_body`, `luna_physics_raycast` (`LunaPhysicsRayHit`), `luna_physics_set_gravity`, `luna_physics_apply_impulse`, `luna_physics_stats` (`LunaPhysicsStats`), `luna_physics_shape_cast` (`LunaPhysicsShapeCast`, `LunaPhysicsShapeCastHit`), `luna_physics_get_body` (`LunaPhysicsBodyInfo`), and since the state ticket `luna_physics_save_state` / `luna_physics_restore_state`. They share `spawn_body`, `remove_body`, `apply_impulse`, `Physics::raycast` and `Physics::stats` with the capabilities. `luna-capi` now links the renderer through `luna-physics-module` (for `Transform`).
 - **Demo**: the 25 spheres are dynamic bodies on a static 80 x 1 x 80 slab, next to a pyramid of 28 boxes; two heavy linear cast balls are thrown into its sides at the start. The demo system `luna_demo.draw_bodies` gives `RigidBody` entities without a mesh (bodies an agent drops with `physics.create_body`) a cube or sphere mesh scaled to the shape. On wasm32 the same code runs on one thread.
 - **Tests**: `crates/luna-physics-module/tests/module.rs` (falling and resting, removal by despawn or component removal, rebuild, velocity and teleport input, kinematic targets, untouched sleeping bodies, exact continuation after disable/enable, fixed step accumulation and clamping, bad shape handles), `tests/caps.rs` (`check_capabilities` plus every capability, including island and contact counts), `crates/luna-capi/tests/physics.rs` and the C program `tests/c/smoke.c`, `crates/luna-demo/tests/demo.rs` (the scene's bodies, a box dropped through `physics.create_body` is drawn and lands), and `crates/luna-demo/scripts/mcp_smoke.py` over MCP.
@@ -365,7 +365,7 @@ What the characters ticket (P15) built in the `character` module: `CharacterVirt
   - Contacts and constraints are sorted with a stable sort, so ties may come out in another order than Jolt's quick sort.
   - Nothing borrows the world between calls: there is no `mSystem`, and the other characters come with each call.
 - **Known gaps**:
-  - No debug drawing. (`SaveState` / `RestoreState` came with the state ticket.)
+  - Debug drawing came with the debug rendering ticket (`CharacterVirtual::draw`); `SaveState` / `RestoreState` with the state ticket.
   - The contact gathering uses `self.position` as base offset while moving (Jolt's moves with it); this only changes float rounding.
 
 ## Implementation notes: soft bodies I
@@ -442,7 +442,7 @@ What the constraints ticket (P11, P12) built: the constraint framework, every co
   - Lambda clamps take the maximum and then the minimum like Jolt's `Clamp`, so limits with min > max (a pulling CCD contact) do not panic.
 - **Known gaps**:
   - No `SetShape` on the world, so `notify_shape_changed` is only called by hand (`constraint_mut(id).notify_shape_changed(body, delta_com)`), as in Jolt's `ConstraintVsCOMChange` sample.
-  - Constraint debug drawing (debug ticket) and constraints on soft bodies (none in Jolt either). Vehicle constraints came with the vehicles ticket.
+  - Constraints on soft bodies (none in Jolt either). Vehicle constraints came with the vehicles ticket.
 
 ## Implementation notes: state, serialization, buoyancy
 
@@ -563,7 +563,6 @@ What the vehicles ticket (P16) built: the vehicle constraint, its wheels, collis
   - Controllers get the vehicle and the world as arguments instead of keeping a pointer to the constraint; the vehicle is lent out of the constraint list during its step.
   - The landing at the start of the cross-check picks up a 1e-5 rad roll that Jolt's build does not, from float rounding (Jolt's build fuses multiply-adds); it shows as up to 1.2 cm sideways after 9 s.
 - **Known gaps**:
-  - No debug drawing (`DrawConstraint`, the RPM meter; debug ticket).
   - Vehicle settings are not in `AnyConstraintSettings`, so they cannot be serialized and scenes leave vehicles out: they hold a controller trait object and need their step listener when created.
   - Wheel contact callbacks are only `set_combine_friction` and the tire impulse callback, as in Jolt.
 
@@ -599,7 +598,7 @@ What the skeleton and ragdoll ticket (P17) built. It follows Jolt master (the fi
   - `save_binary_state` always writes the shapes and group filters (Jolt can leave them out for the caller to restore).
   - The ragdoll does not destroy its bodies when dropped; call `destroy`.
   - `SkeletalAnimation::sample` skips joints the skeleton does not have (Jolt indexes with -1).
-- **Known gaps**: no skeleton pose or ragdoll debug drawing (#48); no MCP capability, C API or ECS component for ragdolls (#51).
+- **Known gaps**: no MCP capability, C API or ECS component for ragdolls (#51).
 
 ## Implementation notes: soft bodies II
 
@@ -638,7 +637,7 @@ What the soft bodies II ticket (P19) added: soft bodies colliding with rigid bod
   - The shape holds a copy of the positions, not the live vertices: positions changed through `vertices_mut()` reach queries at the next update.
   - Colliding bodies are sorted by id before use.
   - Rigid body velocity changes are applied serially after all soft bodies, in body id order.
-- **Known gaps**: none in the ticket's scope. Soft body drawing is the debug rendering ticket (#48); soft body capabilities and C interface are #51.
+- **Known gaps**: none in the ticket's scope. Soft body capabilities and C interface are #51.
 
 ## ECS integration (`luna.physics`)
 
@@ -730,7 +729,36 @@ What the hair ticket (P21) built: Jolt master's hair system, with the simulation
 - **Known gaps**:
   - No MCP capability or C API: neither the `luna.physics` module nor `luna-capi` owns a compute device yet.
   - No ECS integration and no save/restore of a hair instance's simulation state.
-  - No render-positions format converter and no debug draw.
+  - No render-positions format converter. (`Hair::draw` came with the debug rendering ticket.)
   - Only convex hulls collide (as in Jolt).
   - `read_back_gpu_state` blocks, so it is native only. On wasm32, read the buffers through the renderer instead.
   - Not ported: Jolt's LOD and wind (not in Jolt master's hair either).
+
+## Implementation notes: debug rendering
+
+What the debug rendering ticket (P20) built: Jolt's debug renderer and every `Draw*` of the engine in `luna-physics::debug` (GPU-free), hair drawing in `luna-physics-hair`, and the glue that draws a running world into the renderer's debug draw overlay (see the overlay section in `renderer.md`).
+
+- **`DebugRenderer`** (object safe, used as `&mut dyn DebugRenderer`): the backend implements `draw_line`, `draw_triangle` (with `CastShadow`), `draw_text_3d`, `create_triangle_batch` / `create_triangle_batch_indexed` (returning an opaque `Batch = Arc<dyn Any>`), `draw_geometry` (model matrix, world bounds for culling, LOD scale, color, `CullMode`, `CastShadow`, `DrawMode::{Solid, Wireframe}`) and `geometry_cache`. Provided on top, as in Jolt: `draw_wire_box` (axis aligned, oriented, transformed), `draw_marker`, `draw_arrow`, `draw_coordinate_system`, `draw_plane`, `draw_wire_triangle`, `draw_wire_polygon`, `draw_wire_sphere` / `draw_wire_unit_sphere`, `draw_box`, `draw_sphere`, `draw_unit_sphere`, `draw_capsule`, `draw_cylinder`, `draw_open_cone`, `draw_swing_cone_limits`, `draw_swing_pyramid_limits`, `draw_pie`, `draw_tapered_cylinder`, `create_triangle_batch_for_convex` / `create_triangle_geometry_for_convex` and `next_frame`. Colors are Jolt's `Color` (RGBA8, the named constants, `distinct`, `green_red_gradient`, 8-bit fixed point `*`).
+  - `Geometry { lods, bounds }`: standard geometries (box, sphere, capsule parts, cone, cylinder) with Jolt's 4 LODs at distances 5, 10, 40 and far; `Geometry::lod(camera, world_bounds, lod_scale_sq)` picks one.
+  - `DebugGeometryCache` (owned by the renderer): the standard geometries, swing cones, pyramids, pies and tapered cylinders keyed by their parameters, and shape geometry keyed by the shape's address (the entry holds the `ShapeRef`, so the address is not reused). Entries not used for a frame are dropped at `next_frame`, as Jolt keeps a current and a previous frame.
+- **`DebugRendererSimple<R: SimpleRenderer>`**: for backends with lines, triangles and text only (triangles default to their outline). Batches are triangle lists; `draw_geometry` places and colors them, culls by the view planes (`set_view_planes`) and picks the LOD from `set_camera_pos`.
+- **`DebugRendererRecorder<W: StreamOut>`** / **`DebugRendererPlayback`**: Jolt's binary stream (create batch, create indexed batch, create geometry, end frame; lines, triangles, texts and geometries per frame). `parse` reads a stream into frames, creating the batches on the target renderer; `draw_frame(i)` draws one again. A geometry is written once while the recorder holds it.
+- **What draws**:
+  - `PhysicsWorld::draw_bodies(&BodyDrawSettings, r, Option<&dyn BodyDrawFilter>)`: every Jolt `BodyManager::DrawSettings` flag: shape (solid or wireframe; `ShapeColor` instance, shape type, motion type, sleep, island or material), `GetSupport` function and direction, `GetSupportingFace`, bounding box, center of mass and world transforms, velocity, mass and inertia (equivalent box and text), sleep stats, and for soft bodies vertices, velocities, edge, bend, volume, skin, LRA and rod constraints, rod states and bend-twist constraints and predicted bounds (`SoftBodyConstraintColor` type, group or order). `draw_shape` draws one shape; convex shapes use the standard geometries, hulls, meshes, height fields and other shapes their `get_triangles` in a cached batch, decorators and compounds recurse.
+  - `draw_constraints`, `draw_constraint_limits`, `draw_constraint_reference_frame` (and `draw_constraints_by_id`): every constraint type, including the path of a path constraint and vehicles (suspension, wheels, contact frames, the RPM meter and lean arrows; `set_rpm_meter` on the wheeled and tracked controllers).
+  - `draw_contact_manifolds` (the contacts of the last step: points on both bodies, outline, normal and tangents) and `draw_broad_phase(r, bodies)` (the quad tree node bounds colored by depth, optionally the body bounds).
+  - `CharacterVirtual::draw(&CharacterVirtualDrawSettings, r)` (shape colored by ground state, active contacts as constraint planes, supporting volume), `SkeletonPose::draw(&SkeletonPoseDrawSettings, r, offset)`, `Ragdoll::draw(world, &BodyDrawSettings, r, constraints, limits)` (its bodies and constraints only), and `Hair::draw(&HairDrawSettings, r)` in `luna-physics-hair` with every Jolt draw setting and all 7 `RenderStrandColor` modes, from the state read back from the GPU.
+- **Module** (`luna-physics-module/src/debug_draw.rs`): the `PhysicsDebugDraw` resource holds `PhysicsDebugSettings` (`enabled`, `bodies: BodyDrawSettings`, `constraints`, `constraint_limits`, `constraint_reference_frames`, `contacts`, `broad_phase`, `depth_test`; on by default once enabled: wireframe shapes, constraints, limits) and the geometry cache. The system `luna.physics.debug_draw` (`PostUpdate`, after sync-out) draws into `luna_renderer::DebugDraw` through a `DebugRenderer` whose batches are overlay batches (released through `destroy_batch` when the cache drops them) and whose LODs follow the active camera. Disabled, it only drops its cache, so it costs nothing; without a `DebugDraw` (no renderer) it does nothing.
+  - `physics.debug_draw` (mutating): every boolean by name (`enabled`, `shapes`, `wireframe`, `bounding_boxes`, `velocity`, `mass_and_inertia`, `sleep_stats`, `support_function`, `supporting_face`, the `soft_body_*` flags, `constraints`, `constraint_limits`, `constraint_reference_frames`, `contacts`, `broad_phase`, `depth_test`, …) plus `shape_color` and `soft_body_constraint_color`; fields left out keep their value, unknown fields fail, and it returns the settings. C API: `luna_physics_set_debug_draw(app, json, len)` with the same object.
+  - The demo smoke scripts (`mcp_smoke.py` native wgpu and Vulkan, `browser_smoke.py` Chrome WebGPU) turn it on, check `render.stats` reports overlay lines and batch draws and save a second screenshot (`*-debug-draw.png`).
+- **Tests**: draw calls recorded through `DebugRendererSimple` and asserted by count and position: a box's 12 outward triangles at its transform and 36 wireframe lines; sphere LODs near and far; view plane culling; every shape color mode; bounds, transforms, velocity, mass and inertia, sleep stats; compound and decorated shapes; a mesh batch cached, played back and evicted; a 4 frame recorder round trip (and a cut off stream failing); every primitive helper; hinge, distance, point, swing twist (cone and pyramid) constraints and reference frames; cached limit geometry over frames; contacts at a resting box's corners; broadphase node and body bounds; a ragdoll drawing only itself; soft body vertices, edges, volumes and skin; a resting car's wheels and the RPM meter; character shape, contacts and supporting volume; a rotated skeleton chain; hair strands, grid and colors (CPU, plus one GPU test). Module: nothing drawn until enabled, one batch draw per body reused across frames, batches released when turned off, extra lines for contacts, bounds and broadphase, bad settings rejected. C: settings set from C are what the capability reports.
+- **Deviations from Jolt**:
+  - Transforms are `Affine3A` (f32) where Jolt takes `RMat44`; positions are `RVec3`.
+  - Contacts are drawn after the step from the cached manifolds and constraints, not during it.
+  - Ragdolls and the broadphase have no `Draw` in Jolt; ours draw their bodies and constraints and the quad tree nodes.
+  - The character's supporting volume is rotated with the character; hair strands get `Color::distinct` per strand and the grid loops use the x, y and z sizes in order.
+  - The overlay ignores `CastShadow` (it draws no shadows) and text is never depth tested.
+- **Known gaps**:
+  - Not ported: the flags Jolt draws during the step (`ContactConstraintManager::sDrawContactPoint`, supporting faces, contact point reduction, `sDrawContactManifolds` during the step, linear cast draws, `NarrowPhaseQuery` debug draws), `CharacterVirtual`'s in-update traces (walk stairs, stick to floor, constraint planes per iteration) and the GJK/EPA debug builders.
+  - The module draws only the world: characters, ragdolls, skeletons and hair are not ECS objects yet, so they are drawn by calling their `draw` directly.
+  - Immediate overlay items are cleared by the render system only; with the renderer disabled and debug drawing on they accumulate in `DebugDraw`.
