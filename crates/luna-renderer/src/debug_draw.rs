@@ -89,8 +89,7 @@ struct Batch {
 pub struct DebugDraw {
     /// Vertex pairs, without and with depth test.
     lines: [Vec<Packed>; 2],
-    /// Vertex triples, indexed by [`triangle_list`]: the shadow casters of both depth modes sit
-    /// next to each other, as do the triangles of one depth mode.
+    /// Vertex triples, indexed by [`triangle_list`].
     triangles: [Vec<Packed>; 4],
     texts: Vec<Text>,
     draws: Vec<BatchDraw>,
@@ -269,12 +268,7 @@ impl DebugDraw {
 /// Which of `DebugDraw::triangles` holds triangles of this depth mode that do or do not cast
 /// shadows.
 fn triangle_list(depth_test: bool, cast_shadow: bool) -> usize {
-    match (depth_test, cast_shadow) {
-        (false, false) => 0,
-        (false, true) => 1,
-        (true, true) => 2,
-        (true, false) => 3,
-    }
+    depth_test as usize + 2 * cast_shadow as usize
 }
 
 /// Columns of each glyph of printable ASCII (32..=126), bit 0 the top row of 7.
@@ -758,9 +752,11 @@ impl DebugGpu {
             let lists = [false, true].map(|c| &debug.triangles[triangle_list(depth, c)][..]);
             immediate_draw(&mut draws, &lists, triangles, false);
         }
-        let cast = [false, true].map(|depth| &debug.triangles[triangle_list(depth, true)][..]);
-        immediate_draw(&mut shadow_draws, &cast, self.shadow_pipelines[1], false);
-        casters.extend(cast.iter().flat_map(|t| t.iter()).map(|p| position(*p)));
+        if light.is_some() {
+            let cast = [false, true].map(|depth| &debug.triangles[triangle_list(depth, true)][..]);
+            immediate_draw(&mut shadow_draws, &cast, self.shadow_pipelines[1], false);
+            casters.extend(cast.iter().flat_map(|t| t.iter()).map(|p| position(*p)));
+        }
         for depth in [false, true] {
             let mut text = vec![];
             for t in debug.texts.iter().filter(|t| t.depth_test == depth) {
@@ -793,7 +789,7 @@ impl DebugGpu {
                 ),
             };
             draws.push(call);
-            if d.cast_shadow {
+            if d.cast_shadow && light.is_some() {
                 shadow_draws.push(DrawCall {
                     pipeline: self.shadow_pipelines[!d.wireframe as usize],
                     ..call

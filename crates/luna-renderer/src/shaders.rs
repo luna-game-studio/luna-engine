@@ -994,8 +994,9 @@ fn light_visibility(position: vec3f, n: vec3f) -> f32 {
 const SHADOWED: &str = r#"
 @group(0) @binding(7) var debug_shadow: texture_depth_2d;
 
-// The share of the first directional light reaching `position` past the shadow casters, from
-// 3 x 3 shadow map texels; outside the map or where no caster wrote depth it is lit.
+// The share of the first directional light reaching `position` past the shadow casters, from the
+// shadow map texels around it, a 3 x 3 texel filter with bilinear edges so shadow edges are
+// smooth; outside the map or where no caster wrote depth it is lit.
 fn light_visibility(position: vec3f, n: vec3f) -> f32 {
     let p = view.shadow_from_world * vec4f(position + view.shadow.y * n, 1.0);
     let uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
@@ -1003,14 +1004,18 @@ fn light_visibility(position: vec3f, n: vec3f) -> f32 {
         return 1.0;
     }
     let size = vec2i(textureDimensions(debug_shadow));
-    let center = vec2i(uv * vec2f(size));
+    let f = uv * vec2f(size) - 0.5;
+    let base = vec2i(floor(f)) - 1;
+    let t = fract(f);
+    var wx = array<f32, 4>(1.0 - t.x, 1.0, 1.0, t.x);
+    var wy = array<f32, 4>(1.0 - t.y, 1.0, 1.0, t.y);
     var lit = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let texel = clamp(center + vec2i(x, y), vec2i(0), size - 1);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let texel = clamp(base + vec2i(x, y), vec2i(0), size - 1);
             let caster = textureLoad(debug_shadow, texel, 0);
             if caster >= 1.0 || p.z <= caster + view.shadow.x {
-                lit += 1.0;
+                lit += wx[x] * wy[y];
             }
         }
     }

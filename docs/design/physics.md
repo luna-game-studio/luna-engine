@@ -781,7 +781,7 @@ What the debug rendering ticket (P20) built: Jolt's debug renderer and every `Dr
   - Contacts are drawn after the step from the cached manifolds and constraints, not during it.
   - Ragdolls and the broadphase have no `Draw` in Jolt; ours draw their bodies and constraints and the quad tree nodes.
   - The character's supporting volume is rotated with the character; hair strands get `Color::distinct` per strand and the grid loops use the x, y and z sizes in order.
-  - The overlay ignores `CastShadow` (it draws no shadows) and text is never depth tested.
+  - Shadows of `CastShadow::On` overlay triangles fall on the lit scene only, not on other overlay items, and come from the first directional light; text is depth tested only when drawn with `DebugDraw::text_depth_tested`.
 - **Known gaps**:
   - Not ported: the flags Jolt draws during the step (`ContactConstraintManager::sDrawContactPoint`, supporting faces, contact point reduction, `sDrawContactManifolds` during the step, linear cast draws, `NarrowPhaseQuery` debug draws), `CharacterVirtual`'s in-update traces (walk stairs, stick to floor, constraint planes per iteration) and the GJK/EPA debug builders.
   - The module draws only the world: characters, ragdolls, skeletons and hair are not ECS objects yet, so they are drawn by calling their `draw` directly.
