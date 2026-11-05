@@ -179,7 +179,8 @@ impl PhysicsWorld {
     }
 
     /// Turns drawing during the step on or off. What an update draws is kept until the next
-    /// update starts; [`draw_step`](Self::draw_step) draws it.
+    /// update starts, what is drawn between updates until the end of the next one;
+    /// [`draw_step`](Self::draw_step) draws it.
     pub fn set_step_draw_settings(&mut self, settings: StepDrawSettings) {
         self.contacts.step_draw = settings;
         if !settings.any() {
@@ -187,20 +188,37 @@ impl PhysicsWorld {
         }
     }
 
-    /// Draws what the last update drew while it ran (see [`StepDrawSettings`]).
+    /// Draws what the last update drew while it ran and what was drawn since (see
+    /// [`StepDrawSettings`]).
     pub fn draw_step(&self, r: &mut dyn DebugRenderer) {
         self.buffers.drawn.backend.draw(r);
     }
 
-    /// What the last update drew while it ran.
+    /// What the last update drew while it ran and what was drawn since.
     pub fn step_drawing(&self) -> &DebugDrawList {
         &self.buffers.drawn.backend
     }
 
     pub(crate) fn clear_step_drawing(&mut self) {
+        self.buffers.drawn.backend.clear();
+        self.buffers.drawn_until_update_end = [0; 3];
+        self.begin_step_drawing();
+    }
+
+    /// Drops what the last update drew and what was drawn before it; what was drawn since it
+    /// ended (buoyancy applied before this update) stays.
+    pub(crate) fn begin_step_drawing(&mut self) {
+        let [lines, triangles, texts] = std::mem::take(&mut self.buffers.drawn_until_update_end);
         let drawn = &mut self.buffers.drawn;
-        drawn.backend.clear();
+        drawn.backend.lines.drain(..lines);
+        drawn.backend.triangles.drain(..triangles);
+        drawn.backend.texts.drain(..texts);
         // Drops the shape geometry the last update cached.
         drawn.next_frame();
+    }
+
+    pub(crate) fn end_step_drawing(&mut self) {
+        let d = &self.buffers.drawn.backend;
+        self.buffers.drawn_until_update_end = [d.lines.len(), d.triangles.len(), d.texts.len()];
     }
 }

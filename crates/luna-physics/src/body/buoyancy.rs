@@ -4,7 +4,8 @@ use glam::Vec3Swizzles;
 
 use super::Body;
 use crate::geometry::Plane;
-use crate::math::{Affine3A, RVec3, Vec3A, to_vec3a};
+use crate::debug::Color;
+use crate::math::{Affine3A, RVec3, Vec3A, to_rvec3, to_vec3a};
 use crate::shape::SubmergedVolume;
 
 impl Body {
@@ -72,6 +73,12 @@ impl Body {
             return false;
         }
         let center = volume.center_of_buoyancy;
+        crate::debug::query_draw(crate::shape::draws_submerged_volumes, |r, base| {
+            let at = base + to_rvec3(center);
+            r.draw_marker(at, Color::WHITE, 2.0);
+            let text = format!("{:.3} / {:.3}", volume.submerged_volume, volume.total_volume);
+            r.draw_text_3d(at, &text, Color::WHITE, 0.5);
+        });
         let rotation = self.rotation();
         let size = self.shape().local_bounds().size();
         let inv_inertia = self.inverse_inertia();

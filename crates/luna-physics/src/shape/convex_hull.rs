@@ -778,6 +778,7 @@ impl Shape for ConvexHullShape {
             }
             calc.result()
         };
+        crate::shape::submerged_volume::draw_center_of_buoyancy(center_of_buoyancy);
         crate::shape::SubmergedVolume {
             total_volume,
             submerged_volume,

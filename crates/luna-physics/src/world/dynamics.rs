@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::PhysicsWorld;
 use crate::body::{Activation, Body, BodyActivationListener, BodyId, MotionQuality};
 use crate::contact::{CombineFunction, ContactListener};
+use crate::debug::with_query_draw;
 use crate::math::{Quat, RVec3, Vec3A, is_near_zero};
 use crate::step::{PhysicsStepListener, SimCollideBodyVsBody, SimShapeFilter};
 
@@ -246,8 +247,13 @@ impl PhysicsWorld {
         let Some(body) = self.bodies.get_mut(id) else {
             return false;
         };
-        if !body.is_dynamic()
-            || !body.apply_buoyancy_impulse(
+        if !body.is_dynamic() {
+            return false;
+        }
+        let draw = self.contacts.step_draw;
+        let base_offset = body.center_of_mass_position();
+        let (applied, mut drawn) = with_query_draw(draw.submerged_volumes, draw, base_offset, || {
+            body.apply_buoyancy_impulse(
                 surface_position,
                 surface_normal,
                 buoyancy,
@@ -257,7 +263,9 @@ impl PhysicsWorld {
                 gravity,
                 dt,
             )
-        {
+        });
+        self.buffers.drawn.backend.append(&mut drawn);
+        if !applied {
             return false;
         }
         self.bodies.activate_bodies(&[id]);

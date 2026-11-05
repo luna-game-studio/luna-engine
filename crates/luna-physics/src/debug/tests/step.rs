@@ -345,6 +345,113 @@ fn a_height_field_walk_shows_the_boxes_it_tests_and_the_triangles_it_visits() {
     assert!(d.triangles.is_empty() && d.texts.is_empty());
 }
 
+/// Applies buoyancy below a surface at `surface_y` to a dynamic body of `shape` at (0, 5, 0) and
+/// returns what that drew.
+fn buoyancy_drawing(shape: ShapeRef, surface_y: f32) -> (Ctx, DebugDrawList) {
+    let mut c = Ctx::default();
+    let id = c.create_shape_body(
+        shape,
+        Vec3A::new(0.0, 5.0, 0.0),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+        MotionQuality::Discrete,
+        layers::MOVING,
+        Activation::Activate,
+    );
+    c.w.set_step_draw_settings(StepDrawSettings {
+        submerged_volumes: true,
+        ..Default::default()
+    });
+    let surface = RVec3::new(0.0, surface_y.into(), 0.0);
+    let gravity = Vec3A::new(0.0, -9.81, 0.0);
+    let dt = 1.0 / 60.0;
+    assert!(c.w.apply_buoyancy_impulse(
+        id,
+        surface,
+        Vec3A::Y,
+        1.0,
+        0.5,
+        0.05,
+        Vec3A::ZERO,
+        gravity,
+        dt
+    ));
+    let d = c.w.step_drawing().clone();
+    (c, d)
+}
+
+fn triangles_of(d: &DebugDrawList, color: Color) -> Vec<[Vec3A; 3]> {
+    d.triangles
+        .iter()
+        .filter(|t| t.1 == color || t.1 == color * Color::WHITE)
+        .map(|t| t.0.map(to_vec3a))
+        .collect()
+}
+
+/// The marker of the body's center of buoyancy and the text with its volumes.
+fn assert_body_center_of_buoyancy(d: &DebugDrawList, center: Vec3A, text: &str) {
+    let markers = marker_centers(d, Color::WHITE, 2.0);
+    assert_eq!(markers.len(), 1);
+    assert_vec_approx(markers[0], center, 1e-4);
+    assert_eq!(d.texts.len(), 1);
+    assert_eq!(d.texts[0].1, text);
+    assert_vec_approx(to_vec3a(d.texts[0].0), center, 1e-4);
+}
+
+/// Center of the red wire sphere of radius 0.05 the shape draws at its center of buoyancy.
+fn shape_center_of_buoyancy(d: &DebugDrawList) -> Vec3A {
+    let red = lines_of(d, Color::RED);
+    assert!(!red.is_empty());
+    let b = red.iter().fold(AABox::EMPTY, |mut b, l| {
+        b.encapsulate(l.0);
+        b.encapsulate(l.1);
+        b
+    });
+    assert!((b.extent() - Vec3A::splat(0.05)).abs().max_element() < 1e-4, "{b:?}");
+    b.center()
+}
+
+#[test]
+fn submerged_volumes_show_the_cut_through_a_box_and_its_center_of_buoyancy() {
+    // A 2 m cube half under water.
+    let (mut c, d) = buoyancy_drawing(Arc::new(BoxShape::new(Vec3A::ONE, 0.05)), 5.0);
+    // The cut at the surface, as green triangles with white edges, covers the 2 x 2 m section.
+    let cut = triangles_of(&d, Color::GREEN);
+    assert!(!cut.is_empty());
+    assert!(cut.iter().flatten().all(|p| (p.y - 5.0).abs() < 1e-5));
+    let area: f32 = cut
+        .iter()
+        .map(|[a, b, c]| 0.5 * (*b - *a).cross(*c - *a).length())
+        .sum();
+    assert!((area - 4.0).abs() < 1e-4, "{area}");
+    assert_eq!(lines_of(&d, Color::WHITE).len(), 3 * cut.len() + 3);
+    assert_vec_approx(shape_center_of_buoyancy(&d), Vec3A::new(0.0, 4.5, 0.0), 1e-4);
+    assert_body_center_of_buoyancy(&d, Vec3A::new(0.0, 4.5, 0.0), "4.000 / 8.000");
+    // Drawn before an update, it is kept through that update and gone after the next.
+    c.simulate_single_step();
+    assert_eq!(c.w.step_drawing(), &d);
+    c.simulate_single_step();
+    assert!(c.w.step_drawing().is_empty());
+}
+
+#[test]
+fn submerged_volumes_show_the_circle_where_a_sphere_cuts_the_surface() {
+    let (_, d) = buoyancy_drawing(Arc::new(SphereShape::new(1.0)), 5.5);
+    // The circle of radius sqrt(1 - 0.5^2) at the surface.
+    let disc = triangles_of(&d, Color::GREEN);
+    assert!(!disc.is_empty());
+    let points = || disc.iter().flatten();
+    assert!(points().all(|p| (p.y - 5.5).abs() < 1e-5));
+    let radius = points().map(|p| p.x.hypot(p.z)).fold(0.0, f32::max);
+    assert!((radius - 0.75f32.sqrt()).abs() < 1e-4, "{radius}");
+    // A cap of height 1.5: its center of buoyancy lies 0.75 * 0.5^2 / 1.5 = 0.125 below the center.
+    let center = Vec3A::new(0.0, 4.875, 0.0);
+    assert_vec_approx(shape_center_of_buoyancy(&d), center, 1e-4);
+    let volume = PI / 3.0 * 1.5 * 1.5 * 1.5;
+    let total = 4.0 / 3.0 * PI;
+    assert_body_center_of_buoyancy(&d, center, &format!("{volume:.3} / {total:.3}"));
+}
+
 #[test]
 fn drawing_is_kept_until_the_next_update_and_gone_when_turned_off() {
     let mut c = box_on_floor();

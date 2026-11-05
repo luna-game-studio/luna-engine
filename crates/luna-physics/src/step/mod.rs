@@ -167,8 +167,10 @@ pub(crate) struct StepBuffers {
     ccd: CcdBuffers,
     sleeping: Vec<BodyId>,
     pub(crate) soft_bodies: crate::soft_body::SoftBodyStepBuffers,
-    /// What the last update drew while it ran.
+    /// What the last update drew while it ran, and what was drawn since.
     pub(crate) drawn: DebugDrawRecorder,
+    /// Lines, triangles and texts at the front of `drawn` drawn until the last update ended.
+    pub(crate) drawn_until_update_end: [usize; 3],
 }
 
 impl StepBuffers {
@@ -264,10 +266,18 @@ impl PhysicsWorld {
     pub fn update(&mut self, dt: f32, collision_steps: u32) -> PhysicsUpdateError {
         assert!(collision_steps > 0, "need at least one collision step");
         assert!(dt >= 0.0, "time cannot run backwards");
-        if self.contacts.step_draw.any() {
-            self.clear_step_drawing();
+        let drawing = self.contacts.step_draw.any();
+        if drawing {
+            self.begin_step_drawing();
         }
+        let errors = self.run_update(dt, collision_steps);
+        if drawing {
+            self.end_step_drawing();
+        }
+        errors
+    }
 
+    fn run_update(&mut self, dt: f32, collision_steps: u32) -> PhysicsUpdateError {
         let nothing_awake = self.bodies.active_bodies().is_empty()
             && self.bodies.active_soft_bodies().is_empty()
             && self.step_listeners.is_empty();

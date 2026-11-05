@@ -2,8 +2,34 @@
 //! buoyancy.
 
 use super::CompoundShape;
+use crate::debug::{CastShadow, Color, StepDrawSettings, query_draw, query_draws};
 use crate::geometry::{AABox, Plane};
-use crate::math::{Affine3A, Vec3A};
+use crate::math::{Affine3A, Vec3A, to_rvec3};
+
+pub(crate) fn draws(s: &StepDrawSettings) -> bool {
+    s.submerged_volumes
+}
+
+/// The center of buoyancy of a shape as a small red sphere, while buoyancy is drawn.
+pub(crate) fn draw_center_of_buoyancy(center: Vec3A) {
+    query_draw(draws, |r, base| {
+        r.draw_wire_sphere(base + to_rvec3(center), 0.05, Color::RED, 1);
+    });
+}
+
+/// Part of the surface inside a polyhedron (green, with white edges), while buoyancy is drawn.
+fn draw_cut(draw: bool, triangles: &[[Vec3A; 3]]) {
+    if !draw {
+        return;
+    }
+    query_draw(draws, |r, base| {
+        for t in triangles {
+            let [a, b, c] = t.map(|p| base + to_rvec3(p));
+            r.draw_triangle(a, b, c, Color::GREEN, CastShadow::Off);
+            r.draw_wire_triangle(a, b, c, Color::WHITE);
+        }
+    });
+}
 
 /// How much of a shape lies below a fluid surface.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -36,6 +62,8 @@ pub struct PolyhedronSubmergedVolumeCalculator<'a> {
     reference_point: usize,
     submerged_volume: f32,
     center_of_buoyancy: Vec3A,
+    /// Whether the cut through the surface is drawn.
+    draw: bool,
 }
 
 /// Volume times 6 and center times 4 of a fully submerged tetrahedron.
@@ -61,11 +89,13 @@ fn tetrahedron_volume1(
     p2: &SubmergedPoint,
     p3: &SubmergedPoint,
     p4: &SubmergedPoint,
+    draw: bool,
 ) -> (f32, Vec3A) {
     let (v1, d1) = (p1.position, p1.distance_to_surface);
     let v2 = plane_intersection(v1, d1, p2.position, p2.distance_to_surface);
     let v3 = plane_intersection(v1, d1, p3.position, p3.distance_to_surface);
     let v4 = plane_intersection(v1, d1, p4.position, p4.distance_to_surface);
+    draw_cut(draw, &[[v4, v3, v2]]);
     tetrahedron_volume4(v1, v2, v3, v4)
 }
 
@@ -76,6 +106,7 @@ fn tetrahedron_volume2(
     p2: &SubmergedPoint,
     p3: &SubmergedPoint,
     p4: &SubmergedPoint,
+    draw: bool,
 ) -> (f32, Vec3A) {
     let (v1, d1) = (p1.position, p1.distance_to_surface);
     let (v2, d2) = (p2.position, p2.distance_to_surface);
@@ -85,6 +116,7 @@ fn tetrahedron_volume2(
     let d = plane_intersection(v1, d1, v4, d4);
     let e = plane_intersection(v2, d2, v4, d4);
     let f = plane_intersection(v2, d2, v3, d3);
+    draw_cut(draw, &[[c, e, d], [c, f, e]]);
     let (vol1, c1) = tetrahedron_volume4(e, f, v2, c);
     let (vol2, c2) = tetrahedron_volume4(e, v1, d, c);
     let (vol3, c3) = tetrahedron_volume4(e, v2, v1, c);
@@ -103,11 +135,13 @@ fn tetrahedron_volume3(
     p2: &SubmergedPoint,
     p3: &SubmergedPoint,
     p4: &SubmergedPoint,
+    draw: bool,
 ) -> (f32, Vec3A) {
     let (v4, d4) = (p4.position, p4.distance_to_surface);
     let v1 = plane_intersection(p1.position, p1.distance_to_surface, v4, d4);
     let v2 = plane_intersection(p2.position, p2.distance_to_surface, v4, d4);
     let v3 = plane_intersection(p3.position, p3.distance_to_surface, v4, d4);
+    draw_cut(draw, &[[v3, v2, v1]]);
     let (dry_volume, dry_center) = tetrahedron_volume4(v1, v2, v3, v4);
     let (total_volume, total_center) =
         tetrahedron_volume4(p1.position, p2.position, p3.position, v4);
@@ -156,6 +190,7 @@ impl<'a> PolyhedronSubmergedVolumeCalculator<'a> {
             reference_point,
             submerged_volume: 0.0,
             center_of_buoyancy: Vec3A::ZERO,
+            draw: query_draws(draws),
         }
     }
 
@@ -183,14 +218,15 @@ impl<'a> PolyhedronSubmergedVolumeCalculator<'a> {
         let code = (!p1.above_surface as u32)
             | ((!p2.above_surface as u32) << 1)
             | ((!p3.above_surface as u32) << 2);
+        let draw = self.draw;
         let (volume, center) = match code {
-            0b000 => tetrahedron_volume1(r, p3, p2, p1),
-            0b001 => tetrahedron_volume2(r, p1, p3, p2),
-            0b010 => tetrahedron_volume2(r, p2, p1, p3),
-            0b100 => tetrahedron_volume2(r, p3, p2, p1),
-            0b011 => tetrahedron_volume3(r, p2, p1, p3),
-            0b101 => tetrahedron_volume3(r, p1, p3, p2),
-            0b110 => tetrahedron_volume3(r, p3, p2, p1),
+            0b000 => tetrahedron_volume1(r, p3, p2, p1, draw),
+            0b001 => tetrahedron_volume2(r, p1, p3, p2, draw),
+            0b010 => tetrahedron_volume2(r, p2, p1, p3, draw),
+            0b100 => tetrahedron_volume2(r, p3, p2, p1, draw),
+            0b011 => tetrahedron_volume3(r, p2, p1, p3, draw),
+            0b101 => tetrahedron_volume3(r, p1, p3, p2, draw),
+            0b110 => tetrahedron_volume3(r, p3, p2, p1, draw),
             _ => tetrahedron_volume4(r.position, p3.position, p2.position, p1.position),
         };
         self.submerged_volume += volume;
@@ -255,6 +291,7 @@ pub(crate) fn bounding_box_submerged_volume(
         }
         calc.result()
     };
+    draw_center_of_buoyancy(center_of_buoyancy);
     SubmergedVolume {
         total_volume,
         submerged_volume,
@@ -282,6 +319,7 @@ pub(crate) fn compound_submerged_volume(
     if out.submerged_volume > 0.0 {
         out.center_of_buoyancy /= out.submerged_volume;
     }
+    draw_center_of_buoyancy(out.center_of_buoyancy);
     out
 }
 
