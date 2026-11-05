@@ -15,7 +15,7 @@ use crate::layers::{
     BroadPhaseLayer, BroadPhaseLayerInterface, ObjectLayer, ObjectLayerPairFilter,
     ObjectVsBroadPhaseLayerFilter,
 };
-use crate::math::{Quat, RVec3, Vec3A, unit_sphere};
+use crate::math::{Quat, RVec3, Real, Vec3A, unit_sphere};
 use crate::serialize::{IdToMaterialMap, MaterialToIdMap};
 use crate::shape::{
     BoxShape, IdToShapeMap, ShapeRef, ShapeToIdMap, SphereShape, SubShapeIdCreator,
@@ -235,7 +235,7 @@ pub(crate) fn use_shape(shape: ShapeRef) {
     for (i, p) in probes.into_iter().enumerate() {
         bodies.push(BodyCreationSettings::new(
             p,
-            RVec3::new(0.3 * i as f32, 1.0 + i as f32, 0.2),
+            RVec3::new(0.3 * i as Real, 1.0 + i as Real, 0.2),
             Quat::IDENTITY,
             MotionType::Dynamic,
             0,

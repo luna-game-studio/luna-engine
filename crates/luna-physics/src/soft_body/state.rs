@@ -270,6 +270,13 @@ impl SoftBodySharedSettings {
         let compliance = |f: &f32| finite(f) && *f >= 0.0;
         // Masses between 1e-9 and 1e9 kg keep the solver's impulses finite.
         let inv_mass = |f: f32| f == 0.0 || (1.0e-9..=1.0e9).contains(&f);
+        // Six times a rest volume larger than the vertices' bounding box (with room to spare)
+        // makes the volume constraints push the vertices apart without bound.
+        let (lo, hi) = self.vertices.iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), x| (lo.min(x.position), hi.max(x.position)),
+        );
+        let max_six_volume = 48.0 * (hi - lo).length().powi(3);
         let num_rods = self.rod_stretch_shear_constraints.len() as u64;
         let num_faces = self.faces.len() as u64;
         let mut ends = [0u32; 7];
@@ -298,7 +305,9 @@ impl SoftBodySharedSettings {
                     && (-PI..=PI).contains(&c.initial_angle)
             })
             && self.volume_constraints.iter().all(|c| {
-                c.vertex.iter().all(v) && finite(&c.six_rest_volume) && compliance(&c.compliance)
+                c.vertex.iter().all(v)
+                    && c.six_rest_volume.abs() <= max_six_volume
+                    && compliance(&c.compliance)
             })
             && self.skinned_constraints.iter().all(|c| {
                 let normals = (c.normal_info & 0xff_ffff) as usize..;

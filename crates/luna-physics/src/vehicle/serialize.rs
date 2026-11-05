@@ -302,8 +302,8 @@ fn is_valid_wheel(w: &WheelSettingsKind) -> bool {
         && at_least(s.suspension_min_length, 0.0)
         && at_least(s.suspension_max_length, s.suspension_min_length)
         && at_least(s.suspension_preload_length, 0.0)
-        && above(s.suspension_spring.frequency_or_stiffness, 0.0)
-        && at_least(s.suspension_spring.damping, 0.0)
+        && at_least(s.suspension_spring.frequency_or_stiffness, 1.0e-6)
+        && (s.suspension_spring.damping == 0.0 || at_least(s.suspension_spring.damping, 1.0e-6))
         && above(s.radius, 0.0)
         && at_least(s.width, 0.0);
     base && match w {

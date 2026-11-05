@@ -468,8 +468,9 @@ pub(crate) fn fits(v: Vec3A) -> bool {
     v.is_finite() && v.abs().max_element() <= MAX_RESTORED_EXTENT
 }
 
+/// A unit quaternion to the precision the solver asserts of the axes it rotates.
 pub(crate) fn is_valid_rotation(q: Quat) -> bool {
-    q.is_finite() && q.is_normalized()
+    (q.length_squared() - 1.0).abs() <= 1.0e-5
 }
 
 /// True when a body can move with this inertia: it is finite, and when a body would invert it

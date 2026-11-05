@@ -522,13 +522,16 @@ impl AnyConstraintSettings {
     /// springs and motors. User settings are checked for the shared settings only.
     pub(crate) fn validate(&self) -> Result<(), RestoreError> {
         use std::f32::consts::PI;
+        const MIN_SPRING_RATE: f32 = 1.0e-6;
         let c = self.common();
         let point = |p: RVec3| p.is_finite() && fits(to_vec3a(p));
-        let axis = |a: Vec3A| a.is_finite() && a.is_normalized();
-        let frame = |a: Vec3A, b: Vec3A| axis(a) && axis(b) && a.dot(b).abs() <= 1.0e-3;
-        let spring = |s: &SpringSettings| {
-            at_least(s.frequency_or_stiffness, 0.0) && at_least(s.damping, 0.0)
-        };
+        // Frames built from these axes stay unit quaternions to the precision the solver asserts.
+        let axis = |a: Vec3A| (a.length_squared() - 1.0).abs() <= 1.0e-5;
+        let frame = |a: Vec3A, b: Vec3A| axis(a) && axis(b) && a.dot(b).abs() <= 1.0e-5;
+        // Values too small to turn into a stiffness or damping in a step count as springs that
+        // do nothing, so they must be 0.
+        let rate = |x: f32| x == 0.0 || at_least(x, MIN_SPRING_RATE);
+        let spring = |s: &SpringSettings| rate(s.frequency_or_stiffness) && rate(s.damping);
         let motor = |m: &MotorSettings| {
             m.is_valid()
                 && spring(&m.spring_settings)
