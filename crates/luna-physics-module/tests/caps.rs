@@ -274,3 +274,111 @@ fn pause_stops_time_and_step_advances_by_fixed_steps() {
     run(&mut app, 1);
     assert!(translation(&app, b)[1] < y);
 }
+
+fn close(v: &Value, expected: f64, tolerance: f64) -> bool {
+    (v.as_f64().unwrap() - expected).abs() < tolerance
+}
+
+#[test]
+fn shape_cast_reports_where_a_swept_shape_first_touches_a_body() {
+    let mut app = app();
+    let g = ground(&mut app);
+    let sphere = json!({"kind": "sphere", "radius": 0.5});
+    let hit = invoke(
+        &mut app,
+        "physics.shape_cast",
+        json!({"shape": sphere, "position": [1.0, 5.0, 0.0], "direction": [0.0, -10.0, 0.0]}),
+    );
+    assert_eq!(hit["hit"], true);
+    assert_eq!(hit["entity"], g);
+    assert!(close(&hit["fraction"], 0.45, 1e-3), "{hit}");
+    assert!(close(&hit["distance"], 4.5, 1e-2), "{hit}");
+    assert!(close(&hit["point"][1], 0.0, 1e-3), "{hit}");
+    assert!(close(&hit["normal"][1], 1.0, 1e-3), "{hit}");
+    let miss = invoke(
+        &mut app,
+        "physics.shape_cast",
+        json!({"shape": sphere, "position": [1.0, 5.0, 0.0], "direction": [0.0, 10.0, 0.0]}),
+    );
+    assert_eq!(miss, json!({"hit": false}));
+    // Starting half way into the ground.
+    let inside = invoke(
+        &mut app,
+        "physics.shape_cast",
+        json!({"shape": sphere, "position": [1.0, 0.0, 0.0], "direction": [0.0, -1.0, 0.0]}),
+    );
+    assert_eq!(inside["fraction"], 0.0);
+    assert!(close(&inside["penetration_depth"], 0.5, 1e-3), "{inside}");
+    for bad in [
+        json!({"shape": sphere, "direction": [0.0, 0.0, 0.0]}),
+        json!({"shape": sphere}),
+        json!({"direction": [0.0, -1.0, 0.0]}),
+    ] {
+        assert!(
+            app.invoke("physics.shape_cast", bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn get_body_reports_the_live_body_of_an_entity() {
+    let mut app = app();
+    let g = ground(&mut app);
+    let b = invoke(
+        &mut app,
+        "physics.create_body",
+        json!({
+            "shape": {"kind": "sphere", "radius": 0.5},
+            "position": [0.0, 3.0, 0.0],
+            "friction": 0.7,
+            "restitution": 0.3,
+            "allowed_dofs": 0x23,
+            "group_id": 4,
+            "sub_group_id": 1,
+            "num_velocity_steps_override": 15,
+            "num_position_steps_override": 3,
+            "allow_sleeping": false,
+        }),
+    )["entity"]
+        .as_u64()
+        .unwrap();
+    let info = invoke(&mut app, "physics.get_body", json!({"entity": b}));
+    assert_eq!(info["entity"], b);
+    assert_eq!(info["motion_type"], "dynamic");
+    assert_eq!(info["motion_quality"], "discrete");
+    assert_eq!(info["layer"], 1);
+    assert_eq!(info["active"], true);
+    assert!(close(&info["position"][1], 3.0, 1e-6));
+    // A 0.5 m sphere at 1000 kg/m³.
+    assert!(close(&info["mass"], 523.6, 0.1), "{info}");
+    assert!(close(&info["friction"], 0.7, 1e-6) && close(&info["restitution"], 0.3, 1e-6));
+    assert_eq!(info["allowed_dofs"], 0x23);
+    assert_eq!(
+        (&info["group_id"], &info["sub_group_id"]),
+        (&json!(4), &json!(1))
+    );
+    assert_eq!(info["num_velocity_steps_override"], 15);
+    assert_eq!(info["num_position_steps_override"], 3);
+    assert_eq!(info["allow_sleeping"], false);
+    run(&mut app, 10);
+    let falling = invoke(&mut app, "physics.get_body", json!({"entity": b}));
+    assert!(
+        falling["linear_velocity"][1].as_f64().unwrap() < -1.0,
+        "{falling}"
+    );
+
+    let ground = invoke(&mut app, "physics.get_body", json!({"entity": g}));
+    assert_eq!(ground["motion_type"], "static");
+    assert_eq!(
+        (&ground["mass"], &ground["active"]),
+        (&json!(0.0), &json!(false))
+    );
+    assert!(close(&ground["bounds_max"][1], 0.0, 1e-3), "{ground}");
+
+    invoke(&mut app, "physics.remove_body", json!({"entity": b}));
+    assert!(
+        app.invoke("physics.get_body", json!({"entity": b}))
+            .is_err()
+    );
+}

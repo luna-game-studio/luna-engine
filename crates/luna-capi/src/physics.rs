@@ -1,10 +1,10 @@
-//! Rigid body physics (`luna.physics`): bodies, ray casts, gravity, impulses and stats.
+//! Rigid body physics (`luna.physics`): bodies, ray and shape casts, gravity, impulses and stats.
 
 use luna_ecs::{Entity, World};
 use luna_physics_module::luna_physics::math::{Quat, Vec3A};
 use luna_physics_module::{
-    MotionType, Physics, PhysicsModule, RigidBody, ShapeDesc, Velocity, apply_impulse, remove_body,
-    spawn_body,
+    MotionType, Physics, PhysicsModule, RigidBody, ShapeDesc, Velocity, apply_impulse, body_info,
+    remove_body, spawn_body,
 };
 use luna_renderer::Transform;
 
@@ -47,6 +47,68 @@ pub struct LunaPhysicsRayHit {
     pub normal: [f32; 3],
 }
 
+/// A shape swept by `luna_physics_shape_cast`: `shape` and `size` as in
+/// [`LunaPhysicsBodyDesc`], starting at `position` with `rotation` (x, y, z, w; all zeros means
+/// no rotation) and moving by `direction` (meters).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LunaPhysicsShapeCast {
+    /// `LUNA_SHAPE_*`
+    pub shape: u32,
+    pub size: [f32; 3],
+    pub position: [f32; 3],
+    pub rotation: [f32; 4],
+    pub direction: [f32; 3],
+}
+
+/// The first hit of `luna_physics_shape_cast`; `hit` is 0 when nothing was hit. `fraction` is the
+/// part of the sweep done at the hit; `point` and `normal` are on the body that was hit;
+/// `penetration_depth` is how deep a shape starting inside the body is (fraction 0).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LunaPhysicsShapeCastHit {
+    pub hit: u32,
+    pub entity: u64,
+    pub fraction: f32,
+    pub distance: f32,
+    pub point: [f32; 3],
+    pub normal: [f32; 3],
+    pub penetration_depth: f32,
+}
+
+/// The live state of a body, as the `physics.get_body` capability reports it. Flags are 0 or 1;
+/// `mass` is 0 for static and kinematic bodies.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LunaPhysicsBodyInfo {
+    /// `LUNA_MOTION_*`
+    pub motion_type: u32,
+    /// 0 discrete, 1 linear cast.
+    pub motion_quality: u32,
+    pub layer: u32,
+    pub active: u32,
+    pub sensor: u32,
+    pub allow_sleeping: u32,
+    pub position: [f32; 3],
+    pub rotation: [f32; 4],
+    pub linear_velocity: [f32; 3],
+    pub angular_velocity: [f32; 3],
+    pub mass: f32,
+    pub friction: f32,
+    pub restitution: f32,
+    pub gravity_factor: f32,
+    pub linear_damping: f32,
+    pub angular_damping: f32,
+    /// Bits 0-2 translation X, Y, Z, bits 3-5 rotation X, Y, Z.
+    pub allowed_dofs: u32,
+    pub group_id: u32,
+    pub sub_group_id: u32,
+    pub num_velocity_steps_override: u32,
+    pub num_position_steps_override: u32,
+    pub bounds_min: [f32; 3],
+    pub bounds_max: [f32; 3],
+}
+
 /// Counts of the simulation, as the `physics.stats` capability reports them.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -73,6 +135,34 @@ fn physics(world: &mut World) -> Res<&mut Physics> {
 
 fn entity(bits: u64) -> Res<Entity> {
     Entity::from_bits(bits).map_or_else(|| err(LUNA_ERR_NOT_FOUND, "entity 0 is never live"), Ok)
+}
+
+/// The shape `kind` (`LUNA_SHAPE_*`) of `size`.
+fn shape_desc(kind: u32, size: [f32; 3]) -> Res<ShapeDesc> {
+    let [a, b, _] = size;
+    Ok(match kind {
+        LUNA_SHAPE_BOX => ShapeDesc::Box { half_extents: size },
+        LUNA_SHAPE_SPHERE => ShapeDesc::Sphere { radius: a },
+        LUNA_SHAPE_CAPSULE => ShapeDesc::Capsule {
+            half_height: a,
+            radius: b,
+        },
+        LUNA_SHAPE_CYLINDER => ShapeDesc::Cylinder {
+            half_height: a,
+            radius: b,
+        },
+        s => return err(LUNA_ERR_INVALID, format!("unknown shape {s}")),
+    })
+}
+
+/// `q` normalized; all zeros means no rotation.
+fn rotation(q: [f32; 4]) -> Quat {
+    let q = Quat::from_array(q);
+    if q.length_squared() > 1.0e-12 {
+        q.normalize()
+    } else {
+        Quat::IDENTITY
+    }
 }
 
 fn vec3(p: *const f32, what: &str) -> Res<Vec3A> {
@@ -114,37 +204,16 @@ pub unsafe extern "C" fn luna_physics_create_body(
         let d = *non_null(desc as *mut LunaPhysicsBodyDesc, "desc")?;
         non_null(out_entity, "out_entity")?;
         physics(&mut app.world)?;
-        let [a, b, _] = d.size;
-        let shape = match d.shape {
-            LUNA_SHAPE_BOX => ShapeDesc::Box {
-                half_extents: d.size,
-            },
-            LUNA_SHAPE_SPHERE => ShapeDesc::Sphere { radius: a },
-            LUNA_SHAPE_CAPSULE => ShapeDesc::Capsule {
-                half_height: a,
-                radius: b,
-            },
-            LUNA_SHAPE_CYLINDER => ShapeDesc::Cylinder {
-                half_height: a,
-                radius: b,
-            },
-            s => return err(LUNA_ERR_INVALID, format!("unknown shape {s}")),
-        };
+        let shape = shape_desc(d.shape, d.size)?;
         let motion = match d.motion_type {
             LUNA_MOTION_STATIC => MotionType::Static,
             LUNA_MOTION_KINEMATIC => MotionType::Kinematic,
             LUNA_MOTION_DYNAMIC => MotionType::Dynamic,
             m => return err(LUNA_ERR_INVALID, format!("unknown motion type {m}")),
         };
-        let q = Quat::from_array(d.rotation);
-        let rotation = if q.length_squared() > 1.0e-12 {
-            q.normalize()
-        } else {
-            Quat::IDENTITY
-        };
         let transform = Transform {
             translation: d.position,
-            rotation: rotation.to_array(),
+            rotation: rotation(d.rotation).to_array(),
             scale: [1.0; 3],
         };
         let velocity = Velocity {
@@ -208,6 +277,96 @@ pub unsafe extern "C" fn luna_physics_raycast(
             normal: h.normal,
         });
         put(out, hit, "out")
+    })
+}
+
+/// Sweeps the shape of `cast` along its direction and writes the first body it touches to `out`.
+/// `LUNA_ERR_INVALID` for a bad shape or a zero or non-finite sweep.
+///
+/// # Safety
+/// `app` must be a live App, `cast` and `out` valid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_physics_shape_cast(
+    app: *mut LunaApp,
+    cast: *const LunaPhysicsShapeCast,
+    out: *mut LunaPhysicsShapeCastHit,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        let c = *non_null(cast as *mut LunaPhysicsShapeCast, "cast")?;
+        non_null(out, "out")?;
+        let shape = shape_desc(c.shape, c.size)?
+            .create()
+            .or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        let (position, direction) = (
+            Vec3A::from_array(c.position),
+            Vec3A::from_array(c.direction),
+        );
+        if !position.is_finite() || !direction.is_finite() || direction.length_squared() == 0.0 {
+            return err(
+                LUNA_ERR_INVALID,
+                "need a finite position and a nonzero direction",
+            );
+        }
+        let hit =
+            physics(&mut app.world)?.shape_cast(&shape, position, rotation(c.rotation), direction);
+        let hit = hit.map_or_else(LunaPhysicsShapeCastHit::default, |h| {
+            LunaPhysicsShapeCastHit {
+                hit: 1,
+                entity: h.entity.to_bits(),
+                fraction: h.fraction,
+                distance: h.distance,
+                point: h.point,
+                normal: h.normal,
+                penetration_depth: h.penetration_depth,
+            }
+        });
+        put(out, hit, "out")
+    })
+}
+
+/// Writes the live state of the entity's body to `out`. `LUNA_ERR_NOT_FOUND` when it has no body.
+///
+/// # Safety
+/// `app` must be a live App and `out` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_physics_get_body(
+    app: *mut LunaApp,
+    entity: u64,
+    out: *mut LunaPhysicsBodyInfo,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        non_null(out, "out")?;
+        physics(&mut app.world)?;
+        let b =
+            body_info(&app.world, self::entity(entity)?).or_else(|e| err(LUNA_ERR_NOT_FOUND, e))?;
+        let info = LunaPhysicsBodyInfo {
+            motion_type: b.motion_type as u32,
+            motion_quality: b.motion_quality,
+            layer: b.layer,
+            active: b.active as u32,
+            sensor: b.sensor as u32,
+            allow_sleeping: b.allow_sleeping as u32,
+            position: b.position,
+            rotation: b.rotation,
+            linear_velocity: b.linear_velocity,
+            angular_velocity: b.angular_velocity,
+            mass: b.mass,
+            friction: b.friction,
+            restitution: b.restitution,
+            gravity_factor: b.gravity_factor,
+            linear_damping: b.linear_damping,
+            angular_damping: b.angular_damping,
+            allowed_dofs: b.allowed_dofs,
+            group_id: b.group_id,
+            sub_group_id: b.sub_group_id,
+            num_velocity_steps_override: b.num_velocity_steps_override,
+            num_position_steps_override: b.num_position_steps_override,
+            bounds_min: b.bounds_min,
+            bounds_max: b.bounds_max,
+        };
+        put(out, info, "out")
     })
 }
 

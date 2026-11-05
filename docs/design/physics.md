@@ -123,7 +123,6 @@ What the bodies/layers/broadphase/queries ticket (P6) built.
   - `TransformedShapeTests`: the decorated transform is set directly on the `TransformedShape`.
   - Randomized: the quad tree against the brute force over 4 seeds of adds (batch and single), moves, layer changes, removes, activations and every query type. Exact match after `optimize` or incremental rebuilds. Before that the tree may report more bodies, never fewer. Pair finding always matches exactly, once per pair.
 - **Known gaps**:
-  - `collect_transformed_shapes` reports one shape per body until shapes can split compounds and decorators into their leaves.
   - No `NotifyShapeChanged` (`set_shape` came with the characters ticket).
   - No fixed node capacity, so the pool grows instead of reporting "out of nodes".
   - `BodyLockMulti` has no equivalent: borrowing does the job.
@@ -154,8 +153,7 @@ What the decorated/compound and narrow phase tickets built on top of the shape c
   - A convex cast onto a rotated plane adds the travelled distance in the plane's space. Jolt adds it in world space, which only agrees when the plane is not rotated.
   - `get_triangles` recurses through decorated and compound shapes. Jolt leaves that to `TransformedShape`.
 - **Known narrow phase gaps**:
-  - Static compound tree nodes store `f32` bounds instead of half floats (twice the node memory).
-  - `collect_transformed_shapes`, `TransformedShape` and `scale_shape` belong to the body/query slice and are not here.
+  - `scale_shape` is not ported.
   - Jolt's body-level tests (layers, filters, broad phase) are mirrored at shape level. The mesh-dependent tests (sphere cast vs a mesh triangle, deepest penetration at fraction 0, mesh variants in the triangle tests) arrived with the mesh slice.
   - The sub shape id bits test uses a stand-in leaf that reports a height field's 21 bits.
 
@@ -247,7 +245,6 @@ What the rigid dynamics ticket (P7, P8) built: `PhysicsWorld::update`, motion in
   - The friction cone clamp uses an exact square root instead of Jolt's approximate reciprocal square root.
   - The test context draws random numbers from SplitMix64, not Jolt's mt19937, so the randomized tests use other values.
 - **Known gaps**:
-  - `collect_transformed_shapes` still reports one shape per body.
   - Islands, sleeping, CCD and enhanced internal edge removal came with the next ticket (below).
 
 ## Implementation notes: islands, sleeping, parallel step, CCD
@@ -268,7 +265,7 @@ What the islands ticket (P9, P10) built: simulation islands with the large islan
 - **Sensors**: a sensor contact is reported but never becomes a constraint and never links islands. A kinematic body collides with sensors; static and kinematic sensors detect static bodies only with `collide_kinematic_vs_non_dynamic`. A contact listener can make any contact a sensor contact, also for linear cast bodies.
 - **Parallel step** (rayon; the same code runs on one thread on wasm32, where rayon falls back to the current thread):
   - Gravity and integration run in `par_chunks` of 64 active bodies. The narrow phase runs in batches of 16 active bodies, each writing its own output (body pairs, manifolds, constraints, persisted marks, bodies to wake).
-  - `ContactConstraintManager::merge` concatenates the batch outputs in batch order: the copying runs in parallel into precomputed ranges, the two cache lookups fill side by side. Capacity limits are checked during the narrow phase with atomic counters, each on its own cache line.
+  - `ContactConstraintManager::merge` concatenates the batch outputs in batch order: the copying, then the cache lookup inserts and the persisted marks, run in parallel per batch (see the leftover gaps notes). Capacity limits are checked during the narrow phase with atomic counters, each on its own cache line.
   - Island linking runs in parallel over the constraints. Islands are solved in parallel, one task per island, large islands first; large islands spread over all threads through their split groups.
   - Disjoint parallel writes to bodies and constraints go through `DisjointSlice` / `BodySlots`, which carry the safety argument (a body or constraint belongs to one island or one batch).
   - Determinism does not depend on the thread count: batch outputs merge in batch order, island roots are lowest indices, island order is a stable sort, splits are built serially per island, CCD bodies are sorted by active index and resolved by (fraction, body id), deactivation is serial.
@@ -296,11 +293,10 @@ What the islands ticket (P9, P10) built: simulation islands with the large islan
     - A settled scene stepped on 8 threads grows no buffer after warm-up (also the existing single threaded test).
     - `step_time_by_thread_count` (ignored, run with `--release --ignored --nocapture`) prints ms per step for 1, 2, 4, 8 and 16 threads on 36 pyramids plus debris (2412 awake bodies). On a 16 core machine: 10.4, 5.8, 3.3, 2.3 and 2.0 ms.
 - **Deviations from Jolt**:
-  - Contacts are collected per batch and merged in order instead of written into lock-free hash maps. The hash map inserts of the merge are serial (about 0.4 ms of the 2.0 ms step above).
+  - Contacts are collected per batch and merged in order instead of written into lock-free hash maps during the narrow phase; the merge fills the cache's lock-free lookups in parallel.
   - Islands are linked in a parallel pass over the merged constraints, not while the narrow phase adds them (constraint indices are only final after the merge).
   - Bodies hit by CCD are woken after all CCD contacts are resolved, not in batches of 64 while resolving. The bodies, velocities and callbacks are the same.
   - The contact validate callback passes the body with the higher or equal motion type first; the narrow phase breaks ties by lower id and a linear cast sweep passes the swept body first (Jolt's contract is the same).
-  - The per leaf variant of the `SimCollideBodyVsBody` test keeps one hit per compound child with a collector, since shapes cannot collect their leaves yet.
 - **Known gaps**:
   - No soft bodies in islands or CCD.
   - `MotionQuality::LinearCast` sweeps only translate; fast rotation can still tunnel, as in Jolt.
@@ -310,12 +306,12 @@ What the islands ticket (P9, P10) built: simulation islands with the large islan
 What the ECS module ticket (R9.2–R9.4) built: `crates/luna-physics-module` (the static module `luna.physics`), the `physics.*` capabilities, `luna_physics_*` in `luna-capi`, and physics in the demo. The design is the section below; this records what it became.
 
 - **Components** (POD, registered in `load`; names `luna-physics-module::<Type>`):
-  - `RigidBody { shape, motion_type, motion_quality, layer, mass, friction, restitution, linear_damping, angular_damping, gravity_factor, sensor, allow_sleeping }`. `shape` is a `PhysicsShapes` handle; `motion_type` 0 static, 1 kinematic, 2 dynamic; `motion_quality` 0 discrete, 1 linear cast; `mass` 0 takes the mass from the shape (density 1000). `RigidBody::new(shape, MotionType)` fills Jolt's defaults (friction 0.2, damping 0.05).
+  - `RigidBody { shape, motion_type, motion_quality, layer, mass, friction, restitution, linear_damping, angular_damping, gravity_factor, sensor, allow_sleeping, allowed_dofs, group_filter, group_id, sub_group_id, num_velocity_steps_override, num_position_steps_override }`. `shape` is a `PhysicsShapes` handle; `motion_type` 0 static, 1 kinematic, 2 dynamic; `motion_quality` 0 discrete, 1 linear cast; `mass` 0 takes the mass from the shape (density 1000). `RigidBody::new(shape, MotionType)` fills Jolt's defaults (friction 0.2, damping 0.05).
   - `PhysicsBody { id }`: the `BodyId` bits, written by sync-in. `0` marks a `RigidBody` that could not get a body (unknown shape, a moving body in the non-moving layer, a bad constant, a full world); it is logged once and not retried until `PhysicsBody` is removed.
   - `Velocity { linear, angular }`, inserted with `PhysicsBody`. A `Velocity` already on the entity is the body's start velocity.
-  - The body's pose is the entity's `Transform` (`luna-renderer`'s; scale is ignored by physics). Allowed DOFs, collision groups and per-body step overrides are not exposed yet.
+  - The body's pose is the entity's `Transform` (`luna-renderer`'s; scale is ignored by physics).
 - **Resources**: `PhysicsShapes` (shapes by `u32` handle, `add`, `add_desc(ShapeDesc)` for box, sphere, capsule, cylinder; World data that survives disabling) and `Physics` (the `PhysicsWorld`, fixed step settings, the body → entity map, kinematic targets, step counters).
-- **Layers**: two object layers, `LAYER_NON_MOVING` (0) and `LAYER_MOVING` (1), each its own broadphase layer; non-moving pairs never collide. Room for 65,536 bodies.
+- **Layers**: by default two object layers, `LAYER_NON_MOVING` (0) and `LAYER_MOVING` (1), each its own broadphase layer; non-moving pairs never collide. A `PhysicsLayers` resource replaces them (see the leftover gaps notes). Room for 65,536 bodies.
 - **Systems**:
   - `luna.physics.sync_in` (`PreUpdate`): removes bodies whose entity is gone, lost its `RigidBody`, or no longer carries the body's id (removing `PhysicsBody` rebuilds the body from the current `RigidBody`, the way to apply `RigidBody` edits); creates bodies for `RigidBody` + `Transform` entities without `PhysicsBody` in one `add_bodies_prepare`/`finalize` batch; then compares every body with its entity's `Transform` and `Velocity` in a `par_for_each` over row ranges (read-only terms, so no change ticks are stamped). Differences are applied in entity order: velocities with `set_linear_and_angular_velocity`, a moved kinematic body becomes a target that `move_kinematic` reaches in the next fixed step (it stops there), other moved bodies are placed with `set_position_and_rotation` and woken.
   - `luna.physics.step` (`Update`): adds `Time::delta_secs` to an accumulator and runs `floor(acc / fixed_dt)` fixed steps of `fixed_dt` (default 1/60 s) with `collision_steps` sub-steps (default 1), at most `max_steps_per_frame` (default 4; the rest of a long frame is dropped). Without a `Time` resource (headless Apps, the C API) every update runs one fixed step. Paused, nothing runs.
@@ -329,7 +325,9 @@ What the ECS module ticket (R9.2–R9.4) built: `crates/luna-physics-module` (th
   |---|---|---|
   | `physics.stats` | read_only | bodies, awake bodies, islands, contacts, last frame's step ms, fixed steps so far, paused |
   | `physics.raycast` | read_only | `{origin, direction, max_distance?}` → `{hit, entity, distance, point, normal}` |
+  | `physics.shape_cast` | read_only | `{shape, position?, rotation?, direction}` → `{hit, entity, fraction, distance, point, normal, penetration_depth}` |
   | `physics.overlap` | read_only | `{point}` or `{shape, position?, rotation?}` → entities in id order |
+  | `physics.get_body` | read_only | `{entity}` → the live body: pose, velocities, motion type and quality, layer, awake, sensor, mass, material, damping, gravity factor, DOFs, group, step overrides, bounds |
   | `physics.create_body` | mutating | `{shape: {kind, half_extents / radius / half_height}, motion_type?, motion_quality?, position?, rotation?, linear_velocity?, angular_velocity?, layer?, mass?, friction?, restitution?, gravity_factor?, sensor?}` → `{entity, shape}`; the body exists on return |
   | `physics.remove_body` | destructive | removes the body and despawns the entity |
   | `physics.set_gravity` | mutating | `{gravity: [x, y, z]}` |
@@ -338,8 +336,8 @@ What the ECS module ticket (R9.2–R9.4) built: `crates/luna-physics-module` (th
   | `physics.set_velocity` | mutating | `{entity, linear?, angular?}` |
   | `physics.pause` / `physics.step` | mutating | pause or resume; run `steps` fixed steps now (with sync-in before and sync-out after) |
 
-  Not yet: `physics.shape_cast`, `physics.get_body`, `physics.save_state` / `restore_state` (state ticket), `physics.debug_draw` (debug rendering ticket). `physics.settings` of the design is `physics.set_settings`, `physics.add_body` is `physics.create_body`.
-- **C API** (`crates/luna-capi/src/physics.rs`, in `include/luna.h`): `luna_physics_add_module`, `luna_physics_create_body` (`LunaPhysicsBodyDesc`), `luna_physics_remove_body`, `luna_physics_raycast` (`LunaPhysicsRayHit`), `luna_physics_set_gravity`, `luna_physics_apply_impulse`, `luna_physics_stats` (`LunaPhysicsStats`). They share `spawn_body`, `remove_body`, `apply_impulse`, `Physics::raycast` and `Physics::stats` with the capabilities. `luna-capi` now links the renderer through `luna-physics-module` (for `Transform`).
+  Not yet: `physics.save_state` / `restore_state` (state ticket), `physics.debug_draw` (debug rendering ticket). `physics.settings` of the design is `physics.set_settings`, `physics.add_body` is `physics.create_body`.
+- **C API** (`crates/luna-capi/src/physics.rs`, in `include/luna.h`): `luna_physics_add_module`, `luna_physics_create_body` (`LunaPhysicsBodyDesc`), `luna_physics_remove_body`, `luna_physics_raycast` (`LunaPhysicsRayHit`), `luna_physics_set_gravity`, `luna_physics_apply_impulse`, `luna_physics_stats` (`LunaPhysicsStats`), `luna_physics_shape_cast` (`LunaPhysicsShapeCast`, `LunaPhysicsShapeCastHit`), `luna_physics_get_body` (`LunaPhysicsBodyInfo`). They share `spawn_body`, `remove_body`, `apply_impulse`, `Physics::raycast` and `Physics::stats` with the capabilities. `luna-capi` now links the renderer through `luna-physics-module` (for `Transform`).
 - **Demo**: the 25 spheres are dynamic bodies on a static 80 x 1 x 80 slab, next to a pyramid of 28 boxes; two heavy linear cast balls are thrown into its sides at the start. The demo system `luna_demo.draw_bodies` gives `RigidBody` entities without a mesh (bodies an agent drops with `physics.create_body`) a cube or sphere mesh scaled to the shape. On wasm32 the same code runs on one thread.
 - **Tests**: `crates/luna-physics-module/tests/module.rs` (falling and resting, removal by despawn or component removal, rebuild, velocity and teleport input, kinematic targets, untouched sleeping bodies, exact continuation after disable/enable, fixed step accumulation and clamping, bad shape handles), `tests/caps.rs` (`check_capabilities` plus every capability, including island and contact counts), `crates/luna-capi/tests/physics.rs` and the C program `tests/c/smoke.c`, `crates/luna-demo/tests/demo.rs` (the scene's bodies, a box dropped through `physics.create_body` is drawn and lands), and `crates/luna-demo/scripts/mcp_smoke.py` over MCP.
 
@@ -444,6 +442,25 @@ What the constraints ticket (P11, P12) built: the constraint framework, every co
 - **Known gaps**:
   - No `SetShape` on the world, so `notify_shape_changed` is only called by hand (`constraint_mut(id).notify_shape_changed(body, delta_com)`), as in Jolt's `ConstraintVsCOMChange` sample.
   - Vehicle constraints (vehicles ticket), constraint state save/restore and serialization (state ticket), constraint debug drawing (debug ticket), and constraints on soft bodies (none in Jolt either).
+
+## Implementation notes: leftover gaps
+
+What the leftover gaps ticket closed in the physics library and its module.
+
+- **Contact cache merge**: each `ManifoldCache` buffer keeps its `Vec`s, and looks entries up through a lock-free `HandleIndex` per key type instead of a `HashMap`: a power of two number of `AtomicU32` bucket heads (two per entry) plus one chain link per handle. Indexing a handle swaps it into its bucket head, so `merge` indexes the body pairs and manifolds of every batch on all threads, and marks the old manifolds seen again in the same pass (an old manifold belongs to one body pair, which one batch handles). The chain order depends on the threads, so a lookup returns the highest matching handle: the same entry `HashMap`'s last insert gave. Growing the buckets re-indexes the entries already indexed; after warm-up nothing grows. `CachedBodyPair` now carries its key, as Jolt's does. The busy scene with chains (7812 awake bodies, about 12,000 constraints a step): the merge went from 1.9, 1.3, 1.1, 1.0, 1.0 ms to 1.3, 1.0, 0.8, 0.6, 0.7 ms on 1, 2, 4, 8, 16 threads; what is left is copying the batch outputs (720 byte constraints), which is bound by memory bandwidth. The step: 35.3, 19.9, 12.6, 8.9, 8.1 ms before, 35.3, 19.8, 12.2, 8.4, 7.9 ms after.
+- **Leaf shapes**:
+  - `Shape::collect_transformed_shapes(this, bounds, position_com, rotation, scale, id_creator, collector, filter)` reports the leaves whose bounds may overlap `bounds`, splitting compounds (a tree or list walk testing an oriented box against the scaled child bounds) and the three decorators, as Jolt does. `this` is the `ShapeRef` of the shape, which a leaf reports (a `&self` cannot give out its `Arc`).
+  - `Shape::sub_shape_transformed_shape(this, id, ...)` gives the direct child an id leads to and the rest of the id; a leaf gives itself.
+  - `TransformedShape::collect_transformed_shapes` and `sub_shape_transformed_shape` work in world space (the `RVec3` position is added on top, the body id is stamped). `NarrowPhaseQuery::collect_transformed_shapes` now reports leaves and takes a `ShapeFilter`, as Jolt's does.
+  - `collide_shape_vs_shape_per_leaf::<L>` (Jolt's `CollideShapeVsShapePerLeaf`) collects the leaves of each shape against the other's bounds and collides every overlapping pair once into an `AnyHitCollector` or `ClosestHitCollector` (`SingleHitCollector`). The `SimCollideBodyVsBody` sensor test uses it now, with Jolt's 11 x 11 hits.
+- **Half-float compound nodes**: `StaticCompoundShape` nodes hold their 4 child bounds as half floats (min rounded down, max rounded up; unused children get `HALF_FLT_MAX`) plus 4 child properties, 64 bytes as in Jolt. Tests pin the node size, the node bytes of 16 children and hits on children beyond the half-float range.
+- **Tests**: `TestDeepestPenetrationAtFraction0` now runs as in Jolt through `NarrowPhaseQuery::cast_shape` on two compound bodies (a convex capsule cast against mesh triangles); the shape-level stand-in is gone. The other mesh cast case (the sphere vs a one triangle mesh) was mirrored already. A counting constraint checks the solver step rule: an island runs the most velocity and position steps any of its constraints and contact bodies asks for, the defaults count when one of them asks for 0, and a body's override counts only through its contacts.
+- **`luna.physics`**:
+  - Editing `RigidBody` of a live body changes that body at the next sync-in: shape (`PhysicsWorld::set_shape`, then the mass is recomputed), motion type, quality, layer, mass, friction, restitution, damping, gravity factor, sensor, allow sleeping, allowed DOFs, collision group and step overrides, and wakes it. The module keeps the `RigidBody` each body was made from and compares it in the parallel pass of sync-in. A body created static has no motion properties, so making it kinematic or dynamic rebuilds it (a new `BodyId`); an edit the body cannot take (a missing shape or filter, a static-only layer for a moving body, an out-of-range value) is logged and the body stays as it was.
+  - `RigidBody` gains `allowed_dofs` (Jolt's bits, 63 all), `group_filter` (a handle into the `PhysicsGroupFilters` resource, `NO_GROUP_FILTER` none), `group_id`, `sub_group_id` and the two step overrides. `physics.create_body` accepts them, and `allow_sleeping`.
+  - `PhysicsLayers` (World data) lists the object layers (`ObjectLayerDesc { broad_phase, static_only }`) and the pairs that collide; the world is built from it when the module loads without a snapshot (`Physics::with_layers`; invalid layers log a warning and fall back to the default two). `static_only` replaces the old rule that a moving body may not use layer 0.
+  - `physics.shape_cast` / `luna_physics_shape_cast` sweep a primitive shape (deepest point on, so a start inside reports its penetration) and return the closest hit; `physics.get_body` / `luna_physics_get_body` read the live body (`body_info`).
+- **Deviations from Jolt**: the contact cache is still filled after the narrow phase from batch outputs (in parallel), not by the narrow phase itself, so constraint order stays the batch order.
 
 ## ECS integration (`luna.physics`)
 

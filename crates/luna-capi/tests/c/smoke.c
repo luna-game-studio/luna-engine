@@ -96,6 +96,18 @@ static int physics(void) {
     CHECK(hit.hit == 1 && hit.entity == ball_e);
     CHECK(hit.point[1] > 0.95f && hit.point[1] < 1.05f);
 
+    /* A small sphere swept down from above lands on the ball, which rests asleep. */
+    LunaPhysicsShapeCast cast = {
+        .shape = LUNA_SHAPE_SPHERE, .size = {0.25f}, .position = {0, 10, 0},
+        .direction = {0, -20, 0}};
+    LunaPhysicsShapeCastHit cast_hit;
+    CHECK(luna_physics_shape_cast(app, &cast, &cast_hit) == LUNA_OK);
+    CHECK(cast_hit.hit == 1 && cast_hit.entity == ball_e);
+    CHECK(cast_hit.normal[1] > 0.99f);
+    LunaPhysicsBodyInfo info;
+    CHECK(luna_physics_get_body(app, ball_e, &info) == LUNA_OK);
+    CHECK(info.motion_type == LUNA_MOTION_DYNAMIC && info.active == 0 && info.mass > 500);
+
     LunaPhysicsStats stats;
     CHECK(luna_physics_stats(app, &stats) == LUNA_OK);
     CHECK(stats.bodies == 2 && stats.steps == 180);

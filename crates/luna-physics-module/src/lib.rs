@@ -13,20 +13,21 @@
 mod caps;
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{Entity, Stage, World, component};
 use luna_physics::body::{
-    Activation, BodyCreationSettings, BodyId, MotionQuality, OverrideMassProperties,
+    Activation, AllowedDofs, BodyCreationSettings, BodyId, MotionQuality, OverrideMassProperties,
 };
 use luna_physics::collision::{
-    AllHitCollector, CollidePointResult, CollideShapeResult, CollideShapeSettings,
-    DefaultShapeFilter, RayCastResult,
+    AllHitCollector, ClosestHitCollector, CollidePointResult, CollideShapeResult,
+    CollideShapeSettings, DefaultShapeFilter, RayCastResult, ShapeCast, ShapeCastResult,
+    ShapeCastSettings,
 };
 use luna_physics::layers::{
-    BroadPhaseLayer, BroadPhaseLayerInterfaceTable, NoFilter, ObjectLayerPairFilterTable,
-    ObjectVsBroadPhaseLayerFilterTable,
+    BroadPhaseLayer, BroadPhaseLayerInterfaceTable, CollisionGroup, GroupFilter, NoFilter,
+    ObjectLayer, ObjectLayerPairFilterTable, ObjectVsBroadPhaseLayerFilterTable,
 };
 use luna_physics::math::{Affine3A, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
 use luna_physics::query::RRayCast;
@@ -44,20 +45,30 @@ pub use luna_physics::body::MotionType;
 /// Name of the physics module.
 pub const PHYSICS: &str = "luna.physics";
 
-/// Object layer of bodies that never move; they do not collide with each other.
+/// Object layer of bodies that never move; they do not collide with each other (default layers).
 pub const LAYER_NON_MOVING: u32 = 0;
-/// Object layer of kinematic and dynamic bodies; they collide with everything.
+/// Object layer of kinematic and dynamic bodies; they collide with everything (default layers).
 pub const LAYER_MOVING: u32 = 1;
-const NUM_LAYERS: u32 = 2;
+/// `RigidBody::group_filter` of a body without a collision group filter.
+pub const NO_GROUP_FILTER: u32 = u32::MAX;
 const MAX_BODIES: u32 = 65536;
 
 component! {
     /// A body simulated by `luna.physics`. It starts at the entity's `Transform` (scale is
     /// ignored) with the entity's `Velocity`, if any. `shape` is a [`PhysicsShapes`] handle,
     /// `motion_type` 0 static, 1 kinematic, 2 dynamic, `motion_quality` 0 discrete, 1 linear cast
-    /// (continuous collision), `layer` [`LAYER_NON_MOVING`] or [`LAYER_MOVING`]. A `mass` of 0
-    /// takes the mass from the shape (density 1000 kg/m³). Changes after the body exists are not
-    /// applied; remove `PhysicsBody` to rebuild the body from it.
+    /// (continuous collision), `layer` an object layer of [`PhysicsLayers`] ([`LAYER_NON_MOVING`]
+    /// or [`LAYER_MOVING`] by default). A `mass` of 0 takes the mass from the shape (density
+    /// 1000 kg/m³). `allowed_dofs` are the degrees of freedom the body moves in: bits 0-2
+    /// translation along X, Y, Z, bits 3-5 rotation around X, Y, Z (63 = all, 0x23 = a body in
+    /// the XY plane). `group_filter` is the [`PhysicsGroupFilters`] handle of the filter that
+    /// decides which `group_id`/`sub_group_id` pairs collide ([`NO_GROUP_FILTER`] and `u32::MAX`
+    /// for none). `num_velocity_steps_override`/`num_position_steps_override` set the solver
+    /// iterations of an island this body has a contact in (0 uses the settings; an island runs
+    /// the most any of its contact bodies and constraints ask for).
+    ///
+    /// Changes after the body exists are applied to it at the next sync-in (a change the body
+    /// cannot take is logged and ignored); removing `PhysicsBody` rebuilds the body from scratch.
     pub struct RigidBody {
         pub shape: u32,
         pub motion_type: u32,
@@ -71,6 +82,12 @@ component! {
         pub gravity_factor: f32,
         pub sensor: bool,
         pub allow_sleeping: bool,
+        pub allowed_dofs: u32,
+        pub group_filter: u32,
+        pub group_id: u32,
+        pub sub_group_id: u32,
+        pub num_velocity_steps_override: u32,
+        pub num_position_steps_override: u32,
     }
 }
 
@@ -94,6 +111,12 @@ impl RigidBody {
             gravity_factor: 1.0,
             sensor: false,
             allow_sleeping: true,
+            allowed_dofs: AllowedDofs::ALL.0 as u32,
+            group_filter: NO_GROUP_FILTER,
+            group_id: CollisionGroup::INVALID_GROUP,
+            sub_group_id: CollisionGroup::INVALID_SUB_GROUP,
+            num_velocity_steps_override: 0,
+            num_position_steps_override: 0,
         }
     }
 
@@ -251,6 +274,77 @@ impl PhysicsShapes {
     }
 }
 
+/// Collision group filters that `RigidBody::group_filter` refers to by index. World data: it
+/// survives the module being disabled.
+#[derive(Default)]
+pub struct PhysicsGroupFilters {
+    filters: Vec<Arc<dyn GroupFilter>>,
+}
+
+impl PhysicsGroupFilters {
+    pub fn add(&mut self, filter: Arc<dyn GroupFilter>) -> u32 {
+        self.filters.push(filter);
+        self.filters.len() as u32 - 1
+    }
+
+    pub fn get(&self, handle: u32) -> Option<&Arc<dyn GroupFilter>> {
+        self.filters.get(handle as usize)
+    }
+}
+
+/// One object layer of [`PhysicsLayers`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObjectLayerDesc {
+    /// Broadphase layer (one tree each) the object layer's bodies go into.
+    pub broad_phase: u8,
+    /// Only static bodies may use the layer (a moving body there would pass through the static
+    /// bodies it should rest on).
+    pub static_only: bool,
+}
+
+/// The object layers, their broadphase layers and which layers collide. Insert it before
+/// `luna.physics` starts; the world is built with it when the module loads without a snapshot
+/// (later changes take effect on the next such load).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhysicsLayers {
+    /// Object layer `i` is `layers[i]`.
+    pub layers: Vec<ObjectLayerDesc>,
+    /// Pairs of object layers whose bodies collide (either order).
+    pub collide: Vec<[u32; 2]>,
+}
+
+impl Default for PhysicsLayers {
+    /// [`LAYER_NON_MOVING`] (static only) and [`LAYER_MOVING`], each its own broadphase layer;
+    /// moving bodies collide with everything.
+    fn default() -> Self {
+        PhysicsLayers {
+            layers: vec![
+                ObjectLayerDesc {
+                    broad_phase: 0,
+                    static_only: true,
+                },
+                ObjectLayerDesc {
+                    broad_phase: 1,
+                    static_only: false,
+                },
+            ],
+            collide: vec![
+                [LAYER_MOVING, LAYER_MOVING],
+                [LAYER_MOVING, LAYER_NON_MOVING],
+            ],
+        }
+    }
+}
+
+impl PhysicsLayers {
+    /// Whether `layer` exists and may hold a body of `motion`.
+    pub fn allows(&self, layer: u32, motion: MotionType) -> bool {
+        self.layers
+            .get(layer as usize)
+            .is_some_and(|l| motion == MotionType::Static || !l.static_only)
+    }
+}
+
 /// The simulation state, a World resource while `luna.physics` is enabled.
 pub struct Physics {
     /// The simulated world. Poses and velocities changed here directly are overwritten by the
@@ -266,6 +360,9 @@ pub struct Physics {
     pub paused: bool,
     accumulator: f32,
     entities: BTreeMap<BodyId, Entity>,
+    /// The `RigidBody` each body was last made from.
+    applied: BTreeMap<BodyId, RigidBody>,
+    layers: PhysicsLayers,
     /// Bodies awake after the last sync-out.
     awake: Vec<BodyId>,
     /// Poses that moved kinematic bodies reach in the next fixed step.
@@ -281,18 +378,47 @@ impl Default for Physics {
 }
 
 impl Physics {
-    /// An empty world with two object layers (non-moving, moving), Jolt's default settings and
+    /// An empty world with the default layers (non-moving, moving), Jolt's default settings and
     /// 60 fixed steps per second.
     pub fn new() -> Self {
-        let mut pairs = ObjectLayerPairFilterTable::new(NUM_LAYERS);
-        pairs.enable_collision(LAYER_MOVING as u16, LAYER_MOVING as u16);
-        pairs.enable_collision(LAYER_MOVING as u16, LAYER_NON_MOVING as u16);
-        let mut bp = BroadPhaseLayerInterfaceTable::new(NUM_LAYERS, NUM_LAYERS);
-        bp.map_object_to_broad_phase_layer(LAYER_NON_MOVING as u16, BroadPhaseLayer(0));
-        bp.map_object_to_broad_phase_layer(LAYER_MOVING as u16, BroadPhaseLayer(1));
-        let obj_vs_bp =
-            ObjectVsBroadPhaseLayerFilterTable::new(&bp, NUM_LAYERS, &pairs, NUM_LAYERS);
-        Physics {
+        Self::with_layers(PhysicsLayers::default()).expect("the default layers are valid")
+    }
+
+    /// An empty world with `layers`; fails when a layer pair names a missing layer, there are
+    /// no layers or too many, or a broadphase layer is the reserved 255.
+    pub fn with_layers(layers: PhysicsLayers) -> Result<Self, String> {
+        let n = layers.layers.len() as u32;
+        if n == 0 || n >= ObjectLayer::MAX as u32 {
+            return Err(format!("need 1 to {} object layers", ObjectLayer::MAX - 1));
+        }
+        if let Some(pair) = layers.collide.iter().find(|p| p.iter().any(|&l| l >= n)) {
+            return Err(format!(
+                "layer pair {pair:?} names a layer that does not exist"
+            ));
+        }
+        if layers
+            .layers
+            .iter()
+            .any(|l| l.broad_phase == BroadPhaseLayer::INVALID.0)
+        {
+            return Err("broadphase layer 255 is reserved".into());
+        }
+        let num_bp = layers
+            .layers
+            .iter()
+            .map(|l| l.broad_phase as u32 + 1)
+            .max()
+            .unwrap();
+        let mut pairs = ObjectLayerPairFilterTable::new(n);
+        for &[a, b] in &layers.collide {
+            pairs.enable_collision(a as ObjectLayer, b as ObjectLayer);
+        }
+        let mut bp = BroadPhaseLayerInterfaceTable::new(n, num_bp);
+        for (i, l) in layers.layers.iter().enumerate() {
+            bp.map_object_to_broad_phase_layer(i as ObjectLayer, BroadPhaseLayer(l.broad_phase));
+        }
+        let obj_vs_bp = ObjectVsBroadPhaseLayerFilterTable::new(&bp, num_bp, &pairs, n);
+        Ok(Physics {
             world: PhysicsWorld::new(MAX_BODIES, bp, obj_vs_bp, pairs),
             fixed_dt: 1.0 / 60.0,
             collision_steps: 1,
@@ -300,11 +426,18 @@ impl Physics {
             paused: false,
             accumulator: 0.0,
             entities: BTreeMap::new(),
+            applied: BTreeMap::new(),
+            layers,
             awake: Vec::new(),
             kinematic_targets: Vec::new(),
             steps: 0,
             step_ms: 0.0,
-        }
+        })
+    }
+
+    /// The layers the world was built with.
+    pub fn layers(&self) -> &PhysicsLayers {
+        &self.layers
     }
 
     /// The entity whose body this is.
@@ -394,6 +527,44 @@ impl Physics {
             &DefaultShapeFilter,
         );
         self.entities_of(hits.hits.iter().map(|h| h.body_id2))
+    }
+
+    /// The first body that `shape`, swept from `position`/`rotation` along `direction` (its
+    /// length is the distance), touches. A shape that starts in a body hits it at fraction 0
+    /// with the deepest penetration.
+    pub fn shape_cast(
+        &self,
+        shape: &ShapeRef,
+        position: Vec3A,
+        rotation: Quat,
+        direction: Vec3A,
+    ) -> Option<ShapeCastHit> {
+        let start = Affine3A::from_rotation_translation(rotation, position.into());
+        let cast = ShapeCast::from_world_transform(&**shape, Vec3A::ONE, &start, direction);
+        let settings = ShapeCastSettings {
+            return_deepest_point: true,
+            ..Default::default()
+        };
+        let mut hit = ClosestHitCollector::<ShapeCastResult>::new();
+        self.world.narrow_phase_query().cast_shape(
+            &cast,
+            &settings,
+            RVec3::ZERO,
+            &mut hit,
+            &NoFilter,
+            &NoFilter,
+            &NoFilter,
+            &DefaultShapeFilter,
+        );
+        let hit = hit.hit?;
+        Some(ShapeCastHit {
+            entity: self.entity(hit.body_id2)?,
+            fraction: hit.fraction,
+            distance: hit.fraction * direction.length(),
+            point: hit.contact_point_on2.to_array(),
+            normal: (-hit.penetration_axis.normalize_or_zero()).to_array(),
+            penetration_depth: hit.penetration_depth,
+        })
     }
 
     fn entities_of(&self, bodies: impl Iterator<Item = BodyId>) -> Vec<Entity> {
@@ -489,6 +660,104 @@ pub struct RayHit {
     pub normal: [f32; 3],
 }
 
+/// The first hit of a shape cast.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShapeCastHit {
+    pub entity: Entity,
+    /// Part of the sweep done at the hit, 0 to 1.
+    pub fraction: f32,
+    pub distance: f32,
+    /// Contact point on the body that was hit.
+    pub point: [f32; 3],
+    /// Surface normal of the body that was hit, towards the cast shape.
+    pub normal: [f32; 3],
+    /// How deep the shape started inside the body (fraction 0), else 0.
+    pub penetration_depth: f32,
+}
+
+/// What `physics.get_body` reports: the live state of a body and the settings it was made with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyInfo {
+    /// The `BodyId` bits.
+    pub body: u64,
+    /// The `RigidBody::shape` handle.
+    pub shape: u32,
+    pub motion_type: MotionType,
+    pub motion_quality: u32,
+    pub layer: u32,
+    /// Awake (simulated this step).
+    pub active: bool,
+    pub sensor: bool,
+    pub position: [f32; 3],
+    pub rotation: [f32; 4],
+    pub linear_velocity: [f32; 3],
+    pub angular_velocity: [f32; 3],
+    /// kg; 0 for static and kinematic bodies (infinite mass).
+    pub mass: f32,
+    pub friction: f32,
+    pub restitution: f32,
+    pub gravity_factor: f32,
+    pub linear_damping: f32,
+    pub angular_damping: f32,
+    pub allow_sleeping: bool,
+    pub allowed_dofs: u32,
+    pub group_id: u32,
+    pub sub_group_id: u32,
+    pub num_velocity_steps_override: u32,
+    pub num_position_steps_override: u32,
+    /// World bounds.
+    pub bounds_min: [f32; 3],
+    pub bounds_max: [f32; 3],
+}
+
+/// The body of `entity` as it is in the simulation now.
+pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
+    let id = entity_body(world, entity)?;
+    let physics = world
+        .resource::<Physics>()
+        .ok_or("luna.physics is not running")?;
+    let b = physics
+        .world
+        .body(id)
+        .ok_or_else(|| format!("entity {} has no physics body", entity.to_bits()))?;
+    let mp = b.motion_properties();
+    let group = b.collision_group();
+    let bounds = b.world_space_bounds();
+    Ok(BodyInfo {
+        body: id.to_bits(),
+        shape: world
+            .get::<RigidBody>(entity)
+            .map_or(u32::MAX, |rb| rb.shape),
+        motion_type: b.motion_type(),
+        motion_quality: mp.map_or(0, |m| {
+            (m.motion_quality() == MotionQuality::LinearCast) as u32
+        }),
+        layer: b.object_layer() as u32,
+        active: b.is_active(),
+        sensor: b.is_sensor(),
+        position: to_vec3a(b.position()).to_array(),
+        rotation: b.rotation().to_array(),
+        linear_velocity: b.linear_velocity().to_array(),
+        angular_velocity: b.angular_velocity().to_array(),
+        mass: mp
+            .filter(|m| b.is_dynamic() && m.inverse_mass() > 0.0)
+            .map_or(0.0, |m| 1.0 / m.inverse_mass()),
+        friction: b.friction(),
+        restitution: b.restitution(),
+        gravity_factor: mp.map_or(1.0, |m| m.gravity_factor()),
+        linear_damping: mp.map_or(0.0, |m| m.linear_damping()),
+        angular_damping: mp.map_or(0.0, |m| m.angular_damping()),
+        allow_sleeping: b.allow_sleeping(),
+        allowed_dofs: mp.map_or(AllowedDofs::ALL, |m| m.allowed_dofs()).0 as u32,
+        group_id: group.group_id,
+        sub_group_id: group.sub_group_id,
+        num_velocity_steps_override: mp.map_or(0, |m| m.num_velocity_steps_override()),
+        num_position_steps_override: mp.map_or(0, |m| m.num_position_steps_override()),
+        bounds_min: bounds.min.to_array(),
+        bounds_max: bounds.max.to_array(),
+    })
+}
+
 /// Spawns an entity with `transform`, `velocity` and `body` using a new shape built from
 /// `shape`, and creates its body at once. Fails, spawning nothing, when the body cannot be made.
 pub fn spawn_body(
@@ -512,8 +781,10 @@ pub fn spawn_body(
     }
     world.despawn(e);
     Err(format!(
-        "no body for {body:?}: the motion type must be 0..=2, the motion quality 0..=1 and the \
-         layer {LAYER_NON_MOVING} (static only) or {LAYER_MOVING}"
+        "no body for {body:?}: the motion type must be 0..=2, the motion quality 0..=1, the \
+         layer an object layer that allows the motion type (by default {LAYER_NON_MOVING} for \
+         static bodies or {LAYER_MOVING}), allowed_dofs 1..=63, group_filter a known handle or \
+         {NO_GROUP_FILTER} and the step overrides 0..=255"
     ))
 }
 
@@ -570,25 +841,51 @@ pub(crate) fn body_id(bits: u64) -> BodyId {
     BodyId::new(bits as u32, (bits >> 32) as u32)
 }
 
+/// What a `RigidBody` refers to in the World.
+struct BodyInputs<'a> {
+    shapes: Option<&'a PhysicsShapes>,
+    filters: Option<&'a PhysicsGroupFilters>,
+    layers: &'a PhysicsLayers,
+}
+
+impl<'a> BodyInputs<'a> {
+    fn new(world: &'a World, physics: &'a Physics) -> Self {
+        BodyInputs {
+            shapes: world.resource::<PhysicsShapes>(),
+            filters: world.resource::<PhysicsGroupFilters>(),
+            layers: &physics.layers,
+        }
+    }
+}
+
+/// The settings `rb` makes, or `None` when it names a missing shape, filter or layer or holds an
+/// out-of-range value.
 fn creation_settings(
     rb: &RigidBody,
-    shape: &ShapeRef,
+    inputs: &BodyInputs,
     t: &Transform,
     v: &Velocity,
     entity: Entity,
 ) -> Option<BodyCreationSettings> {
-    // A moving body in the non-moving layer would fall through the ground.
-    if rb.layer >= NUM_LAYERS
-        || (rb.motion()? != MotionType::Static && rb.layer == LAYER_NON_MOVING)
+    let motion = rb.motion()?;
+    let shape = inputs.shapes?.get(rb.shape)?;
+    if !inputs.layers.allows(rb.layer, motion)
+        || !(1..=AllowedDofs::ALL.0 as u32).contains(&rb.allowed_dofs)
+        || rb.num_velocity_steps_override > 255
+        || rb.num_position_steps_override > 255
     {
         return None;
     }
+    let group_filter = match rb.group_filter {
+        NO_GROUP_FILTER => None,
+        handle => Some(inputs.filters?.get(handle)?.clone()),
+    };
     let mut s = BodyCreationSettings::new(
         shape.clone(),
         to_rvec3(Vec3A::from_array(t.translation)),
         Quat::from_array(t.rotation).normalize(),
-        rb.motion()?,
-        rb.layer as u16,
+        motion,
+        rb.layer as ObjectLayer,
     );
     s.motion_quality = match rb.motion_quality {
         0 => MotionQuality::Discrete,
@@ -605,11 +902,68 @@ fn creation_settings(
     s.gravity_factor = rb.gravity_factor;
     s.is_sensor = rb.sensor;
     s.allow_sleeping = rb.allow_sleeping;
+    s.allowed_dofs = AllowedDofs(rb.allowed_dofs as u8);
+    s.collision_group = CollisionGroup {
+        group_filter,
+        group_id: rb.group_id,
+        sub_group_id: rb.sub_group_id,
+    };
+    s.num_velocity_steps_override = rb.num_velocity_steps_override;
+    s.num_position_steps_override = rb.num_position_steps_override;
     if rb.mass > 0.0 {
         s.override_mass_properties = OverrideMassProperties::CalculateInertia;
         s.mass_properties_override.mass = rb.mass;
     }
     Some(s)
+}
+
+/// Brings a live body from `old` to `new` in place. Returns false when only a rebuild can
+/// (a body created static has no motion properties to become kinematic or dynamic with).
+fn apply_rigid_body(
+    physics: &mut Physics,
+    id: BodyId,
+    old: &RigidBody,
+    new: &RigidBody,
+    s: &BodyCreationSettings,
+) -> bool {
+    let w = &mut physics.world;
+    let Some(body) = w.body(id) else {
+        return true;
+    };
+    if body.motion_properties().is_none() && s.motion_type != MotionType::Static {
+        return false;
+    }
+    if new.shape != old.shape {
+        w.set_shape(id, s.shape.clone(), false, Activation::DontActivate);
+    }
+    if new.motion_type != old.motion_type {
+        w.set_motion_type(id, s.motion_type, Activation::DontActivate);
+    }
+    w.set_object_layer(id, s.object_layer);
+    w.set_motion_quality(id, s.motion_quality);
+    w.set_gravity_factor(id, s.gravity_factor);
+    let body = w.body_mut(id).unwrap();
+    body.set_friction(s.friction);
+    body.set_restitution(s.restitution);
+    body.set_is_sensor(s.is_sensor);
+    body.set_collision_group(s.collision_group.clone());
+    if body.motion_properties().is_some() {
+        body.set_allow_sleeping(s.allow_sleeping);
+        let mp = body.motion_properties_mut().unwrap();
+        mp.set_linear_damping(s.linear_damping);
+        mp.set_angular_damping(s.angular_damping);
+        mp.set_num_velocity_steps_override(s.num_velocity_steps_override);
+        mp.set_num_position_steps_override(s.num_position_steps_override);
+        let mass_changed = (new.shape, new.mass, new.allowed_dofs, new.motion_type)
+            != (old.shape, old.mass, old.allowed_dofs, old.motion_type);
+        if mass_changed {
+            mp.set_mass_properties(s.allowed_dofs, &s.mass_properties());
+        }
+    }
+    if s.motion_type != MotionType::Static {
+        w.activate_body(id);
+    }
+    true
 }
 
 /// What sync-in found different between an entity and its body.
@@ -618,6 +972,8 @@ struct Change {
     id: BodyId,
     pose: Option<(RVec3, Quat)>,
     velocity: Option<(Vec3A, Vec3A)>,
+    /// The `RigidBody` now, and the one the body was made from when known.
+    rigid_body: Option<(RigidBody, Option<RigidBody>)>,
 }
 
 /// Creates, removes and updates bodies from the components. Runs in `PreUpdate`; capabilities
@@ -650,6 +1006,7 @@ fn remove_stale_bodies(world: &mut World, physics: &mut Physics) {
     physics.world.destroy_bodies(&ids);
     for (id, e) in stale {
         physics.entities.remove(&id);
+        physics.applied.remove(&id);
         if world.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits()) {
             world.remove::<PhysicsBody>(e);
         }
@@ -668,22 +1025,22 @@ fn create_bodies(world: &mut World, physics: &mut Physics) {
     let mut created = Vec::with_capacity(new.len());
     for (e, rb, t) in new {
         let v = world.get::<Velocity>(e).copied().unwrap_or_default();
-        let shapes = world.resource::<PhysicsShapes>();
-        let shape = shapes.and_then(|s| s.get(rb.shape));
-        let id = shape
-            .and_then(|shape| creation_settings(&rb, shape, &t, &v, e))
-            .and_then(|s| physics.world.create_body(&s));
+        let settings = creation_settings(&rb, &BodyInputs::new(world, physics), &t, &v, e);
+        let id = settings.and_then(|s| physics.world.create_body(&s));
         match id {
             Some(id) => {
                 physics.entities.insert(id, e);
+                physics.applied.insert(id, rb);
                 created.push(id);
             }
             None => log::warn!(
-                "luna.physics: no body for entity {e:?}: check its shape handle {}, motion type {}, motion quality {} and layer {}",
+                "luna.physics: no body for entity {e:?}: check its shape handle {}, motion type {}, motion quality {}, layer {}, allowed DOFs {}, group filter {} and step overrides",
                 rb.shape,
                 rb.motion_type,
                 rb.motion_quality,
-                rb.layer
+                rb.layer,
+                rb.allowed_dofs,
+                rb.group_filter
             ),
         }
         let bits = id.map_or(0, BodyId::to_bits);
@@ -695,17 +1052,19 @@ fn create_bodies(world: &mut World, physics: &mut Physics) {
         .add_bodies_finalize(state, Activation::Activate);
 }
 
-/// Applies `Transform` and `Velocity` values that differ from the bodies. The comparison runs
-/// over parallel row ranges; changes are applied in entity order so the result does not depend
-/// on the thread count.
+/// Applies `RigidBody`, `Transform` and `Velocity` values that differ from the bodies. The
+/// comparison runs over parallel row ranges; changes are applied in entity order so the result
+/// does not depend on the thread count.
 fn apply_changes(world: &mut World, physics: &mut Physics) {
     let changes = Mutex::new(Vec::new());
-    let sim = &physics.world;
+    let (sim, applied) = (&physics.world, &physics.applied);
     world
-        .query::<(Entity, &PhysicsBody, &Transform, &Velocity)>()
-        .par_for_each(world, |(e, pb, t, v)| {
+        .query::<(Entity, &PhysicsBody, &RigidBody, &Transform, &Velocity)>()
+        .par_for_each(world, |(e, pb, rb, t, v)| {
             let id = body_id(pb.id);
             let Some(body) = sim.body(id) else { return };
+            let old = applied.get(&id);
+            let rigid_body = (old != Some(rb)).then(|| (*rb, old.copied()));
             let position = Vec3A::from_array(t.translation);
             let rotation = Quat::from_array(t.rotation);
             let pose = (to_vec3a(body.position()) != position || body.rotation() != rotation)
@@ -714,18 +1073,48 @@ fn apply_changes(world: &mut World, physics: &mut Physics) {
             let velocity = (!body.is_static()
                 && (body.linear_velocity() != lin || body.angular_velocity() != ang))
                 .then_some((lin, ang));
-            if pose.is_some() || velocity.is_some() {
+            if pose.is_some() || velocity.is_some() || rigid_body.is_some() {
                 changes.lock().unwrap().push(Change {
                     entity: e,
                     id,
                     pose,
                     velocity,
+                    rigid_body,
                 });
             }
         });
     let mut changes = changes.into_inner().unwrap();
     changes.sort_by_key(|c| c.entity.to_bits());
+    let mut rebuild = Vec::new();
     for c in changes {
+        if let Some((new, old)) = c.rigid_body {
+            physics.applied.insert(c.id, new);
+            // Unknown (a restored world): the body was made from this component.
+            if let Some(old) = old {
+                let (t, v) = (
+                    world.get::<Transform>(c.entity),
+                    world.get::<Velocity>(c.entity),
+                );
+                let s = creation_settings(
+                    &new,
+                    &BodyInputs::new(world, physics),
+                    t.unwrap(),
+                    v.unwrap(),
+                    c.entity,
+                );
+                match s {
+                    None => log::warn!(
+                        "luna.physics: entity {:?} keeps its body: the edited RigidBody is invalid ({new:?})",
+                        c.entity
+                    ),
+                    Some(s) if !apply_rigid_body(physics, c.id, &old, &new, &s) => {
+                        rebuild.push((c.entity, c.id));
+                        continue;
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
         if let Some((lin, ang)) = c.velocity {
             physics
                 .world
@@ -747,6 +1136,19 @@ fn apply_changes(world: &mut World, physics: &mut Physics) {
                 .set_position_and_rotation(c.id, position, rotation, Activation::Activate);
         }
     }
+    if rebuild.is_empty() {
+        return;
+    }
+    // Bodies that cannot take their edit in place are made again from their components.
+    let ids: Vec<BodyId> = rebuild.iter().map(|&(_, id)| id).collect();
+    physics.world.remove_bodies(&ids);
+    physics.world.destroy_bodies(&ids);
+    for (e, id) in rebuild {
+        physics.entities.remove(&id);
+        physics.applied.remove(&id);
+        world.remove::<PhysicsBody>(e);
+    }
+    create_bodies(world, physics);
 }
 
 fn step(world: &mut World) {
@@ -777,6 +1179,17 @@ pub fn sync_out(world: &mut World) {
     world.insert_resource(physics);
 }
 
+/// A world with `layers`, or the default layers when there are none or they are invalid.
+fn new_physics(layers: Option<&PhysicsLayers>) -> Physics {
+    let Some(layers) = layers else {
+        return Physics::new();
+    };
+    Physics::with_layers(layers.clone()).unwrap_or_else(|e| {
+        log::warn!("luna.physics: bad PhysicsLayers ({e}); using the default layers");
+        Physics::new()
+    })
+}
+
 /// The `luna.physics` static module.
 pub struct PhysicsModule;
 
@@ -794,9 +1207,14 @@ impl Module for PhysicsModule {
         if world.resource::<PhysicsShapes>().is_none() {
             world.insert_resource(PhysicsShapes::default());
         }
+        if world.resource::<PhysicsGroupFilters>().is_none() {
+            world.insert_resource(PhysicsGroupFilters::default());
+        }
         let physics = match world.remove_resource::<PhysicsSnapshot>() {
             Some(PhysicsSnapshot(p)) => p,
-            None => world.remove_resource::<Physics>().unwrap_or_default(),
+            None => world
+                .remove_resource::<Physics>()
+                .unwrap_or_else(|| new_physics(world.resource::<PhysicsLayers>())),
         };
         world.insert_resource(physics);
         ctx.add_system(Stage::PreUpdate, "luna.physics.sync_in", sync_in);
