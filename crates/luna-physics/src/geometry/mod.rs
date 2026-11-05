@@ -2,8 +2,11 @@
 
 mod aabox;
 pub mod clip_poly;
+pub mod closest_point;
 mod convex_support;
 mod ellipse;
+mod epa;
+pub mod epa_convex_hull_builder;
 mod gjk;
 mod oriented_box;
 mod plane;
@@ -17,6 +20,7 @@ pub use convex_support::{
     TransformedConvexObject, TriangleConvexSupport,
 };
 pub use ellipse::Ellipse;
+pub use epa::{EpaPenetrationDepth, EpaStatus};
 pub use gjk::GjkClosestPoint;
 pub use plane::Plane;
 pub use sphere::Sphere;
