@@ -1,4 +1,5 @@
 use std::num::NonZeroU64;
+use std::sync::{Arc, Mutex};
 
 /// A 64-bit entity id: low 32 bits index, high 32 bits generation (never 0).
 #[repr(transparent)]
@@ -45,19 +46,65 @@ struct Slot {
 }
 
 #[derive(Default)]
+struct AllocState {
+    /// Freed indices, already carrying their next generation.
+    free: Vec<Entity>,
+    fresh: u32,
+    /// Reserved from other threads, not yet given a row.
+    pending: Vec<Entity>,
+}
+
+/// Hands out entity ids; shared with command buffers so worker threads can reserve ids.
+#[derive(Default)]
+pub(crate) struct Allocator(Mutex<AllocState>);
+
+impl Allocator {
+    fn take(state: &mut AllocState) -> Entity {
+        state.free.pop().unwrap_or_else(|| {
+            state.fresh += 1;
+            Entity::new(state.fresh - 1, 1)
+        })
+    }
+
+    /// Reserves an id that becomes a live, empty entity at the next `Entities::flush`.
+    pub fn reserve(&self) -> Entity {
+        let mut s = self.0.lock().unwrap();
+        let e = Self::take(&mut s);
+        s.pending.push(e);
+        e
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Entities {
     slots: Vec<Slot>,
-    free: Vec<u32>,
+    pub alloc: Arc<Allocator>,
 }
 
 impl Entities {
-    pub fn alloc(&mut self) -> Entity {
-        if let Some(index) = self.free.pop() {
-            return Entity::new(index, self.slots[index as usize].generation);
+    fn slot_mut(&mut self, e: Entity) -> &mut Slot {
+        let i = e.index() as usize;
+        if i >= self.slots.len() {
+            self.slots.resize_with(i + 1, || Slot { generation: 1, loc: Location { table: DEAD, row: 0 } });
         }
-        let index = self.slots.len() as u32;
-        self.slots.push(Slot { generation: 1, loc: Location { table: DEAD, row: 0 } });
-        Entity::new(index, 1)
+        let slot = &mut self.slots[i];
+        slot.generation = e.generation();
+        slot
+    }
+
+    pub fn alloc(&mut self) -> Entity {
+        let e = Allocator::take(&mut self.alloc.0.lock().unwrap());
+        self.slot_mut(e);
+        e
+    }
+
+    /// Takes the reserved ids; the caller must give each one a location.
+    pub fn flush(&mut self) -> Vec<Entity> {
+        let pending = std::mem::take(&mut self.alloc.0.lock().unwrap().pending);
+        for &e in &pending {
+            self.slot_mut(e);
+        }
+        pending
     }
 
     pub fn location(&self, e: Entity) -> Option<Location> {
@@ -78,6 +125,7 @@ impl Entities {
         let slot = &mut self.slots[e.index() as usize];
         slot.loc.table = DEAD;
         slot.generation = slot.generation.checked_add(1).unwrap_or(1);
-        self.free.push(e.index());
+        let next = Entity::new(e.index(), slot.generation);
+        self.alloc.0.lock().unwrap().free.push(next);
     }
 }

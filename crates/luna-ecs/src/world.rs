@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use crate::entity::{Entities, Location};
 use crate::table::Table;
-use crate::{Component, ComponentDesc, ComponentId, Entity, EcsError};
+use crate::{Commands, Component, ComponentDesc, ComponentId, Entity, EcsError};
 
 pub struct World {
     entities: Entities,
@@ -149,10 +149,26 @@ impl World {
 
     pub fn spawn_empty(&mut self) -> Entity {
         let e = self.entities.alloc();
+        self.place_empty(e);
+        e
+    }
+
+    fn place_empty(&mut self, e: Entity) {
         let tick = self.next_tick();
         let row = self.tables[0].push(e, tick) as u32;
         self.entities.set(e, Location { table: 0, row });
-        e
+    }
+
+    /// A command buffer that can reserve entity ids, including from worker threads.
+    pub fn commands(&self) -> Commands {
+        Commands::new(self.entities.alloc.clone())
+    }
+
+    /// Turns ids reserved by command buffers into live, empty entities.
+    pub fn flush_reserved(&mut self) {
+        for e in self.entities.flush() {
+            self.place_empty(e);
+        }
     }
 
     pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Entity {

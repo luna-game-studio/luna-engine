@@ -1,26 +1,33 @@
+use std::sync::Arc;
+
+use crate::entity::Allocator;
 use crate::{Bundle, Component, Entity, World};
 
 type Op = Box<dyn FnOnce(&mut World) + Send>;
 
-/// Deferred structural changes, applied to the World in push order.
-#[derive(Default)]
+/// Deferred structural changes, applied to the World in push order. Created by
+/// [`World::commands`].
 pub struct Commands {
     ops: Vec<Op>,
+    alloc: Arc<Allocator>,
 }
 
 impl Commands {
-    pub fn new() -> Self {
-        Self::default()
+    pub(crate) fn new(alloc: Arc<Allocator>) -> Self {
+        Commands { ops: Vec::new(), alloc }
     }
 
     pub fn push(&mut self, op: impl FnOnce(&mut World) + Send + 'static) {
         self.ops.push(Box::new(op));
     }
 
-    pub fn spawn<B: Bundle>(&mut self, bundle: B) {
-        self.push(move |w| {
-            w.spawn(bundle);
-        });
+    /// Reserves an entity now (the id is valid for other commands right away) and gives it
+    /// the bundle when the buffer is applied. Ids reserved from parallel tasks depend on
+    /// thread timing; the order in which commands are applied does not.
+    pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Entity {
+        let e = self.alloc.reserve();
+        self.insert(e, bundle);
+        e
     }
 
     pub fn despawn(&mut self, e: Entity) {
@@ -41,6 +48,10 @@ impl Commands {
         });
     }
 
+    pub(crate) fn allocator(&self) -> Arc<Allocator> {
+        self.alloc.clone()
+    }
+
     pub fn len(&self) -> usize {
         self.ops.len()
     }
@@ -50,6 +61,7 @@ impl Commands {
     }
 
     pub fn apply(self, world: &mut World) {
+        world.flush_reserved();
         for op in self.ops {
             op(world);
         }

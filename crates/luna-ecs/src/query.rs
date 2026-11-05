@@ -396,8 +396,9 @@ impl<Q: QueryData> QueryState<Q> {
 
     /// Like `par_for_each`, with a per-range command buffer applied afterwards in row order.
     pub fn par_for_each_with_commands(&mut self, world: &mut World, f: impl for<'a> Fn(&mut Commands, Q::Item<'a>) + Send + Sync) {
+        let alloc = world.commands().allocator();
         let buffers = self.par_run(world, |p, s, e, last, this| {
-            let mut cmds = Commands::new();
+            let mut cmds = Commands::new(alloc.clone());
             let fetch = Q::fetch(&mut p.cols.iter());
             unsafe { p.rows(s, e, last, Some(this), |row| f(&mut cmds, Q::item(fetch, row))) };
             cmds

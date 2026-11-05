@@ -41,7 +41,9 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 - Inside a system, `par_for_each*` splits the matched rows into **row ranges** and processes them on rayon's pool. Chunk size: `clamp(ceil(largest_table / (threads * 4)), 256, 16384)`. Large tables are cut into chunk-sized ranges; whole small tables become one range each.
 - Ranges are disjoint, so each task gets disjoint `&mut [T]` slices. Closures are `Fn + Send + Sync`.
 - On wasm32 (no threads) and with one thread the same code runs serially.
-- Structural changes during iteration go to a per-chunk `Commands` buffer (boxed `FnOnce(&mut World) + Send`). After the parallel loop the buffers are applied in chunk order, so the result does not depend on the thread count.
+- Structural changes during iteration go to a per-chunk `Commands` buffer (boxed `FnOnce(&mut World) + Send`). After the parallel loop the buffers are applied in chunk order, so the order of rows and of applied changes does not depend on the thread count.
+- Entity ids are handed out by an allocator shared (behind a mutex) between the World and every command buffer. `Commands::spawn` reserves the id immediately, so a task can link the new entity (e.g. store it in another component) before the buffer is applied; the reserved id becomes a live empty entity when the buffer is applied (`World::flush_reserved`). Which index a parallel task receives depends on thread timing; nothing else does.
+- Soundness of the unsafe column access and of the parallel row ranges is checked with Miri: `MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri test -p luna-ecs` (tests shrink entity counts under `cfg(miri)`). Tree Borrows is used because rayon's crossbeam-epoch trips a known Stacked Borrows false positive.
 
 ## Resources and schedule
 
@@ -50,4 +52,4 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 
 ## Out of v1
 
-Sparse-set storage, relationships, observers, per-row added ticks, entity reservation from worker threads (commands cannot return the id of a spawned entity yet), freeing empty tables.
+Sparse-set storage, relationships, observers, per-row added ticks, freeing empty tables.
