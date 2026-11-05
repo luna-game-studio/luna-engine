@@ -161,6 +161,27 @@ impl StateRecorder {
         self.mismatch.as_ref()
     }
 
+    pub(crate) fn read_position(&self) -> usize {
+        self.read_pos
+    }
+
+    /// Keeps the first difference between `current` and the recording from the read position
+    /// (16 bytes of each from there), unless one was found already.
+    pub(crate) fn compare_from_read_position(&mut self, current: &[u8]) {
+        let recorded = &self.data[self.read_pos.min(self.data.len())..];
+        let Some(i) = (0..current.len()).find(|&i| current.get(i) != recorded.get(i)) else {
+            return;
+        };
+        if self.mismatch.is_none() {
+            let window = |b: &[u8]| b[i.min(b.len())..(i + 16).min(b.len())].to_vec();
+            self.mismatch = Some(StateMismatch {
+                offset: self.read_pos + i,
+                current: window(current),
+                recorded: window(recorded),
+            });
+        }
+    }
+
     /// True when both recordings hold the same bytes.
     pub fn is_equal(&self, reference: &StateRecorder) -> bool {
         self.data == reference.data

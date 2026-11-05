@@ -42,6 +42,15 @@ impl BodyId {
     }
 }
 
+impl crate::stream::StreamValue for BodyId {
+    fn write_to(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&self.0);
+    }
+    fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+        inp.read(&mut self.0);
+    }
+}
+
 /// Whether an operation that may wake a body should do so.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Activation {

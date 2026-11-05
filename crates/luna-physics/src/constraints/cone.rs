@@ -6,7 +6,7 @@ use crate::constraints::parts::{AngleConstraintPart, PointConstraintPart};
 use crate::constraints::point::local_point;
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, constraint_base,
-    two_body_settings,
+    constraint_state, two_body_settings,
 };
 use crate::math::{
     Affine3A, Mat3A, PI, RVec3, Vec3A, acos, cos, normalized_perpendicular, to_rvec3,
@@ -166,6 +166,7 @@ fn frame(axis: Vec3A, position: Vec3A) -> Affine3A {
 
 impl Constraint for ConeConstraint {
     constraint_base!(Cone);
+    constraint_state!(point_part, angle_part, world_space_rotation_axis);
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         frame(self.local_space_twist_axis1, self.local_space_position1)

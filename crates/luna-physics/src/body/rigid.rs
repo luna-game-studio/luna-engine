@@ -5,6 +5,7 @@ use crate::material::MaterialRef;
 use crate::math::{Affine3A, Mat3A, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
 use crate::query::TransformedShape;
 use crate::shape::{ShapeRef, SubShapeId, SubShapeIdCreator};
+use crate::stream::{StreamIn, StreamOut};
 
 const IS_SENSOR: u8 = 1 << 0;
 const COLLIDE_KINEMATIC_VS_NON_DYNAMIC: u8 = 1 << 1;
@@ -582,6 +583,27 @@ impl Body {
         if self.motion.is_some() {
             self.reset_sleep_timer();
         }
+    }
+
+    /// Writes what the simulation changes: the center of mass transform and the motion state
+    /// (not settings such as friction or the shape).
+    pub fn save_state(&self, out: &mut dyn StreamOut) {
+        out.write(&self.position);
+        out.write(&self.rotation);
+        if let Some(mp) = &self.motion {
+            mp.save_state(out);
+        }
+    }
+
+    /// Reads what [`save_state`](Self::save_state) wrote and recomputes the world bounds (the
+    /// world restores also tell the broadphase).
+    pub fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        inp.read(&mut self.position);
+        inp.read(&mut self.rotation);
+        if let Some(mp) = self.motion.as_deref_mut() {
+            mp.restore_state(inp);
+        }
+        self.calculate_world_space_bounds();
     }
 
     pub fn allow_sleeping(&self) -> bool {

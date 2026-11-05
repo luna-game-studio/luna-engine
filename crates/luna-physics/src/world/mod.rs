@@ -2,6 +2,7 @@
 //! `&self` (queries) or `&mut self` (edits), so no body locks are needed.
 
 mod dynamics;
+mod state;
 #[cfg(test)]
 mod tests;
 

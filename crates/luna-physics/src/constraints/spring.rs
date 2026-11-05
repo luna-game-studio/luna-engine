@@ -139,3 +139,62 @@ impl MotorSettings {
             && self.min_torque_limit <= self.max_torque_limit
     }
 }
+
+macro_rules! enum_u8 {
+    ($t:ty, [$($v:ident),*]) => {
+        impl crate::stream::StreamValue for $t {
+            fn write_to(&self, out: &mut dyn crate::stream::StreamOut) {
+                out.write(&(*self as u8));
+            }
+            fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+                let mut v = *self as u8;
+                inp.read(&mut v);
+                const ALL: &[$t] = &[$(<$t>::$v),*];
+                // An out of range value keeps the current one.
+                if let Some(&e) = ALL.get(v as usize) {
+                    *self = e;
+                }
+            }
+        }
+    };
+}
+
+enum_u8!(
+    SpringMode,
+    [
+        FrequencyAndDamping,
+        StiffnessAndDamping,
+        MassNormalizedStiffnessAndDamping
+    ]
+);
+enum_u8!(MotorState, [Off, Velocity, Position, PositionAndVelocity]);
+
+impl crate::stream::StreamValue for SpringSettings {
+    fn write_to(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&self.mode);
+        out.write(&self.frequency_or_stiffness);
+        out.write(&self.damping);
+    }
+    fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+        inp.read(&mut self.mode);
+        inp.read(&mut self.frequency_or_stiffness);
+        inp.read(&mut self.damping);
+    }
+}
+
+impl crate::stream::StreamValue for MotorSettings {
+    fn write_to(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(&self.spring_settings);
+        out.write(&self.min_force_limit);
+        out.write(&self.max_force_limit);
+        out.write(&self.min_torque_limit);
+        out.write(&self.max_torque_limit);
+    }
+    fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+        inp.read(&mut self.spring_settings);
+        inp.read(&mut self.min_force_limit);
+        inp.read(&mut self.max_force_limit);
+        inp.read(&mut self.min_torque_limit);
+        inp.read(&mut self.max_torque_limit);
+    }
+}

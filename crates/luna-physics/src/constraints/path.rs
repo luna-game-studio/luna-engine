@@ -13,7 +13,7 @@ use crate::constraints::parts::{
 use crate::constraints::util::quat_from_mat;
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, MotorSettings, MotorState, constraint_base,
-    two_body_settings,
+    constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, Mat3A, Quat, Vec3A, to_rvec3, to_vec3a};
 
@@ -642,6 +642,19 @@ impl PathConstraint {
 
 impl Constraint for PathConstraint {
     constraint_base!(Path);
+    constraint_state!(
+        position_part,
+        position_limits_part,
+        position_motor_part,
+        hinge_part,
+        rotation_part,
+        max_friction_force,
+        position_motor_settings,
+        position_motor_state,
+        target_velocity,
+        target_path_fraction,
+        path_fraction
+    );
 
     fn is_active(&self) -> bool {
         self.enabled() && self.path.is_some()

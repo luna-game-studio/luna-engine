@@ -6,7 +6,7 @@ use crate::constraints::body::{ConstraintBody, to_local_point, to_world_point};
 use crate::constraints::parts::IndependentAxisConstraintPart;
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, constraint_base,
-    two_body_settings,
+    constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, RVec3, Vec3A, to_rvec3, to_vec3a};
 
@@ -179,6 +179,7 @@ impl PulleyConstraint {
 
 impl Constraint for PulleyConstraint {
     constraint_base!(Pulley);
+    constraint_state!(part, world_space_normal1, world_space_normal2);
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         Affine3A::from_translation(self.local_space_position1.into())

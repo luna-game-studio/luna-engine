@@ -249,6 +249,50 @@ impl BodyManager {
         }
     }
 
+    /// Adds a body to or removes it from the active list without touching its velocities or
+    /// sleep timer and without telling the activation listener (restoring a saved state).
+    pub(crate) fn set_active_state(&mut self, id: BodyId, active: bool) {
+        let Some(body) = self.get(id) else {
+            return;
+        };
+        if body.is_active() == active || body.is_static() || !body.is_in_broad_phase() {
+            return;
+        }
+        let soft = body.is_soft_body();
+        let active_list = if soft {
+            &mut self.active_soft
+        } else {
+            &mut self.active
+        };
+        if active {
+            let index = active_list.len() as u32;
+            active_list.push(id);
+            let mp = self.get_mut(id).and_then(|b| b.motion_properties_mut());
+            mp.expect("movable bodies have motion properties")
+                .index_in_active_bodies = index;
+            return;
+        }
+        let mp = self
+            .get_mut(id)
+            .and_then(|b| b.motion_properties_mut())
+            .expect("movable bodies have motion properties");
+        let index = mp.index_in_active_bodies;
+        mp.index_in_active_bodies = MotionProperties::INACTIVE;
+        mp.island_index = MotionProperties::INACTIVE;
+        let active_list = if soft {
+            &mut self.active_soft
+        } else {
+            &mut self.active
+        };
+        active_list.swap_remove(index as usize);
+        if let Some(&moved) = active_list.get(index as usize) {
+            self.get_mut(moved)
+                .and_then(|b| b.motion_properties_mut())
+                .expect("active bodies have motion properties")
+                .index_in_active_bodies = index;
+        }
+    }
+
     /// The body slots and the active list at once, for the step's parallel phases.
     pub(crate) fn slots_and_active(&mut self) -> (&mut [Option<Body>], &[BodyId]) {
         (&mut self.bodies, &self.active)

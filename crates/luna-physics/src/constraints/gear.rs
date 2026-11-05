@@ -7,7 +7,7 @@ use crate::constraints::util::center_angle_around_zero;
 use crate::constraints::world::body_or_world;
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, HingeConstraint,
-    constraint_base, two_body_settings,
+    constraint_base, constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, Mat3A, PI, Quat, RVec3, Vec3A, normalized_perpendicular};
 
@@ -166,6 +166,7 @@ impl GearConstraint {
 
 impl Constraint for GearConstraint {
     constraint_base!(Gear);
+    constraint_state!(part);
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         axis_frame(self.local_space_hinge_axis1)

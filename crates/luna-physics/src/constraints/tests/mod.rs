@@ -5,6 +5,7 @@ mod path;
 mod scenarios;
 mod six_dof;
 mod slider;
+mod state;
 
 use std::sync::Arc;
 

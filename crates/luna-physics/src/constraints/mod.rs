@@ -54,6 +54,7 @@ use std::fmt::Debug;
 
 use crate::body::{Body, BodyId, BodyManager};
 use crate::math::{Affine3A, Vec3A};
+use crate::stream::{StreamIn, StreamOut};
 
 /// The kind of a constraint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -195,6 +196,17 @@ pub trait Constraint: Any + Send + Sync + Debug {
     ) -> bool;
 
     /// Body 1 (`BodyId::INVALID` for the world).
+    /// Writes the state the simulation changes (enabled, accumulated impulses, motor state and
+    /// targets); configuration is not included.
+    fn save_state(&self, out: &mut dyn StreamOut) {
+        out.write(&self.base().settings.enabled);
+    }
+
+    /// Reads what [`save_state`](Self::save_state) wrote.
+    fn restore_state(&mut self, inp: &mut dyn StreamIn) {
+        inp.read(&mut self.base_mut().settings.enabled);
+    }
+
     fn body1(&self) -> BodyId {
         self.base().body1
     }
@@ -317,3 +329,19 @@ macro_rules! two_body_settings {
     };
 }
 pub(crate) use two_body_settings;
+
+/// Implements `save_state` / `restore_state` of a joint: the base state, then the listed fields.
+macro_rules! constraint_state {
+    ($($field:ident),* $(,)?) => {
+        fn save_state(&self, out: &mut dyn crate::stream::StreamOut) {
+            out.write(&self.base.settings.enabled);
+            $(out.write(&self.$field);)*
+        }
+
+        fn restore_state(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+            inp.read(&mut self.base.settings.enabled);
+            $(inp.read(&mut self.$field);)*
+        }
+    };
+}
+pub(crate) use constraint_state;

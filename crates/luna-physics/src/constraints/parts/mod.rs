@@ -1501,3 +1501,29 @@ impl RackAndPinionConstraintPart {
         true
     }
 }
+
+/// The state a part keeps between steps is its accumulated impulse (for warm starting).
+macro_rules! part_state {
+    ($($part:ty),*) => {$(
+        impl crate::stream::StreamValue for $part {
+            fn write_to(&self, out: &mut dyn crate::stream::StreamOut) {
+                out.write(&self.total_lambda);
+            }
+            fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
+                inp.read(&mut self.total_lambda);
+            }
+        }
+    )*};
+}
+part_state!(
+    AxisConstraintPart,
+    AngleConstraintPart,
+    PointConstraintPart,
+    DualAxisConstraintPart,
+    HingeRotationConstraintPart,
+    RotationEulerConstraintPart,
+    RotationQuatConstraintPart,
+    IndependentAxisConstraintPart,
+    GearConstraintPart,
+    RackAndPinionConstraintPart
+);

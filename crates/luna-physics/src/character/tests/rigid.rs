@@ -223,3 +223,29 @@ fn characters_gather_in_the_middle_of_a_bumpy_terrain() {
         assert!(ch.is_supported());
     }
 }
+
+#[test]
+fn a_rigid_character_restores_its_ground_with_the_world() {
+    use crate::state::{StateRecorder, StateRecorderState};
+    use crate::stream::{StreamIn, StreamOut};
+    let mut c = Ctx::default();
+    let floor = c.create_floor();
+    let mut character = spawn(&mut c, Vec3A::new(0.0, 0.5, 0.0));
+    for _ in 0..30 {
+        step(&mut c, &mut character);
+    }
+    assert_eq!(character.ground_state(), GroundState::OnGround);
+    let mut saved = StateRecorder::new();
+    c.w.save_state(&mut saved, StateRecorderState::ALL, None);
+    character.save_state(&mut saved as &mut dyn StreamOut);
+
+    character.set_position(RVec3::new(0.0, 10.0, 0.0), Activation::Activate, &mut c.w);
+    step(&mut c, &mut character);
+    assert_eq!(character.ground_state(), GroundState::InAir);
+
+    assert!(c.w.restore_state(&mut saved, None));
+    character.restore_state(&mut saved as &mut dyn StreamIn);
+    assert_eq!(character.ground_state(), GroundState::OnGround);
+    assert_eq!(character.ground_body_id(), floor);
+    assert_approx(to_vec3a(character.position(&c.w)).y, 0.0, 0.03);
+}

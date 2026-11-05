@@ -11,7 +11,7 @@ use crate::constraints::point::local_point;
 use crate::constraints::util::{center_angle_around_zero, rotation_angle};
 use crate::constraints::{
     Constraint, ConstraintBase, ConstraintSettings, ConstraintSpace, MotorSettings, MotorState,
-    SpringSettings, constraint_base, two_body_settings,
+    SpringSettings, constraint_base, constraint_state, two_body_settings,
 };
 use crate::math::{Affine3A, Mat3A, PI, Quat, RVec3, Vec3A, to_rvec3};
 
@@ -402,6 +402,15 @@ impl HingeConstraint {
 
 impl Constraint for HingeConstraint {
     constraint_base!(Hinge);
+    constraint_state!(
+        motor_part,
+        rotation_part,
+        point_part,
+        rotation_limits_part,
+        motor_state,
+        target_angular_velocity,
+        target_angle
+    );
 
     fn constraint_to_body1_matrix(&self) -> Affine3A {
         Affine3A::from_mat3_translation(
