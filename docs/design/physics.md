@@ -22,6 +22,7 @@ Re-implement **every** Jolt Physics capability in Rust using Jolt's data structu
   - `character`, `vehicle`, `softbody`, `skeleton`/`ragdoll`, `buoyancy`.
   - `state`: save and restore, determinism validation, binary serialization.
   - `debug`: a debug-draw trait.
+- `tools/jolt-reference`: the C++ probes that print the Jolt values the tests pin, with a build script for a Jolt checkout (`JOLT_DIR`), the Jolt commit and flags used, and which test pins come from which probe.
 - `crates/luna-physics-module`: the static module `luna.physics`. It owns ECS components, transform sync, MCP capabilities and debug drawing through the renderer. C API functions are added to `luna-capi` (`luna_physics_*`).
 
 ## Core decisions
