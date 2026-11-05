@@ -1,9 +1,14 @@
 //! GPU state of the renderer: pipelines, the global geometry pools, per-frame buffers, and the
 //! render graph of one frame.
 
+use std::collections::HashMap;
+
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3, Vec4};
-use luna_render_graph::{Access, BufferId, PassContext, PassKind, RenderGraph, TransientPool};
+use luna_ecs::Entity;
+use luna_render_graph::{
+    Access, BufferId, PassContext, PassKind, RenderGraph, TextureId, TransientPool,
+};
 use luna_rhi::*;
 use luna_vgeo::{VgCluster, VgGroup, VgMesh};
 
@@ -30,6 +35,7 @@ const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 struct ViewGpu {
     clip_from_world: [f32; 16],
     world_from_clip: [f32; 16],
+    prev_clip_from_world: [f32; 16],
     planes: [[f32; 4]; 5],
     eye: [f32; 4],
     viewport: [f32; 4],
@@ -43,6 +49,7 @@ struct ViewGpu {
 struct InstanceGpu {
     world_from_local: [f32; 16],
     normal_from_local: [f32; 16],
+    prev_world_from_local: [f32; 16],
     material: u32,
     max_scale: f32,
     pad: [u32; 2],
@@ -72,6 +79,8 @@ pub struct GpuCounters {
     pub visible_triangles: u32,
     pub dropped_clusters: u32,
     pub dropped_triangles: u32,
+    /// Clusters in the LOD cut and the frustum that the HZB showed to be hidden.
+    pub occluded_clusters: u32,
 }
 
 /// Where a mesh sits in the global pools.
@@ -142,9 +151,14 @@ type Render = (BindGroupLayoutHandle, RenderPipelineHandle);
 
 #[derive(Clone, Copy)]
 struct Pipelines {
-    cull: Compute,
-    finalize: Compute,
-    expand: Compute,
+    cull_first: Compute,
+    cull_second: Compute,
+    finalize_first: Compute,
+    finalize_second: Compute,
+    expand_first: Compute,
+    expand_second: Compute,
+    hzb_from_depth: Compute,
+    hzb_from_mip: Compute,
     raster: Render,
     resolve: Compute,
     lighting: Compute,
@@ -244,25 +258,43 @@ fn render(device: &mut Device, d: RenderDesc) -> Result<Render> {
 impl Pipelines {
     fn new(device: &mut Device) -> Result<Self> {
         use crate::shaders;
+        let hzb = sampled(SampleType::UnfilterableFloat);
+        let cull = [UNIFORM, READ, READ, READ, READ, WRITE, WRITE, WRITE, hzb];
+        let hzb_mip = storage_texture(TextureFormat::R32Float);
         Ok(Pipelines {
-            cull: compute(
-                device,
-                &shaders::cull(),
-                "cull",
-                &[UNIFORM, READ, READ, READ, READ, WRITE, WRITE],
-            )?,
-            finalize: compute(
+            cull_first: compute(device, &shaders::cull(), "cull_first", &cull)?,
+            cull_second: compute(device, &shaders::cull(), "cull_second", &cull)?,
+            finalize_first: compute(
                 device,
                 &shaders::finalize(),
-                "finalize",
-                &[UNIFORM, READ, WRITE],
+                "finalize_first",
+                &[UNIFORM, WRITE, WRITE],
             )?,
-            expand: compute(
+            finalize_second: compute(
+                device,
+                &shaders::finalize(),
+                "finalize_second",
+                &[UNIFORM, WRITE, WRITE],
+            )?,
+            expand_first: compute(
                 device,
                 &shaders::expand(),
-                "expand",
+                "expand_first",
                 &[UNIFORM, READ, READ, WRITE],
             )?,
+            expand_second: compute(
+                device,
+                &shaders::expand(),
+                "expand_second",
+                &[UNIFORM, READ, READ, WRITE],
+            )?,
+            hzb_from_depth: compute(
+                device,
+                &shaders::hzb_from_depth(),
+                "hzb",
+                &[sampled(SampleType::Depth), hzb_mip],
+            )?,
+            hzb_from_mip: compute(device, &shaders::hzb_from_mip(), "hzb", &[hzb, hzb_mip])?,
             raster: render(
                 device,
                 RenderDesc {
@@ -357,6 +389,38 @@ impl Output {
     }
 }
 
+/// The depth pyramid occlusion culling tests against: R32Float, half the output size at mip 0,
+/// down to 1 x 1. Between frames it holds the last frame's depth.
+#[derive(Clone, Copy)]
+struct Hzb {
+    texture: TextureHandle,
+    desc: TextureDesc,
+    /// False until a frame put it in its resting state.
+    written: bool,
+    /// Holds the depth of the previous frame (seen with `Gpu::prev_clip_from_world`).
+    valid: bool,
+}
+
+impl Hzb {
+    const REST: ResourceState = ResourceState::ShaderRead(CS);
+
+    fn import(&self, graph: &mut RenderGraph) -> TextureId {
+        let initial = if self.written {
+            Self::REST
+        } else {
+            ResourceState::Undefined
+        };
+        graph.import_texture("hzb", self.texture, self.desc, initial, Self::REST)
+    }
+
+    fn mip_size(&self, mip: u32) -> (u32, u32) {
+        (
+            (self.desc.width >> mip).max(1),
+            (self.desc.height >> mip).max(1),
+        )
+    }
+}
+
 struct Surface {
     handle: SurfaceHandle,
     size: (u32, u32),
@@ -369,6 +433,9 @@ struct Frame {
     width: u32,
     height: u32,
     chunks: u32,
+    /// Clusters the cull pass tests: the most pass 1 can leave for pass 2.
+    clusters: u32,
+    occlusion: bool,
 }
 
 /// CPU-side numbers of the last frame.
@@ -393,8 +460,13 @@ pub(crate) struct Gpu {
     meshes: Vec<MeshInfo>,
     materials_uploaded: usize,
     output: Option<Output>,
+    hzb: Option<Hzb>,
     surface: Option<Surface>,
     last_frame: Option<Frame>,
+    /// What the HZB was rendered with: the last frame's camera, view and instance transforms.
+    prev_camera: Option<Entity>,
+    prev_clip_from_world: Mat4,
+    prev_world_from_local: HashMap<Entity, Mat4>,
     pub stats: FrameStats,
     max_clusters: u32,
     max_triangles: u32,
@@ -415,8 +487,8 @@ impl Gpu {
             chunks: buffer(0, storage)?,
             lights: buffer(0, storage)?,
             materials: buffer(0, storage)?,
-            counters: buffer(32, storage | BufferUsage::COPY_SRC)?,
-            args: buffer(32, storage | BufferUsage::INDIRECT | BufferUsage::COPY_SRC)?,
+            counters: buffer(64, storage | BufferUsage::COPY_SRC)?,
+            args: buffer(80, storage | BufferUsage::INDIRECT | BufferUsage::COPY_SRC)?,
         };
         Ok(Gpu {
             device,
@@ -426,8 +498,12 @@ impl Gpu {
             meshes: vec![],
             materials_uploaded: usize::MAX,
             output: None,
+            hzb: None,
             surface: None,
             last_frame: None,
+            prev_camera: None,
+            prev_clip_from_world: Mat4::IDENTITY,
+            prev_world_from_local: HashMap::new(),
             stats: FrameStats::default(),
             // A visible cluster index must fit in 25 bits of the visibility buffer.
             max_clusters: config.max_visible_clusters.clamp(1, 1 << 25),
@@ -524,6 +600,36 @@ impl Gpu {
         Ok(output)
     }
 
+    /// The HZB for a `width` x `height` depth buffer; a new one (holding no depth yet) on resize.
+    fn ensure_hzb(&mut self, width: u32, height: u32) -> Result<Hzb> {
+        let (w, h) = (width.div_ceil(2), height.div_ceil(2));
+        if let Some(hzb) = self.hzb
+            && (hzb.desc.width, hzb.desc.height) == (w, h)
+        {
+            return Ok(hzb);
+        }
+        if let Some(hzb) = self.hzb.take() {
+            self.device.destroy(hzb.texture)?;
+        }
+        let desc = TextureDesc {
+            mip_count: 32 - w.max(h).leading_zeros(),
+            ..TextureDesc::d2(
+                TextureFormat::R32Float,
+                w,
+                h,
+                TextureUsage::SAMPLED | TextureUsage::STORAGE,
+            )
+        };
+        let hzb = Hzb {
+            texture: self.device.create_texture(&desc)?,
+            desc,
+            written: false,
+            valid: false,
+        };
+        self.hzb = Some(hzb);
+        Ok(hzb)
+    }
+
     /// The window's surface, created on first use and reconfigured when the size changes.
     fn ensure_surface(&mut self, window: &crate::RenderWindow, size: (u32, u32)) -> Result<()> {
         if self.surface.is_none() {
@@ -600,16 +706,14 @@ impl Gpu {
             .unwrap_or_default();
 
         // Camera.
-        let mut camera = (Transform::IDENTITY, Camera::default());
-        let mut cameras = world.query::<(&Transform, &Camera)>();
-        let mut found = false;
-        cameras.for_each(world, |(t, c)| {
-            if !found && c.active != 0 {
-                camera = (*t, *c);
-                found = true;
+        let mut camera = (None, Transform::IDENTITY, Camera::default());
+        let mut cameras = world.query::<(Entity, &Transform, &Camera)>();
+        cameras.for_each(world, |(e, t, c)| {
+            if camera.0.is_none() && c.active != 0 {
+                camera = (Some(e), *t, *c);
             }
         });
-        let (cam_t, cam) = camera;
+        let (cam_entity, cam_t, cam) = camera;
         let eye = Vec3::from_array(cam_t.translation);
         let world_from_view =
             Mat4::from_rotation_translation(Quat::from_array(cam_t.rotation), eye);
@@ -622,20 +726,25 @@ impl Gpu {
         let clip_from_world = proj * world_from_view.inverse();
         let planes = frustum_planes(&clip_from_world);
         let lod = LodProjection::new(eye, cam.fov_y, height, near, settings.lod_threshold_px);
+        let mut hzb = self.ensure_hzb(width, height)?;
+        // A camera cut leaves nothing for the previous depth to predict.
+        hzb.valid &= settings.occlusion && cam_entity == self.prev_camera;
 
         // Instances and their cull chunks.
         let mut entries = vec![];
         world
-            .query::<(&Transform, &MeshInstance)>()
-            .for_each(world, |(t, m)| entries.push((*t, *m)));
+            .query::<(Entity, &Transform, &MeshInstance)>()
+            .for_each(world, |(e, t, m)| entries.push((e, *t, *m)));
         let material_count = self.materials_uploaded.max(1) as u32;
         let (mut instances, mut chunks) = (vec![], vec![]);
         let mut candidates = 0;
-        for (t, m) in &entries {
+        let mut world_from_locals = HashMap::with_capacity(entries.len());
+        for (e, t, m) in &entries {
+            let world_from_local = t.world_from_local();
+            world_from_locals.insert(*e, world_from_local);
             let Some(mesh) = self.meshes.get(m.mesh as usize) else {
                 continue;
             };
-            let world_from_local = t.world_from_local();
             let max_scale = t.max_scale();
             let center = world_from_local.transform_point3(mesh.bounds.truncate());
             if mesh.cluster_count == 0 || sphere_outside(&planes, center, mesh.bounds.w * max_scale)
@@ -646,6 +755,11 @@ impl Gpu {
             instances.push(InstanceGpu {
                 world_from_local: world_from_local.to_cols_array(),
                 normal_from_local: world_from_local.inverse().transpose().to_cols_array(),
+                prev_world_from_local: self
+                    .prev_world_from_local
+                    .get(e)
+                    .unwrap_or(&world_from_local)
+                    .to_cols_array(),
                 material: if m.material < material_count {
                     m.material
                 } else {
@@ -686,6 +800,12 @@ impl Gpu {
         let view = ViewGpu {
             clip_from_world: clip_from_world.to_cols_array(),
             world_from_clip: clip_from_world.inverse().to_cols_array(),
+            prev_clip_from_world: if hzb.valid {
+                self.prev_clip_from_world
+            } else {
+                clip_from_world
+            }
+            .to_cols_array(),
             planes: planes.map(|p| p.to_array()),
             eye: eye.extend(near).to_array(),
             viewport: [
@@ -701,7 +821,7 @@ impl Gpu {
                 settings.debug_view as u32,
                 self.max_clusters,
             ],
-            budgets: [self.max_triangles, 0, 0, 0],
+            budgets: [self.max_triangles, hzb.valid as u32, 0, 0],
         };
         let (d, b) = (&mut self.device, &mut self.buffers);
         b.view.write(d, bytemuck::bytes_of(&view))?;
@@ -714,6 +834,8 @@ impl Gpu {
             width,
             height,
             chunks: chunks.len() as u32,
+            clusters: candidates,
+            occlusion: settings.occlusion,
         };
         let target = match &self.surface {
             Some(s) if window.is_some() => {
@@ -721,7 +843,7 @@ impl Gpu {
             }
             _ => None,
         };
-        let graph = self.graph(frame, output, target.map(|(f, p, _)| (f, p)));
+        let graph = self.graph(frame, output, hzb, target.map(|(f, p, _)| (f, p)));
         let result = graph
             .compile()
             .and_then(|g| g.execute(&mut self.device, &mut self.pool));
@@ -732,6 +854,14 @@ impl Gpu {
         if let Some(o) = &mut self.output {
             o.written = true;
         }
+        self.hzb = Some(Hzb {
+            written: true,
+            valid: settings.occlusion,
+            ..hzb
+        });
+        self.prev_camera = cam_entity;
+        self.prev_clip_from_world = clip_from_world;
+        self.prev_world_from_local = world_from_locals;
         self.last_frame = Some(frame);
         self.stats = FrameStats {
             frames: self.stats.frames + 1,
@@ -748,26 +878,27 @@ impl Gpu {
 
     /// The last frame's graph, compiled but not run, as `describe()` JSON.
     pub fn describe_frame(&self) -> Result<serde_json::Value> {
-        let (frame, output) = self
-            .last_frame
-            .zip(self.output)
-            .ok_or(RhiError::Validation(
-                "no frame has been rendered yet".into(),
-            ))?;
-        Ok(self.graph(frame, output, None).compile()?.describe())
+        let (frame, (output, hzb)) =
+            self.last_frame
+                .zip(self.output.zip(self.hzb))
+                .ok_or(RhiError::Validation(
+                    "no frame has been rendered yet".into(),
+                ))?;
+        Ok(self.graph(frame, output, hzb, None).compile()?.describe())
     }
 
     /// Reads the cull pass's counters of the last frame. Native only (blocking readback).
     pub fn counters(&mut self) -> Result<GpuCounters> {
         let bytes = self
             .device
-            .read_buffer(self.buffers.counters.handle, 0, 32)?;
-        let c: [u32; 8] = bytemuck::pod_read_unaligned(&bytes);
+            .read_buffer(self.buffers.counters.handle, 0, 64)?;
+        let c: [u32; 16] = bytemuck::pod_read_unaligned(&bytes);
         Ok(GpuCounters {
             visible_clusters: c[0].min(self.max_clusters),
             visible_triangles: c[2],
             dropped_clusters: c[3],
             dropped_triangles: c[4],
+            occluded_clusters: c[6],
         })
     }
 
@@ -833,6 +964,7 @@ impl Gpu {
         &self,
         f: Frame,
         output: Output,
+        hzb_state: Hzb,
         surface: Option<(SurfaceFrame, Render)>,
     ) -> RenderGraph<'static> {
         let p = self.pipelines;
@@ -853,6 +985,13 @@ impl Gpu {
             "visible_clusters",
             BufferDesc {
                 size: 16 * u64::from(self.max_clusters),
+                usage: BufferUsage::STORAGE,
+            },
+        );
+        let candidates = g.create_buffer(
+            "occlusion_candidates",
+            BufferDesc {
+                size: 8 * u64::from(f.clusters.max(1).next_power_of_two()),
                 usage: BufferUsage::STORAGE,
             },
         );
@@ -878,6 +1017,7 @@ impl Gpu {
         let emissive = texture("emissive", TextureFormat::Rgba16Float, storage);
         let hdr = texture("hdr", TextureFormat::Rgba16Float, storage);
         let out = output.import(&mut g);
+        let hzb = hzb_state.import(&mut g);
 
         g.add_pass("clear", PassKind::Transfer)
             .buffer(counters, Access::CopyDst)
@@ -886,101 +1026,173 @@ impl Gpu {
                 ctx.push(Command::ClearBuffer {
                     buffer,
                     offset: 0,
-                    size: 32,
+                    size: 64,
                 });
                 Ok(())
             });
 
-        g.add_pass("cluster_cull", PassKind::Compute)
-            .buffer(view, Access::Uniform(CS))
-            .buffer(clusters, Access::StorageRead(CS))
-            .buffer(groups, Access::StorageRead(CS))
-            .buffer(instances, Access::StorageRead(CS))
-            .buffer(chunks, Access::StorageRead(CS))
-            .buffer(visible, Access::StorageWrite(CS))
-            .buffer(counters, Access::StorageWrite(CS))
-            .record(move |ctx| {
-                let ids = [view, clusters, groups, instances, chunks, visible, counters];
-                let group = bind(ctx, p.cull.0, &buffers(ctx, &ids))?;
-                ctx.push(Command::SetComputePipeline(p.cull.1));
-                set_group(ctx, group);
-                if f.chunks > 0 {
+        // Pass 1 tests the chunks' clusters; pass 2 the candidates pass 1 found hidden in the
+        // previous frame's HZB, dispatched indirectly.
+        let cull = |g: &mut RenderGraph<'static>, name: &str, pipeline: Compute, second: bool| {
+            let pass = g.add_pass(name, PassKind::Compute);
+            let pass = if second {
+                pass.buffer(args, Access::IndirectArgs)
+            } else {
+                pass
+            };
+            pass.buffer(view, Access::Uniform(CS))
+                .buffer(clusters, Access::StorageRead(CS))
+                .buffer(groups, Access::StorageRead(CS))
+                .buffer(instances, Access::StorageRead(CS))
+                .buffer(chunks, Access::StorageRead(CS))
+                .buffer(visible, Access::StorageWrite(CS))
+                .buffer(counters, Access::StorageWrite(CS))
+                .buffer(candidates, Access::StorageWrite(CS))
+                .texture(hzb, Access::Sampled(CS))
+                .record(move |ctx| {
+                    let ids = [
+                        view, clusters, groups, instances, chunks, visible, counters, candidates,
+                    ];
+                    let mut res = buffers(ctx, &ids);
+                    res.push(tex(ctx, hzb)?);
+                    let group = bind(ctx, pipeline.0, &res)?;
+                    ctx.push(Command::SetComputePipeline(pipeline.1));
+                    set_group(ctx, group);
+                    if second {
+                        let buffer = ctx.buffer(args);
+                        ctx.push(Command::DispatchIndirect { buffer, offset: 32 });
+                    } else if f.chunks > 0 {
+                        ctx.push(Command::Dispatch {
+                            x: f.chunks.min(MAX_GROUPS_PER_DIM),
+                            y: f.chunks.div_ceil(MAX_GROUPS_PER_DIM),
+                            z: 1,
+                        });
+                    }
+                    Ok(())
+                });
+        };
+
+        let finalize = |g: &mut RenderGraph<'static>, name: &str, pipeline: Compute| {
+            g.add_pass(name, PassKind::Compute)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(counters, Access::StorageWrite(CS))
+                .buffer(args, Access::StorageWrite(CS))
+                .record(move |ctx| {
+                    let group = bind(ctx, pipeline.0, &buffers(ctx, &[view, counters, args]))?;
+                    ctx.push(Command::SetComputePipeline(pipeline.1));
+                    set_group(ctx, group);
+                    ctx.push(Command::Dispatch { x: 1, y: 1, z: 1 });
+                    Ok(())
+                });
+        };
+
+        let expand = |g: &mut RenderGraph<'static>, name: &str, pipeline: Compute, offset| {
+            g.add_pass(name, PassKind::Compute)
+                .buffer(args, Access::IndirectArgs)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(counters, Access::StorageRead(CS))
+                .buffer(visible, Access::StorageRead(CS))
+                .buffer(visible_triangles, Access::StorageWrite(CS))
+                .record(move |ctx| {
+                    let ids = [view, counters, visible, visible_triangles];
+                    let group = bind(ctx, pipeline.0, &buffers(ctx, &ids))?;
+                    let buffer = ctx.buffer(args);
+                    ctx.push(Command::SetComputePipeline(pipeline.1));
+                    set_group(ctx, group);
+                    ctx.push(Command::DispatchIndirect { buffer, offset });
+                    Ok(())
+                });
+        };
+
+        // Pass 2 draws on top of pass 1.
+        let raster = |g: &mut RenderGraph<'static>, name: &str, offset, second: bool| {
+            let (vis_load, depth_load) = if second {
+                (LoadOp::Load, LoadOp::Load)
+            } else {
+                (
+                    LoadOp::Clear([f64::from(u32::MAX), 0.0, 0.0, 0.0]),
+                    LoadOp::Clear(0.0),
+                )
+            };
+            g.add_pass(name, PassKind::Render)
+                .buffer(args, Access::IndirectArgs)
+                .buffer(view, Access::Uniform(VS))
+                .buffer(visible_triangles, Access::StorageRead(VS))
+                .buffer(visible, Access::StorageRead(VS))
+                .buffer(clusters, Access::StorageRead(VS))
+                .buffer(vertices, Access::StorageRead(VS))
+                .buffer(triangles, Access::StorageRead(VS))
+                .buffer(instances, Access::StorageRead(VS))
+                .color_attachment(vis, vis_load, StoreOp::Store)
+                .depth_attachment(depth, depth_load, StoreOp::Store, true)
+                .record(move |ctx| {
+                    let ids = [
+                        view,
+                        visible_triangles,
+                        visible,
+                        clusters,
+                        vertices,
+                        triangles,
+                        instances,
+                    ];
+                    let group = bind(ctx, p.raster.0, &buffers(ctx, &ids))?;
+                    let buffer = ctx.buffer(args);
+                    ctx.push(Command::SetRenderPipeline(p.raster.1));
+                    set_group(ctx, group);
+                    ctx.push(Command::DrawIndirect {
+                        buffer,
+                        offset,
+                        count: 1,
+                    });
+                    Ok(())
+                });
+        };
+
+        // One pass per mip: mip 0 from the depth buffer, each further mip from the one before.
+        let build_hzb = |g: &mut RenderGraph<'static>, prefix: &str| {
+            for mip in 0..hzb_state.desc.mip_count {
+                let (w, h) = hzb_state.mip_size(mip);
+                let pass = g
+                    .add_pass(&format!("{prefix}_{mip}"), PassKind::Compute)
+                    .subresource(hzb, TextureRange::mip(mip), Access::StorageWrite(CS));
+                let pass = if mip == 0 {
+                    pass.texture(depth, Access::Sampled(CS))
+                } else {
+                    pass.subresource(hzb, TextureRange::mip(mip - 1), Access::Sampled(CS))
+                };
+                pass.record(move |ctx| {
+                    let (src, pipeline) = if mip == 0 {
+                        (tex(ctx, depth)?, p.hzb_from_depth)
+                    } else {
+                        (mip_view(ctx, hzb, mip - 1)?, p.hzb_from_mip)
+                    };
+                    let dst = mip_view(ctx, hzb, mip)?;
+                    let group = bind(ctx, pipeline.0, &[src, dst])?;
+                    ctx.push(Command::SetComputePipeline(pipeline.1));
+                    set_group(ctx, group);
                     ctx.push(Command::Dispatch {
-                        x: f.chunks.min(MAX_GROUPS_PER_DIM),
-                        y: f.chunks.div_ceil(MAX_GROUPS_PER_DIM),
+                        x: w.div_ceil(8),
+                        y: h.div_ceil(8),
                         z: 1,
                     });
-                }
-                Ok(())
-            });
-
-        g.add_pass("finalize_args", PassKind::Compute)
-            .buffer(view, Access::Uniform(CS))
-            .buffer(counters, Access::StorageRead(CS))
-            .buffer(args, Access::StorageWrite(CS))
-            .record(move |ctx| {
-                let group = bind(ctx, p.finalize.0, &buffers(ctx, &[view, counters, args]))?;
-                ctx.push(Command::SetComputePipeline(p.finalize.1));
-                set_group(ctx, group);
-                ctx.push(Command::Dispatch { x: 1, y: 1, z: 1 });
-                Ok(())
-            });
-
-        g.add_pass("expand", PassKind::Compute)
-            .buffer(args, Access::IndirectArgs)
-            .buffer(view, Access::Uniform(CS))
-            .buffer(counters, Access::StorageRead(CS))
-            .buffer(visible, Access::StorageRead(CS))
-            .buffer(visible_triangles, Access::StorageWrite(CS))
-            .record(move |ctx| {
-                let ids = [view, counters, visible, visible_triangles];
-                let group = bind(ctx, p.expand.0, &buffers(ctx, &ids))?;
-                let args = ctx.buffer(args);
-                ctx.push(Command::SetComputePipeline(p.expand.1));
-                set_group(ctx, group);
-                ctx.push(Command::DispatchIndirect {
-                    buffer: args,
-                    offset: 16,
+                    Ok(())
                 });
-                Ok(())
-            });
+            }
+        };
 
-        g.add_pass("raster", PassKind::Render)
-            .buffer(args, Access::IndirectArgs)
-            .buffer(view, Access::Uniform(VS))
-            .buffer(visible_triangles, Access::StorageRead(VS))
-            .buffer(visible, Access::StorageRead(VS))
-            .buffer(clusters, Access::StorageRead(VS))
-            .buffer(vertices, Access::StorageRead(VS))
-            .buffer(triangles, Access::StorageRead(VS))
-            .buffer(instances, Access::StorageRead(VS))
-            .color_attachment(
-                vis,
-                LoadOp::Clear([f64::from(u32::MAX), 0.0, 0.0, 0.0]),
-                StoreOp::Store,
-            )
-            .depth_attachment(depth, LoadOp::Clear(0.0), StoreOp::Store, true)
-            .record(move |ctx| {
-                let ids = [
-                    view,
-                    visible_triangles,
-                    visible,
-                    clusters,
-                    vertices,
-                    triangles,
-                    instances,
-                ];
-                let group = bind(ctx, p.raster.0, &buffers(ctx, &ids))?;
-                let args = ctx.buffer(args);
-                ctx.push(Command::SetRenderPipeline(p.raster.1));
-                set_group(ctx, group);
-                ctx.push(Command::DrawIndirect {
-                    buffer: args,
-                    offset: 0,
-                    count: 1,
-                });
-                Ok(())
-            });
+        cull(&mut g, "cluster_cull", p.cull_first, false);
+        finalize(&mut g, "finalize_args", p.finalize_first);
+        expand(&mut g, "expand", p.expand_first, 16);
+        raster(&mut g, "raster", 0, false);
+        if f.occlusion {
+            build_hzb(&mut g, "hzb");
+            cull(&mut g, "cluster_cull_2", p.cull_second, true);
+            finalize(&mut g, "finalize_args_2", p.finalize_second);
+            expand(&mut g, "expand_2", p.expand_second, 48);
+            raster(&mut g, "raster_2", 64, true);
+            // What the next frame's pass 1 tests against.
+            build_hzb(&mut g, "next_hzb");
+        }
 
         let (gx, gy) = (f.width.div_ceil(8), f.height.div_ceil(8));
         g.add_pass("material_resolve", PassKind::Compute)
@@ -1082,6 +1294,11 @@ impl Gpu {
         }
         g
     }
+}
+
+fn mip_view(ctx: &mut PassContext, id: TextureId, mip: u32) -> Result<BindingResource> {
+    let view = ctx.texture_view(id, ViewDimension::D2, TextureRange::mip(mip))?;
+    Ok(BindingResource::TextureView(view))
 }
 
 fn fullscreen() -> Command {

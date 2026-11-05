@@ -59,6 +59,15 @@ fn set_lod_threshold(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({ "pixels": pixels }))
 }
 
+fn set_occlusion(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let enabled = args
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| CapError::InvalidArgs("`enabled` must be a boolean".into()))?;
+    settings(app).occlusion = enabled;
+    Ok(json!({ "enabled": enabled }))
+}
+
 fn describe_frame(app: &mut App, _: Value) -> Result<Value, CapError> {
     renderer(app)?.describe_frame().map_err(CapError::Failed)
 }
@@ -141,7 +150,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Backend, frame time and the last frame's visible instances, clusters and triangles.",
                 "`visible_clusters` / `visible_triangles` come from the GPU cull pass (null where \
                  readback is unavailable, e.g. in the browser). `dropped_*` count what exceeded \
-                 the per-frame budgets. `error` is the last frame's error, if any.",
+                 the per-frame budgets. `occluded_clusters` were in the LOD cut and the frustum \
+                 but hidden behind closer geometry. `error` is the last frame's error, if any.",
             )
         },
         stats,
@@ -187,6 +197,35 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         set_lod_threshold,
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            input_schema: json!({
+                "type": "object",
+                "properties": { "enabled": { "type": "boolean" } },
+                "required": ["enabled"],
+            }),
+            idempotent: true,
+            examples: vec![
+                Example::new(
+                    json!({ "enabled": false }),
+                    "Draw every cluster in the LOD cut",
+                ),
+                Example::new(
+                    json!({ "enabled": true }),
+                    "Skip clusters hidden behind others",
+                ),
+            ],
+            ..desc(
+                "render.set_occlusion",
+                Effects::Mutating,
+                "Set occlusion culling",
+                "Turns two-pass HZB occlusion culling on or off (default on).",
+                "Occlusion culling never changes the image, only how many clusters are drawn; \
+                 compare `visible_clusters` and `occluded_clusters` in `render.stats`.",
+            )
+        },
+        set_occlusion,
     )?;
     ctx.capability(
         CapabilityDesc {

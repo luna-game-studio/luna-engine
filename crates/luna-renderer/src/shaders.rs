@@ -9,6 +9,8 @@ const NO_TRIANGLE: u32 = 0xffffffffu;
 struct View {
     clip_from_world: mat4x4f,
     world_from_clip: mat4x4f,
+    // the previous frame's clip_from_world, which the HZB at the frame start was built with
+    prev_clip_from_world: mat4x4f,
     // left, right, bottom, top, near; xyz normal pointing inside, w distance
     planes: array<vec4f, 5>,
     // xyz eye position, w near plane distance
@@ -18,7 +20,7 @@ struct View {
     sky: vec4f,
     // chunk count, light count, debug view, visible cluster budget
     counts: vec4u,
-    // visible triangle budget
+    // visible triangle budget, nonzero when the HZB holds the previous frame's depth
     budgets: vec4u,
 }
 
@@ -55,6 +57,7 @@ struct Vertex {
 struct Instance {
     world_from_local: mat4x4f,
     normal_from_local: mat4x4f,
+    prev_world_from_local: mat4x4f,
     material: u32,
     max_scale: f32,
     pad: vec2u,
@@ -74,16 +77,20 @@ struct Light {
     color: vec4f,
 }
 
-// visible cluster count, reserved triangles, kept triangles, dropped clusters, dropped triangles
+// visible cluster count, reserved triangles, kept triangles, dropped clusters, dropped triangles,
+// pass 2 candidates, clusters culled by occlusion, and the visible clusters and kept triangles of
+// pass 1 (written after it)
 struct CounterValues {
     clusters: u32,
     reserved: u32,
     triangles: u32,
     dropped_clusters: u32,
     dropped_triangles: u32,
-    pad0: u32,
-    pad1: u32,
-    pad2: u32,
+    candidates: u32,
+    occluded: u32,
+    first_clusters: u32,
+    first_triangles: u32,
+    pad: array<u32, 7>,
 }
 
 fn triangle_count(c: Cluster) -> u32 {
@@ -115,6 +122,11 @@ fn imperceptible(view: View, inst: Instance, sphere: vec4f, error: f32) -> bool 
 fn workgroup_index(wg: vec3u, groups: vec3u) -> u32 {
     return wg.x + wg.y * groups.x;
 }
+
+// Indirect dispatch arguments for `n` workgroups, as a 2D grid past the per-dimension limit.
+fn grid(n: u32) -> vec3u {
+    return vec3u(min(n, 65535u), (n + 65534u) / 65535u, 1u);
+}
 "#;
 
 /// Helpers reading the geometry pools; shaders using them bind `clusters`, `vertices`, `triangles`.
@@ -136,9 +148,11 @@ struct Counters {
     triangles: atomic<u32>,
     dropped_clusters: atomic<u32>,
     dropped_triangles: atomic<u32>,
-    pad0: u32,
-    pad1: u32,
-    pad2: u32,
+    candidates: atomic<u32>,
+    occluded: atomic<u32>,
+    first_clusters: u32,
+    first_triangles: u32,
+    pad: array<u32, 7>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -150,35 +164,85 @@ struct Counters {
 // (instance, cluster, first triangle slot, triangle count)
 @group(0) @binding(5) var<storage, read_write> visible: array<vec4u>;
 @group(0) @binding(6) var<storage, read_write> counters: Counters;
+// (instance, cluster) that pass 1 found hidden in the previous frame's HZB
+@group(0) @binding(7) var<storage, read_write> candidates: array<vec2u>;
+// R32Float depth pyramid: texel (x, y) of mip m holds the farthest (smallest reverse-Z) depth of
+// the pixels [x, x + 1] * 2^(m + 1) by [y, y + 1] * 2^(m + 1)
+@group(0) @binding(8) var hzb: texture_2d<f32>;
 
-@compute @workgroup_size(64)
-fn cull(
-    @builtin(workgroup_id) wg: vec3u,
-    @builtin(num_workgroups) groups_count: vec3u,
-    @builtin(local_invocation_index) lane: u32,
-) {
-    let chunk_index = workgroup_index(wg, groups_count);
-    if chunk_index >= view.counts.x {
-        return;
+fn hzb_depth(p: vec2u, mip: u32) -> f32 {
+    return textureLoad(hzb, min(p, textureDimensions(hzb, mip) - 1u), mip).r;
+}
+
+// Whether the world-space sphere lies entirely behind the depth in the HZB, projected with
+// `clip_from_world`. Spheres crossing the near plane or off screen are never hidden.
+fn hidden(clip_from_world: mat4x4f, center: vec3f, radius: f32) -> bool {
+    var lo = vec2f(1e30);
+    var hi = vec2f(-1e30);
+    var nearest = 0.0;
+    for (var i = 0u; i < 8u; i++) {
+        let corner = center + radius * (vec3f(vec3u(i, i >> 1u, i >> 2u) & vec3u(1u)) * 2.0 - 1.0);
+        let clip = clip_from_world * vec4f(corner, 1.0);
+        if clip.w <= 0.0 || clip.z > clip.w {
+            return false;
+        }
+        let ndc = clip.xyz / clip.w;
+        lo = min(lo, ndc.xy);
+        hi = max(hi, ndc.xy);
+        nearest = max(nearest, ndc.z);
     }
-    let chunk = chunks[chunk_index];
-    if lane >= chunk.z {
-        return;
+    let size = view.viewport.xy;
+    // Pixel rectangle, y down.
+    let a = vec2f(lo.x * 0.5 + 0.5, 0.5 - hi.y * 0.5) * size;
+    let b = vec2f(hi.x * 0.5 + 0.5, 0.5 - lo.y * 0.5) * size;
+    if any(b < vec2f(0.0)) || any(a >= size) {
+        return false;
     }
-    let ci = chunk.y + lane;
-    let c = clusters[ci];
-    let inst = instances[chunk.x];
+    let p0 = vec2u(clamp(a, vec2f(0.0), size - 1.0));
+    let p1 = vec2u(clamp(b, vec2f(0.0), size - 1.0));
+    // The finest mip where the rectangle spans at most 2 x 2 texels.
+    let levels = textureNumLevels(hzb);
+    var mip = 0u;
+    while mip + 1u < levels && any((p1 >> vec2u(mip + 1u)) - (p0 >> vec2u(mip + 1u)) > vec2u(1u)) {
+        mip++;
+    }
+    let t0 = p0 >> vec2u(mip + 1u);
+    let t1 = p1 >> vec2u(mip + 1u);
+    let farthest = min(
+        min(hzb_depth(t0, mip), hzb_depth(vec2u(t1.x, t0.y), mip)),
+        min(hzb_depth(vec2u(t0.x, t1.y), mip), hzb_depth(t1, mip)),
+    );
+    return nearest < farthest;
+}
+
+// Whether the cluster is in the LOD cut and its cull sphere touches the frustum.
+fn in_cut_and_frustum(inst: Instance, c: Cluster) -> bool {
     if imperceptible(view, inst, groups[c.group].lod_sphere, c.parent_error)
         || !imperceptible(view, inst, c.self_lod_sphere, c.self_error) {
-        return;
+        return false;
     }
     let center = (inst.world_from_local * vec4f(c.cull_sphere.xyz, 1.0)).xyz;
     let radius = c.cull_sphere.w * inst.max_scale;
     for (var i = 0u; i < 5u; i++) {
         if dot(view.planes[i].xyz, center) + view.planes[i].w < -radius {
-            return;
+            return false;
         }
     }
+    return true;
+}
+
+fn hidden_now(inst: Instance, c: Cluster) -> bool {
+    let center = (inst.world_from_local * vec4f(c.cull_sphere.xyz, 1.0)).xyz;
+    return hidden(view.clip_from_world, center, c.cull_sphere.w * inst.max_scale);
+}
+
+// Tests where the cluster was in the previous frame, which is what the HZB at the frame start shows.
+fn hidden_before(inst: Instance, c: Cluster) -> bool {
+    let center = (inst.prev_world_from_local * vec4f(c.cull_sphere.xyz, 1.0)).xyz;
+    return hidden(view.prev_clip_from_world, center, c.cull_sphere.w * inst.max_scale);
+}
+
+fn draw(instance: u32, ci: u32, c: Cluster) {
     let n = triangle_count(c);
     let slot = atomicAdd(&counters.clusters, 1u);
     if slot >= view.counts.w {
@@ -196,26 +260,94 @@ fn cull(
     } else {
         atomicAdd(&counters.triangles, n);
     }
-    visible[slot] = vec4u(chunk.x, ci, first, kept);
+    visible[slot] = vec4u(instance, ci, first, kept);
+}
+
+// Pass 1: clusters hidden in the previous frame's HZB wait for pass 2, the rest are drawn.
+@compute @workgroup_size(64)
+fn cull_first(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let chunk_index = workgroup_index(wg, groups_count);
+    if chunk_index >= view.counts.x {
+        return;
+    }
+    let chunk = chunks[chunk_index];
+    if lane >= chunk.z {
+        return;
+    }
+    let ci = chunk.y + lane;
+    let c = clusters[ci];
+    let inst = instances[chunk.x];
+    if !in_cut_and_frustum(inst, c) {
+        return;
+    }
+    if view.budgets.y != 0u && hidden_before(inst, c) {
+        candidates[atomicAdd(&counters.candidates, 1u)] = vec2u(chunk.x, ci);
+        return;
+    }
+    draw(chunk.x, ci, c);
+}
+
+// Pass 2: candidates are tested against the HZB of what pass 1 drew.
+@compute @workgroup_size(64)
+fn cull_second(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let index = workgroup_index(wg, groups_count) * 64u + lane;
+    if index >= atomicLoad(&counters.candidates) {
+        return;
+    }
+    let candidate = candidates[index];
+    let c = clusters[candidate.y];
+    if hidden_now(instances[candidate.x], c) {
+        atomicAdd(&counters.occluded, 1u);
+        return;
+    }
+    draw(candidate.x, candidate.y, c);
 }
 "#;
 
 const FINALIZE: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> counters: CounterValues;
-// draw indirect (vertex count, instance count, first vertex, first instance), then dispatch (x, y, z)
-@group(0) @binding(2) var<storage, read_write> args: array<u32, 8>;
+@group(0) @binding(1) var<storage, read_write> counters: CounterValues;
+// u32 offsets: 0 pass 1 draw (vertex count, instance count, first vertex, first instance),
+// 4 pass 1 expand, 8 pass 2 cull and 12 pass 2 expand dispatches (x, y, z, unused), 16 pass 2 draw
+@group(0) @binding(2) var<storage, read_write> args: array<u32, 20>;
+
+fn draw_args(base: u32, first_triangle: u32, triangles: u32) {
+    args[base] = 3u * triangles;
+    args[base + 1u] = 1u;
+    args[base + 2u] = 3u * first_triangle;
+    args[base + 3u] = 0u;
+}
+
+fn dispatch_args(base: u32, n: u32) {
+    let g = grid(n);
+    args[base] = g.x;
+    args[base + 1u] = g.y;
+    args[base + 2u] = g.z;
+}
 
 @compute @workgroup_size(1)
-fn finalize() {
+fn finalize_first() {
     let n = min(counters.clusters, view.counts.w);
-    args[0] = 3u * counters.triangles;
-    args[1] = 1u;
-    args[2] = 0u;
-    args[3] = 0u;
-    args[4] = min(n, 65535u);
-    args[5] = (n + 65534u) / 65535u;
-    args[6] = 1u;
+    counters.first_clusters = n;
+    counters.first_triangles = counters.triangles;
+    draw_args(0u, 0u, counters.triangles);
+    dispatch_args(4u, n);
+    dispatch_args(8u, (counters.candidates + 63u) / 64u);
+}
+
+@compute @workgroup_size(1)
+fn finalize_second() {
+    let n = min(counters.clusters, view.counts.w);
+    dispatch_args(12u, n - counters.first_clusters);
+    draw_args(16u, counters.first_triangles, counters.triangles - counters.first_triangles);
 }
 "#;
 
@@ -225,13 +357,7 @@ const EXPAND: &str = r#"
 @group(0) @binding(2) var<storage, read> visible: array<vec4u>;
 @group(0) @binding(3) var<storage, read_write> visible_triangles: array<u32>;
 
-@compute @workgroup_size(128)
-fn expand(
-    @builtin(workgroup_id) wg: vec3u,
-    @builtin(num_workgroups) groups_count: vec3u,
-    @builtin(local_invocation_index) lane: u32,
-) {
-    let slot = workgroup_index(wg, groups_count);
+fn expand_slot(slot: u32, lane: u32) {
     if slot >= min(counters.clusters, view.counts.w) {
         return;
     }
@@ -239,6 +365,61 @@ fn expand(
     if lane < v.w {
         visible_triangles[v.z + lane] = (slot << 7u) | lane;
     }
+}
+
+@compute @workgroup_size(128)
+fn expand_first(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    expand_slot(workgroup_index(wg, groups_count), lane);
+}
+
+// The clusters pass 2 appended after those of pass 1.
+@compute @workgroup_size(128)
+fn expand_second(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    expand_slot(counters.first_clusters + workgroup_index(wg, groups_count), lane);
+}
+"#;
+
+// One HZB mip: each texel is the farthest (smallest reverse-Z) depth of the 2 x 2 source texels it
+// covers, clamped at odd edges. The source is `src`, read through `load`.
+const HZB: &str = r#"
+@group(0) @binding(1) var dst: texture_storage_2d<r32float, write>;
+
+@compute @workgroup_size(8, 8)
+fn hzb(@builtin(global_invocation_id) gid: vec3u) {
+    if any(gid.xy >= textureDimensions(dst)) {
+        return;
+    }
+    let last = textureDimensions(src) - 1u;
+    let p = gid.xy * 2u;
+    let farthest = min(
+        min(load(min(p, last)), load(min(p + vec2u(1u, 0u), last))),
+        min(load(min(p + vec2u(0u, 1u), last)), load(min(p + vec2u(1u), last))),
+    );
+    textureStore(dst, gid.xy, vec4f(farthest));
+}
+"#;
+
+const HZB_FROM_DEPTH: &str = r#"
+@group(0) @binding(0) var src: texture_depth_2d;
+
+fn load(p: vec2u) -> f32 {
+    return textureLoad(src, p, 0);
+}
+"#;
+
+const HZB_FROM_MIP: &str = r#"
+@group(0) @binding(0) var src: texture_2d<f32>;
+
+fn load(p: vec2u) -> f32 {
+    return textureLoad(src, p, 0).r;
 }
 "#;
 
@@ -492,6 +673,12 @@ pub(crate) fn finalize() -> String {
 pub(crate) fn expand() -> String {
     compose(&[PRELUDE, EXPAND])
 }
+pub(crate) fn hzb_from_depth() -> String {
+    compose(&[HZB_FROM_DEPTH, HZB])
+}
+pub(crate) fn hzb_from_mip() -> String {
+    compose(&[HZB_FROM_MIP, HZB])
+}
 pub(crate) fn raster() -> String {
     compose(&[PRELUDE, GEOMETRY, RASTER])
 }
@@ -529,6 +716,8 @@ mod tests {
             ("cull", cull()),
             ("finalize", finalize()),
             ("expand", expand()),
+            ("hzb_from_depth", hzb_from_depth()),
+            ("hzb_from_mip", hzb_from_mip()),
             ("raster", raster()),
             ("resolve", resolve()),
             ("lighting", lighting()),

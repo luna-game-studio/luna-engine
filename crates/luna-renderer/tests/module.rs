@@ -75,19 +75,41 @@ fn an_instance_behind_the_camera_is_culled_on_the_cpu() {
     assert_eq!(stats["visible_instances"], 1);
 }
 
-#[test]
-fn describe_frame_lists_the_deferred_passes_in_order() {
-    let mut app = scene();
+fn live_passes(app: &mut App) -> Vec<String> {
     let frame = app.invoke("render.describe_frame", json!({})).unwrap();
-    let passes: Vec<&str> = frame["passes"]
+    frame["passes"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|p| p["culled"] == false)
-        .map(|p| p["name"].as_str().unwrap())
+        .map(|p| p["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn describe_frame_lists_the_deferred_passes_in_order() {
+    let mut app = scene();
+    // A 32 x 24 frame has a 16 x 12 HZB: 5 mips.
+    let hzb = |prefix: &'static str| (0..5).map(move |i| format!("{prefix}_{i}"));
+    let expected: Vec<String> = ["clear", "cluster_cull", "finalize_args", "expand", "raster"]
+        .map(String::from)
+        .into_iter()
+        .chain(hzb("hzb"))
+        .chain(["cluster_cull_2", "finalize_args_2", "expand_2", "raster_2"].map(String::from))
+        .chain(hzb("next_hzb"))
+        .chain(["material_resolve", "lighting", "tonemap"].map(String::from))
         .collect();
+    assert_eq!(live_passes(&mut app), expected);
+}
+
+#[test]
+fn without_occlusion_culling_the_frame_has_one_cull_and_raster_pass() {
+    let mut app = scene();
+    app.invoke("render.set_occlusion", json!({ "enabled": false }))
+        .unwrap();
+    app.update();
     assert_eq!(
-        passes,
+        live_passes(&mut app),
         [
             "clear",
             "cluster_cull",

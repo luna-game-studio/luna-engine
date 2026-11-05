@@ -1,8 +1,8 @@
 //! GPU-driven deferred renderer (`luna.renderer`).
 //!
 //! All opaque geometry is drawn as clusters of `luna-vgeo` meshes: a compute pass selects the LOD
-//! cut and frustum-culls clusters, an expand pass lists their triangles, one indirect draw writes
-//! a visibility buffer, a compute material resolve rebuilds the G-buffer from it, a compute pass
+//! cut and frustum-culls clusters, an expand pass lists their triangles, indirect draws write a
+//! visibility buffer (two passes with HZB occlusion culling in between), a compute material resolve rebuilds the G-buffer from it, a compute pass
 //! lights it and a fullscreen pass tonemaps it (or shows a debug view). Each frame is a render
 //! graph.
 
@@ -201,6 +201,8 @@ pub struct RenderSettings {
     pub debug_view: DebugView,
     /// Largest screen-space error, in pixels, a drawn cluster may have.
     pub lod_threshold_px: f32,
+    /// Two-pass occlusion culling against a depth pyramid (HZB). Never changes the image.
+    pub occlusion: bool,
 }
 
 impl Default for RenderSettings {
@@ -208,6 +210,7 @@ impl Default for RenderSettings {
         RenderSettings {
             debug_view: DebugView::Lit,
             lod_threshold_px: 1.0,
+            occlusion: true,
         }
     }
 }
@@ -433,6 +436,7 @@ impl Renderer {
             "visible_triangles": count(|c| c.visible_triangles),
             "dropped_clusters": count(|c| c.dropped_clusters),
             "dropped_triangles": count(|c| c.dropped_triangles),
+            "occluded_clusters": count(|c| c.occluded_clusters),
             "lights": s.lights,
             "error": error,
         })
