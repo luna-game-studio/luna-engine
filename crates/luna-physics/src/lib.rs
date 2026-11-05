@@ -2,10 +2,11 @@
 //!
 //! Layering: [`math`] (glam aliases) → [`geometry`] (primitives, GJK/EPA, hull building) →
 //! [`shape`] (collision shapes) → [`collision`] (query types) → [`layers`] / [`body`] →
-//! [`broadphase`] → [`query`] → [`contact`] → [`step`] → [`world`]. Constraints build on these.
+//! [`broadphase`] → [`query`] → [`contact`] → [`step`] → [`world`]. Constraints and [`character`] build on these.
 
 pub mod body;
 pub mod broadphase;
+pub mod character;
 pub mod collision;
 pub mod contact;
 mod disjoint;

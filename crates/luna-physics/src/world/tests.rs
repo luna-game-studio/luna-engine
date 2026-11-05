@@ -705,3 +705,48 @@ fn collision_groups_and_motion_types_gate_pairs() {
     // a-b share a sub group; k1-k2 too (kinematic vs sensor would otherwise collide).
     assert_eq!(found, vec![(a, k1), (a, k2), (b, k1), (b, k2)]);
 }
+
+#[test]
+fn set_shape_keeps_the_origin_and_updates_bounds_and_mass() {
+    let mut w = test_world(16);
+    let id = create_box(
+        &mut w,
+        Vec3A::new(0.0, 5.0, 0.0),
+        MotionType::Dynamic,
+        layers::MOVING,
+        Activation::DontActivate,
+    );
+    // A sphere shifted up by 1: the center of mass moves with it, the origin stays.
+    let sphere: ShapeRef = Arc::new(SphereShape::new(0.5));
+    let shifted: ShapeRef = Arc::new(crate::shape::RotatedTranslatedShape::new(
+        Vec3A::new(0.0, 1.0, 0.0),
+        Quat::IDENTITY,
+        sphere.clone(),
+    ));
+    w.set_shape(id, shifted.clone(), true, Activation::Activate);
+    let body = w.body(id).unwrap();
+    assert!(Arc::ptr_eq(body.shape(), &shifted));
+    assert_vec_approx(
+        crate::math::to_vec3a(body.position()),
+        Vec3A::new(0.0, 5.0, 0.0),
+        1.0e-6,
+    );
+    assert_vec_approx(
+        crate::math::to_vec3a(body.center_of_mass_position()),
+        Vec3A::new(0.0, 6.0, 0.0),
+        1.0e-6,
+    );
+    assert_vec_approx(
+        body.world_space_bounds().min,
+        Vec3A::new(-0.5, 5.5, -0.5),
+        1.0e-5,
+    );
+    let mass = 1.0 / body.motion_properties().unwrap().inverse_mass();
+    assert_approx(mass, sphere.mass_properties().mass, 1.0e-3);
+    assert!(w.is_active(id));
+    // The broadphase sees the new bounds.
+    let mut hits = AllHitCollector::new();
+    w.broad_phase_query()
+        .collide_point(Vec3A::new(0.0, 6.4, 0.0), &mut hits, &NoFilter, &NoFilter);
+    assert_eq!(hits.hits, vec![id]);
+}

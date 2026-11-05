@@ -7,7 +7,7 @@
 mod ccd;
 mod narrow_phase;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use ccd::CcdBuffers;
 pub(crate) use narrow_phase::{NarrowPhase, ReductionManifold};

@@ -477,6 +477,18 @@ impl Body {
         self.add_rotation_step(-delta);
     }
 
+    /// Replaces the shape; the body origin stays where it is, so the center of mass follows the
+    /// new shape. Optionally takes the mass and inertia of the new shape.
+    pub(crate) fn set_shape_internal(&mut self, shape: ShapeRef, update_mass_properties: bool) {
+        let delta_com = shape.center_of_mass() - self.shape.center_of_mass();
+        self.shape = shape;
+        if update_mass_properties && let Some(mp) = self.motion.as_deref_mut() {
+            mp.set_mass_properties(mp.allowed_dofs(), &self.shape.mass_properties());
+        }
+        self.position += to_rvec3(self.rotation * delta_com);
+        self.calculate_world_space_bounds();
+    }
+
     /// Recomputes the world bounds from the current transform.
     pub(crate) fn calculate_world_space_bounds(&mut self) {
         self.bounds = self
