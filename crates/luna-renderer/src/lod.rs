@@ -49,15 +49,16 @@ pub(crate) fn frustum_planes(clip_from_world: &Mat4) -> [Vec4; 5] {
     [w + x, w - x, w + y, w - y, w - z].map(|p| p / p.truncate().length())
 }
 
-pub(crate) fn sphere_outside(planes: &[Vec4; 5], center: Vec3, radius: f32) -> bool {
-    planes
-        .iter()
-        .any(|p| p.truncate().dot(center) + p.w < -radius)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shaders' frustum test.
+    fn sphere_outside(planes: &[Vec4; 5], center: Vec3, radius: f32) -> bool {
+        planes
+            .iter()
+            .any(|p| p.truncate().dot(center) + p.w < -radius)
+    }
 
     #[test]
     fn frustum_keeps_spheres_in_front_and_rejects_those_behind_or_beside() {
