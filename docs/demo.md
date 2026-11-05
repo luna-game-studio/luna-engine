@@ -1,11 +1,12 @@
 # Demo (`luna-demo`)
 
-A field of 25 high-poly spheres (196,608 triangles each, cluster LODs) on a ground plane, lit by a sun and four colored point lights, seen through a fly camera. The same App runs as a native binary and in the browser, and both open the agent link, so an agent can drive either through `luna-mcp`.
+A field of 25 high-poly spheres (196,608 triangles each, cluster LODs) on a ground slab next to a pyramid of 28 boxes, all rigid bodies of `luna.physics`; two heavy balls are thrown into the pyramid at the start. A sun and four colored point lights light it, a fly camera looks at it. The same App runs as a native binary and in the browser (physics on one thread there), and both open the agent link, so an agent can drive either through `luna-mcp`, for example by dropping bodies with `physics.create_body`.
 
 ## What it contains
 
-- Modules: `luna.platform` (`PlatformModule`), `luna.renderer` (`Target::Window`, `Backend::Auto`), `luna.agent_link` (`AgentLink`).
-- Meshes are cooked at build time: `build.rs` runs the `luna-vgeo` builder on `cube_sphere(128)` and a 64 x 64 ground grid and writes LVGM files to `OUT_DIR`; the crate embeds them with `include_bytes!`. The browser build has no mesh builder, so both targets load the same embedded assets with `VgMesh::from_bytes`.
+- Modules: `luna.platform` (`PlatformModule`), `luna.renderer` (`Target::Window`, `Backend::Auto`), `luna.physics` (`PhysicsModule`), `luna.agent_link` (`AgentLink`).
+- Meshes are cooked at build time: `build.rs` runs the `luna-vgeo` builder on `cube_sphere(128)` and a cube with 8 x 8 quads per face and writes LVGM files to `OUT_DIR`; the crate embeds them with `include_bytes!`. The browser build has no mesh builder, so both targets load the same embedded assets with `VgMesh::from_bytes`.
+- Physics: every scene object has a `RigidBody` (the slab static, the rest dynamic); the physics module writes their `Transform`s, which the renderer draws. The system `luna_demo.draw_bodies` gives rigid bodies without a mesh (what `physics.create_body` spawns) a cube or sphere mesh scaled to their shape.
 - `luna_demo::app(RendererConfig)` builds the App without the agent link or a window, so tests run it headless on the null backend.
 
 ## Controls
@@ -62,9 +63,10 @@ Then run the demo (native or web). The agent sees four tools: `luna_search`, `lu
 1. `luna_search {"query": "render stats"}` → `render.stats`.
 2. `luna_invoke {"id": "render.stats", "args": {}}` → backend, frame time, visible instances, clusters, triangles.
 3. `luna_invoke {"id": "render.set_debug_view", "args": {"view": "lod"}}` to see the LOD cut, `render.set_lod_threshold` to change it.
-4. `luna_invoke {"id": "render.screenshot", "args": {"path": "/abs/path/shot.png"}}` (native) and look at the file.
-5. `luna_invoke {"id": "platform.exit", "args": {}}` closes the demo.
+4. `luna_search {"query": "drop a rigid body"}` → `physics.create_body`; `luna_invoke {"id": "physics.create_body", "args": {"shape": {"kind": "box", "half_extents": [0.6, 0.6, 0.6]}, "position": [0, 6, 0]}}` drops a box, `physics.stats` counts bodies, awake bodies, islands and contacts, `physics.raycast`, `physics.apply_impulse`, `physics.set_gravity`, `physics.pause` / `physics.step` do what they say.
+5. `luna_invoke {"id": "render.screenshot", "args": {"path": "/abs/path/shot.png"}}` (native) and look at the file.
+6. `luna_invoke {"id": "platform.exit", "args": {}}` closes the demo.
 
 ## Smoke test
 
-`crates/luna-demo/scripts/mcp_smoke.py [--features vulkan]` does the above end to end: it builds both binaries in release, starts `luna-mcp --port 0`, starts the demo pointed at it, calls `render.stats`, `render.screenshot` (into `target/demo-smoke/`) and `platform.exit` over MCP stdio, and fails unless frames render without error, the screenshot is more than sky and the demo exits with 0. It needs a display and Pillow.
+`crates/luna-demo/scripts/mcp_smoke.py [--features vulkan]` does the above end to end: it builds both binaries in release, starts `luna-mcp --port 0`, starts the demo pointed at it, searches for `physics.create_body` and drops a box and a ball with it, then calls `physics.stats`, `render.stats`, `render.screenshot` (into `target/demo-smoke/`) and `platform.exit` over MCP stdio, and fails unless frames render without error, the scene has 58 bodies, the screenshot is more than sky and the demo exits with 0. It needs a display and Pillow. Checked on Linux with an Intel Arc B580 (wgpu): 58 bodies, about 0.3 ms per frame of physics.

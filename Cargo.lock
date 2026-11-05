@@ -1293,6 +1293,8 @@ dependencies = [
  "cbindgen",
  "luna-app",
  "luna-ecs",
+ "luna-physics-module",
+ "luna-renderer",
  "serde_json",
 ]
 
@@ -1302,6 +1304,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "luna",
+ "luna-physics-module",
  "luna-vgeo",
  "serde_json",
  "wasm-bindgen",
@@ -1340,6 +1343,18 @@ dependencies = [
  "glam",
  "libm",
  "rayon",
+]
+
+[[package]]
+name = "luna-physics-module"
+version = "0.1.0"
+dependencies = [
+ "luna-app",
+ "luna-ecs",
+ "luna-physics",
+ "luna-platform",
+ "luna-renderer",
+ "serde_json",
 ]
 
 [[package]]

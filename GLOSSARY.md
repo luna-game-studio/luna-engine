@@ -113,3 +113,16 @@ A set of adjacent Clusters simplified together to produce the next coarser LOD l
 
 **Visibility Buffer**:
 A screen-sized 32-bit target holding the visible cluster and triangle per pixel, resolved into material data later.
+
+## Physics
+
+**Body**:
+A simulated rigid object of the physics world: shape, motion type (static, kinematic, dynamic), pose and velocities. An entity gets one through a `RigidBody` component.
+_Avoid_: Collider, actor
+
+**Fixed Step**:
+One simulation advance of a constant duration (default 1/60 s); a frame runs as many as its time adds up to.
+_Avoid_: Tick, physics frame
+
+**Physics Snapshot**:
+The physics state the `luna.physics` module leaves in the World when disabled, from which enabling it continues.

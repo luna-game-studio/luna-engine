@@ -1,0 +1,179 @@
+//! The `luna_physics_*` functions.
+
+use std::ptr;
+
+use luna_capi::*;
+
+struct App(*mut LunaApp);
+
+impl App {
+    fn with_physics() -> Self {
+        let mut app = ptr::null_mut();
+        assert_eq!(unsafe { luna_app_create(&mut app) }, LUNA_OK);
+        assert_eq!(unsafe { luna_physics_add_module(app) }, LUNA_OK);
+        App(app)
+    }
+
+    fn update(&self, frames: u32) {
+        for _ in 0..frames {
+            assert_eq!(unsafe { luna_app_update(self.0) }, LUNA_OK);
+        }
+    }
+
+    fn create(&self, desc: LunaPhysicsBodyDesc) -> Result<u64, LunaStatus> {
+        let mut e = 0;
+        match unsafe { luna_physics_create_body(self.0, &desc, &mut e) } {
+            LUNA_OK => Ok(e),
+            status => Err(status),
+        }
+    }
+
+    fn stats(&self) -> LunaPhysicsStats {
+        let mut s = LunaPhysicsStats::default();
+        assert_eq!(unsafe { luna_physics_stats(self.0, &mut s) }, LUNA_OK);
+        s
+    }
+
+    fn ray_down(&self, x: f32, z: f32) -> LunaPhysicsRayHit {
+        let mut hit = LunaPhysicsRayHit::default();
+        let (origin, dir) = ([x, 50.0, z], [0.0, -1.0, 0.0]);
+        let status =
+            unsafe { luna_physics_raycast(self.0, origin.as_ptr(), dir.as_ptr(), 100.0, &mut hit) };
+        assert_eq!(status, LUNA_OK);
+        hit
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        unsafe { luna_app_destroy(self.0) };
+    }
+}
+
+fn body(shape: u32, size: [f32; 3], motion_type: u32, position: [f32; 3]) -> LunaPhysicsBodyDesc {
+    LunaPhysicsBodyDesc {
+        shape,
+        size,
+        motion_type,
+        position,
+        rotation: [0.0; 4],
+        linear_velocity: [0.0; 3],
+        angular_velocity: [0.0; 3],
+    }
+}
+
+fn ground(app: &App) -> u64 {
+    let desc = body(
+        LUNA_SHAPE_BOX,
+        [10.0, 0.5, 10.0],
+        LUNA_MOTION_STATIC,
+        [0.0, -0.5, 0.0],
+    );
+    app.create(desc).unwrap()
+}
+
+#[test]
+fn a_ball_created_from_c_falls_onto_the_ground_where_a_ray_finds_it() {
+    let app = App::with_physics();
+    let g = ground(&app);
+    let ball = app
+        .create(body(
+            LUNA_SHAPE_SPHERE,
+            [0.5, 0.0, 0.0],
+            LUNA_MOTION_DYNAMIC,
+            [2.0, 3.0, 0.0],
+        ))
+        .unwrap();
+    let s = app.stats();
+    assert_eq!((s.bodies, s.active_bodies), (2, 1));
+    app.update(120);
+    let hit = app.ray_down(2.0, 0.0);
+    assert_eq!((hit.hit, hit.entity), (1, ball));
+    assert!((hit.point[1] - 1.0).abs() < 0.05, "top of the resting ball");
+    assert!((hit.normal[1] - 1.0).abs() < 1e-3);
+    let floor = app.ray_down(-5.0, 0.0);
+    assert_eq!(floor.entity, g);
+    assert!((floor.distance - 50.0).abs() < 1e-3);
+    assert!(app.stats().steps >= 120);
+}
+
+#[test]
+fn removing_a_body_from_c_clears_the_ray_and_unknown_entities_are_not_found() {
+    let app = App::with_physics();
+    let g = ground(&app);
+    assert_eq!(unsafe { luna_physics_remove_body(app.0, g) }, LUNA_OK);
+    assert_eq!(app.ray_down(0.0, 0.0).hit, 0);
+    assert_eq!(app.stats().bodies, 0);
+    assert_eq!(
+        unsafe { luna_physics_remove_body(app.0, g) },
+        LUNA_ERR_NOT_FOUND
+    );
+}
+
+#[test]
+fn gravity_and_impulses_set_from_c_move_bodies() {
+    let app = App::with_physics();
+    assert_eq!(
+        unsafe { luna_physics_set_gravity(app.0, 0.0, 0.0, 0.0) },
+        LUNA_OK
+    );
+    let ball = app
+        .create(body(
+            LUNA_SHAPE_BOX,
+            [0.5, 0.5, 0.5],
+            LUNA_MOTION_DYNAMIC,
+            [0.0, 0.0, 0.0],
+        ))
+        .unwrap();
+    // A 1 m box of density 1000 weighs 1000 kg: 1000 N·s is 1 m/s.
+    assert_eq!(
+        unsafe { luna_physics_apply_impulse(app.0, ball, 0.0, 0.0, 1000.0) },
+        LUNA_OK
+    );
+    app.update(60);
+    let hit = app.ray_down(0.0, 0.975);
+    assert_eq!(hit.entity, ball, "one damped second at 1 m/s along z");
+    let wall = app
+        .create(body(
+            LUNA_SHAPE_BOX,
+            [1.0; 3],
+            LUNA_MOTION_STATIC,
+            [5.0, 0.0, 0.0],
+        ))
+        .unwrap();
+    let pushed = unsafe { luna_physics_apply_impulse(app.0, wall, 1.0, 0.0, 0.0) };
+    assert_eq!(pushed, LUNA_ERR_INVALID, "static bodies take no impulse");
+}
+
+#[test]
+fn bad_body_descriptions_are_rejected() {
+    let app = App::with_physics();
+    let bad = [
+        body(9, [1.0; 3], LUNA_MOTION_DYNAMIC, [0.0; 3]),
+        body(LUNA_SHAPE_SPHERE, [0.0; 3], LUNA_MOTION_DYNAMIC, [0.0; 3]),
+        body(LUNA_SHAPE_BOX, [1.0; 3], 7, [0.0; 3]),
+    ];
+    for desc in bad {
+        assert_eq!(app.create(desc), Err(LUNA_ERR_INVALID), "{desc:?}");
+    }
+    let mut e = 0;
+    let null = unsafe { luna_physics_create_body(app.0, ptr::null(), &mut e) };
+    assert_eq!(null, LUNA_ERR_NULL);
+    assert_eq!(app.stats().bodies, 0);
+}
+
+#[test]
+fn physics_calls_fail_until_the_module_is_added() {
+    let mut app = ptr::null_mut();
+    assert_eq!(unsafe { luna_app_create(&mut app) }, LUNA_OK);
+    let mut s = LunaPhysicsStats::default();
+    assert_eq!(unsafe { luna_physics_stats(app, &mut s) }, LUNA_ERR_FAILED);
+    assert_eq!(unsafe { luna_physics_add_module(app) }, LUNA_OK);
+    assert_eq!(
+        unsafe { luna_physics_add_module(app) },
+        LUNA_OK,
+        "twice is fine"
+    );
+    assert_eq!(unsafe { luna_physics_stats(app, &mut s) }, LUNA_OK);
+    unsafe { luna_app_destroy(app) };
+}

@@ -72,7 +72,42 @@ static LunaStatus sum_x(void *user, LunaApp *app, const char *args, size_t args_
     return luna_result_set(result, json, (size_t)n);
 }
 
+/* A ball dropped on a static floor comes to rest on it; a ray from above finds it. */
+static int physics(void) {
+    LunaApp *app = NULL;
+    CHECK(luna_app_create(&app) == LUNA_OK);
+    CHECK(luna_physics_add_module(app) == LUNA_OK);
+    CHECK(luna_physics_set_gravity(app, 0.0f, -9.81f, 0.0f) == LUNA_OK);
+    LunaPhysicsBodyDesc floor = {
+        .shape = LUNA_SHAPE_BOX, .size = {10, 0.5f, 10}, .motion_type = LUNA_MOTION_STATIC,
+        .position = {0, -0.5f, 0}};
+    LunaPhysicsBodyDesc ball = {
+        .shape = LUNA_SHAPE_SPHERE, .size = {0.5f}, .motion_type = LUNA_MOTION_DYNAMIC,
+        .position = {0, 3, 0}};
+    uint64_t floor_e, ball_e;
+    CHECK(luna_physics_create_body(app, &floor, &floor_e) == LUNA_OK);
+    CHECK(luna_physics_create_body(app, &ball, &ball_e) == LUNA_OK);
+    CHECK(luna_physics_apply_impulse(app, ball_e, 0, 100, 0) == LUNA_OK);
+    for (int i = 0; i < 180; i++) CHECK(luna_app_update(app) == LUNA_OK);
+
+    float origin[3] = {0, 10, 0}, down[3] = {0, -1, 0};
+    LunaPhysicsRayHit hit;
+    CHECK(luna_physics_raycast(app, origin, down, 100, &hit) == LUNA_OK);
+    CHECK(hit.hit == 1 && hit.entity == ball_e);
+    CHECK(hit.point[1] > 0.95f && hit.point[1] < 1.05f);
+
+    LunaPhysicsStats stats;
+    CHECK(luna_physics_stats(app, &stats) == LUNA_OK);
+    CHECK(stats.bodies == 2 && stats.steps == 180);
+    CHECK(luna_physics_remove_body(app, ball_e) == LUNA_OK);
+    CHECK(luna_physics_raycast(app, origin, down, 100, &hit) == LUNA_OK);
+    CHECK(hit.hit == 1 && hit.entity == floor_e);
+    CHECK(luna_app_destroy(app) == LUNA_OK);
+    return 0;
+}
+
 int main(void) {
+    if (physics() != 0) return 1;
     LunaApp *app = NULL;
     CHECK(luna_app_create(&app) == LUNA_OK);
     CHECK(luna_component_register(app, STR(POS), &pos_id) == LUNA_OK);
