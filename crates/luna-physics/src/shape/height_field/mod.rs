@@ -468,7 +468,8 @@ impl HeightFieldShape {
                     .leading_zeros();
             let out_count = n - 1;
             let mut indices = vec![0u8; out_count * out_count];
-            if shape.materials.len() > 1 {
+            // Without indices every cell uses the first material.
+            if shape.materials.len() > 1 && !settings.material_indices.is_empty() {
                 let in_count_min_1 = in_count - 1;
                 for y in 0..in_count_min_1.min(out_count) {
                     for x in 0..in_count_min_1.min(out_count) {

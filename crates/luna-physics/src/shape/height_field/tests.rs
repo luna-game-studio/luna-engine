@@ -406,6 +406,15 @@ fn set_heights_with_a_non_power_of_2_block_count_keeps_every_cell_colliding() {
 }
 
 #[test]
+fn several_materials_without_indices_give_every_cell_the_first() {
+    let m = new_materials(3);
+    let mut settings = flat_settings(8);
+    settings.materials = m.clone();
+    let shape = HeightFieldShape::new(&settings).unwrap();
+    assert!(Arc::ptr_eq(shape.material_at(3, 4), &m[0]));
+}
+
+#[test]
 fn set_materials_adds_materials_and_updates_cells() {
     const N: u32 = 32;
     const CELLS: u32 = N - 1;

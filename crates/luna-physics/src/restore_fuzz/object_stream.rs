@@ -38,6 +38,15 @@ fn fuzz_file<T: OsObject>(
     }
 }
 
+/// A scene read from a stream, with its soft body settings optimized as the reader leaves to
+/// the caller.
+fn use_read_scene(mut scene: crate::scene::PhysicsScene) {
+    for b in &mut scene.soft_bodies {
+        Arc::make_mut(&mut b.settings).optimize();
+    }
+    super::settings::use_scene(scene);
+}
+
 fn use_shape_settings(settings: Arc<dyn ShapeSettings>) {
     if let Ok(shape) = settings.create() {
         use_shape(shape);
@@ -45,12 +54,12 @@ fn use_shape_settings(settings: Arc<dyn ShapeSettings>) {
 }
 
 fn fuzz_object_streams(cases: usize) {
-    use super::settings::{use_animation, use_ragdoll, use_scene, use_skeleton, use_vehicle};
+    use super::settings::{use_animation, use_ragdoll, use_skeleton, use_vehicle};
     let mut failures = Vec::new();
     let f = &mut failures;
     fuzz_file(f, "reference/shapes.tof", cases, 2000, use_shape_settings);
-    fuzz_file(f, "reference/settings_scene.tof", cases, 2010, use_scene);
-    fuzz_file(f, "reference/bodies_scene.tof", cases, 2020, use_scene);
+    fuzz_file(f, "reference/settings_scene.tof", cases, 2010, use_read_scene);
+    fuzz_file(f, "reference/bodies_scene.tof", cases, 2020, use_read_scene);
     fuzz_file::<RagdollSettings>(f, "reference/ragdoll.tof", cases, 2030, use_ragdoll);
     for (i, name) in ["wheeled_vehicle", "motorcycle", "tracked_vehicle"]
         .iter()
