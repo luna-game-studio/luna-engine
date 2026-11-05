@@ -272,12 +272,57 @@ fn per_triangle_material_slots_end_up_in_clusters_of_one_material() {
         for t in 0..c.triangle_count as usize {
             let p = corners(&mesh, c, t);
             let centroid: [f32; 3] = std::array::from_fn(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0);
-            let on_z = centroid[2].abs() + 1e-4 >= centroid[0].abs().max(centroid[1].abs());
-            assert_eq!(on_z, c.material == 1, "{centroid:?} in {c:?}");
+            // Triangles along the locked border may lie on it; the rest are clearly on one side.
+            let beyond = centroid[2].abs() - centroid[0].abs().max(centroid[1].abs());
+            if beyond.abs() > 1e-4 {
+                assert_eq!(beyond > 0.0, c.material == 1, "{centroid:?} in {c:?}");
+            }
         }
     }
     assert_eq!(finest, [4 * per_face, 2 * per_face]);
     assert!(mesh.level_count >= 3);
+}
+
+/// Whether every edge of the cut's triangles, by position, is shared by exactly two triangles.
+fn watertight(mesh: &VgMesh, cut: &[u32]) -> bool {
+    let mut edges = std::collections::HashMap::new();
+    for &c in cut {
+        let c = &mesh.clusters[c as usize];
+        for t in 0..c.triangle_count as usize {
+            let p: [[u16; 3]; 3] = std::array::from_fn(|k| {
+                let local = mesh.triangles[c.triangle_offset as usize + 3 * t + k];
+                mesh.vertices[(c.vertex_offset + u32::from(local)) as usize].position
+            });
+            for k in 0..3 {
+                let (a, b) = (p[k], p[(k + 1) % 3]);
+                *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+            }
+        }
+    }
+    edges.values().all(|&n| n == 2)
+}
+
+#[test]
+fn cuts_stay_watertight_across_material_slot_borders() {
+    let n = 16;
+    let mut source = cube_sphere(n);
+    let per_face = 2 * n * n;
+    // Slots by cube face: 0, 1, 2, 0, 1, 2.
+    source.materials = (0..6 * per_face)
+        .map(|t| (t / per_face % 3) as u8)
+        .collect();
+    let single = build(&cube_sphere(n));
+    let mesh = build(&source);
+    for threshold in [0.0, 1e-3, 1e-2, 1e-1, 1e30] {
+        assert!(
+            watertight(&single, &cut_at(&single, threshold)),
+            "one slot, {threshold}"
+        );
+        assert!(
+            watertight(&mesh, &cut_at(&mesh, threshold)),
+            "three slots, {threshold}"
+        );
+    }
 }
 
 fn contains(outer: [f32; 4], inner: [f32; 4]) -> bool {

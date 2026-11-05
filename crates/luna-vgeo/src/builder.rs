@@ -2,9 +2,9 @@
 
 use crate::{VgBvhNode, VgCluster, VgGroup, VgMesh, VgQuantization, VgVertex, encode_oct_normal};
 use meshopt::{
-    ClodBounds, ClodMesh, VertexDataAdapter, clod_build, clod_build_hierarchy, clod_default_config,
-    clod_local_indices, compute_cluster_bounds, generate_vertex_remap, remap_index_buffer,
-    remap_vertex_buffer,
+    ClodBounds, ClodMesh, SimplifyVertex, VertexDataAdapter, clod_build, clod_build_hierarchy,
+    clod_default_config, clod_local_indices, compute_cluster_bounds, generate_position_remap,
+    generate_vertex_remap, remap_index_buffer, remap_vertex_buffer,
 };
 
 /// An indexed triangle mesh with one normal and one UV per vertex.
@@ -24,7 +24,7 @@ const BVH_WIDTH: usize = 8;
 /// Splits `source` into Clusters and builds the LOD DAG and the per-level BVH forest over its groups.
 ///
 /// Bit-identical vertices are welded first. Each material slot is clustered and simplified on its
-/// own, so every cluster has one material and slot borders stay in place. Positions and UVs are
+/// own, so every cluster has one material; vertices on slot borders are locked. Positions and UVs are
 /// quantized to 16 bits inside the mesh's bounds; bounds, normal cones and errors are computed on
 /// the decoded positions the GPU draws.
 ///
@@ -95,6 +95,27 @@ pub fn build(source: &SourceMesh) -> VgMesh {
         .map(slot_of)
         .max()
         .map_or(0, |m| m as usize + 1);
+    // Vertices at a position that triangles of several slots use stay put, so the slots, built
+    // apart, keep meeting without cracks.
+    let same_position = generate_position_remap(&positions);
+    let mut first_slot = vec![None; unique];
+    let mut border = vec![false; unique];
+    for (t, tri) in indices.chunks(3).enumerate() {
+        for &v in tri {
+            let p = same_position[v as usize] as usize;
+            match first_slot[p] {
+                None => first_slot[p] = Some(slot_of(t)),
+                Some(s) if s != slot_of(t) => border[p] = true,
+                Some(_) => {}
+            }
+        }
+    }
+    let locks: Vec<SimplifyVertex> = (0..unique)
+        .map(|v| match border[same_position[v] as usize] {
+            true => SimplifyVertex::Lock,
+            false => SimplifyVertex::None,
+        })
+        .collect();
     for slot in 0..slots as u8 {
         let part: Vec<u32> = indices
             .chunks(3)
@@ -111,6 +132,7 @@ pub fn build(source: &SourceMesh) -> VgMesh {
             attribute_weights: &[0.5, 0.5, 0.5, 1.0, 1.0],
             // Permissive simplification may only collapse across normal/UV seams where this is clear.
             attribute_protect_mask: 0b11111,
+            vertex_lock: (slots > 1).then_some(&locks[..]),
             ..ClodMesh::new(&part, &positions)
         };
         clod_build(
