@@ -1,0 +1,99 @@
+//! JSON view of a compiled graph, for tools and agents.
+
+use crate::*;
+use serde_json::{Value, json};
+
+impl CompiledGraph<'_> {
+    /// Passes (in execution order, culled ones flagged) with their uses and barriers, resources
+    /// with their lifetimes, and the final barriers. States are RHI `ResourceState` debug names.
+    pub fn describe(&self) -> Value {
+        let resources: Vec<Value> = self
+            .resources
+            .iter()
+            .zip(&self.lifetimes)
+            .map(|(r, life)| {
+                let mut v = json!({
+                    "name": r.name,
+                    "imported": r.import.is_some(),
+                    "lifetime": life.map(|(first, last)| [&self.passes[first].name, &self.passes[last].name]),
+                });
+                match r.desc {
+                    Desc::Buffer(d) => {
+                        v["type"] = "buffer".into();
+                        v["size"] = d.size.into();
+                        v["usage"] = format!("{:?}", d.usage).into();
+                    }
+                    Desc::Texture(d) => {
+                        v["type"] = "texture".into();
+                        v["format"] = format!("{:?}", d.format).into();
+                        v["size"] = json!([d.width, d.height, d.depth_or_layers]);
+                        v["mips"] = d.mip_count.into();
+                        v["usage"] = format!("{:?}", d.usage).into();
+                    }
+                }
+                if let Some(i) = &r.import {
+                    v["initial"] = format!("{:?}", i.initial).into();
+                    v["final"] = format!("{:?}", i.final_state).into();
+                }
+                v
+            })
+            .collect();
+
+        let passes: Vec<Value> = self
+            .passes
+            .iter()
+            .enumerate()
+            .map(|(p, pass)| {
+                let uses: Vec<Value> = self.uses[p]
+                    .iter()
+                    .map(|u| {
+                        let mut v = json!({
+                            "resource": self.resources[u.res].name,
+                            "state": format!("{:?}", u.state),
+                            "write": u.write,
+                        });
+                        self.add_range(&mut v, u.res, u.range);
+                        v
+                    })
+                    .collect();
+                json!({
+                    "name": pass.name,
+                    "kind": format!("{:?}", pass.kind),
+                    "culled": !self.live[p],
+                    "side_effect": pass.side_effect,
+                    "uses": uses,
+                    "barriers": self.barriers_json(&self.barriers[p]),
+                })
+            })
+            .collect();
+
+        json!({
+            "passes": passes,
+            "resources": resources,
+            "final_barriers": self.barriers_json(&self.final_barriers),
+        })
+    }
+
+    fn barriers_json(&self, barriers: &[Barrier]) -> Vec<Value> {
+        barriers
+            .iter()
+            .map(|b| {
+                let mut v = json!({
+                    "resource": self.resources[b.res].name,
+                    "before": format!("{:?}", b.before),
+                    "after": format!("{:?}", b.after),
+                });
+                self.add_range(&mut v, b.res, b.range);
+                v
+            })
+            .collect()
+    }
+
+    /// Textures get `mips` and `layers` as `[first, count]`; buffers are tracked whole.
+    fn add_range(&self, v: &mut Value, res: usize, range: TextureRange) {
+        if let Desc::Texture(_) = self.resources[res].desc {
+            v["mips"] = json!([range.base_mip, range.mip_count]);
+            v["layers"] = json!([range.base_layer, range.layer_count]);
+        }
+    }
+}

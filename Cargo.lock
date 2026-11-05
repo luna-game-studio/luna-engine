@@ -1143,6 +1143,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-render-graph"
+version = "0.1.0"
+dependencies = [
+ "luna-rhi",
+ "pollster",
+ "serde_json",
+]
+
+[[package]]
 name = "luna-rhi"
 version = "0.1.0"
 dependencies = [
