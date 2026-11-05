@@ -1,6 +1,6 @@
 //! Physics debug drawing through the renderer's overlay: each frame the enabled parts of the
-//! world (bodies, constraints, contacts, broadphase), virtual characters and ragdoll skeletons are
-//! drawn into `luna_renderer::DebugDraw`.
+//! world (bodies, constraints, contacts, broadphase, what the step drew), virtual characters
+//! (with their traces) and ragdoll skeletons are drawn into `luna_renderer::DebugDraw`.
 
 use std::sync::{Arc, Mutex};
 
@@ -9,8 +9,11 @@ use luna_ecs::World;
 use luna_physics::debug::{
     Batch, BodyDrawSettings, CastShadow, Color, CullMode, DebugGeometryCache, DebugRenderer,
     DebugTriangle, DebugVertex, DrawMode, GeometryRef, ShapeColor, SoftBodyConstraintColor,
+    StepDrawSettings,
 };
-use luna_physics::debug::{CharacterVirtualDrawSettings, SkeletonPoseDrawSettings};
+use luna_physics::debug::{
+    CharacterVirtualDrawSettings, CharacterVirtualTraceSettings, SkeletonPoseDrawSettings,
+};
 use luna_physics::geometry::AABox;
 use luna_physics::math::{Affine3A, RVec3, Vec3A, to_vec3a};
 use luna_physics::skeleton::SkeletonPose;
@@ -32,10 +35,16 @@ pub struct PhysicsDebugSettings {
     pub contacts: bool,
     /// The bounds of the broadphase tree nodes.
     pub broad_phase: bool,
+    /// What the step draws while it runs (contact points, supporting faces, contact point
+    /// reduction, manifolds, linear cast sweeps); drawn from the next update on.
+    pub step: StepDrawSettings,
     /// Virtual characters' shapes, colored by ground state (rigid characters are bodies).
     pub characters: bool,
     /// The pose of every ragdoll as a skeleton.
     pub skeletons: bool,
+    /// What virtual characters draw while they move (constraints, stair walks, sticking to the
+    /// floor, the supporting volume); drawn from their next update on.
+    pub character_traces: CharacterVirtualTraceSettings,
     /// Hide what is behind scene geometry (text is always on top).
     pub depth_test: bool,
 }
@@ -53,8 +62,10 @@ impl Default for PhysicsDebugSettings {
             constraint_reference_frames: false,
             contacts: false,
             broad_phase: false,
+            step: StepDrawSettings::default(),
             characters: true,
             skeletons: false,
+            character_traces: CharacterVirtualTraceSettings::default(),
             depth_test: true,
         }
     }
@@ -107,10 +118,13 @@ impl DebugRenderer for Overlay<'_> {
         self.draw.line(v3(from), v3(to), color.to_array(), depth);
     }
 
-    fn draw_triangle(&mut self, v1: RVec3, v2: RVec3, v3_: RVec3, color: Color, _: CastShadow) {
+    fn draw_triangle(&mut self, v1: RVec3, v2: RVec3, v3_: RVec3, color: Color, s: CastShadow) {
         let depth = self.state.settings.depth_test;
-        self.draw
-            .triangle(v3(v1), v3(v2), v3(v3_), color.to_array(), depth);
+        let (a, b, c, color) = (v3(v1), v3(v2), v3(v3_), color.to_array());
+        match s {
+            CastShadow::On => self.draw.triangle_casting_shadow(a, b, c, color, depth),
+            CastShadow::Off => self.draw.triangle(a, b, c, color, depth),
+        }
     }
 
     fn create_triangle_batch(&mut self, triangles: &[DebugTriangle]) -> Batch {
@@ -149,7 +163,7 @@ impl DebugRenderer for Overlay<'_> {
         color: Color,
         geometry: &GeometryRef,
         cull: CullMode,
-        _: CastShadow,
+        cast_shadow: CastShadow,
         mode: DrawMode,
     ) {
         let lod = match self.camera {
@@ -166,9 +180,15 @@ impl DebugRenderer for Overlay<'_> {
         };
         let depth = self.state.settings.depth_test;
         let wireframe = mode == DrawMode::Wireframe;
-        let m = glam::Mat4::from(*model);
-        self.draw
-            .draw_batch(batch.id, m, color.to_array(), cull, wireframe, depth);
+        let (m, color) = (glam::Mat4::from(*model), color.to_array());
+        match cast_shadow {
+            CastShadow::On => self
+                .draw
+                .draw_batch_casting_shadow(batch.id, m, color, cull, wireframe, depth),
+            CastShadow::Off => self
+                .draw
+                .draw_batch(batch.id, m, color, cull, wireframe, depth),
+        }
     }
 
     fn draw_text_3d(&mut self, position: RVec3, text: &str, color: Color, height: f32) {
@@ -193,6 +213,17 @@ fn camera_position(world: &mut World) -> Option<Vec3A> {
     eye
 }
 
+/// Gives every virtual character `traces` (only those that differ are changed).
+fn set_character_traces(physics: &mut Physics, traces: CharacterVirtualTraceSettings) {
+    for c in physics.objects.characters.values_mut() {
+        if let crate::character::Kind::Virtual(v) = &mut c.kind
+            && v.trace_settings() != traces
+        {
+            v.set_trace_settings(traces);
+        }
+    }
+}
+
 /// `PostUpdate`, after sync-out: draws what the settings ask for into the renderer overlay.
 /// Without the renderer (no `DebugDraw`) or while disabled it does nothing; turning it off
 /// releases the overlay batches it made.
@@ -204,6 +235,12 @@ pub fn debug_draw(world: &mut World) {
         // Dropping the cached geometry releases its batches.
         state.cache = DebugGeometryCache::new();
         let released: Vec<_> = state.released.lock().unwrap().drain(..).collect();
+        if let Some(p) = world.resource_mut::<Physics>() {
+            if p.world.step_draw_settings().any() {
+                p.world.set_step_draw_settings(StepDrawSettings::default());
+            }
+            set_character_traces(p, CharacterVirtualTraceSettings::default());
+        }
         if let Some(draw) = world.resource_mut::<DebugDraw>() {
             released.into_iter().for_each(|id| draw.destroy_batch(id));
         }
@@ -215,8 +252,12 @@ pub fn debug_draw(world: &mut World) {
     let camera = camera_position(world);
     let mut state = world.remove_resource::<PhysicsDebugDraw>().unwrap();
     let mut draw = world.remove_resource::<DebugDraw>().unwrap();
-    let physics = world.remove_resource::<Physics>().unwrap();
+    let mut physics = world.remove_resource::<Physics>().unwrap();
     let s = state.settings;
+    if physics.world.step_draw_settings() != s.step {
+        physics.world.set_step_draw_settings(s.step);
+    }
+    set_character_traces(&mut physics, s.character_traces);
     let w = &physics.world;
     let mut r = Overlay {
         draw: &mut draw,
@@ -239,11 +280,13 @@ pub fn debug_draw(world: &mut World) {
     if s.broad_phase {
         w.draw_broad_phase(&mut r, false);
     }
-    if s.characters {
-        for c in physics.objects.characters.values() {
-            if let crate::character::Kind::Virtual(v) = &c.kind {
+    w.draw_step(&mut r);
+    for c in physics.objects.characters.values() {
+        if let crate::character::Kind::Virtual(v) = &c.kind {
+            if s.characters {
                 v.draw(&CharacterVirtualDrawSettings::default(), &mut r);
             }
+            v.draw_trace(&mut r);
         }
     }
     if s.skeletons {
@@ -290,6 +333,10 @@ const FLAGS: &[Flag] = &[
     ("supporting_face", |s| {
         &mut s.bodies.draw_get_supporting_face
     }),
+    ("triangle_outlines", |s| {
+        &mut s.bodies.draw_triangle_outlines
+    }),
+    ("face_outlines", |s| &mut s.bodies.draw_face_outlines),
     ("soft_body_vertices", |s| {
         &mut s.bodies.draw_soft_body_vertices
     }),
@@ -328,8 +375,29 @@ const FLAGS: &[Flag] = &[
     }),
     ("contacts", |s| &mut s.contacts),
     ("broad_phase", |s| &mut s.broad_phase),
+    ("step_contact_points", |s| &mut s.step.contact_point),
+    ("step_supporting_faces", |s| &mut s.step.supporting_faces),
+    ("step_contact_point_reduction", |s| {
+        &mut s.step.contact_point_reduction
+    }),
+    ("step_contact_manifolds", |s| &mut s.step.contact_manifolds),
+    ("step_linear_cast", |s| {
+        &mut s.step.motion_quality_linear_cast
+    }),
     ("characters", |s| &mut s.characters),
     ("skeletons", |s| &mut s.skeletons),
+    ("character_constraints", |s| {
+        &mut s.character_traces.constraints
+    }),
+    ("character_walk_stairs", |s| {
+        &mut s.character_traces.walk_stairs
+    }),
+    ("character_stick_to_floor", |s| {
+        &mut s.character_traces.stick_to_floor
+    }),
+    ("character_supporting_volume", |s| {
+        &mut s.character_traces.supporting_volume
+    }),
     ("depth_test", |s| &mut s.depth_test),
 ];
 
@@ -461,10 +529,16 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             description: "Turns physics debug drawing on or off and picks what it shows; \
                  fields left out keep their value and `{}` reads the settings. Shapes, \
                  bounding boxes, transforms, velocities, mass and inertia, sleep state and \
-                 every soft body part can be drawn per body; constraints with their limits \
-                 and reference frames; the contacts of the last step; and the broadphase \
-                 tree bounds. It draws into the renderer's debug overlay each frame, depth \
-                 tested against the scene unless `depth_test` is false."
+                 every soft body part, mesh triangle and hull face outlines can be drawn per \
+                 body; constraints with their limits and reference frames; the contacts of \
+                 the last step; the broadphase tree bounds; and what the step draws while it \
+                 runs (`step_*`: every contact point, supporting faces, contact point \
+                 reduction, manifolds as they are made, linear cast sweeps); virtual \
+                 characters (`characters`), ragdoll skeletons (`skeletons`) and what \
+                 characters draw while they move (`character_*`: constraints, stair walks, \
+                 sticking to the floor, supporting volume). It draws into the renderer's \
+                 debug overlay each frame, depth tested against the scene unless \
+                 `depth_test` is false."
                 .into(),
             keywords: vec![
                 "physics".into(),

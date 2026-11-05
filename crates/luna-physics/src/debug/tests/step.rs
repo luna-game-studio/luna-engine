@@ -1,0 +1,272 @@
+//! What the world draws while it steps.
+
+use super::*;
+use crate::shape::ConvexHullShapeSettings;
+use crate::step::tests::parallel::{busy_scene, hash_bodies, pool};
+
+/// A box resting on the floor, its bottom 1 cm into it.
+fn box_on_floor() -> Ctx {
+    let mut c = Ctx::default();
+    c.create_floor();
+    c.create_box(
+        Vec3A::new(0.0, 0.49, 0.0),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+        layers::MOVING,
+        Vec3A::splat(0.5),
+    );
+    c
+}
+
+fn drawing(c: &mut Ctx, settings: StepDrawSettings) -> DebugDrawList {
+    c.w.set_step_draw_settings(settings);
+    c.simulate_single_step();
+    c.w.step_drawing().clone()
+}
+
+/// Lines of `color`, also those of shapes drawn in it (their white vertices tint it a little).
+fn lines_of(d: &DebugDrawList, color: Color) -> Vec<(Vec3A, Vec3A)> {
+    d.lines
+        .iter()
+        .filter(|l| l.2 == color || l.2 == color * Color::WHITE)
+        .map(|l| (to_vec3a(l.0), to_vec3a(l.1)))
+        .collect()
+}
+
+/// Centers of the markers of `color`: lines of `2 size` along Y, X and Z through one point.
+fn marker_centers(d: &DebugDrawList, color: Color, size: f32) -> Vec<Vec3A> {
+    let lines = lines_of(d, color);
+    let along = |l: (Vec3A, Vec3A), axis: Vec3A| {
+        (l.1 - l.0)
+            .abs_diff_eq(2.0 * size * axis, 1e-4)
+            .then_some(0.5 * (l.0 + l.1))
+    };
+    lines
+        .windows(3)
+        .filter_map(|w| {
+            let c = along(w[0], Vec3A::Y)?;
+            let same = |l, axis| along(l, axis).is_some_and(|p| p.abs_diff_eq(c, 1e-4));
+            (same(w[1], Vec3A::X) && same(w[2], Vec3A::Z)).then_some(c)
+        })
+        .collect()
+}
+
+fn is_box_corner_on_floor(p: Vec3A) -> bool {
+    p.y.abs() < 0.02 && (p.x.abs() - 0.5).abs() < 0.02 && (p.z.abs() - 0.5).abs() < 0.02
+}
+
+#[test]
+fn nothing_is_drawn_while_step_drawing_is_off() {
+    let mut c = box_on_floor();
+    assert!(drawing(&mut c, StepDrawSettings::default()).is_empty());
+}
+
+#[test]
+fn contact_points_mark_both_sides_of_every_hit_and_the_penetration_axis() {
+    let mut c = box_on_floor();
+    let d = drawing(
+        &mut c,
+        StepDrawSettings {
+            contact_point: true,
+            ..Default::default()
+        },
+    );
+    // One hit: a red marker and arrow on the box, a green marker on the floor.
+    let red = lines_of(&d, Color::RED);
+    assert_eq!(red.len(), 3 + 3);
+    let on_floor = marker_centers(&d, Color::GREEN, 0.1);
+    assert_eq!(on_floor.len(), 1);
+    assert!(on_floor[0].y.abs() < 0.02, "{}", on_floor[0]);
+    // The axis points from the box into the floor.
+    let axis = red[3];
+    assert_vec_approx(axis.1 - axis.0, -Vec3A::Y, 1e-3);
+    assert!(d.triangles.is_empty() && d.texts.is_empty());
+}
+
+#[test]
+fn supporting_faces_show_both_faces_the_clipped_face_and_the_points_that_remain() {
+    let mut c = box_on_floor();
+    let d = drawing(
+        &mut c,
+        StepDrawSettings {
+            supporting_faces: true,
+            ..Default::default()
+        },
+    );
+    // The box's bottom face is the red polygon, 4 edges drawn as arrows (3 lines each).
+    let red = lines_of(&d, Color::RED);
+    assert_eq!(red.len(), 4 * 3);
+    assert!(red.chunks(3).all(|a| is_box_corner_on_floor(a[0].0)));
+    // The floor's face is far bigger.
+    let green = lines_of(&d, Color::GREEN);
+    assert_eq!(green.len(), 4 * 3);
+    assert!(green.chunks(3).all(|a| a[0].0.x.abs() == 100.0));
+    // Plane normal of face 1 and the 4 remaining points on the box.
+    let kept = marker_centers(&d, Color::YELLOW, 0.1);
+    assert_eq!(kept.len(), 4);
+    assert!(kept.into_iter().all(is_box_corner_on_floor));
+    assert_eq!(marker_centers(&d, Color::ORANGE, 0.1).len(), 4);
+}
+
+#[test]
+fn contact_point_reduction_shows_the_points_kept_of_a_larger_manifold() {
+    let mut c = Ctx::default();
+    c.create_floor();
+    // An octagonal prism standing on the floor: its bottom face gives 8 contact points.
+    let points = (0..16)
+        .map(|i| {
+            let a = (i % 8) as f32 * PI / 4.0;
+            Vec3A::new(a.cos(), if i < 8 { -0.5 } else { 0.5 }, a.sin())
+        })
+        .collect();
+    let hull = ConvexHullShapeSettings::new(points).create().unwrap();
+    c.create_shape_body(
+        hull,
+        Vec3A::new(0.0, 0.49, 0.0),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+        MotionQuality::Discrete,
+        layers::MOVING,
+        Activation::Activate,
+    );
+    let d = drawing(
+        &mut c,
+        StepDrawSettings {
+            contact_point_reduction: true,
+            ..Default::default()
+        },
+    );
+    // The 8 points as an outline of arrows, the first axis and the 4 points kept.
+    assert_eq!(lines_of(&d, Color::ORANGE).len(), 8 * 3);
+    assert_eq!(lines_of(&d, Color::RED).len(), 3);
+    let kept = marker_centers(&d, Color::GREEN, 0.1);
+    assert_eq!(kept.len(), 4);
+    for p in kept {
+        assert!(p.y.abs() < 0.02 && (p.length() - 1.0).abs() < 0.05, "{p}");
+    }
+}
+
+#[test]
+fn contact_manifolds_are_drawn_as_made_new_ones_orange_and_cached_ones_yellow() {
+    let mut c = box_on_floor();
+    let settings = StepDrawSettings {
+        contact_manifolds: true,
+        ..Default::default()
+    };
+    let first = drawing(&mut c, settings);
+    // Four outline arrows of a new manifold.
+    assert_eq!(lines_of(&first, Color::ORANGE).len(), 4 * 3);
+    assert!(lines_of(&first, Color::YELLOW).is_empty());
+    let corners = marker_centers(&first, Color::CYAN, 0.1);
+    assert_eq!(corners.len(), 4);
+    assert!(corners.into_iter().all(is_box_corner_on_floor));
+    // At rest the pair comes from the contact cache.
+    for _ in 0..10 {
+        c.simulate_single_step();
+    }
+    let resting = drawing(&mut c, settings);
+    assert_eq!(lines_of(&resting, Color::YELLOW).len(), 4 * 3);
+    assert!(lines_of(&resting, Color::ORANGE).is_empty());
+}
+
+#[test]
+fn a_linear_cast_body_draws_its_sweep_and_where_it_hit() {
+    let mut c = Ctx::default();
+    c.create_floor();
+    let id = c.create_shape_body(
+        Arc::new(BoxShape::new(Vec3A::splat(0.25), 0.05)),
+        Vec3A::new(0.0, 1.0, 0.0),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+        MotionQuality::LinearCast,
+        layers::MOVING,
+        Activation::Activate,
+    );
+    c.body_mut(id)
+        .set_linear_velocity(Vec3A::new(0.0, -120.0, 0.0));
+    let d = drawing(
+        &mut c,
+        StepDrawSettings {
+            motion_quality_linear_cast: true,
+            ..Default::default()
+        },
+    );
+    let y_range = |color| {
+        let lines = lines_of(&d, color);
+        assert!(!lines.is_empty(), "{color:?}");
+        let ys = lines.iter().flat_map(|l| [l.0.y, l.1.y]);
+        ys.clone().fold(f32::MAX, f32::min)..ys.fold(f32::MIN, f32::max)
+    };
+    // The start shape and the motion arrow (2 m down), the end shape 2 m lower.
+    let green = y_range(Color::GREEN);
+    assert!(
+        (green.end - 1.25).abs() < 0.01 && (green.start + 1.0).abs() < 0.01,
+        "{green:?}"
+    );
+    let red = y_range(Color::RED);
+    assert!((red.start + 1.25).abs() < 0.01 && (red.end + 0.75).abs() < 0.01);
+    // Stopped on the floor: the shape there (bottom at y = 0) and the normal pointing up.
+    let yellow = y_range(Color::YELLOW);
+    assert!(
+        yellow.start.abs() < 0.02 && (yellow.end - 1.0).abs() < 0.02,
+        "{yellow:?}"
+    );
+    assert!(!lines_of(&d, Color::ORANGE).is_empty());
+    assert!(!lines_of(&d, Color::PURPLE).is_empty());
+}
+
+#[test]
+fn drawing_is_kept_until_the_next_update_and_gone_when_turned_off() {
+    let mut c = box_on_floor();
+    let settings = StepDrawSettings {
+        contact_point: true,
+        ..Default::default()
+    };
+    let first = drawing(&mut c, settings);
+    assert!(!first.is_empty());
+    // Drawn again into another renderer.
+    let mut r = simple();
+    c.w.draw_step(&mut r);
+    assert_eq!(r.backend.lines.len(), first.lines.len());
+    // The next update replaces it.
+    let second = drawing(&mut c, settings);
+    assert!(second.lines.len() <= first.lines.len() + 9);
+    c.w.set_step_draw_settings(StepDrawSettings::default());
+    assert!(c.w.step_drawing().is_empty());
+}
+
+/// Per frame of the busy scene: the hash of every body and what the step drew.
+fn frames(threads: usize, settings: StepDrawSettings, n: u32) -> Vec<(u64, DebugDrawList)> {
+    pool(threads).install(|| {
+        let (mut c, ids) = busy_scene(0, true);
+        c.w.set_step_draw_settings(settings);
+        (0..n)
+            .map(|_| {
+                c.simulate_single_step();
+                (hash_bodies(&c, &ids), c.w.step_drawing().clone())
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn drawing_changes_no_body_and_draws_the_same_on_one_and_on_eight_threads() {
+    let all = StepDrawSettings {
+        contact_point: true,
+        supporting_faces: true,
+        contact_point_reduction: true,
+        contact_manifolds: true,
+        motion_quality_linear_cast: true,
+    };
+    let n = 60;
+    let off = frames(8, StepDrawSettings::default(), n);
+    let one = frames(1, all, n);
+    let eight = frames(8, all, n);
+    for f in 0..n as usize {
+        assert!(off[f].1.is_empty());
+        assert_eq!(one[f].0, off[f].0, "frame {f} moved bodies differently");
+        assert_eq!(eight[f].0, off[f].0, "frame {f} moved bodies differently");
+        assert!(one[f].1 == eight[f].1, "frame {f} drew differently");
+    }
+    assert!(one.iter().any(|f| !f.1.lines.is_empty()));
+}

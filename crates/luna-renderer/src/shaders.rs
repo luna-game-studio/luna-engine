@@ -35,6 +35,10 @@ struct View {
     budgets: vec4u,
     // material count, nonzero when back-face culling is on, unused, unused
     extra: vec4u,
+    // clip space of the debug shadow map, seen from the first directional light (depth 0 to 1)
+    shadow_from_world: mat4x4f,
+    // shadow map depth bias, receiver offset along its normal in meters, unused, unused
+    shadow: vec4f,
 }
 
 struct Cluster {
@@ -961,7 +965,11 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     for (var i = 0u; i < view.counts.y; i++) {
         let light = lights[i];
         if light.position.w == 0.0 {
-            color += shade(n, v, -normalize(light.position.xyz), light.color.rgb, am.rgb, am.a, nr.a);
+            var visible = 1.0;
+            if i == 0u {
+                visible = light_visibility(position, n);
+            }
+            color += visible * shade(n, v, -normalize(light.position.xyz), light.color.rgb, am.rgb, am.a, nr.a);
         } else {
             let to_light = light.position.xyz - position;
             let d2 = max(dot(to_light, to_light), 1e-4);
@@ -972,6 +980,46 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
     textureStore(hdr, gid.xy, vec4f(color, 1.0));
+}
+"#;
+
+/// Lighting without shadows.
+const UNSHADOWED: &str = r#"
+fn light_visibility(position: vec3f, n: vec3f) -> f32 {
+    return 1.0;
+}
+"#;
+
+/// Lighting with the first directional light blocked by the debug shadow casters.
+const SHADOWED: &str = r#"
+@group(0) @binding(7) var debug_shadow: texture_depth_2d;
+
+// The share of the first directional light reaching `position` past the shadow casters, from the
+// shadow map texels around it, a 3 x 3 texel filter with bilinear edges so shadow edges are
+// smooth; outside the map or where no caster wrote depth it is lit.
+fn light_visibility(position: vec3f, n: vec3f) -> f32 {
+    let p = view.shadow_from_world * vec4f(position + view.shadow.y * n, 1.0);
+    let uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) {
+        return 1.0;
+    }
+    let size = vec2i(textureDimensions(debug_shadow));
+    let f = uv * vec2f(size) - 0.5;
+    let base = vec2i(floor(f)) - 1;
+    let t = fract(f);
+    var wx = array<f32, 4>(1.0 - t.x, 1.0, 1.0, t.x);
+    var wy = array<f32, 4>(1.0 - t.y, 1.0, 1.0, t.y);
+    var lit = 0.0;
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let texel = clamp(base + vec2i(x, y), vec2i(0), size - 1);
+            let caster = textureLoad(debug_shadow, texel, 0);
+            if caster >= 1.0 || p.z <= caster + view.shadow.x {
+                lit += wx[x] * wy[y];
+            }
+        }
+    }
+    return lit / 9.0;
 }
 "#;
 
@@ -1067,8 +1115,13 @@ fn srgb_to_linear(c: vec3f) -> vec3f {
     return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
 }
 
-@vertex
-fn debug_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u32) -> DebugOut {
+struct DebugVertex {
+    world: vec3f,
+    color: vec4f,
+    unlit: u32,
+}
+
+fn debug_vertex(index: u32, item: u32) -> DebugVertex {
     let base = 5u * item;
     let m = mat4x4f(
         bitcast<vec4f>(debug_items[base]),
@@ -1083,14 +1136,24 @@ fn debug_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u3
     } else {
         v = debug_vertices[params.z + debug_indices[params.y + index]];
     }
-    let world = (m * vec4f(bitcast<vec3f>(v.xyz), 1.0)).xyz;
     let c = unpack4x8unorm(v.w) * unpack4x8unorm(params.x);
-    return DebugOut(
-        view.clip_from_world * vec4f(world, 1.0),
+    return DebugVertex(
+        (m * vec4f(bitcast<vec3f>(v.xyz), 1.0)).xyz,
         vec4f(srgb_to_linear(c.rgb), c.a),
-        world,
         params.w,
     );
+}
+
+@vertex
+fn debug_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u32) -> DebugOut {
+    let v = debug_vertex(index, item);
+    return DebugOut(view.clip_from_world * vec4f(v.world, 1.0), v.color, v.world, v.unlit);
+}
+
+// Shadow casters into the shadow map (depth only).
+@vertex
+fn debug_shadow_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u32) -> @builtin(position) vec4f {
+    return view.shadow_from_world * vec4f(debug_vertex(index, item).world, 1.0);
 }
 
 @fragment
@@ -1158,13 +1221,14 @@ const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RESOLVE];
-const LIGHTING_PARTS: &[&str] = &[PRELUDE, LIGHTING];
+const LIGHTING_PARTS: &[&str] = &[PRELUDE, LIGHTING, UNSHADOWED];
+const LIGHTING_SHADOWED_PARTS: &[&str] = &[PRELUDE, LIGHTING, SHADOWED];
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, TONEMAP];
 const PRESENT_PARTS: &[&str] = &[FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, DEBUG_DRAW];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 13] = [
+const ALL_PARTS: [&[&str]; 14] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -1178,6 +1242,7 @@ const ALL_PARTS: [&[&str]; 13] = [
     TONEMAP_PARTS,
     PRESENT_PARTS,
     DEBUG_DRAW_PARTS,
+    LIGHTING_SHADOWED_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -1227,6 +1292,10 @@ fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {{
 pub(crate) fn lighting(v: Variant) -> Shader {
     variant(v, LIGHTING_PARTS)
 }
+/// Lighting whose first directional light the debug shadow map can block.
+pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
+    variant(v, LIGHTING_SHADOWED_PARTS)
+}
 pub(crate) fn tonemap(v: Variant) -> Shader {
     variant(v, TONEMAP_PARTS)
 }
@@ -1254,6 +1323,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("tonemap", tonemap(v)),
         ("present", present(v)),
         ("debug_draw", debug_draw(v)),
+        ("lighting_shadowed", lighting_shadowed(v)),
     ]
 }
 
@@ -1473,6 +1543,30 @@ mod tests {
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
             .validate(&module)
             .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+    }
+
+    #[test]
+    fn every_storage_binding_fits_in_the_smallest_buffer_the_renderer_makes() {
+        for (name, shader) in all(Variant::Portable) {
+            let module = naga::front::wgsl::parse_str(&shader.source).unwrap();
+            let mut layouter = naga::proc::Layouter::default();
+            layouter.update(module.to_ctx()).unwrap();
+            for (_, var) in module.global_variables.iter() {
+                if !matches!(var.space, naga::AddressSpace::Storage { .. }) {
+                    continue;
+                }
+                // A runtime-sized array binds at least one element, a struct its whole size.
+                let min = match module.types[var.ty].inner {
+                    naga::TypeInner::Array { stride, .. } => stride,
+                    _ => layouter[var.ty].size,
+                };
+                assert!(
+                    u64::from(min) <= crate::gpu::MIN_BUFFER_SIZE,
+                    "{name}: {:?} needs {min} bytes",
+                    var.name
+                );
+            }
+        }
     }
 
     #[test]

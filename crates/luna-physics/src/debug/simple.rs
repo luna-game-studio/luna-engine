@@ -66,6 +66,12 @@ impl<R: SimpleRenderer> DebugRendererSimple<R> {
     }
 }
 
+impl<R: SimpleRenderer + Default> Default for DebugRendererSimple<R> {
+    fn default() -> Self {
+        Self::new(R::default())
+    }
+}
+
 impl<R: SimpleRenderer> DebugRenderer for DebugRendererSimple<R> {
     fn draw_line(&mut self, from: RVec3, to: RVec3, color: Color) {
         self.backend.draw_line(from, to, color);

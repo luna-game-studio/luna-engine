@@ -1,8 +1,30 @@
 //! Contact manifolds from the supporting faces of two colliding shapes.
 
+use crate::debug::{Color, DebugRenderer, StepDrawSettings};
 use crate::geometry::clip_poly::{clip_poly_vs_edge, clip_poly_vs_poly};
-use crate::math::{StaticArray, Vec3A};
+use crate::math::{Affine3A, RVec3, StaticArray, Vec3A, to_rvec3, to_vec3a};
 use crate::shape::SupportingFace;
+
+/// Where building a manifold draws what it does (the contact point, supporting faces and
+/// contact point reduction drawings of [`StepDrawSettings`]).
+pub struct ManifoldDraw<'a> {
+    pub renderer: &'a mut dyn DebugRenderer,
+    /// World position the contact points are relative to.
+    pub base_offset: RVec3,
+    pub settings: StepDrawSettings,
+}
+
+impl ManifoldDraw<'_> {
+    fn at(&self, p: Vec3A) -> RVec3 {
+        self.base_offset + to_rvec3(p)
+    }
+
+    fn polygon(&mut self, points: &[Vec3A], color: Color, arrow_size: f32) {
+        let m = Affine3A::from_translation(to_vec3a(self.base_offset).into());
+        self.renderer
+            .draw_wire_polygon(&m, points, color, arrow_size);
+    }
+}
 
 /// Contact points of a manifold (relative to a common base, e.g. the center of mass of body 1).
 pub type ContactPoints = StaticArray<Vec3A, 64>;
@@ -15,6 +37,7 @@ pub fn prune_contact_points(
     penetration_axis: Vec3A,
     points_on1: &mut ContactPoints,
     points_on2: &mut ContactPoints,
+    draw: Option<&mut ManifoldDraw>,
 ) {
     debug_assert!(points_on1.len() > 4);
     debug_assert_eq!(points_on1.len(), points_on2.len());
@@ -75,6 +98,15 @@ pub fn prune_contact_points(
         .collect();
     let keep_on1: ContactPoints = keep.iter().map(|&i| points_on1[i]).collect();
     let keep_on2: ContactPoints = keep.iter().map(|&i| points_on2[i]).collect();
+    if let Some(d) = draw.filter(|d| d.settings.contact_point_reduction) {
+        d.polygon(points_on1, Color::ORANGE, 0.05);
+        let (from, to) = (d.at(points_on1[point1]), d.at(points_on1[point2]));
+        d.renderer.draw_arrow(from, to, Color::RED, 0.05);
+        for &p in keep_on1.iter() {
+            let p = d.at(p);
+            d.renderer.draw_marker(p, Color::GREEN, 0.1);
+        }
+    }
     *points_on1 = keep_on1;
     *points_on2 = keep_on2;
 }
@@ -93,8 +125,16 @@ pub fn manifold_between_two_faces(
     shape2_face: &SupportingFace,
     out_points1: &mut ContactPoints,
     out_points2: &mut ContactPoints,
+    mut draw: Option<&mut ManifoldDraw>,
 ) {
     debug_assert!(max_contact_distance > 0.0);
+    if let Some(d) = draw.as_deref_mut().filter(|d| d.settings.contact_point) {
+        let (cp1, cp2) = (d.at(contact_point1), d.at(contact_point2));
+        d.renderer.draw_marker(cp1, Color::RED, 0.1);
+        d.renderer.draw_marker(cp2, Color::GREEN, 0.1);
+        let axis = cp1 + to_rvec3(penetration_axis.normalize());
+        d.renderer.draw_arrow(cp1, axis, Color::RED, 0.05);
+    }
     let old_size = out_points1.len();
 
     // Both faces need 2 points and one needs 3 for more than one contact point.
@@ -133,6 +173,23 @@ pub fn manifold_between_two_faces(
                     points1.push(p2 - distance * axis);
                     points2.push(p2);
                 }
+            }
+        }
+
+        if let Some(d) = draw.filter(|d| d.settings.supporting_faces) {
+            d.polygon(&clipped, Color::ORANGE, 0.0);
+            d.polygon(shape1_face, Color::RED, 0.05);
+            d.polygon(shape2_face, Color::GREEN, 0.05);
+            let plane_normal_len = plane_normal.length();
+            if plane_normal_len > 0.0 {
+                let origin = d.at(plane_origin);
+                let to = origin + to_rvec3(plane_normal / plane_normal_len);
+                d.renderer.draw_arrow(origin, to, Color::YELLOW, 0.05);
+            }
+            for p in old_size..out_points1.len() {
+                let (p1, p2) = (d.at(out_points1[p]), d.at(out_points2[p]));
+                d.renderer.draw_marker(p1, Color::YELLOW, 0.1);
+                d.renderer.draw_marker(p2, Color::ORANGE, 0.1);
             }
         }
     }
@@ -178,6 +235,7 @@ mod tests {
             &face2,
             &mut p1,
             &mut p2,
+            None,
         );
         assert_eq!(p1.len(), 4);
         for (&a, &b) in p1.iter().zip(p2.iter()) {
@@ -198,6 +256,7 @@ mod tests {
             &square_face(0.0, 1.0, true),
             &mut p1,
             &mut p2,
+            None,
         );
         assert_eq!((&*p1, &*p2), (&[Vec3A::X][..], &[Vec3A::Y][..]));
     }
@@ -217,7 +276,7 @@ mod tests {
             p1.push(Vec3A::new(x, 0.0, z));
             p2.push(Vec3A::new(x, -0.1, z));
         }
-        prune_contact_points(Vec3A::Y, &mut p1, &mut p2);
+        prune_contact_points(Vec3A::Y, &mut p1, &mut p2, None);
         assert_eq!(p1.len(), 4);
         assert!(p1.iter().all(|p| p.x.abs() == 1.0 && p.z.abs() == 1.0));
     }

@@ -1145,6 +1145,168 @@ fn a_debug_batch_lands_where_its_transform_puts_it_and_wireframe_draws_its_edges
 }
 
 #[test]
+fn debug_batches_made_and_destroyed_over_frames_keep_their_own_triangles() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene_with(
+            backend,
+            SIZE,
+            sphere_mesh(),
+            Transform::from_translation([100.0, 0.0, 0.0]),
+            3.0,
+            [0.0, 0.0, -1.0],
+        ) else {
+            continue;
+        };
+        // A triangle of one vertex color around the origin.
+        let make = |d: &mut DebugDraw, color: [u8; 4]| {
+            let v = |x: f32, y: f32| DebugDrawVertex {
+                position: Vec3::new(x, y, 0.0),
+                color,
+            };
+            d.create_batch(&[v(-0.5, -0.5), v(0.5, -0.5), v(0.0, 0.5)], &[0, 1, 2])
+        };
+        let blue = [0, 0, 255, 255];
+        let at = |x: f32| glam::Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
+        // Draws `left` at x = -1 and `right` at x = 1 and returns the colors at their centroids.
+        let draw = |app: &mut App, left, right| {
+            let d = app.world.resource_mut::<DebugDraw>().unwrap();
+            d.draw_batch(left, at(-1.0), [255; 4], DebugCull::None, false, false);
+            d.draw_batch(right, at(1.0), [255; 4], DebugCull::None, false, false);
+            app.update();
+            stats(app);
+            let image = frame(app);
+            let scale = SIZE as f32 / 2.0 / (3.0 * (FOV / 2.0).tan());
+            let y = (SIZE as f32 / 2.0 + scale / 6.0) as u32;
+            let x = |dx: f32| (SIZE as f32 / 2.0 + dx * scale) as u32;
+            // Shading darkens the triangles a little; name the color by its brightest channel.
+            let name = |p: [u8; 4]| match p {
+                [r, _, _, _] if r > 200 => RED,
+                [_, g, _, _] if g > 200 => GREEN,
+                [_, _, b, _] if b > 200 => blue,
+                other => other,
+            };
+            (name(image.pixel(x(-1.0), y)), name(image.pixel(x(1.0), y)))
+        };
+        let d = app.world.resource_mut::<DebugDraw>().unwrap();
+        let (a, b) = (make(d, RED), make(d, blue));
+        assert_eq!(draw(&mut app, a, b), (RED, blue), "{backend:?}");
+        // Appended after the others.
+        let d = app.world.resource_mut::<DebugDraw>().unwrap();
+        let c = make(d, GREEN);
+        d.destroy_batch(a);
+        assert_eq!(draw(&mut app, b, c), (blue, GREEN), "{backend:?}");
+        // Most of the pool is destroyed batches now: written again without them.
+        let d = app.world.resource_mut::<DebugDraw>().unwrap();
+        d.destroy_batch(b);
+        let e = make(d, RED);
+        assert_eq!(draw(&mut app, c, e), (GREEN, RED), "{backend:?}");
+    }
+}
+
+#[test]
+fn depth_tested_text_behind_the_sphere_is_hidden_and_other_text_shows_over_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // 4 glyphs 0.4 m tall at distance 4.5, well inside the sphere's silhouette.
+        let at = Vec3::new(-0.7, -0.2, -1.5);
+        let Some(hidden) = sphere_with_debug(backend, true, |d| {
+            d.text_depth_tested(at, "LUNA", GREEN, 0.4)
+        }) else {
+            continue;
+        };
+        let shown = sphere_with_debug(backend, true, |d| d.text(at, "LUNA", GREEN, 0.4)).unwrap();
+        let green = |image: &Image| {
+            image
+                .rgba
+                .chunks(4)
+                .filter(|p| is_green([p[0], p[1], p[2], p[3]]))
+                .count()
+        };
+        println!(
+            "{backend:?}: {} hidden, {} shown",
+            green(&hidden),
+            green(&shown)
+        );
+        assert_eq!(green(&hidden), 0, "{backend:?}");
+        assert!(green(&shown) > 10, "{backend:?}");
+    }
+}
+
+/// The sphere lit from +X with `draw` adding debug geometry; the pixel at 10 pixels right of the
+/// center (the lit side) and the image.
+fn sphere_lit_from_the_side(
+    backend: Backend,
+    bindless: bool,
+    draw: impl Fn(&mut DebugDraw),
+) -> Option<([u8; 4], Image)> {
+    let material = Material {
+        base_color: [0.9, 0.9, 0.9, 1.0],
+        roughness: 0.6,
+        ..Material::default()
+    };
+    let app = new_app_with(backend, SIZE, bindless)?;
+    let mut app = scene_in(
+        app,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        3.0,
+        [-1.0, 0.0, 0.0],
+    );
+    draw(app.world.resource_mut::<DebugDraw>().unwrap());
+    app.update();
+    stats(&mut app);
+    let image = frame(&mut app);
+    Some((image.pixel(SIZE / 2 + 10, SIZE / 2), image))
+}
+
+/// A 3 m square in the plane x = 2.5, between the light and the sphere and beside the view of it.
+fn wall(d: &mut DebugDraw, cast_shadow: bool) {
+    let p = |y: f32, z: f32| Vec3::new(2.5, y, z);
+    let tris = [
+        [p(-1.5, -1.5), p(1.5, -1.5), p(1.5, 1.5)],
+        [p(-1.5, -1.5), p(1.5, 1.5), p(-1.5, 1.5)],
+    ];
+    for [a, b, c] in tris {
+        if cast_shadow {
+            d.triangle_casting_shadow(a, b, c, GREEN, true);
+        } else {
+            d.triangle(a, b, c, GREEN, true);
+        }
+    }
+}
+
+#[test]
+fn a_debug_wall_casting_a_shadow_darkens_the_sphere_behind_it_and_one_that_does_not_leaves_it() {
+    let _gpu = one_at_a_time();
+    for (backend, bindless) in backends().into_iter().flat_map(|b| [(b, false), (b, true)]) {
+        let Some((lit, plain)) = sphere_lit_from_the_side(backend, bindless, |_| {}) else {
+            continue;
+        };
+        let (passing, image) =
+            sphere_lit_from_the_side(backend, bindless, |d| wall(d, false)).unwrap();
+        let (shadowed, _) = sphere_lit_from_the_side(backend, bindless, |d| wall(d, true)).unwrap();
+        println!("{backend:?} bindless {bindless}: lit {lit:?}, shadowed {shadowed:?}");
+        // The wall shows only right of the sphere; elsewhere the image is the plain one.
+        assert_eq!(passing, lit, "{backend:?} bindless {bindless}");
+        let changed = (0..SIZE * SIZE)
+            .filter(|i| image.pixel(i % SIZE, i / SIZE) != plain.pixel(i % SIZE, i / SIZE))
+            .map(|i| i % SIZE)
+            .min();
+        assert!(
+            changed.is_some_and(|x| x > SIZE * 3 / 4),
+            "{backend:?}: {changed:?}"
+        );
+        // In the shadow only the ambient term is left.
+        assert!(
+            luminance(shadowed) * 4 < luminance(lit),
+            "{backend:?} bindless {bindless}: {shadowed:?} against {lit:?}"
+        );
+    }
+}
+
+#[test]
 fn debug_lines_and_text_draw_over_the_sky() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -1178,5 +1340,50 @@ fn debug_lines_and_text_draw_over_the_sky() {
             text.rgba.chunks(4).any(|p| p[0] > 200 && p[2] < 40),
             "{backend:?}"
         );
+    }
+}
+
+#[test]
+fn a_scene_without_mesh_instances_renders_only_sky() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        for bindless in [false, true] {
+            let Some(mut app) = new_app_with(backend, SIZE, bindless) else {
+                continue;
+            };
+            app.world.spawn((
+                Transform::from_translation([0.0, 0.0, 3.0]),
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                },
+            ));
+            app.world.spawn((DirectionalLight {
+                direction: [0.0, 0.0, -1.0],
+                color: [1.0; 3],
+                illuminance: 3.0,
+            },));
+            app.update();
+            app.update();
+            let s = stats(&mut app);
+            assert_eq!(s["visible_triangles"], json!(0), "{backend:?}: {s}");
+            let image = frame(&mut app);
+            let sky = image.pixel(0, 0);
+            assert_eq!(not_sky(&image, sky), 0, "{backend:?} bindless {bindless}");
+            // A mesh asset that no instance draws changes nothing.
+            let sphere = app
+                .world
+                .resource_mut::<RenderAssets>()
+                .unwrap()
+                .add_mesh(sphere_mesh());
+            app.update();
+            stats(&mut app);
+            assert_eq!(
+                not_sky(&frame(&mut app), sky),
+                0,
+                "{backend:?} mesh {sphere}"
+            );
+        }
     }
 }

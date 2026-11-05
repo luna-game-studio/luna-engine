@@ -10,7 +10,7 @@ use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
 use crate::bindless::{Binder, Layout};
-use crate::gpu::{GpuBuffer, OUTPUT_FORMAT, Variants};
+use crate::gpu::{GpuBuffer, LIGHTING_KINDS, OUTPUT_FORMAT, Variants, compute};
 use crate::shaders;
 
 /// A batch made with [`DebugDraw::create_batch`].
@@ -45,11 +45,20 @@ fn pack(p: Vec3, color: [u8; 4]) -> Packed {
     ]
 }
 
+fn position(p: Packed) -> Vec3 {
+    Vec3::new(
+        f32::from_bits(p[0]),
+        f32::from_bits(p[1]),
+        f32::from_bits(p[2]),
+    )
+}
+
 struct Text {
     position: Vec3,
     text: String,
     color: [u8; 4],
     height: f32,
+    depth_test: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -60,6 +69,7 @@ struct BatchDraw {
     cull: DebugCull,
     wireframe: bool,
     depth_test: bool,
+    cast_shadow: bool,
 }
 
 struct Batch {
@@ -67,17 +77,20 @@ struct Batch {
     triangles: Vec<u32>,
     /// The triangles' edges, two indices each, for wireframe draws.
     lines: Vec<u32>,
+    /// Local space bounds of the vertices: min, max.
+    bounds: [Vec3; 2],
 }
 
 /// Debug geometry for the next frame. Colors are sRGB RGBA8 and alpha blended; triangles are
 /// flat shaded by their facing, lines and text are not. Depth-tested items are hidden behind the
-/// scene.
+/// scene. Triangles and batch draws can also cast a shadow from the first directional light onto
+/// the scene.
 #[derive(Default)]
 pub struct DebugDraw {
     /// Vertex pairs, without and with depth test.
     lines: [Vec<Packed>; 2],
-    /// Vertex triples, without and with depth test.
-    triangles: [Vec<Packed>; 2],
+    /// Vertex triples, indexed by [`triangle_list`].
+    triangles: [Vec<Packed>; 4],
     texts: Vec<Text>,
     draws: Vec<BatchDraw>,
     /// Ids are never reused; a destroyed batch leaves `None`.
@@ -96,18 +109,42 @@ impl DebugDraw {
 
     /// A triangle whose front is counter clockwise; both sides are drawn.
     pub fn triangle(&mut self, a: Vec3, b: Vec3, c: Vec3, color: [u8; 4], depth_test: bool) {
-        let t = &mut self.triangles[depth_test as usize];
+        let t = &mut self.triangles[triangle_list(depth_test, false)];
+        t.extend([a, b, c].map(|p| pack(p, color)));
+    }
+
+    /// [`triangle`](Self::triangle) that also casts a shadow from the first directional light
+    /// onto the scene.
+    pub fn triangle_casting_shadow(
+        &mut self,
+        a: Vec3,
+        b: Vec3,
+        c: Vec3,
+        color: [u8; 4],
+        depth_test: bool,
+    ) {
+        let t = &mut self.triangles[triangle_list(depth_test, true)];
         t.extend([a, b, c].map(|p| pack(p, color)));
     }
 
     /// Text facing the camera, `height` meters tall, starting at `position` (its lower left
-    /// corner); never depth tested. Characters outside printable ASCII show as `?`.
+    /// corner), drawn over the scene. Characters outside printable ASCII show as `?`.
     pub fn text(&mut self, position: Vec3, text: &str, color: [u8; 4], height: f32) {
+        self.push_text(position, text, color, height, false);
+    }
+
+    /// [`text`](Self::text) hidden where the scene is in front of it.
+    pub fn text_depth_tested(&mut self, position: Vec3, text: &str, color: [u8; 4], height: f32) {
+        self.push_text(position, text, color, height, true);
+    }
+
+    fn push_text(&mut self, position: Vec3, text: &str, color: [u8; 4], height: f32, depth: bool) {
         self.texts.push(Text {
             position,
             text: text.to_owned(),
             color,
             height,
+            depth_test: depth,
         });
     }
 
@@ -128,10 +165,15 @@ impl DebugDraw {
             .iter()
             .flat_map(|&[a, b, c]| [a, b, b, c, c, a])
             .collect();
+        let bounds = vertices.iter().fold(
+            [Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)],
+            |[min, max], v| [min.min(v.position), max.max(v.position)],
+        );
         self.batches.push(Some(Batch {
             vertices: vertices.iter().map(|v| pack(v.position, v.color)).collect(),
             triangles: indices.to_vec(),
             lines,
+            bounds,
         }));
         self.live_batches += 1;
         self.generation += 1;
@@ -166,7 +208,23 @@ impl DebugDraw {
             cull,
             wireframe,
             depth_test,
+            cast_shadow: false,
         });
+    }
+
+    /// [`draw_batch`](Self::draw_batch) that also casts a shadow from the first directional
+    /// light onto the scene (a wireframe draw casts the shadow of its edges).
+    pub fn draw_batch_casting_shadow(
+        &mut self,
+        id: DebugBatchId,
+        world_from_local: Mat4,
+        color: [u8; 4],
+        cull: DebugCull,
+        wireframe: bool,
+        depth_test: bool,
+    ) {
+        self.draw_batch(id, world_from_local, color, cull, wireframe, depth_test);
+        self.draws.last_mut().unwrap().cast_shadow = true;
     }
 
     /// Drops this frame's lines, triangles, text and batch draws; batches stay.
@@ -205,6 +263,20 @@ impl DebugDraw {
     pub fn batch_draws(&self) -> usize {
         self.draws.len()
     }
+
+    /// Triangles and batch draws this frame that cast a shadow.
+    pub fn shadow_casters(&self) -> usize {
+        let triangles = (self.triangles[triangle_list(false, true)].len()
+            + self.triangles[triangle_list(true, true)].len())
+            / 3;
+        triangles + self.draws.iter().filter(|d| d.cast_shadow).count()
+    }
+}
+
+/// Which of `DebugDraw::triangles` holds triangles of this depth mode that do or do not cast
+/// shadows.
+fn triangle_list(depth_test: bool, cast_shadow: bool) -> usize {
+    depth_test as usize + 2 * cast_shadow as usize
 }
 
 /// Columns of each glyph of printable ASCII (32..=126), bit 0 the top row of 7.
@@ -347,6 +419,7 @@ fn pipeline_index(lines: bool, cull: DebugCull, depth_test: bool) -> usize {
 #[derive(Clone, Copy)]
 struct Placed {
     base_vertex: u32,
+    vertices: u32,
     first_triangle: u32,
     triangles: u32,
     first_line: u32,
@@ -361,6 +434,17 @@ pub(crate) struct DrawCall {
     item: u32,
 }
 
+/// Edge of the shadow map, in texels.
+const SHADOW_MAP_SIZE: u32 = 2048;
+
+/// What the shadow pass of a frame draws and how lighting reads it.
+#[derive(Clone)]
+pub(crate) struct ShadowFrame {
+    draws: Vec<DrawCall>,
+    /// The lighting pipeline that reads the shadow map.
+    lighting: (Layout, ComputePipelineHandle),
+}
+
 /// What one frame's overlay pass draws, with the buffers it reads.
 #[derive(Clone)]
 pub(crate) struct DebugFrame {
@@ -370,6 +454,42 @@ pub(crate) struct DebugFrame {
     items: GpuBuffer,
     immediate: GpuBuffer,
     draws: Vec<DrawCall>,
+    shadow: Option<ShadowFrame>,
+}
+
+/// The light's view of the shadow casters: the shadow map's `shadow_from_world` and the
+/// view's `shadow` parameters (depth bias, normal offset in meters).
+pub(crate) struct ShadowView {
+    pub shadow_from_world: Mat4,
+    pub params: [f32; 4],
+}
+
+/// An orthographic view along `direction` (the way the light travels) enclosing `points`, with
+/// depth 0 nearest to the light.
+fn shadow_view(direction: Vec3, points: impl Iterator<Item = Vec3>) -> ShadowView {
+    let up = if direction.y.abs() < 0.99 {
+        Vec3::Y
+    } else {
+        Vec3::X
+    };
+    let light_from_world = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, direction, up);
+    let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for p in points {
+        let q = light_from_world.transform_point3(p);
+        (min, max) = (min.min(q), max.max(q));
+    }
+    // Room around the casters, so none touches the edges or the ends of the depth range.
+    let margin = Vec3::splat(0.01 * (max - min).max_element() + 0.01);
+    (min, max) = (min - margin, max + margin);
+    // The view looks down -z: the caster nearest to the light has the largest z.
+    let projection =
+        glam::camera::rh::proj::directx::orthographic(min.x, max.x, min.y, max.y, -max.z, -min.z);
+    let texel = (max.x - min.x).max(max.y - min.y) / SHADOW_MAP_SIZE as f32;
+    ShadowView {
+        shadow_from_world: projection * light_from_world,
+        // A receiver lying on a caster (a debug shape drawn over its own mesh) stays lit.
+        params: [0.03 / (max.z - min.z), 1.5 * texel, 0.0, 0.0],
+    }
 }
 
 /// The overlay's GPU state: pipelines (made on the first frame with something to draw), the
@@ -377,6 +497,9 @@ pub(crate) struct DebugFrame {
 pub(crate) struct DebugGpu {
     layout: Layout,
     pipelines: [RenderPipelineHandle; PIPELINES],
+    /// Depth-only shadow map pipelines: lines, triangles.
+    shadow_pipelines: [RenderPipelineHandle; 2],
+    lighting_shadowed: (Layout, ComputePipelineHandle),
     vertices: GpuBuffer,
     indices: GpuBuffer,
     items: GpuBuffer,
@@ -384,6 +507,12 @@ pub(crate) struct DebugGpu {
     /// The batch generation the pools hold.
     generation: Option<u64>,
     placed: Vec<Option<Placed>>,
+    /// Pool entries in use, including those of destroyed batches, and those of destroyed
+    /// batches alone: (vertices, indices).
+    used: (u32, u32),
+    dead: (u32, u32),
+    /// Batch pool bytes the last `prepare` wrote.
+    pub uploaded_batch_bytes: u64,
 }
 
 const STORAGE: BufferUsage = BufferUsage::STORAGE;
@@ -456,52 +585,141 @@ impl DebugGpu {
                 }
             }
         }
+        let mut shadow_pipeline = |lines: bool| {
+            device.create_render_pipeline(&RenderPipelineDesc {
+                layout: pipeline_layout,
+                vertex: ShaderEntry::new(module, "debug_shadow_vs"),
+                vertex_buffers: vec![],
+                fragment: None,
+                color_targets: vec![],
+                primitive: PrimitiveState {
+                    topology: if lines {
+                        Topology::LineList
+                    } else {
+                        Topology::TriangleList
+                    },
+                    cull: CullMode::None,
+                    front_face: FrontFace::Ccw,
+                },
+                depth: Some(DepthState {
+                    format: TextureFormat::Depth32Float,
+                    write: true,
+                    compare: CompareFn::Less,
+                }),
+            })
+        };
+        let shadow_pipelines = [shadow_pipeline(true)?, shadow_pipeline(false)?];
+        let mut lighting_kinds = LIGHTING_KINDS.to_vec();
+        lighting_kinds.push(BindingKind::SampledTexture {
+            sample_type: SampleType::Depth,
+            dimension: ViewDimension::D2,
+        });
+        let lighting_shadowed = compute(
+            device,
+            variants,
+            shaders::lighting_shadowed,
+            "lighting",
+            &lighting_kinds,
+        )?;
         Ok(DebugGpu {
             layout,
             pipelines,
+            shadow_pipelines,
+            lighting_shadowed,
             vertices: GpuBuffer::new(device, 16, STORAGE)?,
             indices: GpuBuffer::new(device, 16, STORAGE)?,
             items: GpuBuffer::new(device, 16, STORAGE)?,
             immediate: GpuBuffer::new(device, 16, STORAGE)?,
             generation: None,
             placed: vec![],
+            used: (0, 0),
+            dead: (0, 0),
+            uploaded_batch_bytes: 0,
         })
     }
 
+    /// Brings the batch pools up to date: new batches are appended and destroyed ones only
+    /// forgotten. The pools are written again from scratch, compacted, only when the new batches
+    /// do not fit or destroyed batches take more room than live ones.
+    fn update_pools(&mut self, device: &mut Device, debug: &DebugDraw) -> Result<()> {
+        for (placed, batch) in self.placed.iter_mut().zip(&debug.batches) {
+            if batch.is_none()
+                && let Some(p) = placed.take()
+            {
+                self.dead.0 += p.vertices;
+                self.dead.1 += p.triangles + p.lines;
+            }
+        }
+        let new = &debug.batches[self.placed.len()..];
+        let (mut vertices, mut indices) = self.used;
+        for b in new.iter().flatten() {
+            vertices += b.vertices.len() as u32;
+            indices += (b.triangles.len() + b.lines.len()) as u32;
+        }
+        let fits = u64::from(vertices) * 16 <= self.vertices.size()
+            && u64::from(indices) * 4 <= self.indices.size();
+        let mostly_dead = 2 * self.dead.0 > self.used.0 || 2 * self.dead.1 > self.used.1;
+        let (from, mut v, mut i) = if fits && !mostly_dead {
+            (self.placed.len(), self.used.0, self.used.1)
+        } else {
+            self.placed.clear();
+            self.dead = (0, 0);
+            (0, 0, 0)
+        };
+        let (first_vertex, first_index) = (v, i);
+        let (mut vertex_data, mut index_data): (Vec<Packed>, Vec<u32>) = (vec![], vec![]);
+        for b in &debug.batches[from..] {
+            self.placed.push(b.as_ref().map(|b| {
+                let p = Placed {
+                    base_vertex: v,
+                    vertices: b.vertices.len() as u32,
+                    first_triangle: i,
+                    triangles: b.triangles.len() as u32,
+                    first_line: i + b.triangles.len() as u32,
+                    lines: b.lines.len() as u32,
+                };
+                vertex_data.extend_from_slice(&b.vertices);
+                index_data.extend_from_slice(&b.triangles);
+                index_data.extend_from_slice(&b.lines);
+                v += p.vertices;
+                i += p.triangles + p.lines;
+                p
+            }));
+        }
+        let (vertex_bytes, index_bytes) = (
+            bytemuck::cast_slice::<Packed, u8>(&vertex_data),
+            bytemuck::cast_slice::<u32, u8>(&index_data),
+        );
+        if from == 0 {
+            self.vertices.write(device, vertex_bytes)?;
+            self.indices.write(device, index_bytes)?;
+        } else {
+            let at = |n: u32, size: u64| u64::from(n) * size;
+            self.vertices
+                .write_at(device, at(first_vertex, 16), vertex_bytes)?;
+            self.indices
+                .write_at(device, at(first_index, 4), index_bytes)?;
+        }
+        self.used = (v, i);
+        self.uploaded_batch_bytes = (vertex_bytes.len() + index_bytes.len()) as u64;
+        Ok(())
+    }
+
     /// Uploads what `debug` draws this frame (and the batch pools when batches changed) and
-    /// lists the draws. `right` and `up` are the camera's axes, which text faces along.
+    /// lists the draws. `right` and `up` are the camera's axes, which text faces along. Shadows
+    /// are cast along `light`, the first directional light's direction, when there is one; the
+    /// light's view of the casters comes back with the frame.
     pub fn prepare(
         &mut self,
         device: &mut Device,
         debug: &DebugDraw,
         right: Vec3,
         up: Vec3,
-    ) -> Result<DebugFrame> {
+        light: Option<Vec3>,
+    ) -> Result<(DebugFrame, Option<ShadowView>)> {
+        self.uploaded_batch_bytes = 0;
         if self.generation != Some(debug.generation) {
-            // shortcut: every batch is uploaded again when any batch is created or destroyed;
-            // sub-allocate the pools if batches change every frame.
-            let (mut vertices, mut indices) = (vec![], vec![]);
-            self.placed = debug
-                .batches
-                .iter()
-                .map(|b| {
-                    let b = b.as_ref()?;
-                    let p = Placed {
-                        base_vertex: vertices.len() as u32,
-                        first_triangle: indices.len() as u32,
-                        triangles: b.triangles.len() as u32,
-                        first_line: (indices.len() + b.triangles.len()) as u32,
-                        lines: b.lines.len() as u32,
-                    };
-                    vertices.extend_from_slice(&b.vertices);
-                    indices.extend_from_slice(&b.triangles);
-                    indices.extend_from_slice(&b.lines);
-                    Some(p)
-                })
-                .collect();
-            self.vertices
-                .write(device, bytemuck::cast_slice(&vertices))?;
-            self.indices.write(device, bytemuck::cast_slice(&indices))?;
+            self.update_pools(device, debug)?;
             self.generation = Some(debug.generation);
         }
 
@@ -517,29 +735,44 @@ impl DebugGpu {
         };
         const NO_INDEX: u32 = u32::MAX;
         const WHITE: [u8; 4] = [255; 4];
-        let mut immediate_draw = |vertices: &[Packed], pipeline: usize, unlit: bool| {
-            if vertices.is_empty() {
+        let mut shadow_draws = vec![];
+        let mut casters: Vec<Vec3> = vec![];
+        let mut immediate_draw = |draws: &mut Vec<DrawCall>,
+                                  vertices: &[&[Packed]],
+                                  pipeline: RenderPipelineHandle,
+                                  unlit: bool| {
+            let count: usize = vertices.iter().map(|v| v.len()).sum();
+            if count == 0 {
                 return;
             }
             let base = immediate.len() as u32;
-            immediate.extend_from_slice(vertices);
+            vertices.iter().for_each(|v| immediate.extend_from_slice(v));
             draws.push(DrawCall {
-                pipeline: self.pipelines[pipeline],
-                vertices: vertices.len() as u32,
+                pipeline,
+                vertices: count as u32,
                 item: item(Mat4::IDENTITY, WHITE, NO_INDEX, base, unlit),
             });
         };
         for depth in [false, true] {
-            let lines = pipeline_index(true, DebugCull::None, depth);
-            immediate_draw(&debug.lines[depth as usize], lines, true);
-            let triangles = pipeline_index(false, DebugCull::None, depth);
-            immediate_draw(&debug.triangles[depth as usize], triangles, false);
+            let lines = self.pipelines[pipeline_index(true, DebugCull::None, depth)];
+            immediate_draw(&mut draws, &[&debug.lines[depth as usize]], lines, true);
+            let triangles = self.pipelines[pipeline_index(false, DebugCull::None, depth)];
+            let lists = [false, true].map(|c| &debug.triangles[triangle_list(depth, c)][..]);
+            immediate_draw(&mut draws, &lists, triangles, false);
         }
-        let mut text = vec![];
-        for t in &debug.texts {
-            text_triangles(t, right, up, &mut text);
+        if light.is_some() {
+            let cast = [false, true].map(|depth| &debug.triangles[triangle_list(depth, true)][..]);
+            immediate_draw(&mut shadow_draws, &cast, self.shadow_pipelines[1], false);
+            casters.extend(cast.iter().flat_map(|t| t.iter()).map(|p| position(*p)));
         }
-        immediate_draw(&text, pipeline_index(false, DebugCull::None, false), true);
+        for depth in [false, true] {
+            let mut text = vec![];
+            for t in debug.texts.iter().filter(|t| t.depth_test == depth) {
+                text_triangles(t, right, up, &mut text);
+            }
+            let pipeline = self.pipelines[pipeline_index(false, DebugCull::None, depth)];
+            immediate_draw(&mut draws, &[&text], pipeline, true);
+        }
         for d in &debug.draws {
             let Some(Some(p)) = self.placed.get(d.id.0 as usize).copied() else {
                 continue;
@@ -552,7 +785,7 @@ impl DebugGpu {
             if count == 0 {
                 continue;
             }
-            draws.push(DrawCall {
+            let call = DrawCall {
                 pipeline: self.pipelines[pipeline_index(d.wireframe, d.cull, d.depth_test)],
                 vertices: count,
                 item: item(
@@ -562,39 +795,135 @@ impl DebugGpu {
                     p.base_vertex,
                     d.wireframe,
                 ),
-            });
+            };
+            draws.push(call);
+            if d.cast_shadow && light.is_some() {
+                shadow_draws.push(DrawCall {
+                    pipeline: self.shadow_pipelines[!d.wireframe as usize],
+                    ..call
+                });
+                let [lo, hi] = debug.batches[d.id.0 as usize].as_ref().unwrap().bounds;
+                casters.extend((0..8).map(|corner| {
+                    let pick = |bit: u32, lo: f32, hi: f32| if corner & bit == 0 { lo } else { hi };
+                    let local = Vec3::new(
+                        pick(1, lo.x, hi.x),
+                        pick(2, lo.y, hi.y),
+                        pick(4, lo.z, hi.z),
+                    );
+                    d.world_from_local.transform_point3(local)
+                }));
+            }
         }
         self.immediate
             .write(device, bytemuck::cast_slice(&immediate))?;
         self.items.write(device, bytemuck::cast_slice(&items))?;
-        Ok(DebugFrame {
+        let (shadow, view) = match light {
+            Some(direction) if !shadow_draws.is_empty() => (
+                Some(ShadowFrame {
+                    draws: shadow_draws,
+                    lighting: self.lighting_shadowed,
+                }),
+                Some(shadow_view(direction, casters.into_iter())),
+            ),
+            _ => (None, None),
+        };
+        let frame = DebugFrame {
             layout: self.layout,
             vertices: self.vertices,
             indices: self.indices,
             items: self.items,
             immediate: self.immediate,
             draws,
-        })
+            shadow,
+        };
+        Ok((frame, view))
     }
 }
 
+const VS: ShaderStages = ShaderStages::VERTEX;
+
+/// Binds the overlay's buffers and issues `draws`, setting each pipeline once.
+fn record_draws(
+    ctx: &mut luna_render_graph::PassContext,
+    binder: &Binder,
+    layout: Layout,
+    view: BufferId,
+    buffers: [BufferId; 4],
+    draws: &[DrawCall],
+) -> Result<()> {
+    let mut res = vec![BindingResource::whole(ctx.buffer(view))];
+    res.extend(buffers.map(|b| BindingResource::whole(ctx.buffer(b))));
+    let mut current = None;
+    for d in draws {
+        if current != Some(d.pipeline) {
+            ctx.push(Command::SetRenderPipeline(d.pipeline));
+            if current.is_none() {
+                binder.bind(ctx, layout, &res)?;
+            }
+            current = Some(d.pipeline);
+        }
+        ctx.push(Command::Draw {
+            vertex_count: d.vertices,
+            instance_count: 1,
+            first_vertex: 0,
+            first_instance: d.item,
+        });
+    }
+    Ok(())
+}
+
 impl DebugFrame {
+    /// The overlay's buffers in `g`, for its passes.
+    pub fn import(&self, g: &mut RenderGraph<'static>) -> [BufferId; 4] {
+        [
+            self.vertices.import(g, "debug_vertices"),
+            self.indices.import(g, "debug_indices"),
+            self.items.import(g, "debug_items"),
+            self.immediate.import(g, "debug_immediate"),
+        ]
+    }
+
+    /// Adds the shadow pass when something casts a shadow: the casters' depth seen from the
+    /// light. Returns the shadow map and the lighting pipeline that reads it.
+    pub fn add_shadow_pass(
+        &self,
+        g: &mut RenderGraph<'static>,
+        binder: &Binder,
+        view: BufferId,
+        buffers: [BufferId; 4],
+    ) -> Option<(TextureId, (Layout, ComputePipelineHandle))> {
+        let shadow = self.shadow.clone()?;
+        let map = g.create_texture(
+            "debug_shadow_map",
+            TextureDesc::d2(
+                TextureFormat::Depth32Float,
+                SHADOW_MAP_SIZE,
+                SHADOW_MAP_SIZE,
+                TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+            ),
+        );
+        let mut pass = g
+            .add_pass("debug_shadow", PassKind::Render)
+            .buffer(view, Access::Uniform(VS));
+        for b in buffers {
+            pass = pass.buffer(b, Access::StorageRead(VS));
+        }
+        let (binder, layout) = (binder.clone(), self.layout);
+        pass.depth_attachment(map, LoadOp::Clear(1.0), StoreOp::Store, true)
+            .record(move |ctx| record_draws(ctx, &binder, layout, view, buffers, &shadow.draws));
+        Some((map, self.shadow.as_ref()?.lighting))
+    }
+
     /// Adds the overlay pass: over `output`, depth tested against the scene's `depth`.
     pub fn add_pass(
         self,
         g: &mut RenderGraph<'static>,
         binder: &Binder,
         view: BufferId,
+        buffers: [BufferId; 4],
         output: TextureId,
         depth: TextureId,
     ) {
-        const VS: ShaderStages = ShaderStages::VERTEX;
-        let buffers = [
-            self.vertices.import(g, "debug_vertices"),
-            self.indices.import(g, "debug_indices"),
-            self.items.import(g, "debug_items"),
-            self.immediate.import(g, "debug_immediate"),
-        ];
         let mut pass = g
             .add_pass("debug_draw", PassKind::Render)
             .buffer(view, Access::Uniform(VS | ShaderStages::FRAGMENT));
@@ -604,27 +933,7 @@ impl DebugFrame {
         let binder = binder.clone();
         pass.color_attachment(output, LoadOp::Load, StoreOp::Store)
             .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
-            .record(move |ctx| {
-                let mut res = vec![BindingResource::whole(ctx.buffer(view))];
-                res.extend(buffers.map(|b| BindingResource::whole(ctx.buffer(b))));
-                let mut current = None;
-                for d in &self.draws {
-                    if current != Some(d.pipeline) {
-                        ctx.push(Command::SetRenderPipeline(d.pipeline));
-                        if current.is_none() {
-                            binder.bind(ctx, self.layout, &res)?;
-                        }
-                        current = Some(d.pipeline);
-                    }
-                    ctx.push(Command::Draw {
-                        vertex_count: d.vertices,
-                        instance_count: 1,
-                        first_vertex: 0,
-                        first_instance: d.item,
-                    });
-                }
-                Ok(())
-            });
+            .record(move |ctx| record_draws(ctx, &binder, self.layout, view, buffers, &self.draws));
     }
 }
 
@@ -685,18 +994,11 @@ mod tests {
             text: text.into(),
             color: RED,
             height,
+            depth_test: false,
         };
         let mut out = vec![];
         text_triangles(&t, Vec3::X, Vec3::Y, &mut out);
         out
-    }
-
-    fn position(p: Packed) -> Vec3 {
-        Vec3::new(
-            f32::from_bits(p[0]),
-            f32::from_bits(p[1]),
-            f32::from_bits(p[2]),
-        )
     }
 
     #[test]

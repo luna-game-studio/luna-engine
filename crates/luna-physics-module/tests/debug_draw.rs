@@ -60,6 +60,15 @@ fn enabled_drawing_draws_each_body_shape_as_a_batch_every_frame() {
 }
 
 #[test]
+fn body_shapes_cast_shadows_onto_the_scene() {
+    let mut app = app();
+    debug_draw(&mut app, json!({"enabled": true}));
+    app.update();
+    let draw = app.world.resource::<DebugDraw>().unwrap();
+    assert_eq!((draw.batch_draws(), draw.shadow_casters()), (2, 2));
+}
+
+#[test]
 fn turning_debug_drawing_off_releases_its_overlay_batches() {
     let mut app = app();
     debug_draw(&mut app, json!({"enabled": true}));
@@ -86,6 +95,32 @@ fn settings_add_contacts_bounds_and_broadphase_lines() {
     // Two bounding boxes of 12 lines, at least one broadphase node box, and the ball's contact.
     assert!(lines > 2 * 12 + 12, "{lines}");
     assert_eq!(draws, 2);
+}
+
+#[test]
+fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
+    use luna_physics_module::Physics;
+    let mut app = app();
+    let s = debug_draw(
+        &mut app,
+        json!({"enabled": true, "shapes": false, "step_contact_manifolds": true}),
+    );
+    assert_eq!(s["step_contact_manifolds"], true);
+    assert_eq!(s["step_contact_points"], false);
+    // The ball lands on the floor: its contact constraint is drawn while it is made.
+    let lines: usize = (0..20).map(|_| frame(&mut app).0).sum();
+    assert!(lines > 0);
+    let world = |app: &App| {
+        app.world
+            .resource::<Physics>()
+            .unwrap()
+            .world
+            .step_draw_settings()
+    };
+    assert!(world(&app).contact_manifolds);
+    debug_draw(&mut app, json!({"enabled": false}));
+    assert_eq!(frame(&mut app), (0, 0, 0));
+    assert!(!world(&app).any());
 }
 
 #[test]
@@ -119,6 +154,24 @@ fn virtual_characters_are_drawn_unless_turned_off() {
     assert_eq!(frame(&mut app).1, 2 + 3);
     debug_draw(&mut app, json!({"characters": false}));
     assert_eq!(frame(&mut app).1, 2);
+}
+
+#[test]
+fn character_traces_draw_what_a_character_did_while_it_moved() {
+    let mut app = app();
+    let args = json!({"position": [3.0, 0.9, 0.0], "inner_body": false});
+    app.invoke("physics.character.create", args).unwrap();
+    let only_traces = json!({"enabled": true, "shapes": false, "characters": false,
+        "constraints": false, "constraint_limits": false});
+    debug_draw(&mut app, only_traces);
+    assert_eq!(frame(&mut app).0, 0);
+    let s = debug_draw(&mut app, json!({"character_supporting_volume": true}));
+    assert_eq!(s["character_supporting_volume"], true);
+    frame(&mut app);
+    // The supporting volume's plane: a square, its diagonals and the normal arrow.
+    assert!(frame(&mut app).0 >= 9);
+    debug_draw(&mut app, json!({"enabled": false}));
+    assert_eq!(frame(&mut app), (0, 0, 0));
 }
 
 #[test]
