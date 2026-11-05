@@ -10,6 +10,7 @@ use super::{
     ClassDecl, Codec, Fields, Kind, Object, ObjectStreamError, OsClass, OsField, OsObject, OsRef,
     ReadContext, Result, TypeDecl, Value, WriteContext, abstract_decl, os_class, os_enum,
 };
+use crate::body::BodyCreationSettings;
 use crate::geometry::{IndexedTriangle, Plane};
 use crate::material::{MaterialRef, default_material};
 use crate::shape::{
@@ -248,6 +249,9 @@ macro_rules! settings_family {
                 $(if let Some(s) = any.downcast_ref::<$t>() {
                     return s.to_object(w);
                 })+
+                if let Some(o) = super::SHAPE_SETTINGS.write(&**self, w) {
+                    return o;
+                }
                 w.fail(format!("Shape settings {self:?} cannot be written"));
                 Object { class: "ShapeSettings".into(), fields: Fields::default() }
             }
@@ -256,7 +260,7 @@ macro_rules! settings_family {
                 $(if o.class == <$t>::NAME {
                     return Ok(Some(Arc::new(<$t>::read_fields(&o.fields, r)?)));
                 })+
-                Ok(None)
+                super::SHAPE_SETTINGS.read(o, r)
             }
         }
     };
@@ -309,20 +313,29 @@ impl OsField for ShapeSource {
     }
 }
 
-/// A built shape, streamed as shape settings (created again when read).
-pub(super) struct ShapeAsSettings;
+/// The shape of a body: the settings it was made from when it has them, otherwise its built
+/// shape turned back into settings. Reading creates the shape and keeps the settings.
+pub(super) struct BodyShape;
 
-impl Codec<ShapeRef> for ShapeAsSettings {
+impl Codec<BodyCreationSettings> for BodyShape {
     fn decl() -> TypeDecl {
         ShapeSource::decl()
     }
-    fn write(shape: &ShapeRef, w: &mut WriteContext) -> Value {
-        shape_reference(shape, w)
+    fn write(body: &BodyCreationSettings, w: &mut WriteContext) -> Value {
+        match &body.shape_settings {
+            Some(settings) => w.reference(settings),
+            None => shape_reference(&body.shape, w),
+        }
     }
-    fn read(v: &Value, r: &mut ReadContext) -> Result<ShapeRef> {
+    fn read(_v: &Value, _r: &mut ReadContext) -> Result<BodyCreationSettings> {
+        Err(ObjectStreamError::new("A body shape is read into its body"))
+    }
+    fn read_into(body: &mut BodyCreationSettings, v: &Value, r: &mut ReadContext) -> Result<()> {
         let settings = Option::<Arc<dyn ShapeSettings>>::read(v, r)?
             .ok_or_else(|| ObjectStreamError::new("Missing shape settings"))?;
-        create_shared(&settings, &mut r.shapes)
+        body.shape = create_shared(&settings, &mut r.shapes)?;
+        body.shape_settings = Some(settings);
+        Ok(())
     }
 }
 
@@ -384,17 +397,17 @@ fn create_shared(
     Ok(shape)
 }
 
+/// A reference to the settings of a built shape. Shapes that cannot be turned back into settings
+/// (mesh, height field, user shapes) are written as no shape, as the reference engine writes a
+/// shape it holds only in built form.
 fn shape_reference(shape: &ShapeRef, w: &mut WriteContext) -> Value {
     let key = Arc::as_ptr(shape) as *const () as usize;
-    w.reference_with(Some(key), shape.clone(), |s, w| match settings_of(s) {
-        Ok(settings) => settings.to_object(w),
-        Err(e) => {
-            w.fail(e);
-            Object {
-                class: "ShapeSettings".into(),
-                fields: Fields::default(),
-            }
-        }
+    let Ok(settings) = settings_of(shape) else {
+        return Value::Ref(0);
+    };
+    // The shape stays alive with its settings, so its address keys it while writing.
+    w.reference_with(Some(key), (shape.clone(), settings), |(_, s), w| {
+        s.to_object(w)
     })
 }
 

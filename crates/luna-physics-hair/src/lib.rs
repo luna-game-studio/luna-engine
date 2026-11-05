@@ -11,12 +11,14 @@
 mod gpu;
 mod hair;
 mod math;
+mod object_stream;
 mod settings;
 mod shaders;
 mod state;
 
 pub use gpu::SettingsBuffers;
 pub use hair::Hair;
+pub use object_stream::register_object_stream_types;
 pub use settings::*;
 pub use shaders::{HairShaders, Kernel};
 

@@ -252,23 +252,24 @@ impl OsObject for Arc<dyn PathConstraintPath> {
                 points: p.points().to_vec(),
             }
             .to_object(w),
-            None => {
+            None => super::PATHS.write(&**self, w).unwrap_or_else(|| {
                 w.fail(format!("Path {self:?} cannot be written"));
                 Object {
                     class: "PathConstraintPath".into(),
                     fields: Fields::default(),
                 }
-            }
+            }),
         }
     }
     fn from_object(o: &Object, r: &mut ReadContext) -> Result<Option<Self>> {
-        Ok(HermiteAttributes::from_object(o, r)?.map(|a| {
-            let mut path = PathConstraintPathHermite::new();
-            for p in a.points {
-                path.add_point(p.position, p.tangent, p.normal);
-            }
-            Arc::new(path) as Arc<dyn PathConstraintPath>
-        }))
+        let Some(a) = HermiteAttributes::from_object(o, r)? else {
+            return super::PATHS.read(o, r);
+        };
+        let mut path = PathConstraintPathHermite::new();
+        for p in a.points {
+            path.add_point(p.position, p.tangent, p.normal);
+        }
+        Ok(Some(Arc::new(path)))
     }
 }
 
