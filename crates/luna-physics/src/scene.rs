@@ -9,7 +9,7 @@ use crate::math::Vec3A;
 use crate::serialize::{
     GroupFilterToIdMap, IdToGroupFilterMap, IdToMaterialMap, MaterialToIdMap, RestoreError,
 };
-use crate::shape::{IdToShapeMap, ShapeToIdMap};
+use crate::shape::{IdToShapeMap, ShapeToIdMap, scale_shape};
 use crate::soft_body::{IdToSharedSettingsMap, SharedSettingsToIdMap, SoftBodyCreationSettings};
 use crate::stream::{StreamIn, StreamOut};
 use crate::world::PhysicsWorld;
@@ -84,14 +84,19 @@ impl PhysicsScene {
         scene
     }
 
-    /// Makes the scale of every body's shape valid. Returns false when a shape has an invalid
-    /// scale, which needs `Shape::scale_shape` to fix.
-    // shortcut: shapes cannot be rescaled yet, so invalid scales are reported, not fixed; add
-    // the rescale once shapes can collect their transformed leaves.
+    /// Rebuilds the shape of every body whose shape hierarchy holds a scale a child cannot take
+    /// (see [`scale_shape`]). Returns false when a shape could not be rebuilt.
     pub fn fix_invalid_scales(&mut self) -> bool {
-        self.bodies
-            .iter()
-            .all(|b| b.shape.is_valid_scale(Vec3A::ONE))
+        let mut success = true;
+        for b in &mut self.bodies {
+            if !b.shape.is_valid_scale(Vec3A::ONE) {
+                match scale_shape(&b.shape, Vec3A::ONE) {
+                    Ok(shape) => b.shape = shape,
+                    Err(_) => success = false,
+                }
+            }
+        }
+        success
     }
 
     /// Creates and adds every body (activated) and constraint. Returns false when not all

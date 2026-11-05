@@ -21,6 +21,7 @@ mod offset_center_of_mass;
 mod plane;
 mod rotated_translated;
 pub mod scale_helpers;
+mod scale_shape;
 mod scaled;
 mod serialize;
 mod soft_body_vertices;
@@ -63,6 +64,7 @@ pub use mutable_compound::{MutableCompoundShape, MutableCompoundShapeSettings};
 pub use offset_center_of_mass::{OffsetCenterOfMassShape, OffsetCenterOfMassShapeSettings};
 pub use plane::{PlaneShape, PlaneShapeSettings};
 pub use rotated_translated::{RotatedTranslatedShape, RotatedTranslatedShapeSettings};
+pub use scale_shape::{TransformedLeaf, scale_shape, transform_shape};
 pub use scaled::{ScaledShape, ScaledShapeSettings};
 pub use serialize::{
     IdToShapeMap, RestoreShapeFn, SetMaterialsFn, ShapeSerializer, ShapeToIdMap,
