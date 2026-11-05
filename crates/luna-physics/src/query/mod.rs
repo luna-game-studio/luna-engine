@@ -7,6 +7,8 @@
 mod transformed_shape;
 
 #[cfg(test)]
+mod shape_query_tests;
+#[cfg(test)]
 mod tests;
 
 pub use transformed_shape::TransformedShape;
@@ -14,10 +16,13 @@ pub use transformed_shape::TransformedShape;
 use std::cell::RefCell;
 
 use crate::body::{BodyFilter, BodyId, BodyManager};
-use crate::broadphase::{BroadPhaseCastResult, BroadPhaseQuery};
+use crate::broadphase::{
+    AABoxCast, BroadPhaseCastResult, BroadPhaseQuery, BroadPhaseShapeCastResult,
+};
 use crate::collision::{
-    CastRayCollector, CollidePointCollector, CollisionCollector, RayCast, RayCastResult,
-    RayCastSettings, ShapeFilter,
+    CastRayCollector, CastShapeCollector, CollidePointCollector, CollideShapeCollector,
+    CollideShapeSettings, CollisionCollector, RayCast, RayCastResult, RayCastSettings, ShapeCast,
+    ShapeCastSettings, ShapeFilter,
 };
 use crate::geometry::AABox;
 use crate::layers::{BroadPhaseLayerFilter, ObjectLayerFilter};
@@ -151,12 +156,14 @@ impl<'a> NarrowPhaseQuery<'a> {
             on_hit: |c: &BroadPhaseCastResult| {
                 let mut collector = collector.borrow_mut();
                 if let Some(body) = candidates.get(c.body_id) {
+                    collector.on_body(body.id());
                     body.transformed_shape().cast_ray_with_collector(
                         ray,
                         settings,
                         *collector,
                         shape_filter,
                     );
+                    collector.on_body_end();
                 }
                 collector.early_out_fraction()
             },
@@ -186,8 +193,10 @@ impl<'a> NarrowPhaseQuery<'a> {
             on_hit: |id: &BodyId| {
                 let mut collector = collector.borrow_mut();
                 if let Some(body) = candidates.get(*id) {
+                    collector.on_body(body.id());
                     body.transformed_shape()
                         .collide_point(point, *collector, shape_filter);
+                    collector.on_body_end();
                 }
                 collector.early_out_fraction()
             },
@@ -195,6 +204,104 @@ impl<'a> NarrowPhaseQuery<'a> {
         };
         self.broad_phase
             .collide_point(to_vec3a(point), &mut forward, bp_filter, object_filter);
+    }
+
+    /// Collides `shape` (scaled by `scale`, its center of mass placed by `transform` relative to
+    /// `base_offset`) with every body; hits closer than the max separation distance are reported
+    /// relative to `base_offset`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn collide_shape(
+        &self,
+        shape: &dyn crate::shape::Shape,
+        scale: Vec3A,
+        transform: &crate::math::Affine3A,
+        settings: &CollideShapeSettings,
+        base_offset: RVec3,
+        collector: &mut CollideShapeCollector,
+        bp_filter: &dyn BroadPhaseLayerFilter,
+        object_filter: &dyn ObjectLayerFilter,
+        body_filter: &dyn BodyFilter,
+        shape_filter: &dyn ShapeFilter,
+    ) {
+        let mut bounds = shape.world_space_bounds(transform, scale);
+        bounds.translate(to_vec3a(base_offset));
+        bounds.expand_by(Vec3A::splat(settings.max_separation_distance));
+        let candidates = Candidates {
+            bodies: self.bodies,
+            body_filter,
+        };
+        let initial = collector.early_out_fraction();
+        let collector = RefCell::new(collector);
+        let mut forward = Forward {
+            on_hit: |id: &BodyId| {
+                let mut collector = collector.borrow_mut();
+                if let Some(body) = candidates.get(*id) {
+                    collector.on_body(body.id());
+                    body.transformed_shape().collide_shape(
+                        shape,
+                        scale,
+                        transform,
+                        settings,
+                        base_offset,
+                        *collector,
+                        shape_filter,
+                    );
+                    collector.on_body_end();
+                }
+                collector.early_out_fraction()
+            },
+            early_out: initial,
+        };
+        self.broad_phase
+            .collide_aabox(&bounds, &mut forward, bp_filter, object_filter);
+    }
+
+    /// Sweeps `shape_cast` (relative to `base_offset`) through the bodies; hits are relative to
+    /// `base_offset`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cast_shape(
+        &self,
+        shape_cast: &ShapeCast,
+        settings: &ShapeCastSettings,
+        base_offset: RVec3,
+        collector: &mut CastShapeCollector,
+        bp_filter: &dyn BroadPhaseLayerFilter,
+        object_filter: &dyn ObjectLayerFilter,
+        body_filter: &dyn BodyFilter,
+        shape_filter: &dyn ShapeFilter,
+    ) {
+        let mut aabox = shape_cast.shape_world_bounds;
+        aabox.translate(to_vec3a(base_offset));
+        let cast = AABoxCast {
+            aabox,
+            direction: shape_cast.direction,
+        };
+        let candidates = Candidates {
+            bodies: self.bodies,
+            body_filter,
+        };
+        let initial = collector.early_out_fraction();
+        let collector = RefCell::new(collector);
+        let mut forward = Forward {
+            on_hit: |c: &BroadPhaseShapeCastResult| {
+                let mut collector = collector.borrow_mut();
+                if let Some(body) = candidates.get(c.body_id) {
+                    collector.on_body(body.id());
+                    body.transformed_shape().cast_shape(
+                        shape_cast,
+                        settings,
+                        base_offset,
+                        *collector,
+                        shape_filter,
+                    );
+                    collector.on_body_end();
+                }
+                collector.early_out_fraction()
+            },
+            early_out: initial,
+        };
+        self.broad_phase
+            .cast_aabox(&cast, &mut forward, bp_filter, object_filter);
     }
 
     /// The transformed shape of every body whose bounds overlap `bounds`.
@@ -217,10 +324,12 @@ impl<'a> NarrowPhaseQuery<'a> {
             on_hit: |id: &BodyId| {
                 let mut collector = collector.borrow_mut();
                 if let Some(body) = candidates.get(*id) {
+                    collector.on_body(body.id());
                     let ts = body.transformed_shape();
                     if ts.world_space_bounds().overlaps(bounds) {
                         collector.add_hit(&ts);
                     }
+                    collector.on_body_end();
                 }
                 collector.early_out_fraction()
             },

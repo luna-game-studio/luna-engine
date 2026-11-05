@@ -62,6 +62,23 @@ impl BodyManager {
         self.bodies.iter().flatten()
     }
 
+    /// Two different bodies by slot index, both mutable.
+    pub(crate) fn pair_by_index_mut(&mut self, a: u32, b: u32) -> (&mut Body, &mut Body) {
+        assert_ne!(a, b, "a body cannot touch itself");
+        let (a, b) = (a as usize, b as usize);
+        let (lo, hi) = (a.min(b), a.max(b));
+        let (left, right) = self.bodies.split_at_mut(hi);
+        let (lo_body, hi_body) = (
+            left[lo].as_mut().expect("body exists"),
+            right[0].as_mut().expect("body exists"),
+        );
+        if a < b {
+            (lo_body, hi_body)
+        } else {
+            (hi_body, lo_body)
+        }
+    }
+
     /// Gives `body` the next id; hands the body back when it already has one or all slots are taken.
     #[allow(clippy::result_large_err)] // the body is handed back on failure
     pub fn add_body(&mut self, mut body: Body) -> Result<BodyId, Body> {

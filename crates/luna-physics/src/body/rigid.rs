@@ -2,13 +2,14 @@ use crate::body::{BodyCreationSettings, BodyId, MotionProperties, MotionType};
 use crate::geometry::AABox;
 use crate::layers::{BroadPhaseLayer, BroadPhaseLayerInterface, CollisionGroup, ObjectLayer};
 use crate::material::MaterialRef;
-use crate::math::{Affine3A, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
+use crate::math::{Affine3A, Mat3A, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
 use crate::query::TransformedShape;
 use crate::shape::{ShapeRef, SubShapeId, SubShapeIdCreator};
 
 const IS_SENSOR: u8 = 1 << 0;
 const COLLIDE_KINEMATIC_VS_NON_DYNAMIC: u8 = 1 << 1;
 const IS_IN_BROAD_PHASE: u8 = 1 << 2;
+const INVALIDATE_CONTACT_CACHE: u8 = 1 << 3;
 const USE_MANIFOLD_REDUCTION: u8 = 1 << 4;
 const APPLY_GYROSCOPIC_FORCE: u8 = 1 << 5;
 const ENHANCED_INTERNAL_EDGE_REMOVAL: u8 = 1 << 6;
@@ -195,7 +196,19 @@ impl Body {
             motion_type == MotionType::Static || self.motion.is_some(),
             "create the body with allow_dynamic_or_kinematic to make it movable"
         );
+        if self.motion_type == motion_type {
+            return;
+        }
         self.motion_type = motion_type;
+        if let Some(mp) = self.motion.as_deref_mut() {
+            if motion_type == MotionType::Static {
+                mp.linear_velocity = Vec3A::ZERO;
+                mp.angular_velocity = Vec3A::ZERO;
+            }
+            if motion_type != MotionType::Dynamic {
+                mp.reset_force_and_torque();
+            }
+        }
     }
 
     /// True when in the active body list (only kinematic and dynamic bodies can be).
@@ -315,7 +328,7 @@ impl Body {
         self.motion.as_deref()
     }
 
-    pub(crate) fn motion_properties_mut(&mut self) -> Option<&mut MotionProperties> {
+    pub fn motion_properties_mut(&mut self) -> Option<&mut MotionProperties> {
         self.motion.as_deref_mut()
     }
 
@@ -330,6 +343,166 @@ impl Body {
         self.motion
             .as_ref()
             .map_or(Vec3A::ZERO, |m| m.angular_velocity)
+    }
+
+    /// Sets the linear velocity without waking the body (asserts the body is movable).
+    pub fn set_linear_velocity(&mut self, v: Vec3A) {
+        self.mp_mut().set_linear_velocity(v);
+    }
+
+    pub fn set_linear_velocity_clamped(&mut self, v: Vec3A) {
+        self.mp_mut().set_linear_velocity_clamped(v);
+    }
+
+    /// Sets the angular velocity without waking the body (asserts the body is movable).
+    pub fn set_angular_velocity(&mut self, w: Vec3A) {
+        self.mp_mut().set_angular_velocity(w);
+    }
+
+    pub fn set_angular_velocity_clamped(&mut self, w: Vec3A) {
+        self.mp_mut().set_angular_velocity_clamped(w);
+    }
+
+    /// Velocity of a point given relative to the center of mass (zero for static bodies).
+    pub fn point_velocity_com(&self, point_relative_to_com: Vec3A) -> Vec3A {
+        match self.motion.as_deref() {
+            Some(mp) if !self.is_static() => mp.point_velocity_com(point_relative_to_com),
+            _ => Vec3A::ZERO,
+        }
+    }
+
+    /// Velocity of a world space point on the body.
+    pub fn point_velocity(&self, point: RVec3) -> Vec3A {
+        self.point_velocity_com(to_vec3a(point - self.position))
+    }
+
+    fn mp_mut(&mut self) -> &mut MotionProperties {
+        assert!(!self.is_static(), "static bodies have no velocity");
+        self.motion
+            .as_deref_mut()
+            .expect("movable bodies have motion properties")
+    }
+
+    fn dynamic_mp_mut(&mut self) -> &mut MotionProperties {
+        assert!(self.is_dynamic(), "only dynamic bodies respond to forces");
+        self.mp_mut()
+    }
+
+    /// Adds a force at the center of mass for the next step (does not wake the body).
+    pub fn add_force(&mut self, force: Vec3A) {
+        self.dynamic_mp_mut().force += force;
+    }
+
+    /// Adds a force at a world space point for the next step (does not wake the body).
+    pub fn add_force_at(&mut self, force: Vec3A, point: RVec3) {
+        let arm = to_vec3a(point - self.position);
+        self.add_force(force);
+        self.add_torque(arm.cross(force));
+    }
+
+    pub fn add_torque(&mut self, torque: Vec3A) {
+        self.dynamic_mp_mut().torque += torque;
+    }
+
+    pub fn accumulated_force(&self) -> Vec3A {
+        self.motion.as_ref().map_or(Vec3A::ZERO, |m| m.force)
+    }
+
+    pub fn accumulated_torque(&self) -> Vec3A {
+        self.motion.as_ref().map_or(Vec3A::ZERO, |m| m.torque)
+    }
+
+    /// Changes the velocity right away by `impulse / mass` (does not wake the body).
+    pub fn add_impulse(&mut self, impulse: Vec3A) {
+        let mp = self.dynamic_mp_mut();
+        mp.set_linear_velocity_clamped(mp.linear_velocity + impulse * mp.inv_mass);
+    }
+
+    /// An impulse at a world space point: changes linear and angular velocity right away.
+    pub fn add_impulse_at(&mut self, impulse: Vec3A, point: RVec3) {
+        let arm = to_vec3a(point - self.position);
+        let rotation = self.rotation;
+        let mp = self.dynamic_mp_mut();
+        mp.set_linear_velocity_clamped(mp.linear_velocity + impulse * mp.inv_mass);
+        let dw = mp.multiply_world_space_inverse_inertia_by_vector(rotation, arm.cross(impulse));
+        mp.set_angular_velocity_clamped(mp.angular_velocity + dw);
+    }
+
+    pub fn add_angular_impulse(&mut self, angular_impulse: Vec3A) {
+        let rotation = self.rotation;
+        let mp = self.dynamic_mp_mut();
+        let dw = mp.multiply_world_space_inverse_inertia_by_vector(rotation, angular_impulse);
+        mp.set_angular_velocity_clamped(mp.angular_velocity + dw);
+    }
+
+    /// World space inverse inertia (dynamic bodies only).
+    pub fn inverse_inertia(&self) -> Mat3A {
+        assert!(self.is_dynamic());
+        self.motion
+            .as_deref()
+            .expect("dynamic bodies have motion properties")
+            .inverse_inertia_for_rotation(&Mat3A::from_quat(self.rotation))
+    }
+
+    /// Sets the velocities so the body reaches `target_position`/`target_rotation` (of its
+    /// origin) in `dt`.
+    pub fn move_kinematic(&mut self, target_position: RVec3, target_rotation: Quat, dt: f32) {
+        let new_com = target_position + to_rvec3(target_rotation * self.shape.center_of_mass());
+        let delta_position = to_vec3a(new_com - self.position);
+        let delta_rotation = target_rotation * self.rotation.conjugate();
+        self.mp_mut()
+            .move_kinematic(delta_position, delta_rotation, dt);
+    }
+
+    /// Moves the center of mass by `delta` (locked translation axes ignored).
+    pub(crate) fn add_position_step(&mut self, delta: Vec3A) {
+        let mask = self.mp_mut().allowed_dofs.translation_mask();
+        self.position += to_rvec3(delta * mask);
+    }
+
+    pub(crate) fn sub_position_step(&mut self, delta: Vec3A) {
+        self.add_position_step(-delta);
+    }
+
+    /// Rotates by the axis-angle vector `delta` (angular velocity times time).
+    pub(crate) fn add_rotation_step(&mut self, delta: Vec3A) {
+        let len = delta.length();
+        if len > 1.0e-6 {
+            self.rotation =
+                (Quat::from_axis_angle((delta / len).into(), len) * self.rotation).normalize();
+        }
+    }
+
+    pub(crate) fn sub_rotation_step(&mut self, delta: Vec3A) {
+        self.add_rotation_step(-delta);
+    }
+
+    /// Recomputes the world bounds from the current transform.
+    pub(crate) fn calculate_world_space_bounds(&mut self) {
+        self.bounds = self
+            .shape
+            .world_space_bounds(&self.center_of_mass_transform(), Vec3A::ONE);
+    }
+
+    /// True when cached contacts of this body must not be reused this step.
+    pub fn is_collision_cache_invalid(&self) -> bool {
+        self.flags & INVALIDATE_CONTACT_CACHE != 0
+    }
+
+    /// Flags the contact cache invalid; returns true if it was valid before.
+    pub(crate) fn invalidate_contact_cache(&mut self) -> bool {
+        let was_valid = !self.is_collision_cache_invalid();
+        self.set_flag(INVALIDATE_CONTACT_CACHE, true);
+        was_valid
+    }
+
+    pub(crate) fn validate_contact_cache(&mut self) {
+        self.set_flag(INVALIDATE_CONTACT_CACHE, false);
+    }
+
+    /// Manifold reduction is used only when both bodies allow it.
+    pub fn use_manifold_reduction_with_body(&self, other: &Body) -> bool {
+        self.use_manifold_reduction() && other.use_manifold_reduction()
     }
 
     /// Position of the body origin (not the center of mass).

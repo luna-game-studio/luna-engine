@@ -111,8 +111,10 @@ impl Shape for OffsetCenterOfMassShape {
         self.inner.inner_radius()
     }
     fn mass_properties(&self) -> MassProperties {
-        // Same inertia about the shifted center of mass.
-        self.inner.mass_properties()
+        // Inertia about the shifted center of mass (parallel axis theorem).
+        let mut mp = self.inner.mass_properties();
+        mp.translate(self.offset);
+        mp
     }
     fn leaf_shape(&self, id: SubShapeId) -> Option<(&dyn Shape, SubShapeId)> {
         self.inner.leaf_shape(id)
