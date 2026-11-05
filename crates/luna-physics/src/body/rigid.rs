@@ -63,6 +63,28 @@ impl Body {
         body
     }
 
+    /// The static body at the origin that constraints use to attach a body to the world. Its id
+    /// is `BodyId::INVALID`.
+    pub fn fixed_to_world() -> &'static Body {
+        static FIXED: std::sync::OnceLock<Body> = std::sync::OnceLock::new();
+        FIXED.get_or_init(|| Self {
+            position: RVec3::ZERO,
+            rotation: Quat::IDENTITY,
+            bounds: AABox::EMPTY,
+            shape: std::sync::Arc::new(crate::shape::EmptyShape::new(Vec3A::ZERO)),
+            motion: None,
+            user_data: 0,
+            collision_group: CollisionGroup::default(),
+            friction: 0.0,
+            restitution: 0.0,
+            id: BodyId::INVALID,
+            object_layer: 0,
+            broad_phase_layer: BroadPhaseLayer(0),
+            motion_type: MotionType::Static,
+            flags: 0,
+        })
+    }
+
     /// Overwrites everything with `settings`; the body must not be in the broadphase and must
     /// have motion properties if the settings need them.
     pub(crate) fn apply_body_creation_settings(

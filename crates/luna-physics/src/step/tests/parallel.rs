@@ -5,12 +5,16 @@ use std::time::Instant;
 
 use super::*;
 
-/// Floor, a few box pyramids, a rain of boxes and spheres (some linear cast) and a sensor:
-/// large islands that get split, many small ones, sleeping and waking. `size` scales the scene.
-fn busy_scene(size: u32) -> (Ctx, Vec<BodyId>) {
+const CHAIN_LINKS: usize = 150;
+
+/// Floor, a few box pyramids, a rain of boxes and spheres (some linear cast), a sensor and a long
+/// jointed chain over every pyramid: large islands that get split (with constraints and
+/// contacts), many small ones, sleeping and waking. `size` scales the scene. A `swinging` chain
+/// starts horizontal, otherwise it hangs straight down at rest.
+fn busy_scene(size: u32, swinging: bool) -> (Ctx, Vec<BodyId>) {
     let side = 1 + size;
     let (bp, obj_vs_bp, pairs) = test_layer_setup();
-    let max_bodies = 2 + side * side * 70;
+    let max_bodies = 2 + side * side * (70 + CHAIN_LINKS as u32);
     let mut w = PhysicsWorld::new(max_bodies, bp, obj_vs_bp, pairs);
     w.set_contact_limits(8 * max_bodies, 8 * max_bodies);
     let mut c = Ctx {
@@ -77,9 +81,76 @@ fn busy_scene(size: u32) -> (Ctx, Vec<BodyId>) {
                 }
                 ids.push(id);
             }
+            let (start, direction) = if swinging {
+                (Vec3A::new(-6.0, 12.0, 0.0), Vec3A::X)
+            } else {
+                (Vec3A::new(-6.0, 30.0, -6.0), -Vec3A::Y)
+            };
+            ids.extend(hanging_chain(
+                &mut c,
+                center + start,
+                direction,
+                CHAIN_LINKS,
+            ));
         }
     }
     (c, ids)
+}
+
+/// A chain of `n` small spheres from the world at `start` along `direction`, joined by every kind
+/// of two-body joint in turn, with mixed priorities.
+fn hanging_chain(c: &mut Ctx, start: Vec3A, direction: Vec3A, n: usize) -> Vec<BodyId> {
+    use crate::constraints::{
+        DistanceConstraintSettings, FixedConstraintSettings, HingeConstraintSettings,
+        PointConstraintSettings, SwingTwistConstraintSettings, TwoBodyConstraintSettings,
+    };
+    let spacing = 0.15;
+    let mut prev = BodyId::INVALID;
+    let mut links = Vec::with_capacity(n);
+    for i in 0..n {
+        let p = start + spacing * (i as f32 + 0.5) * direction;
+        let link = c.create_sphere(p, 0.05, MotionType::Dynamic, layers::MOVING);
+        let joint = to_rvec3(p - 0.5 * spacing * direction);
+        let settings: Box<dyn TwoBodyConstraintSettings> = match i % 5 {
+            0 => Box::new(PointConstraintSettings {
+                point1: joint,
+                point2: joint,
+                ..Default::default()
+            }),
+            1 => Box::new(HingeConstraintSettings {
+                point1: joint,
+                point2: joint,
+                ..Default::default()
+            }),
+            2 => Box::new(SwingTwistConstraintSettings {
+                position1: joint,
+                position2: joint,
+                normal_half_cone_angle: 0.3,
+                plane_half_cone_angle: 0.6,
+                twist_min_angle: -0.2,
+                twist_max_angle: 0.2,
+                ..Default::default()
+            }),
+            3 => Box::new(DistanceConstraintSettings {
+                point1: joint - to_rvec3(0.02 * direction),
+                point2: joint + to_rvec3(0.02 * direction),
+                ..Default::default()
+            }),
+            _ => Box::new(FixedConstraintSettings {
+                auto_detect_point: true,
+                ..Default::default()
+            }),
+        };
+        let id =
+            c.w.create_constraint(settings.as_ref(), prev, link)
+                .unwrap();
+        c.w.constraint_mut(id)
+            .unwrap()
+            .set_constraint_priority((i % 3) as u32);
+        links.push(link);
+        prev = link;
+    }
+    links
 }
 
 /// Bit exact hash of the state of every body.
@@ -115,21 +186,22 @@ fn pool(threads: usize) -> rayon::ThreadPool {
 
 fn frame_hashes(threads: usize, frames: u32) -> Vec<u64> {
     pool(threads).install(|| {
-        let (mut c, ids) = busy_scene(1);
-        let mut saw_large_island = false;
-        let hashes =
-            (0..frames)
-                .map(|_| {
-                    assert!(c.simulate_single_step().is_empty());
-                    saw_large_island |=
-                        c.w.buffers.islands.islands.first().is_some_and(|i| {
-                            i.contacts.len() >= crate::island::LARGE_ISLAND_THRESHOLD
-                        });
-                    hash_bodies(&c, &ids)
-                })
-                .collect();
+        let (mut c, ids) = busy_scene(1, true);
+        let (mut saw_large_island, mut saw_large_jointed_island) = (false, false);
+        let hashes = (0..frames)
+            .map(|_| {
+                assert!(c.simulate_single_step().is_empty());
+                for i in &c.w.buffers.islands.islands {
+                    let large = i.constraints.len() + i.contacts.len()
+                        >= crate::island::LARGE_ISLAND_THRESHOLD;
+                    saw_large_island |= large && !i.contacts.is_empty();
+                    saw_large_jointed_island |= large && !i.constraints.is_empty();
+                }
+                hash_bodies(&c, &ids)
+            })
+            .collect();
         // The scene covers split islands and sleeping.
-        assert!(saw_large_island);
+        assert!(saw_large_island && saw_large_jointed_island);
         assert!(
             ids.iter()
                 .any(|&id| !c.body(id).is_static() && !c.w.is_active(id))
@@ -150,7 +222,7 @@ fn the_step_gives_bit_identical_results_on_one_and_on_eight_threads() {
 #[test]
 fn a_settled_scene_on_eight_threads_steps_without_growing_any_buffer() {
     pool(8).install(|| {
-        let (mut c, _) = busy_scene(0);
+        let (mut c, _) = busy_scene(0, false);
         let mut settings = *c.w.settings();
         // Awake, so the later steps do the same work as the warm-up ones.
         settings.allow_sleeping = false;
@@ -169,7 +241,7 @@ fn step_time_by_thread_count() {
     let frames = 300;
     for threads in [1, 2, 4, 8, 16] {
         pool(threads).install(|| {
-            let (mut c, _) = busy_scene(5);
+            let (mut c, _) = busy_scene(5, true);
             let mut settings = *c.w.settings();
             // Everything stays awake, so every frame does the same work.
             settings.allow_sleeping = false;

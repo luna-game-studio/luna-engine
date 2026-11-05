@@ -719,16 +719,13 @@ pub(crate) fn solve_position(
     any
 }
 
-/// Number of velocity and position steps for the bodies in `order` (per body overrides win over
-/// the defaults when larger).
+/// Adds the step overrides of the dynamic bodies the contacts in `order` move.
 pub(crate) fn solver_steps(
     constraints: DisjointSlice<ContactConstraint>,
     bodies: BodySlots,
     order: &[u32],
-    settings: &PhysicsSettings,
-) -> (u32, u32) {
-    let (mut vel, mut pos) = (0, 0);
-    let (mut default_vel, mut default_pos) = (false, false);
+    steps: &mut crate::island::SolverSteps,
+) {
     for &i in order {
         // SAFETY: only reads, and the caller's island owns these constraints.
         let c = unsafe { constraints.get(i as usize) };
@@ -736,23 +733,12 @@ pub(crate) fn solver_steps(
         for index in [a, b].into_iter().flatten() {
             // SAFETY: as above.
             let mp = unsafe { bodies.get(index) }.motion_properties().unwrap();
-            let (v, p) = (
+            steps.add(
                 mp.num_velocity_steps_override(),
                 mp.num_position_steps_override(),
             );
-            vel = vel.max(v);
-            pos = pos.max(p);
-            default_vel |= v == 0;
-            default_pos |= p == 0;
         }
     }
-    if default_vel {
-        vel = vel.max(settings.num_velocity_steps);
-    }
-    if default_pos {
-        pos = pos.max(settings.num_position_steps);
-    }
-    (vel, pos)
 }
 
 /// A sensor contact, or one where neither body can respond, gets no constraint.

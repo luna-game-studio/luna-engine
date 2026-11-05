@@ -21,12 +21,15 @@ use rayon::prelude::*;
 use crate::body::{BodyId, BodyManager, BodyPair, MotionQuality};
 use crate::broadphase::{BroadPhaseQuadTree, FindPairsScratch, UpdateState};
 use crate::collision::AllHitCollector;
+use crate::constraints::world::{ConstraintSolver, setup_velocity_constraints};
 use crate::contact::manager::{
     dynamic_bodies, solve_position, solve_velocity, solver_steps, sort_contacts, warm_start,
 };
 use crate::contact::{ContactBatch, ContactConstraintManager, PhysicsUpdateError, StepInfo};
 use crate::disjoint::{BodySlots, DisjointSlice};
-use crate::island::{IslandBuilder, IslandSplits, LARGE_ISLAND_THRESHOLD, SPLIT_BATCH_SIZE};
+use crate::island::{
+    Island, IslandBuilder, IslandSplits, LARGE_ISLAND_THRESHOLD, SPLIT_BATCH_SIZE, SolverSteps,
+};
 use crate::layers::{ObjectLayerPairFilter, ObjectVsBroadPhaseLayerFilter};
 use crate::settings::PhysicsSettings;
 use crate::world::PhysicsWorld;
@@ -51,20 +54,25 @@ pub enum StepPhase {
     /// Step listeners; the active body count is snapshotted first (bodies they wake get no
     /// gravity this step).
     StepListeners,
+    /// Collects the constraints to solve (enabled, with an awake and a dynamic body) and wakes
+    /// their sleeping dynamic bodies.
+    DetermineActiveConstraints,
     /// Gravity, forces, gyroscopic torque, damping and velocity limits of dynamic bodies that
     /// were active at the start of the step (batches of 64).
     ApplyGravity,
     /// Broadphase pairs of the active bodies (batches of 16) and their narrow phase: contact
-    /// cache reuse, manifolds, contact constraints. One dirty broadphase tree is rebuilt
-    /// alongside. Bodies woken by contacts are processed in another round.
+    /// cache reuse, manifolds, contact constraints. One dirty broadphase tree is rebuilt and the
+    /// constraints set up their velocity constraints alongside. Bodies woken by contacts are
+    /// processed in another round.
     FindCollisions,
     /// Swaps in the rebuilt broadphase tree.
     BroadPhaseFinalize,
-    /// Links the dynamic bodies of every contact (lock-free union-find) and groups bodies and
-    /// contacts into islands, the ones with most contacts first.
+    /// Links the dynamic bodies of every constraint and contact (lock-free union-find) and groups
+    /// bodies, constraints and contacts into islands, the ones with most items first.
     BuildIslands,
-    /// Per island: sorts the contacts, warm starts them and runs the velocity iterations. Large
-    /// islands are split into groups of contacts that share no body and solve in parallel.
+    /// Per island: sorts the constraints (by priority) and the contacts, warm starts them and runs
+    /// the velocity iterations, constraints before contacts. Large islands are split into groups
+    /// that share no body and solve in parallel.
     SolveVelocityConstraints,
     /// Clamps velocities and moves the active bodies (batches of 64); fast linear cast bodies
     /// are only rotated and left for continuous collision detection.
@@ -75,7 +83,7 @@ pub enum StepPhase {
     ResolveCcdContacts,
     /// Swaps the contact cache and reports contacts that were not seen again.
     ContactRemovedCallbacks,
-    /// Per island: position iterations, new bounds, and in the last collision step the sleep
+    /// Per island: position iterations (constraints, then contacts), new bounds, and in the last collision step the sleep
     /// test (an island sleeps when all its bodies can); then the broadphase gets the bounds.
     SolvePositionConstraints,
     /// Sub-stepped XPBD update of every awake soft body (one body per task, sorted by id), then
@@ -84,8 +92,9 @@ pub enum StepPhase {
 }
 
 /// The fixed phase list of a collision step.
-pub const STEP_PHASES: [StepPhase; 12] = [
+pub const STEP_PHASES: [StepPhase; 13] = [
     StepPhase::StepListeners,
+    StepPhase::DetermineActiveConstraints,
     StepPhase::ApplyGravity,
     StepPhase::FindCollisions,
     StepPhase::BroadPhaseFinalize,
@@ -150,7 +159,7 @@ impl FindCollisions<'_> {
 #[derive(Default)]
 pub(crate) struct StepBuffers {
     batches: Vec<NarrowPhaseBatch>,
-    to_activate: Vec<BodyId>,
+    pub(crate) to_activate: Vec<BodyId>,
     islands: IslandBuilder,
     splits: Vec<IslandSplits>,
     split_masks: Vec<AtomicU32>,
@@ -204,6 +213,11 @@ pub(crate) struct StepContext {
     pub broad_phase_update: Option<UpdateState>,
 }
 
+/// Constraints plus contacts of an island.
+fn island_size(island: &Island) -> usize {
+    island.constraints.len() + island.contacts.len()
+}
+
 /// Number of islands that the large island splitter splits (they come first).
 fn num_large_islands(islands: &IslandBuilder, settings: &PhysicsSettings) -> usize {
     if !settings.use_large_island_splitter {
@@ -212,17 +226,32 @@ fn num_large_islands(islands: &IslandBuilder, settings: &PhysicsSettings) -> usi
     islands
         .islands
         .iter()
-        .take_while(|i| i.contacts.len() >= LARGE_ISLAND_THRESHOLD)
+        .take_while(|i| island_size(i) >= LARGE_ISLAND_THRESHOLD)
         .count()
 }
 
-/// Runs `f` on every split of a large island: the parallel splits batch by batch on all
-/// threads, then the non-parallel split.
-fn for_each_split_batch(splits: &IslandSplits, f: impl Fn(&[u32]) + Sync + Send) {
+/// Runs `f(constraints, contacts)` on every split of a large island: the parallel splits in
+/// batches of items (constraints first) on all threads, then the non-parallel split.
+fn for_each_split_batch(splits: &IslandSplits, f: impl Fn(&[u32], &[u32]) + Sync + Send) {
     for s in 0..splits.num_parallel_splits() {
-        splits.split(s).par_chunks(SPLIT_BATCH_SIZE).for_each(&f);
+        let (constraints, contacts) = splits.split(s);
+        let n = constraints.len() + contacts.len();
+        (0..n.div_ceil(SPLIT_BATCH_SIZE))
+            .into_par_iter()
+            .for_each(|batch| {
+                let (start, end) = (
+                    batch * SPLIT_BATCH_SIZE,
+                    ((batch + 1) * SPLIT_BATCH_SIZE).min(n),
+                );
+                let nc = constraints.len();
+                f(
+                    &constraints[start.min(nc)..end.min(nc)],
+                    &contacts[start.max(nc) - nc..end.max(nc) - nc],
+                );
+            });
     }
-    f(splits.split(splits.num_parallel_splits()));
+    let (constraints, contacts) = splits.split(splits.num_parallel_splits());
+    f(constraints, contacts);
 }
 
 impl PhysicsWorld {
@@ -279,6 +308,7 @@ impl PhysicsWorld {
     fn run_phase(&mut self, phase: StepPhase, ctx: &mut StepContext) {
         match phase {
             StepPhase::StepListeners => self.phase_step_listeners(ctx),
+            StepPhase::DetermineActiveConstraints => self.determine_active_constraints(),
             StepPhase::ApplyGravity => self.phase_apply_gravity(ctx),
             StepPhase::FindCollisions => self.phase_find_collisions(ctx),
             StepPhase::BroadPhaseFinalize => {
@@ -357,6 +387,7 @@ impl PhysicsWorld {
         );
         let mut used = 0;
         let mut read = 0;
+        let mut constraints_set_up = false;
         // Contacts wake sleeping bodies; their pairs are found in the next round.
         loop {
             let end = self.bodies.active_bodies().len();
@@ -390,9 +421,19 @@ impl PhysicsWorld {
                     .for_each(|(batch, ids)| find.run(batch, ids));
             };
             if ctx.broad_phase_update.is_none() {
-                // The tree rebuild only reads, so it runs beside the narrow phase.
-                let (state, ()) =
-                    rayon::join(|| find.broad_phase.update_prepare(find.bodies), run_batches);
+                // The tree rebuild and the constraint setup only read the bodies, so they run
+                // beside the narrow phase.
+                let constraints = &mut self.constraints;
+                let ((state, ()), ()) = rayon::join(
+                    || {
+                        rayon::join(
+                            || find.broad_phase.update_prepare(find.bodies),
+                            || setup_velocity_constraints(constraints, find.bodies, ctx.dt),
+                        )
+                    },
+                    run_batches,
+                );
+                constraints_set_up = true;
                 ctx.broad_phase_update = Some(state);
             } else {
                 run_batches();
@@ -406,6 +447,9 @@ impl PhysicsWorld {
             used += n;
             read = end;
         }
+        if !constraints_set_up {
+            setup_velocity_constraints(&mut self.constraints, &self.bodies, ctx.dt);
+        }
         let batches = &mut self.buffers.batches[..used];
         self.contacts.merge(batches, |b| &b.contacts);
         batches.iter_mut().for_each(|b| b.contacts.clear());
@@ -416,6 +460,17 @@ impl PhysicsWorld {
         let bodies = &self.bodies;
         islands.prepare(bodies.active_bodies().len());
         let active_index = |i: u32| bodies.get_by_index(i).unwrap().index_in_active_bodies();
+        let dynamic_active_index = |id: BodyId| {
+            let b = bodies.get(id).filter(|b| b.is_dynamic())?;
+            Some(b.index_in_active_bodies())
+        };
+        islands.link_constraints(self.constraints.active_positions(), |&i| {
+            let c = self.constraints.at(i);
+            (
+                dynamic_active_index(c.body1()),
+                dynamic_active_index(c.body2()),
+            )
+        });
         islands.link_contacts(&self.contacts.constraints, |c| {
             let (a, b) = dynamic_bodies(c);
             (a.map(active_index), b.map(active_index))
@@ -433,12 +488,13 @@ impl PhysicsWorld {
 
     fn phase_solve_velocity(&mut self, ctx: &mut StepContext) {
         let settings = self.settings;
-        let ratio = ctx.warm_start_ratio;
+        let (dt, ratio) = (ctx.dt, ctx.warm_start_ratio);
         let num_large = num_large_islands(&self.buffers.islands, &settings);
         let (slots, active) = self.bodies.slots_and_active();
         let num_active = active.len();
         let bodies = BodySlots::new(slots);
         let constraints = DisjointSlice::new(&mut self.contacts.constraints);
+        let joints = ConstraintSolver::new(&mut self.constraints, bodies);
         let StepBuffers {
             islands,
             splits,
@@ -447,9 +503,11 @@ impl PhysicsWorld {
         } = &mut self.buffers;
         let IslandBuilder {
             islands,
+            constraint_islands,
             contact_islands,
             ..
         } = islands;
+        let joint_lists = DisjointSlice::new(constraint_islands);
         let contact_lists = DisjointSlice::new(contact_islands);
         if num_large > 0 {
             split_masks.resize_with(num_active.max(split_masks.len()), Default::default);
@@ -459,11 +517,30 @@ impl PhysicsWorld {
             splits.resize_with(num_large, Default::default);
         }
         let masks = &split_masks[..];
-        let num_solved = islands
-            .iter()
-            .take_while(|i| !i.contacts.is_empty())
-            .count();
+        let num_solved = islands.iter().take_while(|i| island_size(i) > 0).count();
         let (large, small) = islands[..num_solved].split_at_mut(num_large);
+        // Sorts the constraints and contacts of an island (for a deterministic solve order) and
+        // counts its velocity and position steps.
+        let prepare = |island: &mut Island| {
+            // SAFETY: islands own disjoint ranges of the constraint and contact lists.
+            let (island_joints, contacts) = unsafe {
+                (
+                    joint_lists.slice_mut(
+                        island.constraints.start as usize..island.constraints.end as usize,
+                    ),
+                    contact_lists
+                        .slice_mut(island.contacts.start as usize..island.contacts.end as usize),
+                )
+            };
+            joints.sort(island_joints);
+            sort_contacts(constraints, contacts);
+            let mut steps = SolverSteps::default();
+            joints.add_steps(island_joints, &mut steps);
+            solver_steps(constraints, bodies, contacts, &mut steps);
+            let (num_velocity, num_position) = steps.finalize(&settings);
+            island.num_position_steps = num_position;
+            (&*island_joints, &*contacts, num_velocity)
+        };
         rayon::join(
             || {
                 large
@@ -471,28 +548,30 @@ impl PhysicsWorld {
                     .zip(splits[..num_large].par_iter_mut())
                     .with_max_len(1)
                     .for_each(|(island, split)| {
-                        let range = island.contacts.start as usize..island.contacts.end as usize;
-                        // SAFETY: islands own disjoint ranges of the contact list.
-                        let contacts = unsafe { contact_lists.slice_mut(range) };
-                        sort_contacts(constraints, contacts);
+                        let (island_joints, contacts, num_velocity) = prepare(island);
                         let active_index = |i: u32| {
                             // SAFETY: only reads the active index, which nothing writes now.
                             unsafe { bodies.get(i) }.index_in_active_bodies()
                         };
-                        split.build(contacts, masks, |c| {
-                            // SAFETY: only reads; this island owns the constraint.
-                            let (a, b) = dynamic_bodies(unsafe { constraints.get(c as usize) });
-                            (a.map(active_index), b.map(active_index))
-                        });
-                        let (num_velocity, num_position) =
-                            solver_steps(constraints, bodies, contacts, &settings);
-                        island.num_position_steps = num_position;
+                        split.build(
+                            island_joints,
+                            contacts,
+                            masks,
+                            |c| joints.dynamic_bodies(c),
+                            |c| {
+                                // SAFETY: only reads; this island owns the constraint.
+                                let (a, b) = dynamic_bodies(unsafe { constraints.get(c as usize) });
+                                (a.map(active_index), b.map(active_index))
+                            },
+                        );
                         // Iteration 0 warm starts; split solving never stops early.
                         for iteration in 0..=num_velocity {
-                            for_each_split_batch(split, |batch| {
+                            for_each_split_batch(split, |batch_joints, batch| {
                                 if iteration == 0 {
+                                    joints.warm_start(batch_joints, ratio);
                                     warm_start(constraints, bodies, batch, ratio);
                                 } else {
+                                    joints.solve_velocity(batch_joints, dt);
                                     solve_velocity(constraints, bodies, batch);
                                 }
                             });
@@ -501,16 +580,12 @@ impl PhysicsWorld {
             },
             || {
                 small.par_iter_mut().with_max_len(1).for_each(|island| {
-                    let range = island.contacts.start as usize..island.contacts.end as usize;
-                    // SAFETY: islands own disjoint ranges of the contact list.
-                    let contacts = unsafe { contact_lists.slice_mut(range) };
-                    sort_contacts(constraints, contacts);
-                    let (num_velocity, num_position) =
-                        solver_steps(constraints, bodies, contacts, &settings);
-                    island.num_position_steps = num_position;
+                    let (island_joints, contacts, num_velocity) = prepare(island);
+                    joints.warm_start(island_joints, ratio);
                     warm_start(constraints, bodies, contacts, ratio);
                     for _ in 0..num_velocity {
-                        if !solve_velocity(constraints, bodies, contacts) {
+                        let applied = joints.solve_velocity(island_joints, dt);
+                        if !(solve_velocity(constraints, bodies, contacts) | applied) {
                             break;
                         }
                     }
@@ -578,14 +653,18 @@ impl PhysicsWorld {
         let (constraints, manifolds) = self.contacts.constraints_and_manifolds();
         let constraints = DisjointSlice::new(constraints);
         let bodies = BodySlots::new(self.bodies.slots_mut());
+        let joints = ConstraintSolver::new(&mut self.constraints, bodies);
+        let baumgarte = settings.baumgarte;
         let IslandBuilder {
             islands,
             body_islands,
+            constraint_islands,
             contact_islands,
             ..
         } = &mut self.buffers.islands;
         let splits = &self.buffers.splits;
         let body_islands = &body_islands[..];
+        let constraint_islands = &constraint_islands[..];
         let contact_islands = &contact_islands[..];
         islands
             .par_iter_mut()
@@ -593,17 +672,23 @@ impl PhysicsWorld {
             // One island per task: the big ones come first and must not end up in one task.
             .with_max_len(1)
             .for_each(|(index, island)| {
+                let island_joints = &constraint_islands
+                    [island.constraints.start as usize..island.constraints.end as usize];
                 let contacts =
                     &contact_islands[island.contacts.start as usize..island.contacts.end as usize];
                 if index < num_large {
                     for _ in 0..island.num_position_steps {
-                        for_each_split_batch(&splits[index], |batch| {
+                        for_each_split_batch(&splits[index], |batch_joints, batch| {
+                            joints.solve_position(batch_joints, dt, baumgarte);
                             solve_position(constraints, bodies, manifolds, batch, &settings);
                         });
                     }
-                } else if !contacts.is_empty() {
+                } else if island_size(island) > 0 {
                     for _ in 0..island.num_position_steps {
-                        if !solve_position(constraints, bodies, manifolds, contacts, &settings) {
+                        let moved = joints.solve_position(island_joints, dt, baumgarte);
+                        if !(solve_position(constraints, bodies, manifolds, contacts, &settings)
+                            | moved)
+                        {
                             break;
                         }
                     }
