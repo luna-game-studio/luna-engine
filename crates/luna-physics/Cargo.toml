@@ -18,3 +18,8 @@ object-layer-u32 = []
 glam = "0.34"
 rayon.workspace = true
 libm = { version = "0.2", optional = true }
+
+# Exports the golden-state scene's frame hashes from a wasm32 build.
+[[example]]
+name = "golden_state"
+crate-type = ["cdylib"]
