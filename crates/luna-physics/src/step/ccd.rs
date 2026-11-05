@@ -19,7 +19,7 @@ use crate::collision::{
 };
 use crate::contact::constraint::{AxisPart, DYNAMIC, KINEMATIC, STATIC, Velocities, motion_code};
 use crate::contact::{ContactConstraintManager, ContactManifold, ContactSettings, ValidateResult};
-use crate::debug::{Color, DebugDrawRecorder, DebugRenderer, draw_shape};
+use crate::debug::{Color, DebugDrawRecorder, DebugRenderer, draw_shape, with_query_draw};
 use crate::geometry::ray::{RayInvDirection, ray_aabox};
 use crate::layers::{DefaultBroadPhaseLayerFilter, DefaultObjectLayerFilter};
 use crate::math::{Affine3A, Mat3A, RVec3, Vec3A, is_near_zero, to_rvec3, to_vec3a};
@@ -126,7 +126,7 @@ impl CcdBuffers {
 fn draw_body_shape(r: &mut dyn DebugRenderer, body: &Body, offset: Vec3A, color: Color) {
     let mut com = body.center_of_mass_transform();
     com.translation += offset;
-    draw_shape(r, body.shape(), &com, Vec3A::ONE, color, false, true);
+    draw_shape(r, body.shape(), &com, Vec3A::ONE, color, false, false, true);
 }
 
 /// How far a body moves this step after integration: swept bodies have not moved yet.
@@ -551,7 +551,8 @@ impl PhysicsWorld {
                 draw_body_shape(r, body, c.delta_position, Color::RED);
             }
         }
-        let draw_manifolds = step_draw.contact_point || step_draw.supporting_faces;
+        let draw_manifolds =
+            step_draw.contact_point || step_draw.supporting_faces || step_draw.height_field_walk;
         if draw_manifolds {
             ccd.draws.resize_with(ccd.bodies.len(), Default::default);
         }
@@ -567,7 +568,7 @@ impl PhysicsWorld {
         };
         let ccd_index = |b: &Body| lookup.ccd_index(b);
 
-        let sweep = |ccd: &mut CcdBody, draw: Option<&mut DebugDrawRecorder>| {
+        let sweep = |ccd: &mut CcdBody, mut draw: Option<&mut DebugDrawRecorder>| {
             let body = bodies.get(ccd.body_id1).expect("swept body exists");
             let delta_position = ccd.delta_position;
             let base_offset = body.center_of_mass_position();
@@ -602,15 +603,21 @@ impl PhysicsWorld {
                 sim_shape_filter,
                 early_out: BroadPhaseShapeCastResult::INITIAL_EARLY_OUT_FRACTION,
             };
-            broad_phase.cast_aabox(
-                &AABoxCast {
-                    aabox: world_bounds,
-                    direction: delta_position,
-                },
-                &mut collector,
-                &DefaultBroadPhaseLayerFilter::new(obj_vs_bp, body.object_layer()),
-                &DefaultObjectLayerFilter::new(pair_filter, body.object_layer()),
-            );
+            let walks = step_draw.height_field_walk;
+            let ((), mut drawn) = with_query_draw(walks, step_draw, base_offset, || {
+                broad_phase.cast_aabox(
+                    &AABoxCast {
+                        aabox: world_bounds,
+                        direction: delta_position,
+                    },
+                    &mut collector,
+                    &DefaultBroadPhaseLayerFilter::new(obj_vs_bp, body.object_layer()),
+                    &DefaultObjectLayerFilter::new(pair_filter, body.object_layer()),
+                )
+            });
+            if let Some(r) = draw.as_deref_mut() {
+                r.backend.append(&mut drawn);
+            }
             if ccd.fraction_plus_slop < 1.0 {
                 let hit = result.expect("a hit was recorded");
                 let mut manifold = Box::new(ContactManifold {

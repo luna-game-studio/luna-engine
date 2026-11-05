@@ -143,7 +143,6 @@
 
 | 缺口 | 来源 | 负责 |
 |---|---|---|
-| 物理调试绘制缺 Jolt 的 `MeshShape::sDrawTriangleGroups`、`Shape::sDrawSubmergedVolumes`，以及内部边移除收集器和高度场遍历的编译期调试绘制 | #53 | #56 |
 | ObjectStream 只能写读 `GroupFilterTable` 一种碰撞组过滤器，其他类型不能注册（`GroupFilter` 没有 `Any`）；用户约束类没有对照 Jolt 验证 | #51 | #55 |
 | 损坏的凸包、Mesh、HeightField 数据恢复后首次使用会 panic；恢复的载具设置不校验车轮索引越界 | #42 #51 | #55 |
 

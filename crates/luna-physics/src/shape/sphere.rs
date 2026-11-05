@@ -4,10 +4,11 @@ use crate::collision::{
     BackFaceMode, CastRayCollector, CollidePointCollector, CollidePointResult, RayCast,
     RayCastResult, RayCastSettings, ShapeFilter,
 };
+use crate::debug::{CastShadow, Color, DrawMode};
 use crate::geometry::AABox;
 use crate::geometry::ray::{ray_sphere, ray_sphere_min_max};
 use crate::material::MaterialRef;
-use crate::math::{Affine3A, PI, Quat, Vec3A};
+use crate::math::{Affine3A, PI, Quat, Vec3A, normalized_perpendicular, to_rvec3};
 use crate::shape::convex::{ConvexCommon, convex_density, convex_shape_common};
 use crate::shape::{
     ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats,
@@ -240,8 +241,26 @@ impl Shape for SphereShape {
             let h = radius - distance;
             let volume = (PI / 3.0) * h * h * (3.0 * radius - h);
             let z = 0.75 * (2.0 * radius - h) * (2.0 * radius - h) / (3.0 * radius - h);
+            // Where the sphere cuts the surface.
+            crate::debug::query_draw(crate::shape::submerged_volume::draws, |r, base| {
+                let normal = surface.normal();
+                let circle_center = base + to_rvec3(center - distance * normal);
+                let circle_radius = (radius * radius - distance * distance).sqrt();
+                r.draw_pie(
+                    circle_center,
+                    circle_radius,
+                    normal,
+                    normalized_perpendicular(normal),
+                    -PI,
+                    PI,
+                    Color::GREEN,
+                    CastShadow::Off,
+                    DrawMode::Solid,
+                );
+            });
             (volume, center - z * surface.normal())
         };
+        crate::shape::submerged_volume::draw_center_of_buoyancy(center_of_buoyancy);
         crate::shape::SubmergedVolume {
             total_volume,
             submerged_volume,

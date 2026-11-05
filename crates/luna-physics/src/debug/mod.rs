@@ -45,6 +45,7 @@ pub use skeleton::SkeletonPoseDrawSettings;
 pub use states::StateDrawer;
 pub(crate) use states::{BUILDER_DRAW_SCALE, BuilderStates};
 pub use step::{DebugDrawList, DebugDrawRecorder, StepDrawSettings};
+pub(crate) use step::{query_draw, query_draws, with_query_draw};
 
 use crate::geometry::{AABox, OrientedBox, Plane};
 use crate::math::{
@@ -379,8 +380,8 @@ pub(crate) enum CacheKey {
     SwingPyramid([u32; 4]),
     Pie(u32),
     TaperedCylinder([u32; 4]),
-    /// A shape's triangles by the shape's address, colored by material or not.
-    Shape(usize, bool),
+    /// A shape's triangles by the shape's address and how they are colored.
+    Shape(usize, shapes::TriangleColors),
 }
 
 struct GeometryEntry {

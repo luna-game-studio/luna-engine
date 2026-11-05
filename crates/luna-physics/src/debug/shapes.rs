@@ -55,11 +55,13 @@ fn draw_mode(wireframe: bool) -> DrawMode {
 }
 
 /// Draws `shape` scaled by `scale` and placed by its center of mass transform `com`. With
-/// `use_material_colors` the shape's materials give the color instead of `color`.
+/// `use_material_colors` the shape's materials give the color instead of `color`; with
+/// `triangle_groups` every leaf of a mesh's tree gets a color of its own.
 ///
 /// Primitives use the renderer's standard geometries; convex hulls, meshes, height fields and
 /// user shapes draw a batch of their triangles, made once and kept in the renderer's cache while
 /// the shape is drawn every frame. Soft bodies draw their current triangles.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_shape(
     r: &mut dyn DebugRenderer,
     shape: &ShapeRef,
@@ -67,6 +69,7 @@ pub fn draw_shape(
     scale: Vec3A,
     color: Color,
     use_material_colors: bool,
+    triangle_groups: bool,
     wireframe: bool,
 ) {
     let s: &dyn Shape = &**shape;
@@ -131,7 +134,10 @@ pub fn draw_shape(
         }
         ShapeSubType::TaperedCapsule => {
             let t = s.downcast_ref::<TaperedCapsuleShape>().unwrap();
-            let key = CacheKey::Shape(Arc::as_ptr(shape) as *const () as usize, false);
+            let key = CacheKey::Shape(
+                Arc::as_ptr(shape) as *const () as usize,
+                TriangleColors::White,
+            );
             let geometry = match r.geometry_cache().get(key) {
                 Some(g) => g,
                 None => {
@@ -205,6 +211,7 @@ pub fn draw_shape(
                 rt.transform_scale(scale),
                 color,
                 use_material_colors,
+                triangle_groups,
                 wireframe,
             );
         }
@@ -217,6 +224,7 @@ pub fn draw_shape(
                 scale * sc.scale(),
                 color,
                 use_material_colors,
+                triangle_groups,
                 wireframe,
             );
         }
@@ -230,6 +238,7 @@ pub fn draw_shape(
                 scale,
                 color,
                 use_material_colors,
+                triangle_groups,
                 wireframe,
             );
         }
@@ -262,12 +271,32 @@ pub fn draw_shape(
                     sub.transform_scale(scale),
                     color,
                     use_material_colors,
+                    triangle_groups,
                     wireframe,
                 );
             }
         }
-        _ => draw_triangles(r, shape, com, scale, color, use_material_colors, mode),
+        ShapeSubType::Mesh if triangle_groups => {
+            draw_triangles(r, shape, com, scale, color, TriangleColors::Groups, mode)
+        }
+        _ => {
+            let colors = if use_material_colors {
+                TriangleColors::Materials
+            } else {
+                TriangleColors::White
+            };
+            draw_triangles(r, shape, com, scale, color, colors, mode)
+        }
     }
+}
+
+/// Where the triangles of a cached shape batch get their colors.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum TriangleColors {
+    White,
+    Materials,
+    /// A distinct color per leaf of a mesh's tree.
+    Groups,
 }
 
 /// Draws the shape's triangles as one cached batch (convex hulls, meshes, height fields, user
@@ -278,33 +307,44 @@ fn draw_triangles(
     com: &Affine3A,
     scale: Vec3A,
     color: Color,
-    use_material_colors: bool,
+    colors: TriangleColors,
     mode: DrawMode,
 ) {
-    let key = CacheKey::Shape(
-        Arc::as_ptr(shape) as *const () as usize,
-        use_material_colors,
-    );
+    let key = CacheKey::Shape(Arc::as_ptr(shape) as *const () as usize, colors);
     let geometry = match r.geometry_cache().get(key) {
         Some(g) => g,
         None => {
             let mut triangles = Vec::new();
-            let mut sink = |t: &[Vec3A; 3], m: &crate::material::MaterialRef| {
-                let c = if use_material_colors {
-                    Color::from_array(m.debug_color())
-                } else {
-                    Color::WHITE
+            if let Some(mesh) = shape.downcast_ref::<MeshShape>()
+                && colors == TriangleColors::Groups
+            {
+                mesh.walk_triangles(
+                    SubShapeIdCreator::new(),
+                    &mut GroupVisitor {
+                        mesh,
+                        triangles: &mut triangles,
+                        group: None,
+                        color: 0,
+                    },
+                );
+            } else {
+                let mut sink = |t: &[Vec3A; 3], m: &crate::material::MaterialRef| {
+                    let c = if colors == TriangleColors::Materials {
+                        Color::from_array(m.debug_color())
+                    } else {
+                        Color::WHITE
+                    };
+                    triangles.push(DebugTriangle::new(t[0], t[1], t[2], c));
+                    ControlFlow::Continue(())
                 };
-                triangles.push(DebugTriangle::new(t[0], t[1], t[2], c));
-                ControlFlow::Continue(())
-            };
-            shape.get_triangles(
-                &AABox::biggest(),
-                Vec3A::ZERO,
-                Quat::IDENTITY,
-                Vec3A::ONE,
-                &mut sink,
-            );
+                shape.get_triangles(
+                    &AABox::biggest(),
+                    Vec3A::ZERO,
+                    Quat::IDENTITY,
+                    Vec3A::ONE,
+                    &mut sink,
+                );
+            }
             let g = (!triangles.is_empty()).then(|| {
                 let batch = r.create_triangle_batch(&triangles);
                 Arc::new(Geometry::from_batch(batch, shape.local_bounds()))
@@ -321,12 +361,38 @@ fn draw_triangles(
         CullMode::CullBackFace
     };
     let m = *com * scale_matrix(scale);
-    let c = if use_material_colors {
+    let c = if colors == TriangleColors::Materials {
         Color::WHITE
     } else {
         color
     };
     r.draw_geometry_placed(&m, c, &geometry, cull, CastShadow::On, mode);
+}
+
+/// Collects a mesh's triangles, the next distinct color whenever the walk enters another leaf.
+struct GroupVisitor<'a> {
+    mesh: &'a MeshShape,
+    triangles: &'a mut Vec<DebugTriangle>,
+    group: Option<usize>,
+    color: u32,
+}
+
+impl TriangleVisitor for GroupVisitor<'_> {
+    fn test_bounds(&self, _: &Bounds4) -> Vec4 {
+        Vec4::ZERO
+    }
+    fn visit_triangle(&mut self, [v0, v1, v2]: [Vec3A; 3], _: u8, id: SubShapeId) {
+        let group = self.mesh.leaf_of(id);
+        if self.group.is_some_and(|g| g != group) {
+            self.color += 1;
+        }
+        self.group = Some(group);
+        let c = Color::distinct(self.color);
+        self.triangles.push(DebugTriangle::new(v0, v1, v2, c));
+    }
+    fn should_abort(&self) -> bool {
+        false
+    }
 }
 
 fn flip_x_if_inside_out(scale: Vec3A) -> Vec3A {

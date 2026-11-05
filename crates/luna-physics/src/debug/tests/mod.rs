@@ -493,6 +493,62 @@ fn triangle_outlines_show_active_mesh_edges_and_face_outlines_the_hull_faces() {
     ));
 }
 
+#[test]
+fn mesh_triangle_groups_color_each_leaf_of_the_tree_on_its_own() {
+    use crate::geometry::IndexedTriangle;
+    use crate::shape::MeshShapeSettings;
+    let mut c = Ctx::default();
+    // A 4 x 4 grid of quads, 32 triangles, at most 4 per leaf.
+    let vertices = (0..25)
+        .map(|i| Vec3::new((i % 5) as f32, 0.0, (i / 5) as f32))
+        .collect();
+    let triangles = (0..16)
+        .flat_map(|q| {
+            let i = q % 4 + 5 * (q / 4);
+            [
+                IndexedTriangle::new(i, i + 5, i + 1),
+                IndexedTriangle::new(i + 1, i + 5, i + 6),
+            ]
+        })
+        .collect();
+    let mut settings = MeshShapeSettings::new(vertices, triangles, Vec::new());
+    settings.max_triangles_per_leaf = 4;
+    c.create_shape_body(
+        settings.create().unwrap(),
+        Vec3A::ZERO,
+        Quat::IDENTITY,
+        MotionType::Static,
+        MotionQuality::Discrete,
+        layers::NON_MOVING,
+        Activation::DontActivate,
+    );
+    let mut s = BodyDrawSettings {
+        draw_shape_color: ShapeColor::MaterialColor,
+        ..Default::default()
+    };
+    let colors = |s: &BodyDrawSettings| {
+        let mut r = simple();
+        c.w.draw_bodies(s, &mut r, None);
+        assert_eq!(r.backend.triangles.len(), 32);
+        let mut count = HashMap::new();
+        for t in &r.backend.triangles {
+            *count.entry(t.1.to_array()).or_insert(0) += 1;
+        }
+        count
+    };
+    // One material, one color.
+    assert_eq!(colors(&s).len(), 1);
+    s.draw_mesh_triangle_groups = true;
+    let groups = colors(&s);
+    let expected: HashMap<_, _> = (0..8)
+        .map(|i| ((Color::distinct(i) * Color::WHITE).to_array(), 4))
+        .collect();
+    assert_eq!(groups, expected);
+    // Turned off again, the cached geometry of the other mode is not used.
+    s.draw_mesh_triangle_groups = false;
+    assert_eq!(colors(&s).len(), 1);
+}
+
 fn nothing_drawn_without(s: BodyDrawSettings, c: &Ctx) -> bool {
     let mut r = simple();
     c.w.draw_bodies(&s, &mut r, None);
