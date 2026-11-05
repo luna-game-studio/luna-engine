@@ -4,7 +4,7 @@
 //! are written once: an [`ObjectToIdMap`] gives each one an id on save, and the restore side
 //! rebuilds the same sharing from an [`IdToObjectMap`]. Polymorphic objects are written with a
 //! type name and restored through a registry (`register_*_type`), so applications can add their
-//! own materials, group filters and paths. The format is little endian and only meant to be
+//! own materials, group filters, paths, vehicle controllers and constraints. The format is little endian and only meant to be
 //! read by the same version of this crate.
 
 use std::collections::HashMap;
@@ -16,6 +16,10 @@ use crate::layers::{GroupFilter, GroupFilterTable};
 use crate::material::{MaterialRef, PhysicsMaterial, PhysicsMaterialSimple, default_material};
 use crate::math::Vec3A;
 use crate::stream::{StreamIn, StreamOut};
+use crate::vehicle::{
+    MotorcycleControllerSettings, TrackedVehicleControllerSettings, VehicleControllerSettings,
+    WheeledVehicleControllerSettings,
+};
 
 /// Why restoring failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,6 +212,26 @@ static PATHS: Registry<dyn PathConstraintPath> = Registry {
     }),
 };
 
+static VEHICLE_CONTROLLERS: Registry<dyn VehicleControllerSettings> = Registry {
+    map: LazyLock::new(|| {
+        use crate::vehicle::serialize::restore_controller;
+        let mut m = HashMap::new();
+        m.insert(
+            std::any::type_name::<WheeledVehicleControllerSettings>(),
+            restore_controller::<WheeledVehicleControllerSettings> as RestoreFn<_>,
+        );
+        m.insert(
+            std::any::type_name::<MotorcycleControllerSettings>(),
+            restore_controller::<MotorcycleControllerSettings>,
+        );
+        m.insert(
+            std::any::type_name::<TrackedVehicleControllerSettings>(),
+            restore_controller::<TrackedVehicleControllerSettings>,
+        );
+        RwLock::new(m)
+    }),
+};
+
 fn restore_material_simple(inp: &mut dyn StreamIn) -> Result<MaterialRef, RestoreError> {
     let debug_name: String = inp.read_value();
     let debug_color: [u8; 4] = inp.read_value();
@@ -248,6 +272,26 @@ pub fn register_path_type<P: PathConstraintPath + 'static>(
     restore: RestoreFn<dyn PathConstraintPath>,
 ) {
     PATHS.register(std::any::type_name::<P>(), restore);
+}
+
+/// Registers the restore function of vehicle controller settings type `C`.
+pub fn register_vehicle_controller_type<C: VehicleControllerSettings>(
+    restore: RestoreFn<dyn VehicleControllerSettings>,
+) {
+    VEHICLE_CONTROLLERS.register(std::any::type_name::<C>(), restore);
+}
+
+/// Writes vehicle controller settings: their type name, then their data.
+pub fn save_vehicle_controller(settings: &dyn VehicleControllerSettings, out: &mut dyn StreamOut) {
+    VEHICLE_CONTROLLERS.save(settings.type_name(), out, |out| {
+        settings.save_binary_state(out)
+    });
+}
+
+pub fn restore_vehicle_controller(
+    inp: &mut dyn StreamIn,
+) -> Result<Arc<dyn VehicleControllerSettings>, RestoreError> {
+    VEHICLE_CONTROLLERS.restore("vehicle controller", inp)
 }
 
 /// Writes a material: its type name, then its data.

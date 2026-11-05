@@ -49,6 +49,10 @@ impl VehicleControllerSettings for MotorcycleControllerSettings {
         assert_wheel_kinds(wheels, true);
         Box::new(MotorcycleController::new(self))
     }
+
+    fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(self);
+    }
 }
 
 /// A [`WheeledVehicleController`] (through `Deref`) whose lean spring keeps the bike upright,

@@ -59,6 +59,10 @@ impl VehicleControllerSettings for WheeledVehicleControllerSettings {
         assert_wheel_kinds(wheels, true);
         Box::new(WheeledVehicleController::new(self))
     }
+
+    fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
+        out.write(self);
+    }
 }
 
 /// The largest impulses (longitudinal, lateral) a tire can apply to the ground, from the

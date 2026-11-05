@@ -85,6 +85,25 @@ impl TwoBodyConstraintSettings for AnyConstraintSettings {
     }
 }
 
+impl StreamValue for ConstraintSettings {
+    fn write_to(&self, out: &mut dyn StreamOut) {
+        out.write(&self.enabled);
+        out.write(&self.constraint_priority);
+        out.write(&self.num_velocity_steps_override);
+        out.write(&self.num_position_steps_override);
+        out.write(&self.draw_constraint_size);
+        out.write(&self.user_data);
+    }
+    fn read_from(&mut self, inp: &mut dyn StreamIn) {
+        inp.read(&mut self.enabled);
+        inp.read(&mut self.constraint_priority);
+        inp.read(&mut self.num_velocity_steps_override);
+        inp.read(&mut self.num_position_steps_override);
+        inp.read(&mut self.draw_constraint_size);
+        inp.read(&mut self.user_data);
+    }
+}
+
 /// Writes or reads the same fields, so one function describes both directions.
 enum Rw<'a> {
     W(&'a mut dyn StreamOut),
@@ -118,15 +137,6 @@ impl Rw<'_> {
             }
         }
         Ok(())
-    }
-
-    fn common(&mut self, c: &mut ConstraintSettings) {
-        self.v(&mut c.enabled);
-        self.v(&mut c.constraint_priority);
-        self.v(&mut c.num_velocity_steps_override);
-        self.v(&mut c.num_position_steps_override);
-        self.v(&mut c.draw_constraint_size);
-        self.v(&mut c.user_data);
     }
 
     fn space(&mut self, s: &mut ConstraintSpace) -> Result<(), RestoreError> {
@@ -385,7 +395,7 @@ impl AnyConstraintSettings {
         out.write(&(self.sub_type() as u8));
         let mut s = self.clone();
         let mut rw = Rw::W(out);
-        rw.common(s.common_mut());
+        rw.v(s.common_mut());
         fields(&mut s, &mut rw).expect("writing cannot fail");
     }
 
@@ -430,7 +440,7 @@ impl AnyConstraintSettings {
             _ => return Err(RestoreError::new("Unsupported constraint type")),
         };
         let mut rw = Rw::R(inp);
-        rw.common(s.common_mut());
+        rw.v(s.common_mut());
         fields(&mut s, &mut rw)?;
         if inp.is_failed() {
             return Err(RestoreError::new("Failed to restore constraint settings"));

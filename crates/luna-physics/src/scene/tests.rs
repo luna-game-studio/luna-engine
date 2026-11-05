@@ -10,8 +10,8 @@ use crate::layers::tests::{layers, test_layer_setup};
 use crate::layers::{CollisionGroup, GroupFilter, GroupFilterTable};
 use crate::math::{Quat, RVec3, to_rvec3};
 use crate::shape::{
-    BoxShape, CompoundShapeSettings, DecoratedShape, RotatedTranslatedShape, ScaledShape,
-    ShapeRef, ShapeSettings, SphereShape, StaticCompoundShapeSettings,
+    BoxShape, CompoundShapeSettings, DecoratedShape, RotatedTranslatedShape, ScaledShape, ShapeRef,
+    ShapeSettings, SphereShape, StaticCompoundShapeSettings,
 };
 use crate::soft_body::SoftBodySharedSettings;
 use crate::stream::StreamReader;
