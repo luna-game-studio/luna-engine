@@ -20,7 +20,7 @@ Resolves the map ticket "C API and scripting readiness". Requirements R7.1, R7.2
 | Area | Functions |
 |---|---|
 | App | `luna_app_create`, `luna_app_destroy`, `luna_app_update` |
-| Modules | `luna_module_list` (JSON, same as the `module.list` capability), `luna_module_enable`, `luna_module_disable`, `luna_module_begin`, `luna_module_end`; `luna_module_load_hot`, `luna_module_unload`, `luna_module_reload` follow once hot modules land in `luna-app` |
+| Modules | `luna_module_list` (JSON, same as the `module.list` capability), `luna_module_enable`, `luna_module_disable`, `luna_module_begin`, `luna_module_end`, `luna_module_load_hot` (path → module name), `luna_module_unload`, `luna_module_reload` |
 | Components | `luna_component_register` (JSON descriptor → id), `luna_component_id` (name → id), `luna_component_describe` (id → JSON descriptor) |
 | Entities | `luna_entity_spawn` (ids + packed bytes), `luna_entity_despawn`, `luna_entity_insert`, `luna_entity_remove`, `luna_entity_get` (pointer to component bytes, valid until the next structural change), `luna_entity_get_json` / `luna_entity_set_json` (through reflection) |
 | Queries | `luna_query_create(app, const LunaQueryDesc*)` (`LunaTerm {access, component}` array with `LUNA_ACCESS_ENTITY/READ/WRITE`, plus `with`/`without`/`changed` id arrays), `luna_query_for_each_chunk(app, query, cb, user)`, `luna_query_par_for_each_chunk`, `luna_query_destroy`; the callback `LunaChunkFn(user, const LunaChunk*, LunaCommands*)` gets `{len, entities, columns, column_count}` plus a `LunaCommands*` for deferred changes. A non-zero callback status stops further serial callbacks and is returned by the query call |

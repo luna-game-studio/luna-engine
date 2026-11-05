@@ -85,7 +85,9 @@ fn the_core_capabilities_are_in_the_catalog() {
             "ecs.spawn",
             "module.disable",
             "module.enable",
-            "module.list"
+            "module.list",
+            "module.load_hot",
+            "module.reload"
         ]
     );
 }
@@ -211,4 +213,25 @@ fn ecs_capabilities_report_bad_arguments() {
         app.invoke("ecs.get", json!({ "entity": dead.to_bits() })),
         Err(CapError::Failed(_))
     ));
+}
+
+mod common;
+
+#[test]
+fn hot_modules_can_be_loaded_and_reloaded_through_capabilities() {
+    let path = common::install("core_capabilities", common::Target::Wasm, "");
+    let mut app = App::new();
+    let loaded = app
+        .invoke("module.load_hot", json!({ "path": path.to_str().unwrap() }))
+        .unwrap();
+    assert_eq!(loaded, json!({ "name": "counter", "state": "enabled" }));
+    assert!(app.capabilities().get("counter.total").is_some());
+    let reloaded = app
+        .invoke("module.reload", json!({ "name": "counter" }))
+        .unwrap();
+    assert_eq!(reloaded, json!({ "name": "counter", "state": "enabled" }));
+    let err = app
+        .invoke("module.load_hot", json!({ "path": "no/such/module.wasm" }))
+        .unwrap_err();
+    assert!(err.to_string().contains("no/such/module.wasm"), "{err}");
 }

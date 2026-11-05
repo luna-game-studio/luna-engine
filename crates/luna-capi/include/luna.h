@@ -348,6 +348,29 @@ LunaStatus luna_module_enable(struct LunaApp *app, const char *name, size_t name
 // `app` must be a live App; `name` must point to `name_len` bytes.
 LunaStatus luna_module_disable(struct LunaApp *app, const char *name, size_t name_len);
 
+// Loads a hot module from a native library or `.wasm` file, enables it and writes its name
+// to `out_name`. World data registered by an earlier load of the same module is reused.
+//
+// # Safety
+// `app` must be a live App; `path` must point to `path_len` bytes; `out_name` must be valid.
+LunaStatus luna_module_load_hot(struct LunaApp *app,
+                                const char *path,
+                                size_t path_len,
+                                struct LunaBuf *out_name);
+
+// Unloads a module: its systems and capabilities go away (and a hot module's code), World
+// data stays.
+//
+// # Safety
+// `app` must be a live App; `name` must point to `name_len` bytes.
+LunaStatus luna_module_unload(struct LunaApp *app, const char *name, size_t name_len);
+
+// Unloads and loads a module again; a hot module picks up the current code from its file.
+//
+// # Safety
+// `app` must be a live App; `name` must point to `name_len` bytes.
+LunaStatus luna_module_reload(struct LunaApp *app, const char *name, size_t name_len);
+
 // Opens the C module `name`, creating and enabling it if it does not exist. Systems and
 // capabilities added until `luna_module_end` belong to it and are removed when it is disabled.
 // Fails if a module is already open or `name` belongs to a module not created here.

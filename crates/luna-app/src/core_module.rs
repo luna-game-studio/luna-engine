@@ -256,6 +256,52 @@ impl Module for CoreModule {
         )?;
         ctx.capability(
             CapabilityDesc {
+                title: "Load hot module".into(),
+                summary: "Loads a hot module from a native library or .wasm file and enables it.".into(),
+                description: "The module name is the file name without extension and `lib` prefix. Its systems \
+                              and capabilities appear right away; its components join the World by name. \
+                              `.wasm` files run sandboxed in the engine's wasm interpreter on every platform."
+                    .into(),
+                keywords: strings(&["module", "hot", "load", "plugin", "dll", "wasm", "dynamic"]),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "path": { "type": "string", "description": "Path of the .so/.dll/.dylib or .wasm file" } },
+                    "required": ["path"],
+                }),
+                output_schema: Some(state_schema()),
+                examples: vec![Example::new(json!({ "path": "modules/counter.wasm" }), "load the counter module")],
+                ..CapabilityDesc::new("module.load_hot", Effects::Mutating)
+            },
+            |app, args| {
+                let path = str_arg(&args, "path")?.to_string();
+                let name = app
+                    .load_hot_module(&path)
+                    .map_err(|e| CapError::Failed(format!("loading `{path}` failed: {e}")))?;
+                Ok(json!({ "name": name, "state": state_name(app.module_state(&name).unwrap()) }))
+            },
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Reload module".into(),
+                summary: "Disables and re-enables a module; a hot module picks up the new code from its file.".into(),
+                description: "World data is kept, so a reloaded hot module continues from the stored component \
+                              values. If the new code changes a component's layout the reload fails and the \
+                              module stays disabled."
+                    .into(),
+                keywords: strings(&["module", "reload", "hot reload", "restart", "update code"]),
+                input_schema: name_schema(),
+                output_schema: Some(state_schema()),
+                examples: vec![Example::new(json!({ "name": "luna.renderer" }), "restart the renderer")],
+                ..CapabilityDesc::new("module.reload", Effects::Mutating)
+            },
+            |app, args| {
+                let name = str_arg(&args, "name")?;
+                app.reload_module(name)?;
+                Ok(json!({ "name": name, "state": state_name(app.module_state(name).unwrap()) }))
+            },
+        )?;
+        ctx.capability(
+            CapabilityDesc {
                 title: "List component types".into(),
                 summary: "Lists registered component types with their size, alignment and fields.".into(),
                 description: "Field `kind` is one of u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, entity. \

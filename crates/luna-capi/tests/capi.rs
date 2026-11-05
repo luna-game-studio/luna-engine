@@ -538,3 +538,26 @@ fn a_failing_capability_callback_reports_its_message() {
     assert_eq!(invoke(&app, "game.refuse"), Err(LUNA_ERR_FAILED));
     assert!(last_error().contains("not today"));
 }
+
+#[test]
+fn hot_module_entry_points_report_missing_files_and_reload_static_modules() {
+    let app = App::new();
+    let path = "no/such/counter.wasm";
+    let mut name = LunaBuf::default();
+    let status =
+        unsafe { luna_module_load_hot(app.0, path.as_ptr().cast(), path.len(), &mut name) };
+    assert_eq!(status, LUNA_ERR_FAILED);
+    assert!(last_error().contains(path), "{}", last_error());
+
+    let core = "luna.core";
+    let status = unsafe { luna_module_reload(app.0, core.as_ptr().cast(), core.len()) };
+    assert_eq!(
+        status, LUNA_ERR_FAILED,
+        "the core module cannot be disabled, so not reloaded"
+    );
+    let unknown = "no.such.module";
+    assert_eq!(
+        unsafe { luna_module_unload(app.0, unknown.as_ptr().cast(), unknown.len()) },
+        LUNA_ERR_NOT_FOUND
+    );
+}

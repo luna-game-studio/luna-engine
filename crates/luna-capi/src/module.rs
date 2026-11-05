@@ -241,6 +241,54 @@ pub unsafe extern "C" fn luna_module_disable(
     guard(|| Ok(self::app(app)?.disable_module(text(name, name_len, "name")?)?))
 }
 
+/// Loads a hot module from a native library or `.wasm` file, enables it and writes its name
+/// to `out_name`. World data registered by an earlier load of the same module is reused.
+///
+/// # Safety
+/// `app` must be a live App; `path` must point to `path_len` bytes; `out_name` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_module_load_hot(
+    app: *mut LunaApp,
+    path: *const c_char,
+    path_len: usize,
+    out_name: *mut LunaBuf,
+) -> LunaStatus {
+    guard(|| {
+        let path = text(path, path_len, "path")?;
+        let name = self::app(app)?
+            .load_hot_module(path)
+            .or_else(|e| err(LUNA_ERR_FAILED, format!("loading `{path}` failed: {e}")))?;
+        put_buf(out_name, name)
+    })
+}
+
+/// Unloads a module: its systems and capabilities go away (and a hot module's code), World
+/// data stays.
+///
+/// # Safety
+/// `app` must be a live App; `name` must point to `name_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_module_unload(
+    app: *mut LunaApp,
+    name: *const c_char,
+    name_len: usize,
+) -> LunaStatus {
+    guard(|| Ok(self::app(app)?.unload_module(text(name, name_len, "name")?)?))
+}
+
+/// Unloads and loads a module again; a hot module picks up the current code from its file.
+///
+/// # Safety
+/// `app` must be a live App; `name` must point to `name_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_module_reload(
+    app: *mut LunaApp,
+    name: *const c_char,
+    name_len: usize,
+) -> LunaStatus {
+    guard(|| Ok(self::app(app)?.reload_module(text(name, name_len, "name")?)?))
+}
+
 /// Opens the C module `name`, creating and enabling it if it does not exist. Systems and
 /// capabilities added until `luna_module_end` belong to it and are removed when it is disabled.
 /// Fails if a module is already open or `name` belongs to a module not created here.
