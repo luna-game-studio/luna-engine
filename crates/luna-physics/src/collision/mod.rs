@@ -7,6 +7,7 @@ mod collide_shape;
 mod dispatch;
 mod internal_edge;
 mod manifold;
+mod per_leaf;
 mod shape_cast;
 mod soft_body_vertex;
 #[cfg(test)]
@@ -31,6 +32,7 @@ pub use internal_edge::{
     InternalEdgeRemovingCollector, collide_shape_vs_shape_with_internal_edge_removal,
 };
 pub use manifold::{ContactPoints, manifold_between_two_faces, prune_contact_points};
+pub use per_leaf::{SingleHitCollector, collide_shape_vs_shape_per_leaf};
 pub use shape_cast::{CastShapeCollector, ShapeCast, ShapeCastResult, ShapeCastSettings};
 pub(crate) use soft_body_vertex::CollideSoftBodyVerticesVsTriangles;
 pub use soft_body_vertex::{CollideSoftBodyVertex, SOFT_BODY_TRIANGLE_THICKNESS};

@@ -3,16 +3,18 @@
 
 use crate::collision::{
     CastRayCollector, CastShapeCollector, CollidePointCollector, CollideShapeCollector,
-    CollideShapeSettings, DispatchTable, RayCast, RayCastResult, RayCastSettings, ShapeCast,
-    ShapeCastSettings, ShapeFilter, cast_shape_vs_shape_local_space, collide_shape_vs_shape,
+    CollideShapeSettings, CollisionCollector, DispatchTable, RayCast, RayCastResult,
+    RayCastSettings, ShapeCast, ShapeCastSettings, ShapeFilter, cast_shape_vs_shape_local_space,
+    collide_shape_vs_shape,
 };
 use crate::geometry::ray::{RayInvDirection, ray_aabox};
 use crate::geometry::{AABox, OrientedBox};
 use crate::material::MaterialRef;
 use crate::math::{Affine3A, Mat3A, Quat, Vec3A, inverse_rotation_translation};
+use crate::query::TransformedShape;
 use crate::shape::{
     MassProperties, Shape, ShapeError, ShapeRef, ShapeSource, ShapeSubType, SubShapeId,
-    SubShapeIdCreator, SupportingFace, TriangleSink, scale_helpers,
+    SubShapeIdCreator, SupportingFace, TriangleSink, placed, scale_helpers,
 };
 
 /// One child of a compound shape as authored.
@@ -369,6 +371,25 @@ impl CompoundData {
         self.sub_shapes.iter().map(|s| s.shape.volume()).sum()
     }
 
+    pub fn sub_shape_transformed_shape(
+        &self,
+        id: SubShapeId,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+    ) -> (TransformedShape, SubShapeId) {
+        let (index, remainder) = self.decode(id);
+        let s = &self.sub_shapes[index as usize];
+        let ts = placed(
+            &s.shape,
+            position_com + rotation * (scale * s.position_com),
+            rotation * s.rotation,
+            s.transform_scale(scale),
+            SubShapeIdCreator::new(),
+        );
+        (ts, remainder)
+    }
+
     pub fn is_valid_scale(&self, scale: Vec3A) -> bool {
         !scale_helpers::is_zero_scale(scale)
             && self.sub_shapes.iter().all(|s| {
@@ -484,6 +505,39 @@ macro_rules! compound_shape_common {
         fn as_compound(&self) -> Option<&dyn $crate::shape::CompoundShape> {
             Some(self)
         }
+        fn collect_transformed_shapes(
+            &self,
+            _this: &$crate::shape::ShapeRef,
+            bounds: &$crate::geometry::AABox,
+            position_com: $crate::math::Vec3A,
+            rotation: $crate::math::Quat,
+            scale: $crate::math::Vec3A,
+            id_creator: $crate::shape::SubShapeIdCreator,
+            collector: &mut dyn $crate::collision::CollisionCollector<$crate::query::TransformedShape>,
+            filter: &dyn $crate::collision::ShapeFilter,
+        ) {
+            $crate::shape::compound::collect_transformed_shapes(
+                self,
+                bounds,
+                position_com,
+                rotation,
+                scale,
+                id_creator,
+                collector,
+                filter,
+            )
+        }
+        fn sub_shape_transformed_shape(
+            &self,
+            _this: &$crate::shape::ShapeRef,
+            id: $crate::shape::SubShapeId,
+            position_com: $crate::math::Vec3A,
+            rotation: $crate::math::Quat,
+            scale: $crate::math::Vec3A,
+        ) -> ($crate::query::TransformedShape, $crate::shape::SubShapeId) {
+            self.compound
+                .sub_shape_transformed_shape(id, position_com, rotation, scale)
+        }
     };
 }
 pub(crate) use compound_shape_common;
@@ -509,6 +563,77 @@ pub(crate) trait WalkSubShapes {
 
 fn overlap_distance(overlaps: bool) -> f32 {
     if overlaps { 0.0 } else { f32::MAX }
+}
+
+/// Reports the leaves of the children of `compound` whose scaled bounds overlap `bounds` (the
+/// space `position_com`/`rotation` are in).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn collect_transformed_shapes<S: CompoundShape + WalkSubShapes>(
+    compound: &S,
+    bounds: &AABox,
+    position_com: Vec3A,
+    rotation: Quat,
+    scale: Vec3A,
+    id_creator: SubShapeIdCreator,
+    collector: &mut dyn CollisionCollector<TransformedShape>,
+    filter: &dyn ShapeFilter,
+) {
+    if !filter.should_collide(compound, id_creator.id()) {
+        return;
+    }
+    let to_local = inverse_rotation_translation(&Affine3A::from_rotation_translation(
+        rotation,
+        position_com.into(),
+    ));
+    compound.walk(&mut CollectTransformedShapesVisitor {
+        bounds,
+        local_bounds: OrientedBox::from_aabox(&to_local, bounds),
+        position_com,
+        rotation,
+        scale,
+        id_creator,
+        bits: compound.sub_shape_id_bits(),
+        collector,
+        filter,
+    });
+}
+
+struct CollectTransformedShapesVisitor<'a> {
+    bounds: &'a AABox,
+    /// `bounds` in compound space.
+    local_bounds: OrientedBox,
+    position_com: Vec3A,
+    rotation: Quat,
+    scale: Vec3A,
+    id_creator: SubShapeIdCreator,
+    bits: u32,
+    collector: &'a mut dyn CollisionCollector<TransformedShape>,
+    filter: &'a dyn ShapeFilter,
+}
+
+impl CompoundVisitor for CollectTransformedShapesVisitor<'_> {
+    fn test_bounds(&self, b: &AABox) -> f32 {
+        overlap_distance(
+            self.local_bounds
+                .overlaps_aabox(&b.scaled(self.scale), 1.0e-6),
+        )
+    }
+    fn visit_shape(&mut self, s: &SubShape, index: u32) {
+        debug_assert!(s.is_valid_scale(self.scale));
+        s.shape.collect_transformed_shapes(
+            &s.shape,
+            self.bounds,
+            self.position_com + self.rotation * (self.scale * s.position_com),
+            self.rotation * s.rotation,
+            s.transform_scale(self.scale),
+            self.id_creator.push_id(index, self.bits),
+            self.collector,
+            self.filter,
+        );
+    }
+    fn should_abort(&self) -> bool {
+        self.collector.should_early_out()
+    }
 }
 
 pub(crate) struct CastRayVisitor<'a> {

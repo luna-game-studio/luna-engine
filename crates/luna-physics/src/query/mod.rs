@@ -344,8 +344,8 @@ impl<'a> NarrowPhaseQuery<'a> {
             .cast_aabox(&cast, &mut forward, bp_filter, object_filter);
     }
 
-    /// The transformed shape of every body whose bounds overlap `bounds`.
-    // shortcut: reports one shape per body; compound and decorated shapes are split into their leaves once `Shape` can collect transformed shapes.
+    /// The leaf shapes (compound and decorated shapes split) of the bodies whose bounds overlap
+    /// `bounds`, placed in the world.
     pub fn collect_transformed_shapes(
         &self,
         bounds: &AABox,
@@ -353,6 +353,7 @@ impl<'a> NarrowPhaseQuery<'a> {
         bp_filter: &dyn BroadPhaseLayerFilter,
         object_filter: &dyn ObjectLayerFilter,
         body_filter: &dyn BodyFilter,
+        shape_filter: &dyn ShapeFilter,
     ) {
         let candidates = Candidates {
             bodies: self.bodies,
@@ -365,10 +366,11 @@ impl<'a> NarrowPhaseQuery<'a> {
                 let mut collector = collector.borrow_mut();
                 if let Some(body) = candidates.get(*id) {
                     collector.on_body(body.id());
-                    let ts = body.transformed_shape();
-                    if ts.world_space_bounds().overlaps(bounds) {
-                        collector.add_hit(&ts);
-                    }
+                    body.transformed_shape().collect_transformed_shapes(
+                        bounds,
+                        *collector,
+                        shape_filter,
+                    );
                     collector.on_body_end();
                 }
                 collector.early_out_fraction()

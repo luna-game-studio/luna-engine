@@ -1,12 +1,10 @@
 //! Sensors: they report contacts but never push anything.
 
-use std::collections::HashSet;
-
 use super::*;
 use crate::body::MotionProperties;
 use crate::collision::{
-    AnyHitCollector, BackFaceMode, CollideShapeCollector, CollideShapeSettings, CollisionCollector,
-    DefaultShapeFilter, ShapeFilter, collide_shape_vs_shape,
+    AnyHitCollector, BackFaceMode, CollideShapeCollector, CollideShapeSettings, DefaultShapeFilter,
+    ShapeFilter, collide_shape_vs_shape, collide_shape_vs_shape_per_leaf,
 };
 use crate::geometry::IndexedTriangle;
 use crate::math::{Affine3A, Vec3};
@@ -597,10 +595,7 @@ fn collide_per_body(
     }
 }
 
-/// Bits of the child index in the sub shape ids of the pyramid floor (21 x 21 children).
-const FLOOR_CHILD_BITS: u32 = 9;
-
-/// At most one hit per pair of leaf shapes (the floor's children; the sensor is a single box).
+/// At most one hit per pair of leaf shapes (the floor's pyramids; the sensor is a single box).
 fn collide_per_leaf(
     body1: &Body,
     body2: &Body,
@@ -610,41 +605,17 @@ fn collide_per_leaf(
     collector: &mut CollideShapeCollector,
     filter: &dyn ShapeFilter,
 ) {
-    struct PerLeaf<'a, 'b> {
-        out: &'a mut CollideShapeCollector<'b>,
-        floor_is_1: bool,
-        seen: HashSet<u32>,
-    }
-    impl CollisionCollector<CollideShapeResult> for PerLeaf<'_, '_> {
-        fn add_hit(&mut self, hit: &CollideShapeResult) {
-            let id = if self.floor_is_1 {
-                hit.sub_shape_id1
-            } else {
-                hit.sub_shape_id2
-            };
-            if self.seen.insert(id.pop_id(FLOOR_CHILD_BITS).0) {
-                self.out.add_hit(hit);
-            }
-        }
-        fn early_out_fraction(&self) -> f32 {
-            self.out.early_out_fraction()
-        }
-        fn reset_early_out_fraction(&mut self, fraction: f32) {
-            self.out.reset_early_out_fraction(fraction);
-        }
-    }
-    let mut per_leaf = PerLeaf {
-        out: collector,
-        floor_is_1: body1.is_static(),
-        seen: HashSet::new(),
-    };
-    default_sim_collide_body_vs_body(
-        body1,
-        body2,
+    collide_shape_vs_shape_per_leaf::<AnyHitCollector<_>>(
+        body1.shape(),
+        body2.shape(),
+        Vec3A::ONE,
+        Vec3A::ONE,
         transform1,
         transform2,
+        SubShapeIdCreator::new(),
+        SubShapeIdCreator::new(),
         settings,
-        &mut per_leaf,
+        collector,
         filter,
     );
 }

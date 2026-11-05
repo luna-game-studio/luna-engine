@@ -195,6 +195,47 @@ impl Shape for ScaledShape {
         self.inner
             .get_triangles(bounds, position_com, rotation, scale * self.scale, sink);
     }
+    fn collect_transformed_shapes(
+        &self,
+        _this: &ShapeRef,
+        bounds: &AABox,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+        id_creator: SubShapeIdCreator,
+        collector: &mut dyn crate::collision::CollisionCollector<crate::query::TransformedShape>,
+        filter: &dyn ShapeFilter,
+    ) {
+        if filter.should_collide(self, id_creator.id()) {
+            self.inner.collect_transformed_shapes(
+                &self.inner,
+                bounds,
+                position_com,
+                rotation,
+                scale * self.scale,
+                id_creator,
+                collector,
+                filter,
+            );
+        }
+    }
+    fn sub_shape_transformed_shape(
+        &self,
+        _this: &ShapeRef,
+        id: SubShapeId,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+    ) -> (crate::query::TransformedShape, SubShapeId) {
+        let ts = crate::shape::placed(
+            &self.inner,
+            position_com,
+            rotation,
+            scale * self.scale,
+            SubShapeIdCreator::new(),
+        );
+        (ts, id)
+    }
     fn stats(&self) -> ShapeStats {
         ShapeStats {
             size_bytes: std::mem::size_of::<Self>(),

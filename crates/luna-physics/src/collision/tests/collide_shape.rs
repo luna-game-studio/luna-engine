@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::collision::{
-    ActiveEdgeMode, BackFaceMode, CollectFacesMode, CollideConvexVsTriangles,
-    CollideSphereVsTriangles,
+    ActiveEdgeMode, AnyHitCollector, BackFaceMode, CollectFacesMode, CollideConvexVsTriangles,
+    CollideSphereVsTriangles, collide_shape_vs_shape_per_leaf,
 };
 use crate::geometry::{EpaPenetrationDepth, EpaStatus, TriangleConvexSupport};
 use crate::math::{Quat, is_close};
@@ -540,4 +540,82 @@ fn triangle_tip_penetrating_triangle_is_pushed_out_along_its_normal() {
     assert_vec_approx(hit.contact_point_on2, v(0.0, -penetration, 0.0), 1.0e-6);
     assert_approx(hit.penetration_depth, penetration, 1.0e-6);
     assert_vec_approx(hit.penetration_axis.normalize(), Vec3A::Y, 1.0e-6);
+}
+
+#[test]
+fn per_leaf_collision_reports_one_hit_per_overlapping_pair_of_leaves() {
+    use crate::collision::tests::active_edges::flat_mesh;
+    use crate::shape::{CompoundShapeSettings, StaticCompoundShapeSettings};
+    // Two 7 x 7 meshes side by side, and two spheres that each touch both meshes.
+    let compound = |children: [(Vec3A, ShapeRef); 2]| -> ShapeRef {
+        let mut settings = CompoundShapeSettings::default();
+        for (p, shape) in children {
+            settings.add_shape(p, Quat::IDENTITY, shape, 0);
+        }
+        StaticCompoundShapeSettings(settings).create().unwrap()
+    };
+    let meshes = compound([
+        (Vec3A::new(-3.5, 0.0, 0.0), flat_mesh()),
+        (Vec3A::new(3.5, 0.0, 0.0), flat_mesh()),
+    ]);
+    let sphere: ShapeRef = Arc::new(SphereShape::new(1.5));
+    let spheres = compound([
+        (Vec3A::new(-0.5, 0.0, 0.0), sphere.clone()),
+        (Vec3A::new(0.5, 0.0, 0.0), sphere),
+    ]);
+    let place = |shape: &ShapeRef| Affine3A::from_translation((-shape.center_of_mass()).into());
+    let settings = collide_with_all_settings();
+
+    let mut all = AllHitCollector::new();
+    collide_shape_vs_shape(
+        &*meshes,
+        &*spheres,
+        Vec3A::ONE,
+        Vec3A::ONE,
+        &place(&meshes),
+        &place(&spheres),
+        SubShapeIdCreator::new(),
+        SubShapeIdCreator::new(),
+        &settings,
+        &mut all,
+        &DefaultShapeFilter,
+    );
+    assert!(all.hits.len() > 4, "{} hits", all.hits.len());
+
+    for closest in [false, true] {
+        let mut per_leaf = AllHitCollector::new();
+        let collide = if closest {
+            collide_shape_vs_shape_per_leaf::<ClosestHitCollector<_>>
+        } else {
+            collide_shape_vs_shape_per_leaf::<AnyHitCollector<_>>
+        };
+        collide(
+            &meshes,
+            &spheres,
+            Vec3A::ONE,
+            Vec3A::ONE,
+            &place(&meshes),
+            &place(&spheres),
+            SubShapeIdCreator::new(),
+            SubShapeIdCreator::new(),
+            &settings,
+            &mut per_leaf,
+            &DefaultShapeFilter,
+        );
+        let mut pairs: Vec<_> = per_leaf
+            .hits
+            .iter()
+            .map(|h| (h.sub_shape_id1.pop_id(1).0, h.sub_shape_id2.pop_id(1).0))
+            .collect();
+        pairs.sort();
+        assert_eq!(pairs, [(0, 0), (0, 1), (1, 0), (1, 1)]);
+        if closest {
+            // The deepest point: a sphere centered on its mesh is in it by its full radius, the
+            // other mesh starts 0.5 m away.
+            for h in &per_leaf.hits {
+                let own = h.sub_shape_id1.pop_id(1).0 == h.sub_shape_id2.pop_id(1).0;
+                assert_approx(h.penetration_depth, if own { 1.5 } else { 1.0 }, 1.0e-3);
+            }
+        }
+    }
 }

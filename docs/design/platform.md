@@ -33,6 +33,7 @@ pub fn run(app: impl PlatformApp) -> Result<(), PlatformError>;
 - `run` builds a winit `EventLoop` and an `ApplicationHandler`. The window is created on the first `resumed` (winit requires that on web and Android), then `init` runs once.
 - Each `RedrawRequested`: `time.tick(now)`, `frame`, `input.end_frame()`, then `request_redraw()` again. `ControlFlow::Wait` plus continuous redraw requests gives one frame per `requestAnimationFrame` on web. Natively the swapchain present (FIFO/vsync) paces frames; with nothing presenting, the loop runs as fast as it can.
 - `CloseRequested` exits. `platform.exit()` exits from game code.
+- `set_title(&Window, title)` renames the window: the title bar natively, `document.title` on the web (winit only sets the canvas `alt` there). Windows open with `DEFAULT_TITLE` (`"luna"`). The `luna.platform` module exposes it as `platform.set_title { title }`, and `platform.info` reports the current `title`, headless too.
 - Native uses `EventLoop::run_app` (blocks). Web uses `EventLoopExtWebSys::spawn_app` (returns to the browser; no exception-based control flow).
 - Web canvas: if the page has `<canvas id="luna-canvas">` (`CANVAS_ID`), the window binds to it (`with_canvas`); otherwise winit creates one and appends it to `<body>` (`with_append`).
 - Every `WindowEvent` is forwarded to `window_event` after `Input` is updated from it, so games can react to resize, focus, drops, etc. without a wrapper type.
