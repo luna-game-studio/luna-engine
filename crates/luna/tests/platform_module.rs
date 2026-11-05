@@ -50,3 +50,26 @@ fn exit_capability_stops_the_loop() {
         &Time::new(Instant::now())
     ));
 }
+
+#[test]
+fn set_title_renames_the_window_and_info_reports_it() {
+    let mut app = app();
+    assert_eq!(
+        app.invoke("platform.info", json!({})).unwrap()["title"],
+        "luna"
+    );
+    let set = app
+        .invoke(
+            "platform.set_title",
+            json!({ "title": "luna demo: 58 bodies" }),
+        )
+        .unwrap();
+    assert_eq!(set["title"], "luna demo: 58 bodies");
+    let info = app.invoke("platform.info", json!({})).unwrap();
+    assert_eq!(info["title"], "luna demo: 58 bodies");
+    assert!(app.invoke("platform.set_title", json!({})).is_err());
+    assert!(
+        app.invoke("platform.set_title", json!({ "title": 3 }))
+            .is_err()
+    );
+}
