@@ -137,6 +137,134 @@ fn sphere(_: u32) -> Result<luna_vgeo::VgMesh, CapError> {
     ))
 }
 
+fn assets(app: &mut App) -> &mut RenderAssets {
+    if app.world.resource::<RenderAssets>().is_none() {
+        app.world.insert_resource(RenderAssets::default());
+    }
+    app.world.resource_mut::<RenderAssets>().unwrap()
+}
+
+/// `args[key]` as `N` numbers in 0..=1 (`N - 1` allowed when `alpha` fills the last), if present.
+fn color<const N: usize>(
+    args: &Value,
+    key: &str,
+    alpha: Option<f32>,
+) -> Result<Option<[f32; N]>, CapError> {
+    let Some(value) = args.get(key) else {
+        return Ok(None);
+    };
+    let invalid = || CapError::InvalidArgs(format!("`{key}` must be {N} numbers in 0..=1"));
+    let numbers: Vec<f32> = value
+        .as_array()
+        .ok_or_else(invalid)?
+        .iter()
+        .map(|v| {
+            v.as_f64()
+                .filter(|x| (0.0..=1.0).contains(x))
+                .map(|x| x as f32)
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(invalid)?;
+    let mut out = [alpha.unwrap_or(0.0); N];
+    if numbers.len() != N && !(alpha.is_some() && numbers.len() == N - 1) {
+        return Err(invalid());
+    }
+    out[..numbers.len()].copy_from_slice(&numbers);
+    Ok(Some(out))
+}
+
+fn add_checker_texture(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let int = |key: &str, default: u64, max: u64| match args.get(key) {
+        None => Ok(default),
+        Some(v) => v.as_u64().filter(|n| (1..=max).contains(n)).ok_or_else(|| {
+            CapError::InvalidArgs(format!("`{key}` must be an integer in 1..={max}"))
+        }),
+    };
+    let size = int("size", 256, 4096)? as u32;
+    let cells = int("cells", 8, size as u64)? as u32;
+    let colors = match args.get("colors") {
+        None => [[0.9, 0.9, 0.9, 1.0], [0.2, 0.2, 0.2, 1.0]],
+        Some(Value::Array(c)) if c.len() == 2 => {
+            let two = json!({ "a": c[0], "b": c[1] });
+            [
+                color::<4>(&two, "a", Some(1.0))?.unwrap(),
+                color::<4>(&two, "b", Some(1.0))?.unwrap(),
+            ]
+        }
+        Some(_) => {
+            return Err(CapError::InvalidArgs(
+                "`colors` must hold two colors".into(),
+            ));
+        }
+    };
+    let to_u8 = |c: [f32; 4]| c.map(|x| (x * 255.0).round() as u8);
+    let rgba = crate::checker(size, cells, colors.map(to_u8));
+    let texture = assets(app).add_texture(size, size, rgba);
+    Ok(json!({ "texture": texture, "size": size, "cells": cells }))
+}
+
+fn set_material(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let assets = assets(app);
+    let (count, textures) = (assets.materials().len(), assets.textures().len());
+    let index = args
+        .get("material")
+        .and_then(Value::as_u64)
+        .filter(|&i| i <= count as u64)
+        .ok_or_else(|| {
+            CapError::InvalidArgs(format!(
+                "`material` must be an existing material index or {count} to add one"
+            ))
+        })? as u32;
+    let mut m = assets
+        .materials()
+        .get(index as usize)
+        .copied()
+        .unwrap_or_default();
+    if let Some(c) = color::<4>(&args, "base_color", Some(1.0))? {
+        m.base_color = c;
+    }
+    if let Some(c) = color::<3>(&args, "emissive", None)? {
+        m.emissive = c;
+    }
+    for (key, field) in [
+        ("metallic", &mut m.metallic),
+        ("roughness", &mut m.roughness),
+    ] {
+        if let Some(v) = args.get(key) {
+            *field = v
+                .as_f64()
+                .filter(|x| (0.0..=1.0).contains(x))
+                .ok_or_else(|| {
+                    CapError::InvalidArgs(format!("`{key}` must be a number in 0..=1"))
+                })? as f32;
+        }
+    }
+    for (key, field) in [
+        ("base_color_tex", &mut m.base_color_tex),
+        ("normal_tex", &mut m.normal_tex),
+        ("metal_rough_tex", &mut m.metal_rough_tex),
+    ] {
+        match args.get(key) {
+            None => {}
+            Some(Value::Null) => *field = crate::NO_TEXTURE,
+            Some(v) => {
+                *field = v.as_u64().filter(|&t| t < textures as u64).ok_or_else(|| {
+                    CapError::InvalidArgs(format!(
+                        "`{key}` must be a texture index below {textures}, or null for none"
+                    ))
+                })? as u32;
+            }
+        }
+    }
+    match assets.material_mut(index) {
+        Some(existing) => *existing = m,
+        None => {
+            assets.add_material(m);
+        }
+    }
+    Ok(json!({ "material": index }))
+}
+
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let views = json!(["lit", "albedo", "normal", "clusters", "lod"]);
     ctx.capability(
@@ -155,7 +283,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  `_clusters` were in the frustum (clusters: and the LOD cut) but hidden behind \
                  closer geometry; `dropped_*` exceeded the per-frame budgets. \
                  `uploaded_instances` were written to the GPU this frame (only changed ones), \
-                 `commands` is the frame's recorded command count. `error` is the last frame's \
+                 `commands` is the frame's recorded command count. `bindless` tells whether \
+                 passes read resources by slot from global binding arrays (Vulkan, native wgpu \
+                 with binding arrays) or bind a group per pass. `error` is the last frame's \
                  error, if any.",
             )
         },
@@ -280,5 +410,66 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         add_mesh_sphere,
+    )?;
+    let color = |n: usize| json!({ "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": n, "maxItems": 4 });
+    let texture = json!({ "type": ["integer", "null"], "minimum": 0, "description": "Texture index from `render.add_checker_texture`; null for none" });
+    ctx.capability(
+        CapabilityDesc {
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "size": { "type": "integer", "minimum": 1, "maximum": 4096, "description": "Edge in texels; default 256" },
+                    "cells": { "type": "integer", "minimum": 1, "description": "Squares per edge; default 8" },
+                    "colors": { "type": "array", "items": color(3), "minItems": 2, "maxItems": 2, "description": "Two sRGB colors, [r, g, b] or [r, g, b, a] in 0..1; the first is at the top-left" },
+                },
+            }),
+            examples: vec![Example::new(
+                json!({ "size": 256, "cells": 8, "colors": [[0.9, 0.1, 0.1], [0.95, 0.95, 0.95]] }),
+                "A red and white checkerboard",
+            )],
+            ..desc(
+                "render.add_checker_texture",
+                Effects::Mutating,
+                "Add checker texture",
+                "Adds a procedural checkerboard texture to the render assets; returns its index.",
+                "Put the index on a material with `render.set_material` (`base_color_tex`). \
+                 Textures are mipmapped on upload. On a mesh from `render.add_mesh_sphere` each \
+                 cube face spans the texture once.",
+            )
+        },
+        add_checker_texture,
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "material": { "type": "integer", "minimum": 0, "description": "Material index; the current material count adds a new material" },
+                    "base_color": color(3),
+                    "metallic": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "roughness": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "emissive": color(3),
+                    "base_color_tex": texture,
+                    "normal_tex": texture,
+                    "metal_rough_tex": texture,
+                },
+                "required": ["material"],
+            }),
+            examples: vec![Example::new(
+                json!({ "material": 0, "base_color": [0.9, 0.9, 0.9], "roughness": 0.4 }),
+                "Set (or add) material 0",
+            )],
+            ..desc(
+                "render.set_material",
+                Effects::Mutating,
+                "Set material",
+                "Changes fields of a material, or adds one; returns its index.",
+                "Fields left out keep their value (a new material starts from the default). \
+                 `base_color_tex` is multiplied into `base_color`; `metal_rough_tex` holds \
+                 roughness in green and metalness in blue; `normal_tex` is a tangent-space \
+                 normal map. Use the index as `MeshInstance.material`.",
+            )
+        },
+        set_material,
     )
 }

@@ -75,6 +75,12 @@ fn the_scene_has_spheres_a_ground_and_lights_in_view() {
         sphere_clusters > 1000,
         "the sphere is high-poly ({sphere_clusters} clusters)"
     );
+    let textured = assets
+        .materials()
+        .iter()
+        .filter(|m| m.base_color_tex == 0)
+        .count();
+    assert_eq!(textured, 5, "the diagonal spheres wear the checker texture");
 }
 
 #[test]

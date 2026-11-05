@@ -1,0 +1,490 @@
+//! How passes bind resources. The portable path gives each pass a bind group of its own. The
+//! bindless path puts resources into the global binding arrays of group 0 and gives each pass a
+//! slot table (group 1, a dynamic offset into one uniform buffer) that tells its shader which
+//! slots to read.
+//!
+//! On Vulkan group 0 is one bind group for the whole renderer: a resource takes a slot the first
+//! time a pass binds it, written with `update_bind_group`, and keeps it while frames keep binding
+//! it. A resource no frame bound (a resized target, a replaced buffer) gives its slot back; slots
+//! given back are reused only after waiting for the GPU, so no frame in flight still reads them.
+//! wgpu checks usage per bound group over every resource in it (a storage-written texture and a
+//! sampled one conflict even in different slots), so there each pass gets a group 0 of the same
+//! layout holding just its own resources, numbered from 0 in each array.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use luna_render_graph::PassContext;
+use luna_rhi::*;
+
+use crate::shaders::{self, PASS_SLOTS};
+
+/// Bytes between the slot tables of two passes (the uniform offset alignment).
+const PASS_STRIDE: u64 = 256;
+/// Slot tables per frame.
+const MAX_PASSES: u64 = 512;
+/// Free slots to keep available before a frame; below it, given-back slots are recycled.
+const RESERVE: u32 = 32;
+/// The entry of `Layout::arrays` for a binding that is not in a global array (the view).
+const NO_ARRAY: u8 = u8::MAX;
+
+/// A pipeline's group 0 layout and, for the bindless variant, the global array each binding of
+/// its portable form moved to.
+#[derive(Clone, Copy)]
+pub(crate) struct Layout {
+    pub group: BindGroupLayoutHandle,
+    pub arrays: [u8; PASS_SLOTS],
+}
+
+impl Layout {
+    pub fn portable(group: BindGroupLayoutHandle) -> Self {
+        Layout {
+            group,
+            arrays: [NO_ARRAY; PASS_SLOTS],
+        }
+    }
+
+    pub fn bindless(group: BindGroupLayoutHandle, arrays: &[Option<u32>]) -> Self {
+        let mut layout = Layout::portable(group);
+        for (slot, array) in layout.arrays.iter_mut().zip(arrays) {
+            *slot = array.map_or(NO_ARRAY, |a| a as u8);
+        }
+        layout
+    }
+}
+
+/// How the passes of a frame bind their resources.
+#[derive(Clone)]
+pub(crate) enum Binder {
+    Portable,
+    Bindless(Arc<Mutex<Bindless>>),
+}
+
+impl Binder {
+    /// Binds `resources`, given in the binding order of the portable shader, for the next draw
+    /// or dispatch.
+    pub fn bind(
+        &self,
+        ctx: &mut PassContext,
+        layout: Layout,
+        resources: &[BindingResource],
+    ) -> Result<()> {
+        match self {
+            Binder::Portable => {
+                let entries = resources
+                    .iter()
+                    .enumerate()
+                    .map(|(i, resource)| BindGroupEntry {
+                        binding: i as u32,
+                        resource: resource.clone(),
+                    })
+                    .collect();
+                let group = ctx.bind_group(&BindGroupDesc {
+                    layout: layout.group,
+                    entries,
+                })?;
+                ctx.push(Command::SetBindGroup {
+                    index: 0,
+                    group,
+                    dynamic_offsets: vec![],
+                });
+                Ok(())
+            }
+            Binder::Bindless(b) => b.lock().unwrap().bind(ctx, layout, resources),
+        }
+    }
+}
+
+/// Slots of one index space (buffers, or texture views) in the global arrays.
+#[derive(Default)]
+struct Slots {
+    /// Handle → its slot, the arrays it was written to (a bit per binding) and the last frame
+    /// that bound it.
+    live: HashMap<u64, (u32, u64, u64)>,
+    free: Vec<u32>,
+    /// Given back while frames that read them may still run; free once the GPU is idle.
+    given_back: Vec<u32>,
+    next: u32,
+    capacity: u32,
+}
+
+impl Slots {
+    fn new(capacity: u32) -> Self {
+        Slots {
+            capacity,
+            ..Slots::default()
+        }
+    }
+
+    /// The handle's slot and its written-arrays mask, taking a free slot on first use.
+    fn get(&mut self, handle: u64, frame: u64) -> Result<(u32, &mut u64)> {
+        if !self.live.contains_key(&handle) {
+            let slot = match self.free.pop() {
+                Some(slot) => slot,
+                None if self.next < self.capacity => {
+                    self.next += 1;
+                    self.next - 1
+                }
+                None => {
+                    return Err(RhiError::Validation(format!(
+                        "all {} bindless slots are in use",
+                        self.capacity
+                    )));
+                }
+            };
+            self.live.insert(handle, (slot, 0, frame));
+        }
+        let entry = self.live.get_mut(&handle).unwrap();
+        entry.2 = frame;
+        Ok((entry.0, &mut entry.1))
+    }
+
+    /// Gives back the slots of handles `frame` did not bind.
+    fn sweep(&mut self, frame: u64) {
+        let given_back = &mut self.given_back;
+        self.live.retain(|_, (slot, _, last)| {
+            let keep = *last == frame;
+            if !keep {
+                given_back.push(*slot);
+            }
+            keep
+        });
+    }
+
+    fn running_low(&self) -> bool {
+        !self.given_back.is_empty()
+            && self.free.len() as u32 + (self.capacity - self.next) < RESERVE
+    }
+}
+
+/// Placeholders for the arrays a pass's own group 0 does not use (wgpu binds no empty arrays).
+struct Placeholders {
+    read: BufferHandle,
+    read_write: BufferHandle,
+    sampled: TextureViewHandle,
+    uint: TextureViewHandle,
+    depth: TextureViewHandle,
+    storage: Vec<(TextureFormat, TextureViewHandle)>,
+}
+
+impl Placeholders {
+    fn new(device: &mut Device, layout: &[BindGroupLayoutEntry]) -> Result<Self> {
+        let mut buffer = || {
+            device.create_buffer(&BufferDesc {
+                size: 512,
+                usage: BufferUsage::STORAGE,
+            })
+        };
+        let (read, read_write) = (buffer()?, buffer()?);
+        let mut view = |format, usage| -> Result<TextureViewHandle> {
+            let texture = device.create_texture(&TextureDesc::d2(format, 1, 1, usage))?;
+            device.create_texture_view(&TextureViewDesc::whole(texture))
+        };
+        let sampled = view(TextureFormat::Rgba8Unorm, TextureUsage::SAMPLED)?;
+        let uint = view(TextureFormat::R32Uint, TextureUsage::SAMPLED)?;
+        let depth = view(
+            TextureFormat::Depth32Float,
+            TextureUsage::SAMPLED | TextureUsage::RENDER_TARGET,
+        )?;
+        let mut storage = vec![];
+        for e in layout {
+            if let BindingKind::StorageTexture { format, .. } = e.kind {
+                storage.push((format, view(format, TextureUsage::STORAGE)?));
+            }
+        }
+        Ok(Placeholders {
+            read,
+            read_write,
+            sampled,
+            uint,
+            depth,
+            storage,
+        })
+    }
+
+    fn for_kind(&self, kind: BindingKind) -> BindingResource {
+        let buffer = |b| BindingResource::BufferArray(vec![BufferBinding::whole(b)]);
+        let view = |v| BindingResource::TextureViewArray(vec![v]);
+        match kind {
+            BindingKind::StorageBuffer {
+                read_only: true, ..
+            } => buffer(self.read),
+            BindingKind::StorageBuffer { .. } | BindingKind::UniformBuffer { .. } => {
+                buffer(self.read_write)
+            }
+            BindingKind::SampledTexture { sample_type, .. } => match sample_type {
+                SampleType::Uint | SampleType::Sint => view(self.uint),
+                SampleType::Depth => view(self.depth),
+                _ => view(self.sampled),
+            },
+            BindingKind::StorageTexture { format, .. } => {
+                view(self.storage.iter().find(|s| s.0 == format).unwrap().1)
+            }
+            BindingKind::Sampler(_) => unreachable!("the sampler array is always filled"),
+        }
+    }
+}
+
+/// The bindless path's layouts and per-frame state.
+pub(crate) struct Bindless {
+    /// Group 0: the global arrays.
+    pub layout: BindGroupLayoutHandle,
+    /// Groups 0 and 1, shared by every bindless pipeline.
+    pub pipeline_layout: PipelineLayoutHandle,
+    entries: Vec<BindGroupLayoutEntry>,
+    /// The one group 0 of every frame (Vulkan); `None` builds one per pass (wgpu).
+    global: Option<BindGroupHandle>,
+    placeholders: Option<Placeholders>,
+    /// The slot tables, `PASS_STRIDE` apart.
+    tables: BufferHandle,
+    /// Group 1: the view and a slot table, at a dynamic offset into `tables`.
+    pass_group: BindGroupHandle,
+    passes: u64,
+    frame: u64,
+    buffers: Slots,
+    textures: Slots,
+    materials: Vec<TextureViewHandle>,
+    sampler: SamplerHandle,
+}
+
+impl Bindless {
+    /// `view` is the view uniform buffer; `sampler` samples material textures.
+    pub fn new(device: &mut Device, view: BufferHandle, sampler: SamplerHandle) -> Result<Self> {
+        let entries = shaders::bindless_layout();
+        let layout = device.create_bind_group_layout(&entries)?;
+        let uniform = |binding, dynamic_offset| BindGroupLayoutEntry {
+            binding,
+            visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT | ShaderStages::COMPUTE,
+            kind: BindingKind::UniformBuffer { dynamic_offset },
+            count: None,
+        };
+        let pass_layout =
+            device.create_bind_group_layout(&[uniform(0, false), uniform(1, true)])?;
+        let pipeline_layout = device.create_pipeline_layout(&[layout, pass_layout])?;
+        let tables = device.create_buffer(&BufferDesc {
+            size: PASS_STRIDE * MAX_PASSES,
+            usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
+        })?;
+        let pass_group = device.create_bind_group(&BindGroupDesc {
+            layout: pass_layout,
+            entries: vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::whole(view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Buffer {
+                        buffer: tables,
+                        offset: 0,
+                        size: Some(4 * PASS_SLOTS as u64),
+                    },
+                },
+            ],
+        })?;
+        let (global, placeholders) = if device.capabilities().backend == BackendKind::Vulkan {
+            let entries = entries
+                .iter()
+                .map(|e| BindGroupEntry {
+                    binding: e.binding,
+                    resource: match e.kind {
+                        BindingKind::Sampler(_) => BindingResource::SamplerArray(vec![sampler]),
+                        BindingKind::StorageBuffer { .. } => BindingResource::BufferArray(vec![]),
+                        _ => BindingResource::TextureViewArray(vec![]),
+                    },
+                })
+                .collect();
+            let group = device.create_bind_group(&BindGroupDesc { layout, entries })?;
+            (Some(group), None)
+        } else {
+            (None, Some(Placeholders::new(device, &entries)?))
+        };
+        Ok(Bindless {
+            layout,
+            pipeline_layout,
+            entries,
+            global,
+            placeholders,
+            tables,
+            pass_group,
+            passes: 0,
+            frame: 0,
+            buffers: Slots::new(shaders::BUFFER_SLOTS),
+            textures: Slots::new(shaders::TEXTURE_SLOTS),
+            materials: vec![],
+            sampler,
+        })
+    }
+
+    /// Puts material texture `view` at the next slot of the material array, which is its
+    /// texture index.
+    pub fn add_material_texture(
+        &mut self,
+        device: &mut Device,
+        view: TextureViewHandle,
+    ) -> Result<()> {
+        let index = self.materials.len() as u32;
+        if index >= shaders::MATERIAL_SLOTS {
+            return Err(RhiError::Validation(format!(
+                "more than {} material textures",
+                shaders::MATERIAL_SLOTS
+            )));
+        }
+        if let Some(global) = self.global {
+            device.update_bind_group(
+                global,
+                &[BindGroupWrite {
+                    binding: shaders::material_binding(),
+                    array_index: index,
+                    resource: BindingResource::TextureView(view),
+                }],
+            )?;
+        }
+        self.materials.push(view);
+        Ok(())
+    }
+
+    /// Starts a frame's slot tables; recycles given-back slots when few are left, after waiting
+    /// for the frames that may read them.
+    pub fn begin_frame(&mut self, device: &mut Device) -> Result<()> {
+        self.frame += 1;
+        self.passes = 0;
+        if self.buffers.running_low() || self.textures.running_low() {
+            device.wait_idle()?;
+            for slots in [&mut self.buffers, &mut self.textures] {
+                let given_back = std::mem::take(&mut slots.given_back);
+                slots.free.extend(given_back);
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives back the slots of resources this frame did not bind.
+    pub fn end_frame(&mut self) {
+        self.buffers.sweep(self.frame);
+        self.textures.sweep(self.frame);
+    }
+
+    fn bind(
+        &mut self,
+        ctx: &mut PassContext,
+        layout: Layout,
+        resources: &[BindingResource],
+    ) -> Result<()> {
+        if self.passes == MAX_PASSES {
+            return Err(RhiError::Validation(format!(
+                "more than {MAX_PASSES} passes in a frame"
+            )));
+        }
+        let mut table = [0u32; PASS_SLOTS];
+        let group = match self.global {
+            Some(global) => {
+                for (i, resource) in resources.iter().enumerate() {
+                    let array = layout.arrays[i];
+                    if array == NO_ARRAY {
+                        continue;
+                    }
+                    let (slots, handle) = match resource {
+                        BindingResource::Buffer { buffer, .. } => (&mut self.buffers, buffer.0),
+                        BindingResource::TextureView(view) => (&mut self.textures, view.0),
+                        _ => return Err(RhiError::Unsupported("arrays as pass resources")),
+                    };
+                    let (slot, written) = slots.get(handle, self.frame)?;
+                    if *written & (1 << array) == 0 {
+                        ctx.device().update_bind_group(
+                            global,
+                            &[BindGroupWrite {
+                                binding: array as u32,
+                                array_index: slot,
+                                resource: resource.clone(),
+                            }],
+                        )?;
+                        *written |= 1 << array;
+                    }
+                    table[i] = slot;
+                }
+                global
+            }
+            None => self.pass_group_0(ctx, layout, resources, &mut table)?,
+        };
+        let offset = self.passes * PASS_STRIDE;
+        self.passes += 1;
+        ctx.device()
+            .write_buffer(self.tables, offset, bytemuck::cast_slice(&table))?;
+        ctx.push(Command::SetBindGroup {
+            index: 0,
+            group,
+            dynamic_offsets: vec![],
+        });
+        ctx.push(Command::SetBindGroup {
+            index: 1,
+            group: self.pass_group,
+            dynamic_offsets: vec![offset as u32],
+        });
+        Ok(())
+    }
+
+    /// A group 0 holding only this pass's resources (and the material textures), each array
+    /// numbered from 0.
+    fn pass_group_0(
+        &self,
+        ctx: &mut PassContext,
+        layout: Layout,
+        resources: &[BindingResource],
+        table: &mut [u32; PASS_SLOTS],
+    ) -> Result<BindGroupHandle> {
+        let mut arrays: Vec<Vec<BindingResource>> = vec![vec![]; self.entries.len()];
+        for (i, resource) in resources.iter().enumerate() {
+            let array = layout.arrays[i];
+            if array != NO_ARRAY {
+                table[i] = arrays[array as usize].len() as u32;
+                arrays[array as usize].push(resource.clone());
+            }
+        }
+        let placeholders = self.placeholders.as_ref().unwrap();
+        let material = shaders::material_binding() as usize;
+        let entries = self
+            .entries
+            .iter()
+            .zip(arrays)
+            .enumerate()
+            .map(|(binding, (entry, list))| {
+                let resource = if binding == material && !self.materials.is_empty() {
+                    BindingResource::TextureViewArray(self.materials.clone())
+                } else if binding == material + 1 {
+                    BindingResource::SamplerArray(vec![self.sampler])
+                } else if list.is_empty() {
+                    placeholders.for_kind(entry.kind)
+                } else if matches!(entry.kind, BindingKind::StorageBuffer { .. }) {
+                    let buffers = list.iter().map(|r| match r {
+                        &BindingResource::Buffer {
+                            buffer,
+                            offset,
+                            size,
+                        } => BufferBinding {
+                            buffer,
+                            offset,
+                            size,
+                        },
+                        _ => unreachable!("a buffer array holds buffers"),
+                    });
+                    BindingResource::BufferArray(buffers.collect())
+                } else {
+                    let views = list.iter().map(|r| match r {
+                        &BindingResource::TextureView(v) => v,
+                        _ => unreachable!("a texture array holds views"),
+                    });
+                    BindingResource::TextureViewArray(views.collect())
+                };
+                BindGroupEntry {
+                    binding: binding as u32,
+                    resource,
+                }
+            })
+            .collect();
+        ctx.bind_group(&BindGroupDesc {
+            layout: self.layout,
+            entries,
+        })
+    }
+}

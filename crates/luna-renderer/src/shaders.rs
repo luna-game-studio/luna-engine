@@ -1,10 +1,20 @@
-//! WGSL for every pass. Each shader is the shared prelude plus its own bindings and entry points;
-//! only core WebGPU features are used.
+//! WGSL for every pass. Each shader is the shared prelude plus its own bindings and entry points,
+//! written once in the portable form (per-pass bind groups, core WebGPU only). The bindless
+//! variant is derived from it: every `@group(0)` declaration becomes a slot of a global binding
+//! array, indexed through the pass's slot table, so the shader logic is the same text in both.
+
+use std::collections::{HashMap, HashSet};
+
+use luna_rhi::{
+    BindGroupLayoutEntry, BindingKind, SampleType, SamplerKind, ShaderStages, StorageAccess,
+    TextureFormat, ViewDimension,
+};
 
 /// Structs mirroring the Rust GPU structs, and helpers that only take parameters.
 const PRELUDE: &str = r#"
 const PI: f32 = 3.14159265;
 const NO_TRIANGLE: u32 = 0xffffffffu;
+const NO_TEXTURE: u32 = 0xffffffffu;
 
 struct View {
     clip_from_world: mat4x4f,
@@ -71,6 +81,10 @@ struct Material {
     emissive: vec3f,
     metallic: f32,
     roughness: f32,
+    // material texture indices, NO_TEXTURE when absent
+    base_color_tex: u32,
+    normal_tex: u32,
+    metal_rough_tex: u32,
 }
 
 struct Light {
@@ -139,8 +153,8 @@ fn imperceptible(view: View, inst: Instance, sphere: vec4f, error: f32) -> bool 
     return error * inst.max_scale * view.viewport.z <= view.viewport.w * d;
 }
 
-fn workgroup_index(wg: vec3u, groups: vec3u) -> u32 {
-    return wg.x + wg.y * groups.x;
+fn workgroup_index(wg: vec3u, grid_size: vec3u) -> u32 {
+    return wg.x + wg.y * grid_size.x;
 }
 
 // Indirect dispatch arguments for `n` workgroups, as a 2D grid past the per-dimension limit.
@@ -524,14 +538,17 @@ const FINALIZE: &str = r#"
 @group(0) @binding(1) var<storage, read_write> counters: CounterValues;
 // u32 offsets: 0 pass 1 draw (vertex count, instance count, first vertex, first instance),
 // 4 pass 1 expand, 8 cluster cull, 12 pass 2 expand, 20 traversal and 24 pass 2 instance cull
-// dispatches (x, y, z, unused), 16 pass 2 draw
-@group(0) @binding(2) var<storage, read_write> args: array<u32, 28>;
+// dispatches (x, y, z, unused), 16 pass 2 draw, 28 and 29 the draw record counts of passes 1
+// and 2 (for draws with a GPU count)
+@group(0) @binding(2) var<storage, read_write> args: array<u32, 32>;
 
-fn draw_args(base: u32, first_triangle: u32, triangles: u32) {
+// The draw record at `base`, counted at `count` when it draws anything.
+fn draw_args(base: u32, count: u32, first_triangle: u32, triangles: u32) {
     args[base] = 3u * triangles;
     args[base + 1u] = 1u;
     args[base + 2u] = 3u * first_triangle;
     args[base + 3u] = 0u;
+    args[count] = select(0u, 1u, triangles > 0u);
 }
 
 fn dispatch_args(base: u32, n: u32) {
@@ -585,7 +602,7 @@ fn finalize_first() {
     let n = min(counters.clusters, view.counts.w);
     counters.first_clusters = n;
     counters.first_triangles = counters.triangles;
-    draw_args(0u, 0u, counters.triangles);
+    draw_args(0u, 28u, 0u, counters.triangles);
     dispatch_args(4u, n);
 }
 
@@ -593,7 +610,7 @@ fn finalize_first() {
 fn finalize_second() {
     let n = min(counters.clusters, view.counts.w);
     dispatch_args(12u, n - counters.first_clusters);
-    draw_args(16u, counters.first_triangles, counters.triangles - counters.first_triangles);
+    draw_args(16u, 29u, counters.first_triangles, counters.triangles - counters.first_triangles);
 }
 "#;
 
@@ -726,6 +743,37 @@ fn barycentrics(origin: vec3f, dir: vec3f, p0: vec3f, p1: vec3f, p2: vec3f) -> v
     return vec3f(1.0 - u - w, u, w);
 }
 
+// Direction from the eye through `pixel` (pixel units, top-left origin, y down).
+fn pixel_ray(pixel: vec2f, size: vec2f) -> vec3f {
+    let ndc = vec2f(pixel.x / size.x * 2.0 - 1.0, 1.0 - pixel.y / size.y * 2.0);
+    // Reverse-Z: NDC depth 1 is the near plane.
+    let near = view.world_from_clip * vec4f(ndc, 1.0, 1.0);
+    return normalize(near.xyz / near.w - view.eye.xyz);
+}
+
+fn srgb_to_linear(c: vec3f) -> vec3f {
+    return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+}
+
+// The normal with a tangent-space normal map texel applied; the tangent frame follows the
+// triangle's texture coordinates.
+fn perturb(n: vec3f, p: array<vec3f, 3>, uv: array<vec2f, 3>, texel: vec3f) -> vec3f {
+    let dp1 = p[1] - p[0];
+    let dp2 = p[2] - p[0];
+    let duv1 = uv[1] - uv[0];
+    let duv2 = uv[2] - uv[0];
+    let det = duv1.x * duv2.y - duv2.x * duv1.y;
+    if abs(det) < 1e-12 {
+        return n;
+    }
+    let t = (dp1 * duv2.y - dp2 * duv1.y) / det;
+    let b = (dp2 * duv1.x - dp1 * duv2.x) / det;
+    let tangent = normalize(t - n * dot(n, t));
+    let bitangent = cross(n, tangent) * select(-1.0, 1.0, dot(cross(n, tangent), b) >= 0.0);
+    let m = texel * 2.0 - 1.0;
+    return normalize(tangent * m.x + bitangent * m.y + n * m.z);
+}
+
 @compute @workgroup_size(8, 8)
 fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     let size = textureDimensions(vis);
@@ -744,25 +792,56 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     let inst = instances[v.x];
     var p: array<vec3f, 3>;
     var n: array<vec3f, 3>;
+    var uv: array<vec2f, 3>;
     for (var k = 0u; k < 3u; k++) {
         let vert = corner(c, id & 127u, k);
         p[k] = (inst.world_from_local * vec4f(vertex_position(vert), 1.0)).xyz;
         n[k] = unpack_normal(vert.normal_oct);
+        uv[k] = vec2f(vert.u, vert.v);
     }
-    let ndc = vec2f(
-        (f32(gid.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
-        1.0 - (f32(gid.y) + 0.5) / f32(size.y) * 2.0,
-    );
-    // Reverse-Z: NDC depth 1 is the near plane.
-    let near = view.world_from_clip * vec4f(ndc, 1.0, 1.0);
-    let dir = normalize(near.xyz / near.w - view.eye.xyz);
-    let b = barycentrics(view.eye.xyz, dir, p[0], p[1], p[2]);
+    let fsize = vec2f(size);
+    let pixel = vec2f(gid.xy) + 0.5;
+    let b = barycentrics(view.eye.xyz, pixel_ray(pixel, fsize), p[0], p[1], p[2]);
     let local_normal = b.x * n[0] + b.y * n[1] + b.z * n[2];
-    let normal = normalize((inst.normal_from_local * vec4f(local_normal, 0.0)).xyz);
+    var normal = normalize((inst.normal_from_local * vec4f(local_normal, 0.0)).xyz);
+    // Texture coordinates here and, on the triangle's plane, one pixel right and one down: their
+    // differences are the analytic derivatives the samples use.
+    let bx = barycentrics(view.eye.xyz, pixel_ray(pixel + vec2f(1.0, 0.0), fsize), p[0], p[1], p[2]);
+    let by = barycentrics(view.eye.xyz, pixel_ray(pixel + vec2f(0.0, 1.0), fsize), p[0], p[1], p[2]);
+    let t = b.x * uv[0] + b.y * uv[1] + b.z * uv[2];
+    let ddx = bx.x * uv[0] + bx.y * uv[1] + bx.z * uv[2] - t;
+    let ddy = by.x * uv[0] + by.y * uv[1] + by.z * uv[2] - t;
+
     let m = materials[inst.material];
-    textureStore(albedo_metal, gid.xy, vec4f(m.base_color.rgb, m.metallic));
-    textureStore(normal_rough, gid.xy, vec4f(normal, m.roughness));
+    var base_color = m.base_color.rgb;
+    var metallic = m.metallic;
+    var roughness = m.roughness;
+    if m.base_color_tex != NO_TEXTURE {
+        base_color *= srgb_to_linear(sample_material(m.base_color_tex, t, ddx, ddy).rgb);
+    }
+    if m.metal_rough_tex != NO_TEXTURE {
+        // glTF channels: roughness in green, metalness in blue.
+        let mr = sample_material(m.metal_rough_tex, t, ddx, ddy);
+        roughness *= mr.g;
+        metallic *= mr.b;
+    }
+    if m.normal_tex != NO_TEXTURE {
+        normal = perturb(normal, p, uv, sample_material(m.normal_tex, t, ddx, ddy).xyz);
+    }
+    textureStore(albedo_metal, gid.xy, vec4f(base_color, metallic));
+    textureStore(normal_rough, gid.xy, vec4f(normal, roughness));
     textureStore(emissive, gid.xy, vec4f(m.emissive, 0.0));
+}
+"#;
+
+/// Material texture fetch of the portable resolve: one 2D array texture with a layer per
+/// texture.
+const FETCH_PORTABLE: &str = r#"
+@group(0) @binding(11) var material_textures: texture_2d_array<f32>;
+@group(0) @binding(12) var material_sampler: sampler;
+
+fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {
+    return textureSampleGrad(material_textures, material_sampler, uv, texture, ddx, ddy);
 }
 "#;
 
@@ -906,80 +985,405 @@ fn present_linear(@builtin(position) frag: vec4f) -> @location(0) vec4f {
 }
 "#;
 
-fn compose(parts: &[&str]) -> String {
-    parts.concat()
+/// Which resource binding model a shader is written for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Variant {
+    /// Per-pass bind groups at group 0; core WebGPU only.
+    Portable,
+    /// Every resource in a global binding array of group 0, addressed by slot; group 1 holds
+    /// the view and the pass's slot table.
+    Bindless,
 }
 
-pub(crate) fn instance_cull() -> String {
-    compose(&[PRELUDE, CULL_COMMON, INSTANCES])
+/// A shader of one variant.
+pub(crate) struct Shader {
+    pub source: String,
+    /// Bindless: for each binding of the portable form, the global array it moved to (`None`
+    /// for the view, which moved to group 1). Empty for the portable variant.
+    pub arrays: Vec<Option<u32>>,
 }
-pub(crate) fn traverse() -> String {
-    compose(&[PRELUDE, CULL_COMMON, TRAVERSE])
+
+/// Slots of each storage buffer array.
+pub(crate) const BUFFER_SLOTS: u32 = 128;
+/// Slots of each sampled or storage texture array.
+pub(crate) const TEXTURE_SLOTS: u32 = 128;
+/// Material textures, addressed by their `RenderAssets` texture index.
+pub(crate) const MATERIAL_SLOTS: u32 = 1024;
+/// Entries of a pass's slot table: one per portable binding.
+pub(crate) const PASS_SLOTS: usize = 16;
+
+fn variant(v: Variant, parts: &[&str]) -> Shader {
+    let portable = parts.concat();
+    match v {
+        Variant::Portable => Shader {
+            source: portable,
+            arrays: vec![],
+        },
+        Variant::Bindless => bindless(&portable),
+    }
 }
-pub(crate) fn cull() -> String {
-    compose(&[PRELUDE, CULL_COMMON, CULL])
+
+const INSTANCE_CULL: &[&str] = &[PRELUDE, CULL_COMMON, INSTANCES];
+const TRAVERSE_PARTS: &[&str] = &[PRELUDE, CULL_COMMON, TRAVERSE];
+const CULL_PARTS: &[&str] = &[PRELUDE, CULL_COMMON, CULL];
+const FINALIZE_PARTS: &[&str] = &[PRELUDE, FINALIZE];
+const EXPAND_PARTS: &[&str] = &[PRELUDE, EXPAND];
+const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
+const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
+const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
+const RESOLVE_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RESOLVE];
+const LIGHTING_PARTS: &[&str] = &[PRELUDE, LIGHTING];
+const TONEMAP_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, TONEMAP];
+const PRESENT_PARTS: &[&str] = &[FULLSCREEN, PRESENT];
+
+/// Every pass shader's portable parts, in the order that numbers the global arrays.
+const ALL_PARTS: [&[&str]; 12] = [
+    INSTANCE_CULL,
+    TRAVERSE_PARTS,
+    CULL_PARTS,
+    FINALIZE_PARTS,
+    EXPAND_PARTS,
+    HZB_DEPTH_PARTS,
+    HZB_MIP_PARTS,
+    RASTER_PARTS,
+    RESOLVE_PARTS,
+    LIGHTING_PARTS,
+    TONEMAP_PARTS,
+    PRESENT_PARTS,
+];
+
+pub(crate) fn instance_cull(v: Variant) -> Shader {
+    variant(v, INSTANCE_CULL)
 }
-pub(crate) fn finalize() -> String {
-    compose(&[PRELUDE, FINALIZE])
+pub(crate) fn traverse(v: Variant) -> Shader {
+    variant(v, TRAVERSE_PARTS)
 }
-pub(crate) fn expand() -> String {
-    compose(&[PRELUDE, EXPAND])
+pub(crate) fn cull(v: Variant) -> Shader {
+    variant(v, CULL_PARTS)
 }
-pub(crate) fn hzb_from_depth() -> String {
-    compose(&[HZB_FROM_DEPTH, HZB])
+pub(crate) fn finalize(v: Variant) -> Shader {
+    variant(v, FINALIZE_PARTS)
 }
-pub(crate) fn hzb_from_mip() -> String {
-    compose(&[HZB_FROM_MIP, HZB])
+pub(crate) fn expand(v: Variant) -> Shader {
+    variant(v, EXPAND_PARTS)
 }
-pub(crate) fn raster() -> String {
-    compose(&[PRELUDE, GEOMETRY, RASTER])
+pub(crate) fn hzb_from_depth(v: Variant) -> Shader {
+    variant(v, HZB_DEPTH_PARTS)
 }
-pub(crate) fn resolve() -> String {
-    compose(&[PRELUDE, GEOMETRY, RESOLVE])
+pub(crate) fn hzb_from_mip(v: Variant) -> Shader {
+    variant(v, HZB_MIP_PARTS)
 }
-pub(crate) fn lighting() -> String {
-    compose(&[PRELUDE, LIGHTING])
+pub(crate) fn raster(v: Variant) -> Shader {
+    variant(v, RASTER_PARTS)
 }
-pub(crate) fn tonemap() -> String {
-    compose(&[PRELUDE, FULLSCREEN, TONEMAP])
+/// Material resolve; only its texture fetch differs between the variants.
+pub(crate) fn resolve(v: Variant) -> Shader {
+    let mut shader = variant(v, RESOLVE_PARTS);
+    shader.source += &match v {
+        Variant::Portable => FETCH_PORTABLE.to_owned(),
+        Variant::Bindless => format!(
+            "
+@group(0) @binding({material}) var material_textures: binding_array<texture_2d<f32>, {MATERIAL_SLOTS}>;
+@group(0) @binding({sampler}) var material_samplers: binding_array<sampler, 1>;
+
+fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {{
+    return textureSampleGrad(material_textures[texture], material_samplers[0], uv, ddx, ddy);
+}}
+",
+            material = material_binding(),
+            sampler = material_binding() + 1,
+        ),
+    };
+    shader
 }
-pub(crate) fn present() -> String {
-    compose(&[FULLSCREEN, PRESENT])
+pub(crate) fn lighting(v: Variant) -> Shader {
+    variant(v, LIGHTING_PARTS)
+}
+pub(crate) fn tonemap(v: Variant) -> Shader {
+    variant(v, TONEMAP_PARTS)
+}
+pub(crate) fn present(v: Variant) -> Shader {
+    variant(v, PRESENT_PARTS)
+}
+
+/// Every pass shader of one variant, by name.
+#[cfg(test)]
+pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
+    vec![
+        ("instance_cull", instance_cull(v)),
+        ("traverse", traverse(v)),
+        ("cull", cull(v)),
+        ("finalize", finalize(v)),
+        ("expand", expand(v)),
+        ("hzb_from_depth", hzb_from_depth(v)),
+        ("hzb_from_mip", hzb_from_mip(v)),
+        ("raster", raster(v)),
+        ("resolve", resolve(v)),
+        ("lighting", lighting(v)),
+        ("tonemap", tonemap(v)),
+        ("present", present(v)),
+    ]
+}
+
+/// One `@group(0) @binding(N) var<space> name: ty;` line of a portable shader.
+struct Decl<'s> {
+    binding: usize,
+    space: &'s str,
+    name: &'s str,
+    ty: &'s str,
+}
+
+fn parse_decl(line: &str) -> Option<Decl<'_>> {
+    let rest = line.strip_prefix("@group(0) @binding(")?;
+    let (binding, rest) = rest.split_once(") var")?;
+    let (space, rest) = match rest.strip_prefix('<') {
+        Some(r) => r.split_once('>')?,
+        None => ("", rest),
+    };
+    let (name, ty) = rest.trim().strip_suffix(';')?.split_once(':')?;
+    Some(Decl {
+        binding: binding.parse().ok()?,
+        space,
+        name: name.trim(),
+        ty: ty.trim(),
+    })
+}
+
+/// The global arrays: one per distinct (address space, type) that portable shaders bind, except
+/// uniforms, in order of first use. naga allows one variable per binding in an entry point, so
+/// resources of one type share an array and differ by slot.
+fn global_arrays() -> Vec<(&'static str, &'static str)> {
+    let mut arrays = vec![];
+    for part in ALL_PARTS.iter().flat_map(|parts| parts.iter()) {
+        for d in part.lines().filter_map(parse_decl) {
+            if d.space != "uniform" && !arrays.contains(&(d.space, d.ty)) {
+                arrays.push((d.space, d.ty));
+            }
+        }
+    }
+    arrays
+}
+
+/// The binding of the material texture array; the sampler array follows it.
+pub(crate) fn material_binding() -> u32 {
+    global_arrays().len() as u32
+}
+
+/// Group 0 of the bindless variant: the global arrays, then the material textures and the
+/// sampler.
+pub(crate) fn bindless_layout() -> Vec<BindGroupLayoutEntry> {
+    let all = ShaderStages::VERTEX | ShaderStages::FRAGMENT | ShaderStages::COMPUTE;
+    let sampled = |sample_type| BindingKind::SampledTexture {
+        sample_type,
+        dimension: ViewDimension::D2,
+    };
+    let storage_buffer = |read_only| BindingKind::StorageBuffer {
+        read_only,
+        dynamic_offset: false,
+    };
+    let mut entries: Vec<_> = global_arrays()
+        .into_iter()
+        .map(|(space, ty)| match (space, ty) {
+            ("storage, read", _) => (storage_buffer(true), all, BUFFER_SLOTS),
+            ("storage, read_write", _) => {
+                (storage_buffer(false), ShaderStages::COMPUTE, BUFFER_SLOTS)
+            }
+            ("", "texture_2d<f32>") => (sampled(SampleType::UnfilterableFloat), all, TEXTURE_SLOTS),
+            ("", "texture_2d<u32>") => (sampled(SampleType::Uint), all, TEXTURE_SLOTS),
+            ("", "texture_depth_2d") => (sampled(SampleType::Depth), all, TEXTURE_SLOTS),
+            ("", storage) => {
+                let format = match storage {
+                    "texture_storage_2d<rgba8unorm, write>" => TextureFormat::Rgba8Unorm,
+                    "texture_storage_2d<rgba16float, write>" => TextureFormat::Rgba16Float,
+                    "texture_storage_2d<r32float, write>" => TextureFormat::R32Float,
+                    other => panic!("no global array for `{other}`"),
+                };
+                let kind = BindingKind::StorageTexture {
+                    format,
+                    access: StorageAccess::WriteOnly,
+                    dimension: ViewDimension::D2,
+                };
+                (kind, ShaderStages::COMPUTE, TEXTURE_SLOTS)
+            }
+            other => panic!("no global array for {other:?}"),
+        })
+        .collect();
+    entries.push((
+        sampled(SampleType::Float),
+        ShaderStages::COMPUTE,
+        MATERIAL_SLOTS,
+    ));
+    entries.push((
+        BindingKind::Sampler(SamplerKind::Filtering),
+        ShaderStages::COMPUTE,
+        1,
+    ));
+    entries
+        .into_iter()
+        .enumerate()
+        .map(
+            |(binding, (kind, visibility, count))| BindGroupLayoutEntry {
+                binding: binding as u32,
+                visibility,
+                kind,
+                count: std::num::NonZeroU32::new(count),
+            },
+        )
+        .collect()
+}
+
+/// The bindless form of a portable shader: each `@group(0)` declaration becomes an index into
+/// its global array with the slot from entry `binding` of the pass's slot table, and the view
+/// uniform moves to group 1.
+fn bindless(portable: &str) -> Shader {
+    let globals = global_arrays();
+    let mut decls = String::from(
+        "enable wgpu_binding_array;
+struct PassSlots { s: array<vec4u, 4> }
+@group(1) @binding(1) var<uniform> pass_slots: PassSlots;
+",
+    );
+    let mut body = String::new();
+    let mut names = HashMap::new();
+    let mut declared = HashSet::new();
+    let mut arrays = vec![];
+    for line in portable.lines() {
+        let Some(d) = parse_decl(line) else {
+            body.push_str(line);
+            body.push('\n');
+            continue;
+        };
+        assert!(
+            d.binding < PASS_SLOTS,
+            "binding {} of {}",
+            d.binding,
+            d.name
+        );
+        if arrays.len() <= d.binding {
+            arrays.resize(d.binding + 1, None);
+        }
+        if d.space == "uniform" {
+            decls += &format!("@group(1) @binding(0) var<uniform> {}: {};\n", d.name, d.ty);
+            continue;
+        }
+        let array = globals.iter().position(|&g| g == (d.space, d.ty)).unwrap();
+        arrays[d.binding] = Some(array as u32);
+        let slot = format!("pass_slots.s[{}][{}]", d.binding / 4, d.binding % 4);
+        let var = format!("bindless_{array}");
+        let first = declared.insert(array);
+        if d.space.is_empty() {
+            if first {
+                decls += &format!(
+                    "@group(0) @binding({array}) var {var}: binding_array<{}, {TEXTURE_SLOTS}>;\n",
+                    d.ty
+                );
+            }
+            names.insert(d.name, format!("{var}[{slot}]"));
+        } else {
+            if first {
+                decls += &format!(
+                    "struct Bindless{array} {{ v: {} }}\n@group(0) @binding({array}) var<{}> {var}: binding_array<Bindless{array}, {BUFFER_SLOTS}>;\n",
+                    d.ty, d.space
+                );
+            }
+            names.insert(d.name, format!("{var}[{slot}].v"));
+        }
+    }
+    Shader {
+        source: decls + &replace_identifiers(&body, &names),
+        arrays,
+    }
+}
+
+/// Replaces identifiers that name a resource; member accesses (`.name`) and declarations
+/// (`name:`) keep their name.
+fn replace_identifiers(source: &str, names: &HashMap<&str, String>) -> String {
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if !(c.is_ascii_alphanumeric() || c == b'_') {
+            // Multi-byte characters only occur in comments; copy them through whole.
+            let len = source[i..].chars().next().unwrap().len_utf8();
+            out.push_str(&source[i..i + len]);
+            i += len;
+            continue;
+        }
+        let start = i;
+        // A number literal takes its suffix and exponent (`1e30`, `0xffu`) along.
+        let number = c.is_ascii_digit();
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric()
+                || bytes[i] == b'_'
+                || (number && bytes[i] == b'.'))
+        {
+            i += 1;
+        }
+        let word = &source[start..i];
+        let member = source[..start].trim_end().ends_with('.');
+        let declaration = source[i..].trim_start().starts_with(':');
+        match names.get(word) {
+            Some(replacement) if !number && !member && !declaration => out.push_str(replacement),
+            _ => out.push_str(word),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn validate(name: &str, source: &str) {
+    fn validate(name: &str, source: &str, capabilities: naga::valid::Capabilities) {
         let module = naga::front::wgsl::parse_str(source)
             .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::default(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
     }
 
     #[test]
     fn every_pass_shader_is_valid_portable_wgsl() {
-        for (name, source) in [
-            ("instance_cull", instance_cull()),
-            ("traverse", traverse()),
-            ("cull", cull()),
-            ("finalize", finalize()),
-            ("expand", expand()),
-            ("hzb_from_depth", hzb_from_depth()),
-            ("hzb_from_mip", hzb_from_mip()),
-            ("raster", raster()),
-            ("resolve", resolve()),
-            ("lighting", lighting()),
-            ("tonemap", tonemap()),
-            ("present", present()),
-        ] {
-            assert!(!source.contains("enable "), "{name} uses an extension");
-            validate(name, &source);
+        for (name, shader) in all(Variant::Portable) {
+            assert!(
+                !shader.source.contains("enable "),
+                "{name} uses an extension"
+            );
+            validate(name, &shader.source, naga::valid::Capabilities::default());
+        }
+    }
+
+    #[test]
+    fn every_pass_shader_has_a_bindless_variant_reading_only_global_arrays_and_its_pass_slots() {
+        use naga::valid::Capabilities as C;
+        let arrays = C::TEXTURE_AND_SAMPLER_BINDING_ARRAY
+            | C::STORAGE_TEXTURE_BINDING_ARRAY
+            | C::STORAGE_BUFFER_BINDING_ARRAY
+            | C::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+            | C::STORAGE_BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING;
+        let layout = bindless_layout();
+        for (name, shader) in all(Variant::Bindless) {
+            assert!(
+                shader.source.starts_with("enable wgpu_binding_array;"),
+                "{name}"
+            );
+            for line in shader.source.lines().filter(|l| l.starts_with("@group(")) {
+                let global = line.starts_with("@group(0)") && line.contains("binding_array<");
+                let pass = line.starts_with("@group(1) @binding(0) var<uniform> view: View;")
+                    || line.starts_with("@group(1) @binding(1) var<uniform> pass_slots:");
+                assert!(global || pass, "{name}: {line}");
+            }
+            // Every portable binding maps to a global array of the layout, or to the view.
+            assert!(
+                shader
+                    .arrays
+                    .iter()
+                    .flatten()
+                    .all(|&b| (b as usize) < layout.len()),
+                "{name}"
+            );
+            validate(name, &shader.source, arrays);
         }
     }
 }

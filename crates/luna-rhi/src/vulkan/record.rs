@@ -470,6 +470,28 @@ impl<'a> Recorder<'a> {
                     }
                 }
             }
+            &Command::DrawIndirectCount {
+                buffer,
+                offset,
+                count_buffer,
+                count_offset,
+                max_count,
+            } => {
+                self.bind_groups();
+                let raw = self.buffer(buffer, BufferUsage::INDIRECT)?.raw;
+                let count_raw = self.buffer(count_buffer, BufferUsage::INDIRECT)?.raw;
+                unsafe {
+                    d.cmd_draw_indirect_count(
+                        cb,
+                        raw,
+                        offset,
+                        count_raw,
+                        count_offset,
+                        max_count,
+                        16,
+                    )
+                }
+            }
             &Command::DrawIndexedIndirect {
                 buffer,
                 offset,

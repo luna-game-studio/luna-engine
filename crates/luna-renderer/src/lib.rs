@@ -6,12 +6,17 @@
 //! (two passes with HZB occlusion culling in between). A compute material resolve rebuilds the
 //! G-buffer from it, a compute pass lights it and a fullscreen pass tonemaps it (or shows a debug
 //! view). Each frame is a render graph.
+//!
+//! On devices with binding arrays (`Capabilities::bindless`) every pass reads its resources by
+//! slot from global binding arrays; elsewhere each pass gets its own bind group.
 
+mod bindless;
 mod caps;
 mod gpu;
 mod instances;
 mod lod;
 mod shaders;
+mod textures;
 
 use std::sync::Arc;
 
@@ -25,6 +30,7 @@ use serde_json::{Value, json};
 
 pub use gpu::GpuCounters;
 pub use lod::LodProjection;
+pub use textures::checker;
 
 /// Name of the renderer module.
 pub const RENDERER: &str = "luna.renderer";
@@ -111,13 +117,23 @@ component! {
     }
 }
 
-/// Parameters of an opaque surface.
+/// A material texture slot that holds no texture.
+pub const NO_TEXTURE: u32 = u32::MAX;
+
+/// Parameters of an opaque surface. Texture fields hold [`RenderAssets`] texture indices, sampled
+/// with the mesh's texture coordinates; an index that names no texture counts as none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
     pub emissive: [f32; 3],
+    /// sRGB-encoded color multiplied into `base_color`.
+    pub base_color_tex: u32,
+    /// Tangent-space normal map.
+    pub normal_tex: u32,
+    /// Roughness in green and metalness in blue, multiplied into `roughness` and `metallic`.
+    pub metal_rough_tex: u32,
 }
 
 impl Default for Material {
@@ -127,16 +143,28 @@ impl Default for Material {
             metallic: 0.0,
             roughness: 0.5,
             emissive: [0.0; 3],
+            base_color_tex: NO_TEXTURE,
+            normal_tex: NO_TEXTURE,
+            metal_rough_tex: NO_TEXTURE,
         }
     }
 }
 
-/// Meshes and materials that `MeshInstance`s refer to by index. World data: it survives the
-/// renderer being disabled, and the renderer uploads it again when re-enabled.
+/// An RGBA8 image, rows top to bottom.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextureData {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Meshes, materials and textures that `MeshInstance`s refer to by index. World data: it
+/// survives the renderer being disabled, and the renderer uploads it again when re-enabled.
 #[derive(Default)]
 pub struct RenderAssets {
     meshes: Vec<VgMesh>,
     materials: Vec<Material>,
+    textures: Vec<TextureData>,
 }
 
 impl RenderAssets {
@@ -150,12 +178,37 @@ impl RenderAssets {
         self.materials.len() as u32 - 1
     }
 
+    /// Adds a `width` x `height` RGBA8 texture for materials; the renderer builds its mips.
+    /// Panics unless `rgba` holds exactly `width * height` texels and neither size is 0.
+    pub fn add_texture(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> u32 {
+        assert!(
+            width > 0 && height > 0 && rgba.len() == 4 * width as usize * height as usize,
+            "a {width} x {height} RGBA8 texture needs {} bytes, got {}",
+            4 * width as usize * height as usize,
+            rgba.len()
+        );
+        self.textures.push(TextureData {
+            width,
+            height,
+            rgba,
+        });
+        self.textures.len() as u32 - 1
+    }
+
     pub fn meshes(&self) -> &[VgMesh] {
         &self.meshes
     }
 
     pub fn materials(&self) -> &[Material] {
         &self.materials
+    }
+
+    pub fn material_mut(&mut self, index: u32) -> Option<&mut Material> {
+        self.materials.get_mut(index as usize)
+    }
+
+    pub fn textures(&self) -> &[TextureData] {
+        &self.textures
     }
 }
 
@@ -234,6 +287,8 @@ pub enum Backend {
     Auto,
     /// wgpu: the browser's WebGPU on wasm32, wgpu on Vulkan natively.
     WebGpu,
+    /// As `WebGpu`, plus binding arrays where the native adapter has them (the bindless path).
+    WebGpuExtended,
     /// The native Vulkan backend; wgpu when built without the `vulkan` feature.
     Vulkan,
     /// No GPU: frames are recorded and validated, nothing is drawn.
@@ -248,6 +303,9 @@ pub struct RendererConfig {
     pub max_visible_clusters: u32,
     /// Visible triangles per frame; more are dropped and counted in `render.stats`.
     pub max_visible_triangles: u32,
+    /// Use the bindless path when the device has binding arrays; false keeps per-pass bind
+    /// groups everywhere.
+    pub bindless: bool,
 }
 
 impl Default for RendererConfig {
@@ -257,6 +315,7 @@ impl Default for RendererConfig {
             backend: Backend::Auto,
             max_visible_clusters: 1 << 20,
             max_visible_triangles: 1 << 24,
+            bindless: true,
         }
     }
 }
@@ -291,6 +350,9 @@ async fn create_device(backend: Backend) -> Result<Device, String> {
     match backend {
         Backend::Null => Ok(Device::null()),
         Backend::WebGpu => webgpu().await,
+        Backend::WebGpuExtended => Device::webgpu_native_extended()
+            .await
+            .map_err(|e| e.to_string()),
         Backend::Vulkan if cfg!(feature = "vulkan") => vulkan_device(),
         Backend::Vulkan => webgpu().await,
         Backend::Auto => {
@@ -407,6 +469,11 @@ impl Renderer {
         })
     }
 
+    /// The commands the last frame recorded.
+    pub fn last_commands(&self) -> &[luna_rhi::Command] {
+        self.gpu.as_ref().map_or(&[], |g| &g.last_commands[..])
+    }
+
     /// The last frame's render graph as `describe()` JSON: passes, resources, barriers.
     pub fn describe_frame(&self) -> Result<Value, String> {
         let gpu = self.gpu.as_ref().ok_or("the device is not ready yet")?;
@@ -430,6 +497,7 @@ impl Renderer {
         json!({
             "backend": backend,
             "adapter": adapter,
+            "bindless": gpu.bindless(),
             "frames": s.frames,
             "frame_ms": s.frame_ms,
             "width": s.width,

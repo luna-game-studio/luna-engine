@@ -23,6 +23,10 @@ pub const ALL: &[(&str, Check)] = &[
         draw_indirect_pulls_vertices_from_storage,
     ),
     (
+        "draw_indirect_count_reads_the_draw_count_from_a_buffer",
+        draw_indirect_count_reads_the_draw_count_from_a_buffer,
+    ),
+    (
         "r32uint_color_target_with_depth",
         r32uint_color_target_with_depth,
     ),
@@ -421,8 +425,59 @@ pub fn render_triangle_to_texture(device: &mut Device) {
 /// Multi-draw indirect with vertices pulled from a storage buffer by `vertex_index`; a draw with
 /// zero vertices (a culled slot) draws nothing.
 pub fn draw_indirect_pulls_vertices_from_storage(device: &mut Device) {
+    let [drawn, culled] = draw_halves(device, &[3, 1, 0, 0, 0, 1, 3, 0], |args| {
+        Command::DrawIndirect {
+            buffer: args,
+            offset: 0,
+            count: 2,
+        }
+    });
+    assert_eq!(drawn, [0, 255, 0, 255], "drawn by the first argument block");
+    assert_eq!(
+        culled,
+        [0, 0, 0, 255],
+        "the zero-vertex block draws nothing"
+    );
+}
+
+/// `DrawIndirectCount` draws as many argument blocks as the count word in a buffer says, up to
+/// `max_count`: of two blocks that both draw, a count of 1 draws only the first. Skipped without
+/// `draw_indirect_count`.
+pub fn draw_indirect_count_reads_the_draw_count_from_a_buffer(device: &mut Device) {
+    if !device.capabilities().draw_indirect_count {
+        println!("skipping draw_indirect_count_reads_the_draw_count_from_a_buffer: no capability");
+        return;
+    }
+    // Two draw blocks, then the count word at byte 32.
+    let [drawn, skipped] = draw_halves(device, &[3, 1, 0, 0, 3, 1, 3, 0, 1], |args| {
+        Command::DrawIndirectCount {
+            buffer: args,
+            offset: 0,
+            count_buffer: args,
+            count_offset: 32,
+            max_count: 2,
+        }
+    });
+    assert_eq!(
+        drawn,
+        [0, 255, 0, 255],
+        "the first block is within the count"
+    );
+    assert_eq!(
+        skipped,
+        [0, 0, 0, 255],
+        "the second block is past the count"
+    );
+}
+
+/// Draws green with `draw` over indirect arguments `args`, pulling vertices 0..3 (the top-right
+/// half) and 3..6 (the bottom-left half) from a storage buffer; returns a pixel of each half.
+fn draw_halves(
+    device: &mut Device,
+    args_words: &[u32],
+    draw: impl Fn(BufferHandle) -> Command,
+) -> [[u8; 4]; 2] {
     let (texture, view) = target(device, TextureFormat::Rgba8Unorm);
-    // Vertices 0..3: top-right half. Vertices 3..6: bottom-left half, culled below.
     let positions: [f32; 12] = [
         1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, -1.0, 1.0, -1.0, -1.0, 1.0,
     ];
@@ -437,10 +492,13 @@ pub fn draw_indirect_pulls_vertices_from_storage(device: &mut Device) {
                 .collect::<Vec<_>>(),
         )
         .unwrap();
-    let args = buffer(device, 32, BufferUsage::INDIRECT | BufferUsage::COPY_DST);
-    device
-        .write_buffer(args, 0, &bytes(&[3, 1, 0, 0, 0, 1, 3, 0]))
-        .unwrap();
+    let args_size = 4 * args_words.len() as u64;
+    let args = buffer(
+        device,
+        args_size,
+        BufferUsage::INDIRECT | BufferUsage::COPY_DST,
+    );
+    device.write_buffer(args, 0, &bytes(args_words)).unwrap();
 
     let (layout, group) = bind_buffers(
         device,
@@ -485,25 +543,14 @@ pub fn draw_indirect_pulls_vertices_from_storage(device: &mut Device) {
             group,
             dynamic_offsets: vec![],
         })
-        .push(Command::DrawIndirect {
-            buffer: args,
-            offset: 0,
-            count: 2,
-        })
+        .push(draw(args))
         .push(Command::EndRenderPass);
     let out = copy_out(device, &mut list, texture, ResourceState::ColorTarget);
     device.submit(&list).unwrap();
-
-    assert_eq!(
+    [
         pixel(device, out, SIZE - 2, 1),
-        [0, 255, 0, 255],
-        "drawn by the first argument block"
-    );
-    assert_eq!(
         pixel(device, out, 1, SIZE - 2),
-        [0, 0, 0, 255],
-        "the zero-vertex block draws nothing"
-    );
+    ]
 }
 
 /// A visibility-buffer style pass: full 32-bit ids written to an R32Uint target with a reverse-Z

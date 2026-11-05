@@ -144,6 +144,89 @@ fn draws_need_a_render_pass_and_a_render_pipeline() {
     ]));
 }
 
+fn render_pipeline(device: &mut Device) -> RenderPipelineHandle {
+    let shader = device
+        .create_shader(
+            "@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+             @fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }",
+        )
+        .unwrap();
+    let layout = device.create_pipeline_layout(&[]).unwrap();
+    device
+        .create_render_pipeline(&RenderPipelineDesc {
+            layout,
+            vertex: ShaderEntry::new(shader, "vs"),
+            vertex_buffers: vec![],
+            fragment: Some(ShaderEntry::new(shader, "fs")),
+            color_targets: vec![ColorTarget {
+                format: TextureFormat::Rgba8Unorm,
+                blend: BlendMode::Replace,
+            }],
+            primitive: PrimitiveState::default(),
+            depth: None,
+        })
+        .unwrap()
+}
+
+/// A render pass drawing with `DrawIndirectCount` over 2 blocks of `args`, the count at byte 32.
+fn draw_indirect_count(device: &mut Device, args: BufferHandle) -> Result<()> {
+    let pipeline = render_pipeline(device);
+    device.submit(
+        CommandList::new()
+            .push(Command::BeginRenderPass(RenderPassDesc::default()))
+            .push(Command::SetRenderPipeline(pipeline))
+            .push(Command::DrawIndirectCount {
+                buffer: args,
+                offset: 0,
+                count_buffer: args,
+                count_offset: 32,
+                max_count: 2,
+            })
+            .push(Command::EndRenderPass),
+    )
+}
+
+#[test]
+fn draw_indirect_count_needs_the_capability_and_indirect_buffers_in_range() {
+    let mut device = Device::null();
+    let args = buffer(&mut device, BufferUsage::INDIRECT);
+    assert!(matches!(
+        draw_indirect_count(&mut device, args),
+        Err(RhiError::Validation(_))
+    ));
+
+    let mut caps = Capabilities::baseline(BackendKind::Null, "null");
+    caps.draw_indirect_count = true;
+    let mut device = Device::new(Box::new(NullBackend::with_capabilities(caps)));
+    let args = device
+        .create_buffer(&BufferDesc {
+            size: 36,
+            usage: BufferUsage::INDIRECT,
+        })
+        .unwrap();
+    assert_eq!(draw_indirect_count(&mut device, args), Ok(()));
+    let short = device
+        .create_buffer(&BufferDesc {
+            size: 32,
+            usage: BufferUsage::INDIRECT,
+        })
+        .unwrap();
+    assert!(matches!(
+        draw_indirect_count(&mut device, short),
+        Err(RhiError::Validation(_))
+    ));
+    let storage = device
+        .create_buffer(&BufferDesc {
+            size: 36,
+            usage: BufferUsage::STORAGE,
+        })
+        .unwrap();
+    assert!(matches!(
+        draw_indirect_count(&mut device, storage),
+        Err(RhiError::Validation(_))
+    ));
+}
+
 #[test]
 fn dispatches_need_a_compute_pass_and_a_compute_pipeline() {
     let dispatch = Command::Dispatch { x: 1, y: 1, z: 1 };

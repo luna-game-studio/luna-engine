@@ -1,12 +1,12 @@
-//! The luna demo: a field of high-poly spheres on a ground plane, lit by a sun and colored point
-//! lights, seen through a fly camera, with the agent link open. The same App runs natively
+//! The luna demo: a field of high-poly spheres on a ground plane (those on the diagonal
+//! checker-textured), lit by a sun and colored point lights, seen through a fly camera, with the agent link open. The same App runs natively
 //! (`main.rs`) and in the browser (the wasm32 `start` entry).
 
 use glam::{EulerRot, Quat, Vec3};
 use luna::luna_platform;
 use luna::luna_renderer::{
-    Camera, DirectionalLight, Material, MeshInstance, PointLight, RenderAssets, RendererConfig,
-    RendererModule, Transform,
+    Camera, DirectionalLight, Material, MeshInstance, NO_TEXTURE, PointLight, RenderAssets,
+    RendererConfig, RendererModule, Transform, checker,
 };
 use luna::{AgentLink, App, Input, KeyCode, MouseButton, PlatformModule, Stage, Time, World};
 use luna_vgeo::VgMesh;
@@ -83,6 +83,12 @@ fn spawn_scene(world: &mut World) {
         roughness: 0.9,
         ..Material::default()
     });
+    // Light and dark squares, tinted by each sphere's base color: 8 per cube face edge.
+    let checker = assets.add_texture(
+        256,
+        256,
+        checker(256, 8, [[240, 240, 240, 255], [70, 70, 70, 255]]),
+    );
     let palette = [
         [0.85, 0.20, 0.15],
         [0.95, 0.65, 0.15],
@@ -98,6 +104,7 @@ fn spawn_scene(world: &mut World) {
                 base_color: [r, g, b, 1.0],
                 metallic: row as f32 / (GRID - 1) as f32,
                 roughness: 0.15 + 0.7 * col as f32 / (GRID - 1) as f32,
+                base_color_tex: if row == col { checker } else { NO_TEXTURE },
                 ..Material::default()
             });
             let half = (GRID - 1) as f32 / 2.0;
