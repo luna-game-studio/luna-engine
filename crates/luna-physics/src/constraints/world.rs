@@ -23,7 +23,8 @@ impl PhysicsWorld {
     }
 
     /// Creates a constraint between two bodies (`BodyId::INVALID` is the world) and adds it.
-    /// `None` when a body does not exist or is a soft body (constraints join rigid bodies only).
+    /// `None` when a body does not exist or is a soft body (constraints join rigid bodies only),
+    /// or when both are the same body.
     pub fn create_constraint(
         &mut self,
         settings: &dyn TwoBodyConstraintSettings,
@@ -31,7 +32,7 @@ impl PhysicsWorld {
         body2: BodyId,
     ) -> Option<ConstraintId> {
         let (b1, b2) = (self.body_or_world(body1)?, self.body_or_world(body2)?);
-        if b1.is_soft_body() || b2.is_soft_body() {
+        if b1.is_soft_body() || b2.is_soft_body() || (body1 == body2 && body1.is_valid()) {
             return None;
         }
         let c = settings.create(b1, b2);

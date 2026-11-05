@@ -196,6 +196,14 @@ impl BodyCreationSettings {
         ];
         let bounds = self.shape.local_bounds();
         let mut valid = floats.iter().all(|f| f.is_finite())
+            && [
+                self.friction,
+                self.restitution,
+                self.linear_damping,
+                self.angular_damping,
+            ]
+            .iter()
+            .all(|&f| f >= 0.0)
             && self.position.is_finite()
             && fits(to_vec3a(self.position))
             && is_valid_rotation(self.rotation)
@@ -208,7 +216,11 @@ impl BodyCreationSettings {
             && fits(bounds.max)
             && self.num_velocity_steps_override <= MAX_STEPS_OVERRIDE
             && self.num_position_steps_override <= MAX_STEPS_OVERRIDE
-            && (self.motion_type == MotionType::Static || !self.shape.must_be_static());
+            && (self.motion_type == MotionType::Static || !self.shape.must_be_static())
+            // A swept shape needs an inner radius to measure its motion against.
+            && (self.motion_type != MotionType::Dynamic
+                || self.motion_quality != MotionQuality::LinearCast
+                || self.shape.inner_radius() > 0.0);
         if valid && self.has_mass_properties() {
             let mp = self.mass_properties();
             let moves = self.allowed_dofs.translation_mask() != Vec3A::ZERO;

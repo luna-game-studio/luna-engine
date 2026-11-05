@@ -10,6 +10,9 @@ use crate::stream::{StreamIn, StreamOut, StreamReader};
 /// True when a world can step `body` as restored: its bounds fit the broadphase, its rotation
 /// is normalized, its velocities are within their maximum and its forces and soft body
 /// vertices are in range.
+/// Largest linear or angular acceleration a restored force or torque may cause.
+const MAX_ACCELERATION: f32 = 1.0e15;
+
 fn is_valid_body_state(body: &Body) -> bool {
     let b = body.world_space_bounds();
     let in_broadphase =
@@ -27,10 +30,13 @@ fn is_valid_body_state(body: &Body) -> bool {
     // Steps clamp the velocities, so recorded ones are at most a rounding above the maximum.
     let within = |v: crate::math::Vec3A, max: f32| v.length() <= max * 1.001 + 1.0e-3;
     let finite = |v: crate::math::Vec3A| v.length_squared().is_finite();
+    // Forces the next step turns into velocities that still fit a float.
+    let inv_inertia = mp.local_space_inverse_inertia().abs().to_cols_array();
+    let inv_inertia = inv_inertia.iter().fold(0.0f32, |a, &b| a.max(b));
     within(mp.linear_velocity(), mp.max_linear_velocity())
         && within(mp.angular_velocity(), mp.max_angular_velocity())
-        && finite(mp.accumulated_force())
-        && finite(mp.accumulated_torque())
+        && mp.accumulated_force().length() * mp.inverse_mass() <= MAX_ACCELERATION
+        && mp.accumulated_torque().length() * 3.0 * inv_inertia <= MAX_ACCELERATION
         && body.soft_body().is_none_or(|s| {
             s.vertices()
                 .iter()

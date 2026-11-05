@@ -6,27 +6,82 @@ use crate::settings::*;
 const MAX_GRID_SIZE: u32 = 1024;
 /// Grid cells in total a restored groom may ask for.
 const MAX_GRID_CELLS: u64 = 1 << 24;
+/// Strongest initial gravity (m/s²), largest gradient value and largest compliance (m/N) of a
+/// restored groom; beyond them the unloaded rest pose overflows.
+const MAX_GRAVITY: f32 = 1.0e3;
+const MAX_GRADIENT: f32 = 1.0e3;
+const MAX_COMPLIANCE: f32 = 1.0e3;
+
+/// Largest coordinate of a restored vertex, in hair space.
+const MAX_POSITION: f32 = 1.0e6;
+
+fn fits(p: glam::Vec3) -> bool {
+    p.is_finite() && p.abs().max_element() <= MAX_POSITION
+}
+
+/// Values in their ranges: rates, speeds, friction and compliances not negative, fractions in
+/// [0, 1], gradients between fractions in order.
+fn is_valid_material(m: &Material) -> bool {
+    let fraction = |f: f32| (0.0..=1.0).contains(&f);
+    let compliance = |f: f32| (0.0..=MAX_COMPLIANCE).contains(&f);
+    let gradient = |g: &Gradient| {
+        g.min.abs() <= MAX_GRADIENT
+            && g.max.abs() <= MAX_GRADIENT
+            && fraction(g.min_fraction)
+            && fraction(g.max_fraction)
+            && g.min_fraction <= g.max_fraction
+    };
+    [
+        m.linear_damping,
+        m.angular_damping,
+        m.max_linear_velocity,
+        m.max_angular_velocity,
+        m.friction,
+        m.inertia_multiplier,
+        m.grid_density_force_factor,
+    ]
+    .iter()
+    .all(|f| f.is_finite() && *f >= 0.0)
+        && compliance(m.bend_compliance)
+        && compliance(m.stretch_compliance)
+        && m.bend_compliance_multiplier
+            .to_array()
+            .into_iter()
+            .all(compliance)
+        && fraction(m.simulation_strands_fraction)
+        && fraction(m.gravity_preload_factor)
+        && [
+            &m.gravity_factor,
+            &m.hair_radius,
+            &m.world_transform_influence,
+            &m.grid_velocity_factor,
+            &m.global_pose,
+            &m.skin_global_pose,
+        ]
+        .into_iter()
+        .all(gradient)
+}
 
 impl HairSettings {
     /// True when the settings can be used: strands, vertex, triangle, skin weight and material
-    /// indices in range, strands of 2 to 255 vertices, a grid of reasonable size and finite
+    /// indices in range, strands of 2 to 255 vertices with rods of some length, a grid of 2 to
+    /// 1024 cells per axis and finite
     /// values. Values computed by `init` are not checked.
     pub fn is_valid_input(&self) -> bool {
         let num_sim = self.sim_vertices.len() as u64;
         let num_scalp = self.scalp_vertices.len() as u64;
         let finite = |f: f32| f.is_finite();
-        let gradient = |g: &Gradient| {
-            [g.min, g.max, g.min_fraction, g.max_fraction]
-                .iter()
-                .all(|f| f.is_finite())
-        };
         let mut simulated = vec![false; self.sim_vertices.len()];
         let strands = !self.sim_strands.is_empty()
             && self.sim_strands.iter().all(|s| {
                 let ok = s.start_vtx < s.end_vtx
                     && u64::from(s.end_vtx) <= num_sim
                     && (2..256).contains(&s.vertex_count())
-                    && (s.material_index as usize) < self.materials.len();
+                    && (s.material_index as usize) < self.materials.len()
+                    // Every rod has a length.
+                    && (s.start_vtx as usize..s.end_vtx as usize - 1).all(|v| {
+                        self.sim_vertices[v].position != self.sim_vertices[v + 1].position
+                    });
                 if ok {
                     simulated[s.start_vtx as usize..s.end_vtx as usize].fill(true);
                 }
@@ -36,9 +91,9 @@ impl HairSettings {
         strands
             && self.materials.len() <= 256
             && self.sim_vertices.iter().all(|v| {
-                v.position.is_finite()
-                    && finite(v.inv_mass)
-                    && v.inv_mass >= 0.0
+                fits(v.position)
+                    // Masses between 1e-9 and 1e9 kg keep the rest pose and solver finite.
+                    && (v.inv_mass == 0.0 || (1.0e-9..=1.0e9).contains(&v.inv_mass))
                     && finite(v.length)
                     && finite(v.strand_fraction)
                     && v.bishop.is_finite()
@@ -48,14 +103,14 @@ impl HairSettings {
                 s.start_vtx <= s.end_vtx && s.end_vtx as usize <= self.render_vertices.len()
             })
             && self.render_vertices.iter().all(|rv| {
-                rv.position.is_finite()
+                fits(rv.position)
                     && rv.influences.iter().all(|inf| {
                         let attached = inf.vertex_index == NO_INFLUENCE
                             || simulated.get(inf.vertex_index as usize) == Some(&true);
                         attached && inf.relative_position.is_finite() && finite(inf.weight)
                     })
             })
-            && self.scalp_vertices.iter().all(|v| v.is_finite())
+            && self.scalp_vertices.iter().all(|&v| fits(v))
             && self
                 .scalp_triangles
                 .iter()
@@ -72,38 +127,11 @@ impl HairSettings {
             && self.max_delta_time > 0.0
             && [gx, gy, gz]
                 .iter()
-                .all(|&g| (1..=u64::from(MAX_GRID_SIZE)).contains(&g))
+                .all(|&g| (2..=u64::from(MAX_GRID_SIZE)).contains(&g))
             && gx * gy * gz <= MAX_GRID_CELLS
             && self.simulation_bounds_padding.is_finite()
-            && self.initial_gravity.is_finite()
-            && self.materials.iter().all(|m| {
-                [
-                    m.linear_damping,
-                    m.angular_damping,
-                    m.max_linear_velocity,
-                    m.max_angular_velocity,
-                    m.friction,
-                    m.bend_compliance,
-                    m.stretch_compliance,
-                    m.inertia_multiplier,
-                    m.grid_density_force_factor,
-                    m.simulation_strands_fraction,
-                    m.gravity_preload_factor,
-                ]
-                .iter()
-                .all(|f| f.is_finite())
-                    && m.bend_compliance_multiplier.is_finite()
-                    && [
-                        &m.gravity_factor,
-                        &m.hair_radius,
-                        &m.world_transform_influence,
-                        &m.grid_velocity_factor,
-                        &m.global_pose,
-                        &m.skin_global_pose,
-                    ]
-                    .iter()
-                    .all(|g| gradient(g))
-            })
+            && self.initial_gravity.length() <= MAX_GRAVITY
+            && self.materials.iter().all(is_valid_material)
     }
 
     /// `is_valid_input`, and the values `init` computes agree with it: a skin point per strand

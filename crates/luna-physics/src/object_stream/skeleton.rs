@@ -97,9 +97,9 @@ os_class!(RagdollSettings = "RagdollSettings" {
     }
     if s.additional_constraints
         .iter()
-        .any(|c| c.body_idx.iter().any(|&b| b >= s.parts.len()))
+        .any(|c| c.body_idx.iter().any(|&b| b >= s.parts.len()) || c.body_idx[0] == c.body_idx[1])
     {
-        return Err(ObjectStreamError::new("Ragdoll constraint body index out of range"));
+        return Err(ObjectStreamError::new("Ragdoll constraint needs two different parts in range"));
     }
     s.calculate_body_index_to_constraint_index();
     s.calculate_constraint_index_to_body_idx_pair();

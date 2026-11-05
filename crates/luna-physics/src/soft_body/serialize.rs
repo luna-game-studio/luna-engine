@@ -178,6 +178,9 @@ impl SoftBodyCreationSettings {
         ];
         let valid = floats.iter().all(|f| f.is_finite())
             && at_least(self.vertex_radius, 0.0)
+            && [self.linear_damping, self.restitution, self.friction]
+                .iter()
+                .all(|&f| f >= 0.0)
             && self.gravity_factor.abs() <= MAX_GRAVITY_FACTOR
             && self.position.is_finite()
             && fits(to_vec3a(self.position))

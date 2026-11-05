@@ -2,7 +2,7 @@
 //! with 17 significant digits (C's `%g`), strings in double quotes with `\` escapes. Writing
 //! lays objects out on CRLF lines indented by two spaces per level, as Jolt does.
 
-use super::read::{Input, eof};
+use super::read::{Input, eof, finite};
 use super::write::Output;
 use super::{DataType, ObjectStreamError, Result, Value};
 
@@ -46,11 +46,11 @@ impl<'a> TextIn<'a> {
     }
 
     fn float(&mut self) -> Result<f32> {
-        self.parse("float")
+        finite(self.parse("float")?, f32::is_finite)
     }
 
     fn double(&mut self) -> Result<f64> {
-        self.parse("double")
+        finite(self.parse("double")?, f64::is_finite)
     }
 
     fn floats<const N: usize>(&mut self) -> Result<[f32; N]> {

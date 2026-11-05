@@ -27,6 +27,18 @@ pub(super) fn eof<T>() -> Result<T> {
     Err(ObjectStreamError::new("Unexpected end of stream"))
 }
 
+/// `x` when it is finite: settings hold no infinities or NaNs.
+pub(super) fn finite<T>(x: T, is_finite: fn(T) -> bool) -> Result<T>
+where
+    T: Copy,
+{
+    if is_finite(x) {
+        Ok(x)
+    } else {
+        Err(ObjectStreamError::new("Non-finite float"))
+    }
+}
+
 /// An attribute as the stream declares it, and the type it is read as (`None`: skipped).
 struct StreamAttribute {
     name: String,

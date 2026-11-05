@@ -327,6 +327,9 @@ impl SoftBodySharedSettings {
                 .all(|c| c.vertex.iter().all(v) && c.max_distance >= 0.0)
             && self.rod_stretch_shear_constraints.iter().all(|c| {
                 c.vertex.iter().all(v)
+                    // A rod has a length to frame.
+                    && self.vertices[c.vertex[0] as usize].position
+                        != self.vertices[c.vertex[1] as usize].position
                     && length(&c.length)
                     && inv_mass(c.inv_mass)
                     && compliance(&c.compliance)
