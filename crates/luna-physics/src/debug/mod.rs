@@ -16,6 +16,7 @@ mod broadphase;
 mod character;
 mod constraints;
 mod contacts;
+mod ragdoll;
 mod recorder;
 mod shapes;
 mod simple;

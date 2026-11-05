@@ -92,9 +92,11 @@ impl<R: SimpleRenderer> DebugRenderer for DebugRendererSimple<R> {
         indices: &[u32],
     ) -> Batch {
         let triangles = indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|t| DebugTriangle {
-                v: [0, 1, 2].map(|k| vertices[t[k] as usize]),
+                v: t.map(|i| vertices[i as usize]),
             })
             .collect();
         Arc::new(TriangleList(triangles))

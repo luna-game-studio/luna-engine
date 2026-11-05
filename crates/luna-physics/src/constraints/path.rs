@@ -841,3 +841,16 @@ impl Constraint for PathConstraint {
         pos || limit || rot
     }
 }
+
+impl PathConstraint {
+    /// What drawing needs from the last step: path to body 1 transform, the anchor offsets from
+    /// both centers of mass, and the path tangent, normal and binormal at the closest point.
+    pub(crate) fn draw_state(&self) -> (Affine3A, Vec3A, Vec3A, [Vec3A; 3]) {
+        (
+            self.path_to_body1,
+            self.r1,
+            self.r2,
+            [self.path_tangent, self.path_normal, self.path_binormal],
+        )
+    }
+}
