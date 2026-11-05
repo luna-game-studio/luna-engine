@@ -59,6 +59,8 @@ pub struct BodyDrawSettings {
     pub draw_triangle_outlines: bool,
     /// The face edges of convex hulls (grey).
     pub draw_face_outlines: bool,
+    /// Mesh triangles colored by the leaf of the mesh tree they are in, one color per leaf.
+    pub draw_mesh_triangle_groups: bool,
     pub draw_bounding_box: bool,
     pub draw_center_of_mass_transform: bool,
     pub draw_world_transform: bool,
@@ -94,6 +96,7 @@ impl Default for BodyDrawSettings {
             draw_shape_color: ShapeColor::MotionTypeColor,
             draw_triangle_outlines: false,
             draw_face_outlines: false,
+            draw_mesh_triangle_groups: false,
             draw_bounding_box: false,
             draw_center_of_mass_transform: false,
             draw_world_transform: false,
@@ -198,7 +201,8 @@ impl PhysicsWorld {
         if s.draw_shape {
             let wireframe = s.draw_shape_wireframe || body.is_sensor();
             let materials = s.draw_shape_color == ShapeColor::MaterialColor;
-            draw_shape(r, shape, &com, Vec3A::ONE, color, materials, wireframe);
+            let groups = s.draw_mesh_triangle_groups;
+            draw_shape(r, shape, &com, Vec3A::ONE, color, materials, groups, wireframe);
         }
         if s.draw_triangle_outlines || s.draw_face_outlines {
             let (triangles, faces) = (s.draw_triangle_outlines, s.draw_face_outlines);

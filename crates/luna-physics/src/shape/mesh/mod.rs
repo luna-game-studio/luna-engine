@@ -251,6 +251,11 @@ impl MeshShape {
         (block_offset(block_id), index)
     }
 
+    /// The leaf (triangle block) of the tree a triangle is in.
+    pub(crate) fn leaf_of(&self, id: SubShapeId) -> usize {
+        self.decode_sub_shape_id(id).0
+    }
+
     fn triangle(&self, id: SubShapeId) -> [Vec3A; 3] {
         let (block, index) = self.decode_sub_shape_id(id);
         TriangleDecoder::new(&self.tree).triangle(block, index)

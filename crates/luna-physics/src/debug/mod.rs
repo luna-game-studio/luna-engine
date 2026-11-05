@@ -379,8 +379,8 @@ pub(crate) enum CacheKey {
     SwingPyramid([u32; 4]),
     Pie(u32),
     TaperedCylinder([u32; 4]),
-    /// A shape's triangles by the shape's address, colored by material or not.
-    Shape(usize, bool),
+    /// A shape's triangles by the shape's address and how they are colored.
+    Shape(usize, shapes::TriangleColors),
 }
 
 struct GeometryEntry {

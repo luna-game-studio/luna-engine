@@ -126,7 +126,7 @@ impl CcdBuffers {
 fn draw_body_shape(r: &mut dyn DebugRenderer, body: &Body, offset: Vec3A, color: Color) {
     let mut com = body.center_of_mass_transform();
     com.translation += offset;
-    draw_shape(r, body.shape(), &com, Vec3A::ONE, color, false, true);
+    draw_shape(r, body.shape(), &com, Vec3A::ONE, color, false, false, true);
 }
 
 /// How far a body moves this step after integration: swept bodies have not moved yet.
