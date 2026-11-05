@@ -7,14 +7,15 @@ use super::*;
 
 const CHAIN_LINKS: usize = 150;
 
-/// Floor, a few box pyramids, a rain of boxes and spheres (some linear cast), a sensor and a long
-/// jointed chain over every pyramid: large islands that get split (with constraints and
-/// contacts), many small ones, sleeping and waking. `size` scales the scene. A `swinging` chain
-/// starts horizontal, otherwise it hangs straight down at rest.
+/// Floor, a few box pyramids, a rain of boxes and spheres (some linear cast), a sensor, a long
+/// jointed chain over every pyramid and a car: large islands that get split (with constraints
+/// and contacts), many small ones, sleeping and waking. `size` scales the scene. When
+/// `swinging` the chain starts horizontal and the car drives over a plank, otherwise the chain
+/// hangs straight down and the car rests.
 fn busy_scene(size: u32, swinging: bool) -> (Ctx, Vec<BodyId>) {
     let side = 1 + size;
     let (bp, obj_vs_bp, pairs) = test_layer_setup();
-    let max_bodies = 2 + side * side * (70 + CHAIN_LINKS as u32);
+    let max_bodies = 2 + side * side * (72 + CHAIN_LINKS as u32);
     let mut w = PhysicsWorld::new(max_bodies, bp, obj_vs_bp, pairs);
     w.set_contact_limits(8 * max_bodies, 8 * max_bodies);
     let mut c = Ctx {
@@ -92,6 +93,24 @@ fn busy_scene(size: u32, swinging: bool) -> (Ctx, Vec<BodyId>) {
                 direction,
                 CHAIN_LINKS,
             ));
+            let car = crate::vehicle::tests::CarSettings {
+                position: to_rvec3(center + Vec3A::new(6.0, 2.0, -7.0)),
+                ..Default::default()
+            };
+            let (vehicle, car) = crate::vehicle::tests::add_car(&mut c, &car);
+            ids.push(car);
+            if swinging {
+                // Drives over a loose plank.
+                crate::vehicle::tests::controller(&mut c, vehicle)
+                    .set_driver_input(1.0, 0.0, 0.0, 0.0);
+                ids.push(c.create_box(
+                    center + Vec3A::new(6.0, 0.1, -4.5),
+                    Quat::IDENTITY,
+                    MotionType::Dynamic,
+                    layers::MOVING,
+                    Vec3A::new(1.5, 0.1, 0.5),
+                ));
+            }
         }
     }
     (c, ids)

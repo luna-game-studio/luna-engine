@@ -395,6 +395,11 @@ impl AxisConstraintPart {
         self.total_lambda
     }
 
+    /// Restores the accumulated impulse (state rollback).
+    pub fn set_total_lambda(&mut self, lambda: f32) {
+        self.total_lambda = lambda;
+    }
+
     /// Baumgarte correction of the error `c` (skipped for springs).
     pub fn solve_position_constraint(
         &self,
@@ -499,6 +504,11 @@ impl AngleConstraintPart {
 
     pub fn total_lambda(&self) -> f32 {
         self.total_lambda
+    }
+
+    /// Restores the accumulated impulse (state rollback).
+    pub fn set_total_lambda(&mut self, lambda: f32) {
+        self.total_lambda = lambda;
     }
 
     pub fn solve_position_constraint(

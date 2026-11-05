@@ -2,7 +2,8 @@
 
 use std::ops::Deref;
 
-use crate::body::Body;
+use crate::body::{Body, BodyId};
+use crate::disjoint::BodySlots;
 use crate::math::{Mat3A, Vec3A, to_vec3a};
 
 /// One body of a constraint during the warm start and the solve. Only dynamic bodies can be
@@ -67,6 +68,49 @@ impl ConstraintBody<'_> {
 
     pub fn sub_rotation_step(&mut self, delta: Vec3A) {
         self.add_rotation_step(-delta);
+    }
+}
+
+/// The bodies a constraint acts on besides body 1 and body 2 ([`Constraint::other_bodies`]),
+/// handed to it while it is solved.
+///
+/// [`Constraint::other_bodies`]: crate::constraints::Constraint::other_bodies
+pub struct OtherBodies<'a> {
+    bodies: BodySlots<'a>,
+}
+
+impl<'a> OtherBodies<'a> {
+    pub(crate) fn new(bodies: BodySlots<'a>) -> Self {
+        Self { bodies }
+    }
+
+    /// One of the other bodies; dynamic bodies are writable.
+    ///
+    /// # Safety
+    /// `id` is one of the solved constraint's `other_bodies` (which share its island) and is
+    /// neither body 1 nor body 2.
+    pub(crate) unsafe fn body(&mut self, id: BodyId) -> ConstraintBody<'_> {
+        // SAFETY: forwarded to the caller; `&mut self` keeps one body out at a time.
+        unsafe { constraint_body(self.bodies, id) }
+    }
+}
+
+/// A body as a constraint sees it while solving: dynamic bodies writable, the others read only.
+///
+/// # Safety
+/// A dynamic body is only passed to the task that owns its island, once at a time.
+pub(crate) unsafe fn constraint_body(bodies: BodySlots<'_>, id: BodyId) -> ConstraintBody<'_> {
+    if !id.is_valid() {
+        return ConstraintBody::Fixed(Body::fixed_to_world());
+    }
+    // SAFETY: reading the motion type; nothing changes it during the solve.
+    let dynamic = unsafe { bodies.get(id.index()) }.is_dynamic();
+    if dynamic {
+        // SAFETY: forwarded to the caller.
+        ConstraintBody::Dynamic(unsafe { bodies.get_mut(id.index()) })
+    } else {
+        // SAFETY: static and kinematic bodies are only read while solving.
+        ConstraintBody::Fixed(unsafe { bodies.get(id.index()) })
     }
 }
 

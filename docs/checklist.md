@@ -108,9 +108,9 @@
 - [ ] 角色的 SaveState/RestoreState — #42
 
 ### C10 载具（P16，inventory §7）
-- [ ] VehicleConstraint 与步进监听器、车轮、悬挂、碰撞检测器（射线、球、圆柱）— #44
-- [ ] WheeledVehicleController（引擎、自动/手动变速器、离合、差速器含限滑、防倾杆、轮胎摩擦曲线）— #44
-- [ ] Motorcycle、Tracked — #44
+- [x] VehicleConstraint 与步进监听器、车轮、悬挂、碰撞检测器（射线、球、圆柱）— #44
+- [x] WheeledVehicleController（引擎、自动/手动变速器、离合、差速器含限滑、防倾杆、轮胎摩擦曲线）— #44
+- [x] Motorcycle、Tracked — #44
 
 ### C11 骨骼与布娃娃（P17，inventory §9）
 - [ ] Skeleton、SkeletonPose、SkeletalAnimation、SkeletonMapper — #45

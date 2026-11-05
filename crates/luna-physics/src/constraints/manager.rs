@@ -1,6 +1,8 @@
 //! Storage of the constraints of a world.
 
-use crate::constraints::Constraint;
+use crate::body::{Body, BodyId};
+use crate::constraints::{Constraint, ConstraintBase, ConstraintBody, ConstraintSubType};
+use crate::math::{Affine3A, Vec3A};
 
 /// Generational constraint handle: low 32 bits index, high 32 bits generation (starting at 1, so
 /// 0 is invalid).
@@ -159,5 +161,84 @@ impl ConstraintManager {
     /// The constraint at a position in the list.
     pub(crate) fn at(&self, position: u32) -> &dyn Constraint {
         &*self.constraints[position as usize]
+    }
+
+    /// Takes a constraint out of the list for a call that needs the whole world (a vehicle's
+    /// step); a placeholder that is never solved keeps its place until [`Self::put_back`].
+    pub(crate) fn take(&mut self, id: ConstraintId) -> Option<Box<dyn Constraint>> {
+        let i = self.dense_index(id)?;
+        // A zero sized placeholder: boxing it does not allocate.
+        Some(std::mem::replace(
+            &mut self.constraints[i],
+            Box::new(Vacant),
+        ))
+    }
+
+    /// Puts a constraint taken out with [`Self::take`] back (dropped if `id` was removed since).
+    pub(crate) fn put_back(&mut self, id: ConstraintId, constraint: Box<dyn Constraint>) {
+        if let Some(i) = self.dense_index(id) {
+            self.constraints[i] = constraint;
+        }
+    }
+}
+
+/// Holds the place of a constraint that is taken out.
+#[derive(Debug)]
+struct Vacant;
+
+static VACANT_BASE: ConstraintBase = ConstraintBase::vacant();
+
+impl Constraint for Vacant {
+    fn base(&self) -> &ConstraintBase {
+        &VACANT_BASE
+    }
+
+    fn base_mut(&mut self) -> &mut ConstraintBase {
+        unreachable!("a taken out constraint is not changed")
+    }
+
+    fn sub_type(&self) -> ConstraintSubType {
+        ConstraintSubType::User1
+    }
+
+    fn constraint_to_body1_matrix(&self) -> Affine3A {
+        Affine3A::IDENTITY
+    }
+
+    fn constraint_to_body2_matrix(&self) -> Affine3A {
+        Affine3A::IDENTITY
+    }
+
+    fn notify_shape_changed(&mut self, _body: BodyId, _delta_com: Vec3A) {}
+
+    fn reset_warm_start(&mut self) {}
+
+    fn setup_velocity_constraint(&mut self, _b1: &Body, _b2: &Body, _dt: f32) {}
+
+    fn warm_start_velocity_constraint(
+        &mut self,
+        _b1: &mut ConstraintBody,
+        _b2: &mut ConstraintBody,
+        _ratio: f32,
+    ) {
+    }
+
+    fn solve_velocity_constraint(
+        &mut self,
+        _b1: &mut ConstraintBody,
+        _b2: &mut ConstraintBody,
+        _dt: f32,
+    ) -> bool {
+        false
+    }
+
+    fn solve_position_constraint(
+        &mut self,
+        _b1: &mut ConstraintBody,
+        _b2: &mut ConstraintBody,
+        _dt: f32,
+        _baumgarte: f32,
+    ) -> bool {
+        false
     }
 }

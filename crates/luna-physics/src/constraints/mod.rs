@@ -29,7 +29,7 @@ pub(crate) mod world;
 #[cfg(test)]
 mod tests;
 
-pub use body::ConstraintBody;
+pub use body::{ConstraintBody, OtherBodies};
 pub use cone::{ConeConstraint, ConeConstraintSettings};
 pub use distance::{DistanceConstraint, DistanceConstraintSettings};
 pub use fixed::{FixedConstraint, FixedConstraintSettings};
@@ -127,6 +127,22 @@ pub struct ConstraintBase {
 }
 
 impl ConstraintBase {
+    /// The base of a placeholder: disabled, attached to nothing.
+    pub(crate) const fn vacant() -> Self {
+        Self {
+            settings: ConstraintSettings {
+                enabled: false,
+                constraint_priority: 0,
+                num_velocity_steps_override: 0,
+                num_position_steps_override: 0,
+                draw_constraint_size: 1.0,
+                user_data: 0,
+            },
+            body1: BodyId::INVALID,
+            body2: BodyId::INVALID,
+        }
+    }
+
     /// The base of a constraint between `body1` and `body2`.
     pub fn new(settings: &ConstraintSettings, body1: &Body, body2: &Body) -> Self {
         debug_assert!(settings.num_velocity_steps_override < 256);
@@ -266,6 +282,61 @@ pub trait Constraint: Any + Send + Sync + Debug {
     fn constraint_settings(&self) -> ConstraintSettings {
         self.base().settings
     }
+
+    /// Bodies besides body 1 and body 2 the constraint acts on this step (the ground under the
+    /// wheels of a vehicle). They are woken and joined to the island like body 2, the constraint
+    /// is solved on one thread, and the solver calls the `*_with_others` methods with them.
+    fn other_bodies(&self) -> &[BodyId] {
+        &[]
+    }
+
+    fn setup_velocity_constraint_with_others(
+        &mut self,
+        b1: &Body,
+        b2: &Body,
+        _others: &BodyManager,
+        dt: f32,
+    ) {
+        self.setup_velocity_constraint(b1, b2, dt);
+    }
+
+    fn warm_start_velocity_constraint_with_others(
+        &mut self,
+        b1: &mut ConstraintBody,
+        b2: &mut ConstraintBody,
+        _others: &mut OtherBodies,
+        ratio: f32,
+    ) {
+        self.warm_start_velocity_constraint(b1, b2, ratio);
+    }
+
+    fn solve_velocity_constraint_with_others(
+        &mut self,
+        b1: &mut ConstraintBody,
+        b2: &mut ConstraintBody,
+        _others: &mut OtherBodies,
+        dt: f32,
+    ) -> bool {
+        self.solve_velocity_constraint(b1, b2, dt)
+    }
+
+    fn solve_position_constraint_with_others(
+        &mut self,
+        b1: &mut ConstraintBody,
+        b2: &mut ConstraintBody,
+        _others: &mut OtherBodies,
+        dt: f32,
+        baumgarte: f32,
+    ) -> bool {
+        self.solve_position_constraint(b1, b2, dt, baumgarte)
+    }
+
+    /// Appends the state the constraint carries from step to step (impulses, controller state)
+    /// for rollback; `restore_state` reads it back in the same order.
+    fn save_state(&self, _out: &mut Vec<u8>) {}
+
+    /// Reads what `save_state` wrote, advancing `data` past it.
+    fn restore_state(&mut self, _data: &mut &[u8]) {}
 }
 
 impl dyn Constraint {
