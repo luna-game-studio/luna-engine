@@ -7,12 +7,17 @@ use std::sync::Arc;
 use super::{
     CacheKey, CastShadow, Color, CullMode, DebugRenderer, DebugTriangle, DrawMode, Geometry,
 };
+use crate::geometry::aabox4::Bounds4;
 use crate::geometry::{AABox, AddConvexRadius, ConvexObject};
-use crate::math::{Affine3A, Quat, Vec3, Vec3A, normalized_perpendicular, to_rvec3, unit_sphere};
+use crate::math::{
+    Affine3A, Quat, Vec3, Vec3A, Vec4, normalized_perpendicular, to_rvec3, unit_sphere,
+};
 use crate::shape::scale_helpers::is_inside_out;
+use crate::shape::triangle_queries::{TriangleVisitor, WalkTriangles};
 use crate::shape::{
-    BoxShape, CapsuleShape, CylinderShape, DecoratedShape, EmptyShape, OffsetCenterOfMassShape,
-    PlaneShape, RotatedTranslatedShape, ScaledShape, Shape, ShapeRef, ShapeSubType, SphereShape,
+    BoxShape, CapsuleShape, ConvexHullShape, CylinderShape, DecoratedShape, EmptyShape,
+    HeightFieldShape, MeshShape, OffsetCenterOfMassShape, PlaneShape, RotatedTranslatedShape,
+    ScaledShape, Shape, ShapeRef, ShapeSubType, SphereShape, SubShapeId, SubShapeIdCreator,
     SupportFunction, SupportMode, SupportingFace, TaperedCapsuleShape, TaperedCylinderShape,
     TriangleShape,
 };
@@ -355,22 +360,101 @@ fn for_each_convex(
     scale: Vec3A,
     leaf: &mut dyn FnMut(&dyn Shape, &Affine3A, Vec3A),
 ) {
-    if shape.as_convex().is_some() {
-        leaf(shape, com, scale);
-    } else if let Some(rt) = shape.downcast_ref::<RotatedTranslatedShape>() {
+    for_each_leaf(shape, com, scale, &mut |s, m, sc| {
+        if s.as_convex().is_some() {
+            leaf(s, m, sc);
+        }
+    });
+}
+
+/// Calls `leaf` for every shape in `shape` that is neither decorated nor a compound, with its
+/// center of mass transform and scale.
+fn for_each_leaf(
+    shape: &dyn Shape,
+    com: &Affine3A,
+    scale: Vec3A,
+    leaf: &mut dyn FnMut(&dyn Shape, &Affine3A, Vec3A),
+) {
+    if let Some(rt) = shape.downcast_ref::<RotatedTranslatedShape>() {
         let m = *com * Affine3A::from_quat(rt.rotation());
-        for_each_convex(&**rt.inner_shape(), &m, rt.transform_scale(scale), leaf);
+        for_each_leaf(&**rt.inner_shape(), &m, rt.transform_scale(scale), leaf);
     } else if let Some(sc) = shape.downcast_ref::<ScaledShape>() {
-        for_each_convex(&**sc.inner_shape(), com, scale * sc.scale(), leaf);
+        for_each_leaf(&**sc.inner_shape(), com, scale * sc.scale(), leaf);
     } else if let Some(o) = shape.downcast_ref::<OffsetCenterOfMassShape>() {
         let m = crate::math::pre_translated(com, -scale * o.offset());
-        for_each_convex(&**o.inner_shape(), &m, scale, leaf);
+        for_each_leaf(&**o.inner_shape(), &m, scale, leaf);
     } else if let Some(c) = shape.as_compound() {
         for sub in c.sub_shapes() {
             let m = *com * sub.local_transform_no_scale(scale);
-            for_each_convex(&*sub.shape, &m, sub.transform_scale(scale), leaf);
+            for_each_leaf(&*sub.shape, &m, sub.transform_scale(scale), leaf);
+        }
+    } else {
+        leaf(shape, com, scale);
+    }
+}
+
+/// Draws the edges of every triangle a mesh or height field walk visits: active edges as green
+/// arrows, the others grey.
+struct OutlineVisitor<'a> {
+    r: &'a mut dyn DebugRenderer,
+    m: Affine3A,
+}
+
+impl TriangleVisitor for OutlineVisitor<'_> {
+    fn test_bounds(&self, _: &Bounds4) -> Vec4 {
+        Vec4::ZERO
+    }
+
+    fn visit_triangle(&mut self, v: [Vec3A; 3], active_edges: u8, _: SubShapeId) {
+        let v = v.map(|p| to_rvec3(self.m.transform_point3a(p)));
+        for i in 0..3 {
+            let (a, b) = (v[i], v[(i + 1) % 3]);
+            if active_edges & (1 << i) != 0 {
+                self.r.draw_arrow(a, b, Color::GREEN, 0.01);
+            } else {
+                self.r.draw_line(a, b, Color::GREY);
+            }
         }
     }
+
+    fn should_abort(&self) -> bool {
+        false
+    }
+}
+
+/// The outlines drawn on top of a shape: with `triangles` the triangles of its meshes and
+/// height fields (active edges as green arrows, the others grey), with `faces` the faces of its
+/// convex hulls (grey).
+pub(crate) fn draw_shape_outlines(
+    r: &mut dyn DebugRenderer,
+    shape: &dyn Shape,
+    com: &Affine3A,
+    scale: Vec3A,
+    triangles: bool,
+    faces: bool,
+) {
+    for_each_leaf(shape, com, scale, &mut |s, com, scale| {
+        let m = *com * scale_matrix(scale);
+        if triangles {
+            let mut visitor = OutlineVisitor { r: &mut *r, m };
+            if let Some(mesh) = s.downcast_ref::<MeshShape>() {
+                mesh.walk_triangles(SubShapeIdCreator::new(), &mut visitor);
+            } else if let Some(hf) = s.downcast_ref::<HeightFieldShape>() {
+                hf.walk_triangles(SubShapeIdCreator::new(), &mut visitor);
+            }
+        }
+        if faces && let Some(hull) = s.downcast_ref::<ConvexHullShape>() {
+            for face in 0..hull.num_faces() {
+                let v: Vec<_> = hull
+                    .face_vertices(face)
+                    .map(|i| to_rvec3(m.transform_point3a(hull.point(i))))
+                    .collect();
+                for i in 0..v.len() {
+                    r.draw_line(v[(i + v.len() - 1) % v.len()], v[i], Color::GREY);
+                }
+            }
+        }
+    });
 }
 
 /// Draws the support function of every convex leaf (convex radius included) as a convex

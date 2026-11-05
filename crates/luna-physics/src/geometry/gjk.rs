@@ -2,12 +2,13 @@
 //! Implementation for Collision Detection of Convex Objects" and "Ray Casting against General
 //! Convex Objects with Application to Continuous Collision Detection").
 
+use crate::debug::{CastShadow, Color, CullMode, DrawMode, GeometryRef, StateDrawer};
 use crate::geometry::closest_point::{
     barycentric_line, barycentric_triangle, closest_point_on_line, closest_point_on_tetrahedron,
     closest_point_on_triangle,
 };
 use crate::geometry::{ConvexObject, MinkowskiDifference, TransformedConvexObject};
-use crate::math::{Affine3A, Vec3A};
+use crate::math::{Affine3A, RVec3, Real, Vec3A, to_rvec3, to_vec3a};
 
 /// GJK state. Reuse one instance per query; it keeps the simplex of the last run.
 #[derive(Clone, Debug, Default)]
@@ -157,16 +158,77 @@ impl GjkClosestPoint {
         point_a: &mut Vec3A,
         point_b: &mut Vec3A,
     ) -> f32 {
+        self.closest_points_impl(a, b, tolerance, max_dist_sq, v, point_a, point_b, None)
+    }
+
+    /// [`closest_points`](Self::closest_points) that also draws its states: per iteration at
+    /// `draw.offset` the Minkowski difference (yellow), the simplex (red), the closest point of
+    /// the previous simplex (orange), the direction probed next (cyan) and the support point
+    /// found (green); at the end the closest points on A (green) and B (purple). Each state
+    /// moves `draw.offset` right past it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn closest_points_drawn<A: ConvexObject + ?Sized, B: ConvexObject + ?Sized>(
+        &mut self,
+        a: &A,
+        b: &B,
+        tolerance: f32,
+        max_dist_sq: f32,
+        v: &mut Vec3A,
+        point_a: &mut Vec3A,
+        point_b: &mut Vec3A,
+        draw: &mut StateDrawer,
+    ) -> f32 {
+        self.closest_points_impl(
+            a,
+            b,
+            tolerance,
+            max_dist_sq,
+            v,
+            point_a,
+            point_b,
+            Some(draw),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn closest_points_impl<A: ConvexObject + ?Sized, B: ConvexObject + ?Sized>(
+        &mut self,
+        a: &A,
+        b: &B,
+        tolerance: f32,
+        max_dist_sq: f32,
+        v: &mut Vec3A,
+        point_a: &mut Vec3A,
+        point_b: &mut Vec3A,
+        mut draw: Option<&mut StateDrawer>,
+    ) -> f32 {
         let tolerance_sq = tolerance * tolerance;
         self.num_points = 0;
         let mut v_len_sq = v.length_squared();
         let mut prev_v_len_sq = f32::MAX;
+        let geometry = draw.as_deref_mut().map(|d| {
+            *self = Self::default();
+            d.renderer
+                .create_triangle_geometry_for_convex(&|dir| a.support(dir) - b.support(-dir))
+        });
 
         loop {
             let p = a.support(*v);
             let q = b.support(-*v);
             let w = p - q;
             let dot = v.dot(w);
+            if let (Some(d), Some(g)) = (draw.as_deref_mut(), &geometry) {
+                let o = d.offset;
+                d.renderer
+                    .draw_arrow(o, o - to_rvec3(*v), Color::ORANGE, 0.05);
+                d.renderer
+                    .draw_arrow(o, o + to_rvec3(*v), Color::CYAN, 0.05);
+                d.renderer
+                    .draw_arrow(o, o + to_rvec3(w), Color::GREEN, 0.05);
+                d.renderer.draw_marker(o + to_rvec3(w), Color::GREEN, 1.0);
+                self.draw_state(d, g);
+            }
 
             // Separated by more than the max distance.
             if dot < 0.0 && dot * dot > v_len_sq * max_dist_sq {
@@ -211,7 +273,55 @@ impl GjkClosestPoint {
         }
 
         (*point_a, *point_b) = self.calculate_point_a_and_b();
+        if let (Some(d), Some(g)) = (draw, &geometry) {
+            let o = d.offset;
+            d.renderer
+                .draw_arrow(o, o - to_rvec3(*v), Color::ORANGE, 0.05);
+            d.renderer
+                .draw_marker(o + to_rvec3(*point_a), Color::GREEN, 1.0);
+            d.renderer
+                .draw_marker(o + to_rvec3(*point_b), Color::PURPLE, 1.0);
+            self.draw_state(d, g);
+        }
         v_len_sq
+    }
+
+    /// The axes at the offset, the Minkowski difference and the simplex, then moves on.
+    fn draw_state(&self, d: &mut StateDrawer, geometry: &GeometryRef) {
+        let origin = Affine3A::from_translation(to_vec3a(d.offset).into());
+        d.renderer.draw_coordinate_system(&origin, 1.0);
+        d.renderer.draw_geometry_placed(
+            &origin,
+            Color::YELLOW,
+            geometry,
+            CullMode::CullBackFace,
+            CastShadow::On,
+            DrawMode::Solid,
+        );
+        let y: Vec<RVec3> = self.y[..self.num_points]
+            .iter()
+            .map(|&y| d.offset + to_rvec3(y))
+            .collect();
+        for i in 0..y.len() {
+            d.renderer.draw_marker(y[i], Color::RED, 1.0);
+            for j in i + 1..y.len() {
+                d.renderer.draw_line(y[i], y[j], Color::RED);
+                for k in j + 1..y.len() {
+                    // Facing the origin.
+                    let center = (y[i] + y[j] + y[k]) / 3.0;
+                    let normal = (y[j] - y[i]).cross(y[k] - y[i]);
+                    let (b, c) = if normal.dot(center) < 0.0 {
+                        (y[j], y[k])
+                    } else {
+                        (y[k], y[j])
+                    };
+                    d.renderer
+                        .draw_triangle(y[i], b, c, Color::LIGHT_GREY, CastShadow::Off);
+                }
+            }
+        }
+        let size = geometry.bounds.max.x - geometry.bounds.min.x;
+        d.offset.x += (size + 2.0) as Real;
     }
 
     /// The simplex `(y, p, q)` left by the last `closest_points` run; contains the origin when it returned 0.

@@ -1,7 +1,10 @@
 //! Incremental convex hull for EPA. Trades accuracy for speed and gives up as soon as the hull
 //! develops defects from limited numerical precision. All storage is fixed size.
 
-use crate::math::{StaticArray, Vec3A};
+use crate::debug::{
+    BUILDER_DRAW_SCALE, CastShadow, Color, CullMode, DrawMode, GeometryRef, StateDrawer,
+};
+use crate::math::{Affine3A, Quat, RVec3, Real, StaticArray, Vec3, Vec3A, to_rvec3, to_vec3a};
 
 /// Max triangles in the hull.
 pub const MAX_TRIANGLES: usize = 256;
@@ -47,6 +50,8 @@ pub struct Triangle {
     pub removed: bool,
     /// Stays true after popping; the EPA loop frees popped triangles itself.
     pub in_queue: bool,
+    /// Step that made the triangle (for drawing the states).
+    pub iteration: u32,
 }
 
 impl Default for Triangle {
@@ -61,6 +66,7 @@ impl Default for Triangle {
             closest_point_interior: false,
             removed: false,
             in_queue: false,
+            iteration: 0,
         }
     }
 }
@@ -148,6 +154,58 @@ impl Triangle {
     }
 }
 
+/// Where the EPA hull draws its states: at 10 times `drawer.offset` plus the positions.
+pub struct EpaDraw<'d, 'r> {
+    pub drawer: &'d mut StateDrawer<'r>,
+    /// Number of the current step; triangles remember the step that made them.
+    pub iteration: u32,
+}
+
+impl EpaDraw<'_, '_> {
+    pub fn at(&self, p: Vec3A) -> RVec3 {
+        BUILDER_DRAW_SCALE * (self.drawer.offset + to_rvec3(p))
+    }
+
+    /// A text marking the next stage, then moves right.
+    pub fn label(&mut self, text: &str) {
+        let at = self.at(Vec3A::ZERO);
+        let height = 0.1 * BUILDER_DRAW_SCALE as f32;
+        self.drawer
+            .renderer
+            .draw_text_3d(at, text, Color::WHITE, height);
+        self.drawer.offset.x += 5.0;
+    }
+
+    /// A geometry (e.g. the Minkowski difference) at the offset, then moves right past it.
+    pub fn geometry(&mut self, geometry: &GeometryRef, color: Color) {
+        let s = BUILDER_DRAW_SCALE as f32;
+        let m = Affine3A::from_scale_rotation_translation(
+            Vec3::splat(s),
+            Quat::IDENTITY,
+            to_vec3a(self.at(Vec3A::ZERO)).into(),
+        );
+        self.drawer.renderer.draw_geometry_placed(
+            &m,
+            color,
+            geometry,
+            CullMode::CullBackFace,
+            CastShadow::On,
+            DrawMode::Solid,
+        );
+        self.drawer.offset.x += (geometry.bounds.max.x - geometry.bounds.min.x) as Real;
+    }
+
+    pub fn marker(&mut self, p: Vec3A, color: Color, size: f32) {
+        let at = self.at(p);
+        self.drawer.renderer.draw_marker(at, color, size);
+    }
+
+    pub fn arrow(&mut self, from: Vec3A, to: Vec3A, color: Color, size: f32) {
+        let (from, to) = (self.at(from), self.at(to));
+        self.drawer.renderer.draw_arrow(from, to, color, size);
+    }
+}
+
 /// Triangles created by one `add_point` call.
 pub type NewTriangles = StaticArray<TriangleId, MAX_EDGE_LENGTH>;
 
@@ -176,7 +234,14 @@ impl EpaConvexHullBuilder {
     }
 
     /// Starts the hull with two back to back triangles.
-    pub fn initialize(&mut self, i1: usize, i2: usize, i3: usize, positions: &[Vec3A]) {
+    pub fn initialize(
+        &mut self,
+        i1: usize,
+        i2: usize,
+        i3: usize,
+        positions: &[Vec3A],
+        draw: Option<&mut EpaDraw>,
+    ) {
         self.free_list.clear();
         self.high_watermark = 0;
         self.queue.clear();
@@ -192,6 +257,10 @@ impl EpaConvexHullBuilder {
         self.link(t1, 2, t2, 0);
         self.queue_push(t1);
         self.queue_push(t2);
+        if let Some(d) = draw {
+            self.draw_state(d, positions);
+            d.iteration += 1;
+        }
     }
 
     pub fn has_next_triangle(&self) -> bool {
@@ -262,11 +331,25 @@ impl EpaConvexHullBuilder {
         closest_dist_sq: f32,
         positions: &[Vec3A],
         new_triangles: &mut NewTriangles,
+        mut draw: Option<&mut EpaDraw>,
     ) -> bool {
         let pos = positions[idx];
 
         let mut edges = StaticArray::<Edge, MAX_EDGE_LENGTH>::new();
-        if !self.find_edge(facing, pos, &mut edges) {
+        let found = self.find_edge(facing, pos, &mut edges);
+        if let Some(d) = draw.as_deref_mut() {
+            // The horizon, with the triangles facing the point removed.
+            let n = edges.len();
+            for i in 0..n {
+                let start = d.at(positions[edges[i].start_idx as usize]);
+                let end = d.at(positions[edges[(i + 1) % n].start_idx as usize]);
+                let r = &mut *d.drawer.renderer;
+                r.draw_arrow(start, end, Color::YELLOW, 0.01);
+                r.draw_text_3d(start, &edges[i].start_idx.to_string(), Color::WHITE, 0.5);
+            }
+            self.draw_state(d, positions);
+        }
+        if !found {
             return false;
         }
 
@@ -281,6 +364,9 @@ impl EpaConvexHullBuilder {
                 return false;
             };
             new_triangles.push(nt);
+            if let Some(d) = draw.as_deref() {
+                self.triangles[nt as usize].iteration = d.iteration;
+            }
 
             let t = &self.triangles[nt as usize];
             // Main loop wants interior closest points; while encapsulating the origin, any triangle facing it.
@@ -301,7 +387,56 @@ impl EpaConvexHullBuilder {
             );
             self.link(new_triangles[i], 1, new_triangles[(i + 1) % num_edges], 2);
         }
+        if let Some(d) = draw {
+            self.draw_state(d, positions);
+            d.iteration += 1;
+        }
         true
+    }
+
+    /// The axes at the offset and every triangle colored by the step that made them, with its
+    /// normal; then moves right by the width of the positions.
+    pub fn draw_state(&self, d: &mut EpaDraw, positions: &[Vec3A]) {
+        let origin = Affine3A::from_translation(to_vec3a(d.at(Vec3A::ZERO)).into());
+        d.drawer.renderer.draw_coordinate_system(&origin, 1.0);
+        for t in &self.triangles[..self.high_watermark] {
+            if t.removed {
+                continue;
+            }
+            let [p1, p2, p3] = t.edges.map(|e| d.at(positions[e.start_idx as usize]));
+            let r = &mut *d.drawer.renderer;
+            r.draw_triangle(p1, p2, p3, Color::distinct(t.iteration), CastShadow::Off);
+            r.draw_wire_triangle(p1, p2, p3, Color::GREY);
+            let len = t.normal.length();
+            if len > 0.0 {
+                let centroid = d.at(t.centroid);
+                let to = centroid + to_rvec3(t.normal / len);
+                d.drawer
+                    .renderer
+                    .draw_arrow(centroid, to, Color::DARK_GREEN, 0.01);
+            }
+        }
+        let (min_x, max_x) = positions.iter().fold((f32::MAX, -f32::MAX), |(lo, hi), p| {
+            (lo.min(p.x), hi.max(p.x))
+        });
+        d.drawer.offset.x += (max_x - min_x + 0.5) as Real;
+    }
+
+    /// The outline of a triangle as arrows.
+    pub fn draw_wire_triangle(
+        &self,
+        d: &mut EpaDraw,
+        t: TriangleId,
+        positions: &[Vec3A],
+        color: Color,
+    ) {
+        let edges = self.triangles[t as usize].edges;
+        let mut prev = d.at(positions[edges[2].start_idx as usize]);
+        for e in edges {
+            let cur = d.at(positions[e.start_idx as usize]);
+            d.drawer.renderer.draw_arrow(prev, cur, color, 0.01);
+            prev = cur;
+        }
     }
 
     /// Returns a removed, unlinked triangle to the pool.

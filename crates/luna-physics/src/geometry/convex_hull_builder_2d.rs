@@ -1,6 +1,7 @@
 //! Quickhull in 2D (offline processing; only the X and Y components of the positions are used).
 
-use crate::math::Vec3A;
+use crate::debug::{BuilderStates, Color, DebugDrawList, DebugRenderer};
+use crate::math::{Vec3A, to_rvec3};
 
 /// How the 2D hull got created.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +47,8 @@ pub struct ConvexHullBuilder2D<'a> {
     edges: Vec<Edge>,
     first_edge: usize,
     num_edges: usize,
+    /// The states recorded by `initialize_drawn`.
+    draw: Option<Box<BuilderStates>>,
 }
 
 impl<'a> ConvexHullBuilder2D<'a> {
@@ -55,7 +58,51 @@ impl<'a> ConvexHullBuilder2D<'a> {
             edges: Vec::new(),
             first_edge: usize::MAX,
             num_edges: 0,
+            draw: None,
         }
+    }
+
+    /// [`initialize`](Self::initialize) that also draws every step side by side along X: each
+    /// edge as an arrow in a color of its own with its normal (green) and the points in front
+    /// of it in its color.
+    pub fn initialize_drawn(
+        &mut self,
+        idx1: usize,
+        idx2: usize,
+        idx3: usize,
+        max_vertices: usize,
+        tolerance: f32,
+    ) -> ((ConvexHull2dResult, Vec<usize>), DebugDrawList) {
+        self.draw = Some(Box::new(BuilderStates::new(self.positions)));
+        let result = self.initialize(idx1, idx2, idx3, max_vertices, tolerance);
+        (result, self.draw.take().unwrap().into_list())
+    }
+
+    fn draw_state(&mut self) {
+        let Some(d) = self.draw.as_deref_mut() else {
+            return;
+        };
+        let mut e = self.first_edge;
+        let mut color_idx = 0;
+        loop {
+            let edge = &self.edges[e];
+            let color = Color::distinct(color_idx);
+            color_idx += 1;
+            let from = d.at(self.positions[edge.start_idx]);
+            let to = d.at(self.positions[self.edges[edge.next].start_idx]);
+            d.r.draw_arrow(from, to, color, 0.1);
+            let center = d.at(edge.center);
+            let normal = to_rvec3(edge.normal.normalize_or_zero());
+            d.r.draw_arrow(center, center + normal, Color::GREEN, 0.1);
+            for &idx in &edge.conflict_list {
+                d.r.draw_marker(d.at(self.positions[idx]), color, 0.05);
+            }
+            e = edge.next;
+            if e == self.first_edge {
+                break;
+            }
+        }
+        d.advance();
     }
 
     fn calculate_normal_and_center(&mut self, e: usize) {
@@ -146,6 +193,7 @@ impl<'a> ConvexHullBuilder2D<'a> {
                 self.assign_point_to_edge(idx, &initial);
             }
         }
+        self.draw_state();
 
         loop {
             if self.num_edges >= max_vertices {
@@ -230,6 +278,7 @@ impl<'a> ConvexHullBuilder2D<'a> {
                 }
                 first_edge = next;
             }
+            self.draw_state();
         }
 
         let mut out = Vec::with_capacity(self.num_edges);

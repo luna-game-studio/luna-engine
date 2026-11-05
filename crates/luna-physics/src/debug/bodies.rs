@@ -1,6 +1,6 @@
 //! Drawing the bodies of a world.
 
-use super::shapes::shape_type_color;
+use super::shapes::{draw_shape_outlines, shape_type_color};
 use super::{
     Color, DebugRenderer, draw_shape, draw_shape_get_support_function,
     draw_shape_get_supporting_face,
@@ -41,7 +41,8 @@ pub enum SoftBodyConstraintColor {
     ConstraintOrder,
 }
 
-/// What [`PhysicsWorld::draw_bodies`] draws; every flag of Jolt's `BodyManager::DrawSettings`.
+/// What [`PhysicsWorld::draw_bodies`] draws; every flag of Jolt's `BodyManager::DrawSettings`
+/// plus the outline flags of its mesh, height field and convex hull shapes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BodyDrawSettings {
     /// The support function convex collision runs on.
@@ -53,6 +54,11 @@ pub struct BodyDrawSettings {
     pub draw_shape: bool,
     pub draw_shape_wireframe: bool,
     pub draw_shape_color: ShapeColor,
+    /// The edges of every mesh and height field triangle: active edges as green arrows, the
+    /// others grey.
+    pub draw_triangle_outlines: bool,
+    /// The face edges of convex hulls (grey).
+    pub draw_face_outlines: bool,
     pub draw_bounding_box: bool,
     pub draw_center_of_mass_transform: bool,
     pub draw_world_transform: bool,
@@ -86,6 +92,8 @@ impl Default for BodyDrawSettings {
             draw_shape: true,
             draw_shape_wireframe: false,
             draw_shape_color: ShapeColor::MotionTypeColor,
+            draw_triangle_outlines: false,
+            draw_face_outlines: false,
             draw_bounding_box: false,
             draw_center_of_mass_transform: false,
             draw_world_transform: false,
@@ -191,6 +199,10 @@ impl PhysicsWorld {
             let wireframe = s.draw_shape_wireframe || body.is_sensor();
             let materials = s.draw_shape_color == ShapeColor::MaterialColor;
             draw_shape(r, shape, &com, Vec3A::ONE, color, materials, wireframe);
+        }
+        if s.draw_triangle_outlines || s.draw_face_outlines {
+            let (triangles, faces) = (s.draw_triangle_outlines, s.draw_face_outlines);
+            draw_shape_outlines(r, &**shape, &com, Vec3A::ONE, triangles, faces);
         }
         if s.draw_bounding_box {
             r.draw_wire_box(body.world_space_bounds(), color);

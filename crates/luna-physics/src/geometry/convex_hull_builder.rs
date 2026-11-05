@@ -3,8 +3,9 @@
 //! Faces and edges live in arenas and refer to each other by index. Faces that get merged or
 //! removed stay in the arena but leave the live face list.
 
+use crate::debug::{BuilderStates, Color, DebugDrawList, DebugRenderer};
 use crate::geometry::convex_hull_builder_2d::{ConvexHull2dResult, ConvexHullBuilder2D};
-use crate::math::{Vec3A, normalized_perpendicular};
+use crate::math::{Vec3A, normalized_perpendicular, to_rvec3};
 
 /// How the hull got created.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +65,8 @@ pub struct HullFace {
     first_edge: usize,
     furthest_point_distance_sq: f32,
     removed: bool,
+    /// Step that made the face (for drawing the states).
+    iteration: u32,
 }
 
 impl HullFace {
@@ -104,6 +107,8 @@ pub struct ConvexHullBuilder<'a> {
     /// Live faces in creation order.
     faces: Vec<usize>,
     coplanar_list: Vec<Coplanar>,
+    /// The states recorded by `initialize_drawn`.
+    draw: Option<Box<BuilderStates>>,
 }
 
 /// Closest point to the origin on segment `a`–`b`.
@@ -137,6 +142,87 @@ impl<'a> ConvexHullBuilder<'a> {
             edges: Vec::new(),
             faces: Vec::new(),
             coplanar_list: Vec::new(),
+            draw: None,
+        }
+    }
+
+    /// [`initialize`](Self::initialize) that also draws every step of the building, side by
+    /// side along X: the faces colored by the step that made them with their normals and
+    /// (after a point was added) their conflict lists, each point being added (yellow, with its
+    /// index), the horizon around it (white) and the faces that get merged.
+    pub fn initialize_drawn(
+        &mut self,
+        max_vertices: usize,
+        tolerance: f32,
+    ) -> (ConvexHullResult, DebugDrawList) {
+        self.draw = Some(Box::new(BuilderStates::new(self.positions)));
+        let result = self.initialize(max_vertices, tolerance);
+        (result, self.draw.take().unwrap().into_list())
+    }
+
+    /// Draws the live faces, then moves on to the next state.
+    fn draw_state(&mut self, conflict_lists: bool) {
+        let Some(d) = self.draw.as_deref_mut() else {
+            return;
+        };
+        let p = self.positions;
+        d.r.draw_marker(d.at(Vec3A::ZERO), Color::RED, 0.2);
+        let live = self.faces.iter().filter(|&&f| !self.face_arena[f].removed);
+        for (face_idx, &f) in live.enumerate() {
+            let face = &self.face_arena[f];
+            let iteration_color = Color::distinct(face.iteration);
+            let face_color = Color::distinct(face_idx as u32);
+            let first = face.first_edge;
+            let p1 = d.at(p[self.edges[first].start_idx]);
+            let mut e = self.edges[first].next;
+            let mut p2 = d.at(p[self.edges[e].start_idx]);
+            d.r.draw_line(p1, p2, Color::GREY);
+            loop {
+                e = self.edges[e].next;
+                let p3 = d.at(p[self.edges[e].start_idx]);
+                d.r.draw_triangle(p1, p2, p3, iteration_color, Default::default());
+                d.r.draw_line(p2, p3, Color::GREY);
+                p2 = p3;
+                if e == first {
+                    break;
+                }
+            }
+            let centroid = d.at(face.centroid);
+            let normal = to_rvec3(face.normal.normalize_or_zero());
+            d.r.draw_arrow(centroid, centroid + normal, face_color, 0.01);
+            if conflict_lists {
+                for &idx in &face.conflict_list {
+                    d.r.draw_marker(d.at(p[idx]), face_color, 0.05);
+                }
+            }
+        }
+        d.advance();
+    }
+
+    /// The outline of a face as arrows with the index of every vertex.
+    fn draw_wire_face(&mut self, face: usize, color: Color) {
+        let Some(d) = self.draw.as_deref_mut() else {
+            return;
+        };
+        let first = self.face_arena[face].first_edge;
+        let mut e = first;
+        let mut prev = d.at(self.positions[self.edges[e].start_idx]);
+        loop {
+            let next = self.edges[e].next;
+            let cur = d.at(self.positions[self.edges[next].start_idx]);
+            d.r.draw_arrow(prev, cur, color, 0.01);
+            d.r.draw_text_3d(prev, &self.edges[e].start_idx.to_string(), color, 0.5);
+            e = next;
+            prev = cur;
+            if e == first {
+                break;
+            }
+        }
+    }
+
+    fn next_iteration(&mut self) {
+        if let Some(d) = self.draw.as_deref_mut() {
+            d.iteration += 1;
         }
     }
 
@@ -212,6 +298,7 @@ impl<'a> ConvexHullBuilder<'a> {
             first_edge: NONE,
             furthest_point_distance_sq: 0.0,
             removed: false,
+            iteration: self.draw.as_ref().map_or(0, |d| d.iteration),
         });
         let id = self.face_arena.len() - 1;
         self.faces.push(id);
@@ -448,6 +535,7 @@ impl<'a> ConvexHullBuilder<'a> {
             self.link(a, b2);
             self.link(a1, b1);
             self.link(a2, b);
+            self.draw_state(false);
             return ConvexHullResult::Success;
         }
 
@@ -512,6 +600,8 @@ impl<'a> ConvexHullBuilder<'a> {
                 self.assign_point_to_face(idx, &initial, tolerance_sq);
             }
         }
+        self.draw_state(true);
+        self.next_iteration();
 
         // Overestimate of the used vertices, for the vertex limit.
         let mut num_vertices_used = 4;
@@ -599,6 +689,8 @@ impl<'a> ConvexHullBuilder<'a> {
             // Drop removed faces from the live list.
             let arena = &self.face_arena;
             self.faces.retain(|&f| !arena[f].removed);
+            self.draw_state(true);
+            self.next_iteration();
         }
 
         // Nearly coplanar point sets can make building fail.
@@ -626,7 +718,15 @@ impl<'a> ConvexHullBuilder<'a> {
             .map(|v| Vec3A::new(base1.dot(*v), base2.dot(*v), 0.0))
             .collect();
         let mut builder_2d = ConvexHullBuilder2D::new(&positions_2d);
-        let (result, edges_2d) = builder_2d.initialize(idx1, idx2, idx3, max_vertices, tolerance);
+        let (result, edges_2d) = match self.draw.as_deref_mut() {
+            Some(d) => {
+                let (r, mut drawn) =
+                    builder_2d.initialize_drawn(idx1, idx2, idx3, max_vertices, tolerance);
+                d.r.backend.append(&mut drawn);
+                r
+            }
+            None => builder_2d.initialize(idx1, idx2, idx3, max_vertices, tolerance),
+        };
 
         let f1 = self.create_face();
         let f2 = self.create_face();
@@ -650,6 +750,7 @@ impl<'a> ConvexHullBuilder<'a> {
         let (normal, centroid) = (self.face_arena[f1].normal, self.face_arena[f1].centroid);
         self.face_arena[f2].normal = -normal;
         self.face_arena[f2].centroid = centroid;
+        self.draw_state(false);
 
         if result == ConvexHull2dResult::MaxVerticesReached {
             ConvexHullResult::MaxVerticesReached
@@ -666,7 +767,18 @@ impl<'a> ConvexHullBuilder<'a> {
         coplanar_tolerance_sq: f32,
     ) -> Vec<usize> {
         let pos = self.positions[idx];
+        if let Some(d) = self.draw.as_deref_mut() {
+            d.r.draw_marker(d.at(pos), Color::YELLOW, 0.1);
+            d.r.draw_text_3d(d.at(pos), &idx.to_string(), Color::WHITE, 0.5);
+        }
         let horizon = self.find_edge(facing_face, pos);
+        if let Some(d) = self.draw.as_deref_mut() {
+            for e in &horizon {
+                let (from, to) = (self.positions[e.start_idx], self.positions[e.end_idx]);
+                d.r.draw_arrow(d.at(from), d.at(to), Color::WHITE, 0.01);
+            }
+        }
+        self.draw_state(false);
 
         let new_faces: Vec<usize> = horizon
             .iter()
@@ -768,6 +880,11 @@ impl<'a> ConvexHullBuilder<'a> {
         let other_edge = self.edges[edge].neighbour;
         let other_face = self.edges[other_edge].face;
         debug_assert_ne!(face, other_face);
+        if self.draw.is_some() {
+            self.draw_wire_face(face, Color::GREEN);
+            self.draw_wire_face(other_face, Color::RED);
+            self.draw_state(false);
+        }
 
         // Move the other face's edges into this face.
         let mut e = self.edges[other_edge].next;
@@ -867,6 +984,10 @@ impl<'a> ConvexHullBuilder<'a> {
         }
         if merged {
             self.remove_invalid_edges(face, affected);
+            if self.draw.is_some() {
+                self.draw_wire_face(face, Color::WHITE);
+                self.draw_state(false);
+            }
         }
     }
 
@@ -889,6 +1010,10 @@ impl<'a> ConvexHullBuilder<'a> {
                 if neighbour_face == face {
                     // Remove one interior edge at a time: the edge that leads back to the start.
                     if self.edges[edge].neighbour == next_edge {
+                        if self.draw.is_some() {
+                            self.draw_wire_face(face, Color::BLUE);
+                            self.draw_state(false);
+                        }
                         let prev_edge = self.previous_edge(edge);
                         self.edges[prev_edge].next = self.edges[next_edge].next;
                         let fe = self.face_arena[face].first_edge;
