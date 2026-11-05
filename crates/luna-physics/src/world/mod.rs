@@ -1,32 +1,54 @@
 //! The physics world: bodies, broadphase, layer setup and settings. Everything goes through
 //! `&self` (queries) or `&mut self` (edits), so no body locks are needed.
 
+mod dynamics;
 #[cfg(test)]
 mod tests;
+
+use std::sync::Arc;
 
 use crate::body::{
     Activation, Body, BodyCreationSettings, BodyId, BodyManager, BodyPair, MotionType,
 };
 use crate::broadphase::{AddState, BroadPhaseQuadTree, BroadPhaseQuery};
 use crate::collision::{AllHitCollector, CollisionCollector};
+use crate::contact::ContactConstraintManager;
 use crate::geometry::AABox;
 use crate::layers::{
     BroadPhaseLayerFilter, BroadPhaseLayerInterface, ObjectLayer, ObjectLayerFilter,
     ObjectLayerPairFilter, ObjectVsBroadPhaseLayerFilter,
 };
-use crate::math::{Quat, RVec3};
+use crate::math::{Quat, RVec3, Vec3A};
 use crate::query::NarrowPhaseQuery;
 use crate::settings::PhysicsSettings;
+use crate::step::{
+    PhysicsStepListener, SimCollideBodyVsBody, SimShapeFilter, StepBuffers,
+    default_sim_collide_body_vs_body,
+};
 
 /// Owns the bodies and the broadphase, and decides which layers collide.
 pub struct PhysicsWorld {
-    bodies: BodyManager,
-    broad_phase: BroadPhaseQuadTree,
+    pub(crate) bodies: BodyManager,
+    pub(crate) broad_phase: BroadPhaseQuadTree,
     bp_interface: Box<dyn BroadPhaseLayerInterface>,
-    obj_vs_bp: Box<dyn ObjectVsBroadPhaseLayerFilter>,
-    pair_filter: Box<dyn ObjectLayerPairFilter>,
-    settings: PhysicsSettings,
+    pub(crate) obj_vs_bp: Box<dyn ObjectVsBroadPhaseLayerFilter>,
+    pub(crate) pair_filter: Box<dyn ObjectLayerPairFilter>,
+    pub(crate) settings: PhysicsSettings,
+    pub(crate) gravity: Vec3A,
+    pub(crate) contacts: ContactConstraintManager,
+    pub(crate) step_listeners: Vec<Arc<dyn PhysicsStepListener>>,
+    pub(crate) sim_collide: SimCollideBodyVsBody,
+    pub(crate) sim_shape_filter: Option<Arc<dyn SimShapeFilter>>,
+    pub(crate) previous_step_dt: f32,
+    /// Bodies whose contact cache is invalid until the end of the next step.
+    pub(crate) bodies_cache_invalid: Vec<BodyId>,
+    pub(crate) buffers: StepBuffers,
 }
+
+/// Default body pair capacity of the contact cache.
+pub const DEFAULT_MAX_BODY_PAIRS: u32 = 65536;
+/// Default number of contact constraints per step.
+pub const DEFAULT_MAX_CONTACT_CONSTRAINTS: u32 = 10240;
 
 impl PhysicsWorld {
     /// A world with room for `max_bodies` bodies.
@@ -43,6 +65,17 @@ impl PhysicsWorld {
             obj_vs_bp: Box::new(obj_vs_bp),
             pair_filter: Box::new(pair_filter),
             settings: PhysicsSettings::default(),
+            gravity: Vec3A::new(0.0, -9.81, 0.0),
+            contacts: ContactConstraintManager::new(
+                DEFAULT_MAX_BODY_PAIRS,
+                DEFAULT_MAX_CONTACT_CONSTRAINTS,
+            ),
+            step_listeners: Vec::new(),
+            sim_collide: default_sim_collide_body_vs_body,
+            sim_shape_filter: None,
+            previous_step_dt: 0.0,
+            bodies_cache_invalid: Vec::new(),
+            buffers: StepBuffers::default(),
         }
     }
 

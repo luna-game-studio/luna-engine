@@ -1,5 +1,5 @@
 use crate::body::{AllowedDofs, MotionQuality};
-use crate::math::{Mat3A, Vec3A};
+use crate::math::{Mat3A, Quat, Vec3A, acos};
 use crate::shape::MassProperties;
 
 /// Motion state of a kinematic or dynamic body (static bodies have none unless created with
@@ -20,6 +20,9 @@ pub struct MotionProperties {
     pub(crate) gravity_factor: f32,
     /// Position in the active body list, `INACTIVE` when sleeping or not added.
     pub(crate) index_in_active_bodies: u32,
+    /// Force and torque accumulated since the last step (world space).
+    pub(crate) force: Vec3A,
+    pub(crate) torque: Vec3A,
     pub(crate) motion_quality: MotionQuality,
     pub(crate) allowed_dofs: AllowedDofs,
     pub(crate) allow_sleeping: bool,
@@ -44,6 +47,8 @@ impl MotionProperties {
             inv_mass: 0.0,
             gravity_factor: 1.0,
             index_in_active_bodies: Self::INACTIVE,
+            force: Vec3A::ZERO,
+            torque: Vec3A::ZERO,
             motion_quality: MotionQuality::Discrete,
             allowed_dofs: AllowedDofs::ALL,
             allow_sleeping: true,
@@ -169,6 +174,131 @@ impl MotionProperties {
         );
     }
 
+    /// Sets the velocity (locked axes zeroed), then clamps it to the max linear velocity.
+    pub fn set_linear_velocity_clamped(&mut self, v: Vec3A) {
+        self.set_linear_velocity(v);
+        self.clamp_linear_velocity();
+    }
+
+    /// Sets the angular velocity (locked axes zeroed), then clamps it to the max angular velocity.
+    pub fn set_angular_velocity_clamped(&mut self, w: Vec3A) {
+        self.set_angular_velocity(w);
+        self.clamp_angular_velocity();
+    }
+
+    pub fn clamp_linear_velocity(&mut self) {
+        let len_sq = self.linear_velocity.length_squared();
+        debug_assert!(len_sq.is_finite());
+        if len_sq > self.max_linear_velocity * self.max_linear_velocity {
+            self.linear_velocity *= self.max_linear_velocity / len_sq.sqrt();
+        }
+    }
+
+    pub fn clamp_angular_velocity(&mut self) {
+        let len_sq = self.angular_velocity.length_squared();
+        debug_assert!(len_sq.is_finite());
+        if len_sq > self.max_angular_velocity * self.max_angular_velocity {
+            self.angular_velocity *= self.max_angular_velocity / len_sq.sqrt();
+        }
+    }
+
+    /// Velocity of a point given relative to the center of mass (world space).
+    pub fn point_velocity_com(&self, point_relative_to_com: Vec3A) -> Vec3A {
+        self.linear_velocity + self.angular_velocity.cross(point_relative_to_com)
+    }
+
+    pub fn accumulated_force(&self) -> Vec3A {
+        self.force
+    }
+
+    pub fn accumulated_torque(&self) -> Vec3A {
+        self.torque
+    }
+
+    pub fn reset_force_and_torque(&mut self) {
+        self.force = Vec3A::ZERO;
+        self.torque = Vec3A::ZERO;
+    }
+
+    pub fn set_num_velocity_steps_override(&mut self, n: u32) {
+        self.num_velocity_steps_override = n;
+    }
+
+    pub fn set_num_position_steps_override(&mut self, n: u32) {
+        self.num_position_steps_override = n;
+    }
+
+    /// Scales mass and inertia so the body weighs `mass`.
+    pub fn scale_to_mass(&mut self, mass: f32) {
+        debug_assert!(self.inv_mass > 0.0 && mass > 0.0);
+        let new_inv_mass = 1.0 / mass;
+        self.inv_inertia *= new_inv_mass / self.inv_mass;
+        self.inv_mass = new_inv_mass;
+    }
+
+    /// World space inverse inertia for a body at `rotation`; rows and columns of locked rotation
+    /// axes are zero.
+    pub fn inverse_inertia_for_rotation(&self, rotation: &Mat3A) -> Mat3A {
+        let m = *rotation * self.inv_inertia * rotation.transpose();
+        let mask = self.allowed_dofs.rotation_mask();
+        Mat3A::from_cols(
+            m.x_axis * mask * mask.x,
+            m.y_axis * mask * mask.y,
+            m.z_axis * mask * mask.z,
+        )
+    }
+
+    /// `I^-1 v` in world space for a body at `rotation`, with locked rotation axes zeroed.
+    pub fn multiply_world_space_inverse_inertia_by_vector(
+        &self,
+        rotation: Quat,
+        v: Vec3A,
+    ) -> Vec3A {
+        let mask = self.allowed_dofs.rotation_mask();
+        let local = rotation.inverse() * (v * mask);
+        (rotation * (self.inv_inertia * local)) * mask
+    }
+
+    /// Sets the velocities that move the center of mass by `delta_position` and rotate by
+    /// `delta_rotation` in `dt`.
+    pub fn move_kinematic(&mut self, delta_position: Vec3A, delta_rotation: Quat, dt: f32) {
+        self.linear_velocity = (delta_position / dt) * self.allowed_dofs.translation_mask();
+        self.angular_velocity =
+            angular_velocity_of(delta_rotation, dt) * self.allowed_dofs.rotation_mask();
+    }
+
+    /// Integrates gravity, accumulated force and torque, then damping and the velocity limits.
+    pub(crate) fn apply_force_torque_and_drag(&mut self, rotation: Quat, gravity: Vec3A, dt: f32) {
+        self.linear_velocity = (self.linear_velocity
+            + dt * (self.gravity_factor * gravity + self.inv_mass * self.force))
+            * self.allowed_dofs.translation_mask();
+        self.angular_velocity +=
+            dt * self.multiply_world_space_inverse_inertia_by_vector(rotation, self.torque);
+        // dv/dt = -c v integrated with the first Taylor term of e^(-c dt).
+        self.linear_velocity *= (1.0 - self.linear_damping * dt).max(0.0);
+        self.angular_velocity *= (1.0 - self.angular_damping * dt).max(0.0);
+        self.clamp_linear_velocity();
+        self.clamp_angular_velocity();
+    }
+
+    /// Applies the torque `-w x I w`, keeping the angular momentum's magnitude so the explicit
+    /// step adds no energy.
+    pub(crate) fn apply_gyroscopic_force(&mut self, rotation: Quat, dt: f32) {
+        if self.inv_inertia.determinant() == 0.0 {
+            return; // every rotation axis is locked
+        }
+        let local_w = rotation.inverse() * self.angular_velocity;
+        let momentum = self.inv_inertia.inverse() * local_w;
+        let new_momentum = momentum - dt * local_w.cross(momentum);
+        let len_sq = new_momentum.length_squared();
+        let new_momentum = if len_sq > 0.0 {
+            new_momentum * (momentum.length_squared() / len_sq).sqrt()
+        } else {
+            Vec3A::ZERO
+        };
+        self.angular_velocity = rotation * (self.inv_inertia * new_momentum);
+    }
+
     /// Mass and inertia recovered from the stored inverses (infinite when locked).
     pub fn mass_properties(&self) -> MassProperties {
         let mass = if self.inv_mass != 0.0 {
@@ -189,4 +319,17 @@ impl MotionProperties {
         };
         MassProperties { mass, inertia }
     }
+}
+
+/// Angular velocity that rotates by `q` in `dt` (shortest way round).
+pub(crate) fn angular_velocity_of(q: Quat, dt: f32) -> Vec3A {
+    let q = if q.w < 0.0 { -q } else { q };
+    let xyz = Vec3A::new(q.x, q.y, q.z);
+    let len_sq = xyz.length_squared();
+    // Below this sin(x) ~ x is accurate to 7e-5 and acos(w) would lose precision.
+    if len_sq < 4.0e-4 {
+        return (2.0 / dt) * xyz;
+    }
+    let angle = 2.0 * acos(q.w);
+    (xyz / (len_sq.sqrt() * dt)) * angle
 }

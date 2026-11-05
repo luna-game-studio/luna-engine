@@ -4,8 +4,8 @@ use crate::layers::{CollisionGroup, ObjectLayer};
 use crate::math::{PI, Quat, RVec3, Vec3A};
 use crate::shape::{MassProperties, ShapeRef};
 
-/// How a body moves.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// How a body moves. Ordered static < kinematic < dynamic.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum MotionType {
     /// Never moves; has no motion properties unless created with `allow_dynamic_or_kinematic`.
     Static,

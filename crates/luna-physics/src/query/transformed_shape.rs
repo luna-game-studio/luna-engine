@@ -1,12 +1,15 @@
 use crate::body::BodyId;
 use crate::collision::{
-    CastRayCollector, CollidePointCollector, CollidePointResult, CollisionCollector,
-    CollisionResult, RayCastResult, RayCastSettings, ShapeFilter,
+    CastRayCollector, CastShapeCollector, CollidePointCollector, CollidePointResult,
+    CollideShapeCollector, CollideShapeResult, CollideShapeSettings, CollisionCollector,
+    CollisionResult, RayCastResult, RayCastSettings, ShapeCast, ShapeCastResult, ShapeCastSettings,
+    ShapeFilter, cast_shape_vs_shape_world_space, collide_shape_vs_shape,
 };
 use crate::geometry::AABox;
 use crate::material::MaterialRef;
 use crate::math::{Affine3A, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
 use crate::query::RRayCast;
+use crate::shape::Shape;
 use crate::shape::{ShapeRef, SubShapeId, SubShapeIdCreator};
 
 /// A shape placed in the world: center of mass position, rotation and scale, plus the body it
@@ -44,6 +47,18 @@ impl WithBodyId for RayCastResult {
 impl WithBodyId for CollidePointResult {
     fn set_body_id(&mut self, id: BodyId) {
         self.body_id = id;
+    }
+}
+
+impl WithBodyId for CollideShapeResult {
+    fn set_body_id(&mut self, id: BodyId) {
+        self.body_id2 = id;
+    }
+}
+
+impl WithBodyId for ShapeCastResult {
+    fn set_body_id(&mut self, id: BodyId) {
+        self.body_id2 = id;
     }
 }
 
@@ -220,5 +235,72 @@ impl TransformedShape {
         let local = self.to_local(point) / self.shape_scale;
         self.shape
             .collide_point(local, self.sub_shape_id_creator, &mut stamp, filter);
+    }
+
+    /// Center of mass transform relative to `base_offset` (keeps precision far from the origin).
+    fn center_of_mass_transform_relative(&self, base_offset: RVec3) -> Affine3A {
+        Affine3A::from_rotation_translation(
+            self.shape_rotation,
+            to_vec3a(self.shape_position_com - base_offset).into(),
+        )
+    }
+
+    /// Collides `shape` (scaled by `scale`, center of mass placed by `transform` relative to
+    /// `base_offset`) with this shape; hits are relative to `base_offset`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn collide_shape(
+        &self,
+        shape: &dyn Shape,
+        scale: Vec3A,
+        transform: &Affine3A,
+        settings: &CollideShapeSettings,
+        base_offset: RVec3,
+        collector: &mut CollideShapeCollector,
+        filter: &dyn ShapeFilter,
+    ) {
+        let mut stamp = StampBodyId {
+            inner: collector,
+            body_id: self.body_id,
+        };
+        collide_shape_vs_shape(
+            shape,
+            &*self.shape,
+            scale,
+            self.shape_scale,
+            transform,
+            &self.center_of_mass_transform_relative(base_offset),
+            SubShapeIdCreator::new(),
+            self.sub_shape_id_creator,
+            settings,
+            &mut stamp,
+            filter,
+        );
+    }
+
+    /// Casts `shape_cast` (relative to `base_offset`) against this shape; hits are relative to
+    /// `base_offset`.
+    pub fn cast_shape(
+        &self,
+        shape_cast: &ShapeCast,
+        settings: &ShapeCastSettings,
+        base_offset: RVec3,
+        collector: &mut CastShapeCollector,
+        filter: &dyn ShapeFilter,
+    ) {
+        let mut stamp = StampBodyId {
+            inner: collector,
+            body_id: self.body_id,
+        };
+        cast_shape_vs_shape_world_space(
+            shape_cast,
+            settings,
+            &*self.shape,
+            self.shape_scale,
+            filter,
+            &self.center_of_mass_transform_relative(base_offset),
+            SubShapeIdCreator::new(),
+            self.sub_shape_id_creator,
+            &mut stamp,
+        );
     }
 }

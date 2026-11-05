@@ -123,9 +123,8 @@ What the bodies/layers/broadphase/queries ticket (P6) built.
   - `TransformedShapeTests`: the decorated transform is set directly on the `TransformedShape`.
   - Randomized: the quad tree against the brute force over 4 seeds of adds (batch and single), moves, layer changes, removes, activations and every query type. Exact match after `optimize` or incremental rebuilds. Before that the tree may report more bodies, never fewer. Pair finding always matches exactly, once per pair.
 - **Known gaps**:
-  - `collide_shape` and `cast_shape` through `NarrowPhaseQuery` wait for the shape-vs-shape narrow phase. They will be `collect_transformed_shapes` / `cast_aabox` plus the per-shape call.
   - `collect_transformed_shapes` reports one shape per body until shapes can split compounds and decorators into their leaves.
-  - No contact-cache invalidation flag, no activation listener, no `SetShape`/`NotifyShapeChanged`, no `MoveKinematic` or velocity setters on the world (dynamics slice).
+  - No activation listener and no `SetShape`/`NotifyShapeChanged`.
   - No fixed node capacity, so the pool grows instead of reporting "out of nodes".
   - `BodyLockMulti` has no equivalent: borrowing does the job.
 
@@ -159,6 +158,71 @@ What the decorated/compound and narrow phase tickets built on top of the shape c
   - `collect_transformed_shapes`, `TransformedShape` and `scale_shape` belong to the body/query slice and are not here.
   - Tests that need a mesh (casts against a triangle mesh, deepest penetration at fraction 0, mesh variants in the triangle tests) wait for the mesh slice. Jolt's body-level tests (layers, filters, broad phase) are mirrored at shape level.
   - The sub shape id bits test uses a stand-in leaf that reports a height field's 21 bits.
+
+## Implementation notes: dynamics and contacts
+
+What the rigid dynamics ticket (P7, P8) built: `PhysicsWorld::update`, motion integration, the contact cache and the sequential impulse solver. It follows Jolt master's contact code, including the averaged friction point and angular friction.
+
+- **Step** (`step` module): `update(dt, collision_steps)` runs a fixed phase list (`STEP_PHASES`).
+  - The phases, per collision step: step listeners, broad phase prepare, apply gravity, find collisions, broad phase finalize, solve velocity constraints, integrate velocity, contact removed callbacks, solve position constraints.
+  - Each phase walks the active bodies or the contact constraints in fixed-size batches (64 bodies for gravity and integration, 16 for finding collisions). The phases are single threaded now. The batch boundaries are where the islands ticket will split the work over rayon.
+  - Scratch lists (body pairs, manifolds, constraint order, bodies to wake) live in `StepBuffers` and are reused. After warm-up, a step allocates nothing.
+  - With no active bodies and no step listeners (or `dt <= 0`), only the broad phase is updated. The contact cache is finalized only when `dt > 0`, so a zero step sends no callbacks.
+  - Warm starting scales the cached impulses by `min(dt / previous_dt, 4)` on the first collision step only.
+  - The active body count is snapshotted before the step listeners run. A body woken later in the step gets no gravity that step, as in Jolt.
+- **Motion**:
+  - `MotionProperties` integrates `v += dt * (gravity_factor * g + inv_mass * F)` and `w += dt * I_world⁻¹ τ`.
+  - Damping multiplies by `max(0, 1 - c * dt)`, then velocities are clamped to the max linear and angular velocity.
+  - Allowed DOFs mask the linear velocity and the rows and columns of the world inverse inertia.
+  - The gyroscopic term keeps the magnitude of the angular momentum constant.
+  - Mass and inertia override modes, `move_kinematic`, motion type changes and the force, torque and impulse setters behave as in Jolt. The world setters wake sleeping bodies under the same rules.
+  - Fix on the way: `OffsetCenterOfMassShape` now shifts the inertia with the parallel axis theorem, as Jolt does.
+- **Finding contacts** (`step::narrow_phase`):
+  - Body 1 of a pair is the one with the higher motion type (or the lower id), and the collision runs relative to its center of mass.
+  - `max_separation_distance` is the speculative contact distance.
+  - Manifold reduction merges hits whose normals are within 5° (up to 32 manifolds) and prunes each to 4 points. `NonReductionCollector` keeps every sub shape pair separate.
+  - `set_sim_collide_body_vs_body` replaces the collision function, and `SimShapeFilter` filters sub shape pairs.
+- **Contact cache** (`contact::cache`, `contact::manager`):
+  - Two `ManifoldCache`s are swapped each step. Each is a `Vec` plus a fixed-hasher `HashMap`, so iteration order never depends on a random seed.
+  - When a body pair moved less than 1 mm and turned less than 1° relative to each other, its manifolds are copied from the cache and the narrow phase is skipped.
+  - A contact point inherits its old impulse when both local points are within 1 cm.
+  - Removed callbacks fire for every old manifold that was not persisted.
+  - Constraints are sorted by an FNV-1a hash of the `SubShapeIdPair`, which hashes body ids in the same compact 32-bit form as Jolt, and then by body ids. The solve order is stable and matches Jolt's.
+  - The capacity limits are `set_contact_limits` (body pairs, contact constraints). When they are exceeded, `update` returns `PhysicsUpdateError` flags.
+- **Solver** (`contact::constraint`):
+  - Contact constraints are specialized per motion type pair through const generics.
+  - Friction acts at each body's average contact point. It is bounded by `friction * Σλn`, and the twist by `friction * Σ(distance * λn)`.
+  - Restitution applies above `min_velocity_for_restitution` and compensates for gravity and forces. Speculative contacts bias with `max(0, -separation / dt)`.
+  - The position solve uses Baumgarte stabilization on the separation plus `penetration_slop`, capped at `max_penetration_distance`.
+  - Combine functions are replaceable. The defaults are the geometric mean for friction and the maximum for restitution.
+  - `ContactListener` (validate, added, persisted, removed) is called in Jolt's order and body order, and `ContactSettings` can change the mass and inertia scales, friction, restitution, surface velocities and sensor flag. `estimate_collision_response` ports Jolt's estimator.
+- **Queries**:
+  - `NarrowPhaseQuery::collide_shape` and `cast_shape` run through the broad phase into `TransformedShape::collide_shape` and `cast_shape`. Inputs and hits are relative to a `base_offset`, which keeps precision far from the origin. The results get the body id.
+  - Every collector query calls `on_body` and `on_body_end` around each body.
+- **Tests**:
+  - Mirrored from Jolt:
+    - `PhysicsTests`: gravity, forces and torques, mass and inertia overrides, allowed DOFs, move kinematic, the elastic, partially elastic and inelastic bounces, min velocity for restitution, penetration slop, speculative contacts, out of contact constraints, friction, angular friction, friction on speculative points, allowed DOFs against collision, manifold reduction switching, damping, velocity clamps, the gyroscopic force and motion type changes.
+    - `ContactListenerTests`: all, with sleeping emulated by `deactivate_body`.
+    - `PhysicsStepListenerTests`, `EstimateCollisionResponseTest`, `OffsetCenterOfMassShapeTests` (forces), the simulation shape filter test and the `SimCollideBodyVsBody` test (on a compound of boxes instead of a mesh).
+    - `CastShapeTests` against bodies (sphere vs scaled box, penetration depth ordering, closest hit per body).
+  - Checked against a build of Jolt master:
+    - A two box stack matches Jolt step for step to 6 digits.
+    - A ten box stack matches Jolt to 3-4 digits for about 14 s and has the same peak sway (0.091 m at the top in the first 10 s).
+    - Past that point both engines are chaotic. Without sleeping, both keep the stack swaying by centimeters (Jolt's peak lean over 40 s is 0.05 to 0.5 m across tiny perturbations).
+  - Acceptance:
+    - A ten box stack stays in place for 40 s: the bottom box moves less than 1 cm, no box slips off or tips, and the boxes sink no further than the slop.
+    - A six layer pyramid of 91 boxes moves less than 5 cm in 10 s.
+    - A sphere with restitution 0.5 bounces to 0.25 of its drop height within 2%.
+    - Two runs of the same scene give bit-identical states.
+- **Deviations from Jolt**:
+  - The friction cone clamp uses an exact square root instead of Jolt's approximate reciprocal square root.
+  - The test context draws random numbers from SplitMix64, not Jolt's mt19937, so the randomized tests use other values.
+- **Known gaps**:
+  - No islands yet: all contacts are solved as one island. This gives the same result, except that per-island velocity and position step overrides use the maximum over all bodies.
+  - No sleeping, so stacks never fully stop.
+  - No sensor-only contact pass and no CCD: `LinearCast` bodies are simulated as discrete.
+  - Enhanced internal edge removal is not wired into the default body-vs-body collision.
+  - `collect_transformed_shapes` still reports one shape per body.
 
 ## ECS integration (`luna.physics`)
 
