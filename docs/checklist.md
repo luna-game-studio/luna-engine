@@ -100,6 +100,8 @@
 - [x] 跨运行确定性测试（PhysicsDeterminismTests，1 与 16 线程逐步一致）— #42
 - [x] 回滚（存档、前进、恢复、重跑逐位一致）— #42
 
+- [ ] Jolt ObjectStream（文本 `.tof`、二进制 `.bof`）读写全部可序列化设置类型，能加载 Jolt 样例资产 — #52
+
 ### C8 浮力（P14，inventory §10.1）
 - [x] 逐形状浸没体积、ApplyBuoyancyImpulse（两种变体）— #42
 
@@ -161,7 +163,7 @@
 - 排序中键值相等的元素，顺序可能和 Jolt 不同。
 - 头发：模拟子集用固定种子 xorshift 选取（Jolt 用 mt19937）；头皮最近三角形用暴力搜索；网格耦合场景 1 秒后与 Jolt 相差 2.8e-3（定点舍入放大）。
 - Gear、RackAndPinion 读取搭档铰链/滑块刚体的位姿取自步进开始时，而不是实时值；搭档固定时与 Jolt 一致。
-- 布娃娃样例的验收用代码生成的人体（Jolt 的 `RagdollLoader::sCreate`）和程序生成的动画，代替 Jolt 文本 ObjectStream 格式的 `Human.tof` 及动画资产（该格式不移植）；`RagdollSettings` 的二进制保存总是包含形状和碰撞组过滤器。
+- 布娃娃样例的验收用代码生成的人体（Jolt 的 `RagdollLoader::sCreate`）和程序生成的动画，代替 Jolt 文本 ObjectStream 格式的 `Human.tof` 及动画资产（ObjectStream 由 #52 移植后改为加载真实资产）；`RagdollSettings` 的二进制保存总是包含形状和碰撞组过滤器。
 
 明确不做：
 - [-] 软件光栅化（64 位原子）。设计上是可选层级，"never required"，见 `docs/design/virtual-geometry-runtime.md`。
