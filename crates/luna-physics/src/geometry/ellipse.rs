@@ -30,7 +30,8 @@ impl Ellipse {
             if gt.abs() < 1.0e-6 {
                 return Vec2::new(a_sq * p.x / ta, b_sq * p.y / tb);
             }
-            let gt_accent = -2.0 * (a_sq * p.x * p.x / (ta * ta * ta) + b_sq * p.y * p.y / (tb * tb * tb));
+            let gt_accent =
+                -2.0 * (a_sq * p.x * p.x / (ta * ta * ta) + b_sq * p.y * p.y / (tb * tb * tb));
             t -= gt / gt_accent;
         }
     }

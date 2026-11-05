@@ -1,7 +1,8 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::collision::{
-    CastRayCollector, CollidePointCollector, CollidePointResult, RayCast, RayCastResult, RayCastSettings, ShapeFilter,
+    CastRayCollector, CollidePointCollector, CollidePointResult, RayCast, RayCastResult,
+    RayCastSettings, ShapeFilter,
 };
 use crate::geometry::AABox;
 use crate::geometry::ray::ray_capsule;
@@ -10,9 +11,9 @@ use crate::math::{Affine3A, Mat3A, PI, Quat, Vec3A};
 use crate::settings::CAPSULE_PROJECTION_SLOP;
 use crate::shape::convex::{self, ConvexCommon, convex_density, convex_shape_common};
 use crate::shape::{
-    ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats, ShapeSubType,
-    ShapeSupport, SphereShape, SubShapeId, SubShapeIdCreator, SupportMode, SupportingFace, TriangleSink,
-    scale_helpers, triangles,
+    ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats,
+    ShapeSubType, ShapeSupport, SphereShape, SubShapeId, SubShapeIdCreator, SupportMode,
+    SupportingFace, TriangleSink, scale_helpers, triangles,
 };
 
 /// Settings for a [`CapsuleShape`]. A zero height creates a [`SphereShape`].
@@ -198,8 +199,18 @@ impl Shape for CapsuleShape {
         }
     }
 
-    fn cast_ray(&self, ray: &RayCast, id_creator: SubShapeIdCreator, hit: &mut RayCastResult) -> bool {
-        let fraction = ray_capsule(ray.origin, ray.direction, self.half_height_of_cylinder, self.radius);
+    fn cast_ray(
+        &self,
+        ray: &RayCast,
+        id_creator: SubShapeIdCreator,
+        hit: &mut RayCastResult,
+    ) -> bool {
+        let fraction = ray_capsule(
+            ray.origin,
+            ray.direction,
+            self.half_height_of_cylinder,
+            self.radius,
+        );
         if fraction < hit.fraction {
             hit.fraction = fraction;
             hit.sub_shape_id2 = id_creator.id();
@@ -243,11 +254,26 @@ impl Shape for CapsuleShape {
         }
     }
 
-    fn get_triangles(&self, _bounds: &AABox, position_com: Vec3A, rotation: Quat, scale: Vec3A, sink: &mut TriangleSink) {
+    fn get_triangles(
+        &self,
+        _bounds: &AABox,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+        sink: &mut TriangleSink,
+    ) {
         let s = self.uniform_scale(scale);
-        let world = Affine3A::from_rotation_translation(rotation, position_com.into()) * Affine3A::from_scale(glam::Vec3::splat(s));
+        let world = Affine3A::from_rotation_translation(rotation, position_com.into())
+            * Affine3A::from_scale(glam::Vec3::splat(s));
         let (r, h) = (self.radius, self.half_height_of_cylinder);
-        let cap = |y: f32| world * Affine3A::from_scale_rotation_translation(glam::Vec3::splat(r), Quat::IDENTITY, glam::Vec3::new(0.0, y, 0.0));
+        let cap = |y: f32| {
+            world
+                * Affine3A::from_scale_rotation_translation(
+                    glam::Vec3::splat(r),
+                    Quat::IDENTITY,
+                    glam::Vec3::new(0.0, y, 0.0),
+                )
+        };
         let middle = world * Affine3A::from_scale(glam::Vec3::new(r, h, r));
         let material = self.material(SubShapeId::EMPTY);
         let t = capsule_triangles();
@@ -267,7 +293,8 @@ impl Shape for CapsuleShape {
     }
 
     fn volume(&self) -> f32 {
-        4.0 / 3.0 * PI * self.radius.powi(3) + 2.0 * PI * self.half_height_of_cylinder * self.radius * self.radius
+        4.0 / 3.0 * PI * self.radius.powi(3)
+            + 2.0 * PI * self.half_height_of_cylinder * self.radius * self.radius
     }
 
     fn is_valid_scale(&self, scale: Vec3A) -> bool {
@@ -288,8 +315,14 @@ impl ConvexShape for CapsuleShape {
         let half_height = s * self.half_height_of_cylinder;
         let radius = s * self.radius;
         match mode {
-            SupportMode::IncludeConvexRadius => ShapeSupport::Capsule { half_height, radius },
-            SupportMode::ExcludeConvexRadius | SupportMode::Default => ShapeSupport::CapsuleCore { half_height, radius },
+            SupportMode::IncludeConvexRadius => ShapeSupport::Capsule {
+                half_height,
+                radius,
+            },
+            SupportMode::ExcludeConvexRadius | SupportMode::Default => ShapeSupport::CapsuleCore {
+                half_height,
+                radius,
+            },
         }
     }
 }
@@ -302,9 +335,21 @@ mod tests {
     #[test]
     fn rays_hit_capsule_surface_on_every_axis() {
         let shape = CapsuleShape::new(4.0, 2.0);
-        check_rays(&shape, Vec3A::new(-2.0, 0.0, 0.0), Vec3A::new(2.0, 0.0, 0.0));
-        check_rays(&shape, Vec3A::new(0.0, -6.0, 0.0), Vec3A::new(0.0, 6.0, 0.0));
-        check_rays(&shape, Vec3A::new(0.0, 0.0, -2.0), Vec3A::new(0.0, 0.0, 2.0));
+        check_rays(
+            &shape,
+            Vec3A::new(-2.0, 0.0, 0.0),
+            Vec3A::new(2.0, 0.0, 0.0),
+        );
+        check_rays(
+            &shape,
+            Vec3A::new(0.0, -6.0, 0.0),
+            Vec3A::new(0.0, 6.0, 0.0),
+        );
+        check_rays(
+            &shape,
+            Vec3A::new(0.0, 0.0, -2.0),
+            Vec3A::new(0.0, 0.0, 2.0),
+        );
     }
 
     #[test]
@@ -312,20 +357,41 @@ mod tests {
         let (half_height, radius) = (0.2, 0.1);
         let shape = CapsuleShape::new(half_height, radius);
         for p in XZ_AND_ZERO_PROBES {
-            check_point_inside(&shape, 0.99 * radius * p + Vec3A::new(0.0, half_height, 0.0));
-            check_point_inside(&shape, 0.99 * radius * p + Vec3A::new(0.0, -half_height, 0.0));
+            check_point_inside(
+                &shape,
+                0.99 * radius * p + Vec3A::new(0.0, half_height, 0.0),
+            );
+            check_point_inside(
+                &shape,
+                0.99 * radius * p + Vec3A::new(0.0, -half_height, 0.0),
+            );
         }
         check_point_inside(&shape, Vec3A::ZERO);
         for p in CUBE_PROBES {
-            check_point_outside(&shape, 1.01 * Vec3A::new(radius, half_height + radius, radius) * p);
+            check_point_outside(
+                &shape,
+                1.01 * Vec3A::new(radius, half_height + radius, radius) * p,
+            );
         }
     }
 
     #[test]
     fn invalid_dimensions_are_rejected_and_zero_height_makes_a_sphere() {
-        assert_eq!(CapsuleShapeSettings::new(-1.0, 1.0).create().unwrap_err(), ShapeError::new("Invalid height"));
-        assert_eq!(CapsuleShapeSettings::new(1.0, 0.0).create().unwrap_err(), ShapeError::new("Invalid radius"));
-        assert_eq!(CapsuleShapeSettings::new(0.0, 1.0).create().unwrap().sub_type(), ShapeSubType::Sphere);
+        assert_eq!(
+            CapsuleShapeSettings::new(-1.0, 1.0).create().unwrap_err(),
+            ShapeError::new("Invalid height")
+        );
+        assert_eq!(
+            CapsuleShapeSettings::new(1.0, 0.0).create().unwrap_err(),
+            ShapeError::new("Invalid radius")
+        );
+        assert_eq!(
+            CapsuleShapeSettings::new(0.0, 1.0)
+                .create()
+                .unwrap()
+                .sub_type(),
+            ShapeSubType::Sphere
+        );
     }
 
     #[test]

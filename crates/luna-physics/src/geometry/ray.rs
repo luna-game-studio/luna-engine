@@ -8,7 +8,11 @@ pub fn find_root(a: f32, b: f32, c: f32) -> (u32, f32, f32) {
     if a == 0.0 {
         if b == 0.0 {
             // c == 0 has infinitely many solutions; report 0.
-            return if c == 0.0 { (1, 0.0, 0.0) } else { (0, 0.0, 0.0) };
+            return if c == 0.0 {
+                (1, 0.0, 0.0)
+            } else {
+                (0, 0.0, 0.0)
+            };
         }
         let x = -c / b;
         return (1, x, x);
@@ -65,13 +69,28 @@ pub fn ray_aabox(origin: Vec3A, inv: &RayInvDirection, min: Vec3A, max: Vec3A) -
 }
 
 /// Entry and exit fractions, or `(f32::MAX, -f32::MAX)` on a miss.
-pub fn ray_aabox_min_max(origin: Vec3A, inv: &RayInvDirection, min: Vec3A, max: Vec3A) -> (f32, f32) {
+pub fn ray_aabox_min_max(
+    origin: Vec3A,
+    inv: &RayInvDirection,
+    min: Vec3A,
+    max: Vec3A,
+) -> (f32, f32) {
     let (t_min, t_max, miss) = slabs(origin, inv, min, max);
-    if miss { (f32::MAX, -f32::MAX) } else { (t_min, t_max) }
+    if miss {
+        (f32::MAX, -f32::MAX)
+    } else {
+        (t_min, t_max)
+    }
 }
 
 /// True when the ray hits the box before fraction `closest`.
-pub fn ray_aabox_hits(origin: Vec3A, inv: &RayInvDirection, min: Vec3A, max: Vec3A, closest: f32) -> bool {
+pub fn ray_aabox_hits(
+    origin: Vec3A,
+    inv: &RayInvDirection,
+    min: Vec3A,
+    max: Vec3A,
+    closest: f32,
+) -> bool {
     let (t_min, _, miss) = slabs(origin, inv, min, max);
     !miss && t_min <= closest
 }
@@ -100,7 +119,12 @@ pub fn ray_sphere(origin: Vec3A, direction: Vec3A, center: Vec3A, radius: f32) -
 
 /// Number of intersections (0..=2) of the infinite line with the sphere and the entry/exit
 /// fractions (may be negative). A line through an origin inside the sphere without roots counts as one hit at 0.
-pub fn ray_sphere_min_max(origin: Vec3A, direction: Vec3A, center: Vec3A, radius: f32) -> (u32, f32, f32) {
+pub fn ray_sphere_min_max(
+    origin: Vec3A,
+    direction: Vec3A,
+    center: Vec3A,
+    radius: f32,
+) -> (u32, f32, f32) {
     let co = origin - center;
     let a = direction.length_squared();
     let b = 2.0 * direction.dot(co);
@@ -228,20 +252,50 @@ mod tests {
 
     #[test]
     fn ray_vs_sphere_capsule_cylinder_and_triangle() {
-        assert_eq!(ray_sphere(Vec3A::new(-3.0, 0.0, 0.0), Vec3A::X, Vec3A::ZERO, 1.0), 2.0);
+        assert_eq!(
+            ray_sphere(Vec3A::new(-3.0, 0.0, 0.0), Vec3A::X, Vec3A::ZERO, 1.0),
+            2.0
+        );
         assert_eq!(ray_sphere(Vec3A::ZERO, Vec3A::X, Vec3A::ZERO, 1.0), 0.0);
-        assert_eq!(ray_sphere(Vec3A::new(-3.0, 2.0, 0.0), Vec3A::X, Vec3A::ZERO, 1.0), f32::MAX);
+        assert_eq!(
+            ray_sphere(Vec3A::new(-3.0, 2.0, 0.0), Vec3A::X, Vec3A::ZERO, 1.0),
+            f32::MAX
+        );
 
-        assert_eq!(ray_capsule(Vec3A::new(0.0, 5.0, 0.0), -Vec3A::Y, 2.0, 1.0), 2.0);
-        assert_eq!(ray_capsule(Vec3A::new(-3.0, 1.0, 0.0), Vec3A::X, 2.0, 1.0), 2.0);
+        assert_eq!(
+            ray_capsule(Vec3A::new(0.0, 5.0, 0.0), -Vec3A::Y, 2.0, 1.0),
+            2.0
+        );
+        assert_eq!(
+            ray_capsule(Vec3A::new(-3.0, 1.0, 0.0), Vec3A::X, 2.0, 1.0),
+            2.0
+        );
 
-        assert_eq!(ray_cylinder(Vec3A::new(0.0, 5.0, 0.0), -Vec3A::Y, 2.0, 1.0), 3.0);
-        assert_eq!(ray_cylinder(Vec3A::new(-3.0, 1.0, 0.0), Vec3A::X, 2.0, 1.0), 2.0);
-        assert_eq!(ray_cylinder(Vec3A::new(-3.0, 2.5, 0.0), Vec3A::X, 2.0, 1.0), f32::MAX);
+        assert_eq!(
+            ray_cylinder(Vec3A::new(0.0, 5.0, 0.0), -Vec3A::Y, 2.0, 1.0),
+            3.0
+        );
+        assert_eq!(
+            ray_cylinder(Vec3A::new(-3.0, 1.0, 0.0), Vec3A::X, 2.0, 1.0),
+            2.0
+        );
+        assert_eq!(
+            ray_cylinder(Vec3A::new(-3.0, 2.5, 0.0), Vec3A::X, 2.0, 1.0),
+            f32::MAX
+        );
 
         let (v0, v1, v2) = (Vec3A::ZERO, Vec3A::X, Vec3A::Z);
-        assert_eq!(ray_triangle(Vec3A::new(0.2, 1.0, 0.2), -Vec3A::Y, v0, v1, v2), 1.0);
-        assert_eq!(ray_triangle(Vec3A::new(0.2, -1.0, 0.2), Vec3A::Y, v0, v1, v2), 1.0);
-        assert_eq!(ray_triangle(Vec3A::new(0.8, 1.0, 0.8), -Vec3A::Y, v0, v1, v2), f32::MAX);
+        assert_eq!(
+            ray_triangle(Vec3A::new(0.2, 1.0, 0.2), -Vec3A::Y, v0, v1, v2),
+            1.0
+        );
+        assert_eq!(
+            ray_triangle(Vec3A::new(0.2, -1.0, 0.2), Vec3A::Y, v0, v1, v2),
+            1.0
+        );
+        assert_eq!(
+            ray_triangle(Vec3A::new(0.8, 1.0, 0.8), -Vec3A::Y, v0, v1, v2),
+            f32::MAX
+        );
     }
 }

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::collision::{
-    BackFaceMode, CastRayCollector, CollidePointCollector, CollidePointResult, RayCast, RayCastResult,
-    RayCastSettings, ShapeFilter,
+    BackFaceMode, CastRayCollector, CollidePointCollector, CollidePointResult, RayCast,
+    RayCastResult, RayCastSettings, ShapeFilter,
 };
 use crate::geometry::AABox;
 use crate::geometry::ray::{RayInvDirection, ray_aabox, ray_aabox_min_max};
@@ -11,9 +11,9 @@ use crate::math::{Affine3A, Quat, Vec3A, lowest_component_index};
 use crate::settings::DEFAULT_CONVEX_RADIUS;
 use crate::shape::convex::{ConvexCommon, convex_density, convex_shape_common};
 use crate::shape::{
-    ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats, ShapeSubType,
-    ShapeSupport, SubShapeId, SubShapeIdCreator, SupportMode, SupportingFace, TriangleSink, scale_helpers,
-    triangles,
+    ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats,
+    ShapeSubType, ShapeSupport, SubShapeId, SubShapeIdCreator, SupportMode, SupportingFace,
+    TriangleSink, scale_helpers, triangles,
 };
 
 /// Settings for a [`BoxShape`].
@@ -146,7 +146,12 @@ impl Shape for BoxShape {
         }
     }
 
-    fn cast_ray(&self, ray: &RayCast, id_creator: SubShapeIdCreator, hit: &mut RayCastResult) -> bool {
+    fn cast_ray(
+        &self,
+        ray: &RayCast,
+        id_creator: SubShapeIdCreator,
+        hit: &mut RayCastResult,
+    ) -> bool {
         let inv = RayInvDirection::new(ray.direction);
         let fraction = ray_aabox(ray.origin, &inv, -self.half_extent, self.half_extent).max(0.0);
         if fraction < hit.fraction {
@@ -170,8 +175,12 @@ impl Shape for BoxShape {
             return;
         }
         let inv = RayInvDirection::new(ray.direction);
-        let (min_fraction, max_fraction) = ray_aabox_min_max(ray.origin, &inv, -self.half_extent, self.half_extent);
-        if min_fraction > max_fraction || max_fraction < 0.0 || min_fraction >= collector.early_out_fraction() {
+        let (min_fraction, max_fraction) =
+            ray_aabox_min_max(ray.origin, &inv, -self.half_extent, self.half_extent);
+        if min_fraction > max_fraction
+            || max_fraction < 0.0
+            || min_fraction >= collector.early_out_fraction()
+        {
             return;
         }
         let mut hit = RayCastResult {
@@ -197,7 +206,8 @@ impl Shape for BoxShape {
         collector: &mut CollidePointCollector,
         filter: &dyn ShapeFilter,
     ) {
-        if filter.should_collide(self, id_creator.id()) && point.abs().cmple(self.half_extent).all() {
+        if filter.should_collide(self, id_creator.id()) && point.abs().cmple(self.half_extent).all()
+        {
             collector.add_hit(&CollidePointResult {
                 sub_shape_id2: id_creator.id(),
                 ..Default::default()
@@ -205,7 +215,14 @@ impl Shape for BoxShape {
         }
     }
 
-    fn get_triangles(&self, _bounds: &AABox, position_com: Vec3A, rotation: Quat, scale: Vec3A, sink: &mut TriangleSink) {
+    fn get_triangles(
+        &self,
+        _bounds: &AABox,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+        sink: &mut TriangleSink,
+    ) {
         let local_to_world = Affine3A::from_rotation_translation(rotation, position_com.into())
             * Affine3A::from_scale((scale * self.half_extent).into());
         let _ = triangles::emit(
@@ -258,9 +275,21 @@ mod tests {
     #[test]
     fn rays_hit_box_faces_on_every_axis() {
         let shape = BoxShape::new(Vec3A::new(2.0, 3.0, 4.0), DEFAULT_CONVEX_RADIUS);
-        check_rays(&shape, Vec3A::new(-2.0, 0.0, 0.0), Vec3A::new(2.0, 0.0, 0.0));
-        check_rays(&shape, Vec3A::new(0.0, -3.0, 0.0), Vec3A::new(0.0, 3.0, 0.0));
-        check_rays(&shape, Vec3A::new(0.0, 0.0, -4.0), Vec3A::new(0.0, 0.0, 4.0));
+        check_rays(
+            &shape,
+            Vec3A::new(-2.0, 0.0, 0.0),
+            Vec3A::new(2.0, 0.0, 0.0),
+        );
+        check_rays(
+            &shape,
+            Vec3A::new(0.0, -3.0, 0.0),
+            Vec3A::new(0.0, 3.0, 0.0),
+        );
+        check_rays(
+            &shape,
+            Vec3A::new(0.0, 0.0, -4.0),
+            Vec3A::new(0.0, 0.0, 4.0),
+        );
     }
 
     #[test]
@@ -278,17 +307,25 @@ mod tests {
     #[test]
     fn negative_extent_or_radius_is_rejected_and_zero_box_gets_zero_radius() {
         assert_eq!(
-            BoxShapeSettings::new(Vec3A::new(-1.0, 1.0, 1.0)).create().unwrap_err(),
+            BoxShapeSettings::new(Vec3A::new(-1.0, 1.0, 1.0))
+                .create()
+                .unwrap_err(),
             ShapeError::new("Invalid half extent")
         );
         let mut settings = BoxShapeSettings::new(Vec3A::ONE);
         settings.convex_radius = -1.0;
-        assert_eq!(settings.create().unwrap_err(), ShapeError::new("Invalid convex radius"));
+        assert_eq!(
+            settings.create().unwrap_err(),
+            ShapeError::new("Invalid convex radius")
+        );
 
         let mut zero = BoxShapeSettings::new(Vec3A::ZERO);
         zero.convex_radius = 1.0;
         let created = zero.create().unwrap();
-        assert_eq!(created.downcast_ref::<BoxShape>().unwrap().convex_radius(), 0.0);
+        assert_eq!(
+            created.downcast_ref::<BoxShape>().unwrap().convex_radius(),
+            0.0
+        );
         assert_eq!(BoxShape::new(Vec3A::ZERO, 1.0).convex_radius(), 0.0);
     }
 
@@ -302,14 +339,25 @@ mod tests {
         use crate::shape::SupportFunction;
         assert_eq!(full.support(d), Vec3A::new(1.0, 2.0, 3.0));
         assert_eq!(shrunk.convex_radius(), 0.05);
-        assert!((shrunk.support(d) - Vec3A::new(0.95, 1.95, 2.95)).abs().max_element() < 1.0e-6);
+        assert!(
+            (shrunk.support(d) - Vec3A::new(0.95, 1.95, 2.95))
+                .abs()
+                .max_element()
+                < 1.0e-6
+        );
     }
 
     #[test]
     fn surface_normal_picks_nearest_face() {
         let shape = BoxShape::new(Vec3A::new(1.0, 2.0, 3.0), 0.0);
-        assert_eq!(shape.surface_normal(SubShapeId::EMPTY, Vec3A::new(0.99, 0.5, 0.5)), Vec3A::X);
-        assert_eq!(shape.surface_normal(SubShapeId::EMPTY, Vec3A::new(0.5, -2.0, 0.5)), Vec3A::NEG_Y);
+        assert_eq!(
+            shape.surface_normal(SubShapeId::EMPTY, Vec3A::new(0.99, 0.5, 0.5)),
+            Vec3A::X
+        );
+        assert_eq!(
+            shape.surface_normal(SubShapeId::EMPTY, Vec3A::new(0.5, -2.0, 0.5)),
+            Vec3A::NEG_Y
+        );
     }
 
     #[test]
@@ -317,13 +365,22 @@ mod tests {
         let shape = BoxShape::new(Vec3A::new(1.0, 2.0, 3.0), 0.0);
         let mut area = 0.0;
         let mut count = 0;
-        shape.get_triangles(&AABox::biggest(), Vec3A::ZERO, Quat::IDENTITY, Vec3A::new(-1.0, 1.0, 1.0), &mut |t, _| {
-            let n = (t[1] - t[0]).cross(t[2] - t[0]);
-            assert!(n.dot((t[0] + t[1] + t[2]) / 3.0) > 0.0, "triangle must face outwards");
-            area += 0.5 * n.length();
-            count += 1;
-            std::ops::ControlFlow::Continue(())
-        });
+        shape.get_triangles(
+            &AABox::biggest(),
+            Vec3A::ZERO,
+            Quat::IDENTITY,
+            Vec3A::new(-1.0, 1.0, 1.0),
+            &mut |t, _| {
+                let n = (t[1] - t[0]).cross(t[2] - t[0]);
+                assert!(
+                    n.dot((t[0] + t[1] + t[2]) / 3.0) > 0.0,
+                    "triangle must face outwards"
+                );
+                area += 0.5 * n.length();
+                count += 1;
+                std::ops::ControlFlow::Continue(())
+            },
+        );
         assert_eq!(count, shape.stats().num_triangles);
         assert!((area - 2.0 * (2.0 * 4.0 + 4.0 * 6.0 + 6.0 * 2.0)).abs() < 1.0e-3);
     }

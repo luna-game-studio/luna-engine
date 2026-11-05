@@ -88,7 +88,12 @@ mod tests {
     fn rotated_box_overlaps_only_when_corner_reaches() {
         let aabox = AABox::new(Vec3A::splat(-1.0), Vec3A::ONE);
         let rot = Quat::from_rotation_z(0.25 * PI);
-        let place = |x: f32| OrientedBox::new(Affine3A::from_rotation_translation(rot, glam::Vec3::new(x, 0.0, 0.0)), Vec3A::ONE);
+        let place = |x: f32| {
+            OrientedBox::new(
+                Affine3A::from_rotation_translation(rot, glam::Vec3::new(x, 0.0, 0.0)),
+                Vec3A::ONE,
+            )
+        };
         // The rotated unit box reaches sqrt(2) along X.
         assert!(place(2.4).overlaps_aabox(&aabox, 1.0e-6));
         assert!(!place(2.5).overlaps_aabox(&aabox, 1.0e-6));
@@ -107,7 +112,10 @@ mod tests {
         );
         let b = |y: f32| {
             OrientedBox::new(
-                Affine3A::from_rotation_translation(Quat::from_rotation_y(-0.25 * PI), glam::Vec3::new(0.0, y, 0.0)),
+                Affine3A::from_rotation_translation(
+                    Quat::from_rotation_y(-0.25 * PI),
+                    glam::Vec3::new(0.0, y, 0.0),
+                ),
                 Vec3A::new(5.0, 0.1, 0.1),
             )
         };

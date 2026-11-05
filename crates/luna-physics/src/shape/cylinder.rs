@@ -1,7 +1,8 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::collision::{
-    CastRayCollector, CollidePointCollector, CollidePointResult, RayCast, RayCastResult, RayCastSettings, ShapeFilter,
+    CastRayCollector, CollidePointCollector, CollidePointResult, RayCast, RayCastResult,
+    RayCastSettings, ShapeFilter,
 };
 use crate::geometry::AABox;
 use crate::geometry::ray::ray_cylinder;
@@ -10,9 +11,9 @@ use crate::math::{Affine3A, Mat3A, PI, Quat, Vec3A};
 use crate::settings::DEFAULT_CONVEX_RADIUS;
 use crate::shape::convex::{self, ConvexCommon, convex_density, convex_shape_common};
 use crate::shape::{
-    ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats, ShapeSubType,
-    ShapeSupport, SubShapeId, SubShapeIdCreator, SupportMode, SupportingFace, TriangleSink, scale_helpers,
-    triangles,
+    ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats,
+    ShapeSubType, ShapeSupport, SubShapeId, SubShapeIdCreator, SupportMode, SupportingFace,
+    TriangleSink, scale_helpers, triangles,
 };
 
 /// Settings for a [`CylinderShape`].
@@ -199,21 +200,26 @@ impl Shape for CylinderShape {
             if xz_sq > 0.007_654_27 * y_sq {
                 let base_x = Vec3A::new(x, 0.0, z) / xz_sq.sqrt();
                 let base_z = Vec3A::new(-base_x.z, 0.0, base_x.x);
-                transform = transform * Affine3A::from_mat3(Mat3A::from_cols(base_x, Vec3A::Y, base_z).into());
+                transform *= Affine3A::from_mat3(Mat3A::from_cols(base_x, Vec3A::Y, base_z).into());
             }
             let multiplier = if y < 0.0 {
                 Vec3A::new(radius, half_height, radius)
             } else {
                 Vec3A::new(-radius, -half_height, radius)
             };
-            transform = transform * Affine3A::from_scale(multiplier.into());
+            transform *= Affine3A::from_scale(multiplier.into());
             for v in CYLINDER_TOP_FACE {
                 out.push(transform.transform_point3a(v));
             }
         }
     }
 
-    fn cast_ray(&self, ray: &RayCast, id_creator: SubShapeIdCreator, hit: &mut RayCastResult) -> bool {
+    fn cast_ray(
+        &self,
+        ray: &RayCast,
+        id_creator: SubShapeIdCreator,
+        hit: &mut RayCastResult,
+    ) -> bool {
         let fraction = ray_cylinder(ray.origin, ray.direction, self.half_height, self.radius);
         if fraction < hit.fraction {
             hit.fraction = fraction;
@@ -253,9 +259,18 @@ impl Shape for CylinderShape {
         }
     }
 
-    fn get_triangles(&self, _bounds: &AABox, position_com: Vec3A, rotation: Quat, scale: Vec3A, sink: &mut TriangleSink) {
+    fn get_triangles(
+        &self,
+        _bounds: &AABox,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+        sink: &mut TriangleSink,
+    ) {
         let local_to_world = Affine3A::from_rotation_translation(rotation, position_com.into())
-            * Affine3A::from_scale((scale * Vec3A::new(self.radius, self.half_height, self.radius)).into());
+            * Affine3A::from_scale(
+                (scale * Vec3A::new(self.radius, self.half_height, self.radius)).into(),
+            );
         let _ = triangles::emit(
             &local_to_world,
             unit_cylinder_triangles(),
@@ -317,9 +332,21 @@ mod tests {
     #[test]
     fn rays_hit_cylinder_side_and_caps() {
         let shape = CylinderShape::new(4.0, 2.0, DEFAULT_CONVEX_RADIUS);
-        check_rays(&shape, Vec3A::new(-2.0, 0.0, 0.0), Vec3A::new(2.0, 0.0, 0.0));
-        check_rays(&shape, Vec3A::new(0.0, -4.0, 0.0), Vec3A::new(0.0, 4.0, 0.0));
-        check_rays(&shape, Vec3A::new(0.0, 0.0, -2.0), Vec3A::new(0.0, 0.0, 2.0));
+        check_rays(
+            &shape,
+            Vec3A::new(-2.0, 0.0, 0.0),
+            Vec3A::new(2.0, 0.0, 0.0),
+        );
+        check_rays(
+            &shape,
+            Vec3A::new(0.0, -4.0, 0.0),
+            Vec3A::new(0.0, 4.0, 0.0),
+        );
+        check_rays(
+            &shape,
+            Vec3A::new(0.0, 0.0, -2.0),
+            Vec3A::new(0.0, 0.0, 2.0),
+        );
     }
 
     #[test]
@@ -327,8 +354,14 @@ mod tests {
         let (half_height, radius) = (0.2, 0.1);
         let shape = CylinderShape::new(half_height, radius, DEFAULT_CONVEX_RADIUS);
         for p in XZ_AND_ZERO_PROBES {
-            check_point_inside(&shape, 0.99 * (radius * p + Vec3A::new(0.0, half_height, 0.0)));
-            check_point_inside(&shape, 0.99 * (radius * p + Vec3A::new(0.0, -half_height, 0.0)));
+            check_point_inside(
+                &shape,
+                0.99 * (radius * p + Vec3A::new(0.0, half_height, 0.0)),
+            );
+            check_point_inside(
+                &shape,
+                0.99 * (radius * p + Vec3A::new(0.0, -half_height, 0.0)),
+            );
         }
         check_point_inside(&shape, Vec3A::ZERO);
         for p in CUBE_PROBES {
@@ -343,12 +376,26 @@ mod tests {
             s.convex_radius = c;
             s.create()
         };
-        assert_eq!(with(-1.0, 1.0, 1.0).unwrap_err(), ShapeError::new("Invalid height"));
-        assert_eq!(with(1.0, -1.0, 1.0).unwrap_err(), ShapeError::new("Invalid radius"));
-        assert_eq!(with(1.0, 1.0, -1.0).unwrap_err(), ShapeError::new("Invalid convex radius"));
+        assert_eq!(
+            with(-1.0, 1.0, 1.0).unwrap_err(),
+            ShapeError::new("Invalid height")
+        );
+        assert_eq!(
+            with(1.0, -1.0, 1.0).unwrap_err(),
+            ShapeError::new("Invalid radius")
+        );
+        assert_eq!(
+            with(1.0, 1.0, -1.0).unwrap_err(),
+            ShapeError::new("Invalid convex radius")
+        );
 
         let zero = with(0.0, 0.0, 1.0).unwrap();
-        assert_eq!(zero.downcast_ref::<CylinderShape>().unwrap().convex_radius(), 0.0);
+        assert_eq!(
+            zero.downcast_ref::<CylinderShape>()
+                .unwrap()
+                .convex_radius(),
+            0.0
+        );
         assert_eq!(CylinderShape::new(0.0, 0.0, 1.0).convex_radius(), 0.0);
     }
 
@@ -356,11 +403,29 @@ mod tests {
     fn supporting_face_is_side_line_or_cap_octagon() {
         let shape = CylinderShape::new(1.0, 0.5, 0.0);
         let mut face = SupportingFace::new();
-        shape.supporting_face(SubShapeId::EMPTY, Vec3A::X, Vec3A::ONE, &Affine3A::IDENTITY, &mut face);
-        assert_eq!(&*face, &[Vec3A::new(-0.5, 1.0, 0.0), Vec3A::new(-0.5, -1.0, 0.0)]);
+        shape.supporting_face(
+            SubShapeId::EMPTY,
+            Vec3A::X,
+            Vec3A::ONE,
+            &Affine3A::IDENTITY,
+            &mut face,
+        );
+        assert_eq!(
+            &*face,
+            &[Vec3A::new(-0.5, 1.0, 0.0), Vec3A::new(-0.5, -1.0, 0.0)]
+        );
 
-        shape.supporting_face(SubShapeId::EMPTY, Vec3A::NEG_Y, Vec3A::ONE, &Affine3A::IDENTITY, &mut face);
+        shape.supporting_face(
+            SubShapeId::EMPTY,
+            Vec3A::NEG_Y,
+            Vec3A::ONE,
+            &Affine3A::IDENTITY,
+            &mut face,
+        );
         assert_eq!(face.len(), 8);
-        assert!(face.iter().all(|v| v.y == 1.0 && (v.x * v.x + v.z * v.z - 0.25).abs() < 1.0e-6));
+        assert!(
+            face.iter()
+                .all(|v| v.y == 1.0 && (v.x * v.x + v.z * v.z - 0.25).abs() < 1.0e-6)
+        );
     }
 }

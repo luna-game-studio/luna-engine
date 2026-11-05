@@ -58,7 +58,11 @@ impl SubShapeIdCreator {
         debug_assert!((value as u64) < (1u64 << bits));
         debug_assert!(self.current_bit + bits <= SubShapeId::MAX_BITS);
         let mask = (((1u64 << bits) - 1) as u32).wrapping_shl(self.current_bit);
-        let shifted = if bits == 0 { 0 } else { value << self.current_bit };
+        let shifted = if bits == 0 {
+            0
+        } else {
+            value << self.current_bit
+        };
         let mut raw = self.id.0 & !mask;
         raw |= shifted;
         Self {
@@ -85,7 +89,10 @@ mod tests {
         for &(value, bits) in pairs {
             creator = creator.push_id(value, bits);
         }
-        assert_eq!(creator.num_bits_written(), pairs.iter().map(|p| p.1).sum::<u32>());
+        assert_eq!(
+            creator.num_bits_written(),
+            pairs.iter().map(|p| p.1).sum::<u32>()
+        );
 
         let mut id = creator.id();
         for &(value, bits) in pairs {
@@ -101,8 +108,18 @@ mod tests {
     fn pushed_ids_pop_out_in_the_same_order() {
         push_pop(&[(0b110101010, 9), (0b0101010101, 10), (0b10110101010, 11)]);
         push_pop(&[(0b001010101, 9), (0b1010101010, 10), (0b01001010101, 11)]);
-        push_pop(&[(0b10, 2), (0b1110101010, 10), (0b0101010101, 10), (0b1010101010, 10)]);
-        push_pop(&[(0b0001010101, 10), (0b1010101010, 10), (0b0101010101, 10), (0b01, 2)]);
+        push_pop(&[
+            (0b10, 2),
+            (0b1110101010, 10),
+            (0b0101010101, 10),
+            (0b1010101010, 10),
+        ]);
+        push_pop(&[
+            (0b0001010101, 10),
+            (0b1010101010, 10),
+            (0b0101010101, 10),
+            (0b01, 2),
+        ]);
         push_pop(&[
             (0b10, 2),
             (0b1110101010, 10),

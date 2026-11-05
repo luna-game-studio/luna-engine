@@ -145,7 +145,11 @@ impl AABox {
     }
 
     /// The 4 vertices of the face whose normal is most opposite to `direction`.
-    pub fn supporting_face<const N: usize>(&self, direction: Vec3A, out: &mut StaticArray<Vec3A, N>) {
+    pub fn supporting_face<const N: usize>(
+        &self,
+        direction: Vec3A,
+        out: &mut StaticArray<Vec3A, N>,
+    ) {
         let (mn, mx) = (self.min, self.max);
         let v = Vec3A::new;
         let axis = highest_component_index(direction.abs());

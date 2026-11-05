@@ -47,7 +47,8 @@ impl<T: ConvexObject + ?Sized> ConvexObject for TransformedConvexObject<'_, T> {
     #[inline]
     fn support(&self, direction: Vec3A) -> Vec3A {
         let local_dir = self.transform.matrix3.transpose().mul_vec3a(direction);
-        self.transform.transform_point3a(self.object.support(local_dir))
+        self.transform
+            .transform_point3a(self.object.support(local_dir))
     }
 }
 
@@ -90,7 +91,9 @@ impl<'a, A: ConvexObject + ?Sized, B: ConvexObject + ?Sized> MinkowskiDifference
     }
 }
 
-impl<A: ConvexObject + ?Sized, B: ConvexObject + ?Sized> ConvexObject for MinkowskiDifference<'_, A, B> {
+impl<A: ConvexObject + ?Sized, B: ConvexObject + ?Sized> ConvexObject
+    for MinkowskiDifference<'_, A, B>
+{
     #[inline]
     fn support(&self, direction: Vec3A) -> Vec3A {
         self.a.support(direction) - self.b.support(-direction)

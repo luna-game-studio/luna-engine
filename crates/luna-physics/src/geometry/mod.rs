@@ -18,7 +18,6 @@ mod sphere;
 pub use aabox::AABox;
 pub use convex_hull_builder::{ConvexHullBuilder, ConvexHullResult, HullError, HullFace};
 pub use convex_hull_builder_2d::{ConvexHull2dResult, ConvexHullBuilder2D};
-pub use oriented_box::OrientedBox;
 pub use convex_support::{
     AddConvexRadius, ConvexObject, MinkowskiDifference, PointConvexSupport, PolygonConvexSupport,
     TransformedConvexObject, TriangleConvexSupport,
@@ -26,5 +25,6 @@ pub use convex_support::{
 pub use ellipse::Ellipse;
 pub use epa::{EpaPenetrationDepth, EpaStatus};
 pub use gjk::GjkClosestPoint;
+pub use oriented_box::OrientedBox;
 pub use plane::Plane;
 pub use sphere::Sphere;

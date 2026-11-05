@@ -72,9 +72,8 @@ impl Plane {
         if denominator == 0.0 {
             return None;
         }
-        let numerator = -(p1.constant() * n2xn3
-            + p2.constant() * n3.cross(n1)
-            + p3.constant() * n1.cross(n2));
+        let numerator =
+            -(p1.constant() * n2xn3 + p2.constant() * n3.cross(n1) + p3.constant() * n1.cross(n2));
         Some(numerator / denominator)
     }
 }
@@ -99,7 +98,8 @@ mod tests {
         let normal = Vec3A::new(-3.0, 5.0, -7.0).normalize();
 
         let p1 = Plane::from_point_and_normal(point, normal).transformed(&m);
-        let p2 = Plane::from_point_and_normal(m.transform_point3a(point), m.transform_vector3a(normal));
+        let p2 =
+            Plane::from_point_and_normal(m.transform_point3a(point), m.transform_vector3a(normal));
 
         assert!((p1.normal() - p2.normal()).length_squared() <= 1.0e-12);
         assert!((p1.constant() - p2.constant()).abs() <= 2.0e-6);
@@ -110,7 +110,10 @@ mod tests {
         let p1 = Plane::from_point_and_normal(Vec3A::new(0.0, 2.0, 0.0), Vec3A::Y);
         let p2 = Plane::from_point_and_normal(Vec3A::new(3.0, 0.0, 0.0), Vec3A::X);
         let p3 = Plane::from_point_and_normal(Vec3A::new(0.0, 0.0, 4.0), Vec3A::Z);
-        assert_eq!(Plane::intersect_planes(&p1, &p2, &p3), Some(Vec3A::new(3.0, 2.0, 4.0)));
+        assert_eq!(
+            Plane::intersect_planes(&p1, &p2, &p3),
+            Some(Vec3A::new(3.0, 2.0, 4.0))
+        );
 
         let p4 = Plane::from_point_and_normal(Vec3A::new(0.0, 3.0, 0.0), Vec3A::Y);
         assert_eq!(Plane::intersect_planes(&p1, &p2, &p4), None);

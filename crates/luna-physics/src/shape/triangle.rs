@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use crate::collision::{
-    BackFaceMode, CastRayCollector, CollidePointCollector, RayCast, RayCastResult, RayCastSettings, ShapeFilter,
+    BackFaceMode, CastRayCollector, CollidePointCollector, RayCast, RayCastResult, RayCastSettings,
+    ShapeFilter,
 };
 use crate::geometry::AABox;
 use crate::geometry::ray::ray_triangle;
@@ -9,8 +10,9 @@ use crate::material::MaterialRef;
 use crate::math::{Affine3A, Quat, Vec3A};
 use crate::shape::convex::{ConvexCommon, convex_density, convex_shape_common};
 use crate::shape::{
-    ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats, ShapeSubType,
-    ShapeSupport, SubShapeId, SubShapeIdCreator, SupportMode, SupportingFace, TriangleSink, scale_helpers,
+    ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats,
+    ShapeSubType, ShapeSupport, SubShapeId, SubShapeIdCreator, SupportMode, SupportingFace,
+    TriangleSink, scale_helpers,
 };
 
 /// Settings for a [`TriangleShape`].
@@ -146,7 +148,12 @@ impl Shape for TriangleShape {
         }
     }
 
-    fn cast_ray(&self, ray: &RayCast, id_creator: SubShapeIdCreator, hit: &mut RayCastResult) -> bool {
+    fn cast_ray(
+        &self,
+        ray: &RayCast,
+        id_creator: SubShapeIdCreator,
+        hit: &mut RayCastResult,
+    ) -> bool {
         let fraction = ray_triangle(ray.origin, ray.direction, self.v1, self.v2, self.v3);
         if fraction < hit.fraction {
             hit.fraction = fraction;
@@ -169,7 +176,10 @@ impl Shape for TriangleShape {
             return;
         }
         if settings.back_face_mode_triangles == BackFaceMode::IgnoreBackFaces
-            && (self.v2 - self.v1).cross(self.v3 - self.v1).dot(ray.direction) > 0.0
+            && (self.v2 - self.v1)
+                .cross(self.v3 - self.v1)
+                .dot(ray.direction)
+                > 0.0
         {
             return;
         }
@@ -184,10 +194,25 @@ impl Shape for TriangleShape {
     }
 
     /// A point can't be inside a triangle.
-    fn collide_point(&self, _: Vec3A, _: SubShapeIdCreator, _: &mut CollidePointCollector, _: &dyn ShapeFilter) {}
+    fn collide_point(
+        &self,
+        _: Vec3A,
+        _: SubShapeIdCreator,
+        _: &mut CollidePointCollector,
+        _: &dyn ShapeFilter,
+    ) {
+    }
 
-    fn get_triangles(&self, _bounds: &AABox, position_com: Vec3A, rotation: Quat, scale: Vec3A, sink: &mut TriangleSink) {
-        let m = Affine3A::from_rotation_translation(rotation, position_com.into()) * Affine3A::from_scale(scale.into());
+    fn get_triangles(
+        &self,
+        _bounds: &AABox,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+        sink: &mut TriangleSink,
+    ) {
+        let m = Affine3A::from_rotation_translation(rotation, position_com.into())
+            * Affine3A::from_scale(scale.into());
         let tri = [
             m.transform_point3a(self.v1),
             m.transform_point3a(self.v2),
@@ -261,7 +286,13 @@ mod tests {
             let mut settings = RayCastSettings::default();
             settings.set_back_face_mode(mode);
             let mut c = AllHitCollector::new();
-            t.cast_ray_with_collector(ray, &settings, SubShapeIdCreator::new(), &mut c, &DefaultShapeFilter);
+            t.cast_ray_with_collector(
+                ray,
+                &settings,
+                SubShapeIdCreator::new(),
+                &mut c,
+                &DefaultShapeFilter,
+            );
             c.hits.len()
         };
         // The front faces +Y (counter clockwise seen from above).
@@ -279,17 +310,26 @@ mod tests {
     fn negative_convex_radius_is_rejected() {
         let mut s = TriangleShapeSettings::new(Vec3A::ZERO, Vec3A::Z, Vec3A::X);
         s.convex_radius = -1.0;
-        assert_eq!(s.create().unwrap_err(), ShapeError::new("Invalid convex radius"));
+        assert_eq!(
+            s.create().unwrap_err(),
+            ShapeError::new("Invalid convex radius")
+        );
     }
 
     #[test]
     fn non_uniform_scale_needs_zero_convex_radius() {
         assert!(triangle().is_valid_scale(Vec3A::new(1.0, 2.0, 3.0)));
-        assert!(!TriangleShape::new(Vec3A::ZERO, Vec3A::Z, Vec3A::X, 0.1).is_valid_scale(Vec3A::new(1.0, 2.0, 3.0)));
+        assert!(
+            !TriangleShape::new(Vec3A::ZERO, Vec3A::Z, Vec3A::X, 0.1)
+                .is_valid_scale(Vec3A::new(1.0, 2.0, 3.0))
+        );
     }
 
     #[test]
     fn surface_normal_follows_winding() {
-        assert_eq!(triangle().surface_normal(SubShapeId::EMPTY, Vec3A::ZERO), Vec3A::Y);
+        assert_eq!(
+            triangle().surface_normal(SubShapeId::EMPTY, Vec3A::ZERO),
+            Vec3A::Y
+        );
     }
 }

@@ -78,7 +78,7 @@ pub fn emit(
     material: &MaterialRef,
     sink: &mut TriangleSink,
 ) -> ControlFlow<()> {
-    for t in vertices.chunks_exact(3) {
+    for t in vertices.as_chunks::<3>().0 {
         let p = |v: Vec3A| local_to_world.transform_point3a(v);
         let tri = if inside_out {
             [p(t[0]), p(t[2]), p(t[1])]

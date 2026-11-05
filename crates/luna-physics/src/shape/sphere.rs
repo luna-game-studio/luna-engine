@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::collision::{
-    BackFaceMode, CastRayCollector, CollidePointCollector, CollidePointResult, RayCast, RayCastResult,
-    RayCastSettings, ShapeFilter,
+    BackFaceMode, CastRayCollector, CollidePointCollector, CollidePointResult, RayCast,
+    RayCastResult, RayCastSettings, ShapeFilter,
 };
 use crate::geometry::AABox;
 use crate::geometry::ray::{ray_sphere, ray_sphere_min_max};
@@ -10,8 +10,9 @@ use crate::material::MaterialRef;
 use crate::math::{Affine3A, PI, Quat, Vec3A};
 use crate::shape::convex::{ConvexCommon, convex_density, convex_shape_common};
 use crate::shape::{
-    ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats, ShapeSubType,
-    ShapeSupport, SubShapeId, SubShapeIdCreator, SupportMode, TriangleSink, scale_helpers, triangles,
+    ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats,
+    ShapeSubType, ShapeSupport, SubShapeId, SubShapeIdCreator, SupportMode, TriangleSink,
+    scale_helpers, triangles,
 };
 
 /// Settings for a [`SphereShape`].
@@ -104,10 +105,19 @@ impl Shape for SphereShape {
     fn surface_normal(&self, id: SubShapeId, local_surface_position: Vec3A) -> Vec3A {
         debug_assert!(id.is_empty());
         let len = local_surface_position.length();
-        if len != 0.0 { local_surface_position / len } else { Vec3A::Y }
+        if len != 0.0 {
+            local_surface_position / len
+        } else {
+            Vec3A::Y
+        }
     }
 
-    fn cast_ray(&self, ray: &RayCast, id_creator: SubShapeIdCreator, hit: &mut RayCastResult) -> bool {
+    fn cast_ray(
+        &self,
+        ray: &RayCast,
+        id_creator: SubShapeIdCreator,
+        hit: &mut RayCastResult,
+    ) -> bool {
         let fraction = ray_sphere(ray.origin, ray.direction, Vec3A::ZERO, self.radius);
         if fraction < hit.fraction {
             hit.fraction = fraction;
@@ -131,7 +141,8 @@ impl Shape for SphereShape {
         }
         let (num_results, min_fraction, max_fraction) =
             ray_sphere_min_max(ray.origin, ray.direction, Vec3A::ZERO, self.radius);
-        if num_results == 0 || max_fraction < 0.0 || min_fraction >= collector.early_out_fraction() {
+        if num_results == 0 || max_fraction < 0.0 || min_fraction >= collector.early_out_fraction()
+        {
             return;
         }
         let mut hit = RayCastResult {
@@ -159,7 +170,9 @@ impl Shape for SphereShape {
         collector: &mut CollidePointCollector,
         filter: &dyn ShapeFilter,
     ) {
-        if filter.should_collide(self, id_creator.id()) && point.length_squared() <= self.radius * self.radius {
+        if filter.should_collide(self, id_creator.id())
+            && point.length_squared() <= self.radius * self.radius
+        {
             collector.add_hit(&CollidePointResult {
                 sub_shape_id2: id_creator.id(),
                 ..Default::default()
@@ -167,7 +180,14 @@ impl Shape for SphereShape {
         }
     }
 
-    fn get_triangles(&self, _bounds: &AABox, position_com: Vec3A, rotation: Quat, scale: Vec3A, sink: &mut TriangleSink) {
+    fn get_triangles(
+        &self,
+        _bounds: &AABox,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+        sink: &mut TriangleSink,
+    ) {
         let local_to_world = Affine3A::from_rotation_translation(rotation, position_com.into())
             * Affine3A::from_scale(glam::Vec3::splat(self.scaled_radius(scale)));
         let _ = triangles::emit(
@@ -207,7 +227,9 @@ impl ConvexShape for SphereShape {
         let radius = self.scaled_radius(scale);
         match mode {
             SupportMode::IncludeConvexRadius => ShapeSupport::Sphere { radius },
-            SupportMode::ExcludeConvexRadius | SupportMode::Default => ShapeSupport::SphereCore { radius },
+            SupportMode::ExcludeConvexRadius | SupportMode::Default => {
+                ShapeSupport::SphereCore { radius }
+            }
         }
     }
 }
@@ -220,9 +242,21 @@ mod tests {
     #[test]
     fn rays_hit_sphere_surface_on_every_axis() {
         let shape = SphereShape::new(2.0);
-        check_rays(&shape, Vec3A::new(-2.0, 0.0, 0.0), Vec3A::new(2.0, 0.0, 0.0));
-        check_rays(&shape, Vec3A::new(0.0, -2.0, 0.0), Vec3A::new(0.0, 2.0, 0.0));
-        check_rays(&shape, Vec3A::new(0.0, 0.0, -2.0), Vec3A::new(0.0, 0.0, 2.0));
+        check_rays(
+            &shape,
+            Vec3A::new(-2.0, 0.0, 0.0),
+            Vec3A::new(2.0, 0.0, 0.0),
+        );
+        check_rays(
+            &shape,
+            Vec3A::new(0.0, -2.0, 0.0),
+            Vec3A::new(0.0, 2.0, 0.0),
+        );
+        check_rays(
+            &shape,
+            Vec3A::new(0.0, 0.0, -2.0),
+            Vec3A::new(0.0, 0.0, 2.0),
+        );
     }
 
     #[test]
@@ -244,7 +278,9 @@ mod tests {
         let mut sphere = settings.create().unwrap();
         assert_eq!(sphere.user_data(), 0x1234567887654321);
 
-        Arc::get_mut(&mut sphere).unwrap().set_user_data(0x5678123443218765);
+        Arc::get_mut(&mut sphere)
+            .unwrap()
+            .set_user_data(0x5678123443218765);
         assert_eq!(sphere.user_data(), 0x5678123443218765);
         assert_eq!(sphere.shape_type(), crate::shape::ShapeType::Convex);
         assert_eq!(sphere.sub_type(), ShapeSubType::Sphere);
@@ -253,7 +289,10 @@ mod tests {
 
     #[test]
     fn non_positive_radius_is_rejected() {
-        assert_eq!(SphereShapeSettings::new(0.0).create().unwrap_err(), ShapeError::new("Invalid radius"));
+        assert_eq!(
+            SphereShapeSettings::new(0.0).create().unwrap_err(),
+            ShapeError::new("Invalid radius")
+        );
         assert!(SphereShapeSettings::new(-1.0).create().is_err());
     }
 
@@ -263,7 +302,10 @@ mod tests {
         assert!(shape.is_valid_scale(Vec3A::new(2.0, -2.0, 2.0)));
         assert!(!shape.is_valid_scale(Vec3A::new(2.0, 1.0, 2.0)));
         assert!(!shape.is_valid_scale(Vec3A::ZERO));
-        assert_eq!(shape.make_scale_valid(Vec3A::new(1.0, -2.0, 3.0)), Vec3A::new(2.0, -2.0, 2.0));
+        assert_eq!(
+            shape.make_scale_valid(Vec3A::new(1.0, -2.0, 3.0)),
+            Vec3A::new(2.0, -2.0, 2.0)
+        );
     }
 
     #[test]

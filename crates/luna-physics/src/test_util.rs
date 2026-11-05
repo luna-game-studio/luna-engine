@@ -38,20 +38,36 @@ impl TestRandom {
 
     /// Uniform random rotation.
     pub fn rotation(&mut self) -> Quat {
-        let (x0, th1, th2) = (self.unit(), self.range(0.0, 2.0 * PI), self.range(0.0, 2.0 * PI));
+        let (x0, th1, th2) = (
+            self.unit(),
+            self.range(0.0, 2.0 * PI),
+            self.range(0.0, 2.0 * PI),
+        );
         let (r1, r2) = ((1.0 - x0).sqrt(), x0.sqrt());
-        Quat::from_xyzw(th1.sin() * r1, th1.cos() * r1, th2.sin() * r2, th2.cos() * r2).normalize()
+        Quat::from_xyzw(
+            th1.sin() * r1,
+            th1.cos() * r1,
+            th2.sin() * r2,
+            th2.cos() * r2,
+        )
+        .normalize()
     }
 }
 
 /// Asserts `|a - b| <= tolerance`.
 #[track_caller]
 pub fn assert_approx(a: f32, b: f32, tolerance: f32) {
-    assert!((a - b).abs() <= tolerance, "{a} != {b} (tolerance {tolerance})");
+    assert!(
+        (a - b).abs() <= tolerance,
+        "{a} != {b} (tolerance {tolerance})"
+    );
 }
 
 /// Asserts `|a - b| <= tolerance` for vectors.
 #[track_caller]
 pub fn assert_vec_approx(a: Vec3A, b: Vec3A, tolerance: f32) {
-    assert!(is_close(a, b, tolerance * tolerance), "{a} != {b} (tolerance {tolerance})");
+    assert!(
+        is_close(a, b, tolerance * tolerance),
+        "{a} != {b} (tolerance {tolerance})"
+    );
 }

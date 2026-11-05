@@ -757,6 +757,10 @@ impl ConvexShape for ConvexHullShape {
     fn set_density(&mut self, density: f32) {
         self.density = density;
     }
+
+    fn set_material(&mut self, material: Option<MaterialRef>) {
+        self.material = material;
+    }
 }
 
 #[cfg(test)]
@@ -866,6 +870,7 @@ mod tests {
     fn supporting_face_matches_the_box_face() {
         let half_extent = Vec3A::new(1.0, 2.0, 3.0);
         let hull = box_hull(half_extent, 0.0);
+        let box_shape = crate::shape::BoxShape::new(half_extent, 0.0);
         let transform = Affine3A::from_rotation_translation(
             Quat::from_rotation_y(0.1 * PI),
             glam::Vec3::new(1.0, 2.0, 3.0),
@@ -889,13 +894,14 @@ mod tests {
                     &mut hull_face,
                 );
 
-                // What a box shape returns: the face of the |scale| scaled box, transformed.
-                let scaled = scale.abs() * half_extent;
                 let mut box_face = SupportingFace::new();
-                AABox::new(-scaled, scaled).supporting_face(direction, &mut box_face);
-                for v in box_face.iter_mut() {
-                    *v = transform.transform_point3a(*v);
-                }
+                box_shape.supporting_face(
+                    SubShapeId::EMPTY,
+                    direction,
+                    scale,
+                    &transform,
+                    &mut box_face,
+                );
 
                 assert_eq!(hull_face.len(), 4);
                 assert_eq!(hull_face.len(), box_face.len());
@@ -1030,5 +1036,96 @@ mod tests {
         }
 
         assert_approx(shape.inner_radius(), 2.5, 1.0e-6);
+    }
+
+    fn off_center_box_hull() -> ConvexHullShape {
+        let points = [
+            (-2.0, -4.0, -6.0),
+            (-2.0, -4.0, 7.0),
+            (-2.0, 5.0, -6.0),
+            (-2.0, 5.0, 7.0),
+            (3.0, -4.0, -6.0),
+            (3.0, -4.0, 7.0),
+            (3.0, 5.0, -6.0),
+            (3.0, 5.0, 7.0),
+        ];
+        let points = points
+            .iter()
+            .map(|&(x, y, z)| Vec3A::new(x, y, z))
+            .collect();
+        ConvexHullShape::new(&ConvexHullShapeSettings::new(points)).unwrap()
+    }
+
+    #[test]
+    fn rays_hit_off_center_box_hull_and_miss_beside_it() {
+        use crate::shape::test_helpers::{check_ray_miss, check_rays};
+        let hull = off_center_box_hull();
+        check_rays(&hull, Vec3A::new(-2.0, 0.0, 0.0), Vec3A::new(3.0, 0.0, 0.0));
+        check_rays(&hull, Vec3A::new(0.0, -4.0, 0.0), Vec3A::new(0.0, 5.0, 0.0));
+        check_rays(&hull, Vec3A::new(0.0, 0.0, -6.0), Vec3A::new(0.0, 0.0, 7.0));
+
+        check_ray_miss(&hull, Vec3A::new(-3.0, -5.0, 0.0), Vec3A::Y);
+        check_ray_miss(&hull, Vec3A::new(-3.0, 0.0, 0.0), Vec3A::Y);
+        check_ray_miss(&hull, Vec3A::new(-3.0, 6.0, 0.0), Vec3A::Y);
+    }
+
+    #[test]
+    fn points_inside_off_center_box_hull_hit_and_outside_miss() {
+        use crate::shape::test_helpers::{
+            CUBE_AND_ZERO_PROBES, CUBE_PROBES, check_point_inside, check_point_outside,
+        };
+        let half = Vec3A::new(0.1, 0.2, 0.3);
+        let offset = Vec3A::new(10.0, 11.0, 12.0);
+        let points = box_points(Vec3A::ONE)
+            .into_iter()
+            .map(|p| offset + p * half)
+            .collect();
+        let hull = ConvexHullShapeSettings::new(points).create().unwrap();
+        for p in CUBE_AND_ZERO_PROBES {
+            check_point_inside(&*hull, offset + 0.99 * half * p);
+        }
+        for p in CUBE_PROBES {
+            check_point_outside(&*hull, offset + 1.01 * half * p);
+        }
+    }
+
+    #[test]
+    fn hull_of_capsule_support_points_has_slightly_less_mass_and_inertia() {
+        use crate::math::unit_sphere;
+        use crate::shape::CapsuleShape;
+        let (half_height, radius) = (5.0f32, 3.0f32);
+        let mut capsule = CapsuleShape::new(half_height, radius);
+        capsule.set_density(7.0);
+        let mp_capsule = capsule.mass_properties();
+
+        let mass_cylinder = 2.0 * half_height * PI * radius * radius * 7.0;
+        let mass_sphere = 4.0 / 3.0 * PI * radius.powi(3) * 7.0;
+        assert_approx(
+            mp_capsule.mass,
+            mass_cylinder + mass_sphere,
+            1.0e-6 * mp_capsule.mass,
+        );
+
+        let support = capsule.support_function(SupportMode::IncludeConvexRadius, Vec3A::ONE);
+        let points = unit_sphere().iter().map(|&v| support.support(v)).collect();
+        let mut settings = ConvexHullShapeSettings::new(points);
+        settings.density = 7.0;
+        let mp_hull = settings.create().unwrap().mass_properties();
+
+        let mass_error = (mp_hull.mass - mp_capsule.mass) / mp_capsule.mass;
+        assert!(mass_error > -0.05 && mass_error < 0.0, "{mass_error}");
+        let at = |m: &Mat3A, i: usize, j: usize| m.col(j)[i];
+        for i in 0..3 {
+            for j in 0..3 {
+                if i == j {
+                    let e = (at(&mp_hull.inertia, i, j) - at(&mp_capsule.inertia, i, j))
+                        / at(&mp_capsule.inertia, i, j);
+                    assert!(e > -0.05 && e < 0.0, "{e}");
+                } else {
+                    assert_eq!(at(&mp_capsule.inertia, i, j), 0.0);
+                    assert_approx(at(&mp_hull.inertia, i, j) / mp_hull.mass, 0.0, 1.0e-3);
+                }
+            }
+        }
     }
 }

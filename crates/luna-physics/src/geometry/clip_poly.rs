@@ -49,7 +49,10 @@ pub fn clip_poly_vs_poly<const N: usize>(
     debug_assert!(polygon.len() >= 2);
     debug_assert!(clipping_polygon.len() >= 3);
 
-    let mut tmp = [StaticArray::<Vec3A, N>::new(), StaticArray::<Vec3A, N>::new()];
+    let mut tmp = [
+        StaticArray::<Vec3A, N>::new(),
+        StaticArray::<Vec3A, N>::new(),
+    ];
     let n = clipping_polygon.len();
     for i in 0..n {
         let clip_e1 = clipping_polygon[i];
@@ -57,8 +60,16 @@ pub fn clip_poly_vs_poly<const N: usize>(
         // Points into the clipping polygon.
         let clip_normal = clipping_normal.cross(clip_e2 - clip_e1);
 
-        let src = if i == 0 { StaticArray::from_iter(polygon.iter().copied()) } else { tmp[(i - 1) & 1] };
-        let tgt = if i == n - 1 { &mut *out } else { &mut tmp[i & 1] };
+        let src = if i == 0 {
+            StaticArray::from_iter(polygon.iter().copied())
+        } else {
+            tmp[(i - 1) & 1]
+        };
+        let tgt = if i == n - 1 {
+            &mut *out
+        } else {
+            &mut tmp[i & 1]
+        };
         tgt.clear();
         clip_poly_vs_plane(&src, clip_e1, clip_normal, tgt);
         if tgt.len() < 3 {
@@ -101,7 +112,11 @@ pub fn clip_poly_vs_edge<const N: usize>(
         if cur_inside != prev_inside {
             let e12 = e2 - e1;
             let denom = e12.dot(edge_normal);
-            let clipped = if denom != 0.0 { e1 + (prev_num / denom) * e12 } else { e1 };
+            let clipped = if denom != 0.0 {
+                e1 + (prev_num / denom) * e12
+            } else {
+                e1
+            };
             let projection = (clipped - v1).dot(v12);
             out.push(if projection < 0.0 {
                 v1
@@ -118,7 +133,11 @@ pub fn clip_poly_vs_edge<const N: usize>(
 }
 
 /// Keeps the part of `polygon` inside `aabox`.
-pub fn clip_poly_vs_aabox<const N: usize>(polygon: &[Vec3A], aabox: &AABox, out: &mut StaticArray<Vec3A, N>) {
+pub fn clip_poly_vs_aabox<const N: usize>(
+    polygon: &[Vec3A],
+    aabox: &AABox,
+    out: &mut StaticArray<Vec3A, N>,
+) {
     debug_assert!(polygon.len() >= 2);
     let mut current = StaticArray::<Vec3A, N>::from_iter(polygon.iter().copied());
     for coord in 0..3 {
@@ -177,11 +196,21 @@ mod tests {
     #[test]
     fn overlapping_squares_clip_to_their_intersection() {
         let mut out = Poly::new();
-        clip_poly_vs_poly(&square(1.0, Vec3A::ZERO), &square(1.0, Vec3A::new(1.0, 1.0, 0.0)), Vec3A::Z, &mut out);
+        clip_poly_vs_poly(
+            &square(1.0, Vec3A::ZERO),
+            &square(1.0, Vec3A::new(1.0, 1.0, 0.0)),
+            Vec3A::Z,
+            &mut out,
+        );
         assert!((area(&out) - 1.0).abs() < 1.0e-6);
 
         out.clear();
-        clip_poly_vs_poly(&square(1.0, Vec3A::ZERO), &square(1.0, Vec3A::new(3.0, 0.0, 0.0)), Vec3A::Z, &mut out);
+        clip_poly_vs_poly(
+            &square(1.0, Vec3A::ZERO),
+            &square(1.0, Vec3A::new(3.0, 0.0, 0.0)),
+            Vec3A::Z,
+            &mut out,
+        );
         assert!(out.is_empty());
     }
 
@@ -205,6 +234,9 @@ mod tests {
             &mut out,
         );
         assert_eq!(out.len(), 2);
-        assert!(out.iter().all(|p| p.x.abs() <= 0.5 + 1.0e-6 && p.y.abs() < 1.0e-6));
+        assert!(
+            out.iter()
+                .all(|p| p.x.abs() <= 0.5 + 1.0e-6 && p.y.abs() < 1.0e-6)
+        );
     }
 }

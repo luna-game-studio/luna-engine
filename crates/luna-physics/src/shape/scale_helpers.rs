@@ -13,11 +13,19 @@ pub fn is_not_scaled(scale: Vec3A) -> bool {
 }
 
 pub fn is_uniform_scale(scale: Vec3A) -> bool {
-    is_close(Vec3A::new(scale.y, scale.z, scale.x), scale, SCALE_TOLERANCE_SQ)
+    is_close(
+        Vec3A::new(scale.y, scale.z, scale.x),
+        scale,
+        SCALE_TOLERANCE_SQ,
+    )
 }
 
 pub fn is_uniform_scale_xz(scale: Vec3A) -> bool {
-    is_close(Vec3A::new(scale.z, scale.y, scale.x), scale, SCALE_TOLERANCE_SQ)
+    is_close(
+        Vec3A::new(scale.z, scale.y, scale.x),
+        scale,
+        SCALE_TOLERANCE_SQ,
+    )
 }
 
 /// Convex radius under scale; never grows beyond the default radius.

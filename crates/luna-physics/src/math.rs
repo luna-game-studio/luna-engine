@@ -329,7 +329,11 @@ mod tests {
     fn unit_spherical_matches_axes() {
         assert!(is_close(unit_spherical(0.0, 0.0), Vec3A::Z, 1.0e-12));
         assert!(is_close(unit_spherical(0.5 * PI, 0.0), Vec3A::X, 1.0e-12));
-        assert!(is_close(unit_spherical(0.5 * PI, 0.5 * PI), Vec3A::Y, 1.0e-12));
+        assert!(is_close(
+            unit_spherical(0.5 * PI, 0.5 * PI),
+            Vec3A::Y,
+            1.0e-12
+        ));
     }
 
     #[test]

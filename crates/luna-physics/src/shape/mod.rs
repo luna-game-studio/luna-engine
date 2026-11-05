@@ -39,7 +39,9 @@ pub use tapered_capsule::{TaperedCapsuleShape, TaperedCapsuleShapeSettings};
 pub use tapered_cylinder::{TaperedCylinderShape, TaperedCylinderShapeSettings};
 pub use triangle::{TriangleShape, TriangleShapeSettings};
 
-use crate::collision::{CastRayCollector, CollidePointCollector, RayCast, RayCastResult, RayCastSettings, ShapeFilter};
+use crate::collision::{
+    CastRayCollector, CollidePointCollector, RayCast, RayCastResult, RayCastSettings, ShapeFilter,
+};
 use crate::geometry::AABox;
 use crate::material::MaterialRef;
 use crate::math::{Affine3A, Quat, StaticArray, Vec3A};
@@ -216,7 +218,12 @@ pub trait Shape: Any + Send + Sync + Debug {
 
     /// Closest hit nearer than `hit.fraction`; updates `hit` and returns true when found.
     /// Convex shapes are solid (a ray starting inside hits at 0).
-    fn cast_ray(&self, ray: &RayCast, id_creator: SubShapeIdCreator, hit: &mut RayCastResult) -> bool;
+    fn cast_ray(
+        &self,
+        ray: &RayCast,
+        id_creator: SubShapeIdCreator,
+        hit: &mut RayCastResult,
+    ) -> bool;
 
     /// All hits allowed by `settings`, reported to `collector`.
     fn cast_ray_with_collector(
@@ -239,7 +246,14 @@ pub trait Shape: Any + Send + Sync + Debug {
 
     /// Triangulates the shape placed at `position_com`/`rotation` with `scale` and sends the
     /// triangles touching `bounds` (coarse culling only) to `sink`.
-    fn get_triangles(&self, bounds: &AABox, position_com: Vec3A, rotation: Quat, scale: Vec3A, sink: &mut TriangleSink);
+    fn get_triangles(
+        &self,
+        bounds: &AABox,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+        sink: &mut TriangleSink,
+    );
 
     fn stats(&self) -> ShapeStats;
 

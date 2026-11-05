@@ -3,10 +3,12 @@
 use std::ops::ControlFlow;
 
 use crate::collision::{
-    BackFaceMode, CastRayCollector, CollidePointCollector, CollidePointResult, RayCast, RayCastResult,
-    RayCastSettings, ShapeFilter,
+    BackFaceMode, CastRayCollector, CollidePointCollector, CollidePointResult, RayCast,
+    RayCastResult, RayCastSettings, ShapeFilter,
 };
-use crate::geometry::{AABox, ConvexObject, GjkClosestPoint, PointConvexSupport, TriangleConvexSupport};
+use crate::geometry::{
+    AABox, ConvexObject, GjkClosestPoint, PointConvexSupport, TriangleConvexSupport,
+};
 use crate::material::MaterialRef;
 use crate::math::{Affine3A, Quat, Vec3A};
 use crate::settings::DEFAULT_COLLISION_TOLERANCE;
@@ -39,7 +41,10 @@ pub enum ShapeSupport<'a> {
     /// A full sphere around the origin.
     Sphere { radius: f32 },
     /// Box `[-half_extent, half_extent]`.
-    Box { half_extent: Vec3A, convex_radius: f32 },
+    Box {
+        half_extent: Vec3A,
+        convex_radius: f32,
+    },
     /// Segment along Y between `±half_height`; the capsule radius is the convex radius.
     CapsuleCore { half_height: f32, radius: f32 },
     /// Full capsule along Y.
@@ -53,7 +58,11 @@ pub enum ShapeSupport<'a> {
         convex_radius: f32,
     },
     /// Cylinder along Y.
-    Cylinder { half_height: f32, radius: f32, convex_radius: f32 },
+    Cylinder {
+        half_height: f32,
+        radius: f32,
+        convex_radius: f32,
+    },
     /// Truncated cone along Y from `bottom` to `top`.
     TaperedCylinder {
         top: f32,
@@ -77,7 +86,11 @@ impl<T: SupportFunction + std::fmt::Debug> SupportFunctionDebug for T {}
 #[inline]
 fn sphere_point(direction: Vec3A, radius: f32) -> Vec3A {
     let len = direction.length();
-    if len > 0.0 { direction * (radius / len) } else { Vec3A::ZERO }
+    if len > 0.0 {
+        direction * (radius / len)
+    } else {
+        Vec3A::ZERO
+    }
 }
 
 impl ConvexObject for ShapeSupport<'_> {
@@ -85,13 +98,32 @@ impl ConvexObject for ShapeSupport<'_> {
         match self {
             ShapeSupport::SphereCore { .. } => Vec3A::ZERO,
             ShapeSupport::Sphere { radius } => sphere_point(d, *radius),
-            ShapeSupport::Box { half_extent, .. } => Vec3A::select(d.cmplt(Vec3A::ZERO), -*half_extent, *half_extent),
-            ShapeSupport::CapsuleCore { half_height, .. } => {
-                Vec3A::new(0.0, if d.y > 0.0 { *half_height } else { -*half_height }, 0.0)
+            ShapeSupport::Box { half_extent, .. } => {
+                Vec3A::select(d.cmplt(Vec3A::ZERO), -*half_extent, *half_extent)
             }
-            ShapeSupport::Capsule { half_height, radius } => {
+            ShapeSupport::CapsuleCore { half_height, .. } => Vec3A::new(
+                0.0,
+                if d.y > 0.0 {
+                    *half_height
+                } else {
+                    -*half_height
+                },
+                0.0,
+            ),
+            ShapeSupport::Capsule {
+                half_height,
+                radius,
+            } => {
                 let r = sphere_point(d, *radius);
-                r + Vec3A::new(0.0, if d.y > 0.0 { *half_height } else { -*half_height }, 0.0)
+                r + Vec3A::new(
+                    0.0,
+                    if d.y > 0.0 {
+                        *half_height
+                    } else {
+                        -*half_height
+                    },
+                    0.0,
+                )
             }
             ShapeSupport::TaperedCapsule {
                 top_center,
@@ -106,17 +138,26 @@ impl ConvexObject for ShapeSupport<'_> {
                     return top + Vec3A::new(0.0, *top_radius, 0.0);
                 }
                 let support_top = top + (*top_radius / len) * d;
-                let support_bottom = Vec3A::new(0.0, *bottom_center, 0.0) + (*bottom_radius / len) * d;
+                let support_bottom =
+                    Vec3A::new(0.0, *bottom_center, 0.0) + (*bottom_radius / len) * d;
                 if support_top.dot(d) > support_bottom.dot(d) {
                     support_top
                 } else {
                     support_bottom
                 }
             }
-            ShapeSupport::Cylinder { half_height, radius, .. } => {
+            ShapeSupport::Cylinder {
+                half_height,
+                radius,
+                ..
+            } => {
                 // van den Bergen, "A Fast and Robust GJK Implementation for Collision Detection of Convex Objects", p. 8
                 let o = (d.x * d.x + d.z * d.z).sqrt();
-                let y = if d.y >= 0.0 { *half_height } else { -*half_height };
+                let y = if d.y >= 0.0 {
+                    *half_height
+                } else {
+                    -*half_height
+                };
                 if o > 0.0 {
                     Vec3A::new(radius * d.x / o, y, radius * d.z / o)
                 } else {
@@ -144,7 +185,11 @@ impl ConvexObject for ShapeSupport<'_> {
             ShapeSupport::Triangle { vertices, radius } => {
                 let [v1, v2, v3] = *vertices;
                 let p = TriangleConvexSupport::new(v1, v2, v3).support(d);
-                if *radius > 0.0 { p + sphere_point(d, *radius) } else { p }
+                if *radius > 0.0 {
+                    p + sphere_point(d, *radius)
+                } else {
+                    p
+                }
             }
             ShapeSupport::Hull(h) => h.support(d),
             ShapeSupport::Custom(c) => c.support(d),
@@ -155,7 +200,9 @@ impl ConvexObject for ShapeSupport<'_> {
 impl SupportFunction for ShapeSupport<'_> {
     fn convex_radius(&self) -> f32 {
         match self {
-            ShapeSupport::SphereCore { radius } | ShapeSupport::CapsuleCore { radius, .. } => *radius,
+            ShapeSupport::SphereCore { radius } | ShapeSupport::CapsuleCore { radius, .. } => {
+                *radius
+            }
             ShapeSupport::Sphere { .. } | ShapeSupport::Capsule { .. } => 0.0,
             ShapeSupport::Box { convex_radius, .. }
             | ShapeSupport::TaperedCapsule { convex_radius, .. }
@@ -252,10 +299,21 @@ pub trait ConvexShape: Shape {
 }
 
 /// Ray cast through GJK on the full support function; the fallback for shapes without an analytic test.
-pub fn cast_ray_gjk(shape: &dyn ConvexShape, ray: &RayCast, id_creator: SubShapeIdCreator, hit: &mut RayCastResult) -> bool {
+pub fn cast_ray_gjk(
+    shape: &dyn ConvexShape,
+    ray: &RayCast,
+    id_creator: SubShapeIdCreator,
+    hit: &mut RayCastResult,
+) -> bool {
     let support = shape.support_function(SupportMode::IncludeConvexRadius, Vec3A::ONE);
     let mut gjk = GjkClosestPoint::default();
-    if gjk.cast_ray(ray.origin, ray.direction, DEFAULT_COLLISION_TOLERANCE, &support, &mut hit.fraction) {
+    if gjk.cast_ray(
+        ray.origin,
+        ray.direction,
+        DEFAULT_COLLISION_TOLERANCE,
+        &support,
+        &mut hit.fraction,
+    ) {
         hit.sub_shape_id2 = id_creator.id();
         true
     } else {
@@ -290,19 +348,27 @@ pub fn cast_ray_with_collector(
         collector.add_hit(&hit);
     }
 
-    if settings.back_face_mode_convex == BackFaceMode::CollideWithBackFaces && !collector.should_early_out() {
+    if settings.back_face_mode_convex == BackFaceMode::CollideWithBackFaces
+        && !collector.should_early_out()
+    {
         // Cast back from the early-out fraction to the entry hit to find the exit point.
         let start_fraction = collector.early_out_fraction().min(1.0);
         let delta_fraction = hit.fraction - start_fraction;
         if delta_fraction < 0.0 {
-            let inverted = RayCast::new(ray.origin + start_fraction * ray.direction, delta_fraction * ray.direction);
+            let inverted = RayCast::new(
+                ray.origin + start_fraction * ray.direction,
+                delta_fraction * ray.direction,
+            );
             let mut inverted_hit = RayCastResult {
                 fraction: 1.0,
                 ..Default::default()
             };
             // Fraction 0 means the ray ends inside the shape: no exit hit.
-            if shape.cast_ray(&inverted, id_creator, &mut inverted_hit) && inverted_hit.fraction > 0.0 {
-                inverted_hit.fraction = hit.fraction + (inverted_hit.fraction - 1.0) * delta_fraction;
+            if shape.cast_ray(&inverted, id_creator, &mut inverted_hit)
+                && inverted_hit.fraction > 0.0
+            {
+                inverted_hit.fraction =
+                    hit.fraction + (inverted_hit.fraction - 1.0) * delta_fraction;
                 collector.add_hit(&inverted_hit);
             }
         }
@@ -326,7 +392,12 @@ pub fn collide_point_gjk(
     let support = shape.support_function(SupportMode::IncludeConvexRadius, Vec3A::ONE);
     let mut gjk = GjkClosestPoint::default();
     let mut v = point;
-    if gjk.intersects(&support, &PointConvexSupport { point }, DEFAULT_COLLISION_TOLERANCE, &mut v) {
+    if gjk.intersects(
+        &support,
+        &PointConvexSupport { point },
+        DEFAULT_COLLISION_TOLERANCE,
+        &mut v,
+    ) {
         collector.add_hit(&CollidePointResult {
             sub_shape_id2: id_creator.id(),
             ..Default::default()
@@ -348,7 +419,7 @@ pub fn get_triangles_from_support(
     let inside_out = scale_helpers::is_inside_out(scale);
     let support = shape.support_function(SupportMode::IncludeConvexRadius, Vec3A::ONE);
     let material = shape.material(Default::default());
-    for t in triangles::unit_sphere().chunks_exact(3) {
+    for t in triangles::unit_sphere().as_chunks::<3>().0 {
         let p = |v: Vec3A| local_to_world.transform_point3a(support.support(v));
         let tri = if inside_out {
             [p(t[0]), p(t[2]), p(t[1])]

@@ -2,7 +2,9 @@
 
 mod collector;
 
-pub use collector::{AllHitCollector, AnyHitCollector, ClosestHitCollector, CollisionCollector, CollisionResult};
+pub use collector::{
+    AllHitCollector, AnyHitCollector, ClosestHitCollector, CollisionCollector, CollisionResult,
+};
 
 use crate::body::BodyId;
 use crate::math::{Affine3A, Vec3A};

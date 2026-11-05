@@ -1,15 +1,17 @@
 use std::sync::Arc;
 
-use crate::collision::{CastRayCollector, CollidePointCollector, RayCast, RayCastResult, RayCastSettings, ShapeFilter};
+use crate::collision::{
+    CastRayCollector, CollidePointCollector, RayCast, RayCastResult, RayCastSettings, ShapeFilter,
+};
 use crate::geometry::AABox;
 use crate::material::MaterialRef;
 use crate::math::{Affine3A, Quat, Vec3A};
 use crate::settings::CAPSULE_PROJECTION_SLOP;
 use crate::shape::convex::{self, ConvexCommon, convex_density, convex_shape_common};
 use crate::shape::{
-    CapsuleShapeSettings, ConvexShape, MassProperties, Shape, ShapeError, ShapeResult, ShapeSettings, ShapeStats,
-    ShapeSubType, ShapeSupport, SphereShape, SubShapeId, SubShapeIdCreator, SupportMode, SupportingFace,
-    TriangleSink, scale_helpers,
+    CapsuleShapeSettings, ConvexShape, MassProperties, Shape, ShapeError, ShapeResult,
+    ShapeSettings, ShapeStats, ShapeSubType, ShapeSupport, SphereShape, SubShapeId,
+    SubShapeIdCreator, SupportMode, SupportingFace, TriangleSink, scale_helpers,
 };
 
 /// Settings for a [`TaperedCapsuleShape`]: two spheres of different radius on the Y axis and their hull.
@@ -41,7 +43,9 @@ impl TaperedCapsuleShapeSettings {
     }
 
     fn is_valid(&self) -> bool {
-        self.top_radius > 0.0 && self.bottom_radius > 0.0 && self.half_height_of_tapered_cylinder >= 0.0
+        self.top_radius > 0.0
+            && self.bottom_radius > 0.0
+            && self.half_height_of_tapered_cylinder >= 0.0
     }
 
     /// True when one sphere is inside the other.
@@ -232,13 +236,20 @@ impl Shape for TaperedCapsuleShape {
         let (top, bottom, top_r, bottom_r) = self.scaled(scale);
         let support_top = Vec3A::new(0.0, top, 0.0) - (top_r / len) * direction;
         let support_bottom = Vec3A::new(0.0, bottom, 0.0) - (bottom_r / len) * direction;
-        if (support_top.dot(direction) - support_bottom.dot(direction)).abs() < CAPSULE_PROJECTION_SLOP * len {
+        if (support_top.dot(direction) - support_bottom.dot(direction)).abs()
+            < CAPSULE_PROJECTION_SLOP * len
+        {
             out.push(com_transform.transform_point3a(support_top));
             out.push(com_transform.transform_point3a(support_bottom));
         }
     }
 
-    fn cast_ray(&self, ray: &RayCast, id_creator: SubShapeIdCreator, hit: &mut RayCastResult) -> bool {
+    fn cast_ray(
+        &self,
+        ray: &RayCast,
+        id_creator: SubShapeIdCreator,
+        hit: &mut RayCastResult,
+    ) -> bool {
         convex::cast_ray_gjk(self, ray, id_creator, hit)
     }
 
@@ -263,7 +274,14 @@ impl Shape for TaperedCapsuleShape {
         convex::collide_point_gjk(self, point, id_creator, collector, filter);
     }
 
-    fn get_triangles(&self, bounds: &AABox, position_com: Vec3A, rotation: Quat, scale: Vec3A, sink: &mut TriangleSink) {
+    fn get_triangles(
+        &self,
+        bounds: &AABox,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+        sink: &mut TriangleSink,
+    ) {
         convex::get_triangles_from_support(self, bounds, position_com, rotation, scale, sink);
     }
 
@@ -324,41 +342,67 @@ mod tests {
 
     #[test]
     fn construction_picks_tapered_capsule_capsule_or_sphere() {
-        let shape = TaperedCapsuleShapeSettings::new(2.0, 1.0, 3.0).create().unwrap();
+        let shape = TaperedCapsuleShapeSettings::new(2.0, 1.0, 3.0)
+            .create()
+            .unwrap();
         assert_eq!(shape.sub_type(), ShapeSubType::TaperedCapsule);
         let tapered = shape.downcast_ref::<TaperedCapsuleShape>().unwrap();
         assert_eq!(tapered.top_radius(), 1.0);
         assert_eq!(tapered.bottom_radius(), 3.0);
         assert_eq!(tapered.half_height(), 2.0);
 
-        let shape = TaperedCapsuleShapeSettings::new(2.0, 1.0, 1.0).create().unwrap();
+        let shape = TaperedCapsuleShapeSettings::new(2.0, 1.0, 1.0)
+            .create()
+            .unwrap();
         assert_eq!(shape.sub_type(), ShapeSubType::Capsule);
         let capsule = shape.downcast_ref::<CapsuleShape>().unwrap();
         assert_eq!(capsule.radius(), 1.0);
         assert_eq!(capsule.half_height_of_cylinder(), 2.0);
 
-        let shape = TaperedCapsuleShapeSettings::new(0.0, 4.0, 2.0).create().unwrap();
+        let shape = TaperedCapsuleShapeSettings::new(0.0, 4.0, 2.0)
+            .create()
+            .unwrap();
         assert_eq!(shape.sub_type(), ShapeSubType::Sphere);
         assert_eq!(shape.downcast_ref::<SphereShape>().unwrap().radius(), 4.0);
     }
 
     #[test]
     fn off_center_embedded_sphere_is_rejected_for_now() {
-        assert!(TaperedCapsuleShapeSettings::new(1.0, 2.0, 4.0).create().is_err());
+        assert!(
+            TaperedCapsuleShapeSettings::new(1.0, 2.0, 4.0)
+                .create()
+                .is_err()
+        );
     }
 
     #[test]
     fn rays_hit_tapered_capsule_from_top_and_through_top_sphere() {
-        let shape = TaperedCapsuleShapeSettings::new(3.0, 4.0, 2.0).create().unwrap();
-        check_rays(&*shape, Vec3A::new(0.0, 7.0, 0.0), Vec3A::new(0.0, -5.0, 0.0));
-        check_rays(&*shape, Vec3A::new(-4.0, 3.0, 0.0), Vec3A::new(4.0, 3.0, 0.0));
-        check_rays(&*shape, Vec3A::new(0.0, 3.0, -4.0), Vec3A::new(0.0, 3.0, 4.0));
+        let shape = TaperedCapsuleShapeSettings::new(3.0, 4.0, 2.0)
+            .create()
+            .unwrap();
+        check_rays(
+            &*shape,
+            Vec3A::new(0.0, 7.0, 0.0),
+            Vec3A::new(0.0, -5.0, 0.0),
+        );
+        check_rays(
+            &*shape,
+            Vec3A::new(-4.0, 3.0, 0.0),
+            Vec3A::new(4.0, 3.0, 0.0),
+        );
+        check_rays(
+            &*shape,
+            Vec3A::new(0.0, 3.0, -4.0),
+            Vec3A::new(0.0, 3.0, 4.0),
+        );
     }
 
     #[test]
     fn points_in_both_spheres_hit_and_outside_miss() {
         let (half_height, top_radius, bottom_radius) = (0.4, 0.1, 0.2);
-        let shape = TaperedCapsuleShapeSettings::new(half_height, top_radius, bottom_radius).create().unwrap();
+        let shape = TaperedCapsuleShapeSettings::new(half_height, top_radius, bottom_radius)
+            .create()
+            .unwrap();
         let top = Vec3A::new(0.0, half_height, 0.0);
         for p in XZ_AND_ZERO_PROBES {
             check_point_inside(&*shape, 0.99 * top_radius * p + top);
@@ -366,8 +410,14 @@ mod tests {
         }
         check_point_inside(&*shape, Vec3A::ZERO);
 
-        check_point_outside(&*shape, Vec3A::new(0.0, half_height + top_radius + 0.01, 0.0));
-        check_point_outside(&*shape, Vec3A::new(0.0, -half_height - bottom_radius - 0.01, 0.0));
+        check_point_outside(
+            &*shape,
+            Vec3A::new(0.0, half_height + top_radius + 0.01, 0.0),
+        );
+        check_point_outside(
+            &*shape,
+            Vec3A::new(0.0, -half_height - bottom_radius - 0.01, 0.0),
+        );
         for p in XZ_PROBES {
             check_point_outside(&*shape, 1.01 * top_radius * p + top);
             check_point_outside(&*shape, 1.01 * bottom_radius * p - top);

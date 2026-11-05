@@ -1,7 +1,8 @@
 //! Shared shape query checks: rays through two surface points, point containment.
 
 use crate::collision::{
-    AllHitCollector, BackFaceMode, CollidePointResult, DefaultShapeFilter, RayCast, RayCastResult, RayCastSettings,
+    AllHitCollector, BackFaceMode, CollidePointResult, DefaultShapeFilter, RayCast, RayCastResult,
+    RayCastSettings,
 };
 use crate::math::Vec3A;
 use crate::shape::{Shape, SubShapeIdCreator};
@@ -41,12 +42,23 @@ fn both_directions(hit_a: Vec3A, hit_b: Vec3A, check: &mut dyn FnMut(RayCast, f3
     rays_through(hit_b, hit_a, check);
 }
 
-fn collect(shape: &dyn Shape, ray: RayCast, back_faces: BackFaceMode, solid: bool) -> Vec<RayCastResult> {
+fn collect(
+    shape: &dyn Shape,
+    ray: RayCast,
+    back_faces: BackFaceMode,
+    solid: bool,
+) -> Vec<RayCastResult> {
     let mut settings = RayCastSettings::default();
     settings.set_back_face_mode(back_faces);
     settings.treat_convex_as_solid = solid;
     let mut collector = AllHitCollector::new();
-    shape.cast_ray_with_collector(&ray, &settings, SubShapeIdCreator::new(), &mut collector, &DefaultShapeFilter);
+    shape.cast_ray_with_collector(
+        &ray,
+        &settings,
+        SubShapeIdCreator::new(),
+        &mut collector,
+        &DefaultShapeFilter,
+    );
     collector.hits
 }
 
@@ -98,7 +110,12 @@ pub fn check_rays(shape: &dyn Shape, hit_a: Vec3A, hit_b: Vec3A) {
 
     // Hollow, with back faces: starting inside only reports the exit.
     both_directions(hit_a, hit_b, &mut |ray, f1, f2| {
-        let hits = collect(shape, to_com(ray), BackFaceMode::CollideWithBackFaces, false);
+        let hits = collect(
+            shape,
+            to_com(ray),
+            BackFaceMode::CollideWithBackFaces,
+            false,
+        );
         let (f1, f2) = if f1 == 0.0 { (f2, NO_HIT) } else { (f1, f2) };
         check_two(&hits, f1, f2, &ray);
     });
@@ -128,7 +145,12 @@ pub fn check_ray_miss(shape: &dyn Shape, origin: Vec3A, direction: Vec3A) {
 
 fn point_hits(shape: &dyn Shape, point: Vec3A) -> usize {
     let mut collector = AllHitCollector::<CollidePointResult>::new();
-    shape.collide_point(point - shape.center_of_mass(), SubShapeIdCreator::new(), &mut collector, &DefaultShapeFilter);
+    shape.collide_point(
+        point - shape.center_of_mass(),
+        SubShapeIdCreator::new(),
+        &mut collector,
+        &DefaultShapeFilter,
+    );
     collector.hits.len()
 }
 
@@ -169,4 +191,5 @@ pub const CUBE_AND_ZERO_PROBES: [Vec3A; 7] = [
 pub const XZ_PROBES: [Vec3A; 4] = [Vec3A::NEG_X, Vec3A::X, Vec3A::NEG_Z, Vec3A::Z];
 
 /// Zero plus the XZ plane directions.
-pub const XZ_AND_ZERO_PROBES: [Vec3A; 5] = [Vec3A::ZERO, Vec3A::NEG_X, Vec3A::X, Vec3A::NEG_Z, Vec3A::Z];
+pub const XZ_AND_ZERO_PROBES: [Vec3A; 5] =
+    [Vec3A::ZERO, Vec3A::NEG_X, Vec3A::X, Vec3A::NEG_Z, Vec3A::Z];
