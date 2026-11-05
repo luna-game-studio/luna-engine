@@ -115,7 +115,7 @@ pub(crate) struct ContactConstraintManager {
 /// on which thread ran which batch.
 #[derive(Default)]
 pub(crate) struct ContactBatch {
-    body_pairs: Vec<((BodyId, BodyId), CachedBodyPair)>,
+    body_pairs: Vec<CachedBodyPair>,
     manifolds: Vec<CachedManifold>,
     constraints: Vec<ContactConstraint>,
     /// Manifolds of the previous step that were seen again.
@@ -239,7 +239,7 @@ impl ContactConstraintManager {
                         constraints.slice_mut(range(2, batch.constraints.len())),
                     )
                 };
-                for (dst, &(_, pair)) in p.iter_mut().zip(&batch.body_pairs) {
+                for (dst, &pair) in p.iter_mut().zip(&batch.body_pairs) {
                     dst.write(CachedBodyPair {
                         first_manifold: shift(pair.first_manifold),
                         ..pair
@@ -265,33 +265,27 @@ impl ContactConstraintManager {
             self.constraints.set_len(end[2]);
         }
 
-        let ManifoldCache {
-            body_pair_lookup,
-            manifolds,
-            manifold_lookup,
-            ..
-        } = write;
-        let batches = || batches.iter().map(&contacts_of).zip(&starts[..]);
-        rayon::join(
-            || {
-                for (batch, start) in batches() {
-                    for (i, &(key, _)) in batch.body_pairs.iter().enumerate() {
-                        body_pair_lookup.insert(key, (start[0] + i) as u32);
-                    }
+        // Index the new entries and mark the old ones seen again, on all threads.
+        write.reserve_lookups();
+        let write = &*write;
+        let read_manifolds = DisjointSlice::new(&mut read.manifolds);
+        batches
+            .par_iter()
+            .zip(&starts[..])
+            .for_each(|(batch, start)| {
+                let batch = contacts_of(batch);
+                for h in start[0]..start[0] + batch.body_pairs.len() {
+                    write.index_body_pair(h as u32);
                 }
-            },
-            || {
-                for (i, m) in manifolds.iter().enumerate().skip(first[1]) {
-                    manifold_lookup.insert(m.key, i as u32);
+                for h in start[1]..start[1] + batch.manifolds.len() {
+                    write.index_manifold(h as u32);
                 }
-                for (batch, _) in batches() {
-                    for &h in &batch.persisted {
-                        read.manifolds[h as usize].persisted = true;
-                    }
+                for &h in &batch.persisted {
+                    // SAFETY: an old manifold belongs to one body pair, which one batch handles.
+                    unsafe { read_manifolds.get_mut(h as usize) }.persisted = true;
                 }
-            },
-        );
-        for (batch, _) in batches() {
+            });
+        for batch in batches.iter().map(&contacts_of) {
             self.errors |= batch.errors;
         }
     }
@@ -507,13 +501,10 @@ impl ContactWriter<'_> {
         if self.body_pair_cache_full() {
             return true;
         }
-        self.out.body_pairs.push((
-            key,
-            CachedBodyPair {
-                first_manifold: INVALID_HANDLE,
-                ..input
-            },
-        ));
+        self.out.body_pairs.push(CachedBodyPair {
+            first_manifold: INVALID_HANDLE,
+            ..input
+        });
         let output_handle = self.out.body_pairs.len() as u32 - 1;
         if input.first_manifold == INVALID_HANDLE {
             return true;
@@ -552,12 +543,13 @@ impl ContactWriter<'_> {
         }
         let inv_r1 = body1.rotation().conjugate();
         let pair = CachedBodyPair {
+            key: (body1.id(), body2.id()),
             delta_position: inv_r1
                 * to_vec3a(body2.center_of_mass_position() - body1.center_of_mass_position()),
             delta_rotation: inv_r1 * body2.rotation(),
             first_manifold: INVALID_HANDLE,
         };
-        self.out.body_pairs.push(((body1.id(), body2.id()), pair));
+        self.out.body_pairs.push(pair);
         Some(self.out.body_pairs.len() as u32 - 1)
     }
 
@@ -1026,7 +1018,7 @@ fn copy_cached_manifolds<const M1: u8, const M2: u8>(
             setup_friction::<M1, M2>(c, &inv_i1, &inv_i2, &r1, &r2, &settings);
         }
     }
-    w.out.body_pairs[output_pair as usize].1.first_manifold = output_handle;
+    w.out.body_pairs[output_pair as usize].first_manifold = output_handle;
 }
 
 fn add_constraint<const M1: u8, const M2: u8>(
@@ -1179,7 +1171,7 @@ fn add_constraint<const M1: u8, const M2: u8>(
         setup_friction::<M1, M2>(c, &inv_i1, &inv_i2, &r1, &r2, &settings);
     }
 
-    let pair = &mut w.out.body_pairs[body_pair as usize].1;
+    let pair = &mut w.out.body_pairs[body_pair as usize];
     w.out.manifolds[handle as usize].next_with_same_body_pair = pair.first_manifold;
     pair.first_manifold = handle;
 }

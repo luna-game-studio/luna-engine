@@ -7,6 +7,7 @@ use crate::collision::{
     CastRayCollector, CollidePointCollector, DispatchTable, RayCast, RayCastResult,
     RayCastSettings, ShapeFilter,
 };
+use crate::geometry::half_float::{self, HALF_FLT_MAX, Rounding};
 use crate::geometry::ray::RayInvDirection;
 use crate::geometry::{AABox, OrientedBox};
 use crate::math::{Quat, Vec3A, highest_component_index};
@@ -63,20 +64,37 @@ const INVALID_NODE: u32 = 0x7fff_ffff;
 /// Maximum depth of the walk stack.
 const STACK_SIZE: usize = 128;
 
-/// Tree node with 4 children.
-// shortcut: child bounds are f32 instead of half floats rounded outwards (twice the node memory); compress when compound memory matters.
+/// Tree node with 4 children. Child bounds are half floats rounded outwards, so they never
+/// shrink; an unused child has `HALF_FLT_MAX` bounds and `INVALID_NODE` properties.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Node {
-    pub(super) bounds: [AABox; 4],
+    /// Min x, y, z then max x, y, z, each for the 4 children.
+    pub(super) bounds: [[u16; 4]; 6],
     pub(super) properties: [u32; 4],
 }
 
 impl Default for Node {
     fn default() -> Self {
         Self {
-            bounds: [AABox::EMPTY; 4],
+            bounds: [[HALF_FLT_MAX; 4]; 6],
             properties: [INVALID_NODE; 4],
         }
+    }
+}
+
+impl Node {
+    fn set_child_bounds(&mut self, child: usize, b: &AABox) {
+        for axis in 0..3 {
+            self.bounds[axis][child] = half_float::from_f32(b.min[axis], Rounding::ToNegInf);
+            self.bounds[3 + axis][child] = half_float::from_f32(b.max[axis], Rounding::ToPosInf);
+        }
+    }
+
+    fn child_bounds(&self, child: usize) -> AABox {
+        let axis = |first: usize| {
+            Vec3A::from_array([0, 1, 2].map(|a| half_float::to_f32(self.bounds[first + a][child])))
+        };
+        AABox::new(axis(0), axis(3))
     }
 }
 
@@ -142,7 +160,7 @@ fn build(
             _ => build(nodes, idx, bounds, low, high),
         };
         node.properties[child] = properties;
-        node.bounds[child] = child_bounds;
+        node.set_child_bounds(child, &child_bounds);
         node_bounds.encapsulate_box(&child_bounds);
     }
     nodes[node_index] = node;
@@ -220,7 +238,7 @@ impl WalkSubShapes for StaticCompoundShape {
                         let d = if p == INVALID_NODE {
                             f32::MAX
                         } else {
-                            visitor.test_bounds(&node.bounds[c])
+                            visitor.test_bounds(&node.child_bounds(c))
                         };
                         *child = (d, p);
                     }
@@ -351,4 +369,46 @@ impl Shape for StaticCompoundShape {
 
 pub(crate) fn register(table: &mut DispatchTable) {
     register_compound::<StaticCompoundShape>(table, ShapeSubType::StaticCompound);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shape::SphereShape;
+    use crate::shape::test_helpers::{check_point_inside, check_rays};
+
+    fn spheres(positions: impl IntoIterator<Item = Vec3A>) -> StaticCompoundShape {
+        let mut settings = CompoundShapeSettings::default();
+        for p in positions {
+            settings.add_shape(p, Quat::IDENTITY, Arc::new(SphereShape::new(0.5)), 0);
+        }
+        StaticCompoundShape::new(&settings).unwrap()
+    }
+
+    #[test]
+    fn tree_nodes_hold_half_float_bounds_in_64_bytes() {
+        assert_eq!(std::mem::size_of::<Node>(), 64);
+        // 16 children make a root over 4 nodes of 4 children.
+        let shape = spheres((0..16).map(|i| Vec3A::new((i % 4) as f32, (i / 4) as f32, 0.0)));
+        let node_bytes = shape.stats().size_bytes
+            - std::mem::size_of::<StaticCompoundShape>()
+            - 16 * std::mem::size_of::<SubShape>();
+        assert_eq!(node_bytes, 5 * 64);
+    }
+
+    #[test]
+    fn children_are_hit_on_their_exact_surface_and_beyond_the_half_float_range() {
+        let near = [0.3, 1.7, 2.9].map(|x| Vec3A::new(x, 0.1, -0.2));
+        let shape = spheres(near);
+        for p in near {
+            check_rays(&shape, p - 0.5 * Vec3A::Y, p + 0.5 * Vec3A::Y);
+            check_point_inside(&shape, p + Vec3A::new(0.0, 0.0, 0.499));
+        }
+        // Half floats end at 65504, so these bounds round out to the largest half and infinity.
+        let far = [-100_000.0, -99_000.0, 300_000.0].map(|x| Vec3A::new(x, 0.0, 0.0));
+        let shape = spheres(far);
+        for p in far {
+            check_rays(&shape, p - 0.5 * Vec3A::Z, p + 0.5 * Vec3A::Z);
+        }
+    }
 }

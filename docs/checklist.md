@@ -65,14 +65,14 @@
 - [x] 子形状 ID、缩放规则、质量属性、材质 — #34 #35
 - [ ] SoftBodyShape（软体的查询视图）— #47
 - [x] 形状的二进制保存/恢复（全部形状，含 ID 映射）— #42
-- [ ] StaticCompound 的半精度节点 — #50
+- [x] StaticCompound 的半精度节点 — #50
 
 ### C3 碰撞查询（P3 P6，inventory §2）
 - [x] CastRay、CollidePoint、CollideShape、CastShape（窄相，基于刚体）— #35 #36 #38
 - [x] broadphase 查询：射线、AABox、球、点、OBB、AABox 投射 — #36
 - [x] 收集器（all、closest、closest-per-body、any、提前退出）、各类过滤器、碰撞组 — #35 #36
 - [x] TransformedShape、collect_transformed_shapes — #36
-- [ ] 复合形状拆成叶子形状的逐叶碰撞（CollideShapeVsShapePerLeaf）— #50
+- [x] 复合形状拆成叶子形状的逐叶碰撞（CollideShapeVsShapePerLeaf）— #50
 
 ### C4 刚体与步进（P6 P7 P8，inventory §3 §4 §10.5）
 - [x] BodyManager、BodyInterface、创建设置、运动类型、允许的自由度、质量覆盖 — #36 #38
@@ -86,7 +86,7 @@
 - [x] 传感器（静态、运动学、检测静态物体）、kinematic 与非动态物体碰撞 — #39
 - [x] rayon 多线程步进，wasm32 单线程 — #39
 - [x] LinearCast CCD、增强内部边消除、InternalEdgeRemovingCollector — #39
-- [ ] 合并接触结果时的哈希插入改为并行（性能）— #50
+- [x] 合并接触结果时的哈希插入改为并行（性能）— #50
 
 ### C6 约束（P11 P12，inventory §5）
 - [x] 框架：ConstraintManager、约束部件、优先级、步数覆盖、启用/禁用、SpringSettings 三种模式、MotorSettings 四种状态、GetTotalLambda* — #41
@@ -131,7 +131,7 @@
 ### C15 物理的 Agent 与 C 接口（R9.4）
 - [x] 刚体：ECS 模块、11 个 `physics.*` 能力、`luna_physics_*` C 接口、demo — #40
 - [ ] 约束、角色、软体、载具、布娃娃、头发的能力、C 接口和 demo 场景 — #51（状态保存/恢复见下，#42）
-- [ ] `physics.shape_cast`、`physics.get_body`；创建后修改 `RigidBody` 能生效；可配置的层、自由度、碰撞组 — #50
+- [x] `physics.shape_cast`、`physics.get_body`；创建后修改 `RigidBody` 能生效；可配置的层、自由度、碰撞组 — #50
 - [x] `physics.save_state`、`physics.restore_state`，`luna_physics_save_state`、`luna_physics_restore_state` — #42
 - [ ] `physics.debug_draw` — #48
 
@@ -141,15 +141,9 @@
 
 | 缺口 | 来源 | 负责 |
 |---|---|---|
-| 合并接触结果时的哈希插入是串行的 | #39 | #50 |
-| 没有逐叶子形状碰撞 | #39 | #50 |
-| StaticCompound 没有半精度节点 | #35 | #50 |
-| Mesh 的 convex-vs-triangle CastShape 用例和 DeepestPenetrationAtFraction0 待确认是否已镜像 | #37 | #50 |
-| 物理模块：创建后修改 RigidBody 无效；只有两个层；没有暴露自由度、碰撞组、步数覆盖 | #40 | #50 |
 | 软体没有参与岛屿和 CCD | #39 #46 | #47 |
 | 软体内部的分组在单线程上串行求解 | #46 | #47 |
 | 高级物理功能没有 MCP 能力和 C 接口 | #41 #43 #46 | #51 |
-| 约束步数覆盖没有专门测试 | #41 | #50 |
 | 头发没有 ECS 集成、MCP 能力和 C 接口，运行中状态不能保存/恢复 | #49 | #51 |
 | 头发的浏览器（WebGPU）路径只编译未实跑（随头发 demo 场景一起进浏览器冒烟） | #49 | #51 |
 | 头发调试绘制 | #49 | #48 |

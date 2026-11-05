@@ -135,6 +135,62 @@ typedef struct LunaPhysicsRayHit {
   float normal[3];
 } LunaPhysicsRayHit;
 
+// A shape swept by `luna_physics_shape_cast`: `shape` and `size` as in
+// [`LunaPhysicsBodyDesc`], starting at `position` with `rotation` (x, y, z, w; all zeros means
+// no rotation) and moving by `direction` (meters).
+typedef struct LunaPhysicsShapeCast {
+  // `LUNA_SHAPE_*`
+  uint32_t shape;
+  float size[3];
+  float position[3];
+  float rotation[4];
+  float direction[3];
+} LunaPhysicsShapeCast;
+
+// The first hit of `luna_physics_shape_cast`; `hit` is 0 when nothing was hit. `fraction` is the
+// part of the sweep done at the hit; `point` and `normal` are on the body that was hit;
+// `penetration_depth` is how deep a shape starting inside the body is (fraction 0).
+typedef struct LunaPhysicsShapeCastHit {
+  uint32_t hit;
+  uint64_t entity;
+  float fraction;
+  float distance;
+  float point[3];
+  float normal[3];
+  float penetration_depth;
+} LunaPhysicsShapeCastHit;
+
+// The live state of a body, as the `physics.get_body` capability reports it. Flags are 0 or 1;
+// `mass` is 0 for static and kinematic bodies.
+typedef struct LunaPhysicsBodyInfo {
+  // `LUNA_MOTION_*`
+  uint32_t motion_type;
+  // 0 discrete, 1 linear cast.
+  uint32_t motion_quality;
+  uint32_t layer;
+  uint32_t active;
+  uint32_t sensor;
+  uint32_t allow_sleeping;
+  float position[3];
+  float rotation[4];
+  float linear_velocity[3];
+  float angular_velocity[3];
+  float mass;
+  float friction;
+  float restitution;
+  float gravity_factor;
+  float linear_damping;
+  float angular_damping;
+  // Bits 0-2 translation X, Y, Z, bits 3-5 rotation X, Y, Z.
+  uint32_t allowed_dofs;
+  uint32_t group_id;
+  uint32_t sub_group_id;
+  uint32_t num_velocity_steps_override;
+  uint32_t num_position_steps_override;
+  float bounds_min[3];
+  float bounds_max[3];
+} LunaPhysicsBodyInfo;
+
 // Counts of the simulation, as the `physics.stats` capability reports them.
 typedef struct LunaPhysicsStats {
   uint32_t bodies;
@@ -501,6 +557,23 @@ LunaStatus luna_physics_raycast(struct LunaApp *app,
                                 const float *direction,
                                 float max_distance,
                                 struct LunaPhysicsRayHit *out);
+
+// Sweeps the shape of `cast` along its direction and writes the first body it touches to `out`.
+// `LUNA_ERR_INVALID` for a bad shape or a zero or non-finite sweep.
+//
+// # Safety
+// `app` must be a live App, `cast` and `out` valid pointers.
+LunaStatus luna_physics_shape_cast(struct LunaApp *app,
+                                   const struct LunaPhysicsShapeCast *cast,
+                                   struct LunaPhysicsShapeCastHit *out);
+
+// Writes the live state of the entity's body to `out`. `LUNA_ERR_NOT_FOUND` when it has no body.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_physics_get_body(struct LunaApp *app,
+                                 uint64_t entity,
+                                 struct LunaPhysicsBodyInfo *out);
 
 // Sets the world's gravity (m/s²; the default is 0, -9.81, 0).
 //

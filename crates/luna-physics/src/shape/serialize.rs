@@ -656,14 +656,14 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
         StaticCompoundShape,
         |s, out| {
             write_list(out, &s.nodes, |out, n| {
-                n.bounds.iter().for_each(|b| write_bounds(out, b));
+                out.write(&n.bounds);
                 out.write(&n.properties);
             });
         },
         |inp, compound| StaticCompoundShape {
             compound,
             nodes: read_list(inp, |inp| Node {
-                bounds: [(); 4].map(|_| read_bounds(inp)),
+                bounds: inp.read_value(),
                 properties: inp.read_value(),
             }),
         }

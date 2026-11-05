@@ -326,3 +326,81 @@ fn collide_shape_with_internal_edge_removal_drops_hits_on_edges_shared_with_touc
         assert_approx(h.penetration_depth, 0.05, 1.0e-4);
     }
 }
+
+#[test]
+fn a_capsule_cast_starting_inside_stacked_mesh_bodies_reports_the_deepest_hit_at_fraction_0() {
+    use crate::collision::CollisionCollector;
+    use crate::geometry::Triangle;
+    use crate::shape::{CapsuleShape, MeshShapeSettings};
+    // A 10 x 10 grid of 0.1 m quads.
+    let (n, s) = (10, 0.1);
+    let mut triangles = Vec::new();
+    for z in 0..n {
+        for x in 0..n {
+            let fx = s * x as f32 - s * n as f32 / 2.0;
+            let fz = s * z as f32 - s * n as f32 / 2.0;
+            triangles.push(Triangle::new(
+                [fx, 0.0, fz],
+                [fx, 0.0, fz + s],
+                [fx + s, 0.0, fz + s],
+            ));
+            triangles.push(Triangle::new(
+                [fx, 0.0, fz],
+                [fx + s, 0.0, fz + s],
+                [fx + s, 0.0, fz],
+            ));
+        }
+    }
+    let mesh = MeshShapeSettings::from_triangles(&triangles, Vec::new())
+        .create()
+        .unwrap();
+    // Two copies, the lower one is never the deepest; the same compound again a little lower.
+    let mut compound = StaticCompoundShapeSettings::new();
+    compound.add_shape(Vec3A::ZERO, Quat::IDENTITY, mesh.clone(), 0);
+    compound.add_shape(Vec3A::new(0.0, -0.01, 0.0), Quat::IDENTITY, mesh, 0);
+    let compound = compound.create().unwrap();
+    let mut w = test_world();
+    static_body(&mut w, compound.clone(), Vec3A::ZERO, Quat::IDENTITY);
+    static_body(&mut w, compound, Vec3A::new(0.0, -0.1, 0.0), Quat::IDENTITY);
+
+    let settings = ShapeCastSettings {
+        return_deepest_point: true,
+        ..Default::default()
+    };
+    let (half_height, radius, offset) = (2.0, 1.0, 0.1);
+    let capsule = CapsuleShape::new(half_height, radius);
+    // A long cast makes the box tests inside the mesh return small negative fractions, which
+    // must not be mistaken for penetration depths.
+    let shape_cast = ShapeCast::new(
+        &capsule,
+        Vec3A::ONE,
+        translation(0.0, half_height + offset),
+        Vec3A::new(0.0, -100.0, 0.0),
+    );
+
+    let mut closest = ClosestHitCollector::new();
+    cast(&w, &shape_cast, &settings, &mut closest);
+    let hit = closest.hit.expect("hit");
+    assert_eq!(hit.fraction, 0.0);
+    assert_approx(hit.penetration_depth, radius - offset, 1.0e-4);
+    assert_vec_approx(hit.penetration_axis.normalize(), Vec3A::NEG_Y, 1.0e-6);
+    assert_vec_approx(hit.contact_point_on2, Vec3A::ZERO, 1.0e-6);
+
+    // A collector that stops after its first hit gets exactly one.
+    struct FirstHit(u32, f32);
+    impl CollisionCollector<ShapeCastResult> for FirstHit {
+        fn add_hit(&mut self, _: &ShapeCastResult) {
+            self.0 += 1;
+            self.force_early_out();
+        }
+        fn early_out_fraction(&self) -> f32 {
+            self.1
+        }
+        fn reset_early_out_fraction(&mut self, fraction: f32) {
+            self.1 = fraction;
+        }
+    }
+    let mut first = FirstHit(0, 1.0 + f32::EPSILON);
+    cast(&w, &shape_cast, &settings, &mut first);
+    assert_eq!(first.0, 1);
+}

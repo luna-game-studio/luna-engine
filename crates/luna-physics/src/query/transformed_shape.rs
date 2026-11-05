@@ -144,6 +144,68 @@ impl TransformedShape {
             .world_space_bounds(&self.center_of_mass_transform(), self.shape_scale)
     }
 
+    /// Reports the leaf shapes (compounds and decorators split) whose bounds may overlap the
+    /// world box `bounds`, placed in the world and carrying this shape's body id.
+    pub fn collect_transformed_shapes(
+        &self,
+        bounds: &AABox,
+        collector: &mut dyn CollisionCollector<TransformedShape>,
+        filter: &dyn ShapeFilter,
+    ) {
+        /// Moves the leaves from shape space into the world (in `RVec3`, so far from the origin
+        /// they keep their precision) and stamps the body id.
+        struct ToWorld<'a> {
+            inner: &'a mut dyn CollisionCollector<TransformedShape>,
+            position_com: RVec3,
+            body_id: BodyId,
+        }
+        impl CollisionCollector<TransformedShape> for ToWorld<'_> {
+            fn add_hit(&mut self, hit: &TransformedShape) {
+                let mut hit = hit.clone();
+                hit.shape_position_com += self.position_com;
+                hit.body_id = self.body_id;
+                self.inner.add_hit(&hit);
+            }
+            fn early_out_fraction(&self) -> f32 {
+                self.inner.early_out_fraction()
+            }
+            fn reset_early_out_fraction(&mut self, fraction: f32) {
+                self.inner.reset_early_out_fraction(fraction);
+            }
+        }
+        let mut local_bounds = *bounds;
+        local_bounds.translate(-to_vec3a(self.shape_position_com));
+        self.shape.collect_transformed_shapes(
+            &self.shape,
+            &local_bounds,
+            Vec3A::ZERO,
+            self.shape_rotation,
+            self.shape_scale,
+            self.sub_shape_id_creator,
+            &mut ToWorld {
+                inner: collector,
+                position_com: self.shape_position_com,
+                body_id: self.body_id,
+            },
+            filter,
+        );
+    }
+
+    /// The direct child of this shape that `id` (relative to this shape) leads to, placed in the
+    /// world, and the rest of the id. A leaf gives itself and an empty remainder. The result has
+    /// no body id and an empty sub shape id creator.
+    pub fn sub_shape_transformed_shape(&self, id: SubShapeId) -> (TransformedShape, SubShapeId) {
+        let (mut ts, remainder) = self.shape.sub_shape_transformed_shape(
+            &self.shape,
+            id,
+            Vec3A::ZERO,
+            self.shape_rotation,
+            self.shape_scale,
+        );
+        ts.shape_position_com += self.shape_position_com;
+        (ts, remainder)
+    }
+
     /// The part of `id` below this shape (drops the bits that lead from the body root to here).
     pub fn make_sub_shape_id_relative_to_shape(&self, id: SubShapeId) -> SubShapeId {
         let bits = self.sub_shape_id_creator.num_bits_written();

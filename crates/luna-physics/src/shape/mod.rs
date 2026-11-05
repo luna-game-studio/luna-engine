@@ -76,13 +76,15 @@ pub use tapered_capsule::{TaperedCapsuleShape, TaperedCapsuleShapeSettings};
 pub use tapered_cylinder::{TaperedCylinderShape, TaperedCylinderShapeSettings};
 pub use triangle::{TriangleShape, TriangleShapeSettings};
 
+use crate::body::BodyId;
 use crate::collision::{
-    CastRayCollector, CollidePointCollector, CollideSoftBodyVertex, DispatchTable, RayCast,
-    RayCastResult, RayCastSettings, ShapeFilter,
+    CastRayCollector, CollidePointCollector, CollideSoftBodyVertex, CollisionCollector,
+    DispatchTable, RayCast, RayCastResult, RayCastSettings, ShapeFilter,
 };
 use crate::geometry::{AABox, Plane};
 use crate::material::MaterialRef;
-use crate::math::{Affine3A, Quat, StaticArray, Vec3A};
+use crate::math::{Affine3A, Quat, StaticArray, Vec3A, to_rvec3};
+use crate::query::TransformedShape;
 
 /// Shared, immutable shape handle. Shapes can be shared between bodies and worlds.
 pub type ShapeRef = Arc<dyn Shape>;
@@ -461,6 +463,49 @@ pub trait Shape: Any + Send + Sync + Debug {
         }
     }
 
+    /// Reports the leaves of this shape placed at `position_com`/`rotation` with `scale` whose
+    /// bounds may overlap `bounds`, splitting compound and decorated shapes. `this` is the
+    /// [`ShapeRef`] of `self`, which a leaf reports. Hits carry no body id; positions are as
+    /// precise as `position_com` ([`TransformedShape::collect_transformed_shapes`] adds a world
+    /// position on top).
+    #[allow(clippy::too_many_arguments)]
+    fn collect_transformed_shapes(
+        &self,
+        this: &ShapeRef,
+        _bounds: &AABox,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+        id_creator: SubShapeIdCreator,
+        collector: &mut dyn CollisionCollector<TransformedShape>,
+        filter: &dyn ShapeFilter,
+    ) {
+        if filter.should_collide(&**this, id_creator.id()) {
+            collector.add_hit(&placed(this, position_com, rotation, scale, id_creator));
+        }
+    }
+
+    /// The direct child that `id` leads to, placed at `position_com`/`rotation` with `scale`,
+    /// and the rest of the id. A leaf returns itself (`this`, the [`ShapeRef`] of `self`) and an
+    /// empty remainder. Body id and sub shape id creator are left empty.
+    fn sub_shape_transformed_shape(
+        &self,
+        this: &ShapeRef,
+        _id: SubShapeId,
+        position_com: Vec3A,
+        rotation: Quat,
+        scale: Vec3A,
+    ) -> (TransformedShape, SubShapeId) {
+        let ts = placed(
+            this,
+            position_com,
+            rotation,
+            scale,
+            SubShapeIdCreator::new(),
+        );
+        (ts, SubShapeId::EMPTY)
+    }
+
     fn stats(&self) -> ShapeStats;
 
     /// Volume in m^3 (compounds ignore overlap between children).
@@ -490,6 +535,25 @@ pub trait Shape: Any + Send + Sync + Debug {
     fn as_decorated(&self) -> Option<&dyn DecoratedShape> {
         None
     }
+}
+
+/// `shape` placed at `position_com`/`rotation` with `scale`, without a body.
+pub(crate) fn placed(
+    shape: &ShapeRef,
+    position_com: Vec3A,
+    rotation: Quat,
+    scale: Vec3A,
+    id_creator: SubShapeIdCreator,
+) -> TransformedShape {
+    let mut ts = TransformedShape::new(
+        to_rvec3(position_com),
+        rotation,
+        shape.clone(),
+        BodyId::INVALID,
+        id_creator,
+    );
+    ts.shape_scale = scale;
+    ts
 }
 
 /// A shape that wraps one inner shape (scaled, rotated/translated, offset center of mass).

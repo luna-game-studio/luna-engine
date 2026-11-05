@@ -85,11 +85,10 @@ impl ContactConstraintManager {
     ) {
         let read = self.read_cache();
         let keep = |a: BodyId, b: BodyId| filter.is_none_or(|f| f.should_save_contact(a, b));
-        let mut pairs: Vec<_> = read
-            .body_pair_lookup
-            .iter()
-            .filter(|((a, b), _)| keep(*a, *b))
-            .map(|(&key, &h)| (key, h))
+        // A key can repeat in the vector; the lookup finds the entry in use.
+        let mut pairs: Vec<_> = (0..read.body_pairs.len() as u32)
+            .map(|h| (read.body_pairs[h as usize].key, h))
+            .filter(|&(key, h)| keep(key.0, key.1) && read.find_body_pair(key) == Some(h))
             .collect();
         pairs.sort_unstable_by_key(|&(key, _)| key);
         let mut in_pair = vec![false; read.manifolds.len()];
@@ -144,6 +143,7 @@ impl ContactConstraintManager {
             let a: BodyId = inp.read_value();
             let b: BodyId = inp.read_value();
             let mut pair = CachedBodyPair {
+                key: (a, b),
                 delta_position: inp.read_value(),
                 delta_rotation: inp.read_value(),
                 first_manifold: INVALID_HANDLE,
@@ -169,10 +169,10 @@ impl ContactConstraintManager {
                     ..m
                 });
             }
-            write
-                .body_pair_lookup
-                .insert((a, b), write.body_pairs.len() as u32);
+            let handle = write.body_pairs.len() as u32;
             write.body_pairs.push(pair);
+            write.reserve_lookups();
+            write.index_body_pair(handle);
         }
 
         let num_ccd: u32 = inp.read_value();
