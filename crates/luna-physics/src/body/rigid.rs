@@ -491,9 +491,12 @@ impl Body {
 
     /// Recomputes the world bounds from the current transform.
     pub(crate) fn calculate_world_space_bounds(&mut self) {
-        self.bounds = self
-            .shape
-            .world_space_bounds(&self.center_of_mass_transform(), Vec3A::ONE);
+        let com = self.center_of_mass_transform();
+        self.bounds = match self.soft_body() {
+            // A soft body is bounded by its vertices.
+            Some(soft) => soft.local_bounds().transformed(&com),
+            None => self.shape.world_space_bounds(&com, Vec3A::ONE),
+        };
     }
 
     /// True when cached contacts of this body must not be reused this step.
@@ -553,9 +556,7 @@ impl Body {
     pub(crate) fn set_position_and_rotation_internal(&mut self, position: RVec3, rotation: Quat) {
         self.position = position + to_rvec3(rotation * self.shape.center_of_mass());
         self.rotation = rotation;
-        self.bounds = self
-            .shape
-            .world_space_bounds(&self.center_of_mass_transform(), Vec3A::ONE);
+        self.calculate_world_space_bounds();
         if self.motion.is_some() {
             self.reset_sleep_timer();
         }
@@ -651,7 +652,8 @@ impl Body {
 
     /// Whether active `self` and `other` should form a broadphase pair: someone must be dynamic
     /// (or kinematic vs sensor, or opted in), each pair is reported once (lower active index
-    /// first; inactive and static bodies sort last) and the collision groups must agree.
+    /// first; inactive and static bodies sort last; soft bodies are never body 1) and the
+    /// collision groups must agree.
     pub fn find_colliding_pairs_can_collide(&self, other: &Body) -> bool {
         if !self.collide_kinematic_vs_non_dynamic()
             && !other.collide_kinematic_vs_non_dynamic()
@@ -667,7 +669,7 @@ impl Body {
             index1 != MotionProperties::INACTIVE,
             "body 1 must be active"
         );
-        if index1 >= other.index_in_active_bodies() {
+        if !other.is_soft_body() && index1 >= other.index_in_active_bodies() {
             return false;
         }
         self.collision_group.can_collide(&other.collision_group)

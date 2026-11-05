@@ -93,6 +93,20 @@ pub fn acos(x: f32) -> f32 {
     }
 }
 
+/// Arc sine with the input clamped to [-1, 1]; uses libm when cross-platform determinism is requested.
+#[inline]
+pub fn asin(x: f32) -> f32 {
+    let x = x.clamp(-1.0, 1.0);
+    #[cfg(feature = "cross-platform-deterministic")]
+    {
+        libm::asinf(x)
+    }
+    #[cfg(not(feature = "cross-platform-deterministic"))]
+    {
+        x.asin()
+    }
+}
+
 /// Two-argument arc tangent; uses libm when cross-platform determinism is requested.
 #[inline]
 pub fn atan2(y: f32, x: f32) -> f32 {

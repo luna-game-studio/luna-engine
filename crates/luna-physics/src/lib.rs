@@ -18,6 +18,7 @@ pub mod math;
 pub mod query;
 pub mod settings;
 pub mod shape;
+pub mod soft_body;
 pub mod step;
 pub mod world;
 

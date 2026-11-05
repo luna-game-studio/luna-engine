@@ -370,6 +370,49 @@ What the characters ticket (P15) built in the `character` module: `CharacterVirt
   - No `SaveState` / `RestoreState` (the state slice adds them) and no debug drawing.
   - The contact gathering uses `self.position` as base offset while moving (Jolt's moves with it); this only changes float rounding.
 
+## Implementation notes: soft bodies I
+
+What the soft bodies I ticket (P18) built: the soft body model, its XPBD solver and its place in the step, without collision against rigid bodies. It follows Jolt master. Everything lives in the `soft_body` module.
+
+- **`SoftBodySharedSettings`** holds the vertices (position, velocity, inverse mass; 0 pins a vertex), faces with material indices, the materials and every constraint type: `Edge`, `DihedralBend`, `Volume`, `Lra`, `RodStretchShear`, `RodBendTwist`, plus `Skinned`/`SkinWeight`/`InvBind` as data only (skinning is the next ticket). Bodies share it through an `Arc`, so it is frozen once in use.
+  - `create_constraints(attributes, bend_type, angle_tolerance)` derives edges, shear edges (quad diagonals within the tolerance), bend constraints (`BendType::None`/`Distance`/`Dihedral`) and long range attachments (`LraType::EuclideanDistance`/`GeodesicDistance`, Dijkstra to the closest kinematic vertex) from the faces and `VertexAttributes`.
+  - `calculate_edge_lengths`, `calculate_rod_properties` (lengths, Bishop frames transported along bend twist connections, flipping rods that point backwards, rod inverse masses, rest rotations), `calculate_lra_lengths`, `calculate_bend_constraint_constants`, `calculate_volume_constraint_volumes`, `calculate_skinned_constraint_normals`.
+  - `optimize()` builds Jolt's update groups: greedy groups of up to 256 connected vertices, starting at the lowest ungrouped vertex along the longest axis; a last group too small to stand alone, and every constraint that spans groups, go to a final non-parallel group. Parallel groups are sorted big first and each group's constraints closest to a kinematic vertex first (rod bend twists by hops, then interleaved). It returns the remap tables. A soft body can only be created from optimized settings.
+  - Jolt's quick sort, insertion sort and binary heap are ported (`soft_body::sort`): its orderings are not total, so only the same algorithms give the same constraint order. The closest kinematic vertex is cached from `create_constraints` until `optimize`, as in Jolt.
+  - `create_cube(grid_size, spacing)` is Jolt's test cube (edges, 6 tetrahedra per cell, outward faces).
+  - `save_binary_state` / `restore_binary_state` write and read everything but the materials, including the update groups.
+- **`SoftBodyCreationSettings`** has every Jolt field and default (5 iterations, damping 0.1, max vertex speed 500, friction 0.2, ...). `PhysicsWorld::create_soft_body`, `create_soft_body_without_id` and `create_and_add_soft_body` create the body; `Body::soft_body_creation_settings` gives them back.
+- **Soft bodies are bodies**: dynamic, with an empty shape (center of mass at the origin, so queries see nothing of them yet), and with `MotionProperties::soft` holding a `SoftBodyMotionProperties`. `Body::is_soft_body`, `soft_body`, `soft_body_mut` reach it.
+  - Mass and inertia come from the vertices; a kinematic vertex makes both infinite (`calculate_soft_body_mass_and_inertia`).
+  - The world bounds are the vertex bounds placed by the body transform.
+  - `BodyManager` keeps a second active list for soft bodies (`active_soft_bodies`); a soft body's active index is its place there. Activation, deactivation and the activation listener work for both lists.
+  - Broadphase pairs of an active rigid body with a soft body skip the active index rule (soft bodies are never body 1). The narrow phase wakes a sleeping soft body in such a pair and does nothing else with it.
+- **The solver** (`SoftBodyMotionProperties::update`): per collision step, `num_iterations` sub steps, each: pressure (impulse `n R T / V * A * dt` per face), integration of velocities (gravity times gravity factor, the body force spread over the vertices, damping) and positions (and rod rotations), then every update group in order (volume, dihedral bend, edge, rod stretch shear, rod bend twist, LRA; XPBD with compliance over `dt_sub^2`), then the XPBD velocity update. Afterwards: vertex speeds are clamped, the body velocity becomes the vertex average, the body moves to the center of the vertex bounds, the predicted bounds are updated, the force is cleared and the sleep test runs.
+  - The dihedral bend uses Jolt's approximate arc cosine both when building and when solving.
+  - `AddForce` on the body applies to all vertices. Velocity setters and impulses have no effect on soft bodies, as in Jolt; drive vertices through `vertices_mut()`.
+  - Sleeping: a soft body sleeps after `time_before_sleep` with every vertex below the threshold (Jolt compares the squared speed to `point_velocity_sleep_threshold`). Sleeping zeroes the body velocity, not the vertex velocities.
+  - `PhysicsWorld::soft_body_custom_update(id, dt)` runs the same update immediately on the calling thread, also for a body that is not in the broadphase.
+- **Step**: a `SoftBodies` phase after `SolvePositionConstraints` in every collision step, where Jolt runs its soft body jobs. It sorts the active soft bodies by id, updates them on rayon one body per task (on one thread on wasm32), then serially moves each body, recomputes its bounds, notifies the broadphase and puts sleeping ones to sleep. The update allocates nothing after warm-up. A world with only soft bodies awake still steps.
+- **Collision seam**: the update marks where colliding shapes are gathered and their planes found; `Shape::collide_soft_body_vertices` (mesh and height field already implement it) is what the next ticket calls there.
+- **Tests**:
+  - Mirrored from Jolt's `SoftBodyTests`: bend constraint (all 6 shapes, 4 perturbations), apply force, LRA constraints (both types), Cosserat rods, pressure, shared settings save/restore (clone and binary round trip; the restored copy simulates bit for bit the same) and custom update.
+  - Checked against a build of Jolt master:
+    - `create_constraints` + `optimize` on a 6 x 6 cloth with dihedral bends and geodesic LRAs give the same edge, bend and LRA lists in the same order; `create_cube(6, 0.2)` gives the same edge and volume lists. On a 40 x 40 cloth the groups hold the same edges, but 159 of 9126 edges sit in another order where two geodesic distances tie exactly and the float sums round differently (Jolt's build uses FMA).
+    - After 2 s: a 20 x 20 cloth pinned at its corners is within 0.1 mm of Jolt's body position and 0.7 mm at the center vertex; a pressurized polar sphere's volume agrees to 3e-6 and a vertex to 3e-5; Jolt's L shaped rod chain tip agrees to 3e-7.
+  - Acceptance: the corner pinned cloth falls asleep with every edge stretched less than 20% (mean below 2%) and sags; a pressurized sphere keeps its volume within 0.5% for 3 s; a horizontal rod chain droops, keeps its segment lengths within 1% and comes to rest.
+  - Grouping: on a 40 x 40 cloth, parallel groups share no vertex, hold at most 256, and the remaps are permutations. A sleeping soft body stays still and a rigid body entering its bounds wakes it.
+  - Parallel: two cloths, a pressurized sphere, a cube and a rod chain among falling boxes give bit-identical states every frame for 120 frames on 1 and on 8 threads (the rigid body test still passes too).
+  - `soft_body_step_time_by_thread_count` (ignored, run with `--release --ignored --nocapture`): 32 cloths of 900 vertices. On a 16 core machine: 3.9, 2.5, 1.5, 0.8 and 0.5 ms per step for 1, 2, 4, 8 and 16 threads.
+- **Deviations from Jolt**:
+  - Update groups of one body are solved one after another on one thread; Jolt spreads the groups of a big body over threads. The groups share no vertex, so the result is the same.
+  - `MulRSqrtApproximate` is an exact division by the square root (Jolt's cross-platform deterministic form).
+  - `restore_binary_state` returns `None` for cut off data or trailing bytes.
+  - A custom update always sets the body position (refreshing its bounds), also when `update_position` is off.
+- **Known gaps** (next ticket unless noted):
+  - No collision with rigid bodies, `SoftBodyContactListener`, sensors, friction and restitution, vertex radius in use, two-way coupling, skinning (`SkinVertices`, skin and back stop constraints), soft body state save/restore, and the soft body shape for queries.
+  - `SaveWithMaterials`/`sRestoreWithMaterials` wait for material serialization (state and serialization ticket).
+  - No soft vs soft collision (as in Jolt).
+
 ## ECS integration (`luna.physics`)
 
 - POD components:
