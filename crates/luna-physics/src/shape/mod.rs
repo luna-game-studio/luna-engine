@@ -112,7 +112,7 @@ impl std::error::Error for ShapeError {}
 
 /// Authoring description of a shape; `create` validates it and builds the runtime shape.
 /// Compound shapes take children as `Arc<dyn ShapeSettings>` or as already built shapes.
-pub trait ShapeSettings: Send + Sync + Debug {
+pub trait ShapeSettings: Any + Send + Sync + Debug {
     fn create(&self) -> ShapeResult;
 }
 

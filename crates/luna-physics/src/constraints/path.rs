@@ -28,7 +28,7 @@ pub struct PathPoint {
 }
 
 /// A path in the space of body 1, parametrized by a fraction in `[0, max_fraction]`.
-pub trait PathConstraintPath: Send + Sync + Debug {
+pub trait PathConstraintPath: std::any::Any + Send + Sync + Debug {
     /// The fraction at the end of the path.
     fn path_max_fraction(&self) -> f32;
     /// The fraction of the point on the path closest to `position`; `fraction_hint` is the
