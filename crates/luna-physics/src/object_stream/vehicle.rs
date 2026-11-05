@@ -280,4 +280,4 @@ os_class!(VehicleConstraintSettings = "VehicleConstraintSettings" [common] {
     "mWheels": wheels,
     "mAntiRollBars": anti_roll_bars,
     "mController": controller,
-});
+} finish = |s| s.validate().map_err(|e| ObjectStreamError::new(e.0)););

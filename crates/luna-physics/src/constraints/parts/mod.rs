@@ -1502,7 +1502,35 @@ impl RackAndPinionConstraintPart {
     }
 }
 
-/// The state a part keeps between steps is its accumulated impulse (for warm starting).
+/// Largest accumulated impulse a restored part or contact may warm start with: applied to the
+/// lightest body a restore accepts, it still gives a velocity whose square fits a float.
+pub(crate) const MAX_RESTORED_LAMBDA: f32 = 1.0e9;
+
+/// The largest component of an accumulated impulse.
+trait Lambda {
+    fn max_abs(&self) -> f32;
+}
+
+impl Lambda for f32 {
+    fn max_abs(&self) -> f32 {
+        self.abs()
+    }
+}
+
+impl Lambda for [f32; 2] {
+    fn max_abs(&self) -> f32 {
+        self[0].abs().max(self[1].abs())
+    }
+}
+
+impl Lambda for Vec3A {
+    fn max_abs(&self) -> f32 {
+        self.abs().max_element()
+    }
+}
+
+/// The state a part keeps between steps is its accumulated impulse (for warm starting). A
+/// restored impulse above `MAX_RESTORED_LAMBDA` fails the stream.
 macro_rules! part_state {
     ($($part:ty),*) => {$(
         impl crate::stream::StreamValue for $part {
@@ -1511,6 +1539,9 @@ macro_rules! part_state {
             }
             fn read_from(&mut self, inp: &mut dyn crate::stream::StreamIn) {
                 inp.read(&mut self.total_lambda);
+                if self.total_lambda.max_abs() > MAX_RESTORED_LAMBDA {
+                    inp.fail();
+                }
             }
         }
     )*};

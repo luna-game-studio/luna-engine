@@ -20,7 +20,7 @@ probe prints to `out/<variant>/<probe>.txt` (`OUT` moves it; `out/` is ignored b
 |---|---|
 | `fma` | defaults: SSE4.2, AVX2, F16C, LZCNT, TZCNT and `USE_FMADD=ON` (`-mfma`) |
 | `nofma` | `USE_FMADD=OFF` (adds `-ffp-contract=off`); `CROSS_PLATFORM_DETERMINISTIC=ON` prints the same |
-| `double` | `DOUBLE_PRECISION=ON`, `USE_FMADD=OFF`; only `object_stream` runs |
+| `double` | `DOUBLE_PRECISION=ON`, `USE_FMADD=OFF`; only `object_stream` and `user_classes` run |
 
 Jolt commit: `0f69a6b8f0bd562f23a29b27a665d2dab1524917` (master, 2026-11-04). The mesh and
 height field sizes were first taken from v5.6.0 (`e77f175595e64cb44218cc9d9d56fc365ad0e36a`),
@@ -53,6 +53,7 @@ Paths are relative to `crates/luna-physics/src` unless they start with `luna-phy
 | `hair_preload` | fma | sag of hanging strands with and without gravity preload | `luna-physics-hair/tests/scenarios.rs` `gravity_preloading_keeps_hanging_zig_zags_and_helices_closer_to_their_modeled_shape` |
 | `scale_shape` | fma | `Shape::ScaleShape` of invalid scales | `shape/tests.rs` `scaling_a_shape_rebuilds_children_whose_scale_is_invalid`; `scene/tests.rs` `invalid_scales_are_fixed` |
 | `object_stream` | **nofma**, double | `.tof` / `.bof` files of every streamed type (`write <dir>`); `rewrite <kind> <in> <out>` reads a file and writes it back as text | `object_stream/tests.rs` reference file tests (files in `crates/luna-physics/tests/assets/jolt/reference/`, `*.double.*` from `double` where the precisions differ; the `fma` build fuses the probe's own arithmetic, so four scene files differ there in the last digit); `luna-physics-hair/tests/object_stream.rs` (`hair_settings.*` in `crates/luna-physics-hair/tests/assets/jolt/`) |
+| `user_classes` | **nofma**, double | `user_classes.tof` / `.bof` (`<dir>`): a scene with an application's own constraint settings (`TetherSettings`) and group filter (`TeamFilter`) classes, registered with the factory | `luna-physics/tests/object_stream_registry.rs` `application_classes_read_and_write_like_the_reference_engine` (files in `crates/luna-physics/tests/assets/jolt/reference/`, `*.double.*` from `double`) |
 
 To check luna's streams against Jolt, write them with the ignored test
 `objects_written_for_the_reference_engine` (`LUNA_OBJECT_STREAM_DUMP=<dir>`), then run

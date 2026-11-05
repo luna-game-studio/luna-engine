@@ -35,3 +35,6 @@ pub mod world;
 
 #[cfg(test)]
 mod test_util;
+
+#[cfg(test)]
+mod restore_fuzz;

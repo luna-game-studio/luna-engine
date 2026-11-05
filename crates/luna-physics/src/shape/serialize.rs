@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 
 use super::compound::{CompoundData, SubShape};
 use super::convex::ConvexCommon;
-use super::convex_hull::{Face, Point};
+use super::convex_hull::{Face, MAX_POINTS_IN_HULL, Point};
 use super::height_field::RangeBlock;
 use super::static_compound::Node;
 use super::*;
@@ -21,7 +21,8 @@ use crate::material::{MaterialRef, default_material};
 use crate::math::Mat3A;
 use crate::serialize::{
     IdToMaterialMap, IdToObjectMap, MaterialToIdMap, NULL_ID, ObjectToIdMap, RestoreError,
-    read_bytes, restore_material_list, save_material_list, write_bytes,
+    at_least, check, fits, is_usable_inertia, is_valid_rotation, read_bytes, restore_material_list,
+    save_material_list, write_bytes,
 };
 use crate::stream::{StreamIn, StreamOut};
 
@@ -138,10 +139,30 @@ fn restore_box(inp: &mut dyn StreamIn) -> Result<Box<dyn Shape>, RestoreError> {
     Ok(shape)
 }
 
+/// Rejects a restored shape (with its children) that a world cannot use: bounds or center of
+/// mass that are not finite or do not fit the broadphase, a mass or inertia that is not finite,
+/// or more sub shape id bits than an id holds.
+pub(crate) fn check_restored(shape: &dyn Shape) -> Result<(), RestoreError> {
+    let b = shape.local_bounds();
+    let mut valid = fits(b.min)
+        && fits(b.max)
+        && b.min.cmple(b.max).all()
+        && fits(shape.center_of_mass())
+        && shape.inner_radius().is_finite()
+        && shape.sub_shape_id_bits_recursive() <= SubShapeId::MAX_BITS;
+    if valid && !shape.must_be_static() {
+        let mp = shape.mass_properties();
+        valid = at_least(mp.mass, 0.0) && is_usable_inertia(&mp.inertia);
+    }
+    check(valid, "shape data")
+}
+
 /// Reads a shape written by `save_binary_state`. Children are placeholders (empty shapes) and
 /// materials are the default ones until `restore_sub_shape_state` / `restore_material_state`.
 pub fn restore_shape_from_binary_state(inp: &mut dyn StreamIn) -> Result<ShapeRef, RestoreError> {
-    restore_box(inp).map(ShapeRef::from)
+    let shape = restore_box(inp)?;
+    check_restored(&*shape)?;
+    Ok(ShapeRef::from(shape))
 }
 
 /// Writes `shape` with its children and materials. A shape or material already in the maps
@@ -202,6 +223,7 @@ pub fn restore_shape_with_children(
     shape.restore_sub_shape_state(&sub_shapes)?;
     let list = restore_material_list(inp, materials)?;
     shape.restore_material_state(&list)?;
+    check_restored(&*shape)?;
     let shape = ShapeRef::from(shape);
     shapes[id as usize] = shape.clone();
     Ok(Some(shape))
@@ -290,9 +312,15 @@ macro_rules! single_material {
     };
 }
 
-/// A convex shape: the density, then `save`; materials from its `common` field.
+/// A convex shape: the density, then `save`; materials from its `common` field. `valid` checks
+/// the restored shape.
 macro_rules! convex {
-    ($t:ty, |$s:ident, $out:ident| $save:block, |$inp:ident, $common:ident| $restore:expr) => {{
+    (
+        $t:ty,
+        |$s:ident, $out:ident| $save:block,
+        |$inp:ident, $common:ident| $restore:expr,
+        |$v:ident| $valid:expr
+    ) => {{
         let (materials, set_materials) = single_material!($t, common.material);
         ShapeSerializer {
             save: |shape, $out| {
@@ -302,7 +330,9 @@ macro_rules! convex {
             },
             restore: |$inp| {
                 let $common = read_common($inp);
-                Ok(Box::new($restore) as Box<dyn Shape>)
+                let $v: $t = $restore;
+                check($valid, "convex shape")?;
+                Ok(Box::new($v) as Box<dyn Shape>)
             },
             materials,
             set_materials,
@@ -333,9 +363,15 @@ macro_rules! material_list {
     };
 }
 
-/// A decorator: `save`, with the inner shape as its only child.
+/// A decorator: `save`, with the inner shape as its only child. `valid` checks the shape once
+/// its inner shape is set.
 macro_rules! decorated {
-    ($t:ty, |$s:ident, $out:ident| $save:block, |$inp:ident, $inner:ident| $restore:expr) => {
+    (
+        $t:ty,
+        |$s:ident, $out:ident| $save:block,
+        |$inp:ident, $inner:ident| $restore:expr,
+        |$v:ident| $valid:expr
+    ) => {
         ShapeSerializer {
             save: |shape, $out| {
                 let $s = get::<$t>(shape);
@@ -348,8 +384,9 @@ macro_rules! decorated {
             sub_shapes: |s| vec![get::<$t>(s).inner.clone()],
             set_sub_shapes: |s, sub| {
                 expect_len(sub.len(), 1)?;
-                get_mut::<$t>(s).inner = sub[0].clone();
-                Ok(())
+                let $v = get_mut::<$t>(s);
+                $v.inner = sub[0].clone();
+                check($valid, "decorated shape")
             },
             ..ShapeSerializer::leaf(|_, _| {}, |_| Err(no_serializer()))
         }
@@ -386,6 +423,11 @@ fn read_compound(inp: &mut dyn StreamIn) -> CompoundData {
 
 fn set_compound_children(c: &mut CompoundData, sub: &[ShapeRef]) -> Result<(), RestoreError> {
     expect_len(sub.len(), c.sub_shapes.len())?;
+    let valid = c
+        .sub_shapes
+        .iter()
+        .all(|s| fits(s.position_com) && is_valid_rotation(s.rotation));
+    check(valid, "compound child transform")?;
     for (s, shape) in c.sub_shapes.iter_mut().zip(sub) {
         s.shape = shape.clone();
     }
@@ -419,6 +461,31 @@ macro_rules! compound {
     };
 }
 
+/// True when every index of the hull is in range and its values are finite.
+fn is_valid_hull(h: &ConvexHullShape) -> bool {
+    let (num_points, num_faces) = (h.points.len(), h.faces.len());
+    (1..=MAX_POINTS_IN_HULL).contains(&num_points)
+        && num_faces > 0
+        && h.planes.len() == num_faces
+        && h.points.iter().all(|p| {
+            p.position.is_finite()
+                && (1..=3).contains(&p.num_faces)
+                && p.faces[..p.num_faces].iter().all(|&f| f < num_faces)
+        })
+        && h.faces.iter().all(|f| {
+            f.num_vertices >= 3
+                && f.first_vertex as usize + f.num_vertices as usize <= h.vertex_idx.len()
+        })
+        && h.vertex_idx.iter().all(|&v| (v as usize) < num_points)
+        && h.planes
+            .iter()
+            .all(|p| p.normal().is_normalized() && p.constant().is_finite())
+        && at_least(h.convex_radius, 0.0)
+        && at_least(h.volume, 0.0)
+        && at_least(h.inner_radius, 0.0)
+        && h.density.is_finite()
+}
+
 fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
     use ShapeSubType as T;
     let mut t = [None; ShapeSubType::COUNT];
@@ -428,7 +495,8 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
         |inp, common| SphereShape {
             radius: inp.read_value(),
             common,
-        }
+        },
+        |s| at_least(s.radius, f32::MIN_POSITIVE)
     ));
     t[T::Box as usize] = Some(convex!(
         BoxShape,
@@ -440,7 +508,9 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
             half_extent: inp.read_value(),
             convex_radius: inp.read_value(),
             common,
-        }
+        },
+        |s| at_least(s.convex_radius, 0.0)
+            && at_least(s.half_extent.min_element(), s.convex_radius)
     ));
     t[T::Capsule as usize] = Some(convex!(
         CapsuleShape,
@@ -452,7 +522,8 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
             radius: inp.read_value(),
             half_height_of_cylinder: inp.read_value(),
             common,
-        }
+        },
+        |s| at_least(s.radius, f32::MIN_POSITIVE) && at_least(s.half_height_of_cylinder, 0.0)
     ));
     t[T::TaperedCapsule as usize] = Some(convex!(
         TaperedCapsuleShape,
@@ -490,7 +561,15 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
                 tan_alpha,
                 common,
             }
-        }
+        },
+        |s| s.center_of_mass.is_finite()
+            && at_least(s.top_radius, f32::MIN_POSITIVE)
+            && at_least(s.bottom_radius, f32::MIN_POSITIVE)
+            && at_least(s.top_center, s.bottom_center)
+            && at_least(s.convex_radius, 0.0)
+            && s.convex_radius <= s.top_radius.min(s.bottom_radius)
+            && (-1.0..=1.0).contains(&s.sin_alpha)
+            && s.tan_alpha.is_finite()
     ));
     t[T::Cylinder as usize] = Some(convex!(
         CylinderShape,
@@ -505,7 +584,10 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
                 convex_radius,
                 common,
             }
-        }
+        },
+        |s| at_least(s.convex_radius, 0.0)
+            && at_least(s.half_height, s.convex_radius)
+            && at_least(s.radius, s.convex_radius)
     ));
     t[T::TaperedCylinder as usize] = Some(convex!(
         TaperedCylinderShape,
@@ -529,7 +611,11 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
                 convex_radius,
                 common,
             }
-        }
+        },
+        |s| at_least(s.convex_radius, 0.0)
+            && at_least(s.top, s.bottom + 2.0 * s.convex_radius)
+            && at_least(s.top_radius, s.convex_radius)
+            && at_least(s.bottom_radius, s.convex_radius)
     ));
     t[T::Triangle as usize] = Some(convex!(
         TriangleShape,
@@ -546,7 +632,8 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
                 convex_radius: inp.read_value(),
                 common,
             }
-        }
+        },
+        |s| at_least(s.convex_radius, 0.0)
     ));
     let (materials, set_materials) = single_material!(ConvexHullShape, material);
     t[T::ConvexHull as usize] = Some(ShapeSerializer {
@@ -586,9 +673,7 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
             let planes = read_list(inp, read_plane);
             let vertex_idx = read_bytes(inp);
             let [convex_radius, volume, inner_radius] = inp.read_value::<[f32; 3]>();
-            // shortcut: indices are not checked against the point and face counts; corrupt data
-            // panics on use (never undefined behavior). Validate when loading untrusted files.
-            Ok(Box::new(ConvexHullShape {
+            let hull = ConvexHullShape {
                 center_of_mass,
                 inertia,
                 local_bounds,
@@ -602,7 +687,9 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
                 user_data: 0,
                 material: None,
                 density,
-            }) as Box<dyn Shape>)
+            };
+            check(inp.is_failed() || is_valid_hull(&hull), "convex hull")?;
+            Ok(Box::new(hull) as Box<dyn Shape>)
         },
         materials,
         set_materials,
@@ -621,7 +708,12 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
         },
         restore: |inp| {
             let plane = read_plane(inp);
-            Ok(Box::new(PlaneShape::new(plane, inp.read_value())) as Box<dyn Shape>)
+            let half_extent = inp.read_value();
+            let valid = plane.normal().is_normalized()
+                && plane.constant().is_finite()
+                && at_least(half_extent, 0.0);
+            check(inp.is_failed() || valid, "plane")?;
+            Ok(Box::new(PlaneShape::new(plane, half_extent)) as Box<dyn Shape>)
         },
         materials,
         set_materials,
@@ -630,7 +722,10 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
     t[T::Scaled as usize] = Some(decorated!(
         ScaledShape,
         |s, out| { out.write(&s.scale) },
-        |inp, inner| ScaledShape::new(inner, inp.read_value())
+        |inp, inner| ScaledShape::new(inner, inp.read_value()),
+        |s| s.scale.is_finite()
+            && !scale_helpers::is_zero_scale(s.scale)
+            && s.inner.is_valid_scale(s.scale)
     ));
     t[T::RotatedTranslated as usize] = Some(decorated!(
         RotatedTranslatedShape,
@@ -645,12 +740,14 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
             rotation: inp.read_value(),
             is_rotation_identity: inp.read_value(),
             user_data: 0,
-        }
+        },
+        |s| fits(s.center_of_mass) && is_valid_rotation(s.rotation)
     ));
     t[T::OffsetCenterOfMass as usize] = Some(decorated!(
         OffsetCenterOfMassShape,
         |s, out| { out.write(&s.offset) },
-        |inp, inner| OffsetCenterOfMassShape::new(inner, inp.read_value())
+        |inp, inner| OffsetCenterOfMassShape::new(inner, inp.read_value()),
+        |s| fits(s.offset)
     ));
     t[T::StaticCompound as usize] = Some(compound!(
         StaticCompoundShape,
@@ -660,12 +757,16 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
                 out.write(&n.properties);
             });
         },
-        |inp, compound| StaticCompoundShape {
-            compound,
-            nodes: read_list(inp, |inp| Node {
-                bounds: inp.read_value(),
-                properties: inp.read_value(),
-            }),
+        |inp, compound| {
+            let shape = StaticCompoundShape {
+                compound,
+                nodes: read_list(inp, |inp| Node {
+                    bounds: inp.read_value(),
+                    properties: inp.read_value(),
+                }),
+            };
+            check(inp.is_failed() || shape.is_valid_tree(), "compound tree")?;
+            shape
         }
     ));
     t[T::MutableCompound as usize] = Some(compound!(
@@ -673,9 +774,14 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
         |s, out| {
             write_list(out, &s.sub_shape_bounds, write_bounds);
         },
-        |inp, compound| MutableCompoundShape {
-            compound,
-            sub_shape_bounds: read_list(inp, read_bounds),
+        |inp, compound| {
+            let shape = MutableCompoundShape {
+                compound,
+                sub_shape_bounds: read_list(inp, read_bounds),
+            };
+            let valid = shape.sub_shape_bounds.len() == shape.compound.sub_shapes.len();
+            check(inp.is_failed() || valid, "compound bounds")?;
+            shape
         }
     ));
     let (materials, _) = material_list!(MeshShape);
@@ -683,11 +789,10 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
         save: |shape, out| write_bytes(out, &get::<MeshShape>(shape).tree),
         restore: |inp| {
             let tree = read_bytes(inp);
-            // shortcut: only the header sizes are validated; a corrupt tree panics (never
-            // undefined behavior) on the first query. Validate the walk for untrusted files.
-            if !inp.is_failed() && !MeshShape::is_valid_tree_size(tree.len()) {
-                return Err(RestoreError::new("Invalid mesh tree"));
-            }
+            check(
+                inp.is_failed() || MeshShape::is_valid_tree(&tree),
+                "mesh tree",
+            )?;
             Ok(Box::new(MeshShape {
                 tree,
                 materials: Vec::new(),
@@ -696,14 +801,21 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
         },
         materials,
         set_materials: |s, m| {
-            if m.len() > MAX_MESH_MATERIALS {
-                return Err(RestoreError::new("Too many mesh materials"));
-            }
+            let mesh = get::<MeshShape>(s);
+            let valid = m.len() <= MAX_MESH_MATERIALS
+                && (m.is_empty() || mesh.max_material_index() < m.len());
+            check(valid, "mesh materials")?;
             (material_list!(MeshShape).1)(s, m)
         },
         ..ShapeSerializer::leaf(|_, _| {}, |_| Err(no_serializer()))
     });
-    let (materials, set_materials) = material_list!(HeightFieldShape);
+    let (materials, _) = material_list!(HeightFieldShape);
+    let set_height_field_materials: SetMaterialsFn = |s, m| {
+        let valid = m.len() <= MAX_HEIGHT_FIELD_MATERIALS
+            && (m.len() < 2 || get::<HeightFieldShape>(s).max_material_index() < m.len());
+        check(valid, "height field materials")?;
+        (material_list!(HeightFieldShape).1)(s, m)
+    };
     t[T::HeightField as usize] = Some(ShapeSerializer {
         save: |shape, out| {
             let s = get::<HeightFieldShape>(shape);
@@ -736,9 +848,7 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
             if !(1..=MAX_BITS_PER_SAMPLE).contains(&bits_per_sample) && !inp.is_failed() {
                 return Err(RestoreError::new("Invalid height field bits per sample"));
             }
-            // shortcut: buffer sizes are not checked against the sample count; corrupt data
-            // panics on use (never undefined behavior). Validate when loading untrusted files.
-            Ok(Box::new(HeightFieldShape {
+            let shape = HeightFieldShape {
                 offset,
                 scale,
                 sample_count,
@@ -754,14 +864,16 @@ fn builtin_serializers() -> [Option<ShapeSerializer>; ShapeSubType::COUNT] {
                 material_indices,
                 num_bits_per_material_index,
                 user_data: 0,
-            }) as Box<dyn Shape>)
+            };
+            check(inp.is_failed() || shape.is_valid_layout(), "height field")?;
+            Ok(Box::new(shape) as Box<dyn Shape>)
         },
         materials,
-        set_materials,
+        set_materials: set_height_field_materials,
         ..ShapeSerializer::leaf(|_, _| {}, |_| Err(no_serializer()))
     });
     t
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

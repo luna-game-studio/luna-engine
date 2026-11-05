@@ -169,6 +169,77 @@ impl<'a> TriangleDecoder<'a> {
     }
 }
 
+/// The triangle blocks (byte offset and triangle count) of a tree the walks can follow, or
+/// `None` when the tree is corrupt: a header value that is not finite, a node, triangle,
+/// vertex or user data outside the buffer, a node reached twice, more triangles in a block than
+/// a sub shape id holds, a block id beyond the header's bits, or a tree deeper than the walk's
+/// stack (`stack_size` entries, each level leaving at most 3 more).
+pub(super) fn triangle_blocks(tree: &[u8], stack_size: usize) -> Option<Vec<(usize, u32)>> {
+    if tree.len() < NODE_HEADER_SIZE + TRIANGLE_HEADER_SIZE {
+        return None;
+    }
+    let h = header(tree);
+    let decoder = TriangleDecoder::new(tree);
+    let finite = [
+        h.root_bounds.min,
+        h.root_bounds.max,
+        decoder.offset,
+        decoder.scale,
+    ];
+    if !finite.iter().all(|v| v.is_finite()) || h.block_id_bits > 32 {
+        return None;
+    }
+    let max_depth = (stack_size - 5) / 3;
+    let fits =
+        |offset: usize, size: usize| offset.checked_add(size).is_some_and(|e| e <= tree.len());
+    let mut used_nodes = std::collections::HashSet::new();
+    let mut blocks = Vec::new();
+    let mut stack = vec![(h.root_properties, 0)];
+    while let Some((properties, depth)) = stack.pop() {
+        let count = properties >> TRIANGLE_COUNT_SHIFT;
+        let offset = property_offset(properties);
+        if count == TRIANGLE_COUNT_MASK {
+            continue;
+        }
+        if count == 0 {
+            if depth > max_depth || !fits(offset, NODE_SIZE) || !used_nodes.insert(offset) {
+                return None;
+            }
+            stack.extend(node(tree, offset).1.map(|p| (p, depth + 1)));
+            continue;
+        }
+        let block_id = properties & OFFSET_MASK;
+        if count > MAX_TRIANGLES_PER_LEAF
+            || u64::from(block_id) >= 1u64 << h.block_id_bits
+            || !fits(offset, leaf_size(count, false))
+        {
+            return None;
+        }
+        let block_header = read_u32(tree, offset);
+        let vertices = offset + (((block_header & OFFSET_TO_VERTICES_MASK) as usize) << 2);
+        for index in 0..count as usize {
+            let quad = offset + TRIANGLE_BLOCK_HEADER_SIZE + TRIANGLE_BLOCK_SIZE * (index >> 2);
+            for v in 0..3 {
+                let vertex = tree[quad + 4 * v + (index & 3)] as usize;
+                if !fits(vertices + VERTEX_SIZE * vertex, VERTEX_SIZE) {
+                    return None;
+                }
+            }
+        }
+        let blocks_to_user_data = (block_header >> OFFSET_TO_VERTICES_BITS) as usize;
+        if blocks_to_user_data != 0
+            && !fits(
+                offset + TRIANGLE_BLOCK_HEADER_SIZE + TRIANGLE_BLOCK_SIZE * blocks_to_user_data,
+                4 * count as usize,
+            )
+        {
+            return None;
+        }
+        blocks.push((offset, count));
+    }
+    Some(blocks)
+}
+
 /// Quantization of the vertices the triangles use, to reject triangles that would collapse.
 pub(super) struct Quantizer {
     min: Vec3A,

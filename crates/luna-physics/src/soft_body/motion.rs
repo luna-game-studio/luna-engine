@@ -262,10 +262,16 @@ impl SoftBodyMotionProperties {
             inp.read(&mut r.rotation);
             inp.read(&mut r.angular_velocity);
         }
+        // Read as bits: NaN marks a vertex that was not skinned yet.
+        let mut read_bits = |v: &mut Vec3A| {
+            let mut bits = v.to_array().map(f32::to_bits);
+            inp.read(&mut bits);
+            *v = Vec3A::from_array(bits.map(f32::from_bits));
+        };
         for s in &mut self.skin_state {
-            inp.read(&mut s.previous_position);
-            inp.read(&mut s.position);
-            inp.read(&mut s.normal);
+            read_bits(&mut s.previous_position);
+            read_bits(&mut s.position);
+            read_bits(&mut s.normal);
         }
         for b in [&mut self.local_bounds, &mut self.local_predicted_bounds] {
             inp.read(&mut b.min);

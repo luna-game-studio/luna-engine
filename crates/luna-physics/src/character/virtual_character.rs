@@ -2500,7 +2500,8 @@ impl CharacterVirtual {
     }
 
     /// Reads what [`save_state`](Self::save_state) wrote. The inner body is not moved: restore
-    /// the world state too, or call `set_position`.
+    /// the world state too, or call `set_position`. A position outside the world, a rotation
+    /// that is not normalized or a negative time step fails the stream.
     pub fn restore_state(&mut self, inp: &mut dyn crate::stream::StreamIn) {
         self.base.restore_state(inp);
         inp.read(&mut self.position);
@@ -2512,5 +2513,11 @@ impl CharacterVirtual {
         // compares like with like.
         self.active_contacts.retain(|c| c.had_collision);
         inp.read(&mut self.active_contacts);
+        let valid = crate::serialize::fits(to_vec3a(self.position))
+            && self.rotation.is_normalized()
+            && self.last_delta_time >= 0.0;
+        if !valid {
+            inp.fail();
+        }
     }
 }

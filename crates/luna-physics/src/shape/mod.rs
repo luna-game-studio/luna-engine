@@ -23,7 +23,7 @@ mod rotated_translated;
 pub mod scale_helpers;
 mod scale_shape;
 mod scaled;
-mod serialize;
+pub(crate) mod serialize;
 mod soft_body_vertices;
 mod sphere;
 mod static_compound;

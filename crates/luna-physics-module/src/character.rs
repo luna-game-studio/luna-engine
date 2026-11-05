@@ -417,6 +417,9 @@ pub(crate) fn restore_states(physics: &mut Physics, recorder: &mut StateRecorder
         match &mut c.kind {
             Kind::Virtual(v) => {
                 v.restore_state(recorder);
+                if recorder.is_failed() {
+                    return false;
+                }
                 v.update_inner_body_transform(&mut physics.world);
             }
             Kind::Rigid(r) => r.restore_state(recorder),

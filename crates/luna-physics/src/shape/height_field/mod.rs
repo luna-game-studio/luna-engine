@@ -468,7 +468,8 @@ impl HeightFieldShape {
                     .leading_zeros();
             let out_count = n - 1;
             let mut indices = vec![0u8; out_count * out_count];
-            if shape.materials.len() > 1 {
+            // Without indices every cell uses the first material.
+            if shape.materials.len() > 1 && !settings.material_indices.is_empty() {
                 let in_count_min_1 = in_count - 1;
                 for y in 0..in_count_min_1.min(out_count) {
                     for x in 0..in_count_min_1.min(out_count) {
@@ -486,15 +487,76 @@ impl HeightFieldShape {
         self.sample_count / self.block_size
     }
 
-    fn allocate_buffers(&mut self) {
+    /// Lengths of the range blocks, height samples, active edges and material indices of a
+    /// field with collision.
+    fn buffer_sizes(&self) -> [u64; 4] {
         let num_blocks = self.num_blocks();
-        let max_stride = (num_blocks + 1) >> 1;
-        let n = self.sample_count as usize;
-        let range_blocks =
-            GRID_OFFSETS[max_level(num_blocks) as usize - 1] + max_stride * max_stride;
-        self.range_blocks = vec![RangeBlock::default(); range_blocks as usize];
-        self.height_samples = vec![0; (n * n * self.bits_per_sample as usize).div_ceil(8) + 2];
-        self.active_edges = vec![0; ((n - 1) * (n - 1) * 3).div_ceil(8) + 1];
+        let max_stride = u64::from((num_blocks + 1) >> 1);
+        let (n, cells) = (
+            u64::from(self.sample_count),
+            u64::from(self.sample_count - 1).pow(2),
+        );
+        let bits = u64::from(self.num_bits_per_material_index);
+        [
+            u64::from(GRID_OFFSETS[max_level(num_blocks) as usize - 1]) + max_stride * max_stride,
+            (n * n * u64::from(self.bits_per_sample)).div_ceil(8) + 2,
+            (cells * 3).div_ceil(8) + 1,
+            if bits == 0 {
+                0
+            } else {
+                (cells * bits).div_ceil(8) + 1
+            },
+        ]
+    }
+
+    fn allocate_buffers(&mut self) {
+        let [range_blocks, height_samples, active_edges, _] =
+            self.buffer_sizes().map(|n| n as usize);
+        self.range_blocks = vec![RangeBlock::default(); range_blocks];
+        self.height_samples = vec![0; height_samples];
+        self.active_edges = vec![0; active_edges];
+    }
+
+    /// True when a restored field's sizes, bit counts and buffers agree, so reading it stays
+    /// inside its buffers.
+    pub(in crate::shape) fn is_valid_layout(&self) -> bool {
+        let valid = (2..=8).contains(&self.block_size)
+            && self.sample_count.is_multiple_of(self.block_size)
+            && (2..=1 << NUM_BITS_XY).contains(&self.num_blocks())
+            && self.sub_shape_id_bits() <= SubShapeId::MAX_BITS
+            && (1..=MAX_BITS_PER_SAMPLE).contains(&self.bits_per_sample)
+            && self.num_bits_per_material_index <= 8
+            && self.offset.is_finite()
+            && self.scale.is_finite();
+        if !valid {
+            return false;
+        }
+        let lengths = [
+            self.range_blocks.len(),
+            self.height_samples.len(),
+            self.active_edges.len(),
+            self.material_indices.len(),
+        ]
+        .map(|n| n as u64);
+        if self.height_samples.is_empty() {
+            // A field without collision keeps no data at all.
+            lengths == [0; 4]
+        } else {
+            lengths == self.buffer_sizes()
+        }
+    }
+
+    /// The highest material index any cell uses.
+    pub(in crate::shape) fn max_material_index(&self) -> usize {
+        let n = self.sample_count - 1;
+        if self.material_indices.is_empty() {
+            return 0;
+        }
+        (0..n)
+            .flat_map(|y| (0..n).map(move |x| (x, y)))
+            .map(|(x, y)| self.material_index_at(x, y) as usize)
+            .max()
+            .unwrap_or(0)
     }
 
     fn sub_shape_id_bits(&self) -> u32 {

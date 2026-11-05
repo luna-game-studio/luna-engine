@@ -14,7 +14,8 @@ use crate::vehicle::{
     WheelSettingsWv, WheeledVehicleControllerSettings,
 };
 
-/// Distinct values for every field, so a field written or read in the wrong place shows.
+/// Distinct values for every field, so a field written or read in the wrong place shows. They
+/// are valid: directions are normalized, ratios and limits in range.
 struct Values(f32);
 
 impl Values {
@@ -22,8 +23,9 @@ impl Values {
         self.0 += 1.25;
         self.0
     }
+    /// A wheel index: every vehicle here has two wheels.
     fn i(&mut self) -> usize {
-        self.f() as usize
+        self.f() as usize % 2
     }
     fn v(&mut self) -> Vec3A {
         Vec3A::new(self.f(), -self.f(), self.f())
@@ -35,10 +37,10 @@ impl Values {
         WheelSettings {
             position: self.v(),
             suspension_force_point: self.v(),
-            suspension_direction: self.v(),
-            steering_axis: self.v(),
-            wheel_up: self.v(),
-            wheel_forward: self.v(),
+            suspension_direction: self.v().normalize(),
+            steering_axis: self.v().normalize(),
+            wheel_up: self.v().normalize(),
+            wheel_forward: self.v().normalize(),
             suspension_min_length: self.f(),
             suspension_max_length: self.f(),
             suspension_preload_length: self.f(),
@@ -70,8 +72,8 @@ impl Values {
             switch_time: self.f(),
             clutch_release_time: self.f(),
             switch_latency: self.f(),
-            shift_up_rpm: self.f(),
             shift_down_rpm: self.f(),
+            shift_up_rpm: self.f(),
             clutch_strength: self.f(),
         }
     }
@@ -84,9 +86,9 @@ impl Values {
                     left_wheel: Some(self.i()),
                     right_wheel: None,
                     differential_ratio: self.f(),
-                    left_right_split: self.f(),
+                    left_right_split: self.f() / 100.0,
                     limited_slip_ratio: self.f(),
-                    engine_torque_ratio: self.f(),
+                    engine_torque_ratio: 1.0,
                 },
                 VehicleDifferentialSettings::default(),
             ],
@@ -100,14 +102,14 @@ impl Values {
         VehicleConstraintSettings {
             common: ConstraintSettings {
                 enabled: false,
-                constraint_priority: self.i() as u32,
+                constraint_priority: self.f() as u32,
                 num_velocity_steps_override: 3,
                 num_position_steps_override: 5,
                 draw_constraint_size: self.f(),
                 user_data: 0xdead_beef_1234,
             },
-            up: self.v(),
-            forward: self.v(),
+            up: self.v().normalize(),
+            forward: self.v().normalize(),
             max_pitch_roll_angle: self.f(),
             wheels: Vec::new(),
             anti_roll_bars: vec![
@@ -123,7 +125,7 @@ impl Values {
     }
 }
 
-fn all_vehicles() -> Vec<VehicleConstraintSettings> {
+pub(crate) fn all_vehicles() -> Vec<VehicleConstraintSettings> {
     let mut x = Values(0.0);
     let wheeled = x.wheeled();
     let mut car = x.vehicle(Arc::new(wheeled.clone()));
@@ -132,7 +134,7 @@ fn all_vehicles() -> Vec<VehicleConstraintSettings> {
             base: x.wheel(),
             inertia: x.f(),
             angular_damping: x.f(),
-            max_steer_angle: x.f(),
+            max_steer_angle: x.f() / 100.0,
             longitudinal_friction: x.curve(),
             lateral_friction: x.curve(),
             max_brake_torque: x.f(),
@@ -173,7 +175,6 @@ fn all_vehicles() -> Vec<VehicleConstraintSettings> {
         };
         tank.wheels.push(w.into());
     }
-    tank.wheels.push(WheelSettingsKind::Base(x.wheel()));
     vec![car, bike, tank]
 }
 
@@ -231,6 +232,7 @@ fn restore_hover(
 fn a_registered_controller_type_round_trips_and_an_unknown_one_is_rejected() {
     let s = VehicleConstraintSettings {
         controller: Arc::new(HoverControllerSettings { lift: 9.5 }),
+        wheels: vec![WheelSettingsKind::Base(Values(0.0).wheel())],
         ..Default::default()
     };
     let mut out = Vec::new();
@@ -246,4 +248,59 @@ fn a_registered_controller_type_round_trips_and_an_unknown_one_is_rejected() {
     register_vehicle_controller_type::<HoverControllerSettings>(restore_hover);
     let r = VehicleConstraintSettings::restore_binary_state(&mut StreamReader::new(&out)).unwrap();
     assert_eq!(format!("{r:?}"), format!("{s:?}"));
+}
+
+fn restores(s: &VehicleConstraintSettings) -> bool {
+    let mut out = Vec::new();
+    s.save_binary_state(&mut out);
+    VehicleConstraintSettings::restore_binary_state(&mut StreamReader::new(&out)).is_ok()
+}
+
+#[test]
+fn wheel_indices_out_of_range_and_wheels_the_controller_cannot_drive_are_rejected() {
+    let [car, _, tank] = all_vehicles().try_into().unwrap();
+    assert!(restores(&car) && restores(&tank));
+
+    let mut bar = car.clone();
+    bar.anti_roll_bars[0].right_wheel = 2;
+    assert!(!restores(&bar));
+
+    let mut wheeled = Values(0.0).wheeled();
+    wheeled.differentials[0].left_wheel = Some(2);
+    let differential = VehicleConstraintSettings {
+        controller: Arc::new(wheeled),
+        ..car.clone()
+    };
+    assert!(!restores(&differential));
+
+    for (driven, wheel) in [(2, 0), (0, 2)] {
+        let mut x = Values(0.0);
+        let track = VehicleTrackSettings {
+            driven_wheel: driven,
+            wheels: vec![wheel, 1],
+            ..Default::default()
+        };
+        let tracked = TrackedVehicleControllerSettings {
+            engine: x.engine(),
+            transmission: x.transmission(),
+            tracks: [track.clone(), track],
+        };
+        let bad = VehicleConstraintSettings {
+            controller: Arc::new(tracked),
+            ..tank.clone()
+        };
+        assert!(!restores(&bad));
+    }
+
+    // A wheel that turns with no track.
+    let mut loose = tank.clone();
+    loose.wheels.push(tank.wheels[0].clone());
+    assert!(!restores(&loose));
+
+    let mut kinds = tank;
+    kinds.wheels.push(car.wheels[0].clone());
+    assert!(!restores(&kinds));
+    let mut none = car;
+    none.wheels.clear();
+    assert!(!restores(&none));
 }

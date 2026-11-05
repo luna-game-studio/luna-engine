@@ -3,10 +3,12 @@
 
 use super::ContactConstraintManager;
 use crate::body::BodyId;
+use crate::constraints::parts::MAX_RESTORED_LAMBDA;
 use crate::contact::SubShapeIdPair;
 use crate::contact::cache::{
     CachedBodyPair, CachedContactPoint, CachedManifold, INVALID_HANDLE, ManifoldCache,
 };
+use crate::serialize::fits;
 use crate::state::StateRecorderFilter;
 use crate::stream::{StreamIn, StreamOut};
 
@@ -60,7 +62,15 @@ fn read_manifold(inp: &mut dyn StreamIn) -> Option<CachedManifold> {
         inp.read(&mut p.position2);
         inp.read(&mut p.non_penetration_lambda);
     }
-    (!inp.is_failed()).then_some(m)
+    // The solver builds its axes from the normal.
+    let lambda = |l: f32| l.abs() <= MAX_RESTORED_LAMBDA;
+    let valid = m.contact_normal.is_normalized()
+        && m.friction_lambda.into_iter().all(lambda)
+        && lambda(m.angular_friction_lambda)
+        && m.points[..num_points as usize]
+            .iter()
+            .all(|p| fits(p.position1) && fits(p.position2) && lambda(p.non_penetration_lambda));
+    (!inp.is_failed() && valid).then_some(m)
 }
 
 /// Handles of the manifolds of a body pair.
@@ -127,6 +137,11 @@ impl ContactConstraintManager {
         }
     }
 
+    /// Drops what restores since the last part added to the cache.
+    pub(crate) fn discard_restored_contacts(&mut self) {
+        self.caches[self.write].clear();
+    }
+
     /// Reads what [`save_state`](Self::save_state) wrote into the cache. Parts restored one after
     /// another add up; the last part makes the result the cache the next step reads. Returns
     /// false on corrupt data.
@@ -156,7 +171,8 @@ impl ContactConstraintManager {
                     None => return false,
                 }
             }
-            if inp.is_failed() {
+            if inp.is_failed() || !pair.delta_rotation.is_normalized() || !fits(pair.delta_position)
+            {
                 return false;
             }
             if !keep(a, b) {

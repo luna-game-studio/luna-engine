@@ -34,6 +34,10 @@ os_class!(Skeleton = "Skeleton" {
     "mJoints": joints,
 } finish = |s| {
     s.calculate_parent_joint_indices();
+    // Poses, mappers and ragdolls walk the joints parents first.
+    if !s.are_joints_correctly_ordered() {
+        return Err(ObjectStreamError::new("Skeleton joints are not ordered parents first"));
+    }
     Ok(())
 };);
 
@@ -56,11 +60,16 @@ os_class!(AnimatedJoint = "SkeletalAnimation::AnimatedJoint" {
 os_class!(SkeletalAnimation = "SkeletalAnimation" {
     "mAnimatedJoints": animated_joints,
     "mIsLooping": is_looping,
-});
+} finish = |s| if s.is_valid() {
+    Ok(())
+} else {
+    Err(ObjectStreamError::new("Invalid animation keys"))
+};);
 
 os_class!(RagdollPart = "RagdollSettings::Part" [body] {
     "mToParent": to_parent,
-} new = RagdollPart { body: BodyCreationSettings::new_for_read(), to_parent: None };);
+} new = RagdollPart { body: BodyCreationSettings::new_for_read(), to_parent: None };
+finish = |s| s.body.validate().map_err(|e| ObjectStreamError::new(e.0)););
 
 os_class!(AdditionalConstraint = "RagdollSettings::AdditionalConstraint" {
     "mBodyIdx": body_idx as Int,
@@ -88,9 +97,9 @@ os_class!(RagdollSettings = "RagdollSettings" {
     }
     if s.additional_constraints
         .iter()
-        .any(|c| c.body_idx.iter().any(|&b| b >= s.parts.len()))
+        .any(|c| c.body_idx.iter().any(|&b| b >= s.parts.len()) || c.body_idx[0] == c.body_idx[1])
     {
-        return Err(ObjectStreamError::new("Ragdoll constraint body index out of range"));
+        return Err(ObjectStreamError::new("Ragdoll constraint needs two different parts in range"));
     }
     s.calculate_body_index_to_constraint_index();
     s.calculate_constraint_index_to_body_idx_pair();

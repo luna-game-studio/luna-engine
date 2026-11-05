@@ -220,6 +220,14 @@ impl StreamIn for StateRecorder {
     fn is_eof(&self) -> bool {
         self.read_pos >= self.data.len()
     }
+
+    fn requires_finite_floats(&self) -> bool {
+        true
+    }
+
+    fn fail(&mut self) {
+        self.failed = true;
+    }
 }
 
 #[cfg(test)]

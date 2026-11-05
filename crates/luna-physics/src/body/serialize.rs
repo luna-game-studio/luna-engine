@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use super::{AllowedDofs, BodyCreationSettings, MotionQuality, MotionType, OverrideMassProperties};
 use crate::layers::CollisionGroup;
-use crate::math::{Quat, RVec3};
+use crate::math::{Quat, RVec3, Vec3A, to_vec3a};
 use crate::serialize::{
     GroupFilterToIdMap, IdToGroupFilterMap, IdToMaterialMap, MaterialToIdMap, RestoreError,
-    enum_from, restore_group_filter_reference, save_group_filter_reference,
+    at_least, check, enum_from, fits, is_usable_inertia, is_valid_rotation,
+    restore_group_filter_reference, save_group_filter_reference,
 };
 use crate::shape::{
     EmptyShape, IdToShapeMap, MassProperties, ShapeToIdMap, restore_shape_with_children,
@@ -174,9 +175,76 @@ impl BodyCreationSettings {
         s.shape = restore_shape_with_children(inp, shapes, materials)?
             .ok_or_else(|| RestoreError::new("Body has no shape"))?;
         s.collision_group.group_filter = restore_group_filter_reference(inp, group_filters)?;
+        s.validate()?;
         Ok(s)
     }
+
+    /// Rejects settings a world cannot make a body from: values that are not finite, a rotation
+    /// that is not normalized, a velocity above its maximum, a position or shape outside the
+    /// broadphase, more solver steps than a body holds, a moving body with a shape that must be
+    /// static, or, for a body that can move, no degrees of freedom or no valid mass.
+    pub(crate) fn validate(&self) -> Result<(), RestoreError> {
+        let floats = [
+            self.friction,
+            self.restitution,
+            self.linear_damping,
+            self.angular_damping,
+            self.max_linear_velocity,
+            self.max_angular_velocity,
+            self.gravity_factor,
+            self.inertia_multiplier,
+        ];
+        let bounds = self.shape.local_bounds();
+        let mut valid = floats.iter().all(|f| f.is_finite())
+            && [
+                self.friction,
+                self.restitution,
+                self.linear_damping,
+                self.angular_damping,
+            ]
+            .iter()
+            .all(|&f| f >= 0.0)
+            && self.position.is_finite()
+            && fits(to_vec3a(self.position))
+            && is_valid_rotation(self.rotation)
+            && at_least(self.max_linear_velocity, 0.0)
+            && at_least(self.max_angular_velocity, 0.0)
+            && self.gravity_factor.abs() <= MAX_GRAVITY_FACTOR
+            && self.linear_velocity.length() <= self.max_linear_velocity
+            && self.angular_velocity.length() <= self.max_angular_velocity
+            && fits(bounds.min)
+            && fits(bounds.max)
+            && self.num_velocity_steps_override <= MAX_STEPS_OVERRIDE
+            && self.num_position_steps_override <= MAX_STEPS_OVERRIDE
+            && (self.motion_type == MotionType::Static || !self.shape.must_be_static())
+            // A swept shape needs an inner radius to measure its motion against.
+            && (self.motion_type != MotionType::Dynamic
+                || self.motion_quality != MotionQuality::LinearCast
+                || self.shape.inner_radius() > 0.0);
+        if valid && self.has_mass_properties() {
+            let mp = self.mass_properties();
+            let moves = self.allowed_dofs.translation_mask() != Vec3A::ZERO;
+            valid = self.allowed_dofs.0 & AllowedDofs::ALL.0 != 0
+                && is_usable_inertia(&mp.inertia)
+                && if moves {
+                    at_least(mp.mass, MIN_MASS)
+                } else {
+                    mp.mass.is_finite()
+                };
+        }
+        check(valid, "body creation settings")
+    }
 }
+
+/// Strongest gravity factor a restored body may have; stronger ones overflow its velocity in a
+/// step.
+pub(crate) const MAX_GRAVITY_FACTOR: f32 = 1.0e6;
+
+/// Lightest mass a restored body can move with; lighter ones overflow their velocities.
+const MIN_MASS: f32 = 1.0e-9;
+
+/// Most solver steps a body or constraint can ask for.
+pub(crate) const MAX_STEPS_OVERRIDE: u32 = 255;
 
 #[cfg(test)]
 mod tests {

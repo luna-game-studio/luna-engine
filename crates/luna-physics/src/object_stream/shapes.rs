@@ -393,6 +393,7 @@ fn create_shared(
         settings.create()
     }
     .map_err(|e| ObjectStreamError::new(format!("Shape cannot be created: {e}")))?;
+    crate::shape::serialize::check_restored(&*shape).map_err(|e| ObjectStreamError::new(e.0))?;
     created.insert(key, shape.clone());
     Ok(shape)
 }

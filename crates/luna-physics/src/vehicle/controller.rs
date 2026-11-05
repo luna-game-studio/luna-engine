@@ -21,6 +21,13 @@ pub trait VehicleControllerSettings: Any + Debug + Send + Sync {
 
     /// Writes the data the registered restore function reads back. Nothing by default.
     fn save_binary_state(&self, _out: &mut dyn StreamOut) {}
+
+    /// True when these settings can drive these wheels: the wheels are of the controller's
+    /// kind, every wheel index they hold is in range and their values are what the controller
+    /// requires. Restored vehicle settings that fail it are rejected. True by default.
+    fn can_drive(&self, _wheels: &[WheelSettingsKind]) -> bool {
+        true
+    }
 }
 
 /// Accelerates, brakes and steers a vehicle. The vehicle calls it from its step (with the

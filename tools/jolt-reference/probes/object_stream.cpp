@@ -624,7 +624,7 @@ static Ref<VehicleConstraintSettings> sWheeled(bool inMotorcycle)
 {
 	Ref<VehicleConstraintSettings> v = new VehicleConstraintSettings();
 	sVehicleCommon(*v);
-	for (int i = 0; i < 2; ++i)
+	for (int i = 0; i < 3; ++i)
 	{
 		WheelSettingsWV *w = new WheelSettingsWV();
 		sWheel(*w, i);
@@ -641,8 +641,6 @@ static Ref<VehicleConstraintSettings> sWheeled(bool inMotorcycle)
 		w->mMaxHandBrakeTorque = 3200.0f;
 		v->mWheels.push_back(w);
 	}
-	WheelSettings *plain = new WheelSettings();
-	v->mWheels.push_back(&sWheel(*plain, 2));
 	WheeledVehicleControllerSettings *c = inMotorcycle? new MotorcycleControllerSettings() : new WheeledVehicleControllerSettings();
 	sPowerTrain(c->mEngine, c->mTransmission);
 	c->mDifferentials.resize(1);
@@ -651,7 +649,7 @@ static Ref<VehicleConstraintSettings> sWheeled(bool inMotorcycle)
 	c->mDifferentials[0].mDifferentialRatio = 3.5f;
 	c->mDifferentials[0].mLeftRightSplit = 0.4f;
 	c->mDifferentials[0].mLimitedSlipRatio = 1.3f;
-	c->mDifferentials[0].mEngineTorqueRatio = 0.9f;
+	c->mDifferentials[0].mEngineTorqueRatio = 1.0f;
 	c->mDifferentialLimitedSlipRatio = 1.5f;
 	if (inMotorcycle)
 	{

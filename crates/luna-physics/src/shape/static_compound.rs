@@ -222,6 +222,45 @@ impl StaticCompoundShape {
     }
 }
 
+impl StaticCompoundShape {
+    /// True when the nodes form a tree from node 0 that `walk` can follow: every child is a
+    /// sub shape in range or a node no other node uses, and the tree is shallow enough for the
+    /// walk's stack.
+    pub(super) fn is_valid_tree(&self) -> bool {
+        // Each level leaves at most 3 more entries on the stack.
+        const MAX_DEPTH: usize = (STACK_SIZE - 4) / 3;
+        if self.nodes.is_empty() {
+            return false;
+        }
+        let mut used = vec![false; self.nodes.len()];
+        used[0] = true;
+        let mut stack = vec![(0usize, 0usize)];
+        while let Some((index, depth)) = stack.pop() {
+            if depth > MAX_DEPTH {
+                return false;
+            }
+            for p in self.nodes[index].properties {
+                if p == INVALID_NODE {
+                    continue;
+                }
+                if p & IS_SUBSHAPE != 0 {
+                    if (p ^ IS_SUBSHAPE) as usize >= self.compound.sub_shapes.len() {
+                        return false;
+                    }
+                    continue;
+                }
+                let child = p as usize;
+                if child >= self.nodes.len() || used[child] {
+                    return false;
+                }
+                used[child] = true;
+                stack.push((child, depth + 1));
+            }
+        }
+        true
+    }
+}
+
 impl WalkSubShapes for StaticCompoundShape {
     fn walk(&self, visitor: &mut dyn CompoundVisitor) {
         let mut node_stack = [0u32; STACK_SIZE];
