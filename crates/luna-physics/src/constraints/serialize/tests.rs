@@ -6,7 +6,8 @@ use crate::math::{Quat, RVec3, Vec3A};
 use crate::serialize::register_constraint_type;
 use crate::stream::StreamReader;
 
-/// Distinct values for every field, so a field written or read in the wrong place shows.
+/// Distinct values for every field, so a field written or read in the wrong place shows. They
+/// are valid: axes are normalized and perpendicular, angles and limits in range.
 struct Values(f32);
 
 impl Values {
@@ -19,6 +20,19 @@ impl Values {
     }
     fn r(&mut self) -> RVec3 {
         crate::math::to_rvec3(self.v())
+    }
+    /// A unit vector.
+    fn u(&mut self) -> Vec3A {
+        self.v().normalize()
+    }
+    /// Two perpendicular unit vectors.
+    fn frame(&mut self) -> (Vec3A, Vec3A) {
+        let a = self.u();
+        (a, a.any_orthonormal_vector())
+    }
+    /// An angle in (0, 3).
+    fn a(&mut self) -> f32 {
+        (self.f() % 300.0) * 0.01
     }
     fn common(&mut self) -> ConstraintSettings {
         ConstraintSettings {
@@ -48,12 +62,13 @@ impl Values {
     }
 }
 
-fn all_settings() -> Vec<AnyConstraintSettings> {
+pub(crate) fn all_settings() -> Vec<AnyConstraintSettings> {
     let mut x = Values(0.0);
     let local = ConstraintSpace::LocalToBodyCom;
     let mut path = PathConstraintPathHermite::new();
     path.add_point(Vec3A::ZERO, Vec3A::X, Vec3A::Y);
     path.add_point(Vec3A::new(2.0, 1.0, 0.0), Vec3A::X, Vec3A::Y);
+    let [fixed, hinge, slider, swing, six] = [(); 5].map(|_| [x.frame(), x.frame()]);
     vec![
         PointConstraintSettings {
             common: x.common(),
@@ -77,24 +92,24 @@ fn all_settings() -> Vec<AnyConstraintSettings> {
             space: local,
             auto_detect_point: true,
             point1: x.r(),
-            axis_x1: x.v(),
-            axis_y1: x.v(),
+            axis_x1: fixed[0].0,
+            axis_y1: fixed[0].1,
             point2: x.r(),
-            axis_x2: x.v(),
-            axis_y2: x.v(),
+            axis_x2: fixed[1].0,
+            axis_y2: fixed[1].1,
         }
         .into(),
         HingeConstraintSettings {
             common: x.common(),
             space: local,
             point1: x.r(),
-            hinge_axis1: x.v(),
-            normal_axis1: x.v(),
+            hinge_axis1: hinge[0].0,
+            normal_axis1: hinge[0].1,
             point2: x.r(),
-            hinge_axis2: x.v(),
-            normal_axis2: x.v(),
-            limits_min: -x.f(),
-            limits_max: x.f(),
+            hinge_axis2: hinge[1].0,
+            normal_axis2: hinge[1].1,
+            limits_min: -x.a(),
+            limits_max: x.a(),
             limits_spring_settings: x.spring(),
             max_friction_torque: x.f(),
             motor_settings: x.motor(),
@@ -105,11 +120,11 @@ fn all_settings() -> Vec<AnyConstraintSettings> {
             space: local,
             auto_detect_point: true,
             point1: x.r(),
-            slider_axis1: x.v(),
-            normal_axis1: x.v(),
+            slider_axis1: slider[0].0,
+            normal_axis1: slider[0].1,
             point2: x.r(),
-            slider_axis2: x.v(),
-            normal_axis2: x.v(),
+            slider_axis2: slider[1].0,
+            normal_axis2: slider[1].1,
             limits_min: -x.f(),
             limits_max: x.f(),
             limits_spring_settings: x.spring(),
@@ -121,26 +136,26 @@ fn all_settings() -> Vec<AnyConstraintSettings> {
             common: x.common(),
             space: local,
             point1: x.r(),
-            twist_axis1: x.v(),
+            twist_axis1: x.u(),
             point2: x.r(),
-            twist_axis2: x.v(),
-            half_cone_angle: x.f(),
+            twist_axis2: x.u(),
+            half_cone_angle: x.a(),
         }
         .into(),
         SwingTwistConstraintSettings {
             common: x.common(),
             space: local,
             position1: x.r(),
-            twist_axis1: x.v(),
-            plane_axis1: x.v(),
+            twist_axis1: swing[0].0,
+            plane_axis1: swing[0].1,
             position2: x.r(),
-            twist_axis2: x.v(),
-            plane_axis2: x.v(),
+            twist_axis2: swing[1].0,
+            plane_axis2: swing[1].1,
             swing_type: SwingType::Pyramid,
-            normal_half_cone_angle: x.f(),
-            plane_half_cone_angle: x.f(),
-            twist_min_angle: -x.f(),
-            twist_max_angle: x.f(),
+            normal_half_cone_angle: x.a(),
+            plane_half_cone_angle: x.a(),
+            twist_min_angle: -x.a(),
+            twist_max_angle: x.a(),
             max_friction_torque: x.f(),
             swing_motor_settings: x.motor(),
             twist_motor_settings: x.motor(),
@@ -150,11 +165,11 @@ fn all_settings() -> Vec<AnyConstraintSettings> {
             common: x.common(),
             space: local,
             position1: x.r(),
-            axis_x1: x.v(),
-            axis_y1: x.v(),
+            axis_x1: six[0].0,
+            axis_y1: six[0].1,
             position2: x.r(),
-            axis_x2: x.v(),
-            axis_y2: x.v(),
+            axis_x2: six[1].0,
+            axis_y2: six[1].1,
             max_friction: [(); 6].map(|_| x.f()),
             swing_type: SwingType::Pyramid,
             limit_min: [(); 6].map(|_| -x.f()),
@@ -178,16 +193,16 @@ fn all_settings() -> Vec<AnyConstraintSettings> {
         GearConstraintSettings {
             common: x.common(),
             space: local,
-            hinge_axis1: x.v(),
-            hinge_axis2: x.v(),
+            hinge_axis1: x.u(),
+            hinge_axis2: x.u(),
             ratio: x.f(),
         }
         .into(),
         RackAndPinionConstraintSettings {
             common: x.common(),
             space: local,
-            hinge_axis: x.v(),
-            slider_axis: x.v(),
+            hinge_axis: x.u(),
+            slider_axis: x.u(),
             ratio: x.f(),
         }
         .into(),
@@ -239,9 +254,9 @@ fn cut_off_or_unknown_constraint_settings_are_rejected() {
 
 /// Settings of a constraint type defined outside the built-in set.
 #[derive(Clone, Debug)]
-struct TetherSettings {
-    common: ConstraintSettings,
-    length: f32,
+pub(crate) struct TetherSettings {
+    pub common: ConstraintSettings,
+    pub length: f32,
 }
 
 impl TwoBodyConstraintSettings for TetherSettings {
@@ -271,7 +286,9 @@ impl UserConstraintSettings for TetherSettings {
     }
 }
 
-fn restore_tether(inp: &mut dyn StreamIn) -> Result<Box<dyn UserConstraintSettings>, RestoreError> {
+pub(crate) fn restore_tether(
+    inp: &mut dyn StreamIn,
+) -> Result<Box<dyn UserConstraintSettings>, RestoreError> {
     Ok(Box::new(TetherSettings {
         common: ConstraintSettings::default(),
         length: inp.read_value(),

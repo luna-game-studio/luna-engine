@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::read::{Input, eof};
+use super::read::{Input, eof, finite};
 use super::write::Output;
 use super::{DataType, ObjectStreamError, Result, Value};
 
@@ -36,11 +36,11 @@ impl<'a> BinaryIn<'a> {
     }
 
     fn f32(&mut self) -> Result<f32> {
-        self.bytes().map(f32::from_le_bytes)
+        finite(self.bytes().map(f32::from_le_bytes)?, f32::is_finite)
     }
 
     fn f64(&mut self) -> Result<f64> {
-        self.bytes().map(f64::from_le_bytes)
+        finite(self.bytes().map(f64::from_le_bytes)?, f64::is_finite)
     }
 
     fn floats<const N: usize>(&mut self) -> Result<[f32; N]> {

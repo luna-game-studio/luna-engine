@@ -151,6 +151,14 @@ fn constraints_cannot_be_created_on_soft_bodies() {
 }
 
 #[test]
+fn a_constraint_cannot_join_a_body_to_itself() {
+    let mut c = Ctx::default();
+    let body = sphere(&mut c, Vec3A::ZERO, 0.5);
+    let s = PointConstraintSettings::default();
+    assert!(c.w.create_constraint(&s, body, body).is_none());
+}
+
+#[test]
 fn an_awake_body_wakes_the_sleeping_body_it_is_jointed_to_and_a_disabled_joint_does_not() {
     for enabled in [true, false] {
         let mut c = Ctx::default();

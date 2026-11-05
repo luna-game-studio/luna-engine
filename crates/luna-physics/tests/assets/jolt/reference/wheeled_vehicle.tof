@@ -153,7 +153,7 @@ object WheelSettingsWV 00000003
   1600
   3200
 
-object WheelSettings 00000004
+object WheelSettingsWV 00000004
   0.200000003 0.200000003 0.300000012
   -1 0 -1.5
   0 -0.995037138 0.0995037183
@@ -169,6 +169,21 @@ object WheelSettings 00000004
   0.349999994
   0.200000003
   false
+  0.899999976
+  0.150000006
+  0.5
+    2
+        0
+        0
+        0.100000001
+        1.10000002
+    2
+        0
+        0
+        5
+        1.10000002
+  1600
+  3200
 
 declare WheeledVehicleControllerSettings 4
   mEngine instance VehicleEngineSettings 
@@ -236,5 +251,5 @@ object WheeledVehicleControllerSettings 00000005
       3.5
       0.400000006
       1.29999995
-      0.899999976
+      1
   1.5

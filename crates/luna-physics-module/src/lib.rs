@@ -878,17 +878,31 @@ pub fn save_state(world: &World) -> Result<Vec<u8>, String> {
 }
 
 /// Rolls the simulation back to a state from [`save_state`] and writes every body's pose and
-/// velocity into its entity. Fails, possibly halfway, when the data is cut off or names a body
-/// that no longer exists; bodies created since keep their state.
+/// velocity into its entity. Fails and changes nothing when the data is cut off, holds values
+/// the bodies and characters cannot take or names a body that no longer exists; bodies created
+/// since keep their state.
 pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
     if world.resource::<Physics>().is_none() {
         return Err("luna.physics is not running".into());
     }
     sync_in(world);
+    let backup = save_state(world)?;
     let mut physics = world.remove_resource::<Physics>().unwrap();
     let mut recorder = StateRecorder::from_data(data.to_vec());
     let ok = physics.world.restore_state(&mut recorder, None)
         && character::restore_states(&mut physics, &mut recorder);
+    if !ok {
+        // The world restore undoes itself; the characters are put back with it.
+        let mut recorder = StateRecorder::from_data(backup);
+        let restored = physics.world.restore_state(&mut recorder, None)
+            && character::restore_states(&mut physics, &mut recorder);
+        debug_assert!(restored, "the state saved before restoring restores");
+        world.insert_resource(physics);
+        return Err(
+            "the state does not match the bodies (cut off, corrupt, or a body was removed since)"
+                .into(),
+        );
+    }
     physics.kinematic_targets.clear();
     for &e in physics.entities.values() {
         physics.write_back(world, e);
@@ -896,11 +910,7 @@ pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
     objects::sync_out(world, &mut physics);
     physics.awake = physics.world.active_bodies().to_vec();
     world.insert_resource(physics);
-    if ok {
-        Ok(())
-    } else {
-        Err("the state does not match the bodies (cut off, or a body was removed since)".into())
-    }
+    Ok(())
 }
 
 /// The physics state saved into the World while `luna.physics` is disabled; enabling the module

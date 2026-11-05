@@ -2,7 +2,7 @@
 
 Resolves the map ticket "Cross-platform API". Evidence: `docs/research/rhi-vulkan-webgpu.md` §3.11. Requirement R1.3.
 
-Engine and game code reach the OS or browser only through `luna-platform`. The crate builds for native and `wasm32-unknown-unknown` with the same public API. It does not depend on `luna-ecs`; `luna-app` later wraps it in a module that copies `Input` and `Time` into World resources each frame.
+Engine and game code reach the OS or browser only through `luna-platform`. The crate builds for native and `wasm32-unknown-unknown` with the same public API. It does not depend on `luna-ecs`. The `luna` facade connects it to an App: `luna::run` drives the loop and `luna::step` inserts `Input` and `Time` as World resources each frame; `luna::PlatformModule` (`luna.platform`) exposes the platform as capabilities.
 
 ## Dependencies
 
@@ -63,7 +63,18 @@ Re-exports, so engine and game code never name winit for the common cases: `KeyC
 
 ## Time
 
-`Time { delta, elapsed, frame }` with `Duration`s, plus `delta_secs() -> f32`. `Time::new(start)` then `tick(now)` per frame: `delta = now - last`, `elapsed += delta`, `frame += 1`. Instants come from `luna_platform::Instant` (`web_time::Instant`). Tests drive `tick` with constructed instants. No delta clamping or fixed-step in v1; a fixed-update schedule belongs to `luna-app`.
+`Time { delta, elapsed, frame }` with `Duration`s, plus `delta_secs() -> f32`. `Time::new(start)` then `tick(now)` per frame: `delta = now - last`, `elapsed += delta`, `frame += 1`. Instants come from `luna_platform::Instant` (`web_time::Instant`). Tests drive `tick` with constructed instants. No delta clamping or fixed-step here; the physics module (`luna.physics`) runs its own fixed steps from `Time::delta`.
+
+## Capabilities
+
+`luna::PlatformModule` registers as `luna.platform`:
+
+| Id | Effects | Args | Returns |
+|---|---|---|---|
+| `platform.info` | read-only | — | `title`, `frame`, `delta_ms`, `elapsed_s`, `window` (`width`, `height`, `scale_factor`; null headless) |
+| `platform.input` | read-only | — | `keys` and `mouse_buttons` held (key code names such as `KeyW`), `cursor` (`[x, y]` or null), `wheel` |
+| `platform.set_title` | mutating | `title` | `title` |
+| `platform.exit` | destructive | — | `exiting`; inserts `AppExit`, the loop stops after the frame |
 
 ## Asset IO
 
@@ -104,4 +115,4 @@ Headless tests cover `Buttons`/`Input` transitions, `Time` stepping, asset path 
 
 ## Out of v1
 
-Gamepads, touch, IME/text input events beyond `window_event` passthrough, multiple windows, a fixed timestep, async native IO on a thread pool, hot asset reload, file writes and save data, web workers / wasm threads.
+Gamepads, touch, IME/text input events beyond `window_event` passthrough, multiple windows, async native IO on a thread pool, hot asset reload, file writes and save data, web workers / wasm threads.

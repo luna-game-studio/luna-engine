@@ -53,6 +53,18 @@ impl VehicleControllerSettings for MotorcycleControllerSettings {
     fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {
         out.write(self);
     }
+
+    fn can_drive(&self, wheels: &[WheelSettingsKind]) -> bool {
+        let lean = [
+            self.max_lean_angle,
+            self.lean_spring_constant,
+            self.lean_spring_damping,
+            self.lean_spring_integration_coefficient,
+            self.lean_spring_integration_coefficient_decay,
+            self.lean_smoothing_factor,
+        ];
+        lean.iter().all(|f| f.is_finite()) && self.wheeled.can_drive(wheels)
+    }
 }
 
 /// A [`WheeledVehicleController`] (through `Deref`) whose lean spring keeps the bike upright,

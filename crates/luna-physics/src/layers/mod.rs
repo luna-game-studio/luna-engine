@@ -375,7 +375,7 @@ impl ObjectVsBroadPhaseLayerFilter for ObjectVsBroadPhaseLayerFilterMask {
 }
 
 /// Decides whether two collision groups collide. Called on the first group that has a filter.
-pub trait GroupFilter: Send + Sync + Debug {
+pub trait GroupFilter: std::any::Any + Send + Sync + Debug {
     fn can_collide(&self, group1: &CollisionGroup, group2: &CollisionGroup) -> bool;
 
     /// Name the restore function is registered under (see `serialize`).
@@ -496,7 +496,11 @@ impl GroupFilter for GroupFilterTable {
         if !group1.same_filter(group2) || group1.sub_group_id == group2.sub_group_id {
             return false;
         }
-        self.is_collision_enabled(group1.sub_group_id, group2.sub_group_id)
+        // A sub group the table does not cover (a body made for a larger table) collides.
+        let n = self.num_sub_groups;
+        group1.sub_group_id >= n
+            || group2.sub_group_id >= n
+            || self.is_collision_enabled(group1.sub_group_id, group2.sub_group_id)
     }
 
     fn save_binary_state(&self, out: &mut dyn crate::stream::StreamOut) {

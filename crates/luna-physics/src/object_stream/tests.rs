@@ -604,6 +604,26 @@ fn damaged_streams_fail_without_panicking() {
     assert!(read_object::<RagdollSettings>(b"TOS 2.00 ").is_err());
 }
 
+#[test]
+fn streams_with_infinities_or_nans_are_rejected() {
+    use crate::shape::{BoxShapeSettings, ShapeSettings};
+    let settings: Arc<dyn ShapeSettings> = Arc::new(BoxShapeSettings::new(Vec3A::splat(0.5)));
+    let text = String::from_utf8(write_object(&settings, StreamType::Text).unwrap()).unwrap();
+    assert!(read_object::<Arc<dyn ShapeSettings>>(text.as_bytes()).is_ok());
+    for bad in ["nan", "inf", "1e39"] {
+        let damaged = text.replacen("0.5", bad, 1);
+        assert!(
+            read_object::<Arc<dyn ShapeSettings>>(damaged.as_bytes()).is_err(),
+            "{bad}"
+        );
+    }
+    let mut binary = write_object(&settings, StreamType::Binary).unwrap();
+    let half = 0.5f32.to_le_bytes();
+    let at = binary.windows(4).position(|w| w == half).unwrap();
+    binary[at..at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(read_object::<Arc<dyn ShapeSettings>>(&binary).is_err());
+}
+
 /// Writes luna's own streams into the directory in `LUNA_OBJECT_STREAM_DUMP`, for the reference
 /// engine to read back.
 #[test]
@@ -882,7 +902,7 @@ fn vehicles_written_by_the_reference_engine_read_and_write_back() {
     let wheeled: VehicleConstraintSettings = check_reference("wheeled_vehicle");
     assert_eq!(wheeled.max_pitch_roll_angle, 1.25);
     assert_eq!(wheeled.anti_roll_bars[0].stiffness, 500.0);
-    assert!(matches!(wheeled.wheels[2], WheelSettingsKind::Base(_)));
+    assert!(matches!(wheeled.wheels[2], WheelSettingsKind::Wheeled(_)));
     let WheelSettingsKind::Wheeled(w) = &wheeled.wheels[1] else {
         panic!("wheeled wheel expected");
     };

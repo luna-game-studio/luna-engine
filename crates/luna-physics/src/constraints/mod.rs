@@ -19,7 +19,7 @@ mod path;
 mod point;
 mod pulley;
 mod rack_and_pinion;
-mod serialize;
+pub(crate) mod serialize;
 mod six_dof;
 mod slider;
 mod spring;

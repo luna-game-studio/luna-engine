@@ -40,6 +40,9 @@ impl ShapeSettings for ScaledShapeSettings {
         if scale_helpers::is_zero_scale(self.scale) {
             return Err(ShapeError::new("Can't use zero scale!"));
         }
+        if !inner.is_valid_scale(self.scale) {
+            return Err(ShapeError::new("Invalid scale"));
+        }
         let mut shape = ScaledShape::new(inner, self.scale);
         shape.user_data = self.user_data;
         Ok(Arc::new(shape))

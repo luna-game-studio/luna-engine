@@ -318,9 +318,9 @@ impl RagdollSettings {
             }
             let body_idx: [u32; 2] = inp.read_value();
             let constraint = AnyConstraintSettings::restore_binary_state(inp)?;
-            if body_idx.iter().any(|&b| b as usize >= parts.len()) {
+            if body_idx.iter().any(|&b| b as usize >= parts.len()) || body_idx[0] == body_idx[1] {
                 return Err(RestoreError::new(
-                    "Ragdoll constraint body index out of range",
+                    "Ragdoll constraint needs two different parts in range",
                 ));
             }
             additional_constraints.push(AdditionalConstraint {

@@ -123,11 +123,13 @@ os_class!(GroupFilterTableAttributes = "GroupFilterTable" {
 impl OsObject for Arc<dyn GroupFilter> {
     fn to_object(&self, w: &mut WriteContext) -> Object {
         if self.type_name() != std::any::type_name::<GroupFilterTable>() {
-            w.fail(format!("Group filter {self:?} cannot be written"));
-            return Object {
-                class: "GroupFilter".into(),
-                fields: Fields::default(),
-            };
+            return super::GROUP_FILTERS.write(&**self, w).unwrap_or_else(|| {
+                w.fail(format!("Group filter {self:?} cannot be written"));
+                Object {
+                    class: "GroupFilter".into(),
+                    fields: Fields::default(),
+                }
+            });
         }
         let mut state = Vec::new();
         self.save_binary_state(&mut state);
@@ -141,7 +143,7 @@ impl OsObject for Arc<dyn GroupFilter> {
     }
     fn from_object(o: &Object, r: &mut ReadContext) -> Result<Option<Self>> {
         let Some(a) = GroupFilterTableAttributes::from_object(o, r)? else {
-            return Ok(None);
+            return super::GROUP_FILTERS.read(o, r);
         };
         let mut state = Vec::new();
         let out: &mut dyn StreamOut = &mut state;
@@ -266,7 +268,7 @@ os_class!(BodyCreationSettings = "BodyCreationSettings" {
     "mOverrideMassProperties": override_mass_properties,
     "mInertiaMultiplier": inertia_multiplier,
     "mMassPropertiesOverride": mass_properties_override,
-} new = shapeless_body(););
+} new = shapeless_body(); finish = |s| s.validate().map_err(|e| ObjectStreamError::new(e.0)););
 
 os_class!(Vertex = "SoftBodySharedSettings::Vertex" {
     "mPosition": position,
@@ -353,7 +355,11 @@ os_class!(SoftBodySharedSettings = "SoftBodySharedSettings" {
     "mRodStretchShearConstraints": rod_stretch_shear_constraints,
     "mRodBendTwistConstraints": rod_bend_twist_constraints,
     "mMaterials": materials,
-});
+} finish = |s| if s.is_valid() {
+    Ok(())
+} else {
+    Err(ObjectStreamError::new("Invalid soft body settings"))
+};);
 
 required_ref!(Arc<SoftBodySharedSettings>);
 
@@ -376,7 +382,8 @@ os_class!(SoftBodyCreationSettings = "SoftBodyCreationSettings" {
     "mMakeRotationIdentity": make_rotation_identity,
     "mAllowSleeping": allow_sleeping,
     "mFacesDoubleSided": faces_double_sided,
-} new = SoftBodyCreationSettings::new(Arc::default(), RVec3::ZERO, Quat::IDENTITY, 0););
+} new = SoftBodyCreationSettings::new(Arc::default(), RVec3::ZERO, Quat::IDENTITY, 0);
+finish = |s| s.validate().map_err(|e| ObjectStreamError::new(e.0)););
 
 os_class!(ConnectedConstraint = "PhysicsScene::ConnectedConstraint" {
     "mSettings": settings,

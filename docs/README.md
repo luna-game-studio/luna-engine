@@ -24,7 +24,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 | Virtual geometry runtime | [design/virtual-geometry-runtime.md](design/virtual-geometry-runtime.md) | `luna-renderer` |
 | MCP capability layer and doc query | [design/mcp.md](design/mcp.md) | `luna-mcp`, `luna-agent-link` |
 | C API and scripting readiness | [design/c-api.md](design/c-api.md) | `luna-capi` |
-| Physics (Jolt-modeled rigid bodies, ECS module) | [design/physics.md](design/physics.md) | `luna-physics`, `luna-physics-module` |
+| Physics (Jolt-modeled rigid bodies, ECS module) | [design/physics.md](design/physics.md) | `luna-physics`, `luna-physics-hair`, `luna-physics-module` |
 
 ## Decisions (ADRs)
 
@@ -34,7 +34,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 
 ## Research notes
 
-The evidence behind the designs, with primary-source citations: [ECS](research/ecs-archetype.md), [hot-plug modules](research/hot-plug-modules.md), [RHI over Vulkan and WebGPU](research/rhi-vulkan-webgpu.md), [virtual geometry](research/virtual-geometry.md), [MCP progressive disclosure](research/mcp-progressive-disclosure.md).
+The evidence behind the designs, with primary-source citations: [ECS](research/ecs-archetype.md), [hot-plug modules](research/hot-plug-modules.md), [RHI over Vulkan and WebGPU](research/rhi-vulkan-webgpu.md), [virtual geometry](research/virtual-geometry.md), [MCP progressive disclosure](research/mcp-progressive-disclosure.md), [Jolt architecture](research/jolt-architecture.md), [Jolt feature inventory](research/jolt-feature-inventory.md).
 
 ## For agents
 
@@ -45,4 +45,4 @@ Run the bridge with `cargo run -p luna-mcp`. It exposes four tools:
 3. `luna_invoke`: run a capability on the running engine.
 4. `luna_read_doc`: read a section of these documents.
 
-Capability ids are `<area>.<verb>`: `ecs.*`, `module.*`, `render.*`, `physics.*`, `platform.*`, `agent_link.*`, plus whatever hot modules add.
+Capability ids are `<area>.<verb>` or `<area>.<group>.<verb>` (`physics.constraint.create`): `ecs.*`, `module.*`, `render.*`, `physics.*`, `platform.*`, `agent_link.*`, plus whatever hot modules add.

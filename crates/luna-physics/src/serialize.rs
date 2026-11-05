@@ -11,10 +11,12 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, LazyLock, RwLock};
 
-use crate::constraints::{PathConstraintPath, PathConstraintPathHermite, UserConstraintSettings};
+use crate::constraints::{
+    HermitePoint, PathConstraintPath, PathConstraintPathHermite, UserConstraintSettings,
+};
 use crate::layers::{GroupFilter, GroupFilterTable};
 use crate::material::{MaterialRef, PhysicsMaterial, PhysicsMaterialSimple, default_material};
-use crate::math::Vec3A;
+use crate::math::{LARGE_FLOAT, Mat3A, Quat, Vec3A};
 use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::{
     MotorcycleControllerSettings, TrackedVehicleControllerSettings, VehicleControllerSettings,
@@ -264,8 +266,24 @@ fn restore_path_hermite(
         }
         path.add_point(position, tangent, normal);
     }
-    path.set_is_looping(inp.read_value());
+    let looping: bool = inp.read_value();
+    path.set_is_looping(looping);
+    check(
+        inp.is_failed() || is_valid_hermite_path(path.points(), looping),
+        "path",
+    )?;
     Ok(Arc::new(path))
+}
+
+/// True when a path through `points` can be evaluated: at least two points that fit the world,
+/// tangents and normals that can be normalized, and distinct ends when it loops.
+pub(crate) fn is_valid_hermite_path(points: &[HermitePoint], looping: bool) -> bool {
+    let usable = |v: Vec3A| v.is_finite() && v.length_squared() > 1.0e-12;
+    points.len() >= 2
+        && points
+            .iter()
+            .all(|p| fits(p.position) && usable(p.tangent) && usable(p.normal))
+        && !(looping && points.first().map(|p| p.position) == points.last().map(|p| p.position))
 }
 
 /// Registers the restore function of material type `M` (whose `save_binary_state` wrote the data).
@@ -439,6 +457,51 @@ pub(crate) fn read_bytes(inp: &mut dyn StreamIn) -> Vec<u8> {
         left -= n;
     }
     v
+}
+
+/// Largest coordinate a restored position, shape bound or center of mass may have, so a body
+/// made from them still fits the broadphase.
+pub(crate) const MAX_RESTORED_EXTENT: f32 = LARGE_FLOAT / 16.0;
+
+/// True when `v` is finite and within [`MAX_RESTORED_EXTENT`].
+pub(crate) fn fits(v: Vec3A) -> bool {
+    v.is_finite() && v.abs().max_element() <= MAX_RESTORED_EXTENT
+}
+
+/// A unit quaternion to the precision the solver asserts of the axes it rotates.
+pub(crate) fn is_valid_rotation(q: Quat) -> bool {
+    (q.length_squared() - 1.0).abs() <= 1.0e-5
+}
+
+/// True when a body can move with this inertia: it is finite, and when a body would invert it
+/// (it is not singular), the single precision inverse is accurate. An inaccurate inverse, as
+/// from a center of mass far outside the shape, makes velocities blow up.
+pub(crate) fn is_usable_inertia(inertia: &Mat3A) -> bool {
+    if !inertia.is_finite() {
+        return false;
+    }
+    let det = inertia.determinant();
+    if !det.is_finite() || det == 0.0 {
+        return true;
+    }
+    // The product in double precision measures the inverse, not the rounding of the product.
+    let to_f64 = |m: Mat3A| glam::DMat3::from_cols_array(&m.to_cols_array().map(f64::from));
+    let error = to_f64(*inertia) * to_f64(inertia.inverse()) - glam::DMat3::IDENTITY;
+    error.is_finite() && error.abs().to_cols_array().iter().all(|e| *e <= 1.0e-3)
+}
+
+/// True when `x` is finite and at least `min`.
+pub(crate) fn at_least(x: f32, min: f32) -> bool {
+    x.is_finite() && x >= min
+}
+
+/// `Ok` when `valid`, otherwise an error naming `what`.
+pub(crate) fn check(valid: bool, what: &str) -> Result<(), RestoreError> {
+    if valid {
+        Ok(())
+    } else {
+        Err(RestoreError::new(format!("Invalid {what}")))
+    }
 }
 
 /// The enum value with index `v` in `all`.

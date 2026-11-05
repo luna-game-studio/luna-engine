@@ -22,6 +22,16 @@ pub trait StreamIn {
     fn is_failed(&self) -> bool;
     /// True when everything has been read.
     fn is_eof(&self) -> bool;
+
+    /// True when every float the stream holds must be finite, as in recorded simulation state:
+    /// reading a float that is not then fails the stream. False by default.
+    fn requires_finite_floats(&self) -> bool {
+        false
+    }
+
+    /// Fails the stream because a value read from it is invalid. Streams that never require
+    /// finite floats need not support it.
+    fn fail(&mut self) {}
 }
 
 /// A value with a fixed binary form.
@@ -111,7 +121,26 @@ macro_rules! primitive {
         }
     )*};
 }
-primitive!(u8, u16, u32, u64, i8, i16, i32, i64, f32, f64);
+primitive!(u8, u16, u32, u64, i8, i16, i32, i64);
+
+macro_rules! float {
+    ($($t:ty),*) => {$(
+        impl StreamValue for $t {
+            fn write_to(&self, out: &mut dyn StreamOut) {
+                out.write_bytes(&self.to_le_bytes());
+            }
+            fn read_from(&mut self, inp: &mut dyn StreamIn) {
+                let mut b = self.to_le_bytes();
+                inp.read_bytes(&mut b);
+                *self = <$t>::from_le_bytes(b);
+                if !self.is_finite() && inp.requires_finite_floats() {
+                    inp.fail();
+                }
+            }
+        }
+    )*};
+}
+float!(f32, f64);
 
 impl StreamValue for bool {
     fn write_to(&self, out: &mut dyn StreamOut) {

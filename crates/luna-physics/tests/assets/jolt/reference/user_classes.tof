@@ -1,0 +1,271 @@
+TOS 1.00
+
+declare PhysicsScene 3
+  mBodies array instance BodyCreationSettings 
+  mConstraints array instance PhysicsScene::ConnectedConstraint 
+  mSoftBodies array instance SoftBodyCreationSettings 
+
+declare BodyCreationSettings 30
+  mPosition vec3
+  mRotation quat
+  mLinearVelocity vec3
+  mAngularVelocity vec3
+  mUserData uint64
+  mShape instance ShapeSettings 
+  mCollisionGroup instance CollisionGroup 
+  mObjectLayer uint32
+  mMotionType uint32
+  mAllowedDOFs uint32
+  mAllowDynamicOrKinematic bool
+  mIsSensor bool
+  mSensorDetectsStatic bool
+  mUseManifoldReduction bool
+  mApplyGyroscopicForce bool
+  mMotionQuality uint32
+  mEnhancedInternalEdgeRemoval bool
+  mAllowSleeping bool
+  mFriction float
+  mRestitution float
+  mLinearDamping float
+  mAngularDamping float
+  mMaxLinearVelocity float
+  mMaxAngularVelocity float
+  mGravityFactor float
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mOverrideMassProperties uint32
+  mInertiaMultiplier float
+  mMassPropertiesOverride instance MassProperties 
+
+declare PhysicsScene::ConnectedConstraint 3
+  mSettings instance TwoBodyConstraintSettings 
+  mBody1 uint32
+  mBody2 uint32
+
+declare SoftBodyCreationSettings 18
+  mSettings instance SoftBodySharedSettings 
+  mPosition vec3
+  mRotation quat
+  mUserData uint64
+  mObjectLayer uint32
+  mCollisionGroup instance CollisionGroup 
+  mNumIterations uint32
+  mLinearDamping float
+  mMaxLinearVelocity float
+  mRestitution float
+  mFriction float
+  mPressure float
+  mGravityFactor float
+  mVertexRadius float
+  mUpdatePosition bool
+  mMakeRotationIdentity bool
+  mAllowSleeping bool
+  mFacesDoubleSided bool
+
+declare ShapeSettings 1
+  mUserData uint64
+
+declare CollisionGroup 3
+  mGroupFilter instance GroupFilter 
+  mGroupID uint32
+  mSubGroupID uint32
+
+declare MassProperties 2
+  mMass float
+  mInertia mat44
+
+declare TwoBodyConstraintSettings 6
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+
+declare SoftBodySharedSettings 11
+  mVertices array instance SoftBodySharedSettings::Vertex 
+  mFaces array instance SoftBodySharedSettings::Face 
+  mEdgeConstraints array instance SoftBodySharedSettings::Edge 
+  mDihedralBendConstraints array instance SoftBodySharedSettings::DihedralBend 
+  mVolumeConstraints array instance SoftBodySharedSettings::Volume 
+  mSkinnedConstraints array instance SoftBodySharedSettings::Skinned 
+  mInvBindMatrices array instance SoftBodySharedSettings::InvBind 
+  mLRAConstraints array instance SoftBodySharedSettings::LRA 
+  mRodStretchShearConstraints array instance SoftBodySharedSettings::RodStretchShear 
+  mRodBendTwistConstraints array instance SoftBodySharedSettings::RodBendTwist 
+  mMaterials array instance PhysicsMaterial 
+
+declare GroupFilter 0
+
+declare SoftBodySharedSettings::Vertex 3
+  mPosition float3
+  mVelocity float3
+  mInvMass float
+
+declare SoftBodySharedSettings::Face 2
+  mVertex array uint32
+  mMaterialIndex uint32
+
+declare SoftBodySharedSettings::Edge 3
+  mVertex array uint32
+  mRestLength float
+  mCompliance float
+
+declare SoftBodySharedSettings::DihedralBend 3
+  mVertex array uint32
+  mCompliance float
+  mInitialAngle float
+
+declare SoftBodySharedSettings::Volume 3
+  mVertex array uint32
+  mSixRestVolume float
+  mCompliance float
+
+declare SoftBodySharedSettings::Skinned 5
+  mVertex uint32
+  mWeights array instance SoftBodySharedSettings::SkinWeight 
+  mMaxDistance float
+  mBackStopDistance float
+  mBackStopRadius float
+
+declare SoftBodySharedSettings::InvBind 2
+  mJointIndex uint32
+  mInvBind mat44
+
+declare SoftBodySharedSettings::LRA 2
+  mVertex array uint32
+  mMaxDistance float
+
+declare SoftBodySharedSettings::RodStretchShear 5
+  mVertex array uint32
+  mLength float
+  mInvMass float
+  mCompliance float
+  mBishop quat
+
+declare SoftBodySharedSettings::RodBendTwist 3
+  mRod array uint32
+  mCompliance float
+  mOmega0 quat
+
+declare PhysicsMaterial 0
+
+declare SoftBodySharedSettings::SkinWeight 2
+  mInvBindIndex uint32
+  mWeight float
+
+object PhysicsScene 00000001
+  2
+      0 1 0
+      0 0 0 1
+      0 0 0
+      0 0 0
+      0
+      00000002
+        00000003
+        0
+        0
+      0
+      2
+      63
+      false
+      false
+      false
+      true
+      false
+      0
+      false
+      true
+      0.200000003
+      0
+      0.0500000007
+      0.0500000007
+      500
+      47.1238899
+      1
+      0
+      0
+      0
+      1
+        0
+        0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+      2 1 0
+      0 0 0 1
+      0 0 0
+      0 0 0
+      0
+      00000004
+        00000003
+        1
+        0
+      0
+      2
+      63
+      false
+      false
+      false
+      true
+      false
+      0
+      false
+      true
+      0.200000003
+      0
+      0.0500000007
+      0.0500000007
+      500
+      47.1238899
+      1
+      0
+      0
+      0
+      1
+        0
+        0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  1
+      00000005
+      0
+      1
+  0
+
+declare SphereShapeSettings 4
+  mUserData uint64
+  mDensity float
+  mMaterial instance PhysicsMaterial 
+  mRadius float
+
+object SphereShapeSettings 00000002
+  0
+  1000
+  00000000
+  0.5
+
+declare TeamFilter 1
+  mNumTeams uint32
+
+object TeamFilter 00000003
+  4
+
+object SphereShapeSettings 00000004
+  0
+  1000
+  00000000
+  0.5
+
+declare TetherSettings 7
+  mEnabled bool
+  mDrawConstraintSize float
+  mConstraintPriority uint32
+  mNumVelocityStepsOverride uint32
+  mNumPositionStepsOverride uint32
+  mUserData uint64
+  mLength float
+
+object TetherSettings 00000005
+  true
+  1
+  4
+  0
+  0
+  7
+  2.5

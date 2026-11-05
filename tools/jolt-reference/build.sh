@@ -28,17 +28,20 @@ for v in "${variants[@]}"; do
 	results="$out/$v"
 	mkdir -p "$results"
 	if [ "$v" = double ]; then
-		probes=(object_stream)
+		probes=(object_stream user_classes)
 	else
 		probes=(mesh_stats stack_lean stack_sleep internal_edges joints vehicle_crosscheck
 			vehicle_samples soft_body_scenes buoyancy soft_body_settings ragdoll character hair
-			hair_preload scale_shape object_stream)
+			hair_preload scale_shape object_stream user_classes)
 	fi
 	for p in "${probes[@]}"; do
 		case "$p" in
 			object_stream)
 				mkdir -p "$results/object_stream"
 				"$build/$p" write "$results/object_stream" > "$results/$p.txt" ;;
+			user_classes)
+				mkdir -p "$results/object_stream"
+				"$build/$p" "$results/object_stream" ;;
 			ragdoll)
 				"$build/$p" > "$results/$p.txt"
 				for mode in fixed point cone; do "$build/$p" 0.5 "$mode" > "$results/$p-$mode.txt"; done ;;

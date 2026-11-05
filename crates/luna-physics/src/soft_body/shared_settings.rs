@@ -296,7 +296,7 @@ impl RodBendTwist {
     }
 }
 
-const ZERO_QUAT: Quat = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
+pub(super) const ZERO_QUAT: Quat = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
 
 /// End indices (exclusive) of each constraint kind in one update group.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

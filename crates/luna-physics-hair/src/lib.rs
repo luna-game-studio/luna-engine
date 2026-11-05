@@ -16,6 +16,7 @@ mod object_stream;
 mod settings;
 mod shaders;
 mod state;
+mod validate;
 
 pub use draw::{HairDrawSettings, RenderStrandColor};
 pub use gpu::SettingsBuffers;

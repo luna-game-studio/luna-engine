@@ -8,10 +8,11 @@ use luna_physics::constraints::{
     AnyConstraintSettings, Constraint, ConstraintSettings, TwoBodyConstraintSettings,
     UserConstraintSettings,
 };
+use luna_physics::layers::{CollisionGroup, GroupFilter};
 use luna_physics::material::PhysicsMaterial;
 use luna_physics::object_stream::{
-    StreamType, read_object, register_class, register_constraint, register_material,
-    register_shape_settings, write_object,
+    StreamType, read_object, register_class, register_constraint, register_group_filter,
+    register_material, register_shape_settings, write_object,
 };
 use luna_physics::scene::PhysicsScene;
 use luna_physics::shape::{CapsuleShape, ShapeResult, ShapeSettings, ShapeSubType};
@@ -201,5 +202,75 @@ fn registered_constraint_settings_stream_in_scenes() {
             .expect("the application's constraint settings");
         assert_eq!((tether.length, tether.common.constraint_priority), (2.5, 4));
         assert_eq!(write_object(&back, stream_type).unwrap(), data);
+    }
+}
+
+/// A group filter type of the application: bodies of the same team do not collide.
+#[derive(Debug, Default)]
+struct TeamFilter {
+    num_teams: u32,
+}
+
+impl GroupFilter for TeamFilter {
+    fn can_collide(&self, group1: &CollisionGroup, group2: &CollisionGroup) -> bool {
+        group1.group_id != group2.group_id
+    }
+}
+
+luna_physics::os_class!(TeamFilter = "TeamFilter" {
+    "mNumTeams": num_teams,
+});
+
+/// A reference file of this build's precision.
+fn reference(name: &str, ext: &str) -> Vec<u8> {
+    let precision = if cfg!(feature = "double-precision") {
+        ".double"
+    } else {
+        ""
+    };
+    let file = format!(
+        "{}/tests/assets/jolt/reference/{name}{precision}.{ext}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read(&file).unwrap_or_else(|e| panic!("{file}: {e}"))
+}
+
+#[test]
+fn application_classes_read_and_write_like_the_reference_engine() {
+    register_constraint::<TetherSettings>();
+    register_group_filter::<TeamFilter>();
+    for (ext, stream_type) in [("tof", StreamType::Text), ("bof", StreamType::Binary)] {
+        let expected = reference("user_classes", ext);
+        let scene: PhysicsScene = read_object(&expected).unwrap();
+        let AnyConstraintSettings::User(user) = &scene.constraints[0].settings else {
+            panic!("{:?}", scene.constraints[0].settings);
+        };
+        let tether = (user.as_ref() as &dyn std::any::Any)
+            .downcast_ref::<TetherSettings>()
+            .expect("the application's constraint settings");
+        assert_eq!(tether.length, 2.5);
+        assert_eq!(tether.common.constraint_priority, 4);
+        assert_eq!(tether.common.user_data, 7);
+        let groups: Vec<&CollisionGroup> =
+            scene.bodies.iter().map(|b| &b.collision_group).collect();
+        let filter = groups[0].group_filter.as_ref().unwrap();
+        assert!(Arc::ptr_eq(
+            filter,
+            groups[1].group_filter.as_ref().unwrap()
+        ));
+        let teams = (filter.as_ref() as &dyn std::any::Any)
+            .downcast_ref::<TeamFilter>()
+            .expect("the application's group filter");
+        assert_eq!(teams.num_teams, 4);
+        assert!(groups[0].can_collide(groups[1]));
+        assert!(!groups[0].can_collide(groups[0]));
+        let written = write_object(&scene, stream_type).unwrap();
+        if stream_type == StreamType::Text {
+            assert_eq!(
+                String::from_utf8_lossy(&written),
+                String::from_utf8_lossy(&expected)
+            );
+        }
+        assert!(written == expected, "{ext} differs");
     }
 }

@@ -322,6 +322,11 @@ impl VehicleTransmission {
 
     pub(crate) fn restore_state(&mut self, inp: &mut dyn StreamIn) {
         inp.read(&mut self.current_gear);
+        let gears = -(self.reverse_gear_ratios.len() as i64)..=self.gear_ratios.len() as i64;
+        if !gears.contains(&i64::from(self.current_gear)) {
+            self.current_gear = 0;
+            inp.fail();
+        }
         inp.read(&mut self.clutch_friction);
         inp.read(&mut self.gear_switch_time_left);
         inp.read(&mut self.clutch_release_time_left);

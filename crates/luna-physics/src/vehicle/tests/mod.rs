@@ -4,7 +4,7 @@
 mod constraint;
 mod crosscheck;
 mod samples;
-mod serialize;
+pub(crate) mod serialize;
 mod wheeled;
 
 use std::sync::Arc;

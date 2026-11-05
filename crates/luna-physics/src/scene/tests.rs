@@ -38,7 +38,7 @@ fn body(shape: &ShapeRef, p: Vec3A, motion_type: MotionType) -> BodyCreationSett
 
 /// A floor, a stack of boxes sharing one shape, a compound, a chain hanging from the world,
 /// bodies sharing a group filter and a soft cube.
-fn scene() -> PhysicsScene {
+pub(crate) fn scene() -> PhysicsScene {
     let mut scene = PhysicsScene::new();
     let floor: ShapeRef = Arc::new(BoxShape::new(Vec3A::new(20.0, 1.0, 20.0), 0.05));
     scene.add_body(body(&floor, Vec3A::new(0.0, -1.0, 0.0), MotionType::Static));
