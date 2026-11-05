@@ -264,3 +264,45 @@ fn a_reserved_entity_exists_only_once_commands_are_applied() {
     assert_eq!(world.get::<Pos>(e), Some(&Pos { x: 1.0 }));
     assert_eq!(world.get::<Pos>(other), Some(&Pos { x: 2.0 }));
 }
+
+#[test]
+fn an_empty_reserved_entity_is_live_once_commands_are_applied() {
+    let mut world = World::new();
+    let mut cmds = world.commands();
+    let e = cmds.spawn_empty();
+    assert!(!world.contains(e));
+    cmds.apply(&mut world);
+    assert!(world.contains(e));
+}
+
+#[test]
+fn commands_from_parallel_raw_chunks_apply_in_row_order() {
+    let mut world = World::new();
+    let score = world
+        .register_dynamic(ComponentDesc::opaque("script::Score", 4, 4))
+        .unwrap();
+    for i in 0..n(5_000) {
+        world.spawn_raw(&[(score, &i.to_ne_bytes())]).unwrap();
+    }
+    let mut q = world
+        .query_dynamic(QueryDesc {
+            terms: vec![Access::Read(score)],
+            ..Default::default()
+        })
+        .unwrap();
+    let step = n(5_000) / 5;
+    q.par_for_each_chunk_with_commands(&mut world, |cmds, chunk| {
+        let col = chunk.columns[0] as *const u32;
+        for r in 0..chunk.len {
+            let from = unsafe { *col.add(r) };
+            if from.is_multiple_of(step) {
+                cmds.spawn((Spawned { from },));
+            }
+        }
+    });
+    let mut order = Vec::new();
+    world
+        .query::<(&Spawned,)>()
+        .for_each(&mut world, |(s,)| order.push(s.from));
+    assert_eq!(order, (0..5).map(|i| i * step).collect::<Vec<_>>());
+}

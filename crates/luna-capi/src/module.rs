@@ -1,0 +1,426 @@
+//! Modules, C-owned modules (`luna_module_begin` / `luna_module_end`) and capabilities.
+
+use std::collections::HashMap;
+use std::ffi::{c_char, c_void};
+use std::sync::{Arc, Mutex};
+
+use luna_app::{
+    App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
+    ModuleManifest, ModuleState,
+};
+use luna_ecs::{QueryDesc, Stage, SystemId};
+use serde_json::{Value, json};
+
+use crate::ecs::{ChunkFn, system_fn};
+use crate::*;
+
+/// A pointer handed back to C callbacks untouched.
+#[derive(Clone, Copy)]
+pub(crate) struct UserData(pub *mut c_void);
+
+// SAFETY: the library never dereferences it; C promises it may be used from any thread.
+unsafe impl Send for UserData {}
+unsafe impl Sync for UserData {}
+
+impl UserData {
+    /// A method so closures capture the whole `UserData` (Send + Sync), not the raw field.
+    pub fn ptr(self) -> *mut c_void {
+        self.0
+    }
+}
+
+/// Collects the JSON result of a capability callback.
+pub struct LunaResult {
+    json: Option<String>,
+}
+
+/// Runs a capability: `args` is the JSON arguments (NUL-terminated, `args_len` excludes the NUL).
+/// Set the JSON result with `luna_result_set` and return `LUNA_OK`. On failure return an error
+/// status; text set with `luna_result_set` then becomes the error message. `app` may be used for
+/// any `luna_*` call during the callback.
+pub type LunaCapabilityFn = Option<
+    unsafe extern "C" fn(
+        user_data: *mut c_void,
+        app: *mut LunaApp,
+        args: *const c_char,
+        args_len: usize,
+        result: *mut LunaResult,
+    ) -> LunaStatus,
+>;
+
+type CapFn = unsafe extern "C" fn(
+    *mut c_void,
+    *mut LunaApp,
+    *const c_char,
+    usize,
+    *mut LunaResult,
+) -> LunaStatus;
+
+pub(crate) struct SystemReg {
+    pub id: u64,
+    pub name: String,
+    pub stage: Stage,
+    pub desc: QueryDesc,
+    pub cb: ChunkFn,
+    pub user: UserData,
+    pub parallel: bool,
+    /// The schedule's id while the module is enabled.
+    pub live: Option<SystemId>,
+}
+
+pub(crate) enum Reg {
+    System(SystemReg),
+    Capability {
+        desc: CapabilityDesc,
+        cb: CapFn,
+        user: UserData,
+    },
+}
+
+type Regs = Arc<Mutex<Vec<Reg>>>;
+
+/// C-side bookkeeping, kept as a World resource so it lives and dies with the App.
+#[derive(Default)]
+struct CState {
+    modules: HashMap<String, Regs>,
+    current: Option<String>,
+    next_system: u64,
+}
+
+fn state(app: &mut App) -> &mut CState {
+    if app.world.resource::<CState>().is_none() {
+        app.world.insert_resource(CState::default());
+    }
+    app.world.resource_mut::<CState>().unwrap()
+}
+
+/// A module whose systems and capabilities come from C; `load` registers them again.
+struct CModule {
+    name: String,
+    regs: Regs,
+}
+
+impl Module for CModule {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new(self.name.clone(), "0.0.0", &[])
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        for reg in self.regs.lock().unwrap().iter_mut() {
+            register(ctx, reg)?;
+        }
+        Ok(())
+    }
+}
+
+fn register(ctx: &mut ModuleContext, reg: &mut Reg) -> Result<(), ModuleError> {
+    match reg {
+        Reg::System(s) => {
+            let q = ctx
+                .world()
+                .query_dynamic(s.desc.clone())
+                .map_err(|e| ModuleError::Failed(e.to_string()))?;
+            let run = system_fn(q, s.cb, s.user, s.parallel);
+            s.live = Some(ctx.add_system(s.stage, s.name.clone(), run));
+            Ok(())
+        }
+        Reg::Capability { desc, cb, user } => {
+            let (cb, user) = (*cb, *user);
+            ctx.capability(desc.clone(), move |app, args| {
+                call_capability(cb, user, app, args)
+            })
+        }
+    }
+}
+
+fn call_capability(
+    cb: CapFn,
+    user: UserData,
+    app: &mut App,
+    args: Value,
+) -> Result<Value, CapError> {
+    let mut args = args.to_string();
+    let len = args.len();
+    args.push('\0');
+    let mut result = LunaResult { json: None };
+    let app = app as *mut App as *mut LunaApp;
+    // SAFETY: the callback gets valid pointers that outlive the call.
+    let status = unsafe { cb(user.0, app, args.as_ptr().cast(), len, &mut result) };
+    match (status, result.json) {
+        (LUNA_OK, None) => Ok(Value::Null),
+        (LUNA_OK, Some(j)) => serde_json::from_str(&j)
+            .map_err(|e| CapError::Failed(format!("capability result is not JSON: {e}"))),
+        (s, msg) => {
+            Err(CapError::Failed(msg.unwrap_or_else(|| {
+                format!("capability callback returned status {s}")
+            })))
+        }
+    }
+}
+
+/// Records a registration under the current C module and registers it now if the module is
+/// enabled.
+pub(crate) fn add_registration(app: &mut App, mut reg: Reg) -> Res {
+    let st = state(app);
+    let Some(name) = st.current.clone() else {
+        return err(
+            LUNA_ERR_FAILED,
+            "no module is open; call luna_module_begin first",
+        );
+    };
+    let regs = st.modules[&name].clone();
+    // A disabled module registers it when it is enabled again.
+    if app.module_state(&name) == Some(ModuleState::Enabled) {
+        app.with_module(&name, |ctx| register(ctx, &mut reg))??;
+    }
+    regs.lock().unwrap().push(reg);
+    Ok(())
+}
+
+pub(crate) fn next_system_id(app: &mut App) -> u64 {
+    let st = state(app);
+    st.next_system += 1;
+    st.next_system
+}
+
+pub(crate) fn remove_system(app: &mut App, id: u64) -> Res {
+    let regs: Vec<Regs> = state(app).modules.values().cloned().collect();
+    for regs in regs {
+        let mut regs = regs.lock().unwrap();
+        if let Some(i) = regs
+            .iter()
+            .position(|r| matches!(r, Reg::System(s) if s.id == id))
+        {
+            if let Reg::System(SystemReg {
+                live: Some(sid), ..
+            }) = regs.remove(i)
+            {
+                app.remove_system(sid);
+            }
+            return Ok(());
+        }
+    }
+    err(LUNA_ERR_NOT_FOUND, format!("no C system with id {id}"))
+}
+
+/// Writes `{"modules": [...]}` with every module's name, version, plugin, state and what it owns.
+///
+/// # Safety
+/// `app` must be a live App and `out` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_module_list(app: *mut LunaApp, out: *mut LunaBuf) -> LunaStatus {
+    guard(|| {
+        let list = self::app(app)?.invoke("module.list", json!({}))?;
+        put_json(out, &list)
+    })
+}
+
+/// Enables a disabled module (runs its `load`).
+///
+/// # Safety
+/// `app` must be a live App; `name` must point to `name_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_module_enable(
+    app: *mut LunaApp,
+    name: *const c_char,
+    name_len: usize,
+) -> LunaStatus {
+    guard(|| Ok(self::app(app)?.enable_module(text(name, name_len, "name")?)?))
+}
+
+/// Disables a module: removes its systems and capabilities, keeps World data.
+///
+/// # Safety
+/// `app` must be a live App; `name` must point to `name_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_module_disable(
+    app: *mut LunaApp,
+    name: *const c_char,
+    name_len: usize,
+) -> LunaStatus {
+    guard(|| Ok(self::app(app)?.disable_module(text(name, name_len, "name")?)?))
+}
+
+/// Opens the C module `name`, creating and enabling it if it does not exist. Systems and
+/// capabilities added until `luna_module_end` belong to it and are removed when it is disabled.
+/// Fails if a module is already open or `name` belongs to a module not created here.
+///
+/// # Safety
+/// `app` must be a live App; `name` must point to `name_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_module_begin(
+    app: *mut LunaApp,
+    name: *const c_char,
+    name_len: usize,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        let name = text(name, name_len, "name")?.to_string();
+        if let Some(open) = &state(app).current {
+            return err(
+                LUNA_ERR_FAILED,
+                format!("module `{open}` is still open; call luna_module_end first"),
+            );
+        }
+        if !state(app).modules.contains_key(&name) {
+            if app.module(&name).is_some() {
+                return err(
+                    LUNA_ERR_FAILED,
+                    format!("module `{name}` was not created through the C API"),
+                );
+            }
+            let regs = Regs::default();
+            app.add_module(CModule {
+                name: name.clone(),
+                regs: regs.clone(),
+            })?;
+            state(app).modules.insert(name.clone(), regs);
+        }
+        state(app).current = Some(name);
+        Ok(())
+    })
+}
+
+/// Closes the module opened by `luna_module_begin`.
+///
+/// # Safety
+/// `app` must be a live App.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_module_end(app: *mut LunaApp) -> LunaStatus {
+    guard(|| match state(self::app(app)?).current.take() {
+        Some(_) => Ok(()),
+        None => err(LUNA_ERR_FAILED, "no module is open"),
+    })
+}
+
+/// Runs a capability with JSON arguments (empty means `{}`) and writes its JSON result to `out`.
+///
+/// # Safety
+/// `app` must be a live App; `id` and `args` must point to their lengths in bytes; `out` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_capability_invoke(
+    app: *mut LunaApp,
+    id: *const c_char,
+    id_len: usize,
+    args: *const c_char,
+    args_len: usize,
+    out: *mut LunaBuf,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        let id = text(id, id_len, "id")?;
+        let result = app.invoke(id, json_arg(args, args_len, "args")?)?;
+        put_json(out, &result)
+    })
+}
+
+/// Writes the capability catalog `{version, capabilities: [descriptor]}` to `out`.
+///
+/// # Safety
+/// `app` must be a live App and `out` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_capability_catalog(
+    app: *mut LunaApp,
+    out: *mut LunaBuf,
+) -> LunaStatus {
+    guard(|| put_json(out, &self::app(app)?.catalog_json()))
+}
+
+/// Registers a capability served by `callback` under the open C module. `desc` is the descriptor
+/// JSON: `id` and `effects` (`read_only`, `mutating`, `destructive`) are required; `title`,
+/// `summary`, `description`, `keywords`, `input_schema`, `output_schema`, `idempotent`,
+/// `examples` (`[{args, note}]`) and `docs` are optional.
+///
+/// # Safety
+/// `app` must be a live App; `desc` must point to `desc_len` bytes; `callback` must stay callable
+/// with `user_data` from any thread while the capability is registered.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_capability_register(
+    app: *mut LunaApp,
+    desc: *const c_char,
+    desc_len: usize,
+    callback: LunaCapabilityFn,
+    user_data: *mut c_void,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        let desc = capability_desc(&json_arg(desc, desc_len, "desc")?)?;
+        let Some(cb) = callback else {
+            return err(LUNA_ERR_NULL, "`callback` is null");
+        };
+        add_registration(
+            app,
+            Reg::Capability {
+                desc,
+                cb,
+                user: UserData(user_data),
+            },
+        )
+    })
+}
+
+/// Sets the JSON result (or, on failure, the error message) of a capability callback.
+///
+/// # Safety
+/// `result` must be the pointer passed to the running callback; `json` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_result_set(
+    result: *mut LunaResult,
+    json: *const c_char,
+    len: usize,
+) -> LunaStatus {
+    guard(|| {
+        let s = text(json, len, "json")?.to_string();
+        non_null(result, "result")?.json = Some(s);
+        Ok(())
+    })
+}
+
+fn capability_desc(v: &Value) -> Res<CapabilityDesc> {
+    let bad = |m: &str| err(LUNA_ERR_INVALID, format!("capability descriptor: {m}"));
+    let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let strings = |k: &str| -> Vec<String> {
+        let items = v.get(k).and_then(Value::as_array).into_iter().flatten();
+        items
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect()
+    };
+    let Some(id) = s("id") else {
+        return bad("`id` must be a string");
+    };
+    let effects = match s("effects").as_deref() {
+        Some("read_only") => Effects::ReadOnly,
+        Some("mutating") => Effects::Mutating,
+        Some("destructive") => Effects::Destructive,
+        _ => return bad("`effects` must be read_only, mutating or destructive"),
+    };
+    let base = CapabilityDesc::new(id, effects);
+    let examples = v
+        .get("examples")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    Ok(CapabilityDesc {
+        title: s("title").unwrap_or_default(),
+        summary: s("summary").unwrap_or_default(),
+        description: s("description").unwrap_or_default(),
+        keywords: strings("keywords"),
+        input_schema: v
+            .get("input_schema")
+            .cloned()
+            .unwrap_or(base.input_schema.clone()),
+        output_schema: v.get("output_schema").filter(|o| !o.is_null()).cloned(),
+        idempotent: v
+            .get("idempotent")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        examples: examples
+            .map(|e| {
+                let note = e.get("note").and_then(Value::as_str).unwrap_or_default();
+                Example::new(e.get("args").cloned().unwrap_or(json!({})), note)
+            })
+            .collect(),
+        docs: strings("docs"),
+        ..base
+    })
+}
