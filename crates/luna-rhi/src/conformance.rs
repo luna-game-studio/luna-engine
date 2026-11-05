@@ -39,6 +39,18 @@ pub const ALL: &[(&str, Check)] = &[
         "dynamic_offset_selects_uniform_slice",
         dynamic_offset_selects_uniform_slice,
     ),
+    (
+        "binding_array_indexes_storage_buffers_non_uniformly",
+        binding_array_indexes_storage_buffers_non_uniformly,
+    ),
+    (
+        "binding_array_samples_textures_non_uniformly",
+        binding_array_samples_textures_non_uniformly,
+    ),
+    (
+        "update_bind_group_changes_the_next_submit",
+        update_bind_group_changes_the_next_submit,
+    ),
 ];
 
 fn bytes(words: &[u32]) -> Vec<u8> {
@@ -66,6 +78,7 @@ fn storage(binding: u32, visibility: ShaderStages, read_only: bool) -> BindGroup
             read_only,
             dynamic_offset: false,
         },
+        count: None,
     }
 }
 
@@ -655,6 +668,7 @@ fn texel_reader(
                 sample_type: SampleType::Float,
                 dimension: ViewDimension::D2,
             },
+            count: None,
         },
         storage(1, ShaderStages::COMPUTE, false),
     ];
@@ -854,6 +868,7 @@ pub fn dynamic_offset_selects_uniform_slice(device: &mut Device) {
             kind: BindingKind::UniformBuffer {
                 dynamic_offset: true,
             },
+            count: None,
         },
         storage(1, ShaderStages::COMPUTE, false),
     ];
@@ -913,4 +928,297 @@ pub fn dynamic_offset_selects_uniform_slice(device: &mut Device) {
     device.submit(&list).unwrap();
 
     assert_eq!(words(&device.read_buffer(out, 0, 4).unwrap()), [42]);
+}
+
+fn bindless_unsupported(device: &Device, check: &str) -> bool {
+    let missing = !device.capabilities().bindless;
+    if missing {
+        println!("skipping {check}: no bindless capability");
+    }
+    missing
+}
+
+fn array_entry(binding: u32, kind: BindingKind, count: u32) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        kind,
+        count: std::num::NonZeroU32::new(count),
+    }
+}
+
+/// A compute pipeline over one bind group layout, and that layout.
+fn compute_over(
+    device: &mut Device,
+    entries: &[BindGroupLayoutEntry],
+    wgsl: &str,
+) -> (ComputePipelineHandle, BindGroupLayoutHandle) {
+    let bgl = device.create_bind_group_layout(entries).unwrap();
+    let layout = device.create_pipeline_layout(&[bgl]).unwrap();
+    let shader = device.create_shader(wgsl).unwrap();
+    let pipeline = device
+        .create_compute_pipeline(&ComputePipelineDesc {
+            layout,
+            compute: ShaderEntry::new(shader, "main"),
+        })
+        .unwrap();
+    (pipeline, bgl)
+}
+
+/// Runs one workgroup of `pipeline` and returns the first `n` words of `out`.
+fn run_into(
+    device: &mut Device,
+    pipeline: ComputePipelineHandle,
+    group: BindGroupHandle,
+    out: BufferHandle,
+    n: u64,
+) -> Vec<u32> {
+    let mut list = CommandList::new();
+    dispatch_once(&mut list, pipeline, group);
+    list.push(Command::Barrier {
+        buffers: vec![BufferBarrier {
+            buffer: out,
+            before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+            after: ResourceState::CopySrc,
+        }],
+        textures: vec![],
+    });
+    device.submit(&list).unwrap();
+    words(&device.read_buffer(out, 0, n * 4).unwrap())
+}
+
+/// A storage buffer holding `words`.
+fn filled(device: &mut Device, data: &[u32]) -> BufferHandle {
+    let b = buffer(
+        device,
+        data.len() as u64 * 4,
+        BufferUsage::STORAGE | BufferUsage::COPY_DST,
+    );
+    device.write_buffer(b, 0, &bytes(data)).unwrap();
+    b
+}
+
+const BUFFER_INDICES: [u32; 16] = [3, 0, 2, 1, 1, 1, 0, 3, 2, 3, 3, 0, 0, 2, 1, 2];
+
+/// Four buffers in slots 0..4 of an 8-slot storage buffer array (buffer `s` holds
+/// `100 * s + 0..4`), read by invocation `i` at slot `idx[i]`, element `i % 4`.
+struct BufferArrayRig {
+    pipeline: ComputePipelineHandle,
+    group: BindGroupHandle,
+    indices: BufferHandle,
+    out: BufferHandle,
+}
+
+impl BufferArrayRig {
+    fn new(device: &mut Device) -> Self {
+        let read_only = BindingKind::StorageBuffer {
+            read_only: true,
+            dynamic_offset: false,
+        };
+        let entries = [
+            array_entry(0, read_only, 8),
+            storage(1, ShaderStages::COMPUTE, true),
+            storage(2, ShaderStages::COMPUTE, false),
+        ];
+        let (pipeline, bgl) = compute_over(
+            device,
+            &entries,
+            "enable wgpu_binding_array;
+             struct Data { v: array<u32, 4> }
+             @group(0) @binding(0) var<storage, read> data: binding_array<Data, 8>;
+             @group(0) @binding(1) var<storage, read> idx: array<u32, 16>;
+             @group(0) @binding(2) var<storage, read_write> out: array<u32, 16>;
+             @compute @workgroup_size(16) fn main(@builtin(local_invocation_index) i: u32) {
+                 out[i] = data[idx[i]].v[i % 4u];
+             }",
+        );
+        let sources: Vec<_> = (0..4)
+            .map(|s| {
+                BufferBinding::whole(filled(
+                    device,
+                    &[100 * s, 100 * s + 1, 100 * s + 2, 100 * s + 3],
+                ))
+            })
+            .collect();
+        let indices = filled(device, &BUFFER_INDICES);
+        let out = buffer(device, 64, BufferUsage::STORAGE | BufferUsage::COPY_SRC);
+        let group = device
+            .create_bind_group(&BindGroupDesc {
+                layout: bgl,
+                entries: vec![
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::BufferArray(sources),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::whole(indices),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::whole(out),
+                    },
+                ],
+            })
+            .unwrap();
+        BufferArrayRig {
+            pipeline,
+            group,
+            indices,
+            out,
+        }
+    }
+
+    fn run(&self, device: &mut Device) -> Vec<u32> {
+        run_into(device, self.pipeline, self.group, self.out, 16)
+    }
+}
+
+/// A storage buffer binding array, partially bound, indexed with per-invocation slots read
+/// from a buffer.
+pub fn binding_array_indexes_storage_buffers_non_uniformly(device: &mut Device) {
+    if bindless_unsupported(
+        device,
+        "binding_array_indexes_storage_buffers_non_uniformly",
+    ) {
+        return;
+    }
+    let rig = BufferArrayRig::new(device);
+    let expected: Vec<u32> = (0..16)
+        .map(|i| 100 * BUFFER_INDICES[i as usize] + i % 4)
+        .collect();
+    assert_eq!(rig.run(device), expected);
+}
+
+/// `update_bind_group` between two submits replaces a bound slot and fills an unbound one;
+/// the second submit reads the new buffers.
+pub fn update_bind_group_changes_the_next_submit(device: &mut Device) {
+    if bindless_unsupported(device, "update_bind_group_changes_the_next_submit") {
+        return;
+    }
+    let rig = BufferArrayRig::new(device);
+    assert_eq!(rig.run(device)[..4], [300, 1, 202, 103]);
+
+    let replaced = filled(device, &[900, 901, 902, 903]);
+    let added = filled(device, &[500, 501, 502, 503]);
+    device
+        .update_bind_group(
+            rig.group,
+            &[
+                BindGroupWrite {
+                    binding: 0,
+                    array_index: 1,
+                    resource: BindingResource::whole(replaced),
+                },
+                BindGroupWrite {
+                    binding: 0,
+                    array_index: 5,
+                    resource: BindingResource::BufferArray(vec![BufferBinding::whole(added)]),
+                },
+            ],
+        )
+        .unwrap();
+    device.write_buffer(rig.indices, 0, &bytes(&[5])).unwrap();
+    assert_eq!(rig.run(device)[..4], [500, 1, 202, 903]);
+}
+
+/// A sampled texture binding array and a sampler binding array, sampled with per-invocation
+/// texture slots read from a buffer.
+pub fn binding_array_samples_textures_non_uniformly(device: &mut Device) {
+    if bindless_unsupported(device, "binding_array_samples_textures_non_uniformly") {
+        return;
+    }
+    let colors = [[10u8, 20, 30, 255], [40, 50, 60, 255], [70, 80, 90, 255]];
+    let mut views = Vec::new();
+    let mut barriers = Vec::new();
+    for color in colors {
+        let texture = device
+            .create_texture(&TextureDesc::d2(
+                TextureFormat::Rgba8Unorm,
+                1,
+                1,
+                TextureUsage::COPY_DST | TextureUsage::SAMPLED,
+            ))
+            .unwrap();
+        let region = TextureRegion {
+            texture,
+            mip: 0,
+            origin: [0; 3],
+            size: [1, 1, 1],
+        };
+        device.write_texture(region, &color, 4).unwrap();
+        views.push(
+            device
+                .create_texture_view(&TextureViewDesc::whole(texture))
+                .unwrap(),
+        );
+        barriers.push(TextureBarrier {
+            texture,
+            range: TextureRange::ALL,
+            before: ResourceState::CopyDst,
+            after: ResourceState::ShaderRead(ShaderStages::COMPUTE),
+        });
+    }
+    let sampler = device.create_sampler(&SamplerDesc::default()).unwrap();
+    let texture = BindingKind::SampledTexture {
+        sample_type: SampleType::Float,
+        dimension: ViewDimension::D2,
+    };
+    let entries = [
+        array_entry(0, texture, 4),
+        array_entry(1, BindingKind::Sampler(SamplerKind::Filtering), 2),
+        storage(2, ShaderStages::COMPUTE, true),
+        storage(3, ShaderStages::COMPUTE, false),
+    ];
+    let (pipeline, bgl) = compute_over(
+        device,
+        &entries,
+        "enable wgpu_binding_array;
+         @group(0) @binding(0) var textures: binding_array<texture_2d<f32>, 4>;
+         @group(0) @binding(1) var samplers: binding_array<sampler, 2>;
+         @group(0) @binding(2) var<storage, read> idx: array<u32, 8>;
+         @group(0) @binding(3) var<storage, read_write> out: array<u32, 8>;
+         @compute @workgroup_size(8) fn main(@builtin(local_invocation_index) i: u32) {
+             let texel = textureSampleLevel(textures[idx[i]], samplers[0], vec2f(0.5), 0.0);
+             out[i] = pack4x8unorm(texel);
+         }",
+    );
+    let indices = [2, 0, 1, 1, 0, 2, 2, 0];
+    let idx = filled(device, &indices);
+    let out = buffer(device, 32, BufferUsage::STORAGE | BufferUsage::COPY_SRC);
+    let group = device
+        .create_bind_group(&BindGroupDesc {
+            layout: bgl,
+            entries: vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureViewArray(views),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::SamplerArray(vec![sampler]),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::whole(idx),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::whole(out),
+                },
+            ],
+        })
+        .unwrap();
+    device
+        .submit(CommandList::new().push(Command::Barrier {
+            buffers: vec![],
+            textures: barriers,
+        }))
+        .unwrap();
+
+    let expected: Vec<u32> = indices
+        .iter()
+        .map(|&s| u32::from_le_bytes(colors[s as usize]))
+        .collect();
+    assert_eq!(run_into(device, pipeline, group, out, 8), expected);
 }

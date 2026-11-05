@@ -217,6 +217,7 @@ fn layout(
             binding: i as u32,
             visibility: stages,
             kind,
+            count: None,
         })
         .collect();
     device.create_bind_group_layout(&entries)
@@ -1474,9 +1475,9 @@ fn bind(
     let entries = resources
         .iter()
         .enumerate()
-        .map(|(i, &resource)| BindGroupEntry {
+        .map(|(i, resource)| BindGroupEntry {
             binding: i as u32,
-            resource,
+            resource: resource.clone(),
         })
         .collect();
     ctx.bind_group(&BindGroupDesc { layout, entries })

@@ -29,6 +29,9 @@ fn invalid(msg: impl Into<String>) -> RhiError {
 
 /// Sets allocated per descriptor pool; a layout gets another pool when its pool is full.
 const SETS_PER_POOL: u32 = 64;
+/// The same for layouts with binding arrays, whose sets are large and few.
+// shortcut: pools of freed bindless sets are not reused, fine while such groups are long-lived.
+const ARRAY_SETS_PER_POOL: u32 = 1;
 
 struct Buffer {
     raw: vk::Buffer,
@@ -180,6 +183,22 @@ struct BindGroupLayout {
 struct BindGroup {
     set: vk::DescriptorSet,
     pool: vk::DescriptorPool,
+    /// The layout's entries, to validate updates.
+    entries: Vec<BindGroupLayoutEntry>,
+}
+
+/// Descriptor infos for consecutive slots of one binding.
+enum Infos {
+    Buffers(Vec<vk::DescriptorBufferInfo>),
+    Images(Vec<vk::DescriptorImageInfo>),
+}
+
+/// One `vkUpdateDescriptorSets` write before it points at its infos.
+struct Write {
+    binding: u32,
+    first: u32,
+    ty: vk::DescriptorType,
+    infos: Infos,
 }
 
 struct Pipeline {
@@ -551,6 +570,18 @@ impl VulkanBackend {
             );
             n.set(N::TEXTURE_INT64_ATOMIC, caps.image_int64_atomics);
             n.set(N::SHADER_FLOAT16, caps.shader_f16);
+            n.set(
+                N::TEXTURE_AND_SAMPLER_BINDING_ARRAY
+                    | N::STORAGE_TEXTURE_BINDING_ARRAY
+                    | N::STORAGE_BUFFER_BINDING_ARRAY
+                    | N::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+                    | N::STORAGE_BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING,
+                caps.bindless,
+            );
+            n.set(
+                N::STORAGE_TEXTURE_BINDING_ARRAY_NON_UNIFORM_INDEXING,
+                caps.bindless && on(found.v12.shader_storage_image_array_non_uniform_indexing),
+            );
             n
         };
 
@@ -635,9 +666,12 @@ impl VulkanBackend {
         f: &Features,
     ) -> Capabilities {
         let on = |b: vk::Bool32| b == vk::TRUE;
+        let mut v12 = vk::PhysicalDeviceVulkan12Properties::default();
         let mut v13 = vk::PhysicalDeviceVulkan13Properties::default();
         let props = {
-            let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut v13);
+            let mut p2 = vk::PhysicalDeviceProperties2::default()
+                .push_next(&mut v12)
+                .push_next(&mut v13);
             unsafe { instance.get_physical_device_properties2(physical, &mut p2) };
             p2.properties
         };
@@ -645,14 +679,14 @@ impl VulkanBackend {
         let l = props.limits;
         let timestamps = families[queue_family as usize].timestamp_valid_bits > 0
             && on(l.timestamp_compute_and_graphics);
+        let bindless = Self::has_bindless(f);
+        let array_limit = |n: u32| if bindless { n } else { 0 };
         Capabilities {
             multi_draw_indirect: on(f.core.multi_draw_indirect),
             draw_indirect_count: on(f.v12.draw_indirect_count),
             indirect_first_instance: on(f.core.draw_indirect_first_instance),
             immediate_size: l.max_push_constants_size,
-            bindless: on(f.v12.descriptor_indexing)
-                && on(f.v12.runtime_descriptor_array)
-                && on(f.v12.descriptor_binding_partially_bound),
+            bindless,
             subgroups: Some(SubgroupSize {
                 min: v13.min_subgroup_size,
                 max: v13.max_subgroup_size,
@@ -690,6 +724,15 @@ impl VulkanBackend {
                     .unwrap(),
                 max_texture_dimension_2d: l.max_image_dimension2_d,
                 max_color_attachments: l.max_color_attachments,
+                max_binding_array_elements: array_limit(
+                    v12.max_per_stage_descriptor_update_after_bind_storage_buffers
+                        .min(v12.max_per_stage_descriptor_update_after_bind_sampled_images)
+                        .min(v12.max_per_stage_descriptor_update_after_bind_storage_images)
+                        .min(v12.max_per_stage_update_after_bind_resources),
+                ),
+                max_binding_array_sampler_elements: array_limit(
+                    v12.max_per_stage_descriptor_update_after_bind_samplers,
+                ),
             },
             ..Capabilities::baseline(
                 BackendKind::Vulkan,
@@ -699,6 +742,20 @@ impl VulkanBackend {
                     .unwrap_or_default(),
             )
         }
+    }
+
+    /// The descriptor indexing features `Capabilities::bindless` stands for.
+    fn has_bindless(f: &Features) -> bool {
+        let on = |b: vk::Bool32| b == vk::TRUE;
+        let v = &f.v12;
+        on(v.runtime_descriptor_array)
+            && on(v.descriptor_binding_partially_bound)
+            && on(v.descriptor_binding_update_unused_while_pending)
+            && on(v.descriptor_binding_sampled_image_update_after_bind)
+            && on(v.descriptor_binding_storage_image_update_after_bind)
+            && on(v.descriptor_binding_storage_buffer_update_after_bind)
+            && on(v.shader_sampled_image_array_non_uniform_indexing)
+            && on(v.shader_storage_buffer_array_non_uniform_indexing)
     }
 
     fn allocate(
@@ -997,14 +1054,28 @@ impl VulkanBackend {
         &mut self,
         entries: &[BindGroupLayoutEntry],
     ) -> Result<vk::DescriptorPool> {
+        let arrays = entries.iter().any(|e| e.count.is_some());
+        let (sets, flags) = if arrays {
+            (
+                ARRAY_SETS_PER_POOL,
+                vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET
+                    | vk::DescriptorPoolCreateFlags::UPDATE_AFTER_BIND,
+            )
+        } else {
+            (
+                SETS_PER_POOL,
+                vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET,
+            )
+        };
         let mut sizes: Vec<vk::DescriptorPoolSize> = Vec::new();
         for e in entries {
             let ty = conv::descriptor_type(e.kind);
+            let count = sets * e.count.map_or(1, |n| n.get());
             match sizes.iter_mut().find(|s| s.ty == ty) {
-                Some(s) => s.descriptor_count += SETS_PER_POOL,
+                Some(s) => s.descriptor_count += count,
                 None => sizes.push(vk::DescriptorPoolSize {
                     ty,
-                    descriptor_count: SETS_PER_POOL,
+                    descriptor_count: count,
                 }),
             }
         }
@@ -1018,8 +1089,8 @@ impl VulkanBackend {
         let pool = unsafe {
             self.device.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
-                    .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET)
-                    .max_sets(SETS_PER_POOL)
+                    .flags(flags)
+                    .max_sets(sets)
                     .pool_sizes(&sizes),
                 None,
             )
@@ -1027,6 +1098,95 @@ impl VulkanBackend {
         .map_err(vk_err("creating a descriptor pool"))?;
         self.descriptor_pools.push(pool);
         Ok(pool)
+    }
+
+    /// The descriptor write of `resource` into slots `first..` of `entry`'s binding, after
+    /// checking its handles and buffer ranges. The resource kind was validated against `entry`.
+    fn write(
+        &self,
+        entry: &BindGroupLayoutEntry,
+        first: u32,
+        resource: &BindingResource,
+    ) -> Result<Write> {
+        let buffer = |b: BufferHandle, offset: u64, size: Option<u64>| {
+            let found = self.buffers.get(b.0)?;
+            let range = size.unwrap_or(found.size.saturating_sub(offset));
+            if offset.checked_add(range).is_none_or(|end| end > found.size) {
+                return Err(invalid(format!(
+                    "binding {} is outside its buffer",
+                    entry.binding
+                )));
+            }
+            Ok(vk::DescriptorBufferInfo {
+                buffer: found.raw,
+                offset,
+                range,
+            })
+        };
+        let image_layout = if matches!(entry.kind, BindingKind::StorageTexture { .. }) {
+            vk::ImageLayout::GENERAL
+        } else {
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
+        };
+        let view = |v: &TextureViewHandle| {
+            Ok(vk::DescriptorImageInfo {
+                sampler: vk::Sampler::null(),
+                image_view: self.views.get(v.0)?.raw,
+                image_layout,
+            })
+        };
+        let sampler = |s: &SamplerHandle| {
+            Ok(vk::DescriptorImageInfo {
+                sampler: *self.samplers.get(s.0)?,
+                ..Default::default()
+            })
+        };
+        let infos = match resource {
+            &BindingResource::Buffer {
+                buffer: b,
+                offset,
+                size,
+            } => Infos::Buffers(vec![buffer(b, offset, size)?]),
+            BindingResource::BufferArray(a) => Infos::Buffers(
+                a.iter()
+                    .map(|b| buffer(b.buffer, b.offset, b.size))
+                    .collect::<Result<_>>()?,
+            ),
+            BindingResource::TextureView(v) => Infos::Images(vec![view(v)?]),
+            BindingResource::TextureViewArray(a) => {
+                Infos::Images(a.iter().map(view).collect::<Result<_>>()?)
+            }
+            BindingResource::Sampler(s) => Infos::Images(vec![sampler(s)?]),
+            BindingResource::SamplerArray(a) => {
+                Infos::Images(a.iter().map(sampler).collect::<Result<_>>()?)
+            }
+        };
+        Ok(Write {
+            binding: entry.binding,
+            first,
+            ty: conv::descriptor_type(entry.kind),
+            infos,
+        })
+    }
+
+    fn update_set(&self, set: vk::DescriptorSet, writes: &[Write]) {
+        let raw: Vec<_> = writes
+            .iter()
+            .filter_map(|w| {
+                let raw = vk::WriteDescriptorSet::default()
+                    .dst_set(set)
+                    .dst_binding(w.binding)
+                    .dst_array_element(w.first)
+                    .descriptor_type(w.ty);
+                // Empty arrays bind nothing; Vulkan rejects zero-descriptor writes.
+                match &w.infos {
+                    Infos::Buffers(b) if !b.is_empty() => Some(raw.buffer_info(b)),
+                    Infos::Images(i) if !i.is_empty() => Some(raw.image_info(i)),
+                    _ => None,
+                }
+            })
+            .collect();
+        unsafe { self.device.update_descriptor_sets(&raw, &[]) };
     }
 
     fn image_view(
@@ -1241,23 +1401,38 @@ impl Backend for VulkanBackend {
         &mut self,
         entries: &[BindGroupLayoutEntry],
     ) -> Result<BindGroupLayoutHandle> {
+        validate::check_layout(&self.caps, entries)?;
         let bindings: Vec<_> = entries
             .iter()
             .map(|e| {
                 vk::DescriptorSetLayoutBinding::default()
                     .binding(e.binding)
                     .descriptor_type(conv::descriptor_type(e.kind))
-                    .descriptor_count(1)
+                    .descriptor_count(e.count.map_or(1, |n| n.get()))
                     .stage_flags(conv::shader_stages(e.visibility))
             })
             .collect();
-        let raw = unsafe {
-            self.device.create_descriptor_set_layout(
-                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
-                None,
-            )
+        let binding_flags: Vec<_> = entries
+            .iter()
+            .map(|e| match e.count {
+                Some(_) => {
+                    vk::DescriptorBindingFlags::PARTIALLY_BOUND
+                        | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND
+                        | vk::DescriptorBindingFlags::UPDATE_UNUSED_WHILE_PENDING
+                }
+                None => vk::DescriptorBindingFlags::empty(),
+            })
+            .collect();
+        let mut flags_info =
+            vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&binding_flags);
+        let mut info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
+        if entries.iter().any(|e| e.count.is_some()) {
+            info = info
+                .flags(vk::DescriptorSetLayoutCreateFlags::UPDATE_AFTER_BIND_POOL)
+                .push_next(&mut flags_info);
         }
-        .map_err(vk_err("creating a bind group layout"))?;
+        let raw = unsafe { self.device.create_descriptor_set_layout(&info, None) }
+            .map_err(vk_err("creating a bind group layout"))?;
         let pool = match self.new_descriptor_pool(entries) {
             Ok(p) => p,
             Err(e) => {
@@ -1295,65 +1470,14 @@ impl Backend for VulkanBackend {
                 layout.entries.len()
             )));
         }
-        // Resource infos first, so the writes can point at them.
-        let mut buffers = Vec::new();
-        let mut images = Vec::new();
-        for e in &desc.entries {
-            let kind = layout
-                .entries
-                .iter()
-                .find(|l| l.binding == e.binding)
-                .ok_or_else(|| invalid(format!("binding {} is not in the layout", e.binding)))?
-                .kind;
-            match (kind, e.resource) {
-                (
-                    BindingKind::UniformBuffer { .. } | BindingKind::StorageBuffer { .. },
-                    BindingResource::Buffer {
-                        buffer,
-                        offset,
-                        size,
-                    },
-                ) => {
-                    let b = self.buffers.get(buffer.0)?;
-                    let range = size.unwrap_or(b.size.saturating_sub(offset));
-                    if offset.checked_add(range).is_none_or(|end| end > b.size) {
-                        return Err(invalid(format!(
-                            "binding {} is outside its buffer",
-                            e.binding
-                        )));
-                    }
-                    buffers.push(vk::DescriptorBufferInfo {
-                        buffer: b.raw,
-                        offset,
-                        range,
-                    });
-                }
-                (
-                    BindingKind::SampledTexture { .. } | BindingKind::StorageTexture { .. },
-                    BindingResource::TextureView(v),
-                ) => images.push(vk::DescriptorImageInfo {
-                    sampler: vk::Sampler::null(),
-                    image_view: self.views.get(v.0)?.raw,
-                    image_layout: if matches!(kind, BindingKind::StorageTexture { .. }) {
-                        vk::ImageLayout::GENERAL
-                    } else {
-                        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
-                    },
-                }),
-                (BindingKind::Sampler(_), BindingResource::Sampler(s)) => {
-                    images.push(vk::DescriptorImageInfo {
-                        sampler: *self.samplers.get(s.0)?,
-                        ..Default::default()
-                    })
-                }
-                _ => {
-                    return Err(invalid(format!(
-                        "binding {} resource does not match its layout entry",
-                        e.binding
-                    )));
-                }
-            }
-        }
+        let writes = desc
+            .entries
+            .iter()
+            .map(|e| {
+                let entry = validate::check_binding(&layout.entries, e.binding, 0, &e.resource)?;
+                self.write(entry, 0, &e.resource)
+            })
+            .collect::<Result<Vec<_>>>()?;
 
         let (raw_layout, entries) = (layout.raw, layout.entries.clone());
         let allocate = |pool| unsafe {
@@ -1380,34 +1504,30 @@ impl Backend for VulkanBackend {
             }
             Err(e) => return Err(vk_err("allocating a bind group")(e)),
         };
+        self.update_set(set, &writes);
+        Ok(BindGroupHandle(self.bind_groups.insert(BindGroup {
+            set,
+            pool,
+            entries,
+        })))
+    }
 
-        let (mut b, mut i) = (0, 0);
-        let writes: Vec<_> = desc
-            .entries
+    fn update_bind_group(
+        &mut self,
+        group: BindGroupHandle,
+        writes: &[BindGroupWrite],
+    ) -> Result<()> {
+        let g = self.bind_groups.get(group.0)?;
+        let writes = writes
             .iter()
-            .map(|e| {
-                let kind = entries
-                    .iter()
-                    .find(|l| l.binding == e.binding)
-                    .unwrap()
-                    .kind;
-                let write = vk::WriteDescriptorSet::default()
-                    .dst_set(set)
-                    .dst_binding(e.binding)
-                    .descriptor_type(conv::descriptor_type(kind));
-                if let BindingResource::Buffer { .. } = e.resource {
-                    b += 1;
-                    write.buffer_info(&buffers[b - 1..b])
-                } else {
-                    i += 1;
-                    write.image_info(&images[i - 1..i])
-                }
+            .map(|w| {
+                let entry = validate::check_write(&g.entries, w)?;
+                self.write(entry, w.array_index, &w.resource)
             })
-            .collect();
-        unsafe { self.device.update_descriptor_sets(&writes, &[]) };
-        Ok(BindGroupHandle(
-            self.bind_groups.insert(BindGroup { set, pool }),
-        ))
+            .collect::<Result<Vec<_>>>()?;
+        // Update-after-bind: recorded work sees the new descriptors from its next submission.
+        self.update_set(g.set, &writes);
+        Ok(())
     }
 
     fn create_compute_pipeline(

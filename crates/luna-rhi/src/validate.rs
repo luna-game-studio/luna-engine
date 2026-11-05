@@ -13,6 +13,106 @@ fn fail<T>(index: usize, msg: &str) -> Result<T> {
     Err(RhiError::Validation(format!("command {index}: {msg}")))
 }
 
+fn invalid<T>(msg: String) -> Result<T> {
+    Err(RhiError::Validation(msg))
+}
+
+/// Binding array rules every backend checks when creating a bind group layout.
+pub(crate) fn check_layout(caps: &Capabilities, entries: &[BindGroupLayoutEntry]) -> Result<()> {
+    let has_array = entries.iter().any(|e| e.count.is_some());
+    for e in entries {
+        let (uniform, dynamic) = match e.kind {
+            BindingKind::UniformBuffer { dynamic_offset } => (true, dynamic_offset),
+            BindingKind::StorageBuffer { dynamic_offset, .. } => (false, dynamic_offset),
+            _ => (false, false),
+        };
+        if has_array && (uniform || dynamic) {
+            return invalid(format!(
+                "binding {}: a layout with a binding array holds no uniform buffers or dynamic offsets",
+                e.binding
+            ));
+        }
+        let Some(count) = e.count else { continue };
+        if !caps.bindless {
+            return invalid(format!(
+                "binding {}: binding arrays need the bindless capability",
+                e.binding
+            ));
+        }
+        let limit = match e.kind {
+            BindingKind::Sampler(_) => caps.limits.max_binding_array_sampler_elements,
+            _ => caps.limits.max_binding_array_elements,
+        };
+        if count.get() > limit {
+            return invalid(format!(
+                "binding {}: array of {count} exceeds the limit of {limit}",
+                e.binding
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The layout entry that `resource` is written to at slot `first`, after checking that the
+/// resource kind matches it and that slots `first..first + len` fit (only slot 0 for a binding
+/// that is not an array).
+pub(crate) fn check_binding<'l>(
+    layout: &'l [BindGroupLayoutEntry],
+    binding: u32,
+    first: u32,
+    resource: &BindingResource,
+) -> Result<&'l BindGroupLayoutEntry> {
+    let Some(entry) = layout.iter().find(|e| e.binding == binding) else {
+        return invalid(format!("binding {binding} is not in the layout"));
+    };
+    use BindingResource as R;
+    let matches = match entry.kind {
+        BindingKind::UniformBuffer { .. } | BindingKind::StorageBuffer { .. } => {
+            matches!(resource, R::Buffer { .. } | R::BufferArray(_))
+        }
+        BindingKind::SampledTexture { .. } | BindingKind::StorageTexture { .. } => {
+            matches!(resource, R::TextureView(_) | R::TextureViewArray(_))
+        }
+        BindingKind::Sampler(_) => matches!(resource, R::Sampler(_) | R::SamplerArray(_)),
+    };
+    if !matches {
+        return invalid(format!(
+            "binding {binding}: resource does not match the layout entry"
+        ));
+    }
+    let is_array = matches!(
+        resource,
+        R::BufferArray(_) | R::TextureViewArray(_) | R::SamplerArray(_)
+    );
+    let slots = match entry.count {
+        Some(n) => n.get() as u64,
+        None if is_array => return invalid(format!("binding {binding} is not an array")),
+        None => 1,
+    };
+    if first as u64 + resource.len() as u64 > slots {
+        return invalid(format!(
+            "binding {binding}: slots {first}..{} exceed its {slots} slots",
+            first as u64 + resource.len() as u64
+        ));
+    }
+    Ok(entry)
+}
+
+/// `check_binding` for `update_bind_group`, which only writes binding arrays.
+pub(crate) fn check_write<'l>(
+    layout: &'l [BindGroupLayoutEntry],
+    write: &BindGroupWrite,
+) -> Result<&'l BindGroupLayoutEntry> {
+    let entry = check_binding(layout, write.binding, write.array_index, &write.resource)?;
+    if entry.count.is_none() {
+        return invalid(format!(
+            "binding {} is not an array and cannot be updated",
+            write.binding
+        ));
+    }
+    Ok(entry)
+}
+
 impl CommandList {
     /// Checks pass structure, pipeline state and capability use. `Device::submit` runs this.
     pub fn validate(&self, caps: &Capabilities) -> Result<()> {

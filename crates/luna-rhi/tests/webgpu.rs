@@ -4,7 +4,16 @@
 use luna_rhi::*;
 
 fn on_gpu(check: fn(&mut Device)) {
-    match pollster::block_on(Device::webgpu()) {
+    on(pollster::block_on(Device::webgpu()), check);
+}
+
+/// The extended device: WebGPU limits plus binding arrays where the adapter has them.
+fn on_extended(check: fn(&mut Device)) {
+    on(pollster::block_on(Device::webgpu_native_extended()), check);
+}
+
+fn on(device: Result<Device>, check: fn(&mut Device)) {
+    match device {
         Ok(mut device) => {
             println!("adapter: {}", device.capabilities().adapter_name);
             check(&mut device);
@@ -72,7 +81,46 @@ fn capabilities_report_webgpu_limits_and_no_native_only_features() {
         assert_eq!(caps.limits, Limits::WEBGPU_DEFAULT);
         assert!(!caps.draw_indirect_count && !caps.mesh_shader && caps.subgroups.is_none());
         assert_eq!(caps.int64_atomics, Int64Atomics::None);
+        assert!(!caps.bindless);
     });
+}
+
+#[test]
+fn binding_array_indexes_storage_buffers_non_uniformly() {
+    on_extended(conformance::binding_array_indexes_storage_buffers_non_uniformly);
+}
+
+#[test]
+fn binding_array_samples_textures_non_uniformly() {
+    on_extended(conformance::binding_array_samples_textures_non_uniformly);
+}
+
+#[test]
+fn update_bind_group_changes_the_next_submit() {
+    on_extended(conformance::update_bind_group_changes_the_next_submit);
+}
+
+#[test]
+fn extended_device_reports_bindless_with_array_limits() {
+    on_extended(|device| {
+        let caps = device.capabilities();
+        println!("bindless: {}, limits: {:?}", caps.bindless, caps.limits);
+        if caps.bindless {
+            assert!(caps.limits.max_binding_array_elements >= 1 << 16);
+            assert!(caps.limits.max_binding_array_sampler_elements >= 2);
+        }
+        assert_eq!(
+            caps.limits.max_bind_groups,
+            Limits::WEBGPU_DEFAULT.max_bind_groups
+        );
+    });
+}
+
+#[test]
+fn extended_device_still_runs_the_portable_checks() {
+    on_extended(conformance::compute_writes_storage_buffer);
+    on_extended(conformance::texture_upload_is_sampled_by_compute);
+    on_extended(conformance::dynamic_offset_selects_uniform_slice);
 }
 
 #[test]
