@@ -47,6 +47,7 @@ struct ViewGpu {
     sky: [f32; 4],
     counts: [u32; 4],
     budgets: [u32; 4],
+    extra: [u32; 4],
 }
 
 #[repr(C)]
@@ -56,6 +57,10 @@ struct MeshGpu {
     node_offset: u32,
     level_count: u32,
     pad: [u32; 2],
+    position_min: [f32; 4],
+    position_extent: [f32; 4],
+    /// Texture coordinates: min, then extent.
+    uv: [f32; 4],
 }
 
 #[repr(C)]
@@ -94,6 +99,8 @@ pub struct GpuCounters {
     pub tested_clusters: u32,
     /// Instances in the frustum and not hidden: their BVHs were traversed.
     pub visible_instances: u32,
+    /// Clusters in the LOD cut and the frustum whose normal cone faces away from the eye.
+    pub backfacing_clusters: u32,
 }
 
 /// Where a mesh sits in the global pools.
@@ -180,7 +187,10 @@ struct Pipelines {
     expand_second: Compute,
     hzb_from_depth: Compute,
     hzb_from_mip: Compute,
+    /// Back faces culled.
     raster: Render,
+    /// Every triangle drawn, with back-face culling off.
+    raster_all: Render,
     resolve: Compute,
     lighting: Compute,
     tonemap: Render,
@@ -290,6 +300,7 @@ struct RenderDesc<'s> {
     kinds: &'s [BindingKind],
     target: TextureFormat,
     depth: Option<DepthState>,
+    cull: CullMode,
 }
 
 fn render(device: &mut Device, variants: Variants, d: RenderDesc) -> Result<Render> {
@@ -304,7 +315,10 @@ fn render(device: &mut Device, variants: Variants, d: RenderDesc) -> Result<Rend
             format: d.target,
             blend: BlendMode::Replace,
         }],
-        primitive: PrimitiveState::default(),
+        primitive: PrimitiveState {
+            cull: d.cull,
+            ..PrimitiveState::default()
+        },
         depth: d.depth,
     })?;
     Ok((layout, pipeline))
@@ -320,6 +334,26 @@ impl Pipelines {
         let instance_cull = [UNIFORM, READ, READ, WRITE, WRITE, WRITE, hzb];
         let instance = |device: &mut Device, entry| {
             compute(device, v, shaders::instance_cull, entry, &instance_cull)
+        };
+        let raster = |device: &mut Device, cull| {
+            render(
+                device,
+                v,
+                RenderDesc {
+                    shader: shaders::raster,
+                    vertex: "raster_vs",
+                    fragment: "raster_fs",
+                    stages: VS,
+                    kinds: &[UNIFORM, READ, READ, READ, READ, READ, READ, READ],
+                    target: TextureFormat::R32Uint,
+                    depth: Some(DepthState {
+                        format: TextureFormat::Depth32Float,
+                        write: true,
+                        compare: CompareFn::Greater,
+                    }),
+                    cull,
+                },
+            )
         };
         Ok(Pipelines {
             instance_cull_first: instance(device, "instance_cull_first")?,
@@ -362,23 +396,8 @@ impl Pipelines {
                 &[sampled(SampleType::Depth), hzb_mip],
             )?,
             hzb_from_mip: compute(device, v, shaders::hzb_from_mip, "hzb", &[hzb, hzb_mip])?,
-            raster: render(
-                device,
-                v,
-                RenderDesc {
-                    shader: shaders::raster,
-                    vertex: "raster_vs",
-                    fragment: "raster_fs",
-                    stages: VS,
-                    kinds: &[UNIFORM, READ, READ, READ, READ, READ, READ],
-                    target: TextureFormat::R32Uint,
-                    depth: Some(DepthState {
-                        format: TextureFormat::Depth32Float,
-                        write: true,
-                        compare: CompareFn::Greater,
-                    }),
-                },
-            )?,
+            raster: raster(device, CullMode::Back)?,
+            raster_all: raster(device, CullMode::None)?,
             resolve: compute(
                 device,
                 v,
@@ -396,6 +415,7 @@ impl Pipelines {
                     storage_texture(TextureFormat::Rgba8Unorm),
                     storage_texture(TextureFormat::Rgba16Float),
                     storage_texture(TextureFormat::Rgba16Float),
+                    READ,
                     BindingKind::SampledTexture {
                         sample_type: SampleType::Float,
                         dimension: ViewDimension::D2Array,
@@ -438,6 +458,7 @@ impl Pipelines {
                     ],
                     target: OUTPUT_FORMAT,
                     depth: None,
+                    cull: CullMode::None,
                 },
             )?,
         })
@@ -528,6 +549,7 @@ struct Frame {
     /// BVH levels: traversal passes per cull pass.
     bvh_depth: u32,
     occlusion: bool,
+    backface_culling: bool,
 }
 
 /// CPU-side numbers of the last frame.
@@ -540,6 +562,8 @@ pub(crate) struct FrameStats {
     pub instances: u32,
     /// Instance slots written to the GPU this frame.
     pub uploaded_instances: u32,
+    /// Instance entities the CPU looked at this frame: the changed ones, not every instance.
+    pub scanned_instances: u32,
     /// Commands the frame recorded; independent of the instance count.
     pub commands: u32,
     pub lights: u32,
@@ -823,6 +847,18 @@ impl Gpu {
                 node_offset,
                 level_count: m.level_count,
                 pad: [0; 2],
+                position_min: Vec3::from_array(m.quantization.position_min)
+                    .extend(0.0)
+                    .to_array(),
+                position_extent: Vec3::from_array(m.quantization.position_extent)
+                    .extend(0.0)
+                    .to_array(),
+                uv: [
+                    m.quantization.uv_min[0],
+                    m.quantization.uv_min[1],
+                    m.quantization.uv_extent[0],
+                    m.quantization.uv_extent[1],
+                ],
             });
         }
         let (d, b) = (&mut self.device, &mut self.buffers);
@@ -950,6 +986,7 @@ impl Gpu {
                     kinds: &[sampled(SampleType::Float)],
                     target: format,
                     depth: None,
+                    cull: CullMode::None,
                 },
             )?;
             surface.size = size;
@@ -1091,6 +1128,7 @@ impl Gpu {
                 node_capacity,
                 self.meshes.len() as u32,
             ],
+            extra: [material_count, settings.backface_culling as u32, 0, 0],
         };
         let (d, b) = (&mut self.device, &mut self.buffers);
         b.view.write(d, bytemuck::bytes_of(&view))?;
@@ -1105,6 +1143,7 @@ impl Gpu {
             clusters: cluster_capacity,
             bvh_depth: self.bvh_depth,
             occlusion: settings.occlusion,
+            backface_culling: settings.backface_culling,
         };
         let target = match &self.surface {
             Some(s) if window.is_some() => {
@@ -1146,6 +1185,7 @@ impl Gpu {
             height,
             instances: self.instances.len(),
             uploaded_instances: uploaded,
+            scanned_instances: self.instances.scanned,
             commands,
             lights: lights.len() as u32,
         };
@@ -1179,6 +1219,7 @@ impl Gpu {
             occluded_instances: c[20],
             tested_clusters: c[16],
             visible_instances: c[18],
+            backfacing_clusters: c[21],
         })
     }
 
@@ -1497,6 +1538,11 @@ impl Gpu {
                 });
         };
 
+        let raster = if f.backface_culling {
+            p.raster
+        } else {
+            p.raster_all
+        };
         // Pass 2 draws on top of pass 1.
         let raster = |g: &mut RenderGraph<'static>, name: &str, offset, second: bool| {
             let (vis_load, depth_load) = if second {
@@ -1516,6 +1562,7 @@ impl Gpu {
                 .buffer(vertices, Access::StorageRead(VS))
                 .buffer(triangles, Access::StorageRead(VS))
                 .buffer(instances, Access::StorageRead(VS))
+                .buffer(meshes, Access::StorageRead(VS))
                 .color_attachment(vis, vis_load, StoreOp::Store)
                 .depth_attachment(depth, depth_load, StoreOp::Store, true)
                 .record({
@@ -1529,11 +1576,12 @@ impl Gpu {
                             vertices,
                             triangles,
                             instances,
+                            meshes,
                         ];
                         let res = buffers(ctx, &ids);
                         let buffer = ctx.buffer(args);
-                        ctx.push(Command::SetRenderPipeline(p.raster.1));
-                        binder.bind(ctx, p.raster.0, &res)?;
+                        ctx.push(Command::SetRenderPipeline(raster.1));
+                        binder.bind(ctx, raster.0, &res)?;
                         // One draw record per raster bin, counted on the GPU where draws can be.
                         ctx.push(if indirect_count {
                             Command::DrawIndirectCount {
@@ -1621,6 +1669,7 @@ impl Gpu {
             .texture(albedo, Access::StorageWrite(CS))
             .texture(normal, Access::StorageWrite(CS))
             .texture(emissive, Access::StorageWrite(CS))
+            .buffer(meshes, Access::StorageRead(CS))
             .record({
                 let binder = binder.clone();
                 move |ctx| {
@@ -1630,6 +1679,7 @@ impl Gpu {
                     for t in [albedo, normal, emissive] {
                         res.push(tex(ctx, t)?);
                     }
+                    res.push(BindingResource::whole(ctx.buffer(meshes)));
                     res.extend(material_fetch);
                     ctx.push(Command::SetComputePipeline(p.resolve.1));
                     binder.bind(ctx, p.resolve.0, &res)?;

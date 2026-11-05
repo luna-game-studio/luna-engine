@@ -1,11 +1,11 @@
 //! The CPU side of the persistent GPU instance buffer: one slot per `MeshInstance` entity,
 //! rewritten only when the entity changes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use luna_ecs::{Entity, QueryState, World};
+use luna_ecs::{ChangeCursor, Entity, World};
 
 use crate::{MeshInstance, Transform};
 
@@ -25,8 +25,6 @@ pub(crate) struct InstanceGpu {
     pub pad: u32,
 }
 
-type Changed = QueryState<(Entity, &'static Transform, &'static MeshInstance)>;
-
 /// Instance slots and what changed since the last `sync`.
 #[derive(Default)]
 pub(crate) struct Instances {
@@ -39,8 +37,11 @@ pub(crate) struct Instances {
     moved: Vec<u32>,
     /// Live instances per mesh index.
     per_mesh: Vec<u32>,
-    /// Change queries over `Transform` and `MeshInstance`; `None` sees every instance as changed.
-    queries: Option<(Changed, Changed)>,
+    /// Where the last sync stopped reading the change logs of `Transform` and `MeshInstance`;
+    /// `None` makes the next sync look at every instance.
+    cursors: Option<[ChangeCursor; 2]>,
+    /// Entities the last sync looked at.
+    pub scanned: u32,
 }
 
 impl Instances {
@@ -63,25 +64,37 @@ impl Instances {
 
     /// Treats every instance as changed at the next `sync`, e.g. after the materials changed.
     pub fn invalidate(&mut self) {
-        self.queries = None;
+        self.cursors = None;
+    }
+
+    /// Entities whose `Transform` or `MeshInstance` changed, was removed or despawned since the
+    /// last sync, each once; every instance and every slot's entity when the change logs cannot
+    /// tell.
+    fn changed(&mut self, world: &mut World) -> Vec<Entity> {
+        let logged = self.cursors.as_mut().and_then(|[t, m]| {
+            let t = world.read_changes(t).map(<[Entity]>::to_vec);
+            Some([t?, world.read_changes(m)?.to_vec()].concat())
+        });
+        let entities = logged.unwrap_or_else(|| {
+            self.cursors = Some([
+                world.track_changes(world.component_id::<Transform>().unwrap()),
+                world.track_changes(world.component_id::<MeshInstance>().unwrap()),
+            ]);
+            let mut all: Vec<Entity> = self.entities.iter().flatten().copied().collect();
+            world
+                .query::<(Entity, &Transform, &MeshInstance)>()
+                .for_each(world, |(e, _, _)| all.push(e));
+            all
+        });
+        let mut seen = HashSet::with_capacity(entities.len());
+        entities.into_iter().filter(|e| seen.insert(*e)).collect()
     }
 
     /// Updates the slots from the World; returns the slot ranges to upload.
     pub fn sync(&mut self, world: &mut World, material_count: u32) -> Vec<Range<u32>> {
+        world.register::<Transform>();
+        world.register::<MeshInstance>();
         let mut dirty = vec![];
-        // ECS has no removal events: look each slot's entity up.
-        let (transform, mesh) = (
-            world.register::<Transform>(),
-            world.register::<MeshInstance>(),
-        );
-        for slot in 0..self.entities.len() as u32 {
-            if let Some(e) = self.entities[slot as usize]
-                && !(world.has(e, transform) && world.has(e, mesh))
-            {
-                self.release(e, slot);
-                dirty.push(slot);
-            }
-        }
         // Instances that moved last frame: their previous transform catches up, unless they move
         // again below.
         for slot in std::mem::take(&mut self.moved) {
@@ -91,17 +104,17 @@ impl Instances {
                 dirty.push(slot);
             }
         }
-        let (mut by_transform, mut by_mesh) = self.queries.take().unwrap_or_else(|| {
-            (
-                world.query().changed::<Transform>(),
-                world.query().changed::<MeshInstance>(),
-            )
-        });
-        let mut changed = vec![];
-        by_transform.for_each(world, |(e, t, m)| changed.push((e, *t, *m)));
-        by_mesh.for_each(world, |(e, t, m)| changed.push((e, *t, *m)));
-        self.queries = Some((by_transform, by_mesh));
-        for (e, t, m) in changed {
+        let changed = self.changed(world);
+        self.scanned = changed.len() as u32;
+        for e in changed {
+            let (Some(&t), Some(&m)) = (world.get::<Transform>(e), world.get::<MeshInstance>(e))
+            else {
+                if let Some(&slot) = self.slots.get(&e) {
+                    self.release(e, slot);
+                    dirty.push(slot);
+                }
+                continue;
+            };
             let world_from_local = t.world_from_local();
             let slot = match self.slots.get(&e) {
                 Some(&slot) => {

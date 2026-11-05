@@ -26,7 +26,8 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 
 - The world has a `u32` change tick. Every query run and every direct write (`insert`, `get_mut`, raw writes) takes a fresh tick.
 - A query term with write access stamps the changed tick of every row it hands out (the closure might write through the reference, and C/script writes cannot be intercepted).
-- `Changed<T>` matches rows whose tick is newer than the query's last run, compared wrap-safely (`tick.wrapping_sub(last) as i32 > 0`).
+- `Changed<T>` matches rows whose tick is newer than the query's last run, compared wrap-safely (`tick.wrapping_sub(last) as i32 > 0`). It still looks at every row of the matched tables.
+- **Change logs**, for readers whose work must follow the changes rather than the entity count: `World::track_changes(id) -> ChangeCursor` starts logging the entities whose component `id` is inserted, written (`get_mut`, raw writes, rows a query with write access handed out) or removed (`remove`, `despawn`); `World::read_changes(&mut cursor)` returns the entities logged since the cursor (in order, possibly repeated) and moves it to the end. The log of a component is shared by all its readers and keeps at least `max(4096, 4 x live entities)` entries: when it outgrows that it drops its older half, and a reader whose cursor fell behind gets `None` and must look at every entity once. Untracked components cost nothing. Query writes are logged after the run, from the rows whose tick is the run's own, so parallel runs need no synchronization.
 
 ## Queries
 

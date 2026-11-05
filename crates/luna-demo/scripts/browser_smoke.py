@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Runs the web demo in headless Chrome with hardware WebGPU and drives it through the MCP bridge.
+
+Builds the wasm demo (`build_web.sh`) and `luna-mcp`, serves `crates/luna-demo/web` on a free
+localhost port, starts the bridge, opens the page in headless Chrome through `agent-browser`
+(hardware Vulkan, not SwiftShader), then speaks MCP over the bridge's stdio: waits for frames on
+the WebGPU backend, drops a box with `physics.create_body` and follows it down with
+`physics.raycast`, reads `physics.stats` and `render.stats`, renames the page with
+`platform.set_title`, saves a browser screenshot (into `target/browser-smoke/`), then opens the
+page again with a WebGPU adapter request that never finishes and waits for `render.stats` to report
+that the renderer gave up on the device while physics keeps stepping. Fails unless all of that
+worked and the screenshot shows more than sky.
+
+    python3 crates/luna-demo/scripts/browser_smoke.py [--skip-build] [--out target/browser-smoke]
+
+Needs `agent-browser` (with its Chrome), the wasm32 target, a matching `wasm-bindgen` CLI, a
+Vulkan driver and Pillow.
+"""
+
+import argparse
+import functools
+import http.server
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from mcp_smoke import ROOT, Bridge, non_sky_fraction
+
+WEB = ROOT / "crates" / "luna-demo" / "web"
+# Hardware WebGPU in headless Chrome on Linux: Vulkan through ANGLE and Dawn, no GPU blocklist.
+CHROME_ARGS = ",".join(
+    [
+        "--no-sandbox",
+        "--enable-unsafe-webgpu",
+        "--enable-features=Vulkan",
+        "--use-vulkan=native",
+        "--use-angle=vulkan",
+        "--use-webgpu-adapter=default",
+        "--ignore-gpu-blocklist",
+    ]
+)
+TITLE = "luna browser smoke"
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def serve(directory):
+    """Serves `directory` on a free localhost port from a thread; returns the server."""
+    handler = functools.partial(QuietHandler, directory=str(directory))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+class Browser:
+    def __init__(self, name, args, init_script=None):
+        self.session = f"luna-browser-smoke-{name}-{os.getpid()}"
+        self.options = ["--session", self.session, "--args", args]
+        if init_script:
+            self.options += ["--init-script", str(init_script)]
+
+    def run(self, *command, timeout=60):
+        out = subprocess.run(
+            ["agent-browser", *self.options, *command],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if out.returncode != 0:
+            raise RuntimeError(f"agent-browser {command[0]}: {out.stderr.strip() or out.stdout.strip()}")
+        return out.stdout.strip()
+
+    def close(self):
+        subprocess.run(["agent-browser", "--session", self.session, "close"], capture_output=True)
+
+
+def wait_for(what, timeout, probe):
+    """Calls `probe` until it returns `(True, value)`; returns the value."""
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = probe()
+        if last and last[0]:
+            return last[1]
+        time.sleep(0.25)
+    raise RuntimeError(f"{what} within {timeout} s; last: {last}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(ROOT / "target" / "browser-smoke"))
+    ap.add_argument("--skip-build", action="store_true", help="use the existing web/pkg and luna-mcp")
+    ap.add_argument("--chrome-args", default=CHROME_ARGS, help="comma-separated Chrome flags")
+    args = ap.parse_args()
+
+    if not args.skip_build:
+        subprocess.run([str(ROOT / "crates/luna-demo/scripts/build_web.sh")], cwd=ROOT, check=True)
+        subprocess.run(["cargo", "build", "--release", "-p", "luna-mcp"], cwd=ROOT, check=True)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    shot = (out / "chrome-webgpu.png").resolve()
+
+    server = serve(WEB)
+    bridge = Bridge(str(ROOT / "target" / "release" / "luna-mcp"))
+    browser = Browser("webgpu", args.chrome_args)
+    # A page whose WebGPU adapter request never finishes, as on browsers that never yield a GPU.
+    hang = out / "hang-request-adapter.js"
+    hang.write_text("if (navigator.gpu) navigator.gpu.requestAdapter = () => new Promise(() => {});\n")
+    no_gpu = Browser("no-gpu", args.chrome_args, hang)
+    report = {}
+    try:
+        port = bridge.port()
+        bridge.request(
+            "initialize",
+            {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "luna-browser-smoke", "version": "0"},
+            },
+        )
+        bridge.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        url = f"http://127.0.0.1:{server.server_address[1]}/?luna_mcp={port}"
+        report["url"] = url
+        browser.run("open", url)
+
+        def rendering():
+            err, stats = bridge.invoke("render.stats")
+            ok = not err and stats.get("backend") == "WebGpu" and stats.get("frames", 0) > 10
+            return ok, stats
+
+        stats = wait_for("frames on the WebGPU backend through the bridge", 60, rendering)
+        report["adapter"] = stats.get("adapter")
+
+        drop = {"shape": {"kind": "box", "half_extents": [0.6, 0.6, 0.6]}, "position": [30.0, 12.0, 30.0]}
+        err, body = bridge.invoke("physics.create_body", drop)
+        if err:
+            raise RuntimeError(f"physics.create_body: {body}")
+        dropped = body["entity"]
+        ray = {"origin": [30.0, 40.0, 30.0], "direction": [0.0, -1.0, 0.0]}
+
+        def box_top():
+            """Height of the dropped box's top under the ray, or None."""
+            err, hit = bridge.invoke("physics.raycast", ray)
+            if err or not hit.get("hit") or hit.get("entity") != dropped:
+                return None
+            return hit["point"][1]
+
+        def under_ray():
+            y = box_top()
+            return y is not None, y
+
+        def landed():
+            # The ground's top is at y = 0, so the resting box's top is at 1.2.
+            y = box_top()
+            return y is not None and y < 1.5, y
+
+        start_y = wait_for("the dropped box under the ray", 10, under_ray)
+        landed_y = wait_for("the box falling onto the ground", 15, landed)
+        report["box_top_y"] = [round(start_y, 2), round(landed_y, 2)]
+
+        # The scene's 56 bodies and the dropped box.
+        err, physics = bridge.invoke("physics.stats")
+        report["physics"] = physics
+        if err or physics.get("bodies", 0) != 57 or physics.get("steps", 0) == 0:
+            raise RuntimeError(f"physics.stats: {physics}")
+
+        err, stats = bridge.invoke("render.stats")
+        report["render"] = {k: stats.get(k) for k in ("backend", "adapter", "bindless", "frames", "frame_ms", "width", "height", "instances", "error")}
+        if err or stats.get("error") or stats.get("backend") != "WebGpu":
+            raise RuntimeError(f"render.stats: {stats}")
+
+        err, body = bridge.invoke("platform.set_title", {"title": TITLE})
+        title = browser.run("get", "title")
+        report["title"] = title
+        if err or title != TITLE:
+            raise RuntimeError(f"platform.set_title: {body}; document.title is {title!r}")
+
+        browser.run("screenshot", str(shot))
+        report["screenshot"] = str(shot)
+        report["non_sky_fraction"] = round(non_sky_fraction(shot), 3)
+        if report["non_sky_fraction"] < 0.05:
+            raise RuntimeError(f"the screenshot is (almost) only sky: {shot}")
+        browser.close()
+
+        # Without a GPU the renderer gives up waiting with an error; the rest keeps running.
+        no_gpu.run("open", url)
+
+        def gave_up():
+            err, stats = bridge.invoke("render.stats")
+            return not err and "no GPU device" in (stats.get("error") or ""), stats
+
+        stats = wait_for("the renderer giving up on the device", 30, gave_up)
+        report["no_gpu"] = {"backend": stats.get("backend"), "error": stats.get("error")}
+        err, physics = bridge.invoke("physics.stats")
+        if err or physics.get("steps", 0) == 0:
+            raise RuntimeError(f"physics without a GPU: {physics}")
+        report["no_gpu"]["physics_steps"] = physics["steps"]
+        report["ok"] = True
+    except Exception as e:  # noqa: BLE001 - every failure is reported the same way
+        report["ok"] = False
+        report["failure"] = str(e)
+        try:
+            report["console"] = browser.run("console")[-2000:]
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        browser.close()
+        no_gpu.close()
+        bridge.close()
+        server.shutdown()
+    print(json.dumps(report, indent=2))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

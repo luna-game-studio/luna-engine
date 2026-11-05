@@ -251,14 +251,15 @@ fn gpu_cluster_cut_matches_the_cpu_select_cut_oracle() {
                 };
                 app.invoke("render.set_lod_threshold", json!({ "pixels": threshold }))
                     .unwrap();
-                // The oracle knows nothing of occlusion; the sphere hides its own back.
+                // The oracle knows nothing of occlusion, which would also hide the sphere's back.
                 app.invoke("render.set_occlusion", json!({ "enabled": false }))
                     .unwrap();
                 app.update();
-                let gpu = stats(&mut app)["visible_clusters"].as_u64().unwrap() as usize;
+                let s = stats(&mut app);
+                let gpu = count(&s, "visible_clusters") as usize;
                 let eye = Vec3::new(0.0, 0.0, distance);
                 let lod = LodProjection::new(eye, FOV, ORACLE_SIZE, NEAR, threshold);
-                let cpu = select_cut(&mesh, |sphere, error| {
+                let cut = select_cut(&mesh, |sphere, error| {
                     lod.imperceptible(
                         &instance.world_from_local(),
                         instance.max_scale(),
@@ -266,13 +267,24 @@ fn gpu_cluster_cut_matches_the_cpu_select_cut_oracle() {
                         error,
                     )
                 });
+                // Clusters whose normal cone faces away from the eye (seen in mesh space) are
+                // culled too.
+                let local_eye = instance.world_from_local().inverse().transform_point3(eye);
+                let front = cut
+                    .iter()
+                    .filter(|&&c| !mesh.clusters[c as usize].faces_away_from(local_eye.to_array()))
+                    .count();
                 println!(
-                    "{backend:?} threshold {threshold} px, distance {distance}: GPU {gpu} clusters, CPU {}",
-                    cpu.len()
+                    "{backend:?} threshold {threshold} px, distance {distance}: GPU {gpu} clusters, CPU {front} of a cut of {}",
+                    cut.len()
                 );
                 assert_eq!(
-                    gpu,
-                    cpu.len(),
+                    gpu, front,
+                    "{backend:?}, {threshold} px, distance {distance}"
+                );
+                assert_eq!(
+                    count(&s, "backfacing_clusters") as usize,
+                    cut.len() - front,
                     "{backend:?}, {threshold} px, distance {distance}"
                 );
             }
@@ -570,6 +582,9 @@ fn occlusion_culling_skips_the_back_of_a_sphere_without_changing_the_image() {
             )?;
             app.invoke("render.set_occlusion", json!({ "enabled": occlusion }))
                 .unwrap();
+            // Back-face culling would drop the sphere's back before the HZB sees it.
+            app.invoke("render.set_backface_culling", json!({ "enabled": false }))
+                .unwrap();
             app.update();
             app.update();
             Some((stats(&mut app), frame(&mut app)))
@@ -794,5 +809,189 @@ fn a_checker_textured_sphere_shows_both_checker_colors_on_every_path() {
         let close = |p: [u8; 4], q: [u8; 4]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 12);
         assert!(close(b, blue), "{backend:?}, bindless {bindless}: {b:?}");
         assert!(close(r, red), "{backend:?}, bindless {bindless}: {r:?}");
+    }
+}
+
+/// The image with back-face culling (normal cones of clusters, triangle winding) against the one
+/// without, for a lit scene of `instance`s of a dense sphere.
+fn with_and_without_backface_culling(
+    backend: Backend,
+    instances: &[Transform],
+) -> Option<[(Image, serde_json::Value); 2]> {
+    let mesh = builder::build(&builder::cube_sphere(64));
+    let mut out = vec![];
+    for culling in [true, false] {
+        let mut app = new_app(backend, 512)?;
+        let assets = app.world.resource_mut::<RenderAssets>().unwrap();
+        let mesh = assets.add_mesh(mesh.clone());
+        let material = assets.add_material(Material {
+            base_color: [0.9, 0.6, 0.2, 1.0],
+            ..Material::default()
+        });
+        app.world.spawn((
+            Transform::from_translation([0.4, 0.3, 3.0]),
+            Camera {
+                fov_y: FOV,
+                near: NEAR,
+                active: 1,
+            },
+        ));
+        for &t in instances {
+            app.world.spawn((t, MeshInstance { mesh, material }));
+        }
+        app.world.spawn((DirectionalLight {
+            direction: [-0.3, -0.5, -1.0],
+            color: [1.0; 3],
+            illuminance: 3.0,
+        },));
+        app.invoke("render.set_backface_culling", json!({ "enabled": culling }))
+            .unwrap();
+        // Fine clusters: their normal cones are narrow.
+        app.invoke("render.set_lod_threshold", json!({ "pixels": 0.25 }))
+            .unwrap();
+        app.update();
+        app.update();
+        let s = stats(&mut app);
+        out.push((frame(&mut app), s));
+    }
+    out.try_into().ok()
+}
+
+#[test]
+fn backface_culling_skips_the_back_of_spheres_without_changing_the_image() {
+    let _gpu = one_at_a_time();
+    let instances = [
+        Transform::IDENTITY,
+        // Mirrored and squashed: facing must survive negative and non-uniform scale.
+        Transform {
+            translation: [-1.6, 0.2, -1.0],
+            rotation: glam::Quat::from_rotation_y(0.9).to_array(),
+            scale: [-0.7, 0.5, 0.9],
+        },
+        Transform {
+            translation: [1.5, -0.4, -0.5],
+            scale: [0.6, -0.6, -0.6],
+            ..Transform::IDENTITY
+        },
+    ];
+    for backend in backends() {
+        let Some([(on, s_on), (off, s_off)]) =
+            with_and_without_backface_culling(backend, &instances)
+        else {
+            continue;
+        };
+        let differing = on
+            .rgba
+            .chunks(4)
+            .zip(off.rgba.chunks(4))
+            .filter(|(p, q)| p != q)
+            .count();
+        println!(
+            "{backend:?}: {} clusters / {} triangles with back-face culling, {} / {} without, {} backfacing clusters culled; {differing} pixels differ",
+            count(&s_on, "visible_clusters"),
+            count(&s_on, "visible_triangles"),
+            count(&s_off, "visible_clusters"),
+            count(&s_off, "visible_triangles"),
+            count(&s_on, "backfacing_clusters"),
+        );
+        assert_eq!(count(&s_off, "backfacing_clusters"), 0, "{backend:?}");
+        assert!(
+            count(&s_on, "visible_clusters") * 10 < count(&s_off, "visible_clusters") * 7,
+            "{backend:?}: {s_on} {s_off}"
+        );
+        assert_eq!(differing, 0, "{backend:?}");
+    }
+}
+
+/// Where the world-space direction `d` on the unit sphere of `scene` shows from distance 3.
+fn pixel_of_direction(d: Vec3) -> (u32, u32) {
+    let p = d.normalize();
+    let scale = 1.0 / (FOV / 2.0).tan();
+    let ndc = (p.x / (3.0 - p.z) * scale, p.y / (3.0 - p.z) * scale);
+    let x = (ndc.0 * 0.5 + 0.5) * SIZE as f32;
+    let y = (0.5 - ndc.1 * 0.5) * SIZE as f32;
+    (x as u32, y as u32)
+}
+
+#[test]
+fn each_cluster_draws_the_instance_material_its_slot_picks() {
+    let _gpu = one_at_a_time();
+    let n = 32;
+    let mut source = builder::cube_sphere(n);
+    // The +Z and -Z cube faces get slot 1.
+    let per_face = (2 * n * n) as usize;
+    source.materials = (0..6 * per_face)
+        .map(|t| u8::from(t / per_face >= 4))
+        .collect();
+    let mesh = builder::build(&source);
+    for backend in backends() {
+        for bindless in [false, true] {
+            let Some(mut app) = new_app_with(backend, SIZE, bindless) else {
+                continue;
+            };
+            let assets = app.world.resource_mut::<RenderAssets>().unwrap();
+            assets.add_material(Material::default());
+            let red = Material {
+                base_color: [0.9, 0.1, 0.1, 1.0],
+                ..Material::default()
+            };
+            // Turned so the +X and +Z cube faces both face the camera.
+            let turn = glam::Quat::from_rotation_y(-std::f32::consts::FRAC_PI_4);
+            let instance = Transform {
+                rotation: turn.to_array(),
+                ..Transform::IDENTITY
+            };
+            let mut app = scene_in(app, mesh.clone(), red, instance, 3.0, [0.0, 0.0, -1.0]);
+            let assets = app.world.resource_mut::<RenderAssets>().unwrap();
+            assets.add_material(Material {
+                base_color: [0.1, 0.2, 0.9, 1.0],
+                ..Material::default()
+            });
+            if stats(&mut app)["bindless"] != json!(bindless) {
+                continue;
+            }
+            app.invoke("render.set_debug_view", json!({ "view": "albedo" }))
+                .unwrap();
+            app.update();
+            let image = frame(&mut app);
+            // The instance draws material 1; slot 1 (the +Z face) is material 2.
+            let (zx, zy) = pixel_of_direction(turn * Vec3::new(0.0, 0.1, 1.0));
+            let (xx, xy) = pixel_of_direction(turn * Vec3::new(1.0, 0.1, 0.0));
+            let (z, x) = (image.pixel(zx, zy), image.pixel(xx, xy));
+            println!("{backend:?}, bindless {bindless}: +Z face {z:?}, +X face {x:?}");
+            assert!(
+                z[2] > 150 && z[0] < 120,
+                "{backend:?}, bindless {bindless}: {z:?}"
+            );
+            assert!(
+                x[0] > 150 && x[2] < 120,
+                "{backend:?}, bindless {bindless}: {x:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_quantized_sphere_covers_its_analytic_silhouette() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let image = frame(&mut app);
+        let sky = image.pixel(0, 0);
+        let row = SIZE / 2;
+        let covered = (0..SIZE).filter(|&x| image.pixel(x, row) != sky).count() as f32;
+        // The unit sphere seen from distance 3 spans asin(1 / 3) either side of the view axis.
+        let half = (1.0f32 / 3.0).asin().tan() / (FOV / 2.0).tan() * SIZE as f32 / 2.0;
+        println!(
+            "{backend:?}: {covered} pixels covered, {} expected",
+            2.0 * half
+        );
+        assert!(
+            (covered - 2.0 * half).abs() <= 2.0,
+            "{backend:?}: {covered} vs {}",
+            2.0 * half
+        );
     }
 }

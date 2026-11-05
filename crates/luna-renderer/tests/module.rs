@@ -109,6 +109,33 @@ fn the_cpu_records_the_same_frame_for_one_and_for_a_thousand_instances() {
 }
 
 #[test]
+fn the_cpu_looks_only_at_changed_instances_however_many_are_unchanged() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    for n in [10, 2000] {
+        let mut app = scene_with_instances(n);
+        app.update();
+        assert_eq!(
+            stats(&mut app)["scanned_instances"],
+            0,
+            "{n}: nothing changed"
+        );
+        let mut instances = vec![];
+        app.world
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.world, |(e, _)| instances.push(e));
+        app.world
+            .get_mut::<Transform>(instances[0])
+            .unwrap()
+            .translation[1] += 1.0;
+        app.world.despawn(instances[1]);
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["scanned_instances"], 2, "{n}: one moved, one despawned");
+        assert_eq!(s["instances"], n - 1);
+    }
+}
+
+#[test]
 fn only_changed_instances_are_uploaded() {
     let mut app = scene_with_instances(100);
     let mut moved = vec![];

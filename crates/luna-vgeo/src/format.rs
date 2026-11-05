@@ -13,7 +13,9 @@ pub struct VgCluster {
     pub triangle_offset: u32,
     pub vertex_count: u8,
     pub triangle_count: u8,
-    pub _reserved: [u8; 2],
+    /// Material slot of every triangle in the cluster; an instance's materials are indexed by it.
+    pub material: u8,
+    pub _reserved: u8,
     /// The Cluster Group this cluster belongs to.
     pub group: u32,
     /// Tight bounds of this cluster's triangles, for culling.
@@ -24,7 +26,24 @@ pub struct VgCluster {
     pub self_error: f32,
     /// Copy of the owning group's `parent_error`.
     pub parent_error: f32,
-    pub _pad: [u32; 2],
+    /// Normal cone as snorm8 (value / 127): axis xyz, then the cutoff; see
+    /// [`VgCluster::faces_away_from`].
+    pub cone: [i8; 4],
+    pub _pad: u32,
+}
+
+impl VgCluster {
+    /// Whether every triangle faces away from a mesh-space `eye` (backfacing), by the normal cone
+    /// around `cull_sphere`. Written as the cull shader evaluates it. Facing is preserved by any
+    /// invertible affine map, so instances test their eye transformed into mesh space.
+    pub fn faces_away_from(&self, eye: [f32; 3]) -> bool {
+        let snorm = |v: i8| (f32::from(v) / 127.0).max(-1.0);
+        let [x, y, z, cutoff] = self.cone.map(snorm);
+        let s = self.cull_sphere;
+        let d = [s[0] - eye[0], s[1] - eye[1], s[2] - eye[2]];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        d[0] * x + d[1] * y + d[2] * z >= cutoff * len + s[3]
+    }
 }
 
 /// A Cluster Group: clusters simplified together into the next coarser level.
@@ -58,14 +77,89 @@ pub struct VgBvhNode {
     pub group: u32,
 }
 
-/// One cluster-local vertex.
+/// One cluster-local vertex, quantized by the mesh's [`VgQuantization`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct VgVertex {
-    pub position: [f32; 3],
+    /// unorm16 position inside the mesh's position bounds, as WGSL `unpack2x16unorm` reads it.
+    pub position: [u16; 3],
+    pub _pad: u16,
     /// Octahedral normal, two snorm16 values as WGSL `unpack2x16snorm` reads them.
     pub normal_oct: u32,
-    pub uv: [f32; 2],
+    /// unorm16 texture coordinates inside the mesh's UV bounds.
+    pub uv: [u16; 2],
+}
+
+/// The bounds a mesh's vertex positions and texture coordinates are quantized in: a value is
+/// `min + extent * q / 65535` for its 16-bit `q`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct VgQuantization {
+    pub position_min: [f32; 3],
+    pub position_extent: [f32; 3],
+    pub uv_min: [f32; 2],
+    pub uv_extent: [f32; 2],
+}
+
+fn bounds<const N: usize>(values: &[[f32; N]]) -> ([f32; N], [f32; N]) {
+    let mut lo = [f32::INFINITY; N];
+    let mut hi = [f32::NEG_INFINITY; N];
+    for v in values {
+        for k in 0..N {
+            lo[k] = lo[k].min(v[k]);
+            hi[k] = hi[k].max(v[k]);
+        }
+    }
+    if values.is_empty() {
+        return ([0.0; N], [0.0; N]);
+    }
+    (lo, std::array::from_fn(|k| hi[k] - lo[k]))
+}
+
+fn quantize<const N: usize>(v: [f32; N], min: [f32; N], extent: [f32; N]) -> [u16; N] {
+    std::array::from_fn(|k| {
+        let t = if extent[k] > 0.0 {
+            (v[k] - min[k]) / extent[k]
+        } else {
+            0.0
+        };
+        (t.clamp(0.0, 1.0) * 65535.0).round() as u16
+    })
+}
+
+fn dequantize<const N: usize>(q: [u16; N], min: [f32; N], extent: [f32; N]) -> [f32; N] {
+    std::array::from_fn(|k| min[k] + extent[k] * (f32::from(q[k]) / 65535.0))
+}
+
+impl VgQuantization {
+    /// The tightest bounds around `positions` and `uvs`.
+    pub fn covering(positions: &[[f32; 3]], uvs: &[[f32; 2]]) -> Self {
+        let (position_min, position_extent) = bounds(positions);
+        let (uv_min, uv_extent) = bounds(uvs);
+        VgQuantization {
+            position_min,
+            position_extent,
+            uv_min,
+            uv_extent,
+        }
+    }
+
+    pub fn quantize_position(&self, p: [f32; 3]) -> [u16; 3] {
+        quantize(p, self.position_min, self.position_extent)
+    }
+
+    pub fn quantize_uv(&self, uv: [f32; 2]) -> [u16; 2] {
+        quantize(uv, self.uv_min, self.uv_extent)
+    }
+
+    /// The mesh-space position of `v`, as the shaders decode it.
+    pub fn position(&self, v: &VgVertex) -> [f32; 3] {
+        dequantize(v.position, self.position_min, self.position_extent)
+    }
+
+    pub fn uv(&self, v: &VgVertex) -> [f32; 2] {
+        dequantize(v.uv, self.uv_min, self.uv_extent)
+    }
 }
 
 /// Packs a unit normal into two snorm16 octahedral coordinates (x in the low half).
@@ -103,6 +197,8 @@ pub struct VgMesh {
     /// BVH forest; `nodes[0..level_count]` are the roots of the per-level trees.
     pub nodes: Vec<VgBvhNode>,
     pub level_count: u32,
+    /// How `vertices` decode to positions and texture coordinates.
+    pub quantization: VgQuantization,
     pub vertices: Vec<VgVertex>,
     /// Local triangle indices, 3 bytes per triangle, padded to a multiple of 4 bytes.
     pub triangles: Vec<u8>,
@@ -113,7 +209,7 @@ pub struct VgMesh {
 compile_error!("luna-vgeo serialization assumes a little-endian target");
 
 const MAGIC: [u8; 4] = *b"LVGM";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -126,6 +222,7 @@ struct Header {
     node_count: u32,
     vertex_count: u32,
     triangle_bytes: u32,
+    quantization: VgQuantization,
 }
 
 /// Why bytes could not be read as a [`VgMesh`].
@@ -156,7 +253,7 @@ impl std::fmt::Display for VgError {
 impl std::error::Error for VgError {}
 
 impl VgMesh {
-    /// Serializes as a versioned header followed by the clusters, groups, nodes, vertices and
+    /// Serializes as a versioned header (with the quantization bounds) followed by the clusters, groups, nodes, vertices and
     /// triangles sections, little-endian.
     pub fn to_bytes(&self) -> Vec<u8> {
         let header = Header {
@@ -168,6 +265,7 @@ impl VgMesh {
             node_count: self.nodes.len() as u32,
             vertex_count: self.vertices.len() as u32,
             triangle_bytes: self.triangles.len() as u32,
+            quantization: self.quantization,
         };
         [
             bytemuck::bytes_of(&header),
@@ -195,6 +293,7 @@ impl VgMesh {
             groups: read_section(&mut rest, header.group_count)?,
             nodes: read_section(&mut rest, header.node_count)?,
             level_count: header.level_count,
+            quantization: header.quantization,
             vertices: read_section(&mut rest, header.vertex_count)?,
             triangles: read_section(&mut rest, header.triangle_bytes)?,
         };
