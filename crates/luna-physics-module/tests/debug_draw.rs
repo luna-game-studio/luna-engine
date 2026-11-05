@@ -89,6 +89,32 @@ fn settings_add_contacts_bounds_and_broadphase_lines() {
 }
 
 #[test]
+fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
+    use luna_physics_module::Physics;
+    let mut app = app();
+    let s = debug_draw(
+        &mut app,
+        json!({"enabled": true, "shapes": false, "step_contact_manifolds": true}),
+    );
+    assert_eq!(s["step_contact_manifolds"], true);
+    assert_eq!(s["step_contact_points"], false);
+    // The ball lands on the floor: its contact constraint is drawn while it is made.
+    let lines: usize = (0..20).map(|_| frame(&mut app).0).sum();
+    assert!(lines > 0);
+    let world = |app: &App| {
+        app.world
+            .resource::<Physics>()
+            .unwrap()
+            .world
+            .step_draw_settings()
+    };
+    assert!(world(&app).contact_manifolds);
+    debug_draw(&mut app, json!({"enabled": false}));
+    assert_eq!(frame(&mut app), (0, 0, 0));
+    assert!(!world(&app).any());
+}
+
+#[test]
 fn bad_settings_are_rejected_and_change_nothing() {
     let mut app = app();
     for args in [

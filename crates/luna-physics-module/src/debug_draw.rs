@@ -1,5 +1,6 @@
 //! Physics debug drawing through the renderer's overlay: each frame the enabled parts of the
-//! world (bodies, constraints, contacts, broadphase) are drawn into `luna_renderer::DebugDraw`.
+//! world (bodies, constraints, contacts, broadphase, what the step drew) are drawn into
+//! `luna_renderer::DebugDraw`.
 
 use std::sync::{Arc, Mutex};
 
@@ -8,6 +9,7 @@ use luna_ecs::World;
 use luna_physics::debug::{
     Batch, BodyDrawSettings, CastShadow, Color, CullMode, DebugGeometryCache, DebugRenderer,
     DebugTriangle, DebugVertex, DrawMode, GeometryRef, ShapeColor, SoftBodyConstraintColor,
+    StepDrawSettings,
 };
 use luna_physics::geometry::AABox;
 use luna_physics::math::{Affine3A, RVec3, Vec3A, to_vec3a};
@@ -29,6 +31,9 @@ pub struct PhysicsDebugSettings {
     pub contacts: bool,
     /// The bounds of the broadphase tree nodes.
     pub broad_phase: bool,
+    /// What the step draws while it runs (contact points, supporting faces, contact point
+    /// reduction, manifolds, linear cast sweeps); drawn from the next update on.
+    pub step: StepDrawSettings,
     /// Hide what is behind scene geometry (text is always on top).
     pub depth_test: bool,
 }
@@ -46,6 +51,7 @@ impl Default for PhysicsDebugSettings {
             constraint_reference_frames: false,
             contacts: false,
             broad_phase: false,
+            step: StepDrawSettings::default(),
             depth_test: true,
         }
     }
@@ -195,6 +201,11 @@ pub fn debug_draw(world: &mut World) {
         // Dropping the cached geometry releases its batches.
         state.cache = DebugGeometryCache::new();
         let released: Vec<_> = state.released.lock().unwrap().drain(..).collect();
+        if let Some(p) = world.resource_mut::<Physics>()
+            && p.world.step_draw_settings().any()
+        {
+            p.world.set_step_draw_settings(StepDrawSettings::default());
+        }
         if let Some(draw) = world.resource_mut::<DebugDraw>() {
             released.into_iter().for_each(|id| draw.destroy_batch(id));
         }
@@ -206,8 +217,11 @@ pub fn debug_draw(world: &mut World) {
     let camera = camera_position(world);
     let mut state = world.remove_resource::<PhysicsDebugDraw>().unwrap();
     let mut draw = world.remove_resource::<DebugDraw>().unwrap();
-    let physics = world.remove_resource::<Physics>().unwrap();
+    let mut physics = world.remove_resource::<Physics>().unwrap();
     let s = state.settings;
+    if physics.world.step_draw_settings() != s.step {
+        physics.world.set_step_draw_settings(s.step);
+    }
     let w = &physics.world;
     let mut r = Overlay {
         draw: &mut draw,
@@ -230,6 +244,7 @@ pub fn debug_draw(world: &mut World) {
     if s.broad_phase {
         w.draw_broad_phase(&mut r, false);
     }
+    w.draw_step(&mut r);
     r.next_frame();
     for id in state.released.lock().unwrap().drain(..) {
         draw.destroy_batch(id);
@@ -263,6 +278,10 @@ const FLAGS: &[Flag] = &[
     ("supporting_face", |s| {
         &mut s.bodies.draw_get_supporting_face
     }),
+    ("triangle_outlines", |s| {
+        &mut s.bodies.draw_triangle_outlines
+    }),
+    ("face_outlines", |s| &mut s.bodies.draw_face_outlines),
     ("soft_body_vertices", |s| {
         &mut s.bodies.draw_soft_body_vertices
     }),
@@ -301,6 +320,15 @@ const FLAGS: &[Flag] = &[
     }),
     ("contacts", |s| &mut s.contacts),
     ("broad_phase", |s| &mut s.broad_phase),
+    ("step_contact_points", |s| &mut s.step.contact_point),
+    ("step_supporting_faces", |s| &mut s.step.supporting_faces),
+    ("step_contact_point_reduction", |s| {
+        &mut s.step.contact_point_reduction
+    }),
+    ("step_contact_manifolds", |s| &mut s.step.contact_manifolds),
+    ("step_linear_cast", |s| {
+        &mut s.step.motion_quality_linear_cast
+    }),
     ("depth_test", |s| &mut s.depth_test),
 ];
 
@@ -432,9 +460,11 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             description: "Turns physics debug drawing on or off and picks what it shows; \
                  fields left out keep their value and `{}` reads the settings. Shapes, \
                  bounding boxes, transforms, velocities, mass and inertia, sleep state and \
-                 every soft body part can be drawn per body; constraints with their limits \
-                 and reference frames; the contacts of the last step; and the broadphase \
-                 tree bounds. It draws into the renderer's debug overlay each frame, depth \
+                 every soft body part, mesh triangle and hull face outlines can be drawn per \
+                 body; constraints with their limits and reference frames; the contacts of \
+                 the last step; the broadphase tree bounds; and what the step draws while it \
+                 runs (`step_*`: every contact point, supporting faces, contact point \
+                 reduction, manifolds as they are made, linear cast sweeps). It draws into the renderer's debug overlay each frame, depth \
                  tested against the scene unless `depth_test` is false."
                 .into(),
             keywords: vec![
