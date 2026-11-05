@@ -1,0 +1,15 @@
+# The platform's math library differs between targets; `math::{sin, cos, tan, asin, acos, atan2}`
+# switch to libm under `cross-platform-deterministic`.
+disallowed-methods = [
+    { path = "f32::sin", reason = "use math::sin" },
+    { path = "f32::cos", reason = "use math::cos" },
+    { path = "f32::sin_cos", reason = "use math::sin and math::cos" },
+    { path = "f32::tan", reason = "use math::tan" },
+    { path = "f32::asin", reason = "use math::asin" },
+    { path = "f32::acos", reason = "use math::acos" },
+    { path = "f32::atan", reason = "use math::atan2" },
+    { path = "f32::atan2", reason = "use math::atan2" },
+    { path = "f32::exp", reason = "not deterministic across platforms" },
+    { path = "f32::ln", reason = "not deterministic across platforms" },
+    { path = "f32::powf", reason = "not deterministic across platforms" },
+]

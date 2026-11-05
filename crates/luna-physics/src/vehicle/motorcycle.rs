@@ -4,7 +4,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use crate::constraints::{ConstraintBody, OtherBodies};
-use crate::math::{Quat, Vec3A, acos, asin};
+use crate::math::{Quat, Vec3A, acos, asin, tan};
 use crate::stream::{StreamIn, StreamOut};
 use crate::vehicle::constraint::normalized_or;
 use crate::vehicle::wheeled::{assert_wheel_kinds, sign};
@@ -272,7 +272,7 @@ impl VehicleController for MotorcycleController {
         } else {
             world.gravity()
         };
-        let max_steer_angle_factor = wheel_base * self.max_lean_angle.tan() * gravity.length();
+        let max_steer_angle_factor = wheel_base * tan(self.max_lean_angle) * gravity.length();
         let velocity = body.linear_velocity().dot(forward);
         let velocity_sq = velocity * velocity;
         let steer_strength = self.wheeled.right_input.abs();

@@ -8,9 +8,10 @@ description = "Rigid body physics modeled on Jolt Physics: math and geometry ker
 [features]
 # Positions (`RVec3`) become f64 so large worlds keep sub-millimeter precision.
 double-precision = []
-# libm trigonometry so results match bit for bit across platforms (native and wasm32).
-# Rust never fuses multiply-adds on its own, so no FMA is emitted either way.
-cross-platform-deterministic = ["glam/libm", "dep:libm"]
+# Results match bit for bit across platforms (native and wasm32): glam runs the same scalar code
+# on every target (its SIMD paths round differently) and trigonometry uses libm. Rust never
+# fuses multiply-adds on its own, so no FMA is emitted either way.
+cross-platform-deterministic = ["glam/libm", "glam/scalar-math", "dep:libm"]
 # `ObjectLayer` becomes u32 (16 group + 16 mask bits for the mask filters) instead of u16.
 object-layer-u32 = []
 
@@ -18,3 +19,8 @@ object-layer-u32 = []
 glam = "0.34"
 rayon.workspace = true
 libm = { version = "0.2", optional = true }
+
+# Exports the golden-state scene's frame hashes from a wasm32 build.
+[[example]]
+name = "golden_state"
+crate-type = ["cdylib"]

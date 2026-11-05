@@ -1,8 +1,6 @@
 //! Four axis aligned boxes in SoA form (one `Vec4` per axis and side), tested together.
 //! Bounding volume trees (broadphase, mesh, height field) use them for their child boxes.
 
-use glam::BVec4A;
-
 use crate::geometry::ray::RayInvDirection;
 use crate::geometry::{AABox, OrientedBox};
 use crate::math::{Vec3A, Vec4};
@@ -113,7 +111,8 @@ impl Bounds4 {
             } else {
                 let t1 = (min - s(o)) * s(inv_d);
                 let t2 = (max - s(o)) * s(inv_d);
-                (t1.min(t2), t1.max(t2), BVec4A::splat(false))
+                // All false.
+                (t1.min(t2), t1.max(t2), s(1.0).cmplt(s(0.0)))
             }
         };
         let (n0, x0, o0) = axis(
@@ -195,11 +194,8 @@ impl Bounds4 {
 
 /// 0 for the boxes whose bit is set in `mask`, `f32::MAX` for the others.
 pub(crate) fn mask_to_distances(mask: u32) -> Vec4 {
-    Vec4::select(
-        BVec4A::new(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0),
-        Vec4::ZERO,
-        Vec4::splat(f32::MAX),
-    )
+    let lane = |bit: u32| if mask & bit != 0 { 0.0 } else { f32::MAX };
+    Vec4::new(lane(1), lane(2), lane(4), lane(8))
 }
 
 /// The children with a distance below `early_out`, farthest first (a stack pops the closest

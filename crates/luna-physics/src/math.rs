@@ -3,6 +3,10 @@
 //! Hot paths use the 16-byte SIMD types (`Vec3A`, `Mat3A`, `Affine3A`, `Quat`). World positions use
 //! `RVec3`, which is `Vec3A` by default and `DVec3` with the `double-precision` feature; shapes and
 //! queries stay in f32 relative to a base offset.
+//!
+//! Trigonometry goes through the functions here, which pick libm under
+//! `cross-platform-deterministic` and the platform math library otherwise.
+#![allow(clippy::disallowed_methods)]
 
 use std::sync::OnceLock;
 
@@ -76,6 +80,19 @@ pub fn cos(x: f32) -> f32 {
     #[cfg(not(feature = "cross-platform-deterministic"))]
     {
         x.cos()
+    }
+}
+
+/// Tangent; uses libm when cross-platform determinism is requested.
+#[inline]
+pub fn tan(x: f32) -> f32 {
+    #[cfg(feature = "cross-platform-deterministic")]
+    {
+        libm::tanf(x)
+    }
+    #[cfg(not(feature = "cross-platform-deterministic"))]
+    {
+        x.tan()
     }
 }
 
@@ -367,6 +384,13 @@ mod tests {
             Vec3A::Y,
             1.0e-12
         ));
+    }
+
+    #[test]
+    fn tan_is_sine_over_cosine() {
+        for x in [-1.2f32, -0.3, 0.0, 0.25 * PI, 1.0] {
+            assert!((tan(x) - sin(x) / cos(x)).abs() <= 1.0e-6 * tan(x).abs().max(1.0));
+        }
     }
 
     #[test]

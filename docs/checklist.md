@@ -55,7 +55,7 @@
 
 ### C1 数学与几何（P0）
 - [x] glam 上的 SIMD 数学、双精度位置 — #34
-- [ ] 跨平台确定性特性经过验证：原生与 wasm32 跑同一场景逐帧状态哈希一致 — #58
+- [x] 跨平台确定性特性经过验证：原生与 wasm32 跑同一场景逐帧状态哈希一致 — #58
 - [x] AABox、OrientedBox、Plane、射线测试、ClosestPoint、GJK、EPA、ConvexHullBuilder（3D/2D）、ClipPoly — #34
 
 ### C2 形状（P1 P2 P4 P5，inventory §1）
