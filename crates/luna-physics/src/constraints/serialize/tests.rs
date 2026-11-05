@@ -3,6 +3,7 @@ use std::sync::Arc;
 use super::*;
 use crate::constraints::PathConstraintPathHermite;
 use crate::math::{Quat, RVec3, Vec3A};
+use crate::serialize::register_constraint_type;
 use crate::stream::StreamReader;
 
 /// Distinct values for every field, so a field written or read in the wrong place shows.
@@ -234,4 +235,147 @@ fn cut_off_or_unknown_constraint_settings_are_rejected() {
         let mut inp = StreamReader::new(std::slice::from_ref(&tag));
         assert!(AnyConstraintSettings::restore_binary_state(&mut inp).is_err());
     }
+}
+
+/// Settings of a constraint type defined outside the built-in set.
+#[derive(Clone, Debug)]
+struct TetherSettings {
+    common: ConstraintSettings,
+    length: f32,
+}
+
+impl TwoBodyConstraintSettings for TetherSettings {
+    fn create(&self, body1: &Body, body2: &Body) -> Box<dyn Constraint> {
+        Box::new(Tether {
+            base: crate::constraints::ConstraintBase::new(&self.common, body1, body2),
+            length: self.length,
+        })
+    }
+}
+
+impl UserConstraintSettings for TetherSettings {
+    fn sub_type(&self) -> ConstraintSubType {
+        ConstraintSubType::User2
+    }
+    fn common(&self) -> &ConstraintSettings {
+        &self.common
+    }
+    fn common_mut(&mut self) -> &mut ConstraintSettings {
+        &mut self.common
+    }
+    fn clone_box(&self) -> Box<dyn UserConstraintSettings> {
+        Box::new(self.clone())
+    }
+    fn save_binary_state(&self, out: &mut dyn StreamOut) {
+        out.write(&self.length);
+    }
+}
+
+fn restore_tether(inp: &mut dyn StreamIn) -> Result<Box<dyn UserConstraintSettings>, RestoreError> {
+    Ok(Box::new(TetherSettings {
+        common: ConstraintSettings::default(),
+        length: inp.read_value(),
+    }))
+}
+
+/// A constraint that applies nothing and gives its settings back.
+#[derive(Debug)]
+struct Tether {
+    base: crate::constraints::ConstraintBase,
+    length: f32,
+}
+
+impl Constraint for Tether {
+    fn base(&self) -> &crate::constraints::ConstraintBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut crate::constraints::ConstraintBase {
+        &mut self.base
+    }
+    fn sub_type(&self) -> ConstraintSubType {
+        ConstraintSubType::User2
+    }
+    fn constraint_to_body1_matrix(&self) -> crate::math::Affine3A {
+        crate::math::Affine3A::IDENTITY
+    }
+    fn constraint_to_body2_matrix(&self) -> crate::math::Affine3A {
+        crate::math::Affine3A::IDENTITY
+    }
+    fn notify_shape_changed(&mut self, _: crate::body::BodyId, _: Vec3A) {}
+    fn reset_warm_start(&mut self) {}
+    fn setup_velocity_constraint(&mut self, _: &Body, _: &Body, _: f32) {}
+    fn warm_start_velocity_constraint(
+        &mut self,
+        _: &mut crate::constraints::ConstraintBody,
+        _: &mut crate::constraints::ConstraintBody,
+        _: f32,
+    ) {
+    }
+    fn solve_velocity_constraint(
+        &mut self,
+        _: &mut crate::constraints::ConstraintBody,
+        _: &mut crate::constraints::ConstraintBody,
+        _: f32,
+    ) -> bool {
+        false
+    }
+    fn solve_position_constraint(
+        &mut self,
+        _: &mut crate::constraints::ConstraintBody,
+        _: &mut crate::constraints::ConstraintBody,
+        _: f32,
+        _: f32,
+    ) -> bool {
+        false
+    }
+    fn user_settings(&self) -> Option<Box<dyn UserConstraintSettings>> {
+        Some(Box::new(TetherSettings {
+            common: self.constraint_settings(),
+            length: self.length,
+        }))
+    }
+}
+
+#[test]
+fn registered_user_constraint_settings_round_trip_and_unknown_ones_are_rejected() {
+    let s = AnyConstraintSettings::User(Box::new(TetherSettings {
+        common: Values(0.0).common(),
+        length: 2.5,
+    }));
+    assert_eq!(s.sub_type(), ConstraintSubType::User2);
+    let mut out = Vec::new();
+    s.save_binary_state(&mut out);
+    let unknown = AnyConstraintSettings::restore_binary_state(&mut StreamReader::new(&out));
+    assert!(unknown.unwrap_err().0.contains("Unknown constraint type"));
+
+    register_constraint_type::<TetherSettings>(restore_tether);
+    let r = AnyConstraintSettings::restore_binary_state(&mut StreamReader::new(&out)).unwrap();
+    assert_eq!(format!("{r:?}"), format!("{s:?}"));
+    for len in [1, out.len() - 1] {
+        let mut inp = StreamReader::new(&out[..len]);
+        assert!(AnyConstraintSettings::restore_binary_state(&mut inp).is_err());
+    }
+}
+
+#[test]
+fn user_constraints_give_their_settings_back_and_path_constraints_do_not() {
+    let body = Body::fixed_to_world();
+    let tether = TetherSettings {
+        common: Values(0.0).common(),
+        length: 2.5,
+    };
+    let taken = AnyConstraintSettings::from_constraint(&*tether.create(body, body)).unwrap();
+    let AnyConstraintSettings::User(user) = &taken else {
+        panic!("{taken:?}");
+    };
+    assert_eq!(format!("{user:?}"), format!("{tether:?}"));
+    // As in the reference engine, a path constraint cannot give its settings back.
+    let mut path = PathConstraintPathHermite::new();
+    path.add_point(Vec3A::ZERO, Vec3A::X, Vec3A::Y);
+    path.add_point(Vec3A::X, Vec3A::X, Vec3A::Y);
+    let path = PathConstraintSettings {
+        path: Some(Arc::new(path)),
+        ..Default::default()
+    };
+    assert!(AnyConstraintSettings::from_constraint(&*path.create(body, body)).is_none());
 }

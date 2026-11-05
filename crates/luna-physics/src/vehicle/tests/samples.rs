@@ -78,8 +78,13 @@ fn car_rests_on_its_suspension_then_accelerates_through_every_gear_to_the_rpm_li
     c.w.activate_body(body);
     let mut gears = vec![controller(&mut c, id).transmission().current_gear()];
     let mut speed = 0.0;
-    for _ in 0..60 * 60 {
+    for step in 1..=60 * 60 {
         c.simulate_single_step();
+        // Settled in top gear; from here the engine runs up to its limit within seconds, so the
+        // speed at a fixed later time depends on exactly when it gets there.
+        if step == 55 * 60 {
+            assert_approx(forward_speed(&mut c, body), 44.7039, 0.05);
+        }
         let gear = controller(&mut c, id).transmission().current_gear();
         if gear != *gears.last().unwrap() {
             gears.push(gear);
@@ -95,9 +100,16 @@ fn car_rests_on_its_suspension_then_accelerates_through_every_gear_to_the_rpm_li
     assert_eq!(gears, [0, 1, 2, 3, 4, 5]);
     // A minute in, the engine reaches its 6000 rpm limit in top gear.
     assert_approx(controller(&mut c, id).engine().current_rpm(), 6000.0, 1.0);
-    assert_approx(speed, 51.5513, 0.5);
-    let x = c.position(body).x;
-    assert!(x.abs() < 6.0, "drifted sideways to {x}");
+    // The sideways drift is chaotic with the tenfold grip: a sideways start velocity of 1e-7 m/s
+    // moves it between -27 and 5 m, and the reference builds end at 4.3 m (with fused
+    // multiply-adds) and -3.7 m (without). It stays well below 2% of the distance driven.
+    let p = c.position(body);
+    assert!(
+        p.x.abs() < 0.02 * p.z,
+        "drifted sideways to {} in {}",
+        p.x,
+        p.z
+    );
 }
 
 #[test]

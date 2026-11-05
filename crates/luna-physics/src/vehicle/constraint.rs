@@ -854,6 +854,9 @@ impl Constraint for VehicleConstraint {
         baumgarte: f32,
     ) -> bool {
         let mut impulse = false;
+        // Every wheel measures its error against the body as it was before any wheel corrected
+        // it, so the corrections do not depend on the order of the wheels.
+        let (position, rotation) = (b1.position(), b1.rotation());
         for i in 0..self.wheels.len() {
             let w = &self.wheels[i];
             if !w.has_contact() {
@@ -862,8 +865,7 @@ impl Constraint for VehicleConstraint {
             // The axle at the shortest suspension must not pass the plane through the contact
             // and the axle at the time of the contact (assumes only the vehicle moved).
             let s = w.settings();
-            let rotation = b1.rotation();
-            let min_suspension_position = b1.position()
+            let min_suspension_position = position
                 + to_rvec3(rotation * s.position)
                 + to_rvec3(s.suspension_min_length * (rotation * s.suspension_direction));
             let max_up_error = (to_rvec3(w.contact_normal).dot(min_suspension_position)
