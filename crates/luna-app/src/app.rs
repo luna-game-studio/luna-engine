@@ -2,7 +2,10 @@ use luna_ecs::{Schedule, SystemId, World};
 use serde_json::Value;
 
 use crate::core_module::{CORE, CoreModule};
-use crate::{CapError, CapabilityRegistry, Module, ModuleContext, ModuleError, ModuleInfo, ModuleManifest, ModuleState, Plugin};
+use crate::{
+    CapError, CapabilityRegistry, Module, ModuleContext, ModuleError, ModuleInfo, ModuleManifest,
+    ModuleState, Plugin,
+};
 
 struct ModuleRecord {
     manifest: ModuleManifest,
@@ -30,9 +33,14 @@ impl Default for App {
 
 impl App {
     pub fn new() -> Self {
-        let mut app =
-            App { world: World::new(), schedule: Schedule::new(), modules: Vec::new(), capabilities: CapabilityRegistry::default() };
-        app.add_module(CoreModule).expect("the core module always loads");
+        let mut app = App {
+            world: World::new(),
+            schedule: Schedule::new(),
+            modules: Vec::new(),
+            capabilities: CapabilityRegistry::default(),
+        };
+        app.add_module(CoreModule)
+            .expect("the core module always loads");
         app
     }
 
@@ -53,40 +61,75 @@ impl App {
 
     /// Duplicate names, missing dependencies and cycles register nothing. A module that fails to enable
     /// stops there: modules enabled so far stay enabled, the rest stay registered but disabled.
-    fn register(&mut self, plugin: Option<String>, modules: Vec<Box<dyn Module>>) -> Result<(), ModuleError> {
+    fn register(
+        &mut self,
+        plugin: Option<String>,
+        modules: Vec<Box<dyn Module>>,
+    ) -> Result<(), ModuleError> {
         let mut pending: Vec<ModuleRecord> = modules
             .into_iter()
-            .map(|module| ModuleRecord { manifest: module.manifest(), plugin: plugin.clone(), module, enabled: false, systems: Vec::new() })
+            .map(|module| ModuleRecord {
+                manifest: module.manifest(),
+                plugin: plugin.clone(),
+                module,
+                enabled: false,
+                systems: Vec::new(),
+            })
             .collect();
-        let known = |pending: &[ModuleRecord], name: &str| self.index(name).is_ok() || pending.iter().any(|p| p.manifest.name == name);
+        let known = |pending: &[ModuleRecord], name: &str| {
+            self.index(name).is_ok() || pending.iter().any(|p| p.manifest.name == name)
+        };
         for (i, rec) in pending.iter().enumerate() {
             if known(&pending[..i], &rec.manifest.name) {
                 return Err(ModuleError::Duplicate(rec.manifest.name.clone()));
             }
         }
         for rec in &pending {
-            if let Some(dep) = rec.manifest.dependencies.iter().find(|d| !known(&pending, d)) {
-                return Err(ModuleError::MissingDependency { module: rec.manifest.name.clone(), dependency: dep.clone() });
+            if let Some(dep) = rec
+                .manifest
+                .dependencies
+                .iter()
+                .find(|d| !known(&pending, d))
+            {
+                return Err(ModuleError::MissingDependency {
+                    module: rec.manifest.name.clone(),
+                    dependency: dep.clone(),
+                });
             }
         }
         let start = self.modules.len();
         while !pending.is_empty() {
-            let Some(i) = pending.iter().position(|r| r.manifest.dependencies.iter().all(|d| self.index(d).is_ok())) else {
+            let Some(i) = pending.iter().position(|r| {
+                r.manifest
+                    .dependencies
+                    .iter()
+                    .all(|d| self.index(d).is_ok())
+            }) else {
                 self.modules.truncate(start);
-                return Err(ModuleError::DependencyCycle(pending.into_iter().map(|r| r.manifest.name).collect()));
+                return Err(ModuleError::DependencyCycle(
+                    pending.into_iter().map(|r| r.manifest.name).collect(),
+                ));
             };
             self.modules.push(pending.remove(i));
         }
-        let names: Vec<String> = self.modules[start..].iter().map(|r| r.manifest.name.clone()).collect();
+        let names: Vec<String> = self.modules[start..]
+            .iter()
+            .map(|r| r.manifest.name.clone())
+            .collect();
         names.iter().try_for_each(|n| self.enable_module(n))
     }
 
     fn index(&self, name: &str) -> Result<usize, ModuleError> {
-        self.modules.iter().position(|m| m.manifest.name == name).ok_or_else(|| ModuleError::Unknown(name.to_string()))
+        self.modules
+            .iter()
+            .position(|m| m.manifest.name == name)
+            .ok_or_else(|| ModuleError::Unknown(name.to_string()))
     }
 
     fn is_enabled(&self, name: &str) -> bool {
-        self.modules.iter().any(|m| m.enabled && m.manifest.name == name)
+        self.modules
+            .iter()
+            .any(|m| m.enabled && m.manifest.name == name)
     }
 
     /// Runs the module's `load`. Does nothing if it is already enabled. If `load` fails, whatever
@@ -96,8 +139,16 @@ impl App {
         if self.modules[i].enabled {
             return Ok(());
         }
-        if let Some(dep) = self.modules[i].manifest.dependencies.iter().find(|d| !self.is_enabled(d)) {
-            return Err(ModuleError::MissingDependency { module: name.to_string(), dependency: dep.clone() });
+        if let Some(dep) = self.modules[i]
+            .manifest
+            .dependencies
+            .iter()
+            .find(|d| !self.is_enabled(d))
+        {
+            return Err(ModuleError::MissingDependency {
+                module: name.to_string(),
+                dependency: dep.clone(),
+            });
         }
         let rec = &mut self.modules[i];
         let mut ctx = ModuleContext {
@@ -127,7 +178,10 @@ impl App {
 
     /// Enabled modules that depend on `name`.
     fn dependents(&self, name: &str) -> Vec<String> {
-        let deps = self.modules.iter().filter(|m| m.enabled && m.manifest.dependencies.iter().any(|d| d == name));
+        let deps = self
+            .modules
+            .iter()
+            .filter(|m| m.enabled && m.manifest.dependencies.iter().any(|d| d == name));
         deps.map(|m| m.manifest.name.clone()).collect()
     }
 
@@ -143,7 +197,10 @@ impl App {
         }
         let dependents = self.dependents(name);
         if !dependents.is_empty() {
-            return Err(ModuleError::HasDependents { module: name.to_string(), dependents });
+            return Err(ModuleError::HasDependents {
+                module: name.to_string(),
+                dependents,
+            });
         }
         self.remove_registrations(i);
         let rec = &mut self.modules[i];
@@ -153,8 +210,12 @@ impl App {
     }
 
     fn plugin_modules(&self, plugin: &str) -> Result<Vec<String>, ModuleError> {
-        let names: Vec<String> =
-            self.modules.iter().filter(|m| m.plugin.as_deref() == Some(plugin)).map(|m| m.manifest.name.clone()).collect();
+        let names: Vec<String> = self
+            .modules
+            .iter()
+            .filter(|m| m.plugin.as_deref() == Some(plugin))
+            .map(|m| m.manifest.name.clone())
+            .collect();
         if names.is_empty() {
             return Err(ModuleError::UnknownPlugin(plugin.to_string()));
         }
@@ -163,7 +224,9 @@ impl App {
 
     /// Enables the plugin's modules in dependency order.
     pub fn enable_plugin(&mut self, plugin: &str) -> Result<(), ModuleError> {
-        self.plugin_modules(plugin)?.iter().try_for_each(|n| self.enable_module(n))
+        self.plugin_modules(plugin)?
+            .iter()
+            .try_for_each(|n| self.enable_module(n))
     }
 
     /// Disables the plugin's modules in reverse dependency order. Fails without disabling anything
@@ -171,9 +234,16 @@ impl App {
     pub fn disable_plugin(&mut self, plugin: &str) -> Result<(), ModuleError> {
         let names = self.plugin_modules(plugin)?;
         for n in &names {
-            let outside: Vec<String> = self.dependents(n).into_iter().filter(|d| !names.contains(d)).collect();
+            let outside: Vec<String> = self
+                .dependents(n)
+                .into_iter()
+                .filter(|d| !names.contains(d))
+                .collect();
             if !outside.is_empty() {
-                return Err(ModuleError::HasDependents { module: n.clone(), dependents: outside });
+                return Err(ModuleError::HasDependents {
+                    module: n.clone(),
+                    dependents: outside,
+                });
             }
         }
         names.iter().rev().try_for_each(|n| self.disable_module(n))
@@ -196,9 +266,17 @@ impl App {
         ModuleInfo {
             manifest: m.manifest.clone(),
             plugin: m.plugin.clone(),
-            state: if m.enabled { ModuleState::Enabled } else { ModuleState::Disabled },
+            state: if m.enabled {
+                ModuleState::Enabled
+            } else {
+                ModuleState::Disabled
+            },
             systems: m.systems.iter().map(|(_, n)| n.clone()).collect(),
-            capabilities: self.capabilities.of_module(&m.manifest.name).map(|d| d.id.clone()).collect(),
+            capabilities: self
+                .capabilities
+                .of_module(&m.manifest.name)
+                .map(|d| d.id.clone())
+                .collect(),
         }
     }
 
@@ -219,7 +297,10 @@ impl App {
     /// Runs the capability `id` with JSON arguments.
     pub fn invoke(&mut self, id: &str, args: Value) -> Result<Value, CapError> {
         let Some(handler) = self.capabilities.handler(id) else {
-            return Err(CapError::Unknown { id: id.to_string(), suggestions: self.capabilities.closest(id, 3) });
+            return Err(CapError::Unknown {
+                id: id.to_string(),
+                suggestions: self.capabilities.closest(id, 3),
+            });
         };
         handler(self, args)
     }

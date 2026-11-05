@@ -1,4 +1,7 @@
-use luna_app::{App, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleInfo, ModuleManifest, ModuleState, Plugin};
+use luna_app::{
+    App, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleInfo, ModuleManifest,
+    ModuleState, Plugin,
+};
 use luna_ecs::Stage;
 use serde_json::json;
 
@@ -15,10 +18,13 @@ impl Module for Counter {
         if ctx.world().resource::<Count>().is_none() {
             ctx.world().insert_resource(Count(0));
         }
-        ctx.add_system(Stage::Update, "count", |w| w.resource_mut::<Count>().unwrap().0 += 1);
-        ctx.capability(CapabilityDesc::new("counter.get", Effects::ReadOnly), |app, _| {
-            Ok(json!(app.world.resource::<Count>().unwrap().0))
-        })
+        ctx.add_system(Stage::Update, "count", |w| {
+            w.resource_mut::<Count>().unwrap().0 += 1
+        });
+        ctx.capability(
+            CapabilityDesc::new("counter.get", Effects::ReadOnly),
+            |app, _| Ok(json!(app.world.resource::<Count>().unwrap().0)),
+        )
     }
 }
 
@@ -39,7 +45,10 @@ fn disabling_a_module_removes_its_systems_and_capabilities_but_keeps_world_data(
     let v0 = app.catalog_version();
 
     app.disable_module("game.counter").unwrap();
-    assert_eq!(app.module_state("game.counter"), Some(ModuleState::Disabled));
+    assert_eq!(
+        app.module_state("game.counter"),
+        Some(ModuleState::Disabled)
+    );
     assert!(app.catalog_version() > v0);
     assert!(app.invoke("counter.get", json!({})).is_err());
     app.update();
@@ -78,18 +87,35 @@ impl Module for Probe {
         if ctx.world().resource::<Log>().is_none() {
             ctx.world().insert_resource(Log::default());
         }
-        ctx.world().resource_mut::<Log>().unwrap().0.push(format!("load {}", self.name));
-        ctx.capability(CapabilityDesc::new(format!("{}.ping", self.name), Effects::ReadOnly), |_, _| Ok(json!("pong")))
+        ctx.world()
+            .resource_mut::<Log>()
+            .unwrap()
+            .0
+            .push(format!("load {}", self.name));
+        ctx.capability(
+            CapabilityDesc::new(format!("{}.ping", self.name), Effects::ReadOnly),
+            |_, _| Ok(json!("pong")),
+        )
     }
     fn unload(&mut self, world: &mut luna_ecs::World) {
-        world.resource_mut::<Log>().unwrap().0.push(format!("unload {}", self.name));
+        world
+            .resource_mut::<Log>()
+            .unwrap()
+            .0
+            .push(format!("unload {}", self.name));
     }
 }
 
 #[test]
 fn plugin_modules_are_enabled_in_dependency_order() {
     let mut app = App::new();
-    app.add_plugin(Plugin::new("game").with(probe("c", &["b"])).with(probe("b", &["a"])).with(probe("a", &[]))).unwrap();
+    app.add_plugin(
+        Plugin::new("game")
+            .with(probe("c", &["b"]))
+            .with(probe("b", &["a"]))
+            .with(probe("a", &[])),
+    )
+    .unwrap();
     assert_eq!(log(&mut app), ["load a", "load b", "load c"]);
     assert_eq!(app.invoke("c.ping", json!({})).unwrap(), json!("pong"));
 }
@@ -98,18 +124,42 @@ fn plugin_modules_are_enabled_in_dependency_order() {
 fn a_module_whose_dependency_is_missing_is_rejected() {
     let mut app = App::new();
     let err = app.add_module(probe("b", &["a"])).unwrap_err();
-    assert_eq!(err, ModuleError::MissingDependency { module: "b".into(), dependency: "a".into() });
+    assert_eq!(
+        err,
+        ModuleError::MissingDependency {
+            module: "b".into(),
+            dependency: "a".into()
+        }
+    );
     assert_eq!(app.module_state("b"), None);
 
-    let err = app.add_plugin(Plugin::new("game").with(probe("a", &[])).with(probe("c", &["x"]))).unwrap_err();
-    assert_eq!(err, ModuleError::MissingDependency { module: "c".into(), dependency: "x".into() });
+    let err = app
+        .add_plugin(
+            Plugin::new("game")
+                .with(probe("a", &[]))
+                .with(probe("c", &["x"])),
+        )
+        .unwrap_err();
+    assert_eq!(
+        err,
+        ModuleError::MissingDependency {
+            module: "c".into(),
+            dependency: "x".into()
+        }
+    );
     assert_eq!(app.module_state("a"), None);
 }
 
 #[test]
 fn modules_that_depend_on_each_other_in_a_cycle_are_rejected() {
     let mut app = App::new();
-    let err = app.add_plugin(Plugin::new("game").with(probe("a", &["b"])).with(probe("b", &["a"]))).unwrap_err();
+    let err = app
+        .add_plugin(
+            Plugin::new("game")
+                .with(probe("a", &["b"]))
+                .with(probe("b", &["a"])),
+        )
+        .unwrap_err();
     assert!(matches!(err, ModuleError::DependencyCycle(_)), "{err:?}");
     assert_eq!(app.module_state("a"), None);
 }
@@ -118,29 +168,61 @@ fn modules_that_depend_on_each_other_in_a_cycle_are_rejected() {
 fn a_module_name_can_only_be_registered_once() {
     let mut app = App::new();
     app.add_module(probe("a", &[])).unwrap();
-    assert_eq!(app.add_module(probe("a", &[])).unwrap_err(), ModuleError::Duplicate("a".into()));
-    let err = app.add_plugin(Plugin::new("game").with(probe("b", &[])).with(probe("b", &[]))).unwrap_err();
+    assert_eq!(
+        app.add_module(probe("a", &[])).unwrap_err(),
+        ModuleError::Duplicate("a".into())
+    );
+    let err = app
+        .add_plugin(
+            Plugin::new("game")
+                .with(probe("b", &[]))
+                .with(probe("b", &[])),
+        )
+        .unwrap_err();
     assert_eq!(err, ModuleError::Duplicate("b".into()));
 }
 
 #[test]
 fn a_module_cannot_be_disabled_while_an_enabled_module_depends_on_it() {
     let mut app = App::new();
-    app.add_plugin(Plugin::new("game").with(probe("a", &[])).with(probe("b", &["a"]))).unwrap();
+    app.add_plugin(
+        Plugin::new("game")
+            .with(probe("a", &[]))
+            .with(probe("b", &["a"])),
+    )
+    .unwrap();
     let err = app.disable_module("a").unwrap_err();
-    assert_eq!(err, ModuleError::HasDependents { module: "a".into(), dependents: vec!["b".into()] });
+    assert_eq!(
+        err,
+        ModuleError::HasDependents {
+            module: "a".into(),
+            dependents: vec!["b".into()]
+        }
+    );
     assert_eq!(app.module_state("a"), Some(ModuleState::Enabled));
 
     app.disable_module("b").unwrap();
     app.disable_module("a").unwrap();
     let err = app.enable_module("b").unwrap_err();
-    assert_eq!(err, ModuleError::MissingDependency { module: "b".into(), dependency: "a".into() });
+    assert_eq!(
+        err,
+        ModuleError::MissingDependency {
+            module: "b".into(),
+            dependency: "a".into()
+        }
+    );
 }
 
 #[test]
 fn disabling_a_plugin_disables_its_modules_in_reverse_dependency_order() {
     let mut app = App::new();
-    app.add_plugin(Plugin::new("game").with(probe("c", &["b"])).with(probe("b", &["a"])).with(probe("a", &[]))).unwrap();
+    app.add_plugin(
+        Plugin::new("game")
+            .with(probe("c", &["b"]))
+            .with(probe("b", &["a"]))
+            .with(probe("a", &[])),
+    )
+    .unwrap();
     log(&mut app);
     app.disable_plugin("game").unwrap();
     assert_eq!(log(&mut app), ["unload c", "unload b", "unload a"]);
@@ -153,11 +235,18 @@ fn disabling_a_plugin_disables_its_modules_in_reverse_dependency_order() {
 #[test]
 fn a_plugin_cannot_be_disabled_while_a_module_outside_it_depends_on_it() {
     let mut app = App::new();
-    app.add_plugin(Plugin::new("base").with(probe("a", &[]))).unwrap();
+    app.add_plugin(Plugin::new("base").with(probe("a", &[])))
+        .unwrap();
     app.add_module(probe("z", &["a"])).unwrap();
     log(&mut app);
     let err = app.disable_plugin("base").unwrap_err();
-    assert_eq!(err, ModuleError::HasDependents { module: "a".into(), dependents: vec!["z".into()] });
+    assert_eq!(
+        err,
+        ModuleError::HasDependents {
+            module: "a".into(),
+            dependents: vec!["z".into()]
+        }
+    );
     assert!(log(&mut app).is_empty());
 }
 
@@ -169,8 +258,13 @@ impl Module for Broken {
         ModuleManifest::new("broken", "0.1.0", &[])
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.add_system(Stage::Update, "never", |_| panic!("system of a failed module ran"));
-        ctx.capability(CapabilityDesc::new("broken.half", Effects::ReadOnly), |_, _| Ok(json!(null)))?;
+        ctx.add_system(Stage::Update, "never", |_| {
+            panic!("system of a failed module ran")
+        });
+        ctx.capability(
+            CapabilityDesc::new("broken.half", Effects::ReadOnly),
+            |_, _| Ok(json!(null)),
+        )?;
         Err(ModuleError::Failed("no GPU".into()))
     }
 }
@@ -178,7 +272,10 @@ impl Module for Broken {
 #[test]
 fn a_module_whose_load_fails_stays_disabled_and_owns_nothing() {
     let mut app = App::new();
-    assert_eq!(app.add_module(Broken).unwrap_err(), ModuleError::Failed("no GPU".into()));
+    assert_eq!(
+        app.add_module(Broken).unwrap_err(),
+        ModuleError::Failed("no GPU".into())
+    );
     assert_eq!(app.module_state("broken"), Some(ModuleState::Disabled));
     assert!(app.capabilities().get("broken.half").is_none());
     app.update();
@@ -190,7 +287,11 @@ fn module_list_reports_manifest_plugin_state_and_owned_registrations() {
     app.add_plugin(Plugin::new("game").with(Counter)).unwrap();
     app.add_module(probe("a", &[])).unwrap();
     app.disable_module("a").unwrap();
-    let counter = app.modules().into_iter().find(|m| m.manifest.name == "game.counter").unwrap();
+    let counter = app
+        .modules()
+        .into_iter()
+        .find(|m| m.manifest.name == "game.counter")
+        .unwrap();
     assert_eq!(
         counter,
         ModuleInfo {
@@ -201,6 +302,13 @@ fn module_list_reports_manifest_plugin_state_and_owned_registrations() {
             capabilities: vec!["counter.get".into()],
         }
     );
-    let a = app.modules().into_iter().find(|m| m.manifest.name == "a").unwrap();
-    assert_eq!((a.plugin, a.state, a.capabilities), (None, ModuleState::Disabled, vec![]));
+    let a = app
+        .modules()
+        .into_iter()
+        .find(|m| m.manifest.name == "a")
+        .unwrap();
+    assert_eq!(
+        (a.plugin, a.state, a.capabilities),
+        (None, ModuleState::Disabled, vec![])
+    );
 }

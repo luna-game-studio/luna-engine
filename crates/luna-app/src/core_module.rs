@@ -4,7 +4,10 @@ use luna_ecs::{ComponentId, Entity, QueryDesc, World};
 use serde_json::{Map, Value, json};
 
 use crate::reflect;
-use crate::{App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
+use crate::{
+    App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
+    ModuleManifest, ModuleState,
+};
 
 /// The core module: always enabled, never disabled.
 pub const CORE: &str = "luna.core";
@@ -20,7 +23,9 @@ fn invalid(msg: impl Into<String>) -> CapError {
 }
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, CapError> {
-    args.get(key).and_then(Value::as_str).ok_or_else(|| invalid(format!("`{key}` must be a string")))
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid(format!("`{key}` must be a string")))
 }
 
 fn state_name(s: ModuleState) -> &'static str {
@@ -51,24 +56,39 @@ fn module_list(app: &mut App, _: Value) -> Result<Value, CapError> {
 
 fn set_module_state(app: &mut App, args: Value, enable: bool) -> Result<Value, CapError> {
     let name = str_arg(&args, "name")?;
-    if enable { app.enable_module(name)? } else { app.disable_module(name)? }
+    if enable {
+        app.enable_module(name)?
+    } else {
+        app.disable_module(name)?
+    }
     Ok(json!({ "name": name, "state": state_name(app.module_state(name).unwrap()) }))
 }
 
 fn entity_arg(args: &Value) -> Result<Entity, CapError> {
-    let e = args.get("entity").and_then(Value::as_u64).and_then(Entity::from_bits);
-    e.ok_or_else(|| invalid("`entity` must be an entity id (an integer returned by ecs.spawn or ecs.query)"))
+    let e = args
+        .get("entity")
+        .and_then(Value::as_u64)
+        .and_then(Entity::from_bits);
+    e.ok_or_else(|| {
+        invalid("`entity` must be an entity id (an integer returned by ecs.spawn or ecs.query)")
+    })
 }
 
 fn component_by_name(world: &World, name: &str) -> Result<ComponentId, CapError> {
-    world.component_id_by_name(name).ok_or_else(|| invalid(format!("no component named `{name}`; ecs.components lists them")))
+    world.component_id_by_name(name).ok_or_else(|| {
+        invalid(format!(
+            "no component named `{name}`; ecs.components lists them"
+        ))
+    })
 }
 
 fn ecs_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
     let comps = args
         .get("components")
         .and_then(Value::as_object)
-        .ok_or_else(|| invalid("`components` must be an object mapping component names to field values"))?;
+        .ok_or_else(|| {
+            invalid("`components` must be an object mapping component names to field values")
+        })?;
     let mut parts = Vec::new();
     for (name, fields) in comps {
         let id = component_by_name(&app.world, name)?;
@@ -77,40 +97,70 @@ fn ecs_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
         reflect::write(desc, fields, &mut bytes).map_err(|e| invalid(e.0))?;
         parts.push((id, bytes));
     }
-    let parts: Vec<(ComponentId, &[u8])> = parts.iter().map(|(id, b)| (*id, b.as_slice())).collect();
-    let e = app.world.spawn_raw(&parts).map_err(|e| CapError::Failed(e.to_string()))?;
+    let parts: Vec<(ComponentId, &[u8])> =
+        parts.iter().map(|(id, b)| (*id, b.as_slice())).collect();
+    let e = app
+        .world
+        .spawn_raw(&parts)
+        .map_err(|e| CapError::Failed(e.to_string()))?;
     Ok(json!({ "entity": e.to_bits() }))
 }
 
 fn ecs_get(app: &mut App, args: Value) -> Result<Value, CapError> {
     let e = entity_arg(&args)?;
     if !app.world.contains(e) {
-        return Err(CapError::Failed(format!("entity {} does not exist", e.to_bits())));
+        return Err(CapError::Failed(format!(
+            "entity {} does not exist",
+            e.to_bits()
+        )));
     }
     let mut out = Map::new();
-    for (id, desc) in app.world.components().filter(|(id, _)| app.world.has(e, *id)) {
+    for (id, desc) in app
+        .world
+        .components()
+        .filter(|(id, _)| app.world.has(e, *id))
+    {
         let bytes = match (desc.size, app.world.get_raw(e, id)) {
             (0, _) | (_, None) => &[][..],
             // SAFETY: the entity has the component, its column holds `size` bytes per row, and the
             // World is borrowed immutably until the bytes are read.
             (size, Some(p)) => unsafe { std::slice::from_raw_parts(p, size as usize) },
         };
-        out.insert(desc.name.clone(), reflect::read(desc, bytes).map_err(|e| CapError::Failed(e.0))?);
+        out.insert(
+            desc.name.clone(),
+            reflect::read(desc, bytes).map_err(|e| CapError::Failed(e.0))?,
+        );
     }
     Ok(json!({ "entity": e.to_bits(), "components": out }))
 }
 
 fn ecs_query(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let names = args.get("components").and_then(Value::as_array).ok_or_else(|| invalid("`components` must be an array of component names"))?;
+    let names = args
+        .get("components")
+        .and_then(Value::as_array)
+        .ok_or_else(|| invalid("`components` must be an array of component names"))?;
     let with = names
         .iter()
-        .map(|n| n.as_str().ok_or_else(|| invalid("component names must be strings")).and_then(|n| component_by_name(&app.world, n)))
+        .map(|n| {
+            n.as_str()
+                .ok_or_else(|| invalid("component names must be strings"))
+                .and_then(|n| component_by_name(&app.world, n))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let limit = match args.get("limit") {
         None => 100,
-        Some(v) => v.as_u64().ok_or_else(|| invalid("`limit` must be a non-negative integer"))? as usize,
+        Some(v) => v
+            .as_u64()
+            .ok_or_else(|| invalid("`limit` must be a non-negative integer"))?
+            as usize,
     };
-    let mut q = app.world.query_dynamic(QueryDesc { with, ..Default::default() }).map_err(|e| CapError::Failed(e.to_string()))?;
+    let mut q = app
+        .world
+        .query_dynamic(QueryDesc {
+            with,
+            ..Default::default()
+        })
+        .map_err(|e| CapError::Failed(e.to_string()))?;
     let (mut entities, mut total) = (Vec::new(), 0);
     q.for_each_chunk_raw(&mut app.world, |chunk| {
         total += chunk.len;
@@ -121,7 +171,11 @@ fn ecs_query(app: &mut App, args: Value) -> Result<Value, CapError> {
 }
 
 fn ecs_components(app: &mut App, _: Value) -> Result<Value, CapError> {
-    let comps: Vec<Value> = app.world.components().map(|(_, d)| reflect::describe(d)).collect();
+    let comps: Vec<Value> = app
+        .world
+        .components()
+        .map(|(_, d)| reflect::describe(d))
+        .collect();
     Ok(json!({ "components": comps }))
 }
 

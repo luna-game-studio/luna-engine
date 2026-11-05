@@ -15,7 +15,11 @@ pub struct ModuleManifest {
 
 impl ModuleManifest {
     pub fn new(name: impl Into<String>, version: impl Into<String>, dependencies: &[&str]) -> Self {
-        ModuleManifest { name: name.into(), version: version.into(), dependencies: dependencies.iter().map(|d| d.to_string()).collect() }
+        ModuleManifest {
+            name: name.into(),
+            version: version.into(),
+            dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
+        }
     }
 }
 
@@ -46,7 +50,12 @@ impl ModuleContext<'_> {
         self.world
     }
 
-    pub fn add_system(&mut self, stage: Stage, name: impl Into<String>, run: impl FnMut(&mut World) + Send + 'static) -> SystemId {
+    pub fn add_system(
+        &mut self,
+        stage: Stage,
+        name: impl Into<String>,
+        run: impl FnMut(&mut World) + Send + 'static,
+    ) -> SystemId {
         let name = name.into();
         let id = self.schedule.add_system(stage, name.clone(), run);
         self.systems.push((id, name));
@@ -68,10 +77,19 @@ pub enum ModuleError {
     Duplicate(String),
     Unknown(String),
     UnknownPlugin(String),
-    MissingDependency { module: String, dependency: String },
+    MissingDependency {
+        module: String,
+        dependency: String,
+    },
     DependencyCycle(Vec<String>),
-    HasDependents { module: String, dependents: Vec<String> },
-    DuplicateCapability { id: String, owner: String },
+    HasDependents {
+        module: String,
+        dependents: Vec<String>,
+    },
+    DuplicateCapability {
+        id: String,
+        owner: String,
+    },
     /// The module is part of the core and cannot be disabled.
     Core(String),
     /// A module-specific failure, e.g. from `load`.
@@ -85,14 +103,29 @@ impl std::fmt::Display for ModuleError {
             ModuleError::Unknown(m) => write!(f, "no module named `{m}`"),
             ModuleError::UnknownPlugin(p) => write!(f, "no plugin named `{p}`"),
             ModuleError::MissingDependency { module, dependency } => {
-                write!(f, "module `{module}` depends on `{dependency}`, which is not enabled")
+                write!(
+                    f,
+                    "module `{module}` depends on `{dependency}`, which is not enabled"
+                )
             }
-            ModuleError::DependencyCycle(ms) => write!(f, "modules depend on each other in a cycle: {}", ms.join(", ")),
+            ModuleError::DependencyCycle(ms) => write!(
+                f,
+                "modules depend on each other in a cycle: {}",
+                ms.join(", ")
+            ),
             ModuleError::HasDependents { module, dependents } => {
-                write!(f, "module `{module}` is needed by enabled modules: {}", dependents.join(", "))
+                write!(
+                    f,
+                    "module `{module}` is needed by enabled modules: {}",
+                    dependents.join(", ")
+                )
             }
-            ModuleError::DuplicateCapability { id, owner } => write!(f, "capability `{id}` is already registered by `{owner}`"),
-            ModuleError::Core(m) => write!(f, "module `{m}` is part of the core and cannot be disabled"),
+            ModuleError::DuplicateCapability { id, owner } => {
+                write!(f, "capability `{id}` is already registered by `{owner}`")
+            }
+            ModuleError::Core(m) => {
+                write!(f, "module `{m}` is part of the core and cannot be disabled")
+            }
             ModuleError::Failed(m) => f.write_str(m),
         }
     }
@@ -108,7 +141,10 @@ pub struct Plugin {
 
 impl Plugin {
     pub fn new(name: impl Into<String>) -> Self {
-        Plugin { name: name.into(), modules: Vec::new() }
+        Plugin {
+            name: name.into(),
+            modules: Vec::new(),
+        }
     }
 
     pub fn with(mut self, module: impl Module) -> Self {

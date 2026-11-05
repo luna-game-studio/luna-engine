@@ -1,5 +1,8 @@
 use luna_app::testing::check_capabilities;
-use luna_app::{App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_app::{
+    App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
+    ModuleManifest,
+};
 use luna_ecs::{ComponentDesc, FieldDesc, ScalarKind};
 use serde_json::json;
 
@@ -18,10 +21,20 @@ impl Module for Stub {
 /// `luna.renderer` module.
 fn core_fixture() -> App {
     let mut app = App::new();
-    let field = |name: &str, offset| FieldDesc { name: name.into(), offset, kind: ScalarKind::F32, count: 1 };
+    let field = |name: &str, offset| FieldDesc {
+        name: name.into(),
+        offset,
+        kind: ScalarKind::F32,
+        count: 1,
+    };
     let pos = app
         .world
-        .register_dynamic(ComponentDesc { name: "game::Position".into(), size: 8, align: 4, fields: vec![field("x", 0), field("y", 4)] })
+        .register_dynamic(ComponentDesc {
+            name: "game::Position".into(),
+            size: 8,
+            align: 4,
+            fields: vec![field("x", 0), field("y", 4)],
+        })
         .unwrap();
     app.world.spawn_raw(&[(pos, &[0u8; 8])]).unwrap();
     app.add_module(Stub("luna.renderer")).unwrap();
@@ -49,12 +62,38 @@ impl Module for Sloppy {
             ..CapabilityDesc::new(id, Effects::ReadOnly)
         };
         ctx.capability(good("sloppy.fine"), ok)?;
-        ctx.capability(CapabilityDesc { summary: " ".into(), ..good("sloppy.no_summary") }, ok)?;
-        ctx.capability(CapabilityDesc { input_schema: json!({ "type": "string" }), ..good("sloppy.bad_schema") }, ok)?;
-        ctx.capability(CapabilityDesc { examples: vec![], ..good("sloppy.no_examples") }, ok)?;
+        ctx.capability(
+            CapabilityDesc {
+                summary: " ".into(),
+                ..good("sloppy.no_summary")
+            },
+            ok,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                input_schema: json!({ "type": "string" }),
+                ..good("sloppy.bad_schema")
+            },
+            ok,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                examples: vec![],
+                ..good("sloppy.no_examples")
+            },
+            ok,
+        )?;
         ctx.capability(good("Sloppy.BadId"), ok)?;
-        ctx.capability(CapabilityDesc { examples: vec![Example::new(json!({}), "forgot n")], ..good("sloppy.missing_arg") }, ok)?;
-        ctx.capability(good("sloppy.fails"), |_, _| Err(CapError::Failed("boom".into())))
+        ctx.capability(
+            CapabilityDesc {
+                examples: vec![Example::new(json!({}), "forgot n")],
+                ..good("sloppy.missing_arg")
+            },
+            ok,
+        )?;
+        ctx.capability(good("sloppy.fails"), |_, _| {
+            Err(CapError::Failed("boom".into()))
+        })
     }
 }
 
@@ -69,9 +108,21 @@ fn the_capability_check_reports_every_broken_rule() {
         "sloppy",
     )
     .unwrap_err();
-    let about = |id: &str| problems.iter().filter(|p| p.contains(&format!("`{id}`"))).count();
+    let about = |id: &str| {
+        problems
+            .iter()
+            .filter(|p| p.contains(&format!("`{id}`")))
+            .count()
+    };
     assert_eq!(about("sloppy.fine"), 0, "{problems:#?}");
-    for id in ["sloppy.no_summary", "sloppy.bad_schema", "sloppy.no_examples", "Sloppy.BadId", "sloppy.missing_arg", "sloppy.fails"] {
+    for id in [
+        "sloppy.no_summary",
+        "sloppy.bad_schema",
+        "sloppy.no_examples",
+        "Sloppy.BadId",
+        "sloppy.missing_arg",
+        "sloppy.fails",
+    ] {
         assert_eq!(about(id), 1, "{id}: {problems:#?}");
     }
     assert!(problems.iter().any(|p| p.contains("boom")));

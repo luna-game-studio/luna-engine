@@ -23,7 +23,10 @@ fn err<T>(msg: String) -> Result<T, ReflectError> {
 
 fn check_len(desc: &ComponentDesc, len: usize) -> Result<(), ReflectError> {
     if len != desc.size as usize {
-        return err(format!("component `{}` is {} bytes, got {len}", desc.name, desc.size));
+        return err(format!(
+            "component `{}` is {} bytes, got {len}",
+            desc.name, desc.size
+        ));
     }
     Ok(())
 }
@@ -40,7 +43,11 @@ pub fn read(desc: &ComponentDesc, bytes: &[u8]) -> Result<Value, ReflectError> {
                 read_scalar(f.kind, &bytes[at..at + size])
             })
             .collect();
-        let v = if f.count == 1 { scalars.into_iter().next().unwrap() } else { Value::Array(scalars) };
+        let v = if f.count == 1 {
+            scalars.into_iter().next().unwrap()
+        } else {
+            Value::Array(scalars)
+        };
         out.insert(f.name.clone(), v);
     }
     Ok(Value::Object(out))
@@ -50,23 +57,41 @@ pub fn read(desc: &ComponentDesc, bytes: &[u8]) -> Result<Value, ReflectError> {
 pub fn write(desc: &ComponentDesc, value: &Value, bytes: &mut [u8]) -> Result<(), ReflectError> {
     check_len(desc, bytes.len())?;
     let Some(obj) = value.as_object() else {
-        return err(format!("component `{}` must be a JSON object of fields", desc.name));
+        return err(format!(
+            "component `{}` must be a JSON object of fields",
+            desc.name
+        ));
     };
     for (name, v) in obj {
         let Some(f) = desc.fields.iter().find(|f| &f.name == name) else {
             let known: Vec<_> = desc.fields.iter().map(|f| f.name.as_str()).collect();
-            return err(format!("component `{}` has no field `{name}` (fields: {})", desc.name, known.join(", ")));
+            return err(format!(
+                "component `{}` has no field `{name}` (fields: {})",
+                desc.name,
+                known.join(", ")
+            ));
         };
         let scalars: Vec<&Value> = match (f.count, v) {
             (1, v) if !v.is_array() => vec![v],
             (n, Value::Array(a)) if n > 1 && a.len() == n as usize => a.iter().collect(),
-            (n, _) => return err(format!("field `{name}` of `{}` expects {}", desc.name, expects(f.kind, n))),
+            (n, _) => {
+                return err(format!(
+                    "field `{name}` of `{}` expects {}",
+                    desc.name,
+                    expects(f.kind, n)
+                ));
+            }
         };
         let size = f.kind.size() as usize;
         for (i, s) in scalars.into_iter().enumerate() {
             let at = f.offset as usize + i * size;
-            write_scalar(f.kind, s, &mut bytes[at..at + size])
-                .ok_or_else(|| ReflectError(format!("field `{name}` of `{}` expects {}, got {s}", desc.name, expects(f.kind, f.count))))?;
+            write_scalar(f.kind, s, &mut bytes[at..at + size]).ok_or_else(|| {
+                ReflectError(format!(
+                    "field `{name}` of `{}` expects {}, got {s}",
+                    desc.name,
+                    expects(f.kind, f.count)
+                ))
+            })?;
         }
     }
     Ok(())
@@ -84,7 +109,11 @@ pub fn describe(desc: &ComponentDesc) -> Value {
 
 fn expects(kind: ScalarKind, count: u32) -> String {
     let k = kind_name(kind);
-    if count == 1 { format!("a {k}") } else { format!("an array of {count} {k}") }
+    if count == 1 {
+        format!("a {k}")
+    } else {
+        format!("an array of {count} {k}")
+    }
 }
 
 /// The descriptor's name for a scalar kind (`u8`, `f32`, `bool`, `entity`, ...).

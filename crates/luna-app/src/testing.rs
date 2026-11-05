@@ -21,7 +21,9 @@ pub fn check_capabilities(make_app: impl Fn() -> App, module: &str) -> Result<()
     for d in &descs {
         let id = &d.id;
         if !valid_id(id) {
-            problems.push(format!("`{id}`: id must be `<area>.<name>` using only a-z, 0-9 and _"));
+            problems.push(format!(
+                "`{id}`: id must be `<area>.<name>` using only a-z, 0-9 and _"
+            ));
         }
         if d.summary.trim().is_empty() {
             problems.push(format!("`{id}`: summary is empty"));
@@ -32,20 +34,40 @@ pub fn check_capabilities(make_app: impl Fn() -> App, module: &str) -> Result<()
         if d.examples.is_empty() {
             problems.push(format!("`{id}`: has no examples"));
         }
-        let required = d.input_schema.get("required").and_then(Value::as_array).cloned().unwrap_or_default();
+        let required = d
+            .input_schema
+            .get("required")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         for ex in &d.examples {
-            let missing: Vec<&str> = required.iter().filter_map(Value::as_str).filter(|k| ex.args.get(k).is_none()).collect();
+            let missing: Vec<&str> = required
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|k| ex.args.get(k).is_none())
+                .collect();
             if !missing.is_empty() {
-                problems.push(format!("`{id}`: example \"{}\" lacks required arguments {missing:?}", ex.note));
+                problems.push(format!(
+                    "`{id}`: example \"{}\" lacks required arguments {missing:?}",
+                    ex.note
+                ));
             } else if let Err(e) = make_app().invoke(id, ex.args.clone()) {
                 problems.push(format!("`{id}`: example \"{}\" failed: {e}", ex.note));
             }
         }
     }
-    if problems.is_empty() { Ok(()) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
 }
 
 fn valid_id(id: &str) -> bool {
-    let part = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    let part = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
     id.split_once('.').is_some_and(|(a, b)| part(a) && part(b))
 }

@@ -1,4 +1,7 @@
-use luna_app::{App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_app::{
+    App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
+    ModuleManifest,
+};
 use serde_json::json;
 
 /// Registers the given capability ids, each echoing its arguments.
@@ -10,7 +13,9 @@ impl Module for Caps {
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         for id in self.1 {
-            ctx.capability(CapabilityDesc::new(*id, Effects::ReadOnly), |_, args| Ok(args))?;
+            ctx.capability(CapabilityDesc::new(*id, Effects::ReadOnly), |_, args| {
+                Ok(args)
+            })?;
         }
         Ok(())
     }
@@ -19,7 +24,8 @@ impl Module for Caps {
 #[test]
 fn an_unknown_capability_id_suggests_the_closest_ids() {
     let mut app = App::new();
-    app.add_module(Caps("game", &["scene.load", "scene.save", "audio.play"])).unwrap();
+    app.add_module(Caps("game", &["scene.load", "scene.save", "audio.play"]))
+        .unwrap();
     match app.invoke("scene.lod", json!({})).unwrap_err() {
         CapError::Unknown { id, suggestions } => {
             assert_eq!(id, "scene.lod");
@@ -35,7 +41,13 @@ fn two_modules_cannot_register_the_same_capability_id() {
     let mut app = App::new();
     app.add_module(Caps("a", &["x.do"])).unwrap();
     let err = app.add_module(Caps("b", &["x.do"])).unwrap_err();
-    assert_eq!(err, ModuleError::DuplicateCapability { id: "x.do".into(), owner: "a".into() });
+    assert_eq!(
+        err,
+        ModuleError::DuplicateCapability {
+            id: "x.do".into(),
+            owner: "a".into()
+        }
+    );
 }
 
 #[test]
@@ -49,7 +61,10 @@ fn the_catalog_serializes_to_json_with_its_version() {
         input_schema: json!({ "type": "object", "properties": { "clip": { "type": "string" } }, "required": ["clip"] }),
         output_schema: Some(json!({ "type": "object" })),
         idempotent: true,
-        examples: vec![Example::new(json!({ "clip": "boom" }), "play the boom clip")],
+        examples: vec![Example::new(
+            json!({ "clip": "boom" }),
+            "play the boom clip",
+        )],
         docs: vec!["audio".into()],
         ..CapabilityDesc::new("audio.play", Effects::Mutating)
     };
@@ -65,7 +80,12 @@ fn the_catalog_serializes_to_json_with_its_version() {
     app.add_module(Audio(desc)).unwrap();
     let catalog = app.catalog_json();
     assert_eq!(catalog["version"], json!(app.catalog_version()));
-    let audio = catalog["capabilities"].as_array().unwrap().iter().find(|c| c["id"] == "audio.play").unwrap();
+    let audio = catalog["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "audio.play")
+        .unwrap();
     assert_eq!(
         *audio,
         json!({

@@ -31,7 +31,10 @@ pub struct Example {
 
 impl Example {
     pub fn new(args: Value, note: impl Into<String>) -> Self {
-        Example { args, note: note.into() }
+        Example {
+            args,
+            note: note.into(),
+        }
     }
 }
 
@@ -75,7 +78,11 @@ impl CapabilityDesc {
     }
 
     pub fn to_json(&self) -> Value {
-        let examples: Vec<Value> = self.examples.iter().map(|e| json!({ "args": e.args, "note": e.note })).collect();
+        let examples: Vec<Value> = self
+            .examples
+            .iter()
+            .map(|e| json!({ "args": e.args, "note": e.note }))
+            .collect();
         json!({
             "id": self.id,
             "title": self.title,
@@ -95,7 +102,10 @@ impl CapabilityDesc {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CapError {
     /// No capability has this id; `suggestions` are the closest registered ids.
-    Unknown { id: String, suggestions: Vec<String> },
+    Unknown {
+        id: String,
+        suggestions: Vec<String>,
+    },
     InvalidArgs(String),
     Failed(String),
 }
@@ -103,8 +113,14 @@ pub enum CapError {
 impl std::fmt::Display for CapError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CapError::Unknown { id, suggestions } if suggestions.is_empty() => write!(f, "unknown capability `{id}`"),
-            CapError::Unknown { id, suggestions } => write!(f, "unknown capability `{id}`; did you mean {}?", suggestions.join(", ")),
+            CapError::Unknown { id, suggestions } if suggestions.is_empty() => {
+                write!(f, "unknown capability `{id}`")
+            }
+            CapError::Unknown { id, suggestions } => write!(
+                f,
+                "unknown capability `{id}`; did you mean {}?",
+                suggestions.join(", ")
+            ),
             CapError::InvalidArgs(m) => write!(f, "invalid arguments: {m}"),
             CapError::Failed(m) => f.write_str(m),
         }
@@ -151,7 +167,9 @@ impl CapabilityRegistry {
     }
 
     pub fn of_module<'a>(&'a self, module: &'a str) -> impl Iterator<Item = &'a CapabilityDesc> {
-        self.iter().filter(move |(m, _)| *m == module).map(|(_, d)| d)
+        self.iter()
+            .filter(move |(m, _)| *m == module)
+            .map(|(_, d)| d)
     }
 
     /// `{version, capabilities: [descriptor]}`.
@@ -160,11 +178,26 @@ impl CapabilityRegistry {
         json!({ "version": self.version, "capabilities": caps })
     }
 
-    pub(crate) fn insert(&mut self, module: &str, desc: CapabilityDesc, handler: CapabilityFn) -> Result<(), ModuleError> {
+    pub(crate) fn insert(
+        &mut self,
+        module: &str,
+        desc: CapabilityDesc,
+        handler: CapabilityFn,
+    ) -> Result<(), ModuleError> {
         if let Some(e) = self.entries.get(&desc.id) {
-            return Err(ModuleError::DuplicateCapability { id: desc.id, owner: e.module.clone() });
+            return Err(ModuleError::DuplicateCapability {
+                id: desc.id,
+                owner: e.module.clone(),
+            });
         }
-        self.entries.insert(desc.id.clone(), Entry { module: module.to_string(), desc, handler });
+        self.entries.insert(
+            desc.id.clone(),
+            Entry {
+                module: module.to_string(),
+                desc,
+                handler,
+            },
+        );
         self.version += 1;
         Ok(())
     }
@@ -179,7 +212,11 @@ impl CapabilityRegistry {
 
     /// Up to `n` registered ids ordered by edit distance to `id`.
     pub(crate) fn closest(&self, id: &str, n: usize) -> Vec<String> {
-        let mut ids: Vec<(usize, &String)> = self.entries.keys().map(|k| (edit_distance(id, k), k)).collect();
+        let mut ids: Vec<(usize, &String)> = self
+            .entries
+            .keys()
+            .map(|k| (edit_distance(id, k), k))
+            .collect();
         ids.sort();
         ids.into_iter().take(n).map(|(_, k)| k.clone()).collect()
     }
@@ -196,7 +233,9 @@ fn edit_distance(a: &str, b: &str) -> usize {
         let mut diag = row[0];
         row[0] = i + 1;
         for (j, cb) in b.iter().enumerate() {
-            let next = (diag + (ca != *cb) as usize).min(row[j] + 1).min(row[j + 1] + 1);
+            let next = (diag + (ca != *cb) as usize)
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
             diag = row[j + 1];
             row[j + 1] = next;
         }

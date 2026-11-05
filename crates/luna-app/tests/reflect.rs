@@ -14,9 +14,18 @@ fn bytes_of<T: Component>(v: &T) -> Vec<u8> {
 fn reads_component_bytes_as_a_json_object_of_fields() {
     let mut world = World::new();
     let target = world.spawn_empty();
-    let v = Sample { pos: [1.5, -2.0], hp: -7, alive: true, target, big: u64::MAX };
+    let v = Sample {
+        pos: [1.5, -2.0],
+        hp: -7,
+        alive: true,
+        target,
+        big: u64::MAX,
+    };
     let got = reflect::read(&Sample::descriptor(), &bytes_of(&v)).unwrap();
-    assert_eq!(got, json!({ "pos": [1.5, -2.0], "hp": -7, "alive": true, "target": target.to_bits(), "big": u64::MAX }));
+    assert_eq!(
+        got,
+        json!({ "pos": [1.5, -2.0], "hp": -7, "alive": true, "target": target.to_bits(), "big": u64::MAX })
+    );
 }
 
 component! {
@@ -41,7 +50,12 @@ fn describes_a_component_descriptor_as_json() {
 fn writes_only_the_given_fields_into_component_bytes() {
     let desc = Sample::descriptor();
     let mut bytes = vec![0u8; desc.size as usize];
-    reflect::write(&desc, &json!({ "pos": [3.0, 4.5], "alive": true, "big": 42 }), &mut bytes).unwrap();
+    reflect::write(
+        &desc,
+        &json!({ "pos": [3.0, 4.5], "alive": true, "big": 42 }),
+        &mut bytes,
+    )
+    .unwrap();
     let v: Sample = unsafe { std::ptr::read_unaligned(bytes.as_ptr() as *const Sample) };
     assert_eq!(v.pos, [3.0, 4.5]);
     assert_eq!(v.hp, 0);
@@ -54,7 +68,8 @@ fn writes_only_the_given_fields_into_component_bytes() {
 fn write_rejects_values_that_do_not_fit_the_descriptor() {
     let desc = Sample::descriptor();
     let bytes = vec![0u8; desc.size as usize];
-    let rejects = |v: serde_json::Value| reflect::write(&desc, &v, &mut bytes.clone()).unwrap_err().0;
+    let rejects =
+        |v: serde_json::Value| reflect::write(&desc, &v, &mut bytes.clone()).unwrap_err().0;
     assert!(rejects(json!({ "nope": 1 })).contains("nope"));
     assert!(rejects(json!({ "hp": 40000 })).contains("hp"));
     assert!(rejects(json!({ "hp": 1.5 })).contains("hp"));
