@@ -57,9 +57,7 @@ impl VehicleControllerSettings for TrackedVehicleControllerSettings {
 
     fn can_drive(&self, wheels: &[WheelSettingsKind]) -> bool {
         wheel_kinds_match(wheels, false)
-            && self.tracks.iter().all(|t| {
-                t.driven_wheel < wheels.len() && t.wheels.iter().all(|&w| w < wheels.len())
-            })
+            && crate::vehicle::serialize::is_valid_tracked(self, wheels.len())
     }
 }
 

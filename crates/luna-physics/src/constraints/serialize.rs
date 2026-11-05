@@ -15,8 +15,11 @@ use crate::constraints::{
 use std::any::Any;
 use std::fmt::Debug;
 
+use crate::body::serialize::MAX_STEPS_OVERRIDE;
+use crate::math::{RVec3, Vec3A, to_vec3a};
 use crate::serialize::{
-    RestoreError, enum_from, restore_path, restore_user_constraint, save_path, save_user_constraint,
+    RestoreError, at_least, check, enum_from, fits, is_valid_rotation, restore_path,
+    restore_user_constraint, save_path, save_user_constraint,
 };
 use crate::stream::{StreamIn, StreamOut, StreamValue};
 
@@ -485,7 +488,9 @@ impl AnyConstraintSettings {
                 }
                 let mut s = restore_user_constraint(inp)?;
                 *s.common_mut() = common;
-                return Ok(Self::User(s));
+                let s = Self::User(s);
+                s.validate()?;
+                return Ok(s);
             }
             T::Fixed => FixedConstraintSettings::default().into(),
             T::Point => PointConstraintSettings::default().into(),
@@ -507,9 +512,142 @@ impl AnyConstraintSettings {
         if inp.is_failed() {
             return Err(RestoreError::new("Failed to restore constraint settings"));
         }
+        s.validate()?;
         Ok(s)
+    }
+
+    /// Rejects settings a constraint cannot be made from, by what its constructor and motor
+    /// switches require: no more solver steps than a constraint holds, finite positions in the
+    /// broadphase, normalized and perpendicular axes, limits in range and in order, valid
+    /// springs and motors. User settings are checked for the shared settings only.
+    pub(crate) fn validate(&self) -> Result<(), RestoreError> {
+        use std::f32::consts::PI;
+        let c = self.common();
+        let point = |p: RVec3| p.is_finite() && fits(to_vec3a(p));
+        let axis = |a: Vec3A| a.is_finite() && a.is_normalized();
+        let frame = |a: Vec3A, b: Vec3A| axis(a) && axis(b) && a.dot(b).abs() <= 1.0e-3;
+        let spring = |s: &SpringSettings| {
+            at_least(s.frequency_or_stiffness, 0.0) && at_least(s.damping, 0.0)
+        };
+        let motor = |m: &MotorSettings| {
+            m.is_valid()
+                && spring(&m.spring_settings)
+                && [
+                    m.min_force_limit,
+                    m.max_force_limit,
+                    m.min_torque_limit,
+                    m.max_torque_limit,
+                ]
+                .iter()
+                .all(|f| !f.is_nan())
+        };
+        let ranged =
+            |min: f32, max: f32, s: &SpringSettings| min != max || s.frequency_or_stiffness > 0.0;
+        let common = c.num_velocity_steps_override <= MAX_STEPS_OVERRIDE
+            && c.num_position_steps_override <= MAX_STEPS_OVERRIDE
+            && c.draw_constraint_size.is_finite();
+        let valid = common
+            && match self {
+                Self::User(_) => true,
+                Self::Point(s) => point(s.point1) && point(s.point2),
+                Self::Distance(s) => {
+                    point(s.point1)
+                        && point(s.point2)
+                        && s.min_distance.is_finite()
+                        && s.max_distance.is_finite()
+                        && (s.min_distance < 0.0
+                            || s.max_distance < 0.0
+                            || s.min_distance <= s.max_distance)
+                        && spring(&s.limits_spring_settings)
+                }
+                Self::Fixed(s) => {
+                    point(s.point1)
+                        && point(s.point2)
+                        && frame(s.axis_x1, s.axis_y1)
+                        && frame(s.axis_x2, s.axis_y2)
+                }
+                Self::Hinge(s) => {
+                    point(s.point1)
+                        && point(s.point2)
+                        && frame(s.hinge_axis1, s.normal_axis1)
+                        && frame(s.hinge_axis2, s.normal_axis2)
+                        && (-PI..=0.0).contains(&s.limits_min)
+                        && (0.0..=PI).contains(&s.limits_max)
+                        && ranged(s.limits_min, s.limits_max, &s.limits_spring_settings)
+                        && spring(&s.limits_spring_settings)
+                        && at_least(s.max_friction_torque, 0.0)
+                        && motor(&s.motor_settings)
+                }
+                Self::Slider(s) => {
+                    point(s.point1)
+                        && point(s.point2)
+                        && frame(s.slider_axis1, s.normal_axis1)
+                        && frame(s.slider_axis2, s.normal_axis2)
+                        && s.limits_min <= 0.0
+                        && s.limits_max >= 0.0
+                        && ranged(s.limits_min, s.limits_max, &s.limits_spring_settings)
+                        && spring(&s.limits_spring_settings)
+                        && at_least(s.max_friction_force, 0.0)
+                        && motor(&s.motor_settings)
+                }
+                Self::Cone(s) => {
+                    point(s.point1)
+                        && point(s.point2)
+                        && axis(s.twist_axis1)
+                        && axis(s.twist_axis2)
+                        && (0.0..=PI).contains(&s.half_cone_angle)
+                }
+                Self::SwingTwist(s) => {
+                    point(s.position1)
+                        && point(s.position2)
+                        && frame(s.twist_axis1, s.plane_axis1)
+                        && frame(s.twist_axis2, s.plane_axis2)
+                        && (0.0..=PI).contains(&s.normal_half_cone_angle)
+                        && (0.0..=PI).contains(&s.plane_half_cone_angle)
+                        && (-PI..=PI).contains(&s.twist_min_angle)
+                        && (-PI..=PI).contains(&s.twist_max_angle)
+                        && s.twist_min_angle <= s.twist_max_angle
+                        && at_least(s.max_friction_torque, 0.0)
+                        && motor(&s.swing_motor_settings)
+                        && motor(&s.twist_motor_settings)
+                }
+                Self::SixDof(s) => {
+                    point(s.position1)
+                        && point(s.position2)
+                        && frame(s.axis_x1, s.axis_y1)
+                        && frame(s.axis_x2, s.axis_y2)
+                        && s.max_friction.iter().all(|&f| at_least(f, 0.0))
+                        && s.limit_min.iter().chain(&s.limit_max).all(|f| !f.is_nan())
+                        && s.limits_spring_settings.iter().all(spring)
+                        && s.motor_settings.iter().all(motor)
+                }
+                Self::Path(s) => {
+                    fits(s.path_position)
+                        && is_valid_rotation(s.path_rotation)
+                        && s.path_fraction.is_finite()
+                        && at_least(s.max_friction_force, 0.0)
+                        && motor(&s.position_motor_settings)
+                }
+                Self::Gear(s) => axis(s.hinge_axis1) && axis(s.hinge_axis2) && s.ratio.is_finite(),
+                Self::RackAndPinion(s) => {
+                    axis(s.hinge_axis) && axis(s.slider_axis) && s.ratio.is_finite()
+                }
+                Self::Pulley(s) => {
+                    [s.body_point1, s.fixed_point1, s.body_point2, s.fixed_point2]
+                        .into_iter()
+                        .all(point)
+                        && s.ratio.is_finite()
+                        && s.ratio > 0.0
+                        && s.min_length.is_finite()
+                        && s.max_length.is_finite()
+                        && (s.min_length < 0.0
+                            || s.max_length < 0.0
+                            || s.min_length <= s.max_length)
+                }
+            };
+        check(valid, "constraint settings")
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

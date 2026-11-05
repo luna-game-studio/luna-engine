@@ -14,7 +14,8 @@ use crate::vehicle::{
     WheelSettingsWv, WheeledVehicleControllerSettings,
 };
 
-/// Distinct values for every field, so a field written or read in the wrong place shows.
+/// Distinct values for every field, so a field written or read in the wrong place shows. They
+/// are valid: directions are normalized, ratios and limits in range.
 struct Values(f32);
 
 impl Values {
@@ -36,10 +37,10 @@ impl Values {
         WheelSettings {
             position: self.v(),
             suspension_force_point: self.v(),
-            suspension_direction: self.v(),
-            steering_axis: self.v(),
-            wheel_up: self.v(),
-            wheel_forward: self.v(),
+            suspension_direction: self.v().normalize(),
+            steering_axis: self.v().normalize(),
+            wheel_up: self.v().normalize(),
+            wheel_forward: self.v().normalize(),
             suspension_min_length: self.f(),
             suspension_max_length: self.f(),
             suspension_preload_length: self.f(),
@@ -71,8 +72,8 @@ impl Values {
             switch_time: self.f(),
             clutch_release_time: self.f(),
             switch_latency: self.f(),
-            shift_up_rpm: self.f(),
             shift_down_rpm: self.f(),
+            shift_up_rpm: self.f(),
             clutch_strength: self.f(),
         }
     }
@@ -85,9 +86,9 @@ impl Values {
                     left_wheel: Some(self.i()),
                     right_wheel: None,
                     differential_ratio: self.f(),
-                    left_right_split: self.f(),
+                    left_right_split: self.f() / 100.0,
                     limited_slip_ratio: self.f(),
-                    engine_torque_ratio: self.f(),
+                    engine_torque_ratio: 1.0,
                 },
                 VehicleDifferentialSettings::default(),
             ],
@@ -124,7 +125,7 @@ impl Values {
     }
 }
 
-fn all_vehicles() -> Vec<VehicleConstraintSettings> {
+pub(crate) fn all_vehicles() -> Vec<VehicleConstraintSettings> {
     let mut x = Values(0.0);
     let wheeled = x.wheeled();
     let mut car = x.vehicle(Arc::new(wheeled.clone()));
@@ -133,7 +134,7 @@ fn all_vehicles() -> Vec<VehicleConstraintSettings> {
             base: x.wheel(),
             inertia: x.f(),
             angular_damping: x.f(),
-            max_steer_angle: x.f(),
+            max_steer_angle: x.f() / 100.0,
             longitudinal_friction: x.curve(),
             lateral_friction: x.curve(),
             max_brake_torque: x.f(),
@@ -265,7 +266,7 @@ fn wheel_indices_out_of_range_and_wheels_the_controller_cannot_drive_are_rejecte
     assert!(!restores(&bar));
 
     let mut wheeled = Values(0.0).wheeled();
-    wheeled.differentials[1].left_wheel = Some(2);
+    wheeled.differentials[0].left_wheel = Some(2);
     let differential = VehicleConstraintSettings {
         controller: Arc::new(wheeled),
         ..car.clone()

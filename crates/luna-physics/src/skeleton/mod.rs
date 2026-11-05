@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::constraints::util::quat_from_mat;
 use crate::math::{Affine3A, Quat, RVec3, Vec3A, Vec4, acos, normalized_perpendicular, sin};
-use crate::serialize::RestoreError;
+use crate::serialize::{RestoreError, check};
 use crate::stream::{StreamIn, StreamOut};
 
 /// A joint: its name and its parent.
@@ -118,7 +118,13 @@ impl Skeleton {
         if inp.is_failed() {
             return Err(RestoreError::new("Failed to read skeleton from stream"));
         }
-        Ok(Self { joints })
+        let skeleton = Self { joints };
+        // Poses, mappers and ragdolls walk the joints parents first.
+        check(
+            skeleton.are_joints_correctly_ordered(),
+            "skeleton joint order",
+        )?;
+        Ok(skeleton)
     }
 }
 

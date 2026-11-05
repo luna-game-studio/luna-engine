@@ -70,12 +70,7 @@ impl VehicleControllerSettings for WheeledVehicleControllerSettings {
 
     fn can_drive(&self, wheels: &[WheelSettingsKind]) -> bool {
         wheel_kinds_match(wheels, true)
-            && self.differentials.iter().all(|d| {
-                [d.left_wheel, d.right_wheel]
-                    .iter()
-                    .flatten()
-                    .all(|&w| w < wheels.len())
-            })
+            && crate::vehicle::serialize::is_valid_wheeled(self, wheels.len())
     }
 }
 

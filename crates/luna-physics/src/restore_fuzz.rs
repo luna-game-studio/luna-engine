@@ -25,6 +25,10 @@ use crate::stream::StreamReader;
 use crate::test_util::TestRandom;
 use crate::world::PhysicsWorld;
 
+mod object_stream;
+mod settings;
+mod state;
+
 /// Corruptions per input in the default run; the ignored long runs take `LONG_RUN` times more.
 pub(crate) const CASES: usize = 200;
 pub(crate) const LONG_RUN: usize = 50;
@@ -141,10 +145,9 @@ pub(crate) fn fuzz<T>(
     restore: impl Fn(&[u8]) -> Option<T>,
     use_it: impl Fn(T),
 ) {
-    assert!(
-        restore(valid).is_some(),
-        "{label}: the valid input is rejected"
-    );
+    let restored = restore(valid);
+    assert!(restored.is_some(), "{label}: the valid input is rejected");
+    use_it(restored.unwrap());
     let mut rng = TestRandom::new(seed);
     let mut panicked = Vec::new();
     let mut accepted = 0;

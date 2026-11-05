@@ -198,6 +198,17 @@ fn group_without_sub_groups_does_not_collide_with_itself_but_with_other_groups()
 }
 
 #[test]
+fn sub_groups_outside_the_table_collide_within_their_group() {
+    let mut table = GroupFilterTable::new(2);
+    table.disable_collision(0, 1);
+    let filter: Arc<dyn GroupFilter> = Arc::new(table);
+    let inside = CollisionGroup::new(Some(filter.clone()), 0, 0);
+    let outside = CollisionGroup::new(Some(filter), 0, u32::MAX);
+    assert!(inside.can_collide(&outside) && outside.can_collide(&inside));
+    assert!(!outside.can_collide(&outside));
+}
+
+#[test]
 fn group_filter_table_disables_sub_group_pairs_and_requires_same_filter() {
     let pairs = [(1, 2), (9, 5), (3, 7), (6, 1), (8, 1)];
     let mut t1 = GroupFilterTable::new(10);

@@ -23,8 +23,8 @@ pub trait VehicleControllerSettings: Any + Debug + Send + Sync {
     fn save_binary_state(&self, _out: &mut dyn StreamOut) {}
 
     /// True when these settings can drive these wheels: the wheels are of the controller's
-    /// kind and every wheel index they hold is in range. Restored vehicle settings that fail
-    /// it are rejected. True by default.
+    /// kind, every wheel index they hold is in range and their values are what the controller
+    /// requires. Restored vehicle settings that fail it are rejected. True by default.
     fn can_drive(&self, _wheels: &[WheelSettingsKind]) -> bool {
         true
     }

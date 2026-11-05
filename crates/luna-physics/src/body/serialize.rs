@@ -180,8 +180,9 @@ impl BodyCreationSettings {
     }
 
     /// Rejects settings a world cannot make a body from: values that are not finite, a rotation
-    /// that is not normalized, a position or shape outside the broadphase, more solver steps
-    /// than a body holds, or, for a body that can move, no degrees of freedom or no valid mass.
+    /// that is not normalized, a velocity above its maximum, a position or shape outside the
+    /// broadphase, more solver steps than a body holds, or, for a body that can move, no
+    /// degrees of freedom or no valid mass.
     pub(crate) fn validate(&self) -> Result<(), RestoreError> {
         let floats = [
             self.friction,
@@ -198,8 +199,10 @@ impl BodyCreationSettings {
             && self.position.is_finite()
             && fits(to_vec3a(self.position))
             && is_valid_rotation(self.rotation)
-            && self.linear_velocity.is_finite()
-            && self.angular_velocity.is_finite()
+            && at_least(self.max_linear_velocity, 0.0)
+            && at_least(self.max_angular_velocity, 0.0)
+            && self.linear_velocity.length() <= self.max_linear_velocity
+            && self.angular_velocity.length() <= self.max_angular_velocity
             && fits(bounds.min)
             && fits(bounds.max)
             && self.num_velocity_steps_override <= MAX_STEPS_OVERRIDE

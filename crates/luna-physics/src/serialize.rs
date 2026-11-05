@@ -257,14 +257,26 @@ fn restore_path_hermite(
 ) -> Result<Arc<dyn PathConstraintPath>, RestoreError> {
     let mut path = PathConstraintPathHermite::new();
     let len: u32 = inp.read_value();
+    let mut points = Vec::new();
     for _ in 0..len {
         let [position, tangent, normal]: [Vec3A; 3] = inp.read_value();
         if inp.is_failed() {
             break;
         }
+        points.push(position);
         path.add_point(position, tangent, normal);
+        // Evaluating the path normalizes the tangent and normal.
+        let usable = |v: Vec3A| v.is_finite() && v.length_squared() > 1.0e-12;
+        check(
+            fits(position) && usable(tangent) && usable(normal),
+            "path point",
+        )?;
     }
-    path.set_is_looping(inp.read_value());
+    let looping: bool = inp.read_value();
+    path.set_is_looping(looping);
+    // A path runs between at least two points, and a loop needs distinct ends.
+    let valid = points.len() >= 2 && !(looping && points.first() == points.last());
+    check(inp.is_failed() || valid, "path")?;
     Ok(Arc::new(path))
 }
 

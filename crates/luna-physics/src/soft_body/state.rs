@@ -6,7 +6,8 @@ use super::shared_settings::{
     DihedralBend, Edge, Face, InvBind, Lra, RodBendTwist, RodStretchShear, SkinWeight, Skinned,
     SoftBodySharedSettings, UpdateGroup, Vertex, Volume,
 };
-use crate::math::Quat;
+use crate::math::{PI, Quat};
+use crate::serialize::{MAX_RESTORED_EXTENT, fits};
 
 #[derive(Default)]
 struct Writer(Vec<u8>);
@@ -265,6 +266,10 @@ impl SoftBodySharedSettings {
         let n = self.vertices.len() as u64;
         let v = |i: &u32| u64::from(*i) < n;
         let finite = |f: &f32| f.is_finite();
+        let length = |f: &f32| (0.0..=MAX_RESTORED_EXTENT).contains(f);
+        let compliance = |f: &f32| finite(f) && *f >= 0.0;
+        // Masses between 1e-9 and 1e9 kg keep the solver's impulses finite.
+        let inv_mass = |f: f32| f == 0.0 || (1.0e-9..=1.0e9).contains(&f);
         let num_rods = self.rod_stretch_shear_constraints.len() as u64;
         let num_faces = self.faces.len() as u64;
         let mut ends = [0u32; 7];
@@ -279,21 +284,21 @@ impl SoftBodySharedSettings {
         ];
         n > 0
             && self.vertices.iter().all(|x| {
-                x.position.is_finite()
-                    && x.velocity.is_finite()
-                    && x.inv_mass >= 0.0
-                    && x.inv_mass.is_finite()
+                fits(x.position.into())
+                    && x.velocity.length_squared().is_finite()
+                    && inv_mass(x.inv_mass)
             })
             && self.faces.iter().all(|f| f.vertex.iter().all(v))
-            && self
-                .edge_constraints
-                .iter()
-                .all(|c| c.vertex.iter().all(v) && finite(&c.rest_length) && finite(&c.compliance))
+            && self.edge_constraints.iter().all(|c| {
+                c.vertex.iter().all(v) && length(&c.rest_length) && compliance(&c.compliance)
+            })
             && self.dihedral_bend_constraints.iter().all(|c| {
-                c.vertex.iter().all(v) && finite(&c.compliance) && finite(&c.initial_angle)
+                c.vertex.iter().all(v)
+                    && compliance(&c.compliance)
+                    && (-PI..=PI).contains(&c.initial_angle)
             })
             && self.volume_constraints.iter().all(|c| {
-                c.vertex.iter().all(v) && finite(&c.six_rest_volume) && finite(&c.compliance)
+                c.vertex.iter().all(v) && finite(&c.six_rest_volume) && compliance(&c.compliance)
             })
             && self.skinned_constraints.iter().all(|c| {
                 let normals = (c.normal_info & 0xff_ffff) as usize..;
@@ -319,10 +324,12 @@ impl SoftBodySharedSettings {
             && self
                 .lra_constraints
                 .iter()
-                .all(|c| c.vertex.iter().all(v) && !c.max_distance.is_nan())
+                .all(|c| c.vertex.iter().all(v) && c.max_distance >= 0.0)
             && self.rod_stretch_shear_constraints.iter().all(|c| {
                 c.vertex.iter().all(v)
-                    && [c.length, c.inv_mass, c.compliance].iter().all(finite)
+                    && length(&c.length)
+                    && inv_mass(c.inv_mass)
+                    && compliance(&c.compliance)
                     && c.bishop.is_finite()
                     && c.bishop.is_normalized()
             })

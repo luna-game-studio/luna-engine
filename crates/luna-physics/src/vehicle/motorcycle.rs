@@ -55,7 +55,15 @@ impl VehicleControllerSettings for MotorcycleControllerSettings {
     }
 
     fn can_drive(&self, wheels: &[WheelSettingsKind]) -> bool {
-        self.wheeled.can_drive(wheels)
+        let lean = [
+            self.max_lean_angle,
+            self.lean_spring_constant,
+            self.lean_spring_damping,
+            self.lean_spring_integration_coefficient,
+            self.lean_spring_integration_coefficient_decay,
+            self.lean_smoothing_factor,
+        ];
+        lean.iter().all(|f| f.is_finite()) && self.wheeled.can_drive(wheels)
     }
 }
 
