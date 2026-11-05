@@ -9,7 +9,7 @@ use crate::body::MotionType;
 use crate::math::unit_spherical;
 
 /// A hollow sphere from polar coordinates (uneven triangles, which pressure must cope with).
-fn create_sphere(radius: f32, num_theta: u32, num_phi: u32) -> SoftBodySharedSettings {
+pub(super) fn create_sphere(radius: f32, num_theta: u32, num_phi: u32) -> SoftBodySharedSettings {
     let mut s = SoftBodySharedSettings::new();
     let point = |theta: f32, phi: f32| Vec3::from(radius * unit_spherical(theta, phi));
     s.vertices.push(Vertex::new(point(0.0, 0.0), 1.0));
@@ -377,7 +377,7 @@ fn a_resting_soft_body_sleeps_until_a_rigid_body_touches_it() {
     let still: Vec<Vec3A> = soft(&c, id).vertices().iter().map(|v| v.position).collect();
     assert_eq!(asleep, still);
 
-    // A box falling through its bounds wakes it (for half a second, as it does not collide).
+    // A box landing on it wakes it.
     let bounds = *c.body(id).world_space_bounds();
     c.create_box(
         bounds.center() + Vec3A::Y * 0.5,
@@ -394,7 +394,8 @@ fn a_resting_soft_body_sleeps_until_a_rigid_body_touches_it() {
     assert!(woke);
 }
 
-/// Two cloths, a pressurized sphere, a cube and a rod chain plus falling boxes on a floor.
+/// Two cloths, a pressurized sphere, a cube and a rod chain plus falling boxes on a floor, boxes
+/// landing on soft bodies and a swept sphere hitting one.
 fn mixed_scene() -> (Ctx, Vec<BodyId>) {
     let mut c = Ctx::default();
     let mut ids = vec![c.create_floor()];
@@ -435,6 +436,26 @@ fn mixed_scene() -> (Ctx, Vec<BodyId>) {
     let mut chain = create_rod_chain();
     chain.optimize();
     ids.push(add(&mut c, chain, Vec3A::new(0.0, 5.0, -3.0), 0.0));
+    // Boxes landing on the large cloth and on the cube, and a swept sphere shot at the ball.
+    for position in [Vec3A::new(0.2, 4.0, 0.1), Vec3A::new(0.0, 7.5, 3.0)] {
+        ids.push(c.create_box(
+            position,
+            Quat::IDENTITY,
+            MotionType::Dynamic,
+            layers::MOVING,
+            Vec3A::splat(0.15),
+        ));
+    }
+    let mut bullet = BodyCreationSettings::new(
+        Arc::new(crate::shape::SphereShape::new(0.1)),
+        to_rvec3(Vec3A::new(-6.0, 3.0, 0.0)),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+        layers::MOVING,
+    );
+    bullet.motion_quality = crate::body::MotionQuality::LinearCast;
+    bullet.linear_velocity = Vec3A::new(60.0, 0.0, 0.0);
+    ids.push(c.create_body(&bullet, Activation::Activate));
     for i in 0..8 {
         ids.push(c.create_box(
             Vec3A::new(i as f32 - 4.0, 1.0 + 0.3 * i as f32, 5.0),
@@ -500,6 +521,22 @@ fn soft_bodies_step_bit_identically_on_one_and_on_eight_threads() {
 }
 
 #[test]
+fn soft_bodies_touching_rigid_bodies_step_without_growing_any_buffer() {
+    pool(8).install(|| {
+        let (mut c, _) = mixed_scene();
+        let mut settings = *c.w.settings();
+        // Awake, so the later steps do the same work as the warm-up ones.
+        settings.allow_sleeping = false;
+        c.w.set_settings(settings);
+        c.simulate(3.0);
+        let capacities = |c: &Ctx| (c.w.buffers.capacities(), c.w.contacts.capacities());
+        let before = capacities(&c);
+        c.simulate(1.0);
+        assert_eq!(capacities(&c), before);
+    });
+}
+
+#[test]
 #[ignore = "benchmark: run with --release --ignored --nocapture"]
 fn soft_body_step_time_by_thread_count() {
     for threads in [1, 2, 4, 8, 16] {
@@ -524,6 +561,81 @@ fn soft_body_step_time_by_thread_count() {
             }
             let ms = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
             println!("{threads} threads: {ms:.2} ms per step (32 cloths of 900 vertices)");
+
+            // One big cloth: only its constraint groups run in parallel.
+            let mut c = Ctx::default();
+            let mut sb = SoftBodyCreationSettings::new(
+                Arc::new(create_cloth_pinned_at_corners(150)),
+                RVec3::new(0.0, 3.0, 0.0),
+                Quat::IDENTITY,
+                layers::MOVING,
+            );
+            sb.allow_sleeping = false;
+            add_soft_body(&mut c, &sb);
+            c.simulate(0.5);
+            let start = Instant::now();
+            for _ in 0..frames {
+                c.simulate_single_step();
+            }
+            let ms = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+            println!("{threads} threads: {ms:.2} ms per step (1 cloth of 22500 vertices)");
         });
+    }
+}
+
+#[test]
+fn a_box_dropped_on_a_soft_cube_follows_the_reference_engine() {
+    let mut c = Ctx::default();
+    c.create_floor();
+    let box_id = c.create_body(
+        &BodyCreationSettings::new(
+            Arc::new(BoxShape::new(Vec3A::splat(0.25), 0.05)),
+            RVec3::new(0.1, 2.0, 0.0),
+            Quat::IDENTITY,
+            MotionType::Dynamic,
+            layers::MOVING,
+        ),
+        Activation::Activate,
+    );
+    let mut sb = SoftBodyCreationSettings::new(
+        Arc::new(SoftBodySharedSettings::create_cube(5, 0.25)),
+        RVec3::new(0.0, 1.0, 0.0),
+        Quat::IDENTITY,
+        layers::MOVING,
+    );
+    sb.allow_sleeping = false;
+    let id = add_soft_body(&mut c, &sb);
+    // Values from a build of the reference engine: the cube bounces the box up, the box slides
+    // off sideways.
+    let expected = [
+        (
+            30,
+            Vec3A::new(0.0283771, 0.4971752, 0.0014960),
+            0.9795409,
+            Vec3A::new(0.5616192, 0.9667317, 0.4801256),
+            Vec3A::new(0.0924441, 1.1454779, 0.0007360),
+            Vec3A::new(-0.3032744, 2.1067052, -0.2140217),
+        ),
+        (
+            120,
+            Vec3A::new(0.0347968, 0.569984, -0.1618111),
+            0.9890575,
+            Vec3A::new(0.2817586, 1.1399679, 0.3409196),
+            Vec3A::new(-0.7479442, 1.0862268, -0.1212876),
+            Vec3A::new(-0.8362878, -0.225238, -0.0558835),
+        ),
+    ];
+    let mut step = 0;
+    for (at, position, volume, corner, box_position, box_velocity) in expected {
+        while step < at {
+            c.simulate_single_step();
+            step += 1;
+        }
+        let tolerance = if at == 30 { 1.0e-4 } else { 2.0e-3 };
+        assert_vec_approx(c.position(id), position, tolerance);
+        assert_approx(soft(&c, id).volume(), volume, tolerance);
+        assert_vec_approx(vertex_position(&c, id, 124), corner, tolerance);
+        assert_vec_approx(c.position(box_id), box_position, tolerance);
+        assert_vec_approx(c.velocity(box_id), box_velocity, tolerance);
     }
 }

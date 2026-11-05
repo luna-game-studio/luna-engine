@@ -10,7 +10,7 @@ mod narrow_phase;
 pub(crate) mod tests;
 
 pub(crate) use ccd::CcdBuffers;
-pub(crate) use narrow_phase::{NarrowPhase, ReductionManifold};
+pub(crate) use narrow_phase::{NarrowPhase, ReductionManifold, SimShapeFilterWrapper};
 pub use narrow_phase::{SimCollideBodyVsBody, SimShapeFilter, default_sim_collide_body_vs_body};
 
 use std::sync::atomic::AtomicU32;

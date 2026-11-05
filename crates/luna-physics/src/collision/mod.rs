@@ -35,7 +35,7 @@ pub use manifold::{ContactPoints, manifold_between_two_faces, prune_contact_poin
 pub use per_leaf::{SingleHitCollector, collide_shape_vs_shape_per_leaf};
 pub use shape_cast::{CastShapeCollector, ShapeCast, ShapeCastResult, ShapeCastSettings};
 pub(crate) use soft_body_vertex::CollideSoftBodyVerticesVsTriangles;
-pub use soft_body_vertex::{CollideSoftBodyVertex, SOFT_BODY_TRIANGLE_THICKNESS};
+pub use soft_body_vertex::SOFT_BODY_TRIANGLE_THICKNESS;
 pub use triangles::{
     CastConvexVsTriangles, CastSphereVsTriangles, CollideConvexVsTriangles,
     CollideSphereVsTriangles,

@@ -136,6 +136,21 @@ impl CylinderShape {
 
 impl Shape for CylinderShape {
     convex_shape_common!(ShapeSubType::Cylinder);
+    fn collide_soft_body_vertices(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [crate::soft_body::SoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        super::soft_body_vertices::cylinder(
+            self,
+            com_transform,
+            scale,
+            vertices,
+            colliding_shape_index,
+        );
+    }
 
     fn local_bounds(&self) -> AABox {
         let extent = Vec3A::new(self.radius, self.half_height, self.radius);

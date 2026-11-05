@@ -513,6 +513,21 @@ impl SupportFunction for HullSupport<'_> {
 }
 
 impl Shape for ConvexHullShape {
+    fn collide_soft_body_vertices(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [crate::soft_body::SoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        super::soft_body_vertices::convex_hull(
+            self,
+            com_transform,
+            scale,
+            vertices,
+            colliding_shape_index,
+        );
+    }
     fn shape_type(&self) -> ShapeType {
         ShapeType::Convex
     }

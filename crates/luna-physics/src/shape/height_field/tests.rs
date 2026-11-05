@@ -691,7 +691,7 @@ fn soft_body_vertices_collide_with_the_triangle_below() {
         let mut vertices = Vec::new();
         field.for_each_triangle(|_, _, _, has_collision, centroid, normal| {
             expected.push((has_collision, centroid, normal));
-            vertices.push(CollideSoftBodyVertex::new(
+            vertices.push(crate::soft_body::SoftBodyVertex::new(
                 centroid + DISTANCE * normal,
                 1.0,
             ));

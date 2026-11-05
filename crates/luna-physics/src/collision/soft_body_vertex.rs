@@ -5,49 +5,7 @@ use crate::geometry::Plane;
 use crate::geometry::closest_point::closest_point_on_triangle;
 use crate::math::{Affine3A, Vec3A, inverse_rotation_translation};
 use crate::shape::scale_helpers;
-
-/// A soft body vertex as shape collision sees it: its position and inverse mass in, the deepest
-/// collision found so far out.
-#[derive(Clone, Copy, Debug)]
-pub struct CollideSoftBodyVertex {
-    pub position: Vec3A,
-    /// Vertices with zero inverse mass are fixed and skipped.
-    pub inv_mass: f32,
-    /// Plane to push the vertex out of (normal pointing away from the shape).
-    pub collision_plane: Plane,
-    /// Penetration along the plane normal; negative when the vertex is in front of the plane.
-    pub largest_penetration: f32,
-    /// Index of the shape that produced the plane, -1 when none did.
-    pub colliding_shape_index: i32,
-}
-
-impl CollideSoftBodyVertex {
-    /// A vertex without any collision.
-    pub fn new(position: Vec3A, inv_mass: f32) -> Self {
-        Self {
-            position,
-            inv_mass,
-            collision_plane: Plane::default(),
-            largest_penetration: -f32::MAX,
-            colliding_shape_index: -1,
-        }
-    }
-
-    /// Records `penetration` if it is deeper than what was found so far; then the caller must
-    /// store the plane with [`set_collision`](Self::set_collision).
-    pub fn update_penetration(&mut self, penetration: f32) -> bool {
-        if self.largest_penetration >= penetration {
-            return false;
-        }
-        self.largest_penetration = penetration;
-        true
-    }
-
-    pub fn set_collision(&mut self, plane: Plane, colliding_shape_index: i32) {
-        self.collision_plane = plane;
-        self.colliding_shape_index = colliding_shape_index;
-    }
-}
+use crate::soft_body::SoftBodyVertex;
 
 /// Triangles are this thick (behind their front face) for soft body vertices, so a back facing
 /// triangle far away does not report a huge penetration.
@@ -85,7 +43,7 @@ impl CollideSoftBodyVerticesVsTriangles {
         self.scale
     }
 
-    pub fn start_vertex(&mut self, vertex: &CollideSoftBodyVertex) {
+    pub fn start_vertex(&mut self, vertex: &SoftBodyVertex) {
         self.local_position = self.inv_transform.transform_point3a(vertex.position);
         self.closest_distance_sq = f32::MAX;
         self.closest = None;
@@ -103,7 +61,7 @@ impl CollideSoftBodyVerticesVsTriangles {
         }
     }
 
-    pub fn finish_vertex(&self, vertex: &mut CollideSoftBodyVertex, colliding_shape_index: i32) {
+    pub fn finish_vertex(&self, vertex: &mut SoftBodyVertex, colliding_shape_index: i32) {
         let Some((v, closest, set)) = self.closest else {
             return;
         };

@@ -115,6 +115,21 @@ impl CapsuleShape {
 
 impl Shape for CapsuleShape {
     convex_shape_common!(ShapeSubType::Capsule);
+    fn collide_soft_body_vertices(
+        &self,
+        com_transform: &Affine3A,
+        scale: Vec3A,
+        vertices: &mut [crate::soft_body::SoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        super::soft_body_vertices::capsule(
+            self,
+            com_transform,
+            scale,
+            vertices,
+            colliding_shape_index,
+        );
+    }
 
     fn local_bounds(&self) -> AABox {
         let extent = Vec3A::splat(self.radius) + Vec3A::new(0.0, self.half_height_of_cylinder, 0.0);
