@@ -45,6 +45,7 @@ pub use skeleton::SkeletonPoseDrawSettings;
 pub use states::StateDrawer;
 pub(crate) use states::{BUILDER_DRAW_SCALE, BuilderStates};
 pub use step::{DebugDrawList, DebugDrawRecorder, StepDrawSettings};
+pub(crate) use step::{query_draw, query_draws, with_query_draw};
 
 use crate::geometry::{AABox, OrientedBox, Plane};
 use crate::math::{

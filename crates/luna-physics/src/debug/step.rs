@@ -5,6 +5,8 @@
 //! after each phase. The world keeps what its last update drew until
 //! [`PhysicsWorld::draw_step`] hands it to a renderer.
 
+use std::cell::RefCell;
+
 use super::{CastShadow, Color, DebugRenderer, DebugRendererSimple, SimpleRenderer};
 use crate::math::RVec3;
 use crate::world::PhysicsWorld;
@@ -31,6 +33,19 @@ pub struct StepDrawSettings {
     /// where it is allowed to go (orange), the contact normal (yellow) and the velocity after
     /// the impact (linear orange, angular purple).
     pub motion_quality_linear_cast: bool,
+    /// Bodies with enhanced internal edge removal: faces accepted right away (green outline and
+    /// penetration axis) and, deepest first, the other hits with their index and depth, outline,
+    /// axis and the closest feature's vertices, red when voided (dropped) and yellow when kept.
+    pub internal_edge_removal: bool,
+    /// The walks through height fields of the narrow phase and linear cast sweeps: the boxes of
+    /// the grid tested (green), of the quarter blocks (yellow) and every triangle visited
+    /// (white).
+    pub height_field_walk: bool,
+    /// Buoyancy applied through [`PhysicsWorld::apply_buoyancy_impulse`]: the submerged surface
+    /// of polyhedra (green with white edges), the cut of spheres (green), the center of
+    /// buoyancy of every shape (red sphere) and of the body (white marker) with the submerged
+    /// and total volume.
+    pub submerged_volumes: bool,
 }
 
 impl StepDrawSettings {
@@ -102,6 +117,60 @@ impl SimpleRenderer for DebugDrawList {
     fn draw_text_3d(&mut self, position: RVec3, text: &str, color: Color, height: f32) {
         self.texts.push((position, text.to_owned(), color, height));
     }
+}
+
+/// Where code deep inside a query draws (collectors, shape walks, submerged volumes): the
+/// drawer of the current thread, set up around one query of the step.
+struct QueryDraw {
+    recorder: DebugDrawRecorder,
+    /// World position the query's positions are relative to.
+    base_offset: RVec3,
+    settings: StepDrawSettings,
+}
+
+thread_local! {
+    static QUERY_DRAW: RefCell<Option<QueryDraw>> = const { RefCell::new(None) };
+}
+
+/// Runs `f`, with drawing of what it queries when `on`, and returns what was drawn. A query runs
+/// on one thread, so each query's drawing is its own and comes back in a fixed order.
+pub(crate) fn with_query_draw<R>(
+    on: bool,
+    settings: StepDrawSettings,
+    base_offset: RVec3,
+    f: impl FnOnce() -> R,
+) -> (R, DebugDrawList) {
+    if !on {
+        return (f(), DebugDrawList::default());
+    }
+    let outer = QUERY_DRAW.replace(Some(QueryDraw {
+        recorder: DebugDrawRecorder::default(),
+        base_offset,
+        settings,
+    }));
+    let result = f();
+    let drawn = QUERY_DRAW.replace(outer).expect("set above");
+    (result, drawn.recorder.backend)
+}
+
+/// Whether the query running on this thread draws what `on` picks.
+pub(crate) fn query_draws(on: fn(&StepDrawSettings) -> bool) -> bool {
+    QUERY_DRAW.with_borrow(|q| q.as_ref().is_some_and(|q| on(&q.settings)))
+}
+
+/// Draws with the query drawer of this thread, if it draws what `on` picks; `draw` gets the
+/// renderer and the base offset of the query.
+pub(crate) fn query_draw(
+    on: fn(&StepDrawSettings) -> bool,
+    draw: impl FnOnce(&mut dyn DebugRenderer, RVec3),
+) {
+    QUERY_DRAW.with_borrow_mut(|q| {
+        if let Some(q) = q
+            && on(&q.settings)
+        {
+            draw(&mut q.recorder, q.base_offset);
+        }
+    });
 }
 
 impl PhysicsWorld {

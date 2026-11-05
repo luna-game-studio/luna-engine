@@ -1,7 +1,8 @@
 //! What the world draws while it steps.
 
 use super::*;
-use crate::shape::ConvexHullShapeSettings;
+use crate::body::BodyCreationSettings;
+use crate::shape::{ConvexHullShapeSettings, ShapeRef, SphereShape};
 use crate::step::tests::parallel::{busy_scene, hash_bodies, pool};
 
 /// A box resting on the floor, its bottom 1 cm into it.
@@ -215,6 +216,81 @@ fn a_linear_cast_body_draws_its_sweep_and_where_it_hit() {
     assert!(!lines_of(&d, Color::PURPLE).is_empty());
 }
 
+/// Two triangles sharing the edge x = 0 (left one at x < 0), flat at y = 0.
+fn two_triangle_mesh() -> ShapeRef {
+    use crate::geometry::IndexedTriangle;
+    use crate::shape::MeshShapeSettings;
+    let vertices = vec![
+        Vec3::new(-1.0, 0.0, 1.0),
+        Vec3::new(0.0, 0.0, -1.0),
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::new(1.0, 0.0, 1.0),
+    ];
+    let triangles = vec![IndexedTriangle::new(0, 2, 1), IndexedTriangle::new(1, 2, 3)];
+    MeshShapeSettings::new(vertices, triangles, Vec::new())
+        .create()
+        .unwrap()
+}
+
+/// A sphere of radius 0.5 sunk 1 cm into the right triangle of [`two_triangle_mesh`], close
+/// enough to the shared edge to touch the left one too.
+fn sphere_next_to_an_internal_edge() -> Ctx {
+    let mut c = Ctx::default();
+    c.create_shape_body(
+        two_triangle_mesh(),
+        Vec3A::ZERO,
+        Quat::IDENTITY,
+        MotionType::Static,
+        MotionQuality::Discrete,
+        layers::NON_MOVING,
+        Activation::DontActivate,
+    );
+    let mut s = BodyCreationSettings::new(
+        Arc::new(SphereShape::new(0.5)),
+        RVec3::new(0.05, 0.49, 0.0),
+        Quat::IDENTITY,
+        MotionType::Dynamic,
+        layers::MOVING,
+    );
+    s.enhanced_internal_edge_removal = true;
+    c.create_body(&s, Activation::Activate);
+    c
+}
+
+#[test]
+fn internal_edge_removal_shows_accepted_faces_and_the_voided_edge_hit_it_drops() {
+    let mut c = sphere_next_to_an_internal_edge();
+    let d = drawing(
+        &mut c,
+        StepDrawSettings {
+            internal_edge_removal: true,
+            ..Default::default()
+        },
+    );
+    // The face contact with the right triangle: its outline and the penetration axis (green).
+    let green = lines_of(&d, Color::GREEN);
+    assert_eq!(green.len(), 3 + 3);
+    assert!(green[..3].iter().all(|l| l.0.y.abs() < 1e-6 && l.0.x > -1e-6));
+    assert_vec_approx(green[3].1 - green[3].0, -Vec3A::Y, 1e-3);
+    // The edge hit with the left triangle touches only voided vertices: drawn red with its
+    // index and depth, outline, axis and both edge vertices, and dropped.
+    let red = lines_of(&d, Color::RED);
+    assert_eq!(red.len(), 3 + 3 + 2 * 3);
+    assert!(red[..3].iter().all(|l| l.0.y.abs() < 1e-6 && l.0.x < 1e-6));
+    let ends = marker_centers(&d, Color::RED, 0.1);
+    assert_eq!(ends.len(), 2);
+    assert!(
+        ends.iter()
+            .all(|p| p.x.abs() < 1e-6 && (p.z.abs() - 1.0).abs() < 1e-6),
+        "{ends:?}"
+    );
+    assert_eq!(d.texts.len(), 1);
+    assert!(d.texts[0].1.starts_with("0: "), "{}", d.texts[0].1);
+    assert_eq!(d.texts[0].2, Color::RED);
+    // Only the face contact became a contact constraint.
+    assert_eq!(c.w.num_contact_constraints(), 1);
+}
+
 #[test]
 fn drawing_is_kept_until_the_next_update_and_gone_when_turned_off() {
     let mut c = box_on_floor();
@@ -257,6 +333,9 @@ fn drawing_changes_no_body_and_draws_the_same_on_one_and_on_eight_threads() {
         contact_point_reduction: true,
         contact_manifolds: true,
         motion_quality_linear_cast: true,
+        internal_edge_removal: true,
+        height_field_walk: true,
+        submerged_volumes: true,
     };
     let n = 60;
     let off = frames(8, StepDrawSettings::default(), n);

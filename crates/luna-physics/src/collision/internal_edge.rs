@@ -8,7 +8,8 @@ use crate::collision::{
     ActiveEdgeMode, CollectFacesMode, CollideShapeCollector, CollideShapeResult,
     CollideShapeSettings, CollisionCollector, ShapeFilter, collide_shape_vs_shape,
 };
-use crate::math::{Affine3A, Vec3A};
+use crate::debug::{Color, DebugRenderer, query_draw, query_draws};
+use crate::math::{Affine3A, RVec3, Vec3A, to_rvec3, to_vec3a};
 use crate::shape::{Shape, SubShapeId, SubShapeIdCreator};
 
 /// cos(1 degree): a contact normal this close to the face normal is a face contact.
@@ -25,6 +26,21 @@ pub struct InternalEdgeRemovingCollector<'a, 'c> {
     delayed: Vec<CollideShapeResult>,
     vertex_tolerance_sq: f32,
     early_out: f32,
+    /// Whether the step draws what this collector decides.
+    draw: bool,
+}
+
+fn draws(s: &crate::debug::StepDrawSettings) -> bool {
+    s.internal_edge_removal
+}
+
+/// A hit's face (a polygon) and its penetration axis as an arrow from the contact point.
+fn draw_hit(r: &mut dyn DebugRenderer, base: RVec3, hit: &CollideShapeResult, color: Color) {
+    let m = Affine3A::from_translation(to_vec3a(base).into());
+    r.draw_wire_polygon(&m, &hit.shape2_face, color, 0.0);
+    let from = base + to_rvec3(hit.contact_point_on2);
+    let axis = hit.penetration_axis.normalize_or_zero();
+    r.draw_arrow(from, from + to_rvec3(axis), color, 0.1);
 }
 
 impl<'a, 'c> InternalEdgeRemovingCollector<'a, 'c> {
@@ -36,6 +52,7 @@ impl<'a, 'c> InternalEdgeRemovingCollector<'a, 'c> {
             delayed: Vec::new(),
             vertex_tolerance_sq,
             early_out,
+            draw: query_draws(draws),
         }
     }
 
@@ -62,6 +79,9 @@ impl<'a, 'c> InternalEdgeRemovingCollector<'a, 'c> {
     fn chain_and_void(&mut self, r: &CollideShapeResult) {
         self.chain(r);
         self.void_features(r);
+        if self.draw {
+            query_draw(draws, |d, base| draw_hit(d, base, r, Color::GREEN));
+        }
     }
 
     /// Decides on the hits that were not face contacts.
@@ -69,11 +89,24 @@ impl<'a, 'c> InternalEdgeRemovingCollector<'a, 'c> {
         let mut delayed = std::mem::take(&mut self.delayed);
         // Deepest first; stable, so equal depths keep the order they were found in.
         delayed.sort_by(|a, b| b.penetration_depth.total_cmp(&a.penetration_depth));
-        for r in &delayed {
+        for (i, r) in delayed.iter().enumerate() {
             let (v1, v2) = closest_feature(r);
             let face = &r.shape2_face;
             let voided = self.is_voided(r.sub_shape_id1, face[v1])
                 && (v1 == v2 || self.is_voided(r.sub_shape_id1, face[v2]));
+            if self.draw {
+                let color_of = |voided| if voided { Color::RED } else { Color::YELLOW };
+                let ends = [v1, v2].map(|v| (face[v], color_of(self.is_voided(r.sub_shape_id1, face[v]))));
+                query_draw(draws, |d, base| {
+                    let at = base + to_rvec3(r.contact_point_on2);
+                    let text = format!("{i}: {}", r.penetration_depth);
+                    d.draw_text_3d(at, &text, color_of(voided), 0.1);
+                    draw_hit(d, base, r, color_of(voided));
+                    for (v, color) in ends {
+                        d.draw_marker(base + to_rvec3(v), color, 0.1);
+                    }
+                });
+            }
             if !voided {
                 self.chain(r);
             }
