@@ -50,6 +50,7 @@ struct Text {
     text: String,
     color: [u8; 4],
     height: f32,
+    depth_test: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -101,13 +102,23 @@ impl DebugDraw {
     }
 
     /// Text facing the camera, `height` meters tall, starting at `position` (its lower left
-    /// corner); never depth tested. Characters outside printable ASCII show as `?`.
+    /// corner), drawn over the scene. Characters outside printable ASCII show as `?`.
     pub fn text(&mut self, position: Vec3, text: &str, color: [u8; 4], height: f32) {
+        self.push_text(position, text, color, height, false);
+    }
+
+    /// [`text`](Self::text) hidden where the scene is in front of it.
+    pub fn text_depth_tested(&mut self, position: Vec3, text: &str, color: [u8; 4], height: f32) {
+        self.push_text(position, text, color, height, true);
+    }
+
+    fn push_text(&mut self, position: Vec3, text: &str, color: [u8; 4], height: f32, depth: bool) {
         self.texts.push(Text {
             position,
             text: text.to_owned(),
             color,
             height,
+            depth_test: depth,
         });
     }
 
@@ -590,11 +601,13 @@ impl DebugGpu {
             let triangles = pipeline_index(false, DebugCull::None, depth);
             immediate_draw(&debug.triangles[depth as usize], triangles, false);
         }
-        let mut text = vec![];
-        for t in &debug.texts {
-            text_triangles(t, right, up, &mut text);
+        for depth in [false, true] {
+            let mut text = vec![];
+            for t in debug.texts.iter().filter(|t| t.depth_test == depth) {
+                text_triangles(t, right, up, &mut text);
+            }
+            immediate_draw(&text, pipeline_index(false, DebugCull::None, depth), true);
         }
-        immediate_draw(&text, pipeline_index(false, DebugCull::None, false), true);
         for d in &debug.draws {
             let Some(Some(p)) = self.placed.get(d.id.0 as usize).copied() else {
                 continue;
@@ -740,6 +753,7 @@ mod tests {
             text: text.into(),
             color: RED,
             height,
+            depth_test: false,
         };
         let mut out = vec![];
         text_triangles(&t, Vec3::X, Vec3::Y, &mut out);

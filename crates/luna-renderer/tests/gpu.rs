@@ -1205,6 +1205,35 @@ fn debug_batches_made_and_destroyed_over_frames_keep_their_own_triangles() {
 }
 
 #[test]
+fn depth_tested_text_behind_the_sphere_is_hidden_and_other_text_shows_over_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // 4 glyphs 0.4 m tall at distance 4.5, well inside the sphere's silhouette.
+        let at = Vec3::new(-0.7, -0.2, -1.5);
+        let Some(hidden) = sphere_with_debug(backend, true, |d| {
+            d.text_depth_tested(at, "LUNA", GREEN, 0.4)
+        }) else {
+            continue;
+        };
+        let shown = sphere_with_debug(backend, true, |d| d.text(at, "LUNA", GREEN, 0.4)).unwrap();
+        let green = |image: &Image| {
+            image
+                .rgba
+                .chunks(4)
+                .filter(|p| is_green([p[0], p[1], p[2], p[3]]))
+                .count()
+        };
+        println!(
+            "{backend:?}: {} hidden, {} shown",
+            green(&hidden),
+            green(&shown)
+        );
+        assert_eq!(green(&hidden), 0, "{backend:?}");
+        assert!(green(&shown) > 10, "{backend:?}");
+    }
+}
+
+#[test]
 fn debug_lines_and_text_draw_over_the_sky() {
     let _gpu = one_at_a_time();
     for backend in backends() {
