@@ -327,7 +327,7 @@ fn submerged_volumes_match_reference_values() {
         Vec3A::new(-1.0, 0.2, 0.0),
         Arc::new(BoxShape::new(Vec3A::new(2.0, 0.25, 0.25), 0.05)) as ShapeRef,
     );
-    // (shape, scale, total, submerged, center of buoyancy) from a build of Jolt.
+    // (shape, scale, total, submerged, center of buoyancy) from a build of the reference engine.
     let cases: [(ShapeRef, Vec3A, f32, f32, [f32; 3]); 7] = [
         (
             tetrahedron.clone(),
@@ -399,7 +399,7 @@ fn a_tumbling_box_in_a_current_follows_the_reference_trajectory() {
     );
     s.allow_sleeping = false;
     let id = ctx.create_body(&s, Activation::Activate);
-    // Center of mass and rotation every 30 steps, from a build of Jolt.
+    // Center of mass and rotation every 30 steps, from a build of the reference engine.
     let expected: [([f32; 3], [f32; 4]); 4] = [
         ([0.0, 0.7440701, 0.0], [0.0, 0.0, 0.1494381, 0.9887711]),
         (
