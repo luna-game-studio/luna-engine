@@ -127,6 +127,10 @@ _Avoid_: Tick, physics frame
 **Physics Snapshot**:
 The physics state the `luna.physics` module leaves in the World when disabled, from which enabling it continues.
 
+**Ragdoll**:
+A body per skeleton joint, held together by constraints, that can be posed, follow an animation through kinematics or constraint motors, or go limp.
+_Avoid_: Rig
+
 **Saved State**:
 What the simulation changes (poses, velocities, sleep timers, cached contacts, constraint impulses, gravity) recorded as bytes, so a world with the same bodies and constraints can roll back to it and repeat the run bit for bit. Settings, shapes and the set of bodies are not part of it.
 _Avoid_: Savegame, checkpoint

@@ -631,3 +631,37 @@ What the hair ticket (P21) built: Jolt master's hair system, with the simulation
   - Only convex hulls collide (as in Jolt).
   - `read_back_gpu_state` blocks, so it is native only. On wasm32, read the buffers through the renderer instead.
   - Not ported: Jolt's LOD and wind (not in Jolt master's hair either).
+
+## Implementation notes: skeleton and ragdoll
+
+What the skeleton and ragdoll ticket (P17) built. It follows Jolt master (the files are the same in v5.6.0).
+
+- **`skeleton`**:
+  - `Skeleton` holds `Joint`s (name, parent name, `parent_joint_index: Option<usize>`): `add_joint(name, parent)` (by index, records the parent name), `add_joint_named(name, parent_name)` then `calculate_parent_joint_indices`, `joint_index`, `are_joints_correctly_ordered`, binary save and restore.
+  - `SkeletonPose::new(Arc<Skeleton>)` keeps local `joints` (`JointState`: rotation and translation), model space `joint_matrices` (`Affine3A`) and a root offset (`RVec3`, so matrices stay single precision). `calculate_joint_matrices`, `calculate_joint_states`, `calculate_local_space_joint_matrices`.
+  - `SkeletalAnimation` (`animated_joints` of `Keyframe`s by joint name, `is_looping`, default true): `duration`, `scale_joints`, `sample` (binary search, Jolt's slerp, before the first key the first key, after the last the last, looping wraps with `%`; joints the pose's skeleton lacks are skipped), binary save and restore.
+  - `SkeletonMapper`: `initialize(skeleton1, neutral1, skeleton2, neutral2, can_map)` (the first joint of skeleton 2 that `can_map` accepts, `default_can_map_joint` compares names; per mapped joint the longest chain of unmappable joints down to another mapped joint; the rest of skeleton 2 is unmapped), `lock_translations`, `lock_all_translations`, `map` (direct mappings, chains turned towards the next ragdoll joint, which also turns the chain's start, unmapped joints from their local pose, then locked translations), `map_reverse` (direct mappings only), `mapped_joint_idx`, `is_joint_translation_locked`.
+- **`ragdoll`**:
+  - `RagdollSettings { skeleton: Arc<Skeleton>, parts: Vec<RagdollPart { body, to_parent: Option<AnyConstraintSettings> }>, additional_constraints }`.
+  - `stabilize` (the Strunk mass ratio and inertia rules; static parts start new chains; the principal moments come from the new `MassProperties::decompose_principal_moments_of_inertia`, Jolt's Jacobi eigen solver, largest moment first, right handed), `calculate_constraint_priorities(base)`, `disable_parent_child_collisions(Option<&[Affine3A]>, min_separation)` (a shared `GroupFilterTable`, sub group = joint index; with a pose, `collide_shape_vs_shape` with all edges, back faces and the separation as max separation distance, movable shape first).
+  - The two lookup tables: `body_index_to_constraint_index` (`Option<usize>`) and `constraint_index_to_body_idx_pair`.
+  - `save_binary_state` / `restore_binary_state`: the skeleton, each part's body settings with children (shared shapes, materials and group filters once) and constraint, the additional constraints. Restore rebuilds the tables and rejects body indices out of range and constraints on parts without an earlier parent.
+  - `create_ragdoll(self: &Arc<Self>, group_id, user_data, world)` creates the bodies (not in the broadphase yet) and constraints; out of bodies it destroys what it made and returns `None`.
+- **`Ragdoll`**: every call takes the world. `add_to_physics_system(world, activation)` adds the bodies as one batch and moves the constraints into the world; `remove_from_physics_system` takes them back. `constraint(world, i)` / `constraint_mut` reach a constraint wherever it lives, `constraint_id(i)` while added. `destroy(world)` removes and destroys the bodies (dropping a ragdoll leaves them, since it holds no world). Also `activate`, `is_active`, `set_group_id`, `set_pose` / `set_pose_matrices`, `get_pose` / `get_pose_matrices`, `reset_warm_start`, `drive_to_pose_using_kinematics` (`_matrices`), `drive_to_pose_using_motors`, `drive_to_pose_using_motors_with_velocity` (Jolt's previous-pose overload: position and velocity motors), `set_linear_and_angular_velocity`, `set_linear_velocity`, `add_linear_velocity`, `add_impulse`, `root_transform`, `world_space_bounds`, body and constraint counts and ids.
+  - Ragdoll bodies and constraints are ordinary world bodies and constraints, so `save_state` / `restore_state` covers them (motor states and targets included).
+- **Tests**:
+  - Mirrored from Jolt: all 11 `RagdollTests` (stabilize with no joints, normal and static root, constraint priorities, disable parent child collisions, save/restore, out of bodies, life cycle, set/get pose, drive with kinematics, drive with motors in both modes), with the same scenes, tolerances and expected values. Jolt has no skeleton unit tests; the skeleton, pose, animation, mapper and eigen decomposition tests use worked examples.
+  - Acceptance after the rig samples. The samples load `Human.tof` and animations from Jolt's text ObjectStream assets, which are not ported; the tests build the samples' code-made human (`RagdollLoader::sCreate`), give it the asset's motors (20 Hz, damping 2, 1000 N m, 5 N m friction) where the samples drive motors, and use a procedural walk cycle and four lying "dead" poses:
+    - create rig, and the load rig constraint types (fixed, point, hinge, slider, cone, swing twist): falls, stays together, comes to rest (point and cone joints, which leave the twist free, keep the body awake, in Jolt as well);
+    - load/save binary rig: a restored ragdoll steps bit for bit like the original;
+    - kinematic rig: follows the walk within 1e-4 through a static bar; soft keyframed rig (dynamic, kinematic drive, gravity cancelled): stays within 5 cm while its arms hit a bar;
+    - powered rig: motors hold limbs against gravity (within 0.04 rad, 1.2 rad without), and follow the walk, closer with the velocity motors;
+    - skeleton mapper: a 22 joint animation skeleton (root, spine, neck, clavicles, hands, feet, head top) maps to the ragdoll and back, with and without locked translations;
+    - rig pile: 4 piles of 5 ragdolls are bit-identical on 1 and 8 threads every frame and settle without exploding or sinking; big world: piles at 0 and 1e3 m (and 1e5, 1e7 m with `double-precision`) settle the same way; ragdolls with motors roll back bit for bit on 1 and 8 threads.
+  - Checked against a build of Jolt master (the code-made human, lifted 0.5 m and tipped 0.3 rad, falling on the 200 m floor): stabilized masses, inertias and priorities agree to 7 digits; after 0.5 s, just before landing, positions and rotations agree to 5e-6; after landing the arms flop chaotically (2 cm apart at rest, 4 cm with `double-precision`), the torso and legs rest within 3 mm, and both sleep by 3 s. The fixed-joint variant sinks 0.059785 m on landing and rests 0.020360 m deep in both engines.
+- **Deviations from Jolt**:
+  - No `inLockBodies` parameters: the world is borrowed instead.
+  - `save_binary_state` always writes the shapes and group filters (Jolt can leave them out for the caller to restore).
+  - The ragdoll does not destroy its bodies when dropped; call `destroy`.
+  - `SkeletalAnimation::sample` skips joints the skeleton does not have (Jolt indexes with -1).
+- **Known gaps**: no skeleton pose or ragdoll debug drawing (#48); no MCP capability, C API or ECS component for ragdolls (#51).
