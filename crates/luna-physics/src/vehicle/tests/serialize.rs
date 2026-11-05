@@ -292,6 +292,11 @@ fn wheel_indices_out_of_range_and_wheels_the_controller_cannot_drive_are_rejecte
         assert!(!restores(&bad));
     }
 
+    // A wheel that turns with no track.
+    let mut loose = tank.clone();
+    loose.wheels.push(tank.wheels[0].clone());
+    assert!(!restores(&loose));
+
     let mut kinds = tank;
     kinds.wheels.push(car.wheels[0].clone());
     assert!(!restores(&kinds));

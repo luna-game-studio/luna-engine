@@ -149,8 +149,6 @@
 | 物理调试绘制缺 Jolt 的 `MeshShape::sDrawTriangleGroups`、`Shape::sDrawSubmergedVolumes`，以及内部边移除收集器和高度场遍历的编译期调试绘制 | #53 | #56 |
 | 头发和软体在 demo 里用细长方块代替真实的发丝和网格渲染，头发靠 CPU 回读、滞后一帧以上 | #51 | #54 |
 | 浏览器画面横向拉伸（Chrome 截图里球体偏宽，默认相机也有） | #51 | #54 |
-| ObjectStream 只能写读 `GroupFilterTable` 一种碰撞组过滤器，其他类型不能注册（`GroupFilter` 没有 `Any`）；用户约束类没有对照 Jolt 验证 | #51 | #55 |
-| 损坏的凸包、Mesh、HeightField 数据恢复后首次使用会 panic；恢复的载具设置不校验车轮索引越界 | #42 #51 | #55 |
 
 已知且接受的偏差（不算缺口）：
 - CCD 只处理直线运动，高速旋转的物体仍可能穿透，Jolt 也一样。
