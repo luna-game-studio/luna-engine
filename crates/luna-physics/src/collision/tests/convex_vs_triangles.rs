@@ -4,14 +4,24 @@ use super::*;
 use crate::collision::{
     BackFaceMode, CollideConvexVsTriangles, CollideShapeCollector, CollideSphereVsTriangles,
 };
+use crate::geometry::Triangle;
 use crate::math::{Quat, inverse_rotation_translation};
-use crate::shape::{CapsuleShape, SphereShape, SubShapeId, TriangleShape};
+use crate::shape::{
+    CapsuleShape, MeshShapeSettings, ShapeRef, ShapeSettings, SphereShape, SubShapeId,
+    TriangleShape,
+};
 use crate::test_util::{assert_approx, assert_vec_approx};
 
 const EDGE_LENGTH: f32 = 4.0;
 const V1: Vec3A = Vec3A::ZERO;
 const V2: Vec3A = Vec3A::new(0.0, 0.0, EDGE_LENGTH);
 const V3: Vec3A = Vec3A::new(EDGE_LENGTH, 0.0, 0.0);
+
+fn single_triangle_mesh() -> ShapeRef {
+    MeshShapeSettings::from_triangles(&[Triangle::new(V1, V2, V3)], Vec::new())
+        .create()
+        .unwrap()
+}
 
 #[derive(Clone, Copy)]
 enum Collider {
@@ -91,6 +101,16 @@ fn check_no_hit(
             settings,
         );
         assert!(hits.is_empty(), "unexpected triangle shape hit at {center}");
+
+        // So does a mesh with a single triangle.
+        let hits = collide_all(
+            &sphere,
+            &*single_triangle_mesh(),
+            &translation(center),
+            &Affine3A::IDENTITY,
+            settings,
+        );
+        assert!(hits.is_empty(), "unexpected mesh hit at {center}");
     }
 }
 
@@ -121,11 +141,15 @@ fn check_hit(
         ..*settings
     };
 
-    let check = |hits: Vec<CollideShapeResult>, id1: SubShapeId, id2: SubShapeId| {
+    // `id2` None: any triangle of a mesh, whose ids are not known up front.
+    let check = |hits: Vec<CollideShapeResult>, id1: SubShapeId, id2: Option<SubShapeId>| {
         assert_eq!(hits.len(), 1, "expected one hit at {center}");
         let hit = &hits[0];
         assert_eq!(hit.sub_shape_id1, id1);
-        assert_eq!(hit.sub_shape_id2, id2);
+        match id2 {
+            Some(id2) => assert_eq!(hit.sub_shape_id2, id2),
+            None => assert_ne!(hit.sub_shape_id2, SubShapeId::EMPTY),
+        }
         assert_vec_approx(
             inv_transform.transform_point3a(hit.contact_point_on1),
             expected_on1,
@@ -159,13 +183,23 @@ fn check_hit(
         active_edges,
         id2,
     );
-    check(collector.hits, id1, id2);
+    check(collector.hits, id1, Some(id2));
 
     // A triangle shape has all edges active.
     if active_edges == 0b111 {
         let triangle = TriangleShape::new(V1, V2, V3, 0.0);
         let hits = collide_all(&sphere, &triangle, &sphere_transform, &transform, &settings);
-        check(hits, SubShapeId::EMPTY, SubShapeId::EMPTY);
+        check(hits, SubShapeId::EMPTY, Some(SubShapeId::EMPTY));
+
+        // So does a mesh with a single triangle.
+        let hits = collide_all(
+            &sphere,
+            &*single_triangle_mesh(),
+            &sphere_transform,
+            &transform,
+            &settings,
+        );
+        check(hits, SubShapeId::EMPTY, None);
     }
 }
 

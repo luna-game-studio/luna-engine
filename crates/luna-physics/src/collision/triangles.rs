@@ -85,6 +85,10 @@ impl<'a, 'c> CollideConvexVsTriangles<'a, 'c> {
         self.bounds_of1_in_space_of2
     }
 
+    pub(crate) fn collector(&self) -> &CollideShapeCollector<'c> {
+        self.collector
+    }
+
     /// Collides with one counter clockwise triangle. `active_edges`: bit 0 = v0..v1,
     /// bit 1 = v1..v2, bit 2 = v2..v0.
     pub fn collide(
@@ -291,6 +295,16 @@ impl<'a, 'c> CollideSphereVsTriangles<'a, 'c> {
         }
     }
 
+    pub(crate) fn collector(&self) -> &CollideShapeCollector<'c> {
+        self.collector
+    }
+
+    /// Sphere center in the (unscaled) space of the triangles and the squared distance within
+    /// which they are reported.
+    pub(crate) fn sphere_in_space_of2(&self) -> (Vec3A, f32) {
+        (self.sphere_center_in2, self.radius_plus_max_separation_sq)
+    }
+
     /// See [`CollideConvexVsTriangles::collide`].
     pub fn collide(
         &mut self,
@@ -404,6 +418,10 @@ impl<'a, 'c> CastConvexVsTriangles<'a, 'c> {
             support: None,
             scale_sign: inside_out_sign(scale),
         }
+    }
+
+    pub(crate) fn collector(&self) -> &CastShapeCollector<'c> {
+        self.collector
     }
 
     /// Casts against one counter clockwise triangle (see [`CollideConvexVsTriangles::collide`]).
@@ -559,6 +577,15 @@ impl<'a, 'c> CastSphereVsTriangles<'a, 'c> {
             collector,
             scale_sign: inside_out_sign(scale),
         }
+    }
+
+    pub(crate) fn collector(&self) -> &CastShapeCollector<'c> {
+        self.collector
+    }
+
+    /// Start of the sweep and radius of the sphere (including extra convex radius).
+    pub(crate) fn sphere(&self) -> (Vec3A, f32) {
+        (self.start, self.radius)
     }
 
     fn add_hit(

@@ -8,12 +8,13 @@ use crate::collision::{
     ClosestHitPerBodyCollector, CollisionCollector, ShapeCast, ShapeCastResult, ShapeCastSettings,
     cast_shape_vs_shape_local_space, cast_shape_vs_shape_world_space,
 };
+use crate::geometry::Triangle;
 use crate::math::Quat;
 use crate::settings::DEFAULT_CONVEX_RADIUS;
 use crate::shape::{
-    BoxShape, CapsuleShape, CompoundShape, ConvexHullShapeSettings, CylinderShape, ScaledShape,
-    Shape, ShapeRef, ShapeSettings, SphereShape, StaticCompoundShape, StaticCompoundShapeSettings,
-    SubShapeId, TriangleShape,
+    BoxShape, CapsuleShape, CompoundShape, ConvexHullShapeSettings, CylinderShape,
+    MeshShapeSettings, ScaledShape, Shape, ShapeRef, ShapeSettings, SphereShape,
+    StaticCompoundShape, StaticCompoundShapeSettings, SubShapeId, TriangleShape,
 };
 use crate::test_util::{assert_approx, assert_vec_approx};
 
@@ -99,12 +100,15 @@ fn check_sphere_touches_vertex_or_edge(
 
 #[test]
 fn sphere_cast_hits_triangle_faces_vertices_and_edges() {
-    let triangle = TriangleShape::new(
-        v(50.0, 25.0, 0.0),
-        v(-50.0, 25.0, 0.0),
-        v(0.0, -25.0, 0.0),
-        0.0,
-    );
+    let (a, b, c) = (v(50.0, 25.0, 0.0), v(-50.0, 25.0, 0.0), v(0.0, -25.0, 0.0));
+    check_sphere_cast_vs_triangle(&TriangleShape::new(a, b, c, 0.0));
+    let mesh = MeshShapeSettings::from_triangles(&[Triangle::new(a, b, c)], Vec::new())
+        .create()
+        .unwrap();
+    check_sphere_cast_vs_triangle(&*mesh);
+}
+
+fn check_sphere_cast_vs_triangle(triangle: &dyn Shape) {
     let sphere = SphereShape::new(0.2);
 
     // Front face.
@@ -116,7 +120,7 @@ fn sphere_cast_hits_triangle_faces_vertices_and_edges() {
         translation(v(0.0, 0.0, 15.0)),
         v(0.0, 0.0, -30.0),
     );
-    let hits = cast_all_local(&cast, &settings, &triangle);
+    let hits = cast_all_local(&cast, &settings, triangle);
     assert_eq!(hits.len(), 1);
     assert_approx(hits[0].fraction, (15.0 - 0.2) / 30.0, 1.0e-4);
     assert_vec_approx(hits[0].penetration_axis.normalize(), Vec3A::NEG_Z, 1.0e-3);
@@ -132,10 +136,10 @@ fn sphere_cast_hits_triangle_faces_vertices_and_edges() {
         translation(v(0.0, 0.0, -15.0)),
         v(0.0, 0.0, 30.0),
     );
-    assert!(cast_all_local(&cast, &settings, &triangle).is_empty());
+    assert!(cast_all_local(&cast, &settings, triangle).is_empty());
     let mut settings = both_back_faces(BackFaceMode::CollideWithBackFaces);
     settings.return_deepest_point = false;
-    let hits = cast_all_local(&cast, &settings, &triangle);
+    let hits = cast_all_local(&cast, &settings, triangle);
     assert_eq!(hits.len(), 1);
     assert_approx(hits[0].fraction, (15.0 - 0.2) / 30.0, 1.0e-4);
     assert_vec_approx(hits[0].penetration_axis.normalize(), Vec3A::Z, 1.0e-3);
@@ -153,9 +157,9 @@ fn sphere_cast_hits_triangle_faces_vertices_and_edges() {
     );
     let mut settings = both_back_faces(BackFaceMode::IgnoreBackFaces);
     settings.return_deepest_point = true;
-    assert!(cast_all_local(&cast, &settings, &triangle).is_empty());
+    assert!(cast_all_local(&cast, &settings, triangle).is_empty());
     settings.set_back_face_mode(BackFaceMode::CollideWithBackFaces);
-    let hits = cast_all_local(&cast, &settings, &triangle);
+    let hits = cast_all_local(&cast, &settings, triangle);
     assert_eq!(hits.len(), 1);
     assert_approx(hits[0].fraction, 0.0, 1.0e-6);
     assert_vec_approx(hits[0].penetration_axis.normalize(), Vec3A::Z, 1.0e-3);
@@ -169,19 +173,19 @@ fn sphere_cast_hits_triangle_faces_vertices_and_edges() {
         &sphere,
         v(50.0, 25.0, 0.0),
         v(-10.0, -10.0, 0.0),
-        &triangle,
+        triangle,
     );
     check_sphere_touches_vertex_or_edge(
         &sphere,
         v(-50.0, 25.0, 0.0),
         v(10.0, -10.0, 0.0),
-        &triangle,
+        triangle,
     );
-    check_sphere_touches_vertex_or_edge(&sphere, v(0.0, -25.0, 0.0), v(0.0, 10.0, 0.0), &triangle);
+    check_sphere_touches_vertex_or_edge(&sphere, v(0.0, -25.0, 0.0), v(0.0, 10.0, 0.0), triangle);
     // Edges 1, 2 and 3.
-    check_sphere_touches_vertex_or_edge(&sphere, v(0.0, 25.0, 0.0), v(0.0, -10.0, 0.0), &triangle);
-    check_sphere_touches_vertex_or_edge(&sphere, v(-25.0, 0.0, 0.0), v(10.0, 10.0, 0.0), &triangle);
-    check_sphere_touches_vertex_or_edge(&sphere, v(25.0, 0.0, 0.0), v(-10.0, 10.0, 0.0), &triangle);
+    check_sphere_touches_vertex_or_edge(&sphere, v(0.0, 25.0, 0.0), v(0.0, -10.0, 0.0), triangle);
+    check_sphere_touches_vertex_or_edge(&sphere, v(-25.0, 0.0, 0.0), v(10.0, 10.0, 0.0), triangle);
+    check_sphere_touches_vertex_or_edge(&sphere, v(25.0, 0.0, 0.0), v(-10.0, 10.0, 0.0), triangle);
 }
 
 /// A unit box stretched 10 times along X and rotated so X points up (top at y = 11).
@@ -686,4 +690,89 @@ fn off_center_box_starting_inside_box_hits_at_start_on_front_face() {
     let hit = collector.hit.expect("hit");
     assert_eq!(hit.fraction, 0.0);
     assert!(!hit.is_back_face_hit);
+}
+
+#[test]
+fn capsule_starting_inside_stacked_meshes_reports_the_deepest_hit_at_fraction_0() {
+    // A 10 x 10 grid of 0.1 m quads.
+    let (n, s) = (10, 0.1);
+    let mut triangles = Vec::new();
+    for z in 0..n {
+        for x in 0..n {
+            let (fx, fz) = (
+                s * x as f32 - s * n as f32 / 2.0,
+                s * z as f32 - s * n as f32 / 2.0,
+            );
+            triangles.push(Triangle::new(
+                v(fx, 0.0, fz),
+                v(fx, 0.0, fz + s),
+                v(fx + s, 0.0, fz + s),
+            ));
+            triangles.push(Triangle::new(
+                v(fx, 0.0, fz),
+                v(fx + s, 0.0, fz + s),
+                v(fx + s, 0.0, fz),
+            ));
+        }
+    }
+    let mesh = MeshShapeSettings::from_triangles(&triangles, Vec::new())
+        .create()
+        .unwrap();
+    // Two copies, the lower one is never the deepest.
+    let mut compound_settings = StaticCompoundShapeSettings::new();
+    compound_settings.add_shape(Vec3A::ZERO, Quat::IDENTITY, mesh.clone(), 0);
+    compound_settings.add_shape(v(0.0, -0.01, 0.0), Quat::IDENTITY, mesh, 0);
+    let compound = compound_settings.create().unwrap();
+    // The same compound twice, the second a little lower (as two bodies).
+    let placements = [
+        translation(compound.center_of_mass()),
+        translation(compound.center_of_mass() + v(0.0, -0.1, 0.0)),
+    ];
+
+    let settings = ShapeCastSettings {
+        return_deepest_point: true,
+        ..Default::default()
+    };
+    let (half_height, radius, offset) = (2.0, 1.0, 0.1);
+    let capsule = CapsuleShape::new(half_height, radius);
+    // A long cast makes the box tests inside the mesh return small negative fractions, which
+    // must not be mistaken for penetration depths.
+    let cast = ShapeCast::new(
+        &capsule,
+        Vec3A::ONE,
+        translation(v(0.0, half_height + offset, 0.0)),
+        v(0.0, -100.0, 0.0),
+    );
+
+    let mut collector = ClosestHitCollector::new();
+    for placement in &placements {
+        cast_world(&cast, &settings, &*compound, placement, &mut collector);
+    }
+    let hit = collector.hit.expect("hit");
+    assert_eq!(hit.fraction, 0.0);
+    assert_approx(hit.penetration_depth, radius - offset, 1.0e-4);
+    assert_vec_approx(hit.penetration_axis.normalize(), Vec3A::NEG_Y, 1.0e-6);
+    assert_vec_approx(hit.contact_point_on2, Vec3A::ZERO, 1.0e-6);
+
+    // A collector that stops after its first hit gets exactly one.
+    struct FirstHit(u32, f32);
+    impl CollisionCollector<ShapeCastResult> for FirstHit {
+        fn add_hit(&mut self, _: &ShapeCastResult) {
+            self.0 += 1;
+            self.force_early_out();
+        }
+        fn early_out_fraction(&self) -> f32 {
+            self.1
+        }
+        fn reset_early_out_fraction(&mut self, fraction: f32) {
+            self.1 = fraction;
+        }
+    }
+    let mut first = FirstHit(0, 1.0 + f32::EPSILON);
+    for placement in &placements {
+        if !first.should_early_out() {
+            cast_world(&cast, &settings, &*compound, placement, &mut first);
+        }
+    }
+    assert_eq!(first.0, 1);
 }
