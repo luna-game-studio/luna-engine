@@ -170,3 +170,112 @@ fn an_awake_body_wakes_the_sleeping_body_it_is_jointed_to_and_a_disabled_joint_d
         assert_eq!(c.position(asleep).y < 10.0, enabled);
     }
 }
+
+/// Counts its solver iterations and always reports an impulse, so no iteration loop stops early.
+#[derive(Debug)]
+struct CountingConstraint {
+    base: crate::constraints::ConstraintBase,
+    velocity_steps: u32,
+    position_steps: u32,
+}
+
+impl Constraint for CountingConstraint {
+    fn base(&self) -> &crate::constraints::ConstraintBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut crate::constraints::ConstraintBase {
+        &mut self.base
+    }
+    fn sub_type(&self) -> crate::constraints::ConstraintSubType {
+        crate::constraints::ConstraintSubType::User1
+    }
+    fn constraint_to_body1_matrix(&self) -> crate::math::Affine3A {
+        crate::math::Affine3A::IDENTITY
+    }
+    fn constraint_to_body2_matrix(&self) -> crate::math::Affine3A {
+        crate::math::Affine3A::IDENTITY
+    }
+    fn notify_shape_changed(&mut self, _: BodyId, _: Vec3A) {}
+    fn reset_warm_start(&mut self) {}
+    fn setup_velocity_constraint(&mut self, _: &crate::body::Body, _: &crate::body::Body, _: f32) {
+        self.velocity_steps = 0;
+        self.position_steps = 0;
+    }
+    fn warm_start_velocity_constraint(
+        &mut self,
+        _: &mut crate::constraints::ConstraintBody,
+        _: &mut crate::constraints::ConstraintBody,
+        _: f32,
+    ) {
+    }
+    fn solve_velocity_constraint(
+        &mut self,
+        _: &mut crate::constraints::ConstraintBody,
+        _: &mut crate::constraints::ConstraintBody,
+        _: f32,
+    ) -> bool {
+        self.velocity_steps += 1;
+        true
+    }
+    fn solve_position_constraint(
+        &mut self,
+        _: &mut crate::constraints::ConstraintBody,
+        _: &mut crate::constraints::ConstraintBody,
+        _: f32,
+        _: f32,
+    ) -> bool {
+        self.position_steps += 1;
+        true
+    }
+}
+
+#[test]
+fn an_island_runs_the_most_solver_steps_any_of_its_constraints_or_contact_bodies_asks_for() {
+    // (constraint override, override of the bodies b and c, b touches c) -> (velocity, position)
+    // steps. An override of 0 asks for the defaults (10, 2), which then count as well.
+    let cases = [
+        ((0, 0), None, false, (10, 2)),
+        ((3, 1), None, false, (3, 1)),
+        // Bodies without overrides bring the defaults in through their contact.
+        ((3, 1), None, true, (10, 2)),
+        ((3, 1), Some((1, 1)), true, (3, 1)),
+        ((3, 1), Some((20, 5)), true, (20, 5)),
+        ((0, 0), Some((1, 1)), true, (10, 2)),
+        // A body override only counts through the body's contacts, not its constraints.
+        ((3, 1), Some((20, 5)), false, (3, 1)),
+    ];
+    for (constraint_override, body_override, touching, expected) in cases {
+        let mut c = Ctx::default();
+        c.zero_gravity();
+        let a = sphere(&mut c, Vec3A::ZERO, 0.4);
+        let b = sphere(&mut c, Vec3A::X, 0.5);
+        // Overlaps b by 0.1 m when touching, otherwise 1 m away.
+        let gap = if touching { 0.9 } else { 2.0 };
+        let other = sphere(&mut c, Vec3A::new(1.0 + gap, 0.0, 0.0), 0.5);
+        if let Some((v, p)) = body_override {
+            for id in [a, b, other] {
+                let mp = c.body_mut(id).motion_properties_mut().unwrap();
+                mp.set_num_velocity_steps_override(v);
+                mp.set_num_position_steps_override(p);
+            }
+        }
+        let settings = crate::constraints::ConstraintSettings {
+            num_velocity_steps_override: constraint_override.0,
+            num_position_steps_override: constraint_override.1,
+            ..Default::default()
+        };
+        let base = crate::constraints::ConstraintBase::new(&settings, c.body(a), c.body(b));
+        let id = c.w.add_constraint(Box::new(CountingConstraint {
+            base,
+            velocity_steps: 0,
+            position_steps: 0,
+        }));
+        c.simulate_single_step();
+        let counted = get::<CountingConstraint>(&mut c, id);
+        assert_eq!(
+            (counted.velocity_steps, counted.position_steps),
+            expected,
+            "{constraint_override:?} {body_override:?} {touching}"
+        );
+    }
+}
