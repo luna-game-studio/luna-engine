@@ -152,6 +152,8 @@
 | 用户约束、载具约束（含控制器设置）、路径约束的设置不能序列化（`from_physics_world` 跳过路径约束）；Jolt 能序列化 VehicleConstraintSettings | #42 #44 | #51 |
 | 载具在落地时有约 1e-5 rad 的侧倾、Jolt 没有，9 秒后横向差 1.2 cm；原因未证实（疑为 FMA） | #44 | #51 |
 | `fix_invalid_scales` 只报告不修复 | #42 | #51 |
+| ObjectStream：构建后的 Mesh、HeightField、用户形状只能读不能写；刚体形状从构建后的形状写出（凸包丢失输入点顺序和容差）；类型集合封闭，外部无法注册；头发设置未覆盖 | #52 | #51 |
+| 对照 Jolt 的探针程序（joltprobe、sbprobe、ragprobe、osprobe）只在临时目录，不在仓库，参考值无法复现 | #38–#52 | #51 |
 | Mesh、HeightField、Plane 的浸没体积为 0 | #42 | #51 |
 
 已知且接受的偏差（不算缺口）：
