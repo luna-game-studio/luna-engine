@@ -283,6 +283,20 @@ impl SkeletalAnimation {
         }
     }
 
+    /// True when the animation can be sampled: every animated joint has keys, at finite times
+    /// in order, with finite states.
+    pub fn is_valid(&self) -> bool {
+        self.animated_joints.iter().all(|j| {
+            !j.keyframes.is_empty()
+                && j.keyframes.windows(2).all(|k| k[0].time <= k[1].time)
+                && j.keyframes.iter().all(|k| {
+                    k.time.is_finite()
+                        && k.state.rotation.is_finite()
+                        && k.state.translation.is_finite()
+                })
+        })
+    }
+
     /// Writes the joint states at `time` (>= 0) into `pose`; joints the pose's skeleton does not
     /// have are skipped. Before the first key the first key is used, after the last the last.
     pub fn sample(&self, time: f32, pose: &mut SkeletonPose) {
@@ -359,6 +373,7 @@ impl SkeletalAnimation {
         if inp.is_failed() {
             return Err(RestoreError::new("Failed to read animation from stream"));
         }
+        check(animation.is_valid(), "animation keys")?;
         Ok(animation)
     }
 }

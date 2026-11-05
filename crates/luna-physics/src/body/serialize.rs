@@ -201,6 +201,7 @@ impl BodyCreationSettings {
             && is_valid_rotation(self.rotation)
             && at_least(self.max_linear_velocity, 0.0)
             && at_least(self.max_angular_velocity, 0.0)
+            && self.gravity_factor.abs() <= MAX_GRAVITY_FACTOR
             && self.linear_velocity.length() <= self.max_linear_velocity
             && self.angular_velocity.length() <= self.max_angular_velocity
             && fits(bounds.min)
@@ -222,6 +223,10 @@ impl BodyCreationSettings {
         check(valid, "body creation settings")
     }
 }
+
+/// Strongest gravity factor a restored body may have; stronger ones overflow its velocity in a
+/// step.
+pub(crate) const MAX_GRAVITY_FACTOR: f32 = 1.0e6;
 
 /// Lightest mass a restored body can move with; lighter ones overflow their velocities.
 const MIN_MASS: f32 = 1.0e-9;

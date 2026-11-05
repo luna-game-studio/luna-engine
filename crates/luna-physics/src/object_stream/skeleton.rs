@@ -60,7 +60,11 @@ os_class!(AnimatedJoint = "SkeletalAnimation::AnimatedJoint" {
 os_class!(SkeletalAnimation = "SkeletalAnimation" {
     "mAnimatedJoints": animated_joints,
     "mIsLooping": is_looping,
-});
+} finish = |s| if s.is_valid() {
+    Ok(())
+} else {
+    Err(ObjectStreamError::new("Invalid animation keys"))
+};);
 
 os_class!(RagdollPart = "RagdollSettings::Part" [body] {
     "mToParent": to_parent,

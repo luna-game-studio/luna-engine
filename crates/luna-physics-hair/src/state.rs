@@ -165,8 +165,8 @@ impl HairSettings {
         o.0
     }
 
-    /// Settings saved by `save_binary_state`; `None` for cut off or trailing data. The result has
-    /// no GPU buffers yet.
+    /// Settings saved by `save_binary_state`; `None` for cut off or trailing data and for
+    /// settings that fail `is_valid`. The result has no GPU buffers yet.
     pub fn restore_binary_state(data: &[u8]) -> Option<Self> {
         let mut i = In(data);
         let mut s = HairSettings {
@@ -257,6 +257,6 @@ impl HairSettings {
         s.neutral_density = i.vec(|i| i.f32())?;
         s.density_scale = i.f32()?;
         s.max_vertices_per_strand = i.u32()?;
-        i.0.is_empty().then_some(s)
+        (i.0.is_empty() && s.is_valid()).then_some(s)
     }
 }

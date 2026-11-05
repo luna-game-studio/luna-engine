@@ -376,12 +376,16 @@ pub(crate) fn is_valid_wheeled(s: &WheeledVehicleControllerSettings, num_wheels:
 
 /// The track values the tracked controller asserts.
 pub(crate) fn is_valid_tracked(s: &TrackedVehicleControllerSettings, num_wheels: usize) -> bool {
-    s.tracks.iter().all(|t| {
-        t.driven_wheel < num_wheels
-            && t.wheels.iter().all(|&w| w < num_wheels)
-            && at_least(t.inertia, 0.0)
-            && at_least(t.angular_damping, 0.0)
-            && at_least(t.max_brake_torque, 0.0)
-            && above(t.differential_ratio, 0.0)
-    }) && is_valid_powertrain(&s.engine, &s.transmission)
+    // Every wheel turns with a track.
+    let in_track = |w: usize| s.tracks.iter().any(|t| t.wheels.contains(&w));
+    (0..num_wheels).all(in_track)
+        && s.tracks.iter().all(|t| {
+            t.driven_wheel < num_wheels
+                && t.wheels.iter().all(|&w| w < num_wheels)
+                && at_least(t.inertia, 0.0)
+                && at_least(t.angular_damping, 0.0)
+                && at_least(t.max_brake_torque, 0.0)
+                && above(t.differential_ratio, 0.0)
+        })
+        && is_valid_powertrain(&s.engine, &s.transmission)
 }

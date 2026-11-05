@@ -169,4 +169,8 @@ luna_physics::os_class!(HairSettings = "HairSettings" {
     "mSimulationBoundsPadding": simulation_bounds_padding as AsVec3,
     "mInitialGravity": initial_gravity as AsVec3,
     "mMaterials": materials,
-});
+} finish = |s| if s.is_valid_input() {
+    Ok(())
+} else {
+    Err(luna_physics::object_stream::ObjectStreamError::new("Invalid hair settings"))
+};);

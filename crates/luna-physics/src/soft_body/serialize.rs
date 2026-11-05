@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::{SoftBodyCreationSettings, SoftBodySharedSettings};
-use crate::body::serialize::MAX_STEPS_OVERRIDE;
+use crate::body::serialize::{MAX_GRAVITY_FACTOR, MAX_STEPS_OVERRIDE};
 use crate::body::serialize::{restore_collision_group, save_collision_group};
 use crate::material::default_material;
 use crate::math::{Quat, RVec3, to_vec3a};
@@ -178,6 +178,7 @@ impl SoftBodyCreationSettings {
         ];
         let valid = floats.iter().all(|f| f.is_finite())
             && at_least(self.vertex_radius, 0.0)
+            && self.gravity_factor.abs() <= MAX_GRAVITY_FACTOR
             && self.position.is_finite()
             && fits(to_vec3a(self.position))
             && is_valid_rotation(self.rotation)

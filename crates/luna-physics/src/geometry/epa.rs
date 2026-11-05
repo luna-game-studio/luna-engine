@@ -205,7 +205,10 @@ impl EpaPenetrationDepth {
             _ => {}
         }
 
-        debug_assert!(sp.y.len() >= 3);
+        // Shapes with non-finite positions or extents leave no simplex to grow a hull from.
+        if sp.y.len() < 3 {
+            return false;
+        }
         let mut hull = EpaConvexHullBuilder::default();
         hull.initialize(0, 1, 2, &sp.y, draw.as_deref_mut());
         for i in 3..sp.y.len() {
