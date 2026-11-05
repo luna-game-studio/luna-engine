@@ -28,6 +28,8 @@ pub struct BodyManager {
     max_bodies: u32,
     num_bodies: u32,
     active: Vec<BodyId>,
+    /// Awake soft bodies; their active index is their position in this list.
+    active_soft: Vec<BodyId>,
     pub(crate) activation_listener: Option<Arc<dyn BodyActivationListener>>,
 }
 
@@ -41,6 +43,7 @@ impl BodyManager {
             max_bodies,
             num_bodies: 0,
             active: Vec::with_capacity(max_bodies as usize),
+            active_soft: Vec::new(),
             activation_listener: None,
         }
     }
@@ -163,30 +166,44 @@ impl BodyManager {
         Some(body)
     }
 
-    /// Kinematic and dynamic bodies that are awake (order changes as bodies (de)activate).
+    /// Kinematic and dynamic rigid bodies that are awake (order changes as bodies
+    /// (de)activate).
     pub fn active_bodies(&self) -> &[BodyId] {
         &self.active
+    }
+
+    /// Soft bodies that are awake (order changes as bodies (de)activate).
+    pub fn active_soft_bodies(&self) -> &[BodyId] {
+        &self.active_soft
     }
 
     /// Wakes the bodies and restarts their sleep timers (also of bodies already awake); static,
     /// unknown and not-added bodies are skipped.
     pub fn activate_bodies(&mut self, ids: &[BodyId]) {
         for &id in ids {
-            let next = self.active.len() as u32;
-            let Some(body) = self.get_mut(id) else {
+            let Some(body) = self
+                .bodies
+                .get_mut(id.index() as usize)
+                .and_then(|b| b.as_mut())
+            else {
                 continue;
             };
-            if body.is_static() || !body.is_in_broad_phase() {
+            if body.id != id || body.is_static() || !body.is_in_broad_phase() {
                 continue;
             }
             body.reset_sleep_timer();
             let user_data = body.user_data();
+            let active = if body.is_soft_body() {
+                &mut self.active_soft
+            } else {
+                &mut self.active
+            };
             let mp = body
                 .motion_properties_mut()
                 .expect("movable bodies have motion properties");
             if mp.index_in_active_bodies == MotionProperties::INACTIVE {
-                mp.index_in_active_bodies = next;
-                self.active.push(id);
+                mp.index_in_active_bodies = active.len() as u32;
+                active.push(id);
                 if let Some(l) = &self.activation_listener {
                     l.on_body_activated(id, user_data);
                 }
@@ -201,6 +218,7 @@ impl BodyManager {
                 continue;
             };
             let user_data = body.user_data();
+            let soft = body.is_soft_body();
             let Some(mp) = body.motion_properties_mut() else {
                 continue;
             };
@@ -212,8 +230,13 @@ impl BodyManager {
             mp.island_index = MotionProperties::INACTIVE;
             mp.linear_velocity = Vec3A::ZERO;
             mp.angular_velocity = Vec3A::ZERO;
-            self.active.swap_remove(index as usize);
-            if let Some(&moved) = self.active.get(index as usize) {
+            let active = if soft {
+                &mut self.active_soft
+            } else {
+                &mut self.active
+            };
+            active.swap_remove(index as usize);
+            if let Some(&moved) = active.get(index as usize) {
                 let mp = self
                     .get_mut(moved)
                     .and_then(|b| b.motion_properties_mut())

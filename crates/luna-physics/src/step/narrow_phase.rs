@@ -338,10 +338,17 @@ impl NarrowPhase<'_> {
         manifolds: &mut Vec<ReductionManifold>,
         pair: BodyPair,
     ) {
-        let mut writer = ContactWriter { mgr: contacts, out };
         let mut body1 = bodies.get(pair.body_a).expect("pair body exists");
         let mut body2 = bodies.get(pair.body_b).expect("pair body exists");
         debug_assert!(body1.is_active());
+        // Soft bodies are simulated after the rigid bodies; touching one wakes it.
+        if body2.is_soft_body() {
+            if !body2.is_active() {
+                out.to_activate.push(pair.body_b);
+            }
+            return;
+        }
+        let mut writer = ContactWriter { mgr: contacts, out };
 
         // Collide in the space of the body with the higher motion type (a small moving body vs a
         // huge static one stays accurate); equal types put the lower id first.

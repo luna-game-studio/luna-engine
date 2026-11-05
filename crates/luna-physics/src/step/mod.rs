@@ -7,7 +7,7 @@
 mod ccd;
 mod narrow_phase;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use ccd::CcdBuffers;
 pub(crate) use narrow_phase::{NarrowPhase, ReductionManifold};
@@ -78,10 +78,13 @@ pub enum StepPhase {
     /// Per island: position iterations, new bounds, and in the last collision step the sleep
     /// test (an island sleeps when all its bodies can); then the broadphase gets the bounds.
     SolvePositionConstraints,
+    /// Sub-stepped XPBD update of every awake soft body (one body per task, sorted by id), then
+    /// their bounds and sleep test.
+    SoftBodies,
 }
 
 /// The fixed phase list of a collision step.
-pub const STEP_PHASES: [StepPhase; 11] = [
+pub const STEP_PHASES: [StepPhase; 12] = [
     StepPhase::StepListeners,
     StepPhase::ApplyGravity,
     StepPhase::FindCollisions,
@@ -93,6 +96,7 @@ pub const STEP_PHASES: [StepPhase; 11] = [
     StepPhase::ResolveCcdContacts,
     StepPhase::ContactRemovedCallbacks,
     StepPhase::SolvePositionConstraints,
+    StepPhase::SoftBodies,
 ];
 
 const APPLY_GRAVITY_BATCH: usize = 64;
@@ -152,6 +156,7 @@ pub(crate) struct StepBuffers {
     split_masks: Vec<AtomicU32>,
     ccd: CcdBuffers,
     sleeping: Vec<BodyId>,
+    pub(crate) soft_bodies: crate::soft_body::SoftBodyStepBuffers,
 }
 
 impl StepBuffers {
@@ -172,6 +177,7 @@ impl StepBuffers {
         }
         c.extend(self.islands.capacities());
         c.extend(self.ccd.capacities());
+        c.extend(self.soft_bodies.capacities());
         c
     }
 }
@@ -215,7 +221,10 @@ impl PhysicsWorld {
         assert!(collision_steps > 0, "need at least one collision step");
         assert!(dt >= 0.0, "time cannot run backwards");
 
-        if (self.bodies.active_bodies().is_empty() && self.step_listeners.is_empty()) || dt <= 0.0 {
+        let nothing_awake = self.bodies.active_bodies().is_empty()
+            && self.bodies.active_soft_bodies().is_empty()
+            && self.step_listeners.is_empty();
+        if nothing_awake || dt <= 0.0 {
             self.update_broad_phase();
             // Time passed, so contacts of the previous update are gone.
             if dt > 0.0 {
@@ -279,6 +288,7 @@ impl PhysicsWorld {
                 self.contacts.finalize_contact_cache();
             }
             StepPhase::SolvePositionConstraints => self.phase_solve_position(ctx),
+            StepPhase::SoftBodies => self.phase_soft_bodies(ctx.dt),
         }
     }
 

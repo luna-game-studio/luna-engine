@@ -41,7 +41,9 @@ pub struct MotionProperties {
     /// Spheres around where the 3 sleep test points have been since the timer started.
     sleep_test_spheres: [Sphere; 3],
     /// How long the body has stayed within the sleep movement tolerance (s).
-    sleep_test_timer: f32,
+    pub(crate) sleep_test_timer: f32,
+    /// Vertices and constraints when this is a soft body.
+    pub(crate) soft: Option<Box<crate::soft_body::SoftBodyMotionProperties>>,
 }
 
 impl MotionProperties {
@@ -71,6 +73,7 @@ impl MotionProperties {
             sleep_test_offset: RVec3::ZERO,
             sleep_test_spheres: [Sphere::new(Vec3A::ZERO, 0.0); 3],
             sleep_test_timer: 0.0,
+            soft: None,
         }
     }
 
