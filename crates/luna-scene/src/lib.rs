@@ -9,7 +9,10 @@
 
 mod scene;
 
-pub use scene::{Guid, PrefabInstance, instantiate, load};
+pub use scene::{
+    BlobRef, Codecs, DECODE, ENCODE, Guid, JSON_BLOB, PrefabInstance, from_json, instantiate, load,
+    to_json,
+};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};

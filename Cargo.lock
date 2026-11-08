@@ -2110,6 +2110,7 @@ name = "luna-scene"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.2",
+ "luna-abi",
  "luna-app",
  "luna-ecs",
  "serde_json",
