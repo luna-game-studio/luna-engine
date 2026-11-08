@@ -298,6 +298,7 @@ impl Cache {
             track::<arrangers::UiMargin>(world, Source::Arranger),
             track::<arrangers::UiAspect>(world, Source::Arranger),
             track::<arrangers::UiGrid>(world, Source::Arranger),
+            track::<arrangers::UiFlow>(world, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
             // shortcut: any style box change relayouts everything; dirty only the nodes whose
@@ -652,8 +653,11 @@ impl Cache {
                                 }
                             }
                         }
-                        if out.rect.size[0] != old.size[0]
-                            && height_for_width(world, e, &self.measures)
+                        let wraps = |a: usize| out.rect.size[a] != old.size[a];
+                        if wraps(0) && height_for_width(world, e, &self.measures)
+                            || Arranger::of(world, e)
+                                .and_then(|a| a.wraps_along())
+                                .is_some_and(wraps)
                         {
                             rewrap.push((tu, i, MEASURE));
                         }

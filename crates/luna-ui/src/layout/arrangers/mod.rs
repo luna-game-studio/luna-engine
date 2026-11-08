@@ -5,6 +5,7 @@
 pub mod aspect;
 pub mod box_container;
 pub mod center;
+pub mod flow;
 pub mod grid;
 pub mod margin;
 pub mod panel;
@@ -15,6 +16,9 @@ pub use aspect::{
 };
 pub use box_container::{ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, add_spacer};
 pub use center::UiCenter;
+pub use flow::{
+    Flow, LAST_WRAP_BEGIN, LAST_WRAP_CENTER, LAST_WRAP_END, LAST_WRAP_INHERIT, UiFlow, flow_lines,
+};
 pub use grid::{Grid, UiGrid};
 pub use margin::{Margin, UiMargin};
 pub use panel::{Panel, UiPanelBox};
@@ -69,6 +73,7 @@ pub enum Arranger {
     Margin(Margin),
     Aspect(UiAspect),
     Grid(Grid),
+    Flow(Flow),
 }
 
 impl Arranger {
@@ -85,6 +90,9 @@ impl Arranger {
         }
         if world.get::<UiMargin>(e).is_some() {
             return Some(Arranger::Margin(Margin::of(world, e)));
+        }
+        if let Some(f) = world.get::<UiFlow>(e) {
+            return Some(Arranger::Flow(Flow::of(world, e, f)));
         }
         if let Some(g) = world.get::<UiGrid>(e) {
             return Some(Arranger::Grid(Grid::of(world, e, g)));
@@ -103,6 +111,7 @@ impl Arranger {
             Arranger::Margin(_) => "margin",
             Arranger::Aspect(_) => "aspect",
             Arranger::Grid(_) => "grid",
+            Arranger::Flow(_) => "flow",
         }
     }
 
@@ -137,11 +146,16 @@ impl Arranger {
                  share the free space truncated, the first ones taking a leftover pixel each; \
                  the child is then fitted into its cell"
             }
+            Arranger::Flow(_) => {
+                "flow: child minimums are truncated to whole pixels; each line's expanding \
+                 children share its free space by stretch ratio, truncated, with no remainder \
+                 pass; the alignment offset is truncated; the child is then fitted into its slot"
+            }
         }
     }
 
     /// Content minimum and desired size from the children, in a node of `size`.
-    pub fn measure(&self, _size: [f32; 2], kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
+    pub fn measure(&self, size: [f32; 2], kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
         match self {
             Arranger::Box(b) => b.measure(kids),
             Arranger::Center(c) => c.measure(kids),
@@ -149,6 +163,7 @@ impl Arranger {
             Arranger::Margin(m) => m.measure(kids),
             Arranger::Aspect(a) => a.measure(kids),
             Arranger::Grid(g) => g.measure(kids),
+            Arranger::Flow(f) => f.measure(size, kids),
         }
     }
 
@@ -161,6 +176,15 @@ impl Arranger {
             Arranger::Margin(m) => m.slots(size, me, kids),
             Arranger::Aspect(a) => a.slots(size, me, kids),
             Arranger::Grid(g) => g.slots(size, me, kids),
+            Arranger::Flow(f) => f.slots(size, me, kids),
+        }
+    }
+
+    /// The axis along which the node's size changes its measure (a flow's lines).
+    pub fn wraps_along(&self) -> Option<usize> {
+        match self {
+            Arranger::Flow(f) => Some(f.axis()),
+            _ => None,
         }
     }
 

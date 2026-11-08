@@ -62,6 +62,20 @@ fn builtin(world: &mut World) {
         world.insert(e, (UiGrid::default(),));
         world.insert(e, container(MOUSE_PASS));
     }
+    let vertical = UiFlow {
+        vertical: true,
+        ..UiFlow::default()
+    };
+    for (name, class, f) in [
+        ("flow", "FlowContainer", UiFlow::default()),
+        ("hflow", "HFlowContainer", UiFlow::default()),
+        ("vflow", "VFlowContainer", vertical),
+    ] {
+        if let Some(e) = define(world, name, class) {
+            world.insert(e, (f,));
+            world.insert(e, container(MOUSE_PASS));
+        }
+    }
     if let Some(e) = define(world, "label", "Label") {
         // Godot's label ignores the mouse and shrinks to its text in containers.
         let mouse = UiMouse {
@@ -135,7 +149,7 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> &'static [(u8, &'static s
             (DATA_CONSTANT, "margin_right"),
             (DATA_CONSTANT, "margin_bottom"),
         ]
-    } else if world.get::<UiGrid>(e).is_some() {
+    } else if world.get::<UiGrid>(e).is_some() || world.get::<UiFlow>(e).is_some() {
         &[
             (DATA_CONSTANT, "h_separation"),
             (DATA_CONSTANT, "v_separation"),
