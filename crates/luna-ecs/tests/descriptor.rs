@@ -133,3 +133,18 @@ fn zero_sized_components_work_as_tags() {
     let e = world.spawn_raw(&[(tag, &[])]).unwrap();
     assert!(world.has(e, tag));
 }
+
+component! {
+    pub struct Link { pub target: Option<luna_ecs::Entity>, pub targets: [Option<luna_ecs::Entity>; 2] }
+}
+
+#[test]
+fn an_optional_entity_field_is_an_entity_field_where_zero_is_none() {
+    let d = Link::descriptor();
+    assert_eq!((d.fields[0].kind, d.fields[0].count), (ScalarKind::Entity, 1));
+    assert_eq!((d.fields[1].kind, d.fields[1].count), (ScalarKind::Entity, 2));
+    let mut world = World::new();
+    let id = world.register::<Link>();
+    let e = world.spawn_raw(&[(id, &[0u8; 24])]).unwrap();
+    assert_eq!(world.get::<Link>(e).unwrap().targets, [None, None]);
+}
