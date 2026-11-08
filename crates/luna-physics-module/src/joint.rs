@@ -301,6 +301,8 @@ component! {
 macro_rules! kinds {
     ($($variant:ident($ty:ident, $settings:ty) = $name:literal),* $(,)?) => {
         /// The settings component of a joint, by kind.
+        // A six DOF joint's 432 bytes per joint are not worth a box.
+        #[allow(clippy::large_enum_variant)]
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub enum JointDesc { $($variant($ty)),* }
 
@@ -936,8 +938,10 @@ impl JointDesc {
     }
 
     /// Sets the motor states and targets of `c`, a constraint of this kind.
-    fn apply_inputs(&self, c: &mut dyn luna_physics::constraints::Constraint) -> Result<(), String> {
-        let q = unit;
+    fn apply_inputs(
+        &self,
+        c: &mut dyn luna_physics::constraints::Constraint,
+    ) -> Result<(), String> {
         match self {
             JointDesc::Hinge(s) => {
                 let h = c.downcast_mut::<HingeConstraint>().unwrap();
@@ -956,7 +960,7 @@ impl JointDesc {
                 c.set_swing_motor_state(motor_state(s.swing_motor_state)?);
                 c.set_twist_motor_state(motor_state(s.twist_motor_state)?);
                 c.set_target_angular_velocity_cs(a3(s.target_angular_velocity));
-                c.set_target_orientation_cs(q(s.target_orientation));
+                c.set_target_orientation_cs(unit(s.target_orientation));
             }
             JointDesc::SixDof(s) => {
                 let c = c.downcast_mut::<SixDofConstraint>().unwrap();
@@ -966,7 +970,7 @@ impl JointDesc {
                 c.set_target_velocity_cs(a3(s.target_velocity));
                 c.set_target_angular_velocity_cs(a3(s.target_angular_velocity));
                 c.set_target_position_cs(a3(s.target_position));
-                c.set_target_orientation_cs(q(s.target_orientation));
+                c.set_target_orientation_cs(unit(s.target_orientation));
             }
             JointDesc::Path(s) => {
                 let c = c.downcast_mut::<PathConstraint>().unwrap();
@@ -1005,10 +1009,8 @@ impl JointDesc {
                 };
                 s.swing_motor_state = state("swing_state", both)?;
                 s.twist_motor_state = state("twist_state", twist)?;
-                s.target_angular_velocity = v3(f.vec3(
-                    "target_angular_velocity",
-                    a3(s.target_angular_velocity),
-                )?);
+                s.target_angular_velocity =
+                    v3(f.vec3("target_angular_velocity", a3(s.target_angular_velocity))?);
                 s.target_orientation = f
                     .quat("target_orientation", Quat::from_array(s.target_orientation))?
                     .to_array();
@@ -1023,10 +1025,8 @@ impl JointDesc {
                     st.finish()?;
                 }
                 s.target_velocity = v3(f.vec3("target_velocity", a3(s.target_velocity))?);
-                s.target_angular_velocity = v3(f.vec3(
-                    "target_angular_velocity",
-                    a3(s.target_angular_velocity),
-                )?);
+                s.target_angular_velocity =
+                    v3(f.vec3("target_angular_velocity", a3(s.target_angular_velocity))?);
                 s.target_position = v3(f.vec3("target_position", a3(s.target_position))?);
                 s.target_orientation = f
                     .quat("target_orientation", Quat::from_array(s.target_orientation))?
@@ -1089,7 +1089,8 @@ pub fn path_bytes(path: &PathConstraintPathHermite) -> Vec<u8> {
 
 /// Reads a path written by [`path_bytes`]; fails on fewer than two points or a cut-off point.
 pub fn path_from_bytes(bytes: &[u8]) -> Result<PathConstraintPathHermite, String> {
-    let bad = || "a path blob holds a u32 looping flag and at least two points of 9 f32".to_string();
+    let bad =
+        || "a path blob holds a u32 looping flag and at least two points of 9 f32".to_string();
     let (head, rest) = bytes.split_at_checked(4).ok_or_else(bad)?;
     if rest.len() % 36 != 0 || rest.len() < 72 {
         return Err(bad());
@@ -1151,7 +1152,8 @@ pub(crate) struct JointSync {
 fn track(world: &mut World) -> Vec<ChangeCursor> {
     let mut ids = vec![world.register::<PhysicsJoint>()];
     ids.extend(JointDesc::register(world));
-    let mut cursors: Vec<ChangeCursor> = ids.into_iter().map(|id| world.track_changes(id)).collect();
+    let mut cursors: Vec<ChangeCursor> =
+        ids.into_iter().map(|id| world.track_changes(id)).collect();
     let path = world.register_blob(PATH_BLOB);
     cursors.push(world.track_blob_changes(path));
     cursors
@@ -1206,13 +1208,20 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
     };
     let joints = &physics.objects.joints;
     if std::mem::take(&mut physics.objects.joint_sync.lost) {
-        let live = |id: &Option<ConstraintId>| {
+        let live = |id: Option<ConstraintId>| {
             id.is_some_and(|id| physics.world.constraints().contains(id))
         };
-        dirty.extend(joints.iter().filter(|(_, j)| j.id.is_some() && !live(&j.id)).map(|(&e, _)| e));
+        dirty.extend(
+            joints
+                .iter()
+                .filter(|(_, j)| j.status == JointState::LIVE && !live(j.id))
+                .map(|(&e, _)| e),
+        );
     }
     if std::mem::take(&mut physics.objects.joint_sync.bodies_added) {
-        let waiting = joints.iter().filter(|(_, j)| j.status == JointState::DETACHED);
+        let waiting = joints
+            .iter()
+            .filter(|(_, j)| j.status == JointState::DETACHED);
         dirty.extend(waiting.map(|(&e, _)| e));
     }
     if dirty.is_empty() {
@@ -1226,7 +1235,14 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
         sorted(dirty).into_iter().partition(|&e| couples(world, e));
     let mut remade = Vec::new();
     for e in first {
-        if sync_joint(world, physics, e, paths.binary_search_by_key(&e.to_bits(), |p| p.to_bits()).is_ok()) {
+        if sync_joint(
+            world,
+            physics,
+            e,
+            paths
+                .binary_search_by_key(&e.to_bits(), |p| p.to_bits())
+                .is_ok(),
+        ) {
             remade.push(e);
         }
     }
@@ -1235,7 +1251,10 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
     if !remade.is_empty() {
         couplers.extend(physics.objects.joints.iter().filter_map(|(&e, j)| {
             let refs = j.desc.as_ref()?.coupled()?;
-            refs.iter().flatten().any(|r| remade.contains(r)).then_some(e)
+            refs.iter()
+                .flatten()
+                .any(|r| remade.contains(r))
+                .then_some(e)
         }));
     }
     for e in sorted(couplers) {
@@ -1244,7 +1263,13 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
 }
 
 fn same_but_enabled(a: &PhysicsJoint, b: &PhysicsJoint) -> bool {
-    PhysicsJoint { enabled: true, ..*a } == PhysicsJoint { enabled: true, ..*b }
+    PhysicsJoint {
+        enabled: true,
+        ..*a
+    } == PhysicsJoint {
+        enabled: true,
+        ..*b
+    }
 }
 
 fn tagged(world: &World, e: Entity) -> bool {
@@ -1265,7 +1290,10 @@ fn sync_joint(world: &mut World, physics: &mut Physics, e: Entity, remake: bool)
         if world.contains(e) && world.get::<JointState>(e).is_some() {
             world.remove::<JointState>(e);
         }
-        return j.id.and_then(|id| physics.world.remove_constraint(id)).is_some();
+        return j
+            .id
+            .and_then(|id| physics.world.remove_constraint(id))
+            .is_some();
     };
     let desc = JointDesc::of(world, e);
     // Inputs and `enabled` are applied to the constraint in place.
@@ -1288,7 +1316,8 @@ fn sync_joint(world: &mut World, physics: &mut Physics, e: Entity, remake: bool)
     if let Some(id) = old.as_ref().and_then(|j| j.id) {
         physics.world.remove_constraint(id);
     }
-    let desc = desc.and_then(|d| d.ok_or_else(|| "the entity holds no joint kind component".into()));
+    let desc =
+        desc.and_then(|d| d.ok_or_else(|| "the entity holds no joint kind component".into()));
     let made = match &desc {
         Ok(d) => make(world, physics, e, &pj, d),
         Err(msg) => Err((JointState::INVALID, msg.clone())),
@@ -1298,7 +1327,9 @@ fn sync_joint(world: &mut World, physics: &mut Physics, e: Entity, remake: bool)
         Err((status, error)) => (None, status, error),
     };
     let was = old.as_ref().map_or(0, |j| j.status);
-    if status != JointState::LIVE && (status != was || old.as_ref().is_some_and(|j| j.error != error)) {
+    if status != JointState::LIVE
+        && (status != was || old.as_ref().is_some_and(|j| j.error != error))
+    {
         log::warn!("luna.physics: joint {e:?} has no constraint: {error}");
     }
     if world.get::<JointState>(e).map(|s| s.status) != Some(status) {
@@ -1319,7 +1350,9 @@ fn sync_joint(world: &mut World, physics: &mut Physics, e: Entity, remake: bool)
 
 /// The body of `e`, or the world for none; `Err` when the entity has no live body.
 fn body_of(world: &World, physics: &Physics, e: Option<Entity>) -> Result<BodyId, String> {
-    let Some(e) = e else { return Ok(BodyId::INVALID) };
+    let Some(e) = e else {
+        return Ok(BodyId::INVALID);
+    };
     let id = entity_body(world, e)?;
     physics
         .world
@@ -1338,7 +1371,9 @@ fn make(
 ) -> Result<ConstraintId, (u32, String)> {
     let invalid = |m: String| (JointState::INVALID, m);
     let detached = |m: String| (JointState::DETACHED, m);
-    let body2 = pj.body2.ok_or_else(|| invalid("`body2` names no entity".into()))?;
+    let body2 = pj
+        .body2
+        .ok_or_else(|| invalid("`body2` names no entity".into()))?;
     let b1 = body_of(world, physics, pj.body1).map_err(detached)?;
     let b2 = body_of(world, physics, Some(body2)).map_err(detached)?;
     if b1 == b2 {
@@ -1515,12 +1550,14 @@ pub fn joint_info(world: &mut World, entity: Entity) -> Result<Value, String> {
     {
         (lambdas, active) = (lambdas_json(c), c.is_active());
         current = match c.sub_type() {
-            ConstraintSubType::Hinge => w.with_constraint::<HingeConstraint, _>(id, |h, b1, b2| {
-                json!({"angle": h.current_angle(b1, b2)})
-            }),
-            ConstraintSubType::Slider => w.with_constraint::<SliderConstraint, _>(id, |s, b1, b2| {
-                json!({"position": s.current_position(b1, b2)})
-            }),
+            ConstraintSubType::Hinge => w.with_constraint::<HingeConstraint, _>(
+                id,
+                |h, b1, b2| json!({"angle": h.current_angle(b1, b2)}),
+            ),
+            ConstraintSubType::Slider => w.with_constraint::<SliderConstraint, _>(
+                id,
+                |s, b1, b2| json!({"position": s.current_position(b1, b2)}),
+            ),
             ConstraintSubType::Path => w
                 .constraint_as::<PathConstraint>(id)
                 .map(|p| json!({"path_fraction": p.path_fraction()})),

@@ -32,8 +32,13 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
 
 fn codec(call: &mut ApiCall) -> i32 {
     let entry = call.entry;
-    let (Ok(BlobRef { entity: Some(e), blob }), Some(w)) =
-        (call.input::<BlobRef>(), call.world.write())
+    let (
+        Ok(BlobRef {
+            entity: Some(e),
+            blob,
+        }),
+        Some(w),
+    ) = (call.input::<BlobRef>(), call.world.write())
     else {
         return invalid();
     };

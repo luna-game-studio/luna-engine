@@ -19,9 +19,9 @@
 
 mod args;
 mod caps;
-pub mod codec;
 pub mod character;
 mod character_caps;
+pub mod codec;
 mod debug_draw;
 mod events;
 pub mod hair;

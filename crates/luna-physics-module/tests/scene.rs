@@ -74,7 +74,10 @@ fn a_scene_with_a_hinged_ball_and_a_path_rider_loads_simulates_and_saves_its_blo
     assert!((r - 1.0).abs() < 0.01, "the hinge holds the ball: {t:?}");
     assert!(y(&app, ball) < 2.9, "the ball swings down");
     let rt = app.world.get::<Transform>(rider_root).unwrap().translation;
-    assert!(rt[0].abs() < 0.01 && rt[1] < 4.0, "slides down its path: {rt:?}");
+    assert!(
+        rt[0].abs() < 0.01 && rt[1] < 4.0,
+        "slides down its path: {rt:?}"
+    );
 
     for (root, scene) in [(ball, pendulum()), (rider_root, rider())] {
         let saved = app

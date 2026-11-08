@@ -24,9 +24,11 @@ pub struct Objects {
 impl Objects {
     /// Replaces constraint ids after the constraints were added to a new world.
     pub(crate) fn remap(&mut self, map: &BTreeMap<ConstraintId, ConstraintId>) {
-        for id in self.joints.values_mut().filter_map(|j| j.id.as_mut()) {
-            *id = map[id];
+        for j in self.joints.values_mut() {
+            // A constraint removed with its body since the last sync-in is missing from `map`.
+            j.id = j.id.and_then(|id| map.get(&id).copied());
         }
+        self.joint_sync.lost = true;
         for v in self.vehicles.values_mut() {
             v.id = map[&v.id];
         }

@@ -154,7 +154,10 @@ fn c_spawns_a_point_joint_from_component_bytes() {
     assert_eq!(status, LUNA_OK, "{}", last_error());
     app.update(30);
     let p = app.position(ball);
-    assert!((p[1] - 3.0).abs() < 0.01, "the point joint holds the ball: {p:?}");
+    assert!(
+        (p[1] - 3.0).abs() < 0.01,
+        "the point joint holds the ball: {p:?}"
+    );
     let info = app.json(luna_physics_constraint_get, joint);
     assert_eq!(info["status"], "live", "{info}");
 }
