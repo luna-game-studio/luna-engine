@@ -1,0 +1,141 @@
+//! Colour glyphs: COLRv0 layers, COLRv1 paint graphs, sbix and CBDT bitmaps.
+
+#[macro_use]
+mod golden;
+
+use luna_text::{
+    FontDb, FontId, GlyphImage, GlyphKey, ImageFormat, LcdLayout, RasterMode, rasterize,
+};
+use wasm_bindgen_test::wasm_bindgen_test;
+
+const COLR: &[u8] = include_bytes!("fonts/colr.ttf");
+const SBIX: &[u8] = include_bytes!("fonts/sbix.ttf");
+const CBDT: &[u8] = include_bytes!("fonts/cbdt.ttf");
+
+fn load(bytes: &[u8]) -> (FontDb, FontId) {
+    let mut db = FontDb::new();
+    let id = db.load(bytes.to_vec()).unwrap()[0];
+    (db, id)
+}
+
+fn glyph(db: &FontDb, font: FontId, ch: char, size: f32) -> GlyphImage {
+    let key = GlyphKey::new(font, db.glyph_index(font, ch), size);
+    rasterize(db, &key).unwrap()
+}
+
+/// Premultiplied RGBA of the pixel whose top-left is (x, y) from the pen, y down.
+fn pixel(image: &GlyphImage, x: f32, y: f32) -> [u8; 4] {
+    let (col, row) = (x - image.left, y - image.top);
+    if col < 0.0 || row < 0.0 || col >= image.width as f32 || row >= image.height as f32 {
+        return [0; 4];
+    }
+    let i = (row as usize * image.width as usize + col as usize) * 4;
+    image.data[i..i + 4].try_into().unwrap()
+}
+
+#[track_caller]
+fn near(actual: [u8; 4], expected: [u8; 4]) {
+    let close = actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) <= 2);
+    assert!(close, "{actual:?} is not {expected:?}");
+}
+
+// The test glyphs fill the em square: at 20 px they cover x 0..20, y -20..0.
+
+#[wasm_bindgen_test(unsupported = test)]
+fn colr_v0_layers_paint_in_order() {
+    let (db, font) = load(COLR);
+    let image = glyph(&db, font, 'A', 20.0);
+    assert_eq!(image.format, ImageFormat::Color);
+    assert_eq!(
+        (image.left, image.top, image.width, image.height),
+        (0.0, -20.0, 20, 20)
+    );
+    near(pixel(&image, 2.0, -18.0), [255, 0, 0, 255]);
+    // The blue inner square spans 5..15 px.
+    near(pixel(&image, 10.0, -10.0), [0, 0, 255, 255]);
+    assert_golden!("colr_a_20", image);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn colr_v1_linear_gradient_runs_from_p0_to_p1() {
+    let (db, font) = load(COLR);
+    let image = glyph(&db, font, 'B', 20.0);
+    // Red at x 0, blue at x 1000 units; pixel centres sample t = (x + 0.5) / 20.
+    near(pixel(&image, 0.0, -10.0), [249, 0, 6, 255]);
+    near(pixel(&image, 10.0, -10.0), [121, 0, 134, 255]);
+    near(pixel(&image, 19.0, -10.0), [6, 0, 249, 255]);
+    assert_golden!("colr_b_20", image);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn colr_v1_radial_gradient_reflects_past_its_end_circle() {
+    let (db, font) = load(COLR);
+    let image = glyph(&db, font, 'C', 20.0);
+    // Green at the centre to red at 300 units (6 px); reflected beyond.
+    let [r, g, _, a] = pixel(&image, 10.0, -10.0);
+    assert!(g > 200 && r < 55 && a == 255, "{r} {g}");
+    // (16.5, -9.5) px is 326 units out: t = 1.09, reflected to 0.91.
+    let [r, g, ..] = pixel(&image, 16.0, -10.0);
+    assert!(r > 220 && g < 35, "{r} {g}");
+    // The corner pixel is 672 units out: t = 2.24, reflected to 0.24.
+    let [r, g, ..] = pixel(&image, 0.0, -20.0);
+    assert!(
+        (185..=205).contains(&g) && (50..=70).contains(&r),
+        "{r} {g}"
+    );
+    assert_golden!("colr_c_20", image);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn colr_v1_sweep_gradient_turns_counter_clockwise_from_the_x_axis() {
+    let (db, font) = load(COLR);
+    let image = glyph(&db, font, 'D', 20.0);
+    // Stops red, green, blue, red at 0, 120, 240, 360 degrees around the centre.
+    let [r, g, b, _] = pixel(&image, 19.0, -10.0);
+    assert!(r > 230 && g < 25 && b < 25, "right {r} {g} {b}");
+    let [r, g, b, _] = pixel(&image, 10.0, -19.0);
+    assert!(g > r && g > 150 && b < 10, "up {r} {g} {b}");
+    let [r, g, b, _] = pixel(&image, 0.0, -10.0);
+    assert!(r < 10 && g.abs_diff(b) < 25, "left {r} {g} {b}");
+    let [r, g, b, _] = pixel(&image, 10.0, -1.0);
+    assert!(b > r && b > 150 && g < 10, "down {r} {g} {b}");
+    assert_golden!("colr_d_20", image);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn colr_v1_composites_a_transformed_source_over_its_backdrop() {
+    let (db, font) = load(COLR);
+    let image = glyph(&db, font, 'E', 20.0);
+    // Backdrop: red left half. Source: half-transparent blue square squeezed to x 5..15.
+    near(pixel(&image, 2.0, -10.0), [255, 0, 0, 255]);
+    near(pixel(&image, 7.0, -10.0), [128, 0, 128, 255]);
+    near(pixel(&image, 12.0, -10.0), [0, 0, 128, 128]);
+    near(pixel(&image, 17.0, -10.0), [0, 0, 0, 0]);
+    assert_golden!("colr_e_20", image);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn colour_glyphs_stay_in_colour_in_lcd_mode() {
+    let (db, font) = load(COLR);
+    let key = GlyphKey {
+        mode: RasterMode::Lcd(LcdLayout::Rgb),
+        ..GlyphKey::new(font, db.glyph_index(font, 'A'), 20.0)
+    };
+    assert_eq!(rasterize(&db, &key).unwrap().format, ImageFormat::Color);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn colour_glyph_outlines_stroke_the_base_glyph() {
+    let (db, font) = load(COLR);
+    let key = GlyphKey {
+        outline: 4,
+        ..GlyphKey::new(font, db.glyph_index(font, 'A'), 20.0)
+    };
+    let image = rasterize(&db, &key).unwrap();
+    assert_eq!(image.format, ImageFormat::Coverage);
+    // A 1 px radius around the 20 px square.
+    assert_eq!(
+        (image.left, image.top, image.width, image.height),
+        (-1.0, -21.0, 22, 22)
+    );
+}

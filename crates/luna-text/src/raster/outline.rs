@@ -144,12 +144,11 @@ impl Outline {
         }
     }
 
-    /// zeno path commands, y flipped to point down.
-    fn commands(&self) -> Vec<Command> {
-        let p = |[x, y]: [f32; 2]| [x, -y];
+    /// zeno path commands with every point mapped by `p`.
+    pub(super) fn commands(&self, p: impl Fn([f32; 2]) -> [f32; 2]) -> Vec<Command> {
         let mut out = Vec::new();
         for c in &self.contours {
-            let mut pts = c.points.iter().copied().map(p);
+            let mut pts = c.points.iter().copied().map(&p);
             let Some(start) = pts.next() else { continue };
             PathBuilder::move_to(&mut out, start);
             for verb in &c.verbs {
@@ -189,12 +188,28 @@ pub(super) fn load(
         Hinting::Light => Some(SmoothMode::Light),
         Hinting::Normal => Some(SmoothMode::Normal),
     };
-    let instance = mode.and_then(|m| HintingInstance::new(&outlines, size, location, Target::from(m)).ok());
+    let instance =
+        mode.and_then(|m| HintingInstance::new(&outlines, size, location, Target::from(m)).ok());
     let settings = match &instance {
         Some(instance) => DrawSettings::hinted(instance, false),
         None => DrawSettings::unhinted(size, location),
     };
     outline_glyph.draw(settings, &mut out).ok()?;
+    Some(out)
+}
+
+/// The glyph's outline in font units, y up.
+pub(super) fn load_unscaled(
+    font: &FontRef,
+    location: &Location,
+    glyph: GlyphId,
+) -> Option<Outline> {
+    let mut out = Outline::default();
+    let settings = DrawSettings::unhinted(Size::unscaled(), location);
+    font.outline_glyphs()
+        .get(glyph)?
+        .draw(settings, &mut out)
+        .ok()?;
     Some(out)
 }
 
@@ -233,11 +248,15 @@ pub(super) fn rasterize(
 ) -> Option<GlyphImage> {
     let shift = key.subpixel as f32 / subpixel_bins(key.size) as f32;
     let outline = prepare(font, location, settings, glyph, key.size_px(), shift)?;
-    let path = outline.commands();
+    let path = outline.commands(|[x, y]| [x, -y]);
     // Godot strokes outlines with a radius of a quarter of their size, butt caps, round joins.
     let style = match key.outline {
         0 => Style::default(),
-        size => Style::Stroke(*Stroke::new(size as f32 / 2.0).join(Join::Round).cap(Cap::Butt)),
+        size => Style::Stroke(
+            *Stroke::new(size as f32 / 2.0)
+                .join(Join::Round)
+                .cap(Cap::Butt),
+        ),
     };
     let lcd = match key.mode {
         RasterMode::Lcd(layout) => Some(layout),

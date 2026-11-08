@@ -67,15 +67,19 @@ pub fn read_or_update(name: &str, image: &GlyphImage) -> Option<Vec<u8>> {
 }
 
 pub fn compare(name: &str, golden: Option<Vec<u8>>, image: &GlyphImage) {
-    let golden = golden
-        .unwrap_or_else(|| panic!("golden {name} missing; run with LUNA_UPDATE_GOLDENS=1"));
+    let golden =
+        golden.unwrap_or_else(|| panic!("golden {name} missing; run with LUNA_UPDATE_GOLDENS=1"));
     let (w, h, data) = decode(&golden);
     assert_eq!(
         (w, h),
         (image.width, image.height),
         "golden {name}: size differs"
     );
-    assert_eq!(data.len(), image.data.len(), "golden {name}: format differs");
+    assert_eq!(
+        data.len(),
+        image.data.len(),
+        "golden {name}: format differs"
+    );
     let off = data
         .iter()
         .zip(&image.data)

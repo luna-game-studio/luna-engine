@@ -1,9 +1,11 @@
 //! Glyph rasterization: outlines into coverage (gray, LCD, strokes), colour glyphs and MSDF.
 
+mod color;
 mod outline;
 
-use skrifa::raw::FontRef;
+use skrifa::color::Transform;
 use skrifa::raw::types::Tag;
+use skrifa::raw::{FontRef, TableProvider};
 use skrifa::{GlyphId, MetadataProvider};
 
 use crate::fonts::{FontDb, FontId, Source};
@@ -137,9 +139,26 @@ pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
     };
     let font = FontRef::from_index(blob.as_ref(), *index).ok()?;
     let settings = &face.settings;
-    let location = font.axes().location(
-        (settings.variations.iter()).map(|(tag, value)| (Tag::new(tag), *value)),
-    );
+    let location = font
+        .axes()
+        .location((settings.variations.iter()).map(|(tag, value)| (Tag::new(tag), *value)));
     let glyph = GlyphId::new(key.glyph);
+    // Colour wins in every mode but MSDF; outlines stroke the plain glyph.
+    if key.outline == 0 && key.mode != RasterMode::Msdf {
+        let upem = font.head().map_or(1000, |h| h.units_per_em()).max(1);
+        let s = key.size_px() / upem as f32;
+        let [xx, xy, yx, yy] = settings.transform;
+        let device = Transform {
+            xx: s * xx,
+            xy: s * xy,
+            yx: -s * yx,
+            yy: -s * yy,
+            dx: key.subpixel as f32 / subpixel_bins(key.size) as f32,
+            dy: 0.0,
+        };
+        if let Some(image) = color::rasterize(&font, &location, glyph, device) {
+            return Some(image);
+        }
+    }
     outline::rasterize(&font, &location, settings, glyph, key)
 }

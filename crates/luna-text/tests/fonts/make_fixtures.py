@@ -124,7 +124,8 @@ def color_base(order, cmap, outlines, family):
             rect(pen, *r)
         glyphs[name] = pen.glyph()
     fb.setupGlyf(glyphs)
-    fb.setupHorizontalMetrics({n: (1000, 0) for n in order})
+    # Left side bearings match the outlines, or TrueType loading shifts them.
+    fb.setupHorizontalMetrics({n: (1000, min((r[0] for r in outlines.get(n, [])), default=0)) for n in order})
     fb.setupHorizontalHeader(ascent=1000, descent=0)
     fb.setupNameTable({"familyName": family, "styleName": "Regular"})
     fb.setupOS2(sTypoAscender=1000, sTypoDescender=0)

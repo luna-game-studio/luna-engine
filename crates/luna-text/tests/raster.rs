@@ -49,7 +49,11 @@ fn gray_glyph_covers_its_outline_box() {
 }
 
 fn top_row_peak(image: &GlyphImage) -> u8 {
-    image.data[..image.width as usize].iter().copied().max().unwrap()
+    image.data[..image.width as usize]
+        .iter()
+        .copied()
+        .max()
+        .unwrap()
 }
 
 #[wasm_bindgen_test(unsupported = test)]
@@ -118,15 +122,19 @@ fn subpixel_bins_shift_the_outline_by_a_fraction_of_a_pixel() {
         centroid_x(&rasterize(&db, &key).unwrap())
     };
     for (bin, shift) in [(1, 0.25), (2, 0.5), (3, 0.75)] {
-        assert!((at(bin) - at(0) - shift).abs() < 0.1, "bin {bin}: {}", at(bin) - at(0));
+        assert!(
+            (at(bin) - at(0) - shift).abs() < 0.1,
+            "bin {bin}: {}",
+            at(bin) - at(0)
+        );
     }
     let half = GlyphKey {
         subpixel: 1,
         ..GlyphKey::new(font, t, 18.0)
     };
     let whole = GlyphKey::new(font, t, 18.0);
-    let shift = centroid_x(&rasterize(&db, &half).unwrap())
-        - centroid_x(&rasterize(&db, &whole).unwrap());
+    let shift =
+        centroid_x(&rasterize(&db, &half).unwrap()) - centroid_x(&rasterize(&db, &whole).unwrap());
     assert!((shift - 0.5).abs() < 0.1, "{shift}");
 }
 
