@@ -671,8 +671,10 @@ impl Module for PlatformModule {
                 summary: "Named input actions with bindings, deadzone and current state.".into(),
                 description: "Bindings read like `cmd+shift+z` (logical key; modifiers shift, \
                     ctrl, alt, meta, cmd = Ctrl or Command on Apple), `code:KeyW` (physical key), \
-                    `mouse:Left`, `pad:south` (gamepad button), `pad:left_x-` (axis direction). The \
-                    built-in `ui_*` set matches Godot's."
+                    `mouse:Left`, `pad:south` (gamepad button), `pad:left_x-` (axis direction). \
+                    Actions are `luna-platform-module::Action` entities under action sets; the \
+                    built-in `ui` set matches Godot's `ui_*`, the `gameplay` set has `move_*`, \
+                    `look_*`, `jump` and `fire`."
                     .into(),
                 keywords: vec!["input map".into(), "bindings".into(), "keymap".into(), "ui_accept".into()],
                 input_schema: json!({
@@ -691,24 +693,26 @@ impl Module for PlatformModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Set input actions".into(),
-                summary: "Adds, replaces or removes input actions, or resets to the ui_* defaults."
+                summary: "Adds, replaces or removes input actions, or resets to the default ui and gameplay sets."
                     .into(),
                 description: "`actions` maps names to `{bindings, deadzone}` (deadzone defaults \
-                    to 0.2) or to null to remove the action. `reset: true` first restores the \
-                    built-in `ui_*` set."
+                    to 0.2) or to null to remove the action; new actions join the action set \
+                    `set` (default `gameplay`). `reset: true` first restores the built-in `ui` \
+                    and `gameplay` sets."
                     .into(),
                 keywords: vec!["rebind".into(), "input map".into(), "keymap".into()],
                 input_schema: json!({
                     "type": "object",
                     "properties": {
                         "actions": { "type": "object" },
+                        "set": { "type": "string" },
                         "reset": { "type": "boolean" }
                     }
                 }),
                 examples: vec![
                     Example::new(
-                        json!({ "actions": { "jump": { "bindings": ["Space", "pad:south"] } } }),
-                        "bind jump to Space and the bottom face button",
+                        json!({ "actions": { "jump": { "bindings": ["code:KeyJ", "pad:south"] } } }),
+                        "bind jump to J and the bottom face button",
                     ),
                     Example::new(json!({ "reset": true }), "restore the defaults"),
                 ],
