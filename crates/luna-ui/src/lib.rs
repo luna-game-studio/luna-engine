@@ -1,0 +1,152 @@
+//! The `luna.ui` module: UI nodes are entities with POD components, one per capability.
+//!
+//! - **tree** (`PreUpdate`, `PostUpdate`): repairs the links around nodes despawned without
+//!   `tree::despawn_recursive` (siblings relinked, children despawned).
+//! - **requests** (`PreUpdate`, `PostUpdate`): applies `UiAttach`, `UiDetach`, `UiDespawn` and
+//!   `UiSpawnKind` in the order they were inserted.
+//! - **layout** (`PostUpdate`): places every node under a root and writes `UiMeasure`, `UiRect`
+//!   and `UiGlobal`.
+//!
+//! Disabling the module keeps every entity, component and the `UiNames` table; enabling it
+//! rebuilds its caches and lays everything out again.
+
+mod caps;
+mod components;
+mod kinds;
+pub mod layout;
+mod names;
+pub mod tree;
+
+use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_ecs::{Component, Entity, Stage, World};
+
+pub use components::*;
+pub use kinds::{KINDS, spawn, spawn_root};
+pub use layout::place::{
+    LayoutPreset, PresetMode, place, set_anchor, set_anchors_and_offsets_preset,
+    set_anchors_preset, set_grow_direction_preset, set_offsets_preset, set_position, set_rect,
+    set_size,
+};
+pub use layout::{PreOrder, layout_now};
+pub use names::UiNames;
+
+/// Name of the UI module.
+pub const UI: &str = "luna.ui";
+
+pub struct UiModule;
+
+/// Registers the UI components and creates `UiNames`, the settings entity and a screen root
+/// when they are missing. `luna.ui` does this at load; call it to use the tree and layout
+/// functions on a World without the module.
+pub fn init(world: &mut World) {
+    world.register::<UiNode>();
+    world.register::<UiPart>();
+    world.register::<UiRoot>();
+    world.register::<UiPlace>();
+    world.register::<UiTransform>();
+    world.register::<UiOffsetTransform>();
+    world.register::<UiCanvas>();
+    world.register::<UiModulate>();
+    world.register::<UiMouse>();
+    world.register::<UiFocus>();
+    world.register::<UiStyle>();
+    world.register::<UiKind>();
+    world.register::<UiA11y>();
+    world.register::<UiMeasure>();
+    world.register::<UiRect>();
+    world.register::<UiGlobal>();
+    world.register::<UiState>();
+    world.register::<UiSettings>();
+    world.register::<UiAttach>();
+    world.register::<UiDetach>();
+    world.register::<UiDespawn>();
+    world.register::<UiSpawnKind>();
+    if world.resource::<UiNames>().is_none() {
+        world.insert_resource(UiNames::default());
+    }
+    if screen_root(world).is_none() {
+        kinds::spawn_root(world, ROOT_SCREEN, [0.0; 2]);
+    }
+    if settings_entity(world).is_none() {
+        let locale = names(world).intern("en");
+        world.spawn((UiSettings::new(locale),));
+    }
+}
+
+impl Module for UiModule {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"), &[])
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        init(ctx.world());
+        for stage in [Stage::PreUpdate, Stage::PostUpdate] {
+            let mut repair = tree::Repair::new(ctx.world());
+            ctx.add_system(stage, "luna.ui.tree", move |w| repair.run(w));
+            ctx.add_system(stage, "luna.ui.requests", tree::apply_requests);
+        }
+        let mut cache = layout::Cache::new(ctx.world());
+        ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| cache.run(w));
+        caps::register(ctx)
+    }
+}
+
+impl UiSettings {
+    /// Godot's defaults with the given interned locale.
+    pub fn new(locale: u32) -> Self {
+        UiSettings {
+            project_theme: None,
+            default_font: None,
+            tooltip_offset: [10.0, 10.0],
+            tooltip_delay: 0.5,
+            drag_threshold: 10.0,
+            theme_scale: 1.0,
+            locale,
+            snap_controls_to_pixels: true,
+            show_focus_on_pointer: 1,
+            root_layout_direction: DIR_LOCALE,
+            emulate_mouse_from_touch: true,
+            emulate_touch_from_mouse: false,
+        }
+    }
+}
+
+/// The `UiNames` resource; created on first use.
+pub fn names(world: &mut World) -> &mut UiNames {
+    if world.resource::<UiNames>().is_none() {
+        world.insert_resource(UiNames::default());
+    }
+    world.resource_mut::<UiNames>().unwrap()
+}
+
+/// Every entity with a `T` and its value.
+pub(crate) fn all<T: Component>(world: &mut World) -> Vec<(Entity, T)> {
+    let mut out = Vec::new();
+    world
+        .query::<(Entity, &T)>()
+        .for_each(world, |(e, v)| out.push((e, *v)));
+    out
+}
+
+/// The entity holding `UiSettings`.
+pub fn settings_entity(world: &mut World) -> Option<Entity> {
+    all::<UiSettings>(world).first().map(|(e, _)| *e)
+}
+
+/// The first screen root.
+pub fn screen_root(world: &mut World) -> Option<Entity> {
+    let roots = all::<UiRoot>(world);
+    roots
+        .into_iter()
+        .find(|(_, r)| r.kind == ROOT_SCREEN)
+        .map(|(e, _)| e)
+}
+
+/// Sets the logical size and scale of every screen root.
+pub fn set_screen_size(world: &mut World, size: [f32; 2], scale: f32) {
+    for (e, r) in all::<UiRoot>(world) {
+        if r.kind == ROOT_SCREEN && (r.size != size || r.scale != scale) {
+            *world.get_mut::<UiRoot>(e).unwrap() = UiRoot { size, scale, ..r };
+        }
+    }
+}

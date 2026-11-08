@@ -1577,6 +1577,7 @@ dependencies = [
  "luna-ecs",
  "luna-platform",
  "luna-renderer",
+ "luna-ui",
  "serde",
  "serde_json",
 ]
@@ -1621,6 +1622,7 @@ dependencies = [
  "luna-ecs",
  "luna-physics-module",
  "luna-renderer",
+ "luna-ui",
  "serde_json",
 ]
 
@@ -1773,6 +1775,16 @@ dependencies = [
  "skrifa",
  "wasm-bindgen-test",
  "wuff",
+]
+
+[[package]]
+name = "luna-ui"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "luna-app",
+ "luna-ecs",
+ "serde_json",
 ]
 
 [[package]]

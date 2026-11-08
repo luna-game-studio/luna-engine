@@ -12,7 +12,7 @@ pub use luna_app::{
 };
 pub use luna_ecs::{Commands, Component, Entity, QueryState, Schedule, Stage, World, component};
 pub use luna_platform::{Actions, Input, InputEvent, KeyCode, MouseButton, Services, Time, Window};
-pub use {luna_agent_link, luna_app, luna_ecs, luna_platform, luna_renderer};
+pub use {luna_agent_link, luna_app, luna_ecs, luna_platform, luna_renderer, luna_ui};
 
 /// Insert this resource to stop the platform loop after the current frame.
 pub struct AppExit;
@@ -21,8 +21,9 @@ pub struct AppExit;
 pub struct MainWindow(pub Arc<Window>);
 
 /// Runs one frame: applies input queued through [`Services`] (agents' simulated input) to
-/// `input`, updates the [`Actions`] resource, publishes `Input` and `Time` as resources, runs the
-/// schedule and serves pending agent requests. Returns false once a system requested exit.
+/// `input`, updates the [`Actions`] resource, publishes `Input` and `Time` as resources and the main
+/// window's logical size to the UI screen roots, runs the schedule and serves pending agent
+/// requests. Returns false once a system requested exit.
 pub fn step(app: &mut App, input: &mut Input, time: &Time) -> bool {
     if let Some(services) = app.world.resource::<Services>() {
         for event in services.take_input() {
@@ -34,6 +35,11 @@ pub fn step(app: &mut App, input: &mut Input, time: &Time) -> bool {
     }
     app.world.insert_resource(input.clone());
     app.world.insert_resource(*time);
+    if let Some(MainWindow(window)) = app.world.resource::<MainWindow>() {
+        let (size, scale) = (window.inner_size(), window.scale_factor() as f32);
+        let logical = [size.width as f32 / scale, size.height as f32 / scale];
+        luna_ui::set_screen_size(&mut app.world, logical, scale);
+    }
     app.update();
     luna_agent_link::pump(app);
     app.world.resource::<AppExit>().is_none()

@@ -154,7 +154,7 @@
 - [ ] U0b 平台服务 II：IME 周边文本与删除周边、缩放/平移手势、文件拖放、剪贴板图片、打开 URI、按形状自定义光标图片、Safari 复制、Wayland 剪贴板回退 — #114
 - [ ] U2a ECS 的 Blob 与事件通道（host 函数、C 接口、`ecs.events`） — #64
 - [x] U3a RHI 混合模式与纹理拷贝；帧输出改为编码的 `Rgba8Unorm` — #65
-- [ ] U1 `luna-ui` crate、UI 树与矩形模型（锚点、偏移、grow、最小/最大尺寸、RTL） — #66
+- [x] U1 `luna-ui` crate、UI 树与矩形模型（锚点、偏移、grow、最小/最大尺寸、RTL） — #66
 - [x] U6 文本 I：`luna-text`、字体加载与回退、整形 — #67
 - [ ] U2 布局两遍（按层并行、增量）与 UI 事件模型（两级、程序化规则、重入规则） — #68
 - [ ] U3 UI 图元池、绘制顺序与批次、`ui` 渲染 pass（portable 与 bindless） — #71

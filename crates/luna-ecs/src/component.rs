@@ -76,6 +76,12 @@ macro_rules! field_types {
 field_types!(u8 => U8, u16 => U16, u32 => U32, u64 => U64, i8 => I8, i16 => I16, i32 => I32, i64 => I64,
     f32 => F32, f64 => F64, bool => Bool, Entity => Entity);
 
+/// An entity reference that may be empty: all-zero bytes (a freshly added column) read as `None`.
+impl FieldType for Option<Entity> {
+    const KIND: ScalarKind = ScalarKind::Entity;
+    const COUNT: u32 = 1;
+}
+
 impl<T: FieldType, const N: usize> FieldType for [T; N] {
     const KIND: ScalarKind = T::KIND;
     const COUNT: u32 = T::COUNT * N as u32;

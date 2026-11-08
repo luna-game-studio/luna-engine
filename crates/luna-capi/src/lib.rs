@@ -13,12 +13,14 @@ mod module;
 mod physics;
 mod physics_objects;
 mod platform;
+mod ui;
 
 pub use ecs::*;
 pub use module::*;
 pub use physics::*;
 pub use physics_objects::*;
 pub use platform::*;
+pub use ui::*;
 
 /// `0` is success, negative values are errors; `luna_last_error` has the message.
 pub type LunaStatus = i32;
