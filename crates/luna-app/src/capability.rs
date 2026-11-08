@@ -240,7 +240,9 @@ impl CapabilityRegistry {
 
     /// `(owning module, descriptor)` in id order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &CapabilityDesc)> {
-        self.entries.values().map(|e| (e.desc.module.as_str(), &e.desc))
+        self.entries
+            .values()
+            .map(|e| (e.desc.module.as_str(), &e.desc))
     }
 
     pub fn of_module<'a>(&'a self, module: &'a str) -> impl Iterator<Item = &'a CapabilityDesc> {
@@ -273,13 +275,8 @@ impl CapabilityRegistry {
         for alias in &desc.aliases {
             self.aliases.insert(alias.clone(), desc.id.clone());
         }
-        self.entries.insert(
-            desc.id.clone(),
-            Entry {
-                desc,
-                handler,
-            },
-        );
+        self.entries
+            .insert(desc.id.clone(), Entry { desc, handler });
         self.version += 1;
         Ok(())
     }

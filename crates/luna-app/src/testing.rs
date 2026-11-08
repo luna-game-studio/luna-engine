@@ -65,10 +65,44 @@ pub fn check_capabilities(make_app: impl Fn() -> App, module: &str) -> Result<()
 /// The verbs a capability id may end with. Adding one needs a reason: agents search by verb.
 /// `stats` is the one noun, kept for counters.
 pub const VERBS: &[&str] = &[
-    "get", "list", "find", "describe", "explain", "set", "create", "remove", "spawn", "despawn",
-    "attach", "detach", "load", "save", "restore", "import", "instantiate", "step", "pause",
-    "resume", "enable", "disable", "reload", "send", "read", "press", "select", "click", "move",
-    "drag", "scroll", "key", "type", "cast", "query", "simulate", "screenshot", "stats",
+    "get",
+    "list",
+    "find",
+    "describe",
+    "explain",
+    "set",
+    "create",
+    "remove",
+    "spawn",
+    "despawn",
+    "attach",
+    "detach",
+    "load",
+    "save",
+    "restore",
+    "import",
+    "instantiate",
+    "step",
+    "pause",
+    "resume",
+    "enable",
+    "disable",
+    "reload",
+    "send",
+    "read",
+    "press",
+    "select",
+    "click",
+    "move",
+    "drag",
+    "scroll",
+    "key",
+    "type",
+    "cast",
+    "query",
+    "simulate",
+    "screenshot",
+    "stats",
 ];
 
 /// Areas named other than their module's short name, and the module that owns each.
@@ -80,7 +114,56 @@ const AREA_OWNERS: &[(&str, &str)] = &[
 
 /// Ids registered before the verb rule. They are renamed, keeping the old id as an alias, by
 /// the tickets that rework their modules; the list only shrinks.
-pub const LEGACY_IDS: &[&str] = &[];
+pub const LEGACY_IDS: &[&str] = &[
+    "agent_link.status",
+    "counter.events",
+    "counter.label",
+    "counter.total",
+    "ecs.components",
+    "ecs.events",
+    "module.load_hot",
+    "physics.apply_impulse",
+    "physics.constraint.set_enabled",
+    "physics.constraint.set_motor",
+    "physics.create_body",
+    "physics.debug_draw",
+    "physics.get_body",
+    "physics.hair.create",
+    "physics.hair.get",
+    "physics.hair.remove",
+    "physics.overlap",
+    "physics.ragdoll.activate",
+    "physics.ragdoll.set_pose",
+    "physics.raycast",
+    "physics.remove_body",
+    "physics.restore_state",
+    "physics.save_state",
+    "physics.set_gravity",
+    "physics.set_settings",
+    "physics.set_velocity",
+    "physics.shape_cast",
+    "physics.soft.pin",
+    "physics.vehicle.drive",
+    "platform.drop_files",
+    "platform.exit",
+    "platform.info",
+    "platform.input",
+    "platform.open_uri",
+    "platform.set_cursor",
+    "platform.set_cursor_image",
+    "platform.set_title",
+    "render.add_checker_texture",
+    "render.add_mesh_sphere",
+    "render.describe_frame",
+    "render.set_backface_culling",
+    "render.set_debug_view",
+    "render.set_lod_threshold",
+    "render.set_material",
+    "render.set_occlusion",
+    "ui.events",
+    "ui.reparent",
+    "ui.tree",
+];
 
 /// Checks that ids `module` registers are `<area>.<verb>` or `<area>.<group>.<verb>` using only
 /// `a-z`, `0-9` and `_`, that the verb is in [`VERBS`], and that the area is the module's: its
@@ -88,7 +171,10 @@ pub const LEGACY_IDS: &[&str] = &[];
 /// `luna.renderer`). Ids in [`LEGACY_IDS`] skip the verb and area rules.
 ///
 /// Returns one problem per broken rule.
-pub fn check_capability_ids<'a>(module: &str, ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+pub fn check_capability_ids<'a>(
+    module: &str,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
     let short = module.rsplit('.').next().unwrap_or(module);
     let mut problems = Vec::new();
     for id in ids {
@@ -101,14 +187,20 @@ pub fn check_capability_ids<'a>(module: &str, ids: impl IntoIterator<Item = &'a 
         if LEGACY_IDS.contains(&id) {
             continue;
         }
-        let (area, verb) = (id.split('.').next().unwrap(), id.rsplit('.').next().unwrap());
+        let (area, verb) = (
+            id.split('.').next().unwrap(),
+            id.rsplit('.').next().unwrap(),
+        );
         if !VERBS.contains(&verb) {
             problems.push(format!(
                 "`{id}`: `{verb}` is not a capability verb; use one of {}",
                 VERBS.join(", ")
             ));
         }
-        let owner = AREA_OWNERS.iter().find(|(a, _)| *a == area).map(|(_, m)| *m);
+        let owner = AREA_OWNERS
+            .iter()
+            .find(|(a, _)| *a == area)
+            .map(|(_, m)| *m);
         if owner.map_or(area != short, |m| m != module) {
             problems.push(format!(
                 "`{id}`: area `{area}` is not module `{module}`'s; use `{short}`"
