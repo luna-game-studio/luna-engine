@@ -34,6 +34,18 @@ pub(crate) fn root_of(world: &World, e: Entity) -> Option<Entity> {
     world.get::<UiRoot>(x).is_some().then_some(x)
 }
 
+/// Whether `a` is a UI ancestor of `b`.
+pub(crate) fn is_ancestor(world: &World, a: Entity, b: Entity) -> bool {
+    let mut x = b;
+    while let Some(p) = tree::parent(world, x) {
+        if p == a {
+            return true;
+        }
+        x = p;
+    }
+    false
+}
+
 /// The node holding the focus of `root`.
 pub fn focus_owner(world: &World, root: Entity) -> Option<Entity> {
     world.get::<UiWindowFocus>(root).and_then(|f| f.owner)
@@ -102,6 +114,14 @@ pub(crate) fn grab(world: &mut World, e: Entity, hide: bool, cause: u32) -> Resu
     if let Some(prev) = old.owner {
         release(world, root, prev, cause);
     }
+    // Screen roots share the window's one focus owner.
+    if world.get::<UiRoot>(root).is_some_and(|r| r.kind == ROOT_SCREEN) {
+        for other in hit::screens(world) {
+            if let Some(o) = focus_owner(world, other).filter(|_| other != root) {
+                release(world, other, o, cause);
+            }
+        }
+    }
     world.insert(
         root,
         (UiWindowFocus {
@@ -127,7 +147,7 @@ fn can_hide(world: &mut World) -> bool {
     s.unwrap_or(1) < 2
 }
 
-fn set_hidden(world: &mut World, root: Entity, owner: Entity, hidden: bool) {
+pub(crate) fn set_hidden(world: &mut World, root: Entity, owner: Entity, hidden: bool) {
     if let Some(f) = world.get_mut::<UiWindowFocus>(root)
         && f.hidden != hidden
     {

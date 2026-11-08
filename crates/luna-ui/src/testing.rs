@@ -4,7 +4,11 @@
 
 use luna_app::App;
 use luna_ecs::{Component, Entity, EventCursor, World};
-use luna_platform::{InputEvent, Instant, MouseButton, Time, TouchPhase};
+use luna_platform::winit::keyboard::NativeKey;
+use luna_platform::{
+    Binding, InputEvent, Instant, Key, KeyCode, KeyInput, KeyMods, Modifiers, MouseButton, Time,
+    TouchPhase,
+};
 use luna_platform_module::{PlatformFrame, PlatformModule};
 
 use crate::*;
@@ -107,6 +111,53 @@ impl UiTestApp {
         self.input(vec![InputEvent::Touch { id, phase, x, y }]);
     }
 
+    /// The input written as `binding` (an action binding: `shift+Tab`, `code:KeyW`, `pad:south`,
+    /// `pad:left_x-`) is pressed or released (Godot's `SEND_GUI_KEY_EVENT` and
+    /// `SEND_GUI_KEY_UP_EVENT`); an axis goes to its end, or back to 0.
+    pub fn key(&mut self, binding: &str, pressed: bool) {
+        let b: Binding = binding.parse().expect("a binding");
+        let apple = luna_platform::command_is_meta();
+        let ev = match b {
+            Binding::Key { key, mods } => key_event(None, key, mods, pressed, apple),
+            Binding::Code { code, mods } => {
+                let key = Key::Unidentified(NativeKey::Unidentified);
+                key_event(Some(code), key, mods, pressed, apple)
+            }
+            Binding::Mouse(button) => InputEvent::MouseButton { button, pressed },
+            Binding::Button(button) => InputEvent::GamepadButton {
+                gamepad: 0,
+                button,
+                pressed,
+            },
+            Binding::Axis { axis, positive } => InputEvent::GamepadAxis {
+                gamepad: 0,
+                axis,
+                value: match (pressed, positive) {
+                    (false, _) => 0.0,
+                    (true, true) => 1.0,
+                    (true, false) => -1.0,
+                },
+            },
+        };
+        self.input(vec![ev]);
+    }
+
+    /// The first input bound to action `name` is pressed (Godot's `SEND_GUI_ACTION`).
+    pub fn action(&mut self, name: &str) {
+        let w = &mut self.app.world;
+        let e = luna_platform_module::action(w, name).expect("the action exists");
+        let blob = w.register_blob(luna_platform_module::BINDINGS);
+        let text = String::from_utf8_lossy(w.blob(e, blob).unwrap_or_default()).into_owned();
+        let first = text.lines().next().expect("the action has a binding");
+        self.key(first, true);
+    }
+
+    /// `text` is typed.
+    pub fn text(&mut self, text: &str) {
+        let text = text.to_string();
+        self.input(vec![InputEvent::Text { text }]);
+    }
+
     /// The pointer leaves the window.
     pub fn pointer_left(&mut self) {
         self.pointer = None;
@@ -199,6 +250,22 @@ impl UiTestApp {
         self.unread = keep;
         out
     }
+}
+
+fn key_event(code: Option<KeyCode>, key: Key, m: KeyMods, pressed: bool, apple: bool) -> InputEvent {
+    InputEvent::Key(KeyInput {
+        code,
+        key,
+        text: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers {
+            shift: m.shift,
+            ctrl: m.ctrl || m.command && !apple,
+            alt: m.alt,
+            meta: m.meta || m.command && apple,
+        },
+    })
 }
 
 /// Checks the unread events of the listed kinds, in order, and takes them (Godot's
