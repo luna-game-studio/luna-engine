@@ -1,17 +1,21 @@
 //! GPU state of the renderer: pipelines, the global geometry pools, per-frame buffers, and the
 //! render graph of one frame.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
 use luna_ecs::{Entity, QueryState, World};
+use luna_platform::log;
+use luna_platform_module::MainWindow;
 use luna_render_graph::{
     Access, BufferId, PassContext, PassKind, RenderGraph, TextureId, TransientPool,
 };
 use luna_rhi::*;
 use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 
+use crate::assets::{EntitySlots, Logs, RangeAlloc};
 use crate::bindless::{Binder, Bindless, Layout};
 use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu};
 use crate::dynamic_meshes::{DynamicFrame, DynamicGpu, RenderDynamicMeshes, any_drawable};
@@ -22,8 +26,8 @@ use crate::strands::{RenderStrands, StrandFrame, StrandGpu};
 use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
 use crate::ui::{RenderUi, UiFrame, UiGpu};
 use crate::{
-    Camera, DirectionalLight, Material, NO_TEXTURE, PointLight, RenderAssets, RenderSettings,
-    RendererConfig, TextureData,
+    Camera, DirectionalLight, MESH_BLOB, Material, Mesh, MeshInstance, PIXELS_BLOB, PointLight,
+    RENDERER, RenderSettings, RendererConfig, SLOTS_BLOB, Texture,
 };
 use luna_scene::{GlobalTransform, InheritedVisibility, render_pose};
 
@@ -112,11 +116,36 @@ pub struct GpuCounters {
     pub backfacing_clusters: u32,
 }
 
-/// Where a mesh sits in the global pools.
-#[derive(Clone, Copy)]
+/// A material texture field that names no texture.
+const NO_TEXTURE: u32 = u32::MAX;
+
+/// The geometry pools a mesh is spread over, in the order of [`MeshInfo::ranges`]; `node_bounds`
+/// shares the node ranges.
+const POOLS: usize = 5;
+const CLUSTERS: usize = 0;
+const GROUPS: usize = 1;
+const NODES: usize = 2;
+const VERTICES: usize = 3;
+/// In 4-byte words.
+const TRIANGLES: usize = 4;
+/// Bytes per element of each pool; a node also takes 16 bytes of `node_bounds`.
+const POOL_ELEMENT: [u64; POOLS] = [
+    size_of::<VgCluster>() as u64,
+    size_of::<VgGroup>() as u64,
+    size_of::<VgBvhNode>() as u64 + 16,
+    size_of::<luna_vgeo::VgVertex>() as u64,
+    4,
+];
+
+/// Where a mesh sits in the global pools; all zero for a free mesh slot.
+#[derive(Clone, Copy, Default)]
 struct MeshInfo {
     cluster_count: u32,
     node_count: u32,
+    /// Its tallest BVH tree.
+    depth: u32,
+    /// First element and element count in each pool.
+    ranges: [(u32, u32); POOLS],
 }
 
 /// A buffer the renderer keeps across frames.
@@ -165,6 +194,44 @@ impl GpuBuffer {
             device.write_buffer(self.handle, offset, data)?;
         }
         Ok(())
+    }
+
+    /// Makes room for `size` bytes, keeping the contents: a larger buffer is filled by a copy on
+    /// the GPU (the usage must include `COPY_SRC`).
+    pub fn reserve(&mut self, device: &mut Device, size: u64) -> Result<()> {
+        if size <= self.desc.size {
+            return Ok(());
+        }
+        let old = *self;
+        *self = GpuBuffer::new(device, size.next_power_of_two(), old.desc.usage)?;
+        let barrier = |buffer, before, after| BufferBarrier {
+            buffer,
+            before,
+            after,
+        };
+        device.submit(&CommandList {
+            commands: vec![
+                Command::Barrier {
+                    buffers: vec![
+                        barrier(old.handle, REST, ResourceState::CopySrc),
+                        barrier(self.handle, REST, ResourceState::CopyDst),
+                    ],
+                    textures: vec![],
+                },
+                Command::CopyBufferToBuffer {
+                    src: old.handle,
+                    src_offset: 0,
+                    dst: self.handle,
+                    dst_offset: 0,
+                    size: old.desc.size,
+                },
+                Command::Barrier {
+                    buffers: vec![barrier(self.handle, ResourceState::CopyDst, REST)],
+                    textures: vec![],
+                },
+            ],
+        })?;
+        device.destroy(old.handle)
     }
 
     pub fn size(&self) -> u64 {
@@ -604,6 +671,14 @@ pub(crate) struct FrameStats {
     pub dynamic_triangles: u32,
     /// Bytes of batch vertices and indices uploaded for the frame.
     pub debug_uploaded_batch_bytes: u64,
+    /// Mesh entities on the GPU, those uploaded this frame and their geometry bytes.
+    pub meshes: u32,
+    pub uploaded_meshes: u32,
+    pub uploaded_mesh_bytes: u64,
+    /// Geometry pool bytes up to the last mesh in use.
+    pub mesh_pool_bytes: u64,
+    pub materials: u32,
+    pub textures: u32,
 }
 
 /// The queries `render` reads cameras and lights with, kept from frame to frame.
@@ -631,14 +706,26 @@ pub(crate) struct Gpu {
     binder: Binder,
     pipelines: Pipelines,
     buffers: Buffers,
+    /// `Mesh` entities by mesh slot (the index of their `MeshGpu`) and what each slot holds.
+    mesh_slots: EntitySlots,
     meshes: Vec<MeshInfo>,
+    pools: [RangeAlloc; POOLS],
+    mesh_logs: Logs,
     /// Height of the tallest BVH tree of any mesh.
     bvh_depth: u32,
-    /// What the materials buffer holds; empty before the first upload.
+    /// Meshes and geometry bytes uploaded this frame.
+    mesh_uploads: (u32, u64),
+    /// What the materials buffer holds (the default material first, at index 0); empty before
+    /// the first upload.
     materials: Vec<MaterialGpu>,
-    textures_uploaded: usize,
-    /// Bindless: one texture per material texture, at its index in the material array.
-    material_textures: Vec<(TextureHandle, TextureViewHandle)>,
+    /// Index of each `Material` entity's slot 0 in the materials buffer.
+    material_index: HashMap<Entity, u32>,
+    material_logs: Logs,
+    /// `Texture` entities by texture index.
+    texture_slots: EntitySlots,
+    texture_logs: Logs,
+    /// Bindless: the texture at each texture index; a freed index keeps its texture until reused.
+    material_textures: Vec<Option<(TextureHandle, TextureViewHandle)>>,
     /// Portable: every material texture in one array texture.
     material_array: Option<MaterialArray>,
     /// Linear, repeating, mipmapped: how material textures are sampled.
@@ -716,16 +803,18 @@ impl Gpu {
         };
         let pipelines = Pipelines::new(&mut device, variants)?;
         let storage = BufferUsage::STORAGE;
+        // Pools grow by a copy on the GPU.
+        let pool = storage | BufferUsage::COPY_SRC;
         let mut buffer = |size, usage| GpuBuffer::new(&mut device, size, usage);
         let buffers = Buffers {
             view,
-            clusters: buffer(0, storage)?,
-            groups: buffer(0, storage)?,
-            nodes: buffer(0, storage)?,
-            node_bounds: buffer(0, storage)?,
-            vertices: buffer(0, storage)?,
-            triangles: buffer(0, storage)?,
-            meshes: buffer(0, storage)?,
+            clusters: buffer(0, pool)?,
+            groups: buffer(0, pool)?,
+            nodes: buffer(0, pool)?,
+            node_bounds: buffer(0, pool)?,
+            vertices: buffer(0, pool)?,
+            triangles: buffer(0, pool)?,
+            meshes: buffer(0, pool)?,
             instances: buffer(0, storage)?,
             lights: buffer(0, storage)?,
             materials: buffer(0, storage)?,
@@ -739,10 +828,17 @@ impl Gpu {
             binder,
             pipelines,
             buffers,
+            mesh_slots: EntitySlots::default(),
             meshes: vec![],
+            pools: Default::default(),
+            mesh_logs: Logs::default(),
             bvh_depth: 0,
+            mesh_uploads: (0, 0),
             materials: vec![],
-            textures_uploaded: 0,
+            material_index: HashMap::new(),
+            material_logs: Logs::default(),
+            texture_slots: EntitySlots::default(),
+            texture_logs: Logs::default(),
             material_textures: vec![],
             material_array: None,
             sampler,
@@ -779,139 +875,105 @@ impl Gpu {
         self.variants.variant == Variant::Bindless
     }
 
-    /// Re-uploads the geometry pools when meshes were added, uploads new textures, and the
-    /// materials when they changed.
-    fn sync_assets(&mut self, assets: &RenderAssets) -> Result<()> {
-        if assets.meshes().len() != self.meshes.len() {
-            self.upload_meshes(assets.meshes())?;
+    /// Follows the World's mesh, texture and material entities from their change logs: uploads
+    /// what was added or changed, frees what was removed.
+    fn sync_assets(&mut self, world: &mut World) -> Result<()> {
+        self.mesh_uploads = (0, 0);
+        let meshes_changed = self.sync_meshes(world)?;
+        let textures_changed = self.sync_textures(world)?;
+        self.sync_materials(world, textures_changed)?;
+        if meshes_changed {
+            // shortcut: every instance is looked at again when meshes come or go, so instances
+            // of a removed mesh stop and waiting ones start drawing; keep instances per mesh
+            // once scenes add meshes while many instances exist.
+            self.instances.invalidate();
         }
-        self.sync_textures(assets.textures())?;
-        let default = [Material::default()];
-        let materials = if assets.materials().is_empty() {
-            &default[..]
-        } else {
-            assets.materials()
-        };
-        let textures = assets.textures().len() as u32;
-        let texture = |t: u32| if t < textures { t } else { NO_TEXTURE };
-        let gpu: Vec<MaterialGpu> = materials
+        Ok(())
+    }
+
+    /// Returns whether a mesh slot was filled or freed.
+    fn sync_meshes(&mut self, world: &mut World) -> Result<bool> {
+        let (tag, blob) = (world.register::<Mesh>(), world.register_blob(MESH_BLOB));
+        let logged = self.mesh_logs.changed(world, |w| {
+            vec![w.track_changes(tag), w.track_blob_changes(blob)]
+        });
+        let changed = logged.unwrap_or_else(|| {
+            let mut all: Vec<Entity> = self.mesh_slots.entities().collect();
+            world
+                .query::<(Entity, &Mesh)>()
+                .for_each(world, |(e, _)| all.push(e));
+            all.sort_unstable();
+            all.dedup();
+            all
+        });
+        let mut any = false;
+        for e in changed {
+            if let Some(slot) = self.mesh_slots.remove(e) {
+                let info = std::mem::take(&mut self.meshes[slot as usize]);
+                for (pool, (start, len)) in self.pools.iter_mut().zip(info.ranges) {
+                    pool.free(start, len);
+                }
+                any = true;
+            }
+            let Some(bytes) = world.blob(e, blob).filter(|_| world.get::<Mesh>(e).is_some())
+            else {
+                continue;
+            };
+            match VgMesh::from_bytes(bytes) {
+                Ok(mesh) => {
+                    self.upload_mesh(e, &mesh)?;
+                    any = true;
+                }
+                Err(err) => log::warn!("mesh entity {} is not drawn: {err}", e.to_bits()),
+            }
+        }
+        if any {
+            self.bvh_depth = self.meshes.iter().map(|m| m.depth).max().unwrap_or(0);
+        }
+        Ok(any)
+    }
+
+    /// Puts `m` into free ranges of the pools (growing a full pool by a copy on the GPU) and its
+    /// `MeshGpu` into a free mesh slot. Writes only this mesh's bytes.
+    fn upload_mesh(&mut self, e: Entity, m: &VgMesh) -> Result<()> {
+        let counts = [
+            m.clusters.len(),
+            m.groups.len(),
+            m.nodes.len(),
+            m.vertices.len(),
+            m.triangles.len().div_ceil(4),
+        ]
+        .map(|n| n as u32);
+        let mut ranges = [(0, 0); POOLS];
+        for (i, &n) in counts.iter().enumerate() {
+            ranges[i] = (self.pools[i].alloc(n), n);
+        }
+        let start = |pool: usize| ranges[pool].0;
+        let (cluster_offset, group_base) = (start(CLUSTERS), start(GROUPS));
+        let (node_offset, vertex_base) = (start(NODES), start(VERTICES));
+        let triangle_base = 4 * start(TRIANGLES);
+        let clusters: Vec<VgCluster> = m
+            .clusters
             .iter()
-            .map(|m| MaterialGpu {
-                base_color: m.base_color,
-                emissive: m.emissive,
-                metallic: m.metallic,
-                roughness: m.roughness,
-                base_color_tex: texture(m.base_color_tex),
-                normal_tex: texture(m.normal_tex),
-                metal_rough_tex: texture(m.metal_rough_tex),
-            })
-            .collect();
-        if gpu != self.materials {
-            let b = &mut self.buffers.materials;
-            b.write(&mut self.device, bytemuck::cast_slice(&gpu))?;
-            if gpu.len() != self.materials.len() {
-                // Instances clamp their material index to the materials that exist.
-                self.instances.invalidate();
-            }
-            self.materials = gpu;
-        }
-        Ok(())
-    }
-
-    /// Uploads textures added since the last call: bindless, each into its own mipmapped
-    /// texture at its index of the material array; portable, all of them again into one array
-    /// texture with a layer per texture.
-    fn sync_textures(&mut self, textures: &[TextureData]) -> Result<()> {
-        let portable_ready = self.bindless() || self.material_array.is_some();
-        if textures.len() == self.textures_uploaded && portable_ready {
-            return Ok(());
-        }
-        let d = &mut self.device;
-        match &self.binder {
-            Binder::Bindless(bindless) => {
-                for t in &textures[self.textures_uploaded..] {
-                    let levels = mip_chain(t.width, t.height, &t.rgba);
-                    let texture = d.create_texture(&TextureDesc {
-                        mip_count: levels.len() as u32,
-                        ..TextureDesc::d2(
-                            TextureFormat::Rgba8Unorm,
-                            t.width,
-                            t.height,
-                            TextureUsage::SAMPLED | TextureUsage::COPY_DST,
-                        )
-                    })?;
-                    write_levels(d, texture, 0, &levels)?;
-                    ready_for_sampling(d, &[texture])?;
-                    let view = d.create_texture_view(&TextureViewDesc::whole(texture))?;
-                    bindless.lock().unwrap().add_material_texture(d, view)?;
-                    self.material_textures.push((texture, view));
-                }
-            }
-            Binder::Portable => {
-                if let Some(old) = self.material_array.take() {
-                    d.destroy(old.view)?;
-                    d.destroy(old.texture)?;
-                }
-                let size = if textures.is_empty() { 1 } else { LAYER_SIZE };
-                let texture = d.create_texture(&TextureDesc {
-                    depth_or_layers: textures.len().max(1) as u32,
-                    mip_count: 32 - size.leading_zeros(),
-                    ..TextureDesc::d2(
-                        TextureFormat::Rgba8Unorm,
-                        size,
-                        size,
-                        TextureUsage::SAMPLED | TextureUsage::COPY_DST,
-                    )
-                })?;
-                if textures.is_empty() {
-                    write_levels(d, texture, 0, &mip_chain(1, 1, &[255; 4]))?;
-                }
-                for (layer, t) in textures.iter().enumerate() {
-                    let image = if (t.width, t.height) == (size, size) {
-                        t.rgba.clone()
-                    } else {
-                        resize(t.width, t.height, &t.rgba, size, size)
-                    };
-                    write_levels(d, texture, layer as u32, &mip_chain(size, size, &image))?;
-                }
-                ready_for_sampling(d, &[texture])?;
-                let view = d.create_texture_view(&TextureViewDesc {
-                    texture,
-                    dimension: ViewDimension::D2Array,
-                    range: TextureRange::ALL,
-                })?;
-                self.material_array = Some(MaterialArray { texture, view });
-            }
-        }
-        self.textures_uploaded = textures.len();
-        Ok(())
-    }
-
-    // shortcut: every mesh is uploaded again when one is added; append to the pools instead once
-    // scenes add meshes while running.
-    fn upload_meshes(&mut self, meshes: &[VgMesh]) -> Result<()> {
-        let (mut clusters, mut groups) = (Vec::<VgCluster>::new(), Vec::<VgGroup>::new());
-        let (mut nodes, mut node_bounds) = (Vec::<VgBvhNode>::new(), Vec::<Vec4>::new());
-        let (mut vertices, mut triangles) = (Vec::new(), Vec::<u8>::new());
-        let mut gpu_meshes = vec![];
-        self.meshes.clear();
-        self.bvh_depth = 0;
-        for m in meshes {
-            let cluster_offset = clusters.len() as u32;
-            let (group_base, vertex_base) = (groups.len() as u32, vertices.len() as u32);
-            let triangle_base = triangles.len() as u32;
-            clusters.extend(m.clusters.iter().map(|c| VgCluster {
+            .map(|c| VgCluster {
                 vertex_offset: c.vertex_offset + vertex_base,
                 triangle_offset: c.triangle_offset + triangle_base,
                 group: c.group + group_base,
                 ..*c
-            }));
-            groups.extend(m.groups.iter().map(|g| VgGroup {
+            })
+            .collect();
+        let groups: Vec<VgGroup> = m
+            .groups
+            .iter()
+            .map(|g| VgGroup {
                 first_cluster: g.first_cluster + cluster_offset,
                 ..*g
-            }));
-            let node_offset = nodes.len() as u32;
-            nodes.extend(m.nodes.iter().map(|n| VgBvhNode {
+            })
+            .collect();
+        let nodes: Vec<VgBvhNode> = m
+            .nodes
+            .iter()
+            .map(|n| VgBvhNode {
                 child_offset: n.child_offset + node_offset,
                 group: if n.child_count == 0 {
                     n.group + group_base
@@ -919,45 +981,224 @@ impl Gpu {
                     n.group
                 },
                 ..*n
-            }));
-            let (bounds, depth) = bvh_bounds(m);
-            node_bounds.extend(bounds);
-            self.bvh_depth = self.bvh_depth.max(depth);
-            vertices.extend_from_slice(&m.vertices);
-            triangles.extend_from_slice(&m.triangles);
-            triangles.resize(triangles.len().next_multiple_of(4), 0);
-            self.meshes.push(MeshInfo {
-                cluster_count: m.clusters.len() as u32,
-                node_count: m.nodes.len() as u32,
-            });
-            gpu_meshes.push(MeshGpu {
-                bounds: mesh_bounds(m).to_array(),
-                node_offset,
-                level_count: m.level_count,
-                pad: [0; 2],
-                position_min: Vec3::from_array(m.quantization.position_min)
-                    .extend(0.0)
-                    .to_array(),
-                position_extent: Vec3::from_array(m.quantization.position_extent)
-                    .extend(0.0)
-                    .to_array(),
-                uv: [
-                    m.quantization.uv_min[0],
-                    m.quantization.uv_min[1],
-                    m.quantization.uv_extent[0],
-                    m.quantization.uv_extent[1],
-                ],
-            });
-        }
+            })
+            .collect();
+        let (bounds, depth) = bvh_bounds(m);
+        let node_bounds: Vec<[f32; 4]> = bounds.iter().map(|b| b.to_array()).collect();
+        let mut triangles = m.triangles.clone();
+        triangles.resize(4 * counts[TRIANGLES] as usize, 0);
+        let slot = self.mesh_slots.insert(e);
+        let mesh = MeshGpu {
+            bounds: mesh_bounds(m).to_array(),
+            node_offset,
+            level_count: m.level_count,
+            pad: [0; 2],
+            position_min: Vec3::from_array(m.quantization.position_min)
+                .extend(0.0)
+                .to_array(),
+            position_extent: Vec3::from_array(m.quantization.position_extent)
+                .extend(0.0)
+                .to_array(),
+            uv: [
+                m.quantization.uv_min[0],
+                m.quantization.uv_min[1],
+                m.quantization.uv_extent[0],
+                m.quantization.uv_extent[1],
+            ],
+        };
         let (d, b) = (&mut self.device, &mut self.buffers);
-        b.clusters.write(d, bytemuck::cast_slice(&clusters))?;
-        b.groups.write(d, bytemuck::cast_slice(&groups))?;
-        b.nodes.write(d, bytemuck::cast_slice(&nodes))?;
-        let node_bounds: Vec<[f32; 4]> = node_bounds.iter().map(|b| b.to_array()).collect();
-        b.node_bounds.write(d, bytemuck::cast_slice(&node_bounds))?;
-        b.meshes.write(d, bytemuck::cast_slice(&gpu_meshes))?;
-        b.vertices.write(d, bytemuck::cast_slice(&vertices))?;
-        b.triangles.write(d, &triangles)
+        let mut put = |buffer: &mut GpuBuffer, element: usize, at: u32, data: &[u8]| {
+            let offset = element as u64 * u64::from(at);
+            buffer.reserve(d, offset + data.len() as u64)?;
+            buffer.write_at(d, offset, data)
+        };
+        put(&mut b.clusters, size_of::<VgCluster>(), start(CLUSTERS), bytemuck::cast_slice(&clusters))?;
+        put(&mut b.groups, size_of::<VgGroup>(), start(GROUPS), bytemuck::cast_slice(&groups))?;
+        put(&mut b.nodes, size_of::<VgBvhNode>(), node_offset, bytemuck::cast_slice(&nodes))?;
+        put(&mut b.node_bounds, 16, node_offset, bytemuck::cast_slice(&node_bounds))?;
+        put(&mut b.vertices, size_of::<luna_vgeo::VgVertex>(), vertex_base, bytemuck::cast_slice(&m.vertices))?;
+        put(&mut b.triangles, 4, start(TRIANGLES), &triangles)?;
+        put(&mut b.meshes, size_of::<MeshGpu>(), slot, bytemuck::bytes_of(&mesh))?;
+        if self.meshes.len() <= slot as usize {
+            self.meshes.resize(slot as usize + 1, MeshInfo::default());
+        }
+        self.meshes[slot as usize] = MeshInfo {
+            cluster_count: counts[CLUSTERS],
+            node_count: counts[NODES],
+            depth,
+            ranges,
+        };
+        let bytes: u64 = counts.iter().zip(POOL_ELEMENT).map(|(&n, s)| u64::from(n) * s).sum();
+        self.mesh_uploads.0 += 1;
+        self.mesh_uploads.1 += bytes;
+        Ok(())
+    }
+
+    /// Geometry pool bytes up to the last mesh in use.
+    fn mesh_pool_bytes(&self) -> u64 {
+        self.pools.iter().zip(POOL_ELEMENT).map(|(p, s)| u64::from(p.end()) * s).sum()
+    }
+
+    /// Gives each `Texture` entity with valid texels a texture index and uploads them: bindless,
+    /// each into its own mipmapped texture at its index of the material array; portable, all of
+    /// them again into one array texture with a layer per index. Returns whether anything
+    /// changed.
+    fn sync_textures(&mut self, world: &mut World) -> Result<bool> {
+        let (texture, blob) = (world.register::<Texture>(), world.register_blob(PIXELS_BLOB));
+        let logged = self.texture_logs.changed(world, |w| {
+            vec![w.track_changes(texture), w.track_blob_changes(blob)]
+        });
+        let changed = logged.unwrap_or_else(|| {
+            let mut all: Vec<Entity> = self.texture_slots.entities().collect();
+            world
+                .query::<(Entity, &Texture)>()
+                .for_each(world, |(e, _)| all.push(e));
+            all.sort_unstable();
+            all.dedup();
+            all
+        });
+        let mut any = !self.bindless() && self.material_array.is_none();
+        for e in changed {
+            let slot = self.texture_slots.get(e);
+            let Some((width, height, rgba)) = texels(world, e, blob) else {
+                if slot.is_some() {
+                    self.texture_slots.remove(e);
+                    any = true;
+                }
+                continue;
+            };
+            let slot = slot.unwrap_or_else(|| self.texture_slots.insert(e));
+            any = true;
+            let Binder::Bindless(bindless) = &self.binder else {
+                continue;
+            };
+            let d = &mut self.device;
+            let levels = mip_chain(width, height, rgba);
+            let texture = d.create_texture(&TextureDesc {
+                mip_count: levels.len() as u32,
+                ..TextureDesc::d2(
+                    TextureFormat::Rgba8Unorm,
+                    width,
+                    height,
+                    TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+                )
+            })?;
+            write_levels(d, texture, 0, &levels)?;
+            ready_for_sampling(d, &[texture])?;
+            let view = d.create_texture_view(&TextureViewDesc::whole(texture))?;
+            let i = slot as usize;
+            if self.material_textures.len() <= i {
+                self.material_textures.resize(i + 1, None);
+            }
+            if let Some((old, old_view)) = self.material_textures[i].take() {
+                // Frames in flight may still sample the texture this index held.
+                d.wait_idle()?;
+                d.destroy(old_view)?;
+                d.destroy(old)?;
+            }
+            bindless.lock().unwrap().set_material_texture(d, slot, view)?;
+            self.material_textures[i] = Some((texture, view));
+        }
+        if any && !self.bindless() {
+            self.rebuild_material_array(world, blob)?;
+        }
+        Ok(any)
+    }
+
+    /// The portable path's array texture: one `LAYER_SIZE` layer per texture index (a freed
+    /// index's layer is left blank), or one white texel without textures.
+    fn rebuild_material_array(&mut self, world: &World, blob: luna_ecs::BlobId) -> Result<()> {
+        let d = &mut self.device;
+        if let Some(old) = self.material_array.take() {
+            d.destroy(old.view)?;
+            d.destroy(old.texture)?;
+        }
+        let layers = self.texture_slots.capacity();
+        let size = if layers == 0 { 1 } else { LAYER_SIZE };
+        let texture = d.create_texture(&TextureDesc {
+            depth_or_layers: layers.max(1),
+            mip_count: 32 - size.leading_zeros(),
+            ..TextureDesc::d2(
+                TextureFormat::Rgba8Unorm,
+                size,
+                size,
+                TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+            )
+        })?;
+        if layers == 0 {
+            write_levels(d, texture, 0, &mip_chain(1, 1, &[255; 4]))?;
+        }
+        for layer in 0..layers {
+            let texels = self.texture_slots.entity(layer).and_then(|e| texels(world, e, blob));
+            let Some((width, height, rgba)) = texels else {
+                continue;
+            };
+            let image = if (width, height) == (size, size) {
+                rgba.to_vec()
+            } else {
+                resize(width, height, rgba, size, size)
+            };
+            write_levels(d, texture, layer, &mip_chain(size, size, &image))?;
+        }
+        ready_for_sampling(d, &[texture])?;
+        let view = d.create_texture_view(&TextureViewDesc {
+            texture,
+            dimension: ViewDimension::D2Array,
+            range: TextureRange::ALL,
+        })?;
+        self.material_array = Some(MaterialArray { texture, view });
+        Ok(())
+    }
+
+    /// Writes the materials buffer when a material, a slot list or the textures changed: the
+    /// default material at index 0, then each `Material` entity followed by its slot materials.
+    fn sync_materials(&mut self, world: &mut World, textures_changed: bool) -> Result<()> {
+        let (material, blob) = (world.register::<Material>(), world.register_blob(SLOTS_BLOB));
+        let logged = self.material_logs.changed(world, |w| {
+            vec![w.track_changes(material), w.track_blob_changes(blob)]
+        });
+        let unchanged = logged.is_some_and(|c| c.is_empty());
+        if unchanged && !textures_changed && !self.materials.is_empty() {
+            return Ok(());
+        }
+        // shortcut: every material is written again when one changes; follow single materials
+        // once scenes edit materials every frame.
+        let mut all = vec![];
+        world
+            .query::<(Entity, &Material)>()
+            .for_each(world, |(e, m)| all.push((e, *m)));
+        let slots = &self.texture_slots;
+        let texture = |t: Option<Entity>| t.and_then(|t| slots.get(t)).unwrap_or(NO_TEXTURE);
+        let gpu_of = |m: &Material| MaterialGpu {
+            base_color: m.base_color,
+            emissive: m.emissive,
+            metallic: m.metallic,
+            roughness: m.roughness,
+            base_color_tex: texture(m.base_color_tex),
+            normal_tex: texture(m.normal_tex),
+            metal_rough_tex: texture(m.metal_rough_tex),
+        };
+        let mut gpu = vec![gpu_of(&Material::default())];
+        let mut index = HashMap::with_capacity(all.len());
+        for (e, m) in all {
+            index.insert(e, gpu.len() as u32);
+            gpu.push(gpu_of(&m));
+            for bits in world.blob(e, blob).unwrap_or_default().chunks_exact(8) {
+                let s = Entity::from_bits(u64::from_le_bytes(bits.try_into().unwrap()));
+                let m = s.and_then(|s| world.get::<Material>(s)).copied();
+                gpu.push(gpu_of(&m.unwrap_or_default()));
+            }
+        }
+        if index != self.material_index {
+            self.instances.invalidate();
+            self.material_index = index;
+        }
+        if gpu != self.materials {
+            let b = &mut self.buffers.materials;
+            b.write(&mut self.device, bytemuck::cast_slice(&gpu))?;
+            self.materials = gpu;
+        }
+        Ok(())
     }
 
     fn ensure_output(&mut self, width: u32, height: u32) -> Result<Output> {
@@ -1033,7 +1274,7 @@ impl Gpu {
     }
 
     /// The window's surface, created on first use and reconfigured when the size changes.
-    fn ensure_surface(&mut self, window: &crate::RenderWindow, size: (u32, u32)) -> Result<()> {
+    fn ensure_surface(&mut self, window: &MainWindow, size: (u32, u32)) -> Result<()> {
         if self.surface.is_none() {
             let handle = self.device.create_surface(Box::new(window.0.clone()))?;
             self.surface = Some(Surface {
@@ -1084,13 +1325,13 @@ impl Gpu {
         let start = luna_platform::Instant::now();
         let window = match config.target {
             crate::Target::Offscreen { width, height } => Some((width.max(1), height.max(1), None)),
-            crate::Target::Window => world.resource::<crate::RenderWindow>().and_then(|w| {
+            crate::Target::Window => world.resource::<MainWindow>().and_then(|w| {
                 let size = w.0.inner_size();
                 (size.width > 0 && size.height > 0).then(|| {
                     (
                         size.width,
                         size.height,
-                        Some(crate::RenderWindow(w.0.clone())),
+                        Some(MainWindow(w.0.clone())),
                     )
                 })
             }),
@@ -1101,12 +1342,10 @@ impl Gpu {
         if let Some(window) = &window {
             self.ensure_surface(window, (width, height))?;
         }
-        match world.resource::<RenderAssets>() {
-            Some(assets) => self.sync_assets(assets)?,
-            None => self.sync_assets(&RenderAssets::default())?,
-        }
+        self.sync_assets(world)?;
         let settings = world
-            .resource::<RenderSettings>()
+            .find_singleton(RENDERER)
+            .and_then(|e| world.get::<RenderSettings>(e))
             .copied()
             .unwrap_or_default();
 
@@ -1135,7 +1374,11 @@ impl Gpu {
 
         // Instance slots: only those that changed are written.
         let material_count = self.materials.len() as u32;
-        let dirty = self.instances.sync(world, material_count);
+        let (meshes, materials) = (&self.mesh_slots, &self.material_index);
+        let dirty = self.instances.sync(world, |m: &MeshInstance| {
+            let material = m.material.and_then(|e| materials.get(&e).copied());
+            Some((meshes.get(m.mesh?)?, material.unwrap_or(0)))
+        });
         let instance_bytes = size_of::<crate::instances::InstanceGpu>() as u64;
         let needed = instance_bytes * u64::from(self.instances.slot_count());
         let b = &mut self.buffers.instances;
@@ -1245,7 +1488,7 @@ impl Gpu {
                 self.max_triangles,
                 hzb.valid as u32,
                 node_capacity,
-                self.meshes.len() as u32,
+                self.mesh_slots.capacity(),
             ],
             extra: [material_count, settings.backface_culling as u32, 0, 0],
             shadow_from_world: shadow
@@ -1292,7 +1535,9 @@ impl Gpu {
                     self.dynamic = Some(DynamicGpu::new(&mut self.device, self.variants)?);
                 }
                 let gpu = self.dynamic.as_mut().unwrap();
-                Some(gpu.prepare(&mut self.device, m)?)
+                let materials = &self.material_index;
+                let material = |e: Option<Entity>| e.and_then(|e| materials.get(&e).copied());
+                Some(gpu.prepare(&mut self.device, m, |e| material(e).unwrap_or(0))?)
             }
             _ => None,
         };
@@ -1380,6 +1625,12 @@ impl Gpu {
                 (Some(_), Some(d)) => d.uploaded_batch_bytes,
                 _ => 0,
             },
+            meshes: self.mesh_slots.len(),
+            uploaded_meshes: self.mesh_uploads.0,
+            uploaded_mesh_bytes: self.mesh_uploads.1,
+            mesh_pool_bytes: self.mesh_pool_bytes(),
+            materials: self.material_index.len() as u32,
+            textures: self.texture_slots.len(),
         };
         Ok(())
     }
@@ -2059,6 +2310,14 @@ fn tex(ctx: &mut PassContext, id: luna_render_graph::TextureId) -> Result<Bindin
 }
 
 /// A mesh-space sphere around every cluster's cull sphere.
+/// The size and texels of texture entity `e`, if its texels fill exactly its size.
+fn texels(world: &World, e: Entity, blob: luna_ecs::BlobId) -> Option<(u32, u32, &[u8])> {
+    let t = world.get::<Texture>(e)?;
+    let rgba = world.blob(e, blob)?;
+    let size = 4 * t.width as usize * t.height as usize;
+    (size > 0 && rgba.len() == size).then_some((t.width, t.height, rgba))
+}
+
 fn mesh_bounds(m: &VgMesh) -> Vec4 {
     enclosing(m.clusters.iter().map(|c| Vec4::from_array(c.cull_sphere)))
 }

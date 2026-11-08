@@ -10,6 +10,7 @@
 //! On devices with binding arrays (`Capabilities::bindless`) every pass reads its resources by
 //! slot from global binding arrays; elsewhere each pass gets its own bind group.
 
+mod assets;
 mod bindless;
 mod caps;
 mod debug_draw;
@@ -22,10 +23,10 @@ mod strands;
 mod textures;
 mod ui;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Stage, World, component};
+use luna_ecs::{Entity, Stage, World, component};
 use luna_platform::log;
 use luna_rhi::{BackendKind, Device};
 use luna_vgeo::VgMesh;
@@ -68,11 +69,12 @@ impl Default for Camera {
 }
 
 component! {
-    /// Draws mesh `mesh` of [`RenderAssets`] with material `material` at the entity's
-    /// `luna-scene` pose (`RenderTransform`, else `GlobalTransform`) while it is visible.
+    /// Draws mesh entity `mesh` with material entity `material` (none: the default material) at
+    /// the entity's `luna-scene` pose (`RenderTransform`, else `GlobalTransform`) while it is
+    /// visible. Cluster slot `s` of the mesh draws slot `s` of the material (see [`Material`]).
     pub struct MeshInstance {
-        pub mesh: u32,
-        pub material: u32,
+        pub mesh: Option<Entity>,
+        pub material: Option<Entity>,
     }
 }
 
@@ -94,23 +96,37 @@ component! {
     }
 }
 
-/// A material texture slot that holds no texture.
-pub const NO_TEXTURE: u32 = u32::MAX;
+/// Blob of a [`Mesh`] entity: the mesh as LVGM bytes (`luna_vgeo::VgMesh::to_bytes`).
+pub const MESH_BLOB: &str = "luna-renderer::mesh";
+/// Blob of a [`Texture`] entity: its RGBA8 texels, rows top to bottom.
+pub const PIXELS_BLOB: &str = "luna-renderer::pixels";
+/// Optional blob of a [`Material`] entity: the material entities of cluster slots 1, 2, ... as
+/// little-endian entity bits.
+pub const SLOTS_BLOB: &str = "luna-renderer::slots";
 
-/// Parameters of an opaque surface. Texture fields hold [`RenderAssets`] texture indices, sampled
-/// with the mesh's texture coordinates; an index that names no texture counts as none.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Material {
-    pub base_color: [f32; 4],
-    pub metallic: f32,
-    pub roughness: f32,
-    pub emissive: [f32; 3],
-    /// sRGB-encoded color multiplied into `base_color`.
-    pub base_color_tex: u32,
-    /// Tangent-space normal map.
-    pub normal_tex: u32,
-    /// Roughness in green and metalness in blue, multiplied into `roughness` and `metallic`.
-    pub metal_rough_tex: u32,
+component! {
+    /// A mesh asset; its geometry is the entity's [`MESH_BLOB`]. Despawning the entity frees the
+    /// mesh on the GPU; instances of it are then not drawn.
+    pub struct Mesh {}
+}
+
+component! {
+    /// Parameters of an opaque surface. Texture fields name [`Texture`] entities, sampled with
+    /// the mesh's texture coordinates; none, or an entity that is no texture, counts as none.
+    /// Cluster slot 0 draws this material and slot `s` the `s`-th entity of its [`SLOTS_BLOB`];
+    /// a slot past that list draws whichever material the renderer placed after it.
+    /// `base_color_tex` holds sRGB-encoded color multiplied into `base_color`, `normal_tex` a
+    /// tangent-space normal map, `metal_rough_tex` roughness in green and metalness in blue,
+    /// multiplied into `roughness` and `metallic`.
+    pub struct Material {
+        pub base_color: [f32; 4],
+        pub metallic: f32,
+        pub roughness: f32,
+        pub emissive: [f32; 3],
+        pub base_color_tex: Option<Entity>,
+        pub normal_tex: Option<Entity>,
+        pub metal_rough_tex: Option<Entity>,
+    }
 }
 
 impl Default for Material {
@@ -120,73 +136,51 @@ impl Default for Material {
             metallic: 0.0,
             roughness: 0.5,
             emissive: [0.0; 3],
-            base_color_tex: NO_TEXTURE,
-            normal_tex: NO_TEXTURE,
-            metal_rough_tex: NO_TEXTURE,
+            base_color_tex: None,
+            normal_tex: None,
+            metal_rough_tex: None,
         }
     }
 }
 
-/// An RGBA8 image, rows top to bottom.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextureData {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
+component! {
+    /// A `width` x `height` RGBA8 material texture; its texels are the entity's [`PIXELS_BLOB`]
+    /// (exactly `4 * width * height` bytes, else it is not uploaded). The renderer builds its
+    /// mips.
+    pub struct Texture {
+        pub width: u32,
+        pub height: u32,
+    }
 }
 
-/// Meshes, materials and textures that `MeshInstance`s refer to by index. World data: it
-/// survives the renderer being disabled, and the renderer uploads it again when re-enabled.
-#[derive(Default)]
-pub struct RenderAssets {
-    meshes: Vec<VgMesh>,
-    materials: Vec<Material>,
-    textures: Vec<TextureData>,
+/// Spawns a [`Mesh`] entity holding `mesh`.
+pub fn spawn_mesh(world: &mut World, mesh: &VgMesh) -> Entity {
+    let blob = world.register_blob(MESH_BLOB);
+    let e = world.spawn((Mesh {},));
+    world.set_blob(e, blob, mesh.to_bytes());
+    e
 }
 
-impl RenderAssets {
-    pub fn add_mesh(&mut self, mesh: VgMesh) -> u32 {
-        self.meshes.push(mesh);
-        self.meshes.len() as u32 - 1
-    }
+/// Spawns a [`Texture`] entity holding `rgba`. Panics unless `rgba` holds exactly
+/// `width * height` texels and neither size is 0.
+pub fn spawn_texture(world: &mut World, width: u32, height: u32, rgba: Vec<u8>) -> Entity {
+    assert!(
+        width > 0 && height > 0 && rgba.len() == 4 * width as usize * height as usize,
+        "a {width} x {height} RGBA8 texture needs {} bytes, got {}",
+        4 * width as usize * height as usize,
+        rgba.len()
+    );
+    let blob = world.register_blob(PIXELS_BLOB);
+    let e = world.spawn((Texture { width, height },));
+    world.set_blob(e, blob, rgba);
+    e
+}
 
-    pub fn add_material(&mut self, material: Material) -> u32 {
-        self.materials.push(material);
-        self.materials.len() as u32 - 1
-    }
-
-    /// Adds a `width` x `height` RGBA8 texture for materials; the renderer builds its mips.
-    /// Panics unless `rgba` holds exactly `width * height` texels and neither size is 0.
-    pub fn add_texture(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> u32 {
-        assert!(
-            width > 0 && height > 0 && rgba.len() == 4 * width as usize * height as usize,
-            "a {width} x {height} RGBA8 texture needs {} bytes, got {}",
-            4 * width as usize * height as usize,
-            rgba.len()
-        );
-        self.textures.push(TextureData {
-            width,
-            height,
-            rgba,
-        });
-        self.textures.len() as u32 - 1
-    }
-
-    pub fn meshes(&self) -> &[VgMesh] {
-        &self.meshes
-    }
-
-    pub fn materials(&self) -> &[Material] {
-        &self.materials
-    }
-
-    pub fn material_mut(&mut self, index: u32) -> Option<&mut Material> {
-        self.materials.get_mut(index as usize)
-    }
-
-    pub fn textures(&self) -> &[TextureData] {
-        &self.textures
-    }
+/// Gives material entity `material` the materials of cluster slots 1, 2, ... ([`SLOTS_BLOB`]).
+pub fn set_material_slots(world: &mut World, material: Entity, slots: &[Entity]) {
+    let blob = world.register_blob(SLOTS_BLOB);
+    let bytes: Vec<u8> = slots.iter().flat_map(|e| e.to_bits().to_le_bytes()).collect();
+    world.set_blob(material, blob, bytes);
 }
 
 /// What the final pass shows.
@@ -227,23 +221,26 @@ impl DebugView {
     }
 }
 
-/// Renderer settings agents and games may change while running. World data.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RenderSettings {
-    pub debug_view: DebugView,
-    /// Largest screen-space error, in pixels, a drawn cluster may have.
-    pub lod_threshold_px: f32,
-    /// Two-pass occlusion culling against a depth pyramid (HZB). Never changes the image.
-    pub occlusion: bool,
-    /// Culls clusters whose normal cone faces away from the eye and back-facing triangles.
-    /// Does not change the image of closed meshes.
-    pub backface_culling: bool,
+component! {
+    /// Renderer settings on the `luna.renderer` singleton, read every frame. Agents and games
+    /// change them with `ecs.set` or the `render.set_*` capabilities. `debug_view` is a
+    /// [`DebugView`] as its number; `lod_threshold_px` the largest screen-space error, in pixels,
+    /// a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth
+    /// pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose
+    /// normal cone faces away from the eye and back-facing triangles, which does not change the
+    /// image of closed meshes.
+    pub struct RenderSettings {
+        pub debug_view: u32,
+        pub lod_threshold_px: f32,
+        pub occlusion: bool,
+        pub backface_culling: bool,
+    }
 }
 
 impl Default for RenderSettings {
     fn default() -> Self {
         RenderSettings {
-            debug_view: DebugView::Lit,
+            debug_view: DebugView::Lit as u32,
             lod_threshold_px: 1.0,
             occlusion: true,
             backface_culling: true,
@@ -256,7 +253,8 @@ impl Default for RenderSettings {
 pub enum Target {
     /// An offscreen image only (headless runs, tests, screenshots).
     Offscreen { width: u32, height: u32 },
-    /// The window in the [`RenderWindow`] resource; frames are skipped while it is missing.
+    /// The platform's main window (`luna-platform-module::MainWindow`); frames are skipped while
+    /// there is none.
     Window,
 }
 
@@ -300,9 +298,6 @@ impl Default for RendererConfig {
         }
     }
 }
-
-/// The window the renderer presents to with `Target::Window`. The platform runner inserts it.
-pub struct RenderWindow(pub Arc<luna_platform::Window>);
 
 /// One rendered frame as sRGB RGBA8, rows top to bottom.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -425,8 +420,8 @@ impl PendingDevice {
     }
 }
 
-/// The renderer's GPU state, a World resource while `luna.renderer` is enabled. It owns the
-/// `luna_rhi::Device`; disabling the module drops it and every GPU object with it.
+/// The renderer's cache: the `luna_rhi::Device`, every GPU object and what it uploaded from the
+/// World. `luna.renderer` owns it while enabled; disabling the module drops it.
 pub struct Renderer {
     config: RendererConfig,
     gpu: Option<gpu::Gpu>,
@@ -578,50 +573,88 @@ impl Renderer {
             "dynamic_meshes": s.dynamic_meshes,
             "dynamic_triangles": s.dynamic_triangles,
             "debug_uploaded_batch_bytes": s.debug_uploaded_batch_bytes,
+            "meshes": s.meshes,
+            "uploaded_meshes": s.uploaded_meshes,
+            "uploaded_mesh_bytes": s.uploaded_mesh_bytes,
+            "mesh_pool_bytes": s.mesh_pool_bytes,
+            "materials": s.materials,
+            "textures": s.textures,
             "error": error,
         })
     }
 }
 
-fn render_system(world: &mut World) {
-    let Some(mut renderer) = world.remove_resource::<Renderer>() else {
-        return;
-    };
-    renderer.frame(world);
-    world.insert_resource(renderer);
-    // Immediate debug geometry lasts one frame, drawn or not.
-    if let Some(debug) = world.resource_mut::<DebugDraw>() {
-        debug.clear();
+/// Shared access to the renderer's cache. The module's system and capabilities hold one; while
+/// the module is enabled the World holds one as a resource for Rust code that still records on
+/// the renderer's device (GPU hair) or reads frames back (tests, UI screenshots).
+#[derive(Clone, Default)]
+pub struct RendererHandle(Arc<Mutex<Option<Renderer>>>);
+
+impl RendererHandle {
+    /// Runs `f` on the renderer; `None` while the module is disabled.
+    pub fn with<R>(&self, f: impl FnOnce(&mut Renderer) -> R) -> Option<R> {
+        // A frame that panicked faults the module; the cache must still unload.
+        let mut renderer = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.as_mut().map(f)
+    }
+
+    fn set(&self, renderer: Option<Renderer>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = renderer;
     }
 }
 
 /// The `luna.renderer` static module.
 pub struct RendererModule {
     config: RendererConfig,
+    handle: RendererHandle,
 }
 
 impl RendererModule {
     pub fn new(config: RendererConfig) -> Self {
-        RendererModule { config }
+        RendererModule {
+            config,
+            handle: RendererHandle::default(),
+        }
+    }
+
+    /// This module's renderer, reachable while the module is enabled.
+    pub fn handle(&self) -> RendererHandle {
+        self.handle.clone()
     }
 }
 
 impl Module for RendererModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RENDERER, env!("CARGO_PKG_VERSION"))
+            .contract_components(&[
+                "Camera",
+                "MeshInstance",
+                "DirectionalLight",
+                "PointLight",
+                "Mesh",
+                "Material",
+                "Texture",
+                "RenderSettings",
+            ])
+            .contract_blobs(&[MESH_BLOB, PIXELS_BLOB, SLOTS_BLOB])
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let singleton = ctx.singleton();
         let world = ctx.world();
         world.register::<Camera>();
         world.register::<MeshInstance>();
         world.register::<DirectionalLight>();
         world.register::<PointLight>();
-        if world.resource::<RenderAssets>().is_none() {
-            world.insert_resource(RenderAssets::default());
+        world.register::<Mesh>();
+        world.register::<Material>();
+        world.register::<Texture>();
+        world.register::<RenderSettings>();
+        for blob in [MESH_BLOB, PIXELS_BLOB, SLOTS_BLOB] {
+            world.register_blob(blob);
         }
-        if world.resource::<RenderSettings>().is_none() {
-            world.insert_resource(RenderSettings::default());
+        if world.get::<RenderSettings>(singleton).is_none() {
+            world.insert(singleton, (RenderSettings::default(),));
         }
         if world.resource::<DebugDraw>().is_none() {
             world.insert_resource(DebugDraw::default());
@@ -633,13 +666,22 @@ impl Module for RendererModule {
             world.insert_resource(RenderDynamicMeshes::default());
         }
         let renderer = Renderer::new(self.config).map_err(ModuleError::Failed)?;
-        world.insert_resource(renderer);
-        ctx.add_system(Stage::Render, "luna.renderer.render", render_system);
-        caps::register(ctx)
+        self.handle.set(Some(renderer));
+        world.insert_resource(self.handle.clone());
+        let handle = self.handle.clone();
+        ctx.add_system(Stage::Render, "luna.renderer.render", move |world| {
+            handle.with(|r| r.frame(world));
+            // Immediate debug geometry lasts one frame, drawn or not.
+            if let Some(debug) = world.resource_mut::<DebugDraw>() {
+                debug.clear();
+            }
+        });
+        caps::register(ctx, &self.handle)
     }
 
     fn unload(&mut self, world: &mut World) {
-        world.remove_resource::<Renderer>();
+        world.remove_resource::<RendererHandle>();
+        self.handle.set(None);
     }
 }
 

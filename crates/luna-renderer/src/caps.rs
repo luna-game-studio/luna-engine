@@ -3,19 +3,26 @@
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use serde_json::{Value, json};
 
-use crate::{DebugView, RenderAssets, RenderSettings, Renderer};
+use luna_ecs::Entity;
 
-fn renderer(app: &mut App) -> Result<&mut Renderer, CapError> {
-    app.world
-        .resource_mut::<Renderer>()
+use crate::{
+    DebugView, Material, RENDERER, RenderSettings, Renderer, RendererHandle, Texture,
+    spawn_mesh, spawn_texture,
+};
+
+fn renderer<R>(handle: &RendererHandle, f: impl FnOnce(&mut Renderer) -> R) -> Result<R, CapError> {
+    handle
+        .with(f)
         .ok_or_else(|| CapError::Failed("the renderer is not running".into()))
 }
 
+/// The settings on the `luna.renderer` singleton, written back marked.
 fn settings(app: &mut App) -> &mut RenderSettings {
-    if app.world.resource::<RenderSettings>().is_none() {
-        app.world.insert_resource(RenderSettings::default());
+    let singleton = app.world.singleton(RENDERER);
+    if app.world.get::<RenderSettings>(singleton).is_none() {
+        app.world.insert(singleton, (RenderSettings::default(),));
     }
-    app.world.resource_mut::<RenderSettings>().unwrap()
+    app.world.get_mut::<RenderSettings>(singleton).unwrap()
 }
 
 fn desc(
@@ -34,8 +41,8 @@ fn desc(
     }
 }
 
-fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
-    Ok(renderer(app)?.stats())
+fn stats(handle: &RendererHandle) -> Result<Value, CapError> {
+    renderer(handle, |r| r.stats())
 }
 
 fn set_debug_view(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -45,7 +52,7 @@ fn set_debug_view(app: &mut App, args: Value) -> Result<Value, CapError> {
             "`view` must be one of lit, albedo, normal, clusters, lod; got `{name}`"
         ))
     })?;
-    settings(app).debug_view = view;
+    settings(app).debug_view = view as u32;
     Ok(json!({ "view": view.name() }))
 }
 
@@ -77,17 +84,17 @@ fn set_backface_culling(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({ "enabled": enabled }))
 }
 
-fn describe_frame(app: &mut App, _: Value) -> Result<Value, CapError> {
-    renderer(app)?.describe_frame().map_err(CapError::Failed)
+fn describe_frame(handle: &RendererHandle) -> Result<Value, CapError> {
+    renderer(handle, |r| r.describe_frame())?.map_err(CapError::Failed)
 }
 
-fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
+fn screenshot(handle: &RendererHandle, args: Value) -> Result<Value, CapError> {
     let path = match args.get("path") {
         None => std::env::temp_dir().join("luna-screenshot.png"),
         Some(Value::String(p)) if !p.is_empty() => p.into(),
         Some(_) => return Err(CapError::InvalidArgs("`path` must be a file path".into())),
     };
-    let image = renderer(app)?.read_frame().map_err(CapError::Failed)?;
+    let image = renderer(handle, |r| r.read_frame())?.map_err(CapError::Failed)?;
     image.write_png(&path).map_err(CapError::Failed)?;
     Ok(json!({ "path": path.display().to_string(), "width": image.width, "height": image.height }))
 }
@@ -104,15 +111,8 @@ fn add_mesh_sphere(app: &mut App, args: Value) -> Result<Value, CapError> {
     let mesh = sphere(n)?;
     let (clusters, levels) = (mesh.clusters.len(), mesh.level_count);
     let triangles = 2 * 6 * n * n;
-    if app.world.resource::<RenderAssets>().is_none() {
-        app.world.insert_resource(RenderAssets::default());
-    }
-    let index = app
-        .world
-        .resource_mut::<RenderAssets>()
-        .unwrap()
-        .add_mesh(mesh);
-    Ok(json!({ "mesh": index, "triangles": triangles, "clusters": clusters, "levels": levels }))
+    let e = spawn_mesh(&mut app.world, &mesh);
+    Ok(json!({ "mesh": e.to_bits(), "triangles": triangles, "clusters": clusters, "levels": levels }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -126,13 +126,6 @@ fn sphere(_: u32) -> Result<luna_vgeo::VgMesh, CapError> {
     Err(CapError::Failed(
         "building meshes needs the native mesh builder".into(),
     ))
-}
-
-fn assets(app: &mut App) -> &mut RenderAssets {
-    if app.world.resource::<RenderAssets>().is_none() {
-        app.world.insert_resource(RenderAssets::default());
-    }
-    app.world.resource_mut::<RenderAssets>().unwrap()
 }
 
 /// `args[key]` as `N` numbers in 0..=1 (`N - 1` allowed when `alpha` fills the last), if present.
@@ -190,26 +183,26 @@ fn add_checker_texture(app: &mut App, args: Value) -> Result<Value, CapError> {
     };
     let to_u8 = |c: [f32; 4]| c.map(|x| (x * 255.0).round() as u8);
     let rgba = crate::checker(size, cells, colors.map(to_u8));
-    let texture = assets(app).add_texture(size, size, rgba);
-    Ok(json!({ "texture": texture, "size": size, "cells": cells }))
+    let texture = spawn_texture(&mut app.world, size, size, rgba);
+    Ok(json!({ "texture": texture.to_bits(), "size": size, "cells": cells }))
+}
+
+/// `args[key]` as a live entity, if present.
+fn entity(app: &App, args: &Value, key: &str) -> Result<Option<Entity>, CapError> {
+    let Some(v) = args.get(key).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    v.as_u64()
+        .and_then(Entity::from_bits)
+        .filter(|&e| app.world.contains(e))
+        .map(Some)
+        .ok_or_else(|| CapError::InvalidArgs(format!("`{key}` must be a live entity")))
 }
 
 fn set_material(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let assets = assets(app);
-    let (count, textures) = (assets.materials().len(), assets.textures().len());
-    let index = args
-        .get("material")
-        .and_then(Value::as_u64)
-        .filter(|&i| i <= count as u64)
-        .ok_or_else(|| {
-            CapError::InvalidArgs(format!(
-                "`material` must be an existing material index or {count} to add one"
-            ))
-        })? as u32;
-    let mut m = assets
-        .materials()
-        .get(index as usize)
-        .copied()
+    let target = entity(app, &args, "material")?;
+    let mut m = target
+        .and_then(|e| app.world.get::<Material>(e).copied())
         .unwrap_or_default();
     if let Some(c) = color::<4>(&args, "base_color", Some(1.0))? {
         m.base_color = c;
@@ -235,28 +228,27 @@ fn set_material(app: &mut App, args: Value) -> Result<Value, CapError> {
         ("normal_tex", &mut m.normal_tex),
         ("metal_rough_tex", &mut m.metal_rough_tex),
     ] {
-        match args.get(key) {
-            None => {}
-            Some(Value::Null) => *field = crate::NO_TEXTURE,
-            Some(v) => {
-                *field = v.as_u64().filter(|&t| t < textures as u64).ok_or_else(|| {
-                    CapError::InvalidArgs(format!(
-                        "`{key}` must be a texture index below {textures}, or null for none"
-                    ))
-                })? as u32;
+        if args.get(key).is_some() {
+            let texture = entity(app, &args, key)?;
+            if texture.is_some_and(|t| app.world.get::<Texture>(t).is_none()) {
+                return Err(CapError::InvalidArgs(format!(
+                    "`{key}` must be a texture entity, or null for none"
+                )));
             }
+            *field = texture;
         }
     }
-    match assets.material_mut(index) {
-        Some(existing) => *existing = m,
-        None => {
-            assets.add_material(m);
+    let e = match target {
+        Some(e) => {
+            app.world.insert(e, (m,));
+            e
         }
-    }
-    Ok(json!({ "material": index }))
+        None => app.world.spawn((m,)),
+    };
+    Ok(json!({ "material": e.to_bits() }))
 }
 
-pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+pub(crate) fn register(ctx: &mut ModuleContext, handle: &RendererHandle) -> Result<(), ModuleError> {
     let views = json!(["lit", "albedo", "normal", "clusters", "lod"]);
     ctx.capability(
         CapabilityDesc {
@@ -283,7 +275,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  error, if any.",
             )
         },
-        stats,
+        {
+            let h = handle.clone();
+            move |_: &mut App, _| stats(&h)
+        },
     )?;
     ctx.capability(
         CapabilityDesc {
@@ -392,7 +387,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Culled passes are listed with `culled: true`.",
             )
         },
-        describe_frame,
+        {
+            let h = handle.clone();
+            move |_: &mut App, _| describe_frame(&h)
+        },
     )?;
     ctx.capability(
         CapabilityDesc {
@@ -409,7 +407,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Captures what the final pass produced, including debug views.",
             )
         },
-        screenshot,
+        {
+            let h = handle.clone();
+            move |_: &mut App, args| screenshot(&h, args)
+        },
     )?;
     ctx.capability(
         CapabilityDesc {
@@ -422,15 +423,16 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "render.add_mesh_sphere",
                 Effects::Mutating,
                 "Add sphere mesh",
-                "Adds a unit sphere mesh with cluster LODs to the render assets; returns its index.",
-                "Use the index as `MeshInstance.mesh` (component `luna-renderer::MeshInstance`) \
-                 with `ecs.spawn`. Native only (needs the mesh builder).",
+                "Spawns a mesh entity holding a unit sphere with cluster LODs; returns the entity.",
+                "Use the entity as `MeshInstance.mesh` (component `luna-renderer::MeshInstance`) \
+                 with `ecs.spawn`; despawning it frees the mesh. Native only (needs the mesh \
+                 builder).",
             )
         },
         add_mesh_sphere,
     )?;
     let color = |n: usize| json!({ "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": n, "maxItems": 4 });
-    let texture = json!({ "type": ["integer", "null"], "minimum": 0, "description": "Texture index from `render.add_checker_texture`; null for none" });
+    let texture = json!({ "type": ["integer", "null"], "minimum": 0, "description": "Texture entity, e.g. from `render.add_checker_texture`; null for none" });
     ctx.capability(
         CapabilityDesc {
             input_schema: json!({
@@ -449,8 +451,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "render.add_checker_texture",
                 Effects::Mutating,
                 "Add checker texture",
-                "Adds a procedural checkerboard texture to the render assets; returns its index.",
-                "Put the index on a material with `render.set_material` (`base_color_tex`). \
+                "Spawns a texture entity holding a procedural checkerboard; returns the entity.",
+                "Put the entity on a material with `render.set_material` (`base_color_tex`). \
                  Textures are mipmapped on upload. On a mesh from `render.add_mesh_sphere` each \
                  cube face spans the texture once.",
             )
@@ -462,7 +464,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "material": { "type": "integer", "minimum": 0, "description": "Material index; the current material count adds a new material" },
+                    "material": { "type": "integer", "minimum": 1, "description": "Entity to give the material; left out, a new material entity is spawned" },
                     "base_color": color(3),
                     "metallic": { "type": "number", "minimum": 0, "maximum": 1 },
                     "roughness": { "type": "number", "minimum": 0, "maximum": 1 },
@@ -471,21 +473,21 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     "normal_tex": texture,
                     "metal_rough_tex": texture,
                 },
-                "required": ["material"],
             }),
             examples: vec![Example::new(
-                json!({ "material": 0, "base_color": [0.9, 0.9, 0.9], "roughness": 0.4 }),
-                "Set (or add) material 0",
+                json!({ "base_color": [0.9, 0.9, 0.9], "roughness": 0.4 }),
+                "Add a light grey material",
             )],
             ..desc(
                 "render.set_material",
                 Effects::Mutating,
                 "Set material",
-                "Changes fields of a material, or adds one; returns its index.",
+                "Changes fields of a material entity, or spawns one; returns the entity.",
                 "Fields left out keep their value (a new material starts from the default). \
                  `base_color_tex` is multiplied into `base_color`; `metal_rough_tex` holds \
                  roughness in green and metalness in blue; `normal_tex` is a tangent-space \
-                 normal map. Use the index as `MeshInstance.material`.",
+                 normal map. Use the entity as `MeshInstance.material`; it is the component \
+                 `luna-renderer::Material`, which `ecs.set` edits too.",
             )
         },
         set_material,

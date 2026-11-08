@@ -37,7 +37,7 @@ pub(crate) struct Instances {
     shadow: Vec<InstanceGpu>,
     /// Slots whose previous transform differs from the current one: rewritten next frame.
     moved: Vec<u32>,
-    /// Live instances per mesh index.
+    /// Live instances per mesh slot.
     per_mesh: Vec<u32>,
     /// Where the last sync stopped reading the change logs of `GlobalTransform`,
     /// `RenderTransform`, `InheritedVisibility` and `MeshInstance`; `None` makes the next sync
@@ -65,7 +65,8 @@ impl Instances {
         bytemuck::cast_slice(&self.shadow[slots.start as usize..slots.end as usize])
     }
 
-    /// Treats every instance as changed at the next `sync`, e.g. after the materials changed.
+    /// Treats every instance as changed at the next `sync`, e.g. after meshes or material
+    /// indices changed.
     pub fn invalidate(&mut self) {
         self.cursors = None;
     }
@@ -101,8 +102,13 @@ impl Instances {
         entities.into_iter().filter(|e| seen.insert(*e)).collect()
     }
 
-    /// Updates the slots from the World; returns the slot ranges to upload.
-    pub fn sync(&mut self, world: &mut World, material_count: u32) -> Vec<Range<u32>> {
+    /// Updates the slots from the World; returns the slot ranges to upload. `resolve` gives an
+    /// instance's mesh slot and material index; one without a mesh slot is not drawn.
+    pub fn sync(
+        &mut self,
+        world: &mut World,
+        resolve: impl Fn(&MeshInstance) -> Option<(u32, u32)>,
+    ) -> Vec<Range<u32>> {
         let mut dirty = vec![];
         // Instances that moved last frame: their previous transform catches up, unless they move
         // again below.
@@ -119,8 +125,8 @@ impl Instances {
             let visible = world
                 .get::<InheritedVisibility>(e)
                 .is_none_or(|v| v.visible);
-            let (Some(t), Some(&m), true) =
-                (render_pose(world, e), world.get::<MeshInstance>(e), visible)
+            let resolved = world.get::<MeshInstance>(e).and_then(&resolve);
+            let (Some(t), Some((mesh, material)), true) = (render_pose(world, e), resolved, visible)
             else {
                 if let Some(&slot) = self.slots.get(&e) {
                     self.release(e, slot);
@@ -146,16 +152,12 @@ impl Instances {
                 world_from_local: world_from_local.to_cols_array(),
                 normal_from_local: world_from_local.inverse().transpose().to_cols_array(),
                 prev_world_from_local: prev,
-                material: if m.material < material_count {
-                    m.material
-                } else {
-                    0
-                },
+                material,
                 max_scale: t.max_scale(),
-                mesh: m.mesh,
+                mesh,
                 pad: 0,
             };
-            self.count(m.mesh, true);
+            self.count(mesh, true);
             self.shadow[slot as usize] = instance;
             if instance.prev_world_from_local != instance.world_from_local {
                 self.moved.push(slot);

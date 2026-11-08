@@ -3,7 +3,6 @@
 use luna_app::App;
 use luna_app::testing::check_capabilities;
 use luna_renderer::*;
-use luna_rhi::BackendKind;
 use luna_scene::{SceneModule, Transform, Visibility};
 use serde_json::json;
 
@@ -25,17 +24,18 @@ fn scene() -> App {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
-    let mesh = app
-        .invoke("render.add_mesh_sphere", json!({ "subdivisions": 4 }))
-        .unwrap()["mesh"]
-        .as_u64()
-        .unwrap() as u32;
+    let mesh = sphere(&mut app);
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
         Camera::default(),
     ));
-    app.world
-        .spawn((Transform::IDENTITY, MeshInstance { mesh, material: 0 }));
+    app.world.spawn((
+        Transform::IDENTITY,
+        MeshInstance {
+            mesh: Some(mesh),
+            material: None,
+        },
+    ));
     app.world.spawn((DirectionalLight {
         direction: [0.0, 0.0, -1.0],
         color: [1.0; 3],
@@ -43,6 +43,82 @@ fn scene() -> App {
     },));
     app.update();
     app
+}
+
+/// A mesh entity from `render.add_mesh_sphere` (4 subdivisions).
+fn sphere(app: &mut App) -> luna_ecs::Entity {
+    let added = app.invoke("render.add_mesh_sphere", json!({ "subdivisions": 4 }));
+    luna_ecs::Entity::from_bits(added.unwrap()["mesh"].as_u64().unwrap()).unwrap()
+}
+
+fn mesh_of(app: &mut App) -> luna_ecs::Entity {
+    let mut mesh = None;
+    app.world
+        .query::<&MeshInstance>()
+        .for_each(&mut app.world, |m| mesh = m.mesh);
+    mesh.unwrap()
+}
+
+#[test]
+fn adding_a_mesh_uploads_only_that_mesh() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut app = scene();
+    let first = stats(&mut app);
+    assert_eq!((&first["meshes"], &first["uploaded_meshes"]), (&json!(1), &json!(1)));
+    let bytes = first["uploaded_mesh_bytes"].as_u64().unwrap();
+    assert!(bytes > 0);
+    app.update();
+    assert_eq!(stats(&mut app)["uploaded_mesh_bytes"], 0, "nothing changed");
+    // A second sphere of the same size: only its bytes go to the GPU.
+    sphere(&mut app);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!((&s["meshes"], &s["uploaded_meshes"]), (&json!(2), &json!(1)));
+    assert_eq!(s["uploaded_mesh_bytes"], bytes);
+    assert_eq!(s["mesh_pool_bytes"], 2 * bytes);
+}
+
+#[test]
+fn despawning_a_mesh_frees_its_gpu_slot_for_the_next_mesh() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut app = scene();
+    let second = sphere(&mut app);
+    app.update();
+    let pool = stats(&mut app)["mesh_pool_bytes"].clone();
+    // The instance of the despawned mesh is no longer drawn.
+    let first = mesh_of(&mut app);
+    app.world.despawn(first);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!((&s["meshes"], &s["instances"]), (&json!(1), &json!(0)));
+    // A mesh of the same size takes the freed space; the pools do not grow.
+    sphere(&mut app);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!((&s["meshes"], &s["mesh_pool_bytes"]), (&json!(2), &pool));
+    assert!(app.world.contains(second));
+}
+
+#[test]
+fn an_instance_draws_once_its_mesh_arrives() {
+    let mut app = scene();
+    let mesh = app.world.spawn((Mesh {},));
+    app.world.spawn((
+        Transform::IDENTITY,
+        MeshInstance {
+            mesh: Some(mesh),
+            material: None,
+        },
+    ));
+    app.update();
+    let instances =
+        |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["instances"].clone();
+    assert_eq!(instances(&mut app), 1, "a mesh without geometry draws nothing");
+    let bytes = luna_vgeo::builder::build(&luna_vgeo::builder::cube_sphere(2)).to_bytes();
+    let blob = app.world.register_blob(MESH_BLOB);
+    app.world.set_blob(mesh, blob, bytes);
+    app.update();
+    assert_eq!(instances(&mut app), 2);
 }
 
 #[test]
@@ -116,13 +192,14 @@ fn gpu_counts_are_unknown_on_the_null_backend_which_runs_no_shaders() {
 
 fn scene_with_instances(n: u32) -> App {
     let mut app = scene();
+    let mesh = mesh_of(&mut app);
     for i in 1..n {
         let (x, z) = ((i % 40) as f32 - 20.0, (i / 40) as f32 * 2.0 - 20.0);
         app.world.spawn((
             Transform::from_translation([x, 0.0, z]),
             MeshInstance {
-                mesh: 0,
-                material: 0,
+                mesh: Some(mesh),
+                material: None,
             },
         ));
     }
@@ -270,6 +347,30 @@ fn without_occlusion_culling_the_frame_has_one_cull_and_raster_pass() {
     );
 }
 
+fn settings(app: &mut App) -> RenderSettings {
+    let singleton = app.world.singleton(RENDERER);
+    *app.world.get::<RenderSettings>(singleton).unwrap()
+}
+
+#[test]
+fn render_settings_are_a_component_on_the_renderer_singleton() {
+    let mut app = scene();
+    assert_eq!(settings(&mut app), RenderSettings::default());
+    let singleton = app.world.singleton(RENDERER).to_bits();
+    let got = app
+        .invoke("ecs.get", json!({ "entity": singleton }))
+        .unwrap();
+    assert_eq!(
+        got["components"]["luna-renderer::RenderSettings"]["lod_threshold_px"],
+        1.0
+    );
+    // A plain data edit changes what the next frame does.
+    let singleton = app.world.singleton(RENDERER);
+    app.world.get_mut::<RenderSettings>(singleton).unwrap().occlusion = false;
+    app.update();
+    assert!(!live_passes(&mut app).contains(&"raster_2".to_owned()));
+}
+
 #[test]
 fn invalid_debug_views_and_thresholds_are_rejected() {
     let mut app = scene();
@@ -283,46 +384,42 @@ fn invalid_debug_views_and_thresholds_are_rejected() {
     );
     app.invoke("render.set_debug_view", json!({ "view": "lod" }))
         .unwrap();
-    assert_eq!(
-        app.world.resource::<RenderSettings>().unwrap().debug_view,
-        DebugView::Lod
-    );
+    assert_eq!(settings(&mut app).debug_view, DebugView::Lod as u32);
 }
 
 #[test]
-fn disabling_releases_the_gpu_state_and_enabling_recreates_it_keeping_world_data() {
+fn disabling_releases_the_gpu_state_and_enabling_rebuilds_it_from_the_world() {
     let mut app = scene();
     let entities = app.world.entity_count();
     app.invoke("render.set_lod_threshold", json!({ "pixels": 3.0 }))
         .unwrap();
 
     app.disable_module(RENDERER).unwrap();
-    assert!(app.world.resource::<Renderer>().is_none());
+    assert!(app.world.resource::<RendererHandle>().is_none());
     assert!(app.invoke("render.stats", json!({})).is_err());
     app.update();
     assert_eq!(app.world.entity_count(), entities);
-    assert_eq!(
-        app.world.resource::<RenderAssets>().unwrap().meshes().len(),
-        1
-    );
 
     app.enable_module(RENDERER).unwrap();
-    let renderer = app.world.resource::<Renderer>().unwrap();
-    assert_eq!(renderer.backend(), Some(BackendKind::Null));
     app.update();
     let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["backend"], "Null");
     assert_eq!(stats["frames"], 1, "a fresh renderer starts counting again");
     assert_eq!(
-        stats["uploaded_instances"], 1,
-        "instances are uploaded again"
+        (&stats["uploaded_meshes"], &stats["uploaded_instances"]),
+        (&json!(1), &json!(1)),
+        "meshes and instances are uploaded again"
     );
-    assert_eq!(
-        app.world
-            .resource::<RenderSettings>()
-            .unwrap()
-            .lod_threshold_px,
-        3.0
-    );
+    assert_eq!(settings(&mut app).lod_threshold_px, 3.0);
+}
+
+#[test]
+fn the_renderer_module_declares_what_it_registers() {
+    luna_app::testing::check_module(scene, RENDERER).unwrap();
+}
+
+fn entity(v: &serde_json::Value) -> luna_ecs::Entity {
+    luna_ecs::Entity::from_bits(v.as_u64().unwrap()).unwrap()
 }
 
 #[test]
@@ -334,49 +431,51 @@ fn agents_build_a_textured_material_from_a_checker_texture() {
             json!({ "size": 32, "cells": 4, "colors": [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]] }),
         )
         .unwrap();
-    assert_eq!(added["texture"], 0);
-    // The next material index adds a material; an existing one is changed.
+    let texture = entity(&added["texture"]);
+    // Without `material` a material is spawned; with one it is changed.
     let set = app
         .invoke(
             "render.set_material",
-            json!({ "material": 0, "base_color_tex": 0, "roughness": 0.3 }),
+            json!({ "base_color_tex": texture.to_bits(), "roughness": 0.3 }),
         )
         .unwrap();
-    assert_eq!(set["material"], 0);
+    let material = entity(&set["material"]);
     app.invoke(
         "render.set_material",
-        json!({ "material": 0, "metallic": 1.0, "emissive": [0.5, 0.5, 0.5] }),
+        json!({ "material": material.to_bits(), "metallic": 1.0, "emissive": [0.5, 0.5, 0.5] }),
     )
     .unwrap();
-    let assets = app.world.resource::<RenderAssets>().unwrap();
-    let texture = &assets.textures()[0];
-    assert_eq!((texture.width, texture.height), (32, 32));
-    assert_eq!(&texture.rgba[..4], &[255, 0, 0, 255]);
     assert_eq!(
-        &texture.rgba[8 * 4..][..4],
-        &[0, 0, 255, 255],
-        "the next cell"
+        app.world.get::<Texture>(texture),
+        Some(&Texture {
+            width: 32,
+            height: 32
+        })
     );
+    let pixels = app.world.blob_id(PIXELS_BLOB).unwrap();
+    let rgba = app.world.blob(texture, pixels).unwrap();
+    assert_eq!(&rgba[..4], &[255, 0, 0, 255]);
+    assert_eq!(&rgba[8 * 4..][..4], &[0, 0, 255, 255], "the next cell");
     assert_eq!(
-        assets.materials(),
-        &[Material {
-            base_color_tex: 0,
+        app.world.get::<Material>(material),
+        Some(&Material {
+            base_color_tex: Some(texture),
             roughness: 0.3,
             metallic: 1.0,
             emissive: [0.5; 3],
             ..Material::default()
-        }]
+        })
     );
     app.invoke(
         "render.set_material",
-        json!({ "material": 0, "base_color_tex": null }),
+        json!({ "material": material.to_bits(), "base_color_tex": null }),
     )
     .unwrap();
-    let assets = app.world.resource::<RenderAssets>().unwrap();
-    assert_eq!(assets.materials()[0].base_color_tex, NO_TEXTURE);
+    assert_eq!(app.world.get::<Material>(material).unwrap().base_color_tex, None);
     app.update();
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["error"], json!(null));
+    assert_eq!(stats["textures"], 1);
     assert_eq!(
         stats["bindless"],
         json!(false),
@@ -396,19 +495,26 @@ fn invalid_textures_and_materials_are_rejected() {
         let result = app.invoke("render.add_checker_texture", args.clone());
         assert!(result.is_err(), "{args}");
     }
+    let mesh = mesh_of(&mut app).to_bits();
     for args in [
-        json!({ "material": 1 }),
-        json!({ "material": 0, "base_color_tex": 0 }),
-        json!({ "material": 0, "roughness": "rough" }),
-        json!({ "material": 0, "base_color": [1.0] }),
+        json!({ "material": 12345 }),
+        json!({ "base_color_tex": mesh }),
+        json!({ "roughness": "rough" }),
+        json!({ "base_color": [1.0] }),
     ] {
         assert!(
             app.invoke("render.set_material", args.clone()).is_err(),
             "{args}"
         );
     }
-    let assets = app.world.resource::<RenderAssets>().unwrap();
-    assert!(assets.materials().is_empty() && assets.textures().is_empty());
+    let (mut materials, mut textures) = (0, 0);
+    app.world
+        .query::<&Material>()
+        .for_each(&mut app.world, |_| materials += 1);
+    app.world
+        .query::<&Texture>()
+        .for_each(&mut app.world, |_| textures += 1);
+    assert_eq!((materials, textures), (0, 0));
 }
 
 fn debug(app: &mut App) -> &mut DebugDraw {
@@ -477,16 +583,12 @@ fn debug_geometry_draws_in_a_pass_after_tonemap_for_one_frame_while_batches_stay
 
 /// Draws `segments` strand segments from buffers on the renderer's device.
 fn add_strands(app: &mut App, segments: u32) {
-    let device = app
-        .world
-        .resource_mut::<Renderer>()
-        .unwrap()
-        .device()
-        .unwrap();
-    let mut buffer = |size| {
+    let handle = app.world.resource::<RendererHandle>().unwrap().clone();
+    let buffer = |size| {
         let usage = luna_rhi::BufferUsage::STORAGE | luna_rhi::BufferUsage::COPY_DST;
-        device
-            .create_buffer(&luna_rhi::BufferDesc { size, usage })
+        handle
+            .with(|r| r.device().unwrap().create_buffer(&luna_rhi::BufferDesc { size, usage }))
+            .unwrap()
             .unwrap()
     };
     let draw = StrandDraw {
@@ -553,7 +655,7 @@ fn dynamic_mesh(n: u32) -> DynamicMesh {
     DynamicMesh {
         vertices,
         indices: (0..3 * n).collect(),
-        material: 0,
+        material: None,
     }
 }
 
