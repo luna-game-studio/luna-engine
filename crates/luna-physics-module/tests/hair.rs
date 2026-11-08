@@ -3,7 +3,7 @@
 
 use luna_app::App;
 use luna_app::testing::check_capabilities;
-use luna_ecs::Entity;
+use luna_ecs::{CORE, Entity, Time};
 use luna_physics_module::PhysicsModule;
 use luna_physics_module::hair::{PHYSICS_HAIR, PhysicsHairModule, hair_state};
 use luna_renderer::{
@@ -159,6 +159,26 @@ fn hair_app(frames: u32) -> Option<(App, Entity)> {
 
 fn frames(app: &mut App, head: Entity) -> f64 {
     f(&invoke(app, "physics.hair.get", json!({"entity": head.to_bits()}))["frames"])
+}
+
+#[test]
+fn hair_advances_once_per_fixed_step() {
+    let _gpu = one_at_a_time();
+    let Some((mut app, head)) = hair_app(1) else {
+        return;
+    };
+    let core = app.world.singleton(CORE);
+    let frame = Time {
+        delta: 0.05,
+        ..Time::default()
+    };
+    app.world.insert(core, (frame,));
+    app.update();
+    assert_eq!(
+        frames(&mut app, head),
+        4.0,
+        "50 ms holds three 1/60 s steps"
+    );
 }
 
 #[test]

@@ -249,6 +249,22 @@ fn fixed_group_runs_floor_acc_over_dt_capped() {
 }
 
 #[test]
+fn run_fixed_runs_only_the_fixed_stage_the_given_times_even_when_paused() {
+    let mut world = World::new();
+    let mut s = Schedule::new();
+    fixed_counter(&mut world, &mut s);
+    let core = world.singleton(CORE);
+    let paused = FixedTime {
+        paused: true,
+        ..Default::default()
+    };
+    world.insert(core, (paused,));
+    s.run_fixed(&mut world, 3);
+    assert_eq!(world.resource::<Log>().unwrap().0, ["fixed"; 3]);
+    assert_eq!(fixed_time(&world).step, 3);
+}
+
+#[test]
 fn without_a_time_component_the_fixed_group_runs_once_per_run() {
     let mut world = World::new();
     let mut s = Schedule::new();

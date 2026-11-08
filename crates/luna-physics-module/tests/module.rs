@@ -314,15 +314,15 @@ fn disabling_and_enabling_the_module_continues_the_simulation_exactly() {
 #[test]
 fn frame_time_runs_fixed_steps_and_a_long_frame_runs_at_most_four() {
     let mut app = app();
-    let mut time = luna_platform::Time::new(luna_platform::Instant::now());
-    time.delta = std::time::Duration::from_millis(50);
-    app.world.insert_resource(time);
+    let core = app.world.singleton(luna_ecs::CORE);
+    let time = |delta| luna_ecs::Time {
+        delta,
+        ..Default::default()
+    };
+    app.world.insert(core, (time(0.05),));
     app.update();
     assert_eq!(stat(&mut app, "steps"), 3);
-    app.world
-        .resource_mut::<luna_platform::Time>()
-        .unwrap()
-        .delta = std::time::Duration::from_secs(1);
+    app.world.insert(core, (time(1.0),));
     app.update();
     assert_eq!(stat(&mut app, "steps"), 7);
 }

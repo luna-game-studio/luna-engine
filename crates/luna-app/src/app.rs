@@ -118,6 +118,17 @@ impl App {
     /// A module's systems after its fault are skipped; everyone else's run.
     pub fn update(&mut self) {
         self.schedule.run(&mut self.world);
+        self.unload_system_faults();
+    }
+
+    /// Runs `n` fixed steps now (the `Fixed` stage only, paused or not), then unloads modules
+    /// that faulted during them, as [`App::update`] does.
+    pub fn run_fixed(&mut self, n: u64) {
+        self.schedule.run_fixed(&mut self.world, n);
+        self.unload_system_faults();
+    }
+
+    fn unload_system_faults(&mut self) {
         for (id, why) in self.schedule.take_faults() {
             let owner = self.modules.iter().position(|m| {
                 m.state == ModuleState::Enabled && m.systems.iter().any(|(s, _)| *s == id)

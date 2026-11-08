@@ -440,28 +440,42 @@ impl Schedule {
         for mut s in startup {
             run_system(&mut s, world, &mut self.faults);
         }
-        let fixed = self
-            .systems
-            .partition_point(|s| s.desc.stage < Stage::Fixed);
-        let after = self
-            .systems
-            .partition_point(|s| s.desc.stage <= Stage::Fixed);
+        let (fixed, after) = self.fixed_range();
         for s in &mut self.systems[..fixed] {
             run_system(s, world, &mut self.faults);
         }
         if fixed < after {
-            for _ in 0..begin_fixed(world) {
-                begin_step(world);
-                for s in &mut self.systems[fixed..after] {
-                    run_system(s, world, &mut self.faults);
-                }
-            }
+            let n = begin_fixed(world);
+            self.fixed_steps(world, n);
             end_fixed(world);
         }
         for s in &mut self.systems[after..] {
             run_system(s, world, &mut self.faults);
         }
         world.end_run();
+    }
+
+    /// Runs the `Fixed` stage `n` times now, one fixed step each, whatever [`FixedTime`] says
+    /// about accumulated time or pausing; no other stage runs.
+    pub fn run_fixed(&mut self, world: &mut World, n: u64) {
+        self.fixed_steps(world, n);
+        world.end_run();
+    }
+
+    /// Where the `Fixed` stage's systems start and end in run order.
+    fn fixed_range(&self) -> (usize, usize) {
+        let at = |stage| self.systems.partition_point(|s| s.desc.stage < stage);
+        (at(Stage::Fixed), at(Stage::Update))
+    }
+
+    fn fixed_steps(&mut self, world: &mut World, n: u64) {
+        let (fixed, after) = self.fixed_range();
+        for _ in 0..n {
+            begin_step(world);
+            for s in &mut self.systems[fixed..after] {
+                run_system(s, world, &mut self.faults);
+            }
+        }
     }
 }
 
