@@ -11,16 +11,30 @@ parlance = "0.1.1"
 # The version parley_engine pins, so there is one fontations copy.
 skrifa = "0.44.0"
 wuff = "0.2.10"
-# The ICU4X versions parley_engine uses: segmentation, character properties, normalization.
-icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+# The ICU4X versions parley_engine uses: segmentation, character properties, normalization;
+# case mapping and locales of the same release.
+icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data", "serde"] }
 icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_casemap = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_locale_core = { version = "2.4.0", default-features = false }
+# Loadable segmentation packs: blobs exported by icu4x-datagen, shared across threads.
+icu_provider = { version = "2.4.0", default-features = false, features = ["sync", "deserialize_postcard_1"] }
+icu_provider_blob = { version = "2.4.0", default-features = false, features = ["alloc"] }
 zeno = "0.3.3"
 etagere = "0.3.0"
 png = "0.18"
+# SVG-in-OpenType glyphs.
+resvg = { version = "0.49.0", default-features = false, features = ["svgz"] }
 fdsm = { version = "0.8.0", optional = true }
 image = { version = "0.25.6", default-features = false, optional = true }
 nalgebra = { version = "0.34.1", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The browser's Local Font Access API.
+js-sys = "0.3.107"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
 
 [features]
 default = ["icu-dictionary", "msdf"]

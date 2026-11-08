@@ -4,7 +4,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::fonts::{FontDb, FontId};
-use crate::shape::{Glyph, GlyphFlags, ShapedText, SpanKind, arrange, finish, single_advance};
+use crate::shape::{
+    Glyph, GlyphFlags, ShapedText, SpanKind, TextData, arrange, finish, place_inserted,
+};
 
 const SOFT_HYPHEN: char = '\u{ad}';
 
@@ -105,7 +107,7 @@ impl ShapedText {
         groups.sort_by_key(|g| g[0].cluster.start);
         for g in groups.iter_mut().flatten() {
             if g.cluster.end == chars.end && g.flags.contains(GlyphFlags::SOFT_HYPHEN) {
-                show_hyphen(db, &self.data.spans, g);
+                show_hyphen(db, &self.data, g);
             }
         }
         let mut glyphs = if chars.is_empty() {
@@ -113,7 +115,8 @@ impl ShapedText {
         } else {
             arrange(&self.data, groups, chars.clone())
         };
-        if let Some(first) = glyphs.first_mut()
+        if !self.data.vertical
+            && let Some(first) = glyphs.first_mut()
             && first.offset[0] < 0.0
         {
             first.advance -= first.offset[0];
@@ -123,24 +126,35 @@ impl ShapedText {
     }
 }
 
-/// Gives a soft hyphen glyph the hyphen of its font, or of the first face of its span that has one.
-fn show_hyphen(db: &FontDb, spans: &[crate::shape::Span], g: &mut Glyph) {
-    let Some(mut font) = g.font else { return };
-    let mut id = db.glyph_index(font, SOFT_HYPHEN);
-    if id == 0
-        && let Some(crate::shape::SpanKind::Text(style)) =
-            spans.get(g.span as usize).map(|s| &s.kind)
-        && let Some(f) = db
-            .stack(style.font)
-            .into_iter()
-            .find(|&f| db.glyph_index(f, SOFT_HYPHEN) != 0)
-    {
-        font = f;
-        id = db.glyph_index(f, SOFT_HYPHEN);
+/// The glyph drawn for a soft hyphen glyph ending a line: the soft hyphen of its font or of
+/// the first face of its span's stack that has one, else their hyphen-minus.
+fn hyphen_glyph(
+    db: &FontDb,
+    spans: &[crate::shape::Span],
+    g: &Glyph,
+) -> Option<(FontId, u32, char)> {
+    let font = g.font?;
+    let mut faces = vec![font];
+    if let Some(crate::shape::SpanKind::Text(style)) = spans.get(g.span as usize).map(|s| &s.kind) {
+        faces.extend(db.stack(style.font));
     }
-    g.font = Some(font);
-    g.id = id;
-    g.advance = single_advance(db, font, id, g.size);
+    [SOFT_HYPHEN, '-'].into_iter().find_map(|c| {
+        (faces.iter())
+            .map(|&f| (f, db.glyph_index(f, c), c))
+            .find(|&(_, id, _)| id != 0)
+    })
+}
+
+/// Gives a soft hyphen glyph its hyphen.
+fn show_hyphen(db: &FontDb, data: &TextData, g: &mut Glyph) {
+    if let Some((font, id, c)) = hyphen_glyph(db, &data.spans, g) {
+        let (advance, offset, flags) = place_inserted(db, font, id, c, g.size, data.vertical);
+        g.font = Some(font);
+        g.id = id;
+        g.advance = advance;
+        g.offset = offset;
+        g.flags |= flags;
+    }
 }
 
 impl ShapedText {
@@ -271,10 +285,11 @@ impl ShapedText {
                 if has(BreakFlags::WORD_BOUND) {
                     if gl[i].flags.contains(GlyphFlags::BREAK_SOFT) {
                         if gl[i].flags.contains(GlyphFlags::SOFT_HYPHEN) {
-                            let hyphen = gl[i].font.map_or(0.0, |f| {
-                                let id = db.glyph_index(f, SOFT_HYPHEN);
-                                single_advance(db, f, id, gl[i].size)
-                            });
+                            let vertical = self.data.vertical;
+                            let hyphen = hyphen_glyph(db, &self.data.spans, &gl[i])
+                                .map_or(0.0, |(f, id, c)| {
+                                    place_inserted(db, f, id, c, gl[i].size, vertical).0
+                                });
                             if width + adv + hyphen <= l_width || hyphen >= l_width {
                                 last_safe_break = Some(i);
                                 word_count += 1;
@@ -525,18 +540,20 @@ impl ShapedText {
         };
         let dots = if dot_char == ellipsis { 1 } else { 3 };
         let space_font = font_for(' ');
+        let vertical = self.data.vertical;
         let glyph_of = |font: Option<FontId>, c: char| {
-            font.map_or((0, 0.0), |f| {
+            font.map_or((0, 0.0, [0.0; 2], GlyphFlags::default()), |f| {
                 let id = db.glyph_index(f, c);
-                (id, single_advance(db, f, id, size))
+                let (advance, offset, flags) = place_inserted(db, f, id, c, size, vertical);
+                (id, advance, offset, flags)
             })
         };
-        let (dot_id, dot_adv) = if add || enforce || short {
+        let (dot_id, dot_adv, dot_offset, dot_flags) = if add || enforce || short {
             glyph_of(dot_font, dot_char)
         } else {
-            (0, 0.0)
+            (0, 0.0, [0.0; 2], GlyphFlags::default())
         };
-        let (space_id, space_adv) = glyph_of(space_font, ' ');
+        let (space_id, space_adv, space_offset, space_flags) = glyph_of(space_font, ' ');
         let mut ellipsis_width = 0.0;
         if add && space_font.is_some() {
             let spacing = dot_font.map_or(0.0, |f| db.settings(f).spacing.glyph);
@@ -619,14 +636,14 @@ impl ShapedText {
         } else {
             GlyphFlags::default()
         };
-        let virt = |font, id, advance, flags: GlyphFlags| Glyph {
+        let virt = |font, id, advance, offset, flags: GlyphFlags| Glyph {
             cluster: at..at,
             span: last.span,
             font,
             id,
             size,
             advance,
-            offset: [0.0; 2],
+            offset,
             count: 1,
             repeat: 1,
             flags: flags | GlyphFlags::VIRTUAL | rtl_flag,
@@ -637,11 +654,13 @@ impl ShapedText {
                     space_font,
                     space_id,
                     space_adv,
-                    GlyphFlags::SPACE | GlyphFlags::BREAK_SOFT,
+                    space_offset,
+                    GlyphFlags::SPACE | GlyphFlags::BREAK_SOFT | space_flags,
                 ));
             }
             if dot_id != 0 {
-                let mut g = virt(dot_font, dot_id, dot_adv, GlyphFlags::PUNCTUATION);
+                let flags = GlyphFlags::PUNCTUATION | dot_flags;
+                let mut g = virt(dot_font, dot_id, dot_adv, dot_offset, flags);
                 g.repeat = dots;
                 dots_glyphs.push(g);
             }

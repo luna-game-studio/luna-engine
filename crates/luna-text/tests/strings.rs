@@ -2,7 +2,8 @@
 //! letters, diacritics.
 
 use luna_text::{
-    character_breaks, is_valid_identifier, is_valid_letter, strip_diacritics, word_breaks,
+    character_breaks, is_valid_identifier, is_valid_letter, strip_diacritics, to_lower, to_title,
+    to_upper, word_breaks,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -171,4 +172,28 @@ fn character_breaks_keep_an_emoji_sequence_whole() {
     let mut expected: Vec<u32> = (1..=38).collect();
     expected.push(42);
     assert_eq!(breaks, expected);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn case_mapping_follows_the_language() {
+    assert_eq!(to_upper("istanbul", None), "ISTANBUL");
+    assert_eq!(to_upper("istanbul", Some("tr")), "İSTANBUL");
+    assert_eq!(to_lower("ISPARTA", Some("tr")), "ısparta");
+    assert_eq!(to_lower("ISPARTA", Some("en")), "isparta");
+    // Full mappings: one character can become two.
+    assert_eq!(to_upper("straße", None), "STRASSE");
+    // Greek uppercase drops the tonos.
+    assert_eq!(to_upper("όσο", Some("el")), "ΟΣΟ");
+    // A tag that does not parse maps as the root language.
+    assert_eq!(to_upper("istanbul", Some("not a tag")), "ISTANBUL");
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn title_case_capitalizes_every_word() {
+    assert_eq!(
+        to_title("hello wORLD, it's me", None),
+        "Hello World, It's Me"
+    );
+    assert_eq!(to_title("istanbul izmir", Some("tr")), "İstanbul İzmir");
+    assert_eq!(to_title("ijssel", Some("nl")), "IJssel");
 }

@@ -188,8 +188,11 @@ def colr_font():
         },
     }
     fb.font["COLR"] = buildCOLR(colr)
-    # red, green, blue
-    fb.font["CPAL"] = buildCPAL([[(1.0, 0.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)]])
+    # Palette 0: red, green, blue; palette 1: cyan, magenta, yellow.
+    fb.font["CPAL"] = buildCPAL([
+        [(1.0, 0.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)],
+        [(0.0, 1.0, 1.0, 1.0), (1.0, 0.0, 1.0, 1.0), (1.0, 1.0, 0.0, 1.0)],
+    ])
     return fb.font
 
 
@@ -243,6 +246,98 @@ def cbdt_font():
     from fontTools.ttLib import newTable
 
     for tag, data in (("CBLC", cblc), ("CBDT", cbdt)):
+        table = newTable(tag)
+        table.decompile(data, font)
+        font[tag] = table
+    return font
+
+
+def svg_font():
+    """OT-SVG: 'A' a red left half and a blue circle, 'B' a red-to-blue gradient square, both in
+    one document; 'C' a gzip-compressed document of its own (a green square)."""
+    from fontTools.ttLib import newTable
+    from fontTools.ttLib.tables.S_V_G_ import SVGDocument
+
+    order = [".notdef", "A", "B", "C"]
+    font = color_base(order, {ord(c): c for c in "ABC"}, {}, "Luna Svg Test").font
+    ns = 'xmlns="http://www.w3.org/2000/svg"'
+    shared = (
+        f'<svg {ns}><defs><linearGradient id="g" x1="0" y1="0" x2="1000" y2="0" gradientUnits="userSpaceOnUse">'
+        '<stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient></defs>'
+        '<g id="glyph1"><rect x="0" y="-1000" width="500" height="1000" fill="#f00"/>'
+        '<circle cx="750" cy="-500" r="250" fill="#00f"/></g>'
+        '<g id="glyph2"><rect x="0" y="-1000" width="1000" height="1000" fill="url(#g)"/></g></svg>'
+    )
+    green = f'<svg {ns}><rect id="glyph3" x="0" y="-1000" width="1000" height="1000" fill="#0f0"/></svg>'
+    svg = newTable("SVG ")
+    svg.docList = [SVGDocument(shared, 1, 2, False), SVGDocument(green, 3, 3, True)]
+    font["SVG "] = svg
+    return font
+
+
+def vertical_font():
+    """Kana あいう and the ideographic full stop (with a 'vert' alternate in the top right) for
+    vertical text, with vmtx; 'A' is Latin, drawn sideways; an ellipsis 800 units wide. Ascent
+    880, descent 120."""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+
+    order = [".notdef", "a", "i", "u", "period", "period.vert", "A", "ellipsis"]
+    cmap = {0x3042: "a", 0x3044: "i", 0x3046: "u", 0x3002: "period", ord("A"): "A", 0x2026: "ellipsis"}
+    outlines = {
+        "a": (100, -80, 900, 720),
+        "i": (100, -80, 900, 720),
+        "u": (100, -80, 900, 720),
+        "period": (100, -80, 300, 120),
+        "period.vert": (700, 520, 900, 720),
+        "A": (100, 0, 500, 700),
+        "ellipsis": (100, 0, 700, 100),
+    }
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(order)
+    fb.setupCharacterMap(cmap)
+    glyphs = {}
+    for name in order:
+        pen = TTGlyphPen(None)
+        if name in outlines:
+            rect(pen, *outlines[name])
+        glyphs[name] = pen.glyph()
+    fb.setupGlyf(glyphs)
+    advance = {n: {"A": 600, "ellipsis": 800}.get(n, 1000) for n in order}
+    fb.setupHorizontalMetrics({n: (advance[n], outlines.get(n, (0,))[0]) for n in order})
+    fb.setupHorizontalHeader(ascent=880, descent=-120)
+    # Top side bearings put every glyph's vertical origin at the ascent.
+    fb.setupVerticalMetrics({n: (1000, 880 - outlines[n][3] if n in outlines else 0) for n in order})
+    fb.setupVerticalHeader(ascent=500, descent=-500)
+    fb.setupNameTable({"familyName": "Luna Vertical Test", "styleName": "Regular"})
+    fb.setupOS2(sTypoAscender=880, sTypoDescender=-120, usWinAscent=880, usWinDescent=120)
+    fb.setupPost()
+    addOpenTypeFeaturesFromString(
+        fb.font,
+        "languagesystem DFLT dflt; languagesystem kana dflt;\n"
+        "feature vert { sub period by period.vert; } vert;\n",
+    )
+    return fb.font
+
+
+def ebdt_font():
+    """'A' is a 16 ppem 8-bit gray EBDT bitmap (format 1), 4 x 2 px with bearing (1, 2)."""
+    order = [".notdef", "A"]
+    font = color_base(order, {ord("A"): "A"}, {}, "Luna Ebdt Test").font
+    pixels = bytes([0, 85, 170, 255, 255, 170, 85, 0])
+    # Format 1: small metrics (height, width, bearingX, bearingY, advance), byte-aligned rows.
+    glyph = struct.pack(">BBbbB", 2, 4, 1, 2, 6) + pixels
+    ebdt = struct.pack(">HH", 2, 0) + glyph
+    line = struct.pack(">bbBbbbbbbbbb", 16, 0, 16, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+    array_offset = 8 + 48
+    subtable = struct.pack(">HHI", 1, 1, 4) + struct.pack(">II", 0, len(glyph))
+    array = struct.pack(">HHI", 1, 1, 8)
+    size = struct.pack(">IIII", array_offset, len(array) + len(subtable), 1, 0) + line + line
+    # startGlyph, endGlyph, ppemX, ppemY, bitDepth 8, flags (horizontal).
+    size += struct.pack(">HHBBBb", 1, 1, 16, 16, 8, 1)
+    eblc = struct.pack(">HHI", 2, 0, 1) + size + array + subtable
+    from fontTools.ttLib import newTable
+
+    for tag, data in (("EBLC", eblc), ("EBDT", ebdt)):
         table = newTable(tag)
         table.decompile(data, font)
         font[tag] = table
@@ -306,6 +401,9 @@ def main():
     colr_font().save(path("colr.ttf"))
     sbix_font().save(path("sbix.ttf"))
     cbdt_font().save(path("cbdt.ttf"))
+    ebdt_font().save(path("ebdt.ttf"))
+    svg_font().save(path("svg.ttf"))
+    vertical_font().save(path("vertical.ttf"))
 
     with open(path("bitmap.fnt"), "w") as f:
         f.write(bmfont_text())

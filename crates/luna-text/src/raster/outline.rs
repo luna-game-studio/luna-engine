@@ -1,7 +1,9 @@
 //! Outline glyphs: load (hinted), place, embolden, transform, rasterize with zeno.
 
 use skrifa::instance::{Location, Size};
-use skrifa::outline::{DrawSettings, HintingInstance, OutlinePen, SmoothMode, Target};
+use skrifa::outline::{
+    DrawSettings, Engine, HintingInstance, HintingOptions, OutlinePen, SmoothMode, Target,
+};
 use skrifa::raw::FontRef;
 use skrifa::{GlyphId, MetadataProvider};
 use zeno::{Cap, Command, Join, Mask, PathBuilder, Stroke, Style, Vector};
@@ -67,8 +69,9 @@ impl Outline {
     }
 
     /// FreeType's `FT_Outline_EmboldenXY`: every point moves out along its corner bisector by
-    /// half the strength, then right and up by half, so the glyph grows right and up.
-    fn embolden(&mut self, strength: f32) {
+    /// half the strength, then right and up by half, so the glyph grows right and up. In place
+    /// (HarfBuzz's synthetic bold) skips the second move, so it grows evenly.
+    pub(super) fn embolden(&mut self, strength: f32, in_place: bool) {
         let s = strength / 2.0;
         // FreeType's orientation test: twice the signed area, positive counter-clockwise.
         let mut area = 0.0;
@@ -125,9 +128,10 @@ impl Outline {
                             *v *= if s * q <= l * d { s / d } else { l / q };
                         }
                     }
+                    let grow = if in_place { 0.0 } else { s };
                     while i != j {
-                        pts[i][0] += s + shift[0];
-                        pts[i][1] += s + shift[1];
+                        pts[i][0] += grow + shift[0];
+                        pts[i][1] += grow + shift[1];
                         i = next(i);
                     }
                 } else {
@@ -173,11 +177,11 @@ impl Outline {
     }
 }
 
-/// The glyph's outline at the key's size, hinted as the font asks, in pixels, y up.
-pub(super) fn load(
+/// The glyph's outline at the key's size, hinted as the font settings ask, in pixels, y up.
+fn load(
     font: &FontRef,
     location: &Location,
-    hinting: Hinting,
+    settings: &FontSettings,
     glyph: GlyphId,
     size: f32,
 ) -> Option<Outline> {
@@ -185,13 +189,23 @@ pub(super) fn load(
     let outline_glyph = outlines.get(glyph)?;
     let mut out = Outline::default();
     let size = Size::new(size);
-    let mode = match hinting {
+    let mode = match settings.hinting {
         Hinting::None => None,
         Hinting::Light => Some(SmoothMode::Light),
         Hinting::Normal => Some(SmoothMode::Normal),
     };
-    let instance =
-        mode.and_then(|m| HintingInstance::new(&outlines, size, location, Target::from(m)).ok());
+    let engine = if settings.force_autohinter {
+        Engine::Auto(None)
+    } else {
+        Engine::AutoFallback
+    };
+    let instance = mode.and_then(|m| {
+        let options = HintingOptions {
+            engine,
+            target: Target::from(m),
+        };
+        HintingInstance::new(&outlines, size, location, options).ok()
+    });
     let settings = match &instance {
         Some(instance) => DrawSettings::hinted(instance, false),
         None => DrawSettings::unhinted(size, location),
@@ -224,16 +238,21 @@ pub(super) fn prepare(
     glyph: GlyphId,
     size: f32,
     shift: f32,
+    sideways: bool,
 ) -> Option<Outline> {
-    let mut outline = load(font, location, settings.hinting, glyph, size)?;
+    let mut outline = load(font, location, settings, glyph, size)?;
     for p in outline.points_mut() {
         p[0] += shift;
     }
     if settings.embolden != 0.0 {
-        outline.embolden(settings.embolden * size / 16.0);
+        outline.embolden(settings.embolden * size / 16.0, false);
     }
     if settings.transform != [1.0, 0.0, 0.0, 1.0] {
         outline.transform(settings.transform);
+    }
+    if sideways {
+        // Clockwise on screen, y up: (x, y) becomes (y, -x).
+        outline.transform([0.0, 1.0, -1.0, 0.0]);
     }
     Some(outline)
 }
@@ -248,8 +267,17 @@ pub(super) fn rasterize(
     glyph: GlyphId,
     key: &GlyphKey,
 ) -> Option<GlyphImage> {
-    let shift = key.subpixel as f32 / subpixel_bins(key.size) as f32;
-    let outline = prepare(font, location, settings, glyph, key.size_px(), shift)?;
+    let bins = subpixel_bins(settings.subpixel_positioning, key.size);
+    let shift = key.subpixel as f32 / bins as f32;
+    let outline = prepare(
+        font,
+        location,
+        settings,
+        glyph,
+        key.size_px(),
+        shift,
+        key.sideways,
+    )?;
     let path = outline.commands(|[x, y]| [x, -y]);
     // Godot strokes outlines with a radius of a quarter of their size, butt caps, round joins.
     let style = match key.outline {
@@ -285,6 +313,11 @@ pub(super) fn rasterize(
             .0
     };
     let (format, data) = match lcd {
+        None if key.mode == RasterMode::Mono => {
+            let aliased = render(0.0, 0.0).into_iter();
+            let aliased = aliased.map(|c| if c >= 128 { 255 } else { 0 });
+            (ImageFormat::Coverage, aliased.collect())
+        }
         None => (ImageFormat::Coverage, render(0.0, 0.0)),
         Some(layout) => {
             // Red samples the outline moved right (down when vertical), blue the other way.

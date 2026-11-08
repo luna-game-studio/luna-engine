@@ -28,22 +28,41 @@ pub fn character_breaks(text: &str) -> Vec<u32> {
     to_chars(text, bytes).collect()
 }
 
-pub(crate) fn word_segmenter() -> WordSegmenterBorrowed<'static> {
+fn word_segmenter() -> WordSegmenterBorrowed<'static> {
     #[cfg(feature = "icu-dictionary")]
     return WordSegmenter::new_dictionary(WordBreakInvariantOptions::default());
     #[cfg(not(feature = "icu-dictionary"))]
     WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default())
 }
 
+/// UAX #29 word boundaries (in bytes, without 0), by a loaded dictionary pack when there is
+/// one, and whether the segment before each is a word.
+pub(crate) fn word_segments(text: &str) -> Vec<(usize, bool)> {
+    fn segments(segmenter: WordSegmenterBorrowed<'_>, text: &str) -> Vec<(usize, bool)> {
+        let mut it = segmenter.segment_str(text);
+        it.next(); // 0
+        let mut bytes = Vec::new();
+        while let Some(b) = it.next() {
+            bytes.push((b, it.is_word_like()));
+        }
+        bytes
+    }
+    match crate::dictionary::pack() {
+        Some(pack) => segments(pack.word.as_borrowed(), text),
+        None => segments(word_segmenter(), text),
+    }
+}
+
+/// Line break opportunities (in bytes) of a loaded dictionary pack, if there is one.
+pub(crate) fn pack_line_breaks(text: &str) -> Option<Vec<usize>> {
+    let pack = crate::dictionary::pack()?;
+    Some(pack.line.as_borrowed().segment_str(text).collect())
+}
+
 /// UAX #29 word boundaries (in chars, without 0) and whether the segment before each is a word.
 pub(crate) fn word_boundaries(text: &str) -> Vec<(u32, bool)> {
-    let mut it = word_segmenter().segment_str(text);
     let mut out = Vec::new();
-    it.next(); // 0
-    let mut bytes = Vec::new();
-    while let Some(b) = it.next() {
-        bytes.push((b, it.is_word_like()));
-    }
+    let bytes = word_segments(text);
     let chars = to_chars(text, bytes.iter().map(|(b, _)| *b));
     for (c, (_, word)) in chars.zip(&bytes) {
         out.push((c, *word));

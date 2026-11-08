@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use fontique::Blob;
 
 use crate::bmfont::{self, BitmapFont};
-use crate::raster::Hinting;
+use crate::raster::{Hinting, SubpixelPositioning};
 use skrifa::raw::{FileRef, FontRef, TableProvider};
 use skrifa::{MetadataProvider, string::StringId};
 
@@ -46,6 +46,8 @@ pub struct FontInfo {
     pub weight: u16,
     /// Stretch in percent, 100 is normal width.
     pub stretch: u16,
+    /// Italic or oblique.
+    pub italic: bool,
     /// Every name-table string: BCP-47 language → key (`family_name`, `license`, …) → value.
     pub names: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -75,8 +77,19 @@ pub struct FontSettings {
     pub spacing: Spacing,
     /// Baseline shift as a fraction of ascent + descent, positive moves glyphs down.
     pub baseline_offset: f32,
+    /// CPAL palette of colour glyphs; the first when the font has no such palette.
+    pub palette: u16,
+    /// Colours replacing palette entries: (entry, sRGB RGBA).
+    pub palette_colors: Vec<(u16, [u8; 4])>,
+    /// Draw EBDT gray and mono bitmap strikes at their exact sizes instead of outlines (off by
+    /// default, as Godot's `disable_embedded_bitmaps`); colour bitmaps are always drawn.
+    pub embedded_bitmaps: bool,
     /// Grid fitting of rasterized outlines.
     pub hinting: Hinting,
+    /// Fractional advances when shaping and subpixel raster bins.
+    pub subpixel_positioning: SubpixelPositioning,
+    /// Hint with the automatic hinter even when the font has its own instructions.
+    pub force_autohinter: bool,
     /// Size in pixels at which MSDF glyphs are generated.
     pub msdf_size: u32,
     /// Distance range in pixels encoded by MSDF glyphs.
@@ -92,7 +105,12 @@ impl Default for FontSettings {
             transform: [1.0, 0.0, 0.0, 1.0],
             spacing: Spacing::default(),
             baseline_offset: 0.0,
+            palette: 0,
+            palette_colors: Vec::new(),
+            embedded_bitmaps: false,
             hinting: Hinting::Light,
+            force_autohinter: false,
+            subpixel_positioning: SubpixelPositioning::Auto,
             msdf_size: 48,
             msdf_pixel_range: 16,
         }
@@ -176,15 +194,10 @@ impl FontDb {
         self.script_revision
     }
 
-    /// Loads the system's fallback font for `script` (and BCP-47 `language`) and appends it to
-    /// the script's fallbacks.
+    /// The system font collection, opened on first use.
     #[cfg(feature = "system-fonts")]
-    pub fn add_system_fallback(
-        &mut self,
-        script: [u8; 4],
-        language: Option<&str>,
-    ) -> Option<FontId> {
-        let (collection, cache) = self.system.get_or_insert_with(|| {
+    fn system(&mut self) -> &mut (fontique::Collection, fontique::SourceCache) {
+        self.system.get_or_insert_with(|| {
             let options = fontique::CollectionOptions {
                 shared: false,
                 system_fonts: true,
@@ -193,20 +206,104 @@ impl FontDb {
                 fontique::Collection::new(options),
                 fontique::SourceCache::default(),
             )
-        });
+        })
+    }
+
+    /// Loads the file of an installed face and returns that face.
+    #[cfg(feature = "system-fonts")]
+    fn load_installed(&mut self, font: &fontique::FontInfo) -> Option<FontId> {
+        let blob = font.load(Some(&mut self.system().1))?;
+        let ids = self.load(blob.as_ref().to_vec()).ok()?;
+        ids.get(font.index() as usize).copied()
+    }
+
+    /// Loads the system's fallback font for `script` (and BCP-47 `language`) and appends it to
+    /// the script's fallbacks.
+    #[cfg(feature = "system-fonts")]
+    pub fn add_system_fallback(
+        &mut self,
+        script: [u8; 4],
+        language: Option<&str>,
+    ) -> Option<FontId> {
         let language = language.and_then(|l| fontique::Language::parse(l).ok());
         let key =
             fontique::FallbackKey::new(fontique::Script::from_bytes(script), language.as_ref());
+        let collection = &mut self.system().0;
         let family = collection.fallback_families(key).next()?;
-        let family = collection.family(family)?;
-        let font = family.default_font()?;
-        let blob = font.load(Some(cache))?;
-        let ids = self.load(blob.as_ref().to_vec()).ok()?;
-        let id = *ids.get(font.index() as usize)?;
+        let font = collection.family(family)?.default_font()?.clone();
+        let id = self.load_installed(&font)?;
         let mut fonts = self.script_fallbacks(script).to_vec();
         fonts.push(id);
         self.set_script_fallbacks(script, &fonts);
         Some(id)
+    }
+
+    /// Loads the installed face that best matches, as Godot's system font: the first of `names`
+    /// (family names, or CSS generic families such as `sans-serif`) that is installed, and its
+    /// face scored by family name, `weight` (100–900), `stretch` (percent) and `italic`. A
+    /// variable face that does not match exactly gets the requested weight, width and italic
+    /// axes. `None` when no name is installed (the owner falls back to its bundled fonts).
+    #[cfg(feature = "system-fonts")]
+    pub fn load_system_font(
+        &mut self,
+        names: &[&str],
+        weight: u16,
+        stretch: u16,
+        italic: bool,
+    ) -> Option<FontId> {
+        for name in names {
+            let collection = &mut self.system().0;
+            let family = match fontique::GenericFamily::parse(name) {
+                Some(generic) => {
+                    let id = collection.generic_families(generic).next();
+                    id.and_then(|id| collection.family(id))
+                }
+                None => collection.family_by_name(name),
+            };
+            let Some(family) = family else { continue };
+            let score = |f: &fontique::FontInfo| {
+                let style = FontStyle {
+                    weight: f.weight().value() as u16,
+                    stretch: (f.width().ratio() * 100.0).round() as u16,
+                    italic: f.style() != fontique::FontStyle::Normal,
+                };
+                let wanted = FontStyle {
+                    weight,
+                    stretch,
+                    italic,
+                };
+                style_score(family.name().eq_ignore_ascii_case(name), style, wanted)
+            };
+            // The first face with the best score.
+            let Some((best, font)) = (family.fonts().iter()).map(|f| (score(f), f)).fold(
+                None,
+                |acc: Option<(i32, &fontique::FontInfo)>, (s, f)| match acc {
+                    Some((b, _)) if b >= s => acc,
+                    _ => Some((s, f)),
+                },
+            ) else {
+                continue;
+            };
+            let font = font.clone();
+            let Some(id) = self.load_installed(&font) else {
+                continue;
+            };
+            if best != 150 {
+                let mut settings = self.settings(id).clone();
+                if font.has_weight_axis() {
+                    settings.variations.push((*b"wght", weight as f32));
+                }
+                if font.has_width_axis() {
+                    settings.variations.push((*b"wdth", stretch as f32));
+                }
+                if italic && font.has_italic_axis() {
+                    settings.variations.push((*b"ital", 1.0));
+                }
+                self.set_settings(id, settings);
+            }
+            return Some(id);
+        }
+        None
     }
 
     /// Loads every face in `bytes` (TTF, OTF, TTC/OTC, WOFF, WOFF2, BMFont text or binary).
@@ -217,6 +314,7 @@ impl FontDb {
                 family: font.face.clone(),
                 weight: if font.bold { 700 } else { 400 },
                 stretch: 100,
+                italic: font.italic,
                 ..Default::default()
             };
             return Ok(vec![
@@ -390,6 +488,40 @@ impl FontDb {
         }
     }
 
+    /// Vertical advance of glyph `glyph` at `size` pixels and the distance from its vertical
+    /// origin down to its horizontal origin, as HarfBuzz: from `vmtx` and `VORG` (top side
+    /// bearing plus the glyph's top), else the em and the ascent.
+    pub(crate) fn vertical_metrics(&self, id: FontId, glyph: u32, size: f32) -> (f32, f32) {
+        let face = self.face(id);
+        let font = match &face.source {
+            Source::Sfnt { blob, index } => FontRef::from_index(blob.as_ref(), *index).ok(),
+            Source::Bitmap(_) => None,
+        };
+        let Some(font) = font else {
+            let m = face_metrics(face, size);
+            return (m.ascent + m.descent, m.ascent);
+        };
+        let upem = font.head().map_or(1000, |h| h.units_per_em()).max(1) as f32;
+        let scale = size / upem;
+        let gid = skrifa::GlyphId::new(glyph);
+        let vmtx = font.vmtx().ok();
+        let advance = (vmtx.as_ref().and_then(|v| v.advance(gid))).map_or(upem, f32::from);
+        let location = (font.axes()).location(
+            (face.settings.variations.iter()).map(|(tag, v)| (skrifa::Tag::new(tag), *v)),
+        );
+        let metrics = font.glyph_metrics(skrifa::instance::Size::unscaled(), &location);
+        let origin = match (font.vorg(), &vmtx) {
+            (Ok(vorg), _) => Some(vorg.vertical_origin_y(gid) as f32),
+            (_, Some(vmtx)) => (vmtx.side_bearing(gid))
+                .zip(metrics.bounds(gid))
+                .map(|(tsb, b)| tsb as f32 + b.y_max),
+            _ => None,
+        };
+        let origin =
+            origin.unwrap_or_else(|| font.hhea().map_or(upem, |h| h.ascender().to_i16() as f32));
+        (advance * scale, origin * scale)
+    }
+
     /// Number of faces loaded.
     pub fn len(&self) -> usize {
         self.faces.len()
@@ -402,6 +534,26 @@ impl FontDb {
     pub(crate) fn face(&self, id: FontId) -> &Face {
         &self.faces[id.0 as usize]
     }
+}
+
+/// Weight, stretch and slant of a face.
+#[cfg(any(feature = "system-fonts", target_arch = "wasm32"))]
+#[derive(Copy, Clone)]
+pub(crate) struct FontStyle {
+    pub(crate) weight: u16,
+    pub(crate) stretch: u16,
+    pub(crate) italic: bool,
+}
+
+/// Godot's system font score of a face against the requested style: 80 for the family name,
+/// up to 20 each for weight and stretch, 30 for the slant; 150 is an exact match.
+#[cfg(any(feature = "system-fonts", target_arch = "wasm32"))]
+pub(crate) fn style_score(named: bool, face: FontStyle, wanted: FontStyle) -> i32 {
+    let diff = |a: u16, b: u16| (a as i32 - b as i32).abs();
+    (if named { 80 } else { 0 })
+        + (20 - diff(face.weight, wanted.weight) / 50)
+        + (20 - diff(face.stretch, wanted.stretch) / 10)
+        + if face.italic == wanted.italic { 30 } else { 0 }
 }
 
 fn woff_error(e: wuff::WuffErr) -> FontError {
@@ -475,6 +627,7 @@ fn read_info(font: &FontRef) -> FontInfo {
         style: english(StringId::SUBFAMILY_NAME),
         weight: attrs.weight.value().round() as u16,
         stretch: attrs.stretch.percentage().round() as u16,
+        italic: attrs.style != skrifa::attribute::Style::Normal,
         names,
     }
 }

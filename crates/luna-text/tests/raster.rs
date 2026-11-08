@@ -5,7 +5,7 @@ mod golden;
 
 use luna_text::{
     FontDb, FontId, FontSettings, GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout,
-    RasterMode, physical_size, rasterize, subpixel_bins, subpixel_position,
+    RasterMode, SubpixelPositioning, physical_size, rasterize, subpixel_bins, subpixel_position,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -84,19 +84,55 @@ fn hinting_snaps_flat_tops_to_whole_pixels() {
 
 #[wasm_bindgen_test(unsupported = test)]
 fn subpixel_bins_follow_the_automatic_rule() {
-    assert_eq!(subpixel_bins(16 * 64), 4);
-    assert_eq!(subpixel_bins(16 * 64 + 1), 2);
-    assert_eq!(subpixel_bins(20 * 64), 2);
-    assert_eq!(subpixel_bins(20 * 64 + 1), 1);
+    let auto = SubpixelPositioning::Auto;
+    assert_eq!(subpixel_bins(auto, 16 * 64), 4);
+    assert_eq!(subpixel_bins(auto, 16 * 64 + 1), 2);
+    assert_eq!(subpixel_bins(auto, 20 * 64), 2);
+    assert_eq!(subpixel_bins(auto, 20 * 64 + 1), 1);
     // Quarter bins round to the nearest quarter: x + 1/8, then split into pixel and bin.
-    assert_eq!(subpixel_position(16 * 64, 10.0), (10.0, 0));
-    assert_eq!(subpixel_position(16 * 64, 10.3), (10.0, 1));
-    assert_eq!(subpixel_position(16 * 64, 10.9), (11.0, 0));
-    assert_eq!(subpixel_position(16 * 64, -0.3), (-1.0, 3));
-    assert_eq!(subpixel_position(18 * 64, 10.3), (10.0, 1));
-    assert_eq!(subpixel_position(18 * 64, 10.2), (10.0, 0));
+    assert_eq!(subpixel_position(auto, 16 * 64, 10.0), (10.0, 0));
+    assert_eq!(subpixel_position(auto, 16 * 64, 10.3), (10.0, 1));
+    assert_eq!(subpixel_position(auto, 16 * 64, 10.9), (11.0, 0));
+    assert_eq!(subpixel_position(auto, 16 * 64, -0.3), (-1.0, 3));
+    assert_eq!(subpixel_position(auto, 18 * 64, 10.3), (10.0, 1));
+    assert_eq!(subpixel_position(auto, 18 * 64, 10.2), (10.0, 0));
     // One bin: the pen snaps down to the pixel.
-    assert_eq!(subpixel_position(24 * 64, 10.9), (10.0, 0));
+    assert_eq!(subpixel_position(auto, 24 * 64, 10.9), (10.0, 0));
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn a_fonts_subpixel_positioning_fixes_the_bins_at_any_size() {
+    for size in [8 * 64, 18 * 64, 64 * 64] {
+        assert_eq!(subpixel_bins(SubpixelPositioning::Disabled, size), 1);
+        assert_eq!(subpixel_bins(SubpixelPositioning::OneHalf, size), 2);
+        assert_eq!(subpixel_bins(SubpixelPositioning::OneQuarter, size), 4);
+    }
+    let quarter = SubpixelPositioning::OneQuarter;
+    assert_eq!(subpixel_position(quarter, 64 * 64, 10.3), (10.0, 1));
+    assert_eq!(
+        subpixel_position(SubpixelPositioning::Disabled, 8 * 64, 10.9),
+        (10.0, 0)
+    );
+    // The rasterizer reads the font's setting: a quarter bin at 32 px moves the outline.
+    let (mut db, font) = load(INTER);
+    let font = with(
+        &mut db,
+        font,
+        FontSettings {
+            hinting: Hinting::None,
+            subpixel_positioning: quarter,
+            ..Default::default()
+        },
+    );
+    let t = db.glyph_index(font, 'T');
+    let at = |bin| {
+        let key = GlyphKey {
+            subpixel: bin,
+            ..GlyphKey::new(font, t, 32.0)
+        };
+        centroid_x(&rasterize(&db, &key).unwrap())
+    };
+    assert!((at(1) - at(0) - 0.25).abs() < 0.1, "{}", at(1) - at(0));
 }
 
 fn centroid_x(image: &GlyphImage) -> f32 {
@@ -264,6 +300,51 @@ fn lcd_samples_each_subpixel_a_third_of_a_pixel_apart() {
     assert!(r > g && g > b, "{r} {g} {b}");
     assert_golden!("lcd_t_16_vrgb", image);
     assert!(swapped(&image, &lcd(&db, font, t, LcdLayout::VerticalBgr)));
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn force_autohinter_replaces_the_fonts_own_hinting_instructions() {
+    // Vazirmatn carries TrueType instructions, so it is hinted by its interpreter by default.
+    let (mut db, font) = load(include_bytes!("fonts/Vazirmatn_Regular.woff2"));
+    let settings = |hinting, force_autohinter| FontSettings {
+        hinting,
+        force_autohinter,
+        ..Default::default()
+    };
+    let interpreted = with(&mut db, font, settings(Hinting::Normal, false));
+    let auto = with(&mut db, font, settings(Hinting::Normal, true));
+    let plain = with(&mut db, font, settings(Hinting::None, false));
+    let plain_forced = with(&mut db, font, settings(Hinting::None, true));
+    let glyph = db.glyph_index(font, 'H');
+    let image = |font| rasterize(&db, &GlyphKey::new(font, glyph, 13.0)).unwrap();
+    assert_ne!(image(interpreted), image(auto));
+    // Without hinting there is nothing to force.
+    assert_eq!(image(plain), image(plain_forced));
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn mono_glyphs_are_aliased_coverage_of_the_gray_shape() {
+    let (mut db, font) = load(INTER);
+    let font = unhinted(&mut db, font);
+    let a = db.glyph_index(font, 'A');
+    let gray = rasterize(&db, &GlyphKey::new(font, a, 16.0)).unwrap();
+    let key = GlyphKey {
+        mode: RasterMode::Mono,
+        ..GlyphKey::new(font, a, 16.0)
+    };
+    let mono = rasterize(&db, &key).unwrap();
+    assert_eq!(mono.format, ImageFormat::Coverage);
+    assert_eq!(bounds(&mono), bounds(&gray));
+    for (&m, &g) in mono.data.iter().zip(&gray.data) {
+        assert!(m == 0 || m == 255, "{m}");
+        if g > 192 {
+            assert_eq!(m, 255);
+        }
+        if g < 64 {
+            assert_eq!(m, 0);
+        }
+    }
+    assert_golden!("mono_a_16", mono);
 }
 
 #[cfg(feature = "msdf")]

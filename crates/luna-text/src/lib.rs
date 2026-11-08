@@ -3,28 +3,39 @@
 mod atlas;
 mod bmfont;
 mod caret;
+mod dictionary;
 mod fonts;
+mod hyphenation;
 mod line;
 mod raster;
 mod shape;
 mod strings;
 mod structured;
 mod unicode;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 pub use atlas::{AtlasGlyph, AtlasKind, AtlasPage, DirtyRect, GlyphAtlas};
 pub use bmfont::{BitmapFont, BitmapGlyph};
 pub use caret::{CaretRect, Carets};
+pub use dictionary::{DictionaryPackError, load_dictionary_pack};
 pub use fonts::{FontDb, FontError, FontId, FontInfo, FontMetrics, FontSettings, Spacing};
+pub use hyphenation::Hyphenator;
 pub use line::{
     BreakFlags, JustifyFlags, LineLayout, OverrunFlags, VisibleCharacters, visible_glyphs,
 };
 pub use raster::{
-    GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, physical_size, rasterize,
-    subpixel_bins, subpixel_position,
+    GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, SubpixelPositioning,
+    physical_size, rasterize, subpixel_bins, subpixel_position,
 };
 pub use shape::{
-    Direction, Glyph, GlyphFlags, InlineAlign, Paragraph, Run, ShapedText, TextStyle, VAlign,
+    Direction, Glyph, GlyphFlags, InlineAlign, Orientation, Paragraph, Run, ShapedText, TextStyle,
+    VAlign,
 };
-pub use strings::{is_valid_identifier, is_valid_letter, strip_diacritics};
+pub use strings::{
+    is_valid_identifier, is_valid_letter, strip_diacritics, to_lower, to_title, to_upper,
+};
 pub use structured::{StructuredText, structured_text};
 pub use unicode::{character_breaks, word_breaks};
+#[cfg(target_arch = "wasm32")]
+pub use web::query_local_font;

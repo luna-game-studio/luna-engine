@@ -1,4 +1,5 @@
-//! Embedded colour bitmaps (sbix, CBDT): decoded at their strike size and scaled when drawn.
+//! Embedded bitmaps: colour (sbix, CBDT) decoded at their strike size and scaled when drawn;
+//! gray or mono (EBDT) at their exact size only, as FreeType.
 
 use skrifa::GlyphId;
 use skrifa::bitmap::{BitmapData, BitmapFormat, BitmapStrikes, Origin};
@@ -7,12 +8,27 @@ use skrifa::raw::{FontRef, TableProvider};
 
 use super::{GlyphImage, ImageFormat};
 
-/// The colour bitmap of the strike nearest `size` (exact, else larger, else smaller).
-pub(super) fn rasterize(font: &FontRef, glyph: GlyphId, size: f32) -> Option<GlyphImage> {
-    let strikes = [BitmapFormat::Sbix, BitmapFormat::Cbdt]
+/// The colour bitmap of the strike nearest `size` (exact, else larger, else smaller), else with
+/// `gray`, the EBDT bitmap of a strike of exactly `size`.
+pub(super) fn rasterize(
+    font: &FontRef,
+    glyph: GlyphId,
+    size: f32,
+    gray: bool,
+) -> Option<GlyphImage> {
+    let colour = [BitmapFormat::Sbix, BitmapFormat::Cbdt]
         .into_iter()
-        .find_map(|f| BitmapStrikes::with_format(font, f))?;
-    let bitmap = strikes.glyph_for_size(Size::new(size), glyph)?;
+        .find_map(|f| BitmapStrikes::with_format(font, f));
+    let bitmap = match colour {
+        Some(strikes) => strikes.glyph_for_size(Size::new(size), glyph)?,
+        None if gray => {
+            let strikes = BitmapStrikes::with_format(font, BitmapFormat::Ebdt)?;
+            let strike = strikes.iter().find(|s| s.ppem() == size)?;
+            strike.get(glyph)?
+        }
+        None => return None,
+    };
+    let mut format = ImageFormat::Color;
     let (width, height, data) = match bitmap.data {
         BitmapData::Png(png) => decode_png(png)?,
         BitmapData::Bgra(bgra) => {
@@ -20,7 +36,11 @@ pub(super) fn rasterize(font: &FontRef, glyph: GlyphId, size: f32) -> Option<Gly
             let rgba = pixels.flat_map(|&[b, g, r, a]| [r, g, b, a]).collect();
             (bitmap.width, bitmap.height, rgba)
         }
-        BitmapData::Mask(_) => return None,
+        BitmapData::Mask(mask) => {
+            format = ImageFormat::Coverage;
+            let data = mask.decode(bitmap.width, bitmap.height).ok()?;
+            (bitmap.width, bitmap.height, data)
+        }
     };
     let ppem = bitmap.ppem_y;
     let upem = font.head().map_or(1000, |h| h.units_per_em()).max(1) as f32;
@@ -33,7 +53,7 @@ pub(super) fn rasterize(font: &FontRef, glyph: GlyphId, size: f32) -> Option<Gly
     };
     let scale = size / ppem;
     Some(GlyphImage {
-        format: ImageFormat::Color,
+        format,
         width,
         height,
         data,

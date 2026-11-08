@@ -110,6 +110,7 @@ fn flags(shaped: &ShapedText) -> Vec<(bool, bool, bool, bool, bool)> {
 
 const NONE: (bool, bool, bool, bool, bool) = (false, false, false, false, false);
 const SOFT_SPACE: (bool, bool, bool, bool, bool) = (true, true, false, false, false);
+#[cfg(feature = "icu-dictionary")]
 const VIRTUAL_BREAK: (bool, bool, bool, bool, bool) = (true, true, false, true, false);
 const KASHIDA: (bool, bool, bool, bool, bool) = (false, false, false, true, true);
 const TATWEEL: (bool, bool, bool, bool, bool) = (false, false, false, false, true);
