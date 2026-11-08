@@ -32,7 +32,7 @@ Godot 4.7 is the feature and behaviour reference only (R10.1a). Where this docum
 | Interned names | `UiNames` Rust resource | World symbols (paradigm §5.2), readable by C, hot modules and agents | R11-29 |
 | Widget kinds | `const KINDS`, `UiKinds` resource filled in Rust | `UiKindDef` entities (theme type chain, default bundle, parts, accessibility role); any module, hot and wasm included, adds a kind by spawning one | R11-29 |
 | Settings | `UiSettings` on an entity spawned at load | `UiSettings` on the `luna.ui` singleton entity | R11-29 |
-| Screen size | `luna::step` calls `luna_ui::set_screen_size` | `luna.ui` reads the `Window` singleton written by `luna.platform` in `First`; the facade calls no UI function | R11-23 |
+| Screen size | `luna::step` calls `luna_ui::set_screen_size` | `luna.ui` reads the `Window` singleton written by `luna.platform` in `First`; the facade calls no UI function | R11-23 (built) |
 | Caches | pre-order arrays, layout scratch, paint state, shaping caches in module memory | unchanged: they are the module cache (paradigm §3.3), rebuilt from the World on load | — |
 | Draw data | `RenderUi` / `UiChanges` (a `luna-renderer` Rust type in the World) | reflected data on UI root entities (primitive, transform, clip, order and batch blobs with change ranges), read by the renderer's `ui` render slot; `luna.ui` owns no GPU objects (ADR 0017) | R11-30 |
 | Input | the platform's `Input::events` queue and `Actions` resource | the `luna-platform-module::InputEvent` channel and input singletons (`KeyboardState`, `PointerState`, `Action` entities); `ui.route` reads the channel with its own cursor; `handled` marks live in the UI's routing state, not in platform data | R11-27 |
@@ -104,7 +104,7 @@ Shared hot spots: `kinds.rs` and `caps/mod.rs` (one line per family), `crates/lu
 - Colours are `[f32; 4]` in the UI colour space (sRGB-encoded, straight alpha), exactly Godot's `Color` values; values above 1 are allowed (overbright modulate).
 - A freshly spawned kind has Godot's defaults (the INV coverage block of the class).
 - Settings that Godot keeps in project settings or the root Viewport live in the `UiSettings` component on one entity that `luna.ui` spawns at load (`luna_ui::settings_entity`): `tooltip_delay` 0.5 s, `tooltip_offset` (10, 10), `drag_threshold` 10, `theme_scale` 1.0, `snap_controls_to_pixels` true, `show_focus_on_pointer` (never / text input (default) / always), `project_theme: entity`, `default_font: entity`, `locale: u32`, `root_layout_direction`, `emulate_mouse_from_touch` true, `emulate_touch_from_mouse` false. `locale` defaults to `en`; `root_layout_direction` takes the `layout_dir` values (locale (default), ltr, rtl).
-- `luna.ui` also spawns a screen root at load when there is none (`luna_ui::screen_root`; a fresh App's entity 0). Today `luna::step` writes the main window's logical size and scale factor into every screen root (`luna_ui::set_screen_size`); after R11-23 the system `luna.ui.screen` (`PreUpdate`) copies them from the `Window` singleton of `luna.platform`.
+- `luna.ui` also spawns a screen root at load when there is none (`luna_ui::screen_root`; a fresh App's entity 0). The exclusive system `luna.ui.screen` (`PreUpdate`) copies the main window's logical size and scale factor from the `Window` singleton of `luna.platform` into every screen root (`luna_ui::set_screen_size`); headless, with no `Window`, the roots keep the size last set, which is how tests size them.
 
 ### 2.2 Core components
 

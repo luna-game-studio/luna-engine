@@ -28,7 +28,13 @@ fn a_handed_frame_publishes_input_and_time_and_writes_the_frame_clock() {
         time: ticked(20),
     });
     app.update();
-    assert!(app.world.resource::<Input>().unwrap().keys.pressed(KeyCode::KeyW));
+    assert!(
+        app.world
+            .resource::<Input>()
+            .unwrap()
+            .keys
+            .pressed(KeyCode::KeyW)
+    );
     assert_eq!(app.world.resource::<Time>().unwrap().frame, 1);
     let core = app.world.find_singleton(luna_app::CORE).unwrap();
     let clock = *app.world.get::<luna_ecs::Time>(core).unwrap();
@@ -63,7 +69,8 @@ fn without_a_handed_input_the_last_one_carries_over_with_held_keys() {
         time,
     });
     app.update();
-    app.world.insert_resource(PlatformFrame { input: None, time });
+    app.world
+        .insert_resource(PlatformFrame { input: None, time });
     app.update();
     let input = app.world.resource::<Input>().unwrap();
     assert!(input.keys.pressed(KeyCode::KeyW));

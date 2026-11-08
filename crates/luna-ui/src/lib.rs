@@ -185,7 +185,9 @@ pub fn screen_root(world: &mut World) -> Option<Entity> {
 /// they keep the size last set.
 fn screen_from_window(world: &mut World) {
     let platform = luna_platform_module::PLATFORM;
-    let window = world.find_singleton(platform).and_then(|e| world.get::<Window>(e));
+    let window = world
+        .find_singleton(platform)
+        .and_then(|e| world.get::<Window>(e));
     if let Some(&Window {
         width,
         height,

@@ -291,6 +291,8 @@ parallel: bool, exclusive: bool
 - The runner (`luna::run` natively and in the browser, `luna_app_update` from C) does two things per frame: it hands the platform's queued window and input events to the platform module's queue, and it calls `App::update`, which runs the stages and then the invoke boundary.
 - Input publication, action updates, UI screen sizing and agent pumping move into module systems (`luna.platform` in `First`, `luna.ui` reading the `Window` singleton, `luna.agent_link` in `First` and `Last`). The facade calls no module's functions (AUDIT §5, D14).
 
+**As built (R11-23).** `luna.platform` lives in `luna-platform-module`. The runner hands it a `PlatformFrame { input: Option<Input>, time }` resource (`luna::step(app, frame)` inserts it and calls `App::update`; `luna_platform_step` hands `input: None`, which carries the last input over). The exclusive `First` system `luna.platform.ingest` applies simulated input, updates `Actions`, publishes `Input` and `Time` (still resources until R11-27), writes `luna-ecs::Time` on `luna.core` and the `luna-platform-module::Window { width, height, scale }` component (logical size) on the `luna.platform` singleton. `luna.ui.screen` (`PreUpdate`, exclusive) sizes the screen roots from it; `luna-ui` depends on `luna-platform-module` for the type until the `contract` features exist (R11-44). With `luna.platform` disabled nothing is published. The facade calls no UI function; it still calls `luna_agent_link::pump` after `update` until R11-21 makes the agent link an ordinary module.
+
 ## 10. Modules
 
 ### 10.1 Manifest
