@@ -8,7 +8,9 @@ mod unicode;
 
 pub use bmfont::{BitmapFont, BitmapGlyph};
 pub use fonts::{FontDb, FontError, FontId, FontInfo, FontMetrics, FontSettings, Spacing};
-pub use line::BreakFlags;
+pub use line::{
+    BreakFlags, JustifyFlags, LineLayout, OverrunFlags, VisibleCharacters, visible_glyphs,
+};
 pub use shape::{
     Direction, Glyph, GlyphFlags, InlineAlign, Paragraph, Run, ShapedText, TextStyle, VAlign,
 };
