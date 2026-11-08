@@ -1103,6 +1103,65 @@ LunaStatus luna_cursor_set_image(struct LunaApp *app,
                                  uint32_t hotspot_x,
                                  uint32_t hotspot_y);
 
+// Shows a `width` x `height` RGBA8 picture wherever the `LUNA_CURSOR_*` `shape` is asked for,
+// pointing with pixel (`hotspot_x`, `hotspot_y`); a null `rgba` restores the system cursor.
+//
+// # Safety
+// `app` must be a live App; `rgba` must be null or point to `width * height * 4` bytes.
+LunaStatus luna_cursor_set_shape_image(struct LunaApp *app,
+                                       uint32_t shape,
+                                       const uint8_t *rgba,
+                                       uint32_t width,
+                                       uint32_t height,
+                                       uint32_t hotspot_x,
+                                       uint32_t hotspot_y);
+
+// Writes the clipboard's RGBA8 picture to `out` and its size to `width` and `height`; all
+// empty and 0 when the clipboard holds no picture.
+//
+// # Safety
+// `app` must be a live App; `out`, `width` and `height` must be valid pointers.
+LunaStatus luna_clipboard_get_image(struct LunaApp *app,
+                                    struct LunaBuf *out,
+                                    uint32_t *width,
+                                    uint32_t *height);
+
+// Puts a `width` x `height` RGBA8 picture on the clipboard, replacing its text.
+//
+// # Safety
+// `app` must be a live App; `rgba` must point to `width * height * 4` bytes.
+LunaStatus luna_clipboard_set_image(struct LunaApp *app,
+                                    const uint8_t *rgba,
+                                    uint32_t width,
+                                    uint32_t height);
+
+// Opens a URI (`https:`, `mailto:`, `file:` ...) with the system's handler.
+//
+// # Safety
+// `app` must be a live App; `uri` must point to `len` bytes.
+LunaStatus luna_open_uri(struct LunaApp *app, const char *uri, size_t len);
+
+// Writes the bytes of a file dropped onto the window (a name from a `files_dropped` event) to
+// `out`; `LUNA_ERR_NOT_FOUND` for files that were not dropped or cannot be read.
+//
+// # Safety
+// `app` must be a live App; `path` must point to `len` bytes; `out` must be valid.
+LunaStatus luna_dropped_file_read(struct LunaApp *app,
+                                  const char *path,
+                                  size_t len,
+                                  struct LunaBuf *out);
+
+// Tells the IME the `len` bytes of UTF-8 text around the caret, with the selection from byte
+// `anchor` to byte `cursor` (equal for a caret). Fails while the IME is off.
+//
+// # Safety
+// `app` must be a live App; `text` must point to `len` bytes.
+LunaStatus luna_ime_set_surrounding(struct LunaApp *app,
+                                    const char *text,
+                                    size_t len,
+                                    size_t cursor,
+                                    size_t anchor);
+
 // A text field took focus: turns the IME on for a `LUNA_TEXT_PURPOSE_*` with the caret at `area`.
 //
 // # Safety

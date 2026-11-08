@@ -1,6 +1,6 @@
 use luna_platform::{
-    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeState, InputEvent, Services,
-    TextPurpose,
+    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeState, ImeSurrounding, InputEvent,
+    RgbaImage, Services, TextPurpose,
 };
 use serde_json::json;
 
@@ -195,4 +195,175 @@ fn input_events_read_from_json() {
     assert_eq!(events.len(), 12);
     assert!(matches!(&events[1], InputEvent::Key(k) if k.modifiers.ctrl && k.code.is_none()));
     assert!(serde_json::from_value::<InputEvent>(json!({ "type": "key", "key": "Nope" })).is_err());
+}
+
+fn surrounding(text: &str, cursor: usize, anchor: usize) -> ImeSurrounding {
+    ImeSurrounding {
+        text: text.into(),
+        cursor,
+        anchor,
+    }
+}
+
+#[test]
+fn surrounding_text_is_kept_while_the_ime_is_enabled() {
+    let services = Services::default();
+    let around = surrounding("héllo", 3, 1);
+    assert!(services.set_ime_surrounding(around.clone()).is_err());
+    services.request_ime(ImeRequest::Enable {
+        purpose: TextPurpose::Text,
+        area: AREA,
+    });
+    assert_eq!(services.ime_surrounding(), None);
+    services.set_ime_surrounding(around.clone()).unwrap();
+    assert_eq!(services.ime_surrounding(), Some(around.clone()));
+    services.request_ime(ImeRequest::Update { area: AREA });
+    assert_eq!(services.ime_surrounding(), Some(around));
+    services.request_ime(ImeRequest::Disable);
+    assert_eq!(services.ime_surrounding(), None);
+}
+
+#[test]
+fn surrounding_text_with_a_caret_off_a_character_boundary_or_too_long_is_rejected() {
+    let services = Services::default();
+    services.request_ime(ImeRequest::Enable {
+        purpose: TextPurpose::Text,
+        area: AREA,
+    });
+    let long = "a".repeat(ImeSurrounding::MAX_TEXT_BYTES + 1);
+    for bad in [
+        surrounding("héllo", 2, 2),
+        surrounding("héllo", 1, 9),
+        surrounding(&long, 0, 0),
+    ] {
+        assert!(services.set_ime_surrounding(bad).is_err());
+    }
+    assert_eq!(services.ime_surrounding(), None);
+}
+
+fn picture(width: u16, height: u16) -> CursorImage {
+    CursorImage {
+        width,
+        height,
+        rgba: vec![9; width as usize * height as usize * 4],
+        hotspot: (0, 0),
+    }
+}
+
+#[test]
+fn a_custom_picture_replaces_its_shape_until_cleared() {
+    let services = Services::default();
+    services
+        .set_cursor_image(CursorShape::Ibeam, Some(picture(2, 2)))
+        .unwrap();
+    assert_eq!(
+        services.cursor_image(CursorShape::Ibeam),
+        Some(picture(2, 2))
+    );
+    assert_eq!(services.cursor_image(CursorShape::Arrow), None);
+    services
+        .set_cursor(Cursor::Shape(CursorShape::Ibeam))
+        .unwrap();
+    assert_eq!(services.cursor(), Cursor::Shape(CursorShape::Ibeam));
+    assert_eq!(
+        services.shown_cursor(),
+        Cursor::Image(picture(2, 2)),
+        "the window shows the shape's picture"
+    );
+    services.set_cursor_image(CursorShape::Ibeam, None).unwrap();
+    assert_eq!(services.shown_cursor(), Cursor::Shape(CursorShape::Ibeam));
+    let mut bad = picture(2, 2);
+    bad.rgba.pop();
+    assert!(
+        services
+            .set_cursor_image(CursorShape::Ibeam, Some(bad))
+            .is_err()
+    );
+}
+
+#[test]
+fn the_mock_clipboard_holds_text_or_an_image() {
+    let services = Services::default();
+    assert_eq!(services.clipboard_image(), None);
+    let image = RgbaImage {
+        width: 1,
+        height: 2,
+        rgba: vec![1, 2, 3, 4, 5, 6, 7, 8],
+    };
+    services.set_clipboard("text");
+    services.set_clipboard_image(image.clone()).unwrap();
+    assert_eq!(services.clipboard_image(), Some(image));
+    assert_eq!(services.clipboard(), "", "an image replaces the text");
+    services.set_clipboard("text");
+    assert_eq!(services.clipboard_image(), None, "text replaces the image");
+    let bad = RgbaImage {
+        width: 2,
+        height: 2,
+        rgba: vec![0; 15],
+    };
+    assert!(services.set_clipboard_image(bad).is_err());
+}
+
+#[test]
+fn opening_a_uri_needs_a_scheme_and_the_mock_records_it() {
+    let services = Services::default();
+    services.open_uri("https://example.com/a?b=c&d").unwrap();
+    services.open_uri("mailto:someone@example.com").unwrap();
+    for bad in [
+        "",
+        "example.com",
+        "-a:b",
+        "https://x\nrm",
+        "1http://x",
+        ":x",
+    ] {
+        assert!(services.open_uri(bad).is_err(), "{bad:?} must be rejected");
+    }
+    assert_eq!(
+        services.opened_uris(),
+        ["https://example.com/a?b=c&d", "mailto:someone@example.com"]
+    );
+}
+
+#[test]
+fn dropping_files_keeps_their_bytes_and_queues_one_event() {
+    let services = Services::default();
+    services.drop_files(vec![
+        ("a.txt".into(), b"alpha".to_vec()),
+        ("b.bin".into(), vec![0, 1]),
+    ]);
+    assert_eq!(
+        services.take_input(),
+        [InputEvent::FilesDropped {
+            paths: vec!["a.txt".into(), "b.bin".into()]
+        }]
+    );
+    assert_eq!(services.dropped_file("a.txt").unwrap(), b"alpha");
+    services.drop_files(vec![("c.txt".into(), b"gamma".to_vec())]);
+    assert_eq!(
+        services.dropped_file("a.txt"),
+        None,
+        "a new drop replaces the last"
+    );
+    assert_eq!(services.dropped_file("c.txt").unwrap(), b"gamma");
+}
+
+#[test]
+fn a_dropped_path_on_disk_is_read_from_disk() {
+    let path = std::env::temp_dir().join(format!("luna-drop-{}.txt", std::process::id()));
+    std::fs::write(&path, "on disk").unwrap();
+    let services = Services::default();
+    let read = services.dropped_file(path.to_str().unwrap());
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(read.unwrap(), b"on disk");
+}
+
+#[test]
+fn the_text_a_copy_would_take_is_kept_for_the_browser_copy_event() {
+    let services = Services::default();
+    assert_eq!(services.copy_text(), None);
+    services.set_copy_text(Some("selected words".into()));
+    assert_eq!(services.copy_text().as_deref(), Some("selected words"));
+    services.set_copy_text(None);
+    assert_eq!(services.copy_text(), None);
 }
