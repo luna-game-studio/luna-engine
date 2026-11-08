@@ -473,7 +473,7 @@ Versions are pinned in `Cargo.lock`; a parley upgrade is a ticket of its own. Ne
 - **`TextBuffer`**: the editing model for LineEdit, TextEdit and CodeEdit: UTF-8 text with a line index and per-line paragraph caches, edit operations returning edited line ranges (`lines_edited_from`), multiple carets with selections, an operation-log undo with complex-operation grouping and versions (INV §7.2), search. The text blob is authoritative: edits splice it; an outside write of the blob rebuilds the buffer cache. Undo history lives in the `UiUndo` World resource.
 - **Rich text**: a span / item document (text, images, tables, lists, indents, drop caps, rules, meta, effects) built by the push / pop API or the BBCode parser (INV §9.4, full tag table and literal fallbacks), laid out into paragraphs.
 - **Rasterization**: `GlyphKey { font, glyph, size_px, subpixel_bin, mode (gray, lcd, msdf, color), embolden, transform, outline }` → bitmap in CPU atlas pages (1024² coverage `R8`, color `RGBA8`, MSDF `RGBA8`), etagere-packed, dirty rectangles for upload, whole-page LRU eviction. Physical size = font size × root scale × content scale (Godot oversampling). Subpixel x positions in bins by Godot's automatic rule: 4 bins up to 16 px, 2 up to 20 px, 1 above. Color glyphs: COLRv0 / v1 through skrifa's `ColorPainter` into a CPU painter (solid fills, linear / radial / sweep gradients, clips, composites); CBDT / sbix bitmaps copied. MSDF per font (`msdf_size` 48, `pixel_range` 16 defaults as Godot), drawn with Godot's shader formula.
-- **What parley lacks and luna-text adds**: ellipsis and trimming, kashida justification (tatweel insertion at Arabic joining positions, `test_text_server.cpp` values), tab stops, visible-character limits, max lines with ellipsis, structured BiDi overrides, multi-caret editing and undo (parley's `PlainEditor` is single-caret and unused), hex boxes for missing glyphs (drawn by `luna-ui` from a built-in 3 × 5 digit font), per-glyph transforms (rich-text effects), soft-hyphen hyphenation only (as Godot). Graphite shaping and vertical text are not supported (Godot's UI does not lay out vertical text; Graphite is out of scope).
+- **What parley lacks and luna-text adds**: ellipsis and trimming, kashida justification (tatweel insertion at Arabic joining positions, `test_text_server.cpp` values), tab stops, visible-character limits, max lines with ellipsis, structured BiDi overrides, multi-caret editing and undo (parley's `PlainEditor` is single-caret and unused), hex boxes for missing glyphs (drawn by `luna-ui` from a built-in 3 × 5 digit font), per-glyph transforms (rich-text effects), soft-hyphen hyphenation only (as Godot). Graphite shaping is not supported (no Rust implementation); vertical text orientation is U8c.
 - **Fonts on each target**: Open Sans SemiBold compiled in everywhere (§7). Native: system fallback through fontique. Web: fallback packs fetched with `luna-platform` asset IO on demand when shaping meets a script without a font (`fonts/fallback/manifest.json` → Noto Sans Arabic, Hebrew, Thai, Devanagari, …; optional `noto-cjk` and `noto-emoji` COLRv1 packs, several MB, never in the base bundle); affected paragraphs reshape when a pack arrives. The same packs serve native machines lacking a script. Test fonts (Inter, Noto Sans Hebrew, Noto Sans Thai, Vazirmatn; OFL) are copied from Godot's `tests/data/fonts` into `crates/luna-text/tests/fonts`.
 - **wasm size**: ICU4X dictionary / LSTM data (~3 MB, needed for Thai, Lao, Khmer, Burmese and CJK line breaking) is feature `icu-dictionary`, default on native and opt-in on web.
 
@@ -684,6 +684,10 @@ Critical path (10 tickets): **U3a (or U1) → U3 → U4 → U5 → U12 → U21 �
 | 9 | U30 | — |
 | 10 | U31 | — |
 
+### 13.2 Added after review
+
+Coverage of every Godot UI capability (R10.1) brings four more tickets: U8c (SVG-in-OpenType glyphs via resvg, vertical text orientation; after U8a), U12b (native OS sub-windows on desktop for `embed_subwindows = false`; after U12, touches luna-platform), U27b (Ogg Theora video decoding for the video player, native and wasm; audio decoded to PCM for a future audio module; after U27), U27c (renderer multi-view: any camera rendered into a texture for 3D inside a sub-viewport; after U3b, touches luna-renderer). Only NativeMenu global menus (macOS-only), Graphite shaping (no Rust implementation) and a web AccessKit adapter (none exists) stay out.
+
 ## Godot quirks not copied
 
 | Godot behaviour | luna | Why |
@@ -702,4 +706,4 @@ Critical path (10 tickets): **U3a (or U1) → U3 → U4 → U5 → U12 → U21 �
 
 ## Out of scope (this map)
 
-Native OS sub-windows and `force_native`; NativeMenu global menus; SVG-in-OpenType glyphs; Graphite shaping; vertical text; an AccessKit web adapter (mirrored DOM); 3D scenes inside sub-viewports (needs renderer multi-view); video codecs and audio; editor-only theme contexts; CanvasItem 2D lighting, light masks and y-sort (not UI).
+NativeMenu global menus; Graphite shaping; an AccessKit web adapter (mirrored DOM); audio playback (decoded PCM is handed on, see U27b); editor-only theme contexts; CanvasItem 2D lighting, light masks and y-sort (not UI).

@@ -180,7 +180,7 @@
 - [ ] U20 FoldableContainer 与 FoldableGroup
 - [ ] U21 LineEdit 与 SpinBox
 - [ ] U25 ItemList
-- [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码器不在本地图内）
+- [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c）
 - [ ] U32 RichTextLabel I：文档、BBCode、排版
 - [ ] U36 GraphEdit I：画布、节点、端口
 - [ ] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar）
@@ -197,6 +197,10 @@
 - [ ] U39 FileDialog
 - [ ] U30 CodeEdit I
 - [ ] U31 CodeEdit II
+- [ ] U8c 文本补充：SVG-in-OpenType 彩色字形（resvg）、竖排文本方向
+- [ ] U12b 原生操作系统子窗口（桌面，Window 的 embed_subwindows=false）
+- [ ] U27b 视频解码：VideoStreamPlayer 的 Ogg Theora（Godot 内置格式），原生与 wasm；音轨解码为 PCM 供将来的音频模块使用
+- [ ] U27c 渲染器多视图：把任意相机渲染到纹理，供 SubViewport 显示 3D 场景
 
 ## D. 遗留缺口
 
@@ -223,8 +227,9 @@
 明确不做：
 - [-] 软件光栅化（64 位原子）。设计上是可选层级，"never required"，见 `docs/design/virtual-geometry-runtime.md`。
 - [-] 虚拟几何体流式加载。v1 全部常驻，资产格式保留了以后做流式的可能，同上文档。
-- [-] 原生操作系统子窗口与 NativeMenu 全局菜单。UI 的所有窗口都嵌入引擎画面：平台层只有一个窗口，浏览器没有子窗口，Godot 默认也嵌入，见 `docs/design/ui.md` §6。
-- [-] SVG-in-OpenType 字形、Graphite 整形、竖排文本、AccessKit 网页适配器（镜像 DOM）、视频解码与音频、SubViewport 内渲染 3D 场景（需要渲染器多视图）。不在 UI 地图范围内，见 `docs/design/ui.md` 末节。
+- [-] NativeMenu 全局菜单：只有 macOS 提供，本引擎的目标平台（Linux/Windows 原生、浏览器）没有对应设施；MenuBar 照常嵌入绘制，与 Godot 在这些平台上的行为一致。
+- [-] Graphite 整形：没有 Rust 实现（HarfRust 也不支持），Graphite 字体极少见。
+- [-] AccessKit 网页适配器：AccessKit 没有网页适配器，Godot 在网页上也没有无障碍；网页端用 aria-live 和文本桥（U40）。
 
 ## E. 最终验收
 
