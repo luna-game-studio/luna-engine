@@ -1,0 +1,6 @@
+# luna.core: modules, capabilities, the invoke boundary and docs.
+
+[[entry]]
+id = "ecs.spawn"
+kind = "capability"
+summary = "Creates an entity with the given components and returns its id."

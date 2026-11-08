@@ -77,6 +77,27 @@ pub mod status {
     }
 }
 
+/// Structured docs: entries kept inside each module (`docs/*.toml` beside its crate or its
+/// sidecar manifest) that the engine loads with the module and serves to agents and C. Every
+/// file is a list of `[[entry]]` tables; `docs.schema.json` beside `abi.json` gives every field.
+pub mod docs {
+    /// What an entry documents. `id` is the code id of the thing: a capability id, a component,
+    /// channel, blob or singleton name, `<API table>.<entry>`, a host or C function name, a
+    /// symbol namespace, or a free id for an `operation` (a task-oriented guide).
+    pub const KINDS: [&str; 10] = [
+        "api",
+        "component",
+        "singleton",
+        "channel",
+        "blob",
+        "symbols",
+        "capability",
+        "c_function",
+        "host_function",
+        "operation",
+    ];
+}
+
 /// Log levels for [`log`].
 pub mod level {
     pub const ERROR: u32 = 0;
@@ -812,3 +833,9 @@ macro_rules! luna_module {
         }
     };
 }
+
+/// The doc files of the host functions and the C API, by path under the docs root.
+pub const DOCS: &[(&str, &str)] = &[
+    ("crates/luna-abi/docs/host.toml", include_str!("../docs/host.toml")),
+    ("crates/luna-abi/docs/capi.toml", include_str!("../docs/capi.toml")),
+];
