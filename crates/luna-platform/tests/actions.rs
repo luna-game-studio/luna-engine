@@ -227,7 +227,7 @@ fn gamepad_buttons_press_actions_on_any_gamepad() {
         }],
     );
     assert!(actions.pressed("ui_left"));
-    assert!(actions.pressed("ui_select") == false);
+    assert!(!actions.pressed("ui_select"));
 }
 
 #[test]
