@@ -7,15 +7,18 @@
 //! A module implements [`HotModule`] and calls [`luna_module!`] once; the same source then
 //! builds as a native `cdylib` and for `wasm32-unknown-unknown`.
 
+#[rustfmt::skip]
+mod host;
 mod json;
 
+pub use host::LunaHostV2;
 pub use json::{Capability, Field, Query, System, Term, channel_json, component_json};
 
 /// Returned by `luna_module_abi`; the host refuses modules built against another version.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 /// The wasm import module that provides the host functions.
-pub const HOST_IMPORT_MODULE: &str = "luna_host_v1";
+pub const HOST_IMPORT_MODULE: &str = "luna_host_v2";
 
 /// Names of the functions every hot module exports (native symbol = wasm export).
 pub mod export {
@@ -27,16 +30,45 @@ pub mod export {
     pub const ALLOC: &str = "luna_module_alloc";
 }
 
-/// Status codes: `0` is ok, negative is an error.
+/// The status table shared by host functions, the C API, capability errors and the agent link:
+/// `0` is ok, negative is an error. Functions that return a size return it as a non-negative
+/// value.
 pub mod status {
     pub const OK: i32 = 0;
-    pub const FAILED: i32 = -1;
-    pub const INVALID_ARGS: i32 = -2;
-    pub const NOT_FOUND: i32 = -3;
-    /// The host function is not available in the current call (e.g. `get` inside `run_chunk`).
-    pub const WRONG_PHASE: i32 = -4;
-    /// The module panicked; the host unloads it.
-    pub const PANIC: i32 = -5;
+    /// Bad argument: null pointer, bad UTF-8 or JSON, wrong size, unknown constant.
+    pub const INVALID: i32 = -1;
+    /// The entity, component, channel, blob, module, API or capability does not exist.
+    pub const NOT_FOUND: i32 = -2;
+    /// Not allowed in this thread class or stage (e.g. `get` inside `run_chunk`).
+    pub const WRONG_PHASE: i32 = -3;
+    /// Not granted, or a write to an output or managed component.
+    pub const DENIED: i32 = -4;
+    /// Layout mismatch, access conflict, duplicate id, ordering cycle.
+    pub const CONFLICT: i32 = -5;
+    /// Capacity, fuel, memory or a bound reached.
+    pub const LIMIT: i32 = -6;
+    /// The operation failed for another reason.
+    pub const FAILED: i32 = -7;
+    /// A bug: a panic or trap caught at the boundary. A module returning it is faulted.
+    pub const PANIC: i32 = -8;
+
+    /// Every status as `(code, name)`, in table order.
+    pub const ALL: [(i32, &str); 9] = [
+        (OK, "OK"),
+        (INVALID, "INVALID"),
+        (NOT_FOUND, "NOT_FOUND"),
+        (WRONG_PHASE, "WRONG_PHASE"),
+        (DENIED, "DENIED"),
+        (CONFLICT, "CONFLICT"),
+        (LIMIT, "LIMIT"),
+        (FAILED, "FAILED"),
+        (PANIC, "PANIC"),
+    ];
+
+    /// The status's name, `None` for codes outside the table.
+    pub fn name(code: i32) -> Option<&'static str> {
+        ALL.iter().find(|s| s.0 == code).map(|s| s.1)
+    }
 }
 
 /// Log levels for [`log`].
@@ -48,7 +80,7 @@ pub mod level {
 }
 
 pub type AbiFn = unsafe extern "C" fn() -> u32;
-pub type LoadFn = unsafe extern "C" fn(host: *const LunaHostV1, ctx: u64) -> i32;
+pub type LoadFn = unsafe extern "C" fn(host: *const LunaHostV2, ctx: u64) -> i32;
 pub type UnloadFn = unsafe extern "C" fn() -> i32;
 pub type RunChunkFn = unsafe extern "C" fn(
     system: u32,
@@ -62,84 +94,6 @@ pub type InvokeFn =
     unsafe extern "C" fn(capability: u32, run: u64, args: *const u8, args_len: u32) -> i32;
 pub type AllocFn = unsafe extern "C" fn(size: u32, align: u32) -> *mut u8;
 
-/// The host functions, passed to `luna_module_load` on native targets. On wasm the same
-/// functions are imports from [`HOST_IMPORT_MODULE`], named like the fields.
-#[repr(C)]
-pub struct LunaHostV1 {
-    /// `size_of::<LunaHostV1>()` of the host; functions appended later lie beyond it.
-    pub size: u32,
-    pub log: unsafe extern "C" fn(level: u32, ptr: *const u8, len: u32),
-    /// Load only. Layout descriptor `{name, size, align, fields: [{name, offset, kind, count}]}`.
-    pub register_component:
-        unsafe extern "C" fn(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32,
-    /// Load only. `{name, stage, terms: [{access, component}], with, without, parallel}`.
-    pub register_system:
-        unsafe extern "C" fn(ctx: u64, json: *const u8, len: u32, system: u32) -> i32,
-    /// Load only. The capability descriptor.
-    pub register_capability:
-        unsafe extern "C" fn(ctx: u64, json: *const u8, len: u32, capability: u32) -> i32,
-    /// Deferred spawn; `data` holds the components' bytes back to back in `ids` order.
-    pub spawn: unsafe extern "C" fn(run: u64, ids: *const u32, data: *const u8, count: u32) -> i32,
-    pub despawn: unsafe extern "C" fn(run: u64, entity: u64) -> i32,
-    pub insert: unsafe extern "C" fn(
-        run: u64,
-        entity: u64,
-        component: u32,
-        ptr: *const u8,
-        len: u32,
-    ) -> i32,
-    pub remove: unsafe extern "C" fn(run: u64, entity: u64, component: u32) -> i32,
-    /// Invoke only. Copies a component out of the World.
-    pub get:
-        unsafe extern "C" fn(run: u64, entity: u64, component: u32, dst: *mut u8, len: u32) -> i32,
-    /// Load and invoke.
-    pub component_id:
-        unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
-    /// Invoke only. The capability's JSON result.
-    pub set_result: unsafe extern "C" fn(run: u64, json: *const u8, len: u32) -> i32,
-    /// Invoke only. Runs the query `{terms, with, without}` now and calls
-    /// `luna_module_run_chunk(system, ..)` for each matching chunk, one after another.
-    pub query: unsafe extern "C" fn(run: u64, json: *const u8, len: u32, system: u32) -> i32,
-    /// Load only. `{record: <layout descriptor>, capacity, payload_bytes}`; registering the same
-    /// record layout again returns the existing channel.
-    pub register_channel:
-        unsafe extern "C" fn(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32,
-    /// Load and invoke. A channel by its record's name.
-    pub channel_id:
-        unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
-    /// Run chunk and invoke. Deferred like `insert`; events sent from the chunks of one system
-    /// are appended in chunk order.
-    pub events_send: unsafe extern "C" fn(
-        run: u64,
-        channel: u32,
-        record: *const u8,
-        record_len: u32,
-        payload: *const u8,
-        payload_len: u32,
-    ) -> i32,
-    /// Invoke only. Packs the events from sequence number `since` on (from the oldest kept event
-    /// if older ones were dropped) as described by [`unpack_events`] and returns the packed size.
-    /// Copies them to `dst` and writes the next unread sequence number to `out_next` only if the
-    /// packed size fits in `cap`.
-    pub events_read: unsafe extern "C" fn(
-        run: u64,
-        channel: u32,
-        since: u64,
-        dst: *mut u8,
-        cap: u32,
-        out_next: *mut u64,
-    ) -> i32,
-    /// Load and invoke. Registers a blob name, or finds it.
-    pub blob_id: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
-    /// Invoke only. Returns the length of the entity's blob and copies it to `dst` if it fits in
-    /// `cap`; `NOT_FOUND` if the entity holds no such blob.
-    pub blob_get:
-        unsafe extern "C" fn(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32,
-    /// Run chunk and invoke. Deferred like `insert`.
-    pub blob_set:
-        unsafe extern "C" fn(run: u64, entity: u64, blob: u32, ptr: *const u8, len: u32) -> i32,
-}
-
 /// What a hot module implements. A hot module keeps no state of its own: everything lives in
 /// the World, so the functions take no `self`.
 pub trait HotModule {
@@ -150,7 +104,7 @@ pub trait HotModule {
     /// Processes one chunk of the rows matched by the system registered with id `system`.
     fn run_chunk(system: u32, chunk: Chunk<'_>) -> Result<(), i32>;
     /// Runs the capability registered with id `capability`; report the result with
-    /// [`Host::set_result`]. Return [`status::INVALID_ARGS`] for bad arguments.
+    /// [`Host::set_result`]. Return [`status::INVALID`] for bad arguments.
     fn invoke(capability: u32, host: Host, args: &str) -> Result<(), i32>;
 }
 
@@ -159,55 +113,15 @@ pub trait HotModule {
 #[derive(Clone, Copy, Debug)]
 pub struct Host(u64);
 
-#[cfg(target_arch = "wasm32")]
-mod imports {
-    #[link(wasm_import_module = "luna_host_v1")]
-    unsafe extern "C" {
-        pub fn log(level: u32, ptr: *const u8, len: u32);
-        pub fn register_component(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn register_system(ctx: u64, json: *const u8, len: u32, system: u32) -> i32;
-        pub fn register_capability(ctx: u64, json: *const u8, len: u32, capability: u32) -> i32;
-        pub fn spawn(run: u64, ids: *const u32, data: *const u8, count: u32) -> i32;
-        pub fn despawn(run: u64, entity: u64) -> i32;
-        pub fn insert(run: u64, entity: u64, component: u32, ptr: *const u8, len: u32) -> i32;
-        pub fn remove(run: u64, entity: u64, component: u32) -> i32;
-        pub fn get(run: u64, entity: u64, component: u32, dst: *mut u8, len: u32) -> i32;
-        pub fn component_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn set_result(run: u64, json: *const u8, len: u32) -> i32;
-        pub fn query(run: u64, json: *const u8, len: u32, system: u32) -> i32;
-        pub fn register_channel(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn channel_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn events_send(
-            run: u64,
-            channel: u32,
-            record: *const u8,
-            record_len: u32,
-            payload: *const u8,
-            payload_len: u32,
-        ) -> i32;
-        pub fn events_read(
-            run: u64,
-            channel: u32,
-            since: u64,
-            dst: *mut u8,
-            cap: u32,
-            out_next: *mut u64,
-        ) -> i32;
-        pub fn blob_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
-        pub fn blob_get(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32;
-        pub fn blob_set(run: u64, entity: u64, blob: u32, ptr: *const u8, len: u32) -> i32;
-    }
-}
-
 #[cfg(not(target_arch = "wasm32"))]
-static HOST_TABLE: std::sync::atomic::AtomicPtr<LunaHostV1> =
+static HOST_TABLE: std::sync::atomic::AtomicPtr<LunaHostV2> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 /// Calls a host function: through the table stored at load natively, through imports on wasm.
 macro_rules! host {
     ($f:ident($($a:expr),*)) => {{
         #[cfg(target_arch = "wasm32")]
-        let r = unsafe { imports::$f($($a),*) };
+        let r = unsafe { host::imports::$f($($a),*) };
         #[cfg(not(target_arch = "wasm32"))]
         let r = unsafe {
             let t = HOST_TABLE.load(std::sync::atomic::Ordering::Acquire);
@@ -542,7 +456,7 @@ pub mod rt {
 
     /// # Safety
     /// `host` must point to a host table that outlives the module (null on wasm).
-    pub unsafe fn load<M: HotModule>(host: *const LunaHostV1, ctx: u64) -> i32 {
+    pub unsafe fn load<M: HotModule>(host: *const LunaHostV2, ctx: u64) -> i32 {
         #[cfg(not(target_arch = "wasm32"))]
         HOST_TABLE.store(host as *mut _, std::sync::atomic::Ordering::Release);
         #[cfg(target_arch = "wasm32")]
@@ -597,7 +511,7 @@ pub mod rt {
             // Copied because on wasm the bytes live in the alloc scratch buffer, which host
             // calls made during the invoke (e.g. `query`) reuse.
             let args = unsafe { slice(args, args_len as usize) }.to_vec();
-            let args = String::from_utf8(args).map_err(|_| status::INVALID_ARGS)?;
+            let args = String::from_utf8(args).map_err(|_| status::INVALID)?;
             M::invoke(capability, Host(run), &args)
         })
     }
@@ -639,7 +553,7 @@ macro_rules! luna_module {
         /// Called by the host only.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn luna_module_load(
-            host: *const $crate::LunaHostV1,
+            host: *const $crate::LunaHostV2,
             ctx: u64,
         ) -> i32 {
             unsafe { $crate::rt::load::<$m>(host, ctx) }

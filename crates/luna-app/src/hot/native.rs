@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use luna_abi::{AbiFn, InvokeFn, LoadFn, LunaHostV1, RunChunkFn, UnloadFn, export, status};
+use luna_abi::{AbiFn, InvokeFn, LoadFn, LunaHostV2, RunChunkFn, UnloadFn, export, status};
 use luna_ecs::{Entity, QueryState, RawChunk, World};
 use rayon::prelude::*;
 
@@ -64,10 +64,7 @@ impl Library {
             let lib = libloading::Library::new(shadow).map_err(e)?;
             let abi = (*lib.get::<AbiFn>(export::ABI).map_err(e)?)();
             if abi != luna_abi::ABI_VERSION {
-                return Err(format!(
-                    "built for hot module ABI {abi}, the engine speaks {}",
-                    luna_abi::ABI_VERSION
-                ));
+                return Err(super::wrong_abi(abi));
             }
             Ok((
                 *lib.get::<LoadFn>(export::LOAD).map_err(e)?,
@@ -182,8 +179,8 @@ pub(crate) fn parallel_chunks(
     (results.into_iter().flat_map(|r| r.0).collect(), status)
 }
 
-static HOST: LunaHostV1 = LunaHostV1 {
-    size: size_of::<LunaHostV1>() as u32,
+static HOST: LunaHostV2 = LunaHostV2 {
+    size: size_of::<LunaHostV2>() as u32,
     log: host_log,
     register_component: host_register_component,
     register_system: host_register_system,
@@ -311,7 +308,7 @@ unsafe extern "C" fn host_get(
             unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), dst, b.len()) };
             status::OK
         }
-        Ok(_) => status::INVALID_ARGS,
+        Ok(_) => status::INVALID,
         Err(e) => e,
     })
 }
@@ -372,7 +369,7 @@ unsafe extern "C" fn host_events_send(
 
 /// Copies `src` to `dst` if it fits in `cap`; returns its length either way.
 fn copy_out(src: &[u8], dst: *mut u8, cap: u32) -> Result<i32, i32> {
-    let len = i32::try_from(src.len()).map_err(|_| status::FAILED)?;
+    let len = i32::try_from(src.len()).map_err(|_| status::LIMIT)?;
     if src.len() <= cap as usize {
         // SAFETY: `dst` points to `cap` writable bytes the module owns.
         unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len()) };

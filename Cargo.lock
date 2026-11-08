@@ -1784,6 +1784,9 @@ dependencies = [
 [[package]]
 name = "luna-abi"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "luna-agent-link"
