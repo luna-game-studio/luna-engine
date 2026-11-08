@@ -29,7 +29,10 @@ fn cyclic_fallbacks_are_rejected() {
     db.set_fallbacks(a, &[b]).unwrap();
     db.set_fallbacks(b, &[c]).unwrap();
     assert_eq!(db.set_fallbacks(c, &[a]), Err(FontError::CyclicFallback));
-    assert!(db.fallbacks(c).is_empty(), "a rejected list leaves the old one");
+    assert!(
+        db.fallbacks(c).is_empty(),
+        "a rejected list leaves the old one"
+    );
 }
 
 #[wasm_bindgen_test(unsupported = test)]
@@ -44,7 +47,12 @@ fn graphemes_missing_from_the_font_use_the_first_fallback_that_has_them() {
     let shaped = p.shape(&db);
     let fonts: Vec<_> = shaped.glyphs.iter().map(|g| g.font).collect();
     assert_eq!(fonts, vec![Some(inter), Some(hebrew)]);
-    assert!(shaped.glyphs.iter().all(|g| g.flags.contains(GlyphFlags::VALID)));
+    assert!(
+        shaped
+            .glyphs
+            .iter()
+            .all(|g| g.flags.contains(GlyphFlags::VALID))
+    );
 }
 
 #[wasm_bindgen_test(unsupported = test)]
@@ -54,10 +62,19 @@ fn characters_no_font_has_become_hex_boxes() {
     let mut p = Paragraph::new();
     p.add_text("\u{4416}\u{e9}", TextStyle::new(hebrew, 30.0));
     let shaped = p.shape(&db);
-    let boxes: Vec<_> = shaped.glyphs.iter().map(|g| (g.font, g.id, g.advance)).collect();
+    let boxes: Vec<_> = shaped
+        .glyphs
+        .iter()
+        .map(|g| (g.font, g.id, g.advance))
+        .collect();
     // Box width (4 + 3w + (w - 1) + 1) × round(size / 15), w = 2 columns for 4 digits, 1 for 2.
     assert_eq!(boxes, vec![(None, 0x4416, 24.0), (None, 0xe9, 16.0)]);
-    assert!(shaped.glyphs.iter().all(|g| !g.flags.contains(GlyphFlags::VALID)));
+    assert!(
+        shaped
+            .glyphs
+            .iter()
+            .all(|g| !g.flags.contains(GlyphFlags::VALID))
+    );
     // Boxes are 15 × round(size / 15) tall: 85% above the baseline.
     assert_eq!((shaped.ascent, shaped.descent), (25.5, 4.5));
 }

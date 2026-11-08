@@ -5,13 +5,13 @@ use std::ops::{BitOr, BitOrAssign, Range};
 use std::sync::{Arc, LazyLock};
 
 use fontique::{Blob, Synthesis};
+use parlance::{FontFeature, FontVariation, Language, Tag};
 use parley_engine::itemize::{Item, Segment};
 use parley_engine::shape::CharCluster;
 use parley_engine::{
-    AnalysisOptions, Analysis, Analyzer, FontData, FontInstance, FontInstanceRef, FontSelector,
+    Analysis, AnalysisOptions, Analyzer, FontData, FontInstance, FontInstanceRef, FontSelector,
     ShapeOptions, ShapedText as EngineText, Shaper,
 };
-use parlance::{FontFeature, FontVariation, Language, Tag};
 
 use crate::fonts::{FontDb, FontId, Source};
 
@@ -212,7 +212,6 @@ impl Paragraph {
     }
 }
 
-
 /// How a character is shaped.
 #[derive(Copy, Clone, Debug, PartialEq)]
 enum Kind {
@@ -395,7 +394,13 @@ fn ignorable(c: char) -> bool {
 
 /// Godot's hex code box size for a missing character at a font size.
 fn hex_box_size(size: f32, code: u32) -> [f32; 2] {
-    let w = if code <= 0xFF { 1.0 } else if code <= 0xFFFF { 2.0 } else { 3.0 };
+    let w = if code <= 0xFF {
+        1.0
+    } else if code <= 0xFFFF {
+        2.0
+    } else {
+        3.0
+    };
     let sz = (size / 15.0).round().max(1.0);
     [(4.0 + 3.0 * w + (w - 1.0) + 1.0) * sz, 15.0 * sz]
 }
@@ -417,8 +422,8 @@ fn convert(
     for (run_index, run) in engine.runs().iter().enumerate() {
         let slice = engine.run_slice(run_index as u32);
         let first_char = run.range.char_range.start;
-        let script = (scripts.iter().find(|(r, _)| r.contains(&first_char)))
-            .map_or(*b"Zyyy", |(_, s)| *s);
+        let script =
+            (scripts.iter().find(|(r, _)| r.contains(&first_char))).map_or(*b"Zyyy", |(_, s)| *s);
         let mut clusters = Vec::new();
         // Rounding remainder carried between glyphs, as Godot keeps it.
         let mut remainder = 0.0;
@@ -452,7 +457,11 @@ fn convert(
                 }
                 (Kind::Missing, _) => {
                     for &c in &chars[range.start as usize..range.end as usize] {
-                        let advance = if ignorable(c) { 0.0 } else { hex_box_size(choice.size, c as u32)[0] };
+                        let advance = if ignorable(c) {
+                            0.0
+                        } else {
+                            hex_box_size(choice.size, c as u32)[0]
+                        };
                         glyphs.push(glyph(None, c as u32, advance, [0.0; 2]));
                     }
                 }
@@ -548,7 +557,8 @@ fn convert(
                 if rtl {
                     cluster[0].flags |= GlyphFlags::RTL;
                 }
-                let text = &chars[cluster[0].cluster.start as usize..cluster[0].cluster.end as usize];
+                let text =
+                    &chars[cluster[0].cluster.start as usize..cluster[0].cluster.end as usize];
                 let blank = text.iter().all(|&c| ignorable(c) || c.is_whitespace());
                 if cluster[0].font.is_some() && (blank || cluster.iter().all(|g| g.id != 0)) {
                     cluster[0].flags |= GlyphFlags::VALID;
@@ -567,7 +577,8 @@ fn convert(
 fn apply_font(db: &FontDb, font: FontId, size: f32, glyphs: &mut [Glyph], remainder: &mut f32) {
     let settings = db.settings(font);
     let extra = settings.embolden * size / 64.0;
-    let subpixel = size <= SUBPIXEL_MAX_SIZE || db.bitmap(font).is_some_and(|b| b.size as f32 != size);
+    let subpixel =
+        size <= SUBPIXEL_MAX_SIZE || db.bitmap(font).is_some_and(|b| b.size as f32 != size);
     let baseline = if settings.baseline_offset != 0.0 {
         let m = db.face_metrics(font, size);
         settings.baseline_offset * (m.ascent + m.descent)
@@ -589,7 +600,10 @@ fn apply_font(db: &FontDb, font: FontId, size: f32, glyphs: &mut [Glyph], remain
 
 /// Extra glyph and space spacing on every glyph but the paragraph's last with an advance.
 fn apply_spacing(db: &FontDb, chars: &[char], runs: &mut [(Run, Vec<Vec<Glyph>>)]) {
-    let mut glyphs: Vec<&mut Glyph> = runs.iter_mut().flat_map(|(_, c)| c.iter_mut().flatten()).collect();
+    let mut glyphs: Vec<&mut Glyph> = runs
+        .iter_mut()
+        .flat_map(|(_, c)| c.iter_mut().flatten())
+        .collect();
     if let Some(last) = glyphs.iter().rposition(|g| g.advance != 0.0) {
         glyphs.truncate(last);
     }

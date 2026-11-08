@@ -15,10 +15,13 @@ fn changing_a_font_reshapes_paragraphs_using_it() {
     let plain = p.shape(&db).glyphs[0].advance;
     assert!(!p.is_stale(&db));
 
-    db.set_settings(inter, FontSettings {
-        embolden: 1.0,
-        ..Default::default()
-    });
+    db.set_settings(
+        inter,
+        FontSettings {
+            embolden: 1.0,
+            ..Default::default()
+        },
+    );
     assert!(p.is_stale(&db));
     assert_eq!(p.shape(&db).glyphs[0].advance, plain + 0.25);
     assert!(!p.is_stale(&db));

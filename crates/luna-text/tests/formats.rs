@@ -13,9 +13,21 @@ fn load_one(bytes: &[u8]) -> (FontDb, luna_text::FontId) {
 #[wasm_bindgen_test(unsupported = test)]
 fn truetype_opentype_and_woff_load_the_same_glyphs() {
     for (name, bytes, family) in [
-        ("ttf", &include_bytes!("fonts/inter_subset.ttf")[..], "Inter"),
-        ("otf", &include_bytes!("fonts/inter_subset.otf")[..], "Inter Subset"),
-        ("woff", &include_bytes!("fonts/inter_subset.woff")[..], "Inter"),
+        (
+            "ttf",
+            &include_bytes!("fonts/inter_subset.ttf")[..],
+            "Inter",
+        ),
+        (
+            "otf",
+            &include_bytes!("fonts/inter_subset.otf")[..],
+            "Inter Subset",
+        ),
+        (
+            "woff",
+            &include_bytes!("fonts/inter_subset.woff")[..],
+            "Inter",
+        ),
     ] {
         let (db, font) = load_one(bytes);
         assert_eq!(db.info(font).family, family, "{name}");

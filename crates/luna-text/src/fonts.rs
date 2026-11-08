@@ -149,7 +149,9 @@ impl FontDb {
                 stretch: 100,
                 ..Default::default()
             };
-            return Ok(vec![self.push(Face::new(Source::Bitmap(Arc::new(font)), info))]);
+            return Ok(vec![
+                self.push(Face::new(Source::Bitmap(Arc::new(font)), info)),
+            ]);
         }
         let sfnt = match bytes.get(..4) {
             Some(b"wOF2") => wuff::decompress_woff2(&bytes).map_err(woff_error)?,

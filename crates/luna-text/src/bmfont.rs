@@ -97,8 +97,10 @@ fn parse_text(text: &str, font: &mut BitmapFont, line_height: &mut f32) {
                 );
             }
             "kerning" => {
-                font.kerning
-                    .insert((int("first") as u32, int("second") as u32), int("amount") as f32);
+                font.kerning.insert(
+                    (int("first") as u32, int("second") as u32),
+                    int("amount") as f32,
+                );
             }
             _ => {}
         }
@@ -128,10 +130,16 @@ fn parse_keys(mut rest: &str) -> HashMap<String, String> {
     keys
 }
 
-fn parse_binary(bytes: &[u8], font: &mut BitmapFont, line_height: &mut f32) -> Result<(), FontError> {
+fn parse_binary(
+    bytes: &[u8],
+    font: &mut BitmapFont,
+    line_height: &mut f32,
+) -> Result<(), FontError> {
     let bad = || FontError::Malformed("truncated BMFont block".into());
     if bytes.get(3) != Some(&3) {
-        return Err(FontError::Malformed("unsupported BMFont binary version".into()));
+        return Err(FontError::Malformed(
+            "unsupported BMFont binary version".into(),
+        ));
     }
     let u16_at = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
     let u32_at = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
@@ -165,7 +173,7 @@ fn parse_binary(bytes: &[u8], font: &mut BitmapFont, line_height: &mut f32) -> R
                     .collect();
             }
             4 => {
-                for c in block.chunks_exact(20) {
+                for c in block.as_chunks::<20>().0 {
                     let i16_at = |i: usize| u16_at(c, i) as i16 as f32;
                     let (w, h) = (i16_at(8), i16_at(10));
                     let advance = i16_at(16);
@@ -181,7 +189,7 @@ fn parse_binary(bytes: &[u8], font: &mut BitmapFont, line_height: &mut f32) -> R
                 }
             }
             5 => {
-                for k in block.chunks_exact(10) {
+                for k in block.as_chunks::<10>().0 {
                     font.kerning
                         .insert((u32_at(k, 0), u32_at(k, 4)), u16_at(k, 8) as i16 as f32);
                 }
