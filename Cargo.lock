@@ -1937,6 +1937,8 @@ dependencies = [
  "etagere",
  "fdsm",
  "fontique",
+ "icu_normalizer",
+ "icu_properties",
  "image",
  "nalgebra",
  "parlance",

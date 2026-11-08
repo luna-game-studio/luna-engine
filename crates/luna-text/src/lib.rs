@@ -5,6 +5,7 @@ mod bmfont;
 mod fonts;
 mod raster;
 mod shape;
+mod strings;
 
 pub use atlas::{AtlasGlyph, AtlasKind, AtlasPage, DirtyRect, GlyphAtlas};
 pub use bmfont::{BitmapFont, BitmapGlyph};
@@ -14,3 +15,4 @@ pub use raster::{
     subpixel_bins, subpixel_position,
 };
 pub use shape::{Glyph, GlyphFlags, Paragraph, Run, ShapedText, TextStyle};
+pub use strings::{is_valid_identifier, is_valid_letter, strip_diacritics};
