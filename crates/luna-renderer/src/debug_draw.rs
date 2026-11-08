@@ -1,21 +1,61 @@
 //! The debug draw overlay: world-space lines, triangles, text and retained triangle batches,
 //! drawn over the lit frame and depth tested against the scene (or not).
 //!
-//! [`DebugDraw`] is a World resource. Lines, triangles, text and batch draws are immediate: the
-//! render system draws them with the next frame and then clears them, so callers add them every
-//! frame. Batches stay until destroyed. An empty overlay adds nothing to the frame.
+//! The overlay is World data. A [`LineSet`] entity holds lines, triangles, text and draws of
+//! [`DebugBatch`] entities in blobs, drawn every frame until changed or despawned; a
+//! [`DebugBatch`] holds triangles in local space. [`DebugDraw`] builds sets in Rust. Without
+//! line sets the frame has no overlay pass.
+
+use std::collections::HashMap;
 
 use glam::{Mat4, Vec3};
+use luna_ecs::{BlobId, Entity, World, component};
+use luna_platform::log;
 use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
+use crate::assets::Logs;
 use crate::bindless::{Binder, Layout};
 use crate::gpu::{GpuBuffer, LIGHTING_KINDS, OUTPUT_FORMAT, Variants, compute};
 use crate::shaders;
 
-/// A batch made with [`DebugDraw::create_batch`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DebugBatchId(u32);
+/// Blob of a [`LineSet`]: line vertex pairs, 16 bytes per vertex (little-endian `f32` x, y, z,
+/// then sRGB RGBA8).
+pub const LINES_BLOB: &str = "luna-renderer::lines";
+/// Blob of a [`LineSet`]: triangle vertex triples, laid out as [`LINES_BLOB`]. Counter clockwise
+/// is the front; both sides are drawn, shaded flat by their facing.
+pub const TRIANGLES_BLOB: &str = "luna-renderer::triangles";
+/// Blob of a [`LineSet`]: camera-facing text, records of little-endian `f32` x, y, z (the lower
+/// left corner), RGBA8, `f32` height in meters, `u32` byte length, then the UTF-8 bytes padded
+/// to 4. Characters outside printable ASCII show as `?`.
+pub const TEXT_BLOB: &str = "luna-renderer::text";
+/// Blob of a [`LineSet`]: draws of [`DebugBatch`] entities, 80 bytes each: little-endian `u64`
+/// entity bits, 16 `f32` of the column-major `world_from_local` matrix, RGBA8 multiplied into
+/// the vertex colors, `u32` flags ([`DebugCull`] in bits 0 and 1, wireframe in bit 2).
+pub const BATCH_DRAWS_BLOB: &str = "luna-renderer::batch_draws";
+/// Blob of a [`DebugBatch`]: its vertices in local space, laid out as [`LINES_BLOB`].
+pub const BATCH_VERTICES_BLOB: &str = "luna-renderer::batch_vertices";
+/// Blob of a [`DebugBatch`]: little-endian `u32` indices into its vertices, three per triangle.
+pub const BATCH_INDICES_BLOB: &str = "luna-renderer::batch_indices";
+
+component! {
+    /// Debug geometry drawn over the lit frame every frame until it changes or the entity is
+    /// despawned: the entity's [`LINES_BLOB`], [`TRIANGLES_BLOB`], [`TEXT_BLOB`] and
+    /// [`BATCH_DRAWS_BLOB`]. Colors are sRGB RGBA8, alpha blended. `depth_test` hides what is
+    /// behind the scene; `cast_shadow` makes its triangles and batch draws cast a shadow from the
+    /// first directional light onto the scene (its lines cast none and are not drawn).
+    pub struct LineSet {
+        pub depth_test: bool,
+        pub cast_shadow: bool,
+    }
+}
+
+component! {
+    /// Triangles kept for the batch draws of line sets: [`BATCH_VERTICES_BLOB`] and [`BATCH_INDICES_BLOB`].
+    /// A batch with an index past its vertices or a count that is not a multiple of 3 is not
+    /// drawn. Despawning it frees it.
+    pub struct DebugBatch {}
+}
 
 /// A vertex of a batch, in the batch's local space; `color` is sRGB RGBA8.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -53,6 +93,21 @@ fn position(p: Packed) -> Vec3 {
     )
 }
 
+/// Little-endian `u32` words of `bytes` (a cut off word is dropped).
+pub(crate) fn words(bytes: &[u8]) -> Vec<u32> {
+    let chunks = bytes.as_chunks::<4>().0;
+    chunks.iter().map(|w| u32::from_le_bytes(*w)).collect()
+}
+
+fn le_bytes(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+/// Whole vertices of a vertex blob.
+fn read_vertices(bytes: &[u8]) -> Vec<Packed> {
+    words(bytes).as_chunks::<4>().0.to_vec()
+}
+
 struct Text {
     position: Vec3,
     text: String,
@@ -63,7 +118,7 @@ struct Text {
 
 #[derive(Clone, Copy)]
 struct BatchDraw {
-    id: DebugBatchId,
+    batch: Entity,
     world_from_local: Mat4,
     color: [u8; 4],
     cull: DebugCull,
@@ -72,19 +127,59 @@ struct BatchDraw {
     cast_shadow: bool,
 }
 
-struct Batch {
-    vertices: Vec<Packed>,
-    triangles: Vec<u32>,
-    /// The triangles' edges, two indices each, for wireframe draws.
-    lines: Vec<u32>,
-    /// Local space bounds of the vertices: min, max.
-    bounds: [Vec3; 2],
+/// Blob ids of the overlay.
+#[derive(Clone, Copy)]
+struct Blobs {
+    lines: BlobId,
+    triangles: BlobId,
+    text: BlobId,
+    draws: BlobId,
+    vertices: BlobId,
+    indices: BlobId,
 }
 
-/// Debug geometry for the next frame. Colors are sRGB RGBA8, alpha blended in sRGB-encoded
-/// values; triangles are flat shaded by their facing, lines and text are not.
-/// Depth-tested items are hidden behind the scene. Triangles and batch draws can also cast a
-/// shadow from the first directional light onto the scene.
+impl Blobs {
+    fn new(world: &mut World) -> Self {
+        Blobs {
+            lines: world.register_blob(LINES_BLOB),
+            triangles: world.register_blob(TRIANGLES_BLOB),
+            text: world.register_blob(TEXT_BLOB),
+            draws: world.register_blob(BATCH_DRAWS_BLOB),
+            vertices: world.register_blob(BATCH_VERTICES_BLOB),
+            indices: world.register_blob(BATCH_INDICES_BLOB),
+        }
+    }
+}
+
+/// Spawns a [`DebugBatch`] keeping triangles `indices[3 i..3 i + 3]` of `vertices`. Panics when
+/// an index names no vertex or the index count is not a multiple of 3.
+pub fn spawn_debug_batch(
+    world: &mut World,
+    vertices: &[DebugDrawVertex],
+    indices: &[u32],
+) -> Entity {
+    assert!(
+        indices.len().is_multiple_of(3),
+        "{} indices are no whole triangles",
+        indices.len()
+    );
+    if let Some(&bad) = indices.iter().find(|&&i| i as usize >= vertices.len()) {
+        panic!("index {bad} of a batch with {} vertices", vertices.len());
+    }
+    let b = Blobs::new(world);
+    let e = world.spawn((DebugBatch {},));
+    let packed: Vec<u32> = vertices
+        .iter()
+        .flat_map(|v| pack(v.position, v.color))
+        .collect();
+    world.set_blob(e, b.vertices, le_bytes(&packed));
+    world.set_blob(e, b.indices, le_bytes(indices));
+    e
+}
+
+/// Debug geometry built in Rust and written into [`LineSet`] entities with
+/// [`write`](Self::write), one set per depth test and shadow mode in use. Colors are sRGB
+/// RGBA8.
 #[derive(Default)]
 pub struct DebugDraw {
     /// Vertex pairs, without and with depth test.
@@ -93,14 +188,12 @@ pub struct DebugDraw {
     triangles: [Vec<Packed>; 4],
     texts: Vec<Text>,
     draws: Vec<BatchDraw>,
-    /// Ids are never reused; a destroyed batch leaves `None`.
-    batches: Vec<Option<Batch>>,
-    live_batches: usize,
-    /// Changes whenever a batch is created or destroyed.
-    generation: u64,
-    /// Counts `clear` calls: the frames a consumer took.
-    cleared: u64,
 }
+
+/// The modes of the line sets [`DebugDraw::write`] fills, in order: (depth test, cast shadow).
+const MODES: [(bool, bool); 4] = [(false, false), (true, false), (false, true), (true, true)];
+
+const CULLS: [DebugCull; 3] = [DebugCull::None, DebugCull::Back, DebugCull::Front];
 
 impl DebugDraw {
     pub fn line(&mut self, from: Vec3, to: Vec3, color: [u8; 4], depth_test: bool) {
@@ -150,53 +243,11 @@ impl DebugDraw {
         });
     }
 
-    /// Keeps triangles `indices[3 i..3 i + 3]` of `vertices` until destroyed. Panics when an
-    /// index names no vertex or the index count is not a multiple of 3.
-    pub fn create_batch(&mut self, vertices: &[DebugDrawVertex], indices: &[u32]) -> DebugBatchId {
-        assert!(
-            indices.len().is_multiple_of(3),
-            "{} indices are no whole triangles",
-            indices.len()
-        );
-        if let Some(&bad) = indices.iter().find(|&&i| i as usize >= vertices.len()) {
-            panic!("index {bad} of a batch with {} vertices", vertices.len());
-        }
-        let lines = indices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|&[a, b, c]| [a, b, b, c, c, a])
-            .collect();
-        let bounds = vertices.iter().fold(
-            [Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)],
-            |[min, max], v| [min.min(v.position), max.max(v.position)],
-        );
-        self.batches.push(Some(Batch {
-            vertices: vertices.iter().map(|v| pack(v.position, v.color)).collect(),
-            triangles: indices.to_vec(),
-            lines,
-            bounds,
-        }));
-        self.live_batches += 1;
-        self.generation += 1;
-        DebugBatchId(self.batches.len() as u32 - 1)
-    }
-
-    /// Frees a batch; drawing it afterwards draws nothing.
-    pub fn destroy_batch(&mut self, id: DebugBatchId) {
-        if let Some(slot) = self.batches.get_mut(id.0 as usize)
-            && slot.take().is_some()
-        {
-            self.live_batches -= 1;
-            self.generation += 1;
-        }
-    }
-
-    /// Draws a batch this frame, placed by `world_from_local`, its vertex colors multiplied by
-    /// `color`; `wireframe` draws the triangles' edges.
+    /// Draws [`DebugBatch`] entity `batch` placed by `world_from_local`, its vertex colors
+    /// multiplied by `color`; `wireframe` draws the triangles' edges.
     pub fn draw_batch(
         &mut self,
-        id: DebugBatchId,
+        batch: Entity,
         world_from_local: Mat4,
         color: [u8; 4],
         cull: DebugCull,
@@ -204,7 +255,7 @@ impl DebugDraw {
         depth_test: bool,
     ) {
         self.draws.push(BatchDraw {
-            id,
+            batch,
             world_from_local,
             color,
             cull,
@@ -218,43 +269,23 @@ impl DebugDraw {
     /// light onto the scene (a wireframe draw casts the shadow of its edges).
     pub fn draw_batch_casting_shadow(
         &mut self,
-        id: DebugBatchId,
+        batch: Entity,
         world_from_local: Mat4,
         color: [u8; 4],
         cull: DebugCull,
         wireframe: bool,
         depth_test: bool,
     ) {
-        self.draw_batch(id, world_from_local, color, cull, wireframe, depth_test);
+        self.draw_batch(batch, world_from_local, color, cull, wireframe, depth_test);
         self.draws.last_mut().unwrap().cast_shadow = true;
     }
 
-    /// Drops this frame's lines, triangles, text and batch draws; batches stay.
-    pub fn clear(&mut self) {
-        self.lines.iter_mut().for_each(Vec::clear);
-        self.triangles.iter_mut().for_each(Vec::clear);
-        self.texts.clear();
-        self.draws.clear();
-        self.cleared += 1;
-    }
-
-    /// How often `clear` ran. A producer that sees it unchanged since its last frame knows
-    /// nothing consumed that frame and can stop adding items.
-    pub fn cleared(&self) -> u64 {
-        self.cleared
-    }
-
-    /// True when the next frame has nothing to draw.
+    /// True when there is nothing to draw.
     pub fn is_empty(&self) -> bool {
         self.lines.iter().all(Vec::is_empty)
             && self.triangles.iter().all(Vec::is_empty)
             && self.texts.is_empty()
             && self.draws.is_empty()
-    }
-
-    /// Batches that exist (drawn this frame or not).
-    pub fn batch_count(&self) -> usize {
-        self.live_batches
     }
 
     pub fn lines(&self) -> usize {
@@ -273,12 +304,123 @@ impl DebugDraw {
         self.draws.len()
     }
 
-    /// Triangles and batch draws this frame that cast a shadow.
+    /// Triangles and batch draws that cast a shadow.
     pub fn shadow_casters(&self) -> usize {
         let triangles = (self.triangles[triangle_list(false, true)].len()
             + self.triangles[triangle_list(true, true)].len())
             / 3;
         triangles + self.draws.iter().filter(|d| d.cast_shadow).count()
+    }
+
+    /// Writes this geometry into the [`LineSet`] entities `sets`, one per mode in use, spawning
+    /// sets as needed and despawning those left over: the overlay then shows exactly this until
+    /// the next write.
+    pub fn write(&self, world: &mut World, sets: &mut Vec<Entity>) {
+        let b = Blobs::new(world);
+        let mut used = 0;
+        for (depth_test, cast_shadow) in MODES {
+            let lines: &[Packed] = match cast_shadow {
+                true => &[],
+                false => &self.lines[depth_test as usize],
+            };
+            let triangles = &self.triangles[triangle_list(depth_test, cast_shadow)];
+            let mut text = vec![];
+            for t in &self.texts {
+                if !cast_shadow && t.depth_test == depth_test {
+                    text.extend(t.position.to_array().map(f32::to_bits));
+                    text.extend([u32::from_le_bytes(t.color), t.height.to_bits()]);
+                    text.push(t.text.len() as u32);
+                    let mut bytes = t.text.as_bytes().to_vec();
+                    bytes.resize(bytes.len().next_multiple_of(4), 0);
+                    text.extend(words(&bytes));
+                }
+            }
+            let mut draws = vec![];
+            for d in &self.draws {
+                if (d.depth_test, d.cast_shadow) == (depth_test, cast_shadow) {
+                    let bits = d.batch.to_bits();
+                    draws.extend([bits as u32, (bits >> 32) as u32]);
+                    draws.extend(d.world_from_local.to_cols_array().map(f32::to_bits));
+                    let cull = CULLS.iter().position(|&c| c == d.cull).unwrap() as u32;
+                    let flags = cull | (d.wireframe as u32) << 2;
+                    draws.extend([u32::from_le_bytes(d.color), flags]);
+                }
+            }
+            if lines.is_empty() && triangles.is_empty() && text.is_empty() && draws.is_empty() {
+                continue;
+            }
+            let set = LineSet {
+                depth_test,
+                cast_shadow,
+            };
+            let e = match sets.get(used) {
+                Some(&e) if world.insert(e, (set,)) => e,
+                _ => world.spawn((set,)),
+            };
+            match sets.get_mut(used) {
+                Some(slot) => *slot = e,
+                None => sets.push(e),
+            }
+            used += 1;
+            let flat = |v: &[Packed]| le_bytes(v.as_flattened());
+            world.set_blob(e, b.lines, flat(lines));
+            world.set_blob(e, b.triangles, flat(triangles));
+            world.set_blob(e, b.text, le_bytes(&text));
+            world.set_blob(e, b.draws, le_bytes(&draws));
+        }
+        for e in sets.drain(used..) {
+            world.despawn(e);
+        }
+    }
+
+    /// Everything the [`LineSet`] entities `sets` draw.
+    pub(crate) fn read(world: &mut World, sets: &[(Entity, LineSet)]) -> Self {
+        let b = Blobs::new(world);
+        let mut d = DebugDraw::default();
+        for &(e, set) in sets {
+            let depth = set.depth_test;
+            let blob = |id| world.blob(e, id).unwrap_or_default();
+            if !set.cast_shadow {
+                let lines = read_vertices(blob(b.lines));
+                d.lines[depth as usize].extend_from_slice(lines.as_chunks::<2>().0.as_flattened());
+            }
+            let triangles = read_vertices(blob(b.triangles));
+            let triangles = triangles.as_chunks::<3>().0.as_flattened();
+            d.triangles[triangle_list(depth, set.cast_shadow)].extend_from_slice(triangles);
+            let text = words(blob(b.text));
+            let mut rest = &text[..];
+            while let [x, y, z, color, height, len, tail @ ..] = rest {
+                let Some((chars, next)) = tail.split_at_checked((*len as usize).div_ceil(4)) else {
+                    break;
+                };
+                let bytes = le_bytes(chars);
+                let [x, y, z, height] = [x, y, z, height].map(|w| f32::from_bits(*w));
+                d.texts.push(Text {
+                    position: Vec3::new(x, y, z),
+                    text: String::from_utf8_lossy(&bytes[..*len as usize]).into_owned(),
+                    color: color.to_le_bytes(),
+                    height,
+                    depth_test: depth,
+                });
+                rest = next;
+            }
+            for w in words(blob(b.draws)).as_chunks::<20>().0 {
+                let Some(batch) = Entity::from_bits(u64::from(w[0]) | u64::from(w[1]) << 32) else {
+                    continue;
+                };
+                let m: [f32; 16] = std::array::from_fn(|i| f32::from_bits(w[2 + i]));
+                d.draws.push(BatchDraw {
+                    batch,
+                    world_from_local: Mat4::from_cols_array(&m),
+                    color: w[18].to_le_bytes(),
+                    cull: CULLS.get(w[19] as usize & 3).copied().unwrap_or_default(),
+                    wireframe: w[19] & 4 != 0,
+                    depth_test: depth,
+                    cast_shadow: set.cast_shadow,
+                });
+            }
+        }
+        d
     }
 }
 
@@ -433,6 +575,43 @@ struct Placed {
     triangles: u32,
     first_line: u32,
     lines: u32,
+    /// Local space bounds of the vertices: min, max.
+    bounds: [Vec3; 2],
+}
+
+/// A batch's data as the pools hold it.
+struct Batch {
+    vertices: Vec<Packed>,
+    triangles: Vec<u32>,
+    /// The triangles' edges, two indices each, for wireframe draws.
+    lines: Vec<u32>,
+}
+
+/// The batch `e` holds, when it is a [`DebugBatch`] with whole triangles of its vertices.
+fn load_batch(world: &World, b: Blobs, e: Entity) -> Option<Batch> {
+    world.get::<DebugBatch>(e)?;
+    let vertices = read_vertices(world.blob(e, b.vertices).unwrap_or_default());
+    let triangles = words(world.blob(e, b.indices).unwrap_or_default());
+    let n = vertices.len();
+    if !triangles.len().is_multiple_of(3) || triangles.iter().any(|&i| i as usize >= n) {
+        log::warn!(
+            "debug batch {} is not drawn: its indices are no whole triangles of its {n} vertices",
+            e.to_bits()
+        );
+        return None;
+    }
+    let lines = edges(&triangles);
+    Some(Batch {
+        vertices,
+        triangles,
+        lines,
+    })
+}
+
+/// Each triangle's three edges, two indices each.
+fn edges(triangles: &[u32]) -> Vec<u32> {
+    let t = triangles.as_chunks::<3>().0;
+    t.iter().flat_map(|&[a, b, c]| [a, b, b, c, c, a]).collect()
 }
 
 /// One draw of the overlay pass.
@@ -513,11 +692,11 @@ pub(crate) struct DebugGpu {
     indices: GpuBuffer,
     items: GpuBuffer,
     immediate: GpuBuffer,
-    /// The batch generation the pools hold.
-    generation: Option<u64>,
-    placed: Vec<Option<Placed>>,
-    /// Pool entries in use, including those of destroyed batches, and those of destroyed
-    /// batches alone: (vertices, indices).
+    /// The change logs of `DebugBatch` and its blobs.
+    logs: Logs,
+    placed: HashMap<Entity, Placed>,
+    /// Pool entries in use, including those of freed batches, and those of freed batches
+    /// alone: (vertices, indices).
     used: (u32, u32),
     dead: (u32, u32),
     /// Batch pool bytes the last `prepare` wrote.
@@ -641,98 +820,131 @@ impl DebugGpu {
             indices: GpuBuffer::new(device, 16, STORAGE)?,
             items: GpuBuffer::new(device, 16, STORAGE)?,
             immediate: GpuBuffer::new(device, 16, STORAGE)?,
-            generation: None,
-            placed: vec![],
+            logs: Logs::default(),
+            placed: HashMap::new(),
             used: (0, 0),
             dead: (0, 0),
             uploaded_batch_bytes: 0,
         })
     }
 
-    /// Brings the batch pools up to date: new batches are appended and destroyed ones only
-    /// forgotten. The pools are written again from scratch, compacted, only when the new batches
-    /// do not fit or destroyed batches take more room than live ones.
-    fn update_pools(&mut self, device: &mut Device, debug: &DebugDraw) -> Result<()> {
-        for (placed, batch) in self.placed.iter_mut().zip(&debug.batches) {
-            if batch.is_none()
-                && let Some(p) = placed.take()
-            {
+    /// Brings the batch pools up to date from the change logs: new and changed batches are
+    /// appended, freed ones only forgotten. The pools are written again from scratch, compacted,
+    /// only when the new batches do not fit or freed batches take more room than live ones.
+    fn update_pools(&mut self, device: &mut Device, world: &mut World) -> Result<()> {
+        let b = Blobs::new(world);
+        let id = world.register::<DebugBatch>();
+        let logged = self.logs.changed(world, |w| {
+            vec![
+                w.track_changes(id),
+                w.track_blob_changes(b.vertices),
+                w.track_blob_changes(b.indices),
+            ]
+        });
+        let changed = logged.unwrap_or_else(|| {
+            let mut all: Vec<Entity> = self.placed.keys().copied().collect();
+            world
+                .query::<(Entity, &DebugBatch)>()
+                .for_each(world, |(e, _)| all.push(e));
+            all.sort_unstable();
+            all.dedup();
+            all
+        });
+        if changed.is_empty() {
+            return Ok(());
+        }
+        for e in &changed {
+            if let Some(p) = self.placed.remove(e) {
                 self.dead.0 += p.vertices;
                 self.dead.1 += p.triangles + p.lines;
             }
         }
-        let new = &debug.batches[self.placed.len()..];
+        let mut new: Vec<(Entity, Batch)> = changed
+            .into_iter()
+            .filter_map(|e| Some((e, load_batch(world, b, e)?)))
+            .collect();
         let (mut vertices, mut indices) = self.used;
-        for b in new.iter().flatten() {
+        for (_, b) in &new {
             vertices += b.vertices.len() as u32;
             indices += (b.triangles.len() + b.lines.len()) as u32;
         }
         let fits = u64::from(vertices) * 16 <= self.vertices.size()
             && u64::from(indices) * 4 <= self.indices.size();
         let mostly_dead = 2 * self.dead.0 > self.used.0 || 2 * self.dead.1 > self.used.1;
-        let (from, mut v, mut i) = if fits && !mostly_dead {
-            (self.placed.len(), self.used.0, self.used.1)
+        let append = fits && !mostly_dead;
+        let (mut v, mut i) = if append {
+            self.used
         } else {
-            self.placed.clear();
+            // Everything again: the kept batches are unchanged in the World.
+            let mut kept: Vec<Entity> = self.placed.drain().map(|(e, _)| e).collect();
+            kept.sort_unstable();
+            let kept = kept.into_iter().filter_map(|e| Some((e, load_batch(world, b, e)?)));
+            new = kept.chain(new).collect();
             self.dead = (0, 0);
-            (0, 0, 0)
+            (0, 0)
         };
         let (first_vertex, first_index) = (v, i);
         let (mut vertex_data, mut index_data): (Vec<Packed>, Vec<u32>) = (vec![], vec![]);
-        for b in &debug.batches[from..] {
-            self.placed.push(b.as_ref().map(|b| {
-                let p = Placed {
-                    base_vertex: v,
-                    vertices: b.vertices.len() as u32,
-                    first_triangle: i,
-                    triangles: b.triangles.len() as u32,
-                    first_line: i + b.triangles.len() as u32,
-                    lines: b.lines.len() as u32,
-                };
-                vertex_data.extend_from_slice(&b.vertices);
-                index_data.extend_from_slice(&b.triangles);
-                index_data.extend_from_slice(&b.lines);
-                v += p.vertices;
-                i += p.triangles + p.lines;
-                p
-            }));
+        for (e, b) in new {
+            let bounds = b.vertices.iter().fold(
+                [Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)],
+                |[min, max], &p| [min.min(position(p)), max.max(position(p))],
+            );
+            let p = Placed {
+                base_vertex: v,
+                vertices: b.vertices.len() as u32,
+                first_triangle: i,
+                triangles: b.triangles.len() as u32,
+                first_line: i + b.triangles.len() as u32,
+                lines: b.lines.len() as u32,
+                bounds,
+            };
+            vertex_data.extend_from_slice(&b.vertices);
+            index_data.extend_from_slice(&b.triangles);
+            index_data.extend_from_slice(&b.lines);
+            v += p.vertices;
+            i += p.triangles + p.lines;
+            self.placed.insert(e, p);
         }
         let (vertex_bytes, index_bytes) = (
             bytemuck::cast_slice::<Packed, u8>(&vertex_data),
             bytemuck::cast_slice::<u32, u8>(&index_data),
         );
-        if from == 0 {
-            self.vertices.write(device, vertex_bytes)?;
-            self.indices.write(device, index_bytes)?;
-        } else {
+        if append {
             let at = |n: u32, size: u64| u64::from(n) * size;
             self.vertices
                 .write_at(device, at(first_vertex, 16), vertex_bytes)?;
             self.indices
                 .write_at(device, at(first_index, 4), index_bytes)?;
+        } else {
+            self.vertices.write(device, vertex_bytes)?;
+            self.indices.write(device, index_bytes)?;
         }
         self.used = (v, i);
         self.uploaded_batch_bytes = (vertex_bytes.len() + index_bytes.len()) as u64;
         Ok(())
     }
 
-    /// Uploads what `debug` draws this frame (and the batch pools when batches changed) and
-    /// lists the draws. `right` and `up` are the camera's axes, which text faces along. Shadows
+    /// Batches in the pools.
+    pub fn batches(&self) -> usize {
+        self.placed.len()
+    }
+
+    /// Uploads what `debug` draws this frame (and the batch pools when the World's batches
+    /// changed) and lists the draws. `right` and `up` are the camera's axes, which text faces along. Shadows
     /// are cast along `light`, the first directional light's direction, when there is one; the
     /// light's view of the casters comes back with the frame.
     pub fn prepare(
         &mut self,
         device: &mut Device,
+        world: &mut World,
         debug: &DebugDraw,
         right: Vec3,
         up: Vec3,
         light: Option<Vec3>,
     ) -> Result<(DebugFrame, Option<ShadowView>)> {
         self.uploaded_batch_bytes = 0;
-        if self.generation != Some(debug.generation) {
-            self.update_pools(device, debug)?;
-            self.generation = Some(debug.generation);
-        }
+        self.update_pools(device, world)?;
 
         let mut immediate: Vec<Packed> = vec![];
         let mut items: Vec<[u32; 4]> = vec![];
@@ -785,7 +997,7 @@ impl DebugGpu {
             immediate_draw(&mut draws, &[&text], pipeline, true);
         }
         for d in &debug.draws {
-            let Some(Some(p)) = self.placed.get(d.id.0 as usize).copied() else {
+            let Some(&p) = self.placed.get(&d.batch) else {
                 continue;
             };
             let (first, count) = if d.wireframe {
@@ -813,7 +1025,7 @@ impl DebugGpu {
                     pipeline: self.shadow_pipelines[!d.wireframe as usize],
                     ..call
                 });
-                let [lo, hi] = debug.batches[d.id.0 as usize].as_ref().unwrap().bounds;
+                let [lo, hi] = p.bounds;
                 casters.extend((0..8).map(|corner| {
                     let pick = |bit: u32, lo: f32, hi: f32| if corner & bit == 0 { lo } else { hi };
                     let local = Vec3::new(
@@ -954,49 +1166,80 @@ mod tests {
 
     const RED: [u8; 4] = [255, 0, 0, 255];
 
+    fn sets(world: &mut World) -> Vec<(Entity, LineSet)> {
+        let mut sets = vec![];
+        world
+            .query::<(Entity, &LineSet)>()
+            .for_each(world, |(e, s)| sets.push((e, *s)));
+        sets
+    }
+
     #[test]
-    fn immediate_items_are_counted_and_cleared_while_batches_stay() {
+    fn geometry_written_into_line_sets_reads_back_the_same_with_one_set_per_mode() {
+        let mut world = World::new();
+        let v = [DebugDrawVertex::default(); 3];
+        let batch = spawn_debug_batch(&mut world, &v, &[0, 1, 2]);
         let mut d = DebugDraw::default();
         assert!(d.is_empty());
         d.line(Vec3::ZERO, Vec3::X, RED, true);
         d.line(Vec3::ZERO, Vec3::Y, RED, false);
-        d.triangle(Vec3::ZERO, Vec3::X, Vec3::Y, RED, true);
-        d.text(Vec3::ZERO, "hi", RED, 0.5);
-        let v = [DebugDrawVertex::default(); 3];
-        let batch = d.create_batch(&v, &[0, 1, 2]);
-        d.draw_batch(batch, Mat4::IDENTITY, RED, DebugCull::Back, false, true);
-        assert_eq!(
-            (
-                d.lines(),
-                d.triangles(),
-                d.texts(),
-                d.batch_draws(),
-                d.batch_count()
-            ),
-            (2, 1, 1, 1, 1)
-        );
-        assert!(!d.is_empty());
-        d.clear();
-        assert!(d.is_empty());
-        assert_eq!(d.batch_count(), 1);
-        d.destroy_batch(batch);
-        d.destroy_batch(batch);
-        assert_eq!(d.batch_count(), 0);
+        d.triangle_casting_shadow(Vec3::ZERO, Vec3::X, Vec3::Y, RED, true);
+        d.text(Vec3::new(1.0, 2.0, 3.0), "hi?", RED, 0.5);
+        let m = Mat4::from_translation(Vec3::X);
+        d.draw_batch(batch, m, RED, DebugCull::Front, true, true);
+        let mut written = vec![];
+        d.write(&mut world, &mut written);
+        // Without depth test, with depth test, and depth tested casting shadows.
+        assert_eq!(written.len(), 3);
+        let all = sets(&mut world);
+        let back = DebugDraw::read(&mut world, &all);
+        let counts = |d: &DebugDraw| {
+            let n = (d.lines(), d.triangles(), d.texts(), d.batch_draws());
+            (n, d.shadow_casters())
+        };
+        assert_eq!(counts(&back), ((2, 1, 1, 1), 1));
+        assert_eq!(back.lines, d.lines);
+        assert_eq!(back.triangles, d.triangles);
+        let t = &back.texts[0];
+        assert_eq!((t.text.as_str(), t.position, t.height), ("hi?", Vec3::new(1.0, 2.0, 3.0), 0.5));
+        let b = back.draws[0];
+        assert_eq!((b.batch, b.world_from_local, b.cull), (batch, m, DebugCull::Front));
+        assert!(b.wireframe && b.depth_test && !b.cast_shadow);
+        // Writing less reuses the first set and despawns the others.
+        let mut fewer = DebugDraw::default();
+        fewer.line(Vec3::ZERO, Vec3::Z, RED, false);
+        let first = written[0];
+        fewer.write(&mut world, &mut written);
+        assert_eq!(written, [first]);
+        assert_eq!(sets(&mut world).len(), 1);
+        DebugDraw::default().write(&mut world, &mut written);
+        assert!(written.is_empty() && sets(&mut world).is_empty());
     }
 
     #[test]
     fn a_batch_keeps_each_triangle_edge_for_wireframe_draws() {
-        let mut d = DebugDraw::default();
-        let v = [DebugDrawVertex::default(); 4];
-        d.create_batch(&v, &[0, 1, 2, 0, 2, 3]);
-        let b = d.batches[0].as_ref().unwrap();
-        assert_eq!(b.lines, [0, 1, 1, 2, 2, 0, 0, 2, 2, 3, 3, 0]);
+        assert_eq!(
+            edges(&[0, 1, 2, 0, 2, 3]),
+            [0, 1, 1, 2, 2, 0, 0, 2, 2, 3, 3, 0]
+        );
     }
 
     #[test]
     #[should_panic(expected = "index 3 of a batch with 3 vertices")]
     fn a_batch_index_past_its_vertices_is_rejected() {
-        DebugDraw::default().create_batch(&[DebugDrawVertex::default(); 3], &[0, 1, 3]);
+        let v = [DebugDrawVertex::default(); 3];
+        spawn_debug_batch(&mut World::new(), &v, &[0, 1, 3]);
+    }
+
+    #[test]
+    fn a_batch_entity_with_indices_past_its_vertices_is_not_loaded() {
+        let mut world = World::new();
+        let v = [DebugDrawVertex::default(); 3];
+        let e = spawn_debug_batch(&mut world, &v, &[0, 1, 2]);
+        let b = Blobs::new(&mut world);
+        assert_eq!(load_batch(&world, b, e).unwrap().triangles, [0, 1, 2]);
+        world.set_blob(e, b.indices, le_bytes(&[0, 1, 3]));
+        assert!(load_batch(&world, b, e).is_none());
     }
 
     fn quads(text: &str, height: f32) -> Vec<Packed> {

@@ -538,6 +538,40 @@ fn debug(app: &mut App) -> &mut DebugDraw {
 }
 
 #[test]
+fn an_agent_draws_a_line_set_spawned_with_ecs_spawn_until_it_despawns_it() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut app = scene();
+    let plain = stats(&mut app)["commands"].clone();
+    // One white line from the origin to x = 1: per vertex f32 x, y, z and RGBA8.
+    let vertex = |x: f32| -> Vec<u8> {
+        [x, 0.0, 0.0]
+            .iter()
+            .flat_map(|f| f.to_le_bytes())
+            .chain([255; 4])
+            .collect()
+    };
+    let lines: Vec<u8> = [vertex(0.0), vertex(1.0)].concat();
+    let spawned = app.invoke(
+        "ecs.spawn",
+        json!({
+            "components": {"luna-renderer::LineSet": {"depth_test": true}},
+            "blobs": {LINES_BLOB: lines},
+        }),
+    );
+    let set = spawned.unwrap()["entity"].clone();
+    app.update();
+    assert!(live_passes(&mut app).contains(&"debug_draw".to_owned()));
+    assert_eq!(stats(&mut app)["debug_lines"], 1);
+    // The set stays drawn until it is despawned.
+    app.update();
+    assert_eq!(stats(&mut app)["debug_lines"], 1);
+    app.invoke("ecs.despawn", json!({"entity": set})).unwrap();
+    app.update();
+    assert!(!live_passes(&mut app).contains(&"debug_draw".to_owned()));
+    assert_eq!(stats(&mut app)["commands"], plain);
+}
+
+#[test]
 fn an_empty_debug_overlay_adds_no_pass_and_no_commands() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut plain = scene();
