@@ -27,7 +27,12 @@ fn buffer_invalidation() {
     let object = &shaped.glyphs[1];
     assert!(object.flags.contains(GlyphFlags::EMBEDDED_OBJECT));
     assert_eq!(
-        (object.advance, object.font, object.cluster.clone(), object.span),
+        (
+            object.advance,
+            object.font,
+            object.cluster.clone(),
+            object.span
+        ),
         (20.0, None, 1..2, 1)
     );
 
