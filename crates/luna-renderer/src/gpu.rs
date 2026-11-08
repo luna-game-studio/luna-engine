@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Quat, Vec3, Vec4};
+use glam::{Mat4, Vec3, Vec4};
 use luna_ecs::{Entity, QueryState, World};
 use luna_render_graph::{
     Access, BufferId, PassContext, PassKind, RenderGraph, TextureId, TransientPool,
@@ -23,8 +23,9 @@ use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
 use crate::ui::{RenderUi, UiFrame, UiGpu};
 use crate::{
     Camera, DirectionalLight, Material, NO_TEXTURE, PointLight, RenderAssets, RenderSettings,
-    RendererConfig, TextureData, Transform,
+    RendererConfig, TextureData,
 };
+use luna_scene::{GlobalTransform, InheritedVisibility, render_pose};
 
 /// Linear HDR color of pixels no geometry covers.
 const SKY: [f32; 3] = [0.30, 0.50, 0.85];
@@ -607,9 +608,9 @@ pub(crate) struct FrameStats {
 
 /// The queries `render` reads cameras and lights with, kept from frame to frame.
 struct SceneQueries {
-    cameras: QueryState<(Entity, &'static Transform, &'static Camera)>,
+    cameras: QueryState<(Entity, &'static GlobalTransform, &'static Camera)>,
     suns: QueryState<&'static DirectionalLight>,
-    lamps: QueryState<(&'static Transform, &'static PointLight)>,
+    lamps: QueryState<(Entity, &'static GlobalTransform, &'static PointLight)>,
 }
 
 impl SceneQueries {
@@ -1110,7 +1111,7 @@ impl Gpu {
             .unwrap_or_default();
 
         // Camera.
-        let mut camera = (None, Transform::IDENTITY, Camera::default());
+        let mut camera = (None, GlobalTransform::default(), Camera::default());
         let scene = self.scene.get_or_insert_with(|| SceneQueries::new(world));
         scene.cameras.for_each(world, |(e, t, c)| {
             if camera.0.is_none() && c.active != 0 {
@@ -1118,9 +1119,11 @@ impl Gpu {
             }
         });
         let (cam_entity, cam_t, cam) = camera;
-        let eye = Vec3::from_array(cam_t.translation);
-        let world_from_view =
-            Mat4::from_rotation_translation(Quat::from_array(cam_t.rotation), eye);
+        let cam_t = cam_entity
+            .and_then(|e| render_pose(world, e))
+            .unwrap_or(cam_t);
+        let (_, cam_rotation, eye) = cam_t.to_scale_rotation_translation();
+        let world_from_view = Mat4::from_rotation_translation(cam_rotation, eye);
         let near = cam.near.max(1e-4);
         let (proj, fov_y) = perspective(cam.fov_y, width, height, near);
         let clip_from_world = proj * world_from_view.inverse();
@@ -1168,14 +1171,25 @@ impl Gpu {
                     .to_array(),
             });
         });
-        scene.lamps.for_each(world, |(t, l)| {
+        let mut lamps = vec![];
+        scene
+            .lamps
+            .for_each(world, |(e, t, l)| lamps.push((e, *t, *l)));
+        for (e, t, l) in lamps {
+            if world
+                .get::<InheritedVisibility>(e)
+                .is_some_and(|v| !v.visible)
+            {
+                continue;
+            }
+            let t = render_pose(world, e).unwrap_or(t);
             lights.push(LightGpu {
                 position: Vec3::from_array(t.translation).extend(1.0).to_array(),
                 color: (Vec3::from_array(l.color) * l.intensity)
                     .extend(l.range.max(1e-3))
                     .to_array(),
             });
-        });
+        }
 
         // An empty overlay adds no pass and uploads nothing.
         let debug_counts = world.resource::<DebugDraw>().map_or([0; 5], |d| {
@@ -1193,7 +1207,7 @@ impl Gpu {
                 if self.debug.is_none() {
                     self.debug = Some(DebugGpu::new(&mut self.device, self.variants)?);
                 }
-                let rotation = Quat::from_array(cam_t.rotation);
+                let rotation = cam_rotation;
                 let gpu = self.debug.as_mut().unwrap();
                 let light = lights.first().filter(|l| l.position[3] == 0.0);
                 let light = light.map(|l| Vec3::from_slice(&l.position[..3]));

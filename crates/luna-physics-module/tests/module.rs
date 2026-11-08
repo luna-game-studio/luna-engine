@@ -9,7 +9,7 @@ use luna_physics_module::{
     MotionType, PHYSICS, Physics, PhysicsBody, PhysicsGroupFilters, PhysicsLayerTable,
     PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, Velocity,
 };
-use luna_renderer::Transform;
+use luna_scene::Transform;
 
 fn app() -> App {
     let mut app = App::new();
@@ -72,6 +72,21 @@ fn a_dynamic_body_falls_onto_a_static_ground_and_comes_to_rest() {
         y(&app, ball)
     );
     assert!(app.world.get::<PhysicsBody>(ball).unwrap().id != 0);
+}
+
+#[test]
+fn a_falling_body_global_transform_follows_its_transform_in_the_same_frame() {
+    let mut app = App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(PhysicsModule).unwrap();
+    let ball = ball(&mut app, [0.0, 3.0, 0.0]);
+    run(&mut app, 5);
+    let global = app.world.get::<luna_scene::GlobalTransform>(ball).unwrap();
+    assert!(y(&app, ball) < 3.0);
+    assert_eq!(
+        global.translation,
+        app.world.get::<Transform>(ball).unwrap().translation
+    );
 }
 
 fn stat(app: &mut App, key: &str) -> u64 {

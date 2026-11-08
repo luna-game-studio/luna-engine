@@ -14,7 +14,7 @@ use luna_physics::math::{Quat, Vec3A, to_rvec3, to_vec3a};
 use luna_physics::shape::ShapeRef;
 use luna_physics::state::StateRecorder;
 use luna_physics::stream::StreamIn;
-use luna_renderer::Transform;
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
 use crate::args::Fields;

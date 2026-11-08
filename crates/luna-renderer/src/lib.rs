@@ -24,7 +24,6 @@ mod ui;
 
 use std::sync::Arc;
 
-use glam::{Mat4, Quat, Vec3};
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{Stage, World, component};
 use luna_platform::log;
@@ -48,43 +47,6 @@ pub use ui::{
 pub const RENDERER: &str = "luna.renderer";
 
 component! {
-    /// Position, orientation (quaternion xyzw) and scale of an entity.
-    pub struct Transform {
-        pub translation: [f32; 3],
-        pub rotation: [f32; 4],
-        pub scale: [f32; 3],
-    }
-}
-
-impl Transform {
-    pub const IDENTITY: Transform = Transform {
-        translation: [0.0; 3],
-        rotation: [0.0, 0.0, 0.0, 1.0],
-        scale: [1.0; 3],
-    };
-
-    pub fn from_translation(translation: [f32; 3]) -> Self {
-        Transform {
-            translation,
-            ..Self::IDENTITY
-        }
-    }
-
-    pub fn world_from_local(&self) -> Mat4 {
-        Mat4::from_scale_rotation_translation(
-            Vec3::from_array(self.scale),
-            Quat::from_array(self.rotation),
-            Vec3::from_array(self.translation),
-        )
-    }
-
-    /// Largest absolute axis scale: what errors and bounding radii are scaled by.
-    pub fn max_scale(&self) -> f32 {
-        Vec3::from_array(self.scale).abs().max_element()
-    }
-}
-
-component! {
     /// A perspective camera looking down its local -Z with vertical field of view `fov_y`
     /// (radians); views wider than 16:9 keep the horizontal field of view of 16:9 instead.
     /// Nonzero `active` marks the main camera.
@@ -106,7 +68,8 @@ impl Default for Camera {
 }
 
 component! {
-    /// Draws mesh `mesh` of [`RenderAssets`] with material `material` at the entity's `Transform`.
+    /// Draws mesh `mesh` of [`RenderAssets`] with material `material` at the entity's
+    /// `luna-scene` pose (`RenderTransform`, else `GlobalTransform`) while it is visible.
     pub struct MeshInstance {
         pub mesh: u32,
         pub material: u32,
@@ -123,7 +86,7 @@ component! {
 }
 
 component! {
-    /// Light emitted from the entity's `Transform` position, fading out at `range`.
+    /// Light emitted from the entity's `GlobalTransform` position, fading out at `range`.
     pub struct PointLight {
         pub color: [f32; 3],
         pub intensity: f32,
@@ -650,7 +613,6 @@ impl Module for RendererModule {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let world = ctx.world();
-        world.register::<Transform>();
         world.register::<Camera>();
         world.register::<MeshInstance>();
         world.register::<DirectionalLight>();

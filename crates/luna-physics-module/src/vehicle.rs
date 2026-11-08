@@ -18,7 +18,7 @@ use luna_physics::vehicle::{
     VehicleTransmissionSettings, WheelSettingsTv, WheelSettingsWv, WheeledVehicleController,
     WheeledVehicleControllerSettings,
 };
-use luna_renderer::Transform;
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
 use crate::args::Fields;

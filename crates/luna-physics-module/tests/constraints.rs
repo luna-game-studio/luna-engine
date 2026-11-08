@@ -2,7 +2,7 @@
 
 use luna_app::App;
 use luna_physics_module::PhysicsModule;
-use luna_renderer::Transform;
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
 fn app() -> App {

@@ -7,8 +7,9 @@ use luna_ecs::Entity;
 use luna_physics_module::PhysicsModule;
 use luna_physics_module::hair::{PHYSICS_HAIR, PhysicsHairModule, hair_state};
 use luna_renderer::{
-    Backend, DirectionalLight, MeshInstance, RendererConfig, RendererModule, Target, Transform,
+    Backend, DirectionalLight, MeshInstance, RendererConfig, RendererModule, Target,
 };
+use luna_scene::{SceneModule, Transform};
 use serde_json::{Value, json};
 
 /// Held by each GPU test: GPU devices created and dropped on parallel threads crash the Vulkan
@@ -20,6 +21,7 @@ fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
 
 fn app(backend: Backend) -> Option<App> {
     let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
     let config = RendererConfig {
         target: Target::Offscreen {
             width: 64,

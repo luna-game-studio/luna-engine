@@ -7,7 +7,9 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use luna_ecs::{ChangeCursor, Entity, World};
 
-use crate::{MeshInstance, Transform};
+use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
+
+use crate::MeshInstance;
 
 /// `mesh` of a free slot: no mesh, so the GPU instance cull skips it.
 pub(crate) const NO_MESH: u32 = u32::MAX;
@@ -37,9 +39,10 @@ pub(crate) struct Instances {
     moved: Vec<u32>,
     /// Live instances per mesh index.
     per_mesh: Vec<u32>,
-    /// Where the last sync stopped reading the change logs of `Transform` and `MeshInstance`;
-    /// `None` makes the next sync look at every instance.
-    cursors: Option<[ChangeCursor; 2]>,
+    /// Where the last sync stopped reading the change logs of `GlobalTransform`,
+    /// `RenderTransform`, `InheritedVisibility` and `MeshInstance`; `None` makes the next sync
+    /// look at every instance.
+    cursors: Option<[ChangeCursor; 4]>,
     /// Entities the last sync looked at.
     pub scanned: u32,
 }
@@ -67,22 +70,30 @@ impl Instances {
         self.cursors = None;
     }
 
-    /// Entities whose `Transform` or `MeshInstance` changed, was removed or despawned since the
-    /// last sync, each once; every instance and every slot's entity when the change logs cannot
-    /// tell.
+    /// Entities whose pose, visibility or `MeshInstance` changed, was removed or despawned since
+    /// the last sync, each once; every instance and every slot's entity when the change logs
+    /// cannot tell.
     fn changed(&mut self, world: &mut World) -> Vec<Entity> {
-        let logged = self.cursors.as_mut().and_then(|[t, m]| {
-            let t = world.read_changes(t).map(<[Entity]>::to_vec);
-            Some([t?, world.read_changes(m)?.to_vec()].concat())
+        let logged = self.cursors.as_mut().and_then(|cursors| {
+            let mut all = vec![];
+            for c in cursors {
+                all.extend_from_slice(world.read_changes(c)?);
+            }
+            Some(all)
         });
         let entities = logged.unwrap_or_else(|| {
-            self.cursors = Some([
-                world.track_changes(world.component_id::<Transform>().unwrap()),
-                world.track_changes(world.component_id::<MeshInstance>().unwrap()),
-            ]);
+            self.cursors = Some(
+                [
+                    world.register::<GlobalTransform>(),
+                    world.register::<RenderTransform>(),
+                    world.register::<InheritedVisibility>(),
+                    world.register::<MeshInstance>(),
+                ]
+                .map(|id| world.track_changes(id)),
+            );
             let mut all: Vec<Entity> = self.entities.iter().flatten().copied().collect();
             world
-                .query::<(Entity, &Transform, &MeshInstance)>()
+                .query::<(Entity, &GlobalTransform, &MeshInstance)>()
                 .for_each(world, |(e, _, _)| all.push(e));
             all
         });
@@ -92,8 +103,6 @@ impl Instances {
 
     /// Updates the slots from the World; returns the slot ranges to upload.
     pub fn sync(&mut self, world: &mut World, material_count: u32) -> Vec<Range<u32>> {
-        world.register::<Transform>();
-        world.register::<MeshInstance>();
         let mut dirty = vec![];
         // Instances that moved last frame: their previous transform catches up, unless they move
         // again below.
@@ -107,7 +116,11 @@ impl Instances {
         let changed = self.changed(world);
         self.scanned = changed.len() as u32;
         for e in changed {
-            let (Some(&t), Some(&m)) = (world.get::<Transform>(e), world.get::<MeshInstance>(e))
+            let visible = world
+                .get::<InheritedVisibility>(e)
+                .is_none_or(|v| v.visible);
+            let (Some(t), Some(&m), true) =
+                (render_pose(world, e), world.get::<MeshInstance>(e), visible)
             else {
                 if let Some(&slot) = self.slots.get(&e) {
                     self.release(e, slot);

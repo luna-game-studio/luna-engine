@@ -4,6 +4,7 @@ use luna_app::App;
 use luna_app::testing::check_capabilities;
 use luna_renderer::*;
 use luna_rhi::BackendKind;
+use luna_scene::{SceneModule, Transform, Visibility};
 use serde_json::json;
 
 fn config() -> RendererConfig {
@@ -22,6 +23,7 @@ fn config() -> RendererConfig {
 /// A scene with a camera, a light and one sphere instance, rendered once.
 fn scene() -> App {
     let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
     let mesh = app
         .invoke("render.add_mesh_sphere", json!({ "subdivisions": 4 }))
@@ -46,6 +48,7 @@ fn scene() -> App {
 #[test]
 fn a_scene_without_mesh_instances_renders_frames_without_error() {
     let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
@@ -74,6 +77,24 @@ fn stats_report_the_backend_and_the_instances_of_the_last_frame() {
     assert_eq!(stats["instances"], 1);
     assert_eq!(stats["lights"], 1);
     assert_eq!(stats["error"], json!(null));
+}
+
+#[test]
+fn a_hidden_instance_is_not_drawn_until_it_is_shown_again() {
+    let mut app = scene();
+    let mut instance = None;
+    app.world
+        .query::<(luna_ecs::Entity, &MeshInstance)>()
+        .for_each(&mut app.world, |(e, _)| instance = Some(e));
+    let e = instance.unwrap();
+    let instances =
+        |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["instances"].clone();
+    app.world.insert(e, (Visibility { visible: false },));
+    app.update();
+    assert_eq!(instances(&mut app), 0);
+    app.world.get_mut::<Visibility>(e).unwrap().visible = true;
+    app.update();
+    assert_eq!(instances(&mut app), 1);
 }
 
 /// `scene()` with `n - 1` more instances of its sphere, behind and beside the camera too.
@@ -657,6 +678,7 @@ fn debug_triangles_casting_shadows_add_a_shadow_pass_before_lighting() {
 #[test]
 fn shadow_casting_debug_triangles_without_a_directional_light_add_no_shadow_pass() {
     let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),

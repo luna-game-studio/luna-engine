@@ -4,7 +4,7 @@
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::PhysicsModule;
-use luna_renderer::Transform;
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
 fn invoke(app: &mut App, id: &str, args: Value) -> Value {

@@ -8,8 +8,9 @@ use glam::{EulerRot, Quat, Vec3};
 use luna::luna_platform;
 use luna::luna_renderer::{
     Camera, DirectionalLight, Material, MeshInstance, NO_TEXTURE, PointLight, RenderAssets,
-    RenderDynamicMeshes, RendererConfig, RendererModule, Transform, checker,
+    RenderDynamicMeshes, RendererConfig, RendererModule, checker,
 };
+use luna::luna_scene::{PROPAGATE, Transform};
 use luna::{
     AgentLink, App, Entity, Input, KeyCode, Module, ModuleContext, ModuleError, ModuleManifest,
     MouseButton, PlatformModule, QueryState, Stage, SystemDesc, Time, World,
@@ -46,10 +47,12 @@ const TURN_PER_PIXEL: f32 = 0.004;
 /// Pitch stays inside ±86° so the view never flips over the pole.
 const MAX_PITCH: f32 = 1.5;
 
-/// The demo App: platform, renderer and physics modules, the scene and the fly camera.
+/// The demo App: platform, scene, renderer and physics modules, the scene and the fly camera.
 pub fn app(renderer: RendererConfig) -> App {
     let mut app = App::new();
     app.add_module(PlatformModule).expect("platform module");
+    app.add_module(luna::luna_scene::SceneModule)
+        .expect("luna.scene module");
     app.add_module(RendererModule::new(renderer))
         .expect("renderer module");
     app.add_module(PhysicsModule).expect("physics module");
@@ -97,11 +100,17 @@ impl Module for SceneModule {
             ..SystemDesc::new("demo.scene.fly_camera", Stage::Update)
         };
         ctx.system(camera, fly_camera)?;
-        // After physics writes this frame's poses and soft-body vertices.
-        ctx.add_system(Stage::PostUpdate, "demo.scene.draw", move |w| {
+        // After physics writes this frame's poses and soft-body vertices; the wheels it moves
+        // are propagated in the same frame.
+        let draw = SystemDesc {
+            exclusive: true,
+            before: vec![PROPAGATE.into()],
+            ..SystemDesc::new("demo.scene.draw", Stage::PostUpdate)
+        };
+        ctx.system(draw, move |w, _: &mut QueryState<()>| {
             draw_bodies(w, &mut bare);
             draw_extras(w, &mut drawn);
-        });
+        })?;
         Ok(())
     }
 }

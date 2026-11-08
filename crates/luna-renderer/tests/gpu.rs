@@ -11,6 +11,7 @@ use luna_app::{App, ModuleError};
 use luna_platform::log;
 use luna_renderer::*;
 use luna_rhi::Command;
+use luna_scene::{SceneModule, Transform};
 use luna_vgeo::{VgMesh, builder, select_cut};
 use serde_json::json;
 
@@ -94,6 +95,7 @@ fn new_app(backend: Backend, size: u32) -> Option<App> {
 /// `new_app`, on the bindless path only when `bindless` and the device has binding arrays.
 fn new_app_with(backend: Backend, size: u32, bindless: bool) -> Option<App> {
     let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
     let config = RendererConfig {
         target: Target::Offscreen {
             width: size,

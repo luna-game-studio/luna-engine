@@ -11,7 +11,8 @@ use luna_physics::soft_body::{
     BendType, DEFAULT_ANGLE_TOLERANCE, Face, LraType, RodBendTwist, RodStretchShear,
     SoftBodyCreationSettings, SoftBodySharedSettings, Vertex, VertexAttributes,
 };
-use luna_renderer::{DynamicMesh, DynamicVertex, Transform};
+use luna_renderer::{DynamicMesh, DynamicVertex};
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
 use crate::args::Fields;

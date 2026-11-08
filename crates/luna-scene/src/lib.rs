@@ -1,0 +1,409 @@
+//! The `luna.scene` module: an entity's local [`Transform`], its world-space [`GlobalTransform`]
+//! propagated down the core hierarchy, [`Visibility`] inherited the same way, and
+//! [`RenderTransform`], which blends the last two fixed steps of an [`Interpolated`] entity.
+//!
+//! Propagation reads the change logs of `Transform`, `Hierarchy` and `Visibility` and rewalks
+//! the subtrees below the entities they name; it runs as `luna.scene.propagate` in the `Fixed`
+//! stage after `fixed.gameplay` and again in `PostUpdate`, sharing one set of cursors, so a frame
+//! in which nothing moved writes nothing.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use glam::{Affine3A, Mat4, Quat, Vec3};
+use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_ecs::{
+    CORE, ChangeCursor, Component, Entity, FIXED_ANCHOR, FixedTime, Hierarchy, QueryState, Stage,
+    SystemDesc, World, component,
+};
+
+/// Name of the scene module.
+pub const SCENE: &str = "luna.scene";
+/// Label of the propagation systems (in `Fixed` and in `PostUpdate`).
+pub const PROPAGATE: &str = "luna.scene.propagate";
+/// Label of the interpolation system (`PostUpdate`, after propagation).
+pub const INTERPOLATE: &str = "luna.scene.interpolate";
+/// Label of physics' write-back, which `PostUpdate` propagation runs after.
+const PHYSICS_SYNC_OUT: &str = "luna.physics.sync_out";
+
+component! {
+    /// Position, orientation (quaternion xyzw) and scale of an entity relative to its parent, or
+    /// to the world for a root.
+    pub struct Transform {
+        pub translation: [f32; 3],
+        pub rotation: [f32; 4],
+        pub scale: [f32; 3],
+    }
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Transform {
+    pub const IDENTITY: Transform = Transform {
+        translation: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0; 3],
+    };
+
+    pub fn from_translation(translation: [f32; 3]) -> Self {
+        Transform {
+            translation,
+            ..Self::IDENTITY
+        }
+    }
+
+    pub fn affine(&self) -> Affine3A {
+        Affine3A::from_scale_rotation_translation(
+            Vec3::from_array(self.scale),
+            Quat::from_array(self.rotation),
+            Vec3::from_array(self.translation),
+        )
+    }
+
+    pub fn world_from_local(&self) -> Mat4 {
+        Mat4::from(self.affine())
+    }
+
+    /// Largest absolute axis scale: what errors and bounding radii are scaled by.
+    pub fn max_scale(&self) -> f32 {
+        Vec3::from_array(self.scale).abs().max_element()
+    }
+}
+
+/// Defines an affine pose component written only by `luna.scene`.
+macro_rules! pose {
+    ($(#[$m:meta])* $name:ident) => {
+        component! {
+            $(#[$m])*
+            pub struct $name {
+                pub x_axis: [f32; 3],
+                pub y_axis: [f32; 3],
+                pub z_axis: [f32; 3],
+                pub translation: [f32; 3],
+            }
+            flags: OUTPUT
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::from_affine(Affine3A::IDENTITY)
+            }
+        }
+
+        impl $name {
+            pub fn from_affine(a: Affine3A) -> Self {
+                $name {
+                    x_axis: a.matrix3.x_axis.to_array(),
+                    y_axis: a.matrix3.y_axis.to_array(),
+                    z_axis: a.matrix3.z_axis.to_array(),
+                    translation: a.translation.to_array(),
+                }
+            }
+
+            pub fn affine(&self) -> Affine3A {
+                Affine3A::from_cols(
+                    Vec3::from_array(self.x_axis).into(),
+                    Vec3::from_array(self.y_axis).into(),
+                    Vec3::from_array(self.z_axis).into(),
+                    Vec3::from_array(self.translation).into(),
+                )
+            }
+
+            pub fn world_from_local(&self) -> Mat4 {
+                Mat4::from(self.affine())
+            }
+
+            /// Scale, rotation and translation; exact unless a non-uniform scale above a rotated
+            /// child shears it.
+            pub fn to_scale_rotation_translation(&self) -> (Vec3, Quat, Vec3) {
+                self.affine().to_scale_rotation_translation()
+            }
+
+            /// Length of the longest axis: what errors and bounding radii are scaled by.
+            pub fn max_scale(&self) -> f32 {
+                [self.x_axis, self.y_axis, self.z_axis]
+                    .map(|a| Vec3::from_array(a).length())
+                    .into_iter()
+                    .fold(0.0, f32::max)
+            }
+        }
+    };
+}
+
+pose! {
+    /// Where an entity is in the world: its parent's `GlobalTransform` times its `Transform` (its
+    /// `Transform` for a root, or under a parent without one), as the columns of an affine
+    /// matrix. Written by `luna.scene` only.
+    GlobalTransform
+}
+
+pose! {
+    /// Where an [`Interpolated`] entity is drawn: its `GlobalTransform` of the previous fixed
+    /// step blended toward the last one by `FixedTime.alpha`. Written by `luna.scene` only.
+    RenderTransform
+}
+
+component! {
+    /// Whether an entity is shown. A hidden entity hides its whole subtree; an entity without
+    /// `Visibility` counts as visible.
+    pub struct Visibility {
+        pub visible: bool,
+    }
+}
+
+impl Default for Visibility {
+    fn default() -> Self {
+        Visibility { visible: true }
+    }
+}
+
+component! {
+    /// Whether an entity with a `Transform` is shown: it and every ancestor with a `Transform` are
+    /// visible. Written by `luna.scene` only.
+    pub struct InheritedVisibility {
+        pub visible: bool,
+    }
+    flags: OUTPUT
+}
+
+component! {
+    /// Marks an entity moved in the `Fixed` stage whose drawn pose, [`RenderTransform`], blends
+    /// its last two fixed steps.
+    pub struct Interpolated {}
+}
+
+/// Where `e` is drawn: its [`RenderTransform`] when it has one, else its [`GlobalTransform`].
+pub fn render_pose(world: &World, e: Entity) -> Option<GlobalTransform> {
+    match world.get::<RenderTransform>(e) {
+        Some(r) => Some(GlobalTransform::from_affine(r.affine())),
+        None => world.get::<GlobalTransform>(e).copied(),
+    }
+}
+
+/// The `luna.scene` static module.
+pub struct SceneModule;
+
+/// What the module's systems share.
+#[derive(Default)]
+struct State {
+    /// Where propagation stopped reading the change logs of `Transform`, `Hierarchy` and
+    /// `Visibility`; `None` makes the next run look at every entity.
+    cursors: Option<[ChangeCursor; 3]>,
+    /// `GlobalTransform` of each interpolated entity after the previous and the last fixed step.
+    steps: HashMap<Entity, (GlobalTransform, GlobalTransform)>,
+}
+
+type Interpolating = QueryState<(Entity, &'static GlobalTransform)>;
+
+impl Module for SceneModule {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new(SCENE, env!("CARGO_PKG_VERSION"))
+            .provides_label(PROPAGATE)
+            .provides_label(INTERPOLATE)
+            .contract_components(&[
+                Transform::NAME,
+                GlobalTransform::NAME,
+                RenderTransform::NAME,
+                Visibility::NAME,
+                InheritedVisibility::NAME,
+                Interpolated::NAME,
+            ])
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let world = ctx.world();
+        let hierarchy = world.register::<Hierarchy>();
+        let transform = world.register::<Transform>();
+        let visibility = world.register::<Visibility>();
+        let global = world.register::<GlobalTransform>();
+        let inherited = world.register::<InheritedVisibility>();
+        world.register::<RenderTransform>();
+        let interpolated = world.register::<Interpolated>();
+
+        let propagate_desc = |stage, after: &str| {
+            let mut d = SystemDesc::new(PROPAGATE, stage);
+            d.labels = vec![PROPAGATE.into()];
+            d.after = vec![after.into()];
+            d.reads = vec![hierarchy, transform, visibility];
+            d.writes = vec![global, inherited];
+            d
+        };
+        let state = Arc::new(Mutex::new(State::default()));
+
+        let mut fixed = propagate_desc(Stage::Fixed, FIXED_ANCHOR);
+        fixed.query.with = vec![interpolated];
+        let s = state.clone();
+        ctx.system(fixed, move |world, q: &mut Interpolating| {
+            let mut state = s.lock().unwrap_or_else(PoisonError::into_inner);
+            propagate(world, &mut state);
+            capture_step(world, &mut state, q);
+        })?;
+
+        let s = state.clone();
+        ctx.system(
+            propagate_desc(Stage::PostUpdate, PHYSICS_SYNC_OUT),
+            move |world, _: &mut QueryState<()>| {
+                propagate(world, &mut s.lock().unwrap_or_else(PoisonError::into_inner));
+            },
+        )?;
+
+        let mut interpolate_desc = SystemDesc::new(INTERPOLATE, Stage::PostUpdate);
+        interpolate_desc.labels = vec![INTERPOLATE.into()];
+        interpolate_desc.after = vec![PROPAGATE.into()];
+        interpolate_desc.query.with = vec![interpolated];
+        // Exclusive because `FixedTime` may not be registered yet, so its read cannot be declared;
+        // registering it here would make this module its owner.
+        interpolate_desc.exclusive = true;
+        ctx.system(interpolate_desc, move |world, q: &mut Interpolating| {
+            interpolate(
+                world,
+                &mut state.lock().unwrap_or_else(PoisonError::into_inner),
+                q,
+            );
+        })?;
+        Ok(())
+    }
+}
+
+/// Entities whose `Transform`, `Hierarchy` or `Visibility` changed since the last run, each
+/// once; every entity with a `Transform` or a `GlobalTransform` when the logs cannot tell.
+fn dirty(world: &mut World, state: &mut State) -> Vec<Entity> {
+    let mut seen = HashSet::new();
+    if let Some(cursors) = &mut state.cursors {
+        let mut out = Vec::new();
+        let complete = cursors.iter_mut().all(|c| match world.read_changes(c) {
+            Some(es) => {
+                out.extend(es.iter().filter(|e| seen.insert(**e)));
+                true
+            }
+            None => false,
+        });
+        if complete {
+            return out;
+        }
+    }
+    let ids = [
+        world.register::<Transform>(),
+        world.register::<Hierarchy>(),
+        world.register::<Visibility>(),
+    ];
+    state.cursors = Some(ids.map(|id| world.track_changes(id)));
+    let mut all = Vec::new();
+    world
+        .query::<(Entity, &Transform)>()
+        .for_each(world, |(e, _)| all.push(e));
+    world
+        .query::<(Entity, &GlobalTransform)>()
+        .for_each(world, |(e, _)| all.push(e));
+    seen.clear();
+    all.retain(|e| seen.insert(*e));
+    all
+}
+
+/// Recomputes `GlobalTransform` and `InheritedVisibility` of every changed entity and its
+/// subtree, writing only the values that differ.
+fn propagate(world: &mut World, state: &mut State) {
+    let dirty = dirty(world, state);
+    let set: HashSet<Entity> = dirty.iter().copied().collect();
+    let mut walk = Vec::new();
+    for e in dirty {
+        // shortcut: a link edit logs the parent too, so its whole subtree is rewalked; track
+        // which link changed if attaching under wide parents shows up in profiles.
+        if !world.contains(e) || world.ancestors(e).any(|a| set.contains(&a)) {
+            continue;
+        }
+        walk.clear();
+        walk.push(e);
+        walk.extend(world.descendants(e));
+        for &n in &walk {
+            update(world, n);
+        }
+    }
+}
+
+/// Recomputes `n` from its `Transform`, `Visibility` and its parent's results.
+fn update(world: &mut World, n: Entity) {
+    let Some(local) = world.get::<Transform>(n).copied() else {
+        if world.get::<GlobalTransform>(n).is_some() {
+            world.remove::<GlobalTransform>(n);
+        }
+        if world.get::<InheritedVisibility>(n).is_some() {
+            world.remove::<InheritedVisibility>(n);
+        }
+        return;
+    };
+    let parent = world.parent(n);
+    let parent_global = parent
+        .and_then(|p| world.get::<GlobalTransform>(p))
+        .map_or(Affine3A::IDENTITY, GlobalTransform::affine);
+    let parent_visible = parent
+        .and_then(|p| world.get::<InheritedVisibility>(p))
+        .is_none_or(|v| v.visible);
+    let visible = parent_visible && world.get::<Visibility>(n).is_none_or(|v| v.visible);
+    set(
+        world,
+        n,
+        GlobalTransform::from_affine(parent_global * local.affine()),
+    );
+    set(world, n, InheritedVisibility { visible });
+}
+
+/// Writes `value` into `e` unless it already holds it, so unchanged rows stay out of the logs.
+fn set<T: Component + PartialEq>(world: &mut World, e: Entity, value: T) {
+    match world.get::<T>(e) {
+        Some(old) if *old == value => {}
+        Some(_) => *world.get_mut::<T>(e).unwrap() = value,
+        None => {
+            world.insert(e, (value,));
+        }
+    }
+}
+
+/// After a fixed step: the last step's pose of each interpolated entity becomes its previous one.
+fn capture_step(world: &mut World, state: &mut State, q: &mut Interpolating) {
+    q.for_each(world, |(e, g)| {
+        let step = state.steps.entry(e).or_insert((*g, *g));
+        *step = (step.1, *g);
+    });
+}
+
+/// Writes each interpolated entity's `RenderTransform`: its last two fixed steps blended by
+/// `FixedTime.alpha`, or its `GlobalTransform` when that changed outside the fixed step.
+fn interpolate(world: &mut World, state: &mut State, q: &mut Interpolating) {
+    let alpha = world
+        .find_singleton(CORE)
+        .and_then(|c| world.get::<FixedTime>(c))
+        .map_or(1.0, |t| t.alpha as f32);
+    let mut poses = Vec::new();
+    q.for_each(world, |(e, g)| poses.push((e, *g)));
+    for &(e, g) in &poses {
+        let step = state.steps.entry(e).or_insert((g, g));
+        if step.1 != g {
+            *step = (g, g);
+        }
+        let pose = blend(&step.0, &step.1, alpha);
+        set(world, e, RenderTransform::from_affine(pose));
+    }
+    // Entities that stopped being interpolated lose their RenderTransform.
+    let live: HashSet<Entity> = poses.iter().map(|p| p.0).collect();
+    state.steps.retain(|e, _| {
+        let keep = live.contains(e);
+        if !keep && world.get::<RenderTransform>(*e).is_some() {
+            world.remove::<RenderTransform>(*e);
+        }
+        keep
+    });
+}
+
+fn blend(a: &GlobalTransform, b: &GlobalTransform, t: f32) -> Affine3A {
+    if a == b {
+        return b.affine();
+    }
+    let (sa, ra, ta) = a.to_scale_rotation_translation();
+    let (sb, rb, tb) = b.to_scale_rotation_translation();
+    Affine3A::from_scale_rotation_translation(sa.lerp(sb, t), ra.slerp(rb, t), ta.lerp(tb, t))
+}

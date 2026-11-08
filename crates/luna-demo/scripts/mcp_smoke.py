@@ -217,7 +217,7 @@ def look_at(bridge, eye, target):
     yaw, pitch = math.atan2(-d[0], -d[2]), math.asin(d[1])
     sy, cy, sx, cx = math.sin(yaw / 2), math.cos(yaw / 2), math.sin(pitch / 2), math.cos(pitch / 2)
     camera = {
-        "luna-renderer::Transform": {"translation": eye, "rotation": [cy * sx, sy * cx, -sy * sx, cy * cx], "scale": [1, 1, 1]},
+        "luna-scene::Transform": {"translation": eye, "rotation": [cy * sx, sy * cx, -sy * sx, cy * cx], "scale": [1, 1, 1]},
         "luna-renderer::Camera": {"fov_y": 0.9, "near": 0.05, "active": 1},
     }
     err, body = bridge.invoke("ecs.spawn", {"components": camera})
