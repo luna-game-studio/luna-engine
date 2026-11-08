@@ -245,10 +245,10 @@ fn import(
                 existing = Some((e, *a));
             }
         });
-    if let Some((e, held)) = existing {
-        if held == asset {
-            return Ok((e, true));
-        }
+    if let Some((e, held)) = existing
+        && held == asset
+    {
+        return Ok((e, true));
     }
     let e = existing.map_or_else(|| world.spawn((guid,)), |(e, _)| e);
     let source = world.spawn_empty();
