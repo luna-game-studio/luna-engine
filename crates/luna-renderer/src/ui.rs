@@ -327,7 +327,10 @@ pub fn half(x: f32) -> u16 {
 type Pipelines = [RenderPipelineHandle; 7];
 
 /// A custom material's function body and its shader and pipelines, or why it does not compile.
-type Material = (String, std::result::Result<(ShaderHandle, Pipelines), String>);
+type Material = (
+    String,
+    std::result::Result<(ShaderHandle, Pipelines), String>,
+);
 
 /// The `ui` pass's pipelines (one per blend mode, for the default material and each custom one)
 /// and its GPU copies of [`RenderUi`].

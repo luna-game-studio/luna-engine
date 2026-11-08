@@ -813,11 +813,9 @@ fn batch(
                     || b.textures.contains(&p.texture)
                     || b.textures.contains(&UI_NO_TEXTURE)
             };
-            let current = batches[start..]
-                .last()
-                .filter(|b| {
-                    b.blend == blend && b.constant == constant && b.material == material && fits(b)
-                });
+            let current = batches[start..].last().filter(|b| {
+                b.blend == blend && b.constant == constant && b.material == material && fits(b)
+            });
             if current.is_none() {
                 batches.push(UiBatch {
                     first: order.len() as u32,

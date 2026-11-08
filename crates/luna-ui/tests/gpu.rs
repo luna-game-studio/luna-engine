@@ -865,6 +865,57 @@ fn blend_modes_combine_with_what_is_below_in_encoded_space() {
 }
 
 #[test]
+fn custom_materials_recolour_their_nodes_and_one_that_does_not_compile_draws_the_default() {
+    let columns = [
+        (
+            BLEND_MIX,
+            "return vec4f(f.uv.x, f.uv.y, 0.0, 1.0) * f.color.a;",
+        ),
+        (BLEND_MIX, "return f.colour;"),
+        (
+            BLEND_ADD,
+            "return vec4f(0.2 * f.color.a, 0.0, 0.0, f.color.a);",
+        ),
+    ];
+    for (b, image) in scene("material", |app| {
+        let mut l = DrawList::new();
+        l.rect(
+            [0.0, 0.0, 64.0, 64.0],
+            [0.5, 0.5, 0.5, 1.0],
+            true,
+            -1.0,
+            false,
+        );
+        canvas(app, &l);
+        for (i, (blend, body)) in columns.into_iter().enumerate() {
+            let material = app.world.spawn((UiMaterial { blend },));
+            assert!(set_wgsl(&mut app.world, material, body));
+            let mut l = DrawList::new();
+            let rect = [i as f32 * 20.0, 0.0, 20.0, 64.0];
+            l.rect(rect, [0.2, 0.4, 0.6, 1.0], true, -1.0, false);
+            let e = canvas(app, &l);
+            app.world.get_mut::<UiCanvas>(e).unwrap().material = Some(material);
+        }
+    }) {
+        let what = format!("{b:?}");
+        // uv (5.5 / 20, 16.5 / 64)
+        near(image.pixel(5, 16), [70, 66, 0], 1, &format!("{what}: uv"));
+        near(
+            image.pixel(25, 16),
+            [51, 102, 153],
+            1,
+            &format!("{what}: default"),
+        );
+        near(
+            image.pixel(45, 16),
+            [179, 128, 128],
+            1,
+            &format!("{what}: added"),
+        );
+    }
+}
+
+#[test]
 fn custom_transforms_and_node_transforms_move_the_drawing() {
     for (b, image) in scene("transform", |app| {
         let mut l = DrawList::new();
