@@ -252,6 +252,29 @@ def cbdt_font():
     return font
 
 
+def svg_font():
+    """OT-SVG: 'A' a red left half and a blue circle, 'B' a red-to-blue gradient square, both in
+    one document; 'C' a gzip-compressed document of its own (a green square)."""
+    from fontTools.ttLib import newTable
+    from fontTools.ttLib.tables.S_V_G_ import SVGDocument
+
+    order = [".notdef", "A", "B", "C"]
+    font = color_base(order, {ord(c): c for c in "ABC"}, {}, "Luna Svg Test").font
+    ns = 'xmlns="http://www.w3.org/2000/svg"'
+    shared = (
+        f'<svg {ns}><defs><linearGradient id="g" x1="0" y1="0" x2="1000" y2="0" gradientUnits="userSpaceOnUse">'
+        '<stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient></defs>'
+        '<g id="glyph1"><rect x="0" y="-1000" width="500" height="1000" fill="#f00"/>'
+        '<circle cx="750" cy="-500" r="250" fill="#00f"/></g>'
+        '<g id="glyph2"><rect x="0" y="-1000" width="1000" height="1000" fill="url(#g)"/></g></svg>'
+    )
+    green = f'<svg {ns}><rect id="glyph3" x="0" y="-1000" width="1000" height="1000" fill="#0f0"/></svg>'
+    svg = newTable("SVG ")
+    svg.docList = [SVGDocument(shared, 1, 2, False), SVGDocument(green, 3, 3, True)]
+    font["SVG "] = svg
+    return font
+
+
 def ebdt_font():
     """'A' is a 16 ppem 8-bit gray EBDT bitmap (format 1), 4 x 2 px with bearing (1, 2)."""
     order = [".notdef", "A"]
@@ -335,6 +358,7 @@ def main():
     sbix_font().save(path("sbix.ttf"))
     cbdt_font().save(path("cbdt.ttf"))
     ebdt_font().save(path("ebdt.ttf"))
+    svg_font().save(path("svg.ttf"))
 
     with open(path("bitmap.fnt"), "w") as f:
         f.write(bmfont_text())

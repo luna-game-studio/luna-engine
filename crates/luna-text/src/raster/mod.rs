@@ -5,6 +5,7 @@ mod color;
 #[cfg(feature = "msdf")]
 mod msdf;
 mod outline;
+mod svg;
 
 use skrifa::color::Transform;
 use skrifa::raw::types::Tag;
@@ -190,17 +191,22 @@ pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
         let upem = font.head().map_or(1000, |h| h.units_per_em()).max(1);
         let s = key.size_px() / upem as f32;
         let [xx, xy, yx, yy] = settings.transform;
+        let dx =
+            key.subpixel as f32 / subpixel_bins(settings.subpixel_positioning, key.size) as f32;
         let device = Transform {
             xx: s * xx,
             xy: s * xy,
             yx: -s * yx,
             yy: -s * yy,
-            // Godot shifts emboldened colour glyphs right by the advance embolden adds.
-            dx: key.subpixel as f32 / subpixel_bins(settings.subpixel_positioning, key.size) as f32
-                + settings.embolden * key.size_px() / 64.0,
+            // Godot shifts emboldened COLR glyphs right by the advance embolden adds.
+            dx: dx + settings.embolden * key.size_px() / 64.0,
             dy: 0.0,
         };
         if let Some(image) = color::rasterize(&font, &location, settings, glyph, device) {
+            return Some(image);
+        }
+        let device = [device.xx, device.xy, device.yx, device.yy, dx, 0.0];
+        if let Some(image) = svg::rasterize(&font, glyph, device) {
             return Some(image);
         }
     }
