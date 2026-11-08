@@ -1,6 +1,7 @@
 use luna_app::App;
 use luna_ecs::{Entity, EventCursor, World};
 use luna_logic::*;
+use serde_json::json;
 
 fn app() -> App {
     let mut app = App::new();
@@ -28,7 +29,10 @@ fn a_repeating_half_second_timer_fires_every_thirty_steps_at_60_hz() {
     for _ in 0..61 {
         app.update();
     }
-    assert_eq!(fired(&app.world, &mut cursor), [(zone, 1, 30), (zone, 1, 60)]);
+    assert_eq!(
+        fired(&app.world, &mut cursor),
+        [(zone, 1, 30), (zone, 1, 60)]
+    );
     assert_eq!(app.world.get::<Timer>(zone).unwrap().fired, 2);
 }
 
@@ -64,6 +68,29 @@ fn timers_fire_on_the_same_step_at_1_and_8_threads() {
     let one = run(1);
     assert!(one.len() > 100_000, "{}", one.len());
     assert!(one == run(8));
+}
+
+#[test]
+fn agents_spawn_timers_and_read_their_records_through_the_generic_ecs_capabilities() {
+    let mut app = app();
+    let timer = json!({"remaining": 2, "period": 2, "flags": TIMER_STEPS | TIMER_REPEAT});
+    let spawned = app
+        .invoke(
+            "ecs.spawn",
+            json!({"components": {"luna-logic::Timer": timer}}),
+        )
+        .unwrap();
+    for _ in 0..4 {
+        app.update();
+    }
+    let read = app
+        .invoke("ecs.events", json!({"channel": "luna-logic::TimerFired"}))
+        .unwrap();
+    let events = read["events"].as_array().unwrap();
+    let steps: Vec<_> = events.iter().map(|e| e["step"].clone()).collect();
+    assert_eq!(steps, [json!(2), json!(4)]);
+    assert_eq!(events[1]["record"]["entity"], spawned["entity"]);
+    assert_eq!(events[1]["record"]["fired"], json!(2));
 }
 
 #[test]

@@ -140,7 +140,9 @@ impl StateMachineDef {
         let def = world.spawn((StateMachineDef { initial },));
         for &t in transitions {
             let child = world.spawn((t,));
-            world.attach(child, def, None).expect("both entities are alive");
+            world
+                .attach(child, def, None)
+                .expect("both entities are alive");
         }
         def
     }
@@ -263,7 +265,9 @@ impl Watch {
         });
         defs.sort_by_key(|d| d.entity);
         for d in &mut defs {
-            let ts = world.children(d.entity).filter_map(|c| world.get::<Transition>(c));
+            let ts = world
+                .children(d.entity)
+                .filter_map(|c| world.get::<Transition>(c));
             d.transitions.extend(ts);
             for t in &d.transitions {
                 if t.on == ON_EVENT && !self.channels.iter().any(|c| c.0 == t.channel) {
@@ -282,7 +286,9 @@ impl Watch {
         for (channel, cursor, at) in &mut self.channels {
             events.extend(read(world, cursor).map(|ev| {
                 let target = at.and_then(|at| {
-                    let bits = ev.record[at..at + 8].try_into().expect("8-byte entity field");
+                    let bits = ev.record[at..at + 8]
+                        .try_into()
+                        .expect("8-byte entity field");
                     Entity::from_bits(u64::from_ne_bytes(bits))
                 });
                 (*channel, target)
@@ -322,6 +328,8 @@ fn read<'a>(
 ) -> impl Iterator<Item = luna_ecs::Event<'a>> + use<'a> {
     match world.read_events(cursor) {
         Ok(evs) => evs,
-        Err(_) => world.read_events(cursor).expect("the cursor moved to a kept event"),
+        Err(_) => world
+            .read_events(cursor)
+            .expect("the cursor moved to a kept event"),
     }
 }

@@ -16,7 +16,12 @@ fn app() -> App {
 
 /// (entity, from, to, step) of every `StateChanged` after the cursor, with state names.
 fn changes(world: &World, cursor: &mut EventCursor) -> Vec<(Entity, String, String, u64)> {
-    let name = |s: u32| world.symbol_name(luna_ecs::Symbol(s)).unwrap_or("-").to_string();
+    let name = |s: u32| {
+        world
+            .symbol_name(luna_ecs::Symbol(s))
+            .unwrap_or("-")
+            .to_string()
+    };
     world
         .read_events(cursor)
         .unwrap()
@@ -70,7 +75,10 @@ fn a_state_machine_is_driven_by_its_timer_and_by_an_event_aimed_at_it() {
         ]
     );
     let m = app.world.get::<StateMachine>(door).unwrap();
-    assert_eq!((m.entered_step, m.previous), (4, app.world.symbol("door.open").unwrap().0));
+    assert_eq!(
+        (m.entered_step, m.previous),
+        (4, app.world.symbol("door.open").unwrap().0)
+    );
 }
 
 #[test]

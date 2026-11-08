@@ -5,11 +5,23 @@
 //! - **State machines** ([`StateMachine`], [`StateMachineDef`], [`Transition`]): evaluated by
 //!   `luna.logic.states` in `Fixed`, after the timers and before `fixed.gameplay`; every change
 //!   sends [`StateChanged`].
+//! - **App states**: the state machine on the `luna.logic` singleton, evaluated by
+//!   `luna.logic.app_state` in `PreUpdate` ([`set_app_state`], [`app_state`]); leaving a state
+//!   despawns the entities [`StateScoped`] to it.
+//! - **Tags** ([`Tags`], [`TagQuery`]): symbols on an entity, queried by subtree.
+//! - **Randomness** ([`Rng`]): xoshiro128** on the `luna.logic` singleton or on an entity.
+//!
+//! Everything is POD components and channel records with descriptors, so C, hot modules and
+//! agents use it through the World.
 
+mod rng;
 mod state;
+mod tags;
 mod timer;
 
+pub use rng::*;
 pub use state::*;
+pub use tags::*;
 pub use timer::*;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
@@ -38,6 +50,8 @@ impl Module for LogicModule {
         w.register::<StateMachineDef>();
         w.register::<Transition>();
         w.register::<StateScoped>();
+        w.register::<Tags>();
+        w.register::<Rng>();
         let fixed_time = w.register::<FixedTime>();
         let fired = w.register_channel(channel::<TimerFired>())?;
         let changed = w.register_channel(channel::<StateChanged>())?;
@@ -51,24 +65,27 @@ impl Module for LogicModule {
             parallel: true,
             ..SystemDesc::new("luna.logic.timers", Stage::Fixed)
         };
-        ctx.system(timers, move |w, q: &mut QueryState<(Entity, &mut Timer)>| {
-            let dt = fixed_dt(w);
-            q.for_each_sys_with_commands(w, |cmds, (entity, mut t)| {
-                if t.flags & (TIMER_PAUSED | TIMER_DONE) != 0 {
-                    return;
-                }
-                let count = t.tick(dt);
-                if count > 0 {
-                    let fired_total = t.fired;
-                    let rec = TimerFired {
-                        entity,
-                        count,
-                        fired: fired_total,
-                    };
-                    cmds.send_event(fired, record_bytes(&rec), &[]);
-                }
-            });
-        })?;
+        ctx.system(
+            timers,
+            move |w, q: &mut QueryState<(Entity, &mut Timer)>| {
+                let dt = fixed_dt(w);
+                q.for_each_sys_with_commands(w, |cmds, (entity, mut t)| {
+                    if t.flags & (TIMER_PAUSED | TIMER_DONE) != 0 {
+                        return;
+                    }
+                    let count = t.tick(dt);
+                    if count > 0 {
+                        let fired_total = t.fired;
+                        let rec = TimerFired {
+                            entity,
+                            count,
+                            fired: fired_total,
+                        };
+                        cmds.send_event(fired, record_bytes(&rec), &[]);
+                    }
+                });
+            },
+        )?;
 
         // Exclusive: definitions name the channels it reads, so they cannot be declared.
         let states = SystemDesc {
@@ -79,26 +96,32 @@ impl Module for LogicModule {
             exclusive: true,
             ..SystemDesc::new("luna.logic.states", Stage::Fixed)
         };
-        ctx.system(states, move |w, q: &mut QueryState<(Entity, &mut StateMachine)>| {
-            let seen = watch.gather(w);
-            let step = fixed_step(w);
-            let app = w.find_singleton(LOGIC);
-            q.for_each_sys_with_commands(w, |cmds, (entity, mut m)| {
-                if Some(entity) == app {
-                    return;
-                }
-                if let Some(to) = seen.choose(entity, &m) {
-                    let from = m.enter(to, step);
-                    let rec = StateChanged { entity, from, to };
-                    cmds.send_event(changed, record_bytes(&rec), &[]);
-                }
-            });
-        })?;
+        ctx.system(
+            states,
+            move |w, q: &mut QueryState<(Entity, &mut StateMachine)>| {
+                let seen = watch.gather(w);
+                let step = fixed_step(w);
+                let app = w.find_singleton(LOGIC);
+                q.for_each_sys_with_commands(w, |cmds, (entity, mut m)| {
+                    if Some(entity) == app {
+                        return;
+                    }
+                    if let Some(to) = seen.choose(entity, &m) {
+                        let from = m.enter(to, step);
+                        let rec = StateChanged { entity, from, to };
+                        cmds.send_event(changed, record_bytes(&rec), &[]);
+                    }
+                });
+            },
+        )?;
 
         let w = ctx.world();
         let logic = w.singleton(LOGIC);
         if w.get::<StateMachine>(logic).is_none() {
             w.insert(logic, (StateMachine::default(),));
+        }
+        if w.get::<Rng>(logic).is_none() {
+            w.insert(logic, (Rng::seeded(0),));
         }
         let mut watch = Watch::new(w);
         let mut scoped = w.query::<(Entity, &StateScoped)>();
