@@ -488,6 +488,40 @@ impl FontDb {
         }
     }
 
+    /// Vertical advance of glyph `glyph` at `size` pixels and the distance from its vertical
+    /// origin down to its horizontal origin, as HarfBuzz: from `vmtx` and `VORG` (top side
+    /// bearing plus the glyph's top), else the em and the ascent.
+    pub(crate) fn vertical_metrics(&self, id: FontId, glyph: u32, size: f32) -> (f32, f32) {
+        let face = self.face(id);
+        let font = match &face.source {
+            Source::Sfnt { blob, index } => FontRef::from_index(blob.as_ref(), *index).ok(),
+            Source::Bitmap(_) => None,
+        };
+        let Some(font) = font else {
+            let m = face_metrics(face, size);
+            return (m.ascent + m.descent, m.ascent);
+        };
+        let upem = font.head().map_or(1000, |h| h.units_per_em()).max(1) as f32;
+        let scale = size / upem;
+        let gid = skrifa::GlyphId::new(glyph);
+        let vmtx = font.vmtx().ok();
+        let advance = (vmtx.as_ref().and_then(|v| v.advance(gid))).map_or(upem, f32::from);
+        let location = (font.axes()).location(
+            (face.settings.variations.iter()).map(|(tag, v)| (skrifa::Tag::new(tag), *v)),
+        );
+        let metrics = font.glyph_metrics(skrifa::instance::Size::unscaled(), &location);
+        let origin = match (font.vorg(), &vmtx) {
+            (Ok(vorg), _) => Some(vorg.vertical_origin_y(gid) as f32),
+            (_, Some(vmtx)) => (vmtx.side_bearing(gid))
+                .zip(metrics.bounds(gid))
+                .map(|(tsb, b)| tsb as f32 + b.y_max),
+            _ => None,
+        };
+        let origin =
+            origin.unwrap_or_else(|| font.hhea().map_or(upem, |h| h.ascender().to_i16() as f32));
+        (advance * scale, origin * scale)
+    }
+
     /// Number of faces loaded.
     pub fn len(&self) -> usize {
         self.faces.len()

@@ -238,6 +238,7 @@ pub(super) fn prepare(
     glyph: GlyphId,
     size: f32,
     shift: f32,
+    sideways: bool,
 ) -> Option<Outline> {
     let mut outline = load(font, location, settings, glyph, size)?;
     for p in outline.points_mut() {
@@ -248,6 +249,10 @@ pub(super) fn prepare(
     }
     if settings.transform != [1.0, 0.0, 0.0, 1.0] {
         outline.transform(settings.transform);
+    }
+    if sideways {
+        // Clockwise on screen, y up: (x, y) becomes (y, -x).
+        outline.transform([0.0, 1.0, -1.0, 0.0]);
     }
     Some(outline)
 }
@@ -264,7 +269,15 @@ pub(super) fn rasterize(
 ) -> Option<GlyphImage> {
     let bins = subpixel_bins(settings.subpixel_positioning, key.size);
     let shift = key.subpixel as f32 / bins as f32;
-    let outline = prepare(font, location, settings, glyph, key.size_px(), shift)?;
+    let outline = prepare(
+        font,
+        location,
+        settings,
+        glyph,
+        key.size_px(),
+        shift,
+        key.sideways,
+    )?;
     let path = outline.commands(|[x, y]| [x, -y]);
     // Godot strokes outlines with a radius of a quarter of their size, butt caps, round joins.
     let style = match key.outline {

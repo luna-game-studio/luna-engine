@@ -83,6 +83,9 @@ pub struct GlyphKey {
     pub mode: RasterMode,
     /// Outline width in physical pixels; 0 rasterizes the glyph itself.
     pub outline: u16,
+    /// Turned 90 degrees clockwise about the pen, for sideways glyphs of vertical text; the
+    /// subpixel bin then runs down.
+    pub sideways: bool,
 }
 
 impl GlyphKey {
@@ -95,6 +98,7 @@ impl GlyphKey {
             subpixel: 0,
             mode: RasterMode::Gray,
             outline: 0,
+            sideways: false,
         }
     }
 
@@ -166,6 +170,28 @@ fn snap(v: f32) -> f32 {
     (v * 64.0).round() / 64.0
 }
 
+/// `image` turned 90 degrees clockwise about the pen.
+fn turn(image: GlyphImage) -> GlyphImage {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let bytes = image.data.len() / (w * h).max(1);
+    let mut data = vec![0; image.data.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let to = (x * h + (h - 1 - y)) * bytes;
+            let from = (y * w + x) * bytes;
+            data[to..to + bytes].copy_from_slice(&image.data[from..from + bytes]);
+        }
+    }
+    GlyphImage {
+        width: image.height,
+        height: image.width,
+        data,
+        left: -(image.top + h as f32 * image.scale),
+        top: image.left,
+        ..image
+    }
+}
+
 /// Rasterizes one glyph. `None` when there is nothing to draw (glyph 0, empty outline, bitmap
 /// fonts, whose pages are textures already).
 pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
@@ -186,27 +212,42 @@ pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
     if key.outline == 0 && key.mode != RasterMode::Msdf {
         let gray = settings.embedded_bitmaps;
         if let Some(image) = bitmap::rasterize(&font, glyph, key.size_px(), gray) {
-            return Some(image);
+            return Some(if key.sideways { turn(image) } else { image });
         }
         let upem = font.head().map_or(1000, |h| h.units_per_em()).max(1);
         let s = key.size_px() / upem as f32;
         let [xx, xy, yx, yy] = settings.transform;
         let dx =
             key.subpixel as f32 / subpixel_bins(settings.subpixel_positioning, key.size) as f32;
-        let device = Transform {
-            xx: s * xx,
-            xy: s * xy,
-            yx: -s * yx,
-            yy: -s * yy,
-            // Godot shifts emboldened COLR glyphs right by the advance embolden adds.
-            dx: dx + settings.embolden * key.size_px() / 64.0,
-            dy: 0.0,
+        let device = |dx: f32| {
+            let t = Transform {
+                xx: s * xx,
+                xy: s * xy,
+                yx: -s * yx,
+                yy: -s * yy,
+                dx,
+                dy: 0.0,
+            };
+            // Clockwise on screen: (x, y) becomes (-y, x).
+            match key.sideways {
+                false => t,
+                true => Transform {
+                    xx: -t.yx,
+                    xy: -t.yy,
+                    yx: t.xx,
+                    yy: t.xy,
+                    dx: -t.dy,
+                    dy: t.dx,
+                },
+            }
         };
-        if let Some(image) = color::rasterize(&font, &location, settings, glyph, device) {
+        // Godot shifts emboldened COLR glyphs right by the advance embolden adds.
+        let colr = device(dx + settings.embolden * key.size_px() / 64.0);
+        if let Some(image) = color::rasterize(&font, &location, settings, glyph, colr) {
             return Some(image);
         }
-        let device = [device.xx, device.xy, device.yx, device.yy, dx, 0.0];
-        if let Some(image) = svg::rasterize(&font, glyph, device) {
+        let t = device(dx);
+        if let Some(image) = svg::rasterize(&font, glyph, [t.xx, t.xy, t.yx, t.yy, t.dx, t.dy]) {
             return Some(image);
         }
     }
@@ -214,7 +255,8 @@ pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
         #[cfg(feature = "msdf")]
         {
             let size = settings.msdf_size.max(1) as f32;
-            let outline = outline::prepare(&font, &location, settings, glyph, size, 0.0)?;
+            let outline =
+                outline::prepare(&font, &location, settings, glyph, size, 0.0, key.sideways)?;
             let range = settings.msdf_pixel_range as f32;
             return msdf::rasterize(&outline, range, key.size_px() / size);
         }

@@ -5,7 +5,7 @@ use std::ops::{BitOr, BitOrAssign, Range};
 use std::sync::{Arc, LazyLock};
 
 use fontique::{Blob, Synthesis};
-use icu_properties::props::{BidiClass, Script};
+use icu_properties::props::{BidiClass, Script, VerticalOrientation};
 use icu_properties::{CodePointMapData, PropertyNamesShort};
 use parlance::{BaseDirection, FontFeature, FontVariation, Language, Tag};
 use parley_engine::itemize::{Item, Segment};
@@ -57,6 +57,9 @@ impl GlyphFlags {
     pub const SAFE_TO_INSERT_TATWEEL: Self = Self(1 << 11);
     pub const EMBEDDED_OBJECT: Self = Self(1 << 12);
     pub const SOFT_HYPHEN: Self = Self(1 << 13);
+    /// In vertical text: drawn turned 90 degrees clockwise (rasterize with
+    /// [`crate::GlyphKey::sideways`]).
+    pub const SIDEWAYS: Self = Self(1 << 14);
 
     pub fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
@@ -139,7 +142,23 @@ pub struct ShapedText {
     pub rtl: bool,
     /// Glyphs of the ellipsis added by [`ShapedText::overrun_trim`]; empty when none.
     pub ellipsis: Range<u32>,
+    /// Vertical lines run down: advances, widths, carets, selection ranges and hit-test
+    /// positions are along the line (down), `ascent` and `descent` are the extents left and
+    /// right of the line's axis, and glyph offsets are `[across, along]` from the pen on the
+    /// axis.
+    pub orientation: Orientation,
     pub(crate) data: Arc<TextData>,
+}
+
+/// Direction lines run in.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Orientation {
+    #[default]
+    Horizontal,
+    /// Top to bottom. Characters upright in vertical text (UAX #50: CJK, kana, symbols) stand
+    /// upright with their vertical metrics and `vert` alternates; the rest (Latin, Arabic, …)
+    /// lie sideways, turned clockwise.
+    Vertical,
 }
 
 /// What lines need from their paragraph after shaping.
@@ -159,6 +178,7 @@ pub(crate) struct TextData {
     pub(crate) scripts: Vec<[u8; 4]>,
     /// Level of the override isolates before each character, which split its bidi runs.
     pub(crate) isolates: Vec<Option<u8>>,
+    pub(crate) vertical: bool,
 }
 
 /// Paragraph or override direction.
@@ -239,6 +259,7 @@ pub struct Paragraph {
     spans: Vec<Span>,
     direction: Direction,
     overrides: Vec<(Range<u32>, Direction)>,
+    orientation: Orientation,
     shaped: Option<ShapedText>,
     /// Revision of every face in the span stacks when last shaped.
     revisions: Vec<(FontId, u64)>,
@@ -285,6 +306,11 @@ impl Paragraph {
         self.shaped = None;
     }
 
+    pub fn set_orientation(&mut self, orientation: Orientation) {
+        self.orientation = orientation;
+        self.shaped = None;
+    }
+
     /// Lays each range out as a directional isolate of its own direction (structured text:
     /// see [`crate::structured_text`]). Ranges are sorted, disjoint characters.
     pub fn set_bidi_override(&mut self, ranges: Vec<(Range<u32>, Direction)>) {
@@ -301,6 +327,7 @@ impl Paragraph {
                 &self.spans,
                 self.direction,
                 &self.overrides,
+                self.orientation,
             ));
             self.revisions.clear();
             self.script_revision = db.script_revision();
@@ -341,6 +368,8 @@ enum Kind {
 struct Choice {
     span: u32,
     kind: Kind,
+    /// Upright in vertical text.
+    upright: bool,
     instance: FontInstance,
     size: f32,
     language: Option<Language>,
@@ -430,8 +459,10 @@ fn shape(
     spans: &[Span],
     direction: Direction,
     overrides: &[(Range<u32>, Direction)],
+    orientation: Orientation,
 ) -> ShapedText {
     let chars: Vec<char> = text.chars().collect();
+    let vertical = orientation == Orientation::Vertical;
     let rtl = match direction {
         Direction::Ltr => false,
         Direction::Rtl => true,
@@ -442,11 +473,13 @@ fn shape(
         text: chars,
         spans: spans.to_vec(),
         rtl,
+        vertical,
         ..Default::default()
     };
     if text.is_empty() {
         return ShapedText {
             rtl,
+            orientation,
             data: Arc::new(data),
             ..Default::default()
         };
@@ -514,9 +547,11 @@ fn shape(
                     select(db, &db.stack(style.font), script, &achars[i..end])
                 }
             };
-            let found = (choices.iter()).rposition(|c| c.span == span_index && c.kind == kind);
+            let upright = vertical && is_upright(achars[i]);
+            let found = (choices.iter())
+                .rposition(|c| c.span == span_index && c.kind == kind && c.upright == upright);
             let choice = found.unwrap_or_else(|| {
-                choices.push(make_choice(db, span, span_index, kind));
+                choices.push(make_choice(db, span, span_index, kind, upright));
                 choices.len() - 1
             }) as u16;
             char_choice[i..end].fill(choice);
@@ -599,10 +634,11 @@ fn shape(
     })
 }
 
-fn make_choice(db: &FontDb, span: &Span, span_index: u32, kind: Kind) -> Choice {
+fn make_choice(db: &FontDb, span: &Span, span_index: u32, kind: Kind, upright: bool) -> Choice {
     let mut choice = Choice {
         span: span_index,
         kind,
+        upright,
         instance: instance(PLACEHOLDER.clone(), 0),
         size: 16.0,
         language: None,
@@ -621,7 +657,11 @@ fn make_choice(db: &FontDb, span: &Span, span_index: u32, kind: Kind) -> Choice 
         choice.instance = instance(blob.clone(), *index);
     }
     choice.language = style.language.as_deref().and_then(|l| l.parse().ok());
-    let features = face.settings.features.iter().chain(&style.features);
+    // Vertical alternates, as HarfBuzz turns them on for top-to-bottom text.
+    let vert = upright.then_some((*b"vert", 1));
+    let features = (vert.iter())
+        .chain(&face.settings.features)
+        .chain(&style.features);
     choice.features = features
         .map(|(tag, value)| FontFeature {
             tag: Tag::new(tag),
@@ -655,6 +695,11 @@ fn select(db: &FontDb, stack: &[FontId], script: Option<[u8; 4]>, grapheme: &[ch
     }
 }
 
+/// Whether `c` stands upright in vertical text (UAX #50 `U`, `Tu`, `Tr`).
+fn is_upright(c: char) -> bool {
+    CodePointMapData::<VerticalOrientation>::new().get(c) != VerticalOrientation::Rotated
+}
+
 /// Characters a font need not have: controls, joiners, isolates and variation selectors.
 fn ignorable(c: char) -> bool {
     c.is_control()
@@ -682,6 +727,30 @@ pub(crate) fn single_advance(db: &FontDb, font: FontId, id: u32, size: f32) -> f
         advance
     } else {
         advance.round()
+    }
+}
+
+/// Advance, offset and orientation flag of glyph `id` that layout inserts for `c` (ellipsis,
+/// hyphen, space), placed as shaping places it: upright or sideways in vertical text.
+pub(crate) fn place_inserted(
+    db: &FontDb,
+    font: FontId,
+    id: u32,
+    c: char,
+    size: f32,
+    vertical: bool,
+) -> (f32, [f32; 2], GlyphFlags) {
+    let advance = single_advance(db, font, id, size);
+    if !vertical {
+        (advance, [0.0; 2], GlyphFlags::default())
+    } else if is_upright(c) {
+        let (along, origin) = db.vertical_metrics(font, id, size);
+        let offset = [(-advance / 2.0).round(), origin.round()];
+        (along.round(), offset, GlyphFlags::default())
+    } else {
+        let m = db.face_metrics(font, size);
+        let offset = [(m.descent - m.ascent) / 2.0, 0.0];
+        (advance, offset, GlyphFlags::SIDEWAYS)
     }
 }
 
@@ -733,17 +802,21 @@ fn convert(
                             cluster: span.chars.clone(),
                             size: 0.0,
                             flags: GlyphFlags::VALID | GlyphFlags::EMBEDDED_OBJECT,
-                            ..glyph(None, 0, size[0], [0.0; 2])
+                            ..glyph(None, 0, size[data.vertical as usize], [0.0; 2])
                         });
                     }
                 }
                 (Kind::Missing, _) => {
                     for &c in &achars[arange.start as usize..arange.end as usize] {
                         let [w, h] = hex_box_size(choice.size, c as u32);
-                        let advance = if ignorable(c) { 0.0 } else { w };
+                        let (along, extents) = match data.vertical {
+                            false => (w, [h * 0.85, h * 0.15]),
+                            true => (h, [w / 2.0, w / 2.0]),
+                        };
+                        let advance = if ignorable(c) { 0.0 } else { along };
                         glyphs.push(glyph(None, c as u32, advance, [0.0; 2]));
                         for e in &mut data.extents[range.start as usize..range.end as usize] {
-                            *e = [e[0].max(h * 0.85), e[1].max(h * 0.15)];
+                            *e = [e[0].max(extents[0]), e[1].max(extents[1])];
                         }
                     }
                 }
@@ -778,12 +851,25 @@ fn convert(
                 if first == '\t' || first.is_whitespace() {
                     remainder = 0.0;
                 }
-                apply_font(db, font, choice.size, &mut glyphs, &mut remainder);
-                let e = *extents_of[cluster.style_index as usize].get_or_insert_with(|| {
-                    let m = db.face_metrics(font, choice.size);
-                    let spacing = db.settings(font).spacing;
-                    [m.ascent + spacing.top, m.descent + spacing.bottom]
-                });
+                let e = if choice.upright {
+                    // Half the horizontal advance either side of the axis, as Godot.
+                    let half = glyphs.iter().map(|g| (g.advance / 2.0).round());
+                    let half = half.fold(0.0, f32::max);
+                    upright(db, font, choice.size, &mut glyphs);
+                    [half, half]
+                } else {
+                    *extents_of[cluster.style_index as usize].get_or_insert_with(|| {
+                        let m = db.face_metrics(font, choice.size);
+                        let spacing = db.settings(font).spacing;
+                        let e = [m.ascent + spacing.top, m.descent + spacing.bottom];
+                        let half = (e[0] + e[1]) / 2.0;
+                        if data.vertical { [half, half] } else { e }
+                    })
+                };
+                apply_font(db, font, choice, &mut glyphs, &mut remainder);
+                if data.vertical && !choice.upright {
+                    sideways(db, font, choice.size, &mut glyphs);
+                }
                 data.extents[range.start as usize..range.end as usize].fill(e);
             }
             if glyphs.is_empty() {
@@ -811,8 +897,33 @@ fn convert(
     groups
 }
 
+/// Vertical advances and offsets of upright glyphs: the pen is on the line's axis at the top of
+/// the glyph's vertical extent, the glyph's own origin half its horizontal advance left and its
+/// vertical origin down.
+fn upright(db: &FontDb, font: FontId, size: f32, glyphs: &mut [Glyph]) {
+    for g in glyphs.iter_mut().filter(|g| g.id != 0) {
+        let (advance, origin) = db.vertical_metrics(font, g.id, size);
+        g.offset = [g.offset[0] - g.advance / 2.0, g.offset[1] + origin];
+        g.advance = advance;
+    }
+}
+
+/// Sideways glyphs turn clockwise about the pen: the horizontal offset runs down the line, the
+/// baseline sits so that the em box is centred on the axis.
+fn sideways(db: &FontDb, font: FontId, size: f32, glyphs: &mut [Glyph]) {
+    let m = db.face_metrics(font, size);
+    let baseline = (m.descent - m.ascent) / 2.0;
+    for g in glyphs.iter_mut() {
+        g.offset = [baseline - g.offset[1], g.offset[0]];
+        g.flags |= GlyphFlags::SIDEWAYS;
+    }
+}
+
 /// Embolden, whole-pixel rounding above the subpixel size and baseline offset, as Godot.
-fn apply_font(db: &FontDb, font: FontId, size: f32, glyphs: &mut [Glyph], remainder: &mut f32) {
+/// Upright vertical glyphs always round and take no embolden, as Godot's vertical text.
+fn apply_font(db: &FontDb, font: FontId, choice: &Choice, glyphs: &mut [Glyph], rem: &mut f32) {
+    let size = choice.size;
+    let remainder = rem;
     let settings = db.settings(font);
     let extra = settings.embolden * size / 64.0;
     let subpixel = settings.subpixel_positioning.fractional(size)
@@ -824,6 +935,14 @@ fn apply_font(db: &FontDb, font: FontId, size: f32, glyphs: &mut [Glyph], remain
         0.0
     };
     for g in glyphs.iter_mut().filter(|g| g.id != 0) {
+        if choice.upright {
+            g.offset[1] = (*remainder + g.offset[1]).round();
+            g.offset[0] = g.offset[0].round() + baseline;
+            let full = *remainder + g.advance;
+            g.advance = full.round();
+            *remainder = full - g.advance;
+            continue;
+        }
         if subpixel {
             g.advance += extra;
         } else {
@@ -931,6 +1050,11 @@ pub(crate) fn finish(glyphs: Vec<Glyph>, data: Arc<TextData>, chars: Range<u32>)
         width: glyphs.iter().map(Glyph::width).sum(),
         chars: chars.clone(),
         rtl: data.rtl,
+        orientation: if data.vertical {
+            Orientation::Vertical
+        } else {
+            Orientation::Horizontal
+        },
         ..Default::default()
     };
     for e in &data.extents[chars.start as usize..chars.end as usize] {
@@ -956,16 +1080,19 @@ pub(crate) fn finish(glyphs: Vec<Glyph>, data: Arc<TextData>, chars: Range<u32>)
             VAlign::Baseline => 0.0,
             VAlign::Bottom => descent,
         };
+        // Vertical lines align the object's width across the line.
+        let (across, along) = if data.vertical { (0, 1) } else { (1, 0) };
         let top = line
             - match align.object {
                 VAlign::Top => 0.0,
-                VAlign::Center => size[1] / 2.0,
+                VAlign::Center => size[across] / 2.0,
                 VAlign::Baseline => align.baseline,
-                VAlign::Bottom => size[1],
+                VAlign::Bottom => size[across],
             };
-        g.offset[1] = top;
+        g.offset[across] = top;
+        g.offset[along] = 0.0;
         out.ascent = out.ascent.max(-top);
-        out.descent = out.descent.max(top + size[1]);
+        out.descent = out.descent.max(top + size[across]);
     }
     // Runs: clusters in visual order with one level, script and font.
     let mut start = 0;

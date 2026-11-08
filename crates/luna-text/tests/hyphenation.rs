@@ -44,7 +44,8 @@ fn a_hyphenated_span_breaks_inside_words_and_shows_the_hyphen() {
 
     let mut plain = Paragraph::new();
     plain.add_text("hyphenation", TextStyle::new(font, 16.0));
-    assert_eq!(plain.shape(&db).line_breaks(&db, &[fits], flags), [0..11]);
+    let lines = plain.shape(&db).line_breaks(&db, &[fits], flags);
+    assert_eq!((lines.len(), &lines[0]), (1, &(0..11)));
 
     let mut style = TextStyle::new(font, 16.0);
     style.hyphenation = Some(Arc::new(Hyphenator::new(PATTERNS, "")));

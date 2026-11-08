@@ -275,6 +275,50 @@ def svg_font():
     return font
 
 
+def vertical_font():
+    """Kana あいう and the ideographic full stop (with a 'vert' alternate in the top right) for
+    vertical text, with vmtx; 'A' is Latin, drawn sideways; an ellipsis 800 units wide. Ascent
+    880, descent 120."""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+
+    order = [".notdef", "a", "i", "u", "period", "period.vert", "A", "ellipsis"]
+    cmap = {0x3042: "a", 0x3044: "i", 0x3046: "u", 0x3002: "period", ord("A"): "A", 0x2026: "ellipsis"}
+    outlines = {
+        "a": (100, -80, 900, 720),
+        "i": (100, -80, 900, 720),
+        "u": (100, -80, 900, 720),
+        "period": (100, -80, 300, 120),
+        "period.vert": (700, 520, 900, 720),
+        "A": (100, 0, 500, 700),
+        "ellipsis": (100, 0, 700, 100),
+    }
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(order)
+    fb.setupCharacterMap(cmap)
+    glyphs = {}
+    for name in order:
+        pen = TTGlyphPen(None)
+        if name in outlines:
+            rect(pen, *outlines[name])
+        glyphs[name] = pen.glyph()
+    fb.setupGlyf(glyphs)
+    advance = {n: {"A": 600, "ellipsis": 800}.get(n, 1000) for n in order}
+    fb.setupHorizontalMetrics({n: (advance[n], outlines.get(n, (0,))[0]) for n in order})
+    fb.setupHorizontalHeader(ascent=880, descent=-120)
+    # Top side bearings put every glyph's vertical origin at the ascent.
+    fb.setupVerticalMetrics({n: (1000, 880 - outlines[n][3] if n in outlines else 0) for n in order})
+    fb.setupVerticalHeader(ascent=500, descent=-500)
+    fb.setupNameTable({"familyName": "Luna Vertical Test", "styleName": "Regular"})
+    fb.setupOS2(sTypoAscender=880, sTypoDescender=-120, usWinAscent=880, usWinDescent=120)
+    fb.setupPost()
+    addOpenTypeFeaturesFromString(
+        fb.font,
+        "languagesystem DFLT dflt; languagesystem kana dflt;\n"
+        "feature vert { sub period by period.vert; } vert;\n",
+    )
+    return fb.font
+
+
 def ebdt_font():
     """'A' is a 16 ppem 8-bit gray EBDT bitmap (format 1), 4 x 2 px with bearing (1, 2)."""
     order = [".notdef", "A"]
@@ -359,6 +403,7 @@ def main():
     cbdt_font().save(path("cbdt.ttf"))
     ebdt_font().save(path("ebdt.ttf"))
     svg_font().save(path("svg.ttf"))
+    vertical_font().save(path("vertical.ttf"))
 
     with open(path("bitmap.fnt"), "w") as f:
         f.write(bmfont_text())

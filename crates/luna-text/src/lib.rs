@@ -29,7 +29,8 @@ pub use raster::{
     physical_size, rasterize, subpixel_bins, subpixel_position,
 };
 pub use shape::{
-    Direction, Glyph, GlyphFlags, InlineAlign, Paragraph, Run, ShapedText, TextStyle, VAlign,
+    Direction, Glyph, GlyphFlags, InlineAlign, Orientation, Paragraph, Run, ShapedText, TextStyle,
+    VAlign,
 };
 pub use strings::{
     is_valid_identifier, is_valid_letter, strip_diacritics, to_lower, to_title, to_upper,

@@ -72,8 +72,8 @@ impl Hyphenator {
         let mut key = String::new();
         for start in 0..dotted.len() {
             key.clear();
-            for end in start..dotted.len().min(start + self.max_len) {
-                key.push(dotted[end]);
+            for &c in dotted[start..].iter().take(self.max_len) {
+                key.push(c);
                 if let Some(v) = self.patterns.get(&key) {
                     for (k, &v) in v.iter().enumerate() {
                         values[start + k] = values[start + k].max(v);
