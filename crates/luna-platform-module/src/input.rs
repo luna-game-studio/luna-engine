@@ -534,11 +534,12 @@ fn set_if_changed<T: Component + PartialEq>(world: &mut World, e: Entity, v: T) 
     }
 }
 
+fn bit(on: bool, b: u32) -> u32 {
+    if on { b } else { 0 }
+}
+
 fn modifier_bits(m: luna_platform::Modifiers) -> u32 {
-    m.shift as u32 * MOD_SHIFT
-        | m.ctrl as u32 * MOD_CTRL
-        | m.alt as u32 * MOD_ALT
-        | m.meta as u32 * MOD_META
+    bit(m.shift, MOD_SHIFT) | bit(m.ctrl, MOD_CTRL) | bit(m.alt, MOD_ALT) | bit(m.meta, MOD_META)
 }
 
 fn button_bit(b: MouseButton) -> u32 {
@@ -574,14 +575,13 @@ fn record(world: &mut World, e: &PlatformEvent) -> (InputEvent, String) {
         dy: 0.0,
     };
     let mut payload = String::new();
-    let pressed = |p: bool| p as u32 * INPUT_PRESSED;
+    let pressed = |p: bool| bit(p, INPUT_PRESSED);
     match e {
         PlatformEvent::Key(k) => {
             r.kind = INPUT_KEY;
             r.code = k.code.map_or(NONE, |c| world.intern(&format!("{c:?}")).0);
             r.key = world.intern(&key_name(&k.key)).0;
-            r.flags =
-                modifier_bits(k.modifiers) | pressed(k.pressed) | k.repeat as u32 * INPUT_REPEAT;
+            r.flags = modifier_bits(k.modifiers) | pressed(k.pressed) | bit(k.repeat, INPUT_REPEAT);
             payload = k.text.clone().unwrap_or_default();
         }
         PlatformEvent::Text { text } => {
