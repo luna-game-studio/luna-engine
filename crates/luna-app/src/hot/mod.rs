@@ -174,6 +174,8 @@ pub(crate) enum Op {
     Remove(Entity, ComponentId),
     SetBlob(Entity, BlobId, Vec<u8>),
     Send(ChannelId, Vec<u8>, Vec<u8>),
+    Attach(Entity, Entity, Option<Entity>),
+    Detach(Entity),
 }
 
 fn apply(world: &mut World, ops: Vec<Op>) -> Result<(), String> {
@@ -201,6 +203,14 @@ fn apply(world: &mut World, ops: Vec<Op>) -> Result<(), String> {
                 world
                     .send_event(ch, &record, &payload)
                     .map_err(|e| e.to_string())?;
+            }
+            // Like the other deferred edits, an entity despawned by now is skipped.
+            Op::Attach(child, parent, before) => match world.attach(child, parent, before) {
+                Ok(()) | Err(EcsError::DeadEntity(_)) => {}
+                Err(e) => return Err(e.to_string()),
+            },
+            Op::Detach(e) => {
+                let _ = world.detach(e);
             }
         }
     }
@@ -541,6 +551,27 @@ impl Scope<'_, '_> {
     pub(crate) fn despawn(&mut self, entity: u64) -> i32 {
         match Entity::from_bits(entity) {
             Some(e) => self.push(Op::Despawn(e)),
+            None => status::INVALID,
+        }
+    }
+
+    pub(crate) fn attach(&mut self, child: u64, parent: u64, before: u64) -> i32 {
+        let before = match before {
+            0 => None,
+            b => match Entity::from_bits(b) {
+                Some(b) => Some(b),
+                None => return status::INVALID,
+            },
+        };
+        match (Entity::from_bits(child), Entity::from_bits(parent)) {
+            (Some(c), Some(p)) => self.push(Op::Attach(c, p, before)),
+            _ => status::INVALID,
+        }
+    }
+
+    pub(crate) fn detach(&mut self, entity: u64) -> i32 {
+        match Entity::from_bits(entity) {
+            Some(e) => self.push(Op::Detach(e)),
             None => status::INVALID,
         }
     }

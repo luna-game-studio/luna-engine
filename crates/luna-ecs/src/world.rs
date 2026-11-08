@@ -4,6 +4,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::entity::{Entities, Location};
 use crate::event::Channel;
+use crate::hierarchy::{HIERARCHY, Hierarchy};
 use crate::schedule::{Guard, Need};
 use crate::symbol::Symbols;
 use crate::table::Table;
@@ -224,6 +225,8 @@ impl World {
             guard: None,
         };
         w.table_for(&[]); // table 0 holds entities without components
+        let id = w.register::<Hierarchy>();
+        debug_assert_eq!(id, HIERARCHY);
         w
     }
 
@@ -470,10 +473,28 @@ impl World {
         }))
     }
 
+    /// Despawns `e` and, if it has children, its whole subtree in pre-order, with their blobs.
+    /// Detach the children first to keep them. Returns false if `e` is dead.
     pub fn despawn(&mut self, e: Entity) -> bool {
         let Some(loc) = self.entities.location(e) else {
             return false;
         };
+        if self.tables[loc.table as usize].ids.first() == Some(&HIERARCHY) {
+            self.despawn_tree(e);
+        } else {
+            self.despawn_at(e, loc);
+        }
+        true
+    }
+
+    /// Despawns `e` alone; its links are not touched.
+    pub(crate) fn despawn_one(&mut self, e: Entity) {
+        if let Some(loc) = self.entities.location(e) {
+            self.despawn_at(e, loc);
+        }
+    }
+
+    fn despawn_at(&mut self, e: Entity, loc: Location) {
         if !self.change_logs.is_empty() {
             for id in self.tables[loc.table as usize].ids.clone() {
                 self.log_change(id, e, ChangeKind::Despawned);
@@ -486,7 +507,6 @@ impl World {
         }
         self.remove_row(loc);
         self.entities.free(e);
-        true
     }
 
     fn remove_row(&mut self, loc: Location) {

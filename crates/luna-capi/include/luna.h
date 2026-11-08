@@ -447,11 +447,28 @@ LunaStatus luna_entity_spawn(struct LunaApp *app,
                              size_t data_len,
                              uint64_t *out_entity);
 
-// Despawns an entity and all its components.
+// Despawns an entity and all its components, with its children and their subtrees.
 //
 // # Safety
 // `app` must be a live App.
 LunaStatus luna_entity_despawn(struct LunaApp *app, uint64_t entity);
+
+// Makes `child` (with its subtree) a child of `parent`, in front of `before` (another child of
+// `parent`), or last when `before` is 0. `LUNA_ERR_INVALID` if `parent` is `child` or below
+// it, or `before` is not a child of `parent`.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_entity_attach(struct LunaApp *app,
+                              uint64_t child,
+                              uint64_t parent,
+                              uint64_t before);
+
+// Takes `entity`, with its subtree, out of its parent. Does nothing to a root.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_entity_detach(struct LunaApp *app, uint64_t entity);
 
 // Inserts or overwrites one component from `len` bytes (exactly its size).
 //

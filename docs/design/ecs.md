@@ -2,7 +2,7 @@
 
 Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetype.md`. Requirements R2.1–R2.4.
 
-> **Paradigm (R11).** This document describes the ECS as built. `docs/design/paradigm.md` sets its target: symbols and singleton entities replacing typed resources (§5), the core hierarchy (§6), declared access, labels and the fixed-step group (§9), deterministic spawn ids and commands as data (§9.6), snapshots and migration by field name (§13.1, §10.7). Write marking, run ticks and tick clamping (§7) are built (R11-01); so are symbols, singletons, defaults and descriptor flags (§5, §10.7; R11-06) and queries without per-run allocations, the edge cache, typed chunk slices, `for_each_auto` and flat event channels (R11-07); so is the schedule with `SystemDesc`, labels and constraints, the fixed-step stages, `Time` and `FixedTime`, the debug access guard and event headers (R11-10). Tickets 09, 13, 19, 44.
+> **Paradigm (R11).** This document describes the ECS as built. `docs/design/paradigm.md` sets its target: symbols and singleton entities replacing typed resources (§5), the core hierarchy (§6), declared access, labels and the fixed-step group (§9), deterministic spawn ids and commands as data (§9.6), snapshots and migration by field name (§13.1, §10.7). Write marking, run ticks and tick clamping (§7) are built (R11-01); so are symbols, singletons, defaults and descriptor flags (§5, §10.7; R11-06), the hierarchy with linked despawn (§6; R11-09) and queries without per-run allocations, the edge cache, typed chunk slices, `for_each_auto` and flat event channels (R11-07); so is the schedule with `SystemDesc`, labels and constraints, the fixed-step stages, `Time` and `FixedTime`, the debug access guard and event headers (R11-10). Tickets 13, 19, 44.
 
 ## Entities
 
@@ -47,6 +47,15 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 - **Symbols** are `u32` ids for names (`Symbol`). `intern(name)` returns the existing id or appends a new one; a dotted name interns its parent first (`a`, then `a.b`), so ids follow first-interned order deterministically. `symbol(name)` looks up without interning; `symbol_name(s)`, `symbol_parent(s)` (`a` for `a.b`) and `symbols()` (id order) read the table. Symbols are never removed.
 - **Singletons** are entities registered under a name: `singleton(name)` returns the entity, spawning an empty one the first time (or after it was despawned); `find_singleton(name)` never creates; `singletons()` lists the live ones in creation order. The name is interned as a symbol. A singleton is an ordinary entity: components, blobs, change logs and queries apply.
 
+## Hierarchy
+
+- `Hierarchy { parent, first_child, last_child, next_sibling, prev_sibling }` (all `Option<Entity>`, named `luna-ecs::Hierarchy`, flag `MANAGED`) holds an entity's links. `World::new` registers it first, so it is component id 0 in every World. Its fields are private: Rust reads the links through the World, C and agents through the descriptor.
+- `attach(child, parent, before)` makes `child` a child of `parent`, in front of `before` or last; a child that has a parent moves with its subtree. `detach(e)` takes `e` and its subtree out of its parent (nothing for a root). `move_before(e, before)` attaches `e` under `before`'s parent in front of it. Errors: `DeadEntity` for a dead entity, `InvalidLink` when `parent` is `child` or below it, when `before` is not another child of `parent`, or when `before` has no parent. A refused edit changes nothing. An edit takes one tick and writes only the links it changes (logged `Written`); an entity gets `Hierarchy` (logged `Inserted`) the first time it is attached and keeps it.
+- `parent(e)`, `children(e)` (sibling order), `ancestors(e)` (up to the root) and `descendants(e)` (pre-order, without `e`) follow the links without allocating.
+- **Linked despawn.** `despawn(e)` on an entity holding `Hierarchy` unlinks it from its parent and despawns it and its subtree in pre-order, with blobs; change logs record `Despawned` in that order. A table holds `Hierarchy` iff its sorted id list starts with id 0, so `despawn` of other entities costs one comparison more. `detach` the children first to keep them.
+- `Commands::attach` / `detach` apply the same calls; an entity despawned by then is skipped, and an attach that would break the tree panics when applied.
+- A query term that writes a `MANAGED` component fails the build with `EcsError::ManagedWrite` (`World::query` panics), so systems, C and hot modules cannot write the links. `insert`, `remove` and `get_mut` do not check flags.
+
 ## Queries
 
 - `QueryDesc { terms, with, without, changed }` over `ComponentId` is the single query engine; a term is `Entity`, `Read`, `Write` or `WriteMarked`. A term may not be both read and written (`EcsError::AccessConflict` at build time).
@@ -87,11 +96,14 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 | `ecs.components` | read-only | — | `components`: every registered type with size, alignment and fields (`kind` u8 … f64, bool, entity; `count` > 1 for arrays), `default` (field values) when it has one and `flags` when it has any |
 | `ecs.spawn` | mutating | `components`: component name → field values (missing fields take the component's default); `blobs`: registered blob name → string or byte array | `entity` |
 | `ecs.set` | mutating | `entity`, `components`: component name → field values (fields not given keep their value; a component the entity lacks is added from its default) | `entity`; `DENIED` for an output or managed component (nothing is written), `NOT_FOUND` for a missing entity |
-| `ecs.despawn` | destructive | `entity` | `despawned` (false if it did not exist) |
+| `ecs.despawn` | destructive | `entity` | `despawned` (false if it did not exist); its children and their subtrees are despawned too |
 | `ecs.get` | read-only | `entity` | `entity`, `components`: name → field values, `blobs`: name → string if UTF-8, else byte array; fails if it does not exist |
 | `ecs.query` | read-only | `components` (names, all required; empty matches every entity), `limit` (default 100) | `entities` (up to `limit`), `total` |
 | `ecs.events` | read-only | `channel` (record name), `since` (default 0), `limit` (default 100) | `events`: `{seq, step, resimulating, record: field values, payload: string or byte array}`, `next` (pass as `since`), `missed` (events dropped before `since` was read) |
 
+| `ecs.attach` | mutating | `entity`, `parent`, `before` (optional, a child of `parent`) | `entity`, `parent`; `INVALID` for a cycle or a bad `before`, `NOT_FOUND` for a missing entity |
+| `ecs.detach` | mutating | `entity` | `entity`; `NOT_FOUND` for a missing entity |
+| `ecs.child.list` | read-only | `entity` | `entity`, `parent` (null for a root), `children` in sibling order; `NOT_FOUND` for a missing entity |
 | `ecs.singleton.get` | read-only | `name` | `name`, `entity`, `components`, `blobs` as `ecs.get`; `NOT_FOUND` if no singleton has that name |
 | `ecs.symbol.list` | read-only | — | `symbols`: names in id order (the index is the id) |
 | `schedule.list` | read-only | — | `stages`: every stage in run order, each `{stage, systems}` with every system in run order as `{name, module, labels, before, after, parallel, exclusive, access: {terms: [{component, access}], with, without, changed, reads, writes, blob_reads, blob_writes, sends, reads_events}}` (names, not ids) |

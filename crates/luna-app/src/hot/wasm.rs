@@ -317,6 +317,18 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
     })?;
     l.func_wrap(
         HOST,
+        "attach",
+        |c: Caller<State>, h: i64, child: i64, parent: i64, before: i64| {
+            scope(&c, h).map_or(status::WRONG_PHASE, |s| {
+                s.attach(child as u64, parent as u64, before as u64)
+            })
+        },
+    )?;
+    l.func_wrap(HOST, "detach", |c: Caller<State>, h: i64, entity: i64| {
+        scope(&c, h).map_or(status::WRONG_PHASE, |s| s.detach(entity as u64))
+    })?;
+    l.func_wrap(
+        HOST,
         "insert",
         |c: Caller<State>, h: i64, entity: i64, comp: i32, p: i32, len: i32| {
             args(&c, h, p, len)

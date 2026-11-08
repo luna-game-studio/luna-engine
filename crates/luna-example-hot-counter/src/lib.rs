@@ -1,7 +1,7 @@
 //! An example hot module: a `counter::Counter` component, a system that increments every
 //! counter each update and sends a `counter::Stepped` event per counter, and capabilities to
 //! spawn counters, sum them, read the events, read or set a counter's `counter::label` blob, read
-//! the counter of a singleton found by name and intern symbols.
+//! the counter of a singleton found by name, intern symbols, and attach and detach entities.
 //!
 //! Builds as a native `cdylib` and for `wasm32-unknown-unknown`. The `v2` feature increments by
 //! 2 instead of 1; the `wide` feature changes the component's layout.
@@ -43,6 +43,8 @@ const EVENTS: u32 = 2;
 const LABEL_CAP: u32 = 3;
 const SINGLETON: u32 = 4;
 const SYMBOL: u32 = 5;
+const ATTACH: u32 = 6;
+const DETACH: u32 = 7;
 
 /// Sum gathered by the `SUM` chunks of one `counter.total` invoke.
 static SUM_SO_FAR: AtomicU64 = AtomicU64::new(0);
@@ -205,7 +207,36 @@ impl HotModule for CounterModule {
             ),
             examples: &[(r#"{"name":"status.burning"}"#, "intern a dotted name")],
         };
-        host.register_capability(&symbol.to_json(), SYMBOL)
+        host.register_capability(&symbol.to_json(), SYMBOL)?;
+        let attach = Capability {
+            id: "counter.attach",
+            title: "Attach entity",
+            summary: "Makes `entity` a child of `parent`, in front of `before` or last.",
+            description: "Deferred: applied when the call returns. Fails if `parent` is `entity` or below it.",
+            keywords: &["hierarchy", "parent", "child", "attach"],
+            effects: "mutating",
+            idempotent: true,
+            input_schema: r#"{"type":"object","properties":{"entity":{"type":"integer","minimum":1},"parent":{"type":"integer","minimum":1},"before":{"type":"integer","minimum":1}},"required":["entity","parent"]}"#,
+            output_schema: Some(r#"{"type":"object"}"#),
+            examples: &[(
+                r#"{"entity":4294967297,"parent":4294967296}"#,
+                "make entity 1 the last child of entity 0",
+            )],
+        };
+        host.register_capability(&attach.to_json(), ATTACH)?;
+        let detach = Capability {
+            id: "counter.detach",
+            title: "Detach entity",
+            summary: "Takes `entity`, with its children, out of its parent.",
+            description: "Deferred: applied when the call returns.",
+            keywords: &["hierarchy", "parent", "child", "detach"],
+            effects: "mutating",
+            idempotent: true,
+            input_schema: r#"{"type":"object","properties":{"entity":{"type":"integer","minimum":1}},"required":["entity"]}"#,
+            output_schema: Some(r#"{"type":"object"}"#),
+            examples: &[(r#"{"entity":4294967297}"#, "make entity 1 a root")],
+        };
+        host.register_capability(&detach.to_json(), DETACH)
     }
 
     fn run_chunk(system: u32, chunk: Chunk<'_>) -> Result<(), i32> {
@@ -326,6 +357,15 @@ impl HotModule for CounterModule {
                 let id = host.intern(name)?;
                 let back = host.symbol_name(id)?;
                 host.set_result(&format!(r#"{{"id":{id},"name":{}}}"#, json_str(&back)))
+            }
+            ATTACH => {
+                let arg = |k| int_arg(args, k).ok_or(status::INVALID);
+                host.attach(arg("entity")?, arg("parent")?, int_arg(args, "before"))?;
+                host.set_result("{}")
+            }
+            DETACH => {
+                host.detach(int_arg(args, "entity").ok_or(status::INVALID)?)?;
+                host.set_result("{}")
             }
             _ => Err(status::NOT_FOUND),
         }
