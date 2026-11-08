@@ -22,7 +22,7 @@ pub mod style;
 pub mod testing;
 pub mod text;
 pub mod tree;
-mod widgets;
+pub mod widgets;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -38,12 +38,23 @@ pub use kinds::{UiKindDef, spawn, spawn_root};
 pub use layout::arrangers::{
     ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
 };
+pub use layout::arrangers::{
+    LAST_WRAP_BEGIN, LAST_WRAP_CENTER, LAST_WRAP_END, LAST_WRAP_INHERIT, UiFlow, flow_lines,
+};
+pub use layout::arrangers::{
+    STRETCH_COVER, STRETCH_FIT, STRETCH_HEIGHT_CONTROLS_WIDTH, STRETCH_WIDTH_CONTROLS_HEIGHT,
+    UiAspect, UiGrid, UiMargin,
+};
 pub use layout::place::{
     LayoutPreset, PresetMode, place, set_anchor, set_anchors_and_offsets_preset,
     set_anchors_preset, set_grow_direction_preset, set_offsets_preset, set_position, set_rect,
     set_size, set_size_flags, set_stretch_ratio,
 };
 pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
+pub use widgets::visuals::{
+    UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
+    set_nine_patch_texture,
+};
 
 /// Name of the UI module.
 pub const UI: &str = "luna.ui";
@@ -88,6 +99,11 @@ pub fn init(world: &mut World) {
     world.register::<UiBox>();
     world.register::<UiCenter>();
     world.register::<UiPanelBox>();
+    widgets::visuals::register(world);
+    world.register::<UiMargin>();
+    world.register::<UiAspect>();
+    world.register::<UiGrid>();
+    world.register::<UiFlow>();
     events::channel(world);
     draw::register(world);
     style::register(world);

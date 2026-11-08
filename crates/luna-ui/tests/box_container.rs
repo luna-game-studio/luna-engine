@@ -190,3 +190,53 @@ fn expanding_children_share_the_free_space_by_stretch_ratio() {
         assert_eq!(main(&mut ui), [(0.0, 25.0), (25.0, 75.0)]);
     }
 }
+
+/// An hbox with a maximum width of 100 and three children 40 wide.
+fn capped_row(rtl: bool) -> (UiTestApp, Entity, Vec<Entity>) {
+    let mut ui = UiTestApp::new();
+    let b = ui.spawn("hbox", ui.root);
+    ui.place(b).max_size = [100.0, -1.0];
+    if rtl {
+        ui.place(b).layout_dir = DIR_RTL;
+    }
+    let kids: Vec<_> = (0..3)
+        .map(|_| {
+            let c = ui.spawn("control", b);
+            ui.place(c).min_size = [40.0, 10.0];
+            c
+        })
+        .collect();
+    ui.step();
+    (ui, b, kids)
+}
+
+fn widths(ui: &UiTestApp, kids: &[Entity], f: impl Fn(&UiTestApp, Entity) -> f32) -> Vec<f32> {
+    kids.iter().map(|&c| f(ui, c)).collect()
+}
+
+#[test]
+fn each_child_gets_the_maximum_left_after_the_children_before_it() {
+    let (mut ui, b, kids) = capped_row(false);
+    let max = |ui: &UiTestApp, c| ui.get::<UiMeasure>(c).max[0];
+    assert_eq!(widths(&ui, &kids, max), [100.0, 56.0, 12.0]);
+    assert_eq!(
+        widths(&ui, &kids, |ui, c| ui.size(c)[0]),
+        [40.0, 40.0, 12.0]
+    );
+    assert_eq!(ui.get::<UiMeasure>(b).min, [100.0, 10.0]);
+    let stats = |ui: &UiTestApp| *ui.app.world.resource::<UiLayoutStats>().unwrap();
+    assert_eq!(stats(&ui).rounds_overflow, 0);
+    ui.step();
+    assert_eq!((stats(&ui).measured, stats(&ui).arranged), (0, 0));
+    ui.place(b).max_size = [-1.0, -1.0];
+    ui.step();
+    assert_eq!(widths(&ui, &kids, max), [-1.0; 3]);
+    assert_eq!(ui.size(kids[2]), [40.0, 10.0]);
+}
+
+#[test]
+fn right_to_left_the_last_child_comes_first_for_the_maximum() {
+    let (ui, _, kids) = capped_row(true);
+    let max = |ui: &UiTestApp, c| ui.get::<UiMeasure>(c).max[0];
+    assert_eq!(widths(&ui, &kids, max), [12.0, 56.0, 100.0]);
+}

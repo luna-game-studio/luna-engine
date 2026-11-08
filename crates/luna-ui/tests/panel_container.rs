@@ -57,6 +57,16 @@ fn multiple_children_use_the_largest_minimum_size() {
 }
 
 #[test]
+fn the_maximum_passed_to_children_excludes_the_style_box() {
+    let mut ui = UiTestApp::new();
+    let panel = panel_with_margins(&mut ui, [5.0, 6.0, 7.0, 8.0]);
+    let child = ui.spawn("control", panel);
+    ui.place(panel).max_size = [100.0, -1.0];
+    ui.step();
+    assert_eq!(ui.get::<UiMeasure>(child).max, [88.0, -1.0]);
+}
+
+#[test]
 fn without_an_override_the_default_theme_s_panel_has_no_margins() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
