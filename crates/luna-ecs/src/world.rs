@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use crate::entity::{Entities, Location};
 use crate::event::Channel;
+use crate::symbol::Symbols;
 use crate::table::Table;
 use crate::{
     ChannelDesc, ChannelId, Commands, Component, ComponentDesc, ComponentId, EcsError, Entity,
@@ -30,6 +31,7 @@ pub struct World {
     /// Per blob id: the log of entities that changed it, while someone tracks it.
     blob_logs: Vec<Option<ChangeLog>>,
     channels: Vec<Channel>,
+    pub(crate) symbols: Symbols,
 }
 
 type HeldBlob = (BlobId, Box<[u8]>);
@@ -175,6 +177,7 @@ impl World {
             blobs: HashMap::new(),
             blob_logs: Vec::new(),
             channels: Vec::new(),
+            symbols: Symbols::default(),
         };
         w.table_for(&[]); // table 0 holds entities without components
         w

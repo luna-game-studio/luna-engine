@@ -7,6 +7,7 @@ mod entity;
 mod event;
 mod query;
 mod schedule;
+mod symbol;
 mod table;
 mod world;
 
@@ -18,6 +19,7 @@ pub use event::{ChannelDesc, ChannelId, Event, EventCursor, Missed};
 pub use query::TermPtr;
 pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
 pub use schedule::{Schedule, Stage, SystemId};
+pub use symbol::Symbol;
 pub use world::{BlobId, Bundle, ChangeCursor, ChangeKind, World};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
