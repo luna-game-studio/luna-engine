@@ -183,7 +183,8 @@ pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
     let glyph = GlyphId::new(key.glyph);
     // Colour wins in every mode but MSDF; outlines stroke the plain glyph.
     if key.outline == 0 && key.mode != RasterMode::Msdf {
-        if let Some(image) = bitmap::rasterize(&font, glyph, key.size_px()) {
+        let gray = settings.embedded_bitmaps;
+        if let Some(image) = bitmap::rasterize(&font, glyph, key.size_px(), gray) {
             return Some(image);
         }
         let upem = font.head().map_or(1000, |h| h.units_per_em()).max(1);

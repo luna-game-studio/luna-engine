@@ -263,3 +263,31 @@ fn emboldened_colr_glyphs_grow_in_place_and_shift_right() {
     );
     near(pixel(&image, -1.0, -21.0), [255, 0, 0, 255]);
 }
+
+#[wasm_bindgen_test(unsupported = test)]
+fn ebdt_gray_bitmaps_draw_at_their_exact_size_when_enabled() {
+    let (mut db, font) = load(include_bytes!("fonts/ebdt.ttf"));
+    let a = db.glyph_index(font, 'A');
+    // Off by default, as Godot: the empty outline draws nothing.
+    assert_eq!(rasterize(&db, &GlyphKey::new(font, a, 16.0)), None);
+    let enabled = with(
+        &mut db,
+        font,
+        FontSettings {
+            embedded_bitmaps: true,
+            ..Default::default()
+        },
+    );
+    let image = rasterize(&db, &GlyphKey::new(enabled, a, 16.0)).unwrap();
+    assert_eq!(image.format, ImageFormat::Coverage);
+    // 4 x 2 px with bearing (1, 2): the top row is 2 px above the baseline.
+    assert_eq!(placement(&image), (1.0, -2.0, 4, 2, 1.0));
+    assert_eq!(image.data, [0, 85, 170, 255, 255, 170, 85, 0]);
+    // Mono mode keeps the gray levels; other sizes use the outline.
+    let mono = GlyphKey {
+        mode: RasterMode::Mono,
+        ..GlyphKey::new(enabled, a, 16.0)
+    };
+    assert_eq!(rasterize(&db, &mono).unwrap().data, image.data);
+    assert_eq!(rasterize(&db, &GlyphKey::new(enabled, a, 17.0)), None);
+}

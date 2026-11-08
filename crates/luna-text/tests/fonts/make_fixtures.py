@@ -252,6 +252,31 @@ def cbdt_font():
     return font
 
 
+def ebdt_font():
+    """'A' is a 16 ppem 8-bit gray EBDT bitmap (format 1), 4 x 2 px with bearing (1, 2)."""
+    order = [".notdef", "A"]
+    font = color_base(order, {ord("A"): "A"}, {}, "Luna Ebdt Test").font
+    pixels = bytes([0, 85, 170, 255, 255, 170, 85, 0])
+    # Format 1: small metrics (height, width, bearingX, bearingY, advance), byte-aligned rows.
+    glyph = struct.pack(">BBbbB", 2, 4, 1, 2, 6) + pixels
+    ebdt = struct.pack(">HH", 2, 0) + glyph
+    line = struct.pack(">bbBbbbbbbbbb", 16, 0, 16, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+    array_offset = 8 + 48
+    subtable = struct.pack(">HHI", 1, 1, 4) + struct.pack(">II", 0, len(glyph))
+    array = struct.pack(">HHI", 1, 1, 8)
+    size = struct.pack(">IIII", array_offset, len(array) + len(subtable), 1, 0) + line + line
+    # startGlyph, endGlyph, ppemX, ppemY, bitDepth 8, flags (horizontal).
+    size += struct.pack(">HHBBBb", 1, 1, 16, 16, 8, 1)
+    eblc = struct.pack(">HHI", 2, 0, 1) + size + array + subtable
+    from fontTools.ttLib import newTable
+
+    for tag, data in (("EBLC", eblc), ("EBDT", ebdt)):
+        table = newTable(tag)
+        table.decompile(data, font)
+        font[tag] = table
+    return font
+
+
 def bmfont_text():
     return (
         'info face="Luna Bitmap" size=-16 bold=0 italic=0 charset="" unicode=1 stretchH=100 smooth=0 aa=1 padding=0,0,0,0 spacing=1,1\n'
@@ -309,6 +334,7 @@ def main():
     colr_font().save(path("colr.ttf"))
     sbix_font().save(path("sbix.ttf"))
     cbdt_font().save(path("cbdt.ttf"))
+    ebdt_font().save(path("ebdt.ttf"))
 
     with open(path("bitmap.fnt"), "w") as f:
         f.write(bmfont_text())

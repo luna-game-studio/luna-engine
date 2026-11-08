@@ -79,6 +79,9 @@ pub struct FontSettings {
     pub palette: u16,
     /// Colours replacing palette entries: (entry, sRGB RGBA).
     pub palette_colors: Vec<(u16, [u8; 4])>,
+    /// Draw EBDT gray and mono bitmap strikes at their exact sizes instead of outlines (off by
+    /// default, as Godot's `disable_embedded_bitmaps`); colour bitmaps are always drawn.
+    pub embedded_bitmaps: bool,
     /// Grid fitting of rasterized outlines.
     pub hinting: Hinting,
     /// Fractional advances when shaping and subpixel raster bins.
@@ -102,6 +105,7 @@ impl Default for FontSettings {
             baseline_offset: 0.0,
             palette: 0,
             palette_colors: Vec::new(),
+            embedded_bitmaps: false,
             hinting: Hinting::Light,
             force_autohinter: false,
             subpixel_positioning: SubpixelPositioning::Auto,
