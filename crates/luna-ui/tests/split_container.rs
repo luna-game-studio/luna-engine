@@ -565,3 +565,277 @@ fn dragging_a_bar_moves_it_by_the_pointer() {
         moved(&mut ui, 100);
     }
 }
+
+/// Godot's "More children": three panes of minimum 10 × 10 in a 500 split.
+fn three() -> (UiTestApp, Entity, Vec<Entity>) {
+    let (mut ui, s, kids) = split("split", 3);
+    for &k in &kids {
+        ui.place(k).min_size = [10.0, 10.0];
+    }
+    ui.step();
+    (ui, s, kids)
+}
+
+fn offsets(ui: &mut UiTestApp, s: Entity) -> Vec<i32> {
+    split_offsets(ui.world(), s)
+}
+
+fn set_offsets(ui: &mut UiTestApp, s: Entity, v: &[i32]) {
+    set_split_offsets(ui.world(), s, v).unwrap();
+}
+
+/// Each pane's width when two expand next to a 10 wide one, and when all three expand.
+const C2: i32 = (500 - 10) / 2 - SEP;
+const C3: i32 = (500 - SEP * 2) / 3;
+
+#[test]
+fn three_panes_default_positions_and_clamped_offsets() {
+    let (mut ui, s, kids) = three();
+    assert_eq!(offsets(&mut ui, s), [0, 0]);
+    let c6 = (500 - SEP * 2) / 6;
+    // Ratios, bar positions, offsets once clamped.
+    let cases: [([f32; 3], [i32; 2], [i32; 2]); 9] = [
+        ([0.0, 0.0, 0.0], [10, 32], [10, 32]),
+        ([1.0, 0.0, 0.0], [500 - 24 - 20, 500 - SEP - 10], [-32, -10]),
+        ([0.0, 1.0, 0.0], [10, 500 - 10 - SEP], [10, -10]),
+        ([0.0, 0.0, 1.0], [10, 32], [10, 32]),
+        ([1.0, 1.0, 0.0], [C2, 500 - 10 - SEP], [0, -10]),
+        ([1.0, 0.0, 1.0], [C2, C2 + 10 + SEP], [0, 0]),
+        ([0.0, 1.0, 1.0], [10, 10 + C2 + SEP], [10, 0]),
+        // One pixel more for the error carried over.
+        ([1.0, 1.0, 1.0], [C3, C3 * 2 + SEP + 1], [0, 0]),
+        ([1.0, 2.0, 3.0], [c6, c6 * 3 + SEP + 1], [0, 0]),
+    ];
+    for (ratios, pos, clamped) in cases {
+        expand(&mut ui, &kids, &ratios, 0);
+        ui.step();
+        check(&mut ui, s, &pos, SEP);
+        clamp(&mut ui, s);
+        assert_eq!(offsets(&mut ui, s), clamped, "ratios {ratios:?}");
+        check(&mut ui, s, &pos, SEP);
+        set_offsets(&mut ui, s, &[0, 0]);
+    }
+}
+
+#[test]
+fn three_panes_the_earlier_bar_wins() {
+    let single = 500 - 10 * 2 - SEP * 2;
+    let end = 500 - 10 - SEP;
+    let cases: [([f32; 3], Vec<([i32; 2], [i32; 2])>); 3] = [
+        (
+            [0.0, 0.0, 0.0],
+            vec![
+                ([50, 0], [50, 72]),
+                ([0, 50], [10, 50]),
+                ([50, 50], [50, 72]),
+                ([-50, -50], [10, 32]),
+                ([50, -50], [50, 72]),
+                ([1000, 0], [single, end]),
+                ([0, 1000], [10, end]),
+                ([1000, 1000], [single, end]),
+            ],
+        ),
+        (
+            [1.0, 0.0, 0.0],
+            vec![
+                ([50, 0], [single, end]),
+                ([0, 50], [single, end]),
+                ([-50, 0], [500 - 50 - SEP, end]),
+                ([0, -50], [single, end]),
+                ([-50, -50], [500 - 50 - SEP, 500 - 50 + 10]),
+                ([-100, -50], [500 - 100 - SEP, 500 - 50 - SEP]),
+                ([-1000, 0], [10, end]),
+                ([0, -1000], [single, end]),
+                ([-1000, -1000], [10, 32]),
+            ],
+        ),
+        (
+            [1.0, 1.0, 1.0],
+            vec![
+                ([50, 0], [C3 + 50, C3 * 2 + SEP + 1]),
+                ([-50, 0], [C3 - 50, C3 * 2 + SEP + 1]),
+                ([0, 50], [C3, C3 * 2 + 50 + SEP + 1]),
+                ([0, -50], [C3, C3 * 2 - 50 + SEP + 1]),
+                ([200, 0], [C3 + 200, C3 + 200 + SEP + 10]),
+                ([0, -200], [C3, C3 + 10 + SEP]),
+            ],
+        ),
+    ];
+    for (ratios, steps) in cases {
+        let (mut ui, s, kids) = three();
+        expand(&mut ui, &kids, &ratios, 0);
+        for (set, pos) in steps {
+            set_offsets(&mut ui, s, &set);
+            ui.step();
+            assert_eq!(offsets(&mut ui, s), set);
+            check(&mut ui, s, &pos, SEP);
+        }
+    }
+}
+
+#[test]
+fn three_panes_keep_their_offsets_through_resizes() {
+    type Step = (f32, Option<[i32; 2]>, [i32; 2]);
+    let c3 = |w: i32| (w - SEP * 2) / 3;
+    let cases: [([f32; 3], Vec<Step>); 3] = [
+        (
+            [0.0, 0.0, 0.0],
+            vec![
+                (600.0, None, [10, 32]),
+                (400.0, None, [10, 32]),
+                (500.0, Some([50, 100]), [50, 100]),
+                (100.0, None, [50, 100 - SEP - 10]),
+                (60.0, None, [60 - 20 - 24, 60 - SEP - 10]),
+                (500.0, None, [50, 100]),
+            ],
+        ),
+        (
+            [1.0, 0.0, 0.0],
+            vec![
+                (600.0, None, [600 - 24 - 20, 600 - SEP - 10]),
+                (400.0, None, [400 - 24 - 20, 400 - SEP - 10]),
+                (500.0, Some([-100, -50]), [500 - 100 - SEP, 500 - 50 - SEP]),
+                (100.0, None, [10, 100 - 50 - SEP]),
+                (50.0, None, [10, 32]),
+                (500.0, None, [500 - 100 - SEP, 500 - 50 - SEP]),
+            ],
+        ),
+        (
+            [1.0, 1.0, 1.0],
+            vec![
+                (600.0, None, [c3(600), c3(600) * 2 + SEP]),
+                (400.0, None, [c3(400), c3(400) * 2 + SEP]),
+                (500.0, Some([-50, 50]), [C3 - 50, C3 * 2 + SEP + 1 + 50]),
+                (100.0, None, [10, 100 - SEP - 10]),
+                (500.0, None, [C3 - 50, C3 * 2 + SEP + 1 + 50]),
+            ],
+        ),
+    ];
+    for (ratios, steps) in cases {
+        let (mut ui, s, kids) = three();
+        expand(&mut ui, &kids, &ratios, 0);
+        let mut set = [0, 0];
+        for (w, ofs, pos) in steps {
+            if let Some(o) = ofs {
+                set_offsets(&mut ui, s, &o);
+                set = o;
+            }
+            set_size(ui.world(), s, [w, 500.0], false).unwrap();
+            ui.step();
+            check(&mut ui, s, &pos, SEP);
+            assert_eq!(offsets(&mut ui, s), set, "ratios {ratios:?}, width {w}");
+        }
+    }
+}
+
+#[test]
+fn hiding_and_showing_a_pane_keeps_the_others_sizes() {
+    let (mut ui, s, kids) = three();
+    let (a, b, c) = (kids[0], kids[1], kids[2]);
+    set_offsets(&mut ui, s, &[50, 122]);
+    ui.step();
+    check(&mut ui, s, &[50, 122], SEP);
+    for (e, alone) in [(a, 60), (b, 50), (c, 50)] {
+        show(&mut ui, e, false);
+        ui.step();
+        assert_eq!(offsets(&mut ui, s), [alone]);
+        check(&mut ui, s, &[alone], SEP);
+        show(&mut ui, e, true);
+        ui.step();
+        assert_eq!(offsets(&mut ui, s), [50, 122]);
+        check(&mut ui, s, &[50, 122], SEP);
+    }
+
+    expand(&mut ui, &kids, &[1.0, 1.0, 1.0], 0);
+    set_offsets(&mut ui, s, &[50, 60]);
+    ui.step();
+    let def = [C3 + 50, C3 * 2 + SEP + 1 + 60];
+    check(&mut ui, s, &def, SEP);
+    let c2 = (500 - SEP) / 2;
+
+    show(&mut ui, a, false);
+    ui.step();
+    // 11 is 60 - 50 + 1: the second pane's size above its share.
+    let so = C3 + 11 - ((500 - def[0]) / 2 - SEP);
+    check(&mut ui, s, &[c2 + so], SEP);
+    assert_eq!(offsets(&mut ui, s), [so]);
+    show(&mut ui, a, true);
+    ui.step();
+    check(&mut ui, s, &def, SEP);
+    assert_eq!(offsets(&mut ui, s), [50, 60]);
+
+    show(&mut ui, b, false);
+    ui.step();
+    let so = def[0] - ((500 - (def[1] - def[0] - SEP)) / 2 - SEP + 1);
+    check(&mut ui, s, &[c2 + so], SEP);
+    assert_eq!(offsets(&mut ui, s), [so]);
+    show(&mut ui, b, true);
+    ui.step();
+    // Whole pixels lose one on the way back.
+    check(&mut ui, s, &[def[0] - 1, def[1] - 1], SEP);
+    assert_eq!(offsets(&mut ui, s), [49, 59]);
+
+    set_offsets(&mut ui, s, &[50, 60]);
+    show(&mut ui, c, false);
+    ui.step();
+    let so = def[0] - ((def[1] - SEP) / 2 + 1);
+    check(&mut ui, s, &[c2 + so], SEP);
+    assert_eq!(offsets(&mut ui, s), [so]);
+    show(&mut ui, c, true);
+    ui.step();
+    check(&mut ui, s, &[def[0] - 1, def[1] - 1], SEP);
+    assert_eq!(offsets(&mut ui, s), [49, 59]);
+}
+
+#[test]
+fn a_moved_pane_takes_its_size_along() {
+    let (mut ui, s, kids) = three();
+    let (a, b, c) = (kids[0], kids[1], kids[2]);
+    set_offsets(&mut ui, s, &[50, 80]);
+    ui.world().move_before(a, c).unwrap();
+    ui.step();
+    assert_eq!(offsets(&mut ui, s), [30 - SEP, 80]);
+    check(&mut ui, s, &[30 - SEP, 80], SEP);
+
+    set_offsets(&mut ui, s, &[50, 80]);
+    ui.world().move_before(c, b).unwrap();
+    ui.step();
+    let pos = [500 - 80 - SEP, 500 - 30];
+    assert_eq!(offsets(&mut ui, s), pos);
+    check(&mut ui, s, &pos, SEP);
+
+    ui.world().attach(c, s, None).unwrap();
+    ui.step();
+    assert_eq!(offsets(&mut ui, s), [50, 80]);
+    check(&mut ui, s, &[50, 80], SEP);
+}
+
+#[test]
+fn a_shown_pane_without_room_shrinks_the_largest_first() {
+    let (mut ui, s, kids) = three();
+    let (a, b, c) = (kids[0], kids[1], kids[2]);
+    let half = 500 / 2 - SEP / 2;
+    for (alone, shown) in [
+        (360, [100, 360]),
+        (60, [100, 160 + SEP]),
+        (half, [100, 500 / 2 + 50]),
+        (half + 20, [100, 500 / 2 + 50]),
+    ] {
+        show(&mut ui, a, false);
+        set_offsets(&mut ui, s, &[alone]);
+        ui.step();
+        assert_eq!(offsets(&mut ui, s), [alone]);
+        check(&mut ui, s, &[alone], SEP);
+        // Godot's `set_size` on a hidden pane: luna's arranger keeps a hidden pane's rect.
+        ui.get_mut::<UiRect>(a).size = [100.0, 100.0];
+        ui.step();
+        assert_eq!(offsets(&mut ui, s), [alone]);
+        show(&mut ui, a, true);
+        ui.step();
+        assert_eq!(offsets(&mut ui, s), shown, "alone at {alone}");
+        check(&mut ui, s, &shown, SEP);
+        if alone != 360 && alone != 60 {
+            assert_eq!(ui.size(b)[0], ui.size(c)[0]);
+        }
+    }
+}
