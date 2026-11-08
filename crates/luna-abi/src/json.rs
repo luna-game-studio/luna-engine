@@ -96,8 +96,9 @@ impl Query<'_> {
     }
 }
 
-/// A system descriptor. `stage` is one of `startup first pre_update update post_update render
-/// last`. A parallel system's chunks may run on several threads at once (native only).
+/// A system descriptor. `stage` is one of `startup first pre_update fixed_first fixed_update
+/// fixed_post_update update post_update render last`. `parallel` is the system's switch: on, its
+/// chunks may run on several threads at once (native only).
 pub struct System<'a> {
     pub name: &'a str,
     pub stage: &'a str,

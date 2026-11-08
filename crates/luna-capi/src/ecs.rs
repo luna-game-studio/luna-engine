@@ -219,17 +219,6 @@ pub(crate) fn run_chunks(
     status.into_inner()
 }
 
-pub(crate) fn system_fn(
-    mut q: QueryState,
-    cb: ChunkFn,
-    user: UserData,
-    parallel: bool,
-) -> impl FnMut(&mut World) + Send + 'static {
-    move |world| {
-        run_chunks(world, &mut q, cb, user, parallel);
-    }
-}
-
 /// Registers a component from a JSON descriptor `{name, size, align, fields: [{name, offset,
 /// kind, count}]}` (`kind`: u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, entity; `count`
 /// defaults to 1). Registering the same name and layout again returns the existing id.

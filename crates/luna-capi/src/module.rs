@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 use luna_app::{
     App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
 };
-use luna_ecs::{QueryDesc, Stage, SystemId};
+use luna_ecs::{QueryDesc, QueryState, Stage, SystemDesc, SystemId};
 use serde_json::{Value, json};
 
-use crate::ecs::{ChunkFn, system_fn};
+use crate::ecs::{ChunkFn, run_chunks};
 use crate::*;
 
 /// A pointer handed back to C callbacks untouched.
@@ -115,12 +115,17 @@ impl Module for CModule {
 fn register(ctx: &mut ModuleContext, reg: &mut Reg) -> Result<(), ModuleError> {
     match reg {
         Reg::System(s) => {
-            let q = ctx
-                .world()
-                .query_dynamic(s.desc.clone())
-                .map_err(|e| ModuleError::Failed(e.to_string()))?;
-            let run = system_fn(q, s.cb, s.user, s.parallel);
-            s.live = Some(ctx.add_system(s.stage, s.name.clone(), run));
+            // Exclusive until C systems declare what their chunks touch beyond the query.
+            let desc = SystemDesc {
+                query: s.desc.clone(),
+                parallel: s.parallel,
+                exclusive: true,
+                ..SystemDesc::new(s.name.clone(), s.stage)
+            };
+            let (cb, user, parallel) = (s.cb, s.user, s.parallel);
+            s.live = Some(ctx.system(desc, move |w, q: &mut QueryState| {
+                run_chunks(w, q, cb, user, parallel);
+            })?);
             Ok(())
         }
         Reg::Capability { desc, cb, user } => {

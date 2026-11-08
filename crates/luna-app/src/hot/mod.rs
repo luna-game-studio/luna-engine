@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use luna_abi::status;
 use luna_ecs::{
     Access, BlobId, ChannelId, ComponentId, EcsError, Entity, EventCursor, QueryDesc, QueryState,
-    RawChunk, Stage, Symbol, World,
+    RawChunk, Stage, Symbol, SystemDesc, World,
 };
 use serde_json::Value;
 
@@ -311,16 +311,7 @@ fn parse_query(world: &World, v: &Value) -> Result<QueryDesc, String> {
 }
 
 fn parse_stage(s: &str) -> Option<Stage> {
-    Some(match s {
-        "startup" => Stage::Startup,
-        "first" => Stage::First,
-        "pre_update" => Stage::PreUpdate,
-        "update" => Stage::Update,
-        "post_update" => Stage::PostUpdate,
-        "render" => Stage::Render,
-        "last" => Stage::Last,
-        _ => return None,
-    })
+    Stage::ALL.into_iter().find(|stage| stage.name() == s)
 }
 
 /// Per query term: bytes per row and whether the term is written.
@@ -439,16 +430,27 @@ impl Scope<'_, '_> {
             let stage = v.get("stage").and_then(Value::as_str).unwrap_or("update");
             let stage = parse_stage(stage)
                 .ok_or_else(|| invalid(format!("system `{name}`: unknown stage `{stage}`")))?;
-            let desc = parse_query(ctx.world(), &v)
+            let query = parse_query(ctx.world(), &v)
                 .map_err(|e| invalid(format!("system `{name}`: {e}")))?;
+            let parallel = v.get("parallel").and_then(Value::as_bool).unwrap_or(false);
             let mut sys = HotSystem {
-                terms: Terms::new(ctx.world(), &desc),
-                query: ctx.world().query_dynamic(desc).map_err(ecs)?,
+                terms: Terms::new(ctx.world(), &query),
                 code,
                 system,
-                parallel: v.get("parallel").and_then(Value::as_bool).unwrap_or(false),
+                parallel,
             };
-            ctx.add_system(stage, name, move |w| sys.run(w));
+            // Exclusive until hot systems declare what their chunks touch beyond the query.
+            let desc = SystemDesc {
+                query,
+                parallel,
+                exclusive: true,
+                ..SystemDesc::new(name, stage)
+            };
+            ctx.system(desc, move |w, q: &mut QueryState| sys.run(w, q))
+                .map_err(|e| {
+                    let e = CapError::from(e);
+                    (e.status(), e.message())
+                })?;
             Ok::<_, Failure>(())
         })();
         r.map_or_else(|e| self.fail(e), |()| status::OK)
@@ -782,7 +784,6 @@ pub(crate) fn log(level: u32, msg: &[u8]) {
 struct HotSystem {
     code: Arc<Code>,
     system: u32,
-    query: QueryState,
     terms: Terms,
     /// Native modules run the chunks of a parallel system on several threads.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -790,7 +791,7 @@ struct HotSystem {
 }
 
 impl HotSystem {
-    fn run(&mut self, world: &mut World) {
+    fn run(&mut self, world: &mut World, query: &mut QueryState) {
         if self.code.faulted() {
             return;
         }
@@ -798,18 +799,18 @@ impl HotSystem {
         let ran: Result<(Vec<Op>, i32), String> = match &self.code.kind {
             #[cfg(not(target_arch = "wasm32"))]
             Kind::Native(lib) if self.parallel => Ok(native::parallel_chunks(
-                &mut self.query,
+                query,
                 world,
                 &self.terms,
                 |h, c| lib.run_chunk(system, h, c),
             )),
             #[cfg(not(target_arch = "wasm32"))]
-            Kind::Native(lib) => serial_chunks(&mut self.query, world, |h, c| {
+            Kind::Native(lib) => serial_chunks(query, world, |h, c| {
                 Ok::<_, String>(lib.run_chunk(system, h, c))
             }),
             Kind::Wasm(m) => {
                 let mut inst = lock(m);
-                serial_chunks(&mut self.query, world, |h, c| {
+                serial_chunks(query, world, |h, c| {
                     inst.run_chunk(system, h, c, &self.terms)
                         .map_err(|e| format!("run_chunk trapped: {e}"))
                 })
