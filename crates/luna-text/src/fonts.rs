@@ -113,6 +113,7 @@ pub(crate) struct Face {
     pub(crate) info: FontInfo,
     pub(crate) settings: FontSettings,
     fallbacks: Vec<FontId>,
+    revision: u64,
 }
 
 impl Face {
@@ -122,6 +123,7 @@ impl Face {
             info,
             settings: FontSettings::default(),
             fallbacks: Vec::new(),
+            revision: 0,
         }
     }
 }
@@ -191,7 +193,9 @@ impl FontDb {
         if fallbacks.iter().any(|&f| self.stack(f).contains(&id)) {
             return Err(FontError::CyclicFallback);
         }
-        self.faces[id.0 as usize].fallbacks = fallbacks.to_vec();
+        let face = &mut self.faces[id.0 as usize];
+        face.fallbacks = fallbacks.to_vec();
+        face.revision += 1;
         Ok(())
     }
 
@@ -227,7 +231,14 @@ impl FontDb {
     }
 
     pub fn set_settings(&mut self, id: FontId, settings: FontSettings) {
-        self.faces[id.0 as usize].settings = settings;
+        let face = &mut self.faces[id.0 as usize];
+        face.settings = settings;
+        face.revision += 1;
+    }
+
+    /// Counts changes to the face's settings and fallbacks; shaped text records it to go stale.
+    pub fn revision(&self, id: FontId) -> u64 {
+        self.face(id).revision
     }
 
     /// Metrics of the whole stack at `size` pixels (the largest of each), plus this font's

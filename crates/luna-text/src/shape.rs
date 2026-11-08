@@ -150,6 +150,8 @@ pub struct Paragraph {
     chars: u32,
     spans: Vec<Span>,
     shaped: Option<ShapedText>,
+    /// Revision of every face in the span stacks when last shaped.
+    revisions: Vec<(FontId, u64)>,
 }
 
 impl Paragraph {
@@ -186,12 +188,27 @@ impl Paragraph {
         self.shaped = None;
     }
 
-    /// The shaped glyphs, reshaping first when the content changed.
+    /// The shaped glyphs, reshaping first when the content or a font of its stacks changed.
     pub fn shape(&mut self, db: &FontDb) -> &ShapedText {
-        if self.shaped.is_none() {
+        if self.is_stale(db) {
             self.shaped = Some(shape(db, &self.text, &self.spans));
+            self.revisions.clear();
+            for span in &self.spans {
+                if let SpanKind::Text(style) = &span.kind {
+                    for f in db.stack(style.font) {
+                        if !self.revisions.iter().any(|(id, _)| *id == f) {
+                            self.revisions.push((f, db.revision(f)));
+                        }
+                    }
+                }
+            }
         }
         self.shaped.as_ref().unwrap()
+    }
+
+    /// Whether [`Self::shape`] would reshape.
+    pub fn is_stale(&self, db: &FontDb) -> bool {
+        self.shaped.is_none() || self.revisions.iter().any(|&(f, r)| db.revision(f) != r)
     }
 }
 
@@ -275,13 +292,14 @@ fn shape(db: &FontDb, text: &str, spans: &[Span]) -> ShapedText {
                     char_choice.extend(range.map(|_| c));
                 }
                 SpanKind::Text(style) => {
+                    let stack = db.stack(style.font);
                     let mut i = range.start;
                     while i < range.end {
                         let mut end = i + 1;
                         while end < range.end && !analysis.char_info()[end].is_grapheme_start() {
                             end += 1;
                         }
-                        let c = choose(select(db, style.font, &chars[i..end]));
+                        let c = choose(select(db, &stack, &chars[i..end]));
                         char_choice.extend((i..end).map(|_| c));
                         i = end;
                     }
@@ -355,12 +373,12 @@ fn make_choice(db: &FontDb, span: &Span, span_index: u32, kind: Kind) -> Choice 
 }
 
 /// The first face of the stack that has every character of the grapheme.
-fn select(db: &FontDb, primary: FontId, grapheme: &[char]) -> Kind {
+fn select(db: &FontDb, stack: &[FontId], grapheme: &[char]) -> Kind {
     let needed = || grapheme.iter().copied().filter(|&c| !ignorable(c));
     let font = if needed().next().is_none() {
-        Some(primary)
+        Some(stack[0])
     } else {
-        (db.stack(primary).into_iter()).find(|&f| needed().all(|c| db.glyph_index(f, c) != 0))
+        (stack.iter().copied()).find(|&f| needed().all(|c| db.glyph_index(f, c) != 0))
     };
     match font {
         None => Kind::Missing,
