@@ -17,7 +17,7 @@ Data contract of module `game.combat`:
 | `game-combat::Inside` | component (output, on the zone) | `count: u32`, `entities: [entity; 8]` (more spill to blob `game-combat::inside`) |
 | `game-combat::HitEvent` | channel record (intent) | `target: entity`, `source: entity`, `amount: f32` |
 
-It reuses: `luna-scene::Transform`, the physics sensor (`RigidBody { sensor: true, events: TRIGGER }`) and its `TriggerEvent` channel (R11-11), a `luna-logic::Timer` on the zone (R11-18), tags (R11-18).
+It reuses: `luna-scene::Transform`, the physics sensor (`RigidBody { sensor: true, events: TRIGGER }`) and its `TriggerEvent` channel (R11-11), a `luna-logic::Timer` on the zone and `luna-logic::Tags`.
 
 ## 2. Where the code goes
 
@@ -169,7 +169,7 @@ luna_invoke   {"id": "combat.zone.create", "args": {"position": [0,0,0], "half_e
 luna_invoke   {"id": "ecs.spawn", "args": {"components": {
                  "game-combat::Health": {"current": 100, "max": 100},
                  "luna-scene::Transform": {"translation": [0,0,0]},
-                 "luna-logic::Tags": {"names": ["combat.damageable"]}}}}
+                 "luna-logic::Tags": {"count": 1, "ids": [7,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}}}}   # 7: combat.damageable in ecs.symbol.list
 luna_invoke   {"id": "ecs.events", "args": {"channel": "game-combat::HitEvent", "since": 0}}
 luna_invoke   {"id": "ecs.get", "args": {"entity": 4294967298}}
 ```
@@ -189,7 +189,7 @@ The zone is a prefab, authored as JSON and spawned by Rust, C, hot modules and a
         "luna-physics-module::RigidBody": { "shape": 2, "motion_type": "static", "sensor": true, "events": ["trigger"] },
         "game-combat::DamageZone": { "damage": 5, "period": 0.5 },
         "game-combat::Inside": {},
-        "luna-logic::Timer": { "remaining": 0.5, "period": 0.5, "flags": ["repeat"] } } },
+        "luna-logic::Timer": { "remaining": 0.5, "period": 0.5, "flags": 1 } } },
     { "id": 2, "name": "zone_shape", "parent": 1,
       "components": { "luna-physics-module::Shape": {} },
       "blobs": { "luna-physics-module::shape": { "box": { "half_extents": [2, 1, 2] } } } } ] }
