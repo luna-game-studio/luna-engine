@@ -78,8 +78,11 @@ fn the_core_capabilities_are_in_the_catalog() {
     assert_eq!(
         ids,
         [
+            "ecs.attach",
+            "ecs.child.list",
             "ecs.components",
             "ecs.despawn",
+            "ecs.detach",
             "ecs.events",
             "ecs.get",
             "ecs.query",
@@ -108,13 +111,16 @@ fn ecs_components_lists_registered_component_descriptors() {
     let mut app = App::new();
     app.world.register::<Position>();
     let got = app.invoke("ecs.components", json!({})).unwrap();
+    assert_eq!(got["components"][0]["name"], "luna-ecs::Hierarchy");
+    assert_eq!(got["components"][0]["flags"], json!(["managed"]));
     assert_eq!(
-        got["components"],
-        json!([{ "name": "luna-app::Position", "size": 8, "align": 4, "fields": [
+        got["components"][1],
+        json!({ "name": "luna-app::Position", "size": 8, "align": 4, "fields": [
             { "name": "x", "offset": 0, "kind": "f32", "count": 1 },
             { "name": "y", "offset": 4, "kind": "f32", "count": 1 },
-        ]}])
+        ]})
     );
+    assert_eq!(got["components"].as_array().unwrap().len(), 2);
 }
 
 #[test]
@@ -469,10 +475,10 @@ fn ecs_components_shows_defaults_and_flags() {
     app.world.register::<Rect>();
     let got = app.invoke("ecs.components", json!({})).unwrap();
     assert_eq!(
-        got["components"][0]["default"],
+        got["components"][1]["default"],
         json!({ "kg": 1.0, "fixed": true })
     );
-    assert_eq!(got["components"][1]["flags"], json!(["output"]));
+    assert_eq!(got["components"][2]["flags"], json!(["output"]));
 }
 
 #[test]
@@ -501,4 +507,53 @@ fn ecs_singleton_get_reads_a_singleton_by_name() {
     );
     let r = app.invoke("ecs.singleton.get", json!({ "name": "nope" }));
     assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");
+}
+
+#[test]
+fn entities_are_attached_listed_and_detached_through_capabilities() {
+    let mut app = App::new();
+    let [root, a, b] = [(); 3].map(|_| app.world.spawn_empty().to_bits());
+    let attach = |app: &mut App, args| app.invoke("ecs.attach", args).unwrap();
+    attach(&mut app, json!({ "entity": b, "parent": root }));
+    assert_eq!(
+        attach(&mut app, json!({ "entity": a, "parent": root, "before": b })),
+        json!({ "entity": a, "parent": root })
+    );
+    let list = |app: &mut App, e| app.invoke("ecs.child.list", json!({ "entity": e })).unwrap();
+    assert_eq!(
+        list(&mut app, root),
+        json!({ "entity": root, "parent": null, "children": [a, b] })
+    );
+    assert_eq!(list(&mut app, b)["parent"], json!(root));
+
+    assert_eq!(
+        app.invoke("ecs.detach", json!({ "entity": a })).unwrap(),
+        json!({ "entity": a })
+    );
+    assert_eq!(list(&mut app, root)["children"], json!([b]));
+
+    app.invoke("ecs.despawn", json!({ "entity": root })).unwrap();
+    assert!(!app.world.contains(Entity::from_bits(b).unwrap()));
+    assert!(app.world.contains(Entity::from_bits(a).unwrap()));
+}
+
+#[test]
+fn hierarchy_capabilities_refuse_cycles_dead_entities_and_generic_writes() {
+    let mut app = App::new();
+    let [root, a] = [(); 2].map(|_| app.world.spawn_empty().to_bits());
+    app.invoke("ecs.attach", json!({ "entity": a, "parent": root }))
+        .unwrap();
+    let r = app.invoke("ecs.attach", json!({ "entity": root, "parent": a }));
+    assert!(matches!(r, Err(CapError::InvalidArgs(_))), "{r:?}");
+    let dead = app.world.spawn_empty();
+    app.world.despawn(dead);
+    let r = app.invoke("ecs.attach", json!({ "entity": dead.to_bits(), "parent": root }));
+    assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");
+    let r = app.invoke("ecs.child.list", json!({ "entity": dead.to_bits() }));
+    assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");
+    let r = app.invoke(
+        "ecs.set",
+        json!({ "entity": a, "components": { "luna-ecs::Hierarchy": {} } }),
+    );
+    assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
 }
