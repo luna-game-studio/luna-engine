@@ -36,7 +36,8 @@ pub fn catalog_json() -> Value {
             "idempotent": false,
             "examples": [{"args": {"components": {"Position": {"x": 0.0, "y": 0.0}}}, "note": "spawn at origin"}],
             "docs": ["doc:design/ecs.md#entities"],
-            "module": "luna.core"
+            "module": "luna.core",
+            "aliases": ["ecs.create_entity"]
         },
         {
             "id": "ecs.despawn",

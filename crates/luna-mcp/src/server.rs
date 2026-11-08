@@ -208,7 +208,11 @@ impl Bridge {
         let Some(catalog) = catalog else {
             return error(self.no_engine());
         };
-        match catalog.capabilities.iter().find(|c| c.id == a.id) {
+        match catalog
+            .capabilities
+            .iter()
+            .find(|c| c.id == a.id || c.aliases.contains(&a.id))
+        {
             Some(c) => CallToolResult::structured(c.to_json()),
             None => error(unknown(&a.id, &index, Kind::Capability)),
         }
@@ -216,9 +220,11 @@ impl Bridge {
 
     async fn invoke(&self, a: InvokeArgs) -> CallToolResult {
         let (catalog, index) = self.index();
-        let desc = catalog
-            .as_ref()
-            .and_then(|c| c.capabilities.iter().find(|c| c.id == a.id));
+        let desc = catalog.as_ref().and_then(|c| {
+            c.capabilities
+                .iter()
+                .find(|c| c.id == a.id || c.aliases.contains(&a.id))
+        });
         if catalog.is_some() && desc.is_none() {
             return error(unknown(&a.id, &index, Kind::Capability));
         }

@@ -150,6 +150,17 @@ async fn describe_returns_the_full_capability_contract() {
 }
 
 #[tokio::test]
+async fn describe_of_a_former_id_returns_the_renamed_capability() {
+    let (b, _engine) = bridge_with_engine().await;
+    let r = b
+        .call("luna_describe", json!({"id": "ecs.create_entity"}))
+        .await
+        .unwrap();
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(r.structured_content.unwrap()["id"], "ecs.spawn");
+}
+
+#[tokio::test]
 async fn describe_of_an_unknown_id_suggests_close_ids() {
     let (b, _engine) = bridge_with_engine().await;
     let r = b
