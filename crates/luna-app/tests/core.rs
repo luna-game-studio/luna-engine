@@ -516,10 +516,16 @@ fn entities_are_attached_listed_and_detached_through_capabilities() {
     let attach = |app: &mut App, args| app.invoke("ecs.attach", args).unwrap();
     attach(&mut app, json!({ "entity": b, "parent": root }));
     assert_eq!(
-        attach(&mut app, json!({ "entity": a, "parent": root, "before": b })),
+        attach(
+            &mut app,
+            json!({ "entity": a, "parent": root, "before": b })
+        ),
         json!({ "entity": a, "parent": root })
     );
-    let list = |app: &mut App, e| app.invoke("ecs.child.list", json!({ "entity": e })).unwrap();
+    let list = |app: &mut App, e| {
+        app.invoke("ecs.child.list", json!({ "entity": e }))
+            .unwrap()
+    };
     assert_eq!(
         list(&mut app, root),
         json!({ "entity": root, "parent": null, "children": [a, b] })
@@ -532,7 +538,8 @@ fn entities_are_attached_listed_and_detached_through_capabilities() {
     );
     assert_eq!(list(&mut app, root)["children"], json!([b]));
 
-    app.invoke("ecs.despawn", json!({ "entity": root })).unwrap();
+    app.invoke("ecs.despawn", json!({ "entity": root }))
+        .unwrap();
     assert!(!app.world.contains(Entity::from_bits(b).unwrap()));
     assert!(app.world.contains(Entity::from_bits(a).unwrap()));
 }
@@ -547,7 +554,10 @@ fn hierarchy_capabilities_refuse_cycles_dead_entities_and_generic_writes() {
     assert!(matches!(r, Err(CapError::InvalidArgs(_))), "{r:?}");
     let dead = app.world.spawn_empty();
     app.world.despawn(dead);
-    let r = app.invoke("ecs.attach", json!({ "entity": dead.to_bits(), "parent": root }));
+    let r = app.invoke(
+        "ecs.attach",
+        json!({ "entity": dead.to_bits(), "parent": root }),
+    );
     assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");
     let r = app.invoke("ecs.child.list", json!({ "entity": dead.to_bits() }));
     assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");

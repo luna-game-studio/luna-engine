@@ -67,7 +67,10 @@ fn c_attaches_detaches_and_despawns_subtrees() {
         unsafe { luna_entity_attach(app.0, a, root, 0) },
         LUNA_ERR_NOT_FOUND
     );
-    assert_eq!(unsafe { luna_entity_detach(app.0, root) }, LUNA_ERR_NOT_FOUND);
+    assert_eq!(
+        unsafe { luna_entity_detach(app.0, root) },
+        LUNA_ERR_NOT_FOUND
+    );
 }
 
 #[test]

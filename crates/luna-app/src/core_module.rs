@@ -702,7 +702,9 @@ fn ecs_child_list(app: &mut App, args: Value) -> Result<Value, CapError> {
         return Err(luna_ecs::EcsError::DeadEntity(e).into());
     }
     let children: Vec<u64> = w.children(e).map(Entity::to_bits).collect();
-    Ok(json!({ "entity": e.to_bits(), "parent": w.parent(e).map(Entity::to_bits), "children": children }))
+    Ok(
+        json!({ "entity": e.to_bits(), "parent": w.parent(e).map(Entity::to_bits), "children": children }),
+    )
 }
 
 fn hierarchy_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {

@@ -38,7 +38,9 @@ impl World {
 
     /// The links of `e`, which must hold `Hierarchy`; marks them written.
     fn links_mut(&mut self, e: Entity) -> &mut Hierarchy {
-        let p = self.get_raw_mut(e, HIERARCHY).expect("a linked entity holds Hierarchy");
+        let p = self
+            .get_raw_mut(e, HIERARCHY)
+            .expect("a linked entity holds Hierarchy");
         // SAFETY: the column holds `Hierarchy` values and `&mut self` is exclusive.
         unsafe { &mut *(p as *mut Hierarchy) }
     }
@@ -49,9 +51,7 @@ impl World {
 
     /// The children of `e` in sibling order.
     pub fn children(&self, e: Entity) -> impl Iterator<Item = Entity> + '_ {
-        std::iter::successors(self.links(e).first_child, |&c| {
-            self.links(c).next_sibling
-        })
+        std::iter::successors(self.links(e).first_child, |&c| self.links(c).next_sibling)
     }
 
     /// The parent of `e`, its parent, and so on up to the root.

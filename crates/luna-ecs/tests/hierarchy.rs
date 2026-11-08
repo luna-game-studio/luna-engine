@@ -32,7 +32,10 @@ fn tree(world: &mut World) -> [Entity; 6] {
 fn descendants_walk_the_subtree_in_pre_order_and_ancestors_walk_up_to_the_root() {
     let mut world = World::new();
     let [root, a, a1, a2, a21, b] = tree(&mut world);
-    assert_eq!(world.descendants(root).collect::<Vec<_>>(), [a, a1, a2, a21, b]);
+    assert_eq!(
+        world.descendants(root).collect::<Vec<_>>(),
+        [a, a1, a2, a21, b]
+    );
     assert_eq!(world.descendants(a2).collect::<Vec<_>>(), [a21]);
     assert_eq!(world.descendants(b).count(), 0);
     assert_eq!(world.ancestors(a21).collect::<Vec<_>>(), [a2, a, root]);
@@ -86,10 +89,16 @@ fn edits_that_would_break_the_tree_are_refused_and_change_nothing() {
     assert!(invalid(world.move_before(a, root)));
     let dead = world.spawn_empty();
     world.despawn(dead);
-    assert_eq!(world.attach(dead, root, None), Err(EcsError::DeadEntity(dead)));
+    assert_eq!(
+        world.attach(dead, root, None),
+        Err(EcsError::DeadEntity(dead))
+    );
     assert_eq!(world.attach(b, dead, None), Err(EcsError::DeadEntity(dead)));
     assert_eq!(world.detach(dead), Err(EcsError::DeadEntity(dead)));
-    assert_eq!(world.descendants(root).collect::<Vec<_>>(), [a, a1, a2, a21, b]);
+    assert_eq!(
+        world.descendants(root).collect::<Vec<_>>(),
+        [a, a1, a2, a21, b]
+    );
 }
 
 #[test]

@@ -938,7 +938,9 @@ impl World {
     /// Refuses write terms on managed components, which only core APIs change.
     fn check_writes(&self, desc: &QueryDesc) -> Result<(), EcsError> {
         for id in desc.terms.iter().filter_map(|t| t.writes()) {
-            let c = self.component_desc(id).ok_or(EcsError::UnknownComponent(id))?;
+            let c = self
+                .component_desc(id)
+                .ok_or(EcsError::UnknownComponent(id))?;
             if c.flags.contains(ComponentFlags::MANAGED) {
                 return Err(EcsError::ManagedWrite(c.name.clone()));
             }
