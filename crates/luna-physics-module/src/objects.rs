@@ -14,6 +14,7 @@ use crate::{Physics, character, joint, ragdoll, soft, vehicle};
 #[derive(Default)]
 pub struct Objects {
     pub(crate) joints: BTreeMap<Entity, joint::Joint>,
+    pub(crate) joint_sync: joint::JointSync,
     pub(crate) characters: BTreeMap<Entity, character::CharacterObject>,
     pub(crate) vehicles: BTreeMap<Entity, vehicle::VehicleObject>,
     pub(crate) ragdolls: BTreeMap<Entity, ragdoll::RagdollObject>,
@@ -23,8 +24,8 @@ pub struct Objects {
 impl Objects {
     /// Replaces constraint ids after the constraints were added to a new world.
     pub(crate) fn remap(&mut self, map: &BTreeMap<ConstraintId, ConstraintId>) {
-        for j in self.joints.values_mut() {
-            j.id = map[&j.id];
+        for id in self.joints.values_mut().filter_map(|j| j.id.as_mut()) {
+            *id = map[id];
         }
         for v in self.vehicles.values_mut() {
             v.id = map[&v.id];
@@ -49,6 +50,7 @@ pub(crate) fn destroy_bodies(physics: &mut Physics, ids: &[BodyId]) {
         .filter(|(_, c)| set.contains(&c.body1()) || set.contains(&c.body2()))
         .map(|(id, _)| id)
         .collect();
+    physics.objects.joint_sync.lost |= !doomed.is_empty();
     for id in doomed {
         physics.world.remove_constraint(id);
     }
@@ -64,20 +66,18 @@ pub(crate) fn destroy_bodies(physics: &mut Physics, ids: &[BodyId]) {
     physics.world.destroy_bodies(ids);
 }
 
-/// Drops objects whose entity is gone or whose constraint was removed with a body, despawning
-/// constraint entities left without their constraint.
+/// Drops vehicles whose entity is gone or whose constraint was removed with a body.
 pub(crate) fn prune(world: &mut World, physics: &mut Physics) {
-    joint::prune(world, physics);
     vehicle::prune(world, physics);
 }
 
-/// Start of sync-in: removes objects of despawned entities and applies component inputs.
+/// Start of sync-in: removes objects of despawned entities and applies component inputs. Joints
+/// sync after the bodies ([`joint::sync_in`]).
 pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
     ragdoll::sync_in(world, physics);
     soft::sync_in(world, physics);
     character::sync_in(world, physics);
     prune(world, physics);
-    joint::sync_in(world, physics);
     vehicle::sync_in(world, physics);
 }
 

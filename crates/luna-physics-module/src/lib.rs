@@ -1485,6 +1485,7 @@ pub fn sync_in(world: &mut World) {
         sync_all(world, &mut physics);
     }
     reshape_bodies(world, &mut physics, &edited);
+    joint::sync_in(world, &mut physics);
     // Its own inserts and removals are not changes to look at again.
     skip_own_writes(world, &mut physics);
     world.insert_resource(physics);
@@ -1711,6 +1712,7 @@ fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>)
         let bits = id.map_or(0, BodyId::to_bits);
         world.insert(e, (PhysicsBody { id: bits }, v));
     }
+    physics.objects.joint_sync.bodies_added |= !created.is_empty();
     let state = physics.world.add_bodies_prepare(&created);
     physics
         .world
@@ -1981,6 +1983,9 @@ impl Module for PhysicsModule {
         world.register::<PhysicsBody>();
         world.register::<Velocity>();
         world.register::<joint::PhysicsJoint>();
+        world.register::<joint::JointState>();
+        joint::JointDesc::register(world);
+        world.register_blob(joint::PATH_BLOB);
         world.register::<character::Character>();
         world.register::<character::CharacterInput>();
         world.register::<character::CharacterState>();

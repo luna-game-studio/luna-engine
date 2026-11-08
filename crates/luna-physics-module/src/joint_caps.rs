@@ -44,8 +44,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Types: point, distance, fixed, hinge, slider, cone, swing_twist, six_dof, path, \
                  gear, rack_and_pinion, pulley. Settings are in world space unless `space` is \
                  `local`; the second point and axes default to the first. The joint is an entity \
-                 with `PhysicsJoint`; removing either body removes the joint. Unknown settings \
-                 fields are an error.",
+                 with `PhysicsJoint` and the settings component of its type (`HingeJoint`, ...), \
+                 which `ecs.spawn` and `ecs.set` write too; losing a body detaches the joint \
+                 (`JointState`) until the body is back. Unknown settings fields are an error.",
                 &["constraint", "joint", "hinge", "rope", "chain", "motor"],
             )
         },
@@ -131,9 +132,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::Mutating,
                 "Set constraint motor",
                 "Set motor states and targets of a hinge, slider, swing twist, six DOF or path joint.",
-                "Only the given fields change; returns the motor as it is now. Position targets \
-                 need the motor's spring and torque or force limits from the create settings. \
-                 Wakes the bodies.",
+                "Only the given fields change; they are written to the joint's settings component \
+                 (`motor_state`, `target_*`) and applied at once. Returns the motor as it is now. \
+                 Position targets need the motor's spring and torque or force limits from the \
+                 create settings. Wakes the bodies.",
                 &["constraint", "joint", "motor", "drive", "servo", "target"],
             )
         },
@@ -151,10 +153,12 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "physics.constraint.get",
                 Effects::ReadOnly,
                 "Get constraint",
-                "A joint's type, bodies, enabled flag, total lambdas, motor and current angle or position.",
-                "`lambdas` are the impulses of the last step per part (N s, or N m s for \
+                "A joint's type, bodies, enabled flag, status, total lambdas, motor and current angle or position.",
+                "`status` is live, detached (a body or coupled joint is missing) or invalid. \
+                 `lambdas` are the impulses of the last step per part (N s, or N m s for \
                  rotations); divide by the step time for forces. `current` is the hinge angle, \
-                 slider position, path fraction or pulley length.",
+                 slider position, path fraction or pulley length; both are null without a \
+                 constraint.",
                 &["constraint", "joint", "lambda", "force", "inspect"],
             )
         },
@@ -171,13 +175,13 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "physics.constraint.list",
                 Effects::ReadOnly,
                 "List constraints",
-                "Every joint with its type, bodies and enabled flag.",
+                "Every joint with its type, bodies, enabled flag and status.",
                 "In entity order.",
                 &["constraint", "joint", "list"],
             )
         },
         |app, _| {
-            let joints = list_joints(&app.world).map_err(CapError::Failed)?;
+            let joints = list_joints(&mut app.world).map_err(CapError::Failed)?;
             Ok(json!({"constraints": joints}))
         },
     )

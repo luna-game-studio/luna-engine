@@ -2,11 +2,12 @@
 
 use luna_app::App;
 use luna_physics_module::PhysicsModule;
-use luna_scene::Transform;
+use luna_scene::{SceneModule, Transform};
 use serde_json::{Value, json};
 
 fn app() -> App {
     let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
     app.add_module(PhysicsModule).unwrap();
     app
 }
@@ -196,7 +197,7 @@ fn a_disabled_joint_lets_go_and_enabling_it_again_holds() {
 }
 
 #[test]
-fn removing_a_body_removes_its_joints_and_their_entities() {
+fn losing_a_body_detaches_its_joint_until_the_joint_names_a_live_body_again() {
     let mut app = app();
     let a = ball(&mut app, [0.0, 3.0, 0.0]);
     let b = ball(&mut app, [1.0, 3.0, 0.0]);
@@ -208,9 +209,29 @@ fn removing_a_body_removes_its_joints_and_their_entities() {
         json!({"point1": [0.0, 3.0, 0.0], "point2": [1.0, 3.0, 0.0]}),
     );
     invoke(&mut app, "physics.remove_body", json!({"entity": a}));
+    assert!(app.world.contains(luna_ecs::Entity::from_bits(j).unwrap()));
+    assert_eq!(status(&mut app, j), 2);
     let list = invoke(&mut app, "physics.constraint.list", json!({}));
-    assert_eq!(list["constraints"], json!([]));
-    assert!(!app.world.contains(luna_ecs::Entity::from_bits(j).unwrap()));
+    assert_eq!(list["constraints"][0]["status"], "detached", "{list}");
+    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    assert_eq!(info["lambdas"], Value::Null);
+
+    let c = invoke(
+        &mut app,
+        "physics.create_body",
+        json!({"shape": {"kind": "sphere", "radius": 0.2}, "position": [0.0, 3.0, 0.0], "motion_type": "static"}),
+    )["entity"]
+        .as_u64()
+        .unwrap();
+    invoke(
+        &mut app,
+        "ecs.set",
+        json!({"entity": j, "components": {JOINT: {"body1": c}}}),
+    );
+    run(&mut app, 60);
+    assert_eq!(status(&mut app, j), 1);
+    let d = distance(position(&app, c), position(&app, b));
+    assert!((d - 1.0).abs() < 0.02, "the rod holds the ball at {d}");
     run(&mut app, 5);
     // And despawning a joint entity removes its constraint.
     let c = ball(&mut app, [2.0, 3.0, 0.0]);
@@ -364,4 +385,44 @@ fn a_slider_position_motor_moves_its_body_to_the_target() {
     assert!((p[0] - 0.8).abs() < 0.02, "at {p:?}");
     let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
     assert!((info["current"]["position"].as_f64().unwrap() - 0.8).abs() < 0.02);
+}
+
+const JOINT: &str = "luna-physics-module::PhysicsJoint";
+const HINGE: &str = "luna-physics-module::HingeJoint";
+const STATE: &str = "luna-physics-module::JointState";
+
+fn hinge_fields(at: [f32; 3]) -> Value {
+    json!({"point1": at, "point2": at, "hinge_axis1": [0.0, 0.0, 1.0], "hinge_axis2": [0.0, 0.0, 1.0],
+           "normal_axis1": [1.0, 0.0, 0.0], "normal_axis2": [1.0, 0.0, 0.0]})
+}
+
+fn status(app: &mut App, j: u64) -> Value {
+    invoke(app, "ecs.get", json!({"entity": j}))["components"][STATE]["status"].clone()
+}
+
+#[test]
+fn a_hinge_spawned_through_ecs_spawn_swings_its_ball_on_a_circle() {
+    let mut app = app();
+    let b = ball(&mut app, [1.0, 3.0, 0.0]);
+    let j = invoke(
+        &mut app,
+        "ecs.spawn",
+        json!({"components": {JOINT: {"body2": b}, HINGE: hinge_fields([0.0, 3.0, 0.0])}}),
+    )["entity"]
+        .as_u64()
+        .unwrap();
+    let mut lowest = f32::MAX;
+    for _ in 0..60 {
+        run(&mut app, 1);
+        let p = position(&app, b);
+        assert!(
+            (distance(p, [0.0, 3.0, 0.0]) - 1.0).abs() < 0.01,
+            "left the circle: {p:?}"
+        );
+        lowest = lowest.min(p[1]);
+    }
+    assert!(lowest < 2.1, "swung down to {lowest}");
+    assert_eq!(status(&mut app, j), 1);
+    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    assert_eq!(info["type"], "hinge");
 }
