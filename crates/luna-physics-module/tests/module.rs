@@ -173,6 +173,21 @@ fn a_moved_kinematic_body_reaches_the_new_pose_in_one_step_and_stops() {
 }
 
 #[test]
+fn a_falling_body_whose_entity_lost_its_velocity_still_moves_its_transform() {
+    let mut app = app();
+    let balls: Vec<Entity> = (0..4)
+        .map(|i| ball(&mut app, [3.0 * i as f32, 10.0, 0.0]))
+        .collect();
+    run(&mut app, 1);
+    app.world.remove::<Velocity>(balls[1]);
+    run(&mut app, 10);
+    for &b in &balls {
+        assert!(y(&app, b) < 9.9, "falling: y = {}", y(&app, b));
+    }
+    assert!(app.world.get::<Velocity>(balls[1]).is_none());
+}
+
+#[test]
 fn sleeping_bodies_are_not_written_again() {
     let mut app = app();
     ground(&mut app);
@@ -184,6 +199,42 @@ fn sleeping_bodies_are_not_written_again() {
     assert_eq!(app.world.get::<Velocity>(b).unwrap().linear, [0.0; 3]);
     run(&mut app, 5);
     assert_eq!(app.world.changed_tick(b, id).unwrap(), tick);
+}
+
+#[test]
+fn a_body_woken_among_many_sleeping_ones_is_written_and_the_others_are_not() {
+    let mut app = app();
+    ground(&mut app);
+    let balls: Vec<Entity> = (0..8)
+        .map(|i| ball(&mut app, [2.0 * i as f32 - 7.0, 0.6, 0.0]))
+        .collect();
+    run(&mut app, 120);
+    assert_eq!(stat(&mut app, "active_bodies"), 0, "the balls fell asleep");
+    let id = app.world.component_id::<Transform>().unwrap();
+    let tick = app.world.changed_tick(balls[1], id).unwrap();
+    app.world.get_mut::<Velocity>(balls[0]).unwrap().linear = [0.0, 3.0, 0.0];
+    run(&mut app, 5);
+    assert!(
+        y(&app, balls[0]) > 0.6,
+        "thrown up: y = {}",
+        y(&app, balls[0])
+    );
+    assert_eq!(app.world.changed_tick(balls[1], id).unwrap(), tick);
+}
+
+#[test]
+fn a_static_body_taking_the_slot_of_a_despawned_awake_body_is_not_written() {
+    let mut app = app();
+    let b = ball(&mut app, [0.0, 10.0, 0.0]);
+    run(&mut app, 2);
+    let old = body_id(&app, b);
+    app.world.despawn(b);
+    let g = ground(&mut app);
+    let id = app.world.component_id::<Transform>().unwrap();
+    let tick = app.world.changed_tick(g, id).unwrap();
+    run(&mut app, 1);
+    assert_eq!(body_id(&app, g) as u32, old as u32, "the slot was reused");
+    assert_eq!(app.world.changed_tick(g, id).unwrap(), tick);
 }
 
 #[test]
