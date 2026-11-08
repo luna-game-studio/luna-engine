@@ -41,7 +41,7 @@ impl Example {
 /// Describes a capability to agents: what it does, its JSON arguments and result, and examples.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CapabilityDesc {
-    /// `<area>.<verb_noun>` or `<area>.<group>.<verb_noun>`, unique and stable.
+    /// `<area>.<verb>` or `<area>.<group>.<verb>`, unique and stable.
     pub id: String,
     pub title: String,
     /// One line shown in search hits.
@@ -57,6 +57,14 @@ pub struct CapabilityDesc {
     pub examples: Vec<Example>,
     /// Ids of docs that explain the capability further.
     pub docs: Vec<String>,
+    /// The module that registered it; the catalog fills it in.
+    pub module: String,
+    /// The module version that added it; empty when not recorded.
+    pub since: String,
+    /// Why it is deprecated and what replaces it.
+    pub deprecated: Option<String>,
+    /// Former ids that still invoke and describe it.
+    pub aliases: Vec<String>,
 }
 
 impl CapabilityDesc {
@@ -74,6 +82,10 @@ impl CapabilityDesc {
             idempotent: false,
             examples: Vec::new(),
             docs: Vec::new(),
+            module: String::new(),
+            since: String::new(),
+            deprecated: None,
+            aliases: Vec::new(),
         }
     }
 
@@ -120,6 +132,13 @@ impl CapabilityDesc {
                 })
                 .collect(),
             docs: strings("docs"),
+            module: text("module"),
+            since: text("since"),
+            deprecated: v
+                .get("deprecated")
+                .and_then(Value::as_str)
+                .map(String::from),
+            aliases: strings("aliases"),
             ..desc
         })
     }
@@ -142,6 +161,10 @@ impl CapabilityDesc {
             "idempotent": self.idempotent,
             "examples": examples,
             "docs": self.docs,
+            "module": self.module,
+            "since": self.since,
+            "deprecated": self.deprecated,
+            "aliases": self.aliases,
         })
     }
 }
@@ -186,7 +209,6 @@ impl From<ModuleError> for CapError {
 pub type CapabilityFn = Arc<dyn Fn(&mut App, Value) -> Result<Value, CapError> + Send + Sync>;
 
 struct Entry {
-    module: String,
     desc: CapabilityDesc,
     handler: CapabilityFn,
 }
@@ -195,6 +217,8 @@ struct Entry {
 #[derive(Default)]
 pub struct CapabilityRegistry {
     entries: BTreeMap<String, Entry>,
+    /// Alias to the id it stands for.
+    aliases: BTreeMap<String, String>,
     version: u64,
 }
 
@@ -204,13 +228,19 @@ impl CapabilityRegistry {
         self.version
     }
 
+    /// The capability with this id or alias.
     pub fn get(&self, id: &str) -> Option<&CapabilityDesc> {
-        self.entries.get(id).map(|e| &e.desc)
+        self.entry(id).map(|e| &e.desc)
+    }
+
+    fn entry(&self, id: &str) -> Option<&Entry> {
+        let id = self.aliases.get(id).map_or(id, String::as_str);
+        self.entries.get(id)
     }
 
     /// `(owning module, descriptor)` in id order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &CapabilityDesc)> {
-        self.entries.values().map(|e| (e.module.as_str(), &e.desc))
+        self.entries.values().map(|e| (e.desc.module.as_str(), &e.desc))
     }
 
     pub fn of_module<'a>(&'a self, module: &'a str) -> impl Iterator<Item = &'a CapabilityDesc> {
@@ -228,19 +258,24 @@ impl CapabilityRegistry {
     pub(crate) fn insert(
         &mut self,
         module: &str,
-        desc: CapabilityDesc,
+        mut desc: CapabilityDesc,
         handler: CapabilityFn,
     ) -> Result<(), ModuleError> {
-        if let Some(e) = self.entries.get(&desc.id) {
-            return Err(ModuleError::DuplicateCapability {
-                id: desc.id,
-                owner: e.module.clone(),
-            });
+        for id in std::iter::once(&desc.id).chain(&desc.aliases) {
+            if let Some(e) = self.entry(id) {
+                return Err(ModuleError::DuplicateCapability {
+                    id: id.clone(),
+                    owner: e.desc.module.clone(),
+                });
+            }
+        }
+        desc.module = module.to_string();
+        for alias in &desc.aliases {
+            self.aliases.insert(alias.clone(), desc.id.clone());
         }
         self.entries.insert(
             desc.id.clone(),
             Entry {
-                module: module.to_string(),
                 desc,
                 handler,
             },
@@ -251,7 +286,9 @@ impl CapabilityRegistry {
 
     pub(crate) fn remove_module(&mut self, module: &str) {
         let before = self.entries.len();
-        self.entries.retain(|_, e| e.module != module);
+        self.entries.retain(|_, e| e.desc.module != module);
+        let entries = &self.entries;
+        self.aliases.retain(|_, id| entries.contains_key(id));
         if self.entries.len() != before {
             self.version += 1;
         }
@@ -269,7 +306,7 @@ impl CapabilityRegistry {
     }
 
     pub(crate) fn handler(&self, id: &str) -> Option<CapabilityFn> {
-        self.entries.get(id).map(|e| e.handler.clone())
+        self.entry(id).map(|e| e.handler.clone())
     }
 }
 

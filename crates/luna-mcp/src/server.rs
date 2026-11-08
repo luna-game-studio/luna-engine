@@ -62,7 +62,7 @@ impl Bridge {
                 json!({"type": "object", "additionalProperties": false, "required": ["query"], "properties": {
                     "query": {"type": "string", "description": "Keywords or a short phrase, e.g. 'spawn entity', 'gbuffer format', 'hot reload module', '延迟渲染'."},
                     "kind": {"type": "string", "enum": ["any", "capability", "doc"], "default": "any"},
-                    "module": {"type": "string", "description": "Only capabilities of this module id, e.g. 'render'."},
+                    "module": {"type": "string", "description": "Only capabilities of this module, by name or area, e.g. 'luna.renderer' or 'render'."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT}
                 }}),
                 ToolAnnotations::new().read_only(true).open_world(false),
@@ -209,7 +209,7 @@ impl Bridge {
             return error(self.no_engine());
         };
         match catalog.capabilities.iter().find(|c| c.id == a.id) {
-            Some(c) => CallToolResult::structured(serde_json::to_value(c).unwrap()),
+            Some(c) => CallToolResult::structured(c.to_json()),
             None => error(unknown(&a.id, &index, Kind::Capability)),
         }
     }

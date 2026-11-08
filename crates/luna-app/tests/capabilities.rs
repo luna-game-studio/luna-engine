@@ -66,6 +66,7 @@ fn the_catalog_serializes_to_json_with_its_version() {
             "play the boom clip",
         )],
         docs: vec!["audio".into()],
+        since: "0.1.0".into(),
         ..CapabilityDesc::new("audio.play", Effects::Mutating)
     };
     struct Audio(CapabilityDesc);
@@ -100,6 +101,10 @@ fn the_catalog_serializes_to_json_with_its_version() {
             "idempotent": true,
             "examples": [{ "args": { "clip": "boom" }, "note": "play the boom clip" }],
             "docs": ["audio"],
+            "module": "audio",
+            "since": "0.1.0",
+            "deprecated": null,
+            "aliases": [],
         })
     );
 }
@@ -116,6 +121,10 @@ fn a_capability_descriptor_round_trips_through_json() {
         idempotent: true,
         examples: vec![Example::new(json!({ "n": 1 }), "one")],
         docs: vec!["docs.spawning".into()],
+        module: "game".into(),
+        since: "0.2.0".into(),
+        deprecated: Some("use `game.create`".into()),
+        aliases: vec!["game.make".into()],
         ..CapabilityDesc::new("game.spawn", Effects::Destructive)
     };
     assert_eq!(CapabilityDesc::from_json(&desc.to_json()).unwrap(), desc);
@@ -125,4 +134,69 @@ fn a_capability_descriptor_round_trips_through_json() {
 fn a_capability_descriptor_needs_an_id_and_known_effects() {
     assert!(CapabilityDesc::from_json(&json!({ "effects": "read_only" })).is_err());
     assert!(CapabilityDesc::from_json(&json!({ "id": "a.b", "effects": "sometimes" })).is_err());
+}
+
+/// Registers one capability with the given aliases, echoing its arguments.
+struct Aliased(&'static str, &'static str, &'static [&'static str]);
+
+impl Module for Aliased {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new(self.0, "0.1.0", &[])
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let desc = CapabilityDesc {
+            aliases: self.2.iter().map(|a| a.to_string()).collect(),
+            ..CapabilityDesc::new(self.1, Effects::ReadOnly)
+        };
+        ctx.capability(desc, |_, args| Ok(args))
+    }
+}
+
+#[test]
+fn the_catalog_names_the_module_that_owns_each_capability() {
+    let mut app = App::new();
+    app.add_module(Caps("game", &["scene.load"])).unwrap();
+    assert_eq!(app.capabilities().get("scene.load").unwrap().module, "game");
+}
+
+#[test]
+fn an_alias_invokes_and_describes_the_renamed_capability() {
+    let mut app = App::new();
+    app.add_module(Aliased("game", "scene.body.create", &["scene.create_body"]))
+        .unwrap();
+    assert_eq!(
+        app.invoke("scene.create_body", json!({ "n": 1 })).unwrap(),
+        json!({ "n": 1 })
+    );
+    assert_eq!(
+        app.capabilities().get("scene.create_body").unwrap().id,
+        "scene.body.create"
+    );
+    app.disable_module("game").unwrap();
+    assert!(app.invoke("scene.create_body", json!({})).is_err());
+}
+
+#[test]
+fn an_alias_cannot_take_an_id_another_capability_has() {
+    let mut app = App::new();
+    app.add_module(Caps("a", &["x.get"])).unwrap();
+    let err = app
+        .add_module(Aliased("b", "x.find", &["x.get"]))
+        .unwrap_err();
+    assert_eq!(
+        err,
+        ModuleError::DuplicateCapability {
+            id: "x.get".into(),
+            owner: "a".into()
+        }
+    );
+    app.add_module(Aliased("d", "y.find", &["y.old"])).unwrap();
+    let err = app.add_module(Aliased("e", "y.old", &[])).unwrap_err();
+    assert_eq!(
+        err,
+        ModuleError::DuplicateCapability {
+            id: "y.old".into(),
+            owner: "d".into()
+        }
+    );
 }

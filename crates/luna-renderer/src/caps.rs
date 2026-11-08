@@ -284,9 +284,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "render.stats",
                 Effects::ReadOnly,
                 "Renderer statistics",
-                "Backend, frame time and the last frame's visible instances, clusters and triangles.",
+                "Backend, frame time, the last frame's counts and a recent frame's visible clusters and triangles.",
                 "`visible_*`, `tested_clusters`, `occluded_*` and `dropped_*` come from the GPU \
-                 cull passes (null where readback is unavailable, e.g. in the browser). \
+                 cull passes of a recent frame, read back without waiting for the GPU (null \
+                 until the first read arrives, and on the null backend). \
                  `visible_instances` passed the GPU instance cull; `tested_clusters` reached the \
                  cluster test through the BVH traversal; `occluded_instances` / `_nodes` / \
                  `_clusters` were in the frustum (clusters: and the LOD cut) but hidden behind \

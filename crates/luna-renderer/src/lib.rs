@@ -528,20 +528,17 @@ impl Renderer {
         gpu.describe_frame().map_err(|e| e.to_string())
     }
 
-    /// Backend, frame time and the last frame's instance, cluster and triangle counts.
-    pub fn stats(&mut self) -> Value {
+    /// Backend, frame time and the last frame's instance counts, with the GPU cull counts of a
+    /// recent frame. Never waits for the GPU.
+    pub fn stats(&self) -> Value {
         let error = self.error.clone();
-        let Some(gpu) = &mut self.gpu else {
+        let Some(gpu) = &self.gpu else {
             return json!({ "backend": null, "frames": 0, "error": error });
         };
         let caps = gpu.device.capabilities();
         let (backend, adapter) = (format!("{:?}", caps.backend), caps.adapter_name.clone());
         let s = gpu.stats;
-        // The null backend runs no shaders, so its counters say nothing about visibility.
-        let counters = (caps.backend != luna_rhi::BackendKind::Null)
-            .then(|| gpu.counters().ok())
-            .flatten();
-        let count = |f: fn(&GpuCounters) -> u32| counters.as_ref().map(f);
+        let count = |f: fn(&GpuCounters) -> u32| gpu.recent_counters.as_ref().map(f);
         json!({
             "backend": backend,
             "adapter": adapter,
