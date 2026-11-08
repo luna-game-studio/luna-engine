@@ -140,6 +140,13 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> &'static [(u8, &'static s
             (DATA_COLOR, "font_color"),
             (DATA_CONSTANT, "line_spacing"),
             (DATA_CONSTANT, "paragraph_spacing"),
+            (DATA_STYLEBOX, "normal"),
+            (DATA_COLOR, "font_outline_color"),
+            (DATA_COLOR, "font_shadow_color"),
+            (DATA_CONSTANT, "outline_size"),
+            (DATA_CONSTANT, "shadow_offset_x"),
+            (DATA_CONSTANT, "shadow_offset_y"),
+            (DATA_CONSTANT, "shadow_outline_size"),
         ]
     } else if world.get::<UiPanelBox>(e).is_some() {
         &[(DATA_STYLEBOX, "panel")]
