@@ -18,6 +18,7 @@ mod caps;
 pub mod character;
 mod character_caps;
 mod debug_draw;
+mod events;
 pub mod hair;
 mod hair_caps;
 pub mod joint;
@@ -67,6 +68,7 @@ use luna_platform::{Instant, Time, log};
 use luna_renderer::Transform;
 
 pub use debug_draw::{PhysicsDebugDraw, PhysicsDebugSettings};
+pub use events::{ContactEvent, TriggerEvent};
 pub use luna_physics;
 pub use luna_physics::body::MotionType;
 
@@ -93,7 +95,10 @@ component! {
     /// decides which `group_id`/`sub_group_id` pairs collide ([`NO_GROUP_FILTER`] and `u32::MAX`
     /// for none). `num_velocity_steps_override`/`num_position_steps_override` set the solver
     /// iterations of an island this body has a contact in (0 uses the settings; an island runs
-    /// the most any of its contact bodies and constraints ask for).
+    /// the most any of its contact bodies and constraints ask for). `events` holds
+    /// [`RigidBody::CONTACTS`] for a body whose contacts are sent as [`ContactEvent`]s; a sensor
+    /// sends [`TriggerEvent`]s unless it holds [`RigidBody::NO_TRIGGERS`]. A pair reports when
+    /// either body does.
     ///
     /// Changes after the body exists are applied to it at the next sync-in (a change the body
     /// cannot take is logged and ignored); removing `PhysicsBody` rebuilds the body from scratch.
@@ -116,10 +121,16 @@ component! {
         pub sub_group_id: u32,
         pub num_velocity_steps_override: u32,
         pub num_position_steps_override: u32,
+        pub events: u32,
     }
 }
 
 impl RigidBody {
+    /// `events` bit: send this body's contacts.
+    pub const CONTACTS: u32 = 1;
+    /// `events` bit: a sensor that sends no triggers.
+    pub const NO_TRIGGERS: u32 = 2;
+
     /// A body with the default material (friction 0.2, no restitution), damping and layer.
     pub fn new(shape: u32, motion_type: MotionType) -> Self {
         RigidBody {
@@ -145,6 +156,7 @@ impl RigidBody {
             sub_group_id: CollisionGroup::INVALID_SUB_GROUP,
             num_velocity_steps_override: 0,
             num_position_steps_override: 0,
+            events: 0,
         }
     }
 
@@ -409,6 +421,11 @@ pub struct Physics {
     step_ms: f32,
     /// Constraints, characters, vehicles, ragdolls and soft bodies, by entity.
     pub(crate) objects: objects::Objects,
+    /// The contact listener installed in `world`.
+    contacts: Arc<events::Contacts>,
+    /// Records of the fixed steps run since `luna.physics.events` last sent them.
+    contact_events: Vec<ContactEvent>,
+    trigger_events: Vec<TriggerEvent>,
 }
 
 impl Default for Physics {
@@ -464,8 +481,11 @@ impl Physics {
             bp.map_object_to_broad_phase_layer(i as ObjectLayer, BroadPhaseLayer(l.broad_phase));
         }
         let obj_vs_bp = ObjectVsBroadPhaseLayerFilterTable::new(&bp, num_bp, &pairs, n);
+        let contacts = Arc::new(events::Contacts::new(max_bodies));
+        let mut world = PhysicsWorld::new(max_bodies, bp, obj_vs_bp, pairs);
+        world.set_contact_listener(Some(contacts.clone()));
         Ok(Physics {
-            world: PhysicsWorld::new(max_bodies, bp, obj_vs_bp, pairs),
+            world,
             fixed_dt: 1.0 / 60.0,
             collision_steps: 1,
             max_steps_per_frame: 4,
@@ -482,6 +502,9 @@ impl Physics {
             steps: 0,
             step_ms: 0.0,
             objects: objects::Objects::default(),
+            contacts,
+            contact_events: Vec::new(),
+            trigger_events: Vec::new(),
         })
     }
 
@@ -507,6 +530,8 @@ impl Physics {
             self.applied.resize(i + 1, None);
             self.synced.resize(i + 1, Default::default());
         }
+        let reports = applied.as_ref().is_some_and(|a| events::reports(&a.rigid_body));
+        self.contacts.set_reports(id, reports);
         self.applied[i] = applied.map(|a| {
             self.synced[i] = (a.pose, a.velocity);
             a.rigid_body
@@ -677,6 +702,11 @@ impl Physics {
             }
             objects::pre_step(self, self.fixed_dt);
             self.world.update(self.fixed_dt, self.collision_steps);
+            self.contacts.drain(
+                self.steps + i as u64 + 1,
+                &mut self.contact_events,
+                &mut self.trigger_events,
+            );
             objects::post_step(self);
         }
         // A kinematic body moved to a pose stops there.
@@ -1155,6 +1185,9 @@ impl PhysicsSnapshot {
         physics.world = Physics::with_capacity(physics.layers.clone(), max_bodies)
             .expect("the layers built a world before")
             .world;
+        physics
+            .world
+            .set_contact_listener(Some(physics.contacts.clone()));
         PhysicsSnapshot {
             bodies,
             state: state.into_data(),
@@ -1618,7 +1651,10 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
     for c in changes {
         if let Some((new, old)) = c.rigid_body {
             match physics.applied.get_mut(c.id.index() as usize) {
-                Some(Some(a)) => *a = new,
+                Some(Some(a)) => {
+                    *a = new;
+                    physics.contacts.set_reports(c.id, events::reports(&new));
+                }
                 // Unknown (a restored world): the body was made from this component.
                 _ => {
                     let pose = pose_of(world.get::<Transform>(c.entity).unwrap());
@@ -1844,6 +1880,7 @@ impl Module for PhysicsModule {
         world.register::<soft::SoftBody>();
         world.register::<ragdoll::Ragdoll>();
         world.register::<ragdoll::RagdollPart>();
+        events::register(world);
         if world.resource::<PhysicsShapes>().is_none() {
             world.insert_resource(PhysicsShapes::default());
         }
@@ -1868,6 +1905,7 @@ impl Module for PhysicsModule {
         ctx.add_system(Stage::PreUpdate, "luna.physics.sync_in", sync_in);
         ctx.add_system(Stage::Update, "luna.physics.step", step);
         ctx.add_system(Stage::PostUpdate, "luna.physics.sync_out", sync_out);
+        ctx.add_system(Stage::PostUpdate, "luna.physics.events", events::send);
         let debug = SystemDesc {
             exclusive: true,
             ..SystemDesc::new("luna.physics.debug_draw", Stage::PostUpdate)
