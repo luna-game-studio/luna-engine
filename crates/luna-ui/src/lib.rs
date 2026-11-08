@@ -22,6 +22,7 @@ pub mod style;
 pub mod testing;
 pub mod text;
 pub mod tree;
+pub mod widgets;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -43,6 +44,10 @@ pub use layout::place::{
     set_size, set_size_flags, set_stretch_ratio,
 };
 pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
+pub use widgets::visuals::{
+    UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
+    set_nine_patch_texture,
+};
 
 /// Name of the UI module.
 pub const UI: &str = "luna.ui";
@@ -87,6 +92,7 @@ pub fn init(world: &mut World) {
     world.register::<UiBox>();
     world.register::<UiCenter>();
     world.register::<UiPanelBox>();
+    widgets::visuals::register(world);
     events::channel(world);
     draw::register(world);
     style::register(world);

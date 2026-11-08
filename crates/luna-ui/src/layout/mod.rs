@@ -146,6 +146,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
             height_for_width: true,
         })
     })
+    .or_else(|| widgets::visuals::measure_fn(world, e))
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
@@ -277,6 +278,12 @@ impl Cache {
             track::<UiKind>(world, Source::Kind),
             track::<UiSettings>(world, Source::Everything),
             track::<text::UiLabel>(world, Source::Kind),
+            track::<widgets::visuals::UiSeparator>(world, Source::Kind),
+            track::<widgets::visuals::UiNinePatch>(world, Source::Kind),
+            track::<widgets::visuals::UiTextureRect>(world, Source::Kind),
+            // shortcut: a texture's size relayouts everything; dirty only its texture rects
+            // when textures change often.
+            track::<draw::UiTexture>(world, Source::Everything),
             track_blob(world, text::TEXT_BLOB, Source::Kind),
             // Fonts and translations reach any text node; unchanged paragraphs stay shaped.
             track::<text::UiLabelSettings>(world, Source::Everything),
@@ -618,8 +625,9 @@ impl Cache {
                                 }
                             }
                         }
-                        if out.rect.size[0] != old.size[0]
-                            && height_for_width(world, e, &self.measures)
+                        let resized = |a: usize| out.rect.size[a] != old.size[a];
+                        if resized(0) && height_for_width(world, e, &self.measures)
+                            || resized(1) && widgets::visuals::width_for_height(world, e)
                         {
                             rewrap.push((tu, i));
                         }

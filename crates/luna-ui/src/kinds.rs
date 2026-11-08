@@ -62,10 +62,11 @@ fn builtin(world: &mut World) {
         };
         world.insert(e, (text::UiLabel::default(), mouse, place));
     }
+    widgets::visuals::define_kinds(world);
 }
 
 /// Spawns the definition of kind `name` with theme type `class`, unless the kind is defined.
-fn define(world: &mut World, name: &str, class: &str) -> Option<Entity> {
+pub(crate) fn define(world: &mut World, name: &str, class: &str) -> Option<Entity> {
     let name = world.intern(name).0;
     if find(world, name).is_some() {
         return None;
@@ -116,6 +117,8 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> &'static [(u8, &'static s
         ]
     } else if world.get::<UiPanelBox>(e).is_some() {
         &[(DATA_STYLEBOX, "panel")]
+    } else if let Some(items) = widgets::visuals::theme_items(world, e) {
+        items
     } else {
         &[]
     }
