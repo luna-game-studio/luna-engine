@@ -1,7 +1,14 @@
 //! `physics.vehicle.*`: a car, a motorcycle and a tank driven through capabilities.
 
+use std::sync::Arc;
+
 use luna_app::App;
-use luna_physics_module::PhysicsModule;
+use luna_ecs::Entity;
+use luna_physics_module::luna_physics::math::Vec3A;
+use luna_physics_module::luna_physics::shape::{BoxShape, OffsetCenterOfMassShape, ShapeRef};
+use luna_physics_module::vehicle::{Vehicle, VehicleState, WheelState};
+use luna_physics_module::{PhysicsModule, RigidBody, spawn_shape};
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
 fn app() -> App {
@@ -161,4 +168,166 @@ fn removing_a_vehicle_takes_its_body_and_bad_input_is_rejected() {
     invoke(&mut app, "physics.vehicle.remove", json!({"entity": car}));
     assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 1);
     run(&mut app, 10);
+}
+
+const VEHICLE: &str = "luna-physics-module::Vehicle";
+const WHEEL: &str = "luna-physics-module::VehicleWheel";
+const INPUT: &str = "luna-physics-module::VehicleInput";
+
+fn entity(bits: u64) -> Entity {
+    Entity::from_bits(bits).unwrap()
+}
+
+fn spawn(app: &mut App, components: Value) -> u64 {
+    invoke(app, "ecs.spawn", json!({ "components": components }))["entity"]
+        .as_u64()
+        .unwrap()
+}
+
+fn state(app: &App, v: u64) -> VehicleState {
+    *app.world.get::<VehicleState>(entity(v)).unwrap()
+}
+
+/// A 1500 kg car chassis built with `ecs.spawn`: a box with its center of mass at its bottom,
+/// front wheels steering and driven by differential 1, back wheels with a hand brake.
+fn spawned_car(app: &mut App) -> (u64, Vec<u64>) {
+    let shape = Arc::new(OffsetCenterOfMassShape::new(
+        Arc::new(BoxShape::new(Vec3A::new(0.9, 0.2, 2.0), 0.05)),
+        Vec3A::new(0.0, -0.2, 0.0),
+    ));
+    let shape = spawn_shape(&mut app.world, &(shape as ShapeRef)).to_bits();
+    let car = spawn(
+        app,
+        json!({
+            "luna-scene::Transform": {"translation": [0.0, 2.0, 0.0]},
+            "luna-physics-module::RigidBody": {"shape": shape, "motion_type": 2, "layer": 1,
+                "mass": 1500.0, "friction": 0.2, "linear_damping": 0.05, "angular_damping": 0.05,
+                "gravity_factor": 1.0, "allow_sleeping": true, "allowed_dofs": 63,
+                "group_filter": 4294967295u64},
+            VEHICLE: {"max_pitch_roll_angle": 1.0},
+        }),
+    );
+    let mut wheels = Vec::new();
+    for (x, z, side) in [(0.9, 1.4, 0), (-0.9, 1.4, 1), (0.9, -1.4, 0), (-0.9, -1.4, 1)] {
+        let front = z > 0.0;
+        let w = spawn(
+            app,
+            json!({
+                "luna-scene::Transform": {},
+                WHEEL: {"position": [x, -0.18, z], "side": side,
+                    "differential": if front { 1 } else { 0 },
+                    "max_steer_angle": if front { 0.5 } else { 0.0 },
+                    "max_hand_brake_torque": if front { 0.0 } else { 4000.0 }},
+            }),
+        );
+        invoke(app, "ecs.attach", json!({"entity": w, "parent": car}));
+        wheels.push(w);
+    }
+    (car, wheels)
+}
+
+#[test]
+fn a_car_spawned_through_ecs_spawn_with_wheel_children_drives() {
+    let mut app = app();
+    let (car, wheels) = spawned_car(&mut app);
+    run(&mut app, 90);
+    let s = state(&app, car);
+    assert_eq!(s.status, VehicleState::LIVE, "{s:?}");
+    assert_eq!(s.wheels_in_contact, 4, "{s:?}");
+    for &w in &wheels {
+        let ws = *app.world.get::<WheelState>(entity(w)).unwrap();
+        assert!(ws.contact, "{ws:?}");
+        // The wheel's local pose hangs below its attachment point on the suspension.
+        let t = app.world.get::<Transform>(entity(w)).unwrap();
+        assert!(t.translation[1] < -0.3, "{t:?}");
+    }
+    invoke(
+        &mut app,
+        "ecs.set",
+        json!({"entity": car, "components": {INPUT: {"forward": 1.0}}}),
+    );
+    run(&mut app, 120);
+    let s = state(&app, car);
+    assert!(s.speed > 2.0 && s.gear >= 1, "{s:?}");
+    let spin = app.world.get::<WheelState>(entity(wheels[0])).unwrap();
+    assert!(spin.angular_velocity > 5.0, "{spin:?}");
+}
+
+#[test]
+fn a_car_that_loses_its_chassis_body_waits_detached_until_the_body_returns() {
+    let mut app = app();
+    let car = vehicle(&mut app, "car");
+    run(&mut app, 30);
+    let body = *app.world.get::<RigidBody>(entity(car)).unwrap();
+    app.world.remove::<RigidBody>(entity(car));
+    run(&mut app, 1);
+    assert_eq!(state(&app, car).status, VehicleState::DETACHED);
+    assert!(app.world.get::<Vehicle>(entity(car)).is_some(), "kept");
+    app.world.insert(entity(car), (body,));
+    run(&mut app, 60);
+    assert_eq!(state(&app, car).status, VehicleState::LIVE);
+    invoke(
+        &mut app,
+        "physics.vehicle.drive",
+        json!({"entity": car, "forward": 1.0}),
+    );
+    run(&mut app, 120);
+    assert!(state(&app, car).speed > 2.0, "{:?}", state(&app, car));
+}
+
+#[test]
+fn despawning_a_wheel_remakes_the_car_without_it() {
+    let mut app = app();
+    let (car, wheels) = spawned_car(&mut app);
+    run(&mut app, 60);
+    invoke(&mut app, "ecs.despawn", json!({"entity": wheels[3]}));
+    run(&mut app, 1);
+    assert_eq!(state(&app, car).status, VehicleState::LIVE);
+    let left: Vec<u64> = get(&mut app, car)["wheels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["entity"].as_u64().unwrap())
+        .collect();
+    assert_eq!(left, wheels[..3]);
+}
+
+#[test]
+fn a_car_without_wheels_is_invalid() {
+    let mut app = app();
+    let (car, wheels) = spawned_car(&mut app);
+    for w in wheels {
+        invoke(&mut app, "ecs.despawn", json!({"entity": w}));
+    }
+    run(&mut app, 1);
+    assert_eq!(state(&app, car).status, VehicleState::INVALID);
+}
+
+#[test]
+fn a_parked_car_is_not_written_once_asleep() {
+    let mut app = app();
+    let car = vehicle(&mut app, "car");
+    run(&mut app, 600);
+    let b = invoke(&mut app, "physics.get_body", json!({"entity": car}));
+    assert_eq!(b["active"], false, "{b}");
+    let wheel = app
+        .world
+        .children(entity(car))
+        .find(|&c| app.world.get::<WheelState>(c).is_some())
+        .unwrap();
+    let ids = (
+        app.world.component_id::<VehicleState>().unwrap(),
+        app.world.component_id::<Transform>().unwrap(),
+        app.world.component_id::<WheelState>().unwrap(),
+    );
+    let ticks = |app: &App| {
+        (
+            app.world.changed_tick(entity(car), ids.0),
+            app.world.changed_tick(wheel, ids.1),
+            app.world.changed_tick(wheel, ids.2),
+        )
+    };
+    let before = ticks(&app);
+    run(&mut app, 10);
+    assert_eq!(ticks(&app), before, "a sleeping car writes nothing");
 }

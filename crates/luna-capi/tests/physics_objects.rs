@@ -244,6 +244,77 @@ fn a_character_moved_from_c_walks_and_reports_standing_on_the_ground() {
 }
 
 #[test]
+fn c_spawns_a_character_from_components_and_it_lands() {
+    let app = App::with_physics();
+    let ground = app.ground();
+    let id = |name: &str| {
+        let mut id = 0;
+        assert_eq!(
+            unsafe { luna_component_id(app.0, name.as_ptr().cast(), name.len(), &mut id) },
+            LUNA_OK
+        );
+        id
+    };
+    // A capsule body far below the floor lends the character its shape entity: the first field
+    // of its `RigidBody`.
+    let holder = app.body(LunaPhysicsBodyDesc {
+        shape: LUNA_SHAPE_CAPSULE,
+        size: [0.5, 0.3, 0.0],
+        motion_type: LUNA_MOTION_STATIC,
+        position: [0.0, -50.0, 0.0],
+        ..Default::default()
+    });
+    let (mut p, mut len) = (ptr::null(), 0);
+    let rigid_body = id("luna-physics-module::RigidBody");
+    assert_eq!(
+        unsafe { luna_entity_get(app.0, holder, rigid_body, &mut p, &mut len) },
+        LUNA_OK
+    );
+    let shape = u64::from_le_bytes(unsafe { std::slice::from_raw_parts(p, 8) }.try_into().unwrap());
+    // Transform { translation, rotation, scale }.
+    let mut transform = Vec::new();
+    for v in [0.0f32, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0] {
+        transform.extend(v.to_le_bytes());
+    }
+    let ids = [id("luna-scene::Transform")];
+    let mut c = 0;
+    let status = unsafe {
+        luna_entity_spawn(
+            app.0,
+            ids.as_ptr(),
+            1,
+            transform.as_ptr(),
+            transform.len(),
+            &mut c,
+        )
+    };
+    assert_eq!(status, LUNA_OK, "{}", last_error());
+    let character = format!(
+        r#"{{"kind": 0, "shape": {shape}, "layer": 1, "max_slope_angle": 0.87, "mass": 70.0,
+            "max_strength": 100.0, "inner_body": true, "step_up": 0.4, "stick_to_floor": 0.5}}"#
+    );
+    let status = unsafe {
+        luna_entity_set_json(
+            app.0,
+            c,
+            id("luna-physics-module::Character"),
+            character.as_ptr().cast(),
+            character.len(),
+        )
+    };
+    assert_eq!(status, LUNA_OK, "{}", last_error());
+    app.update(60);
+    let mut s = LunaPhysicsCharacterState::default();
+    assert_eq!(
+        unsafe { luna_physics_character_state(app.0, c, &mut s) },
+        LUNA_OK
+    );
+    assert_eq!(s.ground_state, 0, "{s:?}");
+    assert_eq!(s.ground_entity, ground);
+    assert!((s.position[1] - 0.8).abs() < 0.05, "{s:?}");
+}
+
+#[test]
 fn a_car_driven_from_c_speeds_up() {
     let app = App::with_physics();
     app.ground();
