@@ -6,12 +6,15 @@
 //!   `UiSpawnKind` in the order they were inserted.
 //! - **layout** (`PostUpdate`): places every node under a root and writes `UiMeasure`, `UiRect`
 //!   and `UiGlobal`.
+//! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
+//!   primitives and publishes them in the renderer's `RenderUi`.
 //!
 //! Disabling the module keeps every entity, component and the `UiNames` table; enabling it
-//! rebuilds its caches and lays everything out again.
+//! rebuilds its caches, lays everything out and uploads everything again.
 
 mod caps;
 mod components;
+pub mod draw;
 mod kinds;
 pub mod layout;
 mod names;
@@ -61,6 +64,7 @@ pub fn init(world: &mut World) {
     world.register::<UiDetach>();
     world.register::<UiDespawn>();
     world.register::<UiSpawnKind>();
+    draw::register(world);
     if world.resource::<UiNames>().is_none() {
         world.insert_resource(UiNames::default());
     }
@@ -87,7 +91,14 @@ impl Module for UiModule {
         }
         let mut cache = layout::Cache::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| cache.run(w));
+        let mut draw = draw::Draw::new(ctx.world());
+        ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
         caps::register(ctx)
+    }
+
+    fn unload(&mut self, world: &mut World) {
+        world.remove_resource::<luna_renderer::RenderUi>();
+        world.remove_resource::<draw::UiDrawStats>();
     }
 }
 

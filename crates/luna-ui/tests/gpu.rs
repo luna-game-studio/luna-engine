@@ -1,0 +1,582 @@
+//! UI frames on real GPUs, read back and compared with golden images (within 2 levels on at
+//! most 0.5 % of the pixels) and with probes worked out by hand. Each test runs on wgpu, wgpu with
+//! binding arrays and, built with the `vulkan` feature, on Vulkan; without an adapter it prints a
+//! skip message. Error logs (Vulkan validation) fail the test that caused them. Set
+//! `LUNA_BLESS=1` to rewrite the goldens; a missing golden is written.
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+
+use luna_app::{App, ModuleError};
+use luna_ecs::Entity;
+use luna_renderer::{Backend, Image, RendererConfig, RendererModule, Target};
+use luna_ui::draw::*;
+use luna_ui::*;
+
+const SIZE: u32 = 64;
+
+static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct ErrorLog;
+
+impl log::Log for ErrorLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Error
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("{}: {}", record.level(), record.args());
+            ERRORS.lock().unwrap().push(record.args().to_string());
+        }
+    }
+    fn flush(&self) {}
+}
+
+static LOGGER: ErrorLog = ErrorLog;
+
+/// Held by each test: one device at a time, and a passing test that logged errors fails.
+struct OneAtATime(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+impl Drop for OneAtATime {
+    fn drop(&mut self) {
+        let errors = std::mem::take(&mut *ERRORS.lock().unwrap());
+        if !std::thread::panicking() {
+            assert!(errors.is_empty(), "errors were logged: {errors:#?}");
+        }
+    }
+}
+
+fn one_at_a_time() -> OneAtATime {
+    static GPU: Mutex<()> = Mutex::new(());
+    let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Error));
+    let guard = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    ERRORS.lock().unwrap().clear();
+    OneAtATime(guard)
+}
+
+fn backends() -> Vec<Backend> {
+    let mut b = vec![Backend::WebGpu, Backend::WebGpuExtended];
+    if cfg!(feature = "vulkan") {
+        b.push(Backend::Vulkan);
+    }
+    b
+}
+
+/// The renderer drawing `SIZE`² offscreen and the UI module; `None` without a device.
+fn app(backend: Backend) -> Option<App> {
+    let mut app = App::new();
+    let config = RendererConfig {
+        target: Target::Offscreen {
+            width: SIZE,
+            height: SIZE,
+        },
+        backend,
+        ..RendererConfig::default()
+    };
+    match app.add_module(RendererModule::new(config)) {
+        Ok(()) => {}
+        Err(ModuleError::Failed(e)) if e.contains("adapter") => {
+            println!("skipping {backend:?}: {e}");
+            return None;
+        }
+        Err(e) => panic!("{backend:?}: {e}"),
+    }
+    app.add_module(UiModule).unwrap();
+    set_screen_size(&mut app.world, [SIZE as f32; 2], 1.0);
+    Some(app)
+}
+
+/// A node covering the screen root, drawing `list`.
+fn canvas(app: &mut App, list: &DrawList) -> Entity {
+    let root = screen_root(&mut app.world).unwrap();
+    let e = spawn(&mut app.world, "control", Some(root)).unwrap();
+    app.world.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
+    assert!(set_draw(&mut app.world, e, list));
+    e
+}
+
+fn frame(app: &mut App) -> Image {
+    app.update();
+    let r = app
+        .world
+        .resource_mut::<luna_renderer::Renderer>()
+        .unwrap();
+    r.read_frame().unwrap()
+}
+
+/// Draws the list `setup` returns on one node covering the screen, on every backend; each frame
+/// is checked against golden `name` and returned for probes.
+fn render(name: &str, setup: impl Fn(&mut App) -> DrawList) -> Vec<(Backend, Image)> {
+    scene(name, |app| {
+        let list = setup(app);
+        canvas(app, &list);
+    })
+}
+
+/// As `render` for a scene `setup` builds itself.
+fn scene(name: &str, setup: impl Fn(&mut App)) -> Vec<(Backend, Image)> {
+    let _gpu = one_at_a_time();
+    let mut frames = vec![];
+    for backend in backends() {
+        let Some(mut app) = app(backend) else {
+            continue;
+        };
+        setup(&mut app);
+        let image = frame(&mut app);
+        golden(name, backend, &image);
+        frames.push((backend, image));
+    }
+    frames
+}
+
+/// Each channel within `tolerance` levels of `want`.
+#[track_caller]
+fn near(got: [u8; 4], want: [u8; 3], tolerance: u8, what: &str) {
+    assert!(
+        got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= tolerance),
+        "{what}: got {got:?}, want {want:?}"
+    );
+}
+
+fn pixels(width: u32, height: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+    (0..width * height)
+        .flat_map(|i| f(i % width, i / width))
+        .collect()
+}
+
+fn golden_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/goldens/{name}.png"))
+}
+
+fn golden(name: &str, backend: Backend, image: &Image) {
+    let path = golden_path(name);
+    if std::env::var_os("LUNA_BLESS").is_some() || !path.exists() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image.write_png(&path).unwrap();
+        println!("wrote golden {}", path.display());
+        return;
+    }
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!((info.width, info.height), (image.width, image.height), "{name}");
+    let off = buf[..info.buffer_size()]
+        .chunks(4)
+        .zip(image.rgba.chunks(4))
+        .filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 2))
+        .count();
+    let allowed = (image.width * image.height) as usize / 200;
+    if off > allowed {
+        let failed = path.with_extension(format!("{backend:?}.failed.png"));
+        image.write_png(&failed).unwrap();
+        panic!(
+            "{name} on {backend:?}: {off} pixels differ from the golden by more than 2 levels \
+             (at most {allowed} may); the frame is in {}",
+            failed.display()
+        );
+    }
+}
+
+const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+#[test]
+fn a_filled_rect_covers_exactly_its_pixels() {
+    for (backend, image) in render("rect", |_| {
+        let mut l = DrawList::new();
+        l.rect([8.0, 8.0, 16.0, 24.0], RED, true, -1.0, false);
+        l
+    }) {
+        let sky = image.pixel(0, 0);
+        assert_ne!(sky, [255, 0, 0, 255], "{backend:?}");
+        assert_eq!(image.pixel(8, 8), [255, 0, 0, 255], "{backend:?}");
+        assert_eq!(image.pixel(23, 31), [255, 0, 0, 255], "{backend:?}");
+        assert_eq!(image.pixel(24, 31), sky, "{backend:?}: right of the rect");
+        assert_eq!(image.pixel(23, 32), sky, "{backend:?}: below the rect");
+        assert_eq!(image.pixel(7, 8), sky, "{backend:?}: left of the rect");
+    }
+}
+
+#[test]
+fn boxes_round_their_corners_draw_borders_and_circles_are_exact() {
+    for (b, image) in render("box", |_| {
+        let mut l = DrawList::new();
+        // A 28 x 20 box, radius 8, 3-pixel borders, anti-aliased.
+        l.rounded_box(
+            [2.0, 2.0, 28.0, 20.0],
+            [8.0; 4],
+            [3.0; 4],
+            GREEN,
+            BLUE,
+            true,
+            true,
+        );
+        l.circle([48.0, 14.0], 10.0, RED, true, -1.0, true);
+        l.rect([4.0, 30.0, 20.0, 12.0], RED, false, 2.0, false);
+        l.rect([30.0, 30.0, 12.0, 12.0], BLUE, false, -1.0, false);
+        l.circle([16.0, 54.0], 7.0, GREEN, false, 2.0, true);
+        l.rounded_box(
+            [40.0, 44.0, 20.0, 16.0],
+            [0.0, 6.0, 0.0, 6.0],
+            [0.0; 4],
+            BLUE,
+            [0.0; 4],
+            true,
+            false,
+        );
+        l
+    }) {
+        let sky = image.pixel(63, 0);
+        let what = format!("{b:?}");
+        near(image.pixel(16, 12), [0, 255, 0], 0, &format!("{what}: fill"));
+        near(image.pixel(16, 3), [0, 0, 255], 0, &format!("{what}: top border"));
+        assert_eq!(image.pixel(2, 2), sky, "{what}: outside the rounded corner");
+        near(image.pixel(48, 14), [255, 0, 0], 0, &format!("{what}: circle centre"));
+        assert_eq!(image.pixel(40, 6), sky, "{what}: outside the circle's box corner");
+        // The 2-pixel outline straddles the rect's edge: x 3..5 at the left.
+        near(image.pixel(3, 36), [255, 0, 0], 0, &format!("{what}: outline"));
+        near(image.pixel(4, 36), [255, 0, 0], 0, &format!("{what}: outline"));
+        assert_eq!(image.pixel(6, 36), sky, "{what}: inside the outline");
+        near(image.pixel(30, 36), [0, 0, 255], 0, &format!("{what}: one-pixel outline"));
+        assert_eq!(image.pixel(31, 36), sky, "{what}: inside the one-pixel outline");
+        assert_eq!(image.pixel(16, 54), sky, "{what}: the ring's hole");
+        near(image.pixel(16, 47), [0, 255, 0], 0, &format!("{what}: the ring"));
+        assert_eq!(image.pixel(59, 44), sky, "{what}: the cut top-right corner");
+        near(image.pixel(40, 44), [0, 0, 255], 0, &format!("{what}: the square top-left corner"));
+    }
+}
+
+#[test]
+fn a_shadow_fades_from_its_colour_to_nothing_over_its_size() {
+    for (b, image) in render("shadow", |_| {
+        let mut l = DrawList::new();
+        l.shadow([16.0, 16.0, 32.0, 32.0], [4.0; 4], [0.0, 0.0, 0.0, 1.0], 8.0);
+        l.rect([16.0, 16.0, 32.0, 32.0], [1.0; 4], true, -1.0, false);
+        l
+    }) {
+        let sky = image.pixel(0, 0);
+        let what = format!("{b:?}");
+        near(image.pixel(32, 32), [255, 255, 255], 0, &what);
+        // Pixel centre 3.5 below the box: the black shadow at 1 - 3.5 / 8 over the sky.
+        let want = [0, 1, 2].map(|c| (f32::from(sky[c]) * 3.5 / 8.0).round() as u8);
+        near(image.pixel(32, 51), want, 2, &format!("{what}: fading"));
+        assert_eq!(image.pixel(32, 58), sky, "{what}: past the shadow");
+    }
+}
+
+#[test]
+fn lines_have_their_width_dashes_gaps_and_thin_lines_one_pixel() {
+    for (b, image) in render("line", |_| {
+        let mut l = DrawList::new();
+        l.line([4.0, 8.0], [60.0, 8.0], RED, 4.0, false);
+        l.line([4.0, 20.0], [60.0, 50.0], GREEN, 3.0, true);
+        l.line([4.0, 58.5], [60.0, 58.5], BLUE, -1.0, false);
+        l.dashed_line([4.0, 30.0], [40.0, 30.0], RED, 2.0, 4.0, false, false);
+        l
+    }) {
+        let sky = image.pixel(63, 0);
+        let what = format!("{b:?}");
+        for y in 6..10 {
+            near(image.pixel(30, y), [255, 0, 0], 0, &format!("{what}: row {y}"));
+        }
+        assert_eq!(image.pixel(30, 5), sky, "{what}");
+        assert_eq!(image.pixel(30, 10), sky, "{what}");
+        assert_eq!(image.pixel(3, 8), sky, "{what}: butt cap");
+        near(image.pixel(30, 58), [0, 0, 255], 0, &format!("{what}: thin line"));
+        assert_eq!(image.pixel(30, 57), sky, "{what}: thin line is one pixel");
+        assert_eq!(image.pixel(30, 59), sky, "{what}: thin line is one pixel");
+        // Dashes of 4 from x = 4: 4..8 drawn, 8..12 gap, 12..16 drawn.
+        near(image.pixel(6, 30), [255, 0, 0], 0, &format!("{what}: dash"));
+        assert_eq!(image.pixel(10, 30), sky, "{what}: gap");
+        near(image.pixel(14, 30), [255, 0, 0], 0, &format!("{what}: dash"));
+    }
+}
+
+#[test]
+fn polylines_arcs_and_polygons_are_tessellated_triangles() {
+    for (b, image) in render("triangles", |_| {
+        let mut l = DrawList::new();
+        l.polyline(
+            &[[4.0, 4.0], [20.0, 20.0], [36.0, 4.0], [52.0, 20.0]],
+            &[RED],
+            4.0,
+            true,
+        );
+        l.arc([16.0, 44.0], 12.0, 0.0, std::f32::consts::PI, 16, GREEN, 3.0, false);
+        // An L, and a triangle with a colour per corner.
+        l.polygon(
+            &[[36.0, 28.0], [60.0, 28.0], [60.0, 34.0], [42.0, 34.0], [42.0, 60.0], [36.0, 60.0]],
+            &[BLUE],
+            &[],
+            None,
+        );
+        l.polygon(
+            &[[48.0, 40.0], [62.0, 62.0], [48.0, 62.0]],
+            &[RED, GREEN, BLUE],
+            &[],
+            None,
+        );
+        l
+    }) {
+        let sky = image.pixel(63, 0);
+        let what = format!("{b:?}");
+        near(image.pixel(20, 18), [255, 0, 0], 0, &format!("{what}: polyline joint"));
+        near(image.pixel(16, 56), [0, 255, 0], 0, &format!("{what}: bottom of the arc"));
+        assert_eq!(image.pixel(16, 44), sky, "{what}: the arc's centre");
+        near(image.pixel(50, 30), [0, 0, 255], 0, &format!("{what}: the L's arm"));
+        near(image.pixel(38, 50), [0, 0, 255], 0, &format!("{what}: the L's leg"));
+        assert_eq!(image.pixel(45, 38), sky, "{what}: inside the L's corner");
+        let corner = image.pixel(49, 60);
+        assert!(corner[2] > corner[0] && corner[2] > corner[1], "{what}: {corner:?}");
+    }
+}
+
+/// A 4 x 4 image of four 2 x 2 quadrants: red, green / blue, white.
+fn quadrants(app: &mut App) -> Entity {
+    let rgba = pixels(4, 4, |x, y| match (x / 2, y / 2) {
+        (0, 0) => [255, 0, 0, 255],
+        (1, 0) => [0, 255, 0, 255],
+        (0, 1) => [0, 0, 255, 255],
+        _ => [255, 255, 255, 255],
+    });
+    spawn_texture(&mut app.world, 4, 4, rgba)
+}
+
+#[test]
+fn images_scale_tile_and_flip_with_nearest_filtering() {
+    for (b, image) in scene("image", |app| {
+        let t = quadrants(app);
+        let mut l = DrawList::new();
+        l.texture_rect(t, [0.0, 0.0, 16.0, 16.0], false, [1.0; 4], false);
+        l.texture_rect(t, [16.0, 0.0, 16.0, 16.0], true, [1.0; 4], false);
+        l.texture_rect(t, [48.0, 0.0, -16.0, 16.0], false, [1.0; 4], false);
+        l.texture_rect_region(t, [0.0, 20.0, 16.0, 16.0], [2.0, 2.0, 2.0, 2.0], [1.0; 4], false, false);
+        l.texture(t, [20.0, 20.0], [1.0, 1.0, 1.0, 0.5]);
+        l.texture_rect(t, [32.0, 20.0, 16.0, 16.0], false, [1.0; 4], true);
+        let e = canvas(app, &l);
+        app.world.get_mut::<UiCanvas>(e).unwrap().texture_filter = FILTER_NEAREST;
+        // Linear filtering blends the quadrants across the middle.
+        let mut l = DrawList::new();
+        l.texture_rect(t, [0.0, 40.0, 24.0, 24.0], false, [1.0; 4], false);
+        canvas(app, &l);
+    }) {
+        let what = format!("{b:?}");
+        near(image.pixel(3, 3), [255, 0, 0], 0, &format!("{what}: scaled"));
+        near(image.pixel(12, 3), [0, 255, 0], 0, &format!("{what}: scaled"));
+        near(image.pixel(12, 12), [255, 255, 255], 0, &format!("{what}: scaled"));
+        // Tiled at texel size: a 4-pixel repeat.
+        near(image.pixel(16 + 1, 1), [255, 0, 0], 0, &format!("{what}: tile"));
+        near(image.pixel(16 + 5, 1), [255, 0, 0], 0, &format!("{what}: tile repeats"));
+        near(image.pixel(16 + 3, 1), [0, 255, 0], 0, &format!("{what}: tile"));
+        near(image.pixel(35, 3), [0, 255, 0], 0, &format!("{what}: flipped"));
+        near(image.pixel(5, 25), [255, 255, 255], 0, &format!("{what}: region"));
+        let faint = image.pixel(20, 20);
+        assert!(faint[0] > 100 && faint[0] < 220, "{what}: half alpha red {faint:?}");
+        near(image.pixel(44, 22), [0, 0, 255], 0, &format!("{what}: transposed"));
+        let middle = image.pixel(11, 51);
+        assert!(middle[0] > 40 && middle[1] > 40, "{what}: filtered {middle:?}");
+    }
+}
+
+#[test]
+fn nine_patches_keep_their_margins_and_can_leave_the_centre_out() {
+    for (b, image) in scene("nine_patch", |app| {
+        // 6 x 6: 2-texel red margins around a green centre.
+        let rgba = pixels(6, 6, |x, y| {
+            if (2..4).contains(&x) && (2..4).contains(&y) {
+                [0, 255, 0, 255]
+            } else {
+                [255, 0, 0, 255]
+            }
+        });
+        let t = spawn_texture(&mut app.world, 6, 6, rgba);
+        let mut l = DrawList::new();
+        let axis = [AxisMode::Stretch; 2];
+        l.nine_patch(t, [4.0, 4.0, 40.0, 24.0], [0.0, 0.0, 6.0, 6.0], [2.0; 4], [1.0; 4], axis, true);
+        l.nine_patch(t, [4.0, 34.0, 40.0, 24.0], [0.0, 0.0, 6.0, 6.0], [2.0; 4], [1.0; 4], axis, false);
+        let e = canvas(app, &l);
+        app.world.get_mut::<UiCanvas>(e).unwrap().texture_filter = FILTER_NEAREST;
+    }) {
+        let sky = image.pixel(63, 63);
+        let what = format!("{b:?}");
+        near(image.pixel(4, 4), [255, 0, 0], 0, &format!("{what}: corner"));
+        near(image.pixel(5, 16), [255, 0, 0], 0, &format!("{what}: left margin"));
+        near(image.pixel(6, 16), [0, 255, 0], 0, &format!("{what}: stretched centre"));
+        near(image.pixel(41, 16), [0, 255, 0], 0, &format!("{what}: stretched centre"));
+        near(image.pixel(42, 16), [255, 0, 0], 0, &format!("{what}: right margin"));
+        assert_eq!(image.pixel(24, 46), sky, "{what}: no centre");
+        near(image.pixel(24, 34), [255, 0, 0], 0, &format!("{what}: top margin kept"));
+    }
+}
+
+#[test]
+fn glyphs_draw_grey_coverage_tinted_msdf_edges_and_subpixel_coverage() {
+    for (b, image) in scene("glyphs", |app| {
+        // Grey: a 2-pixel cross of full coverage on a transparent 8 x 8 tile.
+        let gray = pixels(8, 8, |x, y| {
+            let on = (3..5).contains(&x) || (3..5).contains(&y);
+            [255, 255, 255, if on { 255 } else { 0 }]
+        });
+        let gray = spawn_texture(&mut app.world, 8, 8, gray);
+        // MSDF of a disc of radius 12 texels at the centre of 32 x 32, range 4.
+        let msdf = pixels(32, 32, |x, y| {
+            let (dx, dy) = (x as f32 + 0.5 - 16.0, y as f32 + 0.5 - 16.0);
+            let d = 12.0 - (dx * dx + dy * dy).sqrt();
+            let v = ((0.5 + d / 4.0).clamp(0.0, 1.0) * 255.0).round() as u8;
+            [v, v, v, v]
+        });
+        let msdf = spawn_texture(&mut app.world, 32, 32, msdf);
+        // Subpixel: full coverage on the left half, red-only coverage in column 4.
+        let lcd = pixels(8, 8, |x, _| match x {
+            0..4 => [255, 255, 255, 255],
+            4 => [255, 0, 0, 255],
+            _ => [0, 0, 0, 0],
+        });
+        let lcd = spawn_texture(&mut app.world, 8, 8, lcd);
+        let mut l = DrawList::new();
+        let src8 = [0.0, 0.0, 8.0, 8.0];
+        l.glyph(gray, [0.0, 0.0, 16.0, 16.0], src8, GREEN);
+        let src32 = [0.0, 0.0, 32.0, 32.0];
+        l.msdf_texture_rect_region(msdf, [20.0, 0.0, 32.0, 32.0], src32, RED, 0.0, 4.0, 1.0);
+        l.lcd_texture_rect_region(lcd, [0.0, 40.0, 8.0, 8.0], src8, BLUE);
+        let e = canvas(app, &l);
+        app.world.get_mut::<UiCanvas>(e).unwrap().texture_filter = FILTER_NEAREST;
+    }) {
+        let sky = image.pixel(63, 63);
+        let what = format!("{b:?}");
+        near(image.pixel(7, 2), [0, 255, 0], 0, &format!("{what}: glyph stem"));
+        assert_eq!(image.pixel(2, 2), sky, "{what}: outside the glyph");
+        near(image.pixel(36, 16), [255, 0, 0], 0, &format!("{what}: msdf inside"));
+        assert_eq!(image.pixel(21, 1), sky, "{what}: msdf outside");
+        let blended = (0..32)
+            .flat_map(|y| (20..52).map(move |x| (x, y)))
+            .filter(|&(x, y)| ![sky, [255, 0, 0, 255]].contains(&image.pixel(x, y)))
+            .count();
+        assert!((20..200).contains(&blended), "{what}: msdf edge pixels {blended}");
+        near(image.pixel(1, 41), [0, 0, 255], 0, &format!("{what}: lcd full coverage"));
+        assert_eq!(image.pixel(6, 41), sky, "{what}: lcd outside");
+        // Red-only coverage: red takes the text colour's 0, green and blue keep the sky.
+        near(image.pixel(4, 41), [0, sky[1], sky[2]], 0, &format!("{what}: subpixel"));
+    }
+}
+
+#[test]
+fn gradients_run_linear_radial_and_around_a_centre() {
+    for (b, image) in render("gradient", |_| {
+        let (white, black) = ([1.0; 4], [0.0, 0.0, 0.0, 1.0]);
+        let mut l = DrawList::new();
+        l.gradient(Gradient::Linear, [0.0, 0.0, 64.0, 16.0], [0.0, 0.0, 64.0, 0.0], RED, BLUE);
+        l.gradient(Gradient::Radial, [0.0, 20.0, 32.0, 32.0], [16.0, 36.0, 16.0, 0.0], white, black);
+        l.gradient(Gradient::Conic, [32.0, 20.0, 32.0, 32.0], [48.0, 36.0, 0.0, 0.0], RED, GREEN);
+        l
+    }) {
+        let what = format!("{b:?}");
+        near(image.pixel(0, 8), [254, 0, 2], 3, &format!("{what}: linear start"));
+        near(image.pixel(63, 8), [2, 0, 254], 3, &format!("{what}: linear end"));
+        near(image.pixel(31, 8), [129, 0, 126], 3, &format!("{what}: linear middle"));
+        // The pixel centre is 0.71 from the centre: t = 0.044.
+        near(image.pixel(16, 36), [244, 244, 244], 3, &format!("{what}: radial centre"));
+        near(image.pixel(0, 36), [0, 0, 0], 12, &format!("{what}: radial rim"));
+        let right = image.pixel(62, 36);
+        assert!(right[0] > 240, "{what}: conic starts at angle 0 {right:?}");
+        let above = image.pixel(48, 22);
+        assert!(above[1] > above[0], "{what}: three quarters round {above:?}");
+    }
+}
+
+#[test]
+fn a_rotated_clip_clips_exactly_not_to_its_bounding_box() {
+    for (b, image) in scene("clip", |app| {
+        let root = screen_root(&mut app.world).unwrap();
+        let clip = spawn(&mut app.world, "control", Some(root)).unwrap();
+        app.world.get_mut::<UiPlace>(clip).unwrap().offsets = [22.0, 22.0, 42.0, 42.0];
+        app.world.get_mut::<UiCanvas>(clip).unwrap().clip_contents = true;
+        app.world.insert(
+            clip,
+            (UiTransform {
+                rotation: std::f32::consts::FRAC_PI_4,
+                pivot_ratio: [0.5; 2],
+                ..UiTransform::default()
+            },),
+        );
+        let child = spawn(&mut app.world, "control", Some(clip)).unwrap();
+        let mut l = DrawList::new();
+        l.rect([-40.0, -40.0, 100.0, 100.0], RED, true, -1.0, false);
+        set_draw(&mut app.world, child, &l);
+    }) {
+        let sky = image.pixel(0, 0);
+        let what = format!("{b:?}");
+        near(image.pixel(32, 32), [255, 0, 0], 0, &format!("{what}: centre"));
+        near(image.pixel(44, 31), [255, 0, 0], 0, &format!("{what}: inside the diamond's tip"));
+        assert_eq!(image.pixel(41, 23), sky, "{what}: in the bounding box, outside the diamond");
+        assert_eq!(image.pixel(48, 32), sky, "{what}: past the tip");
+    }
+}
+
+#[test]
+fn blend_modes_combine_with_what_is_below_in_encoded_space() {
+    let modes = [BLEND_MIX, BLEND_ADD, BLEND_SUB, BLEND_MUL, BLEND_DISABLED, BLEND_PREMULT_ALPHA];
+    for (b, image) in scene("blend", |app| {
+        let mut l = DrawList::new();
+        l.rect([0.0, 0.0, 64.0, 64.0], [0.5, 0.5, 0.5, 1.0], true, -1.0, false);
+        canvas(app, &l);
+        // Premultiplied (1, 0.25, 0) at half alpha.
+        let pma = spawn_texture(&mut app.world, 1, 1, vec![128, 32, 0, 128]);
+        for (i, mode) in modes.into_iter().enumerate() {
+            let material = app.world.spawn((UiMaterial { blend: mode },));
+            let mut l = DrawList::new();
+            let rect = [i as f32 * 10.0, 0.0, 10.0, 64.0];
+            if mode == BLEND_PREMULT_ALPHA {
+                l.texture_rect(pma, rect, false, [1.0; 4], false);
+            } else {
+                l.rect(rect, [1.0, 0.25, 0.0, 0.5], true, -1.0, false);
+            }
+            let e = canvas(app, &l);
+            app.world.get_mut::<UiCanvas>(e).unwrap().material = Some(material);
+        }
+    }) {
+        let what = format!("{b:?}");
+        let at = |i: u32| image.pixel(i * 10 + 5, 32);
+        near(at(0), [191, 96, 64], 1, &format!("{what}: mix"));
+        near(at(1), [255, 159, 128], 1, &format!("{what}: add"));
+        near(at(2), [0, 96, 128], 1, &format!("{what}: subtract"));
+        near(at(3), [128, 80, 64], 1, &format!("{what}: multiply"));
+        near(at(4), [255, 64, 0], 1, &format!("{what}: disabled"));
+        near(at(5), [191, 96, 64], 1, &format!("{what}: premultiplied texture"));
+    }
+}
+
+#[test]
+fn custom_transforms_and_node_transforms_move_the_drawing() {
+    for (b, image) in scene("transform", |app| {
+        let mut l = DrawList::new();
+        l.set_transform_parts([32.0, 32.0], std::f32::consts::FRAC_PI_4, [1.0, 1.0]);
+        l.rect([-8.0, -8.0, 16.0, 16.0], RED, true, -1.0, true);
+        l.set_transform([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        l.rect([0.0, 0.0, 8.0, 8.0], GREEN, true, -1.0, false);
+        canvas(app, &l);
+        let root = screen_root(&mut app.world).unwrap();
+        let e = spawn(&mut app.world, "control", Some(root)).unwrap();
+        app.world.get_mut::<UiPlace>(e).unwrap().offsets = [48.0, 48.0, 56.0, 56.0];
+        app.world.insert(
+            e,
+            (UiTransform {
+                scale: [2.0, 2.0],
+                ..UiTransform::default()
+            },),
+        );
+        let mut l = DrawList::new();
+        l.rect([0.0, 0.0, 8.0, 8.0], BLUE, true, -1.0, false);
+        set_draw(&mut app.world, e, &l);
+    }) {
+        let sky = image.pixel(63, 0);
+        let what = format!("{b:?}");
+        near(image.pixel(32, 23), [255, 0, 0], 0, &format!("{what}: rotated corner up"));
+        assert_eq!(image.pixel(24, 24), sky, "{what}: the unrotated corner is empty");
+        near(image.pixel(2, 2), [0, 255, 0], 0, &format!("{what}: back in the node's space"));
+        near(image.pixel(62, 62), [0, 0, 255], 0, &format!("{what}: scaled node"));
+    }
+}

@@ -1,0 +1,268 @@
+//! Drawing on the null backend: what `luna.ui` publishes in `RenderUi`, what the renderer
+//! uploads and records.
+
+use std::mem::discriminant;
+
+use luna_app::App;
+use luna_ecs::Entity;
+use luna_renderer::{
+    Backend, RenderUi, Renderer, RendererConfig, RendererModule, Target, UiBlend, unpack_color,
+};
+use luna_ui::draw::*;
+use luna_ui::*;
+
+fn app() -> App {
+    let mut app = App::new();
+    let config = RendererConfig {
+        target: Target::Offscreen {
+            width: 64,
+            height: 64,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    };
+    app.add_module(RendererModule::new(config)).unwrap();
+    app.add_module(UiModule).unwrap();
+    set_screen_size(&mut app.world, [64.0; 2], 1.0);
+    app
+}
+
+fn node(app: &mut App, parent: Option<Entity>, list: &DrawList) -> Entity {
+    let parent = parent.or_else(|| screen_root(&mut app.world));
+    let e = spawn(&mut app.world, "control", parent).unwrap();
+    set_draw(&mut app.world, e, list);
+    e
+}
+
+fn rect(color: [f32; 4]) -> DrawList {
+    let mut l = DrawList::new();
+    l.rect([0.0, 0.0, 4.0, 4.0], color, true, -1.0, false);
+    l
+}
+
+fn ui(app: &App) -> &RenderUi {
+    app.world.resource::<RenderUi>().unwrap()
+}
+
+fn stats(app: &App) -> UiDrawStats {
+    *app.world.resource::<UiDrawStats>().unwrap()
+}
+
+/// The fill colours of the drawn primitives, back to front, as their red channel.
+fn reds(app: &App) -> Vec<f32> {
+    let ui = ui(app);
+    ui.order
+        .iter()
+        .map(|&i| unpack_color(ui.prims[i as usize].c0)[0])
+        .collect()
+}
+
+fn ui_commands(app: &App) -> Vec<luna_rhi::Command> {
+    let r = app.world.resource::<Renderer>().unwrap();
+    r.last_commands().to_vec()
+}
+
+#[test]
+fn one_and_ten_thousand_nodes_record_the_same_commands() {
+    let shapes = |n: usize| {
+        let mut app = app();
+        for i in 0..n {
+            node(&mut app, None, &rect([i as f32 / n as f32, 0.5, 0.5, 1.0]));
+        }
+        app.update();
+        assert_eq!(stats(&app).drawn_nodes as usize, n);
+        ui_commands(&app)
+            .iter()
+            .map(discriminant)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shapes(1), shapes(10_000));
+}
+
+#[test]
+fn an_unchanged_frame_paints_nothing_and_uploads_nothing() {
+    let mut app = app();
+    for _ in 0..3 {
+        node(&mut app, None, &rect([1.0; 4]));
+    }
+    app.update();
+    let first = ui(&app).stats.uploaded_bytes;
+    assert!(first > 0);
+    assert_eq!(stats(&app).painted_nodes, 3);
+    app.update();
+    assert_eq!(ui(&app).stats.uploaded_bytes, 0);
+    assert_eq!(stats(&app).painted_nodes, 0);
+    assert_eq!(ui(&app).stats.draws, 1, "still drawn");
+}
+
+#[test]
+fn changing_one_node_uploads_only_its_primitives() {
+    let mut app = app();
+    let nodes: Vec<Entity> = (0..100).map(|_| node(&mut app, None, &rect([1.0; 4]))).collect();
+    app.update();
+    set_draw(&mut app.world, nodes[40], &rect([0.5, 0.5, 0.5, 1.0]));
+    app.update();
+    assert_eq!(stats(&app).painted_nodes, 1);
+    assert_eq!(ui(&app).stats.uploaded_bytes, 96, "one primitive");
+}
+
+#[test]
+fn nodes_draw_in_tree_order_children_after_parents_and_behind_children_before() {
+    let mut app = app();
+    let a = node(&mut app, None, &rect([0.1, 0.0, 0.0, 1.0]));
+    node(&mut app, Some(a), &rect([0.2, 0.0, 0.0, 1.0]));
+    let behind = node(&mut app, Some(a), &rect([0.3, 0.0, 0.0, 1.0]));
+    app.world.get_mut::<UiCanvas>(behind).unwrap().show_behind_parent = true;
+    node(&mut app, None, &rect([0.4, 0.0, 0.0, 1.0]));
+    app.update();
+    let r: Vec<f32> = reds(&app).iter().map(|x| (x * 10.0).round()).collect();
+    assert_eq!(r, [3.0, 1.0, 2.0, 4.0]);
+}
+
+#[test]
+fn z_index_sorts_into_buckets_and_relative_z_adds_the_parents() {
+    let mut app = app();
+    let a = node(&mut app, None, &rect([0.1, 0.0, 0.0, 1.0]));
+    app.world.get_mut::<UiCanvas>(a).unwrap().z_index = 2;
+    let child = node(&mut app, Some(a), &rect([0.2, 0.0, 0.0, 1.0]));
+    app.world.get_mut::<UiCanvas>(child).unwrap().z_index = -1; // 2 - 1 = 1
+    let b = node(&mut app, None, &rect([0.3, 0.0, 0.0, 1.0])); // z 0
+    let absolute = node(&mut app, Some(a), &rect([0.4, 0.0, 0.0, 1.0]));
+    let c = app.world.get_mut::<UiCanvas>(absolute).unwrap();
+    (c.z_index, c.z_relative) = (-5, false);
+    let _ = b;
+    app.update();
+    let r: Vec<f32> = reds(&app).iter().map(|x| (x * 10.0).round()).collect();
+    assert_eq!(r, [4.0, 3.0, 2.0, 1.0]);
+}
+
+#[test]
+fn hidden_nodes_and_nearly_transparent_subtrees_are_not_drawn() {
+    let mut app = app();
+    let hidden = node(&mut app, None, &rect([0.1, 0.0, 0.0, 1.0]));
+    node(&mut app, Some(hidden), &rect([0.2, 0.0, 0.0, 1.0]));
+    app.world.get_mut::<UiCanvas>(hidden).unwrap().visible = false;
+    let faint = node(&mut app, None, &rect([0.3, 0.0, 0.0, 1.0]));
+    node(&mut app, Some(faint), &rect([0.4, 0.0, 0.0, 1.0]));
+    app.world.insert(
+        faint,
+        (UiModulate {
+            color: [1.0, 1.0, 1.0, 0.005],
+            self_color: [1.0; 4],
+        },),
+    );
+    node(&mut app, None, &rect([0.5, 0.0, 0.0, 1.0]));
+    app.update();
+    let r: Vec<f32> = reds(&app).iter().map(|x| (x * 10.0).round()).collect();
+    assert_eq!(r, [5.0]);
+}
+
+#[test]
+fn batches_break_on_blend_mode_and_lcd_colour_never_per_node() {
+    let mut app = app();
+    let add = app.world.spawn((UiMaterial { blend: BLEND_ADD },));
+    for _ in 0..3 {
+        node(&mut app, None, &rect([1.0; 4]));
+    }
+    let added = node(&mut app, None, &rect([1.0; 4]));
+    app.world.get_mut::<UiCanvas>(added).unwrap().material = Some(add);
+    node(&mut app, None, &rect([1.0; 4]));
+    app.update();
+    let blends: Vec<(UiBlend, u32)> = ui(&app).batches.iter().map(|b| (b.blend, b.count)).collect();
+    assert_eq!(
+        blends,
+        [(UiBlend::Mix, 3), (UiBlend::Add, 1), (UiBlend::Mix, 1)]
+    );
+}
+
+#[test]
+fn a_ninth_loose_texture_starts_a_new_batch_but_atlas_images_share_one() {
+    let mut app = app();
+    let mut l = DrawList::new();
+    for i in 0..9 {
+        // Larger than the atlas takes: each is a texture of its own.
+        let t = spawn_texture(&mut app.world, 300, 1, vec![i; 300 * 4]);
+        l.texture(t, [0.0, 0.0], [1.0; 4]);
+    }
+    for i in 0..20 {
+        let t = spawn_texture(&mut app.world, 4, 4, vec![i; 64]);
+        l.texture(t, [0.0, 0.0], [1.0; 4]);
+    }
+    node(&mut app, None, &l);
+    app.update();
+    let counts: Vec<u32> = ui(&app).batches.iter().map(|b| b.count).collect();
+    assert_eq!(counts, [8, 21], "8 loose; then the 9th with 20 images from one atlas page");
+    assert_eq!((stats(&app).atlas_pages, stats(&app).loose_textures), (1, 9));
+}
+
+#[test]
+fn nested_axis_aligned_clips_merge_into_one_entry() {
+    let mut app = app();
+    let outer = node(&mut app, None, &DrawList::new());
+    let p = app.world.get_mut::<UiPlace>(outer).unwrap();
+    p.offsets = [10.0, 10.0, 50.0, 50.0];
+    let inner = node(&mut app, Some(outer), &DrawList::new());
+    app.world.get_mut::<UiPlace>(inner).unwrap().offsets = [20.0, -5.0, 60.0, 20.0];
+    let leaf = node(&mut app, Some(inner), &rect([1.0; 4]));
+    for e in [outer, inner] {
+        app.world.get_mut::<UiCanvas>(e).unwrap().clip_contents = true;
+    }
+    app.update();
+    let ui = ui(&app);
+    let x = ui.xforms[ui.prims[ui.order[0] as usize].xform as usize];
+    let clip = ui.clips[x.clip as usize];
+    // Outer covers (10, 10)..(50, 50); inner (30, 5)..(70, 30) in root space.
+    assert_eq!((clip.origin, clip.size, clip.parent), ([-30.0, -10.0], [20.0, 20.0], 0));
+    let _ = leaf;
+}
+
+#[test]
+fn snapping_rounds_node_origins_to_physical_pixels() {
+    let mut app = app();
+    let e = node(&mut app, None, &rect([1.0; 4]));
+    app.world.get_mut::<UiPlace>(e).unwrap().offsets = [10.4, 3.6, 20.0, 20.0];
+    app.update();
+    let ui = ui(&app);
+    assert_eq!(ui.xforms[0].origin, [10.0, 4.0]);
+}
+
+#[test]
+fn modulate_multiplies_the_nodes_entry_and_self_modulate_only_its_own() {
+    let mut app = app();
+    let parent = node(&mut app, None, &rect([1.0; 4]));
+    let child = node(&mut app, Some(parent), &rect([1.0; 4]));
+    app.world.insert(
+        parent,
+        (UiModulate {
+            color: [0.5, 1.0, 1.0, 1.0],
+            self_color: [1.0, 0.5, 1.0, 1.0],
+        },),
+    );
+    app.update();
+    let ui = ui(&app);
+    let m = |i: usize| ui.xforms[ui.prims[ui.order[i] as usize].xform as usize].modulate;
+    assert_eq!((m(0), m(1)), ([0.5, 0.5, 1.0, 1.0], [0.5, 1.0, 1.0, 1.0]));
+    let _ = child;
+}
+
+#[test]
+fn a_despawned_node_is_no_longer_drawn_and_a_texture_change_repaints_its_users() {
+    let mut app = app();
+    let t = spawn_texture(&mut app.world, 2, 2, vec![255; 16]);
+    let mut l = DrawList::new();
+    l.texture(t, [0.0, 0.0], [1.0; 4]);
+    let user = node(&mut app, None, &l);
+    let gone = node(&mut app, None, &rect([1.0; 4]));
+    app.update();
+    assert_eq!(stats(&app).drawn_nodes, 2);
+    tree::despawn_recursive(&mut app.world, gone).unwrap();
+    app.world.get_mut::<UiTexture>(t).unwrap().width = 1;
+    let pixels = app.world.blob_id(PIXELS_BLOB).unwrap();
+    app.world.set_blob(t, pixels, vec![0u8; 8]);
+    app.update();
+    assert_eq!(stats(&app).drawn_nodes, 1);
+    assert_eq!(stats(&app).painted_nodes, 2, "the despawned node and the texture's user");
+    let ui = ui(&app);
+    assert_eq!(ui.prims[ui.order[0] as usize].p1[2], 1.0, "the new width");
+    let _ = user;
+}

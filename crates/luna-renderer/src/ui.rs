@@ -257,6 +257,24 @@ pub fn pack_color(c: [f32; 4]) -> [u32; 2] {
     [h[0] | h[1] << 16, h[2] | h[3] << 16]
 }
 
+/// The colour `pack_color` packed.
+pub fn unpack_color(c: [u32; 2]) -> [f32; 4] {
+    let h = |w: u32, i: u32| unhalf((w >> (16 * i)) as u16);
+    [h(c[0], 0), h(c[0], 1), h(c[1], 0), h(c[1], 1)]
+}
+
+/// An IEEE binary16 as `f32`.
+pub fn unhalf(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let (e, m) = (i32::from((h >> 10) & 0x1f), f32::from(h & 0x3ff));
+    match e {
+        0 => sign * m * 2f32.powi(-24),
+        31 if m == 0.0 => sign * f32::INFINITY,
+        31 => f32::NAN,
+        _ => sign * (1.0 + m / 1024.0) * 2f32.powi(e - 15),
+    }
+}
+
 /// `x` as an IEEE binary16, rounded to nearest even.
 pub fn half(x: f32) -> u16 {
     let b = x.to_bits();
@@ -661,5 +679,7 @@ mod tests {
         assert_eq!(half(1.0 + 1.0 / 2048.0), 0x3c00);
         assert_eq!(half(1.0 + 3.0 / 2048.0), 0x3c02);
         assert_eq!(pack_color([1.0, 0.5, 0.0, 1.0]), [0x3800_3c00, 0x3c00_0000]);
+        let c = [0.25, -3.5, 1.0e-6, 2.0];
+        assert_eq!(unpack_color(pack_color(c)).map(|x| (x * 1e3).round()), c.map(|x| (x * 1e3).round()));
     }
 }

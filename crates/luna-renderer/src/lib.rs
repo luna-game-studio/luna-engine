@@ -40,7 +40,8 @@ pub use strands::{RenderStrands, StrandDraw};
 pub use textures::checker;
 pub use ui::{
     PrimKind, RenderUi, UI_BATCH_TEXTURES, UI_NO_TEXTURE, UiBatch, UiBlend, UiChanges, UiClip,
-    UiImage, UiPrim, UiUploadStats, UiXform, half, pack_color, prim_flags, xform_flags,
+    UiImage, UiPrim, UiUploadStats, UiXform, half, pack_color, prim_flags, unhalf, unpack_color,
+    xform_flags,
 };
 
 /// Name of the renderer module.
@@ -352,6 +353,41 @@ impl Image {
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * self.width + x) * 4) as usize;
         self.rgba[i..i + 4].try_into().unwrap()
+    }
+
+    /// The part of the image inside x, y, width, height (clamped to the image).
+    pub fn crop(&self, x: u32, y: u32, width: u32, height: u32) -> Image {
+        let (x, y) = (x.min(self.width), y.min(self.height));
+        let (width, height) = (width.min(self.width - x), height.min(self.height - y));
+        let rgba = (y..y + height)
+            .flat_map(|row| {
+                let start = ((row * self.width + x) * 4) as usize;
+                &self.rgba[start..start + (width * 4) as usize]
+            })
+            .copied()
+            .collect();
+        Image {
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    /// Writes the image as an sRGB PNG file.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write_png(&self, path: &std::path::Path) -> Result<(), String> {
+        let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), self.width, self.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(&self.rgba).map_err(|e| e.to_string())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn write_png(&self, _: &std::path::Path) -> Result<(), String> {
+        Err("PNG files are written natively only".into())
     }
 }
 
