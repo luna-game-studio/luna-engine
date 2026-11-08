@@ -1,7 +1,10 @@
 use luna_app::App;
 use luna_app::testing::{check_capabilities, check_module};
-use luna_platform::{Actions, Input, Instant, KeyCode, Services, Time};
-use luna_platform_module::{AppExit, PlatformFrame, PlatformModule};
+use luna_ecs::Component;
+use luna_platform::{InputEvent, Instant, KeyCode, KeyInput, Services, Time};
+use luna_platform_module::{
+    Action, AppExit, INPUT_KEY, INPUT_TEXT, PlatformFrame, PlatformModule, action,
+};
 use serde_json::json;
 
 fn app() -> App {
@@ -26,7 +29,7 @@ fn info_reports_frame_timing_and_no_window_when_headless() {
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + std::time::Duration::from_millis(20));
-    hand(&mut app, Some(Input::default()), time);
+    hand(&mut app, vec![], time);
     let info = app.invoke("platform.info", json!({})).unwrap();
     assert_eq!(info["frame"], json!(1));
     assert!((info["delta_ms"].as_f64().unwrap() - 20.0).abs() < 1e-3);
@@ -36,10 +39,16 @@ fn info_reports_frame_timing_and_no_window_when_headless() {
 #[test]
 fn input_lists_held_keys() {
     let mut app = app();
-    let mut input = Input::default();
-    input.keys.press(KeyCode::KeyW);
-    input.cursor = Some((10.0, 20.0));
-    hand(&mut app, Some(input), Time::new(Instant::now()));
+    let w = InputEvent::Key(KeyInput {
+        code: Some(KeyCode::KeyW),
+        key: luna_platform::parse_key("w").unwrap(),
+        text: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    });
+    let moved = InputEvent::PointerMoved { x: 10.0, y: 20.0 };
+    hand(&mut app, vec![w, moved], Time::new(Instant::now()));
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["keys"], json!(["KeyW"]));
     assert_eq!(state["cursor"], json!([10.0, 20.0]));
@@ -76,14 +85,14 @@ fn set_title_renames_the_window_and_info_reports_it() {
 }
 
 /// Hands the module one frame, as the runner does, and runs it.
-fn hand(app: &mut App, input: Option<Input>, time: Time) {
-    app.world.insert_resource(PlatformFrame { input, time });
+fn hand(app: &mut App, events: Vec<InputEvent>, time: Time) {
+    app.world.insert_resource(PlatformFrame { events, time });
     app.update();
 }
 
-/// A frame without a window: the last input carries over.
+/// A frame without a window: only simulated input arrives.
 fn frame(app: &mut App) {
-    hand(app, None, Time::new(Instant::now()));
+    hand(app, vec![], Time::new(Instant::now()));
 }
 
 #[test]
@@ -163,7 +172,7 @@ fn virtual_keyboard_capability_shows_and_hides_it() {
 }
 
 #[test]
-fn actions_list_shows_the_ui_set_and_set_overrides_adds_removes_and_resets() {
+fn actions_list_shows_the_default_sets_and_set_overrides_adds_removes_and_resets() {
     let mut app = app();
     let list = app.invoke("platform.actions.list", json!({})).unwrap();
     assert_eq!(
@@ -175,21 +184,35 @@ fn actions_list_shows_the_ui_set_and_set_overrides_adds_removes_and_resets() {
         .invoke("platform.actions.list", json!({ "name": "ui_cancel" }))
         .unwrap();
     assert_eq!(one["actions"].as_object().unwrap().len(), 1);
+    assert_eq!(list["actions"]["jump"]["set"], "gameplay");
 
     let set = json!({ "actions": {
-        "jump": { "bindings": ["Space", "pad:south"] },
+        "dash": { "bindings": ["shift+Space", "pad:east"] },
+        "jump": { "bindings": ["code:KeyJ"], "deadzone": 0.4 },
         "ui_cancel": null
     } });
     app.invoke("platform.actions.set", set).unwrap();
     let list = app.invoke("platform.actions.list", json!({})).unwrap();
-    assert_eq!(list["actions"]["jump"]["deadzone"], 0.2f32 as f64);
+    assert_eq!(list["actions"]["dash"]["deadzone"], 0.2f32 as f64);
+    assert_eq!(list["actions"]["dash"]["set"], "gameplay");
+    assert_eq!(list["actions"]["jump"]["bindings"], json!(["code:KeyJ"]));
+    assert_eq!(list["actions"]["jump"]["deadzone"], 0.4f32 as f64);
     assert!(list["actions"].get("ui_cancel").is_none());
+    let menu = json!({ "actions": { "pause": { "bindings": ["Escape"] } }, "set": "menu" });
+    app.invoke("platform.actions.set", menu).unwrap();
+    let list = app.invoke("platform.actions.list", json!({})).unwrap();
+    assert_eq!(list["actions"]["pause"]["set"], "menu");
 
     app.invoke("platform.actions.set", json!({ "reset": true }))
         .unwrap();
     let list = app.invoke("platform.actions.list", json!({})).unwrap();
-    assert!(list["actions"].get("jump").is_none());
+    assert!(list["actions"].get("dash").is_none());
+    assert!(list["actions"].get("pause").is_none());
     assert!(list["actions"].get("ui_cancel").is_some());
+    assert_eq!(
+        list["actions"]["jump"]["bindings"],
+        json!(["code:Space", "pad:south"])
+    );
 
     let bad = json!({ "actions": { "x": { "bindings": ["pad:nope"] } } });
     assert!(app.invoke("platform.actions.set", bad).is_err());
@@ -209,8 +232,9 @@ fn simulated_input_lands_in_the_next_frame_and_presses_actions() {
         "a key without `pressed` is a press and a release"
     );
     frame(&mut app);
-    let actions = app.world.resource::<Actions>().unwrap();
-    assert!(actions.just_pressed("ui_accept") && actions.just_released("ui_accept"));
+    let accept = action(&mut app.world, "ui_accept").unwrap();
+    let accept = *app.world.get::<Action>(accept).unwrap();
+    assert_eq!((accept.just_pressed, accept.just_released), (1, 1));
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["text"], "hi");
     assert_eq!(state["cursor"], json!([5.0, 6.0]));
@@ -231,6 +255,28 @@ fn simulated_input_lands_in_the_next_frame_and_presses_actions() {
 
     let bad = json!({ "events": [{ "type": "key", "key": "NoSuchKey" }] });
     assert!(app.invoke("platform.input.simulate", bad).is_err());
+}
+
+#[test]
+fn simulated_input_reaches_the_input_event_channel() {
+    let mut app = app();
+    let events = json!({ "events": [
+        { "type": "key", "code": "Enter", "key": "Enter" },
+        { "type": "text", "text": "hi" }
+    ] });
+    app.invoke("platform.input.simulate", events).unwrap();
+    frame(&mut app);
+    let read = json!({ "channel": luna_platform_module::InputEvent::NAME });
+    let got = app.invoke("ecs.events", read).unwrap();
+    let kinds: Vec<_> = got["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["record"]["kind"].as_u64().unwrap() as u32)
+        .collect();
+    assert_eq!(kinds, [INPUT_KEY, INPUT_KEY, INPUT_TEXT]);
+    let enter = app.world.symbol("Enter").unwrap().0;
+    assert_eq!(got["events"][0]["record"]["code"], enter);
 }
 
 #[test]
@@ -293,7 +339,10 @@ fn simulated_gestures_drops_and_deletions_show_in_the_frame() {
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["magnify"], 3.0);
     assert_eq!(state["pan"], json!([3.0, -4.0]));
-    assert_eq!(app.world.resource::<Input>().unwrap().events.len(), 4);
+    let recent = app
+        .invoke("platform.input", json!({ "recent": true }))
+        .unwrap();
+    assert_eq!(recent["recent"].as_array().unwrap().len(), 4);
 }
 
 #[test]

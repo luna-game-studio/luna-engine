@@ -270,12 +270,18 @@ _Avoid_: Savegame, checkpoint
 ## Platform
 
 **Input Event**:
-One thing the user did (a key, typed text, an IME composition step, a pointer, touch or gamepad change), in the order it happened; the frame's events sit next to the held state in `Input`.
+One thing the user did (a key, typed text, an IME composition step, a pointer, touch or gamepad change), in the order it happened; each one is a record of the `InputEvent` channel, next to the held state in the input singletons (`KeyboardState`, `PointerState`, `GamepadState`).
 _Avoid_: Message, signal
 
 **Input Action**:
-A named intent (`ui_accept`, `jump`) with bindings to keys, mouse buttons and gamepad inputs and a deadzone, pressed while any binding is held.
+A named intent (`ui_accept`, `jump`) with bindings to keys, mouse buttons and gamepad inputs and a deadzone, pressed while any binding is held; an `Action` entity, grouped with others under an Action Set.
 _Avoid_: Shortcut (when meaning the action), keybinding
+
+**Action Set**:
+An `ActionSet` entity whose children are Input Actions (`ui`, `gameplay`); a disabled set presses none of them.
+
+**Step Input**:
+An Input Action's state for one fixed step: held state and the presses and releases since the previous step, so each press reaches exactly one step.
 
 **Binding**:
 One input of an Input Action, written as text: `cmd+shift+z`, `code:KeyW`, `mouse:Left`, `pad:south`, `pad:left_x-`.
