@@ -2,7 +2,7 @@ use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 
 use crate::world::MAX_TICK_AGE;
-use crate::{Commands, Component, ComponentId, EcsError, Entity, World};
+use crate::{Commands, Component, ComponentFlags, ComponentId, EcsError, Entity, World};
 
 /// One term of a query: what a row hands to the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -912,11 +912,13 @@ impl World {
     pub fn query<Q: QueryData>(&mut self) -> QueryState<Q> {
         let mut terms = Vec::new();
         Q::terms(self, &mut terms);
-        QueryState::new(QueryDesc {
+        let desc = QueryDesc {
             terms,
             ..Default::default()
-        })
-        .unwrap_or_else(|e| panic!("invalid query: {e}"))
+        };
+        self.check_writes(&desc)
+            .and_then(|()| QueryState::new(desc))
+            .unwrap_or_else(|e| panic!("invalid query: {e}"))
     }
 
     /// Builds a query from a runtime description (C ABI, hot modules, scripts).
@@ -929,6 +931,20 @@ impl World {
         {
             return Err(EcsError::UnknownComponent(id));
         }
+        self.check_writes(&desc)?;
         QueryState::new(desc)
+    }
+
+    /// Refuses write terms on managed components, which only core APIs change.
+    fn check_writes(&self, desc: &QueryDesc) -> Result<(), EcsError> {
+        for id in desc.terms.iter().filter_map(|t| t.writes()) {
+            let c = self
+                .component_desc(id)
+                .ok_or(EcsError::UnknownComponent(id))?;
+            if c.flags.contains(ComponentFlags::MANAGED) {
+                return Err(EcsError::ManagedWrite(c.name.clone()));
+            }
+        }
+        Ok(())
     }
 }

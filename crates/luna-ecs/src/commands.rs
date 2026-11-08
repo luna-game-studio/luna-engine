@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::entity::Allocator;
-use crate::{BlobId, Bundle, ChannelId, Component, Entity, World};
+use crate::{BlobId, Bundle, ChannelId, Component, EcsError, Entity, World};
 
 type Op = Box<dyn FnOnce(&mut World) + Send>;
 
@@ -60,6 +60,22 @@ impl Commands {
         let bytes = bytes.into();
         self.push(move |w| {
             w.set_blob(e, id, bytes);
+        });
+    }
+
+    /// [`World::attach`] when applied. An entity despawned by then is skipped; applying panics
+    /// if the edit would break the tree.
+    pub fn attach(&mut self, child: Entity, parent: Entity, before: Option<Entity>) {
+        self.push(move |w| match w.attach(child, parent, before) {
+            Ok(()) | Err(EcsError::DeadEntity(_)) => {}
+            Err(e) => panic!("cannot apply a queued attach: {e}"),
+        });
+    }
+
+    /// [`World::detach`] when applied; a dead entity is skipped.
+    pub fn detach(&mut self, e: Entity) {
+        self.push(move |w| {
+            let _ = w.detach(e);
         });
     }
 

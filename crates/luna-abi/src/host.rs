@@ -51,6 +51,10 @@ pub struct LunaHostV2 {
     pub symbol_intern: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
     /// Thread class `exclusive`. Returns the length of the symbol's name and copies it to `dst` if it fits in `cap`; `NOT_FOUND` for an unknown id.
     pub symbol_name: unsafe extern "C" fn(run: u64, symbol: u32, dst: *mut u8, cap: u32) -> i32,
+    /// Thread class `chunk`. Deferred like `insert`: makes `child` (with its subtree) a child of `parent`, in front of `before` (another child of `parent`), or last when `before` is 0. An edit that would put an entity under itself or names a `before` that is not a child of `parent` fails when applied; an entity despawned by then is skipped.
+    pub attach: unsafe extern "C" fn(run: u64, child: u64, parent: u64, before: u64) -> i32,
+    /// Thread class `chunk`. Deferred like `insert`: takes `entity`, with its subtree, out of its parent.
+    pub detach: unsafe extern "C" fn(run: u64, entity: u64) -> i32,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -79,5 +83,7 @@ pub(crate) mod imports {
         pub fn singleton(run: u64, name: *const u8, len: u32, out_entity: *mut u64) -> i32;
         pub fn symbol_intern(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
         pub fn symbol_name(run: u64, symbol: u32, dst: *mut u8, cap: u32) -> i32;
+        pub fn attach(run: u64, child: u64, parent: u64, before: u64) -> i32;
+        pub fn detach(run: u64, entity: u64) -> i32;
     }
 }

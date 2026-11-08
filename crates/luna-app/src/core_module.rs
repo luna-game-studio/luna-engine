@@ -531,8 +531,10 @@ impl Module for CoreModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Despawn entity".into(),
-                summary: "Despawns an entity and all its components.".into(),
-                description: "Returns `despawned: false` if the entity did not exist.".into(),
+                summary: "Despawns an entity and all its components, with its children.".into(),
+                description: "Children and their subtrees are despawned too; ecs.detach them first to keep them. \
+                              Returns `despawned: false` if the entity did not exist."
+                    .into(),
                 keywords: strings(&["entity", "despawn", "delete", "remove", "destroy"]),
                 input_schema: entity_schema(),
                 output_schema: Some(json!({ "type": "object", "properties": { "despawned": { "type": "boolean" } } })),
@@ -662,6 +664,117 @@ impl Module for CoreModule {
             },
             ecs_events,
         )?;
-        Ok(())
+        hierarchy_capabilities(ctx)
     }
+}
+
+// ---- hierarchy ----
+
+fn entity_field(args: &Value, key: &str) -> Result<Option<Entity>, CapError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .and_then(Entity::from_bits)
+            .map(Some)
+            .ok_or_else(|| invalid(format!("`{key}` must be an entity id"))),
+    }
+}
+
+fn ecs_attach(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let e = entity_arg(&args)?;
+    let parent = entity_field(&args, "parent")?.ok_or_else(|| invalid("`parent` is required"))?;
+    app.world
+        .attach(e, parent, entity_field(&args, "before")?)?;
+    Ok(json!({ "entity": e.to_bits(), "parent": parent.to_bits() }))
+}
+
+fn ecs_detach(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let e = entity_arg(&args)?;
+    app.world.detach(e)?;
+    Ok(json!({ "entity": e.to_bits() }))
+}
+
+fn ecs_child_list(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let e = entity_arg(&args)?;
+    let w = &app.world;
+    if !w.contains(e) {
+        return Err(luna_ecs::EcsError::DeadEntity(e).into());
+    }
+    let children: Vec<u64> = w.children(e).map(Entity::to_bits).collect();
+    Ok(
+        json!({ "entity": e.to_bits(), "parent": w.parent(e).map(Entity::to_bits), "children": children }),
+    )
+}
+
+fn hierarchy_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+    ctx.capability(
+        CapabilityDesc {
+            title: "Attach entity".into(),
+            summary: "Makes an entity a child of another, in front of a sibling or last.".into(),
+            description: "Moves `entity`, with its children, under `parent`, in front of `before` (another child of \
+                          `parent`) or last when `before` is omitted. Fails with INVALID if `parent` is `entity` or \
+                          one of its descendants, or `before` is not a child of `parent`; NOT_FOUND for a missing \
+                          entity. Despawning a parent despawns its children."
+                .into(),
+            keywords: strings(&["hierarchy", "parent", "child", "attach", "reparent", "tree", "order"]),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "entity": { "type": "integer", "minimum": 1 },
+                    "parent": { "type": "integer", "minimum": 1 },
+                    "before": { "type": "integer", "minimum": 1, "description": "A child of `parent` to insert in front of" },
+                },
+                "required": ["entity", "parent"],
+            }),
+            output_schema: Some(json!({ "type": "object", "properties": { "entity": { "type": "integer" }, "parent": { "type": "integer" } } })),
+            idempotent: true,
+            examples: vec![Example::new(
+                json!({ "entity": 4294967297u64, "parent": 4294967296u64 }),
+                "make entity 1 the last child of entity 0",
+            )],
+            ..CapabilityDesc::new("ecs.attach", Effects::Mutating)
+        },
+        ecs_attach,
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            title: "Detach entity".into(),
+            summary: "Takes an entity, with its children, out of its parent.".into(),
+            description: "The entity becomes a root and keeps its own children. Does nothing to an entity without \
+                          a parent; NOT_FOUND for a missing entity."
+                .into(),
+            keywords: strings(&["hierarchy", "parent", "child", "detach", "unparent", "tree"]),
+            input_schema: entity_schema(),
+            output_schema: Some(json!({ "type": "object", "properties": { "entity": { "type": "integer" } } })),
+            idempotent: true,
+            examples: vec![Example::new(json!({ "entity": 4294967297u64 }), "make entity 1 a root")],
+            ..CapabilityDesc::new("ecs.detach", Effects::Mutating)
+        },
+        ecs_detach,
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            title: "List children".into(),
+            summary: "Lists an entity's children in order, and its parent.".into(),
+            description: "Returns `parent` (null for a root) and `children` in sibling order. NOT_FOUND for a \
+                          missing entity."
+                .into(),
+            keywords: strings(&["hierarchy", "children", "parent", "tree", "siblings", "order"]),
+            input_schema: entity_schema(),
+            output_schema: Some(json!({
+                "type": "object",
+                "properties": {
+                    "entity": { "type": "integer" },
+                    "parent": { "type": ["integer", "null"] },
+                    "children": { "type": "array", "items": { "type": "integer" } },
+                },
+            })),
+            idempotent: true,
+            examples: vec![Example::new(json!({ "entity": 4294967296u64 }), "the children of entity 0")],
+            ..CapabilityDesc::new("ecs.child.list", Effects::ReadOnly)
+        },
+        ecs_child_list,
+    )?;
+    Ok(())
 }

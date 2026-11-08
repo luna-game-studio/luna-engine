@@ -1,7 +1,7 @@
 {
   "abi": {
     "major": 2,
-    "minor": 1
+    "minor": 2
   },
   "status": [
     {
@@ -3437,6 +3437,100 @@
         {
           "name": "out",
           "type": "LunaBuf*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "attach",
+      "surfaces": [
+        "host"
+      ],
+      "since": 2,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "child",
+          "type": "uint64_t"
+        },
+        {
+          "name": "parent",
+          "type": "uint64_t"
+        },
+        {
+          "name": "before",
+          "type": "uint64_t"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Deferred like `insert`: makes `child` (with its subtree) a child of `parent`, in front of `before` (another child of `parent`), or last when `before` is 0. An edit that would put an entity under itself or names a `before` that is not a child of `parent` fails when applied; an entity despawned by then is skipped."
+    },
+    {
+      "name": "detach",
+      "surfaces": [
+        "host"
+      ],
+      "since": 2,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "entity",
+          "type": "uint64_t"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Deferred like `insert`: takes `entity`, with its subtree, out of its parent."
+    },
+    {
+      "name": "luna_entity_attach",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 2,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "child",
+          "type": "uint64_t"
+        },
+        {
+          "name": "parent",
+          "type": "uint64_t"
+        },
+        {
+          "name": "before",
+          "type": "uint64_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_entity_detach",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 2,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "entity",
+          "type": "uint64_t"
         }
       ],
       "result": "LunaStatus"

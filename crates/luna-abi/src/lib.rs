@@ -193,6 +193,17 @@ impl Host {
         check(host!(despawn(self.0, entity)))
     }
 
+    /// Makes `child` a child of `parent`, in front of `before` or last, once the call's
+    /// commands apply.
+    pub fn attach(self, child: u64, parent: u64, before: Option<u64>) -> Result<(), i32> {
+        check(host!(attach(self.0, child, parent, before.unwrap_or(0))))
+    }
+
+    /// Takes `entity` out of its parent once the call's commands apply.
+    pub fn detach(self, entity: u64) -> Result<(), i32> {
+        check(host!(detach(self.0, entity)))
+    }
+
     pub fn insert(self, entity: u64, component: u32, bytes: &[u8]) -> Result<(), i32> {
         check(host!(insert(
             self.0,
