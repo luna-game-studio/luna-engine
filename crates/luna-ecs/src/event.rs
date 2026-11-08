@@ -73,6 +73,18 @@ impl Channel {
         }
     }
 
+    /// Sequence number of the oldest kept event.
+    pub fn first(&self) -> u64 {
+        self.first
+    }
+
+    /// Drops every event; the next one sent gets sequence number `seq`.
+    pub fn reset(&mut self, seq: u64) {
+        let desc = self.desc.clone();
+        *self = Channel::new(desc);
+        (self.first, self.base) = (seq, seq);
+    }
+
     pub fn end(&self) -> u64 {
         self.base + self.starts.len() as u64
     }

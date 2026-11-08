@@ -15,8 +15,8 @@ use crate::{
 };
 
 pub struct World {
-    entities: Entities,
-    components: Vec<ComponentDesc>,
+    pub(crate) entities: Entities,
+    pub(crate) components: Vec<ComponentDesc>,
     by_name: HashMap<String, ComponentId>,
     by_type: HashMap<TypeId, ComponentId, BuildHasherDefault<TypeIdHasher>>,
     pub(crate) tables: Vec<Table>,
@@ -28,13 +28,13 @@ pub struct World {
     in_run: bool,
     /// Per component id: the log of entities that changed it, while someone tracks it.
     change_logs: Vec<Option<ChangeLog>>,
-    blob_names: Vec<String>,
+    pub(crate) blob_names: Vec<String>,
     blob_by_name: HashMap<String, BlobId>,
     /// The blobs each entity holds; entities without blobs have no entry.
-    blobs: HashMap<Entity, Vec<HeldBlob>>,
+    pub(crate) blobs: HashMap<Entity, Vec<HeldBlob>>,
     /// Per blob id: the log of entities that changed it, while someone tracks it.
     blob_logs: Vec<Option<ChangeLog>>,
-    channels: Vec<Channel>,
+    pub(crate) channels: Vec<Channel>,
     pub(crate) symbols: Symbols,
     channel_by_name: HashMap<String, ChannelId>,
     /// Reused by `insert` and table lookups; empty between calls.
@@ -369,6 +369,11 @@ impl World {
             .or_else(|| self.by_name.get(T::NAME).copied())
     }
 
+    /// Whether a Rust type was registered as component `id`.
+    pub(crate) fn is_typed(&self, id: ComponentId) -> bool {
+        self.by_type.values().any(|&t| t == id)
+    }
+
     pub fn component_id_by_name(&self, name: &str) -> Option<ComponentId> {
         self.by_name.get(name).copied()
     }
@@ -438,7 +443,7 @@ impl World {
         e
     }
 
-    fn place_empty(&mut self, e: Entity) {
+    pub(crate) fn place_empty(&mut self, e: Entity) {
         let tick = self.write_tick();
         let row = self.tables[0].push(e, tick) as u32;
         self.entities.set(e, Location { table: 0, row });
@@ -785,6 +790,21 @@ impl World {
         matches!(self.change_logs.get(id.0 as usize), Some(Some(_)))
     }
 
+    /// Makes every reader of every change log get `None` on its next read, as if the logs
+    /// dropped entries it had not read.
+    pub(crate) fn drop_change_logs(&mut self) {
+        for log in self
+            .change_logs
+            .iter_mut()
+            .chain(&mut self.blob_logs)
+            .flatten()
+        {
+            log.start = log.end() + 1;
+            log.entities.clear();
+            log.kinds.clear();
+        }
+    }
+
     /// Appends `e` to the change log of `id` if it is tracked.
     pub(crate) fn log_change(&mut self, id: ComponentId, e: Entity, kind: ChangeKind) {
         if let Some(Some(log)) = self.change_logs.get_mut(id.0 as usize) {
@@ -975,7 +995,7 @@ impl World {
     }
 }
 
-fn validate(desc: &ComponentDesc) -> Result<(), EcsError> {
+pub(crate) fn validate(desc: &ComponentDesc) -> Result<(), EcsError> {
     let bad = desc.name.is_empty()
         || !desc.align.is_power_of_two()
         || desc.align > 16
@@ -984,7 +1004,7 @@ fn validate(desc: &ComponentDesc) -> Result<(), EcsError> {
         || desc
             .fields
             .iter()
-            .any(|f| f.offset + f.kind.size() * f.count > desc.size);
+            .any(|f| f.offset as u64 + f.kind.size() as u64 * f.count as u64 > desc.size as u64);
     if bad {
         return Err(EcsError::InvalidDescriptor(desc.name.clone()));
     }

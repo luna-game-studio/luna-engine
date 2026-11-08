@@ -12,7 +12,7 @@ pub(crate) struct Column {
 }
 
 impl Column {
-    fn new(size: usize) -> Self {
+    pub(crate) fn new(size: usize) -> Self {
         Column {
             data: Vec::new(),
             size,
@@ -43,7 +43,7 @@ impl Column {
 
     /// Appends an uninitialized (zeroed) row; the caller writes it right after.
     #[inline]
-    fn push_row(&mut self, tick: u32) {
+    pub(crate) fn push_row(&mut self, tick: u32) {
         let rows = self.ticks.len() + 1;
         let blocks = (rows * self.size).div_ceil(16);
         if blocks > self.data.len() {
@@ -51,6 +51,17 @@ impl Column {
             self.data.resize(cap, Block([0; 16]));
         }
         self.ticks.push(tick);
+    }
+
+    /// The bytes of row `row`.
+    pub fn row_mut(&mut self, row: usize) -> &mut [u8] {
+        assert!(row < self.ticks.len());
+        let at = row * self.size;
+        // SAFETY: the blocks are initialized (zeroed when pushed) and cover every row.
+        let all = unsafe {
+            std::slice::from_raw_parts_mut(self.ptr_mut(), self.data.len() * size_of::<Block>())
+        };
+        &mut all[at..at + self.size]
     }
 
     #[inline]
@@ -138,6 +149,15 @@ impl Table {
         }
         dst.entities.push(self.entities[row]);
         (dst.entities.len() - 1, self.swap_remove(row))
+    }
+
+    /// Removes every row, keeping the columns and edges.
+    pub fn clear(&mut self) {
+        for c in &mut self.columns {
+            c.data.clear();
+            c.ticks.clear();
+        }
+        self.entities.clear();
     }
 
     /// Removes a row by swapping the last row in; returns the entity that moved into `row`.
