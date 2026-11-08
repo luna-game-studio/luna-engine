@@ -138,10 +138,10 @@ impl Hover {
         }
     }
 
-    /// Drops the part of the chain that left `root`'s tree or was hidden, then rebuilds the rest
-    /// for changed filters and top-level flags.
-    pub fn validate(&mut self, world: &mut World, root: Entity, cause: u32) {
-        let gone = |e: &Entity| !super::hit::in_tree(world, *e, root);
+    /// Drops the part of the chain that left the UI or was hidden, then rebuilds the rest for
+    /// changed filters and top-level flags.
+    pub fn validate(&mut self, world: &mut World, cause: u32) {
+        let gone = |e: &Entity| super::hit::shown_in(world, *e).is_none();
         if let Some(k) = self.chain.iter().position(gone) {
             self.drop_from(world, k, cause);
         } else if self.over.as_ref().is_some_and(gone) {

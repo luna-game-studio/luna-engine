@@ -83,9 +83,10 @@ pub(crate) fn visible_in_tree(world: &World, e: Entity) -> bool {
     visible_top(world, e).is_some()
 }
 
-/// Whether `e` exists, is visible in the tree and is in `root`'s tree.
-pub(crate) fn in_tree(world: &World, e: Entity, root: Entity) -> bool {
-    world.contains(e) && visible_top(world, e) == Some(root)
+/// The root of `e`'s tree when `e` exists and is visible in it.
+pub(crate) fn shown_in(world: &World, e: Entity) -> Option<Entity> {
+    let top = visible_top(world, e).filter(|_| world.contains(e))?;
+    is_root(world, top).then_some(top)
 }
 
 /// `p` (root units) in the space of `e`'s rect; `None` when its transform is singular.

@@ -129,6 +129,13 @@ fn touch_phase(world: &World, r: &InputEvent) -> (bool, bool) {
     (down, matches!(phase, Some("Ended" | "Cancelled")))
 }
 
+/// Physical pixels `p` in `root`'s logical units.
+fn to_root(world: &World, root: Entity, p: [f32; 2]) -> [f32; 2] {
+    let scale = world.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    [p[0] / scale, p[1] / scale]
+}
+
 fn record_bytes(r: &InputEvent) -> &[u8] {
     // SAFETY: `InputEvent` is `repr(C)` plain data without padding.
     unsafe {
@@ -221,20 +228,22 @@ impl Router {
     /// Drops what the tree no longer holds: hovered, captured and focused nodes that were
     /// hidden or removed; rebuilds the hover chain for changed filters.
     fn validate(&mut self, world: &mut World, root: Entity, cause: u32) {
-        if self.capture.is_some_and(|c| !hit::in_tree(world, c, root)) {
+        if self
+            .capture
+            .is_some_and(|c| hit::shown_in(world, c).is_none())
+        {
             self.capture = None;
             self.mask = 0;
         }
-        self.touches.retain(|_, e| hit::in_tree(world, *e, root));
-        self.hover.validate(world, root, cause);
+        self.touches
+            .retain(|_, e| hit::shown_in(world, *e).is_some());
+        self.hover.validate(world, cause);
         focus::validate(world, root, cause);
     }
 
     /// The pointer in root units.
     fn at(&self, world: &World, root: Entity) -> [f32; 2] {
-        let scale = world.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
-        let scale = if scale > 0.0 { scale } else { 1.0 };
-        [self.pos[0] / scale, self.pos[1] / scale]
+        to_root(world, root, self.pos)
     }
 
     fn hit(&self, world: &mut World, root: Entity) -> Option<Entity> {
@@ -280,8 +289,7 @@ impl Router {
                 self.send(world, commands, root, target, seq, r)
             }
             INPUT_MAGNIFY | INPUT_PAN => {
-                let scale = world.get::<UiRoot>(root).map_or(1.0, |s| s.scale);
-                let at = [r.x / scale, r.y / scale];
+                let at = to_root(world, root, [r.x, r.y]);
                 let target = find_control(world, at);
                 let ev = Routed {
                     seq,
@@ -494,8 +502,7 @@ impl Router {
         if emulate {
             self.emulate_mouse(world, commands, root, seq, r);
         }
-        let scale = world.get::<UiRoot>(root).map_or(1.0, |s| s.scale);
-        let at = [r.x / scale, r.y / scale];
+        let at = to_root(world, root, [r.x, r.y]);
         let target = if down {
             let t = find_control(world, at);
             if let Some(t) = t {

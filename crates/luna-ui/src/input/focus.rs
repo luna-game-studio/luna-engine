@@ -147,7 +147,7 @@ pub(crate) fn click_away(world: &mut World, root: Entity) {
 /// Releases the focus of each root whose owner left its tree or is hidden.
 pub(crate) fn validate(world: &mut World, root: Entity, cause: u32) {
     if let Some(owner) = focus_owner(world, root)
-        && !hit::in_tree(world, owner, root)
+        && hit::shown_in(world, owner) != Some(root)
     {
         release(world, root, owner, cause);
     }
