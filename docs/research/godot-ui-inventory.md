@@ -413,7 +413,7 @@ Enumerated options:
 Operations (Godot methods, 100): `_accessibility_get_contextual_info() virtual const`, `_can_drop_data(at_position, data) virtual const`, `_drop_data(at_position, data) virtual`, `_get_accessibility_container_name(node) virtual const`, `_get_cursor_shape(at_position) virtual const`, `_get_drag_data(at_position) virtual`, `_get_maximum_size() virtual const`, `_get_minimum_size() virtual const`, `_get_tooltip(at_position) virtual const`, `_get_tooltip_auto_translate_mode_at(at_position) virtual const`, `_gui_input(event) virtual`, `_has_point(point) virtual const`, `_make_custom_tooltip(for_text) virtual const`, `_structured_text_parser(args, text) virtual const`, `accept_event()`, `accessibility_drag()`, `accessibility_drop()`, `add_theme_color_override(name, color)`, `add_theme_constant_override(name, constant)`, `add_theme_font_override(name, font)`, `add_theme_font_size_override(name, font_size)`, `add_theme_icon_override(name, texture)`, `add_theme_stylebox_override(name, stylebox)`, `begin_bulk_theme_override()`, `end_bulk_theme_override()`, `find_next_valid_focus() const`, `find_prev_valid_focus() const`, `find_valid_focus_neighbor(side) const`, `force_drag(data, preview)`, `get_anchor(side) const`, `get_begin() const`, `get_bound_minimum_size() const`, `get_combined_maximum_size() const`, `get_combined_minimum_size() const`, `get_combined_pivot_offset() const`, `get_cursor_shape(at_position) const`, `get_end() const`, `get_focus_mode_with_override() const`, `get_focus_neighbor(side) const`, `get_global_rect() const`, `get_maximum_size() const`, `get_minimum_size() const`, `get_mouse_filter_with_override() const`, `get_offset(offset) const`, `get_parent_area_size() const`, `get_parent_control() const`, `get_rect() const`, `get_screen_position() const`, `get_theme_color(name, theme_type) const`, `get_theme_constant(name, theme_type) const`, `get_theme_default_base_scale() const`, `get_theme_default_font() const`, `get_theme_default_font_size() const`, `get_theme_font(name, theme_type) const`, `get_theme_font_size(name, theme_type) const`, `get_theme_icon(name, theme_type) const`, `get_theme_stylebox(name, theme_type) const`, `get_tooltip(at_position) const`, `grab_click_focus()`, `grab_focus(hide_focus)`, `has_focus(ignore_hidden_focus) const`, `has_theme_color(name, theme_type) const`, `has_theme_color_override(name) const`, `has_theme_constant(name, theme_type) const`, `has_theme_constant_override(name) const`, `has_theme_font(name, theme_type) const`, `has_theme_font_override(name) const`, `has_theme_font_size(name, theme_type) const`, `has_theme_font_size_override(name) const`, `has_theme_icon(name, theme_type) const`, `has_theme_icon_override(name) const`, `has_theme_stylebox(name, theme_type) const`, `has_theme_stylebox_override(name) const`, `is_drag_successful() const`, `is_layout_rtl() const`, `release_focus()`, `remove_theme_color_override(name)`, `remove_theme_constant_override(name)`, `remove_theme_font_override(name)`, `remove_theme_font_size_override(name)`, `remove_theme_icon_override(name)`, `remove_theme_stylebox_override(name)`, `reset_size()`, `set_anchor(side, anchor, keep_offset, push_opposite_anchor)`, `set_anchor_and_offset(side, anchor, offset, push_opposite_anchor)`, `set_anchors_and_offsets_preset(preset, resize_mode, margin)`, `set_anchors_preset(preset, keep_offsets)`, `set_begin(position)`, `set_drag_forwarding(drag_func, can_drop_func, drop_func)`, `set_drag_preview(control)`, `set_end(position)`, `set_focus_neighbor(side, neighbor)`, `set_global_position(position, keep_offsets)`, `set_offset(side, offset)`, `set_offsets_preset(preset, resize_mode, margin)`, `set_position(position, keep_offsets)`, `set_size(size, keep_offsets)`, `update_maximum_size()`, `update_minimum_size()`, `warp_mouse(position)`.
 
 Extra enum not in the API table: `LayoutMode { LAYOUT_MODE_POSITION, LAYOUT_MODE_ANCHORS, LAYOUT_MODE_CONTAINER,
-LAYOUT_MODE_UNCONTROLLED }` (`scene/gui/control.h:160-165`), exposed as the internal property `layout_mode`
+LAYOUT_MODE_UNCONTROLLED }` (`scene/gui/control.h:149-154`), exposed as the internal property `layout_mode`
 (`scene/gui/control.cpp:4911-4912`), and the internal property `anchors_preset` (default `-1`,
 `scene/gui/control.cpp:4946-4947`).
 
@@ -440,7 +440,7 @@ The rectangle is stored as `anchor[4]` (fractions of the parent rect, index = `S
 2. If the combined minimum width exceeds the width: grow according to `grow_horizontal` — BEGIN shifts position left
    by the deficit, BOTH shifts by half, END keeps position; width := min width (`:2182-2190`).
 3. If `combined_maximum_size.x >= 0` and smaller than width: shrink with the same grow rule (`:2192-2200`).
-4. RTL: `pos.x = parent.size.x + 2*parent.pos.x - pos.x - size.x` (mirror inside the parent) (`:2202-2204`).
+4. RTL: `pos.x = parent.size.x + 2*parent.pos.x - pos.x - size.x` (mirror inside the parent) (`:2201-2203`).
 5. Same min/max clamp vertically with `grow_vertical` (`:2206-2224`).
 6. If position or size changed approximately (`is_equal_approx`), and in tree: `_notify_transform()` first (so global
    transform is fresh), then `item_rect_changed(size_changed)` (redraws if size changed, emits `item_rect_changed`),
@@ -466,7 +466,7 @@ Exact setter semantics:
 
 - `set_anchors_preset(preset, keep_offsets)` assigns each anchor to 0, 0.5 or 1 per preset (table at
   `scene/gui/control.cpp:1146-1261`), calling `set_anchor(side, v, keep_offsets)` four times. Script default
-  `keep_offsets=false` (`:4685`) whereas the C++ default is `true` (`scene/gui/control.h` declaration).
+  `keep_offsets=false` (`:4685`) whereas the C++ default is `true` (`scene/gui/control.h:581`).
 - `set_offsets_preset(preset, mode=MINSIZE, margin=0)` (`:1263-1397`): new size = current size, with x replaced by
   `get_minimum_size().x` for `MINSIZE`/`KEEP_HEIGHT`, y replaced for `MINSIZE`/`KEEP_WIDTH` (note: `get_minimum_size`,
   not the combined minimum) (`:1269-1276`). Offsets are computed so the rect sits at the preset location with `margin`
@@ -611,7 +611,7 @@ FILL, SHRINK_BEGIN (0) / SHRINK_CENTER (4) / SHRINK_END (8) position the child a
 - The cache is dirtied on POST_ENTER_TREE, ENTER/EXIT_CANVAS, TRANSLATION_CHANGED and LAYOUT_DIRECTION_CHANGED; the
   latter two also clear theme caches, redraw, `update_minimum_size`, `_size_changed` (`:4523-4527`, `:4655-4667`).
 - RTL effects in Control itself: horizontal mirroring of the rect inside the parent (2.2.2 step 4) and of
-  `_compute_offsets`/`_compute_anchors`/`set_offsets_preset` (`:927-929`, `:942-944`, `:1280-1283`). Widgets mirror
+  `_compute_offsets`/`_compute_anchors`/`set_offsets_preset` (`:927-929`, `:940-942`, `:1281-1283`). Widgets mirror
   their own drawing by querying `is_layout_rtl()`.
 - `localize_numeral_system` (default true) toggling sends `NOTIFICATION_TRANSLATION_CHANGED` to self
   (`:4271-4280`); widgets use it to call `TS->format_number`.
@@ -670,7 +670,7 @@ widgets override). So a `gui_input` signal handler that calls `accept_event()` p
 
 #### 2.2.14 Focus
 
-- `focus_mode` default `FOCUS_NONE` (`scene/gui/control.h` Data). Setting `FOCUS_NONE` on the current focus owner
+- `focus_mode` default `FOCUS_NONE` (`scene/gui/control.h:227`). Setting `FOCUS_NONE` on the current focus owner
   releases focus (`scene/gui/control.cpp:2903-2916`). `FOCUS_CLICK` = focus by click only; `FOCUS_ALL` = click and
   keyboard navigation; `FOCUS_ACCESSIBILITY` = only while a screen reader is active.
 - `focus_behavior_recursive` mirrors the mouse variant: DISABLED makes `get_focus_mode_with_override()` return NONE for
@@ -689,14 +689,14 @@ Focus-next search `find_next_valid_focus()` (`:3062-3149`):
 1. If `focus_next` path is set and resolves to a focusable Control, return it (invalid path / non-Control → error and
    null).
 2. Depth-first pre-order: first visible, non-top-level Control child; else next sibling (climbing through parents via
-   `_next_control`, which stops at top-level controls) (`:3034-3060`).
+   `_next_control`, which stops at top-level controls) (`:3036-3060`).
 3. When the subtree is exhausted, climb from `this` to its root control (top-level or GUI root `RI`); if that root's
    parent is a Window, cycle through the Window's other Control children (wrapping by index).
 4. Return the first candidate with effective mode `FOCUS_ALL` (or ACCESSIBILITY with AT). `FOCUS_CLICK` controls are
    skipped. A visited set detects loops → null.
 
 `find_prev_valid_focus()` (`:3169-3254`) is the mirror: previous sibling's deepest last descendant
-(`_prev_control`, `:3151-3167`), else the parent; at a root it cycles Window children backwards.
+(`_prev_control`, `:3155-3167`), else the parent; at a root it cycles Window children backwards.
 
 Directional neighbour `find_valid_focus_neighbor(side)` → `_get_focus_neighbor(side)` (`:3290-3412`):
 1. Explicit `focus_neighbor_<side>` path: if focusable return it, else recurse from that node in the same direction
@@ -855,7 +855,14 @@ cycle indirectly: `tests/scene/test_box_container.cpp`, `test_grid_container.cpp
 `test_panel_container.cpp`, `test_split_container.cpp`, `test_scroll_container.cpp`, `test_tab_container.cpp`,
 `test_foldable_container.cpp` (all under `tests/scene/`); see the containers section.
 
-### 2.A Coverage reference blocks
+### 2.4 Viewport: the GUI input pipeline
+
+Role: `Viewport` (`scene/main/viewport.h:96`, a `Node`) owns all GUI interaction state for the controls drawn into it
+in the `GUI` struct (`scene/main/viewport.h:377-426`): mouse focus (press target) and button mask, key focus,
+hover chain, touch focus per finger, drag-and-drop state, tooltip state, and the sorted list of GUI root controls.
+`Window` (root and sub-windows) and `SubViewport` inherit it; the Window section covers window management, this
+section covers routing only. Incidental: Godot stores this state on the viewport node and finds controls by walking
+the node tree. Required: one routing context per render target with exactly the semantics below.
 
 **Coverage reference — Godot `Viewport`** (declared `scene/main/viewport.h:96` (`: Node`); binds `scene/main/viewport.cpp:5150`; reference `doc/classes/Viewport.xml`). Abstract base class for viewports. Encapsulates drawing and interaction with a game world.
 
@@ -934,6 +941,368 @@ Enumerated options:
 
 Operations (Godot methods, 38): `find_world_2d() const`, `find_world_3d() const`, `get_audio_listener_2d() const`, `get_audio_listener_3d() const`, `get_camera_2d() const`, `get_camera_3d() const`, `get_canvas_cull_mask_bit(layer) const`, `get_embedded_subwindows() const`, `get_final_transform() const`, `get_mouse_position() const`, `get_oversampling() const`, `get_positional_shadow_atlas_quadrant_subdiv(quadrant) const`, `get_render_info(type, info)`, `get_screen_transform() const`, `get_stretch_transform() const`, `get_texture() const`, `get_viewport_rid() const`, `get_visible_rect() const`, `gui_cancel_drag()`, `gui_get_drag_data() const`, `gui_get_drag_description() const`, `gui_get_focus_owner() const`, `gui_get_hovered_control() const`, `gui_is_drag_successful() const`, `gui_is_dragging() const`, `gui_release_focus()`, `gui_set_drag_description(description)`, `is_input_handled() const`, `notify_mouse_entered()`, `notify_mouse_exited()`, `push_input(event, in_local_coords)`, `push_text_input(text)`, `push_unhandled_input(event, in_local_coords)`, `set_canvas_cull_mask_bit(layer, enable)`, `set_input_as_handled()`, `set_positional_shadow_atlas_quadrant_subdiv(quadrant, subdiv)`, `update_mouse_cursor_state()`, `warp_mouse(position)`.
 
+GUI-relevant viewport properties: `gui_disable_input` (drop all input, `scene/main/viewport.cpp:3494-3496`),
+`gui_drag_threshold` (default 10; the root gets project setting `gui/common/drag_threshold` = 10,
+`core/config/project_settings.cpp:1818`, `main/main.cpp:4679-4680`), `gui_snap_controls_to_pixels` (2.2.5),
+`gui_embed_subwindows`, `handle_input_locally`. Events: `gui_focus_changed(control)` (2.4.6), `size_changed`
+(drives root controls' `_size_changed`, `scene/gui/control.cpp:4580-4582`).
+
+#### 2.4.1 Event order per input event (`push_input`)
+
+`push_input(event, in_local_coords=false)` (`scene/main/viewport.cpp:3489-3553`):
+
+| Step | What | Notes |
+|---|---|---|
+| 0 | Return if `gui_disable_input` or the input-disable override is set (`:3494-3496`). Reset `local_input_handled` (`:3502-3512`). | |
+| 1 | Convert to viewport coordinates with `get_final_transform().affine_inverse()`; for mouse events `global_position := position` (`:1467-1481`). | |
+| 2 | Mouse events: `_update_mouse_over` — hover chain, `mouse_entered/exited`, `MOUSE_ENTER/EXIT(_SELF)` (2.4.5) (`:3521-3524`). | runs **before** any `_input` handler and regardless of handling |
+| 3 | If embedding sub-windows: `_sub_windows_forward_input`; if a sub-window takes the event, mark handled and stop (`:3526-3529`, 2.4.10). | |
+| 4 | `_input(event)` on nodes of the input group, **reverse tree order** (last child first), stopping once handled (`:3535-3538`; loop `scene/main/scene_tree.cpp:1461-1500`). | |
+| 5 | GUI: `_gui_input_event` (2.4.3–2.4.8) if not handled; otherwise `_gui_cleanup_internal_state` only clears a released button from the mouse mask (`:3540-3546`, `:2462-2471`). | |
+| 6 | `shortcut_input` — only for `InputEventKey`, `InputEventShortcut`, `InputEventJoypadButton` (`:3583-3586`). Controls with a `shortcut_context` are called only if the focus owner is inside that context; Controls **without** a context are called after all other nodes (`scene/main/scene_tree.cpp:1478-1511`). Unhandled shortcuts can propagate to the parent viewport when `propagate_shortcuts_to_parent` (`scene/main/viewport.cpp:3590-3617`). | |
+| 7 | `unhandled_key_input` — `InputEventKey` only (`:3624-3628`). | |
+| 8 | `unhandled_input` (`:3630-3634`). | |
+| 9 | Physics picking: mouse/touch events (mouse not captured) are queued for picking and marked handled (`:3636-3647`). | not UI |
+
+`set_input_as_handled()` / `is_input_handled()` with `handle_input_locally = false` delegate to the nearest ancestor
+Window viewport (`:3971-4013`). `Control::accept_event()` → `_gui_accept_event()` → `set_input_as_handled()`
+(`:2746-2750`).
+
+#### 2.4.2 Hit testing (`gui_find_control`)
+
+- GUI roots: every Control without a Control ancestor (2.2.1) and every top-level Control, kept in `gui.roots`,
+  sorted lazily by `Control::CComparator` = canvas layer, then tree order (`scene/gui/control.h:176-183`,
+  `scene/main/viewport.cpp:1543-1551`). Order is dirtied by root add and by `child_order_changed` of a root's parent
+  (`scene/gui/control.cpp:4571`).
+- `gui_find_control(p)` iterates roots **last to first** (topmost first), skipping roots not visible in tree; the
+  root's base transform is its parent item's global-with-canvas transform, or its canvas transform
+  (`scene/main/viewport.cpp:1816-1842`).
+- `_gui_find_control_at_pos(node, p, xform)` (`:1844-1886`):
+  1. Not `visible` → null. Combined matrix determinant 0 → null.
+  2. If the node is not a Control, or does not `clip_contents`, or the point is inside it: recurse into CanvasItem
+     children **last to first**, skipping top-level children and non-CanvasItem children (a plain `Node` child
+     breaks the chain; its Control descendants become separate roots). First hit wins.
+  3. Then the node itself: non-Control or effective mouse filter IGNORE → null; `has_point(local)` false → null; the
+     drag preview and its descendants are never hit.
+- So: children are tested before parents; non-Control CanvasItems (e.g. Node2D) pass their transform through; a
+  clipping control hides children outside its rect; IGNORE makes a control transparent but not its children.
+
+#### 2.4.3 Mouse buttons, mouse focus and button masks
+
+Press (`scene/main/viewport.cpp:1926-2011`):
+1. Drag active and the button is RMB: cancel the drag (`drag_successful = false`), mark handled, stop (`:1927-1931`).
+2. Some button already held (`mouse_focus_mask` non-empty) and this button not in the mask: keep the existing
+   `mouse_focus` (no re-hit-test) and add the button to the mask; with no mouse focus the event is ignored
+   (`:1932-1939`). This is implicit pointer capture.
+3. Otherwise hit-test: `mouse_focus = gui_find_control(pos)`. Nothing hit: if LMB and some control has key focus and
+   focus hiding is allowed, set `hide_focus` and redraw it; the event stays unhandled and continues to
+   `unhandled_input` (`:1941-1951`). Hit: add the button to the mask; LMB resets the drag accumulator (`:1953-1958`).
+4. The event is copied and localised to `mouse_focus` (`:1962-1965`).
+5. LMB only — click focus: walk from `mouse_focus` up parent items; the first `_is_focusable()` control (CLICK or ALL)
+   gets `grab_focus(hide_focus=true)` **only if it is in the current hover chain**; the walk stops at that control,
+   at a control whose effective filter is STOP, or at a top-level item (`:1974-2000`). RMB/MMB never change focus.
+6. Dispatch `_gui_call_input(mouse_focus, ev)` if `can_process()` (paused/disabled controls receive nothing)
+   (`:2002-2004`).
+7. Forced drag active and LMB: drop on `mouse_focus` (`:2006-2009`).
+8. Cancel any pending or visible tooltip (`:2011`).
+
+Release (`:2012-2040`): dragging and LMB → drop on `drag_mouse_over` (2.4.8). Clear the button from the mask. No
+`mouse_focus` → nothing delivered. Otherwise localise to `mouse_focus`; if the mask is now empty clear `mouse_focus`
+**before** dispatch (so a popup opened from the release handler is not blocked); dispatch to the old `mouse_focus`.
+The release always goes to the press target, wherever the cursor is.
+
+Wheel events are `InputEventMouseButton` with WHEEL_* indices; they follow the same press/release path (hit-tested,
+bubbled), except that a STOP control does not consume them while `mouse_force_pass_scroll_events` is true (2.4.4).
+
+`_drop_mouse_focus()` sends a synthetic release (device `DEVICE_ID_INTERNAL`: no `gui_input` signal, no script
+`_gui_input`, only C++ `gui_input`) for each held L/R/M button to the old mouse focus, then clears it (`:2752-2774`);
+used when the mouse-focus control is hidden (`:2550-2553`) and on window focus loss (`:760-768`).
+
+`grab_click_focus()` (`:2798-2852`): deferred; if another control holds mouse focus, send it synthetic releases for
+held buttons, switch `mouse_focus` to the grabber and send it synthetic presses (deferred). Used by
+MenuBar/PopupMenu to hand an ongoing press to another control.
+
+#### 2.4.4 Bubbling: `_gui_call_input` and mouse_filter
+
+`_gui_call_input(target, ev)` (`scene/main/viewport.cpp:1740-1783`) walks from `target` up `get_parent_item()`:
+
+| At a Control with effective filter | Action |
+|---|---|
+| STOP | call `_call_gui_input(ev)`; then for pointer events (mouse, screen touch, screen drag) mark handled and stop — except wheel events while `mouse_force_pass_scroll_events` is true, which keep bubbling |
+| PASS | call `_call_gui_input(ev)`; continue to the parent |
+| IGNORE | skip the call; continue to the parent |
+
+The walk also stops when the event was handled (`accept_event()`), when the control left the tree, at a top-level
+item, or at a non-CanvasItem parent. Non-Control CanvasItems in between only transform the event
+(`ev.xformed_by(ci.get_transform())`), so each control receives positions in its own local space. Key/action
+events are never bubbled; they go only to the focus owner (2.4.7). `_gui_call_notification` applies the same walk
+to notifications (`:1785-1812`).
+
+#### 2.4.5 Mouse motion, hover (enter/exit) and cursor shape
+
+Hover (`_update_mouse_over(pos)`, `scene/main/viewport.cpp:3279-3431`), run on every mouse event before `_input`:
+- Records `last_mouse_pos`; resolves embedded sub-windows first (a sub-window under the cursor, including title bar
+  and resize border, takes the hover and the main viewport drops its own) (`:3282-3328`).
+- `over = gui_find_control(pos)`. If `over` changed (or nothing is over but a chain exists): build the new chain from
+  `over` upward over non-IGNORE controls, stopping at the first control already in the old chain (common ancestor),
+  at a STOP control (inclusive) or at a top-level item (`:3335-3365`).
+- `_drop_mouse_over(common_ancestor)` (`:3446-3487`): cancels the tooltip, sends `MOUSE_EXIT_SELF` to the old `over`,
+  then `MOUSE_EXIT` + `mouse_exited` to old-chain entries below the common ancestor, **innermost first**.
+- Then `MOUSE_ENTER` + `mouse_entered` to new entries **outermost first**, then `MOUSE_ENTER_SELF` to `over`
+  (`:3374-3399`).
+- If `over` is a SubViewportContainer, recurse into its SubViewports with transformed coordinates (`:3402-3430`).
+- Result: a parent with PASS children stays entered while the cursor moves among them (no exit/enter flicker); a
+  STOP child cuts the chain, so its ancestors exit.
+- Hover is re-evaluated without motion when a mouse filter, `mouse_behavior_recursive` or top-level flag changes
+  (`_gui_update_mouse_over`, `:2594-2698`; triggers at `scene/gui/control.cpp:2569-2573`, `:2624-2626`,
+  `scene/main/viewport.cpp:2590-2592`), and when the hovered control is hidden or removed (exits go to the removed
+  subtree, remaining ancestors stay entered) (`:2550-2588`).
+- Leaving the viewport (`notify_mouse_exited` / window mouse exit) drops the whole chain (`:3433-3444`). Leaving does
+  **not** clear mouse focus, so a held scrollbar drag continues outside (`:752-758`).
+
+Motion dispatch (`:2043-2211`):
+- `over = mouse_focus` if a button is held (capture), else the hit-tested control if the mouse is in the viewport.
+- The event is localised (position, relative and velocity through the inverse transform; `global_position` kept)
+  and dispatched with `_gui_call_input` (bubbling, STOP consumes) if `can_process()`.
+- Tooltip timer handling when no button is held (2.4.9).
+- Cursor shape: walk from `over` up parent controls; use `get_cursor_shape(local)` if a button is held or the point
+  is inside the control, else ARROW; stop at the first non-ARROW shape, a STOP control or top-level
+  (`:2153-2175`). While dragging, CAN_DROP / FORBIDDEN override (2.4.8). The shape is applied unless the cursor is
+  over a SubViewportContainer (the inner viewport decides) (`:2206-2210`).
+
+#### 2.4.6 Key focus and focus visibility
+
+- One key-focus owner per base Window across all its viewports: `_gui_control_grab_focus` first makes every viewport
+  of the same base window release focus (`_viewports` group call), then sets `key_focus`, emits
+  `gui_focus_changed(control)`, sends `FOCUS_ENTER`, redraws (`scene/main/viewport.cpp:2714-2744`). Event order on
+  A→B: A `FOCUS_EXIT`/`focus_exited`, `gui_focus_changed(B)`, B `FOCUS_ENTER`/`focus_entered`. Grabbing the current
+  owner again only updates focus visibility, no events (`:2725-2732`).
+- `gui_release_focus()`: clears `key_focus`, sends `FOCUS_EXIT`, redraws (`:3785-3793`); `gui_get_focus_owner()`
+  (`:3795-3798`); `gui_get_hovered_control()` (`:3800-3803`).
+- Focus visibility: `hide_focus` is set when focus comes from a pointer (click focus uses `grab_focus(true)`) or the
+  user clicks empty space; keyboard navigation (`grab_focus()` default false) clears it, and a navigation key that
+  finds no target re-shows it (`:2421-2428`). `Control::has_focus(true)` is false while hidden (`:2720-2722`);
+  controls draw their focus style only if `has_focus(true)` (e.g. `scene/gui/button.cpp:228`), while LineEdit/TextEdit
+  use plain `has_focus()` and always show it. Project setting `gui/common/show_focus_state_on_pointer_event`:
+  0 Never, 1 Text Input Controls (default), 2 Always (`core/config/project_settings.cpp:1820`); 2 disables hiding
+  (`_can_hide_focus_state`, `scene/main/viewport.cpp:571-573`).
+- Hiding the focus owner releases focus (`:2555-2557`); leaving the tree releases it
+  (`scene/gui/control.cpp:4532`); an owner that became invisible is also released lazily on the next key event
+  (`scene/main/viewport.cpp:2309-2311`).
+
+#### 2.4.7 Keyboard / action events in the GUI
+
+For action-type events that are neither mouse button nor motion (keys, joypad, actions)
+(`scene/main/viewport.cpp:2290-2430`):
+1. Drag active and `ui_cancel` just pressed → cancel drag, handled.
+2. `ui_cancel` pressed → cancel tooltip; if a tooltip popup was visible, mark handled and stop.
+3. Deliver to the focus owner only: `key_focus._call_gui_input(ev)` (no bubbling) if `can_process()`. Handled → stop.
+4. Navigation from the focus owner (or, with none, the first visible non-top-level Control child of the viewport),
+   pressed events only. Matching uses `is_action_pressed(action, allow_echo=true, exact_match=true)`: key repeat
+   navigates repeatedly and modifiers must match exactly. Joypad-motion events instead need
+   `Input::is_action_just_pressed_by_event` (one step per stick push).
+
+| Action | Effect |
+|---|---|
+| `ui_focus_next` / `ui_focus_prev` | `find_next_valid_focus()` / `find_prev_valid_focus()` (2.2.14) |
+| `ui_up` / `ui_left` / `ui_right` / `ui_down` | `_get_focus_neighbor(SIDE_TOP/LEFT/RIGHT/BOTTOM)` |
+| `ui_accessibility_drag_and_drop` | keyboard drag from the owner, or drop on it while dragging |
+
+   A found target gets `grab_focus()` (visible focus) and the event is handled. Because step 3 runs first, a control
+   that consumes arrows (LineEdit caret, Slider, Tree) blocks directional navigation.
+5. Unhandled events continue to `shortcut_input` / `unhandled_*` (2.4.1).
+
+Text from IME/virtual keyboard: `push_text_input(text)` calls `_set_text(text, emit)` on the focus owner if it has
+that method (a focused embedded sub-window gets it first) (`:2856-2872`).
+
+#### 2.4.8 Drag and drop state machine
+
+State: `drag_accum`, `drag_attempted`, `dragging` (in the viewport where the drag started); on the section root
+viewport `global_dragging`, `drag_data`, `target_control`; plus `drag_preview_id`, `drag_mouse_over`,
+`drag_successful`, `drag_description` (`scene/main/viewport.h:396-411`).
+
+| From | Trigger | To / effects |
+|---|---|---|
+| Idle | LMB press on a control | Armed: `drag_accum = 0`, `drag_attempted = false` (`scene/main/viewport.cpp:1955-1958`) |
+| Armed | motion with LMB held and `|drag_accum| > drag_threshold` (strict; default 10 → 11 px starts) | walk from `mouse_focus` up parent items calling `get_drag_data(press point in local coords = mpos - accum)`; first non-null wins; stop at a STOP control or top-level (`:2049-2086`). Success → Dragging: `mouse_focus` and mask cleared (**the source never receives the LMB release**), `dragging = true`, `NOTIFICATION_DRAG_BEGIN` to the section tree (`:2060-2064`, `:2088-2091`). Failure → `drag_attempted = true`, no retry until the next press. Returning null after `set_drag_preview` is an error and deletes the preview (`:2066-2071`). Only LMB starts drags. |
+| Idle | `force_drag(data, preview)` | Dragging immediately, no threshold (`:2493-2508`) |
+| Dragging | motion | preview follows the mouse; `drag_mouse_over = target_control` (control under the cursor in the innermost viewport); `_gui_drop(just_check)` walks up calling `can_drop_data(local pos, data)`, stopping at STOP/top-level; cursor CAN_DROP if accepted else FORBIDDEN; over no control the normal cursor (`:2184-2204`, `:1888-1918`) |
+| Dragging | LMB release | drop on `drag_mouse_over` (`:2013-2015`) |
+| Dragging (forced) | LMB press | drop on the pressed control (`:2006-2009`) |
+| Dragging | RMB press, `ui_cancel` just pressed, `gui_cancel_drag()` | cancel (`:1927-1931`, `:2291-2295`, `:3964-3969`) |
+| Drop/cancel | — | `gui_perform_drop_at` (`:2437-2460`): with a target, `drag_successful = _gui_drop(target, pos)` which calls `drop_data` on the first accepting ancestor; else false. Then free the preview, clear `drag_data`, `dragging`, `global_dragging`, description, `drag_mouse_over`, propagate `NOTIFICATION_DRAG_END`, update the cursor. `drag_successful` is set before DRAG_END handlers run. |
+
+- Preview (`_gui_set_drag_preview`, `:2510-2525`): must not be in the tree or have a parent; becomes a top-level child
+  of the source's root control at `last_mouse_pos`, moved to front; excluded from hit testing (`:1880-1885`); freed
+  at drop; freeing it externally is reported as an error (`:2527-2538`).
+- `gui_is_dragging()` reads the section root's `global_dragging` (`:3954-3957`); `gui_get_drag_data()`,
+  `gui_get_drag_description()` (default "Drag-and-drop data") (`:3747-3763`).
+- Drags cross SubViewports and embedded windows through the section root's shared `drag_data`/`target_control`
+  (tests `tests/scene/test_viewport.cpp:1402-1517`).
+
+#### 2.4.9 Tooltips
+
+- Delay: `gui/timers/tooltip_delay_sec` = 0.5 (`core/config/project_settings.cpp:1813`), read once in the Viewport
+  constructor (`scene/main/viewport.cpp:5575`); the timer ignores time scale (`:2145`).
+- Arming (motion, no button held, over a processable control): restart the timer if `over` changed or the cursor
+  moved more than 5 px (squared distance > 25, screen coords) (`:2135-2148`). While a tooltip is visible, motion
+  re-resolves the text at the cursor and closes it if it differs (`:2120-2133`).
+- Text resolution `_gui_get_tooltip` (`:1566-1598`): from the hovered control, `get_tooltip(local pos)`; empty → go to
+  the parent unless the control is STOP or top-level. The control that produced the text is the owner; text is
+  `strip_edges()`d.
+- Show (`:1621-1738`): `owner.make_custom_tooltip(text)`; a hidden custom control suppresses the tooltip; empty text
+  and no custom control → nothing. Otherwise a `PopupPanel` with variation `TooltipPanel` is added as a child of
+  the owner, holding the custom control or a `Label` with variation `TooltipLabel` whose auto-translate mode is
+  `owner.get_tooltip_auto_translate_mode_at(pos)` (`:1661-1672`). Flags: no focus, not a popup (does not close other
+  popups), mouse passthrough; for the default label the cursor entering the panel closes it (`:1671`, `:1676-1679`).
+- Placement: `tooltip_pos + display/mouse_cursor/tooltip_position_offset` (default (10,10), `main/main.cpp:3845`)
+  scaled by the popup base scale; size = content minimum size × scale, `ceil`, clamped to max size. Overflowing the
+  right edge: x = cursor.x − width − offset.x; if that falls left of the visible rect, hug the right edge; left
+  overflow clamps. Same vertically (`:1693-1731`). Shown only if no other popup is active, or the active one is
+  this window (`:1733-1736`).
+- Closing: any mouse button press, gesture, `ui_cancel` (consumed if a tooltip was shown), hover drop, window focus
+  out, viewport exit, owner hidden (`:2011`, `:2246`, `:2297-2306`, `:3453`, `:760-761`, `:669`, `:2565-2566`).
+  `Viewport::show_tooltip(control)` (C++) shows immediately at the control centre (`:1604-1615`).
+- Incidental: tooltips as Window/PopupPanel/Label nodes. Required: delay, re-arm threshold, text resolution chain,
+  custom tooltip hook, placement and flip rules, theme types `TooltipPanel`/`TooltipLabel`.
+
+#### 2.4.10 Touch, gestures, emulation, sub-windows, mouse warp
+
+- `InputEventScreenTouch` press: hit-test, remember `touch_focus[index]`, dispatch with bubbling (`:2213-2228`);
+  release goes to the remembered control for that finger, then forgets it (`:2229-2241`). `InputEventScreenDrag`
+  goes to the finger's touch focus, else the hit control (`:2262-2288`). `InputEventGesture` (magnify/pan) cancels
+  the tooltip and goes to the hit control (`:2244-2260`).
+- Emulation: `input_devices/pointing/emulate_mouse_from_touch` default true, `emulate_touch_from_mouse` default false
+  (`main/main.cpp:3662-3673`). By default a tap produces both touch and emulated mouse events, so most controls only
+  implement mouse handling.
+- Embedded sub-windows (`gui_embed_subwindows`): an LMB press gives window focus to the topmost sub-window under the
+  cursor (including title bar and resize margins); a click outside all sub-windows removes sub-window focus
+  (`scene/main/viewport.cpp:3062-3146`). While a sub-window is focused **all** events go to it (`:3200-3207`); with
+  none focused, mouse events over a NO_FOCUS, non-passthrough sub-window go to that window (`:3178-3197`).
+- `Viewport::warp_mouse(pos)` maps viewport → screen via the screen transform and calls `Input::warp_mouse`
+  (`:1502-1507`); `get_mouse_position()` (`:1483-1500`).
+- Physical vs logical keys: built-in actions use logical keycodes (`create_reference(key, physical=false)`,
+  `core/input/input_event.h:201`); matching in 2.6.2.
+
+#### 2.4.11 Oracles — `tests/scene/test_viewport.cpp`
+
+Fixture (`tests/scene/test_viewport.cpp:166-249`): root children A(0,0 30x30), B(10,10 30x30){Node2D C{D(10,10
+30x30)}}, E(10,100 10x10){Node F{G(10,100 10x10)}}, H(10,120 10x10){I(2,0 10x10){J(2,0 10x10)}}; all FOCUS_CLICK;
+points on_a (5,5), on_b (15,15), on_d (25,25), on_e/on_g (15,105), on_i (13,125), on_j (15,125), background
+(500,500), outside (−1,−1). Helper controls record enter/exit state and flag duplicate/out-of-order notifications;
+`DragStart` returns drag data "Drag Data"; `DragTarget` accepts it only in its left half (`:51-163`).
+
+| SUBCASE group | Line | Checks |
+|---|---|---|
+| GuiFindControl basic | `:255` | a→A, b→B, d→D (through Node2D), e→G (Node F makes G a separate, later root), background → null |
+| invisible | `:264` | hidden D → B; hidden B → A |
+| CanvasItem parent transform | `:273` | Node2D C at (50,50) as a root child: (65,65) → D |
+| clip_contents | `:280` | without clip (45,45) → D; with B clipping → null |
+| top-level | `:288` | top-level D ignores Node2D/B transform: (45,45) → null, (15,15) → D |
+| null event | `:296` | `push_input(null)` errors without crashing |
+| click focus | `:304-433` | LMB focuses; background click keeps focus; RMB pressed while LMB held does not steal; LMB steals when RMB was first pressed on background; IGNORE on D → click goes to B; RMB never focuses; FOCUS_NONE gets no focus; `gui_focus_changed` only on change |
+| focus propagation | `:434-467` | FOCUS_NONE+PASS child passes click focus to parent B through Node2D; root control stops; top-level CanvasItem stops |
+| process mode | `:469` | PROCESS_MODE_DISABLED control receives no button events |
+| hover | `:488-1127` | over/over_self tracking; `mouse_behavior_recursive` combinations (`:519`); PASS chain through Node2D (B entered with D) but not through a plain Node (E not entered with G) (`:558`); parent↔child moves emit no extra signals on the parent (`:610`); top-level, STOP, IGNORE cut the chain (`:669`, `:739`, `:778`); changing top-level / filter / removing / hiding the hovered control (`:817`, `:895`, `:947`, `:1023`, `:1076`) |
+| window enter/exit | `:1129` | moving outside emits root `mouse_exited`, back in `mouse_entered` |
+| motion process mode | `:1146` | disabled control gets no motion |
+| DnD same viewport | `:1165-1260` | 10 px: no drag, 11 px: drag; CAN_DROP over D's left half, FORBIDDEN over A or D's right half; release on D → success and data; background/outside → unsuccessful; MMB never drags |
+| DnD propagation | `:1262-1369` | grab and drop propagate to parent Controls through PASS; stopped by top-level and by non-CanvasItem |
+| force drag | `:1371` | `force_drag` starts without motion; MMB does not drop; LMB press drops (success); RMB cancels |
+| DnD across viewports | `:1402-1517` | SubViewport / embedded Window as source and target |
+| cursor shape | `:1520` | Control inside a SubViewport decides the cursor (FORBIDDEN), not the SubViewportContainer |
+
+No Viewport tests cover tooltips (FIXME at `:486`), key navigation via the Viewport (covered through
+`SEND_GUI_ACTION` in `tests/scene/test_control.cpp:205`), touch routing, wheel force-pass or grab_click_focus.
+
+### 2.5 Built-in `ui_*` actions
+
+Defined in `InputMap::get_builtins()` (`core/input/input_map.cpp:452-884`). At runtime every builtin (keys **and**
+joypad events) becomes the project-setting default `input/<name>` (`core/config/project_settings.cpp:1648-1669`),
+loaded by `InputMap::load_from_project_settings()` (`main/main.cpp:2360`); `load_default()` (editor) keeps only key
+events (`core/input/input_map.cpp:930-948`). An entry `name.macos` replaces `name` on platforms with that feature
+(`core/input/input_map.cpp:886-928`). "Ctrl/Cmd" = `KeyModifierMask::CMD_OR_CTRL`, which sets
+`command_or_control_autoremap` → Meta on macOS/iOS (and web on Apple devices), Ctrl elsewhere
+(`core/input/input_event.cpp:547-552`, `core/os/os.cpp:59-66`). All key events are logical keycodes. Display names
+are in `_builtin_action_display_names` (ends at `core/input/input_map.cpp:436`).
+
+| Action | Default events (all platforms) | macOS override | Consumed by |
+|---|---|---|---|
+| `ui_accept` | Enter, KP Enter, Space (`:459-462`) | | BaseButton, ItemList, Tree, PopupMenu, MenuBar, LineEdit, TextEdit, GraphNode, ColorPicker, FoldableContainer |
+| `ui_select` | Joy Y, Space (`:465-467`) | | ItemList, Tree |
+| `ui_cancel` | Escape (`:470-471`) | | Viewport (cancel drag/tooltip), Popup (close), LineEdit, TextEdit, CodeEdit, SpinBox, ItemList, GraphNode, ColorPicker |
+| `ui_close_dialog` | Escape (`:474-475`) | Cmd+W, Escape (`:478-480`) | AcceptDialog |
+| `ui_focus_next` | Tab (`:483-484`) | | Viewport focus navigation |
+| `ui_focus_prev` | Shift+Tab (`:487-488`) | | Viewport focus navigation |
+| `ui_left` | Left, Joy D-pad Left, Joy left-stick X −1.0 (`:491-494`) | | Viewport neighbour nav; ItemList, Tree, TabBar, MenuBar, PopupMenu, Slider, ScrollBar, SplitContainer, LineEdit, CodeEdit, RichTextLabel, GraphNode, ColorPicker |
+| `ui_right` | Right, D-pad Right, left-stick X +1.0 (`:497-500`) | | same as `ui_left` |
+| `ui_up` | Up, D-pad Up, left-stick Y −1.0 (`:503-506`) | | same minus TabBar/MenuBar |
+| `ui_down` | Down, D-pad Down, left-stick Y +1.0 (`:509-512`) | | same minus TabBar/MenuBar |
+| `ui_page_up` / `ui_page_down` | PageUp / PageDown (`:515-520`) | | ItemList, Tree, CodeEdit, RichTextLabel |
+| `ui_home` / `ui_end` | Home / End (`:523-528`) | | ScrollBar, Slider, RichTextLabel |
+| `ui_accessibility_drag_and_drop` | none (`:530-531`) | | Viewport keyboard DnD |
+| `ui_cut` | Ctrl/Cmd+X, Shift+Delete (`:536-538`) | | LineEdit, TextEdit, GraphEdit |
+| `ui_copy` | Ctrl/Cmd+C, Ctrl/Cmd+Insert (`:541-543`) | | LineEdit, TextEdit, RichTextLabel, GraphEdit |
+| `ui_focus_mode` | Ctrl+M (literal Ctrl) (`:546-547`) | | TextEdit (Tab moves focus toggle) |
+| `ui_paste` | Ctrl/Cmd+V, Shift+Insert (`:550-552`) | | LineEdit, TextEdit, GraphEdit |
+| `ui_undo` | Ctrl/Cmd+Z (`:555-556`) | | LineEdit, TextEdit |
+| `ui_redo` | Ctrl/Cmd+Shift+Z, Ctrl/Cmd+Y (`:559-561`) | | LineEdit, TextEdit |
+| `ui_text_completion_query` | Ctrl+Space (`:565-566`) | | CodeEdit |
+| `ui_text_completion_accept` | Tab, Enter, KP Enter (`:569-572`) | | CodeEdit |
+| `ui_text_completion_replace` | Shift+Tab, Shift+Enter, Shift+KP Enter (`:575-578`) | | CodeEdit |
+| `ui_text_newline` | Enter, KP Enter, Shift+Enter, Shift+KP Enter (`:582-586`) | | TextEdit |
+| `ui_text_newline_blank` | Ctrl/Cmd+Enter, Ctrl/Cmd+KP Enter (`:589-591`) | | TextEdit |
+| `ui_text_newline_above` | Ctrl/Cmd+Shift+Enter, Ctrl/Cmd+Shift+KP Enter (`:594-596`) | | TextEdit |
+| `ui_text_indent` / `ui_text_dedent` | Tab / Shift+Tab (`:600-605`) | | TextEdit, CodeEdit |
+| `ui_text_backspace` | Backspace, Shift+Backspace (`:609-611`) | | LineEdit, TextEdit |
+| `ui_text_backspace_word` | Ctrl/Cmd+Backspace (`:614-615`) | Alt+Backspace (`:618-619`) | LineEdit, TextEdit |
+| `ui_text_backspace_all_to_left` | none (`:622`) | Cmd+Backspace (`:625-626`) | LineEdit, TextEdit |
+| `ui_text_delete` | Delete (`:629-630`) | | LineEdit, TextEdit |
+| `ui_text_delete_word` | Ctrl/Cmd+Delete (`:633-634`) | Alt+Delete (`:637-638`) | LineEdit, TextEdit |
+| `ui_text_delete_all_to_right` | none (`:641`) | Cmd+Delete (`:644-645`) | LineEdit, TextEdit |
+| `ui_text_caret_left` / `_right` | Left / Right (`:650-663`) | | LineEdit, TextEdit |
+| `ui_text_caret_word_left` / `_right` | Ctrl/Cmd+Left / Right (`:654-667`) | Alt+Left / Alt+Right (`:658-671`) | LineEdit, TextEdit |
+| `ui_text_caret_up` / `_down` | Up / Down (`:676-681`) | | TextEdit |
+| `ui_text_caret_line_start` | Home (`:686-687`) | Ctrl+A, Cmd+Left, Home (`:690-693`) | LineEdit, TextEdit |
+| `ui_text_caret_line_end` | End (`:696-697`) | Ctrl+E, Cmd+Right, End (`:700-703`) | LineEdit, TextEdit |
+| `ui_text_caret_page_up` / `_down` | PageUp / PageDown (`:708-713`) | | TextEdit |
+| `ui_text_caret_document_start` | Ctrl/Cmd+Home (`:718-719`) | Cmd+Up, Cmd+Home (`:722-724`) | LineEdit, TextEdit |
+| `ui_text_caret_document_end` | Ctrl/Cmd+End (`:727-728`) | Cmd+Down, Cmd+End (`:731-733`) | LineEdit, TextEdit |
+| `ui_text_caret_add_below` | Ctrl/Cmd+Shift+Down (`:738-739`) | Cmd+Shift+L (`:742-743`) | TextEdit |
+| `ui_text_caret_add_above` | Ctrl/Cmd+Shift+Up (`:746-747`) | Cmd+Shift+O (`:750-751`) | TextEdit |
+| `ui_text_scroll_up` / `_down` | Ctrl/Cmd+Up / Down (`:756-765`) | Cmd+Alt+Up / Down (`:760-769`) | TextEdit |
+| `ui_text_select_all` | Ctrl/Cmd+A (`:774-775`) | | LineEdit, TextEdit |
+| `ui_text_select_word_under_caret` | Alt+G (`:778-779`) | Ctrl+Cmd+G (`:782-783`) | TextEdit |
+| `ui_text_add_selection_for_next_occurrence` | Ctrl/Cmd+D (`:786-787`) | | TextEdit |
+| `ui_text_skip_selection_for_next_occurrence` | Ctrl/Cmd+Alt+D (`:790-791`) | | TextEdit |
+| `ui_text_clear_carets_and_selection` | Escape (`:794-795`) | | TextEdit |
+| `ui_text_toggle_insert_mode` | Insert (`:798-799`) | | LineEdit, TextEdit |
+| `ui_menu` | Menu key (`:802-803`) | | LineEdit, TextEdit, ItemList, Tree, RichTextLabel (context menu) |
+| `ui_text_submit` | Enter, KP Enter (`:806-808`) | | LineEdit, TextEdit |
+| `ui_unicode_start` | Ctrl+Shift+U (`:811-812`) | | LineEdit, TextEdit |
+| `ui_graph_duplicate` | Ctrl/Cmd+D (`:817-818`) | | GraphEdit |
+| `ui_graph_delete` | Delete (`:821-822`) | | GraphEdit |
+| `ui_graph_follow_left` / `_right` | Ctrl/Cmd+Left / Right (`:825-834`) | Alt+Left / Right (`:829-838`) | GraphEdit |
+| `ui_filedialog_delete` | Delete (`:842-843`) | | FileDialog |
+| `ui_filedialog_up_one_level` | Backspace (`:846-847`) | | FileDialog |
+| `ui_filedialog_refresh` | F5 (`:850-851`) | | FileDialog |
+| `ui_filedialog_show_hidden` | H (`:854-855`) | | FileDialog |
+| `ui_filedialog_find` | Ctrl/Cmd+F (`:858-859`) | | FileDialog |
+| `ui_filedialog_focus_path` | Ctrl/Cmd+L (`:864-865`) | Cmd+G, Cmd+L (`:869-871`) | FileDialog |
+| `ui_swap_input_direction` | Ctrl/Cmd+` (QUOTELEFT) (`:874-875`) | | LineEdit, TextEdit |
+| `ui_colorpicker_delete_preset` | Joy X, Delete (`:879-881`) | | ColorPicker |
+
+Consumer lists come from a grep of `"ui_<name>"` literals in `scene/gui/*.cpp` and `scene/main/*.cpp` (text-edit and
+dialog actions listed by owning widget); each widget section gives the exact handling. Required for luna: the action
+names, default bindings including the macOS overrides and CMD_OR_CTRL remap, echo/exact-match rules (2.4.7), and
+the rule that widgets see actions only through the focus owner before navigation runs.
+
+### 2.6 Shortcut, InputEventShortcut and key matching
+
+#### 2.6.1 Shortcut
+
+Role: `Resource` (`core/input/shortcut.h:36`) holding an `events` Array of InputEvents.
+
 **Coverage reference — Godot `Shortcut`** (declared `core/input/shortcut.h:36` (`: Resource`); binds `core/input/shortcut.cpp:113`; reference `doc/classes/Shortcut.xml`). A shortcut for binding input.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `shortcut.cpp` |
@@ -941,6 +1310,61 @@ Operations (Godot methods, 38): `find_world_2d() const`, `find_world_3d() const`
 | `events` | Array | `[]` | 122 |
 
 Operations (Godot methods, 3): `get_as_text() const`, `has_valid_event() const`, `matches_event(event) const`.
+
+- `set_events(arr)`: error if any element is an `InputEventShortcut`; stores and emits `changed`
+  (`core/input/shortcut.cpp:35-43`).
+- `matches_event(ev)`: true if `ev` is an `InputEventShortcut` whose `shortcut` is this resource; else true if any
+  stored event `is_match(ev)` with the default `exact_match = true`, i.e. modifiers must be identical
+  (`core/input/shortcut.cpp:57-76`; default at `core/input/input_event.h:88`).
+- `get_as_text()`: `as_text()` of the first valid event, else `"None"` (`core/input/shortcut.cpp:78-88`);
+  `has_valid_event()` (`:101-111`); `make_from_action(name)` (C++) wraps an `InputEventAction` (`:90-99`).
+- Consumers: BaseButton presses from `shortcut_input` when not disabled, visible in tree, the event is pressed and not
+  echo, and `matches_event` (`scene/gui/base_button.cpp:474`); `shortcut_in_tooltip` appends the shortcut text to the
+  tooltip (`scene/gui/base_button.cpp:158`, `:514`). PopupMenu/MenuBar items use the same matching (their sections).
+  Routing and `shortcut_context` filtering: 2.4.1 step 6, 2.2.12.
+- Event: `changed` (Resource) on `set_events` only; mutating an event inside the array emits nothing from Shortcut.
+
+#### 2.6.2 InputEventShortcut and key matching
+
+- `InputEventShortcut` carries a `shortcut` and is always pressed (`core/input/input_event.cpp:1922-1952`); it is
+  routed only through `shortcut_input` (`scene/main/viewport.cpp:3583-3586`) and lets code trigger shortcut handlers
+  programmatically.
+- `InputEventKey::is_match(ev, exact)` (`core/input/input_event.cpp:608-627`): reference with only a `key_label` →
+  compare labels; else with a logical `keycode` → compare keycodes; else compare `physical_keycode` (and `location`
+  if specified). With `exact`, modifier masks must be equal.
+- `InputEventKey::action_match` (`:564-605`), used for actions: same key selection; for pressed events the event's
+  modifiers must include the action's (extra modifiers allowed) unless `exact_match`, which requires equality.
+  Strength 1/0.
+- `is_action_pressed(action, allow_echo, exact)` (`core/input/input_event.cpp:54-58`); Viewport navigation uses
+  `allow_echo=true, exact=true` (2.4.7).
+
+#### 2.6.3 Oracles
+
+| Test | Line | Checks |
+|---|---|---|
+| `[Shortcut] Empty shortcut should have no valid events...` | `tests/core/input/test_shortcut.cpp:42` | no valid events, text "None" |
+| `Setting and getting an event` / `'set_events_list'` | `:49`, `:75` | round-trip |
+| `'matches_event'` | `:104` | Enter matches its copy; Escape and an empty key do not |
+| `'get_as_text'` | `:139` | text of the first event |
+| `Event validity` / `Equal arrays` | `:159`, `:185` | `has_valid_event` with null/valid entries; array equality |
+| `[InputEventKey] Keys are correctly matched based on action` | `tests/core/input/test_input_event_key.cpp:235` | keycode match, physical fallback when keycode is NONE, pressed/strength out-params, exact modifier match |
+| `[IsMatch] Keys are correctly matched` | `:301` | physical-only reference, exact modifiers, keycode reference |
+| `[InputEvent][SceneTree] Test methods that interact with the InputMap` | `tests/core/input/test_input_event.cpp:77` | joypad motion with deadzone 0.5: value 0.8 → strength 0.6, raw 0.8, pressed |
+| `[InputEvent] Test xformed_by` | `:100` | event transform used for GUI localisation |
+
+No test enumerates the built-in `ui_*` table; luna should snapshot-test its builtin map against 2.5.
+
+### 2.7 Incidental vs required (whole section)
+
+| Godot mechanism | Incidental (luna may differ) | Required observable behaviour |
+|---|---|---|
+| Control as a CanvasItem node subclass with virtual overrides | class hierarchy, `_notification` switch, GDVIRTUAL hooks | per-widget hooks for min size, max size, has_point, cursor shape, tooltip text/custom tooltip, drag/can-drop/drop, gui input; forwarding callables take precedence over the hooks (2.2.11) |
+| Layout through signals between nodes (`minimum_size_changed` → Container) and `call_deferred` | the signal wiring, Godot's deferred-call queue | min-size changes visible after one flush and bubbling level by level; at most one sort per container per flush; `pre_sort_children` then `sort_children`; anchors/offsets/grow/min/max math of 2.2.2 exactly |
+| `ThemeOwner` objects and per-control lookup caches | storage of caches, owner pointers | lookup precedence (override → owner chain themes → global contexts → fallback), type-variation chains, THEME_CHANGED triggers and the cached-theme-item refresh before draw |
+| GUI state on the Viewport node; roots list sorted by tree order | where state lives, list structure | hit-test order (topmost root first, children before parent, last child first), clip and IGNORE rules, capture, bubbling with STOP/PASS/IGNORE and wheel force-pass, hover chain and enter/exit ordering, one focus owner per window, focus visibility rules, DnD state machine, tooltip timing/placement |
+| Tooltips and drag previews as nodes added to the tree | node-based popups | tooltip content/variations, passthrough, no-focus, flip rules; preview follows cursor, never hit, freed at drop end |
+| `InputMap` project-setting defaults, `.macos` suffix overrides | storage format | the action names, default bindings, CMD_OR_CTRL remap, echo/exact matching for navigation |
+| `_input` / `shortcut_input` / `unhandled_*` groups on arbitrary nodes | node groups, reverse tree order iteration | stage order: hover → (sub-window) → raw input → GUI → shortcut (context-filtered, contextless last) → unhandled key → unhandled; each stage stops once handled |
 
 ## 3. Containers
 
@@ -956,6 +1380,8 @@ All containers derive from `Container` (`mouse_filter = PASS`, `propagate_maximu
   - Size flag values: `SHRINK_BEGIN=0, FILL=1, EXPAND=2, SHRINK_CENTER=4, SHRINK_END=8, EXPAND_FILL=3` (`scene/gui/control.h:78-86`); a new Control has `FILL` on both axes (`scene/gui/control.h:273-274`).
 - **Rects are physical.** The rect passed to `fit_child_in_rect` is in the container's local, left-origin coordinates even in RTL: `set_rect` stores offsets mirrored (`x' = parent_w - x - w`, `scene/gui/control.cpp:936-948`) and `_size_changed` mirrors them back (`scene/gui/control.cpp:2201-2203`). Consequence: a container that does not re-sort on `NOTIFICATION_LAYOUT_DIRECTION_CHANGED` leaves children at their *mirrored* position after an RTL switch (see the CenterContainer oracle at `tests/scene/test_center_container.cpp:92-97`).
 - **Maximum/desired sizes (new in 4.7).** `get_bound_minimum_size()` = combined min clamped per axis to the combined max when that is `>= 0` (`scene/gui/control.cpp:2150-2163`). `get_bound_desired_size()` = desired-size cache, raised to combined min, clamped to combined max (`scene/gui/control.cpp:2023-2038`). A child's combined max includes the parent's "inner" max (`get_inner_combined_maximum_size()`) pushed down by `set_parent_maximum_size_cache` / `update_maximum_size` (`scene/gui/control.cpp:1733-1750`, `:1868-1875`, `:2065-2079`). With no max sizes anywhere all of this reduces to Godot 4.3-era behaviour: bound min = combined min, desired = min.
+- **Events common to all containers**: none of Box/Center/Margin/Panel/AspectRatio/Grid/Flow emits an event of its own; the only events are Container's `pre_sort_children` / `sort_children` (each layout pass, deferred via `queue_sort`, once per frame at most) and Control's `minimum_size_changed` / `resized`. Several setters below re-layout *synchronously* (`_resort()` called directly) instead of queueing; this is observable only in that child rects are valid right after the call — a port may queue instead as long as rects are correct by the next frame/query.
+- **Incidental vs required**: the H/V subclass pairs (`HBoxContainer`, `VFlowContainer`, `HSplitContainer`, ...) are Godot class structure — one layout algorithm with an orientation flag plus a per-class theme type is the requirement (each subclass has its own theme type name, so theme lookups for `HBoxContainer` differ from `BoxContainer`). The layout arithmetic (integer truncation, `ceil`, `floor`, remainder pixels) is the requirement: oracles compare exact pixel rects.
 - **Overflow**: a container whose min size grows beyond its rect is enlarged by `Control::_size_changed` (min-size clamp with grow direction, `scene/gui/control.cpp:2172-2190`), which is why oracles show the container itself resizing (e.g. `tests/scene/test_center_container.cpp:63-68`).
 
 ### 3.1 BoxContainer, HBoxContainer, VBoxContainer
@@ -3599,28 +4025,38 @@ Hover: the subwindow under the mouse (rect grown by title + resize margin) block
 - `tests/scene/test_viewport.cpp:1425-1438` setup + `:1470-1482` "Drag to embedded Window" and `:1484-1496` "Drag from embedded Window": embedded Window at (50,200) size 100×100 (default title bar), DragStart at window-local (10,10) → screen (65,215); drag across the embedder boundary works both ways, cursor `CURSOR_CAN_DROP` over the target, drop delivered.
 - No tests for stacking, focus transfer, drag/resize/close state machine.
 
-### 6.A Coverage reference blocks
+### 6.3 Popup
 
-**Coverage reference — Godot `SubViewport`** (declared `scene/main/viewport.h:900` (`: Viewport`); binds `scene/main/viewport.cpp:5774`; reference `doc/classes/SubViewport.xml`). An interface to a game world that doesn't create a window or draw to the screen directly.
-
-| Configurable aspect (Godot property) | Type | Default | Bound at `viewport.cpp` |
-|---|---|---|---|
-| `render_target_clear_mode` | SubViewport.ClearMode | `0` | 5798 |
-| `render_target_update_mode` | SubViewport.UpdateMode | `2` | 5799 |
-| `size` | Vector2i | `Vector2i(512, 512)` | 5793 |
-| `size_2d_override` | Vector2i | `Vector2i(0, 0)` | 5794 |
-| `size_2d_override_stretch` | bool | `false` | 5795 |
-| `view_count` | int | `1` | 5796 |
-
-Enumerated options:
-- `ClearMode`: `CLEAR_MODE_ALWAYS`=0, `CLEAR_MODE_NEVER`=1, `CLEAR_MODE_ONCE`=2
-- `UpdateMode`: `UPDATE_DISABLED`=0, `UPDATE_ONCE`=1, `UPDATE_WHEN_VISIBLE`=2, `UPDATE_WHEN_PARENT_VISIBLE`=3, `UPDATE_ALWAYS`=4
+Role: `Popup : Window` — a transient, borderless, auto-closing overlay (`scene/gui/popup.h:38`). Constructor defaults: `wrap_controls`, hidden, `transient`, flags BORDERLESS, RESIZE_DISABLED, MINIMIZE/MAXIMIZE_DISABLED, POPUP, POPUP_WM_HINT (`scene/gui/popup.cpp:220-230`). No child nodes.
 
 **Coverage reference — Godot `Popup`** (declared `scene/gui/popup.h:38` (`: Window`); binds `scene/gui/popup.cpp:216`; reference `doc/classes/Popup.xml`). Base class for contextual windows and panels with fixed position.
 
 Overridden inherited defaults: `borderless` = `true`, `maximize_disabled` = `true`, `minimize_disabled` = `true`, `popup_window` = `true`, `popup_wm_hint` = `true`, `transient` = `true`, `unresizable` = `true`, `visible` = `false`, `wrap_controls` = `true`.
 
 Events (Godot signals; see the prose for firing rules): `popup_hide()` (popup.cpp:217).
+
+**Close reasons** (`get_hide_reason()`): NONE, CANCELED (Escape, programmatic hide), UNFOCUSED (outside click, window close request, app focus loss) (`scene/gui/popup.h:46-52`, `:71`). Reset to NONE on show; still NONE when hidden → CANCELED (`scene/gui/popup.cpp:83-94`).
+
+**Auto-close triggers (required)** — all go through `_close_pressed()`, which clears `popped_up`, disconnects parent listeners and **defers** `hide()` (`scene/gui/popup.cpp:134-140`); the popup disappears at the end of the frame and `popup_hide` fires then:
+
+| Trigger | Condition | Reason | Cite |
+|---|---|---|---|
+| `ui_cancel` pressed (exact match, no echo) delivered to the popup window | FLAG_POPUP | CANCELED | `popup.cpp:44-50` |
+| Any visible ancestor window emits `focus_entered` (embedded only; the popup connects to every visible ancestor on show) | `popped_up && FLAG_POPUP` | UNFOCUSED | `popup.cpp:52-66`, `:125-132` |
+| `NOTIFICATION_WM_CLOSE_REQUEST` (native WMs close popups on outside click this way) | always | UNFOCUSED | `popup.cpp:105-112` |
+| `NOTIFICATION_APPLICATION_FOCUS_OUT` | FLAG_POPUP | UNFOCUSED | `popup.cpp:114-121` |
+
+Embedded outside-click works because a click outside every subwindow calls `_sub_window_grab_focus(null)` → the embedder window gets FOCUS_IN → `focus_entered` → `_parent_focused` (`scene/main/viewport.cpp:3143-3146`, `:421-434`). A click on a different subwindow focuses it; if it is an ancestor of the popup the popup closes.
+
+**Placement** `_popup_adjust_rect()` (`scene/gui/popup.cpp:160-214`): parent rect = `get_usable_parent_rect()` (embedder visible rect, or the screen's usable rect for native, `scene/main/window.cpp:2451-2465`); native + self-fitting → unchanged. Else shift left/up so right/bottom fit, clamp left/top to the parent origin, shrink to parent size and to `max_size` if set.
+
+**Event** `popup_hide()` — emitted inside `NOTIFICATION_VISIBILITY_CHANGED` whenever a shown popup becomes hidden, for any reason including programmatic `hide()` (`scene/gui/popup.cpp:88-93`). Order on hide: `popup_hide` → `visibility_changed`.
+
+Oracles: none.
+
+### 6.4 PopupPanel
+
+Role: `PopupPanel : Popup` — popup whose children are laid out inside a `panel` stylebox, with room for the stylebox shadow (`scene/gui/popup.h:77`). Creates an internal full-rect `Panel` that draws the stylebox (`scene/gui/popup.cpp:435-447`); flags TRANSPARENT. Incidental: the internal Panel. Required: stylebox behind content with shadow room, children sized to the content rect, shadow click closes.
 
 **Coverage reference — Godot `PopupPanel`** (declared `scene/gui/popup.h:77` (`: Popup`); binds `scene/gui/popup.cpp:431`; reference `doc/classes/PopupPanel.xml`). A popup with a panel background.
 
@@ -3631,6 +4067,20 @@ Overridden inherited defaults: `canvas_item_default_texture_filter` = `4`, `canv
 | `panel` | stylebox | 744: `make_flat_stylebox(style_normal_color)` | 432 |
 
 Default-theme type variations based on this type: `TooltipPanel` (`default_theme.cpp:1189`).
+
+- **Min size** (`scene/gui/popup.cpp:274-296`): max of non-top-level Control children's bound min sizes + shadow extents + `panel.get_minimum_size()`.
+- **Child layout** `_update_child_rects` (`:350-372`): each non-top-level Control child: position = `panel.offset + shadow start` (RTL uses the right shadow), size = `window_size / content_scale_factor − panel.min_size − shadow extents`. Runs on theme, size and visibility change.
+- **Shadow room** `_update_shadow_offsets` (`:319-348`): only when transparency is available or embedded, the stylebox is StyleBoxFlat with `shadow_size s > 0`: offsets left `max(0, s − off.x)`, top `max(0, s − off.y)`, right `min(0, −s − off.x)`, bottom `min(0, −s − off.y)` (x mirrored in RTL). `_popup_adjust_rect` grows/shifts the window by those offsets × content scale so the *panel* lands on the requested rect (`:298-317`); the original rect is restored on hide (`:397-414`).
+- **Shadow click**: LMB press inside the window but outside the panel closes (`:250-272`).
+- Default `panel` = flat `style_normal_color` (`scene/theme/default_theme.cpp:744`); variation `TooltipPanel` (`:1189-1190`).
+
+Oracles: none.
+
+### 6.5 PopupMenu
+
+Role: `PopupMenu : Popup` — vertical list of actionable items (plain, check, radio, multistate, separator, submenu) with shortcuts, keyboard/gamepad navigation, type-to-search, optional fuzzy search bar, scrolling and cascading submenus; optionally backed by an OS menu (`scene/gui/popup_menu.h:46`).
+
+Internal tree (incidental): `PanelContainer` → `VBoxContainer` → [`LineEdit search_bar` (hidden, clear button, placeholder "Search", keeps editing on submit), `ScrollContainer` (empty panel style) → `PopupMenuItems` (draws items, `FOCUS_ALL`)], plus one-shot `submenu_timer` (wait = `submenu_popup_delay`) and `close_suspended_timer` (0.5 s) (`scene/gui/popup_menu.cpp:3779-3842`). `PopupMenuItems::gui_input` swallows `ui_up`/`ui_down` so focus navigation doesn't jump to the search bar (`:3769-3775`); its tooltip = hovered item's tooltip (`:3845-3851`). Flags TRANSPARENT (`:3778`).
 
 **Coverage reference — Godot `PopupMenu`** (declared `scene/gui/popup_menu.h:46` (`: Popup`); binds `scene/gui/popup_menu.cpp:3399`; reference `doc/classes/PopupMenu.xml`). A modal window used to display a list of options.
 
@@ -3704,6 +4154,198 @@ Events (Godot signals; see the prose for firing rules): `id_focused(id: int)` (p
 
 Operations (Godot methods, 74): `activate_item_by_event(event, for_global_only)`, `add_check_item(label, id, accel)`, `add_check_shortcut(shortcut, id, global)`, `add_icon_check_item(texture, label, id, accel)`, `add_icon_check_shortcut(texture, shortcut, id, global)`, `add_icon_item(texture, label, id, accel)`, `add_icon_radio_check_item(texture, label, id, accel)`, `add_icon_radio_check_shortcut(texture, shortcut, id, global)`, `add_icon_shortcut(texture, shortcut, id, global, allow_echo)`, `add_item(label, id, accel)`, `add_multistate_item(label, max_states, default_state, id, accel)`, `add_radio_check_item(label, id, accel)`, `add_radio_check_shortcut(shortcut, id, global)`, `add_separator(label, id)`, `add_shortcut(shortcut, id, global, allow_echo)`, `add_submenu_item(label, submenu, id)`, `add_submenu_node_item(label, submenu, id)`, `clear(free_submenus)`, `get_focused_item() const`, `get_item_accelerator(index) const`, `get_item_auto_translate_mode(index) const`, `get_item_icon(index) const`, `get_item_icon_max_width(index) const`, `get_item_icon_modulate(index) const`, `get_item_id(index) const`, `get_item_indent(index) const`, `get_item_index(id) const`, `get_item_language(index) const`, `get_item_metadata(index) const`, `get_item_multistate(index) const`, `get_item_multistate_max(index) const`, `get_item_shortcut(index) const`, `get_item_submenu(index) const`, `get_item_submenu_node(index) const`, `get_item_text(index) const`, `get_item_text_direction(index) const`, `get_item_tooltip(index) const`, `is_item_checkable(index) const`, `is_item_checked(index) const`, `is_item_disabled(index) const`, `is_item_radio_checkable(index) const`, `is_item_separator(index) const`, `is_item_shortcut_disabled(index) const`, `is_native_menu() const`, `is_system_menu() const`, `remove_item(index)`, `scroll_to_item(index)`, `set_focused_item(index)`, `set_item_accelerator(index, accel)`, `set_item_as_checkable(index, enable)`, `set_item_as_radio_checkable(index, enable)`, `set_item_as_separator(index, enable)`, `set_item_auto_translate_mode(index, mode)`, `set_item_checked(index, checked)`, `set_item_disabled(index, disabled)`, `set_item_icon(index, icon)`, `set_item_icon_max_width(index, width)`, `set_item_icon_modulate(index, modulate)`, `set_item_id(index, id)`, `set_item_indent(index, indent)`, `set_item_index(index, target_index)`, `set_item_language(index, language)`, `set_item_metadata(index, metadata)`, `set_item_multistate(index, state)`, `set_item_multistate_max(index, max_states)`, `set_item_shortcut(index, shortcut, global)`, `set_item_shortcut_disabled(index, disabled)`, `set_item_submenu(index, submenu)`, `set_item_submenu_node(index, submenu)`, `set_item_text(index, text)`, `set_item_text_direction(index, direction)`, `set_item_tooltip(index, tooltip)`, `toggle_item_checked(index)`, `toggle_item_multistate(index)`.
 
+#### 6.5.1 Item model
+
+Per item (`scene/gui/popup_menu.h:53-104`): `text`/`xl_text`, `icon`, `icon_max_width` (0 = none), `icon_modulate` (white), `checkable_type` NONE/CHECK_BOX/RADIO_BUTTON, `checked`, `max_states`/`state`, `separator`, `disabled`, `id`, `metadata`, `submenu`, `tooltip`, `accel` (Key|modifiers), `shortcut` + `shortcut_is_global` + `shortcut_is_disabled` + `allow_echo`, `indent`, `language`, `text_direction`, `auto_translate_mode`, `visible` (search-filter state).
+
+Rules:
+- `add_*` with `id = -1` → id = item count before insertion (`scene/gui/popup_menu.cpp:1733`, `:1913`); separators keep the given id (default −1) (`:3144-3161`); `set_item_count(n)` new items get `id = index` (`:2952`).
+- Setters accept negative indices counted from the end (`p_idx += count`); getters do not (error) (`:2149-2152` vs `:2485-2488`).
+- `get_item_index(id)` = first item with that id, −1 if none (`:2560-2568`). Activation id = `id >= 0 ? id : index` (`:3071`).
+- Shortcut items: text = shortcut name; accelerator label = `shortcut.get_as_text()`, else `keycode_get_string(accel)` (`:1909-1917`, `:206-213`).
+- Submenus: `add_submenu_node_item(label, menu)` adds `menu` as child if unparented (error if parented elsewhere) and listens to its `popup_hide` (`:2107-2142`); `add_submenu_item(label, child_name)` (`:2100-2105`); `set_item_submenu_node` (`:2393-2431`). Child menus inherit the parent's `submenu_popup_delay` at enter tree (`:1490-1495`); delay ≤ 0 becomes 0.01 (`:3270-3276`).
+- `clear(free_submenus = true)` removes and frees submenu children (`:3163-3199`).
+- `toggle_item_checked`; `toggle_item_multistate` wraps to 0 at `max_states`, no-op when `max_states <= 0` (`:2470-2483`, `:2864-2883`).
+- **`activate_item` never toggles check state** — handlers do.
+- Setters act only on change; most redraw, request a resize (`child_controls_changed`) and emit `menu_changed` (e.g. `set_item_text`, `:2148-2171`). `set_item_as_separator` only redraws (`:2605-2620`).
+
+Events:
+
+| Event | When | Programmatic? | Notes |
+|---|---|---|---|
+| `id_pressed(id)` | item activated (click release, `ui_accept`, shortcut/accelerator match, native callback) | only via internal `activate_item` | emitted **after** this menu and qualifying parent menus were hidden (hide is immediate here, so `popup_hide` fires first); then `index_pressed` (`:3068-3120`) |
+| `index_pressed(index)` | right after `id_pressed` | same | — |
+| `id_focused(id)` | keyboard/gamepad/type-search moves the highlight; first focusable item when the items control gains focus | no (`set_focused_item` and mouse hover don't emit) | `:540`, `:1115`, `:822` |
+| `menu_changed()` | add/remove, most property changes, child add/remove, translation, search filtering | yes | `:1274-1277` |
+| `about_to_popup`, `popup_hide` | inherited; native menus raise them from open/close callbacks | | `:3058-3066` |
+
+#### 6.5.2 Hide-on-selection
+
+`activate_item(i)` (`scene/gui/popup_menu.cpp:3068-3120`): category = checkable, else multistate (`max_states > 0`), else plain. Walk up parent PopupMenus and hide each while both this menu's and that parent's flag for the category (`hide_on_checkable_item_selection` / `hide_on_state_item_selection` / `hide_on_item_selection`) are true; stop at the first false. Then hide this menu if its own flag is true; then emit. Defaults plain true, checkable true, multistate **false** (`scene/gui/popup_menu.h:168-170`).
+
+#### 6.5.3 Size
+
+`_get_contents_minimum_size()` (`scene/gui/popup_menu.cpp:235-305`):
+- start `panel.min_size + v_scrollbar width + shadow extents`;
+- per item: icon width scaled down to `min(theme icon_max_width, item icon_max_width)` (>0 values only) keeping aspect (`:215-233`); check gutter needed if any non-separator checkable (an icon on a checkable item disables `gutter_compact`); `accel_w = 2·h_separation + accel text width` (items with accel or valid shortcut); `body_w = indent·indent_const + text width (+ submenu arrow width)`; height += item height + `v_separation`;
+- width = `item_start_padding + body_max + accel_max + item_end_padding` + gutters: compact → `max(icon_max, check_w) + h_sep`; else `icon_max + h_sep` (if any icon) + `check_w + h_sep` (if any check); `check_w = max(checked.w, radio_checked.w)`;
+- search bar visible → width `max(.., search min w)`, height += search min h + `search_bar_separation`;
+- height capped to the usable parent rect height (this enables scrolling), then ceiled.
+Item height (`:307-327`) = max(text height — font height when text empty and not separator —, icon height incl. check icons when checkable, separator stylebox heights for separators).
+
+`_pre_popup()` (`:3677-3732`): content scale factor = min axis of (parent viewport popup-base transform scale × parent CanvasItem global scale) — menus scale with zoomed canvases; then `min_size = contents_min × scale` capped by `max_size`, and `size = (shrink_width ? 0 : w, shrink_height ? 0 : h)` (shrink-wrap). `_popup_base`/`set_visible` force FLAG_POPUP and `NO_FOCUS = !embedded` (`:3639-3659`, `:3734-3765`).
+
+#### 6.5.4 Drawing
+
+`_draw_items()` on the items control (`scene/gui/popup_menu.cpp:882-1090`), skipping filtered items:
+1. Custom min height = total item height (drives the ScrollContainer).
+2. y += `v_separation/2` before the first visible item, `v_separation` before others.
+3. `hover` stylebox at `(0, y − v_sep/2, width, h + v_sep)` for the highlighted item when no submenu is open, or for the item whose submenu is open.
+4. x = `indent × indent_const`. Separator with text/icon: `labeled_separator_left`/`_right` either side of centred content (`text_w + 2·h_sep (+ icon_w + h_sep)`), centred by their min height; plain separator: `separator` stylebox full width.
+5. Normal item: `+ item_start_padding`; check/radio icon (checked/unchecked × enabled/disabled), vertically centred, modulated by `icon_modulate`; icon after the check gutter (unless compact); submenu arrow (`submenu`, `submenu_mirrored` in RTL) at the far edge minus `item_end_padding`; text after the gutters: disabled → `font_disabled_color`, highlighted → `font_hover_color`, else `font_color`; outline if `outline_size > 0`; separator labels use `font_separator*`.
+6. Accelerator text right-aligned at `width − accel_w − item_end_padding` (RTL: left), colour hover or `font_accelerator_color`.
+7. Caches each item's y and height for hit testing, scrolling and submenu placement.
+
+#### 6.5.5 Input (handled in `_input_from_window`, before GUI)
+
+`_input_from_window_internal` (`scene/gui/popup_menu.cpp:515-831`), only when items exist:
+
+| Input | Behaviour | Cite |
+|---|---|---|
+| `ui_down` / `ui_up` (pressed, echo ok) | next/prev item not separator/disabled/filtered, wrapping; focus items control, `id_focused`, scroll into view. Joypad: only on just-pressed, then repeat by internal process after 0.5 s at 20 Hz while held; ignored unless the popup has focus/is the active popup | `:522-613`, `:1571-1652` |
+| `ui_left` | in a submenu: hide self (parent marked keyboard-activated); in a MenuBar menu: forwarded to the MenuBar | `:615-627` |
+| `ui_right` | on a closed submenu item: open it with first enabled item focused; else in a MenuBar menu: forwarded | `:628-639` |
+| `ui_accept` | submenu item → open; else `activate_item` | `:640-649` |
+| LMB press (or any button that was held when the popup opened) | outside the panel (shadow) → close; on the scrollbar column → `is_scrolling`; on a valid item → hover update | `:672-707` |
+| button release | ignored after scrolling and outside the item area; **ignored within 400 ms of opening if the button was held at open** (press-drag-release selection); release over no item closes unless it is the opening grab click, except over the search bar; separator/disabled ignored; submenu item → open; else activate | `:708-744` |
+| motion | ignored with zero velocity/relative; clears keyboard activation; submenu autohide areas (§6.5.6); hover update | `:748-787` |
+| unicode key (no search bar, `allow_search`) | incremental search: buffer reset after `gui/timers/incremental_search_max_interval_msec` (default 2000, `core/config/project_settings.cpp:1812`); repeating the same single char cycles; first item after the current one whose text *starts with* the buffer (case-insensitive), wrapping; `id_focused` | `:792-830` |
+
+PopupMenu doesn't match shortcuts itself; owners call `activate_item_by_event(ev, for_global_only)` (`:3010-3056`): for each enabled item with shortcut enabled and (echo allowed or not echo): shortcut match (must be global if `for_global_only`), else `accel ==` keycode (unicode if no keycode) | Ctrl/Alt/Meta/Shift, else recurse into its submenu; first hit activates and returns true.
+
+Hover (`_mouse_over_update`, `:845-880`; hit test `_get_mouse_over` through content scale and scroll, `:342-371`): disabled/separator → no highlight. Hovering a submenu item starts `submenu_timer` (if no submenu open, not scrolling, close not suspended); on timeout opens if still hovered (`:500-504`). Mouse entering the popup window grabs window focus (`:1541-1546`); leaving clears the highlight (`:1548-1552`).
+
+#### 6.5.6 Submenus
+
+`_activate_submenu(i, by_keyboard)` (`scene/gui/popup_menu.cpp:373-475`): submenu forced non-exclusive; `reset_size()`; x = right of this panel (+ shadow), flipped left if it overflows the embedder/screen rect (RTL: left first, flip right); y = item top − submenu top panel margin (− its search bar). Keyboard opening focuses its first enabled item. After `popup()`: safe rect = this menu's rect (embedded: `subwindow_set_popup_safe_rect`; native: `window_set_popup_safe_rect`); target line = the submenu edge facing the parent; autohide areas = parent strips above the item (unless first) and below it (unless last).
+- Safe rect: when an embedded submenu's ancestor is focused (click on the parent menu) with the mouse inside the safe rect, the submenu re-grabs focus instead of closing (`:477-498`).
+- Diagonal-move tolerance `_close_or_suspend` (`:1210-1250`): entering an autohide area suspends closing (0.5 s timer); after 30 ms the movement vector is tested against the wedge toward the submenu edge (`_is_mouse_moving_toward_submenu`, `:833-843`); not toward → close; back over the parent item → cancel.
+- `_submenu_hidden` resets state and re-evaluates hover (`:2447-2468`); closing a submenu also closes its open sub-submenu (`:1202-1208`); hiding a menu hides all submenus and clears the search text (`:1667-1720`).
+
+#### 6.5.7 Search bar and filtering
+
+`search_bar_enabled` shows the LineEdit when non-separator item count ≥ `search_bar_min_item_count` (`scene/gui/popup_menu.cpp:1092-1106`); a top-level menu starts editing it when shown (`:3743-3750`). Text changes → `_filter_items` (`:1143-1200`): recursive into submenus; a submenu item is visible if any child is; non-separator texts matched with `FuzzySearch` (`max_misses`, subsequences when fuzzy enabled); matches inside a submenu reveal all its children; separators hidden during a query. Then `menu_changed`, resize.
+
+#### 6.5.8 Scrolling and focus API
+
+Contents taller than the parent's usable height scroll. `scroll_to_item(i)` brings the item fully into view (`scene/gui/popup_menu.cpp:2969-2983`). `set_focused_item(i)` (−1 clears) highlights and scrolls, emits nothing (`:2905-2921`); `get_focused_item()`.
+
+#### 6.5.9 Native menu bridge
+
+`prefer_native_menu` / `system_menu_id` → `bind_global_menu()` (`scene/gui/popup_menu.cpp:88-160`) when `NativeMenu` has `FEATURE_POPUP_MENU`: mirrors all items (text, check/radio, state, icon, indent, tooltip, accelerator from the shortcut's key events or `accel`, submenus recursively) with callbacks to `activate_item`; open/close callbacks emit `about_to_popup`/`popup_hide`; every setter mirrors while bound; popup → `NativeMenu.popup(pos)` with minimum width (`:3607-3620`). Optional backend for luna.
+
+Oracles: **none** (no file in `tests/` references PopupMenu).
+
+### 6.6 MenuButton
+
+Role: `MenuButton : Button` — flat toggle button owning a PopupMenu (`scene/gui/menu_button.h:37`). Constructor: flat, toggle mode, shortcut input, `focus_mode = FOCUS_ACCESSIBILITY` (not keyboard-focusable), `action_mode = BUTTON_PRESS`; popup `about_to_popup`/`popup_hide` drive `set_pressed(true/false)` (`scene/gui/menu_button.cpp:242-256`, `:55-66`). Items proxied as `popup/item_N/*` (`:179-197`).
+
+**Coverage reference — Godot `MenuButton`** (declared `scene/gui/menu_button.h:37` (`: Button`); binds `scene/gui/menu_button.cpp:199`; reference `doc/classes/MenuButton.xml`). A button that brings up a  when clicked.
+
+| Configurable aspect (Godot property) | Type | Default | Bound at `menu_button.cpp` |
+|---|---|---|---|
+| `item_count` | int | `0` | — |
+| `popup/item_{index}/checkable` | int | `0` | — |
+| `popup/item_{index}/checked` | bool | `false` | — |
+| `popup/item_{index}/disabled` | bool | `false` | — |
+| `popup/item_{index}/icon` | Texture2D | — | — |
+| `popup/item_{index}/id` | int | `0` | — |
+| `popup/item_{index}/separator` | bool | `false` | — |
+| `popup/item_{index}/text` | String | `""` | — |
+| `switch_on_hover` | bool | `false` | 209 |
+
+Overridden inherited defaults: `action_mode` = `0`, `flat` = `true`, `focus_mode` = `3`, `toggle_mode` = `true`.
+
+Events (Godot signals; see the prose for firing rules): `about_to_popup()` (menu_button.cpp:212).
+
+Default-theme type variations based on this type: `FlatMenuButton` (`default_theme.cpp:358`).
+
+Operations (Godot methods, 3): `get_popup() const`, `set_disable_shortcuts(disabled)`, `show_popup()`.
+
+- Press: popup visible → hide; else `show_popup()` (`:68-75`).
+- `show_popup()` (`:81-118`): emit MenuButton's **`about_to_popup`** (before the popup's own), rect = global rect below the button; popup `max_size.y = usable screen bottom − rect.y` when that is ≥ 4 × button height (else unlimited); RTL right-aligns; not opened by mouse → focus first enabled item; `popup()` at the button's bottom-left.
+- `switch_on_hover`: while open, internal process watches the hovered control; another enabled MenuButton in the same parent subtree with `switch_on_hover` gets opened (its item focus cleared) and this one closes (`:143-177`).
+- `shortcut_input`: if enabled and visible, `popup.activate_item_by_event(ev, false)`, else Button shortcut (`:40-53`).
+- Hidden in tree → popup hidden; layout direction copied to the popup (`:150-163`). Variation `FlatMenuButton` (`scene/theme/default_theme.cpp:358`).
+
+Oracles: none.
+
+### 6.7 OptionButton
+
+Role: `OptionButton : Button` — single-selection dropdown showing the selected item's text/icon plus an arrow (`scene/gui/option_button.h:37`). Owns a PopupMenu with `shrink_width = false`; items are radio-checkable; popup `index_pressed` → select, `id_focused` → `item_focused`, `popup_hide` → `set_pressed(false)` (`scene/gui/option_button.cpp:705-720`). Toggle mode, BUTTON_PRESS, left-aligned text, default (keyboard) focus mode.
+
+**Coverage reference — Godot `OptionButton`** (declared `scene/gui/option_button.h:37` (`: Button`); binds `scene/gui/option_button.cpp:600`; reference `doc/classes/OptionButton.xml`). A button that brings up a dropdown with selectable options when pressed.
+
+| Configurable aspect (Godot property) | Type | Default | Bound at `option_button.cpp` |
+|---|---|---|---|
+| `allow_reselect` | bool | `false` | 651 |
+| `fit_to_longest_item` | bool | `true` | 650 |
+| `item_count` | int | `0` | — |
+| `popup/item_{index}/disabled` | bool | `false` | — |
+| `popup/item_{index}/icon` | Texture2D | — | — |
+| `popup/item_{index}/id` | int | `0` | — |
+| `popup/item_{index}/separator` | bool | `false` | — |
+| `popup/item_{index}/text` | String | `""` | — |
+| `search_bar_enabled` | bool | `false` | 654 |
+| `search_bar_fuzzy_search_enabled` | bool | `true` | 656 |
+| `search_bar_fuzzy_search_max_misses` | int | `2` | 657 |
+| `search_bar_min_item_count` | int | `0` | 655 |
+| `selected` | int | `-1` | 649 |
+
+Overridden inherited defaults: `action_mode` = `0`, `alignment` = `0`, `toggle_mode` = `true`.
+
+Events (Godot signals; see the prose for firing rules): `item_focused(index: int)` (option_button.cpp:662); `item_selected(index: int)` (option_button.cpp:661).
+
+| Styleable part (theme item) | Kind | Default (`default_theme.cpp` line: value) | Bound at `option_button.cpp` |
+|---|---|---|---|
+| `arrow_margin` | constant | 249: `Math::round(4 * scale)` = `4` | 676 |
+| `modulate_arrow` | constant | 251: `false` = `0` | 677 |
+| `arrow` | icon | 235: `icons["option_button_arrow"]` | 675 |
+
+Operations (Godot methods, 29): `add_icon_item(texture, label, id)`, `add_item(label, id)`, `add_separator(text)`, `clear()`, `get_item_auto_translate_mode(idx) const`, `get_item_icon(idx) const`, `get_item_id(idx) const`, `get_item_index(id) const`, `get_item_metadata(idx) const`, `get_item_text(idx) const`, `get_item_tooltip(idx) const`, `get_popup() const`, `get_selectable_item(from_last) const`, `get_selected_id() const`, `get_selected_metadata() const`, `has_selectable_items() const`, `is_item_disabled(idx) const`, `is_item_separator(idx) const`, `remove_item(idx)`, `select(idx)`, `set_disable_shortcuts(disabled)`, `set_item_auto_translate_mode(idx, mode)`, `set_item_disabled(idx, disabled)`, `set_item_icon(idx, texture)`, `set_item_id(idx, id)`, `set_item_metadata(idx, metadata)`, `set_item_text(idx, text)`, `set_item_tooltip(idx, tooltip)`, `show_popup()`.
+
+Selection (`_select(idx, emit = false)`, `scene/gui/option_button.cpp:442-470`, default `scene/gui/option_button.h:72`): same index and `!allow_reselect` → no-op. −1 → uncheck all, clear text/icon. Valid index → check only that item, copy text and icon. Emits `item_selected(index)` only when `emit` **and in tree**.
+
+| Path | `item_selected`? | Cite |
+|---|---|---|
+| user picks an item in the popup | yes (also re-picking the same index when `allow_reselect`) | `:198-200` |
+| `select(idx)` | no | `:525-527` |
+| `selected` property (`_select_int`) | no; `< -1` ignored; out-of-range before items exist is queued until `set_item_count` | `:472-483`, `:333-338` |
+| first selectable `add_item`/`add_icon_item` auto-selects it | no | `:211-227` |
+| `remove_item(current)` → −1 | no | `:545-551` |
+| `clear()` → −1 | no | `:434-440` |
+
+`item_focused(index)`: popup keyboard highlight moved; id mapped back with `get_item_index(id)` (first item with that id) (`:194-196`).
+
+Other: `get_item_id(-1)` = −1 (`:286-292`); `get_selected_id()`, `get_selected_metadata()` (null when none) (`:533-543`); text/icon changes on the current item update the button (`:229-245`); `has_selectable_items` / `get_selectable_item(from_last)` skip disabled and separators (`:348-371`).
+
+Size (`:55-80`): `fit_to_longest_item` → cached max over items of Button's min size for (item text, item icon), seeded with `normal` min size (`_refresh_size_cache`, `:485-495`; deferred and coalesced by `_queue_update_size_cache`, `:497-504`); else Button's size. With an `arrow` icon: width += arrow width + `max(0, h_separation)`, height ≥ arrow height; with fit-to-longest, width ≥ popup contents width. An internal margin of the arrow width is reserved on the right (left in RTL) (`:88-99`, `:149-158`).
+
+Drawing (`:101-138`): arrow at `(width − arrow_w − arrow_margin, centred)` (RTL: `arrow_margin`), colour = current draw-state font colour when `modulate_arrow`, else white.
+
+`show_popup()` (`:557-592`): keyboard-opened → focus selected (or first enabled) item; mouse-opened → only scroll to it. Popup at bottom-left with width = button width (`min_size` reset, height 0).
+
+Keyboard: **no `ui_up`/`ui_down` cycling on the closed button in 4.7**; activation opens the popup and navigation is the popup's. `shortcut_input` ignores echoes (`:40-53`).
+
+Oracles (`tests/scene/test_option_button.cpp`):
+- `:41-50` Initialization: no selectable items, count 0.
+- `:52-85` Single item: `add_item("single", 1013)` → count 1, `get_item_index(1013) == 0`, `get_item_id(0) == 1013`; `remove_item(0)` → count 0, nothing selectable; same with `add_icon_item(icon, "icon", 345)`.
+- `:87-160` Many items: ids 100,101,102,104,104, item 4 disabled; `get_item_index(102) == 2`; remove 3 and 0 → count 3, `get_item_index(104) == 2`; remove 1 and 0 → only the disabled item remains, `has_selectable_items() == false`; round trips of text, metadata (Dictionary), tooltip.
+
+### 6.8 MenuBar
+
+Role: `MenuBar : Control` — horizontal bar with one title per child PopupMenu; on platforms with a global menu (macOS) it can publish itself as the application menu instead of drawing (`scene/gui/menu_bar.h:35`). Constructor: `focus_mode = FOCUS_ACCESSIBILITY`, shortcut input on (`scene/gui/menu_bar.cpp:997-1000`). Menus = direct PopupMenu children in child order; title = `_menu_name` meta (set by `set_menu_title`) else popup `title` else node name (`:606-639`, `:895-916`). Incidental: menus-as-children; required: ordered menu list with title/tooltip/disabled/hidden.
+
 **Coverage reference — Godot `MenuBar`** (declared `scene/gui/menu_bar.h:35` (`: Control`); binds `scene/gui/menu_bar.cpp:721`; reference `doc/classes/MenuBar.xml`). A horizontal menu bar that creates a menu for each  child.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `menu_bar.cpp` |
@@ -3743,57 +4385,23 @@ Overridden inherited defaults: `focus_mode` = `3`.
 
 Operations (Godot methods, 12): `get_menu_count() const`, `get_menu_popup(menu) const`, `get_menu_title(menu) const`, `get_menu_tooltip(menu) const`, `is_menu_disabled(menu) const`, `is_menu_hidden(menu) const`, `is_native_menu() const`, `set_disable_shortcuts(disabled)`, `set_menu_disabled(menu, disabled)`, `set_menu_hidden(menu, hidden)`, `set_menu_title(menu, title)`, `set_menu_tooltip(menu, tooltip)`.
 
-**Coverage reference — Godot `MenuButton`** (declared `scene/gui/menu_button.h:37` (`: Button`); binds `scene/gui/menu_button.cpp:199`; reference `doc/classes/MenuButton.xml`). A button that brings up a  when clicked.
+- **Native mode** `is_native_menu()` = global-menu feature && `prefer_global_menu` (`:200-208`): binds each popup into the OS main menu at `start_index` ordering relative to other MenuBars (`:210-264`); min size becomes 0 and nothing is drawn (`:869-872`, `:355-362`); input ignored (`:41-44`).
+- **Min size** (`:869-889`): Σ over non-hidden menus of (title text size + `normal` min size), height = max; plus `h_separation × (menu_count − 1)` — hidden menus still count in the separation term.
+- **Layout/hit test** (`:389-432`): items left to right (mirrored in RTL: `x' = width − x`), each `text + normal.min_size` wide, `h_separation` apart; hidden skipped; hit requires `0 < y < item height`.
+- **Drawing** (`:434-521`) per menu state: disabled → `disabled` / `font_disabled_color`; hovered+pressed and `hover_pressed` exists → `hover_pressed` / `font_hover_pressed_color`; pressed (its popup open) → `pressed` / `font_pressed_color`; hovered → `hover` / `font_hover_color`; else `normal` / `font_focus_color` if the bar has focus else `font_color`. `*_mirrored` styleboxes used in RTL when present. Styleboxes skipped when `flat`. Text at stylebox content offset, optional outline.
+- **Mouse**: press (LMB or RMB) on a title → `_open_popup(i)`, which toggles the popup if already visible (`:113-123`, `:125-159`). `_open_popup` positions the popup below the title (RTL right-aligned), sets popup width to the title width (`set_size(w, 0)`), pops it, optionally focuses the first enabled item. Motion updates hover highlight (`:102-111`); mouse exit clears it (`:311-315`).
+- **Switch on hover** (`switch_on_hover`, default true): while a menu is open, internal process polls the local mouse; hovering another title closes the current and opens that one (`:186-198`, `:363-386`).
+- **Keyboard** (`gui_input`, `:46-100`): `ui_left`/`ui_right` move to the previous/next non-hidden non-disabled menu (wrapping), hide the open one, open the new one with first item focused; `ui_accept` opens the focused (or first) menu. Open menus forward `ui_left`/`ui_right` back to the bar (§6.5.5).
+- **Shortcuts** (`:161-184`): pressed Key/JoypadButton/Action/Shortcut events, bar visible → each non-hidden, non-disabled popup's `activate_item_by_event(ev, false)`; first hit accepts. `set_disable_shortcuts`.
+- Setters `set_menu_title/tooltip/disabled/hidden` (`:895-978`): title and hidden update min size; **disabled does not queue a redraw** in non-native mode. Tooltip of the bar = hovered menu's tooltip (`:989-996`).
+- Popup `about_to_popup` → enable hover polling; `popup_hide` → clear active/focused menu, redraw (`:186-198`, `:606-639`).
 
-| Configurable aspect (Godot property) | Type | Default | Bound at `menu_button.cpp` |
-|---|---|---|---|
-| `item_count` | int | `0` | — |
-| `popup/item_{index}/checkable` | int | `0` | — |
-| `popup/item_{index}/checked` | bool | `false` | — |
-| `popup/item_{index}/disabled` | bool | `false` | — |
-| `popup/item_{index}/icon` | Texture2D | — | — |
-| `popup/item_{index}/id` | int | `0` | — |
-| `popup/item_{index}/separator` | bool | `false` | — |
-| `popup/item_{index}/text` | String | `""` | — |
-| `switch_on_hover` | bool | `false` | 209 |
+Oracles: none.
 
-Overridden inherited defaults: `action_mode` = `0`, `flat` = `true`, `focus_mode` = `3`, `toggle_mode` = `true`.
+### 6.9 AcceptDialog and ConfirmationDialog
 
-Events (Godot signals; see the prose for firing rules): `about_to_popup()` (menu_button.cpp:212).
-
-Default-theme type variations based on this type: `FlatMenuButton` (`default_theme.cpp:358`).
-
-Operations (Godot methods, 3): `get_popup() const`, `set_disable_shortcuts(disabled)`, `show_popup()`.
-
-**Coverage reference — Godot `OptionButton`** (declared `scene/gui/option_button.h:37` (`: Button`); binds `scene/gui/option_button.cpp:600`; reference `doc/classes/OptionButton.xml`). A button that brings up a dropdown with selectable options when pressed.
-
-| Configurable aspect (Godot property) | Type | Default | Bound at `option_button.cpp` |
-|---|---|---|---|
-| `allow_reselect` | bool | `false` | 651 |
-| `fit_to_longest_item` | bool | `true` | 650 |
-| `item_count` | int | `0` | — |
-| `popup/item_{index}/disabled` | bool | `false` | — |
-| `popup/item_{index}/icon` | Texture2D | — | — |
-| `popup/item_{index}/id` | int | `0` | — |
-| `popup/item_{index}/separator` | bool | `false` | — |
-| `popup/item_{index}/text` | String | `""` | — |
-| `search_bar_enabled` | bool | `false` | 654 |
-| `search_bar_fuzzy_search_enabled` | bool | `true` | 656 |
-| `search_bar_fuzzy_search_max_misses` | int | `2` | 657 |
-| `search_bar_min_item_count` | int | `0` | 655 |
-| `selected` | int | `-1` | 649 |
-
-Overridden inherited defaults: `action_mode` = `0`, `alignment` = `0`, `toggle_mode` = `true`.
-
-Events (Godot signals; see the prose for firing rules): `item_focused(index: int)` (option_button.cpp:662); `item_selected(index: int)` (option_button.cpp:661).
-
-| Styleable part (theme item) | Kind | Default (`default_theme.cpp` line: value) | Bound at `option_button.cpp` |
-|---|---|---|---|
-| `arrow_margin` | constant | 249: `Math::round(4 * scale)` = `4` | 676 |
-| `modulate_arrow` | constant | 251: `false` = `0` | 677 |
-| `arrow` | icon | 235: `icons["option_button_arrow"]` | 675 |
-
-Operations (Godot methods, 29): `add_icon_item(texture, label, id)`, `add_item(label, id)`, `add_separator(text)`, `clear()`, `get_item_auto_translate_mode(idx) const`, `get_item_icon(idx) const`, `get_item_id(idx) const`, `get_item_index(id) const`, `get_item_metadata(idx) const`, `get_item_text(idx) const`, `get_item_tooltip(idx) const`, `get_popup() const`, `get_selectable_item(from_last) const`, `get_selected_id() const`, `get_selected_metadata() const`, `has_selectable_items() const`, `is_item_disabled(idx) const`, `is_item_separator(idx) const`, `remove_item(idx)`, `select(idx)`, `set_disable_shortcuts(disabled)`, `set_item_auto_translate_mode(idx, mode)`, `set_item_disabled(idx, disabled)`, `set_item_icon(idx, texture)`, `set_item_id(idx, id)`, `set_item_metadata(idx, metadata)`, `set_item_text(idx, text)`, `set_item_tooltip(idx, tooltip)`, `show_popup()`.
+Role: `AcceptDialog : Window` — modal message dialog with a text label, optional custom content and a button row (`scene/gui/dialogs.h:42`). Constructor: `wrap_controls`, hidden, transient, **exclusive**, `clamp_to_embedder`, `keep_title_visible`, MINIMIZE/MAXIMIZE_DISABLED; children (incidental): background `Panel` (draws `panel` stylebox), `Label message_label` (accessibility-focusable only), `HBoxContainer buttons_hbox` (internal back) containing `[spacer, OK, spacer]`; title "Alert!" (`scene/gui/dialogs.cpp:468-505`). Note: it is **not** a Popup and not borderless — embedded dialogs get the title bar/close icon of §6.2.3.
+`ConfirmationDialog : AcceptDialog` adds a Cancel button via `add_cancel_button()`, title "Please Confirm...", `min_size` 200×70 (`:533-538`).
 
 **Coverage reference — Godot `AcceptDialog`** (declared `scene/gui/dialogs.h:42` (`: Window`); binds `scene/gui/dialogs.cpp:416`; reference `doc/classes/AcceptDialog.xml`). A base dialog used for user notification.
 
@@ -3827,6 +4435,28 @@ Operations (Godot methods, 6): `add_button(text, right, action)`, `add_cancel_bu
 Overridden inherited defaults: `min_size` = `Vector2i(200, 70)`, `size` = `Vector2i(200, 100)`, `title` = `"Please Confirm..."`.
 
 Operations (Godot methods, 1): `get_cancel_button()`.
+
+**Button row** (`add_button(text, right = false, action = "")`, `:343-370`): button + a bound expanding spacer; `right=false` → `[spacer_b, button, …]` inserted at the front; `right=true` → appended `[…, button, spacer_b]`. A button's visibility toggles its spacer (`:336-341`). `action` non-empty → press emits `custom_action(action)` then virtual `custom_action` (`:331-334`). `add_cancel_button(text = "Cancel")` adds at the right when `swap_cancel_ok` else at the left, and connects to cancel (`:372-383`). `remove_button` refuses OK and foreign buttons (`:385-414`). Resulting default order: Cancel | OK; with swap: OK | Cancel. `swap_cancel_ok` comes from `gui/common/swap_cancel_ok` (Auto/Cancel First/OK First); Auto asks `DisplayServer::get_swap_cancel_ok()` (true on Windows and Web, false by default) (`scene/register_scene_types.cpp:571-575`, `servers/display/display_server.cpp:1154-1156`).
+
+**Layout** (`_update_child_rects`, `:223-264`): background panel = whole window (size / content scale); every button gets custom min size (`buttons_min_width`, `buttons_min_height`); button row at the bottom inside the `panel` margins with its min height and full inner width; every other non-top-level Control child (message label, user content) fills from the top to `buttons_separation` above the row. Min size (`:285-320`): max of content children's min sizes; width ≥ buttons row min width; height += buttons min height + `buttons_separation`; + panel stylebox min size.
+
+**Events and actions**:
+
+| Event | Trigger | Order / notes | Cite |
+|---|---|---|---|
+| `confirmed()` | OK pressed, or `ui_text_submit` in a LineEdit registered with `register_text_enter` (blocked when OK is disabled) | if `dialog_hide_on_ok`: hide **immediately** (`set_visible(false)`) first; then virtual `ok_pressed()`; then `confirmed`; input marked handled | `:126-146` |
+| `canceled()` | Cancel button, `ui_close_dialog` (Esc; macOS also Cmd+W) when `dialog_close_on_escape`, window close request (title close icon / OS), parent focused while non-exclusive popup-flagged dialog is up | hide is **deferred**; `canceled` emitted immediately, then virtual `cancel_pressed()`; input handled | `:43-48`, `:120-122`, `:148-166`, `core/input/input_map.cpp:473-480` |
+| `custom_action(action)` | button added with a non-empty action pressed | does not hide | `:331-334` |
+
+- On becoming visible the OK button grabs focus and the dialog listens to its parent window's `focus_entered` (closing only if non-exclusive and FLAG_POPUP) (`:50-54`, `:68-83`).
+- `dialog_text` → label text, resizes; `dialog_autowrap` → label autowrap WORD/OFF (`:172-207`). `ok_button_text` empty → default text ("OK", or mode-specific text set by subclasses via `set_default_ok_text`) (`:209-216`, `:266-283`, `:322-329`).
+- `cancel_button_text` proxies the Cancel button's text (`:511-517`).
+
+Oracles: **none** (no test references AcceptDialog/ConfirmationDialog).
+
+### 6.10 FileDialog
+
+Role: `FileDialog : ConfirmationDialog` — browse a filesystem through `DirAccess` and pick file(s)/directory, or hand off to the OS dialog (`scene/gui/file_dialog.h:48`). Defaults: title "Save a File", `dialog_hide_on_ok = false`, size 640×360, OK text "Save", all customization flags on, `access = RESOURCES` (`scene/gui/file_dialog.cpp:2341-2357`). Statics shared by all instances: favorites, recents (max 20), default show-hidden, default display mode (`DISPLAY_THUMBNAILS`) (`scene/gui/file_dialog.h:51`, `:172-182`).
 
 **Coverage reference — Godot `FileDialog`** (declared `scene/gui/file_dialog.h:48` (`: ConfirmationDialog`); binds `scene/gui/file_dialog.cpp:2110`; reference `doc/classes/FileDialog.xml`). A dialog for selecting files or directories in the filesystem.
 
@@ -3899,6 +4529,127 @@ Enumerated options:
 | `toggle_hidden` | icon | 719: `icons["visibility_visible"]` | 2227 |
 
 Operations (Godot methods, 24): `add_filter(filter, description, mime_type)`, `add_option(name, values, default_value_index)`, `clear_filename_filter()`, `clear_filters()`, `deselect_all()`, `get_favorite_list() static`, `get_line_edit()`, `get_option_default(option) const`, `get_option_name(option) const`, `get_option_values(option) const`, `get_recent_list() static`, `get_selected_options() const`, `get_vbox()`, `invalidate()`, `is_customization_flag_enabled(flag) const`, `popup_file_dialog()`, `set_customization_flag_enabled(flag, enabled)`, `set_favorite_list(favorites) static`, `set_get_icon_callback(callback) static`, `set_get_thumbnail_callback(callback) static`, `set_option_default(option, default_value_index)`, `set_option_name(option, name)`, `set_option_values(option, values)`, `set_recent_list(recents) static`.
+
+#### 6.10.1 Widget tree (incidental) and layout (required look)
+
+`main_vbox` (`scene/gui/file_dialog.cpp:2359-2690`): top toolbar [back, forward, up (flat buttons), "Path:" label, drives MenuButton, path LineEdit (expand), refresh, favorite toggle, (separator + new-folder) ]; HSplit [left VSplit: Favorites (label, move up/down, ItemList) / Recent (label, ItemList); right VBox: lower toolbar ["Directories & Files:", show-hidden toggle, separator, layout (thumbnail/list radio), filter toggle, sort MenuButton (6 radio items)], file ItemList (`ItemListSecondary`, RMB select, with a centred permission message label), filename-filter row (hidden), file row ["File:", filename LineEdit (stretch 4), filter OptionButton (stretch 3, clipped, not fit-to-longest)]]; option checkboxes (HFlow) and option selects (2-col Grid); child dialogs: overwrite confirm, delete confirm, create-folder (LineEdit registered for Enter), "Could not create folder", "Invalid extension, or empty filename"; RMB context PopupMenu. Toolbar icons and their colour overrides are applied on theme change (`:282-313`, `:1589-1598`); back/forward icons swap in RTL (`:270-280`).
+
+#### 6.10.2 Modes, OK button and results
+
+`set_file_mode` (`:1388-1436`) sets default OK text and (if `mode_overrides_title`) the title: OPEN_FILE "Open"/"Open a File"; OPEN_FILES "Open"/"Open File(s)" (multi-select list); OPEN_DIR "Select Current Folder"/"Open a Directory"; OPEN_ANY "Open"/"Open a File or Directory"; SAVE_FILE "Save"/"Save a File". New-folder is available unless OPEN_FILE/OPEN_FILES (`:1600-1603`).
+
+OK disabled rule `_is_open_should_be_disabled` (`:566-584`): never for OPEN_ANY/SAVE; nothing selected → disabled except OPEN_DIR; any selected dir in OPEN_FILE(S) or any selected file in OPEN_DIR → disabled.
+
+Selection feedback: selecting a file puts its name in the filename field (OK "Save"/"Open"); selecting a dir in non-save modes clears the field and, in OPEN_DIR/ANY, OK becomes "Select This Folder" (`:657-675`); `deselect_all()` restores mode text (`:615-637`). Double-click/Enter (`item_activated`) on a dir enters it, on a file runs the OK action (`:677-689`). In OPEN_DIR files are listed disabled (`:1069`).
+
+OK action `_action_pressed` (`:459-559`), events emitted **after** `hide()` (except where noted):
+- OPEN_FILES: `files_selected(paths)` with full paths of selected items, if any.
+- OPEN_FILE/ANY: path = expanded filename (absolute kept, else joined with the current dir); exists (or is a bundle) → `file_selected(path)`.
+- OPEN_DIR/ANY (otherwise): `dir_selected(current dir [+ selected sub-dir])`.
+- SAVE_FILE: validate against the selected filter (All Files always valid; "All Recognized" any pattern; specific filter: no match → append the filter's first extension); empty name or invalid → error dialog; existing file and overwrite warning on → confirm dialog (`file_selected` after confirmation, `:419-425`); else `file_selected`.
+Every success saves the current dir to recents first (`:1861-1885`: dedupe, keep ≤ 20 per access kind, insert at front). Cancel clears the filename and hides (`:561-564`) (`canceled` from AcceptDialog).
+
+#### 6.10.3 Filters
+
+Filter strings `"patterns ; description ; mime"` (`add_filter` rejects patterns starting with `.`, `:1269-1280`). `update_filters` (`:1140-1224`) builds the OptionButton: if > 1 filter, first "All Recognized (first ≤ 5 patterns, …)" matching all; then one entry per filter `"desc (patterns)"` or `"(patterns)"`; last "All Files (*.*)". Parallel `processed_filters` (with MIME, for native dialogs). Changing the filter rewrites the filename extension when a specific filter is chosen (`update_file_name`, `:691-708`) and relists.
+
+#### 6.10.4 Listing
+
+`update_file_list` (`:836-1104`): thumbnails mode → icon-top, fixed column width `1.5 × thumbnail_size × base_scale`, 2 text lines, ellipsis, fixed icon size `thumbnail_size`; list mode → icon-left, 1 column, `file` icon size. Iterate the directory skipping `.`/`..` and hidden entries unless `show_hidden_files`; dirs (bundles filtered by pattern) and files matching the active patterns and containing the case-insensitive filename filter; sort by name / type (extension+basename) / modified time, reversed variants; dirs first. Icons: folders (`folder`/`folder_thumbnail`, modulate `folder_icon_color`), files via optional `set_get_icon_callback`/`set_get_thumbnail_callback` callables else theme icons, modulate `file_icon_color`. The item matching the filename is selected; non-save non-dir modes select the first file when nothing is selected. Favourite button reflects whether the current dir is a favourite. Listing is coalesced: `invalidate()` defers one `_invalidate` while visible (`:1566-1587`).
+
+#### 6.10.5 Navigation, access, root
+
+- `_change_dir` (`:1637-1657`): refuses `user://` under RESOURCES and `res://` under USERDATA; with `root_subfolder` set, refuses leaving `root_prefix`. Back/forward history (`:448-457`, `:591-613`), up (`:586-589`), path field submit expands `~` and prepends drive (Windows) / root (`:401-417`). Drives MenuButton for FILESYSTEM access (`:1659-1708`).
+- `set_access` recreates `DirAccess` (RESOURCES/USERDATA/FILESYSTEM), resets root, refreshes drives, filters, favourites, recents (`:1535-1564`). `set_root_subfolder` must exist (`:1358-1374`). `current_dir/file/path` setters (`:1321-1356`). On window focus-in, if the current dir vanished, walks up (fallback user dir) (`:318-334`).
+- Favourites/recents are filtered by access kind (`res://`, `user://`, else filesystem) and pruned when missing (`:1786-1931`).
+
+#### 6.10.6 Keyboard and context menu
+
+Shortcuts from input actions, handled in `shortcut_input` (pressed, non-echo) (`:339-351`, `:2346-2352`), defaults (`core/input/input_map.cpp:840-871`): `ui_filedialog_delete` Delete; `_up_one_level` Backspace; `_refresh` F5; `_show_hidden` H; `_find` Ctrl/Cmd+F (toggle filename filter); `_focus_path` Ctrl/Cmd+L (macOS also Cmd+G). RMB on an item → Copy Path (clipboard), Delete (move to trash, confirm), Show in file manager, Show package contents (bundles); RMB on empty space → New Folder, Refresh, Open in file manager; LMB on empty space deselects (`:710-834`).
+
+#### 6.10.7 Options
+
+`add_option(name, values, default)`: empty `values` → checkbox (default clamped 0..1), else OptionButton (default clamped to range) (`:2075-2089`). Controls rebuilt lazily on show (`:1966-2009`); `get_selected_options()` → `{name: bool|int}` (`:2011-2013`).
+
+#### 6.10.8 Native dialog
+
+`use_native_dialog` (or sandboxed OS) and support (`FEATURE_NATIVE_DIALOG_FILE`; `_EXTRA` needed for RESOURCES/USERDATA or options) → `popup`/`show` calls `DisplayServer::file_dialog_show` / `file_dialog_with_options_show` instead of showing the window, parented to the first non-popup visible ancestor window (`:70-145`, `:242-244`). Callback (`:151-240`): cancel → clear filename, `canceled`; paths localized unless FILESYSTEM; mode-specific signal as above (save path gets the filter extension appended if needed).
+
+#### 6.10.9 Events summary
+
+| Event | When |
+|---|---|
+| `file_selected(path)` | OPEN_FILE/ANY with existing file, or SAVE_FILE accepted (after overwrite confirmation) |
+| `files_selected(paths)` | OPEN_FILES with ≥ 1 selection |
+| `dir_selected(dir)` | OPEN_DIR, or OPEN_ANY when the filename isn't an existing file |
+| `filename_filter_changed(filter)` | `set_filename_filter` with a new value (also from the filter field). **Defect:** passes the filter OptionButton object, not the string (`scene/gui/file_dialog.cpp:1297`); luna should pass the string |
+| `canceled`, `confirmed` | inherited (`confirmed` triggers the OK action, `:2678`) |
+
+Oracles: **none** (no test references FileDialog).
+
+### 6.11 Tooltips as popup windows
+
+Required behaviour (owned by the viewport GUI loop; Control tooltip API covered in §2): hovering with no buttons pressed restarts a timer (`gui.tooltip_delay`, time-scale independent) when the hovered control changes or the mouse moves > 5 px (`scene/main/viewport.cpp:2116-2148`). On timeout: text = first non-empty `get_tooltip(pos)` walking up parents until a MOUSE_FILTER_STOP or top-level control, stripped; `make_custom_tooltip` may supply a Control (invisible → no tooltip) (`:1566-1648`). The tooltip is a `PopupPanel` with variation `TooltipPanel` containing a `TooltipLabel` (or the custom control), flags NO_FOCUS, not POPUP, MOUSE_PASSTHROUGH, `wrap_controls`, child of the tooltip owner (`:1660-1687`). Position = mouse + `display/mouse_cursor/tooltip_position_offset` (scaled by popup-base scale); size = contents min × scale, ceiled, ≤ max size; if it overflows right/bottom it flips to the other side of the cursor, else hugs the edge (`:1689-1731`). Not shown while another native popup is active (`:1733-1736`). Cancelled by: moving with a changed tooltip text, mouse entering the label tooltip, `ui_cancel` (which is then consumed if a tooltip was visible), and many GUI state changes (`:1553-1564`, `:2120-2132`, `:2297-2306`).
+
+### 6.12 NativeMenu (platform service, optional backend)
+
+`NativeMenu` singleton (`servers/display/native_menu.h:40-155`). Enums: `Feature` GLOBAL_MENU 0, POPUP_MENU 1, OPEN_CLOSE_CALLBACK 2, HOVER_CALLBACK 3, KEY_CALLBACK 4 (`:53-59`); `SystemMenus` INVALID 0, MAIN 1, APPLICATION 2, WINDOW 3, HELP 4, DOCK 5 (`:61-68`). API (RID-based): `create_menu/free_menu/has_menu`, `popup(rid, pos)`, `set_interface_direction`, open/close callbacks, `set_minimum_width`, `is_opened`, `add_item/add_check_item/add_icon_item/add_radio_check_item/add_multistate_item/add_submenu_item/add_separator` (each with callback, key callback, tag, accel, index), find by text/tag/submenu, per-item get/set (checked, checkable, radio, callback, key callback, hover callback, tag, text, submenu, accelerator, disabled, hidden, tooltip, state, max states, icon, indentation level), `set_item_index`, `get_item_count`, `remove_item`, `clear`, system menu text (`:70-147`). Used by PopupMenu §6.5.9 and MenuBar §6.8. luna: a self-rendered PopupMenu is the required implementation; a NativeMenu-like backend is an optional platform adapter.
+
+### 6.13 DisplayServer UI services
+
+Contracts the UI layer consumes. The base class implements every one as "unsupported" (warning / error, empty result) (`servers/display/display_server.cpp`); a backend advertises support with `has_feature`. luna needs an equivalent platform-services interface with a headless/mock implementation (Godot's test mock supports only MOUSE, CURSOR_SHAPE, CLIPBOARD, CLIPBOARD_PRIMARY, `tests/display_server_mock.cpp:64-75`).
+
+| Service | API | UI consumers / semantics | Cite |
+|---|---|---|---|
+| IME | `window_set_ime_active(bool, window)`, `window_set_ime_position(screen_pos, window)`, `ime_get_text()`, `ime_get_selection()` (x = caret offset in the composition, y = selection length); OS posts `NOTIFICATION_OS_IME_UPDATE` (2013) to the SceneTree, which propagates it to nodes | LineEdit/TextEdit: on edit start activate IME and position it at the caret (`caret_x`, vertically centred line, through window screen transform, + popup-base origin when embedded); on update store composition text/selection (ignored when the window lacks focus and text is non-empty), delete selection, reshape; composition drawn inline; `apply_ime` commits, `cancel_ime` discards; edit end deactivates | `display_server.h:269-270`, `:473-474`; `scene/gui/line_edit.cpp:124-185`, `:1694-1714`; `scene/gui/text_edit.cpp:1991-2010`, `:3448-3469`; `scene/main/scene_tree.cpp:922-930`; `core/os/main_loop.h:54` |
+| Clipboard | `clipboard_set/get`, `clipboard_has`, `clipboard_get_image`, `clipboard_has_image`, `clipboard_set_primary/get_primary` (X11/Wayland selection) | copy/cut/paste in text controls (paste strips escapes); primary selection set on selection, pasted on middle click; FileDialog "Copy Path" | `display_server.h:297-303`; `display_server.cpp:543-569`; `line_edit.cpp:471`, `:539-587`, `:1750-1767` |
+| Cursor | `cursor_set_shape(CursorShape)`, `cursor_get_shape`, `cursor_set_custom_image(resource, shape, hotspot)` | viewport sets the hovered control's cursor; DnD sets CAN_DROP/FORBIDDEN; embedded window move/resize set MOVE/size cursors; window mouse-enter restores ARROW | `display_server.h:263-265`; `viewport.cpp:2970`, `:3152-3166`; `window.cpp:860-862` |
+| Virtual keyboard | `virtual_keyboard_show(existing_text, screen_rect, type, max_length = -1, cursor_start = -1, cursor_end = -1)`, `virtual_keyboard_hide`, `virtual_keyboard_get_height`, `has_hardware_keyboard` | LineEdit/TextEdit on edit start (if `virtual_keyboard_show_on_focus`) pass text, global rect, type, max length and selection or caret; hidden on edit end | `display_server.h:272-278`; `line_edit.cpp:2256-2263`, `:932` |
+| Native dialogs | `dialog_show(title, desc, buttons, cb(int button_index))`, `dialog_input_text(title, desc, partial, cb(String))`, `file_dialog_show(title, dir, filename, show_hidden, mode, filters, cb(ok, paths, filter_idx), window)`, `file_dialog_with_options_show(..., root, ..., options, cb(ok, paths, filter_idx, options), window)`, `get_swap_cancel_ok()` | FileDialog §6.10.8; AcceptDialog button order §6.9 | `display_server.h:501-507`; `doc/classes/DisplayServer.xml:747-830` |
+| Screen / DPI | `screen_get_scale(screen)` (1.0 default), `screen_get_dpi`, `screen_get_usable_rect`, `screen_get_position/size`, `get_screen_from_rect`, `get_display_safe_area`, `window_get_current_screen` | popup placement and clamping (§6.1.7, §6.3), `popup_centered*`, `WINDOW_EVENT_DPI_CHANGE` → `dpi_changed` | `display_server.h:310`, `:340-341`; `display_server.cpp:579-581` |
+| Popup support | `window_get_active_popup`, `window_set_popup_safe_rect` | native popup menus, tooltip suppression | `display_server.h:380-382` |
+| Accessibility | `accessibility_*` element/update API, screen-reader queries | see §14 | `display_server.h:547-635` |
+
+Enums (`servers/display/display_server_enums.h`), values positional from 0:
+- `CursorShape` (`:117-136`): ARROW, IBEAM, POINTING_HAND, CROSS, WAIT, BUSY, DRAG, CAN_DROP, FORBIDDEN, VSIZE, HSIZE, BDIAGSIZE, FDIAGSIZE, MOVE, VSPLIT, HSPLIT, HELP, MAX (=17).
+- `VirtualKeyboardType` (`:141-150`): DEFAULT, MULTILINE, NUMBER, NUMBER_DECIMAL, PHONE, EMAIL_ADDRESS, PASSWORD, URL.
+- `FileDialogMode` (`:282-289`): OPEN_FILE, OPEN_FILES, OPEN_DIR, OPEN_ANY, SAVE_FILE, SAVE_MAX (same order as `FileDialog.FileMode`).
+- `WindowEvent` (`:238-249`): MOUSE_ENTER, MOUSE_EXIT, FOCUS_IN, FOCUS_OUT, CLOSE_REQUEST, GO_BACK_REQUEST, DPI_CHANGE, TITLEBAR_CHANGE, FORCE_CLOSE, OUTPUT_MAX_LINEAR_VALUE_CHANGED.
+- `WindowResizeEdge` (`:251-261`): TOP_LEFT, TOP, TOP_RIGHT, LEFT, RIGHT, BOTTOM_LEFT, BOTTOM, BOTTOM_RIGHT, MAX.
+- `WindowFlags` (`:204-219`) and `WindowMode` (`:196-202`) mirror `Window.Flags`/`Window.Mode`.
+- Screen constants (`:155-161`): INVALID_SCREEN −1, SCREEN_OF_MAIN_WINDOW −1, SCREEN_PRIMARY −2, SCREEN_WITH_KEYBOARD_FOCUS −3, SCREEN_WITH_MOUSE_FOCUS −4; `MAIN_WINDOW_ID` 0, `INVALID_WINDOW_ID` −1 (`:179-183`).
+- `Feature` (`:43-83`): (deprecated GLOBAL_MENU first when deprecated APIs are compiled), SUBWINDOWS, TOUCHSCREEN, MOUSE, MOUSE_WARP, CLIPBOARD, VIRTUAL_KEYBOARD, CURSOR_SHAPE, CUSTOM_CURSOR_SHAPE, NATIVE_DIALOG, IME, WINDOW_TRANSPARENCY, HIDPI, ICON, NATIVE_ICON, ORIENTATION, SWAP_BUFFERS, KEEP_SCREEN_ON, CLIPBOARD_PRIMARY, TEXT_TO_SPEECH, EXTEND_TO_TITLE, SCREEN_CAPTURE, STATUS_INDICATOR, NATIVE_HELP, NATIVE_DIALOG_INPUT, NATIVE_DIALOG_FILE, NATIVE_DIALOG_FILE_EXTRA, WINDOW_DRAG, SCREEN_EXCLUDE_FROM_CAPTURE, WINDOW_EMBEDDING, NATIVE_DIALOG_FILE_MIME, EMOJI_AND_SYMBOL_PICKER, NATIVE_COLOR_PICKER, SELF_FITTING_WINDOWS, ACCESSIBILITY_SCREEN_READER, HDR_OUTPUT, PIP_MODE.
+
+Oracles: clipboard through text controls — `tests/scene/test_text_edit.cpp:2995-3229` (copy/cut/paste incl. multi-caret; primary clipboard cleared at `:3206-3211`) and `:4684-4776`; cursor shape — `tests/scene/test_viewport.cpp:1520-1595` "Control mouse cursor shape", DnD `CURSOR_CAN_DROP` checks (`:1176`, `:1476`), `tests/scene/test_split_container.cpp:263-282`, `:365-385` (HSPLIT/ARROW). No tests for IME, virtual keyboard, native dialogs/menus or screen scale.
+
+### 6.14 Test coverage summary for this area
+
+| Class / service | Godot tests |
+|---|---|
+| Window | `tests/scene/test_window.cpp:63` (content-scale black bars) |
+| Embedded subwindows | `tests/scene/test_viewport.cpp:1129`, `:1425-1496`, `:1963-1976` |
+| OptionButton | `tests/scene/test_option_button.cpp:41`, `:52`, `:87` |
+| Popup, PopupPanel, PopupMenu, MenuButton, MenuBar, AcceptDialog, ConfirmationDialog, FileDialog, NativeMenu | none |
+| DisplayServer clipboard/cursor | indirect, via text_edit / viewport / split_container tests |
+
+luna should write its own behaviour tests for the untested classes from the rules in this section (popup close reasons, menu navigation/activation order, dialog button order and event order, file-dialog OK rules and filter validation).
+
+### 6.A Coverage reference blocks
+
+**Coverage reference — Godot `SubViewport`** (declared `scene/main/viewport.h:900` (`: Viewport`); binds `scene/main/viewport.cpp:5774`; reference `doc/classes/SubViewport.xml`). An interface to a game world that doesn't create a window or draw to the screen directly.
+
+| Configurable aspect (Godot property) | Type | Default | Bound at `viewport.cpp` |
+|---|---|---|---|
+| `render_target_clear_mode` | SubViewport.ClearMode | `0` | 5798 |
+| `render_target_update_mode` | SubViewport.UpdateMode | `2` | 5799 |
+| `size` | Vector2i | `Vector2i(512, 512)` | 5793 |
+| `size_2d_override` | Vector2i | `Vector2i(0, 0)` | 5794 |
+| `size_2d_override_stretch` | bool | `false` | 5795 |
+| `view_count` | int | `1` | 5796 |
+
+Enumerated options:
+- `ClearMode`: `CLEAR_MODE_ALWAYS`=0, `CLEAR_MODE_NEVER`=1, `CLEAR_MODE_ONCE`=2
+- `UpdateMode`: `UPDATE_DISABLED`=0, `UPDATE_ONCE`=1, `UPDATE_WHEN_VISIBLE`=2, `UPDATE_WHEN_PARENT_VISIBLE`=3, `UPDATE_ALWAYS`=4
 
 ## 7. LineEdit and TextEdit
 
@@ -4303,7 +5054,18 @@ TextEdit test style): `set_text` resets caret to 0 and clears undo; `max_length=
 then `editing_toggled(false)`; typed chars emit one deferred `text_changed` per frame; undo after typing restores
 previous snapshot.
 
-### 7.A Coverage reference blocks
+### 7.2 TextEdit
+
+Role: multi-line editor with multiple carets, wrapping, gutters, minimap and a syntax-highlighter hook; base of
+CodeEdit. `class TextEdit : public Control` (`scene/gui/text_edit.h:40`). Constructor (`scene/gui/text_edit.cpp:9359-9412`):
+one caret, `clear()`, `focus_mode = FOCUS_ALL`, cursor IBEAM, unhandled-key input on; creates a private canvas item
+`text_ci` parented to the control's item (all text, selection, carets and minimap draw there; it is clipped to the
+control rect, `:948-952`); internal children `HScrollBar`, `VScrollBar` (value_changed -> `_scroll_moved`, vscroll
+`scrolling` -> `_v_scroll_input`), `caret_blink_timer` (0.65 s), `click_select_held` (0.05 s, re-runs drag-selection
+while the mouse is held so selection keeps extending during auto-scroll), `idle_detect` (one-shot,
+`gui/timers/text_edit_idle_detect_sec` = 3 s, timeout closes the current undo op); undo stack cap from
+`gui/common/text_edit_undo_stack_max_size` = 1024 (`:7732-7733`, `:9401-9407`). All of these children are incidental:
+luna needs two scroll offsets, a blink clock, a drag-repeat tick and an idle tick.
 
 **Coverage reference — Godot `TextEdit`** (declared `scene/gui/text_edit.h:40` (`: Control`); binds `scene/gui/text_edit.cpp:7161`; reference `doc/classes/TextEdit.xml`). A multiline text editor.
 
@@ -4398,6 +5160,402 @@ Enumerated options:
 | `read_only` | stylebox | 455: `style_line_edit_read_only` | 7707 |
 
 Operations (Godot methods, 161): `_backspace(caret_index) virtual`, `_copy(caret_index) virtual`, `_cut(caret_index) virtual`, `_handle_unicode_input(unicode_char, caret_index) virtual`, `_paste(caret_index) virtual`, `_paste_primary_clipboard(caret_index) virtual`, `add_caret(line, column)`, `add_caret_at_carets(below)`, `add_gutter(at)`, `add_selection_for_next_occurrence()`, `adjust_carets_after_edit(caret, from_line, from_col, to_line, to_col)`, `adjust_viewport_to_caret(caret_index)`, `apply_ime()`, `backspace(caret_index)`, `begin_complex_operation()`, `begin_multicaret_edit()`, `cancel_ime()`, `center_viewport_to_caret(caret_index)`, `clear()`, `clear_undo_history()`, `collapse_carets(from_line, from_column, to_line, to_column, inclusive)`, `copy(caret_index)`, `cut(caret_index)`, `delete_selection(caret_index)`, `deselect(caret_index)`, `end_action()`, `end_complex_operation()`, `end_multicaret_edit()`, `get_caret_column(caret_index) const`, `get_caret_count() const`, `get_caret_draw_pos(caret_index) const`, `get_caret_index_edit_order()`, `get_caret_line(caret_index) const`, `get_caret_wrap_index(caret_index) const`, `get_first_non_whitespace_column(line) const`, `get_first_visible_line() const`, `get_gutter_count() const`, `get_gutter_name(gutter) const`, `get_gutter_type(gutter) const`, `get_gutter_width(gutter) const`, `get_h_scroll_bar() const`, `get_indent_level(line) const`, `get_last_full_visible_line() const`, `get_last_full_visible_line_wrap_index() const`, `get_last_unhidden_line() const`, `get_line(line) const`, `get_line_background_color(line) const`, `get_line_column_at_pos(position, clamp_line, clamp_column) const`, `get_line_count() const`, `get_line_gutter_icon(line, gutter) const`, `get_line_gutter_item_color(line, gutter) const`, `get_line_gutter_metadata(line, gutter) const`, `get_line_gutter_text(line, gutter) const`, `get_line_height() const`, `get_line_ranges_from_carets(only_selections, merge_adjacent) const`, `get_line_width(line, wrap_index) const`, `get_line_with_ime(line) const`, `get_line_wrap_count(line) const`, `get_line_wrap_index_at_column(line, column) const`, `get_line_wrapped_text(line) const`, `get_local_mouse_pos() const`, `get_menu() const`, `get_minimap_line_at_pos(position) const`, `get_minimap_visible_lines() const`, `get_next_composite_character_column(line, column) const`, `get_next_visible_line_index_offset_from(line, wrap_index, visible_amount) const`, `get_next_visible_line_offset_from(line, visible_amount) const`, `get_pos_at_line_column(line, column) const`, `get_previous_composite_character_column(line, column) const`, `get_rect_at_line_column(line, column) const`, `get_saved_version() const`, `get_scroll_pos_for_line(line, wrap_index) const`, `get_selected_text(caret_index)`, `get_selection_at_line_column(line, column, include_edges, only_selections) const`, `get_selection_column(caret_index) const`, `get_selection_from_column(caret_index) const`, `get_selection_from_line(caret_index) const`, `get_selection_line(caret_index) const`, `get_selection_mode() const`, `get_selection_origin_column(caret_index) const`, `get_selection_origin_line(caret_index) const`, `get_selection_to_column(caret_index) const`, `get_selection_to_line(caret_index) const`, `get_sorted_carets(include_ignored_carets) const`, `get_tab_size() const`, `get_total_gutter_width() const`, `get_total_visible_line_count() const`, `get_v_scroll_bar() const`, `get_version() const`, `get_visible_line_count() const`, `get_visible_line_count_in_range(from_line, to_line) const`, `get_word_at_pos(position) const`, `get_word_under_caret(caret_index) const`, `has_ime_text() const`, `has_redo() const`, `has_selection(caret_index) const`, `has_undo() const`, `insert_line_at(line, text)`, `insert_text(text, line, column, before_selection_begin, before_selection_end)`, `insert_text_at_caret(text, caret_index)`, `is_caret_after_selection_origin(caret_index) const`, `is_caret_visible(caret_index) const`, `is_dragging_cursor() const`, `is_gutter_clickable(gutter) const`, `is_gutter_drawn(gutter) const`, `is_gutter_overwritable(gutter) const`, `is_in_mulitcaret_edit() const`, `is_line_gutter_clickable(line, gutter) const`, `is_line_in_viewport(line) const`, `is_line_wrapped(line) const`, `is_menu_visible() const`, `is_mouse_over_selection(edges, caret_index) const`, `is_overtype_mode_enabled() const`, `menu_option(option)`, `merge_gutters(from_line, to_line)`, `merge_overlapping_carets()`, `multicaret_edit_ignore_caret(caret_index) const`, `paste(caret_index)`, `paste_primary_clipboard(caret_index)`, `redo()`, `remove_caret(caret)`, `remove_gutter(gutter)`, `remove_line_at(line, move_carets_down)`, `remove_secondary_carets()`, `remove_text(from_line, from_column, to_line, to_column)`, `search(text, flags, from_line, from_column) const`, `select(origin_line, origin_column, caret_line, caret_column, caret_index)`, `select_all()`, `select_word_under_caret(caret_index)`, `set_caret_column(column, adjust_viewport, caret_index)`, `set_caret_line(line, adjust_viewport, can_be_hidden, wrap_index, caret_index)`, `set_gutter_clickable(gutter, clickable)`, `set_gutter_custom_draw(column, draw_callback)`, `set_gutter_draw(gutter, draw)`, `set_gutter_name(gutter, name)`, `set_gutter_overwritable(gutter, overwritable)`, `set_gutter_type(gutter, type)`, `set_gutter_width(gutter, width)`, `set_line(line, new_text)`, `set_line_as_center_visible(line, wrap_index)`, `set_line_as_first_visible(line, wrap_index)`, `set_line_as_last_visible(line, wrap_index)`, `set_line_background_color(line, color)`, `set_line_gutter_clickable(line, gutter, clickable)`, `set_line_gutter_icon(line, gutter, icon)`, `set_line_gutter_item_color(line, gutter, color)`, `set_line_gutter_metadata(line, gutter, metadata)`, `set_line_gutter_text(line, gutter, text)`, `set_overtype_mode_enabled(enabled)`, `set_search_flags(flags)`, `set_search_text(search_text)`, `set_selection_mode(mode)`, `set_selection_origin_column(column, caret_index)`, `set_selection_origin_line(line, can_be_hidden, wrap_index, caret_index)`, `set_tab_size(size)`, `set_tooltip_request_func(callback)`, `skip_selection_for_next_occurrence()`, `start_action(action)`, `swap_lines(from_line, to_line)`, `tag_saved_version()`, `undo()`.
+
+#### 7.2.1 Text buffer model (`TextEdit::Text`, `text_edit.h:136-285`, `text_edit.cpp:58-649`)
+
+- `Vector<Line>`; each `Line` holds `data` (String), `bidi_override`, a `Ref<TextParagraph> data_buf` (shaped and
+  wrapped paragraph), `ime_data` (line text with IME composition spliced in), per-gutter cells
+  `{metadata, clickable, icon, text, color=(1,1,1)}`, `background_color` (default transparent), `hidden`,
+  `line_count` (wrapped rows), `height`, `width`, cached `indent_ofs` (`text_edit.h:138-168`).
+- There is always at least one line: `clear()` leaves one empty line (`text_edit.cpp:450-461`). `get_text()` joins
+  lines with `\n` (`:4043-4053`); `get_line(i)` returns `""` out of range (`:4113-4118`).
+- `invalidate_cache(line, text_changed)` re-shapes one paragraph: width (`-1` = no wrap), direction, break flags
+  (`+BREAK_TRIM_INDENT` when `indent_wrapped_lines`), preserve-control, custom punctuation = enabled word separators,
+  inline objects from the parser callable, tab stops `max(1, (space_width + space_spacing) * tab_size)`; then updates
+  wrapped-row count, `total_visible_line_count`, per-line height (>= font height) and the cached max height/width with
+  dirty flags when the longest/tallest line shrinks (`:272-398`). Font change -> `invalidate_font()` (re-font only);
+  direction/language/control-chars -> `invalidate_all()` (re-shape); tab size, indent-wrapped, word separators,
+  wrap width -> `invalidate_all_lines()` (`:400-448`).
+- Word separators: default set = ASCII punctuation ``!"#$%&'()*+,-./:;<=>?@[\]^`{|}~`` + U+2000-206F + U+3000-303F,
+  plus `custom_word_separators` when enabled; fed to the shaper as punctuation so `shaped_text_get_word_breaks` honours
+  them (`:627-648`, `:301`).
+- Layout line height: `get_line_height() = max(tallest visible line + line_spacing, 1)` (`:4134-4136`), uniform for all
+  rows. Indent level counts a tab as `tab_size` (default 4) columns (`:4176-4192`).
+- Core edit primitives (everything funnels through them): `_base_insert_text` strips `\r`, splits on `\n`, pads with
+  spaces if the column is past the line end, splices, re-applies the BiDi override per line, moves gutters down when
+  inserting a bare `"\n"` at column 0, updates `input_direction`, then `_text_changed()` and
+  `lines_edited_from(line, end_line)` (`:9248-9296`); `_base_remove_text` joins pre/post, then `_text_changed()` and
+  `lines_edited_from(to_line, from_line)` (reversed order) (`:9321-9337`). `_insert_text/_remove_text` wrap these with
+  undo recording and restart the idle timer (`:9163-9246`).
+
+Public text API semantics:
+
+| Method | Semantics | Source |
+|---|---|---|
+| `set_text(t)` | one complex op: drop secondary carets, caret (0,0), remove all, insert; caret back to (0,0); emits `text_set`; **no `text_changed`** (`setting_text` guard); undoable | `:4001-4041` |
+| `clear()` | editable: undoable remove-all; not editable: clears undo history, resets carets/scroll, emits `lines_edited_from(old_line_count, 0)`; always emits `text_set` | `:3964-3999` |
+| `set_line(l, t)` | ignored if out of range; replaces content; carets on that line keep visual x; complex op | `:4075-4111` |
+| `insert_text(t, line, col, before_selection_begin=true, before_selection_end=false)` | error if line/col invalid; carets after the point shift; flags decide whether a selection edge exactly at the point moves | `:4356-4368`, `:8383-8438` |
+| `remove_text(fl, fc, tl, tc)` | errors on invalid/inverted range; collapses carets inside, shifts later carets | `:4370-4385` |
+| `insert_line_at(l, t)` | inserts `t + "\n"` at (l, 0); `l` must be `< line_count` | `:4244-4255` |
+| `remove_line_at(l, move_carets_down=true)` | removes the line and its newline; single line -> clears content; carets on it move to next/prev line keeping x | `:4257-4319` |
+| `swap_lines(a, b)` | swaps contents, carets follow their text | `:4204-4242` |
+| `insert_text_at_caret(t, caret=-1)` | per caret (or one): delete selection, insert, caret to end of insert; complex op | `:4321-4354` |
+
+#### 7.2.2 Carets and multi-caret
+
+- `Caret {selection{active, origin_line, origin_column, origin_last_fit_x, word_begin_column, word_end_column},
+  draw_pos, visible, last_fit_x, line, column}`; index 0 is the main caret and can never be removed
+  (`text_edit.h:433-454`, `text_edit.cpp:5314`).
+- `set_caret_line(line, adjust_viewport=true, can_be_hidden=true, wrap_index=0, caret=0)` (bind defaults
+  `text_edit.cpp:7400`): clamps the line; if hidden and not allowed, moves to the nearest visible line; with
+  `wrap_index >= 0` the column is recomputed from `last_fit_x` (sticky visual x) on that wrap row, else the column is
+  clamped; deselects if the caret lands on the selection origin; adjusts the viewport; re-entrant calls are ignored
+  (`setting_caret_line`) (`:5714-5773`). Internal callers pass `wrap_index = -1` to keep the column.
+- `set_caret_column(col, adjust_viewport=true, caret=0)`: clamps to the line length, updates `last_fit_x` (and
+  `origin_last_fit_x` when no selection), deselects on reaching the origin (`:5780-5808`). Tests: column `-1` -> 0,
+  `10000000` -> 141 (line length); line `-1` -> 0, `100` -> 3 (`tests/scene/test_text_edit.cpp:6803-6814`).
+- `add_caret(line, col)` -> new index, or `-1` when multi-carets are disabled or the position is inside an existing
+  caret/selection (outside a multicaret edit); position clamped (`:5284-5311`). `remove_caret(i)` (`:5313-5327`),
+  `remove_secondary_carets()` (`:5338-5350`). `get_caret_count()` excludes the temporary drag-and-drop caret
+  (`:5352-5358`).
+- `add_caret_at_carets(below)`: for each caret, clone it (incl. selection origin and `last_fit_x`) one visual row
+  below/above (wrap-aware), skipping at document edges; a clone that would merge with the main caret is moved to
+  index 0; the viewport follows the extreme new caret; then merge (`:5360-5478`).
+- `get_sorted_carets(include_ignored=false)`: indices ordered by selection start (line, column) (`:5490-5506`).
+- `merge_overlapping_carets()`: queued while inside `begin/end_multicaret_edit`; otherwise merges sorted neighbours
+  that touch (either has no selection: `from2 <= to1`) or overlap (two selections: `from2 < to1`; merely touching
+  selections do **not** merge); the higher index survives, the union keeps the direction of the last/removed caret
+  (`:5574-5668`).
+- `collapse_carets(from, to, inclusive=false)`: carets/origins inside a deleted range move to its start; fully
+  enclosed selections are deselected (`:5508-5572`).
+- `begin_multicaret_edit/end_multicaret_edit` nest a counter; carets added or collapsed during the edit go on an
+  ignore list (`multicaret_edit_ignore_caret`) so later per-caret loops skip them; the queued merge runs at the outer
+  end (`:5671-5702`). Every edit op iterates carets this way (backspace iterates sorted carets bottom-up,
+  `:3171-3173`).
+- Caret types: `CARET_TYPE_LINE` (bar, width `caret_width * max(1, base_scale)`) and `CARET_TYPE_BLOCK` (unfilled box
+  over the next grapheme, `'m'` width at line end); overtype mode draws a filled underline of height `caret_width`
+  instead (`:1786`, `:1819-1876`, `:1878-1905`).
+- Blink: `caret_blink_timer` toggles `draw_caret`; started on focus enter when enabled, stopped on exit; reset on every
+  click/key (`:1963-1977`, `:5212-5240`, `:8327-8345`). Interval must be > 0 (`-1`/`0` rejected,
+  `tests/scene/test_text_edit.cpp:6748-6757`). Caret hidden when the control (and its menu) is unfocused or the window
+  is unfocused; when not editable it is drawn only if `caret_draw_when_editable_disabled` (`:942-944`, `:961-963`).
+- `caret_mid_grapheme`: arrow keys step one code point; `"ffi"` -> columns 1, 2, 3 (test `:6721-6735`).
+- `caret_move_on_right_click` (default true): right-click outside any selection deselects, removes secondary carets and
+  moves the caret (`:2467-2475`).
+
+#### 7.2.3 Selection model and modes
+
+- Selection lives per caret as origin + caret; `get_selection_from/to_line/column` order them; without a selection
+  they return the caret position (`:6275-6317`). `has_selection(-1)` = any caret (`:6075-6086`).
+  `get_selected_text(-1)` concatenates all selections in sorted order joined by `\n` (`:6088-6113`).
+- `select(origin_line, origin_col, caret_line, caret_col, caret=0)`: clamps both ends, moves the caret; activates only
+  if `selecting_enabled` and origin != caret (`:6047-6073`). `select_all()` no-op on empty text, removes secondary
+  carets, sets mode SHIFT (`:5890-5903`). `deselect(caret=-1)` (`:6327-6345`). `delete_selection(caret=-1)` works even
+  when not editable (`:6347-6379`; test `tests/scene/test_text_edit.cpp:2420`).
+- Modes (`SelectionMode`, `text_edit.h:59-65`): `NONE`; `SHIFT` (keyboard / shift extension, set by
+  `_pre_shift_selection`, `:8587-8600`); `POINTER` (click-drag, `:8481-8508`); `WORD` (double click; drag extends by whole
+  words keeping the initial word, `:8510-8555`); `LINE` (triple click = non-double press within 600 ms and 5 px of the
+  last double click; drag extends by whole lines, ending at column 0 of the next line or end of the last line,
+  `:2342-2344`, `:8557-8585`). `word_begin_column/word_end_column` remember the initial word/line so reversing
+  direction keeps it selected. Mode resets to NONE on mouse release, drag begin, window focus out
+  (`:2505`, `:2024`, `:890`).
+- Mouse click (`text_edit.cpp:2302-2449`): left press -> apply IME, hit-test `get_line_column_at_pos`; gutter area ->
+  `gutter_clicked` and stop; left of the text margin -> stop; minimap area -> minimap click; Alt+click adds a caret (or
+  removes the caret/selection under the mouse when >1 carets); plain click on a selection with
+  `drag_and_drop_selection_enabled` -> drag attempt (caret not moved until release); otherwise plain click removes
+  secondary carets and deselects; Shift+click selects from the previous caret position; then POINTER mode. Release on a
+  drag attempt that never dragged -> plain caret placement (`:2491-2501`). Release copies the selection to the primary
+  clipboard (`:2507-2509`). Mouse coordinates are mirrored in RTL before hit-testing (`:2263-2266`).
+- `select_word_under_caret(caret=-1)`: toggles (deselects carets that already have a selection), otherwise selects
+  the word around the caret (`:5905-5951`). `add_selection_for_next_occurrence()`: if the last caret has no
+  selection, select its word; else search its text (match case) after it and add a caret+selection
+  (`:5953-5994`). `skip_selection_for_next_occurrence()` moves the last caret's selection to the next occurrence
+  (`:5996-6045`).
+- `deselect_on_focus_loss_enabled` (default true): deselect on focus exit unless a drag attempt is in progress
+  (`:1986-1988`); enabling it while unfocused deselects (`:5859-5868`).
+
+#### 7.2.4 Editing actions and key bindings (`gui_input`, `text_edit.cpp:2603-2884`)
+
+Key handling order: Alt-code/Unicode entry (`alt_input`, same state machine as LineEdit, `:2076-2252`) -> ignore
+releases and bare modifier keys (`:2610-2617`) -> cancel text drag, reset blink -> newlines -> backspace/delete family
+-> scroll lines -> [if `shortcut_keys_enabled`] select-all, select-word, next-occurrence add/skip, clear-carets, cut,
+copy, paste, undo, redo, add caret below/above -> `ui_menu`, insert-mode toggle, swap input direction -> caret
+movement with Shift stripped (`:2787-2790`) -> `ui_focus_mode` -> Tab -> printable character. Matching uses
+`is_action(name, exact=true)`; each handled action calls `accept_event()`. Printable characters with Ctrl/Alt/Meta
+held arrive later via `unhandled_key_input` (`:2061-2074`). Default keys are in `core/input/input_map.cpp:532-816`
+(see the LineEdit table for the shared ones).
+
+| Action (default keys) | Behaviour | Source |
+|---|---|---|
+| `ui_text_newline_above` (Ctrl/Cmd+Shift+Enter) | per caret insert `\n` at line start, caret to the new empty line | `:2630-2634`, `:2900-2925` |
+| `ui_text_newline_blank` (Ctrl/Cmd+Enter) | insert `\n` at line end, caret to new line col 0 | `:2635-2639` |
+| `ui_text_newline` (Enter, KP Enter, Shift+Enter) | `insert_text_at_caret("\n")` per caret (split line) | `:2640-2644` |
+| `ui_text_backspace_all_to_left` (none; macOS Cmd+Backspace) | delete line start..caret; with a selection or at col 0 acts as plain backspace | `:2647-2651`, `:3183-3196` |
+| `ui_text_backspace_word` (Ctrl+Backspace; macOS Alt+Backspace) | if the char left of the caret is whitespace skip it, then delete to the previous word start; at col 0 / with selection = plain backspace | `:2652-2656`, `:3198-3227` |
+| `ui_text_backspace` (Backspace, Shift+Backspace) | `backspace()`: delete selection, else one code point (whole composite char when `backspace_deletes_composite_character_enabled`), at col 0 join with previous line (merging overwritable gutters) | `:2657-2661`, `:7839-7888` |
+| `ui_text_delete_all_to_right` (none; macOS Cmd+Delete) | delete to line end; no-op at line end | `:2662-2666`, `:3262-3269` |
+| `ui_text_delete_word` (Ctrl+Delete; macOS Alt+Delete) | delete to next word end; at/near line end joins the next line | `:2667-2671`, `:3270-3289` |
+| `ui_text_delete` (Delete) | delete selection, else next grapheme, at line end join next line; no-op at end of text | `:2672-2676`, `:3234-3306` |
+| `ui_text_scroll_up/down` (Ctrl/Cmd+Up/Down; macOS +Alt) | scroll one row; carets without selection are clamped into view | `:2679-2688`, `:8858-8899` |
+| `ui_text_select_all` (Ctrl/Cmd+A) | `select_all()` | `:2693-2697` |
+| `ui_text_select_word_under_caret` (Alt+G; macOS Ctrl+Cmd+G) | toggle word selection | `:2698-2702` |
+| `ui_text_add_selection_for_next_occurrence` (Ctrl/Cmd+D) / `ui_text_skip_selection_for_next_occurrence` (Ctrl/Cmd+Alt+D) | see 7.2.3 | `:2703-2712` |
+| `ui_text_clear_carets_and_selection` (Escape) | remove secondary carets, else deselect; **accepted only if something changed**, so Escape can propagate | `:2713-2719`, `:3332-3345` |
+| `ui_cut` / `ui_copy` / `ui_paste` | `cut()` / `copy()` / `paste()` (7.2.8) | `:2720-2734` |
+| `ui_undo` / `ui_redo` | `undo()` / `redo()` | `:2737-2746` |
+| `ui_text_caret_add_below` (Ctrl/Cmd+Shift+Down; macOS Cmd+Shift+L) / `_above` (Ctrl/Cmd+Shift+Up; macOS Cmd+Shift+O) | `add_caret_at_carets(true/false)` | `:2748-2757` |
+| `ui_menu` (Menu key) | open context menu at the main caret draw position, focus it | `:2761-2773` |
+| `ui_text_toggle_insert_mode` (Insert) | toggle overtype mode | `:2774-2778` |
+| `ui_swap_input_direction` (Ctrl/Cmd+`) | toggle LTR/RTL caret preference | `:2779-2783`, `:2888-2898` |
+| `ui_text_caret_word_left/right` (Ctrl+Left/Right; macOS Alt) | per caret: word start/end via word breaks; crosses the line boundary at col 0 / line end; without Shift a selection is dropped and the caret still moves by word | `:2793-2807`, `:2927-3025` |
+| `ui_text_caret_left/right` | grapheme step; without Shift and with a selection, jump to selection start/end and deselect | same |
+| `ui_text_caret_up/down` | visual row up/down (wrap rows), sticky x via `last_fit_x`; on the first row Up -> col 0, on the last row Down -> line end | `:3027-3073` |
+| `ui_text_caret_document_start/end` (Ctrl/Cmd+Home/End; macOS also Cmd+Up/Down) | remove secondary carets, go to (0,0) / end of last unhidden line | `:3308-3330` |
+| `ui_text_caret_line_start` (Home; macOS also Ctrl+A, Cmd+Left) | smart home: to wrap-row start, then to first non-whitespace; toggles col 0 <-> first non-whitespace | `:3075-3104` |
+| `ui_text_caret_line_end` (End; macOS also Ctrl+E, Cmd+Right) | to wrap-row end, then to line end | `:3106-3129` |
+| `ui_text_caret_page_up/down` (PageUp/Down) | move by `get_visible_line_count()` visual rows | `:3131-3161` |
+| `ui_focus_mode` (Ctrl+M) | toggle `tab_input_mode` | `:2863-2867` |
+| `ui_text_indent` (Tab) while `tab_input_mode` | insert `\t` if editable; **accepted even when read-only**, so Tab never moves focus in tab-input mode | `:2870-2876` |
+| printable key, no Ctrl/Alt/Meta | `handle_unicode_input` (overtype removes the next char first) | `:2879-2883`, `:7806-7837` |
+
+Shift+movement: `_pre_shift_selection` sets SHIFT mode and, with no selection, origin = caret (`:8587-8600`); a
+selection that shrinks back to its origin auto-deselects (`:5796-5798`). Every movement op calls `_push_current_op()`
+first (closes the typing undo group) and `merge_overlapping_carets()` after.
+
+Read-only: the edit functions return early (`_new_line :2901`, `_do_backspace :3164`, `_delete :3235`,
+`_handle_unicode_input_internal :7808`), so newline/backspace/delete keys are accepted but change nothing, while
+plain characters are not accepted (test `tests/scene/test_text_edit.cpp:6388-6393`).
+
+Undo grouping of typing: `start_action(ACTION_TYPING/BACKSPACE/DELETE)` keeps consecutive actions of the same type in
+one complex operation until a different action, a caret move or click (`_push_current_op` with `pending_action_end`),
+undo, or the 3 s idle timer (`:4684-4711`, `:8179-8201`).
+
+#### 7.2.5 Undo / redo, versions
+
+- Operation log, not snapshots: `TextOperation {type INSERT/REMOVE, from/to line/col, text, start_carets,
+  end_carets, version, prev_version, chain_forward, chain_backward}` (`text_edit.h:368-387`). `current_op` is the pending
+  op; `_push_current_op` appends it to `undo_stack`, dropping the oldest beyond the cap (`:8179-8201`).
+- `begin_complex_operation()` / `end_complex_operation()` nest (`complex_operation_count`); the first op inside is
+  marked `chain_forward`, the last `chain_backward`; undo/redo replay the whole chain and restore the chain's
+  `start_carets` (undo) or `end_carets` (redo) (`:4713-4742`, `:4756-4877`). A complex op containing a single edit gets
+  neither flag (`:4736-4739`).
+- `has_undo()`: at top -> stack or pending op non-empty; else not at bottom. `has_redo()`: `undo_stack_pos != null`
+  (`:4744-4754`). `undo/redo` require `editable` (`:4757`, `:4823`). Any new edit truncates the redo tail
+  (`_clear_redo`, `:8222-8234`).
+- `get_version()` = version of the last applied op (counter `++version` per primitive edit; undo rewinds to
+  `prev_version`); `tag_saved_version()` stores it; `clear_undo_history()` resets `saved_version` to 0 but keeps the
+  version (`:4879-4900`). Test: three nested complex inserts -> version 3; undo -> line `""`, version 0; redo ->
+  `"test ops nested"`, version 3; clear history -> version 3, saved 0 (`tests/scene/test_text_edit.cpp:6483-6548`).
+- Undo restores multi-caret selections (`tests/scene/test_text_edit.cpp:6549-6603`).
+
+#### 7.2.6 Events (signals)
+
+| Event | Args | Fires when | Programmatic? | Timing / order |
+|---|---|---|---|---|
+| `text_set` | — | end of `set_text` / `_set_text` and `clear()` | API only | immediate, after content and caret reset (`text_edit.cpp:4036`, `:3968`) |
+| `text_changed` | — | any content change: user edits, API edits (`insert_text`, `set_line`, `remove_text`, ...), undo/redo | yes, **except** inside `set_text` / `clear` (`setting_text`); `_set_text(t, true)` forces it | **deferred & coalesced** once per frame (`text_changed_dirty`); if changed outside the tree it fires deferred on ENTER_TREE (`:9143-9161`, `:853-855`) |
+| `lines_edited_from` | `from_line, to_line` | every primitive insert `(line, end_line)` and remove `(to_line, from_line)` (reversed), every IME composition update `(l, l)` per caret line, non-undoable clear `(old_count, 0)` | yes | **immediate**, possibly several per user action, always before the deferred `text_changed` (`:9295`, `:9336`, `:3479-3486`, `:3998`). Tests: `set_text("test text")` on empty -> `[(0,0),(0,0)]`; `remove_text(1,9,2,2)` -> `[(2,1)]` (`tests/scene/test_text_edit.cpp:70-91`, `:455-459`) |
+| `caret_changed` | — | any caret line/column change, incl. programmatic moves, undo restoring different carets, caret add/remove | yes | **deferred & coalesced** (`caret_pos_dirty`); a dirty state on ENTER_TREE is cleared without emitting (`:8305-8325`, `:848-852`) |
+| `gutter_clicked` | `line, gutter` | left press over a drawn gutter cell of an existing row (regardless of `clickable`) | user only | immediate; the click does not move the caret (`:2312-2320`) |
+| `gutter_added` / `gutter_removed` | — | `add_gutter` / `remove_gutter` | API | immediate (`:6781`, `:6794`) |
+
+Ordering example (Backspace joining two lines): `lines_edited_from(to, from)` immediately, caret moves, then at the end
+of the frame `text_changed` and `caret_changed` in the order they were queued. A selection-only change fires nothing
+unless a caret moved. Re-entrancy: nested `set_caret_line` calls are ignored (`:5716-5718`); syntax highlighting is not
+queried while `setting_text` (`:9085`); `text_changed` handlers run after the whole edit batch, so they observe final
+text and carets.
+
+#### 7.2.7 Wrapping, scrolling, viewport, minimap, minimum size
+
+- `wrap_mode`: `LINE_WRAPPING_NONE` / `LINE_WRAPPING_BOUNDARY`; `autowrap_mode` default `AUTOWRAP_WORD_SMART`
+  (`text_edit.h:525-526`). Wrap width = `width - style.min_width - gutters - gutter_padding - minimap_width -
+  vscroll_width (if visible) - wrap_offset (10)`; flags: WORD_SMART -> word bound + adaptive, WORD -> word bound,
+  ARBITRARY -> grapheme bound, OFF -> mandatory only (`:8610-8658`). Recomputed on enter tree, resize,
+  theme/translation/layout change, minimap changes (`:856`, `:859-878`, `:6737-6759`). `indent_wrapped_lines` indents
+  continuation rows by `min(leading-whitespace width, wrap_width * 0.6)` (`:4164-4174`).
+- Wrap queries: `is_line_wrapped`, `get_line_wrap_count` (extra rows), `get_line_wrap_index_at_column`,
+  `get_line_wrapped_text` (`:6412-6466`); invalid args return `false` / 0 / empty (test
+  `tests/scene/test_text_edit.cpp:7492-7540`).
+- Vertical scroll unit = visual row (`v_scroll` value; its fractional part is a sub-row pixel offset); horizontal unit
+  = pixels (`first_visible_col`). `_update_scrollbars` (`:8661-8737`, run every draw `:946`) places the bars (vscroll at
+  right inside top/bottom margins, hscroll at bottom), sets vscroll `max` = total rows (+ `visible_rows - 1` with
+  `scroll_past_end_of_file` and no fit-height), `page = visible_rows + fractional`, hides a bar and zeroes its offset
+  when content fits. `_scroll_moved` maps the scroll value to `first_visible_line` + `first_visible_line_wrap_ofs`
+  (`:8752-8786`).
+- `get_visible_line_count() = control_height / line_height`, `control_height = height - style.min_height - hscroll
+  height if visible` (`:6647-6649`, `:8739-8745`).
+- Wheel (`:2269-2300`): Up/Down scroll 3 rows × factor (only if vscroll visible), Alt = 15 rows, Shift = horizontal
+  100 px × factor; Ctrl/Cmd+wheel is not handled (left to CodeEdit zoom); WheelLeft/Right = 100 px. Pan gesture: y in
+  rows, x × 100 px (`:2518-2533`). The event is accepted only if a scroll value changed (`:2599-2601`).
+- Smooth scroll: `scroll_smooth` animates toward `target_v_scroll` in INTERNAL_PROCESS at `v_scroll_speed` rows/s
+  (min step = scrollbar step; minimap clicks use 3000); reversing direction cancels the animation (`:893-918`,
+  `:8801-8856`). `set_v_scroll_speed` rejects < 1 (`:6529-6533`).
+- Viewport API: `set_line_as_first_visible/center_visible/last_visible(line, wrap)`, `get_first_visible_line`,
+  `get_last_full_visible_line(_wrap_index)`, `get_scroll_pos_for_line`, `get_visible_line_count_in_range`,
+  `is_line_in_viewport`, `adjust_viewport_to_caret(caret)` (vertical: minimal scroll; horizontal: keep caret, IME range
+  or single-line selection visible with 20 px slack; forced 0 when wrapping), `center_viewport_to_caret`
+  (`:6563-6734`, `:8901-8965`). The first draw re-runs `adjust_viewport_to_caret` (`:921-925`).
+- `scroll_fit_content_height/width`: minimum size = `style.min_size + content` with content =
+  `(max line width + gutters + padding + minimap + 10, max(rows, 1) * line_height)`; the matching scroll bar stays
+  hidden unless the content exceeds `custom_maximum_size` (`:3518-3527`, `:8681-8718`; tests
+  `tests/scene/test_text_edit.cpp:8048-8086`). Otherwise the minimum size is only the current stylebox minimum.
+- Minimap (`minimap_draw`, `minimap_width` 80): 1×2 px per character, 1 px row spacing, drawn at the right (left in
+  RTL) with syntax colours at 0.6 alpha, a viewport rectangle in `caret_color` alpha 0.1 / 0.175 hover / 0.25 drag,
+  current-line and line-background stripes (`:1145-1330`, `text_edit.h:574-576`). Click outside the viewport rectangle
+  scrolls so the clicked line is centred (animated); click inside starts a proportional drag (`:8969-9040`).
+  `get_minimap_line_at_pos`, `get_minimap_visible_lines` (`:5138-5181`, `:6765-6767`).
+
+#### 7.2.8 Clipboard, drag-and-drop, IME, virtual keyboard
+
+- `copy(caret=-1)`: selection -> clipboard; without selection and with `empty_selection_clipboard_enabled` -> whole
+  caret lines, each with a trailing `\n`, each line once; with a single caret this is remembered as `cut_copy_line`
+  (`:7930-7968`).
+- `cut(caret=-1)`: copies first (even when read-only), then deletes the selection or removes the whole caret lines
+  (`:7890-7928`). Test: caret in "this is", cut -> clipboard `"this is\n"`, text `"some\n"`
+  (`tests/scene/test_text_edit.cpp:2981-3001`).
+- `paste(caret=-1)`: single caret, no selection and clipboard (minus `\r`) == `cut_copy_line` -> inserted as a full
+  line above the current line; else if clipboard line count == caret count (> 1) -> one line per caret in sorted order;
+  else the whole text at each caret (`:7970-8017`). Test: copy line "some" then paste ->
+  `"this is\nsome\nsome\n\ntext"`, caret (2,3) (`tests/scene/test_text_edit.cpp:3441-3466`).
+- Middle click (`middle_mouse_paste_enabled`, primary-clipboard feature): `paste_primary_clipboard` moves a single
+  caret to the mouse, inserts the primary clipboard, grabs focus (`:2451-2454`, `:8019-8039`). The primary clipboard is
+  set on left release and during word/line drag selection (`:2507-2509`, `:8549-8551`, `:8579-8581`).
+- Override hooks: `_handle_unicode_input(unicode, caret)`, `_backspace(caret)`, `_cut`, `_copy`, `_paste`,
+  `_paste_primary_clipboard`, checked before the built-ins (`:4503-4543`, `text_edit.h:773-778`).
+- Drag-and-drop: source = selected text when a drag attempt started on a selection (`:3533-3550`); while dragging over,
+  a temporary extra caret (`drag_caret_index`, excluded from `get_caret_count`) follows the mouse (`:2576-2592`);
+  `can_drop_data`: editable and String (`:3552-3559`); `drop_data`: onto the origin selection does nothing; self-drop
+  moves the text (copy with Ctrl/Cmd); the inserted text becomes the selection, focus is grabbed; one complex op
+  (`:3561-3611`); drop point `(INF, INF)` inserts at the caret (keyboard DnD). A successful drop elsewhere deletes the
+  source selection unless Ctrl/Cmd (`:2032-2046`). Key presses, Escape, caret moves and text changes cancel a pending
+  drag (`:2619`, `:8440-8445`, `:9145`).
+- IME: on `NOTIFICATION_OS_IME_UPDATE` (focused + editable) copy the composition, cancel drag, delete selections,
+  splice the composition into each caret line's `ime_data` (emits `lines_edited_from(l, l)`), adjust the viewport
+  (`:1991-2021`, `:3472-3492`). `apply_ime()` inserts it at the carets; `cancel_ime()` drops it (`:3703-3733`). Drawn as a
+  `caret_width` underline, IME selection as a 3× underline (`:1909-1948`). Mouse release is ignored while composing
+  (`:2486-2489`). Focus exit applies IME (`:1980`).
+- Virtual keyboard: shown on focus enter (editable and `virtual_keyboard_show_on_focus`) and on mouse release; type is
+  always `KEYBOARD_TYPE_MULTILINE`, caret/selection given as offsets into the whole text (`:3494-3515`, `:1970-1972`,
+  `:2512-2514`).
+
+#### 7.2.9 Gutters, syntax highlighting, search, visual aids
+
+- Gutters (`GutterInfo {type STRING, name "", width 24, draw true, clickable false, overwritable false,
+  custom_draw_callback}`, `text_edit.h:125-134`): `add_gutter(at=-1)` (appends when out of range), `remove_gutter`,
+  per-gutter setters, per-line cells `set_line_gutter_text/icon/item_color/metadata/clickable` (out-of-range writes are
+  errors and ignored; reads return `""` / `Color()` / `false`) (`:6770-7007`). Total width = sum of drawn widths +
+  `gutter_padding` (2 once any drawn gutter width was > 0; never reset to 0) (`:9043-9058`). Drawn at the left margin on
+  the first wrap row: STRING via a `TextLine` in the item colour, vertically centred; ICON aspect-fit inside 1/6
+  padding; CUSTOM calls `callback(line, gutter, Rect2)`; rects mirrored in RTL (`:1433-1502`). Hover tracking and cursor
+  POINTING_HAND for a clickable gutter or cell, else ARROW (`:3622-3629`, `:9060-9081`). `merge_gutters(from, to)`
+  copies non-empty overwritable cells (`:6886-6917`); used when Backspace joins lines (`:7877`). Test values: default
+  width 24, total 24+2; width 10 -> 10+2 (`tests/scene/test_text_edit.cpp:8178-8240`).
+- Syntax highlighter hook: `syntax_highlighter.get_line_syntax_highlighting(line)` returns `{column: {"color": Color}}`;
+  TextEdit caches per line and clears the cache on any text change, cache update and highlighter `changed`
+  (`:9084-9119`, `:9144`, `:3439`). Each colour applies from its column onward; read-only clamps alpha to
+  `font_readonly_color.a` (`:1684-1693`).
+- Search: `search(key, flags, from_line, from_col)` -> `Point2i(col, line)` or `(-1,-1)`; scans the whole document
+  with wrap-around; `SEARCH_MATCH_CASE`=1, `SEARCH_WHOLE_WORDS`=2 (boundaries = symbols per `is_symbol`),
+  `SEARCH_BACKWARDS`=4; empty key or invalid start -> `(-1,-1)` (`:4911-4987`). `set_search_text/flags` only drive the
+  result highlight (fill `search_result_color` + border `search_result_border_color`, `:1571-1593`). Test values on
+  `"hay needle, hay\nHAY NEEDLE, HAY\nwordword.word.word"`: `search("needle",0,0,5)` -> (4,1); backwards from (1,3) ->
+  (4,0); `"need"` whole words -> (-1,-1); `"word"` whole words from (2,0) -> (9,2), from (2,10) -> (14,2)
+  (`tests/scene/test_text_edit.cpp:6605-6655`).
+- `highlight_current_line`: full-width `current_line_color` band on each caret's wrap row (`:1419-1426`).
+  `highlight_all_occurrences`: `word_highlighted_color` on every match-case whole-word occurrence of caret 0's
+  selected text unless it is whitespace-only (`:1122-1128`, `:1595-1616`).
+- `draw_tabs` / `draw_spaces`: `tab` / `space` icons over tab/space glyphs in the glyph colour (`:1732-1739`);
+  `draw_control_chars` shapes with control characters preserved (`:7113-7125`).
+- `set_line_background_color(line, color)` fills the row band (also on the minimap at alpha 1) (`:1411-1417`,
+  `:1208`).
+- Placeholder: shown when the text is one empty line with no IME (`:3400-3402`); shaped and wrapped separately in
+  `placeholder_data_buf`, drawn in `font_placeholder_color` (`:3347-3398`, `:1366-1373`).
+- Tooltip: `set_tooltip_request_func(callable)` is called with the word under the mouse (`:3664-3695`).
+
+#### 7.2.10 Drawing order (`NOTIFICATION_DRAW`, `text_edit.cpp:920-1961`)
+
+On the control's canvas item: `normal` (or `read_only` when not editable) stylebox, then `focus` stylebox when focused.
+On `text_ci` (clipped): deprecated `background_color` -> minimap -> `_draw_guidelines()` hook -> per visible row (rows
+above the top are processed for colour state but not drawn; the loop stops past the bottom, `:1398-1409`): line
+background -> current-line band -> gutters (first wrap row only) -> selection rects (`selection_color`; plus a
+space-width block at the end of a selected line that continues onto the next, `:1535-1543`) -> search matches ->
+occurrence highlights -> symbol-lookup underline -> glyph outlines -> inline objects -> glyphs (syntax colour;
+`font_selected_color` only when its alpha != 0, `:3408`), brace-match underline, tab/space icons -> folded-line EOL
+icon -> carets -> IME underlines. Scroll bars are child controls drawn on top. Row `y = margin_top + i*row_height -
+wrap_ofs*row_height - round(fractional_scroll*row_height)`; text x = `margin_left + gutters + padding -
+first_visible_col` (+ wrap indent), mirrored in RTL (`:1389-1396`, `:1510-1514`). The per-row first/last visible
+column cache filled here backs `get_rect_at_line_column` / `get_pos_at_line_column`, which return `(-1,-1)` for
+off-screen positions (`:5089-5132`) — i.e. geometry queries depend on the last draw.
+
+#### 7.2.11 Focus, context menu, accessibility, CodeEdit hooks
+
+- Focus: FOCUS_ALL; no LineEdit-style edit mode. Focus enter starts the blink timer and shows the virtual keyboard;
+  focus exit stops blink, applies IME, hides the keyboard, deselects (rule above) (`:1963-1989`). Tab is consumed while
+  `tab_input_mode` (default true), so leaving a TextEdit by keyboard needs Ctrl+M (`ui_focus_mode`) first.
+- Context menu: same items, ids, sub-menus, accelerator and disable rules as LineEdit (`:8068-8176`); right-click pops
+  it at the mouse after the optional caret move and grabs focus (hidden focus) (`:2456-2484`); `menu_option` delegates
+  to the same API (Clear and control-char inserts check `editable`; cut/paste/undo/redo rely on internal checks)
+  (`:4557-4681`).
+- Accessibility: role MULTILINE_TEXT_FIELD, a sub-element per wrapped row, scroll actions (`:760-840`).
+- CodeEdit hooks (protected): `_set_hiding_enabled`, `_set_line_as_hidden`, `_is_line_hidden`, `_unhide_all_lines`,
+  virtual `_unhide_carets`, `_draw_guidelines`, `_get_brace_mismatch_color`, `_get_code_folding_color`,
+  `_get_folded_eol_icon`, `highlight_matching_braces_enabled`, `_set_symbol_lookup_word`, `set_inline_object_handlers`
+  (`text_edit.h:707-760`, `:890`). Hidden lines are skipped by drawing, caret movement, scrolling and
+  `get_next_visible_line_offset_from` / `get_next_visible_line_index_offset_from` (`text_edit.cpp:4402-4494`). A line
+  followed by a hidden line draws the folded EOL icon (`:1774-1782`). Brace matching (`[{(` pairs, skipping quoted
+  strings) underlines both braces, mismatch colour from the hook (`:976-1120`, `:1709-1730`).
+
+#### 7.2.12 Oracles (`tests/scene/test_text_edit.cpp`, 8413 lines)
+
+All tests run in a SceneTree with the display-server mock (clipboard, primary clipboard), use `SIGNAL_WATCH` plus
+`MessageQueue::flush()` to observe the deferred `text_changed`/`caret_changed`, and `SEND_GUI_ACTION` /
+`SEND_GUI_KEY_EVENT` / `SEND_GUI_MOUSE_*` for input. Mouse positions come from `get_rect_at_line_column(...).get_center()`,
+so only a few cases with hard-coded sizes depend on default-font metrics.
+
+| Group (file:line) | What it checks / reusable expected values |
+|---|---|
+| text entry / clear and set text `:72` | `clear()`/`set_text()` emit `text_set` + `lines_edited_from [(0,0),(0,0)]`, never `text_changed`; `caret_changed` only if the caret moved; clear undoable when editable; read-only clear emits `[(1,0)]` and is not undoable; `set_text` removes selections, caret 0 |
+| insert text `:220` | `insert_text("t\ninserting text",0,3)` -> `lines_edited_from (0,1)`; `insert_text("\n ",1,2)` -> 3 lines; the 4 before_selection_begin/end combinations with a selection at col 4 of "test text" (`:326-427`) |
+| remove text `:429` | `remove_text(1,9,2,2)` -> "test\nremoveingird line", signal `(2,1)`; invalid ranges no-op |
+| set and get line `:535` | out of range ignored; carets keep visual column; multi-line `set_line` -> `[(0,0),(0,1)]` |
+| swap lines `:702` | signal sequence `[(0,0),(0,0),(1,1),(1,1)]`; carets follow; invalid indices no-op |
+| insert line at `:813` | `insert_line_at(0,"new")` -> `(0,1)`; index == line_count rejected |
+| remove line at `:924` | caret placement for `move_carets_down` true/false; last line; single line clears |
+| insert text at caret `:1107` | inserts at each caret; replaces selection |
+| indent level `:1188` | `"\t"` -> 4 (8 after `set_tab_size(8)`); `"\t a"` -> first non-ws 2, level 9 |
+| select all `:1216` | empty text no-op; "test\nselection" -> (0,0)-(1,9), mode SHIFT; disabled selecting blocks it |
+| select word under caret `:1259` | toggling, multi-caret, no word -> nothing |
+| add / skip selection for next occurrence `:1359`, `:1427` | caret/selection sequences on `"\ntest   other_test\nrandom   test\nword test word nonrandom"` |
+| deselect on focus loss `:1574` | focus exit deselects only when enabled; enabling while unfocused deselects |
+| key select `:1605` | Shift+Right selects "t"; Shift+Ctrl/Alt+Right to "test"; Right without Shift deselects |
+| mouse drag select `:1661` | 200×200: drag (1,0)->(1,5) selects "for s", mode POINTER, `is_dragging_cursor`; click clears; Alt adds caret; overlapping merge; typing stops selecting; wrapped case at 110×100 |
+| mouse word select `:1788` | double-click word mode, drag by words, reversal keeps initial word, empty line, endpoints, Shift+double-click |
+| mouse line select `:1985` | triple-click line mode, last line -> caret at end, Shift+triple-click |
+| mouse shift click select `:2135` | selection from previous caret; direction switch; after word mode |
+| select and deselect `:2248` | `select` clamps to the text, both directions |
+| delete selection `:2342` | Backspace removes selection; undo restores it; works read-only but is then not undoable |
+| text drag `:2459`, to another TextEdit `:2640` | move vs Ctrl copy, multi-caret drag, drop on own selection no-op, cancel by Escape / caret key / typing, per-TextEdit undo, read-only target rejects |
+| overridable actions: backspace `:2890`, cut `:2981`, copy `:3194`, paste `:3329`, paste primary `:3574`, empty-selection clipboard disabled `:3699`, `:3723` | line cut/copy (`"this is\n"`), line paste above, one-line-per-caret paste, primary paste at the mouse |
+| input: `ui_text_newline_above` `:3761`, `ui_text_newline_blank` `:3888`, `ui_text_newline` `:3988` | per-caret newline variants with undo/redo and read-only |
+| `ui_text_backspace_all_to_left` `:4065`, `_word` `:4242`, `_word same line` `:4408`, `ui_text_backspace` `:4476` | e.g. `"#{}"` caret 3 + backspace word -> `""`; overlapping carets merge; col 0 of line 0 no-op |
+| `ui_text_delete_all_to_right` `:4741`, `_word` `:4885`, `_word same line` `:5079`, `ui_text_delete` `:5149` | symmetric to backspace; delete at end of text no-op |
+| caret word left `:5376`, left `:5499`, word right `:5657`, right `:5771` | selection shrink/grow, line crossing, symbol-only text, merge on overlap |
+| caret up `:5929`, down `:6025` | wrapped rows (size-dependent), sticky column |
+| document start `:6122`, end `:6168`, line start `:6213`, line end `:6290` | smart home on `"  this is some"` wrapped at 110 px: Shift+Home selects "some" (col 10), Home -> col 2 |
+| unicode `:6342` | typing at 2 carets `"a\na"` -> `"aA\naA"`; undo reverts both; read-only not handled; overtype `"BA"` + B -> `"BB"`; Tab inserts `\t` |
+| context menu `:6458` | right-click opens the menu only when `context_menu_enabled` |
+| versioning `:6483`, versioning selection `:6549` | nested complex ops, versions 1/2/3, `tag_saved_version`, undo restores carets/selections |
+| search `:6605` | see 7.2.9 |
+| mouse `:6657` | `get_word_at_pos`, `get_pos_at_line_column` off-screen -> (-1,-1), `get_line_column_at_pos` clamp flags (font-dependent values 103, 88, 140) |
+| caret `:6713` | mid-grapheme on "ffi", blink interval validation, caret type, right-click move toggle, `get_word_under_caret` ("Lorem", multi-caret "Lorem\ndolor"), clamping |
+| multicaret: add remove `:6834`, sort `:6891`, merge `:6935`, collapse `:7081`, add caret at carets `:7163` | merge rules (touching selections not merged), collapse inclusive/exclusive, wrap-aware add above/below at 50×100 |
+| line wrapping `:7492` | wrap toggle emits no signals; a 141-char line at 800 px wraps into 2 rows |
+| viewport `:7542` | 51 lines at 800×600: first/last/centre visible, wrap, scroll past EOF, smooth scroll, `v_scroll_speed` < 1 rejected, `set_h_scroll(10000000)` -> 307, page up/down, scroll actions, viewport follows typing/undo |
+| small height value `:8034` | height 32: `set_v_scroll(100)` clamps below 3 |
+| fit content scrollbar behavior `:8048` | fit width/height hides scroll bars unless the maximum size is exceeded |
+| setter getters `:8088` | placeholder, toggles, minimap width accepts -1/1000, line background colour bounds |
+| gutters `:8168` (add/remove `:8178`, data `:8243`, mouse `:8318`) | default width 24 + padding 2, signals, bounds, hover/cursor shapes, `gutter_clicked [(line, gutter)]` also for non-clickable gutters |
 
 ## 8. CodeEdit and syntax highlighting
 
@@ -5698,11 +6856,120 @@ With `sb = normal.minimum_size`, `wrap_max = autowrap != OFF && combined_maximum
 - `wrap_max`: validates; `natural = max ceil(offset.x + non_wrapped_width)` over shaped paragraphs; `min.x = min(natural, max(1, max.x - sb.x))`.
 - Result: autowrap on → `sb + (wrap_max ? max(1, min.x) : 1, min.y)`; autowrap off → `sb + min`. Without `fit_content`: `sb + (1, 0)` when wrapping, `sb` when not.
 
-### 9.A Coverage reference blocks
+### 9.6 Tables
+
+A table is an inline object inside its paragraph; each cell is an `ItemFrame` with its own Lines; cells fill columns row-major (`column = idx % cols`, `row = idx / cols`).
+
+**Column widths** — during `_shape_line` (`rtl.cpp:799-874`):
+1. Each cell line is shaped at width `margin + 1` (forces every break), giving `min_width = max(ceil(pad.left + pad.right + indent) + ceil(wrapped width))` and `max_width = max(_get_line_max_width)` = non-wrapped width (nested tables substituted by their column maxima) + `ceil(pad.left + pad.right + indent)` (`rtl.cpp:823-837`, `rtl.cpp:627-660`).
+2. `_update_table_column_width(table, available)` with `available = p_width - offset.x - table_h_separation * cols` (`rtl.cpp:843-844`, `rtl.cpp:934-1013`):
+   - Each column starts at `min_width`. **Any column with `max_width > min_width` is forced to `expand = true`** (`rtl.cpp:948-950`). Stretching columns contribute their `min_width` to `remaining` and their `expand_ratio` to `total_ratio`.
+   - `remaining += max(0, available - Σ min_width)`.
+   - Loop: for each stretching column `w = remaining * ratio / total_ratio`; if `shrink && w > max_width` → fix at `max_width`, remove from stretching, restart; if `w < min_width` → fix at `min_width`, remove, restart; else `width = w` (truncated to int) and the accumulated fractional error adds 1 px when it reaches 1.
+   - `total_width = h_sep * cols + Σ width`.
+3. Cells are re-laid at `column width - ceil(pad.left + pad.right)` (at least margin + 1) (`rtl.cpp:846-863`).
+
+**Row heights** — `_update_table_size` (`rtl.cpp:1015-1079`): pen starts at `floor(h_sep/2, v_sep/2)`, shifted by the cell's `padding.position`. Each cell line gets width `col.width - ceil(pad.left + pad.right + indent)`, `offset.y = prev_h`; its height contribution is `size.y + (line_count-1)*line_separation` (+ `paragraph_separation + line_separation` for lines after the first), clamped per line by `min_size_over.y`/`max_size_over.y` when > 0. Row height = `max(Σ cell line heights + pad.top + pad.bottom) + v_sep`; `rows_baseline[row] = row top + max(last-line ascent) + floor(v_sep/2)`; `total_height = Σ rows`. `min_size_over.x`/`max_size_over.x` are stored but unused by the width algorithm.
+
+**Drawing** (`rtl.cpp:1259-1330`): table origin = object rect position − `floor(h_sep/2, v_sep/2)` (ceil in RTL). For each cell with lines: rect `(cell origin, (col.width + h_sep, rows[row]))`; background = cell `odd_row_bg` for even row index (row 0 is "odd"), `even_row_bg` for odd index, falling back to theme `table_odd_row_bg`/`table_even_row_bg` when the cell colour is transparent; filled if alpha > 0 (1 px narrower when the previous cell drew a right border in RTL). Border = cell `border` or theme `table_border`, unfilled rect if alpha > 0. Then the cell's lines are drawn recursively with `_draw_line` (same glyph counter, so visible-character limits continue through cells). RTL mirrors the cell x: `rect.w - col.width - coff.x`.
+
+**Hit testing** (`rtl.cpp:1929-1977`): cell rect enlarged by separations and padding, last column extended to the control edge; a hit inside a cell is preferred over the text line hit when the line's clicked char falls inside the table's char range (`rtl.cpp:2052-2070`).
+
+Accessibility exposes table/row/cell elements with row/column counts and the table `name` (`rtl.cpp:2394-2440`).
+
+### 9.7 Lists, indents, dropcaps, images, horizontal rules
+
+#### 9.7.1 Lists and indents
+
+- Margin of a paragraph (`_find_margin`, `rtl.cpp:3651-3725`): starting from `Line.from` (first descending into leading INDENT/LIST subitems), every enclosing INDENT or LIST adds `max(1, level * tab_size * (space advance + SPACING_SPACE))` using that item's resolved font; `tab_size == 0` → no margin. Nested lists therefore indent cumulatively.
+- List index (`_find_list`, `rtl.cpp:3611-3649`): for each enclosing list from innermost outwards, `index` = 1 + number of paragraphs of the frame after the list's start line, belonging to that list, up to the current paragraph.
+- Prefix text (`_get_prefix`, `rtl.cpp:302-330`), composed innermost → outermost: innermost `LIST_DOTS` → `bullet + " "`; an outer DOTS level stops composition; NUMBERS → `itos(i)` (localised with `TranslationServer::format_number` when the numeral system is localised), LETTERS → `_letters`, ROMAN → `_roman`; segments joined with `.` and terminated by `". "`. Example: an `[ol]` item 2 inside item 1 of an outer `[ol]` → `"1.2. "`; a single numbered item → `"1. "`.
+- `_letters(n)` (`rtl.cpp:278-300`): bijective base-26, 1 → `a`, 26 → `z`, 27 → `aa`. `_roman(n)` (`rtl.cpp:257-276`): standard subtractive numerals, `n > 3999` → `"ERR"`, 0 → `""`.
+- When a list's first row is shaped (`index == 1`), all rows of that list in the frame get their prefix shaped as a `TextLine` in the paragraph direction, with the font/size/colour/outline of formatting items at the row start (`rtl.cpp:332-434`); `max_width` = widest prefix, and every row's `prefix_width = max_width` is added to its indent so text aligns.
+- The prefix is drawn only on the first wrapped line, right-aligned against the text start (`off.x - prefix.width`), or after the line end in RTL (`off.x + length`) (`rtl.cpp:1174-1197`); colour = row `prefix_color` or the paragraph colour; outline/shadow like text. (Quirk: the outline-colour fallback is the base text colour, `rtl.cpp:1178`.)
+
+#### 9.7.2 Dropcaps
+
+`set_dropcap(text, font, size, margins)` on the paragraph (`rtl.cpp:723-731`); the first `get_dropcap_lines()` lines are shifted by the dropcap width (`rtl.cpp:1199-1205`). Drawn before the lines: outline if `ol_size > 0`, then fill in `dc_color`, at `p_ofs + (offset.x, 0)` (LTR) (`rtl.cpp:1106-1115`); skipped when the paragraph start is beyond the visible-character limit. Dropcap text contributes to `get_parsed_text` and selection text but not to character offsets.
+
+#### 9.7.3 Images
+
+- `_get_image_size(tex, w, h, region)` (`rtl.cpp:4385-4422`): `w>0, h>0` → `(w,h)`; only `w` → height keeps aspect of the region (if it has area) or texture; only `h` → width keeps aspect; neither → region size or texture size.
+- Percent/em units (`_get_item_image_final_size`, `rtl.cpp:916-932`): percent of **the frame layout width** for both width and height (height percent is also of the width); em = value × nearest `[font_size]` size (else base font size; `[font s=]` is not consulted). Re-evaluated in `_resize_line` (`rtl.cpp:559-570`).
+- Inline alignment uses the `InlineAlignment` image/text point pairs (`core/math/math_defs.h:94-113`).
+- Draw (`rtl.cpp:1247-1258`): `texture.draw_rect(rect, tile=false, modulate=color)`; with `pad`, the texture is drawn at `min(rect.size, texture.size)` centred in the reserved rect.
+- Character accounting: 1 char, `get_parsed_text` gives `" "`.
+
+#### 9.7.4 Horizontal rule
+
+`add_hr` = centred image paragraph using theme `horizontal_rule` (9.3). Width 90 with percent unit = 90 % of the layout width; height 2 px. On `THEME_CHANGED` every hr image gets the new texture (`rtl.cpp:2686-2700`).
+
+### 9.8 Drawing
+
+#### 9.8.1 `NOTIFICATION_DRAW` (`rtl.cpp:2751-2881`)
+
+1. `normal` stylebox over the whole rect; if `has_focus(true)`, `focus` stylebox with clip-ignore (drawn outside the clip) (`rtl.cpp:2755-2761`).
+2. `_validate_line_caches()`; when finished, internal physics processing is disabled; otherwise progress bar (9.5.4).
+3. Vertical alignment (`rtl.cpp:2798-2831`; same code in hit testing `rtl.cpp:1801-1834`): `total_height` as `get_content_height`; only when `text_rect.h > total_height`: CENTER → `vbegin = (text_rect.h - total)/2`; BOTTOM → `vbegin = text_rect.h - total`; FILL → `vsep = (text_rect.h - total) / (wrapped lines - 1)` added after every wrapped line (needs > 1 line). TOP: nothing.
+4. First visible paragraph by binary search on paragraph bottoms vs scroll value (`_find_first_line`, `rtl.cpp:2200-2214`). Pen = `text_rect.pos + (0, vbegin + lines[from].offset.y - scroll)`; paragraphs drawn while `pen.y < size.h - normal.margin_bottom` (`rtl.cpp:2840-2852`); advance `size.y + line_count*(line_sep + vsep) + paragraph_sep`.
+5. `visible_line_count`/`visible_paragraph_count` count lines with at least one drawn glyph; `visible_rect` accumulates drawn glyph and image rects (`get_visible_content_rect`, `rtl.cpp:7750-7752`).
+6. With `scroll_following_visible_characters && scroll_active`, scrollbar visibility follows `follow_vc_pos > 0` (`rtl.cpp:2853-2861`).
+7. With focus and accessibility enabled, the `focus` stylebox is drawn around the keyboard-focused accessibility element (`rtl.cpp:2862-2880`).
+
+#### 9.8.2 Per paragraph (`_draw_line`, `rtl.cpp:1081-1779`)
+
+Order: dropcap (outline, fill) → for each wrapped line: list prefix (shadow outline, outline, fill) → six passes over the glyphs (`RTLDrawStep`, `rtl.h:53-61`):
+
+| Pass | Draws |
+|---|---|
+| `BACKGROUND` | `[bgcolor]` boxes, then selection rectangles (`selection_color`) from `shaped_text_get_selection` |
+| `SHADOW_OUTLINE` | glyph outlines of size `shadow_outline_size` at `+shadow_offset` in `font_shadow_color` (skipped if shadow alpha 0 or size ≤ 0) |
+| `SHADOW` | glyphs at `+shadow_offset` in `font_shadow_color` (skipped if alpha 0) |
+| `OUTLINE` | glyph outlines of the resolved outline size in the resolved outline colour (skipped if size ≤ 0 or alpha 0) |
+| `TEXT` | inline objects first (images; tables drawn recursively), then glyphs (hex-code boxes for glyphs without font, except virtual/object glyphs), then underline / hint dashed underline / strikethrough segments |
+| `FOREGROUND` | `[fgcolor]` boxes |
+
+Details:
+- Line x: LTR `offset.x` (+`scroll_w` when the layout is RTL and the frame is main); RTL paragraph `p_width - offset.x - width` (−`scroll_w` when layout is LTR). Alignment: LEFT/FILL → +`(width - length)` only for RTL paragraphs; CENTER → `floor((width - length)/2)`; RIGHT → `width - length` for LTR (`rtl.cpp:1144-1172`). Lines are skipped when entirely above the control and drawing stops below `size.h - margin_bottom` (`rtl.cpp:1130-1138`).
+- Shadow/outline colours are multiplied by the glyph's alpha: `shadow * (1,1,1,font.a)`, `outline * (1,1,1,font.a)` (`rtl.cpp:1631-1643`).
+- Selected glyphs use `font_selected_color` when that is non-transparent (`rtl.cpp:1624-1626`).
+- Underline: active from `[u]` or, if `meta_underlined`, from the enclosing meta according to its mode (ON_HOVER only while it is `meta_hovering`) (`rtl.cpp:1396-1414`). Colour = explicit colour, else text colour with `alpha *= underline_alpha/100`. Segments merge until the colour changes; y = baseline + font underline position; width `max(1, underline_thickness * base_scale)` (`rtl.cpp:1415-1441`).
+- Hint underline (`hint_underlined` and inside `[hint]`): dashed line, dash `max(2, 2*width)`, colour text colour × `underline_alpha` (`rtl.cpp:1442-1463`).
+- Strikethrough: y = baseline − ascent + line height/2, colour explicit or text × `strikethrough_alpha` (`rtl.cpp:1464-1491`).
+- bg/fg boxes: `[box_start - text_highlight_h_padding, baseline - ascent - text_highlight_v_padding]`, size `(run width + 2*h_pad, line height + 2*v_pad)`; a run ends when the colour changes or a glyph is hidden (`rtl.cpp:1695-1737`).
+- Glyph transform: `draw_set_transform_matrix(char_xform * translate(-pen))` so effect transforms rotate/scale about the glyph pen position; reset after each glyph (`rtl.cpp:1621-1692`). With viewport `snap_2d_transforms_to_pixel`, the fx offset is rounded (`rtl.cpp:1617-1619`).
+- Visible-character trimming per glyph (9.12.2) also closes open underline/box runs (`rtl.cpp:1669-1689,1716-1724`).
+
+### 9.9 Built-in effects
+
+Effect items accumulate `elapsed_time += delta` each `NOTIFICATION_INTERNAL_PROCESS` (only while visible and `is_finished()`), followed by `queue_redraw()` (`rtl.cpp:2883-2891`, `_update_fx` `rtl.cpp:2166-2198`). Internal processing is turned on by the BBCode effect tags and by `push_customfx`, turned off by `clear()` (`rtl.cpp:5309`) and by `remove_paragraph` when no fx item remains (`rtl.cpp:4724-4737`).
+
+Per glyph, in passes SHADOW_OUTLINE..TEXT (`rtl.cpp:1493-1615`): the nearest `[fade]` is applied first, then the fx stack from **innermost to outermost** (`_fetch_item_fx_stack`, `rtl.cpp:3891-3900`). `x = p_ofs.x + pen.x` (glyph pen x in control coordinates), `t = elapsed_time`.
+
+| Effect | Math | Cite |
+|---|---|---|
+| fade | if `char ≥ fade.char_ofs + start`: `alpha = max(0, 1 - (char - (fade.char_ofs + start)) / length)`; **sets** (not multiplies) `font_color.a` (chars before `start` get alpha 1) | `rtl.cpp:1529-1536` |
+| shake | every `1/rate` s the item rerolls `_current_rng = Math::rand()` keeping the previous (`rtl.cpp:2188-2194`, `rtl.h:424-427`); per glyph rotate both 64-bit values right by `glyph.start % 64` (shift by 64 when the remainder is 0 is undefined in C++ — define it as identity), map `% 2147483647` to `[0, 2π)`, `n = min(1, t / (0.5/rate))`, offset `= (lerp(sin(prev), sin(cur), n), lerp(cos(prev), cos(cur), n)) * strength/10` | `rtl.cpp:1574-1587` |
+| wave | `offset.y += sin(freq*t + x/50) * amp/10` | `rtl.cpp:1588-1595` |
+| tornado | `offset += (sin(freq*t + x/50), cos(freq*t + x/50)) * radius` | `rtl.cpp:1596-1604` |
+| rainbow | `color = from_ok_hsv(max(freq,0) * |t*speed + x/50|, sat, val, color.a)` | `rtl.cpp:1605-1608` |
+| pulse | `k = ease(pingpong(t, 1/freq) * freq, ease)`; `color = lerp(color, color * pulse_color, k)` | `rtl.cpp:1609-1614` |
+
+Connected glyphs (`rtl.cpp:1513-1526,1543`): shake/wave/tornado recompute their offset only when the glyph is not connected to the previous one (`cn = same cluster (count == 0) || (previous grapheme connected && item.connected)`); otherwise the item's `prev_off` is reused so joined scripts move as one. `prev_off` is item state shared by all glyphs of the item.
+
+### 9.10 RichTextEffect and CharFXTransform
+
+#### 9.10.1 RichTextEffect
+
+`RichTextEffect : Resource` (`fx.h:100-114`). Script-implemented virtual `bool _process_custom_fx(CharFXTransform char_fx)` (`fx.h:107`, `fx.cpp:43-45`); `_process_effect_impl` returns false when not implemented (`fx.cpp:58-62`). BBCode identifier `get_bbcode()` (`fx.cpp:47-56`): the script's `bbcode` member, else the script file's base name; no script → null (never matches).
 
 **Coverage reference — Godot `RichTextEffect`** (declared `scene/gui/rich_text_effect.h:100` (`: Resource`); reference `doc/classes/RichTextEffect.xml`). A custom effect for a .
 
 Operations (Godot methods, 1): `_process_custom_fx(char_fx) virtual const`.
+
+#### 9.10.2 CharFXTransform
+
+`CharFXTransform : RefCounted` (`fx.h:36-98`). One instance per custom-effect item, reused for every glyph and frame (`rtl.cpp:91-94`) — fields an effect does not overwrite carry over, and `env` mutations persist.
 
 **Coverage reference — Godot `CharFXTransform`** (declared `scene/gui/rich_text_effect.h:36` (`: RefCounted`); binds `scene/gui/rich_text_effect.cpp:67`; reference `doc/classes/CharFXTransform.xml`). Controls how an individual character will be displayed in a .
 
@@ -5721,6 +6988,118 @@ Operations (Godot methods, 1): `_process_custom_fx(char_fx) virtual const`.
 | `relative_index` | int | `0` | 118 |
 | `transform` | Transform2D | `Transform2D(1, 0, 0, 1, 0, 0)` | 107 |
 | `visible` | bool | `true` | 110 |
+
+Fields set before each call (`rtl.cpp:1545-1573`):
+
+| Field | Value on input | Read back after the call |
+|---|---|---|
+| `elapsed_time` | item elapsed seconds | — |
+| `range` | `(char_offset + glyph.start, char_offset + glyph.end)` absolute document chars | — |
+| `relative_index` | glyph start − effect item `char_ofs` | — |
+| `visible` | current visibility (text alpha ≠ 0) | ANDed into visibility |
+| `outline` | true in SHADOW_OUTLINE, SHADOW and OUTLINE passes | — |
+| `font` | glyph font RID | — |
+| `glyph_index`, `glyph_flags`, `glyph_count` | shaped glyph data | `glyph_index` (substitute glyph) |
+| `offset` | accumulated offset (shaping x/y offset + inner effects) | yes |
+| `color` | current colour (after fade/inner effects) | yes (outline/shadow passes keep only its alpha) |
+| `transform` | translation to the glyph pen position | yes; applied about the pen (9.8.2) |
+| `env` | dictionary from the tag options | — |
+
+Return value: `false` skips the **remaining custom** effects in the stack for that glyph (built-in ones still apply) (`rtl.cpp:1565-1566`). The effect may run up to four times per glyph per frame (once per enabled pass).
+
+#### 9.10.3 Custom tag dispatch
+
+An unrecognised `[ident k=v …]` (`rtl.cpp:6745-6765`): tokens after the first go through `parse_expressions_for_values` (`rtl.cpp:8416-8471`): each `key=value`; a token without exactly one `=` stops parsing (returns what was collected). Values split on `,` (empty pieces dropped) and typed with regexes: `#rgb`/`#rrggbb` → `Color`, `$path` → `NodePath`, `true`/`false` → bool, integer → int, decimal → float, else String; one value → scalar, several → Array. (Without the regex module values are not typed.) The effect is found by `get_bbcode() == ident` in `custom_effects` (first match, `rtl.cpp:8401-8414`); none → literal text. Note the tag options here are **not** unquoted (unlike `bbcode_options`).
+
+### 9.11 Interaction, events, focus
+
+#### 9.11.1 Events (signals)
+
+| Event | Fires when | Args | Programmatic? | Order / notes |
+|---|---|---|---|---|
+| `meta_clicked(meta)` | left button **release**, not a double-click release, scroll unchanged since press (`scroll_updated` false), **no active selection**, and the release point hits a glyph/image inside a meta item (glyph-precise test) (`rtl.cpp:3065-3097`) | the meta `Variant` | user only | does not require the press to have been on the same link; fires before `is_selecting_text` is cleared; independent of `selection_enabled` |
+| `meta_hover_started(meta)` | mouse motion onto a different meta item (`rtl.cpp:3300-3311`) | meta | user only | if another meta was hovered, `meta_hover_ended(old)` is emitted first; redraw if either uses ON_HOVER underline |
+| `meta_hover_ended(meta)` | motion off any meta (`rtl.cpp:3312-3319`), or `NOTIFICATION_MOUSE_EXIT` (`rtl.cpp:2666-2673`) | last hovered meta | user only | `current_meta` reset to `false` afterwards; not emitted on `clear()` (stale `meta_hovering` pointer is not reset there) |
+| `finished()` | 9.5.4 | — | programmatic (layout) | may fire on the worker thread |
+
+#### 9.11.2 Mouse
+
+- Left press, single (`rtl.cpp:2928-3014`): resets `scroll_updated`, mode SINGLE. **Triple click** = selection enabled, < 600 ms and < 5 px from the last double click: selects the whole paragraph (`from_char = 0`, `to_char = char_count`), mode TRIPLE, sets the primary clipboard, starts drag-selection. Otherwise hit test; with selection enabled stores the click point; if a selection is active and `drag_and_drop_selection_enabled` and the click is inside it → `drag_attempt` (no new selection); else clears the selection; starts drag-selection (`is_selecting_text`, timer).
+- Double click (selection enabled) (`rtl.cpp:3015-3064`): selects the word containing the click (`shaped_text_get_word_breaks`), primary clipboard, mode DOUBLE, records time/pos for triple click, starts drag-selection.
+- Release (`rtl.cpp:3065-3101`): primary clipboard ← selected text; clears `click_item`; a pending `drag_attempt` released inside the selection deselects; meta click (above); stops drag-selection.
+- Drag selection (`_update_selection`, every 0.05 s while held, `rtl.cpp:3323-3410`): if the mouse is outside, auto-scroll `-2*(1 - y/15)` above / `2*(1 + (y - h)/15)` below per tick (2 × EDSCALE in the editor, `rtl.h:708-712`); hit test at the mouse position clamped to the control; from = click point, to = hit; swapped if reversed; equal positions in SINGLE mode → `deselect()`; DOUBLE extends both ends to word edges, TRIPLE to paragraph edges. Mouse motion itself only records the position (`rtl.cpp:3287-3290`).
+- Wheel up/down (`rtl.cpp:3104-3123`): if `scroll_active`, scroll by `∓ page * factor / 16`; event accepted only if the value changed (otherwise it propagates).
+- Pan gesture: `page * delta.y / 16` if `scroll_active`; always consumed by return (not accepted) (`rtl.cpp:3134-3142`).
+- Right button with `context_menu_enabled`: popup at the mouse (screen transform), `reset_size`, `grab_focus` (`rtl.cpp:3125-3131`) — on press and release events alike (no `is_pressed` check).
+- Drag and drop: `get_drag_data` returns the selected text with a `Label` preview while `drag_attempt` (`rtl.cpp:6930-6947`); `NOTIFICATION_DRAG_END` clears `drag_attempt` (`rtl.cpp:2900-2902`). RichTextLabel does not accept drops.
+- Cursor (`rtl.cpp:2906-2919`): IBEAM while a click item is held, POINTING_HAND over a meta, else default.
+- Tooltip (`rtl.cpp:3412-3431`): at the hovered item, priority hint description > image tooltip > meta tooltip > the control's `tooltip_text`.
+
+#### 9.11.3 Keyboard (pressed events, matched with exact modifiers, `rtl.cpp:3144-3285`)
+
+| Action | Condition | Effect |
+|---|---|---|
+| `ui_page_up` / `ui_page_down` | scrollbar visible | scroll ∓ page |
+| `ui_up` / `ui_down` | scrollbar visible | scroll ∓ `normal_font.get_height(normal_font_size)` |
+| `ui_home` / `ui_end` | scrollbar visible | scroll to 0 / max |
+| `ui_left` / `ui_right` | accessibility enabled | move keyboard focus between paragraphs, images and tables (9.13) |
+| `ui_text_select_all` | `shortcut_keys_enabled` | `select_all()` |
+| `ui_copy` | `shortcut_keys_enabled` | clipboard ← selected text if non-empty (event accepted either way) |
+| `ui_menu` | always handled | popup context menu at the control's screen position if enabled |
+
+Handled events are accepted.
+
+#### 9.11.4 Focus
+
+Default focus mode `FOCUS_ACCESSIBILITY`; `set_selection_enabled(true)` switches to `FOCUS_ALL`, `false` back to `FOCUS_ACCESSIBILITY` and deselects (`rtl.cpp:6902-6917`). `NOTIFICATION_FOCUS_EXIT` deselects when `deselect_on_focus_loss_enabled` (`rtl.cpp:2894-2898`); enabling that flag while unfocused with a selection deselects immediately (`rtl.cpp:6919-6928`). No caret; focus is only drawn as the `focus` stylebox.
+
+#### 9.11.5 Selection API
+
+- `select_all()` (validates; no-op unless selection enabled): from the first non-frame item (char 0) to the last item's paragraph end (`rtl.cpp:7277-7324`).
+- `deselect()`: `active = false`, redraw (`rtl.cpp:7271-7275`).
+- `get_selected_text()` (`rtl.cpp:7249-7269`): "" when inactive or disabled; concatenates per paragraph TEXT, dropcap text, `\n` per NEWLINE, `" "` per image, descending into table cells, sliced at from/to; then `selection_modifier`.
+- `get_selection_from()` = absolute start char; `get_selection_to()` = absolute end char **− 1** (inclusive); both −1 when inactive/disabled (`rtl.cpp:7342-7356`).
+- `get_selection_line_offset()`: y of the wrapped line containing the selection start, plus enclosing frame offsets; −1 when inactive (`rtl.cpp:7358-7382`). `scroll_to_selection()` scrolls there (`rtl.cpp:6771-6777`).
+- `search(text, from_selection=false, search_previous=false)` (C++ only, not bound): errors unless selection enabled; empty text clears the selection and returns false; case-insensitive (`findn`/`rfindn`) per paragraph (images = space), searches tables cell by cell, wraps around; a match becomes the selection and is scrolled into view (`rtl.cpp:6996-7147`).
+- Context menu (`rtl.cpp:8338-8399`): Copy and Select All are disabled unless selection is enabled; accelerators show the first `ui_copy`/`ui_text_select_all` key event (physical keycode preferred) when `shortcut_keys_enabled`. `MENU_COPY` copies the selection or, if empty, the whole parsed text.
+- Primary clipboard (X11-style) is updated on double/triple click and on release when supported (`rtl.cpp:2970-2972,3066-3068`).
+
+### 9.12 Scrolling, visible characters, queries
+
+#### 9.12.1 Scrolling
+
+- `_scroll_changed` (user or programmatic value change, ignored during layout): `scroll_following = scroll_follow && value > max - page - 1`; sets `scroll_updated` (suppresses the next meta click); redraw (`rtl.cpp:2150-2164`).
+- `scroll_following`: when on and at the bottom, layout keeps the value at `max` as content grows (`rtl.cpp:4092-4096`). `set_scroll_follow` re-arms following if the bar is hidden or already at the bottom (`rtl.cpp:5418-5423`); `clear()` re-arms it.
+- `scroll_active = false`: wheel/pan do nothing, scrollbar hidden and never shown, drag node disabled (`rtl.cpp:5402-5412`, `rtl.cpp:4070`).
+- `scroll_following_visible_characters` (`rtl.cpp:5429-5448`): on visible-characters changes, scroll so the line after the last visible character sits at the bottom edge (`get_line_offset(line+1) - text_rect.h`), or to max.
+- `scroll_to_line(line)`: ≤ 0 → 0; otherwise the y of that wrapped line, or max if beyond (`rtl.cpp:6805-6830`). `scroll_to_paragraph(p)`: ≤ 0 → 0, ≥ shaped count → max, else paragraph y (`rtl.cpp:6779-6790`).
+
+#### 9.12.2 Visible characters
+
+- `visible_characters = -1` shows all. `set_visible_characters(n)` sets `visible_ratio = n/total` (if total > 0; 1 for −1) (`rtl.cpp:8151-8207`). `set_visible_ratio(r)`: `r ≥ 1` → −1/1.0; `r < 0` → 0/0.0; else `int(total * r)` (`rtl.cpp:7643-7701`).
+- `VC_CHARS_BEFORE_SHAPING` (default): the paragraph containing the limit gets a display buffer with the text truncated **before** shaping (`text_buf_disp`), so wrapping/alignment reflect only visible text; only the paragraphs containing the old and new limit are reshaped and later offsets shifted (`rtl.cpp:775-780`, `rtl.cpp:8165-8203`). Glyphs/objects past the limit are also skipped at draw.
+- `VC_CHARS_AFTER_SHAPING`: full layout, glyphs whose end char exceeds the limit are not drawn (`rtl.cpp:1100,1648`).
+- `VC_GLYPHS_AUTO/LTR/RTL`: `visible_glyphs = total_glyph_count * visible_ratio`; LTR draws the first glyphs, RTL the last; AUTO picks by `is_layout_rtl()` (`rtl.cpp:1101-1104`). Dropcaps, prefixes and objects follow the same test.
+- Changing the behaviour invalidates all lines (`rtl.cpp:8139-8149`).
+
+#### 9.12.3 Queries (all validate layout first)
+
+`get_line_count()` = wrapped lines over shaped paragraphs (`rtl.cpp:6861-6871`); `get_line_range(line)` → absolute `(start, end)` chars, `(0,0)` if out of range (`rtl.cpp:6873-6891`); `get_line_offset(line)`, `get_paragraph_offset(p)` (0 if out of range) (`rtl.cpp:6832-6859`); `get_line_height(line)` = ascent + descent + line_separation, `get_line_width(line)` (0 if out of range) (`rtl.cpp:7766-7799`); `get_character_line(c)` (−1 if not found; a char between wrapped lines maps to the previous line) and `get_character_paragraph(c)` (`rtl.cpp:8213-8256`); `get_visible_line_count()`/`get_visible_paragraph_count()` = values from the last draw, 0 when hidden (`rtl.cpp:6796-6803,6893-6900`); `get_paragraph_count()` = number of Lines including the trailing empty one (`rtl.cpp:6792-6794`); `get_total_character_count()` (no validation) (`rtl.cpp:8258-8274`).
+
+### 9.13 Accessibility
+
+Root role CONTAINER with actions show-context-menu, scroll up/down (data 0 = quarter page, else page) and set-scroll-offset (`rtl.cpp:2587-2596`, `rtl.cpp:2464-2493`); flag BUSY while layout is unfinished (`rtl.cpp:2598-2603`). A scroll container child holds per-paragraph CONTAINER elements with a STATIC_TEXT child (paragraph text), IMAGE children (name = `alt_text`) and TABLE → ROW → CELL elements (`rtl.cpp:2244-2462`); each supports focus/blur/scroll-into-view. Links (meta) have **no** dedicated link role or activation action. Keyboard focus walks with `ui_left`/`ui_right` over paragraphs, images and tables when accessibility is enabled (`rtl.cpp:3180-3256`). Empty image alt text produces a configuration warning (`rtl.cpp:2227-2242`).
+
+### 9.14 Oracles
+
+`tests/scene/test_rich_text_label.cpp` is the only test file (no tests for BBCode parsing, effects, tables or selection; `RichTextEffect` and `CharFXTransform` have no tests; `tests/core/string/test_string.cpp:1571` only uses the class name as a case-conversion sample):
+
+| Test | Checks |
+|---|---|
+| `test_rich_text_label.cpp:43-83` "Custom minimum size with fit content" | label in root, `fit_content`, custom minimum width 50, text `"This is a long text that should be wrapped and exceeds minimum size."`, one `process(0)` per step. AUTOWRAP_OFF → width **> 50** (minimum = content width). ARBITRARY, WORD, WORD_SMART → width **== 50** (wrapping minimum x is 1, so the custom minimum wins). |
+| `test_rich_text_label.cpp:85-138` "Sizing with fit content" | same text, `fit_content`, custom maximum width 50 and minimum 25. For all four autowrap modes: `25 < width ≤ 50` (AUTOWRAP_OFF: clamped by the maximum size; wrapping modes: natural width capped at `max - normal.min_width`). |
+
+Because coverage is thin, luna tests should be written from this section: tag table round-trips via `get_parsed_text` (9.3), char counting, list prefixes (`_letters`, `_roman`, `"1.2. "`), table width distribution (9.6), mismatched closers rendered literally, `to_int` digit concatenation, visible-ratio clamping, selection `to` inclusivity (`get_selection_to = end - 1`), meta click suppression after scrolling or with an active selection.
 
 ## 10. ItemList, Tree, TabBar and TabContainer
 
@@ -5999,14 +7378,36 @@ Order:
 - `NOTIFICATION_THEME_CHANGED` / `LAYOUT_DIRECTION_CHANGED` reshape every item (`:1382-1390`);
   `TRANSLATION_CHANGED` re-translates then reshapes (`:1391-1399`).
 
-#### 10.1.9 Oracles
+#### 10.1.9 Events
+
+All ItemList events come from input only; `select`, `deselect`, `deselect_all`, `set_current`, `move_item`,
+`remove_item`, `clear`, `sort_items_by_text` never emit (`scene/gui/item_list.cpp:429-590`, `:2089-2103`). All are
+emitted synchronously inside `gui_input`; handlers that remove items mid-sequence are not guarded (the range-select
+loop reads `items[j]` after each emission, `:805-815`).
+
+| Event | Fires when | Order | Cite |
+|---|---|---|---|
+| `item_selected(index)` | SINGLE mode: click selects a not-yet-selected item (or any with `allow_reselect`); arrow/page/type-ahead moves | before `item_clicked` | `:845`, `:948-1162` |
+| `multi_selected(index, selected)` | MULTI/TOGGLE: each item whose selection changes by click, Ctrl-click, Shift-range (only newly selected items report `true`), deferred single select on release, `ui_select`, Shift+arrow ranges | per item in index order, before `item_clicked` | `:764`, `:794`, `:813`, `:834-847`, `:1116-1119`, `:1973-1977` |
+| `item_clicked(index, at_position, mouse_button_index)` | any press on an enabled item (any button), after selection handling; `ui_menu` with `allow_rmb_select` (position = item rect origin, RIGHT) | after selection events, before `item_activated` | `:795`, `:816`, `:851`, `:861`, `:924` |
+| `item_activated(index)` | LEFT double click on an enabled item; `ui_accept` on an enabled current item | last | `:853-855`, `:1125-1127` |
+| `empty_clicked(at_position, mouse_button_index)` | any press (including wheel) not over an item | | `:863-866` |
+
+Incidental vs required: the internal `VScrollBar`/`HScrollBar` children and `PropertyListHelper` exposure are
+Godot structure; required are the scroll behaviour (page/8 wheel steps, auto-hide), the item record fields and the
+event semantics above.
+
+#### 10.1.10 Oracles
 
 No Godot unit test covers ItemList (`grep -rl ItemList tests/` finds nothing). Tests must be derived from the
 source rules above; suggested cases: signal order for each row of the mouse table, deferred multi-select on
 release, type-ahead cycling with one repeated letter, `max_columns = 0` column fitting, `auto_height` value
 = rows * (text_h + v_sep) + panel min height.
 
-### 10.A Coverage reference blocks
+### 10.2 Tree
+
+`Tree : Control` (`scene/gui/tree.h:464`): a hierarchical, multi-column item view (rows are `TreeItem`s, each
+row has one `Cell` per column). One root; rows are drawn depth-first with indentation.
 
 **Coverage reference — Godot `Tree`** (declared `scene/gui/tree.h:464` (`: Control`); binds `scene/gui/tree.cpp:7213`; reference `doc/classes/Tree.xml`). A control used to show a set of internal s in a hierarchical structure.
 
@@ -6120,6 +7521,341 @@ Enumerated options:
 
 Operations (Godot methods, 40): `clear()`, `create_item(parent, index)`, `deselect_all()`, `edit_selected(force_edit)`, `ensure_cursor_is_visible()`, `get_button_id_at_position(position) const`, `get_column_at_position(position) const`, `get_column_expand_ratio(column) const`, `get_column_title(column) const`, `get_column_title_alignment(column) const`, `get_column_title_direction(column) const`, `get_column_title_language(column) const`, `get_column_title_tooltip_text(column) const`, `get_column_width(column) const`, `get_custom_drawing_canvas_item() const`, `get_custom_popup_rect() const`, `get_drop_section_at_position(position) const`, `get_edited() const`, `get_edited_column() const`, `get_item_area_rect(item, column, button_index) const`, `get_item_at_position(position) const`, `get_next_selected(from)`, `get_pressed_button() const`, `get_root() const`, `get_scroll() const`, `get_selected() const`, `get_selected_column() const`, `is_column_clipping_content(column) const`, `is_column_expanding(column) const`, `scroll_to_item(item, center_on_item)`, `set_column_clip_content(column, enable)`, `set_column_custom_minimum_width(column, min_width)`, `set_column_expand(column, expand)`, `set_column_expand_ratio(column, ratio)`, `set_column_title(column, title)`, `set_column_title_alignment(column, title_alignment)`, `set_column_title_direction(column, direction)`, `set_column_title_language(column, language)`, `set_column_title_tooltip_text(column, tooltip_text)`, `set_selected(item, column)`.
 
+#### 10.2.1 Internal structure (mostly incidental)
+
+Constructor (`scene/gui/tree.cpp:7458-7532`):
+
+| Helper | Purpose | Incidental? |
+|---|---|---|
+| `columns.resize(1)` (`:7459`) | one column by default | required (default `columns = 1`) |
+| 5 child canvas items `stylebox_ci`, `custom_ci`, `content_ci`, `header_ci`, `drop_indicator_ci` (`:7465-7483`) | draw layers: row backgrounds, custom, cell content, column headers, drop indicator; each cleared and clipped per draw (`:5248-5266`) | incidental; required: the layering order and clip rects (headers clipped out of the v-scroll area `:5237-5246`; rows clipped below the header `:5229-5232`) |
+| `Popup popup_editor` + `VBoxContainer` (separation 0) holding `LineEdit` (theme variation `TreeLineEdit`), `TextEdit`, lazily an `HSlider value_editor` (`:7485-7502`, `:3585-3591`) | inline cell editor | node-based popup is incidental; required: an inline editor overlaying the cell (line or multiline), plus a slider for numeric ranges |
+| lazily created `PopupMenu popup_menu` (`:3570-3577`) | enum ranges | incidental; required: an option list anchored under the cell |
+| `HScrollBar`, `VScrollBar` (`:7504-7510`) | scrolling | behaviour required |
+| `Timer range_click_timer` (`:7512-7514`), one-shot `dropping_unfold_timer` (`:7516-7519`) | spinner auto-repeat; auto-unfold during drag | timer nodes incidental; the timing values are required |
+| `focus_mode = FOCUS_ALL`, `mouse_filter = STOP`, `clip_contents = true`, `notify_transform` (`:7461`, `:7527-7531`) | | required |
+
+`set_self_modulate` propagates to the extra canvas items (`:5571-5581`).
+
+Tree state (`scene/gui/tree.h:490-529`): `root`, `selected_item` + `selected_col` + `selected_button` (the
+cursor), `edited_item`/`edited_col`, `popup_edited_item`/`popup_edited_item_col`, `shift_anchor`,
+`drop_mode_over`/`drop_mode_section`, `single_select_defer`, `pressed_button`, `blocked` (re-entrancy counter).
+Per-column `ColumnInfo` (`scene/gui/tree.h:534-554`): `custom_min_width = 0`, `expand_ratio = 1`,
+`expand = true`, `clip_content = false`, `title`, `title_tooltip`, `title_alignment = CENTER`, `language`,
+`text_direction = INHERITED`, cached minimum width.
+
+#### 10.2.2 Item creation, structure and re-entrancy
+
+- `create_item(parent = null, index = -1)` (`scene/gui/tree.cpp:5613-5637`, defaults bound at `:7215`): error
+  and `null` while `blocked > 0` (inside mouse-selection processing). With a parent: the parent must belong to
+  this tree; delegates to `parent.create_child(index)`. Without a parent: creates the root if there is none;
+  otherwise creates a child of the root (`:5631`). Queues a deferred hover update (`:5634`).
+- `clear()` (`:5779-5805`): error while `blocked > 0`; ends a range drag (restores mouse mode, warps mouse),
+  deletes root, clears selected/edited/popup items, recomputes hover.
+- `set_columns(n)` (`:6055-6080`): error if `n < 1` or while blocked; resizes every item's cells; clamps
+  `selected_col` to `n - 1`.
+- Re-entrancy: `blocked++` around `propagate_mouse_event` (`:4248-4250`, `:3126-3128`); `item_activated`
+  is emitted only after propagation returns so a handler may clear the tree (`:3125`, `:4291-4294`). The
+  selection, `item_edited` and `button_clicked` events emit synchronously inside input handling, so handlers
+  must not call `create_item`/`clear`/`set_columns` there (they fail with an error).
+- Deferred work: type-ahead search is `call_deferred` so shortcuts can consume the key first
+  (`:4047-4050`, `:4344-4347`); hover recompute after structure changes is deferred and coalesced
+  (`:4492-4497`); `ensure_cursor_is_visible` defers some scroll `set_value`s and counts them in
+  `scroll_pending` so that scroll does not close the inline editor (`:6165-6166`, `:6086-6096`).
+
+#### 10.2.3 Column model and widths
+
+| Method | Semantics | Cite |
+|---|---|---|
+| `get_column_minimum_width(c)` (C++) | `max(custom_min_width, title text width + title_button L+R margins (titles shown), max over visible items of cell min width + indent)`; indent for column 0 is `item_margin * depth` (depth 1 at root, root level 0 when `hide_root`), other columns `h_separation`; item part skipped if `clip_content`. Cached. | `scene/gui/tree.cpp:5955-6006` |
+| `get_column_width(c)` | min width; if `expand`, adds `expand_area * ratio / sum(ratios of expanding columns)` where `expand_area = content width - sum(min widths)`, only when `expand_area >= sum(ratios) > 0`. Integer arithmetic. | `:6008-6030` |
+| `set_column_custom_minimum_width(c, w)` | ignored if `w < 0`. | `:5822-5836` |
+| `set_column_expand / _expand_ratio / _clip_content` | redraw, mark width dirty. | `:5838-5875` |
+| `set_column_title(c, t)` | translated with `atr`, shaped with `title_button_font` / `title_button_font_size`. | `:6304-6316`, `:2207-2219` |
+| `set_column_title_alignment(c, a)` | `FILL` rejected with a warning. Default CENTER. | `:6333-6348` |
+| `set_column_title_direction(c, d)` | error outside `-1..3`. | `:6355-6364` |
+| `set_column_titles_visible(b)` | redraw + `update_minimum_size`. | `:6289-6298` |
+| Title row height | `max over columns(title text height + title_button min height)` when shown, else 0. | `:4718-4727` |
+| Column resize by dragging | Not implemented: `tree.cpp` has no title-drag resize; titles only report clicks. | `:4114-4128`, `:4217-4234` |
+
+`TreeItem.set_expand_right(c, true)` lets a cell spill into following columns that are non-editable STRING cells
+with empty text (`:2381-2388`, `:6689-6696`).
+
+#### 10.2.4 Layout: heights, minimum size, scrolling
+
+- Cell minimum size (`TreeItem::get_minimum_size`, `scene/gui/tree.cpp:1736-1795`): inner margins; text width
+  only when overrun is `OVERRUN_NO_TRIMMING`, text height always; CHECK adds `checked` width + `h_separation`;
+  RANGE adds `updown` (numeric) or `select_arrow` (enum) width + `h_separation`; icon adds (capped) icon width +
+  `icon_h_separation`; each button adds texture width + `button_pressed` min width + `button_margin`.
+- Icon size (`_get_cell_icon_size`, `:2049-2066`): region or texture size, scaled down proportionally to the
+  smaller positive of theme `icon_max_width` and cell `icon_max_width`.
+- Row height (`compute_item_height`, `:2068-2088`): 0 for the hidden root or items not visible in tree; else
+  `max(cell min heights, font height, custom_minimum_height) + v_separation`. Row pitch adds `v_separation`
+  again (`get_item_height` `:2090-2109`, `get_item_offset` `:6103-6138`).
+- Internal content size (`:4647-4657`): height of the root subtree; width = sum of column minimum widths.
+- `get_minimum_size` (`:5593-5611`): `panel` min size + title height; with h scroll enabled adds h-bar height and
+  ignores content width; with v scroll enabled adds v-bar width and ignores content height; a disabled axis
+  contributes the full content size. Item changes call `update_minimum_size` only when an axis is disabled
+  (`:5735-5741`).
+- Scroll bars (`update_scrollbars`, `:4659-4716`): two-pass visibility; `max` = content size, `page` = visible
+  size; hidden bars reset to 0. Placed in the `panel` content rect unless `scrollbar_margin_*` >= 0 overrides
+  (`:3800-3816`); content rect shrinks by bar size + `scrollbar_h/v_separation` (`:3818-3834`). v-bar custom
+  step = font height (`:5212-5213`).
+- `scroll_to_item(item, center_on_item = false)` (`:6397-6428`, default `:7275`): forces a scrollbar update;
+  centred: `v = y - max((screen_h - cell_h) / 2, 0)`; else minimal scroll. Vertical only.
+- `ensure_cursor_is_visible()` (`:6140-6209`): minimal scroll vertically and (except ROW mode) horizontally to
+  the cursor cell; shifts cached focus rects by the scroll delta.
+- `get_scroll()` returns values of visible bars only (`:6386-6395`).
+
+#### 10.2.5 Selection model
+
+`select_single_item(selected, current, col, prev, in_range, force_deselect)` (`scene/gui/tree.cpp:3006-3095`)
+walks the tree from `current` (normally root), hides the inline editor first (`:3007`), skips non-selectable
+cells, recurses into visible children, and force-deselects children of collapsed items.
+
+| Mode | Cursor | Selection effect and events | Cite |
+|---|---|---|---|
+| `SELECT_SINGLE` | clicked cell | One cell selected in the whole tree. On newly selecting (or reselecting with `allow_reselect`): `cell_selected` then `item_selected`. | `:3043-3058` |
+| `SELECT_ROW` | row; `selected_col` = clicked column | All selectable cells of the row selected, others cleared. `item_selected` once per row (no `cell_selected`). | `:3026-3042` |
+| `SELECT_MULTI` | independent cursor cell | Plain click: target `cell_selected` then `multi_selected(item, col, true)`; if already selected but the cursor moves: `cell_selected` only. Every other selected cell: `multi_selected(item, col, false)`. | `:3044-3078` |
+
+Programmatic entry points:
+
+| API | Behaviour | Emits? | Cite |
+|---|---|---|---|
+| `TreeItem.select(col, set_as_cursor = true)` | MULTI: marks the cell selected (if selectable), optionally moves the cursor; SINGLE/ROW: full `select_single_item`, events as for a click. | MULTI no; SINGLE/ROW yes | `:1361-1364`, `:5684-5704` |
+| `Tree.set_selected(item, col)` | `select_single_item` in every mode (MULTI deselects others). | yes | `:5899-5905` |
+| `TreeItem.deselect(col)` | SINGLE: clears the cursor if it is this cell; ROW: clears the whole row and the cursor; MULTI: moves the cursor to this cell. | no | `:1366-1369`, `:5706-5733` |
+| `deselect_all()` | Deselects all, clears the cursor. | no | `:5751-5773` |
+| `TreeItem.set_as_cursor(col)` (C++) | MULTI only: moves the cursor without selecting. | no | `:1343-1359` |
+| `set_select_mode(m)` | Stores the mode only; the current selection is kept. | no | `:5743-5745` |
+| `get_selected()` / `get_selected_column()` | cursor item / column (`null` / `-1`). | | `:5895-5909` |
+| `get_next_selected(from)` | pre-order walk after `from` (from root when `null`), ignoring collapse and visibility; next item with any selected cell, or `null`. | | `:5919-5953` |
+| `is_anything_selected()` | `selected_item != null` (cursor exists). | | `:5775-5777` |
+| `TreeItem.is_selected(col)` | `selectable && selected`. | | `:1329-1332` |
+
+Hiding an item deselects its cells (`:837-857`). Collapsing an ancestor of the cursor moves the cursor to the
+collapsed item: MULTI sets it directly; other modes call `select(selected_col)`, which emits
+`cell_selected`/`item_selected` (`:754-780`). In MULTI that path calls `emit_signal("cell_selected")` on the
+TreeItem itself (`:768`), which declares no such signal, so no Tree event fires; luna should emit its cursor
+event deliberately.
+
+#### 10.2.6 Mouse input
+
+Hit testing: `get_item_at_position(pos)` (`:6986-7016`), `get_column_at_position` (`:6895-6925`, `-1` none),
+`get_button_id_at_position` (`:7018-7042`, `-1` none; `Vector2(INF, INF)` returns the keyboard-selected
+button), `get_item_area_rect(item, column = -1, button_index = -1)` = `get_item_rect` (`:6215-6287`, bound
+`:7248`; column -1 = full width). All mirror X in RTL, subtract the panel offset and title height, add scroll.
+
+Press LEFT or RIGHT (`:4206-4296`):
+
+1. Header row: press records `CLICK_TITLE` (pressed style) (`:4217-4234`); `column_title_clicked(col, button)`
+   fires on release over the header (`:4106-4128`).
+2. No root, or hidden root without children: `empty_clicked(local_mouse, button)` (`:4236-4239`).
+3. `propagate_mouse_event` walks visible rows (`:3150-3437`). For the row under the cursor:
+
+| Step | Condition | Effect | Cite |
+|---|---|---|---|
+| a | spinner auto-repeat active for another item | ignore | `:3166-3168` |
+| b | item has children, folding not disabled/hidden, `x < x_ofs + item_margin` | toggle `collapsed` (Shift + `enable_recursive_folding` = recursive) -> `item_collapsed` | `:3170-3177` |
+| c | x over a cell button | disabled: nothing. Else record `CLICK_BUTTON` (pressed style); `button_clicked(item, col, id, button)` fires on release only if the release is over the same button (`:4180-4199`). | `:3191-3215` |
+| d | cell neither editable nor selectable and the item has children | toggle collapse | `:3217-3224` |
+| e | LEFT (or RIGHT with `allow_rmb_select`), double click, cell non-editable / CUSTOM / ICON | flag activation, clear search, stop (no reselect); `item_activated` after propagation | `:3232-3238`, `:4291-4294` |
+| f | LEFT / allowed RIGHT, cell selectable | MULTI+Ctrl: toggle (`multi_selected(false)`, or select + `multi_selected(true)` + `item_mouse_selected`). MULTI+Shift with a cursor elsewhere: range select between cursor and click, then `item_mouse_selected`. MULTI with >1 selected and LEFT: select it if not selected, defer the single-select to release (`single_select_defer`) so a drag can start. Otherwise `select_single_item` (RIGHT does not re-select an already selected cell), then `item_mouse_selected(local_mouse, button)`. | `:3240-3276`, `:4131-4135` |
+| g | cell not editable | stop | `:3279-3281` |
+| h | editable: by mode | see 10.2.7 | `:3283-3404` |
+| - | below all rows | `empty_clicked(local_mouse, button)` (emitted when the root returns) | `:3431-3433` |
+
+After propagation (`:4252-4295`): if an editor press is pending, remember `pressing_pos`; else a double click
+not on a button over an item emits `item_icon_double_clicked`. RIGHT stops here. LEFT not handled by a cell:
+starts touch drag scrolling (touchscreen only) and, if no item is under the cursor and neither Shift nor
+Ctrl is held, emits `nothing_selected()`. Then `item_activated` if flagged.
+
+Release LEFT (`:4131-4167`): applies the deferred single select; stops the spinner timer; if an editor press is
+pending: ends a range drag, or, when the release is inside the cursor's focus rect (icon width excluded),
+calls `edit_selected()`; if that returns false, or the release is over the icon, emits `item_icon_double_clicked`.
+
+Wheel (`:4297-4320`): WHEEL_UP/DOWN scroll vertically by `factor / 8` pages (Shift: horizontal);
+WHEEL_LEFT/RIGHT horizontal (Shift: vertical); accepted only if a scroll happened (`:3787-3798`). Pan gesture
+(`:4326-4341`, horizontal sign flipped in RTL). Touch drag with inertia, deceleration 1000 px/s^2
+(`:5151-5187`).
+
+Hover (`_determine_hovered_item`, `:4350-4477`): tracks header column, item, column and button index; redraws
+only when a visible state changes. Mouse exit clears hover (`:5110-5125`).
+
+#### 10.2.7 Editing (cell modes)
+
+| Mode | Click on an editable cell | `edit_selected(force_edit = false)` | Cite |
+|---|---|---|---|
+| STRING | Editor opens on mouse release if the cell is selected after the press (with `allow_reselect`: only if it was already selected before the press); MULTI also requires the cell to already be the cursor and the press not to be the one that focused the tree. | Single-line: `LineEdit` over the cell (minus icon), text = raw text, all selected. `edit_multiline`: `TextEdit` over the cell. | `:3284-3295`, `:4542-4594`, `:4595-4620` |
+| CHECK | Toggles immediately (LEFT or RIGHT); with `edit_checkbox_cell_only_when_checkbox_is_pressed` (C++) only when `x < checked width`. `item_edited` then `custom_item_clicked(button)`. Never opens an editor; does not auto-propagate (call `propagate_check`). | Toggle + `item_edited`. | `:3296-3309`, `:4521-4524`, `:7173-7179` |
+| RANGE numeric (`text` empty) | Spinner zone (`x >= col_width - item_h/2`): LEFT steps `+/-step` (upper/lower half) with auto-repeat: first after 0.6 s, then every 0.05 s while held, direction locked; RIGHT sets max (upper) / min (lower); wheel steps; each step `item_edited` + `custom_item_clicked`. Elsewhere: editor. Vertical drag > 2 px while pressed: value drag with mouse captured, `delta = sign(dy) * abs(dy)^1.8 * 0.1 * step`, clamped, `item_edited` per motion; release restores the mouse and warps it back. | LineEdit with the value (decimals from step) + `HSlider` (min/max/step/exp). | `:3329-3369`, `:3101-3148`, `:4064-4093`, `:4139-4144`, `:4533-4547` |
+| RANGE enum (`text` = `"A,B:5,C"`) | Popup list under the cell, one entry per option (id = explicit `:N` or index); choosing sets `val = id`, then `item_edited`. | Same popup. | `:3311-3328`, `:3570-3583`, `:3602-3614`, `:4533-4541` |
+| ICON | No editing. | returns false | `:3373-3375` |
+| CUSTOM | `edited_item/col` set; `custom_popup_rect` = cell rect (global); if on the arrow or not `custom_as_button`: `custom_popup_edited(arrow_clicked = x >= col_width - item_h/2)`; if not a button or not on the arrow: `item_edited` + `custom_item_clicked`. | `custom_popup_edited(false)` then `item_edited`. | `:3376-3392`, `:4525-4532` |
+
+Commit / cancel:
+
+- LineEdit `text_submitted` commits (`:3507-3553`); any other close of the editor popup except a cancel (ESC,
+  focus loss, forced close) also commits (`:3439-3461`); clicks on the slider do not close-commit
+  (`:3448-3450`). `popup_edit_committed` prevents double commits.
+- Commit writes `text` (STRING) or `val = snapped(float(text), step)` clamped to `[min, max]` (RANGE) directly
+  into the cell (no setter, no `_changed_notify`), returns focus to the Tree, then `item_edited`
+  (`:3529-3552`, `:5652-5664`).
+- Multiline: `ui_text_newline` commits; `ui_text_newline_blank` is swallowed (`:3463-3481`).
+- Slider changes only update the LineEdit text (`:3555-3568`).
+- The editor closes on any selection change (`:3007`), on scrolling not caused by `ensure_cursor_is_visible`
+  (`:6086-6096`), and when the Tree is hidden (`:5127-5132`); it follows the cell on resize/transform
+  (`:5558-5567`).
+- `edit_selected` errors if nothing is selected or the column is invalid; returns false for non-editable cells
+  unless `force_edit` (`:4500-4509`).
+
+#### 10.2.8 Keyboard input (`gui_input`, `scene/gui/tree.cpp:3836-4056`)
+
+| Action | Behaviour | Cite |
+|---|---|---|
+| SHIFT released | resets the shift-range anchor | `:3850-3852` |
+| `ui_right` (`ui_left` in RTL) | Shift: expand recursively. Non-ROW `_go_right`: (accessibility: next cell button) last column -> expand if collapsed, else next visible row column 0; other columns -> next column (MULTI: cursor only + `cell_selected`; else `select(col + 1)`). ROW: expand if collapsed, else `_go_down`. | `:3855-3872`, `:3649-3674` |
+| `ui_left` (`ui_right` in RTL) | Shift: collapse recursively. Non-ROW `_go_left`: column 0 -> collapse if expanded, else with one column select the parent (if selectable and not the hidden root), with several columns go to the last column of the previous row; other columns -> previous column. ROW: collapse if expanded, else `_go_up`. | `:3873-3890`, `:3616-3647` |
+| `ui_up` / `ui_down` (not with Ctrl/Cmd) | Shift + MULTI: range from the anchor to prev/next visible (`_shift_select_range`: `multi_selected` per change in tree order). Else move: no cursor -> last item / first visible; MULTI moves the cursor (`cell_selected`); others skip non-selectable rows and `select(col)`. | `:3891-3913`, `:3676-3785`, `:3711-3750` |
+| `ui_page_down` / `ui_page_up` | up to 10 visible rows, same rules | `:3920-3996` |
+| `ui_menu` | with `allow_rmb_select` and a cursor: `item_mouse_selected(item rect position, MOUSE_BUTTON_RIGHT)`; always accepted | `:3914-3919` |
+| `ui_select` | MULTI: cursor on a button -> `button_clicked(..., LEFT)`; else toggle the cursor cell with `multi_selected`. Other modes: button activation only. | `:3997-4016` |
+| `ui_accept` | cursor on a button -> `button_clicked`; else `edit_selected()`; if false -> `item_activated` and clear search | `:4017-4029` |
+| printable key (`allow_search`) | skipped with Ctrl/Cmd/Meta, Shift without unicode, no root, or a hidden root without children. Deferred type-ahead: append the char (reset after `incremental_search_max_interval_msec`; repeating one char cycles), search from the next visible item after the cursor with wrap for the first cell whose text starts with the string case-insensitively and is selectable; MULTI moves the cursor, others `select(col)`; ensure visible. Other non-Shift keys reset the timer. | `:4031-4056`, `:6560-6582`, `:6516-6527`, `:6482-6514` |
+
+Arrows are not accepted when there is no cursor (`:3860-3862`), so focus navigation can leave the tree; C++
+`set_cursor_can_exit_tree(false)` forces acceptance (`:3856-3858`, `:7117-7119`).
+
+#### 10.2.9 Collapse / folding
+
+- Fold arrow drawn only if not `disable_folding`, not `hide_folding`, and the item has a visible child
+  (`:2770`); icons `arrow` (expanded), `arrow_collapsed`, `arrow_collapsed_mirrored` (RTL) (`:2771-2781`);
+  clipped to column 0 (`:2788-2803`).
+- `hide_folding` / `disable_folding` change the row content indent from `item_margin` to `h_separation` (`:2350`).
+- `set_collapsed` is a no-op if unchanged or not in a tree; emits `item_collapsed(item)` on every change,
+  programmatic included (`:754-780`). `set_collapsed_recursive` and `uncollapse_tree` (expand all ancestors)
+  build on it (`:786-798`, `:880-886`). `is_any_collapsed(only_visible = false)` (`:800-835`).
+- Drag auto-unfold: hovering an item in section 0 or 2 for `dragging_unfold_wait_msec` (500) expands it
+  (`:4411-4413`, `:4479-4483`); `enable_drag_unfolding = false` disables it (`:7142-7151`).
+
+#### 10.2.10 Drag and drop
+
+- `drop_mode_flags` is a bit set of `DROP_MODE_ON_ITEM` (1) and `DROP_MODE_INBETWEEN` (2), reset to 0 on every
+  `NOTIFICATION_DRAG_END` (`:5134-5141`), so it must be set again per drag (typically in `_can_drop_data`).
+  Setting 0 clears the drop target (`:7157-7167`). While non-zero, hover highlights are suppressed
+  (`:2459`, `:2474`).
+- `get_drag_data` marks `dragging_within_self` (`:6977-6984`); in a self-drag, items with a selected ancestor
+  are not drop targets (`:4400-4410`, `:6954-6962`). `NOTIFICATION_DRAG_BEGIN` cancels the deferred single
+  select and enables edge auto-scroll when `scroll_speed > 0` (`:5143-5149`): within `scroll_border` of an
+  edge, scroll by `distance * scroll_speed * delta` (`:5188-5208`).
+- `get_drop_section_at_position(pos)` (`:6927-6966`): `-100` if no root, outside, flags 0, or no target; else:
+
+| Flags | Section (row height `h`, `y` within row) | Cite |
+|---|---|---|
+| ON_ITEM | `0` if the item accepts children, else none; target depth = item depth | `:6638-6640`, `:6609-6612` |
+| INBETWEEN | `-1` (`y < h/2`) / `1` if the parent accepts children, else none | `:6641-6647` |
+| both | Left of the item content: sibling above `-1` (depth > 0) or below `1`. `y < h/4`: `-1` (root: `0`). `y >= 3h/4`: `2` (first child) if it has children and accepts them, else `1`. Middle: `0` if it accepts children, else `-1`/`1`. X selects the target depth (`x / item_margin + 1`, capped at the item's depth), so pointing left of nested rows targets ancestors; the gap below a level's last child returns `1` for that level. | `:6648-6684`, `:6596-6614`, `:6730-6757` |
+
+  `TreeItem.set_accept_children(false)` disables `0`/`2` on the item and `-1`/`1` on its children (`:1728-1734`).
+- Drop indicator (`:5276-5486`): ON_ITEM outlines column 0 of the target (`drop_on_item_color`, width
+  `children_hl_line_width`); other modes draw relationship-style insertion lines in `drop_position_color`; a
+  drop that would not move the item draws at its current position (`:4422-4442`, `:5312-5357`).
+
+#### 10.2.11 Drawing (`NOTIFICATION_DRAW` `scene/gui/tree.cpp:5211-5550`; `draw_item` `:2322-2961`)
+
+Order: `panel` over the whole control (`:5235`); rows (recursive, culled outside the visible area `:2327-2329`,
+`:2426-2430`); drop indicator; column headers; scroll hints; `focus` with clip ignore when `has_focus(true)`
+(`:5545-5549`).
+
+Per cell:
+
+1. ROW mode, one row-wide rect over the content width: `hovered_selected(_focus)` / `selected(_focus)` /
+   `hovered_dimmed` (hovering a cell button) / `hovered` (`:2439-2468`).
+2. Other modes: hover `hovered` / `hovered_dimmed` on an unselected cell (`:2470-2481`); selected
+   `hovered_selected(_focus)` / `selected(_focus)` (`:2483-2507`). `_focus` variants when `has_focus(true)`.
+3. Guide line at the bottom of each cell when `draw_guides` (`guide_color`, 1 px) (`:2509-2512`).
+4. `custom_bg_color` fill or 1 px outline; column 0 extends to the left edge (`:2514-2529`); then
+   `custom_stylebox` (`:2531-2539`).
+5. Text colour: custom colour, else selected+hovered `font_hovered_selected_color`, selected
+   `font_selected_color`, button-hovered `font_hovered_dimmed_color`, hovered `font_hovered_color`, else
+   `font_color` (`:2541-2548`); non-editable CHECK text uses `font_disabled_color` (`:2597-2599`).
+6. Content (`:2564-2717`): STRING icon + text aligned by `text_alignment` (RTL: text before icon,
+   `:2132-2205`); CHECK `checked`/`unchecked`/`indeterminate` (or `_disabled` variants when not editable)
+   then text offset by checkbox width + `check_h_separation`; RANGE enum (only when editable) text +
+   `select_arrow`; RANGE numeric text + `updown` (editable only); ICON centred icon; CUSTOM: callback
+   `(item, rect)`, then if editable an optional `custom_button(_hover/_pressed)` box, text and `select_arrow`,
+   else plain text.
+7. Buttons right to left: `button_pressed` when pressed and hovered, `button_hover` when hovered or
+   keyboard-selected; disabled ones at alpha 0.5, else the button colour (`:2719-2748`).
+8. MULTI cursor: `cursor` (focused) / `cursor_unfocused` around the cursor cell (`:2756-2763`).
+9. Fold arrow (`:2766-2806`).
+10. Relationship lines when `draw_relationship_lines > 0`: `relationship_line_*`; a branch containing a
+    selection uses `parent_hl_line_*`; children of a selected item use `children_hl_line_*`; widths scaled by
+    `round(base_scale)`, half-pixel shift for odd widths (`:2832-2938`).
+
+Headers (`:5487-5527`): `title_button_pressed` (clicked), `title_button_hover` (hovered),
+`title_button_normal`; text in `title_button_color`, aligned LEFT/RIGHT (mirrored in RTL) or centred.
+Scroll hints as in ItemList (`:5528-5543`).
+
+#### 10.2.12 Tooltips
+
+`get_tooltip(pos)` (`:7044-7095`): header -> column `title_tooltip` (else the control tooltip); button -> button
+tooltip; cell -> cell tooltip, or its text when the tooltip is empty and `auto_tooltip` is on (default true).
+Tooltip auto-translate mode follows the cell (`:7097-7115`).
+
+#### 10.2.13 Events
+
+| Event | Fires when | On programmatic changes? | Ordering | Cite |
+|---|---|---|---|---|
+| `item_selected()` | SINGLE: a cell becomes selected (or reselected with `allow_reselect`); ROW: a row becomes selected | yes: `TreeItem.select` (non-MULTI), `set_selected`, keys, collapsing the cursor's ancestor | after `cell_selected` (SINGLE) | `:3031`, `:3056` |
+| `cell_selected()` | SINGLE/MULTI cursor cell changes; MULTI cursor moves by keys | yes (`set_selected`; `select` in SINGLE) | before `item_selected` / `multi_selected` | `:3052`, `:3063`, `:3638`, `:3665`, `:3694`, `:3770`, `:3945`, `:3984` |
+| `multi_selected(item, column, selected)` | MULTI: each cell whose selection changes by click, Ctrl-click, Shift-range, `ui_select`, `set_selected` | only via `set_selected`; `TreeItem.select/deselect` emit nothing | tree pre-order | `:3054`, `:3069`, `:3074`, `:3244-3247`, `:3735-3739`, `:4007-4010` |
+| `item_mouse_selected(mouse_position, mouse_button_index)` | after mouse selection on a selectable cell; `ui_menu` with `allow_rmb_select` | no | after selection events | `:3248`, `:3255`, `:3270`, `:3916` |
+| `empty_clicked(click_position, mouse_button_index)` | LEFT/RIGHT press below the last row, or on an empty tree | no | before `nothing_selected` | `:3432`, `:4237` |
+| `nothing_selected()` | LEFT press not handled by a cell, no item under the cursor, no Shift/Ctrl | no | last in the press | `:4284-4288` |
+| `item_edited()` | user edits: check toggle, range step/drag/popup choice, editor commit, custom cell click; `edit_selected` on CHECK/CUSTOM | not from setters (`set_text`, `set_checked`, ...) | before `custom_item_clicked` | `:5652-5664` |
+| `custom_item_clicked(mouse_button_index)` | immediately after `item_edited` when the edit came from a click | no | after `item_edited` | `:5660-5662` |
+| `item_icon_double_clicked()` | double-click press over an item that did not start an editor and not on a button; release on the icon / where `edit_selected` fails | no | | `:4257-4259`, `:4158-4164` |
+| `item_collapsed(item)` | every `collapsed` change of an item in a tree | yes | | `:779` |
+| `check_propagated_to_item(item, column)` | only from `propagate_check(col, emit_signal = true)` | explicit call only | item itself, then descendants pre-order, then ancestors bottom-up | `:287-295`, `:315-363` |
+| `button_clicked(item, column, id, mouse_button_index)` | release over the same enabled button that was pressed (LEFT/RIGHT); `ui_select`/`ui_accept` on a keyboard-selected button (LEFT) | no | on release; item re-resolved by position | `:4180-4199`, `:4004`, `:4014`, `:4022` |
+| `custom_popup_edited(arrow_clicked)` | click on an editable CUSTOM cell (arrow, or not a button); `edit_selected` on CUSTOM (`false`) | `edit_selected` only | before `item_edited` | `:3384`, `:4529` |
+| `item_activated()` | double-click on a non-editable / CUSTOM / ICON cell; `ui_accept` when no editor opens | no | after propagation returns (safe to clear the tree) | `:4291-4294`, `:4024`, `:3140-3143` |
+| `column_title_clicked(column, mouse_button_index)` | LEFT/RIGHT release over a header | no | on release | `:4123` |
+
+#### 10.2.14 Focus
+
+`FOCUS_ALL`. The event that focused the tree is remembered (`focus_in_id`, `:5099-5103`) so that in MULTI mode it
+does not also open an editor (`:3291`, `:3365`). Editor commit returns focus to the Tree, hiding the focus ring
+if the editor did not show focus (`:3516`, `:3550`).
+
+#### 10.2.15 Oracles (`tests/scene/test_tree.cpp`)
+
+One `TEST_CASE("[SceneTree][Tree]")` (`tests/scene/test_tree.cpp:41`); all subcases are structural (no drawing,
+input or events):
+
+| Subcase | Checks | Cite |
+|---|---|---|
+| Create and remove items | `create_item()` twice = root + child1; `create_item(root)`; `create_item(root, 0)` inserts first -> `[child3, child1, child2]`; `remove_child(child3)` -> count 2; `add_child(child3)` appends; `root.create_child()` appends -> `[child1, child2, child3, child4]` | `:42-74` |
+| Clear items | 10 children, `clear_children()` -> 0 | `:76-89` |
+| Get last item | `get_last_item()` = last of 10 children, then last of 10 nested under it | `:91-111` |
+| Get last item after removal | remove/re-add of the last child keeps `get_last_item()` right (`child2`, `child1`, `child2`) | `:113-134` |
+| Previous and Next items | `get_next/_visible/_in_tree` and `get_prev/_visible/_in_tree` on root + 3 children (root prev = null; `child1.get_prev_visible()` = root; `child3.get_next*()` = null), then with 3 nested under child2 (`child2 -> nested1`, `child3` prev -> `nested3`, `nested3.get_next_in_tree()` = child3) | `:136-187` |
+| ... with hide root | as above but `child1.get_prev_visible()` / `get_prev_in_tree()` = null | `:189-224` |
+| ... wrapping | `wrap = true`: `child3 -> root`, `root` prev -> `child3`; nested order | `:226-268` |
+| ... wrapping with hide root | `child3.get_next_*(true)` = root; `child1.get_prev_*(true)` = child3 | `:270-300` |
+
+Not covered by tests: selection, editing, events, drawing, drop sections, column widths, keyboard; derive from
+10.2.5-10.2.13.
+
+### 10.3 TreeItem
+
+`TreeItem : Object` (`scene/gui/tree.h:48`): a row owned by a Tree (not a Node; created only through
+`Tree.create_item` / `create_child`). Per-column `Cell`s plus a doubly linked child list with a lazily built
+`children_cache` for indexed access (`scene/gui/tree.h:141-190`). The Object/linked-list layout is incidental;
+the API semantics and ordering are the requirement.
+
 **Coverage reference — Godot `TreeItem`** (declared `scene/gui/tree.h:48` (`: Object`); binds `scene/gui/tree.cpp:1832`; reference `doc/classes/TreeItem.xml`). An internal control for a single item inside .
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `tree.cpp` |
@@ -6133,6 +7869,57 @@ Enumerated options:
 - `TreeCellMode`: `CELL_MODE_STRING`=0, `CELL_MODE_CHECK`=1, `CELL_MODE_RANGE`=2, `CELL_MODE_ICON`=3, `CELL_MODE_CUSTOM`=4
 
 Operations (Godot methods, 117): `add_button(column, button, id, disabled, tooltip_text, description)`, `add_child(child)`, `call_recursive(method) vararg`, `clear_buttons()`, `clear_custom_bg_color(column)`, `clear_custom_color(column)`, `create_child(index)`, `deselect(column)`, `erase_button(column, button_index)`, `get_auto_translate_mode(column) const`, `get_autowrap_mode(column) const`, `get_autowrap_trim_flags(column) const`, `get_button(column, button_index) const`, `get_button_by_id(column, id) const`, `get_button_color(column, id) const`, `get_button_count(column) const`, `get_button_id(column, button_index) const`, `get_button_tooltip_text(column, button_index) const`, `get_cell_mode(column) const`, `get_child(index)`, `get_child_count()`, `get_children()`, `get_custom_bg_color(column) const`, `get_custom_color(column) const`, `get_custom_draw_callback(column) const`, `get_custom_font(column) const`, `get_custom_font_size(column) const`, `get_custom_stylebox(column) const`, `get_description(column) const`, `get_expand_right(column) const`, `get_first_child() const`, `get_icon(column) const`, `get_icon_max_width(column) const`, `get_icon_modulate(column) const`, `get_icon_overlay(column) const`, `get_icon_region(column) const`, `get_index()`, `get_language(column) const`, `get_metadata(column) const`, `get_next() const`, `get_next_in_tree(wrap)`, `get_next_visible(wrap)`, `get_parent() const`, `get_prev()`, `get_prev_in_tree(wrap)`, `get_prev_visible(wrap)`, `get_range(column) const`, `get_range_config(column)`, `get_structured_text_bidi_override(column) const`, `get_structured_text_bidi_override_options(column) const`, `get_suffix(column) const`, `get_text(column) const`, `get_text_alignment(column) const`, `get_text_direction(column) const`, `get_text_overrun_behavior(column) const`, `get_tooltip_text(column) const`, `get_tree() const`, `is_accepting_children() const`, `is_any_collapsed(only_visible)`, `is_button_disabled(column, button_index) const`, `is_checked(column) const`, `is_custom_set_as_button(column) const`, `is_edit_multiline(column) const`, `is_editable(column)`, `is_indeterminate(column) const`, `is_selectable(column) const`, `is_selected(column)`, `is_visible_in_tree() const`, `move_after(item)`, `move_before(item)`, `propagate_check(column, emit_signal)`, `remove_child(child)`, `select(column, set_as_cursor)`, `set_accept_children(allowed)`, `set_auto_translate_mode(column, mode)`, `set_autowrap_mode(column, autowrap_mode)`, `set_autowrap_trim_flags(column, flags)`, `set_button(column, button_index, button)`, `set_button_color(column, button_index, color)`, `set_button_description(column, button_index, description)`, `set_button_disabled(column, button_index, disabled)`, `set_button_tooltip_text(column, button_index, tooltip)`, `set_cell_mode(column, mode)`, `set_checked(column, checked)`, `set_collapsed_recursive(enable)`, `set_custom_as_button(column, enable)`, `set_custom_bg_color(column, color, just_outline)`, `set_custom_color(column, color)`, `set_custom_draw(column, object, callback)`, `set_custom_draw_callback(column, callback)`, `set_custom_font(column, font)`, `set_custom_font_size(column, font_size)`, `set_custom_stylebox(column, stylebox)`, `set_description(column, description)`, `set_edit_multiline(column, multiline)`, `set_editable(column, enabled)`, `set_expand_right(column, enable)`, `set_icon(column, texture)`, `set_icon_max_width(column, width)`, `set_icon_modulate(column, modulate)`, `set_icon_overlay(column, texture)`, `set_icon_region(column, region)`, `set_indeterminate(column, indeterminate)`, `set_language(column, language)`, `set_metadata(column, meta)`, `set_range(column, value)`, `set_range_config(column, min, max, step, expr)`, `set_selectable(column, selectable)`, `set_structured_text_bidi_override(column, parser)`, `set_structured_text_bidi_override_options(column, args)`, `set_suffix(column, text)`, `set_text(column, text)`, `set_text_alignment(column, text_alignment)`, `set_text_direction(column, direction)`, `set_text_overrun_behavior(column, overrun_behavior)`, `set_tooltip_text(column, tooltip)`, `uncollapse_tree()`.
+
+#### 10.3.1 Cell defaults (`scene/gui/tree.h:60-137`)
+
+`mode = STRING`, `min = 0`, `max = 100`, `step = 1`, `val = 0`, `expr = false`, `checked`/`indeterminate` false,
+`editable = false`, `selectable = true`, `custom_color` / `custom_bg_color` (+ outline) flags, `custom_button`,
+`expand_right`, `icon`, `icon_overlay`, `icon_region`, `icon_color = white`, `icon_max_w = 0`, `text`, `suffix`,
+`description`, `edit_multiline`, `language`, `text_direction = INHERITED`, `autowrap_mode = OFF`,
+`autowrap_trim_flags = TRIM_START|END_EDGE_SPACES`, `text_alignment = LEFT`, structured-text parser/args,
+`meta`, `tooltip`, `custom_draw_callback`, `custom_font`, `custom_font_size = -1`, `custom_stylebox`, `buttons`
+(each `id`, `disabled`, `texture`, `color = white`, `tooltip`, `description`). Text overrun default
+`TRIM_ELLIPSIS` (`:131-134`). Row: `collapsed = false`, `visible = true`, `disable_folding = false`,
+`accepts_children = true`, `custom_min_height = 0` (`:141-150`).
+
+#### 10.3.2 Method semantics
+
+| Method | Semantics | Cite |
+|---|---|---|
+| `(column, ...)` methods | `ERR_FAIL_INDEX` on the column; no negative wrap (except `get_child` and `set_button_tooltip_text`'s button index) | e.g. `scene/gui/tree.cpp:191`, `:1464-1466` |
+| change propagation | setters call `_changed_notify(col)` -> `Tree.item_changed` (cell + column width dirty, min size, redraw); most return early if unchanged | `:88-98`, `:5666-5682` |
+| `set_cell_mode(c, m)` | resets min/max/step/val, checked, icon, text, icon max width | `:190-211` |
+| `set_checked(c, b)` / `set_indeterminate(c, b)` | each clears the other | `:248-275` |
+| `propagate_check(c, emit_signal = true)` | children get `set_checked(own value)` recursively; each ancestor: indeterminate if any child indeterminate or children mixed; un-indeterminate if it was indeterminate and none checked; else `checked = any checked` | `:287-363` |
+| `set_text(c, t)` | RANGE: parses `"label[:id],..."`, sets `min/max` to the id range, `step = 0`. Else translated unless the cell is an editable STRING (never auto-translated) | `:365-403`, `:2251-2255` |
+| displayed RANGE text | enum: label of the option whose id equals `int(val)`, else `"(Other)"`; numeric: `val` with `step` decimals; `suffix` appended after a space | `:2225-2265` |
+| `set_range(c, v)` | snapped to `step` (if > 0), clamped to `[min, max]`; no-op if equal | `:665-684` |
+| `set_range_config(c, min, max, step, expr = false)` | does not re-clamp the current value | `:696-708` |
+| `set_custom_draw_callback(c, callable)` | invoked as `callable(item, rect)` when drawing a CUSTOM cell | `:740-746`, `:2670-2682` |
+| `get_custom_color` / `get_custom_bg_color` | `Color()` when unset | `:1567-1573`, `:1648-1654` |
+| `set_custom_bg_color(c, color, just_outline = false)` | | `:1628-1639` |
+| `add_button(c, texture, id = -1, disabled = false, tooltip = "", description = "")` | texture must be valid; `id < 0` -> current button count | `:1388-1407` |
+| `get_button_by_id(c, id)` / `get_button_id` / `get_button_count` | `-1` when not found / invalid | `:1409-1454` |
+| `erase_button`, `set_button`, `set_button_disabled/color/tooltip_text/description`, `clear_buttons` | | `:1371-1535` |
+| `set_visible(b)` | hiding deselects the item's cells; descendants' `is_visible_in_tree()` follows | `:837-878` |
+| `create_child(index = -1)` | `-1` / past end appends, else inserts at `index` | `:917-975` |
+| `add_child(item)` | item must have no tree and no parent; appends | `:977-1000` |
+| `remove_child(item)` | must be a direct child; detaches (not freed); Tree references to it (cursor, edited, hover, drop target, deferred select) are cleared | `:1002-1013`, `:112-188` |
+| `move_before(item)` / `move_after(item)` | error on root, parentless target, or a target inside own subtree; can move between trees | `:1228-1317` |
+| `get_child(i)` | negative wraps | `:1148-1157` |
+| `get_next_in_tree(wrap = false)` / `get_prev_in_tree(wrap = false)` | pre-order ignoring collapse and visibility; wrap goes to root / last item; with a hidden root, prev of the first child wraps to the last item | `:1054-1146` |
+| `get_next_visible(wrap = false)` / `get_prev_visible(wrap = false)` | pre-order skipping collapsed subtrees and invisible items; loop-guarded | `:1083-1136` |
+| `call_recursive(method, ...)` | calls on self then descendants pre-order | `:1797-1830` |
+| `set_expand_right`, `set_disable_folding`, `set_custom_minimum_height`, `set_icon_max_width`, `set_icon_overlay` | see 10.2.3, 10.2.9, 10.2.4; overlay drawn bottom-right aligned over the icon | `:1692-1722`, `:888-900`, `:647-658`, `:67-86` |
+| shaping: `set_autowrap_mode`, `set_autowrap_trim_flags`, `set_text_overrun_behavior`, `set_structured_text_bidi_override(_options)`, `set_text_direction`, `set_language`, `set_auto_translate_mode` | applied in `update_item_cell` | `:2221-2308` |
+
+TreeItem has no tests of its own beyond 10.2.15.
+
+### 10.4 TabBar
+
+`TabBar : Control` (`scene/gui/tab_bar.h:39`): a horizontal strip of tabs (title, icon, optional right button and
+close button) with one current tab, overflow scrolling via offset arrows, and drag-to-rearrange within and between
+bars.
 
 **Coverage reference — Godot `TabBar`** (declared `scene/gui/tab_bar.h:39` (`: Control`); binds `scene/gui/tab_bar.cpp:2158`; reference `doc/classes/TabBar.xml`). A control that provides a horizontal bar with tabs.
 
@@ -6200,6 +7987,205 @@ Enumerated options:
 
 Operations (Godot methods, 32): `add_tab(title, icon)`, `clear_tabs()`, `ensure_tab_visible(idx)`, `get_offset_buttons_visible() const`, `get_previous_tab() const`, `get_tab_button_icon(tab_idx) const`, `get_tab_icon(tab_idx) const`, `get_tab_icon_max_width(tab_idx) const`, `get_tab_idx_at_point(point) const`, `get_tab_language(tab_idx) const`, `get_tab_metadata(tab_idx) const`, `get_tab_offset() const`, `get_tab_rect(tab_idx) const`, `get_tab_text_direction(tab_idx) const`, `get_tab_title(tab_idx) const`, `get_tab_tooltip(tab_idx) const`, `is_tab_disabled(tab_idx) const`, `is_tab_hidden(tab_idx) const`, `move_tab(from, to)`, `remove_tab(tab_idx)`, `select_next_available()`, `select_previous_available()`, `set_tab_button_icon(tab_idx, icon)`, `set_tab_disabled(tab_idx, disabled)`, `set_tab_hidden(tab_idx, hidden)`, `set_tab_icon(tab_idx, icon)`, `set_tab_icon_max_width(tab_idx, width)`, `set_tab_language(tab_idx, language)`, `set_tab_metadata(tab_idx, metadata)`, `set_tab_text_direction(tab_idx, direction)`, `set_tab_title(tab_idx, title)`, `set_tab_tooltip(tab_idx, tooltip)`.
 
+#### 10.4.1 Structure
+
+- Per tab (`scene/gui/tab_bar.h:64-92`): `text`, `tooltip`, `language`, `text_direction = INHERITED`, `text_buf`
+  (single-line `TextLine`), `icon`, `icon_max_width = 0`, `disabled`, `hidden`, `truncated`, `metadata`,
+  `right_button` (texture), cached `ofs_cache`/`size_cache`/`size_text`, hit rects `rb_rect`/`cb_rect`, and four
+  per-draw-mode font colour overrides (C++ only, `set_font_color_override(_all)`, `scene/gui/tab_bar.cpp:1053-1082`;
+  transparent = unset).
+- Bar state (`scene/gui/tab_bar.h:97-140`): `offset` (first drawn tab), `max_drawn_tab`, `buttons_visible`,
+  `missing_right`, `current = -1`, `previous = -1`, `hover`, `rb_hover`/`cb_hover`, `rb_pressing`/`cb_pressing`,
+  `highlight_arrow`, `initialized` + `queued_current` (current tab set before tabs exist), gamepad repeat timing.
+- Helpers: one-shot `Timer hover_switch_delay` (internal) for switch-on-drag-hover (`:2309-2312`) - incidental;
+  the delay `hover_switch_wait_msec` (theme constant, 500 at `scene/theme/default_theme.cpp:1080`) is required.
+- Constructor: `focus_mode = FOCUS_ALL`, connects `mouse_exited` (`scene/gui/tab_bar.cpp:2303-2315`).
+- Inspector array `tab_count` + `tab_{i}/title|tooltip|icon|disabled` (`:2292-2300`).
+- C++-only knobs: `set_close_with_middle_mouse` (default true, `:2039-2045`), `set_switch_on_release`
+  (`scene/gui/tab_bar.h:333`), `set_tab_style_v_flip` (draws tab styles mirrored vertically, used by
+  TabContainer bottom tabs, `:1814-1816`, `:673-679`), `get_hovered_tab`, `get_previous_available/
+  get_next_available(idx)`.
+
+#### 10.4.2 Current tab, selection and events
+
+`set_current_tab(i)` (`scene/gui/tab_bar.cpp:821-851`):
+
+| Case | Result | Events |
+|---|---|---|
+| `i == -1` without `_can_deselect()` (deselect disabled and at least one enabled visible tab) | error, unchanged | none |
+| not yet `initialized` (no `ENTER_TREE` / no tab count set yet) and `i >= count` | stored in `queued_current`, applied when tabs are first set by `set_tab_count` (`:803-809`) | deferred |
+| out of range | error, unchanged | none |
+| `i == current` | `previous = current` | `tab_selected(i)` only |
+| otherwise | `previous = current; current = i`; recache, scroll into view if `scroll_to_selected` | `tab_selected(i)` then `tab_changed(i)` |
+
+`_can_deselect()` is true if `deselect_enabled`, or if every tab is disabled or hidden (`:1966-1977`).
+
+Other mutations and their effect on `current` / events:
+
+| Operation | Effect | Events | Cite |
+|---|---|---|---|
+| `add_tab(title = "", icon = null)` | appends; if `!deselect_enabled` and this is the first tab: in tree -> `set_current_tab(0)`; outside tree -> `current = 0` silently | first tab in tree: `tab_selected(0)`, `tab_changed(0)` | `:1407-1432` |
+| `set_tab_count(n)` | error if `n < 0`; 0 -> `current = previous = -1`; else clamps offset/current to `n - 1`; `current = 0` if it was -1 and deselect is not allowed; then applies `queued_current` once | none (except via queued `set_current_tab`) | `:765-815` |
+| `clear_tabs()` | `current = previous = -1`, offset 0 | none | `:1434-1456` |
+| `remove_tab(i)` | `current--` if `current >= i && current > 0` (same for `previous`); then if the new current is disabled/hidden pick the next available at or after it, else the previous one, else -1; empty -> -1 | `tab_changed(current)` only if the removed tab was current and the bar is in the tree; never `tab_selected` | `:1458-1523` |
+| `move_tab(from, to)` | no-op if equal; reindexes `current` and `previous` to follow their tabs | none | `:1818-1856` |
+| `set_tab_disabled` / `set_tab_hidden` | does not change `current` | none | `:1084-1132` |
+| `set_deselect_enabled(false)` with `current == -1` and tabs present | `select_next_available()` | as `set_current_tab` | `:2144-2152` |
+| `select_next_available()` / `select_previous_available()` | next / previous tab (wrapping) that is neither disabled nor hidden; returns false if none (the current tab itself is never returned) | as `set_current_tab` | `:865-908` |
+
+Events summary:
+
+| Event | Fires when | Programmatic? | Order |
+|---|---|---|---|
+| `tab_selected(tab)` | every accepted `set_current_tab`, including reselecting the current tab | yes | first |
+| `tab_changed(tab)` | current index actually changed; also on `remove_tab` of the current tab | yes | after `tab_selected` |
+| `tab_clicked(tab)` | press (LEFT, or RIGHT with `select_with_rmb`) on an enabled tab body, after selection | no | after `tab_selected`/`tab_changed` |
+| `tab_rmb_clicked(tab)` | RIGHT press on any tab body (also disabled), not on its buttons | no | after `tab_clicked` |
+| `tab_hovered(tab)` | hovered tab index changes to a tab (not to -1) | no | |
+| `tab_button_pressed(tab)` | LEFT release while a right-button press is active and the pointer still hovers a right button | no | |
+| `tab_close_pressed(tab)` | LEFT release over the close button that was pressed (enabled tabs only); MIDDLE press on a hovered tab when close-with-middle-mouse is on. The tab is not removed automatically. | no | |
+| `active_tab_rearranged(idx_to)` | drag-drop within the same bar moved a tab to an enabled position | no | before the `tab_selected` of the moved tab |
+
+Cites: `:837-850`, `:316`, `:321`, `:1209`, `:216-223`, `:225-238`, `:1655`.
+
+#### 10.4.3 Mouse input (`gui_input`, `scene/gui/tab_bar.cpp:138-326`)
+
+- Motion: highlights the offset arrows under the pointer (`:146-179`); marks a valid drop target while a
+  compatible drag hovers (`:181-184`); updates hover (`_update_hover`, `:1168-1227`: tab under the pointer among
+  drawn, non-hidden tabs; right-button / close-button hover only on enabled tabs for the close button).
+- Wheel: WHEEL_UP (or WHEEL_LEFT, WHEEL_RIGHT in RTL) decrements `offset`; WHEEL_DOWN (or WHEEL_RIGHT, WHEEL_LEFT in
+  RTL) increments it while tabs are missing on the right; only with `scrolling_enabled` and arrows visible
+  (`:196-214`).
+- Press of a selecting button (LEFT, or RIGHT with `select_with_rmb`) (`:240-325`): over the offset arrows
+  (end side; start side in RTL) scrolls by one tab and stops; over a tab's right button or visible close button
+  starts a press (`rb_pressing` / `cb_pressing`) and stops; over an enabled tab body: `set_current_tab(found)`
+  (or `-1` when `deselect_enabled` and it is already current), then `tab_clicked`. Disabled tabs ignore selection
+  but still report `tab_rmb_clicked`.
+- The press/release trigger can be flipped to release with `switch_on_release` (`:240`).
+
+#### 10.4.4 Keyboard and gamepad
+
+`ui_right` / `ui_left` (echo allowed) select the next / previous available tab (swapped in RTL); accepted only if a
+tab was selected (`:332-353`). Joypad events: only the initial press acts, then internal processing repeats after
+0.5 s every 1/20 s while held (`scene/gui/tab_bar.h:136-138`, `scene/gui/tab_bar.cpp:333-347`, `:421-441`).
+Focus: `FOCUS_ALL`; the `tab_focus` style is drawn over the current tab when `has_focus(true)` (`:586`, `:680-683`).
+
+#### 10.4.5 Layout and sizing
+
+- Tab width (`get_tab_width`, `:1858-1908`): style min width (disabled -> `tab_disabled`, current ->
+  `tab_selected`, else the wider of `tab_hovered`/`tab_unselected`) + icon width + `h_separation` + text width +
+  `h_separation` + right button (`button_highlight` min width + icon width when the close button is visible,
+  else left margin + width + `h_separation`) + close button (left margin + `close` width + `h_separation`), minus a
+  trailing `h_separation` if anything was added.
+- Icon size: scaled down to the smaller positive of theme `icon_max_width` and the tab's `icon_max_width`
+  (`:1910-1929`).
+- `_update_cache` (`:1229-1328`): text truncation when `max_tab_width > 0` (or a combined maximum size): text width
+  reduced to fit, `truncated = true` (tooltip falls back to the full title, `:356-367`); lays out tabs from `offset`
+  with `tab_separation` between them; with `clip_tabs`, stops before the first tab that does not fit (reserving the
+  arrow width when `offset > 0`) -> `max_drawn_tab`, `missing_right`, `buttons_visible = offset > 0 || missing_right`;
+  alignment CENTER/RIGHT shifts all drawn tabs inside the width minus arrows when visible.
+- `get_minimum_size` (`:50-136`): height = max over visible tabs of content height + max style vertical margins;
+  width = sum of tab widths + separations; with `clip_tabs` the width is the widest single tab + both arrow icon
+  widths (when more than one tab), capped by the combined maximum size. `get_desired_size` (`:1330-1390`) gives the
+  width that would fit tabs from `offset` within the maximum size.
+- `ensure_tab_visible(i)` (`:1979-2027`): no-op for -1, outside the tree, when arrows are hidden, for hidden tabs or
+  tabs already drawn; scrolls `offset` left to `i` or right until it fits. `_ensure_no_over_offset` (`:1931-1964`)
+  reduces `offset` when space frees up. `set_tab_offset(i)` sets it directly (index-checked) (`:910-916`).
+- `get_tab_rect(i)` (`:2029-2037`): `(ofs_cache, 0, size_cache, height)`, mirrored in RTL; tabs outside the drawn
+  range have `ofs_cache = 0`. `get_tab_idx_at_point` (`:1729-1746`) -> -1 if none.
+- `set_clip_tabs(false)` resets `offset` (`:1790-1808`). `set_max_tab_width` errors on negative (`:2070-2087`).
+- Property changes that alter widths (title, icon, icon max width, disabled, hidden, button icon, language, close
+  policy, max width) all re-run cache, offset correction, `ensure_tab_visible(current)` (if `scroll_to_selected`),
+  `update_minimum_size`, desired-size update (e.g. `:926-945`). `NOTIFICATION_THEME_CHANGED`/`TRANSLATION_CHANGED`
+  reshape every title (`:487-508`); `RESIZED` re-caches (`:510-520`); `ENTER_TREE` scrolls to the current tab and
+  sets `initialized` (`:413-419`).
+
+#### 10.4.6 Drawing (`NOTIFICATION_DRAW`, `scene/gui/tab_bar.cpp:536-622`)
+
+1. Empty bar: only a drop mark at the start edge while a valid drag hovers (`:540-548`).
+2. Non-current drawn, non-hidden tabs: `tab_disabled` + `font_disabled_color` + `icon_disabled_color`; hovered
+   `tab_hovered` + `font_hovered_color` + `icon_hovered_color`; else `tab_unselected` + `font_unselected_color` +
+   `icon_unselected_color` (font colour overridable per tab) (`:553-580`).
+3. Current tab last so it overlaps neighbours: `tab_selected` (or `tab_disabled`), `font_selected_color`,
+   `icon_selected_color`, plus `tab_focus` when focused (`:582-587`).
+4. Inside a tab (`_draw_tab`, `:668-763`): style box (optionally v-flipped), icon, text (outline first when
+   `outline_size > 0`), right button (`button_pressed` while pressed, `button_highlight` when hovered), close button
+   (same styles, not on disabled tabs), each vertically centred in the content area; RTL lays out right to left.
+5. Offset arrows at the end (start in RTL): `decrement`/`increment` icons, `_highlight` variants when hovered,
+   alpha 0.5 when that direction is exhausted (`:589-617`).
+6. Drop mark (`drop_mark` icon tinted `drop_mark_color`) at the insertion edge nearest the pointer
+   (`_draw_tab_drop`, `:626-666`).
+
+#### 10.4.7 Drag and drop
+
+- Requires `drag_to_rearrange_enabled`; `get_drag_data` builds a preview (icon + label) and returns
+  `{type: "tab", tab_type: "tab_bar_tab", tab_index, from_path}` (`:1525-1594`). The preview nodes are incidental.
+- `can_drop_data`: same bar always; another TabBar only when both `tabs_rearrange_group` are equal and not -1
+  (`:1596-1618`).
+- Same bar drop (`:1633-1657`): target = closest tab (by centre distance when not over a tab, `:1748-1771`); dropping
+  on itself does nothing; left/right half decides before/after; `move_tab(from, to)`; if the target is enabled:
+  `active_tab_rearranged(to)` then `set_current_tab(to)`.
+- Cross-bar drop (`:1658-1681`, `_move_tab_from` `:1701-1727`): removes the tab from the source (source emits
+  `tab_changed` if it was current) and inserts it here at the hover position, shifting `current`/`previous`; selects
+  it if enabled (`tab_selected` + `tab_changed` on the target). No `active_tab_rearranged`.
+- Switch on drag hover (`switch_on_drag_hover`, default true): while a non-tab drag hovers a non-current tab for
+  `hover_switch_wait_msec`, that tab becomes current (`:1685-1699`, `:1392-1394`); the timer stops on mouse exit or
+  drag end (`:522-534`).
+
+#### 10.4.8 Oracles (`tests/scene/test_tab_bar.cpp`)
+
+`TEST_CASE("[SceneTree][TabBar] tab operations")` (`:45`), bar in tree, `clip_tabs = false`, watching
+`tab_selected` / `tab_changed`:
+
+| Subcase | Expected | Cite |
+|---|---|---|
+| no tabs | count 0, current -1, previous -1 | `:54-58` |
+| add tabs disallowing deselection | first `add_tab` -> current 0, previous -1, `tab_selected(0)`, `tab_changed(0)`; further adds: no events, current stays 0; defaults title as given, tooltip "", direction INHERITED, not disabled, not hidden | `:60-100` |
+| add tabs allowing deselection | current stays -1, no events | `:102-117` |
+| set tab count | `set_tab_count(3)` -> current 0, previous -1, **no events**, empty titles; shrink to 2 keeps titles; 0 -> current/previous -1 | `:119-163` |
+| clear tabs | `clear_tabs()` -> current/previous -1, no events | `:165-183` |
+| remove tabs | [0,1,2] current 1: remove 0 -> titles [tab1, tab2], current 0, previous 0, no events; remove 1 -> current 0, no events; remove 0 -> current -1, `tab_changed(-1)` only. Again with current 2 (previous 1): remove 2 -> current 1, previous 1, `tab_changed(1)` only | `:185-241` |
+| move tabs | current 1: `move_tab(0,0)` no-op; `(0,2)` -> [tab1, tab2, tab0], current 0, previous 2; `(1,0)` -> [tab2, tab1, tab0], current 1, previous 2; never events | `:243-282` |
+| set current tab | initial add -> events (0); `set(1)` -> both events (1); `set(1)` again -> `tab_selected(1)` only, previous 1; `set(-5)`/`set(5)` -> error, nothing | `:284-321` |
+| deselection enabled | enable: no change; `set(-1)` -> current -1, previous 0, both events (-1); after clear + 3 adds current stays -1; disabling deselect selects 0 with both events; `set(-1)` then errors; with tab0 disabled + tab1 hidden, disabling deselect selects 2 | `:323-394` |
+| hidden tabs | hiding current tab 1 keeps current, no events; `tab_rect(2)` takes tab1's former rect; unhiding restores all rects | `:396-440` |
+| disabled tabs | disabling/enabling current keeps current, no events | `:442-469` |
+| select next available | tabs 0..4, 2 disabled, 3 hidden, current 0: next -> 1, then 4, then false; after removals current 0 and false; then -1 and false; after clear false | `:471-545` |
+| select previous available | 1 disabled, 2 hidden, current 4: previous -> 3, then 0, then false; removals -> current 0 (previous 2), then -1 (previous 1) | `:547-621` |
+
+`TEST_CASE("[SceneTree][TabBar] initialization")` (`:629`), bar not in tree:
+
+| Subcase | Expected | Cite |
+|---|---|---|
+| current tab before tabs | `set_current_tab(1)` -> still -1, no events; `set_tab_count(2)` -> current 1, previous 0, `tab_selected(1)` + `tab_changed(1)`; later `set(2)` errors, `set_tab_count(3)` no events | `:635-666` |
+| no current tab set | `set_tab_count(2)` -> current 0, no events | `:668-678` |
+| invalid before tabs | `set(100)` queued; `set_tab_count(2)` -> error, current 0, no events | `:680-696` |
+| only out of tree | `set(1)` out of tree, then entering the tree initialises with 0 tabs; `set_tab_count(2)` -> current 0, no events | `:698-720` |
+
+`TEST_CASE("[SceneTree][TabBar] layout and offset")` (`:728`), titles "tab0", "tab1 ", "tab2    ", `clip_tabs = false`:
+
+| Subcase | Expected | Cite |
+|---|---|---|
+| tabs next to each other | rect0.x = 0; each next x = previous end; last end = bar width; equal heights, y = 0 (default `tab_separation` 0) | `:745-767` |
+| tab alignment | bar 100 px wider: LEFT starts at 0; RIGHT ends at width; CENTER starts at `width/2 - all_tabs_width/2` | `:769-812` |
+| clip tabs | off: offset 0, `min size == size`, width = sum of tab widths, height = max tab height; on: min width = widest tab + decrement + increment icon widths, size follows min | `:814-835` |
+| ensure tab visible | `scroll_to_selected = false`, width = tab1 + tab2 + arrows: offset 0, arrows visible; `ensure_tab_visible(2)` -> offset 1, rect1.x 0, rect2.x = tab1 width; `set_tab_offset(2)` -> rect2.x 0; `ensure(1)` -> offset 1; `ensure(2)` keeps offset 1 | `:837-869` |
+
+`TEST_CASE("[SceneTree][TabBar] Mouse interaction")` (`:874`):
+
+| Subcase | Expected | Cite |
+|---|---|---|
+| Hover | motion onto tab0 -> `tab_hovered(0)`; within it no event; onto tab1 -> `tab_hovered(1)`; outside -> hovered -1, no event | `:898-921` |
+| Click | LEFT press on tab1 -> current 1, `tab_selected(1)`, `tab_changed(1)`, `tab_clicked(1)`; again -> `tab_selected(1)` + `tab_clicked(1)`, no `tab_changed` | `:923-944` |
+| Close button | policy ALWAYS, press+release on tab0's close button -> `tab_close_pressed(0)` only; tab count stays 3 | `:946-966` |
+| Drag internally | rearrange disabled: no drag, order unchanged (press still emits `tab_selected(0)`); enabled: drop on itself -> no change; drop tab0 past the middle of tab1 -> [tab1, tab0, tab2], current 1, `active_tab_rearranged(1)`, `tab_selected(1)`, no `tab_changed`; drag tab2 onto tab0 -> [tab2, tab1, tab0], current 0, `active_tab_rearranged(0)` | `:968-1037` |
+| Drag to another TabBar | target rearrange disabled or groups -1 / different: nothing moves; same group 1: source [tab1, tab2], target [other_tab0, tab0], source current 0 with `tab_changed(0)` only, target current 1; dropping at the target's start inserts at 0 | `:1039-1152` |
+
+### 10.5 TabContainer
+
+`TabContainer : Container` (`scene/gui/tab_container.h:41`): every sortable Control child becomes a tab; only the
+current tab's child is visible and is fitted to the panel area. The header is a real TabBar.
+
 **Coverage reference — Godot `TabContainer`** (declared `scene/gui/tab_container.h:41` (`: Container`); binds `scene/gui/tab_container.cpp:1186`; reference `doc/classes/TabContainer.xml`). A container that creates a tab for each child control, displaying only the active tab's control.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `tab_container.cpp` |
@@ -6262,6 +8248,143 @@ Enumerated options:
 
 Operations (Godot methods, 27): `get_current_tab_control() const`, `get_popup() const`, `get_previous_tab() const`, `get_tab_bar() const`, `get_tab_button_icon(tab_idx) const`, `get_tab_control(tab_idx) const`, `get_tab_count() const`, `get_tab_icon(tab_idx) const`, `get_tab_icon_max_width(tab_idx) const`, `get_tab_idx_at_point(point) const`, `get_tab_idx_from_control(control) const`, `get_tab_metadata(tab_idx) const`, `get_tab_title(tab_idx) const`, `get_tab_tooltip(tab_idx) const`, `is_tab_disabled(tab_idx) const`, `is_tab_hidden(tab_idx) const`, `select_next_available()`, `select_previous_available()`, `set_popup(popup)`, `set_tab_button_icon(tab_idx, icon)`, `set_tab_disabled(tab_idx, disabled)`, `set_tab_hidden(tab_idx, hidden)`, `set_tab_icon(tab_idx, icon)`, `set_tab_icon_max_width(tab_idx, width)`, `set_tab_metadata(tab_idx, metadata)`, `set_tab_title(tab_idx, title)`, `set_tab_tooltip(tab_idx, tooltip)`.
 
+#### 10.5.1 Structure (incidental vs required)
+
+- Constructor (`scene/gui/tab_container.cpp:1325-1349`): internal `HBoxContainer` (separation 0, `PRESET_TOP_WIDE`,
+  `INTERNAL_MODE_FRONT`) holding a `TabBar` (`SIZE_EXPAND_FILL`, drag forwarded to the container); later an optional
+  flat `Button` for the popup menu (`:1098-1114`). TabBar signals are re-emitted by the container (`:1340-1345`,
+  `:491-521`). Composition through nodes is incidental; required: a header strip that behaves exactly like TabBar,
+  an optional menu button at the end (start in RTL, `:1109`, `:195-198`), and the child-as-tab model.
+- Theme forwarding: on `THEME_CHANGED` the container defers `_on_theme_changed` (`:202-205`) which copies its own
+  tab theme items (styles, arrow/drop icons, colours, font, font size, `icon_separation` -> TabBar `h_separation`,
+  `tab_separation`, `icon_max_width`, `outline_size`) onto the TabBar as overrides (`:209-260`). TabContainer theme
+  items therefore style the header; theme items on the inner TabBar type do not apply.
+- A tab child = `as_sortable_control(child, IGNORE)` that is not the internal container and not being removed
+  (`:57-63`): top-level / non-Control children are not tabs.
+- Child metadata `_tab_index`, `_tab_name` (custom title differing from the node name) (`:560-572`, `:848-872`).
+- `Container` with no allowed size flags for children (`:1178-1184`).
+
+#### 10.5.2 Child-as-tab model and current-tab rules
+
+| Change | Effect | Events | Cite |
+|---|---|---|---|
+| child added (`add_child_notify`) | child hidden; `tab_bar.add_tab(_tab_name or node name)`; applies titles/icons/disabled/hidden queued before the child existed (`pending_tabs`); first tab becomes current (TabBar rule); connects `renamed` and `visibility_changed`; repaint deferred when out of tree | first tab in tree: `tab_selected(0)`, `tab_changed(0)` | `:574-620` |
+| child removed | `tab_bar.remove_tab(idx)` (current-tab rules of 10.4.2), reindex, disconnect, clear meta | `tab_changed(new)` if the removed tab was current | `:639-682` |
+| child moved (`move_child`) | `tab_bar.move_tab(old, new)`; current follows its child | none | `:622-637` |
+| child renamed | titles refreshed from names unless a custom title is stored | none | `:612`, `:567-572` |
+| tab child shown by user code (not current) | `set_current_tab(that index)` | `tab_selected`, `tab_changed` | `:553-555` |
+| current tab child hidden by user code | deselect enabled (or no tabs) -> `set_current_tab(-1)`; only one tab -> re-shown (cannot hide); else next available, else previous available, else -1 | per `set_current_tab` | `:535-552` |
+| `set_tab_hidden(i, b)` | hides the tab in the bar and hides the child (which, if current, triggers the rule above); repaint deferred | as above | `:948-969` |
+| `set_tab_disabled(i, b)` | bar only; current unchanged | none | `:924-942` |
+| `set_current_tab(i)` | out of tree: stored in `setup_current_tab` and applied on `ENTER_TREE` (`:138-148`); in tree: `tab_bar.set_current_tab(i)` (errors for invalid values) | as TabBar | `:692-699` |
+| `select_next_available` / `select_previous_available` / `deselect_enabled` | forwarded to the bar | as TabBar | `:709-723` |
+| becoming visible | before children receive their visibility notifications, shows exactly the current (or pending setup) tab child so a late tab change is not undone | none | `:173-191` |
+
+`updating_visibility` guards against reacting to its own show/hide calls (`:523-526`, `:289-313`).
+
+Set-before-ready: `set_tab_title/icon/disabled/hidden(i, ...)` for a child that does not exist yet while not ready
+queue the value in `pending_tabs` (`:848-855`, `:886-891`, `:924-929`, `:948-953`).
+
+Accessors: `get_tab_control(i)` (`null` for negative or missing, `:725-744`), `get_current_tab_control()`,
+`get_tab_idx_from_control(c)` (error unless `c` is a child, `-1` if not a tab, `:754-772`), `get_tab_idx_at_point`
+(TabBar coordinates, `:750-752`), `get_tab_bar()`, `get_tab_count()`.
+
+#### 10.5.3 Events and their order
+
+TabContainer re-emits: `tab_clicked`, `tab_hovered`, `tab_button_pressed`, `active_tab_rearranged` unchanged;
+`tab_selected` and `tab_changed` with layout side effects (`:491-521`):
+
+1. TabBar `tab_selected(i)` -> if `i != previous`, the child re-layout/visibility swap is deferred
+   (`_repaint_call_deferred`, `:262-265`), then the container emits `tab_selected(i)` (`:507-513`).
+2. TabBar `tab_changed(i)` -> immediate `_repaint()` (old child hidden, new child shown and fitted) then the
+   container emits `tab_changed(i)` (`:499-505`).
+
+So a `tab_selected` handler still sees the old child visible; a `tab_changed` handler sees the new one. Not forwarded:
+`tab_rmb_clicked`, `tab_close_pressed` (connect to `get_tab_bar()` for those). Additional event
+`pre_popup_pressed()` fires just before the menu popup opens (`:434-451`).
+
+#### 10.5.4 Layout
+
+- Header height (`:48-55`): `tab_bar.min_height + tabbar_background top + bottom margins`, 0 when tabs are hidden or
+  there are no tabs.
+- `_repaint_internal` (`:272-317`): places the header container at the top (or bottom for `POSITION_BOTTOM`) inside
+  `tabbar_background` margins; the current child gets `PRESET_FULL_RECT` offset by the header height on the header
+  side (only when `tabs_visible`) and inset by the `panel` style margins; all other tab children are hidden.
+- Header horizontal margins (`_update_margins`, `:319-374`): `tabbar_background` left/right (swapped in RTL); LEFT
+  alignment adds `side_margin` (8 by default, `scene/theme/default_theme.cpp:1040`) at the start; RIGHT alignment
+  reserves `side_margin` at the end unless a popup button exists or the tabs overflow; CENTER adds none.
+- Minimum size (`_get_minimum_size`, `:994-1032`): header (TabBar min size, or desired size for
+  `get_desired_size`) + `tabbar_background` margins + popup button width + `side_margin` (unless CENTER, or RIGHT with
+  a popup); then height += largest child minimum height (only visible children unless
+  `use_hidden_tabs_for_min_size`) + `panel` min height; width = max(header width, largest child width + `panel` min
+  width).
+- Maximum size propagation: the container's combined maximum size minus header margins/button/side margin becomes the
+  TabBar's custom maximum size (`:1061-1086`), which drives TabBar clipping and truncation; children see
+  `get_inner_combined_maximum_size` (`:1042-1059`).
+- `set_tabs_position` flips the TabBar's tab styles vertically for BOTTOM and repaints deferred (`:787-798`);
+  `set_tabs_visible` toggles the bar and repaints deferred (`:820-830`).
+- `all_tabs_in_front` is deprecated and does nothing (getter returns false) (`:836-846`).
+
+#### 10.5.5 Popup menu button
+
+`set_popup(node)` (`:1088-1122`): accepts a `Popup` (anything else clears it); creates the flat menu button on first use
+(press action mode; icon `menu`, `menu_highlight` while hovered, `:426-432`); visibility follows whether a popup is set.
+Pressing emits `pre_popup_pressed`, then opens the popup aligned to the button's end edge (start in RTL), below the
+button (above for bottom tabs) (`:434-451`). A freed popup is detected and cleared (`:1124-1138`).
+
+#### 10.5.6 Drag and drop
+
+`drag_to_rearrange_enabled` is the container's own flag (`:1148-1154`); drag data uses type `tab_container_tab`, so
+TabBar tabs and TabContainer tabs never mix (`:389-408`). Same container: moves the child node (`:410-412`).
+Across containers with equal non -1 `tabs_rearrange_group`: `move_tab_from_tab_container` re-parents the child and
+copies title, tooltip, icon, button icon, disabled, hidden, metadata and icon max width, then selects it if enabled
+(`:453-489`). `switch_on_drag_hover` and `tabs_rearrange_group` forward to the bar.
+
+#### 10.5.7 Drawing and focus
+
+`NOTIFICATION_DRAW` (`:155-171`): without visible tabs only `panel` over the whole rect; otherwise `tabbar_background`
+over the header band and `panel` over the rest. Tabs themselves are drawn by the TabBar. Focus: the container is not
+focusable; `tab_focus_mode` sets the TabBar's focus mode (default `FOCUS_ALL`) (`:804-810`).
+
+#### 10.5.8 Oracles (`tests/scene/test_tab_container.cpp`)
+
+`TEST_CASE("[SceneTree][TabContainer] tab operations")` (`:46`), container in tree, children `Control`s named
+tab0..tab2:
+
+| Subcase | Expected | Cite |
+|---|---|---|
+| add tabs by adding children | first child -> count 1, current 0, `tab_selected(0)` + `tab_changed(0)`; second -> no events; titles = node names, tooltip "", not disabled/hidden; `get_tab_control(i)` / `get_tab_idx_from_control` agree | `:60-96` |
+| remove tabs by removing children | current 1: remove tab0 -> current 0, previous 0, no events; remove tab2 -> no events; remove last -> current -1, `tab_changed(-1)` only; with current 2 (previous 1) removing tab2 -> current 1, `tab_changed(1)` only | `:98-157` |
+| move tabs by moving children | current 1: `move_child(tab0, 2)` -> indices tab1 0, tab2 1, tab0 2, current 0, previous 2; `move_child(tab2, 0)` -> current 1; no events | `:159-188` |
+| set current tab | only the current child is visible; `set(1)` -> both events; `set(1)` again -> `tab_selected(1)` only; `set(-5)` / `set(5)` -> error, unchanged | `:190-247` |
+| change current tab by changing visibility | `tab1.show()` -> current 1 (events 1); `tab1.hide()` -> current 2 (events 2); `tab2.hide()` -> current 1 (events 1); single remaining tab0: `hide()` is reverted (still visible, no events); with deselect enabled `hide()` -> current -1, events (-1) | `:249-327` |
+
+`TEST_CASE("[SceneTree][TabContainer] initialization")` (`:331`), container out of tree:
+
+| Subcase | Expected | Cite |
+|---|---|---|
+| add children before entering tree | current 0 immediately, no events (also none on entering); tab0 visible, tab1 hidden | `:344-367` |
+| current tab set before children | `set_current_tab(1)` keeps -1; adding 3 children keeps 0, no events; entering the tree -> current 1, previous 0, events (1), only tab1 visible | `:369-406` |
+| invalid current before tabs | `set(100)`, 2 children, entering -> current stays 0, no events (error) | `:408-439` |
+| children visibility before entering tree | hidden tab0 added -> shown as current; showing tab1 out of tree changes nothing; on entering -> current 1, events (1), only tab1 visible | `:441-484` |
+| current tab and child visibility after adding | `tab2.show()` out of tree then `set_current_tab(1)`; entering -> current 1 (explicit setting wins), only tab1 visible | `:486-528` |
+
+`TEST_CASE("[SceneTree][TabContainer] layout and offset")` (`:532`), `clip_tabs = false`:
+
+| Subcase | Expected | Cite |
+|---|---|---|
+| tabs next to each other | adjacent rects from 0; last end = container width - `side_margin` | `:562-584` |
+| tab position | TOP: header container anchors (0,0,0,1), offsets top 0, bottom = tab height, left = `side_margin`, right 0; current child full rect with top offset = tab height. BOTTOM: header anchors top/bottom 1, top offset -tab height; child bottom offset -tab height, top 0. Back to TOP restores | `:586-662` |
+
+`TEST_CASE("[SceneTree][TabContainer] Mouse interaction")` (`:665`), events watched on the container; click points are
+shifted by `side_margin`:
+
+| Subcase | Expected | Cite |
+|---|---|---|
+| Click to change current | click tab1 -> `tab_selected(1)`, `tab_changed(1)`, `tab_clicked(1)`; again -> `tab_selected(1)` + `tab_clicked(1)` only; click at (0,0) (side margin, no tab) -> nothing | `:697-726` |
+| Drag and drop internally | same as TabBar but on child indices: drop tab0 past the middle of tab1 -> tab1 0, tab0 1, `active_tab_rearranged(1)`, `tab_selected(1)`; tab2 onto tab0 -> tab2 0, tab0 2, `active_tab_rearranged(0)` | `:728-795` |
+| Drag and drop to different TabContainer | requires both rearrange enabled and equal group != -1; success re-parents: source children 2, target 2 (tab0 at index 1, target current 1), source `tab_changed(0)` without `tab_selected`; dropping at the target start inserts at 0 | `:797-925` |
+
 ## 11. ColorPicker and the GraphEdit family
 
 Paths are relative to the Godot root. `cp.cpp` below always means `scene/gui/color_picker.cpp`, `cps.cpp` means
@@ -6274,6 +8397,13 @@ Role: `ColorPicker : VBoxContainer` (`scene/gui/color_picker.h:82`), a composite
 Controls (sliders, spin boxes, line edit, buttons, popups) plus pluggable "shape" controllers and "mode" controllers.
 Almost all of its behaviour is wiring between child Controls; a self-rendered implementation needs working
 HSlider/SpinBox/LineEdit/MenuButton/PopupMenu/GridContainer/ButtonGroup first.
+
+Framing: the requirement is the colour model (normalised colour + HDR intensity + cached HSV/OKHSL so hue survives
+grey), the four slider modes with their ranges and gradients, the six 2D picking shapes with their axis mappings and
+keyboard/gamepad stepping, hex/expression parsing, the swatch/recent lists, the eyedropper, and the exact
+`color_changed` timing (11.1.9). Incidental: building it from real HSlider/SpinBox/MenuButton children, shapes as
+`Object` controllers inserting Controls, canvas shaders for the wheel/circles (any renderer path producing the same
+pixels works), the static process-wide preset cache, and editor-only project-metadata persistence.
 
 **Coverage reference — Godot `ColorPicker`** (declared `scene/gui/color_picker.h:82` (`: VBoxContainer`); binds `scene/gui/color_picker.cpp:1983`; reference `doc/classes/ColorPicker.xml`). A widget that provides an interface for selecting or modifying a color.
 
@@ -6627,6 +8757,12 @@ Close request hides the picker window (`scene/gui/color_picker.cpp:195-199`).
 
 #### 11.1.9 Signals and edge cases
 
+All emissions are synchronous inside input handling; only user input emits — every programmatic setter
+(`set_pick_color`, `add_preset`, `erase_preset`, `add_recent_preset`, `set_color_mode`, `set_picker_shape`, …) is
+silent. Handlers that call `set_pick_color` re-entrantly are safe because `updating` suppresses slider feedback
+(`scene/gui/color_picker.cpp:424-426, 730, 763`). Presets/recent buttons are rebuilt `call_deferred` after theme
+changes (`scene/gui/color_picker.cpp:191-192`), so their sizes settle one frame late.
+
 | Trigger | Emission |
 |---|---|
 | `set_pick_color` / `color` property | none |
@@ -6660,6 +8796,9 @@ labels `label_width` (`scene/gui/color_picker.cpp:135-187`). Mode buttons use Ta
 
 Role: `ColorPickerButton : Button` (`scene/gui/color_picker.h:510`), toggle-mode button (`scene/gui/color_picker.cpp:2579-2582`)
 showing a colour swatch and opening a `ColorPickerPopupPanel` (`PopupPanel` subclass) with a ColorPicker.
+Incidental: the popup being a node-based PopupPanel created lazily; required: swatch drawing, popup placement,
+old-colour revert on cancel, and the event order on close — `color_changed` (only if cancelled via `ui_cancel`, with the
+old colour) → `popup_closed`; live edits re-emit the picker's `color_changed` synchronously; `set_pick_color` is silent.
 
 **Coverage reference — Godot `ColorPickerButton`** (declared `scene/gui/color_picker.h:510` (`: Button`); binds `scene/gui/color_picker.cpp:2556`; reference `doc/classes/ColorPickerButton.xml`). A button that brings up a  when pressed.
 
@@ -6708,7 +8847,20 @@ Theme items bound: `normal`, `bg`, `overbright_indicator` (`:2574-2576`); defaul
 
 Oracles: none.
 
-### 11.A Coverage reference blocks
+### 11.3 GraphEdit
+
+Role: `GraphEdit : Control` (`scene/gui/graph_edit.h:113`), a pannable/zoomable canvas hosting `GraphElement`
+children (GraphNode, GraphFrame), drawing typed connections between node ports, with box selection, snapping grid,
+minimap and a toolbar. Defaults `focus_mode = FOCUS_ALL`, `clip_contents = true` (`scene/gui/graph_edit.cpp:3175, 3360`).
+
+Framing: GraphEdit owns only the **connection list** and the **frame membership maps**; nodes are identified by Node
+name (`StringName`). Every structural edit coming from the user is a *request* event (`connection_request`,
+`disconnection_request`, `delete_nodes_request`, `graph_elements_linked_to_frame_request`, copy/paste/…) that the
+application answers by calling `connect_node` / `disconnect_node` / freeing nodes / `attach_graph_element_to_frame`.
+That request/answer split, the hit-testing rules and the event order are the requirement. Incidental Godot design:
+one `Line2D` child per connection with a ShaderMaterial, internal layer Controls (`top_layer`, `connections_layer`,
+`GraphEditFilter`), a toolbar built from Buttons/SpinBox/Label, z-ordering via `move_child`, `call_deferred`
+refreshes. luna can keep a POD connection table and draw curves directly.
 
 **Coverage reference — Godot `GraphEdit`** (declared `scene/gui/graph_edit.h:113` (`: Control`); binds `scene/gui/graph_edit.cpp:2964`; reference `doc/classes/GraphEdit.xml`). An editor for graph-like structures, using s.
 
@@ -6774,6 +8926,298 @@ Enumerated options:
 
 Operations (Godot methods, 29): `_get_connection_line(from_position, to_position) virtual const`, `_is_in_input_hotzone(in_node, in_port, mouse_position) virtual`, `_is_in_output_hotzone(in_node, in_port, mouse_position) virtual`, `_is_node_hover_valid(from_node, from_port, to_node, to_port) virtual`, `add_valid_connection_type(from_type, to_type)`, `add_valid_left_disconnect_type(type)`, `add_valid_right_disconnect_type(type)`, `arrange_nodes()`, `attach_graph_element_to_frame(element, frame)`, `clear_connections()`, `connect_node(from_node, from_port, to_node, to_port, keep_alive)`, `detach_graph_element_from_frame(element)`, `disconnect_node(from_node, from_port, to_node, to_port)`, `force_connection_drag_end()`, `get_attached_nodes_of_frame(frame)`, `get_closest_connection_at_point(point, max_distance) const`, `get_connection_count(from_node, from_port)`, `get_connection_line(from_node, to_node) const`, `get_connection_list_from_node(node) const`, `get_connections_intersecting_with_rect(rect) const`, `get_element_frame(element)`, `get_menu_hbox()`, `is_node_connected(from_node, from_port, to_node, to_port)`, `is_valid_connection_type(from_type, to_type) const`, `remove_valid_connection_type(from_type, to_type)`, `remove_valid_left_disconnect_type(type)`, `remove_valid_right_disconnect_type(type)`, `set_connection_activity(from_node, from_port, to_node, to_port, amount)`, `set_selected(node)`.
 
+#### 11.3.1 Internal structure and coordinate model
+
+Constructor (`scene/gui/graph_edit.cpp:3174-3363`):
+
+| Child | Kind / mode | Purpose |
+|---|---|---|
+| `top_layer` | Control, `INTERNAL_MODE_BACK`, full rect, mouse IGNORE (`:3187-3193`) | draws the box-selection rect (`_top_layer_draw` `:1726-1733`); parent of scrollbars, toolbar, minimap; moved to front (deferred) on every child add/remove (`:698, 752-755`) |
+| `connections_layer` | plain Control, **non-internal** child `_connection_layer`, visibility clip off, mouse IGNORE (`:3195-3200`) | parent of per-connection `Line2D`s; its `draw` runs `_update_connections` (`:1617-1724`); position = `-scroll_offset` (`:457`) |
+| `top_connection_layer` | `GraphEditFilter`, `INTERNAL_MODE_BACK`, full rect, mouse PASS (`:3202-3209`) | receives port press/drag/release (`_top_connection_layer_input`); its `has_point` is true only over a port hotzone (`:63-65, 996-1040`); holds `dragged_connection_line` (`:3211-3213`) |
+| `h_scrollbar`, `v_scrollbar` | in `top_layer`, range initially ±10000 (`:3215-3233`) | anchored bottom/right at READY (`:842-855`); hidden when range ≤ page (`:501-515`) |
+| `menu_panel` (PanelContainer at (10,10)) → `menu_hbox` | in `top_layer` (`:3237-3245`) | toolbar: zoom label (hidden by default, min width 48·scale), zoom −/reset/+ (FlatButton), grid toggle (pressed), snapping toggle, snapping SpinBox 2..100 step 1, minimap toggle (initially pressed = `show_grid`), arrange button (`:3248-3340`); all `FOCUS_ACCESSIBILITY` |
+| `minimap` | `GraphEditMinimap` in `top_layer`, 240x160, bottom-right with 12 px offset, opacity 0.65, min 50x50 (`:3342-3358`) | 11.3.6 |
+
+Constants: `MINIMAP_OFFSET 12`, `MINIMAP_PADDING 5`, `MIN_DRAG_DISTANCE_FOR_VALID_CONNECTION 20`,
+`MAX_CONNECTION_LINE_CURVE_TESSELATION_STAGES 5`, `GRID_MINOR_STEPS_PER_MAJOR_LINE 10`,
+`GRID_MINOR_STEPS_PER_MAJOR_DOT 5`, snapping distance 2..100 (`scene/gui/graph_edit.cpp:54-61`).
+
+Coordinates: each GraphElement child gets Control `position = position_offset * zoom - scroll_offset` and
+`scale = (zoom, zoom)` in `_update_scroll_offset` (deferred, coalesced by `awaiting_scroll_offset_update`,
+`scene/gui/graph_edit.cpp:438-465`). Graph space = `position_offset` units; screen space = GraphEdit-local pixels.
+Nodes are scaled, not re-laid-out, by zoom.
+
+Scroll range (`_update_scrollbars`, `scene/gui/graph_edit.cpp:467-532`): union of every element's
+`[offset*zoom, (offset+size)*zoom]`, grown by the GraphEdit size on every side → `min_scroll_offset`,
+`max_scroll_offset`. `set_scroll_offset(p)` clamps to `[min, max - size]`, schedules the deferred update and does
+**not** emit `scroll_offset_changed` (guard `setting_scroll_offset`, `:408-420, 461-464`); scrollbar drags, panning
+and zoom do emit it once per deferred flush.
+
+Child management (`add_child_notify`, `scene/gui/graph_edit.cpp:694-737`): for each GraphElement connect
+`position_offset_changed`, `node_selected`, `node_deselected`, `visibility_changed`, `raise_request`,
+`resize_request`, `item_rect_changed`; GraphNodes additionally `slot_updated`, `slot_sizes_changed` and are moved
+to front; GraphFrames increment `background_nodes_separator_idx`, are moved to child index 0 (deferred) and the
+connections layer is moved right after the frames. Resulting z-order: frames < connection lines < nodes < top
+layers. The element's `mouse_filter` is forced to PASS (`:735`) so clicks reach the element and then bubble to
+GraphEdit. Removal (`:739-818`) disconnects, marks adjacent connections dirty (deleted at the next redraw unless
+`keep_alive`) and dissolves frame membership; removing `connections_layer` warns (`:745-750`). A selected element
+that becomes hidden is deselected (`:586-590`).
+
+#### 11.3.2 Connections model
+
+`Connection` (`scene/gui/graph_edit.h:117-137`): `from_node`, `from_port`, `to_node`, `to_port` (port = index among
+the node's enabled output/input ports, not the slot index), `activity`, `keep_alive`, and a render cache (dirty flag,
+graph-space endpoints, colours, screen AABB, line). Stored in a vector plus a per-node map.
+
+| Method | Semantics |
+|---|---|
+| `connect_node(from, from_port, to, to_port, keep_alive=false)` (`:258-302`) | returns `OK` unchanged if already connected (no duplicates); else appends, creates the line, redraws; does not validate names, indices or types; no event |
+| `disconnect_node(...)` (`:314-336`) | removes the exact match; silent no-op if absent; no event |
+| `is_node_connected` (`:304-312`) | exact 4-tuple match |
+| `get_connection_count(node, port)` (`:342-350`) | counts connections where (from_node, from_port) **or** (to_node, to_port) equals the pair — input and output indices are not distinguished |
+| `clear_connections()` (`:2388-2401`) | removes all; no event |
+| `connections` property | setter clears then connects each dict `{from_node, from_port, to_node, to_port, keep_alive}`; in the editor an empty dict counts as keep-alive (`:2538-2548`); getter returns dicts in insertion order (`:2550-2564`) |
+| `get_connection_list_from_node(node)` (`:2595-2611`) | error + empty array if the node never appeared in the map |
+| `get_closest_connection_at_point(point, max_distance=4)` (`:1551-1572`) | point in local coords (scroll added); tests tessellated segments; accepts distance ≤ `thickness/2 + max_distance` and keeps the smallest below `max_distance`; empty dict when none (`:2566-2577`) |
+| `get_connections_intersecting_with_rect(rect)` (`:1574-1593`) | AABB prefilter then segment/rect intersection |
+| `set_connection_activity(from, fp, to, tp, amount)` (`:2354-2370`) | colours lerp toward theme `activity` by `amount`; redraw only if changed |
+| `add/remove/is_valid_connection_type(a, b)` (`:2641-2654`) | ordered pair (output type a → input type b) |
+| `add/remove_valid_left_disconnect_type`, `..._right_...`, `right_disconnects` (`:2514-2536`) | detach rules, 11.3.3 |
+| `get_connection_line(from, to)` (`:1526-1549`) | overridable via `_get_connection_line`; default cubic Bézier with horizontal handles `±|dx|*curvature`, tessellated (5 stages, 2°); straight 2-point line when curvature ≤ 0 |
+| `type_names` (`:1193-1199`) | int→String, used only for accessible descriptions (`scene/gui/graph_node.cpp:577-600`) |
+
+Dead connections: a dirty connection whose endpoint is missing or not a GraphNode is removed during
+`_update_connections` unless `keep_alive`; keep-alive ones are kept but not drawn (`scene/gui/graph_edit.cpp:1621-1639,
+1715-1723`). Endpoints = `node.get_output_port_position(from_port) + position_offset` and the input equivalent
+(`:1641-1642`).
+
+Drawing per connection (`scene/gui/graph_edit.cpp:1655-1712`): points = `get_connection_line(from*zoom, to*zoom)`;
+culled if the AABB misses the visible rect; gradient output-port colour → input-port colour, each lerped toward
+`activity` by `activity`, then blended with `connection_hover_tint_color` when hovered; width =
+`thickness*base_scale + 4` (`:2637-2639`), × `1 + connection_hover_thickness/100` when hovered. The default shader
+(`:222-244`) draws a `connection_rim_color` border and a fake-AA edge 1.5 px/`line_width` wide across the strip.
+`connection_lines_antialiased` only affects minimap polylines (`:1614`). Changing curvature/thickness/antialiased
+invalidates caches and redraws; negative thickness errors (`:2897-2941`). `override_connections_shader` swaps the
+shader (`:2877-2886`). Hover (`:1990-1998`): each mouse motion reaching GraphEdit makes
+`get_closest_connection_at_point(pos)` the hovered connection; redraw on change.
+
+#### 11.3.3 Ports, hotzones and connection dragging
+
+Hotzone (`is_in_port_hotzone`, `scene/gui/graph_edit.cpp:1491-1524`), in graph space: width
+`inner + outer` (theme `port_hotzone_inner_extent` 22, `port_hotzone_outer_extent` 26), height = max(port icon height,
+slot child height), vertically centred on the port; `outer` extends outward (left of inputs, right of outputs),
+`inner` into the node. Rejected when the point is over any clickable (visible, non-IGNORE) descendant of any GraphNode
+(`_check_clickable_control`, `:1435-1461`) — widgets inside nodes win over ports. Output hotzones are also rejected
+over a resizable node's resizer (`:1473-1480`). Script overrides `_is_in_input_hotzone` / `_is_in_output_hotzone`
+(`:1463-1489`).
+
+Press (LMB on the port layer, `scene/gui/graph_edit.cpp:1201-1330`): cancels keyboard connecting; scans GraphNodes from
+topmost child down, outputs before inputs; first hit wins.
+
+| Pressed port | Condition | Result (event order) |
+|---|---|---|
+| output j | type ∈ `valid_left_disconnect_types` and the port has a connection | detach: drag continues from that connection's **input** end; emit `disconnection_request(from,fp,to,tp)`; if the input node still exists emit `connection_drag_started(to_node, to_port, false)` (`:1228-1255`) |
+| output j | otherwise | `connection_drag_started(node, j, true)` if type ≥ 0 (`:1258-1270`) |
+| input j | `right_disconnects` or type ∈ `valid_right_disconnect_types`, and connected | detach: `disconnection_request(...)`, then `connection_drag_started(from_node, from_port, true)` (`:1284-1311`) |
+| input j | otherwise | `connection_drag_started(node, j, false)` if type ≥ 0 (`:1314-1326`) |
+
+Negative port types never start a drag. Because a `disconnection_request` handler may free nodes, the origin node is
+re-fetched before the drag starts (`:1246-1247, 1302-1303`).
+
+Motion while connecting (`scene/gui/graph_edit.cpp:1332-1408`): line end follows the mouse;
+`connecting_valid = just_disconnected || |mouse - click|/zoom > 20`. When valid, scan nodes (topmost first, stopping
+at the first node rect under the mouse) for an opposite-direction port that matches by equal type, target node's
+`ignore_invalid_connection_type`, or `(out_type, in_type)` ∈ valid types, whose hotzone contains the mouse and that
+`_is_node_hover_valid(from, fp, to, tp)` accepts (`:2417-2421`); the line snaps to it (`connecting_target_valid`).
+
+Release (`scene/gui/graph_edit.cpp:1410-1432`):
+
+| State | Events, in order |
+|---|---|
+| valid, target found | `connection_request(out_node, out_port, in_node, in_port)` (always output→input, swapped when dragging from an input); `connection_drag_ended` |
+| valid, no target, not a detach | `connection_to_empty(node, port, release_pos)` from an output or `connection_from_empty(node, port, release_pos)` from an input; `connection_drag_ended` |
+| valid, no target, after a detach | `connection_drag_ended` only |
+| moved ≤ 20 px, not a detach | `set_selected(origin node)` (selects only it); `connection_drag_ended` |
+
+`force_connection_drag_end()` (`scene/gui/graph_edit.cpp:2403-2415`): error if not connecting; clears state; emits
+`connection_drag_ended`. RMB during a drag calls it (`:2086-2088`). The dragged line (`:1735-1808`) uses the same
+curve function, blends colours with `connection_valid_target_tint_color` over a valid target and swaps endpoints so
+the curve always runs output→input.
+
+Keyboard connecting (`scene/gui/graph_edit.cpp:1042-1191`, driven by GraphNode, 11.5.4):
+`start_keyboard_connecting(node, in, out)` (exactly one ≠ -1) mirrors the press table, detach rules included;
+`end_keyboard_connecting(node, in, out)` checks the type rule (no hover callback) and emits `connection_request` or,
+with no valid target and no detach, `connection_to_empty`/`connection_from_empty` with `Vector2()`, then
+`force_connection_drag_end`.
+
+#### 11.3.4 Selection, moving, deletion and clipboard requests
+
+All in `GraphEdit::gui_input` (`scene/gui/graph_edit.cpp:1982-2296`); the `ViewPanner` sees the event first and
+consumes pan/zoom input (`:1986-1988`).
+
+LMB press on an element (topmost visible, non-resizing child with `has_point((mouse - position)/zoom)`,
+`:2176-2236`): ignored over a port hotzone; `dragging = true`; if it was unselected and Ctrl/Cmd is not held, every
+element is set to `selected = (child == it)` in child order; it is selected; all selected elements store `drag_from`;
+selected frames are reordered and their attached nodes prepared for dragging.
+
+| Gesture | Behaviour |
+|---|---|
+| Click unselected element | select only it |
+| Ctrl/Cmd+click unselected | add to selection |
+| Click selected element | keep selection (group drag) |
+| Ctrl/Cmd+click selected, no movement | on release deselect every element whose rect contains the point (`:2095-2107`) |
+| Drag | first motion emits `begin_node_move`; each selected **draggable** element gets `position_offset = (drag_from*zoom + drag_accum)/zoom`, snapped to `snapping_distance` when `snapping_enabled XOR Ctrl/Cmd` (`:2001-2036`); parent frames refit; frames carry attached nodes recursively (`:971-994`) |
+| Release after drag | `dragged(from, to)` per selected element when `drag_accum != 0` (`set_drag(false)`, `scene/gui/graph_element.cpp:131-137`); then `end_node_move`; then if dropped inside a frame not being dragged (topmost), `graph_elements_linked_to_frame_request(names, frame)` with the dragged elements not yet in any frame (`:2109-2165`) |
+| LMB press on empty canvas | ignored over a hotzone or while panning; starts box select (`:2237-2282`) |
+| Box select, no modifier | deselect all on press; elements are selected while the box intersects them (frames only when fully enclosed), deselected when it no longer does (`:2039-2068`) |
+| Box + Ctrl/Cmd | additive to the previous selection |
+| Box + Shift | subtractive from the previous selection |
+| RMB during box select | cancel, restore previous selection (`:2072-2084`) |
+| Other RMB press | while connecting → `force_connection_drag_end`, else `popup_request(mouse_pos)` (`:2085-2091`) |
+| LMB release in box select | end; selection stays as last computed (`:2285-2292`) |
+
+Selection events: `GraphElement.set_selected` emits `node_selected`/`node_deselected` only on change and only if
+`selectable` (`scene/gui/graph_element.cpp:118-125`); GraphEdit re-emits synchronously as `node_selected(node)` /
+`node_deselected(node)` (`scene/gui/graph_edit.cpp:572-584`). Clicking B while A is selected emits, in child order,
+`node_deselected(A)` then `node_selected(B)`. Programmatic selection emits the same events.
+`GraphEdit.set_selected(node)` selects exactly that child; null deselects all (`:1971-1980`).
+
+Keyboard requests (`key_input`, `scene/gui/graph_edit.cpp:2298-2329`), pressed events (echo allowed), reached from
+GraphEdit's `gui_input` and from any focused GraphElement (`scene/gui/graph_element.cpp:181-184`):
+
+| Action (default) | Event |
+|---|---|
+| `ui_graph_duplicate` (Ctrl/Cmd+D, `core/input/input_map.cpp:816-818`) | `duplicate_nodes_request()` |
+| `ui_copy` / `ui_cut` / `ui_paste` | `copy_nodes_request()` / `cut_nodes_request()` / `paste_nodes_request()` |
+| `ui_graph_delete` (Delete, `core/input/input_map.cpp:820-822`) | `delete_nodes_request(selected names in child order)` (empty array possible) |
+
+GraphEdit never deletes or copies nodes itself. `GraphElement.delete_request` is declared
+(`scene/gui/graph_element.cpp:256`) but not emitted anywhere in `scene/gui`.
+
+#### 11.3.5 Zoom, panning, grid, snapping
+
+`set_zoom_custom(z, center)` (`scene/gui/graph_edit.cpp:2436-2463`): clamp to `[zoom_min, zoom_max]`; no-op if equal;
+keep the graph point under `center` fixed (`scroll = anchor*zoom - center`, only when visible); disable −/+ at the
+limits; update scrollbars and label (`round(zoom*100)` + "%", `:2625-2629`). `set_zoom` uses the control centre
+(`:2432-2434`). Defaults `zoom_min = 1/1.2^8 ≈ 0.2326`, `zoom_max = 1.2^4 ≈ 2.0736` (`:3180-3182`); setting min > max
+or max < min errors; both re-clamp (`:2484-2508`). `set_zoom_step` takes `abs`, rejects non-finite, forwards to the
+panner (`:2469-2478`). Toolbar: − divides, + multiplies by `zoom_step`, reset = 1 (`:2613-2623`). Wheel zoom
+invalidates all line caches (`:2346-2352`). The panner's wheel factor defaults to 1.1 (`scene/gui/view_panner.h:67`)
+and is only synced when `zoom_step` changes away from 1.2, so by default buttons step ×1.2 and the wheel ×1.1.
+
+Panning via `ViewPanner` (`scene/gui/view_panner.cpp:38-188`), scheme = `panning_scheme`
+(`scene/gui/graph_edit.cpp:2423-2426`); RMB panning and simple panning off (`scene/gui/view_panner.h:80-81`):
+
+| Input | `SCROLL_ZOOMS` (default) | `SCROLL_PANS` |
+|---|---|---|
+| Wheel up/down | zoom about the mouse | pan `32 * factor` px |
+| Ctrl + wheel | pan (Shift swaps axes) | zoom |
+| Shift + wheel (no Ctrl) | ignored | horizontal pan |
+| MMB drag | pan (mouse warps at edges when `warped_panning`) | same |
+| Ctrl + MMB drag | drag-zoom about press point, factor `1 + dy*zoom_factor*(-0.01)` | same |
+| Magnify gesture, Ctrl+pan gesture | zoom | zoom |
+| Pan gesture, screen drag | pan | pan |
+
+`_pan_callback` subtracts the vector from `scroll_offset` and clamps (`scene/gui/graph_edit.cpp:2331-2344`). While
+panning, node rect changes do not dirty line caches (`:663-665`) and empty-canvas LMB does not box-select
+(`:2241-2243`).
+
+Background (`NOTIFICATION_DRAW`, `scene/gui/graph_edit.cpp:856-868`): `panel` stylebox, `panel_focus` when focused,
+then the grid if `show_grid` (`_draw_grid`, `:1900-1969`) with spacing `snapping_distance * zoom`:
+- `GRID_PATTERN_LINES`: 1 px lines across the control; index divisible by 10 → `grid_major`, else `grid_minor`.
+- `GRID_PATTERN_DOTS`: 3x3 px squares; minor dots with alpha `grid_minor.a * clamp(zoom - 0.4, 0, 1)` skipping major
+  positions; major dots every 5 steps in `grid_major`.
+`show_grid`, `snapping_enabled` keep the toolbar toggles in sync (`:2708-2773`); `set_snapping_distance` errors
+outside 2..100 (`:2722-2728`). Element resize requests are snapped too, Ctrl inverting (`:592-619`).
+
+Toolbar visibility (`scene/gui/graph_edit.cpp:2817-2875`): `show_menu` (whole panel), `show_zoom_label`,
+`show_zoom_buttons` (3 buttons), `show_grid_buttons` (grid toggle, snap toggle, snap spinbox),
+`show_minimap_button`, `show_arrange_button`. `get_menu_hbox()` lets users add controls (`:2943-2945`).
+
+#### 11.3.6 Minimap (`GraphEditMinimap`, `scene/gui/graph_edit.h:63-111`)
+
+Maps the scroll range (min 1 per axis) into the minimap minus 5 px padding, preserving aspect with centring
+(`scene/gui/graph_edit.cpp:79-156`). Draw (`:1810-1898`): `panel`; frames then GraphNodes as the `node` stylebox
+recoloured with each element's panel bg colour (frame tint when enabled); connections as 0.5 px gradient polylines;
+the visible viewport as `camera`; `resizer` icon at top-left in `resizer_color`. Input (`:158-198`): LMB on the
+resizer resizes (`size - relative`, capped at GraphEdit size − padding); elsewhere LMB press/drag centres the view on
+that graph point. Cursor FDIAGSIZE over the resizer (`:71-77`). `minimap_enabled` is the toolbar toggle state
+(`:2804-2815`); `minimap_size` re-anchors bottom-right (`:2775-2785`); `minimap_opacity` = modulate alpha
+(`:2791-2802`). Theme (type `GraphEditMinimap`): `panel` flat (0.24), `camera` flat (0.65,α0.2) with 1 px border
+(α0.45), `node` flat white radius 2, `resizer` (`resizer_nw`), `resizer_color` (1,1,1,0.85)
+(`scene/theme/default_theme.cpp:1364-1372`).
+
+#### 11.3.7 Frame membership (kept by GraphEdit)
+
+Maps `frame_attached_nodes[frame] = {names}` and `linked_parent_map[element] = frame` (`scene/gui/graph_edit.h:310-311`);
+frames nest.
+
+| Method | Semantics |
+|---|---|
+| `attach_graph_element_to_frame(element, frame)` (`:2656-2668`) | errors if missing/wrong type/same; records membership (re-attach overwrites the parent but does not remove the name from the old frame's set); reorders z from the root frame; refits |
+| `detach_graph_element_from_frame(element)` (`:2670-2683`) | no-op if unattached; removes; refits the old frame |
+| `get_element_frame(element)` (`:2685-2693`) | frame or null |
+| `get_attached_nodes_of_frame(frame)` (`:2695-2706`) | names, empty if none |
+
+Fit (`scene/gui/graph_edit.cpp:882-953`): bounding box of attached elements' `[offset, offset+size]` grown by
+`autoshrink_margin` left/right/bottom and by `max(autoshrink_margin, titlebar height)` on top; applied only when the
+frame has attached elements — with autoshrink the frame becomes exactly that rect, without it only grows. Emits
+`frame_rect_changed(frame, rect)` only when the rect changed, then recurses into the parent frame. Triggered by
+attach/detach, child moves (`:2022-2027`), node rect changes (`:673-679`), resize requests, removal and the frame's
+`autoshrink_changed` (`:621-630`). Manual resize of a non-autoshrink frame cannot go below its content (`:602-608`).
+Dragging a frame moves its attached elements by the same delta, each snapped (`:2029-2033, 971-994`).
+
+#### 11.3.8 Arrange nodes (`GraphEditArranger`, `scene/gui/graph_edit_arranger.cpp`)
+
+`arrange_nodes()` (`scene/gui/graph_edit.cpp:2960-2962`, also the toolbar button) lays out the selected GraphNodes,
+or all when none is selected (`scene/gui/graph_edit_arranger.cpp:46-61`); re-entrant calls are ignored (`:40-44`);
+frames are ignored.
+1. Upper neighbours per node from connections among arranged nodes (self-loops skipped) with port pairs (`:72-99`).
+2. Layering: place nodes whose upper neighbours are all in earlier layers; on a cycle warn and dump the rest into
+   layer 0 (`:244-291`).
+3. Crossing minimisation per layer: pairwise crossing counts, split around a **random** pivot (`Math::random`,
+   `:293-318, 360-396`) — output is not deterministic.
+4. Median alignment into blocks (`:320-358`), inner shifts aligning connected port y-positions (`:398-430`),
+   recursive block placement with vertical gap 100 (`:512-565`).
+5. Y origin keeps the first node of layer 0 fixed; X: layers placed left to right, `largest width + 100` apart,
+   nodes narrower than half the widest are right-aligned (`:132-178`).
+6. Emits `begin_node_move`; sets each `position_offset` (snapped when snapping enabled, no Ctrl inversion) between
+   `set_drag(true)`/`set_drag(false)` → one `dragged(from, to)` per node; `end_node_move` (`:180-193`).
+
+#### 11.3.9 Events summary
+
+| Event | Fires when | Programmatic? |
+|---|---|---|
+| `connection_request(from,fp,to,tp)` | drag released on valid target, keyboard end | user only (`connect_node` emits nothing) |
+| `disconnection_request(...)` | press on a connected detachable port, **before** `connection_drag_started` | user only |
+| `connection_drag_started(node, port, is_output)` | drag start (mouse or keyboard) | user |
+| `connection_drag_ended()` | every drag end, always last; also `force_connection_drag_end()` from code | both |
+| `connection_to_empty` / `connection_from_empty(node, port, pos)` | valid drag released off-port, no detach | user |
+| `node_selected(node)` / `node_deselected(node)` | element selection flips | both |
+| `begin_node_move()` / `end_node_move()` | first drag motion / drag release; around `arrange_nodes` | user + arrange |
+| `graph_elements_linked_to_frame_request(names, frame)` | drag released over a frame | user |
+| `frame_rect_changed(frame, rect)` | auto-fit changed a frame | both |
+| `delete/copy/cut/paste/duplicate_nodes_request` | key actions | user |
+| `popup_request(pos)` | RMB not consumed by box select/drag | user |
+| `scroll_offset_changed(offset)` | deferred flush after pan/zoom/scrollbar/`set_zoom` | not for `set_scroll_offset` |
+
+Re-entrancy: request events fire synchronously inside input handling, while element positions and lines refresh via
+`call_deferred` at the end of the frame; handlers may call `connect_node` or free nodes immediately. Only the detach
+path re-validates nodes after emitting.
+
+#### 11.3.10 Oracles
+
+None: `tests/` contains no test for GraphEdit, GraphEditMinimap or GraphEditArranger (grep finds only
+`tests/scene/test_graph_node.cpp` and `tests/scene/test_color_picker.cpp`).
+
+### 11.4 GraphElement
+
+Role: `GraphElement : Container` (`scene/gui/graph_element.h:35`), base of GraphNode and GraphFrame: a selectable,
+draggable, optionally resizable container placed in graph space. Fits every sortable child to its full rect
+(`scene/gui/graph_element.cpp:49-59`); min size = max of children's (`:61-75`); theme/layout-direction/translation
+change → `update_minimum_size` + redraw (`:83-88`).
+
 **Coverage reference — Godot `GraphElement`** (declared `scene/gui/graph_element.h:35` (`: Container`); binds `scene/gui/graph_element.cpp:226`; reference `doc/classes/GraphElement.xml`). A container that represents a basic element that can be placed inside a  control.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `graph_element.cpp` |
@@ -6790,6 +9234,35 @@ Events (Godot signals; see the prose for firing rules): `delete_request()` (grap
 | Styleable part (theme item) | Kind | Default (`default_theme.cpp` line: value) | Bound at `graph_element.cpp` |
 |---|---|---|---|
 | `resizer` | icon | set per subclass: GraphNode @827: `icons["resizer_se"]`, GraphFrame @860: `icons["resizer_se"]` | 263 |
+
+| Member | Semantics |
+|---|---|
+| `position_offset` (`:104-112`) | graph-space position; emits `position_offset_changed` on change (programmatic too) |
+| `selected` (`:118-125`) | ignored when not `selectable` or unchanged; emits `node_selected` / `node_deselected` |
+| `selectable` (`:207-212`) | setting false first deselects (emits `node_deselected`) |
+| `draggable` (`:199-201`) | only draggable selected elements are moved by GraphEdit |
+| `resizable` (`:187-193`) | enables the bottom-right resizer hit square (size of theme `resizer`) |
+| `scaling_menus` (`:218-220`) | when true, PopupMenus opened inside the element scale with GraphEdit zoom; otherwise their scale parent is the GraphEdit (`scene/gui/popup_menu.cpp:3677-3700`) |
+| `set_drag(b)` (`:131-137`) | true stores `drag_from`; false emits `dragged(drag_from, position_offset)` |
+
+Input (`scene/gui/graph_element.cpp:143-185`): LMB press in the resizer square (resizable) starts resizing and accepts
+the event; any other LMB press emits `raise_request` and lets the event continue to GraphEdit. Motion while resizing
+emits `resize_request(start_size + mouse_delta)`; LMB release emits `resize_end(size)`. GraphEdit answers
+`resize_request` by snapping and `set_size` (`scene/gui/graph_edit.cpp:592-619`). While focused, every event is also
+forwarded to `GraphEdit.key_input`. In the editor `position` is read-only inside a GraphEdit
+(`scene/gui/graph_element.cpp:92-102`).
+
+Oracles: none specific (see 11.5.6).
+
+### 11.5 GraphNode
+
+Role: `GraphNode : GraphElement` (`scene/gui/graph_node.h:37`): a vertical stack of child controls ("slots") below a
+titlebar; each slot may expose a left (input) and right (output) port with type, colour and icon. Defaults
+`mouse_filter = STOP` (GraphEdit forces PASS on add), `focus_mode = FOCUS_ACCESSIBILITY`
+(`scene/gui/graph_node.cpp:1365-1366`), `slots_focus_mode = FOCUS_ACCESSIBILITY` (`scene/gui/graph_node.h:91`).
+Internal `titlebar_hbox` (EXPAND_FILL, internal FRONT) holding `title_label` (variation `GraphNodeTitleLabel`,
+EXPAND_FILL) (`scene/gui/graph_node.cpp:1353-1364`); `get_titlebar_hbox()` lets users add titlebar controls.
+Incidental: the titlebar being a real HBox+Label; required: title text plus an extensible titlebar row.
 
 **Coverage reference — Godot `GraphNode`** (declared `scene/gui/graph_node.h:37` (`: GraphElement`); binds `scene/gui/graph_node.cpp:1267`; reference `doc/classes/GraphNode.xml`). A container with connection ports, representing a node in a .
 
@@ -6819,6 +9292,100 @@ Events (Godot signals; see the prose for firing rules): `slot_sizes_changed()` (
 
 Operations (Godot methods, 37): `_draw_port(slot_index, position, left, color) virtual`, `clear_all_slots()`, `clear_slot(slot_index)`, `get_input_port_color(port_idx)`, `get_input_port_count()`, `get_input_port_position(port_idx)`, `get_input_port_slot(port_idx)`, `get_input_port_type(port_idx)`, `get_output_port_color(port_idx)`, `get_output_port_count()`, `get_output_port_position(port_idx)`, `get_output_port_slot(port_idx)`, `get_output_port_type(port_idx)`, `get_slot_color_left(slot_index) const`, `get_slot_color_right(slot_index) const`, `get_slot_custom_icon_left(slot_index) const`, `get_slot_custom_icon_right(slot_index) const`, `get_slot_metadata_left(slot_index) const`, `get_slot_metadata_right(slot_index) const`, `get_slot_type_left(slot_index) const`, `get_slot_type_right(slot_index) const`, `get_titlebar_hbox()`, `is_slot_draw_stylebox(slot_index) const`, `is_slot_enabled_left(slot_index) const`, `is_slot_enabled_right(slot_index) const`, `set_slot(slot_index, enable_left_port, type_left, color_left, enable_right_port, type_right, color_right, custom_icon_left, custom_icon_right, draw_stylebox)`, `set_slot_color_left(slot_index, color)`, `set_slot_color_right(slot_index, color)`, `set_slot_custom_icon_left(slot_index, custom_icon)`, `set_slot_custom_icon_right(slot_index, custom_icon)`, `set_slot_draw_stylebox(slot_index, enable)`, `set_slot_enabled_left(slot_index, enable)`, `set_slot_enabled_right(slot_index, enable)`, `set_slot_metadata_left(slot_index, value)`, `set_slot_metadata_right(slot_index, value)`, `set_slot_type_left(slot_index, type)`, `set_slot_type_right(slot_index, type)`.
 
+#### 11.5.1 Slots and ports
+
+`Slot` (`scene/gui/graph_node.h:42-56`): `enable_left=false, type_left=0, color_left=white, custom_port_icon_left,
+metadata_left`, the same for right, `draw_stylebox=true`. Slot index = index of the child among non-internal children.
+
+| Method | Semantics |
+|---|---|
+| `set_slot(i, en_l, type_l, col_l, en_r, type_r, col_r, icon_l=null, icon_r=null, draw_stylebox=true)` (`:728-755`) | `i < 0` errors; an all-default slot (both disabled, types 0, white, no icons) is **erased** with no event; otherwise stored, redraw, ports dirty, `slot_updated(i)` |
+| `clear_slot(i)`, `clear_all_slots()` (`:757-771`) | erase; redraw; no event |
+| `set_slot_enabled_left/right(i, b)` (`:780-794, 881-895`) | `i < 0` errors; creates the slot if absent; `slot_updated` only on change |
+| `set_slot_type_*`, `set_slot_color_*`, `set_slot_custom_icon_*` (`:796-859, 897-960`) | error if the slot does not exist; `slot_updated` on change |
+| `set_slot_metadata_*` (`:861-872, 962-973`) | error if absent; no event |
+| `set_slot_draw_stylebox(i, b)` (`:982-990`) | creates if absent; always emits `slot_updated` |
+| getters | absent slot → `false` / `0` / white / null / `Variant()` (`:773-778, 812-817, 833-838`) |
+| inspector properties `slot/<i>/left_enabled|left_type|left_color|left_icon|right_*|draw_stylebox` (`:42-155`) | one group per sortable child |
+
+Port cache (`_port_pos_update`, `scene/gui/graph_node.cpp:1041-1091`), rebuilt lazily on any port query when dirty:
+over **visible** sortable children, a counter `slot_count` is the slot key; for each slot entry an input port at
+`(port_h_offset, y)` and/or an output port at `(width - port_h_offset, y)`, `y` = child centre after layout. Port index
+= order among enabled ports of that side. Queries (`:1093-1181`) `get_input/output_port_count`, `_position`
+(node-local, unscaled), `_type`, `_color`, `_slot`; out of range → error and `Vector2()` / `0` / `Color()` / `-1`. The
+layout pass and drawing use the raw child index for slot lookup while the port cache uses the visible counter, so
+hidden children shift the slot↔port mapping. GraphEdit converts with `pos*zoom + node.position` (screen) or
+`+ position_offset` (graph). `ignore_invalid_connection_type` (`:992-998`): any type is accepted when this node is the
+drag target.
+
+#### 11.5.2 Layout and minimum size
+
+Minimum size (`scene/gui/graph_node.cpp:1000-1031`): titlebar HBox min + `titlebar` stylebox min; per sortable child:
+width = child min width + `panel` min width (+ `slot` min if `draw_stylebox`); heights summed with `separation`
+between children; + `panel` min height. Desired size uses desired sizes.
+
+Resort (`scene/gui/graph_node.cpp:157-311`): titlebar fitted at `titlebar.offset` with width
+`node width - titlebar min width`; children stacked from `panel.margin_top + titlebar height + titlebar stylebox min
+height`, each `min height (+ slot stylebox)` tall with `separation` between; vertical `SIZE_EXPAND` children share the
+leftover by `stretch_ratio` with an iterative min/max refit; the last expanding child reaches the bottom margin;
+horizontally `panel.margin_left (+ slot margin)`, width `node width - panel min width (- slot min width)`. Allowed size
+flags: horizontal FILL/SHRINK_*, vertical also EXPAND (`:1231-1248`). Afterwards: redraw, ports dirty,
+`slot_sizes_changed` (GraphEdit dirties this node's connections) (`:307-310`).
+
+#### 11.5.3 Drawing (`scene/gui/graph_node.cpp:642-724`)
+
+Order: body stylebox (`panel_selected` if selected else `panel`) in `Rect2(0, title_h, w, h - title_h)` with
+`title_h = titlebar HBox height + titlebar stylebox min height`; titlebar stylebox (`titlebar_selected`/`titlebar`) in
+`Rect2(0, 0, w, title_h)`; per slot with a cached y: left port, right port via `draw_port` (custom icon or theme
+`port`, centred, modulated by slot colour; overridable `_draw_port`, `:313-328`); `slot_selected` around both port
+positions of the keyboard-selected slot; `slot` stylebox behind the child across the panel content width when
+`draw_stylebox`; finally `resizer` at bottom-right in `resizer_color` if resizable. `panel_focus` is bound (`:1339`)
+but not drawn. Default theme (`scene/theme/default_theme.cpp:807-846`): `panel` flat margins 18/12/18/12, border
+(0.325,0.325,0.325,0.6); `panel_selected` border 0.625 grey; `titlebar` flat `style_normal_color.lightened(0.3)`
+margins 4; `titlebar_selected` = panel copy with bg (1,0.625,0.625,0.6); `slot` empty; `slot_selected` = focus;
+`separation` 2; `port_h_offset` 0.
+
+#### 11.5.4 Keyboard slot navigation and keyboard connecting (`scene/gui/graph_node.cpp:421-559`)
+
+Active on pressed events when the node has slots and `slots_focus_mode` is ALL (or ACCESSIBILITY with accessibility
+enabled). `selected_slot` starts at -1 and resets on focus exit (`:638-641`).
+
+| Action | Effect |
+|---|---|
+| `ui_up` / `ui_down` | move `selected_slot`; leaving the range sets -1 and does not accept (normal focus navigation proceeds) |
+| `ui_left` | selected slot has an input port → `end_keyboard_connecting(this, port, -1)` if GraphEdit is keyboard-connecting, else `start_keyboard_connecting(this, port, -1)` |
+| `ui_right` | same with the output port |
+| `ui_accept` | focus the slot's child, `selected_slot = -1` |
+| `ui_cancel` | while keyboard-connecting: `force_connection_drag_end()` |
+| `ui_graph_delete` | while keyboard-connecting: `end_keyboard_connecting(this, -1, -1)` (ends as "to empty") |
+| `ui_graph_follow_left` (Ctrl/Cmd+Left; Alt+Left on macOS, `core/input/input_map.cpp:824-830`) | focus the node feeding the selected slot's input |
+| `ui_graph_follow_right` | focus the first node fed by the output (`scene/gui/graph_edit.cpp:364-374`) |
+
+The same four operations are accessibility custom actions (`:330-419, 627-637`); the accessible name includes title,
+"slot n of m", port types (via `type_names`) and connection descriptions (`:561-623`). After this handling the event
+continues to `GraphElement::gui_input`, which forwards it to `GraphEdit.key_input` when focused — so Delete while
+keyboard-connecting also yields `delete_nodes_request`. `set_slots_focus_mode` accepts only 1..3 and clears the
+selected slot for CLICK (`:1250-1261`).
+
+#### 11.5.5 Title and events
+
+`set_title`: no-op if equal; updates label; `update_minimum_size` (`:1202-1211`). Cursor FDIAGSIZE over the resizer
+(`:1221-1229`). Events: `slot_updated(slot_index)` (programmatic slot setters, per table), `slot_sizes_changed()`
+(each layout pass), plus GraphElement events.
+
+#### 11.5.6 Oracles
+
+- `tests/scene/test_graph_node.cpp:41-58` `TEST_CASE("[GraphNode][SceneTree]")`, SUBCASE "Graph Node only child on
+  delete should not cause error." (`:42`): a GraphNode (not in a tree) with one Control child; `remove_child` →
+  `get_child_count(false) == 0` without errors (slot bookkeeping must tolerate losing its last child).
+
+### 11.6 GraphFrame
+
+Role: `GraphFrame : GraphElement` (`scene/gui/graph_frame.h:37`): a titled background rectangle grouping elements;
+membership and auto-fit live in GraphEdit (11.3.7). Internal titlebar HBox with a centred label of variation
+`GraphFrameTitleLabel` (font size 22, white) (`scene/gui/graph_frame.cpp:358-372`,
+`scene/theme/default_theme.cpp:865-876`). `mouse_filter = STOP` (`:371`). Drawn behind connection lines (11.3.1).
+
 **Coverage reference — Godot `GraphFrame`** (declared `scene/gui/graph_frame.h:37` (`: GraphElement`); binds `scene/gui/graph_frame.cpp:173`; reference `doc/classes/GraphFrame.xml`). GraphFrame is a special  that can be used to organize other s inside a .
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `graph_frame.cpp` |
@@ -6844,12 +9411,460 @@ Events (Godot signals; see the prose for firing rules): `autoshrink_changed()` (
 
 Operations (Godot methods, 1): `get_titlebar_hbox()`.
 
+| Member | Semantics |
+|---|---|
+| `title` (`:222-231`) | label text; min-size update |
+| `autoshrink_enabled` (`:237-246`) | emits `autoshrink_changed` on change (GraphEdit refits); when on, size follows content and manual resize is off (no `resize_request`, no resizer drawn, no resize cursor, `:76, 86, 135`) |
+| `autoshrink_margin` (`:252-260`) | padding used by the fit; emits `autoshrink_changed` |
+| `drag_margin` (`:274-276`) | width of the grab band inside the border |
+| `tint_color_enabled`, `tint_color` (`:282-298`) | body bg = tint, border = `tint.lightened(0.3)` (selected keeps theme border); StyleBoxTexture panels get `modulate = tint` (`:115-126`) |
+
+Hit area (`has_point`, `scene/gui/graph_frame.cpp:300-324`): only the resizer square, the titlebar strip and a
+`drag_margin`-wide band along the edges are inside; clicks in the interior fall through to the canvas (box select).
+Drawing (`:95-145`): body stylebox below the titlebar (`panel_selected` when selected), titlebar stylebox, resizer.
+Default `panel`: flat `style_pressed_color`, margins 18/12/18/12, radius 3, border 2, `expand_margin_top = 38*scale`
+so the body visually covers the titlebar (`scene/theme/default_theme.cpp:850-858`). Children are fitted into the
+content rect below the titlebar (`:147-171`). Min-size quirk: child heights accumulate as
+`minsize.y += max(minsize.y, child.y)` (`:341-342`). `autoshrink_changed` is declared without arguments but emitted
+with the size (`:202, 244`).
+
+Oracles: none.
+
 ## 12. Theme, ThemeDB, the default theme and StyleBoxes
 
 Paths are relative to the Godot root. "Behaviour" marks observable rules an implementation must reproduce;
 "Incidental" marks Godot implementation choices (class layout, caches, macros) that luna may replace.
 
-(12.1-12.3 in progress)
+### 12.1 Theme (resource)
+
+Role: `Theme : Resource`, a passive dictionary of styleable values keyed by `(data type, theme type, item name)`
+plus type-variation links and three theme-wide defaults (`scene/resources/theme.h:38-236`). Saved with extension
+`.theme` (`scene/resources/theme.h:40`). Creates nothing; never draws.
+
+**Coverage reference — Godot `Theme`** (declared `scene/resources/theme.h:38` (`: Resource`); binds `scene/resources/theme.cpp:1833`; reference `doc/classes/Theme.xml`). A resource used for styling/skinning s and s.
+
+| Configurable aspect (Godot property) | Type | Default | Bound at `theme.cpp` |
+|---|---|---|---|
+| `default_base_scale` | float | `0.0` | 1916 |
+| `default_font` | Font | — | 1917 |
+| `default_font_size` | int | `-1` | 1918 |
+
+Enumerated options:
+- `DataType`: `DATA_TYPE_COLOR`=0, `DATA_TYPE_CONSTANT`=1, `DATA_TYPE_FONT`=2, `DATA_TYPE_FONT_SIZE`=3, `DATA_TYPE_ICON`=4, `DATA_TYPE_STYLEBOX`=5, `DATA_TYPE_MAX`=6
+
+Operations (Godot methods, 63): `add_type(theme_type)`, `clear()`, `clear_color(name, theme_type)`, `clear_constant(name, theme_type)`, `clear_font(name, theme_type)`, `clear_font_size(name, theme_type)`, `clear_icon(name, theme_type)`, `clear_stylebox(name, theme_type)`, `clear_theme_item(data_type, name, theme_type)`, `clear_type_variation(theme_type)`, `get_color(name, theme_type) const`, `get_color_list(theme_type) const`, `get_color_type_list() const`, `get_constant(name, theme_type) const`, `get_constant_list(theme_type) const`, `get_constant_type_list() const`, `get_font(name, theme_type) const`, `get_font_list(theme_type) const`, `get_font_size(name, theme_type) const`, `get_font_size_list(theme_type) const`, `get_font_size_type_list() const`, `get_font_type_list() const`, `get_icon(name, theme_type) const`, `get_icon_list(theme_type) const`, `get_icon_type_list() const`, `get_stylebox(name, theme_type) const`, `get_stylebox_list(theme_type) const`, `get_stylebox_type_list() const`, `get_theme_item(data_type, name, theme_type) const`, `get_theme_item_list(data_type, theme_type) const`, `get_theme_item_type_list(data_type) const`, `get_type_list() const`, `get_type_variation_base(theme_type) const`, `get_type_variation_list(base_type) const`, `has_color(name, theme_type) const`, `has_constant(name, theme_type) const`, `has_default_base_scale() const`, `has_default_font() const`, `has_default_font_size() const`, `has_font(name, theme_type) const`, `has_font_size(name, theme_type) const`, `has_icon(name, theme_type) const`, `has_stylebox(name, theme_type) const`, `has_theme_item(data_type, name, theme_type) const`, `is_type_variation(theme_type, base_type) const`, `merge_with(other)`, `remove_type(theme_type)`, `rename_color(old_name, name, theme_type)`, `rename_constant(old_name, name, theme_type)`, `rename_font(old_name, name, theme_type)`, `rename_font_size(old_name, name, theme_type)`, `rename_icon(old_name, name, theme_type)`, `rename_stylebox(old_name, name, theme_type)`, `rename_theme_item(data_type, old_name, name, theme_type)`, `rename_type(old_theme_type, theme_type)`, `set_color(name, theme_type, color)`, `set_constant(name, theme_type, constant)`, `set_font(name, theme_type, font)`, `set_font_size(name, theme_type, font_size)`, `set_icon(name, theme_type, texture)`, `set_stylebox(name, theme_type, texture)`, `set_theme_item(data_type, name, theme_type, value)`, `set_type_variation(theme_type, base_type)`.
+
+#### 12.1.1 Data model
+
+- Six data types, enum `COLOR=0, CONSTANT=1, FONT=2, FONT_SIZE=3, ICON=4, STYLEBOX=5, MAX=6`
+  (`scene/resources/theme.h:56-64`). One map per data type: `type -> (name -> value)`, plus
+  `variation_map: variation -> base` and its reverse `variation_base_map: base -> [variations]`
+  (`scene/resources/theme.h:100-107`). HashMaps: list/enumeration order is unspecified.
+- Name rules (`scene/resources/theme.cpp:180-203`): a **type name** is any string whose chars are all ASCII
+  identifier chars `[A-Za-z0-9_]`, the empty string included; an **item name** is the same but must be non-empty.
+  Every setter/renamer/`add_*_type`/`set_type_variation` validates names and on failure logs an error and changes
+  nothing (`:282-283`, `:317-318`, `:355`, `:1238-1239`). `validate_type_name` strips edges and replaces invalid
+  chars with `_` (`:205-215`).
+- Per-type storage and missing-value semantics:
+
+| Data type | Value | `has_*(name, type)` true when | `get_*` when absent | Cite |
+|---|---|---|---|---|
+| color | Color | key present | `Color()` = (0,0,0,1) | `scene/resources/theme.cpp:763-773` |
+| constant | int | key present | `0` | `:860-870` |
+| font | Ref<Font> | stored value non-null **or** this theme has `default_font` | theme `default_font`, else `ThemeDB.fallback_font` | `:542-554` |
+| font_size | int | stored value `> 0` **or** theme `default_font_size > 0` | theme `default_font_size` if `> 0`, else `ThemeDB.fallback_font_size` | `:660-672` |
+| icon | Ref<Texture2D> | stored value non-null | `ThemeDB.fallback_icon` | `:300-310` |
+| stylebox | Ref<StyleBox> | stored value non-null | `ThemeDB.fallback_stylebox` | `:421-431` |
+
+  - `*_nocheck` variants report key presence even for null/non-positive placeholders (`:312-314`, `:560-562`,
+    `:678-680`). `*_no_default` variants for font/font_size ignore the theme default (`:556-558`, `:674-676`).
+  - **Variation rule** in the generic `has_theme_item`: for font and font_size, if the queried type is a
+    *variation* (present in `variation_map`), the theme default does NOT count (uses `_no_default`)
+    (`:1011-1028`). Effect: a variation like `HeaderSmall` only "has" fonts it really defines, so lookup continues
+    to its base (`Label`) instead of stopping at the theme default.
+  - Null resources and `-1` font sizes are legal stored placeholders ("item exists, use the default"); the default
+    theme uses them heavily (12.3).
+- Theme-wide defaults (`:217-278`): `default_base_scale` (has iff `> 0`, default 0), `default_font` (has iff
+  non-null), `default_font_size` (has iff `> 0`, default -1). Setters return early on equal value.
+
+#### 12.1.2 Operations
+
+| Operation | Semantics | Cite |
+|---|---|---|
+| `set_<t>(name, type, v)` / `set_theme_item(dt, name, type, v)` | creates the type entry if needed, overwrites. Resource values: disconnect old value's `changed`, connect new one (reference-counted connection). Generic setter errors if the Variant type does not match (COLOR needs Color, CONSTANT/FONT_SIZE need int, others Object). | `:281-298`, `:947-988` |
+| `get_theme_item` / `has_theme_item` | dispatch to the per-type getters above. | `:990-1038` |
+| `rename_<t>(old, new, type)` | errors if type missing, new exists, or old missing; moves value. | `:316-327` |
+| `clear_<t>(name, type)` | errors if type or item missing; erases (disconnects resource). | `:329-340` |
+| `get_<t>_list(type)` | item names of that type incl. placeholders; empty if type unknown. | `:342-352` |
+| `add_<t>_type(type)` | creates an empty entry; no event. `add_type(type)` does it for all six maps, then one `changed`. | `:354-361`, `:1297-1305` |
+| `remove_<t>_type(type)` | erases the type entry; for icon/stylebox/font batched (disconnects, one event); for color/constant/font_size silent. | `:363-380`, `:822-828` |
+| `rename_<t>_type(old, new)` | no-op if old missing or new exists; silent. `rename_type` renames in all maps and rewires variation links (both as variation and as base), then emits. | `:382-391`, `:1329-1356` |
+| `remove_type(type)` | removes from all maps, clears its own variation link and every variation based on it. | `:1307-1327` |
+| `get_type_list()` | union of type keys of all six maps and of `variation_map`. | `:1358-1404` |
+| `set_type_variation(var, base)` | errors if `var` empty, `var` is a registered engine class, or `base` empty; replaces an existing link. | `:1237-1253` |
+| `is_type_variation(var, base)` | direct link only. `get_type_variation_base(var)` -> base or `""`. | `:1255-1275` |
+| `clear_type_variation(var)` | errors if not a variation. | `:1259-1267` |
+| `get_type_variation_list(base)` | all variations directly or transitively based on `base`, depth-first, duplicate/cycle-safe. | `:1277-1294` |
+| `get_type_dependencies(base, var)` | the lookup chain: `var`, base(var), base(base(var)) ... stopping before `base` or at `""`; then the engine-class inheritance chain of `base` (`Button, BaseButton, Control, CanvasItem, Node, Object`), or just `[base]` if not a class. A variation cycle not passing through `base` loops forever. | `:1406-1423`, `scene/theme/theme_db.cpp:203-213` |
+| `merge_with(other)` | copies every item of `other` (placeholders included, overwriting same keys; resources shared, not duplicated), then its variations, then its defaults only where `other.has_default_*`; a single `changed` at the end. Null `other` -> no-op. | `:1699-1779` |
+| `clear()` | disconnects all resources, empties every map; one event. Also used as `reset_state`. | `:1781-1831` |
+
+#### 12.1.3 Events and batching
+
+- The Theme's only event is Resource `changed`. `_emit_theme_changed(list_changed)` = (if not frozen) optionally
+  `property_list_changed`, then `changed`, synchronously (`:1679-1688`). Adding a new item or renaming/clearing
+  emits with list change; overwriting an existing item emits without (`:285-297`, `:654-657`).
+- Every icon/stylebox/font stored in the theme forwards its own `changed` to the theme's `changed`
+  (`:294`, `:415`, `:536`); a resource stored in N slots is connected once (reference-counted), so editing a
+  shared StyleBox fires one Theme `changed`.
+- Batching: `_freeze_change_propagation()` sets a flag that drops emissions; `_unfreeze_and_propagate_changes()`
+  clears it and emits once with list change (`:1690-1697`). Used by `remove_{icon,stylebox,font}_type` and
+  `merge_with` (`:368-379`, `:1704-1778`). Incidental: luna can batch however it likes; required behaviour is
+  "one restyle per bulk operation".
+
+#### 12.1.4 Serialization as properties
+
+- Items are dynamic properties named `<Type>/<kind>/<item>` with kind `icons|styles|fonts|font_sizes|colors|constants`,
+  and `<Type>/base_type` for variations (`:38-68`). Reading `font_sizes` returns the *resolved* size
+  (`get_font_size`), and icons/styles/fonts return null when `has_*` is false (`:70-112`).
+- Property list: all entries sorted by name, with an inspector group per type name; resource entries carry
+  `STORE_IF_NULL` so null placeholders round-trip (`:114-177`). Plus `default_base_scale` (hint 0..2),
+  `default_font`, `default_font_size` (hint 0..256) (`:1916-1918`).
+
+#### 12.1.5 Oracles
+
+`tests/scene/test_theme.cpp` (fixture: one valid value per data type, `:42-58`):
+- `:60-125` good type names `""`, `CapitalizedName`, `snake_cased_name`, `42`, `_Underscore_` accepted by
+  `add_type`, `set_theme_item` (all six types), `add_theme_item_type`, and `set_type_variation` in both positions
+  (empty skipped there).
+- `:127-189` bad type names `With/Slash`, `With Space`, `With@various$symbols!`, `contains_汉字` rejected by the same
+  four operations.
+- `:191-226` good item names (no empty) accepted by `set_theme_item` (then `has_theme_item` true) and
+  `rename_theme_item` (old gone, new present).
+- `:228-268` bad item names incl. `""` rejected by `set_theme_item` (`has_theme_item` false) and `rename_theme_item`
+  (old kept, new absent).
+No test covers lookup fallbacks, variations, `merge_with` or change events.
+
+### 12.2 ThemeDB, theme contexts, ownership and the lookup cascade
+
+Role: `ThemeDB : Object` engine singleton holding the default theme, the project theme, universal fallback values,
+global theme contexts and the registry of theme items each class reads (`scene/theme/theme_db.h:71-182`).
+`ThemeContext : Object` is a stack of global themes scoped to a subtree (`scene/theme/theme_db.h:184-206`).
+`ThemeOwner` is a per-Control/Window helper that resolves lookups (`scene/theme/theme_owner.h:41-82`).
+
+**Coverage reference — Godot `ThemeDB`** (declared `scene/theme/theme_db.h:71` (`: Object`); binds `scene/theme/theme_db.cpp:419`; reference `doc/classes/ThemeDB.xml`). A singleton that provides access to static information about  resources used by the engine and by your project.
+
+| Configurable aspect (Godot property) | Type | Default | Bound at `theme_db.cpp` |
+|---|---|---|---|
+| `fallback_base_scale` | float | `1.0` | 435 |
+| `fallback_font` | Font | — | 436 |
+| `fallback_font_size` | int | `16` | 437 |
+| `fallback_icon` | Texture2D | — | 438 |
+| `fallback_stylebox` | StyleBox | — | 439 |
+
+Events (Godot signals; see the prose for firing rules): `fallback_changed()` (theme_db.cpp:441).
+
+Operations (Godot methods, 2): `get_default_theme()`, `get_project_theme()`.
+
+#### 12.2.1 Global themes and fallback values
+
+- Startup `initialize_theme()` (`scene/theme/theme_db.cpp:51-95`): defines `gui/theme/default_theme_scale` (float,
+  0.5..8, default 1.0, restart), `gui/theme/custom` (theme path), `gui/theme/custom_font` (font path) (`:55-58`);
+  reads the font project settings (12.3.5) (`:60-65`); loads the project theme (error log on failure) and the
+  custom font (which becomes `fallback_font`) (`:69-86`); builds the default theme if a renderer exists (`:90-92`);
+  creates the default context (`:94`). `initialize_theme_noproject()` builds at scale 1 with no custom font
+  (`:97-103`). `finalize_theme()` frees contexts, default theme and fallbacks (`:105-116`).
+- Fallbacks (final answer when no theme defines a value): `fallback_base_scale` 1.0, `fallback_font`,
+  `fallback_font_size` 16, `fallback_icon`, `fallback_stylebox` (`scene/theme/theme_db.h:83-87`). Each setter
+  returns early on equality, else emits `fallback_changed()` synchronously (`scene/theme/theme_db.cpp:138-201`).
+  Nothing in `scene/` listens to `fallback_changed`; controls do not restyle automatically when a fallback changes.
+  `make_default_theme` overwrites all five after building (scale, error icon, red-ish box, default font,
+  `16*scale`) (`scene/theme/default_theme.cpp:1430-1436`).
+- `get_default_theme()` / `get_project_theme()` are read-only from scripts (`scene/theme/theme_db.cpp:419-421`).
+
+#### 12.2.2 Theme contexts (global theme stacks)
+
+- `ThemeContext.themes` is ordered most-relevant first; the last is the fallback theme (`scene/theme/theme_db.h:192-195`,
+  `scene/theme/theme_db.cpp:503-510`). `set_themes` skips nulls, reconnects each theme's `changed` to the context's
+  own `changed` signal, and emits `changed` (`:480-497`).
+- Default context = `[project_theme, default_theme]` when running a project; the editor omits the project theme
+  (`:272-289`). This is how the project theme sits between tree themes and the default theme.
+- `create_theme_context(node, themes)` (node in tree, not already a context root, non-empty themes) makes a
+  context scoped to `node`'s subtree, parented to the nearest ancestor context; pushes it down to every
+  Control/Window until another context root; auto-destroys on `tree_exited`, restoring the parent context
+  (`:217-270`, `:315-328`). Only the editor uses it (`editor/editor_node.cpp:714`). Incidental for a game runtime;
+  luna needs it only if it supports per-subtree global theme stacks (e.g. editor vs. game preview).
+- A Control/Window entering the tree adopts the nearest context (`scene/gui/control.cpp:4518-4521`) and leaves it on
+  exit (`:4529-4530`). `ThemeOwner::set_owner_context` connects the context's `changed` (or the default context's
+  when none) to an immediate `NOTIFICATION_THEME_CHANGED` on its holder, ignored while out of tree
+  (`scene/theme/theme_owner.cpp:45-81`). Consequence: editing the project/default theme restyles every control
+  immediately (synchronously within the Theme setter).
+
+#### 12.2.3 Theme ownership in the tree
+
+- The *owner node* of a Control/Window is the nearest node, itself included, among the chain of Control/Window
+  ancestors, that has a non-null `theme` (`scene/theme/theme_owner.cpp:130-174`). Any non-Control/non-Window
+  node breaks the chain: propagation stops there and the subtree below sees no tree themes above it
+  (`:134-137`).
+- `set_theme(t)` on a Control (`scene/gui/control.cpp:3622-3652`): equal -> no-op. Non-null: it becomes owner of
+  its subtree (except below descendants with their own theme, which keep their owner but still get notified),
+  sends `NOTIFICATION_THEME_CHANGED` down if in tree, and connects `t.changed` **deferred** to re-notify its
+  subtree (`:3577-3581`, `:3633-3636`). Null: re-propagates the parent's owner (or none). Window mirrors this
+  (`scene/main/window.cpp:2532-`).
+- Re-parenting: on `PARENTED` the node inherits the parent's owner without notifying (enter-tree notifies later);
+  on `UNPARENTED` the owner is cleared (`scene/theme/theme_owner.cpp:93-128`, `scene/gui/control.cpp:4498-4516`).
+- Next owner walk: from an owner node go to its parent and take the parent's owner (`scene/theme/theme_owner.cpp:404-418`).
+
+#### 12.2.4 The lookup cascade (Behaviour)
+
+`get_theme_<t>(name, theme_type = "")` on a Control (`scene/gui/control.cpp:3677-3820`; Window identical,
+`scene/main/window.cpp:2630-2652`):
+
+1. **Local override**: only if `theme_type` is `""`, the node's class name, or its `theme_type_variation`: an
+   `add_theme_<t>_override(name, ...)` value wins (`scene/gui/control.cpp:3683-3688`). Asking for another type
+   (e.g. a Tree asking `"ProgressBar"` items) skips overrides.
+2. **Per-node lookup cache** keyed `[theme_type][name]` (Incidental, `:3690-3692`).
+3. **Type chain** (`scene/theme/theme_owner.cpp:178-226`):
+   - If `theme_type` is `""`, the class name or the variation: find the first theme that declares the node's
+     `theme_type_variation` as a variation, searching tree owners (nearest first) then the context themes; that
+     theme's `get_type_dependencies(class, variation)` gives `[variation, base, ..., Class, ParentClass, ...,
+     Object]`. If no theme declares the variation, the chain is the plain class chain and **the variation name is
+     not searched at all** (items stored under an undeclared variation are ignored).
+   - Otherwise: class chain of `theme_type` if it is an engine class, else just `[theme_type]`.
+4. **Search order** (`scene/theme/theme_owner.cpp:228-262`): for each tree owner theme, nearest first, try every
+   type of the chain in order; first `has_theme_item` hit wins. Then for each context theme in order (project, then
+   default) try every type. So a *nearer* theme's base-class item beats a *farther* theme's exact-class item, and
+   the project theme's `Control` item beats the default theme's `Button` item.
+5. **Fallback**: the context's last theme (normally the default theme) answers `get_theme_item(name, "")`, i.e.
+   its missing-value rule (12.1.1): `Color(0,0,0,1)`, `0`, its default font / size, `fallback_icon`,
+   `fallback_stylebox` (`:260-261`).
+6. Result stored in the per-node cache (`scene/gui/control.cpp:3697`).
+
+Font subtlety (follows from 12.1.1 + step 4): any theme with `default_font` / `default_font_size` set answers
+every font / font-size query for a non-variation type, so a tree theme that only sets `default_font` overrides the
+fonts of all controls below it, including fonts more specifically defined in the project/default theme.
+
+`has_theme_<t>` follows steps 1, 3, 4 and returns false instead of falling back
+(`scene/gui/control.cpp:3886-3900`, `scene/theme/theme_owner.cpp:264-298`).
+`get_theme_default_base_scale/font/font_size` walk tree owners, then context themes, for a theme with that default
+set, else the ThemeDB fallback (`scene/theme/theme_owner.cpp:300-388`).
+Accessing items before the node finished construction warns once (`scene/gui/control.cpp:3679-3681`).
+
+#### 12.2.5 When styling refreshes (Behaviour) and the theme item cache (Incidental)
+
+`NOTIFICATION_THEME_CHANGED` on a Control (`scene/gui/control.cpp:4633-4642`), in order: emit the `theme_changed`
+event, clear the lookup cache, refresh the theme item cache, queue redraw, `update_minimum_size`, size update.
+Note the `theme_changed` event fires *before* the caches are refreshed. Window: emit `theme_changed`, clear,
+refresh (`scene/main/window.cpp:1750-1754`), and its refresh defers an embedded-window update
+(`:2590-2600`). Triggers:
+
+| Trigger | Who gets notified | Timing | Cite |
+|---|---|---|---|
+| `set_theme` | node + owned subtree | immediate (if in tree) | `scene/gui/control.cpp:3622-3652` |
+| a tree theme's `changed` | owner + subtree | deferred (next message flush) | `:3577-3581`, `:3635` |
+| global context theme `changed` | every holder using that context | immediate | `scene/theme/theme_owner.cpp:57-80` |
+| entering the tree | node | immediate, via context assignment | `scene/gui/control.cpp:4518-4521` |
+| `add/remove_theme_*_override`, override resource `changed` | node only | immediate; inside `begin/end_bulk_theme_override` a single notification at `end` | `:3583-3587`, `:4150-4161` |
+| `set_theme_type_variation` | node only | immediate (if in tree) | `:3659-3668` |
+| translation / layout direction change | node: cache clear + refresh + redraw + min size, no `theme_changed` event | immediate | `:4655-4666` |
+
+Theme item cache mechanism (Incidental): each class declares its theme items once with `BIND_THEME_ITEM(dt, Class,
+prop)` (item name = prop), `BIND_THEME_ITEM_CUSTOM(dt, Class, prop, "item")`, or `BIND_THEME_ITEM_EXT(dt, Class,
+prop, "item", "OtherType")` for items owned by another type (`scene/theme/theme_db.h:47-69`; e.g.
+`scene/gui/rich_text_label.cpp:8087-8088` reads `ProgressBar/background`). Each registers a setter
+`theme_cache.prop = get_theme_item(dt, item, type)` (`scene/theme/theme_db.cpp:332-358`). `update_class_instance_items`
+runs the setters of the instance's class and every ancestor class (`:360-376`), called on POSTINITIALIZE and on
+every refresh above (`scene/gui/control.cpp:4491-4496`, `:3598-3600`). `get_class_items` provides the per-class
+documented item list (own vs inherited, filtered by data type) (`scene/theme/theme_db.cpp:378-409`). The
+observable requirement is only: after any trigger, every styleable part reads the value from the cascade.
+
+Oracles: no unit test exercises the cascade directly. The scene-test harness rebuilds the default theme before
+every SceneTree test (`tests/test_main.cpp:197-201`), so every Control/container test that measures sizes depends
+on 12.3 values (e.g. `tests/scene/test_panel_container.cpp:56-107` overrides `panel` with a StyleBoxEmpty;
+`tests/scene/test_tab_bar.cpp:947-949` reads `close_icon`, `h_separation`, `tab_hovered_style` margins).
+
+### 12.3 The default theme
+
+Built in code by `make_default_theme(scale, font, subpixel, hinting, aa, msdf, mipmaps)` which creates the Theme,
+the font set and calls `fill_default_theme(theme, font, bold, bold_italics, italics, &default_icon,
+&default_style, scale)` (`scene/theme/default_theme.h:35-36`, `scene/theme/default_theme.cpp:1381-1437`,
+`:92-1379`). About 820 `theme->set_*` calls (`grep -c`); the per-control item values are in each class's API table.
+This subsection gives the shared building blocks.
+
+#### 12.3.1 Constants and scale
+
+- `default_font_size = 16`, `default_margin = 4`, `default_corner_radius = 3`, file-static `scale`
+  (`scene/theme/default_theme.cpp:50-55`); `scale = CLAMP(gui/theme/default_theme_scale, 0.5, 8)`
+  (`:1391`, `:93`).
+- Theme defaults: `default_font = font`, `default_font_size = round(16*scale)`, `default_base_scale = scale`
+  (`:96-98`).
+- Pixel values are generally `round(v*scale)`; exceptions noted in the table (unscaled or double-scaled values are
+  real quirks of the source, reproduce them only if pixel parity at non-1 scales matters).
+
+#### 12.3.2 Helpers
+
+| Helper | Construction | Cite |
+|---|---|---|
+| `make_flat_stylebox(color, ml=4, mt=4, mr=4, mb=4, radius=3, draw_center=true, border=0)` | StyleBoxFlat: `bg_color=color`; content margins `round(m*scale)`; `corner_radius_all = round(radius*scale)`; `anti_aliasing=true`; `corner_detail = int(min(ceil(1.5*radius), 6) * scale)` (radius unscaled; then clamped to [1,20]); `draw_center`; `border_width_all = round(border*scale)`. Border colour, shadow, expand, skew stay at StyleBoxFlat defaults. | `:57-71` |
+| `sb_expand(box, l, t, r, b)` | `expand_margin = round(v*scale)` per side. | `:73-79` |
+| `make_empty_stylebox(ml=-1, mt=-1, mr=-1, mb=-1)` | StyleBoxEmpty, content margins `round(m*scale)` (negatives stay "unset"). | `:86-90` |
+| `generate_icon(i)` | `DPITexture` from the i-th embedded SVG source at base scale `scale`. | `:82-84` |
+
+Corner detail at scale 1 by radius: 0 -> 1 (clamped), 2 -> 3, 3 -> 5, 4/6/10/10000 -> 6.
+
+#### 12.3.3 Shared colours (`scene/theme/default_theme.cpp:100-124`)
+
+| Name | Value (r,g,b,a) |
+|---|---|
+| control_font_color | 0.875, 0.875, 0.875, 1 |
+| control_font_low_color | 0.7, 0.7, 0.7, 1 |
+| control_font_lower_color | 0.65, 0.65, 0.65, 1 |
+| control_font_hover_color | 0.95, 0.95, 0.95, 1 |
+| control_font_focus_color | 0.95, 0.95, 0.95, 1 |
+| control_font_disabled_color | 0.875, 0.875, 0.875, 0.5 (font colour * (1,1,1,0.5)) |
+| control_font_placeholder_color | 0.875, 0.875, 0.875, 0.6 |
+| control_font_pressed_color | 1, 1, 1, 1 |
+| control_selection_color | 0.5, 0.5, 0.5, 1 |
+| style_normal_color | 0.1, 0.1, 0.1, 0.6 |
+| style_hover_color | 0.225, 0.225, 0.225, 0.6 |
+| style_hover_selected_color | 1, 1, 1, 0.4 |
+| style_pressed_color | 0, 0, 0, 0.6 |
+| style_disabled_color | 0.1, 0.1, 0.1, 0.3 |
+| style_focus_color | 1, 1, 1, 0.75 |
+| style_popup_color | 0.25, 0.25, 0.25, 1 |
+| style_popup_border_color | 0.175, 0.175, 0.175, 1 |
+| style_popup_hover_color | 0.4, 0.4, 0.4, 1 |
+| style_selected_color | 1, 1, 1, 0.3 |
+| style_progress_color | 1, 1, 1, 0.4 |
+| style_separator_color | 0.5, 0.5, 0.5, 1 |
+
+#### 12.3.4 Every StyleBox built by the default theme
+
+`flat(color; L,T,R,B; r; center; border)` = `make_flat_stylebox` arguments (unlisted = defaults 4,4,4,4; 3; true;
+0). Values are at scale 1 unless a formula is given. "bc" = border colour (default `(0.8,0.8,0.8,1)` when not set).
+All boxes not listed in "used as" are referenced only where shown.
+
+| Variable / slot | Construction | Used as (type/item) | Cite |
+|---|---|---|---|
+| Panel panel | flat(style_normal; 0,0,0,0) | Panel/panel | `:134` |
+| button_normal | flat(style_normal) | Button, MenuBar, MenuButton, ColorPickerButton `normal`; TabBar `button_highlight`; Tree `custom_button` | `:138`, `:146`, `:177`, `:255`, `:1053`, `:896`, `:1156` |
+| button_hover | flat(style_hover) | `hover` of Button/MenuBar/MenuButton/ColorPickerButton; SpinBox `up/down_background_hovered`; Tree `button_hover` (final), `custom_button_hover` | `:139`, `:626`, `:630`, `:892`, `:898` |
+| button_pressed | flat(style_pressed) | `pressed` of the same; SpinBox `up/down_background_pressed`; Tree `button_pressed`, `custom_button_pressed`; TabBar `button_pressed` | `:140`, `:627`, `:631`, `:891`, `:897`, `:1052` |
+| button_disabled | flat(style_disabled) | `disabled` of Button/MenuBar/MenuButton/ColorPickerButton | `:141` |
+| focus | flat(style_focus; 4,4,4,4; 3; **false**; 2*s border) + expand all `round(2*s)`; bc default (0.8,0.8,0.8,1) | `focus` of Button, LinkButton, OptionButton, MenuButton, CheckBox (same object, `:278-279`), CheckButton, Label, LineEdit, TextEdit, CodeEdit, RichTextLabel, Tree, ItemList, ColorPickerButton; H/VScrollBar `scroll_focus`; GraphNode `panel_focus`, `slot_selected`; Tree/ItemList `cursor`, `cursor_unfocused`; ColorPicker `sample_focus`, `picker_focus_rectangle`; ColorPresetButton `preset_focus`; GraphEdit `panel_focus` | `:142-144` |
+| sb_optbutton_{normal,hover,pressed,disabled} and `_mirrored` copies | flat(style_{normal,hover,pressed,disabled}; 8,4,8,4) (8 separate objects) | OptionButton `normal`... `disabled_mirrored` | `:215-233` |
+| cbx_empty | StyleBoxEmpty, content margins all `round(4*s)` | CheckBox normal/pressed/disabled/hover/hover_pressed | `:276-285` |
+| cb_empty | StyleBoxEmpty, margins 6,4,6,4 (`round(v*s)`) | CheckButton normal/pressed/disabled/hover/hover_pressed | `:317-324` |
+| flat_button_normal | StyleBoxEmpty, each margin = `button_normal.get_margin(side) + border_width(side)` = 4*s | FlatButton & FlatMenuButton normal/hover/disabled | `:360-375` |
+| flat_button_pressed | copy of button_pressed with bg (0,0,0,0.51) | FlatButton & FlatMenuButton pressed | `:364-374` |
+| Label normal | StyleBoxEmpty (margins unset) | Label/normal | `:379` |
+| style_line_edit | flat(style_normal) + border bottom **2 (unscaled)**, bc (0,0,0,0.6) | LineEdit/TextEdit/CodeEdit normal | `:405-409`, `:453`, `:486` |
+| style_line_edit_read_only | flat(style_disabled) + border bottom 2, bc (0,0,0,0.3) | LineEdit/TextEdit/CodeEdit read_only | `:413-417`, `:455`, `:488` |
+| ProgressBar background | flat(style_disabled; 2,2,2,2; 6) | ProgressBar/background | `:440` |
+| ProgressBar fill | flat(style_progress; 2,2,2,2; 6) | ProgressBar/fill | `:441` |
+| CodeEdit completion | flat(style_normal; 0,0,0,0) | CodeEdit/completion | `:489` |
+| style_h_scrollbar / style_v_scrollbar | flat(style_normal; 0,4,0,4; 10) / flat(style_normal; 4,0,4,0; 10) | H/VScrollBar scroll | `:543-544`, `:551`, `:566` |
+| style_scrollbar_grabber(+_highlight, _pressed) | flat(style_progress / style_focus / (0.75,0.75,0.75,0.75); 4,4,4,4; 10) | H/VScrollBar grabber, grabber_highlight, grabber_pressed | `:545-547` |
+| style_slider(+_grabber, _grabber_highlight) | flat(style_normal / style_progress / style_focus; 4,4,4,4; 4) | H/VSlider slider, grabber_area, grabber_area_highlight | `:579-602` |
+| SpinBox empties | make_empty_stylebox() (unset margins) | SpinBox up/down_background, *_disabled, field_and_buttons_separator, up_down_buttons_separator | `:625-644` |
+| ScrollContainer panel | StyleBoxEmpty | ScrollContainer/panel | `:655-657` |
+| focus_style | flat(style_focus) + expand 4 all, border `round(2*s)`, draw_center false, bc (1,1,1,0.75) | ScrollContainer/focus | `:659-665` |
+| style_joystick / style_joystick_tip | flat(style_normal; 0,0,0,0; 10000; false; border int(4*s) then `round(·*s)`) + corner_detail `24*s` (clamped to 20) / flat(style_normal; 0..; 10000) + corner_detail 24*s | VirtualJoystick normal/pressed _joystick and _tip | `:674-682` |
+| Window borders | sb_expand(flat(style_popup / style_popup_hover; 10,28,10,8), 8,32,8,6) | Window embedded_border / embedded_unfocused_border | `:686-687` |
+| AcceptDialog panel | flat(style_popup; margins `round(8*s)` passed in, scaled again -> 8*s²; r 0) | AcceptDialog/panel (all dialogs) | `:705` |
+| PopupPanel / PopupDialog panel | flat(style_normal) | PopupPanel/panel, PopupDialog/panel | `:744`, `:748` |
+| separator_horizontal | StyleBoxLine thickness `round(s)`, colour style_separator, content margins 4,0,4,0 (**unscaled**), grow 1/1 | PopupMenu separator, labeled_separator_left/right; HSeparator/separator | `:752-755`, `:767-769`, `:1084` |
+| separator_vertical | copy, vertical, content margins 0,4,0,4 | VSeparator/separator | `:756-758`, `:1085` |
+| style_popup_panel | flat(style_popup) + border 2 all (unscaled), bc style_popup_border | PopupMenu/panel | `:761-765` |
+| PopupMenu hover | flat(style_popup_hover) | PopupMenu/hover | `:766` |
+| graphnode_normal / graphnode_selected | flat(style_normal; 18,12,18,12), bc (0.325,0.325,0.325,0.6) / copy with bc (0.625,0.625,0.625,0.6) (border width 0, so bc invisible) | GraphNode panel / panel_selected | `:809-820` |
+| graphn_sb_titlebar | flat(style_normal.lightened(0.3) = (0.37,0.37,0.37,0.6)) | GraphNode/titlebar | `:814`, `:822`, `core/math/color.h:127-133` |
+| graphn_sb_titlebar_selected | copy of **graphnode_normal** (18,12 margins) with bg (1,0.625,0.625,0.6) | GraphNode/titlebar_selected | `:815-823` |
+| graphnode_slot / GraphNodeTitleLabel normal | make_empty_stylebox(0,0,0,0) | GraphNode/slot, GraphNodeTitleLabel/normal | `:817`, `:836` |
+| graphframe_sb / _selected | flat(style_pressed; 18,12,18,12; 3; true; 2*s) + expand top `38*s` (not rounded), bc (0,0,0,0.6) / copy bc style_hover | GraphFrame panel / panel_selected | `:850-857` |
+| GraphFrame titlebar(_selected) | make_empty_stylebox(4,4,4,4) | GraphFrame | `:858-859` |
+| Tree panel | flat(style_normal; 4,4,4,5) | Tree/panel | `:880` |
+| Tree/ItemList row states | flat((1,1,1,0.07)) hovered; flat((1,1,1,0.03)) Tree hovered_dimmed; flat(style_hover_selected) hovered_selected(_focus); flat(style_selected) selected(_focus) | Tree, ItemList | `:882-887`, `:982-986` |
+| Tree title buttons | flat(style_pressed / style_hover / style_normal; 4,4,4,4) | title_button_normal / _pressed / _hover | `:893-895` |
+| ItemList panel | flat(style_normal) | ItemList/panel | `:965` |
+| style_tab_selected | flat(style_normal; 10,4,10,4; 0) + border top `round(2*s)`, bc style_focus | TabContainer/TabBar tab_selected | `:995-997` |
+| style_tab_unselected | flat(style_pressed; 10,4,10,4; 0) + border left/right `round(s)`, bc style_popup_border | tab_unselected | `:998-1002` |
+| style_tab_disabled / style_tab_hovered | copies of unselected with bg style_disabled / (0.1,0.1,0.1,0.3) | tab_disabled / tab_hovered | `:1003-1006` |
+| style_tab_focus | copy of focus | tab_focus | `:1007` |
+| TabContainer panel / tabbar_background | flat(style_normal; 0,0,0,0) / make_empty_stylebox(0,0,0,0) | TabContainer | `:1014-1015` |
+| focus_circle | flat(style_focus; 4..; 3; false; 2) + radius `round(256*s)`, corner_detail `round(32*s)` (clamped 20) | ColorPicker/picker_focus_circle | `:1093-1106` |
+| preset_sb | flat((1,1,1); 2,2,2,2) + radius `round(2*s)`, corner_detail `round(2*s)`, anti_aliasing false | ColorPresetButton/preset_fg | `:1177-1182` |
+| TooltipPanel panel | flat((0,0,0,0.5); 8,2,8,2) | TooltipPanel/panel | `:1190-1191` |
+| RichTextLabel normal | make_empty_stylebox(0,0,0,0) | RichTextLabel/normal | `:1208` |
+| PanelContainer panel | flat(style_normal; 0,0,0,0) | PanelContainer/panel | `:1296` |
+| split_bar_background | make_empty_stylebox(0,0,0,0) | Split/VSplit/HSplitContainer | `:1297-1299` |
+| GraphEdit panel / menu_panel | flat(style_normal; 4,4,4,5) / flat((0.24,0.24,0.24,0.6); 4,2,4,2) | GraphEdit | `:1309-1313` |
+| FoldableContainer title boxes | flat(style_pressed) and flat(style_hover) with bottom radii 0 (title_panel, title_hover_panel); flat(style_pressed), flat(style_hover) (collapsed variants) | FoldableContainer | `:1325-1334` |
+| foldable_container_panel | flat(style_normal), content margins all 4 (unscaled), top radii 0 | FoldableContainer/panel | `:1335-1339` |
+| foldable_focus_style | flat(style_focus; 4..; 3; false; 2) (no expand) | FoldableContainer/focus | `:1340-1341` |
+| GraphEditMinimap | panel flat((0.24,0.24,0.24); 0,0,0,0); camera flat((0.65,0.65,0.65,0.2); 0..; 0) + border 1 (unscaled), bc (0.65,0.65,0.65,0.45); node flat((1,1,1); 0..; 2) | GraphEditMinimap | `:1364-1369` |
+| default_style -> `fallback_stylebox` | flat((1,0.365,0.365); 4,4,4,4; 0; false; 2) -- with draw_center false the visible part is the 2 px border in the *default* bc (0.8,0.8,0.8) | any stylebox nobody defines | `:1378`, `:1434` |
+
+Type variations declared by the default theme: `FlatButton -> Button`, `FlatMenuButton -> MenuButton`,
+`HeaderSmall/HeaderMedium/HeaderLarge -> Label` (font_size `16+4/8/12` = 20/24/28, **not scaled**),
+`GraphNodeTitleLabel -> Label`, `GraphFrameTitleLabel -> Label`, `TooltipPanel -> PopupPanel`,
+`TooltipLabel -> Label` (`:357-358`, `:394-401`, `:834`, `:865`, `:1189`, `:1193`).
+
+Placeholders: most controls get `font = null` and `font_size = -1` entries (e.g. `:152-153`), meaning "theme
+default font/size" (12.1.1). Non-SVG textures: an empty `ImageTexture` for scroll bar increment/decrement icons
+(`:541`, `:557-575`), a 800x6 hue `GradientTexture2D` with 7 HSV stops for `ColorPicker/color_hue`
+(`:1126-1151`), a 2x2 white `ImageTexture` for `RichTextLabel/horizontal_rule` (`:1210-1214`).
+
+#### 12.3.5 Default font
+
+- If `gui/theme/custom_font` loaded, that font is the default font as-is (`scene/theme/default_theme.cpp:1393-1395`).
+- Else a `FontFile` over the embedded OpenSans SemiBold (`thirdparty/fonts/OpenSans_SemiBold.woff2` embedded
+  uncompressed as `_font_OpenSans_SemiBold[]` in `default_font.gen.h`; `scene/theme/SCsub`,
+  `scene/theme/default_theme_builders.py:8-21`), only when built with Brotli (WOFF2) support, configured with the
+  project settings (`scene/theme/default_theme.cpp:1400-1410`):
+
+| Project setting | Values | Default | Cite |
+|---|---|---|---|
+| `gui/theme/default_font_antialiasing` | None, Grayscale, LCD Subpixel | 1 (Grayscale) | `servers/text/text_server.cpp:2395` |
+| `gui/theme/default_font_hinting` | None, Light, Normal | Light | `:2396` |
+| `gui/theme/default_font_subpixel_positioning` | Disabled, Auto, 1/2 px, 1/4 px | Auto | `:2397` |
+| `gui/theme/default_font_multichannel_signed_distance_field` | bool | false | `:2399` |
+| `gui/theme/default_font_generate_mipmaps` | bool | false | `:2400` |
+| `gui/theme/lcd_subpixel_layout` | Disabled, H-RGB, H-BGR, V-RGB, V-BGR | 1 (H-RGB) | `:2402` |
+| `gui/theme/default_theme_scale` | 0.5..8 | 1.0 | `scene/theme/theme_db.cpp:55` |
+| `gui/theme/custom`, `gui/theme/custom_font` | resource paths | "" | `scene/theme/theme_db.cpp:57-58` |
+
+  All are restart-required. No fallback-font chain is configured on the default font (system fallback is the
+  text server's concern).
+- Derived `FontVariation`s over the default font (`scene/theme/default_theme.cpp:1413-1426`): bold = embolden 1.2;
+  italics = transform `Transform2D(1, 0.2, 0, 1, 0, 0)` (synthetic slant); bold_italics = both. Used only as
+  RichTextLabel `bold_font`, `italics_font`, `bold_italics_font` (`:1217-1219`).
+
+#### 12.3.6 Icons
+
+- 98 SVGs in `scene/theme/icons/` are embedded as strings with their basenames as names in
+  `default_theme_icons.gen.h` (`scene/theme/icons/SCsub`, `scene/theme/icons/default_theme_icons_builders.py`), and
+  each becomes a `DPITexture` (SVG rasterised at `scale`; reported size = SVG size * scale; re-rasterised at the
+  current draw oversampling via `get_scaled_rid`) (`scene/theme/default_theme.cpp:128-131`,
+  `scene/resources/dpi_texture.cpp:84-92`, `:291-315`). `error_icon` is also `fallback_icon` (`:1376`, `:1433`).
+- Names: action_copy add arrow_down arrow_left arrow_right arrow_up bookmark breakpoint checked checked_disabled
+  clear close close_hl color_picker_bar_arrow color_picker_cursor color_picker_cursor_bg color_picker_overbright
+  color_picker_pipette error_icon favorite file file_mode_list file_mode_thumbnail file_thumbnail folder
+  folder_create folder_thumbnail folder_up graph_port grid_layout grid_minimap grid_snap grid_toggle h_dragger
+  hslider_tick hsplitter indeterminate indeterminate_disabled line_edit_clear load mini_checkerboard move_down
+  move_up option_button_arrow picker_shape_circle picker_shape_rectangle picker_shape_rectangle_wheel
+  popup_menu_arrow_left popup_menu_arrow_right radio_checked radio_checked_disabled radio_unchecked
+  radio_unchecked_disabled region_folded region_unfolded reload resizer_nw resizer_se save script
+  scroll_button_left scroll_button_left_hl scroll_button_right scroll_button_right_hl scroll_hint_horizontal
+  scroll_hint_vertical search slider_grabber slider_grabber_disabled slider_grabber_hl sort tabs_drop_mark tabs_menu
+  tabs_menu_hl text_edit_ellipsis text_edit_space text_edit_tab toggle_filename_filter toggle_off
+  toggle_off_disabled toggle_off_disabled_mirrored toggle_off_mirrored toggle_on toggle_on_disabled
+  toggle_on_disabled_mirrored toggle_on_mirrored unchecked unchecked_disabled updown v_dragger value_down value_up
+  visibility_visible vslider_tick vsplitter zoom_less zoom_more zoom_reset. Which item uses which icon is in the
+  per-class API tables.
+- luna implication: needs an SVG rasteriser (or pre-rasterised atlases per scale) to reproduce the default look.
+
+Oracles: none specific to the default theme; it is exercised indirectly by every SceneTree GUI test (12.2.5).
 
 ### 12.4 StyleBox (base)
 
@@ -7153,34 +10168,18 @@ Oracle `tests/scene/test_style_box_line.cpp`: defaults colour `(0,0,0,1)`, thick
 (`:39-47`); colour (`:49-55`); thickness 5 (`:57-62`); vertical (`:64-69`, duplicated `:71-76`); grow 3.5
 (`:78-91`). No drawing test.
 
-### 12.A Coverage reference blocks
+### 12.9 Oracle summary for this area
 
-**Coverage reference — Godot `Theme`** (declared `scene/resources/theme.h:38` (`: Resource`); binds `scene/resources/theme.cpp:1833`; reference `doc/classes/Theme.xml`). A resource used for styling/skinning s and s.
-
-| Configurable aspect (Godot property) | Type | Default | Bound at `theme.cpp` |
+| Test file | Cases | Covers | Port as |
 |---|---|---|---|
-| `default_base_scale` | float | `0.0` | 1916 |
-| `default_font` | Font | — | 1917 |
-| `default_font_size` | int | `-1` | 1918 |
+| `tests/scene/test_theme.cpp` | `:60`, `:127`, `:191`, `:228` | type/item name validation across all six data types, rename | Theme store unit tests |
+| `tests/scene/test_style_box_empty.cpp` | `:39`, `:46` | content-margin model, `get_margin` sentinel, min size `(5,17)`, offset `(0,5)` | StyleBox base tests |
+| `tests/scene/test_style_box_texture.cpp` | `:39`-`:184` (11 cases) | defaults, setters, `get_draw_rect` with expand 5 -> `(-5,-5,11,11)` | StyleBoxTexture tests |
+| `tests/scene/test_style_box_line.cpp` | `:39`-`:78` (6 cases) | defaults and setters | StyleBoxLine tests |
+| none | -- | StyleBoxFlat geometry, nine-patch mapping, lookup cascade, variations, change propagation, default theme values | write new golden tests from 12.2.4, 12.6.2-12.6.3, 12.7 |
 
-Enumerated options:
-- `DataType`: `DATA_TYPE_COLOR`=0, `DATA_TYPE_CONSTANT`=1, `DATA_TYPE_FONT`=2, `DATA_TYPE_FONT_SIZE`=3, `DATA_TYPE_ICON`=4, `DATA_TYPE_STYLEBOX`=5, `DATA_TYPE_MAX`=6
-
-Operations (Godot methods, 63): `add_type(theme_type)`, `clear()`, `clear_color(name, theme_type)`, `clear_constant(name, theme_type)`, `clear_font(name, theme_type)`, `clear_font_size(name, theme_type)`, `clear_icon(name, theme_type)`, `clear_stylebox(name, theme_type)`, `clear_theme_item(data_type, name, theme_type)`, `clear_type_variation(theme_type)`, `get_color(name, theme_type) const`, `get_color_list(theme_type) const`, `get_color_type_list() const`, `get_constant(name, theme_type) const`, `get_constant_list(theme_type) const`, `get_constant_type_list() const`, `get_font(name, theme_type) const`, `get_font_list(theme_type) const`, `get_font_size(name, theme_type) const`, `get_font_size_list(theme_type) const`, `get_font_size_type_list() const`, `get_font_type_list() const`, `get_icon(name, theme_type) const`, `get_icon_list(theme_type) const`, `get_icon_type_list() const`, `get_stylebox(name, theme_type) const`, `get_stylebox_list(theme_type) const`, `get_stylebox_type_list() const`, `get_theme_item(data_type, name, theme_type) const`, `get_theme_item_list(data_type, theme_type) const`, `get_theme_item_type_list(data_type) const`, `get_type_list() const`, `get_type_variation_base(theme_type) const`, `get_type_variation_list(base_type) const`, `has_color(name, theme_type) const`, `has_constant(name, theme_type) const`, `has_default_base_scale() const`, `has_default_font() const`, `has_default_font_size() const`, `has_font(name, theme_type) const`, `has_font_size(name, theme_type) const`, `has_icon(name, theme_type) const`, `has_stylebox(name, theme_type) const`, `has_theme_item(data_type, name, theme_type) const`, `is_type_variation(theme_type, base_type) const`, `merge_with(other)`, `remove_type(theme_type)`, `rename_color(old_name, name, theme_type)`, `rename_constant(old_name, name, theme_type)`, `rename_font(old_name, name, theme_type)`, `rename_font_size(old_name, name, theme_type)`, `rename_icon(old_name, name, theme_type)`, `rename_stylebox(old_name, name, theme_type)`, `rename_theme_item(data_type, old_name, name, theme_type)`, `rename_type(old_theme_type, theme_type)`, `set_color(name, theme_type, color)`, `set_constant(name, theme_type, constant)`, `set_font(name, theme_type, font)`, `set_font_size(name, theme_type, font_size)`, `set_icon(name, theme_type, texture)`, `set_stylebox(name, theme_type, texture)`, `set_theme_item(data_type, name, theme_type, value)`, `set_type_variation(theme_type, base_type)`.
-
-**Coverage reference — Godot `ThemeDB`** (declared `scene/theme/theme_db.h:71` (`: Object`); binds `scene/theme/theme_db.cpp:419`; reference `doc/classes/ThemeDB.xml`). A singleton that provides access to static information about  resources used by the engine and by your project.
-
-| Configurable aspect (Godot property) | Type | Default | Bound at `theme_db.cpp` |
-|---|---|---|---|
-| `fallback_base_scale` | float | `1.0` | 435 |
-| `fallback_font` | Font | — | 436 |
-| `fallback_font_size` | int | `16` | 437 |
-| `fallback_icon` | Texture2D | — | 438 |
-| `fallback_stylebox` | StyleBox | — | 439 |
-
-Events (Godot signals; see the prose for firing rules): `fallback_changed()` (theme_db.cpp:441).
-
-Operations (Godot methods, 2): `get_default_theme()`, `get_project_theme()`.
+`StyleBoxFlat` and `ThemeDB` appear in `tests/` only as a theme value (`tests/scene/test_theme.cpp:53`) and in the
+harness setup (`tests/test_main.cpp:197-201`, `:338`).
 
 ## 13. Fonts, text layout and the TextServer
 
@@ -7237,7 +10236,7 @@ used everywhere is the primary.
 - `add_interface(i)`: error if null or already present (`ts:62-75`); appends, then emits
   `interface_added(name)` synchronously.
 - `remove_interface(i)`: refuses to remove the primary (`ts:79`); emits `interface_removed(name)` *before*
-  removing it from the list (`ts:89-91`).
+  removing it from the list (`ts:90-92`).
 - `get_interface(idx)` errors and returns null out of range (`ts:99-102`); `find_interface(name)` errors and
   returns null if not found (`ts:104-115`); `get_interfaces()` returns `[{id, name}]` (`ts:117-130`).
 - `set_primary_interface(null)` clears; otherwise sets and sends `MainLoop::NOTIFICATION_TEXT_SERVER_CHANGED`
@@ -7251,9 +10250,9 @@ used everywhere is the primary.
 |---|---|---|---|---|
 | SIMPLE_LAYOUT 1 | yes | yes | – | own code |
 | BIDI_LAYOUT 2 | yes | no | ICU `ubidi_*` (`adv:7491-7590`) | `unicode-bidi` (UAX#9) |
-| VERTICAL_LAYOUT 4 | yes | no | HarfBuzz TTB/BTT (`adv:7598-7606`) | rustybuzz/harfrust TTB |
+| VERTICAL_LAYOUT 4 | yes | no | HarfBuzz TTB/BTT (`adv:7592-7600`) | rustybuzz/harfrust TTB |
 | SHAPING 8 | yes | no | HarfBuzz `hb_shape` (+Graphite2 if built, `modules/text_server_adv/config.py:10`) | rustybuzz / harfrust (no Graphite) |
-| KASHIDA_JUSTIFICATION 16 | yes | no | own kashida rules (`adv:6740-6810`) + ICU word iterator | port the rules |
+| KASHIDA_JUSTIFICATION 16 | yes | no | own kashida rules (`adv:6737-6810`) + ICU word iterator | port the rules |
 | BREAK_ITERATORS 32 | yes | no | ICU `ubrk` LINE/WORD/CHARACTER with dictionary data (Thai/Lao/Khmer/Burmese/CJK) | `icu_segmenter` (icu4x; dictionary + LSTM models) |
 | FONT_BITMAP 64 | yes | yes | own BMFont + HarfBuzz custom font funcs (`adv:92-240`) | own code |
 | FONT_DYNAMIC 128 | if freetype module | if freetype | FreeType (TTF/OTF/WOFF; WOFF2 via brotli, `modules/freetype/SCsub:62-63`) | skrifa/read-fonts + swash or ttf-parser + own rasteriser; `woff2` decoder |
@@ -7268,7 +10267,7 @@ used everywhere is the primary.
 Quirk: `get_features()` and `has_feature()` disagree for the last two bits in adv (`adv:340-358` vs `adv:369-379`).
 
 No automatic hyphenation exists anywhere: only U+00AD SOFT HYPHEN is a break opportunity (`GRAPHEME_IS_SOFT_HYPHEN`,
-`adv:6614-6616`, `fb:4423-4425`). Line-break strictness comes from project setting
+`adv:6636-6638`, `fb:4434-4436`). Line-break strictness comes from project setting
 `internationalization/locale/line_breaking_strictness` (Auto/Loose/Normal/Strict, `ts:2404`) and is appended to the
 ICU locale as `@lb=loose|normal|strict` (`adv:7048-7058`).
 
@@ -7321,10 +10320,10 @@ trim/ellipsis data, and four lazily validated stages:
 | `valid` | `shaped_text_shape` | any add/set that changes text, fonts, direction, orientation, bidi override, preserve flags, spacing (adv `invalidate`, `adv:4719`) |
 | `line_breaks_valid` | `shaped_text_update_breaks` | reshape |
 | `justification_ops_valid` | `shaped_text_update_justification_ops` | reshape |
-| `sort_valid` | `shaped_text_sort_logical` | break/justification passes (`adv:6603-6604`, `adv:6870-6871`) |
+| `sort_valid` | `shaped_text_sort_logical` | break/justification passes (`adv:6614`, `adv:6872`) |
 
 Substrings (`shaped_text_substr`, `adv:5531-5565`) keep a `parent` RID and copy already-shaped glyphs for the
-range without reshaping (re-running BiDi per line with `ubidi_setLine`, `adv:5624-5630`); a substring of a
+range without reshaping (re-running BiDi per line with `ubidi_setLine`, `adv:5628`); a substring of a
 substring re-targets the root parent (`adv:5537-5539`). `shaped_text_is_ready` is how `TextLine`/`TextParagraph`
 detect external invalidation (`scene/resources/text_line.cpp:117-121`).
 
@@ -7474,10 +10473,10 @@ palette (`font.cpp:2936-2958`). Its RID is `base->find_variation(...)` with its 
   (`font.cpp:2997-3016`); otherwise its own.
 - Every setter compares (dictionaries with `recursive_equal`) and calls `_invalidate_rids` → `changed`
   (`font.cpp:3114-3213`). `set_spacing` errors on index ≥ 4 (`font.cpp:3169-3175`).
-- Baseline offset is applied in shaping as `y_off += baseline_offset * (ascent + descent)` (`adv:7346-7355`).
+- Baseline offset is applied in shaping as `y_off += baseline_offset * (ascent + descent)` (`adv:7356-7364`).
 - Spacing: SPACING_GLYPH added to every glyph advance, SPACING_SPACE to whitespace instead, both skipped for
-  zero-width glyphs and for the last non-zero-width glyph of the string (`adv:7358-7365`); TOP/BOTTOM enlarge
-  ascent/descent (`adv:7437-7438`).
+  zero-width glyphs and for the last non-zero-width glyph of the string (`adv:7366-7374`); TOP/BOTTOM enlarge
+  ascent/descent (`adv:7434-7435`).
 
 #### SystemFont
 
@@ -7519,16 +10518,16 @@ first path that loads wins. For collections, every face is scored: +80 name matc
 
 `shaped_text_shape` (`adv:7459-7674`):
 1. Paragraph direction: LTR/RTL forced; AUTO/INHERITED → ICU `ubidi_getBaseDirection` (first strong char);
-   if neutral, RTL-ness of the first span's language (or tool locale) (`adv:7491-7516`).
-2. BiDi ranges: `bidi_override` (from `parse_structured_text`) or one range with INHERITED (`adv:7518-7523`);
-   each range gets its own `UBiDi` paragraph with LTR/RTL/base/auto level (`adv:7527-7563`). Runs are visited in
-   visual order (`ubidi_getVisualRun`, `adv:7582-7590`).
+   if neutral, RTL-ness of the first span's language (or tool locale) (`adv:7493-7519`).
+2. BiDi ranges: `bidi_override` (from `parse_structured_text`) or one range with INHERITED (`adv:7520-7525`);
+   each range gets its own `UBiDi` paragraph with LTR/RTL/base/auto level (`adv:7536-7570`). Runs are visited in
+   visual order (`ubidi_getVisualRun`, `adv:7584`).
 3. Script itemization (`modules/text_server_adv/script_iterator.cpp`), iterated reversed inside RTL runs
-   (`adv:7612-7614`), then spans (also reversed for RTL, `adv:7623-7625`).
+   (`adv:7608-7610`), then spans (also reversed for RTL, `adv:7620-7622`).
 4. Embedded object spans become one glyph with `EMBEDDED_OBJECT` flag and object width as advance
-   (`adv:7631-7651`).
+   (`adv:7630-7650`).
 5. Language for a text run: span language unless it does not support the script → project locale → OS locale;
-   `"force"` in the language string disables this (`adv:7654-7662`).
+   `"force"` in the language string disables this (`adv:7652-7662`).
 6. `FontPriorityList` (`text_server_adv.h:692-768`) orders the span's fonts lazily: the first font always
    first; then fonts with priority 0 (script AND language supported, or colour font when the run is emoji
    script Zsye), then 1 (script only), then 2 (others).
@@ -7541,11 +10540,11 @@ first path that loads wins. For collections, every face is scored: +80 name matc
    per-character lookup in all fonts + previous font, else a **hex code box** glyph (`font_rid = RID()`,
    `index = codepoint`, advance from `get_hex_code_box_size`, ascent 0.85·h, descent 0.15·h) (`adv:7100-7175`).
    Zero-width chars (U+200B..200D, 2060, FEFF; only 200B/FEFF when preserving control) get index 0, advance 0
-   (`adv:7168-7172`, `adv:7310-7314`). Emoji script with a non-colour font skips to the next font
-   (`adv:7187-7191`).
+   (`adv:7166-7170`, `adv:7314-7318`). Emoji script with a non-colour font skips to the next font
+   (`adv:7188-7192`).
 8. Positions: HarfBuzz 26.6 units / (64/scale). Subpixel positioning is on when scale ≠ 1, mode is 1/2 or 1/4, or
-   AUTO and size ≤ 20 (`adv:7196`). Without subpixel, advances are rounded and the rounding remainder carried to
-   the next glyph if `keep_rounding_remainders`, reset at blanks/tabs/linebreaks (`adv:7315-7344`).
+   AUTO and size ≤ 20 (`adv:7199`). Without subpixel, advances are rounded and the rounding remainder carried to
+   the next glyph if `keep_rounding_remainders`, reset at blanks/tabs/linebreaks (`adv:7269-7352`).
 9. `_realign` positions embedded objects by `InlineAlignment` text/image masks and grows ascent/descent
    (`adv:5456-5529`).
 
@@ -7565,9 +10564,9 @@ LINE_HARD) or soft. Without ICU data: break after every whitespace (soft) and li
 `core/string/char_utils.h:135-137`), PUNCTUATION (`u_ispunct` except `_`, or membership in `custom_punctuation`),
 UNDERSCORE; at a break position BREAK_HARD if the char is a linebreak, BREAK_SOFT if whitespace/SHY, otherwise a
 **virtual zero-width glyph** `BREAK_SOFT|VIRTUAL|SPACE` is inserted after (before for RTL) the grapheme, unless at
-text end, next to an existing space, or adjacent to an object (`adv:6627-6685`). This is how Thai/CJK get break
+text end, next to an existing space, or adjacent to an object (`adv:6657-6716`). This is how Thai/CJK get break
 opportunities without spaces. fb has no ICU: flags straight from characters (`fb:4381-4443`), non-breaking spaces
-(A0, 202F, 2060, 2007) are SPACE but not BREAK_SOFT (`fb:4411-4415`).
+(A0, 202F, 2060, 2007) are SPACE but not BREAK_SOFT (`fb:4419-4423`).
 
 `shaped_text_get_line_breaks(width, start, flags)` (`ts:1034-1219`) returns flat `[start0, end0, start1, end1, …]`
 over **logical** glyphs (`shaped_text_sort_logical`). Algorithm: accumulate advances; remember `last_safe_break`
@@ -7579,7 +10578,7 @@ TRIM_INDENT: leading spaces/tabs of the paragraph (capped 0.6·width) are subtra
 following lines. Empty text → `[0, 0]`. Deprecated `BREAK_TRIM_EDGE_SPACES` = both trims (`ts:1047-1051`).
 `shaped_text_get_line_breaks_adv(widths[], start, once, flags)` (`ts:840-1032`) cycles through per-line widths
 (`once` stops after the last width / first hard break) – note GRAPHEME_BOUND there is only used while
-`word_count == 0`, unlike the non-adv variant (`ts:976-978` vs `ts:1205-1207`).
+`word_count == 0`, unlike the non-adv variant (`ts:1001` vs `ts:1188`).
 
 `shaped_text_get_word_breaks(grapheme_flags = SPACE|PUNCTUATION, skip = VIRTUAL)` (`ts:1221-1252`): ranges between
 graphemes having any of the flags. `string_get_word_breaks(str, lang, chars_per_line)` (adv `adv:8051-8177`,
@@ -7591,9 +10590,9 @@ fb: every code point, `ts:1739-1748`, `fb:5232-5250`).
 
 `shaped_text_update_justification_ops` (`adv:6812-6963`): ICU WORD iterator marks word ends; kashida candidates per
 word by priority (tatweel > seen/sad > teh marbuta/dal/heh-final > alef/lam/tah/kaf/gaf-final > beh+reh/yeh > waw/
-ain/qaf/feh-final > reh, `adv:6740-6810`); a virtual tatweel glyph (`ELONGATION|VIRTUAL`, `repeat = 0`) is inserted
+ain/qaf/feh-final > reh, `adv:6737-6810`); a virtual tatweel glyph (`ELONGATION|VIRTUAL`, `repeat = 0`) is inserted
 where HarfBuzz says it is safe; inside words without spaces at word boundaries a virtual `SPACE` glyph is inserted
-(for non-space scripts) (`adv:6915-6956`). Existing U+0640 graphemes get `ELONGATION`.
+(for non-space scripts) (`adv:6880-6956`). Existing U+0640 graphemes get `ELONGATION`.
 
 `shaped_text_fit_to_width(width, flags)` (`adv:5798-5953`): range = all glyphs, or after the last tab
 (AFTER_LAST_TAB), or up to the trim position (CONSTRAIN_ELLIPSIS, uses trimmed width; returns ceil(width) if not
@@ -7636,7 +10635,7 @@ All operate on one shaped line in visual order, x measured from the line origin.
   → trailing caret; *after* (`pos == end`) → leading caret; *inside* a ligature → both, interpolated by
   `advance / char_count`. Rect height = (ascent+descent)/2, full height at text start/end; leading caret at
   lower half, trailing at upper half (split caret for BiDi boundaries). Width is ±1 char-advance with sign giving
-  direction (RTL negative). Inline objects (start==end) shift the leading caret (`ts:1355`).
+  direction (RTL negative). Inline objects (start==end) shift the leading caret (`ts:1367`).
 - `shaped_text_get_selection(start, end)` (`ts:1467-1539`): list of `Vector2(x0, x1)` ranges; adjacent ranges
   merged (`_push_range`, `ts:1459-1465`); partial ligatures interpolated; empty if start == end.
 - `shaped_text_hit_test_position(x)` (`ts:1559-1651`): x ≤ 0 → leftmost caret (start or end for RTL);
@@ -7663,29 +10662,29 @@ drawn as filled rects (`ts:755-779`). Must be reproduced pixel-exactly by a self
 
 `font_draw_glyph` (adv `adv:4243-4384`), the per-glyph render:
 - Oversampling: explicit arg > font `oversampling` override > *current canvas item oversampling* > 1
-  (`adv:4253-4265`); quantised to 1/64, clamped 0.1..100 (`adv:4269-4272`); ignored for MSDF and fixed-size fonts.
+  (`adv:4252-4265`); quantised to 1/64, clamped 0.1..100 (`adv:4269-4272`); ignored for MSDF and fixed-size fonts.
   The current oversampling is a static set around each CanvasItem draw: viewport oversampling (= max stretch scale
   when `use_font_oversampling`, `scene/main/viewport.cpp:1138-1149`) or per-item override
   (`scene/main/canvas_item.cpp:155-176`). Oversampling *levels* are refcounted; when a level's refcount reaches 0
   all size caches created for it are freed (`adv:2171-2202`). luna equivalent: rasterise at
   `font_size × effective_scale` and draw at logical size.
-- Glyph key = `(size·64·oversampling, outline)` and `index | lcd_layout<<24 | subpixel_shift<<27` (`adv:4283-4300`).
+- Glyph key = `(size·64·oversampling, outline)` and `index | lcd_layout<<24 | subpixel_shift<<27` (`adv:4283-4303`).
   Subpixel: 1/4 px when mode ONE_QUARTER or AUTO and size ≤ 16; 1/2 px when ONE_HALF or AUTO and size ≤ 20
-  (`tsh:166-174`); outline translated by shift·16 or ·32 (26.6) before rasterisation (`adv:1349-1355`).
+  (`tsh:166-174`); outline translated by shift·16 or ·32 (26.6) before rasterisation (`adv:1349-1354`).
 - Rasterisation (`_ensure_glyph`, `adv:1279-1542`): FreeType load flags by hinting (NONE→NO_HINTING, LIGHT→TARGET_LIGHT,
   NORMAL→TARGET_NORMAL; FORCE_AUTOHINT; NO_BITMAP when embedded bitmaps disabled; COLOR) (`adv:1314-1334`);
   embolden `strength = embolden·size/16` (26.6) (`adv:1358-1360`); transform as FT matrix (`adv:1363-1365`); AA
   none→MONO, gray→NORMAL, LCD→LCD/LCD_V by layout (`adv:1368-1398`); MSDF via msdfgen with `msdf_pixel_range`
   (`adv:1409-1411`); COLRv1/colour glyphs via HarfBuzz raster paint with palette and custom colours
-  (`adv:1418-1460`); SVG-in-OT via ThorVG hooks (`adv:1591`, `modules/text_server_adv/thorvg_svg_in_ot.cpp`).
+  (`adv:1418-1460`); SVG-in-OT via ThorVG hooks (`adv:1584`, `modules/text_server_adv/thorvg_svg_in_ot.cpp`).
 - Atlas: shelf-packed textures per size; new page `next_pow2(max(size·64·0.125, 256))` capped 1024 (2048 MSDF),
   grown for oversize glyphs; formats LA8 (gray), RGBA8 (colour/MSDF/LCD) (`adv:824-902`). Pages re-uploaded
-  lazily when dirty; mipmaps on request; SVG glyph pages get `fix_alpha_edges` (`adv:4313-4330`).
-- Emit: MSDF → `draw_msdf_rect_region(rect·size/msdf_size, pixel_range, scale)` (`adv:4331-4335`); LCD →
+  lazily when dirty; mipmaps on request; SVG glyph pages get `fix_alpha_edges` (`adv:4321-4339`).
+- Emit: MSDF → `draw_msdf_rect_region(rect·size/msdf_size, pixel_range, scale)` (`adv:4340-4345`); LCD →
   `draw_lcd_rect_region`; else `draw_rect_region` with rect/oversampling, position floored when scale == 1
-  (`adv:4336-4377`). Fixed-size fonts scale glyph quads by `size/fixed_size` (ENABLED) or its rounded value
-  (INTEGER_ONLY) (`adv:4351-4362`). Colour glyphs ignore the modulate RGB unless `modulate_color_glyphs`
-  (`adv:4307-4311`).
+  (`adv:4346-4381`). Fixed-size fonts scale glyph quads by `size/fixed_size` (ENABLED) or its rounded value
+  (INTEGER_ONLY) (`adv:4359-4371`). Colour glyphs ignore the modulate RGB unless `modulate_color_glyphs`
+  (`adv:4317-4320`).
 
 Rust: swash or a FreeType-free rasteriser (skrifa outlines + `zeno`/`tiny-skia`) gives hinting-less output; FreeType
 light-hinting parity needs `freetype-rs` or accepting visual (not pixel) parity. Requirement is the *behaviour*
