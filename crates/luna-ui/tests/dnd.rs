@@ -424,3 +424,29 @@ fn a_second_drag_cannot_be_forced_while_one_is_in_progress() {
     force_drag(s.ui.world(), a, item, None).unwrap();
     assert!(force_drag(s.ui.world(), a, item, None).is_err());
 }
+
+#[test]
+fn the_preview_follows_the_pointer_above_every_root_and_is_never_hit() {
+    let mut s = scene();
+    let a = s.a;
+    let preview = spawn(s.ui.world(), "control", None).unwrap();
+    set_size(s.ui.world(), preview, [40.0, 40.0], false).unwrap();
+    s.ui.get_mut::<UiDragSource>(a).preview = Some(preview);
+    let main = s.ui.root;
+
+    s.start_drag(ON_A);
+    let layer = tree::parent(s.ui.world(), preview).expect("the preview is shown");
+    assert_ne!(layer, main);
+    assert!(s.ui.get::<UiRoot>(layer).layer > s.ui.get::<UiRoot>(main).layer);
+    assert_eq!(screen_root(s.ui.world()), Some(main));
+
+    s.ui.mouse_motion(ON_D);
+    s.ui.step();
+    assert_eq!(s.ui.get::<UiGlobal>(preview).xform[4..], ON_D);
+    assert_eq!(find_control(s.ui.world(), ON_D), Some(s.d));
+    assert_eq!(s.cursor(), CAN_DROP, "the preview hides no target");
+
+    s.release(ON_D);
+    assert_eq!(tree::parent(s.ui.world(), preview), None, "hidden after the drop");
+    assert!(s.ui.world().contains(preview), "kept for the next drag");
+}

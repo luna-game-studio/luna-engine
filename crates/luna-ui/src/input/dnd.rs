@@ -182,6 +182,12 @@ fn start(
     let payload = world.blob(source, blob).unwrap_or_default().to_vec();
     let s = settings_entity(world).ok_or("luna.ui is not loaded")?;
     world.set_blob(s, blob, payload);
+    if let Some(p) = preview {
+        let layer = preview_layer(world);
+        world.attach(p, layer, None).map_err(|e| e.to_string())?;
+        let at = pointer(world);
+        set_position(world, p, at, false)?;
+    }
     set_state(
         world,
         UiDrag {
@@ -198,6 +204,42 @@ fn start(
     let name = name.as_bytes().to_vec();
     emit(world, ev, &name);
     Ok(())
+}
+
+/// The `UiRoot::layer` of the root showing drag previews, above windows and every screen root
+/// a game makes.
+pub const PREVIEW_LAYER: i32 = 1 << 20;
+
+/// The root showing drag previews: a screen root at [`PREVIEW_LAYER`] that takes no input,
+/// made the first time a drag shows a preview.
+fn preview_layer(world: &mut World) -> Entity {
+    let found = all::<UiRoot>(world)
+        .into_iter()
+        .find(|(_, r)| r.kind == ROOT_SCREEN && r.layer == PREVIEW_LAYER);
+    if let Some((e, _)) = found {
+        return e;
+    }
+    let main = screen_root(world).and_then(|r| world.get::<UiRoot>(r).copied());
+    let main = main.unwrap_or_default();
+    let e = spawn_root(world, ROOT_SCREEN, main.size);
+    let r = world.get_mut::<UiRoot>(e).unwrap();
+    r.layer = PREVIEW_LAYER;
+    r.scale = main.scale;
+    r.flags |= ROOT_DISABLE_INPUT;
+    e
+}
+
+/// The pointer in the screen's logical units.
+fn pointer(world: &mut World) -> [f32; 2] {
+    let p = world
+        .find_singleton(luna_platform_module::PLATFORM)
+        .and_then(|e| world.get::<luna_platform_module::PointerState>(e));
+    let [x, y] = p.map_or([0.0; 2], |p| [p.x, p.y]);
+    let scale = screen_root(world)
+        .and_then(|r| world.get::<UiRoot>(r))
+        .map_or(1.0, |r| r.scale);
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    [x / scale, y / scale]
 }
 
 /// `PointerCursor` shapes while dragging over a node.
@@ -261,6 +303,9 @@ pub(crate) fn over(
     cause: u32,
 ) -> Option<u8> {
     let d = state(world)?;
+    if let Some(p) = d.preview.filter(|&p| world.contains(p)) {
+        let _ = set_position(world, p, at, false);
+    }
     let found = under.and_then(|u| accepting(world, u, &d, Some(at), Some(cause)));
     let target = found.map(|(t, _)| t);
     if target != d.target {

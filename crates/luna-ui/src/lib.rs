@@ -210,12 +210,13 @@ pub fn settings_entity(world: &mut World) -> Option<Entity> {
     world.get::<UiSettings>(e).is_some().then_some(e)
 }
 
-/// The first screen root.
+/// The screen root of the lowest layer (the lowest entity index among equals).
 pub fn screen_root(world: &mut World) -> Option<Entity> {
     let roots = all::<UiRoot>(world);
     roots
         .into_iter()
-        .find(|(_, r)| r.kind == ROOT_SCREEN)
+        .filter(|(_, r)| r.kind == ROOT_SCREEN)
+        .min_by_key(|(e, r)| (r.layer, e.index()))
         .map(|(e, _)| e)
 }
 
