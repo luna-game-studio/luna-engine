@@ -601,6 +601,31 @@ fn the_keyboard_drags_from_the_focused_node_and_drops_on_the_next_one() {
 }
 
 #[test]
+fn the_api_table_forces_and_cancels_drags() {
+    use luna_ui::api::{Empty, ForceDrag, ui_api};
+    let mut s = scene();
+    let (a, item) = (s.a, s.item);
+    let api = s.ui.app.api(ui_api::NAME).unwrap();
+    let force = ForceDrag {
+        source: Some(a),
+        preview: None,
+        kind: item,
+    };
+    ui_api::drag_force(&api, &mut s.ui.app.world, &force).unwrap();
+    assert!(s.dragging());
+    let again = ui_api::drag_force(&api, &mut s.ui.app.world, &force);
+    assert_eq!(again.err(), Some(luna_abi::status::CONFLICT));
+    ui_api::drag_cancel(&api, &mut s.ui.app.world, &Empty {}).unwrap();
+    assert!(!s.dragging());
+    let nothing = ForceDrag {
+        source: Some(s.ui.app.world.spawn_empty()),
+        ..force
+    };
+    let missing = ui_api::drag_force(&api, &mut s.ui.app.world, &nothing);
+    assert_eq!(missing.err(), Some(luna_abi::status::NOT_FOUND));
+}
+
+#[test]
 fn the_keyboard_starts_no_drag_from_a_focused_node_without_a_source() {
     let mut s = scene();
     let d = s.d;

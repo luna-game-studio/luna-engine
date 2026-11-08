@@ -10,6 +10,7 @@ description = "The luna.ui module: self-rendered UI as POD component bundles"
 vulkan = ["luna-renderer/vulkan"]
 
 [dependencies]
+luna-abi = { path = "../luna-abi" }
 luna-ecs = { path = "../luna-ecs" }
 luna-app = { path = "../luna-app" }
 luna-renderer = { path = "../luna-renderer" }

@@ -13,6 +13,7 @@
 //! Disabling the module keeps every entity, component and symbol; enabling it
 //! rebuilds its caches, lays everything out and uploads everything again.
 
+pub mod api;
 mod caps;
 mod components;
 pub mod draw;
@@ -131,7 +132,7 @@ pub fn init(world: &mut World) {
 
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
+        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION")).provides_api(api::ui_api::NAME, 0)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -155,6 +156,7 @@ impl Module for UiModule {
         });
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
+        api::provide(ctx)?;
         caps::register(ctx)
     }
 
