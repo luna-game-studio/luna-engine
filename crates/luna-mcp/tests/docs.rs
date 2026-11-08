@@ -153,9 +153,12 @@ fn kind_and_module_filters_restrict_hits() {
     let index = index_with_catalog();
     let docs = index.search("entity", Some(Kind::Doc), None);
     assert!(!docs.is_empty() && docs.iter().all(|h| h.kind == Kind::Doc));
-    let render = index.search("entity view", None, Some("render"));
-    let ids: Vec<&str> = render.iter().map(|h| h.id.as_str()).collect();
-    assert_eq!(ids, ["render.set_debug_view"]);
+    for module in ["render", "luna.renderer"] {
+        let render = index.search("entity view", None, Some(module));
+        let ids: Vec<&str> = render.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, ["render.set_debug_view"], "{module}");
+    }
+    assert!(index.search("entity view", None, Some("luna")).is_empty());
 }
 
 #[test]

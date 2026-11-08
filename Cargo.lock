@@ -1873,6 +1873,7 @@ name = "luna-mcp"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "luna-app",
  "rmcp",
  "serde",
  "serde_json",

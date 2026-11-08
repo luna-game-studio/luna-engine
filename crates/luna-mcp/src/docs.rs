@@ -5,7 +5,7 @@ use std::{fs, io};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::catalog::CapabilityDesc;
+use luna_app::CapabilityDesc;
 
 /// One searchable piece of a markdown file: the lead (H1 and intro) or one H2/H3 section.
 pub struct Section {
@@ -234,6 +234,8 @@ pub struct Hit {
 struct Entry {
     id: String,
     kind: Kind,
+    /// The owning module's name; empty for doc sections.
+    module: String,
     title: String,
     /// Capability summary, or the doc section text the snippet is cut from.
     summary: String,
@@ -271,6 +273,7 @@ impl Index {
         }
         for c in capabilities {
             let mut e = Entry::new(&c.id, Kind::Capability, &c.title, &c.summary);
+            e.module = c.module.clone();
             e.add(&c.id, ID_BOOST);
             e.add(&c.title, TITLE_BOOST);
             e.add(&c.keywords.join(" "), KEYWORD_BOOST);
@@ -296,21 +299,22 @@ impl Index {
     }
 
     /// All matching entries, best first. An exact id or title match always ranks first.
+    /// `module` keeps only capabilities of that module name or area.
     pub fn search(&self, query: &str, kind: Option<Kind>, module: Option<&str>) -> Vec<Hit> {
         let mut terms = tokenize(query);
         terms.sort();
         terms.dedup();
         let exact = query.trim().to_lowercase();
         let n = self.entries.len() as f64;
-        let module_prefix = module.map(|m| format!("{m}."));
 
         let mut scored: Vec<(bool, f64, &Entry)> = Vec::new();
         for e in &self.entries {
             if kind.is_some_and(|k| k != e.kind) {
                 continue;
             }
-            if let Some(prefix) = &module_prefix
-                && (e.kind != Kind::Capability || !e.id.starts_with(prefix.as_str()))
+            if let Some(m) = module
+                && (e.kind != Kind::Capability
+                    || (e.module != m && e.id.split('.').next() != Some(m)))
             {
                 continue;
             }
@@ -348,6 +352,7 @@ impl Entry {
         Entry {
             id: id.into(),
             kind,
+            module: String::new(),
             title: title.into(),
             summary: summary.into(),
             tf: HashMap::new(),

@@ -86,39 +86,44 @@ impl Module for Sloppy {
             examples: vec![Example::new(json!({ "n": 1 }), "one")],
             ..CapabilityDesc::new(id, Effects::ReadOnly)
         };
-        ctx.capability(good("sloppy.fine"), ok)?;
-        ctx.capability(good("sloppy.group.fine"), ok)?;
-        ctx.capability(good("sloppy..empty_group"), ok)?;
+        ctx.capability(good("sloppy.get"), ok)?;
+        ctx.capability(good("sloppy.group.get"), ok)?;
+        ctx.capability(good("sloppy..get"), ok)?;
         ctx.capability(
             CapabilityDesc {
                 summary: " ".into(),
-                ..good("sloppy.no_summary")
+                ..good("sloppy.describe")
             },
             ok,
         )?;
         ctx.capability(
             CapabilityDesc {
                 input_schema: json!({ "type": "string" }),
-                ..good("sloppy.bad_schema")
+                ..good("sloppy.set")
             },
             ok,
         )?;
         ctx.capability(
             CapabilityDesc {
                 examples: vec![],
-                ..good("sloppy.no_examples")
+                ..good("sloppy.list")
             },
             ok,
         )?;
-        ctx.capability(good("Sloppy.BadId"), ok)?;
+        ctx.capability(good("Sloppy.Get"), ok)?;
         ctx.capability(
             CapabilityDesc {
                 examples: vec![Example::new(json!({}), "forgot n")],
-                ..good("sloppy.missing_arg")
+                ..good("sloppy.find")
             },
             ok,
         )?;
-        ctx.capability(good("sloppy.fails"), |_, _| {
+        ctx.capability(good("sloppy.frobnicate"), ok)?;
+        ctx.capability(good("sloppy.group.thing"), ok)?;
+        ctx.capability(good("other.get"), ok)?;
+        // `ecs` belongs to the core module.
+        ctx.capability(good("ecs.find"), ok)?;
+        ctx.capability(good("sloppy.load"), |_, _| {
             Err(CapError::Failed("boom".into()))
         })
     }
@@ -141,16 +146,20 @@ fn the_capability_check_reports_every_broken_rule() {
             .filter(|p| p.contains(&format!("`{id}`")))
             .count()
     };
-    assert_eq!(about("sloppy.fine"), 0, "{problems:#?}");
-    assert_eq!(about("sloppy.group.fine"), 0, "{problems:#?}");
+    assert_eq!(about("sloppy.get"), 0, "{problems:#?}");
+    assert_eq!(about("sloppy.group.get"), 0, "{problems:#?}");
     for id in [
-        "sloppy.no_summary",
-        "sloppy.bad_schema",
-        "sloppy.no_examples",
-        "Sloppy.BadId",
-        "sloppy..empty_group",
-        "sloppy.missing_arg",
-        "sloppy.fails",
+        "sloppy.describe",
+        "sloppy.set",
+        "sloppy.list",
+        "Sloppy.Get",
+        "sloppy..get",
+        "sloppy.find",
+        "sloppy.load",
+        "sloppy.frobnicate",
+        "sloppy.group.thing",
+        "other.get",
+        "ecs.find",
     ] {
         assert_eq!(about(id), 1, "{id}: {problems:#?}");
     }
@@ -170,4 +179,33 @@ fn a_module_without_capabilities_fails_the_check() {
     .unwrap_err();
     assert_eq!(problems.len(), 1);
     assert!(problems[0].contains("silent"));
+}
+
+/// Registers capabilities of the renderer's `render` area under its own module name.
+struct Renderer;
+
+impl Module for Renderer {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("luna.renderer", "0.1.0", &[])
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.capability(
+            CapabilityDesc {
+                summary: "Counts things.".into(),
+                examples: vec![Example::new(json!({}), "count")],
+                ..CapabilityDesc::new("render.stats", Effects::ReadOnly)
+            },
+            |_, _| Ok(json!({})),
+        )
+    }
+}
+
+#[test]
+fn a_module_may_own_an_area_named_other_than_itself() {
+    let app = || {
+        let mut app = App::new();
+        app.add_module(Renderer).unwrap();
+        app
+    };
+    check_capabilities(app, "luna.renderer").unwrap();
 }
