@@ -114,3 +114,454 @@ fn the_split_offset_survives_adding_hiding_and_removing_children() {
     ui.step();
     assert_eq!(offset(&mut ui, s), 100);
 }
+
+fn dragger(ui: &mut UiTestApp, s: Entity) -> Entity {
+    split_draggers(ui.world(), s)[0]
+}
+
+fn dragger_shown(ui: &mut UiTestApp, s: Entity) -> bool {
+    let d = dragger(ui, s);
+    ui.get::<UiCanvas>(d).visible
+}
+
+#[test]
+fn the_dragger_shows_with_two_children() {
+    let (mut ui, s, kids) = split("split", 2);
+    set_override(ui.world(), s, "autohide", ThemeValue::Constant(0)).unwrap();
+    ui.step();
+    let (a, b) = (kids[0], kids[1]);
+    ui.world().detach(a).unwrap();
+    ui.world().detach(b).unwrap();
+    ui.step();
+    assert!(!dragger_shown(&mut ui, s), "no children");
+    ui.world().attach(a, s, None).unwrap();
+    ui.step();
+    assert!(!dragger_shown(&mut ui, s), "one child");
+    ui.world().attach(b, s, None).unwrap();
+    ui.step();
+    assert!(dragger_shown(&mut ui, s), "two children");
+    ui.world().detach(b).unwrap();
+    ui.step();
+    assert!(!dragger_shown(&mut ui, s), "a child removed");
+}
+
+#[test]
+fn dragger_visibility_keeps_or_drops_the_gap() {
+    let (mut ui, s, _) = split("split", 2);
+    ui.get_mut::<UiSplit>(s).dragger_visibility = DRAGGER_HIDDEN;
+    ui.step();
+    check(&mut ui, s, &[0], SEP);
+    ui.get_mut::<UiSplit>(s).dragger_visibility = DRAGGER_HIDDEN_COLLAPSED;
+    ui.step();
+    check(&mut ui, s, &[0], 0);
+    ui.get_mut::<UiSplit>(s).dragger_visibility = DRAGGER_VISIBLE;
+    ui.step();
+    check(&mut ui, s, &[0], SEP);
+}
+
+#[test]
+fn a_collapsed_split_hides_its_dragger() {
+    let (mut ui, s, _) = split("split", 2);
+    ui.get_mut::<UiSplit>(s).collapsed = true;
+    ui.step();
+    assert!(!dragger_shown(&mut ui, s));
+    ui.get_mut::<UiSplit>(s).collapsed = false;
+    ui.step();
+    assert!(dragger_shown(&mut ui, s));
+}
+
+fn cursor(ui: &mut UiTestApp) -> u32 {
+    let platform = ui.world().find_singleton(PLATFORM).unwrap();
+    ui.get::<PointerCursor>(platform).shape
+}
+
+const ARROW: u32 = 0;
+const VSPLIT: u32 = 14;
+const HSPLIT: u32 = 15;
+
+#[test]
+fn a_collapsed_split_shows_no_split_cursor_and_does_not_drag() {
+    let (mut ui, s, _) = split("split", 2);
+    ui.get_mut::<UiSplit>(s).collapsed = true;
+    ui.step();
+    ui.mouse_motion([1.0, 1.0]);
+    assert_eq!(cursor(&mut ui), ARROW);
+    ui.mouse_button([1.0, 1.0], Left, true);
+    ui.step();
+    check(&mut ui, s, &[0], SEP);
+    assert_eq!(offset(&mut ui, s), 0);
+    ui.mouse_motion([10.0, 1.0]);
+    ui.step();
+    check(&mut ui, s, &[0], SEP);
+    assert_eq!(offset(&mut ui, s), 0);
+}
+
+fn expand(ui: &mut UiTestApp, kids: &[Entity], ratios: &[f32], axis: usize) {
+    for (&k, &r) in kids.iter().zip(ratios) {
+        let p = ui.place(k);
+        p.size_flags[axis] = if r > 0.0 { SIZE_EXPAND | SIZE_FILL } else { SIZE_FILL };
+        if r > 0.0 {
+            p.stretch_ratio = r;
+        }
+    }
+}
+
+/// Godot's collapsed cases: the offset moves the bar from `def` until the split collapses,
+/// then the bar sits at `def` and the offset is kept.
+fn collapsed_keeps_the_offset(ratios: [f32; 2], def: i32, ofs: i32) {
+    let (mut ui, s, kids) = split("split", 2);
+    expand(&mut ui, &kids, &ratios, 0);
+    set_offset(&mut ui, s, ofs);
+    ui.step();
+    check(&mut ui, s, &[def + ofs], SEP);
+    ui.get_mut::<UiSplit>(s).collapsed = true;
+    ui.step();
+    check(&mut ui, s, &[def], SEP);
+    assert_eq!(offset(&mut ui, s), ofs);
+}
+
+#[test]
+fn collapsed_puts_the_bar_at_its_default() {
+    collapsed_keeps_the_offset([0.0, 0.0], 0, 10);
+    collapsed_keeps_the_offset([1.0, 0.0], 500 - SEP, -10);
+    collapsed_keeps_the_offset([0.0, 1.0], 0, 10);
+    collapsed_keeps_the_offset([1.0, 1.0], (500 - SEP) / 2, 10);
+}
+
+#[test]
+fn the_cursor_splits_over_the_dragger() {
+    let (mut ui, s, _) = split("split", 2);
+    ui.mouse_motion([50.0, 50.0]);
+    assert_eq!(cursor(&mut ui), ARROW);
+    ui.mouse_motion([1.0, 1.0]);
+    assert_eq!(cursor(&mut ui), HSPLIT);
+    ui.get_mut::<UiSplit>(s).vertical = true;
+    ui.step();
+    ui.mouse_motion([1.0, 1.0]);
+    assert_eq!(cursor(&mut ui), VSPLIT);
+    ui.mouse_motion([50.0, 50.0]);
+    assert_eq!(cursor(&mut ui), ARROW);
+}
+
+#[test]
+fn the_minimum_size_adds_the_children_and_the_gap() {
+    let (mut ui, s, kids) = split("split", 2);
+    for k in &kids {
+        ui.place(*k).min_size = [100.0, 200.0];
+    }
+    ui.step();
+    assert_eq!(ui.get::<UiMeasure>(s).min, [200.0 + SEP as f32, 200.0]);
+    ui.get_mut::<UiSplit>(s).vertical = true;
+    ui.step();
+    assert_eq!(ui.get::<UiMeasure>(s).min, [100.0, 400.0 + SEP as f32]);
+}
+
+fn clamp(ui: &mut UiTestApp, s: Entity) {
+    clamp_split_offset(ui.world(), s, 0).unwrap();
+    ui.step();
+}
+
+/// Godot's ratio cases for two children: none, first, second and both expanded, then both
+/// with the first at ratio 2, and each one's default bar position in a 500 split.
+const TWO: [([f32; 2], i32); 5] = [
+    ([0.0, 0.0], 0),
+    ([1.0, 0.0], 500 - SEP),
+    ([0.0, 1.0], 0),
+    ([1.0, 1.0], (500 - SEP) / 2),
+    ([2.0, 1.0], 500 * 2 / 3 - SEP / 2),
+];
+
+#[test]
+fn default_positions_vertical_and_right_to_left() {
+    let (mut ui, s, kids) = split("split", 2);
+    ui.get_mut::<UiSplit>(s).vertical = true;
+    for (ratios, def) in TWO {
+        expand(&mut ui, &kids, &ratios, 1);
+        ui.step();
+        assert_eq!(rects(&mut ui, s), multi(&ui, s, &[def], SEP, false));
+        clamp(&mut ui, s);
+        assert_eq!(offset(&mut ui, s), 0);
+        assert_eq!(rects(&mut ui, s), multi(&ui, s, &[def], SEP, false));
+    }
+    let (mut ui, s, kids) = split("split", 2);
+    ui.place(s).layout_dir = DIR_RTL;
+    for (ratios, def) in TWO {
+        expand(&mut ui, &kids, &ratios, 0);
+        ui.step();
+        assert_eq!(rects(&mut ui, s), multi_rtl(&ui, s, &[def], SEP));
+        clamp(&mut ui, s);
+        assert_eq!(offset(&mut ui, s), 0);
+        assert_eq!(rects(&mut ui, s), multi_rtl(&ui, s, &[def], SEP));
+    }
+}
+
+#[test]
+fn minimum_sizes_move_the_default_position_and_clamping_stores_it() {
+    for (ratios, def) in TWO {
+        let (mut ui, s, kids) = split("split", 2);
+        expand(&mut ui, &kids, &ratios, 0);
+        ui.step();
+        check(&mut ui, s, &[def], SEP);
+        clamp(&mut ui, s);
+        assert_eq!(offset(&mut ui, s), 0);
+        check(&mut ui, s, &[def], SEP);
+        // The bar is clamped from where the last clamp left it.
+        let steps = [
+            ([400.0, 0.0], def.max(400)),
+            ([0.0, 400.0], 500 - 400 - SEP),
+            ([200.0, 288.0], 200),
+        ];
+        for (mins, pos) in steps {
+            ui.place(kids[0]).min_size = [mins[0], 0.0];
+            ui.place(kids[1]).min_size = [mins[1], 0.0];
+            ui.step();
+            check(&mut ui, s, &[pos], SEP);
+            clamp(&mut ui, s);
+            assert_eq!(offset(&mut ui, s), pos - def, "ratios {ratios:?}, mins {mins:?}");
+            check(&mut ui, s, &[pos], SEP);
+        }
+    }
+}
+
+#[test]
+fn a_set_offset_is_kept_while_the_bar_clamps() {
+    let (mut ui, s, _) = split("split", 2);
+    ui.place(s).layout_dir = DIR_RTL;
+    for (ofs, pos) in [(10, 10), (-10, 0)] {
+        set_offset(&mut ui, s, ofs);
+        ui.step();
+        assert_eq!(offset(&mut ui, s), ofs);
+        assert_eq!(rects(&mut ui, s), multi_rtl(&ui, s, &[pos], SEP));
+    }
+    let end = 500 - SEP;
+    for (ratios, def) in TWO {
+        let (mut ui, s, kids) = split("split", 2);
+        expand(&mut ui, &kids, &ratios, 0);
+        ui.step();
+        for ofs in [10, -10, 1000, -1000] {
+            set_offset(&mut ui, s, ofs);
+            ui.step();
+            assert_eq!(offset(&mut ui, s), ofs);
+            check(&mut ui, s, &[(def + ofs).clamp(0, end)], SEP);
+        }
+    }
+}
+
+#[test]
+fn the_offset_survives_minimum_size_changes_that_fit() {
+    for (ratios, def, ofs, pane) in [
+        ([0.0, 0.0], 0, 100, 0),
+        ([1.0, 0.0], 500 - SEP, -100, 1),
+        ([0.0, 1.0], 0, 100, 0),
+        ([1.0, 1.0], (500 - SEP) / 2, 20, 2),
+    ] {
+        let (mut ui, s, kids) = split("split", 2);
+        expand(&mut ui, &kids, &ratios, 0);
+        ui.step();
+        set_offset(&mut ui, s, ofs);
+        for min in [10.0, 50.0] {
+            for (i, &k) in kids.iter().enumerate() {
+                if pane == 2 || pane == i {
+                    ui.place(k).min_size = [min, 0.0];
+                }
+            }
+            ui.step();
+            assert_eq!(offset(&mut ui, s), ofs);
+            check(&mut ui, s, &[def + ofs], SEP);
+        }
+    }
+}
+
+/// The two-children cases of keeping the offset: (ratios, default position, offset).
+const KEEP: [([f32; 2], i32, i32); 4] = [
+    ([0.0, 0.0], 0, 100),
+    ([1.0, 0.0], 500 - SEP, -100),
+    ([0.0, 1.0], 0, 100),
+    ([1.0, 1.0], (500 - SEP) / 2, 20),
+];
+
+#[test]
+fn the_offset_survives_hiding_and_removing_children() {
+    for remove in [false, true] {
+        for (ratios, def, ofs) in KEEP {
+            let (mut ui, s, kids) = split("split", 2);
+            expand(&mut ui, &kids, &ratios, 0);
+            ui.step();
+            set_offset(&mut ui, s, ofs);
+            let (a, b) = (kids[0], kids[1]);
+            let mut toggle = |ui: &mut UiTestApp, e: Entity, on: bool| {
+                if !remove {
+                    show(ui, e, on);
+                } else if on {
+                    ui.world().attach(e, s, None).unwrap();
+                } else {
+                    ui.world().detach(e).unwrap();
+                }
+                ui.step();
+                assert_eq!(offset(ui, s), ofs);
+            };
+            toggle(&mut ui, a, false);
+            check(&mut ui, s, &[], SEP);
+            toggle(&mut ui, b, false);
+            toggle(&mut ui, a, true);
+            check(&mut ui, s, &[], SEP);
+            toggle(&mut ui, b, true);
+            check(&mut ui, s, &[def + ofs], SEP);
+        }
+    }
+}
+
+#[test]
+fn the_offset_survives_expand_flag_changes_and_moves() {
+    let (mut ui, s, kids) = split("split", 2);
+    set_offset(&mut ui, s, 20);
+    ui.step();
+    check(&mut ui, s, &[20], SEP);
+    for (ratios, pos) in [
+        ([1.0, 0.0], 500 - SEP),
+        ([0.0, 1.0], 20),
+        ([1.0, 1.0], (500 - SEP) / 2 + 20),
+        ([0.0, 0.0], 20),
+    ] {
+        expand(&mut ui, &kids, &ratios, 0);
+        ui.step();
+        assert_eq!(offset(&mut ui, s), 20);
+        check(&mut ui, s, &[pos], SEP);
+    }
+
+    let (mut ui, s, kids) = split("split", 2);
+    set_offset(&mut ui, s, 100);
+    ui.world().move_before(kids[1], kids[0]).unwrap();
+    ui.step();
+    assert_eq!(offset(&mut ui, s), 100);
+    check(&mut ui, s, &[100], SEP);
+}
+
+#[test]
+fn resizing_keeps_the_offset_and_clamps_the_bar() {
+    // Width, offset to set, the bar's position and the offset afterwards, per ratio case.
+    type Step = (f32, Option<i32>, i32);
+    let unequal = |w: i32| w * 2 / 3 - SEP / 2;
+    let cases: [([f32; 2], Vec<Step>); 5] = [
+        (
+            [0.0, 0.0],
+            vec![(600.0, None, 0), (400.0, None, 0), (400.0, Some(100), 100), (500.0, None, 100), (80.0, None, 80 - SEP), (500.0, None, 100)],
+        ),
+        (
+            [1.0, 0.0],
+            vec![(600.0, None, 588), (400.0, None, 388), (400.0, Some(-100), 288), (500.0, None, 388), (80.0, None, 0), (500.0, None, 388)],
+        ),
+        (
+            [0.0, 1.0],
+            vec![(600.0, None, 0), (400.0, None, 0), (400.0, Some(100), 100), (500.0, None, 100), (80.0, None, 80 - SEP), (500.0, None, 100)],
+        ),
+        (
+            [1.0, 1.0],
+            vec![(600.0, None, 294), (400.0, None, 194), (400.0, Some(100), 294), (500.0, None, 344), (80.0, None, 80 - SEP), (500.0, None, 344)],
+        ),
+        (
+            [2.0, 1.0],
+            vec![(600.0, None, unequal(600)), (400.0, None, unequal(400)), (400.0, Some(100), unequal(400) + 100), (500.0, None, unequal(500) + 100), (80.0, None, 80 - SEP), (500.0, None, unequal(500) + 100)],
+        ),
+    ];
+    for (ratios, steps) in cases {
+        let (mut ui, s, kids) = split("split", 2);
+        expand(&mut ui, &kids, &ratios, 0);
+        ui.step();
+        let mut set = 0;
+        for (w, ofs, pos) in steps {
+            set_size(ui.world(), s, [w, 500.0], false).unwrap();
+            if let Some(o) = ofs {
+                set_offset(&mut ui, s, o);
+                set = o;
+            }
+            ui.step();
+            check(&mut ui, s, &[pos], SEP);
+            assert_eq!(offset(&mut ui, s), set, "ratios {ratios:?}, width {w}");
+        }
+    }
+}
+
+/// The `i0` of each `dragged` event not yet read; other events are dropped.
+fn dragged(ui: &mut UiTestApp) -> Vec<i64> {
+    let evs = ui.events();
+    evs.into_iter()
+        .filter(|e| ui.kind_name(e.0.kind) == "dragged")
+        .map(|e| e.0.i[0])
+        .collect()
+}
+
+#[test]
+fn dragging_a_vertical_bar_reports_each_move() {
+    let (mut ui, s, _) = split("split", 2);
+    ui.get_mut::<UiSplit>(s).vertical = true;
+    ui.step();
+    let at = |y: i32| [1.0, 1.0 + y as f32];
+    let mut check_v = |ui: &mut UiTestApp, pos: i32| {
+        assert_eq!(rects(ui, s), multi(ui, s, &[pos], SEP, false));
+        assert_eq!(offset(ui, s), pos);
+    };
+    ui.events();
+    ui.mouse_button(at(0), Left, true);
+    check_v(&mut ui, 0);
+    assert_events!(ui, "drag_started", [s]);
+    assert_eq!(dragged(&mut ui), Vec::<i64>::new());
+    ui.mouse_motion(at(10));
+    check_v(&mut ui, 10);
+    clamp_split_offset(ui.world(), s, 0).unwrap();
+    assert_eq!(offset(&mut ui, s), 10);
+    assert_eq!(dragged(&mut ui), [10]);
+    ui.mouse_motion(at(400));
+    check_v(&mut ui, 400);
+    assert_eq!(dragged(&mut ui), [400]);
+    // The bar follows the pointer outside the split.
+    ui.mouse_motion(at(1000));
+    check_v(&mut ui, 500 - SEP);
+    assert_eq!(dragged(&mut ui), [500 - SEP as i64]);
+    ui.mouse_motion(at(100));
+    check_v(&mut ui, 100);
+    assert_eq!(dragged(&mut ui), [100]);
+    ui.mouse_button(at(100), Left, false);
+    check_v(&mut ui, 100);
+    assert_events!(ui, "drag_ended", [s]);
+    assert_eq!(dragged(&mut ui), Vec::<i64>::new());
+    ui.mouse_motion(at(200));
+    check_v(&mut ui, 100);
+    assert_eq!(dragged(&mut ui), Vec::<i64>::new());
+}
+
+#[test]
+fn dragging_a_bar_moves_it_by_the_pointer() {
+    for (ratios, start, first) in [
+        ([0.0, 0.0], 0, 10),
+        ([1.0, 0.0], 500 - SEP, 500 - SEP - 10),
+        ([0.0, 1.0], 0, 10),
+        ([1.0, 1.0], (500 - SEP) / 2, (500 - SEP) / 2 + 10),
+    ] {
+        let (mut ui, s, kids) = split("split", 2);
+        expand(&mut ui, &kids, &ratios, 0);
+        ui.step();
+        let ofs = if ratios[0] > 0.0 { -start } else { 0 };
+        let at = |x: i32| [1.0 + x as f32, 1.0];
+        let mut moved = |ui: &mut UiTestApp, pos: i32| {
+            check(ui, s, &[pos], SEP);
+            assert_eq!(offset(ui, s), pos + ofs, "ratios {ratios:?}");
+        };
+        ui.mouse_button(at(start), Left, true);
+        moved(&mut ui, start);
+        ui.mouse_motion(at(first));
+        moved(&mut ui, first);
+        clamp_split_offset(ui.world(), s, 0).unwrap();
+        assert_eq!(offset(&mut ui, s), first + ofs);
+        ui.mouse_motion(at(400));
+        moved(&mut ui, 400);
+        ui.mouse_motion(at(1000));
+        moved(&mut ui, 500 - SEP);
+        ui.mouse_motion(at(100));
+        moved(&mut ui, 100);
+        ui.mouse_button(at(100), Left, false);
+        moved(&mut ui, 100);
+        ui.mouse_motion(at(200));
+        moved(&mut ui, 100);
+    }
+}
