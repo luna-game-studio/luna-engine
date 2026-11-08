@@ -4,7 +4,7 @@ Question (issue #116, map #115): how do major engines structure the engine itsel
 
 Requirements served: R11.0 (survey), R11.1 (the paradigm is designed from luna's goals), R11.3 (where physics data lives). The evidence feeds the paradigm design and the engine-wide refactor; it does not decide them.
 
-Notes: researched 2026-11-08. Each claim cites its source. "Derived:" marks a conclusion drawn from cited facts rather than stated by a source. Earlier notes already cover archetype storage internals ([ecs-archetype.md](ecs-archetype.md)) and dynamic library and wasm loading ([hot-plug-modules.md](hot-plug-modules.md)); this note cites them instead of repeating them.
+Notes: researched 2026-11-08. Each claim cites its source. "Derived:" marks a conclusion drawn from cited facts rather than stated by a source. Earlier notes already cover archetype storage internals ([ecs-archetype.md](ecs-archetype.md)) and dynamic library and wasm loading ([hot-plug-modules.md](hot-plug-modules.md)); this note cites them instead of repeating them. Companion notes for the same map: [gameplay-paradigms.md](gameplay-paradigms.md) covers the gameplay layer, and [luna-architecture-audit.md](luna-architecture-audit.md) covers luna's current rules and their gaps.
 
 ## Sources
 
