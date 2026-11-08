@@ -104,14 +104,8 @@ impl From<CapError> for Error {
 
 impl From<luna_ecs::EcsError> for Error {
     fn from(e: luna_ecs::EcsError) -> Self {
-        use luna_ecs::EcsError::*;
-        let code = match e {
-            UnknownComponent(_) | UnknownChannel(_) => LUNA_ERR_NOT_FOUND,
-            LayoutMismatch(_) | AccessConflict(_) => LUNA_ERR_CONFLICT,
-            PayloadTooLarge { .. } => LUNA_ERR_LIMIT,
-            _ => LUNA_ERR_INVALID,
-        };
-        Error(code, e.to_string())
+        let e = CapError::from(e);
+        Error(e.status(), e.message())
     }
 }
 

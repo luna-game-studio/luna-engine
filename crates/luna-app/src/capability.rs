@@ -248,6 +248,19 @@ impl From<ModuleError> for CapError {
     }
 }
 
+impl From<luna_ecs::EcsError> for CapError {
+    fn from(e: luna_ecs::EcsError) -> Self {
+        use luna_ecs::EcsError::*;
+        let m = e.to_string();
+        match e {
+            UnknownComponent(_) | UnknownChannel(_) => CapError::NotFound(m),
+            LayoutMismatch(_) | AccessConflict(_) => CapError::Conflict(m),
+            PayloadTooLarge { .. } => CapError::Limit(m),
+            InvalidDescriptor(_) | SizeMismatch { .. } => CapError::InvalidArgs(m),
+        }
+    }
+}
+
 /// A capability handler. It gets the whole App, so capabilities can also manage modules.
 pub type CapabilityFn = Arc<dyn Fn(&mut App, Value) -> Result<Value, CapError> + Send + Sync>;
 

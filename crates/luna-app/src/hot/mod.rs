@@ -256,13 +256,8 @@ fn invalid(why: impl Into<String>) -> Failure {
 }
 
 fn ecs(e: EcsError) -> Failure {
-    let status = match e {
-        EcsError::LayoutMismatch(_) | EcsError::AccessConflict(_) => status::CONFLICT,
-        EcsError::UnknownComponent(_) | EcsError::UnknownChannel(_) => status::NOT_FOUND,
-        EcsError::PayloadTooLarge { .. } => status::LIMIT,
-        _ => status::INVALID,
-    };
-    (status, e.to_string())
+    let e = CapError::from(e);
+    (e.status(), e.message())
 }
 
 fn parse(json: &[u8]) -> Result<Value, String> {
