@@ -208,7 +208,13 @@ fn a_pass_shader_compiles_once_per_version_and_a_broken_one_reports_why() {
     let data = buffer(&mut app.world, 256, GpuBuffer::STORAGE);
     let world = &mut app.world;
     let bindings = [Binding::Resource(data)];
-    let p = pass(world, Slot::Simulate, RenderPass::COMPUTE, "fn main(", &bindings);
+    let p = pass(
+        world,
+        Slot::Simulate,
+        RenderPass::COMPUTE,
+        "fn main(",
+        &bindings,
+    );
     app.update();
     let s = stats(&mut app);
     assert_eq!((&s["slot_passes"], &s["error"]), (&json!(0), &json!(null)));
@@ -255,7 +261,11 @@ fn a_pass_whose_bindings_do_not_fit_its_shader_is_not_recorded() {
     for (p, (_, why)) in passes.iter().zip(&cases) {
         assert!(error(&app, *p).contains(why), "{}", error(&app, *p));
     }
-    assert!(error(&app, gbuffer).contains("target"), "{}", error(&app, gbuffer));
+    assert!(
+        error(&app, gbuffer).contains("target"),
+        "{}",
+        error(&app, gbuffer)
+    );
 }
 
 #[test]

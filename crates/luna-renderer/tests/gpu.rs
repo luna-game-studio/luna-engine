@@ -1782,20 +1782,35 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
         };
         let before = frame(&mut app);
         let hdr = [Binding::Target(FrameTarget::Hdr)];
-        slot_pass(&mut app, Slot::PostProcess, RenderPass::FULLSCREEN, NO_RED, &hdr);
+        slot_pass(
+            &mut app,
+            Slot::PostProcess,
+            RenderPass::FULLSCREEN,
+            NO_RED,
+            &hdr,
+        );
         app.update();
         assert_eq!(stats(&mut app)["slot_passes"], 1, "{backend:?}");
         let after = frame(&mut app);
         let (mut red, mut changed) = (0, 0);
         for i in 0..SIZE * SIZE {
-            let (b, a) = (before.pixel(i % SIZE, i / SIZE), after.pixel(i % SIZE, i / SIZE));
+            let (b, a) = (
+                before.pixel(i % SIZE, i / SIZE),
+                after.pixel(i % SIZE, i / SIZE),
+            );
             red += (b[0] > 0) as u32;
             if a[0] != 0 || a[1..] != b[1..] {
                 changed += 1;
             }
         }
-        assert!(red > SIZE * SIZE / 2, "{backend:?}: the scene has red to remove");
-        assert_eq!(changed, 0, "{backend:?}: pixels other than red ones changed");
+        assert!(
+            red > SIZE * SIZE / 2,
+            "{backend:?}: the scene has red to remove"
+        );
+        assert_eq!(
+            changed, 0,
+            "{backend:?}: pixels other than red ones changed"
+        );
     }
 }
 
@@ -1827,7 +1842,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             size: 256,
         },));
         let bindings = [Binding::Resource(data)];
-        slot_pass(&mut app, Slot::Simulate, RenderPass::COMPUTE, ADD_ONE, &bindings);
+        slot_pass(
+            &mut app,
+            Slot::Simulate,
+            RenderPass::COMPUTE,
+            ADD_ONE,
+            &bindings,
+        );
         let blob = app.world.register_blob(READBACK_BLOB);
         let mut seen = vec![];
         for _ in 0..20 {
@@ -1838,14 +1859,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
                     .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
                     .collect();
                 assert_eq!(words.len(), 64, "{backend:?}");
-                assert!(words.iter().all(|&w| w == words[0]), "{backend:?}: {words:?}");
+                assert!(
+                    words.iter().all(|&w| w == words[0]),
+                    "{backend:?}: {words:?}"
+                );
                 seen.push(words[0]);
             }
         }
         // After n frames every word holds 7 + n.
         assert!(seen.len() > 10, "{backend:?}: {seen:?}");
-        assert!(seen.iter().all(|&w| (8..=27).contains(&w)), "{backend:?}: {seen:?}");
-        assert!(seen.windows(2).all(|p| p[0] <= p[1]), "{backend:?}: {seen:?}");
+        assert!(
+            seen.iter().all(|&w| (8..=27).contains(&w)),
+            "{backend:?}: {seen:?}"
+        );
+        assert!(
+            seen.windows(2).all(|p| p[0] <= p[1]),
+            "{backend:?}: {seen:?}"
+        );
         assert!(seen.last() > seen.first(), "{backend:?}: {seen:?}");
     }
 }

@@ -1969,6 +1969,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-example-hot-gpu"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+]
+
+[[package]]
 name = "luna-example-hot-jump"
 version = "0.1.0"
 dependencies = [

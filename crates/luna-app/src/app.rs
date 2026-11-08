@@ -373,7 +373,11 @@ impl App {
         for (_, rec) in self.modules.iter().enumerate().filter(|(j, _)| *j != i) {
             let owner = &rec.manifest.name;
             if !grants.world_write.contains(owner) {
-                let gpu = rec.manifest.contract.as_ref().map_or(&[][..], |c| &c.gpu[..]);
+                let gpu = rec
+                    .manifest
+                    .contract
+                    .as_ref()
+                    .map_or(&[][..], |c| &c.gpu[..]);
                 let opened = |n: &&String| grants.gpu && gpu.iter().any(|l| names_match(l, n));
                 let ids = rec.owned.components.iter().filter(|n| !opened(n));
                 let ids = ids.filter_map(|n| self.world.component_id_by_name(n));

@@ -83,7 +83,11 @@ fn create(host: Host) -> Result<(), i32> {
     }
     host.set_blob(e, host.blob_id("luna-renderer::wgsl")?, SHADER.as_bytes())?;
     // The pass binds its own entity's buffer at binding 0.
-    host.set_blob(e, host.blob_id("luna-renderer::bindings")?, &e.to_le_bytes())?;
+    host.set_blob(
+        e,
+        host.blob_id("luna-renderer::bindings")?,
+        &e.to_le_bytes(),
+    )?;
     host.set_result("{}")
 }
 

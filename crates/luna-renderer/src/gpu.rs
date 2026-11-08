@@ -22,9 +22,9 @@ use crate::dynamic_meshes::{DynamicFrame, DynamicGpu, RenderDynamicMeshes, any_d
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes, perspective};
 use crate::shaders::{self, Shader, Variant};
+use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
 use crate::strands::{RenderStrands, StrandFrame, StrandGpu};
 use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
-use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
 use crate::ui::{RenderUi, UiFrame, UiGpu};
 use crate::{
     Camera, DirectionalLight, MESH_BLOB, Material, Mesh, MeshInstance, PIXELS_BLOB, PointLight,

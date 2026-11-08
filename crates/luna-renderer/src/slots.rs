@@ -464,11 +464,7 @@ impl Slots {
         let query = self.passes.get_or_insert_with(|| world.query());
         let mut passes = vec![];
         query.for_each(world, |(e, p)| passes.push((e, *p)));
-        let slot_of = |p: &RenderPass| {
-            world
-                .symbol_name(Symbol(p.slot))
-                .and_then(Slot::from_name)
-        };
+        let slot_of = |p: &RenderPass| world.symbol_name(Symbol(p.slot)).and_then(Slot::from_name);
         passes.sort_by_key(|(e, p)| (slot_of(p), p.order, *e));
         let mut frame = SlotFrame::default();
         let mut errors = vec![];
@@ -545,11 +541,8 @@ impl Slots {
                 && r.size > 0
                 && r.size % 4 == 0
                 && r.offset % 4 == 0
-                && let Ok(read) = device.read_buffer_async(
-                    buffer.handle,
-                    u64::from(r.offset),
-                    u64::from(r.size),
-                )
+                && let Ok(read) =
+                    device.read_buffer_async(buffer.handle, u64::from(r.offset), u64::from(r.size))
             {
                 reads.push_back(read);
             }
@@ -756,7 +749,11 @@ impl Slots {
         let render = match p.kind {
             RenderPass::COMPUTE => false,
             RenderPass::FULLSCREEN | RenderPass::INDIRECT_DRAW => true,
-            k => return Err(format!("kind {k} is none of compute (0), fullscreen (1), indirect_draw (2)")),
+            k => {
+                return Err(format!(
+                    "kind {k} is none of compute (0), fullscreen (1), indirect_draw (2)"
+                ));
+            }
         };
         let target = if !render {
             None
@@ -768,9 +765,12 @@ impl Slots {
                 .ok_or("`target` is no GpuTexture with RENDER_TARGET usage")?;
             Some(Res::Texture(tex.handle, tex.desc, tex.state))
         } else {
-            let t = slot
-                .target()
-                .ok_or_else(|| format!("slot {} has no frame image to draw into; set `target`", slot.name()))?;
+            let t = slot.target().ok_or_else(|| {
+                format!(
+                    "slot {} has no frame image to draw into; set `target`",
+                    slot.name()
+                )
+            })?;
             Some(Res::Frame(t))
         };
         let format = target.map(|t| match t {
@@ -821,7 +821,10 @@ impl Slots {
                 .ok_or("`args` is no GpuBuffer with INDIRECT usage")?;
             let need = if render { 16 } else { 12 };
             if p.args_offset % 4 != 0 || u64::from(p.args_offset) + need > b.desc.size {
-                return Err(format!("`args_offset` {} leaves no {need} bytes of arguments", p.args_offset));
+                return Err(format!(
+                    "`args_offset` {} leaves no {need} bytes of arguments",
+                    p.args_offset
+                ));
             }
             Ok(Res::Buffer(b.handle, b.desc))
         };
@@ -899,9 +902,10 @@ impl Slots {
         };
         Ok(match (kind, binding) {
             (BindingKind::Sampler(_), _) => Bound::Sampler(self.sampler),
-            (BindingKind::UniformBuffer { .. }, Binding::Resource(e)) => {
-                Bound::Res(buffer(e, GpuBuffer::UNIFORM, "UNIFORM")?, Access::Uniform(stages))
-            }
+            (BindingKind::UniformBuffer { .. }, Binding::Resource(e)) => Bound::Res(
+                buffer(e, GpuBuffer::UNIFORM, "UNIFORM")?,
+                Access::Uniform(stages),
+            ),
             (BindingKind::StorageBuffer { read_only, .. }, Binding::Resource(e)) => {
                 let r = buffer(e, GpuBuffer::STORAGE, "STORAGE")?;
                 let access = if read_only {
@@ -916,7 +920,9 @@ impl Slots {
                     return Err(format!("{t:?} is not drawn yet at slot {}", slot.name()));
                 }
                 if (t == FrameTarget::Depth) != (sample_type == SampleType::Depth) {
-                    return Err(format!("{t:?} does not fit a texture of sample type {sample_type:?}"));
+                    return Err(format!(
+                        "{t:?} does not fit a texture of sample type {sample_type:?}"
+                    ));
                 }
                 Bound::Res(Res::Frame(t), Access::Sampled(stages))
             }
@@ -930,16 +936,28 @@ impl Slots {
                     _ => false,
                 };
                 if !fits {
-                    return Err(format!("{:?} does not fit a texture of sample type {sample_type:?}", t.desc.format));
+                    return Err(format!(
+                        "{:?} does not fit a texture of sample type {sample_type:?}",
+                        t.desc.format
+                    ));
                 }
-                Bound::Res(Res::Texture(t.handle, t.desc, t.state), Access::Sampled(stages))
+                Bound::Res(
+                    Res::Texture(t.handle, t.desc, t.state),
+                    Access::Sampled(stages),
+                )
             }
             (BindingKind::StorageTexture { format, .. }, Binding::Resource(e)) => {
                 let t = texture(e, GpuTexture::STORAGE, "STORAGE")?;
                 if t.desc.format != format {
-                    return Err(format!("the shader writes {format:?}, the texture is {:?}", t.desc.format));
+                    return Err(format!(
+                        "the shader writes {format:?}, the texture is {:?}",
+                        t.desc.format
+                    ));
                 }
-                Bound::Res(Res::Texture(t.handle, t.desc, t.state), Access::StorageWrite(stages))
+                Bound::Res(
+                    Res::Texture(t.handle, t.desc, t.state),
+                    Access::StorageWrite(stages),
+                )
             }
             (_, Binding::Sampler) => return Err("nothing is bound".into()),
             (kind, _) => return Err(format!("does not fit a {kind:?} binding")),
@@ -1047,7 +1065,10 @@ fn reflect(module: &naga::Module) -> std::result::Result<Vec<(BindingKind, u64)>
     for (_, var) in module.global_variables.iter() {
         let Some(rb) = &var.binding else { continue };
         if rb.group != 0 {
-            return Err(format!("binding {} is in group {}; passes use group 0 only", rb.binding, rb.group));
+            return Err(format!(
+                "binding {} is in group {}; passes use group 0 only",
+                rb.binding, rb.group
+            ));
         }
         let ty = &module.types[var.ty].inner;
         let size = u64::from(ty.size(module.to_ctx()));
@@ -1084,9 +1105,7 @@ fn reflect(module: &naga::Module) -> std::result::Result<Vec<(BindingKind, u64)>
                     sample_type: SampleType::Depth,
                     dimension: ViewDimension::D2,
                 },
-                ImageClass::Storage { format, access }
-                    if *access == naga::StorageAccess::STORE =>
-                {
+                ImageClass::Storage { format, access } if *access == naga::StorageAccess::STORE => {
                     let format = match format {
                         naga::StorageFormat::Rgba8Unorm => TextureFormat::Rgba8Unorm,
                         naga::StorageFormat::Rgba16Float => TextureFormat::Rgba16Float,
@@ -1109,7 +1128,9 @@ fn reflect(module: &naga::Module) -> std::result::Result<Vec<(BindingKind, u64)>
     found.sort_by_key(|f| f.0);
     for (i, f) in found.iter().enumerate() {
         if f.0 != i as u32 {
-            return Err(format!("bindings are numbered 0, 1, ... without gaps; {i} is missing"));
+            return Err(format!(
+                "bindings are numbered 0, 1, ... without gaps; {i} is missing"
+            ));
         }
     }
     Ok(found.into_iter().map(|(_, k, s)| (k, s)).collect())
@@ -1142,11 +1163,12 @@ impl SlotFrame {
         for p in self.passes.iter().filter(|p| p.slot == slot) {
             let mut id = |g: &mut RenderGraph<'static>, r: Res| -> Option<Id> {
                 Some(match r {
-                    Res::Buffer(h, desc) => {
-                        Id::Buffer(*imports.buffers.entry(h).or_insert_with(|| {
-                            g.import_buffer("gpu_buffer", h, desc, REST, REST)
-                        }))
-                    }
+                    Res::Buffer(h, desc) => Id::Buffer(
+                        *imports
+                            .buffers
+                            .entry(h)
+                            .or_insert_with(|| g.import_buffer("gpu_buffer", h, desc, REST, REST)),
+                    ),
                     Res::Texture(h, desc, state) => {
                         Id::Texture(*imports.textures.entry(h).or_insert_with(|| {
                             g.import_texture("gpu_texture", h, desc, state, REST)
@@ -1224,9 +1246,11 @@ impl SlotFrame {
                 for i in &ids {
                     res.push(match *i {
                         Ok((Id::Buffer(b), _)) => BindingResource::whole(ctx.buffer(b)),
-                        Ok((Id::Texture(t), _)) => BindingResource::TextureView(
-                            ctx.texture_view(t, ViewDimension::D2, TextureRange::ALL)?,
-                        ),
+                        Ok((Id::Texture(t), _)) => BindingResource::TextureView(ctx.texture_view(
+                            t,
+                            ViewDimension::D2,
+                            TextureRange::ALL,
+                        )?),
                         Err(s) => BindingResource::Sampler(s),
                     });
                 }
