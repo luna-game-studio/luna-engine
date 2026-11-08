@@ -1,5 +1,7 @@
 //! The `ui.*` capabilities.
 
+mod draw;
+
 use luna_app::reflect;
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::{Component, ComponentId, Entity, World};
@@ -356,5 +358,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         ui_reparent,
-    )
+    )?;
+    draw::register(ctx)
 }

@@ -158,7 +158,7 @@ fn hidden_nodes_and_nearly_transparent_subtrees_are_not_drawn() {
 }
 
 #[test]
-fn batches_break_on_blend_mode_and_lcd_colour_never_per_node() {
+fn batches_break_on_blend_mode_changes_not_per_node() {
     let mut app = app();
     let add = app.world.spawn((UiMaterial { blend: BLEND_ADD },));
     for _ in 0..3 {
@@ -255,7 +255,7 @@ fn a_despawned_node_is_no_longer_drawn_and_a_texture_change_repaints_its_users()
     let gone = node(&mut app, None, &rect([1.0; 4]));
     app.update();
     assert_eq!(stats(&app).drawn_nodes, 2);
-    tree::despawn_recursive(&mut app.world, gone).unwrap();
+    tree::despawn_recursive(&mut app.world, gone);
     app.world.get_mut::<UiTexture>(t).unwrap().width = 1;
     let pixels = app.world.blob_id(PIXELS_BLOB).unwrap();
     app.world.set_blob(t, pixels, vec![0u8; 8]);

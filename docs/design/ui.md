@@ -30,7 +30,7 @@ Godot 4.7 is the feature and behaviour reference only (R10.1a). Where this docum
 | World blob stores keyed by `u32` handles with generations | Blobs keyed by (entity, blob name) in `luna-ecs` | No handle to leak, dangle or reference-count; the blob dies with its entity; writes reuse the change-log machinery; one ABI serves every module, not only UI (ADR 0006). |
 | Event channel in `luna-app` | Storage in the `luna-ecs` World; `luna-app`, ABI, C and MCP expose it | Systems only see `&mut World`; parallel writers need the per-chunk `Commands` ordering that lives in `luna-ecs`. |
 | Controlled widgets (`UiControlled`) | Not in v1 | Godot parity needs only self-updating widgets. A game that wants to veto writes the state back after reading the event. Two semantics per event would double every widget test. |
-| `luna.ui` records its pass through the renderer's device | `luna.ui` owns the GPU buffers and atlases; `luna-renderer` records the `ui` pass from `RenderUi` | A module cannot add passes to another module's graph without a callback across modules (modules rule 3). Strands and dynamic meshes already work this way. |
+| `luna.ui` records its pass through the renderer's device | `luna.ui` publishes the primitive pool, entries, order lists, batches and atlas pages with change ranges in `RenderUi`; `luna-renderer` owns the GPU copies, uploads the changed ranges and records the `ui` pass | A module cannot add passes to another module's graph without a callback across modules (modules rule 3). Keeping the GPU objects with the renderer (as the debug overlay does) survives a renderer restart without `luna.ui` noticing and keeps upload accounting in one place. |
 | Triangle-list primitive referencing a vertex range | Each triangle is one primitive | Keeps painter's order and one `Draw` per batch for polylines, polygons, arcs, graph connections and colour-picker meshes; Godot breaks a batch per polygon. |
 | Accessibility as the last slice (U40) | Foundation early; every widget ticket delivers its roles | Roles, names and actions are per widget; retrofitting 27 widget tickets later is a merge-conflict storm. |
 | Fonts: system fonts natively, fetched bundles on the web | Plus Open Sans SemiBold compiled in on every target | Godot's tests assume its default font; exact pixel expectations and deterministic tests need the same font everywhere. |
@@ -158,14 +158,14 @@ Each family's ticket fixes the field list from the INV coverage block of its cla
 | Theme | `UiTheme { default_font, default_font_size, default_base_scale }` + blobs `items`, `variations` | Theme |
 | Style box | one of `UiStyleBoxFlat`, `UiStyleBoxTexture`, `UiStyleBoxLine`, `UiStyleBoxEmpty` (all Godot fields: content margins, radii, corner detail, borders, border blend, expand, shadow, skew, AA, draw center, texture region and axis modes, line thickness / grow / vertical) | StyleBox* |
 | Font | `UiFont { source: u8 (data, system), size_hint, antialiasing, hinting, subpixel, msdf, msdf_pixel_range, msdf_size, oversampling, … }` + blobs `data`, `fallbacks` (entities), `features`, `variation`, `system_names` | FontFile, FontVariation, SystemFont |
-| Texture | `UiTexture { width, height, format, source: u8 (pixels, svg, render_target), scale }` + blob `pixels` or `svg` | Texture2D, DPITexture, ViewportTexture |
+| Texture | `UiTexture { width, height, format, source: u8 (pixels, svg, render_target), scale }` + blob `pixels` or `svg` (U3 has `width`, `height` and blob `luna-ui::pixels`, RGBA8; the rest comes with SVG icons and render targets) | Texture2D, DPITexture, ViewportTexture |
 | Label settings | `UiLabelSettings` + blob `layers` (stacked outlines and shadows) | LabelSettings |
 | Shortcut | `UiShortcutDef` + blob `events` (key / button chords) | Shortcut |
 | Button group, foldable group | `UiButtonGroup`, `UiFoldableGroup` | ButtonGroup, FoldableGroup |
 | Highlighter | `UiHighlighter { kind }` + blob `rules` | SyntaxHighlighter, CodeHighlighter |
 | Translation | `UiTranslation { locale }` + blob `table` | TranslationServer (auto-translate of UI text) |
 | Text effect | `UiTextEffect { kind, params }` | RichTextEffect |
-| Material | `UiMaterial { blend }` + blob `wgsl` | CanvasItemMaterial, ShaderMaterial (U3c) |
+| Material | `UiMaterial { blend }` (U3) + blob `wgsl` (U3c) | CanvasItemMaterial, ShaderMaterial |
 
 ### 2.5 Widget kinds and spawn helpers
 
@@ -579,11 +579,11 @@ Ids follow `docs/design/mcp.md` (`ui.<verb>` or `ui.<group>.<verb>`); keywords i
 | `ui.events` | read-only | event log since a cursor (§4.6) |
 | `ui.focus.get`, `ui.focus.set` | read-only, mutating | focus owner per window |
 | `ui.input.click`, `.move`, `.drag`, `.scroll`, `.key`, `.type`, `.action`, `.touch`, `.ime` | mutating | synthetic input queued for the next routing pass; `click` / `drag` take an entity (its centre) or a point; results return `queued`, effects show in `ui.events` after a frame |
-| `ui.screenshot` | read-only | the renderer's frame readback, cropped to a node's global rect (native PNG path; web returns PNG bytes as base64 through async readback) |
+| `ui.screenshot` | read-only | the renderer's frame readback, cropped to a node's global rect rounded out to whole pixels, written as a PNG file (native only, like `render.screenshot`; web PNG bytes through async readback are not built) |
 | `ui.theme.list`, `.get`, `.set`, `.resolve` | read-only / mutating | themes, items, overrides, cascade answer for a node |
 | `ui.window.list`, `.popup`, `.close` | read-only / mutating | overlays and their stacking |
 | `ui.layout.explain` | read-only | why a node has its rect: placement inputs, measure, arranger, slot, rounding |
-| `ui.stats` | read-only | nodes, measured / arranged / painted nodes, shaped paragraphs, primitives, uploaded bytes, batches, draws, atlas pages, ms per phase |
+| `ui.stats` | read-only | nodes, measured / arranged / painted nodes, shaped paragraphs, primitives, uploaded bytes, batches, draws, atlas pages, ms per phase (U3: group `draw` with painted and drawn nodes, primitives, batches, draws, uploaded bytes, atlas pages, loose textures) |
 | `ui.settings.get`, `.set` | read-only / mutating | `UiSettings` |
 | per family | — | delivered by widget tickets: `ui.button.press`, `ui.range.set`, `ui.list.select`, `ui.tree.select`, `ui.tree.edit`, `ui.menu.activate`, `ui.tab.select`, `ui.text_edit.caret`, `ui.text_edit.undo`, `ui.rich.append`, `ui.graph.connect`, `ui.color.set`, `ui.file_dialog.navigate`, … |
 
