@@ -89,7 +89,7 @@ component! {
     /// A body simulated by `luna.physics`. It starts at the entity's `Transform` (scale is
     /// ignored) with the entity's `Velocity`, if any. `shape` is a [`PhysicsShapes`] handle,
     /// `motion_type` 0 static, 1 kinematic, 2 dynamic, `motion_quality` 0 discrete, 1 linear cast
-    /// (continuous collision), `layer` an object layer of [`PhysicsLayers`] ([`LAYER_NON_MOVING`]
+    /// (continuous collision), `layer` an object layer of [`PhysicsLayerTable`] ([`LAYER_NON_MOVING`]
     /// or [`LAYER_MOVING`] by default). A `mass` of 0 takes the mass from the shape (density
     /// 1000 kg/m³). `allowed_dofs` are the degrees of freedom the body moves in: bits 0-2
     /// translation along X, Y, Z, bits 3-5 rotation around X, Y, Z (63 = all, 0x23 = a body in
@@ -334,56 +334,87 @@ impl PhysicsGroupFilters {
     }
 }
 
-/// One object layer of [`PhysicsLayers`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ObjectLayerDesc {
-    /// Broadphase layer (one tree each) the object layer's bodies go into.
-    pub broad_phase: u8,
-    /// Only static bodies may use the layer (a moving body there would pass through the static
-    /// bodies it should rest on).
-    pub static_only: bool,
-}
+/// Object layers the [`PhysicsLayerTable`] has room for.
+pub const MAX_LAYERS: u32 = 32;
 
-/// The object layers, their broadphase layers and which layers collide. Insert it before
-/// `luna.physics` starts; the world is built with it when the module loads without a snapshot
-/// (later changes take effect on the next such load).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PhysicsLayers {
-    /// Object layer `i` is `layers[i]`.
-    pub layers: Vec<ObjectLayerDesc>,
-    /// Pairs of object layers whose bodies collide (either order).
-    pub collide: Vec<[u32; 2]>,
-}
-
-impl Default for PhysicsLayers {
-    /// [`LAYER_NON_MOVING`] (static only) and [`LAYER_MOVING`], each its own broadphase layer;
-    /// moving bodies collide with everything.
-    fn default() -> Self {
-        PhysicsLayers {
-            layers: vec![
-                ObjectLayerDesc {
-                    broad_phase: 0,
-                    static_only: true,
-                },
-                ObjectLayerDesc {
-                    broad_phase: 1,
-                    static_only: false,
-                },
-            ],
-            collide: vec![
-                [LAYER_MOVING, LAYER_MOVING],
-                [LAYER_MOVING, LAYER_NON_MOVING],
-            ],
-        }
+component! {
+    /// The object layers and which of them collide, on the `luna.physics` singleton. Layers
+    /// `0..count` exist; layer `i` puts its bodies into broadphase layer `broad_phase[i]` (one tree
+    /// each), takes only static bodies when bit `i` of `static_only` is set (a moving body there
+    /// would pass through the static bodies it should rest on), and collides with layer `j` when
+    /// bit `j` of `collides[i]` or bit `i` of `collides[j]` is set.
+    ///
+    /// A change rebuilds the world at the next sync-in with every body kept (and woken). A table
+    /// that is invalid or would leave a body in a layer that no longer exists or allows its motion
+    /// type is logged and replaced by the layers the world runs with.
+    pub struct PhysicsLayerTable {
+        pub count: u32,
+        pub static_only: u32,
+        pub collides: [u32; 32],
+        pub broad_phase: [u8; 32],
     }
 }
 
-impl PhysicsLayers {
+impl Default for PhysicsLayerTable {
+    /// [`LAYER_NON_MOVING`] (static only) and [`LAYER_MOVING`], each its own broadphase layer;
+    /// moving bodies collide with everything.
+    fn default() -> Self {
+        let mut t = PhysicsLayerTable {
+            count: 2,
+            static_only: 1 << LAYER_NON_MOVING,
+            collides: [0; 32],
+            broad_phase: [0; 32],
+        };
+        t.broad_phase[LAYER_MOVING as usize] = 1;
+        t.set_collides(LAYER_MOVING, LAYER_MOVING, true);
+        t.set_collides(LAYER_MOVING, LAYER_NON_MOVING, true);
+        t
+    }
+}
+
+impl PhysicsLayerTable {
     /// Whether `layer` exists and may hold a body of `motion`.
     pub fn allows(&self, layer: u32, motion: MotionType) -> bool {
-        self.layers
-            .get(layer as usize)
-            .is_some_and(|l| motion == MotionType::Static || !l.static_only)
+        layer < self.count.min(MAX_LAYERS)
+            && (motion == MotionType::Static || self.static_only & (1 << layer) == 0)
+    }
+
+    /// Whether layers `a` and `b` (below [`MAX_LAYERS`]) collide.
+    pub fn collides(&self, a: u32, b: u32) -> bool {
+        self.collides[a as usize] & (1 << b) != 0 || self.collides[b as usize] & (1 << a) != 0
+    }
+
+    /// Makes layers `a` and `b` (below [`MAX_LAYERS`]) collide or not, in both rows.
+    pub fn set_collides(&mut self, a: u32, b: u32, on: bool) {
+        for (r, c) in [(a, b), (b, a)] {
+            if on {
+                self.collides[r as usize] |= 1 << c;
+            } else {
+                self.collides[r as usize] &= !(1 << c);
+            }
+        }
+    }
+
+    /// Fails when there are no layers or too many, a pair names a layer that does not exist, or
+    /// a broadphase layer is the reserved 255.
+    fn check(&self) -> Result<(), String> {
+        let n = self.count;
+        if !(1..=MAX_LAYERS).contains(&n) {
+            return Err(format!("need 1 to {MAX_LAYERS} object layers"));
+        }
+        let all = (0..MAX_LAYERS).flat_map(|a| (0..MAX_LAYERS).map(move |b| (a, b)));
+        if let Some((a, b)) = all
+            .filter(|&(a, b)| a >= n || b >= n)
+            .find(|&(a, b)| self.collides[a as usize] & (1 << b) != 0)
+        {
+            return Err(format!(
+                "layer pair [{a}, {b}] names a layer that does not exist"
+            ));
+        }
+        if self.broad_phase[..n as usize].contains(&BroadPhaseLayer::INVALID.0) {
+            return Err("broadphase layer 255 is reserved".into());
+        }
+        Ok(())
     }
 }
 
@@ -414,7 +445,10 @@ pub struct Physics {
     cursors: Option<[ChangeCursor; 4]>,
     /// Entities changed between sync-in and sync-out, for the next sync-in.
     pending: Vec<Entity>,
-    layers: PhysicsLayers,
+    layers: PhysicsLayerTable,
+    /// Where sync-in stopped reading the change log of `PhysicsLayerTable`; `None` until the
+    /// first sync-in.
+    layer_cursor: Option<ChangeCursor>,
     /// Bodies awake after the last sync-out.
     awake: Vec<BodyId>,
     /// Poses that moved kinematic bodies reach in the next fixed step.
@@ -440,47 +474,31 @@ impl Physics {
     /// An empty world with the default layers (non-moving, moving), Jolt's default settings and
     /// 60 fixed steps per second.
     pub fn new() -> Self {
-        Self::with_layers(PhysicsLayers::default()).expect("the default layers are valid")
+        Self::with_layers(PhysicsLayerTable::default()).expect("the default layers are valid")
     }
 
     /// An empty world with `layers`; fails when a layer pair names a missing layer, there are
     /// no layers or too many, or a broadphase layer is the reserved 255.
-    pub fn with_layers(layers: PhysicsLayers) -> Result<Self, String> {
+    pub fn with_layers(layers: PhysicsLayerTable) -> Result<Self, String> {
         Self::with_capacity(layers, MAX_BODIES)
     }
 
     /// An empty world with `layers` and room for `max_bodies` bodies (65,536 by default). Insert
     /// it as a resource before `luna.physics` loads to use it.
-    pub fn with_capacity(layers: PhysicsLayers, max_bodies: u32) -> Result<Self, String> {
-        let n = layers.layers.len() as u32;
-        if n == 0 || n >= ObjectLayer::MAX as u32 {
-            return Err(format!("need 1 to {} object layers", ObjectLayer::MAX - 1));
-        }
-        if let Some(pair) = layers.collide.iter().find(|p| p.iter().any(|&l| l >= n)) {
-            return Err(format!(
-                "layer pair {pair:?} names a layer that does not exist"
-            ));
-        }
-        if layers
-            .layers
-            .iter()
-            .any(|l| l.broad_phase == BroadPhaseLayer::INVALID.0)
-        {
-            return Err("broadphase layer 255 is reserved".into());
-        }
-        let num_bp = layers
-            .layers
-            .iter()
-            .map(|l| l.broad_phase as u32 + 1)
-            .max()
-            .unwrap();
+    pub fn with_capacity(layers: PhysicsLayerTable, max_bodies: u32) -> Result<Self, String> {
+        layers.check()?;
+        let n = layers.count;
+        let used = &layers.broad_phase[..n as usize];
+        let num_bp = used.iter().map(|&b| b as u32 + 1).max().unwrap();
         let mut pairs = ObjectLayerPairFilterTable::new(n);
-        for &[a, b] in &layers.collide {
-            pairs.enable_collision(a as ObjectLayer, b as ObjectLayer);
+        for a in 0..n {
+            for b in (0..=a).filter(|&b| layers.collides(a, b)) {
+                pairs.enable_collision(a as ObjectLayer, b as ObjectLayer);
+            }
         }
         let mut bp = BroadPhaseLayerInterfaceTable::new(n, num_bp);
-        for (i, l) in layers.layers.iter().enumerate() {
-            bp.map_object_to_broad_phase_layer(i as ObjectLayer, BroadPhaseLayer(l.broad_phase));
+        for (i, &l) in used.iter().enumerate() {
+            bp.map_object_to_broad_phase_layer(i as ObjectLayer, BroadPhaseLayer(l));
         }
         let obj_vs_bp = ObjectVsBroadPhaseLayerFilterTable::new(&bp, num_bp, &pairs, n);
         let contacts = Arc::new(events::Contacts::new(max_bodies));
@@ -499,6 +517,7 @@ impl Physics {
             cursors: None,
             pending: Vec::new(),
             layers,
+            layer_cursor: None,
             awake: Vec::new(),
             kinematic_targets: Vec::new(),
             steps: 0,
@@ -511,7 +530,7 @@ impl Physics {
     }
 
     /// The layers the world was built with.
-    pub fn layers(&self) -> &PhysicsLayers {
+    pub fn layers(&self) -> &PhysicsLayerTable {
         &self.layers
     }
 
@@ -1186,7 +1205,7 @@ impl PhysicsSnapshot {
         constraints.reverse();
         // The world of an empty module with the same layers (valid: the world was built with them).
         let max_bodies = physics.world.max_bodies();
-        physics.world = Physics::with_capacity(physics.layers.clone(), max_bodies)
+        physics.world = Physics::with_capacity(physics.layers, max_bodies)
             .expect("the layers built a world before")
             .world;
         physics
@@ -1273,7 +1292,7 @@ pub(crate) fn body_id(bits: u64) -> BodyId {
 struct BodyInputs<'a> {
     shapes: Option<&'a PhysicsShapes>,
     filters: Option<&'a PhysicsGroupFilters>,
-    layers: &'a PhysicsLayers,
+    layers: &'a PhysicsLayerTable,
 }
 
 impl<'a> BodyInputs<'a> {
@@ -1426,11 +1445,13 @@ struct Change {
     rigid_body: Option<(RigidBody, Option<RigidBody>)>,
 }
 
-/// Creates, removes and updates bodies from the components. It looks only at the entities the
-/// change logs of `Transform`, `RigidBody`, `Velocity` and `PhysicsBody` name, and compares every
-/// body once on its first run and after a log dropped entries it had not read. Runs in
-/// `PreUpdate`; capabilities call it to make their changes take effect at once.
+/// Applies a changed [`PhysicsLayerTable`], then creates, removes and updates bodies from the
+/// components. It looks only at the entities the change logs of `Transform`, `RigidBody`,
+/// `Velocity` and `PhysicsBody` name, and compares every body once on its first run and after a
+/// log dropped entries it had not read. Runs in `PreUpdate`; capabilities call it to make their
+/// changes take effect at once.
 pub fn sync_in(world: &mut World) {
+    layers::sync(world);
     let Some(mut physics) = world.remove_resource::<Physics>() else {
         return;
     };
@@ -1849,17 +1870,6 @@ pub fn sync_out(world: &mut World) {
     world.insert_resource(physics);
 }
 
-/// A world with `layers`, or the default layers when there are none or they are invalid.
-fn new_physics(layers: Option<&PhysicsLayers>) -> Physics {
-    let Some(layers) = layers else {
-        return Physics::new();
-    };
-    Physics::with_layers(layers.clone()).unwrap_or_else(|e| {
-        log::warn!("luna.physics: bad PhysicsLayers ({e}); using the default layers");
-        Physics::new()
-    })
-}
-
 /// The `luna.physics` static module.
 pub struct PhysicsModule;
 
@@ -1898,14 +1908,23 @@ impl Module for PhysicsModule {
         if world.resource::<PhysicsDebugDraw>().is_none() {
             world.insert_resource(PhysicsDebugDraw::default());
         }
+        world.register::<PhysicsLayerTable>();
+        let single = world.singleton(PHYSICS);
+        let table = world.get::<PhysicsLayerTable>(single).copied();
         let physics = match world.remove_resource::<PhysicsSnapshot>() {
             Some(snapshot) => snapshot
                 .restore()
                 .map_err(|e| ModuleError::Failed(format!("luna.physics: {e}")))?,
-            None => world
-                .remove_resource::<Physics>()
-                .unwrap_or_else(|| new_physics(world.resource::<PhysicsLayers>())),
+            // An invalid table is replaced by the running layers at the first sync-in.
+            None => world.remove_resource::<Physics>().unwrap_or_else(|| {
+                table
+                    .and_then(|t| Physics::with_layers(t).ok())
+                    .unwrap_or_default()
+            }),
         };
+        if table.is_none() {
+            world.insert(single, (physics.layers,));
+        }
         world.insert_resource(physics);
         ctx.add_system(Stage::PreUpdate, "luna.physics.sync_in", sync_in);
         ctx.add_system(Stage::Update, "luna.physics.step", step);

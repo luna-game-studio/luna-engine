@@ -6,7 +6,7 @@ use luna_ecs::Entity;
 use luna_physics_module::luna_physics::body::{AllowedDofs, Body, MotionQuality};
 use luna_physics_module::luna_physics::layers::GroupFilterTable;
 use luna_physics_module::{
-    MotionType, ObjectLayerDesc, Physics, PhysicsBody, PhysicsGroupFilters, PhysicsLayers,
+    MotionType, PHYSICS, Physics, PhysicsBody, PhysicsGroupFilters, PhysicsLayerTable,
     PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, Velocity,
 };
 use luna_scene::Transform;
@@ -487,26 +487,22 @@ fn an_edit_the_body_cannot_take_leaves_it_as_it_was() {
 }
 
 #[test]
-fn object_layers_from_the_physics_layers_resource_decide_what_collides() {
+fn object_layers_from_the_layer_table_on_the_singleton_decide_what_collides() {
     // 0 ground (static only), 1 moving, 2 ghosts: moving bodies that pass through the ground.
     let mut app = App::new();
-    app.world.insert_resource(PhysicsLayers {
-        layers: vec![
-            ObjectLayerDesc {
-                broad_phase: 0,
-                static_only: true,
-            },
-            ObjectLayerDesc {
-                broad_phase: 1,
-                static_only: false,
-            },
-            ObjectLayerDesc {
-                broad_phase: 1,
-                static_only: false,
-            },
-        ],
-        collide: vec![[1, 0], [1, 1], [1, 2], [2, 2]],
-    });
+    let mut table = PhysicsLayerTable {
+        count: 3,
+        static_only: 0b001,
+        collides: [0; 32],
+        broad_phase: [0; 32],
+    };
+    table.broad_phase[1] = 1;
+    table.broad_phase[2] = 1;
+    for [a, b] in [[1, 0], [1, 1], [1, 2], [2, 2]] {
+        table.set_collides(a, b, true);
+    }
+    let single = app.world.singleton(PHYSICS);
+    app.world.insert(single, (table,));
     app.add_module(PhysicsModule).unwrap();
     ground(&mut app);
     let solid = ball(&mut app, [0.0, 2.0, 0.0]);
@@ -523,17 +519,23 @@ fn object_layers_from_the_physics_layers_resource_decide_what_collides() {
 }
 
 #[test]
-fn bad_physics_layers_keep_the_default_layers() {
+fn a_bad_layer_table_is_replaced_by_the_default_layers() {
     let mut app = App::new();
-    app.world.insert_resource(PhysicsLayers {
-        layers: Vec::new(),
-        collide: vec![[0, 5]],
-    });
+    let single = app.world.singleton(PHYSICS);
+    let bad = PhysicsLayerTable {
+        count: 0,
+        ..Default::default()
+    };
+    app.world.insert(single, (bad,));
     app.add_module(PhysicsModule).unwrap();
     ground(&mut app);
     let b = ball(&mut app, [0.0, 2.0, 0.0]);
     run(&mut app, 120);
     assert!((y(&app, b) - 0.5).abs() < 0.03);
+    assert_eq!(
+        app.world.get::<PhysicsLayerTable>(single),
+        Some(&PhysicsLayerTable::default())
+    );
 }
 
 fn translations(app: &App, entities: &[Entity]) -> Vec<[f32; 3]> {
@@ -656,7 +658,7 @@ fn live_edits_keep_working_after_the_module_is_disabled_and_enabled() {
 #[test]
 fn a_world_built_with_room_for_two_bodies_gives_the_third_none() {
     let mut app = App::new();
-    let physics = Physics::with_capacity(PhysicsLayers::default(), 2).unwrap();
+    let physics = Physics::with_capacity(PhysicsLayerTable::default(), 2).unwrap();
     app.world.insert_resource(physics);
     app.add_module(PhysicsModule).unwrap();
     let balls: Vec<Entity> = (0..3)

@@ -56,11 +56,11 @@ fn f(v: &Value) -> f64 {
 
 #[test]
 fn hair_capabilities_pass_the_capability_check() {
-    // Examples name entity 0 (generation 1): a head with hair.
+    // Examples name entity 1 (generation 1): a head with hair (0 is the luna.physics singleton).
     let fixture = || {
         let mut app = app(Backend::Null).unwrap();
         let e = invoke(&mut app, "physics.hair.create", json!({}))["entity"].clone();
-        assert_eq!(e, 1u64 << 32);
+        assert_eq!(e, (1u64 << 32) | 1);
         app
     };
     check_capabilities(fixture, "luna.physics_hair").unwrap();

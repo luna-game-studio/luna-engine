@@ -663,7 +663,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "num_velocity_steps_override": {"type": "integer"}, "num_position_steps_override": {"type": "integer"},
                 "bounds_min": {"type": "array"}, "bounds_max": {"type": "array"}}})),
             idempotent: true,
-            examples: vec![Example::new(json!({"entity": 4294967296u64}), "inspect the body of entity 0 (generation 1)")],
+            examples: vec![Example::new(json!({"entity": 4294967297u64}), "inspect the body of entity 1 (generation 1)")],
             ..desc(
                 "physics.get_body",
                 Effects::ReadOnly,
@@ -708,7 +708,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": entity_schema()}}),
-            examples: vec![Example::new(json!({"entity": 4294967296u64}), "remove entity 0 (generation 1) and its body")],
+            examples: vec![Example::new(json!({"entity": 4294967297u64}), "remove entity 1 (generation 1) and its body")],
             ..desc(
                 "physics.remove_body",
                 Effects::Destructive,
@@ -786,7 +786,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     "point": vec3_schema("World point to push at (default the center of mass, which spins nothing)."),
                 },
             }),
-            examples: vec![Example::new(json!({"entity": 4294967296u64, "impulse": [0.0, 500.0, 0.0]}), "kick entity 0 (generation 1) up")],
+            examples: vec![Example::new(json!({"entity": 4294967297u64, "impulse": [0.0, 500.0, 0.0]}), "kick entity 1 (generation 1) up")],
             ..desc(
                 "physics.apply_impulse",
                 Effects::Mutating,
@@ -810,8 +810,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             }),
             idempotent: true,
             examples: vec![Example::new(
-                json!({"entity": 4294967296u64, "linear": [0.0, 5.0, 0.0]}),
-                "launch entity 0 (generation 1) upwards",
+                json!({"entity": 4294967297u64, "linear": [0.0, 5.0, 0.0]}),
+                "launch entity 1 (generation 1) upwards",
             )],
             ..desc(
                 "physics.set_velocity",
