@@ -219,9 +219,9 @@ Every class of INV §1 maps to a kind (bundle beyond `UiBase`), the systems that
 
 ### 3.1 Placement
 
-A node whose parent has no arranger (or which is `TOP_LEVEL`) gets its rect from `UiPlace` and the parent rect, Godot's pure function (INV §2.2, X2): `edge = offset + anchor × parent_size` per side; below the combined minimum the grow direction (begin, end, both) decides which edge moves; the maximum is applied after the minimum and wins; offsets are stored mirrored under RTL so rects are physical; rotation, scale, pivot and offset transform never affect layout. U1 as built: the system `luna.ui.layout` (`PostUpdate`) places every node of every root each frame from per-root pre-orders (rebuilt when `UiNode` or `UiRoot` changes), with the custom minimum as the combined minimum, and writes `UiMeasure { min, desired: min, max }`; U2 replaces it with the passes below. Roots are `UiRoot` nodes without a parent; their rect is `(0, UiRoot.size)`. Children of an arranger get the rect the arranger computes; their `UiPlace` offsets are not rewritten (Godot rewrites them; luna keeps inputs and outputs apart so layout never writes its own inputs).
+A node whose parent has no arranger (or which is `TOP_LEVEL`) gets its rect from `UiPlace` and the parent rect, Godot's pure function (INV §2.2, X2): `edge = offset + anchor × parent_size` per side; below the combined minimum the grow direction (begin, end, both) decides which edge moves; the maximum is applied after the minimum and wins; offsets are stored mirrored under RTL so rects are physical; rotation, scale, pivot and offset transform never affect layout. The combined minimum is the measured one (§3.2); `UiMeasure` holds the combined minimum, the bound desired size and the combined maximum. Roots are `UiRoot` nodes without a parent; their rect is `(0, UiRoot.size)`. Children of an arranger get the rect the arranger computes; their `UiPlace` offsets are not rewritten (Godot rewrites them; luna keeps inputs and outputs apart so layout never writes its own inputs).
 
-Fitting a child into an arranger's slot is Godot's `fit_child_in_rect` (INV §3.0): FILL takes the slot; otherwise `max(min(desired, slot), min)` clamped to max, aligned begin / center (floored) / end, horizontally RTL-aware.
+Fitting a child into an arranger's slot is Godot's `fit_child_in_rect` (INV §3.0): FILL takes the slot; otherwise `max(min(desired, slot), min)` clamped to max, aligned begin / center (floored) / end, horizontally RTL-aware. As in Godot the fitted rect is then placed like an anchored rect (`layout::fit::fit`), so a slot smaller than the child's minimum grows in the child's grow direction. Godot also resets the child's rotation and scale; luna keeps `UiTransform` (layout never writes its inputs).
 
 ### 3.2 Passes
 
@@ -234,14 +234,16 @@ Fitting a child into an arranger's slot is Godot's `fit_child_in_rect` (INV §3.
 
 Layout events (`resized`, `rect_changed`, `sort_children`, `minimum_size_changed`) are appended in pre-order after the pass (§4). Rust code that needs layout inside `Update` calls `luna_ui::layout_now(world)` (Godot's forced update).
 
+As built (U2): `luna.ui.layout` is `layout_now`; its memory (`layout::Cache`, change-log cursors, pre-orders, dirty flags) is a World resource, so a forced update and the system share it. Pass 1 is preceded by a top-down **maximum** pass over nodes whose placement or parent changed (the combined maximum depends on ancestors that propagate theirs). Per node, `rect_changed` (f0..f3 the rect) and `resized` (f0, f1 the size) compare the rect at the end of the frame with the rect before it (Godot's `is_equal_approx`), so a node that moves and comes back in one frame reports nothing; a container that re-sorted adds `pre_sort_children` then `sort_children` after its own rect events. All of a node's layout events precede its children's (Godot sends a container's `sort_children` after its children's `resized`). `minimum_size_changed` is coalesced (one per node and frame, cause `api`) and reported whatever changed the minimum, a raw `UiPlace.min_size` write included: it is the layout's derived effect, as Godot's test expects after `set_custom_minimum_size`. Godot defers it for hidden nodes until they are shown; luna does not. Pass 3 needs a kind's measure function: `layout::set_measure(world, kind, MeasureFn { min, height_for_width })` (widget families register theirs at load; U2 ships none). The counters are the `UiLayoutStats` resource (`ui.stats`): `nodes`, `measured`, `arranged`, `rounds`, `rounds_overflow` (cumulative), `measure_ms`, `arrange_ms`.
+
 ### 3.3 Arrangers
 
 Each arranger is a pure function `(container rect, theme constants, children's measures and placement) → children's rects`, ported literally from the cited algorithm, with its own rounding (X3; do not unify). Oracles compare exact integer rects.
 
 | Component | Godot | Algorithm and rounding | Oracle |
 |---|---|---|---|
-| `UiBox { vertical, alignment }` | Box/H/V | INV §3.1: `ceil` minimums, float ratio share with an error accumulator, freeze-and-restart on min / max violation, last expanding child snaps to the end, RTL iterates last to first | `test_box_container.cpp` |
-| `UiCenter { use_top_left }` | CenterContainer | INV §3.2: `floor` centring | `test_center_container.cpp` |
+| `UiBox { separation, vertical, alignment }` | Box/H/V | INV §3.1: `ceil` minimums, float ratio share with an error accumulator, freeze-and-restart on min / max violation, last expanding child snaps to the end, RTL iterates last to first | `test_box_container.cpp` |
+| `UiCenter { use_top_left }` | CenterContainer | INV §3.2: `floor` centring; with `use_top_left` under RTL the child is centred on the top-right corner | `test_center_container.cpp` |
 | `UiMargin` | MarginContainer | INV §3.3: theme `margin_*` constants | `test_margin_container.cpp` |
 | `UiPanelBox` | PanelContainer | INV §3.4: style box content margins | `test_panel_container.cpp` |
 | `UiAspect { ratio, stretch, align_h, align_v }` | AspectRatioContainer | INV §3.5 | `test_aspect_ratio_container.cpp` |
@@ -255,9 +257,11 @@ Each arranger is a pure function `(container rect, theme constants, children's m
 
 Widget-internal arrangement (GraphNode slots, SpinBox, dialogs' button rows) lives in the family file as private arrangers.
 
+As built (U2): arrangers are `layout::arrangers::Arranger` (`measure` over the children's measures, `slots` for a size), components live in `layout/arrangers/<kind>.rs`; kinds `box`, `hbox`, `vbox` and `center` spawn them with Container's defaults (mouse filter pass, `propagate_max`); `luna_ui::add_spacer` is Godot's `add_spacer`. An arranger lays out the children that are not `TOP_LEVEL`, not parts and visible; the others are placed by their anchors (parts, top-level nodes) or keep their rect (hidden children, as in Godot). `UiBox.separation` is the theme constant until themes resolve it (U5): -1 means the theme's value, 4. Godot's centre container leaves a `use_top_left` child at its mirrored position after an RTL switch only because it does not re-sort; luna makes that the rule (centred on the start corner) so a re-sort keeps it. Not ported: the box's per-child parent-maximum reduction while propagating a maximum (each child's cache shrinks by the space before it); children get the container's combined maximum.
+
 ### 3.4 Incremental relayout
 
-- `luna.ui` keeps a **pre-order cache** per root (module memory, rebuilt from the World): arrays of entity, depth, parent index, subtree end, and level start offsets; rebuilt for a subtree when `UiNode` changes in it (change log).
+- `luna.ui` keeps a **pre-order cache** per root (module memory, rebuilt from the World): arrays of entity, depth, parent index, subtree end, and level start offsets; rebuilt for a subtree when `UiNode` changes in it (change log). As built: every root's pre-order is rebuilt on any `UiNode` or `UiRoot` change (rebuilding is not counted as visiting; per-subtree rebuilds come when trees get large).
 - **Dirty sources** (change logs, read once per frame): `UiNode`, `UiPlace`, `UiCanvas.visible`, arranger components, measure-relevant kind components (`UiLabel`, `UiButton`, …), blobs `text` / `tab_stops` / `items`, resolved-style changes (§7), font changes, `UiRoot.size` / `scale`, locale and layout direction. A dirty node is re-measured; propagation upward stops where the measured value did not change (Godot `control.cpp:1877-1891`); arrangement re-runs only below nodes whose rect or children changed.
 - A change log that dropped entries (the reader fell behind) relays out the whole root once.
 - Unchanged frame: no node visited (`ui.stats.measured = arranged = 0`, tested).
@@ -297,7 +301,7 @@ match world.read_events(&mut cursor) {
 
 ### 4.2 The UI event record
 
-`luna_ui::UiEvent` (96 bytes; `LunaUiEvent` in `luna.h`):
+`luna_ui::UiEvent` (96 bytes, channel `luna-ui::UiEvent` after the `component!` naming rule; `LunaUiEvent` in `luna.h`):
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -322,13 +326,14 @@ Each event kind's row in the table (§4.7) says whether a programmatic change em
 
 ### 4.5 Changes during handling (X6)
 
-No game code runs during routing: readers react in their own systems. Built-in behaviours change component state immediately, but structural changes they cause (spawn, despawn, reparent, show or hide a window, open a popup) go to a routing command buffer applied after the current input event is fully dispatched and before the next one. Game reactions take effect for layout and drawing in the same frame (PostUpdate runs after Update) and for routing on the next frame. Godot's ad-hoc guards (Tree rejecting edits during mouse selection, deferred popup hide) become this one rule.
+No game code runs during routing: readers react in their own systems. Built-in behaviours change component state immediately, but structural changes they cause (spawn, despawn, reparent, show or hide a window, open a popup) go to a routing command buffer applied after the current input event is fully dispatched and before the next one. Game reactions take effect for layout and drawing in the same frame (PostUpdate runs after Update) and for routing on the next frame. Godot's ad-hoc guards (Tree rejecting edits during mouse selection, deferred popup hide) become this one rule. As built (U2): `events::dispatch(world, inputs, |world, commands, input| …)` runs one handler per input with a fresh `Commands` and applies it before the next input; routing (U9) dispatches through it.
 
 ### 4.6 Readers
 
 - Rust: `UiEvents` reader helper (`reader.read(world).filter_kind("pressed").from(button)`), cursor stored in a component, resource or system state. Systems in `Update` see the frame's routing events; layout and coalesced events arrive at the next frame's `Update`.
 - C, scripts, hot modules, MCP: §4.1; `ui.events { since, kinds, source, limit }` returns records with kind and entity names resolved and a `next` cursor; agents poll between invocations, `missed` reports drops.
 - Rust game code may register closures (`luna_ui::on(world, "pressed", button, |w, ev| …)`); a system of the registering crate drains the log and calls them, so closure and owner unload together.
+- As built (U2): `events::emit` (immediate; fills `seq` and `frame`), `events::queue` (coalesced), `events::event(world, kind, cause, source)` to build a record, `events::cursor` and `events::read` for Rust readers; the frame number advances at the flush. The `UiEvents` reader with filters and `luna_ui::on` come with the first widget ticket that needs them. Programmatic setters so far: `set_size_flags` and `set_stretch_ratio` emit `size_flags_changed` when the value changes; a raw `UiPlace` write relayouts silently.
 
 ### 4.7 Event kinds
 
@@ -583,7 +588,7 @@ Ids follow `docs/design/mcp.md` (`ui.<verb>` or `ui.<group>.<verb>`); keywords i
 | `ui.theme.list`, `.get`, `.set`, `.resolve` | read-only / mutating | themes, items, overrides, cascade answer for a node |
 | `ui.window.list`, `.popup`, `.close` | read-only / mutating | overlays and their stacking |
 | `ui.layout.explain` | read-only | why a node has its rect: placement inputs, measure, arranger, slot, rounding |
-| `ui.stats` | read-only | nodes, measured / arranged / painted nodes, shaped paragraphs, primitives, uploaded bytes, batches, draws, atlas pages, ms per phase |
+| `ui.stats` | read-only | nodes, measured / arranged / painted nodes, shaped paragraphs, primitives, uploaded bytes, batches, draws, atlas pages, ms per phase; grouped by phase (`{"layout": {…}}` as of U2) |
 | `ui.settings.get`, `.set` | read-only / mutating | `UiSettings` |
 | per family | — | delivered by widget tickets: `ui.button.press`, `ui.range.set`, `ui.list.select`, `ui.tree.select`, `ui.tree.edit`, `ui.menu.activate`, `ui.tab.select`, `ui.text_edit.caret`, `ui.text_edit.undo`, `ui.rich.append`, `ui.graph.connect`, `ui.color.set`, `ui.file_dialog.navigate`, … |
 
@@ -599,6 +604,7 @@ Queries over UI components (by name through reflection), deferred inserts of req
 ## 12. Testing
 
 - **`luna_ui::testing::UiTestApp`**: a headless App with `luna.ui`, no renderer by default, a mock platform (window 1920 × 1080, scale 1, in-memory clipboard and primary selection), the default theme at scale 1 and Open Sans, mirroring Godot's test harness (INV "Sources and conventions"). Helpers equal to Godot's `SEND_GUI_*`: `mouse_button`, `mouse_motion`, `double_click`, `key`, `action`, `touch`, `text`, `ime_preedit`, `ime_commit`; `step()`; `events()` and `assert_events!` (Godot's `SIGNAL_CHECK`: ordered kinds with arguments); `a11y_tree()`.
+- As built (U2): `UiTestApp::new()` (1920 × 1080, scale 1; no mock platform or theme yet), `spawn`, `step`, `get` / `get_mut` / `place`, `position`, `size`, `events()` (every unread record), `take(kinds)`; `assert_events!(ui, "kind", [sources])` (exact list, `[]` for none, Godot's `SIGNAL_CHECK` / `SIGNAL_CHECK_FALSE`) and `assert_events!(ui, [("kind", source), …])` (order across kinds). Input helpers arrive with routing (U9, U10).
 - **Godot oracles**: each ticket ports every case of the Godot tests it lists with the same inputs and expected values (exact integer rects for layout, glyph flags and break arrays for text, event lists for interaction). Test names describe the behaviour; the Godot-case → Rust-test mapping goes into the ticket's Resolution comment, not into code (conventions). Where Godot has no test, the ticket writes tests from the cited INV section (event-order tables, formulas, defaults).
 - **Pixel tests** per backend (wgpu, wgpu with binding arrays, Vulkan; on the dev GPU and lavapipe; Vulkan validation errors fail): golden images per primitive kind, style box configuration, text mode (gray, LCD, MSDF, colour) and blend mode, with a tolerance of 2 levels on at most 0.5 % of pixels; bindless equals portable.
 - **Null-backend command tests**: 1 and 10 000 widgets record the same commands; an unchanged frame uploads 0 bytes and paints 0 nodes; one label change uploads only that label's primitives.
@@ -698,6 +704,8 @@ Coverage of every Godot UI capability (R10.1) brings four more tickets: U8c (SVG
 | ItemList, Tree, autowrap buttons settle their minimum size one frame late (layout inside draw) | settled in the same frame | X1 calls the lag incidental |
 | `theme_changed` fires before the theme caches refresh | after | readers see the new values |
 | Container children's offsets are rewritten by `fit_child_in_rect` | only `UiRect` is written | layout never writes its own inputs |
+| `fit_child_in_rect` resets the child's rotation and scale | kept | layout never writes its own inputs |
+| CenterContainer leaves a `use_top_left` child mirrored after an RTL switch until something re-sorts | centred on the top-right corner under RTL, always | one rule instead of a stale state |
 | clipping to the AABB of a rotated clipping control | exact rotated clip | per-instance SDF clip |
 | `GraphEditArranger.arrange_nodes` uses unseeded randomness | fixed seed | determinism (R9-style replay, tests) |
 | FileDialog `filename_filter_changed` passes the OptionButton | passes the filter string | payloads are data |

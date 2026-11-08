@@ -79,7 +79,7 @@ impl Arranger {
         }
     }
 
-    /// The slot of each child in a node of `size` whose combined maximum is `max`.
+    /// The slot of each child in a node of `size`.
     pub fn slots(&self, size: [f32; 2], me: &Me, kids: &[Kid]) -> Vec<UiRect> {
         match self {
             Arranger::Box(b) => b.slots(size, me, kids),
