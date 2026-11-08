@@ -383,7 +383,7 @@ Routing in `PreUpdate` hit-tests against last frame's layout, which is what the 
 
 ### 5.2 Input queue and stages
 
-U0 provides `InputEvents`, the frame's ordered queue (keys with logical / physical key, text, repeat and modifiers; text commit, preedit, delete-surrounding; pointer motion, buttons, wheel; touch and gestures; gamepad; actions; window focus, leave and file drops; accessibility actions), each with a `handled` mark (`none`, `game`, `ui`). Agents' synthetic events are appended to it (`cause = agent`). Per event, `ui.route` runs Godot's stages (X7, INV §2.4.1):
+U0 provides `InputEvents`, the frame's ordered queue (keys with logical / physical key, text, repeat and modifiers; text commit, preedit, delete-surrounding; pointer motion, buttons, wheel; touch and gestures; gamepad; actions; window focus, leave and file drops; accessibility actions), each with a `handled` mark (`none`, `game`, `ui`). Agents' synthetic events are appended to it (`cause = agent`). As delivered by U0 (`docs/design/platform.md`), the queue is `Input::events` (`InputEvent`: keys, text, IME start / preedit / end / commit, modifiers, pointer, wheel, touch, gamepad, focus lost) and actions are state in the `Actions` resource; agents' events enter through the same path (`Services::queue_input`, `platform.input.simulate`) without a cause tag. The `handled` mark and the cause are added by U9 with routing; delete-surrounding, gestures, file drops and accessibility actions are not in the queue yet. Per event, `ui.route` runs Godot's stages (X7, INV §2.4.1):
 
 1. Skip if handled or the root has `DISABLE_INPUT`; map physical pixels to root logical units through the inverse content-scale transform (§6).
 2. Pointer events: update the hover chain (§5.3), before anything consumes them.
@@ -424,9 +424,9 @@ INV §2.4.9: delay `tooltip_delay` (0.5 s, real time), re-armed on hover change 
 
 ### 5.8 Text input, IME, clipboard
 
-- When the focus owner has an editable `UiTextEdit`, `luna.ui` writes the platform's `TextInputRequest` (U0, shaped like winit 0.31's `ImeRequest`): enabled, purpose (normal, password, number, email, url, multiline, from `virtual_keyboard_type`), caret rectangle in physical pixels (updated when it moves), surrounding text. The same request shows the mobile keyboard through the web text bridge.
+- When the focus owner has an editable `UiTextEdit`, `luna.ui` writes the platform's `TextInputRequest` (U0, shaped like winit 0.31's `ImeRequest`): enabled, purpose (normal, password, number, email, url, multiline, from `virtual_keyboard_type`), caret rectangle in physical pixels (updated when it moves), surrounding text. The same request shows the mobile keyboard through the web text bridge. U0 delivered it as `Services::request_ime(ImeRequest::{Enable { purpose, area }, Update { area }, Disable})` with `TextPurpose` (Godot's eight virtual keyboard types) and, separately, `show_virtual_keyboard(purpose)`; surrounding text is not passed yet.
 - Preedit is drawn inline at the caret (underlined, with the IME's cursor range), never inserted into the document; it is committed or dropped on blur and on click as Godot does (INV §5.1, `line_edit.cpp:124-147`).
-- Clipboard reads are asynchronous on both targets: a paste action issues a read and the text is inserted when it arrives (same frame natively, the browser `paste` event carries it on the web). Copy and cut write synchronously (inside the browser's `copy` / `cut` events on the web, U0). Middle-click pastes the Linux primary selection.
+- Clipboard reads are asynchronous on both targets: a paste action issues a read and the text is inserted when it arrives (same frame natively, the browser `paste` event carries it on the web). Copy and cut write synchronously (inside the browser's `copy` / `cut` events on the web, U0). Middle-click pastes the Linux primary selection. As delivered by U0, `Services::clipboard()` is synchronous on both targets: natively a live arboard read; on the web a cache that the `paste` event fills before the frame handling Ctrl/Cmd+V runs, so a key paste sees the new text; `refresh_clipboard()` re-reads it asynchronously for menu pastes. Web copies are written with `navigator.clipboard.writeText` right after the frame (Chrome and Firefox allow it within the key press's user activation; Safari, which only allows writes inside the `copy` event, is not covered yet).
 
 ## 6. Overlays
 
@@ -522,7 +522,7 @@ UI blends in sRGB-encoded space, like Godot without HDR 2D and like every UI des
 | Part | Change |
 |---|---|
 | `tonemap` | writes encoded values into `output: Rgba8Unorm` (encode in the shader) instead of `Rgba8UnormSrgb` |
-| debug overlay | blends in encoded space (tests keep their tolerances) |
+| debug overlay | blends in encoded space: colours interpolate and shade linearly, the fragment shader encodes (tests keep their tolerances) |
 | `present` | sRGB surface: decode in the shader (the hardware re-encodes); non-sRGB surface: plain copy (today's rule inverted) |
 | `render.screenshot`, `read_frame` | bytes unchanged in meaning (encoded RGBA8) |
 | `ui` pass | `Load` on `output`, blends directly; theme colours are already encoded |
@@ -547,8 +547,8 @@ Layout in logical units; `UiRoot.scale` = platform scale factor (watched for cha
 
 | Where | Addition | Why |
 |---|---|---|
-| `luna-rhi` | `BlendMode::Subtract` (reverse subtract), `BlendMode::Multiply` (dst colour, zero), `BlendMode::Constant` (constant, one minus src colour) + `Command::SetBlendConstant([f32; 4])` | Godot canvas blend modes; LCD text |
-| `luna-rhi` | `Command::CopyTextureToTexture` (WebGPU `copyTextureToTexture`, `vkCmdCopyImage2`) | render-target textures on the portable material path |
+| `luna-rhi` | `BlendMode::Subtract` (reverse subtract, factors one / one, colour and alpha: premultiplied source), `BlendMode::Multiply` (dst colour, zero; alpha dst alpha, zero), `BlendMode::Constant` (constant, one minus src colour; alpha one, one minus src alpha) + `Command::SetBlendConstant([f32; 4])` (render passes only; the constant is zero at the start of every render pass) | Godot canvas blend modes; LCD text |
+| `luna-rhi` | `Command::CopyTextureToTexture { src: TextureRegion, dst: TextureRegion }` (equal sizes, same format, outside passes; WebGPU `copyTextureToTexture`, `vkCmdCopyImage2`) | render-target textures on the portable material path |
 | `luna-renderer` | encoded output, present decode, `RenderUi` + `ui` passes, render-target material textures | §9.6, §9.7 |
 | not needed | scissor / viewport commands, stencil, MSAA, dual-source blending | clipping is in the shader, AA is analytic; Godot's `msaa_2d` is replaced by analytic AA (recorded deviation) |
 

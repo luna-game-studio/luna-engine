@@ -1,0 +1,365 @@
+//! Platform services (`luna.platform`): clipboard, cursor, IME, virtual keyboard, input actions,
+//! simulated input and a headless frame step.
+
+use std::ffi::c_char;
+use std::time::Duration;
+
+use luna::luna_platform::{
+    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, Input, Instant, TextPurpose, Time,
+};
+use luna::{Actions, PlatformModule, Services};
+
+use crate::*;
+
+/// Cursor shapes for `luna_cursor_set_shape`, in Godot's order.
+pub const LUNA_CURSOR_ARROW: u32 = 0;
+pub const LUNA_CURSOR_IBEAM: u32 = 1;
+pub const LUNA_CURSOR_POINTING_HAND: u32 = 2;
+pub const LUNA_CURSOR_CROSS: u32 = 3;
+pub const LUNA_CURSOR_WAIT: u32 = 4;
+pub const LUNA_CURSOR_BUSY: u32 = 5;
+pub const LUNA_CURSOR_DRAG: u32 = 6;
+pub const LUNA_CURSOR_CAN_DROP: u32 = 7;
+pub const LUNA_CURSOR_FORBIDDEN: u32 = 8;
+pub const LUNA_CURSOR_VSIZE: u32 = 9;
+pub const LUNA_CURSOR_HSIZE: u32 = 10;
+pub const LUNA_CURSOR_BDIAGSIZE: u32 = 11;
+pub const LUNA_CURSOR_FDIAGSIZE: u32 = 12;
+pub const LUNA_CURSOR_MOVE: u32 = 13;
+pub const LUNA_CURSOR_VSPLIT: u32 = 14;
+pub const LUNA_CURSOR_HSPLIT: u32 = 15;
+pub const LUNA_CURSOR_HELP: u32 = 16;
+
+/// What a text field expects, for the IME and the virtual keyboard.
+pub const LUNA_TEXT_PURPOSE_TEXT: u32 = 0;
+pub const LUNA_TEXT_PURPOSE_MULTILINE: u32 = 1;
+pub const LUNA_TEXT_PURPOSE_NUMBER: u32 = 2;
+pub const LUNA_TEXT_PURPOSE_DECIMAL: u32 = 3;
+pub const LUNA_TEXT_PURPOSE_PHONE: u32 = 4;
+pub const LUNA_TEXT_PURPOSE_EMAIL: u32 = 5;
+pub const LUNA_TEXT_PURPOSE_PASSWORD: u32 = 6;
+pub const LUNA_TEXT_PURPOSE_URL: u32 = 7;
+
+/// A rectangle in physical pixels from the window's top-left corner.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LunaRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// An input action this frame; flags are 0 or 1, `strength` from 0 to 1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LunaActionState {
+    pub pressed: u32,
+    pub just_pressed: u32,
+    pub just_released: u32,
+    pub strength: f32,
+}
+
+fn services(app: &mut luna_app::App) -> Res<Services> {
+    match app.world.resource::<Services>() {
+        Some(s) => Ok(s.clone()),
+        None => err(LUNA_ERR_FAILED, "luna.platform is not added"),
+    }
+}
+
+fn purpose(p: u32) -> Res<TextPurpose> {
+    match TextPurpose::ALL.get(p as usize) {
+        Some(p) => Ok(*p),
+        None => err(
+            LUNA_ERR_INVALID,
+            format!("{p} is not a LUNA_TEXT_PURPOSE_*"),
+        ),
+    }
+}
+
+fn area(rect: *const LunaRect) -> Res<ImeArea> {
+    // SAFETY: the caller passes a valid pointer or null.
+    let Some(r) = (unsafe { rect.as_ref() }) else {
+        return err(LUNA_ERR_NULL, "`area` is null");
+    };
+    Ok(ImeArea {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+    })
+}
+
+/// Adds the `luna.platform` module (or re-enables it): platform capabilities, in-memory services
+/// and the `ui_*` input actions.
+///
+/// # Safety
+/// `app` must be a live App.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_platform_add_module(app: *mut LunaApp) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        if app.module("luna.platform").is_some() {
+            return Ok(app.enable_module("luna.platform")?);
+        }
+        Ok(app.add_module(PlatformModule)?)
+    })
+}
+
+/// Runs one frame `dt` seconds after the last without a window: applies simulated input,
+/// updates the input actions, advances the frame clock and runs the schedule.
+///
+/// # Safety
+/// `app` must be a live App.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_platform_step(app: *mut LunaApp, dt: f32) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        if !(dt.is_finite() && dt >= 0.0) {
+            return err(LUNA_ERR_INVALID, "`dt` must be a non-negative number");
+        }
+        let mut input = app.world.resource::<Input>().cloned().unwrap_or_default();
+        input.end_frame();
+        let mut time = app
+            .world
+            .resource::<Time>()
+            .copied()
+            .unwrap_or_else(|| Time::new(Instant::now()));
+        time.delta = Duration::from_secs_f32(dt);
+        time.elapsed += time.delta;
+        time.frame += 1;
+        luna::step(app, &mut input, &time);
+        Ok(())
+    })
+}
+
+/// Writes the clipboard's text (`primary` 1: the Linux primary selection) to `out`.
+///
+/// # Safety
+/// `app` must be a live App and `out` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_clipboard_get(
+    app: *mut LunaApp,
+    primary: u32,
+    out: *mut LunaBuf,
+) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let text = if primary != 0 {
+            services.primary()
+        } else {
+            services.clipboard()
+        };
+        put_buf(out, text)
+    })
+}
+
+/// Puts UTF-8 text on the clipboard (`primary` 1: the Linux primary selection).
+///
+/// # Safety
+/// `app` must be a live App; `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_clipboard_set(
+    app: *mut LunaApp,
+    primary: u32,
+    text: *const c_char,
+    len: usize,
+) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let text = self::text(text, len, "text")?;
+        if primary != 0 {
+            services.set_primary(text);
+        } else {
+            services.set_clipboard(text);
+        }
+        Ok(())
+    })
+}
+
+/// Shows a `LUNA_CURSOR_*` shape over the window.
+///
+/// # Safety
+/// `app` must be a live App.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_cursor_set_shape(app: *mut LunaApp, shape: u32) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let Some(shape) = CursorShape::ALL.get(shape as usize) else {
+            return err(LUNA_ERR_INVALID, format!("{shape} is not a LUNA_CURSOR_*"));
+        };
+        services
+            .set_cursor(Cursor::Shape(*shape))
+            .or_else(|e| err(LUNA_ERR_INVALID, e))
+    })
+}
+
+/// Shows a `width` x `height` RGBA8 picture as the cursor, pointing with pixel
+/// (`hotspot_x`, `hotspot_y`).
+///
+/// # Safety
+/// `app` must be a live App; `rgba` must point to `width * height * 4` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_cursor_set_image(
+    app: *mut LunaApp,
+    rgba: *const u8,
+    width: u32,
+    height: u32,
+    hotspot_x: u32,
+    hotspot_y: u32,
+) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let size = |v: u32| u16::try_from(v).or_else(|_| err(LUNA_ERR_INVALID, "cursor too large"));
+        let (w, h) = (size(width)?, size(height)?);
+        let rgba = bytes(rgba, w as usize * h as usize * 4, "rgba")?.to_vec();
+        let image = CursorImage {
+            width: w,
+            height: h,
+            rgba,
+            hotspot: (size(hotspot_x)?, size(hotspot_y)?),
+        };
+        services
+            .set_cursor(Cursor::Image(image))
+            .or_else(|e| err(LUNA_ERR_INVALID, e))
+    })
+}
+
+/// A text field took focus: turns the IME on for a `LUNA_TEXT_PURPOSE_*` with the caret at `area`.
+///
+/// # Safety
+/// `app` must be a live App and `area` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_ime_enable(
+    app: *mut LunaApp,
+    purpose: u32,
+    area: *const LunaRect,
+) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let request = ImeRequest::Enable {
+            purpose: self::purpose(purpose)?,
+            area: self::area(area)?,
+        };
+        services.request_ime(request);
+        Ok(())
+    })
+}
+
+/// The caret moved to `area`. Fails while the IME is off.
+///
+/// # Safety
+/// `app` must be a live App and `area` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_ime_update(app: *mut LunaApp, area: *const LunaRect) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let area = self::area(area)?;
+        match services.request_ime(ImeRequest::Update { area }) {
+            true => Ok(()),
+            false => err(LUNA_ERR_FAILED, "the IME is not enabled"),
+        }
+    })
+}
+
+/// The text field lost focus: turns the IME off.
+///
+/// # Safety
+/// `app` must be a live App.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_ime_disable(app: *mut LunaApp) -> LunaStatus {
+    guard(|| {
+        services(self::app(app)?)?.request_ime(ImeRequest::Disable);
+        Ok(())
+    })
+}
+
+/// Shows the on-screen keyboard for a `LUNA_TEXT_PURPOSE_*` (mobile browsers; elsewhere nothing).
+///
+/// # Safety
+/// `app` must be a live App.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_virtual_keyboard_show(app: *mut LunaApp, purpose: u32) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        services.show_virtual_keyboard(self::purpose(purpose)?);
+        Ok(())
+    })
+}
+
+/// Hides the on-screen keyboard.
+///
+/// # Safety
+/// `app` must be a live App.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_virtual_keyboard_hide(app: *mut LunaApp) -> LunaStatus {
+    guard(|| {
+        services(self::app(app)?)?.hide_virtual_keyboard();
+        Ok(())
+    })
+}
+
+/// Queues input events for the next frame; `json` is `{"events": [...]}` as for the
+/// `platform.input.simulate` capability.
+///
+/// # Safety
+/// `app` must be a live App; `json` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_input_simulate(
+    app: *mut LunaApp,
+    json: *const c_char,
+    len: usize,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        services(app)?;
+        app.invoke("platform.input.simulate", json_arg(json, len, "json")?)?;
+        Ok(())
+    })
+}
+
+/// Adds, replaces or removes input actions; `json` is the `platform.actions.set` argument object.
+///
+/// # Safety
+/// `app` must be a live App; `json` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_actions_set(
+    app: *mut LunaApp,
+    json: *const c_char,
+    len: usize,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        services(app)?;
+        app.invoke("platform.actions.set", json_arg(json, len, "json")?)?;
+        Ok(())
+    })
+}
+
+/// Writes the state of the named input action this frame to `out` (all zero for unknown names).
+///
+/// # Safety
+/// `app` must be a live App; `name` must point to `len` bytes; `out` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_action_state(
+    app: *mut LunaApp,
+    name: *const c_char,
+    len: usize,
+    out: *mut LunaActionState,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        let name = text(name, len, "name")?;
+        let Some(actions) = app.world.resource::<Actions>() else {
+            return err(LUNA_ERR_FAILED, "luna.platform is not added");
+        };
+        let s = actions.state(name);
+        let state = LunaActionState {
+            pressed: s.pressed.into(),
+            just_pressed: s.just_pressed.into(),
+            just_released: s.just_released.into(),
+            strength: s.strength,
+        };
+        put(out, state, "out")
+    })
+}

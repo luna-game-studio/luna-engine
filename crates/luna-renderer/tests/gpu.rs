@@ -1343,6 +1343,27 @@ fn debug_lines_and_text_draw_over_the_sky() {
     }
 }
 
+#[test]
+fn a_half_transparent_debug_quad_blends_with_the_sky_in_srgb_encoded_values() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(sky) = sky_with_debug(backend, |_| {}) else {
+            continue;
+        };
+        let sky = center(&sky);
+        let veiled = sky_with_debug(backend, |d| quad(d, 0.0, 3.0, [0, 0, 0, 128], false)).unwrap();
+        let got = center(&veiled);
+        // Each encoded sky channel halved; halving linear values would land tens of levels
+        // brighter.
+        let want = [0, 1, 2].map(|i| (sky[i] as f32 * 127.0 / 255.0).round() as u8);
+        println!("{backend:?}: sky {sky:?}, veiled {got:?}, want {want:?}");
+        assert!(
+            got[..3].iter().zip(&want).all(|(g, w)| g.abs_diff(*w) <= 1),
+            "{backend:?}: {got:?}, want {want:?}"
+        );
+    }
+}
+
 /// The lit sphere of `scene` (on the bindless path when the device has it) with a vertical
 /// strand of 8 segments from y = -2 to 2 through the view's center at depth `z`, 0.3 m wide,
 /// read from GPU buffers.

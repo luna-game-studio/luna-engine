@@ -11,7 +11,7 @@ pub use luna_app::{
     Plugin,
 };
 pub use luna_ecs::{Commands, Component, Entity, QueryState, Schedule, Stage, World, component};
-pub use luna_platform::{Input, KeyCode, MouseButton, Time, Window};
+pub use luna_platform::{Actions, Input, InputEvent, KeyCode, MouseButton, Services, Time, Window};
 pub use {luna_agent_link, luna_app, luna_ecs, luna_platform, luna_renderer};
 
 /// Insert this resource to stop the platform loop after the current frame.
@@ -20,9 +20,18 @@ pub struct AppExit;
 /// The window the App renders to, published as a World resource.
 pub struct MainWindow(pub Arc<Window>);
 
-/// Runs one frame: publishes `Input` and `Time` as resources, runs the schedule and serves
-/// pending agent requests. Returns false once a system requested exit.
-pub fn step(app: &mut App, input: &Input, time: &Time) -> bool {
+/// Runs one frame: applies input queued through [`Services`] (agents' simulated input) to
+/// `input`, updates the [`Actions`] resource, publishes `Input` and `Time` as resources, runs the
+/// schedule and serves pending agent requests. Returns false once a system requested exit.
+pub fn step(app: &mut App, input: &mut Input, time: &Time) -> bool {
+    if let Some(services) = app.world.resource::<Services>() {
+        for event in services.take_input() {
+            input.apply(event);
+        }
+    }
+    if let Some(actions) = app.world.resource_mut::<Actions>() {
+        actions.update(input);
+    }
     app.world.insert_resource(input.clone());
     app.world.insert_resource(*time);
     app.update();
@@ -41,11 +50,12 @@ impl luna_platform::PlatformApp for Runner {
             .world
             .insert_resource(luna_renderer::RenderWindow(window.clone()));
         self.app.world.insert_resource(MainWindow(window));
+        self.app.world.insert_resource(platform.services().clone());
     }
 
     fn frame(&mut self, platform: &mut luna_platform::Platform) {
-        let (input, time) = (platform.input().clone(), *platform.time());
-        if !step(&mut self.app, &input, &time) {
+        let time = *platform.time();
+        if !step(&mut self.app, platform.input_mut(), &time) {
             platform.exit();
         }
     }
