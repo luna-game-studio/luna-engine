@@ -315,7 +315,8 @@ impl ShapedText {
             }
             lines.push(range.end);
         }
-        lines.chunks(2).map(|p| p[0]..p[1]).collect()
+        // End trimming can pass the start of a line of only breaks: that line is empty.
+        lines.chunks(2).map(|p| p[0]..p[1].max(p[0])).collect()
     }
 }
 

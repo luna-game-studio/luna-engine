@@ -113,8 +113,9 @@ fuzz_target!(|data: &[u8]| {
     let ranges = shaped.line_breaks(db, &[width, width / 2.0], layout.breaks);
     let mut end = 0;
     for r in &ranges {
-        assert!(r.start <= r.end && r.end <= len, "{ranges:?}");
-        assert!(r.start >= end, "{ranges:?}");
+        let why = format!("{ranges:?} {:?} {width} {:?}", p.text(), layout.breaks);
+        assert!(r.start <= r.end && r.end <= len, "{why}");
+        assert!(r.start >= end, "{why}");
         end = r.end;
     }
     let lines = shaped.layout(db, &layout);

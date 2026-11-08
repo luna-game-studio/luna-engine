@@ -108,3 +108,20 @@ fn line_breaking() {
     let lines = s.line_breaks(&db, &[43.0], flags);
     assert_eq!(pairs(&lines), [0, 4, 4, 5, 5, 9]);
 }
+
+#[wasm_bindgen_test(unsupported = test)]
+fn lines_trimmed_to_nothing_are_empty_not_reversed() {
+    let (db, font) = stack(&[INTER]);
+    let text = "iaib\u{301}a\u{2028}\u{ad}\u{2028}\u{2028}😀\u{2028}\u{2028}\u{ad}\u{2028}ـa";
+    let flags = BreakFlags::MANDATORY
+        | BreakFlags::WORD_BOUND
+        | BreakFlags::GRAPHEME_BOUND
+        | BreakFlags::ADAPTIVE
+        | BreakFlags::TRIM_END_EDGE_SPACES;
+    let lines = shaped(&db, font, text).line_breaks(&db, &[16.0, 8.0], flags);
+    let mut end = 0;
+    for line in &lines {
+        assert!(line.start <= line.end && line.start >= end, "{lines:?}");
+        end = line.end;
+    }
+}
