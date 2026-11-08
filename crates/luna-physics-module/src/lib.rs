@@ -1673,10 +1673,17 @@ pub fn sync_out(world: &mut World) {
     let write = |world: &mut World, physics: &mut Physics, id: BodyId| {
         columns.write(world, physics, id, &moved, &spun);
     };
-    // Bodies awake after the last sync-out and asleep now get their resting pose once.
+    // Bodies awake after the last sync-out and asleep now get their resting pose once. A bit per
+    // body slot finds them without visiting the bodies themselves.
+    let mut active = vec![0u64; (physics.world.max_bodies() as usize).div_ceil(64)];
+    for id in physics.world.active_bodies() {
+        let i = id.index() as usize;
+        active[i / 64] |= 1 << (i % 64);
+    }
     let mut ids = std::mem::take(&mut physics.awake);
     for &id in &ids {
-        if physics.world.body(id).is_some_and(|b| !b.is_active()) {
+        let i = id.index() as usize;
+        if active[i / 64] & (1 << (i % 64)) == 0 {
             write(world, &mut physics, id);
         }
     }
