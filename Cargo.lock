@@ -1792,11 +1792,18 @@ dependencies = [
 [[package]]
 name = "luna-abi"
 version = "0.1.0"
+dependencies = [
+ "luna-agent-link",
+ "luna-app",
+ "luna-capi",
+ "serde_json",
+]
 
 [[package]]
 name = "luna-agent-link"
 version = "0.1.0"
 dependencies = [
+ "luna-abi",
  "luna-app",
  "luna-ecs",
  "luna-mcp",
@@ -1826,6 +1833,7 @@ dependencies = [
  "cbindgen",
  "luna",
  "luna-abi",
+ "luna-agent-link",
  "luna-app",
  "luna-ecs",
  "luna-physics-module",
@@ -1865,6 +1873,7 @@ name = "luna-mcp"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "luna-app",
  "rmcp",
  "serde",
  "serde_json",

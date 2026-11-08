@@ -401,7 +401,15 @@ impl App {
                 suggestions: self.capabilities.closest(id, 3),
             });
         };
+        // One tick for every write of the invocation, unless it runs inside a system's run.
+        let outer = self.world.in_run();
+        if !outer {
+            self.world.begin_run();
+        }
         let r = handler(self, args);
+        if !outer {
+            self.world.end_run();
+        }
         self.unload_faulted();
         r
     }

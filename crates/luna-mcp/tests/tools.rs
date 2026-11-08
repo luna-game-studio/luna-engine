@@ -109,6 +109,21 @@ async fn search_with_an_engine_finds_capabilities() {
 }
 
 #[tokio::test]
+async fn search_by_module_name_finds_that_modules_capabilities() {
+    let (b, _engine) = bridge_with_engine().await;
+    let r = b
+        .call(
+            "luna_search",
+            json!({"query": "view", "module": "luna.renderer"}),
+        )
+        .await
+        .unwrap();
+    let s = r.structured_content.unwrap();
+    assert_eq!(s["hits"][0]["id"], "render.set_debug_view");
+    assert_eq!(s["total"], 1);
+}
+
+#[tokio::test]
 async fn bad_search_arguments_are_reported_to_the_agent() {
     let r = bridge()
         .await
@@ -131,6 +146,18 @@ async fn describe_returns_the_full_capability_contract() {
     assert_eq!(s["effects"], "mutating");
     assert_eq!(s["input_schema"]["required"], json!(["components"]));
     assert_eq!(s["examples"][0]["note"], "spawn at origin");
+    assert_eq!(s["module"], "luna.core");
+}
+
+#[tokio::test]
+async fn describe_of_a_former_id_returns_the_renamed_capability() {
+    let (b, _engine) = bridge_with_engine().await;
+    let r = b
+        .call("luna_describe", json!({"id": "ecs.create_entity"}))
+        .await
+        .unwrap();
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(r.structured_content.unwrap()["id"], "ecs.spawn");
 }
 
 #[tokio::test]

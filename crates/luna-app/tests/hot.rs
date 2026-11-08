@@ -154,6 +154,33 @@ fn a_file_that_is_not_a_hot_module_fails_to_load_and_is_not_registered() {
     assert_eq!(app.module_state("junk"), None);
 }
 
+/// A wasm module built for ABI 1: it imports `luna_host_v1.log` and its `luna_module_abi`
+/// returns 1.
+const ABI_1_WASM: &[u8] = &[
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic, version
+    0x01, 0x0b, 0x02, 0x60, 0x03, 0x7f, 0x7f, 0x7f, 0x00, 0x60, 0x00, 0x01, 0x7f, // types
+    0x02, 0x14, 0x01, 0x0c, b'l', b'u', b'n', b'a', b'_', b'h', b'o', b's', b't', b'_', b'v', b'1',
+    0x03, b'l', b'o', b'g', 0x00, 0x00, // import luna_host_v1.log
+    0x03, 0x02, 0x01, 0x01, // one function of type 1
+    0x07, 0x13, 0x01, 0x0f, b'l', b'u', b'n', b'a', b'_', b'm', b'o', b'd', b'u', b'l', b'e', b'_',
+    b'a', b'b', b'i', 0x00, 0x01, // export luna_module_abi
+    0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x01, 0x0b, // returns 1
+];
+
+#[test]
+fn a_wasm_module_built_for_abi_1_is_rejected_with_a_message_naming_its_version() {
+    let mut app = App::new();
+    let err = app
+        .load_hot_module_wasm("old", ABI_1_WASM.to_vec())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("built for hot module ABI 1, the engine speaks 2"),
+        "{err}"
+    );
+    assert_eq!(app.module_state("old"), None);
+}
+
 #[test]
 fn a_native_hot_module_registers_a_system_that_runs_on_update() {
     let path = install("native_update", Target::Native, "");

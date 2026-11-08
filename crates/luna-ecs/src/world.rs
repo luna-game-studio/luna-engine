@@ -17,7 +17,10 @@ pub struct World {
     pub(crate) tables: Vec<Table>,
     table_by_ids: HashMap<Box<[ComponentId]>, u32>,
     resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
-    change_tick: u32,
+    /// Ticks taken since the World was made; rows store the low 32 bits.
+    ticks: u64,
+    /// Inside a run every write takes the run's tick; outside, each write takes its own.
+    in_run: bool,
     /// Per component id: the log of entities that changed it, while someone tracks it.
     change_logs: Vec<Option<ChangeLog>>,
     blob_names: Vec<String>,
@@ -35,11 +38,31 @@ type HeldBlob = (BlobId, Box<[u8]>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlobId(pub u32);
 
+/// What happened to a component or blob of an entity, as recorded in its change log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    /// Added to the entity (spawn or insert of a component it did not have, first blob set).
+    Inserted,
+    /// Overwritten or written in place.
+    Written,
+    /// Removed from a live entity.
+    Removed,
+    /// Its entity was despawned.
+    Despawned,
+}
+
+/// Row ticks older than this many ticks are clamped to it, so comparisons stay right.
+pub(crate) const MAX_TICK_AGE: u32 = 1 << 30;
+/// How often old row ticks are clamped.
+const CLAMP_EVERY: u64 = 1 << 20;
+
 /// Entities whose component was inserted, written or removed, oldest first.
 struct ChangeLog {
     /// Position of `entities[0]` in the whole log since tracking started.
     start: u64,
     entities: Vec<Entity>,
+    /// The kind of each entry of `entities`.
+    kinds: Vec<ChangeKind>,
     /// Length at which the oldest entries are dropped.
     limit: usize,
 }
@@ -66,6 +89,7 @@ impl ChangeLog {
         ChangeLog {
             start: 0,
             entities: Vec::new(),
+            kinds: Vec::new(),
             limit: MIN_LOG_LIMIT,
         }
     }
@@ -75,8 +99,9 @@ impl ChangeLog {
     }
 
     /// Appends `e`, dropping the older half of the log once it outgrows its limit.
-    fn push(&mut self, e: Entity, entity_count: impl FnOnce() -> usize) {
+    fn push(&mut self, e: Entity, kind: ChangeKind, entity_count: impl FnOnce() -> usize) {
         self.entities.push(e);
+        self.kinds.push(kind);
         if self.entities.len() <= self.limit {
             return;
         }
@@ -84,6 +109,7 @@ impl ChangeLog {
         if self.entities.len() > self.limit {
             let dropped = self.entities.len() - self.limit / 2;
             self.entities.drain(..dropped);
+            self.kinds.drain(..dropped);
             self.start += dropped as u64;
         }
     }
@@ -141,7 +167,8 @@ impl World {
             tables: Vec::new(),
             table_by_ids: HashMap::new(),
             resources: HashMap::new(),
-            change_tick: 0,
+            ticks: 0,
+            in_run: false,
             change_logs: Vec::new(),
             blob_names: Vec::new(),
             blob_by_name: HashMap::new(),
@@ -156,13 +183,84 @@ impl World {
     // ---- ticks ----
 
     pub fn change_tick(&self) -> u32 {
-        self.change_tick
+        self.ticks as u32
+    }
+
+    /// Ticks taken since the World was made; never wraps.
+    pub(crate) fn ticks(&self) -> u64 {
+        self.ticks
     }
 
     /// Advances and returns the world change tick.
     pub fn next_tick(&mut self) -> u32 {
-        self.change_tick = self.change_tick.wrapping_add(1);
-        self.change_tick
+        self.ticks += 1;
+        if self.ticks.is_multiple_of(CLAMP_EVERY) {
+            self.clamp_ticks();
+        }
+        self.ticks as u32
+    }
+
+    /// Advances the change tick by `n`, as `n` calls of [`World::next_tick`] would.
+    pub fn advance_ticks(&mut self, mut n: u64) {
+        while n > 0 {
+            let step = n.min(CLAMP_EVERY - self.ticks % CLAMP_EVERY);
+            self.ticks += step;
+            n -= step;
+            if self.ticks.is_multiple_of(CLAMP_EVERY) {
+                self.clamp_ticks();
+            }
+        }
+    }
+
+    /// Starts a run (a system, a capability invocation, a batch of host calls): advances the
+    /// tick once, and every write until [`World::end_run`] takes that tick.
+    pub fn begin_run(&mut self) -> u32 {
+        self.in_run = true;
+        self.next_tick()
+    }
+
+    /// Ends the run; each write after it takes a tick of its own.
+    pub fn end_run(&mut self) {
+        self.in_run = false;
+    }
+
+    pub fn in_run(&self) -> bool {
+        self.in_run
+    }
+
+    /// The tick a write takes now: the run's, or a fresh one outside a run.
+    pub(crate) fn write_tick(&mut self) -> u32 {
+        if self.in_run {
+            self.ticks as u32
+        } else {
+            self.next_tick()
+        }
+    }
+
+    /// Runs `f` as one run unless a run is going on already, so all its writes share a tick.
+    pub(crate) fn one_tick<R>(&mut self, f: impl FnOnce(&mut World) -> R) -> R {
+        if self.in_run {
+            return f(self);
+        }
+        self.begin_run();
+        let r = f(self);
+        self.end_run();
+        r
+    }
+
+    /// Moves row ticks older than `MAX_TICK_AGE` up to that age, so they never look newer
+    /// than a reader's last run after the 32-bit tick wraps.
+    fn clamp_ticks(&mut self) {
+        let now = self.ticks as u32;
+        for table in &mut self.tables {
+            for col in &mut table.columns {
+                for t in &mut col.ticks {
+                    if now.wrapping_sub(*t) > MAX_TICK_AGE {
+                        *t = now.wrapping_sub(MAX_TICK_AGE);
+                    }
+                }
+            }
+        }
     }
 
     // ---- components ----
@@ -252,7 +350,7 @@ impl World {
     }
 
     fn place_empty(&mut self, e: Entity) {
-        let tick = self.next_tick();
+        let tick = self.write_tick();
         let row = self.tables[0].push(e, tick) as u32;
         self.entities.set(e, Location { table: 0, row });
     }
@@ -270,19 +368,23 @@ impl World {
     }
 
     pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Entity {
-        let e = self.spawn_empty();
-        self.insert(e, bundle);
-        e
+        self.one_tick(|w| {
+            let e = w.spawn_empty();
+            w.insert(e, bundle);
+            e
+        })
     }
 
     /// Spawns an entity from raw component bytes; each slice must be exactly the component's size.
     pub fn spawn_raw(&mut self, parts: &[(ComponentId, &[u8])]) -> Result<Entity, EcsError> {
         self.check_raw(parts)?;
-        let e = self.spawn_empty();
         let ptrs: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_ptr())).collect();
-        // SAFETY: sizes checked above.
-        unsafe { self.insert_ptrs(e, &ptrs) };
-        Ok(e)
+        Ok(self.one_tick(|w| {
+            let e = w.spawn_empty();
+            // SAFETY: sizes checked above.
+            unsafe { w.insert_ptrs(e, &ptrs) };
+            e
+        }))
     }
 
     pub fn despawn(&mut self, e: Entity) -> bool {
@@ -291,12 +393,12 @@ impl World {
         };
         if !self.change_logs.is_empty() {
             for id in self.tables[loc.table as usize].ids.clone() {
-                self.log_change(id, e);
+                self.log_change(id, e, ChangeKind::Despawned);
             }
         }
         if let Some(blobs) = self.blobs.remove(&e) {
             for (id, _) in blobs {
-                self.log_blob_change(id, e);
+                self.log_blob_change(id, e, ChangeKind::Despawned);
             }
         }
         self.remove_row(loc);
@@ -363,10 +465,11 @@ impl World {
             return false;
         };
         let current = &self.tables[loc.table as usize].ids;
-        if parts
+        let new: Vec<bool> = parts
             .iter()
-            .any(|(id, _)| current.binary_search(id).is_err())
-        {
+            .map(|(id, _)| current.binary_search(id).is_err())
+            .collect();
+        if new.contains(&true) {
             let mut ids: Vec<_> = current
                 .iter()
                 .copied()
@@ -377,7 +480,7 @@ impl World {
             let target = self.table_for(&ids);
             loc = self.move_entity(e, loc, target);
         }
-        let tick = self.next_tick();
+        let tick = self.write_tick();
         let table = &mut self.tables[loc.table as usize];
         for &(id, src) in parts {
             let c = table.column_index(id).unwrap();
@@ -387,15 +490,20 @@ impl World {
             unsafe { std::ptr::copy_nonoverlapping(src, col.row_ptr_mut(loc.row as usize), size) };
             col.ticks[loc.row as usize] = tick;
         }
-        for &(id, _) in parts {
-            self.log_change(id, e);
+        for (&(id, _), new) in parts.iter().zip(new) {
+            let kind = if new {
+                ChangeKind::Inserted
+            } else {
+                ChangeKind::Written
+            };
+            self.log_change(id, e, kind);
         }
         true
     }
 
     /// Moves an entity's row to `target`, copying shared columns. New columns are zeroed.
     fn move_entity(&mut self, e: Entity, loc: Location, target: u32) -> Location {
-        let tick = self.change_tick;
+        let tick = self.ticks as u32;
         let (src, dst) = two_mut(&mut self.tables, loc.table as usize, target as usize);
         let row = dst.push(e, tick);
         for (i, id) in dst.ids.iter().enumerate() {
@@ -441,7 +549,7 @@ impl World {
         let ids: Vec<_> = ids.iter().copied().filter(|&c| c != id).collect();
         let target = self.table_for(&ids);
         self.move_entity(e, loc, target);
-        self.log_change(id, e);
+        self.log_change(id, e, ChangeKind::Removed);
         true
     }
 
@@ -463,13 +571,17 @@ impl World {
     /// Mutable pointer to a component's bytes; marks the component changed.
     pub fn get_raw_mut(&mut self, e: Entity, id: ComponentId) -> Option<*mut u8> {
         let loc = self.entities.location(e)?;
-        let tick = self.next_tick();
-        let table = &mut self.tables[loc.table as usize];
-        let c = table.column_index(id)?;
-        let col = &mut table.columns[c];
-        col.ticks[loc.row as usize] = tick;
-        let ptr = col.row_ptr_mut(loc.row as usize);
-        self.log_change(id, e);
+        let c = self.tables[loc.table as usize].column_index(id)?;
+        let tick = self.write_tick();
+        let col = &mut self.tables[loc.table as usize].columns[c];
+        let row = loc.row as usize;
+        // A row already stamped with this tick is in the log already.
+        let fresh = col.ticks[row] != tick;
+        col.ticks[row] = tick;
+        let ptr = col.row_ptr_mut(row);
+        if fresh {
+            self.log_change(id, e, ChangeKind::Written);
+        }
         Some(ptr)
     }
 
@@ -518,6 +630,26 @@ impl World {
     /// end. `None` when the log dropped entries the cursor had not read: the reader missed changes
     /// and must look at every entity again. A log keeps at least four entries per live entity.
     pub fn read_changes(&self, cursor: &mut ChangeCursor) -> Option<&[Entity]> {
+        let (log, from) = self.read_log(cursor)?;
+        Some(&log.entities[from..])
+    }
+
+    /// Like [`World::read_changes`], with the kind of each change.
+    pub fn read_change_kinds(
+        &self,
+        cursor: &mut ChangeCursor,
+    ) -> Option<impl ExactSizeIterator<Item = (Entity, ChangeKind)> + '_> {
+        let (log, from) = self.read_log(cursor)?;
+        Some(
+            log.entities[from..]
+                .iter()
+                .copied()
+                .zip(log.kinds[from..].iter().copied()),
+        )
+    }
+
+    /// The cursor's log and the index of its first unread entry; moves the cursor to the end.
+    fn read_log(&self, cursor: &mut ChangeCursor) -> Option<(&ChangeLog, usize)> {
         let log = match cursor.log {
             LogKey::Component(id) => self.change_logs.get(id.0 as usize),
             LogKey::Blob(id) => self.blob_logs.get(id.0 as usize),
@@ -527,42 +659,37 @@ impl World {
         let skipped = cursor.next < log.start;
         let from = (cursor.next.max(log.start) - log.start) as usize;
         cursor.next = end;
-        (!skipped).then(|| &log.entities[from.min(log.entities.len())..])
+        (!skipped).then_some((log, from.min(log.entities.len())))
+    }
+
+    pub(crate) fn is_tracked(&self, id: ComponentId) -> bool {
+        matches!(self.change_logs.get(id.0 as usize), Some(Some(_)))
     }
 
     /// Appends `e` to the change log of `id` if it is tracked.
-    pub(crate) fn log_change(&mut self, id: ComponentId, e: Entity) {
+    pub(crate) fn log_change(&mut self, id: ComponentId, e: Entity, kind: ChangeKind) {
         if let Some(Some(log)) = self.change_logs.get_mut(id.0 as usize) {
             let tables = &self.tables;
-            log.push(e, || tables.iter().map(Table::len).sum());
+            log.push(e, kind, || tables.iter().map(Table::len).sum());
         }
     }
 
-    fn log_blob_change(&mut self, id: BlobId, e: Entity) {
+    fn log_blob_change(&mut self, id: BlobId, e: Entity, kind: ChangeKind) {
         if let Some(Some(log)) = self.blob_logs.get_mut(id.0 as usize) {
             let tables = &self.tables;
-            log.push(e, || tables.iter().map(Table::len).sum());
+            log.push(e, kind, || tables.iter().map(Table::len).sum());
         }
     }
 
-    /// Logs the rows of `tables` whose `written` columns a query run stamped with `tick`.
-    pub(crate) fn log_stamped(&mut self, tables: &[u32], written: &[ComponentId], tick: u32) {
-        for &id in written {
-            if !matches!(self.change_logs.get(id.0 as usize), Some(Some(_))) {
-                continue;
-            }
-            let mut stamped = vec![];
-            for &t in tables {
-                let table = &self.tables[t as usize];
-                let ticks = &table.column(id).unwrap().ticks;
-                stamped.extend(
-                    (0..table.len())
-                        .filter(|&row| ticks[row] == tick)
-                        .map(|row| table.entities[row]),
-                );
-            }
-            for e in stamped {
-                self.log_change(id, e);
+    /// Logs the rows of table `t` that a query run marked as written in column `id`.
+    pub(crate) fn log_marked(&mut self, t: u32, id: ComponentId, rows: &[u32]) {
+        if let Some(Some(log)) = self.change_logs.get_mut(id.0 as usize) {
+            let tables = &self.tables;
+            let entities = &tables[t as usize].entities;
+            for &row in rows {
+                log.push(entities[row as usize], ChangeKind::Written, || {
+                    tables.iter().map(Table::len).sum()
+                });
             }
         }
     }
@@ -618,11 +745,17 @@ impl World {
         }
         let held = self.blobs.entry(e).or_default();
         let bytes = bytes.into();
-        match held.iter_mut().find(|(b, _)| *b == id) {
-            Some(slot) => slot.1 = bytes,
-            None => held.push((id, bytes)),
-        }
-        self.log_blob_change(id, e);
+        let kind = match held.iter_mut().find(|(b, _)| *b == id) {
+            Some(slot) => {
+                slot.1 = bytes;
+                ChangeKind::Written
+            }
+            None => {
+                held.push((id, bytes));
+                ChangeKind::Inserted
+            }
+        };
+        self.log_blob_change(id, e, kind);
         true
     }
 

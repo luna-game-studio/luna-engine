@@ -638,6 +638,10 @@ pub(crate) struct Gpu {
     prev_camera: Option<Entity>,
     prev_clip_from_world: Mat4,
     pub stats: FrameStats,
+    /// Cull counters on their way back from earlier frames, oldest first.
+    counter_reads: std::collections::VecDeque<PendingRead>,
+    /// The newest cull counters that arrived.
+    pub recent_counters: Option<GpuCounters>,
     max_clusters: u32,
     max_triangles: u32,
     /// The debug draw overlay, made on the first frame that draws something.
@@ -732,6 +736,8 @@ impl Gpu {
             prev_camera: None,
             prev_clip_from_world: Mat4::IDENTITY,
             stats: FrameStats::default(),
+            counter_reads: Default::default(),
+            recent_counters: None,
             // A visible cluster index must fit in 25 bits of the visibility buffer, below the
             // ids that mark no triangle and dynamic meshes.
             max_clusters: config.max_visible_clusters.clamp(1, (1 << 25) - 1),
@@ -1302,6 +1308,7 @@ impl Gpu {
         }
         let commands = list.commands.len() as u32;
         self.last_commands = list.commands;
+        self.read_counters_async();
         if let Some(o) = &mut self.output {
             o.written = true;
         }
@@ -1370,8 +1377,35 @@ impl Gpu {
         let bytes = self
             .device
             .read_buffer(self.buffers.counters.handle, 0, 128)?;
-        let c: [u32; 32] = bytemuck::pod_read_unaligned(&bytes);
-        Ok(GpuCounters {
+        Ok(self.parse_counters(&bytes))
+    }
+
+    /// Keeps `recent_counters` up to date without waiting: takes the reads that arrived and starts
+    /// one for the frame just submitted, with at most three in flight.
+    fn read_counters_async(&mut self) {
+        // The null backend runs no shaders, so its counters say nothing about visibility.
+        if self.device.capabilities().backend == BackendKind::Null {
+            return;
+        }
+        self.device.poll();
+        while let Some(result) = self.counter_reads.front().and_then(PendingRead::take) {
+            self.counter_reads.pop_front();
+            if let Ok(bytes) = result {
+                self.recent_counters = Some(self.parse_counters(&bytes));
+            }
+        }
+        if self.counter_reads.len() < 3
+            && let Ok(read) = self
+                .device
+                .read_buffer_async(self.buffers.counters.handle, 0, 128)
+        {
+            self.counter_reads.push_back(read);
+        }
+    }
+
+    fn parse_counters(&self, bytes: &[u8]) -> GpuCounters {
+        let c: [u32; 32] = bytemuck::pod_read_unaligned(bytes);
+        GpuCounters {
             visible_clusters: c[0].min(self.max_clusters),
             visible_triangles: c[2],
             dropped_clusters: c[3],
@@ -1382,7 +1416,7 @@ impl Gpu {
             tested_clusters: c[16],
             visible_instances: c[18],
             backfacing_clusters: c[21],
-        })
+        }
     }
 
     /// The last frame as tightly packed sRGB RGBA8 rows. Native only (blocking readback).

@@ -68,16 +68,20 @@ impl Schedule {
         self.systems.iter().map(|s| (s.stage, s.name.as_str()))
     }
 
+    /// Runs every system once; each system run takes one tick for all its writes.
     pub fn run(&mut self, world: &mut World) {
         let startup: Vec<System> = self
             .systems
             .extract_if(.., |s| s.stage == Stage::Startup)
             .collect();
         for mut s in startup {
+            world.begin_run();
             (s.run)(world);
         }
         for s in &mut self.systems {
+            world.begin_run();
             (s.run)(world);
         }
+        world.end_run();
     }
 }

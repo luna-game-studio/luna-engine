@@ -2,7 +2,7 @@
 
 Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetype.md`. Requirements R2.1–R2.4.
 
-> **Paradigm (R11).** This document describes the ECS as built. `docs/design/paradigm.md` sets its target: write marking and one tick per system (§7), symbols and singleton entities replacing typed resources (§5), the core hierarchy (§6), declared access, labels and the fixed-step group (§9), deterministic spawn ids and commands as data (§9.6), snapshots and migration by field name (§13.1, §10.7). Tickets R11-01, 06, 07, 09, 10, 13, 19, 44.
+> **Paradigm (R11).** This document describes the ECS as built. `docs/design/paradigm.md` sets its target: symbols and singleton entities replacing typed resources (§5), the core hierarchy (§6), declared access, labels and the fixed-step group (§9), deterministic spawn ids and commands as data (§9.6), snapshots and migration by field name (§13.1, §10.7). Write marking, run ticks and tick clamping (§7) are built (R11-01). Tickets 06, 07, 09, 10, 13, 19, 44.
 
 ## Entities
 
@@ -26,10 +26,13 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 
 ## Change ticks
 
-- The world has a `u32` change tick. Every query run and every direct write (`insert`, `get_mut`, raw writes) takes a fresh tick.
-- A query term with write access stamps the changed tick of every row it hands out (the closure might write through the reference, and C/script writes cannot be intercepted).
-- `Changed<T>` matches rows whose tick is newer than the query's last run, compared wrap-safely (`tick.wrapping_sub(last) as i32 > 0`). It still looks at every row of the matched tables.
-- **Change logs**, for readers whose work must follow the changes rather than the entity count: `World::track_changes(id) -> ChangeCursor` starts logging the entities whose component `id` is inserted, written (`get_mut`, raw writes, rows a query with write access handed out) or removed (`remove`, `despawn`); `World::read_changes(&mut cursor)` returns the entities logged since the cursor (in order, possibly repeated) and moves it to the end. The log of a component is shared by all its readers and keeps at least `max(4096, 4 x live entities)` entries: when it outgrows that it drops its older half, and a reader whose cursor fell behind gets `None` and must look at every entity once. Untracked components cost nothing. Query writes are logged after the run, from the rows whose tick is the run's own, so parallel runs need no synchronization.
+- The World counts ticks in a `u64`; rows store the low 32 bits (`World::change_tick`). Writes are stamped per **run**: `World::begin_run` advances the tick once and every write until `end_run` takes that tick. `Schedule::run` begins a run per system, `App::invoke` one per capability invocation (unless called inside a run), and `Commands::apply`, `spawn` and `spawn_raw` one each when called outside a run. Outside a run every other write (`insert`, `get_mut`, a query run, …) takes a tick of its own, so a C call takes one tick. A system writing 100k components by id takes one tick.
+- A typed write term `&mut T` hands out `Mut<'_, T>`: reading through it marks nothing; the first `DerefMut` stamps the row with the run's tick and, if the component's changes are tracked, records the row for its log. A closure binds it with `|(mut p, v)| p.x += v.x`.
+- Raw chunk runs (C, hot modules, scripts) choose per term: `Access::Write` stamps every row handed out (raw writes cannot be seen), `Access::WriteMarked` stamps only the rows the callback marks with `RawChunk::mark_changed(row)` or a nonzero byte in `RawChunk::marks` (one byte per row, null without such a term), read when the callback returns. A typed `for_each` over a dynamic query (`QueryState<()>`) hands out nothing and marks nothing.
+- `get_mut`, `get_raw_mut`, `insert`, `remove`, blob sets and despawns mark what they touch. A row already stamped with the current tick is not logged again, so writing a row twice in one run logs it once.
+- `Changed<T>` matches rows whose tick is newer than the query's last run, compared wrap-safely (`tick.wrapping_sub(last) as i32 > 0`). A query that never ran matches every row. Writes made later in the run in which a query last ran share that run's tick, so its next run does not see them (a system does not see its own writes after its query); writes of other systems, runs and code are seen. It still looks at every row of the matched tables.
+- **Tick clamping.** Every 2^20 ticks the World moves row ticks older than 2^30 to `now − 2^30`; a query whose last run is older than 2^30 compares against `now − 2^30`. A clamped row reads as unchanged for every reader, and `changed` stays right however far the tick wraps. `World::advance_ticks(n)` advances as `n` calls of `next_tick` would (tests force wraps with it).
+- **Change logs**, for readers whose work must follow the changes rather than the entity count: `World::track_changes(id) -> ChangeCursor` starts logging the entities whose component `id` is inserted, written (`get_mut`, raw writes, rows a query marked) or removed (`remove`, `despawn`); `World::read_changes(&mut cursor)` returns the entities logged since the cursor (in order, possibly repeated) and moves it to the end; `read_change_kinds` returns the same entries with their `ChangeKind` (`Inserted`, `Written`, `Removed`, `Despawned`). The log of a component is shared by all its readers and keeps at least `max(4096, 4 x live entities)` entries: when it outgrows that it drops its older half, and a reader whose cursor fell behind gets `None` and must look at every entity once. Untracked components cost nothing. A query run collects the rows it marked per row range and logs them after the run in range order, so parallel runs need no synchronization; a writing pass that writes nothing logs nothing.
 
 ## Blobs and event channels
 
@@ -38,10 +41,10 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 
 ## Queries
 
-- `QueryDesc { reads, writes, with, without, changed }` over `ComponentId` is the single query engine. A term may not be both read and written (`EcsError::AccessConflict` at build time).
-- Typed queries build a `QueryDesc` from a tuple of `&T`, `&mut T` and `Entity`, plus filters `.with::<T>()`, `.without::<T>()`, `.changed::<T>()`.
+- `QueryDesc { terms, with, without, changed }` over `ComponentId` is the single query engine; a term is `Entity`, `Read`, `Write` or `WriteMarked`. A term may not be both read and written (`EcsError::AccessConflict` at build time).
+- Typed queries build a `QueryDesc` from a tuple of `&T`, `&mut T` (handed out as `Mut<T>`) and `Entity`, plus filters `.with::<T>()`, `.without::<T>()`, `.changed::<T>()`.
 - `QueryState` caches matched tables and scans only tables created since its last run.
-- Iteration: `for_each`, `for_each_chunk` (whole column slices), `par_for_each`, `par_for_each_chunk`, and raw chunk variants that hand out `RawChunk { entities, columns: [*mut u8], len }` for the C ABI.
+- Iteration: `for_each`, `par_for_each`, `par_for_each_with_commands`, and raw chunk variants (`for_each_chunk_raw`, `par_for_each_chunk_raw`, `par_for_each_chunk_with_commands`) that hand out `RawChunk { entities, columns: [*mut u8], len, marks }` for the C ABI. The C API and hot modules expose `read` and `write` terms; `write_marked` is reachable from Rust only until the ABI adds it.
 
 ## Multithreading (R2.3)
 

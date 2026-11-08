@@ -1,4 +1,4 @@
-//! wasm hot modules run in wasmi. Host functions are imports from `luna_host_v1`; pointers are
+//! wasm hot modules run in wasmi. Host functions are imports from `luna_host_v2`; pointers are
 //! offsets into the module's memory, so chunk columns are copied in before `run_chunk` and
 //! written columns copied back after.
 
@@ -38,6 +38,18 @@ impl Instance {
         let engine = Engine::default();
         let module =
             Module::new(&engine, bytes).map_err(|e| format!("invalid wasm module: {e}"))?;
+        // A module built for another ABI imports another host module, so it could not link.
+        let imported_abi = module.imports().find_map(|i| {
+            let abi = i
+                .module()
+                .strip_prefix("luna_host_v")?
+                .parse::<u32>()
+                .ok()?;
+            (abi != luna_abi::ABI_VERSION).then_some(abi)
+        });
+        if let Some(abi) = imported_abi {
+            return Err(super::wrong_abi(abi));
+        }
         let mut linker = Linker::new(&engine);
         link(&mut linker).map_err(|e| e.to_string())?;
         let mut store = Store::new(&engine, State::default());
@@ -50,10 +62,7 @@ impl Instance {
             .and_then(|f| f.call(&mut store, ()))
             .map_err(missing(export::ABI))? as u32;
         if abi != luna_abi::ABI_VERSION {
-            return Err(format!(
-                "built for hot module ABI {abi}, the engine speaks {}",
-                luna_abi::ABI_VERSION
-            ));
+            return Err(super::wrong_abi(abi));
         }
         let funcs = Funcs {
             memory: inst
@@ -212,7 +221,7 @@ fn write(c: &mut Caller<State>, p: i32, bytes: &[u8]) -> i32 {
     };
     match f.memory.write(c.as_context_mut(), p as u32 as usize, bytes) {
         Ok(()) => status::OK,
-        Err(_) => status::INVALID_ARGS,
+        Err(_) => status::INVALID,
     }
 }
 
@@ -231,7 +240,7 @@ fn args<'x>(
     p: i32,
     len: i32,
 ) -> Result<(&'x mut Scope<'x, 'x>, Vec<u8>), i32> {
-    let bytes = read(c, p, len).ok_or(status::INVALID_ARGS)?;
+    let bytes = read(c, p, len).ok_or(status::INVALID)?;
     Ok((scope(c, h).ok_or(status::WRONG_PHASE)?, bytes))
 }
 
@@ -299,7 +308,7 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
             }
             match read(&c, data, total as i32) {
                 Some(data) => s.spawn(&ids, &data),
-                None => status::INVALID_ARGS,
+                None => status::INVALID,
             }
         },
     )?;
@@ -332,7 +341,7 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
             };
             match s.get(entity as u64, comp as u32).map(<[u8]>::to_vec) {
                 Ok(b) if b.len() == len as u32 as usize => write(&mut c, dst, &b),
-                Ok(_) => status::INVALID_ARGS,
+                Ok(_) => status::INVALID,
                 Err(e) => e,
             }
         },
@@ -387,7 +396,7 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
         "events_send",
         |c: Caller<State>, h: i64, ch: i32, rp: i32, rlen: i32, pp: i32, plen: i32| {
             let (Some(record), Some(payload)) = (read(&c, rp, rlen), read(&c, pp, plen)) else {
-                return status::INVALID_ARGS;
+                return status::INVALID;
             };
             scope(&c, h).map_or(status::WRONG_PHASE, |s| {
                 s.events_send(ch as u32, &record, &payload)
@@ -452,7 +461,7 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
 
 /// Copies `src` to module memory at `dst` if it fits in `cap`; returns its length either way.
 fn copy_out(c: &mut Caller<State>, src: &[u8], dst: i32, cap: i32) -> Result<i32, i32> {
-    let len = i32::try_from(src.len()).map_err(|_| status::FAILED)?;
+    let len = i32::try_from(src.len()).map_err(|_| status::LIMIT)?;
     if src.len() <= cap as u32 as usize {
         let s = write(c, dst, src);
         if s < 0 {
@@ -460,4 +469,96 @@ fn copy_out(c: &mut Caller<State>, src: &[u8], dst: i32, cap: i32) -> Result<i32
         }
     }
     Ok(len)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    fn leb(mut n: usize, out: &mut Vec<u8>) {
+        loop {
+            let byte = (n & 0x7f) as u8;
+            n >>= 7;
+            if n == 0 {
+                out.push(byte);
+                return;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
+    fn name(s: &str, out: &mut Vec<u8>) {
+        leb(s.len(), out);
+        out.extend_from_slice(s.as_bytes());
+    }
+
+    fn section(id: u8, body: Vec<u8>, out: &mut Vec<u8>) {
+        out.push(id);
+        leb(body.len(), out);
+        out.extend(body);
+    }
+
+    /// The wasm value type of a C type in `abi.json`: 64-bit integers are i64, everything else
+    /// (32-bit integers and pointers into module memory) is i32.
+    fn val(c: &str) -> u8 {
+        if c == "uint64_t" || c == "int64_t" {
+            0x7e
+        } else {
+            0x7f
+        }
+    }
+
+    /// A wasm module importing every host function of `abi.json` with its described signature.
+    fn importer(abi: &Value) -> Vec<u8> {
+        let host: Vec<&Value> = abi["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| {
+                f["surfaces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s == "host")
+            })
+            .collect();
+        let (mut types, mut imports) = (Vec::new(), Vec::new());
+        leb(host.len(), &mut types);
+        leb(host.len(), &mut imports);
+        for (i, f) in host.iter().enumerate() {
+            let params = f["params"].as_array().unwrap();
+            types.push(0x60);
+            leb(params.len(), &mut types);
+            types.extend(params.iter().map(|p| val(p["type"].as_str().unwrap())));
+            match f["result"].as_str().unwrap() {
+                "void" => types.push(0),
+                r => types.extend([1, val(r)]),
+            }
+            name(HOST, &mut imports);
+            name(f["name"].as_str().unwrap(), &mut imports);
+            imports.push(0x00);
+            leb(i, &mut imports);
+        }
+        let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+        section(1, types, &mut wasm);
+        section(2, imports, &mut wasm);
+        wasm
+    }
+
+    #[test]
+    fn the_linker_provides_every_host_function_of_the_abi_description_with_its_signature() {
+        let abi: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../luna-abi/abi.json"
+        )))
+        .unwrap();
+        let engine = Engine::default();
+        let module = Module::new(&engine, &importer(&abi)[..]).unwrap();
+        let mut linker = Linker::new(&engine);
+        link(&mut linker).unwrap();
+        let mut store = Store::new(&engine, State::default());
+        linker.instantiate_and_start(&mut store, &module).unwrap();
+    }
 }

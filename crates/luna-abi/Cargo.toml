@@ -3,3 +3,9 @@ name = "luna-abi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dev-dependencies]
+luna-agent-link = { path = "../luna-agent-link" }
+luna-app = { path = "../luna-app" }
+luna-capi = { path = "../luna-capi" }
+serde_json = "1"
