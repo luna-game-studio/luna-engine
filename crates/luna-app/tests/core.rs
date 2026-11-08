@@ -286,10 +286,10 @@ fn ecs_events_reads_a_channel_with_records_decoded_by_field() {
         })
         .unwrap();
     let from = app.world.spawn((Frozen {},));
-    for (value, payload) in [(0, &b""[..]), (1, &[0, 255][..]), (2, &b"two"[..])] {
+    for (value, payload) in [(0i32, &b""[..]), (1, &[0, 255][..]), (2, &b"two"[..])] {
         let record = [
             &from.to_bits().to_ne_bytes()[..],
-            &(value as i32).to_ne_bytes(),
+            &value.to_ne_bytes(),
             &[0; 4],
         ]
         .concat();

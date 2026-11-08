@@ -351,7 +351,9 @@ unsafe extern "C" fn host_register_channel(ctx: u64, p: *const u8, len: u32, out
 }
 
 unsafe extern "C" fn host_channel_id(run: u64, p: *const u8, len: u32, out: *mut u32) -> i32 {
-    with(run, |s| out_u32(s.channel_id(unsafe { bytes(p, len) }), out))
+    with(run, |s| {
+        out_u32(s.channel_id(unsafe { bytes(p, len) }), out)
+    })
 }
 
 unsafe extern "C" fn host_events_send(

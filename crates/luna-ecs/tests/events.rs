@@ -78,7 +78,11 @@ fn a_reader_gets_the_records_and_payloads_sent_after_its_cursor_in_order() {
     let e = world.spawn((Pos { x: 0.0 },));
     assert_eq!(send(&mut world, ch, e, 1, b""), 0);
     let mut cursor = world.channel_cursor(ch);
-    assert_eq!(read(&world, &mut cursor).unwrap(), vec![], "starts at the end");
+    assert_eq!(
+        read(&world, &mut cursor).unwrap(),
+        vec![],
+        "starts at the end"
+    );
 
     assert_eq!(send(&mut world, ch, e, 2, b"two"), 1);
     assert_eq!(send(&mut world, ch, e, 3, b""), 2);
@@ -110,7 +114,11 @@ fn a_reader_behind_the_record_bound_is_told_how_many_it_missed() {
         .iter()
         .map(|r| r.0)
         .collect();
-    assert_eq!(kept, vec![2, 3, 4, 5], "the cursor moved to the oldest record");
+    assert_eq!(
+        kept,
+        vec![2, 3, 4, 5],
+        "the cursor moved to the oldest record"
+    );
 }
 
 #[test]
@@ -125,10 +133,24 @@ fn the_payload_bound_drops_the_oldest_events_and_rejects_oversized_payloads() {
     assert_eq!(read(&world, &mut cursor), Err(Missed { lost: 2 }));
     assert_eq!(read(&world, &mut cursor).unwrap().len(), 2);
 
-    let big = world.send_event(ch, &bytes(&Hit { target: e, amount: 0, pad: 0 }), &[0; 11]);
-    assert!(matches!(big, Err(EcsError::PayloadTooLarge { .. })), "{big:?}");
+    let big = world.send_event(
+        ch,
+        &bytes(&Hit {
+            target: e,
+            amount: 0,
+            pad: 0,
+        }),
+        &[0; 11],
+    );
+    assert!(
+        matches!(big, Err(EcsError::PayloadTooLarge { .. })),
+        "{big:?}"
+    );
     let short = world.send_event(ch, &[0; 3], b"");
-    assert!(matches!(short, Err(EcsError::SizeMismatch { .. })), "{short:?}");
+    assert!(
+        matches!(short, Err(EcsError::SizeMismatch { .. })),
+        "{short:?}"
+    );
     let unknown = ChannelId(7);
     assert_eq!(
         world.send_event(unknown, &[0; 16], b""),

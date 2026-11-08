@@ -51,7 +51,9 @@ fn core_fixture() -> App {
             payload_bytes: 0,
         })
         .unwrap();
-    app.world.send_event(ch, &1.5f32.to_ne_bytes(), &[]).unwrap();
+    app.world
+        .send_event(ch, &1.5f32.to_ne_bytes(), &[])
+        .unwrap();
     app.add_module(Stub("luna.renderer")).unwrap();
     app
 }

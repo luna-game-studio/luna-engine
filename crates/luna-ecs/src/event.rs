@@ -37,11 +37,14 @@ pub struct Event<'a> {
     pub payload: &'a [u8],
 }
 
+type Bytes = Box<[u8]>;
+
 pub(crate) struct Channel {
     pub desc: ChannelDesc,
     /// Sequence number of `events[0]`.
     first: u64,
-    events: VecDeque<(Box<[u8]>, Box<[u8]>)>,
+    /// Record and payload of each kept event.
+    events: VecDeque<(Bytes, Bytes)>,
     payload_total: usize,
 }
 

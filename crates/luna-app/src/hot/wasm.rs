@@ -443,10 +443,8 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
         HOST,
         "blob_set",
         |c: Caller<State>, h: i64, entity: i64, blob: i32, p: i32, len: i32| {
-            args(&c, h, p, len).map_or_else(
-                |e| e,
-                |(s, b)| s.blob_set(entity as u64, blob as u32, &b),
-            )
+            args(&c, h, p, len)
+                .map_or_else(|e| e, |(s, b)| s.blob_set(entity as u64, blob as u32, &b))
         },
     )?;
     Ok(())

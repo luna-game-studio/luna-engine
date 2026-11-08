@@ -49,7 +49,9 @@ static STEPPED_ID: AtomicU32 = AtomicU32::new(0);
 /// The unsigned integer after `"key":` in compact JSON args.
 fn int_arg(args: &str, key: &str) -> Option<u64> {
     let rest = &args[args.find(&format!("\"{key}\":"))? + key.len() + 3..];
-    let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
     rest[..digits].parse().ok()
 }
 
@@ -162,7 +164,9 @@ impl HotModule for CounterModule {
             effects: "mutating",
             idempotent: true,
             input_schema: r#"{"type":"object","properties":{"entity":{"type":"integer","minimum":1},"label":{"type":"string"}},"required":["entity"]}"#,
-            output_schema: Some(r#"{"type":"object","properties":{"label":{"type":["string","null"]}}}"#),
+            output_schema: Some(
+                r#"{"type":"object","properties":{"label":{"type":["string","null"]}}}"#,
+            ),
             examples: &[(r#"{"entity":4294967296}"#, "read the label of entity 0")],
         };
         host.register_capability(&label.to_json(), LABEL_CAP)
@@ -175,15 +179,22 @@ impl HotModule for CounterModule {
             INCREMENT => {
                 let ch = STEPPED_ID.load(Ordering::Relaxed);
                 let entities = unsafe { chunk.column::<u64>(0) };
-                for (c, &e) in unsafe { chunk.column_mut::<Counter>(1) }.iter_mut().zip(entities) {
+                for (c, &e) in unsafe { chunk.column_mut::<Counter>(1) }
+                    .iter_mut()
+                    .zip(entities)
+                {
                     c.value = c.value.checked_add(STEP).expect("counter overflow");
+                    // The `wide` counter is u64; the event keeps the low 32 bits.
+                    #[allow(clippy::unnecessary_cast)]
                     let ev = Stepped {
                         counter: e,
                         value: c.value as u32,
                         _pad: 0,
                     };
                     // SAFETY: `Stepped` is a u64 and two u32, no padding.
-                    chunk.host.send_event(ch, unsafe { luna_abi::bytes_of(&ev) }, &[])?;
+                    chunk
+                        .host
+                        .send_event(ch, unsafe { luna_abi::bytes_of(&ev) }, &[])?;
                 }
             }
             SUM => {

@@ -188,9 +188,7 @@ fn events_and_blobs(test: &str, target: Target) {
     let record = [b.to_ne_bytes(), 99u64.to_ne_bytes()].concat();
     app.world.send_event(ch, &record, b"note").unwrap();
 
-    let ev = |seq: u64, counter: u64, value: u32, payload: &str| {
-        json!({ "seq": seq, "counter": counter, "value": value, "payload": payload })
-    };
+    let ev = |seq: u64, counter: u64, value: u32, payload: &str| json!({ "seq": seq, "counter": counter, "value": value, "payload": payload });
     assert_eq!(
         app.invoke("counter.events", json!({ "since": 0 })).unwrap(),
         json!({ "events": [ev(0, a, 1, ""), ev(1, b, 11, ""), ev(2, a, 2, ""), ev(3, b, 12, ""),
@@ -240,7 +238,9 @@ fn events_from_a_parallel_native_system_are_logged_in_row_order() {
         .world
         .read_events(&mut cursor)
         .unwrap()
-        .map(|ev| Entity::from_bits(u64::from_ne_bytes(ev.record[..8].try_into().unwrap())).unwrap())
+        .map(|ev| {
+            Entity::from_bits(u64::from_ne_bytes(ev.record[..8].try_into().unwrap())).unwrap()
+        })
         .collect();
     assert_eq!(logged, counters);
 }

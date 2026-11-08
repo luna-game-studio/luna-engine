@@ -130,8 +130,7 @@ pub struct LunaHostV1 {
         out_next: *mut u64,
     ) -> i32,
     /// Load and invoke. Registers a blob name, or finds it.
-    pub blob_id:
-        unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
+    pub blob_id: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
     /// Invoke only. Returns the length of the entity's blob and copies it to `dst` if it fits in
     /// `cap`; `NOT_FOUND` if the entity holds no such blob.
     pub blob_get:

@@ -5,8 +5,8 @@ use crate::entity::{Entities, Location};
 use crate::event::Channel;
 use crate::table::Table;
 use crate::{
-    ChannelDesc, ChannelId, Commands, Component, ComponentDesc, ComponentId, EcsError, Entity, Event,
-    EventCursor, Missed,
+    ChannelDesc, ChannelId, Commands, Component, ComponentDesc, ComponentId, EcsError, Entity,
+    Event, EventCursor, Missed,
 };
 
 pub struct World {
@@ -23,11 +23,13 @@ pub struct World {
     blob_names: Vec<String>,
     blob_by_name: HashMap<String, BlobId>,
     /// The blobs each entity holds; entities without blobs have no entry.
-    blobs: HashMap<Entity, Vec<(BlobId, Box<[u8]>)>>,
+    blobs: HashMap<Entity, Vec<HeldBlob>>,
     /// Per blob id: the log of entities that changed it, while someone tracks it.
     blob_logs: Vec<Option<ChangeLog>>,
     channels: Vec<Channel>,
 }
+
+type HeldBlob = (BlobId, Box<[u8]>);
 
 /// Index of a registered blob name in one World.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

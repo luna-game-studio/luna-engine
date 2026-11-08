@@ -85,7 +85,8 @@ fn unpack(bytes: &[u8]) -> Vec<(u64, Vec<u8>, Vec<u8>)> {
     let mut out = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
-        let h: LunaEventHeader = unsafe { (bytes[at..].as_ptr() as *const LunaEventHeader).read_unaligned() };
+        let h: LunaEventHeader =
+            unsafe { (bytes[at..].as_ptr() as *const LunaEventHeader).read_unaligned() };
         let r = at + size_of::<LunaEventHeader>();
         let p = r + h.record_len as usize;
         let end = p + h.payload_len as usize;
@@ -115,7 +116,10 @@ fn events_are_sent_and_read_back_after_a_cursor_with_their_payloads() {
     );
     assert_eq!(found, ch);
     let mut out = LunaBuf::default();
-    assert_eq!(unsafe { luna_events_describe(app.0, ch, &mut out) }, LUNA_OK);
+    assert_eq!(
+        unsafe { luna_events_describe(app.0, ch, &mut out) },
+        LUNA_OK
+    );
     let described: Value = serde_json::from_slice(&take(out)).unwrap();
     assert_eq!(described["capacity"], json!(2));
     assert_eq!(described["record"]["name"], json!("c::Hit"));
@@ -124,7 +128,15 @@ fn events_are_sent_and_read_back_after_a_cursor_with_their_payloads() {
         let mut seq = u64::MAX;
         let r = v.to_ne_bytes();
         let s = unsafe {
-            luna_events_send(app.0, ch, r.as_ptr(), 4, payload.as_ptr(), payload.len(), &mut seq)
+            luna_events_send(
+                app.0,
+                ch,
+                r.as_ptr(),
+                4,
+                payload.as_ptr(),
+                payload.len(),
+                &mut seq,
+            )
         };
         (s, seq)
     };

@@ -96,9 +96,9 @@ fn blobs_arg(world: &World, args: &Value) -> Result<Vec<(luna_ecs::BlobId, Vec<u
     let Some(blobs) = args.get("blobs") else {
         return Ok(Vec::new());
     };
-    let blobs = blobs
-        .as_object()
-        .ok_or_else(|| invalid("`blobs` must be an object mapping blob names to strings or byte arrays"))?;
+    let blobs = blobs.as_object().ok_or_else(|| {
+        invalid("`blobs` must be an object mapping blob names to strings or byte arrays")
+    })?;
     blobs
         .iter()
         .map(|(name, v)| {
@@ -114,7 +114,9 @@ fn blobs_arg(world: &World, args: &Value) -> Result<Vec<(luna_ecs::BlobId, Vec<u
                 _ => None,
             };
             let bytes = bytes.ok_or_else(|| {
-                invalid(format!("blob `{name}` must be a string or an array of bytes"))
+                invalid(format!(
+                    "blob `{name}` must be a string or an array of bytes"
+                ))
             })?;
             Ok((id, bytes))
         })
@@ -204,7 +206,12 @@ fn ecs_events(app: &mut App, args: Value) -> Result<Value, CapError> {
     let desc = &world.channel_desc(channel).unwrap().record;
     let (missed, events) = match world.read_events(&mut cursor) {
         Ok(events) => (0, events),
-        Err(m) => (m.lost, world.read_events(&mut cursor).expect("cursor is at the oldest event")),
+        Err(m) => (
+            m.lost,
+            world
+                .read_events(&mut cursor)
+                .expect("cursor is at the oldest event"),
+        ),
     };
     let first = cursor.next - events.len() as u64;
     let events = events

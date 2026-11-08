@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use luna_abi::status;
 use luna_ecs::{
-    Access, BlobId, ChannelId, ComponentId, Entity, EventCursor, QueryDesc, QueryState,
-    RawChunk, Stage, World,
+    Access, BlobId, ChannelId, ComponentId, Entity, EventCursor, QueryDesc, QueryState, RawChunk,
+    Stage, World,
 };
 use serde_json::Value;
 
@@ -639,7 +639,9 @@ impl Scope<'_, '_> {
         let events = match world.read_events(&mut cursor) {
             Ok(events) => events,
             // The cursor moved to the oldest event kept; the module sees the gap in `seq`.
-            Err(_) => world.read_events(&mut cursor).expect("cursor is at the oldest event"),
+            Err(_) => world
+                .read_events(&mut cursor)
+                .expect("cursor is at the oldest event"),
         };
         let packed = luna_abi::pack_events(events.map(|e| (e.seq, e.record, e.payload)));
         Ok((packed, cursor.next))
