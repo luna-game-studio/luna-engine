@@ -94,16 +94,32 @@ fn ui_reparent_places_the_node_before_a_sibling_and_keeps_the_others_in_order() 
     let [a, b, c] = spawn_n(w, root, 3).try_into().unwrap();
     let [d, e, f] = spawn_n(w, a, 3).try_into().unwrap();
     let reparent = |app: &mut App, args: serde_json::Value| app.invoke("ui.reparent", args);
-    reparent(&mut app, json!({"entity": a.to_bits(), "parent": c.to_bits()})).unwrap();
+    reparent(
+        &mut app,
+        json!({"entity": a.to_bits(), "parent": c.to_bits()}),
+    )
+    .unwrap();
     assert_eq!(kids(&app.world, root), [b, c]);
     assert_eq!(kids(&app.world, c), [a]);
     assert_eq!(kids(&app.world, a), [d, e, f]);
-    reparent(&mut app, json!({"entity": e.to_bits(), "parent": root.to_bits(), "before": b.to_bits()})).unwrap();
+    reparent(
+        &mut app,
+        json!({"entity": e.to_bits(), "parent": root.to_bits(), "before": b.to_bits()}),
+    )
+    .unwrap();
     assert_eq!(kids(&app.world, root), [e, b, c]);
     assert_eq!(kids(&app.world, a), [d, f]);
-    reparent(&mut app, json!({"entity": f.to_bits(), "parent": a.to_bits(), "before": d.to_bits()})).unwrap();
+    reparent(
+        &mut app,
+        json!({"entity": f.to_bits(), "parent": a.to_bits(), "before": d.to_bits()}),
+    )
+    .unwrap();
     assert_eq!(kids(&app.world, a), [f, d]);
-    let err = reparent(&mut app, json!({"entity": c.to_bits(), "parent": a.to_bits()})).unwrap_err();
+    let err = reparent(
+        &mut app,
+        json!({"entity": c.to_bits(), "parent": a.to_bits()}),
+    )
+    .unwrap_err();
     assert!(err.to_string().contains("descendant"), "{err}");
     assert_eq!(kids(&app.world, root), [e, b, c]);
     let got = reparent(&mut app, json!({"entity": b.to_bits()})).unwrap();

@@ -109,9 +109,7 @@ fn write_components(world: &mut World, e: Entity, comps: &Value) -> Result<(), C
             )));
         };
         if !writable {
-            return Err(invalid(format!(
-                "`{short}` is written by luna.ui"
-            )));
+            return Err(invalid(format!("`{short}` is written by luna.ui")));
         }
         if !world.has(e, id) {
             insert_default(world, e, short);

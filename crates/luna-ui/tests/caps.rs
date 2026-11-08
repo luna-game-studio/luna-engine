@@ -247,7 +247,11 @@ fn ui_set_refuses_outputs_and_tree_links_but_takes_node_flags() {
     let mut app = app();
     let e = invoke(&mut app, "ui.spawn", json!({"kind": "control"}))["entity"].clone();
     let flags = json!({"UiNode": {"flags": NODE_TOP_LEVEL}});
-    let got = invoke(&mut app, "ui.set", json!({"entity": e, "components": flags}));
+    let got = invoke(
+        &mut app,
+        "ui.set",
+        json!({"entity": e, "components": flags}),
+    );
     assert_eq!(got["components"]["UiNode"]["flags"], NODE_TOP_LEVEL);
     for comp in ["UiRect", "Hierarchy"] {
         let err = app

@@ -15,7 +15,9 @@ pub fn node(world: &World, e: Entity) -> Result<UiNode, String> {
 
 /// The parent of `e` when it is a UI node; a node under any other entity tops its own tree.
 pub fn parent(world: &World, e: Entity) -> Option<Entity> {
-    world.parent(e).filter(|&p| world.get::<UiNode>(p).is_some())
+    world
+        .parent(e)
+        .filter(|&p| world.get::<UiNode>(p).is_some())
 }
 
 /// The UI node children of `e` in order.
