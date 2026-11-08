@@ -495,7 +495,7 @@ fn begin_fixed(world: &mut World) -> u64 {
     };
     ft.accumulator += delta.max(0.0);
     let due = (ft.accumulator / ft.dt).floor();
-    ft.accumulator -= due * ft.dt;
+    ft.accumulator = (ft.accumulator - due * ft.dt).max(0.0);
     let due = due as u64;
     let run = due.min(u64::from(ft.max_steps_per_frame));
     ft.dropped += due - run;

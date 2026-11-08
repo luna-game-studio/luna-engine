@@ -21,8 +21,9 @@ pub struct AppExit;
 pub struct MainWindow(pub Arc<Window>);
 
 /// Runs one frame: applies input queued through [`Services`] (agents' simulated input) to
-/// `input`, updates the [`Actions`] resource, publishes `Input` and `Time` as resources and the main
-/// window's logical size to the UI screen roots, runs the schedule and serves pending agent
+/// `input`, updates the [`Actions`] resource, publishes `Input` and `Time` as resources, writes
+/// `Time` to the `luna-ecs::Time` component of the `luna.core` singleton, publishes the main window's
+/// logical size to the UI screen roots, runs the schedule and serves pending agent
 /// requests. Returns false once a system requested exit.
 pub fn step(app: &mut App, input: &mut Input, time: &Time) -> bool {
     if let Some(services) = app.world.resource::<Services>() {
@@ -38,6 +39,13 @@ pub fn step(app: &mut App, input: &mut Input, time: &Time) -> bool {
     }
     app.world.insert_resource(input.clone());
     app.world.insert_resource(*time);
+    let core = app.world.singleton(luna_app::CORE);
+    let clock = luna_ecs::Time {
+        delta: time.delta.as_secs_f64(),
+        elapsed: time.elapsed.as_secs_f64(),
+        frame: time.frame,
+    };
+    app.world.insert(core, (clock,));
     if let Some(MainWindow(window)) = app.world.resource::<MainWindow>() {
         let (size, scale) = (window.inner_size(), window.scale_factor() as f32);
         let logical = [size.width as f32 / scale, size.height as f32 / scale];
