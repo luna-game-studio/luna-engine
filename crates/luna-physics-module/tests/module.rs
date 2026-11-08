@@ -507,8 +507,10 @@ fn object_layers_from_the_layer_table_on_the_singleton_decide_what_collides() {
 fn a_bad_layer_table_is_replaced_by_the_default_layers() {
     let mut app = App::new();
     let single = app.world.singleton(PHYSICS);
-    let mut bad = PhysicsLayerTable::default();
-    bad.count = 0;
+    let bad = PhysicsLayerTable {
+        count: 0,
+        ..Default::default()
+    };
     app.world.insert(single, (bad,));
     app.add_module(PhysicsModule).unwrap();
     ground(&mut app);
