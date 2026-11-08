@@ -601,16 +601,20 @@ impl<Q: QueryData> QueryState<Q> {
     ) -> Vec<R> {
         let run = self.prepare(world);
         let logged = self.logged(world);
+        let any_logged = logged.contains(&true);
         let tables = self.table_ptrs(world, run);
         let lens: Vec<usize> = tables.iter().map(|p| p.len).collect();
         let out = run_tasks(split_ranges(&lens, thread_count()), |(t, s, e)| {
             let p = &tables[t];
+            if !any_logged {
+                return (task(p, s, e, run, &p.terms), None);
+            }
             let mut marks = Vec::new();
             let r = task(p, s, e, run, &p.with_marks(&logged, &mut marks));
-            (r, (p.table, marks))
+            (r, Some((p.table, marks)))
         });
         let (out, marks): (Vec<R>, Vec<_>) = out.into_iter().unzip();
-        self.finish(world, run, marks);
+        self.finish(world, run, marks.into_iter().flatten().collect());
         out
     }
 
@@ -648,8 +652,13 @@ impl<Q: QueryData> QueryState<Q> {
     pub fn for_each_chunk_raw(&mut self, world: &mut World, mut f: impl FnMut(RawChunk<'_>)) {
         let run = self.prepare(world);
         let logged = self.logged(world);
+        let any_logged = logged.contains(&true);
         let mut all_marks = Vec::new();
         for p in self.table_ptrs(world, run) {
+            if !any_logged {
+                unsafe { p.chunks(0, p.len, run, &self.desc.terms, &p.terms, &mut f) };
+                continue;
+            }
             let mut marks = Vec::new();
             let terms = p.with_marks(&logged, &mut marks);
             unsafe { p.chunks(0, p.len, run, &self.desc.terms, &terms, &mut f) };

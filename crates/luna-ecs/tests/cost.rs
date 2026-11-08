@@ -75,9 +75,9 @@ fn passes(n: usize) -> Row {
     let (mut w, es) = world(n);
     let mut rq = w.query::<(&Pos, &Vel)>();
     let read = us(|| {
-        let mut sum = 0.0;
-        rq.for_each(&mut w, |(p, v)| sum += p.x + v.x);
-        black_box(sum);
+        rq.for_each(&mut w, |(p, v)| {
+            black_box(p.x + v.x);
+        });
     });
     let mut wq = w.query::<(&mut Pos, &Vel)>();
     let write = us(|| wq.for_each(&mut w, |(mut p, v)| p.x += v.x));

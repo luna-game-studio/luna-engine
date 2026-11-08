@@ -325,7 +325,7 @@ impl Terms {
             writes: desc
                 .terms
                 .iter()
-                .map(|t| matches!(t, Access::Write(_)))
+                .map(|t| matches!(t, Access::Write(_) | Access::WriteMarked(_)))
                 .collect(),
         }
     }
