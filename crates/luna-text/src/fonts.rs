@@ -5,6 +5,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use fontique::Blob;
+
+use crate::bmfont::{self, BitmapFont};
 use skrifa::raw::{FileRef, FontRef, TableProvider};
 use skrifa::{MetadataProvider, string::StringId};
 
@@ -102,6 +104,7 @@ pub struct Spacing {
 
 pub(crate) enum Source {
     Sfnt { blob: Blob<u8>, index: u32 },
+    Bitmap(Arc<BitmapFont>),
 }
 
 pub(crate) struct Face {
@@ -121,8 +124,22 @@ impl FontDb {
         Self::default()
     }
 
-    /// Loads every face in `bytes` (TTF, OTF, TTC/OTC, WOFF, WOFF2).
+    /// Loads every face in `bytes` (TTF, OTF, TTC/OTC, WOFF, WOFF2, BMFont text or binary).
     pub fn load(&mut self, bytes: Vec<u8>) -> Result<Vec<FontId>, FontError> {
+        if bmfont::is_bmfont(&bytes) {
+            let font = bmfont::parse(&bytes)?;
+            let info = FontInfo {
+                family: font.face.clone(),
+                weight: if font.bold { 700 } else { 400 },
+                stretch: 100,
+                ..Default::default()
+            };
+            return Ok(vec![self.push(Face {
+                source: Source::Bitmap(Arc::new(font)),
+                info,
+                settings: FontSettings::default(),
+            })]);
+        }
         let sfnt = match bytes.get(..4) {
             Some(b"wOF2") => wuff::decompress_woff2(&bytes).map_err(woff_error)?,
             Some(b"wOFF") => wuff::decompress_woff1(&bytes).map_err(woff_error)?,
@@ -143,10 +160,20 @@ impl FontDb {
                 settings: FontSettings::default(),
             });
         }
-        let first = self.faces.len() as u32;
-        let ids = (first..first + faces.len() as u32).map(FontId).collect();
-        self.faces.extend(faces);
-        Ok(ids)
+        Ok(faces.into_iter().map(|f| self.push(f)).collect())
+    }
+
+    fn push(&mut self, face: Face) -> FontId {
+        self.faces.push(face);
+        FontId(self.faces.len() as u32 - 1)
+    }
+
+    /// The bitmap font behind `id`, if it is one.
+    pub fn bitmap(&self, id: FontId) -> Option<&BitmapFont> {
+        match &self.face(id).source {
+            Source::Bitmap(b) => Some(b),
+            Source::Sfnt { .. } => None,
+        }
     }
 
     pub fn info(&self, id: FontId) -> &FontInfo {
@@ -169,6 +196,13 @@ impl FontDb {
                 .ok()
                 .and_then(|f| f.charmap().map(ch))
                 .map_or(0, |g| g.to_u32()),
+            Source::Bitmap(b) => {
+                if b.glyphs.contains_key(&(ch as u32)) {
+                    ch as u32
+                } else {
+                    0
+                }
+            }
         }
     }
 
@@ -280,6 +314,15 @@ fn face_metrics(face: &Face, size: f32) -> FontMetrics {
                 return FontMetrics::default();
             };
             sfnt_metrics(&font, size)
+        }
+        Source::Bitmap(b) => {
+            let scale = size / b.size as f32;
+            FontMetrics {
+                ascent: b.ascent * scale,
+                descent: b.descent * scale,
+                height: (b.ascent + b.descent) * scale,
+                ..Default::default()
+            }
         }
     }
 }

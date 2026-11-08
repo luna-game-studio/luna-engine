@@ -1,5 +1,7 @@
 //! Fonts, shaping and luna's glyph model.
 
+mod bmfont;
 mod fonts;
 
+pub use bmfont::{BitmapFont, BitmapGlyph};
 pub use fonts::{FontDb, FontError, FontId, FontInfo, FontMetrics, FontSettings, Spacing};
