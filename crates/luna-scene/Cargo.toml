@@ -7,8 +7,7 @@ description = "The luna.scene module: local and global transforms, visibility an
 
 [dependencies]
 luna-ecs = { path = "../luna-ecs" }
+luna-abi = { path = "../luna-abi" }
 luna-app = { path = "../luna-app" }
 glam = "0.34"
-
-[dev-dependencies]
 serde_json = "1"

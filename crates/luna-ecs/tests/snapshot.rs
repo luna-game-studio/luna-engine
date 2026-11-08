@@ -270,3 +270,68 @@ fn channels_are_saved_on_request_with_their_sequence_numbers() {
         .collect();
     assert_eq!(kept, [(1, b"two".to_vec()), (2, b"three".to_vec())]);
 }
+
+#[test]
+fn a_saved_tree_loads_as_a_copy_with_references_inside_it_remapped() {
+    let mut w = World::new();
+    let top = w.spawn_empty();
+    let outside = w.spawn((Pos { x: 0.0, y: 0.0 },));
+    let root = w.spawn((Pos { x: 1.0, y: 0.0 },));
+    let a = w.spawn((Target { entity: None },));
+    let b = w.spawn((
+        Target {
+            entity: Some(outside),
+        },
+        Cache { hits: 1 },
+    ));
+    w.get_mut::<Target>(a).unwrap().entity = Some(b);
+    w.attach(root, top, None).unwrap();
+    w.attach(a, root, None).unwrap();
+    w.attach(b, root, None).unwrap();
+    let label = w.register_blob("game::label");
+    w.set_blob(b, label, &b"bee"[..]);
+
+    let bytes = w.snapshot_tree(root).unwrap();
+    let pairs = w.load_remapped(&bytes).unwrap();
+    assert_eq!(pairs.len(), 3, "only the tree is saved");
+    let copy = pairs
+        .iter()
+        .map(|p| p.1)
+        .find(|&e| w.parent(e).is_none())
+        .unwrap();
+    let kids: Vec<_> = w.children(copy).collect();
+    assert_eq!(kids.len(), 2);
+    assert!(!kids.contains(&a) && !kids.contains(&b));
+    assert_eq!(w.get::<Pos>(copy).unwrap().x, 1.0);
+    assert_eq!(w.get::<Target>(kids[0]).unwrap().entity, Some(kids[1]));
+    assert_eq!(
+        w.get::<Target>(kids[1]).unwrap().entity,
+        None,
+        "outside references are cleared"
+    );
+    assert_eq!(w.get::<Cache>(kids[1]), None);
+    assert_eq!(w.blob(kids[1], label), Some(&b"bee"[..]));
+    assert_eq!(w.parent(root), Some(top), "the original stays linked");
+
+    let mut other = World::new();
+    other.register::<Target>();
+    let pairs = other.load_remapped(&bytes).unwrap();
+    let copy = pairs
+        .iter()
+        .map(|p| p.1)
+        .find(|&e| other.parent(e).is_none())
+        .unwrap();
+    assert_eq!(
+        other.snapshot_tree(copy).unwrap(),
+        bytes,
+        "a tree saves the same bytes in any World"
+    );
+}
+
+#[test]
+fn saving_the_tree_of_a_dead_entity_fails() {
+    let mut w = World::new();
+    let e = w.spawn_empty();
+    w.despawn(e);
+    assert_eq!(w.snapshot_tree(e), Err(EcsError::DeadEntity(e)));
+}

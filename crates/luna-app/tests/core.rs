@@ -148,6 +148,8 @@ fn ecs_components_lists_registered_component_descriptors() {
     let got = app.invoke("ecs.components", json!({})).unwrap();
     assert_eq!(got["components"][0]["name"], "luna-ecs::Hierarchy");
     assert_eq!(got["components"][0]["flags"], json!(["managed"]));
+    assert_eq!(got["components"][1]["name"], "luna-ecs::Prefab");
+    assert_eq!(got["components"][2]["name"], "luna-ecs::Disabled");
     assert_eq!(
         component(&got, "luna-app::Position"),
         json!({ "name": "luna-app::Position", "size": 8, "align": 4, "fields": [
@@ -155,8 +157,8 @@ fn ecs_components_lists_registered_component_descriptors() {
             { "name": "y", "offset": 4, "kind": "f32", "count": 1 },
         ]})
     );
-    // The hierarchy, the core's catalog version and `Position`.
-    assert_eq!(got["components"].as_array().unwrap().len(), 3);
+    // The hierarchy, the two core tags, the core's catalog version and `Position`.
+    assert_eq!(got["components"].as_array().unwrap().len(), 5);
 }
 
 #[test]

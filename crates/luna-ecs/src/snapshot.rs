@@ -571,6 +571,124 @@ impl World {
         o.0
     }
 
+    /// Saves `root` and its descendants as a snapshot of their own, for [`World::load_remapped`]:
+    /// the entities numbered in pre-order from `root`, entity fields and links that point
+    /// outside the tree cleared, only the components (not `TRANSIENT`) and blob names the tree
+    /// uses, sorted by name, and no symbols, singletons or channels. A tree saves the same bytes
+    /// in any World.
+    pub fn snapshot_tree(&self, root: Entity) -> Result<Vec<u8>, EcsError> {
+        if !self.contains(root) {
+            return Err(EcsError::DeadEntity(root));
+        }
+        let tree: Vec<Entity> = std::iter::once(root)
+            .chain(self.descendants(root))
+            .collect();
+        let map: HashMap<Entity, Entity> = (0..)
+            .zip(&tree)
+            .map(|(i, &e)| (e, Entity::new(i, 1)))
+            .collect();
+        let row_of = |e: Entity| {
+            let loc = self.entities.location(e).unwrap();
+            (&self.tables[loc.table as usize], loc.row as usize)
+        };
+        let saved = |id: &ComponentId| {
+            !self.components[id.0 as usize]
+                .flags
+                .contains(ComponentFlags::TRANSIENT)
+        };
+        let mut comps: Vec<ComponentId> = tree
+            .iter()
+            .flat_map(|&e| row_of(e).0.ids.iter().copied().filter(saved))
+            .collect();
+        comps.sort_by(|a, b| {
+            self.components[a.0 as usize]
+                .name
+                .cmp(&self.components[b.0 as usize].name)
+        });
+        comps.dedup();
+        let mut blob_ids: Vec<BlobId> = tree
+            .iter()
+            .flat_map(|e| self.blobs_of(*e).map(|(id, _)| id))
+            .collect();
+        blob_ids.sort_by_key(|id| &self.blob_names[id.0 as usize]);
+        blob_ids.dedup();
+
+        let mut o = Out(MAGIC.to_vec());
+        o.u32(VERSION);
+        o.u32(0);
+        o.len(comps.len());
+        for id in &comps {
+            o.desc(&self.components[id.0 as usize]);
+        }
+        o.len(0); // symbols
+        o.len(0); // singletons
+        o.len(tree.len());
+        for _ in &tree {
+            o.u32(1);
+        }
+        o.len(0); // free
+        o.len(0); // pending
+        o.len(tree.len());
+        // Local component indices of each entity, grouped into tables.
+        let mut groups: Vec<(Vec<usize>, Vec<Entity>)> = Vec::new();
+        for &e in &tree {
+            let held: Vec<usize> = (0..comps.len())
+                .filter(|&i| row_of(e).0.column(comps[i]).is_some())
+                .collect();
+            match groups.iter_mut().find(|g| g.0 == held) {
+                Some(g) => g.1.push(e),
+                None => groups.push((held, vec![e])),
+            }
+        }
+        groups.sort();
+        o.len(groups.len());
+        let mut row = Vec::new();
+        for (held, es) in &groups {
+            o.len(held.len());
+            for &i in held {
+                o.u32(i as u32);
+            }
+            o.len(es.len());
+            for e in es {
+                o.u64(map[e].to_bits());
+            }
+            for &i in held {
+                let d = &self.components[comps[i].0 as usize];
+                for &e in es {
+                    let (t, r) = row_of(e);
+                    row.clear();
+                    row_bytes(d, t.column(comps[i]).unwrap().row_ptr(r), &mut row);
+                    remap_entities(&d.fields, &mut row, &map);
+                    o.0.extend_from_slice(&row);
+                }
+            }
+        }
+        o.len(blob_ids.len());
+        for id in &blob_ids {
+            o.bytes(self.blob_names[id.0 as usize].as_bytes());
+        }
+        let holders: Vec<Entity> = tree
+            .iter()
+            .copied()
+            .filter(|&e| self.blobs_of(e).next().is_some())
+            .collect();
+        o.len(holders.len());
+        for e in holders {
+            o.u64(map[&e].to_bits());
+            let mut held: Vec<(usize, &[u8])> = self
+                .blobs_of(e)
+                .map(|(id, b)| (blob_ids.iter().position(|&i| i == id).unwrap(), b))
+                .collect();
+            held.sort_by_key(|h| h.0);
+            o.len(held.len());
+            for (i, b) in held {
+                o.u32(i as u32);
+                o.bytes(b);
+            }
+        }
+        Ok(o.0)
+    }
+
     /// Replaces the World's entities, blobs, symbols and singletons (and channel contents, if
     /// the snapshot has them) with a snapshot's, keeping entity ids, symbol ids and the
     /// allocator's free order. Components are matched by name: one this World lacks is

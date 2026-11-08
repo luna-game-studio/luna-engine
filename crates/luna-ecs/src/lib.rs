@@ -21,7 +21,7 @@ pub use component::{
 };
 pub use entity::Entity;
 pub use event::{ChannelDesc, ChannelId, Event, EventCursor, Missed};
-pub use hierarchy::Hierarchy;
+pub use hierarchy::{Disabled, Hierarchy, Prefab};
 #[doc(hidden)]
 pub use query::TermPtr;
 pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};

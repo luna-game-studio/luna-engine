@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::entity::{Allocator, Entities, Location};
 use crate::event::Channel;
-use crate::hierarchy::{HIERARCHY, Hierarchy};
+use crate::hierarchy::{DISABLED, Disabled, HIERARCHY, Hierarchy, PREFAB, Prefab};
 use crate::schedule::{Guard, Need};
 use crate::symbol::Symbols;
 use crate::table::Table;
@@ -229,8 +229,12 @@ impl World {
             spare_commands: Mutex::new(None),
         };
         w.table_for(&[]); // table 0 holds entities without components
-        let id = w.register::<Hierarchy>();
-        debug_assert_eq!(id, HIERARCHY);
+        let ids = [
+            w.register::<Hierarchy>(),
+            w.register::<Prefab>(),
+            w.register::<Disabled>(),
+        ];
+        debug_assert_eq!(ids, [HIERARCHY, PREFAB, DISABLED]);
         // Symbol 0 names nothing, as entity 0 does: a zeroed symbol field reads as no name.
         w.intern("");
         w

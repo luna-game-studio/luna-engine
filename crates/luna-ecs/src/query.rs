@@ -1,6 +1,7 @@
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 
+use crate::hierarchy::{DISABLED, PREFAB};
 use crate::schedule::Need;
 use crate::world::MAX_TICK_AGE;
 use crate::{Commands, Component, ComponentFlags, ComponentId, EcsError, Entity, World};
@@ -635,8 +636,12 @@ impl<Q: QueryData> QueryState<Q> {
         for t in self.seen_tables..world.tables.len() {
             let table = &world.tables[t];
             let col = |id: ComponentId| table.column_index(id).map(|c| c as u32);
+            // Prefab and disabled entities match only queries that name their tag.
+            let hidden = |id| col(id).is_some() && !self.desc.required().any(|r| r == id);
             if !self.desc.required().all(|id| col(id).is_some())
                 || self.desc.without.iter().any(|&id| col(id).is_some())
+                || hidden(PREFAB)
+                || hidden(DISABLED)
             {
                 continue;
             }
