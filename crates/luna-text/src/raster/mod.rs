@@ -167,35 +167,15 @@ pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
         }
     }
     if key.mode == RasterMode::Msdf {
-        return msdf(&font, &location, settings, glyph, key);
+        #[cfg(feature = "msdf")]
+        {
+            let size = settings.msdf_size.max(1) as f32;
+            let outline = outline::prepare(&font, &location, settings, glyph, size, 0.0)?;
+            let range = settings.msdf_pixel_range as f32;
+            return msdf::rasterize(&outline, range, key.size_px() / size);
+        }
+        #[cfg(not(feature = "msdf"))]
+        return None;
     }
     outline::rasterize(&font, &location, settings, glyph, key)
-}
-
-#[cfg(feature = "msdf")]
-fn msdf(
-    font: &FontRef,
-    location: &skrifa::instance::Location,
-    settings: &crate::fonts::FontSettings,
-    glyph: GlyphId,
-    key: &GlyphKey,
-) -> Option<GlyphImage> {
-    let size = settings.msdf_size.max(1) as f32;
-    let outline = outline::prepare(font, location, settings, glyph, size, 0.0)?;
-    msdf::rasterize(
-        &outline,
-        settings.msdf_pixel_range as f32,
-        key.size_px() / size,
-    )
-}
-
-#[cfg(not(feature = "msdf"))]
-fn msdf(
-    _: &FontRef,
-    _: &skrifa::instance::Location,
-    _: &crate::fonts::FontSettings,
-    _: GlyphId,
-    _: &GlyphKey,
-) -> Option<GlyphImage> {
-    None
 }

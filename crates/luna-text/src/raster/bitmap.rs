@@ -16,10 +16,8 @@ pub(super) fn rasterize(font: &FontRef, glyph: GlyphId, size: f32) -> Option<Gly
     let (width, height, data) = match bitmap.data {
         BitmapData::Png(png) => decode_png(png)?,
         BitmapData::Bgra(bgra) => {
-            let rgba = bgra
-                .chunks_exact(4)
-                .flat_map(|p| [p[2], p[1], p[0], p[3]])
-                .collect();
+            let pixels = bgra.as_chunks::<4>().0.iter();
+            let rgba = pixels.flat_map(|&[b, g, r, a]| [r, g, b, a]).collect();
             (bitmap.width, bitmap.height, rgba)
         }
         BitmapData::Mask(_) => return None,
@@ -55,22 +53,19 @@ fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     buf.truncate(info.buffer_size());
     let rgba: Vec<u8> = match info.color_type {
         png::ColorType::Rgba => buf,
-        png::ColorType::Rgb => buf
-            .chunks_exact(3)
-            .flat_map(|p| [p[0], p[1], p[2], 255])
+        png::ColorType::Rgb => (buf.as_chunks::<3>().0.iter())
+            .flat_map(|&[r, g, b]| [r, g, b, 255])
             .collect(),
-        png::ColorType::GrayscaleAlpha => buf
-            .chunks_exact(2)
-            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+        png::ColorType::GrayscaleAlpha => (buf.as_chunks::<2>().0.iter())
+            .flat_map(|&[g, a]| [g, g, g, a])
             .collect(),
         png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return None,
     };
-    let premultiplied = rgba
-        .chunks_exact(4)
-        .flat_map(|p| {
-            let m = |c: u8| ((c as u32 * p[3] as u32 + 127) / 255) as u8;
-            [m(p[0]), m(p[1]), m(p[2]), p[3]]
+    let premultiplied = (rgba.as_chunks::<4>().0.iter())
+        .flat_map(|&[r, g, b, a]| {
+            let m = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
+            [m(r), m(g), m(b), a]
         })
         .collect();
     Some((info.width, info.height, premultiplied))

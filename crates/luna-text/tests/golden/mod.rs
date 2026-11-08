@@ -30,7 +30,8 @@ fn channels(format: ImageFormat) -> usize {
     }
 }
 
-pub fn encode(image: &GlyphImage) -> Vec<u8> {
+#[cfg(not(target_arch = "wasm32"))]
+fn encode(image: &GlyphImage) -> Vec<u8> {
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, image.width, image.height);
     enc.set_color(match channels(image.format) {
