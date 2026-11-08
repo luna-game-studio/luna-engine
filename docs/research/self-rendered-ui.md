@@ -12,18 +12,62 @@ Link prefixes used below:
 
 ## TL;DR
 
-- **Text:** WIP (see §1).
+- **Text:** parley 0.12 (HarfRust shaping, ICU4X segmentation, BiDi, fontique fallback, IME-aware editor) with skrifa for outlines, hinting and color glyphs; bitmap atlases (R8 coverage + RGBA color) with Godot's subpixel bins and oversampling, and an MSDF atlas per font as Godot's optional mode. Fonts are system fonts natively and fetched bundles on the web.
 - **Drawing:** one UI pass family in the render graph, drawn from a persistent GPU primitive pool by vertex pulling. Every primitive (SDF box, nine-patch, glyph, image, triangle) is a fixed-size instance in one buffer; draw order is a `u32` index list; clipping happens in the shader, not with scissors. Batches break only on blend mode, custom shader, render target and, on the portable path, texture page. CPU work and commands follow what changed, not how many widgets exist (the R5.3 rule applied to UI).
 - **Color:** UI blends in sRGB-encoded space into an `Rgba8Unorm` target by default (what Godot does without HDR 2D, and what UI designers expect), with an optional linear `Rgba16Float` mode.
 - **Layout:** a luna layout system, not taffy and not a port of Godot's `Control`: per-node POD placement (anchors, offsets, grow, min/max size, size policy) plus a closed set of arrangers (stack, grid, flow, padding, center, aspect, split, scroll, overlay, tabs). Two passes: measure (bottom-up by depth level, parallel per level) and arrange (top-down, parallel per level). Godot's container behaviours are the test oracle.
 - **ECS:** a widget is an entity with POD components; there is no class hierarchy. Tree links are POD entity fields (`UiNode`), behaviours are systems keyed by components (`Pressable`, `Toggle`, `RangeValue`, `TextEditing`, …), styles are data. Variable-size data (strings, rich text, item lists of huge trees) lives in World-owned blob stores referenced by handle, or as child entities.
 - **Events:** an ordered, typed, POD **event log** in the World (generalised as a luna-app "event channel"), written by UI systems in a deterministic order and read with cursors by Rust systems, C, hot modules and MCP. No callbacks, so unloading a module can never leave a dangling handler. State changes are additionally visible through component change logs.
-- **Input:** WIP for crates (see §5); the routing rules come from Godot's observable behaviour (§5.1).
-- **Accessibility:** AccessKit on native; Godot itself has none on web (§6).
+- **Input:** winit IME natively; on the web winit has no IME, clipboard or mobile keyboard, so luna-platform owns a hidden `<textarea>` bridge (eframe's text agent ported). arboard natively, `paste` / `copy` / `cut` events on the web, gilrs for gamepads. Routing follows Godot's observable rules in one deterministic system.
+- **Accessibility:** AccessKit 0.25 with accesskit_winit 0.34 natively, one node per widget entity, incremental updates from change logs. No AccessKit web adapter exists (Godot has none either); web v1 gets the text bridge and an `aria-live` region.
 
 ## 1. Text stack
 
-WIP: crate evidence pending (shaping, BiDi, line breaking, fallback, color fonts, cosmic-text vs parley, glyph rasterization).
+### 1.1 What Godot covers (the feature reference)
+
+- Godot's advanced text server (`GODOT/modules/text_server_adv`) is FreeType 2.14.3 + HarfBuzz 14.2.0 + ICU4C 78.3 (BiDi through `ubidi_*`, breaking through ICU break iterators) + Graphite 1.3.14 + msdfgen 1.13 (`GODOT/thirdparty/README.md#L359`, `#L444`, `#L472`, `#L486`, `#L878`; `text_server_adv.cpp#L5626-L5638`). A fallback server without BiDi or complex shaping exists (`text_server_fb`).
+- Features to cover: font fallback chains and system fonts, OpenType features and variable-font coordinates per font, emoji and color fonts, hinting modes, LCD subpixel AA, subpixel positioning, MSDF fonts (scalable text for 3D and zoomed UI), oversampling for HiDPI, outlines, BiDi with structured-text overrides, justification (kashida, word), ellipsis / trimming, autowrap modes, rich text (`RichTextLabel` with BBCode, inline images, tables, effects).
+- Subpixel positioning: in automatic mode Godot uses quarter-pixel positions up to 16 px, half-pixel up to 20 px and none above (`GODOT/servers/text/text_server.h#L172-L173`).
+
+### 1.2 Crates (crates.io, 2026-11-07)
+
+| Crate | Version | Date | License | Role |
+|---|---|---|---|---|
+| parley | 0.12.0 | 2026-10-09 | Apache-2.0 OR MIT | rich-text layout: styles per range, line breaking, alignment, selection and cursor geometry, `PlainEditor` (with IME preedit) |
+| parley_engine | 0.12.0 | 2026-10-09 | Apache-2.0 OR MIT | parley's shaping and analysis core: depends on harfrust ^0.12, skrifa ^0.44, icu_segmenter / icu_properties / icu_normalizer / icu_locale_core ^2.3 ([deps](https://crates.io/api/v1/crates/parley_engine/0.12.0/dependencies)) |
+| fontique | 0.12.0 | 2026-10-09 | Apache-2.0 OR MIT | font enumeration and fallback by script and locale; system backends optional (fontconfig, CoreText, DirectWrite; read-fonts ^0.41) ([deps](https://crates.io/api/v1/crates/fontique/0.12.0/dependencies)) |
+| harfrust | 0.15.0 | 2026-10-22 | MIT | HarfBuzz's official Rust port of its shaper ([harfbuzz/harfrust](https://github.com/harfbuzz/harfrust)) |
+| skrifa | 0.49.0 | 2026-10-21 | MIT OR Apache-2.0 | fontations: outlines, variable fonts, hinting (TrueType interpreter and autohinter), COLRv0/v1 through `ColorPainter`, bitmaps |
+| swash | 0.2.10 | 2026-07-17 | Apache-2.0 OR MIT | scaler and rasterizer (Bevy rasterizes parley's glyphs with it) |
+| zeno | 0.3.3 | 2025-05-08 | Apache-2.0 OR MIT | path rasterizer used by swash |
+| cosmic-text | 0.19.0 | 2026-04-22 | MIT OR Apache-2.0 | alternative stack: fontdb, harfrust ^0.5, skrifa ^0.40, unicode-bidi, unicode-linebreak, optional swash ([deps](https://crates.io/api/v1/crates/cosmic-text/0.19.0/dependencies)) |
+| unicode-bidi | 0.3.18 | 2024-12-16 | MIT OR Apache-2.0 | UAX #9 (used by cosmic-text) |
+| unicode-linebreak | 0.1.5 | 2023-07-25 | Apache-2.0 | UAX #14, Unicode 15 data, no dictionary breaking |
+| icu_segmenter / icu_properties | 2.4.0 | 2026-10-22 | Unicode-3.0 | ICU4X: grapheme, word, line breaking with dictionary / LSTM models for Thai, Lao, Khmer, Burmese and CJK |
+| rustybuzz | 0.20.1 | 2024-11-12 | MIT | the older shaper port; harfrust is its successor |
+| etagere | 0.3.0 | 2026-03-18 | MIT OR Apache-2.0 | shelf atlas allocator (glyphon, GPUI, iced) |
+| fdsm | 0.8.0 | 2025-10-02 | MIT | pure-Rust MSDF generation (msdfgen's algorithm) |
+
+### 1.3 parley vs cosmic-text
+
+- **parley** (linebender) is where the ecosystem converged in 2025–2026: Bevy moved from cosmic-text to parley in 0.19 and uses parley 0.11 + swash in 0.20 ([Bevy 0.19 post](https://bevy.org/news/bevy-0-19/)); Masonry and Slint use it; egui moved to the same building blocks (skrifa + harfrust) without parley itself (§7). It shapes with HarfRust, segments with ICU4X, does BiDi, fallback through fontique, and its `PlainEditor` carries IME preedit, selection and cursor movement. wasm32 builds in upstream CI. Gaps: no ellipsis / trimming, no vertical text, no re-shaping of single lines after breaking; its API changes between 0.x releases.
+- **cosmic-text** (System76) is mature for desktop editing (COSMIC terminal / editor, iced via glyphon) but has no IME preedit model, no COLRv1, uses `unicode-linebreak` (Unicode 15, no dictionary breaking for Thai and similar scripts) and older harfrust / skrifa majors.
+- **Version fragmentation**: parley_engine 0.12 pins harfrust ^0.12 and skrifa ^0.44 while the latest are 0.15 and 0.49, and cosmic-text pins harfrust ^0.5 / skrifa ^0.40. Using parley plus a direct skrifa dependency means either matching parley's skrifa version or carrying two copies.
+- **HarfRust performance**: the HarfRust project reports being within roughly 25% of C HarfBuzz; other reports put it around 2.4× slower. The numbers were not reproduced here; shaping is cached per text node, so it matters for large documents and first frames, not steady state.
+- **ICU4X data on wasm**: dictionary and LSTM segmentation data is on the order of 3 MB. It should be a feature (or a fetched asset) so wasm builds that do not need Southeast Asian line breaking do not pay for it.
+
+### 1.4 Fonts on native and in the browser
+
+- Native: fontique enumerates system fonts (fontconfig, CoreText, DirectWrite) and picks fallbacks by script and locale.
+- Browser: there is no font enumeration API usable here, so wasm builds ship fonts. A default UI font plus Noto subsets per script and an emoji font are fetched as assets on demand (luna-platform's async asset IO); CJK fonts are several MB each and must not be in the base bundle. Godot's web export also bundles its fonts rather than reading system fonts.
+
+### 1.5 Glyph rendering
+
+- **Bitmap atlas, default**: glyphs rastered at physical size (oversampling = UI scale × content scale, as Godot does), with subpixel x positions in bins following Godot's automatic rule (4 bins ≤ 16 px, 2 bins ≤ 20 px, 1 above). GPUI uses 4 x-variants (`SUBPIXEL_VARIANTS_X = 4`), egui and Bevy use binning too (§7). Atlases: an `R8Unorm` coverage atlas (tinted in the shader) and an `Rgba8Unorm` color atlas for emoji and COLR glyphs, both as `D2Array` pages packed with etagere, updated with partial texture writes. Hinting through skrifa where the font asks for it.
+- **MSDF, per font**: Godot's `multichannel_signed_distance_field` font option is a separate atlas of RGBA distance fields generated with fdsm, drawn with Godot's formula (`canvas.glsl#L606-L626`, §2.1). It serves scaled UI, 3D world text and outlines; small text stays on the bitmap path, where MSDF loses hinting and thin features.
+- **Color glyphs**: COLRv0/v1 through skrifa's `ColorPainter` rastered into the color atlas; CBDT / sbix bitmaps copied in; SVG-in-OpenType glyphs are not covered by the fontations stack (resvg would be needed; deferred).
+- **Gamma and blending**: coverage is blended in the same sRGB-encoded space as the rest of the UI (§2.3), which is what Godot does; a contrast / gamma tweak for light-on-dark text is a shader constant, not a separate path.
+- **LCD subpixel AA** (a Godot font option): coverage per channel blended with a constant blend color per text color, Godot's portable trick (§2.1). It needs blend constants in the RHI; deferred after grayscale AA.
 
 ## 2. GPU drawing of UI
 
@@ -277,10 +321,56 @@ Bevy's own widgets show the trend: `bevy_ui_widgets` are headless and **controll
 - **Input that custom widgets handle** (Godot's `gui_input`): pointer and key events routed to a widget are also logged (`ui.input`), so hot-module widgets can react. Whether an event stops at a widget is decided synchronously by declarative components (`PointerFilter` stop / pass / ignore, `KeyClaim` for keys a widget consumes), not by a callback that calls `accept_event`. Built-in behaviours run inside `luna.ui` and consume synchronously.
 - **Why not observers**: they need function pointers into module code, re-enter modules while another handler is running, cannot fire inside parallel queries, and leave nothing for C or MCP to observe afterwards. An observer-style API can still be offered to Rust game code as sugar (a system that reads the channel and calls closures registered by that same crate), because there the closure and its owner unload together.
 
-## 9. Recommendation (draft)
+## 9. Recommendation
 
-WIP.
+### 9.1 Crates
+
+| Where | Crate | Version | Why |
+|---|---|---|---|
+| `luna-ui` (new) | `parley` (+ `parley_engine`, `fontique`) | 0.12.0 | rich-text layout, shaping (HarfRust), ICU4X segmentation, BiDi, fallback, editor with IME preedit |
+| `luna-ui` | `skrifa` | the version parley_engine pins (^0.44 today), not the newest | outlines, hinting, variable fonts, COLR painting, without a second fontations copy |
+| `luna-ui` | `zeno` | 0.3.3 | rasterize skrifa outlines into the coverage atlas |
+| `luna-ui` | `etagere` | 0.3.0 | atlas packing |
+| `luna-ui`, feature `msdf` | `fdsm` | 0.8.0 | MSDF fonts |
+| `luna-ui`, feature `a11y` | `accesskit` | 0.25.2 | accessibility tree |
+| `luna-platform`, native | `accesskit_winit` | 0.34.2 (Apache-2.0 only, fine for an MIT/Apache engine) | AccessKit adapters for winit 0.30 |
+| `luna-platform`, native | `arboard` (+ `smithay-clipboard` 0.7 on Wayland without data-control) | 3.7.0 | clipboard |
+| `luna-platform` | `gilrs` | 0.11.2 | gamepads, native and wasm |
+| `luna-platform`, native, optional | `rfd` | 0.17.2 | native file dialog mode only |
+| `luna-platform`, wasm | `web-sys` features (`HtmlTextAreaElement`, `CompositionEvent`, `InputEvent`, `ClipboardEvent`, `DataTransfer`) | 0.3 (locked at 0.3.107) | text bridge, clipboard events, drops |
+
+Not used: taffy (CSS semantics, not needed for R10.1; possible later arranger), morphorm, cosmic-text, vello's compute renderer, Slint (licence). winit stays at 0.30.13; the text-input API is shaped like 0.31's `ImeRequest` so the upgrade is local.
+
+### 9.2 How it fits luna (R10.1a)
+
+1. **Modules.** A new crate `luna-ui` with the static engine module `luna.ui` (like `luna.renderer`): layout, input routing, behaviour systems for the built-in components, theme resolution, text shaping and glyph caches, draw-data building, `ui.*` capabilities. It uses the renderer's device and feeds a renderer-consumed resource, as `RenderStrands` and `DebugDraw` do. Disabling it drops caches and GPU objects and keeps every UI entity, blob, theme and event channel. Widget modules (extra widget kinds, game HUDs) can be hot modules composed of built-in components and their own systems.
+2. **Data model.** Widgets are entities; their features are POD components (§4.3). Tree links are entity fields. Collections are child entities. Strings, rich text, documents and theme tables are World-owned blobs referenced by handle. No class hierarchy: what Godot calls a `Button` is a spawn helper for an archetype. C, scripts and MCP see component names (`luna_ui::Pressable`, …) and fields through reflection, plus `ui.*` capabilities.
+3. **Layout.** Placement + arrangers, measure and arrange by depth level, in parallel per level, incremental from change logs, height-for-width in one frame (§3.3). Godot's containers are re-expressed as arrangers and tested against golden cases from Godot's algorithms.
+4. **Themes.** Data tables `(class, item) → value`, style boxes as POD values, resolved per node into a POD cache by a system; Godot's lookup order (tree distance before type specificity) is kept as a behaviour.
+5. **Rendering.** A `ui` render pass per UI root after `tonemap` and the debug overlay. A persistent primitive pool of fixed-size instances (SDF box with radii, borders, shadow and gradient; nine-patch; glyph; image; triangle-list reference), a `u32` draw-order list rebuilt only when order changes, vertex pulling, one uber-shader, clipping by a per-instance clip index in the shader (rotated and rounded clips included), bindless texture slots on Vulkan and atlas pages on WebGPU. Commands depend on the number of batches, not widgets; CPU work follows changed widgets (R5.3). `clip_children` / canvas groups and UI-to-texture are offscreen passes. The frame output becomes `Rgba8Unorm` holding encoded values so the UI blends in sRGB-encoded space by default; a linear `Rgba16Float` UI target is the HDR option. GPU culling of primitives stays a possible later compute pass over the same order list, added only if a benchmark asks for it.
+6. **RHI additions**: blend constants (LCD text) and subtract / multiply blend modes (Godot's canvas blend modes). Scissor, stencil and MSAA are not needed for v1.
+7. **Text.** One shaped layout per text component, cached and reshaped only when its text, style or width constraint changes. Shaping runs in the measure pass, in parallel across text nodes with one parley context per worker thread. Glyph atlases as in §1.5. Fonts: system fonts natively, fetched bundles on the web, ICU4X dictionary data as an optional feature.
+8. **Events.** A generic event channel in `luna-app` (bounded POD log, layout descriptor, cursors), with `ui` as its first user; deterministic order; Rust, C (`luna_events_read`), hot modules (`events_read` host function) and MCP (`ui.events { since }`) all read it. State lives in components; change logs are the state-level view. No observers or callbacks across modules (§8.3).
+9. **Input and IME.** A text-input layer in `luna-platform` shaped like winit 0.31's `ImeRequest`; winit IME natively; a hidden-`<textarea>` bridge on the web for IME, mobile keyboards and `paste` / `copy` / `cut`; arboard natively; gilrs; HTML5 drops on the web; routing per Godot's observable rules (§5.1) in one sequential system. File dialogs are self-rendered over luna-platform IO, with rfd only as an optional native mode.
+10. **Accessibility.** One AccessKit node per widget entity (`NodeId = Entity::to_bits()`), roles and labels from small POD components, incremental updates from change logs while an adapter is active, actions routed as UI input; accesskit_winit natively; web v1 limited to the text bridge and an `aria-live` region. The same tree is a test surface and an MCP view.
+11. **C API and MCP (R10.4).** C: the existing ECS functions plus `luna_ui_text_get` / `luna_ui_text_set` (blobs), `luna_events_read`, and capability invocation. MCP: a `ui` area with progressive disclosure: `ui.tree` (roles, names, rects; paged), `ui.get` / `ui.set` (component fields), `ui.find`, `ui.spawn`, `ui.input.{click, key, type, drag, scroll}` (synthetic input through the same routing), `ui.events`, `ui.focus`, `ui.theme.*`, `ui.screenshot` (the renderer's readback, cropped to a widget).
+12. **Hot-module ABI additions**: `blob_get` / `blob_set` and `events_read`, appended to `LunaHostV1`.
+13. **Tests (R8.2)**: arranger golden cases derived from Godot's algorithms; routing and focus-navigation golden cases; null-backend command-count tests (1 and 10 000 widgets record the same commands); GPU pixel tests per primitive kind; text fixtures (Arabic, Hebrew mixed with Latin, Thai, CJK, emoji); a UI benchmark scene (layout ms, shaped glyphs, primitives, batches) tracked from the first slice, since no published numbers exist to compare against.
 
 ## 10. Risks and open questions
 
-WIP.
+- **Scope.** Godot's `scene/gui` is 59 `.cpp` files and about 80k lines; text_edit, rich_text_label, tree, code_edit, popup_menu, line_edit and graph_edit hold about 40%. Text editing (multi-caret, undo, syntax highlighting, completion), RichTextLabel (BBCode, tables, effects) and GraphEdit each need their own milestones.
+- **Parity without porting.** Own arrangers and an SDF renderer will not be pixel-identical to Godot (integer distribution, `corner_detail` facets, the linear shadow ring, text weight). R10.1 asks for corresponding behaviour and configurability; golden tests decide how close is close enough, and each arranger's spec states its rounding rules.
+- **parley maturity.** 0.x API churn; no ellipsis, vertical text or single-line reshaping (luna must add ellipsis for label and button trimming itself, or upstream it); fontations version fragmentation between parley and direct skrifa use.
+- **HarfRust performance** is disputed (≤25% vs ~2.4× slower than HarfBuzz) and was not measured here. Cached shaped layouts limit the impact; the benchmark should cover large documents.
+- **wasm size and fonts.** ICU4X dictionary data (~3 MB), CJK and emoji fonts (MBs each) must be optional or fetched; browsers expose no system fonts.
+- **Web text input** relies on a hidden-element bridge with many browser and IME special cases (Gboard, iOS autocorrect and Korean, Safari's partial `isComposing`) and needs real-device testing. winit's default `preventDefault` on keydown may suppress paste events (inferred, not measured).
+- **No web accessibility adapter** in AccessKit; a mirrored-DOM adapter is a project of its own.
+- **winit 0.31** (beta) changes IME, clipboard and drag events; accesskit_winit has no 0.31 release yet.
+- **Wayland clipboard**: arboard needs data-control protocols that some compositors (GNOME, not verified) lack; smithay-clipboard covers that case.
+- **ECS traversal cost.** Tree links are entity lookups; the derived pre-order cache must stay correct under arbitrary structural changes, including from C and hot modules. Per-level parallelism only pays for wide trees; small UIs should run serially.
+- **Event latency for hot-module widgets.** A custom widget in a hot module reacts to its input through the event log in its own system, not inside routing, and consumption is declarative. A widget that must decide consumption from its own state at dispatch time (rare) is not expressible without a callback.
+- **Color space.** Making the frame output `Rgba8Unorm` with shader-side sRGB encoding touches tonemap, present, screenshot and the debug overlay; the alternative is a separate UI target composited in `present`.
+- **GPU-driven UI** is unproven at UI scale (no framework culls UI on the GPU); the design keeps it optional.
+- **RHI**: blend constants and extra blend modes are needed for LCD text and Godot's canvas blend modes; dual-source blending stays off the portable path.
+- Not verified here: HarfRust's numbers, parley's wasm size, fdsm's quality against msdfgen, Makepad and Slint renderer internals, flecs-based UIs, mobile keyboard behaviour on real devices.
