@@ -367,7 +367,7 @@ impl Painter<'_> {
         let inset = borders.map(|w| if aa && w > 0.0 { aa_size } else { 0.0 });
         let reference = grow_sides(style, inset.map(|v| -v));
         let blend = if b.border_blend && bordered {
-            pf::BLEND
+            pf::BORDER_BLEND
         } else {
             0
         };

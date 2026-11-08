@@ -432,7 +432,8 @@ impl DrawList {
         )
     }
 
-    /// `draw_style_box`: style box entity `style_box` over `rect`; nothing when it is none.
+    /// `draw_style_box`: style box entity `style_box` over `rect`; an entity that is no style
+    /// box draws nothing.
     pub fn style_box(&mut self, style_box: Entity, rect: [f32; 4]) -> &mut Self {
         let data = tex(Some(style_box)).into_iter().chain(rect.map(f));
         self.push(STYLE_BOX, data)

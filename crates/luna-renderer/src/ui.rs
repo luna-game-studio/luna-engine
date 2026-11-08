@@ -58,10 +58,11 @@ pub enum PrimKind {
     /// Gradient over `rect` from `c0` to `c1` around centre `p0.xy`, starting at angle `p0.z`.
     GradientConic = 11,
     /// A flat style box over `rect` with Godot's geometry: corner radii `p0` (clamped to fit),
-    /// border widths `p1`, centre `c0`, border `c1`, corner arcs cut into `DETAIL_SHIFT`
-    /// segments; the anti-aliased edge `extra` (f32) physical pixels wide when `AA`, the border
-    /// shading from the centre colour when `BLEND`. With `STYLE_SHADOW`: a shadow of colour `c0`
-    /// fading to nothing over `extra` (f32) outside `rect`, filled inside when `DRAW_CENTER`.
+    /// border widths `p1`, centre `c0`, border `c1`, corner arcs cut into the segment count at
+    /// `DETAIL_SHIFT`; the anti-aliased edge `extra` (f32) physical pixels wide when `AA`, the
+    /// border shading from the centre colour when `BORDER_BLEND`. With `STYLE_SHADOW`: a shadow
+    /// of colour `c0` fading to nothing over `extra` (f32) outside `rect`, filled inside when
+    /// `DRAW_CENTER`.
     StyleBox = 12,
 }
 
@@ -82,7 +83,7 @@ pub mod prim_flags {
     pub const NINE_H_SHIFT: u32 = 16;
     pub const NINE_V_SHIFT: u32 = 18;
     /// Style box: the border shades from the centre colour (or nothing) to its own.
-    pub const BLEND: u32 = 1 << 15;
+    pub const BORDER_BLEND: u32 = 1 << 15;
     /// Style box: the primitive is the box's shadow.
     pub const STYLE_SHADOW: u32 = 1 << 21;
     /// Style box: segments per corner arc (1..20) from this bit up.
