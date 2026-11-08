@@ -2,6 +2,8 @@
 
 Resolves the map tickets "Cross-platform API", "UI U0: platform services" and "UI U0b: platform services II". Evidence: `docs/research/rhi-vulkan-webgpu.md` §3.11, `docs/research/godot-ui-inventory.md` §2.5, §2.6, §6.13, `docs/research/self-rendered-ui.md` §5. Requirements R1.3, R10.2 (IME, clipboard), R6, R7.
 
+> **Paradigm (R11).** Under `docs/design/paradigm.md` `luna.platform` moves into its own module crate, input becomes singleton components and an event channel, actions become entities, services an API table, and the frame loop runs inside the schedule (§9.7, §16.5). Tickets R11-23, 27.
+
 Engine and game code reach the OS or browser only through `luna-platform`. The crate builds for native and `wasm32-unknown-unknown` with the same public API. It does not depend on `luna-ecs`. The `luna` facade connects it to an App: `luna::run` drives the loop and `luna::step` inserts `Input` and `Time` as World resources each frame; `luna::PlatformModule` (`luna.platform`) exposes the platform as capabilities.
 
 ## Dependencies

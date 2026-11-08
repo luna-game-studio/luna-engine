@@ -2,6 +2,8 @@
 
 Resolves the map ticket "Module and plugin contract with hot-plug". Evidence: `docs/research/hot-plug-modules.md`. Requirements R3.1–R3.4, R6.4, R7.
 
+> **Paradigm (R11).** This document describes the module host as built. `docs/design/paradigm.md` makes every engine feature, gameplay feature and extension a module under one contract (ADR 0010): one manifest for every build (§10.1), caches and state blobs instead of "no state" (§3.3, ADR 0011), API tables (§10.3), grants and wasm limits (§10.4), the invoke boundary (§10.5), faults that suspend dependents (§10.6), ABI 2 with an append-only description and one status table (§10.2, §15.3). Tickets R11-02, 14, 15, 20, 21, 26.
+
 ## Concepts
 
 - **Module**: a unit of functionality with a manifest (`name`, `version`, `dependencies`) and two lifecycle hooks, `load` and `unload`. In `load` it registers components, systems and capabilities through a `ModuleContext`. The context records everything as owned by the module.
