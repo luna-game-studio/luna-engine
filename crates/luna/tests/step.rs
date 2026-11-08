@@ -22,8 +22,8 @@ fn step_publishes_input_and_time_then_runs_the_schedule() {
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + std::time::Duration::from_millis(16));
-    assert!(step(&mut app, &Input::default(), &time));
-    assert!(step(&mut app, &Input::default(), &time));
+    assert!(step(&mut app, &mut Input::default(), &time));
+    assert!(step(&mut app, &mut Input::default(), &time));
     let seen = app.world.resource::<Seen>().unwrap();
     assert_eq!(seen.frames, 2);
     assert!((seen.last_delta - 0.016).abs() < 1e-6);
@@ -37,5 +37,5 @@ fn step_reports_exit_once_a_system_requests_it() {
             w.insert_resource(AppExit)
         });
     let time = Time::new(Instant::now());
-    assert!(!step(&mut app, &Input::default(), &time));
+    assert!(!step(&mut app, &mut Input::default(), &time));
 }

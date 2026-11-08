@@ -11,6 +11,7 @@ luna-app = { path = "../luna-app" }
 luna-platform = { path = "../luna-platform" }
 luna-agent-link = { path = "../luna-agent-link" }
 luna-renderer = { path = "../luna-renderer" }
+serde = "1"
 serde_json = "1"
 
 [features]

@@ -269,7 +269,7 @@ pub struct Input {
     pub events: Vec<InputEvent>,
     /// Logical key each held physical key pressed, so it is released even if the layout or
     /// modifiers changed in between.
-    held_logical: HashMap<KeyCode, Key>,
+    pub held_logical: HashMap<KeyCode, Key>,
 }
 
 /// Lower-cases letters so `Shift` does not change which logical key is held.

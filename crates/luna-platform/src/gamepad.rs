@@ -26,6 +26,17 @@ fn button(b: Button) -> Option<GamepadButton> {
     })
 }
 
+/// gilrs sticks point Y up; luna's point down like the screen.
+fn stick(axis: Axis, value: f32) -> Option<(GamepadAxis, f32)> {
+    Some(match axis {
+        Axis::LeftStickX => (GamepadAxis::LeftX, value),
+        Axis::LeftStickY => (GamepadAxis::LeftY, -value),
+        Axis::RightStickX => (GamepadAxis::RightX, value),
+        Axis::RightStickY => (GamepadAxis::RightY, -value),
+        _ => return None,
+    })
+}
+
 /// Converts one gilrs event. Triggers become axes from 0 to 1, stick Y grows downwards.
 pub(crate) fn convert(gamepad: u32, event: EventType) -> Option<InputEvent> {
     Some(match event {
@@ -52,13 +63,7 @@ pub(crate) fn convert(gamepad: u32, event: EventType) -> Option<InputEvent> {
             pressed: false,
         },
         EventType::AxisChanged(axis, value, _) => {
-            let (axis, value) = match axis {
-                Axis::LeftStickX => (GamepadAxis::LeftX, value),
-                Axis::LeftStickY => (GamepadAxis::LeftY, -value),
-                Axis::RightStickX => (GamepadAxis::RightX, value),
-                Axis::RightStickY => (GamepadAxis::RightY, -value),
-                _ => return None,
-            };
+            let (axis, value) = stick(axis, value)?;
             InputEvent::GamepadAxis {
                 gamepad,
                 axis,
@@ -75,5 +80,34 @@ pub(crate) fn poll(gilrs: &mut gilrs::Gilrs, input: &mut crate::Input) {
         if let Some(e) = convert(usize::from(event.id) as u32, event.event) {
             input.apply(e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gilrs_buttons_map_by_position_and_triggers_are_left_to_axes() {
+        assert_eq!(button(Button::South), Some(GamepadButton::South));
+        assert_eq!(
+            button(Button::LeftTrigger),
+            Some(GamepadButton::LeftShoulder)
+        );
+        assert_eq!(button(Button::Select), Some(GamepadButton::Back));
+        assert_eq!(button(Button::LeftTrigger2), None);
+    }
+
+    #[test]
+    fn pushing_a_stick_up_is_negative_y() {
+        assert_eq!(
+            stick(Axis::LeftStickY, 1.0),
+            Some((GamepadAxis::LeftY, -1.0))
+        );
+        assert_eq!(
+            stick(Axis::RightStickX, 0.5),
+            Some((GamepadAxis::RightX, 0.5))
+        );
+        assert_eq!(stick(Axis::DPadX, 1.0), None);
     }
 }
