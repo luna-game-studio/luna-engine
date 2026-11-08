@@ -35,9 +35,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{ChangeCursor, ComponentId, Entity, Stage, World, component};
+use luna_ecs::{ChangeCursor, ComponentId, Entity, QueryState, Stage, World, component};
 use luna_physics::body::{
-    Activation, AllowedDofs, BodyCreationSettings, BodyId, MotionQuality, OverrideMassProperties,
+    Activation, AllowedDofs, Body, BodyCreationSettings, BodyId, MotionQuality,
+    OverrideMassProperties,
 };
 use luna_physics::collision::{
     AllHitCollector, ClosestHitCollector, CollidePointResult, CollideShapeResult,
@@ -386,8 +387,12 @@ pub struct Physics {
     accumulator: f32,
     /// The body of each `RigidBody` entity.
     owners: BTreeMap<Entity, BodyId>,
-    /// What each body of a `RigidBody` entity was last synced with, by body index.
-    applied: Vec<Option<Applied>>,
+    /// The `RigidBody` each body of a `RigidBody` entity was made from or last edited with, by
+    /// body index.
+    applied: Vec<Option<RigidBody>>,
+    /// The `Transform` pose and `Velocity` each body in `applied` and its entity last agreed on,
+    /// by body index; sync-out writes the entries of other slots too, and they are never read.
+    synced: Vec<(Pose, Motion)>,
     /// Where sync-in stopped reading the change logs of `Transform`, `RigidBody`, `Velocity` and
     /// `PhysicsBody` (in that order); `None` until the first sync-in and after a log overflowed.
     cursors: Option<[ChangeCursor; 4]>,
@@ -466,6 +471,7 @@ impl Physics {
             accumulator: 0.0,
             owners: BTreeMap::new(),
             applied: Vec::new(),
+            synced: Vec::new(),
             cursors: None,
             pending: Vec::new(),
             layers,
@@ -487,16 +493,22 @@ impl Physics {
         Entity::from_bits(self.world.body(body)?.user_data())
     }
 
-    fn applied(&self, id: BodyId) -> Option<&Applied> {
-        self.applied.get(id.index() as usize)?.as_ref()
+    fn synced(&self, id: BodyId) -> Option<&(Pose, Motion)> {
+        let i = id.index() as usize;
+        self.applied.get(i)?.as_ref()?;
+        self.synced.get(i)
     }
 
     fn set_applied(&mut self, id: BodyId, applied: Option<Applied>) {
         let i = id.index() as usize;
         if self.applied.len() <= i {
             self.applied.resize(i + 1, None);
+            self.synced.resize(i + 1, Default::default());
         }
-        self.applied[i] = applied;
+        self.applied[i] = applied.map(|a| {
+            self.synced[i] = (a.pose, a.velocity);
+            a.rigid_body
+        });
     }
 
     /// Fixed steps run so far.
@@ -723,39 +735,111 @@ impl OutColumns {
         if owner != Some(id.to_bits()) {
             return;
         }
-        let kept = |edited: &[Entity]| {
-            edited
-                .binary_search_by_key(&e.to_bits(), |m| m.to_bits())
-                .is_ok()
-        };
-        let mut applied = physics
-            .applied
-            .get_mut(id.index() as usize)
-            .and_then(Option::as_mut);
-        if !kept(moved)
+        let (pose, motion) = state_of(body);
+        let mut synced = physics.synced.get_mut(id.index() as usize);
+        if !listed(moved, e)
             && let Some(p) = world.get_raw_mut(e, self.transform)
         {
             // SAFETY: as above; `&mut World` makes the write exclusive.
             let t = unsafe { &mut *(p as *mut Transform) };
-            t.translation = to_vec3a(body.position()).to_array();
-            t.rotation = body.rotation().to_array();
-            if let Some(a) = &mut applied {
-                a.pose = pose_of(t);
+            (t.translation, t.rotation) = pose;
+            if let Some(s) = synced.as_deref_mut() {
+                s.0 = pose;
             }
         }
-        if !kept(spun)
+        if !listed(spun, e)
             && let Some(p) = world.get_raw_mut(e, self.velocity)
         {
             // SAFETY: as above.
             let v = unsafe { &mut *(p as *mut Velocity) };
-            v.linear = body.linear_velocity().to_array();
-            v.angular = body.angular_velocity().to_array();
-            if let Some(a) = &mut applied {
-                a.velocity = velocity_of(v);
+            (v.linear, v.angular) = motion;
+            if let Some(s) = synced {
+                s.1 = motion;
             }
         }
     }
 }
+
+/// Whether `e` is in `edited` (sorted).
+fn listed(edited: &[Entity], e: Entity) -> bool {
+    edited
+        .binary_search_by_key(&e.to_bits(), |m| m.to_bits())
+        .is_ok()
+}
+
+/// `body`'s pose and velocity as `Transform` and `Velocity` hold them.
+fn state_of(body: &Body) -> (Pose, Motion) {
+    (
+        (
+            to_vec3a(body.position()).to_array(),
+            body.rotation().to_array(),
+        ),
+        (
+            body.linear_velocity().to_array(),
+            body.angular_velocity().to_array(),
+        ),
+    )
+}
+
+/// Writes the bodies marked in `todo` (a bit per body slot) into the rows that hold them, in row
+/// order, as [`OutColumns::write`] would, and unmarks them. Returns how many it wrote; a body
+/// whose entity lacks `Transform` or `Velocity` stays marked.
+fn write_rows(
+    world: &mut World,
+    physics: &mut Physics,
+    todo: &mut [u64],
+    moved: &[Entity],
+    spun: &[Entity],
+) -> usize {
+    let (sim, synced) = (&physics.world, &mut physics.synced);
+    let mut done = 0;
+    let mut rows = world
+        .remove_resource::<OutRows>()
+        .unwrap_or_else(|| OutRows(world.query()));
+    rows.0.for_each(world, |(e, pb, mut t, mut v)| {
+        let id = body_id(pb.id);
+        let (word, bit) = (id.index() as usize / 64, 1 << (id.index() % 64));
+        if todo.get(word).is_none_or(|w| w & bit == 0) {
+            return;
+        }
+        let Some(body) = sim
+            .body(id)
+            .filter(|b| Entity::from_bits(b.user_data()) == Some(e))
+        else {
+            return;
+        };
+        todo[word] &= !bit;
+        done += 1;
+        let (pose, motion) = state_of(body);
+        let (keep_pose, keep_motion) = (listed(moved, e), listed(spun, e));
+        if !keep_pose {
+            (t.translation, t.rotation) = pose;
+        }
+        if !keep_motion {
+            (v.linear, v.angular) = motion;
+        }
+        // Written in one store, and without checking `applied` (an entry outside it is never
+        // read): that check would cost a cache miss per body.
+        if let Some(s) = synced.get_mut(id.index() as usize) {
+            *s = (
+                if keep_pose { s.0 } else { pose },
+                if keep_motion { s.1 } else { motion },
+            );
+        }
+    });
+    world.insert_resource(rows);
+    done
+}
+
+/// The rows sync-out writes, kept in the World so each run reuses its buffers and table matches.
+struct OutRows(
+    QueryState<(
+        Entity,
+        &'static PhysicsBody,
+        &'static mut Transform,
+        &'static mut Velocity,
+    )>,
+);
 
 /// Counts of the simulation; see `physics.stats`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1272,7 +1356,6 @@ fn apply_rigid_body(
 }
 
 /// What a `RigidBody` entity's body was last synced with.
-#[derive(Clone, Copy)]
 struct Applied {
     /// The `RigidBody` the body was made from or last edited with.
     rigid_body: RigidBody,
@@ -1499,7 +1582,7 @@ fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>)
 /// What differs between an entity's `RigidBody`, `Transform` and `Velocity` and its body.
 fn compare(
     sim: &PhysicsWorld,
-    applied: &[Option<Applied>],
+    applied: &[Option<RigidBody>],
     e: Entity,
     pb: &PhysicsBody,
     rb: &RigidBody,
@@ -1508,10 +1591,7 @@ fn compare(
 ) -> Option<Change> {
     let id = body_id(pb.id);
     let body = sim.body(id)?;
-    let old = applied
-        .get(id.index() as usize)
-        .and_then(|a| a.as_ref())
-        .map(|a| a.rigid_body);
+    let old = applied.get(id.index() as usize).copied().flatten();
     let rigid_body = (old.as_ref() != Some(rb)).then_some((*rb, old));
     let position = Vec3A::from_array(t.translation);
     let rotation = Quat::from_array(t.rotation);
@@ -1536,7 +1616,7 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
     for c in changes {
         if let Some((new, old)) = c.rigid_body {
             match physics.applied.get_mut(c.id.index() as usize) {
-                Some(Some(a)) => a.rigid_body = new,
+                Some(Some(a)) => *a = new,
                 // Unknown (a restored world): the body was made from this component.
                 _ => {
                     let pose = pose_of(world.get::<Transform>(c.entity).unwrap());
@@ -1578,8 +1658,8 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
             }
         }
         if let Some((lin, ang)) = c.velocity {
-            if let Some(Some(a)) = physics.applied.get_mut(c.id.index() as usize) {
-                a.velocity = (lin.to_array(), ang.to_array());
+            if let Some(Some(_)) = physics.applied.get(c.id.index() as usize) {
+                physics.synced[c.id.index() as usize].1 = (lin.to_array(), ang.to_array());
             }
             physics
                 .world
@@ -1588,8 +1668,8 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
         let Some(pose) = c.pose else {
             continue;
         };
-        if let Some(Some(a)) = physics.applied.get_mut(c.id.index() as usize) {
-            a.pose = pose;
+        if let Some(Some(_)) = physics.applied.get(c.id.index() as usize) {
+            physics.synced[c.id.index() as usize].0 = pose;
         }
         let (position, rotation) = (
             to_rvec3(Vec3A::from_array(pose.0)),
@@ -1656,41 +1736,70 @@ pub fn sync_out(world: &mut World) {
     }
     physics.pending.append(&mut changed);
     // Written, not just stamped: the value differs from the one the body was synced with.
-    let synced = |e: &Entity| physics.owners.get(e).and_then(|&id| physics.applied(id));
+    let synced = |e: &Entity| physics.owners.get(e).and_then(|&id| physics.synced(id));
     moved.retain(|e| {
         synced(e)
             .zip(world.get::<Transform>(*e))
-            .is_some_and(|(a, t)| a.pose != pose_of(t))
+            .is_some_and(|(s, t)| s.0 != pose_of(t))
     });
     spun.retain(|e| {
         synced(e)
             .zip(world.get::<Velocity>(*e))
-            .is_some_and(|(a, v)| a.velocity != velocity_of(v))
+            .is_some_and(|(s, v)| s.1 != velocity_of(v))
     });
     moved.sort_unstable_by_key(|e| e.to_bits());
     spun.sort_unstable_by_key(|e| e.to_bits());
-    let columns = OutColumns::new(world);
-    let write = |world: &mut World, physics: &mut Physics, id: BodyId| {
-        columns.write(world, physics, id, &moved, &spun);
-    };
-    // Bodies awake after the last sync-out and asleep now get their resting pose once. A bit per
-    // body slot finds them without visiting the bodies themselves.
-    let mut active = vec![0u64; (physics.world.max_bodies() as usize).div_ceil(64)];
-    for id in physics.world.active_bodies() {
+    // The bodies to write, a bit per body slot: those awake now, and those awake after the last
+    // sync-out and asleep now (they get their resting pose once).
+    let mark = |todo: &mut [u64], id: BodyId| {
         let i = id.index() as usize;
-        active[i / 64] |= 1 << (i % 64);
+        todo[i / 64] |= 1 << (i % 64);
+    };
+    let marked = |todo: &[u64], id: BodyId| {
+        let i = id.index() as usize;
+        todo[i / 64] & (1 << (i % 64)) != 0
+    };
+    let mut todo = vec![0u64; (physics.world.max_bodies() as usize).div_ceil(64)];
+    // Bits of neighbouring slots are gathered before they are stored: storing each one would
+    // wait on the store before it whenever the slots share a word.
+    let (mut word, mut bits) = (0, 0u64);
+    for &id in physics.world.active_bodies() {
+        let i = id.index() as usize;
+        if i / 64 != word {
+            todo[word] |= bits;
+            (word, bits) = (i / 64, 0);
+        }
+        bits |= 1 << (i % 64);
+    }
+    if let Some(w) = todo.get_mut(word) {
+        *w |= bits;
     }
     let mut ids = std::mem::take(&mut physics.awake);
-    for &id in &ids {
-        let i = id.index() as usize;
-        if active[i / 64] & (1 << (i % 64)) == 0 {
-            write(world, &mut physics, id);
-        }
+    let mut asleep = Vec::new();
+    if ids != physics.world.active_bodies() {
+        // Only live bodies: a bit stands for whichever body holds the slot now.
+        asleep.extend(
+            ids.iter()
+                .filter(|&&id| !marked(&todo, id) && physics.world.body(id).is_some()),
+        );
+        ids.clear();
+        ids.extend_from_slice(physics.world.active_bodies());
     }
-    ids.clear();
-    ids.extend_from_slice(physics.world.active_bodies());
-    for &id in &ids {
-        write(world, &mut physics, id);
+    for &id in &asleep {
+        mark(&mut todo, id);
+    }
+    let mut left = asleep.len() + ids.len();
+    // With many bodies to write, one pass over the rows costs less than an entity lookup per body.
+    if left * 4 >= physics.owners.len() {
+        left -= write_rows(world, &mut physics, &mut todo, &moved, &spun);
+    }
+    if left > 0 {
+        let columns = OutColumns::new(world);
+        for &id in asleep.iter().chain(&ids) {
+            if marked(&todo, id) {
+                columns.write(world, &mut physics, id, &moved, &spun);
+            }
+        }
     }
     physics.awake = ids;
     objects::sync_out(world, &mut physics);
