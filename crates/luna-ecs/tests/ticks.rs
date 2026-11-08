@@ -205,3 +205,20 @@ fn old_rows_are_unchanged_after_tick_wrap() {
     recent.for_each(&mut world, |(e,)| seen.push(e));
     assert_eq!(seen, vec![old], "still correct after more wraps");
 }
+
+#[test]
+fn a_spawn_or_a_command_buffer_outside_a_run_takes_one_tick() {
+    let mut world = World::new();
+    let before = world.change_tick();
+    let e = world.spawn((Pos { x: 0.0 }, Vel { x: 0.0 }));
+    assert_eq!(world.change_tick().wrapping_sub(before), 1);
+
+    let mut cmds = world.commands();
+    cmds.spawn((Pos { x: 1.0 },));
+    cmds.insert(e, (Pos { x: 2.0 },));
+    cmds.remove::<Vel>(e);
+    let before = world.change_tick();
+    cmds.apply(&mut world);
+    assert_eq!(world.change_tick().wrapping_sub(before), 1);
+    assert!(!world.in_run());
+}

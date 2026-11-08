@@ -237,6 +237,17 @@ impl World {
         }
     }
 
+    /// Runs `f` as one run unless a run is going on already, so all its writes share a tick.
+    pub(crate) fn one_tick<R>(&mut self, f: impl FnOnce(&mut World) -> R) -> R {
+        if self.in_run {
+            return f(self);
+        }
+        self.begin_run();
+        let r = f(self);
+        self.end_run();
+        r
+    }
+
     /// Moves row ticks older than `MAX_TICK_AGE` up to that age, so they never look newer
     /// than a reader's last run after the 32-bit tick wraps.
     fn clamp_ticks(&mut self) {
@@ -357,19 +368,23 @@ impl World {
     }
 
     pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Entity {
-        let e = self.spawn_empty();
-        self.insert(e, bundle);
-        e
+        self.one_tick(|w| {
+            let e = w.spawn_empty();
+            w.insert(e, bundle);
+            e
+        })
     }
 
     /// Spawns an entity from raw component bytes; each slice must be exactly the component's size.
     pub fn spawn_raw(&mut self, parts: &[(ComponentId, &[u8])]) -> Result<Entity, EcsError> {
         self.check_raw(parts)?;
-        let e = self.spawn_empty();
         let ptrs: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_ptr())).collect();
-        // SAFETY: sizes checked above.
-        unsafe { self.insert_ptrs(e, &ptrs) };
-        Ok(e)
+        Ok(self.one_tick(|w| {
+            let e = w.spawn_empty();
+            // SAFETY: sizes checked above.
+            unsafe { w.insert_ptrs(e, &ptrs) };
+            e
+        }))
     }
 
     pub fn despawn(&mut self, e: Entity) -> bool {

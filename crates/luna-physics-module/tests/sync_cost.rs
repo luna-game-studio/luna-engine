@@ -70,7 +70,7 @@ fn dense_write(world: &mut World) {
     let physics = world.remove_resource::<Physics>().unwrap();
     world
         .query::<(&PhysicsBody, &mut Transform, &mut Velocity)>()
-        .for_each(world, |(pb, t, v)| {
+        .for_each(world, |(pb, mut t, mut v)| {
             let body = physics
                 .world
                 .body(BodyId::new(pb.id as u32, (pb.id >> 32) as u32))

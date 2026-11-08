@@ -120,6 +120,31 @@ fn siblings_spawned_and_raw_despawned_in_one_frame_still_leave_a_consistent_tree
 }
 
 #[test]
+fn requests_inserted_in_one_run_spawn_before_they_attach() {
+    let (mut app, root) = app();
+    let w = &mut app.world;
+    let kind = names(w).intern("control");
+    let b = spawn_n(w, root, 1)[0];
+    w.begin_run();
+    let c = w.spawn((UiSpawnKind {
+        parent: Some(root),
+        before: None,
+        kind,
+    },));
+    w.insert(
+        b,
+        (UiAttach {
+            parent: Some(c),
+            before: None,
+        },),
+    );
+    w.end_run();
+    app.update();
+    assert_eq!(kids(&app.world, root), [c]);
+    assert_eq!(kids(&app.world, c), [b]);
+}
+
+#[test]
 fn requests_apply_in_the_order_they_were_inserted() {
     let (mut app, root) = app();
     let w = &mut app.world;
