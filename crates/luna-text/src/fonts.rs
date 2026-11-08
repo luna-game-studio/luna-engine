@@ -102,6 +102,7 @@ pub struct Spacing {
     pub bottom: f32,
 }
 
+#[derive(Clone)]
 pub(crate) enum Source {
     Sfnt { blob: Blob<u8>, index: u32 },
     Bitmap(Arc<BitmapFont>),
@@ -111,6 +112,18 @@ pub(crate) struct Face {
     pub(crate) source: Source,
     pub(crate) info: FontInfo,
     pub(crate) settings: FontSettings,
+    fallbacks: Vec<FontId>,
+}
+
+impl Face {
+    fn new(source: Source, info: FontInfo) -> Self {
+        Self {
+            source,
+            info,
+            settings: FontSettings::default(),
+            fallbacks: Vec::new(),
+        }
+    }
 }
 
 /// Loaded faces. `luna-ui` keeps it behind a lock; reads are `&self`.
@@ -134,11 +147,7 @@ impl FontDb {
                 stretch: 100,
                 ..Default::default()
             };
-            return Ok(vec![self.push(Face {
-                source: Source::Bitmap(Arc::new(font)),
-                info,
-                settings: FontSettings::default(),
-            })]);
+            return Ok(vec![self.push(Face::new(Source::Bitmap(Arc::new(font)), info))]);
         }
         let sfnt = match bytes.get(..4) {
             Some(b"wOF2") => wuff::decompress_woff2(&bytes).map_err(woff_error)?,
@@ -151,14 +160,11 @@ impl FontDb {
         for (index, font) in file.fonts().enumerate() {
             let font = font.map_err(read_error)?;
             let info = read_info(&font);
-            faces.push(Face {
-                source: Source::Sfnt {
-                    blob: blob.clone(),
-                    index: index as u32,
-                },
-                info,
-                settings: FontSettings::default(),
-            });
+            let source = Source::Sfnt {
+                blob: blob.clone(),
+                index: index as u32,
+            };
+            faces.push(Face::new(source, info));
         }
         Ok(faces.into_iter().map(|f| self.push(f)).collect())
     }
@@ -166,6 +172,42 @@ impl FontDb {
     fn push(&mut self, face: Face) -> FontId {
         self.faces.push(face);
         FontId(self.faces.len() as u32 - 1)
+    }
+
+    /// A new face sharing `base`'s data, starting with a copy of its settings and no fallbacks.
+    pub fn derive(&mut self, base: FontId) -> FontId {
+        let base = self.face(base);
+        let mut face = Face::new(base.source.clone(), base.info.clone());
+        face.settings = base.settings.clone();
+        self.push(face)
+    }
+
+    pub fn fallbacks(&self, id: FontId) -> &[FontId] {
+        &self.face(id).fallbacks
+    }
+
+    /// Sets the fonts tried, in order, for characters `id` lacks.
+    pub fn set_fallbacks(&mut self, id: FontId, fallbacks: &[FontId]) -> Result<(), FontError> {
+        if fallbacks.iter().any(|&f| self.stack(f).contains(&id)) {
+            return Err(FontError::CyclicFallback);
+        }
+        self.faces[id.0 as usize].fallbacks = fallbacks.to_vec();
+        Ok(())
+    }
+
+    /// `id` followed by its fallbacks, depth first, each face once.
+    pub fn stack(&self, id: FontId) -> Vec<FontId> {
+        fn walk(db: &FontDb, id: FontId, out: &mut Vec<FontId>) {
+            if !out.contains(&id) {
+                out.push(id);
+                for &f in &db.face(id).fallbacks {
+                    walk(db, f, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, id, &mut out);
+        out
     }
 
     /// The bitmap font behind `id`, if it is one.
@@ -184,8 +226,28 @@ impl FontDb {
         &self.face(id).settings
     }
 
-    /// Metrics at `size` pixels, rounded to whole pixels as FreeType's scaled metrics.
+    /// Metrics of the whole stack at `size` pixels (the largest of each), plus this font's
+    /// top and bottom spacing. Faces round to whole pixels as FreeType's scaled metrics.
     pub fn metrics(&self, id: FontId, size: f32) -> FontMetrics {
+        let mut m = FontMetrics::default();
+        for f in self.stack(id) {
+            let fm = face_metrics(self.face(f), size);
+            m.ascent = m.ascent.max(fm.ascent);
+            m.descent = m.descent.max(fm.descent);
+            m.height = m.height.max(fm.height);
+            m.underline_position = m.underline_position.max(fm.underline_position);
+            m.underline_thickness = m.underline_thickness.max(fm.underline_thickness);
+        }
+        let spacing = self.face(id).settings.spacing;
+        m.ascent += spacing.top;
+        m.descent += spacing.bottom;
+        m.height += spacing.top + spacing.bottom;
+        m.underline_position += spacing.top;
+        m
+    }
+
+    /// Metrics of one face, without fallbacks or spacing.
+    pub(crate) fn face_metrics(&self, id: FontId, size: f32) -> FontMetrics {
         face_metrics(self.face(id), size)
     }
 

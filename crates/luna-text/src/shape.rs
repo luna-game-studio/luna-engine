@@ -349,8 +349,20 @@ fn make_choice(db: &FontDb, span: &Span, span_index: u32, font: Option<FontId>, 
 
 /// The first font of the stack that has every character of the grapheme, else the primary.
 fn select(db: &FontDb, primary: FontId, grapheme: &[char]) -> FontId {
-    let _ = (db, grapheme);
-    primary
+    let needed = || grapheme.iter().copied().filter(|&c| !ignorable(c));
+    if needed().next().is_none() {
+        return primary;
+    }
+    db.stack(primary)
+        .into_iter()
+        .find(|&f| needed().all(|c| db.glyph_index(f, c) != 0))
+        .unwrap_or(primary)
+}
+
+/// Characters a font need not have: controls, joiners and variation selectors.
+fn ignorable(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
 }
 
 fn convert(

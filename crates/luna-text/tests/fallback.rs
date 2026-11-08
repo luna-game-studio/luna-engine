@@ -1,0 +1,59 @@
+//! Font stacks: fallbacks, cycle rejection and per-grapheme font choice.
+
+use luna_text::{FontDb, FontError, GlyphFlags, Paragraph, TextStyle};
+use wasm_bindgen_test::wasm_bindgen_test;
+
+const INTER: &[u8] = include_bytes!("fonts/Inter_Regular.woff2");
+const HEBREW: &[u8] = include_bytes!("fonts/NotoSansHebrew_Regular.woff2");
+
+#[wasm_bindgen_test(unsupported = test)]
+fn stack_is_the_font_then_its_fallbacks_depth_first() {
+    let mut db = FontDb::new();
+    let a = db.load(INTER.to_vec()).unwrap()[0];
+    let b = db.load(HEBREW.to_vec()).unwrap()[0];
+    let c = db.derive(a);
+    let d = db.derive(b);
+    db.set_fallbacks(b, &[d]).unwrap();
+    db.set_fallbacks(a, &[b, c]).unwrap();
+    assert_eq!(db.stack(a), vec![a, b, d, c]);
+    assert_eq!(db.fallbacks(a), &[b, c]);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn cyclic_fallbacks_are_rejected() {
+    let mut db = FontDb::new();
+    let a = db.load(INTER.to_vec()).unwrap()[0];
+    let b = db.derive(a);
+    let c = db.derive(a);
+    assert_eq!(db.set_fallbacks(a, &[a]), Err(FontError::CyclicFallback));
+    db.set_fallbacks(a, &[b]).unwrap();
+    db.set_fallbacks(b, &[c]).unwrap();
+    assert_eq!(db.set_fallbacks(c, &[a]), Err(FontError::CyclicFallback));
+    assert!(db.fallbacks(c).is_empty(), "a rejected list leaves the old one");
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn graphemes_missing_from_the_font_use_the_first_fallback_that_has_them() {
+    let mut db = FontDb::new();
+    let inter = db.load(INTER.to_vec()).unwrap()[0];
+    let hebrew = db.load(HEBREW.to_vec()).unwrap()[0];
+    db.set_fallbacks(inter, &[hebrew]).unwrap();
+
+    let mut p = Paragraph::new();
+    p.add_text("a\u{05e9}", TextStyle::new(inter, 16.0));
+    let shaped = p.shape(&db);
+    let fonts: Vec<_> = shaped.glyphs.iter().map(|g| g.font).collect();
+    assert_eq!(fonts, vec![Some(inter), Some(hebrew)]);
+    assert!(shaped.glyphs.iter().all(|g| g.flags.contains(GlyphFlags::VALID)));
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn graphemes_no_font_has_stay_on_the_primary_font_and_are_invalid() {
+    let mut db = FontDb::new();
+    let hebrew = db.load(HEBREW.to_vec()).unwrap()[0];
+    let mut p = Paragraph::new();
+    p.add_text("\u{4416}", TextStyle::new(hebrew, 16.0));
+    let g = &p.shape(&db).glyphs[0];
+    assert_eq!((g.font, g.id), (Some(hebrew), 0));
+    assert!(!g.flags.contains(GlyphFlags::VALID));
+}
