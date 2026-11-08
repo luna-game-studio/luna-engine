@@ -212,3 +212,33 @@ fn rects_and_events_are_the_same_on_one_and_eight_threads() {
     assert!(one.1.len() > 1000);
     assert_eq!(one, run(8));
 }
+
+#[test]
+fn a_tree_change_rebuilds_only_the_pre_order_of_its_root() {
+    let (mut ui, [a, _], _) = two_panels(50);
+    let other = spawn_root(ui.world(), ROOT_WINDOW, [200.0, 200.0]);
+    let other_kid = ui.spawn("control", other);
+    ui.step();
+    assert_eq!(stats(&ui).rebuilt, 2, "a new root builds its own pre-order");
+
+    let leaf = ui.spawn("control", a);
+    ui.step();
+    assert_eq!(stats(&ui).rebuilt, 104, "the screen root's tree only");
+
+    ui.world().despawn(other_kid);
+    ui.step();
+    assert_eq!(stats(&ui).rebuilt, 1, "the window root's tree only");
+
+    // An entity outside the UI changes the hierarchy: no tree is rebuilt.
+    let (x, y) = (ui.world().spawn_empty(), ui.world().spawn_empty());
+    ui.world().attach(y, x, None).unwrap();
+    ui.step();
+    assert_eq!(stats(&ui).rebuilt, 0);
+
+    // A node moved from one root to another rebuilds both.
+    ui.world().attach(leaf, other, None).unwrap();
+    ui.step();
+    assert_eq!(stats(&ui).rebuilt, 103 + 2);
+    assert_eq!(ui.position(leaf), [0.0, 0.0]);
+    assert_eq!(stats(&ui).nodes, 105);
+}

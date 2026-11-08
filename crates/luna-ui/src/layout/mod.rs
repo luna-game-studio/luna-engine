@@ -18,7 +18,7 @@ pub mod arrangers;
 pub mod fit;
 pub mod place;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use arrangers::{Arranger, Me, arranged, kid};
 use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, World};
@@ -109,6 +109,13 @@ impl PreOrder {
     }
 }
 
+/// Whether `e` is a root: a node with `UiRoot` and no UI parent.
+fn is_root(world: &World, e: Entity) -> bool {
+    world.get::<UiRoot>(e).is_some()
+        && world.get::<UiNode>(e).is_some()
+        && tree::parent(world, e).is_none()
+}
+
 /// Roots: nodes with `UiRoot` and no UI parent.
 pub(crate) fn roots(world: &mut World) -> Vec<Entity> {
     let roots = all::<UiRoot>(world);
@@ -156,6 +163,8 @@ pub struct UiLayoutStats {
     pub arrange_ms: f32,
     /// Text paragraphs shaped (not found in the shaped-paragraph cache).
     pub shaped_paragraphs: u32,
+    /// Nodes in the pre-orders rebuilt because their root's tree changed.
+    pub rebuilt: u32,
 }
 
 /// The content minimum of a node: its built-in measure and its arranger over its children, as
@@ -305,9 +314,10 @@ impl Cache {
     }
 
     fn run(&mut self, world: &mut World) {
-        self.collect(world);
+        let rebuilt = self.collect(world);
         let mut stats = UiLayoutStats {
             nodes: self.index.len() as u32,
+            rebuilt,
             rounds_overflow: world
                 .resource::<UiLayoutStats>()
                 .map_or(0, |s| s.rounds_overflow),
@@ -375,48 +385,33 @@ impl Cache {
         }
     }
 
-    /// Reads the change logs into dirty flags, rebuilding the pre-orders when the tree changed.
-    fn collect(&mut self, world: &mut World) {
+    /// Reads the change logs into dirty flags, rebuilding the pre-orders of the roots whose tree
+    /// changed. Returns how many nodes the rebuilt pre-orders hold.
+    fn collect(&mut self, world: &mut World) -> u32 {
         let mut changed = Vec::new();
         for (cursor, src) in &mut self.logs {
             match world.read_changes(cursor) {
-                None => self.full = true,
+                None => {
+                    self.full = true;
+                    self.rebuild |= matches!(src, Source::Tree | Source::Root);
+                }
                 Some([]) => {}
                 Some(list) => {
-                    match src {
-                        Source::Everything => self.full = true,
-                        Source::Tree | Source::Root => self.rebuild = true,
-                        _ => {}
+                    if let Source::Everything = src {
+                        self.full = true;
                     }
                     changed.extend(list.iter().map(|&e| (e, *src)));
                 }
             }
         }
-        if std::mem::take(&mut self.rebuild) {
-            // shortcut: rebuilds every root's pre-order on any tree change; rebuild only the
-            // changed subtree when trees get large.
-            self.trees = roots(world)
-                .into_iter()
-                .map(|r| {
-                    let o = PreOrder::build(world, r);
-                    let flags = vec![0; o.entities.len()];
-                    Tree { o, flags }
-                })
-                .collect();
-            self.index.clear();
-            for (t, tree) in self.trees.iter().enumerate() {
-                for (i, &e) in tree.o.entities.iter().enumerate() {
-                    self.index.insert(e, (t as u32, i as u32));
-                }
-            }
-        }
+        let rebuilt = self.rebuild_trees(world, &changed);
         if std::mem::take(&mut self.full) {
             for t in &mut self.trees {
                 t.flags.fill(ALL);
             }
             self.dirty = !self.index.is_empty();
             self.carry.clear();
-            return;
+            return rebuilt;
         }
         for e in std::mem::take(&mut self.carry) {
             if let Some(&(t, i)) = self.index.get(&e) {
@@ -449,6 +444,72 @@ impl Cache {
                 Source::Everything => unreachable!("handled as a full relayout"),
             }
         }
+        rebuilt
+    }
+
+    /// Rebuilds the pre-order of each root a logged tree change reaches (the root a changed node
+    /// was under and the one it is under now), or of every root after a missed log. Returns how
+    /// many nodes the rebuilt pre-orders hold.
+    fn rebuild_trees(&mut self, world: &mut World, changed: &[(Entity, Source)]) -> u32 {
+        let all = std::mem::take(&mut self.rebuild);
+        let mut stale = HashSet::new();
+        for &(e, src) in changed {
+            let at = self.index.get(&e).copied();
+            match src {
+                // A root that stays a root changed only its size or scale.
+                Source::Root if at.is_some_and(|(_, i)| i == 0) && is_root(world, e) => continue,
+                Source::Tree | Source::Root => {}
+                _ => continue,
+            }
+            if let Some((t, _)) = at {
+                stale.insert(self.trees[t as usize].o.entities[0]);
+            }
+            if world.get::<UiNode>(e).is_some() {
+                let up = std::iter::successors(Some(e), |&x| tree::parent(world, x));
+                stale.insert(up.last().unwrap());
+            }
+        }
+        if !all && stale.is_empty() {
+            return 0;
+        }
+        let mut old: HashMap<Entity, (usize, Tree)> = std::mem::take(&mut self.trees)
+            .into_iter()
+            .enumerate()
+            .map(|(t, tree)| (tree.o.entities[0], (t, tree)))
+            .collect();
+        let (mut rebuilt, mut gone, mut reindex) = (0, Vec::new(), Vec::new());
+        for r in roots(world) {
+            let t = self.trees.len();
+            let tree = match old.remove(&r) {
+                Some((was, tree)) if !all && !stale.contains(&r) => {
+                    if was != t {
+                        reindex.push(t);
+                    }
+                    tree
+                }
+                prev => {
+                    gone.extend(prev.into_iter().flat_map(|(_, tree)| tree.o.entities));
+                    let o = PreOrder::build(world, r);
+                    rebuilt += o.entities.len() as u32;
+                    reindex.push(t);
+                    Tree {
+                        flags: vec![0; o.entities.len()],
+                        o,
+                    }
+                }
+            };
+            self.trees.push(tree);
+        }
+        gone.extend(old.into_values().flat_map(|(_, tree)| tree.o.entities));
+        for e in gone {
+            self.index.remove(&e);
+        }
+        for t in reindex {
+            for (i, &e) in self.trees[t].o.entities.iter().enumerate() {
+                self.index.insert(e, (t as u32, i as u32));
+            }
+        }
+        rebuilt
     }
 
     /// Indices of tree `t` at depth `d` with any of `f`.
