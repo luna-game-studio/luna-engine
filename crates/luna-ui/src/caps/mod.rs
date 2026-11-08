@@ -2,6 +2,7 @@
 
 mod draw;
 mod events;
+mod input;
 mod layout;
 
 use luna_app::reflect;
@@ -363,6 +364,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ui_reparent,
     )?;
     events::register(ctx)?;
+    input::register(ctx)?;
     layout::register(ctx)?;
     draw::register(ctx)
 }

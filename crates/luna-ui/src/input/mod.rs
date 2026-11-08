@@ -122,6 +122,13 @@ fn button_bit(world: &World, code: u32) -> u32 {
     }
 }
 
+/// Whether a touch record starts (`.0`) or ends (`.1`) its finger's touch.
+fn touch_phase(world: &World, r: &InputEvent) -> (bool, bool) {
+    let phase = world.symbol_name(Symbol(r.code));
+    let down = phase == Some("Started");
+    (down, matches!(phase, Some("Ended" | "Cancelled")))
+}
+
 fn record_bytes(r: &InputEvent) -> &[u8] {
     // SAFETY: `InputEvent` is `repr(C)` plain data without padding.
     unsafe {
@@ -312,13 +319,15 @@ impl Router {
         target.is_some_and(|t| deliver(world, commands, t, &ev))
     }
 
-    fn update_hover(&mut self, world: &mut World, root: Entity, cause: u32) {
+    /// Hovers the node under the pointer and returns it.
+    fn update_hover(&mut self, world: &mut World, root: Entity, cause: u32) -> Option<Entity> {
         let over = if self.inside {
             self.hit(world, root)
         } else {
             None
         };
         self.hover.set(world, over, cause);
+        over
     }
 
     /// The pointer left the window: the hover chain drops, capture stays.
@@ -348,12 +357,8 @@ impl Router {
             self.inside = true;
             signal(world, "window_mouse_entered", root, cause);
         }
-        self.update_hover(world, root, cause);
-        let over = match self.capture {
-            Some(c) => Some(c),
-            None if self.inside => self.hit(world, root),
-            None => None,
-        };
+        let under = self.update_hover(world, root, cause);
+        let over = self.capture.or(under);
         let shape = over.map_or(ARROW, |o| self.cursor_shape(world, o, at));
         self.show_cursor(world, shape);
         self.send(world, commands, root, over, seq, r)
@@ -482,14 +487,12 @@ impl Router {
         seq: u64,
         r: &InputEvent,
     ) -> bool {
-        let phase = world.symbol_name(Symbol(r.code)).unwrap_or("").to_string();
-        let down = phase == "Started";
-        let up = phase == "Ended" || phase == "Cancelled";
+        let (down, up) = touch_phase(world, r);
         let emulate = all::<UiSettings>(world)
             .first()
             .is_some_and(|(_, s)| s.emulate_mouse_from_touch);
         if emulate {
-            self.emulate_mouse(world, commands, root, seq, r, down, up);
+            self.emulate_mouse(world, commands, root, seq, r);
         }
         let scale = world.get::<UiRoot>(root).map_or(1.0, |s| s.scale);
         let at = [r.x / scale, r.y / scale];
@@ -518,7 +521,6 @@ impl Router {
 
     /// The first finger down drives the pointer as the left button (Godot's
     /// `emulate_mouse_from_touch`).
-    #[allow(clippy::too_many_arguments)]
     fn emulate_mouse(
         &mut self,
         world: &mut World,
@@ -526,9 +528,8 @@ impl Router {
         root: Entity,
         seq: u64,
         r: &InputEvent,
-        down: bool,
-        up: bool,
     ) {
+        let (down, up) = touch_phase(world, r);
         let mine = self.mouse_finger == Some(r.id);
         if !(down && self.mouse_finger.is_none() || mine) {
             return;

@@ -397,7 +397,7 @@ fn moving_the_mouse_changes_the_hovered_node() {
 fn a_disabled_mouse_behavior_turns_hover_off_for_the_subtree() {
     let mut s = scene();
     s.filter(s.i, MOUSE_PASS);
-    let mut behave = |s: &mut Scene, h: u8, i: u8, hovered: (bool, bool)| {
+    let behave = |s: &mut Scene, h: u8, i: u8, hovered: (bool, bool)| {
         s.ui.get_mut::<UiMouse>(s.h).behavior_recursive = h;
         s.ui.get_mut::<UiMouse>(s.i).behavior_recursive = i;
         s.moved(ON_I);

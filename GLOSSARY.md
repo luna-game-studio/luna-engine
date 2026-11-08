@@ -352,6 +352,9 @@ _Avoid_: Mouse focus, grab
 **Mouse Filter**:
 A UI Node's rule for pointer events: stop them, pass them on to its parent, or ignore them.
 
+**Unhandled Input**:
+An Input Event no UI Node handled, passed on to the game in the `luna-ui::UnhandledInput` channel.
+
 **Shortcut**:
 An Entity holding key chords that trigger a Widget wherever the Focus Owner allows it.
 
