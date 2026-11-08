@@ -1,0 +1,559 @@
+//! Pointer routing (`luna.ui.route`, `PreUpdate`): reads the platform's `InputEvent` channel
+//! in order and runs Godot's GUI input for each record against last frame's layout.
+//!
+//! - **Hover** follows the pointer (and the touch emulating it); see `hover`.
+//! - **Capture**: the node under the first pressed button takes the pointer until every button
+//!   is up; further buttons join its mask, and the release goes to it after capture ends.
+//!   Each finger captures the node it touched.
+//! - **Delivery** bubbles from the target up: each node that does not ignore the mouse
+//!   receives the event (a `UiInputLog` node logs it as an `input` event), a `MOUSE_STOP` node
+//!   ends it and marks it handled (a wheel passes on while `force_pass_scroll`), a top-level
+//!   node ends it.
+//! - Records nothing handled are copied to the `luna-ui::UnhandledInput` channel for the game.
+
+mod focus;
+mod hit;
+mod hover;
+
+use std::collections::HashMap;
+
+use luna_ecs::{ChannelDesc, ChannelId, Commands, Component, Entity, EventCursor, Symbol, World};
+use luna_platform_module::{
+    INPUT_CAUSE_AGENT, INPUT_FOCUS_LOST, INPUT_MAGNIFY, INPUT_MOUSE_BUTTON, INPUT_PAN,
+    INPUT_POINTER_LEFT, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_TOUCH, INPUT_WHEEL, InputEvent,
+    PLATFORM, PointerCursor,
+};
+
+pub use focus::{
+    FOCUS_ACCESSIBILITY, FOCUS_ALL, FOCUS_CLICK, FOCUS_NONE, UiWindowFocus, focus_owner, grab_focus,
+};
+pub use hit::{
+    MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
+};
+
+use crate::events::{CAUSE_AGENT, CAUSE_POINTER, emit, event};
+use crate::*;
+
+/// Name of the channel of input records no node handled (same fields as `InputEvent`).
+pub const UNHANDLED_INPUT: &str = "luna-ui::UnhandledInput";
+
+/// `PointerState::buttons` bit of the left button.
+const LEFT: u32 = 1;
+/// The cursor shape shown off any node (arrow).
+const ARROW: u8 = 0;
+
+luna_ecs::component! {
+    /// Tag: the node's routed input is appended to the event log as `input` events (`i0` the
+    /// `INPUT_*` kind, `i1` the record's sequence number in the `InputEvent` channel, `f0`, `f1`
+    /// the pointer in the node's rect space, payload the `InputEvent` record bytes).
+    pub struct UiInputLog {}
+}
+
+/// Registers the routing components and the `UnhandledInput` channel.
+pub(crate) fn register(world: &mut World) -> ChannelId {
+    world.register::<UiInputLog>();
+    world.register::<UiWindowFocus>();
+    unhandled_channel(world)
+}
+
+/// The `luna-ui::UnhandledInput` channel: copies of `InputEvent` records (decode them with
+/// `InputEvent::from_bytes`) and their payloads that the UI left unhandled, in input order.
+pub fn unhandled_channel(world: &mut World) -> ChannelId {
+    let mut record = InputEvent::descriptor();
+    record.name = UNHANDLED_INPUT.into();
+    world
+        .register_channel(ChannelDesc {
+            record,
+            capacity: 4096,
+            payload_bytes: 1 << 16,
+        })
+        .expect("the UnhandledInput record is a valid descriptor")
+}
+
+/// One input record on its way to a node.
+struct Routed<'a> {
+    seq: u64,
+    record: &'a InputEvent,
+    /// The pointer in root units.
+    at: [f32; 2],
+    /// Not logged (releases the UI makes up when focus leaves the window).
+    internal: bool,
+}
+
+/// What routing keeps between records (part of the module cache).
+pub(crate) struct Router {
+    input: Option<EventCursor>,
+    unhandled: ChannelId,
+    /// The pointer, physical pixels.
+    pos: [f32; 2],
+    /// Whether the pointer is over the window.
+    inside: bool,
+    hover: hover::Hover,
+    capture: Option<Entity>,
+    /// Buttons held on the capture (`PointerState::buttons` bits).
+    mask: u32,
+    touches: HashMap<u64, Entity>,
+    /// The finger that drives the pointer while touch emulates the mouse.
+    mouse_finger: Option<u64>,
+    cursor: Option<u32>,
+}
+
+fn cause_of(r: &InputEvent) -> u32 {
+    if r.cause == INPUT_CAUSE_AGENT {
+        CAUSE_AGENT
+    } else {
+        CAUSE_POINTER
+    }
+}
+
+fn signal(world: &mut World, kind: &str, e: Entity, cause: u32) {
+    let ev = event(world, kind, cause, e);
+    emit(world, ev, &[]);
+}
+
+fn button_bit(world: &World, code: u32) -> u32 {
+    match world.symbol_name(Symbol(code)) {
+        Some("Left") => 1,
+        Some("Right") => 2,
+        Some("Middle") => 4,
+        Some("Back") => 8,
+        Some("Forward") => 16,
+        _ => 0,
+    }
+}
+
+fn record_bytes(r: &InputEvent) -> &[u8] {
+    // SAFETY: `InputEvent` is `repr(C)` plain data without padding.
+    unsafe {
+        std::slice::from_raw_parts(r as *const InputEvent as *const u8, size_of::<InputEvent>())
+    }
+}
+
+/// Delivers `ev` to `target` and up its ancestors; returns whether a node handled it.
+///
+/// This is where built-in widget behaviours receive pointer input: a behaviour keyed by a
+/// component is called here for each node of the chain that has it and returns whether it
+/// consumed the event, which ends delivery as a `MOUSE_STOP` node does.
+fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Routed) -> bool {
+    let scroll = ev.record.kind == INPUT_WHEEL;
+    let mut n = target;
+    loop {
+        if !world.contains(n) || hit::is_root(world, n) {
+            return false;
+        }
+        let f = hit::filter(world, n);
+        if f != MOUSE_IGNORE && !ev.internal && world.get::<UiInputLog>(n).is_some() {
+            let [x, y] = hit::local(world, n, ev.at).unwrap_or_default();
+            let mut log = event(world, "input", cause_of(ev.record), n);
+            log.i = [ev.record.kind as i64, ev.seq as i64];
+            log.f = [x as f64, y as f64, 0.0, 0.0];
+            emit(world, log, record_bytes(ev.record));
+        }
+        let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
+        if f == MOUSE_STOP && !force_pass {
+            return true;
+        }
+        if hit::is_top(world, n) {
+            return false;
+        }
+        match tree::parent(world, n) {
+            Some(p) => n = p,
+            None => return false,
+        }
+    }
+}
+
+impl Router {
+    pub fn new(world: &mut World) -> Self {
+        Router {
+            input: None,
+            unhandled: unhandled_channel(world),
+            pos: [0.0; 2],
+            inside: true,
+            hover: hover::Hover::default(),
+            capture: None,
+            mask: 0,
+            touches: HashMap::new(),
+            mouse_finger: None,
+            cursor: None,
+        }
+    }
+
+    /// Routes the input records sent since the last run.
+    pub fn run(&mut self, world: &mut World) {
+        let Some(channel) = world.channel_id(InputEvent::NAME) else {
+            return;
+        };
+        let Some(root) = screen_root(world) else {
+            return;
+        };
+        let cursor = self
+            .input
+            .get_or_insert_with(|| world.channel_cursor(channel));
+        let read = match world.read_events(cursor) {
+            Ok(evs) => evs,
+            Err(missed) => {
+                log::warn!("ui routing missed {} input events", missed.lost);
+                world
+                    .read_events(cursor)
+                    .expect("the cursor was moved to the oldest event")
+            }
+        };
+        let inputs: Vec<(u64, InputEvent, Box<[u8]>)> = read
+            .map(|e| (e.seq, InputEvent::from_bytes(e.record), e.payload.into()))
+            .collect();
+        self.validate(world, root, events::CAUSE_API);
+        events::dispatch(world, inputs, |world, commands, (seq, record, payload)| {
+            if !self.route(world, commands, root, seq, &record) {
+                let sent = world.send_event(self.unhandled, record_bytes(&record), &payload);
+                sent.expect("UnhandledInput records fit their channel");
+            }
+        });
+    }
+
+    /// Drops what the tree no longer holds: hovered, captured and focused nodes that were
+    /// hidden or removed; rebuilds the hover chain for changed filters.
+    fn validate(&mut self, world: &mut World, root: Entity, cause: u32) {
+        if self.capture.is_some_and(|c| !hit::in_tree(world, c, root)) {
+            self.capture = None;
+            self.mask = 0;
+        }
+        self.touches.retain(|_, e| hit::in_tree(world, *e, root));
+        self.hover.validate(world, root, cause);
+        focus::validate(world, root, cause);
+    }
+
+    /// The pointer in root units.
+    fn at(&self, world: &World, root: Entity) -> [f32; 2] {
+        let scale = world.get::<UiRoot>(root).map_or(1.0, |r| r.scale);
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        [self.pos[0] / scale, self.pos[1] / scale]
+    }
+
+    fn hit(&self, world: &mut World, root: Entity) -> Option<Entity> {
+        let at = self.at(world, root);
+        find_control(world, at)
+    }
+
+    /// Routes one record; returns whether a node handled it.
+    fn route(
+        &mut self,
+        world: &mut World,
+        commands: &mut Commands,
+        root: Entity,
+        seq: u64,
+        r: &InputEvent,
+    ) -> bool {
+        let cause = cause_of(r);
+        match r.kind {
+            INPUT_POINTER_MOVED => {
+                self.pos = [r.x, r.y];
+                self.motion(world, commands, root, seq, r)
+            }
+            INPUT_POINTER_LEFT => {
+                self.leave(world, root, cause);
+                false
+            }
+            INPUT_MOUSE_BUTTON => {
+                let bit = button_bit(world, r.code);
+                self.update_hover(world, root, cause);
+                if r.flags & INPUT_PRESSED != 0 {
+                    self.press(world, commands, root, seq, r, bit)
+                } else {
+                    self.release(world, commands, root, seq, r, bit)
+                }
+            }
+            INPUT_WHEEL => {
+                self.update_hover(world, root, cause);
+                let target = if self.mask != 0 {
+                    self.capture
+                } else {
+                    self.hit(world, root)
+                };
+                self.send(world, commands, root, target, seq, r)
+            }
+            INPUT_MAGNIFY | INPUT_PAN => {
+                let scale = world.get::<UiRoot>(root).map_or(1.0, |s| s.scale);
+                let at = [r.x / scale, r.y / scale];
+                let target = find_control(world, at);
+                let ev = Routed {
+                    seq,
+                    record: r,
+                    at,
+                    internal: false,
+                };
+                target.is_some_and(|t| deliver(world, commands, t, &ev))
+            }
+            INPUT_TOUCH => self.touch(world, commands, root, seq, r),
+            INPUT_FOCUS_LOST => {
+                self.drop_capture(world, commands, root, seq, r);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn send(
+        &self,
+        world: &mut World,
+        commands: &mut Commands,
+        root: Entity,
+        target: Option<Entity>,
+        seq: u64,
+        r: &InputEvent,
+    ) -> bool {
+        let at = self.at(world, root);
+        let ev = Routed {
+            seq,
+            record: r,
+            at,
+            internal: false,
+        };
+        target.is_some_and(|t| deliver(world, commands, t, &ev))
+    }
+
+    fn update_hover(&mut self, world: &mut World, root: Entity, cause: u32) {
+        let over = if self.inside {
+            self.hit(world, root)
+        } else {
+            None
+        };
+        self.hover.set(world, over, cause);
+    }
+
+    /// The pointer left the window: the hover chain drops, capture stays.
+    fn leave(&mut self, world: &mut World, root: Entity, cause: u32) {
+        if self.inside {
+            self.inside = false;
+            self.hover.drop_from(world, 0, cause);
+            signal(world, "window_mouse_exited", root, cause);
+        }
+    }
+
+    fn motion(
+        &mut self,
+        world: &mut World,
+        commands: &mut Commands,
+        root: Entity,
+        seq: u64,
+        r: &InputEvent,
+    ) -> bool {
+        let cause = cause_of(r);
+        let at = self.at(world, root);
+        let size = world.get::<UiRoot>(root).map_or([0.0; 2], |s| s.size);
+        let inside = at[0] >= 0.0 && at[1] >= 0.0 && at[0] < size[0] && at[1] < size[1];
+        if !inside {
+            self.leave(world, root, cause);
+        } else if !self.inside {
+            self.inside = true;
+            signal(world, "window_mouse_entered", root, cause);
+        }
+        self.update_hover(world, root, cause);
+        let over = match self.capture {
+            Some(c) => Some(c),
+            None if self.inside => self.hit(world, root),
+            None => None,
+        };
+        let shape = over.map_or(ARROW, |o| self.cursor_shape(world, o, at));
+        self.show_cursor(world, shape);
+        self.send(world, commands, root, over, seq, r)
+    }
+
+    /// The cursor of the first node from `over` up that wants one other than the arrow and has
+    /// the pointer in its rect (any while captured), stopping at a node that stops the mouse
+    /// and at a top-level node.
+    fn cursor_shape(&self, world: &World, over: Entity, at: [f32; 2]) -> u8 {
+        let mut c = over;
+        loop {
+            let shape = if self.mask != 0 || hit::has_point(world, c, at) {
+                world.get::<UiMouse>(c).map_or(ARROW, |m| m.cursor)
+            } else {
+                ARROW
+            };
+            if shape != ARROW || hit::filter(world, c) == MOUSE_STOP || hit::is_top(world, c) {
+                return shape;
+            }
+            match tree::parent(world, c) {
+                Some(p) if !hit::is_root(world, p) => c = p,
+                _ => return shape,
+            }
+        }
+    }
+
+    fn show_cursor(&mut self, world: &mut World, shape: u8) {
+        let shape = shape as u32;
+        if self.cursor == Some(shape) {
+            return;
+        }
+        if let Some(platform) = world.find_singleton(PLATFORM) {
+            self.cursor = Some(shape);
+            world.insert(platform, (PointerCursor { shape },));
+        }
+    }
+
+    fn press(
+        &mut self,
+        world: &mut World,
+        commands: &mut Commands,
+        root: Entity,
+        seq: u64,
+        r: &InputEvent,
+        bit: u32,
+    ) -> bool {
+        let cause = cause_of(r);
+        if self.mask != 0 && self.mask & bit == 0 {
+            // Another button is held: this one joins the capture's mask.
+            if self.capture.is_none() {
+                return false;
+            }
+        } else {
+            self.capture = self.hit(world, root);
+            if self.capture.is_none() {
+                if bit == LEFT {
+                    focus::click_away(world, root);
+                }
+                return false;
+            }
+        }
+        self.mask |= bit;
+        let target = self.capture.unwrap();
+        if bit == LEFT {
+            focus::click(world, target, &self.hover.chain, cause);
+        }
+        self.send(world, commands, root, Some(target), seq, r)
+    }
+
+    fn release(
+        &mut self,
+        world: &mut World,
+        commands: &mut Commands,
+        root: Entity,
+        seq: u64,
+        r: &InputEvent,
+        bit: u32,
+    ) -> bool {
+        self.mask &= !bit;
+        let Some(target) = self.capture else {
+            return false;
+        };
+        if self.mask == 0 {
+            self.capture = None;
+        }
+        self.send(world, commands, root, Some(target), seq, r)
+    }
+
+    /// Focus left the window: the capture gets a release of each held button and ends.
+    fn drop_capture(
+        &mut self,
+        world: &mut World,
+        commands: &mut Commands,
+        root: Entity,
+        seq: u64,
+        r: &InputEvent,
+    ) {
+        let (Some(target), mask) = (self.capture.take(), std::mem::take(&mut self.mask)) else {
+            return;
+        };
+        let at = self.at(world, root);
+        for (bit, name) in [(1, "Left"), (2, "Right"), (4, "Middle")] {
+            if mask & bit != 0 {
+                let release = InputEvent {
+                    kind: INPUT_MOUSE_BUTTON,
+                    code: world.intern(name).0,
+                    flags: 0,
+                    ..*r
+                };
+                let ev = Routed {
+                    seq,
+                    record: &release,
+                    at,
+                    internal: true,
+                };
+                deliver(world, commands, target, &ev);
+            }
+        }
+    }
+
+    fn touch(
+        &mut self,
+        world: &mut World,
+        commands: &mut Commands,
+        root: Entity,
+        seq: u64,
+        r: &InputEvent,
+    ) -> bool {
+        let phase = world.symbol_name(Symbol(r.code)).unwrap_or("").to_string();
+        let down = phase == "Started";
+        let up = phase == "Ended" || phase == "Cancelled";
+        let emulate = all::<UiSettings>(world)
+            .first()
+            .is_some_and(|(_, s)| s.emulate_mouse_from_touch);
+        if emulate {
+            self.emulate_mouse(world, commands, root, seq, r, down, up);
+        }
+        let scale = world.get::<UiRoot>(root).map_or(1.0, |s| s.scale);
+        let at = [r.x / scale, r.y / scale];
+        let target = if down {
+            let t = find_control(world, at);
+            if let Some(t) = t {
+                self.touches.insert(r.id, t);
+            }
+            t
+        } else if up {
+            self.touches.remove(&r.id)
+        } else {
+            match self.touches.get(&r.id) {
+                Some(&t) => Some(t),
+                None => find_control(world, at),
+            }
+        };
+        let ev = Routed {
+            seq,
+            record: r,
+            at,
+            internal: false,
+        };
+        target.is_some_and(|t| deliver(world, commands, t, &ev))
+    }
+
+    /// The first finger down drives the pointer as the left button (Godot's
+    /// `emulate_mouse_from_touch`).
+    #[allow(clippy::too_many_arguments)]
+    fn emulate_mouse(
+        &mut self,
+        world: &mut World,
+        commands: &mut Commands,
+        root: Entity,
+        seq: u64,
+        r: &InputEvent,
+        down: bool,
+        up: bool,
+    ) {
+        let mine = self.mouse_finger == Some(r.id);
+        if !(down && self.mouse_finger.is_none() || mine) {
+            return;
+        }
+        self.pos = [r.x, r.y];
+        if down || up {
+            self.mouse_finger = down.then_some(r.id);
+            let button = InputEvent {
+                kind: INPUT_MOUSE_BUTTON,
+                code: world.intern("Left").0,
+                flags: if down { INPUT_PRESSED } else { 0 },
+                ..*r
+            };
+            self.update_hover(world, root, cause_of(r));
+            if down {
+                self.press(world, commands, root, seq, &button, LEFT);
+            } else {
+                self.release(world, commands, root, seq, &button, LEFT);
+            }
+        } else {
+            let moved = InputEvent {
+                kind: INPUT_POINTER_MOVED,
+                ..*r
+            };
+            self.motion(world, commands, root, seq, &moved);
+        }
+    }
+}

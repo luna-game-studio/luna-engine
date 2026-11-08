@@ -1,8 +1,11 @@
-//! `UiTestApp`: a headless App with `luna.ui` and a 1920 × 1080 screen at scale 1, the harness
-//! UI tests (and Godot's ported tests) run in, and [`assert_events!`](crate::assert_events).
+//! `UiTestApp`: a headless App with `luna.ui`, `luna.platform` and a 1920 × 1080 screen at
+//! scale 1, the harness UI tests (and Godot's ported tests) run in, and
+//! [`assert_events!`](crate::assert_events).
 
 use luna_app::App;
 use luna_ecs::{Component, Entity, EventCursor, World};
+use luna_platform::{InputEvent, Instant, MouseButton, Time, TouchPhase};
+use luna_platform_module::{PlatformFrame, PlatformModule};
 
 use crate::*;
 
@@ -16,6 +19,9 @@ pub struct UiTestApp {
     cursor: EventCursor,
     /// Events read from the channel and not yet taken by a check.
     unread: Vec<events::Received>,
+    time: Time,
+    /// Where the last pointer event put the pointer, in physical pixels.
+    pointer: Option<[f32; 2]>,
 }
 
 impl Default for UiTestApp {
@@ -33,6 +39,7 @@ impl UiTestApp {
     pub fn with(module: UiModule) -> Self {
         let mut app = App::new();
         app.add_module(module).expect("luna.ui loads");
+        app.add_module(PlatformModule).expect("luna.platform loads");
         set_screen_size(&mut app.world, [1920.0, 1080.0], 1.0);
         let root = screen_root(&mut app.world).unwrap();
         let cursor = events::cursor(&mut app.world);
@@ -41,7 +48,81 @@ impl UiTestApp {
             root,
             cursor,
             unread: Vec::new(),
+            time: Time::new(Instant::now()),
+            pointer: None,
         }
+    }
+
+    /// Hands the platform one frame of device input, as the window does, and runs it.
+    pub fn input(&mut self, events: Vec<InputEvent>) {
+        self.time.tick(Instant::now());
+        let frame = PlatformFrame {
+            events,
+            time: self.time,
+        };
+        self.app.world.insert_resource(frame);
+        self.app.update();
+    }
+
+    /// The pointer moves to `at` (physical pixels) unless it is there already.
+    fn move_to(&mut self, at: [f32; 2]) -> Option<InputEvent> {
+        let moved = self.pointer != Some(at);
+        self.pointer = Some(at);
+        let [x, y] = at;
+        moved.then_some(InputEvent::PointerMoved { x, y })
+    }
+
+    /// The pointer moves to `at` (Godot's `SEND_GUI_MOUSE_MOTION_EVENT`).
+    pub fn mouse_motion(&mut self, at: [f32; 2]) {
+        self.pointer = None;
+        let moved = self.move_to(at);
+        self.input(moved.into_iter().collect());
+    }
+
+    /// `button` is pressed or released at `at`, after the pointer moved there (Godot's
+    /// `SEND_GUI_MOUSE_BUTTON_EVENT` and `SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT`).
+    pub fn mouse_button(&mut self, at: [f32; 2], button: MouseButton, pressed: bool) {
+        let mut events: Vec<_> = self.move_to(at).into_iter().collect();
+        events.push(InputEvent::MouseButton { button, pressed });
+        self.input(events);
+    }
+
+    /// The left button goes down and up at `at`, one frame each.
+    pub fn click(&mut self, at: [f32; 2]) {
+        self.mouse_button(at, MouseButton::Left, true);
+        self.mouse_button(at, MouseButton::Left, false);
+    }
+
+    /// The wheel scrolls `lines` (x, y) at `at`.
+    pub fn wheel(&mut self, at: [f32; 2], lines: [f32; 2]) {
+        let mut events: Vec<_> = self.move_to(at).into_iter().collect();
+        let [x, y] = lines;
+        events.push(InputEvent::Wheel { x, y });
+        self.input(events);
+    }
+
+    /// Finger `id` in `phase` at `at` (Godot's `SEND_GUI_TOUCH_EVENT`).
+    pub fn touch(&mut self, id: u64, phase: TouchPhase, at: [f32; 2]) {
+        let [x, y] = at;
+        self.input(vec![InputEvent::Touch { id, phase, x, y }]);
+    }
+
+    /// The pointer leaves the window.
+    pub fn pointer_left(&mut self) {
+        self.pointer = None;
+        self.input(vec![InputEvent::PointerLeft]);
+    }
+
+    /// The `UiState` flags of `e`.
+    pub fn state(&self, e: Entity) -> u32 {
+        self.get::<UiState>(e).flags
+    }
+
+    /// Whether `e` is in the hover chain (Godot's `mouse_over`) and whether it is the hovered
+    /// node itself (`mouse_over_self`).
+    pub fn hovered(&self, e: Entity) -> (bool, bool) {
+        let f = self.state(e);
+        (f & STATE_HOVERED != 0, f & STATE_HOVERED_SELF != 0)
     }
 
     pub fn world(&mut self) -> &mut World {

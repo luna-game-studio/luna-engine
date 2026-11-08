@@ -3,6 +3,7 @@
 //! The tree is the World's hierarchy over UI nodes (`tree`); despawning a node despawns its
 //! subtree.
 //!
+//! - **route** (`PreUpdate`): routes the frame's pointer input to nodes (`input`).
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
@@ -16,6 +17,7 @@ mod caps;
 mod components;
 pub mod draw;
 pub mod events;
+pub mod input;
 mod kinds;
 pub mod layout;
 pub mod style;
@@ -33,6 +35,7 @@ use luna_platform_module::Window;
 
 pub use components::*;
 pub use events::UiEvent;
+pub use input::*;
 pub use kinds::{UiKindDef, spawn, spawn_root};
 pub use layout::arrangers::{
     ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
@@ -88,6 +91,7 @@ pub fn init(world: &mut World) {
     world.register::<UiCenter>();
     world.register::<UiPanelBox>();
     events::channel(world);
+    input::register(world);
     draw::register(world);
     style::register(world);
     text::register(world);
@@ -123,6 +127,8 @@ impl Module for UiModule {
             .collect();
         let cache = Arc::new(Mutex::new(layout::Cache::new(w, measures)));
         ctx.add_system(Stage::PreUpdate, "luna.ui.screen", screen_from_window);
+        let mut router = input::Router::new(ctx.world());
+        ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
         let c = cache.clone();
         ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| {
             c.lock().unwrap().frame(w)
