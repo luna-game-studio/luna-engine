@@ -8,7 +8,7 @@ use crate::caps::vec3_schema;
 use crate::ragdoll::{Ragdoll, activate_ragdoll, create_ragdoll, ragdoll_info, set_ragdoll_pose};
 
 /// Entity 6 (generation 1) of the capability check fixture is a human ragdoll.
-const FIXTURE_RAGDOLL: u64 = (1 << 32) | 6;
+const FIXTURE_RAGDOLL: u64 = (1 << 32) | 10;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let ragdoll =

@@ -19,7 +19,7 @@ use luna_scene::Transform;
 use serde_json::{Value, json};
 
 use crate::args::Fields;
-use crate::{LAYER_MOVING, MotionType, Physics, PhysicsBody, PhysicsShapes, Velocity};
+use crate::{LAYER_MOVING, MotionType, Physics, PhysicsBody, Velocity, spawn_owned_shape};
 
 component! {
     /// A ragdoll of `luna.physics`; its parts are entities with [`RagdollPart`]. The entity's
@@ -31,11 +31,11 @@ component! {
 
 component! {
     /// One body of a ragdoll: `ragdoll` is the ragdoll entity, `joint` the skeleton joint index,
-    /// `shape` its [`PhysicsShapes`] handle. The `Transform` follows the body.
+    /// `shape` its shape entity (a child of the part's). The `Transform` follows the body.
     pub struct RagdollPart {
         pub ragdoll: u64,
         pub joint: u32,
-        pub shape: u32,
+        pub shape: Option<Entity>,
     }
 }
 
@@ -335,14 +335,6 @@ pub fn create_ragdoll(world: &mut World, args: &Value) -> Result<Entity, String>
     settings.calculate_body_index_to_constraint_index();
     settings.calculate_constraint_index_to_body_idx_pair();
     let settings = Arc::new(settings);
-    let shapes = world
-        .resource_mut::<PhysicsShapes>()
-        .ok_or("luna.physics is not running")?;
-    let handles: Vec<u32> = settings
-        .parts
-        .iter()
-        .map(|p| shapes.add(p.body.shape.clone()))
-        .collect();
     let root = world.spawn((
         Transform {
             translation: position.to_array(),
@@ -389,13 +381,17 @@ pub fn create_ragdoll(world: &mut World, args: &Value) -> Result<Entity, String>
             },
             PhysicsBody { id: id.to_bits() },
             Velocity::default(),
-            RagdollPart {
-                ragdoll: root.to_bits(),
-                joint: j as u32,
-                shape: handles[j],
-            },
         ));
         w.body_mut(id).unwrap().set_user_data(e.to_bits());
+        let shape = spawn_owned_shape(world, &settings.parts[j].body.shape, e);
+        world.insert(
+            e,
+            (RagdollPart {
+                ragdoll: root.to_bits(),
+                joint: j as u32,
+                shape: Some(shape),
+            },),
+        );
         parts.push(e);
     }
     physics.objects.ragdolls.insert(

@@ -176,7 +176,7 @@ fn create_body(app: &mut App, args: Value) -> Result<Value, CapError> {
             ));
         }
     };
-    let mut body = RigidBody::new(0, motion);
+    let mut body = RigidBody::new(None, motion);
     body.motion_quality = match args.get("motion_quality").map(|m| m.as_str()) {
         None | Some(Some("discrete")) => 0,
         Some(Some("linear_cast")) => 1,
@@ -213,7 +213,7 @@ fn create_body(app: &mut App, args: Value) -> Result<Value, CapError> {
     };
     let e = spawn_body(&mut app.world, shape, body, transform, velocity).map_err(invalid)?;
     let shape = app.world.get::<RigidBody>(e).unwrap().shape;
-    Ok(json!({ "entity": e.to_bits(), "shape": shape }))
+    Ok(json!({ "entity": e.to_bits(), "shape": shape.map(Entity::to_bits) }))
 }
 
 fn raycast(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -268,7 +268,7 @@ fn get_body(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({
         "entity": e.to_bits(),
         "body": b.body,
-        "shape": b.shape,
+        "shape": b.shape.map(Entity::to_bits),
         "motion_type": motion,
         "motion_quality": quality,
         "layer": b.layer,

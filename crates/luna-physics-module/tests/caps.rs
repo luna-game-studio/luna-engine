@@ -55,8 +55,9 @@ fn run(app: &mut App, frames: u32) {
 
 #[test]
 fn physics_capabilities_pass_the_capability_check() {
-    // Examples name entities (generation 1): 0 the luna.physics singleton, 1 and 2 balls, 3 a
-    // hinge, 4 a character, 5 a car, 6 a human ragdoll (parts 7 to 18), 19 a cloth.
+    // Examples name entities (generation 1): 0 the luna.physics singleton, 1 and 3 balls (their
+    // shapes 2 and 4), 5 a hinge, 6 a character, 8 a car, 10 a human ragdoll (parts and their
+    // shapes 11 to 34), 35 a cloth.
     let fixture = || {
         let mut app = app();
         ball(&mut app, [0.0, 2.0, 0.0]);
@@ -64,17 +65,17 @@ fn physics_capabilities_pass_the_capability_check() {
         let id = |app: &mut App, cap: &str, args: Value| {
             invoke(app, cap, args)["entity"].as_u64().unwrap() as u32
         };
-        let hinge = json!({"type": "hinge", "body2": (1u64 << 32) | 2, "settings": {"point1": [1.5, 3.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]}});
-        assert_eq!(id(&mut app, "physics.constraint.create", hinge), 3);
+        let hinge = json!({"type": "hinge", "body2": (1u64 << 32) | 3, "settings": {"point1": [1.5, 3.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]}});
+        assert_eq!(id(&mut app, "physics.constraint.create", hinge), 5);
         let character = json!({"position": [-3.0, 0.0, 0.0]});
-        assert_eq!(id(&mut app, "physics.character.create", character), 4);
+        assert_eq!(id(&mut app, "physics.character.create", character), 6);
         assert_eq!(
             id(
                 &mut app,
                 "physics.vehicle.create",
                 json!({"kind": "car", "position": [0.0, 1.0, 6.0]})
             ),
-            5
+            8
         );
         assert_eq!(
             id(
@@ -82,10 +83,10 @@ fn physics_capabilities_pass_the_capability_check() {
                 "physics.ragdoll.create",
                 json!({"position": [6.0, 0.0, 0.0]})
             ),
-            6
+            10
         );
         let cloth = json!({"preset": "cloth", "position": [0.0, 4.0, -4.0]});
-        assert_eq!(id(&mut app, "physics.soft.create", cloth), 19);
+        assert_eq!(id(&mut app, "physics.soft.create", cloth), 35);
         // The state the restore example rolls back to.
         invoke(
             &mut app,

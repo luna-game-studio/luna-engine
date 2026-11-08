@@ -36,7 +36,7 @@ mod soft_caps;
 pub mod vehicle;
 mod vehicle_caps;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
@@ -61,9 +61,11 @@ use luna_physics::layers::{
 use luna_physics::math::{Affine3A, Mat3A, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
 use luna_physics::query::RRayCast;
 use luna_physics::settings::PhysicsSettings;
+use luna_physics::serialize::{IdToMaterialMap, MaterialToIdMap};
 use luna_physics::shape::{
     BoxShape, BoxShapeSettings, CapsuleShape, CapsuleShapeSettings, CylinderShape,
-    CylinderShapeSettings, ShapeRef, ShapeSettings, SphereShape, SphereShapeSettings,
+    CylinderShapeSettings, IdToShapeMap, ShapeRef, ShapeSettings, ShapeToIdMap, SphereShape,
+    SphereShapeSettings, restore_shape_with_children, save_shape_with_children,
 };
 use luna_physics::soft_body::SoftBodyCreationSettings;
 use luna_physics::state::{StateRecorder, StateRecorderState};
@@ -90,8 +92,8 @@ const MAX_BODIES: u32 = 65536;
 
 component! {
     /// A body simulated by `luna.physics`. It starts at the entity's `Transform` (scale is
-    /// ignored) with the entity's `Velocity`, if any. `shape` is a [`PhysicsShapes`] handle,
-    /// `motion_type` 0 static, 1 kinematic, 2 dynamic, `motion_quality` 0 discrete, 1 linear cast
+    /// ignored) with the entity's `Velocity`, if any. `shape` is an entity holding the
+    /// [`SHAPE_BLOB`] blob (a body naming none gets no body), `motion_type` 0 static, 1 kinematic, 2 dynamic, `motion_quality` 0 discrete, 1 linear cast
     /// (continuous collision), `layer` an object layer of [`PhysicsLayerTable`] ([`LAYER_NON_MOVING`]
     /// or [`LAYER_MOVING`] by default). A `mass` of 0 takes the mass from the shape (density
     /// 1000 kg/m³). `allowed_dofs` are the degrees of freedom the body moves in: bits 0-2
@@ -108,7 +110,7 @@ component! {
     /// Changes after the body exists are applied to it at the next sync-in (a change the body
     /// cannot take is logged and ignored); removing `PhysicsBody` rebuilds the body from scratch.
     pub struct RigidBody {
-        pub shape: u32,
+        pub shape: Option<Entity>,
         pub motion_type: u32,
         pub motion_quality: u32,
         pub layer: u32,
@@ -137,9 +139,9 @@ impl RigidBody {
     pub const NO_TRIGGERS: u32 = 2;
 
     /// A body with the default material (friction 0.2, no restitution), damping and layer.
-    pub fn new(shape: u32, motion_type: MotionType) -> Self {
+    pub fn new(shape: impl Into<Option<Entity>>, motion_type: MotionType) -> Self {
         RigidBody {
-            shape,
+            shape: shape.into(),
             motion_type: motion_type as u32,
             motion_quality: 0,
             layer: if motion_type == MotionType::Static {
@@ -265,6 +267,11 @@ impl ShapeDesc {
         settings.create().map_err(|e| e.0)
     }
 
+    /// Builds the shape and spawns a shape entity holding it.
+    pub fn spawn(&self, world: &mut World) -> Result<Entity, String> {
+        Ok(spawn_shape(world, &self.create()?))
+    }
+
     /// The description of a primitive shape, `None` for other shapes.
     pub fn of(shape: &ShapeRef) -> Option<ShapeDesc> {
         if let Some(b) = shape.downcast_ref::<BoxShape>() {
@@ -289,34 +296,59 @@ impl ShapeDesc {
     }
 }
 
-/// Shapes that `RigidBody::shape` refers to by index. World data: it survives the module being
-/// disabled.
-#[derive(Default)]
-pub struct PhysicsShapes {
-    shapes: Vec<ShapeRef>,
+/// The blob of a shape entity: the shape in `luna-physics`' binary format, with its children and
+/// materials ([`shape_bytes`]).
+pub const SHAPE_BLOB: &str = "luna-physics-module::shape";
+
+/// `shape` in the format of [`SHAPE_BLOB`].
+pub fn shape_bytes(shape: &ShapeRef) -> Vec<u8> {
+    let mut out = Vec::new();
+    save_shape_with_children(
+        shape,
+        &mut out,
+        &mut ShapeToIdMap::new(),
+        &mut MaterialToIdMap::new(),
+    );
+    out
 }
 
-impl PhysicsShapes {
-    pub fn add(&mut self, shape: ShapeRef) -> u32 {
-        self.shapes.push(shape);
-        self.shapes.len() as u32 - 1
+/// Reads a shape written by [`shape_bytes`]; fails on bytes that are cut off, corrupt or longer.
+pub fn shape_from_bytes(bytes: &[u8]) -> Result<ShapeRef, String> {
+    let mut inp = StreamReader::new(bytes);
+    let shape = restore_shape_with_children(
+        &mut inp,
+        &mut IdToShapeMap::new(),
+        &mut IdToMaterialMap::new(),
+    )
+    .map_err(|e| e.0)?
+    .ok_or("the shape blob holds no shape")?;
+    if !inp.is_eof() {
+        return Err("the shape blob holds bytes after the shape".into());
     }
+    Ok(shape)
+}
 
-    pub fn add_desc(&mut self, desc: ShapeDesc) -> Result<u32, String> {
-        Ok(self.add(desc.create()?))
-    }
+/// The shape entity `e` holds, read from its [`SHAPE_BLOB`].
+pub fn shape_of(world: &World, e: Entity) -> Option<ShapeRef> {
+    shape_from_bytes(world.blob(e, world.blob_id(SHAPE_BLOB)?)?).ok()
+}
 
-    pub fn get(&self, handle: u32) -> Option<&ShapeRef> {
-        self.shapes.get(handle as usize)
-    }
+/// Spawns a shape entity holding `shape`.
+pub fn spawn_shape(world: &mut World, shape: &ShapeRef) -> Entity {
+    let e = world.spawn_empty();
+    let blob = world.register_blob(SHAPE_BLOB);
+    world.set_blob(e, blob, shape_bytes(shape));
+    e
+}
 
-    pub fn len(&self) -> usize {
-        self.shapes.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.shapes.is_empty()
-    }
+/// Spawns a shape entity holding `shape` as the last child of `owner`, so despawning the owner
+/// frees it.
+pub(crate) fn spawn_owned_shape(world: &mut World, shape: &ShapeRef, owner: Entity) -> Entity {
+    let e = spawn_shape(world, shape);
+    world
+        .attach(e, owner, None)
+        .expect("a new entity attaches under a live one");
+    e
 }
 
 /// Collision group filters that `RigidBody::group_filter` refers to by index. World data: it
@@ -448,6 +480,11 @@ pub struct Physics {
     /// Where sync-in stopped reading the change log of `PhysicsLayerTable`; `None` until the
     /// first sync-in.
     layer_cursor: Option<ChangeCursor>,
+    /// The shapes of shape entities that bodies were made from, read from their blobs.
+    shapes: HashMap<Entity, ShapeRef>,
+    /// Where sync-in stopped reading the change log of the shape blob; `None` until the first
+    /// sync-in.
+    shape_cursor: Option<ChangeCursor>,
     /// Bodies awake after the last sync-out.
     awake: Vec<BodyId>,
     /// Poses that moved kinematic bodies reach in the next fixed step.
@@ -513,6 +550,8 @@ impl Physics {
             pending: Vec::new(),
             layers,
             layer_cursor: None,
+            shapes: HashMap::new(),
+            shape_cursor: None,
             awake: Vec::new(),
             kinematic_targets: Vec::new(),
             steps: 0,
@@ -532,6 +571,20 @@ impl Physics {
     /// The entity whose body this is (kept in the body's user data).
     pub fn entity(&self, body: BodyId) -> Option<Entity> {
         Entity::from_bits(self.world.body(body)?.user_data())
+    }
+
+    /// The shape entity `e` holds, read once and kept until its blob changes.
+    fn shape(&mut self, world: &World, e: Option<Entity>) -> Option<ShapeRef> {
+        let e = e?;
+        if let Some(s) = self.shapes.get(&e) {
+            return Some(s.clone());
+        }
+        let bytes = world.blob(e, world.blob_id(SHAPE_BLOB)?)?;
+        let shape = shape_from_bytes(bytes)
+            .inspect_err(|err| log::warn!("luna.physics: entity {e:?} holds no valid shape: {err}"))
+            .ok()?;
+        self.shapes.insert(e, shape.clone());
+        Some(shape)
     }
 
     fn synced(&self, id: BodyId) -> Option<&(Pose, Motion)> {
@@ -900,8 +953,8 @@ pub struct ShapeCastHit {
 pub struct BodyInfo {
     /// The `BodyId` bits.
     pub body: u64,
-    /// The `RigidBody::shape` handle.
-    pub shape: u32,
+    /// The `RigidBody::shape` entity.
+    pub shape: Option<Entity>,
     pub motion_type: MotionType,
     pub motion_quality: u32,
     pub layer: u32,
@@ -945,9 +998,7 @@ pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
     let bounds = b.world_space_bounds();
     Ok(BodyInfo {
         body: id.to_bits(),
-        shape: world
-            .get::<RigidBody>(entity)
-            .map_or(u32::MAX, |rb| rb.shape),
+        shape: world.get::<RigidBody>(entity).and_then(|rb| rb.shape),
         motion_type: b.motion_type(),
         motion_quality: mp.map_or(0, |m| {
             (m.motion_quality() == MotionQuality::LinearCast) as u32
@@ -978,8 +1029,9 @@ pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
     })
 }
 
-/// Spawns an entity with `transform`, `velocity` and `body` using a new shape built from
-/// `shape`, and creates its body at once. Fails, spawning nothing, when the body cannot be made.
+/// Spawns an entity with `transform`, `velocity` and `body` using a new shape entity built from
+/// `shape` (a child of the body's entity), and creates its body at once. Fails, spawning nothing,
+/// when the body cannot be made.
 pub fn spawn_body(
     world: &mut World,
     shape: ShapeDesc,
@@ -990,11 +1042,10 @@ pub fn spawn_body(
     if world.resource::<Physics>().is_none() {
         return Err("luna.physics is not running".into());
     }
-    let shapes = world
-        .resource_mut::<PhysicsShapes>()
-        .ok_or("luna.physics is not running")?;
-    body.shape = shapes.add_desc(shape)?;
-    let e = world.spawn((transform, body, velocity));
+    let shape = shape.create()?;
+    let e = world.spawn((transform, velocity));
+    body.shape = Some(spawn_owned_shape(world, &shape, e));
+    world.insert(e, (body,));
     sync_in(world);
     if world.get::<PhysicsBody>(e).is_some_and(|p| p.id != 0) {
         return Ok(e);
@@ -1252,9 +1303,8 @@ pub(crate) fn body_id(bits: u64) -> BodyId {
     BodyId::new(bits as u32, (bits >> 32) as u32)
 }
 
-/// What a `RigidBody` refers to in the World.
+/// What a `RigidBody` refers to in the World, besides its shape.
 struct BodyInputs<'a> {
-    shapes: Option<&'a PhysicsShapes>,
     filters: Option<&'a PhysicsGroupFilters>,
     layers: &'a PhysicsLayerTable,
 }
@@ -1262,24 +1312,24 @@ struct BodyInputs<'a> {
 impl<'a> BodyInputs<'a> {
     fn new(world: &'a World, physics: &'a Physics) -> Self {
         BodyInputs {
-            shapes: world.resource::<PhysicsShapes>(),
             filters: world.resource::<PhysicsGroupFilters>(),
             layers: &physics.layers,
         }
     }
 }
 
-/// The settings `rb` makes, or `None` when it names a missing shape, filter or layer or holds an
-/// out-of-range value.
+/// The settings `rb` makes with `shape`, or `None` when it has no shape, names a missing filter
+/// or layer or holds an out-of-range value.
 fn creation_settings(
     rb: &RigidBody,
+    shape: Option<ShapeRef>,
     inputs: &BodyInputs,
     t: &Transform,
     v: &Velocity,
     entity: Entity,
 ) -> Option<BodyCreationSettings> {
     let motion = rb.motion()?;
-    let shape = inputs.shapes?.get(rb.shape)?;
+    let shape = shape?;
     if !inputs.layers.allows(rb.layer, motion)
         || !(1..=AllowedDofs::ALL.0 as u32).contains(&rb.allowed_dofs)
         || rb.num_velocity_steps_override > 255
@@ -1292,7 +1342,7 @@ fn creation_settings(
         handle => Some(inputs.filters?.get(handle)?.clone()),
     };
     let mut s = BodyCreationSettings::new(
-        shape.clone(),
+        shape,
         to_rvec3(Vec3A::from_array(t.translation)),
         Quat::from_array(t.rotation).normalize(),
         motion,
@@ -1328,14 +1378,15 @@ fn creation_settings(
     Some(s)
 }
 
-/// Brings a live body from `old` to `new` in place. Returns false when only a rebuild can
-/// (a body created static has no motion properties to become kinematic or dynamic with).
+/// Brings a live body from `old` to `new` in place; `reshape` gives it the shape of `s` even when
+/// `new` names the same shape entity. Returns false when only a rebuild can (a body created
+/// static has no motion properties to become kinematic or dynamic with).
 fn apply_rigid_body(
     physics: &mut Physics,
     id: BodyId,
-    old: &RigidBody,
-    new: &RigidBody,
+    (old, new): (&RigidBody, &RigidBody),
     s: &BodyCreationSettings,
+    reshape: bool,
 ) -> bool {
     let w = &mut physics.world;
     let Some(body) = w.body(id) else {
@@ -1344,7 +1395,8 @@ fn apply_rigid_body(
     if body.motion_properties().is_none() && s.motion_type != MotionType::Static {
         return false;
     }
-    if new.shape != old.shape {
+    let reshape = reshape || new.shape != old.shape;
+    if reshape {
         w.set_shape(id, s.shape.clone(), false, Activation::DontActivate);
     }
     if new.motion_type != old.motion_type {
@@ -1365,8 +1417,9 @@ fn apply_rigid_body(
         mp.set_angular_damping(s.angular_damping);
         mp.set_num_velocity_steps_override(s.num_velocity_steps_override);
         mp.set_num_position_steps_override(s.num_position_steps_override);
-        let mass_changed = (new.shape, new.mass, new.allowed_dofs, new.motion_type)
-            != (old.shape, old.mass, old.allowed_dofs, old.motion_type);
+        let mass_changed = reshape
+            || (new.mass, new.allowed_dofs, new.motion_type)
+                != (old.mass, old.allowed_dofs, old.motion_type);
         if mass_changed {
             mp.set_mass_properties(s.allowed_dofs, &s.mass_properties());
         }
@@ -1420,6 +1473,7 @@ pub fn sync_in(world: &mut World) {
         return;
     };
     objects::sync_in(world, &mut physics);
+    let edited = edited_shapes(world, &mut physics);
     let mut changed = std::mem::take(&mut physics.pending);
     if read_logs(world, &mut physics, |_, log| changed.extend_from_slice(log)) {
         changed.sort_unstable_by_key(|e| e.to_bits());
@@ -1429,9 +1483,61 @@ pub fn sync_in(world: &mut World) {
         physics.cursors = Some(track_logs(world));
         sync_all(world, &mut physics);
     }
+    reshape_bodies(world, &mut physics, &edited);
     // Its own inserts and removals are not changes to look at again.
     skip_own_writes(world, &mut physics);
     world.insert_resource(physics);
+}
+
+/// The shape entities bodies were made from whose shape blob was set or that were despawned
+/// since the last sync-in (every one after the log dropped entries), sorted; their shapes are
+/// read again when next asked for.
+fn edited_shapes(world: &mut World, physics: &mut Physics) -> Vec<Entity> {
+    let blob = world.register_blob(SHAPE_BLOB);
+    let cursor = physics
+        .shape_cursor
+        .get_or_insert_with(|| world.track_blob_changes(blob));
+    let mut edited: Vec<Entity> = match world.read_changes(cursor) {
+        Some(log) => log
+            .iter()
+            .copied()
+            .filter(|e| physics.shapes.contains_key(e))
+            .collect(),
+        None => physics.shapes.keys().copied().collect(),
+    };
+    edited.sort_unstable_by_key(|e| e.to_bits());
+    edited.dedup();
+    for e in &edited {
+        physics.shapes.remove(e);
+    }
+    edited
+}
+
+/// Gives the bodies made from an `edited` shape entity (sorted) its new shape, in entity order. A
+/// body whose shape entity is gone or holds no valid shape keeps the shape it has.
+fn reshape_bodies(world: &World, physics: &mut Physics, edited: &[Entity]) {
+    if edited.is_empty() {
+        return;
+    }
+    let named = |rb: &RigidBody| rb.shape.is_some_and(|s| listed(edited, s));
+    let bodies: Vec<(Entity, BodyId, RigidBody)> = physics
+        .owners
+        .iter()
+        .filter_map(|(&e, &id)| {
+            let rb = physics.applied.get(id.index() as usize)?.as_ref()?;
+            named(rb).then_some((e, id, *rb))
+        })
+        .collect();
+    for (e, id, rb) in bodies {
+        let (Some(t), Some(v)) = (world.get::<Transform>(e), world.get::<Velocity>(e)) else {
+            continue;
+        };
+        let shape = physics.shape(world, rb.shape);
+        if let Some(s) = creation_settings(&rb, shape, &BodyInputs::new(world, physics), t, v, e)
+        {
+            apply_rigid_body(physics, id, (&rb, &rb), &s, true);
+        }
+    }
 }
 
 fn track_logs(world: &mut World) -> [ChangeCursor; 4] {
@@ -1572,7 +1678,8 @@ fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>)
         // shortcut: a body's pose is its local `Transform`, so a body under a parent would be
         // placed wrongly; refused until bodies read and write the global pose.
         let parent = world.parent(e);
-        let settings = creation_settings(&rb, &BodyInputs::new(world, physics), &t, &v, e)
+        let shape = physics.shape(world, rb.shape);
+        let settings = creation_settings(&rb, shape, &BodyInputs::new(world, physics), &t, &v, e)
             .filter(|_| parent.is_none());
         let id = settings.and_then(|s| physics.world.create_body(&s));
         match id {
@@ -1592,7 +1699,7 @@ fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>)
                 created.push(id);
             }
             None => log::warn!(
-                "luna.physics: no body for entity {e:?}: check its shape handle {}, motion type {}, motion quality {}, layer {}, allowed DOFs {}, group filter {} and step overrides",
+                "luna.physics: no body for entity {e:?}: check its shape entity {:?}, motion type {}, motion quality {}, layer {}, allowed DOFs {}, group filter {} and step overrides",
                 rb.shape,
                 rb.motion_type,
                 rb.motion_quality,
@@ -1671,8 +1778,10 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
                     world.get::<Transform>(c.entity),
                     world.get::<Velocity>(c.entity),
                 );
+                let shape = physics.shape(world, new.shape);
                 let s = creation_settings(
                     &new,
+                    shape,
                     &BodyInputs::new(world, physics),
                     t.unwrap(),
                     v.unwrap(),
@@ -1683,7 +1792,7 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
                         "luna.physics: entity {:?} keeps its body: the edited RigidBody is invalid ({new:?})",
                         c.entity
                     ),
-                    Some(s) if !apply_rigid_body(physics, c.id, &old, &new, &s) => {
+                    Some(s) if !apply_rigid_body(physics, c.id, (&old, &new), &s, false) => {
                         rebuild.push((c.entity, c.id));
                         continue;
                     }
@@ -1882,9 +1991,7 @@ impl Module for PhysicsModule {
         world.register::<ragdoll::Ragdoll>();
         world.register::<ragdoll::RagdollPart>();
         events::register(world);
-        if world.resource::<PhysicsShapes>().is_none() {
-            world.insert_resource(PhysicsShapes::default());
-        }
+        world.register_blob(SHAPE_BLOB);
         if world.resource::<PhysicsSavedStates>().is_none() {
             world.insert_resource(PhysicsSavedStates::default());
         }

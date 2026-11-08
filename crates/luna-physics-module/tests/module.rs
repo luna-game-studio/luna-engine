@@ -5,9 +5,10 @@ use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::luna_physics::body::{AllowedDofs, Body, MotionQuality};
 use luna_physics_module::luna_physics::layers::GroupFilterTable;
+use luna_physics_module::luna_physics::shape::SphereShape;
 use luna_physics_module::{
     MotionType, PHYSICS, Physics, PhysicsBody, PhysicsGroupFilters, PhysicsLayerTable,
-    PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, Velocity,
+    PhysicsModule, RigidBody, ShapeDesc, Velocity,
 };
 use luna_scene::Transform;
 
@@ -17,12 +18,8 @@ fn app() -> App {
     app
 }
 
-fn shape(app: &mut App, desc: ShapeDesc) -> u32 {
-    app.world
-        .resource_mut::<PhysicsShapes>()
-        .unwrap()
-        .add_desc(desc)
-        .unwrap()
+fn shape(app: &mut App, desc: ShapeDesc) -> Entity {
+    desc.spawn(&mut app.world).unwrap()
 }
 
 /// A static 20 x 1 x 20 box whose top is at y = 0.
@@ -328,11 +325,11 @@ fn frame_time_runs_fixed_steps_and_a_long_frame_runs_at_most_four() {
 }
 
 #[test]
-fn a_rigid_body_with_an_unknown_shape_gets_no_body() {
+fn a_rigid_body_without_a_shape_gets_no_body() {
     let mut app = app();
     let e = app
         .world
-        .spawn((Transform::IDENTITY, RigidBody::new(99, MotionType::Dynamic)));
+        .spawn((Transform::IDENTITY, RigidBody::new(None, MotionType::Dynamic)));
     app.update();
     assert_eq!(app.world.get::<PhysicsBody>(e).unwrap().id, 0);
     assert_eq!(stat(&mut app, "bodies"), 0);
@@ -412,25 +409,19 @@ fn editing_the_rigid_body_of_a_live_body_changes_that_body() {
 }
 
 #[test]
-fn a_new_shape_handle_swaps_the_shape_of_the_live_body() {
+fn a_new_shape_entity_swaps_the_shape_of_the_live_body() {
     let mut app = app();
     ground(&mut app);
     let b = ball(&mut app, [0.0, 0.5, 0.0]);
     run(&mut app, 30);
     let id = body_id(&app, b);
     let big = shape(&mut app, ShapeDesc::Sphere { radius: 1.0 });
-    app.world.get_mut::<RigidBody>(b).unwrap().shape = big;
+    app.world.get_mut::<RigidBody>(b).unwrap().shape = Some(big);
     run(&mut app, 120);
     assert_eq!(body_id(&app, b), id);
-    let expected = app
-        .world
-        .resource::<PhysicsShapes>()
-        .unwrap()
-        .get(big)
-        .unwrap()
-        .clone();
     with_body(&app, b, |body| {
-        assert!(std::sync::Arc::ptr_eq(body.shape(), &expected));
+        let sphere = body.shape().downcast_ref::<SphereShape>().unwrap();
+        assert_eq!(sphere.radius(), 1.0);
         // A sphere of radius 1 at 1000 kg/m³.
         let mass = 1.0 / body.motion_properties().unwrap().inverse_mass();
         assert!((mass - 4188.79).abs() < 1.0, "mass {mass}");
@@ -455,7 +446,7 @@ fn changing_the_motion_type_lets_a_static_body_fall_and_freezes_a_dynamic_one() 
     for (e, motion) in [(frozen, MotionType::Dynamic), (falling, MotionType::Static)] {
         let rb = &mut *app.world.get_mut::<RigidBody>(e).unwrap();
         rb.motion_type = motion as u32;
-        rb.layer = RigidBody::new(0, motion).layer;
+        rb.layer = RigidBody::new(None, motion).layer;
     }
     run(&mut app, 30);
     assert!(y(&app, frozen) < 9.0, "now falls: {}", y(&app, frozen));
@@ -471,10 +462,10 @@ fn an_edit_the_body_cannot_take_leaves_it_as_it_was() {
     let mut app = app();
     let b = ball(&mut app, [0.0, 3.0, 0.0]);
     app.update();
-    // A moving body in the static-only layer, then an unknown shape.
+    // A moving body in the static-only layer, then no shape.
     app.world.get_mut::<RigidBody>(b).unwrap().layer = luna_physics_module::LAYER_NON_MOVING;
     app.update();
-    app.world.get_mut::<RigidBody>(b).unwrap().shape = 99;
+    app.world.get_mut::<RigidBody>(b).unwrap().shape = None;
     app.update();
     with_body(&app, b, |body| {
         assert_eq!(

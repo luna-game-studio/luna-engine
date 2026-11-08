@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::args::Fields;
 use crate::{
-    LAYER_MOVING, MotionType, PHYSICS, Physics, PhysicsDebugDraw, PhysicsShapes, RigidBody,
+    LAYER_MOVING, MotionType, PHYSICS, Physics, PhysicsDebugDraw, RigidBody,
 };
 
 /// Linear color and width (meters) the renderer draws strands with.
@@ -207,15 +207,13 @@ pub fn spawn_head(
         ConvexHullShapeSettings::new(unit_sphere().iter().map(|&v| v * spec.radius).collect())
             .create()
             .map_err(|e| e.0)?;
-    let shape = world
-        .resource_mut::<PhysicsShapes>()
-        .ok_or("luna.physics is not running")?
-        .add(hull);
-    Ok(world.spawn((
-        Transform::from_translation(position),
-        RigidBody::new(shape, MotionType::Kinematic),
-        spec,
-    )))
+    if world.resource::<Physics>().is_none() {
+        return Err("luna.physics is not running".into());
+    }
+    let head = world.spawn((Transform::from_translation(position), spec));
+    let shape = crate::spawn_owned_shape(world, &hull, head);
+    world.insert(head, (RigidBody::new(shape, MotionType::Kinematic),));
+    Ok(head)
 }
 
 fn spec_from(args: &Value) -> Result<PhysicsHair, String> {

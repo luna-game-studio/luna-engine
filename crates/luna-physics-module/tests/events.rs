@@ -3,7 +3,7 @@
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::{
-    ContactEvent, MotionType, PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, TriggerEvent,
+    ContactEvent, MotionType, PhysicsModule, RigidBody, ShapeDesc, TriggerEvent,
     Velocity,
 };
 use luna_scene::Transform;
@@ -18,12 +18,8 @@ fn app() -> App {
     app
 }
 
-fn shape(app: &mut App, desc: ShapeDesc) -> u32 {
-    app.world
-        .resource_mut::<PhysicsShapes>()
-        .unwrap()
-        .add_desc(desc)
-        .unwrap()
+fn shape(app: &mut App, desc: ShapeDesc) -> Entity {
+    desc.spawn(&mut app.world).unwrap()
 }
 
 /// A static 20 x 1 x 20 box whose top is at y = 0.

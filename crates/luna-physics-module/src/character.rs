@@ -18,7 +18,7 @@ use luna_scene::Transform;
 use serde_json::{Value, json};
 
 use crate::args::Fields;
-use crate::{LAYER_MOVING, Physics, PhysicsBody, PhysicsShapes, ShapeDesc, Velocity};
+use crate::{LAYER_MOVING, Physics, PhysicsBody, ShapeDesc, Velocity, spawn_owned_shape};
 
 /// `Character::kind` of a `CharacterVirtual`.
 pub const CHARACTER_VIRTUAL: u32 = 0;
@@ -27,12 +27,13 @@ pub const CHARACTER_RIGID: u32 = 1;
 
 component! {
     /// A character of `luna.physics`: `kind` is [`CHARACTER_VIRTUAL`] or [`CHARACTER_RIGID`],
-    /// `shape` its [`PhysicsShapes`] handle, `layer` the object layer it collides as. The
+    /// `shape` its shape entity (a child of the character's), `layer` the object layer it
+    /// collides as. The
     /// entity's `Transform` follows the character; moving the `Transform` teleports it.
     /// Despawning the entity removes the character.
     pub struct Character {
         pub kind: u32,
-        pub shape: u32,
+        pub shape: Option<Entity>,
         pub layer: u32,
     }
 }
@@ -170,20 +171,11 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
         ));
     }
     let shape = shape_desc.create()?;
-    let handle = world
-        .resource_mut::<PhysicsShapes>()
-        .ok_or("luna.physics is not running")?
-        .add(shape.clone());
     let e = world.spawn((
         Transform {
             translation: position.to_array(),
             rotation: rotation.to_array(),
             scale: [1.0; 3],
-        },
-        Character {
-            kind,
-            shape: handle,
-            layer,
         },
         CharacterInput::default(),
         CharacterState {
@@ -195,6 +187,15 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
             contacts: 0,
         },
     ));
+    let shape_entity = spawn_owned_shape(world, &shape, e);
+    world.insert(
+        e,
+        (Character {
+            kind,
+            shape: Some(shape_entity),
+            layer,
+        },),
+    );
     let mut physics = world.remove_resource::<Physics>().unwrap();
     let w = &mut physics.world;
     let support = supporting_volume(&shape);
