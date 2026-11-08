@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fontique::Blob;
 
@@ -124,6 +124,8 @@ pub(crate) struct Face {
     pub(crate) settings: FontSettings,
     fallbacks: Vec<FontId>,
     revision: u64,
+    /// Character → glyph pairs sorted by character, read from the cmap on first use.
+    charmap: OnceLock<Vec<(u32, u32)>>,
 }
 
 impl Face {
@@ -134,6 +136,7 @@ impl Face {
             settings: FontSettings::default(),
             fallbacks: Vec::new(),
             revision: 0,
+            charmap: OnceLock::new(),
         }
     }
 }
@@ -142,11 +145,68 @@ impl Face {
 #[derive(Default)]
 pub struct FontDb {
     faces: Vec<Face>,
+    /// Faces tried, per ISO 15924 script, for graphemes no face of a stack has.
+    script_fallbacks: BTreeMap<[u8; 4], Vec<FontId>>,
+    script_revision: u64,
+    #[cfg(feature = "system-fonts")]
+    system: Option<(fontique::Collection, fontique::SourceCache)>,
 }
 
 impl FontDb {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets the faces tried, in order, for graphemes of `script` (ISO 15924, e.g. `*b"Thai"`)
+    /// that no face of a span's stack has: fallback packs, system fonts. Every paragraph
+    /// reshapes.
+    pub fn set_script_fallbacks(&mut self, script: [u8; 4], fonts: &[FontId]) {
+        self.script_fallbacks.insert(script, fonts.to_vec());
+        self.script_revision += 1;
+    }
+
+    pub fn script_fallbacks(&self, script: [u8; 4]) -> &[FontId] {
+        self.script_fallbacks
+            .get(&script)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Counts changes to the script fallbacks.
+    pub(crate) fn script_revision(&self) -> u64 {
+        self.script_revision
+    }
+
+    /// Loads the system's fallback font for `script` (and BCP-47 `language`) and appends it to
+    /// the script's fallbacks.
+    #[cfg(feature = "system-fonts")]
+    pub fn add_system_fallback(
+        &mut self,
+        script: [u8; 4],
+        language: Option<&str>,
+    ) -> Option<FontId> {
+        let (collection, cache) = self.system.get_or_insert_with(|| {
+            let options = fontique::CollectionOptions {
+                shared: false,
+                system_fonts: true,
+            };
+            (
+                fontique::Collection::new(options),
+                fontique::SourceCache::default(),
+            )
+        });
+        let language = language.and_then(|l| fontique::Language::parse(l).ok());
+        let key =
+            fontique::FallbackKey::new(fontique::Script::from_bytes(script), language.as_ref());
+        let family = collection.fallback_families(key).next()?;
+        let family = collection.family(family)?;
+        let font = family.default_font()?;
+        let blob = font.load(Some(cache))?;
+        let ids = self.load(blob.as_ref().to_vec()).ok()?;
+        let id = *ids.get(font.index() as usize)?;
+        let mut fonts = self.script_fallbacks(script).to_vec();
+        fonts.push(id);
+        self.set_script_fallbacks(script, &fonts);
+        Some(id)
     }
 
     /// Loads every face in `bytes` (TTF, OTF, TTC/OTC, WOFF, WOFF2, BMFont text or binary).
@@ -193,6 +253,7 @@ impl FontDb {
         let base = self.face(base);
         let mut face = Face::new(base.source.clone(), base.info.clone());
         face.settings = base.settings.clone();
+        face.charmap = base.charmap.clone();
         self.push(face)
     }
 
@@ -280,11 +341,22 @@ impl FontDb {
 
     /// Glyph for `ch` in this face alone (no fallbacks); 0 when missing.
     pub fn glyph_index(&self, id: FontId, ch: char) -> u32 {
-        match &self.face(id).source {
-            Source::Sfnt { blob, index } => FontRef::from_index(blob.as_ref(), *index)
-                .ok()
-                .and_then(|f| f.charmap().map(ch))
-                .map_or(0, |g| g.to_u32()),
+        let face = self.face(id);
+        match &face.source {
+            Source::Sfnt { blob, index } => {
+                let map = face.charmap.get_or_init(|| {
+                    let Ok(font) = FontRef::from_index(blob.as_ref(), *index) else {
+                        return Vec::new();
+                    };
+                    let mut map: Vec<_> = (font.charmap().mappings())
+                        .map(|(c, g)| (c, g.to_u32()))
+                        .collect();
+                    map.sort_unstable();
+                    map
+                });
+                map.binary_search_by_key(&(ch as u32), |&(c, _)| c)
+                    .map_or(0, |i| map[i].1)
+            }
             Source::Bitmap(b) => {
                 if b.glyphs.contains_key(&(ch as u32)) {
                     ch as u32
@@ -292,6 +364,29 @@ impl FontDb {
                     0
                 }
             }
+        }
+    }
+
+    /// Horizontal advance of glyph `glyph` at `size` pixels, at the face's variation coordinates.
+    pub(crate) fn glyph_advance(&self, id: FontId, glyph: u32, size: f32) -> f32 {
+        let face = self.face(id);
+        match &face.source {
+            Source::Sfnt { blob, index } => {
+                let Ok(font) = FontRef::from_index(blob.as_ref(), *index) else {
+                    return 0.0;
+                };
+                let coords = face.settings.variations.iter();
+                let location = font
+                    .axes()
+                    .location(coords.map(|(tag, v)| (skrifa::Tag::new(tag), *v)));
+                font.glyph_metrics(skrifa::instance::Size::new(size), &location)
+                    .advance_width(skrifa::GlyphId::new(glyph))
+                    .unwrap_or(0.0)
+            }
+            Source::Bitmap(b) => b
+                .glyphs
+                .get(&glyph)
+                .map_or(0.0, |g| g.advance * size / b.size as f32),
         }
     }
 
