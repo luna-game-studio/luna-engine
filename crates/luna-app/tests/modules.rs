@@ -1,5 +1,5 @@
 use luna_app::{
-    App, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleInfo, ModuleManifest,
+    App, CapError, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleInfo, ModuleManifest,
     ModuleState, Plugin,
 };
 use luna_ecs::Stage;
@@ -12,7 +12,7 @@ struct Counter;
 
 impl Module for Counter {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("game.counter", "0.1.0", &[])
+        ModuleManifest::new("game.counter", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         if ctx.world().resource::<Count>().is_none() {
@@ -81,7 +81,8 @@ fn log(app: &mut App) -> Vec<String> {
 
 impl Module for Probe {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(self.name, "1.0.0", self.deps)
+        let m = ModuleManifest::new(self.name, "1.0.0");
+        self.deps.iter().fold(m, |m, d| m.requires(*d, "^1"))
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         if ctx.world().resource::<Log>().is_none() {
@@ -183,25 +184,33 @@ fn a_module_name_can_only_be_registered_once() {
 }
 
 #[test]
-fn a_module_cannot_be_disabled_while_an_enabled_module_depends_on_it() {
+fn disabling_a_module_suspends_its_dependents_until_it_is_enabled_again() {
     let mut app = App::new();
     app.add_plugin(
         Plugin::new("game")
             .with(probe("a", &[]))
-            .with(probe("b", &["a"])),
+            .with(probe("b", &["a"]))
+            .with(probe("c", &["b"])),
     )
     .unwrap();
-    let err = app.disable_module("a").unwrap_err();
-    assert_eq!(
-        err,
-        ModuleError::HasDependents {
-            module: "a".into(),
-            dependents: vec!["b".into()]
-        }
-    );
-    assert_eq!(app.module_state("a"), Some(ModuleState::Enabled));
+    log(&mut app);
+    app.disable_module("a").unwrap();
+    assert_eq!(log(&mut app), ["unload c", "unload b", "unload a"]);
+    assert_eq!(app.module_state("b"), Some(ModuleState::Suspended));
+    assert_eq!(app.module_state("c"), Some(ModuleState::Suspended));
+    assert!(app.invoke("c.ping", json!({})).is_err());
 
+    app.enable_module("a").unwrap();
+    assert_eq!(log(&mut app), ["load a", "load b", "load c"]);
+    assert_eq!(app.module_state("c"), Some(ModuleState::Enabled));
+
+    app.disable_module("a").unwrap();
     app.disable_module("b").unwrap();
+    assert_eq!(app.module_state("b"), Some(ModuleState::Disabled));
+    app.enable_module("a").unwrap();
+    assert_eq!(app.module_state("b"), Some(ModuleState::Disabled));
+    assert_eq!(app.module_state("c"), Some(ModuleState::Suspended));
+
     app.disable_module("a").unwrap();
     let err = app.enable_module("b").unwrap_err();
     assert_eq!(
@@ -233,21 +242,280 @@ fn disabling_a_plugin_disables_its_modules_in_reverse_dependency_order() {
 }
 
 #[test]
-fn a_plugin_cannot_be_disabled_while_a_module_outside_it_depends_on_it() {
+fn disabling_a_plugin_suspends_modules_outside_it_that_depend_on_it() {
     let mut app = App::new();
     app.add_plugin(Plugin::new("base").with(probe("a", &[])))
         .unwrap();
     app.add_module(probe("z", &["a"])).unwrap();
     log(&mut app);
-    let err = app.disable_plugin("base").unwrap_err();
+    app.disable_plugin("base").unwrap();
+    assert_eq!(log(&mut app), ["unload z", "unload a"]);
+    assert_eq!(app.module_state("z"), Some(ModuleState::Suspended));
+    app.enable_plugin("base").unwrap();
+    assert_eq!(app.module_state("z"), Some(ModuleState::Enabled));
+}
+
+#[test]
+fn a_module_whose_dependency_version_is_outside_the_range_is_rejected() {
+    let mut app = App::new();
+    app.add_module(probe("a", &[])).unwrap();
+    let old = ModuleManifest::new("b", "1.0.0").requires("a", "^2.1");
+    let err = app.add_module(Manifested(old)).unwrap_err();
     assert_eq!(
         err,
-        ModuleError::HasDependents {
-            module: "a".into(),
-            dependents: vec!["z".into()]
+        ModuleError::Version {
+            module: "b".into(),
+            dependency: "a".into(),
+            required: "^2.1".into(),
+            found: "1.0.0".into(),
         }
     );
-    assert!(log(&mut app).is_empty());
+    assert_eq!(app.module_state("b"), None);
+    let ok = ModuleManifest::new("b", "1.0.0").requires("a", ">=1.0, <2");
+    app.add_module(Manifested(ok)).unwrap();
+}
+
+#[test]
+fn a_module_using_an_api_no_module_provides_is_rejected_and_a_provider_is_a_dependency() {
+    let mut app = App::new();
+    let user = || ModuleManifest::new("game.ai", "0.1.0").uses_api("game.nav.v1", 2);
+    let err = app.add_module(Manifested(user())).unwrap_err();
+    assert_eq!(
+        err,
+        ModuleError::MissingApi {
+            module: "game.ai".into(),
+            api: "game.nav.v1".into(),
+            minor: 2,
+        }
+    );
+    let old = ModuleManifest::new("game.nav", "0.1.0").provides_api("game.nav.v1", 1);
+    assert!(matches!(
+        app.add_plugin(
+            Plugin::new("game")
+                .with(Manifested(user()))
+                .with(Manifested(old))
+        ),
+        Err(ModuleError::MissingApi { .. })
+    ));
+
+    let nav = ModuleManifest::new("game.nav", "0.1.0").provides_api("game.nav.v1", 3);
+    app.add_plugin(
+        Plugin::new("game")
+            .with(Manifested(user()))
+            .with(Manifested(nav)),
+    )
+    .unwrap();
+    let order: Vec<String> = app.modules().into_iter().map(|m| m.manifest.name).collect();
+    assert_eq!(order, ["luna.core", "game.nav", "game.ai"]);
+    app.disable_module("game.nav").unwrap();
+    assert_eq!(app.module_state("game.ai"), Some(ModuleState::Suspended));
+}
+
+/// A module that is only its manifest.
+struct Manifested(ModuleManifest);
+
+impl Module for Manifested {
+    fn manifest(&self) -> ModuleManifest {
+        self.0.clone()
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+}
+
+/// `game.base` panics in its `Update` system once `Boom` is in the World; `game.top` requires it.
+struct Fragile {
+    name: &'static str,
+    deps: &'static [&'static str],
+}
+
+struct Boom;
+
+#[derive(Default)]
+struct Ran(Vec<String>);
+
+impl Module for Fragile {
+    fn manifest(&self) -> ModuleManifest {
+        let m = ModuleManifest::new(self.name, "1.0.0");
+        self.deps.iter().fold(m, |m, d| m.requires(*d, "*"))
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let name = self.name;
+        for (stage, step) in [(Stage::Update, "update"), (Stage::PostUpdate, "post")] {
+            ctx.add_system(stage, format!("{name}.{step}"), move |w| {
+                if name == "game.base" && stage == Stage::Update && w.resource::<Boom>().is_some()
+                {
+                    panic!("boom");
+                }
+                if let Some(ran) = w.resource_mut::<Ran>() {
+                    ran.0.push(format!("{name}.{step}"));
+                }
+            });
+        }
+        ctx.capability(
+            CapabilityDesc::new(format!("{name}.ping"), Effects::ReadOnly),
+            move |app, _| {
+                if app.world.resource::<Boom>().is_some() {
+                    panic!("boom");
+                }
+                Ok(json!("pong"))
+            },
+        )
+    }
+}
+
+fn fragile_pair() -> App {
+    let mut app = App::new();
+    app.world.insert_resource(Ran::default());
+    app.add_module(Fragile {
+        name: "game.base",
+        deps: &[],
+    })
+    .unwrap();
+    app.add_module(Fragile {
+        name: "game.top",
+        deps: &["game.base"],
+    })
+    .unwrap();
+    app.add_module(Fragile {
+        name: "game.other",
+        deps: &[],
+    })
+    .unwrap();
+    app
+}
+
+fn ran(app: &mut App) -> Vec<String> {
+    std::mem::take(&mut app.world.resource_mut::<Ran>().unwrap().0)
+}
+
+#[test]
+fn a_panicking_static_system_faults_its_module_and_the_frame_finishes() {
+    let mut app = fragile_pair();
+    app.world.insert_resource(Boom);
+    app.update();
+    assert_eq!(
+        ran(&mut app),
+        ["game.top.update", "game.other.update", "game.top.post", "game.other.post"],
+        "the faulted module's later systems are skipped, everyone else's run"
+    );
+    assert_eq!(app.module_state("game.base"), Some(ModuleState::Faulted));
+    assert!(app.module("game.base").unwrap().systems.is_empty());
+    app.update();
+    assert_eq!(ran(&mut app), ["game.other.update", "game.other.post"]);
+}
+
+#[test]
+fn faulted_dependency_suspends_dependents() {
+    let mut app = fragile_pair();
+    app.world.insert_resource(Boom);
+    app.update();
+    assert_eq!(app.module_state("game.top"), Some(ModuleState::Suspended));
+    assert!(app.invoke("game.top.ping", json!({})).is_err());
+    assert_eq!(app.module_state("game.other"), Some(ModuleState::Enabled));
+
+    app.world.remove_resource::<Boom>();
+    app.enable_module("game.base").unwrap();
+    assert_eq!(app.module_state("game.top"), Some(ModuleState::Enabled));
+    ran(&mut app);
+    app.update();
+    assert_eq!(ran(&mut app).len(), 6);
+}
+
+#[test]
+fn a_panicking_capability_faults_its_module_and_suspends_dependents() {
+    let mut app = fragile_pair();
+    app.world.insert_resource(Boom);
+    let err = app.invoke("game.base.ping", json!({})).unwrap_err();
+    assert!(matches!(&err, CapError::Panic(m) if m.contains("boom")), "{err:?}");
+    assert_eq!(app.module_state("game.base"), Some(ModuleState::Faulted));
+    assert_eq!(app.module_state("game.top"), Some(ModuleState::Suspended));
+}
+
+luna_ecs::component! { pub struct Spin { pub speed: f32 } }
+luna_ecs::component! { pub struct Stray { pub v: u32 } }
+
+/// Registers `Spin`, and `Stray` too when `stray` is set; its contract lists only `Spin`.
+struct Spinner {
+    stray: bool,
+}
+
+impl Module for Spinner {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.spin", "0.1.0").contract_components(&["Spin"])
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.world().register::<Spin>();
+        if self.stray {
+            ctx.world().register::<Stray>();
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn undeclared_registration_is_rejected() {
+    let mut app = App::new();
+    app.add_module(Spinner { stray: false }).unwrap();
+
+    let mut app = App::new();
+    let err = app.add_module(Spinner { stray: true }).unwrap_err();
+    assert_eq!(
+        err,
+        ModuleError::Undeclared {
+            module: "game.spin".into(),
+            name: "luna-app::Stray".into(),
+        }
+    );
+    assert_eq!(app.module_state("game.spin"), Some(ModuleState::Disabled));
+    assert!(
+        app.enable_module("game.spin").is_err(),
+        "the stray name stays the module's on a second try"
+    );
+}
+
+/// Counts updates in a cache it owns and leaves the count as a state blob on unload.
+struct Resumable {
+    count: std::sync::Arc<std::sync::Mutex<u32>>,
+}
+
+impl Module for Resumable {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.resume", "0.1.0")
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let start = luna_app::state_blob(ctx.world(), "game.resume", "game.resume::count")
+            .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+        *self.count.lock().unwrap() = start;
+        let count = self.count.clone();
+        ctx.add_system(Stage::Update, "game.resume.count", move |_| {
+            *count.lock().unwrap() += 1
+        });
+        assert_eq!(ctx.singleton(), ctx.world().singleton("game.resume"));
+        Ok(())
+    }
+    fn unload(&mut self, world: &mut luna_ecs::World) {
+        let n = std::mem::take(&mut *self.count.lock().unwrap());
+        luna_app::set_state_blob(world, "game.resume", "game.resume::count", n.to_le_bytes());
+    }
+}
+
+#[test]
+fn a_module_continues_from_the_state_blob_it_left_on_its_singleton() {
+    let count = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let mut app = App::new();
+    app.add_module(Resumable {
+        count: count.clone(),
+    })
+    .unwrap();
+    app.update();
+    app.update();
+    app.reload_module("game.resume").unwrap();
+    app.update();
+    assert_eq!(*count.lock().unwrap(), 3);
+    let singleton = app.world.find_singleton("game.resume").unwrap();
+    let blob = app.world.blob_id("game.resume::count").unwrap();
+    assert_eq!(app.world.blob(singleton, blob), Some(&2u32.to_le_bytes()[..]));
 }
 
 /// Registers a system and a capability, then fails.
@@ -255,7 +523,7 @@ struct Broken;
 
 impl Module for Broken {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("broken", "0.1.0", &[])
+        ModuleManifest::new("broken", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.add_system(Stage::Update, "never", |_| {
@@ -295,7 +563,7 @@ fn module_list_reports_manifest_plugin_state_and_owned_registrations() {
     assert_eq!(
         counter,
         ModuleInfo {
-            manifest: ModuleManifest::new("game.counter", "0.1.0", &[]),
+            manifest: ModuleManifest::new("game.counter", "0.1.0"),
             plugin: Some("game".into()),
             state: ModuleState::Enabled,
             systems: vec!["count".into()],

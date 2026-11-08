@@ -85,7 +85,7 @@ pub fn init(world: &mut World) {
 
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"), &[])
+        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

@@ -6,7 +6,8 @@ struct Named(&'static str, &'static [&'static str]);
 
 impl Module for Named {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(self.0, "2.0.0", self.1)
+        let m = ModuleManifest::new(self.0, "2.0.0");
+        self.1.iter().fold(m, |m, d| m.requires(*d, "^2"))
     }
     fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
         Ok(())
@@ -14,13 +15,21 @@ impl Module for Named {
 }
 
 #[test]
-fn the_core_module_is_always_present_and_cannot_be_disabled() {
+fn the_core_is_always_present_cannot_be_disabled_and_is_listed_as_the_core() {
     let mut app = App::new();
-    assert_eq!(app.module_state("luna.core"), Some(ModuleState::Enabled));
+    assert_eq!(app.module_state("luna.core"), Some(ModuleState::Core));
     assert_eq!(
         app.disable_module("luna.core").unwrap_err(),
         ModuleError::Core("luna.core".into())
     );
+    let list = app.invoke("module.list", json!({})).unwrap();
+    let core = &list["modules"][0];
+    assert_eq!(
+        (&core["name"], &core["state"], core.get("requires")),
+        (&json!("luna.core"), &json!("core"), None),
+        "the core has no manifest: {core}"
+    );
+    assert!(core["capabilities"].as_array().unwrap().len() > 10);
 }
 
 #[test]
@@ -31,25 +40,41 @@ fn modules_are_listed_and_toggled_through_capabilities() {
         .unwrap();
 
     let list = app.invoke("module.list", json!({})).unwrap();
-    let renderer = list["modules"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|m| m["name"] == "luna.renderer")
-        .unwrap();
+    let find = |name: &str| {
+        list["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == name)
+            .unwrap()
+            .clone()
+    };
     assert_eq!(
-        *renderer,
-        json!({ "name": "luna.renderer", "version": "2.0.0", "dependencies": [], "plugin": null,
-                "state": "enabled", "systems": [], "capabilities": [] })
+        find("luna.renderer"),
+        json!({ "name": "luna.renderer", "version": "2.0.0", "build": "static",
+                "determinism": "none", "requires": [], "provides": { "labels": [], "apis": [] },
+                "uses": { "apis": [] }, "contract": null,
+                "grants": { "world_write": [], "send": [], "invoke": [], "gpu": false,
+                            "modules": false, "io_read": false, "io_write": false },
+                "docs": null, "plugin": null, "state": "enabled", "systems": [], "capabilities": [] })
+    );
+    assert_eq!(
+        find("game.hud")["requires"],
+        json!([{ "name": "luna.renderer", "version": "^2" }])
     );
 
-    let err = app
-        .invoke("module.disable", json!({ "name": "luna.renderer" }))
-        .unwrap_err();
-    assert!(
-        matches!(&err, CapError::Failed(m) if m.contains("game.hud")),
-        "{err:?}"
+    assert_eq!(
+        app.invoke("module.disable", json!({ "name": "luna.renderer" }))
+            .unwrap(),
+        json!({ "name": "luna.renderer", "state": "disabled" })
     );
+    assert_eq!(app.module_state("game.hud"), Some(ModuleState::Suspended));
+    assert_eq!(
+        app.invoke("module.enable", json!({ "name": "luna.renderer" }))
+            .unwrap(),
+        json!({ "name": "luna.renderer", "state": "enabled" })
+    );
+    assert_eq!(app.module_state("game.hud"), Some(ModuleState::Enabled));
 
     assert_eq!(
         app.invoke("module.disable", json!({ "name": "game.hud" }))

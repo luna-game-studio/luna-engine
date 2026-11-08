@@ -1915,6 +1915,8 @@ dependencies = [
  "luna-abi",
  "luna-ecs",
  "rayon",
+ "semver",
+ "serde",
  "serde_json",
  "wasmi",
 ]

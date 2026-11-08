@@ -1,38 +1,70 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
-use luna_ecs::{Schedule, SystemId, World};
+use luna_ecs::{ChannelId, Schedule, SystemId, World};
 use serde_json::Value;
 
 use crate::core_module::{CORE, CoreModule};
 use crate::hot::{HotModule, Source};
 use crate::{
-    CapError, CapabilityRegistry, Module, ModuleContext, ModuleError, ModuleInfo, ModuleManifest,
-    ModuleState, Plugin,
+    Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError, ModuleInfo,
+    ModuleManifest, ModuleState, Plugin,
 };
 
-struct ModuleRecord {
-    manifest: ModuleManifest,
+pub(crate) struct ModuleRecord {
+    pub(crate) manifest: ModuleManifest,
     plugin: Option<String>,
     module: Box<dyn Module>,
-    enabled: bool,
-    /// Unloaded because its code failed; cleared when it is enabled again.
-    faulted: bool,
+    /// `Enabled`, `Disabled`, `Faulted` or `Suspended`; the core is `Enabled`.
+    state: ModuleState,
+    /// Modules that must be enabled first: its `requires` and the providers of the APIs it uses.
+    deps: Vec<String>,
+    /// The components, channels and blobs its loads registered first.
+    pub(crate) owned: Contract,
     /// Systems registered by the module's last `load`.
-    systems: Vec<(SystemId, String)>,
+    pub(crate) systems: Vec<(SystemId, String)>,
 }
 
-/// A running game: the World, its Schedule, the modules and the capability catalog.
+/// A running game: the World, its Schedule, the modules and the capability catalog. Systems
+/// run only as part of a module: the schedule is reached through [`ModuleContext`].
 pub struct App {
     pub world: World,
-    pub schedule: Schedule,
+    pub(crate) schedule: Schedule,
     /// In dependency order: every module comes after the modules it depends on.
-    modules: Vec<ModuleRecord>,
+    pub(crate) modules: Vec<ModuleRecord>,
     capabilities: CapabilityRegistry,
 }
 
 impl Default for App {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The text of a caught panic.
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    let text = p.downcast_ref::<&str>().map(|s| s.to_string());
+    text.or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic without a message".into())
+}
+
+/// How many components, channels and blobs `world` has registered.
+fn registered(world: &World) -> [usize; 3] {
+    let channels = (0..).take_while(|&i| world.channel_desc(ChannelId(i)).is_some());
+    [
+        world.components().count(),
+        channels.count(),
+        world.blob_names().count(),
+    ]
+}
+
+/// The names registered after `before` was taken with [`registered`].
+fn registered_since(world: &World, [c, ch, b]: [usize; 3]) -> Contract {
+    let channels = (ch as u32..).map_while(|i| world.channel_desc(ChannelId(i)));
+    Contract {
+        components: world.components().skip(c).map(|(_, d)| d.name.clone()).collect(),
+        channels: channels.map(|d| d.record.name.clone()).collect(),
+        blobs: world.blob_names().skip(b).map(|(_, n)| n.to_string()).collect(),
     }
 }
 
@@ -49,26 +81,17 @@ impl App {
         app
     }
 
-    /// Runs the schedule once, then unloads modules whose code faulted during it, including
-    /// modules whose systems broke their declared access (debug builds).
+    /// Runs the schedule once, then unloads modules whose code faulted during it (a panic, a
+    /// failing hot module, an access violation in debug builds) and suspends their dependents.
+    /// A module's systems after its fault are skipped; everyone else's run.
     pub fn update(&mut self) {
         self.schedule.run(&mut self.world);
         for (id, why) in self.schedule.take_faults() {
-            let owner = self
-                .modules
-                .iter()
-                .position(|m| m.enabled && m.systems.iter().any(|(s, _)| *s == id));
-            match owner {
-                Some(i) => {
-                    let name = &self.modules[i].manifest.name;
-                    eprintln!("module `{name}` faulted and will be unloaded: {why}");
-                    self.unload_at(i);
-                    self.modules[i].faulted = true;
-                }
-                None => {
-                    eprintln!("{why}; the system is removed");
-                    self.schedule.remove_system(id);
-                }
+            let owner = self.modules.iter().position(|m| {
+                m.state == ModuleState::Enabled && m.systems.iter().any(|(s, _)| *s == id)
+            });
+            if let Some(i) = owner {
+                self.fault(i, &why);
             }
         }
         self.unload_faulted();
@@ -83,14 +106,23 @@ impl App {
         Some(&m.manifest.name)
     }
 
-    /// Unloads faulted modules, leaving their dependents enabled.
-    // shortcut: dependents keep running without the faulted module, add cascading unload when a
-    // dependent needs it.
+    /// Unloads the enabled module at `i` as faulted and suspends its dependents. The core is
+    /// never unloaded.
+    fn fault(&mut self, i: usize, why: &str) {
+        let name = &self.modules[i].manifest.name;
+        if self.modules[i].state != ModuleState::Enabled || name == CORE {
+            eprintln!("module `{name}` failed: {why}");
+            return;
+        }
+        eprintln!("module `{name}` faulted and will be unloaded: {why}");
+        self.unload_at(i, ModuleState::Faulted);
+    }
+
+    /// Unloads modules whose code reported a failure.
     fn unload_faulted(&mut self) {
         for i in 0..self.modules.len() {
-            if self.modules[i].enabled && self.modules[i].module.faulted() {
-                self.unload_at(i);
-                self.modules[i].faulted = true;
+            if self.modules[i].state == ModuleState::Enabled && self.modules[i].module.faulted() {
+                self.fault(i, "its code failed");
             }
         }
     }
@@ -102,22 +134,29 @@ impl App {
         let path = path.as_ref();
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let name = stem.strip_prefix("lib").unwrap_or(&stem).to_string();
-        self.add_hot(&name, Source::Path(path.to_path_buf()))?;
+        let build = match path.extension() {
+            Some(e) if e == "wasm" => Build::Wasm,
+            _ => Build::Native,
+        };
+        self.add_hot(&name, Source::Path(path.to_path_buf()), build)?;
         Ok(name)
     }
 
     /// Loads a wasm hot module from its bytes under `name` and enables it.
     pub fn load_hot_module_wasm(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), ModuleError> {
-        self.add_hot(name, Source::Wasm(bytes))
+        self.add_hot(name, Source::Wasm(bytes), Build::Wasm)
     }
 
-    fn add_hot(&mut self, name: &str, source: Source) -> Result<(), ModuleError> {
+    fn add_hot(&mut self, name: &str, source: Source, build: Build) -> Result<(), ModuleError> {
         let r = self.add_module(HotModule::new(name.to_string(), source));
-        if let Err(e) = &r
-            && !matches!(e, ModuleError::Duplicate(_))
-            && let Ok(i) = self.index(name)
-        {
-            self.modules.remove(i);
+        if let Ok(i) = self.index(name) {
+            match &r {
+                Ok(()) => self.modules[i].manifest.build = build,
+                Err(ModuleError::Duplicate(_)) => {}
+                Err(_) => {
+                    self.modules.remove(i);
+                }
+            }
         }
         r
     }
@@ -129,8 +168,9 @@ impl App {
     }
 
     /// Unloads the module and loads it again; a hot module loads its file again, picking up
-    /// new code. Components re-bind by name. If loading fails (e.g. a component changed its
-    /// layout) the module stays unloaded and the error is returned.
+    /// new code. Its dependents are suspended meanwhile and loaded again after it. Components
+    /// re-bind by name. If loading fails (e.g. a component changed its layout) the module stays
+    /// unloaded and the error is returned.
     pub fn reload_module(&mut self, name: &str) -> Result<(), ModuleError> {
         self.disable_module(name)?;
         self.enable_module(name)
@@ -146,8 +186,10 @@ impl App {
         self.register(Some(plugin.name), plugin.modules)
     }
 
-    /// Duplicate names, missing dependencies and cycles register nothing. A module that fails to enable
-    /// stops there: modules enabled so far stay enabled, the rest stay registered but disabled.
+    /// Resolves the manifests before any module code runs: duplicate names, missing modules,
+    /// versions outside the required ranges, used APIs nobody provides and cycles register
+    /// nothing. A module that fails to enable stops there: modules enabled so far stay enabled,
+    /// the rest stay registered but disabled.
     fn register(
         &mut self,
         plugin: Option<String>,
@@ -159,40 +201,27 @@ impl App {
                 manifest: module.manifest(),
                 plugin: plugin.clone(),
                 module,
-                enabled: false,
-                faulted: false,
+                state: ModuleState::Disabled,
+                deps: Vec::new(),
+                owned: Contract::default(),
                 systems: Vec::new(),
             })
             .collect();
-        let known = |pending: &[ModuleRecord], name: &str| {
-            self.index(name).is_ok() || pending.iter().any(|p| p.manifest.name == name)
-        };
         for (i, rec) in pending.iter().enumerate() {
-            if known(&pending[..i], &rec.manifest.name) {
-                return Err(ModuleError::Duplicate(rec.manifest.name.clone()));
+            let name = &rec.manifest.name;
+            if self.index(name).is_ok() || pending[..i].iter().any(|p| p.manifest.name == *name) {
+                return Err(ModuleError::Duplicate(name.clone()));
             }
         }
-        for rec in &pending {
-            if let Some(dep) = rec
-                .manifest
-                .dependencies
-                .iter()
-                .find(|d| !known(&pending, d))
-            {
-                return Err(ModuleError::MissingDependency {
-                    module: rec.manifest.name.clone(),
-                    dependency: dep.clone(),
-                });
-            }
+        for i in 0..pending.len() {
+            pending[i].deps = self.resolve(&pending, &pending[i].manifest)?;
         }
         let start = self.modules.len();
         while !pending.is_empty() {
-            let Some(i) = pending.iter().position(|r| {
-                r.manifest
-                    .dependencies
-                    .iter()
-                    .all(|d| self.index(d).is_ok())
-            }) else {
+            let Some(i) = pending
+                .iter()
+                .position(|r| r.deps.iter().all(|d| self.index(d).is_ok()))
+            else {
                 self.modules.truncate(start);
                 return Err(ModuleError::DependencyCycle(
                     pending.into_iter().map(|r| r.manifest.name).collect(),
@@ -207,6 +236,51 @@ impl App {
         names.iter().try_for_each(|n| self.enable_module(n))
     }
 
+    /// Checks `m`'s requirements and used APIs against the registered and `pending` manifests;
+    /// returns the modules it depends on.
+    fn resolve(
+        &self,
+        pending: &[ModuleRecord],
+        m: &ModuleManifest,
+    ) -> Result<Vec<String>, ModuleError> {
+        let known = || self.modules.iter().chain(pending).map(|r| &r.manifest);
+        let mut deps = Vec::new();
+        for req in &m.requires {
+            let Some(dep) = known().find(|d| d.name == req.name) else {
+                return Err(ModuleError::MissingDependency {
+                    module: m.name.clone(),
+                    dependency: req.name.clone(),
+                });
+            };
+            let range = semver::VersionReq::parse(&req.version);
+            let version = semver::Version::parse(&dep.version);
+            if !matches!((range, version), (Ok(r), Ok(v)) if r.matches(&v)) {
+                return Err(ModuleError::Version {
+                    module: m.name.clone(),
+                    dependency: req.name.clone(),
+                    required: req.version.clone(),
+                    found: dep.version.clone(),
+                });
+            }
+            deps.push(req.name.clone());
+        }
+        for api in &m.uses.apis {
+            let provides = |d: &ModuleManifest| {
+                let mut apis = d.provides.apis.iter();
+                apis.any(|p| p.name == api.name && p.minor >= api.minor)
+            };
+            let Some(provider) = known().find(|d| provides(d)) else {
+                return Err(ModuleError::MissingApi {
+                    module: m.name.clone(),
+                    api: api.name.clone(),
+                    minor: api.minor,
+                });
+            };
+            deps.push(provider.name.clone());
+        }
+        Ok(deps)
+    }
+
     fn index(&self, name: &str) -> Result<usize, ModuleError> {
         self.modules
             .iter()
@@ -217,27 +291,39 @@ impl App {
     fn is_enabled(&self, name: &str) -> bool {
         self.modules
             .iter()
-            .any(|m| m.enabled && m.manifest.name == name)
+            .any(|m| m.state == ModuleState::Enabled && m.manifest.name == name)
     }
 
-    /// Runs the module's `load`. Does nothing if it is already enabled. If `load` fails, whatever
-    /// it registered is removed again and the module stays disabled.
+    /// Runs the module's `load`, then loads the modules suspended for want of it. Does nothing
+    /// if it is already enabled. If `load` fails, or registers data its manifest's contract does
+    /// not list, whatever it registered is removed again and the module stays unloaded.
     pub fn enable_module(&mut self, name: &str) -> Result<(), ModuleError> {
         let i = self.index(name)?;
-        if self.modules[i].enabled {
+        self.load_at(i)?;
+        for j in i + 1..self.modules.len() {
+            let rec = &self.modules[j];
+            if rec.state == ModuleState::Suspended && rec.deps.iter().all(|d| self.is_enabled(d)) {
+                if let Err(e) = self.load_at(j) {
+                    let name = &self.modules[j].manifest.name;
+                    eprintln!("module `{name}` stays suspended: {e}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn load_at(&mut self, i: usize) -> Result<(), ModuleError> {
+        let rec = &self.modules[i];
+        if rec.state == ModuleState::Enabled {
             return Ok(());
         }
-        if let Some(dep) = self.modules[i]
-            .manifest
-            .dependencies
-            .iter()
-            .find(|d| !self.is_enabled(d))
-        {
+        if let Some(dep) = rec.deps.iter().find(|d| !self.is_enabled(d)) {
             return Err(ModuleError::MissingDependency {
-                module: name.to_string(),
+                module: rec.manifest.name.clone(),
                 dependency: dep.clone(),
             });
         }
+        let before = registered(&self.world);
         let rec = &mut self.modules[i];
         let mut ctx = ModuleContext {
             world: &mut self.world,
@@ -249,12 +335,27 @@ impl App {
         };
         let loaded = rec.module.load(&mut ctx);
         rec.systems = ctx.systems;
+        let new = registered_since(&self.world, before);
+        rec.owned.components.extend(new.components);
+        rec.owned.channels.extend(new.channels);
+        rec.owned.blobs.extend(new.blobs);
+        let undeclared = rec.manifest.contract.as_ref().and_then(|c| {
+            let name = c.undeclared(&rec.owned).next()?;
+            Some(ModuleError::Undeclared {
+                module: rec.manifest.name.clone(),
+                name: name.clone(),
+            })
+        });
         if let Err(e) = loaded {
             self.remove_registrations(i);
             return Err(e);
         }
-        self.modules[i].enabled = true;
-        self.modules[i].faulted = false;
+        if let Some(e) = undeclared {
+            self.remove_registrations(i);
+            self.modules[i].module.unload(&mut self.world);
+            return Err(e);
+        }
+        self.modules[i].state = ModuleState::Enabled;
         Ok(())
     }
 
@@ -267,7 +368,7 @@ impl App {
     ) -> Result<R, ModuleError> {
         let i = self.index(name)?;
         let rec = &mut self.modules[i];
-        if !rec.enabled {
+        if rec.state != ModuleState::Enabled {
             return Err(ModuleError::Failed(format!(
                 "module `{name}` is not enabled"
             )));
@@ -301,41 +402,45 @@ impl App {
         self.capabilities.remove_module(&rec.manifest.name);
     }
 
-    /// Enabled modules that depend on `name`.
-    fn dependents(&self, name: &str) -> Vec<String> {
-        let deps = self
-            .modules
-            .iter()
-            .filter(|m| m.enabled && m.manifest.dependencies.iter().any(|d| d == name));
-        deps.map(|m| m.manifest.name.clone()).collect()
-    }
-
-    /// Removes the module's systems and capabilities, then runs its `unload`. World data stays.
-    /// Does nothing if it is already disabled.
+    /// Unloads the module (removes its systems and capabilities, then runs its `unload`); its
+    /// enabled dependents are suspended first, in reverse dependency order. World data stays.
+    /// Disabling a suspended module keeps it unloaded when its dependencies come back.
     pub fn disable_module(&mut self, name: &str) -> Result<(), ModuleError> {
         let i = self.index(name)?;
-        if !self.modules[i].enabled {
-            return Ok(());
-        }
         if self.modules[i].manifest.name == CORE {
             return Err(ModuleError::Core(name.to_string()));
         }
-        let dependents = self.dependents(name);
-        if !dependents.is_empty() {
-            return Err(ModuleError::HasDependents {
-                module: name.to_string(),
-                dependents,
-            });
+        match self.modules[i].state {
+            ModuleState::Enabled => self.unload_at(i, ModuleState::Disabled),
+            ModuleState::Suspended => self.modules[i].state = ModuleState::Disabled,
+            _ => {}
         }
-        self.unload_at(i);
         Ok(())
     }
 
-    fn unload_at(&mut self, i: usize) {
+    /// Suspends the enabled modules that depend on module `i`, directly or not, then unloads
+    /// it into `state`.
+    fn unload_at(&mut self, i: usize, state: ModuleState) {
+        let mut down = vec![self.modules[i].manifest.name.clone()];
+        let mut dependents = Vec::new();
+        for j in i + 1..self.modules.len() {
+            let rec = &self.modules[j];
+            if rec.state == ModuleState::Enabled && rec.deps.iter().any(|d| down.contains(d)) {
+                down.push(rec.manifest.name.clone());
+                dependents.push(j);
+            }
+        }
+        for j in dependents.into_iter().rev() {
+            self.unload_one(j, ModuleState::Suspended);
+        }
+        self.unload_one(i, state);
+    }
+
+    fn unload_one(&mut self, i: usize, state: ModuleState) {
         self.remove_registrations(i);
         let rec = &mut self.modules[i];
         rec.module.unload(&mut self.world);
-        rec.enabled = false;
+        rec.state = state;
     }
 
     fn plugin_modules(&self, plugin: &str) -> Result<Vec<String>, ModuleError> {
@@ -358,23 +463,10 @@ impl App {
             .try_for_each(|n| self.enable_module(n))
     }
 
-    /// Disables the plugin's modules in reverse dependency order. Fails without disabling anything
-    /// if an enabled module outside the plugin depends on one of them.
+    /// Disables the plugin's modules in reverse dependency order; modules outside it that
+    /// depend on them are suspended.
     pub fn disable_plugin(&mut self, plugin: &str) -> Result<(), ModuleError> {
         let names = self.plugin_modules(plugin)?;
-        for n in &names {
-            let outside: Vec<String> = self
-                .dependents(n)
-                .into_iter()
-                .filter(|d| !names.contains(d))
-                .collect();
-            if !outside.is_empty() {
-                return Err(ModuleError::HasDependents {
-                    module: n.clone(),
-                    dependents: outside,
-                });
-            }
-        }
         names.iter().rev().try_for_each(|n| self.disable_module(n))
     }
 
@@ -395,10 +487,10 @@ impl App {
         ModuleInfo {
             manifest: m.manifest.clone(),
             plugin: m.plugin.clone(),
-            state: match (m.enabled, m.faulted) {
-                (true, _) => ModuleState::Enabled,
-                (false, true) => ModuleState::Faulted,
-                (false, false) => ModuleState::Disabled,
+            state: if m.manifest.name == CORE {
+                ModuleState::Core
+            } else {
+                m.state
             },
             systems: m.systems.iter().map(|(_, n)| n.clone()).collect(),
             capabilities: self
@@ -423,7 +515,8 @@ impl App {
         self.capabilities.to_json()
     }
 
-    /// Runs the capability `id` with JSON arguments.
+    /// Runs the capability `id` with JSON arguments. A handler that panics faults its module
+    /// and returns [`CapError::Panic`]; an error it returns does not.
     pub fn invoke(&mut self, id: &str, args: Value) -> Result<Value, CapError> {
         let Some(handler) = self.capabilities.handler(id) else {
             return Err(CapError::Unknown {
@@ -431,15 +524,23 @@ impl App {
                 suggestions: self.capabilities.closest(id, 3),
             });
         };
+        let owner = self.capabilities.get(id).map(|d| d.module.clone());
         // One tick for every write of the invocation, unless it runs inside a system's run.
         let outer = self.world.in_run();
         if !outer {
             self.world.begin_run();
         }
-        let r = handler(self, args);
+        let r = catch_unwind(AssertUnwindSafe(|| handler(self, args)));
         if !outer {
             self.world.end_run();
         }
+        let r = r.unwrap_or_else(|p| {
+            let why = format!("capability `{id}` panicked: {}", panic_text(&*p));
+            if let Some(i) = owner.and_then(|o| self.index(&o).ok()) {
+                self.fault(i, &why);
+            }
+            Err(CapError::Panic(why))
+        });
         self.unload_faulted();
         r
     }

@@ -65,7 +65,7 @@ struct Conn {
 
 impl Module for AgentLink {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(MODULE, env!("CARGO_PKG_VERSION"), &[])
+        ModuleManifest::new(MODULE, env!("CARGO_PKG_VERSION"))
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

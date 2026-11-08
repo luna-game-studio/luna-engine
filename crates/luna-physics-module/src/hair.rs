@@ -720,11 +720,9 @@ pub struct PhysicsHairModule;
 
 impl Module for PhysicsHairModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(
-            PHYSICS_HAIR,
-            env!("CARGO_PKG_VERSION"),
-            &[PHYSICS, RENDERER],
-        )
+        ModuleManifest::new(PHYSICS_HAIR, env!("CARGO_PKG_VERSION"))
+            .requires(PHYSICS, "*")
+            .requires(RENDERER, "*")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

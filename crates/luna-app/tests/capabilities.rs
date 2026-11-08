@@ -9,7 +9,7 @@ struct Caps(&'static str, &'static [&'static str]);
 
 impl Module for Caps {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(self.0, "0.1.0", &[])
+        ModuleManifest::new(self.0, "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         for id in self.1 {
@@ -72,7 +72,7 @@ fn the_catalog_serializes_to_json_with_its_version() {
     struct Audio(CapabilityDesc);
     impl Module for Audio {
         fn manifest(&self) -> ModuleManifest {
-            ModuleManifest::new("audio", "0.1.0", &[])
+            ModuleManifest::new("audio", "0.1.0")
         }
         fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             ctx.capability(self.0.clone(), |_, _| Ok(json!({})))
@@ -141,7 +141,7 @@ struct Aliased(&'static str, &'static str, &'static [&'static str]);
 
 impl Module for Aliased {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(self.0, "0.1.0", &[])
+        ModuleManifest::new(self.0, "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let desc = CapabilityDesc {

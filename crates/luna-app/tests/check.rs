@@ -10,7 +10,7 @@ struct Stub(&'static str);
 
 impl Module for Stub {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(self.0, "0.1.0", &[])
+        ModuleManifest::new(self.0, "0.1.0")
     }
     fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
         Ok(())
@@ -79,7 +79,7 @@ struct Sloppy;
 
 impl Module for Sloppy {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("sloppy", "0.1.0", &[])
+        ModuleManifest::new("sloppy", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let ok = |_: &mut App, _| Ok(json!({}));
@@ -189,7 +189,7 @@ struct Renderer;
 
 impl Module for Renderer {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("luna.renderer", "0.1.0", &[])
+        ModuleManifest::new("luna.renderer", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.capability(

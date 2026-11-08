@@ -69,7 +69,7 @@ struct Ping;
 
 impl Module for Ping {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("test.ping", "0.1.0", &[])
+        ModuleManifest::new("test.ping", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.capability(

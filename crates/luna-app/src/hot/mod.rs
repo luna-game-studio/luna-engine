@@ -47,7 +47,7 @@ impl HotModule {
 
 impl Module for HotModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(&self.name, "hot", &[])
+        ModuleManifest::new(&self.name, "hot")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
