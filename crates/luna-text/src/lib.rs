@@ -12,6 +12,8 @@ mod shape;
 mod strings;
 mod structured;
 mod unicode;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 pub use atlas::{AtlasGlyph, AtlasKind, AtlasPage, DirtyRect, GlyphAtlas};
 pub use bmfont::{BitmapFont, BitmapGlyph};
@@ -34,3 +36,5 @@ pub use strings::{
 };
 pub use structured::{StructuredText, structured_text};
 pub use unicode::{character_breaks, word_breaks};
+#[cfg(target_arch = "wasm32")]
+pub use web::query_local_font;
