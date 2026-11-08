@@ -29,6 +29,7 @@ pub use kinds::{KINDS, spawn, spawn_root};
 pub use layout::place::{
     LayoutPreset, PresetMode, place, set_anchor, set_anchors_and_offsets_preset,
     set_anchors_preset, set_grow_direction_preset, set_offsets_preset, set_position, set_rect,
+    set_size_flags, set_stretch_ratio,
     set_size,
 };
 pub use layout::arrangers::{

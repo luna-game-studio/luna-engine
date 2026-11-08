@@ -361,3 +361,29 @@ pub fn set_grow_direction_preset(
     edit(world, e, |p| p.grow = [grow(l, r), grow(t, b)]);
     Ok(())
 }
+
+/// Changes `UiPlace` by `f` and, if that changed it, emits `size_flags_changed`.
+fn edit_size_flags(world: &mut World, e: Entity, f: impl FnOnce(&mut UiPlace)) -> Result<(), String> {
+    tree::node(world, e)?;
+    let old = world.get::<UiPlace>(e).copied().unwrap_or_default();
+    edit(world, e, f);
+    if world.get::<UiPlace>(e) != Some(&old) {
+        let ev = events::event(world, "size_flags_changed", events::CAUSE_API, e);
+        events::emit(world, ev, &[]);
+    }
+    Ok(())
+}
+
+/// Sets the size flags of one axis (0 horizontal, 1 vertical); a change emits
+/// `size_flags_changed`.
+pub fn set_size_flags(world: &mut World, e: Entity, axis: usize, flags: u8) -> Result<(), String> {
+    if axis > 1 {
+        return Err(format!("axis {axis} is not 0 or 1"));
+    }
+    edit_size_flags(world, e, |p| p.size_flags[axis] = flags)
+}
+
+/// Sets the stretch ratio; a change emits `size_flags_changed`.
+pub fn set_stretch_ratio(world: &mut World, e: Entity, ratio: f32) -> Result<(), String> {
+    edit_size_flags(world, e, |p| p.stretch_ratio = ratio)
+}
