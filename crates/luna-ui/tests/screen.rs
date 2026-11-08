@@ -7,7 +7,7 @@ use luna_ui::*;
 #[test]
 fn screen_roots_follow_the_platform_window() {
     let mut app = App::new();
-    app.add_module(UiModule).unwrap();
+    app.add_module(UiModule::default()).unwrap();
     let platform = app.world.singleton(PLATFORM);
     let window = Window {
         width: 800.0,

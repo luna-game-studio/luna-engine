@@ -40,8 +40,8 @@ enum Scope {
     All,
 }
 
-/// The resolver's memory (a World resource): change-log cursors and each node's parent as of
-/// the last refresh.
+/// The resolver's memory (part of the module cache): change-log cursors and each node's parent
+/// as of the last refresh.
 pub(crate) struct Styles {
     logs: Vec<(ChangeCursor, Scope)>,
     parents: HashMap<Entity, Option<Entity>>,
@@ -49,7 +49,7 @@ pub(crate) struct Styles {
 }
 
 impl Styles {
-    fn new(world: &mut World) -> Self {
+    pub(crate) fn new(world: &mut World) -> Self {
         fn track<C: Component>(world: &mut World, scope: Scope) -> (ChangeCursor, Scope) {
             let id = world.register::<C>();
             (world.track_changes(id), scope)
@@ -97,11 +97,7 @@ fn stale_default_theme(world: &World, s: &UiSettings) -> bool {
 
 /// Rebuilds the default theme when the settings ask for another one, then re-resolves the
 /// nodes the logged changes can restyle. Layout calls it first.
-pub(crate) fn sync(world: &mut World) {
-    let mut st = match world.remove_resource::<Styles>() {
-        Some(st) => st,
-        None => Styles::new(world),
-    };
+pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pending) {
     let settings = all::<UiSettings>(world).first().map(|(_, s)| *s);
     if let Some(s) = settings.filter(|s| stale_default_theme(world, s)) {
         super::default_theme::build(world, s.theme_scale, s.default_font);
@@ -176,9 +172,8 @@ pub(crate) fn sync(world: &mut World) {
             let changed = old.is_some();
             world.set_blob(e, blob, values);
             if changed {
-                events::queue(world, "theme_changed", events::CAUSE_API, e);
+                pending.queue(world, "theme_changed", events::CAUSE_API, e);
             }
         }
     }
-    world.insert_resource(st);
 }

@@ -25,6 +25,7 @@ pub mod tree;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{Component, Entity, QueryState, Stage, Symbol, World};
@@ -41,12 +42,25 @@ pub use layout::place::{
     set_anchors_preset, set_grow_direction_preset, set_offsets_preset, set_position, set_rect,
     set_size, set_size_flags, set_stretch_ratio,
 };
-pub use layout::{PreOrder, UiLayoutStats, layout_now};
+pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
 
 /// Name of the UI module.
 pub const UI: &str = "luna.ui";
 
-pub struct UiModule;
+/// The `luna.ui` module. Its cache (layout, resolved styles, the frame's coalesced events) lives
+/// in its systems and is rebuilt from the World when it loads.
+#[derive(Default)]
+pub struct UiModule {
+    measures: Vec<(String, MeasureFn)>,
+}
+
+impl UiModule {
+    /// Gives nodes of `kind` the content minimum `f` (instead of their components' own).
+    pub fn measure(mut self, kind: &str, f: MeasureFn) -> Self {
+        self.measures.push((kind.to_string(), f));
+        self
+    }
+}
 
 /// Registers the UI components and creates the settings and a screen root
 /// when they are missing. `luna.ui` does this at load; call it to use the tree and layout
@@ -73,18 +87,10 @@ pub fn init(world: &mut World) {
     world.register::<UiBox>();
     world.register::<UiCenter>();
     world.register::<UiPanelBox>();
-    events::init(world);
+    events::channel(world);
     draw::register(world);
     style::register(world);
     text::register(world);
-    layout::set_measure(
-        world,
-        "label",
-        layout::MeasureFn {
-            min: text::measure_label,
-            height_for_width: true,
-        },
-    );
     // The screen root is a fresh App's entity 0, ahead of the kind definitions.
     let root = screen_root(world).is_none().then(|| world.spawn_empty());
     kinds::init(world);
@@ -109,11 +115,21 @@ impl Module for UiModule {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         init(ctx.world());
-        let cache = layout::Cache::new(ctx.world());
-        ctx.world().insert_resource(cache);
+        let w = ctx.world();
+        let measures = self
+            .measures
+            .iter()
+            .map(|(k, f)| (w.intern(k).0, *f))
+            .collect();
+        let cache = Arc::new(Mutex::new(layout::Cache::new(w, measures)));
         ctx.add_system(Stage::PreUpdate, "luna.ui.screen", screen_from_window);
-        ctx.add_system(Stage::PostUpdate, "luna.ui.layout", layout::layout_now);
-        ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", events::flush);
+        let c = cache.clone();
+        ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| {
+            c.lock().unwrap().frame(w)
+        });
+        ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
+            events::flush(w, &mut cache.lock().unwrap().events)
+        });
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
         caps::register(ctx)

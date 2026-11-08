@@ -1,7 +1,7 @@
 //! The layout pass: incremental work, height for width, parts and thread-count independence.
 
 use luna_ecs::{Entity, World};
-use luna_ui::layout::{MeasureFn, set_measure};
+use luna_ui::layout::MeasureFn;
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
@@ -52,15 +52,13 @@ fn wrapping(_: &World, _: Entity, width: f32) -> [f32; 2] {
 
 #[test]
 fn a_height_that_follows_the_width_settles_within_the_frame() {
-    let mut ui = UiTestApp::new();
-    set_measure(
-        ui.world(),
+    let mut ui = UiTestApp::with(UiModule::default().measure(
         "wrapping",
         MeasureFn {
             min: wrapping,
             height_for_width: true,
         },
-    );
+    ));
     let b = ui.spawn("vbox", ui.root);
     set_size(ui.world(), b, [100.0, 50.0], false).unwrap();
     let c = ui.spawn("control", b);
@@ -80,15 +78,13 @@ fn greedy(_: &World, _: Entity, width: f32) -> [f32; 2] {
 
 #[test]
 fn height_for_width_work_beyond_four_rounds_finishes_next_frame() {
-    let mut ui = UiTestApp::new();
-    set_measure(
-        ui.world(),
+    let mut ui = UiTestApp::with(UiModule::default().measure(
         "greedy",
         MeasureFn {
             min: greedy,
             height_for_width: true,
         },
-    );
+    ));
     let b = ui.spawn("hbox", ui.root);
     let c = ui.spawn("control", b);
     set_size(ui.world(), b, [100.0, 100.0], false).unwrap();

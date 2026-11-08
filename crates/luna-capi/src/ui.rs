@@ -40,7 +40,7 @@ pub unsafe extern "C" fn luna_ui_add_module(app: *mut LunaApp) -> LunaStatus {
         if app.module(luna_ui::UI).is_some() {
             return Ok(app.enable_module(luna_ui::UI)?);
         }
-        Ok(app.add_module(UiModule)?)
+        Ok(app.add_module(UiModule::default())?)
     })
 }
 

@@ -13,7 +13,7 @@ struct Ui {
 impl Ui {
     fn new() -> Self {
         let mut app = App::new();
-        app.add_module(UiModule).unwrap();
+        app.add_module(UiModule::default()).unwrap();
         let root = screen_root(&mut app.world).unwrap();
         app.world.get_mut::<UiRoot>(root).unwrap().size = [1024.0, 600.0];
         Ui { app, root }

@@ -26,8 +26,13 @@ impl Default for UiTestApp {
 
 impl UiTestApp {
     pub fn new() -> Self {
+        Self::with(UiModule::default())
+    }
+
+    /// The harness with `module` as `luna.ui`.
+    pub fn with(module: UiModule) -> Self {
         let mut app = App::new();
-        app.add_module(UiModule).expect("luna.ui loads");
+        app.add_module(module).expect("luna.ui loads");
         set_screen_size(&mut app.world, [1920.0, 1080.0], 1.0);
         let root = screen_root(&mut app.world).unwrap();
         let cursor = events::cursor(&mut app.world);

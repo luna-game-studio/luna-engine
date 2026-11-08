@@ -126,21 +126,19 @@ pub struct MeasureFn {
     pub height_for_width: bool,
 }
 
-/// Measure functions by interned kind name, a World resource.
-#[derive(Default)]
-pub struct UiMeasureFns(pub HashMap<u32, MeasureFn>);
+/// Measure functions added to the module, by kind symbol.
+pub(crate) type Measures = HashMap<u32, MeasureFn>;
 
-/// Gives nodes of `kind` the content minimum `f` (widget families call this at load).
-pub fn set_measure(world: &mut World, kind: &str, f: MeasureFn) {
-    let kind = world.intern(kind).0;
-    if world.resource::<UiMeasureFns>().is_none() {
-        world.insert_resource(UiMeasureFns::default());
-    }
-    world
-        .resource_mut::<UiMeasureFns>()
-        .unwrap()
-        .0
-        .insert(kind, f);
+/// The measure function of node `e`: one added for its kind, else the built-in one of its
+/// components (a `UiLabel` measures its text).
+fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
+    let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
+    added.get(&kind).copied().or_else(|| {
+        world.get::<text::UiLabel>(e).map(|_| MeasureFn {
+            min: text::measure_label,
+            height_for_width: true,
+        })
+    })
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
@@ -160,22 +158,10 @@ pub struct UiLayoutStats {
     pub shaped_paragraphs: u32,
 }
 
-/// Lays out every root now (Godot's forced update): applies what changed since the last pass.
-pub fn layout_now(world: &mut World) {
-    let mut cache = world
-        .remove_resource::<Cache>()
-        .unwrap_or_else(|| Cache::new(world));
-    kinds::complete_requested(world, &mut cache.kinds);
-    style::sync(world);
-    text::sync(world);
-    cache.run(world);
-    world.insert_resource(cache);
-}
-
-/// The content minimum of a node: its kind's measure and its arranger over its children, as
+/// The content minimum of a node: its built-in measure and its arranger over its children, as
 /// last measured, without the custom minimum.
 pub fn content_min(world: &World, e: Entity) -> [f32; 2] {
-    measure(world, e).0
+    measure(world, e, &Measures::new()).0
 }
 
 /// The arranger of `e`'s parent and the slot it gives `e`, when that arranger places `e`.
@@ -228,8 +214,9 @@ struct Touch {
     sorted: bool,
 }
 
-/// The layout system's memory (a World resource): change-log cursors, the pre-order of each
-/// root and the nodes still dirty.
+/// The module cache of `luna.ui`, rebuilt from the World when the module loads: the layout's
+/// change-log cursors, the pre-order of each root and the nodes still dirty, the resolved-style
+/// cursors, the coalesced events of the frame and the added measure functions.
 pub(crate) struct Cache {
     logs: Vec<(ChangeCursor, Source)>,
     trees: Vec<Tree>,
@@ -241,6 +228,9 @@ pub(crate) struct Cache {
     carry: Vec<Entity>,
     /// Where the `UiKind` log was read to turn requested kinds into nodes.
     kinds: Option<ChangeCursor>,
+    styles: style::Styles,
+    pub events: events::Pending,
+    measures: Measures,
 }
 
 fn track<T: Component>(world: &mut World, src: Source) -> (ChangeCursor, Source) {
@@ -254,7 +244,7 @@ fn track_blob(world: &mut World, name: &str, src: Source) -> (ChangeCursor, Sour
 }
 
 impl Cache {
-    pub fn new(world: &mut World) -> Self {
+    pub fn new(world: &mut World, measures: Measures) -> Self {
         let logs = vec![
             track::<UiNode>(world, Source::Tree),
             track::<Hierarchy>(world, Source::Tree),
@@ -299,10 +289,22 @@ impl Cache {
             dirty: false,
             carry: Vec::new(),
             kinds: None,
+            styles: style::Styles::new(world),
+            events: events::Pending::default(),
+            measures,
         }
     }
 
-    pub fn run(&mut self, world: &mut World) {
+    /// Lays out every root: turns requested kinds into nodes, resolves styles, syncs text and
+    /// applies what changed since the last pass.
+    pub fn frame(&mut self, world: &mut World) {
+        kinds::complete_requested(world, &mut self.kinds);
+        style::sync(world, &mut self.styles, &mut self.events);
+        text::sync(world);
+        self.run(world);
+    }
+
+    fn run(&mut self, world: &mut World) {
         self.collect(world);
         let mut stats = UiLayoutStats {
             nodes: self.index.len() as u32,
@@ -493,7 +495,8 @@ impl Cache {
                 let idx = self.dirty_at(t, d, MEASURE);
                 let tree = &self.trees[t];
                 let w: &World = world;
-                let out = par_map(&idx, |i| measure(w, tree.o.entities[i as usize]).1);
+                let fns = &self.measures;
+                let out = par_map(&idx, |i| measure(w, tree.o.entities[i as usize], fns).1);
                 stats.measured += idx.len() as u32;
                 for (i, m) in idx.into_iter().zip(out) {
                     let (tu, e) = (t as u32, self.entity(t as u32, i));
@@ -502,7 +505,8 @@ impl Cache {
                         continue;
                     }
                     if m.min != old.min {
-                        events::queue(world, "minimum_size_changed", events::CAUSE_API, e);
+                        self.events
+                            .queue(world, "minimum_size_changed", events::CAUSE_API, e);
                     }
                     write(world, e, m);
                     self.mark(tu, i, PLACE);
@@ -553,7 +557,9 @@ impl Cache {
                                 }
                             }
                         }
-                        if out.rect.size[0] != old.size[0] && height_for_width(world, e) {
+                        if out.rect.size[0] != old.size[0]
+                            && height_for_width(world, e, &self.measures)
+                        {
                             rewrap.push((tu, i));
                         }
                     }
@@ -620,11 +626,8 @@ fn par_map<T: Send>(idx: &[u32], f: impl Fn(u32) -> T + Sync + Send) -> Vec<T> {
     idx.iter().map(|&i| f(i)).collect()
 }
 
-fn height_for_width(world: &World, e: Entity) -> bool {
-    let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
-    let fns = world.resource::<UiMeasureFns>();
-    fns.and_then(|f| f.0.get(&kind))
-        .is_some_and(|f| f.height_for_width)
+fn height_for_width(world: &World, e: Entity, added: &Measures) -> bool {
+    measure_fn(world, e, added).is_some_and(|f| f.height_for_width)
 }
 
 fn is_top(world: &World, e: Entity) -> bool {
@@ -638,16 +641,12 @@ fn measure_of(world: &World, e: Entity) -> UiMeasure {
 }
 
 /// The content minimum and the new `UiMeasure` of `e` from its children's measures.
-fn measure(world: &World, e: Entity) -> ([f32; 2], UiMeasure) {
+fn measure(world: &World, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure) {
     let p = place_of(world, e);
     let old = measure_of(world, e);
     let mut content = [0.0f32; 2];
     let mut desired = [0.0f32; 2];
-    let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
-    if let Some(f) = world
-        .resource::<UiMeasureFns>()
-        .and_then(|f| f.0.get(&kind))
-    {
+    if let Some(f) = measure_fn(world, e, added) {
         let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
         content = (f.min)(world, e, width);
     }
