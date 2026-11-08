@@ -19,6 +19,20 @@ component! {
 /// its sorted id list starts with it.
 pub(crate) const HIERARCHY: ComponentId = ComponentId(0);
 
+component! {
+    /// Marks an entity of a prefab: queries skip it unless they name `Prefab`.
+    pub struct Prefab {}
+}
+
+component! {
+    /// Marks a switched-off entity: queries skip it unless they name `Disabled`.
+    pub struct Disabled {}
+}
+
+/// Registered by `World::new` right after `Hierarchy`.
+pub(crate) const PREFAB: ComponentId = ComponentId(1);
+pub(crate) const DISABLED: ComponentId = ComponentId(2);
+
 const UNLINKED: Hierarchy = Hierarchy {
     parent: None,
     first_child: None,
