@@ -60,6 +60,7 @@ impl Styles {
             track::<UiBox>(world, Scope::Node),
             track::<text::UiLabel>(world, Scope::Node),
             track::<UiPanelBox>(world, Scope::Node),
+            track::<UiMargin>(world, Scope::Node),
             track::<UiNode>(world, Scope::Subtree),
             track::<Hierarchy>(world, Scope::Moved),
             track::<UiTheme>(world, Scope::Theme),

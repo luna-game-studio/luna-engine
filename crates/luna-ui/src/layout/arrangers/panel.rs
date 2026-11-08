@@ -3,7 +3,7 @@
 
 use luna_ecs::{Entity, World, component};
 
-use super::{Kid, Me};
+use super::{Kid, Me, largest};
 use crate::draw::DrawList;
 use crate::style::{DATA_STYLEBOX, StyleBox, value};
 use crate::*;
@@ -36,14 +36,11 @@ impl Panel {
     }
 
     pub fn measure(&self, kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
-        let largest = |size: &dyn Fn(&Kid) -> [f32; 2]| {
-            let m = kids
-                .iter()
-                .map(size)
-                .fold([0.0f32; 2], |a, s| [a[0].max(s[0]), a[1].max(s[1])]);
-            [m[0] + self.min[0], m[1] + self.min[1]]
-        };
-        (largest(&|k| k.bound_min()), largest(&|k| k.measure.desired))
+        let add = |m: [f32; 2]| [m[0] + self.min[0], m[1] + self.min[1]];
+        (
+            add(largest(kids, |k| k.bound_min())),
+            add(largest(kids, |k| k.measure.desired)),
+        )
     }
 
     pub fn slots(&self, size: [f32; 2], _: &Me, kids: &[Kid]) -> Vec<UiRect> {

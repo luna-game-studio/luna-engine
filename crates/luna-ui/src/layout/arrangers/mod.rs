@@ -4,10 +4,12 @@
 
 pub mod box_container;
 pub mod center;
+pub mod margin;
 pub mod panel;
 
 pub use box_container::{ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, add_spacer};
 pub use center::UiCenter;
+pub use margin::{Margin, UiMargin};
 pub use panel::{Panel, UiPanelBox};
 
 use luna_ecs::{Entity, World};
@@ -35,12 +37,29 @@ impl Kid {
     }
 }
 
+/// The per-axis largest of `size` over the children.
+pub(crate) fn largest(kids: &[Kid], size: impl Fn(&Kid) -> [f32; 2]) -> [f32; 2] {
+    kids.iter()
+        .map(size)
+        .fold([0.0f32; 2], |a, s| [a[0].max(s[0]), a[1].max(s[1])])
+}
+
+/// The smaller of two maximum sizes where a negative value is no maximum.
+pub(crate) fn min_max(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    std::array::from_fn(|i| match (a[i] < 0.0, b[i] < 0.0) {
+        (true, _) => b[i].max(-1.0),
+        (_, true) => a[i],
+        _ => a[i].min(b[i]),
+    })
+}
+
 /// The arranger of a node.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Arranger {
     Box(UiBox),
     Center(UiCenter),
     Panel(Panel),
+    Margin(Margin),
 }
 
 impl Arranger {
@@ -55,6 +74,9 @@ impl Arranger {
         if world.get::<UiPanelBox>(e).is_some() {
             return Some(Arranger::Panel(Panel::of(world, e)));
         }
+        if world.get::<UiMargin>(e).is_some() {
+            return Some(Arranger::Margin(Margin::of(world, e)));
+        }
         world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
 
@@ -63,6 +85,7 @@ impl Arranger {
             Arranger::Box(_) => "box",
             Arranger::Center(_) => "center",
             Arranger::Panel(_) => "panel",
+            Arranger::Margin(_) => "margin",
         }
     }
 
@@ -83,15 +106,20 @@ impl Arranger {
                 "panel: every child gets the node's rect less the panel style box's content \
                  margins, unrounded; the child is then fitted into that slot"
             }
+            Arranger::Margin(_) => {
+                "margin: every child gets the node's rect less the margin constants, its size \
+                 truncated to whole pixels; the child is then fitted into that slot"
+            }
         }
     }
 
-    /// Content minimum and desired size from the children.
-    pub fn measure(&self, kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
+    /// Content minimum and desired size from the children, in a node of `size`.
+    pub fn measure(&self, _size: [f32; 2], kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
         match self {
             Arranger::Box(b) => b.measure(kids),
             Arranger::Center(c) => c.measure(kids),
             Arranger::Panel(p) => p.measure(kids),
+            Arranger::Margin(m) => m.measure(kids),
         }
     }
 
@@ -101,7 +129,61 @@ impl Arranger {
             Arranger::Box(b) => b.slots(size, me, kids),
             Arranger::Center(c) => c.slots(size, me, kids),
             Arranger::Panel(p) => p.slots(size, me, kids),
+            Arranger::Margin(m) => m.slots(size, me, kids),
         }
+    }
+
+    /// The maximum every child gets from the node before any per-child shrinking: none unless
+    /// the node propagates its maximum, else its maximum less its insets (Godot's inner combined
+    /// maximum, where an inset larger than the maximum leaves no maximum).
+    pub fn inner_max(&self, me: &Me) -> [f32; 2] {
+        if !me.propagate_max {
+            return [-1.0; 2];
+        }
+        let less = match self {
+            Arranger::Margin(m) => m.total(),
+            Arranger::Panel(p) => p.min,
+            _ => [0.0; 2],
+        };
+        std::array::from_fn(|a| (me.max[a] - less[a]).min(me.max[a]).max(-1.0))
+    }
+
+    /// The maximum each child gets from the node, given the children's `slots`: the inner
+    /// maximum, which a box shrinks along its axis by the space before each child.
+    fn kid_maxes(&self, me: &Me, slots: &[UiRect]) -> Vec<[f32; 2]> {
+        let inner = self.inner_max(me);
+        match self {
+            Arranger::Box(b) if me.propagate_max && me.max[b.axis()] >= 0.0 => {
+                let main = b.axis();
+                let mut out = vec![inner; slots.len()];
+                let mut acc = 0.0;
+                for i in b.visual_order(slots.len(), me.rtl) {
+                    out[i][main] = (inner[main] - acc).max(0.0);
+                    acc += slots[i].size[main] + b.separation as f32;
+                }
+                out
+            }
+            _ => vec![inner; slots.len()],
+        }
+    }
+
+    /// Each child's slot and the maximum it gets. The slots are computed with each child's
+    /// maximum taken from the inner maximum (before per-child shrinking), as Godot's sort does.
+    pub fn sort(&self, size: [f32; 2], me: &Me, kids: &[Kid]) -> Vec<(UiRect, [f32; 2])> {
+        let inner = self.inner_max(me);
+        let kids: Vec<Kid> = kids
+            .iter()
+            .map(|k| Kid {
+                measure: UiMeasure {
+                    max: min_max(k.place.max_size, inner),
+                    ..k.measure
+                },
+                place: k.place,
+            })
+            .collect();
+        let slots = self.slots(size, me, &kids);
+        let maxes = self.kid_maxes(me, &slots);
+        slots.into_iter().zip(maxes).collect()
     }
 }
 

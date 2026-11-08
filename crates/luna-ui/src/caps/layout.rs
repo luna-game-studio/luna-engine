@@ -24,6 +24,7 @@ fn arranger_json(a: &Arranger) -> Value {
         Arranger::Box(b) => json!({"box": reflected(b)}),
         Arranger::Center(c) => json!({"center": reflected(c)}),
         Arranger::Panel(p) => json!({"panel": {"min": p.min, "offset": p.offset}}),
+        Arranger::Margin(m) => json!({"margin": m.0}),
     }
 }
 

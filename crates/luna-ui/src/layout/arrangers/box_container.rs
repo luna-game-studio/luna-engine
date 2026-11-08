@@ -39,8 +39,17 @@ impl UiBox {
         self.separation
     }
 
-    fn axis(&self) -> usize {
+    pub(crate) fn axis(&self) -> usize {
         self.vertical as usize
+    }
+
+    /// Child indices in the order they sit along the box: last to first for a row under RTL.
+    pub(crate) fn visual_order(&self, n: usize, rtl: bool) -> Vec<usize> {
+        if rtl && !self.vertical {
+            (0..n).rev().collect()
+        } else {
+            (0..n).collect()
+        }
     }
 
     /// Main axis: the children's ceiled minimums plus separations; cross axis: the largest.
@@ -139,11 +148,7 @@ impl UiBox {
             _ => 0,
         };
         let mut out = vec![UiRect::default(); slots.len()];
-        let order: Vec<usize> = if rtl {
-            (0..slots.len()).rev().collect()
-        } else {
-            (0..slots.len()).collect()
-        };
+        let order = self.visual_order(slots.len(), me.rtl);
         for (idx, &i) in order.iter().enumerate() {
             let s = &slots[i];
             if idx > 0 {

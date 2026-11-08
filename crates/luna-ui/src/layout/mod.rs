@@ -20,7 +20,7 @@ pub mod place;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use arrangers::{Arranger, Me, arranged, kid};
+use arrangers::{Arranger, Me, arranged, kid, min_max};
 use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, World};
 
 use crate::*;
@@ -181,14 +181,43 @@ pub fn slot_of(world: &World, e: Entity) -> Option<(Arranger, UiRect)> {
     let at = kids.iter().position(|&k| k == e)?;
     let ks: Vec<_> = kids.iter().map(|&k| kid(world, k)).collect();
     let size = world.get::<UiRect>(pe).map_or([0.0; 2], |r| r.size);
-    let me = Me {
-        max: measure_of(world, pe).max,
-        propagate_max: place_of(world, pe).propagate_max,
+    let me = me_of(world, pe);
+    Some((a, a.sort(size, &me, &ks)[at].0))
+}
+
+/// What an arranger reads of the node `e` it arranges, as last laid out.
+fn me_of(world: &World, e: Entity) -> Me {
+    Me {
+        max: measure_of(world, e).max,
+        propagate_max: place_of(world, e).propagate_max,
         rtl: world
-            .get::<UiGlobal>(pe)
+            .get::<UiGlobal>(e)
             .is_some_and(|g| g.flags & GLOBAL_RTL != 0),
+    }
+}
+
+/// The maximum each child of `e` gets from it (none for top-level children). An arranger
+/// gives its children their sorted maximums, its other children its inner maximum.
+fn kid_maxes(world: &World, e: Entity) -> HashMap<Entity, [f32; 2]> {
+    let me = me_of(world, e);
+    let mut out: HashMap<Entity, [f32; 2]> = HashMap::new();
+    let inner = match Arranger::of(world, e) {
+        Some(a) => {
+            let kids = arranged(world, e);
+            let ks: Vec<_> = kids.iter().map(|&k| kid(world, k)).collect();
+            let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+            let sorted = a.sort(size, &me, &ks).into_iter().map(|(_, m)| m);
+            out.extend(kids.into_iter().zip(sorted));
+            a.inner_max(&me)
+        }
+        None if me.propagate_max => me.max,
+        None => [-1.0; 2],
     };
-    Some((a, a.slots(size, &me, &ks)[at]))
+    for k in tree::children(world, e) {
+        let m = if is_top(world, k) { [-1.0; 2] } else { inner };
+        out.entry(k).or_insert(m);
+    }
+    out
 }
 
 // What a node redoes this frame.
@@ -233,8 +262,8 @@ pub(crate) struct Cache {
     rebuild: bool,
     full: bool,
     dirty: bool,
-    /// Height-for-width nodes left over when a frame ran out of rounds.
-    carry: Vec<Entity>,
+    /// Nodes left over when a frame ran out of rounds, with what they redo.
+    carry: Vec<(Entity, u8)>,
     /// Where the `UiKind` log was read to turn requested kinds into nodes.
     kinds: Option<ChangeCursor>,
     styles: style::Styles,
@@ -266,6 +295,7 @@ impl Cache {
             track::<UiBox>(world, Source::Arranger),
             track::<UiCenter>(world, Source::Arranger),
             track::<arrangers::UiPanelBox>(world, Source::Arranger),
+            track::<arrangers::UiMargin>(world, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
             // shortcut: any style box change relayouts everything; dirty only the nodes whose
@@ -346,11 +376,14 @@ impl Cache {
             }
             if round == 4 {
                 stats.rounds_overflow += 1;
-                self.carry = rewrap.iter().map(|&(t, i)| self.entity(t, i)).collect();
+                self.carry = rewrap
+                    .iter()
+                    .map(|&(t, i, f)| (self.entity(t, i), f))
+                    .collect();
                 break;
             }
-            for (t, i) in rewrap {
-                self.mark(t, i, MEASURE);
+            for (t, i, f) in rewrap {
+                self.mark(t, i, f);
             }
         }
         self.emit_layout_events(world, touched);
@@ -413,9 +446,9 @@ impl Cache {
             self.carry.clear();
             return rebuilt;
         }
-        for e in std::mem::take(&mut self.carry) {
+        for (e, f) in std::mem::take(&mut self.carry) {
             if let Some(&(t, i)) = self.index.get(&e) {
-                self.mark(t, i, MEASURE);
+                self.mark(t, i, f);
             }
         }
         for (e, src) in changed {
@@ -521,21 +554,19 @@ impl Cache {
 
     fn max_pass(&mut self, world: &mut World) {
         for t in 0..self.trees.len() {
+            // The maximums each parent gives its children, computed once per parent.
+            let mut given: HashMap<u32, HashMap<Entity, [f32; 2]>> = HashMap::new();
             for d in 0..self.trees[t].o.levels() {
                 for i in self.dirty_at(t, d, MAX) {
                     let (tu, e) = (t as u32, self.entity(t as u32, i));
-                    let parent = self.trees[t].o.parent[i as usize];
-                    let parent_max = match parent {
+                    let parent_max = match self.trees[t].o.parent[i as usize] {
                         u32::MAX => [-1.0; 2],
-                        _ if is_top(world, e) => [-1.0; 2],
-                        p => {
-                            let pe = self.entity(tu, p);
-                            if place_of(world, pe).propagate_max {
-                                measure_of(world, pe).max
-                            } else {
-                                [-1.0; 2]
-                            }
-                        }
+                        p => given
+                            .entry(p)
+                            .or_insert_with(|| kid_maxes(world, self.entity(tu, p)))
+                            .get(&e)
+                            .copied()
+                            .unwrap_or([-1.0; 2]),
                     };
                     let max = min_max(place_of(world, e).max_size, parent_max);
                     let m = measure_of(world, e);
@@ -579,14 +610,15 @@ impl Cache {
         }
     }
 
-    /// Returns the height-for-width nodes whose width changed.
+    /// Returns what the next round redoes: measuring the height-for-width nodes whose width
+    /// changed, and the maximum of children an arranger gave a new one.
     fn arrange_pass(
         &mut self,
         world: &mut World,
         env: &Env,
         stats: &mut UiLayoutStats,
         touched: &mut BTreeMap<(u32, u32), Touch>,
-    ) -> Vec<(u32, u32)> {
+    ) -> Vec<(u32, u32, u8)> {
         let mut rewrap = Vec::new();
         let mut slots: HashMap<Entity, UiRect> = HashMap::new();
         for t in 0..self.trees.len() {
@@ -621,13 +653,18 @@ impl Cache {
                         if out.rect.size[0] != old.size[0]
                             && height_for_width(world, e, &self.measures)
                         {
-                            rewrap.push((tu, i));
+                            rewrap.push((tu, i, MEASURE));
                         }
                     }
                     if out.global != old_g {
                         write(world, e, out.global);
                         let moved = (out.global.flags ^ old_g.flags) & GLOBAL_RTL != 0;
                         self.mark_children(tu, i, if moved { GLOBAL | PLACE } else { GLOBAL });
+                    }
+                    for k in out.remax {
+                        if let Some(&(kt, ki)) = self.index.get(&k) {
+                            rewrap.push((kt, ki, MAX));
+                        }
                     }
                     for (k, r) in out.sorted.into_iter().flatten() {
                         slots.insert(k, r);
@@ -707,13 +744,13 @@ fn measure(world: &World, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure) 
     let old = measure_of(world, e);
     let mut content = [0.0f32; 2];
     let mut desired = [0.0f32; 2];
+    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     if let Some(f) = measure_fn(world, e, added) {
-        let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
-        content = (f.min)(world, e, width);
+        content = (f.min)(world, e, size[0]);
     }
     if let Some(a) = Arranger::of(world, e) {
         let kids: Vec<_> = arranged(world, e).iter().map(|&k| kid(world, k)).collect();
-        let (m, d) = a.measure(&kids);
+        let (m, d) = a.measure(size, &kids);
         content = std::array::from_fn(|i| content[i].max(m[i]));
         desired = d;
     }
@@ -732,6 +769,8 @@ struct Arranged {
     global: UiGlobal,
     /// The rects of the children its arranger placed.
     sorted: Option<Vec<(Entity, UiRect)>>,
+    /// Children whose maximum from the arranger is not the one they were measured with.
+    remax: Vec<Entity>,
 }
 
 fn arrange(
@@ -777,6 +816,7 @@ fn arrange(
     };
     let resort =
         f & SORT != 0 || rect.size != old.size || (global.flags ^ old_g.flags) & GLOBAL_RTL != 0;
+    let mut remax = Vec::new();
     let sorted = match Arranger::of(world, e) {
         Some(a) if resort => {
             let kids = arranged(world, e);
@@ -786,12 +826,21 @@ fn arrange(
                 propagate_max: p.propagate_max,
                 rtl,
             };
-            let rects = a.slots(rect.size, &me, &ks).into_iter().zip(&ks);
-            let fitted = rects.map(|(slot, k)| {
+            let mut out = Vec::with_capacity(kids.len());
+            for ((slot, given), (&ke, k)) in a
+                .sort(rect.size, &me, &ks)
+                .into_iter()
+                .zip(kids.iter().zip(&ks))
+            {
+                let max = min_max(k.place.max_size, given);
+                if max != k.measure.max {
+                    remax.push(ke);
+                }
+                let m = UiMeasure { max, ..k.measure };
                 let kid_rtl = env.rtl(k.place.layout_dir, rtl);
-                fit::fit(&k.measure, &k.place, slot, rect.size, rtl, kid_rtl)
-            });
-            Some(kids.into_iter().zip(fitted).collect())
+                out.push((ke, fit::fit(&m, &k.place, slot, rect.size, rtl, kid_rtl)));
+            }
+            Some(out)
         }
         _ => None,
     };
@@ -799,6 +848,7 @@ fn arrange(
         rect,
         global,
         sorted,
+        remax,
     }
 }
 
@@ -896,15 +946,6 @@ pub(crate) fn root_ctx(world: &World, e: Entity, env: &Env) -> Ctx {
         },
         propagate: p.propagate_max,
     }
-}
-
-/// The smaller of two maximum sizes where a negative value is no maximum.
-fn min_max(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
-    std::array::from_fn(|i| match (a[i] < 0.0, b[i] < 0.0) {
-        (true, _) => b[i].max(-1.0),
-        (_, true) => a[i],
-        _ => a[i].min(b[i]),
-    })
 }
 
 /// `UiGlobal` of `e` at `rect` under a parent with global `parent`; `base` is the transform

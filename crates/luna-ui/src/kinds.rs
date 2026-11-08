@@ -50,6 +50,10 @@ fn builtin(world: &mut World) {
         world.insert(e, (UiPanelBox {},));
         world.insert(e, container(MOUSE_STOP));
     }
+    if let Some(e) = define(world, "margin", "MarginContainer") {
+        world.insert(e, (UiMargin {},));
+        world.insert(e, container(MOUSE_PASS));
+    }
     if let Some(e) = define(world, "label", "Label") {
         // Godot's label ignores the mouse and shrinks to its text in containers.
         let mouse = UiMouse {
@@ -116,6 +120,13 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> &'static [(u8, &'static s
         ]
     } else if world.get::<UiPanelBox>(e).is_some() {
         &[(DATA_STYLEBOX, "panel")]
+    } else if world.get::<UiMargin>(e).is_some() {
+        &[
+            (DATA_CONSTANT, "margin_left"),
+            (DATA_CONSTANT, "margin_top"),
+            (DATA_CONSTANT, "margin_right"),
+            (DATA_CONSTANT, "margin_bottom"),
+        ]
     } else {
         &[]
     }
