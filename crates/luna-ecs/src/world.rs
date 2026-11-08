@@ -5,6 +5,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use crate::entity::{Entities, Location};
 use crate::event::Channel;
 use crate::hierarchy::{HIERARCHY, Hierarchy};
+use crate::schedule::{Guard, Need};
 use crate::symbol::Symbols;
 use crate::table::Table;
 use crate::{
@@ -37,6 +38,10 @@ pub struct World {
     channel_by_name: HashMap<String, ChannelId>,
     /// Reused by `insert` and table lookups; empty between calls.
     scratch: InsertBuf,
+    /// Fixed step and `resimulating` flag stamped on events sent now.
+    event_header: (u64, bool),
+    /// The running system's declared access, in debug builds.
+    pub(crate) guard: Option<Box<Guard>>,
 }
 
 /// Buffers `insert` reuses for a bundle's ids and value pointers.
@@ -216,6 +221,8 @@ impl World {
             symbols: Symbols::default(),
             channel_by_name: HashMap::new(),
             scratch: InsertBuf::default(),
+            event_header: (0, false),
+            guard: None,
         };
         w.table_for(&[]); // table 0 holds entities without components
         let id = w.register::<Hierarchy>();
@@ -289,6 +296,21 @@ impl World {
         let r = f(self);
         self.end_run();
         r
+    }
+
+    /// Records an access the running system did not declare (debug builds only).
+    #[inline]
+    pub(crate) fn check(&self, need: Need) {
+        if cfg!(debug_assertions)
+            && let Some(g) = &self.guard
+        {
+            g.check(self, need);
+        }
+    }
+
+    /// Sets the fixed step and `resimulating` flag that events sent from now on carry.
+    pub(crate) fn set_event_header(&mut self, step: u64, resimulating: bool) {
+        self.event_header = (step, resimulating);
     }
 
     /// Moves row ticks older than `MAX_TICK_AGE` up to that age, so they never look newer
@@ -552,6 +574,9 @@ impl World {
         let Some(mut loc) = self.entities.location(e) else {
             return false;
         };
+        for &id in ids {
+            self.check(Need::WriteComponent(id));
+        }
         let before = loc.table as usize;
         let current = &self.tables[before].ids;
         let mut missing = ids.iter().filter(|id| current.binary_search(id).is_err());
@@ -618,6 +643,7 @@ impl World {
 
     /// Removes one component. Returns false if the entity is dead or lacks it.
     pub fn remove_raw(&mut self, e: Entity, id: ComponentId) -> bool {
+        self.check(Need::WriteComponent(id));
         let Some(loc) = self.entities.location(e) else {
             return false;
         };
@@ -640,6 +666,7 @@ impl World {
 
     /// Pointer to a component's bytes, valid until the next structural change.
     pub fn get_raw(&self, e: Entity, id: ComponentId) -> Option<*const u8> {
+        self.check(Need::ReadComponent(id));
         let loc = self.entities.location(e)?;
         let col = self.tables[loc.table as usize].column(id)?;
         Some(col.row_ptr(loc.row as usize))
@@ -647,6 +674,7 @@ impl World {
 
     /// Mutable pointer to a component's bytes; marks the component changed.
     pub fn get_raw_mut(&mut self, e: Entity, id: ComponentId) -> Option<*mut u8> {
+        self.check(Need::WriteComponent(id));
         let loc = self.entities.location(e)?;
         let c = self.tables[loc.table as usize].column_index(id)?;
         let tick = self.write_tick();
@@ -801,6 +829,7 @@ impl World {
     }
 
     pub fn blob(&self, e: Entity, id: BlobId) -> Option<&[u8]> {
+        self.check(Need::ReadBlob(id));
         let (_, bytes) = self.blobs.get(&e)?.iter().find(|(b, _)| *b == id)?;
         Some(bytes)
     }
@@ -817,6 +846,7 @@ impl World {
     /// Gives `e` the bytes of blob `id`, replacing what it held, and logs the change. Returns
     /// false if the entity is dead or the id is not registered. Never moves the entity.
     pub fn set_blob(&mut self, e: Entity, id: BlobId, bytes: impl Into<Box<[u8]>>) -> bool {
+        self.check(Need::WriteBlob(id));
         if !self.contains(e) || id.0 as usize >= self.blob_names.len() {
             return false;
         }
@@ -883,10 +913,12 @@ impl World {
         record: &[u8],
         payload: &[u8],
     ) -> Result<u64, EcsError> {
+        self.check(Need::Send(id));
+        let header = self.event_header;
         self.channels
             .get_mut(id.0 as usize)
             .ok_or(EcsError::UnknownChannel(id))?
-            .send(record, payload)
+            .send(record, payload, header)
     }
 
     /// A cursor after the newest event of the channel. Panics if the channel is not registered.
@@ -903,6 +935,7 @@ impl World {
         &'a self,
         cursor: &mut EventCursor,
     ) -> Result<impl ExactSizeIterator<Item = Event<'a>> + use<'a>, Missed> {
+        self.check(Need::ReadEvents(cursor.channel));
         self.channels[cursor.channel.0 as usize].read(cursor)
     }
 

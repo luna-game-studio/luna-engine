@@ -11,7 +11,8 @@ use luna::luna_renderer::{
     RenderDynamicMeshes, RendererConfig, RendererModule, Transform, checker,
 };
 use luna::{
-    AgentLink, App, Entity, Input, KeyCode, MouseButton, PlatformModule, Stage, Time, World,
+    AgentLink, App, Entity, Input, KeyCode, MouseButton, PlatformModule, QueryState, Stage,
+    SystemDesc, Time, World,
 };
 use luna_physics_module::character::Character;
 use luna_physics_module::hair::PhysicsHairModule;
@@ -57,12 +58,36 @@ pub fn app(renderer: RendererConfig) -> App {
     spawn_scene(&mut app.world);
     app.world.insert_resource(Extras::default());
     app.world.insert_resource(DragCursor(None));
+    let camera = SystemDesc {
+        exclusive: true,
+        ..SystemDesc::new("luna_demo.fly_camera", Stage::Update)
+    };
     app.schedule
-        .add_system(Stage::Update, "luna_demo.fly_camera", fly_camera);
+        .add(&mut app.world, camera, fly_camera)
+        .expect("the demo systems have no order constraints");
+    let mut bare = (
+        app.world
+            .query::<(Entity, &RigidBody)>()
+            .without::<MeshInstance>(),
+        app.world
+            .query::<(Entity, &RagdollPart)>()
+            .without::<MeshInstance>(),
+        app.world
+            .query::<(Entity, &Character)>()
+            .without::<MeshInstance>(),
+    );
     app.schedule
-        .add_system(Stage::Update, "luna_demo.draw_bodies", draw_bodies);
+        .add_system(Stage::Update, "luna_demo.draw_bodies", move |w| {
+            draw_bodies(w, &mut bare)
+        });
+    let mut drawn = (
+        app.world.query::<(Entity, &SoftBody)>(),
+        app.world.query::<(Entity, &Vehicle)>(),
+    );
     app.schedule
-        .add_system(Stage::PostUpdate, "luna_demo.draw_extras", draw_extras);
+        .add_system(Stage::PostUpdate, "luna_demo.draw_extras", move |w| {
+            draw_extras(w, &mut drawn)
+        });
     app
 }
 
@@ -321,20 +346,17 @@ fn mesh_for(meshes: &BodyMeshes, shape: &ShapeRef) -> (u32, [f32; 3]) {
 
 /// Gives rigid bodies added without a mesh (by an agent's `physics.create_body`, say), ragdoll
 /// parts and characters a sphere or cube mesh scaled to their shape.
-fn draw_bodies(world: &mut World) {
+type BareQueries = (
+    QueryState<(Entity, &'static RigidBody)>,
+    QueryState<(Entity, &'static RagdollPart)>,
+    QueryState<(Entity, &'static Character)>,
+);
+
+fn draw_bodies(world: &mut World, (bodies, parts, characters): &mut BareQueries) {
     let mut bare: Vec<(Entity, u32)> = Vec::new();
-    world
-        .query::<(Entity, &RigidBody)>()
-        .without::<MeshInstance>()
-        .for_each(world, |(e, rb)| bare.push((e, rb.shape)));
-    world
-        .query::<(Entity, &RagdollPart)>()
-        .without::<MeshInstance>()
-        .for_each(world, |(e, p)| bare.push((e, p.shape)));
-    world
-        .query::<(Entity, &Character)>()
-        .without::<MeshInstance>()
-        .for_each(world, |(e, c)| bare.push((e, c.shape)));
+    bodies.for_each(world, |(e, rb)| bare.push((e, rb.shape)));
+    parts.for_each(world, |(e, p)| bare.push((e, p.shape)));
+    characters.for_each(world, |(e, c)| bare.push((e, c.shape)));
     let (Some(meshes), Some(shapes)) = (
         world.resource::<BodyMeshes>(),
         world.resource::<PhysicsShapes>(),
@@ -370,19 +392,20 @@ const ROPE_RADIUS: f32 = 0.03;
 
 /// Draws soft bodies as lit dynamic meshes from their faces (ropes as tubes) and vehicle wheels
 /// as flattened spheres from a pool of entities. (The renderer draws hair from its GPU buffers.)
-fn draw_extras(world: &mut World) {
+type ExtraQueries = (
+    QueryState<(Entity, &'static SoftBody)>,
+    QueryState<(Entity, &'static Vehicle)>,
+);
+
+fn draw_extras(world: &mut World, (soft_bodies, vehicle_bodies): &mut ExtraQueries) {
     let Some(meshes) = world.resource::<BodyMeshes>() else {
         return;
     };
     let (sphere, cloth, tire) = (meshes.sphere, meshes.cloth, meshes.tire);
     let mut soft = Vec::new();
-    world
-        .query::<(Entity, &SoftBody)>()
-        .for_each(world, |(e, _)| soft.push(e));
+    soft_bodies.for_each(world, |(e, _)| soft.push(e));
     let mut vehicles = Vec::new();
-    world
-        .query::<(Entity, &Vehicle)>()
-        .for_each(world, |(e, _)| vehicles.push(e));
+    vehicle_bodies.for_each(world, |(e, _)| vehicles.push(e));
     let mut extras = world.remove_resource::<Extras>().unwrap_or_default();
     let soft_meshes: Vec<_> = soft
         .into_iter()
@@ -434,7 +457,7 @@ struct DragCursor(Option<(f32, f32)>);
 /// WASD flies along the view, dragging with the left or right button turns it, the wheel moves
 /// along it. Yaw and pitch are read back from the camera's rotation each frame, so whoever else
 /// sets the camera (an agent, a script) is not overridden.
-fn fly_camera(world: &mut World) {
+fn fly_camera(world: &mut World, cameras: &mut QueryState<(&mut Transform, &Camera)>) {
     let (Some(input), Some(time)) = (world.resource::<Input>(), world.resource::<Time>()) else {
         return;
     };
@@ -452,24 +475,22 @@ fn fly_camera(world: &mut World) {
     let (dt, wheel) = (time.delta_secs(), input.wheel.1);
     world.insert_resource(DragCursor(cursor));
 
-    world
-        .query::<(&mut Transform, &Camera)>()
-        .for_each(world, |(mut t, c)| {
-            if c.active == 0 {
-                return;
-            }
-            let mut rotation = Quat::from_array(t.rotation);
-            if turn != (0.0, 0.0) {
-                let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
-                let yaw = yaw - turn.0 * TURN_PER_PIXEL;
-                let pitch = (pitch - turn.1 * TURN_PER_PIXEL).clamp(-MAX_PITCH, MAX_PITCH);
-                rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
-                t.rotation = rotation.to_array();
-            }
-            let step = rotation * Vec3::NEG_Z * (ahead * SPEED * dt + wheel * WHEEL_STEP)
-                + rotation * Vec3::X * side * SPEED * dt;
-            if step != Vec3::ZERO {
-                t.translation = (Vec3::from_array(t.translation) + step).to_array();
-            }
-        });
+    cameras.for_each_sys(world, |(mut t, c)| {
+        if c.active == 0 {
+            return;
+        }
+        let mut rotation = Quat::from_array(t.rotation);
+        if turn != (0.0, 0.0) {
+            let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
+            let yaw = yaw - turn.0 * TURN_PER_PIXEL;
+            let pitch = (pitch - turn.1 * TURN_PER_PIXEL).clamp(-MAX_PITCH, MAX_PITCH);
+            rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
+            t.rotation = rotation.to_array();
+        }
+        let step = rotation * Vec3::NEG_Z * (ahead * SPEED * dt + wheel * WHEEL_STEP)
+            + rotation * Vec3::X * side * SPEED * dt;
+        if step != Vec3::ZERO {
+            t.translation = (Vec3::from_array(t.translation) + step).to_array();
+        }
+    });
 }

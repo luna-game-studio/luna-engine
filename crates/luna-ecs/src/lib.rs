@@ -24,7 +24,7 @@ pub use hierarchy::Hierarchy;
 #[doc(hidden)]
 pub use query::TermPtr;
 pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
-pub use schedule::{Schedule, Stage, SystemId};
+pub use schedule::{CORE, FIXED_ANCHOR, FixedTime, Schedule, Stage, SystemDesc, SystemId, Time};
 pub use symbol::Symbol;
 pub use world::{BlobId, Bundle, ChangeCursor, ChangeKind, World};
 
@@ -45,6 +45,8 @@ pub enum EcsError {
         limit: u32,
         got: usize,
     },
+    /// Systems' `before` / `after` constraints close a cycle; the systems in run order.
+    OrderCycle(Vec<String>),
     /// The entity is not alive.
     DeadEntity(Entity),
     /// A hierarchy edit that would break the tree (a cycle, a `before` that is not a sibling).
@@ -91,6 +93,12 @@ impl std::fmt::Display for EcsError {
             EcsError::ManagedWrite(n) => write!(
                 f,
                 "component `{n}` is managed by the World; a query cannot write it"
+            ),
+            EcsError::OrderCycle(names) => write!(
+                f,
+                "systems are ordered in a cycle: {} → {}",
+                names.join(" → "),
+                names[0]
             ),
         }
     }

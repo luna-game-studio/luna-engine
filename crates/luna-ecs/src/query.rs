@@ -1,6 +1,7 @@
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 
+use crate::schedule::Need;
 use crate::world::MAX_TICK_AGE;
 use crate::{Commands, Component, ComponentFlags, ComponentId, EcsError, Entity, World};
 
@@ -572,6 +573,8 @@ pub struct QueryState<Q = ()> {
     /// Full tick count of the last run; 0 before the first run, which matches every row.
     last_run: u64,
     scratch: Scratch,
+    /// The owning system's `parallel` switch, read by [`QueryState::for_each_sys`].
+    pub(crate) parallel: bool,
     _q: PhantomData<fn() -> Q>,
 }
 
@@ -590,6 +593,7 @@ impl<Q: QueryData> QueryState<Q> {
             seen_tables: 0,
             last_run: 0,
             scratch: Scratch::default(),
+            parallel: false,
             _q: PhantomData,
         })
     }
@@ -656,6 +660,17 @@ impl<Q: QueryData> QueryState<Q> {
     /// fresh tick outside one.
     fn prepare(&mut self, world: &mut World) -> Run {
         self.match_tables(world);
+        if world.guard.is_some() {
+            for t in &self.desc.terms {
+                match *t {
+                    Access::Entity => {}
+                    Access::Read(id) => world.check(Need::ReadComponent(id)),
+                    Access::Write(id) | Access::WriteMarked(id) => {
+                        world.check(Need::WriteComponent(id))
+                    }
+                }
+            }
+        }
         let this = world.write_tick();
         let now = world.ticks();
         let last = if now.saturating_sub(self.last_run) > MAX_TICK_AGE as u64 {
@@ -799,6 +814,21 @@ impl<Q: QueryData> QueryState<Q> {
         }
     }
 
+    /// The iteration form for system bodies: with the system's `parallel` switch on it runs as
+    /// [`QueryState::for_each_auto`], with it off (and outside a schedule) as `for_each`. Both
+    /// write and log the same rows in the same order.
+    pub fn for_each_sys(
+        &mut self,
+        world: &mut World,
+        f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync,
+    ) {
+        if self.parallel {
+            self.for_each_auto(world, f);
+        } else {
+            self.for_each(world, f);
+        }
+    }
+
     /// Logs the rows each range marked, in range order, and remembers this run.
     fn finish(&mut self, world: &mut World, run: Run, marks: Vec<(u32, Marks)>) {
         for (table, per_term) in marks {
@@ -903,6 +933,23 @@ impl<Q: QueryData> QueryState<Q> {
         });
         for cmds in buffers {
             cmds.apply(world);
+        }
+    }
+}
+
+impl QueryState<()> {
+    /// The same query handing out `Q`'s items; `Q`'s terms must be the query's terms.
+    pub(crate) fn typed<Q: QueryData>(self) -> QueryState<Q> {
+        QueryState {
+            desc: self.desc,
+            pending: self.pending,
+            matched: self.matched,
+            cols: self.cols,
+            seen_tables: self.seen_tables,
+            last_run: self.last_run,
+            scratch: self.scratch,
+            parallel: self.parallel,
+            _q: PhantomData,
         }
     }
 }

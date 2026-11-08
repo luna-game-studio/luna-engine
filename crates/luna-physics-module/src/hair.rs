@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use glam::Mat4;
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Entity, Stage, World, component};
+use luna_ecs::{Entity, QueryState, Stage, SystemDesc, World, component};
 use luna_physics::debug::DebugRenderer;
 use luna_physics::math::{Quat, Vec3, to_rvec3, unit_sphere};
 use luna_physics::shape::{ConvexHullShapeSettings, ShapeSettings};
@@ -537,7 +537,7 @@ fn restore_saved(world: &mut World, saved: BTreeMap<Entity, Arc<SavedGroom>>) {
 }
 
 /// Steps every groom on the renderer's device after the physics step and collects read backs.
-fn update(world: &mut World) {
+fn update(world: &mut World, hair_entities: &mut QueryState<(Entity, &PhysicsHair)>) {
     let Some(mut hairs) = world.remove_resource::<PhysicsHairs>() else {
         return;
     };
@@ -546,12 +546,17 @@ fn update(world: &mut World) {
         world.insert_resource(hairs);
         return;
     };
-    run(world, &mut hairs, &mut renderer);
+    run(world, hair_entities, &mut hairs, &mut renderer);
     world.insert_resource(renderer);
     world.insert_resource(hairs);
 }
 
-fn run(world: &mut World, hairs: &mut PhysicsHairs, renderer: &mut Renderer) {
+fn run(
+    world: &mut World,
+    hair_entities: &mut QueryState<(Entity, &PhysicsHair)>,
+    hairs: &mut PhysicsHairs,
+    renderer: &mut Renderer,
+) {
     if renderer.backend() == Some(BackendKind::Null) {
         hairs.error = Some("the renderer has no GPU (null backend)".into());
         return;
@@ -570,9 +575,7 @@ fn run(world: &mut World, hairs: &mut PhysicsHairs, renderer: &mut Renderer) {
         }
     }
     let mut wanted = Vec::new();
-    world
-        .query::<(Entity, &PhysicsHair)>()
-        .for_each(world, |(e, h)| wanted.push((e, *h)));
+    hair_entities.for_each(world, |(e, h)| wanted.push((e, *h)));
     let gone: Vec<Entity> = hairs
         .grooms
         .iter()
@@ -737,7 +740,11 @@ impl Module for PhysicsHairModule {
             restoring,
             ..PhysicsHairs::default()
         });
-        ctx.add_system(Stage::Update, "luna.physics_hair.update", update);
+        let desc = SystemDesc {
+            exclusive: true,
+            ..SystemDesc::new("luna.physics_hair.update", Stage::Update)
+        };
+        ctx.system(desc, update)?;
         crate::hair_caps::register(ctx)
     }
 

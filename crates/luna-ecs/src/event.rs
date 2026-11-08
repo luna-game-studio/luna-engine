@@ -27,10 +27,13 @@ pub struct Missed {
     pub lost: u64,
 }
 
-/// One event: its sequence number in the channel, its record bytes and its payload.
+/// One event: its sequence number in the channel, the fixed step it was sent in and whether
+/// that step was a rollback re-run, its record bytes and its payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Event<'a> {
     pub seq: u64,
+    pub step: u64,
+    pub resimulating: bool,
     pub record: &'a [u8],
     pub payload: &'a [u8],
 }
@@ -46,6 +49,8 @@ pub(crate) struct Channel {
     records: Vec<u8>,
     /// Payload offset of each event `base..`, counted in bytes sent since the channel was made.
     starts: Vec<u64>,
+    /// Fixed step and `resimulating` flag of each event `base..`.
+    headers: Vec<(u64, bool)>,
     /// Payload bytes from offset `payload_base` on.
     payloads: Vec<u8>,
     payload_base: u64,
@@ -61,6 +66,7 @@ impl Channel {
             base: 0,
             records: Vec::new(),
             starts: Vec::new(),
+            headers: Vec::new(),
             payloads: Vec::new(),
             payload_base: 0,
             payload_end: 0,
@@ -83,15 +89,23 @@ impl Channel {
         let size = self.desc.record.size as usize;
         let at = (seq - self.base) as usize * size;
         let (s, e) = (self.start(seq), self.start(seq + 1));
+        let (step, resimulating) = self.headers[(seq - self.base) as usize];
         Event {
             seq,
+            step,
+            resimulating,
             record: &self.records[at..at + size],
             payload: &self.payloads
                 [(s - self.payload_base) as usize..(e - self.payload_base) as usize],
         }
     }
 
-    pub fn send(&mut self, record: &[u8], payload: &[u8]) -> Result<u64, EcsError> {
+    pub fn send(
+        &mut self,
+        record: &[u8],
+        payload: &[u8],
+        header: (u64, bool),
+    ) -> Result<u64, EcsError> {
         if record.len() != self.desc.record.size as usize {
             return Err(EcsError::SizeMismatch {
                 name: self.desc.record.name.clone(),
@@ -108,6 +122,7 @@ impl Channel {
         }
         self.records.extend_from_slice(record);
         self.starts.push(self.payload_end);
+        self.headers.push(header);
         self.payloads.extend_from_slice(payload);
         self.payload_end += payload.len() as u64;
         let end = self.end();
@@ -122,6 +137,7 @@ impl Channel {
             let start = self.start(self.first);
             self.records.drain(..dead * self.desc.record.size as usize);
             self.starts.drain(..dead);
+            self.headers.drain(..dead);
             self.payloads.drain(..(start - self.payload_base) as usize);
             self.payload_base = start;
             self.base = self.first;

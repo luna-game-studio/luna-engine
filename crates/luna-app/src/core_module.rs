@@ -1,6 +1,6 @@
 //! The core module: module management and generic ECS access by component name.
 
-use luna_ecs::{ComponentFlags, ComponentId, Entity, EventCursor, QueryDesc, World};
+use luna_ecs::{Access, ComponentFlags, ComponentId, Entity, EventCursor, QueryDesc, Stage, World};
 use serde_json::{Map, Value, json};
 
 use crate::reflect;
@@ -9,8 +9,8 @@ use crate::{
     ModuleManifest, ModuleState,
 };
 
-/// The core module: always enabled, never disabled.
-pub const CORE: &str = "luna.core";
+/// The core module: always enabled, never disabled. Its singleton holds `Time` and `FixedTime`.
+pub const CORE: &str = luna_ecs::CORE;
 
 pub(crate) struct CoreModule;
 
@@ -53,6 +53,65 @@ fn module_list(app: &mut App, _: Value) -> Result<Value, CapError> {
         })
         .collect();
     Ok(json!({ "modules": modules }))
+}
+
+fn names<T: Copy>(ids: &[T], name: impl Fn(T) -> Option<String>) -> Value {
+    ids.iter()
+        .map(|&id| name(id).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .into()
+}
+
+fn schedule_list(app: &mut App, _: Value) -> Result<Value, CapError> {
+    let w = &app.world;
+    let component = |id: ComponentId| w.component_desc(id).map(|d| d.name.clone());
+    let blob = |id: luna_ecs::BlobId| w.blob_name(id).map(str::to_string);
+    let channel = |id: luna_ecs::ChannelId| w.channel_desc(id).map(|d| d.record.name.clone());
+    let stages = Stage::ALL.map(|stage| {
+        let systems: Vec<Value> = app
+            .schedule
+            .systems()
+            .filter(|(_, d)| d.stage == stage)
+            .map(|(id, d)| {
+                let terms: Vec<Value> = d
+                    .query
+                    .terms
+                    .iter()
+                    .map(|t| match *t {
+                        Access::Entity => json!({ "access": "entity" }),
+                        Access::Read(c) => json!({ "component": component(c), "access": "read" }),
+                        Access::Write(c) => json!({ "component": component(c), "access": "write" }),
+                        Access::WriteMarked(c) => {
+                            json!({ "component": component(c), "access": "write_marked" })
+                        }
+                    })
+                    .collect();
+                json!({
+                    "name": d.name,
+                    "module": app.system_module(id),
+                    "labels": d.labels,
+                    "before": d.before,
+                    "after": d.after,
+                    "parallel": d.parallel,
+                    "exclusive": d.exclusive,
+                    "access": {
+                        "terms": terms,
+                        "with": names(&d.query.with, component),
+                        "without": names(&d.query.without, component),
+                        "changed": names(&d.query.changed, component),
+                        "reads": names(&d.reads, component),
+                        "writes": names(&d.writes, component),
+                        "blob_reads": names(&d.blob_reads, blob),
+                        "blob_writes": names(&d.blob_writes, blob),
+                        "sends": names(&d.sends, channel),
+                        "reads_events": names(&d.reads_events, channel),
+                    },
+                })
+            })
+            .collect();
+        json!({ "stage": stage.name(), "systems": systems })
+    });
+    Ok(json!({ "stages": stages }))
 }
 
 fn set_module_state(app: &mut App, args: Value, enable: bool) -> Result<Value, CapError> {
@@ -280,7 +339,13 @@ fn ecs_events(app: &mut App, args: Value) -> Result<Value, CapError> {
         .take(limit)
         .map(|ev| {
             let record = reflect::read(desc, ev.record).map_err(|e| CapError::Failed(e.0))?;
-            Ok(json!({ "seq": ev.seq, "record": record, "payload": bytes_json(ev.payload) }))
+            Ok(json!({
+                "seq": ev.seq,
+                "step": ev.step,
+                "resimulating": ev.resimulating,
+                "record": record,
+                "payload": bytes_json(ev.payload),
+            }))
         })
         .collect::<Result<Vec<_>, CapError>>()?;
     let next = first + events.len() as u64;
@@ -632,8 +697,8 @@ impl Module for CoreModule {
                 title: "Read events".into(),
                 summary: "Reads the events of a channel after a sequence number, records decoded by field.".into(),
                 description: "Channels are named by their record component (e.g. `luna_ui::UiEvent`). Returns up to `limit` \
-                              (default 100) events from sequence number `since` (default 0) on, each with its `seq`, its \
-                              `record` fields and its `payload` (a string if UTF-8 text, else an array of byte values). \
+                              (default 100) events from sequence number `since` (default 0) on, each with its `seq`, the fixed \
+                              `step` it was sent in, `resimulating` (sent during a rollback re-run), its `record` fields and its `payload` (a string if UTF-8 text, else an array of byte values). \
                               Pass `next` as `since` to continue. `missed` counts events the channel dropped before they \
                               were read; reading then starts at the oldest event kept."
                     .into(),
@@ -663,6 +728,29 @@ impl Module for CoreModule {
                 ..CapabilityDesc::new("ecs.events", Effects::ReadOnly)
             },
             ecs_events,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "List schedule".into(),
+                summary: "Lists every stage's systems in run order with module, labels, constraints, declared access and parallel switch.".into(),
+                description: "Stages run in the listed order; `fixed` runs 0..n times per frame, one fixed step each, as \
+                              `luna-ecs::FixedTime` on the `luna.core` singleton says. Within a stage systems run in \
+                              the stable topological order of `before` / `after` (labels or systems of the same \
+                              module), ties going to the earlier loaded module, then the earlier registered system. \
+                              In `fixed`, systems without constraints sit at the label `fixed.gameplay`: after the \
+                              systems `before` it, before the systems `after` it. \
+                              `access` lists the query terms and what the system reads, writes, sends and reads \
+                              beyond them; debug builds fault a module whose system touches anything else. \
+                              `exclusive` systems get the whole World and are not checked. `parallel` is the \
+                              system's switch: on, its rows run in ranges on the thread pool."
+                    .into(),
+                keywords: strings(&["schedule", "system", "order", "stage", "access", "parallel", "label"]),
+                output_schema: Some(json!({ "type": "object", "properties": { "stages": { "type": "array" } } })),
+                idempotent: true,
+                examples: vec![Example::new(json!({}), "show which systems run in which order")],
+                ..CapabilityDesc::new("schedule.list", Effects::ReadOnly)
+            },
+            schedule_list,
         )?;
         hierarchy_capabilities(ctx)
     }

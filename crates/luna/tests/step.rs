@@ -39,3 +39,19 @@ fn step_reports_exit_once_a_system_requests_it() {
     let time = Time::new(Instant::now());
     assert!(!step(&mut app, &mut Input::default(), &time));
 }
+
+#[test]
+fn step_writes_the_frame_clock_to_the_time_singleton_which_drives_the_fixed_steps() {
+    let mut app = App::new();
+    app.schedule
+        .add_system(Stage::Fixed, "sim", |_: &mut luna::World| {});
+    let start = Instant::now();
+    let mut time = Time::new(start);
+    time.tick(start + std::time::Duration::from_millis(50));
+    step(&mut app, &mut Input::default(), &time);
+    let core = app.world.find_singleton(luna::luna_app::CORE).unwrap();
+    let clock = *app.world.get::<luna::luna_ecs::Time>(core).unwrap();
+    assert_eq!((clock.delta, clock.frame), (0.05, 1));
+    let fixed = app.world.get::<luna::luna_ecs::FixedTime>(core).unwrap();
+    assert_eq!(fixed.step, 3, "50 ms holds three 1/60 s steps");
+}
