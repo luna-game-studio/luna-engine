@@ -32,7 +32,15 @@ fn the_symbol_table_lists_every_name_in_id_order() {
     world.intern("b");
     world.intern("a.x");
     let names: Vec<_> = world.symbols().map(|(s, n)| (s.0, n)).collect();
-    assert_eq!(names, vec![(0, "b"), (1, "a"), (2, "a.x")]);
+    assert_eq!(names, vec![(0, ""), (1, "b"), (2, "a"), (3, "a.x")]);
+}
+
+#[test]
+fn symbol_zero_is_the_empty_name_so_a_zeroed_field_names_nothing() {
+    let mut world = World::new();
+    assert_eq!(world.symbol_name(Symbol(0)), Some(""));
+    assert_eq!(world.intern(""), Symbol(0));
+    assert_ne!(world.intern("jump"), Symbol(0));
 }
 
 #[test]

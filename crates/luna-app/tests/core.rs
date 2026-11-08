@@ -516,7 +516,7 @@ fn ecs_symbol_list_lists_interned_names_in_id_order() {
     app.world.intern("jump");
     assert_eq!(
         app.invoke("ecs.symbol.list", json!({})).unwrap(),
-        json!({ "symbols": ["status", "status.burning", "jump"] })
+        json!({ "symbols": ["", "status", "status.burning", "jump"] })
     );
 }
 
