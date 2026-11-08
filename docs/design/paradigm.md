@@ -201,6 +201,7 @@ One mechanism with two views, fed by the same marking:
 - **No observers, no hooks, no signals across modules.** A function pointer into module code dies with a reload, cannot run inside a parallel query and leaves nothing for C or an agent to observe (ADR 0005, GAME "Reject"). A module may still call closures of its own crate while draining a log (`luna_ui::on`), since closure and owner unload together.
 - **Reactions to data changes** are change-log readers (§7). They run in the reader's own system at its stage.
 - **Order.** Records are appended in send order. Sends from a parallel query go through `Commands` and land in chunk order, so a channel's content is identical for any thread count. Modules that produce events on worker threads (physics contacts) buffer them and sort by a stated key before sending (PHYS §5.3).
+- **Header.** Besides `seq`, every event records the fixed step it was sent in and a `resimulating` flag (§13.4), so presentation readers can skip effects of a rollback re-run.
 - **Latency.** A reader after the sender in schedule order sees an event in the same frame (or fixed step); a reader before it sees it in the next one. The design document of each producer says at which label it sends.
 - **Re-entrancy.** None: a send never runs code. A reader that reacts by sending more events sends them to the log; a later reader picks them up. There is no dispatch loop to bound.
 - **Intents for side effects.** Simulation code that wants something to happen once (a sound, a decal, a UI toast, a log line) sends an intent record to a presentation channel; one presentation system consumes it (GAME "What makes gameplay code fast" 3). This is the single call site where budgeting, deduplication and the prediction guard (§13.4) live.
@@ -467,7 +468,7 @@ Networking is not built. These rules are written now so simulation code is ready
 2. Time is `FixedTime` (step, dt), never the frame clock.
 3. Randomness comes from `Rng` in the World.
 4. Inputs are data per step (`StepInput`): held state plus one-shot press counters, so a re-simulated step sees the same input.
-5. Side effects that must not repeat (sounds, effects, UI, analytics) are intents to presentation channels; presentation consumers skip records sent while `FixedTime.resimulating` is set.
+5. Side effects that must not repeat (sounds, effects, UI, analytics) are intents to presentation channels. Every event carries in its header the fixed step it was sent in and whether `FixedTime.resimulating` was set (R11-10), and presentation consumers skip the resimulated ones.
 6. Simulated components are marked `rollback` in their descriptor; rollback history is a ring of those columns and blobs (a memcpy of POD) plus the allocator state; everything else is recomputed.
 7. Spawns and despawns in simulation go through commands, so a rollback restores ids exactly and entities spawned in rolled-back steps vanish with the restore.
 8. Authoritative effects (damage, inventory) are not predicted.

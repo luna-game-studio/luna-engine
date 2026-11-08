@@ -5,12 +5,12 @@ A Rust game engine for native (Vulkan) and the browser (WebGPU), built on an arc
 ## ECS
 
 **World**:
-The container of all entities, components, resources and the schedule of one running game.
+The container of all observable state of one running game: entities, components, blobs, event channels, symbols and the hierarchy, all described by descriptors.
 _Avoid_: Scene, registry
 
 **Entity**:
-A 64-bit id (index + generation) naming a row of components in the World.
-_Avoid_: Object, actor, handle
+A 64-bit id (index + generation) naming a row of components in the World; the one handle that crosses module boundaries, also for shared resources such as meshes, shapes and fonts.
+_Avoid_: Object, actor, handle, asset id
 
 **Component**:
 A named POD value type with a layout descriptor, stored per entity.
@@ -29,10 +29,39 @@ A contiguous range of rows of one Table handed to a single task during iteration
 _Avoid_: Batch, block
 
 **System**:
-A function run by the Schedule with exclusive access to the World.
+A function the Schedule runs at a stage, over the data it declared it reads and writes.
 
-**Resource**:
-A singleton value owned by the World rather than by an Entity.
+**Declared Access**:
+The stage, labels, ordering constraints and the components, singletons, blobs, channels and API tables a System says it touches.
+_Avoid_: System params, dependencies (for data)
+
+**Label**:
+A named order point a Module exports so other Modules' Systems can run before or after it.
+_Avoid_: System set, phase (for a label)
+
+**Stage**:
+One fixed step of the frame's pipeline (`First`, `PreUpdate`, the fixed stages, `Update`, `PostUpdate`, `Render`, `Last`) with a stated contract of what is valid when it starts.
+_Avoid_: Tick group, schedule (for one stage)
+
+**Singleton**:
+An Entity registered under a name that holds a Module's settings and global state as Components.
+_Avoid_: Resource, global, autoload
+
+**Symbol**:
+A small integer naming an interned string in the World's symbol table, used for tags, kinds, actions and state names.
+_Avoid_: Interned id, name id
+
+**Hierarchy**:
+The ordered parent and child links between Entities that the World maintains; despawning a parent despawns its subtree.
+_Avoid_: Scene graph, parenting (as a noun)
+
+**Change Log**:
+A bounded, per-Component (or per-Blob-name) record of which Entities were inserted, written or removed, read with a cursor by readers whose work follows changes.
+_Avoid_: Dirty list, change events
+
+**Write Marking**:
+Stamping only the rows a System actually wrote, so change ticks and Change Logs show real changes.
+_Avoid_: Dirty flag
 
 **Blob**:
 Variable-size bytes an Entity holds under a registered name beside its Components, freed with the Entity.
@@ -45,25 +74,102 @@ _Avoid_: Signal, message queue, observer
 **Event Cursor**:
 A reader's position in an Event Channel; reading returns the records after it, or reports that the reader missed some.
 
+**Intent**:
+An Event Channel record by which simulation code asks for a side effect (a sound, an effect, a UI message) that one presentation System carries out once.
+_Avoid_: Command (for this), request event
+
+**Snapshot**:
+The World's reflected data written as bytes, restored either exactly (same Entity ids) or remapped (new ids); the one primitive for save games, rollback, replay and scenes.
+_Avoid_: Savegame (for the format), serialization
+
 ## Modules
 
+**Core**:
+The ECS, the schedule, the module host and the ABI: the only engine code that is not a Module and cannot be disabled.
+_Avoid_: Engine module (for the core), kernel
+
 **Module**:
-A unit of engine functionality with a manifest, dependencies and a lifecycle; it registers Components, Systems and Capabilities and owns them.
-_Avoid_: Subsystem, feature, plugin (for a single unit)
+The unit of everything outside the Core, engine features, gameplay and extensions alike: a manifest, a Data Contract, Systems, Capabilities and API Tables under one lifecycle. An extension is a Module someone else wrote.
+_Avoid_: Subsystem, feature, extension (as a separate unit), plugin (for a single unit)
+
+**Library**:
+A crate that does not touch the World (`luna-physics`, `luna-rhi`, `luna-text`); a Module wraps it, and its types stay inside that Module.
+_Avoid_: Engine module (for a library)
 
 **Plugin**:
 A named set of Modules that is enabled or disabled together.
 _Avoid_: Package, bundle
 
+**Manifest**:
+What the host reads about a Module before running its code: name, version, ABI, requirements, provided and used API Tables, Data Contract, Grants and build.
+_Avoid_: Module descriptor
+
+**Data Contract**:
+The Components, Event Channels, Blob names, Labels and Singleton a Module registers and owns; it stays in the World when the Module's code goes.
+_Avoid_: Schema (for a module's data), public types
+
 **Static Module**:
-A Module compiled into the engine binary; it can be disabled and re-enabled while running.
+A Module whose build is static: compiled into the engine binary, disabled and re-enabled while running, new code only after a restart.
 
 **Hot Module**:
-A Module loaded from a file at runtime (native dynamic library or wasm) through the Host API; it can be loaded, unloaded and reloaded while running.
+A Module whose build is native or wasm: loaded from a file at runtime through the Host API, and loaded, unloaded and reloaded while running.
 _Avoid_: DLL plugin, mod
 
 **Host API**:
-The versioned C function table through which a Hot Module reaches the engine.
+The versioned, append-only function table (native) or import module (wasm) through which a Hot Module, a script host or C reaches the Core.
+_Avoid_: Engine API (for the host table)
+
+**API Table**:
+A versioned set of functions a Module provides for other Modules' per-frame calls, brokered by the host and reached the same way from every build.
+_Avoid_: Service, interface, singleton (for this)
+
+**Module Cache**:
+Private state a Module keeps for speed (a physics side world, GPU objects, layout arrays) that the World can always rebuild.
+_Avoid_: Module state, side store (except when quoting research)
+
+**State Blob**:
+A Blob on a Module's Singleton that the Module writes when it unloads and reads when it loads, to continue exactly where its Module Cache left off.
+_Avoid_: Physics Snapshot, save hook
+
+**Grant**:
+A permission a Module requests in its Manifest and the App's policy gives (writing another Module's data, using the GPU, invoking capabilities, controlling Modules, file IO).
+_Avoid_: Capability (reserved for agent operations), privilege
+
+**Fault**:
+The state of a Module whose code panicked, trapped, returned an error status or exceeded a limit; the host unloads it and suspends the Modules that depend on it.
+_Avoid_: Crash, error (for this state)
+
+**Invoke Boundary**:
+The point after the last stage of a frame where the host runs queued capability invocations and module enable, disable, load and reload.
+
+## Scenes and gameplay
+
+**Scene**:
+A set of Entities with Components, Blobs and Hierarchy stored as data (JSON to author, a Snapshot to load), holding no code.
+_Avoid_: Level, map (for the data format)
+
+**Prefab**:
+A Scene kept in the World with the `Prefab` tag, copied with its internal references remapped each time it is instantiated.
+_Avoid_: Template, blueprint, archetype
+
+**Asset**:
+An Entity holding imported data (a mesh, a texture, a shape) in Blobs, identified across files by a GUID.
+_Avoid_: Resource (for an asset), asset handle
+
+**Importer**:
+A function registered for file extensions and a version that turns a source file into an Asset's Blobs.
+_Avoid_: Loader, asset processor
+
+**Tag**:
+A Symbol with a dotted name attached to an Entity through its tag set, for frequently changing gameplay labels.
+_Avoid_: Group, marker (for this; a zero-sized Component is a marker)
+
+**State Machine**:
+A Component naming an Entity's current state as a Symbol, driven by transition data on a definition Entity.
+_Avoid_: FSM object, coroutine
+
+**Determinism Class**:
+What a Module promises about repeating its results: none, the same for any thread count, or the same across platforms.
 
 ## Agent access
 
@@ -103,6 +209,10 @@ _Avoid_: Caps (in prose), feature set
 
 **Render Graph**:
 A per-frame description of passes and the resources they read and write, from which order and synchronization are derived.
+
+**Render Slot**:
+A named point in the renderer's frame where passes other Modules describe as data run (`simulate`, `post_process`, `overlay`, `ui`).
+_Avoid_: Injection point, hook
 
 **Pass**:
 One node of the Render Graph: a render, compute or transfer step that declares its resource accesses and records commands.
@@ -146,11 +256,8 @@ _Avoid_: Hair system, hair asset
 One hair: a chain of vertices from a root on the scalp. The renderer draws strands as camera-facing ribbons straight from GPU buffers (`RenderStrands`).
 
 **Fixed Step**:
-One simulation advance of a constant duration (default 1/60 s); a frame runs as many as its time adds up to.
+One run of the fixed stages, advancing gameplay simulation and physics by a constant duration (default 1/60 s); a frame runs as many as its time adds up to.
 _Avoid_: Tick, physics frame
-
-**Physics Snapshot**:
-The physics state the `luna.physics` module leaves in the World when disabled, from which enabling it continues.
 
 **Ragdoll**:
 A body per skeleton joint, held together by constraints, that can be posed, follow an animation through kinematics or constraint motors, or go limp.
