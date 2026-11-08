@@ -406,3 +406,21 @@ fn batches_split_only_around_custom_material_changes() {
         Some(RED)
     );
 }
+
+#[test]
+fn a_material_that_does_not_compile_gets_its_error_until_it_is_fixed() {
+    let mut app = app();
+    let m = material(&mut app, "return f.colour;");
+    let e = node(&mut app, None, &rect([1.0; 4]));
+    app.world.get_mut::<UiCanvas>(e).unwrap().material = Some(m);
+    app.update();
+    app.update();
+    let error = material_error(&app, m).unwrap();
+    assert!(error.contains("colour"), "{error}");
+    assert_eq!(ui(&app).stats.draws, 1, "drawn with the default material");
+
+    set_wgsl(&mut app.world, m, RED);
+    app.update();
+    app.update();
+    assert_eq!(material_error(&app, m).as_deref(), Some(""));
+}

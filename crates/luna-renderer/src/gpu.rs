@@ -281,7 +281,7 @@ fn layout(
 /// arrays (group 0) and the pass slot table (group 1).
 #[derive(Clone, Copy)]
 pub(crate) struct Variants {
-    variant: Variant,
+    pub variant: Variant,
     bindless: Option<(BindGroupLayoutHandle, PipelineLayoutHandle)>,
 }
 

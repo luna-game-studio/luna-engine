@@ -1248,6 +1248,18 @@ struct UiPrim {
     extra2: u32,
 }
 
+// What a material's fragment function `ui_material` reads.
+struct UiFragment {
+    // what the default material draws: premultiplied, modulated, not yet clipped
+    color: vec4f,
+    // 0..1 across the primitive's rect
+    uv: vec2f,
+    // the primitive's space, root logical units, target pixels
+    local: vec2f,
+    root: vec2f,
+    pixel: vec2f,
+}
+
 struct UiXform {
     axes: vec4f,
     origin: vec2f,
@@ -1507,8 +1519,9 @@ fn ui_fs(in: UiOut) -> @location(0) vec4f {
     let blend = (x.flags >> 4u) & 15u;
     let nearest = (x.flags & 1u) != 0u;
     let repeat = select((x.flags >> 1u) & 3u, 1u, (p.flags & UI_TILE) != 0u);
+    let uv = (in.local - p.rect.xy) / max(p.rect.zw, vec2f(1e-6));
     // Texture coordinates of the rect kinds: 0..1 across the rect, flipped and transposed.
-    var t = (in.local - p.rect.xy) / max(p.rect.zw, vec2f(1e-6));
+    var t = uv;
     if (p.flags & UI_TRANSPOSE) != 0u {
         t = t.yx;
     }
@@ -1630,6 +1643,7 @@ fn ui_fs(in: UiOut) -> @location(0) vec4f {
         default: {}
     }
     c *= vec4f(x.modulate.rgb * x.modulate.a, x.modulate.a);
+    c = ui_material(UiFragment(c, uv, in.local, in.root, in.position.xy));
     c *= ui_clip(select(x.clip, p.clip, p.clip != 0u), in.root);
     if blend == UI_BLEND_MULTIPLY {
         return vec4f(1.0 - c.a + c.rgb, 1.0);
@@ -2040,7 +2054,13 @@ pub(crate) fn dynamic_meshes(v: Variant) -> Shader {
     variant(v, DYNAMIC_MESHES_PARTS)
 }
 pub(crate) fn ui(v: Variant) -> Shader {
-    variant(v, UI_PARTS)
+    ui_material(v, "return f.color;")
+}
+/// The UI shader whose material function `ui_material(f: UiFragment) -> vec4f` has `body`.
+/// The function comes first, so line `n` of `body` is line `n + 1` of the source.
+pub(crate) fn ui_material(v: Variant, body: &str) -> Shader {
+    let material = format!("fn ui_material(f: UiFragment) -> vec4f {{\n{body}\n}}\n");
+    variant(v, &[&material, PRELUDE, UI])
 }
 
 /// Every pass shader of one variant, by name.

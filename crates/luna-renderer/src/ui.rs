@@ -15,7 +15,7 @@ use luna_rhi::*;
 
 use crate::bindless::{Binder, Layout};
 use crate::gpu::{GpuBuffer, OUTPUT_FORMAT, Variants, sampled};
-use crate::shaders;
+use crate::shaders::{self, Variant};
 
 /// No texture: a `UiPrim::texture` or `UiBatch::textures` entry that names none.
 pub const UI_NO_TEXTURE: u32 = u32::MAX;
@@ -323,10 +323,20 @@ pub fn half(x: f32) -> u16 {
     sign | round(((e as u32) << 23) | man, 13) as u16
 }
 
-/// The `ui` pass's pipelines (one per blend mode) and its GPU copies of [`RenderUi`].
+/// One pipeline per blend mode.
+type Pipelines = [RenderPipelineHandle; 7];
+
+/// A custom material's function body and its shader and pipelines, or why it does not compile.
+type Material = (String, std::result::Result<(ShaderHandle, Pipelines), String>);
+
+/// The `ui` pass's pipelines (one per blend mode, for the default material and each custom one)
+/// and its GPU copies of [`RenderUi`].
 pub(crate) struct UiGpu {
     layout: Layout,
-    pipelines: [RenderPipelineHandle; 7],
+    variant: Variant,
+    pipeline_layout: PipelineLayoutHandle,
+    pipelines: Pipelines,
+    materials: BTreeMap<u64, Material>,
     prims: GpuBuffer,
     xforms: GpuBuffer,
     clips: GpuBuffer,
@@ -344,7 +354,9 @@ pub(crate) struct UiGpu {
 #[derive(Clone)]
 pub(crate) struct UiFrame {
     layout: Layout,
-    pipelines: [RenderPipelineHandle; 7],
+    pipelines: Pipelines,
+    /// The custom materials that compiled.
+    materials: BTreeMap<u64, Pipelines>,
     buffers: [GpuBuffer; 5],
     batches: Vec<UiBatch>,
     /// Texture id → texture, view and description; `UI_NO_TEXTURE` is the placeholder.
@@ -368,26 +380,7 @@ impl UiGpu {
             ShaderStages::VERTEX | ShaderStages::FRAGMENT,
             &kinds,
         )?;
-        let mut pipelines = [None; 7];
-        for (p, blend) in pipelines.iter_mut().zip(UiBlend::ALL) {
-            *p = Some(device.create_render_pipeline(&RenderPipelineDesc {
-                layout: pipeline_layout,
-                vertex: ShaderEntry::new(module, "ui_vs"),
-                vertex_buffers: vec![],
-                fragment: Some(ShaderEntry::new(module, "ui_fs")),
-                color_targets: vec![ColorTarget {
-                    format: OUTPUT_FORMAT,
-                    blend: blend.rhi(),
-                }],
-                primitive: PrimitiveState {
-                    cull: CullMode::None,
-                    ..PrimitiveState::default()
-                },
-                depth: None,
-            })?);
-        }
-        // One pipeline per blend mode, all filled above.
-        let pipelines = pipelines.map(Option::unwrap);
+        let pipelines = pipelines(device, module, pipeline_layout)?;
         let storage = BufferUsage::STORAGE;
         let placeholder = texture(
             device,
@@ -399,7 +392,10 @@ impl UiGpu {
         )?;
         Ok(UiGpu {
             layout,
+            variant: variants.variant,
+            pipeline_layout,
             pipelines,
+            materials: BTreeMap::new(),
             prims: GpuBuffer::new(device, 0, storage)?,
             xforms: GpuBuffer::new(device, 0, storage)?,
             clips: GpuBuffer::new(device, 0, storage)?,
@@ -437,6 +433,7 @@ impl UiGpu {
             self.batch_params = params;
         }
         bytes += self.sync_textures(device, ui, &changes.textures, fresh)?;
+        self.sync_materials(device, ui)?;
         let draws = ui.batches.iter().filter(|b| b.count > 0).count() as u32;
         ui.stats = UiUploadStats {
             uploaded_bytes: bytes,
@@ -450,6 +447,11 @@ impl UiGpu {
         Ok(Some(UiFrame {
             layout: self.layout,
             pipelines: self.pipelines,
+            materials: self
+                .materials
+                .iter()
+                .filter_map(|(&id, (_, m))| Some((id, m.as_ref().ok()?.1)))
+                .collect(),
             buffers: [
                 self.prims,
                 self.order,
@@ -460,6 +462,64 @@ impl UiGpu {
             batches: ui.batches.clone(),
             textures,
         }))
+    }
+
+    /// Compiles the materials of `ui` that are new or changed, drops those gone, and reports
+    /// in `ui.material_errors` those that do not compile.
+    fn sync_materials(&mut self, device: &mut Device, ui: &mut RenderUi) -> Result<()> {
+        let stale: Vec<u64> = self
+            .materials
+            .iter()
+            .filter(|(id, (body, _))| ui.materials.get(id) != Some(body))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in stale {
+            if let Some((_, Ok((module, pipelines)))) = self.materials.remove(&id) {
+                for p in pipelines {
+                    device.destroy(p)?;
+                }
+                device.destroy(module)?;
+            }
+        }
+        for (&id, body) in &ui.materials {
+            if !self.materials.contains_key(&id) {
+                let compiled = self.compile(device, body);
+                self.materials.insert(id, (body.clone(), compiled));
+            }
+        }
+        ui.material_errors = self
+            .materials
+            .iter()
+            .filter_map(|(&id, (_, m))| Some((id, m.as_ref().err()?.clone())))
+            .collect();
+        Ok(())
+    }
+
+    /// The shader and pipelines of the material function `body`, or why it does not compile.
+    fn compile(
+        &self,
+        device: &mut Device,
+        body: &str,
+    ) -> std::result::Result<(ShaderHandle, Pipelines), String> {
+        // Checked here first: backends report errors differently, the browser only later.
+        let portable = shaders::ui_material(Variant::Portable, body).source;
+        let module =
+            naga::front::wgsl::parse_str(&portable).map_err(|e| e.emit_to_string(&portable))?;
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        )
+        .validate(&module)
+        .map_err(|e| e.emit_to_string(&portable))?;
+        let source = shaders::ui_material(self.variant, body).source;
+        let module = device.create_shader(&source).map_err(|e| e.to_string())?;
+        match pipelines(device, module, self.pipeline_layout) {
+            Ok(p) => Ok((module, p)),
+            Err(e) => {
+                let _ = device.destroy(module);
+                Err(e.to_string())
+            }
+        }
     }
 
     /// Creates, rewrites and destroys textures to match `ui.textures`. Returns bytes uploaded.
@@ -526,6 +586,34 @@ impl UiGpu {
         ready(device, &touched)?;
         Ok(bytes)
     }
+}
+
+/// One pipeline per blend mode of the UI shader `module`.
+fn pipelines(
+    device: &mut Device,
+    module: ShaderHandle,
+    layout: PipelineLayoutHandle,
+) -> Result<Pipelines> {
+    let mut out = [None; 7];
+    for (p, blend) in out.iter_mut().zip(UiBlend::ALL) {
+        *p = Some(device.create_render_pipeline(&RenderPipelineDesc {
+            layout,
+            vertex: ShaderEntry::new(module, "ui_vs"),
+            vertex_buffers: vec![],
+            fragment: Some(ShaderEntry::new(module, "ui_fs")),
+            color_targets: vec![ColorTarget {
+                format: OUTPUT_FORMAT,
+                blend: blend.rhi(),
+            }],
+            primitive: PrimitiveState {
+                cull: CullMode::None,
+                ..PrimitiveState::default()
+            },
+            depth: None,
+        })?);
+    }
+    // All filled above.
+    Ok(out.map(Option::unwrap))
 }
 
 /// A sampled texture holding `image`, ready for the `ui` pass.
@@ -659,9 +747,12 @@ impl UiFrame {
                     if b.count == 0 {
                         continue;
                     }
-                    if pipeline != Some(b.blend) {
-                        ctx.push(Command::SetRenderPipeline(self.pipelines[b.blend as usize]));
-                        pipeline = Some(b.blend);
+                    // A material that did not compile draws with the default one.
+                    let material = b.material.filter(|m| self.materials.contains_key(m));
+                    if pipeline != Some((b.blend, material)) {
+                        let set = material.map_or(&self.pipelines, |m| &self.materials[&m]);
+                        ctx.push(Command::SetRenderPipeline(set[b.blend as usize]));
+                        pipeline = Some((b.blend, material));
                         // A new pipeline starts without bind groups on some backends.
                         bound = None;
                     }
