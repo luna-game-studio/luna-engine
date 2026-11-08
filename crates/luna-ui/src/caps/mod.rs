@@ -1,5 +1,8 @@
 //! The `ui.*` capabilities.
 
+mod events;
+mod layout;
+
 use luna_app::reflect;
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::{Component, ComponentId, Entity, World};
@@ -186,7 +189,7 @@ fn ui_tree(app: &mut App, args: Value) -> Result<Value, CapError> {
             tree::node(&app.world, e).map_err(CapError::Failed)?;
             vec![e]
         }
-        None => layout::roots(&mut app.world),
+        None => crate::layout::roots(&mut app.world),
     };
     let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize;
@@ -356,5 +359,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         ui_reparent,
-    )
+    )?;
+    events::register(ctx)?;
+    layout::register(ctx)
 }

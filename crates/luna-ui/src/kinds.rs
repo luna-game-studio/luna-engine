@@ -5,7 +5,7 @@ use luna_ecs::{Entity, World};
 use crate::*;
 
 /// Kinds `spawn` knows.
-pub const KINDS: &[&str] = &["control"];
+pub const KINDS: &[&str] = &["control", "box", "hbox", "vbox", "center"];
 
 /// Spawns a node of `kind` with Godot's defaults, attached last under `parent`.
 pub fn spawn(world: &mut World, kind: &str, parent: Option<Entity>) -> Result<Entity, String> {
@@ -35,6 +35,7 @@ pub(crate) fn insert_kind(world: &mut World, e: Entity, kind: &str) -> Result<()
         ));
     }
     let node = world.get::<UiNode>(e).copied().unwrap_or_default();
+    let name = kind;
     let kind = UiKind {
         kind: names(world).intern(kind),
     };
@@ -57,6 +58,22 @@ pub(crate) fn insert_kind(world: &mut World, e: Entity, kind: &str) -> Result<()
         return Err(format!("entity {} does not exist", e.to_bits()));
     }
     world.insert(e, outputs);
+    let container = match name {
+        "box" | "hbox" => world.insert(e, (UiBox::default(),)),
+        "vbox" => world.insert(
+            e,
+            (UiBox {
+                vertical: true,
+                ..UiBox::default()
+            },),
+        ),
+        "center" => world.insert(e, (UiCenter::default(),)),
+        _ => false,
+    };
+    if container {
+        world.get_mut::<UiMouse>(e).unwrap().filter = MOUSE_PASS;
+        world.get_mut::<UiPlace>(e).unwrap().propagate_max = true;
+    }
     Ok(())
 }
 

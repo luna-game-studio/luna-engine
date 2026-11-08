@@ -2,6 +2,7 @@
 
 use luna_app::App;
 use luna_ecs::Entity;
+use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
 struct Ui {
@@ -122,13 +123,18 @@ fn growing_to_the_minimum_moves_the_edges_the_grow_direction_names() {
         (0, GROW_BOTH, [2.0, 4.0], [-0.5, 0.0, 2.0, 4.0]),
         (1, GROW_BOTH, [6.0, 3.0], [0.0, -1.0, 6.0, 3.0]),
     ] {
-        let mut ui = Ui::new();
-        let c = ui.control(ui.root);
+        let mut ui = UiTestApp::new();
+        let c = ui.spawn("control", ui.root);
         assert_eq!(ui.place(c).grow, [GROW_END, GROW_END]);
-        set_size(&mut ui.app.world, c, [1.0, 1.0], false).unwrap();
+        set_size(ui.world(), c, [1.0, 1.0], false).unwrap();
+        ui.step();
+        assert_events!(ui, "minimum_size_changed", []);
         ui.place(c).grow[axis] = grow;
         ui.place(c).min_size = min;
-        assert_approx!(ui.rect(c), rect);
+        ui.step();
+        assert_events!(ui, "minimum_size_changed", [c]);
+        let r = ui.get::<UiRect>(c);
+        assert_approx!([r.position, r.size].concat(), rect);
     }
 }
 
