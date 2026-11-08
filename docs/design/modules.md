@@ -2,7 +2,7 @@
 
 Resolves the map ticket "Module and plugin contract with hot-plug". Evidence: `docs/research/hot-plug-modules.md`. Requirements R3.1–R3.4, R6.4, R7.
 
-> **Paradigm (R11).** This document describes the module host as built. `docs/design/paradigm.md` makes every engine feature, gameplay feature and extension a module under one contract (ADR 0010): one manifest for every build (§10.1), caches and state blobs instead of "no state" (§3.3, ADR 0011), API tables (§10.3), grants and wasm limits (§10.4), the invoke boundary (§10.5), faults that suspend dependents (§10.6), ABI 2 with an append-only description and one status table (§10.2, §15.3). Tickets R11-02, 14, 15, 20, 21, 26.
+> **Paradigm (R11).** This document describes the module host as built. `docs/design/paradigm.md` makes every engine feature, gameplay feature and extension a module under one contract (ADR 0010): one manifest for every build (§10.1), caches and state blobs instead of "no state" (§3.3, ADR 0011), API tables (§10.3), grants and wasm limits (§10.4), the invoke boundary (§10.5), faults that suspend dependents (§10.6), Tickets R11-14, 15, 20, 21, 26. Built by R11-02: ABI 2 with an append-only description and one status table (§10.2, §15.3), described below.
 
 ## Concepts
 
@@ -52,7 +52,7 @@ Dependencies: a module cannot be disabled or unloaded while an enabled module de
 6. A hot module never unwinds across the ABI. The SDK catches panics and returns an error status. The host then marks the module **faulted** and unloads it.
 7. Every module registers at least one capability describing what it does (R6.4). The `luna_app::testing::check_capabilities` helper validates them in each module's tests.
 
-## The C ABI (`luna-abi`, ABI version 1)
+## The C ABI (`luna-abi`, ABI version 2)
 
 Everything that crosses is integers, `(ptr, len)` byte/UTF-8 ranges, and JSON text. No structs by value or by pointer. The same signatures therefore work as native function pointers and as wasm imports/exports, where pointers are offsets into the module's memory and the host copies.
 
@@ -60,14 +60,20 @@ Module exports (native symbol name = wasm export name):
 
 | Export | Signature | Purpose |
 |---|---|---|
-| `luna_module_abi` | `() -> u32` | must return 1 |
-| `luna_module_load` | `(host: *const LunaHostV1, ctx: u64) -> i32` | register everything through host calls with `ctx` (`host` is null on wasm; use imports) |
+| `luna_module_abi` | `() -> u32` | must return 2 |
+| `luna_module_load` | `(host: *const LunaHostV2, ctx: u64) -> i32` | register everything through host calls with `ctx` (`host` is null on wasm; use imports) |
 | `luna_module_unload` | `() -> i32` | last call before the code goes away |
 | `luna_module_run_chunk` | `(system: u32, run: u64, len: u32, entities: *const u64, columns: *const *mut u8, column_count: u32) -> i32` | process one chunk of the system's query |
 | `luna_module_invoke` | `(capability: u32, run: u64, args: *const u8, args_len: u32) -> i32` | run a capability; the result goes through `set_result` |
 | `luna_module_alloc` | `(size: u32, align: u32) -> *mut u8` | wasm only: buffer the host copies chunk data and invoke arguments into. The SDK returns one reused scratch buffer, valid until the next `alloc`, so the host allocates one region per call |
 
-Host functions (`LunaHostV1` table natively; imports module `luna_host_v1` on wasm). The table starts with `size: u32`, the host's `size_of::<LunaHostV1>()`, so functions can be appended later. Status `0` is ok, negative is an error: `-1` failed, `-2` invalid arguments, `-3` not found, `-4` wrong phase (the function is not valid in this call), `-5` the module panicked.
+Host functions (`LunaHostV2` table natively; imports module `luna_host_v2` on wasm). The table starts with `size: u32`, the host's `size_of::<LunaHostV2>()`, so functions can be appended later.
+
+- **Description.** `crates/luna-abi/abi.json` describes every host function (surface `host`) and every C function (surface `capi`, see `c-api.md`): name, parameters as C types (`uint64_t run`, `const uint8_t* json`, out pointers), result, thread class (`load`, `exclusive`, `chunk`, `any`), `since` (ABI minor) and optionally `deprecated`; plus the status table with each code's JSON-RPC mapping. ABI 2.0 is the baseline: every entry has `since: 0`.
+- **Append-only.** `abi.lock.json` is the last released description. `tests/abi_append_only.rs` fails when an entry is removed or changed (only `deprecated` may be added), when a new entry's `since` is not a new minor, when host functions are not appended at the end of the table, or when a status changes.
+- **Generated and checked.** `src/host.rs` (the `LunaHostV2` table and the wasm import list) is generated from `abi.json`; `tests/generated.rs` fails when it is stale and `LUNA_UPDATE_ABI=1 cargo test -p luna-abi --test generated` rewrites it. The native host's `static HOST: LunaHostV2` must name every field to compile; a `luna-app` unit test instantiates a wasm module importing every described host function with its signature against the host's linker; the `luna-capi` `header` tests compare `luna.h` with the `capi` entries.
+- **Status table** (`luna_abi::status`, the same for C, `CapError` and agents; `tests/status.rs` checks they agree): `0` ok, `-1` `INVALID` (bad argument), `-2` `NOT_FOUND`, `-3` `WRONG_PHASE` (the function is not valid in this call), `-4` `DENIED`, `-5` `CONFLICT` (e.g. a layout mismatch), `-6` `LIMIT`, `-7` `FAILED`, `-8` `PANIC` (the module panicked). Functions that return a size return it as a non-negative value.
+- **ABI 1** modules are rejected with `built for hot module ABI 1, the engine speaks 2`: natively from `luna_module_abi`, on wasm already from the `luna_host_v1` imports, before linking.
 
 | Function | Valid during | Purpose |
 |---|---|---|
@@ -88,12 +94,12 @@ Host functions (`LunaHostV1` table natively; imports module `luna_host_v1` on wa
 | `events_send(run, channel, record_ptr, record_len, payload_ptr, payload_len)` | run_chunk / invoke | deferred; a parallel system's events land in chunk order |
 | `events_read(run, channel, since: u64, dst, cap, out_next: *mut u64) -> i32` | invoke | returns the packed size of the events from `since` on (from the oldest kept if older ones were dropped); copies them and writes the next sequence number only if they fit in `cap`. Each event: `seq: u64`, `record_len: u32`, `payload_len: u32`, record, payload, zeros to a multiple of 8 (`luna_abi::unpack_events`) |
 | `blob_id(run, name_ptr, name_len, out_id)` | invoke / load | register or find a blob name |
-| `blob_get(run, entity, blob, dst, cap) -> i32` | invoke | returns the blob's length and copies it if it fits in `cap`; `-3` if the entity holds none |
+| `blob_get(run, entity, blob, dst, cap) -> i32` | invoke | returns the blob's length and copies it if it fits in `cap`; `NOT_FOUND` if the entity holds none |
 | `blob_set(run, entity, blob, ptr, len)` | run_chunk / invoke | deferred |
 
 `ctx` and `run` handles are host addresses of the call's state. On wasm the host only accepts the handle of the call in progress, so a module cannot forge one.
 
-Statuses: a negative `run_chunk` status, a caught panic or a wasm trap faults the module. A capability returning `-2` is an invalid-arguments error and any other negative status a failed capability (the text passed to `set_result` becomes the message); neither faults the module, only `-5` or a trap does. A failing `load` is a load error. Commands of a failed call are dropped.
+Statuses: a negative `run_chunk` status, a caught panic or a wasm trap faults the module. A capability's negative status becomes the `CapError` of the same kind (`INVALID` is `CapError::InvalidArgs`, reaching agents as −32602; the text passed to `set_result` becomes the message) and does not fault the module; only `PANIC` or a trap does, as `CapError::Panic`. A failing `load` is a load error. Commands of a failed call are dropped.
 
 In a parallel system natively, the host collects the query's chunks, cuts them into parts of at most 4096 rows and runs them on rayon's pool. Each part gets its own `run` handle with its own command buffer. Buffers are applied in chunk order after the system finishes. On wasm the host copies the chunk's columns into module memory (`luna_module_alloc`), calls `run_chunk`, and copies written columns back. wasm modules run chunks one at a time.
 
@@ -103,6 +109,6 @@ Manifest: the module name comes from the file name (or the caller for wasm bytes
 
 ## Rust SDK for hot modules
 
-`luna-abi` contains the `#[repr(C)] LunaHostV1` table, status codes, and the `luna_module!` macro, which generates the exports from a Rust type implementing `luna_abi::HotModule`. A `Host` handle wraps the native table or the wasm imports, so the same module source builds as `cdylib` for native and for `wasm32-unknown-unknown`.
+`luna-abi` contains the `#[repr(C)] LunaHostV2` table, the status table, and the `luna_module!` macro, which generates the exports from a Rust type implementing `luna_abi::HotModule`. A `Host` handle wraps the native table or the wasm imports, so the same module source builds as `cdylib` for native and for `wasm32-unknown-unknown`.
 
 `HotModule` has no `self`: `load(host)`, `unload()`, `run_chunk(system, chunk)` and `invoke(capability, host, args)`. `Chunk` hands out the entity ids and typed column slices. `component_json`, `System`, `Query` and `Capability` build the descriptor JSON without serde. `crates/luna-example-hot-counter` is a complete example (feature `v2` changes its behavior, `wide` its component layout; the `luna-app` hot-module tests build and load both variants).
