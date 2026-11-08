@@ -1,0 +1,13 @@
+[package]
+name = "luna-logic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The luna.logic module: timers, state machines, app states, tags and seeded randomness as POD data"
+
+[dependencies]
+luna-ecs = { path = "../luna-ecs" }
+luna-app = { path = "../luna-app" }
+
+[dev-dependencies]
+rayon.workspace = true

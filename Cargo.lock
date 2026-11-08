@@ -1962,6 +1962,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-logic"
+version = "0.1.0"
+dependencies = [
+ "luna-app",
+ "luna-ecs",
+ "rayon",
+]
+
+[[package]]
 name = "luna-mcp"
 version = "0.1.0"
 dependencies = [

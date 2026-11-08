@@ -1,0 +1,88 @@
+//! The `luna.logic` module: gameplay building blocks as POD data.
+//!
+//! - **Timers** ([`Timer`]): ticked by `luna.logic.timers` in `Fixed`, before `fixed.gameplay`;
+//!   firing sends [`TimerFired`].
+
+mod timer;
+
+pub use timer::*;
+
+use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_ecs::{
+    CORE, ChannelDesc, Component, Entity, FIXED_ANCHOR, FixedTime, QueryState, Stage, SystemDesc,
+    World,
+};
+
+/// Name of the logic module and of its singleton.
+pub const LOGIC: &str = "luna.logic";
+
+/// Records each channel keeps.
+const CHANNEL_CAPACITY: u32 = 1 << 16;
+
+pub struct LogicModule;
+
+impl Module for LogicModule {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new(LOGIC, env!("CARGO_PKG_VERSION"), &[])
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let w = ctx.world();
+        w.register::<Timer>();
+        let fixed_time = w.register::<FixedTime>();
+        let fired = w.register_channel(ChannelDesc {
+            record: TimerFired::descriptor(),
+            capacity: CHANNEL_CAPACITY,
+            payload_bytes: 0,
+        })?;
+
+        let timers = SystemDesc {
+            labels: vec!["luna.logic.timers".into()],
+            before: vec![FIXED_ANCHOR.into()],
+            reads: vec![fixed_time],
+            sends: vec![fired],
+            parallel: true,
+            ..SystemDesc::new("luna.logic.timers", Stage::Fixed)
+        };
+        ctx.system(timers, move |w, q: &mut QueryState<(Entity, &mut Timer)>| {
+            let dt = fixed_dt(w);
+            q.for_each_sys_with_commands(w, |cmds, (entity, mut t)| {
+                if t.flags & (TIMER_PAUSED | TIMER_DONE) != 0 {
+                    return;
+                }
+                let count = t.tick(dt);
+                if count > 0 {
+                    let fired_total = t.fired;
+                    let rec = TimerFired {
+                        entity,
+                        count,
+                        fired: fired_total,
+                    };
+                    cmds.send_event(fired, record_bytes(&rec), &[]);
+                }
+            });
+        })?;
+        Ok(())
+    }
+}
+
+/// The fixed step's length in seconds.
+fn fixed_dt(world: &World) -> f32 {
+    world
+        .find_singleton(CORE)
+        .and_then(|c| world.get::<FixedTime>(c))
+        .map_or(FixedTime::default().dt, |f| f.dt) as f32
+}
+
+/// The bytes of a channel record. Only for records without padding.
+fn record_bytes<T: Component>(v: &T) -> &[u8] {
+    // SAFETY: `T` is plain `repr(C)` data and the records passed here have no padding bytes.
+    unsafe { std::slice::from_raw_parts(v as *const T as *const u8, size_of::<T>()) }
+}
+
+/// A record read back from its channel bytes.
+fn read_record<T: Component>(b: &[u8]) -> T {
+    assert_eq!(b.len(), size_of::<T>(), "record size of `{}`", T::NAME);
+    // SAFETY: `T` is plain data valid for the bytes of a record of its own channel.
+    unsafe { (b.as_ptr() as *const T).read_unaligned() }
+}
