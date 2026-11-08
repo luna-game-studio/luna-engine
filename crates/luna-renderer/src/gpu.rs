@@ -1235,8 +1235,8 @@ impl Gpu {
         for (e, m) in all {
             index.insert(e, gpu.len() as u32);
             gpu.push(gpu_of(&m));
-            for bits in world.blob(e, blob).unwrap_or_default().chunks_exact(8) {
-                let s = Entity::from_bits(u64::from_le_bytes(bits.try_into().unwrap()));
+            for bits in world.blob(e, blob).unwrap_or_default().as_chunks::<8>().0 {
+                let s = Entity::from_bits(u64::from_le_bytes(*bits));
                 let m = s.and_then(|s| world.get::<Material>(s)).copied();
                 gpu.push(gpu_of(&m.unwrap_or_default()));
             }
@@ -1528,7 +1528,7 @@ impl Gpu {
             counts: [
                 self.instances.slot_count(),
                 lights.len() as u32,
-                settings.debug_view as u32,
+                settings.debug_view,
                 self.max_clusters,
             ],
             budgets: [
