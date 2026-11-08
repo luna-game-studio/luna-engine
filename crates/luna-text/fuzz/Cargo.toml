@@ -1,0 +1,23 @@
+[package]
+name = "luna-text-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+luna-text = { path = ".." }
+
+# Not part of the engine workspace.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "paragraph_layout"
+path = "fuzz_targets/paragraph_layout.rs"
+test = false
+doc = false
+bench = false

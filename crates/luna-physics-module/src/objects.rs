@@ -52,12 +52,16 @@ pub(crate) fn destroy_bodies(physics: &mut Physics, ids: &[BodyId]) {
     for id in doomed {
         physics.world.remove_constraint(id);
     }
+    for &id in ids {
+        if let Some(e) = physics.entity(id)
+            && physics.owners.get(&e) == Some(&id)
+        {
+            physics.owners.remove(&e);
+        }
+        physics.set_applied(id, None);
+    }
     physics.world.remove_bodies(ids);
     physics.world.destroy_bodies(ids);
-    for id in ids {
-        physics.entities.remove(id);
-        physics.applied.remove(id);
-    }
 }
 
 /// Drops objects whose entity is gone or whose constraint was removed with a body, despawning

@@ -209,9 +209,6 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
             s.inner_body_layer = layer as ObjectLayer;
         }
         let c = CharacterVirtual::new(&s, to_rvec3(position), rotation, e.to_bits(), w);
-        if c.inner_body_id().is_valid() {
-            physics.entities.insert(c.inner_body_id(), e);
-        }
         Kind::Virtual(Box::new(c))
     } else {
         let mut s = CharacterSettings::new(shape);
@@ -227,7 +224,6 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
             return Err("the physics world is full".into());
         }
         c.add_to_physics_system(w, Activation::Activate);
-        physics.entities.insert(c.body_id(), e);
         world.insert(
             e,
             (
@@ -367,7 +363,7 @@ pub(crate) fn post_step(physics: &mut Physics) {
 pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
     for (&e, c) in &mut physics.objects.characters {
         let (state, body, normal, ground_velocity) = c.ground();
-        let ground_entity = physics.entities.get(&body).map_or(0, |e| e.to_bits());
+        let ground_entity = physics.world.body(body).map_or(0, |b| b.user_data());
         let (position, velocity, contacts) = match &c.kind {
             Kind::Virtual(v) => (
                 to_vec3a(v.position()),
@@ -462,7 +458,7 @@ pub fn character_info(world: &World, entity: Entity) -> Result<Value, String> {
             .filter(|k| k.had_collision)
             .map(|k| {
                 json!({
-                    "entity": physics.entities.get(&k.body_b).map_or(0, |e| e.to_bits()),
+                    "entity": physics.entity(k.body_b).map_or(0, |e| e.to_bits()),
                     "position": to_vec3a(k.position).to_array(),
                     "normal": k.contact_normal.to_array(),
                     "distance": k.distance,
