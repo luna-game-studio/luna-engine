@@ -70,16 +70,16 @@ impl Module for LogicModule {
             move |w, q: &mut QueryState<(Entity, &mut Timer)>| {
                 let dt = fixed_dt(w);
                 q.for_each_sys_with_commands(w, |cmds, (entity, mut t)| {
+                    // Checked through a read so idle timers are not marked changed.
                     if t.flags & (TIMER_PAUSED | TIMER_DONE) != 0 {
                         return;
                     }
                     let count = t.tick(dt);
                     if count > 0 {
-                        let fired_total = t.fired;
                         let rec = TimerFired {
                             entity,
                             count,
-                            fired: fired_total,
+                            fired: t.fired,
                         };
                         cmds.send_event(fired, record_bytes(&rec), &[]);
                     }
