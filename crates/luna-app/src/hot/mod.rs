@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use luna_abi::status;
 use luna_ecs::{
-    Access, BlobId, ChannelId, ComponentId, EcsError, Entity, EventCursor, QueryDesc, QueryState,
-    RawChunk, Stage, Symbol, SystemDesc, World,
+    Access, BlobId, ChannelId, ComponentFlags, ComponentId, EcsError, Entity, EventCursor,
+    QueryDesc, QueryState, RawChunk, Stage, Symbol, SystemDesc, World,
 };
 use serde_json::Value;
 
@@ -33,6 +33,9 @@ pub(crate) struct HotModule {
     name: String,
     source: Source,
     code: Option<Arc<Code>>,
+    /// Components this module's registration created; its systems may write them even when
+    /// they are output components. Kept across reloads.
+    owned: Vec<ComponentId>,
 }
 
 impl HotModule {
@@ -41,6 +44,7 @@ impl HotModule {
             name,
             source,
             code: None,
+            owned: Vec::new(),
         }
     }
 }
@@ -57,6 +61,7 @@ impl Module for HotModule {
         let mut scope = Scope::Load {
             ctx,
             code: code.clone(),
+            owned: &mut self.owned,
             error: None,
         };
         let h = handle(&mut scope);
@@ -222,11 +227,18 @@ pub(crate) enum Scope<'a, 'c> {
     Load {
         ctx: &'a mut ModuleContext<'c>,
         code: Arc<Code>,
+        owned: &'a mut Vec<ComponentId>,
         /// Why the last failing host call failed, reported if load fails.
         error: Option<String>,
     },
     Chunk {
         layouts: &'a Layouts,
+        /// Read-only while the query that hands out the chunk runs: no structural change
+        /// happens, and chunk reads never touch a component the query writes.
+        world: *const World,
+        /// One byte per row for the query's `write_marked` terms; null without such terms.
+        marks: *mut u8,
+        rows: usize,
         ops: Vec<Op>,
     },
     Invoke {
@@ -280,14 +292,20 @@ fn component_by_name(world: &World, name: &str) -> Result<ComponentId, String> {
         .ok_or_else(|| format!("no component named `{name}`"))
 }
 
-/// `{terms: [{access, component}], with, without}` with components by name.
+/// The strings of list `key` of `v` (missing is empty).
+fn strings<'v>(v: &'v Value, key: &str) -> impl Iterator<Item = &'v str> {
+    let items = v.get(key).and_then(Value::as_array).into_iter().flatten();
+    items.map(|n| n.as_str().unwrap_or(""))
+}
+
+/// The components named in list `key` of `v`.
+fn components(world: &World, v: &Value, key: &str) -> Result<Vec<ComponentId>, String> {
+    strings(v, key).map(|n| component_by_name(world, n)).collect()
+}
+
+/// `{terms: [{access, component}], with, without, changed}` with components by name.
 fn parse_query(world: &World, v: &Value) -> Result<QueryDesc, String> {
-    let names = |key: &str| -> Result<Vec<ComponentId>, String> {
-        let items = v.get(key).and_then(Value::as_array).into_iter().flatten();
-        items
-            .map(|n| component_by_name(world, n.as_str().unwrap_or("")))
-            .collect()
-    };
+    let names = |key: &str| components(world, v, key);
     let mut terms = Vec::new();
     for t in v
         .get("terms")
@@ -305,9 +323,10 @@ fn parse_query(world: &World, v: &Value) -> Result<QueryDesc, String> {
             Some("entity") => Access::Entity,
             Some("read") => Access::Read(component()?),
             Some("write") => Access::Write(component()?),
+            Some("write_marked") => Access::WriteMarked(component()?),
             other => {
                 return Err(format!(
-                    "unknown term access {other:?}; use entity, read or write"
+                    "unknown term access {other:?}; use entity, read, write or write_marked"
                 ));
             }
         });
@@ -316,7 +335,71 @@ fn parse_query(world: &World, v: &Value) -> Result<QueryDesc, String> {
         terms,
         with: names("with")?,
         without: names("without")?,
-        changed: Vec::new(),
+        changed: names("changed")?,
+    })
+}
+
+/// The `SystemDesc` of `register_system`'s JSON: `{name, stage, labels, before, after, terms,
+/// with, without, changed, reads, writes, blob_reads, blob_writes, sends, reads_events,
+/// parallel}`, with components, blobs and channels (by record name) named. Blob names are
+/// registered if new.
+fn parse_system(world: &mut World, v: &Value) -> Result<SystemDesc, String> {
+    let name = v
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("system needs a string `name`")?;
+    let r = (|| {
+        let stage = v.get("stage").and_then(Value::as_str).unwrap_or("update");
+        let stage = parse_stage(stage).ok_or_else(|| format!("unknown stage `{stage}`"))?;
+        let texts = |key| strings(v, key).map(String::from).collect();
+        let channels = |key| {
+            strings(v, key)
+                .map(|n| {
+                    world
+                        .channel_id(n)
+                        .ok_or_else(|| format!("no channel named `{n}`"))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let (sends, reads_events) = (channels("sends")?, channels("reads_events")?);
+        let desc = SystemDesc {
+            labels: texts("labels"),
+            before: texts("before"),
+            after: texts("after"),
+            query: parse_query(world, v)?,
+            reads: components(world, v, "reads")?,
+            writes: components(world, v, "writes")?,
+            sends,
+            reads_events,
+            parallel: v.get("parallel").and_then(Value::as_bool).unwrap_or(false),
+            ..SystemDesc::new(name, stage)
+        };
+        let mut blobs = |key| strings(v, key).map(|n| world.register_blob(n)).collect();
+        Ok(SystemDesc {
+            blob_reads: blobs("blob_reads"),
+            blob_writes: blobs("blob_writes"),
+            ..desc
+        })
+    })();
+    r.map_err(|e: String| format!("system `{name}`: {e}"))
+}
+
+/// The first component `desc` writes that is managed, or an output component `owned` lacks.
+fn protected_write(world: &World, desc: &SystemDesc, owned: &[ComponentId]) -> Option<String> {
+    let query_writes = desc.query.terms.iter().filter_map(|t| match *t {
+        Access::Write(id) | Access::WriteMarked(id) => Some(id),
+        _ => None,
+    });
+    query_writes.chain(desc.writes.iter().copied()).find_map(|id| {
+        let d = world.component_desc(id)?;
+        let refused = d.flags.contains(ComponentFlags::MANAGED)
+            || (d.flags.contains(ComponentFlags::OUTPUT) && !owned.contains(&id));
+        refused.then(|| {
+            format!(
+                "system `{}` writes `{}`, which is written by its owner only (an output or managed component)",
+                desc.name, d.name
+            )
+        })
     })
 }
 
@@ -324,10 +407,13 @@ fn parse_stage(s: &str) -> Option<Stage> {
     Stage::ALL.into_iter().find(|stage| stage.name() == s)
 }
 
-/// Per query term: bytes per row and whether the term is written.
+/// Per query term: bytes per row and whether the term is written; the `write_marked` terms'
+/// components.
 pub(crate) struct Terms {
     sizes: Vec<usize>,
     writes: Vec<bool>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    marked: Vec<ComponentId>,
 }
 
 impl Terms {
@@ -347,30 +433,98 @@ impl Terms {
                 .iter()
                 .map(|t| matches!(t, Access::Write(_) | Access::WriteMarked(_)))
                 .collect(),
+            marked: desc
+                .terms
+                .iter()
+                .filter_map(|t| match *t {
+                    Access::WriteMarked(id) => Some(id),
+                    _ => None,
+                })
+                .collect(),
         }
     }
 }
 
-/// What `run_chunk` host calls check their arguments against, taken before the query runs.
+const READ: u8 = 1;
+const WRITE: u8 = 2;
+
+/// Applies `f` to the entries of `table` at `ids` (ids beyond it are not registered).
+fn grant<T>(table: &mut [T], ids: impl IntoIterator<Item = u32>, f: impl Fn(&mut T)) {
+    for i in ids {
+        if let Some(e) = table.get_mut(i as usize) {
+            f(e);
+        }
+    }
+}
+
+/// What `run_chunk` host calls check their arguments and access against, built once per
+/// system from the World's registrations and the system's declaration.
 pub(crate) struct Layouts {
-    /// Size of every registered component, by id.
-    components: Vec<u32>,
-    /// Record size and payload bound of every channel, by id.
-    channels: Vec<(u32, u32)>,
-    blobs: usize,
+    /// Size and access bits of every registered component, by id.
+    components: Vec<(u32, u8)>,
+    /// Record size, payload bound and access bits (`WRITE` is sending) of every channel, by id.
+    channels: Vec<(u32, u32, u8)>,
+    /// Access bits of every blob name, by id.
+    blobs: Vec<u8>,
 }
 
 impl Layouts {
-    pub(crate) fn of(world: &World) -> Layouts {
-        let channels = (0..)
-            .map_while(|i| world.channel_desc(ChannelId(i)))
-            .map(|d| (d.record.size, d.payload_bytes))
-            .collect();
-        Layouts {
-            components: world.components().map(|(_, d)| d.size).collect(),
-            channels,
-            blobs: world.blob_names().count(),
+    /// Grants what `desc` declares, or everything if `all`. A component the query writes is
+    /// never readable from a chunk: other rows of it may be written meanwhile.
+    pub(crate) fn new(world: &World, desc: &SystemDesc, all: bool) -> Layouts {
+        let base = if all { READ | WRITE } else { 0 };
+        let mut l = Layouts {
+            components: world.components().map(|(_, d)| (d.size, base)).collect(),
+            channels: (0..)
+                .map_while(|i| world.channel_desc(ChannelId(i)))
+                .map(|d| (d.record.size, d.payload_bytes, base))
+                .collect(),
+            blobs: vec![base; world.blob_names().count()],
+        };
+        let terms = &desc.query.terms;
+        let query_reads = terms.iter().filter_map(|t| match *t {
+            Access::Read(id) => Some(id.0),
+            _ => None,
+        });
+        let query_writes = terms.iter().filter_map(|t| match *t {
+            Access::Write(id) | Access::WriteMarked(id) => Some(id.0),
+            _ => None,
+        });
+        let c = &mut l.components;
+        let reads = desc.reads.iter().map(|id| id.0);
+        grant(c, query_reads.chain(reads), |c| c.1 |= READ);
+        grant(c, desc.writes.iter().map(|id| id.0), |c| c.1 |= READ | WRITE);
+        grant(c, query_writes, |c| c.1 = (c.1 & !READ) | WRITE);
+        let b = &mut l.blobs;
+        grant(b, desc.blob_reads.iter().map(|id| id.0), |b| *b |= READ);
+        grant(b, desc.blob_writes.iter().map(|id| id.0), |b| *b |= READ | WRITE);
+        let ch = &mut l.channels;
+        grant(ch, desc.reads_events.iter().map(|id| id.0), |c| c.2 |= READ);
+        grant(ch, desc.sends.iter().map(|id| id.0), |c| c.2 |= WRITE);
+        l
+    }
+
+    /// `NOT_FOUND` for an unregistered id, `DENIED` without the access `need`.
+    fn allow<T: Copy>(entry: Option<T>, bits: impl Fn(T) -> u8, need: u8) -> Result<T, i32> {
+        let e = entry.ok_or(status::NOT_FOUND)?;
+        if bits(e) & need == need {
+            Ok(e)
+        } else {
+            Err(status::DENIED)
         }
+    }
+
+    fn component(&self, id: u32, need: u8) -> Result<usize, i32> {
+        Self::allow(self.components.get(id as usize).copied(), |c| c.1, need)
+            .map(|c| c.0 as usize)
+    }
+
+    fn channel(&self, id: u32, need: u8) -> Result<(u32, u32), i32> {
+        Self::allow(self.channels.get(id as usize).copied(), |c| c.2, need).map(|c| (c.0, c.1))
+    }
+
+    fn blob(&self, id: u32, need: u8) -> Result<(), i32> {
+        Self::allow(self.blobs.get(id as usize).copied(), |b| b, need).map(|_| ())
     }
 }
 
@@ -379,16 +533,20 @@ impl Layouts {
 fn serial_chunks<E>(
     query: &mut QueryState,
     world: &mut World,
+    layouts: &Layouts,
     mut call: impl FnMut(u64, &RawChunk) -> Result<i32, E>,
 ) -> Result<(Vec<Op>, i32), E> {
-    let layouts = Layouts::of(world);
+    let reader: *const World = world;
     let (mut ops, mut status, mut err) = (Vec::new(), status::OK, None);
     query.for_each_chunk_raw(world, |chunk| {
         if status < 0 || err.is_some() {
             return;
         }
         let mut scope = Scope::Chunk {
-            layouts: &layouts,
+            layouts,
+            world: reader,
+            marks: chunk.marks,
+            rows: chunk.len,
             ops: Vec::new(),
         };
         match call(handle(&mut scope), &chunk) {
@@ -416,45 +574,45 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn register_component(&mut self, json: &[u8]) -> Result<u32, i32> {
-        let Scope::Load { ctx, .. } = self else {
+        let Scope::Load { ctx, owned, .. } = self else {
             return Err(status::WRONG_PHASE);
         };
         let r = parse(json)
             .and_then(|v| crate::reflect::parse_descriptor(&v).map_err(|e| e.0))
             .map_err(invalid)
-            .and_then(|d| ctx.world().register_dynamic(d).map_err(ecs));
+            .and_then(|d| {
+                let world = ctx.world();
+                let new = world.component_id_by_name(&d.name).is_none();
+                let id = world.register_dynamic(d).map_err(ecs)?;
+                if new {
+                    owned.push(id);
+                }
+                Ok(id)
+            });
         r.map(|id| id.0).map_err(|e| self.fail(e))
     }
 
     pub(crate) fn register_system(&mut self, json: &[u8], system: u32) -> i32 {
-        let Scope::Load { ctx, code, .. } = self else {
+        let Scope::Load {
+            ctx, code, owned, ..
+        } = self
+        else {
             return status::WRONG_PHASE;
         };
         let code = code.clone();
         let r = (|| {
             let v = parse(json).map_err(invalid)?;
-            let name = v
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| invalid("system needs a string `name`"))?;
-            let stage = v.get("stage").and_then(Value::as_str).unwrap_or("update");
-            let stage = parse_stage(stage)
-                .ok_or_else(|| invalid(format!("system `{name}`: unknown stage `{stage}`")))?;
-            let query = parse_query(ctx.world(), &v)
-                .map_err(|e| invalid(format!("system `{name}`: {e}")))?;
-            let parallel = v.get("parallel").and_then(Value::as_bool).unwrap_or(false);
+            let world = ctx.world();
+            let desc = parse_system(world, &v).map_err(invalid)?;
+            if let Some(why) = protected_write(world, &desc, owned) {
+                return Err((status::DENIED, why));
+            }
             let mut sys = HotSystem {
-                terms: Terms::new(ctx.world(), &query),
+                terms: Terms::new(world, &desc.query),
+                layouts: Layouts::new(world, &desc, false),
                 code,
                 system,
-                parallel,
-            };
-            // Exclusive until hot systems declare what their chunks touch beyond the query.
-            let desc = SystemDesc {
-                query,
-                parallel,
-                exclusive: true,
-                ..SystemDesc::new(name, stage)
+                parallel: desc.parallel,
             };
             ctx.system(desc, move |w, q: &mut QueryState| sys.run(w, q))
                 .map_err(|e| {
@@ -484,30 +642,42 @@ impl Scope<'_, '_> {
         r.map_or_else(|e| self.fail(e), |()| status::OK)
     }
 
-    /// Looks command data up in the chunk's layouts or the invoke's World; `NOT_FOUND` if absent.
+    /// Checks `need` in the chunk's layouts, or looks the invoke's World up with `in_world`
+    /// (`NOT_FOUND` if absent).
     fn lookup<T>(
         &self,
-        in_chunk: impl FnOnce(&Layouts) -> Option<T>,
+        in_chunk: impl FnOnce(&Layouts) -> Result<T, i32>,
         in_world: impl FnOnce(&World) -> Option<T>,
     ) -> Result<T, i32> {
-        let found = match self {
+        match self {
             Scope::Chunk { layouts, .. } => in_chunk(layouts),
             // SAFETY: the invoke owns the World exclusively while no query runs.
             Scope::Invoke {
                 world, busy: false, ..
-            } => in_world(unsafe { &**world }),
-            _ => return Err(status::WRONG_PHASE),
-        };
-        found.ok_or(status::NOT_FOUND)
+            } => in_world(unsafe { &**world }).ok_or(status::NOT_FOUND),
+            _ => Err(status::WRONG_PHASE),
+        }
     }
 
-    /// Size of component `id`, for checking command data.
+    /// Size of component `id`, for checking the data of a write.
     pub(crate) fn component_size(&self, id: u32) -> Result<usize, i32> {
         self.lookup(
-            |l| l.components.get(id as usize).copied(),
-            |w| w.component_desc(ComponentId(id)).map(|d| d.size),
+            |l| l.component(id, WRITE),
+            |w| w.component_desc(ComponentId(id)).map(|d| d.size as usize),
         )
-        .map(|s| s as usize)
+    }
+
+    /// The World a chunk or an invoke outside a query may read.
+    fn reader(&self) -> Result<&World, i32> {
+        match self {
+            // SAFETY: see `Scope::Chunk::world`.
+            Scope::Chunk { world, .. } => Ok(unsafe { &**world }),
+            // SAFETY: the invoke owns the World exclusively while no query runs.
+            Scope::Invoke {
+                world, busy: false, ..
+            } => Ok(unsafe { &**world }),
+            _ => Err(status::WRONG_PHASE),
+        }
     }
 
     fn ops(&mut self) -> Result<&mut Vec<Op>, i32> {
@@ -599,16 +769,21 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// The component's bytes; the caller copies them out right away.
+    /// The component's bytes, in an invoke only; the caller copies them out right away.
     pub(crate) fn get(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
-        let Scope::Invoke {
-            world, busy: false, ..
-        } = self
-        else {
+        if !matches!(self, Scope::Invoke { .. }) {
             return Err(status::WRONG_PHASE);
-        };
-        // SAFETY: the invoke owns the World exclusively while no query runs.
-        let world = unsafe { &**world };
+        }
+        self.read_component(entity, component)
+    }
+
+    /// The component's bytes, in a chunk if the system may read it; the caller copies them
+    /// out right away.
+    pub(crate) fn read_component(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
+        if let Scope::Chunk { layouts, .. } = self {
+            layouts.component(component, READ)?;
+        }
+        let world = self.reader()?;
         let e = Entity::from_bits(entity).ok_or(status::INVALID)?;
         let id = ComponentId(component);
         let size = world.component_desc(id).ok_or(status::NOT_FOUND)?.size as usize;
@@ -664,7 +839,7 @@ impl Scope<'_, '_> {
 
     pub(crate) fn events_send(&mut self, channel: u32, record: &[u8], payload: &[u8]) -> i32 {
         let bounds = self.lookup(
-            |l| l.channels.get(channel as usize).copied(),
+            |l| l.channel(channel, WRITE),
             |w| {
                 let d = w.channel_desc(ChannelId(channel))?;
                 Some((d.record.size, d.payload_bytes))
@@ -683,27 +858,51 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// The events from `since` on, packed, and the next unread sequence number.
+    /// The events from `since` on, packed with the 16-byte header, in an invoke only, and the
+    /// next unread sequence number.
     pub(crate) fn events_read(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
-        let Scope::Invoke { .. } = self else {
+        if !matches!(self, Scope::Invoke { .. }) {
             return Err(status::WRONG_PHASE);
-        };
-        let world = self.world()?;
+        }
+        self.events(channel, since, |events| {
+            luna_abi::pack_events(events.map(|e| (e.seq, e.record, e.payload)))
+        })
+    }
+
+    /// The events from `since` on, packed with the step header, in a chunk if the system reads
+    /// the channel, and the next unread sequence number.
+    pub(crate) fn read_events(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
+        if let Scope::Chunk { layouts, .. } = self {
+            layouts.channel(channel, READ)?;
+        }
+        self.events(channel, since, |events| {
+            luna_abi::pack_read_events(
+                events.map(|e| (e.seq, e.step, e.resimulating, e.record, e.payload)),
+            )
+        })
+    }
+
+    fn events(
+        &self,
+        channel: u32,
+        since: u64,
+        pack: impl FnOnce(&mut dyn Iterator<Item = luna_ecs::Event<'_>>) -> Vec<u8>,
+    ) -> Result<(Vec<u8>, u64), i32> {
+        let world = self.reader()?;
         let channel = ChannelId(channel);
         world.channel_desc(channel).ok_or(status::NOT_FOUND)?;
         let mut cursor = EventCursor {
             channel,
             next: since,
         };
-        let events = match world.read_events(&mut cursor) {
+        let mut events = match world.read_events(&mut cursor) {
             Ok(events) => events,
             // The cursor moved to the oldest event kept; the module sees the gap in `seq`.
             Err(_) => world
                 .read_events(&mut cursor)
                 .expect("cursor is at the oldest event"),
         };
-        let packed = luna_abi::pack_events(events.map(|e| (e.seq, e.record, e.payload)));
-        Ok((packed, cursor.next))
+        Ok((pack(&mut events), cursor.next))
     }
 
     pub(crate) fn blob_id(&mut self, name: &[u8]) -> Result<u32, i32> {
@@ -711,14 +910,48 @@ impl Scope<'_, '_> {
         Ok(self.world()?.register_blob(name).0)
     }
 
-    /// The entity's blob; the caller copies it out right away.
+    /// The entity's blob, in an invoke only; the caller copies it out right away.
     pub(crate) fn blob_get(&mut self, entity: u64, blob: u32) -> Result<&[u8], i32> {
-        let Scope::Invoke { .. } = self else {
+        if !matches!(self, Scope::Invoke { .. }) {
             return Err(status::WRONG_PHASE);
-        };
+        }
+        self.read_blob(entity, blob)
+    }
+
+    /// The entity's blob, in a chunk if the system declares it; the caller copies it out right
+    /// away.
+    pub(crate) fn read_blob(&mut self, entity: u64, blob: u32) -> Result<&[u8], i32> {
+        if let Scope::Chunk { layouts, .. } = self {
+            layouts.blob(blob, READ)?;
+        }
         let e = Entity::from_bits(entity).ok_or(status::INVALID)?;
-        let world: &World = self.world()?;
+        let world = self.reader()?;
         world.blob(e, BlobId(blob)).ok_or(status::NOT_FOUND)
+    }
+
+    pub(crate) fn find_singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
+        let world: &World = match self {
+            Scope::Load { ctx, .. } => ctx.world(),
+            s => s.reader()?,
+        };
+        let e = world.find_singleton(name).ok_or(status::NOT_FOUND)?;
+        Ok(e.to_bits())
+    }
+
+    pub(crate) fn mark_changed(&mut self, row: u32) -> i32 {
+        let Scope::Chunk { marks, rows, .. } = self else {
+            return status::WRONG_PHASE;
+        };
+        let row = row as usize;
+        if row >= *rows {
+            return status::INVALID;
+        }
+        if !marks.is_null() {
+            // SAFETY: `marks` holds one byte per row of the chunk.
+            unsafe { *marks.add(row) = 1 };
+        }
+        status::OK
     }
 
     pub(crate) fn blob_set(&mut self, entity: u64, blob: u32, bytes: &[u8]) -> i32 {
@@ -726,7 +959,7 @@ impl Scope<'_, '_> {
             return status::INVALID;
         };
         let known = self.lookup(
-            |l| ((blob as usize) < l.blobs).then_some(()),
+            |l| l.blob(blob, WRITE),
             |w| w.blob_name(BlobId(blob)).map(|_| ()),
         );
         match known {
@@ -792,11 +1025,16 @@ impl Scope<'_, '_> {
             return Ok(status::INVALID);
         };
         let terms = Terms::new(world, &desc);
+        let all = SystemDesc {
+            query: desc.clone(),
+            ..SystemDesc::new("", Stage::Update)
+        };
+        let layouts = Layouts::new(world, &all, true);
         let Ok(mut q) = world.query_dynamic(desc) else {
             return Ok(status::INVALID);
         };
         *busy = true;
-        let r = serial_chunks(&mut q, world, |h, c| call(h, c, &terms));
+        let r = serial_chunks(&mut q, world, &layouts, |h, c| call(h, c, &terms));
         *busy = false;
         let (chunk_ops, status) = r?;
         ops.extend(chunk_ops);
@@ -816,6 +1054,7 @@ struct HotSystem {
     code: Arc<Code>,
     system: u32,
     terms: Terms,
+    layouts: Layouts,
     /// Native modules run the chunks of a parallel system on several threads.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     parallel: bool,
@@ -827,21 +1066,23 @@ impl HotSystem {
             return;
         }
         let system = self.system;
+        let layouts = &self.layouts;
         let ran: Result<(Vec<Op>, i32), String> = match &self.code.kind {
             #[cfg(not(target_arch = "wasm32"))]
             Kind::Native(lib) if self.parallel => Ok(native::parallel_chunks(
                 query,
                 world,
+                layouts,
                 &self.terms,
                 |h, c| lib.run_chunk(system, h, c),
             )),
             #[cfg(not(target_arch = "wasm32"))]
-            Kind::Native(lib) => serial_chunks(query, world, |h, c| {
+            Kind::Native(lib) => serial_chunks(query, world, layouts, |h, c| {
                 Ok::<_, String>(lib.run_chunk(system, h, c))
             }),
             Kind::Wasm(m) => {
                 let mut inst = lock(m);
-                serial_chunks(query, world, |h, c| {
+                serial_chunks(query, world, layouts, |h, c| {
                     inst.run_chunk(system, h, c, &self.terms)
                         .map_err(|e| format!("run_chunk trapped: {e}"))
                 })

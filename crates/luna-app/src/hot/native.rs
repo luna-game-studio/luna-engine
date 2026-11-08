@@ -115,6 +115,10 @@ impl Drop for Library {
 /// Rows per chunk handed to one worker thread.
 const PAR_CHUNK: usize = 4096;
 
+/// Below this many matched rows a parallel system runs on the calling thread, where the pool
+/// costs more than it saves; the same threshold as `QueryState::for_each_auto`.
+const PAR_MIN_ROWS: usize = 32_768;
+
 /// A chunk's pointers, sent to a worker thread.
 struct Part {
     entities: *const Entity,
@@ -122,19 +126,35 @@ struct Part {
     len: usize,
 }
 
-// SAFETY: parts cover disjoint rows, and the World stays borrowed until all of them are done.
+/// The World, shared read-only by the chunks of one system run.
+#[derive(Clone, Copy)]
+struct Reader(*const World);
+
+impl Reader {
+    // A method, so closures capture the whole `Reader` rather than its pointer field.
+    fn get(self) -> *const World {
+        self.0
+    }
+}
+
+// SAFETY: parts cover disjoint rows, and the World stays borrowed until all of them are done;
+// chunk reads never touch a column the query writes.
 unsafe impl Send for Part {}
 unsafe impl Sync for Part {}
+unsafe impl Send for Reader {}
+unsafe impl Sync for Reader {}
 
-/// Runs the query's chunks on rayon's pool, each with its own command buffer. Returns the
-/// buffers concatenated in chunk order and the first negative status in chunk order.
+/// Runs the query's chunks, each with its own command buffer, on rayon's pool when they hold
+/// at least `PAR_MIN_ROWS` rows. Returns the buffers concatenated in chunk order and the first
+/// negative status in chunk order. Rows marked for `write_marked` terms are stamped afterwards
+/// in chunk order, as a serial run would.
 pub(crate) fn parallel_chunks(
     query: &mut QueryState,
     world: &mut World,
+    layouts: &Layouts,
     terms: &Terms,
     call: impl Fn(u64, &RawChunk) -> i32 + Sync,
 ) -> (Vec<Op>, i32) {
-    let layouts = Layouts::of(world);
     let mut parts = Vec::new();
     query.for_each_chunk_raw(world, |c| {
         for start in (0..c.len).step_by(PAR_CHUNK) {
@@ -150,32 +170,53 @@ pub(crate) fn parallel_chunks(
             });
         }
     });
-    let results: Vec<(Vec<Op>, i32)> = parts
-        .par_iter()
-        .map(|p| {
-            let mut scope = Scope::Chunk {
-                layouts: &layouts,
-                ops: Vec::new(),
-            };
-            // SAFETY: `entities` points at `len` ids of a table that no one changes meanwhile.
-            let entities = unsafe { std::slice::from_raw_parts(p.entities, p.len) };
-            let chunk = RawChunk {
-                entities,
-                columns: &p.columns,
-                len: p.len,
-                // Hot module queries have no `write_marked` terms.
-                marks: std::ptr::null_mut(),
-            };
-            let s = call(handle(&mut scope), &chunk);
-            let Scope::Chunk { ops, .. } = scope else {
-                unreachable!()
-            };
-            (ops, s)
-        })
-        .collect();
+    let reader = Reader(world);
+    let run = |p: &Part| {
+        let mut marks = vec![0u8; if terms.marked.is_empty() { 0 } else { p.len }];
+        let mut scope = Scope::Chunk {
+            layouts,
+            world: reader.get(),
+            marks: if marks.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                marks.as_mut_ptr()
+            },
+            rows: p.len,
+            ops: Vec::new(),
+        };
+        // SAFETY: `entities` points at `len` ids of a table that no one changes meanwhile.
+        let entities = unsafe { std::slice::from_raw_parts(p.entities, p.len) };
+        let chunk = RawChunk {
+            entities,
+            columns: &p.columns,
+            len: p.len,
+            marks: std::ptr::null_mut(),
+        };
+        let s = call(handle(&mut scope), &chunk);
+        let Scope::Chunk { ops, .. } = scope else {
+            unreachable!()
+        };
+        (ops, marks, s)
+    };
+    let rows: usize = parts.iter().map(|p| p.len).sum();
+    let results: Vec<(Vec<Op>, Vec<u8>, i32)> =
+        if rows >= PAR_MIN_ROWS && rayon::current_num_threads() > 1 {
+            parts.par_iter().map(run).collect()
+        } else {
+            parts.iter().map(run).collect()
+        };
+    for (p, (_, marks, _)) in parts.iter().zip(&results) {
+        for (row, _) in marks.iter().enumerate().filter(|m| *m.1 != 0) {
+            // SAFETY: as above; the parts' tables are unchanged until the ops apply.
+            let e = unsafe { *p.entities.add(row) };
+            for &id in &terms.marked {
+                world.get_raw_mut(e, id);
+            }
+        }
+    }
     let status = results
         .iter()
-        .map(|r| r.1)
+        .map(|r| r.2)
         .find(|s| *s < 0)
         .unwrap_or(status::OK);
     (results.into_iter().flat_map(|r| r.0).collect(), status)
@@ -207,6 +248,11 @@ static HOST: LunaHostV2 = LunaHostV2 {
     symbol_name: host_symbol_name,
     attach: host_attach,
     detach: host_detach,
+    read_component: host_read_component,
+    read_blob: host_read_blob,
+    read_events: host_read_events,
+    find_singleton: host_find_singleton,
+    mark_changed: host_mark_changed,
 };
 
 /// # Safety
@@ -302,14 +348,9 @@ unsafe extern "C" fn host_remove(run: u64, entity: u64, component: u32) -> i32 {
     with(run, |s| s.remove(entity, component))
 }
 
-unsafe extern "C" fn host_get(
-    run: u64,
-    entity: u64,
-    component: u32,
-    dst: *mut u8,
-    len: u32,
-) -> i32 {
-    with(run, |s| match s.get(entity, component) {
+/// Copies a component's bytes to `dst`, which must hold exactly `len` of them.
+fn copy_exact(r: Result<&[u8], i32>, dst: *mut u8, len: u32) -> i32 {
+    match r {
         Ok(b) if b.len() == len as usize => {
             // SAFETY: `dst` points to `len` writable bytes the module owns.
             unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), dst, b.len()) };
@@ -317,7 +358,27 @@ unsafe extern "C" fn host_get(
         }
         Ok(_) => status::INVALID,
         Err(e) => e,
-    })
+    }
+}
+
+unsafe extern "C" fn host_get(
+    run: u64,
+    entity: u64,
+    component: u32,
+    dst: *mut u8,
+    len: u32,
+) -> i32 {
+    with(run, |s| copy_exact(s.get(entity, component), dst, len))
+}
+
+unsafe extern "C" fn host_read_component(
+    run: u64,
+    entity: u64,
+    component: u32,
+    dst: *mut u8,
+    len: u32,
+) -> i32 {
+    with(run, |s| copy_exact(s.read_component(entity, component), dst, len))
 }
 
 unsafe extern "C" fn host_component_id(run: u64, p: *const u8, len: u32, out: *mut u32) -> i32 {
@@ -384,6 +445,21 @@ fn copy_out(src: &[u8], dst: *mut u8, cap: u32) -> Result<i32, i32> {
     Ok(len)
 }
 
+/// Copies packed events to `dst` and the next sequence number to `out_next` if they fit in
+/// `cap`; returns their packed size either way.
+fn events_out(r: Result<(Vec<u8>, u64), i32>, dst: *mut u8, cap: u32, out_next: *mut u64) -> i32 {
+    let (packed, next) = match r {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    let len = copy_out(&packed, dst, cap).unwrap_or_else(|e| e);
+    if len >= 0 && packed.len() <= cap as usize {
+        // SAFETY: `out_next` points to a u64 the module owns for this call.
+        unsafe { *out_next = next };
+    }
+    len
+}
+
 unsafe extern "C" fn host_events_read(
     run: u64,
     channel: u32,
@@ -393,16 +469,20 @@ unsafe extern "C" fn host_events_read(
     out_next: *mut u64,
 ) -> i32 {
     with(run, |s| {
-        let (packed, next) = match s.events_read(channel, since) {
-            Ok(r) => r,
-            Err(e) => return e,
-        };
-        let len = copy_out(&packed, dst, cap).unwrap_or_else(|e| e);
-        if len >= 0 && packed.len() <= cap as usize {
-            // SAFETY: `out_next` points to a u64 the module owns for this call.
-            unsafe { *out_next = next };
-        }
-        len
+        events_out(s.events_read(channel, since), dst, cap, out_next)
+    })
+}
+
+unsafe extern "C" fn host_read_events(
+    run: u64,
+    channel: u32,
+    since: u64,
+    dst: *mut u8,
+    cap: u32,
+    out_next: *mut u64,
+) -> i32 {
+    with(run, |s| {
+        events_out(s.read_events(channel, since), dst, cap, out_next)
     })
 }
 
@@ -423,6 +503,27 @@ unsafe extern "C" fn host_blob_get(
     })
 }
 
+unsafe extern "C" fn host_read_blob(
+    run: u64,
+    entity: u64,
+    blob: u32,
+    dst: *mut u8,
+    cap: u32,
+) -> i32 {
+    with(run, |s| match s.read_blob(entity, blob) {
+        Ok(b) => copy_out(b, dst, cap).unwrap_or_else(|e| e),
+        Err(e) => e,
+    })
+}
+
+unsafe extern "C" fn host_find_singleton(run: u64, p: *const u8, len: u32, out: *mut u64) -> i32 {
+    with(run, |s| out_u64(s.find_singleton(unsafe { bytes(p, len) }), out))
+}
+
+unsafe extern "C" fn host_mark_changed(run: u64, row: u32) -> i32 {
+    with(run, |s| s.mark_changed(row))
+}
+
 unsafe extern "C" fn host_blob_set(
     run: u64,
     entity: u64,
@@ -433,15 +534,19 @@ unsafe extern "C" fn host_blob_set(
     with(run, |s| s.blob_set(entity, blob, unsafe { bytes(p, len) }))
 }
 
-unsafe extern "C" fn host_singleton(run: u64, p: *const u8, len: u32, out: *mut u64) -> i32 {
-    with(run, |s| match s.singleton(unsafe { bytes(p, len) }) {
-        Ok(e) => {
+fn out_u64(r: Result<u64, i32>, out: *mut u64) -> i32 {
+    match r {
+        Ok(v) => {
             // SAFETY: `out` points to a u64 the module owns for this call.
-            unsafe { *out = e };
+            unsafe { *out = v };
             status::OK
         }
-        Err(e) => e,
-    })
+        Err(s) => s,
+    }
+}
+
+unsafe extern "C" fn host_singleton(run: u64, p: *const u8, len: u32, out: *mut u64) -> i32 {
+    with(run, |s| out_u64(s.singleton(unsafe { bytes(p, len) }), out))
 }
 
 unsafe extern "C" fn host_symbol_intern(run: u64, p: *const u8, len: u32, out: *mut u32) -> i32 {

@@ -351,11 +351,19 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
             let Some(s) = scope(&c, h) else {
                 return status::WRONG_PHASE;
             };
-            match s.get(entity as u64, comp as u32).map(<[u8]>::to_vec) {
-                Ok(b) if b.len() == len as u32 as usize => write(&mut c, dst, &b),
-                Ok(_) => status::INVALID,
-                Err(e) => e,
-            }
+            let r = s.get(entity as u64, comp as u32).map(<[u8]>::to_vec);
+            write_exact(&mut c, r, dst, len)
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "read_component",
+        |mut c: Caller<State>, h: i64, entity: i64, comp: i32, dst: i32, len: i32| {
+            let Some(s) = scope(&c, h) else {
+                return status::WRONG_PHASE;
+            };
+            let r = s.read_component(entity as u64, comp as u32).map(<[u8]>::to_vec);
+            write_exact(&mut c, r, dst, len)
         },
     )?;
     l.func_wrap(
@@ -422,23 +430,48 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
             let Some(s) = scope(&c, h) else {
                 return status::WRONG_PHASE;
             };
-            let (packed, next) = match s.events_read(ch as u32, since as u64) {
-                Ok(r) => r,
-                Err(e) => return e,
-            };
-            let len = match copy_out(&mut c, &packed, dst, cap) {
-                Ok(len) => len,
-                Err(e) => return e,
-            };
-            if packed.len() <= cap as u32 as usize {
-                let s = write(&mut c, out, &next.to_le_bytes());
-                if s < 0 {
-                    return s;
-                }
-            }
-            len
+            let r = s.events_read(ch as u32, since as u64);
+            events_out(&mut c, r, dst, cap, out)
         },
     )?;
+    l.func_wrap(
+        HOST,
+        "read_events",
+        |mut c: Caller<State>, h: i64, ch: i32, since: i64, dst: i32, cap: i32, out: i32| {
+            let Some(s) = scope(&c, h) else {
+                return status::WRONG_PHASE;
+            };
+            let r = s.read_events(ch as u32, since as u64);
+            events_out(&mut c, r, dst, cap, out)
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "read_blob",
+        |mut c: Caller<State>, h: i64, entity: i64, blob: i32, dst: i32, cap: i32| {
+            let Some(s) = scope(&c, h) else {
+                return status::WRONG_PHASE;
+            };
+            match s.read_blob(entity as u64, blob as u32).map(<[u8]>::to_vec) {
+                Ok(b) => copy_out(&mut c, &b, dst, cap).unwrap_or_else(|e| e),
+                Err(e) => e,
+            }
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "find_singleton",
+        |mut c: Caller<State>, h: i64, p: i32, len: i32, out: i32| match args(&c, h, p, len) {
+            Ok((s, name)) => match s.find_singleton(&name) {
+                Ok(e) => write(&mut c, out, &e.to_le_bytes()),
+                Err(e) => e,
+            },
+            Err(e) => e,
+        },
+    )?;
+    l.func_wrap(HOST, "mark_changed", |c: Caller<State>, h: i64, row: i32| {
+        scope(&c, h).map_or(status::WRONG_PHASE, |s| s.mark_changed(row as u32))
+    })?;
     l.func_wrap(
         HOST,
         "blob_id",
@@ -501,6 +534,41 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
         },
     )?;
     Ok(())
+}
+
+/// Copies a component's bytes to module memory at `dst`, which must hold exactly `len`.
+fn write_exact(c: &mut Caller<State>, r: Result<Vec<u8>, i32>, dst: i32, len: i32) -> i32 {
+    match r {
+        Ok(b) if b.len() == len as u32 as usize => write(c, dst, &b),
+        Ok(_) => status::INVALID,
+        Err(e) => e,
+    }
+}
+
+/// Copies packed events to `dst` and the next sequence number to `out` if they fit in `cap`;
+/// returns their packed size either way.
+fn events_out(
+    c: &mut Caller<State>,
+    r: Result<(Vec<u8>, u64), i32>,
+    dst: i32,
+    cap: i32,
+    out: i32,
+) -> i32 {
+    let (packed, next) = match r {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    let len = match copy_out(c, &packed, dst, cap) {
+        Ok(len) => len,
+        Err(e) => return e,
+    };
+    if packed.len() <= cap as u32 as usize {
+        let s = write(c, out, &next.to_le_bytes());
+        if s < 0 {
+            return s;
+        }
+    }
+    len
 }
 
 /// Copies `src` to module memory at `dst` if it fits in `cap`; returns its length either way.

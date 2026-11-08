@@ -428,7 +428,7 @@ fn chunk_reads(test: &str, target: Target) {
     set_gain(&mut app, 3);
     let source = spawn_counter(&mut app, 5);
     let label = app.world.blob_id("counter::label").unwrap();
-    app.world.set_blob(source, label, b"src");
+    app.world.set_blob(source, label, &b"src"[..]);
     let followed = spawn_mirror(&mut app, mirror_of(source));
     let input = app.world.singleton("counter.input");
     let lonely = spawn_mirror(&mut app, mirror_of(input));
