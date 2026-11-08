@@ -34,6 +34,17 @@ A function run by the Schedule with exclusive access to the World.
 **Resource**:
 A singleton value owned by the World rather than by an Entity.
 
+**Blob**:
+Variable-size bytes an Entity holds under a registered name beside its Components, freed with the Entity.
+_Avoid_: Blob handle, buffer, attachment
+
+**Event Channel**:
+A named, bounded, ordered log of POD event records in the World, read with cursors.
+_Avoid_: Signal, message queue, observer
+
+**Event Cursor**:
+A reader's position in an Event Channel; reading returns the records after it, or reports that the reader missed some.
+
 ## Modules
 
 **Module**:
@@ -176,3 +187,82 @@ _Avoid_: Composition string, marked text
 
 **Text Bridge**:
 The hidden `<textarea>` the browser build focuses while a text field wants text, so IME composition, mobile keyboards and paste events reach the engine.
+
+## UI
+
+**UI Node**:
+An Entity that is part of a UI tree: it has a parent, ordered children and a rect.
+_Avoid_: Control (except when quoting Godot), element, view
+
+**UI Root**:
+The top of one UI tree drawn to one target: the screen, an embedded Window, an offscreen texture or a world-space panel.
+_Avoid_: Canvas, viewport (except when quoting Godot)
+
+**Widget**:
+A UI Node with the Components of a Widget Kind, such as a button or a tree view.
+_Avoid_: Control, gadget
+
+**Widget Kind**:
+A named bundle of Components (and the Systems keyed by them) that makes a UI Node behave as one kind of Widget.
+_Avoid_: Widget class, widget type
+
+**Part**:
+A UI Node that belongs to another Widget's inside (the scroll bars of a scroll container), not arranged by its parent but reachable and styleable.
+_Avoid_: Internal child, sub-control
+
+**Placement**:
+How a UI Node positions itself in its parent: anchors, offsets, grow direction, size flags, stretch ratio, minimum and maximum size.
+_Avoid_: Layout params, constraints
+
+**Arranger**:
+The Component that makes a UI Node lay out its children by one fixed algorithm (box, grid, flow, split, …).
+_Avoid_: Container (except when quoting Godot), layout manager
+
+**Window**:
+A UI Root drawn as an overlay above the screen and other Windows: a dialog, popup, menu or tooltip. Always embedded in the engine's surface.
+_Avoid_: Subwindow, native window
+
+**Popup**:
+A Window that closes itself when the user cancels or interacts outside it.
+
+**Focus Owner**:
+The UI Node that receives key events in a Window.
+_Avoid_: Active widget, key focus
+
+**Hover Chain**:
+The UI Node under the pointer and the ancestors that count as hovered with it.
+
+**Pointer Capture**:
+The UI Node that keeps receiving a pointer's events from a press until the last button is released.
+_Avoid_: Mouse focus, grab
+
+**Mouse Filter**:
+A UI Node's rule for pointer events: stop them, pass them on to its parent, or ignore them.
+
+**Shortcut**:
+An Entity holding key chords that trigger a Widget wherever the Focus Owner allows it.
+
+**Drag Payload**:
+The typed data a drag carries from its source to a drop target.
+
+**Theme**:
+An Entity holding styling items (colours, constants, fonts, font sizes, icons, Style Boxes) keyed by Theme Type and item name.
+_Avoid_: Skin, stylesheet
+
+**Theme Type**:
+The name a Widget's styling items are looked up under (`Button`), with a chain of more general types behind it.
+
+**Variation**:
+A Theme Type declared as a variant of another, used by Widgets that want a different look of the same kind (`FlatButton`).
+
+**Style Box**:
+An Entity describing a styled rectangle (flat with corners, borders and shadow; nine-patch texture; line; empty) and its content margins.
+_Avoid_: Panel style, border image
+
+**UI Primitive**:
+One fixed-size drawing instance (box, glyph, image, triangle, …) in the UI's GPU pool.
+_Avoid_: Draw command, quad
+
+**Glyph Atlas**:
+A texture page holding rasterized glyphs (coverage, colour or MSDF) that text is drawn from.
+_Avoid_: Font texture, glyph cache
