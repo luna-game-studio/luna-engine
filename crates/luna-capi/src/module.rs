@@ -5,8 +5,7 @@ use std::ffi::{c_char, c_void};
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
-    App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest,
-    ModuleState,
+    App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
 };
 use luna_ecs::{QueryDesc, Stage, SystemId};
 use serde_json::{Value, json};

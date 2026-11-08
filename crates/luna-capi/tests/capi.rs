@@ -63,7 +63,10 @@ fn null_handles_are_rejected_instead_of_crashing() {
         unsafe { luna_module_list(ptr::null_mut(), &mut buf) },
         LUNA_ERR_INVALID
     );
-    assert_eq!(unsafe { luna_app_update(ptr::null_mut()) }, LUNA_ERR_INVALID);
+    assert_eq!(
+        unsafe { luna_app_update(ptr::null_mut()) },
+        LUNA_ERR_INVALID
+    );
 }
 
 fn c(s: &str) -> *const c_char {

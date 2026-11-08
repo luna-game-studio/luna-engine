@@ -40,7 +40,11 @@ impl Instance {
             Module::new(&engine, bytes).map_err(|e| format!("invalid wasm module: {e}"))?;
         // A module built for another ABI imports another host module, so it could not link.
         let imported_abi = module.imports().find_map(|i| {
-            let abi = i.module().strip_prefix("luna_host_v")?.parse::<u32>().ok()?;
+            let abi = i
+                .module()
+                .strip_prefix("luna_host_v")?
+                .parse::<u32>()
+                .ok()?;
             (abi != luna_abi::ABI_VERSION).then_some(abi)
         });
         if let Some(abi) = imported_abi {
@@ -512,7 +516,13 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|f| f["surfaces"].as_array().unwrap().iter().any(|s| s == "host"))
+            .filter(|f| {
+                f["surfaces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s == "host")
+            })
             .collect();
         let (mut types, mut imports) = (Vec::new(), Vec::new());
         leb(host.len(), &mut types);

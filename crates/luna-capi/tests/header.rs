@@ -56,7 +56,10 @@ fn declarations(header: &str) -> Vec<Decl> {
             .filter(|p| !p.is_empty() && p != "void")
             .map(|p| {
                 let p = p.replace("struct ", "");
-                let split = p.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap() + 1;
+                let split = p
+                    .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .unwrap()
+                    + 1;
                 let ty = p[..split].replace(" *", "*").trim().to_string();
                 (p[split..].to_string(), ty)
             })
@@ -70,7 +73,13 @@ fn described(abi: &serde_json::Value) -> Vec<Decl> {
     let functions = abi["functions"].as_array().unwrap();
     functions
         .iter()
-        .filter(|f| f["surfaces"].as_array().unwrap().iter().any(|s| s == "capi"))
+        .filter(|f| {
+            f["surfaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s == "capi")
+        })
         .map(|f| {
             let params = f["params"].as_array().unwrap().iter();
             let params = params

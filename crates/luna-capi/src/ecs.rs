@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use luna_app::reflect;
 use luna_ecs::{
-    Access, Commands, ComponentDesc, ComponentId, Entity, QueryDesc, QueryState,
-    RawChunk, Stage, World,
+    Access, Commands, ComponentDesc, ComponentId, Entity, QueryDesc, QueryState, RawChunk, Stage,
+    World,
 };
 
 use crate::module::{Reg, SystemReg, UserData, add_registration, next_system_id, remove_system};

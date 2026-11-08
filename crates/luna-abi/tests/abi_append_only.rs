@@ -31,7 +31,11 @@ fn without_deprecated(f: &Value) -> Value {
 fn host_names(v: &Value) -> Vec<&str> {
     functions(v)
         .iter()
-        .filter(|f| f["surfaces"].as_array().is_some_and(|s| s.contains(&json!("host"))))
+        .filter(|f| {
+            f["surfaces"]
+                .as_array()
+                .is_some_and(|s| s.contains(&json!("host")))
+        })
         .filter_map(|f| f["name"].as_str())
         .collect()
 }
@@ -145,7 +149,10 @@ fn a_new_function_needs_a_new_minor_as_since() {
     let mut current = sample();
     let added = json!({"name": "blob_id", "surfaces": ["host"], "since": 0, "thread": "load",
                        "params": [], "result": "int32_t"});
-    current["functions"].as_array_mut().unwrap().insert(2, added);
+    current["functions"]
+        .as_array_mut()
+        .unwrap()
+        .insert(2, added);
     assert!(check(&sample(), &current).unwrap_err().contains("since"));
     current["abi"]["minor"] = json!(1);
     current["functions"][2]["since"] = json!(1);
