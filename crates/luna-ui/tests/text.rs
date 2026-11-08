@@ -109,7 +109,10 @@ fn a_label_shows_the_translation_for_the_locale_or_its_language() {
     spawn_translation(ui.world(), "fr_CA", &[("Hi", "Allo")]);
     ui.step();
     let allo = ui.size(shown)[0];
-    assert!(allo > narrow && allo < 2.0 * narrow, "the exact locale wins: {allo}");
+    assert!(
+        allo > narrow && allo < 2.0 * narrow,
+        "the exact locale wins: {allo}"
+    );
 }
 
 #[test]
@@ -133,8 +136,43 @@ fn a_label_uses_its_settings_font_and_size() {
 
     // A font that fails to load leaves the label on the default font.
     let broken = spawn_font(ui.world(), b"not a font".to_vec());
-    ui.world().get_mut::<UiLabelSettings>(settings).unwrap().font = Some(broken);
-    ui.world().get_mut::<UiLabelSettings>(settings).unwrap().font_size = 16.0;
+    ui.world()
+        .get_mut::<UiLabelSettings>(settings)
+        .unwrap()
+        .font = Some(broken);
+    ui.world()
+        .get_mut::<UiLabelSettings>(settings)
+        .unwrap()
+        .font_size = 16.0;
     ui.step();
     assert_eq!(ui.size(big), p);
+}
+
+#[test]
+fn a_font_variation_shares_its_base_and_relayouts_its_labels_when_changed() {
+    let mut ui = UiTestApp::new();
+    let base = spawn_font(
+        ui.world(),
+        include_bytes!("../../luna-text/tests/fonts/Inter_Regular.woff2").to_vec(),
+    );
+    let bold = ui.world().spawn((UiFont {
+        base: Some(base),
+        ..UiFont::default()
+    },));
+    let [plain, emboldened] = [base, bold].map(|font| {
+        let e = label(&mut ui, "Hello world");
+        let settings = ui.world().spawn((UiLabelSettings {
+            font: Some(font),
+            ..UiLabelSettings::default()
+        },));
+        ui.get_mut::<UiLabel>(e).settings = Some(settings);
+        e
+    });
+    ui.step();
+    assert_eq!(ui.size(plain), ui.size(emboldened));
+
+    ui.world().get_mut::<UiFont>(bold).unwrap().embolden = 1.0;
+    ui.step();
+    assert!(ui.size(emboldened)[0] > ui.size(plain)[0]);
+    assert_eq!(shaped(&ui), 1, "only the variation's paragraph");
 }

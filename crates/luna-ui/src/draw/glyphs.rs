@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use luna_ecs::{Entity, World};
 use luna_renderer::{PrimKind, RenderUi, UI_NO_TEXTURE, UiImage, UiPrim, pack_color};
 use luna_text::{
-    AtlasKind, GlyphAtlas, GlyphFlags, GlyphKey, ImageFormat, LcdLayout, RasterMode,
-    physical_size, subpixel_position,
+    AtlasKind, GlyphAtlas, GlyphFlags, GlyphKey, ImageFormat, LcdLayout, RasterMode, physical_size,
+    subpixel_position,
 };
 
 use crate::text::{self, AA_LCD, AA_NONE, ALIGN_H_CENTER, ALIGN_RIGHT, UiLabel, UiText};
@@ -23,6 +23,8 @@ pub(crate) struct Glyphs {
     atlas: GlyphAtlas,
     /// Atlas page → texture id in `RenderUi`.
     pages: HashMap<(AtlasKind, usize), u32>,
+    /// The width and direction each label was painted at.
+    painted: HashMap<Entity, (f32, bool)>,
 }
 
 impl Glyphs {
@@ -30,7 +32,17 @@ impl Glyphs {
         Glyphs {
             atlas: GlyphAtlas::new(PAGE, MAX_PAGES),
             pages: HashMap::new(),
+            painted: HashMap::new(),
         }
+    }
+
+    pub fn was_painted(&self, e: Entity) -> bool {
+        self.painted.contains_key(&e)
+    }
+
+    /// Whether label `e`'s width or direction differs from when it was painted.
+    pub fn reshaped(&self, world: &World, e: Entity) -> bool {
+        self.painted.get(&e) != Some(&geometry(world, e))
     }
 
     /// Glyphs used before now may be evicted to make room.
@@ -48,15 +60,14 @@ impl Glyphs {
         ui: &mut RenderUi,
     ) -> Vec<UiPrim> {
         let (Some(t), Some(label)) = (world.resource::<UiText>(), world.get::<UiLabel>(e)) else {
+            self.painted.remove(&e);
             return vec![];
         };
-        let rect = world.get::<UiRect>(e).copied().unwrap_or_default();
-        let Some(laid) = text::lay_out(world, e, rect.size[0], true) else {
+        let (width, rtl) = geometry(world, e);
+        self.painted.insert(e, (width, rtl));
+        let Some(laid) = text::lay_out(world, e, width, true) else {
             return vec![];
         };
-        let rtl = world
-            .get::<UiGlobal>(e)
-            .is_some_and(|g| g.flags & GLOBAL_RTL != 0);
         let style = laid.style;
         let os = if style.oversampling > 0.0 {
             style.oversampling
@@ -72,7 +83,7 @@ impl Glyphs {
         };
         let mut out = Vec::new();
         for line in &laid.lines {
-            let free = rect.size[0] - line.text.width;
+            let free = width - line.text.width;
             let x0 = match (label.h_align, rtl) {
                 (ALIGN_H_CENTER, _) => (free as i32 / 2) as f32,
                 (ALIGN_RIGHT, false) | (text::ALIGN_LEFT, true) => free.trunc(),
@@ -85,7 +96,8 @@ impl Glyphs {
                     let at = [pen + g.offset[0], baseline + g.offset[1]];
                     pen += g.advance;
                     let Some(font) = g.font else {
-                        let skip = GlyphFlags(GlyphFlags::VIRTUAL.0 | GlyphFlags::EMBEDDED_OBJECT.0);
+                        let skip =
+                            GlyphFlags(GlyphFlags::VIRTUAL.0 | GlyphFlags::EMBEDDED_OBJECT.0);
                         if g.flags.0 & skip.0 == 0 {
                             hex_box(&mut out, g.size, at, g.id, style.color);
                         }
@@ -169,9 +181,10 @@ impl Glyphs {
                         (AtlasKind::Coverage, &[a]) => [255, 255, 255, a],
                         // Colour texels are premultiplied; UI images are straight alpha.
                         (AtlasKind::Color, &[r, g, b, a]) if a > 0 && a < 255 => {
-                            let s = |c: u8| ((u32::from(c) * 255 + u32::from(a) / 2)
-                                / u32::from(a))
-                            .min(255) as u8;
+                            let s = |c: u8| {
+                                ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255)
+                                    as u8
+                            };
                             [s(r), s(g), s(b), a]
                         }
                         (_, s) => [s[0], s[1], s[2], s[3]],
@@ -183,6 +196,12 @@ impl Glyphs {
         }
         evicted
     }
+}
+
+fn geometry(world: &World, e: Entity) -> (f32, bool) {
+    let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
+    let rtl = world.get::<UiGlobal>(e);
+    (width, rtl.is_some_and(|g| g.flags & GLOBAL_RTL != 0))
 }
 
 fn new_page(id: u32, ui: &mut RenderUi) -> u32 {

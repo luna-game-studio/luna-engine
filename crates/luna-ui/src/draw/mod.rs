@@ -142,8 +142,10 @@ pub(crate) struct Draw {
     drawn: u32,
     ready: bool,
     glyphs: glyphs::Glyphs,
-    /// What repaints one label (its text, settings, size or direction) …
+    /// What repaints one label: its text or settings, …
     label_logs: Vec<ChangeCursor>,
+    /// … its width or direction (a label that only moved keeps its primitives), …
+    geometry_logs: Vec<ChangeCursor>,
     /// … and every label (fonts, translations, locale, root scale).
     text_logs: Vec<ChangeCursor>,
 }
@@ -190,10 +192,9 @@ impl Draw {
                 vec![
                     changed::<text::UiLabel>(world),
                     world.track_blob_changes(text),
-                    changed::<UiRect>(world),
-                    changed::<UiGlobal>(world),
                 ]
             },
+            geometry_logs: vec![changed::<UiRect>(world), changed::<UiGlobal>(world)],
             text_logs: {
                 let mut logs = vec![
                     changed::<text::UiLabelSettings>(world),
@@ -244,6 +245,11 @@ impl Draw {
         for c in &mut self.label_logs {
             labels.extend(read(world, c));
         }
+        for c in &mut self.geometry_logs {
+            let moved = read(world, c).into_iter();
+            let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
+            labels.extend(moved.filter(|&e| label(e) && self.glyphs.reshaped(world, e)));
+        }
         let mut all_labels = false;
         for c in &mut self.text_logs {
             all_labels |= !read(world, c).is_empty();
@@ -252,10 +258,11 @@ impl Draw {
         if full || all_labels {
             labels = text_nodes(world);
         }
+        // Former labels too: painting a node that is gone frees its primitives.
         drawn.extend(
             labels
                 .into_iter()
-                .filter(|&e| world.get::<text::UiLabel>(e).is_some()),
+                .filter(|&e| world.get::<text::UiLabel>(e).is_some() || self.glyphs.was_painted(e)),
         );
         self.glyphs.next_frame();
         if full {

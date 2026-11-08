@@ -392,11 +392,6 @@ impl UiText {
     pub fn db(&self) -> std::sync::RwLockReadGuard<'_, FontDb> {
         self.db.read().unwrap()
     }
-
-    /// The face of font entity `font`, if it loaded.
-    pub fn font(&self, font: Entity) -> Option<FontId> {
-        self.fonts.get(&font).copied()
-    }
 }
 
 /// Brings the text cache up to date with the World's font and translation entities. Layout
@@ -407,12 +402,11 @@ pub fn sync(world: &mut World) {
         None => UiText::new(world),
     };
     let mut missed = false;
-    let mut read = |world: &World, c: &mut ChangeCursor, out: &mut Vec<Entity>| match world
-        .read_changes(c)
-    {
-        Some(v) => out.extend_from_slice(v),
-        None => missed = true,
-    };
+    let mut read =
+        |world: &World, c: &mut ChangeCursor, out: &mut Vec<Entity>| match world.read_changes(c) {
+            Some(v) => out.extend_from_slice(v),
+            None => missed = true,
+        };
     let (mut fonts, mut data) = (Vec::new(), Vec::new());
     for c in &mut t.font_logs {
         read(world, c, &mut fonts);
@@ -583,7 +577,12 @@ fn apply(s: &mut FontSettings, f: &UiFont, world: &World, e: Entity, b: Blobs) {
     }
     if world.blob(e, b.features).is_some() {
         s.features = (records(b.features).iter())
-            .map(|r| (tag(r), u32::from_le_bytes(word(r)).min(u16::MAX as u32) as u16))
+            .map(|r| {
+                (
+                    tag(r),
+                    u32::from_le_bytes(word(r)).min(u16::MAX as u32) as u16,
+                )
+            })
             .collect();
     }
 }

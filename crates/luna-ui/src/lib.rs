@@ -112,6 +112,7 @@ impl Module for UiModule {
     fn unload(&mut self, world: &mut World) {
         world.remove_resource::<luna_renderer::RenderUi>();
         world.remove_resource::<draw::UiDrawStats>();
+        world.remove_resource::<text::UiText>();
     }
 }
 

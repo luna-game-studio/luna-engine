@@ -331,10 +331,41 @@ fn changing_a_labels_text_repaints_only_that_label_and_uploads_only_new_glyphs()
     set_text(&mut app.world, labels[0], "aab");
     app.update();
     assert_eq!(stats(&app).painted_nodes, 1);
-    assert_eq!(ui(&app).stats.uploaded_bytes, 3 * 96, "glyphs already in the atlas");
+    assert_eq!(
+        ui(&app).stats.uploaded_bytes,
+        3 * 96,
+        "glyphs already in the atlas"
+    );
 
     set_text(&mut app.world, labels[0], "aac");
     app.update();
     let bytes = ui(&app).stats.uploaded_bytes;
-    assert!(bytes > 3 * 96 && bytes < 3 * 96 + 4 * 40 * 40, "{bytes}: one new glyph");
+    assert!(
+        bytes > 3 * 96 && bytes < 3 * 96 + 4 * 40 * 40,
+        "{bytes}: one new glyph"
+    );
+}
+
+#[test]
+fn a_moved_label_keeps_its_primitives_and_a_despawned_one_is_not_drawn() {
+    let mut app = app();
+    let root = screen_root(&mut app.world);
+    let e = spawn(&mut app.world, "label", root).unwrap();
+    luna_ui::text::set_text(&mut app.world, e, "moving");
+    app.update();
+    let drawn = stats(&app).primitives;
+    assert!(drawn > 0);
+
+    app.world.get_mut::<UiPlace>(e).unwrap().offsets[0] = 10.0;
+    app.update();
+    assert_eq!(
+        stats(&app).painted_nodes,
+        0,
+        "only its transform entry changes"
+    );
+
+    app.world.despawn(e);
+    app.update();
+    assert_eq!(stats(&app).primitives, 0);
+    assert_eq!(stats(&app).painted_nodes, 1, "its primitives are freed");
 }
