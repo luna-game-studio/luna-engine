@@ -204,6 +204,7 @@ const AREA_OWNERS: &[(&str, &str)] = &[
     ("module", crate::CORE),
     ("schedule", crate::CORE),
     ("render", "luna.renderer"),
+    ("asset", "luna.assets"),
 ];
 
 /// Ids registered before the verb rule. They are renamed, keeping the old id as an alias, by

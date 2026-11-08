@@ -4,6 +4,8 @@
 pub mod builder;
 mod cut;
 mod format;
+#[cfg(all(feature = "builder", not(target_arch = "wasm32")))]
+pub mod obj;
 
 pub use cut::select_cut;
 pub use format::{

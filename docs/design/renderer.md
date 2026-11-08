@@ -29,6 +29,8 @@ Poses come from `luna-scene` (`docs/design/paradigm.md` §16.6): the renderer re
 
 Meshes, materials and textures are entities (ADR 0012): `spawn_mesh(world, &VgMesh) -> Entity`, `spawn_texture(world, width, height, rgba8) -> Entity` (panics on a size mismatch), `world.spawn((Material { .. },))` and `set_material_slots(world, material, &[Entity])` in Rust; C, hot modules and agents spawn the same components and set the same blobs. Despawning an asset entity frees it on the GPU; instances of a missing mesh are not drawn, a missing material falls back to the default, a missing texture to none. Meshes are sub-allocated into global GPU pools: clusters, groups, nodes, vertices, triangles.
 
+Meshes and textures can also be imported as assets (R11-35, `docs/design/paradigm.md` §11.3): the separate module `luna.render_import` (`RenderImportModule`, `src/import.rs`, requires `luna.renderer` and `luna.assets`) registers the `.obj` importer (`luna.render_import.mesh.v1`: OBJ text through `luna_vgeo::obj::parse` and the vgeo builder into `Mesh` plus the `mesh` blob; native only) and the `.png` importer (`luna.render_import.image.v1`: decoded to straight-alpha RGBA8 into `Texture` plus the `pixels` blob) with `luna.assets`, so `asset.import { path }` fills the asset entity the renderer then uploads like any other mesh or texture entity. It is a module of its own so that Apps rendering without assets need neither `luna.assets` nor `luna.scene`.
+
 ## GPU data
 
 - Pools: `VgCluster[]`, `VgGroup[]`, `VgVertex[]` (quantized, 16 B), triangle bytes as `u32` words, and `MeshInfo { cluster_offset, cluster_count, vertex_offset, triangle_offset }` per mesh.
