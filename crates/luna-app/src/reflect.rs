@@ -133,20 +133,25 @@ pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
             .get("kind")
             .and_then(Value::as_str)
             .and_then(kind_from_name);
+        let count = match f.get("count") {
+            None => Some(1),
+            Some(_) => u32_of(f, "count"),
+        };
         match (
             f.get("name").and_then(Value::as_str),
             u32_of(f, "offset"),
             kind,
+            count,
         ) {
-            (Some(field), Some(offset), Some(kind)) => fields.push(FieldDesc {
+            (Some(field), Some(offset), Some(kind), Some(count)) => fields.push(FieldDesc {
                 name: field.to_string(),
                 offset,
                 kind,
-                count: u32_of(f, "count").unwrap_or(1),
+                count,
             }),
             _ => {
                 return err(format!(
-                    "component `{name}`: each field needs `name`, `offset` and a `kind` of u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool or entity"
+                    "component `{name}`: each field needs `name`, `offset` and a `kind` of u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool or entity, and an integer `count` if it has one"
                 ));
             }
         }

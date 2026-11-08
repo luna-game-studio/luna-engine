@@ -466,3 +466,89 @@ fn copy_out(c: &mut Caller<State>, src: &[u8], dst: i32, cap: i32) -> Result<i32
     }
     Ok(len)
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    fn leb(mut n: usize, out: &mut Vec<u8>) {
+        loop {
+            let byte = (n & 0x7f) as u8;
+            n >>= 7;
+            if n == 0 {
+                out.push(byte);
+                return;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
+    fn name(s: &str, out: &mut Vec<u8>) {
+        leb(s.len(), out);
+        out.extend_from_slice(s.as_bytes());
+    }
+
+    fn section(id: u8, body: Vec<u8>, out: &mut Vec<u8>) {
+        out.push(id);
+        leb(body.len(), out);
+        out.extend(body);
+    }
+
+    /// The wasm value type of a C type in `abi.json`: 64-bit integers are i64, everything else
+    /// (32-bit integers and pointers into module memory) is i32.
+    fn val(c: &str) -> u8 {
+        if c == "uint64_t" || c == "int64_t" {
+            0x7e
+        } else {
+            0x7f
+        }
+    }
+
+    /// A wasm module importing every host function of `abi.json` with its described signature.
+    fn importer(abi: &Value) -> Vec<u8> {
+        let host: Vec<&Value> = abi["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["surfaces"].as_array().unwrap().iter().any(|s| s == "host"))
+            .collect();
+        let (mut types, mut imports) = (Vec::new(), Vec::new());
+        leb(host.len(), &mut types);
+        leb(host.len(), &mut imports);
+        for (i, f) in host.iter().enumerate() {
+            let params = f["params"].as_array().unwrap();
+            types.push(0x60);
+            leb(params.len(), &mut types);
+            types.extend(params.iter().map(|p| val(p["type"].as_str().unwrap())));
+            match f["result"].as_str().unwrap() {
+                "void" => types.push(0),
+                r => types.extend([1, val(r)]),
+            }
+            name(HOST, &mut imports);
+            name(f["name"].as_str().unwrap(), &mut imports);
+            imports.push(0x00);
+            leb(i, &mut imports);
+        }
+        let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+        section(1, types, &mut wasm);
+        section(2, imports, &mut wasm);
+        wasm
+    }
+
+    #[test]
+    fn the_linker_provides_every_host_function_of_the_abi_description_with_its_signature() {
+        let abi: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../luna-abi/abi.json"
+        )))
+        .unwrap();
+        let engine = Engine::default();
+        let module = Module::new(&engine, &importer(&abi)[..]).unwrap();
+        let mut linker = Linker::new(&engine);
+        link(&mut linker).unwrap();
+        let mut store = Store::new(&engine, State::default());
+        linker.instantiate_and_start(&mut store, &module).unwrap();
+    }
+}

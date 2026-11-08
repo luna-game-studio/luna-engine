@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use luna_app::reflect;
 use luna_ecs::{
-    Access, Commands, ComponentDesc, ComponentId, Entity, FieldDesc, QueryDesc, QueryState,
-    RawChunk, ScalarKind, Stage, World,
+    Access, Commands, ComponentDesc, ComponentId, Entity, QueryDesc, QueryState,
+    RawChunk, Stage, World,
 };
 use serde_json::Value;
 
@@ -91,7 +91,7 @@ fn slice<'a, T>(p: *const T, n: usize, what: &str) -> Res<&'a [T]> {
         return Ok(&[]);
     }
     if p.is_null() {
-        return err(LUNA_ERR_NULL, format!("`{what}` is null"));
+        return err(LUNA_ERR_INVALID, format!("`{what}` is null"));
     }
     // SAFETY: the caller guarantees `n` readable values at `p`.
     Ok(unsafe { std::slice::from_raw_parts(p, n) })
@@ -180,65 +180,6 @@ fn split<'a>(sizes: &[u32], ids: &[u32], mut data: &'a [u8]) -> Res<Vec<(Compone
     Ok(parts)
 }
 
-fn component_desc_from_json(v: &Value) -> Res<ComponentDesc> {
-    fn bad<T>(m: String) -> Res<T> {
-        err(LUNA_ERR_INVALID, format!("component descriptor: {m}"))
-    }
-    let u32_of = |v: &Value, k: &str| {
-        v.get(k)
-            .and_then(Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-    };
-    let Some(name) = v.get("name").and_then(Value::as_str) else {
-        return bad("`name` must be a string".into());
-    };
-    let (Some(size), Some(align)) = (u32_of(v, "size"), u32_of(v, "align")) else {
-        return bad("`size` and `align` must be integers".into());
-    };
-    let mut fields = Vec::new();
-    for f in v
-        .get("fields")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let fname = f.get("name").and_then(Value::as_str).unwrap_or_default();
-        let kind = f.get("kind").and_then(Value::as_str).unwrap_or_default();
-        let Some(kind) = KINDS
-            .iter()
-            .copied()
-            .find(|k| reflect::kind_name(*k) == kind)
-        else {
-            return bad(format!("field `{fname}` has unknown kind `{kind}`"));
-        };
-        let Some(offset) = u32_of(f, "offset") else {
-            return bad(format!("field `{fname}` needs an integer `offset`"));
-        };
-        fields.push(FieldDesc {
-            name: fname.to_string(),
-            offset,
-            kind,
-            count: if f.get("count").is_some() {
-                u32_of(f, "count")
-                    .map_or_else(|| bad(format!("field `{fname}` has a bad `count`")), Ok)?
-            } else {
-                1
-            },
-        });
-    }
-    Ok(ComponentDesc {
-        name: name.to_string(),
-        size,
-        align,
-        fields,
-    })
-}
-
-const KINDS: [ScalarKind; 12] = {
-    use ScalarKind::*;
-    [U8, U16, U32, U64, I8, I16, I32, I64, F32, F64, Bool, Entity]
-};
-
 /// Runs `cb` over every chunk the query matches, then applies the commands it recorded.
 pub(crate) fn run_chunks(
     world: &mut World,
@@ -305,7 +246,8 @@ pub unsafe extern "C" fn luna_component_register(
 ) -> LunaStatus {
     guard(|| {
         let app = self::app(app)?;
-        let desc = component_desc_from_json(&json_arg(json, len, "json")?)?;
+        let desc = reflect::parse_descriptor(&json_arg(json, len, "json")?)
+            .or_else(|e| err(LUNA_ERR_INVALID, e.0))?;
         let id = app.world.register_dynamic(desc)?;
         put(out_id, id.0, "out_id")
     })
@@ -555,7 +497,7 @@ fn for_each(
         return err(LUNA_ERR_INVALID, "the query belongs to another App");
     }
     let Some(cb) = cb else {
-        return err(LUNA_ERR_NULL, "`callback` is null");
+        return err(LUNA_ERR_INVALID, "`callback` is null");
     };
     match run_chunks(&mut a.world, &mut q.state, cb, UserData(user), parallel) {
         LUNA_OK => Ok(()),
@@ -627,7 +569,7 @@ pub unsafe extern "C" fn luna_system_add(
         let desc = query_desc(desc)?;
         app.world.query_dynamic(desc.clone())?;
         let Some(cb) = callback else {
-            return err(LUNA_ERR_NULL, "`callback` is null");
+            return err(LUNA_ERR_INVALID, "`callback` is null");
         };
         let out = non_null(out_id, "out_id")?;
         let id = next_system_id(app);

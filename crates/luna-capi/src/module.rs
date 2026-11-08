@@ -5,8 +5,8 @@ use std::ffi::{c_char, c_void};
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
-    App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
-    ModuleManifest, ModuleState,
+    App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest,
+    ModuleState,
 };
 use luna_ecs::{QueryDesc, Stage, SystemId};
 use serde_json::{Value, json};
@@ -150,11 +150,10 @@ fn call_capability(
         (LUNA_OK, None) => Ok(Value::Null),
         (LUNA_OK, Some(j)) => serde_json::from_str(&j)
             .map_err(|e| CapError::Failed(format!("capability result is not JSON: {e}"))),
-        (s, msg) => {
-            Err(CapError::Failed(msg.unwrap_or_else(|| {
-                format!("capability callback returned status {s}")
-            })))
-        }
+        (s, msg) => Err(CapError::from_status(
+            s,
+            msg.unwrap_or_else(|| format!("capability callback returned status {s}")),
+        )),
     }
 }
 
@@ -392,9 +391,10 @@ pub unsafe extern "C" fn luna_capability_register(
 ) -> LunaStatus {
     guard(|| {
         let app = self::app(app)?;
-        let desc = capability_desc(&json_arg(desc, desc_len, "desc")?)?;
+        let desc = CapabilityDesc::from_json(&json_arg(desc, desc_len, "desc")?)
+            .or_else(|e| err(LUNA_ERR_INVALID, e))?;
         let Some(cb) = callback else {
-            return err(LUNA_ERR_NULL, "`callback` is null");
+            return err(LUNA_ERR_INVALID, "`callback` is null");
         };
         add_registration(
             app,
@@ -421,54 +421,5 @@ pub unsafe extern "C" fn luna_result_set(
         let s = text(json, len, "json")?.to_string();
         non_null(result, "result")?.json = Some(s);
         Ok(())
-    })
-}
-
-fn capability_desc(v: &Value) -> Res<CapabilityDesc> {
-    let bad = |m: &str| err(LUNA_ERR_INVALID, format!("capability descriptor: {m}"));
-    let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-    let strings = |k: &str| -> Vec<String> {
-        let items = v.get(k).and_then(Value::as_array).into_iter().flatten();
-        items
-            .filter_map(|x| x.as_str().map(str::to_string))
-            .collect()
-    };
-    let Some(id) = s("id") else {
-        return bad("`id` must be a string");
-    };
-    let effects = match s("effects").as_deref() {
-        Some("read_only") => Effects::ReadOnly,
-        Some("mutating") => Effects::Mutating,
-        Some("destructive") => Effects::Destructive,
-        _ => return bad("`effects` must be read_only, mutating or destructive"),
-    };
-    let base = CapabilityDesc::new(id, effects);
-    let examples = v
-        .get("examples")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten();
-    Ok(CapabilityDesc {
-        title: s("title").unwrap_or_default(),
-        summary: s("summary").unwrap_or_default(),
-        description: s("description").unwrap_or_default(),
-        keywords: strings("keywords"),
-        input_schema: v
-            .get("input_schema")
-            .cloned()
-            .unwrap_or(base.input_schema.clone()),
-        output_schema: v.get("output_schema").filter(|o| !o.is_null()).cloned(),
-        idempotent: v
-            .get("idempotent")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        examples: examples
-            .map(|e| {
-                let note = e.get("note").and_then(Value::as_str).unwrap_or_default();
-                Example::new(e.get("args").cloned().unwrap_or(json!({})), note)
-            })
-            .collect(),
-        docs: strings("docs"),
-        ..base
     })
 }
