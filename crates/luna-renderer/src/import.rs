@@ -51,7 +51,7 @@ impl Module for RenderImportModule {
                 importer: world.intern(table).0,
                 version,
             };
-            importer_api::register(&registry, world, &name).map_err(|s| {
+            importer_api::register(&registry, &mut *world, &name).map_err(|s| {
                 ModuleError::Failed(format!("registering the `.{extension}` importer: {s}"))
             })?;
         }
