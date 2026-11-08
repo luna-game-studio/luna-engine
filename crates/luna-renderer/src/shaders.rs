@@ -1370,6 +1370,8 @@ fn ui_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) batch: u32) ->
             pad = bitcast<f32>(p.extra) + 1.0 / max(ppu, 1e-6);
         } else if p.kind == UI_BOX && (p.flags & UI_AA) != 0u {
             pad = 1.0 / max(ppu, 1e-6);
+        } else if p.kind == UI_STYLE_BOX {
+            pad = ui_style_pad(p, ppu);
         }
         local = p.rect.xy - pad + ui_corner(corner) * (p.rect.zw + 2.0 * pad);
     }
@@ -1622,6 +1624,9 @@ fn ui_fs(in: UiOut) -> @location(0) vec4f {
             }
             c = ui_premul(mix(p.c0, p.c1, f));
         }
+        case UI_STYLE_BOX: {
+            c = ui_style_box(p, in.local, in.ppu);
+        }
         default: {}
     }
     c *= vec4f(x.modulate.rgb * x.modulate.a, x.modulate.a);
@@ -1633,6 +1638,125 @@ fn ui_fs(in: UiOut) -> @location(0) vec4f {
         return vec4f(c.rgb / max(c.a, 1e-6), c.a);
     }
     return c;
+}
+
+// ---- style boxes ----
+
+const UI_STYLE_BOX: u32 = 12u;
+const UI_STYLE_BLEND: u32 = 32768u;
+const UI_STYLE_SHADOW: u32 = 2097152u;
+
+// A contour of a style box as Godot derives it from the reference rect `rf` and its corner
+// radii: rect (x, y, w, h), then radii and ellipse scales per corner (top-left, top-right,
+// bottom-right, bottom-left).
+struct UiContour {
+    rect: vec4f,
+    radii: vec4f,
+    sx: vec4f,
+    sy: vec4f,
+}
+
+fn ui_contour(rf: vec4f, radii: vec4f, c: vec4f) -> UiContour {
+    let l = c.x - rf.x;
+    let t = c.y - rf.y;
+    let r = rf.z - c.z - l;
+    let b = rf.w - c.w - t;
+    let rad = max(radii - vec4f(min(t, l), min(t, r), min(b, r), min(b, l)), vec4f(0.0));
+    // Where adjacent arcs overlap along the left, top, right and bottom sides, they shrink into
+    // ellipses, each corner by its sides' share of the borders.
+    let over = max(vec4f(rad.x + rad.w - c.w, rad.x + rad.y - c.z, rad.y + rad.z - c.w, rad.w + rad.z - c.z), vec4f(0.0));
+    let hb = l + r;
+    let vb = t + b;
+    let rl = select(0.0, l / hb, hb > 0.0);
+    let rr = select(0.0, r / hb, hb > 0.0);
+    let rt = select(0.0, t / vb, vb > 0.0);
+    let rb = select(0.0, b / vb, vb > 0.0);
+    let red_x = vec4f(over.y * rl, over.y * rr, over.w * rr, over.w * rl);
+    let red_y = vec4f(over.x * rt, over.z * rt, over.z * rb, over.x * rb);
+    // What a corner cannot shrink, its neighbours (.wxyz before, .yzwx after) take.
+    let left_x = max(red_x - rad, vec4f(0.0));
+    let left_y = max(red_y - rad, vec4f(0.0));
+    let dist_x = max(rad - red_x - left_x.wxyz - left_x.yzwx, vec4f(0.0));
+    let dist_y = max(rad - red_y - left_y.wxyz - left_y.yzwx, vec4f(0.0));
+    let stuck_x = max(left_x.yzwx + left_x.wxyz - dist_x, vec4f(0.0));
+    let stuck_y = max(left_y.yzwx + left_y.wxyz - dist_y, vec4f(0.0));
+    let eps = vec4f(1.1920929e-7);
+    return UiContour(c, rad, dist_x / max(rad - stuck_x, eps), dist_y / max(rad - stuck_y, eps));
+}
+
+// Signed distance from `p` to the contour: straight sides joined by corner arcs cut into
+// `detail` chords at Godot's vertex angles.
+fn ui_contour_sdf(p: vec2f, k: UiContour, detail: u32) -> f32 {
+    let mid = k.rect.xy + k.rect.zw * 0.5;
+    let right = p.x > mid.x;
+    let below = p.y > mid.y;
+    // How far inside the two nearest sides.
+    let a = select(p.x - k.rect.x, k.rect.x + k.rect.z - p.x, right);
+    let b = select(p.y - k.rect.y, k.rect.y + k.rect.w - p.y, below);
+    var i = select(0u, 1u, right);
+    if below {
+        i = select(3u, 2u, right);
+    }
+    let e = k.radii[i] * vec2f(k.sx[i], k.sy[i]);
+    if a >= e.x || b >= e.y || e.x <= 0.0 || e.y <= 0.0 {
+        return -min(a, b);
+    }
+    // From the arc's centre towards the corner; chord ends at j / detail of a quarter turn.
+    let w = e - vec2f(a, b);
+    let step = 1.5707964 / f32(detail);
+    let j = clamp(floor(atan2(w.y / e.y, w.x / e.x) / step), 0.0, f32(detail) - 1.0);
+    let p0 = e * vec2f(cos(j * step), sin(j * step));
+    let p1 = e * vec2f(cos((j + 1.0) * step), sin((j + 1.0) * step));
+    return dot(w - p0, normalize(vec2f(p1.y - p0.y, p0.x - p1.x)));
+}
+
+// Coverage inside an edge at signed distance `d`, ramped over `width` (0: a hard edge).
+fn ui_style_cover(d: f32, width: f32) -> f32 {
+    if width > 0.0 {
+        return clamp(0.5 - d / width, 0.0, 1.0);
+    }
+    return select(0.0, 1.0, d < 0.0);
+}
+
+fn ui_style_pad(p: UiPrim, ppu: f32) -> f32 {
+    let one = 1.0 / max(ppu, 1e-6);
+    let size = bitcast<f32>(p.extra);
+    return select(size * one, size, (p.flags & UI_STYLE_SHADOW) != 0u) + one;
+}
+
+fn ui_style_box(p: UiPrim, at: vec2f, ppu: f32) -> vec4f {
+    let detail = select(1u, clamp((p.flags >> 24u) & 31u, 1u, 20u), any(p.p0 > vec4f(0.0)));
+    let center = (p.flags & UI_DRAW_CENTER) != 0u;
+    if (p.flags & UI_STYLE_SHADOW) != 0u {
+        // From the shadow's colour at the box to nothing `s` outside it; no edge is smoothed.
+        let s = bitcast<f32>(p.extra);
+        let d_i = ui_contour_sdf(at, ui_contour(p.rect, p.p0, p.rect), detail);
+        let d_o = ui_contour_sdf(at, ui_contour(p.rect, p.p0, p.rect + vec4f(-s, -s, 2.0 * s, 2.0 * s)), detail);
+        var a = select(0.0, 1.0, center);
+        if d_i >= 0.0 {
+            a = select(0.0, 1.0 - d_i / max(d_i - d_o, 1e-6), d_o < 0.0);
+        }
+        return ui_premul(p.c0) * a;
+    }
+    // Smoothed edges straddle the box's edge and the centre's; Godot takes the corner radii
+    // of both from the box less the smoothed width on its bordered sides.
+    let aa = select(0.0, bitcast<f32>(p.extra) / max(ppu, 1e-6), (p.flags & UI_AA) != 0u);
+    let b = p.p1;
+    let inset = select(vec4f(0.0), vec4f(aa), b > vec4f(0.0));
+    let rf = vec4f(p.rect.xy + inset.xy, p.rect.zw - inset.xy - inset.zw);
+    let infill = vec4f(p.rect.xy + b.xy, p.rect.zw - b.xy - b.zw);
+    let d_o = ui_contour_sdf(at, ui_contour(rf, p.p0, p.rect), detail);
+    let d_i = ui_contour_sdf(at, ui_contour(rf, p.p0, infill), detail);
+    let blend = (p.flags & UI_STYLE_BLEND) != 0u;
+    let k_o = ui_style_cover(d_o, aa);
+    // A blended border meets the centre with no edge to smooth.
+    let k_i = ui_style_cover(d_i, select(aa, 0.0, blend));
+    var border = p.c1;
+    if blend {
+        let start = select(vec4f(p.c1.rgb, 0.0), p.c0, center);
+        border = mix(start, p.c1, clamp(d_i / max(d_i - d_o - 0.5 * aa, 1e-6), 0.0, 1.0));
+    }
+    return ui_premul(p.c0) * k_i * select(0.0, 1.0, center) + ui_premul(border) * max(k_o - k_i, 0.0);
 }
 "#;
 

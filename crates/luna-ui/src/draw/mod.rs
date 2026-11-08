@@ -7,7 +7,7 @@
 
 mod atlas;
 mod cmd;
-mod paint;
+pub(crate) mod paint;
 mod tess;
 
 use std::collections::{BTreeSet, HashMap};
@@ -129,6 +129,8 @@ pub(crate) struct Draw {
     draw_log: ChangeCursor,
     pixels_log: ChangeCursor,
     texture_log: ChangeCursor,
+    /// Style box components: nodes drawing a changed box are painted again.
+    box_logs: Vec<ChangeCursor>,
     /// Components the walk reads.
     walk_logs: Vec<ChangeCursor>,
     runs: HashMap<Entity, Run>,
@@ -160,6 +162,12 @@ impl Draw {
             draw_log: world.track_blob_changes(draw),
             pixels_log: world.track_blob_changes(pixels),
             texture_log: changed::<UiTexture>(world),
+            box_logs: vec![
+                changed::<crate::style::UiStyleBoxEmpty>(world),
+                changed::<crate::style::UiStyleBoxFlat>(world),
+                changed::<crate::style::UiStyleBoxTexture>(world),
+                changed::<crate::style::UiStyleBoxLine>(world),
+            ],
             walk_logs: vec![
                 changed::<UiNode>(world),
                 changed::<Hierarchy>(world),
@@ -199,6 +207,10 @@ impl Draw {
         let mut textures: BTreeSet<Entity> =
             read(world, &mut self.pixels_log).into_iter().collect();
         textures.extend(read(world, &mut self.texture_log));
+        let mut boxes = vec![];
+        for c in &mut self.box_logs {
+            boxes.extend(read(world, c));
+        }
         let mut walk = false;
         for c in &mut self.walk_logs {
             walk |= !read(world, c).is_empty();
@@ -224,6 +236,9 @@ impl Draw {
             if self.textures.place(t, image, &mut ui).is_some() {
                 drawn.extend(self.users.get(&t).into_iter().flatten().copied());
             }
+        }
+        for b in boxes {
+            drawn.extend(self.users.get(&b).into_iter().flatten().copied());
         }
         for &e in &drawn {
             self.paint(world, e, &mut ui);
@@ -288,7 +303,7 @@ impl Draw {
             }
             textures.get(t)
         };
-        let painted = paint::paint(bytes, &mut place);
+        let painted = paint::paint(bytes, world, &mut place);
         let old = self.runs.get(&e).map(|r| (r.prim_cap, r.xform_cap));
         let n = painted.prims.len() as u32;
         let x = painted.customs.len() as u32 + 1;

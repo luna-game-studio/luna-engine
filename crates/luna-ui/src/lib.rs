@@ -19,6 +19,7 @@ pub mod events;
 mod kinds;
 pub mod layout;
 mod names;
+pub mod style;
 pub mod testing;
 pub mod tree;
 
@@ -71,6 +72,7 @@ pub fn init(world: &mut World) {
     world.register::<UiCenter>();
     events::init(world);
     draw::register(world);
+    style::register(world);
     if world.resource::<UiNames>().is_none() {
         world.insert_resource(UiNames::default());
     }
