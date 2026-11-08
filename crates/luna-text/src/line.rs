@@ -128,7 +128,7 @@ fn show_hyphen(db: &FontDb, spans: &[crate::shape::Span], g: &mut Glyph) {
 impl ShapedText {
     /// Glyphs in logical order: by cluster start, a cluster's first glyph before its virtual
     /// glyphs.
-    fn logical(&self) -> Vec<Glyph> {
+    pub(crate) fn logical(&self) -> Vec<Glyph> {
         let mut glyphs = self.glyphs.clone();
         glyphs.sort_by(|l, r| {
             let virt = |g: &Glyph| g.flags.contains(GlyphFlags::VIRTUAL);
