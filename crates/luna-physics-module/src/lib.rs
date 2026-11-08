@@ -10,8 +10,8 @@
 //!   there is no `Time` resource).
 //! - **sync-out** (`PostUpdate`): writes `Transform` and `Velocity` of awake bodies and of bodies
 //!   that fell asleep since the last frame, so sleeping and static bodies keep their change ticks.
-//!   A pose game code wrote into an awake body's `Transform` since sync-in is kept, and the next
-//!   sync-in places the body there.
+//!   A pose or velocity game code wrote into an awake body's `Transform` or `Velocity` since
+//!   sync-in is kept, and the next sync-in applies it to the body.
 
 mod args;
 mod caps;
