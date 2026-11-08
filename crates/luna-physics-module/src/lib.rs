@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Entity, Stage, World, component};
+use luna_ecs::{ChangeCursor, Entity, Stage, World, component};
 use luna_physics::body::{
     Activation, AllowedDofs, BodyCreationSettings, BodyId, MotionQuality, OverrideMassProperties,
 };
@@ -381,9 +381,15 @@ pub struct Physics {
     /// While paused, only explicit steps (`physics.step`) advance the simulation.
     pub paused: bool,
     accumulator: f32,
-    entities: BTreeMap<BodyId, Entity>,
-    /// The `RigidBody` each body was last made from.
-    applied: BTreeMap<BodyId, RigidBody>,
+    /// The body of each `RigidBody` entity.
+    owners: BTreeMap<Entity, BodyId>,
+    /// What each body of a `RigidBody` entity was last synced with, by body index.
+    applied: Vec<Option<Applied>>,
+    /// Where sync-in stopped reading the change logs of `Transform`, `RigidBody`, `Velocity` and
+    /// `PhysicsBody` (in that order); `None` until the first sync-in and after a log overflowed.
+    cursors: Option<[ChangeCursor; 4]>,
+    /// Entities changed between sync-in and sync-out, for the next sync-in.
+    pending: Vec<Entity>,
     layers: PhysicsLayers,
     /// Bodies awake after the last sync-out.
     awake: Vec<BodyId>,
@@ -455,8 +461,10 @@ impl Physics {
             max_steps_per_frame: 4,
             paused: false,
             accumulator: 0.0,
-            entities: BTreeMap::new(),
-            applied: BTreeMap::new(),
+            owners: BTreeMap::new(),
+            applied: Vec::new(),
+            cursors: None,
+            pending: Vec::new(),
             layers,
             awake: Vec::new(),
             kinematic_targets: Vec::new(),
@@ -471,9 +479,21 @@ impl Physics {
         &self.layers
     }
 
-    /// The entity whose body this is.
+    /// The entity whose body this is (kept in the body's user data).
     pub fn entity(&self, body: BodyId) -> Option<Entity> {
-        self.entities.get(&body).copied()
+        Entity::from_bits(self.world.body(body)?.user_data())
+    }
+
+    fn applied(&self, id: BodyId) -> Option<&Applied> {
+        self.applied.get(id.index() as usize)?.as_ref()
+    }
+
+    fn set_applied(&mut self, id: BodyId, applied: Option<Applied>) {
+        let i = id.index() as usize;
+        if self.applied.len() <= i {
+            self.applied.resize(i + 1, None);
+        }
+        self.applied[i] = applied;
     }
 
     /// Fixed steps run so far.
@@ -653,7 +673,12 @@ impl Physics {
 
     /// Copies the pose and velocity of `entity`'s body into its `Transform` and `Velocity`, so
     /// direct changes to the body are kept.
-    pub fn write_back(&self, world: &mut World, entity: Entity) {
+    pub fn write_back(&mut self, world: &mut World, entity: Entity) {
+        self.copy_out(world, entity, true);
+    }
+
+    /// Copies the velocity of `entity`'s body, and its pose when `pose`, into the entity.
+    fn copy_out(&mut self, world: &mut World, entity: Entity, pose: bool) {
         let Some(id) = world.get::<PhysicsBody>(entity).map(|p| body_id(p.id)) else {
             return;
         };
@@ -662,9 +687,13 @@ impl Physics {
         };
         let (position, rotation) = (to_vec3a(body.position()), body.rotation());
         let (v, w) = (body.linear_velocity(), body.angular_velocity());
-        if let Some(t) = world.get_mut::<Transform>(entity) {
+        if pose && let Some(t) = world.get_mut::<Transform>(entity) {
             t.translation = position.to_array();
             t.rotation = rotation.to_array();
+            let synced = pose_of(t);
+            if let Some(Some(a)) = self.applied.get_mut(id.index() as usize) {
+                a.pose = synced;
+            }
         }
         if let Some(vel) = world.get_mut::<Velocity>(entity) {
             vel.linear = v.to_array();
@@ -910,7 +939,13 @@ pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
         );
     }
     physics.kinematic_targets.clear();
-    for &e in physics.entities.values() {
+    let entities: Vec<Entity> = physics
+        .world
+        .bodies()
+        .iter()
+        .filter_map(|b| Entity::from_bits(b.user_data()))
+        .collect();
+    for e in entities {
         physics.write_back(world, e);
     }
     objects::sync_out(world, &mut physics);
@@ -1181,72 +1216,210 @@ fn apply_rigid_body(
     true
 }
 
+/// What a `RigidBody` entity's body was last synced with.
+#[derive(Clone, Copy)]
+struct Applied {
+    /// The `RigidBody` the body was made from or last edited with.
+    rigid_body: RigidBody,
+    /// The `Transform` pose the entity and the body last agreed on.
+    pose: Pose,
+}
+
+type Pose = ([f32; 3], [f32; 4]);
+
+fn pose_of(t: &Transform) -> Pose {
+    (t.translation, t.rotation)
+}
+
 /// What sync-in found different between an entity and its body.
 struct Change {
     entity: Entity,
     id: BodyId,
-    pose: Option<(RVec3, Quat)>,
+    /// The entity's `Transform` pose.
+    pose: Option<Pose>,
     velocity: Option<(Vec3A, Vec3A)>,
     /// The `RigidBody` now, and the one the body was made from when known.
     rigid_body: Option<(RigidBody, Option<RigidBody>)>,
 }
 
-/// Creates, removes and updates bodies from the components. Runs in `PreUpdate`; capabilities
-/// call it to make their changes take effect at once.
+/// Creates, removes and updates bodies from the components. It looks only at the entities the
+/// change logs of `Transform`, `RigidBody`, `Velocity` and `PhysicsBody` name, and compares every
+/// body once on its first run and after a log dropped entries it had not read. Runs in
+/// `PreUpdate`; capabilities call it to make their changes take effect at once.
 pub fn sync_in(world: &mut World) {
     let Some(mut physics) = world.remove_resource::<Physics>() else {
         return;
     };
     objects::sync_in(world, &mut physics);
-    remove_stale_bodies(world, &mut physics);
-    create_bodies(world, &mut physics);
-    apply_changes(world, &mut physics);
+    let mut changed = std::mem::take(&mut physics.pending);
+    if read_logs(world, &mut physics, &mut changed, &mut Vec::new()) {
+        changed.sort_unstable_by_key(|e| e.to_bits());
+        changed.dedup();
+        sync_entities(world, &mut physics, &changed);
+    } else {
+        physics.cursors = Some(track_logs(world));
+        sync_all(world, &mut physics);
+    }
+    // Its own inserts and removals are not changes to look at again.
+    skip_own_writes(world, &mut physics);
     world.insert_resource(physics);
 }
 
-fn remove_stale_bodies(world: &mut World, physics: &mut Physics) {
-    let stale: Vec<(BodyId, Entity)> = physics
-        .entities
+fn track_logs(world: &mut World) -> [ChangeCursor; 4] {
+    let ids = [
+        world.register::<Transform>(),
+        world.register::<RigidBody>(),
+        world.register::<Velocity>(),
+        world.register::<PhysicsBody>(),
+    ];
+    ids.map(|id| world.track_changes(id))
+}
+
+/// Appends the entities logged since the cursors to `changed`, and those whose `Transform` was
+/// written to `moved`, moving the cursors to the logs' ends. False when there are no cursors or a
+/// log dropped entries they had not read.
+fn read_logs(
+    world: &World,
+    physics: &mut Physics,
+    changed: &mut Vec<Entity>,
+    moved: &mut Vec<Entity>,
+) -> bool {
+    let Some(cursors) = &mut physics.cursors else {
+        return false;
+    };
+    for (i, cursor) in cursors.iter_mut().enumerate() {
+        let Some(log) = world.read_changes(cursor) else {
+            return false;
+        };
+        changed.extend_from_slice(log);
+        if i == 0 {
+            moved.extend_from_slice(log);
+        }
+    }
+    true
+}
+
+/// Moves the cursors past the module's own writes; after an overflow the next sync-in compares
+/// every body.
+fn skip_own_writes(world: &World, physics: &mut Physics) {
+    if !read_logs(world, physics, &mut Vec::new(), &mut Vec::new()) {
+        physics.cursors = None;
+    }
+}
+
+/// Whether `e` still holds the `RigidBody` and the id of body `id`.
+fn owns(world: &World, e: Entity, id: BodyId) -> bool {
+    world.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits())
+        && world.get::<RigidBody>(e).is_some()
+}
+
+/// Syncs the `changed` entities (sorted, no repeats).
+fn sync_entities(world: &mut World, physics: &mut Physics, changed: &[Entity]) {
+    let stale = changed
         .iter()
-        .map(|(&id, &e)| (id, e))
-        // Bodies of other objects (ragdoll parts, characters, soft bodies) are theirs to remove.
-        .filter(|(id, _)| physics.applied.contains_key(id))
-        .filter(|&(id, e)| {
-            let owned = world.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits());
-            !(owned && world.get::<RigidBody>(e).is_some())
+        .filter_map(|&e| {
+            let &id = physics.owners.get(&e)?;
+            (!owns(world, e, id)).then_some((e, id))
         })
         .collect();
+    remove_bodies(world, physics, stale);
+    let new = changed
+        .iter()
+        .copied()
+        .filter(|&e| {
+            world.get::<PhysicsBody>(e).is_none()
+                && world.get::<RigidBody>(e).is_some()
+                && world.get::<Transform>(e).is_some()
+        })
+        .collect();
+    create_bodies(world, physics, new);
+    let changes = changed
+        .iter()
+        .filter_map(|&e| {
+            compare(
+                &physics.world,
+                &physics.applied,
+                e,
+                world.get(e)?,
+                world.get(e)?,
+                world.get(e)?,
+                world.get(e)?,
+            )
+        })
+        .collect();
+    apply_changes(world, physics, changes);
+}
+
+/// Syncs every entity: the first run, and after a change log overflowed. The comparison runs
+/// over parallel row ranges; changes are applied in entity order so the result does not depend on
+/// the thread count.
+fn sync_all(world: &mut World, physics: &mut Physics) {
+    let stale = physics
+        .owners
+        .iter()
+        .map(|(&e, &id)| (e, id))
+        .filter(|&(e, id)| !owns(world, e, id))
+        .collect();
+    remove_bodies(world, physics, stale);
+    let mut new = Vec::new();
+    world
+        .query::<(Entity, &RigidBody, &Transform)>()
+        .without::<PhysicsBody>()
+        .for_each(world, |(e, ..)| new.push(e));
+    create_bodies(world, physics, new);
+    let changes = Mutex::new(Vec::new());
+    let (sim, applied) = (&physics.world, &physics.applied);
+    world
+        .query::<(Entity, &PhysicsBody, &RigidBody, &Transform, &Velocity)>()
+        .par_for_each(world, |(e, pb, rb, t, v)| {
+            if let Some(c) = compare(sim, applied, e, pb, rb, t, v) {
+                changes.lock().unwrap().push(c);
+            }
+        });
+    let mut changes = changes.into_inner().unwrap();
+    changes.sort_by_key(|c| c.entity.to_bits());
+    apply_changes(world, physics, changes);
+}
+
+/// Removes the bodies of entities that lost them (despawned, `RigidBody` or `PhysicsBody` removed).
+fn remove_bodies(world: &mut World, physics: &mut Physics, stale: Vec<(Entity, BodyId)>) {
     if stale.is_empty() {
         return;
     }
-    let ids: Vec<BodyId> = stale.iter().map(|&(id, _)| id).collect();
+    let ids: Vec<BodyId> = stale.iter().map(|&(_, id)| id).collect();
     objects::destroy_bodies(physics, &ids);
     objects::prune(world, physics);
-    for (id, e) in stale {
+    for (e, id) in stale {
         if world.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits()) {
             world.remove::<PhysicsBody>(e);
         }
     }
 }
 
-fn create_bodies(world: &mut World, physics: &mut Physics) {
-    let mut new = Vec::new();
-    world
-        .query::<(Entity, &RigidBody, &Transform)>()
-        .without::<PhysicsBody>()
-        .for_each(world, |(e, rb, t)| new.push((e, *rb, *t)));
+/// Creates the bodies of `new` entities (`RigidBody` and `Transform`, no `PhysicsBody`) in one
+/// batch, in entity order so body ids depend only on the order the entities were created.
+fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>) {
     if new.is_empty() {
         return;
     }
+    new.sort_unstable_by_key(|e| e.to_bits());
     let mut created = Vec::with_capacity(new.len());
-    for (e, rb, t) in new {
+    for e in new {
+        let rb = *world.get::<RigidBody>(e).unwrap();
+        let t = *world.get::<Transform>(e).unwrap();
         let v = world.get::<Velocity>(e).copied().unwrap_or_default();
         let settings = creation_settings(&rb, &BodyInputs::new(world, physics), &t, &v, e);
         let id = settings.and_then(|s| physics.world.create_body(&s));
         match id {
             Some(id) => {
-                physics.entities.insert(id, e);
-                physics.applied.insert(id, rb);
+                physics.owners.insert(e, id);
+                physics.set_applied(
+                    id,
+                    Some(Applied {
+                        rigid_body: rb,
+                        pose: pose_of(&t),
+                    }),
+                );
                 created.push(id);
             }
             None => log::warn!(
@@ -1268,44 +1441,60 @@ fn create_bodies(world: &mut World, physics: &mut Physics) {
         .add_bodies_finalize(state, Activation::Activate);
 }
 
-/// Applies `RigidBody`, `Transform` and `Velocity` values that differ from the bodies. The
-/// comparison runs over parallel row ranges; changes are applied in entity order so the result
-/// does not depend on the thread count.
-fn apply_changes(world: &mut World, physics: &mut Physics) {
-    let changes = Mutex::new(Vec::new());
-    let (sim, applied) = (&physics.world, &physics.applied);
-    world
-        .query::<(Entity, &PhysicsBody, &RigidBody, &Transform, &Velocity)>()
-        .par_for_each(world, |(e, pb, rb, t, v)| {
-            let id = body_id(pb.id);
-            let Some(body) = sim.body(id) else { return };
-            let old = applied.get(&id);
-            let rigid_body = (old != Some(rb)).then(|| (*rb, old.copied()));
-            let position = Vec3A::from_array(t.translation);
-            let rotation = Quat::from_array(t.rotation);
-            let pose = (to_vec3a(body.position()) != position || body.rotation() != rotation)
-                .then(|| (to_rvec3(position), rotation.normalize()));
-            let (lin, ang) = (Vec3A::from_array(v.linear), Vec3A::from_array(v.angular));
-            let velocity = (!body.is_static()
-                && (body.linear_velocity() != lin || body.angular_velocity() != ang))
-                .then_some((lin, ang));
-            if pose.is_some() || velocity.is_some() || rigid_body.is_some() {
-                changes.lock().unwrap().push(Change {
-                    entity: e,
-                    id,
-                    pose,
-                    velocity,
-                    rigid_body,
-                });
-            }
-        });
-    let mut changes = changes.into_inner().unwrap();
-    changes.sort_by_key(|c| c.entity.to_bits());
+/// What differs between an entity's `RigidBody`, `Transform` and `Velocity` and its body.
+fn compare(
+    sim: &PhysicsWorld,
+    applied: &[Option<Applied>],
+    e: Entity,
+    pb: &PhysicsBody,
+    rb: &RigidBody,
+    t: &Transform,
+    v: &Velocity,
+) -> Option<Change> {
+    let id = body_id(pb.id);
+    let body = sim.body(id)?;
+    let old = applied
+        .get(id.index() as usize)
+        .and_then(|a| a.as_ref())
+        .map(|a| a.rigid_body);
+    let rigid_body = (old.as_ref() != Some(rb)).then_some((*rb, old));
+    let position = Vec3A::from_array(t.translation);
+    let rotation = Quat::from_array(t.rotation);
+    let pose = (to_vec3a(body.position()) != position || body.rotation() != rotation)
+        .then_some(pose_of(t));
+    let (lin, ang) = (Vec3A::from_array(v.linear), Vec3A::from_array(v.angular));
+    let velocity = (!body.is_static()
+        && (body.linear_velocity() != lin || body.angular_velocity() != ang))
+        .then_some((lin, ang));
+    (pose.is_some() || velocity.is_some() || rigid_body.is_some()).then_some(Change {
+        entity: e,
+        id,
+        pose,
+        velocity,
+        rigid_body,
+    })
+}
+
+/// Applies `changes` (in entity order) to the bodies.
+fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>) {
     let mut rebuild = Vec::new();
     for c in changes {
         if let Some((new, old)) = c.rigid_body {
-            physics.applied.insert(c.id, new);
-            // Unknown (a restored world): the body was made from this component.
+            match physics.applied.get_mut(c.id.index() as usize) {
+                Some(Some(a)) => a.rigid_body = new,
+                // Unknown (a restored world): the body was made from this component.
+                _ => {
+                    let pose = pose_of(world.get::<Transform>(c.entity).unwrap());
+                    physics.owners.insert(c.entity, c.id);
+                    physics.set_applied(
+                        c.id,
+                        Some(Applied {
+                            rigid_body: new,
+                            pose,
+                        }),
+                    );
+                }
+            }
             if let Some(old) = old {
                 let (t, v) = (
                     world.get::<Transform>(c.entity),
@@ -1336,9 +1525,16 @@ fn apply_changes(world: &mut World, physics: &mut Physics) {
                 .world
                 .set_linear_and_angular_velocity(c.id, lin, ang);
         }
-        let Some((position, rotation)) = c.pose else {
+        let Some(pose) = c.pose else {
             continue;
         };
+        if let Some(Some(a)) = physics.applied.get_mut(c.id.index() as usize) {
+            a.pose = pose;
+        }
+        let (position, rotation) = (
+            to_rvec3(Vec3A::from_array(pose.0)),
+            Quat::from_array(pose.1).normalize(),
+        );
         let kinematic = physics
             .world
             .body(c.id)
@@ -1359,10 +1555,10 @@ fn apply_changes(world: &mut World, physics: &mut Physics) {
     let ids: Vec<BodyId> = rebuild.iter().map(|&(_, id)| id).collect();
     objects::destroy_bodies(physics, &ids);
     objects::prune(world, physics);
-    for (e, _) in rebuild {
+    for &(e, _) in &rebuild {
         world.remove::<PhysicsBody>(e);
     }
-    create_bodies(world, physics);
+    create_bodies(world, physics, rebuild.into_iter().map(|(e, _)| e).collect());
 }
 
 fn step(world: &mut World) {
@@ -1373,24 +1569,44 @@ fn step(world: &mut World) {
 }
 
 /// Writes the pose and velocity of every body that is awake or was awake after the last
-/// sync-out into its entity.
+/// sync-out into its entity. A `Transform` that game code moved since sync-in keeps the game's
+/// pose: the next sync-in places the body there. Entities changed since sync-in are kept for the
+/// next sync-in; this system's own writes are not.
 pub fn sync_out(world: &mut World) {
     let Some(mut physics) = world.remove_resource::<Physics>() else {
         return;
     };
+    let (mut changed, mut moved) = (Vec::new(), Vec::new());
+    if !read_logs(world, &mut physics, &mut changed, &mut moved) {
+        physics.cursors = None;
+        moved.clear();
+    }
+    physics.pending.append(&mut changed);
+    // Written, not just stamped: the pose differs from the one the body was synced with.
+    moved.retain(|&e| {
+        let synced = physics.owners.get(&e).and_then(|&id| physics.applied(id));
+        synced
+            .zip(world.get::<Transform>(e))
+            .is_some_and(|(a, t)| a.pose != pose_of(t))
+    });
+    moved.sort_unstable_by_key(|e| e.to_bits());
     let mut ids = std::mem::take(&mut physics.awake);
     ids.extend_from_slice(physics.world.active_bodies());
     ids.sort_unstable();
     ids.dedup();
     for &id in &ids {
         if let Some(e) = physics.entity(id) {
-            physics.write_back(world, e);
+            let pose = moved
+                .binary_search_by_key(&e.to_bits(), |m| m.to_bits())
+                .is_err();
+            physics.copy_out(world, e, pose);
         }
     }
     ids.clear();
     ids.extend_from_slice(physics.world.active_bodies());
     physics.awake = ids;
     objects::sync_out(world, &mut physics);
+    skip_own_writes(world, &mut physics);
     world.insert_resource(physics);
 }
 
