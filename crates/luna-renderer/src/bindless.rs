@@ -316,14 +316,14 @@ impl Bindless {
         })
     }
 
-    /// Puts material texture `view` at the next slot of the material array, which is its
-    /// texture index.
-    pub fn add_material_texture(
+    /// Puts material texture `view` at slot `index` of the material array, its texture index:
+    /// a slot in use or the next one.
+    pub fn set_material_texture(
         &mut self,
         device: &mut Device,
+        index: u32,
         view: TextureViewHandle,
     ) -> Result<()> {
-        let index = self.materials.len() as u32;
         if index >= shaders::MATERIAL_SLOTS {
             return Err(RhiError::Validation(format!(
                 "more than {} material textures",
@@ -340,7 +340,10 @@ impl Bindless {
                 }],
             )?;
         }
-        self.materials.push(view);
+        match self.materials.get_mut(index as usize) {
+            Some(slot) => *slot = view,
+            None => self.materials.push(view),
+        }
         Ok(())
     }
 
