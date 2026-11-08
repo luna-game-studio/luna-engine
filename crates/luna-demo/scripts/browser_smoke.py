@@ -6,7 +6,8 @@ localhost port, starts the bridge, opens the page in headless Chrome through `ag
 (hardware Vulkan, not SwiftShader), then speaks MCP over the bridge's stdio: waits for frames on
 the WebGPU backend, drops a box with `physics.create_body` and follows it down with
 `physics.raycast`, reads `physics.stats` and `render.stats`, renames the page with
-`platform.set_title`, saves a browser screenshot (into `target/browser-smoke/`) and a second one
+`platform.set_title`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
+forwarded key, the CSS cursor), saves a browser screenshot (into `target/browser-smoke/`) and a second one
 with `physics.debug_draw` on, then opens the
 page again with a WebGPU adapter request that never finishes and waits for `render.stats` to report
 that the renderer gave up on the device while physics keeps stepping. Fails unless all of that
