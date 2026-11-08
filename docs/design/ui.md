@@ -78,12 +78,13 @@ Shared hot spots: `kinds.rs` and `caps/mod.rs` (one line per family), `crates/lu
 ### 2.1 Rules
 
 - Every UI node is an entity with `UiNode`. Roots (screen, embedded window, offscreen target, world panel) also have `UiRoot`.
-- Components follow the ECS rules (POD, reflected, `luna_ui::<Type>`). A component that is absent means its defaults (`UiTransform` absent = identity, `UiModulate` absent = white), which keeps archetypes small.
-- Strings, arrays and documents are Blobs on the node (§2.4). References are `entity` fields (`0` = none); Godot `NodePath`s become entities.
+- Components follow the ECS rules (POD, reflected, named `luna-ui::<Type>` after the crate like every `component!`; capabilities take the short name `UiPlace`). Fields are ordered for alignment (entity fields first). A component that is absent means its defaults (`UiTransform` absent = identity, `UiModulate` absent = white), which keeps archetypes small.
+- Strings, arrays and documents are Blobs on the node (§2.4). References are `Option<Entity>` fields, reflected as `entity` (`0` = none; a zeroed column reads as none); Godot `NodePath`s become entities.
 - Interned names (theme types, variations, theme items, kinds, actions, event kinds, part names) are `u32` ids from the `UiNames` World resource; capabilities and C show them as strings. Ids are stable while the World lives.
 - Colours are `[f32; 4]` in the UI colour space (sRGB-encoded, straight alpha), exactly Godot's `Color` values; values above 1 are allowed (overbright modulate).
 - A freshly spawned kind has Godot's defaults (the INV coverage block of the class).
-- Settings that Godot keeps in project settings or the root Viewport live in the `UiSettings` component on the singleton entity `luna_ui.settings`: `tooltip_delay` 0.5 s, `tooltip_offset` (10, 10), `drag_threshold` 10, `theme_scale` 1.0, `snap_controls_to_pixels` true, `show_focus_on_pointer` (never / text input (default) / always), `project_theme: entity`, `default_font: entity`, `locale: u32`, `root_layout_direction`, `emulate_mouse_from_touch` true, `emulate_touch_from_mouse` false.
+- Settings that Godot keeps in project settings or the root Viewport live in the `UiSettings` component on one entity that `luna.ui` spawns at load (`luna_ui::settings_entity`): `tooltip_delay` 0.5 s, `tooltip_offset` (10, 10), `drag_threshold` 10, `theme_scale` 1.0, `snap_controls_to_pixels` true, `show_focus_on_pointer` (never / text input (default) / always), `project_theme: entity`, `default_font: entity`, `locale: u32`, `root_layout_direction`, `emulate_mouse_from_touch` true, `emulate_touch_from_mouse` false. `locale` defaults to `en`; `root_layout_direction` takes the `layout_dir` values (locale (default), ltr, rtl).
+- `luna.ui` also spawns a screen root at load when there is none (`luna_ui::screen_root`; a fresh App's entity 0). `luna::step` writes the main window's logical size and scale factor into every screen root (`luna_ui::set_screen_size`).
 
 ### 2.2 Core components
 
@@ -114,9 +115,9 @@ Written by `luna.ui` (outputs; users read them, writes are overwritten):
 | `UiGlobal` | `xform: [f32; 6]` (root-space affine), `clip: u32`, `modulate: [f32; 4]` (accumulated), `z: i32`, `flags: u32` (`VISIBLE_IN_TREE`, `RTL`, `DISABLED`) |
 | `UiState` | `flags: u32` (`HOVERED`, `HOVERED_SELF`, `PRESSED`, `FOCUSED`, `FOCUS_VISIBLE`, `DRAG_OVER`) |
 
-`ui::set_position / set_size / set_rect / set_anchors_preset / set_offsets_preset` rewrite `UiPlace` exactly as Godot's setters (presets, preset modes, keep-offset rules) do (INV §2.2, U1).
+`luna_ui::{set_anchor, set_position, set_size, set_rect, set_anchors_preset, set_offsets_preset, set_anchors_and_offsets_preset, set_grow_direction_preset}` rewrite `UiPlace` exactly as Godot's setters (presets, preset modes, keep-offset and push-opposite rules, C++ defaults) do (INV §2.2, U1). They return `Err` for a non-node or a non-finite size. They compute the node's current rect by placing its ancestor chain, so they see their own effect before the next layout. `set_offsets_preset` takes the node's own (content) minimum as zero until measure exists (U2).
 
-**Tree edits.** Rust uses `luna_ui::tree::{attach, detach, move_before, despawn_recursive}`, which maintain all five links. C, hot modules and MCP insert request components (`UiAttach { parent, before }`, `UiDetach`, `UiDespawn`, `UiSpawnKind { kind, parent, before }`), applied by `ui.requests` at the start of `PreUpdate` and `PostUpdate` in entity-command order. A raw `despawn` of a node is repaired by `ui.tree`: siblings relinked and the node's children despawned (Godot frees children with their parent). Child order is sibling order; Godot's `move_child` is `move_before`.
+**Tree edits.** Rust uses `luna_ui::tree::{attach, detach, move_before, despawn_recursive}`, which maintain all five links. C, hot modules and MCP insert request components (`UiAttach { parent, before }`, `UiDetach`, `UiDespawn`, `UiSpawnKind { kind, parent, before }`), applied by the system `luna.ui.requests` at the start of `PreUpdate` and `PostUpdate` in insertion order (component change ticks); a failing request is logged and dropped. A raw `despawn` of a node is repaired by `luna.ui.tree`, which runs just before: the node's children are despawned with their subtrees (Godot frees children with their parent) and its siblings relinked in their previous order, bridged by each node's last seen links (module memory; a node attached and despawned within one stage is bridged through its neighbour's `prev_sibling`, and any child the chain misses goes last). Child order is sibling order; Godot's `move_child` is `move_before`.
 
 ### 2.3 Capability components (by family)
 
@@ -170,7 +171,7 @@ Each family's ticket fixes the field list from the INV coverage block of its cla
 
 - `UiKinds` (resource, filled by `luna.ui` at load and by widget modules) maps a kind name to: theme type chain (`["Button", "BaseButton", "Control"]`: Godot's type names are kept as theme type names so Godot themes and the default theme table map one to one), default bundle (component values), parts to spawn (internal children with `UiPart`), default accessibility role.
 - A kind's behaviour is the systems of its components, registered once per family. A new kind made from existing components needs no code.
-- Spawning: Rust `luna_ui::spawn(world, "button", parent).text("OK").id()`; capability `ui.spawn { kind, parent, props, text }`; C `luna_ui_spawn`; hot modules insert `UiSpawnKind`. All produce the same bundle.
+- Spawning: Rust `luna_ui::spawn(world, "control", Some(parent)) -> Result<Entity, String>` (a builder with `.text` comes with blobs) and `luna_ui::spawn_root(world, kind, size)`; `luna_ui::KINDS` lists the kinds (U1: `control`); capability `ui.spawn { kind, parent, props, text }`; C `luna_ui_spawn`; hot modules insert `UiSpawnKind`. All produce the same bundle.
 - `UiBase` = `UiNode, UiPlace, UiCanvas, UiMouse, UiFocus, UiStyle, UiKind` (+ outputs `UiMeasure, UiRect, UiGlobal, UiState` inserted by `luna.ui`).
 
 ### 2.6 Godot class → luna mapping
@@ -218,7 +219,7 @@ Every class of INV §1 maps to a kind (bundle beyond `UiBase`), the systems that
 
 ### 3.1 Placement
 
-A node whose parent has no arranger (or which is `TOP_LEVEL`) gets its rect from `UiPlace` and the parent rect, Godot's pure function (INV §2.2, X2): `edge = offset + anchor × parent_size` per side; below the combined minimum the grow direction (begin, end, both) decides which edge moves; the maximum is applied after the minimum and wins; offsets are stored mirrored under RTL so rects are physical; rotation, scale, pivot and offset transform never affect layout. Children of an arranger get the rect the arranger computes; their `UiPlace` offsets are not rewritten (Godot rewrites them; luna keeps inputs and outputs apart so layout never writes its own inputs).
+A node whose parent has no arranger (or which is `TOP_LEVEL`) gets its rect from `UiPlace` and the parent rect, Godot's pure function (INV §2.2, X2): `edge = offset + anchor × parent_size` per side; below the combined minimum the grow direction (begin, end, both) decides which edge moves; the maximum is applied after the minimum and wins; offsets are stored mirrored under RTL so rects are physical; rotation, scale, pivot and offset transform never affect layout. U1 as built: the system `luna.ui.layout` (`PostUpdate`) places every node of every root each frame from per-root pre-orders (rebuilt when `UiNode` or `UiRoot` changes), with the custom minimum as the combined minimum, and writes `UiMeasure { min, desired: min, max }`; U2 replaces it with the passes below. Roots are `UiRoot` nodes without a parent; their rect is `(0, UiRoot.size)`. Children of an arranger get the rect the arranger computes; their `UiPlace` offsets are not rewritten (Godot rewrites them; luna keeps inputs and outputs apart so layout never writes its own inputs).
 
 Fitting a child into an arranger's slot is Godot's `fit_child_in_rect` (INV §3.0): FILL takes the slot; otherwise `max(min(desired, slot), min)` clamped to max, aligned begin / center (floored) / end, horizontally RTL-aware.
 
@@ -271,7 +272,7 @@ A text-bearing kind's measure function calls `luna_text::Paragraph::layout(width
 
 ### 3.7 Pixel snapping, transforms, RTL
 
-Layout values are `f32` logical units; arrangers do their own integer arithmetic where Godot does. With `snap_controls_to_pixels` (default on) global positions are rounded to physical pixels when building draw data and hit-testing, never in the stored rects. RTL is resolved per node (`layout_dir`: inherited, locale, ltr, rtl) into `UiGlobal.flags RTL`.
+Layout values are `f32` logical units; arrangers do their own integer arithmetic where Godot does. With `snap_controls_to_pixels` (default on) global positions are rounded to physical pixels when building draw data and hit-testing, never in the stored rects. RTL is resolved per node (`layout_dir`: inherited, locale, ltr, rtl) into `UiGlobal.flags RTL`; a locale is right to left when its language is ar, dv, he, fa, ff, ku or ur (Godot's list). `UiGlobal.xform` is Godot's global transform (position, then rotation and scale about the pivot, then an offset transform that is not `visual_only`), so it is what hit testing uses; visual-only offset transforms and pixel snapping are applied when drawing (U3). `UiGlobal` also accumulates `modulate` and relative `z`; `clip` stays 0 until U3.
 
 ## 4. Events
 
@@ -374,12 +375,12 @@ Payload notation: `item`, `other`, `i0`, `i1`, `f0..f3`, `text` (payload). Prog.
 | Stage | Systems (in order) |
 |---|---|
 | `First` | game systems that must see input before the UI (Godot `_input`) mark events handled |
-| `PreUpdate` | `ui.requests`, `ui.route` (all queued input of the frame, in order), `ui.timers` (tooltip delay, submenu open / close, kinetic scroll, key repeat of spin arrows, caret blink) |
+| `PreUpdate` | `ui.tree`, `ui.requests`, `ui.route` (all queued input of the frame, in order), `ui.timers` (tooltip delay, submenu open / close, kinetic scroll, key repeat of spin arrows, caret blink) |
 | `Update` | game; reads `ui.*` events and unhandled input (Godot `unhandled_input`, `unhandled_key_input`) |
-| `PostUpdate` | `ui.requests`, `ui.tree`, `ui.style`, `ui.layout`, `ui.overlay` (popup placement, stacking, content scale), `ui.flush_events`, `ui.a11y`, `ui.paint`, `ui.upload` |
+| `PostUpdate` | `ui.tree`, `ui.requests`, `ui.style`, `ui.layout`, `ui.overlay` (popup placement, stacking, content scale), `ui.flush_events`, `ui.a11y`, `ui.paint`, `ui.upload` |
 | `Render` | renderer records the `ui` passes from `RenderUi` |
 
-Routing in `PreUpdate` hit-tests against last frame's layout, which is what the user saw.
+Systems are registered as `luna.ui.<name>` (`luna.ui.tree`). Routing in `PreUpdate` hit-tests against last frame's layout, which is what the user saw.
 
 ### 5.2 Input queue and stages
 
@@ -568,7 +569,7 @@ Ids follow `docs/design/mcp.md` (`ui.<verb>` or `ui.<group>.<verb>`); keywords i
 
 | Id | Effects | Purpose |
 |---|---|---|
-| `ui.tree` | read-only | subtree of a root or node (paged): entity, kind, name, role, text, rect, visible, state, children |
+| `ui.tree` | read-only | subtree of a root or node (paged, flat pre-order): entity, kind, depth, parent, rect, visible, child count (U1); name, role, text and state join with their tickets |
 | `ui.find` | read-only | nodes by `name`, text substring, kind, role, or under a root; returns entities and rects |
 | `ui.get`, `ui.set` | read-only, mutating | a node's components and blobs as JSON (reflection; blobs as strings or arrays) |
 | `ui.spawn`, `ui.despawn`, `ui.reparent` | mutating, destructive, mutating | build and edit trees by kind |
@@ -587,7 +588,7 @@ Ids follow `docs/design/mcp.md` (`ui.<verb>` or `ui.<group>.<verb>`); keywords i
 ### 11.2 C API
 
 - Generic: `luna_blob_get`, `luna_blob_set`, `luna_blob_len`, `luna_events_channel`, `luna_events_describe`, `luna_events_read`, `luna_events_send`.
-- UI: `luna_ui_add_module`, `luna_ui_spawn(app, kind, kind_len, parent, props_json, len, *out)`, `luna_ui_despawn`, `luna_ui_attach(app, node, parent, before)`, `luna_ui_detach`, `luna_ui_text_get`, `luna_ui_text_set`, `luna_ui_find(app, query_json, len, LunaBuf *out)`, `luna_ui_input(app, const LunaUiInput*)`, `luna_ui_focus_get`, `luna_ui_focus_set`, `luna_ui_rect(app, e, LunaUiRect*)`, `luna_ui_press`, `luna_ui_set_value`, `luna_ui_set_value_silent`; `LunaUiEvent` matches the event record. Widget families add `luna_ui_<family>_*` functions for their hot paths; everything else goes through `luna_capability_invoke`.
+- UI: `luna_ui_add_module`, `luna_ui_spawn(app, kind, kind_len, parent, props_json, len, *out)` (parent 0 = screen root), `luna_ui_despawn`, `luna_ui_attach(app, node, parent, before)`, `luna_ui_detach`, `luna_ui_text_get`, `luna_ui_text_set`, `luna_ui_find(app, query_json, len, LunaBuf *out)`, `luna_ui_input(app, const LunaUiInput*)`, `luna_ui_focus_get`, `luna_ui_focus_set`, `luna_ui_rect(app, e, LunaUiRect*)` (`position`, `size` in the parent, root-space `xform`), `luna_ui_press`, `luna_ui_set_value`, `luna_ui_set_value_silent`; `LunaUiEvent` matches the event record. Widget families add `luna_ui_<family>_*` functions for their hot paths; everything else goes through `luna_capability_invoke`.
 
 ### 11.3 Hot modules and scripts
 

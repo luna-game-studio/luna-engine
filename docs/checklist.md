@@ -153,7 +153,7 @@
 - [~] U0 平台服务：剪贴板、IME 与网页文本桥、光标、虚拟键盘、手柄、输入动作与 `ui_*` 表 — #62
 - [ ] U2a ECS 的 Blob 与事件通道（host 函数、C 接口、`ecs.events`）
 - [ ] U3a RHI 混合模式与纹理拷贝；帧输出改为编码的 `Rgba8Unorm`
-- [ ] U1 `luna-ui` crate、UI 树与矩形模型（锚点、偏移、grow、最小/最大尺寸、RTL）
+- [x] U1 `luna-ui` crate、UI 树与矩形模型（锚点、偏移、grow、最小/最大尺寸、RTL）— #66
 - [ ] U6 文本 I：`luna-text`、字体加载与回退、整形
 - [ ] U2 布局两遍（按层并行、增量）与 UI 事件模型（两级、程序化规则、重入规则）
 - [ ] U3 UI 图元池、绘制顺序与批次、`ui` 渲染 pass（portable 与 bindless）
