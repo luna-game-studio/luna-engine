@@ -175,6 +175,9 @@ struct SavedChannel<'a> {
     events: Vec<(u64, bool, &'a [u8], &'a [u8])>,
 }
 
+/// Blob index into `Saved::blob_names` and bytes.
+type HeldBlobs<'a> = Vec<(u32, &'a [u8])>;
+
 struct Saved<'a> {
     descs: Vec<ComponentDesc>,
     symbols: Vec<&'a str>,
@@ -185,7 +188,7 @@ struct Saved<'a> {
     fresh: u32,
     tables: Vec<SavedTable<'a>>,
     blob_names: Vec<&'a str>,
-    blobs: Vec<(Entity, Vec<(u32, &'a [u8])>)>,
+    blobs: Vec<(Entity, HeldBlobs<'a>)>,
     channels: Option<Vec<SavedChannel<'a>>>,
 }
 
