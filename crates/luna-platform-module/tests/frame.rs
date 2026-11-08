@@ -1,9 +1,14 @@
 use std::time::Duration;
 
 use luna_app::App;
-use luna_ecs::{FixedTime, Stage};
-use luna_platform::{Input, Instant, KeyCode, Time};
-use luna_platform_module::{PlatformFrame, PlatformModule};
+use luna_ecs::{Component, Entity, FIXED_ANCHOR, FixedTime, QueryState, Stage, SystemDesc};
+use luna_platform::{
+    GamepadButton, InputEvent, Instant, KeyCode, KeyInput, MouseButton, Time, parse_key,
+};
+use luna_platform_module::{
+    Action, ActionSet, GamepadState, INPUT_KEY, INPUT_PRESSED, INPUT_TEXT, KeyboardState, PLATFORM,
+    PlatformFrame, PlatformModule, PointerState, StepInput, action, key_held,
+};
 
 fn app() -> App {
     let mut app = App::new();
@@ -18,24 +23,38 @@ fn ticked(ms: u64) -> Time {
     time
 }
 
-#[test]
-fn a_handed_frame_publishes_input_and_time_and_writes_the_frame_clock() {
-    let mut app = app();
-    let mut input = Input::default();
-    input.keys.press(KeyCode::KeyW);
+fn key(code: KeyCode, name: &str, pressed: bool) -> InputEvent {
+    InputEvent::Key(KeyInput {
+        code: Some(code),
+        key: parse_key(name).unwrap(),
+        text: None,
+        pressed,
+        repeat: false,
+        modifiers: Default::default(),
+    })
+}
+
+/// Hands one frame of `ms` milliseconds with `events` and runs it.
+fn frame(app: &mut App, events: Vec<InputEvent>, ms: u64) {
     app.world.insert_resource(PlatformFrame {
-        input: Some(input),
-        time: ticked(20),
+        events,
+        time: ticked(ms),
     });
     app.update();
-    assert!(
-        app.world
-            .resource::<Input>()
-            .unwrap()
-            .keys
-            .pressed(KeyCode::KeyW)
-    );
-    assert_eq!(app.world.resource::<Time>().unwrap().frame, 1);
+}
+
+fn single<T: luna_ecs::Component>(app: &App) -> T {
+    let platform = app.world.find_singleton(PLATFORM).unwrap();
+    *app.world.get::<T>(platform).unwrap()
+}
+
+#[test]
+fn a_handed_frame_publishes_held_keys_and_writes_the_frame_clock() {
+    let mut app = app();
+    frame(&mut app, vec![key(KeyCode::KeyW, "w", true)], 20);
+    assert!(key_held(&app.world, KeyCode::KeyW));
+    assert!(!key_held(&app.world, KeyCode::KeyS));
+    assert_eq!(single::<KeyboardState>(&app).count, 1);
     let core = app.world.find_singleton(luna_app::CORE).unwrap();
     let clock = *app.world.get::<luna_ecs::Time>(core).unwrap();
     assert_eq!((clock.delta, clock.frame), (0.02, 1));
@@ -44,50 +63,252 @@ fn a_handed_frame_publishes_input_and_time_and_writes_the_frame_clock() {
 #[test]
 fn the_frame_clock_drives_the_fixed_steps() {
     let mut app = app();
-    app.world.insert_resource(PlatformFrame {
-        input: None,
-        time: ticked(50),
-    });
     app.with_module("luna.platform", |ctx| {
         ctx.add_system(Stage::Fixed, "luna.platform.test_fixed", |_| {});
     })
     .unwrap();
-    app.update();
+    frame(&mut app, vec![], 50);
     let core = app.world.find_singleton(luna_app::CORE).unwrap();
     let fixed = app.world.get::<FixedTime>(core).unwrap();
     assert_eq!(fixed.step, 3, "50 ms holds three 1/60 s steps");
 }
 
 #[test]
-fn without_a_handed_input_the_last_one_carries_over_with_held_keys() {
+fn held_keys_stay_held_in_frames_without_events() {
     let mut app = app();
-    let mut input = Input::default();
-    input.keys.press(KeyCode::KeyW);
-    let time = ticked(16);
-    app.world.insert_resource(PlatformFrame {
-        input: Some(input),
-        time,
+    frame(&mut app, vec![key(KeyCode::KeyW, "w", true)], 16);
+    frame(&mut app, vec![], 16);
+    assert!(key_held(&app.world, KeyCode::KeyW));
+    frame(&mut app, vec![key(KeyCode::KeyW, "w", false)], 16);
+    assert!(!key_held(&app.world, KeyCode::KeyW));
+}
+
+#[test]
+fn the_pointer_singleton_has_position_movement_buttons_and_wheel() {
+    let mut app = app();
+    frame(
+        &mut app,
+        vec![
+            InputEvent::PointerMoved { x: 10.0, y: 20.0 },
+            InputEvent::MouseButton {
+                button: MouseButton::Right,
+                pressed: true,
+            },
+        ],
+        16,
+    );
+    let p = single::<PointerState>(&app);
+    assert_eq!((p.x, p.y, p.dx, p.dy, p.inside), (10.0, 20.0, 0.0, 0.0, 1));
+    assert_eq!(p.buttons, 2, "the right button is bit 1");
+    frame(
+        &mut app,
+        vec![
+            InputEvent::PointerMoved { x: 14.0, y: 17.0 },
+            InputEvent::Wheel { x: 0.0, y: 2.0 },
+        ],
+        16,
+    );
+    let p = single::<PointerState>(&app);
+    assert_eq!((p.dx, p.dy, p.wheel_y, p.buttons), (4.0, -3.0, 2.0, 2));
+    frame(&mut app, vec![], 16);
+    let p = single::<PointerState>(&app);
+    assert_eq!((p.dx, p.dy, p.wheel_y), (0.0, 0.0, 0.0), "a still frame");
+    frame(&mut app, vec![InputEvent::PointerLeft], 16);
+    assert_eq!(single::<PointerState>(&app).inside, 0);
+}
+
+#[test]
+fn the_gamepad_singleton_has_buttons_and_axes_per_pad() {
+    let mut app = app();
+    frame(
+        &mut app,
+        vec![
+            InputEvent::GamepadButton {
+                gamepad: 1,
+                button: GamepadButton::East,
+                pressed: true,
+            },
+            InputEvent::GamepadAxis {
+                gamepad: 1,
+                axis: luna_platform::GamepadAxis::LeftY,
+                value: -0.5,
+            },
+        ],
+        16,
+    );
+    let g = single::<GamepadState>(&app);
+    assert_eq!(g.connected, 0b10);
+    assert_eq!(g.buttons[1], 1 << GamepadButton::East as u32);
+    assert_eq!(g.axes[6 + 1], -0.5, "pad 1's left_y");
+}
+
+#[test]
+fn handed_events_land_in_the_input_event_channel_with_text_payloads() {
+    let mut app = app();
+    let typed = InputEvent::Key(KeyInput {
+        text: Some("q".into()),
+        ..match key(KeyCode::KeyQ, "q", true) {
+            InputEvent::Key(k) => k,
+            _ => unreachable!(),
+        }
     });
-    app.update();
+    let channel = app
+        .world
+        .channel_id(luna_platform_module::InputEvent::NAME)
+        .unwrap();
+    let mut cursor = app.world.channel_cursor(channel);
+    let text = InputEvent::Text { text: "q".into() };
+    frame(&mut app, vec![typed, text], 16);
+    let got: Vec<_> = app
+        .world
+        .read_events(&mut cursor)
+        .unwrap()
+        .map(|e| {
+            let r = luna_platform_module::InputEvent::from_bytes(e.record);
+            (r, String::from_utf8(e.payload.to_vec()).unwrap())
+        })
+        .collect();
+    assert_eq!(got.len(), 2, "the key and the text it typed");
+    let (k, text) = &got[0];
+    assert_eq!(k.kind, INPUT_KEY);
+    assert_eq!(
+        app.world.symbol_name(luna_ecs::Symbol(k.code)),
+        Some("KeyQ")
+    );
+    assert_eq!(app.world.symbol_name(luna_ecs::Symbol(k.key)), Some("q"));
+    assert_ne!(k.flags & INPUT_PRESSED, 0);
+    assert_eq!(text, "q");
+    assert_eq!((got[1].0.kind, got[1].1.as_str()), (INPUT_TEXT, "q"));
+}
+
+fn state(app: &mut App, name: &str) -> Action {
+    let e = action(&mut app.world, name).unwrap();
+    *app.world.get::<Action>(e).unwrap()
+}
+
+#[test]
+fn the_ui_and_gameplay_action_sets_are_entities_with_their_actions_as_children() {
+    let mut app = app();
+    let mut sets = Vec::new();
     app.world
-        .insert_resource(PlatformFrame { input: None, time });
-    app.update();
-    let input = app.world.resource::<Input>().unwrap();
-    assert!(input.keys.pressed(KeyCode::KeyW));
-    assert!(!input.keys.just_pressed(KeyCode::KeyW), "a new frame began");
+        .query::<(Entity, &ActionSet)>()
+        .for_each(&mut app.world, |(e, s)| sets.push((e, *s)));
+    let names: Vec<_> = sets
+        .iter()
+        .map(|(_, s)| app.world.symbol_name(luna_ecs::Symbol(s.name)).unwrap())
+        .collect();
+    assert_eq!(names, ["ui", "gameplay"]);
+    let jump = action(&mut app.world, "jump").unwrap();
+    assert_eq!(app.world.parent(jump), Some(sets[1].0));
+    let accept = action(&mut app.world, "ui_accept").unwrap();
+    assert_eq!(app.world.parent(accept), Some(sets[0].0));
+    let blob = app.world.blob_id(luna_platform_module::BINDINGS).unwrap();
+    assert_eq!(
+        app.world.blob(jump, blob).unwrap(),
+        b"code:Space\npad:south"
+    );
+}
+
+#[test]
+fn actions_count_presses_and_releases_and_follow_their_bindings_blob() {
+    let mut app = app();
+    frame(&mut app, vec![key(KeyCode::Space, "Space", true)], 16);
+    let jump = state(&mut app, "jump");
+    assert_eq!((jump.pressed, jump.just_pressed, jump.presses), (1, 1, 1));
+    frame(&mut app, vec![key(KeyCode::Space, "Space", false)], 16);
+    let jump = state(&mut app, "jump");
+    assert_eq!((jump.pressed, jump.just_released, jump.releases), (0, 1, 1));
+
+    let e = action(&mut app.world, "jump").unwrap();
+    let blob = app.world.blob_id(luna_platform_module::BINDINGS).unwrap();
+    app.world.set_blob(e, blob, &b"code:KeyJ"[..]);
+    frame(&mut app, vec![key(KeyCode::Space, "Space", true)], 16);
+    assert_eq!(
+        state(&mut app, "jump").pressed,
+        0,
+        "Space is no longer bound"
+    );
+    frame(&mut app, vec![key(KeyCode::KeyJ, "j", true)], 16);
+    assert_eq!(state(&mut app, "jump").presses, 2);
+}
+
+#[test]
+fn a_disabled_action_set_presses_none_of_its_actions() {
+    let mut app = app();
+    let mut gameplay = None;
+    app.world
+        .query::<(Entity, &ActionSet)>()
+        .for_each(&mut app.world, |(e, s)| gameplay = Some((e, *s)));
+    let (e, set) = gameplay.unwrap();
+    app.world.insert(e, (ActionSet { enabled: 0, ..set },));
+    frame(&mut app, vec![key(KeyCode::Space, "Space", true)], 16);
+    assert_eq!(state(&mut app, "jump").pressed, 0);
+    assert_eq!(
+        state(&mut app, "ui_accept").pressed,
+        1,
+        "the ui set still runs"
+    );
+}
+
+/// The `StepInput` of `jump` seen by a gameplay system in each fixed step.
+fn record_jump_steps(app: &mut App) -> std::sync::Arc<std::sync::Mutex<Vec<StepInput>>> {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let jump = app.world.intern("jump");
+    app.with_module("luna.platform", move |ctx| {
+        let desc = SystemDesc {
+            after: vec![FIXED_ANCHOR.into()],
+            ..SystemDesc::new("luna.platform.test_gameplay", Stage::Fixed)
+        };
+        ctx.system(desc, move |w, q: &mut QueryState<(&Action, &StepInput)>| {
+            q.for_each_sys(w, |(a, s)| {
+                if a.name == jump.0 {
+                    log.lock().unwrap().push(*s);
+                }
+            });
+        })
+        .unwrap();
+    })
+    .unwrap();
+    seen
+}
+
+#[test]
+fn a_tap_is_one_press_in_the_first_of_two_fixed_steps_in_its_frame() {
+    let mut app = app();
+    let seen = record_jump_steps(&mut app);
+    let tap = vec![
+        key(KeyCode::Space, "Space", true),
+        key(KeyCode::Space, "Space", false),
+    ];
+    frame(&mut app, tap, 34);
+    let steps: Vec<_> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| (s.presses, s.releases))
+        .collect();
+    assert_eq!(steps, [(1, 1), (0, 0)]);
+}
+
+#[test]
+fn a_press_in_a_frame_without_a_fixed_step_reaches_the_next_step() {
+    let mut app = app();
+    let seen = record_jump_steps(&mut app);
+    frame(&mut app, vec![key(KeyCode::Space, "Space", true)], 5);
+    assert!(seen.lock().unwrap().is_empty(), "5 ms holds no step");
+    frame(&mut app, vec![], 16);
+    let steps = seen.lock().unwrap().clone();
+    assert_eq!(steps.len(), 1);
+    assert_eq!((steps[0].presses, steps[0].pressed), (1, 1));
 }
 
 #[test]
 fn a_disabled_platform_module_publishes_no_input() {
     let mut app = app();
     app.disable_module("luna.platform").unwrap();
-    let mut input = Input::default();
-    input.keys.press(KeyCode::KeyW);
-    app.world.insert_resource(PlatformFrame {
-        input: Some(input),
-        time: ticked(16),
-    });
-    app.update();
-    assert!(app.world.resource::<Input>().is_none());
+    frame(&mut app, vec![key(KeyCode::KeyW, "w", true)], 16);
+    let platform = app.world.find_singleton(PLATFORM).unwrap();
+    assert!(app.world.get::<KeyboardState>(platform).is_none());
     assert!(app.world.resource::<Time>().is_none());
 }

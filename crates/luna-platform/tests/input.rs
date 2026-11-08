@@ -145,3 +145,41 @@ mod events {
         assert!(!input.mouse_buttons.just_pressed(MouseButton::Left));
     }
 }
+
+#[test]
+fn recording_the_events_of_another_input_gives_its_state_and_events() {
+    use luna_platform::{Input, InputEvent, KeyInput, TouchPhase};
+    let typed = InputEvent::Key(KeyInput {
+        code: Some(KeyCode::KeyA),
+        key: luna_platform::parse_key("a").unwrap(),
+        text: Some("a".into()),
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    });
+    let touch = |id, phase, x| InputEvent::Touch {
+        id,
+        phase,
+        x,
+        y: 0.0,
+    };
+    let mut source = Input::default();
+    for e in [
+        typed,
+        touch(1, TouchPhase::Started, 0.0),
+        touch(2, TouchPhase::Started, 10.0),
+        touch(2, TouchPhase::Moved, 20.0),
+    ] {
+        source.apply(e);
+    }
+    let mut copy = Input::default();
+    for e in source.events.clone() {
+        copy.record(e);
+    }
+    assert_eq!(
+        copy.events, source.events,
+        "derived events are not derived twice"
+    );
+    assert!(copy.keys.pressed(KeyCode::KeyA));
+    assert_eq!(copy.touches, source.touches);
+}
