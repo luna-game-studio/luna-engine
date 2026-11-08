@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
@@ -88,6 +89,48 @@ pub struct CursorImage {
     pub hotspot: (u16, u16),
 }
 
+impl CursorImage {
+    fn check(&self) -> Result<(), String> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        if w == 0 || h == 0 || self.rgba.len() != w * h * 4 {
+            return Err(format!(
+                "a {w}x{h} cursor needs {} RGBA bytes, got {}",
+                w * h * 4,
+                self.rgba.len()
+            ));
+        }
+        if self.hotspot.0 >= self.width || self.hotspot.1 >= self.height {
+            return Err(format!("hotspot {:?} is outside the cursor", self.hotspot));
+        }
+        Ok(())
+    }
+}
+
+/// An RGBA8 picture, rows top to bottom, as the clipboard holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RgbaImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl RgbaImage {
+    fn check(&self) -> Result<(), String> {
+        let len = (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|n| n.checked_mul(4));
+        if self.width == 0 || self.height == 0 || len != Some(self.rgba.len()) {
+            return Err(format!(
+                "a {}x{} image needs width * height * 4 RGBA bytes, got {}",
+                self.width,
+                self.height,
+                self.rgba.len()
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cursor {
@@ -156,6 +199,44 @@ pub enum ImeRequest {
     Disable,
 }
 
+/// The text around the caret of the focused text field, so the IME can base suggestions and
+/// corrections on it. `cursor` and `anchor` are byte offsets in `text` (the selection runs between
+/// them; equal for a caret). Shaped like winit 0.31's `ImeSurroundingText`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImeSurrounding {
+    pub text: String,
+    pub cursor: usize,
+    pub anchor: usize,
+}
+
+impl ImeSurrounding {
+    /// The most text an IME takes (the Wayland protocol's limit).
+    pub const MAX_TEXT_BYTES: usize = 4000;
+
+    fn check(&self) -> Result<(), String> {
+        if self.text.len() > Self::MAX_TEXT_BYTES {
+            return Err(format!(
+                "surrounding text has {} bytes, at most {} fit",
+                self.text.len(),
+                Self::MAX_TEXT_BYTES
+            ));
+        }
+        for (name, at) in [("cursor", self.cursor), ("anchor", self.anchor)] {
+            if !self.text.is_char_boundary(at) {
+                return Err(format!(
+                    "{name} {at} is not a character boundary in the text"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The selected byte range, start first.
+    pub fn selection(&self) -> (usize, usize) {
+        (self.cursor.min(self.anchor), self.cursor.max(self.anchor))
+    }
+}
+
 /// Text input of the focused text field while the IME is enabled.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ImeState {
@@ -163,8 +244,8 @@ pub struct ImeState {
     pub area: ImeArea,
 }
 
-/// The services the OS or browser gives a UI: clipboard, cursor, IME and virtual keyboard,
-/// plus a queue of input to inject. `Services::default()` keeps everything in memory (the
+/// The services the OS or browser gives a UI: clipboard (text and pictures), cursor, IME and
+/// virtual keyboard, opening URIs and dropped files, plus a queue of input to inject. `Services::default()` keeps everything in memory (the
 /// headless mock); the platform loop hands out one backed by the OS. Clones share state.
 #[derive(Clone, Default)]
 pub struct Services(Arc<Mutex<State>>);
@@ -176,26 +257,63 @@ impl std::fmt::Debug for Services {
 }
 
 struct State {
+    /// Backed by the OS or browser rather than only memory.
+    system: bool,
     clipboard: String,
+    image: Option<RgbaImage>,
     primary: String,
     #[cfg(not(target_arch = "wasm32"))]
     os: Option<arboard::Clipboard>,
-    #[cfg(target_arch = "wasm32")]
-    os: bool,
+    /// Text clipboard and primary selection through the window's own Wayland connection, for
+    /// compositors without a data-control protocol (GNOME), where arboard cannot reach them.
+    #[cfg(target_os = "linux")]
+    wayland: Option<smithay_clipboard::Clipboard>,
     cursor: Cursor,
+    cursor_images: HashMap<CursorShape, CursorImage>,
+    copy_text: Option<String>,
+    /// Text a browser `copy` event already put on the clipboard; the write that follows skips it.
+    #[cfg(target_arch = "wasm32")]
+    event_copied: Option<String>,
+    opened: Vec<String>,
+    dropped: Vec<(String, Vec<u8>)>,
     ime: Option<ImeState>,
+    surrounding: Option<ImeSurrounding>,
     keyboard: Option<TextPurpose>,
     queue: Vec<InputEvent>,
+}
+
+impl State {
+    fn shown_cursor(&self) -> Cursor {
+        match &self.cursor {
+            Cursor::Shape(shape) => self
+                .cursor_images
+                .get(shape)
+                .map_or(Cursor::Shape(*shape), |i| Cursor::Image(i.clone())),
+            image => image.clone(),
+        }
+    }
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
+            system: false,
             clipboard: String::new(),
+            image: None,
             primary: String::new(),
-            os: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            os: None,
+            #[cfg(target_os = "linux")]
+            wayland: None,
             cursor: Cursor::Shape(CursorShape::Arrow),
+            cursor_images: HashMap::new(),
+            copy_text: None,
+            #[cfg(target_arch = "wasm32")]
+            event_copied: None,
+            opened: Vec::new(),
+            dropped: Vec::new(),
             ime: None,
+            surrounding: None,
             keyboard: None,
             queue: Vec::new(),
         }
@@ -207,24 +325,51 @@ impl Default for State {
 pub(crate) struct Snapshot {
     pub cursor: Cursor,
     pub ime: Option<ImeState>,
+    pub surrounding: Option<ImeSurrounding>,
     pub keyboard: Option<TextPurpose>,
 }
 
 impl Services {
-    /// Services backed by the system clipboard (the browser's on the web).
-    pub(crate) fn for_os() -> Self {
+    /// Services backed by the system clipboard (the browser's on the web) of `window`.
+    pub(crate) fn for_os(#[allow(unused)] window: &winit::window::Window) -> Self {
         let services = Self::default();
+        services.state().system = true;
         #[cfg(not(target_arch = "wasm32"))]
         {
             services.state().os = arboard::Clipboard::new()
                 .inspect_err(|e| log::warn!("no system clipboard, using one in memory: {e}"))
                 .ok();
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(target_os = "linux")]
         {
-            services.state().os = true;
+            use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+            use wl_clipboard_rs::utils::{
+                PrimarySelectionCheckError, is_primary_selection_supported,
+            };
+            if let Ok(handle) = window.display_handle()
+                && let RawDisplayHandle::Wayland(wayland) = handle.as_raw()
+                && let Err(PrimarySelectionCheckError::MissingProtocol) =
+                    is_primary_selection_supported()
+            {
+                log::info!(
+                    "the compositor has no data-control protocol; clipboard through the window"
+                );
+                // SAFETY: the display outlives this clipboard: the platform loop drops it with
+                // `release_window` before the event loop closes the connection.
+                let clipboard =
+                    unsafe { smithay_clipboard::Clipboard::new(wayland.display.as_ptr()) };
+                services.state().wayland = Some(clipboard);
+            }
         }
         services
+    }
+
+    /// Lets go of what borrows the window's display connection, before the window closes.
+    pub(crate) fn release_window(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            self.state().wayland = None;
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -237,6 +382,10 @@ impl Services {
     pub fn clipboard(&self) -> String {
         #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut state = self.state();
+        #[cfg(target_os = "linux")]
+        if let Some(wayland) = &state.wayland {
+            return wayland.load().unwrap_or_default();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(os) = state.os.as_mut() {
             return os.get_text().unwrap_or_default();
@@ -247,6 +396,11 @@ impl Services {
     pub fn set_clipboard(&self, text: &str) {
         let mut state = self.state();
         state.clipboard = text.to_owned();
+        state.image = None;
+        #[cfg(target_os = "linux")]
+        if let Some(wayland) = &state.wayland {
+            return wayland.store(text);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(os) = state.os.as_mut()
             && let Err(e) = os.set_text(text)
@@ -254,15 +408,71 @@ impl Services {
             log::warn!("clipboard write failed: {e}");
         }
         #[cfg(target_arch = "wasm32")]
-        if state.os {
+        if state.system && state.event_copied.take().as_deref() != Some(text) {
             crate::web::write_clipboard(text);
         }
+    }
+
+    /// The clipboard's picture, if it holds one. In the browser this is the last picture pasted
+    /// into or copied from the page (and read by [`Self::refresh_clipboard`]).
+    pub fn clipboard_image(&self) -> Option<RgbaImage> {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut state = self.state();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(os) = state.os.as_mut() {
+            let image = os.get_image().ok()?;
+            return Some(RgbaImage {
+                width: image.width as u32,
+                height: image.height as u32,
+                rgba: image.bytes.into_owned(),
+            });
+        }
+        state.image.clone()
+    }
+
+    /// Puts a picture on the clipboard, replacing its text. Rejects a picture whose byte count is
+    /// not `width * height * 4`.
+    pub fn set_clipboard_image(&self, image: RgbaImage) -> Result<(), String> {
+        image.check()?;
+        let mut state = self.state();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(os) = state.os.as_mut() {
+            let data = arboard::ImageData {
+                width: image.width as usize,
+                height: image.height as usize,
+                bytes: std::borrow::Cow::Borrowed(&image.rgba),
+            };
+            os.set_image(data)
+                .map_err(|e| format!("clipboard write failed: {e}"))?;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if state.system {
+            crate::web::write_clipboard_image(&image);
+        }
+        state.clipboard.clear();
+        state.image = Some(image);
+        Ok(())
+    }
+
+    /// The text a Copy or Cut would take now (the focused field's selection), or `None`. The
+    /// browser's `copy` and `cut` events write it to the clipboard themselves, as Safari only
+    /// lets a page write the clipboard inside them.
+    pub fn set_copy_text(&self, text: Option<String>) {
+        self.state().copy_text = text;
+    }
+
+    pub fn copy_text(&self) -> Option<String> {
+        self.state().copy_text.clone()
     }
 
     /// The primary selection (Linux middle-click paste). Elsewhere it lives in memory.
     pub fn primary(&self) -> String {
         #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut state = self.state();
+        #[cfg(target_os = "linux")]
+        if let Some(wayland) = &state.wayland {
+            return wayland.load_primary().unwrap_or_default();
+        }
         #[cfg(target_os = "linux")]
         if let Some(os) = state.os.as_mut() {
             use arboard::{GetExtLinux, LinuxClipboardKind};
@@ -279,6 +489,10 @@ impl Services {
         let mut state = self.state();
         state.primary = text.to_owned();
         #[cfg(target_os = "linux")]
+        if let Some(wayland) = &state.wayland {
+            return wayland.store_primary(text);
+        }
+        #[cfg(target_os = "linux")]
         if let Some(os) = state.os.as_mut() {
             use arboard::{LinuxClipboardKind, SetExtLinux};
             let set = os.set().clipboard(LinuxClipboardKind::Primary);
@@ -294,7 +508,7 @@ impl Services {
     /// so this does nothing.
     pub fn refresh_clipboard(&self) {
         #[cfg(target_arch = "wasm32")]
-        if self.state().os {
+        if self.state().system {
             crate::web::refresh_clipboard(self.clone(), true);
         }
     }
@@ -303,7 +517,24 @@ impl Services {
     /// events land here.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn cache_clipboard(&self, text: String) {
-        self.state().clipboard = text;
+        let mut state = self.state();
+        state.clipboard = text;
+        state.image = None;
+    }
+
+    /// Sets the cached clipboard picture once a pasted or read picture is decoded.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn cache_clipboard_image(&self, image: Option<RgbaImage>) {
+        self.state().image = image;
+    }
+
+    /// A browser `copy` or `cut` event put `text` on the clipboard.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn copied_in_event(&self, text: String) {
+        let mut state = self.state();
+        state.clipboard = text.clone();
+        state.image = None;
+        state.event_copied = Some(text);
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -314,34 +545,127 @@ impl Services {
     /// not match its size or whose hotspot lies outside it.
     pub fn set_cursor(&self, cursor: Cursor) -> Result<(), String> {
         if let Cursor::Image(i) = &cursor {
-            let (w, h) = (i.width as usize, i.height as usize);
-            if w == 0 || h == 0 || i.rgba.len() != w * h * 4 {
-                return Err(format!(
-                    "a {w}x{h} cursor needs {} RGBA bytes, got {}",
-                    w * h * 4,
-                    i.rgba.len()
-                ));
-            }
-            if i.hotspot.0 >= i.width || i.hotspot.1 >= i.height {
-                return Err(format!("hotspot {:?} is outside the cursor", i.hotspot));
-            }
+            i.check()?;
         }
         self.state().cursor = cursor;
         Ok(())
+    }
+
+    /// Shows `image` instead of the system cursor wherever `shape` is asked for (`None` restores
+    /// the system one). Rejects pictures as [`Self::set_cursor`] does.
+    pub fn set_cursor_image(
+        &self,
+        shape: CursorShape,
+        image: Option<CursorImage>,
+    ) -> Result<(), String> {
+        let mut state = self.state();
+        match image {
+            Some(image) => {
+                image.check()?;
+                state.cursor_images.insert(shape, image);
+            }
+            None => {
+                state.cursor_images.remove(&shape);
+            }
+        }
+        Ok(())
+    }
+
+    /// The custom picture of a cursor shape, if one is set.
+    pub fn cursor_image(&self, shape: CursorShape) -> Option<CursorImage> {
+        self.state().cursor_images.get(&shape).cloned()
+    }
+
+    /// What the window shows: the requested cursor, with a shape's custom picture in its place.
+    pub fn shown_cursor(&self) -> Cursor {
+        self.state().shown_cursor()
+    }
+
+    /// Opens a URI with the system's handler (a browser for `https:`, the mail program for
+    /// `mailto:`, a file manager for `file:`); in the browser, in a new tab. The URI must start
+    /// with a scheme and hold no control characters. In memory it is only recorded.
+    pub fn open_uri(&self, uri: &str) -> Result<(), String> {
+        let scheme = uri.split_once(':').map_or("", |(s, _)| s);
+        let valid = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+        if !valid || uri.chars().any(char::is_control) {
+            return Err(format!(
+                "{uri:?} is not a URI: it needs a scheme such as https: and no control characters"
+            ));
+        }
+        let mut state = self.state();
+        if state.system {
+            crate::open::open_uri(uri)?;
+        }
+        state.opened.push(uri.to_owned());
+        Ok(())
+    }
+
+    /// Every URI opened so far, oldest first.
+    pub fn opened_uris(&self) -> Vec<String> {
+        self.state().opened.clone()
+    }
+
+    /// Drops files onto the window, as the browser does with the files a user drags in: keeps
+    /// their bytes (replacing the last drop's) and queues one `FilesDropped` with their names.
+    pub fn drop_files(&self, files: Vec<(String, Vec<u8>)>) {
+        let paths = files.iter().map(|(p, _)| p.clone()).collect();
+        let mut state = self.state();
+        state.dropped = files;
+        state.queue.push(InputEvent::FilesDropped { paths });
+    }
+
+    /// The bytes of a dropped file: kept from the last [`Self::drop_files`] (the browser's
+    /// drops), else natively read from disk at `path`.
+    pub fn dropped_file(&self, path: &str) -> Option<Vec<u8>> {
+        let state = self.state();
+        if let Some((_, bytes)) = state.dropped.iter().find(|(p, _)| p == path) {
+            return Some(bytes.clone());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        return std::fs::read(path).ok();
+        #[cfg(target_arch = "wasm32")]
+        None
     }
 
     /// Applies an IME request. `Update` while text input is off does nothing and returns false.
     pub fn request_ime(&self, request: ImeRequest) -> bool {
         let mut state = self.state();
         match request {
-            ImeRequest::Enable { purpose, area } => state.ime = Some(ImeState { purpose, area }),
+            ImeRequest::Enable { purpose, area } => {
+                state.ime = Some(ImeState { purpose, area });
+                state.surrounding = None;
+            }
             ImeRequest::Update { area } => match state.ime.as_mut() {
                 Some(ime) => ime.area = area,
                 None => return false,
             },
-            ImeRequest::Disable => state.ime = None,
+            ImeRequest::Disable => {
+                state.ime = None;
+                state.surrounding = None;
+            }
         }
         true
+    }
+
+    /// Tells the IME the text around the caret (until it changes or the IME is disabled). Fails
+    /// while the IME is off, for more than [`ImeSurrounding::MAX_TEXT_BYTES`] and for offsets
+    /// that are not character boundaries. The browser text bridge holds it, so mobile keyboards
+    /// can correct and recompose it; winit 0.30 has no way to pass it on natively.
+    pub fn set_ime_surrounding(&self, surrounding: ImeSurrounding) -> Result<(), String> {
+        surrounding.check()?;
+        let mut state = self.state();
+        if state.ime.is_none() {
+            return Err("the IME is not enabled".into());
+        }
+        state.surrounding = Some(surrounding);
+        Ok(())
+    }
+
+    pub fn ime_surrounding(&self) -> Option<ImeSurrounding> {
+        self.state().surrounding.clone()
     }
 
     /// The focused text field's input state; `None` while text input is off.
@@ -377,8 +701,9 @@ impl Services {
     pub(crate) fn snapshot(&self) -> Snapshot {
         let state = self.state();
         Snapshot {
-            cursor: state.cursor.clone(),
+            cursor: state.shown_cursor(),
             ime: state.ime,
+            surrounding: state.surrounding.clone(),
             keyboard: state.keyboard,
         }
     }

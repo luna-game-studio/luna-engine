@@ -178,7 +178,7 @@ The shortcut modifier of the platform: Meta (Command) on Apple systems, Ctrl els
 _Avoid_: Cmd-or-Ctrl
 
 **Platform Services**:
-What the OS or browser offers a UI beyond the window: clipboard, cursor shape, IME, virtual keyboard, plus a queue for injected input. Headless they live in memory.
+What the OS or browser offers a UI beyond the window: clipboard (text and pictures), cursor shape and per-shape pictures, IME with surrounding text, virtual keyboard, opening URIs, dropped files, plus a queue for injected input. Headless they live in memory.
 _Avoid_: Display server
 
 **Preedit**:
