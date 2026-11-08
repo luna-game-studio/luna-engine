@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
-use luna_ecs::World;
+use luna_ecs::{QueryState, World};
 use luna_physics::debug::{
     Batch, BodyDrawSettings, CastShadow, Color, CullMode, DebugGeometryCache, DebugRenderer,
     DebugTriangle, DebugVertex, DrawMode, GeometryRef, ShapeColor, SoftBodyConstraintColor,
@@ -211,15 +211,16 @@ impl DebugRenderer for Overlay<'_> {
 }
 
 /// The position of the active camera, for choosing levels of detail.
-fn camera_position(world: &mut World) -> Option<Vec3A> {
+fn camera_position(
+    world: &mut World,
+    cameras: &mut QueryState<(&Transform, &Camera)>,
+) -> Option<Vec3A> {
     let mut eye = None;
-    world
-        .query::<(&Transform, &Camera)>()
-        .for_each(world, |(t, c)| {
-            if eye.is_none() && c.active != 0 {
-                eye = Some(Vec3A::from_array(t.translation));
-            }
-        });
+    cameras.for_each(world, |(t, c)| {
+        if eye.is_none() && c.active != 0 {
+            eye = Some(Vec3A::from_array(t.translation));
+        }
+    });
     eye
 }
 
@@ -237,7 +238,7 @@ fn set_character_traces(physics: &mut Physics, traces: CharacterVirtualTraceSett
 /// `PostUpdate`, after sync-out: draws what the settings ask for into the renderer overlay.
 /// Without the renderer (no `DebugDraw`), while disabled or while nothing clears the overlay
 /// between frames it does nothing; turning it off releases the overlay batches it made.
-pub fn debug_draw(world: &mut World) {
+pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Camera)>) {
     let Some(state) = world.resource_mut::<PhysicsDebugDraw>() else {
         return;
     };
@@ -262,7 +263,7 @@ pub fn debug_draw(world: &mut World) {
     if world.resource::<Physics>().is_none() {
         return;
     }
-    let camera = camera_position(world);
+    let camera = camera_position(world, cameras);
     let mut state = world.remove_resource::<PhysicsDebugDraw>().unwrap();
     // The last frame's items were not consumed (no renderer): adding more would pile up.
     if state.drawn_at == Some(cleared) {

@@ -8,7 +8,11 @@ struct Log(Vec<String>);
 /// A module whose systems log their names: `systems` are (name, before, labels) in `Update`.
 struct Logger {
     name: &'static str,
-    systems: Vec<(&'static str, &'static [&'static str], &'static [&'static str])>,
+    systems: Vec<(
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    )>,
 }
 
 fn logger(name: &'static str, systems: &[&'static str]) -> Logger {
@@ -107,7 +111,10 @@ fn ordering_cycle_is_reported() {
         err.to_string(),
         "systems are ordered in a cycle: game.loop.a → game.loop.b → game.loop.a"
     );
-    assert_eq!(luna_app::CapError::from(err).status(), luna_abi::status::CONFLICT);
+    assert_eq!(
+        luna_app::CapError::from(err).status(),
+        luna_abi::status::CONFLICT
+    );
     assert_eq!(app.module_state("game.loop"), Some(ModuleState::Disabled));
     assert_eq!(frame(&mut app), Vec::<String>::new());
 }
@@ -123,13 +130,16 @@ impl Module for Sneaky {
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let desc = SystemDesc::new("game.sneaky.heal", Stage::Update);
-        ctx.system(desc, |w: &mut World, q: &mut QueryState<(luna_ecs::Entity, &Hp)>| {
-            let mut hit = Vec::new();
-            q.for_each(w, |(e, _)| hit.push(e));
-            for e in hit {
-                w.get_mut::<Hp>(e).unwrap().v += 1;
-            }
-        })?;
+        ctx.system(
+            desc,
+            |w: &mut World, q: &mut QueryState<(luna_ecs::Entity, &Hp)>| {
+                let mut hit = Vec::new();
+                q.for_each(w, |(e, _)| hit.push(e));
+                for e in hit {
+                    w.get_mut::<Hp>(e).unwrap().v += 1;
+                }
+            },
+        )?;
         Ok(())
     }
 }

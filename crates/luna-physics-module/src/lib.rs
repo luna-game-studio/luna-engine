@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{ChangeCursor, ComponentId, Entity, Stage, World, component};
+use luna_ecs::{ChangeCursor, ComponentId, Entity, Stage, SystemDesc, World, component};
 use luna_physics::body::{
     Activation, AllowedDofs, BodyCreationSettings, BodyId, MotionQuality, OverrideMassProperties,
 };
@@ -1757,11 +1757,11 @@ impl Module for PhysicsModule {
         ctx.add_system(Stage::PreUpdate, "luna.physics.sync_in", sync_in);
         ctx.add_system(Stage::Update, "luna.physics.step", step);
         ctx.add_system(Stage::PostUpdate, "luna.physics.sync_out", sync_out);
-        ctx.add_system(
-            Stage::PostUpdate,
-            "luna.physics.debug_draw",
-            debug_draw::debug_draw,
-        );
+        let debug = SystemDesc {
+            exclusive: true,
+            ..SystemDesc::new("luna.physics.debug_draw", Stage::PostUpdate)
+        };
+        ctx.system(debug, debug_draw::debug_draw)?;
         caps::register(ctx)?;
         joint_caps::register(ctx)?;
         character_caps::register(ctx)?;

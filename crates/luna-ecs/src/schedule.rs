@@ -240,8 +240,7 @@ impl Guard {
             Need::ReadEvents(id) => (&self.channels, id.0, READ),
             Need::Send(id) => (&self.channels, id.0, WRITE),
         };
-        if table.get(id as usize).is_some_and(|g| g & bit != 0) || self.violation.get().is_some()
-        {
+        if table.get(id as usize).is_some_and(|g| g & bit != 0) || self.violation.get().is_some() {
             return;
         }
         let what = match need {
@@ -395,7 +394,9 @@ impl Schedule {
     }
 
     pub fn system_names(&self) -> impl Iterator<Item = (Stage, &str)> {
-        self.systems.iter().map(|s| (s.desc.stage, s.desc.name.as_str()))
+        self.systems
+            .iter()
+            .map(|s| (s.desc.stage, s.desc.name.as_str()))
     }
 
     /// Every system with its declaration, in run order.
@@ -420,7 +421,10 @@ impl Schedule {
             order.extend(sort_stage(&self.systems, &members)?);
         }
         let mut slots: Vec<Option<System>> = self.systems.drain(..).map(Some).collect();
-        self.systems = order.into_iter().map(|i| slots[i].take().unwrap()).collect();
+        self.systems = order
+            .into_iter()
+            .map(|i| slots[i].take().unwrap())
+            .collect();
         Ok(())
     }
 

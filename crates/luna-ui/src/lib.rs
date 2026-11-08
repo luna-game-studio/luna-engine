@@ -23,8 +23,11 @@ mod names;
 pub mod testing;
 pub mod tree;
 
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
+
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Component, Entity, Stage, World};
+use luna_ecs::{Component, Entity, QueryState, Stage, World};
 
 pub use components::*;
 pub use events::UiEvent;
@@ -140,12 +143,22 @@ pub fn names(world: &mut World) -> &mut UiNames {
     world.resource_mut::<UiNames>().unwrap()
 }
 
+/// The queries of [`all`], kept from call to call by component type.
+#[derive(Default)]
+struct AllQueries(HashMap<TypeId, Box<dyn Any + Send + Sync>>);
+
 /// Every entity with a `T` and its value.
 pub(crate) fn all<T: Component>(world: &mut World) -> Vec<(Entity, T)> {
+    let mut kept = world.remove_resource::<AllQueries>().unwrap_or_default();
+    let q = kept
+        .0
+        .entry(TypeId::of::<T>())
+        .or_insert_with(|| Box::new(world.query::<(Entity, &'static T)>()))
+        .downcast_mut::<QueryState<(Entity, &'static T)>>()
+        .unwrap();
     let mut out = Vec::new();
-    world
-        .query::<(Entity, &T)>()
-        .for_each(world, |(e, v)| out.push((e, *v)));
+    q.for_each(world, |(e, v)| out.push((e, *v)));
+    world.insert_resource(kept);
     out
 }
 

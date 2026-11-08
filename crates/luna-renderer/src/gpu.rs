@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3, Vec4};
-use luna_ecs::Entity;
+use luna_ecs::{Entity, QueryState, World};
 use luna_render_graph::{
     Access, BufferId, PassContext, PassKind, RenderGraph, TextureId, TransientPool,
 };
@@ -605,6 +605,23 @@ pub(crate) struct FrameStats {
     pub debug_uploaded_batch_bytes: u64,
 }
 
+/// The queries `render` reads cameras and lights with, kept from frame to frame.
+struct SceneQueries {
+    cameras: QueryState<(Entity, &'static Transform, &'static Camera)>,
+    suns: QueryState<&'static DirectionalLight>,
+    lamps: QueryState<(&'static Transform, &'static PointLight)>,
+}
+
+impl SceneQueries {
+    fn new(world: &mut World) -> Self {
+        SceneQueries {
+            cameras: world.query(),
+            suns: world.query(),
+            lamps: world.query(),
+        }
+    }
+}
+
 /// Everything the renderer owns on the GPU. Dropping it releases the device and all objects.
 pub(crate) struct Gpu {
     pub device: Device,
@@ -660,6 +677,8 @@ pub(crate) struct Gpu {
     ui: Option<UiGpu>,
     /// What the last frame's `ui` pass drew; `None` when it drew nothing.
     last_ui: Option<UiFrame>,
+    /// Made on the first frame.
+    scene: Option<SceneQueries>,
 }
 
 impl Gpu {
@@ -750,6 +769,7 @@ impl Gpu {
             last_dynamic: None,
             ui: None,
             last_ui: None,
+            scene: None,
         })
     }
 
@@ -1091,8 +1111,8 @@ impl Gpu {
 
         // Camera.
         let mut camera = (None, Transform::IDENTITY, Camera::default());
-        let mut cameras = world.query::<(Entity, &Transform, &Camera)>();
-        cameras.for_each(world, |(e, t, c)| {
+        let scene = self.scene.get_or_insert_with(|| SceneQueries::new(world));
+        scene.cameras.for_each(world, |(e, t, c)| {
             if camera.0.is_none() && c.active != 0 {
                 camera = (Some(e), *t, *c);
             }
@@ -1138,7 +1158,8 @@ impl Gpu {
 
         // Lights.
         let mut lights = vec![];
-        world.query::<&DirectionalLight>().for_each(world, |l| {
+        let scene = self.scene.as_mut().unwrap();
+        scene.suns.for_each(world, |l| {
             let d = Vec3::from_array(l.direction).normalize_or(Vec3::NEG_Z);
             lights.push(LightGpu {
                 position: d.extend(0.0).to_array(),
@@ -1147,16 +1168,14 @@ impl Gpu {
                     .to_array(),
             });
         });
-        world
-            .query::<(&Transform, &PointLight)>()
-            .for_each(world, |(t, l)| {
-                lights.push(LightGpu {
-                    position: Vec3::from_array(t.translation).extend(1.0).to_array(),
-                    color: (Vec3::from_array(l.color) * l.intensity)
-                        .extend(l.range.max(1e-3))
-                        .to_array(),
-                });
+        scene.lamps.for_each(world, |(t, l)| {
+            lights.push(LightGpu {
+                position: Vec3::from_array(t.translation).extend(1.0).to_array(),
+                color: (Vec3::from_array(l.color) * l.intensity)
+                    .extend(l.range.max(1e-3))
+                    .to_array(),
             });
+        });
 
         // An empty overlay adds no pass and uploads nothing.
         let debug_counts = world.resource::<DebugDraw>().map_or([0; 5], |d| {

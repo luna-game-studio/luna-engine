@@ -100,9 +100,11 @@ fn ties_run_in_rank_then_registration_order() {
     let mut s = Schedule::new();
     let update = |name: &str| SystemDesc::new(name, Stage::Update);
     s.add_ranked(1, &mut world, update("late.a"), noop).unwrap();
-    s.add_ranked(0, &mut world, update("early.a"), noop).unwrap();
+    s.add_ranked(0, &mut world, update("early.a"), noop)
+        .unwrap();
     s.add_ranked(1, &mut world, update("late.b"), noop).unwrap();
-    s.add_ranked(0, &mut world, update("early.b"), noop).unwrap();
+    s.add_ranked(0, &mut world, update("early.b"), noop)
+        .unwrap();
     assert_eq!(names(&s), ["early.a", "early.b", "late.a", "late.b"]);
 }
 
@@ -157,7 +159,9 @@ fn fixed_runs(world: &World) -> usize {
 }
 
 fn fixed_time(world: &World) -> FixedTime {
-    *world.get::<FixedTime>(world.find_singleton(CORE).unwrap()).unwrap()
+    *world
+        .get::<FixedTime>(world.find_singleton(CORE).unwrap())
+        .unwrap()
 }
 
 #[test]
@@ -180,7 +184,10 @@ fn fixed_group_runs_floor_acc_over_dt_capped() {
     s.run(&mut world);
     let ft = fixed_time(&world);
     assert_eq!(fixed_runs(&world), 2);
-    assert_eq!((ft.step, ft.accumulator, ft.alpha, ft.dropped), (2, 0.125, 0.5, 0));
+    assert_eq!(
+        (ft.step, ft.accumulator, ft.alpha, ft.dropped),
+        (2, 0.125, 0.5, 0)
+    );
 
     world.get_mut::<Time>(core).unwrap().delta = 2.0;
     s.run(&mut world);
