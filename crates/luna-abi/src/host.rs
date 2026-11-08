@@ -55,6 +55,16 @@ pub struct LunaHostV2 {
     pub attach: unsafe extern "C" fn(run: u64, child: u64, parent: u64, before: u64) -> i32,
     /// Thread class `chunk`. Deferred like `insert`: takes `entity`, with its subtree, out of its parent.
     pub detach: unsafe extern "C" fn(run: u64, entity: u64) -> i32,
+    /// Thread class `chunk`. Copies a component of any entity to `dst` (`len` must be the component's size); `NOT_FOUND` if the entity lacks it. Inside `run_chunk` only a component the system reads (a read term, `reads` or `writes`, singleton components included) and its query does not write, else `DENIED`; in `invoke` any component.
+    pub read_component: unsafe extern "C" fn(run: u64, entity: u64, component: u32, dst: *mut u8, len: u32) -> i32,
+    /// Thread class `chunk`. Returns the length of the entity's blob and copies it to `dst` if it fits in `cap`; `NOT_FOUND` if the entity holds no such blob. Inside `run_chunk` only a blob the system declares (`blob_reads` or `blob_writes`), else `DENIED`.
+    pub read_blob: unsafe extern "C" fn(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32,
+    /// Thread class `chunk`. Like `events_read`, with a 32-byte header per event: `seq: u64`, `step: u64` (the fixed step it was sent in), `record_len: u32`, `payload_len: u32`, `flags: u32` (bit 0: sent while resimulating), 4 zero bytes. Inside `run_chunk` only a channel the system declares in `reads_events`, else `DENIED`.
+    pub read_events: unsafe extern "C" fn(run: u64, channel: u32, since: u64, dst: *mut u8, cap: u32, out_next: *mut u64) -> i32,
+    /// Thread class `chunk`. The singleton entity named `name`; `NOT_FOUND` if there is none (never creates one).
+    pub find_singleton: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_entity: *mut u64) -> i32,
+    /// Thread class `chunk`. Inside `run_chunk`: marks `row` of the chunk written in every `write_marked` term of the system's query; only marked rows get a new changed tick and a change-log entry. `INVALID` for a row outside the chunk; does nothing for a query without `write_marked` terms.
+    pub mark_changed: unsafe extern "C" fn(run: u64, row: u32) -> i32,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -85,5 +95,10 @@ pub(crate) mod imports {
         pub fn symbol_name(run: u64, symbol: u32, dst: *mut u8, cap: u32) -> i32;
         pub fn attach(run: u64, child: u64, parent: u64, before: u64) -> i32;
         pub fn detach(run: u64, entity: u64) -> i32;
+        pub fn read_component(run: u64, entity: u64, component: u32, dst: *mut u8, len: u32) -> i32;
+        pub fn read_blob(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32;
+        pub fn read_events(run: u64, channel: u32, since: u64, dst: *mut u8, cap: u32, out_next: *mut u64) -> i32;
+        pub fn find_singleton(run: u64, name: *const u8, len: u32, out_entity: *mut u64) -> i32;
+        pub fn mark_changed(run: u64, row: u32) -> i32;
     }
 }
