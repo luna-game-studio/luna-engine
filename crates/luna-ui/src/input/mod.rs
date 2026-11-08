@@ -11,6 +11,7 @@
 //!   node ends it.
 //! - Records nothing handled are copied to the `luna-ui::UnhandledInput` channel for the game.
 
+mod dnd;
 mod focus;
 mod hit;
 mod hover;
@@ -24,6 +25,7 @@ use luna_platform_module::{
     PLATFORM, PointerCursor,
 };
 
+pub use dnd::{DRAG_DATA, UiDrag, UiDragSource, UiDropTarget, dragging};
 pub use focus::{
     FOCUS_ACCESSIBILITY, FOCUS_ALL, FOCUS_CLICK, FOCUS_NONE, UiWindowFocus, focus_owner, grab_focus,
 };
@@ -96,6 +98,7 @@ pub(crate) struct Router {
     /// The finger that drives the pointer while touch emulates the mouse.
     mouse_finger: Option<u64>,
     cursor: Option<u32>,
+    drag: dnd::Arm,
 }
 
 fn cause_of(r: &InputEvent) -> u32 {
@@ -179,6 +182,7 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
 
 impl Router {
     pub fn new(world: &mut World) -> Self {
+        dnd::init(world);
         Router {
             input: None,
             unhandled: unhandled_channel(world),
@@ -190,6 +194,7 @@ impl Router {
             touches: HashMap::new(),
             mouse_finger: None,
             cursor: None,
+            drag: dnd::Arm::default(),
         }
     }
 
@@ -263,8 +268,9 @@ impl Router {
         let cause = cause_of(r);
         match r.kind {
             INPUT_POINTER_MOVED => {
+                let from = self.at(world, root);
                 self.pos = [r.x, r.y];
-                self.motion(world, commands, root, seq, r)
+                self.motion(world, commands, root, seq, r, from)
             }
             INPUT_POINTER_LEFT => {
                 self.leave(world, root, cause);
@@ -354,9 +360,18 @@ impl Router {
         root: Entity,
         seq: u64,
         r: &InputEvent,
+        from: [f32; 2],
     ) -> bool {
         let cause = cause_of(r);
         let at = self.at(world, root);
+        if let Some(c) = self.capture
+            && self.mask & LEFT != 0
+            && self.drag.motion(world, c, [at[0] - from[0], at[1] - from[1]], cause)
+        {
+            // The source loses the pointer and never sees the release.
+            self.capture = None;
+            self.mask = 0;
+        }
         let size = world.get::<UiRoot>(root).map_or([0.0; 2], |s| s.size);
         let inside = at[0] >= 0.0 && at[1] >= 0.0 && at[0] < size[0] && at[1] < size[1];
         if !inside {
@@ -426,6 +441,9 @@ impl Router {
                     focus::click_away(world, root);
                 }
                 return false;
+            }
+            if bit == LEFT {
+                self.drag.press();
             }
         }
         self.mask |= bit;
@@ -541,6 +559,7 @@ impl Router {
         if !(down && self.mouse_finger.is_none() || mine) {
             return;
         }
+        let from = self.at(world, root);
         self.pos = [r.x, r.y];
         if down || up {
             self.mouse_finger = down.then_some(r.id);
@@ -561,7 +580,7 @@ impl Router {
                 kind: INPUT_POINTER_MOVED,
                 ..*r
             };
-            self.motion(world, commands, root, seq, &moved);
+            self.motion(world, commands, root, seq, &moved, from);
         }
     }
 }
