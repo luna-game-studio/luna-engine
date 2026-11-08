@@ -51,7 +51,7 @@ impl Lookup {
         let name_of = |id: u32| world.symbol_name(Symbol(id)).unwrap_or("");
         let style = world.get::<UiStyle>(e).copied().unwrap_or_default();
         let class = match style.type_name {
-            0 => kinds::class_of(name_of(world.get::<UiKind>(e).map_or(0, |k| k.kind))),
+            0 => "Control",
             t => name_of(t),
         };
         let variation = name_of(style.variation);

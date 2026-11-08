@@ -162,11 +162,12 @@ pub struct UiLayoutStats {
 
 /// Lays out every root now (Godot's forced update): applies what changed since the last pass.
 pub fn layout_now(world: &mut World) {
-    style::sync(world);
-    text::sync(world);
     let mut cache = world
         .remove_resource::<Cache>()
         .unwrap_or_else(|| Cache::new(world));
+    kinds::complete_requested(world, &mut cache.kinds);
+    style::sync(world);
+    text::sync(world);
     cache.run(world);
     world.insert_resource(cache);
 }
@@ -238,6 +239,8 @@ pub(crate) struct Cache {
     dirty: bool,
     /// Height-for-width nodes left over when a frame ran out of rounds.
     carry: Vec<Entity>,
+    /// Where the `UiKind` log was read to turn requested kinds into nodes.
+    kinds: Option<ChangeCursor>,
 }
 
 fn track<T: Component>(world: &mut World, src: Source) -> (ChangeCursor, Source) {
@@ -295,6 +298,7 @@ impl Cache {
             full: true,
             dirty: false,
             carry: Vec::new(),
+            kinds: None,
         }
     }
 

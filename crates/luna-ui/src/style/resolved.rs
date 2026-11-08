@@ -11,15 +11,13 @@ use super::cascade;
 use super::theme::*;
 use crate::*;
 
-/// A node's resolved style: 16 bytes per item its kind reads, in the kind's order.
+/// A node's resolved style: 16 bytes per item its components read, in their order.
 pub const RESOLVED_BLOB: &str = "luna-ui::style";
 
-/// Node `e`'s value of item `name` of its own type: as last resolved when its kind reads the
-/// item, else looked up now.
+/// Node `e`'s value of item `name` of its own type: as last resolved when its components read
+/// the item, else looked up now.
 pub fn value(world: &World, e: Entity, dt: u8, name: &str) -> ThemeValue {
-    let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
-    let kind = world.symbol_name(Symbol(kind));
-    let items = kinds::theme_items(kind.unwrap_or(""));
+    let items = kinds::theme_items(world, e);
     let at = items.iter().position(|&(d, n)| d == dt && n == name);
     let bytes = blob_bytes(world, e, RESOLVED_BLOB);
     match at {
@@ -161,11 +159,10 @@ pub(crate) fn sync(world: &mut World) {
     st.ready = true;
     let blob = world.register_blob(RESOLVED_BLOB);
     for e in nodes {
-        let (Some(_), Some(kind)) = (world.get::<UiNode>(e), world.get::<UiKind>(e)) else {
+        if world.get::<UiNode>(e).is_none() {
             continue;
-        };
-        let kind = world.symbol_name(Symbol(kind.kind));
-        let items = kinds::theme_items(kind.unwrap_or(""));
+        }
+        let items = kinds::theme_items(world, e);
         if items.is_empty() {
             continue;
         }

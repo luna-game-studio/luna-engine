@@ -1,7 +1,7 @@
 //! Names, kinds and settings are World data: symbols, `UiKindDef` entities and the `luna.ui`
 //! singleton.
 
-use luna_ecs::Symbol;
+use luna_ecs::{Symbol, World};
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
@@ -37,4 +37,96 @@ fn the_settings_live_on_the_luna_ui_singleton() {
         .expect("luna.ui has a singleton");
     assert_eq!(settings_entity(ui.world()), Some(single));
     assert!(ui.world().get::<UiSettings>(single).is_some());
+}
+
+fn kind_names(world: &mut World) -> Vec<String> {
+    let mut q = world.query::<&UiKindDef>();
+    let mut names = Vec::new();
+    q.for_each(world, |d| names.push(d.name));
+    let names = names
+        .into_iter()
+        .map(|n| world.symbol_name(Symbol(n)).unwrap().to_string());
+    names.collect()
+}
+
+#[test]
+fn the_built_in_kinds_are_kind_definition_entities() {
+    let mut ui = UiTestApp::new();
+    let names = kind_names(ui.world());
+    for kind in [
+        "control",
+        "box",
+        "hbox",
+        "vbox",
+        "center",
+        "label",
+        "panel_container",
+    ] {
+        assert!(names.iter().any(|n| n == kind), "{kind} in {names:?}");
+    }
+}
+
+/// A kind defined at run time: a node ignoring the mouse, styled as a label, at least 40 × 20.
+fn define_badge(world: &mut World) -> u32 {
+    let name = world.intern("game.badge").0;
+    let place = UiPlace {
+        min_size: [40.0, 20.0],
+        ..UiPlace::default()
+    };
+    let mouse = UiMouse {
+        filter: MOUSE_IGNORE,
+        ..UiMouse::default()
+    };
+    let style = UiStyle {
+        type_name: world.intern("Label").0,
+        ..UiStyle::default()
+    };
+    world.spawn((UiKindDef { name }, place, mouse, style));
+    name
+}
+
+#[test]
+fn a_kind_defined_as_data_gives_new_nodes_its_values() {
+    let mut ui = UiTestApp::new();
+    define_badge(ui.world());
+    let badge = ui.spawn("game.badge", ui.root);
+    ui.step();
+    assert_eq!(ui.get::<UiMouse>(badge).filter, MOUSE_IGNORE);
+    assert_eq!(ui.size(badge), [40.0, 20.0]);
+    let ty = ui.get::<UiStyle>(badge).type_name;
+    assert_eq!(ui.world().symbol_name(Symbol(ty)), Some("Label"));
+    assert!(ui.world().get::<UiKindDef>(badge).is_none());
+}
+
+#[test]
+fn an_entity_given_only_a_kind_becomes_a_node_of_that_kind_next_frame() {
+    let mut ui = UiTestApp::new();
+    let kind = define_badge(ui.world());
+    let root = ui.root;
+    let w = ui.world();
+    let e = w.spawn((UiKind { kind },));
+    w.attach(e, root, None).unwrap();
+    let mouse = UiMouse {
+        filter: MOUSE_PASS,
+        ..UiMouse::default()
+    };
+    w.insert(e, (mouse,));
+    ui.step();
+    assert!(ui.world().get::<UiNode>(e).is_some());
+    assert_eq!(ui.size(e), [40.0, 20.0]);
+    assert_eq!(
+        ui.get::<UiMouse>(e).filter,
+        MOUSE_PASS,
+        "values the entity already has stay"
+    );
+    assert_eq!(tree::children(ui.world(), root), vec![e]);
+}
+
+#[test]
+fn spawning_an_unknown_kind_names_the_known_ones() {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let err = spawn(ui.world(), "nope", Some(root)).unwrap_err();
+    assert!(err.contains("unknown UI kind `nope`"), "{err}");
+    assert!(err.contains("label"), "{err}");
 }

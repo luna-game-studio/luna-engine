@@ -32,7 +32,7 @@ use luna_platform_module::Window;
 
 pub use components::*;
 pub use events::UiEvent;
-pub use kinds::{KINDS, spawn, spawn_root};
+pub use kinds::{UiKindDef, spawn, spawn_root};
 pub use layout::arrangers::{
     ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
 };
@@ -85,8 +85,11 @@ pub fn init(world: &mut World) {
             height_for_width: true,
         },
     );
-    if screen_root(world).is_none() {
-        kinds::spawn_root(world, ROOT_SCREEN, [0.0; 2]);
+    // The screen root is a fresh App's entity 0, ahead of the kind definitions.
+    let root = screen_root(world).is_none().then(|| world.spawn_empty());
+    kinds::init(world);
+    if let Some(e) = root {
+        kinds::make_root(world, e, ROOT_SCREEN, [0.0; 2]);
     }
     if settings_entity(world).is_none() {
         let locale = world.intern("en").0;
