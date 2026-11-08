@@ -5,6 +5,7 @@ mod app;
 mod capability;
 mod core_module;
 mod hot;
+mod invoke;
 mod module;
 pub mod reflect;
 pub mod testing;
@@ -15,6 +16,9 @@ pub use capability::{
     CapError, CapabilityDesc, CapabilityFn, CapabilityRegistry, Effects, Example,
 };
 pub use core_module::CORE;
+pub use invoke::{
+    Catalog, InvokeRequest, InvokeResult, catalog_async, catalog_version, invoke_async, invoke_result,
+};
 pub use module::{
     ApiRef, Build, Contract, Determinism, Grants, Module, ModuleContext, ModuleError, ModuleInfo,
     ModuleManifest, ModuleState, Plugin, Provides, Requirement, Uses, set_state_blob, state_blob,
