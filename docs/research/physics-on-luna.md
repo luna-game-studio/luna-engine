@@ -20,7 +20,7 @@ Link prefixes used below:
 
 - **Keep the simulation in a side world.** Every engine surveyed, including avian, which was built to "utilize the ECS as much as possible", copies hot body state into a dense array addressed by a stable index before solving, and keeps its broadphase outside the ECS. Jolt's `BodyManager` already is that dense array, with stable ids, hot/cold splitting and island-disjoint parallel writes. Putting bodies into archetype columns would add a copy per step and tie determinism and indices to archetype moves, and it gains nothing that a better sync cannot.
 - **Make the World the complete description.** Today shapes live in an append-only `Vec<Arc<dyn Shape>>` resource, and joints, characters, vehicles, soft bodies and ragdolls are entities whose components only *record* what a JSON capability created in the side world. C, hot modules, `ecs.spawn` and a World snapshot cannot create or rebuild them. The World should hold everything needed to rebuild the physics world: POD components, entity references, and blobs for variable-size settings. The side world is the module's cache plus the simulation state (contact cache, warm-start impulses, sleep timers), which can be saved as a blob.
-- **Sync by change, not by count.** Measured on this machine (i5-14490F, 16 threads, release): at 100k bodies, sync-in costs **TBD ms** per frame even when every body sleeps and nothing changed, more than the step itself; sync-out costs **TBD ms** for 100k awake bodies. Reading the same three columns densely takes about 0.1 ms. The cost is per-body `BTreeMap` lookups and `World::get` calls over *every* body, not the side world. Sync-in should read the ECS change logs; sync-out should walk the active list. This is the same advice bevy_rapier's authors leave in a TODO, and the pattern Jolt and PhysX expose (`GetActiveBodies`, `getActiveActors`).
+- **Sync by change, not by count.** Measured here (i5-14490F, release): at 100k bodies, sync-in costs **14.6 ms per frame on one thread and 9.5 ms on 16** when every body sleeps and nothing changed, while the step costs nothing. Sync-out of 100k awake bodies costs **14.1 ms**, and it does not get faster with threads. With all bodies awake, sync-in plus sync-out (29 ms on one thread, 24 ms on 16) costs about as much as the step (33 ms and 17 ms). Reading the same three columns densely takes 0.1 ms, and writing every pose back in row order takes 2.1 ms. The cost is per-body `BTreeMap` lookups and `World::get` calls over *every* body, not the side world. Sync-in should read the ECS change logs; sync-out should walk the active list. This is the same advice bevy_rapier's authors leave in a TODO, and the pattern Jolt and PhysX expose (`GetActiveBodies`, `getActiveActors`).
 - **Events go to event channels** (ADR 0005): contact begin/end and trigger enter/exit as POD records, opt-in per body, sorted after the step so the order is the same for any thread count. Today no contact event reaches the World at all.
 - **Shapes are entities holding a blob** (ADR 0006) in `luna-physics`' existing binary shape format. `RigidBody::shape` becomes an `entity` field and the module caches the `Arc<dyn Shape>` per entity.
 - **Layers stay Jolt's** (object layer → broadphase layer → pair filter; the per-layer quad trees are an R9.1 strategy). The table moves into the World as POD on a singleton entity, with up to 32 object layers and one bit row per layer.
@@ -74,13 +74,29 @@ Benchmark: `crates/luna-physics-module/tests/sync_cost.rs`, run with `cargo test
 - *dense write*: one serial query over `(PhysicsBody, &mut Transform, &mut Velocity)` that reads each body through the id in `PhysicsBody` and writes its pose and velocity; this is what a row-order sync-out of all bodies costs;
 - *3 lookups/body*: `World::get::<PhysicsBody>`, `get_mut::<Transform>` and `get_mut::<Velocity>` for every entity, the ECS-side cost of today's `write_back` without touching the bodies.
 
-Machine: Intel i5-14490F (6 P + 4 E cores, 16 threads), Linux, Rust release profile. TBD: load and run notes.
+Machine: Intel i5-14490F (6 P + 4 E cores, 16 threads), Linux, Rust release profile. Other builds were running (1-minute load average 32 to 40 during the runs), so absolute times are pessimistic. The table shows the lower of two consecutive runs; the two agreed within about 10% in every cell. A first run under heavier load is not used. One thread is the pool installed with `rayon::ThreadPoolBuilder::num_threads(1)`, which is also how wasm32 runs.
 
-TBD table.
+Milliseconds per frame (create: the first sync-in, once):
+
+| Bodies | State | Threads | create | sync-in | step | sync-out | dense read | dense write | 3 lookups/body |
+|---|---|---|---|---|---|---|---|---|---|
+| 10k | awake | 1 | 10.4 | 1.23 | 2.47 | 1.16 | 0.009 | 0.11 | 0.47 |
+| 10k | asleep | 1 | 8.5 | 1.17 | 0.00 | 0.00 | 0.008 | 0.09 | 0.46 |
+| 100k | awake | 1 | 103.7 | 14.7 | 33.1 | 14.1 | 0.095 | 2.07 | 4.81 |
+| 100k | asleep | 1 | 89.8 | 14.6 | 0.00 | 0.00 | 0.081 | 2.02 | 4.78 |
+| 10k | awake | 16 | 9.6 | 0.83 | 1.34 | 1.21 | 0.010 | 0.12 | 0.45 |
+| 10k | asleep | 16 | 6.1 | 0.80 | 0.00 | 0.00 | 0.014 | 0.12 | 0.45 |
+| 100k | awake | 16 | 94.4 | 9.3 | 17.4 | 14.3 | 0.084 | 2.09 | 4.63 |
+| 100k | asleep | 16 | 84.1 | 9.5 | 0.00 | 0.00 | 0.094 | 2.13 | 4.62 |
 
 What the numbers say:
 
-TBD.
+- **Sync-in costs the same whether anything moved or not**: about 120 to 150 ns per body per frame on one thread, for every body, awake or asleep. A world of 100k sleeping bodies spends 14.6 ms per frame (88% of a 60 Hz frame) on one thread and 9.5 ms on 16 checking that nothing changed. The step of that world costs nothing, because sleeping islands are skipped. Jolt's sleeping is undone by the sync.
+- **Sync-in barely scales with threads** (14.6 → 9.5 ms at 100k): only the comparison pass is parallel. Walking the body → entity `BTreeMap` with two `World::get` per body (`remove_stale_bodies`) and the `BTreeMap` lookups run serially.
+- **Sync-out does not scale at all** (14.1 → 14.3 ms) and costs about 140 ns per awake body. The three `World::get`/`get_mut` calls of `write_back` (each with its `TypeId` hash lookup) cost about 48 ns per body (the *3 lookups/body* column). Reading every body and writing its row costs about 21 ns per body (the *dense write* column). The remaining 70 ns or so is the body → entity `BTreeMap` lookup and sorting and deduplicating the awake list.
+- **With everything awake, the sync is as large as the step**: 29 ms of sync against 33 ms of step on one thread, and 24 ms against 17 ms on 16 threads, in a scene with no contacts. With contacts the step grows and the sync does not, so the ratio falls in busy scenes, but every sleeping or static body keeps paying sync-in.
+- **The data is cheap to move**: reading the three columns of 100k bodies takes 0.1 ms. So the side world itself is not the cost. The cost is visiting every body through ordered maps and per-entity lookups each frame.
+- **Creation** costs about 1 µs per body (90 to 104 ms for 100k): a body, a broadphase batch, and two component inserts that each move the entity to another table. It is paid once per body.
 
 ## 4. How other engines meet their host
 
@@ -171,11 +187,11 @@ No engine publishes a measured cost of syncing between its ECS and its physics p
 5. *Non-POD parts.* The shape (`Arc<dyn Shape>`), the group filter (`Arc<dyn GroupFilter>`) and constraints (`Box<dyn Constraint>`) cannot be components, so a side store remains anyway.
 6. *Determinism.* Iteration order would follow archetype layout, which depends on the order components were added. bevy_rapier documents the same hazard for insertion order (§4.2). The current step is deterministic because it orders by body index, island root and sort keys, none of which depend on the ECS.
 
-What it would buy: no second copy of the pose. But the copy that remains is avian's per-step gather and scatter, which costs at least what a well-built sync costs. The table in §3 shows the dense-write floor for 100k bodies at about TBD ms, a fraction of the step.
+What it would buy: no second copy of the pose. But the copy that remains is avian's per-step gather and scatter, which costs at least what a well-built sync costs. The table in §3 shows the dense-write floor for 100k bodies at about 2.1 ms, a fraction of the step, and a side world can get close to it.
 
 **Side world (Jolt, rapier, PhysX, Havok).** The step keeps Jolt's data structures unchanged (R11.3). Its costs are the sync and a second representation. §3 shows the sync is expensive today because of *how* it is done, not because of the side world: the dense passes over the same data take well under a millisecond.
 
-**Rebuild from ECS every step (Unity Physics).** Stateless rebuild loses the contact cache, warm starting, persistent islands and sleeping: exactly the temporal-coherence strategies R9.1 requires. Havok's own documents put the gap at "over two times" (§4.5). The measured first-frame creation through today's path is TBD ms for 100k bodies, so a rebuild per frame would also need a different build path.
+**Rebuild from ECS every step (Unity Physics).** Stateless rebuild loses the contact cache, warm starting, persistent islands and sleeping: exactly the temporal-coherence strategies R9.1 requires. Havok's own documents put the gap at "over two times" (§4.5). The measured first-frame creation through today's path is 90 to 104 ms for 100k bodies, so a rebuild per frame would also need a different build path.
 
 **Verdict:** side world, with the sync redone (§6).
 
@@ -251,7 +267,7 @@ This is the bevy_rapier/Jolt/PhysX/Havok model (persistent side world, component
 
 Benefits:
 
-- **Sync cost follows changes.** A sleeping or static world costs nothing to sync. From §3, at 100k sleeping bodies sync-in drops from TBD ms per frame to the cost of reading an empty log; sync-out of 100k awake bodies drops from TBD ms towards the lookup floor of TBD ms. On wasm32, which runs all of it on one thread, this matters most.
+- **Sync cost follows changes.** A sleeping or static world costs nothing to sync. From §3, at 100k sleeping bodies sync-in drops from 14.6 ms per frame (one thread) to the cost of reading an empty log; sync-out of 100k awake bodies drops from 14.1 ms towards the lookup floor of about 4.8 ms. On wasm32, which runs all of it on one thread, this matters most.
 - **The step keeps Jolt's performance** with no gather/scatter added: bodies stay in one array, indices stay stable, the parallel step keeps island-disjoint writes.
 - **Everything is reachable from every side.** C, hot modules, scripts and agents can build any physics object from components and blobs, read contacts from channels, and inspect shapes, joints and layers through `ecs.get`. Today only Rust and the `physics.*` capabilities can.
 - **Save, load and network snapshots work from the World.** A scene saved as entities restores its physics; adding the state blob makes it exact. No second Rust-only snapshot format for module data.
@@ -285,5 +301,5 @@ Steps 1–3 change no public data and give most of the performance; 4 comes befo
 ## 9. Open questions
 
 - Whether a game write to the `Transform` of an awake dynamic body during `Update` should win over the simulation (today it is overwritten). bevy_rapier detects user edits with a per-body last-pose map (§4.2); luna's change log can do the same cheaply.
-- Whether `PhysicsBody` and `Velocity` should be part of the spawn bundle so body creation moves no entity between tables. The first-frame creation cost in §3 (TBD) includes those moves.
+- Whether `PhysicsBody` and `Velocity` should be part of the spawn bundle so body creation moves no entity between tables. The first-frame creation cost in §3 (about 1 µs per body) includes those moves.
 - Whether persisted-contact data (impulses per pair per step) is needed in the World for gameplay (damage from impact force), or a capability query is enough.
