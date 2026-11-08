@@ -56,11 +56,12 @@ fn f(v: &Value) -> f64 {
 
 #[test]
 fn hair_capabilities_pass_the_capability_check() {
-    // Examples name entity 1 (generation 1): a head with hair (0 is the luna.physics singleton).
+    // Examples name entity 2 (generation 1): a head with hair (0 and 1 are the luna.renderer and
+    // luna.physics singletons).
     let fixture = || {
         let mut app = app(Backend::Null).unwrap();
         let e = invoke(&mut app, "physics.hair.create", json!({}))["entity"].clone();
-        assert_eq!(e, (1u64 << 32) | 1);
+        assert_eq!(e, (1u64 << 32) | 2);
         app
     };
     check_capabilities(fixture, "luna.physics_hair").unwrap();
@@ -226,9 +227,15 @@ fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_stran
         json!({"subdivisions": 2}),
     )["mesh"]
         .as_u64()
-        .unwrap() as u32;
+        .and_then(luna_ecs::Entity::from_bits);
     let at = Transform::from_translation([0.0, 0.0, -5.0]);
-    app.world.spawn((at, MeshInstance { mesh, material: 0 }));
+    app.world.spawn((
+        at,
+        MeshInstance {
+            mesh,
+            material: None,
+        },
+    ));
     app.world.spawn((DirectionalLight {
         direction: [0.0, -1.0, 0.0],
         color: [1.0; 3],

@@ -98,8 +98,11 @@ fn canvas(app: &mut App, list: &DrawList) -> Entity {
 
 fn frame(app: &mut App) -> Image {
     app.update();
-    let r = app.world.resource_mut::<luna_renderer::Renderer>().unwrap();
-    r.read_frame().unwrap()
+    let r = app
+        .world
+        .resource::<luna_renderer::RendererHandle>()
+        .unwrap();
+    r.with(|r| r.read_frame()).unwrap().unwrap()
 }
 
 /// Draws the list `setup` returns on one node covering the screen, on every backend; each frame

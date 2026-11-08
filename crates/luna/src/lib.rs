@@ -30,9 +30,6 @@ struct Runner {
 impl luna_platform::PlatformApp for Runner {
     fn init(&mut self, platform: &mut luna_platform::Platform) {
         let window = platform.window().clone();
-        self.app
-            .world
-            .insert_resource(luna_renderer::RenderWindow(window.clone()));
         self.app.world.insert_resource(MainWindow(window));
         self.app.world.insert_resource(platform.services().clone());
     }

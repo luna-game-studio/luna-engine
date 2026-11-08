@@ -2,7 +2,7 @@
 
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::World;
-use luna_renderer::{RenderUi, Renderer};
+use luna_renderer::{RenderUi, RendererHandle};
 use serde_json::{Value, json};
 
 use super::{ROOT, desc, entity_at, entity_schema, invalid};
@@ -47,11 +47,12 @@ fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
         Some(_) => return Err(invalid("`path` must be a file path")),
     };
     let [x0, y0, x1, y1] = pixel_bounds(&mut app.world, e);
-    let renderer = app
+    let frame = app
         .world
-        .resource_mut::<Renderer>()
-        .ok_or_else(|| CapError::Failed("the renderer is not running".into()))?;
-    let frame = renderer.read_frame().map_err(CapError::Failed)?;
+        .resource::<RendererHandle>()
+        .and_then(|h| h.with(|r| r.read_frame()))
+        .ok_or_else(|| CapError::Failed("the renderer is not running".into()))?
+        .map_err(CapError::Failed)?;
     let (x0, y0) = (x0.floor().max(0.0) as u32, y0.floor().max(0.0) as u32);
     let (x1, y1) = (x1.ceil().max(0.0) as u32, y1.ceil().max(0.0) as u32);
     let image = frame.crop(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0));
@@ -79,7 +80,7 @@ pub(super) fn stats(world: &World) -> Value {
         .map(|ui| ui.stats)
         .unwrap_or_default();
     json!({
-        "renderer": world.resource::<Renderer>().is_some(),
+        "renderer": world.resource::<RendererHandle>().is_some(),
         "painted_nodes": d.painted_nodes,
         "drawn_nodes": d.drawn_nodes,
         "primitives": d.primitives,

@@ -1932,7 +1932,7 @@ pub(crate) struct Shader {
 pub(crate) const BUFFER_SLOTS: u32 = 128;
 /// Slots of each sampled or storage texture array.
 pub(crate) const TEXTURE_SLOTS: u32 = 128;
-/// Material textures, addressed by their `RenderAssets` texture index.
+/// Material textures, addressed by the texture index the renderer gives each `Texture` entity.
 pub(crate) const MATERIAL_SLOTS: u32 = 1024;
 /// Entries of a pass's slot table: one per portable binding.
 pub(crate) const PASS_SLOTS: usize = 16;

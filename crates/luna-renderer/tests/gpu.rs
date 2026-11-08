@@ -141,9 +141,8 @@ fn scene_in(
     distance: f32,
     light: [f32; 3],
 ) -> App {
-    let assets = app.world.resource_mut::<RenderAssets>().unwrap();
-    let mesh = assets.add_mesh(mesh);
-    let material = assets.add_material(material);
+    let mesh = Some(spawn_mesh(&mut app.world, &mesh));
+    let material = Some(app.world.spawn((material,)));
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, distance]),
         Camera {
@@ -162,12 +161,14 @@ fn scene_in(
     app
 }
 
+/// Runs `f` on the App's renderer.
+fn renderer<R>(app: &App, f: impl FnOnce(&mut Renderer) -> R) -> R {
+    let handle = app.world.resource::<RendererHandle>().unwrap();
+    handle.with(f).unwrap()
+}
+
 fn frame(app: &mut App) -> Image {
-    app.world
-        .resource_mut::<Renderer>()
-        .unwrap()
-        .read_frame()
-        .unwrap()
+    renderer(app, |r| r.read_frame()).unwrap()
 }
 
 fn center(image: &Image) -> [u8; 4] {
@@ -183,12 +184,7 @@ fn luminance(p: [u8; 4]) -> u32 {
 fn stats(app: &mut App) -> serde_json::Value {
     let mut stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["error"], json!(null), "{stats}");
-    let c = app
-        .world
-        .resource_mut::<Renderer>()
-        .unwrap()
-        .counters()
-        .unwrap();
+    let c = renderer(app, |r| r.counters()).unwrap();
     for (key, n) in [
         ("visible_instances", c.visible_instances),
         ("visible_clusters", c.visible_clusters),
@@ -415,14 +411,14 @@ fn walled_scene(
     let mut app = new_app(backend, WALL_SIZE)?;
     app.invoke("render.set_occlusion", json!({ "enabled": occlusion }))
         .unwrap();
-    let assets = app.world.resource_mut::<RenderAssets>().unwrap();
-    let mesh = assets.add_mesh(sphere_mesh());
-    let wall_mesh = assets.add_mesh(builder::build(&builder::cube_sphere(2)));
-    let wall_material = assets.add_material(Material::default());
-    let ball_material = assets.add_material(Material {
+    let mesh = Some(spawn_mesh(&mut app.world, &sphere_mesh()));
+    let wall_mesh = builder::build(&builder::cube_sphere(2));
+    let wall_mesh = Some(spawn_mesh(&mut app.world, &wall_mesh));
+    let wall_material = Some(app.world.spawn((Material::default(),)));
+    let ball_material = Some(app.world.spawn((Material {
         base_color: [0.2, 0.7, 0.3, 1.0],
         ..Material::default()
-    });
+    },)));
     let camera = app.world.spawn((
         Transform::from_translation([0.0, 0.0, 6.0]),
         Camera {
@@ -744,8 +740,8 @@ fn on_the_bindless_path_each_pass_binds_group_0_once_and_vulkan_binds_one_global
             continue;
         };
         app.update();
-        let renderer = app.world.resource::<Renderer>().unwrap();
-        let commands = renderer.last_commands();
+        let commands = renderer(&app, |r| r.last_commands().to_vec());
+        let commands = &commands[..];
         let mut groups = vec![];
         for pass in passes(commands) {
             let sets: Vec<_> = pass
@@ -784,14 +780,15 @@ fn every_path_records_the_same_frame_for_one_and_for_a_hundred_instances() {
             };
             app.update();
             let one = stats(&mut app)["commands"].clone();
+            let mut first = None;
+            app.world
+                .query::<&MeshInstance>()
+                .for_each(&mut app.world, |m| first = Some(*m));
             for i in 1..100 {
                 let (x, y) = ((i % 10) as f32 - 5.0, (i / 10) as f32 - 5.0);
                 app.world.spawn((
                     Transform::from_translation([x * 2.0, y * 2.0, -4.0]),
-                    MeshInstance {
-                        mesh: 0,
-                        material: 0,
-                    },
+                    first.unwrap(),
                 ));
             }
             app.update();
@@ -826,12 +823,11 @@ fn a_checker_textured_sphere_shows_both_checker_colors_on_every_path() {
         let Some(mut app) = new_app_with(backend, SIZE, bindless) else {
             continue;
         };
-        let assets = app.world.resource_mut::<RenderAssets>().unwrap();
         // 4 x 4 cells over each cube face of the sphere.
-        let texture = assets.add_texture(64, 64, checker(64, 4, [red, blue]));
+        let texture = spawn_texture(&mut app.world, 64, 64, checker(64, 4, [red, blue]));
         let material = Material {
             base_color: [1.0; 4],
-            base_color_tex: texture,
+            base_color_tex: Some(texture),
             ..Material::default()
         };
         let mut app = scene_in(
@@ -871,12 +867,11 @@ fn with_and_without_backface_culling(
     let mut out = vec![];
     for culling in [true, false] {
         let mut app = new_app(backend, 512)?;
-        let assets = app.world.resource_mut::<RenderAssets>().unwrap();
-        let mesh = assets.add_mesh(mesh.clone());
-        let material = assets.add_material(Material {
+        let mesh = Some(spawn_mesh(&mut app.world, &mesh));
+        let material = Some(app.world.spawn((Material {
             base_color: [0.9, 0.6, 0.2, 1.0],
             ..Material::default()
-        });
+        },)));
         app.world.spawn((
             Transform::from_translation([0.4, 0.3, 3.0]),
             Camera {
@@ -975,11 +970,9 @@ fn each_cluster_draws_the_instance_material_its_slot_picks() {
     let mesh = builder::build(&source);
     for backend in backends() {
         for bindless in [false, true] {
-            let Some(mut app) = new_app_with(backend, SIZE, bindless) else {
+            let Some(app) = new_app_with(backend, SIZE, bindless) else {
                 continue;
             };
-            let assets = app.world.resource_mut::<RenderAssets>().unwrap();
-            assets.add_material(Material::default());
             let red = Material {
                 base_color: [0.9, 0.1, 0.1, 1.0],
                 ..Material::default()
@@ -991,11 +984,15 @@ fn each_cluster_draws_the_instance_material_its_slot_picks() {
                 ..Transform::IDENTITY
             };
             let mut app = scene_in(app, mesh.clone(), red, instance, 3.0, [0.0, 0.0, -1.0]);
-            let assets = app.world.resource_mut::<RenderAssets>().unwrap();
-            assets.add_material(Material {
+            let blue = app.world.spawn((Material {
                 base_color: [0.1, 0.2, 0.9, 1.0],
                 ..Material::default()
-            });
+            },));
+            let mut red = None;
+            app.world
+                .query::<&MeshInstance>()
+                .for_each(&mut app.world, |m| red = m.material);
+            set_material_slots(&mut app.world, red.unwrap(), &[blue]);
             if stats(&mut app)["bindless"] != json!(bindless) {
                 continue;
             }
@@ -1003,7 +1000,7 @@ fn each_cluster_draws_the_instance_material_its_slot_picks() {
                 .unwrap();
             app.update();
             let image = frame(&mut app);
-            // The instance draws material 1; slot 1 (the +Z face) is material 2.
+            // The instance draws the red material; slot 1 (the +Z face) is the blue one.
             let (zx, zy) = pixel_of_direction(turn * Vec3::new(0.0, 0.1, 1.0));
             let (xx, xy) = pixel_of_direction(turn * Vec3::new(1.0, 0.1, 0.0));
             let (z, x) = (image.pixel(zx, zy), image.pixel(xx, xy));
@@ -1432,20 +1429,17 @@ fn sphere_with_strand(backend: Backend, z: Option<f32>) -> Option<Image> {
         [0.0, 0.0, -1.0],
     );
     if let Some(z) = z {
-        let device = app
-            .world
-            .resource_mut::<Renderer>()
-            .unwrap()
-            .device()
-            .unwrap();
-        let mut buffer = |data: &[u8]| {
+        let buffer = |data: &[u8]| {
             let usage = luna_rhi::BufferUsage::STORAGE | luna_rhi::BufferUsage::COPY_DST;
             let size = data.len() as u64;
-            let b = device
-                .create_buffer(&luna_rhi::BufferDesc { size, usage })
-                .unwrap();
-            device.write_buffer(b, 0, data).unwrap();
-            b
+            renderer(&app, |r| {
+                let device = r.device().unwrap();
+                let b = device
+                    .create_buffer(&luna_rhi::BufferDesc { size, usage })
+                    .unwrap();
+                device.write_buffer(b, 0, data).unwrap();
+                b
+            })
         };
         let points: Vec<[f32; 3]> = (0..9).map(|i| [0.0, -2.0 + 0.5 * i as f32, 0.0]).collect();
         let draw = StrandDraw {
@@ -1533,18 +1527,10 @@ fn a_scene_without_mesh_instances_renders_only_sky() {
             let sky = image.pixel(0, 0);
             assert_eq!(not_sky(&image, sky), 0, "{backend:?} bindless {bindless}");
             // A mesh asset that no instance draws changes nothing.
-            let sphere = app
-                .world
-                .resource_mut::<RenderAssets>()
-                .unwrap()
-                .add_mesh(sphere_mesh());
+            spawn_mesh(&mut app.world, &sphere_mesh());
             app.update();
             stats(&mut app);
-            assert_eq!(
-                not_sky(&frame(&mut app), sky),
-                0,
-                "{backend:?} mesh {sphere}"
-            );
+            assert_eq!(not_sky(&frame(&mut app), sky), 0, "{backend:?}");
         }
     }
 }
@@ -1554,33 +1540,33 @@ const RED_MATERIAL: Material = Material {
     emissive: [0.0; 3],
     metallic: 0.0,
     roughness: 0.6,
-    base_color_tex: NO_TEXTURE,
-    normal_tex: NO_TEXTURE,
-    metal_rough_tex: NO_TEXTURE,
+    base_color_tex: None,
+    normal_tex: None,
+    metal_rough_tex: None,
 };
 
-/// The camera and light of `scene`, material 0 red and material 1 green, with the unit sphere as
+/// The camera and light of `scene`, with the unit sphere in red as
 /// a static instance when `sphere` (at the LOD of its source triangles), then `meshes` drawn as
-/// dynamic meshes.
+/// dynamic meshes, each with its material.
 fn dynamic_scene(
     backend: Backend,
     bindless: bool,
     sphere: bool,
     light: [f32; 3],
-    meshes: Vec<DynamicMesh>,
+    meshes: Vec<(DynamicMesh, Material)>,
 ) -> Option<Image> {
     let mut app = new_app_with(backend, SIZE, bindless)?;
-    app.world
-        .resource_mut::<RenderSettings>()
-        .unwrap()
-        .lod_threshold_px = 0.02;
-    let assets = app.world.resource_mut::<RenderAssets>().unwrap();
-    let mesh = assets.add_mesh(sphere_mesh());
-    let material = assets.add_material(RED_MATERIAL);
-    assets.add_material(Material {
-        base_color: [0.1, 0.8, 0.2, 1.0],
-        ..RED_MATERIAL
-    });
+    app.invoke("render.set_lod_threshold", json!({ "pixels": 0.02 }))
+        .unwrap();
+    let mesh = Some(spawn_mesh(&mut app.world, &sphere_mesh()));
+    let material = Some(app.world.spawn((RED_MATERIAL,)));
+    let meshes: Vec<DynamicMesh> = meshes
+        .into_iter()
+        .map(|(mesh, material)| DynamicMesh {
+            material: Some(app.world.spawn((material,))),
+            ..mesh
+        })
+        .collect();
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
         Camera {
@@ -1606,10 +1592,10 @@ fn dynamic_scene(
     Some(frame(&mut app))
 }
 
-/// The source triangles of `sphere_mesh` as a dynamic mesh.
-fn dynamic_sphere() -> DynamicMesh {
+/// The source triangles of `sphere_mesh` as a red dynamic mesh.
+fn dynamic_sphere() -> (DynamicMesh, Material) {
     let source = builder::cube_sphere(32);
-    DynamicMesh {
+    let mesh = DynamicMesh {
         vertices: source
             .positions
             .iter()
@@ -1617,13 +1603,14 @@ fn dynamic_sphere() -> DynamicMesh {
             .map(|(&position, &normal)| DynamicVertex { position, normal })
             .collect(),
         indices: source.indices,
-        material: 0,
-    }
+        material: None,
+    };
+    (mesh, RED_MATERIAL)
 }
 
 /// A square of `half` size at depth `z` facing +Z in green, its normals and winding facing -Z
 /// when `flipped`.
-fn dynamic_quad(z: f32, half: f32, flipped: bool) -> DynamicMesh {
+fn dynamic_quad(z: f32, half: f32, flipped: bool) -> (DynamicMesh, Material) {
     let normal = [0.0, 0.0, if flipped { -1.0 } else { 1.0 }];
     let vertex = |x: f32, y: f32| DynamicVertex {
         position: [x * half, y * half, z],
@@ -1634,7 +1621,7 @@ fn dynamic_quad(z: f32, half: f32, flipped: bool) -> DynamicMesh {
     } else {
         vec![0, 1, 2, 1, 3, 2]
     };
-    DynamicMesh {
+    let mesh = DynamicMesh {
         vertices: vec![
             vertex(-1.0, -1.0),
             vertex(1.0, -1.0),
@@ -1642,8 +1629,13 @@ fn dynamic_quad(z: f32, half: f32, flipped: bool) -> DynamicMesh {
             vertex(1.0, 1.0),
         ],
         indices,
-        material: 1,
-    }
+        material: None,
+    };
+    let green = Material {
+        base_color: [0.1, 0.8, 0.2, 1.0],
+        ..RED_MATERIAL
+    };
+    (mesh, green)
 }
 
 fn channel_difference(a: [u8; 4], b: [u8; 4]) -> u8 {
@@ -1721,5 +1713,40 @@ fn a_dynamic_quad_is_lit_on_both_sides_and_hides_behind_the_scene() {
             let p = behind.pixel(beside.0, beside.1);
             assert!(p[1] > p[0] + 40, "{backend:?} bindless {bindless}: {p:?}");
         }
+    }
+}
+
+#[test]
+fn a_mesh_added_where_others_were_freed_and_after_the_pools_grew_draws_the_same() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [-0.3, -0.4, -1.0]) else {
+            continue;
+        };
+        let reference = frame(&mut app);
+        let mut instance = None;
+        app.world
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.world, |(e, m)| instance = Some((e, *m)));
+        let (instance, first) = instance.unwrap();
+        // A larger mesh grows every pool (a copy on the GPU) ...
+        spawn_mesh(&mut app.world, &builder::build(&builder::cube_sphere(48)));
+        app.update();
+        // ... then the sphere is replaced: a small mesh takes the start of its freed ranges,
+        // so the new sphere lands after the larger mesh, growing the pools again.
+        app.world.despawn(first.mesh.unwrap());
+        spawn_mesh(&mut app.world, &builder::build(&builder::cube_sphere(2)));
+        app.update();
+        let sphere = spawn_mesh(&mut app.world, &sphere_mesh());
+        app.world.get_mut::<MeshInstance>(instance).unwrap().mesh = Some(sphere);
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!((&s["meshes"], &s["instances"]), (&json!(3), &json!(1)));
+        let image = frame(&mut app);
+        let differing = (0..SIZE * SIZE)
+            .filter(|i| image.pixel(i % SIZE, i / SIZE) != reference.pixel(i % SIZE, i / SIZE))
+            .count();
+        println!("{backend:?}: {differing} pixels differ");
+        assert_eq!(differing, 0, "{backend:?}");
     }
 }
