@@ -327,11 +327,25 @@ fn is_printable(text: &str) -> bool {
 }
 
 impl Input {
-    /// Updates the state from one event and records it in `events`.
+    /// Updates the state from one event and records it in `events`, followed by the events it
+    /// implies (typed text, touch gestures).
     pub fn apply(&mut self, event: InputEvent) {
-        // Events that follow from this one: typed text, touch gestures.
+        let derived = self.track(&event);
+        self.events.push(event);
+        self.events.extend(derived);
+    }
+
+    /// Updates the state from one event of another `Input`'s `events` and records it; the events
+    /// it implies are already among those, so none are derived.
+    pub fn record(&mut self, event: InputEvent) {
+        self.track(&event);
+        self.events.push(event);
+    }
+
+    /// Updates the state from one event and returns the events that follow from it.
+    fn track(&mut self, event: &InputEvent) -> Vec<InputEvent> {
         let mut derived = Vec::new();
-        match &event {
+        match event {
             InputEvent::Key(k) => {
                 self.modifiers = k.modifiers;
                 let logical = normalize_key(&k.key);
@@ -424,13 +438,12 @@ impl Input {
             pressed: true,
             text: Some(t),
             ..
-        }) = &event
+        }) = event
             && is_printable(t)
         {
             derived.push(InputEvent::Text { text: t.clone() });
         }
-        self.events.push(event);
-        self.events.extend(derived);
+        derived
     }
 
     /// The two finger positions when exactly two touch the screen.

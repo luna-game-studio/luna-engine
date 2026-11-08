@@ -1,20 +1,24 @@
 //! The `luna.platform` module: publishes the frame the runner hands over (input, time, window)
 //! as World data in `First`, and exposes the platform layer as capabilities.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest,
 };
-use luna_ecs::{Component, Stage, World};
+use luna_ecs::{Component, Entity, FIXED_ANCHOR, Stage, SystemDesc, World};
 use luna_platform::{
-    Action, Actions, Cursor, CursorImage, CursorShape, Ime, ImeArea, ImeRequest, ImeSurrounding,
-    Input, InputEvent, RgbaImage, Services, TextPurpose, Time,
+    Cursor, CursorImage, CursorShape, Ime, ImeArea, ImeRequest, ImeSurrounding,
+    InputEvent as Event, RgbaImage, Services, TextPurpose, Time,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+
+mod input;
+use input::Cache;
+pub use input::*;
 
 /// The module's name and the name of its singleton entity.
 pub const PLATFORM: &str = "luna.platform";
@@ -31,10 +35,10 @@ pub struct AppExit;
 pub struct MainWindow(pub Arc<luna_platform::Window>);
 
 /// What the runner hands to `luna.platform` before each update. The module's `First` system
-/// takes it, applies simulated input, updates the input actions and publishes `Input` and `Time`.
+/// takes it, applies the events and simulated input and publishes input, actions and time.
 pub struct PlatformFrame {
-    /// The platform's input this frame; `None` (no window) carries the last frame's input over.
-    pub input: Option<Input>,
+    /// The platform's input events of this frame, in order.
+    pub events: Vec<Event>,
     pub time: Time,
 }
 
@@ -51,43 +55,13 @@ luna_ecs::component! {
 /// The main window's title as last set, kept while headless too.
 struct WindowTitle(String);
 
-/// How many input events `platform.input` keeps for agents that poll after the frame passed.
-const RECENT_INPUT: usize = 64;
-
-/// The last input events across frames, oldest first.
-#[derive(Default)]
-struct RecentInput(VecDeque<InputEvent>);
-
-impl RecentInput {
-    fn record(&mut self, events: &[InputEvent]) {
-        self.0.extend(events.iter().cloned());
-        let excess = self.0.len().saturating_sub(RECENT_INPUT);
-        self.0.drain(..excess);
-    }
-}
+type Shared = Arc<Mutex<Cache>>;
 
 /// Publishes the handed frame; without one it does nothing.
-fn ingest(world: &mut World) {
+fn ingest(world: &mut World, cache: &mut Cache) {
     let Some(frame) = world.remove_resource::<PlatformFrame>() else {
         return;
     };
-    let mut input = frame.input.unwrap_or_else(|| {
-        let mut last = world.remove_resource::<Input>().unwrap_or_default();
-        last.end_frame();
-        last
-    });
-    if let Some(services) = world.resource::<Services>() {
-        for event in services.take_input() {
-            input.apply(event);
-        }
-    }
-    if let Some(actions) = world.resource_mut::<Actions>() {
-        actions.update(&input);
-    }
-    if let Some(recent) = world.resource_mut::<RecentInput>() {
-        recent.record(&input.events);
-    }
-    world.insert_resource(input);
     let time = frame.time;
     world.insert_resource(time);
     let core = world.singleton(luna_app::CORE);
@@ -109,6 +83,7 @@ fn ingest(world: &mut World) {
             world.insert(platform, (window,));
         }
     }
+    cache.ingest(world, frame.events);
 }
 
 fn no_args() -> Value {
@@ -131,11 +106,21 @@ fn services(app: &mut App) -> Services {
     app.world.resource::<Services>().unwrap().clone()
 }
 
-fn actions(app: &mut App) -> &mut Actions {
-    if app.world.resource::<Actions>().is_none() {
-        app.world.insert_resource(Actions::ui());
-    }
-    app.world.resource_mut::<Actions>().unwrap()
+/// Every action with its entity, name and component, in name order.
+fn all_actions(world: &mut World) -> Vec<(Entity, String, Action)> {
+    let mut rows = Vec::new();
+    world
+        .query::<(Entity, &Action)>()
+        .for_each(world, |(e, a)| rows.push((e, *a)));
+    let mut named: Vec<_> = rows
+        .into_iter()
+        .map(|(e, a)| {
+            let name = world.symbol_name(luna_ecs::Symbol(a.name)).unwrap_or("");
+            (e, name.to_owned(), a)
+        })
+        .collect();
+    named.sort_by(|a, b| a.1.cmp(&b.1));
+    named
 }
 
 fn info(app: &mut App, _: Value) -> Result<Value, CapError> {
@@ -183,21 +168,18 @@ fn sorted(names: impl Iterator<Item = String>) -> Vec<String> {
     v
 }
 
-fn input(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let default = Input::default();
-    let input = app.world.resource::<Input>().unwrap_or(&default);
+fn input(app: &mut App, args: Value, cache: &Cache) -> Result<Value, CapError> {
+    let input = &cache.input;
     let (mut text, mut magnify, mut pan, mut dropped) = (String::new(), 1.0, [0.0; 2], vec![]);
     for event in &input.events {
         match event {
-            InputEvent::Text { text: t } | InputEvent::Ime(Ime::Commit { text: t }) => {
-                text.push_str(t)
-            }
-            InputEvent::MagnifyGesture { factor, .. } => magnify *= factor,
-            InputEvent::PanGesture { dx, dy, .. } => {
+            Event::Text { text: t } | Event::Ime(Ime::Commit { text: t }) => text.push_str(t),
+            Event::MagnifyGesture { factor, .. } => magnify *= factor,
+            Event::PanGesture { dx, dy, .. } => {
                 pan[0] += dx;
                 pan[1] += dy;
             }
-            InputEvent::FilesDropped { paths } => dropped.extend(paths.iter().cloned()),
+            Event::FilesDropped { paths } => dropped.extend(paths.iter().cloned()),
             _ => {}
         }
     }
@@ -218,13 +200,11 @@ fn input(app: &mut App, args: Value) -> Result<Value, CapError> {
         .iter()
         .map(|(id, (x, y))| json!({ "id": id, "x": x, "y": y }))
         .collect();
-    let held = app.world.resource::<Actions>().map(|a| {
-        sorted(
-            a.iter()
-                .filter(|(n, _)| a.pressed(n))
-                .map(|(n, _)| n.to_string()),
-        )
-    });
+    let held: Vec<String> = all_actions(&mut app.world)
+        .into_iter()
+        .filter(|(_, _, a)| a.pressed != 0)
+        .map(|(_, n, _)| n)
+        .collect();
     let mut state = json!({
         "keys": sorted(input.keys.iter_pressed().map(|k| format!("{k:?}"))),
         "mouse_buttons": sorted(input.mouse_buttons.iter_pressed().map(|b| format!("{b:?}"))),
@@ -237,11 +217,10 @@ fn input(app: &mut App, args: Value) -> Result<Value, CapError> {
         "files_dropped": dropped,
         "touches": touches,
         "gamepads": gamepads,
-        "actions": held.unwrap_or_default(),
+        "actions": held,
     });
     if args.get("recent").and_then(Value::as_bool) == Some(true) {
-        let recent = app.world.resource::<RecentInput>().map(|r| &r.0);
-        state["recent"] = json!(recent.map_or(vec![], |r| r.iter().collect()));
+        state["recent"] = json!(cache.recent);
     }
     Ok(state)
 }
@@ -344,13 +323,13 @@ fn area_json(a: ImeArea) -> Value {
     json!([a.x, a.y, a.width, a.height])
 }
 
-fn ime_get(app: &mut App, _: Value) -> Result<Value, CapError> {
+fn ime_get(app: &mut App, cache: &Cache) -> Result<Value, CapError> {
     let services = services(app);
     let ime = services.ime();
-    let preedit = app
-        .world
-        .resource::<Input>()
-        .and_then(|i| i.preedit.clone())
+    let preedit = cache
+        .input
+        .preedit
+        .clone()
         .map(|p| json!({ "text": p.text, "cursor": p.cursor }));
     Ok(json!({
         "enabled": ime.is_some(),
@@ -362,7 +341,7 @@ fn ime_get(app: &mut App, _: Value) -> Result<Value, CapError> {
     }))
 }
 
-fn ime_set(app: &mut App, args: Value) -> Result<Value, CapError> {
+fn ime_set(app: &mut App, args: Value, cache: &Cache) -> Result<Value, CapError> {
     let enabled = args
         .get("enabled")
         .and_then(Value::as_bool)
@@ -398,7 +377,7 @@ fn ime_set(app: &mut App, args: Value) -> Result<Value, CapError> {
     if let Some(surrounding) = surrounding.filter(|_| enabled) {
         services.set_ime_surrounding(surrounding).map_err(invalid)?;
     }
-    ime_get(app, Value::Null)
+    ime_get(app, cache)
 }
 
 fn virtual_keyboard_set(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -421,38 +400,84 @@ fn virtual_keyboard_set(app: &mut App, args: Value) -> Result<Value, CapError> {
 
 fn actions_list(app: &mut App, args: Value) -> Result<Value, CapError> {
     let name = args.get("name").and_then(Value::as_str);
-    let actions = actions(app);
-    let list: serde_json::Map<String, Value> = actions
-        .iter()
-        .filter(|(n, _)| name.is_none_or(|name| name == *n))
-        .map(|(n, a)| {
-            let mut v = json!(a);
-            v["pressed"] = json!(actions.pressed(n));
-            v["strength"] = json!(actions.strength(n));
-            (n.to_string(), v)
+    let world = &mut app.world;
+    let blob = world.register_blob(BINDINGS);
+    let list: serde_json::Map<String, Value> = all_actions(world)
+        .into_iter()
+        .filter(|(_, n, _)| name.is_none_or(|name| name == n))
+        .map(|(e, n, a)| {
+            let text = String::from_utf8_lossy(world.blob(e, blob).unwrap_or_default());
+            let bindings: Vec<&str> = text.lines().collect();
+            let set = world
+                .parent(e)
+                .and_then(|p| world.get::<ActionSet>(p))
+                .and_then(|s| world.symbol_name(luna_ecs::Symbol(s.name)));
+            let v = json!({
+                "bindings": bindings,
+                "deadzone": a.deadzone,
+                "set": set,
+                "pressed": a.pressed != 0,
+                "strength": a.strength,
+            });
+            (n, v)
         })
         .collect();
     Ok(json!({ "actions": list }))
 }
 
+/// The action set named `name`, spawned when there is none.
+fn find_or_spawn_set(world: &mut World, name: &str) -> Entity {
+    let sym = world.intern(name).0;
+    let mut found = None;
+    world
+        .query::<(Entity, &ActionSet)>()
+        .for_each(world, |(e, s)| {
+            if s.name == sym && found.is_none() {
+                found = Some(e);
+            }
+        });
+    found.unwrap_or_else(|| input::spawn_set(world, name))
+}
+
 fn actions_set(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let changes: BTreeMap<String, Option<Action>> = match args.get("actions") {
+    let changes: BTreeMap<String, Option<luna_platform::Action>> = match args.get("actions") {
         Some(a) => parse(a.clone())?,
         None => BTreeMap::new(),
     };
-    let actions = actions(app);
+    let set = match args.get("set") {
+        None => "gameplay",
+        Some(s) => s
+            .as_str()
+            .ok_or_else(|| invalid("`set` must be a string"))?,
+    };
+    let world = &mut app.world;
     if args.get("reset").and_then(Value::as_bool) == Some(true) {
-        *actions = Actions::ui();
+        let mut sets = Vec::new();
+        world
+            .query::<(Entity, &ActionSet)>()
+            .for_each(world, |(e, _)| sets.push(e));
+        for e in sets {
+            world.despawn(e);
+        }
+        input::spawn_default_sets(world, luna_platform::command_is_meta());
     }
-    for (name, action) in changes {
-        match action {
-            Some(a) => actions.set(name, a),
-            None => {
-                actions.remove(&name);
+    for (name, change) in changes {
+        match (action(world, &name), change) {
+            (Some(e), Some(a)) => {
+                world.get_mut::<Action>(e).unwrap().deadzone = a.deadzone;
+                input::write_bindings(world, e, &a);
             }
+            (None, Some(a)) => {
+                let parent = find_or_spawn_set(world, set);
+                input::spawn_action(world, parent, &name, &a);
+            }
+            (Some(e), None) => {
+                world.despawn(e);
+            }
+            (None, None) => {}
         }
     }
-    Ok(json!({ "count": actions.iter().count() }))
+    Ok(json!({ "count": all_actions(world).len() }))
 }
 
 fn simulate(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -466,10 +491,10 @@ fn simulate(app: &mut App, args: Value) -> Result<Value, CapError> {
             for pressed in [true, false] {
                 let mut e = e.clone();
                 e["pressed"] = json!(pressed);
-                events.push(parse::<InputEvent>(e)?);
+                events.push(parse::<Event>(e)?);
             }
         } else {
-            events.push(parse::<InputEvent>(e.clone())?);
+            events.push(parse::<Event>(e.clone())?);
         }
     }
     let services = services(app);
@@ -491,7 +516,18 @@ fn purpose_names() -> Vec<Value> {
 impl Module for PlatformModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(PLATFORM, env!("CARGO_PKG_VERSION"))
-            .contract_components(&[Window::NAME])
+            .provides_label("luna.platform.step_input")
+            .contract_components(&[
+                Window::NAME,
+                KeyboardState::NAME,
+                PointerState::NAME,
+                GamepadState::NAME,
+                ActionSet::NAME,
+                Action::NAME,
+                StepInput::NAME,
+            ])
+            .contract_channels(&[InputEvent::NAME])
+            .contract_blobs(&[BINDINGS])
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -502,14 +538,25 @@ impl Module for PlatformModule {
         if ctx.world().resource::<Services>().is_none() {
             ctx.world().insert_resource(Services::default());
         }
-        if ctx.world().resource::<Actions>().is_none() {
-            ctx.world().insert_resource(Actions::ui());
+        let w = ctx.world();
+        w.register::<Window>();
+        let channel = input::register(w);
+        if w.query::<&ActionSet>().count(w) == 0 {
+            input::spawn_default_sets(w, luna_platform::command_is_meta());
         }
-        if ctx.world().resource::<RecentInput>().is_none() {
-            ctx.world().insert_resource(RecentInput::default());
-        }
-        ctx.world().register::<Window>();
-        ctx.add_system(Stage::First, "luna.platform.ingest", ingest);
+        let cache: Shared = Arc::new(Mutex::new(Cache::new(w, channel)));
+        ctx.singleton();
+
+        let ingesting = cache.clone();
+        ctx.add_system(Stage::First, "luna.platform.ingest", move |w| {
+            ingest(w, &mut ingesting.lock().unwrap())
+        });
+        let step = SystemDesc {
+            labels: vec!["luna.platform.step_input".into()],
+            before: vec![FIXED_ANCHOR.into()],
+            ..SystemDesc::new("luna.platform.step_input", Stage::Fixed)
+        };
+        ctx.system(step, input::step_input)?;
         ctx.capability(
             CapabilityDesc {
                 title: "Platform info".into(),
@@ -561,7 +608,10 @@ impl Module for PlatformModule {
                 ],
                 ..CapabilityDesc::new("platform.input", Effects::ReadOnly)
             },
-            input,
+            {
+                let cache = cache.clone();
+                move |app, args| input(app, args, &cache.lock().unwrap())
+            },
         )?;
         ctx.capability(
             CapabilityDesc {
@@ -621,8 +671,10 @@ impl Module for PlatformModule {
                 summary: "Named input actions with bindings, deadzone and current state.".into(),
                 description: "Bindings read like `cmd+shift+z` (logical key; modifiers shift, \
                     ctrl, alt, meta, cmd = Ctrl or Command on Apple), `code:KeyW` (physical key), \
-                    `mouse:Left`, `pad:south` (gamepad button), `pad:left_x-` (axis direction). The \
-                    built-in `ui_*` set matches Godot's."
+                    `mouse:Left`, `pad:south` (gamepad button), `pad:left_x-` (axis direction). \
+                    Actions are `luna-platform-module::Action` entities under action sets; the \
+                    built-in `ui` set matches Godot's `ui_*`, the `gameplay` set has `move_*`, \
+                    `look_*`, `jump` and `fire`."
                     .into(),
                 keywords: vec!["input map".into(), "bindings".into(), "keymap".into(), "ui_accept".into()],
                 input_schema: json!({
@@ -641,24 +693,26 @@ impl Module for PlatformModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Set input actions".into(),
-                summary: "Adds, replaces or removes input actions, or resets to the ui_* defaults."
+                summary: "Adds, replaces or removes input actions, or resets to the default ui and gameplay sets."
                     .into(),
                 description: "`actions` maps names to `{bindings, deadzone}` (deadzone defaults \
-                    to 0.2) or to null to remove the action. `reset: true` first restores the \
-                    built-in `ui_*` set."
+                    to 0.2) or to null to remove the action; new actions join the action set \
+                    `set` (default `gameplay`). `reset: true` first restores the built-in `ui` \
+                    and `gameplay` sets."
                     .into(),
                 keywords: vec!["rebind".into(), "input map".into(), "keymap".into()],
                 input_schema: json!({
                     "type": "object",
                     "properties": {
                         "actions": { "type": "object" },
+                        "set": { "type": "string" },
                         "reset": { "type": "boolean" }
                     }
                 }),
                 examples: vec![
                     Example::new(
-                        json!({ "actions": { "jump": { "bindings": ["Space", "pad:south"] } } }),
-                        "bind jump to Space and the bottom face button",
+                        json!({ "actions": { "jump": { "bindings": ["code:KeyJ", "pad:south"] } } }),
+                        "bind jump to J and the bottom face button",
                     ),
                     Example::new(json!({ "reset": true }), "restore the defaults"),
                 ],
@@ -749,7 +803,10 @@ impl Module for PlatformModule {
                 examples: vec![Example::new(json!({}), "see the IME state")],
                 ..CapabilityDesc::new("platform.ime.get", Effects::ReadOnly)
             },
-            ime_get,
+            {
+                let cache = cache.clone();
+                move |app, _| ime_get(app, &cache.lock().unwrap())
+            },
         )?;
         ctx.capability(
             CapabilityDesc {
@@ -782,7 +839,7 @@ impl Module for PlatformModule {
                 ],
                 ..CapabilityDesc::new("platform.ime.set", Effects::Mutating)
             },
-            ime_set,
+            move |app, args| ime_set(app, args, &cache.lock().unwrap()),
         )?;
         ctx.capability(
             CapabilityDesc {

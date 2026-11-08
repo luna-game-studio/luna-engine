@@ -1,0 +1,12 @@
+[package]
+name = "luna-example-hot-jump"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "An example hot module that counts presses of the jump action per fixed step"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+luna-abi = { path = "../luna-abi" }

@@ -6,14 +6,15 @@
 
 use glam::{EulerRot, Quat, Vec3};
 use luna::luna_platform;
+use luna::luna_platform_module::{PLATFORM, PointerState, key_held};
 use luna::luna_renderer::{
     Camera, DirectionalLight, Material, MeshInstance, NO_TEXTURE, PointLight, RenderAssets,
     RenderDynamicMeshes, RendererConfig, RendererModule, checker,
 };
 use luna::luna_scene::{PROPAGATE, Transform};
 use luna::{
-    AgentLink, App, Entity, Input, KeyCode, Module, ModuleContext, ModuleError, ModuleManifest,
-    MouseButton, PlatformModule, QueryState, Stage, SystemDesc, Time, World,
+    AgentLink, App, Entity, KeyCode, Module, ModuleContext, ModuleError, ModuleManifest,
+    PlatformModule, QueryState, Stage, SystemDesc, World,
 };
 use luna_physics_module::character::Character;
 use luna_physics_module::hair::PhysicsHairModule;
@@ -76,7 +77,6 @@ impl Module for SceneModule {
         if world.resource::<BodyMeshes>().is_none() {
             spawn_scene(world);
             world.insert_resource(Extras::default());
-            world.insert_resource(DragCursor(None));
         }
         let mut bare = (
             world
@@ -467,29 +467,30 @@ fn draw_extras(world: &mut World, (soft_bodies, vehicle_bodies): &mut ExtraQueri
     world.insert_resource(extras);
 }
 
-/// The cursor position of the previous frame while a drag button was held.
-struct DragCursor(Option<(f32, f32)>);
-
 /// WASD flies along the view, dragging with the left or right button turns it, the wheel moves
 /// along it. Yaw and pitch are read back from the camera's rotation each frame, so whoever else
 /// sets the camera (an agent, a script) is not overridden.
 fn fly_camera(world: &mut World, cameras: &mut QueryState<(&mut Transform, &Camera)>) {
-    let (Some(input), Some(time)) = (world.resource::<Input>(), world.resource::<Time>()) else {
+    let pointer = world
+        .find_singleton(PLATFORM)
+        .and_then(|p| world.get::<PointerState>(p).copied());
+    let clock = world
+        .find_singleton(luna::luna_ecs::CORE)
+        .and_then(|c| world.get::<luna::luna_ecs::Time>(c).copied());
+    let (Some(pointer), Some(clock)) = (pointer, clock) else {
         return;
     };
-    let dragging = input.mouse_buttons.pressed(MouseButton::Left)
-        || input.mouse_buttons.pressed(MouseButton::Right);
-    let cursor = dragging.then_some(input.cursor).flatten();
-    let last = world.resource::<DragCursor>().and_then(|c| c.0);
-    let turn = match (last, cursor) {
-        (Some((x0, y0)), Some((x1, y1))) => ((x1 - x0), (y1 - y0)),
-        _ => (0.0, 0.0),
+    // Left or right button.
+    let dragging = pointer.buttons & 0b11 != 0;
+    let turn = if dragging {
+        (pointer.dx, pointer.dy)
+    } else {
+        (0.0, 0.0)
     };
-    let key = |k| if input.keys.pressed(k) { 1.0 } else { 0.0 };
+    let key = |k| if key_held(world, k) { 1.0 } else { 0.0 };
     let ahead = key(KeyCode::KeyW) - key(KeyCode::KeyS);
     let side = key(KeyCode::KeyD) - key(KeyCode::KeyA);
-    let (dt, wheel) = (time.delta_secs(), input.wheel.1);
-    world.insert_resource(DragCursor(cursor));
+    let (dt, wheel) = (clock.delta as f32, pointer.wheel_y);
 
     cameras.for_each_sys(world, |(mut t, c)| {
         if c.active == 0 {

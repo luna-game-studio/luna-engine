@@ -1,0 +1,67 @@
+//! A hot module reads the `jump` action's presses from the World, step by step.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use luna_app::App;
+use luna_platform::{InputEvent, Instant, KeyCode, KeyInput, Time, parse_key};
+use luna_platform_module::{PlatformFrame, PlatformModule};
+use serde_json::json;
+
+/// Builds the example jump module natively and copies it to `jump.<ext>`, the file the App loads.
+fn install() -> PathBuf {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target_dir = workspace.join("target/hot-modules/jump");
+    let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .current_dir(&workspace)
+        .args(["build", "-q", "-p", "luna-example-hot-jump", "--target-dir"])
+        .arg(&target_dir)
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "building the jump module failed");
+    let built = target_dir.join("debug").join(format!(
+        "{}luna_example_hot_jump{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
+    let dir = target_dir.join("installed");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dst = dir.join(format!("jump.{}", std::env::consts::DLL_EXTENSION));
+    std::fs::copy(built, &dst).unwrap();
+    dst
+}
+
+fn space(pressed: bool) -> InputEvent {
+    InputEvent::Key(KeyInput {
+        code: Some(KeyCode::Space),
+        key: parse_key("Space").unwrap(),
+        text: None,
+        pressed,
+        repeat: false,
+        modifiers: Default::default(),
+    })
+}
+
+fn frame(app: &mut App, events: Vec<InputEvent>, ms: u64) {
+    let start = Instant::now();
+    let mut time = Time::new(start);
+    time.tick(start + Duration::from_millis(ms));
+    app.world.insert_resource(PlatformFrame { events, time });
+    app.update();
+}
+
+#[test]
+fn a_hot_module_counts_jump_presses_once_each_across_fixed_steps() {
+    let mut app = App::new();
+    app.add_module(PlatformModule).unwrap();
+    app.load_hot_module(install()).unwrap();
+    let count = |app: &mut App| app.invoke("jump.count", json!({})).unwrap();
+
+    frame(&mut app, vec![space(true), space(false)], 34);
+    assert_eq!(count(&mut app), json!({ "presses": 1, "steps": 2 }));
+    frame(&mut app, vec![space(true)], 5);
+    assert_eq!(count(&mut app)["presses"], 1, "no fixed step ran");
+    frame(&mut app, vec![], 17);
+    assert_eq!(count(&mut app), json!({ "presses": 2, "steps": 3 }));
+}
