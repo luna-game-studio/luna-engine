@@ -1,0 +1,13 @@
+[package]
+name = "luna-platform-module"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The luna.platform module: frame input, time and window as World data, platform services as capabilities"
+
+[dependencies]
+luna-ecs = { path = "../luna-ecs" }
+luna-app = { path = "../luna-app" }
+luna-platform = { path = "../luna-platform" }
+serde = "1"
+serde_json = "1"

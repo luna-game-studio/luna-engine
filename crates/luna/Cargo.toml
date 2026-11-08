@@ -10,11 +10,10 @@ luna-ecs = { path = "../luna-ecs" }
 luna-app = { path = "../luna-app" }
 luna-logic = { path = "../luna-logic" }
 luna-platform = { path = "../luna-platform" }
+luna-platform-module = { path = "../luna-platform-module" }
 luna-agent-link = { path = "../luna-agent-link" }
 luna-renderer = { path = "../luna-renderer" }
 luna-ui = { path = "../luna-ui" }
-serde = "1"
-serde_json = "1"
 
 [features]
 vulkan = ["luna-renderer/vulkan"]

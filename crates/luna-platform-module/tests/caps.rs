@@ -1,6 +1,7 @@
-use luna::{App, AppExit, Input, KeyCode, PlatformModule, Time, step};
-use luna_app::testing::check_capabilities;
-use luna_platform::Instant;
+use luna_app::App;
+use luna_app::testing::{check_capabilities, check_module};
+use luna_platform::{Actions, Input, Instant, KeyCode, Services, Time};
+use luna_platform_module::{AppExit, PlatformFrame, PlatformModule};
 use serde_json::json;
 
 fn app() -> App {
@@ -15,12 +16,17 @@ fn platform_capabilities_pass_the_capability_check() {
 }
 
 #[test]
+fn the_platform_module_keeps_the_module_contract() {
+    check_module(app, "luna.platform").unwrap();
+}
+
+#[test]
 fn info_reports_frame_timing_and_no_window_when_headless() {
     let mut app = app();
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + std::time::Duration::from_millis(20));
-    step(&mut app, &mut Input::default(), &time);
+    hand(&mut app, Some(Input::default()), time);
     let info = app.invoke("platform.info", json!({})).unwrap();
     assert_eq!(info["frame"], json!(1));
     assert!((info["delta_ms"].as_f64().unwrap() - 20.0).abs() < 1e-3);
@@ -33,7 +39,7 @@ fn input_lists_held_keys() {
     let mut input = Input::default();
     input.keys.press(KeyCode::KeyW);
     input.cursor = Some((10.0, 20.0));
-    step(&mut app, &mut input, &Time::new(Instant::now()));
+    hand(&mut app, Some(input), Time::new(Instant::now()));
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["keys"], json!(["KeyW"]));
     assert_eq!(state["cursor"], json!([10.0, 20.0]));
@@ -44,11 +50,6 @@ fn exit_capability_stops_the_loop() {
     let mut app = app();
     app.invoke("platform.exit", json!({})).unwrap();
     assert!(app.world.resource::<AppExit>().is_some());
-    assert!(!step(
-        &mut app,
-        &mut Input::default(),
-        &Time::new(Instant::now())
-    ));
 }
 
 #[test]
@@ -74,9 +75,15 @@ fn set_title_renames_the_window_and_info_reports_it() {
     );
 }
 
-fn frame(app: &mut App, input: &mut Input) {
-    input.end_frame();
-    step(app, input, &Time::new(Instant::now()));
+/// Hands the module one frame, as the runner does, and runs it.
+fn hand(app: &mut App, input: Option<Input>, time: Time) {
+    app.world.insert_resource(PlatformFrame { input, time });
+    app.update();
+}
+
+/// A frame without a window: the last input carries over.
+fn frame(app: &mut App) {
+    hand(app, None, Time::new(Instant::now()));
 }
 
 #[test]
@@ -191,7 +198,6 @@ fn actions_list_shows_the_ui_set_and_set_overrides_adds_removes_and_resets() {
 #[test]
 fn simulated_input_lands_in_the_next_frame_and_presses_actions() {
     let mut app = app();
-    let mut input = Input::default();
     let events = json!({ "events": [
         { "type": "key", "code": "Enter", "key": "Enter" },
         { "type": "text", "text": "hi" },
@@ -202,8 +208,8 @@ fn simulated_input_lands_in_the_next_frame_and_presses_actions() {
         queued["queued"], 4,
         "a key without `pressed` is a press and a release"
     );
-    frame(&mut app, &mut input);
-    let actions = app.world.resource::<luna::Actions>().unwrap();
+    frame(&mut app);
+    let actions = app.world.resource::<Actions>().unwrap();
     assert!(actions.just_pressed("ui_accept") && actions.just_released("ui_accept"));
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["text"], "hi");
@@ -213,8 +219,8 @@ fn simulated_input_lands_in_the_next_frame_and_presses_actions() {
     let hold = json!({ "events": [{ "type": "key", "code": "KeyZ", "key": "z", "pressed": true,
         "modifiers": { "ctrl": true } }] });
     app.invoke("platform.input.simulate", hold).unwrap();
-    frame(&mut app, &mut input);
-    frame(&mut app, &mut input);
+    frame(&mut app);
+    frame(&mut app);
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["keys"], json!(["KeyZ"]));
     assert_eq!(state["modifiers"]["ctrl"], true);
@@ -230,13 +236,12 @@ fn simulated_input_lands_in_the_next_frame_and_presses_actions() {
 #[test]
 fn a_simulated_composition_shows_as_preedit_until_it_commits() {
     let mut app = app();
-    let mut input = Input::default();
     let compose = json!({ "events": [
         { "type": "ime", "ime": "start" },
         { "type": "ime", "ime": "preedit", "text": "ni", "cursor": [2, 2] }
     ] });
     app.invoke("platform.input.simulate", compose).unwrap();
-    frame(&mut app, &mut input);
+    frame(&mut app);
     let state = app.invoke("platform.ime.get", json!({})).unwrap();
     assert_eq!(state["preedit"], json!({ "text": "ni", "cursor": [2, 2] }));
     let commit = json!({ "events": [
@@ -244,7 +249,7 @@ fn a_simulated_composition_shows_as_preedit_until_it_commits() {
         { "type": "ime", "ime": "commit", "text": "你" }
     ] });
     app.invoke("platform.input.simulate", commit).unwrap();
-    frame(&mut app, &mut input);
+    frame(&mut app);
     let state = app.invoke("platform.ime.get", json!({})).unwrap();
     assert_eq!(state["preedit"], json!(null));
     let state = app.invoke("platform.input", json!({})).unwrap();
@@ -277,7 +282,6 @@ fn ime_set_passes_surrounding_text_and_ime_get_reports_it() {
 #[test]
 fn simulated_gestures_drops_and_deletions_show_in_the_frame() {
     let mut app = app();
-    let mut input = Input::default();
     let events = json!({ "events": [
         { "type": "magnify_gesture", "x": 5, "y": 6, "factor": 2.0 },
         { "type": "magnify_gesture", "x": 5, "y": 6, "factor": 1.5 },
@@ -285,25 +289,24 @@ fn simulated_gestures_drops_and_deletions_show_in_the_frame() {
         { "type": "ime", "ime": "delete_surrounding", "before_bytes": 2, "after_bytes": 0 }
     ] });
     app.invoke("platform.input.simulate", events).unwrap();
-    frame(&mut app, &mut input);
+    frame(&mut app);
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["magnify"], 3.0);
     assert_eq!(state["pan"], json!([3.0, -4.0]));
-    assert_eq!(input.events.len(), 4);
+    assert_eq!(app.world.resource::<Input>().unwrap().events.len(), 4);
 }
 
 #[test]
 fn input_lists_recent_events_across_frames_for_agents_that_poll_late() {
     let mut app = app();
-    let mut input = Input::default();
     let events = json!({ "events": [
         { "type": "pan_gesture", "x": 0, "y": 0, "dx": 1, "dy": 2 },
         { "type": "text", "text": "hi" }
     ] });
     app.invoke("platform.input.simulate", events).unwrap();
-    frame(&mut app, &mut input);
+    frame(&mut app);
     for _ in 0..3 {
-        frame(&mut app, &mut input);
+        frame(&mut app);
     }
     let state = app
         .invoke("platform.input", json!({ "recent": true }))
@@ -323,7 +326,6 @@ fn input_lists_recent_events_across_frames_for_agents_that_poll_late() {
 #[test]
 fn drop_files_drops_named_contents_and_input_lists_them() {
     let mut app = app();
-    let mut input = Input::default();
     let drop = json!({ "files": [
         { "name": "notes.txt", "text": "hello" },
         { "name": "pixel.bin", "bytes": [1, 2, 3] }
@@ -332,10 +334,10 @@ fn drop_files_drops_named_contents_and_input_lists_them() {
         app.invoke("platform.drop_files", drop).unwrap()["dropped"],
         json!(["notes.txt", "pixel.bin"])
     );
-    frame(&mut app, &mut input);
+    frame(&mut app);
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["files_dropped"], json!(["notes.txt", "pixel.bin"]));
-    let services = app.world.resource::<luna::Services>().unwrap().clone();
+    let services = app.world.resource::<Services>().unwrap().clone();
     assert_eq!(services.dropped_file("pixel.bin").unwrap(), [1, 2, 3]);
     let bad = json!({ "files": [{ "name": "x" }] });
     assert!(app.invoke("platform.drop_files", bad).is_err());
@@ -395,7 +397,7 @@ fn copy_text_set_offers_the_selection_to_the_next_copy() {
         app.invoke("platform.copy_text.set", set).unwrap()["copy_text"],
         "selected"
     );
-    let services = app.world.resource::<luna::Services>().unwrap().clone();
+    let services = app.world.resource::<Services>().unwrap().clone();
     assert_eq!(services.copy_text().as_deref(), Some("selected"));
     app.invoke("platform.copy_text.set", json!({ "text": null }))
         .unwrap();
@@ -413,7 +415,7 @@ fn open_uri_opens_links_and_rejects_non_uris() {
         )
         .unwrap();
     assert_eq!(opened["opened"], "https://godotengine.org");
-    let services = app.world.resource::<luna::Services>().unwrap().clone();
+    let services = app.world.resource::<Services>().unwrap().clone();
     assert_eq!(services.opened_uris(), ["https://godotengine.org"]);
     assert!(
         app.invoke("platform.open_uri", json!({ "uri": "rm -rf" }))

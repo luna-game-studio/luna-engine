@@ -1096,8 +1096,9 @@ LunaStatus luna_physics_hair_get(struct LunaApp *app, uint64_t entity, struct Lu
 // `app` must be a live App.
 LunaStatus luna_platform_add_module(struct LunaApp *app);
 
-// Runs one frame `dt` seconds after the last without a window: applies simulated input,
-// updates the input actions, advances the frame clock and runs the schedule.
+// Runs one frame `dt` seconds after the last without a window: hands the advanced frame clock to
+// `luna.platform`, which applies simulated input and updates the input actions, and runs the
+// schedule.
 //
 // # Safety
 // `app` must be a live App.
