@@ -4,16 +4,23 @@
 use luna_rhi::*;
 
 fn on_gpu(check: fn(&mut Device)) {
-    on(pollster::block_on(Device::webgpu()), check);
+    on(|| pollster::block_on(Device::webgpu()), check);
 }
 
 /// The extended device: WebGPU limits plus binding arrays where the adapter has them.
 fn on_extended(check: fn(&mut Device)) {
-    on(pollster::block_on(Device::webgpu_native_extended()), check);
+    on(
+        || pollster::block_on(Device::webgpu_native_extended()),
+        check,
+    );
 }
 
-fn on(device: Result<Device>, check: fn(&mut Device)) {
-    match device {
+/// Runs one check at a time: wgpu devices created on parallel threads crash inside the Vulkan
+/// loader when wgpu names objects.
+fn on(device: impl FnOnce() -> Result<Device>, check: fn(&mut Device)) {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    match device() {
         Ok(mut device) => {
             println!("adapter: {}", device.capabilities().adapter_name);
             check(&mut device);
