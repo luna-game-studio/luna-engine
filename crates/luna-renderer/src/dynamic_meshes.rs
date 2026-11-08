@@ -24,15 +24,15 @@ pub struct DynamicVertex {
     pub normal: [f32; 3],
 }
 
-/// A triangle mesh drawn with a `RenderAssets` material (its textures are not sampled: dynamic
-/// meshes have no texture coordinates).
+/// A triangle mesh drawn with a `Material` entity (none: the default material; its textures are
+/// not sampled: dynamic meshes have no texture coordinates).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DynamicMesh {
     pub vertices: Vec<DynamicVertex>,
     /// Three per triangle, into `vertices`. A mesh with an index past its vertices, or a count
     /// that is not a multiple of three, is not drawn.
     pub indices: Vec<u32>,
-    pub material: u32,
+    pub material: Option<luna_ecs::Entity>,
 }
 
 /// The dynamic meshes every frame draws, by an id their owner picks (such as the bits of the
@@ -114,13 +114,18 @@ impl DynamicGpu {
         &mut self,
         device: &mut Device,
         meshes: &RenderDynamicMeshes,
+        material: impl Fn(Option<luna_ecs::Entity>) -> u32,
     ) -> Result<DynamicFrame> {
         let mut vertices: Vec<DynamicVertex> = vec![];
         let mut indices: Vec<u32> = vec![];
         let mut draws = vec![];
         for m in meshes.0.values().filter(|m| drawable(m)) {
             let base = vertices.len() as u32;
-            draws.push([indices.len() as u32, m.indices.len() as u32, m.material]);
+            draws.push([
+                indices.len() as u32,
+                m.indices.len() as u32,
+                material(m.material),
+            ]);
             vertices.extend_from_slice(&m.vertices);
             indices.extend(m.indices.iter().map(|i| base + i));
         }

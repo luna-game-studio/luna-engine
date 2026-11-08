@@ -19,7 +19,7 @@ use luna_physics_hair::{
     Gradient, Hair, HairDrawSettings, HairSettings, HairShaders, HairStateRead, Material, SStrand,
     SVertex,
 };
-use luna_renderer::{RENDERER, RenderStrands, Renderer, StrandDraw};
+use luna_renderer::{RENDERER, RenderStrands, Renderer, RendererHandle, StrandDraw};
 use luna_rhi::{BackendKind, BufferDesc, BufferHandle, BufferUsage, Device, PendingRead};
 use luna_scene::Transform;
 use serde_json::{Value, json};
@@ -377,6 +377,12 @@ fn destroy(groom: Groom, device: &mut Device) {
     let _ = settings.destroy_compute(device);
 }
 
+/// Runs `f` on the renderer's device while `luna.renderer` is enabled and has one.
+fn with_device<R>(world: &World, f: impl FnOnce(&mut Device) -> R) -> Option<R> {
+    let handle = world.resource::<RendererHandle>()?;
+    handle.with(|r| r.device().map(f)).flatten()
+}
+
 /// The groom's saved state if it still waits for one, else its running state.
 fn save(g: &Groom, device: &mut Device) -> Option<Arc<SavedGroom>> {
     g.restore
@@ -391,14 +397,15 @@ pub fn hair_state(world: &mut World, entity: Entity) -> Result<Vec<u8>, String> 
     let hairs = world
         .remove_resource::<PhysicsHairs>()
         .ok_or("luna.physics_hair is not running")?;
-    let device = world.resource_mut::<Renderer>().and_then(|r| r.device());
-    let result = match (hairs.grooms.get(&entity), device) {
-        (Some(g), Some(device)) => SavedGroom::new(g, device).and_then(|s| {
+    let result = with_device(world, |device| {
+        let g = hairs.grooms.get(&entity)?;
+        Some(SavedGroom::new(g, device).and_then(|s| {
             s.bytes(device)
                 .unwrap_or_else(|| Err("the read never finished".into()))
-        }),
-        _ => Err(format!("entity {} has no simulated hair", entity.to_bits())),
-    };
+        }))
+    })
+    .flatten()
+    .unwrap_or_else(|| Err(format!("entity {} has no simulated hair", entity.to_bits())));
     world.insert_resource(hairs);
     result
 }
@@ -408,11 +415,11 @@ pub fn hair_state(world: &mut World, entity: Entity) -> Result<Vec<u8>, String> 
 pub(crate) fn save_states(world: &mut World, name: &str) {
     let mut saved = BTreeMap::new();
     if let Some(hairs) = world.remove_resource::<PhysicsHairs>() {
-        if let Some(device) = world.resource_mut::<Renderer>().and_then(|r| r.device()) {
+        with_device(world, |device| {
             for (&e, g) in &hairs.grooms {
                 saved.extend(save(g, device).map(|s| (e, s)));
             }
-        }
+        });
         world.insert_resource(hairs);
     }
     if let Some(states) = world.resource_mut::<PhysicsHairSavedStates>() {
@@ -439,7 +446,7 @@ pub(crate) fn restore_states(world: &mut World, name: &str) {
 pub fn save_hair_bytes(world: &mut World) -> Result<Vec<u8>, String> {
     let mut grooms = Vec::new();
     if let Some(hairs) = world.remove_resource::<PhysicsHairs>() {
-        if let Some(device) = world.resource_mut::<Renderer>().and_then(|r| r.device()) {
+        with_device(world, |device| {
             grooms = hairs
                 .grooms
                 .iter()
@@ -448,7 +455,7 @@ pub fn save_hair_bytes(world: &mut World) -> Result<Vec<u8>, String> {
             for (_, s) in &grooms {
                 s.bytes(device);
             }
-        }
+        });
         world.insert_resource(hairs);
     }
     let mut out = (grooms.len() as u32).to_le_bytes().to_vec();
@@ -540,13 +547,12 @@ fn update(world: &mut World, hair_entities: &mut QueryState<(Entity, &PhysicsHai
     let Some(mut hairs) = world.remove_resource::<PhysicsHairs>() else {
         return;
     };
-    let Some(mut renderer) = world.remove_resource::<Renderer>() else {
+    let Some(handle) = world.resource::<RendererHandle>().cloned() else {
         hairs.error = Some("luna.renderer is not running".into());
         world.insert_resource(hairs);
         return;
     };
-    run(world, hair_entities, &mut hairs, &mut renderer);
-    world.insert_resource(renderer);
+    handle.with(|renderer| run(world, hair_entities, &mut hairs, renderer));
     world.insert_resource(hairs);
 }
 
@@ -760,12 +766,12 @@ impl Module for PhysicsHairModule {
                 strands.0.remove(&e.to_bits());
             }
         }
-        if let Some(device) = world.resource_mut::<Renderer>().and_then(|r| r.device()) {
+        with_device(world, |device| {
             for (e, g) in hairs.grooms {
                 saved.extend(save(&g, device).map(|s| (e, s)));
                 destroy(g, device);
             }
-        }
+        });
         world.insert_resource(PhysicsHairSnapshot(saved));
     }
 }
