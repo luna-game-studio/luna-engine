@@ -277,3 +277,141 @@ fn a_hidden_subtree_is_skipped() {
     t.s.ui.get_mut::<UiCanvas>(c0).visible = false;
     walk(&mut t.s.ui, &[(NEXT, c1), (PREV, ctrl)]);
 }
+
+/// A 3 × 3 grid of 40 × 40 nodes of focus mode all, 60 apart from (100, 100); `g[row][col]`.
+/// They share a parent filling the screen: the search in a direction stays in the root's child
+/// it starts in.
+fn grid() -> (UiTestApp, Vec<Vec<Entity>>) {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let page = control(&mut ui, root, FOCUS_NONE);
+    set_anchors_and_offsets_preset(ui.world(), page, LayoutPreset::FullRect, PresetMode::MinSize, 0)
+        .unwrap();
+    let root = page;
+    let g = (0..3)
+        .map(|row| {
+            (0..3)
+                .map(|col| {
+                    let e = control(&mut ui, root, FOCUS_ALL);
+                    let at = [100.0 + 60.0 * col as f32, 100.0 + 60.0 * row as f32];
+                    set_position(ui.world(), e, at, false).unwrap();
+                    set_size(ui.world(), e, [40.0, 40.0], false).unwrap();
+                    e
+                })
+                .collect()
+        })
+        .collect();
+    ui.step();
+    (ui, g)
+}
+
+#[test]
+fn arrows_move_to_the_nearest_node_in_their_direction() {
+    let (mut ui, g) = grid();
+    grab_focus(ui.world(), g[1][1]).unwrap();
+    walk(
+        &mut ui,
+        &[
+            ("ui_left", g[1][0]),
+            ("ui_up", g[0][0]),
+            ("ui_right", g[0][1]),
+            ("ui_down", g[1][1]),
+            ("ui_down", g[2][1]),
+            ("ui_down", g[2][1]),
+        ],
+    );
+}
+
+#[test]
+fn neighbor_overrides_win_and_pass_over_nodes_that_take_no_focus() {
+    let (mut ui, g) = grid();
+    let root = ui.root;
+    grab_focus(ui.world(), g[1][1]).unwrap();
+    ui.get_mut::<UiFocus>(g[1][1]).neighbors[SIDE_LEFT] = Some(g[2][2]);
+    walk(&mut ui, &[("ui_left", g[2][2])]);
+    let n = control(&mut ui, root, FOCUS_NONE);
+    ui.get_mut::<UiFocus>(n).neighbors[SIDE_LEFT] = Some(g[0][0]);
+    ui.get_mut::<UiFocus>(g[2][2]).neighbors[SIDE_LEFT] = Some(n);
+    walk(&mut ui, &[("ui_left", g[0][0])]);
+}
+
+#[test]
+fn a_focusable_container_around_the_owner_is_no_target() {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let center = ui.spawn("center", root);
+    ui.get_mut::<UiFocus>(center).mode = FOCUS_ALL;
+    set_size(ui.world(), center, [200.0, 200.0], false).unwrap();
+    let a = control(&mut ui, center, FOCUS_ALL);
+    ui.place(a).min_size = [40.0, 40.0];
+    ui.step();
+    grab_focus(ui.world(), a).unwrap();
+    walk(&mut ui, &[("ui_down", a), ("ui_right", a)]);
+}
+
+#[test]
+fn without_an_owner_navigation_starts_from_the_roots_first_child() {
+    let (mut ui, g) = grid();
+    walk(&mut ui, &[(NEXT, g[0][0])]);
+}
+
+#[test]
+fn an_arrow_finding_no_node_shows_the_hidden_focus() {
+    let (mut ui, g) = grid();
+    ui.click([110.0, 230.0]);
+    assert_eq!(owner(&mut ui), Some(g[2][0]));
+    assert_eq!(ui.state(g[2][0]) & STATE_FOCUS_VISIBLE, 0);
+    walk(&mut ui, &[("ui_down", g[2][0])]);
+    assert_ne!(ui.state(g[2][0]) & STATE_FOCUS_VISIBLE, 0);
+}
+
+#[test]
+fn a_focused_node_consuming_arrows_keeps_them_from_navigating() {
+    let (mut ui, g) = grid();
+    grab_focus(ui.world(), g[1][1]).unwrap();
+    let w = ui.world();
+    let blob = w.register_blob(CONSUMES);
+    w.set_blob(g[1][1], blob, b"ui_left\nui_right".to_vec());
+    walk(&mut ui, &[("ui_left", g[1][1]), ("ui_right", g[1][1])]);
+    walk(&mut ui, &[("ui_up", g[0][1])]);
+}
+
+#[test]
+fn navigation_needs_the_exact_modifiers_and_follows_key_repeat() {
+    let (mut ui, g) = grid();
+    grab_focus(ui.world(), g[1][1]).unwrap();
+    ui.key("shift+ArrowLeft", true);
+    assert_eq!(owner(&mut ui), Some(g[1][1]));
+    ui.key("ArrowLeft", false);
+    assert_eq!(owner(&mut ui), Some(g[1][1]), "a release does not navigate");
+    let repeat = luna_platform::InputEvent::Key(luna_platform::KeyInput {
+        code: None,
+        key: luna_platform::Key::Named(luna_platform::NamedKey::ArrowLeft),
+        text: None,
+        pressed: true,
+        repeat: true,
+        modifiers: Default::default(),
+    });
+    ui.input(vec![repeat]);
+    assert_eq!(owner(&mut ui), Some(g[1][0]));
+}
+
+#[test]
+fn a_stick_moves_the_focus_once_per_push() {
+    let (mut ui, g) = grid();
+    grab_focus(ui.world(), g[1][2]).unwrap();
+    let axis = |value| luna_platform::InputEvent::GamepadAxis {
+        gamepad: 0,
+        axis: luna_platform::GamepadAxis::LeftX,
+        value,
+    };
+    ui.input(vec![axis(-0.8)]);
+    assert_eq!(owner(&mut ui), Some(g[1][1]));
+    ui.input(vec![axis(-1.0)]);
+    assert_eq!(owner(&mut ui), Some(g[1][1]), "still the same push");
+    ui.input(vec![axis(0.0)]);
+    ui.input(vec![axis(-0.9)]);
+    assert_eq!(owner(&mut ui), Some(g[1][0]));
+    ui.key("pad:dpad_right", true);
+    assert_eq!(owner(&mut ui), Some(g[1][1]));
+}
