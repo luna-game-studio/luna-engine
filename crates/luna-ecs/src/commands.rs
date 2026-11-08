@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::entity::Allocator;
-use crate::{BlobId, Bundle, Component, Entity, World};
+use crate::{BlobId, Bundle, ChannelId, Component, Entity, World};
 
 type Op = Box<dyn FnOnce(&mut World) + Send>;
 
@@ -60,6 +60,23 @@ impl Commands {
         let bytes = bytes.into();
         self.push(move |w| {
             w.set_blob(e, id, bytes);
+        });
+    }
+
+    /// Sends an event when applied; buffers applied in row order keep events in row order.
+    /// Applying panics if the channel rejects the event (unknown channel, wrong record size,
+    /// payload beyond the channel's bound).
+    pub fn send_event(
+        &mut self,
+        id: ChannelId,
+        record: impl Into<Box<[u8]>>,
+        payload: impl Into<Box<[u8]>>,
+    ) {
+        let (record, payload) = (record.into(), payload.into());
+        self.push(move |w| {
+            if let Err(e) = w.send_event(id, &record, &payload) {
+                panic!("cannot send a queued event: {e}");
+            }
         });
     }
 

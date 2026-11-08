@@ -4,6 +4,7 @@
 mod commands;
 mod component;
 mod entity;
+mod event;
 mod query;
 mod schedule;
 mod table;
@@ -12,6 +13,7 @@ mod world;
 pub use commands::Commands;
 pub use component::{Component, ComponentDesc, ComponentId, FieldDesc, FieldType, ScalarKind};
 pub use entity::Entity;
+pub use event::{ChannelDesc, ChannelId, Event, EventCursor, Missed};
 pub use query::{Access, QueryData, QueryDesc, QueryState, RawChunk};
 pub use schedule::{Schedule, Stage, SystemId};
 pub use world::{BlobId, Bundle, ChangeCursor, World};
@@ -27,6 +29,12 @@ pub enum EcsError {
         got: u32,
     },
     AccessConflict(ComponentId),
+    UnknownChannel(ChannelId),
+    PayloadTooLarge {
+        channel: String,
+        limit: u32,
+        got: usize,
+    },
 }
 
 impl std::fmt::Display for EcsError {
@@ -50,6 +58,17 @@ impl std::fmt::Display for EcsError {
                 f,
                 "component id {} is both read and written by one query",
                 id.0
+            ),
+            EcsError::UnknownChannel(id) => {
+                write!(f, "event channel id {} is not registered", id.0)
+            }
+            EcsError::PayloadTooLarge {
+                channel,
+                limit,
+                got,
+            } => write!(
+                f,
+                "event payload of {got} bytes exceeds channel `{channel}`'s {limit}-byte payload bound"
             ),
         }
     }

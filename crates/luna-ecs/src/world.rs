@@ -2,8 +2,12 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 
 use crate::entity::{Entities, Location};
+use crate::event::Channel;
 use crate::table::Table;
-use crate::{Commands, Component, ComponentDesc, ComponentId, EcsError, Entity};
+use crate::{
+    ChannelDesc, ChannelId, Commands, Component, ComponentDesc, ComponentId, EcsError, Entity, Event,
+    EventCursor, Missed,
+};
 
 pub struct World {
     entities: Entities,
@@ -22,6 +26,7 @@ pub struct World {
     blobs: HashMap<Entity, Vec<(BlobId, Box<[u8]>)>>,
     /// Per blob id: the log of entities that changed it, while someone tracks it.
     blob_logs: Vec<Option<ChangeLog>>,
+    channels: Vec<Channel>,
 }
 
 /// Index of a registered blob name in one World.
@@ -140,6 +145,7 @@ impl World {
             blob_by_name: HashMap::new(),
             blobs: HashMap::new(),
             blob_logs: Vec::new(),
+            channels: Vec::new(),
         };
         w.table_for(&[]); // table 0 holds entities without components
         w
@@ -168,20 +174,7 @@ impl World {
                 Err(EcsError::LayoutMismatch(desc.name))
             };
         }
-        if desc.name.is_empty()
-            || !desc.align.is_power_of_two()
-            || desc.align > 16
-            || !desc.size.is_multiple_of(desc.align)
-        {
-            return Err(EcsError::InvalidDescriptor(desc.name));
-        }
-        if desc
-            .fields
-            .iter()
-            .any(|f| f.offset + f.kind.size() * f.count > desc.size)
-        {
-            return Err(EcsError::InvalidDescriptor(desc.name));
-        }
+        validate(&desc)?;
         let id = ComponentId(self.components.len() as u32);
         self.by_name.insert(desc.name.clone(), id);
         self.components.push(desc);
@@ -636,6 +629,69 @@ impl World {
         self.blobs.values().flatten().map(|(_, b)| b.len()).sum()
     }
 
+    // ---- event channels ----
+
+    /// Registers an event channel named by its record's descriptor. The same descriptor returns
+    /// the existing id (keeping the first registration's bounds).
+    pub fn register_channel(&mut self, desc: ChannelDesc) -> Result<ChannelId, EcsError> {
+        if let Some(id) = self.channel_id(&desc.record.name) {
+            return if self.channels[id.0 as usize].desc.record == desc.record {
+                Ok(id)
+            } else {
+                Err(EcsError::LayoutMismatch(desc.record.name))
+            };
+        }
+        validate(&desc.record)?;
+        if desc.capacity == 0 {
+            return Err(EcsError::InvalidDescriptor(desc.record.name));
+        }
+        self.channels.push(Channel::new(desc));
+        Ok(ChannelId(self.channels.len() as u32 - 1))
+    }
+
+    pub fn channel_id(&self, name: &str) -> Option<ChannelId> {
+        let i = self
+            .channels
+            .iter()
+            .position(|c| c.desc.record.name == name)?;
+        Some(ChannelId(i as u32))
+    }
+
+    pub fn channel_desc(&self, id: ChannelId) -> Option<&ChannelDesc> {
+        self.channels.get(id.0 as usize).map(|c| &c.desc)
+    }
+
+    /// Appends an event and returns its sequence number, dropping the oldest events beyond the
+    /// channel's bounds. `record` must be exactly the record's size.
+    pub fn send_event(
+        &mut self,
+        id: ChannelId,
+        record: &[u8],
+        payload: &[u8],
+    ) -> Result<u64, EcsError> {
+        self.channels
+            .get_mut(id.0 as usize)
+            .ok_or(EcsError::UnknownChannel(id))?
+            .send(record.into(), payload.into())
+    }
+
+    /// A cursor after the newest event of the channel. Panics if the channel is not registered.
+    pub fn channel_cursor(&self, id: ChannelId) -> EventCursor {
+        EventCursor {
+            channel: id,
+            next: self.channels[id.0 as usize].end(),
+        }
+    }
+
+    /// The events after the cursor, oldest first, and moves the cursor past them. Panics if the
+    /// cursor's channel is not registered.
+    pub fn read_events(
+        &self,
+        cursor: &mut EventCursor,
+    ) -> Result<impl ExactSizeIterator<Item = Event<'_>>, Missed> {
+        self.channels[cursor.channel.0 as usize].read(cursor)
+    }
+
     // ---- resources ----
 
     pub fn insert_resource<R: Send + Sync + 'static>(&mut self, r: R) {
@@ -656,6 +712,21 @@ impl World {
             .and_then(|b| b.downcast().ok())
             .map(|b| *b)
     }
+}
+
+fn validate(desc: &ComponentDesc) -> Result<(), EcsError> {
+    let bad = desc.name.is_empty()
+        || !desc.align.is_power_of_two()
+        || desc.align > 16
+        || !desc.size.is_multiple_of(desc.align)
+        || desc
+            .fields
+            .iter()
+            .any(|f| f.offset + f.kind.size() * f.count > desc.size);
+    if bad {
+        return Err(EcsError::InvalidDescriptor(desc.name.clone()));
+    }
+    Ok(())
 }
 
 fn two_mut<T>(v: &mut [T], a: usize, b: usize) -> (&mut T, &mut T) {
