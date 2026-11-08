@@ -12,6 +12,7 @@ vulkan = ["luna-renderer/vulkan"]
 [dependencies]
 luna-ecs = { path = "../luna-ecs" }
 luna-app = { path = "../luna-app" }
+luna-abi = { path = "../luna-abi" }
 luna-renderer = { path = "../luna-renderer" }
 luna-platform-module = { path = "../luna-platform-module" }
 luna-platform = { path = "../luna-platform" }

@@ -35,9 +35,10 @@ use luna_platform_module::{
 
 pub use focus::{
     FOCUS_ACCESSIBILITY, FOCUS_ALL, FOCUS_BEHAVIOR_DISABLED, FOCUS_BEHAVIOR_ENABLED,
-    FOCUS_BEHAVIOR_INHERITED, FOCUS_CLICK, FOCUS_NONE, UiWindowFocus, focus_owner, grab_focus,
-    release_focus,
+    FOCUS_BEHAVIOR_INHERITED, FOCUS_CLICK, FOCUS_NONE, FocusDone, FocusNode, UiWindowFocus,
+    focus_api, focus_owner, grab_focus, release_focus,
 };
+pub(crate) use focus::provide as provide_focus_api;
 pub use handled::{UiHandledInput, handled_channel, set_input_as_handled};
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,

@@ -205,3 +205,52 @@ pub(crate) fn validate(world: &mut World, root: Entity, cause: u32) {
         release(world, root, owner, cause);
     }
 }
+
+component! {
+    /// Input of the `luna.ui.focus.v1` entries.
+    #[derive(Default)]
+    pub struct FocusNode { pub node: Option<Entity> }
+}
+
+component! {
+    /// Output of the `luna.ui.focus.v1` entries.
+    #[derive(Default)]
+    pub struct FocusDone {}
+}
+
+luna_app::api_facade! {
+    /// Typed calls into `luna.ui.focus.v1`: grabbing and releasing the keyboard focus from any
+    /// module.
+    pub mod focus_api = "luna.ui.focus.v1" {
+        0 => fn grab(FocusNode) -> FocusDone;
+        1 => fn release(FocusNode) -> FocusDone;
+    }
+}
+
+/// Provides `luna.ui.focus.v1`.
+pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
+    ctx.provide_api(include_str!("../../api/luna.ui.focus.v1.json"), |call| {
+        use luna_abi::status;
+        let (Ok(FocusNode { node }), Some(w)) = (call.input::<FocusNode>(), call.world.write())
+        else {
+            return status::INVALID;
+        };
+        let Some(node) = node.filter(|&n| w.contains(n)) else {
+            return status::NOT_FOUND;
+        };
+        let done = if call.entry == 0 {
+            if root_of(w, node).is_none() {
+                return status::NOT_FOUND;
+            }
+            grab_focus(w, node).is_ok()
+        } else {
+            release_focus(w, node);
+            true
+        };
+        if done {
+            call.output(&FocusDone {})
+        } else {
+            status::FAILED
+        }
+    })
+}

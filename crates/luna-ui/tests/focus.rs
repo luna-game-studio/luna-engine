@@ -97,6 +97,26 @@ fn a_disabled_focus_behavior_keeps_the_node_and_its_children_from_focus() {
 }
 
 #[test]
+fn any_module_grabs_and_releases_the_focus_through_the_focus_table() {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let c = control(&mut ui, root, FOCUS_ALL);
+    let none = control(&mut ui, root, FOCUS_NONE);
+    let api = ui.app.api(focus_api::NAME).unwrap();
+    let w = &mut ui.app.world;
+    let node = |e| FocusNode { node: Some(e) };
+    focus_api::grab(&api, &mut *w, &node(c)).unwrap();
+    assert_eq!(focus_owner(w, root), Some(c));
+    let failed = focus_api::grab(&api, &mut *w, &node(none));
+    assert_eq!(failed.err(), Some(luna_abi::status::FAILED));
+    focus_api::release(&api, &mut *w, &node(c)).unwrap();
+    assert_eq!(focus_owner(w, root), None);
+    let stray = w.spawn_empty();
+    let missing = focus_api::grab(&api, &mut *w, &node(stray));
+    assert_eq!(missing.err(), Some(luna_abi::status::NOT_FOUND));
+}
+
+#[test]
 fn setting_the_owners_mode_to_none_releases_the_focus() {
     let mut ui = UiTestApp::new();
     let root = ui.root;

@@ -131,7 +131,7 @@ pub fn init(world: &mut World) {
 
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
+        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION")).provides_api(focus_api::NAME, 0)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -155,6 +155,7 @@ impl Module for UiModule {
         });
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
+        input::provide_focus_api(ctx)?;
         caps::register(ctx)
     }
 
