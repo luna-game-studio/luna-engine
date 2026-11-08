@@ -363,7 +363,11 @@ pub fn set_grow_direction_preset(
 }
 
 /// Changes `UiPlace` by `f` and, if that changed it, emits `size_flags_changed`.
-fn edit_size_flags(world: &mut World, e: Entity, f: impl FnOnce(&mut UiPlace)) -> Result<(), String> {
+fn edit_size_flags(
+    world: &mut World,
+    e: Entity,
+    f: impl FnOnce(&mut UiPlace),
+) -> Result<(), String> {
     tree::node(world, e)?;
     let old = world.get::<UiPlace>(e).copied().unwrap_or_default();
     edit(world, e, f);

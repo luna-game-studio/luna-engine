@@ -48,7 +48,11 @@ impl PreOrder {
         let mut stack = vec![(root, 0u32, u32::MAX)];
         while let Some((e, depth, parent)) = stack.pop() {
             let i = o.entities.len() as u32;
-            if i > 0 && world.get::<UiNode>(e).is_some_and(|n| n.flags & NODE_TOP_LEVEL != 0) {
+            if i > 0
+                && world
+                    .get::<UiNode>(e)
+                    .is_some_and(|n| n.flags & NODE_TOP_LEVEL != 0)
+            {
                 o.top_level.push(i);
             }
             o.entities.push(e);
@@ -132,7 +136,11 @@ pub fn set_measure(world: &mut World, kind: &str, f: MeasureFn) {
     if world.resource::<UiMeasureFns>().is_none() {
         world.insert_resource(UiMeasureFns::default());
     }
-    world.resource_mut::<UiMeasureFns>().unwrap().0.insert(kind, f);
+    world
+        .resource_mut::<UiMeasureFns>()
+        .unwrap()
+        .0
+        .insert(kind, f);
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
@@ -163,6 +171,24 @@ pub fn layout_now(world: &mut World) {
 /// last measured, without the custom minimum.
 pub fn content_min(world: &World, e: Entity) -> [f32; 2] {
     measure(world, e).0
+}
+
+/// The arranger of `e`'s parent and the slot it gives `e`, when that arranger places `e`.
+pub fn slot_of(world: &World, e: Entity) -> Option<(Arranger, UiRect)> {
+    let pe = tree::parent(world, e)?;
+    let a = Arranger::of(world, pe)?;
+    let kids = arranged(world, pe);
+    let at = kids.iter().position(|&k| k == e)?;
+    let ks: Vec<_> = kids.iter().map(|&k| kid(world, k)).collect();
+    let size = world.get::<UiRect>(pe).map_or([0.0; 2], |r| r.size);
+    let me = Me {
+        max: measure_of(world, pe).max,
+        propagate_max: place_of(world, pe).propagate_max,
+        rtl: world
+            .get::<UiGlobal>(pe)
+            .is_some_and(|g| g.flags & GLOBAL_RTL != 0),
+    };
+    Some((a, a.slots(size, &me, &ks)[at]))
 }
 
 // What a node redoes this frame.
@@ -541,9 +567,9 @@ impl Cache {
 
 /// Godot's `is_equal_approx` per component.
 fn approx(a: &[f32; 2], b: &[f32; 2]) -> bool {
-    a.iter().zip(b).all(|(&a, &b)| {
-        a == b || (a - b).abs() < (1e-5 * a.abs()).max(1e-5)
-    })
+    a.iter()
+        .zip(b)
+        .all(|(&a, &b)| a == b || (a - b).abs() < (1e-5 * a.abs()).max(1e-5))
 }
 
 /// Runs `f` over `idx`, in parallel when there are at least 64 (never on wasm32).
@@ -580,7 +606,10 @@ fn measure(world: &World, e: Entity) -> ([f32; 2], UiMeasure) {
     let mut content = [0.0f32; 2];
     let mut desired = [0.0f32; 2];
     let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
-    if let Some(f) = world.resource::<UiMeasureFns>().and_then(|f| f.0.get(&kind)) {
+    if let Some(f) = world
+        .resource::<UiMeasureFns>()
+        .and_then(|f| f.0.get(&kind))
+    {
         let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
         content = (f.min)(world, e, width);
     }
@@ -607,7 +636,13 @@ struct Arranged {
     sorted: Option<Vec<(Entity, UiRect)>>,
 }
 
-fn arrange(world: &World, tree: &Tree, i: u32, slots: &HashMap<Entity, UiRect>, env: &Env) -> Arranged {
+fn arrange(
+    world: &World,
+    tree: &Tree,
+    i: u32,
+    slots: &HashMap<Entity, UiRect>,
+    env: &Env,
+) -> Arranged {
     let o = &tree.o;
     let f = tree.flags[i as usize];
     let e = o.entities[i as usize];
@@ -624,7 +659,9 @@ fn arrange(world: &World, tree: &Tree, i: u32, slots: &HashMap<Entity, UiRect>, 
         let top = is_top(world, e);
         let base = if top { o.entities[0] } else { pe };
         let in_arranger = !top
-            && world.get::<UiNode>(e).is_some_and(|n| n.flags & NODE_PART == 0)
+            && world
+                .get::<UiNode>(e)
+                .is_some_and(|n| n.flags & NODE_PART == 0)
             && Arranger::of(world, pe).is_some();
         let rect = match slots.get(&e) {
             _ if f & PLACE == 0 => old,
@@ -640,9 +677,8 @@ fn arrange(world: &World, tree: &Tree, i: u32, slots: &HashMap<Entity, UiRect>, 
         let base_xform = world.get::<UiGlobal>(base).map_or(IDENTITY, |g| g.xform);
         (rect, global(world, e, &rect, &pg, &base_xform, rtl), rtl)
     };
-    let resort = f & SORT != 0
-        || rect.size != old.size
-        || (global.flags ^ old_g.flags) & GLOBAL_RTL != 0;
+    let resort =
+        f & SORT != 0 || rect.size != old.size || (global.flags ^ old_g.flags) & GLOBAL_RTL != 0;
     let sorted = match Arranger::of(world, e) {
         Some(a) if resort => {
             let kids = arranged(world, e);

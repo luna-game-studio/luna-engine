@@ -60,7 +60,13 @@ pub(crate) fn insert_kind(world: &mut World, e: Entity, kind: &str) -> Result<()
     world.insert(e, outputs);
     let container = match name {
         "box" | "hbox" => world.insert(e, (UiBox::default(),)),
-        "vbox" => world.insert(e, (UiBox { vertical: true, ..UiBox::default() },)),
+        "vbox" => world.insert(
+            e,
+            (UiBox {
+                vertical: true,
+                ..UiBox::default()
+            },),
+        ),
         "center" => world.insert(e, (UiCenter::default(),)),
         _ => false,
     };

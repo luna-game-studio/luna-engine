@@ -173,11 +173,11 @@ pub fn cursor(world: &mut World) -> EventCursor {
     world.channel_cursor(ch)
 }
 
+/// An event read from the log, with its payload.
+pub type Received = (UiEvent, Box<[u8]>);
+
 /// The events after the cursor with their payloads, oldest first.
-pub fn read(
-    world: &World,
-    cursor: &mut EventCursor,
-) -> Result<Vec<(UiEvent, Box<[u8]>)>, Missed> {
+pub fn read(world: &World, cursor: &mut EventCursor) -> Result<Vec<Received>, Missed> {
     Ok(world
         .read_events(cursor)?
         .map(|ev| (UiEvent::from_bytes(ev.record), ev.payload.into()))

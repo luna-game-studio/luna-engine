@@ -15,7 +15,7 @@ pub struct UiTestApp {
     pub root: Entity,
     cursor: EventCursor,
     /// Events read from the channel and not yet taken by a check.
-    unread: Vec<(UiEvent, Box<[u8]>)>,
+    unread: Vec<events::Received>,
 }
 
 impl Default for UiTestApp {
@@ -85,7 +85,7 @@ impl UiTestApp {
     }
 
     /// Every event not yet taken, oldest first; they count as taken.
-    pub fn events(&mut self) -> Vec<(UiEvent, Box<[u8]>)> {
+    pub fn events(&mut self) -> Vec<events::Received> {
         self.pull();
         std::mem::take(&mut self.unread)
     }

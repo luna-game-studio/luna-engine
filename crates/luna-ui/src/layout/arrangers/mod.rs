@@ -55,6 +55,22 @@ impl Arranger {
         }
     }
 
+    /// How the arranger rounds, for explanations.
+    pub fn rounding(&self) -> &'static str {
+        match self {
+            Arranger::Box(_) => {
+                "box: child minimums are ceiled to whole pixels; expanding children share the \
+                 free space by stretch ratio, truncated, with an error accumulator adding a pixel \
+                 once it reaches 1; the last expanding child ends exactly at the box's end; the \
+                 child is then fitted into its slot (not FILL: its desired size, centred with floor)"
+            }
+            Arranger::Center(_) => {
+                "center: each child gets its minimum size at floor((size - minimum) / 2), or at \
+                 floor(-minimum / 2) with use_top_left; the child is then fitted into that slot"
+            }
+        }
+    }
+
     /// Content minimum and desired size from the children.
     pub fn measure(&self, kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
         match self {

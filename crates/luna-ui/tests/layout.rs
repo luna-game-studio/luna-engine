@@ -112,7 +112,13 @@ fn parts_top_level_and_hidden_children_are_not_arranged() {
     ui.place(child).min_size = [20.0, 20.0];
     let part = ui.spawn("control", b);
     ui.get_mut::<UiNode>(part).flags |= NODE_PART;
-    ui.world().insert(part, (UiPart { owner: Some(b), part: 0 },));
+    ui.world().insert(
+        part,
+        (UiPart {
+            owner: Some(b),
+            part: 0,
+        },),
+    );
     ui.place(part).offsets = [5.0, 5.0, 35.0, 35.0];
     ui.place(part).min_size = [50.0, 0.0];
     let top = ui.spawn("control", b);
@@ -125,7 +131,10 @@ fn parts_top_level_and_hidden_children_are_not_arranged() {
     assert_eq!(ui.get::<UiMeasure>(b).min, [20.0, 20.0]);
     assert_eq!(ui.get::<UiRect>(child).position, [0.0, 0.0]);
     let part_rect = ui.get::<UiRect>(part);
-    assert_eq!((part_rect.position, part_rect.size), ([5.0, 5.0], [50.0, 30.0]));
+    assert_eq!(
+        (part_rect.position, part_rect.size),
+        ([5.0, 5.0], [50.0, 30.0])
+    );
     assert_eq!(ui.position(top), [1920.0, 1080.0]);
 
     ui.get_mut::<UiCanvas>(hidden).visible = true;
@@ -161,7 +170,11 @@ fn wide(ui: &mut UiTestApp) {
             p.min_size = [((i * 7 + j * 3) % 23) as f32 + 0.5, (j % 5) as f32];
             p.stretch_ratio = 1.0 + (j % 4) as f32 * 0.7;
             p.size_flags = [
-                if (i + j) % 3 == 0 { SIZE_FILL } else { SIZE_FILL | SIZE_EXPAND },
+                if (i + j) % 3 == 0 {
+                    SIZE_FILL
+                } else {
+                    SIZE_FILL | SIZE_EXPAND
+                },
                 [SIZE_FILL, SIZE_SHRINK_CENTER, SIZE_SHRINK_END][j % 3],
             ];
         }
@@ -170,8 +183,14 @@ fn wide(ui: &mut UiTestApp) {
 
 /// Every node's outputs and the event log after two frames (the second resizes the screen),
 /// laid out on `threads` threads.
-fn run(threads: usize) -> (Vec<(UiRect, UiGlobal, UiMeasure)>, Vec<(u64, u32, u64, [f64; 4])>) {
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+type Outputs = Vec<(UiRect, UiGlobal, UiMeasure)>;
+type Log = Vec<(u64, u32, u64, [f64; 4])>;
+
+fn run(threads: usize) -> (Outputs, Log) {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap();
     let mut ui = UiTestApp::new();
     wide(&mut ui);
     pool.install(|| ui.step());
