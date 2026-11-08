@@ -90,7 +90,7 @@ pub fn init(world: &mut World) {
     }
     if settings_entity(world).is_none() {
         let locale = world.intern("en").0;
-        let e = world.singleton(style::SETTINGS);
+        let e = world.singleton(UI);
         world.insert(e, (UiSettings::new(locale),));
     }
     if style::default_theme(world).is_none() {
@@ -162,9 +162,10 @@ pub(crate) fn all<T: Component>(world: &mut World) -> Vec<(Entity, T)> {
     out
 }
 
-/// The entity holding `UiSettings`.
+/// The entity holding `UiSettings`: the `luna.ui` singleton.
 pub fn settings_entity(world: &mut World) -> Option<Entity> {
-    all::<UiSettings>(world).first().map(|(e, _)| *e)
+    let e = world.find_singleton(UI)?;
+    world.get::<UiSettings>(e).is_some().then_some(e)
 }
 
 /// The first screen root.

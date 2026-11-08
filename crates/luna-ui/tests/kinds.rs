@@ -27,3 +27,14 @@ fn kind_and_event_names_are_world_symbols() {
         "{name}"
     );
 }
+
+#[test]
+fn the_settings_live_on_the_luna_ui_singleton() {
+    let mut ui = UiTestApp::new();
+    let single = ui
+        .world()
+        .find_singleton(UI)
+        .expect("luna.ui has a singleton");
+    assert_eq!(settings_entity(ui.world()), Some(single));
+    assert!(ui.world().get::<UiSettings>(single).is_some());
+}

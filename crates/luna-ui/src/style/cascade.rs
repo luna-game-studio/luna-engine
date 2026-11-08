@@ -16,9 +16,6 @@ use luna_ecs::{Entity, World};
 use super::theme::*;
 use crate::*;
 
-/// The name of the UI settings singleton entity.
-pub(crate) const SETTINGS: &str = "luna.ui.settings";
-
 /// Node `e`'s value of item `name` of data type `dt`, looked up in `theme_type` (empty: the
 /// node's own type).
 pub fn resolve(world: &World, e: Entity, dt: u8, name: &str, theme_type: &str) -> ThemeValue {
@@ -123,7 +120,7 @@ pub(crate) fn themes(world: &World, e: Entity) -> Vec<Entity> {
         }
         at = tree::parent(world, x);
     }
-    let settings = world.find_singleton(SETTINGS);
+    let settings = world.find_singleton(UI);
     let project = settings.and_then(|s| world.get::<UiSettings>(s)?.project_theme);
     if let Some(t) = project.filter(|&t| world.get::<UiTheme>(t).is_some()) {
         out.push(t);
