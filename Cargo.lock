@@ -1296,6 +1296,7 @@ dependencies = [
  "luna-ecs",
  "luna-physics-module",
  "luna-renderer",
+ "luna-ui",
  "serde_json",
 ]
 

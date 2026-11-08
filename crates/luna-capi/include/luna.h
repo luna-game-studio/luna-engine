@@ -237,6 +237,14 @@ typedef struct LunaPhysicsVehicleState {
   uint32_t wheels_in_contact;
 } LunaPhysicsVehicleState;
 
+// A node's rect as laid out by the last frame: `position` and `size` in the parent's space,
+// `xform` the root-space affine (x axis, y axis, origin).
+typedef struct LunaUiRect {
+  float position[2];
+  float size[2];
+  float xform[6];
+} LunaUiRect;
+
 #define LUNA_OK 0
 
 // A required pointer argument was null.
@@ -896,6 +904,46 @@ LunaStatus luna_physics_hair_create(struct LunaApp *app,
 // # Safety
 // `app` must be a live App and `out` a valid pointer.
 LunaStatus luna_physics_hair_get(struct LunaApp *app, uint64_t entity, struct LunaBuf *out);
+
+// Adds and enables the `luna.ui` module; enables it again if it was disabled.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_ui_add_module(struct LunaApp *app);
+
+// Spawns a widget of `kind` (`"control"`) last under `parent` (0 is the screen root) and
+// writes its entity to `out`. `props_json` (may be empty) sets initial component fields as
+// the `ui.spawn` capability's `props` do, e.g. `{"UiPlace": {"offsets": [0, 0, 100, 30]}}`.
+//
+// # Safety
+// `app` must be a live App; `kind` and `props_json` must point to `kind_len` and `len` bytes;
+// `out` must be a valid pointer.
+LunaStatus luna_ui_spawn(struct LunaApp *app,
+                         const char *kind,
+                         size_t kind_len,
+                         uint64_t parent,
+                         const char *props_json,
+                         size_t len,
+                         uint64_t *out);
+
+// Moves `node` with its subtree under `parent`, before its child `before` (0 = last).
+// `LUNA_ERR_INVALID` when `parent` is `node` or below it, or `before` is not its child.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_ui_attach(struct LunaApp *app, uint64_t node, uint64_t parent, uint64_t before);
+
+// Takes `node` with its subtree out of its parent. A node without parent is left as it is.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_ui_detach(struct LunaApp *app, uint64_t node);
+
+// Writes the node's rect as laid out by the last `luna_app_update`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_ui_rect(struct LunaApp *app, uint64_t node, struct LunaUiRect *out);
 
 #ifdef __cplusplus
 }  // extern "C"

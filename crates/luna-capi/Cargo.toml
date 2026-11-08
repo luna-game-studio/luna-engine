@@ -12,6 +12,7 @@ luna-app = { path = "../luna-app" }
 luna-ecs = { path = "../luna-ecs" }
 luna-physics-module = { path = "../luna-physics-module" }
 luna-renderer = { path = "../luna-renderer" }
+luna-ui = { path = "../luna-ui" }
 serde_json = "1"
 
 [dev-dependencies]
