@@ -35,11 +35,11 @@ pub use components::*;
 pub use events::UiEvent;
 pub use kinds::{UiKindDef, spawn, spawn_root};
 pub use layout::arrangers::{
-    STRETCH_COVER, STRETCH_FIT, STRETCH_HEIGHT_CONTROLS_WIDTH, STRETCH_WIDTH_CONTROLS_HEIGHT, UiAspect,
-    UiMargin,
+    ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
 };
 pub use layout::arrangers::{
-    ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
+    STRETCH_COVER, STRETCH_FIT, STRETCH_HEIGHT_CONTROLS_WIDTH, STRETCH_WIDTH_CONTROLS_HEIGHT,
+    UiAspect, UiGrid, UiMargin,
 };
 pub use layout::place::{
     LayoutPreset, PresetMode, place, set_anchor, set_anchors_and_offsets_preset,
@@ -93,6 +93,7 @@ pub fn init(world: &mut World) {
     world.register::<UiPanelBox>();
     world.register::<UiMargin>();
     world.register::<UiAspect>();
+    world.register::<UiGrid>();
     events::channel(world);
     draw::register(world);
     style::register(world);

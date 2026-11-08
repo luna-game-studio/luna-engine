@@ -5,14 +5,17 @@
 pub mod aspect;
 pub mod box_container;
 pub mod center;
+pub mod grid;
 pub mod margin;
 pub mod panel;
 
 pub use aspect::{
-    STRETCH_COVER, STRETCH_FIT, STRETCH_HEIGHT_CONTROLS_WIDTH, STRETCH_WIDTH_CONTROLS_HEIGHT, UiAspect,
+    STRETCH_COVER, STRETCH_FIT, STRETCH_HEIGHT_CONTROLS_WIDTH, STRETCH_WIDTH_CONTROLS_HEIGHT,
+    UiAspect,
 };
 pub use box_container::{ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, add_spacer};
 pub use center::UiCenter;
+pub use grid::{Grid, UiGrid};
 pub use margin::{Margin, UiMargin};
 pub use panel::{Panel, UiPanelBox};
 
@@ -65,6 +68,7 @@ pub enum Arranger {
     Panel(Panel),
     Margin(Margin),
     Aspect(UiAspect),
+    Grid(Grid),
 }
 
 impl Arranger {
@@ -82,6 +86,9 @@ impl Arranger {
         if world.get::<UiMargin>(e).is_some() {
             return Some(Arranger::Margin(Margin::of(world, e)));
         }
+        if let Some(g) = world.get::<UiGrid>(e) {
+            return Some(Arranger::Grid(Grid::of(world, e, g)));
+        }
         if let Some(&a) = world.get::<UiAspect>(e) {
             return Some(Arranger::Aspect(a));
         }
@@ -95,6 +102,7 @@ impl Arranger {
             Arranger::Panel(_) => "panel",
             Arranger::Margin(_) => "margin",
             Arranger::Aspect(_) => "aspect",
+            Arranger::Grid(_) => "grid",
         }
     }
 
@@ -124,6 +132,11 @@ impl Arranger {
                  its minimum, offset by (size - box) × alignment, all unrounded; the child is \
                  then fitted into that box"
             }
+            Arranger::Grid(_) => {
+                "grid: child minimums are truncated to whole pixels; expanded columns and rows \
+                 share the free space truncated, the first ones taking a leftover pixel each; \
+                 the child is then fitted into its cell"
+            }
         }
     }
 
@@ -135,6 +148,7 @@ impl Arranger {
             Arranger::Panel(p) => p.measure(kids),
             Arranger::Margin(m) => m.measure(kids),
             Arranger::Aspect(a) => a.measure(kids),
+            Arranger::Grid(g) => g.measure(kids),
         }
     }
 
@@ -146,6 +160,7 @@ impl Arranger {
             Arranger::Panel(p) => p.slots(size, me, kids),
             Arranger::Margin(m) => m.slots(size, me, kids),
             Arranger::Aspect(a) => a.slots(size, me, kids),
+            Arranger::Grid(g) => g.slots(size, me, kids),
         }
     }
 
@@ -159,6 +174,8 @@ impl Arranger {
         let less = match self {
             Arranger::Margin(m) => m.total(),
             Arranger::Panel(p) => p.min,
+            // A grid passes its maximum in whole pixels.
+            Arranger::Grid(_) => return me.max.map(|v| (v as i32) as f32),
             _ => [0.0; 2],
         };
         std::array::from_fn(|a| (me.max[a] - less[a]).min(me.max[a]).max(-1.0))
@@ -176,6 +193,23 @@ impl Arranger {
                 for i in b.visual_order(slots.len(), me.rtl) {
                     out[i][main] = (inner[main] - acc).max(0.0);
                     acc += slots[i].size[main] + b.separation as f32;
+                }
+                out
+            }
+            Arranger::Grid(g) if me.propagate_max => {
+                let cols = g.columns as usize;
+                let mut acc = [0.0f32; 2];
+                let mut out = Vec::with_capacity(slots.len());
+                for (i, s) in slots.iter().enumerate() {
+                    out.push(std::array::from_fn(|a| match inner[a] {
+                        m if m >= 0.0 => (m - acc[a]).max(0.0),
+                        m => m,
+                    }));
+                    if i % cols == cols - 1 {
+                        acc = [0.0, acc[1] + s.size[1] + g.sep[1] as f32];
+                    } else {
+                        acc[0] += s.size[0] + g.sep[0] as f32;
+                    }
                 }
                 out
             }
