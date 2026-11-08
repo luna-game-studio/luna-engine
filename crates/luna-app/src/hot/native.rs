@@ -166,6 +166,8 @@ pub(crate) fn parallel_chunks(
                 entities,
                 columns: &p.columns,
                 len: p.len,
+                // Hot module queries have no `write_marked` terms.
+                marks: std::ptr::null_mut(),
             };
             let s = call(handle(&mut scope), &chunk);
             let Scope::Chunk { ops, .. } = scope else {

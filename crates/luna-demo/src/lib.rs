@@ -454,7 +454,7 @@ fn fly_camera(world: &mut World) {
 
     world
         .query::<(&mut Transform, &Camera)>()
-        .for_each(world, |(t, c)| {
+        .for_each(world, |(mut t, c)| {
             if c.active == 0 {
                 return;
             }

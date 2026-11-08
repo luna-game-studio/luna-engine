@@ -319,13 +319,13 @@ impl Terms {
                 .iter()
                 .map(|t| match *t {
                     Access::Entity => size_of::<Entity>(),
-                    Access::Read(id) | Access::Write(id) => size(id),
+                    Access::Read(id) | Access::Write(id) | Access::WriteMarked(id) => size(id),
                 })
                 .collect(),
             writes: desc
                 .terms
                 .iter()
-                .map(|t| matches!(t, Access::Write(_)))
+                .map(|t| matches!(t, Access::Write(_) | Access::WriteMarked(_)))
                 .collect(),
         }
     }

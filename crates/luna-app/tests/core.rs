@@ -177,6 +177,21 @@ fn entities_are_spawned_read_queried_and_despawned_by_component_name() {
 }
 
 #[test]
+fn a_capability_invocation_takes_one_tick_for_all_its_writes() {
+    let mut app = App::new();
+    app.world.register::<Position>();
+    app.world.register::<Frozen>();
+    let before = app.world.change_tick();
+    app.invoke(
+        "ecs.spawn",
+        json!({ "components": { "luna-app::Position": { "x": 1.0 }, "luna-app::Frozen": {} } }),
+    )
+    .unwrap();
+    assert_eq!(app.world.change_tick().wrapping_sub(before), 1);
+    assert!(!app.world.in_run(), "the run ends with the invocation");
+}
+
+#[test]
 fn ecs_capabilities_report_bad_arguments() {
     let mut app = App::new();
     app.world.register::<Position>();

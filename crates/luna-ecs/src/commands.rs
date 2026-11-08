@@ -92,10 +92,13 @@ impl Commands {
         self.ops.is_empty()
     }
 
+    /// Applies the buffer; all its writes take one tick.
     pub fn apply(self, world: &mut World) {
-        world.flush_reserved();
-        for op in self.ops {
-            op(world);
-        }
+        world.one_tick(|world| {
+            world.flush_reserved();
+            for op in self.ops {
+                op(world);
+            }
+        });
     }
 }
