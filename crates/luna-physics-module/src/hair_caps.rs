@@ -7,8 +7,8 @@ use crate::args::{desc, entity, invalid};
 use crate::caps::{boolean, vec3_schema};
 use crate::hair::{PhysicsHair, create_hair, hair_info};
 
-/// Entity 0 (generation 1) of the capability check fixture is a head with hair.
-const FIXTURE_HEAD: u64 = 1 << 32;
+/// Entity 1 (generation 1) of the capability check fixture is a head with hair.
+const FIXTURE_HEAD: u64 = (1 << 32) | 1;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let groom =
@@ -29,7 +29,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             output_schema: Some(json!({"type": "object", "properties": {"entity": {"type": "integer"}}})),
             examples: vec![
                 Example::new(json!({"position": [0.0, 1.5, 2.0]}), "a head with 64 strands of 30 cm hair"),
-                Example::new(json!({"entity": FIXTURE_HEAD, "strands": 200, "length": 0.5}), "longer, thicker hair on entity 0"),
+                Example::new(json!({"entity": FIXTURE_HEAD, "strands": 200, "length": 0.5}), "longer, thicker hair on entity 1"),
             ],
             ..desc(
                 "physics.hair.create",
@@ -59,7 +59,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 },
             }),
             idempotent: true,
-            examples: vec![Example::new(json!({"entity": FIXTURE_HEAD}), "is entity 0's hair simulated, how low it hangs")],
+            examples: vec![Example::new(json!({"entity": FIXTURE_HEAD}), "is entity 1's hair simulated, how low it hangs")],
             ..desc(
                 "physics.hair.get",
                 Effects::ReadOnly,
@@ -78,7 +78,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": groom()}}),
-            examples: vec![Example::new(json!({"entity": FIXTURE_HEAD}), "shave entity 0")],
+            examples: vec![Example::new(json!({"entity": FIXTURE_HEAD}), "shave entity 1")],
             ..desc(
                 "physics.hair.remove",
                 Effects::Destructive,
