@@ -450,6 +450,38 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
     )?;
     l.func_wrap(
         HOST,
+        "singleton",
+        |mut c: Caller<State>, h: i64, p: i32, len: i32, out: i32| match args(&c, h, p, len) {
+            Ok((s, name)) => match s.singleton(&name) {
+                Ok(e) => write(&mut c, out, &e.to_le_bytes()),
+                Err(e) => e,
+            },
+            Err(e) => e,
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "symbol_intern",
+        |mut c: Caller<State>, h: i64, p: i32, len: i32, out: i32| match args(&c, h, p, len) {
+            Ok((s, name)) => out_u32(&mut c, s.symbol_intern(&name), out),
+            Err(e) => e,
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "symbol_name",
+        |mut c: Caller<State>, h: i64, id: i32, dst: i32, cap: i32| {
+            let Some(s) = scope(&c, h) else {
+                return status::WRONG_PHASE;
+            };
+            match s.symbol_name(id as u32).map(<[u8]>::to_vec) {
+                Ok(b) => copy_out(&mut c, &b, dst, cap).unwrap_or_else(|e| e),
+                Err(e) => e,
+            }
+        },
+    )?;
+    l.func_wrap(
+        HOST,
         "blob_set",
         |c: Caller<State>, h: i64, entity: i64, blob: i32, p: i32, len: i32| {
             args(&c, h, p, len)

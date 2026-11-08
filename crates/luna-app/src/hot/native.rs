@@ -202,6 +202,9 @@ static HOST: LunaHostV2 = LunaHostV2 {
     blob_id: host_blob_id,
     blob_get: host_blob_get,
     blob_set: host_blob_set,
+    singleton: host_singleton,
+    symbol_intern: host_symbol_intern,
+    symbol_name: host_symbol_name,
 };
 
 /// # Safety
@@ -426,4 +429,28 @@ unsafe extern "C" fn host_blob_set(
     len: u32,
 ) -> i32 {
     with(run, |s| s.blob_set(entity, blob, unsafe { bytes(p, len) }))
+}
+
+unsafe extern "C" fn host_singleton(run: u64, p: *const u8, len: u32, out: *mut u64) -> i32 {
+    with(run, |s| match s.singleton(unsafe { bytes(p, len) }) {
+        Ok(e) => {
+            // SAFETY: `out` points to a u64 the module owns for this call.
+            unsafe { *out = e };
+            status::OK
+        }
+        Err(e) => e,
+    })
+}
+
+unsafe extern "C" fn host_symbol_intern(run: u64, p: *const u8, len: u32, out: *mut u32) -> i32 {
+    with(run, |s| {
+        out_u32(s.symbol_intern(unsafe { bytes(p, len) }), out)
+    })
+}
+
+unsafe extern "C" fn host_symbol_name(run: u64, symbol: u32, dst: *mut u8, cap: u32) -> i32 {
+    with(run, |s| match s.symbol_name(symbol) {
+        Ok(b) => copy_out(b, dst, cap).unwrap_or_else(|e| e),
+        Err(e) => e,
+    })
 }

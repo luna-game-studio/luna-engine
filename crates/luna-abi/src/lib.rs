@@ -331,6 +331,44 @@ impl Host {
         }
     }
 
+    /// The singleton entity named `name`, created if there is none.
+    pub fn singleton(self, name: &str) -> Result<u64, i32> {
+        let mut e = 0;
+        check(host!(singleton(
+            self.0,
+            name.as_ptr(),
+            name.len() as u32,
+            &mut e
+        )))?;
+        Ok(e)
+    }
+
+    /// The symbol id of `name`, interned if it is new.
+    pub fn intern(self, name: &str) -> Result<u32, i32> {
+        let mut id = 0;
+        check(host!(symbol_intern(
+            self.0,
+            name.as_ptr(),
+            name.len() as u32,
+            &mut id
+        )))?;
+        Ok(id)
+    }
+
+    /// The name of symbol `id`; `Err(NOT_FOUND)` for an unknown id.
+    pub fn symbol_name(self, id: u32) -> Result<String, i32> {
+        let mut buf = Vec::new();
+        loop {
+            let len = host!(symbol_name(self.0, id, buf.as_mut_ptr(), buf.len() as u32));
+            check(len)?;
+            if len as usize <= buf.len() {
+                buf.truncate(len as usize);
+                return String::from_utf8(buf).map_err(|_| status::INVALID);
+            }
+            buf.resize(len as usize, 0);
+        }
+    }
+
     /// Sets `entity`'s blob once the call's commands apply.
     pub fn set_blob(self, entity: u64, blob: u32, bytes: &[u8]) -> Result<(), i32> {
         check(host!(blob_set(

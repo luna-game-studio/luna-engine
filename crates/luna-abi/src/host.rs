@@ -45,6 +45,12 @@ pub struct LunaHostV2 {
     pub blob_get: unsafe extern "C" fn(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32,
     /// Thread class `chunk`. Deferred like `insert`.
     pub blob_set: unsafe extern "C" fn(run: u64, entity: u64, blob: u32, ptr: *const u8, len: u32) -> i32,
+    /// Thread class `exclusive`. Finds the singleton entity named `name`, creating it if there is none.
+    pub singleton: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_entity: *mut u64) -> i32,
+    /// Thread class `exclusive`. The symbol id of `name`, interned if it is new.
+    pub symbol_intern: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
+    /// Thread class `exclusive`. Returns the length of the symbol's name and copies it to `dst` if it fits in `cap`; `NOT_FOUND` for an unknown id.
+    pub symbol_name: unsafe extern "C" fn(run: u64, symbol: u32, dst: *mut u8, cap: u32) -> i32,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -70,5 +76,8 @@ pub(crate) mod imports {
         pub fn blob_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
         pub fn blob_get(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32;
         pub fn blob_set(run: u64, entity: u64, blob: u32, ptr: *const u8, len: u32) -> i32;
+        pub fn singleton(run: u64, name: *const u8, len: u32, out_entity: *mut u64) -> i32;
+        pub fn symbol_intern(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
+        pub fn symbol_name(run: u64, symbol: u32, dst: *mut u8, cap: u32) -> i32;
     }
 }
