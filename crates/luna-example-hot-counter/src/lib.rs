@@ -241,7 +241,7 @@ impl HotModule for CounterModule {
                 },
             ],
         );
-        let ch = host.register_channel(&luna_abi::channel_json(&stepped, 16_384, 4096))?;
+        let ch = host.register_channel(&luna_abi::channel_json(&stepped, 65_536, 4096))?;
         STEPPED_ID.store(ch, Ordering::Relaxed);
         LABEL_ID.store(host.blob_id(LABEL)?, Ordering::Relaxed);
         let system = System {

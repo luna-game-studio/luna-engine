@@ -5,7 +5,7 @@ mod common;
 use common::{Target, install, workspace};
 
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{ComponentId, Entity, Stage};
+use luna_ecs::{ComponentDesc, ComponentFlags, ComponentId, Entity, Stage};
 use serde_json::json;
 
 fn counter_id(app: &App) -> ComponentId {
@@ -357,7 +357,8 @@ fn events_from_a_parallel_native_system_are_logged_in_row_order() {
     let path = install("native_event_order", Target::Native, "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
-    let counters: Vec<Entity> = (0..10_000).map(|_| spawn_counter(&mut app, 0)).collect();
+    // Above the row threshold, so the chunks run on the pool.
+    let counters: Vec<Entity> = (0..40_000).map(|_| spawn_counter(&mut app, 0)).collect();
     let ch = app.world.channel_id("counter::Stepped").unwrap();
     let mut cursor = app.world.channel_cursor(ch);
     app.update();
@@ -486,4 +487,74 @@ fn a_native_system_reads_declared_singletons_entities_events_and_blobs_in_its_ch
 #[test]
 fn a_wasm_system_reads_declared_singletons_entities_events_and_blobs_in_its_chunks() {
     chunk_reads("wasm_chunk_reads", Target::Wasm);
+}
+
+/// 40,000 mirrors, above the row threshold, so the native mirror system runs its chunks on the
+/// pool: every other mirror follows a counter, the rest follow the singleton, which has none.
+#[test]
+fn a_parallel_native_system_above_the_row_threshold_reads_and_marks_like_a_serial_one() {
+    let path = install("native_parallel_mirror", Target::Native, "");
+    let mut app = App::new();
+    app.load_hot_module(&path).unwrap();
+    set_gain(&mut app, 2);
+    let source = spawn_counter(&mut app, 1);
+    let input = app.world.singleton("counter.input");
+    let mirrors: Vec<Entity> = (0..40_000)
+        .map(|i| spawn_mirror(&mut app, mirror_of(if i % 2 == 0 { source } else { input })))
+        .collect();
+    app.update();
+    app.update();
+    let id = app.world.component_id_by_name("counter::Mirror").unwrap();
+    let mut log = app.world.track_changes(id);
+    app.update();
+    for (i, &m) in mirrors.iter().enumerate() {
+        let m = mirror(&app, m);
+        let expected = if i % 2 == 0 { (6, 3, 2) } else { (0, 1, 0) };
+        assert_eq!((m.value, m.changes, m.step), expected, "mirror {i}");
+    }
+    let followers: Vec<Entity> = mirrors.iter().copied().step_by(2).collect();
+    let logged = app.world.read_changes(&mut log).unwrap();
+    assert_eq!(logged, [followers.clone(), followers].concat());
+}
+
+#[test]
+fn a_hot_system_declaring_a_write_to_an_output_or_managed_component_it_does_not_own_is_denied() {
+    let path = install("protected_writes", Target::Native, "");
+    let mut owner = App::new();
+    owner.load_hot_module(&path).unwrap();
+    let id = owner.world.component_id_by_name("counter::Mirror").unwrap();
+    let desc = owner.world.component_desc(id).unwrap().clone();
+    for flags in [ComponentFlags::OUTPUT, ComponentFlags::MANAGED] {
+        let mut app = App::new();
+        app.world
+            .register_dynamic(ComponentDesc {
+                flags,
+                ..desc.clone()
+            })
+            .unwrap();
+        let err = app.load_hot_module(&path).unwrap_err().to_string();
+        assert!(
+            err.contains("system `counter.mirror` writes `counter::Mirror`"),
+            "{err}"
+        );
+        assert_eq!(app.module_state("counter"), None);
+    }
+    owner.reload_module("counter").unwrap();
+    assert_eq!(owner.module_state("counter"), Some(ModuleState::Enabled));
+}
+
+#[test]
+fn a_hot_system_reading_a_component_it_did_not_declare_is_faulted() {
+    let path = install("undeclared_read", Target::Wasm, "undeclared");
+    let mut app = App::new();
+    app.add_module(Ticker).unwrap();
+    app.load_hot_module(&path).unwrap();
+    set_gain(&mut app, 3);
+    let source = spawn_counter(&mut app, 5);
+    let m = spawn_mirror(&mut app, mirror_of(source));
+    app.update();
+    assert_eq!(app.module_state("counter"), Some(ModuleState::Faulted));
+    assert_eq!(mirror(&app, m).value, 0);
+    app.update();
+    assert_eq!(app.world.resource::<Ticks>().unwrap().0, 2);
 }
