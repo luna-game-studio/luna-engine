@@ -20,6 +20,7 @@ mod lod;
 mod shaders;
 mod strands;
 mod textures;
+mod ui;
 
 use std::sync::Arc;
 
@@ -37,6 +38,10 @@ pub use gpu::GpuCounters;
 pub use lod::LodProjection;
 pub use strands::{RenderStrands, StrandDraw};
 pub use textures::checker;
+pub use ui::{
+    PrimKind, RenderUi, UI_BATCH_TEXTURES, UI_NO_TEXTURE, UiBatch, UiBlend, UiChanges, UiClip,
+    UiImage, UiPrim, UiUploadStats, UiXform, half, pack_color, prim_flags, xform_flags,
+};
 
 /// Name of the renderer module.
 pub const RENDERER: &str = "luna.renderer";
