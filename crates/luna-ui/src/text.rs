@@ -301,6 +301,8 @@ pub struct UiText {
     fonts: HashMap<Entity, FontId>,
     /// Font entity → what its face was loaded from (its base).
     bases: HashMap<Entity, Option<Entity>>,
+    /// The script fallbacks set from font packs.
+    scripts: BTreeMap<[u8; 4], Vec<FontId>>,
     /// Locale → message → translation.
     catalogs: HashMap<u32, HashMap<String, String>>,
     /// `UiSettings` as of the last sync.
@@ -359,6 +361,7 @@ impl UiText {
             default_font,
             fonts: HashMap::new(),
             bases: HashMap::new(),
+            scripts: BTreeMap::new(),
             catalogs: HashMap::new(),
             locale: 0,
             language: String::new(),
@@ -527,11 +530,17 @@ fn sync_fonts(world: &mut World, t: &mut UiText, data: &[Entity], all: bool) {
             }
         }
     }
-    for (script, fonts) in scripts {
-        if db.script_fallbacks(script) != fonts {
-            db.set_script_fallbacks(script, &fonts);
+    for script in t.scripts.keys() {
+        if !scripts.contains_key(script) {
+            db.set_script_fallbacks(*script, &[]);
         }
     }
+    for (script, fonts) in &scripts {
+        if db.script_fallbacks(*script) != fonts {
+            db.set_script_fallbacks(*script, fonts);
+        }
+    }
+    t.scripts = scripts;
 }
 
 fn entities_of(bytes: Option<&[u8]>) -> impl Iterator<Item = Entity> + '_ {

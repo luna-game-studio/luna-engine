@@ -176,3 +176,24 @@ fn a_font_variation_shares_its_base_and_relayouts_its_labels_when_changed() {
     assert!(ui.size(emboldened)[0] > ui.size(plain)[0]);
     assert_eq!(shaped(&ui), 1, "only the variation's paragraph");
 }
+
+#[test]
+fn a_font_pack_serves_its_script_until_it_is_despawned() {
+    let mut ui = UiTestApp::new();
+    let e = label(&mut ui, "สวัสดี");
+    ui.step();
+    let boxes = ui.size(e)[0];
+
+    let pack = spawn_font(
+        ui.world(),
+        include_bytes!("../../luna-text/tests/fonts/NotoSansThai_Regular.woff2").to_vec(),
+    );
+    set_scripts(ui.world(), pack, &[*b"Thai"]);
+    ui.step();
+    let thai = ui.size(e)[0];
+    assert!(thai < boxes, "glyphs instead of hex boxes: {thai} {boxes}");
+
+    ui.world().despawn(pack);
+    ui.step();
+    assert_eq!(ui.size(e)[0], boxes);
+}

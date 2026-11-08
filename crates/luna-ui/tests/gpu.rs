@@ -957,9 +957,8 @@ fn ink(image: &Image, x0: u32, x1: u32) -> usize {
 }
 
 #[test]
-fn hebrew_from_a_font_pack_aligns_right_under_a_right_to_left_locale() {
+fn hebrew_in_the_default_font_aligns_right_under_a_right_to_left_locale() {
     for (b, image) in scene("text_hebrew", |app| {
-        pack(app, test_font!("NotoSansHebrew_Regular.woff2"), b"Hebr");
         luna_ui::text::set_locale(&mut app.world, "he");
         text_label(app, "שלום", None, 16.0);
     }) {
