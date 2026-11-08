@@ -530,7 +530,9 @@ impl Physics {
             self.applied.resize(i + 1, None);
             self.synced.resize(i + 1, Default::default());
         }
-        let reports = applied.as_ref().is_some_and(|a| events::reports(&a.rigid_body));
+        let reports = applied
+            .as_ref()
+            .is_some_and(|a| events::reports(&a.rigid_body));
         self.contacts.set_reports(id, reports);
         self.applied[i] = applied.map(|a| {
             self.synced[i] = (a.pose, a.velocity);

@@ -3,7 +3,8 @@
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::{
-    ContactEvent, MotionType, PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, Velocity,
+    ContactEvent, MotionType, PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, TriggerEvent,
+    Velocity,
 };
 use luna_renderer::Transform;
 use serde_json::{Value, json};
@@ -101,7 +102,10 @@ fn a_ball_that_reports_contacts_begins_and_ends_touching_the_ground() {
     assert_eq!(all.len(), 2, "{all:?}");
     let r = &all[1];
     assert_eq!(r["kind"], ContactEvent::ENDED);
-    assert_eq!((&r["entity1"], &r["entity2"]), (&json!(bits(ground)), &json!(bits(ball))));
+    assert_eq!(
+        (&r["entity1"], &r["entity2"]),
+        (&json!(bits(ground)), &json!(bits(ball)))
+    );
 }
 
 #[test]
@@ -112,4 +116,106 @@ fn bodies_without_the_flag_send_no_records() {
     run(&mut app, 60);
     assert!(records(&mut app, CONTACTS).is_empty());
     assert!(records(&mut app, TRIGGERS).is_empty());
+}
+
+/// A static 2 x 2 x 2 sensor box around the origin.
+fn sensor(app: &mut App, events: u32) -> Entity {
+    let s = shape(
+        app,
+        ShapeDesc::Box {
+            half_extents: [1.0, 1.0, 1.0],
+        },
+    );
+    app.world.spawn((
+        Transform::from_translation([0.0, 0.0, 0.0]),
+        RigidBody {
+            sensor: true,
+            events,
+            ..RigidBody::new(s, MotionType::Static)
+        },
+    ))
+}
+
+#[test]
+fn a_ball_falling_through_a_sensor_enters_and_exits_it() {
+    let mut app = app();
+    let sensor = sensor(&mut app, 0);
+    let ball = ball(&mut app, [0.0, 2.0, 0.0], 0);
+    run(&mut app, 90);
+    assert!(records(&mut app, CONTACTS).is_empty());
+    let r = records(&mut app, TRIGGERS);
+    assert_eq!(r.len(), 2, "{r:?}");
+    assert_eq!(r[0]["kind"], TriggerEvent::ENTERED);
+    assert_eq!(r[1]["kind"], TriggerEvent::EXITED);
+    for r in &r {
+        assert_eq!(
+            (&r["sensor"], &r["other"]),
+            (&json!(bits(sensor)), &json!(bits(ball)))
+        );
+    }
+    assert!(r[0]["step"].as_u64() < r[1]["step"].as_u64());
+}
+
+#[test]
+fn a_sensor_that_opts_out_sends_no_triggers() {
+    let mut app = app();
+    sensor(&mut app, RigidBody::NO_TRIGGERS);
+    ball(&mut app, [0.0, 2.0, 0.0], 0);
+    run(&mut app, 90);
+    assert!(records(&mut app, TRIGGERS).is_empty());
+}
+
+#[test]
+fn turning_contacts_on_for_a_live_body_starts_its_records() {
+    let mut app = app();
+    ground(&mut app, 0);
+    let ball = ball(&mut app, [0.0, 1.0, 0.0], 0);
+    app.update();
+    app.world.get_mut::<RigidBody>(ball).unwrap().events = RigidBody::CONTACTS;
+    run(&mut app, 30);
+    assert_eq!(records(&mut app, CONTACTS).len(), 1);
+}
+
+#[test]
+fn records_keep_coming_after_the_module_is_disabled_and_enabled() {
+    let mut app = app();
+    ground(&mut app, 0);
+    ball(&mut app, [0.0, 1.0, 0.0], RigidBody::CONTACTS);
+    app.update();
+    app.disable_module(luna_physics_module::PHYSICS).unwrap();
+    app.enable_module(luna_physics_module::PHYSICS).unwrap();
+    run(&mut app, 30);
+    assert_eq!(records(&mut app, CONTACTS).len(), 1);
+}
+
+/// Every record a pile of balls dropped on the ground and through a sensor sends in `frames`
+/// frames on a pool of `threads` threads.
+fn pile_records(threads: usize, frames: u32) -> (Vec<Value>, Vec<Value>) {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let mut app = app();
+        ground(&mut app, 0);
+        sensor(&mut app, 0);
+        for i in 0..400 {
+            let x = (i % 7) as f32 * 0.9 - 3.0;
+            let z = (i / 7 % 7) as f32 * 0.9 - 3.0;
+            let y = 2.0 + (i / 49) as f32 * 1.1;
+            let events = if i % 3 == 0 { 0 } else { RigidBody::CONTACTS };
+            ball(&mut app, [x, y, z], events);
+        }
+        run(&mut app, frames);
+        (records(&mut app, CONTACTS), records(&mut app, TRIGGERS))
+    })
+}
+
+#[test]
+fn records_are_identical_at_one_and_eight_threads() {
+    let one = pile_records(1, 120);
+    let eight = pile_records(8, 120);
+    assert!(one.0.len() > 400, "{} contact records", one.0.len());
+    assert!(!one.1.is_empty());
+    assert!(one == eight, "the records differ between 1 and 8 threads");
 }

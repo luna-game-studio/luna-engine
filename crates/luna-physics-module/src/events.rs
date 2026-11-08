@@ -60,8 +60,7 @@ const BUFFERS: usize = 64;
 
 /// Whether a body of `rb` reports: it asked for contacts, or it is a sensor that did not opt out.
 pub(crate) fn reports(rb: &RigidBody) -> bool {
-    rb.events & RigidBody::CONTACTS != 0
-        || (rb.sensor && rb.events & RigidBody::NO_TRIGGERS == 0)
+    rb.events & RigidBody::CONTACTS != 0 || (rb.sensor && rb.events & RigidBody::NO_TRIGGERS == 0)
 }
 
 /// A touching sub shape pair in entity order; `sensor` is 1 or 2 when that entity is a sensor.
@@ -200,10 +199,28 @@ impl ContactListener for Contacts {
         };
         let (s1, s2) = (m.sub_shape_id1.value(), m.sub_shape_id2.value());
         let (pair, normal) = if e1.to_bits() < e2.to_bits() {
-            (Pair { entity1: e1, entity2: e2, sub_shape1: s1, sub_shape2: s2, sensor }, normal)
+            (
+                Pair {
+                    entity1: e1,
+                    entity2: e2,
+                    sub_shape1: s1,
+                    sub_shape2: s2,
+                    sensor,
+                },
+                normal,
+            )
         } else {
             let sensor = [0, 2, 1][sensor as usize];
-            (Pair { entity1: e2, entity2: e1, sub_shape1: s2, sub_shape2: s1, sensor }, -normal)
+            (
+                Pair {
+                    entity1: e2,
+                    entity2: e1,
+                    sub_shape1: s2,
+                    sub_shape2: s1,
+                    sensor,
+                },
+                -normal,
+            )
         };
         let key = SubShapeIdPair {
             body1: b1.id(),
