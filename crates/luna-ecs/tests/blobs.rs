@@ -107,3 +107,21 @@ fn commands_set_blobs_when_applied() {
     cmds.apply(&mut world);
     assert_eq!(world.blob(e, text), Some(&b"queued"[..]));
 }
+
+#[test]
+fn removing_a_blob_drops_its_bytes_and_logs_the_removal() {
+    let mut world = World::new();
+    let text = world.register_blob("ui::text");
+    let tip = world.register_blob("ui::tooltip");
+    let e = world.spawn((Pos { x: 1.0 },));
+    world.set_blob(e, text, b"hello".to_vec());
+    world.set_blob(e, tip, b"tip".to_vec());
+    let mut cursor = world.track_blob_changes(text);
+
+    assert!(world.remove_blob(e, text));
+    assert_eq!(world.blob(e, text), None);
+    assert_eq!(world.blob(e, tip), Some(&b"tip"[..]));
+    assert_eq!(read(&world, &mut cursor), vec![e]);
+    assert!(!world.remove_blob(e, text), "nothing left to remove");
+    assert_eq!(read(&world, &mut cursor), vec![]);
+}

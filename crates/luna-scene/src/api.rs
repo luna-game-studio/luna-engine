@@ -105,7 +105,7 @@ fn scene_entry(call: &mut ApiCall) -> i32 {
             None => return status::NOT_FOUND,
         },
         _ => {
-            let saved = match (w.snapshot_tree(a), b) {
+            let saved = match (scene::save(w, a), b) {
                 (Ok(bytes), Some(t)) => w.set_blob(t, blob, bytes),
                 _ => false,
             };
@@ -229,7 +229,7 @@ fn capabilities(ctx: &mut ModuleContext, registry: Registry) -> Result<(), Modul
             ..CapabilityDesc::new("scene.save", Effects::ReadOnly)
         },
         move |app, args| {
-            let bytes = app.world.snapshot_tree(required(&args, "root")?)?;
+            let bytes = scene::save(&app.world, required(&args, "root")?)?;
             if args["binary"].as_bool() == Some(true) {
                 return Ok(json!(bytes));
             }

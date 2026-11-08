@@ -906,6 +906,23 @@ impl World {
         true
     }
 
+    /// Drops blob `id` of `e` and logs the removal. Returns false if `e` held no such blob.
+    pub fn remove_blob(&mut self, e: Entity, id: BlobId) -> bool {
+        self.check(Need::WriteBlob(id));
+        let Some(held) = self.blobs.get_mut(&e) else {
+            return false;
+        };
+        let Some(i) = held.iter().position(|(b, _)| *b == id) else {
+            return false;
+        };
+        held.swap_remove(i);
+        if held.is_empty() {
+            self.blobs.remove(&e);
+        }
+        self.log_blob_change(id, e, ChangeKind::Removed);
+        true
+    }
+
     /// Total bytes held in blobs.
     pub fn blob_bytes(&self) -> usize {
         self.blobs.values().flatten().map(|(_, b)| b.len()).sum()

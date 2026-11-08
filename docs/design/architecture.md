@@ -45,7 +45,7 @@ All crates live under `crates/`. `tools/jolt-reference` (C++ probes that print t
 | `luna-render-graph` | library | declarative passes and virtual resources; compiles order, culling, barriers, transient allocation; records into an RHI command list | luna-rhi | yes |
 | `luna-vgeo` | library | virtual geometry asset format (POD, GPU layout) and the offline cluster LOD DAG builder (`builder` feature, native only, meshopt) | meshopt (optional) | format only |
 | `luna-renderer` | module | `luna.renderer`: ECS scene extraction, GPU scene buffers, GPU-driven deferred pipeline as render-graph passes; planned: render assets as entities, render slots with GPU data as entities | luna-app, luna-render-graph, luna-vgeo, luna-platform | yes |
-| `luna-scene` | module | `luna.scene` (`Transform`, `GlobalTransform`, propagation, visibility, interpolation; built in R11-16; scenes and prefabs planned) and `luna.assets` (assets, importer registry; planned) | luna-app | yes |
+| `luna-scene` | module | `luna.scene` (`Transform`, `GlobalTransform`, propagation, visibility, interpolation; built in R11-16; scenes and prefabs, R11-32) and `luna.assets` (assets, importer registry, R11-35) | luna-app | yes |
 | `luna-logic` | module | `luna.logic`: timers, state machines, app states, tags, seeded randomness (paradigm §12, as built R11-18) | luna-app | yes |
 | `luna-physics` | library | rigid body physics modeled on Jolt (shapes, broadphase, contacts, solver, islands, sleeping, CCD, constraints, characters, vehicles, soft bodies, ragdolls, state); no ECS | glam, rayon | yes (serial) |
 | `luna-physics-hair` | library | GPU hair: Cosserat rod guide strands in WGSL compute, colliding with luna-physics bodies | luna-physics, luna-rhi | yes |

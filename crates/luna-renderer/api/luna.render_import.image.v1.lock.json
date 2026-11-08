@@ -1,0 +1,30 @@
+{
+  "api": {
+    "name": "luna.render_import.image.v1",
+    "minor": 0
+  },
+  "functions": [
+    {
+      "name": "import",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-scene::Import",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "asset", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "source", "offset": 8, "kind": "entity", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-scene::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "INVALID"],
+      "doc": "Decodes the PNG image in blob `luna-scene::source` of `source` to RGBA8 and gives `asset` the component `luna-renderer::Texture { width, height }` and the texels as blob `luna-renderer::pixels`. `INVALID` for bytes that are not a PNG image."
+    }
+  ]
+}

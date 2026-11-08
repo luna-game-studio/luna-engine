@@ -1,0 +1,30 @@
+{
+  "api": {
+    "name": "luna.render_import.mesh.v1",
+    "minor": 0
+  },
+  "functions": [
+    {
+      "name": "import",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-scene::Import",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "asset", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "source", "offset": 8, "kind": "entity", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-scene::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "INVALID", "FAILED"],
+      "doc": "Reads the Wavefront OBJ text in blob `luna-scene::source` of `source`, builds it into a virtual geometry mesh and gives `asset` the component `luna-renderer::Mesh` and the mesh as blob `luna-renderer::mesh`. `INVALID` for text that is not an OBJ mesh; `FAILED` in the browser, which has no mesh builder."
+    }
+  ]
+}

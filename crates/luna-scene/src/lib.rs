@@ -6,14 +6,19 @@
 //! the subtrees below the entities they name; it runs as `luna.scene.propagate` in the `Fixed`
 //! stage after `fixed.gameplay` and physics' sync-out, and again in `PostUpdate`, sharing one
 //! set of cursors, so a frame in which nothing moved writes nothing.
+//!
+//! The crate also holds the `luna.assets` module ([`AssetsModule`]), whose assets scenes name by
+//! [`Guid`].
 
 mod api;
+mod assets;
 mod scene;
 
 pub use api::{CodecName, Empty, Instantiate, Load, Root, SCENE_BLOB, Save, codec_api, scene_api};
+pub use assets::{ASSETS, Asset, AssetsModule, Import, ImporterName, SOURCE_BLOB, importer_api};
 pub use scene::{
-    BlobRef, Codecs, DECODE, ENCODE, Guid, JSON_BLOB, PrefabInstance, from_json, instantiate, load,
-    to_json,
+    BlobRef, Codecs, DECODE, ENCODE, GUID_REFS_BLOB, Guid, JSON_BLOB, PrefabInstance, from_json,
+    instantiate, load, save, to_json,
 };
 
 use std::collections::{HashMap, HashSet};

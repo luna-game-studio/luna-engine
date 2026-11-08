@@ -16,6 +16,7 @@ mod caps;
 mod debug_draw;
 mod dynamic_meshes;
 mod gpu;
+mod import;
 mod instances;
 mod lod;
 mod shaders;
@@ -35,6 +36,10 @@ use serde_json::{Value, json};
 pub use debug_draw::{DebugBatchId, DebugCull, DebugDraw, DebugDrawVertex};
 pub use dynamic_meshes::{DynamicMesh, DynamicVertex, RenderDynamicMeshes};
 pub use gpu::GpuCounters;
+pub use import::{
+    IMAGE_IMPORTER, IMAGE_IMPORTER_VERSION, MESH_IMPORTER, MESH_IMPORTER_VERSION, RENDER_IMPORT,
+    RenderImportModule,
+};
 pub use lod::LodProjection;
 pub use strands::{RenderStrands, StrandDraw};
 pub use textures::checker;
