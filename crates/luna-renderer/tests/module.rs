@@ -3,7 +3,7 @@
 use luna_app::App;
 use luna_app::testing::check_capabilities;
 use luna_renderer::*;
-use luna_scene::{SceneModule, Transform};
+use luna_scene::{SceneModule, Transform, Visibility};
 use luna_rhi::BackendKind;
 use serde_json::json;
 
@@ -77,6 +77,23 @@ fn stats_report_the_backend_and_the_instances_of_the_last_frame() {
     assert_eq!(stats["instances"], 1);
     assert_eq!(stats["lights"], 1);
     assert_eq!(stats["error"], json!(null));
+}
+
+#[test]
+fn a_hidden_instance_is_not_drawn_until_it_is_shown_again() {
+    let mut app = scene();
+    let mut instance = None;
+    app.world
+        .query::<(luna_ecs::Entity, &MeshInstance)>()
+        .for_each(&mut app.world, |(e, _)| instance = Some(e));
+    let e = instance.unwrap();
+    let instances = |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["instances"].clone();
+    app.world.insert(e, (Visibility { visible: false },));
+    app.update();
+    assert_eq!(instances(&mut app), 0);
+    app.world.get_mut::<Visibility>(e).unwrap().visible = true;
+    app.update();
+    assert_eq!(instances(&mut app), 1);
 }
 
 /// `scene()` with `n - 1` more instances of its sphere, behind and beside the camera too.
