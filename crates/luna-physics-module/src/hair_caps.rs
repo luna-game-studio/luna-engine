@@ -7,8 +7,8 @@ use crate::args::{desc, entity, invalid};
 use crate::caps::{boolean, vec3_schema};
 use crate::hair::{PhysicsHair, create_hair, hair_info};
 
-/// Entity 1 (generation 1) of the capability check fixture is a head with hair.
-const FIXTURE_HEAD: u64 = (1 << 32) | 1;
+/// Entity 2 (generation 1) of the capability check fixture is a head with hair.
+const FIXTURE_HEAD: u64 = (1 << 32) | 2;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let groom =

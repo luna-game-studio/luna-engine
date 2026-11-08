@@ -2079,6 +2079,7 @@ dependencies = [
  "luna-app",
  "luna-ecs",
  "luna-platform",
+ "luna-platform-module",
  "luna-render-graph",
  "luna-rhi",
  "luna-scene",
