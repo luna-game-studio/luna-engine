@@ -8,9 +8,11 @@ use luna_physics::character::{
     Character as RigidCharacter, CharacterSettings, CharacterVirtual, CharacterVirtualSettings,
     CharacterVsCharacterCollisionSimple, CollideWith, ExtendedUpdateSettings, GroundState,
 };
+use luna_physics::collision::AllHitCollector;
 use luna_physics::geometry::Plane;
-use luna_physics::layers::ObjectLayer;
-use luna_physics::math::{Quat, Vec3A, to_rvec3, to_vec3a};
+use luna_physics::layers::{NoFilter, ObjectLayer};
+use luna_physics::math::{Affine3A, Quat, Vec3A, to_rvec3, to_vec3a};
+use luna_physics::world::PhysicsWorld;
 use luna_physics::shape::ShapeRef;
 use luna_physics::state::StateRecorder;
 use luna_physics::stream::StreamIn;
@@ -291,13 +293,72 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
     }
 }
 
+/// Reach beyond a character's motion and stair and floor steps within which other characters'
+/// bounds are looked at: covers both characters' predictive contact distance and padding.
+const NEAR: f32 = 0.5;
+
+/// The indices in `chars` (entity order) of the virtual characters that `chars[i]` may touch this
+/// step: those whose inner body the broadphase finds within the bounds it can reach, and every
+/// virtual character without an inner body (`loose`).
+fn near_characters(
+    w: &PhysicsWorld,
+    entities: &[Entity],
+    chars: &[&mut CharacterObject],
+    loose: &[usize],
+    i: usize,
+    dt: f32,
+) -> Vec<usize> {
+    let Kind::Virtual(c) = &chars[i].kind else {
+        return Vec::new();
+    };
+    let u = &chars[i].update;
+    let transform = Affine3A::from_rotation_translation(
+        c.rotation(),
+        to_vec3a(c.center_of_mass_position()).into(),
+    );
+    let mut bounds = c.shape().world_space_bounds(&transform, Vec3A::ONE);
+    let reach = c.linear_velocity().length() * dt
+        + u.walk_stairs_step_up.length()
+        + u.stick_to_floor_step_down.length()
+        + u.walk_stairs_min_step_forward
+        + u.walk_stairs_step_forward_test
+        + NEAR;
+    bounds.expand_by(Vec3A::splat(reach));
+    let mut hits = AllHitCollector::<BodyId>::default();
+    w.broad_phase_query()
+        .collide_aabox(&bounds, &mut hits, &NoFilter, &NoFilter);
+    let mut near: Vec<usize> = hits
+        .hits
+        .iter()
+        .filter_map(|&id| {
+            let e = Entity::from_bits(w.body(id)?.user_data())?;
+            let j = entities.binary_search(&e).ok()?;
+            match &chars[j].kind {
+                Kind::Virtual(o) if j != i && o.inner_body_id() == id => Some(j),
+                _ => None,
+            }
+        })
+        .chain(loose.iter().copied().filter(|&j| j != i))
+        .collect();
+    // In entity order, so contacts are found in the same order whatever the broadphase layout.
+    near.sort_unstable();
+    near.dedup();
+    near
+}
+
 /// Jolt's character samples: on the ground the character moves with the ground plus the input
-/// (and jumps); in the air it keeps its vertical speed; gravity applies throughout.
+/// (and jumps); in the air it keeps its vertical speed; gravity applies throughout. Each virtual
+/// character collides with the characters the broadphase finds near it.
 pub(crate) fn pre_step(physics: &mut Physics, dt: f32) {
     let gravity = physics.world.gravity();
     let w = &mut physics.world;
+    let entities: Vec<Entity> = physics.objects.characters.keys().copied().collect();
     let mut chars: Vec<&mut CharacterObject> = physics.objects.characters.values_mut().collect();
+    let loose: Vec<usize> = (0..chars.len())
+        .filter(|&j| matches!(&chars[j].kind, Kind::Virtual(v) if !v.inner_body_id().is_valid()))
+        .collect();
     for i in 0..chars.len() {
+        let near = near_characters(w, &entities, &chars, &loose, i, dt);
         let (before, rest) = chars.split_at_mut(i);
         let (me, after) = rest.split_first_mut().unwrap();
         let input = Vec3A::from_array(me.input.velocity);
@@ -321,12 +382,14 @@ pub(crate) fn pre_step(physics: &mut Physics, dt: f32) {
                 };
                 v += gravity * dt + horizontal;
                 c.set_linear_velocity(v);
-                let others: Vec<&CharacterVirtual> = before
+                let others: Vec<&CharacterVirtual> = near
                     .iter()
-                    .chain(after.iter())
-                    .filter_map(|o| match &o.kind {
-                        Kind::Virtual(v) => Some(&**v),
-                        Kind::Rigid(_) => None,
+                    .filter_map(|&j| {
+                        let o = if j < i { &before[j] } else { &after[j - i - 1] };
+                        match &o.kind {
+                            Kind::Virtual(v) => Some(&**v),
+                            Kind::Rigid(_) => None,
+                        }
                     })
                     .collect();
                 let others = CharacterVsCharacterCollisionSimple { characters: others };
