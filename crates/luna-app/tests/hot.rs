@@ -288,6 +288,16 @@ fn singletons_and_symbols(test: &str, target: Target) {
             .unwrap(),
         json!({ "id": jump.0, "name": "jump" })
     );
+
+    let symbols = app.invoke("ecs.symbol.list", json!({})).unwrap();
+    app.reload_module("counter").unwrap();
+    assert_eq!(app.invoke("ecs.symbol.list", json!({})).unwrap(), symbols);
+    assert_eq!(
+        app.invoke("counter.symbol.get", json!({ "name": "status.burning" }))
+            .unwrap(),
+        json!({ "id": burning.0, "name": "status.burning" })
+    );
+    assert_eq!(app.world.find_singleton("counter"), Some(made_entity));
 }
 
 #[test]
