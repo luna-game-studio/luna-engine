@@ -193,15 +193,25 @@ impl Repair {
     }
 
     /// The live children of `p` in their last known order: the sibling chain, bridged over
-    /// despawned nodes by their last seen links; children it misses follow at the end.
+    /// despawned nodes by their last seen links, or (for a node never seen) to the sibling
+    /// whose `prev_sibling` it is; children it misses follow at the end.
     fn order(&self, world: &World, p: Entity, kids: &[Entity]) -> Vec<Entity> {
-        let next = |x: Entity| match world.get::<UiNode>(x) {
-            Some(n) => n.next_sibling,
-            None => self.seen.get(&x).and_then(|n| n.next_sibling),
+        let resolve = |y: Option<Entity>| match y {
+            Some(y) if world.get::<UiNode>(y).is_none() && !self.seen.contains_key(&y) => kids
+                .iter()
+                .copied()
+                .find(|&k| world.get::<UiNode>(k).unwrap().prev_sibling == Some(y)),
+            y => y,
+        };
+        let next = |x: Entity| {
+            resolve(match world.get::<UiNode>(x) {
+                Some(n) => n.next_sibling,
+                None => self.seen.get(&x).and_then(|n| n.next_sibling),
+            })
         };
         let mut order = Vec::new();
         let mut visited = HashSet::new();
-        let mut c = world.get::<UiNode>(p).and_then(|n| n.first_child);
+        let mut c = resolve(world.get::<UiNode>(p).and_then(|n| n.first_child));
         while let Some(x) = c {
             if !visited.insert(x) {
                 break;
