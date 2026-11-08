@@ -41,7 +41,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 
 ## Research notes
 
-The evidence behind the designs, with primary-source citations: [ECS](research/ecs-archetype.md), [hot-plug modules](research/hot-plug-modules.md), [RHI over Vulkan and WebGPU](research/rhi-vulkan-webgpu.md), [virtual geometry](research/virtual-geometry.md), [MCP progressive disclosure](research/mcp-progressive-disclosure.md), [Jolt architecture](research/jolt-architecture.md), [Jolt feature inventory](research/jolt-feature-inventory.md), [Godot 4.7 UI inventory](research/godot-ui-inventory.md) (every UI capability, event, styleable part and test oracle to cover for R10), [self-rendered UI architecture](research/self-rendered-ui.md).
+The evidence behind the designs, with primary-source citations: [ECS](research/ecs-archetype.md), [hot-plug modules](research/hot-plug-modules.md), [RHI over Vulkan and WebGPU](research/rhi-vulkan-webgpu.md), [virtual geometry](research/virtual-geometry.md), [MCP progressive disclosure](research/mcp-progressive-disclosure.md), [Jolt architecture](research/jolt-architecture.md), [Jolt feature inventory](research/jolt-feature-inventory.md), [Godot 4.7 UI inventory](research/godot-ui-inventory.md) (every UI capability, event, styleable part and test oracle to cover for R10), [self-rendered UI architecture](research/self-rendered-ui.md), [extension and tooling paradigms across engines](research/extension-paradigms.md) (plugin units, ABI versioning, reload, permissions, per-subsystem extension points and engine MCP servers in Unreal, Unity, Godot, Bevy, Flecs, O3DE and The Machinery).
 
 ## For agents
 
