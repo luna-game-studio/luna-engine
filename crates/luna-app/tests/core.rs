@@ -1,5 +1,5 @@
 use luna_app::{App, CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{Entity, component};
+use luna_ecs::{ChannelDesc, Component, Entity, component};
 use serde_json::json;
 
 struct Named(&'static str, &'static [&'static str]);
@@ -80,6 +80,7 @@ fn the_core_capabilities_are_in_the_catalog() {
         [
             "ecs.components",
             "ecs.despawn",
+            "ecs.events",
             "ecs.get",
             "ecs.query",
             "ecs.spawn",
@@ -136,7 +137,8 @@ fn entities_are_spawned_read_queried_and_despawned_by_component_name() {
     let got = app.invoke("ecs.get", json!({ "entity": bits })).unwrap();
     assert_eq!(
         got,
-        json!({ "entity": bits, "components": { "luna-app::Position": { "x": 1.5, "y": 0.0 }, "luna-app::Frozen": {} } })
+        json!({ "entity": bits, "components": { "luna-app::Position": { "x": 1.5, "y": 0.0 }, "luna-app::Frozen": {} },
+                "blobs": {} })
     );
 
     let q = app
@@ -234,4 +236,88 @@ fn hot_modules_can_be_loaded_and_reloaded_through_capabilities() {
         .invoke("module.load_hot", json!({ "path": "no/such/module.wasm" }))
         .unwrap_err();
     assert!(err.to_string().contains("no/such/module.wasm"), "{err}");
+}
+
+#[test]
+fn blobs_are_spawned_and_read_by_name_as_text_or_bytes() {
+    let mut app = App::new();
+    app.world.register::<Position>();
+    let text = app.world.register_blob("luna-app::text");
+    app.world.register_blob("luna-app::raw");
+    let spawned = app
+        .invoke(
+            "ecs.spawn",
+            json!({ "components": { "luna-app::Position": {} },
+                    "blobs": { "luna-app::text": "hi", "luna-app::raw": [0, 255] } }),
+        )
+        .unwrap();
+    let bits = spawned["entity"].as_u64().unwrap();
+    let e = Entity::from_bits(bits).unwrap();
+    assert_eq!(app.world.blob(e, text), Some(&b"hi"[..]));
+    let got = app.invoke("ecs.get", json!({ "entity": bits })).unwrap();
+    assert_eq!(
+        got["blobs"],
+        json!({ "luna-app::text": "hi", "luna-app::raw": [0, 255] })
+    );
+
+    let bad = app.invoke(
+        "ecs.spawn",
+        json!({ "components": {}, "blobs": { "nope::blob": "x" } }),
+    );
+    assert!(
+        matches!(&bad, Err(CapError::InvalidArgs(m)) if m.contains("nope::blob")),
+        "{bad:?}"
+    );
+}
+
+component! {
+    pub struct Note { pub from: Entity, pub value: i32, pub pad: u32 }
+}
+
+#[test]
+fn ecs_events_reads_a_channel_with_records_decoded_by_field() {
+    let mut app = App::new();
+    let ch = app
+        .world
+        .register_channel(ChannelDesc {
+            record: Note::descriptor(),
+            capacity: 2,
+            payload_bytes: 64,
+        })
+        .unwrap();
+    let from = app.world.spawn((Frozen {},));
+    for (value, payload) in [(0i32, &b""[..]), (1, &[0, 255][..]), (2, &b"two"[..])] {
+        let record = [
+            &from.to_bits().to_ne_bytes()[..],
+            &value.to_ne_bytes(),
+            &[0; 4],
+        ]
+        .concat();
+        app.world.send_event(ch, &record, payload).unwrap();
+    }
+    let note = |value: i32| json!({ "from": from.to_bits(), "value": value, "pad": 0 });
+
+    let got = app
+        .invoke("ecs.events", json!({ "channel": "luna-app::Note" }))
+        .unwrap();
+    assert_eq!(
+        got,
+        json!({ "events": [{ "seq": 1, "record": note(1), "payload": [0, 255] },
+                           { "seq": 2, "record": note(2), "payload": "two" }],
+                "next": 3, "missed": 1 })
+    );
+    let got = app
+        .invoke(
+            "ecs.events",
+            json!({ "channel": "luna-app::Note", "since": 1, "limit": 1 }),
+        )
+        .unwrap();
+    assert_eq!(
+        got,
+        json!({ "events": [{ "seq": 1, "record": note(1), "payload": [0, 255] }], "next": 2, "missed": 0 })
+    );
+    assert!(matches!(
+        app.invoke("ecs.events", json!({ "channel": "nope::Event" })),
+        Err(CapError::InvalidArgs(m)) if m.contains("nope::Event")
+    ));
 }

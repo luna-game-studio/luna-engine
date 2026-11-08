@@ -29,6 +29,11 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 - `Changed<T>` matches rows whose tick is newer than the query's last run, compared wrap-safely (`tick.wrapping_sub(last) as i32 > 0`). It still looks at every row of the matched tables.
 - **Change logs**, for readers whose work must follow the changes rather than the entity count: `World::track_changes(id) -> ChangeCursor` starts logging the entities whose component `id` is inserted, written (`get_mut`, raw writes, rows a query with write access handed out) or removed (`remove`, `despawn`); `World::read_changes(&mut cursor)` returns the entities logged since the cursor (in order, possibly repeated) and moves it to the end. The log of a component is shared by all its readers and keeps at least `max(4096, 4 x live entities)` entries: when it outgrows that it drops its older half, and a reader whose cursor fell behind gets `None` and must look at every entity once. Untracked components cost nothing. Query writes are logged after the run, from the rows whose tick is the run's own, so parallel runs need no synchronization.
 
+## Blobs and event channels
+
+- **Blobs** hold variable-size bytes on an entity under a registered name (UI text, item lists, draw lists), stored beside the tables, not in columns, so setting one never moves the entity: `register_blob(name) -> BlobId` (same name, same id), `blob_id(name)`, `blob_name(id)`, `blob(e, id) -> Option<&[u8]>`, `blobs_of(e)`, `set_blob(e, id, bytes) -> bool` (false for a dead entity or unregistered id), `Commands::set_blob`, `blob_bytes()` (total held). Despawning frees an entity's blobs. `track_blob_changes(id)` gives a `ChangeCursor` for `read_changes` that logs sets and despawns, with the same bound and `None` rule as component logs. There is no removal: set empty bytes or despawn.
+- **Event channels** are bounded logs of POD records: `register_channel(ChannelDesc { record: ComponentDesc, capacity, payload_bytes }) -> ChannelId`, named by the record's name (the same record returns the existing id and keeps the first bounds; another layout under that name is `LayoutMismatch`). `send_event(ch, record, payload) -> seq` checks the record size and the payload against `payload_bytes`, then drops the oldest events while more than `capacity` events or more than `payload_bytes` of payload are kept. `seq` starts at 0 and counts every event sent to the channel. `channel_cursor(ch)` is an `EventCursor { channel, next }` at the end; `read_events(&mut cursor)` returns the events from `next` on (`Event { seq, record, payload }`) and moves the cursor past them, or `Err(Missed { lost })` with the cursor moved to the oldest event kept. `Commands::send_event` sends when applied, so events from parallel row ranges land in row order for every thread count.
+
 ## Queries
 
 - `QueryDesc { reads, writes, with, without, changed }` over `ComponentId` is the single query engine. A term may not be both read and written (`EcsError::AccessConflict` at build time).
@@ -58,10 +63,11 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 | Id | Effects | Args | Returns |
 |---|---|---|---|
 | `ecs.components` | read-only | — | `components`: every registered type with size, alignment and fields (`kind` u8 … f64, bool, entity; `count` > 1 for arrays) |
-| `ecs.spawn` | mutating | `components`: component name → field values (missing fields are zero) | `entity` |
+| `ecs.spawn` | mutating | `components`: component name → field values (missing fields are zero); `blobs`: registered blob name → string or byte array | `entity` |
 | `ecs.despawn` | destructive | `entity` | `despawned` (false if it did not exist) |
-| `ecs.get` | read-only | `entity` | `entity`, `components`: name → field values; fails if it does not exist |
+| `ecs.get` | read-only | `entity` | `entity`, `components`: name → field values, `blobs`: name → string if UTF-8, else byte array; fails if it does not exist |
 | `ecs.query` | read-only | `components` (names, all required; empty matches every entity), `limit` (default 100) | `entities` (up to `limit`), `total` |
+| `ecs.events` | read-only | `channel` (record name), `since` (default 0), `limit` (default 100) | `events`: `{seq, record: field values, payload: string or byte array}`, `next` (pass as `since`), `missed` (events dropped before `since` was read) |
 
 Entity ids are `Entity::to_bits()` (see Entities).
 

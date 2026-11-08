@@ -1,6 +1,6 @@
 //! The core module: module management and generic ECS access by component name.
 
-use luna_ecs::{ComponentId, Entity, QueryDesc, World};
+use luna_ecs::{ComponentId, Entity, EventCursor, QueryDesc, World};
 use serde_json::{Map, Value, json};
 
 use crate::reflect;
@@ -83,6 +83,46 @@ fn component_by_name(world: &World, name: &str) -> Result<ComponentId, CapError>
     })
 }
 
+/// Blob or payload bytes as JSON: a string if they are UTF-8, else an array of byte values.
+fn bytes_json(bytes: &[u8]) -> Value {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.into(),
+        Err(_) => bytes.into(),
+    }
+}
+
+/// `{name: string or byte array}` as (blob id, bytes).
+fn blobs_arg(world: &World, args: &Value) -> Result<Vec<(luna_ecs::BlobId, Vec<u8>)>, CapError> {
+    let Some(blobs) = args.get("blobs") else {
+        return Ok(Vec::new());
+    };
+    let blobs = blobs.as_object().ok_or_else(|| {
+        invalid("`blobs` must be an object mapping blob names to strings or byte arrays")
+    })?;
+    blobs
+        .iter()
+        .map(|(name, v)| {
+            let id = world
+                .blob_id(name)
+                .ok_or_else(|| invalid(format!("no blob named `{name}`")))?;
+            let bytes = match v {
+                Value::String(s) => Some(s.clone().into_bytes()),
+                Value::Array(a) => a
+                    .iter()
+                    .map(|b| b.as_u64().and_then(|b| u8::try_from(b).ok()))
+                    .collect(),
+                _ => None,
+            };
+            let bytes = bytes.ok_or_else(|| {
+                invalid(format!(
+                    "blob `{name}` must be a string or an array of bytes"
+                ))
+            })?;
+            Ok((id, bytes))
+        })
+        .collect()
+}
+
 fn ecs_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
     let comps = args
         .get("components")
@@ -98,12 +138,16 @@ fn ecs_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
         reflect::write(desc, fields, &mut bytes).map_err(|e| invalid(e.0))?;
         parts.push((id, bytes));
     }
+    let blobs = blobs_arg(&app.world, &args)?;
     let parts: Vec<(ComponentId, &[u8])> =
         parts.iter().map(|(id, b)| (*id, b.as_slice())).collect();
     let e = app
         .world
         .spawn_raw(&parts)
         .map_err(|e| CapError::Failed(e.to_string()))?;
+    for (id, bytes) in blobs {
+        app.world.set_blob(e, id, bytes);
+    }
     Ok(json!({ "entity": e.to_bits() }))
 }
 
@@ -132,7 +176,53 @@ fn ecs_get(app: &mut App, args: Value) -> Result<Value, CapError> {
             reflect::read(desc, bytes).map_err(|e| CapError::Failed(e.0))?,
         );
     }
-    Ok(json!({ "entity": e.to_bits(), "components": out }))
+    let blobs: Map<String, Value> = app
+        .world
+        .blobs_of(e)
+        .map(|(id, b)| (app.world.blob_name(id).unwrap().to_string(), bytes_json(b)))
+        .collect();
+    Ok(json!({ "entity": e.to_bits(), "components": out, "blobs": blobs }))
+}
+
+fn ecs_events(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let name = str_arg(&args, "channel")?;
+    let world = &app.world;
+    let channel = world.channel_id(name).ok_or_else(|| {
+        invalid(format!(
+            "no event channel named `{name}`; channels are named by their record component"
+        ))
+    })?;
+    let int = |key: &str, default: u64| match args.get(key) {
+        None => Ok(default),
+        Some(v) => v
+            .as_u64()
+            .ok_or_else(|| invalid(format!("`{key}` must be a non-negative integer"))),
+    };
+    let mut cursor = EventCursor {
+        channel,
+        next: int("since", 0)?,
+    };
+    let limit = int("limit", 100)? as usize;
+    let desc = &world.channel_desc(channel).unwrap().record;
+    let (missed, events) = match world.read_events(&mut cursor) {
+        Ok(events) => (0, events),
+        Err(m) => (
+            m.lost,
+            world
+                .read_events(&mut cursor)
+                .expect("cursor is at the oldest event"),
+        ),
+    };
+    let first = cursor.next - events.len() as u64;
+    let events = events
+        .take(limit)
+        .map(|ev| {
+            let record = reflect::read(desc, ev.record).map_err(|e| CapError::Failed(e.0))?;
+            Ok(json!({ "seq": ev.seq, "record": record, "payload": bytes_json(ev.payload) }))
+        })
+        .collect::<Result<Vec<_>, CapError>>()?;
+    let next = first + events.len() as u64;
+    Ok(json!({ "events": events, "next": next, "missed": missed }))
 }
 
 fn ecs_query(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -318,14 +408,20 @@ impl Module for CoreModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Spawn entity".into(),
-                summary: "Spawns an entity with components given by name and JSON field values.".into(),
+                summary: "Spawns an entity with components given by name and JSON field values, and optional blobs.".into(),
                 description: "`components` maps a component name (see ecs.components) to an object of field values. \
-                              Missing fields are zero. Arrays are JSON arrays; entity fields are entity ids."
+                              Missing fields are zero. Arrays are JSON arrays; entity fields are entity ids. \
+                              `blobs` maps a registered blob name to its bytes: a string (stored as UTF-8) or an array of byte values."
                     .into(),
-                keywords: strings(&["entity", "spawn", "create", "add", "component"]),
+                keywords: strings(&["entity", "spawn", "create", "add", "component", "blob", "text"]),
                 input_schema: json!({
                     "type": "object",
-                    "properties": { "components": { "type": "object", "additionalProperties": { "type": "object" } } },
+                    "properties": {
+                        "components": { "type": "object", "additionalProperties": { "type": "object" } },
+                        "blobs": { "type": "object", "additionalProperties": {
+                            "anyOf": [{ "type": "string" }, { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 } }],
+                        } },
+                    },
                     "required": ["components"],
                 }),
                 output_schema: Some(json!({ "type": "object", "properties": { "entity": { "type": "integer" } } })),
@@ -354,12 +450,14 @@ impl Module for CoreModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Get entity".into(),
-                summary: "Reads all components of an entity as JSON field values.".into(),
-                description: "Returns `components` mapping each component name to its field values. Fails if the entity does not exist."
+                summary: "Reads all components and blobs of an entity as JSON.".into(),
+                description: "Returns `components` mapping each component name to its field values and `blobs` mapping each \
+                              blob name to its bytes (a string if they are UTF-8 text, else an array of byte values). \
+                              Fails if the entity does not exist."
                     .into(),
                 keywords: strings(&["entity", "get", "inspect", "read", "component", "fields"]),
                 input_schema: entity_schema(),
-                output_schema: Some(json!({ "type": "object", "properties": { "entity": { "type": "integer" }, "components": { "type": "object" } } })),
+                output_schema: Some(json!({ "type": "object", "properties": { "entity": { "type": "integer" }, "components": { "type": "object" }, "blobs": { "type": "object" } } })),
                 idempotent: true,
                 examples: vec![Example::new(json!({ "entity": 4294967296u64 }), "inspect entity 0 (generation 1)")],
                 ..CapabilityDesc::new("ecs.get", Effects::ReadOnly)
@@ -391,6 +489,43 @@ impl Module for CoreModule {
                 ..CapabilityDesc::new("ecs.query", Effects::ReadOnly)
             },
             ecs_query,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Read events".into(),
+                summary: "Reads the events of a channel after a sequence number, records decoded by field.".into(),
+                description: "Channels are named by their record component (e.g. `luna_ui::UiEvent`). Returns up to `limit` \
+                              (default 100) events from sequence number `since` (default 0) on, each with its `seq`, its \
+                              `record` fields and its `payload` (a string if UTF-8 text, else an array of byte values). \
+                              Pass `next` as `since` to continue. `missed` counts events the channel dropped before they \
+                              were read; reading then starts at the oldest event kept."
+                    .into(),
+                keywords: strings(&["event", "events", "signal", "log", "channel", "poll", "history"]),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "channel": { "type": "string", "description": "Name of the channel's record component" },
+                        "since": { "type": "integer", "minimum": 0, "default": 0 },
+                        "limit": { "type": "integer", "minimum": 0, "default": 100 },
+                    },
+                    "required": ["channel"],
+                }),
+                output_schema: Some(json!({
+                    "type": "object",
+                    "properties": {
+                        "events": { "type": "array" },
+                        "next": { "type": "integer" },
+                        "missed": { "type": "integer" },
+                    },
+                })),
+                idempotent: true,
+                examples: vec![Example::new(
+                    json!({ "channel": "game::Hit", "since": 0, "limit": 20 }),
+                    "the first 20 hit events still kept",
+                )],
+                ..CapabilityDesc::new("ecs.events", Effects::ReadOnly)
+            },
+            ecs_events,
         )?;
         Ok(())
     }

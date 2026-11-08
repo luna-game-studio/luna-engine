@@ -313,6 +313,14 @@ typedef struct LunaUiRect {
   float xform[6];
 } LunaUiRect;
 
+// Precedes each event in the buffer `luna_events_read` fills: the record (`record_len` bytes)
+// and the payload (`payload_len` bytes) follow, then zeros up to the next multiple of 8 bytes.
+typedef struct LunaEventHeader {
+  uint64_t seq;
+  uint32_t record_len;
+  uint32_t payload_len;
+} LunaEventHeader;
+
 #define LUNA_OK 0
 
 // A required pointer argument was null.
@@ -363,6 +371,34 @@ LunaStatus luna_app_destroy(struct LunaApp *app);
 // # Safety
 // `app` must be a live App.
 LunaStatus luna_app_update(struct LunaApp *app);
+
+// Registers a blob name, or finds it if it is registered.
+//
+// # Safety
+// `app` must be a live App; `name` must point to `len` bytes; `out_id` must be valid.
+LunaStatus luna_blob_register(struct LunaApp *app, const char *name, size_t len, uint32_t *out_id);
+
+// Points `out_ptr` at the bytes of the entity's blob (`out_len` is their length). Fails with
+// `LUNA_ERR_NOT_FOUND` if the entity holds no such blob. The pointer stays valid until the
+// blob is set again or the entity is despawned.
+//
+// # Safety
+// `app` must be a live App; `out_ptr` and `out_len` must be valid.
+LunaStatus luna_blob_get(struct LunaApp *app,
+                         uint64_t entity,
+                         uint32_t blob,
+                         const uint8_t **out_ptr,
+                         size_t *out_len);
+
+// Gives the entity `len` bytes as blob `blob`, replacing what it held.
+//
+// # Safety
+// `app` must be a live App; `data` must point to `len` bytes.
+LunaStatus luna_blob_set(struct LunaApp *app,
+                         uint64_t entity,
+                         uint32_t blob,
+                         const uint8_t *data,
+                         size_t len);
 
 // Registers a component from a JSON descriptor `{name, size, align, fields: [{name, offset,
 // kind, count}]}` (`kind`: u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, entity; `count`
@@ -545,6 +581,56 @@ LunaStatus luna_commands_insert(struct LunaCommands *commands,
 // # Safety
 // `commands` must be the pointer passed to the running chunk callback.
 LunaStatus luna_commands_remove(struct LunaCommands *commands, uint64_t entity, uint32_t component);
+
+// Registers an event channel from a JSON descriptor `{record: <component descriptor as in
+// luna_component_register>, capacity, payload_bytes}`: it keeps the newest `capacity` events
+// whose payloads total at most `payload_bytes`. The same record layout returns the existing id.
+//
+// # Safety
+// `app` must be a live App; `json` must point to `len` bytes; `out_id` must be valid.
+LunaStatus luna_events_register(struct LunaApp *app,
+                                const char *json,
+                                size_t len,
+                                uint32_t *out_id);
+
+// Looks a channel up by its record's name.
+//
+// # Safety
+// `app` must be a live App; `name` must point to `len` bytes; `out_id` must be valid.
+LunaStatus luna_events_channel(struct LunaApp *app, const char *name, size_t len, uint32_t *out_id);
+
+// Writes the channel's JSON descriptor (as `luna_events_register` takes it) to `out`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_events_describe(struct LunaApp *app, uint32_t channel, struct LunaBuf *out);
+
+// Appends an event: `record_len` must be the record's size; the payload may be empty. Writes
+// its sequence number to `out_seq` unless it is null. The oldest events beyond the channel's
+// bounds are dropped.
+//
+// # Safety
+// `app` must be a live App; `record` and `payload` must point to their lengths in bytes.
+LunaStatus luna_events_send(struct LunaApp *app,
+                            uint32_t channel,
+                            const uint8_t *record,
+                            size_t record_len,
+                            const uint8_t *payload,
+                            size_t payload_len,
+                            uint64_t *out_seq);
+
+// Reads the events from sequence number `*cursor` on into `out`, each a `LunaEventHeader`
+// followed by its record and payload, and their number into `out_count`; moves `*cursor` past
+// them. If the channel dropped events the cursor had not read, reading starts at the oldest
+// event kept: the first event's `seq` minus the old cursor is the number lost.
+//
+// # Safety
+// `app` must be a live App; `cursor`, `out` and `out_count` must be valid.
+LunaStatus luna_events_read(struct LunaApp *app,
+                            uint32_t channel,
+                            uint64_t *cursor,
+                            struct LunaBuf *out,
+                            size_t *out_count);
 
 // Writes `{"modules": [...]}` with every module's name, version, plugin, state and what it owns.
 //

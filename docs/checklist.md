@@ -152,7 +152,7 @@
 - [x] 设计：`docs/design/ui.md`，ADR 0004–0009；实施工单如下（均为 #59 的子工单）
 - [x] U0 平台服务：剪贴板（含 Linux primary selection）、IME 组合事件与候选窗位置、网页隐藏 textarea 文本桥、文本输入与按键分离（重复标志、物理/逻辑键、command 修饰键）、Godot 全部光标形状与自定义图片光标、虚拟键盘类型提示、触摸与手柄（gilrs）、输入动作与 Godot 默认 `ui_*` 表；无头 mock 后端，MCP 能力与 C 接口，见 `docs/design/platform.md` — #62
 - [ ] U0b 平台服务 II：IME 周边文本与删除周边、缩放/平移手势、文件拖放、剪贴板图片、打开 URI、按形状自定义光标图片、Safari 复制、Wayland 剪贴板回退 — #114
-- [ ] U2a ECS 的 Blob 与事件通道（host 函数、C 接口、`ecs.events`） — #64
+- [x] U2a ECS 的 Blob 与事件通道（host 函数、C 接口、`ecs.events`） — #64
 - [x] U3a RHI 混合模式与纹理拷贝；帧输出改为编码的 `Rgba8Unorm` — #65
 - [x] U1 `luna-ui` crate、UI 树与矩形模型（锚点、偏移、grow、最小/最大尺寸、RTL） — #66
 - [x] U6 文本 I：`luna-text`、字体加载与回退、整形 — #67

@@ -3,7 +3,7 @@ use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest,
 };
-use luna_ecs::{ComponentDesc, FieldDesc, ScalarKind};
+use luna_ecs::{ChannelDesc, ComponentDesc, FieldDesc, ScalarKind};
 use serde_json::json;
 
 struct Stub(&'static str);
@@ -17,8 +17,8 @@ impl Module for Stub {
     }
 }
 
-/// An App with what the core examples refer to: a `game::Position` component, entity 0 and a
-/// `luna.renderer` module.
+/// An App with what the core examples refer to: a `game::Position` component, entity 0, a
+/// `game::Hit` event channel and a `luna.renderer` module.
 fn core_fixture() -> App {
     let mut app = App::new();
     let field = |name: &str, offset| FieldDesc {
@@ -37,6 +37,23 @@ fn core_fixture() -> App {
         })
         .unwrap();
     app.world.spawn_raw(&[(pos, &[0u8; 8])]).unwrap();
+    let hit = ComponentDesc {
+        name: "game::Hit".into(),
+        size: 4,
+        align: 4,
+        fields: vec![field("damage", 0)],
+    };
+    let ch = app
+        .world
+        .register_channel(ChannelDesc {
+            record: hit,
+            capacity: 64,
+            payload_bytes: 0,
+        })
+        .unwrap();
+    app.world
+        .send_event(ch, &1.5f32.to_ne_bytes(), &[])
+        .unwrap();
     app.add_module(Stub("luna.renderer")).unwrap();
     app
 }

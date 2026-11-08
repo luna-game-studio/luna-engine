@@ -366,5 +366,98 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
             })
         },
     )?;
+    l.func_wrap(
+        HOST,
+        "register_channel",
+        |mut c: Caller<State>, h: i64, p: i32, len: i32, out: i32| match args(&c, h, p, len) {
+            Ok((s, json)) => out_u32(&mut c, s.register_channel(&json), out),
+            Err(e) => e,
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "channel_id",
+        |mut c: Caller<State>, h: i64, p: i32, len: i32, out: i32| match args(&c, h, p, len) {
+            Ok((s, name)) => out_u32(&mut c, s.channel_id(&name), out),
+            Err(e) => e,
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "events_send",
+        |c: Caller<State>, h: i64, ch: i32, rp: i32, rlen: i32, pp: i32, plen: i32| {
+            let (Some(record), Some(payload)) = (read(&c, rp, rlen), read(&c, pp, plen)) else {
+                return status::INVALID_ARGS;
+            };
+            scope(&c, h).map_or(status::WRONG_PHASE, |s| {
+                s.events_send(ch as u32, &record, &payload)
+            })
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "events_read",
+        |mut c: Caller<State>, h: i64, ch: i32, since: i64, dst: i32, cap: i32, out: i32| {
+            let Some(s) = scope(&c, h) else {
+                return status::WRONG_PHASE;
+            };
+            let (packed, next) = match s.events_read(ch as u32, since as u64) {
+                Ok(r) => r,
+                Err(e) => return e,
+            };
+            let len = match copy_out(&mut c, &packed, dst, cap) {
+                Ok(len) => len,
+                Err(e) => return e,
+            };
+            if packed.len() <= cap as u32 as usize {
+                let s = write(&mut c, out, &next.to_le_bytes());
+                if s < 0 {
+                    return s;
+                }
+            }
+            len
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "blob_id",
+        |mut c: Caller<State>, h: i64, p: i32, len: i32, out: i32| match args(&c, h, p, len) {
+            Ok((s, name)) => out_u32(&mut c, s.blob_id(&name), out),
+            Err(e) => e,
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "blob_get",
+        |mut c: Caller<State>, h: i64, entity: i64, blob: i32, dst: i32, cap: i32| {
+            let Some(s) = scope(&c, h) else {
+                return status::WRONG_PHASE;
+            };
+            match s.blob_get(entity as u64, blob as u32).map(<[u8]>::to_vec) {
+                Ok(b) => copy_out(&mut c, &b, dst, cap).unwrap_or_else(|e| e),
+                Err(e) => e,
+            }
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "blob_set",
+        |c: Caller<State>, h: i64, entity: i64, blob: i32, p: i32, len: i32| {
+            args(&c, h, p, len)
+                .map_or_else(|e| e, |(s, b)| s.blob_set(entity as u64, blob as u32, &b))
+        },
+    )?;
     Ok(())
+}
+
+/// Copies `src` to module memory at `dst` if it fits in `cap`; returns its length either way.
+fn copy_out(c: &mut Caller<State>, src: &[u8], dst: i32, cap: i32) -> Result<i32, i32> {
+    let len = i32::try_from(src.len()).map_err(|_| status::FAILED)?;
+    if src.len() <= cap as u32 as usize {
+        let s = write(c, dst, src);
+        if s < 0 {
+            return Err(s);
+        }
+    }
+    Ok(len)
 }

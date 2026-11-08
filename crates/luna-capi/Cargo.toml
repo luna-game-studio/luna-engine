@@ -9,6 +9,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 luna = { path = "../luna" }
+luna-abi = { path = "../luna-abi" }
 luna-app = { path = "../luna-app" }
 luna-ecs = { path = "../luna-ecs" }
 luna-physics-module = { path = "../luna-physics-module" }

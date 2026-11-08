@@ -3,7 +3,7 @@
 //! A component is a JSON object with one entry per field. Fields with `count > 1` are arrays.
 //! Entity fields are their 64-bit id (`0` is no entity). Bytes are in native byte order.
 
-use luna_ecs::{ComponentDesc, FieldDesc, ScalarKind};
+use luna_ecs::{ChannelDesc, ComponentDesc, FieldDesc, ScalarKind};
 use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +157,35 @@ pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
         align,
         fields,
     })
+}
+
+/// Parses an event channel descriptor `{record: <component descriptor>, capacity,
+/// payload_bytes}`.
+pub fn parse_channel(v: &Value) -> Result<ChannelDesc, ReflectError> {
+    let record = parse_descriptor(v.get("record").unwrap_or(&Value::Null))
+        .map_err(|e| ReflectError(format!("channel record: {}", e.0)))?;
+    let bound = |key: &str| {
+        v.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| {
+                ReflectError(format!(
+                    "channel `{}` needs an integer `{key}`",
+                    record.name
+                ))
+            })
+    };
+    let (capacity, payload_bytes) = (bound("capacity")?, bound("payload_bytes")?);
+    Ok(ChannelDesc {
+        record,
+        capacity,
+        payload_bytes,
+    })
+}
+
+/// The channel descriptor as [`parse_channel`] reads it.
+pub fn describe_channel(desc: &ChannelDesc) -> Value {
+    json!({ "record": describe(&desc.record), "capacity": desc.capacity, "payload_bytes": desc.payload_bytes })
 }
 
 fn kind_from_name(name: &str) -> Option<ScalarKind> {

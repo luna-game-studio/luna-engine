@@ -237,9 +237,58 @@ static int physics_objects(void) {
     return 0;
 }
 
+/* A text blob dies with its entity; a channel keeps its newest events, read after a cursor. */
+static int blobs_and_events(void) {
+    LunaApp *app = NULL;
+    CHECK(luna_app_create(&app) == LUNA_OK);
+    uint32_t text;
+    CHECK(luna_blob_register(app, STR("smoke::text"), &text) == LUNA_OK);
+    uint64_t e;
+    CHECK(luna_entity_spawn(app, NULL, 0, NULL, 0, &e) == LUNA_OK);
+    CHECK(luna_blob_set(app, e, text, (const uint8_t *)"hi", 2) == LUNA_OK);
+    const uint8_t *bytes;
+    size_t len;
+    CHECK(luna_blob_get(app, e, text, &bytes, &len) == LUNA_OK);
+    CHECK(len == 2 && memcmp(bytes, "hi", 2) == 0);
+    CHECK(luna_entity_despawn(app, e) == LUNA_OK);
+    CHECK(luna_blob_get(app, e, text, &bytes, &len) == LUNA_ERR_NOT_FOUND);
+
+    const char *hit = "{\"record\":{\"name\":\"smoke::Hit\",\"size\":4,\"align\":4,\"fields\":["
+                      "{\"name\":\"damage\",\"offset\":0,\"kind\":\"u32\"}]},"
+                      "\"capacity\":2,\"payload_bytes\":64}";
+    uint32_t ch, found;
+    CHECK(luna_events_register(app, STR(hit), &ch) == LUNA_OK);
+    CHECK(luna_events_channel(app, STR("smoke::Hit"), &found) == LUNA_OK && found == ch);
+    uint64_t cursor = 0, seq = 0;
+    for (uint32_t damage = 1; damage <= 3; damage++) {
+        CHECK(luna_events_send(app, ch, (const uint8_t *)&damage, sizeof damage,
+                               (const uint8_t *)"ouch", damage == 3 ? 4 : 0, &seq) == LUNA_OK);
+    }
+    CHECK(seq == 2);
+    LunaBuf out = {0};
+    size_t count = 0;
+    CHECK(luna_events_read(app, ch, &cursor, &out, &count) == LUNA_OK);
+    CHECK(count == 2 && cursor == 3);
+    const uint8_t *at = out.ptr;
+    LunaEventHeader h;
+    uint32_t damage;
+    memcpy(&h, at, sizeof h);
+    memcpy(&damage, at + sizeof h, sizeof damage);
+    CHECK(h.seq == 1 && h.record_len == 4 && h.payload_len == 0 && damage == 2);
+    at += (sizeof h + h.record_len + h.payload_len + 7) / 8 * 8;
+    memcpy(&h, at, sizeof h);
+    memcpy(&damage, at + sizeof h, sizeof damage);
+    CHECK(h.seq == 2 && damage == 3 && h.payload_len == 4);
+    CHECK(memcmp(at + sizeof h + h.record_len, "ouch", 4) == 0);
+    CHECK(luna_buf_free(&out) == LUNA_OK);
+    CHECK(luna_app_destroy(app) == LUNA_OK);
+    return 0;
+}
+
 int main(void) {
     if (physics() != 0) return 1;
     if (physics_objects() != 0) return 1;
+    if (blobs_and_events() != 0) return 1;
     LunaApp *app = NULL;
     CHECK(luna_app_create(&app) == LUNA_OK);
     CHECK(luna_component_register(app, STR(POS), &pos_id) == LUNA_OK);

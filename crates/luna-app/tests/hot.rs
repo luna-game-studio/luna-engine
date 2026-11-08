@@ -166,3 +166,81 @@ fn a_native_hot_module_registers_a_system_that_runs_on_update() {
     }
     assert_eq!((counter(&app, a), counter(&app, b)), (3, 13));
 }
+
+/// The counter system sends one `counter::Stepped` event per counter it steps; the module reads
+/// them back, plus `counter::label` blobs, through its capabilities.
+fn events_and_blobs(test: &str, target: Target) {
+    let path = install(test, target, "");
+    let mut app = App::new();
+    app.load_hot_module(&path).unwrap();
+    let spawned = app
+        .invoke(
+            "ecs.spawn",
+            json!({ "components": { "counter::Counter": { "value": 0 } },
+                    "blobs": { "counter::label": "first" } }),
+        )
+        .unwrap();
+    let a = spawned["entity"].as_u64().unwrap();
+    let b = spawn_counter(&mut app, 10).to_bits();
+    app.update();
+    app.update();
+    let ch = app.world.channel_id("counter::Stepped").unwrap();
+    let record = [b.to_ne_bytes(), 99u64.to_ne_bytes()].concat();
+    app.world.send_event(ch, &record, b"note").unwrap();
+
+    let ev = |seq: u64, counter: u64, value: u32, payload: &str| json!({ "seq": seq, "counter": counter, "value": value, "payload": payload });
+    assert_eq!(
+        app.invoke("counter.events", json!({ "since": 0 })).unwrap(),
+        json!({ "events": [ev(0, a, 1, ""), ev(1, b, 11, ""), ev(2, a, 2, ""), ev(3, b, 12, ""),
+                           ev(4, b, 99, "note")],
+                "next": 5 })
+    );
+    assert_eq!(
+        app.invoke("counter.events", json!({ "since": 4 })).unwrap(),
+        json!({ "events": [ev(4, b, 99, "note")], "next": 5 })
+    );
+
+    assert_eq!(
+        app.invoke("counter.label", json!({ "entity": a })).unwrap(),
+        json!({ "label": "first" })
+    );
+    assert_eq!(
+        app.invoke("counter.label", json!({ "entity": b })).unwrap(),
+        json!({ "label": null })
+    );
+    app.invoke("counter.label", json!({ "entity": b, "label": "second" }))
+        .unwrap();
+    let label = app.world.blob_id("counter::label").unwrap();
+    let b = Entity::from_bits(b).unwrap();
+    assert_eq!(app.world.blob(b, label), Some(&b"second"[..]));
+}
+
+#[test]
+fn a_native_hot_module_sends_and_reads_events_and_reads_and_sets_blobs() {
+    events_and_blobs("native_events", Target::Native);
+}
+
+#[test]
+fn a_wasm_hot_module_sends_and_reads_events_and_reads_and_sets_blobs() {
+    events_and_blobs("wasm_events", Target::Wasm);
+}
+
+#[test]
+fn events_from_a_parallel_native_system_are_logged_in_row_order() {
+    let path = install("native_event_order", Target::Native, "");
+    let mut app = App::new();
+    app.load_hot_module(&path).unwrap();
+    let counters: Vec<Entity> = (0..10_000).map(|_| spawn_counter(&mut app, 0)).collect();
+    let ch = app.world.channel_id("counter::Stepped").unwrap();
+    let mut cursor = app.world.channel_cursor(ch);
+    app.update();
+    let logged: Vec<Entity> = app
+        .world
+        .read_events(&mut cursor)
+        .unwrap()
+        .map(|ev| {
+            Entity::from_bits(u64::from_ne_bytes(ev.record[..8].try_into().unwrap())).unwrap()
+        })
+        .collect();
+    assert_eq!(logged, counters);
+}

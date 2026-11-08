@@ -9,7 +9,7 @@
 
 mod json;
 
-pub use json::{Capability, Field, Query, System, Term, component_json};
+pub use json::{Capability, Field, Query, System, Term, channel_json, component_json};
 
 /// Returned by `luna_module_abi`; the host refuses modules built against another version.
 pub const ABI_VERSION: u32 = 1;
@@ -100,6 +100,44 @@ pub struct LunaHostV1 {
     /// Invoke only. Runs the query `{terms, with, without}` now and calls
     /// `luna_module_run_chunk(system, ..)` for each matching chunk, one after another.
     pub query: unsafe extern "C" fn(run: u64, json: *const u8, len: u32, system: u32) -> i32,
+    /// Load only. `{record: <layout descriptor>, capacity, payload_bytes}`; registering the same
+    /// record layout again returns the existing channel.
+    pub register_channel:
+        unsafe extern "C" fn(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32,
+    /// Load and invoke. A channel by its record's name.
+    pub channel_id:
+        unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
+    /// Run chunk and invoke. Deferred like `insert`; events sent from the chunks of one system
+    /// are appended in chunk order.
+    pub events_send: unsafe extern "C" fn(
+        run: u64,
+        channel: u32,
+        record: *const u8,
+        record_len: u32,
+        payload: *const u8,
+        payload_len: u32,
+    ) -> i32,
+    /// Invoke only. Packs the events from sequence number `since` on (from the oldest kept event
+    /// if older ones were dropped) as described by [`unpack_events`] and returns the packed size.
+    /// Copies them to `dst` and writes the next unread sequence number to `out_next` only if the
+    /// packed size fits in `cap`.
+    pub events_read: unsafe extern "C" fn(
+        run: u64,
+        channel: u32,
+        since: u64,
+        dst: *mut u8,
+        cap: u32,
+        out_next: *mut u64,
+    ) -> i32,
+    /// Load and invoke. Registers a blob name, or finds it.
+    pub blob_id: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
+    /// Invoke only. Returns the length of the entity's blob and copies it to `dst` if it fits in
+    /// `cap`; `NOT_FOUND` if the entity holds no such blob.
+    pub blob_get:
+        unsafe extern "C" fn(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32,
+    /// Run chunk and invoke. Deferred like `insert`.
+    pub blob_set:
+        unsafe extern "C" fn(run: u64, entity: u64, blob: u32, ptr: *const u8, len: u32) -> i32,
 }
 
 /// What a hot module implements. A hot module keeps no state of its own: everything lives in
@@ -137,6 +175,27 @@ mod imports {
         pub fn component_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
         pub fn set_result(run: u64, json: *const u8, len: u32) -> i32;
         pub fn query(run: u64, json: *const u8, len: u32, system: u32) -> i32;
+        pub fn register_channel(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32;
+        pub fn channel_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
+        pub fn events_send(
+            run: u64,
+            channel: u32,
+            record: *const u8,
+            record_len: u32,
+            payload: *const u8,
+            payload_len: u32,
+        ) -> i32;
+        pub fn events_read(
+            run: u64,
+            channel: u32,
+            since: u64,
+            dst: *mut u8,
+            cap: u32,
+            out_next: *mut u64,
+        ) -> i32;
+        pub fn blob_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
+        pub fn blob_get(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32;
+        pub fn blob_set(run: u64, entity: u64, blob: u32, ptr: *const u8, len: u32) -> i32;
     }
 }
 
@@ -269,6 +328,153 @@ impl Host {
             system
         )))
     }
+
+    /// Registers (or finds) an event channel from [`channel_json`]; returns its id.
+    pub fn register_channel(self, json: &str) -> Result<u32, i32> {
+        let mut id = 0;
+        check(host!(register_channel(
+            self.0,
+            json.as_ptr(),
+            json.len() as u32,
+            &mut id
+        )))?;
+        Ok(id)
+    }
+
+    pub fn channel_id(self, record_name: &str) -> Result<u32, i32> {
+        let mut id = 0;
+        check(host!(channel_id(
+            self.0,
+            record_name.as_ptr(),
+            record_name.len() as u32,
+            &mut id
+        )))?;
+        Ok(id)
+    }
+
+    /// Sends an event once the call's commands apply.
+    pub fn send_event(self, channel: u32, record: &[u8], payload: &[u8]) -> Result<(), i32> {
+        check(host!(events_send(
+            self.0,
+            channel,
+            record.as_ptr(),
+            record.len() as u32,
+            payload.as_ptr(),
+            payload.len() as u32
+        )))
+    }
+
+    /// The events from sequence number `*cursor` on; moves the cursor past them. A first event
+    /// whose `seq` is above the old cursor means the channel dropped the ones in between.
+    pub fn read_events(self, channel: u32, cursor: &mut u64) -> Result<Vec<Event>, i32> {
+        let mut buf = Vec::new();
+        loop {
+            let need = host!(events_read(
+                self.0,
+                channel,
+                *cursor,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                cursor
+            ));
+            check(need)?;
+            if need as usize <= buf.len() {
+                return Ok(unpack_events(&buf[..need as usize]));
+            }
+            buf.resize(need as usize, 0);
+        }
+    }
+
+    /// Registers (or finds) a blob name; returns its id.
+    pub fn blob_id(self, name: &str) -> Result<u32, i32> {
+        let mut id = 0;
+        check(host!(blob_id(
+            self.0,
+            name.as_ptr(),
+            name.len() as u32,
+            &mut id
+        )))?;
+        Ok(id)
+    }
+
+    /// The bytes of `entity`'s blob; `Err(NOT_FOUND)` if it holds none.
+    pub fn blob(self, entity: u64, blob: u32) -> Result<Vec<u8>, i32> {
+        let mut buf = Vec::new();
+        loop {
+            let len = host!(blob_get(
+                self.0,
+                entity,
+                blob,
+                buf.as_mut_ptr(),
+                buf.len() as u32
+            ));
+            check(len)?;
+            if len as usize <= buf.len() {
+                buf.truncate(len as usize);
+                return Ok(buf);
+            }
+            buf.resize(len as usize, 0);
+        }
+    }
+
+    /// Sets `entity`'s blob once the call's commands apply.
+    pub fn set_blob(self, entity: u64, blob: u32, bytes: &[u8]) -> Result<(), i32> {
+        check(host!(blob_set(
+            self.0,
+            entity,
+            blob,
+            bytes.as_ptr(),
+            bytes.len() as u32
+        )))
+    }
+}
+
+/// One event read with [`Host::read_events`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub seq: u64,
+    pub record: Vec<u8>,
+    pub payload: Vec<u8>,
+}
+
+/// Bytes of the header before each packed event: `seq: u64, record_len: u32, payload_len: u32`.
+pub const EVENT_HEADER: usize = 16;
+
+/// Packs events as `events_read` returns them: per event a header (`seq: u64`, `record_len:
+/// u32`, `payload_len: u32`, native byte order), the record, the payload, then zeros up to the
+/// next multiple of 8 bytes.
+pub fn pack_events<'a>(events: impl IntoIterator<Item = (u64, &'a [u8], &'a [u8])>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (seq, record, payload) in events {
+        out.extend_from_slice(&seq.to_ne_bytes());
+        out.extend_from_slice(&(record.len() as u32).to_ne_bytes());
+        out.extend_from_slice(&(payload.len() as u32).to_ne_bytes());
+        out.extend_from_slice(record);
+        out.extend_from_slice(payload);
+        out.resize(out.len().next_multiple_of(8), 0);
+    }
+    out
+}
+
+/// Reads events packed by [`pack_events`]; stops at the first truncated event.
+pub fn unpack_events(mut bytes: &[u8]) -> Vec<Event> {
+    let mut out = Vec::new();
+    while bytes.len() >= EVENT_HEADER {
+        let u32_at = |i: usize| u32::from_ne_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+        let seq = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
+        let (r, p) = (u32_at(8), u32_at(12));
+        let end = EVENT_HEADER + r + p;
+        if bytes.len() < end {
+            break;
+        }
+        out.push(Event {
+            seq,
+            record: bytes[EVENT_HEADER..EVENT_HEADER + r].to_vec(),
+            payload: bytes[EVENT_HEADER + r..end].to_vec(),
+        });
+        bytes = &bytes[end.next_multiple_of(8).min(bytes.len())..];
+    }
+    out
 }
 
 /// The rows of one chunk: `columns[i]` belongs to term `i` of the system's query.

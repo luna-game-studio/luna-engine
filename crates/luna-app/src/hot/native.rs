@@ -7,7 +7,7 @@ use luna_abi::{AbiFn, InvokeFn, LoadFn, LunaHostV1, RunChunkFn, UnloadFn, export
 use luna_ecs::{Entity, QueryState, RawChunk, World};
 use rayon::prelude::*;
 
-use super::{Op, Scope, Terms, component_sizes, handle, resolve};
+use super::{Layouts, Op, Scope, Terms, handle, resolve};
 
 pub(crate) struct Library {
     lib: Option<libloading::Library>,
@@ -137,7 +137,7 @@ pub(crate) fn parallel_chunks(
     terms: &Terms,
     call: impl Fn(u64, &RawChunk) -> i32 + Sync,
 ) -> (Vec<Op>, i32) {
-    let sizes = component_sizes(world);
+    let layouts = Layouts::of(world);
     let mut parts = Vec::new();
     query.for_each_chunk_raw(world, |c| {
         for start in (0..c.len).step_by(PAR_CHUNK) {
@@ -157,7 +157,7 @@ pub(crate) fn parallel_chunks(
         .par_iter()
         .map(|p| {
             let mut scope = Scope::Chunk {
-                sizes: &sizes,
+                layouts: &layouts,
                 ops: Vec::new(),
             };
             // SAFETY: `entities` points at `len` ids of a table that no one changes meanwhile.
@@ -196,6 +196,13 @@ static HOST: LunaHostV1 = LunaHostV1 {
     component_id: host_component_id,
     set_result: host_set_result,
     query: host_query,
+    register_channel: host_register_channel,
+    channel_id: host_channel_id,
+    events_send: host_events_send,
+    events_read: host_events_read,
+    blob_id: host_blob_id,
+    blob_get: host_blob_get,
+    blob_set: host_blob_set,
 };
 
 /// # Safety
@@ -335,4 +342,89 @@ unsafe extern "C" fn host_query(run: u64, p: *const u8, len: u32, system: u32) -
             Ok(status) => status,
         }
     })
+}
+
+unsafe extern "C" fn host_register_channel(ctx: u64, p: *const u8, len: u32, out: *mut u32) -> i32 {
+    with(ctx, |s| {
+        out_u32(s.register_channel(unsafe { bytes(p, len) }), out)
+    })
+}
+
+unsafe extern "C" fn host_channel_id(run: u64, p: *const u8, len: u32, out: *mut u32) -> i32 {
+    with(run, |s| {
+        out_u32(s.channel_id(unsafe { bytes(p, len) }), out)
+    })
+}
+
+unsafe extern "C" fn host_events_send(
+    run: u64,
+    channel: u32,
+    record: *const u8,
+    record_len: u32,
+    payload: *const u8,
+    payload_len: u32,
+) -> i32 {
+    with(run, |s| {
+        let (record, payload) = unsafe { (bytes(record, record_len), bytes(payload, payload_len)) };
+        s.events_send(channel, record, payload)
+    })
+}
+
+/// Copies `src` to `dst` if it fits in `cap`; returns its length either way.
+fn copy_out(src: &[u8], dst: *mut u8, cap: u32) -> Result<i32, i32> {
+    let len = i32::try_from(src.len()).map_err(|_| status::FAILED)?;
+    if src.len() <= cap as usize {
+        // SAFETY: `dst` points to `cap` writable bytes the module owns.
+        unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len()) };
+    }
+    Ok(len)
+}
+
+unsafe extern "C" fn host_events_read(
+    run: u64,
+    channel: u32,
+    since: u64,
+    dst: *mut u8,
+    cap: u32,
+    out_next: *mut u64,
+) -> i32 {
+    with(run, |s| {
+        let (packed, next) = match s.events_read(channel, since) {
+            Ok(r) => r,
+            Err(e) => return e,
+        };
+        let len = copy_out(&packed, dst, cap).unwrap_or_else(|e| e);
+        if len >= 0 && packed.len() <= cap as usize {
+            // SAFETY: `out_next` points to a u64 the module owns for this call.
+            unsafe { *out_next = next };
+        }
+        len
+    })
+}
+
+unsafe extern "C" fn host_blob_id(run: u64, p: *const u8, len: u32, out: *mut u32) -> i32 {
+    with(run, |s| out_u32(s.blob_id(unsafe { bytes(p, len) }), out))
+}
+
+unsafe extern "C" fn host_blob_get(
+    run: u64,
+    entity: u64,
+    blob: u32,
+    dst: *mut u8,
+    cap: u32,
+) -> i32 {
+    with(run, |s| match s.blob_get(entity, blob) {
+        Ok(b) => copy_out(b, dst, cap).unwrap_or_else(|e| e),
+        Err(e) => e,
+    })
+}
+
+unsafe extern "C" fn host_blob_set(
+    run: u64,
+    entity: u64,
+    blob: u32,
+    p: *const u8,
+    len: u32,
+) -> i32 {
+    with(run, |s| s.blob_set(entity, blob, unsafe { bytes(p, len) }))
 }
