@@ -669,8 +669,9 @@ impl Walk<'_> {
             });
         let custom = canvas.material.and_then(|m| {
             let body = world.blob(m, self.wgsl)?;
-            let body = String::from_utf8_lossy(body).into_owned();
-            self.materials.insert(m.to_bits(), body);
+            self.materials
+                .entry(m.to_bits())
+                .or_insert_with(|| String::from_utf8_lossy(body).into_owned());
             Some(m.to_bits())
         });
         let drawn = self.runs.get(&e).is_some_and(|r| r.count > 0);
