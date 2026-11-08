@@ -155,5 +155,9 @@ fn gestures_drops_and_delete_surrounding_read_from_json() {
     for e in events {
         input.apply(e);
     }
-    assert_eq!(input.events.len(), 4, "explicit gestures pass through as they are");
+    assert_eq!(
+        input.events.len(),
+        4,
+        "explicit gestures pass through as they are"
+    );
 }
