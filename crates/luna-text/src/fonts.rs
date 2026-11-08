@@ -135,11 +135,68 @@ impl Face {
 #[derive(Default)]
 pub struct FontDb {
     faces: Vec<Face>,
+    /// Faces tried, per ISO 15924 script, for graphemes no face of a stack has.
+    script_fallbacks: BTreeMap<[u8; 4], Vec<FontId>>,
+    script_revision: u64,
+    #[cfg(feature = "system-fonts")]
+    system: Option<(fontique::Collection, fontique::SourceCache)>,
 }
 
 impl FontDb {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets the faces tried, in order, for graphemes of `script` (ISO 15924, e.g. `*b"Thai"`)
+    /// that no face of a span's stack has: fallback packs, system fonts. Every paragraph
+    /// reshapes.
+    pub fn set_script_fallbacks(&mut self, script: [u8; 4], fonts: &[FontId]) {
+        self.script_fallbacks.insert(script, fonts.to_vec());
+        self.script_revision += 1;
+    }
+
+    pub fn script_fallbacks(&self, script: [u8; 4]) -> &[FontId] {
+        self.script_fallbacks
+            .get(&script)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Counts changes to the script fallbacks.
+    pub(crate) fn script_revision(&self) -> u64 {
+        self.script_revision
+    }
+
+    /// Loads the system's fallback font for `script` (and BCP-47 `language`) and appends it to
+    /// the script's fallbacks.
+    #[cfg(feature = "system-fonts")]
+    pub fn add_system_fallback(
+        &mut self,
+        script: [u8; 4],
+        language: Option<&str>,
+    ) -> Option<FontId> {
+        let (collection, cache) = self.system.get_or_insert_with(|| {
+            let options = fontique::CollectionOptions {
+                shared: false,
+                system_fonts: true,
+            };
+            (
+                fontique::Collection::new(options),
+                fontique::SourceCache::default(),
+            )
+        });
+        let language = language.and_then(|l| fontique::Language::parse(l).ok());
+        let key =
+            fontique::FallbackKey::new(fontique::Script::from_bytes(script), language.as_ref());
+        let family = collection.fallback_families(key).next()?;
+        let family = collection.family(family)?;
+        let font = family.default_font()?;
+        let blob = font.load(Some(cache))?;
+        let ids = self.load(blob.as_ref().to_vec()).ok()?;
+        let id = *ids.get(font.index() as usize)?;
+        let mut fonts = self.script_fallbacks(script).to_vec();
+        fonts.push(id);
+        self.set_script_fallbacks(script, &fonts);
+        Some(id)
     }
 
     /// Loads every face in `bytes` (TTF, OTF, TTC/OTC, WOFF, WOFF2, BMFont text or binary).

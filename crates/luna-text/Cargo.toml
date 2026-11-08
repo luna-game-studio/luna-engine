@@ -20,6 +20,8 @@ icu_normalizer = { version = "2.4.0", default-features = false, features = ["com
 default = ["icu-dictionary"]
 # Dictionary word and line breaking for Thai, Lao, Khmer, Burmese, Chinese and Japanese.
 icu-dictionary = ["parley_engine/complex-scripts"]
+# System fonts as script fallbacks through fontique (native; fontconfig is opened at run time).
+system-fonts = ["fontique/system", "fontique/fontconfig-dlopen"]
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3"

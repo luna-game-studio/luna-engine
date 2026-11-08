@@ -80,3 +80,38 @@ fn characters_no_font_has_become_hex_boxes() {
     // Boxes are 15 × round(size / 15) tall: 85% above the baseline.
     assert_eq!((shaped.ascent, shaped.descent), (25.5, 4.5));
 }
+
+const THAI: &[u8] = include_bytes!("fonts/NotoSansThai_Regular.woff2");
+
+#[wasm_bindgen_test(unsupported = test)]
+fn graphemes_no_stack_face_has_use_the_fallbacks_of_their_script() {
+    let mut db = FontDb::new();
+    let inter = db.load(INTER.to_vec()).unwrap()[0];
+    let thai = db.load(THAI.to_vec()).unwrap()[0];
+    let mut p = Paragraph::new();
+    p.add_text("a ภาษา", TextStyle::new(inter, 16.0));
+    assert_eq!(p.shape(&db).missing_scripts(), vec![*b"Thai"]);
+
+    db.set_script_fallbacks(*b"Thai", &[thai]);
+    assert!(p.is_stale(&db), "new script fallbacks reshape");
+    let shaped = p.shape(&db);
+    assert!(shaped.missing_scripts().is_empty());
+    let fonts: Vec<_> = (shaped.glyphs.iter())
+        .filter(|g| g.count > 0 && !g.flags.contains(GlyphFlags::VIRTUAL))
+        .map(|g| g.font)
+        .collect();
+    assert_eq!(fonts[..2], [Some(inter), Some(inter)]);
+    assert!(fonts[2..].iter().all(|&f| f == Some(thai)));
+}
+
+#[cfg(feature = "system-fonts")]
+#[test]
+fn system_fonts_serve_as_script_fallbacks() {
+    let mut db = FontDb::new();
+    let Some(font) = db.add_system_fallback(*b"Latn", None) else {
+        eprintln!("no system font for Latin");
+        return;
+    };
+    assert_ne!(db.glyph_index(font, 'a'), 0);
+    assert_eq!(db.script_fallbacks(*b"Latn"), &[font]);
+}

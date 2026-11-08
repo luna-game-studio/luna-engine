@@ -5,8 +5,8 @@ use std::ops::{BitOr, BitOrAssign, Range};
 use std::sync::{Arc, LazyLock};
 
 use fontique::{Blob, Synthesis};
-use icu_properties::CodePointMapData;
-use icu_properties::props::BidiClass;
+use icu_properties::props::{BidiClass, Script};
+use icu_properties::{CodePointMapData, PropertyNamesShort};
 use parlance::{BaseDirection, FontFeature, FontVariation, Language, Tag};
 use parley_engine::itemize::{Item, Segment};
 use parley_engine::shape::CharCluster;
@@ -238,6 +238,7 @@ pub struct Paragraph {
     shaped: Option<ShapedText>,
     /// Revision of every face in the span stacks when last shaped.
     revisions: Vec<(FontId, u64)>,
+    script_revision: u64,
 }
 
 impl Paragraph {
@@ -297,6 +298,7 @@ impl Paragraph {
                 &self.overrides,
             ));
             self.revisions.clear();
+            self.script_revision = db.script_revision();
             for span in &self.spans {
                 if let SpanKind::Text(style) = &span.kind {
                     for f in db.stack(style.font) {
@@ -312,7 +314,9 @@ impl Paragraph {
 
     /// Whether [`Self::shape`] would reshape.
     pub fn is_stale(&self, db: &FontDb) -> bool {
-        self.shaped.is_none() || self.revisions.iter().any(|&(f, r)| db.revision(f) != r)
+        self.shaped.is_none()
+            || self.script_revision != db.script_revision()
+            || self.revisions.iter().any(|&(f, r)| db.revision(f) != r)
     }
 }
 
@@ -492,7 +496,12 @@ fn shape(
             let span = &spans[span_index as usize];
             let kind = match &span.kind {
                 SpanKind::Object { .. } => Kind::Object,
-                SpanKind::Text(style) => select(db, &db.stack(style.font), &achars[i..end]),
+                SpanKind::Text(style) => {
+                    let script = analysis.char_info()[i].script;
+                    let script = (PropertyNamesShort::<Script>::new().get(script))
+                        .and_then(|s| s.as_bytes().try_into().ok());
+                    select(db, &db.stack(style.font), script, &achars[i..end])
+                }
             };
             let found = (choices.iter()).rposition(|c| c.span == span_index && c.kind == kind);
             let choice = found.unwrap_or_else(|| {
@@ -609,13 +618,16 @@ fn make_choice(db: &FontDb, span: &Span, span_index: u32, kind: Kind) -> Choice 
     choice
 }
 
-/// The first face of the stack that has every character of the grapheme.
-fn select(db: &FontDb, stack: &[FontId], grapheme: &[char]) -> Kind {
+/// The first face of the stack, then of the fallbacks of the grapheme's script, that has every
+/// character of the grapheme.
+fn select(db: &FontDb, stack: &[FontId], script: Option<[u8; 4]>, grapheme: &[char]) -> Kind {
     let needed = || grapheme.iter().copied().filter(|&c| !ignorable(c));
     let font = if needed().next().is_none() {
         Some(stack[0])
     } else {
-        (stack.iter().copied()).find(|&f| needed().all(|c| db.glyph_index(f, c) != 0))
+        let by_script = script.map_or(&[][..], |s| db.script_fallbacks(s));
+        (stack.iter().chain(by_script).copied())
+            .find(|&f| needed().all(|c| db.glyph_index(f, c) != 0))
     };
     match font {
         None => Kind::Missing,

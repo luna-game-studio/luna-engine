@@ -66,6 +66,24 @@ pub(crate) fn clusters(glyphs: &[Glyph]) -> impl Iterator<Item = &[Glyph]> {
 }
 
 impl ShapedText {
+    /// Scripts (ISO 15924) of characters no face has, in order of appearance: what fallback
+    /// fonts to fetch.
+    pub fn missing_scripts(&self) -> Vec<[u8; 4]> {
+        let mut out = Vec::new();
+        for g in &self.glyphs {
+            let missing = g.font.is_none()
+                && g.count > 0
+                && !g
+                    .flags
+                    .any(GlyphFlags::EMBEDDED_OBJECT | GlyphFlags::VIRTUAL);
+            let script = self.data.scripts[g.cluster.start as usize];
+            if missing && !out.contains(&script) {
+                out.push(script);
+            }
+        }
+        out
+    }
+
     /// The end of every grapheme cluster in [`Self::chars`].
     pub fn character_breaks(&self) -> Vec<u32> {
         (self.data.graphemes.iter().copied())
