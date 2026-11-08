@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-use luna_ecs::{Access, ComponentDesc, Entity, ParallelMode, QueryDesc, World, component};
+use luna_ecs::{Access, ComponentDesc, Entity, Mut, QueryDesc, World, component};
 
 /// Entity counts shrink under Miri but still span several chunks per table.
 fn n(full: u32) -> u32 {
@@ -394,22 +394,12 @@ fn for_each_auto_visits_every_row_once_below_and_above_the_parallel_threshold() 
 }
 
 #[test]
-fn a_parallel_mode_decides_from_the_row_count_and_the_threads() {
-    let auto = ParallelMode::Auto { min_rows: 100 };
-    assert_eq!(auto.effective(99, 8), ParallelMode::Serial);
-    assert_eq!(auto.effective(100, 8), ParallelMode::Parallel);
-    assert_eq!(auto.effective(100, 1), ParallelMode::Serial);
-    assert_eq!(ParallelMode::Parallel.effective(1, 8), ParallelMode::Parallel);
-    assert_eq!(ParallelMode::Serial.effective(1 << 20, 8), ParallelMode::Serial);
-}
-
-#[test]
 fn serial_and_parallel_runs_of_a_query_write_and_log_the_same() {
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(8)
         .build()
         .unwrap();
-    let run = |mode: ParallelMode| {
+    let run = |parallel: bool| {
         pool.install(|| {
             let mut world = World::new();
             let es: Vec<Entity> = (0..n(20_000))
@@ -421,18 +411,21 @@ fn serial_and_parallel_runs_of_a_query_write_and_log_the_same() {
             let id = world.component_id::<Pos>().unwrap();
             let mut cursor = world.track_changes(id);
             let mut q = world.query::<(&mut Pos, &Vel)>();
-            let used = q.for_each_mode(&mut world, mode, |(mut p, v)| {
+            let f = |(mut p, v): (Mut<Pos>, &Vel)| {
                 if (p.x as u32).is_multiple_of(5) {
                     p.x += v.x;
                 }
-            });
+            };
+            if parallel {
+                q.par_for_each(&mut world, f);
+            } else {
+                q.for_each(&mut world, f);
+            }
             let xs: Vec<f32> = es.iter().map(|&e| world.get::<Pos>(e).unwrap().x).collect();
-            (used, xs, world.read_changes(&mut cursor).unwrap().to_vec())
+            (xs, world.read_changes(&mut cursor).unwrap().to_vec())
         })
     };
-    let (serial_mode, serial_xs, serial_log) = run(ParallelMode::Serial);
-    let (par_mode, par_xs, par_log) = run(ParallelMode::Parallel);
-    assert_eq!((serial_mode, par_mode), (ParallelMode::Serial, ParallelMode::Parallel));
-    assert!(!serial_log.is_empty());
-    assert_eq!((serial_xs, serial_log), (par_xs, par_log));
+    let serial = run(false);
+    assert!(!serial.1.is_empty());
+    assert_eq!(serial, run(true));
 }

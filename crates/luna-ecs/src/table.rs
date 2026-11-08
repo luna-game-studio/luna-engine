@@ -65,6 +65,9 @@ pub(crate) struct Table {
     pub ids: Box<[ComponentId]>,
     pub columns: Vec<Column>,
     pub entities: Vec<Entity>,
+    /// Sorted by component: the table whose set is this one's with that component added (if
+    /// this table lacks it) or removed (if it has it).
+    pub edges: Vec<(ComponentId, u32)>,
 }
 
 impl Table {
@@ -73,6 +76,7 @@ impl Table {
             ids,
             columns: sizes.map(Column::new).collect(),
             entities: Vec::new(),
+            edges: Vec::new(),
         }
     }
 

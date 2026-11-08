@@ -30,7 +30,21 @@ pub struct World {
     /// Per blob id: the log of entities that changed it, while someone tracks it.
     blob_logs: Vec<Option<ChangeLog>>,
     channels: Vec<Channel>,
+    /// Reused by `insert` and table lookups; empty between calls.
+    scratch: InsertBuf,
 }
+
+/// Buffers `insert` reuses for a bundle's ids and value pointers.
+#[derive(Default)]
+struct InsertBuf {
+    ids: Vec<ComponentId>,
+    ptrs: Vec<*const u8>,
+    set: Vec<ComponentId>,
+}
+
+// SAFETY: the pointers are only held during one `insert` call, which borrows the World mutably.
+unsafe impl Send for InsertBuf {}
+unsafe impl Sync for InsertBuf {}
 
 type HeldBlob = (BlobId, Box<[u8]>);
 
@@ -175,6 +189,7 @@ impl World {
             blobs: HashMap::new(),
             blob_logs: Vec::new(),
             channels: Vec::new(),
+            scratch: InsertBuf::default(),
         };
         w.table_for(&[]); // table 0 holds entities without components
         w
@@ -332,6 +347,26 @@ impl World {
         t
     }
 
+    /// The table whose set is table `t`'s with `id` added (if `t` lacks it) or removed.
+    fn toggled_table(&mut self, t: u32, id: ComponentId) -> u32 {
+        let edges = &self.tables[t as usize].edges;
+        let at = match edges.binary_search_by_key(&id, |e| e.0) {
+            Ok(i) => return edges[i].1,
+            Err(at) => at,
+        };
+        let mut set = std::mem::take(&mut self.scratch.set);
+        set.clear();
+        set.extend_from_slice(&self.tables[t as usize].ids);
+        match set.binary_search(&id) {
+            Ok(i) => drop(set.remove(i)),
+            Err(i) => set.insert(i, id),
+        }
+        let target = self.table_for(&set);
+        self.scratch.set = set;
+        self.tables[t as usize].edges.insert(at, (id, target));
+        target
+    }
+
     // ---- entities ----
 
     pub fn contains(&self, e: Entity) -> bool {
@@ -378,11 +413,12 @@ impl World {
     /// Spawns an entity from raw component bytes; each slice must be exactly the component's size.
     pub fn spawn_raw(&mut self, parts: &[(ComponentId, &[u8])]) -> Result<Entity, EcsError> {
         self.check_raw(parts)?;
-        let ptrs: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_ptr())).collect();
+        let ids: Vec<_> = parts.iter().map(|p| p.0).collect();
+        let ptrs: Vec<_> = parts.iter().map(|p| p.1.as_ptr()).collect();
         Ok(self.one_tick(|w| {
             let e = w.spawn_empty();
             // SAFETY: sizes checked above.
-            unsafe { w.insert_ptrs(e, &ptrs) };
+            unsafe { w.insert_ptrs(e, &ids, &ptrs) };
             e
         }))
     }
@@ -416,13 +452,16 @@ impl World {
 
     /// Inserts or overwrites components. Returns false if the entity is dead.
     pub fn insert<B: Bundle>(&mut self, e: Entity, bundle: B) -> bool {
-        let mut ids = Vec::new();
+        let mut ids = std::mem::take(&mut self.scratch.ids);
+        let mut ptrs = std::mem::take(&mut self.scratch.ptrs);
         B::component_ids(self, &mut ids);
-        let mut ptrs = Vec::new();
         bundle.ptrs(&mut ptrs);
-        let parts: Vec<_> = ids.into_iter().zip(ptrs).collect();
         // SAFETY: pointers come from typed values matching the registered descriptors.
-        unsafe { self.insert_ptrs(e, &parts) }
+        let done = unsafe { self.insert_ptrs(e, &ids, &ptrs) };
+        ids.clear();
+        ptrs.clear();
+        (self.scratch.ids, self.scratch.ptrs) = (ids, ptrs);
+        done
     }
 
     /// Inserts or overwrites components from raw bytes.
@@ -432,9 +471,10 @@ impl World {
         parts: &[(ComponentId, &[u8])],
     ) -> Result<bool, EcsError> {
         self.check_raw(parts)?;
-        let ptrs: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_ptr())).collect();
+        let ids: Vec<_> = parts.iter().map(|p| p.0).collect();
+        let ptrs: Vec<_> = parts.iter().map(|p| p.1.as_ptr()).collect();
         // SAFETY: sizes checked above.
-        Ok(unsafe { self.insert_ptrs(e, &ptrs) })
+        Ok(unsafe { self.insert_ptrs(e, &ids, &ptrs) })
     }
 
     fn check_raw(&self, parts: &[(ComponentId, &[u8])]) -> Result<(), EcsError> {
@@ -454,35 +494,40 @@ impl World {
         Ok(())
     }
 
+    /// Writes `ptrs[i]` as component `ids[i]`, moving the entity to the table that has them all.
+    ///
     /// # Safety
     /// Each pointer must point to `size` readable bytes of a valid value of that component.
     pub(crate) unsafe fn insert_ptrs(
         &mut self,
         e: Entity,
-        parts: &[(ComponentId, *const u8)],
+        ids: &[ComponentId],
+        ptrs: &[*const u8],
     ) -> bool {
         let Some(mut loc) = self.entities.location(e) else {
             return false;
         };
-        let current = &self.tables[loc.table as usize].ids;
-        let new: Vec<bool> = parts
-            .iter()
-            .map(|(id, _)| current.binary_search(id).is_err())
-            .collect();
-        if new.contains(&true) {
-            let mut ids: Vec<_> = current
-                .iter()
-                .copied()
-                .chain(parts.iter().map(|p| p.0))
-                .collect();
-            ids.sort_unstable();
-            ids.dedup();
-            let target = self.table_for(&ids);
+        let before = loc.table as usize;
+        let current = &self.tables[before].ids;
+        let mut missing = ids.iter().filter(|id| current.binary_search(id).is_err());
+        if let Some(&first) = missing.next() {
+            let target = if missing.next().is_none() {
+                self.toggled_table(loc.table, first)
+            } else {
+                let mut set = std::mem::take(&mut self.scratch.set);
+                set.clear();
+                set.extend(self.tables[before].ids.iter().chain(ids));
+                set.sort_unstable();
+                set.dedup();
+                let t = self.table_for(&set);
+                self.scratch.set = set;
+                t
+            };
             loc = self.move_entity(e, loc, target);
         }
         let tick = self.write_tick();
         let table = &mut self.tables[loc.table as usize];
-        for &(id, src) in parts {
+        for (&id, &src) in ids.iter().zip(ptrs) {
             let c = table.column_index(id).unwrap();
             let col = &mut table.columns[c];
             let size = self.components[id.0 as usize].size as usize;
@@ -490,13 +535,15 @@ impl World {
             unsafe { std::ptr::copy_nonoverlapping(src, col.row_ptr_mut(loc.row as usize), size) };
             col.ticks[loc.row as usize] = tick;
         }
-        for (&(id, _), new) in parts.iter().zip(new) {
-            let kind = if new {
-                ChangeKind::Inserted
-            } else {
-                ChangeKind::Written
-            };
-            self.log_change(id, e, kind);
+        if !self.change_logs.is_empty() {
+            for &id in ids {
+                let kind = if self.tables[before].column_index(id).is_none() {
+                    ChangeKind::Inserted
+                } else {
+                    ChangeKind::Written
+                };
+                self.log_change(id, e, kind);
+            }
         }
         true
     }
@@ -542,12 +589,10 @@ impl World {
         let Some(loc) = self.entities.location(e) else {
             return false;
         };
-        let ids = &self.tables[loc.table as usize].ids;
-        if ids.binary_search(&id).is_err() {
+        if self.tables[loc.table as usize].column_index(id).is_none() {
             return false;
         }
-        let ids: Vec<_> = ids.iter().copied().filter(|&c| c != id).collect();
-        let target = self.table_for(&ids);
+        let target = self.toggled_table(loc.table, id);
         self.move_entity(e, loc, target);
         self.log_change(id, e, ChangeKind::Removed);
         true

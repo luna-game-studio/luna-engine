@@ -16,9 +16,7 @@ pub use entity::Entity;
 pub use event::{ChannelDesc, ChannelId, Event, EventCursor, Missed};
 #[doc(hidden)]
 pub use query::TermPtr;
-pub use query::{
-    Access, DEFAULT_PAR_MIN_ROWS, Mut, ParallelMode, QueryData, QueryDesc, QueryState, RawChunk,
-};
+pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
 pub use schedule::{Schedule, Stage, SystemId};
 pub use world::{BlobId, Bundle, ChangeCursor, ChangeKind, World};
 

@@ -276,44 +276,9 @@ type Marks = Vec<Vec<u32>>;
 /// Column index standing for the entity list in a matched table's column list.
 const ENTITY_COLUMN: u32 = u32::MAX;
 
-/// The engine's default row threshold for [`ParallelMode::Auto`]: below it, splitting work
-/// across threads costs more than it saves.
-pub const DEFAULT_PAR_MIN_ROWS: usize = 32_768;
-
-/// Whether a run's row ranges go to the thread pool. Serial and parallel runs of the same
-/// query produce the same writes, logs and command order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ParallelMode {
-    Serial,
-    Parallel,
-    /// Parallel from `min_rows` matched rows on.
-    Auto { min_rows: usize },
-}
-
-impl Default for ParallelMode {
-    fn default() -> Self {
-        ParallelMode::Auto {
-            min_rows: DEFAULT_PAR_MIN_ROWS,
-        }
-    }
-}
-
-impl ParallelMode {
-    /// `Serial` or `Parallel` for a run over `rows` matched rows with `threads` threads; one
-    /// thread is always serial.
-    pub fn effective(self, rows: usize, threads: usize) -> ParallelMode {
-        let parallel = match self {
-            ParallelMode::Serial => false,
-            ParallelMode::Parallel => true,
-            ParallelMode::Auto { min_rows } => rows >= min_rows,
-        };
-        if parallel && threads > 1 {
-            ParallelMode::Parallel
-        } else {
-            ParallelMode::Serial
-        }
-    }
-}
+/// Below this many matched rows `for_each_auto` runs serially: splitting work across threads
+/// costs more than it saves on smaller passes.
+const PAR_MIN_ROWS: usize = 32_768;
 
 /// Raw pointers into one non-empty matched table, valid for the duration of one query run.
 #[derive(Clone, Copy)]
@@ -802,36 +767,24 @@ impl<Q: QueryData> QueryState<Q> {
         });
     }
 
-    /// `for_each_mode` with the default [`ParallelMode`]. The default way to visit rows.
+    /// Runs `par_for_each` when the matched tables hold enough rows to gain from threads, and
+    /// `for_each` otherwise; both write and log the same rows in the same order.
     pub fn for_each_auto(
         &mut self,
         world: &mut World,
         f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync,
     ) {
-        self.for_each_mode(world, ParallelMode::default(), f);
-    }
-
-    /// Runs `par_for_each` or `for_each` as `mode` decides for the matched row count, and
-    /// returns the mode it used.
-    pub fn for_each_mode(
-        &mut self,
-        world: &mut World,
-        mode: ParallelMode,
-        f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync,
-    ) -> ParallelMode {
         self.match_tables(world);
         let rows: usize = self
             .matched
             .iter()
             .map(|&t| world.tables[t as usize].len())
             .sum();
-        let used = mode.effective(rows, thread_count());
-        if used == ParallelMode::Parallel {
+        if rows >= PAR_MIN_ROWS && thread_count() > 1 {
             self.par_for_each(world, f);
         } else {
             self.for_each(world, f);
         }
-        used
     }
 
     /// Logs the rows each range marked, in range order, and remembers this run.
