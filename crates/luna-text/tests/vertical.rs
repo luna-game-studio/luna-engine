@@ -106,7 +106,11 @@ fn an_ellipsis_ending_a_vertical_line_is_placed_as_shaping_places_it() {
     assert_eq!(ellipsis.id, db.glyph_index(font, '…'));
     // UAX #50 turns the horizontal ellipsis sideways, as Latin.
     assert!(ellipsis.flags.contains(GlyphFlags::SIDEWAYS));
-    assert!((ellipsis.advance - 16.0).abs() < 1e-3, "{}", ellipsis.advance);
+    assert!(
+        (ellipsis.advance - 16.0).abs() < 1e-3,
+        "{}",
+        ellipsis.advance
+    );
     assert_eq!(ellipsis.offset, [-7.5, 0.0]);
 }
 
