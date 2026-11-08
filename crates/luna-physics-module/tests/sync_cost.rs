@@ -12,8 +12,8 @@ use luna_ecs::{Entity, World};
 use luna_physics_module::luna_physics::body::BodyId;
 use luna_physics_module::luna_physics::math::to_vec3a;
 use luna_physics_module::{
-    MotionType, Physics, PhysicsBody, PhysicsLayerTable, PhysicsModule, RigidBody,
-    ShapeDesc, Velocity, sync_in, sync_out,
+    MotionType, Physics, PhysicsBody, PhysicsLayerTable, PhysicsModule, RigidBody, ShapeDesc,
+    Velocity, sync_in, sync_out,
 };
 use luna_scene::Transform;
 

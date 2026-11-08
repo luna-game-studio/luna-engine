@@ -327,9 +327,10 @@ fn frame_time_runs_fixed_steps_and_a_long_frame_runs_at_most_four() {
 #[test]
 fn a_rigid_body_without_a_shape_gets_no_body() {
     let mut app = app();
-    let e = app
-        .world
-        .spawn((Transform::IDENTITY, RigidBody::new(None, MotionType::Dynamic)));
+    let e = app.world.spawn((
+        Transform::IDENTITY,
+        RigidBody::new(None, MotionType::Dynamic),
+    ));
     app.update();
     assert_eq!(app.world.get::<PhysicsBody>(e).unwrap().id, 0);
     assert_eq!(stat(&mut app, "bodies"), 0);

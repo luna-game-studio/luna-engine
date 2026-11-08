@@ -8,8 +8,8 @@ use luna_ecs::Entity;
 use luna_physics_module::luna_physics::body::{Body, BodyId};
 use luna_physics_module::luna_physics::shape::{BoxShape, SphereShape};
 use luna_physics_module::{
-    MotionType, Physics, PhysicsBody, PhysicsModule, RigidBody, SHAPE_BLOB, ShapeDesc,
-    shape_bytes, shape_of,
+    MotionType, Physics, PhysicsBody, PhysicsModule, RigidBody, SHAPE_BLOB, ShapeDesc, shape_bytes,
+    shape_of,
 };
 use luna_scene::Transform;
 use serde_json::json;
@@ -48,7 +48,10 @@ fn a_shared_shape_edited_once_reshapes_every_body_that_names_it() {
     let (a, b) = (body_at(&mut app, ball, 0.0), body_at(&mut app, ball, 5.0));
     app.update();
     for e in [a, b] {
-        assert!(with_body(&app, e, |b| b.shape().downcast_ref::<SphereShape>().is_some()));
+        assert!(with_body(&app, e, |b| b
+            .shape()
+            .downcast_ref::<SphereShape>()
+            .is_some()));
     }
     let cube = ShapeDesc::Box {
         half_extents: [1.0, 2.0, 3.0],
@@ -64,7 +67,9 @@ fn a_shared_shape_edited_once_reshapes_every_body_that_names_it() {
         });
         assert_eq!(half.to_array(), [1.0, 2.0, 3.0]);
         // The mass follows the new shape: 2 x 4 x 6 m of density 1000.
-        let mass = with_body(&app, e, |b| 1.0 / b.motion_properties().unwrap().inverse_mass());
+        let mass = with_body(&app, e, |b| {
+            1.0 / b.motion_properties().unwrap().inverse_mass()
+        });
         assert!((mass - 48_000.0).abs() < 1.0, "mass {mass}");
     }
 }
@@ -85,7 +90,10 @@ fn despawning_a_shape_entity_frees_the_shape_once_no_body_uses_it() {
     with_body(&app, body, |_| ());
     app.world.despawn(body);
     app.update();
-    assert!(shape.upgrade().is_none(), "the module still holds the shape");
+    assert!(
+        shape.upgrade().is_none(),
+        "the module still holds the shape"
+    );
 }
 
 #[test]

@@ -60,8 +60,8 @@ use luna_physics::layers::{
 };
 use luna_physics::math::{Affine3A, Mat3A, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
 use luna_physics::query::RRayCast;
-use luna_physics::settings::PhysicsSettings;
 use luna_physics::serialize::{IdToMaterialMap, MaterialToIdMap};
+use luna_physics::settings::PhysicsSettings;
 use luna_physics::shape::{
     BoxShape, BoxShapeSettings, CapsuleShape, CapsuleShapeSettings, CylinderShape,
     CylinderShapeSettings, IdToShapeMap, ShapeRef, ShapeSettings, ShapeToIdMap, SphereShape,
@@ -1533,8 +1533,7 @@ fn reshape_bodies(world: &World, physics: &mut Physics, edited: &[Entity]) {
             continue;
         };
         let shape = physics.shape(world, rb.shape);
-        if let Some(s) = creation_settings(&rb, shape, &BodyInputs::new(world, physics), t, v, e)
-        {
+        if let Some(s) = creation_settings(&rb, shape, &BodyInputs::new(world, physics), t, v, e) {
             apply_rigid_body(physics, id, (&rb, &rb), &s, true);
         }
     }

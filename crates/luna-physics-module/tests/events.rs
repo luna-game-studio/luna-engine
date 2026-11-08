@@ -3,8 +3,7 @@
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::{
-    ContactEvent, MotionType, PhysicsModule, RigidBody, ShapeDesc, TriggerEvent,
-    Velocity,
+    ContactEvent, MotionType, PhysicsModule, RigidBody, ShapeDesc, TriggerEvent, Velocity,
 };
 use luna_scene::Transform;
 use serde_json::{Value, json};

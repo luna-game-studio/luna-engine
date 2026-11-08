@@ -236,7 +236,7 @@ pub unsafe extern "C" fn luna_physics_create_body(
             linear: d.linear_velocity,
             angular: d.angular_velocity,
         };
-        let mut body = RigidBody::new(0, motion);
+        let mut body = RigidBody::new(None, motion);
         if d.layer != 0 {
             body.layer = d.layer - 1;
         }
