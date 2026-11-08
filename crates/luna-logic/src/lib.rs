@@ -2,9 +2,14 @@
 //!
 //! - **Timers** ([`Timer`]): ticked by `luna.logic.timers` in `Fixed`, before `fixed.gameplay`;
 //!   firing sends [`TimerFired`].
+//! - **State machines** ([`StateMachine`], [`StateMachineDef`], [`Transition`]): evaluated by
+//!   `luna.logic.states` in `Fixed`, after the timers and before `fixed.gameplay`; every change
+//!   sends [`StateChanged`].
 
+mod state;
 mod timer;
 
+pub use state::*;
 pub use timer::*;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
@@ -29,12 +34,14 @@ impl Module for LogicModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let w = ctx.world();
         w.register::<Timer>();
+        w.register::<StateMachine>();
+        w.register::<StateMachineDef>();
+        w.register::<Transition>();
+        w.register::<StateScoped>();
         let fixed_time = w.register::<FixedTime>();
-        let fired = w.register_channel(ChannelDesc {
-            record: TimerFired::descriptor(),
-            capacity: CHANNEL_CAPACITY,
-            payload_bytes: 0,
-        })?;
+        let fired = w.register_channel(channel::<TimerFired>())?;
+        let changed = w.register_channel(channel::<StateChanged>())?;
+        let mut watch = Watch::new(w);
 
         let timers = SystemDesc {
             labels: vec!["luna.logic.timers".into()],
@@ -62,8 +69,49 @@ impl Module for LogicModule {
                 }
             });
         })?;
+
+        // Exclusive: definitions name the channels it reads, so they cannot be declared.
+        let states = SystemDesc {
+            labels: vec!["luna.logic.states".into()],
+            after: vec!["luna.logic.timers".into()],
+            before: vec![FIXED_ANCHOR.into()],
+            parallel: true,
+            exclusive: true,
+            ..SystemDesc::new("luna.logic.states", Stage::Fixed)
+        };
+        ctx.system(states, move |w, q: &mut QueryState<(Entity, &mut StateMachine)>| {
+            let seen = watch.gather(w);
+            let step = fixed_step(w);
+            let app = w.find_singleton(LOGIC);
+            q.for_each_sys_with_commands(w, |cmds, (entity, mut m)| {
+                if Some(entity) == app {
+                    return;
+                }
+                if let Some(to) = seen.choose(entity, &m) {
+                    let from = m.enter(to, step);
+                    let rec = StateChanged { entity, from, to };
+                    cmds.send_event(changed, record_bytes(&rec), &[]);
+                }
+            });
+        })?;
         Ok(())
     }
+}
+
+fn channel<T: Component>() -> ChannelDesc {
+    ChannelDesc {
+        record: T::descriptor(),
+        capacity: CHANNEL_CAPACITY,
+        payload_bytes: 0,
+    }
+}
+
+/// The current fixed step.
+fn fixed_step(world: &World) -> u64 {
+    world
+        .find_singleton(CORE)
+        .and_then(|c| world.get::<FixedTime>(c))
+        .map_or(0, |f| f.step)
 }
 
 /// The fixed step's length in seconds.
