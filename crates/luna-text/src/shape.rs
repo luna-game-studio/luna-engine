@@ -195,10 +195,21 @@ impl Paragraph {
     }
 }
 
-/// What shapes a character: its span and the face chosen from the span's stack.
+
+/// How a character is shaped.
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum Kind {
+    Object,
+    /// No face of the stack has the grapheme: hex boxes.
+    Missing,
+    Bitmap(FontId),
+    Sfnt(FontId),
+}
+
+/// A span and the way its characters are shaped; one per distinct pair in a paragraph.
 struct Choice {
     span: u32,
-    font: Option<FontId>,
+    kind: Kind,
     instance: FontInstance,
     size: f32,
     language: Option<Language>,
@@ -242,26 +253,25 @@ fn shape(db: &FontDb, text: &str, spans: &[Span]) -> ShapedText {
     CX.with_borrow_mut(|(analyzer, shaper)| {
         let mut analysis = Analysis::default();
         analyzer.analyze(text, &AnalysisOptions::default(), &mut analysis);
-        let placeholder = &*PLACEHOLDER;
 
         let chars: Vec<char> = text.chars().collect();
         let mut choices: Vec<Choice> = Vec::new();
         let mut char_choice: Vec<u16> = Vec::with_capacity(chars.len());
         for (span_index, span) in spans.iter().enumerate() {
-            let range = span.chars.start as usize..span.chars.end as usize;
-            let choose = |font: Option<FontId>, choices: &mut Vec<Choice>| -> u16 {
-                if let Some(i) = choices
+            let span_index = span_index as u32;
+            let mut choose = |kind: Kind| -> u16 {
+                let found = choices
                     .iter()
-                    .rposition(|c| c.span == span_index as u32 && c.font == font)
-                {
-                    return i as u16;
-                }
-                choices.push(make_choice(db, span, span_index as u32, font, placeholder));
-                (choices.len() - 1) as u16
+                    .rposition(|c| c.span == span_index && c.kind == kind);
+                found.unwrap_or_else(|| {
+                    choices.push(make_choice(db, span, span_index, kind));
+                    choices.len() - 1
+                }) as u16
             };
+            let range = span.chars.start as usize..span.chars.end as usize;
             match &span.kind {
                 SpanKind::Object { .. } => {
-                    let c = choose(None, &mut choices);
+                    let c = choose(Kind::Object);
                     char_choice.extend(range.map(|_| c));
                 }
                 SpanKind::Text(style) => {
@@ -271,8 +281,7 @@ fn shape(db: &FontDb, text: &str, spans: &[Span]) -> ShapedText {
                         while end < range.end && !analysis.char_info()[end].is_grapheme_start() {
                             end += 1;
                         }
-                        let font = select(db, style.font, &chars[i..end]);
-                        let c = choose(Some(font), &mut choices);
+                        let c = choose(select(db, style.font, &chars[i..end]));
                         char_choice.extend((i..end).map(|_| c));
                         i = end;
                     }
@@ -307,56 +316,57 @@ fn shape(db: &FontDb, text: &str, spans: &[Span]) -> ShapedText {
     })
 }
 
-fn make_choice(db: &FontDb, span: &Span, span_index: u32, font: Option<FontId>, placeholder: &Blob<u8>) -> Choice {
+fn make_choice(db: &FontDb, span: &Span, span_index: u32, kind: Kind) -> Choice {
     let mut choice = Choice {
         span: span_index,
-        font,
-        instance: instance(placeholder.clone(), 0),
+        kind,
+        instance: instance(PLACEHOLDER.clone(), 0),
         size: 16.0,
         language: None,
         features: Vec::new(),
         variations: Vec::new(),
     };
-    if let (Some(font), SpanKind::Text(style)) = (font, &span.kind) {
-        let face = db.face(font);
-        if let Source::Sfnt { blob, index } = &face.source {
-            choice.instance = instance(blob.clone(), *index);
-        }
-        choice.size = style.size;
-        choice.language = style.language.as_deref().and_then(|l| l.parse().ok());
-        choice.features = face
-            .settings
-            .features
-            .iter()
-            .chain(&style.features)
-            .map(|(tag, value)| FontFeature {
-                tag: Tag::new(tag),
-                value: *value,
-            })
-            .collect();
-        choice.variations = face
-            .settings
-            .variations
-            .iter()
-            .map(|(tag, value)| FontVariation {
-                tag: Tag::new(tag),
-                value: *value,
-            })
-            .collect();
+    let SpanKind::Text(style) = &span.kind else {
+        return choice;
+    };
+    choice.size = style.size;
+    let Kind::Sfnt(font) = kind else {
+        return choice;
+    };
+    let face = db.face(font);
+    if let Source::Sfnt { blob, index } = &face.source {
+        choice.instance = instance(blob.clone(), *index);
     }
+    choice.language = style.language.as_deref().and_then(|l| l.parse().ok());
+    let features = face.settings.features.iter().chain(&style.features);
+    choice.features = features
+        .map(|(tag, value)| FontFeature {
+            tag: Tag::new(tag),
+            value: *value,
+        })
+        .collect();
+    choice.variations = (face.settings.variations.iter())
+        .map(|(tag, value)| FontVariation {
+            tag: Tag::new(tag),
+            value: *value,
+        })
+        .collect();
     choice
 }
 
-/// The first font of the stack that has every character of the grapheme, else the primary.
-fn select(db: &FontDb, primary: FontId, grapheme: &[char]) -> FontId {
+/// The first face of the stack that has every character of the grapheme.
+fn select(db: &FontDb, primary: FontId, grapheme: &[char]) -> Kind {
     let needed = || grapheme.iter().copied().filter(|&c| !ignorable(c));
-    if needed().next().is_none() {
-        return primary;
+    let font = if needed().next().is_none() {
+        Some(primary)
+    } else {
+        (db.stack(primary).into_iter()).find(|&f| needed().all(|c| db.glyph_index(f, c) != 0))
+    };
+    match font {
+        None => Kind::Missing,
+        Some(f) if db.bitmap(f).is_some() => Kind::Bitmap(f),
+        Some(f) => Kind::Sfnt(f),
     }
-    db.stack(primary)
-        .into_iter()
-        .find(|&f| needed().all(|c| db.glyph_index(f, c) != 0))
-        .unwrap_or(primary)
 }
 
 /// Characters a font need not have: controls, joiners and variation selectors.
@@ -364,6 +374,16 @@ fn ignorable(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
 }
+
+/// Godot's hex code box size for a missing character at a font size.
+fn hex_box_size(size: f32, code: u32) -> [f32; 2] {
+    let w = if code <= 0xFF { 1.0 } else if code <= 0xFFFF { 2.0 } else { 3.0 };
+    let sz = (size / 15.0).round().max(1.0);
+    [(4.0 + 3.0 * w + (w - 1.0) + 1.0) * sz, 15.0 * sz]
+}
+
+/// Godot's automatic subpixel positioning: fractional advances up to 20 px, whole pixels above.
+const SUBPIXEL_MAX_SIZE: f32 = 20.0;
 
 fn convert(
     db: &FontDb,
@@ -373,85 +393,129 @@ fn convert(
     engine: &EngineText,
     scripts: &[(Range<usize>, [u8; 4])],
 ) -> ShapedText {
-    let _ = chars;
     let mut out = ShapedText::default();
     // Runs in logical order, each a list of clusters, each a list of glyphs.
     let mut runs: Vec<(Run, Vec<Vec<Glyph>>)> = Vec::new();
     for (run_index, run) in engine.runs().iter().enumerate() {
         let slice = engine.run_slice(run_index as u32);
-        let level = run.bidi_level.to_u8();
         let first_char = run.range.char_range.start;
-        let script = scripts
-            .iter()
-            .find(|(r, _)| r.contains(&first_char))
+        let script = (scripts.iter().find(|(r, _)| r.contains(&first_char)))
             .map_or(*b"Zyyy", |(_, s)| *s);
         let mut clusters = Vec::new();
+        // Rounding remainder carried between glyphs, as Godot keeps it.
+        let mut remainder = 0.0;
         for ci in slice.shaped_clusters_range() {
             let cluster = engine.shaped_clusters()[ci as usize];
             let range = cluster.chars_range();
             let choice = &choices[cluster.style_index as usize];
             let span = &spans[choice.span as usize];
+            let glyph = |font, id, advance, offset| Glyph {
+                cluster: range.clone(),
+                span: choice.span,
+                font,
+                id,
+                advance,
+                offset,
+                count: 0,
+                flags: GlyphFlags::default(),
+            };
             let mut glyphs = Vec::new();
-            match &span.kind {
-                SpanKind::Object { size } => {
+            match (choice.kind, &span.kind) {
+                (Kind::Object, SpanKind::Object { size }) => {
                     // One glyph for the whole object, emitted with its first cluster.
                     if range.start == span.chars.start {
                         glyphs.push(Glyph {
                             cluster: span.chars.clone(),
-                            span: choice.span,
-                            font: None,
-                            id: 0,
-                            advance: size[0],
-                            offset: [0.0, 0.0],
                             count: 1,
                             flags: GlyphFlags::VALID | GlyphFlags::EMBEDDED_OBJECT,
+                            ..glyph(None, 0, size[0], [0.0; 2])
                         });
                     }
                 }
-                SpanKind::Text(_) => {
+                (Kind::Missing, _) => {
+                    for &c in &chars[range.start as usize..range.end as usize] {
+                        let advance = if ignorable(c) { 0.0 } else { hex_box_size(choice.size, c as u32)[0] };
+                        glyphs.push(glyph(None, c as u32, advance, [0.0; 2]));
+                    }
+                }
+                (Kind::Bitmap(font), _) => {
+                    let bitmap = db.bitmap(font).unwrap();
+                    let scale = choice.size / bitmap.size as f32;
+                    for i in range.start as usize..range.end as usize {
+                        let code = chars[i] as u32;
+                        let Some(g) = bitmap.glyphs.get(&code) else {
+                            glyphs.push(glyph(Some(font), 0, 0.0, [0.0; 2]));
+                            continue;
+                        };
+                        let next = chars.get(i + 1).map(|&c| c as u32);
+                        let kern = next.and_then(|n| bitmap.kerning.get(&(code, n))).copied();
+                        let advance = (g.advance + kern.unwrap_or(0.0)) * scale;
+                        glyphs.push(glyph(Some(font), code, advance, [0.0; 2]));
+                    }
+                }
+                (Kind::Sfnt(font), _) => {
                     for g in slice.shaped_cluster_glyphs(ci) {
-                        glyphs.push(Glyph {
-                            cluster: range.clone(),
-                            span: choice.span,
-                            font: choice.font,
-                            id: g.id,
-                            advance: g.advance,
-                            offset: [g.x, g.y],
-                            count: 0,
-                            flags: GlyphFlags::default(),
-                        });
+                        glyphs.push(glyph(Some(font), g.id, g.advance, [g.x, g.y]));
                     }
                     if glyphs.is_empty() {
-                        glyphs.push(Glyph {
-                            cluster: range.clone(),
-                            span: choice.span,
-                            font: choice.font,
-                            id: 0,
-                            advance: 0.0,
-                            offset: [0.0, 0.0],
-                            count: 0,
-                            flags: GlyphFlags::default(),
-                        });
+                        // The engine drops newline glyphs; keep one so every cluster has a glyph.
+                        glyphs.push(glyph(Some(font), 0, 0.0, [0.0; 2]));
                     }
                 }
+                (Kind::Object, SpanKind::Text(_)) => unreachable!("objects come from object spans"),
+            }
+            if let Kind::Sfnt(font) | Kind::Bitmap(font) = choice.kind {
+                let first = chars[range.start as usize];
+                if first == '\t' || first.is_whitespace() {
+                    remainder = 0.0;
+                }
+                apply_font(db, font, choice.size, &mut glyphs, &mut remainder);
             }
             if !glyphs.is_empty() {
                 clusters.push(glyphs);
             }
         }
-        runs.push((
-            Run {
-                glyphs: 0..0,
-                chars: run.range.char_range.start as u32..run.range.char_range.end as u32,
-                level,
-                script,
-            },
-            clusters,
-        ));
+        if clusters.is_empty() {
+            continue;
+        }
+        let run = Run {
+            glyphs: 0..0,
+            chars: first_char as u32..run.range.char_range.end as u32,
+            level: run.bidi_level.to_u8(),
+            script,
+        };
+        runs.push((run, clusters));
     }
-    let _ = db;
 
-    for (mut run, mut clusters) in runs {
+    apply_spacing(db, chars, &mut runs);
+
+    // Line extents from every face used (with its top / bottom spacing) and every hex box.
+    let mut seen: Vec<(FontId, u32)> = Vec::new();
+    for g in runs.iter().flat_map(|(_, cl)| cl.iter().flatten()) {
+        let SpanKind::Text(style) = &spans[g.span as usize].kind else {
+            continue;
+        };
+        let (ascent, descent) = match g.font {
+            Some(f) if seen.contains(&(f, g.span)) => continue,
+            Some(f) => {
+                seen.push((f, g.span));
+                let m = db.face_metrics(f, style.size);
+                let spacing = db.settings(f).spacing;
+                (m.ascent + spacing.top, m.descent + spacing.bottom)
+            }
+            None => {
+                let h = hex_box_size(style.size, g.id)[1];
+                (h * 0.85, h * 0.15)
+            }
+        };
+        out.ascent = out.ascent.max(ascent);
+        out.descent = out.descent.max(descent);
+    }
+
+    let levels: Vec<u8> = runs.iter().map(|(r, _)| r.level).collect();
+    let mut runs: Vec<_> = runs.into_iter().map(Some).collect();
+    for index in visual_order(&levels) {
+        let (mut run, mut clusters) = runs[index].take().unwrap();
         let rtl = run.level % 2 == 1;
         if rtl {
             clusters.reverse();
@@ -461,13 +525,14 @@ fn convert(
             if rtl {
                 cluster.reverse();
             }
-            let n = cluster.len() as u16;
             if !cluster[0].flags.contains(GlyphFlags::EMBEDDED_OBJECT) {
-                cluster[0].count = n;
+                cluster[0].count = cluster.len() as u16;
                 if rtl {
                     cluster[0].flags |= GlyphFlags::RTL;
                 }
-                if cluster.iter().all(|g| g.id != 0) {
+                let text = &chars[cluster[0].cluster.start as usize..cluster[0].cluster.end as usize];
+                let blank = text.iter().all(|&c| ignorable(c) || c.is_whitespace());
+                if cluster[0].font.is_some() && (blank || cluster.iter().all(|g| g.id != 0)) {
                     cluster[0].flags |= GlyphFlags::VALID;
                 }
             }
@@ -478,4 +543,72 @@ fn convert(
         out.runs.push(run);
     }
     out
+}
+
+/// Embolden, whole-pixel rounding above the subpixel size and baseline offset, as Godot.
+fn apply_font(db: &FontDb, font: FontId, size: f32, glyphs: &mut [Glyph], remainder: &mut f32) {
+    let settings = db.settings(font);
+    let extra = settings.embolden * size / 64.0;
+    let subpixel = size <= SUBPIXEL_MAX_SIZE || db.bitmap(font).is_some_and(|b| b.size as f32 != size);
+    let baseline = if settings.baseline_offset != 0.0 {
+        let m = db.face_metrics(font, size);
+        settings.baseline_offset * (m.ascent + m.descent)
+    } else {
+        0.0
+    };
+    for g in glyphs.iter_mut().filter(|g| g.id != 0) {
+        if subpixel {
+            g.advance += extra;
+        } else {
+            g.offset[0] = (*remainder + g.offset[0]).round();
+            let full = *remainder + g.advance + extra;
+            g.advance = full.round();
+            *remainder = full - g.advance;
+        }
+        g.offset[1] = g.offset[1].round() + baseline;
+    }
+}
+
+/// Extra glyph and space spacing on every glyph but the paragraph's last with an advance.
+fn apply_spacing(db: &FontDb, chars: &[char], runs: &mut [(Run, Vec<Vec<Glyph>>)]) {
+    let mut glyphs: Vec<&mut Glyph> = runs.iter_mut().flat_map(|(_, c)| c.iter_mut().flatten()).collect();
+    if let Some(last) = glyphs.iter().rposition(|g| g.advance != 0.0) {
+        glyphs.truncate(last);
+    }
+    for g in glyphs {
+        let Some(font) = g.font else { continue };
+        if g.advance == 0.0 || g.flags.contains(GlyphFlags::EMBEDDED_OBJECT) {
+            continue;
+        }
+        let spacing = db.settings(font).spacing;
+        if spacing.space != 0.0 && chars[g.cluster.start as usize].is_whitespace() {
+            g.advance += spacing.space;
+        } else {
+            g.advance += spacing.glyph;
+        }
+    }
+}
+
+/// Visual order of runs from their bidi levels (UAX #9 rule L2).
+fn visual_order(levels: &[u8]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..levels.len()).collect();
+    let (Some(&max), Some(&min)) = (levels.iter().max(), levels.iter().min()) else {
+        return order;
+    };
+    let lowest_odd = min | 1;
+    for level in (lowest_odd..=max).rev() {
+        let mut i = 0;
+        while i < order.len() {
+            if levels[order[i]] >= level {
+                let start = i;
+                while i < order.len() && levels[order[i]] >= level {
+                    i += 1;
+                }
+                order[start..i].reverse();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    order
 }

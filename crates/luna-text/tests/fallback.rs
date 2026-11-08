@@ -48,12 +48,16 @@ fn graphemes_missing_from_the_font_use_the_first_fallback_that_has_them() {
 }
 
 #[wasm_bindgen_test(unsupported = test)]
-fn graphemes_no_font_has_stay_on_the_primary_font_and_are_invalid() {
+fn characters_no_font_has_become_hex_boxes() {
     let mut db = FontDb::new();
     let hebrew = db.load(HEBREW.to_vec()).unwrap()[0];
     let mut p = Paragraph::new();
-    p.add_text("\u{4416}", TextStyle::new(hebrew, 16.0));
-    let g = &p.shape(&db).glyphs[0];
-    assert_eq!((g.font, g.id), (Some(hebrew), 0));
-    assert!(!g.flags.contains(GlyphFlags::VALID));
+    p.add_text("\u{4416}\u{e9}", TextStyle::new(hebrew, 30.0));
+    let shaped = p.shape(&db);
+    let boxes: Vec<_> = shaped.glyphs.iter().map(|g| (g.font, g.id, g.advance)).collect();
+    // Box width (4 + 3w + (w - 1) + 1) × round(size / 15), w = 2 columns for 4 digits, 1 for 2.
+    assert_eq!(boxes, vec![(None, 0x4416, 24.0), (None, 0xe9, 16.0)]);
+    assert!(shaped.glyphs.iter().all(|g| !g.flags.contains(GlyphFlags::VALID)));
+    // Boxes are 15 × round(size / 15) tall: 85% above the baseline.
+    assert_eq!((shaped.ascent, shaped.descent), (25.5, 4.5));
 }
