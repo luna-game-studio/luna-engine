@@ -1,7 +1,7 @@
 //! The `physics.*` capabilities.
 
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
-use luna_ecs::Entity;
+use luna_ecs::{CORE, Entity, FixedTime};
 use luna_physics::math::{Quat, Vec3A};
 use luna_scene::Transform;
 use serde_json::{Map, Value, json};
@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     LAYER_MOVING, LAYER_NON_MOVING, MotionType, NO_GROUP_FILTER, Physics, PhysicsSavedStates,
     RigidBody, ShapeDesc, Velocity, apply_impulse, body_info, remove_body, restore_state,
-    save_state, spawn_body, sync_in, sync_out,
+    save_state, spawn_body, sync_in,
 };
 
 pub(crate) fn physics(app: &mut App) -> Result<&mut Physics, CapError> {
@@ -349,12 +349,12 @@ fn set_velocity(app: &mut App, args: Value) -> Result<Value, CapError> {
 }
 
 /// The settings `physics.set_settings` reads and writes, as JSON.
-fn settings_json(p: &Physics) -> Value {
+fn settings_json(p: &Physics, ft: &FixedTime) -> Value {
     let s = p.world.settings();
     json!({
-        "fixed_dt": p.fixed_dt,
+        "fixed_dt": ft.dt,
         "collision_steps": p.collision_steps,
-        "max_steps_per_frame": p.max_steps_per_frame,
+        "max_steps_per_frame": ft.max_steps_per_frame,
         "num_velocity_steps": s.num_velocity_steps,
         "num_position_steps": s.num_position_steps,
         "baumgarte": s.baumgarte,
@@ -369,10 +369,16 @@ fn settings_json(p: &Physics) -> Value {
 }
 
 fn set_settings(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let core = app.world.singleton(CORE);
+    let mut ft = app
+        .world
+        .get::<FixedTime>(core)
+        .copied()
+        .unwrap_or_default();
     let p = physics(app)?;
     let empty = Map::new();
     let args_map = args.as_object().unwrap_or(&empty);
-    let known = settings_json(p);
+    let known = settings_json(p, &ft);
     if let Some(k) = args_map
         .keys()
         .find(|k| *k == "gravity" || known.get(k.as_str()).is_none())
@@ -390,14 +396,15 @@ fn set_settings(app: &mut App, args: Value) -> Result<Value, CapError> {
             .ok_or_else(|| invalid(format!("`{key}` must be an integer in {range:?}"))),
     };
     let mut s = *p.world.settings();
-    let fixed_dt = number(&args, "fixed_dt", p.fixed_dt)?;
-    if !(1.0e-4..=0.25).contains(&fixed_dt) {
-        return Err(invalid(
-            "`fixed_dt` must be between 0.0001 and 0.25 seconds",
-        ));
-    }
+    let fixed_dt = match args.get("fixed_dt") {
+        None => ft.dt,
+        Some(v) => v
+            .as_f64()
+            .filter(|dt| (1.0e-4..=0.25).contains(dt))
+            .ok_or_else(|| invalid("`fixed_dt` must be between 0.0001 and 0.25 seconds"))?,
+    };
     let collision_steps = int("collision_steps", p.collision_steps, 1..=16)?;
-    let max_steps = int("max_steps_per_frame", p.max_steps_per_frame, 1..=64)?;
+    let max_steps = int("max_steps_per_frame", ft.max_steps_per_frame, 1..=64)?;
     s.num_velocity_steps = int("num_velocity_steps", s.num_velocity_steps, 1..=255)?;
     s.num_position_steps = int("num_position_steps", s.num_position_steps, 0..=255)?;
     s.baumgarte = number(&args, "baumgarte", s.baumgarte)?;
@@ -420,10 +427,11 @@ fn set_settings(app: &mut App, args: Value) -> Result<Value, CapError> {
         s.point_velocity_sleep_threshold,
     )?;
     p.world.set_settings(s);
-    p.fixed_dt = fixed_dt;
     p.collision_steps = collision_steps;
-    p.max_steps_per_frame = max_steps;
-    Ok(settings_json(p))
+    (ft.dt, ft.max_steps_per_frame) = (fixed_dt, max_steps);
+    let out = settings_json(p, &ft);
+    app.world.insert(core, (ft,));
+    Ok(out)
 }
 
 fn pause(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -441,13 +449,15 @@ fn step(app: &mut App, args: Value) -> Result<Value, CapError> {
         Some(v) => {
             v.as_u64()
                 .filter(|n| (1..=600).contains(n))
-                .ok_or_else(|| invalid("`steps` must be an integer in 1..=600"))? as u32
+                .ok_or_else(|| invalid("`steps` must be an integer in 1..=600"))?
         }
     };
-    physics(app)?;
-    sync_in(&mut app.world);
-    physics(app)?.run_steps(n);
-    sync_out(&mut app.world);
+    let paused = std::mem::replace(&mut physics(app)?.paused, false);
+    app.run_fixed(n);
+    // Gone if a system faulted during the steps.
+    if let Ok(p) = physics(app) {
+        p.paused = paused;
+    }
     let total = physics(app)?.steps();
     Ok(json!({ "steps": n, "total_steps": total }))
 }
@@ -530,10 +540,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "physics.stats",
                 Effects::ReadOnly,
                 "Physics stats",
-                "Body, awake body, island and contact counts, and the last frame's step time.",
+                "Body, awake body, island and contact counts, and the last step's time.",
                 "`islands` and `contacts` are those of the last fixed step (0 while every body \
-                 sleeps). `step_ms` is the wall time of the last frame that ran fixed steps; \
-                 `steps` counts fixed steps since the start.",
+                 sleeps). `step_ms` is the wall time of the last simulation step; `steps` counts \
+                 simulation steps since the start (fixed steps while paused do not count).",
             )
         },
         stats,
@@ -744,9 +754,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "fixed_dt": {"type": "number", "minimum": 0.0001, "maximum": 0.25, "description": "Seconds per fixed step (default 1/60)."},
+                    "fixed_dt": {"type": "number", "minimum": 0.0001, "maximum": 0.25, "description": "Seconds per fixed step (default 1/60); the `luna-ecs::FixedTime` clock every fixed system runs on."},
                     "collision_steps": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Collision sub-steps per fixed step (default 1)."},
-                    "max_steps_per_frame": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Fixed steps one frame may run (default 4)."},
+                    "max_steps_per_frame": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Fixed steps one frame may run (default 4); written to `luna-ecs::FixedTime` too."},
                     "num_velocity_steps": {"type": "integer", "minimum": 1, "maximum": 255, "description": "Solver velocity iterations (default 10)."},
                     "num_position_steps": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Solver position iterations (default 2)."},
                     "baumgarte": {"type": "number", "minimum": 0, "description": "Fraction of position error corrected per iteration (default 0.2)."},
@@ -835,7 +845,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::Mutating,
                 "Pause physics",
                 "Pause or resume the simulation; physics.step still advances it while paused.",
-                "Frame time that passes while paused is not made up later.",
+                "Fixed steps go on while physics is paused: other modules' fixed systems run and \
+                 edits to bodies are applied, but bodies do not move. Steps skipped while paused \
+                 are not made up later.",
             )
         },
         pause,
@@ -849,9 +861,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "physics.step",
                 Effects::Mutating,
                 "Step physics",
-                "Run fixed steps now, paused or not, and write the results to the entities.",
-                "Each step is `fixed_dt` (see physics.set_settings). Use with physics.pause to \
-                 inspect a scene frame by frame.",
+                "Run whole fixed steps now, paused or not, and write the results to the entities.",
+                "Runs the `fixed` stage `steps` times, so every module's fixed systems run with \
+                 physics. Each step is `fixed_dt` (see physics.set_settings). Use with \
+                 physics.pause to inspect a scene step by step.",
             )
         },
         step,
