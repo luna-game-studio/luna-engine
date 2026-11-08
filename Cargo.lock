@@ -1292,6 +1292,7 @@ name = "luna-capi"
 version = "0.1.0"
 dependencies = [
  "cbindgen",
+ "luna-abi",
  "luna-app",
  "luna-ecs",
  "luna-physics-module",

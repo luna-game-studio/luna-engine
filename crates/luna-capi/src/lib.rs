@@ -8,12 +8,16 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use luna_app::{App, CapError, ModuleError};
 use serde_json::{Value, json};
 
+mod blob;
 mod ecs;
+mod events;
 mod module;
 mod physics;
 mod physics_objects;
 
+pub use blob::*;
 pub use ecs::*;
+pub use events::*;
 pub use module::*;
 pub use physics::*;
 pub use physics_objects::*;

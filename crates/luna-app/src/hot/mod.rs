@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use luna_abi::status;
 use luna_ecs::{
-    Access, BlobId, ChannelDesc, ChannelId, ComponentId, Entity, EventCursor, QueryDesc, QueryState,
+    Access, BlobId, ChannelId, ComponentId, Entity, EventCursor, QueryDesc, QueryState,
     RawChunk, Stage, World,
 };
 use serde_json::Value;
@@ -591,24 +591,9 @@ impl Scope<'_, '_> {
         let Scope::Load { ctx, .. } = self else {
             return Err(status::WRONG_PHASE);
         };
-        let r = parse(json).and_then(|v| {
-            let record = crate::reflect::parse_descriptor(v.get("record").unwrap_or(&Value::Null))
-                .map_err(|e| format!("channel record: {}", e.0))?;
-            let bound = |key: &str| {
-                v.get(key)
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u32::try_from(n).ok())
-                    .ok_or_else(|| format!("channel `{}` needs an integer `{key}`", record.name))
-            };
-            let desc = ChannelDesc {
-                capacity: bound("capacity")?,
-                payload_bytes: bound("payload_bytes")?,
-                record,
-            };
-            ctx.world()
-                .register_channel(desc)
-                .map_err(|e| e.to_string())
-        });
+        let r = parse(json)
+            .and_then(|v| crate::reflect::parse_channel(&v).map_err(|e| e.0))
+            .and_then(|d| ctx.world().register_channel(d).map_err(|e| e.to_string()));
         r.map(|id| id.0).map_err(|e| self.fail(e))
     }
 
