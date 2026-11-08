@@ -7,6 +7,7 @@
 
 mod atlas;
 mod cmd;
+mod glyphs;
 pub(crate) mod paint;
 mod tess;
 
@@ -142,6 +143,13 @@ pub(crate) struct Draw {
     /// Nodes in the order lists of the last walk.
     drawn: u32,
     ready: bool,
+    glyphs: glyphs::Glyphs,
+    /// What repaints one label: its text or settings, …
+    label_logs: Vec<ChangeCursor>,
+    /// … its width or direction (a label that only moved keeps its primitives), …
+    geometry_logs: Vec<ChangeCursor>,
+    /// … and every label (fonts, translations, locale, root scale).
+    text_logs: Vec<ChangeCursor>,
 }
 
 fn changed<C: Component>(world: &mut World) -> ChangeCursor {
@@ -186,6 +194,36 @@ impl Draw {
             users: HashMap::new(),
             drawn: 0,
             ready: false,
+            glyphs: glyphs::Glyphs::new(),
+            label_logs: {
+                let text = world.register_blob(text::TEXT_BLOB);
+                vec![
+                    changed::<text::UiLabel>(world),
+                    world.track_blob_changes(text),
+                ]
+            },
+            geometry_logs: vec![changed::<UiRect>(world), changed::<UiGlobal>(world)],
+            text_logs: {
+                let mut logs = vec![
+                    changed::<text::UiLabelSettings>(world),
+                    changed::<text::UiFont>(world),
+                    changed::<text::UiTranslation>(world),
+                    changed::<UiSettings>(world),
+                    changed::<UiRoot>(world),
+                ];
+                for name in [
+                    text::FONT_DATA_BLOB,
+                    text::FALLBACKS_BLOB,
+                    text::SCRIPTS_BLOB,
+                    text::VARIATIONS_BLOB,
+                    text::FEATURES_BLOB,
+                    text::TRANSLATIONS_BLOB,
+                ] {
+                    let id = world.register_blob(name);
+                    logs.push(world.track_blob_changes(id));
+                }
+                logs
+            },
         }
     }
 
@@ -215,17 +253,41 @@ impl Draw {
         for c in &mut self.walk_logs {
             walk |= !read(world, c).is_empty();
         }
+        let mut labels: BTreeSet<Entity> = BTreeSet::new();
+        for c in &mut self.label_logs {
+            labels.extend(read(world, c));
+        }
+        for c in &mut self.geometry_logs {
+            let moved = read(world, c).into_iter();
+            let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
+            labels.extend(moved.filter(|&e| label(e) && self.glyphs.reshaped(world, e)));
+        }
+        let mut all_labels = false;
+        for c in &mut self.text_logs {
+            all_labels |= !read(world, c).is_empty();
+        }
         let full = !self.ready || missed;
+        if full || all_labels {
+            labels = text_nodes(world);
+        }
+        // Former labels too: painting a node that is gone frees its primitives.
+        drawn.extend(
+            labels
+                .into_iter()
+                .filter(|&e| world.get::<text::UiLabel>(e).is_some() || self.glyphs.was_painted(e)),
+        );
+        self.glyphs.next_frame();
         if full {
             self.reset(&mut ui);
             let mut nodes = vec![];
             world
                 .query::<(Entity, &UiNode)>()
                 .for_each(world, |(e, _)| nodes.push(e));
-            drawn = nodes
-                .into_iter()
-                .filter(|&e| world.blob(e, self.draw).is_some())
-                .collect();
+            drawn.extend(
+                nodes
+                    .into_iter()
+                    .filter(|&e| world.blob(e, self.draw).is_some()),
+            );
             textures.clear();
         }
         for t in textures {
@@ -242,6 +304,15 @@ impl Draw {
         }
         for &e in &drawn {
             self.paint(world, e, &mut ui);
+        }
+        if self.glyphs.upload(&mut ui) {
+            // A glyph page was cleared: labels drawn from it before draw again.
+            let labels = text_nodes(world);
+            for &e in &labels {
+                self.paint(world, e, &mut ui);
+            }
+            self.glyphs.upload(&mut ui);
+            drawn.extend(labels);
         }
         if full || walk || !drawn.is_empty() {
             self.walk(world, &mut ui);
@@ -269,6 +340,7 @@ impl Draw {
         self.free_prims = Free::default();
         self.free_xforms = Free::default();
         self.textures = atlas::Textures::default();
+        self.glyphs = glyphs::Glyphs::new();
         self.users.clear();
         let stats = ui.stats;
         *ui = RenderUi {
@@ -295,6 +367,8 @@ impl Draw {
             .get::<UiNode>(e)
             .and_then(|_| world.blob(e, self.draw))
             .unwrap_or(&[]);
+        let ids = &mut self.textures;
+        let text = self.glyphs.paint(world, e, &mut || ids.id(), ui);
         let pixels = self.pixels;
         let textures = &mut self.textures;
         let mut place = |t: Entity| {
@@ -303,7 +377,9 @@ impl Draw {
             }
             textures.get(t)
         };
-        let painted = paint::paint(bytes, world, &mut place);
+        let mut painted = paint::paint(bytes, world, &mut place);
+        // A node's own content draws before its custom drawing.
+        painted.prims.splice(0..0, text);
         let old = self.runs.get(&e).map(|r| (r.prim_cap, r.xform_cap));
         let n = painted.prims.len() as u32;
         let x = painted.customs.len() as u32 + 1;
@@ -415,6 +491,17 @@ impl Draw {
         }
         ui.changes.xforms.extend(ranges(dirty));
     }
+}
+
+/// Label nodes.
+fn text_nodes(world: &mut World) -> BTreeSet<Entity> {
+    let mut out = BTreeSet::new();
+    world
+        .query::<(Entity, &text::UiLabel, &UiNode)>()
+        .for_each(world, |(e, _, _)| {
+            out.insert(e);
+        });
+    out
 }
 
 /// The pixels of texture entity `t`, when it is one and its blob holds them all.

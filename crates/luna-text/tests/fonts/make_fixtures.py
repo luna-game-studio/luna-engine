@@ -380,6 +380,31 @@ def bmfont_binary():
     return bytes(out)
 
 
+# Sources outside the repository for the CJK and emoji subsets.
+GODOT_FONTS = os.environ.get("GODOT_FONTS", "/tmp/claude-1000/godot-src/thirdparty/fonts")
+NOTO_EMOJI = os.environ.get("NOTO_EMOJI", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf")
+
+
+def subset_file(src, text):
+    font = TTFont(src)
+    font.flavor = None
+    opts = Options()
+    opts.name_IDs = ["*"]
+    opts.layout_features = ["*"]
+    opts.notdef_outline = True
+    sub = Subsetter(opts)
+    sub.populate(text=text)
+    sub.subset(font)
+    return font
+
+
+def cjk_emoji_subsets():
+    """A few ideographs of Droid Sans Fallback (Godot's CJK fallback) and two Noto Color Emoji
+    bitmaps, for the UI text goldens."""
+    subset_file(os.path.join(GODOT_FONTS, "DroidSansFallback.woff2"), "你好世界").save(path("cjk_subset.ttf"))
+    subset_file(NOTO_EMOJI, "\U0001F600\u2764").save(path("emoji_subset.ttf"))
+
+
 def main():
     latin = subset("Inter_Regular.woff2", "ABTabc &0")
     latin.save(path("inter_subset.ttf"))
@@ -404,6 +429,8 @@ def main():
     ebdt_font().save(path("ebdt.ttf"))
     svg_font().save(path("svg.ttf"))
     vertical_font().save(path("vertical.ttf"))
+
+    cjk_emoji_subsets()
 
     with open(path("bitmap.fnt"), "w") as f:
         f.write(bmfont_text())

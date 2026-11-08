@@ -5,7 +5,7 @@ use luna_ecs::{Entity, World};
 use crate::*;
 
 /// Kinds `spawn` knows.
-pub const KINDS: &[&str] = &["control", "box", "hbox", "vbox", "center"];
+pub const KINDS: &[&str] = &["control", "box", "hbox", "vbox", "center", "label"];
 
 /// Spawns a node of `kind` with Godot's defaults, attached last under `parent`.
 pub fn spawn(world: &mut World, kind: &str, parent: Option<Entity>) -> Result<Entity, String> {
@@ -68,6 +68,13 @@ pub(crate) fn insert_kind(world: &mut World, e: Entity, kind: &str) -> Result<()
             },),
         ),
         "center" => world.insert(e, (UiCenter::default(),)),
+        "label" => {
+            // Godot's label ignores the mouse and shrinks to its text in containers.
+            world.insert(e, (text::UiLabel::default(),));
+            world.get_mut::<UiMouse>(e).unwrap().filter = MOUSE_IGNORE;
+            world.get_mut::<UiPlace>(e).unwrap().size_flags = [SIZE_FILL, SIZE_SHRINK_CENTER];
+            false
+        }
         _ => false,
     };
     if container {

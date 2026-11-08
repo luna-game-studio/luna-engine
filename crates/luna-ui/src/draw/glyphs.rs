@@ -1,0 +1,301 @@
+//! Text primitives: a label's laid-out glyphs rasterized into a `GlyphAtlas` whose pages are
+//! published as textures (only their dirty rectangles are uploaded), and hex boxes for
+//! characters no font has.
+
+use std::collections::HashMap;
+
+use luna_ecs::{Entity, World};
+use luna_renderer::{PrimKind, RenderUi, UI_NO_TEXTURE, UiImage, UiPrim, pack_color};
+use luna_text::{
+    AtlasKind, GlyphAtlas, GlyphFlags, GlyphKey, ImageFormat, LcdLayout, RasterMode, physical_size,
+    subpixel_position,
+};
+
+use crate::text::{self, AA_LCD, AA_NONE, ALIGN_H_CENTER, ALIGN_RIGHT, UiLabel, UiText};
+use crate::*;
+
+/// Edge of a glyph atlas page.
+const PAGE: u32 = 1024;
+/// Pages per atlas kind before the least recently used one is cleared.
+const MAX_PAGES: usize = 8;
+
+pub(crate) struct Glyphs {
+    atlas: GlyphAtlas,
+    /// Atlas page → texture id in `RenderUi`.
+    pages: HashMap<(AtlasKind, usize), u32>,
+    /// The width and direction each label was painted at.
+    painted: HashMap<Entity, (f32, bool)>,
+}
+
+impl Glyphs {
+    pub fn new() -> Self {
+        Glyphs {
+            atlas: GlyphAtlas::new(PAGE, MAX_PAGES),
+            pages: HashMap::new(),
+            painted: HashMap::new(),
+        }
+    }
+
+    pub fn was_painted(&self, e: Entity) -> bool {
+        self.painted.contains_key(&e)
+    }
+
+    /// Whether label `e`'s width or direction differs from when it was painted.
+    pub fn reshaped(&self, world: &World, e: Entity) -> bool {
+        self.painted.get(&e) != Some(&geometry(world, e))
+    }
+
+    /// Glyphs used before now may be evicted to make room.
+    pub fn next_frame(&mut self) {
+        self.atlas.next_frame();
+    }
+
+    /// The primitives of label `e` in its node space; `id` hands out texture ids for new
+    /// pages.
+    pub fn paint(
+        &mut self,
+        world: &World,
+        e: Entity,
+        id: &mut dyn FnMut() -> u32,
+        ui: &mut RenderUi,
+    ) -> Vec<UiPrim> {
+        let (Some(t), Some(label)) = (world.resource::<UiText>(), world.get::<UiLabel>(e)) else {
+            self.painted.remove(&e);
+            return vec![];
+        };
+        let (width, rtl) = geometry(world, e);
+        self.painted.insert(e, (width, rtl));
+        let Some(laid) = text::lay_out(world, e, width, true) else {
+            return vec![];
+        };
+        let style = laid.style;
+        let os = if style.oversampling > 0.0 {
+            style.oversampling
+        } else {
+            root_scale(world, e)
+        };
+        let db = t.db();
+        let mode = match (style.msdf, style.antialiasing) {
+            (true, _) => RasterMode::Msdf,
+            (_, AA_NONE) => RasterMode::Mono,
+            (_, AA_LCD) => RasterMode::Lcd(LcdLayout::Rgb),
+            _ => RasterMode::Gray,
+        };
+        let mut out = Vec::new();
+        for line in &laid.lines {
+            let free = width - line.text.width;
+            let x0 = match (label.h_align, rtl) {
+                (ALIGN_H_CENTER, _) => (free as i32 / 2) as f32,
+                (ALIGN_RIGHT, false) | (text::ALIGN_LEFT, true) => free.trunc(),
+                _ => 0.0,
+            };
+            let baseline = line.top + line.ascent;
+            let mut pen = x0;
+            for g in &line.text.glyphs {
+                for _ in 0..g.repeat {
+                    let at = [pen + g.offset[0], baseline + g.offset[1]];
+                    pen += g.advance;
+                    let Some(font) = g.font else {
+                        let skip =
+                            GlyphFlags(GlyphFlags::VIRTUAL.0 | GlyphFlags::EMBEDDED_OBJECT.0);
+                        if g.flags.0 & skip.0 == 0 {
+                            hex_box(&mut out, g.size, at, g.id, style.color);
+                        }
+                        continue;
+                    };
+                    let size = physical_size(g.size, os);
+                    let positioning = db.settings(font).subpixel_positioning;
+                    let (px, subpixel) = match mode {
+                        RasterMode::Msdf => (at[0] * os, 0),
+                        _ => subpixel_position(positioning, size, at[0] * os),
+                    };
+                    let key = GlyphKey {
+                        font,
+                        glyph: g.id,
+                        size,
+                        subpixel,
+                        mode,
+                        outline: 0,
+                        sideways: g.flags.contains(GlyphFlags::SIDEWAYS),
+                    };
+                    let Some(a) = self.atlas.glyph(&db, key) else {
+                        continue;
+                    };
+                    let tex = *self
+                        .pages
+                        .entry((a.kind, a.page))
+                        .or_insert_with(|| new_page(id(), ui));
+                    let py = (at[1] * os).round();
+                    let (kind, color) = match a.format {
+                        ImageFormat::Coverage => (PrimKind::GlyphGray, style.color),
+                        ImageFormat::Lcd => (PrimKind::GlyphLcd, style.color),
+                        ImageFormat::Msdf => (PrimKind::GlyphMsdf, style.color),
+                        // Colour glyphs keep their colours; the text colour gives only alpha.
+                        ImageFormat::Color => (PrimKind::Image, [1.0, 1.0, 1.0, style.color[3]]),
+                    };
+                    let uv = a.uv.map(f32::from);
+                    let mut p = UiPrim {
+                        rect: [
+                            (px + a.rect[0]) / os,
+                            (py + a.rect[1]) / os,
+                            a.rect[2] / os,
+                            a.rect[3] / os,
+                        ],
+                        p0: uv,
+                        p1: [0.0, 0.0, PAGE as f32, PAGE as f32],
+                        c0: pack_color(color),
+                        kind_flags: kind as u32,
+                        texture: tex,
+                        ..UiPrim::default()
+                    };
+                    if kind == PrimKind::GlyphMsdf {
+                        p.extra = (db.settings(font).msdf_pixel_range as f32).to_bits();
+                    }
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
+    /// Copies the atlas regions that changed into the published pages; true when a page was
+    /// cleared to make room, so glyphs drawn from it before must be drawn again.
+    pub fn upload(&mut self, ui: &mut RenderUi) -> bool {
+        let mut evicted = false;
+        for d in self.atlas.take_dirty() {
+            let Some(&id) = self.pages.get(&(d.kind, d.page)) else {
+                continue;
+            };
+            let page = &self.atlas.pages(d.kind)[d.page];
+            let [x, y, w, h] = d.rect;
+            evicted |= w == PAGE && h == PAGE;
+            let dst = &mut ui.textures.get_mut(&id).unwrap().rgba;
+            let bpp = page.bytes_per_pixel();
+            for row in y..y + h {
+                for col in x..x + w {
+                    let at = (row * PAGE + col) as usize;
+                    let src = &page.data[at * bpp..at * bpp + bpp];
+                    let rgba = match (d.kind, src) {
+                        // shortcut: coverage pages are published as RGBA (4× the bytes); add
+                        // R8 UI textures if glyph memory matters.
+                        (AtlasKind::Coverage, &[a]) => [255, 255, 255, a],
+                        // Colour texels are premultiplied; UI images are straight alpha.
+                        (AtlasKind::Color, &[r, g, b, a]) if a > 0 && a < 255 => {
+                            let s = |c: u8| {
+                                ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255)
+                                    as u8
+                            };
+                            [s(r), s(g), s(b), a]
+                        }
+                        (_, s) => [s[0], s[1], s[2], s[3]],
+                    };
+                    dst[at * 4..at * 4 + 4].copy_from_slice(&rgba);
+                }
+            }
+            ui.changes.textures.push((id, d.rect));
+        }
+        evicted
+    }
+}
+
+fn geometry(world: &World, e: Entity) -> (f32, bool) {
+    let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
+    let rtl = world.get::<UiGlobal>(e);
+    (width, rtl.is_some_and(|g| g.flags & GLOBAL_RTL != 0))
+}
+
+fn new_page(id: u32, ui: &mut RenderUi) -> u32 {
+    ui.textures.insert(
+        id,
+        UiImage {
+            width: PAGE,
+            height: PAGE,
+            rgba: vec![0; (PAGE * PAGE * 4) as usize],
+        },
+    );
+    ui.changes.textures.push((id, [0, 0, PAGE, PAGE]));
+    id
+}
+
+/// The scale of the root `e` is drawn in.
+fn root_scale(world: &World, mut e: Entity) -> f32 {
+    while let Some(p) = tree::parent(world, e) {
+        e = p;
+    }
+    world
+        .get::<UiRoot>(e)
+        .map_or(1.0, |r| if r.scale > 0.0 { r.scale } else { 1.0 })
+}
+
+/// Godot's box for a character no font has: a frame around its code in hexadecimal, two rows of
+/// seven-segment digits, from the pen at `at` on the baseline.
+fn hex_box(out: &mut Vec<UiPrim>, size: f32, at: [f32; 2], code: u32, color: [f32; 4]) {
+    if code == 0 {
+        return;
+    }
+    let w = if code <= 0xff {
+        1
+    } else if code <= 0xffff {
+        2
+    } else {
+        3
+    };
+    let sz = (size / 15.0).round().max(1.0);
+    let (bw, bh) = ((4 + 3 * w + (w - 1)) as f32 * sz, 15.0 * sz);
+    let pos = [at[0], at[1] - (bh * 0.85).trunc()];
+    let mut rect = |x: f32, y: f32, rw: f32, rh: f32| {
+        out.push(UiPrim {
+            rect: [pos[0] + x, pos[1] + y, rw, rh],
+            c0: pack_color(color),
+            kind_flags: PrimKind::Box as u32 | luna_renderer::prim_flags::DRAW_CENTER,
+            texture: UI_NO_TEXTURE,
+            ..UiPrim::default()
+        });
+    };
+    rect(0.0, 0.0, sz, bh);
+    rect(bw - sz, 0.0, sz, bh);
+    rect(0.0, 0.0, bw, sz);
+    rect(0.0, bh - sz, bw, sz);
+    // Seven segments per digit, Godot's table: top, upper right, lower right, bottom, lower
+    // left, upper left, middle.
+    const DIGITS: [u8; 16] = [
+        0x7E, 0x30, 0x6D, 0x79, 0x33, 0x5B, 0x5F, 0x70, 0x7F, 0x7B, 0x77, 0x1F, 0x4E, 0x3D, 0x4F,
+        0x47,
+    ];
+    let nibble = |i: u32| ((code >> (4 * i)) & 0xf) as usize;
+    let digits: Vec<(usize, f32, f32)> = match w {
+        1 => vec![(nibble(1), 2.0, 2.0), (nibble(0), 2.0, 8.0)],
+        2 => vec![
+            (nibble(3), 2.0, 2.0),
+            (nibble(2), 6.0, 2.0),
+            (nibble(1), 2.0, 8.0),
+            (nibble(0), 6.0, 8.0),
+        ],
+        _ => vec![
+            (nibble(5), 2.0, 2.0),
+            (nibble(4), 6.0, 2.0),
+            (nibble(3), 10.0, 2.0),
+            (nibble(2), 2.0, 8.0),
+            (nibble(1), 6.0, 8.0),
+            (nibble(0), 10.0, 8.0),
+        ],
+    };
+    for (d, dx, dy) in digits {
+        let bits = DIGITS[d];
+        let (x, y) = (dx * sz, dy * sz);
+        let segments = [
+            (6, 0.0, 0.0, 3.0, 1.0),
+            (5, 2.0, 0.0, 1.0, 3.0),
+            (4, 2.0, 2.0, 1.0, 3.0),
+            (3, 0.0, 4.0, 3.0, 1.0),
+            (2, 0.0, 2.0, 1.0, 3.0),
+            (1, 0.0, 0.0, 1.0, 3.0),
+            (0, 0.0, 2.0, 3.0, 1.0),
+        ];
+        for (bit, sx, sy, sw, sh) in segments {
+            if bits & (1 << bit) != 0 {
+                rect(x + sx * sz, y + sy * sz, sw * sz, sh * sz);
+            }
+        }
+    }
+}

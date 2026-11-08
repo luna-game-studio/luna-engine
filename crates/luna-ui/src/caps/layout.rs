@@ -79,6 +79,7 @@ fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
         "rounds_overflow": s.rounds_overflow,
         "measure_ms": s.measure_ms,
         "arrange_ms": s.arrange_ms,
+        "shaped_paragraphs": s.shaped_paragraphs,
     }, "draw": super::draw::stats(&app.world)}))
 }
 
