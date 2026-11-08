@@ -179,3 +179,44 @@ fn an_invoke_writing_another_modules_component_needs_a_grant_and_never_writes_an
     let r = app.invoke("counter.gain.set", json!({ "gain": 3 }));
     assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
 }
+
+/// Owns `counter::Gain` and opens it to modules granted `gpu`, as the renderer does its GPU data.
+struct GpuOwner;
+
+impl Module for GpuOwner {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("counter.input", "1.0.0")
+            .contract_components(&["counter::Gain"])
+            .contract_gpu(&["counter::Gain"])
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let mut owner = Owner {
+            name: "counter.input",
+            component: "counter::Gain",
+            flags: ComponentFlags::NONE,
+        };
+        owner.load(ctx)
+    }
+}
+
+#[test]
+fn the_gpu_grant_opens_the_components_their_owner_lists_for_it() {
+    let path = install("grant_gpu", Target::Native, "");
+    let mut app = App::new();
+    app.add_module(GpuOwner).unwrap();
+    app.load_hot_module(&path).unwrap();
+    let r = app.invoke("counter.gain.set", json!({ "gain": 3 }));
+    assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
+
+    manifest(&path, "\n[grants]\ngpu = true\n");
+    let mut app = App::new();
+    app.add_module(GpuOwner).unwrap();
+    app.load_hot_module(&path).unwrap();
+    app.invoke("counter.gain.set", json!({ "gain": 3 }))
+        .unwrap();
+    let input = app.world.singleton("counter.input");
+    let id = app.world.component_id_by_name("counter::Gain").unwrap();
+    // SAFETY: the gain is a single u32.
+    let v = unsafe { (app.world.get_raw(input, id).unwrap() as *const u32).read_unaligned() };
+    assert_eq!(v, 3);
+}

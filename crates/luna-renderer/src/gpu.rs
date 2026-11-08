@@ -22,6 +22,7 @@ use crate::dynamic_meshes::{DynamicFrame, DynamicGpu, RenderDynamicMeshes, any_d
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes, perspective};
 use crate::shaders::{self, Shader, Variant};
+use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
 use crate::strands::{RenderStrands, StrandFrame, StrandGpu};
 use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
 use crate::ui::{RenderUi, UiFrame, UiGpu};
@@ -679,6 +680,9 @@ pub(crate) struct FrameStats {
     pub mesh_pool_bytes: u64,
     pub materials: u32,
     pub textures: u32,
+    /// Render-slot passes the frame recorded, and pass shaders it compiled.
+    pub slot_passes: u32,
+    pub compiled_slot_passes: u32,
 }
 
 /// The queries `render` reads cameras and lights with, kept from frame to frame.
@@ -765,6 +769,10 @@ pub(crate) struct Gpu {
     ui: Option<UiGpu>,
     /// What the last frame's `ui` pass drew; `None` when it drew nothing.
     last_ui: Option<UiFrame>,
+    /// Render-slot GPU data and pass shaders.
+    slots: Slots,
+    /// The slot passes the last frame recorded.
+    last_slots: SlotFrame,
     /// Made on the first frame.
     scene: Option<SceneQueries>,
 }
@@ -802,6 +810,7 @@ impl Gpu {
             (variants, Binder::Portable)
         };
         let pipelines = Pipelines::new(&mut device, variants)?;
+        let slots = Slots::new(&mut device)?;
         let storage = BufferUsage::STORAGE;
         // Pools grow by a copy on the GPU.
         let pool = storage | BufferUsage::COPY_SRC;
@@ -866,6 +875,8 @@ impl Gpu {
             last_dynamic: None,
             ui: None,
             last_ui: None,
+            slots,
+            last_slots: SlotFrame::default(),
             scene: None,
         })
     }
@@ -1390,6 +1401,7 @@ impl Gpu {
             self.ensure_surface(window, (width, height))?;
         }
         self.sync_assets(world)?;
+        let slots = self.slots.prepare(&mut self.device, world)?;
         let settings = world
             .find_singleton(RENDERER)
             .and_then(|e| world.get::<RenderSettings>(e))
@@ -1620,6 +1632,7 @@ impl Gpu {
             strands.clone(),
             dynamic.clone(),
             ui.clone(),
+            &slots,
         );
         let result = graph
             .compile()
@@ -1634,6 +1647,7 @@ impl Gpu {
         let commands = list.commands.len() as u32;
         self.last_commands = list.commands;
         self.read_counters_async();
+        self.slots.finish(&mut self.device, world, &slots);
         if let Some(o) = &mut self.output {
             o.written = true;
         }
@@ -1649,6 +1663,8 @@ impl Gpu {
         self.last_strands = strands;
         self.last_dynamic = dynamic;
         self.last_ui = ui;
+        let slot_passes = slots.passes();
+        self.last_slots = slots;
         self.stats = FrameStats {
             frames: self.stats.frames + 1,
             frame_ms: start.elapsed().as_secs_f32() * 1000.0,
@@ -1678,6 +1694,8 @@ impl Gpu {
             mesh_pool_bytes: self.mesh_pool_bytes(),
             materials: self.material_index.len() as u32,
             textures: self.texture_slots.len(),
+            slot_passes,
+            compiled_slot_passes: self.slots.compiled,
         };
         Ok(())
     }
@@ -1699,6 +1717,7 @@ impl Gpu {
             self.last_strands.clone(),
             self.last_dynamic.clone(),
             self.last_ui.clone(),
+            &self.last_slots,
         );
         Ok(graph.compile()?.describe())
     }
@@ -1819,6 +1838,7 @@ impl Gpu {
         strands: Option<StrandFrame>,
         dynamic: Option<DynamicFrame>,
         ui: Option<UiFrame>,
+        slots: &SlotFrame,
     ) -> RenderGraph<'static> {
         let p = self.pipelines;
         let b = &self.buffers;
@@ -1886,11 +1906,15 @@ impl Gpu {
                 usage: BufferUsage::STORAGE,
             },
         );
+        // Frame images by `FrameTarget`, for the passes of render slots.
+        let mut targets: Targets = [None; 6];
         let mut texture = |name: &str, format, usage| {
-            g.create_texture(
-                name,
-                TextureDesc::d2(format, f.width, f.height, usage | TextureUsage::SAMPLED),
-            )
+            let desc = TextureDesc::d2(format, f.width, f.height, usage | TextureUsage::SAMPLED);
+            let id = g.create_texture(name, desc);
+            if let Some(t) = FrameTarget::ALL.iter().find(|t| t.name() == name) {
+                targets[*t as usize] = Some((id, desc));
+            }
+            id
         };
         let target = TextureUsage::RENDER_TARGET;
         let storage = TextureUsage::STORAGE;
@@ -1903,7 +1927,15 @@ impl Gpu {
         // Strands draw into it after lighting.
         let hdr = texture("hdr", TextureFormat::Rgba16Float, storage | target);
         let out = output.import(&mut g);
+        targets[FrameTarget::Output as usize] = Some((out, output.desc));
         let hzb = hzb_state.import(&mut g);
+        let mut imports = Imports::default();
+        // A slot's passes may replace frame images; later passes take the current ones.
+        let mut slot = |g: &mut RenderGraph<'static>, s: Slot, t: &mut Targets| {
+            slots.add_passes(g, s, t, &mut imports);
+            FrameTarget::ALL.map(|f| t[f as usize].unwrap().0)
+        };
+        slot(&mut g, Slot::Simulate, &mut targets);
 
         g.add_pass("clear", PassKind::Transfer)
             .buffer(counters, Access::CopyDst)
@@ -2226,6 +2258,7 @@ impl Gpu {
             let gbuffer = [albedo, normal, emissive];
             dynamic.add_pass(&mut g, binder, view, materials, gbuffer, vis, depth);
         }
+        let [_, albedo, normal, emissive, ..] = slot(&mut g, Slot::AfterGbuffer, &mut targets);
 
         let debug = debug.map(|d| {
             let buffers = d.import(&mut g);
@@ -2267,9 +2300,11 @@ impl Gpu {
             }
         });
 
+        let [.., hdr, _] = slot(&mut g, Slot::AfterLighting, &mut targets);
         if let Some(strands) = strands {
             strands.add_pass(&mut g, binder, view, lights, hdr, depth);
         }
+        let [.., hdr, _] = slot(&mut g, Slot::PostProcess, &mut targets);
 
         g.add_pass("tonemap", PassKind::Render)
             .buffer(view, Access::Uniform(FS))
@@ -2299,10 +2334,12 @@ impl Gpu {
         if let Some((debug, buffers)) = debug {
             debug.add_pass(&mut g, binder, view, buffers, out, depth);
         }
+        slot(&mut g, Slot::Overlay, &mut targets);
 
         if let Some(ui) = ui {
             ui.add_pass(&mut g, binder, out);
         }
+        slot(&mut g, Slot::Ui, &mut targets);
 
         if let Some((frame, present)) = surface {
             let desc = TextureDesc::d2(

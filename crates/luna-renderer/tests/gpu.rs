@@ -1750,3 +1750,134 @@ fn a_mesh_added_where_others_were_freed_and_after_the_pools_grew_draws_the_same(
         assert_eq!(differing, 0, "{backend:?}");
     }
 }
+
+/// Spawns a pass of `kind` at `slot` running `wgsl` over `bindings`.
+fn slot_pass(app: &mut App, slot: Slot, kind: u32, wgsl: &str, bindings: &[Binding]) {
+    let world = &mut app.world;
+    let shader = spawn_shader(world, wgsl);
+    let slot = slot.symbol(world);
+    let pass = world.spawn((RenderPass {
+        slot,
+        kind,
+        shader: Some(shader),
+        ..RenderPass::default()
+    },));
+    set_pass_bindings(world, pass, bindings);
+}
+
+#[test]
+fn a_post_process_pass_changes_the_hdr_image_before_tonemapping() {
+    // Drops the red channel of every pixel; tonemapping keeps a zero channel zero.
+    const NO_RED: &str = "
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let c = textureLoad(hdr, vec2i(p.xy), 0);
+    return vec4f(0.0, c.gba);
+}";
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [-0.3, -0.4, -1.0]) else {
+            continue;
+        };
+        let before = frame(&mut app);
+        let hdr = [Binding::Target(FrameTarget::Hdr)];
+        slot_pass(
+            &mut app,
+            Slot::PostProcess,
+            RenderPass::FULLSCREEN,
+            NO_RED,
+            &hdr,
+        );
+        app.update();
+        assert_eq!(stats(&mut app)["slot_passes"], 1, "{backend:?}");
+        let after = frame(&mut app);
+        let (mut red, mut changed) = (0, 0);
+        for i in 0..SIZE * SIZE {
+            let (b, a) = (
+                before.pixel(i % SIZE, i / SIZE),
+                after.pixel(i % SIZE, i / SIZE),
+            );
+            red += (b[0] > 0) as u32;
+            if a[0] != 0 || a[1..] != b[1..] {
+                changed += 1;
+            }
+        }
+        assert!(
+            red > SIZE * SIZE / 2,
+            "{backend:?}: the scene has red to remove"
+        );
+        assert_eq!(
+            changed, 0,
+            "{backend:?}: pixels other than red ones changed"
+        );
+    }
+}
+
+#[test]
+fn a_compute_pass_in_the_simulate_slot_writes_a_buffer_read_back_frames_later() {
+    // Adds 1 to every word each frame.
+    const ADD_ONE: &str = "
+@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    if id.x < arrayLength(&data) { data[id.x] += 1u; }
+}";
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = new_app(backend, 16) else {
+            continue;
+        };
+        let world = &mut app.world;
+        let data = world.spawn((GpuBuffer {
+            size: 256,
+            usage: GpuBuffer::STORAGE,
+        },));
+        // Starts from the uploaded data blob.
+        let blob = world.register_blob(DATA_BLOB);
+        world.set_blob(data, blob, [7u8, 0, 0, 0].repeat(64));
+        let readback = world.spawn((GpuReadback {
+            source: Some(data),
+            offset: 0,
+            size: 256,
+        },));
+        let bindings = [Binding::Resource(data)];
+        slot_pass(
+            &mut app,
+            Slot::Simulate,
+            RenderPass::COMPUTE,
+            ADD_ONE,
+            &bindings,
+        );
+        let blob = app.world.register_blob(READBACK_BLOB);
+        let mut seen = vec![];
+        for _ in 0..20 {
+            app.update();
+            if let Some(bytes) = app.world.blob(readback, blob) {
+                let words: Vec<u32> = bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|w| u32::from_le_bytes(*w))
+                    .collect();
+                assert_eq!(words.len(), 64, "{backend:?}");
+                assert!(
+                    words.iter().all(|&w| w == words[0]),
+                    "{backend:?}: {words:?}"
+                );
+                seen.push(words[0]);
+            }
+        }
+        // After n frames every word holds 7 + n.
+        assert!(seen.len() > 10, "{backend:?}: {seen:?}");
+        assert!(
+            seen.iter().all(|&w| (8..=27).contains(&w)),
+            "{backend:?}: {seen:?}"
+        );
+        assert!(
+            seen.windows(2).all(|p| p[0] <= p[1]),
+            "{backend:?}: {seen:?}"
+        );
+        assert!(seen.last() > seen.first(), "{backend:?}: {seen:?}");
+    }
+}
