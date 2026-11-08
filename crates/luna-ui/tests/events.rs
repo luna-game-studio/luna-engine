@@ -96,14 +96,14 @@ fn setters_report_size_flag_changes_and_raw_writes_only_relayout() {
 
 #[test]
 fn structural_changes_made_while_handling_an_input_apply_before_the_next_input() {
-    let (mut ui, b, c) = vbox();
+    let (mut ui, _, c) = vbox();
     let mut seen = Vec::new();
     events::dispatch(ui.world(), [1, 2], |world, cmds, input| {
-        seen.push((input, tree::children(world, b).len()));
+        seen.push((input, world.contains(c)));
         if input == 1 {
-            cmds.push(move |w| tree::despawn_recursive(w, c));
-            seen.push((input, tree::children(world, b).len()));
+            cmds.despawn(c);
+            seen.push((input, world.contains(c)));
         }
     });
-    assert_eq!(seen, [(1, 1), (1, 1), (2, 0)]);
+    assert_eq!(seen, [(1, true), (1, true), (2, false)]);
 }

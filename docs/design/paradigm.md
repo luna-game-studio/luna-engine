@@ -280,6 +280,7 @@ parallel: bool, exclusive: bool
 - `Commands` in parallel chunks hand out **provisional ids** (a chunk-local index with a reserved bit) that may be stored in other records of the same buffer. When the buffers are applied in chunk order, each provisional id gets a real id, and every `entity` field in that buffer's records (components, events, entity-list blobs) is remapped through the descriptors.
 - A provisional id must not escape its buffer (written straight into a column or kept in a cache); debug builds check the entity columns a system wrote for the reserved bit.
 - Commands become recorded data (an op, ids and component bytes) instead of boxed closures, which also removes an allocation per command (AUDIT §2).
+- **As built (R11-13).** Generations stop at 2^21 − 1 and a slot is retired after its last one (`entity_bits_stay_below_2_pow_53`). `Commands` records ops (insert typed or raw, remove typed or raw, despawn, set blob, attach, detach, event) with their bytes in one buffer; `push` with a closure is gone. A provisional id is bit 63 plus the buffer-local index. `apply_all` gives every buffer's provisional ids real ids in buffer order before running any op, so the ids depend on row order and the free list, not on where the rows were cut into chunks; entity fields of inserted components (typed and raw) and of event records are remapped through their descriptors. Not built: the debug check of written entity columns for the provisional bit, and remapping inside blobs and event payloads (untyped bytes, no entity-list blob kind yet). Gate in `cost.rs`: insert+remove of a tag and spawn+despawn through serial commands cost at most 1.2x the direct calls (measured 1.17x and 1.10x on P-cores).
 
 ### 9.7 The frame loop
 
@@ -607,7 +608,7 @@ Code comments, logs and test names describe behaviour and never cite documents o
 | ABI append-only | `crates/luna-abi/tests/abi_append_only.rs` against `abi.lock.json`; `crates/luna-capi/tests/header.rs` (generated header up to date) |
 | One status table | `crates/luna-abi/tests/status.rs` (C, host and `CapError` agree); the agent-link mapping test |
 | Determinism | `crates/luna-demo/tests/determinism.rs` (snapshot hash after 600 fixed steps at 1 and 8 threads); the physics cross-thread and cross-platform tests; `clippy.toml` `disallowed-methods` (`Instant::now`, `SystemTime::now`, `HashMap::new`, `thread_rng`) in simulation crates (`luna-logic`, `luna-scene`, `luna-physics-module`, the gameplay examples) |
-| Work follows changes | `crates/luna-physics-module/tests/sync_cost.rs` thresholds (R11-05, R11-08); `crates/luna-ecs/tests/cost.rs` (R11-01, R11-07); renderer steady frame uploads 0 bytes with 10k static instances (R11-33); UI budgets (`docs/design/ui.md` §12) |
+| Work follows changes | `crates/luna-physics-module/tests/sync_cost.rs` thresholds (R11-05, R11-08); `crates/luna-ecs/tests/cost.rs` (R11-01, R11-07, R11-13); renderer steady frame uploads 0 bytes with 10k static instances (R11-33); UI budgets (`docs/design/ui.md` §12) |
 | wasm limits | `crates/luna-app/tests/hot_limits.rs`: a looping wasm module faults with `LIMIT` and the frame finishes |
 | Docs match code | every ticket updates its design document "as built"; R11-44 rereads all of them |
 

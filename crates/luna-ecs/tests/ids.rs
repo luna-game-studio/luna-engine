@@ -1,7 +1,10 @@
 //! Entity ids fit JSON numbers exactly, and ids spawned from parallel command buffers do not
 //! depend on the thread count.
 
-use luna_ecs::{ChannelDesc, Component, Entity, EventCursor, World, component};
+use luna_ecs::{
+    Access, ChannelDesc, Component, ComponentDesc, Entity, EventCursor, FieldDesc, QueryDesc,
+    ScalarKind, World, component,
+};
 
 /// Entity counts shrink under Miri but still span several chunks per table.
 fn n(full: u32) -> u32 {
@@ -119,4 +122,54 @@ fn an_event_naming_an_entity_spawned_in_the_same_parallel_buffer_names_the_real_
     for (i, e) in targets.into_iter().enumerate() {
         assert_eq!(world.get::<Pos>(e), Some(&Pos { x: -(i as f32) }));
     }
+}
+
+#[test]
+fn raw_components_naming_entities_of_the_same_parallel_buffer_name_the_real_ones() {
+    let mut world = World::new();
+    let pos = world.register::<Pos>();
+    let mut link = ComponentDesc::opaque("script::Link", 8, 8);
+    link.fields.push(FieldDesc {
+        name: "to".into(),
+        offset: 0,
+        kind: ScalarKind::Entity,
+        count: 1,
+    });
+    let link = world.register_dynamic(link).unwrap();
+    for i in 0..n(5_000) {
+        world.spawn((Pos { x: i as f32 },));
+    }
+    let mut q = world
+        .query_dynamic(QueryDesc {
+            terms: vec![Access::Read(pos)],
+            ..Default::default()
+        })
+        .unwrap();
+    q.par_for_each_chunk_with_commands(&mut world, |cmds, chunk| {
+        for _ in 0..chunk.len {
+            let a = cmds.spawn_empty();
+            let b = cmds.spawn_empty();
+            cmds.insert_raw(a, &[(link, &b.to_bits().to_ne_bytes())]);
+            cmds.insert_raw(b, &[(link, &a.to_bits().to_ne_bytes())]);
+        }
+    });
+    let to = |world: &World, e: Entity| {
+        let p = world.get_raw(e, link)?;
+        Entity::from_bits(unsafe { (p as *const u64).read() })
+    };
+    let mut linked = 0;
+    let mut q = world
+        .query_dynamic(QueryDesc {
+            terms: vec![Access::Entity, Access::Read(link)],
+            ..Default::default()
+        })
+        .unwrap();
+    let mut es = Vec::new();
+    q.for_each_chunk_raw(&mut world, |c| es.extend_from_slice(c.entities));
+    for e in es {
+        let other = to(&world, e).expect("a link names a live entity");
+        assert_eq!(to(&world, other), Some(e));
+        linked += 1;
+    }
+    assert_eq!(linked, 2 * n(5_000));
 }

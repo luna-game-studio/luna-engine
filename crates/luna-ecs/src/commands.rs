@@ -212,12 +212,21 @@ impl Commands {
     }
 
     /// Applies the buffer; all its writes take one tick.
-    pub fn apply(self, world: &mut World) {
+    pub fn apply(mut self, world: &mut World) {
         world.one_tick(|world| {
             world.flush_reserved();
             let ids = self.resolve(world);
             self.run(world, &ids);
         });
+        self.bytes.clear();
+        self.parts.clear();
+        if self
+            .alloc
+            .as_ref()
+            .is_some_and(|a| world.owns_allocator(a))
+        {
+            world.keep_spare_commands(self);
+        }
     }
 
     /// Applies buffers in order as one tick. Provisional ids of every buffer get real ids
@@ -226,7 +235,7 @@ impl Commands {
         world.one_tick(|world| {
             world.flush_reserved();
             let ids: Vec<Vec<Entity>> = buffers.iter().map(|c| c.resolve(world)).collect();
-            for (c, ids) in buffers.into_iter().zip(&ids) {
+            for (mut c, ids) in buffers.into_iter().zip(&ids) {
                 c.run(world, ids);
             }
         });
@@ -237,7 +246,8 @@ impl Commands {
         (0..self.provisional).map(|_| world.spawn_empty()).collect()
     }
 
-    fn run(mut self, world: &mut World, ids: &[Entity]) {
+    /// Applies and drains the ops.
+    fn run(&mut self, world: &mut World, ids: &[Entity]) {
         let real = |e: Entity| real_id(e, ids);
         let base = self.bytes.as_mut_ptr();
         // SAFETY (for every byte range below): ranges were written by the recording calls and
@@ -245,7 +255,7 @@ impl Commands {
         let bytes = |at: u32, len: u32| unsafe {
             std::slice::from_raw_parts(base.add(at as usize) as *const u8, len as usize)
         };
-        for op in std::mem::take(&mut self.ops) {
+        for op in self.ops.drain(..) {
             match op {
                 Op::Insert { e, at, run } => unsafe {
                     run(world, real(e), base.add(at as usize), ids)

@@ -1,8 +1,9 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::{Arc, Mutex};
 
-use crate::entity::{Entities, Location};
+use crate::entity::{Allocator, Entities, Location};
 use crate::event::Channel;
 use crate::hierarchy::{HIERARCHY, Hierarchy};
 use crate::symbol::Symbols;
@@ -37,6 +38,8 @@ pub struct World {
     channel_by_name: HashMap<String, ChannelId>,
     /// Reused by `insert` and table lookups; empty between calls.
     scratch: InsertBuf,
+    /// An applied command buffer kept for its capacity, handed out by `commands` again.
+    spare_commands: Mutex<Option<Commands>>,
 }
 
 /// Buffers `insert` reuses for a bundle's ids and value pointers.
@@ -216,6 +219,7 @@ impl World {
             symbols: Symbols::default(),
             channel_by_name: HashMap::new(),
             scratch: InsertBuf::default(),
+            spare_commands: Mutex::new(None),
         };
         w.table_for(&[]); // table 0 holds entities without components
         let id = w.register::<Hierarchy>();
@@ -420,7 +424,17 @@ impl World {
 
     /// A command buffer that can reserve entity ids, including from worker threads.
     pub fn commands(&self) -> Commands {
-        Commands::new(Some(self.entities.alloc.clone()))
+        let spare = self.spare_commands.lock().unwrap().take();
+        spare.unwrap_or_else(|| Commands::new(Some(self.entities.alloc.clone())))
+    }
+
+    pub(crate) fn owns_allocator(&self, alloc: &Arc<Allocator>) -> bool {
+        Arc::ptr_eq(alloc, &self.entities.alloc)
+    }
+
+    /// Keeps an applied, empty buffer of this World for the next `commands` call.
+    pub(crate) fn keep_spare_commands(&mut self, cmds: Commands) {
+        *self.spare_commands.get_mut().unwrap() = Some(cmds);
     }
 
     /// Turns ids reserved by command buffers into live, empty entities.
