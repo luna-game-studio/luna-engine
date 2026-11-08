@@ -1966,6 +1966,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-example-hot-ui"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+]
+
+[[package]]
 name = "luna-logic"
 version = "0.1.0"
 dependencies = [
