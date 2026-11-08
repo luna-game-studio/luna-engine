@@ -5,10 +5,10 @@ use std::ffi::c_char;
 use std::time::Duration;
 
 use luna::luna_platform::{
-    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeSurrounding, Input, Instant,
-    RgbaImage, TextPurpose, Time,
+    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeSurrounding, Instant, RgbaImage,
+    TextPurpose, Time,
 };
-use luna::{Actions, PlatformModule, Services};
+use luna::{Actions, PlatformFrame, PlatformModule, Services};
 
 use crate::*;
 
@@ -107,8 +107,9 @@ pub unsafe extern "C" fn luna_platform_add_module(app: *mut LunaApp) -> LunaStat
     })
 }
 
-/// Runs one frame `dt` seconds after the last without a window: applies simulated input,
-/// updates the input actions, advances the frame clock and runs the schedule.
+/// Runs one frame `dt` seconds after the last without a window: hands the advanced frame clock to
+/// `luna.platform`, which applies simulated input and updates the input actions, and runs the
+/// schedule.
 ///
 /// # Safety
 /// `app` must be a live App.
@@ -119,8 +120,6 @@ pub unsafe extern "C" fn luna_platform_step(app: *mut LunaApp, dt: f32) -> LunaS
         if !(dt.is_finite() && dt >= 0.0) {
             return err(LUNA_ERR_INVALID, "`dt` must be a non-negative number");
         }
-        let mut input = app.world.resource::<Input>().cloned().unwrap_or_default();
-        input.end_frame();
         let mut time = app
             .world
             .resource::<Time>()
@@ -129,7 +128,7 @@ pub unsafe extern "C" fn luna_platform_step(app: *mut LunaApp, dt: f32) -> LunaS
         time.delta = Duration::from_secs_f32(dt);
         time.elapsed += time.delta;
         time.frame += 1;
-        luna::step(app, &mut input, &time);
+        luna::step(app, PlatformFrame { input: None, time });
         Ok(())
     })
 }

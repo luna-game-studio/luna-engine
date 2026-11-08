@@ -1,9 +1,14 @@
+//! The `luna.platform` module: publishes the frame the runner hands over (input, time, window)
+//! as World data in `First`, and exposes the platform layer as capabilities.
+
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 
 use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest,
 };
+use luna_ecs::{Component, Stage, World};
 use luna_platform::{
     Action, Actions, Cursor, CursorImage, CursorShape, Ime, ImeArea, ImeRequest, ImeSurrounding,
     Input, InputEvent, RgbaImage, Services, TextPurpose, Time,
@@ -11,12 +16,37 @@ use luna_platform::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::{AppExit, MainWindow};
+/// The module's name and the name of its singleton entity.
+pub const PLATFORM: &str = "luna.platform";
 
 /// Exposes the platform layer (window, frame timing, input, input actions, clipboard, cursor,
 /// IME, virtual keyboard, simulated input and file drops, opening URIs, exit) as agent
-/// capabilities.
+/// capabilities, and publishes each frame the runner hands over.
 pub struct PlatformModule;
+
+/// Insert this resource to stop the platform loop after the current frame.
+pub struct AppExit;
+
+/// The window the App renders to, published as a World resource.
+pub struct MainWindow(pub Arc<luna_platform::Window>);
+
+/// What the runner hands to `luna.platform` before each update. The module's `First` system
+/// takes it, applies simulated input, updates the input actions and publishes `Input` and `Time`.
+pub struct PlatformFrame {
+    /// The platform's input this frame; `None` (no window) carries the last frame's input over.
+    pub input: Option<Input>,
+    pub time: Time,
+}
+
+luna_ecs::component! {
+    /// The main window on the `luna.platform` singleton: logical size and scale factor
+    /// (physical pixels per logical one). Absent while the App runs headless.
+    pub struct Window {
+        pub width: f32,
+        pub height: f32,
+        pub scale: f32,
+    }
+}
 
 /// The main window's title as last set, kept while headless too.
 struct WindowTitle(String);
@@ -26,13 +56,58 @@ const RECENT_INPUT: usize = 64;
 
 /// The last input events across frames, oldest first.
 #[derive(Default)]
-pub(crate) struct RecentInput(VecDeque<InputEvent>);
+struct RecentInput(VecDeque<InputEvent>);
 
 impl RecentInput {
-    pub(crate) fn record(&mut self, events: &[InputEvent]) {
+    fn record(&mut self, events: &[InputEvent]) {
         self.0.extend(events.iter().cloned());
         let excess = self.0.len().saturating_sub(RECENT_INPUT);
         self.0.drain(..excess);
+    }
+}
+
+/// Publishes the handed frame; without one it does nothing.
+fn ingest(world: &mut World) {
+    let Some(frame) = world.remove_resource::<PlatformFrame>() else {
+        return;
+    };
+    let mut input = frame.input.unwrap_or_else(|| {
+        let mut last = world.remove_resource::<Input>().unwrap_or_default();
+        last.end_frame();
+        last
+    });
+    if let Some(services) = world.resource::<Services>() {
+        for event in services.take_input() {
+            input.apply(event);
+        }
+    }
+    if let Some(actions) = world.resource_mut::<Actions>() {
+        actions.update(&input);
+    }
+    if let Some(recent) = world.resource_mut::<RecentInput>() {
+        recent.record(&input.events);
+    }
+    world.insert_resource(input);
+    let time = frame.time;
+    world.insert_resource(time);
+    let core = world.singleton(luna_app::CORE);
+    let clock = luna_ecs::Time {
+        delta: time.delta.as_secs_f64(),
+        elapsed: time.elapsed.as_secs_f64(),
+        frame: time.frame,
+    };
+    world.insert(core, (clock,));
+    if let Some(MainWindow(win)) = world.resource::<MainWindow>() {
+        let (size, scale) = (win.inner_size(), win.scale_factor() as f32);
+        let window = Window {
+            width: size.width as f32 / scale,
+            height: size.height as f32 / scale,
+            scale,
+        };
+        let platform = world.singleton(PLATFORM);
+        if world.get::<Window>(platform) != Some(&window) {
+            world.insert(platform, (window,));
+        }
     }
 }
 
@@ -415,7 +490,8 @@ fn purpose_names() -> Vec<Value> {
 
 impl Module for PlatformModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("luna.platform", env!("CARGO_PKG_VERSION"))
+        ModuleManifest::new(PLATFORM, env!("CARGO_PKG_VERSION"))
+            .contract_components(&[Window::NAME])
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -432,6 +508,8 @@ impl Module for PlatformModule {
         if ctx.world().resource::<RecentInput>().is_none() {
             ctx.world().insert_resource(RecentInput::default());
         }
+        ctx.world().register::<Window>();
+        ctx.add_system(Stage::First, "luna.platform.ingest", ingest);
         ctx.capability(
             CapabilityDesc {
                 title: "Platform info".into(),

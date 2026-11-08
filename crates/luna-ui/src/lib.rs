@@ -29,6 +29,7 @@ use std::collections::HashMap;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{Component, Entity, QueryState, Stage, World};
+use luna_platform_module::Window;
 
 pub use components::*;
 pub use events::UiEvent;
@@ -104,6 +105,7 @@ impl Module for UiModule {
         init(ctx.world());
         let cache = layout::Cache::new(ctx.world());
         ctx.world().insert_resource(cache);
+        ctx.add_system(Stage::PreUpdate, "luna.ui.screen", screen_from_window);
         ctx.add_system(Stage::PostUpdate, "luna.ui.layout", layout::layout_now);
         ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", events::flush);
         let mut draw = draw::Draw::new(ctx.world());
@@ -177,6 +179,23 @@ pub fn screen_root(world: &mut World) -> Option<Entity> {
         .into_iter()
         .find(|(_, r)| r.kind == ROOT_SCREEN)
         .map(|(e, _)| e)
+}
+
+/// Sizes the screen roots from the `Window` singleton of `luna.platform`; headless (no window)
+/// they keep the size last set.
+fn screen_from_window(world: &mut World) {
+    let platform = luna_platform_module::PLATFORM;
+    let window = world
+        .find_singleton(platform)
+        .and_then(|e| world.get::<Window>(e));
+    if let Some(&Window {
+        width,
+        height,
+        scale,
+    }) = window
+    {
+        set_screen_size(world, [width, height], scale);
+    }
 }
 
 /// Sets the logical size and scale of every screen root.

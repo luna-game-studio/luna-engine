@@ -13,6 +13,7 @@ vulkan = ["luna-renderer/vulkan"]
 luna-ecs = { path = "../luna-ecs" }
 luna-app = { path = "../luna-app" }
 luna-renderer = { path = "../luna-renderer" }
+luna-platform-module = { path = "../luna-platform-module" }
 luna-text = { path = "../luna-text" }
 serde_json = "1"
 log = "0.4"

@@ -6,7 +6,7 @@ use glam::{Quat, Vec3};
 use luna::luna_platform::Instant;
 use luna::luna_renderer::{Backend, Camera, RendererConfig, Target};
 use luna::luna_scene::Transform;
-use luna::{App, Input, KeyCode, MouseButton, Time, step};
+use luna::{App, Input, KeyCode, MouseButton, PlatformFrame, Time};
 use serde_json::json;
 
 fn demo() -> App {
@@ -18,6 +18,12 @@ fn demo() -> App {
         backend: Backend::Null,
         ..RendererConfig::default()
     })
+}
+
+/// Runs one frame with `input`, as the platform loop hands it over.
+fn step(app: &mut App, input: &Input, time: &Time) -> bool {
+    let input = Some(input.clone());
+    luna::step(app, PlatformFrame { input, time: *time })
 }
 
 /// A frame clock whose last frame took `secs`.
@@ -55,7 +61,7 @@ fn translation(t: &Transform) -> Vec3 {
 #[test]
 fn the_scene_has_spheres_a_ground_and_lights_in_view() {
     let mut app = demo();
-    step(&mut app, &mut Input::default(), &time(0.016));
+    step(&mut app, &Input::default(), &time(0.016));
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["error"], json!(null));
     assert_eq!(
@@ -95,12 +101,12 @@ fn translation_of(app: &App, entity: u64) -> Vec3 {
 #[test]
 fn every_scene_object_is_a_physics_body_and_the_thrown_balls_move() {
     let mut app = demo();
-    step(&mut app, &mut Input::default(), &time(0.016));
+    step(&mut app, &Input::default(), &time(0.016));
     let stats = app.invoke("physics.stats", json!({})).unwrap();
     assert_eq!(stats["bodies"], 56);
     let before = stats["steps"].as_u64().unwrap();
     for _ in 0..30 {
-        step(&mut app, &mut Input::default(), &time(1.0 / 60.0));
+        step(&mut app, &Input::default(), &time(1.0 / 60.0));
     }
     let after = app.invoke("physics.stats", json!({})).unwrap();
     assert!(after["steps"].as_u64().unwrap() >= before + 29, "{after}");
@@ -113,7 +119,7 @@ fn every_scene_object_is_a_physics_body_and_the_thrown_balls_move() {
 #[test]
 fn a_box_dropped_through_physics_create_body_is_drawn_and_lands() {
     let mut app = demo();
-    step(&mut app, &mut Input::default(), &time(0.016));
+    step(&mut app, &Input::default(), &time(0.016));
     let created = app
         .invoke(
             "physics.create_body",
@@ -122,7 +128,7 @@ fn a_box_dropped_through_physics_create_body_is_drawn_and_lands() {
         .unwrap();
     let e = created["entity"].as_u64().unwrap();
     for _ in 0..120 {
-        step(&mut app, &mut Input::default(), &time(1.0 / 60.0));
+        step(&mut app, &Input::default(), &time(1.0 / 60.0));
     }
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["instances"], 57, "the new box is drawn");
@@ -144,7 +150,7 @@ fn the_demo_systems_live_in_the_demo_scene_module_which_keeps_the_module_contrac
     let scene = app.module("demo.scene").unwrap();
     assert_eq!(scene.systems, ["demo.scene.fly_camera", "demo.scene.draw"]);
     let instances = |app: &mut App| {
-        step(app, &mut Input::default(), &time(0.016));
+        step(app, &Input::default(), &time(0.016));
         app.invoke("render.stats", json!({})).unwrap()["instances"].clone()
     };
     let before = instances(&mut app);
@@ -159,7 +165,7 @@ fn the_demo_systems_live_in_the_demo_scene_module_which_keeps_the_module_contrac
 #[test]
 fn the_platform_capabilities_are_available() {
     let mut app = demo();
-    step(&mut app, &mut Input::default(), &time(0.016));
+    step(&mut app, &Input::default(), &time(0.016));
     let info = app.invoke("platform.info", json!({})).unwrap();
     assert_eq!(info["frame"], 1);
 }
@@ -170,7 +176,7 @@ fn holding_w_flies_forward_and_d_strafes_right() {
     let before = camera(&mut app);
     let mut input = Input::default();
     input.keys.press(KeyCode::KeyW);
-    step(&mut app, &mut input, &time(0.5));
+    step(&mut app, &input, &time(0.5));
     let after = camera(&mut app);
     let moved = translation(&after) - translation(&before);
     assert!(moved.length() > 1.0, "moved {moved}");
@@ -178,7 +184,7 @@ fn holding_w_flies_forward_and_d_strafes_right() {
 
     let mut input = Input::default();
     input.keys.press(KeyCode::KeyD);
-    step(&mut app, &mut input, &time(0.5));
+    step(&mut app, &input, &time(0.5));
     let strafed = translation(&camera(&mut app)) - translation(&after);
     let right = forward(&after).cross(up(&after)).normalize();
     assert!(strafed.normalize().dot(right) > 0.999);
@@ -191,9 +197,9 @@ fn dragging_the_mouse_right_turns_the_view_right() {
     let mut input = Input::default();
     input.mouse_buttons.press(MouseButton::Left);
     input.cursor = Some((100.0, 100.0));
-    step(&mut app, &mut input, &time(0.016));
+    step(&mut app, &input, &time(0.016));
     input.cursor = Some((140.0, 100.0));
-    step(&mut app, &mut input, &time(0.016));
+    step(&mut app, &input, &time(0.016));
     let after = camera(&mut app);
     assert_eq!(after.translation, before.translation);
     let right = forward(&before).cross(Vec3::Y).normalize();
@@ -208,9 +214,9 @@ fn moving_the_cursor_without_a_button_held_does_not_turn() {
         cursor: Some((100.0, 100.0)),
         ..Input::default()
     };
-    step(&mut app, &mut input, &time(0.016));
+    step(&mut app, &input, &time(0.016));
     input.cursor = Some((300.0, 250.0));
-    step(&mut app, &mut input, &time(0.016));
+    step(&mut app, &input, &time(0.016));
     assert_eq!(camera(&mut app).rotation, before.rotation);
 }
 
@@ -220,9 +226,9 @@ fn dragging_far_up_stops_short_of_looking_straight_up() {
     let mut input = Input::default();
     input.mouse_buttons.press(MouseButton::Right);
     input.cursor = Some((100.0, 5000.0));
-    step(&mut app, &mut input, &time(0.016));
+    step(&mut app, &input, &time(0.016));
     input.cursor = Some((100.0, 0.0));
-    step(&mut app, &mut input, &time(0.016));
+    step(&mut app, &input, &time(0.016));
     let after = camera(&mut app);
     assert!(forward(&after).y > 0.9, "looking up");
     assert!(up(&after).y > 0.0, "the view did not flip over");
@@ -232,11 +238,11 @@ fn dragging_far_up_stops_short_of_looking_straight_up() {
 fn scrolling_the_wheel_moves_along_the_view() {
     let mut app = demo();
     let before = camera(&mut app);
-    let mut input = Input {
+    let input = Input {
         wheel: (0.0, 2.0),
         ..Input::default()
     };
-    step(&mut app, &mut input, &time(0.016));
+    step(&mut app, &input, &time(0.016));
     let moved = translation(&camera(&mut app)) - translation(&before);
     assert!(moved.length() > 0.5);
     assert!(moved.normalize().dot(forward(&before)) > 0.999);
@@ -266,10 +272,10 @@ fn build_advanced_scene(app: &mut App) -> std::collections::BTreeMap<String, u64
 #[test]
 fn the_advanced_scene_draws_chain_character_soft_bodies_car_ragdoll_and_hair() {
     let mut app = demo();
-    step(&mut app, &mut Input::default(), &time(0.016));
+    step(&mut app, &Input::default(), &time(0.016));
     let named = build_advanced_scene(&mut app);
     for _ in 0..60 {
-        step(&mut app, &mut Input::default(), &time(1.0 / 60.0));
+        step(&mut app, &Input::default(), &time(1.0 / 60.0));
     }
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["error"], json!(null));

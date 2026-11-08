@@ -4,7 +4,7 @@ Resolves the map tickets "Cross-platform API", "UI U0: platform services" and "U
 
 > **Paradigm (R11).** Under `docs/design/paradigm.md` `luna.platform` moves into its own module crate, input becomes singleton components and an event channel, actions become entities, services an API table, and the frame loop runs inside the schedule (§9.7, §16.5). Tickets R11-23, 27.
 
-Engine and game code reach the OS or browser only through `luna-platform`. The crate builds for native and `wasm32-unknown-unknown` with the same public API. It does not depend on `luna-ecs`. The `luna` facade connects it to an App: `luna::run` drives the loop and `luna::step` inserts `Input` and `Time` as World resources each frame; `luna::PlatformModule` (`luna.platform`) exposes the platform as capabilities.
+Engine and game code reach the OS or browser only through `luna-platform`. The crate builds for native and `wasm32-unknown-unknown` with the same public API. It does not depend on `luna-ecs`. The `luna-platform-module` crate connects it to an App: its `PlatformModule` (`luna.platform`) publishes each frame's `Input`, `Time` and window as World data and exposes the platform as capabilities. The `luna` facade only drives the loop: `luna::run` opens the window and `luna::step` hands each frame to the module, then runs `App::update`.
 
 ## Dependencies
 
@@ -53,7 +53,7 @@ pub fn run(app: impl PlatformApp) -> Result<(), PlatformError>;
 - `canvas() -> Option<HtmlCanvasElement>` on wasm32 only, for code that needs the element itself.
 - `input() -> &Input`, `time() -> &Time`, `exit()`.
 
-- `input_mut() -> &mut Input` (what `luna::step` hands its frame) and `services() -> &Services`.
+- `input_mut() -> &mut Input` and `services() -> &Services`.
 
 Re-exports, so engine and game code never name winit for the common cases: `KeyCode`, `Key`, `NamedKey`, `MouseButton`, `TouchPhase`, `WindowEvent`, `Window`, `WindowAttributes`, `raw_window_handle`, `log`, `Instant`, and `winit` itself for the rest.
 
@@ -78,7 +78,7 @@ Re-exports, so engine and game code never name winit for the common cases: `KeyC
 
 ## Input actions
 
-`Actions` holds named `Action { bindings: Vec<Binding>, deadzone }` (deadzone default `DEFAULT_DEADZONE` 0.2) and their per-frame `ActionState { pressed, just_pressed, just_released, strength }`. `luna::step` calls `update(&input)` every frame on the `Actions` World resource.
+`Actions` holds named `Action { bindings: Vec<Binding>, deadzone }` (deadzone default `DEFAULT_DEADZONE` 0.2) and their per-frame `ActionState { pressed, just_pressed, just_released, strength }`. The `First` system of `luna.platform` calls `update(&input)` every frame on the `Actions` World resource.
 
 - `Binding` is written as text, parsed with `FromStr` and read and written by serde in the same form: `cmd+shift+z` (a logical key; modifiers `shift`, `ctrl`, `alt`, `meta`, `cmd` = Command Modifier; letters case-insensitive), `code:KeyW` (a physical key, also with modifiers), `mouse:Left` (`Right`, `Middle`, `Back`, `Forward` or a number), `pad:south` (a gamepad button, snake case), `pad:left_x-` / `pad:trigger_left+` (an axis direction). An action is JSON `{"bindings": ["Space", "pad:south"], "deadzone": 0.5}`, so maps load from files or agents and override one action at a time (`set`, `remove`, `get`, `iter`).
 - State from held input: a key binding is held while its key is held with at least its modifiers (extra modifiers allowed, as in Godot's `Input`: Ctrl+Shift+Z presses `ui_undo` and `ui_redo`); a mouse or gamepad button binding while the button is held (on any gamepad); an axis binding while the axis is at least `deadzone` in its direction on any gamepad, with strength `(|v| - deadzone) / (1 - deadzone)` (1 when the deadzone is 1; Godot's case: 0.8 with deadzone 0.5 is 0.6). Keys and buttons have strength 1; the action takes the largest. `just_pressed` / `just_released` follow `Buttons`' rules, so a tap inside one frame reports both.
@@ -132,7 +132,9 @@ winit's web backend has no IME, composition, `input` or clipboard handling, and 
 
 ## Capabilities
 
-`luna::PlatformModule` registers as `luna.platform`. Loading it inserts in-memory `Services` and `Actions::ui()` when the World has none, so every capability works headless. `luna::step(app, &mut input, time)` drains the `Services` queue into `input`, updates `Actions`, then publishes `Input` and `Time`; with a window the platform loop drains the queue first. Agents drive a UI with `platform.input.simulate` (keys, text, IME compositions, pointer, touch, gamepad), read the result with `platform.input` / `platform.ime.get` and rebind with `platform.actions.set`.
+`luna_platform_module::PlatformModule` (re-exported as `luna::PlatformModule`) registers as `luna.platform`. Loading it inserts in-memory `Services` and `Actions::ui()` when the World has none, so every capability works headless. Agents drive a UI with `platform.input.simulate` (keys, text, IME compositions, pointer, touch, gamepad), read the result with `platform.input` / `platform.ime.get` and rebind with `platform.actions.set`.
+
+**The frame (as built, R11-23).** The runner hands the module a `PlatformFrame { input: Option<Input>, time }` resource before each `App::update` (`luna::step(app, frame)`; `luna::run` passes the platform's input, `luna_platform_step` passes `None`, which carries the last frame's input over after `end_frame`). The exclusive `First` system `luna.platform.ingest` takes it, drains the `Services` queue into the input (with a window the platform loop drained it already), updates `Actions`, records the recent events, publishes `Input` and `Time` as resources, writes `luna-ecs::Time` on `luna.core` (which drives the `Fixed` steps) and, while a `MainWindow` resource exists, the singleton component `luna-platform-module::Window { width, height, scale }` (logical size, scale factor) on `luna.platform`, written only when it changed. Without a handed frame the system does nothing; disabled, the module publishes nothing, and the frame resource is replaced by the next one. `AppExit`, `MainWindow` and `PlatformFrame` live in the module crate; the facade re-exports them. Not built yet: input singletons, the `InputEvent` channel and action entities (R11-27), services as an API table.
 
 | Id | Effects | Args | Returns |
 |---|---|---|---|
@@ -154,7 +156,7 @@ winit's web backend has no IME, composition, `input` or clipboard handling, and 
 | `platform.set_title` | mutating | `title` | `title` |
 | `platform.exit` | destructive | — | `exiting`; inserts `AppExit`, the loop stops after the frame |
 
-The C API (`docs/design/c-api.md`) has the same services as functions: `luna_platform_add_module`, `luna_platform_step(app, dt)` (a frame without a window: queued input, actions, clock, schedule), `luna_clipboard_get` / `luna_clipboard_set` (`primary` 0 or 1), `luna_cursor_set_shape` (`LUNA_CURSOR_*` in Godot's order) / `luna_cursor_set_image`, `luna_ime_enable(purpose, const LunaRect*)` / `luna_ime_update` / `luna_ime_disable`, `luna_virtual_keyboard_show(purpose)` / `luna_virtual_keyboard_hide` (`LUNA_TEXT_PURPOSE_*`), `luna_input_simulate` (the `platform.input.simulate` JSON), `luna_actions_set` (the `platform.actions.set` JSON) and `luna_action_state` (→ `LunaActionState`); U0b adds `luna_ime_set_surrounding(text, len, cursor, anchor)` (fails while the IME is off), `luna_clipboard_get_image(out, &width, &height)` (0 x 0 without a picture) / `luna_clipboard_set_image(rgba, width, height)`, `luna_cursor_set_shape_image(shape, rgba or null, width, height, hotspot)`, `luna_open_uri` and `luna_dropped_file_read(path)` (`LUNA_ERR_NOT_FOUND` when unknown). Gestures and drops are simulated through `luna_input_simulate`.
+The C API (`docs/design/c-api.md`) has the same services as functions: `luna_platform_add_module`, `luna_platform_step(app, dt)` (a frame without a window: hands `luna.platform` the advanced clock and no input, then runs the schedule), `luna_clipboard_get` / `luna_clipboard_set` (`primary` 0 or 1), `luna_cursor_set_shape` (`LUNA_CURSOR_*` in Godot's order) / `luna_cursor_set_image`, `luna_ime_enable(purpose, const LunaRect*)` / `luna_ime_update` / `luna_ime_disable`, `luna_virtual_keyboard_show(purpose)` / `luna_virtual_keyboard_hide` (`LUNA_TEXT_PURPOSE_*`), `luna_input_simulate` (the `platform.input.simulate` JSON), `luna_actions_set` (the `platform.actions.set` JSON) and `luna_action_state` (→ `LunaActionState`); U0b adds `luna_ime_set_surrounding(text, len, cursor, anchor)` (fails while the IME is off), `luna_clipboard_get_image(out, &width, &height)` (0 x 0 without a picture) / `luna_clipboard_set_image(rgba, width, height)`, `luna_cursor_set_shape_image(shape, rgba or null, width, height, hotspot)`, `luna_open_uri` and `luna_dropped_file_read(path)` (`LUNA_ERR_NOT_FOUND` when unknown). Gestures and drops are simulated through `luna_input_simulate`.
 
 ## Asset IO
 

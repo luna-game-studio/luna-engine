@@ -1877,11 +1877,10 @@ dependencies = [
  "luna-ecs",
  "luna-logic",
  "luna-platform",
+ "luna-platform-module",
  "luna-renderer",
  "luna-scene",
  "luna-ui",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2052,6 +2051,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-platform-module"
+version = "0.1.0"
+dependencies = [
+ "luna-app",
+ "luna-ecs",
+ "luna-platform",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "luna-render-graph"
 version = "0.1.0"
 dependencies = [
@@ -2141,6 +2151,7 @@ dependencies = [
  "log",
  "luna-app",
  "luna-ecs",
+ "luna-platform-module",
  "luna-renderer",
  "luna-rhi",
  "luna-text",

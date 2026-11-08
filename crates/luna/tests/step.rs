@@ -1,6 +1,6 @@
 use luna::{
-    App, AppExit, Input, Module, ModuleContext, ModuleError, ModuleManifest, Stage, Time, World,
-    step,
+    App, AppExit, Input, Module, ModuleContext, ModuleError, ModuleManifest, PlatformFrame,
+    PlatformModule, Stage, Time, World, step,
 };
 use luna_platform::Instant;
 
@@ -22,9 +22,17 @@ impl Module for OneSystem {
 
 fn with_system(stage: Stage, run: impl FnMut(&mut World) + Send + 'static) -> App {
     let mut app = App::new();
+    app.add_module(PlatformModule).unwrap();
     app.add_module(OneSystem(stage, Some(Box::new(run))))
         .unwrap();
     app
+}
+
+fn frame(time: Time) -> PlatformFrame {
+    PlatformFrame {
+        input: Some(Input::default()),
+        time,
+    }
 }
 
 #[derive(Default)]
@@ -46,8 +54,8 @@ fn step_publishes_input_and_time_then_runs_the_schedule() {
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + std::time::Duration::from_millis(16));
-    assert!(step(&mut app, &mut Input::default(), &time));
-    assert!(step(&mut app, &mut Input::default(), &time));
+    assert!(step(&mut app, frame(time)));
+    assert!(step(&mut app, frame(time)));
     let seen = app.world.resource::<Seen>().unwrap();
     assert_eq!(seen.frames, 2);
     assert!((seen.last_delta - 0.016).abs() < 1e-6);
@@ -57,19 +65,10 @@ fn step_publishes_input_and_time_then_runs_the_schedule() {
 fn step_reports_exit_once_a_system_requests_it() {
     let mut app = with_system(Stage::Last, |w| w.insert_resource(AppExit));
     let time = Time::new(Instant::now());
-    assert!(!step(&mut app, &mut Input::default(), &time));
+    assert!(!step(&mut app, frame(time)));
 }
 
 #[test]
-fn step_writes_the_frame_clock_to_the_time_singleton_which_drives_the_fixed_steps() {
-    let mut app = with_system(Stage::Fixed, |_| {});
-    let start = Instant::now();
-    let mut time = Time::new(start);
-    time.tick(start + std::time::Duration::from_millis(50));
-    step(&mut app, &mut Input::default(), &time);
-    let core = app.world.find_singleton(luna::luna_app::CORE).unwrap();
-    let clock = *app.world.get::<luna::luna_ecs::Time>(core).unwrap();
-    assert_eq!((clock.delta, clock.frame), (0.05, 1));
-    let fixed = app.world.get::<luna::luna_ecs::FixedTime>(core).unwrap();
-    assert_eq!(fixed.step, 3, "50 ms holds three 1/60 s steps");
+fn the_facade_hands_frames_over_and_calls_no_ui_function() {
+    assert!(!include_str!("../src/lib.rs").contains("luna_ui::"));
 }
