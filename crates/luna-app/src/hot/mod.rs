@@ -447,11 +447,12 @@ fn parse_query(world: &World, v: &Value) -> Result<QueryDesc, String> {
     })
 }
 
-/// The `SystemDesc` of `register_system`'s JSON: `{name, stage, labels, before, after, terms,
+/// The `SystemDesc` of a system declared as JSON (a hot module's `register_system`, C's
+/// `luna_system_register`): `{name, stage, labels, before, after, terms,
 /// with, without, changed, reads, writes, blob_reads, blob_writes, sends, reads_events,
 /// parallel}`, with components, blobs and channels (by record name) named. Blob names are
 /// registered if new.
-fn parse_system(world: &mut World, v: &Value) -> Result<SystemDesc, String> {
+pub fn parse_system(world: &mut World, v: &Value) -> Result<SystemDesc, String> {
     let name = v
         .get("name")
         .and_then(Value::as_str)

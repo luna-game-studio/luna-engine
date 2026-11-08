@@ -5,11 +5,14 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use luna_app::reflect;
 use luna_ecs::{
-    Access, Commands, ComponentDesc, ComponentId, Entity, QueryDesc, QueryState, RawChunk, Stage,
+    Access, Commands, ComponentDesc, ComponentFlags, ComponentId, Entity, QueryDesc, QueryState, RawChunk, Stage,
     SystemDesc, World,
 };
 
-use crate::module::{Reg, SystemReg, UserData, add_registration, next_system_id, remove_system};
+use crate::module::{
+    Reg, SystemReg, UserData, add_registration, created_by_c, next_system_id, note_created,
+    remove_system,
+};
 use crate::*;
 
 pub const LUNA_ACCESS_ENTITY: u32 = 0;
@@ -64,6 +67,34 @@ pub struct LunaChunk {
 pub struct LunaCommands<'a> {
     cmds: &'a mut Commands,
     sizes: &'a [u32],
+    /// Per component id: whether these commands may insert or remove it.
+    writable: &'a [bool],
+}
+
+impl LunaCommands<'_> {
+    fn check(&self, ids: &[u32]) -> Res {
+        for &id in ids {
+            match self.writable.get(id as usize) {
+                Some(true) => {}
+                Some(false) => {
+                    return err(
+                        LUNA_ERR_DENIED,
+                        format!(
+                            "component {id} is not writable here: the system does not declare it, \
+                             or it is an output or managed component"
+                        ),
+                    );
+                }
+                None => {
+                    return err(
+                        LUNA_ERR_NOT_FOUND,
+                        format!("component id {id} is not registered"),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A query created by `luna_query_create`; it remembers its last run for `changed` filters.
@@ -146,6 +177,38 @@ fn desc(world: &World, id: u32) -> Res<&ComponentDesc> {
     )
 }
 
+/// Why C may not write component `id`: managed components change only through the World's own
+/// edits, outputs only through their owner (C owns the ones `luna_component_register` created).
+pub(crate) fn write_denied(world: &World, id: ComponentId) -> Option<String> {
+    let d = world.component_desc(id)?;
+    let output = d.flags.contains(ComponentFlags::OUTPUT) && !created_by_c(world, id);
+    (output || d.flags.contains(ComponentFlags::MANAGED)).then(|| {
+        format!(
+            "`{}`, which is written by its owner only (an output or managed component)",
+            d.name
+        )
+    })
+}
+
+fn check_write(world: &World, id: ComponentId) -> Res {
+    match write_denied(world, id) {
+        Some(why) => err(LUNA_ERR_DENIED, format!("C may not write {why}")),
+        None => Ok(()),
+    }
+}
+
+/// Per component id: whether chunk commands may write it, which for a declared system is what
+/// it declares.
+fn writable(world: &World, declared: Option<&[ComponentId]>) -> Vec<bool> {
+    world
+        .components()
+        .map(|(id, _)| match declared {
+            Some(d) => d.contains(&id),
+            None => write_denied(world, id).is_none(),
+        })
+        .collect()
+}
+
 fn sizes(world: &World) -> Vec<u32> {
     world.components().map(|(_, d)| d.size).collect()
 }
@@ -195,9 +258,10 @@ pub(crate) fn run_chunks(
     cb: ChunkFn,
     user: UserData,
     parallel: bool,
-    _declared: Option<&[ComponentId]>,
+    declared: Option<&[ComponentId]>,
 ) -> LunaStatus {
     let sizes = sizes(world);
+    let writable = writable(world, declared);
     let status = AtomicI32::new(LUNA_OK);
     let call = |cmds: &mut Commands, c: RawChunk<'_>| {
         if status.load(Ordering::Relaxed) != LUNA_OK {
@@ -212,6 +276,7 @@ pub(crate) fn run_chunks(
         let mut lc = LunaCommands {
             cmds,
             sizes: &sizes,
+            writable: &writable,
         };
         // SAFETY: chunk and commands outlive the call; the query validated the column access.
         let s = unsafe { cb(user.ptr(), &chunk, &mut lc) };
@@ -246,7 +311,11 @@ pub unsafe extern "C" fn luna_component_register(
         let app = self::app(app)?;
         let desc = reflect::parse_descriptor(&json_arg(json, len, "json")?)
             .or_else(|e| err(LUNA_ERR_INVALID, e.0))?;
+        let new = app.world.component_id_by_name(&desc.name).is_none();
         let id = app.world.register_dynamic(desc)?;
+        if new {
+            note_created(app, id);
+        }
         put(out_id, id.0, "out_id")
     })
 }
@@ -305,6 +374,9 @@ pub unsafe extern "C" fn luna_entity_spawn(
         let ids = slice(ids, count, "ids")?;
         let sizes = sizes(world);
         let parts = split(&sizes, ids, bytes(data, data_len, "data")?)?;
+        for (id, _) in &parts {
+            check_write(world, *id)?;
+        }
         let out = non_null(out_entity, "out_entity")?;
         *out = world.spawn_raw(&parts)?.to_bits();
         Ok(())
@@ -377,6 +449,7 @@ pub unsafe extern "C" fn luna_entity_insert(
         let world = &mut self::app(app)?.world;
         let e = live(world, entity)?;
         desc(world, component)?;
+        check_write(world, ComponentId(component))?;
         world.insert_raw(e, &[(ComponentId(component), bytes(data, len, "data")?)])?;
         Ok(())
     })
@@ -395,6 +468,8 @@ pub unsafe extern "C" fn luna_entity_remove(
     guard(|| {
         let world = &mut self::app(app)?.world;
         let e = live(world, entity)?;
+        desc(world, component)?;
+        check_write(world, ComponentId(component))?;
         if !world.remove_raw(e, ComponentId(component)) {
             return err(
                 LUNA_ERR_NOT_FOUND,
@@ -475,6 +550,7 @@ pub unsafe extern "C" fn luna_entity_set_json(
         let value = json_arg(json, len, "json")?;
         let e = live(world, entity)?;
         let d = desc(world, component)?;
+        check_write(world, ComponentId(component))?;
         let mut b = match get_bytes(world, entity, component) {
             Ok(b) => b.to_vec(),
             Err(_) => vec![0; d.size as usize],
@@ -629,6 +705,56 @@ pub unsafe extern "C" fn luna_system_add(
     })
 }
 
+/// Adds a declared system to the open C module. `desc` is the declaration as JSON, the same as
+/// hot modules register: `{name, stage, labels, before, after, terms: [{access: "entity" |
+/// "read" | "write" | "write_marked", component}], with, without, changed, reads, writes,
+/// blob_reads, blob_writes, sends, reads_events, parallel}`, every key but `name` optional
+/// (`stage` is a stage name such as `update` or `fixed`, by default `update`); components,
+/// blobs and channels (by record name) are named. Each update it runs `callback` over the chunks
+/// the query matches; their commands may write only the declared components. A non-zero
+/// callback status faults the module. Writes an id for `luna_system_remove` to `out_id`.
+///
+/// # Safety
+/// `app` must be a live App; `desc` must point to `desc_len` bytes; `callback` must stay
+/// callable with `user_data` while the system exists (from worker threads if `parallel`);
+/// `out_id` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_system_register(
+    app: *mut LunaApp,
+    desc: *const c_char,
+    desc_len: usize,
+    callback: LunaChunkFn,
+    user_data: *mut c_void,
+    out_id: *mut u64,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        let json = json_arg(desc, desc_len, "desc")?;
+        let desc = luna_app::parse_system(&mut app.world, &json)
+            .or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        for id in declared_writes(&desc) {
+            if let Some(why) = write_denied(&app.world, id) {
+                return err(LUNA_ERR_DENIED, format!("system `{}` writes {why}", desc.name));
+            }
+        }
+        let Some(cb) = callback else {
+            return err(LUNA_ERR_INVALID, "`callback` is null");
+        };
+        let out = non_null(out_id, "out_id")?;
+        let id = next_system_id(app);
+        let reg = SystemReg {
+            id,
+            desc,
+            cb,
+            user: UserData(user_data),
+            live: None,
+        };
+        add_registration(app, Reg::System(reg))?;
+        *out = id;
+        Ok(())
+    })
+}
+
 /// Removes a system added with `luna_system_add`.
 ///
 /// # Safety
@@ -657,11 +783,9 @@ pub unsafe extern "C" fn luna_commands_spawn(
 ) -> LunaStatus {
     guard(|| {
         let c = non_null(commands, "commands")?;
-        let parts = split(
-            c.sizes,
-            slice(ids, count, "ids")?,
-            bytes(data, data_len, "data")?,
-        )?;
+        let ids = slice(ids, count, "ids")?;
+        let parts = split(c.sizes, ids, bytes(data, data_len, "data")?)?;
+        c.check(ids)?;
         let e = c.cmds.spawn_empty();
         c.cmds.insert_raw(e, &parts);
         if let Some(out) = unsafe { out_entity.as_mut() } {
@@ -704,6 +828,7 @@ pub unsafe extern "C" fn luna_commands_insert(
         let e = self::entity(entity)?;
         let c = non_null(commands, "commands")?;
         let parts = split(c.sizes, &[component], bytes(data, len, "data")?)?;
+        c.check(&[component])?;
         c.cmds.insert_raw(e, &parts);
         Ok(())
     })
@@ -721,9 +846,9 @@ pub unsafe extern "C" fn luna_commands_remove(
 ) -> LunaStatus {
     guard(|| {
         let e = self::entity(entity)?;
-        non_null(commands, "commands")?
-            .cmds
-            .remove_raw(e, ComponentId(component));
+        let c = non_null(commands, "commands")?;
+        c.check(&[component])?;
+        c.cmds.remove_raw(e, ComponentId(component));
         Ok(())
     })
 }

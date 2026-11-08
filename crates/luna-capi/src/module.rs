@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use luna_app::{
     App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
 };
-use luna_ecs::{QueryState, SystemDesc, SystemId};
+use luna_ecs::{ComponentId, QueryState, SystemDesc, SystemId, World};
 use serde_json::{Value, json};
 
 use crate::ecs::{ChunkFn, declared_writes, run_chunks};
@@ -90,6 +90,18 @@ struct CState {
     modules: HashMap<String, Shared>,
     current: Option<String>,
     next_system: u64,
+    /// Components `luna_component_register` created; C may write them even when they are outputs.
+    created: Vec<ComponentId>,
+}
+
+pub(crate) fn created_by_c(world: &World, id: ComponentId) -> bool {
+    world
+        .resource::<CState>()
+        .is_some_and(|s| s.created.contains(&id))
+}
+
+pub(crate) fn note_created(app: &mut App, id: ComponentId) {
+    state(app).created.push(id);
 }
 
 fn state(app: &mut App) -> &mut CState {
