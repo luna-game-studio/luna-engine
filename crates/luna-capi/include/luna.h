@@ -1285,14 +1285,16 @@ LunaStatus luna_ui_spawn(struct LunaApp *app,
                          size_t len,
                          uint64_t *out);
 
-// Moves `node` with its subtree under `parent`, before its child `before` (0 = last).
-// `LUNA_ERR_INVALID` when `parent` is `node` or below it, or `before` is not its child.
+// Moves `node` with its subtree under `parent`, before its child `before` (0 = last), as
+// `luna_entity_attach` does for UI nodes. `LUNA_ERR_INVALID` when `parent` is `node` or below
+// it, or `before` is not its child.
 //
 // # Safety
 // `app` must be a live App.
 LunaStatus luna_ui_attach(struct LunaApp *app, uint64_t node, uint64_t parent, uint64_t before);
 
-// Takes `node` with its subtree out of its parent. A node without parent is left as it is.
+// Takes `node` with its subtree out of its parent, as `luna_entity_detach` does for UI nodes.
+// A node without parent is left as it is.
 //
 // # Safety
 // `app` must be a live App.

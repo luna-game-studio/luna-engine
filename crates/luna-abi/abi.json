@@ -3213,6 +3213,7 @@
     },
     {
       "name": "luna_ui_attach",
+      "deprecated": "use luna_entity_attach",
       "surfaces": [
         "capi"
       ],
@@ -3240,6 +3241,7 @@
     },
     {
       "name": "luna_ui_detach",
+      "deprecated": "use luna_entity_detach",
       "surfaces": [
         "capi"
       ],
