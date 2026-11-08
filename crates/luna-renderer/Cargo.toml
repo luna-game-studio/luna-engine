@@ -16,6 +16,7 @@ luna-rhi = { path = "../luna-rhi" }
 luna-render-graph = { path = "../luna-render-graph" }
 luna-vgeo = { path = "../luna-vgeo" }
 luna-platform = { path = "../luna-platform" }
+luna-platform-module = { path = "../luna-platform-module" }
 luna-scene = { path = "../luna-scene" }
 bytemuck = { version = "1.25", features = ["derive"] }
 glam = "0.34"
