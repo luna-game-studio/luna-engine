@@ -34,6 +34,7 @@ fn core_fixture() -> App {
             size: 8,
             align: 4,
             fields: vec![field("x", 0), field("y", 4)],
+            ..Default::default()
         })
         .unwrap();
     app.world.spawn_raw(&[(pos, &[0u8; 8])]).unwrap();
@@ -42,6 +43,7 @@ fn core_fixture() -> App {
         size: 4,
         align: 4,
         fields: vec![field("damage", 0)],
+        ..Default::default()
     };
     let ch = app
         .world

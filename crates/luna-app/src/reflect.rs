@@ -3,7 +3,7 @@
 //! A component is a JSON object with one entry per field. Fields with `count > 1` are arrays.
 //! Entity fields are their 64-bit id (`0` is no entity). Bytes are in native byte order.
 
-use luna_ecs::{ChannelDesc, ComponentDesc, FieldDesc, ScalarKind};
+use luna_ecs::{ChannelDesc, ComponentDesc, ComponentFlags, FieldDesc, ScalarKind};
 use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,17 +97,33 @@ pub fn write(desc: &ComponentDesc, value: &Value, bytes: &mut [u8]) -> Result<()
     Ok(())
 }
 
-/// The descriptor as `{name, size, align, fields: [{name, offset, kind, count}]}`.
+/// The descriptor as `{name, size, align, fields: [{name, offset, kind, count}]}`, plus
+/// `default` (field values) when it has one and `flags` (names) when it has any.
 pub fn describe(desc: &ComponentDesc) -> Value {
     let fields: Vec<Value> = desc
         .fields
         .iter()
         .map(|f| json!({ "name": f.name, "offset": f.offset, "kind": kind_name(f.kind), "count": f.count }))
         .collect();
-    json!({ "name": desc.name, "size": desc.size, "align": desc.align, "fields": fields })
+    let mut v = json!({ "name": desc.name, "size": desc.size, "align": desc.align, "fields": fields });
+    if !desc.default.is_empty()
+        && let Ok(default) = read(desc, &desc.default)
+    {
+        v["default"] = default;
+    }
+    let flags: Vec<&str> = ComponentFlags::NAMED
+        .iter()
+        .filter(|(f, _)| desc.flags.contains(*f))
+        .map(|(_, n)| *n)
+        .collect();
+    if !flags.is_empty() {
+        v["flags"] = json!(flags);
+    }
+    v
 }
 
-/// Parses a descriptor in the shape [`describe`] produces. `count` defaults to 1.
+/// Parses a descriptor in the shape [`describe`] produces. `count` defaults to 1; fields
+/// missing from `default` are zero.
 pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
     let u32_of = |v: &Value, key: &str| {
         v.get(key)
@@ -158,12 +174,34 @@ pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
             count,
         });
     }
-    Ok(ComponentDesc {
+    let mut flags = ComponentFlags::NONE;
+    for f in v.get("flags").and_then(Value::as_array).into_iter().flatten() {
+        let f = f.as_str().unwrap_or("");
+        let Some((flag, _)) = ComponentFlags::NAMED.iter().find(|(_, n)| *n == f) else {
+            return err(format!(
+                "component `{name}` has unknown flag `{f}`; use output, managed, transient or rollback"
+            ));
+        };
+        flags = flags | *flag;
+    }
+    let mut desc = ComponentDesc {
         name: name.to_string(),
         size,
         align,
         fields,
-    })
+        flags,
+        ..Default::default()
+    };
+    if let Some(default) = v.get("default") {
+        let mut bytes = vec![0; size as usize];
+        if desc.fields.iter().any(|f| f.offset + f.kind.size() * f.count > size) {
+            return err(format!("component `{name}` has a field outside its size"));
+        }
+        write(&desc, default, &mut bytes)
+            .map_err(|e| ReflectError(format!("default: {}", e.0)))?;
+        desc.default = bytes;
+    }
+    Ok(desc)
 }
 
 /// Parses an event channel descriptor `{record: <component descriptor>, capacity,

@@ -89,6 +89,43 @@ fn a_described_component_parses_back_to_the_same_descriptor() {
     );
 }
 
+component! {
+    pub struct Tuned { pub gain: f32, pub on: bool }
+    flags: OUTPUT | ROLLBACK
+}
+
+impl Default for Tuned {
+    fn default() -> Self {
+        Tuned {
+            gain: 0.5,
+            on: true,
+        }
+    }
+}
+
+#[test]
+fn a_descriptor_describes_its_default_as_field_values_and_its_flags_by_name() {
+    let v = reflect::describe(&Tuned::descriptor());
+    assert_eq!(v["default"], json!({ "gain": 0.5, "on": true }));
+    assert_eq!(v["flags"], json!(["output", "rollback"]));
+    assert_eq!(reflect::parse_descriptor(&v).unwrap(), Tuned::descriptor());
+}
+
+#[test]
+fn a_parsed_default_fills_missing_fields_with_zeros() {
+    let v = json!({ "name": "x::Gain", "size": 8, "align": 4,
+        "fields": [{ "name": "a", "offset": 0, "kind": "f32" }, { "name": "b", "offset": 4, "kind": "u32" }],
+        "default": { "b": 3 } });
+    let d = reflect::parse_descriptor(&v).unwrap();
+    assert_eq!(d.default, [0f32.to_ne_bytes(), 3u32.to_ne_bytes()].concat());
+}
+
+#[test]
+fn a_descriptor_with_an_unknown_flag_is_rejected() {
+    let v = json!({ "name": "x::X", "size": 4, "align": 4, "flags": ["sticky"] });
+    assert!(reflect::parse_descriptor(&v).unwrap_err().0.contains("sticky"));
+}
+
 #[test]
 fn a_descriptor_with_an_unknown_field_kind_is_rejected() {
     let v = json!({ "name": "x::X", "size": 4, "align": 4, "fields": [{ "name": "a", "offset": 0, "kind": "u128" }] });
