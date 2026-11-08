@@ -39,10 +39,11 @@ enum Op {
         at: u32,
         len: u32,
     },
+    /// The `before` of the `Attach` that follows; kept apart so an op fits in 24 bytes.
+    Before(Entity),
     Attach {
         child: Entity,
         parent: Entity,
-        before: Option<Entity>,
     },
     Detach(Entity),
     /// The record's `record` bytes, then the payload, from `at`.
@@ -53,6 +54,8 @@ enum Op {
         len: u32,
     },
 }
+
+const _: () = assert!(size_of::<Op>() <= 24);
 
 /// Deferred structural changes, recorded as data and applied to the World in push order.
 /// Created by [`World::commands`] (spawns get real ids at once) or by the parallel query runs
@@ -81,18 +84,12 @@ impl Commands {
     ///
     /// # Safety
     /// `src` must be readable for `len` bytes.
+    #[inline]
     unsafe fn put(&mut self, src: *const u8, len: usize) -> u32 {
         let at = self.bytes.len();
-        self.bytes.reserve(len);
-        // SAFETY: capacity reserved above; `MaybeUninit` bytes accept padding.
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                src as *const MaybeUninit<u8>,
-                self.bytes.as_mut_ptr().add(at),
-                len,
-            );
-            self.bytes.set_len(at + len);
-        }
+        // SAFETY: the caller's contract; `MaybeUninit` bytes accept padding.
+        let src = unsafe { std::slice::from_raw_parts(src as *const MaybeUninit<u8>, len) };
+        self.bytes.extend_from_slice(src);
         at as u32
     }
 
@@ -123,8 +120,11 @@ impl Commands {
 
     pub fn insert<B: Bundle>(&mut self, e: Entity, bundle: B) {
         let bundle = std::mem::ManuallyDrop::new(bundle);
-        // SAFETY: reads the bundle's own bytes; ownership moves into the buffer.
-        let at = unsafe { self.put(&*bundle as *const B as *const u8, size_of::<B>()) };
+        let at = match size_of::<B>() {
+            0 => 0,
+            // SAFETY: reads the bundle's own bytes; ownership moves into the buffer.
+            size => unsafe { self.put(&*bundle as *const B as *const u8, size) },
+        };
         self.ops.push(Op::Insert {
             e,
             at,
@@ -176,11 +176,10 @@ impl Commands {
     /// [`World::attach`] when applied. An entity despawned by then is skipped; applying panics
     /// if the edit would break the tree.
     pub fn attach(&mut self, child: Entity, parent: Entity, before: Option<Entity>) {
-        self.ops.push(Op::Attach {
-            child,
-            parent,
-            before,
-        });
+        if let Some(before) = before {
+            self.ops.push(Op::Before(before));
+        }
+        self.ops.push(Op::Attach { child, parent });
     }
 
     /// [`World::detach`] when applied; a dead entity is skipped.
@@ -203,6 +202,7 @@ impl Commands {
         });
     }
 
+    /// Recorded ops; an attach with a `before` records two.
     pub fn len(&self) -> usize {
         self.ops.len()
     }
@@ -251,6 +251,7 @@ impl Commands {
         let bytes = |at: u32, len: u32| unsafe {
             std::slice::from_raw_parts(base.add(at as usize) as *const u8, len as usize)
         };
+        let mut before = None;
         for op in self.ops.drain(..) {
             match op {
                 Op::Insert { e, at, run } => unsafe {
@@ -291,14 +292,13 @@ impl Commands {
                 Op::SetBlob { e, id, at, len } => {
                     world.set_blob(real(e), id, bytes(at, len));
                 }
-                Op::Attach {
-                    child,
-                    parent,
-                    before,
-                } => match world.attach(real(child), real(parent), before.map(real)) {
-                    Ok(()) | Err(EcsError::DeadEntity(_)) => {}
-                    Err(e) => panic!("cannot apply a queued attach: {e}"),
-                },
+                Op::Before(e) => before = Some(real(e)),
+                Op::Attach { child, parent } => {
+                    match world.attach(real(child), real(parent), before.take()) {
+                        Ok(()) | Err(EcsError::DeadEntity(_)) => {}
+                        Err(e) => panic!("cannot apply a queued attach: {e}"),
+                    }
+                }
                 Op::Detach(e) => {
                     let _ = world.detach(real(e));
                 }
