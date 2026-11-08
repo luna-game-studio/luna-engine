@@ -1,0 +1,12 @@
+[package]
+name = "luna-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The luna.ui module: self-rendered UI as POD component bundles"
+
+[dependencies]
+luna-ecs = { path = "../luna-ecs" }
+luna-app = { path = "../luna-app" }
+serde_json = "1"
+log = "0.4"
