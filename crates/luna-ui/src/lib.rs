@@ -4,30 +4,37 @@
 //!   `tree::despawn_recursive` (siblings relinked, children despawned).
 //! - **requests** (`PreUpdate`, `PostUpdate`): applies `UiAttach`, `UiDetach`, `UiDespawn` and
 //!   `UiSpawnKind` in the order they were inserted.
-//! - **layout** (`PostUpdate`): places every node under a root and writes `UiMeasure`, `UiRect`
-//!   and `UiGlobal`.
+//! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
+//!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
+//! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
 //!
 //! Disabling the module keeps every entity, component and the `UiNames` table; enabling it
 //! rebuilds its caches and lays everything out again.
 
 mod caps;
 mod components;
+pub mod events;
 mod kinds;
 pub mod layout;
 mod names;
+pub mod testing;
 pub mod tree;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{Component, Entity, Stage, World};
 
 pub use components::*;
+pub use events::UiEvent;
 pub use kinds::{KINDS, spawn, spawn_root};
 pub use layout::place::{
     LayoutPreset, PresetMode, place, set_anchor, set_anchors_and_offsets_preset,
     set_anchors_preset, set_grow_direction_preset, set_offsets_preset, set_position, set_rect,
     set_size,
 };
-pub use layout::{PreOrder, layout_now};
+pub use layout::arrangers::{
+    ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, add_spacer,
+};
+pub use layout::{PreOrder, UiLayoutStats, layout_now};
 pub use names::UiNames;
 
 /// Name of the UI module.
@@ -61,6 +68,9 @@ pub fn init(world: &mut World) {
     world.register::<UiDetach>();
     world.register::<UiDespawn>();
     world.register::<UiSpawnKind>();
+    world.register::<UiBox>();
+    world.register::<UiCenter>();
+    events::init(world);
     if world.resource::<UiNames>().is_none() {
         world.insert_resource(UiNames::default());
     }
@@ -85,8 +95,10 @@ impl Module for UiModule {
             ctx.add_system(stage, "luna.ui.tree", move |w| repair.run(w));
             ctx.add_system(stage, "luna.ui.requests", tree::apply_requests);
         }
-        let mut cache = layout::Cache::new(ctx.world());
-        ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| cache.run(w));
+        let cache = layout::Cache::new(ctx.world());
+        ctx.world().insert_resource(cache);
+        ctx.add_system(Stage::PostUpdate, "luna.ui.layout", layout::layout_now);
+        ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", events::flush);
         caps::register(ctx)
     }
 }

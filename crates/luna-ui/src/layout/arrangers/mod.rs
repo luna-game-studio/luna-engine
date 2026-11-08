@@ -1,0 +1,99 @@
+//! Arrangers: a node with an arranger component measures itself from its children and gives
+//! each child a slot. Each arranger is a pure function ported from its Godot container,
+//! rounding included.
+
+pub mod box_container;
+pub mod center;
+
+pub use box_container::{ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, add_spacer};
+pub use center::UiCenter;
+
+use luna_ecs::{Entity, World};
+
+use crate::*;
+
+/// What an arranger knows of one child.
+#[derive(Clone, Copy, Debug)]
+pub struct Kid {
+    pub measure: UiMeasure,
+    pub place: UiPlace,
+}
+
+impl Kid {
+    /// The combined minimum capped by the maximum.
+    pub fn bound_min(&self) -> [f32; 2] {
+        let m = &self.measure;
+        std::array::from_fn(|a| {
+            if m.max[a] >= 0.0 {
+                m.min[a].min(m.max[a])
+            } else {
+                m.min[a]
+            }
+        })
+    }
+}
+
+/// The arranger of a node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Arranger {
+    Box(UiBox),
+    Center(UiCenter),
+}
+
+impl Arranger {
+    pub fn of(world: &World, e: Entity) -> Option<Arranger> {
+        if let Some(b) = world.get::<UiBox>(e) {
+            return Some(Arranger::Box(*b));
+        }
+        world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Arranger::Box(_) => "box",
+            Arranger::Center(_) => "center",
+        }
+    }
+
+    /// Content minimum and desired size from the children.
+    pub fn measure(&self, kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
+        match self {
+            Arranger::Box(b) => b.measure(kids),
+            Arranger::Center(c) => c.measure(kids),
+        }
+    }
+
+    /// The slot of each child in a node of `size` whose combined maximum is `max`.
+    pub fn slots(&self, size: [f32; 2], me: &Me, kids: &[Kid]) -> Vec<UiRect> {
+        match self {
+            Arranger::Box(b) => b.slots(size, me, kids),
+            Arranger::Center(c) => c.slots(size, me, kids),
+        }
+    }
+}
+
+/// The arranging node's own state an arranger reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Me {
+    pub max: [f32; 2],
+    pub propagate_max: bool,
+    pub rtl: bool,
+}
+
+/// The children an arranger lays out: not top-level, not parts, visible.
+pub fn arranged(world: &World, e: Entity) -> Vec<Entity> {
+    let mut kids = tree::children(world, e);
+    kids.retain(|&k| {
+        let flags = world.get::<UiNode>(k).map_or(0, |n| n.flags);
+        let visible = world.get::<UiCanvas>(k).is_none_or(|c| c.visible);
+        flags & (NODE_TOP_LEVEL | NODE_PART) == 0 && visible
+    });
+    kids
+}
+
+pub(crate) fn kid(world: &World, e: Entity) -> Kid {
+    Kid {
+        measure: world.get::<UiMeasure>(e).copied().unwrap_or_default(),
+        place: world.get::<UiPlace>(e).copied().unwrap_or_default(),
+    }
+}

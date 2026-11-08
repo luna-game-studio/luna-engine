@@ -211,7 +211,7 @@ fn anchors_for(r: &UiRect, offsets: [f32; 4], ps: [f32; 2], rtl: bool) -> Option
 /// has no area), else by changing its offsets.
 fn move_to(world: &mut World, e: Entity, rect: UiRect, keep_offsets: bool) -> Result<(), String> {
     let (me, parent) = current(world, e)?;
-    let (ps, rtl) = (parent.rect.size, me.flags & GLOBAL_RTL != 0);
+    let (ps, rtl) = (parent.rect.size, me.g.flags & GLOBAL_RTL != 0);
     edit(world, e, |p| {
         if !keep_offsets {
             p.offsets = offsets_for(&rect, p.anchors, ps, rtl);
@@ -248,11 +248,9 @@ pub fn set_size(
         return Err(format!("size {size:?} is not finite"));
     }
     let (me, _) = current(world, e)?;
-    let min = world
-        .get::<UiPlace>(e)
-        .copied()
-        .unwrap_or_default()
-        .min_size;
+    let custom = world.get::<UiPlace>(e).map_or([0.0; 2], |p| p.min_size);
+    let content = super::content_min(world, e);
+    let min: [f32; 2] = std::array::from_fn(|i| custom[i].max(content[i]));
     let size = std::array::from_fn(|i| {
         let s = size[i].max(min[i]);
         if me.max[i] >= 0.0 {
@@ -297,9 +295,7 @@ pub fn set_offsets_preset(
     margin: i32,
 ) -> Result<(), String> {
     let (me, parent) = current(world, e)?;
-    // shortcut: a plain control's own minimum is zero; kinds with content need the measured
-    // minimum here once layout measures content.
-    let min_size = [0.0f32; 2];
+    let min_size = super::content_min(world, e);
     let mut n = me.rect.size;
     if matches!(mode, PresetMode::MinSize | PresetMode::KeepHeight) {
         n[0] = min_size[0];
@@ -309,7 +305,7 @@ pub fn set_offsets_preset(
     }
     let ps = parent.rect.size;
     // Godot mirrors the parent width this way under RTL; kept for identical offsets.
-    let x = if me.flags & GLOBAL_RTL != 0 {
+    let x = if me.g.flags & GLOBAL_RTL != 0 {
         -n[0]
     } else {
         ps[0]
