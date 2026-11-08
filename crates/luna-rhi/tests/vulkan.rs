@@ -119,6 +119,26 @@ fn update_bind_group_changes_the_next_submit() {
 }
 
 #[test]
+fn subtract_blend_takes_the_source_from_the_target() {
+    on_gpu(conformance::subtract_blend_takes_the_source_from_the_target);
+}
+
+#[test]
+fn multiply_blend_scales_the_target_by_the_source() {
+    on_gpu(conformance::multiply_blend_scales_the_target_by_the_source);
+}
+
+#[test]
+fn constant_blend_weighs_the_source_by_the_blend_constant() {
+    on_gpu(conformance::constant_blend_weighs_the_source_by_the_blend_constant);
+}
+
+#[test]
+fn copy_texture_to_texture_copies_a_region_into_an_array_layer() {
+    on_gpu(conformance::copy_texture_to_texture_copies_a_region_into_an_array_layer);
+}
+
+#[test]
 fn capabilities_report_raw_vulkan_features() {
     on_gpu(|device| {
         let caps = device.capabilities();

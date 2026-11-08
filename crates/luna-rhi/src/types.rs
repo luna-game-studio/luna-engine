@@ -430,6 +430,13 @@ pub enum BlendMode {
     Alpha,
     PremultipliedAlpha,
     Additive,
+    /// Target minus source, in colour and alpha.
+    Subtract,
+    /// Target times source, in colour and alpha.
+    Multiply,
+    /// Colour: source × the pass's blend constant + target × (1 − source colour); alpha:
+    /// premultiplied over. Per-channel coverage, as subpixel text needs.
+    Constant,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -171,6 +171,7 @@ impl CommandList {
                 Command::SetVertexBuffer { .. } | Command::SetIndexBuffer { .. } => {
                     needs(Pass::Render, "set vertex/index buffer")?
                 }
+                Command::SetBlendConstant(_) => needs(Pass::Render, "set blend constant")?,
                 Command::Draw { .. }
                 | Command::DrawIndexed { .. }
                 | Command::DrawIndirect { .. }
@@ -202,6 +203,12 @@ impl CommandList {
                 | Command::Barrier { .. }
                 | Command::ResolveQuerySet { .. } => {
                     needs(Pass::None, "transfer, barrier or query resolve")?
+                }
+                Command::CopyTextureToTexture { src, dst } => {
+                    needs(Pass::None, "transfer, barrier or query resolve")?;
+                    if src.size != dst.size {
+                        return fail(i, "texture copy regions differ in size");
+                    }
                 }
                 Command::WriteTimestamp { .. } => {
                     needs(Pass::None, "write timestamp")?;

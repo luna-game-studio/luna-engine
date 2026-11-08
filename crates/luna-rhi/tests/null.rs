@@ -276,6 +276,75 @@ fn transfers_and_barriers_are_rejected_inside_passes() {
 }
 
 #[test]
+fn the_blend_constant_is_set_inside_render_passes_only() {
+    let set = Command::SetBlendConstant([1.0, 0.5, 0.0, 1.0]);
+    assert!(rejected(vec![set.clone()]));
+    assert!(rejected(vec![
+        Command::BeginComputePass(ComputePassDesc::default()),
+        set.clone(),
+        Command::EndComputePass,
+    ]));
+    assert_eq!(
+        Device::null().submit(&CommandList {
+            commands: vec![
+                Command::BeginRenderPass(RenderPassDesc::default()),
+                set,
+                Command::EndRenderPass,
+            ]
+        }),
+        Ok(())
+    );
+}
+
+#[test]
+fn texture_copies_need_regions_of_one_size_live_textures_and_no_open_pass() {
+    let mut device = Device::null();
+    let usage = TextureUsage::COPY_SRC | TextureUsage::COPY_DST;
+    let mut texture = || {
+        device
+            .create_texture(&TextureDesc::d2(TextureFormat::Rgba8Unorm, 4, 4, usage))
+            .unwrap()
+    };
+    let (a, b) = (texture(), texture());
+    let copy = |dst: TextureHandle, dst_size| Command::CopyTextureToTexture {
+        src: TextureRegion {
+            texture: a,
+            mip: 0,
+            origin: [0; 3],
+            size: [2, 2, 1],
+        },
+        dst: TextureRegion {
+            texture: dst,
+            mip: 0,
+            origin: [1, 1, 0],
+            size: dst_size,
+        },
+    };
+    let mut submit = |commands| device.submit(&CommandList { commands });
+
+    assert_eq!(submit(vec![copy(b, [2, 2, 1])]), Ok(()));
+    assert!(matches!(
+        submit(vec![copy(b, [2, 1, 1])]),
+        Err(RhiError::Validation(_))
+    ));
+    assert!(matches!(
+        submit(vec![
+            Command::BeginRenderPass(RenderPassDesc::default()),
+            copy(b, [2, 2, 1]),
+            Command::EndRenderPass,
+        ]),
+        Err(RhiError::Validation(_))
+    ));
+    device.destroy(b).unwrap();
+    assert_eq!(
+        device.submit(&CommandList {
+            commands: vec![copy(b, [2, 2, 1])]
+        }),
+        Err(RhiError::InvalidHandle("texture"))
+    );
+}
+
+#[test]
 fn timestamps_are_rejected_without_the_capability() {
     let mut device = Device::null();
     assert_eq!(device.capabilities().timestamps, Timestamps::None);
