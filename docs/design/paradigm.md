@@ -254,7 +254,7 @@ terms: [{component, access: entity | read | write | write_marked}], with, withou
 reads, writes: [component | singleton component | blob name],                                 // beyond the query
 sends, reads_events: [channel],
 uses: [api],
-parallel: serial | parallel | auto(min_rows), exclusive: bool
+parallel: bool, exclusive: bool
 ```
 
 - A query-shaped system gets its chunks: in Rust `for_each*` over the declared terms, for C and hot modules `run_chunk` callbacks. A chunk callback may also `get` declared extra reads of any entity, `events_read` its declared channels, `blob_get` its declared blobs, read declared singletons, and call `chunk`-class API functions (§10.3). Writes beyond the query go through `Commands` (deferred, chunk order).
@@ -266,7 +266,7 @@ parallel: serial | parallel | auto(min_rows), exclusive: bool
 
 - **Between systems: none.** The schedule is sequential, so the order of side effects is the declared order (R2.3, ENG §12 "What does not fit" 6).
 - **Inside a system: row ranges.** `par_for_each*` splits matched rows into chunks on rayon; closures are `Fn + Send + Sync`; each chunk gets disjoint rows and its own `Commands`; buffers are applied in chunk order. `for_each_auto` picks serial below a row threshold (parallel loses below about 10k rows, AUDIT §2) and is the default form in the guides.
-- **Each system's parallelism is a setting, not code.** `SystemDesc::parallel` is `serial`, `parallel` or `auto(min_rows)` (default `auto` with the engine threshold). The system body iterates with one form (`for_each_sys` in Rust; `run_chunk` for C and hot modules) and the schedule decides from the setting whether its row ranges run on the pool. The setting can be changed while running, per system and without touching code: `schedule.set_parallel` (capability), `luna_system_set_parallel` (C), the host function of the same name, and a project settings table read at startup; `schedule.list` shows each system's setting, the effective mode of its last run and its row count. Systems whose closures are not `Send + Sync` (or C/hot callbacks not marked thread-safe) are pinned to `serial` and refuse the change with `DENIED`. Because ranges are merged in chunk order, switching a system between serial and parallel never changes its results (tested per system at 1 and 8 threads).
+- **Each system's parallelism is a switch set at registration.** `SystemDesc::parallel` (default off). The system body iterates with one form (`for_each_sys` in Rust; `run_chunk` for C and hot modules); with the switch on, the schedule runs its row ranges on the pool (still serial below a small internal row threshold, where the pool costs more than it saves), with it off the system runs serially. Closures must be `Send + Sync` and C/hot callbacks thread-safe to turn it on. `schedule.list` shows each system's switch. Because ranges are merged in chunk order, the switch never changes a system's results (tested per system at 1 and 8 threads).
 - **Inside a module's private work**: Jolt-style batch jobs over its own data (the physics step, layout levels), with per-worker outputs merged in a fixed order.
 - **wasm32**: the same code runs serially. Nothing may need a second thread to make progress.
 - **Thread classes** (§10.2) say which host and API functions a chunk callback may call.
