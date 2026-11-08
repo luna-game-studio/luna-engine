@@ -174,7 +174,11 @@ fn hair_advances_once_per_fixed_step() {
     };
     app.world.insert(core, (frame,));
     app.update();
-    assert_eq!(frames(&mut app, head), 4.0, "50 ms holds three 1/60 s steps");
+    assert_eq!(
+        frames(&mut app, head),
+        4.0,
+        "50 ms holds three 1/60 s steps"
+    );
 }
 
 #[test]

@@ -446,11 +446,10 @@ fn pause(app: &mut App, args: Value) -> Result<Value, CapError> {
 fn step(app: &mut App, args: Value) -> Result<Value, CapError> {
     let n = match args.get("steps") {
         None => 1,
-        Some(v) => {
-            v.as_u64()
-                .filter(|n| (1..=600).contains(n))
-                .ok_or_else(|| invalid("`steps` must be an integer in 1..=600"))?
-        }
+        Some(v) => v
+            .as_u64()
+            .filter(|n| (1..=600).contains(n))
+            .ok_or_else(|| invalid("`steps` must be an integer in 1..=600"))?,
     };
     let paused = std::mem::replace(&mut physics(app)?.paused, false);
     app.run_fixed(n);

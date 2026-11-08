@@ -133,7 +133,10 @@ fn pausing_physics_stops_the_body_while_the_fixed_steps_go_on() {
     }
     assert_eq!(fixed_step(&mut app), step + 5);
     assert_eq!(seen(&mut app), [3.0; 5]);
-    assert_eq!(app.world.get::<Transform>(ball).unwrap().translation[1], 3.0);
+    assert_eq!(
+        app.world.get::<Transform>(ball).unwrap().translation[1],
+        3.0
+    );
 }
 
 #[test]
@@ -175,12 +178,13 @@ fn set_settings_reads_and_writes_the_fixed_clock() {
 #[test]
 fn a_rigid_body_under_a_parent_gets_no_body() {
     let (mut app, ball) = app();
-    let parent = app.world.spawn((Transform::from_translation([5.0, 0.0, 0.0]),));
+    let parent = app
+        .world
+        .spawn((Transform::from_translation([5.0, 0.0, 0.0]),));
     let s = app.world.get::<RigidBody>(ball).unwrap().shape;
-    let child = app.world.spawn((
-        Transform::IDENTITY,
-        RigidBody::new(s, MotionType::Dynamic),
-    ));
+    let child = app
+        .world
+        .spawn((Transform::IDENTITY, RigidBody::new(s, MotionType::Dynamic)));
     app.world.attach(child, parent, None).unwrap();
     app.update();
     let id = app.world.get::<luna_physics_module::PhysicsBody>(child);
