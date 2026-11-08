@@ -104,6 +104,151 @@ def placeholder_font():
     return fb.font
 
 
+def rect(pen, x0, y0, x1, y1):
+    pen.moveTo((x0, y0))
+    pen.lineTo((x0, y1))
+    pen.lineTo((x1, y1))
+    pen.lineTo((x1, y0))
+    pen.closePath()
+
+
+def color_base(order, cmap, outlines, family):
+    """A 1000-unit font whose glyphs are the given rectangles (or empty)."""
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(order)
+    fb.setupCharacterMap(cmap)
+    glyphs = {}
+    for name in order:
+        pen = TTGlyphPen(None)
+        for r in outlines.get(name, []):
+            rect(pen, *r)
+        glyphs[name] = pen.glyph()
+    fb.setupGlyf(glyphs)
+    # Left side bearings match the outlines, or TrueType loading shifts them.
+    fb.setupHorizontalMetrics({n: (1000, min((r[0] for r in outlines.get(n, [])), default=0)) for n in order})
+    fb.setupHorizontalHeader(ascent=1000, descent=0)
+    fb.setupNameTable({"familyName": family, "styleName": "Regular"})
+    fb.setupOS2(sTypoAscender=1000, sTypoDescender=0)
+    fb.setupPost()
+    return fb
+
+
+def colr_font():
+    """COLRv0 'A' (two solid layers) and COLRv1 'B'..'E' (linear, radial, sweep, composite)."""
+    from fontTools.colorLib.builder import buildCOLR, buildCPAL
+    from fontTools.ttLib.tables.otTables import CompositeMode, PaintFormat
+
+    order = [".notdef", "square", "inner", "left", "A", "B", "C", "D", "E"]
+    cmap = {ord(c): c for c in "ABCDE"}
+    outlines = {
+        "square": [(0, 0, 1000, 1000)],
+        "inner": [(250, 250, 750, 750)],
+        "left": [(0, 0, 500, 1000)],
+    }
+    for c in "ABCDE":
+        outlines[c] = [(0, 0, 1000, 1000)]
+    fb = color_base(order, cmap, outlines, "Luna Colr Test")
+
+    def stops(*colors):
+        n = len(colors) - 1
+        return [{"StopOffset": i / n, "PaletteIndex": c, "Alpha": 1.0} for i, c in enumerate(colors)]
+
+    def glyph(name, paint):
+        return {"Format": PaintFormat.PaintGlyph, "Glyph": name, "Paint": paint}
+
+    def solid(index, alpha=1.0):
+        return {"Format": PaintFormat.PaintSolid, "PaletteIndex": index, "Alpha": alpha}
+
+    colr = {
+        "A": [("square", 0), ("inner", 2)],
+        "B": glyph("square", {
+            "Format": PaintFormat.PaintLinearGradient,
+            "ColorLine": {"Extend": "pad", "ColorStop": stops(0, 2)},
+            "x0": 0, "y0": 0, "x1": 1000, "y1": 0, "x2": 0, "y2": 1000,
+        }),
+        "C": glyph("square", {
+            "Format": PaintFormat.PaintRadialGradient,
+            "ColorLine": {"Extend": "reflect", "ColorStop": stops(1, 0)},
+            "x0": 500, "y0": 500, "r0": 0, "x1": 500, "y1": 500, "r1": 300,
+        }),
+        "D": glyph("square", {
+            "Format": PaintFormat.PaintSweepGradient,
+            "ColorLine": {"Extend": "pad", "ColorStop": stops(0, 1, 2, 0)},
+            "centerX": 500, "centerY": 500, "startAngle": 0, "endAngle": 360,
+        }),
+        "E": {
+            "Format": PaintFormat.PaintComposite,
+            "SourcePaint": {
+                "Format": PaintFormat.PaintScaleAroundCenter,
+                "scaleX": 0.5, "scaleY": 1.0, "centerX": 500, "centerY": 500,
+                "Paint": glyph("square", solid(2, 0.5)),
+            },
+            "CompositeMode": CompositeMode.SRC_OVER,
+            "BackdropPaint": glyph("left", solid(0)),
+        },
+    }
+    fb.font["COLR"] = buildCOLR(colr)
+    # red, green, blue
+    fb.font["CPAL"] = buildCPAL([[(1.0, 0.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)]])
+    return fb.font
+
+
+def quadrants_png():
+    """16 x 16: red, green / blue, half-transparent white quadrants."""
+    import io
+
+    from PIL import Image
+
+    img = Image.new("RGBA", (16, 16))
+    for y in range(16):
+        for x in range(16):
+            img.putpixel((x, y), [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255), (255, 255, 255, 128)][(y // 8) * 2 + x // 8])
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+def sbix_font():
+    """'A' is a 16 ppem sbix PNG drawn 2 px right of and 1 px below the origin."""
+    from fontTools.ttLib import newTable
+    from fontTools.ttLib.tables.sbixGlyph import Glyph
+    from fontTools.ttLib.tables.sbixStrike import Strike
+
+    order = [".notdef", "A"]
+    font = color_base(order, {ord("A"): "A"}, {}, "Luna Sbix Test").font
+    sbix = newTable("sbix")
+    strike = Strike(ppem=16, resolution=72)
+    strike.glyphs["A"] = Glyph(glyphName="A", graphicType="png ", imageData=quadrants_png(), originOffsetX=2, originOffsetY=-1)
+    sbix.strikes[16] = strike
+    font["sbix"] = sbix
+    return font
+
+
+def cbdt_font():
+    """'A' is a 16 ppem CBDT PNG (format 17) with bearing (1, 14)."""
+    order = [".notdef", "A"]
+    font = color_base(order, {ord("A"): "A"}, {}, "Luna Cbdt Test").font
+    image = quadrants_png()
+    # CBDT: header, then one format-17 glyph: small metrics (h, w, bearingX, bearingY, advance), length, PNG.
+    glyph = struct.pack(">BBbbBI", 16, 16, 1, 14, 16, len(image)) + image
+    cbdt = struct.pack(">HH", 3, 0) + glyph
+    # CBLC: header, one BitmapSize, one IndexSubTableArray entry, one format-1 IndexSubTable for glyph 1.
+    line = struct.pack(">bbBbbbbbbbbb", 16, 0, 16, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+    array_offset = 8 + 48
+    subtable = struct.pack(">HHI", 1, 17, 4) + struct.pack(">II", 0, len(glyph))
+    array = struct.pack(">HHI", 1, 1, 8)
+    size = struct.pack(">IIII", array_offset, len(array) + len(subtable), 1, 0) + line + line
+    size += struct.pack(">HHBBBb", 1, 1, 16, 16, 32, 1)
+    cblc = struct.pack(">HHI", 3, 0, 1) + size + array + subtable
+    from fontTools.ttLib import newTable
+
+    for tag, data in (("CBLC", cblc), ("CBDT", cbdt)):
+        table = newTable(tag)
+        table.decompile(data, font)
+        font[tag] = table
+    return font
+
+
 def bmfont_text():
     return (
         'info face="Luna Bitmap" size=-16 bold=0 italic=0 charset="" unicode=1 stretchH=100 smooth=0 aa=1 padding=0,0,0,0 spacing=1,1\n'
@@ -157,6 +302,10 @@ def main():
 
     variable_font().save(path("variable.ttf"))
     placeholder_font().save(os.path.join(HERE, "..", "..", "src", "placeholder.ttf"))
+
+    colr_font().save(path("colr.ttf"))
+    sbix_font().save(path("sbix.ttf"))
+    cbdt_font().save(path("cbdt.ttf"))
 
     with open(path("bitmap.fnt"), "w") as f:
         f.write(bmfont_text())

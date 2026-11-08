@@ -1,23 +1,30 @@
 //! Fonts, shaping, segmentation, line layout and carets on luna's glyph model.
 
+mod atlas;
 mod bmfont;
 mod caret;
 mod fonts;
 mod line;
+mod raster;
 mod shape;
+mod strings;
 mod structured;
 mod unicode;
 
+pub use atlas::{AtlasGlyph, AtlasKind, AtlasPage, DirtyRect, GlyphAtlas};
 pub use bmfont::{BitmapFont, BitmapGlyph};
 pub use caret::{CaretRect, Carets};
 pub use fonts::{FontDb, FontError, FontId, FontInfo, FontMetrics, FontSettings, Spacing};
 pub use line::{
     BreakFlags, JustifyFlags, LineLayout, OverrunFlags, VisibleCharacters, visible_glyphs,
 };
+pub use raster::{
+    GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, physical_size, rasterize,
+    subpixel_bins, subpixel_position,
+};
 pub use shape::{
     Direction, Glyph, GlyphFlags, InlineAlign, Paragraph, Run, ShapedText, TextStyle, VAlign,
 };
+pub use strings::{is_valid_identifier, is_valid_letter, strip_diacritics};
 pub use structured::{StructuredText, structured_text};
-pub use unicode::{
-    character_breaks, is_valid_identifier, is_valid_letter, strip_diacritics, word_breaks,
-};
+pub use unicode::{character_breaks, word_breaks};

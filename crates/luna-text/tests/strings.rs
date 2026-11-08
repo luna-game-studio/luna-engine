@@ -1,44 +1,10 @@
-//! String oracles (Godot `test_text_server.cpp`: word break, Unicode identifiers and letters,
-//! strip diacritics).
+//! String utilities with Godot's text-server oracles: word and character breaks, identifiers,
+//! letters, diacritics.
 
 use luna_text::{
     character_breaks, is_valid_identifier, is_valid_letter, strip_diacritics, word_breaks,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
-
-#[wasm_bindgen_test(unsupported = test)]
-fn english_word_breaks() {
-    let words = word_breaks("linguistically similar and effectively form");
-    assert_eq!(words, vec![0..14, 15..22, 23..26, 27..38, 39..43]);
-}
-
-#[cfg(feature = "icu-dictionary")]
-#[wasm_bindgen_test(unsupported = test)]
-fn thai_word_breaks_use_the_dictionary() {
-    let words = word_breaks("เป็นภาษาราชการและภาษาประจำชาติของประเทศไทย");
-    assert_eq!(
-        words,
-        vec![
-            0..4,
-            4..8,
-            8..14,
-            14..17,
-            17..21,
-            21..26,
-            26..30,
-            30..33,
-            33..42
-        ]
-    );
-}
-
-#[wasm_bindgen_test(unsupported = test)]
-fn character_breaks_keep_an_emoji_sequence_whole() {
-    let breaks = character_breaks("U+2764 U+FE0F U+200D U+1F525 ; 13.1 # ❤️‍🔥");
-    let mut expected: Vec<u32> = (1..=38).collect();
-    expected.push(42);
-    assert_eq!(breaks, expected);
-}
 
 #[wasm_bindgen_test(unsupported = test)]
 fn unicode_identifiers() {
@@ -66,63 +32,73 @@ fn unicode_identifiers() {
     for (text, valid) in cases {
         assert_eq!(is_valid_identifier(text), valid, "{text}");
     }
-    // Zero-width (non-)joiners where UAX #31 allows them.
+    assert!(!is_valid_identifier(""));
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn identifiers_allow_joiners_only_where_their_scripts_use_them() {
+    // Persian ZWNJ between a dual-joining and a right-joining letter.
     assert!(is_valid_identifier(
         "\u{0646}\u{0627}\u{0645}\u{0647}\u{200C}\u{0627}\u{06CC}"
     ));
+    // Malayalam ZWNJ after a virama.
     assert!(is_valid_identifier(
         "\u{0D26}\u{0D43}\u{0D15}\u{0D4D}\u{200C}\u{0D38}\u{0D3E}\u{0D15}\u{0D4D}\u{0D37}\u{0D3F}"
     ));
+    // Sinhala ZWJ after a virama.
     assert!(is_valid_identifier(
         "\u{0DC1}\u{0DCA}\u{200D}\u{0DBB}\u{0DD3}"
     ));
+    // A joiner anywhere else is not part of an identifier.
+    assert!(!is_valid_identifier("ab\u{200C}c"));
+    assert!(!is_valid_identifier("ab\u{200D}c"));
 }
 
 #[wasm_bindgen_test(unsupported = test)]
 fn unicode_letters() {
-    // (index of the first non-letter, text)
-    let cases: [(Option<usize>, &[u32]); 14] = [
-        (Some(0), &[0x2D, 0x33, 0x30]),
-        (Some(1), &[0x61, 0x2E, 0x31]),
-        (Some(1), &[0x61, 0x2C, 0x31]),
-        (Some(0), &[0x31, 0x65, 0x2D, 0x32]),
-        (Some(0), &[0xAB]),
-        (None, &[0x41, 0x42]),
-        (Some(4), &[0x54, 0x65, 0x73, 0x74, 0x31]),
-        (Some(2), &[0x54, 0x65, 0x2A, 0x73, 0x74]),
+    // Each case: the text and the index of its first non-letter (None: all letters).
+    let cases: [(&[u32], Option<usize>); 14] = [
+        (&[0x2D, 0x33, 0x30], Some(0)),
+        (&[0x61, 0x2E, 0x31], Some(1)),
+        (&[0x61, 0x2C, 0x31], Some(1)),
+        (&[0x31, 0x65, 0x2D, 0x32], Some(0)),
+        (&[0xAB], Some(0)),
+        (&[0x41, 0x42], None),
+        (&[0x54, 0x65, 0x73, 0x74, 0x31], Some(4)),
+        (&[0x54, 0x65, 0x2A, 0x73, 0x74], Some(2)),
         (
-            Some(4),
             &[0x74, 0x65, 0x73, 0x74, 0x5F, 0x74, 0x65, 0x73, 0x74, 0x65],
-        ),
-        (
             Some(4),
-            &[0x74, 0x65, 0x73, 0x74, 0x20, 0x74, 0x65, 0x73, 0x74],
         ),
-        (None, &[0x643, 0x402, 0x716, 0xB05]),
         (
-            None,
+            &[0x74, 0x65, 0x73, 0x74, 0x20, 0x74, 0x65, 0x73, 0x74],
+            Some(4),
+        ),
+        (&[0x643, 0x402, 0x716, 0xB05], None),
+        (
             &[
                 0x643, 0x402, 0x716, 0xB05, 0x54, 0x65, 0x73, 0x74, 0x30AA, 0x4E21,
             ],
-        ),
-        (None, &[0x4D2, 0x4D6, 0x4DA, 0x4DC]),
-        (
             None,
+        ),
+        (&[0x4D2, 0x4D6, 0x4DA, 0x4DC], None),
+        (
             &[
                 0xC2, 0xC3, 0xC4, 0xC5, 0x100, 0x102, 0x104, 0xC7, 0x106, 0x108,
             ],
+            None,
         ),
     ];
-    for (i, (fail, text)) in cases.iter().enumerate() {
+    for (i, (text, first_non_letter)) in cases.iter().enumerate() {
         let found = text
             .iter()
             .position(|&c| !is_valid_letter(char::from_u32(c).unwrap()));
-        assert_eq!(found, *fail, "case {i}");
+        assert_eq!(found, *first_non_letter, "case {i}");
     }
 }
 
 #[wasm_bindgen_test(unsupported = test)]
-fn strip_diacritics_oracle() {
+fn strip_diacritics_keeps_base_letters() {
     let cases = [
         ("ٱلسَّلَامُ عَلَيْكُمْ", "ٱلسلام عليكم"),
         (
@@ -161,4 +137,38 @@ fn strip_diacritics_oracle() {
     for (text, stripped) in cases {
         assert_eq!(strip_diacritics(text), stripped);
     }
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn english_word_breaks() {
+    let words = word_breaks("linguistically similar and effectively form");
+    assert_eq!(words, vec![0..14, 15..22, 23..26, 27..38, 39..43]);
+}
+
+#[cfg(feature = "icu-dictionary")]
+#[wasm_bindgen_test(unsupported = test)]
+fn thai_word_breaks_use_the_dictionary() {
+    let words = word_breaks("เป็นภาษาราชการและภาษาประจำชาติของประเทศไทย");
+    assert_eq!(
+        words,
+        vec![
+            0..4,
+            4..8,
+            8..14,
+            14..17,
+            17..21,
+            21..26,
+            26..30,
+            30..33,
+            33..42
+        ]
+    );
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn character_breaks_keep_an_emoji_sequence_whole() {
+    let breaks = character_breaks("U+2764 U+FE0F U+200D U+1F525 ; 13.1 # ❤️‍🔥");
+    let mut expected: Vec<u32> = (1..=38).collect();
+    expected.push(42);
+    assert_eq!(breaks, expected);
 }

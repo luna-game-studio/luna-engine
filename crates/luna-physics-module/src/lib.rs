@@ -411,6 +411,12 @@ impl Physics {
     /// An empty world with `layers`; fails when a layer pair names a missing layer, there are
     /// no layers or too many, or a broadphase layer is the reserved 255.
     pub fn with_layers(layers: PhysicsLayers) -> Result<Self, String> {
+        Self::with_capacity(layers, MAX_BODIES)
+    }
+
+    /// An empty world with `layers` and room for `max_bodies` bodies (65,536 by default). Insert
+    /// it as a resource before `luna.physics` loads to use it.
+    pub fn with_capacity(layers: PhysicsLayers, max_bodies: u32) -> Result<Self, String> {
         let n = layers.layers.len() as u32;
         if n == 0 || n >= ObjectLayer::MAX as u32 {
             return Err(format!("need 1 to {} object layers", ObjectLayer::MAX - 1));
@@ -443,7 +449,7 @@ impl Physics {
         }
         let obj_vs_bp = ObjectVsBroadPhaseLayerFilterTable::new(&bp, num_bp, &pairs, n);
         Ok(Physics {
-            world: PhysicsWorld::new(MAX_BODIES, bp, obj_vs_bp, pairs),
+            world: PhysicsWorld::new(max_bodies, bp, obj_vs_bp, pairs),
             fixed_dt: 1.0 / 60.0,
             collision_steps: 1,
             max_steps_per_frame: 4,
@@ -969,7 +975,8 @@ impl PhysicsSnapshot {
             .collect();
         constraints.reverse();
         // The world of an empty module with the same layers (valid: the world was built with them).
-        physics.world = Physics::with_layers(physics.layers.clone())
+        let max_bodies = physics.world.max_bodies();
+        physics.world = Physics::with_capacity(physics.layers.clone(), max_bodies)
             .expect("the layers built a world before")
             .world;
         PhysicsSnapshot {
