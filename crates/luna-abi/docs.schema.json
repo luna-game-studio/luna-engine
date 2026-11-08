@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "luna structured doc file",
+  "description": "One file of a module's docs/ directory, in its TOML form: a list of [[entry]] tables. The engine loads a module's files with the module and serves them through docs.search, docs.get and luna_docs_get.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "entry": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "summary"],
+      "properties": {
+        "id": { "type": "string", "description": "The code id: a capability id, a component, channel, blob or singleton name, <API table>.<entry>, a host or C function name, a symbol namespace, or a free id for an operation." },
+        "kind": { "enum": ["api", "component", "singleton", "channel", "blob", "symbols", "capability", "c_function", "host_function", "operation"] },
+        "summary": { "type": "string", "maxLength": 160, "description": "One line." },
+        "details": { "type": "string", "description": "Markdown." },
+        "keywords": { "type": "array", "items": { "type": "string" }, "description": "Extra search terms." },
+        "params": { "type": "array", "items": { "$ref": "#/$defs/field" }, "description": "Arguments or inputs." },
+        "fields": { "type": "array", "items": { "$ref": "#/$defs/field" }, "description": "A component's, record's or singleton's fields." },
+        "returns": { "type": "string" },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "when"],
+            "properties": {
+              "status": { "enum": ["INVALID", "NOT_FOUND", "WRONG_PHASE", "DENIED", "CONFLICT", "LIMIT", "FAILED", "PANIC"] },
+              "when": { "type": "string" }
+            }
+          }
+        },
+        "examples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["lang", "code"],
+            "properties": {
+              "title": { "type": "string" },
+              "lang": { "type": "string", "description": "\"invoke\": a JSON list of {id, args} capability calls, run in order by the docs check. Other languages (rust, c, toml, json) are shown as they are." },
+              "code": { "type": "string" }
+            }
+          }
+        },
+        "since": { "type": "string", "description": "The module version, or 2.<minor> ABI version, that added it." },
+        "deprecated": { "type": "string", "description": "Why it is deprecated and what replaces it." },
+        "see_also": { "type": "array", "items": { "type": "string" }, "description": "Ids of related loaded entries." },
+        "goal": { "type": "string", "description": "An operation's goal." },
+        "steps": { "type": "array", "items": { "type": "string" }, "description": "An operation's steps, in order." },
+        "refs": { "type": "array", "items": { "type": "string" }, "description": "Ids of the entries an operation uses; docs.get returns them with it." }
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "summary"],
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "unit": { "type": "string", "description": "The unit of a number: m, s, rad, px, ..." },
+        "summary": { "type": "string" }
+      }
+    }
+  }
+}

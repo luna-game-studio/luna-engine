@@ -2,6 +2,9 @@
 
 use serde_json::Value;
 
+mod docs;
+pub use docs::check_docs;
+
 use crate::{App, CapabilityDesc};
 
 /// Checks that `module` describes what it does well enough for agents:

@@ -122,8 +122,8 @@ pub(crate) enum Text {
 struct ModuleDocs {
     module: String,
     files: Vec<Text>,
-    /// Parsed on first use.
-    entries: Option<Vec<DocEntry>>,
+    /// Parsed on first use, with the problems of files that did not parse.
+    parsed: Option<(Vec<DocEntry>, Vec<String>)>,
 }
 
 /// The entries of the loaded modules, and the index over them.
@@ -142,7 +142,7 @@ impl DocStore {
         self.modules.push(ModuleDocs {
             module: module.to_string(),
             files,
-            entries: None,
+            parsed: None,
         });
         self.version += 1;
     }
@@ -154,19 +154,26 @@ impl DocStore {
 
     pub(crate) fn set_root(&mut self, root: Option<PathBuf>) {
         self.root = root;
-        self.modules.iter_mut().for_each(|m| m.entries = None);
+        self.modules.iter_mut().for_each(|m| m.parsed = None);
         self.version += 1;
     }
 
     /// `(module, entries)` of every loaded module, parsing what was not parsed yet.
     pub(crate) fn modules(&mut self) -> impl Iterator<Item = (&str, &[DocEntry])> {
         for m in &mut self.modules {
-            if m.entries.is_none() {
-                m.entries = Some(parse_files(&m.module, &m.files, self.root.as_deref()));
+            if m.parsed.is_none() {
+                m.parsed = Some(parse_files(&m.files, self.root.as_deref()));
             }
         }
         let modules = self.modules.iter();
-        modules.map(|m| (m.module.as_str(), m.entries.as_deref().unwrap_or_default()))
+        modules.map(|m| (m.module.as_str(), &m.parsed.as_ref().unwrap().0[..]))
+    }
+
+    /// Why some of `module`'s doc files did not load.
+    pub(crate) fn errors(&mut self, module: &str) -> Vec<String> {
+        let _ = self.modules().count();
+        let m = self.modules.iter().find(|m| m.module == module);
+        m.and_then(|m| m.parsed.as_ref()).map_or(Vec::new(), |p| p.1.clone())
     }
 
     fn index(&mut self, caps: &CapabilityRegistry) -> &Index {
@@ -200,8 +207,8 @@ fn capability_entry(d: &CapabilityDesc) -> DocEntry {
     }
 }
 
-fn parse_files(module: &str, files: &[Text], root: Option<&Path>) -> Vec<DocEntry> {
-    let mut entries = Vec::new();
+fn parse_files(files: &[Text], root: Option<&Path>) -> (Vec<DocEntry>, Vec<String>) {
+    let (mut entries, mut errors) = (Vec::new(), Vec::new());
     for f in files {
         let (name, text): (Cow<str>, Option<Cow<str>>) = match f {
             Text::Embedded(path, text) => {
@@ -210,16 +217,14 @@ fn parse_files(module: &str, files: &[Text], root: Option<&Path>) -> Vec<DocEntr
             }
             Text::File(path) => (path.display().to_string().into(), read(path).map(Cow::Owned)),
         };
-        let Some(text) = text else {
-            eprintln!("module `{module}`: cannot read doc file {name}");
-            continue;
-        };
-        match parse_doc_file(&text) {
+        let parsed = text.ok_or_else(|| "cannot be read".to_string());
+        match parsed.and_then(|t| parse_doc_file(&t)) {
             Ok(e) => entries.extend(e),
-            Err(e) => eprintln!("module `{module}`: doc file {name}: {e}"),
+            Err(e) => errors.push(format!("doc file {name}: {e}")),
         }
     }
-    entries
+    errors.iter().for_each(|e| eprintln!("{e}"));
+    (entries, errors)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

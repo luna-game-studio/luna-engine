@@ -17,13 +17,15 @@ use crate::{
 pub(crate) struct ModuleRecord {
     pub(crate) manifest: ModuleManifest,
     plugin: Option<String>,
-    module: Box<dyn Module>,
+    pub(crate) module: Box<dyn Module>,
     /// `Enabled`, `Disabled`, `Faulted` or `Suspended`; the core is `Enabled`.
     state: ModuleState,
     /// Modules that must be enabled first: its `requires` and the providers of the APIs it uses.
     deps: Vec<String>,
     /// The components, channels and blobs its loads registered first.
     pub(crate) owned: Contract,
+    /// The singletons its loads created first.
+    pub(crate) singletons: Vec<String>,
     /// Systems registered by the module's last `load`.
     pub(crate) systems: Vec<(SystemId, String)>,
 }
@@ -36,7 +38,7 @@ pub struct App {
     /// In dependency order: every module comes after the modules it depends on.
     pub(crate) modules: Vec<ModuleRecord>,
     pub(crate) capabilities: CapabilityRegistry,
-    apis: ApiBroker,
+    pub(crate) apis: ApiBroker,
     pub(crate) docs: DocStore,
     /// Where the invoke boundary stopped reading queued invocations.
     pub(crate) requests: EventCursor,
@@ -283,6 +285,7 @@ impl App {
                 state: ModuleState::Disabled,
                 deps: Vec::new(),
                 owned: Contract::default(),
+                singletons: Vec::new(),
                 systems: Vec::new(),
             })
             .collect();
@@ -438,6 +441,7 @@ impl App {
             });
         }
         let before = registered(&self.world);
+        let singletons: Vec<String> = self.world.singletons().map(|(n, _)| n.into()).collect();
         let foreign = self.foreign(i);
         let rec = &mut self.modules[i];
         let mut ctx = ModuleContext {
@@ -456,6 +460,9 @@ impl App {
         rec.owned.components.extend(new.components);
         rec.owned.channels.extend(new.channels);
         rec.owned.blobs.extend(new.blobs);
+        let made = self.world.singletons().map(|(n, _)| n.to_string());
+        let made: Vec<String> = made.filter(|n| !singletons.contains(n)).collect();
+        rec.singletons.extend(made);
         let undeclared = rec.manifest.contract.as_ref().and_then(|c| {
             let name = c.undeclared(&rec.owned).next()?;
             Some(ModuleError::Undeclared {
