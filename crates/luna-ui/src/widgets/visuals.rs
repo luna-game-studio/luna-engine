@@ -350,11 +350,12 @@ fn texture_rect(l: &mut DrawList, r: &UiTextureRect, t: Entity, tex: [f32; 2], s
         }
         _ => {}
     }
-    if r.flip_h {
-        dst[0] = -dst[0];
-    }
-    if r.flip_v {
-        dst[1] = -dst[1];
+    // A flip mirrors in place: the draw ops span a negative size back from its start.
+    for (axis, flip) in [r.flip_h, r.flip_v].into_iter().enumerate() {
+        if flip {
+            offset[axis] += dst[axis];
+            dst[axis] = -dst[axis];
+        }
     }
     let rect = [offset[0], offset[1], dst[0], dst[1]];
     if region[2] > 0.0 && region[3] > 0.0 {
