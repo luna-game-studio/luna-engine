@@ -608,7 +608,7 @@ impl RendererModule {
 
 impl Module for RendererModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(RENDERER, env!("CARGO_PKG_VERSION"), &[luna_scene::SCENE])
+        ModuleManifest::new(RENDERER, env!("CARGO_PKG_VERSION")).requires(luna_scene::SCENE, "*")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

@@ -33,23 +33,28 @@ fn state_name(s: ModuleState) -> &'static str {
         ModuleState::Enabled => "enabled",
         ModuleState::Disabled => "disabled",
         ModuleState::Faulted => "faulted",
+        ModuleState::Suspended => "suspended",
+        ModuleState::Core => "core",
     }
 }
 
+/// Each module's manifest with its plugin, state and registrations; the core has no manifest.
 fn module_list(app: &mut App, _: Value) -> Result<Value, CapError> {
     let modules: Vec<Value> = app
         .modules()
         .into_iter()
         .map(|m| {
-            json!({
-                "name": m.manifest.name,
-                "version": m.manifest.version,
-                "dependencies": m.manifest.dependencies,
-                "plugin": m.plugin,
-                "state": state_name(m.state),
-                "systems": m.systems,
-                "capabilities": m.capabilities,
-            })
+            let mut v = if m.state == ModuleState::Core {
+                json!({ "name": m.manifest.name, "version": m.manifest.version })
+            } else {
+                let mut v = serde_json::to_value(&m.manifest).expect("manifests serialize");
+                v["plugin"] = json!(m.plugin);
+                v
+            };
+            v["state"] = json!(state_name(m.state));
+            v["systems"] = json!(m.systems);
+            v["capabilities"] = json!(m.capabilities);
+            v
         })
         .collect();
     Ok(json!({ "modules": modules }))
@@ -416,22 +421,28 @@ fn name_schema() -> Value {
 fn state_schema() -> Value {
     json!({
         "type": "object",
-        "properties": { "name": { "type": "string" }, "state": { "enum": ["enabled", "disabled"] } },
+        "properties": { "name": { "type": "string" }, "state": { "enum": ["enabled", "disabled", "faulted", "suspended"] } },
     })
 }
 
 impl Module for CoreModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(CORE, env!("CARGO_PKG_VERSION"), &[])
+        ModuleManifest::new(CORE, env!("CARGO_PKG_VERSION"))
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        // The clocks of its singleton are core data: no module that reads them owns them.
+        ctx.world().register::<luna_ecs::Time>();
+        ctx.world().register::<luna_ecs::FixedTime>();
         ctx.capability(
             CapabilityDesc {
                 title: "List modules".into(),
-                summary: "Lists every registered module with its version, dependencies, plugin, state and what it owns.".into(),
-                description: "Modules are listed in dependency order. `systems` and `capabilities` are what the module \
-                              registered when it was last enabled; a disabled module owns none."
+                summary: "Lists every registered module with its manifest, plugin, state and what it owns.".into(),
+                description: "Modules are listed in dependency order with their manifest (version, build, determinism, \
+                              requires, provides, uses, contract, grants, docs). `state` is enabled, disabled, faulted, \
+                              suspended (a module it depends on is disabled or faulted) or, for `luna.core`, core: the \
+                              ECS, schedule and module host, which has no manifest. `systems` and `capabilities` are \
+                              what the module registered when it was last enabled; an unloaded module owns none."
                     .into(),
                 keywords: strings(&["module", "plugin", "list", "status", "dependencies"]),
                 output_schema: Some(json!({ "type": "object", "properties": { "modules": { "type": "array" } } })),
@@ -445,7 +456,7 @@ impl Module for CoreModule {
             CapabilityDesc {
                 title: "Disable module".into(),
                 summary: "Disables a module: removes its systems and capabilities, keeps its World data.".into(),
-                description: "Fails if an enabled module depends on it; disable the dependents first. \
+                description: "Enabled modules that depend on it are suspended until it is enabled again. \
                               `luna.core` cannot be disabled. Disabling a disabled module does nothing."
                     .into(),
                 keywords: strings(&["module", "disable", "unload", "turn off"]),
@@ -461,7 +472,9 @@ impl Module for CoreModule {
             CapabilityDesc {
                 title: "Enable module".into(),
                 summary: "Enables a disabled module, registering its systems and capabilities again.".into(),
-                description: "Fails if one of its dependencies is not enabled. Enabling an enabled module does nothing.".into(),
+                description: "Fails if one of its dependencies is not enabled. Modules suspended for want of it are \
+                              enabled again too. Enabling an enabled module does nothing."
+                    .into(),
                 keywords: strings(&["module", "enable", "load", "turn on"]),
                 input_schema: name_schema(),
                 output_schema: Some(state_schema()),
@@ -752,7 +765,8 @@ impl Module for CoreModule {
             },
             schedule_list,
         )?;
-        hierarchy_capabilities(ctx)
+        hierarchy_capabilities(ctx)?;
+        snapshot_capabilities(ctx)
     }
 }
 
@@ -863,6 +877,92 @@ fn hierarchy_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             ..CapabilityDesc::new("ecs.child.list", Effects::ReadOnly)
         },
         ecs_child_list,
+    )?;
+    Ok(())
+}
+
+fn ecs_snapshot_restore(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let bytes: Option<Vec<u8>> = args
+        .get("snapshot")
+        .and_then(Value::as_array)
+        .and_then(|a| {
+            a.iter()
+                .map(|b| b.as_u64().and_then(|b| u8::try_from(b).ok()))
+                .collect()
+        });
+    let bytes = bytes.ok_or_else(|| {
+        invalid("`snapshot` must be the array of bytes ecs.snapshot.save returned")
+    })?;
+    let w = &mut app.world;
+    if args.get("remap").and_then(Value::as_bool).unwrap_or(false) {
+        let pairs = w.load_remapped(&bytes)?;
+        let pairs: Vec<[u64; 2]> = pairs
+            .iter()
+            .map(|(a, b)| [a.to_bits(), b.to_bits()])
+            .collect();
+        return Ok(json!({ "entities": w.entity_count(), "remapped": pairs }));
+    }
+    w.restore(&bytes)?;
+    Ok(json!({ "entities": w.entity_count() }))
+}
+
+fn snapshot_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+    ctx.capability(
+        CapabilityDesc {
+            title: "Save World snapshot".into(),
+            summary: "Saves the whole World as snapshot bytes.".into(),
+            description: "The snapshot holds component descriptors, symbols, singletons, entity ids, every component \
+                          not flagged transient, blobs and, with `channels`, the events channels keep. Pass the \
+                          returned `snapshot` to ecs.snapshot.restore."
+                .into(),
+            keywords: strings(&["snapshot", "save", "world", "state", "rollback", "serialize"]),
+            input_schema: json!({
+                "type": "object",
+                "properties": { "channels": { "type": "boolean", "default": false, "description": "Also save the events channels keep" } },
+            }),
+            output_schema: Some(json!({ "type": "object", "properties": { "snapshot": { "type": "array", "items": { "type": "integer" } } } })),
+            idempotent: true,
+            examples: vec![Example::new(json!({}), "save the World")],
+            ..CapabilityDesc::new("ecs.snapshot.save", Effects::ReadOnly)
+        },
+        |app, args| {
+            let channels = args.get("channels").and_then(Value::as_bool).unwrap_or(false);
+            Ok(json!({ "snapshot": app.world.snapshot(channels) }))
+        },
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            title: "Restore World snapshot".into(),
+            summary: "Replaces the World with a snapshot, or loads its entities as new ones.".into(),
+            description: "Without `remap` the World's entities, blobs, symbols and singletons are replaced and entity ids \
+                          are kept. With `remap: true` the snapshot's entities are added as new entities, entity fields \
+                          are rewritten to the new ids and `remapped` lists `[saved, new]` id pairs. Components are \
+                          matched by name; a changed layout is converted by field name. Returns the live entity count. \
+                          INVALID for bytes that are not a snapshot (nothing changes then)."
+                .into(),
+            keywords: strings(&["snapshot", "restore", "load", "rollback", "world", "remap", "prefab"]),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "snapshot": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 } },
+                    "remap": { "type": "boolean", "default": false, "description": "Load as new entities instead of replacing the World" },
+                },
+                "required": ["snapshot"],
+            }),
+            output_schema: Some(json!({
+                "type": "object",
+                "properties": {
+                    "entities": { "type": "integer" },
+                    "remapped": { "type": "array", "items": { "type": "array", "items": { "type": "integer" } } },
+                },
+            })),
+            examples: vec![Example::new(
+                json!({ "snapshot": World::new().snapshot(false), "remap": true }),
+                "load the entities of an empty World's snapshot as new ones",
+            )],
+            ..CapabilityDesc::new("ecs.snapshot.restore", Effects::Destructive)
+        },
+        ecs_snapshot_restore,
     )?;
     Ok(())
 }

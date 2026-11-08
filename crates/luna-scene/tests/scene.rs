@@ -17,6 +17,11 @@ fn global_translation(app: &App, e: Entity) -> [f32; 3] {
 }
 
 #[test]
+fn the_scene_module_keeps_the_module_contract() {
+    luna_app::testing::check_module(app, luna_scene::SCENE).unwrap();
+}
+
+#[test]
 fn moving_a_parent_moves_its_childs_global_transform() {
     let mut app = app();
     let parent = app
@@ -145,15 +150,13 @@ fn an_interpolated_entity_is_drawn_between_its_last_two_fixed_steps() {
         writes: vec![transform],
         ..SystemDesc::new("test.move", Stage::Fixed)
     };
-    app.schedule
-        .add(
-            &mut app.world,
-            mover,
-            move |w: &mut World, _: &mut QueryState<()>| {
-                w.get_mut::<Transform>(e).unwrap().translation[0] += 1.0;
-            },
-        )
-        .unwrap();
+    app.with_module("luna.core", |ctx| {
+        ctx.system(mover, move |w: &mut World, _: &mut QueryState<()>| {
+            w.get_mut::<Transform>(e).unwrap().translation[0] += 1.0;
+        })
+    })
+    .unwrap()
+    .unwrap();
     let core = app.world.singleton(CORE);
     let dt = 1.0 / 60.0;
     let render_x = |app: &mut App, delta: f64| {

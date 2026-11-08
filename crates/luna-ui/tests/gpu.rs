@@ -915,3 +915,467 @@ fn custom_transforms_and_node_transforms_move_the_drawing() {
         );
     }
 }
+
+// ---- style boxes ----
+
+#[path = "support/godot_flat.rs"]
+mod godot_flat;
+
+use luna_ui::style::*;
+
+/// Draws style box `b` over `rect` on one node covering the screen.
+fn style_scene(name: &str, b: impl luna_ecs::Component, rect: [f32; 4]) -> Vec<(Backend, Image)> {
+    scene(name, |app| {
+        let e = app.world.spawn((b,));
+        let mut l = DrawList::new();
+        l.style_box(e, rect);
+        canvas(app, &l);
+    })
+}
+
+/// The image at `p` (pixels), interpolating between pixel centres.
+fn bilinear(image: &Image, p: [f32; 2], channel: usize) -> f32 {
+    let (u, v) = (p[0] - 0.5, p[1] - 0.5);
+    let (i, j) = (u.floor(), v.floor());
+    let at = |x: f32, y: f32| {
+        let x = x.clamp(0.0, image.width as f32 - 1.0) as u32;
+        let y = y.clamp(0.0, image.height as f32 - 1.0) as u32;
+        f32::from(image.pixel(x, y)[channel])
+    };
+    let (fx, fy) = (u - i, v - j);
+    let top = at(i, j) * (1.0 - fx) + at(i + 1.0, j) * fx;
+    let bottom = at(i, j + 1.0) * (1.0 - fx) + at(i + 1.0, j + 1.0) * fx;
+    top * (1.0 - fy) + bottom * fy
+}
+
+/// Where along `dir` from `p` the image crosses halfway between what it shows `reach` before
+/// and `reach` after `p`, in the channel that changes most.
+fn crossing(image: &Image, p: [f32; 2], dir: [f32; 2], reach: f32) -> f32 {
+    let at = |s: f32, c: usize| bilinear(image, [p[0] + dir[0] * s, p[1] + dir[1] * s], c);
+    let c = (0..3)
+        .max_by(|&a, &b| {
+            let d = |c| (at(reach, c) - at(-reach, c)).abs();
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap();
+    let (from, to) = (at(-reach, c), at(reach, c));
+    assert!((to - from).abs() > 64.0, "no edge near {p:?}");
+    let half = (from + to) / 2.0;
+    let steps = (reach * 200.0) as i32;
+    let mut last = -reach;
+    for k in -steps..=steps {
+        let s = k as f32 / 200.0;
+        if (at(s, c) - half) * (from - half) <= 0.0 {
+            return (last + s) / 2.0;
+        }
+        last = s;
+    }
+    f32::INFINITY
+}
+
+/// Checks that the frame's edges lie where Godot's rings named in `edges` put them: the middle
+/// of each ring (its smoothed edge, or the half-faded line of a shadow) within 0.5 px.
+fn edges_match_godot(name: &str, b: UiStyleBoxFlat, rect: [f32; 4], edges: &[(&str, f32)]) {
+    let rings = godot_flat::draw(&b, rect, b.aa_size);
+    for (backend, image) in style_scene(name, b, rect) {
+        for &(ring, reach) in edges {
+            let r = rings.iter().find(|r| r.name == ring).unwrap();
+            let points = godot_flat::middle(r, 0.5);
+            assert!(
+                points.len() > 8,
+                "{name}: {ring} has {} points",
+                points.len()
+            );
+            let worst = points
+                .iter()
+                .map(|&(p, n)| (crossing(&image, p, n, reach), p))
+                .max_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+                .unwrap();
+            assert!(
+                worst.0.abs() <= 0.5,
+                "{name} on {backend:?}: {ring} is {} px off at {:?}",
+                worst.0,
+                worst.1
+            );
+        }
+    }
+}
+
+fn flat() -> UiStyleBoxFlat {
+    UiStyleBoxFlat {
+        bg_color: GREEN,
+        border_color: RED,
+        ..UiStyleBoxFlat::default()
+    }
+}
+
+#[test]
+fn flat_boxes_round_each_corner_on_godot_s_arcs_inside_and_out() {
+    let b = UiStyleBoxFlat {
+        corner_radii: [16, 8, 20, 0],
+        border_widths: [4; 4],
+        expand_margins: [2.0, 1.0, 0.0, 3.0],
+        ..flat()
+    };
+    edges_match_godot(
+        "style_flat_round",
+        b,
+        [10.0, 9.0, 46.0, 38.0],
+        &[("border_outer_edge", 2.0), ("border_inner_edge", 2.0)],
+    );
+}
+
+#[test]
+fn flat_boxes_cut_corner_arcs_into_corner_detail_chords() {
+    let b = UiStyleBoxFlat {
+        corner_radii: [26; 4],
+        corner_detail: 2,
+        ..flat()
+    };
+    edges_match_godot(
+        "style_flat_detail",
+        b,
+        [6.0, 6.0, 52.0, 52.0],
+        &[("fill_edge", 2.0)],
+    );
+}
+
+#[test]
+fn flat_boxes_squeeze_inner_corners_into_ellipses_under_thick_borders() {
+    let b = UiStyleBoxFlat {
+        corner_radii: [18; 4],
+        border_widths: [4, 14, 4, 4],
+        corner_detail: 6,
+        ..flat()
+    };
+    edges_match_godot(
+        "style_flat_thick",
+        b,
+        [6.0, 6.0, 52.0, 44.0],
+        &[("border_outer_edge", 2.0), ("border_inner_edge", 2.0)],
+    );
+}
+
+#[test]
+fn flat_boxes_skew_about_their_centre() {
+    let b = UiStyleBoxFlat {
+        corner_radii: [8; 4],
+        border_widths: [4; 4],
+        skew: [0.3, 0.1],
+        ..flat()
+    };
+    edges_match_godot(
+        "style_flat_skew",
+        b,
+        [12.0, 10.0, 40.0, 40.0],
+        &[("border_outer_edge", 2.0), ("border_inner_edge", 2.0)],
+    );
+}
+
+#[test]
+fn flat_box_shadows_fade_linearly_over_their_size_from_the_offset_box() {
+    let b = UiStyleBoxFlat {
+        corner_radii: [6, 0, 6, 0],
+        shadow_size: 8,
+        shadow_offset: [3.0, 4.0],
+        shadow_color: BLUE,
+        draw_center: false,
+        ..flat()
+    };
+    edges_match_godot(
+        "style_flat_shadow",
+        b,
+        [14.0, 12.0, 30.0, 30.0],
+        &[("shadow", 3.0)],
+    );
+}
+
+#[test]
+fn sharp_flat_boxes_cover_exact_pixels_and_blended_borders_shade_inwards() {
+    for (backend, image) in scene("style_flat_sharp", |app| {
+        let sharp = app.world.spawn((UiStyleBoxFlat {
+            border_widths: [3, 0, 5, 2],
+            ..flat()
+        },));
+        let blended = app.world.spawn((UiStyleBoxFlat {
+            border_widths: [8; 4],
+            corner_radii: [6; 4],
+            border_blend: true,
+            ..flat()
+        },));
+        let mut l = DrawList::new();
+        l.style_box(sharp, [4.0, 4.0, 24.0, 16.0]);
+        l.style_box(blended, [30.0, 30.0, 32.0, 32.0]);
+        canvas(app, &l);
+    }) {
+        let sky = image.pixel(0, 0);
+        let what = format!("{backend:?}");
+        near(
+            image.pixel(4, 10),
+            [255, 0, 0],
+            0,
+            &format!("{what}: left border"),
+        );
+        near(
+            image.pixel(7, 10),
+            [0, 255, 0],
+            0,
+            &format!("{what}: centre"),
+        );
+        near(
+            image.pixel(7, 4),
+            [0, 255, 0],
+            0,
+            &format!("{what}: no top border"),
+        );
+        near(
+            image.pixel(23, 10),
+            [255, 0, 0],
+            0,
+            &format!("{what}: right border"),
+        );
+        near(
+            image.pixel(22, 10),
+            [0, 255, 0],
+            0,
+            &format!("{what}: inside the right border"),
+        );
+        near(
+            image.pixel(10, 18),
+            [255, 0, 0],
+            0,
+            &format!("{what}: bottom border"),
+        );
+        assert_eq!(image.pixel(3, 10), sky, "{what}: left of the box");
+        assert_eq!(image.pixel(10, 20), sky, "{what}: below the box");
+        // Halfway across the blended border (x 30..38): half the centre's green, half red.
+        near(
+            image.pixel(34, 46),
+            [128, 128, 0],
+            12,
+            &format!("{what}: blended border"),
+        );
+        near(
+            image.pixel(46, 46),
+            [0, 255, 0],
+            0,
+            &format!("{what}: blended centre"),
+        );
+    }
+}
+
+#[test]
+fn line_and_texture_boxes_draw_a_bar_and_a_nine_patch() {
+    for (backend, image) in scene("style_line_texture", |app| {
+        let line = app.world.spawn((UiStyleBoxLine {
+            color: BLUE,
+            thickness: 2,
+            ..UiStyleBoxLine::default()
+        },));
+        // 4 x 4: a red frame one texel wide round a green centre.
+        let rgba = pixels(4, 4, |x, y| {
+            if (1..3).contains(&x) && (1..3).contains(&y) {
+                [0, 255, 0, 255]
+            } else {
+                [255, 0, 0, 255]
+            }
+        });
+        let tex = spawn_texture(&mut app.world, 4, 4, rgba);
+        let nine = app.world.spawn((UiStyleBoxTexture {
+            texture: Some(tex),
+            texture_margins: [1.0; 4],
+            expand_margins: [2.0; 4],
+            ..UiStyleBoxTexture::default()
+        },));
+        let mut l = DrawList::new();
+        l.style_box(line, [10.0, 8.0, 40.0, 10.0]);
+        l.style_box(nine, [12.0, 28.0, 36.0, 24.0]);
+        canvas(app, &l);
+    }) {
+        let sky = image.pixel(0, 0);
+        let what = format!("{backend:?}");
+        near(
+            image.pixel(9, 8),
+            [0, 0, 255],
+            0,
+            &format!("{what}: line grown left"),
+        );
+        near(
+            image.pixel(50, 9),
+            [0, 0, 255],
+            0,
+            &format!("{what}: line grown right"),
+        );
+        assert_eq!(image.pixel(8, 8), sky, "{what}: past the line's start");
+        assert_eq!(image.pixel(30, 10), sky, "{what}: below the line");
+        // The nine-patch spans 10..50 x 26..54: its one-texel frame, then the stretched centre.
+        near(
+            image.pixel(10, 40),
+            [255, 0, 0],
+            0,
+            &format!("{what}: frame"),
+        );
+        near(
+            image.pixel(30, 26),
+            [255, 0, 0],
+            0,
+            &format!("{what}: frame"),
+        );
+        near(
+            image.pixel(30, 40),
+            [0, 255, 0],
+            0,
+            &format!("{what}: centre"),
+        );
+        assert_eq!(
+            image.pixel(9, 40),
+            sky,
+            "{what}: left of the expanded patch"
+        );
+    }
+}
+
+macro_rules! test_font {
+    ($name:literal) => {
+        include_bytes!(concat!("../../luna-text/tests/fonts/", $name)).to_vec()
+    };
+}
+
+/// A white label covering the screen, in `font` (none: the default font) at `size`.
+fn text_label(app: &mut App, s: &str, font: Option<Entity>, size: f32) -> Entity {
+    use luna_ui::text::*;
+    let root = screen_root(&mut app.world).unwrap();
+    let e = spawn(&mut app.world, "label", Some(root)).unwrap();
+    app.world.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
+    let settings = app.world.spawn((UiLabelSettings {
+        font,
+        font_size: size,
+        ..UiLabelSettings::default()
+    },));
+    app.world.get_mut::<UiLabel>(e).unwrap().settings = Some(settings);
+    assert!(set_text(&mut app.world, e, s));
+    e
+}
+
+/// A font pack: `bytes` serving `script`.
+fn pack(app: &mut App, bytes: Vec<u8>, script: &[u8; 4]) -> Entity {
+    let f = luna_ui::text::spawn_font(&mut app.world, bytes);
+    luna_ui::text::set_scripts(&mut app.world, f, &[*script]);
+    f
+}
+
+/// Pixels in columns `x0..x1` off the sky's colour by more than 40 levels: text ink.
+fn ink(image: &Image, x0: u32, x1: u32) -> usize {
+    let sky = image.pixel(63, 63);
+    (x0..x1)
+        .flat_map(|x| (0..SIZE).map(move |y| (x, y)))
+        .filter(|&(x, y)| {
+            let p = image.pixel(x, y);
+            (0..3).any(|c| p[c].abs_diff(sky[c]) > 40)
+        })
+        .count()
+}
+
+#[test]
+fn hebrew_in_the_default_font_aligns_right_under_a_right_to_left_locale() {
+    for (b, image) in scene("text_hebrew", |app| {
+        luna_ui::text::set_locale(&mut app.world, "he");
+        text_label(app, "שלום", None, 16.0);
+    }) {
+        assert_eq!(ink(&image, 0, 16), 0, "{b:?}: left edge empty");
+        assert!(ink(&image, 32, 64) > 20, "{b:?}: text at the right");
+    }
+}
+
+#[test]
+fn arabic_joins_in_the_default_font_set_on_the_settings() {
+    for (b, image) in scene("text_arabic", |app| {
+        let f = luna_ui::text::spawn_font(&mut app.world, test_font!("Vazirmatn_Regular.woff2"));
+        let s = settings_entity(&mut app.world).unwrap();
+        app.world.get_mut::<UiSettings>(s).unwrap().default_font = Some(f);
+        luna_ui::text::set_locale(&mut app.world, "ar");
+        text_label(app, "مرحبا", None, 16.0);
+    }) {
+        assert_eq!(ink(&image, 0, 16), 0, "{b:?}: left edge empty");
+        assert!(ink(&image, 32, 64) > 20, "{b:?}: text at the right");
+    }
+}
+
+#[test]
+fn thai_from_a_font_pack_draws_its_marks() {
+    for (b, image) in scene("text_thai", |app| {
+        pack(app, test_font!("NotoSansThai_Regular.woff2"), b"Thai");
+        text_label(app, "สวัสดี", None, 16.0);
+    }) {
+        assert!(ink(&image, 0, 32) > 20, "{b:?}: text at the left");
+    }
+}
+
+#[test]
+fn cjk_from_a_font_pack_draws_ideographs() {
+    for (b, image) in scene("text_cjk", |app| {
+        pack(app, test_font!("cjk_subset.ttf"), b"Hani");
+        text_label(app, "你好世界", None, 14.0);
+    }) {
+        assert!(ink(&image, 0, 56) > 60, "{b:?}");
+    }
+}
+
+#[test]
+fn emoji_draw_in_colour_next_to_text_from_a_fallback() {
+    for (b, image) in scene("text_emoji", |app| {
+        let inter = luna_ui::text::spawn_font(&mut app.world, test_font!("Inter_Regular.woff2"));
+        let emoji = luna_ui::text::spawn_font(&mut app.world, test_font!("emoji_subset.ttf"));
+        luna_ui::text::set_fallbacks(&mut app.world, emoji, &[inter]);
+        text_label(app, "Hi\u{1F600}\u{2764}", Some(emoji), 16.0);
+    }) {
+        let coloured = (0..SIZE * SIZE)
+            .map(|i| image.pixel(i % SIZE, i / SIZE))
+            .filter(|p| p[0] > 180 && p[2] < 100)
+            .count();
+        assert!(coloured > 20, "{b:?}: yellow and red emoji pixels");
+        assert!(ink(&image, 0, 16) > 10, "{b:?}: the Latin text");
+    }
+}
+
+#[test]
+fn characters_no_font_has_draw_hex_boxes() {
+    for (b, image) in scene("text_hex", |app| {
+        text_label(app, "\u{E000}\u{10FFFD}", None, 30.0);
+    }) {
+        // Two boxes of 2-pixel strokes (size 30): the first frame's left stroke is solid.
+        assert!(ink(&image, 0, 2) >= 30, "{b:?}");
+    }
+}
+
+#[test]
+fn glyphs_raster_at_the_roots_scale() {
+    for (b, image) in scene("text_scale2", |app| {
+        set_screen_size(&mut app.world, [SIZE as f32 / 2.0; 2], 2.0);
+        text_label(app, "Ag", None, 12.0);
+    }) {
+        assert!(ink(&image, 0, 40) > 150, "{b:?}: 24-pixel glyphs");
+    }
+}
+
+#[test]
+fn fonts_draw_grey_subpixel_and_distance_field_glyphs() {
+    use luna_ui::text::*;
+    for (b, image) in scene("text_modes", |app| {
+        for (i, (aa, msdf)) in [(AA_GRAY, false), (AA_LCD, false), (AA_GRAY, true)]
+            .into_iter()
+            .enumerate()
+        {
+            let f = spawn_font(&mut app.world, test_font!("Inter_Regular.woff2"));
+            *app.world.get_mut::<UiFont>(f).unwrap() = UiFont {
+                antialiasing: aa,
+                msdf,
+                ..UiFont::default()
+            };
+            let e = text_label(app, "Ag", Some(f), 16.0);
+            app.world.get_mut::<UiPlace>(e).unwrap().offsets[1] = 20.0 * i as f32;
+        }
+    }) {
+        assert!(ink(&image, 0, 24) > 60, "{b:?}");
+    }
+}

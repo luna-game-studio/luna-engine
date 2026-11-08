@@ -1917,6 +1917,8 @@ dependencies = [
  "luna-abi",
  "luna-ecs",
  "rayon",
+ "semver",
+ "serde",
  "serde_json",
  "wasmi",
 ]
@@ -2142,6 +2144,7 @@ dependencies = [
  "luna-renderer",
  "luna-rhi",
  "luna-scene",
+ "luna-text",
  "png",
  "rayon",
  "serde_json",

@@ -62,6 +62,99 @@ pub fn check_capabilities(make_app: impl Fn() -> App, module: &str) -> Result<()
     }
 }
 
+/// Exclusive systems a module may have: systems that take the whole World instead of declaring
+/// their access.
+pub const MAX_EXCLUSIVE_SYSTEMS: usize = 2;
+
+/// Checks that `module` keeps the module contract: its name is `<owner>.<area>`, its version
+/// is semver, it loaded in the App from `make_app`, the components, channels and blobs it
+/// registers match its manifest's `contract`, every label its systems carry is in
+/// `provides.labels`, and at most [`MAX_EXCLUSIVE_SYSTEMS`] systems skip declaring their access.
+///
+/// Returns every problem found.
+pub fn check_module(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<String>> {
+    let app = make_app();
+    let Some(rec) = app.modules.iter().find(|r| r.manifest.name == module) else {
+        return Err(vec![format!("no module named `{module}`")]);
+    };
+    let m = &rec.manifest;
+    let mut problems = Vec::new();
+    let mut problem = |p: String| problems.push(format!("`{module}`: {p}"));
+    if !valid_name(module) {
+        problem("name must be `<owner>.<area>` using only a-z, 0-9 and _".into());
+    }
+    if semver::Version::parse(&m.version).is_err() {
+        problem(format!("version `{}` is not semver", m.version));
+    }
+    let state = app.module_state(module);
+    if state != Some(crate::ModuleState::Enabled) {
+        problem(format!("is {state:?} after `make_app`, not enabled"));
+    }
+    match &m.contract {
+        Some(c) => {
+            for name in c.missing(&rec.owned) {
+                problem(format!(
+                    "contract lists `{name}`, which it does not register"
+                ));
+            }
+            for name in c.undeclared(&rec.owned) {
+                problem(format!(
+                    "registers `{name}`, which its contract does not list"
+                ));
+            }
+        }
+        None => {
+            let o = &rec.owned;
+            if let Some(name) = o
+                .components
+                .iter()
+                .chain(&o.channels)
+                .chain(&o.blobs)
+                .next()
+            {
+                problem(format!(
+                    "registers `{name}` but its manifest has no contract"
+                ));
+            }
+        }
+    }
+    let systems = app
+        .schedule
+        .systems()
+        .filter(|(id, _)| rec.systems.iter().any(|(s, _)| s == id));
+    let mut exclusive = 0;
+    for (_, d) in systems {
+        exclusive += d.exclusive as usize;
+        for label in d.labels.iter().filter(|l| !m.provides.labels.contains(l)) {
+            problem(format!(
+                "system `{}` has label `{label}`, which `provides.labels` does not list",
+                d.name
+            ));
+        }
+    }
+    if exclusive > MAX_EXCLUSIVE_SYSTEMS {
+        problem(format!(
+            "{exclusive} exclusive systems; at most {MAX_EXCLUSIVE_SYSTEMS} may skip declaring their access"
+        ));
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('.').collect();
+    parts.len() >= 2 && parts.iter().all(|p| valid_part(p))
+}
+
+fn valid_part(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
 /// The verbs a capability id may end with. Adding one needs a reason: agents search by verb.
 /// `stats` is the one noun, kept for counters.
 pub const VERBS: &[&str] = &[
@@ -212,11 +305,6 @@ pub fn check_capability_ids<'a>(
 }
 
 fn valid_id(id: &str) -> bool {
-    let part = |s: &str| {
-        !s.is_empty()
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-    };
     let parts: Vec<&str> = id.split('.').collect();
-    (2..=3).contains(&parts.len()) && parts.iter().all(|p| part(p))
+    (2..=3).contains(&parts.len()) && parts.iter().all(|p| valid_part(p))
 }

@@ -122,12 +122,12 @@ fn spawn_entity_finds_the_spawn_capability_first() {
 }
 
 #[test]
-fn hot_reload_module_finds_module_design_sections() {
+fn hot_reload_module_finds_module_docs() {
     let hits = index_with_catalog().search("hot reload module", Some(Kind::Doc), None);
     let top: Vec<&str> = hits.iter().take(5).map(|h| h.id.as_str()).collect();
     assert!(
-        top.iter()
-            .any(|id| id.starts_with("doc:design/modules.md#")),
+        top.iter().any(|id| id.starts_with("doc:design/modules.md#")
+            || id.starts_with("doc:guides/module-authoring.md#")),
         "{top:?}"
     );
 }

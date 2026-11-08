@@ -77,7 +77,7 @@ struct Ticker;
 
 impl Module for Ticker {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("ticker", "0.1.0", &[])
+        ModuleManifest::new("ticker", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.world().insert_resource(Ticks(0));
@@ -114,21 +114,37 @@ fn a_wasm_hot_module_that_traps_in_run_chunk_is_faulted_and_the_engine_keeps_run
 }
 
 #[test]
-fn reloading_with_a_changed_component_layout_fails_and_leaves_the_module_unloaded() {
+fn reloading_with_a_changed_component_layout_migrates_the_counters_by_field_name() {
     let path = install("layout_change", Target::Native, "");
     let mut app = App::new();
-    app.add_module(Ticker).unwrap();
     app.load_hot_module(&path).unwrap();
     let e = spawn_counter(&mut app, 7);
 
     install("layout_change", Target::Native, "wide");
-    let err = app.reload_module("counter").unwrap_err().to_string();
-    assert!(err.contains("different layout"), "{err}");
-    assert_eq!(app.module_state("counter"), Some(ModuleState::Disabled));
-    assert!(app.invoke("counter.total", json!({})).is_err());
+    app.reload_module("counter").unwrap();
+    assert_eq!(app.module_state("counter"), Some(ModuleState::Enabled));
+    let desc = app.world.component_desc(counter_id(&app)).unwrap();
+    assert_eq!(desc.size, 8, "the counter is a u64 now");
     app.update();
+    let p = app.world.get_raw(e, counter_id(&app)).unwrap();
+    // SAFETY: `counter::Counter` is a single u64 after the reload.
+    assert_eq!(unsafe { (p as *const u64).read_unaligned() }, 8);
+}
+
+#[test]
+fn a_module_cannot_change_the_layout_of_a_component_it_does_not_own() {
+    let path = install("layout_owner", Target::Native, "");
+    let mut app = App::new();
+    app.load_hot_module(&path).unwrap();
+    let e = spawn_counter(&mut app, 7);
+
+    let wide = std::fs::read(install("layout_intruder", Target::Wasm, "wide")).unwrap();
+    let err = app
+        .load_hot_module_wasm("intruder", wide)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("different layout"), "{err}");
     assert_eq!(counter(&app, e), 7);
-    assert_eq!(app.world.resource::<Ticks>().unwrap().0, 1);
 }
 
 #[test]

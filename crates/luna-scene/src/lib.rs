@@ -201,7 +201,17 @@ type Interpolating = QueryState<(Entity, &'static GlobalTransform)>;
 
 impl Module for SceneModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(SCENE, env!("CARGO_PKG_VERSION"), &[])
+        ModuleManifest::new(SCENE, env!("CARGO_PKG_VERSION"))
+            .provides_label(PROPAGATE)
+            .provides_label(INTERPOLATE)
+            .contract_components(&[
+                Transform::NAME,
+                GlobalTransform::NAME,
+                RenderTransform::NAME,
+                Visibility::NAME,
+                InheritedVisibility::NAME,
+                Interpolated::NAME,
+            ])
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

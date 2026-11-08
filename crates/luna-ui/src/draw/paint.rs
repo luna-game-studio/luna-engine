@@ -2,7 +2,7 @@
 //! Rectangles, circles and lines are analytic primitives (anti-aliased in the shader);
 //! polylines, arcs and polygons are tessellated into triangles here.
 
-use luna_ecs::Entity;
+use luna_ecs::{Entity, World};
 use luna_renderer::{PrimKind, UI_NO_TEXTURE, UiPrim, pack_color, prim_flags as pf};
 
 use super::cmd::*;
@@ -24,6 +24,7 @@ pub(crate) struct TexRef {
 pub(crate) struct Painted {
     pub prims: Vec<UiPrim>,
     pub customs: Vec<[f32; 6]>,
+    /// Texture and style box entities the drawing reads: it is painted again when they change.
     pub textures: Vec<Entity>,
 }
 
@@ -60,18 +61,25 @@ impl Reader<'_> {
     }
 }
 
-struct Painter<'a> {
-    out: Painted,
-    xform: u32,
+pub(crate) struct Painter<'a> {
+    pub(crate) out: Painted,
+    pub(crate) xform: u32,
+    /// Reads the style boxes the drawing uses.
+    pub(crate) world: &'a World,
     texture: &'a mut dyn FnMut(Entity) -> Option<TexRef>,
 }
 
 /// The primitives of a `draw` blob. `texture` places a texture entity and says where it is
 /// (`None`: nothing is drawn with it).
-pub(crate) fn paint(bytes: &[u8], texture: &mut dyn FnMut(Entity) -> Option<TexRef>) -> Painted {
+pub(crate) fn paint(
+    bytes: &[u8],
+    world: &World,
+    texture: &mut dyn FnMut(Entity) -> Option<TexRef>,
+) -> Painted {
     let mut p = Painter {
         out: Painted::default(),
         xform: 0,
+        world,
         texture,
     };
     for (op, words) in records(bytes) {
@@ -95,7 +103,7 @@ fn grow(r: V4, by: f32) -> V4 {
 }
 
 impl Painter<'_> {
-    fn prim(&mut self, kind: PrimKind, flags: u32) -> &mut UiPrim {
+    pub(crate) fn prim(&mut self, kind: PrimKind, flags: u32) -> &mut UiPrim {
         self.out.prims.push(UiPrim {
             kind_flags: kind as u32 | flags,
             texture: UI_NO_TEXTURE,
@@ -105,7 +113,7 @@ impl Painter<'_> {
         self.out.prims.last_mut().unwrap()
     }
 
-    fn texture(&mut self, e: Option<Entity>) -> Option<TexRef> {
+    pub(crate) fn texture(&mut self, e: Option<Entity>) -> Option<TexRef> {
         let e = e?;
         if !self.out.textures.contains(&e) {
             self.out.textures.push(e);
@@ -114,7 +122,7 @@ impl Painter<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn rounded_box(
+    pub(crate) fn rounded_box(
         &mut self,
         rect: V4,
         radii: V4,
@@ -159,7 +167,7 @@ impl Painter<'_> {
 
     /// A textured rect: negative `rect` or `src` sizes flip, as Godot's region rects.
     #[allow(clippy::too_many_arguments)]
-    fn image(
+    pub(crate) fn image(
         &mut self,
         kind: PrimKind,
         t: TexRef,
@@ -460,6 +468,10 @@ impl Painter<'_> {
                 if let Some(t) = self.texture(tex) {
                     self.image(PrimKind::GlyphGray, t, rect, src, color, 0);
                 }
+            }
+            STYLE_BOX => {
+                let (e, rect) = (r.tex(), r.v4());
+                self.style_box(e, rect);
             }
             _ => log::warn!("unknown draw op {op} skipped"),
         }

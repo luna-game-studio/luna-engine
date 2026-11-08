@@ -1,26 +1,212 @@
 use std::sync::Arc;
 
-use luna_ecs::{EcsError, QueryData, QueryState, Schedule, Stage, SystemDesc, SystemId, World};
+use luna_ecs::{
+    EcsError, Entity, QueryData, QueryState, Schedule, Stage, SystemDesc, SystemId, World,
+};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::{App, CapError, CapabilityDesc, CapabilityRegistry};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModuleManifest {
+/// How a module's code is loaded. The host fills it in; static modules are `Static`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Build {
+    #[default]
+    Static,
+    Native,
+    Wasm,
+}
+
+/// What a module promises about repeating its simulation: nothing, the same result for any
+/// thread count, or also across platforms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Determinism {
+    #[default]
+    None,
+    Threads,
+    Platform,
+}
+
+/// A module that must be enabled first, with a semver range its version must match.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Requirement {
     pub name: String,
     pub version: String,
-    /// Names of modules that must be enabled before this one.
-    pub dependencies: Vec<String>,
+}
+
+/// An API table by versioned name and minor version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ApiRef {
+    pub name: String,
+    pub minor: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Provides {
+    /// Labels other modules may order their systems against.
+    pub labels: Vec<String>,
+    pub apis: Vec<ApiRef>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Uses {
+    pub apis: Vec<ApiRef>,
+}
+
+/// The data a module owns. A name matches a registered name exactly or after its `crate::`
+/// prefix (`Spin` matches `game-spin::Spin`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Contract {
+    pub components: Vec<String>,
+    pub channels: Vec<String>,
+    pub blobs: Vec<String>,
+}
+
+impl Contract {
+    fn lists<'a>(&'a self, other: &'a Contract) -> [(&'a [String], &'a [String]); 3] {
+        [
+            (&self.components, &other.components),
+            (&self.channels, &other.channels),
+            (&self.blobs, &other.blobs),
+        ]
+    }
+
+    /// Names in `owned` that this contract does not list.
+    pub(crate) fn undeclared<'a>(
+        &'a self,
+        owned: &'a Contract,
+    ) -> impl Iterator<Item = &'a String> {
+        self.lists(owned).into_iter().flat_map(|(listed, got)| {
+            got.iter()
+                .filter(move |n| !listed.iter().any(|l| names_match(l, n)))
+        })
+    }
+
+    /// Names this contract lists that `owned` lacks.
+    pub(crate) fn missing<'a>(&'a self, owned: &'a Contract) -> impl Iterator<Item = &'a String> {
+        self.lists(owned).into_iter().flat_map(|(listed, got)| {
+            listed
+                .iter()
+                .filter(move |l| !got.iter().any(|n| names_match(l, n)))
+        })
+    }
+}
+
+fn names_match(listed: &str, name: &str) -> bool {
+    name == listed
+        || name
+            .rsplit_once("::")
+            .is_some_and(|(_, short)| short == listed)
+}
+
+/// What a module may touch beyond its own data contract.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Grants {
+    /// Owners whose input components it may write.
+    pub world_write: Vec<String>,
+    /// Channels of other modules it may send to.
+    pub send: Vec<String>,
+    /// Capability areas it may invoke.
+    pub invoke: Vec<String>,
+    pub gpu: bool,
+    pub modules: bool,
+    pub io_read: bool,
+    pub io_write: bool,
+}
+
+/// What the host reads before running any of a module's code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModuleManifest {
+    /// `<owner>.<area>`, unique in the App.
+    pub name: String,
+    /// Semver.
+    pub version: String,
+    pub build: Build,
+    pub determinism: Determinism,
+    pub requires: Vec<Requirement>,
+    pub provides: Provides,
+    pub uses: Uses,
+    /// `None` until the module lists its data; from then on `load` may register nothing else.
+    pub contract: Option<Contract>,
+    pub grants: Grants,
+    /// The module's documentation directory, `crates/<crate>/docs` for engine modules.
+    pub docs: Option<String>,
 }
 
 impl ModuleManifest {
-    pub fn new(name: impl Into<String>, version: impl Into<String>, dependencies: &[&str]) -> Self {
+    pub fn new(name: impl Into<String>, version: impl Into<String>) -> Self {
         ModuleManifest {
             name: name.into(),
             version: version.into(),
-            dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
+            build: Build::Static,
+            determinism: Determinism::None,
+            requires: Vec::new(),
+            provides: Provides::default(),
+            uses: Uses::default(),
+            contract: None,
+            grants: Grants::default(),
+            docs: None,
         }
     }
+
+    /// Requires module `name` at a version matching the semver range `version` (`^1.2`, `*`).
+    pub fn requires(mut self, name: impl Into<String>, version: impl Into<String>) -> Self {
+        self.requires.push(Requirement {
+            name: name.into(),
+            version: version.into(),
+        });
+        self
+    }
+
+    pub fn provides_label(mut self, label: impl Into<String>) -> Self {
+        self.provides.labels.push(label.into());
+        self
+    }
+
+    pub fn provides_api(mut self, name: impl Into<String>, minor: u32) -> Self {
+        let name = name.into();
+        self.provides.apis.push(ApiRef { name, minor });
+        self
+    }
+
+    /// Uses an API table at `minor` or later; its provider becomes a dependency.
+    pub fn uses_api(mut self, name: impl Into<String>, minor: u32) -> Self {
+        let name = name.into();
+        self.uses.apis.push(ApiRef { name, minor });
+        self
+    }
+
+    pub fn contract_components(mut self, names: &[&str]) -> Self {
+        let c = self.contract.get_or_insert_default();
+        c.components.extend(names.iter().map(|n| n.to_string()));
+        self
+    }
+
+    pub fn contract_channels(mut self, names: &[&str]) -> Self {
+        let c = self.contract.get_or_insert_default();
+        c.channels.extend(names.iter().map(|n| n.to_string()));
+        self
+    }
+
+    pub fn contract_blobs(mut self, names: &[&str]) -> Self {
+        let c = self.contract.get_or_insert_default();
+        c.blobs.extend(names.iter().map(|n| n.to_string()));
+        self
+    }
+}
+
+/// The state blob `blob` that module `module` left on its singleton, if any.
+pub fn state_blob<'w>(world: &'w World, module: &str, blob: &str) -> Option<&'w [u8]> {
+    world.blob(world.find_singleton(module)?, world.blob_id(blob)?)
+}
+
+/// Leaves `bytes` as state blob `blob` on module `module`'s singleton, so its next `load` can
+/// continue exactly where it stopped. It is World data: snapshots and agents see it.
+pub fn set_state_blob(world: &mut World, module: &str, blob: &str, bytes: impl Into<Box<[u8]>>) {
+    let (e, id) = (world.singleton(module), world.register_blob(blob));
+    world.set_blob(e, id, bytes);
 }
 
 /// A unit of engine functionality. `load` registers systems and capabilities through the context,
@@ -55,6 +241,13 @@ impl ModuleContext<'_> {
 
     pub fn world(&mut self) -> &mut World {
         self.world
+    }
+
+    /// The module's singleton entity, named after the module; created on first use. Its
+    /// components hold the module's settings and global state, its blobs the state the module
+    /// left on unload.
+    pub fn singleton(&mut self) -> Entity {
+        self.world.singleton(self.module)
     }
 
     /// Adds a system declared by `desc`. The schedule keeps its query (`Q`'s terms, or
@@ -106,9 +299,23 @@ pub enum ModuleError {
         dependency: String,
     },
     DependencyCycle(Vec<String>),
-    HasDependents {
+    /// A required module's version is outside the required range, or the range is not semver.
+    Version {
         module: String,
-        dependents: Vec<String>,
+        dependency: String,
+        required: String,
+        found: String,
+    },
+    /// No registered module provides the API table at the minor version the module uses.
+    MissingApi {
+        module: String,
+        api: String,
+        minor: u32,
+    },
+    /// `load` registered a component, channel or blob its manifest's contract does not list.
+    Undeclared {
+        module: String,
+        name: String,
     },
     DuplicateCapability {
         id: String,
@@ -145,13 +352,23 @@ impl std::fmt::Display for ModuleError {
                 "modules depend on each other in a cycle: {}",
                 ms.join(", ")
             ),
-            ModuleError::HasDependents { module, dependents } => {
-                write!(
-                    f,
-                    "module `{module}` is needed by enabled modules: {}",
-                    dependents.join(", ")
-                )
-            }
+            ModuleError::Version {
+                module,
+                dependency,
+                required,
+                found,
+            } => write!(
+                f,
+                "module `{module}` requires `{dependency}` {required}, found {found}"
+            ),
+            ModuleError::MissingApi { module, api, minor } => write!(
+                f,
+                "module `{module}` uses API `{api}` minor {minor}, which no module provides"
+            ),
+            ModuleError::Undeclared { module, name } => write!(
+                f,
+                "module `{module}` registered `{name}`, which its manifest's contract does not list"
+            ),
             ModuleError::DuplicateCapability { id, owner } => {
                 write!(f, "capability `{id}` is already registered by `{owner}`")
             }
@@ -192,6 +409,11 @@ pub enum ModuleState {
     Disabled,
     /// Unloaded because its code failed while running; enabling or reloading it tries again.
     Faulted,
+    /// Unloaded while a module it depends on is disabled or faulted; loaded again when that
+    /// module is enabled.
+    Suspended,
+    /// `luna.core`: the ECS, schedule and module host; never disabled.
+    Core,
 }
 
 /// A snapshot of one registered module.

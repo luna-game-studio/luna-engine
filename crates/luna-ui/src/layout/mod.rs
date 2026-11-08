@@ -156,10 +156,13 @@ pub struct UiLayoutStats {
     pub rounds_overflow: u64,
     pub measure_ms: f32,
     pub arrange_ms: f32,
+    /// Text paragraphs shaped (not found in the shaped-paragraph cache).
+    pub shaped_paragraphs: u32,
 }
 
 /// Lays out every root now (Godot's forced update): applies what changed since the last pass.
 pub fn layout_now(world: &mut World) {
+    text::sync(world);
     let mut cache = world
         .remove_resource::<Cache>()
         .unwrap_or_else(|| Cache::new(world));
@@ -241,6 +244,11 @@ fn track<T: Component>(world: &mut World, src: Source) -> (ChangeCursor, Source)
     (world.track_changes(id), src)
 }
 
+fn track_blob(world: &mut World, name: &str, src: Source) -> (ChangeCursor, Source) {
+    let id = world.register_blob(name);
+    (world.track_blob_changes(id), src)
+}
+
 impl Cache {
     pub fn new(world: &mut World) -> Self {
         let logs = vec![
@@ -256,6 +264,18 @@ impl Cache {
             track::<UiCenter>(world, Source::Arranger),
             track::<UiKind>(world, Source::Kind),
             track::<UiSettings>(world, Source::Everything),
+            track::<text::UiLabel>(world, Source::Kind),
+            track_blob(world, text::TEXT_BLOB, Source::Kind),
+            // Fonts and translations reach any text node; unchanged paragraphs stay shaped.
+            track::<text::UiLabelSettings>(world, Source::Everything),
+            track::<text::UiFont>(world, Source::Everything),
+            track::<text::UiTranslation>(world, Source::Everything),
+            track_blob(world, text::FONT_DATA_BLOB, Source::Everything),
+            track_blob(world, text::FALLBACKS_BLOB, Source::Everything),
+            track_blob(world, text::SCRIPTS_BLOB, Source::Everything),
+            track_blob(world, text::VARIATIONS_BLOB, Source::Everything),
+            track_blob(world, text::FEATURES_BLOB, Source::Everything),
+            track_blob(world, text::TRANSLATIONS_BLOB, Source::Everything),
         ];
         Cache {
             logs,
@@ -308,6 +328,9 @@ impl Cache {
             }
         }
         self.emit_layout_events(world, touched);
+        stats.shaped_paragraphs = world
+            .resource::<text::UiText>()
+            .map_or(0, |t| t.take_shaped());
         world.insert_resource(stats);
     }
 

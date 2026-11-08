@@ -9,11 +9,11 @@ pub struct Symbol(pub u32);
 /// Interned names in first-interned order, with each dotted name's parent.
 #[derive(Default)]
 pub(crate) struct Symbols {
-    names: Vec<String>,
+    pub(crate) names: Vec<String>,
     parents: Vec<Option<Symbol>>,
     by_name: HashMap<String, Symbol>,
     /// Singleton entities by name, in first-created order.
-    singletons: Vec<(Symbol, Entity)>,
+    pub(crate) singletons: Vec<(Symbol, Entity)>,
 }
 
 impl World {

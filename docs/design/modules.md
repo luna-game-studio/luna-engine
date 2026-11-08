@@ -2,35 +2,36 @@
 
 Resolves the map ticket "Module and plugin contract with hot-plug". Evidence: `docs/research/hot-plug-modules.md`. Requirements R3.1–R3.4, R6.4, R7.
 
-> **Paradigm (R11).** This document describes the module host as built. `docs/design/paradigm.md` makes every engine feature, gameplay feature and extension a module under one contract (ADR 0010): one manifest for every build (§10.1), caches and state blobs instead of "no state" (§3.3, ADR 0011), API tables (§10.3), grants and wasm limits (§10.4), the invoke boundary (§10.5), faults that suspend dependents (§10.6), Tickets R11-14, 15, 20, 21, 26. Built by R11-02: ABI 2 with an append-only description and one status table (§10.2, §15.3), described below.
+> **Paradigm (R11).** This document describes the module host as built. `docs/design/paradigm.md` makes every engine feature, gameplay feature and extension a module under one contract (ADR 0010): one manifest for every build (§10.1), caches and state blobs instead of "no state" (§3.3, ADR 0011), API tables (§10.3), grants and wasm limits (§10.4), the invoke boundary (§10.5), faults that suspend dependents (§10.6), Tickets R11-14, 15, 20, 21, 26. Built by R11-02: ABI 2 with an append-only description and one status table (§10.2, §15.3), described below. Built by R11-14: manifest v2 for static modules, resolution before load, faults from panics, suspension of dependents and state blobs (paradigm §10.1 and §10.6 "As built"), described below.
 
 ## Concepts
 
-- **Module**: a unit of functionality with a manifest (`name`, `version`, `dependencies`) and two lifecycle hooks, `load` and `unload`. In `load` it registers components, systems and capabilities through a `ModuleContext`. The context records everything as owned by the module.
+- **Module**: a unit of functionality with a manifest (`ModuleManifest`: `name`, semver `version`, `build`, `determinism`, `requires` with semver ranges, `provides`, `uses`, `contract`, `grants`, `docs`) and two lifecycle hooks, `load` and `unload`. In `load` it registers components, systems and capabilities through a `ModuleContext`. The context records everything as owned by the module. Every system belongs to a module: the App's schedule is reached only through `ModuleContext`.
 - **Plugin**: a named list of modules, added and enabled/disabled as a unit.
 - **Static Module**: a Rust type implementing `luna_app::Module`, compiled into the binary.
 - **Hot Module**: a file loaded at runtime. It is a native `cdylib` (loaded with libloading) or a `.wasm` file (run in wasmi, on native and in the browser). Both speak the same C ABI from `luna-abi`.
 
 ## App
 
-`App` owns the `World`, the `Schedule`, the module manager and the capability catalog.
+`App` owns the `World`, the `Schedule` (private: systems come from modules), the module manager and the capability catalog.
 
-- `app.add_plugin(plugin)` / `app.add_module(module)` registers and enables modules in dependency order.
-- `app.disable_module(name)` / `app.enable_module(name)` run `unload` / `load` on a static module.
+- `app.add_plugin(plugin)` / `app.add_module(module)` resolves the manifests (names, required versions, used APIs, cycles) before any `load`, then registers and enables the modules in dependency order. A module whose manifest lists a `contract` fails to load (`ModuleError::Undeclared`) if `load` registers a component, channel or blob the contract does not list.
+- `app.disable_module(name)` / `app.enable_module(name)` run `unload` / `load` on a static module. Disabling suspends the enabled modules that depend on it (state `Suspended`, unloaded in reverse dependency order); enabling it loads them again.
 - `app.load_hot_module(path)` loads a native library, or a `.wasm` file, and returns the module name (the file stem without a `lib` prefix). `app.load_hot_module_wasm(name, bytes)` loads wasm from memory. A module that fails to load is not registered.
 - `app.unload_module(name)` unloads a module but keeps it registered; `app.reload_module(name)` unloads it and loads its file again (a fresh shadow copy natively), so new code is picked up.
-- A module whose code fails while running is unloaded after the current `update` or `invoke` and reported as `ModuleState::Faulted`. Its dependents stay enabled. `enable_module` / `reload_module` try again.
+- A module whose code fails while running (a static system or capability handler that panics, a failing hot module, an access violation in debug builds) is unloaded after the current `update` or `invoke` and reported as `ModuleState::Faulted`; its remaining systems in that frame are skipped and the frame finishes. Its dependents are suspended. `enable_module` / `reload_module` try again and resume them.
+- `ModuleContext::singleton()` is the module's singleton entity. `luna_app::set_state_blob(world, module, blob, bytes)` in `unload` and `luna_app::state_blob(world, module, blob)` in `load` let a module continue exactly; caches live in the module instance and its systems.
 - `app.update()` runs the schedule once; `app.invoke(capability_id, json)` runs a capability.
 
 ## Module capabilities
 
-Every App has the static module `luna.core`, which cannot be disabled. It registers the `ecs.*` capabilities (see `ecs.md`) and these:
+Every App has `luna.core`, the core (listed with state `core`), which cannot be disabled. It registers the `ecs.*` capabilities (see `ecs.md`) and these:
 
 | Id | Effects | Args | Returns |
 |---|---|---|---|
-| `module.list` | read-only | — | `modules`, in dependency order: version, dependencies, plugin, state, and the systems and capabilities each owns (none while disabled) |
-| `module.disable` | mutating | `name` | `name`, `state`; fails while an enabled module depends on it; disabling a disabled module does nothing |
-| `module.enable` | mutating | `name` | `name`, `state`; fails if a dependency is not enabled |
+| `module.list` | read-only | — | `modules`, in dependency order: the manifest as JSON, plugin, state (`enabled`, `disabled`, `faulted`, `suspended`; `core` for `luna.core`, listed without a manifest), and the systems and capabilities each owns (none while unloaded) |
+| `module.disable` | mutating | `name` | `name`, `state`; suspends enabled modules that depend on it; disabling a disabled module does nothing |
+| `module.enable` | mutating | `name` | `name`, `state`; fails if a dependency is not enabled; resumes the modules suspended for want of it |
 | `module.load_hot` | mutating | `path` (`.so`/`.dll`/`.dylib` or `.wasm`) | `name` (file stem without `lib`), `state` |
 | `module.reload` | mutating | `name` | `name`, `state`; disables and re-enables, a hot module picks up the new code from its file and keeps its World data |
 
@@ -38,14 +39,14 @@ Every App has the static module `luna.core`, which cannot be disabled. It regist
 
 Unloading removes **code-bound registrations** owned by the module: its systems and its capabilities. Then `unload` runs, and for hot modules the library is closed or the wasm instance dropped.
 
-**Data stays.** Entities, components and component registrations remain in the World. This is what makes reload keep state, and why other modules that read those components keep working. Component names are stable, so the reloaded module re-binds to the same `ComponentId`s. A reload that registers a name with a different layout fails, and the module stays unloaded with an error. Other modules are not affected.
+**Data stays.** Entities, components and component registrations remain in the World. This is what makes reload keep state, and why other modules that read those components keep working. Component names are stable, so the reloaded module re-binds to the same `ComponentId`s. A hot module that registers a component it owns (named `<module>::*`) with a different layout migrates every row by field name (`World::migrate_component`; `docs/design/ecs.md` "Snapshots and layout migration"); any other module registering a different layout fails with `CONFLICT` and stays unloaded with an error. Other modules are not affected.
 
-Dependencies: a module cannot be disabled or unloaded while an enabled module depends on it (`ModuleError::HasDependents`). Disabling a plugin disables its modules in reverse dependency order.
+Dependencies: disabling or unloading a module first suspends the enabled modules that depend on it; they load again when it is enabled. Disabling a plugin disables its modules in reverse dependency order.
 
 ## Rules for module authors
 
 1. Components are POD (`component!` in Rust; a JSON layout descriptor through the C ABI). No pointers, `String`, `Vec`, `Box` or references inside components.
-2. All persistent state lives in the World (components, resources). Module statics may only hold caches rebuilt in `load`.
+2. All persistent state lives in the World (components, singleton entities, blobs). A module keeps only caches it can rebuild in `load`, plus optional state blobs on its singleton.
 3. Modules talk to each other only through World data and capabilities, never through function pointers or shared memory.
 4. Never keep a host pointer (chunk column, string) after the call that provided it returns.
 5. No threads, no thread-locals with destructors, no global loggers. Parallelism comes from the engine calling `run_chunk` on worker threads.

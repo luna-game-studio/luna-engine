@@ -1865,7 +1865,8 @@ pub struct PhysicsModule;
 
 impl Module for PhysicsModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"), &[])
+        ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"))
+            .provides_label("luna.physics.sync_out")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

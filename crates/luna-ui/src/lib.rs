@@ -19,7 +19,9 @@ pub mod events;
 mod kinds;
 pub mod layout;
 mod names;
+pub mod style;
 pub mod testing;
+pub mod text;
 pub mod tree;
 
 use std::any::{Any, TypeId};
@@ -71,6 +73,16 @@ pub fn init(world: &mut World) {
     world.register::<UiCenter>();
     events::init(world);
     draw::register(world);
+    style::register(world);
+    text::register(world);
+    layout::set_measure(
+        world,
+        "label",
+        layout::MeasureFn {
+            min: text::measure_label,
+            height_for_width: true,
+        },
+    );
     if world.resource::<UiNames>().is_none() {
         world.insert_resource(UiNames::default());
     }
@@ -85,7 +97,7 @@ pub fn init(world: &mut World) {
 
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"), &[])
+        ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -102,6 +114,7 @@ impl Module for UiModule {
     fn unload(&mut self, world: &mut World) {
         world.remove_resource::<luna_renderer::RenderUi>();
         world.remove_resource::<draw::UiDrawStats>();
+        world.remove_resource::<text::UiText>();
     }
 }
 

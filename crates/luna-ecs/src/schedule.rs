@@ -289,7 +289,8 @@ pub struct Schedule {
     /// In run order.
     systems: Vec<System>,
     next_id: u64,
-    faults: Vec<(SystemId, String)>,
+    /// `(system, rank, why)` since the last `take_faults`.
+    faults: Vec<(SystemId, u32, String)>,
 }
 
 impl Schedule {
@@ -404,10 +405,11 @@ impl Schedule {
         self.systems.iter().map(|s| (s.id, &s.desc))
     }
 
-    /// Systems whose accesses broke their declaration since the last call (debug builds), with
-    /// the first violation of each run.
+    /// Systems that panicked or whose accesses broke their declaration (debug builds) since the
+    /// last call, with the panic message or the first violation of each run.
     pub fn take_faults(&mut self) -> Vec<(SystemId, String)> {
-        std::mem::take(&mut self.faults)
+        let faults = std::mem::take(&mut self.faults);
+        faults.into_iter().map(|(id, _, why)| (id, why)).collect()
     }
 
     /// Sorts the systems by stage, then each stage topologically; leaves them untouched on a
@@ -463,17 +465,33 @@ impl Schedule {
     }
 }
 
-fn run_system(s: &mut System, world: &mut World, faults: &mut Vec<(SystemId, String)>) {
+/// Runs `s` unless a system of the same rank (its module) faulted earlier in this run. A panic
+/// is caught and recorded as a fault, so the rest of the schedule still runs.
+fn run_system(s: &mut System, world: &mut World, faults: &mut Vec<(SystemId, u32, String)>) {
+    if s.rank != u32::MAX && faults.iter().any(|f| f.1 == s.rank) {
+        return;
+    }
     world.begin_run();
     if cfg!(debug_assertions) {
         world.guard = s.guard.take();
     }
-    (s.run)(world);
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (s.run)(world)));
+    let mut violation = None;
     if let Some(mut g) = world.guard.take() {
-        if let Some(why) = g.violation.take() {
-            faults.push((s.id, why));
-        }
+        violation = g.violation.take();
         s.guard = Some(g);
+    }
+    if let Err(p) = ran {
+        let text = p.downcast_ref::<&str>().map(|t| t.to_string());
+        let text = text.or_else(|| p.downcast_ref::<String>().cloned());
+        violation = Some(format!(
+            "system `{}` panicked: {}",
+            s.desc.name,
+            text.as_deref().unwrap_or("a panic without a message")
+        ));
+    }
+    if let Some(why) = violation {
+        faults.push((s.id, s.rank, why));
     }
 }
 

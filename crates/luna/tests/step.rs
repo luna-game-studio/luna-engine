@@ -1,5 +1,31 @@
-use luna::{App, AppExit, Input, Stage, Time, step};
+use luna::{
+    App, AppExit, Input, Module, ModuleContext, ModuleError, ModuleManifest, Stage, Time, World,
+    step,
+};
 use luna_platform::Instant;
+
+type Run = Box<dyn FnMut(&mut World) + Send>;
+
+/// A module with one exclusive system, the way a game adds its frame code.
+struct OneSystem(Stage, Option<Run>);
+
+impl Module for OneSystem {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("test.one_system", "0.1.0")
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let mut run = self.1.take().expect("loaded once");
+        ctx.add_system(self.0, "test.one_system.run", move |w| run(w));
+        Ok(())
+    }
+}
+
+fn with_system(stage: Stage, run: impl FnMut(&mut World) + Send + 'static) -> App {
+    let mut app = App::new();
+    app.add_module(OneSystem(stage, Some(Box::new(run))))
+        .unwrap();
+    app
+}
 
 #[derive(Default)]
 struct Seen {
@@ -9,16 +35,14 @@ struct Seen {
 
 #[test]
 fn step_publishes_input_and_time_then_runs_the_schedule() {
-    let mut app = App::new();
+    let mut app = with_system(Stage::Update, |w| {
+        let delta = w.resource::<Time>().unwrap().delta_secs();
+        assert!(w.resource::<Input>().is_some());
+        let seen = w.resource_mut::<Seen>().unwrap();
+        seen.frames += 1;
+        seen.last_delta = delta;
+    });
     app.world.insert_resource(Seen::default());
-    app.schedule
-        .add_system(Stage::Update, "watch", |w: &mut luna::World| {
-            let delta = w.resource::<Time>().unwrap().delta_secs();
-            assert!(w.resource::<Input>().is_some());
-            let seen = w.resource_mut::<Seen>().unwrap();
-            seen.frames += 1;
-            seen.last_delta = delta;
-        });
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + std::time::Duration::from_millis(16));
@@ -31,20 +55,14 @@ fn step_publishes_input_and_time_then_runs_the_schedule() {
 
 #[test]
 fn step_reports_exit_once_a_system_requests_it() {
-    let mut app = App::new();
-    app.schedule
-        .add_system(Stage::Last, "quit", |w: &mut luna::World| {
-            w.insert_resource(AppExit)
-        });
+    let mut app = with_system(Stage::Last, |w| w.insert_resource(AppExit));
     let time = Time::new(Instant::now());
     assert!(!step(&mut app, &mut Input::default(), &time));
 }
 
 #[test]
 fn step_writes_the_frame_clock_to_the_time_singleton_which_drives_the_fixed_steps() {
-    let mut app = App::new();
-    app.schedule
-        .add_system(Stage::Fixed, "sim", |_: &mut luna::World| {});
+    let mut app = with_system(Stage::Fixed, |_| {});
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + std::time::Duration::from_millis(50));

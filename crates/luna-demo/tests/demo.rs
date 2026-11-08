@@ -138,6 +138,25 @@ fn a_box_dropped_through_physics_create_body_is_drawn_and_lands() {
 }
 
 #[test]
+fn the_demo_systems_live_in_the_demo_scene_module_which_keeps_the_module_contract() {
+    luna::luna_app::testing::check_module(demo, "demo.scene").unwrap();
+    let mut app = demo();
+    let scene = app.module("demo.scene").unwrap();
+    assert_eq!(scene.systems, ["demo.scene.fly_camera", "demo.scene.draw"]);
+    let instances = |app: &mut App| {
+        step(app, &mut Input::default(), &time(0.016));
+        app.invoke("render.stats", json!({})).unwrap()["instances"].clone()
+    };
+    let before = instances(&mut app);
+    app.reload_module("demo.scene").unwrap();
+    assert_eq!(
+        instances(&mut app),
+        before,
+        "a reload spawns no second scene"
+    );
+}
+
+#[test]
 fn the_platform_capabilities_are_available() {
     let mut app = demo();
     step(&mut app, &mut Input::default(), &time(0.016));

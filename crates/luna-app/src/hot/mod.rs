@@ -51,7 +51,7 @@ impl HotModule {
 
 impl Module for HotModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(&self.name, "hot", &[])
+        ModuleManifest::new(&self.name, "hot")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -582,13 +582,22 @@ impl Scope<'_, '_> {
         let Scope::Load { ctx, owned, .. } = self else {
             return Err(status::WRONG_PHASE);
         };
+        // shortcut: a module owns the components named `<module>::*`; use the registry of
+        // first registrations once modules record what they own.
+        let owner = format!("{}::", ctx.module_name());
         let r = parse(json)
             .and_then(|v| crate::reflect::parse_descriptor(&v).map_err(|e| e.0))
             .map_err(invalid)
             .and_then(|d| {
                 let world = ctx.world();
                 let new = world.component_id_by_name(&d.name).is_none();
-                let id = world.register_dynamic(d).map_err(ecs)?;
+                // The owner may change a layout; its rows migrate by field name.
+                let id = if d.name.starts_with(&owner) {
+                    world.migrate_component(d)
+                } else {
+                    world.register_dynamic(d)
+                }
+                .map_err(ecs)?;
                 if new {
                     owned.push(id);
                 }
