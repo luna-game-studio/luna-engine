@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
@@ -20,6 +20,21 @@ pub struct PlatformModule;
 
 /// The main window's title as last set, kept while headless too.
 struct WindowTitle(String);
+
+/// How many input events `platform.input` keeps for agents that poll after the frame passed.
+const RECENT_INPUT: usize = 64;
+
+/// The last input events across frames, oldest first.
+#[derive(Default)]
+pub(crate) struct RecentInput(VecDeque<InputEvent>);
+
+impl RecentInput {
+    pub(crate) fn record(&mut self, events: &[InputEvent]) {
+        self.0.extend(events.iter().cloned());
+        let excess = self.0.len().saturating_sub(RECENT_INPUT);
+        self.0.drain(..excess);
+    }
+}
 
 fn no_args() -> Value {
     json!({ "type": "object", "properties": {} })
@@ -93,7 +108,7 @@ fn sorted(names: impl Iterator<Item = String>) -> Vec<String> {
     v
 }
 
-fn input(app: &mut App, _: Value) -> Result<Value, CapError> {
+fn input(app: &mut App, args: Value) -> Result<Value, CapError> {
     let default = Input::default();
     let input = app.world.resource::<Input>().unwrap_or(&default);
     let (mut text, mut magnify, mut pan, mut dropped) = (String::new(), 1.0, [0.0; 2], vec![]);
@@ -135,7 +150,7 @@ fn input(app: &mut App, _: Value) -> Result<Value, CapError> {
                 .map(|(n, _)| n.to_string()),
         )
     });
-    Ok(json!({
+    let mut state = json!({
         "keys": sorted(input.keys.iter_pressed().map(|k| format!("{k:?}"))),
         "mouse_buttons": sorted(input.mouse_buttons.iter_pressed().map(|b| format!("{b:?}"))),
         "modifiers": input.modifiers,
@@ -148,7 +163,12 @@ fn input(app: &mut App, _: Value) -> Result<Value, CapError> {
         "touches": touches,
         "gamepads": gamepads,
         "actions": held.unwrap_or_default(),
-    }))
+    });
+    if args.get("recent").and_then(Value::as_bool) == Some(true) {
+        let recent = app.world.resource::<RecentInput>().map(|r| &r.0);
+        state["recent"] = json!(recent.map_or(vec![], |r| r.iter().collect()));
+    }
+    Ok(state)
 }
 
 fn clipboard_get(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -200,6 +220,16 @@ fn set_cursor_image(app: &mut App, args: Value) -> Result<Value, CapError> {
     let services = services(app);
     services.set_cursor_image(shape, image).map_err(invalid)?;
     Ok(json!({ "shape": shape, "shown_cursor": services.shown_cursor() }))
+}
+
+fn copy_text_set(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let text = match args.get("text") {
+        Some(Value::Null) => None,
+        Some(Value::String(t)) => Some(t.clone()),
+        _ => return Err(invalid("`text` must be a string or null")),
+    };
+    services(app).set_copy_text(text.clone());
+    Ok(json!({ "copy_text": text }))
 }
 
 fn open_uri(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -399,6 +429,9 @@ impl Module for PlatformModule {
         if ctx.world().resource::<Actions>().is_none() {
             ctx.world().insert_resource(Actions::ui());
         }
+        if ctx.world().resource::<RecentInput>().is_none() {
+            ctx.world().insert_resource(RecentInput::default());
+        }
         ctx.capability(
             CapabilityDesc {
                 title: "Platform info".into(),
@@ -428,7 +461,8 @@ impl Module for PlatformModule {
                 description: "Key names are physical key codes such as `KeyW`, `Space`, `ArrowLeft`. \
                     `text` is what was typed this frame (keys and IME commits), `magnify` the \
                     frame's zoom factor and `pan` its two-finger pan, `files_dropped` the files \
-                    dropped this frame; `actions` lists the input actions held."
+                    dropped this frame; `actions` lists the input actions held. `recent: true` \
+                    adds `recent`, the last 64 input events of any frame, oldest first."
                     .into(),
                 keywords: vec![
                     "keyboard".into(),
@@ -438,9 +472,15 @@ impl Module for PlatformModule {
                     "gamepad".into(),
                     "touch".into(),
                 ],
-                input_schema: no_args(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "recent": { "type": "boolean" } }
+                }),
                 idempotent: true,
-                examples: vec![Example::new(json!({}), "see what the player is pressing")],
+                examples: vec![
+                    Example::new(json!({}), "see what the player is pressing"),
+                    Example::new(json!({ "recent": true }), "check simulated events arrived"),
+                ],
                 ..CapabilityDesc::new("platform.input", Effects::ReadOnly)
             },
             input,
@@ -724,6 +764,27 @@ impl Module for PlatformModule {
                 ..CapabilityDesc::new("platform.set_cursor_image", Effects::Mutating)
             },
             set_cursor_image,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Offer copy text".into(),
+                summary: "Sets the text the next Copy or Cut takes (the focused selection), or null for none."
+                    .into(),
+                description: "A text widget sets it whenever its selection changes; the browser's \
+                    `copy` and `cut` events write it to the clipboard, which is the only way \
+                    Safari lets a page copy."
+                    .into(),
+                keywords: vec!["copy".into(), "selection".into(), "clipboard".into(), "safari".into()],
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "text": { "type": ["string", "null"] } },
+                    "required": ["text"]
+                }),
+                idempotent: true,
+                examples: vec![Example::new(json!({ "text": "selected words" }), "offer a selection")],
+                ..CapabilityDesc::new("platform.copy_text.set", Effects::Mutating)
+            },
+            copy_text_set,
         )?;
         ctx.capability(
             CapabilityDesc {

@@ -264,6 +264,10 @@ struct State {
     primary: String,
     #[cfg(not(target_arch = "wasm32"))]
     os: Option<arboard::Clipboard>,
+    /// Text clipboard and primary selection through the window's own Wayland connection, for
+    /// compositors without a data-control protocol (GNOME), where arboard cannot reach them.
+    #[cfg(target_os = "linux")]
+    wayland: Option<smithay_clipboard::Clipboard>,
     cursor: Cursor,
     cursor_images: HashMap<CursorShape, CursorImage>,
     copy_text: Option<String>,
@@ -299,6 +303,8 @@ impl Default for State {
             primary: String::new(),
             #[cfg(not(target_arch = "wasm32"))]
             os: None,
+            #[cfg(target_os = "linux")]
+            wayland: None,
             cursor: Cursor::Shape(CursorShape::Arrow),
             cursor_images: HashMap::new(),
             copy_text: None,
@@ -324,8 +330,8 @@ pub(crate) struct Snapshot {
 }
 
 impl Services {
-    /// Services backed by the system clipboard (the browser's on the web).
-    pub(crate) fn for_os() -> Self {
+    /// Services backed by the system clipboard (the browser's on the web) of `window`.
+    pub(crate) fn for_os(#[allow(unused)] window: &winit::window::Window) -> Self {
         let services = Self::default();
         services.state().system = true;
         #[cfg(not(target_arch = "wasm32"))]
@@ -334,7 +340,36 @@ impl Services {
                 .inspect_err(|e| log::warn!("no system clipboard, using one in memory: {e}"))
                 .ok();
         }
+        #[cfg(target_os = "linux")]
+        {
+            use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+            use wl_clipboard_rs::utils::{
+                PrimarySelectionCheckError, is_primary_selection_supported,
+            };
+            if let Ok(handle) = window.display_handle()
+                && let RawDisplayHandle::Wayland(wayland) = handle.as_raw()
+                && let Err(PrimarySelectionCheckError::MissingProtocol) =
+                    is_primary_selection_supported()
+            {
+                log::info!(
+                    "the compositor has no data-control protocol; clipboard through the window"
+                );
+                // SAFETY: the display outlives this clipboard: the platform loop drops it with
+                // `release_window` before the event loop closes the connection.
+                let clipboard =
+                    unsafe { smithay_clipboard::Clipboard::new(wayland.display.as_ptr()) };
+                services.state().wayland = Some(clipboard);
+            }
+        }
         services
+    }
+
+    /// Lets go of what borrows the window's display connection, before the window closes.
+    pub(crate) fn release_window(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            self.state().wayland = None;
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -347,6 +382,10 @@ impl Services {
     pub fn clipboard(&self) -> String {
         #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut state = self.state();
+        #[cfg(target_os = "linux")]
+        if let Some(wayland) = &state.wayland {
+            return wayland.load().unwrap_or_default();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(os) = state.os.as_mut() {
             return os.get_text().unwrap_or_default();
@@ -358,6 +397,10 @@ impl Services {
         let mut state = self.state();
         state.clipboard = text.to_owned();
         state.image = None;
+        #[cfg(target_os = "linux")]
+        if let Some(wayland) = &state.wayland {
+            return wayland.store(text);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(os) = state.os.as_mut()
             && let Err(e) = os.set_text(text)
@@ -427,6 +470,10 @@ impl Services {
         #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut state = self.state();
         #[cfg(target_os = "linux")]
+        if let Some(wayland) = &state.wayland {
+            return wayland.load_primary().unwrap_or_default();
+        }
+        #[cfg(target_os = "linux")]
         if let Some(os) = state.os.as_mut() {
             use arboard::{GetExtLinux, LinuxClipboardKind};
             return os
@@ -441,6 +488,10 @@ impl Services {
     pub fn set_primary(&self, text: &str) {
         let mut state = self.state();
         state.primary = text.to_owned();
+        #[cfg(target_os = "linux")]
+        if let Some(wayland) = &state.wayland {
+            return wayland.store_primary(text);
+        }
         #[cfg(target_os = "linux")]
         if let Some(os) = state.os.as_mut() {
             use arboard::{LinuxClipboardKind, SetExtLinux};

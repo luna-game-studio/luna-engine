@@ -32,6 +32,9 @@ pub fn step(app: &mut App, input: &mut Input, time: &Time) -> bool {
     if let Some(actions) = app.world.resource_mut::<Actions>() {
         actions.update(input);
     }
+    if let Some(recent) = app.world.resource_mut::<platform_module::RecentInput>() {
+        recent.record(&input.events);
+    }
     app.world.insert_resource(input.clone());
     app.world.insert_resource(*time);
     app.update();

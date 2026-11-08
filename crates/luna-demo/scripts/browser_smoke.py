@@ -173,6 +173,9 @@ def check_text_bridge(bridge, browser):
         lambda: (lambda c: (c == "text", c))(js("getComputedStyle(document.getElementById('luna-canvas')).cursor")),
     )
 
+    report = {"inputmode": mode, "preedit": preedit, "pasted": pasted, "cursor": css}
+    report.update(check_bridge_ii(bridge, browser, js, invoke, field))
+
     invoke("platform.virtual_keyboard.set", {"visible": False})
     invoke("platform.ime.set", {"enabled": False})
     wait_for(
@@ -181,7 +184,117 @@ def check_text_bridge(bridge, browser):
         lambda: (js("document.activeElement && document.activeElement.id") == "luna-canvas", None),
     )
     invoke("platform.set_cursor", {"shape": "arrow"})
-    return {"inputmode": mode, "preedit": preedit, "pasted": pasted, "cursor": css}
+    return report
+
+
+def check_bridge_ii(bridge, browser, js, invoke, field):
+    """Surrounding text in the field and an autocorrection in it, Ctrl + wheel zoom, a dropped
+    file, a pasted picture, a copy event writing the offered copy text, open-URI through
+    `window.open` and a shape's own picture as the canvas cursor. Expects the IME enabled."""
+
+    def recent(match):
+        return [e for e in invoke("platform.input", {"recent": True})["recent"] if match(e)]
+
+    surrounding = {"text": "I tihnk", "cursor": 7, "anchor": 7}
+    invoke("platform.ime.set", {"enabled": True, "surrounding": surrounding})
+    wait_for(
+        "the surrounding text in the field",
+        5,
+        lambda: (lambda v: (v == "I tihnk 7", v))(js(f"{field}.value + ' ' + {field}.selectionStart")),
+    )
+    js(
+        f"(() => {{ const f = {field}; f.value = 'I think'; f.setSelectionRange(7, 7);"
+        " f.dispatchEvent(new InputEvent('input', {inputType: 'insertReplacementText', data: 'think'}));"
+        " return 1; })()"
+    )
+    edit = {"type": "ime", "ime": "delete_surrounding", "before_bytes": 4, "after_bytes": 0}
+    commit = {"type": "ime", "ime": "commit", "text": "hink"}
+    wait_for(
+        "the autocorrection as delete-surrounding and commit",
+        5,
+        lambda: (lambda r: (r[-2:] == [edit, commit], r))(recent(lambda e: e["type"] == "ime")),
+    )
+    invoke("platform.ime.set", {"enabled": True, "surrounding": None})
+
+    canvas = "document.getElementById('luna-canvas')"
+    js(
+        f"{canvas}.dispatchEvent(new WheelEvent('wheel', {{deltaY: -100 * Math.log(1.25), ctrlKey: true,"
+        " clientX: 100, clientY: 100, bubbles: true, cancelable: true})) || 1"
+    )
+    zoom = wait_for(
+        "Ctrl + wheel as a magnify gesture",
+        5,
+        lambda: (lambda r: (bool(r), r))(recent(lambda e: e["type"] == "magnify_gesture")),
+    )[-1]
+    if abs(zoom["factor"] - 1.25) > 1e-3:
+        raise RuntimeError(f"Ctrl + wheel zoomed by {zoom}")
+
+    js(
+        "(() => { const d = new DataTransfer();"
+        " d.items.add(new File(['dropped in chrome'], 'smoke.txt', {type: 'text/plain'}));"
+        f" {canvas}.dispatchEvent(new DragEvent('drop', {{dataTransfer: d, bubbles: true, cancelable: true}}));"
+        " return 1; })()"
+    )
+    wait_for(
+        "the dropped file",
+        5,
+        lambda: (lambda r: (bool(r), r))(
+            recent(lambda e: e["type"] == "files_dropped" and e["paths"] == ["smoke.txt"])
+        ),
+    )
+
+    js(
+        "(async () => { const c = new OffscreenCanvas(2, 1); const g = c.getContext('2d');"
+        " g.fillStyle = 'rgb(255, 0, 0)'; g.fillRect(0, 0, 2, 1);"
+        " const png = await c.convertToBlob(); const d = new DataTransfer();"
+        " d.items.add(new File([png], 'pixel.png', {type: 'image/png'}));"
+        f" {field}.dispatchEvent(new ClipboardEvent('paste', {{clipboardData: d, bubbles: true}}));"
+        " return 1; })()"
+    )
+    picture = wait_for(
+        "the pasted picture on the clipboard",
+        5,
+        lambda: (lambda i: (bool(i), i))(invoke("platform.clipboard.get", {"image": True})["image"]),
+    )
+    if (picture["width"], picture["height"], picture["rgba"][:4]) != (2, 1, [255, 0, 0, 255]):
+        raise RuntimeError(f"the pasted picture decoded as {picture}")
+
+    invoke("platform.copy_text.set", {"text": "copied in the event"})
+    written = js(
+        "(() => { const d = new DataTransfer();"
+        " document.dispatchEvent(new ClipboardEvent('copy', {clipboardData: d, bubbles: true, cancelable: true}));"
+        " return d.getData('text/plain'); })()"
+    )
+    if written != "copied in the event":
+        raise RuntimeError(f"the copy event wrote {written!r}")
+    if invoke("platform.clipboard.get")["text"] != written:
+        raise RuntimeError("the copy event did not update the clipboard")
+    invoke("platform.copy_text.set", {"text": None})
+
+    js("(() => { window.lunaOpened = []; window.open = (u) => { window.lunaOpened.push(u); return null; }; return 1; })()")
+    invoke("platform.open_uri", {"uri": "https://example.com/luna"})
+    opened = js("window.lunaOpened.join(' ')")
+    if opened != "https://example.com/luna":
+        raise RuntimeError(f"window.open got {opened!r}")
+
+    pixel = {"width": 2, "height": 2, "rgba": [0, 0, 255, 255] * 4, "hotspot": [0, 0]}
+    invoke("platform.set_cursor_image", {"shape": "ibeam", "image": pixel})
+    invoke("platform.set_cursor", {"shape": "ibeam"})
+    shape_css = wait_for(
+        "the ibeam's picture as the canvas cursor",
+        5,
+        lambda: (lambda c: (c.startswith("url("), c))(js(f"getComputedStyle({canvas}).cursor")),
+    )
+    invoke("platform.set_cursor_image", {"shape": "ibeam", "image": None})
+    return {
+        "autocorrection": [edit, commit],
+        "zoom": round(zoom["factor"], 3),
+        "dropped": "smoke.txt",
+        "pasted_picture": [picture["width"], picture["height"]],
+        "copied": written,
+        "opened": opened,
+        "shape_cursor": shape_css[:40],
+    }
 
 
 def main():

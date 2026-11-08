@@ -260,9 +260,23 @@ def debug_draw(bridge, shot, screenshot=None, settings=None):
     return {**drawn, "screenshot": str(shot)}
 
 
+def wait_until(what, timeout, probe):
+    """Calls `probe` until it returns `(True, value)`; returns the value."""
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = probe()
+        if last and last[0]:
+            return last[1]
+        time.sleep(0.1)
+    raise RuntimeError(f"{what} within {timeout} s; last: {last}")
+
+
 def check_platform_services(bridge):
-    """Round-trips the system clipboard and primary selection, sets cursors and the IME on the
-    real window, and holds a simulated key until it is released."""
+    """Round-trips the system clipboard (text and a picture) and primary selection, sets
+    cursors, a shape's picture and the IME with surrounding text on the real window, sees
+    simulated gestures and a file drop arrive, launches the URI opener, and holds a simulated key
+    until it is released."""
 
     def invoke(capability, args=None):
         err, body = bridge.invoke(capability, args)
@@ -282,10 +296,53 @@ def check_platform_services(bridge):
     for cursor in ({"shape": "ibeam"}, {"image": image}, {"shape": "arrow"}):
         invoke("platform.set_cursor", cursor)
         time.sleep(0.1)
-    invoke("platform.ime.set", {"enabled": True, "purpose": "text", "area": [200, 120, 2, 18]})
+    # A shape's own picture on the window.
+    invoke("platform.set_cursor_image", {"shape": "ibeam", "image": image})
+    invoke("platform.set_cursor", {"shape": "ibeam"})
+    time.sleep(0.1)
+    shown = invoke("platform.info")["shown_cursor"]
+    if "image" not in shown:
+        raise RuntimeError(f"the ibeam's picture is not shown: {shown}")
+    invoke("platform.set_cursor_image", {"shape": "ibeam", "image": None})
+    invoke("platform.set_cursor", {"shape": "arrow"})
+    report["shape_picture"] = "shown and cleared"
+
+    picture = {"width": 2, "height": 1, "rgba": [255, 0, 0, 255, 0, 0, 255, 255]}
+    invoke("platform.clipboard.set", {"image": picture})
+    got = invoke("platform.clipboard.get", {"image": True})
+    if got["image"] != picture or got["text"]:
+        raise RuntimeError(f"the clipboard picture read back as {got}")
+    report["clipboard_image"] = [picture["width"], picture["height"]]
+
+    surrounding = {"text": "I tihnk", "cursor": 7, "anchor": 7}
+    ime = {"enabled": True, "purpose": "text", "area": [200, 120, 2, 18], "surrounding": surrounding}
+    invoke("platform.ime.set", ime)
     time.sleep(0.1)
     report["ime"] = invoke("platform.ime.get")
+    if report["ime"]["surrounding"] != surrounding:
+        raise RuntimeError(f"surrounding text not kept: {report['ime']}")
     invoke("platform.ime.set", {"enabled": False})
+
+    # Gestures and a drop land in the input; agents read them from the recent events.
+    invoke("platform.input.simulate", {"events": [
+        {"type": "magnify_gesture", "x": 10, "y": 10, "factor": 1.25},
+        {"type": "pan_gesture", "x": 10, "y": 10, "dx": 4, "dy": 0},
+    ]})
+    invoke("platform.drop_files", {"files": [{"name": "smoke.txt", "text": "dropped"}]})
+
+    def arrived():
+        kinds = {e["type"] for e in invoke("platform.input", {"recent": True})["recent"]}
+        want = {"magnify_gesture", "pan_gesture", "files_dropped"}
+        return want <= kinds, kinds
+
+    report["recent_input"] = sorted(wait_until("gestures and the drop in the recent input", 5, arrived))
+
+    # A scheme nothing handles: the opener runs and opens nothing.
+    invoke("platform.open_uri", {"uri": "luna-smoke-no-handler:check"})
+    err, body = bridge.invoke("platform.open_uri", {"uri": "not a uri"})
+    if not err:
+        raise RuntimeError(f"platform.open_uri took text that is no URI: {body}")
+    report["open_uri"] = "launched; non-URIs rejected"
 
     def held():
         return "KeyQ" in invoke("platform.input")["keys"]

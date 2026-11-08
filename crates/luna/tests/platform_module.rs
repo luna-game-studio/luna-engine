@@ -293,6 +293,34 @@ fn simulated_gestures_drops_and_deletions_show_in_the_frame() {
 }
 
 #[test]
+fn input_lists_recent_events_across_frames_for_agents_that_poll_late() {
+    let mut app = app();
+    let mut input = Input::default();
+    let events = json!({ "events": [
+        { "type": "pan_gesture", "x": 0, "y": 0, "dx": 1, "dy": 2 },
+        { "type": "text", "text": "hi" }
+    ] });
+    app.invoke("platform.input.simulate", events).unwrap();
+    frame(&mut app, &mut input);
+    for _ in 0..3 {
+        frame(&mut app, &mut input);
+    }
+    let state = app
+        .invoke("platform.input", json!({ "recent": true }))
+        .unwrap();
+    assert_eq!(state["text"], "", "this frame typed nothing");
+    assert_eq!(
+        state["recent"],
+        json!([
+            { "type": "pan_gesture", "x": 0.0, "y": 0.0, "dx": 1.0, "dy": 2.0 },
+            { "type": "text", "text": "hi" }
+        ])
+    );
+    let plain = app.invoke("platform.input", json!({})).unwrap();
+    assert!(plain.get("recent").is_none());
+}
+
+#[test]
 fn drop_files_drops_named_contents_and_input_lists_them() {
     let mut app = app();
     let mut input = Input::default();
@@ -357,6 +385,22 @@ fn a_shape_can_get_a_custom_picture_and_info_shows_what_is_shown() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn copy_text_set_offers_the_selection_to_the_next_copy() {
+    let mut app = app();
+    let set = json!({ "text": "selected" });
+    assert_eq!(
+        app.invoke("platform.copy_text.set", set).unwrap()["copy_text"],
+        "selected"
+    );
+    let services = app.world.resource::<luna::Services>().unwrap().clone();
+    assert_eq!(services.copy_text().as_deref(), Some("selected"));
+    app.invoke("platform.copy_text.set", json!({ "text": null }))
+        .unwrap();
+    assert_eq!(services.copy_text(), None);
+    assert!(app.invoke("platform.copy_text.set", json!({})).is_err());
 }
 
 #[test]
