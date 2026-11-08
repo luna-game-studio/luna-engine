@@ -1,6 +1,7 @@
 //! What the transform sync of `luna.physics` costs at 10k and 100k bodies: sync-in, one fixed
 //! step and sync-out, timed one by one, next to the dense column passes the same data needs.
-//! Gate: with 100k bodies asleep and nothing changed, sync-in takes under 0.5 ms.
+//! Gates: with 100k bodies asleep and nothing changed, sync-in takes under 0.5 ms; with 100k
+//! bodies awake, sync-out takes at most 1.5 times the "3 lookups/body" floor of the same run.
 //!
 //! Run with `cargo test --release -p luna-physics-module --test sync_cost -- --ignored --nocapture`.
 
@@ -94,8 +95,9 @@ fn entity_lookups(world: &mut World, entities: &[Entity]) {
     }
 }
 
-/// Median milliseconds of sync-in with `n` bodies, all asleep or all awake.
-fn measure(n: u32, asleep: bool) -> f64 {
+/// Median milliseconds of sync-in, sync-out and the "3 lookups/body" floor with `n` bodies, all
+/// asleep or all awake.
+fn measure(n: u32, asleep: bool) -> (f64, f64, f64) {
     let mut app = scene(n);
     let world = &mut app.world;
     let create = ms(|| sync_in(world));
@@ -132,18 +134,18 @@ fn measure(n: u32, asleep: bool) -> f64 {
         write.push(ms(|| dense_write(world)));
         lookups.push(ms(|| entity_lookups(world, &entities)));
     }
-    let sync_in_ms = median(sin);
+    let (sync_in_ms, sync_out_ms, floor_ms) = (median(sin), median(sout), median(lookups));
     println!(
         "{n:>6} {:>6} {:>2} thr | create {create:8.2} | sync-in {sync_in_ms:7.3} | step {:7.3} | sync-out {:7.3} | dense read {:6.3} | dense write {:6.3} | 3 lookups/body {:6.3}",
         if asleep { "asleep" } else { "awake" },
         rayon::current_num_threads(),
         median(step),
-        median(sout),
+        sync_out_ms,
         median(read),
         median(write),
-        median(lookups),
+        floor_ms,
     );
-    sync_in_ms
+    (sync_in_ms, sync_out_ms, floor_ms)
 }
 
 #[test]
@@ -157,12 +159,16 @@ fn sync_cost_at_10k_and_100k_bodies() {
             .unwrap();
         pool.install(|| {
             for n in [10_000, 100_000] {
-                measure(n, false);
-                let asleep = measure(n, true);
+                let (_, sync_out, floor) = measure(n, false);
+                let (asleep, ..) = measure(n, true);
                 if n == 100_000 {
                     assert!(
                         asleep < 0.5,
                         "sync-in of 100k sleeping bodies took {asleep:.3} ms (gate 0.5 ms)"
+                    );
+                    assert!(
+                        sync_out <= 1.5 * floor,
+                        "sync-out of 100k awake bodies took {sync_out:.3} ms (gate 1.5 x {floor:.3} ms)"
                     );
                 }
             }

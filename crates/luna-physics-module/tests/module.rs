@@ -609,21 +609,26 @@ fn a_world_built_with_room_for_two_bodies_gives_the_third_none() {
     assert_eq!(physics.world.max_bodies(), 2);
 }
 
-/// A pose a game system writes into an entity's `Transform` during `Update`, once.
-struct Teleport(Option<(Entity, [f32; 3])>);
+/// A write a game system makes during `Update`, once.
+type Write = Box<dyn FnOnce(&mut luna_ecs::World) + Send + Sync>;
+struct GameWrite(Option<Write>);
 
-struct TeleportGame;
+struct WritingGame;
 
-impl luna_app::Module for TeleportGame {
+fn game_write(app: &mut App, f: impl FnOnce(&mut luna_ecs::World) + Send + Sync + 'static) {
+    app.world.resource_mut::<GameWrite>().unwrap().0 = Some(Box::new(f));
+}
+
+impl luna_app::Module for WritingGame {
     fn manifest(&self) -> luna_app::ModuleManifest {
-        luna_app::ModuleManifest::new("game.teleport", "0.1.0", &[])
+        luna_app::ModuleManifest::new("game.write", "0.1.0", &[])
     }
 
     fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-        ctx.world().insert_resource(Teleport(None));
-        ctx.add_system(luna_ecs::Stage::Update, "teleport", |w| {
-            if let Some((e, at)) = w.resource_mut::<Teleport>().unwrap().0.take() {
-                w.get_mut::<Transform>(e).unwrap().translation = at;
+        ctx.world().insert_resource(GameWrite(None));
+        ctx.add_system(luna_ecs::Stage::Update, "write", |w| {
+            if let Some(f) = w.resource_mut::<GameWrite>().unwrap().0.take() {
+                f(w);
             }
         });
         Ok(())
@@ -633,11 +638,13 @@ impl luna_app::Module for TeleportGame {
 #[test]
 fn game_write_to_awake_body_transform_teleports() {
     let mut app = app();
-    app.add_module(TeleportGame).unwrap();
+    app.add_module(WritingGame).unwrap();
     let b = ball(&mut app, [0.0, 10.0, 0.0]);
     run(&mut app, 3);
     assert_eq!(stat(&mut app, "active_bodies"), 1, "falling, awake");
-    app.world.resource_mut::<Teleport>().unwrap().0 = Some((b, [5.0, 20.0, 0.0]));
+    game_write(&mut app, move |w| {
+        w.get_mut::<Transform>(b).unwrap().translation = [5.0, 20.0, 0.0];
+    });
     app.update();
     assert_eq!(
         app.world.get::<Transform>(b).unwrap().translation,
@@ -649,6 +656,38 @@ fn game_write_to_awake_body_transform_teleports() {
     assert!(
         (t[0] - 5.0).abs() < 1e-4 && t[1] < 20.0 && t[1] > 19.9,
         "placed there at sync-in, then one step: {t:?}"
+    );
+}
+
+#[test]
+fn game_write_to_awake_body_velocity_is_kept_and_applied() {
+    let mut app = app();
+    app.add_module(WritingGame).unwrap();
+    let b = ball(&mut app, [0.0, 10.0, 0.0]);
+    run(&mut app, 3);
+    assert_eq!(stat(&mut app, "active_bodies"), 1, "falling, awake");
+    let push = Velocity {
+        linear: [3.0, 0.0, 0.0],
+        angular: [0.0, 0.0, 1.0],
+    };
+    game_write(&mut app, move |w| *w.get_mut::<Velocity>(b).unwrap() = push);
+    app.update();
+    assert_eq!(
+        *app.world.get::<Velocity>(b).unwrap(),
+        push,
+        "sync-out keeps the game's write"
+    );
+    let x = app.world.get::<Transform>(b).unwrap().translation[0];
+    app.update();
+    let v = *app.world.get::<Velocity>(b).unwrap();
+    assert!(
+        (v.linear[0] - 3.0).abs() < 0.01 && v.linear[1] < 0.0 && (v.angular[2] - 1.0).abs() < 0.01,
+        "set at sync-in, then one step of gravity and damping: {v:?}"
+    );
+    let dx = app.world.get::<Transform>(b).unwrap().translation[0] - x;
+    assert!(
+        (dx - 3.0 / 60.0).abs() < 1e-4,
+        "one step at 3 m/s: dx = {dx}"
     );
 }
 
