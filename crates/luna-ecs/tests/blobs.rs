@@ -102,7 +102,7 @@ fn commands_set_blobs_when_applied() {
     let text = world.register_blob("ui::text");
     let mut cmds = world.commands();
     let e = cmds.spawn((Pos { x: 1.0 },));
-    cmds.set_blob(e, text, b"queued".to_vec());
+    cmds.set_blob(e, text, b"queued");
     assert_eq!(world.blob(e, text), None);
     cmds.apply(&mut world);
     assert_eq!(world.blob(e, text), Some(&b"queued"[..]));

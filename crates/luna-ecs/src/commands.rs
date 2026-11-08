@@ -220,11 +220,7 @@ impl Commands {
         });
         self.bytes.clear();
         self.parts.clear();
-        if self
-            .alloc
-            .as_ref()
-            .is_some_and(|a| world.owns_allocator(a))
-        {
+        if self.alloc.as_ref().is_some_and(|a| world.owns_allocator(a)) {
             world.keep_spare_commands(self);
         }
     }

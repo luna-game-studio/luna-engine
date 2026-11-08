@@ -34,7 +34,11 @@ fn entity_bits_stay_below_2_pow_53() {
         e = world.spawn_empty();
     }
     assert_eq!(last.generation(), MAX_GENERATION);
-    assert_ne!(e.index(), first.index(), "a slot past its last generation is retired");
+    assert_ne!(
+        e.index(),
+        first.index(),
+        "a slot past its last generation is retired"
+    );
     assert!(e.to_bits() < 1 << 53);
 }
 
@@ -75,7 +79,9 @@ fn linked_spawns(threads: usize) -> Vec<(Entity, u32, Entity)> {
             .query::<(Entity, &Link)>()
             .for_each(&mut world, |(e, l)| links.push((e, l.row, l.to.unwrap())));
         for &(e, row, to) in &links {
-            let back = world.get::<Link>(to).expect("a link points at a live entity");
+            let back = world
+                .get::<Link>(to)
+                .expect("a link points at a live entity");
             assert_eq!((back.row, back.to), (row, Some(e)));
         }
         links.sort();
