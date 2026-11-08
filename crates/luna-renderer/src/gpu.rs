@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Quat, Vec3, Vec4};
+use glam::{Mat4, Vec3, Vec4};
 use luna_ecs::{Entity, QueryState, World};
 use luna_render_graph::{
     Access, BufferId, PassContext, PassKind, RenderGraph, TextureId, TransientPool,

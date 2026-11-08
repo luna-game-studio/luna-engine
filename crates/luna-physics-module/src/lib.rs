@@ -1908,7 +1908,12 @@ impl Module for PhysicsModule {
         world.insert_resource(physics);
         ctx.add_system(Stage::PreUpdate, "luna.physics.sync_in", sync_in);
         ctx.add_system(Stage::Update, "luna.physics.step", step);
-        ctx.add_system(Stage::PostUpdate, "luna.physics.sync_out", sync_out);
+        let write_back = SystemDesc {
+            exclusive: true,
+            labels: vec!["luna.physics.sync_out".into()],
+            ..SystemDesc::new("luna.physics.sync_out", Stage::PostUpdate)
+        };
+        ctx.system(write_back, |w, _: &mut QueryState<()>| sync_out(w))?;
         ctx.add_system(Stage::PostUpdate, "luna.physics.events", events::send);
         let debug = SystemDesc {
             exclusive: true,

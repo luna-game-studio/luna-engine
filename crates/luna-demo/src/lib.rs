@@ -8,8 +8,9 @@ use glam::{EulerRot, Quat, Vec3};
 use luna::luna_platform;
 use luna::luna_renderer::{
     Camera, DirectionalLight, Material, MeshInstance, NO_TEXTURE, PointLight, RenderAssets,
-    RenderDynamicMeshes, RendererConfig, RendererModule, Transform, checker,
+    RenderDynamicMeshes, RendererConfig, RendererModule, checker,
 };
+use luna::luna_scene::{PROPAGATE, SceneModule, Transform};
 use luna::{
     AgentLink, App, Entity, Input, KeyCode, MouseButton, PlatformModule, QueryState, Stage,
     SystemDesc, Time, World,
@@ -46,10 +47,11 @@ const TURN_PER_PIXEL: f32 = 0.004;
 /// Pitch stays inside ±86° so the view never flips over the pole.
 const MAX_PITCH: f32 = 1.5;
 
-/// The demo App: platform, renderer and physics modules, the scene and the fly camera.
+/// The demo App: platform, scene, renderer and physics modules, the scene and the fly camera.
 pub fn app(renderer: RendererConfig) -> App {
     let mut app = App::new();
     app.add_module(PlatformModule).expect("platform module");
+    app.add_module(SceneModule).expect("scene module");
     app.add_module(RendererModule::new(renderer))
         .expect("renderer module");
     app.add_module(PhysicsModule).expect("physics module");
@@ -84,10 +86,17 @@ pub fn app(renderer: RendererConfig) -> App {
         app.world.query::<(Entity, &SoftBody)>(),
         app.world.query::<(Entity, &Vehicle)>(),
     );
+    // The wheels it moves are propagated in the same frame.
+    let extras = SystemDesc {
+        exclusive: true,
+        before: vec![PROPAGATE.into()],
+        ..SystemDesc::new("luna_demo.draw_extras", Stage::PostUpdate)
+    };
     app.schedule
-        .add_system(Stage::PostUpdate, "luna_demo.draw_extras", move |w| {
+        .add(&mut app.world, extras, move |w, _: &mut QueryState<()>| {
             draw_extras(w, &mut drawn)
-        });
+        })
+        .expect("the demo systems have no order cycle");
     app
 }
 
