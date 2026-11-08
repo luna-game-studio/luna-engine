@@ -3,13 +3,14 @@
 
 use skrifa::color::{Brush, ColorPainter, ColorStop, CompositeMode, Extend, Transform};
 use skrifa::instance::Location;
-use skrifa::raw::FontRef;
 use skrifa::raw::types::BoundingBox;
+use skrifa::raw::{FontRef, TableProvider};
 use skrifa::{GlyphId, MetadataProvider};
 use zeno::{Command, Mask, PathBuilder, Vector};
 
 use super::outline::load_unscaled;
 use super::{GlyphImage, ImageFormat, snap};
+use crate::fonts::FontSettings;
 
 type Rgba = [f32; 4];
 
@@ -21,13 +22,14 @@ const MAX_PIXELS: f32 = 4096.0 * 4096.0;
 pub(super) fn rasterize(
     font: &FontRef,
     location: &Location,
+    settings: &FontSettings,
     glyph: GlyphId,
     device: Transform,
 ) -> Option<GlyphImage> {
     let color_glyph = font.color_glyphs().get(glyph)?;
-    let palette = font
-        .color_palettes()
-        .get(0)
+    let palettes = font.color_palettes();
+    let mut palette: Vec<[u8; 4]> = (palettes.get(settings.palette))
+        .or_else(|| palettes.get(0))
         .map(|p| {
             p.colors()
                 .iter()
@@ -35,9 +37,18 @@ pub(super) fn rasterize(
                 .collect()
         })
         .unwrap_or_default();
+    for &(index, color) in &settings.palette_colors {
+        if let Some(entry) = palette.get_mut(index as usize) {
+            *entry = color;
+        }
+    }
+    // Clip glyphs grow in place by the font's synthetic bold, as HarfBuzz's.
+    let upem = font.head().map_or(1000, |h| h.units_per_em()).max(1);
+    let embolden = settings.embolden * upem as f32 / 16.0;
     let mut painter = Painter {
         font,
         location,
+        embolden,
         palette,
         transforms: vec![device],
         canvas: None,
@@ -109,6 +120,8 @@ impl Canvas {
 struct Painter<'a, 'f> {
     font: &'a FontRef<'f>,
     location: &'a Location,
+    /// Synthetic bold strength in font units.
+    embolden: f32,
     palette: Vec<[u8; 4]>,
     transforms: Vec<Transform>,
     /// `None` in the bounds pass.
@@ -271,7 +284,10 @@ impl ColorPainter for Painter<'_, '_> {
 
     fn push_clip_glyph(&mut self, glyph_id: GlyphId) {
         let path = match load_unscaled(self.font, self.location, glyph_id) {
-            Some(outline) => outline.commands(|p| self.map(p)),
+            Some(mut outline) => {
+                outline.embolden(self.embolden, true);
+                outline.commands(|p| self.map(p))
+            }
             None => Vec::new(),
         };
         self.clip(path);

@@ -75,6 +75,10 @@ pub struct FontSettings {
     pub spacing: Spacing,
     /// Baseline shift as a fraction of ascent + descent, positive moves glyphs down.
     pub baseline_offset: f32,
+    /// CPAL palette of colour glyphs; the first when the font has no such palette.
+    pub palette: u16,
+    /// Colours replacing palette entries: (entry, sRGB RGBA).
+    pub palette_colors: Vec<(u16, [u8; 4])>,
     /// Grid fitting of rasterized outlines.
     pub hinting: Hinting,
     /// Fractional advances when shaping and subpixel raster bins.
@@ -96,6 +100,8 @@ impl Default for FontSettings {
             transform: [1.0, 0.0, 0.0, 1.0],
             spacing: Spacing::default(),
             baseline_offset: 0.0,
+            palette: 0,
+            palette_colors: Vec::new(),
             hinting: Hinting::Light,
             force_autohinter: false,
             subpixel_positioning: SubpixelPositioning::Auto,

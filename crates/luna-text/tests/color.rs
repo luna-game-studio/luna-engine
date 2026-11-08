@@ -4,7 +4,8 @@
 mod golden;
 
 use luna_text::{
-    FontDb, FontId, GlyphImage, GlyphKey, ImageFormat, LcdLayout, RasterMode, rasterize,
+    FontDb, FontId, FontSettings, GlyphImage, GlyphKey, ImageFormat, LcdLayout, RasterMode,
+    rasterize,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -187,4 +188,78 @@ fn cbdt_bitmaps_sit_at_their_bearings_scaled_to_the_size() {
     assert_golden!("cbdt_a_16", image);
     let image = glyph(&db, font, 'A', 8.0);
     assert_eq!(placement(&image), (0.5, -7.0, 16, 16, 0.5));
+}
+
+fn with(db: &mut FontDb, base: FontId, settings: FontSettings) -> FontId {
+    let id = db.derive(base);
+    db.set_settings(id, settings);
+    id
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn a_selected_palette_paints_colr_layers() {
+    let (mut db, font) = load(COLR);
+    let second = with(
+        &mut db,
+        font,
+        FontSettings {
+            palette: 1,
+            ..Default::default()
+        },
+    );
+    // Palette 1 is cyan, magenta, yellow: the square takes entry 0, the inner square entry 2.
+    let image = glyph(&db, second, 'A', 20.0);
+    near(pixel(&image, 2.0, -18.0), [0, 255, 255, 255]);
+    near(pixel(&image, 10.0, -10.0), [255, 255, 0, 255]);
+    // A palette the font lacks falls back to the first.
+    let missing = with(
+        &mut db,
+        font,
+        FontSettings {
+            palette: 7,
+            ..Default::default()
+        },
+    );
+    near(
+        pixel(&glyph(&db, missing, 'A', 20.0), 2.0, -18.0),
+        [255, 0, 0, 255],
+    );
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn custom_palette_colours_replace_their_entries() {
+    let (mut db, font) = load(COLR);
+    let custom = with(
+        &mut db,
+        font,
+        FontSettings {
+            palette_colors: vec![(2, [255, 255, 255, 128])],
+            ..Default::default()
+        },
+    );
+    let image = glyph(&db, custom, 'A', 20.0);
+    near(pixel(&image, 2.0, -18.0), [255, 0, 0, 255]);
+    // Half-transparent white over red, premultiplied.
+    near(pixel(&image, 10.0, -10.0), [255, 128, 128, 255]);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn emboldened_colr_glyphs_grow_in_place_and_shift_right() {
+    let (mut db, font) = load(COLR);
+    let bold = with(
+        &mut db,
+        font,
+        FontSettings {
+            embolden: 3.2,
+            ..Default::default()
+        },
+    );
+    // Strength 3.2 × 20 / 16 = 4 px grows the 20 px square 2 px on every side, then the glyph
+    // moves right by 3.2 × 20 / 64 = 1 px.
+    let image = glyph(&db, bold, 'A', 20.0);
+    assert_eq!(
+        (image.left, image.top, image.width, image.height),
+        (-1.0, -22.0, 24, 24)
+    );
+    near(pixel(&image, -1.0, -21.0), [255, 0, 0, 255]);
 }

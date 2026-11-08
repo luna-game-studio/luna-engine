@@ -194,10 +194,12 @@ pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
             xy: s * xy,
             yx: -s * yx,
             yy: -s * yy,
-            dx: key.subpixel as f32 / subpixel_bins(settings.subpixel_positioning, key.size) as f32,
+            // Godot shifts emboldened colour glyphs right by the advance embolden adds.
+            dx: key.subpixel as f32 / subpixel_bins(settings.subpixel_positioning, key.size) as f32
+                + settings.embolden * key.size_px() / 64.0,
             dy: 0.0,
         };
-        if let Some(image) = color::rasterize(&font, &location, glyph, device) {
+        if let Some(image) = color::rasterize(&font, &location, settings, glyph, device) {
             return Some(image);
         }
     }

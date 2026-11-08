@@ -69,8 +69,9 @@ impl Outline {
     }
 
     /// FreeType's `FT_Outline_EmboldenXY`: every point moves out along its corner bisector by
-    /// half the strength, then right and up by half, so the glyph grows right and up.
-    fn embolden(&mut self, strength: f32) {
+    /// half the strength, then right and up by half, so the glyph grows right and up. In place
+    /// (HarfBuzz's synthetic bold) skips the second move, so it grows evenly.
+    pub(super) fn embolden(&mut self, strength: f32, in_place: bool) {
         let s = strength / 2.0;
         // FreeType's orientation test: twice the signed area, positive counter-clockwise.
         let mut area = 0.0;
@@ -127,9 +128,10 @@ impl Outline {
                             *v *= if s * q <= l * d { s / d } else { l / q };
                         }
                     }
+                    let grow = if in_place { 0.0 } else { s };
                     while i != j {
-                        pts[i][0] += s + shift[0];
-                        pts[i][1] += s + shift[1];
+                        pts[i][0] += grow + shift[0];
+                        pts[i][1] += grow + shift[1];
                         i = next(i);
                     }
                 } else {
@@ -242,7 +244,7 @@ pub(super) fn prepare(
         p[0] += shift;
     }
     if settings.embolden != 0.0 {
-        outline.embolden(settings.embolden * size / 16.0);
+        outline.embolden(settings.embolden * size / 16.0, false);
     }
     if settings.transform != [1.0, 0.0, 0.0, 1.0] {
         outline.transform(settings.transform);

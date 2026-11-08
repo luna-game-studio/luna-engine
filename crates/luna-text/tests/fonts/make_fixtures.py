@@ -188,8 +188,11 @@ def colr_font():
         },
     }
     fb.font["COLR"] = buildCOLR(colr)
-    # red, green, blue
-    fb.font["CPAL"] = buildCPAL([[(1.0, 0.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)]])
+    # Palette 0: red, green, blue; palette 1: cyan, magenta, yellow.
+    fb.font["CPAL"] = buildCPAL([
+        [(1.0, 0.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)],
+        [(0.0, 1.0, 1.0, 1.0), (1.0, 0.0, 1.0, 1.0), (1.0, 1.0, 0.0, 1.0)],
+    ])
     return fb.font
 
 
