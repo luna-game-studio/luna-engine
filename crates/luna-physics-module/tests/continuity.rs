@@ -21,6 +21,7 @@ fn run(app: &mut App, frames: u32) {
 /// A scene with one of everything, all moving; returns the cloth and the character entities.
 fn scene() -> (App, u64, Vec<Value>) {
     let mut app = App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule).unwrap();
     invoke(
         &mut app,

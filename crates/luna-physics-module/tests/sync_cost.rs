@@ -25,6 +25,7 @@ fn scene(n: u32) -> App {
     let mut app = App::new();
     let physics = Physics::with_capacity(PhysicsLayerTable::default(), n).unwrap();
     app.world.insert_resource(physics);
+    app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule).unwrap();
     let shape = ShapeDesc::Sphere { radius: 0.5 }
         .spawn(&mut app.world)

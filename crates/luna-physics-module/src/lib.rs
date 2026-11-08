@@ -21,6 +21,7 @@ mod args;
 mod caps;
 pub mod character;
 mod character_caps;
+pub mod codec;
 mod debug_draw;
 mod events;
 pub mod hair;
@@ -1485,6 +1486,7 @@ pub fn sync_in(world: &mut World) {
         sync_all(world, &mut physics);
     }
     reshape_bodies(world, &mut physics, &edited);
+    joint::sync_in(world, &mut physics);
     // Its own inserts and removals are not changes to look at again.
     skip_own_writes(world, &mut physics);
     world.insert_resource(physics);
@@ -1711,6 +1713,7 @@ fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>)
         let bits = id.map_or(0, BodyId::to_bits);
         world.insert(e, (PhysicsBody { id: bits }, v));
     }
+    physics.objects.joint_sync.bodies_added |= !created.is_empty();
     let state = physics.world.add_bodies_prepare(&created);
     physics
         .world
@@ -1970,7 +1973,9 @@ pub struct PhysicsModule;
 
 impl Module for PhysicsModule {
     fn manifest(&self) -> ModuleManifest {
-        let m = ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"));
+        let m = ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"))
+            .provides_api(codec::CODEC, 0)
+            .uses_api(luna_scene::codec_api::NAME, 0);
         LABELS.into_iter().fold(m, |m, l| m.provides_label(l))
     }
 
@@ -1981,6 +1986,9 @@ impl Module for PhysicsModule {
         world.register::<PhysicsBody>();
         world.register::<Velocity>();
         world.register::<joint::PhysicsJoint>();
+        world.register::<joint::JointState>();
+        joint::JointDesc::register(world);
+        world.register_blob(joint::PATH_BLOB);
         world.register::<character::Character>();
         world.register::<character::CharacterInput>();
         world.register::<character::CharacterState>();
@@ -2037,6 +2045,7 @@ impl Module for PhysicsModule {
             ..SystemDesc::new("luna.physics.debug_draw", Stage::PostUpdate)
         };
         ctx.system(debug, debug_draw::debug_draw)?;
+        codec::provide(ctx)?;
         caps::register(ctx)?;
         joint_caps::register(ctx)?;
         character_caps::register(ctx)?;
