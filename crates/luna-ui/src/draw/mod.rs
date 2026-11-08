@@ -1,7 +1,9 @@
-//! Drawing: each node's `draw` blob becomes primitives in a persistent pool; a walk of every
-//! screen root builds the order list (z buckets, nodes behind their parent first), transform
-//! entries, clip entries and batches, and publishes them in the renderer's `RenderUi`. Only
-//! nodes whose drawing changed are painted again, and only what changed is marked for upload.
+//! Drawing: each node's `draw` blob becomes primitives in a persistent pool per root; a walk of
+//! every screen and window root builds its order list (z buckets, nodes behind their parent
+//! first), transform entries, clip entries and batches, and publishes them on the root as the
+//! renderer's `UiDrawList` with its blobs. Only nodes whose drawing changed are painted again,
+//! and each publish lists what changed so the renderer uploads only that. Textures are published
+//! as `UiDrawTexture` entities.
 //!
 //! Nothing happens while the renderer is not running (no `RendererHandle` resource).
 
@@ -17,8 +19,9 @@ use std::ops::Range;
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, World, component};
 use luna_renderer::{
-    PrimKind, RenderUi, RendererHandle, UI_BATCH_TEXTURES, UI_NO_TEXTURE, UiBatch, UiBlend, UiClip,
-    UiImage, UiXform, unpack_color, xform_flags,
+    PrimKind, RendererHandle, UI_BATCH_TEXTURES, UI_CHANGES_BLOB, UI_LIST_BLOBS, UI_NO_TEXTURE,
+    UI_WRITTEN_BLOB, UiBatch, UiBlend, UiClip, UiDrawList, UiDrawTexture, UiPrim, UiRange, UiXform,
+    ui_buffer, unpack_color, xform_flags,
 };
 
 pub use cmd::{AxisMode, DRAW_BLOB, DrawList, Gradient};
@@ -32,10 +35,10 @@ pub const PIXELS_BLOB: &str = "luna-ui::pixels";
 /// (premultiplied, modulated, not yet clipped); `f.uv` runs 0..1 across the primitive's rect;
 /// `f.local`, `f.root` and `f.pixel` are the position in the primitive's space, in root units
 /// and in target pixels. The result is premultiplied.
-pub const WGSL_BLOB: &str = "luna-ui::wgsl";
-/// The blob the renderer's compile error of a material's `wgsl` is written to (UTF-8); empty
-/// once it compiles. Nodes using a material that does not compile draw with the default one.
-pub const WGSL_ERROR_BLOB: &str = "luna-ui::wgsl_error";
+pub const WGSL_BLOB: &str = luna_renderer::UI_WGSL_BLOB;
+/// The blob the renderer writes a material's compile error to (UTF-8); empty once it compiles.
+/// Nodes using a material that does not compile draw with the default one.
+pub const WGSL_ERROR_BLOB: &str = luna_renderer::ERROR_BLOB;
 /// The blob name of a texture's SVG source, rasterised at its size when it has no pixels.
 pub const SVG_BLOB: &str = "luna-ui::svg";
 
@@ -109,12 +112,76 @@ pub(crate) fn register(world: &mut World) {
     world.register_blob(DRAW_BLOB);
     world.register_blob(PIXELS_BLOB);
     world.register_blob(WGSL_BLOB);
-    world.register_blob(WGSL_ERROR_BLOB);
     world.register_blob(SVG_BLOB);
 }
 
-/// A node's runs in the primitive pool and the transform entries.
+/// Takes every published draw list off its root and despawns the published textures.
+pub(crate) fn unpublish(world: &mut World) {
+    for (e, _) in all::<UiDrawList>(world) {
+        unpublish_root(world, e);
+    }
+    for (e, _) in all::<UiDrawTexture>(world) {
+        world.despawn(e);
+    }
+}
+
+fn unpublish_root(world: &mut World, e: Entity) {
+    world.remove::<UiDrawList>(e);
+    for name in UI_LIST_BLOBS.into_iter().chain([UI_CHANGES_BLOB]) {
+        let id = world.register_blob(name);
+        world.remove_blob(e, id);
+    }
+}
+
+/// An RGBA8 image (sRGB-encoded, straight alpha), rows top to bottom.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UiImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// The textures primitives sample, by id, and what was written in them since the last publish.
+#[derive(Default)]
+pub(crate) struct Images {
+    pub textures: BTreeMap<u32, UiImage>,
+    /// Texture ids and the rectangles (x, y, width, height) written in them.
+    pub written: Vec<(u32, [u32; 4])>,
+    /// The `UiDrawTexture` entity publishing each texture.
+    entities: BTreeMap<u32, Entity>,
+}
+
+/// One root's primitives and transform entries, slot-allocated per node, and its clip entries,
+/// order list and batches as last published.
+#[derive(Default)]
+struct Pool {
+    prims: Vec<UiPrim>,
+    xforms: Vec<UiXform>,
+    free_prims: Free,
+    free_xforms: Free,
+    /// Nodes with a run here.
+    runs: u32,
+    clips: Vec<UiClip>,
+    order: Vec<u32>,
+    batches: Vec<UiBatch>,
+    /// What changed since the last publish.
+    changes: Vec<UiRange>,
+}
+
+impl Pool {
+    fn change(&mut self, buffer: u32, r: Range<u32>) {
+        self.changes.push(UiRange {
+            buffer,
+            start: r.start,
+            end: r.end,
+        });
+    }
+}
+
+/// A node's runs in its root's primitive pool and transform entries.
 struct Run {
+    /// The root whose pool holds the runs.
+    root: Entity,
     prims: u32,
     prim_cap: u32,
     count: u32,
@@ -150,9 +217,12 @@ pub(crate) struct Draw {
     draw: BlobId,
     pixels: BlobId,
     wgsl: BlobId,
-    wgsl_error: BlobId,
-    /// Materials given a compile error.
-    failed: BTreeSet<Entity>,
+    /// The blobs a draw list is published in, by `ui_buffer`, and its changes.
+    lists: [BlobId; 5],
+    changes: BlobId,
+    /// The blobs a texture is published in.
+    texels: BlobId,
+    written: BlobId,
     draw_log: ChangeCursor,
     /// Nodes whose resolved theme items changed.
     style_log: ChangeCursor,
@@ -163,13 +233,18 @@ pub(crate) struct Draw {
     /// Components the walk reads.
     walk_logs: Vec<ChangeCursor>,
     runs: HashMap<Entity, Run>,
-    free_prims: Free,
-    free_xforms: Free,
+    /// By root (the top of a node's tree, drawn or not).
+    pools: HashMap<Entity, Pool>,
+    /// The roots whose draw lists are published.
+    published: BTreeSet<Entity>,
     textures: atlas::Textures,
+    images: Images,
     /// Texture entity → nodes drawing with it.
     users: HashMap<Entity, BTreeSet<Entity>>,
-    /// Nodes in the order lists of the last walk.
+    /// Nodes, primitives and batches in the order lists of the last walk.
     drawn: u32,
+    primitives: u32,
+    batches: u32,
     ready: bool,
     glyphs: glyphs::Glyphs,
     /// What repaints one label: its text or settings, …
@@ -192,16 +267,15 @@ impl Draw {
             world.register_blob(DRAW_BLOB),
             world.register_blob(PIXELS_BLOB),
         );
-        let (wgsl, wgsl_error) = (
-            world.register_blob(WGSL_BLOB),
-            world.register_blob(WGSL_ERROR_BLOB),
-        );
+        let wgsl = world.register_blob(WGSL_BLOB);
         Draw {
             draw,
             pixels,
             wgsl,
-            wgsl_error,
-            failed: BTreeSet::new(),
+            lists: UI_LIST_BLOBS.map(|name| world.register_blob(name)),
+            changes: world.register_blob(UI_CHANGES_BLOB),
+            texels: world.register_blob(luna_renderer::PIXELS_BLOB),
+            written: world.register_blob(UI_WRITTEN_BLOB),
             draw_log: world.track_blob_changes(draw),
             style_log: {
                 let id = world.register_blob(crate::style::RESOLVED_BLOB);
@@ -228,11 +302,14 @@ impl Draw {
                 world.track_blob_changes(wgsl),
             ],
             runs: HashMap::new(),
-            free_prims: Free::default(),
-            free_xforms: Free::default(),
+            pools: HashMap::new(),
+            published: BTreeSet::new(),
             textures: atlas::Textures::default(),
+            images: Images::default(),
             users: HashMap::new(),
             drawn: 0,
+            primitives: 0,
+            batches: 0,
             ready: false,
             glyphs: glyphs::Glyphs::new(),
             label_logs: {
@@ -281,8 +358,6 @@ impl Draw {
             self.ready = false;
             return;
         }
-        let mut ui = world.remove_resource::<RenderUi>().unwrap_or_default();
-        self.report(world, &ui);
         let mut missed = false;
         let mut read = |world: &World, c: &mut ChangeCursor| match world.read_changes(c) {
             Some(v) => v.to_vec(),
@@ -336,7 +411,7 @@ impl Draw {
         );
         self.glyphs.next_frame();
         if full {
-            self.reset(&mut ui);
+            self.reset(world);
             let mut nodes = vec![];
             world
                 .query::<(Entity, &UiNode)>()
@@ -353,7 +428,7 @@ impl Draw {
                 continue;
             }
             let image = image(world, t, self.pixels);
-            if self.textures.place(t, image, &mut ui).is_some() {
+            if self.textures.place(t, image, &mut self.images).is_some() {
                 drawn.extend(self.users.get(&t).into_iter().flatten().copied());
             }
         }
@@ -361,80 +436,60 @@ impl Draw {
             drawn.extend(self.users.get(&b).into_iter().flatten().copied());
         }
         for &e in &drawn {
-            self.paint(world, e, &mut ui);
+            self.paint(world, e);
         }
-        if self.glyphs.upload(&mut ui) {
+        if self.glyphs.upload(&mut self.images) {
             // A glyph page was cleared: labels drawn from it before draw again.
             let labels = text_nodes(world);
             for &e in &labels {
-                self.paint(world, e, &mut ui);
+                self.paint(world, e);
             }
-            self.glyphs.upload(&mut ui);
+            self.glyphs.upload(&mut self.images);
             drawn.extend(labels);
         }
         if full || walk || !drawn.is_empty() {
-            self.walk(world, &mut ui);
+            let (mut roots, misplaced) = self.walk(world);
+            if !misplaced.is_empty() {
+                // Nodes moved to another root: their primitives move to its pool.
+                for &e in &misplaced {
+                    self.paint(world, e);
+                }
+                drawn.extend(misplaced);
+                roots = self.walk(world).0;
+            }
+            self.publish(world, &roots, full);
         }
-        if full {
-            ui.changes.prims = std::iter::once(0..ui.prims.len() as u32).collect();
-            ui.changes.xforms = std::iter::once(0..ui.xforms.len() as u32).collect();
-            (ui.changes.clips, ui.changes.order) = (true, true);
-        }
+        self.publish_images(world);
         let (pages, loose) = self.textures.counts();
         world.insert_resource(UiDrawStats {
             painted_nodes: drawn.len() as u32,
             drawn_nodes: self.drawn,
-            primitives: ui.order.len() as u32,
-            batches: ui.batches.len() as u32,
+            primitives: self.primitives,
+            batches: self.batches,
             atlas_pages: pages as u32,
             loose_textures: loose as u32,
         });
-        world.insert_resource(ui);
         self.ready = true;
     }
 
-    /// Copies the renderer's compile errors onto the material entities.
-    fn report(&mut self, world: &mut World, ui: &RenderUi) {
-        for (&bits, error) in &ui.material_errors {
-            let Some(m) = Entity::from_bits(bits) else {
-                continue;
-            };
-            if world.blob(m, self.wgsl_error) != Some(error.as_bytes()) {
-                log::warn!(
-                    "UI material {bits} does not compile; its nodes draw with the default material: {error}"
-                );
-                world.set_blob(m, self.wgsl_error, error.as_bytes());
-                self.failed.insert(m);
-            }
-        }
-        let id = self.wgsl_error;
-        self.failed.retain(|m| {
-            let failed = ui.material_errors.contains_key(&m.to_bits());
-            if !failed {
-                world.set_blob(*m, id, Vec::new());
-            }
-            failed
-        });
-    }
-
-    fn reset(&mut self, ui: &mut RenderUi) {
+    fn reset(&mut self, world: &mut World) {
         self.runs.clear();
-        self.free_prims = Free::default();
-        self.free_xforms = Free::default();
+        self.pools.clear();
         self.textures = atlas::Textures::default();
         self.glyphs = glyphs::Glyphs::new();
         self.users.clear();
-        *ui = RenderUi {
-            stats: ui.stats,
-            material_errors: std::mem::take(&mut ui.material_errors),
-            ..RenderUi::default()
-        };
+        for e in std::mem::take(&mut self.images).entities.into_values() {
+            world.despawn(e);
+        }
     }
 
     fn free(&mut self, e: Entity) {
         if let Some(run) = self.runs.remove(&e) {
-            self.free_prims.0.push((run.prims, run.prim_cap));
-            self.free_xforms.0.push((run.xforms, run.xform_cap));
+            if let Some(pool) = self.pools.get_mut(&run.root) {
+                pool.free_prims.0.push((run.prims, run.prim_cap));
+                pool.free_xforms.0.push((run.xforms, run.xform_cap));
+                pool.runs -= 1;
+            }
             for t in run.textures {
                 if let Some(u) = self.users.get_mut(&t) {
                     u.remove(&e);
@@ -443,8 +498,8 @@ impl Draw {
         }
     }
 
-    /// Rebuilds `e`'s primitives from its `draw` blob.
-    fn paint(&mut self, world: &World, e: Entity, ui: &mut RenderUi) {
+    /// Rebuilds `e`'s primitives from its `draw` blob into its root's pool.
+    fn paint(&mut self, world: &World, e: Entity) {
         let blob = world
             .get::<UiNode>(e)
             .and_then(|_| world.blob(e, self.draw))
@@ -457,22 +512,25 @@ impl Draw {
         ]
         .concat();
         let ids = &mut self.textures;
-        let text = self.glyphs.paint(world, e, &mut || ids.id(), ui);
+        let text = self
+            .glyphs
+            .paint(world, e, &mut || ids.id(), &mut self.images);
         let pixels = self.pixels;
-        let textures = &mut self.textures;
+        let (textures, images) = (&mut self.textures, &mut self.images);
         let mut place = |t: Entity| {
             if textures.get(t).is_none() {
-                textures.place(t, image(world, t, pixels), ui);
+                textures.place(t, image(world, t, pixels), images);
             }
             textures.get(t)
         };
         let mut painted = paint::paint(&bytes, world, &mut place);
         // A node's own content draws before its custom drawing.
         painted.prims.splice(0..0, text);
-        let old = self.runs.get(&e).map(|r| (r.prim_cap, r.xform_cap));
+        let root = top(world, e);
+        let old = self.runs.get(&e).filter(|r| r.root == root);
         let n = painted.prims.len() as u32;
         let x = painted.customs.len() as u32 + 1;
-        let fits = old.is_some_and(|(p, xf)| n <= p && x <= xf);
+        let fits = old.is_some_and(|r| n <= r.prim_cap && x <= r.xform_cap);
         if n == 0 || !fits {
             self.free(e);
         }
@@ -482,16 +540,19 @@ impl Draw {
         if n == 0 {
             return;
         }
+        let pool = self.pools.entry(root).or_default();
         if !fits {
-            let mut len = ui.prims.len() as u32;
-            let prims = self.free_prims.alloc(n, &mut len);
-            ui.prims.resize(len as usize, Default::default());
-            let mut len = ui.xforms.len() as u32;
-            let xforms = self.free_xforms.alloc(x, &mut len);
-            ui.xforms.resize(len as usize, UiXform::default());
+            let mut len = pool.prims.len() as u32;
+            let prims = pool.free_prims.alloc(n, &mut len);
+            pool.prims.resize(len as usize, Default::default());
+            let mut len = pool.xforms.len() as u32;
+            let xforms = pool.free_xforms.alloc(x, &mut len);
+            pool.xforms.resize(len as usize, UiXform::default());
+            pool.runs += 1;
             self.runs.insert(
                 e,
                 Run {
+                    root,
                     prims,
                     prim_cap: n,
                     count: 0,
@@ -505,7 +566,7 @@ impl Draw {
         let run = self.runs.get_mut(&e).unwrap();
         for (i, mut p) in painted.prims.into_iter().enumerate() {
             p.xform += run.xforms;
-            ui.prims[run.prims as usize + i] = p;
+            pool.prims[run.prims as usize + i] = p;
         }
         run.count = n;
         run.customs = painted.customs;
@@ -516,12 +577,111 @@ impl Draw {
                 u.remove(&e);
             }
         }
-        ui.changes.prims.push(run.prims..run.prims + n);
+        pool.change(ui_buffer::PRIMS, run.prims..run.prims + n);
     }
 
-    /// Rebuilds the order lists, transform and clip entries and batches of every screen and
-    /// window root, marking what differs from before.
-    fn walk(&mut self, world: &mut World, ui: &mut RenderUi) {
+    /// Writes the draw lists that changed onto their `roots` (with their layers) and takes the
+    /// lists off entities that are no longer drawn roots. `full`: everything changed.
+    fn publish(&mut self, world: &mut World, roots: &[(Entity, i32)], full: bool) {
+        for &(root, layer) in roots {
+            let pool = self.pools.entry(root).or_default();
+            if full {
+                let lens = [
+                    pool.prims.len(),
+                    pool.order.len(),
+                    pool.xforms.len(),
+                    pool.clips.len(),
+                    pool.batches.len(),
+                ];
+                pool.changes.clear();
+                for (k, len) in (0..).zip(lens) {
+                    pool.change(k, 0..len as u32);
+                }
+            }
+            // shortcut: a changed blob is copied whole into the World (the renderer still
+            // uploads only the changed ranges); write ranges in place once blobs can be edited
+            // in place.
+            let bytes: [&[u8]; 5] = [
+                cast(&pool.prims),
+                cast(&pool.order),
+                cast(&pool.xforms),
+                cast(&pool.clips),
+                cast(&pool.batches),
+            ];
+            let list = world.get::<UiDrawList>(root).copied();
+            if pool.changes.is_empty() && list.is_some_and(|l| l.layer == layer) {
+                continue;
+            }
+            for (k, &id) in self.lists.iter().enumerate() {
+                if pool.changes.iter().any(|r| r.buffer == k as u32) {
+                    world.set_blob(root, id, bytes[k]);
+                }
+            }
+            let version = match list {
+                Some(l) if pool.changes.is_empty() => l.version,
+                Some(l) => l.version.wrapping_add(1),
+                None => 1,
+            };
+            world.set_blob(root, self.changes, cast(&pool.changes));
+            world.insert(root, (UiDrawList { layer, version },));
+            pool.changes.clear();
+        }
+        let now: BTreeSet<Entity> = roots.iter().map(|r| r.0).collect();
+        for &e in self.published.difference(&now) {
+            unpublish_root(world, e);
+        }
+        // Only drawn roots publish; pools of other trees start over when they are drawn.
+        self.pools.retain(|e, p| {
+            p.changes.clear();
+            p.runs > 0 || now.contains(e)
+        });
+        self.published = now;
+    }
+
+    /// Writes the textures written since the last publish onto their entities and despawns
+    /// those of textures that are gone.
+    fn publish_images(&mut self, world: &mut World) {
+        let images = &mut self.images;
+        images.entities.retain(|id, &mut e| {
+            let kept = images.textures.contains_key(id);
+            if !kept {
+                world.despawn(e);
+            }
+            kept
+        });
+        let mut written: BTreeMap<u32, Vec<[u32; 4]>> = BTreeMap::new();
+        for (id, rect) in images.written.drain(..) {
+            written.entry(id).or_default().push(rect);
+        }
+        for (id, rects) in written {
+            let Some(image) = images.textures.get(&id) else {
+                continue;
+            };
+            let e = *images
+                .entities
+                .entry(id)
+                .or_insert_with(|| world.spawn_empty());
+            let version = world
+                .get::<UiDrawTexture>(e)
+                .map_or(1, |t| t.version.wrapping_add(1));
+            // shortcut: the whole page is copied into the World on every write; write ranges
+            // in place once blobs can be edited in place.
+            world.set_blob(e, self.texels, image.rgba.clone());
+            world.set_blob(e, self.written, cast(&rects));
+            let t = UiDrawTexture {
+                id,
+                width: image.width,
+                height: image.height,
+                version,
+            };
+            world.insert(e, (t,));
+        }
+    }
+
+    /// Rebuilds the order list, transform and clip entries and batches of every screen and
+    /// window root, marking what differs from before. Returns the roots with their layers, and
+    /// the nodes found under a root other than the one whose pool holds their primitives.
+    fn walk(&mut self, world: &mut World) -> (Vec<(Entity, i32)>, Vec<Entity>) {
         let snap = all::<UiSettings>(world)
             .first()
             .is_none_or(|(_, s)| s.snap_controls_to_pixels);
@@ -542,24 +702,24 @@ impl Draw {
             })
             .collect();
         roots.sort_by_key(|r| (r.0, r.1));
-        let mut w = Walk {
-            world,
-            runs: &self.runs,
-            ui,
-            wgsl: self.wgsl,
-            materials: BTreeMap::new(),
-            clips: vec![UiClip::default()],
-            aabbs: vec![None],
-            dirty: vec![],
-            items: vec![],
-            snap,
-            scale: 1.0,
-        };
-        let (mut order, mut batches) = (vec![], vec![]);
-        self.drawn = 0;
+        let world: &World = world;
+        let mut misplaced = vec![];
+        (self.drawn, self.primitives, self.batches) = (0, 0, 0);
         for &(_, _, root, scale) in &roots {
-            w.scale = scale;
-            w.items.clear();
+            let mut w = Walk {
+                world,
+                runs: &self.runs,
+                root,
+                pool: self.pools.entry(root).or_default(),
+                wgsl: self.wgsl,
+                clips: vec![UiClip::default()],
+                aabbs: vec![None],
+                dirty: vec![],
+                items: vec![],
+                misplaced: &mut misplaced,
+                snap,
+                scale,
+            };
             let inherit = Inherit {
                 nearest: false,
                 repeat: 0,
@@ -568,23 +728,43 @@ impl Draw {
             w.visit(root, inherit);
             // Stable: within a z bucket, tree order stays.
             w.items.sort_by_key(|i| i.0);
+            let (mut order, mut batches) = (vec![], vec![]);
+            batch(&w.items, w.runs, w.pool, scale, &mut order, &mut batches);
             self.drawn += w.items.len() as u32;
-            batch(&w.items, w.runs, w.ui, scale, &mut order, &mut batches);
+            self.primitives += order.len() as u32;
+            self.batches += batches.len() as u32;
+            let (clips, dirty, pool) = (w.clips, w.dirty, w.pool);
+            if pool.clips != clips {
+                pool.change(ui_buffer::CLIPS, 0..clips.len() as u32);
+                pool.clips = clips;
+            }
+            if pool.order != order {
+                pool.change(ui_buffer::ORDER, 0..order.len() as u32);
+                pool.order = order;
+            }
+            if pool.batches != batches {
+                pool.change(ui_buffer::BATCHES, 0..batches.len() as u32);
+                pool.batches = batches;
+            }
+            for r in ranges(dirty) {
+                pool.change(ui_buffer::XFORMS, r);
+            }
         }
-        let (clips, dirty, materials) = (w.clips, w.dirty, w.materials);
-        if ui.materials != materials {
-            ui.materials = materials;
-        }
-        if ui.clips != clips {
-            ui.clips = clips;
-            ui.changes.clips = true;
-        }
-        if ui.order != order || ui.batches != batches {
-            (ui.order, ui.batches) = (order, batches);
-            ui.changes.order = true;
-        }
-        ui.changes.xforms.extend(ranges(dirty));
+        let roots = roots.into_iter().map(|(layer, _, e, _)| (e, layer));
+        (roots.collect(), misplaced)
     }
+}
+
+/// The top of `e`'s UI tree.
+fn top(world: &World, mut e: Entity) -> Entity {
+    while let Some(p) = tree::parent(world, e) {
+        e = p;
+    }
+    e
+}
+
+fn cast<T: bytemuck::Pod>(items: &[T]) -> &[u8] {
+    bytemuck::cast_slice(items)
 }
 
 /// Label nodes.
@@ -646,17 +826,18 @@ struct Inherit {
 struct Walk<'a> {
     world: &'a World,
     runs: &'a HashMap<Entity, Run>,
-    ui: &'a mut RenderUi,
+    root: Entity,
+    pool: &'a mut Pool,
     wgsl: BlobId,
-    /// The custom materials the drawn nodes use.
-    materials: BTreeMap<u64, String>,
     clips: Vec<UiClip>,
     /// Root-space bounds of the axis-aligned clip entries.
     aabbs: Vec<Option<[f32; 4]>>,
     /// Transform entries written with new values.
     dirty: Vec<u32>,
-    /// (z, node, blend, custom material) in draw order within each z.
-    items: Vec<(i32, Entity, UiBlend, Option<u64>)>,
+    /// (z, node, blend, custom material entity bits or 0) in draw order within each z.
+    items: Vec<(i32, Entity, UiBlend, u64)>,
+    /// Drawn nodes whose primitives are in another root's pool.
+    misplaced: &'a mut Vec<Entity>,
     snap: bool,
     scale: f32,
 }
@@ -705,14 +886,15 @@ impl Walk<'_> {
                 BLEND_DISABLED => UiBlend::Disabled,
                 _ => UiBlend::Mix,
             });
-        let custom = canvas.material.and_then(|m| {
-            let body = world.blob(m, self.wgsl)?;
-            self.materials
-                .entry(m.to_bits())
-                .or_insert_with(|| String::from_utf8_lossy(body).into_owned());
-            Some(m.to_bits())
-        });
-        let drawn = self.runs.get(&e).is_some_and(|r| r.count > 0);
+        let custom = canvas
+            .material
+            .filter(|&m| world.blob(m, self.wgsl).is_some())
+            .map_or(0, Entity::to_bits);
+        let run = self.runs.get(&e).filter(|r| r.count > 0);
+        if run.is_some_and(|r| r.root != self.root) {
+            self.misplaced.push(e);
+        }
+        let drawn = run.is_some_and(|r| r.root == self.root);
         if drawn {
             self.entries(e, g, here, blend);
         }
@@ -763,8 +945,8 @@ impl Walk<'_> {
                 modulate: std::array::from_fn(|i| g.modulate[i] * own[i]),
             };
             let at = (run.xforms + k as u32) as usize;
-            if self.ui.xforms[at] != entry {
-                self.ui.xforms[at] = entry;
+            if self.pool.xforms[at] != entry {
+                self.pool.xforms[at] = entry;
                 self.dirty.push(at as u32);
             }
         }
@@ -827,9 +1009,9 @@ impl Walk<'_> {
 /// Appends a root's order entries and batches: a batch breaks on a blend mode change, a custom
 /// material change, an LCD text colour change, or a texture that does not fit its texture group.
 fn batch(
-    items: &[(i32, Entity, UiBlend, Option<u64>)],
+    items: &[(i32, Entity, UiBlend, u64)],
     runs: &HashMap<Entity, Run>,
-    ui: &RenderUi,
+    pool: &Pool,
     scale: f32,
     order: &mut Vec<u32>,
     batches: &mut Vec<UiBatch>,
@@ -838,15 +1020,16 @@ fn batch(
     for &(_, e, node_blend, node_material) in items {
         let run = &runs[&e];
         for i in run.prims..run.prims + run.count {
-            let p = &ui.prims[i as usize];
+            let p = &pool.prims[i as usize];
             // Subpixel glyphs draw with their own blend and no custom material.
             let (blend, constant, material) = if p.kind_flags & 0xff == PrimKind::GlyphLcd as u32 {
                 let c = unpack_color(p.c0);
-                let m = ui.xforms[p.xform as usize].modulate;
-                (UiBlend::Lcd, std::array::from_fn(|k| c[k] * m[k]), None)
+                let m = pool.xforms[p.xform as usize].modulate;
+                (UiBlend::Lcd, std::array::from_fn(|k| c[k] * m[k]), 0)
             } else {
                 (node_blend, [0.0; 4], node_material)
             };
+            let blend = blend as u32;
             let fits = |b: &UiBatch| {
                 p.texture == UI_NO_TEXTURE
                     || b.textures.contains(&p.texture)

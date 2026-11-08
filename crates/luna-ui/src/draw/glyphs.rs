@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 
 use luna_ecs::{Entity, World};
-use luna_renderer::{PrimKind, RenderUi, UI_NO_TEXTURE, UiImage, UiPrim, pack_color};
+use luna_renderer::{PrimKind, UI_NO_TEXTURE, UiPrim, pack_color};
+
+use super::{Images, UiImage};
 use luna_text::{
     AtlasKind, GlyphAtlas, GlyphFlags, GlyphKey, ImageFormat, LcdLayout, RasterMode, physical_size,
     subpixel_position,
@@ -21,7 +23,7 @@ const MAX_PAGES: usize = 8;
 
 pub(crate) struct Glyphs {
     atlas: GlyphAtlas,
-    /// Atlas page → texture id in `RenderUi`.
+    /// Atlas page → texture id.
     pages: HashMap<(AtlasKind, usize), u32>,
     /// The width and direction each label was painted at.
     painted: HashMap<Entity, (f32, bool)>,
@@ -57,7 +59,7 @@ impl Glyphs {
         world: &World,
         e: Entity,
         id: &mut dyn FnMut() -> u32,
-        ui: &mut RenderUi,
+        ui: &mut Images,
     ) -> Vec<UiPrim> {
         let (Some(t), Some(label)) = (world.resource::<UiText>(), world.get::<UiLabel>(e)) else {
             self.painted.remove(&e);
@@ -160,7 +162,7 @@ impl Glyphs {
 
     /// Copies the atlas regions that changed into the published pages; true when a page was
     /// cleared to make room, so glyphs drawn from it before must be drawn again.
-    pub fn upload(&mut self, ui: &mut RenderUi) -> bool {
+    pub fn upload(&mut self, ui: &mut Images) -> bool {
         let mut evicted = false;
         for d in self.atlas.take_dirty() {
             let Some(&id) = self.pages.get(&(d.kind, d.page)) else {
@@ -192,7 +194,7 @@ impl Glyphs {
                     dst[at * 4..at * 4 + 4].copy_from_slice(&rgba);
                 }
             }
-            ui.changes.textures.push((id, d.rect));
+            ui.written.push((id, d.rect));
         }
         evicted
     }
@@ -204,7 +206,7 @@ fn geometry(world: &World, e: Entity) -> (f32, bool) {
     (width, rtl.is_some_and(|g| g.flags & GLOBAL_RTL != 0))
 }
 
-fn new_page(id: u32, ui: &mut RenderUi) -> u32 {
+fn new_page(id: u32, ui: &mut Images) -> u32 {
     ui.textures.insert(
         id,
         UiImage {
@@ -213,7 +215,7 @@ fn new_page(id: u32, ui: &mut RenderUi) -> u32 {
             rgba: vec![0; (PAGE * PAGE * 4) as usize],
         },
     );
-    ui.changes.textures.push((id, [0, 0, PAGE, PAGE]));
+    ui.written.push((id, [0, 0, PAGE, PAGE]));
     id
 }
 
