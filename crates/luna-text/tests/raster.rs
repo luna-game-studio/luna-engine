@@ -267,6 +267,26 @@ fn lcd_samples_each_subpixel_a_third_of_a_pixel_apart() {
 }
 
 #[wasm_bindgen_test(unsupported = test)]
+fn force_autohinter_replaces_the_fonts_own_hinting_instructions() {
+    // Vazirmatn carries TrueType instructions, so it is hinted by its interpreter by default.
+    let (mut db, font) = load(include_bytes!("fonts/Vazirmatn_Regular.woff2"));
+    let settings = |hinting, force_autohinter| FontSettings {
+        hinting,
+        force_autohinter,
+        ..Default::default()
+    };
+    let interpreted = with(&mut db, font, settings(Hinting::Normal, false));
+    let auto = with(&mut db, font, settings(Hinting::Normal, true));
+    let plain = with(&mut db, font, settings(Hinting::None, false));
+    let plain_forced = with(&mut db, font, settings(Hinting::None, true));
+    let glyph = db.glyph_index(font, 'H');
+    let image = |font| rasterize(&db, &GlyphKey::new(font, glyph, 13.0)).unwrap();
+    assert_ne!(image(interpreted), image(auto));
+    // Without hinting there is nothing to force.
+    assert_eq!(image(plain), image(plain_forced));
+}
+
+#[wasm_bindgen_test(unsupported = test)]
 fn mono_glyphs_are_aliased_coverage_of_the_gray_shape() {
     let (mut db, font) = load(INTER);
     let font = unhinted(&mut db, font);

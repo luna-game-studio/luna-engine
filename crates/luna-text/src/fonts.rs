@@ -77,6 +77,8 @@ pub struct FontSettings {
     pub baseline_offset: f32,
     /// Grid fitting of rasterized outlines.
     pub hinting: Hinting,
+    /// Hint with the automatic hinter even when the font has its own instructions.
+    pub force_autohinter: bool,
     /// Size in pixels at which MSDF glyphs are generated.
     pub msdf_size: u32,
     /// Distance range in pixels encoded by MSDF glyphs.
@@ -93,6 +95,7 @@ impl Default for FontSettings {
             spacing: Spacing::default(),
             baseline_offset: 0.0,
             hinting: Hinting::Light,
+            force_autohinter: false,
             msdf_size: 48,
             msdf_pixel_range: 16,
         }

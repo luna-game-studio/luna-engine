@@ -1,7 +1,9 @@
 //! Outline glyphs: load (hinted), place, embolden, transform, rasterize with zeno.
 
 use skrifa::instance::{Location, Size};
-use skrifa::outline::{DrawSettings, HintingInstance, OutlinePen, SmoothMode, Target};
+use skrifa::outline::{
+    DrawSettings, Engine, HintingInstance, HintingOptions, OutlinePen, SmoothMode, Target,
+};
 use skrifa::raw::FontRef;
 use skrifa::{GlyphId, MetadataProvider};
 use zeno::{Cap, Command, Join, Mask, PathBuilder, Stroke, Style, Vector};
@@ -173,11 +175,11 @@ impl Outline {
     }
 }
 
-/// The glyph's outline at the key's size, hinted as the font asks, in pixels, y up.
-pub(super) fn load(
+/// The glyph's outline at the key's size, hinted as the font settings ask, in pixels, y up.
+fn load(
     font: &FontRef,
     location: &Location,
-    hinting: Hinting,
+    settings: &FontSettings,
     glyph: GlyphId,
     size: f32,
 ) -> Option<Outline> {
@@ -185,13 +187,23 @@ pub(super) fn load(
     let outline_glyph = outlines.get(glyph)?;
     let mut out = Outline::default();
     let size = Size::new(size);
-    let mode = match hinting {
+    let mode = match settings.hinting {
         Hinting::None => None,
         Hinting::Light => Some(SmoothMode::Light),
         Hinting::Normal => Some(SmoothMode::Normal),
     };
-    let instance =
-        mode.and_then(|m| HintingInstance::new(&outlines, size, location, Target::from(m)).ok());
+    let engine = if settings.force_autohinter {
+        Engine::Auto(None)
+    } else {
+        Engine::AutoFallback
+    };
+    let instance = mode.and_then(|m| {
+        let options = HintingOptions {
+            engine,
+            target: Target::from(m),
+        };
+        HintingInstance::new(&outlines, size, location, options).ok()
+    });
     let settings = match &instance {
         Some(instance) => DrawSettings::hinted(instance, false),
         None => DrawSettings::unhinted(size, location),
@@ -225,7 +237,7 @@ pub(super) fn prepare(
     size: f32,
     shift: f32,
 ) -> Option<Outline> {
-    let mut outline = load(font, location, settings.hinting, glyph, size)?;
+    let mut outline = load(font, location, settings, glyph, size)?;
     for p in outline.points_mut() {
         p[0] += shift;
     }
