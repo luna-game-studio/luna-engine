@@ -362,7 +362,9 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
             let Some(s) = scope(&c, h) else {
                 return status::WRONG_PHASE;
             };
-            let r = s.read_component(entity as u64, comp as u32).map(<[u8]>::to_vec);
+            let r = s
+                .read_component(entity as u64, comp as u32)
+                .map(<[u8]>::to_vec);
             write_exact(&mut c, r, dst, len)
         },
     )?;
@@ -469,9 +471,13 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
             Err(e) => e,
         },
     )?;
-    l.func_wrap(HOST, "mark_changed", |c: Caller<State>, h: i64, row: i32| {
-        scope(&c, h).map_or(status::WRONG_PHASE, |s| s.mark_changed(row as u32))
-    })?;
+    l.func_wrap(
+        HOST,
+        "mark_changed",
+        |c: Caller<State>, h: i64, row: i32| {
+            scope(&c, h).map_or(status::WRONG_PHASE, |s| s.mark_changed(row as u32))
+        },
+    )?;
     l.func_wrap(
         HOST,
         "blob_id",

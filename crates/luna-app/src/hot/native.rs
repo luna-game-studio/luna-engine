@@ -378,7 +378,9 @@ unsafe extern "C" fn host_read_component(
     dst: *mut u8,
     len: u32,
 ) -> i32 {
-    with(run, |s| copy_exact(s.read_component(entity, component), dst, len))
+    with(run, |s| {
+        copy_exact(s.read_component(entity, component), dst, len)
+    })
 }
 
 unsafe extern "C" fn host_component_id(run: u64, p: *const u8, len: u32, out: *mut u32) -> i32 {
@@ -517,7 +519,9 @@ unsafe extern "C" fn host_read_blob(
 }
 
 unsafe extern "C" fn host_find_singleton(run: u64, p: *const u8, len: u32, out: *mut u64) -> i32 {
-    with(run, |s| out_u64(s.find_singleton(unsafe { bytes(p, len) }), out))
+    with(run, |s| {
+        out_u64(s.find_singleton(unsafe { bytes(p, len) }), out)
+    })
 }
 
 unsafe extern "C" fn host_mark_changed(run: u64, row: u32) -> i32 {

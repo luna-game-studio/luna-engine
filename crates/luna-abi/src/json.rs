@@ -98,9 +98,8 @@ pub struct Query<'a> {
 
 impl Query<'_> {
     fn fields(&self) -> String {
-        let term = |access: &str, c: &str| {
-            format!(r#"{{"access":"{access}","component":{}}}"#, s(c))
-        };
+        let term =
+            |access: &str, c: &str| format!(r#"{{"access":"{access}","component":{}}}"#, s(c));
         let terms = list(self.terms, |t| match t {
             Term::Entity => r#"{"access":"entity"}"#.to_string(),
             Term::Read(c) => term("read", c),

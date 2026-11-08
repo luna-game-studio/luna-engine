@@ -300,7 +300,9 @@ fn strings<'v>(v: &'v Value, key: &str) -> impl Iterator<Item = &'v str> {
 
 /// The components named in list `key` of `v`.
 fn components(world: &World, v: &Value, key: &str) -> Result<Vec<ComponentId>, String> {
-    strings(v, key).map(|n| component_by_name(world, n)).collect()
+    strings(v, key)
+        .map(|n| component_by_name(world, n))
+        .collect()
 }
 
 /// `{terms: [{access, component}], with, without, changed}` with components by name.
@@ -493,11 +495,15 @@ impl Layouts {
         let c = &mut l.components;
         let reads = desc.reads.iter().map(|id| id.0);
         grant(c, query_reads.chain(reads), |c| c.1 |= READ);
-        grant(c, desc.writes.iter().map(|id| id.0), |c| c.1 |= READ | WRITE);
+        grant(c, desc.writes.iter().map(|id| id.0), |c| {
+            c.1 |= READ | WRITE
+        });
         grant(c, query_writes, |c| c.1 = (c.1 & !READ) | WRITE);
         let b = &mut l.blobs;
         grant(b, desc.blob_reads.iter().map(|id| id.0), |b| *b |= READ);
-        grant(b, desc.blob_writes.iter().map(|id| id.0), |b| *b |= READ | WRITE);
+        grant(b, desc.blob_writes.iter().map(|id| id.0), |b| {
+            *b |= READ | WRITE
+        });
         let ch = &mut l.channels;
         grant(ch, desc.reads_events.iter().map(|id| id.0), |c| c.2 |= READ);
         grant(ch, desc.sends.iter().map(|id| id.0), |c| c.2 |= WRITE);
@@ -515,8 +521,7 @@ impl Layouts {
     }
 
     fn component(&self, id: u32, need: u8) -> Result<usize, i32> {
-        Self::allow(self.components.get(id as usize).copied(), |c| c.1, need)
-            .map(|c| c.0 as usize)
+        Self::allow(self.components.get(id as usize).copied(), |c| c.1, need).map(|c| c.0 as usize)
     }
 
     fn channel(&self, id: u32, need: u8) -> Result<(u32, u32), i32> {

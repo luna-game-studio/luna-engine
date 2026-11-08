@@ -142,6 +142,8 @@ fn mirror(chunk: Chunk<'_>) -> Result<(), i32> {
             Err(e) => return Err(e),
         }
         let mut c = [0; size_of::<Value>()];
+        // The `wide` counter is u64; the mirror keeps the low 32 bits.
+        #[allow(clippy::unnecessary_cast)]
         let value = match host.get(m.source, id(&COUNTER_ID), &mut c) {
             Ok(()) => (Value::from_ne_bytes(c) as u32).wrapping_mul(factor),
             Err(status::NOT_FOUND) => continue,
@@ -187,12 +189,8 @@ impl HotModule for CounterModule {
             &int_field(kind),
         ))?;
         COUNTER_ID.store(counter, Ordering::Relaxed);
-        let gain = host.register_component(&luna_abi::component_json(
-            GAIN,
-            4,
-            4,
-            &int_field("u32"),
-        ))?;
+        let gain =
+            host.register_component(&luna_abi::component_json(GAIN, 4, 4, &int_field("u32")))?;
         GAIN_ID.store(gain, Ordering::Relaxed);
         host.register_component(&luna_abi::component_json_flags(
             MIRROR,

@@ -446,7 +446,11 @@ fn chunk_reads(test: &str, target: Target) {
     app.update();
     app.update();
     let f = mirror(&app, followed);
-    assert_eq!((f.value, f.changes), (0, 4), "only the change to 0 is marked");
+    assert_eq!(
+        (f.value, f.changes),
+        (0, 4),
+        "only the change to 0 is marked"
+    );
 
     let list = app.invoke("schedule.list", json!({})).unwrap();
     let fixed = list["stages"]
