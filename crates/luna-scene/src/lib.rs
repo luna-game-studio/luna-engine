@@ -12,8 +12,8 @@ mod scene;
 
 pub use api::{CodecName, Empty, Instantiate, Load, Root, SCENE_BLOB, Save, codec_api, scene_api};
 pub use scene::{
-    BlobRef, Codecs, DECODE, ENCODE, Guid, JSON_BLOB, PrefabInstance, from_json, instantiate, load,
-    to_json,
+    BlobRef, Codecs, DECODE, ENCODE, GUID_REFS_BLOB, Guid, JSON_BLOB, PrefabInstance, from_json,
+    instantiate, load, save, to_json,
 };
 
 use std::collections::{HashMap, HashSet};
