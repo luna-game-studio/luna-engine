@@ -139,3 +139,46 @@ fn colour_glyph_outlines_stroke_the_base_glyph() {
         (-1.0, -21.0, 22, 22)
     );
 }
+
+fn placement(image: &GlyphImage) -> (f32, f32, u32, u32, f32) {
+    (image.left, image.top, image.width, image.height, image.scale)
+}
+
+/// The fixture PNG's quadrants, premultiplied: red, green / blue, half-transparent white.
+fn assert_quadrants(image: &GlyphImage) {
+    let at = |x: usize, y: usize| {
+        let i = (y * 16 + x) * 4;
+        <[u8; 4]>::try_from(&image.data[i..i + 4]).unwrap()
+    };
+    assert_eq!(at(0, 0), [255, 0, 0, 255]);
+    assert_eq!(at(15, 0), [0, 255, 0, 255]);
+    assert_eq!(at(0, 15), [0, 0, 255, 255]);
+    assert_eq!(at(15, 15), [128, 128, 128, 128]);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn sbix_bitmaps_sit_at_their_origin_offset_scaled_to_the_size() {
+    let (db, font) = load(SBIX);
+    // A 16 ppem PNG with origin offset (2, -1): its bottom edge is 1 px below the baseline.
+    let image = glyph(&db, font, 'A', 16.0);
+    assert_eq!(image.format, ImageFormat::Color);
+    assert_eq!(placement(&image), (2.0, -15.0, 16, 16, 1.0));
+    assert_quadrants(&image);
+    assert_golden!("sbix_a_16", image);
+    // Drawn at 32 px the strike is stretched twice.
+    let image = glyph(&db, font, 'A', 32.0);
+    assert_eq!(placement(&image), (4.0, -30.0, 16, 16, 2.0));
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn cbdt_bitmaps_sit_at_their_bearings_scaled_to_the_size() {
+    let (db, font) = load(CBDT);
+    // A 16 ppem PNG with bearing (1, 14).
+    let image = glyph(&db, font, 'A', 16.0);
+    assert_eq!(image.format, ImageFormat::Color);
+    assert_eq!(placement(&image), (1.0, -14.0, 16, 16, 1.0));
+    assert_quadrants(&image);
+    assert_golden!("cbdt_a_16", image);
+    let image = glyph(&db, font, 'A', 8.0);
+    assert_eq!(placement(&image), (0.5, -7.0, 16, 16, 0.5));
+}

@@ -1,5 +1,6 @@
 //! Glyph rasterization: outlines into coverage (gray, LCD, strokes), colour glyphs and MSDF.
 
+mod bitmap;
 mod color;
 mod outline;
 
@@ -145,6 +146,9 @@ pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
     let glyph = GlyphId::new(key.glyph);
     // Colour wins in every mode but MSDF; outlines stroke the plain glyph.
     if key.outline == 0 && key.mode != RasterMode::Msdf {
+        if let Some(image) = bitmap::rasterize(&font, glyph, key.size_px()) {
+            return Some(image);
+        }
         let upem = font.head().map_or(1000, |h| h.units_per_em()).max(1);
         let s = key.size_px() / upem as f32;
         let [xx, xy, yx, yy] = settings.transform;
