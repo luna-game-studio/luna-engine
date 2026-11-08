@@ -914,3 +914,149 @@ fn custom_transforms_and_node_transforms_move_the_drawing() {
         );
     }
 }
+
+macro_rules! test_font {
+    ($name:literal) => {
+        include_bytes!(concat!("../../luna-text/tests/fonts/", $name)).to_vec()
+    };
+}
+
+/// A white label covering the screen, in `font` (none: the default font) at `size`.
+fn text_label(app: &mut App, s: &str, font: Option<Entity>, size: f32) -> Entity {
+    use luna_ui::text::*;
+    let root = screen_root(&mut app.world).unwrap();
+    let e = spawn(&mut app.world, "label", Some(root)).unwrap();
+    app.world.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
+    let settings = app.world.spawn((UiLabelSettings {
+        font,
+        font_size: size,
+        ..UiLabelSettings::default()
+    },));
+    app.world.get_mut::<UiLabel>(e).unwrap().settings = Some(settings);
+    assert!(set_text(&mut app.world, e, s));
+    e
+}
+
+/// A font pack: `bytes` serving `script`.
+fn pack(app: &mut App, bytes: Vec<u8>, script: &[u8; 4]) -> Entity {
+    let f = luna_ui::text::spawn_font(&mut app.world, bytes);
+    luna_ui::text::set_scripts(&mut app.world, f, &[*script]);
+    f
+}
+
+/// Pixels in columns `x0..x1` off the sky's colour by more than 40 levels: text ink.
+fn ink(image: &Image, x0: u32, x1: u32) -> usize {
+    let sky = image.pixel(63, 63);
+    (x0..x1)
+        .flat_map(|x| (0..SIZE).map(move |y| (x, y)))
+        .filter(|&(x, y)| {
+            let p = image.pixel(x, y);
+            (0..3).any(|c| p[c].abs_diff(sky[c]) > 40)
+        })
+        .count()
+}
+
+#[test]
+fn hebrew_from_a_font_pack_aligns_right_under_a_right_to_left_locale() {
+    for (b, image) in scene("text_hebrew", |app| {
+        pack(app, test_font!("NotoSansHebrew_Regular.woff2"), b"Hebr");
+        luna_ui::text::set_locale(&mut app.world, "he");
+        text_label(app, "שלום", None, 16.0);
+    }) {
+        assert_eq!(ink(&image, 0, 16), 0, "{b:?}: left edge empty");
+        assert!(ink(&image, 32, 64) > 20, "{b:?}: text at the right");
+    }
+}
+
+#[test]
+fn arabic_joins_in_the_default_font_set_on_the_settings() {
+    for (b, image) in scene("text_arabic", |app| {
+        let f = luna_ui::text::spawn_font(&mut app.world, test_font!("Vazirmatn_Regular.woff2"));
+        let s = settings_entity(&mut app.world).unwrap();
+        app.world.get_mut::<UiSettings>(s).unwrap().default_font = Some(f);
+        luna_ui::text::set_locale(&mut app.world, "ar");
+        text_label(app, "مرحبا", None, 16.0);
+    }) {
+        assert_eq!(ink(&image, 0, 16), 0, "{b:?}: left edge empty");
+        assert!(ink(&image, 32, 64) > 20, "{b:?}: text at the right");
+    }
+}
+
+#[test]
+fn thai_from_a_font_pack_draws_its_marks() {
+    for (b, image) in scene("text_thai", |app| {
+        pack(app, test_font!("NotoSansThai_Regular.woff2"), b"Thai");
+        text_label(app, "สวัสดี", None, 16.0);
+    }) {
+        assert!(ink(&image, 0, 32) > 20, "{b:?}: text at the left");
+    }
+}
+
+#[test]
+fn cjk_from_a_font_pack_draws_ideographs() {
+    for (b, image) in scene("text_cjk", |app| {
+        pack(app, test_font!("cjk_subset.ttf"), b"Hani");
+        text_label(app, "你好世界", None, 14.0);
+    }) {
+        assert!(ink(&image, 0, 56) > 60, "{b:?}");
+    }
+}
+
+#[test]
+fn emoji_draw_in_colour_next_to_text_from_a_fallback() {
+    for (b, image) in scene("text_emoji", |app| {
+        let inter = luna_ui::text::spawn_font(&mut app.world, test_font!("Inter_Regular.woff2"));
+        let emoji = luna_ui::text::spawn_font(&mut app.world, test_font!("emoji_subset.ttf"));
+        luna_ui::text::set_fallbacks(&mut app.world, emoji, &[inter]);
+        text_label(app, "Hi\u{1F600}\u{2764}", Some(emoji), 16.0);
+    }) {
+        let coloured = (0..SIZE * SIZE)
+            .map(|i| image.pixel(i % SIZE, i / SIZE))
+            .filter(|p| p[0] > 180 && p[2] < 100)
+            .count();
+        assert!(coloured > 20, "{b:?}: yellow and red emoji pixels");
+        assert!(ink(&image, 0, 16) > 10, "{b:?}: the Latin text");
+    }
+}
+
+#[test]
+fn characters_no_font_has_draw_hex_boxes() {
+    for (b, image) in scene("text_hex", |app| {
+        text_label(app, "\u{E000}\u{10FFFD}", None, 30.0);
+    }) {
+        // Two boxes of 2-pixel strokes (size 30): the first frame's left stroke is solid.
+        assert!(ink(&image, 0, 2) >= 30, "{b:?}");
+    }
+}
+
+#[test]
+fn glyphs_raster_at_the_roots_scale() {
+    for (b, image) in scene("text_scale2", |app| {
+        set_screen_size(&mut app.world, [SIZE as f32 / 2.0; 2], 2.0);
+        text_label(app, "Ag", None, 12.0);
+    }) {
+        assert!(ink(&image, 0, 40) > 150, "{b:?}: 24-pixel glyphs");
+    }
+}
+
+#[test]
+fn fonts_draw_grey_subpixel_and_distance_field_glyphs() {
+    use luna_ui::text::*;
+    for (b, image) in scene("text_modes", |app| {
+        for (i, (aa, msdf)) in [(AA_GRAY, false), (AA_LCD, false), (AA_GRAY, true)]
+            .into_iter()
+            .enumerate()
+        {
+            let f = spawn_font(&mut app.world, test_font!("Inter_Regular.woff2"));
+            *app.world.get_mut::<UiFont>(f).unwrap() = UiFont {
+                antialiasing: aa,
+                msdf,
+                ..UiFont::default()
+            };
+            let e = text_label(app, "Ag", Some(f), 16.0);
+            app.world.get_mut::<UiPlace>(e).unwrap().offsets[1] = 20.0 * i as f32;
+        }
+    }) {
+        assert!(ink(&image, 0, 24) > 60, "{b:?}");
+    }
+}

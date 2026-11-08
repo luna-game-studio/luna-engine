@@ -103,7 +103,7 @@ impl Textures {
         (old != Some(t)).then_some(Some(t))
     }
 
-    fn id(&mut self) -> u32 {
+    pub fn id(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id
     }
