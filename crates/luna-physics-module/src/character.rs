@@ -160,7 +160,7 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
     f.get("entity");
     f.finish()?;
     let physics = world.resource::<Physics>().unwrap();
-    let max_layer = physics.layers().layers.len() as u32;
+    let max_layer = physics.layers().count;
     if !physics
         .layers()
         .allows(layer, luna_physics::body::MotionType::Dynamic)

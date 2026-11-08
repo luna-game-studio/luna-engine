@@ -133,3 +133,80 @@ fn a_group_filter_lets_one_sub_group_pair_pass_through_each_other() {
         .to_string();
     assert!(err.contains("below 2"), "{err}");
 }
+
+const TABLE: &str = "luna-physics-module::PhysicsLayerTable";
+
+fn table(app: &mut App) -> Value {
+    invoke(app, "ecs.singleton.get", json!({"name": "luna.physics"}))["components"][TABLE].clone()
+}
+
+fn singleton(app: &mut App) -> Value {
+    invoke(app, "ecs.singleton.get", json!({"name": "luna.physics"}))["entity"].clone()
+}
+
+#[test]
+fn the_layer_table_is_world_data_on_the_physics_singleton() {
+    let mut app = app();
+    let t = table(&mut app);
+    assert_eq!(t["count"], 2);
+    // Layer 0 takes only static bodies; layer 1 collides with 0 and 1.
+    assert_eq!(t["static_only"], 0b01);
+    assert_eq!(t["collides"][0], 0b10);
+    assert_eq!(t["collides"][1], 0b11);
+    assert_eq!(t["broad_phase"].as_array().unwrap()[..2], [json!(0), json!(1)]);
+    assert_eq!(t["collides"].as_array().unwrap().len(), 32);
+
+    invoke(&mut app, "physics.layer.set", json!({"disable": [1, 1]}));
+    assert_eq!(table(&mut app)["collides"][1], 0b01);
+}
+
+#[test]
+fn writing_the_layer_table_through_ecs_set_changes_what_collides() {
+    let mut app = app();
+    let resting = ball(&mut app, json!({}));
+    run(&mut app, 60);
+    assert!(height(&mut app, &resting) > 0.4);
+    let mut collides = table(&mut app)["collides"].clone();
+    collides[0] = json!(0);
+    collides[1] = json!(0b10);
+    let e = singleton(&mut app);
+    invoke(
+        &mut app,
+        "ecs.set",
+        json!({"entity": e, "components": {TABLE: {"collides": collides}}}),
+    );
+    run(&mut app, 60);
+    assert!(height(&mut app, &resting) < -1.0, "still on the ground");
+    let get = invoke(&mut app, "physics.layer.get", json!({}));
+    assert_eq!(get["collide"], json!([[1, 1]]));
+}
+
+#[test]
+fn a_layer_table_written_through_ecs_set_that_strands_a_body_is_put_back() {
+    let mut app = app();
+    let resting = ball(&mut app, json!({}));
+    run(&mut app, 30);
+    let before = table(&mut app);
+    let e = singleton(&mut app);
+    // Layer 1 static only: the moving ball would have no layer.
+    invoke(
+        &mut app,
+        "ecs.set",
+        json!({"entity": e, "components": {TABLE: {"static_only": 0b11}}}),
+    );
+    run(&mut app, 60);
+    assert_eq!(table(&mut app), before);
+    assert!(height(&mut app, &resting) > 0.4);
+}
+
+#[test]
+fn the_layer_table_holds_across_disable_and_enable() {
+    let mut app = app();
+    invoke(&mut app, "physics.layer.set", json!({"disable": [0, 1]}));
+    app.disable_module("luna.physics").unwrap();
+    app.enable_module("luna.physics").unwrap();
+    let b = ball(&mut app, json!({}));
+    run(&mut app, 60);
+    assert!(height(&mut app, &b) < -1.0, "hit the ground");
+    assert_eq!(table(&mut app)["collides"][1], 0b10);
+}
