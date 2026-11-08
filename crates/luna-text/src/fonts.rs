@@ -226,6 +226,10 @@ impl FontDb {
         &self.face(id).settings
     }
 
+    pub fn set_settings(&mut self, id: FontId, settings: FontSettings) {
+        self.faces[id.0 as usize].settings = settings;
+    }
+
     /// Metrics of the whole stack at `size` pixels (the largest of each), plus this font's
     /// top and bottom spacing. Faces round to whole pixels as FreeType's scaled metrics.
     pub fn metrics(&self, id: FontId, size: f32) -> FontMetrics {
