@@ -115,6 +115,51 @@ fn last_error() -> String {
 }
 
 #[test]
+fn c_spawns_a_point_joint_from_component_bytes() {
+    let app = App::with_physics();
+    let ball = app.body(app.ball([1.0, 3.0, 0.0]));
+    let id = |name: &str| {
+        let mut id = 0;
+        assert_eq!(
+            unsafe { luna_component_id(app.0, name.as_ptr().cast(), name.len(), &mut id) },
+            LUNA_OK
+        );
+        id
+    };
+    let ids = [
+        id("luna-physics-module::PhysicsJoint"),
+        id("luna-physics-module::PointJoint"),
+    ];
+    // PhysicsJoint { body1: none, body2, space, priority, two step overrides, enabled }, padded
+    // to 40 bytes; PointJoint { point1, point2 }.
+    let mut data = Vec::new();
+    data.extend(0u64.to_le_bytes());
+    data.extend(ball.to_le_bytes());
+    data.extend([0u8; 16]);
+    data.extend([1u8, 0, 0, 0, 0, 0, 0, 0]);
+    for v in [1.0f32, 3.0, 0.0, 1.0, 3.0, 0.0] {
+        data.extend(v.to_le_bytes());
+    }
+    let mut joint = 0;
+    let status = unsafe {
+        luna_entity_spawn(
+            app.0,
+            ids.as_ptr(),
+            ids.len(),
+            data.as_ptr(),
+            data.len(),
+            &mut joint,
+        )
+    };
+    assert_eq!(status, LUNA_OK, "{}", last_error());
+    app.update(30);
+    let p = app.position(ball);
+    assert!((p[1] - 3.0).abs() < 0.01, "the point joint holds the ball: {p:?}");
+    let info = app.json(luna_physics_constraint_get, joint);
+    assert_eq!(info["status"], "live", "{info}");
+}
+
+#[test]
 fn a_hinge_made_from_c_swings_a_ball_and_reports_its_impulse() {
     let app = App::with_physics();
     let ball = app.body(app.ball([1.0, 3.0, 0.0]));

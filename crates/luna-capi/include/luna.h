@@ -781,7 +781,8 @@ LunaStatus luna_capability_register(struct LunaApp *app,
 // `result` must be the pointer passed to the running callback; `json` must point to `len` bytes.
 LunaStatus luna_result_set(struct LunaResult *result, const char *json, size_t len);
 
-// Adds and enables the `luna.physics` module; enables it again if it was disabled.
+// Adds and enables the `luna.physics` module (and `luna.scene`, which it uses, when the App
+// lacks it); enables it again if it was disabled.
 //
 // # Safety
 // `app` must be a live App.
