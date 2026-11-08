@@ -225,6 +225,11 @@ fn visible_characters() {
         shown(VisibleCharacters::GlyphsAuto, 3),
         [t, t, t, f, f, f, f]
     );
+    assert_eq!(
+        shown(VisibleCharacters::GlyphsRtl, 9),
+        [t; 7],
+        "more than all shows all"
+    );
 
     let rtl = shaped(&db, font, "الحمد");
     let lines = rtl.layout(&db, &LineLayout::default());

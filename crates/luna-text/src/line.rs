@@ -820,7 +820,7 @@ pub fn visible_glyphs(
     let ratio = if total == 0 {
         1.0
     } else {
-        visible as f32 / total as f32
+        (visible as f32 / total as f32).min(1.0)
     };
     let shown = (draws as f32 * ratio) as usize;
     let mut step = 0;

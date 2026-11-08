@@ -1,4 +1,4 @@
-//! Fonts, shaping and luna's glyph model.
+//! Fonts, shaping, segmentation, line layout and carets on luna's glyph model.
 
 mod bmfont;
 mod caret;
