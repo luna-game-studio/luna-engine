@@ -1,7 +1,7 @@
 //! Golden glyph images: PNG files under `tests/golden/images`, compared with a tolerance of
 //! 2 levels on at most 0.5 % of the samples. `LUNA_UPDATE_GOLDENS=1 cargo test` rewrites them.
 
-use luna_text::{GlyphImage, ImageFormat};
+use luna_text::GlyphImage;
 
 /// Compares `image` with the golden PNG `name` (read from disk natively, compiled in on wasm32).
 #[macro_export]
@@ -23,9 +23,10 @@ macro_rules! assert_golden {
     }};
 }
 
-fn channels(format: ImageFormat) -> usize {
+#[cfg(not(target_arch = "wasm32"))]
+fn channels(format: luna_text::ImageFormat) -> usize {
     match format {
-        ImageFormat::Coverage => 1,
+        luna_text::ImageFormat::Coverage => 1,
         _ => 4,
     }
 }

@@ -6,7 +6,9 @@ use skrifa::raw::FontRef;
 use skrifa::{GlyphId, MetadataProvider};
 use zeno::{Cap, Command, Join, Mask, PathBuilder, Stroke, Style, Vector};
 
-use super::{GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, subpixel_bins};
+use super::{
+    GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, snap, subpixel_bins,
+};
 use crate::fonts::FontSettings;
 
 #[derive(Copy, Clone, PartialEq)]
@@ -268,9 +270,9 @@ pub(super) fn rasterize(
         None => (0.0, 0.0),
     };
     let b = zeno::bounds(&path, style, None);
-    let (left, top) = ((b.min.x - pad_x).floor(), (b.min.y - pad_y).floor());
-    let width = ((b.max.x + pad_x).ceil() - left).max(0.0) as u32;
-    let height = ((b.max.y + pad_y).ceil() - top).max(0.0) as u32;
+    let (left, top) = (snap(b.min.x - pad_x).floor(), snap(b.min.y - pad_y).floor());
+    let width = (snap(b.max.x + pad_x).ceil() - left).max(0.0) as u32;
+    let height = (snap(b.max.y + pad_y).ceil() - top).max(0.0) as u32;
     if width == 0 || height == 0 {
         return None;
     }

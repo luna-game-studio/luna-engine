@@ -130,6 +130,12 @@ pub fn subpixel_position(size: u32, x: f32) -> (f32, u8) {
     (pixel, ((x * bins).floor() - bins * pixel) as u8)
 }
 
+/// `v` rounded to FreeType's 1/64 px grid, so image bounds do not change with the last bits of
+/// a float.
+fn snap(v: f32) -> f32 {
+    (v * 64.0).round() / 64.0
+}
+
 /// Rasterizes one glyph. `None` when there is nothing to draw (glyph 0, empty outline, bitmap
 /// fonts, whose pages are textures already).
 pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {

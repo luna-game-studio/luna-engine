@@ -9,7 +9,7 @@ use skrifa::{GlyphId, MetadataProvider};
 use zeno::{Command, Mask, PathBuilder, Vector};
 
 use super::outline::load_unscaled;
-use super::{GlyphImage, ImageFormat};
+use super::{GlyphImage, ImageFormat, snap};
 
 type Rgba = [f32; 4];
 
@@ -46,8 +46,8 @@ pub(super) fn rasterize(
     // First pass: the union of every clip, in pixels.
     color_glyph.paint(location, &mut painter).ok()?;
     let [x0, y0, x1, y1] = painter.bounds?;
-    let (left, top) = (x0.floor(), y0.floor());
-    let (w, h) = (x1.ceil() - left, y1.ceil() - top);
+    let (left, top) = (snap(x0).floor(), snap(y0).floor());
+    let (w, h) = (snap(x1).ceil() - left, snap(y1).ceil() - top);
     if w <= 0.0 || h <= 0.0 || w * h > MAX_PIXELS {
         return None;
     }
