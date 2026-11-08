@@ -1,6 +1,9 @@
-//! String utilities with Godot's text-server oracles: identifiers, letters, diacritics.
+//! String utilities with Godot's text-server oracles: word and character breaks, identifiers,
+//! letters, diacritics.
 
-use luna_text::{is_valid_identifier, is_valid_letter, strip_diacritics};
+use luna_text::{
+    character_breaks, is_valid_identifier, is_valid_letter, strip_diacritics, word_breaks,
+};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 #[wasm_bindgen_test(unsupported = test)]
@@ -134,4 +137,38 @@ fn strip_diacritics_keeps_base_letters() {
     for (text, stripped) in cases {
         assert_eq!(strip_diacritics(text), stripped);
     }
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn english_word_breaks() {
+    let words = word_breaks("linguistically similar and effectively form");
+    assert_eq!(words, vec![0..14, 15..22, 23..26, 27..38, 39..43]);
+}
+
+#[cfg(feature = "icu-dictionary")]
+#[wasm_bindgen_test(unsupported = test)]
+fn thai_word_breaks_use_the_dictionary() {
+    let words = word_breaks("เป็นภาษาราชการและภาษาประจำชาติของประเทศไทย");
+    assert_eq!(
+        words,
+        vec![
+            0..4,
+            4..8,
+            8..14,
+            14..17,
+            17..21,
+            21..26,
+            26..30,
+            30..33,
+            33..42
+        ]
+    );
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn character_breaks_keep_an_emoji_sequence_whole() {
+    let breaks = character_breaks("U+2764 U+FE0F U+200D U+1F525 ; 13.1 # ❤️‍🔥");
+    let mut expected: Vec<u32> = (1..=38).collect();
+    expected.push(42);
+    assert_eq!(breaks, expected);
 }

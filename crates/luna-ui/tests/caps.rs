@@ -11,6 +11,25 @@ fn app() -> App {
     app
 }
 
+/// With a null-backend renderer that drew one 64 x 64 frame.
+fn drawing_app() -> App {
+    use luna_renderer::{Backend, RendererConfig, RendererModule, Target};
+    let mut app = App::new();
+    let config = RendererConfig {
+        target: Target::Offscreen {
+            width: 64,
+            height: 64,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    };
+    app.add_module(RendererModule::new(config)).unwrap();
+    app.add_module(UiModule).unwrap();
+    set_screen_size(&mut app.world, [64.0; 2], 1.0);
+    app.update();
+    app
+}
+
 fn invoke(app: &mut App, id: &str, args: Value) -> Value {
     app.invoke(id, args)
         .unwrap_or_else(|e| panic!("{id} failed: {e}"))
@@ -18,7 +37,52 @@ fn invoke(app: &mut App, id: &str, args: Value) -> Value {
 
 #[test]
 fn every_capability_is_described_with_a_working_example() {
-    check_capabilities(app, UI).unwrap();
+    check_capabilities(drawing_app, UI).unwrap();
+}
+
+#[test]
+fn an_agent_reads_draw_counters_and_screenshots_a_node() {
+    let mut app = drawing_app();
+    let root = screen_root(&mut app.world).unwrap();
+    let e = spawn(&mut app.world, "control", Some(root)).unwrap();
+    app.world.get_mut::<UiPlace>(e).unwrap().offsets = [10.0, 20.0, 30.0, 25.0];
+    let mut list = draw::DrawList::new();
+    list.rect([0.0, 0.0, 20.0, 5.0], [1.0; 4], true, -1.0, false);
+    draw::set_draw(&mut app.world, e, &list);
+    app.update();
+    let stats = invoke(&mut app, "ui.stats", json!({}));
+    assert_eq!(stats["draw"]["painted_nodes"], 1);
+    assert_eq!(stats["draw"]["draws"], 1);
+    app.update();
+    let stats = invoke(&mut app, "ui.stats", json!({}));
+    assert_eq!(
+        (
+            stats["draw"]["painted_nodes"].clone(),
+            stats["draw"]["uploaded_bytes"].clone()
+        ),
+        (json!(0), json!(0))
+    );
+    let path = std::env::temp_dir().join("luna-ui-screenshot-test.png");
+    let shot = invoke(
+        &mut app,
+        "ui.screenshot",
+        json!({"entity": e.to_bits(), "path": path.display().to_string()}),
+    );
+    assert_eq!(
+        (shot["x"].clone(), shot["y"].clone()),
+        (json!(10), json!(20))
+    );
+    assert_eq!(
+        (shot["width"].clone(), shot["height"].clone()),
+        (json!(20), json!(5))
+    );
+    assert!(path.exists());
+    let mut bare = self::app();
+    let none = bare
+        .invoke("ui.screenshot", json!({}))
+        .unwrap_err()
+        .to_string();
+    assert!(none.contains("renderer is not running"), "{none}");
 }
 
 #[test]

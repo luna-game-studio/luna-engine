@@ -79,7 +79,7 @@ fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
         "rounds_overflow": s.rounds_overflow,
         "measure_ms": s.measure_ms,
         "arrange_ms": s.arrange_ms,
-    }}))
+    }, "draw": super::draw::stats(&app.world)}))
 }
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -112,11 +112,14 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "ui.stats",
                 Effects::ReadOnly,
                 "UI stats",
-                "Reports how much UI work the last frame did: nodes measured and arranged, rounds, time.",
+                "Reports how much UI work the last frame did: nodes measured, arranged and \
+                 painted, primitives, batches, draws, uploaded bytes, time.",
                 "`layout.nodes` counts nodes under roots; `measured` and `arranged` are the nodes \
                  the last layout visited (0 when nothing changed); `rounds` above 1 means heights \
                  followed widths; `rounds_overflow` counts frames that left such work for the \
-                 next frame.",
+                 next frame. `draw.painted_nodes` counts nodes whose drawing was rebuilt (an \
+                 unchanged frame paints and uploads nothing); `draw.draws` is one per batch \
+                 whatever the node count; draw counters are 0 while no renderer runs.",
             )
         },
         stats,

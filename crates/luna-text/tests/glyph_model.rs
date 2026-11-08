@@ -1,6 +1,6 @@
 //! The glyph model: visual order, clusters, runs and flags.
 
-use luna_text::{FontDb, GlyphFlags, Paragraph, TextStyle};
+use luna_text::{FontDb, GlyphFlags, InlineAlign, Paragraph, TextStyle};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 const INTER: &[u8] = include_bytes!("fonts/Inter_Regular.woff2");
@@ -100,4 +100,21 @@ fn bitmap_fonts_shape_per_character_with_kerning_and_scale() {
     let mut p = Paragraph::new();
     p.add_text("A", TextStyle::new(bitmap, 24.0));
     assert_eq!(p.shape(&db).glyphs[0].advance, 15.0);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn a_mark_after_an_object_is_shaped_with_its_own_span() {
+    let mut db = FontDb::new();
+    let inter = db.load(INTER.to_vec()).unwrap()[0];
+    let mut p = Paragraph::new();
+    p.add_object([10.0, 10.0], 1, InlineAlign::default());
+    p.add_text("\u{301}a", TextStyle::new(inter, 16.0));
+    let shaped = p.shape(&db);
+    let mut covered = [false; 3];
+    for g in &shaped.glyphs {
+        for c in g.cluster.clone() {
+            covered[c as usize] = true;
+        }
+    }
+    assert_eq!(covered, [true; 3]);
 }

@@ -1,5 +1,6 @@
 //! The `ui.*` capabilities.
 
+mod draw;
 mod events;
 mod layout;
 
@@ -361,5 +362,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ui_reparent,
     )?;
     events::register(ctx)?;
-    layout::register(ctx)
+    layout::register(ctx)?;
+    draw::register(ctx)
 }
