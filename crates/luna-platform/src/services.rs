@@ -267,6 +267,9 @@ struct State {
     cursor: Cursor,
     cursor_images: HashMap<CursorShape, CursorImage>,
     copy_text: Option<String>,
+    /// Text a browser `copy` event already put on the clipboard; the write that follows skips it.
+    #[cfg(target_arch = "wasm32")]
+    event_copied: Option<String>,
     opened: Vec<String>,
     dropped: Vec<(String, Vec<u8>)>,
     ime: Option<ImeState>,
@@ -299,6 +302,8 @@ impl Default for State {
             cursor: Cursor::Shape(CursorShape::Arrow),
             cursor_images: HashMap::new(),
             copy_text: None,
+            #[cfg(target_arch = "wasm32")]
+            event_copied: None,
             opened: Vec::new(),
             dropped: Vec::new(),
             ime: None,
@@ -360,7 +365,7 @@ impl Services {
             log::warn!("clipboard write failed: {e}");
         }
         #[cfg(target_arch = "wasm32")]
-        if state.system {
+        if state.system && state.event_copied.take().as_deref() != Some(text) {
             crate::web::write_clipboard(text);
         }
     }
@@ -460,10 +465,25 @@ impl Services {
     /// Replaces the clipboard cache without writing the system clipboard: the browser's paste
     /// events land here.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn cache_clipboard(&self, text: String, image: Option<RgbaImage>) {
+    pub(crate) fn cache_clipboard(&self, text: String) {
         let mut state = self.state();
         state.clipboard = text;
-        state.image = image;
+        state.image = None;
+    }
+
+    /// Sets the cached clipboard picture once a pasted or read picture is decoded.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn cache_clipboard_image(&self, image: Option<RgbaImage>) {
+        self.state().image = image;
+    }
+
+    /// A browser `copy` or `cut` event put `text` on the clipboard.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn copied_in_event(&self, text: String) {
+        let mut state = self.state();
+        state.clipboard = text.clone();
+        state.image = None;
+        state.event_copied = Some(text);
     }
 
     pub fn cursor(&self) -> Cursor {

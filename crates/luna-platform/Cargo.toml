@@ -33,6 +33,8 @@ web-sys = { version = "0.3", features = [
   "HtmlElement", "HtmlTextAreaElement", "CssStyleDeclaration", "DomRect", "Navigator", "Clipboard",
   "Event", "EventTarget", "KeyboardEvent", "KeyboardEventInit", "CompositionEvent", "InputEvent",
   "ClipboardEvent", "DataTransfer", "Node", "Permissions", "PermissionStatus", "PermissionState",
+  "Blob", "ClipboardItem", "DragEvent", "File", "FileList", "ImageBitmap", "ImageData",
+  "MouseEvent", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d", "WheelEvent",
 ] }
 
 [dev-dependencies]

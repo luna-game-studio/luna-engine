@@ -250,3 +250,129 @@ fn a_simulated_composition_shows_as_preedit_until_it_commits() {
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["text"], "你");
 }
+
+#[test]
+fn ime_set_passes_surrounding_text_and_ime_get_reports_it() {
+    let mut app = app();
+    let enable = json!({
+        "enabled": true,
+        "surrounding": { "text": "I tihnk", "cursor": 7, "anchor": 7 }
+    });
+    let state = app.invoke("platform.ime.set", enable).unwrap();
+    assert_eq!(
+        state["surrounding"],
+        json!({ "text": "I tihnk", "cursor": 7, "anchor": 7 })
+    );
+    let moved = json!({ "enabled": true, "area": [1, 2, 3, 4] });
+    let state = app.invoke("platform.ime.set", moved).unwrap();
+    assert_eq!(state["surrounding"]["text"], "I tihnk", "omitted keeps it");
+    let bad = json!({ "enabled": true, "surrounding": { "text": "é", "cursor": 1, "anchor": 1 } });
+    assert!(app.invoke("platform.ime.set", bad).is_err());
+    let off = app
+        .invoke("platform.ime.set", json!({ "enabled": false }))
+        .unwrap();
+    assert_eq!(off["surrounding"], json!(null));
+}
+
+#[test]
+fn simulated_gestures_drops_and_deletions_show_in_the_frame() {
+    let mut app = app();
+    let mut input = Input::default();
+    let events = json!({ "events": [
+        { "type": "magnify_gesture", "x": 5, "y": 6, "factor": 2.0 },
+        { "type": "magnify_gesture", "x": 5, "y": 6, "factor": 1.5 },
+        { "type": "pan_gesture", "x": 5, "y": 6, "dx": 3, "dy": -4 },
+        { "type": "ime", "ime": "delete_surrounding", "before_bytes": 2, "after_bytes": 0 }
+    ] });
+    app.invoke("platform.input.simulate", events).unwrap();
+    frame(&mut app, &mut input);
+    let state = app.invoke("platform.input", json!({})).unwrap();
+    assert_eq!(state["magnify"], 3.0);
+    assert_eq!(state["pan"], json!([3.0, -4.0]));
+    assert_eq!(input.events.len(), 4);
+}
+
+#[test]
+fn drop_files_drops_named_contents_and_input_lists_them() {
+    let mut app = app();
+    let mut input = Input::default();
+    let drop = json!({ "files": [
+        { "name": "notes.txt", "text": "hello" },
+        { "name": "pixel.bin", "bytes": [1, 2, 3] }
+    ] });
+    assert_eq!(
+        app.invoke("platform.drop_files", drop).unwrap()["dropped"],
+        json!(["notes.txt", "pixel.bin"])
+    );
+    frame(&mut app, &mut input);
+    let state = app.invoke("platform.input", json!({})).unwrap();
+    assert_eq!(state["files_dropped"], json!(["notes.txt", "pixel.bin"]));
+    let services = app.world.resource::<luna::Services>().unwrap().clone();
+    assert_eq!(services.dropped_file("pixel.bin").unwrap(), [1, 2, 3]);
+    let bad = json!({ "files": [{ "name": "x" }] });
+    assert!(app.invoke("platform.drop_files", bad).is_err());
+}
+
+#[test]
+fn clipboard_capabilities_carry_an_image() {
+    let mut app = app();
+    let image = json!({ "width": 1, "height": 1, "rgba": [9, 8, 7, 6] });
+    app.invoke("platform.clipboard.set", json!({ "image": image }))
+        .unwrap();
+    let got = app
+        .invoke("platform.clipboard.get", json!({ "image": true }))
+        .unwrap();
+    assert_eq!(got["image"], image);
+    assert_eq!(got["text"], "");
+    app.invoke("platform.clipboard.set", json!({ "text": "words" }))
+        .unwrap();
+    let got = app
+        .invoke("platform.clipboard.get", json!({ "image": true }))
+        .unwrap();
+    assert_eq!(got["image"], json!(null));
+    let bad = json!({ "image": { "width": 2, "height": 1, "rgba": [0] } });
+    assert!(app.invoke("platform.clipboard.set", bad).is_err());
+}
+
+#[test]
+fn a_shape_can_get_a_custom_picture_and_info_shows_what_is_shown() {
+    let mut app = app();
+    let image = json!({ "width": 1, "height": 1, "rgba": [1, 2, 3, 4], "hotspot": [0, 0] });
+    let set = json!({ "shape": "pointing_hand", "image": image });
+    app.invoke("platform.set_cursor_image", set).unwrap();
+    app.invoke("platform.set_cursor", json!({ "shape": "pointing_hand" }))
+        .unwrap();
+    let info = app.invoke("platform.info", json!({})).unwrap();
+    assert_eq!(info["cursor"], json!({ "shape": "pointing_hand" }));
+    assert_eq!(info["shown_cursor"]["image"]["width"], 1);
+    assert_eq!(info["custom_cursors"], json!(["pointing_hand"]));
+    let clear = json!({ "shape": "pointing_hand", "image": null });
+    app.invoke("platform.set_cursor_image", clear).unwrap();
+    let info = app.invoke("platform.info", json!({})).unwrap();
+    assert_eq!(info["shown_cursor"], json!({ "shape": "pointing_hand" }));
+    assert!(
+        app.invoke(
+            "platform.set_cursor_image",
+            json!({ "shape": "nope", "image": null })
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn open_uri_opens_links_and_rejects_non_uris() {
+    let mut app = app();
+    let opened = app
+        .invoke(
+            "platform.open_uri",
+            json!({ "uri": "https://godotengine.org" }),
+        )
+        .unwrap();
+    assert_eq!(opened["opened"], "https://godotengine.org");
+    let services = app.world.resource::<luna::Services>().unwrap().clone();
+    assert_eq!(services.opened_uris(), ["https://godotengine.org"]);
+    assert!(
+        app.invoke("platform.open_uri", json!({ "uri": "rm -rf" }))
+            .is_err()
+    );
+}
