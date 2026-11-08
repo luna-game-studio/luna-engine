@@ -1,0 +1,120 @@
+//! Glyph rasterization: outlines into coverage (gray, LCD, strokes), colour glyphs and MSDF.
+
+mod outline;
+
+use skrifa::raw::FontRef;
+use skrifa::raw::types::Tag;
+use skrifa::{GlyphId, MetadataProvider};
+
+use crate::fonts::{FontDb, FontId, Source};
+
+/// Grid fitting of outlines before rasterization, as Godot's font hinting option.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Hinting {
+    None,
+    /// Vertical-only fitting (FreeType's light target).
+    #[default]
+    Light,
+    Normal,
+}
+
+/// Order of an LCD panel's subpixels.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LcdLayout {
+    Rgb,
+    Bgr,
+    VerticalRgb,
+    VerticalBgr,
+}
+
+/// How a glyph is turned into pixels. Colour glyphs come out in colour in any mode but MSDF.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RasterMode {
+    /// One coverage byte per pixel.
+    #[default]
+    Gray,
+    /// Coverage per subpixel.
+    Lcd(LcdLayout),
+    /// Multi-channel signed distance field at the font's `msdf_size`.
+    Msdf,
+}
+
+/// One rasterized glyph image. Glyph settings (variations, embolden, transform, hinting) come
+/// from the font; `FontDb::revision` tells when they change.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct GlyphKey {
+    pub font: FontId,
+    pub glyph: u32,
+    /// Physical size (font size × oversampling) in 1/64 pixels.
+    pub size: u32,
+    /// Horizontal subpixel position, `0..subpixel_bins(size)`.
+    pub subpixel: u8,
+    pub mode: RasterMode,
+    /// Outline width in physical pixels; 0 rasterizes the glyph itself.
+    pub outline: u16,
+}
+
+impl GlyphKey {
+    /// A gray glyph at `size` physical pixels, on the pixel grid, without outline.
+    pub fn new(font: FontId, glyph: u32, size: f32) -> Self {
+        Self {
+            font,
+            glyph,
+            size: (size * 64.0) as u32,
+            subpixel: 0,
+            mode: RasterMode::Gray,
+            outline: 0,
+        }
+    }
+
+    pub(crate) fn size_px(&self) -> f32 {
+        self.size as f32 / 64.0
+    }
+}
+
+/// Pixel layout of a [`GlyphImage`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ImageFormat {
+    /// One coverage byte per pixel.
+    Coverage,
+    /// RGBA, coverage of the red, green and blue subpixels; alpha 255.
+    Lcd,
+    /// RGBA with premultiplied alpha, sRGB-encoded.
+    Color,
+    /// RGBA: three distance channels and the true distance; 128 is the edge.
+    Msdf,
+}
+
+/// A rasterized glyph.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlyphImage {
+    pub format: ImageFormat,
+    pub width: u32,
+    pub height: u32,
+    /// Rows top to bottom, `width × bytes per pixel` each.
+    pub data: Vec<u8>,
+    /// Offset of the image's top-left corner from the pen position in physical pixels, y down.
+    pub left: f32,
+    pub top: f32,
+    /// Physical pixels per image pixel: 1 except for embedded bitmaps of another size and MSDF.
+    pub scale: f32,
+}
+
+/// Rasterizes one glyph. `None` when there is nothing to draw (glyph 0, empty outline, bitmap
+/// fonts, whose pages are textures already).
+pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
+    if key.glyph == 0 || key.size == 0 {
+        return None;
+    }
+    let face = db.face(key.font);
+    let Source::Sfnt { blob, index } = &face.source else {
+        return None;
+    };
+    let font = FontRef::from_index(blob.as_ref(), *index).ok()?;
+    let settings = &face.settings;
+    let location = font.axes().location(
+        (settings.variations.iter()).map(|(tag, value)| (Tag::new(tag), *value)),
+    );
+    let glyph = GlyphId::new(key.glyph);
+    outline::rasterize(&font, &location, settings, glyph, key)
+}
