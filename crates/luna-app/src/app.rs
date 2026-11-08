@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::api::ApiBroker;
 use crate::core_module::{CORE, CoreModule};
 use crate::hot::{HotModule, Source};
-use crate::module::Foreign;
+use crate::module::{Foreign, names_match};
 use crate::{
     Api, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError,
     ModuleInfo, ModuleManifest, ModuleState, Plugin,
@@ -88,6 +88,7 @@ fn registered_since(world: &World, [c, ch, b]: [usize; 3]) -> Contract {
             .skip(b)
             .map(|(_, n)| n.to_string())
             .collect(),
+        gpu: vec![],
     }
 }
 
@@ -372,7 +373,9 @@ impl App {
         for (_, rec) in self.modules.iter().enumerate().filter(|(j, _)| *j != i) {
             let owner = &rec.manifest.name;
             if !grants.world_write.contains(owner) {
-                let ids = rec.owned.components.iter();
+                let gpu = rec.manifest.contract.as_ref().map_or(&[][..], |c| &c.gpu[..]);
+                let opened = |n: &&String| grants.gpu && gpu.iter().any(|l| names_match(l, n));
+                let ids = rec.owned.components.iter().filter(|n| !opened(n));
                 let ids = ids.filter_map(|n| self.world.component_id_by_name(n));
                 f.components.extend(ids.map(|id| (id, owner.clone())));
             }

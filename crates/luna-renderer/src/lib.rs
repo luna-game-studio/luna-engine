@@ -19,6 +19,7 @@ mod gpu;
 mod instances;
 mod lod;
 mod shaders;
+mod slots;
 mod strands;
 mod textures;
 mod ui;
@@ -36,6 +37,11 @@ pub use debug_draw::{DebugBatchId, DebugCull, DebugDraw, DebugDrawVertex};
 pub use dynamic_meshes::{DynamicMesh, DynamicVertex, RenderDynamicMeshes};
 pub use gpu::GpuCounters;
 pub use lod::LodProjection;
+pub use slots::{
+    BINDINGS_BLOB, Binding, DATA_BLOB, ERROR_BLOB, FRAME_TARGET, FrameTarget, GpuBuffer,
+    GpuReadback, GpuTexture, READBACK_BLOB, RenderPass, Slot, WGSL_BLOB, set_pass_bindings,
+    spawn_shader,
+};
 pub use strands::{RenderStrands, StrandDraw};
 pub use textures::checker;
 pub use ui::{
@@ -103,6 +109,18 @@ pub const PIXELS_BLOB: &str = "luna-renderer::pixels";
 /// Optional blob of a [`Material`] entity: the material entities of cluster slots 1, 2, ... as
 /// little-endian entity bits.
 pub const SLOTS_BLOB: &str = "luna-renderer::slots";
+
+/// Every blob name the renderer owns.
+const BLOBS: [&str; 8] = [
+    MESH_BLOB,
+    PIXELS_BLOB,
+    SLOTS_BLOB,
+    DATA_BLOB,
+    WGSL_BLOB,
+    BINDINGS_BLOB,
+    READBACK_BLOB,
+    ERROR_BLOB,
+];
 
 component! {
     /// A mesh asset; its geometry is the entity's [`MESH_BLOB`]. Despawning the entity frees the
@@ -582,6 +600,8 @@ impl Renderer {
             "mesh_pool_bytes": s.mesh_pool_bytes,
             "materials": s.materials,
             "textures": s.textures,
+            "slot_passes": s.slot_passes,
+            "compiled_slot_passes": s.compiled_slot_passes,
             "error": error,
         })
     }
@@ -638,8 +658,13 @@ impl Module for RendererModule {
                 "Material",
                 "Texture",
                 "RenderSettings",
+                "GpuBuffer",
+                "GpuTexture",
+                "GpuReadback",
+                "RenderPass",
             ])
-            .contract_blobs(&[MESH_BLOB, PIXELS_BLOB, SLOTS_BLOB])
+            .contract_blobs(&BLOBS)
+            .contract_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -653,8 +678,16 @@ impl Module for RendererModule {
         world.register::<Material>();
         world.register::<Texture>();
         world.register::<RenderSettings>();
-        for blob in [MESH_BLOB, PIXELS_BLOB, SLOTS_BLOB] {
+        world.register::<GpuBuffer>();
+        world.register::<GpuTexture>();
+        world.register::<GpuReadback>();
+        world.register::<RenderPass>();
+        for blob in BLOBS {
             world.register_blob(blob);
+        }
+        // Interned up front so every client finds the slot symbols.
+        for slot in Slot::ALL {
+            slot.symbol(world);
         }
         if world.get::<RenderSettings>(singleton).is_none() {
             world.insert(singleton, (RenderSettings::default(),));

@@ -69,6 +69,9 @@ pub struct Contract {
     pub components: Vec<String>,
     pub channels: Vec<String>,
     pub blobs: Vec<String>,
+    /// Components of the contract that the grant `gpu` opens to other modules (GPU data and
+    /// passes).
+    pub gpu: Vec<String>,
 }
 
 impl Contract {
@@ -101,7 +104,7 @@ impl Contract {
     }
 }
 
-fn names_match(listed: &str, name: &str) -> bool {
+pub(crate) fn names_match(listed: &str, name: &str) -> bool {
     name == listed
         || name
             .rsplit_once("::")
@@ -243,6 +246,13 @@ impl ModuleManifest {
     pub fn contract_blobs(mut self, names: &[&str]) -> Self {
         let c = self.contract.get_or_insert_default();
         c.blobs.extend(names.iter().map(|n| n.to_string()));
+        self
+    }
+
+    /// Opens these contract components to modules granted `gpu`.
+    pub fn contract_gpu(mut self, names: &[&str]) -> Self {
+        let c = self.contract.get_or_insert_default();
+        c.gpu.extend(names.iter().map(|n| n.to_string()));
         self
     }
 }
