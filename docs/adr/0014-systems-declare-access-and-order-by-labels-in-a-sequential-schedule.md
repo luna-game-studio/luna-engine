@@ -1,0 +1,14 @@
+# Systems declare access and order by labels in a sequential schedule
+
+Every system, in every build, registers a stage, labels, `before`/`after` constraints against its own systems or other modules' exported labels, and the components, singletons, blobs, channels and APIs it reads and writes. Order within a stage is a stable topological sort tie-broken by module load order and then registration order, so reload never reorders systems. A fixed-step group (`FixedFirst`, `FixedUpdate`, `FixedPostUpdate`) runs zero or more times per frame. The schedule stays sequential; parallelism is row ranges inside a system. Debug builds check accesses against the declaration. We chose this because reload today moves a module's systems to the end of their stage, physics and hair depend on insertion order, and static systems declare nothing while hot ones do.
+
+## Considered options
+
+- **A parallel scheduler inferred from access** (Bevy): rejected. Order varies wherever constraints are missing, and determinism would need every ambiguity to be an error; R2.3 keeps the schedule sequential.
+- **Order only by stage and module dependency** (Flecs' advice): rejected as too coarse for gameplay ("input before movement before camera"). Its point is kept: cross-module constraints name exported labels, never private systems.
+- **Before/after edges to any system of any module**: rejected. They tie modules to each other's internals and break when an implementation is swapped.
+
+## Consequences
+
+- `schedule.list` shows agents the resolved order and who touches what.
+- Physics' private accumulator goes; physics runs in `FixedPostUpdate`.
