@@ -420,7 +420,7 @@ impl World {
 
     /// A command buffer that can reserve entity ids, including from worker threads.
     pub fn commands(&self) -> Commands {
-        Commands::new(self.entities.alloc.clone())
+        Commands::new(Some(self.entities.alloc.clone()))
     }
 
     /// Turns ids reserved by command buffers into live, empty entities.

@@ -858,16 +858,13 @@ impl<Q: QueryData> QueryState<Q> {
         world: &mut World,
         f: impl for<'a> Fn(&mut Commands, Q::Item<'a>) + Send + Sync,
     ) {
-        let alloc = world.commands().allocator();
         let buffers = self.par_run(world, |p, s, e, run, terms| {
-            let mut cmds = Commands::new(alloc.clone());
+            let mut cmds = Commands::new(None);
             let fetch = Q::fetch(&mut terms.iter());
             unsafe { p.rows(s, e, run.last, |row| f(&mut cmds, Q::item(fetch, row))) };
             cmds
         });
-        for cmds in buffers {
-            cmds.apply(world);
-        }
+        Commands::apply_all(buffers, world);
     }
 
     pub fn for_each_chunk_raw(&mut self, world: &mut World, mut f: impl FnMut(RawChunk<'_>)) {
@@ -893,17 +890,14 @@ impl<Q: QueryData> QueryState<Q> {
         world: &mut World,
         f: impl Fn(&mut Commands, RawChunk<'_>) + Send + Sync,
     ) {
-        let alloc = world.commands().allocator();
         let access = self.desc.terms.clone();
         let buffers = self.par_run(world, |p, s, e, run, terms| {
-            let mut cmds = Commands::new(alloc.clone());
+            let mut cmds = Commands::new(None);
             let mut bufs = ChunkBufs::default();
             unsafe { p.raw_chunks(s, e, run, &access, terms, &mut bufs, |c| f(&mut cmds, c)) };
             cmds
         });
-        for cmds in buffers {
-            cmds.apply(world);
-        }
+        Commands::apply_all(buffers, world);
     }
 }
 

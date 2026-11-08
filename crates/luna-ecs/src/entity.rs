@@ -1,14 +1,22 @@
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
-/// A 64-bit entity id: low 32 bits index, high 32 bits generation (never 0).
+/// The last generation a slot reaches; the slot is retired after it, so `to_bits` stays below
+/// 2^53 and JSON numbers hold every id exactly.
+pub(crate) const MAX_GENERATION: u32 = (1 << 21) - 1;
+
+/// High bits of an id handed out by a parallel command buffer: bit 63 plus a buffer-local index
+/// in the low 32 bits. Never a live entity; replaced by a real id when the buffer is applied.
+const PROVISIONAL: u32 = 1 << 31;
+
+/// A 64-bit entity id: low 32 bits index, bits 32..53 generation (never 0).
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Entity(NonZeroU64);
 
 impl Entity {
     pub(crate) fn new(index: u32, generation: u32) -> Self {
-        debug_assert!(generation != 0);
+        debug_assert!(generation != 0 && generation <= MAX_GENERATION);
         Entity(NonZeroU64::new(((generation as u64) << 32) | index as u64).unwrap())
     }
     pub fn index(self) -> u32 {
@@ -20,19 +28,30 @@ impl Entity {
     pub fn to_bits(self) -> u64 {
         self.0.get()
     }
-    /// Returns `None` for bit patterns that can never be an entity (generation 0).
+    /// Returns `None` for bit patterns that can never be an entity (generation 0 or past the
+    /// cap). A provisional id from a parallel command buffer is accepted.
     pub fn from_bits(bits: u64) -> Option<Self> {
-        if bits >> 32 == 0 {
-            None
-        } else {
-            NonZeroU64::new(bits).map(Entity)
-        }
+        let generation = (bits >> 32) as u32;
+        let valid = (1..=MAX_GENERATION).contains(&generation) || generation == PROVISIONAL;
+        valid.then(|| Entity(NonZeroU64::new(bits).unwrap()))
+    }
+
+    pub(crate) fn provisional(local: u32) -> Self {
+        Entity(NonZeroU64::new(((PROVISIONAL as u64) << 32) | local as u64).unwrap())
+    }
+
+    /// The buffer-local index of a provisional id.
+    pub(crate) fn provisional_index(self) -> Option<usize> {
+        (self.generation() == PROVISIONAL).then_some(self.index() as usize)
     }
 }
 
 impl std::fmt::Debug for Entity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}v{}", self.index(), self.generation())
+        match self.provisional_index() {
+            Some(i) => write!(f, "{i}p"),
+            None => write!(f, "{}v{}", self.index(), self.generation()),
+        }
     }
 }
 
@@ -134,10 +153,14 @@ impl Entities {
         self.slots[index as usize].loc.row = row;
     }
 
+    /// Frees `e`'s slot for reuse with the next generation, or retires it after the last one.
     pub fn free(&mut self, e: Entity) {
         let slot = &mut self.slots[e.index() as usize];
         slot.loc.table = DEAD;
-        slot.generation = slot.generation.checked_add(1).unwrap_or(1);
+        if slot.generation == MAX_GENERATION {
+            return;
+        }
+        slot.generation += 1;
         let next = Entity::new(e.index(), slot.generation);
         self.alloc.0.lock().unwrap().free.push(next);
     }

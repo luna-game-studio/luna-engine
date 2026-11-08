@@ -1,100 +1,206 @@
+use std::mem::MaybeUninit;
 use std::sync::Arc;
 
 use crate::entity::Allocator;
-use crate::{BlobId, Bundle, ChannelId, Component, EcsError, Entity, World};
+use crate::{
+    BlobId, Bundle, ChannelId, Component, ComponentId, EcsError, Entity, FieldDesc, ScalarKind,
+    World,
+};
 
-type Op = Box<dyn FnOnce(&mut World) + Send>;
+/// Reads a bundle from its recorded bytes, remaps its entity fields and inserts it.
+type InsertFn = unsafe fn(&mut World, Entity, *const MaybeUninit<u8>, &[Entity]);
 
-/// Deferred structural changes, applied to the World in push order. Created by
-/// [`World::commands`].
+/// One recorded command. Byte ranges (`at`, `len`) point into the buffer's `bytes`.
+enum Op {
+    Insert {
+        e: Entity,
+        at: u32,
+        run: InsertFn,
+    },
+    /// Components `parts[first..first + count]`, their bytes back to back from `at`.
+    InsertRaw {
+        e: Entity,
+        first: u32,
+        count: u32,
+        at: u32,
+    },
+    Remove {
+        e: Entity,
+        id: fn(&World) -> Option<ComponentId>,
+    },
+    RemoveRaw {
+        e: Entity,
+        id: ComponentId,
+    },
+    Despawn(Entity),
+    SetBlob {
+        e: Entity,
+        id: BlobId,
+        at: u32,
+        len: u32,
+    },
+    Attach {
+        child: Entity,
+        parent: Entity,
+        before: Option<Entity>,
+    },
+    Detach(Entity),
+    /// The record's `record` bytes, then the payload, from `at`.
+    Event {
+        id: ChannelId,
+        at: u32,
+        record: u32,
+        len: u32,
+    },
+}
+
+/// Deferred structural changes, recorded as data and applied to the World in push order.
+/// Created by [`World::commands`] (spawns get real ids at once) or by the parallel query runs
+/// (spawns get provisional ids, replaced by real ones in chunk order when applied).
 pub struct Commands {
     ops: Vec<Op>,
-    alloc: Arc<Allocator>,
+    bytes: Vec<MaybeUninit<u8>>,
+    parts: Vec<(ComponentId, u32)>,
+    /// `None` in a parallel buffer, which hands out provisional ids instead.
+    alloc: Option<Arc<Allocator>>,
+    provisional: u32,
 }
 
 impl Commands {
-    pub(crate) fn new(alloc: Arc<Allocator>) -> Self {
+    pub(crate) fn new(alloc: Option<Arc<Allocator>>) -> Self {
         Commands {
             ops: Vec::new(),
+            bytes: Vec::new(),
+            parts: Vec::new(),
             alloc,
+            provisional: 0,
         }
     }
 
-    pub fn push(&mut self, op: impl FnOnce(&mut World) + Send + 'static) {
-        self.ops.push(Box::new(op));
+    /// Appends `len` bytes from `src` and returns where they start.
+    ///
+    /// # Safety
+    /// `src` must be readable for `len` bytes.
+    unsafe fn put(&mut self, src: *const u8, len: usize) -> u32 {
+        let at = self.bytes.len();
+        self.bytes.reserve(len);
+        // SAFETY: capacity reserved above; `MaybeUninit` bytes accept padding.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                src as *const MaybeUninit<u8>,
+                self.bytes.as_mut_ptr().add(at),
+                len,
+            );
+            self.bytes.set_len(at + len);
+        }
+        at as u32
     }
 
-    /// Reserves an entity now (the id is valid for other commands right away) and gives it
-    /// the bundle when the buffer is applied. Ids reserved from parallel tasks depend on
-    /// thread timing; the order in which commands are applied does not.
+    /// Spawns an entity with the bundle when the buffer is applied. The id is usable by other
+    /// commands and in component fields and event records of this buffer right away.
     pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Entity {
-        let e = self.alloc.reserve();
+        let e = self.spawn_empty();
         self.insert(e, bundle);
         e
     }
 
-    /// Reserves an entity that becomes live, without components, when the buffer is applied.
+    /// An entity that becomes live, without components, when the buffer is applied. From
+    /// [`World::commands`] the id is real; in a parallel buffer it is provisional and only
+    /// means that entity inside this buffer.
     pub fn spawn_empty(&mut self) -> Entity {
-        self.alloc.reserve()
+        match &self.alloc {
+            Some(alloc) => alloc.reserve(),
+            None => {
+                self.provisional += 1;
+                Entity::provisional(self.provisional - 1)
+            }
+        }
     }
 
     pub fn despawn(&mut self, e: Entity) {
-        self.push(move |w| {
-            w.despawn(e);
-        });
+        self.ops.push(Op::Despawn(e));
     }
 
     pub fn insert<B: Bundle>(&mut self, e: Entity, bundle: B) {
-        self.push(move |w| {
-            w.insert(e, bundle);
+        let bundle = std::mem::ManuallyDrop::new(bundle);
+        // SAFETY: reads the bundle's own bytes; ownership moves into the buffer.
+        let at = unsafe { self.put(&*bundle as *const B as *const u8, size_of::<B>()) };
+        self.ops.push(Op::Insert {
+            e,
+            at,
+            run: insert_bundle::<B>,
+        });
+    }
+
+    /// Inserts components from raw bytes when applied; applying panics if a slice is not its
+    /// component's size or the id is not registered.
+    pub fn insert_raw(&mut self, e: Entity, parts: &[(ComponentId, &[u8])]) {
+        let first = self.parts.len() as u32;
+        let at = self.bytes.len() as u32;
+        for &(id, bytes) in parts {
+            // SAFETY: a slice is readable for its length.
+            unsafe { self.put(bytes.as_ptr(), bytes.len()) };
+            self.parts.push((id, bytes.len() as u32));
+        }
+        self.ops.push(Op::InsertRaw {
+            e,
+            first,
+            count: parts.len() as u32,
+            at,
         });
     }
 
     pub fn remove<T: Component>(&mut self, e: Entity) {
-        self.push(move |w| {
-            w.remove::<T>(e);
+        self.ops.push(Op::Remove {
+            e,
+            id: World::component_id::<T>,
         });
     }
 
-    pub fn set_blob(&mut self, e: Entity, id: BlobId, bytes: impl Into<Box<[u8]>>) {
-        let bytes = bytes.into();
-        self.push(move |w| {
-            w.set_blob(e, id, bytes);
+    pub fn remove_raw(&mut self, e: Entity, id: ComponentId) {
+        self.ops.push(Op::RemoveRaw { e, id });
+    }
+
+    pub fn set_blob(&mut self, e: Entity, id: BlobId, bytes: impl AsRef<[u8]>) {
+        let bytes = bytes.as_ref();
+        // SAFETY: a slice is readable for its length.
+        let at = unsafe { self.put(bytes.as_ptr(), bytes.len()) };
+        self.ops.push(Op::SetBlob {
+            e,
+            id,
+            at,
+            len: bytes.len() as u32,
         });
     }
 
     /// [`World::attach`] when applied. An entity despawned by then is skipped; applying panics
     /// if the edit would break the tree.
     pub fn attach(&mut self, child: Entity, parent: Entity, before: Option<Entity>) {
-        self.push(move |w| match w.attach(child, parent, before) {
-            Ok(()) | Err(EcsError::DeadEntity(_)) => {}
-            Err(e) => panic!("cannot apply a queued attach: {e}"),
+        self.ops.push(Op::Attach {
+            child,
+            parent,
+            before,
         });
     }
 
     /// [`World::detach`] when applied; a dead entity is skipped.
     pub fn detach(&mut self, e: Entity) {
-        self.push(move |w| {
-            let _ = w.detach(e);
-        });
+        self.ops.push(Op::Detach(e));
     }
 
     /// Sends an event when applied; buffers applied in row order keep events in row order.
     /// Applying panics if the channel rejects the event (unknown channel, wrong record size,
     /// payload beyond the channel's bound).
     pub fn send_event(&mut self, id: ChannelId, record: &[u8], payload: &[u8]) {
-        let split = record.len();
-        let bytes: Box<[u8]> = [record, payload].concat().into();
-        self.push(move |w| {
-            let (record, payload) = bytes.split_at(split);
-            if let Err(e) = w.send_event(id, record, payload) {
-                panic!("cannot send a queued event: {e}");
-            }
+        // SAFETY: a slice is readable for its length.
+        let at = unsafe { self.put(record.as_ptr(), record.len()) };
+        unsafe { self.put(payload.as_ptr(), payload.len()) };
+        self.ops.push(Op::Event {
+            id,
+            at,
+            record: record.len() as u32,
+            len: (record.len() + payload.len()) as u32,
         });
-    }
-
-    pub(crate) fn allocator(&self) -> Arc<Allocator> {
-        self.alloc.clone()
     }
 
     pub fn len(&self) -> usize {
@@ -109,9 +215,158 @@ impl Commands {
     pub fn apply(self, world: &mut World) {
         world.one_tick(|world| {
             world.flush_reserved();
-            for op in self.ops {
-                op(world);
+            let ids = self.resolve(world);
+            self.run(world, &ids);
+        });
+    }
+
+    /// Applies buffers in order as one tick. Provisional ids of every buffer get real ids
+    /// first, in buffer order, so how the work was cut into buffers does not change them.
+    pub(crate) fn apply_all(buffers: Vec<Commands>, world: &mut World) {
+        world.one_tick(|world| {
+            world.flush_reserved();
+            let ids: Vec<Vec<Entity>> = buffers.iter().map(|c| c.resolve(world)).collect();
+            for (c, ids) in buffers.into_iter().zip(&ids) {
+                c.run(world, ids);
             }
         });
     }
+
+    /// Spawns the entity behind each provisional id, in the order they were handed out.
+    fn resolve(&self, world: &mut World) -> Vec<Entity> {
+        (0..self.provisional).map(|_| world.spawn_empty()).collect()
+    }
+
+    fn run(mut self, world: &mut World, ids: &[Entity]) {
+        let real = |e: Entity| real_id(e, ids);
+        let base = self.bytes.as_mut_ptr();
+        // SAFETY (for every byte range below): ranges were written by the recording calls and
+        // lie inside `bytes`, which is not resized while the ops run.
+        let bytes = |at: u32, len: u32| unsafe {
+            std::slice::from_raw_parts(base.add(at as usize) as *const u8, len as usize)
+        };
+        for op in std::mem::take(&mut self.ops) {
+            match op {
+                Op::Insert { e, at, run } => unsafe {
+                    run(world, real(e), base.add(at as usize), ids)
+                },
+                Op::InsertRaw {
+                    e,
+                    first,
+                    count,
+                    at,
+                } => {
+                    let mut parts = Vec::with_capacity(count as usize);
+                    let mut at = at;
+                    for &(id, len) in &self.parts[first as usize..(first + count) as usize] {
+                        if !ids.is_empty()
+                            && let Some(desc) = world.component_desc(id)
+                        {
+                            unsafe { remap(&desc.fields, base.add(at as usize).cast(), ids) };
+                        }
+                        parts.push((id, bytes(at, len)));
+                        at += len;
+                    }
+                    if let Err(err) = world.insert_raw(real(e), &parts) {
+                        panic!("cannot apply a queued insert: {err}");
+                    }
+                }
+                Op::Remove { e, id } => {
+                    if let Some(id) = id(world) {
+                        world.remove_raw(real(e), id);
+                    }
+                }
+                Op::RemoveRaw { e, id } => {
+                    world.remove_raw(real(e), id);
+                }
+                Op::Despawn(e) => {
+                    world.despawn(real(e));
+                }
+                Op::SetBlob { e, id, at, len } => {
+                    world.set_blob(real(e), id, bytes(at, len));
+                }
+                Op::Attach {
+                    child,
+                    parent,
+                    before,
+                } => match world.attach(real(child), real(parent), before.map(real)) {
+                    Ok(()) | Err(EcsError::DeadEntity(_)) => {}
+                    Err(e) => panic!("cannot apply a queued attach: {e}"),
+                },
+                Op::Detach(e) => {
+                    let _ = world.detach(real(e));
+                }
+                Op::Event {
+                    id,
+                    at,
+                    record,
+                    len,
+                } => {
+                    if !ids.is_empty()
+                        && let Some(desc) = world.channel_desc(id)
+                    {
+                        unsafe { remap(&desc.record.fields, base.add(at as usize).cast(), ids) };
+                    }
+                    let all = bytes(at, len);
+                    let (record, payload) = all.split_at(record as usize);
+                    if let Err(e) = world.send_event(id, record, payload) {
+                        panic!("cannot send a queued event: {e}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The real id behind `e`: itself, or the entity its buffer spawned for a provisional id.
+fn real_id(e: Entity, ids: &[Entity]) -> Entity {
+    match e.provisional_index() {
+        None => e,
+        Some(i) => *ids
+            .get(i)
+            .expect("a provisional entity id was used outside the command buffer that made it"),
+    }
+}
+
+/// Replaces provisional ids in the entity fields of a value at `base` laid out by `fields`.
+///
+/// # Safety
+/// `base` must be writable for the extent of every field.
+unsafe fn remap(fields: &[FieldDesc], base: *mut u8, ids: &[Entity]) {
+    for f in fields.iter().filter(|f| f.kind == ScalarKind::Entity) {
+        for k in 0..f.count as usize {
+            // SAFETY: the field lies inside the value (descriptors are validated).
+            unsafe {
+                let p = base.add(f.offset as usize + 8 * k) as *mut u64;
+                if let Some(e) = Entity::from_bits(p.read_unaligned()) {
+                    p.write_unaligned(real_id(e, ids).to_bits());
+                }
+            }
+        }
+    }
+}
+
+/// # Safety
+/// `src` must hold the bytes of a `B` recorded by [`Commands::insert`], read once.
+unsafe fn insert_bundle<B: Bundle>(
+    world: &mut World,
+    e: Entity,
+    src: *const MaybeUninit<u8>,
+    ids: &[Entity],
+) {
+    // SAFETY: the caller's contract.
+    let mut bundle = unsafe { (src as *const B).read_unaligned() };
+    if !ids.is_empty() {
+        let (mut cids, mut ptrs) = (Vec::new(), Vec::new());
+        B::component_ids(world, &mut cids);
+        bundle.ptrs(&mut ptrs);
+        let start = &bundle as *const B as usize;
+        let base = &mut bundle as *mut B as *mut u8;
+        for (id, p) in cids.into_iter().zip(ptrs) {
+            let fields = &world.component_desc(id).unwrap().fields;
+            // SAFETY: each component lies inside the bundle.
+            unsafe { remap(fields, base.add(p as usize - start), ids) };
+        }
+    }
+    world.insert(e, bundle);
 }
