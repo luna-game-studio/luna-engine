@@ -14,9 +14,11 @@ pub use commands::Commands;
 pub use component::{Component, ComponentDesc, ComponentId, FieldDesc, FieldType, ScalarKind};
 pub use entity::Entity;
 pub use event::{ChannelDesc, ChannelId, Event, EventCursor, Missed};
-pub use query::{Access, QueryData, QueryDesc, QueryState, RawChunk};
+#[doc(hidden)]
+pub use query::TermPtr;
+pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
 pub use schedule::{Schedule, Stage, SystemId};
-pub use world::{BlobId, Bundle, ChangeCursor, World};
+pub use world::{BlobId, Bundle, ChangeCursor, ChangeKind, World};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EcsError {
