@@ -164,6 +164,12 @@ impl Platform {
     }
 }
 
+impl Drop for Platform {
+    fn drop(&mut self) {
+        self.services.release_window();
+    }
+}
+
 impl From<EventLoopError> for PlatformError {
     fn from(e: EventLoopError) -> Self {
         PlatformError::EventLoop(e)
@@ -219,7 +225,7 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
                 return;
             }
         };
-        let services = Services::for_os();
+        let services = Services::for_os(&window);
         let mut platform = Platform {
             window: window.clone(),
             input: Input::default(),
