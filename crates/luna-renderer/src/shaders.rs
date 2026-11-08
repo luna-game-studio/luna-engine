@@ -1185,6 +1185,457 @@ fn debug_triangle_fs(in: DebugOut) -> @location(0) vec4f {
 }
 "#;
 
+// UI primitives (`ui.rs`): 6 vertices per order list entry; the instance index is the batch.
+const UI: &str = r#"
+// Six vec4u per primitive: rect, p0, p1 (float bits), (c0, c1), (c2, kind_flags, texture),
+// (clip, xform, extra, extra2).
+@group(0) @binding(0) var<storage, read> ui_prims: array<vec4u>;
+@group(0) @binding(1) var<storage, read> ui_order: array<u32>;
+// Three vec4u per transform entry: axes, (origin, flags, clip), modulate.
+@group(0) @binding(2) var<storage, read> ui_xforms: array<vec4u>;
+// Four vec4u per clip entry: axes, (origin, size), radii, (parent, pixels per unit, -, -).
+@group(0) @binding(3) var<storage, read> ui_clips: array<vec4u>;
+// Three vec4u per batch: its texture ids, then (root scale bits, target width, height, -).
+@group(0) @binding(4) var<storage, read> ui_batches: array<vec4u>;
+@group(0) @binding(5) var ui_t0: texture_2d<f32>;
+@group(0) @binding(6) var ui_t1: texture_2d<f32>;
+@group(0) @binding(7) var ui_t2: texture_2d<f32>;
+@group(0) @binding(8) var ui_t3: texture_2d<f32>;
+@group(0) @binding(9) var ui_t4: texture_2d<f32>;
+@group(0) @binding(10) var ui_t5: texture_2d<f32>;
+@group(0) @binding(11) var ui_t6: texture_2d<f32>;
+@group(0) @binding(12) var ui_t7: texture_2d<f32>;
+
+const UI_BOX: u32 = 0u;
+const UI_SHADOW: u32 = 1u;
+const UI_NINE_PATCH: u32 = 2u;
+const UI_IMAGE: u32 = 3u;
+const UI_GLYPH_GRAY: u32 = 4u;
+const UI_GLYPH_MSDF: u32 = 5u;
+const UI_GLYPH_LCD: u32 = 6u;
+const UI_TRIANGLE: u32 = 7u;
+const UI_LINE: u32 = 8u;
+const UI_GRADIENT_LINEAR: u32 = 9u;
+const UI_GRADIENT_RADIAL: u32 = 10u;
+const UI_GRADIENT_CONIC: u32 = 11u;
+
+const UI_AA: u32 = 256u;
+const UI_DRAW_CENTER: u32 = 512u;
+const UI_TILE: u32 = 1024u;
+const UI_TRANSPOSE: u32 = 2048u;
+const UI_FLIP_H: u32 = 4096u;
+const UI_FLIP_V: u32 = 8192u;
+const UI_CLIP_UV: u32 = 16384u;
+
+const UI_NO_TEXTURE: u32 = 0xffffffffu;
+const UI_BLEND_MULTIPLY: u32 = 3u;
+const UI_BLEND_PREMULTIPLIED: u32 = 4u;
+const UI_BLEND_DISABLED: u32 = 5u;
+
+struct UiPrim {
+    rect: vec4f,
+    p0: vec4f,
+    p1: vec4f,
+    c0: vec4f,
+    c1: vec4f,
+    c2: vec4f,
+    kind: u32,
+    flags: u32,
+    texture: u32,
+    clip: u32,
+    xform: u32,
+    extra: u32,
+    extra2: u32,
+}
+
+struct UiXform {
+    axes: vec4f,
+    origin: vec2f,
+    flags: u32,
+    clip: u32,
+    modulate: vec4f,
+}
+
+// An IEEE binary16 (unpack2x16float needs a capability not every backend validates with).
+fn ui_half(h: u32) -> f32 {
+    let s = select(1.0, -1.0, (h & 0x8000u) != 0u);
+    let e = (h >> 10u) & 0x1fu;
+    let m = f32(h & 0x3ffu);
+    if e == 0u {
+        return s * m * 5.9604645e-8;
+    }
+    if e == 31u {
+        return s * 3.4e38;
+    }
+    return s * ldexp(1.0 + m / 1024.0, i32(e) - 15);
+}
+
+fn ui_halves(v: u32) -> vec2f {
+    return vec2f(ui_half(v & 0xffffu), ui_half(v >> 16u));
+}
+
+fn ui_color(v: vec2u) -> vec4f {
+    return vec4f(ui_halves(v.x), ui_halves(v.y));
+}
+
+fn ui_prim(i: u32) -> UiPrim {
+    let b = 6u * i;
+    let a3 = ui_prims[b + 3u];
+    let a4 = ui_prims[b + 4u];
+    let a5 = ui_prims[b + 5u];
+    return UiPrim(
+        bitcast<vec4f>(ui_prims[b]),
+        bitcast<vec4f>(ui_prims[b + 1u]),
+        bitcast<vec4f>(ui_prims[b + 2u]),
+        ui_color(a3.xy),
+        ui_color(a3.zw),
+        ui_color(a4.xy),
+        a4.z & 0xffu,
+        a4.z,
+        a4.w,
+        a5.x,
+        a5.y,
+        a5.z,
+        a5.w,
+    );
+}
+
+fn ui_xform(i: u32) -> UiXform {
+    let a = ui_xforms[3u * i];
+    let b = ui_xforms[3u * i + 1u];
+    return UiXform(bitcast<vec4f>(a), bitcast<vec2f>(b.xy), b.z, b.w, bitcast<vec4f>(ui_xforms[3u * i + 2u]));
+}
+
+struct UiOut {
+    @builtin(position) position: vec4f,
+    // the primitive's space, and root logical units
+    @location(0) local: vec2f,
+    @location(1) root: vec2f,
+    // triangles: interpolated colour and texture coordinates
+    @location(2) color: vec4f,
+    @location(3) uv: vec2f,
+    @location(4) @interpolate(flat) prim: u32,
+    // the batch-local index of the primitive's texture
+    @location(5) @interpolate(flat) slot: u32,
+    // physical pixels per unit of the primitive's space
+    @location(6) @interpolate(flat) ppu: f32,
+}
+
+// Corners of the quad of two triangles a primitive draws.
+fn ui_corner(i: u32) -> vec2f {
+    let c = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0));
+    return c[i];
+}
+
+@vertex
+fn ui_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) batch: u32) -> UiOut {
+    let index = ui_order[vi / 6u];
+    let p = ui_prim(index);
+    let x = ui_xform(p.xform);
+    let params = ui_batches[3u * batch + 2u];
+    let scale = bitcast<f32>(params.x);
+    let target_size = vec2f(f32(params.y), f32(params.z));
+    let ppu = scale * sqrt(abs(x.axes.x * x.axes.w - x.axes.y * x.axes.z));
+    let corner = vi % 6u;
+    var local: vec2f;
+    var color = p.c0;
+    var uv = vec2f(0.0);
+    if p.kind == UI_TRIANGLE {
+        // Corners 3..5 collapse onto the third vertex.
+        if corner == 0u {
+            local = p.rect.xy;
+            uv = ui_halves(p.extra);
+        } else if corner == 1u {
+            local = p.rect.zw;
+            color = p.c1;
+            uv = ui_halves(p.extra2);
+        } else {
+            local = p.p0.xy;
+            color = p.c2;
+            uv = p.p0.zw;
+        }
+    } else if p.kind == UI_LINE {
+        // An oriented quad around the segment, one pixel wider on every side.
+        let d = p.rect.zw - p.rect.xy;
+        let len = length(d);
+        let t = select(vec2f(1.0, 0.0), d / len, len > 0.0);
+        let n = vec2f(-t.y, t.x);
+        let pad = 1.0 / max(ppu, 1e-6);
+        let half_width = select(abs(p.p0.x) * 0.5, 0.5 / max(ppu, 1e-6), p.p0.x < 0.0) + pad;
+        let c = ui_corner(corner);
+        local = p.rect.xy + t * (c.x * (len + 2.0 * pad) - pad) + n * (c.y * 2.0 - 1.0) * half_width;
+    } else {
+        var pad = 0.0;
+        if p.kind == UI_SHADOW {
+            pad = bitcast<f32>(p.extra) + 1.0 / max(ppu, 1e-6);
+        } else if p.kind == UI_BOX && (p.flags & UI_AA) != 0u {
+            pad = 1.0 / max(ppu, 1e-6);
+        }
+        local = p.rect.xy - pad + ui_corner(corner) * (p.rect.zw + 2.0 * pad);
+    }
+    let root = x.axes.xy * local.x + x.axes.zw * local.y + x.origin;
+    let ndc = root * scale / target_size * 2.0 - 1.0;
+    var slot = 0u;
+    let t0 = ui_batches[3u * batch];
+    let t1 = ui_batches[3u * batch + 1u];
+    let ids = array<u32, 8>(t0.x, t0.y, t0.z, t0.w, t1.x, t1.y, t1.z, t1.w);
+    for (var i = 0u; i < 8u; i++) {
+        if ids[i] == p.texture {
+            slot = i;
+        }
+    }
+    return UiOut(vec4f(ndc.x, -ndc.y, 0.0, 1.0), local, root, color, uv, index, slot, ppu);
+}
+
+fn ui_texel(slot: u32, p: vec2i) -> vec4f {
+    switch slot {
+        case 1u: { return textureLoad(ui_t1, p, 0); }
+        case 2u: { return textureLoad(ui_t2, p, 0); }
+        case 3u: { return textureLoad(ui_t3, p, 0); }
+        case 4u: { return textureLoad(ui_t4, p, 0); }
+        case 5u: { return textureLoad(ui_t5, p, 0); }
+        case 6u: { return textureLoad(ui_t6, p, 0); }
+        case 7u: { return textureLoad(ui_t7, p, 0); }
+        default: { return textureLoad(ui_t0, p, 0); }
+    }
+}
+
+// A texel index wrapped into 0..size: 0 clamps, 1 repeats, 2 mirrors.
+fn ui_wrap(i: i32, size: i32, mode: u32) -> i32 {
+    if mode == 1u {
+        return ((i % size) + size) % size;
+    }
+    if mode == 2u {
+        let m = ((i % (2 * size)) + 2 * size) % (2 * size);
+        return select(m, 2 * size - 1 - m, m >= size);
+    }
+    return clamp(i, 0, size - 1);
+}
+
+fn ui_fetch(slot: u32, atlas: vec4f, i: vec2i, mode: u32, premultiply: bool) -> vec4f {
+    let size = max(vec2i(atlas.zw), vec2i(1));
+    let at = vec2i(atlas.xy) + vec2i(ui_wrap(i.x, size.x, mode), ui_wrap(i.y, size.y, mode));
+    let t = ui_texel(slot, at);
+    return select(t, vec4f(t.rgb * t.a, t.a), premultiply);
+}
+
+// Samples the image at atlas rect `atlas` at `p` (texels), filtering by hand: textures are read
+// with textureLoad on both paths, so they wrap inside their atlas rect and never bleed.
+fn ui_sample(slot: u32, atlas: vec4f, p: vec2f, nearest: bool, mode: u32, premultiply: bool) -> vec4f {
+    if nearest {
+        return ui_fetch(slot, atlas, vec2i(floor(p)), mode, premultiply);
+    }
+    let q = p - 0.5;
+    let i = vec2i(floor(q));
+    let f = q - floor(q);
+    let a = ui_fetch(slot, atlas, i, mode, premultiply);
+    let b = ui_fetch(slot, atlas, i + vec2i(1, 0), mode, premultiply);
+    let c = ui_fetch(slot, atlas, i + vec2i(0, 1), mode, premultiply);
+    let d = ui_fetch(slot, atlas, i + vec2i(1, 1), mode, premultiply);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Signed distance to a box of half size `half` around the origin with per-corner radii
+// (top-left, top-right, bottom-right, bottom-left).
+fn ui_rbox(p: vec2f, half: vec2f, radii: vec4f) -> f32 {
+    let r = select(radii.xw, radii.yz, p.x > 0.0);
+    let rr = min(select(r.x, r.y, p.y > 0.0), min(half.x, half.y));
+    let q = abs(p) - half + rr;
+    return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - rr;
+}
+
+fn ui_coverage(sdf: f32, ppu: f32, aa: bool) -> f32 {
+    if aa {
+        return clamp(0.5 - sdf * ppu, 0.0, 1.0);
+    }
+    return select(0.0, 1.0, sdf < 0.0);
+}
+
+fn ui_premul(c: vec4f) -> vec4f {
+    return vec4f(c.rgb * c.a, c.a);
+}
+
+fn ui_clip(first: u32, root: vec2f) -> f32 {
+    var i = first;
+    var coverage = 1.0;
+    // Nested axis-aligned clips are merged on the CPU; other chains are cut at four levels.
+    for (var level = 0u; level < 4u && i != 0u; level++) {
+        let axes = bitcast<vec4f>(ui_clips[4u * i]);
+        let o = bitcast<vec4f>(ui_clips[4u * i + 1u]);
+        let radii = bitcast<vec4f>(ui_clips[4u * i + 2u]);
+        let q = ui_clips[4u * i + 3u];
+        let local = axes.xy * root.x + axes.zw * root.y + o.xy;
+        let sdf = ui_rbox(local - o.zw * 0.5, o.zw * 0.5, radii);
+        coverage *= clamp(0.5 - sdf * bitcast<f32>(q.y), 0.0, 1.0);
+        i = q.x;
+    }
+    return coverage;
+}
+
+// Godot's nine-patch axis mapping, in texels of the region.
+fn ui_nine_axis(pixel: f32, draw_size: f32, tex_size: f32, begin: f32, end: f32, mode: u32, center: ptr<function, bool>) -> f32 {
+    if pixel < begin {
+        return pixel;
+    }
+    if pixel >= draw_size - end {
+        return tex_size - (draw_size - pixel);
+    }
+    *center = true;
+    let src = draw_size - begin - end;
+    let dst = tex_size - begin - end;
+    if mode == 1u {
+        return begin + (pixel - begin) % max(dst, 1e-6);
+    }
+    if mode == 2u {
+        let s = max(1.0, floor(src / max(dst, 1e-7) + 0.5));
+        return begin + fract((pixel - begin) / src * s) * dst;
+    }
+    return begin + (pixel - begin) / src * dst;
+}
+
+fn ui_msdf_median(c: vec3f) -> f32 {
+    return max(min(c.r, c.g), min(max(c.r, c.g), c.b));
+}
+
+@fragment
+fn ui_fs(in: UiOut) -> @location(0) vec4f {
+    let p = ui_prim(in.prim);
+    let x = ui_xform(p.xform);
+    let aa = (p.flags & UI_AA) != 0u;
+    let blend = (x.flags >> 4u) & 15u;
+    let nearest = (x.flags & 1u) != 0u;
+    let repeat = select((x.flags >> 1u) & 3u, 1u, (p.flags & UI_TILE) != 0u);
+    // Texture coordinates of the rect kinds: 0..1 across the rect, flipped and transposed.
+    var t = (in.local - p.rect.xy) / max(p.rect.zw, vec2f(1e-6));
+    if (p.flags & UI_TRANSPOSE) != 0u {
+        t = t.yx;
+    }
+    if (p.flags & UI_FLIP_H) != 0u {
+        t.x = 1.0 - t.x;
+    }
+    if (p.flags & UI_FLIP_V) != 0u {
+        t.y = 1.0 - t.y;
+    }
+    var texel = p.p0.xy + t * p.p0.zw;
+    if (p.flags & UI_CLIP_UV) != 0u {
+        texel = clamp(texel, p.p0.xy + 0.5, p.p0.xy + p.p0.zw - 0.5);
+    }
+    // Images whose texels are premultiplied are read as they are.
+    let premultiply = blend != UI_BLEND_PREMULTIPLIED;
+    var c = vec4f(0.0);
+    switch p.kind {
+        case UI_BOX: {
+            let half = p.rect.zw * 0.5;
+            let outer = ui_coverage(ui_rbox(in.local - p.rect.xy - half, half, p.p0), in.ppu, aa);
+            let one = 1.0 / max(in.ppu, 1e-6);
+            let b = select(p.p1, vec4f(one), p.p1 < vec4f(0.0));
+            let lo = p.rect.xy + b.xy;
+            let size = p.rect.zw - b.xy - b.zw;
+            var inner = 0.0;
+            if size.x > 0.0 && size.y > 0.0 {
+                let radii = max(p.p0 - vec4f(max(b.x, b.y), max(b.z, b.y), max(b.z, b.w), max(b.x, b.w)), vec4f(0.0));
+                inner = ui_coverage(ui_rbox(in.local - lo - size * 0.5, size * 0.5, radii), in.ppu, aa);
+            }
+            let center = select(0.0, inner, (p.flags & UI_DRAW_CENTER) != 0u);
+            c = ui_premul(p.c1) * max(outer - inner, 0.0) + ui_premul(p.c0) * center;
+        }
+        case UI_SHADOW: {
+            let half = p.rect.zw * 0.5;
+            let sdf = ui_rbox(in.local - p.rect.xy - half, half, p.p0);
+            let size = bitcast<f32>(p.extra);
+            var a = ui_coverage(sdf, in.ppu, true);
+            if size > 0.0 {
+                a = clamp(1.0 - sdf / size, 0.0, 1.0);
+            }
+            c = ui_premul(p.c0) * a;
+        }
+        case UI_NINE_PATCH: {
+            // left, top, right, bottom
+            let margins = p.c1;
+            let pixel = in.local - p.rect.xy;
+            var center = false;
+            var center_y = false;
+            let u = ui_nine_axis(pixel.x, p.rect.z, p.p0.z, margins.x, margins.z, (p.flags >> 16u) & 3u, &center);
+            let v = ui_nine_axis(pixel.y, p.rect.w, p.p0.w, margins.y, margins.w, (p.flags >> 18u) & 3u, &center_y);
+            let s = ui_sample(in.slot, p.p1, p.p0.xy + vec2f(u, v), nearest, 0u, premultiply);
+            let hidden = center && center_y && (p.flags & UI_DRAW_CENTER) == 0u;
+            c = select(s * ui_premul(p.c0), vec4f(0.0), hidden);
+        }
+        case UI_IMAGE: {
+            c = ui_sample(in.slot, p.p1, texel, nearest, repeat, premultiply) * ui_premul(p.c0);
+        }
+        case UI_GLYPH_GRAY: {
+            c = ui_premul(p.c0) * ui_sample(in.slot, p.p1, texel, nearest, repeat, false).a;
+        }
+        case UI_GLYPH_MSDF: {
+            let s = ui_sample(in.slot, p.p1, texel, false, 0u, false);
+            let px_range = bitcast<f32>(p.extra);
+            let outline = bitcast<f32>(p.extra2);
+            let per_texel = in.ppu * p.rect.zw / max(p.p0.zw, vec2f(1e-6));
+            let px_size = max(0.5 * px_range * (per_texel.x + per_texel.y), 1.0);
+            var d = ui_msdf_median(s.rgb);
+            var a: f32;
+            if outline > 0.0 {
+                let cr = clamp(outline, 0.0, px_range / 2.0 - 1.0) / px_range;
+                d = min(d, s.a);
+                a = clamp((d - 0.5 + cr) * px_size, 0.0, 1.0);
+            } else {
+                a = clamp((d - 0.5) * px_size + 0.5, 0.0, 1.0);
+            }
+            c = ui_premul(p.c0) * a;
+        }
+        case UI_GLYPH_LCD: {
+            // Per-channel coverage; the batch's blend constant carries the text colour.
+            let s = ui_sample(in.slot, p.p1, texel, nearest, repeat, false);
+            let m = p.c0.a * x.modulate.a * ui_clip(select(x.clip, p.clip, p.clip != 0u), in.root);
+            return select(vec4f(0.0), vec4f(s.rgb * m, m), s.a == 1.0);
+        }
+        case UI_TRIANGLE: {
+            c = ui_premul(in.color);
+            if p.texture != UI_NO_TEXTURE {
+                let size = p.p1.zw;
+                c *= ui_sample(in.slot, p.p1, in.uv * size, nearest, repeat, premultiply);
+            }
+        }
+        case UI_LINE: {
+            let d = p.rect.zw - p.rect.xy;
+            let len = length(d);
+            let dir = select(vec2f(1.0, 0.0), d / len, len > 0.0);
+            let r = in.local - p.rect.xy;
+            let along = dot(r, dir);
+            let across = abs(dot(r, vec2f(-dir.y, dir.x)));
+            let thin = p.p0.x < 0.0;
+            let half_width = select(p.p0.x * 0.5, 0.5 / max(in.ppu, 1e-6), thin);
+            let sdf = max(across - half_width, max(-along, along - len));
+            c = ui_premul(p.c0) * ui_coverage(sdf, in.ppu, aa && !thin);
+        }
+        case UI_GRADIENT_LINEAR, UI_GRADIENT_RADIAL, UI_GRADIENT_CONIC: {
+            let r = in.local - p.p0.xy;
+            var f: f32;
+            if p.kind == UI_GRADIENT_LINEAR {
+                let d = p.p0.zw - p.p0.xy;
+                f = clamp(dot(r, d) / max(dot(d, d), 1e-12), 0.0, 1.0);
+            } else if p.kind == UI_GRADIENT_RADIAL {
+                f = clamp(length(r) / max(p.p0.z, 1e-6), 0.0, 1.0);
+            } else {
+                f = fract((atan2(r.y, r.x) - p.p0.z) / (2.0 * PI));
+            }
+            c = ui_premul(mix(p.c0, p.c1, f));
+        }
+        default: {}
+    }
+    c *= vec4f(x.modulate.rgb * x.modulate.a, x.modulate.a);
+    c *= ui_clip(select(x.clip, p.clip, p.clip != 0u), in.root);
+    if blend == UI_BLEND_MULTIPLY {
+        return vec4f(1.0 - c.a + c.rgb, 1.0);
+    }
+    if blend == UI_BLEND_DISABLED {
+        return vec4f(c.rgb / max(c.a, 1e-6), c.a);
+    }
+    return c;
+}
+"#;
+
 const STRANDS: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> lights: array<Light>;
@@ -1375,9 +1826,10 @@ const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
 const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS];
 const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
+const UI_PARTS: &[&str] = &[PRELUDE, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 16] = [
+const ALL_PARTS: [&[&str]; 17] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -1394,6 +1846,7 @@ const ALL_PARTS: [&[&str]; 16] = [
     STRANDS_PARTS,
     LIGHTING_SHADOWED_PARTS,
     DYNAMIC_MESHES_PARTS,
+    UI_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -1462,6 +1915,9 @@ pub(crate) fn strands(v: Variant) -> Shader {
 pub(crate) fn dynamic_meshes(v: Variant) -> Shader {
     variant(v, DYNAMIC_MESHES_PARTS)
 }
+pub(crate) fn ui(v: Variant) -> Shader {
+    variant(v, UI_PARTS)
+}
 
 /// Every pass shader of one variant, by name.
 #[cfg(test)]
@@ -1483,6 +1939,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("strands", strands(v)),
         ("lighting_shadowed", lighting_shadowed(v)),
         ("dynamic_meshes", dynamic_meshes(v)),
+        ("ui", ui(v)),
     ]
 }
 

@@ -88,26 +88,8 @@ fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
         Some(_) => return Err(CapError::InvalidArgs("`path` must be a file path".into())),
     };
     let image = renderer(app)?.read_frame().map_err(CapError::Failed)?;
-    write_png(&path, &image).map_err(CapError::Failed)?;
+    image.write_png(&path).map_err(CapError::Failed)?;
     Ok(json!({ "path": path.display().to_string(), "width": image.width, "height": image.height }))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn write_png(path: &std::path::Path, image: &crate::Image) -> Result<(), String> {
-    let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.width, image.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    writer
-        .write_image_data(&image.rgba)
-        .map_err(|e| e.to_string())
-}
-
-#[cfg(target_arch = "wasm32")]
-fn write_png(_: &std::path::Path, _: &crate::Image) -> Result<(), String> {
-    Err("screenshots are native only".into())
 }
 
 fn add_mesh_sphere(app: &mut App, args: Value) -> Result<Value, CapError> {
