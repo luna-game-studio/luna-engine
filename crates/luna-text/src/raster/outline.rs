@@ -6,7 +6,7 @@ use skrifa::raw::FontRef;
 use skrifa::{GlyphId, MetadataProvider};
 use zeno::{Command, Mask, PathBuilder, Style};
 
-use super::{GlyphImage, GlyphKey, Hinting, ImageFormat};
+use super::{GlyphImage, GlyphKey, Hinting, ImageFormat, subpixel_bins};
 use crate::fonts::FontSettings;
 
 #[derive(Copy, Clone, PartialEq)]
@@ -125,7 +125,12 @@ pub(super) fn rasterize(
     glyph: GlyphId,
     key: &GlyphKey,
 ) -> Option<GlyphImage> {
-    let outline = load(font, location, settings.hinting, glyph, key.size_px())?;
+    let mut outline = load(font, location, settings.hinting, glyph, key.size_px())?;
+    // Godot shifts the outline before emboldening and transforming it.
+    let shift = key.subpixel as f32 / subpixel_bins(key.size) as f32;
+    for p in outline.points_mut() {
+        p[0] += shift;
+    }
     let path = outline.commands();
     let (data, place) = Mask::new(&path).style(Style::default()).render();
     if place.width == 0 || place.height == 0 {

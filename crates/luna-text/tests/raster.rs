@@ -3,7 +3,10 @@
 #[macro_use]
 mod golden;
 
-use luna_text::{FontDb, FontId, FontSettings, GlyphKey, Hinting, ImageFormat, rasterize};
+use luna_text::{
+    FontDb, FontId, FontSettings, GlyphImage, GlyphKey, Hinting, ImageFormat, physical_size,
+    rasterize, subpixel_bins, subpixel_position,
+};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 const INTER: &[u8] = include_bytes!("fonts/inter_subset.ttf");
@@ -43,4 +46,97 @@ fn gray_glyph_covers_its_outline_box() {
     assert_eq!((image.width, image.height), (11, 12));
     assert_eq!(image.scale, 1.0);
     assert_golden!("gray_a_16", image);
+}
+
+fn top_row_peak(image: &GlyphImage) -> u8 {
+    image.data[..image.width as usize].iter().copied().max().unwrap()
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn hinting_snaps_flat_tops_to_whole_pixels() {
+    let (mut db, inter) = load(INTER);
+    let none = unhinted(&mut db, inter);
+    let normal = with(
+        &mut db,
+        inter,
+        FontSettings {
+            hinting: Hinting::Normal,
+            ..Default::default()
+        },
+    );
+    let t = db.glyph_index(inter, 'T');
+    // 'T' tops out at 11.64 px: unhinted its top row is 64 % covered, hinted it is full.
+    let raw = rasterize(&db, &GlyphKey::new(none, t, 16.0)).unwrap();
+    assert!(top_row_peak(&raw) < 200, "{}", top_row_peak(&raw));
+    for font in [inter, normal] {
+        let fitted = rasterize(&db, &GlyphKey::new(font, t, 16.0)).unwrap();
+        assert!(top_row_peak(&fitted) >= 250, "{}", top_row_peak(&fitted));
+    }
+    let light = rasterize(&db, &GlyphKey::new(inter, t, 16.0)).unwrap();
+    assert_golden!("gray_t_16_light", light);
+    let normal = rasterize(&db, &GlyphKey::new(normal, t, 16.0)).unwrap();
+    assert_golden!("gray_t_16_normal", normal);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn subpixel_bins_follow_the_automatic_rule() {
+    assert_eq!(subpixel_bins(16 * 64), 4);
+    assert_eq!(subpixel_bins(16 * 64 + 1), 2);
+    assert_eq!(subpixel_bins(20 * 64), 2);
+    assert_eq!(subpixel_bins(20 * 64 + 1), 1);
+    // Quarter bins round to the nearest quarter: x + 1/8, then split into pixel and bin.
+    assert_eq!(subpixel_position(16 * 64, 10.0), (10.0, 0));
+    assert_eq!(subpixel_position(16 * 64, 10.3), (10.0, 1));
+    assert_eq!(subpixel_position(16 * 64, 10.9), (11.0, 0));
+    assert_eq!(subpixel_position(16 * 64, -0.3), (-1.0, 3));
+    assert_eq!(subpixel_position(18 * 64, 10.3), (10.0, 1));
+    assert_eq!(subpixel_position(18 * 64, 10.2), (10.0, 0));
+    // One bin: the pen snaps down to the pixel.
+    assert_eq!(subpixel_position(24 * 64, 10.9), (10.0, 0));
+}
+
+fn centroid_x(image: &GlyphImage) -> f32 {
+    let (mut sum, mut total) = (0.0, 0.0);
+    for (i, &c) in image.data.iter().enumerate() {
+        let x = (i % image.width as usize) as f32 + 0.5;
+        sum += x * c as f32;
+        total += c as f32;
+    }
+    image.left + sum / total
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn subpixel_bins_shift_the_outline_by_a_fraction_of_a_pixel() {
+    let (mut db, font) = load(INTER);
+    let font = unhinted(&mut db, font);
+    let t = db.glyph_index(font, 'T');
+    let at = |bin| {
+        let key = GlyphKey {
+            subpixel: bin,
+            ..GlyphKey::new(font, t, 16.0)
+        };
+        centroid_x(&rasterize(&db, &key).unwrap())
+    };
+    for (bin, shift) in [(1, 0.25), (2, 0.5), (3, 0.75)] {
+        assert!((at(bin) - at(0) - shift).abs() < 0.1, "bin {bin}: {}", at(bin) - at(0));
+    }
+    let half = GlyphKey {
+        subpixel: 1,
+        ..GlyphKey::new(font, t, 18.0)
+    };
+    let whole = GlyphKey::new(font, t, 18.0);
+    let shift = centroid_x(&rasterize(&db, &half).unwrap())
+        - centroid_x(&rasterize(&db, &whole).unwrap());
+    assert!((shift - 0.5).abs() < 0.1, "{shift}");
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn oversampling_scales_the_physical_size_in_64ths() {
+    assert_eq!(physical_size(16.0, 1.0), 16 * 64);
+    assert_eq!(physical_size(16.0, 1.5), 24 * 64);
+    // 1.3 is stored as 83 / 64.
+    assert_eq!(physical_size(16.0, 1.3), 1328);
+    // Clamped to 0.1 ..= 100.
+    assert_eq!(physical_size(16.0, 0.01), 96);
+    assert_eq!(physical_size(1.0, 1000.0), 6400);
 }

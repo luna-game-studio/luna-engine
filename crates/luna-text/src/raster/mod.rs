@@ -100,6 +100,31 @@ pub struct GlyphImage {
     pub scale: f32,
 }
 
+/// Physical size in 1/64 pixels for `size` pixels drawn at `oversampling` (root scale ×
+/// content scale), which Godot clamps to 0.1–100 and quantizes to 1/64.
+pub fn physical_size(size: f32, oversampling: f32) -> u32 {
+    let level = (oversampling.clamp(0.1, 100.0) * 64.0) as u32;
+    (size * 64.0 * level as f32 / 64.0) as u32
+}
+
+/// Subpixel positions per pixel at a physical size (1/64 px): 4 up to 16 px, 2 up to 20 px.
+pub fn subpixel_bins(size: u32) -> u8 {
+    match size {
+        0..=1024 => 4,
+        1025..=1280 => 2,
+        _ => 1,
+    }
+}
+
+/// Splits a pen x position into the whole pixel the glyph image is placed from and the
+/// subpixel bin to rasterize, rounding to the nearest bin.
+pub fn subpixel_position(size: u32, x: f32) -> (f32, u8) {
+    let bins = subpixel_bins(size) as f32;
+    let x = if bins > 1.0 { x + 0.5 / bins } else { x };
+    let pixel = x.floor();
+    (pixel, ((x * bins).floor() - bins * pixel) as u8)
+}
+
 /// Rasterizes one glyph. `None` when there is nothing to draw (glyph 0, empty outline, bitmap
 /// fonts, whose pages are textures already).
 pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
