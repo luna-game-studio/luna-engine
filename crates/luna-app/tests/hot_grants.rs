@@ -1,0 +1,181 @@
+//! A hot module's sidecar manifest (`<stem>.toml` beside its file) is resolved before its code
+//! loads, and its grants are checked at the host and API boundaries.
+
+mod common;
+use common::{Target, install, manifest};
+
+use luna_abi::status;
+use luna_app::{
+    App, Build, CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
+};
+use luna_ecs::{ComponentDesc, ComponentFlags, Entity, FieldDesc, ScalarKind};
+use serde_json::json;
+
+#[test]
+fn the_sidecar_manifest_names_versions_and_resolves_a_hot_module_before_its_code_loads() {
+    let path = install("sidecar", Target::Wasm, "");
+    std::fs::write(
+        path.with_extension("toml"),
+        common::manifest_text("").replace(
+            "name = \"counter\"\nversion = \"0.1.0\"",
+            "name = \"game.counter\"\nversion = \"1.2.0\"",
+        ) + "\n[[requires]]\nname = \"game.rules\"\nversion = \"^1\"\n",
+    )
+    .unwrap();
+    let mut app = App::new();
+    let err = app.load_hot_module(&path).unwrap_err();
+    assert!(
+        matches!(&err, ModuleError::MissingDependency { dependency, .. } if dependency == "game.rules"),
+        "{err}"
+    );
+    assert_eq!(app.module_state("game.counter"), None);
+    assert!(app.world.component_id_by_name("counter::Counter").is_none());
+
+    app.add_module(Rules).unwrap();
+    assert_eq!(app.load_hot_module(&path).unwrap(), "game.counter");
+    let m = app.module("game.counter").unwrap().manifest;
+    assert_eq!((m.version.as_str(), m.build), ("1.2.0", Build::Wasm));
+    assert_eq!(m.provides.apis[0].name, "counter.v1");
+}
+
+/// The module `game.rules`, which the sidecar requires.
+struct Rules;
+
+impl Module for Rules {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.rules", "1.0.0")
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_sidecar_needing_a_newer_host_abi_is_refused_before_the_code_loads() {
+    let path = install("sidecar_abi", Target::Native, "");
+    std::fs::write(
+        path.with_extension("toml"),
+        common::manifest_text("").replace("abi = \"2.4\"", "abi = \"2.999\""),
+    )
+    .unwrap();
+    let mut app = App::new();
+    let err = app.load_hot_module(&path).unwrap_err().to_string();
+    assert!(err.contains("2.999"), "{err}");
+    assert_eq!(app.module_state("counter"), None);
+}
+
+#[test]
+fn a_hot_module_providing_an_api_its_manifest_does_not_list_fails_to_load() {
+    let path = install("sidecar_provides", Target::Native, "");
+    std::fs::write(
+        path.with_extension("toml"),
+        "name = \"counter\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let mut app = App::new();
+    let err = app.load_hot_module(&path).unwrap_err().to_string();
+    assert!(err.contains("counter.v1"), "{err}");
+    assert_eq!(app.module_state("counter"), None);
+}
+
+/// A static module owning a component the counter module also registers.
+struct Owner {
+    name: &'static str,
+    component: &'static str,
+    flags: ComponentFlags,
+}
+
+impl Module for Owner {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new(self.name, "1.0.0")
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let desc = ComponentDesc {
+            name: self.component.into(),
+            size: 4,
+            align: 4,
+            fields: vec![FieldDesc {
+                name: "value".into(),
+                offset: 0,
+                kind: ScalarKind::U32,
+                count: 1,
+            }],
+            flags: self.flags,
+            default: Vec::new(),
+        };
+        ctx.world().register_dynamic(desc)?;
+        Ok(())
+    }
+}
+
+#[test]
+fn a_hot_system_writing_another_modules_component_needs_a_world_write_grant() {
+    let owner = || Owner {
+        name: "counter.data",
+        component: "counter::Counter",
+        flags: ComponentFlags::NONE,
+    };
+    let path = install("grant_system_write", Target::Native, "");
+    let mut app = App::new();
+    app.add_module(owner()).unwrap();
+    let err = app.load_hot_module(&path).unwrap_err().to_string();
+    assert!(
+        err.contains("counter.increment") && err.contains("counter.data"),
+        "{err}"
+    );
+    assert_eq!(app.module_state("counter"), None);
+
+    manifest(&path, "\n[grants]\nworld_write = [\"counter.data\"]\n");
+    let mut app = App::new();
+    app.add_module(owner()).unwrap();
+    app.load_hot_module(&path).unwrap();
+    let id = app.world.component_id_by_name("counter::Counter").unwrap();
+    let e = app.world.spawn_raw(&[(id, &1u32.to_ne_bytes())]).unwrap();
+    app.update();
+    // SAFETY: the counter is a single u32.
+    let v = unsafe { (app.world.get_raw(e, id).unwrap() as *const u32).read_unaligned() };
+    assert_eq!(v, 2);
+
+    // A chunk-class API entry reads only the provider's own components.
+    let api = app.api("counter.v1").unwrap();
+    let mut out = [0u8; 4];
+    let s = api.call_raw(0, (&app.world).into(), &e.to_bits().to_ne_bytes(), &mut out);
+    assert_eq!(s, status::DENIED);
+}
+
+#[test]
+fn an_invoke_writing_another_modules_component_needs_a_grant_and_never_writes_an_output() {
+    let gain = |flags| Owner {
+        name: "counter.input",
+        component: "counter::Gain",
+        flags,
+    };
+    let path = install("grant_invoke_write", Target::Wasm, "");
+    let mut app = App::new();
+    app.add_module(gain(ComponentFlags::NONE)).unwrap();
+    app.load_hot_module(&path).unwrap();
+    let r = app.invoke("counter.gain.set", json!({ "gain": 3 }));
+    assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
+    assert_eq!(app.module_state("counter"), Some(ModuleState::Enabled));
+    let input = app.world.singleton("counter.input");
+    let id = app.world.component_id_by_name("counter::Gain").unwrap();
+    assert!(app.world.get_raw(input, id).is_none());
+
+    manifest(&path, "\n[grants]\nworld_write = [\"counter.input\"]\n");
+    let mut app = App::new();
+    app.add_module(gain(ComponentFlags::NONE)).unwrap();
+    app.load_hot_module(&path).unwrap();
+    app.invoke("counter.gain.set", json!({ "gain": 3 }))
+        .unwrap();
+    let input: Entity = app.world.singleton("counter.input");
+    let id = app.world.component_id_by_name("counter::Gain").unwrap();
+    // SAFETY: the gain is a single u32.
+    let v = unsafe { (app.world.get_raw(input, id).unwrap() as *const u32).read_unaligned() };
+    assert_eq!(v, 3);
+
+    let mut app = App::new();
+    app.add_module(gain(ComponentFlags::OUTPUT)).unwrap();
+    app.load_hot_module(&path).unwrap();
+    let r = app.invoke("counter.gain.set", json!({ "gain": 3 }));
+    assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
+}

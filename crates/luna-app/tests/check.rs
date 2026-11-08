@@ -131,6 +131,7 @@ fn the_core_capabilities_pass_the_capability_check() {
     let root = built.parent().unwrap();
     std::fs::create_dir_all(root.join("modules")).unwrap();
     std::fs::copy(&built, root.join("modules/counter.wasm")).unwrap();
+    common::manifest(&root.join("modules/counter.wasm"), "");
     std::env::set_current_dir(root).unwrap();
     check_capabilities(core_fixture, "luna.core").unwrap();
 }

@@ -1,12 +1,19 @@
 //! wasm hot modules run in wasmi. Host functions are imports from `luna_host_v2`; pointers are
 //! offsets into the module's memory, so chunk columns are copied in before `run_chunk` and
-//! written columns copied back after.
+//! written columns copied back after. Each module runs within the fuel per frame and the memory
+//! cap of its manifest's limits, and wasmi's default stack limits (1000 nested calls, 1 MB of
+//! values); running out traps, which the host reports as `LIMIT`.
 
 use luna_abi::{HOST_IMPORT_MODULE as HOST, export, status};
 use luna_ecs::RawChunk;
-use wasmi::{AsContext, AsContextMut, Caller, Engine, Linker, Memory, Module, Store, TypedFunc};
+
+use wasmi::{
+    AsContext, AsContextMut, Caller, Config, Engine, Linker, Memory, Module, Store, StoreLimits,
+    StoreLimitsBuilder, TrapCode, TypedFunc,
+};
 
 use super::{Scope, Terms, resolve};
+use crate::ModuleManifest;
 
 type Error = wasmi::Error;
 
@@ -25,22 +32,51 @@ struct Funcs {
 /// `luna_module_api_call(api, entry, run, input, input_len, output, output_cap)`.
 type ApiCallFunc = TypedFunc<(i32, i32, i64, i32, i32, i32, i32), i32>;
 
-#[derive(Default)]
 struct State {
     /// The handle the module may use right now; host calls with any other handle are refused,
     /// so a module cannot make the host dereference a forged handle.
     scope: u64,
     funcs: Option<Funcs>,
+    limits: StoreLimits,
 }
 
 pub(crate) struct Instance {
     store: Store<State>,
     funcs: Funcs,
+    /// Fuel per frame, and per capability call.
+    fuel: u64,
+}
+
+/// Host functions linked only for modules whose manifest uses an API table.
+const API_IMPORTS: [&str; 2] = ["use_api", "api_call"];
+
+/// Whether the trap is an exhausted limit (fuel, memory, stack): "hit a limit (LIMIT)" or
+/// "trapped".
+pub(crate) fn trapped(e: &Error) -> &'static str {
+    if status(e) == status::LIMIT {
+        "hit a limit (LIMIT)"
+    } else {
+        "trapped"
+    }
+}
+
+/// `LIMIT` for an exhausted fuel, memory or stack limit, `PANIC` for any other trap.
+pub(crate) fn status(e: &Error) -> i32 {
+    match e.as_trap_code() {
+        Some(TrapCode::OutOfFuel | TrapCode::StackOverflow | TrapCode::GrowthOperationLimited) => {
+            status::LIMIT
+        }
+        _ => status::PANIC,
+    }
 }
 
 impl Instance {
-    pub(crate) fn new(bytes: &[u8]) -> Result<Instance, String> {
-        let engine = Engine::default();
+    /// Instantiates the module within `manifest`'s limits. A module importing host functions its
+    /// manifest does not grant is refused.
+    pub(crate) fn new(bytes: &[u8], manifest: &ModuleManifest) -> Result<Instance, String> {
+        let mut config = Config::default();
+        config.consume_fuel(true);
+        let engine = Engine::new(&config);
         let module =
             Module::new(&engine, bytes).map_err(|e| format!("invalid wasm module: {e}"))?;
         // A module built for another ABI imports another host module, so it could not link.
@@ -55,9 +91,32 @@ impl Instance {
         if let Some(abi) = imported_abi {
             return Err(super::wrong_abi(abi));
         }
+        if manifest.uses.apis.is_empty()
+            && let Some(f) = module
+                .imports()
+                .filter(|i| i.module() == HOST)
+                .find(|i| API_IMPORTS.contains(&i.name()))
+        {
+            return Err(format!(
+                "it imports `{}`, which is linked only for a module whose manifest uses an API",
+                f.name()
+            ));
+        }
         let mut linker = Linker::new(&engine);
         link(&mut linker).map_err(|e| e.to_string())?;
-        let mut store = Store::new(&engine, State::default());
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(manifest.limits.memory_mb as usize * (1 << 20))
+            .trap_on_grow_failure(true)
+            .build();
+        let state = State {
+            scope: 0,
+            funcs: None,
+            limits,
+        };
+        let mut store = Store::new(&engine, state);
+        store.limiter(|s| &mut s.limits);
+        let fuel = manifest.limits.fuel_per_frame;
+        store.set_fuel(fuel).map_err(|e| e.to_string())?;
         let inst = linker
             .instantiate_and_start(&mut store, &module)
             .map_err(|e| format!("cannot instantiate wasm module: {e}"))?;
@@ -91,10 +150,18 @@ impl Instance {
             api_call: inst.get_typed_func(&store, export::API_CALL).ok(),
         };
         store.data_mut().funcs = Some(funcs);
-        Ok(Instance { store, funcs })
+        Ok(Instance { store, funcs, fuel })
     }
 
+    /// Gives the module its fuel per frame again.
+    pub(crate) fn refuel(&mut self) {
+        // Fuel metering is on, so this cannot fail.
+        let _ = self.store.set_fuel(self.fuel);
+    }
+
+    /// Runs `luna_module_load` on fresh fuel.
     pub(crate) fn load(&mut self, ctx: u64) -> Result<i32, Error> {
+        self.refuel();
         let f = self.funcs.load;
         in_scope(&mut self.store, ctx, |cx| f.call(cx, (0, ctx as i64)))
     }
@@ -114,7 +181,9 @@ impl Instance {
         run_chunk(&mut self.store, &funcs, system, run, c, terms)
     }
 
+    /// Runs a capability on fresh fuel.
     pub(crate) fn invoke(&mut self, capability: u32, run: u64, args: &[u8]) -> Result<i32, Error> {
+        self.refuel();
         let f = self.funcs;
         let base = alloc(&mut self.store, &f, args.len())?;
         f.memory.write(&mut self.store, base, args)?;
@@ -759,7 +828,12 @@ mod tests {
         let module = Module::new(&engine, &importer(&abi)[..]).unwrap();
         let mut linker = Linker::new(&engine);
         link(&mut linker).unwrap();
-        let mut store = Store::new(&engine, State::default());
+        let state = State {
+            scope: 0,
+            funcs: None,
+            limits: StoreLimits::default(),
+        };
+        let mut store = Store::new(&engine, state);
         linker.instantiate_and_start(&mut store, &module).unwrap();
     }
 }

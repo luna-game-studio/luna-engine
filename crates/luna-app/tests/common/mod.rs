@@ -52,7 +52,8 @@ pub fn build(target: Target, features: &str) -> PathBuf {
     }
 }
 
-/// Copies a build of the module to `<dir>/counter.<ext>`, the file the App loads.
+/// Copies a build of the module to `<dir>/counter.<ext>`, the file the App loads, and its
+/// manifest to `<dir>/counter.toml`.
 pub fn install(test: &str, target: Target, features: &str) -> PathBuf {
     let dir = workspace().join("target/hot-modules/tests").join(test);
     std::fs::create_dir_all(&dir).unwrap();
@@ -62,5 +63,17 @@ pub fn install(test: &str, target: Target, features: &str) -> PathBuf {
     };
     let dst = dir.join(format!("counter.{ext}"));
     std::fs::copy(build(target, features), &dst).unwrap();
+    manifest(&dst, "");
     dst
+}
+
+/// The counter module's manifest with the tables in `extra` appended.
+pub fn manifest_text(extra: &str) -> String {
+    let base = workspace().join("crates/luna-example-hot-counter/counter.toml");
+    std::fs::read_to_string(base).unwrap() + extra
+}
+
+/// Writes the counter module's manifest, with `extra` appended, beside `module`.
+pub fn manifest(module: &Path, extra: &str) {
+    std::fs::write(module.with_extension("toml"), manifest_text(extra)).unwrap();
 }

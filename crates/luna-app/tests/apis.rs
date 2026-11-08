@@ -183,7 +183,7 @@ struct Panics;
 
 impl Module for Panics {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("game.panics", "1.0.0")
+        ModuleManifest::new("game.panics", "1.0.0").provides_api("game.math.v1", 0)
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.provide_api(MATH, |_| panic!("provider bug"))
@@ -191,10 +191,15 @@ impl Module for Panics {
 }
 
 #[test]
-fn a_panicking_provider_returns_panic_to_its_caller() {
+fn a_panicking_provider_returns_panic_to_its_caller_and_faults() {
     let mut app = App::new();
     app.add_module(Panics).unwrap();
     let api = app.api("game.math.v1").unwrap();
     let r = math::double(&api, &app.world, &Number { value: 1 });
     assert_eq!(r, Err(status::PANIC));
+    let again = math::double(&api, &app.world, &Number { value: 1 });
+    assert_eq!(again, Err(status::FAILED));
+    app.update();
+    assert_eq!(app.module_state("game.panics"), Some(ModuleState::Faulted));
+    assert!(app.api("game.math.v1").is_none());
 }

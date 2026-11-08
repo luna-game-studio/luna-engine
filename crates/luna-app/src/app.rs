@@ -7,8 +7,9 @@ use serde_json::Value;
 use crate::api::ApiBroker;
 use crate::core_module::{CORE, CoreModule};
 use crate::hot::{HotModule, Source};
+use crate::module::Foreign;
 use crate::{
-    Api, ApiRef, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError,
+    Api, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError,
     ModuleInfo, ModuleManifest, ModuleState, Plugin,
 };
 
@@ -24,27 +25,6 @@ pub(crate) struct ModuleRecord {
     pub(crate) owned: Contract,
     /// Systems registered by the module's last `load`.
     pub(crate) systems: Vec<(SystemId, String)>,
-}
-
-impl ModuleRecord {
-    /// Records the APIs a load provided and used that the manifest does not list (hot modules
-    /// declare them while loading); the providers of used APIs become dependencies.
-    fn absorb(&mut self, provided: Vec<ApiRef>, used: Vec<(ApiRef, String)>) {
-        let m = &mut self.manifest;
-        for api in provided {
-            if !m.provides.apis.iter().any(|a| a.name == api.name) {
-                m.provides.apis.push(api);
-            }
-        }
-        for (api, provider) in used {
-            if !m.uses.apis.iter().any(|a| a.name == api.name) {
-                m.uses.apis.push(api);
-            }
-            if !self.deps.contains(&provider) {
-                self.deps.push(provider);
-            }
-        }
-    }
 }
 
 /// A running game: the World, its Schedule, the modules and the capability catalog. Systems
@@ -81,6 +61,16 @@ fn registered(world: &World) -> [usize; 3] {
         channels.count(),
         world.blob_names().count(),
     ]
+}
+
+/// Whether this host speaks ABI `abi` (`major.minor`): the same major, a minor at most its own.
+fn speaks(abi: &str) -> bool {
+    let parsed = abi
+        .split_once('.')
+        .and_then(|(major, minor)| Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?)));
+    parsed.is_some_and(|(major, minor)| {
+        major == luna_abi::ABI_VERSION && minor <= luna_abi::ABI_MINOR
+    })
 }
 
 /// The names registered after `before` was taken with [`registered`].
@@ -127,8 +117,14 @@ impl App {
     /// A module's systems after its fault are skipped; everyone else's run.
     pub fn update(&mut self) {
         self.publish_catalog_version();
+        for m in &mut self.modules {
+            if m.state == ModuleState::Enabled {
+                m.module.begin_frame();
+            }
+        }
         self.schedule.run(&mut self.world);
         self.unload_system_faults();
+        self.run_invocations();
     }
 
     /// Runs `n` fixed steps now (the `Fixed` stage only, paused or not), then unloads modules
@@ -148,7 +144,6 @@ impl App {
             }
         }
         self.unload_faulted();
-        self.run_invocations();
     }
 
     /// The module that registered system `id`, if a module did.
@@ -172,47 +167,69 @@ impl App {
         self.unload_at(i, ModuleState::Faulted);
     }
 
-    /// Unloads modules whose code reported a failure.
+    /// Unloads modules whose code reported a failure, or whose API entries panicked.
     fn unload_faulted(&mut self) {
         for i in 0..self.modules.len() {
             if self.modules[i].state == ModuleState::Enabled && self.modules[i].module.faulted() {
                 self.fault(i, "its code failed");
             }
         }
+        for module in self.apis.panicked() {
+            if let Ok(i) = self.index(&module) {
+                self.fault(i, "an API entry it provides panicked");
+            }
+        }
     }
 
-    /// Loads a hot module from a native dynamic library or a `.wasm` file and enables it.
-    /// Its name is the file stem without a `lib` prefix (`libfoo.so` and `foo.wasm` are `foo`).
-    /// A module that fails to load is not registered.
+    /// Loads a hot module from a native dynamic library or a `.wasm` file and enables it;
+    /// returns its name. Its manifest is the sidecar `<stem>.toml` beside the file, where the
+    /// stem drops a `lib` prefix (`libfoo.so` and `foo.wasm` both read `foo.toml`), resolved
+    /// before any of its code loads. Without a sidecar the module is named after the stem, at
+    /// version `0.0.0`, with no requirements, APIs or grants. A module that fails to load is not
+    /// registered.
     pub fn load_hot_module(&mut self, path: impl AsRef<Path>) -> Result<String, ModuleError> {
         let path = path.as_ref();
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        let name = stem.strip_prefix("lib").unwrap_or(&stem).to_string();
-        let build = match path.extension() {
+        let stem = stem.strip_prefix("lib").unwrap_or(&stem);
+        let sidecar = path.with_file_name(format!("{stem}.toml"));
+        let mut manifest = match std::fs::read_to_string(&sidecar) {
+            Ok(text) => ModuleManifest::from_toml(&text)
+                .map_err(|e| ModuleError::Failed(format!("{}: {e}", sidecar.display())))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                ModuleManifest::new(stem, "0.0.0")
+            }
+            Err(e) => {
+                let why = format!("cannot read {}: {e}", sidecar.display());
+                return Err(ModuleError::Failed(why));
+            }
+        };
+        manifest.build = match path.extension() {
             Some(e) if e == "wasm" => Build::Wasm,
             _ => Build::Native,
         };
-        self.add_hot(&name, Source::Path(path.to_path_buf()), build)?;
-        Ok(name)
+        self.add_hot(manifest, Source::Path(path.to_path_buf()))
     }
 
-    /// Loads a wasm hot module from its bytes under `name` and enables it.
-    pub fn load_hot_module_wasm(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), ModuleError> {
-        self.add_hot(name, Source::Wasm(bytes), Build::Wasm)
+    /// Loads a wasm hot module from its bytes with `manifest` and enables it.
+    pub fn load_hot_module_wasm(
+        &mut self,
+        mut manifest: ModuleManifest,
+        bytes: Vec<u8>,
+    ) -> Result<(), ModuleError> {
+        manifest.build = Build::Wasm;
+        self.add_hot(manifest, Source::Wasm(bytes)).map(|_| ())
     }
 
-    fn add_hot(&mut self, name: &str, source: Source, build: Build) -> Result<(), ModuleError> {
-        let r = self.add_module(HotModule::new(name.to_string(), source));
-        if let Ok(i) = self.index(name) {
-            match &r {
-                Ok(()) => self.modules[i].manifest.build = build,
-                Err(ModuleError::Duplicate(_)) => {}
-                Err(_) => {
-                    self.modules.remove(i);
-                }
-            }
+    fn add_hot(&mut self, manifest: ModuleManifest, source: Source) -> Result<String, ModuleError> {
+        let name = manifest.name.clone();
+        let r = self.add_module(HotModule::new(manifest, source));
+        if let Err(e) = &r
+            && !matches!(e, ModuleError::Duplicate(_))
+            && let Ok(i) = self.index(&name)
+        {
+            self.modules.remove(i);
         }
-        r
+        r.map(|()| name)
     }
 
     /// Removes the module's systems and capabilities and runs its unload; a hot module's code
@@ -298,6 +315,12 @@ impl App {
         m: &ModuleManifest,
     ) -> Result<Vec<String>, ModuleError> {
         let known = || self.modules.iter().chain(pending).map(|r| &r.manifest);
+        if let Some(abi) = m.abi.as_ref().filter(|a| !speaks(a)) {
+            return Err(ModuleError::Abi {
+                module: m.name.clone(),
+                abi: abi.clone(),
+            });
+        }
         let mut deps = Vec::new();
         for req in &m.requires {
             let Some(dep) = known().find(|d| d.name == req.name) else {
@@ -342,6 +365,28 @@ impl App {
             .ok_or_else(|| ModuleError::Unknown(name.to_string()))
     }
 
+    /// The components and channels of other modules that module `i`'s grants do not open.
+    fn foreign(&self, i: usize) -> Foreign {
+        let grants = &self.modules[i].manifest.grants;
+        let mut f = Foreign::default();
+        for (_, rec) in self.modules.iter().enumerate().filter(|(j, _)| *j != i) {
+            let owner = &rec.manifest.name;
+            if !grants.world_write.contains(owner) {
+                let ids = rec.owned.components.iter();
+                let ids = ids.filter_map(|n| self.world.component_id_by_name(n));
+                f.components.extend(ids.map(|id| (id, owner.clone())));
+            }
+            let channels = rec
+                .owned
+                .channels
+                .iter()
+                .filter(|n| !grants.send.contains(n));
+            let ids = channels.filter_map(|n| self.world.channel_id(n));
+            f.channels.extend(ids.map(|id| (id, owner.clone())));
+        }
+        f
+    }
+
     fn is_enabled(&self, name: &str) -> bool {
         self.modules
             .iter()
@@ -379,23 +424,20 @@ impl App {
             });
         }
         let before = registered(&self.world);
+        let foreign = self.foreign(i);
         let rec = &mut self.modules[i];
         let mut ctx = ModuleContext {
             world: &mut self.world,
             schedule: &mut self.schedule,
             caps: &mut self.capabilities,
-            module: &rec.manifest.name,
+            manifest: &rec.manifest,
             rank: i as u32,
             systems: Vec::new(),
             apis: &mut self.apis,
-            uses: &rec.manifest.uses.apis,
-            provided: Vec::new(),
-            used: Vec::new(),
+            foreign,
         };
         let loaded = rec.module.load(&mut ctx);
-        let (provided, used) = (ctx.provided, ctx.used);
         rec.systems = ctx.systems;
-        rec.absorb(provided, used);
         let new = registered_since(&self.world, before);
         rec.owned.components.extend(new.components);
         rec.owned.channels.extend(new.channels);
@@ -428,28 +470,25 @@ impl App {
         f: impl FnOnce(&mut ModuleContext) -> R,
     ) -> Result<R, ModuleError> {
         let i = self.index(name)?;
-        let rec = &mut self.modules[i];
-        if rec.state != ModuleState::Enabled {
+        if self.modules[i].state != ModuleState::Enabled {
             return Err(ModuleError::Failed(format!(
                 "module `{name}` is not enabled"
             )));
         }
+        let foreign = self.foreign(i);
+        let rec = &mut self.modules[i];
         let mut ctx = ModuleContext {
             world: &mut self.world,
             schedule: &mut self.schedule,
             caps: &mut self.capabilities,
-            module: &rec.manifest.name,
+            manifest: &rec.manifest,
             rank: i as u32,
             systems: Vec::new(),
             apis: &mut self.apis,
-            uses: &rec.manifest.uses.apis,
-            provided: Vec::new(),
-            used: Vec::new(),
+            foreign,
         };
         let r = f(&mut ctx);
-        let (provided, used) = (ctx.provided, ctx.used);
         rec.systems.extend(ctx.systems);
-        rec.absorb(provided, used);
         Ok(r)
     }
 

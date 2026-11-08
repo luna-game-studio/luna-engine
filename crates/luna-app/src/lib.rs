@@ -21,6 +21,7 @@ pub use invoke::{
     invoke_result,
 };
 pub use module::{
-    ApiRef, Build, Contract, Determinism, Grants, Module, ModuleContext, ModuleError, ModuleInfo,
-    ModuleManifest, ModuleState, Plugin, Provides, Requirement, Uses, set_state_blob, state_blob,
+    ApiRef, Build, Contract, Determinism, Grants, Limits, Module, ModuleContext, ModuleError,
+    ModuleInfo, ModuleManifest, ModuleState, Plugin, Provides, Requirement, Uses, set_state_blob,
+    state_blob,
 };

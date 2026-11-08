@@ -140,7 +140,7 @@ fn a_module_cannot_change_the_layout_of_a_component_it_does_not_own() {
 
     let wide = std::fs::read(install("layout_intruder", Target::Wasm, "wide")).unwrap();
     let err = app
-        .load_hot_module_wasm("intruder", wide)
+        .load_hot_module_wasm(ModuleManifest::new("intruder", "0.1.0"), wide)
         .unwrap_err()
         .to_string();
     assert!(err.contains("different layout"), "{err}");
@@ -153,7 +153,8 @@ fn the_counter_module_describes_its_capabilities_for_agents() {
     let make_app = || {
         let bytes = std::fs::read(&path).unwrap();
         let mut app = App::new();
-        app.load_hot_module_wasm("counter", bytes).unwrap();
+        let manifest = ModuleManifest::from_toml(&common::manifest_text("")).unwrap();
+        app.load_hot_module_wasm(manifest, bytes).unwrap();
         app
     };
     luna_app::testing::check_capabilities(make_app, "counter").unwrap();
@@ -187,7 +188,7 @@ const ABI_1_WASM: &[u8] = &[
 fn a_wasm_module_built_for_abi_1_is_rejected_with_a_message_naming_its_version() {
     let mut app = App::new();
     let err = app
-        .load_hot_module_wasm("old", ABI_1_WASM.to_vec())
+        .load_hot_module_wasm(ModuleManifest::new("old", "0.1.0"), ABI_1_WASM.to_vec())
         .unwrap_err()
         .to_string();
     assert!(
