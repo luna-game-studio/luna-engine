@@ -39,7 +39,7 @@ pub fn has(world: &World, e: Entity, dt: u8, name: &str, theme_type: &str) -> bo
 }
 
 fn id(world: &World, name: &str) -> Option<u32> {
-    world.resource::<UiNames>().and_then(|n| n.id(name))
+    world.symbol(name).map(|s| s.0)
 }
 
 /// The themes and the type chain one lookup searches.
@@ -51,8 +51,7 @@ struct Lookup {
 
 impl Lookup {
     fn new(world: &World, e: Entity, theme_type: &str) -> Lookup {
-        let names = world.resource::<UiNames>();
-        let name_of = |id: u32| names.and_then(|n| n.name(id)).unwrap_or("");
+        let name_of = |id: u32| world.symbol_name(Symbol(id)).unwrap_or("");
         let style = world.get::<UiStyle>(e).copied().unwrap_or_default();
         let class = match style.type_name {
             0 => kinds::class_of(name_of(world.get::<UiKind>(e).map_or(0, |k| k.kind))),

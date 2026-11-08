@@ -92,8 +92,8 @@ impl UiTestApp {
 
     /// The name of an interned event kind.
     pub fn kind_name(&self, kind: u32) -> String {
-        let names = self.app.world.resource::<UiNames>();
-        names.and_then(|n| n.name(kind)).unwrap_or("").to_string()
+        let name = self.app.world.symbol_name(luna_ecs::Symbol(kind));
+        name.unwrap_or("").to_string()
     }
 
     /// Takes the unread events whose kind is one of `kinds` and returns (kind, source) in order;

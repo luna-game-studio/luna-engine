@@ -18,7 +18,7 @@ pub const RESOLVED_BLOB: &str = "luna-ui::style";
 /// item, else looked up now.
 pub fn value(world: &World, e: Entity, dt: u8, name: &str) -> ThemeValue {
     let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
-    let kind = world.resource::<UiNames>().and_then(|n| n.name(kind));
+    let kind = world.symbol_name(Symbol(kind));
     let items = kinds::theme_items(kind.unwrap_or(""));
     let at = items.iter().position(|&(d, n)| d == dt && n == name);
     let bytes = blob_bytes(world, e, RESOLVED_BLOB);
@@ -164,7 +164,7 @@ pub(crate) fn sync(world: &mut World) {
         let (Some(_), Some(kind)) = (world.get::<UiNode>(e), world.get::<UiKind>(e)) else {
             continue;
         };
-        let kind = world.resource::<UiNames>().and_then(|n| n.name(kind.kind));
+        let kind = world.symbol_name(Symbol(kind.kind));
         let items = kinds::theme_items(kind.unwrap_or(""));
         if items.is_empty() {
             continue;

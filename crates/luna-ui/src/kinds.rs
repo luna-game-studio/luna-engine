@@ -177,7 +177,7 @@ pub(crate) fn insert_kind(world: &mut World, e: Entity, kind: &str) -> Result<()
     let node = world.get::<UiNode>(e).copied().unwrap_or_default();
     let name = kind;
     let kind = UiKind {
-        kind: names(world).intern(kind),
+        kind: world.intern(kind).0,
     };
     let base = (
         node,

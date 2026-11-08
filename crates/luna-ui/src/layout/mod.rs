@@ -132,7 +132,7 @@ pub struct UiMeasureFns(pub HashMap<u32, MeasureFn>);
 
 /// Gives nodes of `kind` the content minimum `f` (widget families call this at load).
 pub fn set_measure(world: &mut World, kind: &str, f: MeasureFn) {
-    let kind = names(world).intern(kind);
+    let kind = world.intern(kind).0;
     if world.resource::<UiMeasureFns>().is_none() {
         world.insert_resource(UiMeasureFns::default());
     }
@@ -758,7 +758,7 @@ impl Env {
     pub fn new(world: &mut World) -> Self {
         let s = all::<UiSettings>(world).first().map(|(_, s)| *s);
         let s = s.unwrap_or(UiSettings::new(0));
-        let locale = world.resource::<UiNames>().and_then(|n| n.name(s.locale));
+        let locale = world.symbol_name(Symbol(s.locale));
         let locale_rtl = locale.is_some_and(is_locale_rtl);
         let root_rtl = match s.root_layout_direction {
             DIR_LTR => false,

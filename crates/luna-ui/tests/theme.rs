@@ -231,7 +231,7 @@ fn a_declared_variation_is_searched_before_its_base() {
     )
     .unwrap();
     w.get_mut::<luna_ui::UiStyle>(r).unwrap().theme = Some(theme);
-    let spaced = luna_ui::names(&mut w).intern("Spaced");
+    let spaced = w.intern("Spaced").0;
     w.get_mut::<luna_ui::UiStyle>(hbox).unwrap().variation = spaced;
     // Items of an undeclared variation are not searched.
     assert_eq!(separation(&w, hbox, ""), 4);
@@ -258,7 +258,7 @@ fn a_theme_s_default_font_answers_every_font_except_a_variation_s() {
     );
     // A declared variation only has the fonts it sets: the lookup moves on to its base.
     set_type_variation(&mut w, theme, "Big", "Label").unwrap();
-    let big = luna_ui::names(&mut w).intern("Big");
+    let big = w.intern("Big").0;
     w.get_mut::<luna_ui::UiStyle>(label).unwrap().variation = big;
     let size = |w: &World| resolve(w, label, DATA_FONT_SIZE, "font_size", "").int();
     w.get_mut::<UiTheme>(theme).unwrap().default_font_size = 30;

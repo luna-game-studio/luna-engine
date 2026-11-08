@@ -9,7 +9,7 @@
 //! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
 //!   primitives and publishes them in the renderer's `RenderUi`.
 //!
-//! Disabling the module keeps every entity, component and the `UiNames` table; enabling it
+//! Disabling the module keeps every entity, component and symbol; enabling it
 //! rebuilds its caches, lays everything out and uploads everything again.
 
 mod caps;
@@ -18,7 +18,6 @@ pub mod draw;
 pub mod events;
 mod kinds;
 pub mod layout;
-mod names;
 pub mod style;
 pub mod testing;
 pub mod text;
@@ -28,7 +27,7 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Component, Entity, QueryState, Stage, World};
+use luna_ecs::{Component, Entity, QueryState, Stage, Symbol, World};
 use luna_platform_module::Window;
 
 pub use components::*;
@@ -43,14 +42,13 @@ pub use layout::place::{
     set_size, set_size_flags, set_stretch_ratio,
 };
 pub use layout::{PreOrder, UiLayoutStats, layout_now};
-pub use names::UiNames;
 
 /// Name of the UI module.
 pub const UI: &str = "luna.ui";
 
 pub struct UiModule;
 
-/// Registers the UI components and creates `UiNames`, the settings entity and a screen root
+/// Registers the UI components and creates the settings and a screen root
 /// when they are missing. `luna.ui` does this at load; call it to use the tree and layout
 /// functions on a World without the module.
 pub fn init(world: &mut World) {
@@ -87,14 +85,11 @@ pub fn init(world: &mut World) {
             height_for_width: true,
         },
     );
-    if world.resource::<UiNames>().is_none() {
-        world.insert_resource(UiNames::default());
-    }
     if screen_root(world).is_none() {
         kinds::spawn_root(world, ROOT_SCREEN, [0.0; 2]);
     }
     if settings_entity(world).is_none() {
-        let locale = names(world).intern("en");
+        let locale = world.intern("en").0;
         let e = world.singleton(style::SETTINGS);
         world.insert(e, (UiSettings::new(locale),));
     }
@@ -146,14 +141,6 @@ impl UiSettings {
             emulate_touch_from_mouse: false,
         }
     }
-}
-
-/// The `UiNames` resource; created on first use.
-pub fn names(world: &mut World) -> &mut UiNames {
-    if world.resource::<UiNames>().is_none() {
-        world.insert_resource(UiNames::default());
-    }
-    world.resource_mut::<UiNames>().unwrap()
 }
 
 /// The queries of [`all`], kept from call to call by component type.

@@ -64,7 +64,7 @@ fn a_height_that_follows_the_width_settles_within_the_frame() {
     let b = ui.spawn("vbox", ui.root);
     set_size(ui.world(), b, [100.0, 50.0], false).unwrap();
     let c = ui.spawn("control", b);
-    let kind = names(ui.world()).intern("wrapping");
+    let kind = ui.world().intern("wrapping").0;
     ui.get_mut::<UiKind>(c).kind = kind;
     ui.step();
     assert_eq!(ui.size(c), [100.0, 10.0]);
@@ -93,7 +93,7 @@ fn height_for_width_work_beyond_four_rounds_finishes_next_frame() {
     let c = ui.spawn("control", b);
     set_size(ui.world(), b, [100.0, 100.0], false).unwrap();
     ui.step();
-    let kind = names(ui.world()).intern("greedy");
+    let kind = ui.world().intern("greedy").0;
     ui.get_mut::<UiKind>(c).kind = kind;
     ui.step();
     assert_eq!(ui.size(c)[0], 4.0);

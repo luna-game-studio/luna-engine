@@ -3,7 +3,7 @@
 //! A node's own items (Godot's `add_theme_*_override`) are its `theme_overrides` blob, in the
 //! same record format.
 //!
-//! Names are `UiNames` ids. A type name is ASCII letters, digits and `_` (empty allowed); an
+//! Names are World symbols. A type name is ASCII letters, digits and `_` (empty allowed); an
 //! item name is the same and not empty. A resource item (font, icon, style box) may hold no
 //! entity and a font size may be -1: such a placeholder means "the theme's default".
 
@@ -303,7 +303,7 @@ pub fn spawn_theme(world: &mut World) -> Entity {
 }
 
 fn id(world: &World, name: &str) -> Option<u32> {
-    world.resource::<UiNames>().and_then(|n| n.id(name))
+    world.symbol(name).map(|s| s.0)
 }
 
 /// Edits the item records of `e`'s `blob`.
@@ -338,7 +338,7 @@ pub fn set_item(
     check_theme(world, theme)?;
     check_type(ty)?;
     check_item(name)?;
-    let (ty, name) = (names(world).intern(ty), names(world).intern(name));
+    let (ty, name) = (world.intern(ty).0, world.intern(name).0);
     edit_items(world, theme, ITEMS_BLOB, |items| {
         let (dt, value) = (value.data_type(), value.to_bytes());
         put(
@@ -357,8 +357,7 @@ pub fn set_item(
 /// Every item of `theme`, placeholders included: (type, item name, value), sorted by type
 /// and item.
 pub fn items(world: &World, theme: Entity) -> Vec<(String, String, ThemeValue)> {
-    let names = world.resource::<UiNames>();
-    let name = |id: u32| names.and_then(|n| n.name(id)).unwrap_or("").to_string();
+    let name = |id: u32| world.symbol_name(Symbol(id)).unwrap_or("").to_string();
     let mut out: Vec<_> = read_items(blob_bytes(world, theme, ITEMS_BLOB))
         .into_iter()
         .map(|i| (name(i.ty), name(i.name), i.value()))
@@ -490,7 +489,7 @@ pub fn rename_item(
     let (Some(ty_id), Some(old_id)) = (id(world, ty), id(world, old)) else {
         return Err(missing());
     };
-    let new_id = names(world).intern(new);
+    let new_id = world.intern(new).0;
     edit_items(world, theme, ITEMS_BLOB, |items| {
         if items.iter().any(|i| i.key() == (ty_id, new_id, dt)) {
             return Err(format!("theme already has item `{new}` of type `{ty}`"));
@@ -529,7 +528,7 @@ pub fn set_type_variation(
     if crate::kinds::is_class(variation) {
         return Err(format!("`{variation}` is a widget class, not a variation"));
     }
-    let (v, b) = (names(world).intern(variation), names(world).intern(base));
+    let (v, b) = (world.intern(variation).0, world.intern(base).0);
     let mut pairs = read_pairs(blob_bytes(world, theme, VARIATIONS_BLOB));
     pairs.retain(|p| p.0 != v);
     pairs.push((v, b));
@@ -559,7 +558,7 @@ pub fn clear_type_variation(
 /// The base of type variation `variation` in `theme`.
 pub fn type_variation_base(world: &World, theme: Entity, variation: &str) -> Option<String> {
     let b = variation_base(world, theme, id(world, variation)?)?;
-    world.resource::<UiNames>()?.name(b).map(str::to_string)
+    world.symbol_name(Symbol(b)).map(str::to_string)
 }
 
 pub(crate) fn variation_base(world: &World, theme: Entity, variation: u32) -> Option<u32> {
@@ -620,7 +619,7 @@ pub fn set_override(
 ) -> Result<(), String> {
     tree::node(world, e)?;
     check_item(name)?;
-    let name = names(world).intern(name);
+    let name = world.intern(name).0;
     let dt = value.data_type();
     edit_items(world, e, OVERRIDES_BLOB, |items| {
         items.retain(|i| i.key() != (0, name, dt));

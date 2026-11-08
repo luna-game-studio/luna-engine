@@ -322,7 +322,7 @@ fn a_right_to_left_locale_makes_the_layout_right_to_left() {
     let c = ui.control(ui.root);
     assert!(!rtl(&mut ui, c));
     let s = settings_entity(&mut ui.app.world).unwrap();
-    let ar = names(&mut ui.app.world).intern("ar_EG");
+    let ar = ui.app.world.intern("ar_EG").0;
     ui.app.world.get_mut::<UiSettings>(s).unwrap().locale = ar;
     assert!(rtl(&mut ui, c));
 }

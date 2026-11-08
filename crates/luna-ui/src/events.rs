@@ -106,7 +106,7 @@ pub fn channel(world: &mut World) -> ChannelId {
 
 /// A record of `kind` from `source`, to fill in and pass to [`emit`].
 pub fn event(world: &mut World, kind: &str, cause: u32, source: Entity) -> UiEvent {
-    UiEvent::new(names(world).intern(kind), cause, source)
+    UiEvent::new(world.intern(kind).0, cause, source)
 }
 
 /// Appends an immediate event and returns its sequence number (`seq` and `frame` are filled in).
@@ -122,7 +122,7 @@ pub fn emit(world: &mut World, mut ev: UiEvent, payload: &[u8]) -> u64 {
 
 /// Marks a coalesced event of `kind` from `source`, appended once at the end of the frame.
 pub fn queue(world: &mut World, kind: &str, cause: u32, source: Entity) {
-    let kind = names(world).intern(kind);
+    let kind = world.intern(kind).0;
     let s = state(world);
     if !s.pending.iter().any(|p| p.0 == source && p.1 == kind) {
         s.pending.push((source, kind, cause));
