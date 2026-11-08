@@ -300,6 +300,48 @@ fn singletons_and_symbols(test: &str, target: Target) {
     assert_eq!(app.world.find_singleton("counter"), Some(made_entity));
 }
 
+/// The module attaches and detaches counters through deferred host calls.
+fn hierarchy(test: &str, target: Target) {
+    let path = install(test, target, "");
+    let mut app = App::new();
+    app.load_hot_module(&path).unwrap();
+    let [root, a, b] = [0; 3].map(|v| spawn_counter(&mut app, v));
+    let bits = |e: Entity| e.to_bits();
+    app.invoke(
+        "counter.attach",
+        json!({ "entity": bits(b), "parent": bits(root) }),
+    )
+    .unwrap();
+    app.invoke(
+        "counter.attach",
+        json!({ "entity": bits(a), "parent": bits(root), "before": bits(b) }),
+    )
+    .unwrap();
+    assert_eq!(app.world.children(root).collect::<Vec<_>>(), [a, b]);
+
+    let cycle = app.invoke(
+        "counter.attach",
+        json!({ "entity": bits(root), "parent": bits(a) }),
+    );
+    assert!(cycle.is_err());
+    assert_eq!(app.world.parent(root), None);
+
+    app.invoke("counter.detach", json!({ "entity": bits(a) }))
+        .unwrap();
+    assert_eq!(app.world.children(root).collect::<Vec<_>>(), [b]);
+    assert_eq!(app.world.parent(a), None);
+}
+
+#[test]
+fn a_native_hot_module_attaches_and_detaches_entities() {
+    hierarchy("native_hierarchy", Target::Native);
+}
+
+#[test]
+fn a_wasm_hot_module_attaches_and_detaches_entities() {
+    hierarchy("wasm_hierarchy", Target::Wasm);
+}
+
 #[test]
 fn a_native_hot_module_reads_a_singleton_by_name_and_interns_symbols() {
     singletons_and_symbols("native_singletons", Target::Native);
