@@ -6,6 +6,15 @@ Question: how do major engines let third parties extend the engine and its tooli
 
 Notes: researched 2026-11-08. "Derived" marks a conclusion drawn from the cited facts rather than stated by a source. Earlier notes already cover part of this ground and are not repeated: native and wasm loading options, unload hazards and The Machinery's `api_registry` in [hot-plug-modules.md](hot-plug-modules.md); MCP protocol rules and progressive disclosure in [mcp-progressive-disclosure.md](mcp-progressive-disclosure.md).
 
+## TL;DR
+
+- Every engine separates a **distribution unit** with a declarative manifest (Unreal `.uplugin`, Unity `package.json`, Godot `.gdextension`, O3DE `gem.json`) from a **code unit** (module, assembly, library, `AZ::Module`). The manifest is read without running code and carries version, engine compatibility, dependencies, platforms and a load phase or init level. Bevy and Flecs have only code units. luna hot modules have no manifest at all.
+- **Native extension ABIs are not stable across engine versions**, except where an engine made the boundary C and versions it by addition: Godot (named functions with `since`/`deprecated`, numeric suffixes, method hashes with compatibility binds, an API-dump validator in CI) and The Machinery (per-API semver, appended struct fields, zero-filled). Unreal, Unity, O3DE and Bevy rebuild extensions per engine version.
+- **Runtime unload with live state is rare.** Godot reloads only SCENE/EDITOR-level extensions, only in the editor, and carries only storage-marked properties. Unreal's Live Coding patches code in development builds. Unity reloads the whole domain (moving to AssemblyLoadContext with CoreCLR). Bevy hot-patches system bodies. O3DE keeps modules until shutdown and cannot unreflect. Low layers (Godot CORE/SERVERS, Unreal shader modules at `PostConfigInit`, Godot's physics server choice) always need a restart. luna's "data stays in the World, code comes and goes" reload in every build is stronger than all of them.
+- **Native plugins are never sandboxed.** Permissions exist only for guest code: Roblox capability sets per container, Extism `allowed_hosts`/`allowed_paths`/timeouts, the Component Model's "imports are the only authority", and resource limits (fuel, epochs, memory caps). luna's wasm path has the isolation but grants every module every host function and sets no limits.
+- **Extension points per subsystem are named slots plus declared data.** Render: injection points (Unity `RenderPassEvent`, Godot's five `CompositorEffect` callbacks, Bevy `Core3dSystems` sets, O3DE `AddPassBefore/After` by name) whose passes declare resources to a render graph (RDG, URP Render Graph, Atom `.pass` JSON). Physics: batched contact events after the step, plus opt-in contact modification on the physics thread. UI: custom controls emit draw primitives into a list. Import: importers registered by extension with a version that invalidates outputs.
+- **Engine MCP servers converge on luna's shape.** Unreal 5.8's official server hides tools behind `list_toolsets`/`describe_toolset`/`call_tool`, runs calls serially on the game thread, and binds loopback with Origin checks. Unity deprecated its MCP server for a CLI whose commands are "faster and use fewer tokens than MCP". Blender Lab's official server ships `execute_blender_code` and admits its sandbox "isn't really a sandbox". Almost every server has an execute-code escape hatch.
+
 ## Sources
 
 Source trees were cloned shallowly. Citations use `<name>/<path>:<line>` against these commits.
@@ -28,6 +37,77 @@ Source trees were cloned shallowly. Citations use `<name>/<path>:<line>` against
 | `godot-mcp` | github.com/Coding-Solo/godot-mcp | `1209744` | 2026-04-16 |
 
 Unreal Engine, Unity and Our Machinery are cited from official documentation, official blogs and the Our Machinery blog archive, with URLs inline.
+
+## Comparison
+
+Each cell summarizes the per-engine section below, where the citations are.
+
+### Plugin units
+
+| Engine | Distribution unit | Code unit | Manifest readable without running code | Dependencies | Phases, variants |
+|---|---|---|---|---|---|
+| Unreal | plugin (`.uplugin`) | module (`IModuleInterface`, `.Build.cs`) | yes | plugin list in `.uplugin`; module deps at build time | `Type` Runtime/Developer/Editor/…; 10 `LoadingPhase`s; platform and target allow lists |
+| Unity | UPM package (`package.json`) | assembly (`.asmdef`) | yes | exact SemVer, no ranges; `unity` minimum | platform include/exclude, `defineConstraints`, `versionDefines`, editor-only assemblies |
+| Godot | `.gdextension`, editor addon, compiled-in module | native library, `EditorPlugin` script, module | yes (`.gdextension`) | none between extensions | init levels CORE/SERVERS/SCENE/EDITOR; feature-tag library keys |
+| Bevy | crate | `Plugin`, `PluginGroup` | no | none declared; `is_plugin_added` and group order | `build` / `ready` / `finish` / `cleanup` |
+| Flecs | module | import function | no | imports inside the import function (idempotent) | pipeline phases; module entity scope |
+| O3DE | Gem (`gem.json`) | `AZ::Module` (DLL or static) | yes | version specifiers solved by `resolvelib`; engine `api_versions` | Clients/Servers/Unified/Editor/Tools/Builders variants |
+| Our Machinery | plugin DLL | APIs and implementations in the registry | no | `get` / `get_optional` with per-API semver | none |
+| luna today | `Plugin` (list of modules) | static `Module`, hot module (cdylib or wasm) | no: hot module name is the file stem | names only, no versions; hot modules none | static engine modules vs hot peripheral modules |
+
+### Interface, ABI and versioning
+
+| Engine | Boundary | Cross-version binaries | Versioning mechanism |
+|---|---|---|---|
+| Unreal | C++ with UHT reflection | no; Fab rebuilds per engine version | `EngineVersion`, deprecation macros |
+| Unity | C# assemblies (Mono/IL2CPP, CoreCLR next) | managed code recompiles in the project | package `unity` minimum, `versionDefines` |
+| Godot | C function table fetched by name | older extension in newer minor, not the reverse | `since`/`deprecated` per function, numeric suffixes, method hashes and compat binds, `--validate-extension-api` |
+| Bevy | Rust, no binary boundary | no | crate semver |
+| Flecs | C99 API, zero-initialized descriptors | no promise | none stated |
+| O3DE | C++ EBus and `AZ::Interface` | no | engine `api_versions` per area (framework, editor, tools, launcher) |
+| Our Machinery | C structs of function pointers | yes, within a major | per-API semver; appended functions; zero-filled structs |
+| wasm Component Model | WIT, typed, copied | yes, semver-compatible | `@since`/`@deprecated`; names canonicalized to major or `0.minor` |
+| luna today | integers, `(ptr, len)`, JSON text | yes within ABI 1 | `ABI_VERSION = 1`, `size` prefix on `LunaHostV1`, `luna_host_v1` import module |
+
+### Lifecycle and permissions
+
+| Engine | Unload while running | Code reload | What survives reload | Restart-only layers | Permissions |
+|---|---|---|---|---|---|
+| Unreal | modules via `FModuleManager`; Game Features deactivate and unload | Live Coding, desktop dev builds | objects reinstanced; caches fixed by delegates | shader modules (`PostConfigInit`), early phases | none |
+| Unity | not per assembly in Unity 6 | whole domain reload (AssemblyLoadContext reload with CoreCLR) | statics are reset; with Play-mode reload off they persist | engine | none |
+| Godot | extensions | editor only, `reloadable`, SCENE or EDITOR level | `PROPERTY_USAGE_STORAGE` properties | CORE, SERVERS, physics server choice | none |
+| Bevy | no | hot patching of system bodies (dev) | the whole World (only code bodies change) | everything else | none |
+| Flecs | disable the module's parent entity | scripts only | the World | n/a | REST `readonly` |
+| O3DE | no (kept until shutdown) | no | n/a | all | none |
+| Our Machinery | yes | load new, copy state, unload old | global state struct, objects in memory | none stated | none |
+| Roblox / Luau | n/a | n/a | n/a | n/a | capability sets per container; thread-safety level per API member |
+| Extism / wasmtime | drop the instance | re-instantiate | nothing | n/a | `allowed_hosts`, `allowed_paths`, imports only; fuel, epochs, memory caps |
+| luna today | static: disable/enable; hot: unload | hot modules, native and wasm, any build | all World data (entities, components, blobs, events) | core (ECS, RHI, render graph, module manager) | none |
+
+### Extension points per subsystem
+
+| Engine | Render | Physics | UI | Asset import |
+|---|---|---|---|---|
+| Unreal | `FSceneViewExtension` hooks; RDG passes declare resources | `ISimCallbackObject` incl. contact modification on the physics thread; hit/overlap events | `UWidget` wrapping Slate; `OnPaint` emits `FSlateDrawElement`s | `UFactory`; Interchange translators, pipelines, factories (also at runtime) |
+| Unity | replace the pipeline (SRP) or add URP renderer features at `RenderPassEvent`s; Render Graph passes | `ContactModifyEvent` (any thread, opt-in); `ContactEvent` batch | `generateVisualContent` + `Painter2D`; uGUI `OnPopulateMesh` | `ScriptedImporter` with version; `AssetPostprocessor` |
+| Godot | `CompositorEffect` at 5 points on the render thread; `RenderingDevice`; renderer not replaceable | replace the whole server; `SHAPE_CUSTOM`; `_integrate_forces`; `body_entered` | `Control` virtuals and `_draw`; containers | `EditorImportPlugin` with format version; `.import` sidecars |
+| Bevy | systems in `Core3d` sets; `ExtractSchedule`; materials | third-party plugin groups | `UiMaterial`; widgets emit events | `AssetLoader`, processors, `.meta` |
+| O3DE | `.pass` JSON templates; `AddPassBefore/After` by name; `FeatureProcessor` | backend behind `SystemInterface`; per-body and per-scene collision events | LyShine (not researched) | Asset Builders in separate processes, with version and fingerprint |
+| luna today | none public: renderer passes are fixed; UI and hair are wired inside the renderer | Jolt-style `ContactListener` trait inside `luna-physics` (`docs/design/physics.md:218`) | `draw` blob per node; UI materials as WGSL data (`docs/design/ui.md:56,540`) | none: `Assets` reads bytes (`docs/design/platform.md:157-170`) |
+
+### Agent tooling
+
+| Server | Official | Transport chain | Tools | Exec-code tool | Disclosure | Reaches the running game |
+|---|---|---|---|---|---|---|
+| Unreal `ModelContextProtocol` (5.8, experimental) | yes | client ⇄ HTTP/SSE ⇄ server inside the editor | toolsets from a registry (`AICallable` UFUNCTIONs, Python) | not documented | `list_toolsets` / `describe_toolset` / `call_tool` | cooked builds can host it, without registry tools |
+| Unity AI Assistant MCP (deprecated) / Unity CLI | yes | stdio ⇄ relay ⇄ named pipe ⇄ editor bridge; now CLI ⇄ pipeline server | `[McpTool]`; now `[CliCommand]` | `unity eval` (token-gated) | per-tool enable in settings | dev Players via the pipeline package |
+| Blender Lab `blender_mcp` | yes | stdio ⇄ server ⇄ TCP 9876 ⇄ add-on | 26 | `execute_blender_code` | static | n/a |
+| mcp-for-blender | no | stdio ⇄ server ⇄ TCP 9876 ⇄ add-on | 19 registrations | `execute_blender_code` | static | n/a |
+| CoplayDev unity-mcp | no | stdio/HTTP ⇄ Python server ⇄ HTTP+WebSocket or TCP 6400 ⇄ editor | ~50 | `execute_code` (Roslyn, blocklist) | per-session groups via `manage_tools` | editor only |
+| IvanMurzak Unity-MCP | no | stdio/HTTP ⇄ server ⇄ plugin | 7 visible, more by name | `script-execute` | small default set + query (`rql-*`) | yes, compiled games |
+| chongdashu unreal-mcp | no | stdio ⇄ Python ⇄ TCP 55557 ⇄ editor subsystem | 32 | none | static | editor only |
+| Coding-Solo godot-mcp | no | stdio ⇄ Node ⇄ spawned `godot --headless --script` | 14 | none (fixed operations script) | static | launches the game, reads its output |
+| luna `luna-mcp` | n/a | stdio ⇄ bridge ⇄ WebSocket ⇄ engine (native or browser) | 4 static, capabilities as data | none | search / describe / invoke / read_doc | yes, the running engine |
 
 ## Per-engine findings
 
@@ -226,7 +306,7 @@ Most-starred servers per tool on GitHub (`gh search repos`, 2026-11-08): `ahujas
   - Two processes: `MCP Client ⇐ MCP/stdio ⇒ blender-mcp ⇐ TCP socket ⇒ Blender Add-on` (`blender-lab-mcp/readme.md:14-24`); the add-on listens on `localhost:9876` (`blender-lab-mcp/addon/blender_mcp_addon/mcp_to_blender_server.py:39-40`) and polls connections from `bpy.app.timers` so requests run in Blender's main loop (`execute_interactive.py:5-10`).
   - 26 tools (`blender-lab-mcp/readme_tools.rst:11-60`): `execute_blender_code`, blend-file summaries, object summaries, screenshots, viewport renders, navigation, and offline search of the bundled Python API reference and manual (`search_api_docs`, `search_manual_docs`). Each tool is a server-side module whose `_toolcode` companion is Python code sent to the add-on to run (`readme.md:70-79`).
   - The "weak sandbox" blocks `sys.exit` and some operators: "this isn't really a sandbox, more guidance that some things should not be done … If the LLM (or its user) is motivated these can be worked around." (`addon/blender_mcp_addon/weak_sandbox.py:5-19`).
-- **mcp-for-blender (community).** Tools include `get_scene_info`, `execute_blender_code`, viewport capture and asset search/import from Poly Haven and Sketchfab (`blender-mcp/src/blender_mcp/server.py:452-2185`). "The `execute_blender_code` tool allows running arbitrary Python code in Blender … ALWAYS save your work before using it." (`blender-mcp/README.md:850`).
+- **mcp-for-blender (community).** The server connects to the add-on on port 9876 (`blender-mcp/src/blender_mcp/server.py:58`). Tools include `get_scene_info`, `execute_blender_code`, viewport capture and asset search/import from Poly Haven and Sketchfab (`server.py:452-2185`). "The `execute_blender_code` tool allows running arbitrary Python code in Blender … ALWAYS save your work before using it." (`blender-mcp/README.md:850`).
 - **CoplayDev unity-mcp (community).**
   - A Python FastMCP server talks to an editor package over HTTP with WebSocket push (default `http://127.0.0.1:8080`, `unity-mcp/MCPForUnity/Editor/Helpers/HttpEndpointUtility.cs:22`) or a stdio bridge on port 6400 (`MCPForUnity/Editor/Services/Transport/Transports/StdioBridgeHost.cs:64`). Commands are queued onto `EditorApplication.update` (`MCPForUnity/Editor/Services/Transport/TransportCommandDispatcher.cs:83-121`).
   - Tools are C# classes marked `[McpForUnityTool(name, Group = …)]` in the editor (`MCPForUnity/Editor/Tools/McpForUnityToolAttribute.cs:9-58`); about 50 server-side tools (`Server/src/services/tools`).
