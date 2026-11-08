@@ -117,16 +117,19 @@ impl Entities {
         pending
     }
 
+    #[inline]
     pub fn location(&self, e: Entity) -> Option<Location> {
         let slot = self.slots.get(e.index() as usize)?;
         (slot.generation == e.generation() && slot.loc.table != DEAD).then_some(slot.loc)
     }
 
     /// Sets the location of a live (or just allocated) entity.
+    #[inline]
     pub fn set(&mut self, e: Entity, loc: Location) {
         self.slots[e.index() as usize].loc = loc;
     }
 
+    #[inline]
     pub fn set_row(&mut self, index: u32, row: u32) {
         self.slots[index as usize].loc.row = row;
     }

@@ -1,5 +1,6 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::entity::{Entities, Location};
 use crate::event::Channel;
@@ -14,7 +15,7 @@ pub struct World {
     entities: Entities,
     components: Vec<ComponentDesc>,
     by_name: HashMap<String, ComponentId>,
-    by_type: HashMap<TypeId, ComponentId>,
+    by_type: HashMap<TypeId, ComponentId, BuildHasherDefault<TypeIdHasher>>,
     pub(crate) tables: Vec<Table>,
     table_by_ids: HashMap<Box<[ComponentId]>, u32>,
     resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
@@ -32,6 +33,40 @@ pub struct World {
     blob_logs: Vec<Option<ChangeLog>>,
     channels: Vec<Channel>,
     pub(crate) symbols: Symbols,
+    channel_by_name: HashMap<String, ChannelId>,
+    /// Reused by `insert` and table lookups; empty between calls.
+    scratch: InsertBuf,
+}
+
+/// Buffers `insert` reuses for a bundle's ids and value pointers.
+#[derive(Default)]
+struct InsertBuf {
+    ids: Vec<ComponentId>,
+    ptrs: Vec<*const u8>,
+    set: Vec<ComponentId>,
+}
+
+// SAFETY: the pointers are only held during one `insert` call, which borrows the World mutably.
+unsafe impl Send for InsertBuf {}
+unsafe impl Sync for InsertBuf {}
+
+/// Hashes a `TypeId` by keeping its bits: they are a hash already, and SipHash would double the
+/// cost of every typed insert, remove and get.
+#[derive(Default)]
+struct TypeIdHasher(u64);
+
+impl Hasher for TypeIdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 ^= n;
+    }
 }
 
 type HeldBlob = (BlobId, Box<[u8]>);
@@ -165,7 +200,7 @@ impl World {
             entities: Entities::default(),
             components: Vec::new(),
             by_name: HashMap::new(),
-            by_type: HashMap::new(),
+            by_type: HashMap::default(),
             tables: Vec::new(),
             table_by_ids: HashMap::new(),
             resources: HashMap::new(),
@@ -178,6 +213,8 @@ impl World {
             blob_logs: Vec::new(),
             channels: Vec::new(),
             symbols: Symbols::default(),
+            channel_by_name: HashMap::new(),
+            scratch: InsertBuf::default(),
         };
         w.table_for(&[]); // table 0 holds entities without components
         w
@@ -335,6 +372,26 @@ impl World {
         t
     }
 
+    /// The table whose set is table `t`'s with `id` added (if `t` lacks it) or removed.
+    fn toggled_table(&mut self, t: u32, id: ComponentId) -> u32 {
+        let edges = &self.tables[t as usize].edges;
+        let at = match edges.binary_search_by_key(&id, |e| e.0) {
+            Ok(i) => return edges[i].1,
+            Err(at) => at,
+        };
+        let mut set = std::mem::take(&mut self.scratch.set);
+        set.clear();
+        set.extend_from_slice(&self.tables[t as usize].ids);
+        match set.binary_search(&id) {
+            Ok(i) => drop(set.remove(i)),
+            Err(i) => set.insert(i, id),
+        }
+        let target = self.table_for(&set);
+        self.scratch.set = set;
+        self.tables[t as usize].edges.insert(at, (id, target));
+        target
+    }
+
     // ---- entities ----
 
     pub fn contains(&self, e: Entity) -> bool {
@@ -381,11 +438,12 @@ impl World {
     /// Spawns an entity from raw component bytes; each slice must be exactly the component's size.
     pub fn spawn_raw(&mut self, parts: &[(ComponentId, &[u8])]) -> Result<Entity, EcsError> {
         self.check_raw(parts)?;
-        let ptrs: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_ptr())).collect();
+        let ids: Vec<_> = parts.iter().map(|p| p.0).collect();
+        let ptrs: Vec<_> = parts.iter().map(|p| p.1.as_ptr()).collect();
         Ok(self.one_tick(|w| {
             let e = w.spawn_empty();
             // SAFETY: sizes checked above.
-            unsafe { w.insert_ptrs(e, &ptrs) };
+            unsafe { w.insert_ptrs(e, &ids, &ptrs) };
             e
         }))
     }
@@ -419,13 +477,16 @@ impl World {
 
     /// Inserts or overwrites components. Returns false if the entity is dead.
     pub fn insert<B: Bundle>(&mut self, e: Entity, bundle: B) -> bool {
-        let mut ids = Vec::new();
+        let mut ids = std::mem::take(&mut self.scratch.ids);
+        let mut ptrs = std::mem::take(&mut self.scratch.ptrs);
         B::component_ids(self, &mut ids);
-        let mut ptrs = Vec::new();
         bundle.ptrs(&mut ptrs);
-        let parts: Vec<_> = ids.into_iter().zip(ptrs).collect();
         // SAFETY: pointers come from typed values matching the registered descriptors.
-        unsafe { self.insert_ptrs(e, &parts) }
+        let done = unsafe { self.insert_ptrs(e, &ids, &ptrs) };
+        ids.clear();
+        ptrs.clear();
+        (self.scratch.ids, self.scratch.ptrs) = (ids, ptrs);
+        done
     }
 
     /// Inserts or overwrites components from raw bytes.
@@ -435,9 +496,10 @@ impl World {
         parts: &[(ComponentId, &[u8])],
     ) -> Result<bool, EcsError> {
         self.check_raw(parts)?;
-        let ptrs: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_ptr())).collect();
+        let ids: Vec<_> = parts.iter().map(|p| p.0).collect();
+        let ptrs: Vec<_> = parts.iter().map(|p| p.1.as_ptr()).collect();
         // SAFETY: sizes checked above.
-        Ok(unsafe { self.insert_ptrs(e, &ptrs) })
+        Ok(unsafe { self.insert_ptrs(e, &ids, &ptrs) })
     }
 
     fn check_raw(&self, parts: &[(ComponentId, &[u8])]) -> Result<(), EcsError> {
@@ -457,49 +519,56 @@ impl World {
         Ok(())
     }
 
+    /// Writes `ptrs[i]` as component `ids[i]`, moving the entity to the table that has them all.
+    ///
     /// # Safety
     /// Each pointer must point to `size` readable bytes of a valid value of that component.
     pub(crate) unsafe fn insert_ptrs(
         &mut self,
         e: Entity,
-        parts: &[(ComponentId, *const u8)],
+        ids: &[ComponentId],
+        ptrs: &[*const u8],
     ) -> bool {
         let Some(mut loc) = self.entities.location(e) else {
             return false;
         };
-        let current = &self.tables[loc.table as usize].ids;
-        let new: Vec<bool> = parts
-            .iter()
-            .map(|(id, _)| current.binary_search(id).is_err())
-            .collect();
-        if new.contains(&true) {
-            let mut ids: Vec<_> = current
-                .iter()
-                .copied()
-                .chain(parts.iter().map(|p| p.0))
-                .collect();
-            ids.sort_unstable();
-            ids.dedup();
-            let target = self.table_for(&ids);
+        let before = loc.table as usize;
+        let current = &self.tables[before].ids;
+        let mut missing = ids.iter().filter(|id| current.binary_search(id).is_err());
+        if let Some(&first) = missing.next() {
+            let target = if missing.next().is_none() {
+                self.toggled_table(loc.table, first)
+            } else {
+                let mut set = std::mem::take(&mut self.scratch.set);
+                set.clear();
+                set.extend(self.tables[before].ids.iter().chain(ids));
+                set.sort_unstable();
+                set.dedup();
+                let t = self.table_for(&set);
+                self.scratch.set = set;
+                t
+            };
             loc = self.move_entity(e, loc, target);
         }
         let tick = self.write_tick();
         let table = &mut self.tables[loc.table as usize];
-        for &(id, src) in parts {
+        for (&id, &src) in ids.iter().zip(ptrs) {
             let c = table.column_index(id).unwrap();
             let col = &mut table.columns[c];
-            let size = self.components[id.0 as usize].size as usize;
+            let size = col.size();
             // SAFETY: row in bounds, size matches descriptor, caller guarantees src.
             unsafe { std::ptr::copy_nonoverlapping(src, col.row_ptr_mut(loc.row as usize), size) };
             col.ticks[loc.row as usize] = tick;
         }
-        for (&(id, _), new) in parts.iter().zip(new) {
-            let kind = if new {
-                ChangeKind::Inserted
-            } else {
-                ChangeKind::Written
-            };
-            self.log_change(id, e, kind);
+        if !self.change_logs.is_empty() {
+            for &id in ids {
+                let kind = if self.tables[before].column_index(id).is_none() {
+                    ChangeKind::Inserted
+                } else {
+                    ChangeKind::Written
+                };
+                self.log_change(id, e, kind);
+            }
         }
         true
     }
@@ -508,23 +577,10 @@ impl World {
     fn move_entity(&mut self, e: Entity, loc: Location, target: u32) -> Location {
         let tick = self.ticks as u32;
         let (src, dst) = two_mut(&mut self.tables, loc.table as usize, target as usize);
-        let row = dst.push(e, tick);
-        for (i, id) in dst.ids.iter().enumerate() {
-            if let Some(si) = src.column_index(*id) {
-                let size = self.components[id.0 as usize].size as usize;
-                let s = &src.columns[si];
-                // SAFETY: both rows are in bounds of their columns, columns have the same size.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        s.row_ptr(loc.row as usize),
-                        dst.columns[i].row_ptr_mut(row),
-                        size,
-                    )
-                };
-                dst.columns[i].ticks[row] = s.ticks[loc.row as usize];
-            }
+        let (row, moved) = src.move_row(loc.row as usize, dst, tick);
+        if let Some(moved) = moved {
+            self.entities.set_row(moved.index(), loc.row);
         }
-        self.remove_row(loc);
         let new = Location {
             table: target,
             row: row as u32,
@@ -545,12 +601,10 @@ impl World {
         let Some(loc) = self.entities.location(e) else {
             return false;
         };
-        let ids = &self.tables[loc.table as usize].ids;
-        if ids.binary_search(&id).is_err() {
+        if self.tables[loc.table as usize].column_index(id).is_none() {
             return false;
         }
-        let ids: Vec<_> = ids.iter().copied().filter(|&c| c != id).collect();
-        let target = self.table_for(&ids);
+        let target = self.toggled_table(loc.table, id);
         self.move_entity(e, loc, target);
         self.log_change(id, e, ChangeKind::Removed);
         true
@@ -787,16 +841,14 @@ impl World {
         if desc.capacity == 0 {
             return Err(EcsError::InvalidDescriptor(desc.record.name));
         }
+        let id = ChannelId(self.channels.len() as u32);
+        self.channel_by_name.insert(desc.record.name.clone(), id);
         self.channels.push(Channel::new(desc));
-        Ok(ChannelId(self.channels.len() as u32 - 1))
+        Ok(id)
     }
 
     pub fn channel_id(&self, name: &str) -> Option<ChannelId> {
-        let i = self
-            .channels
-            .iter()
-            .position(|c| c.desc.record.name == name)?;
-        Some(ChannelId(i as u32))
+        self.channel_by_name.get(name).copied()
     }
 
     pub fn channel_desc(&self, id: ChannelId) -> Option<&ChannelDesc> {
@@ -814,7 +866,7 @@ impl World {
         self.channels
             .get_mut(id.0 as usize)
             .ok_or(EcsError::UnknownChannel(id))?
-            .send(record.into(), payload.into())
+            .send(record, payload)
     }
 
     /// A cursor after the newest event of the channel. Panics if the channel is not registered.
