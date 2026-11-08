@@ -257,3 +257,170 @@ fn a_drag_begins_and_ends_with_events_from_its_source() {
     s.release(ON_D);
     assert_eq!(s.take("drag_end"), [(a, None, 1, String::new())]);
 }
+
+/// The scene with a node of 10 × 10 at (0, 5) inside each of a and d, under a transform-only
+/// node: `aaa` and `ddd`.
+struct Nested {
+    s: Scene,
+    aaa: Entity,
+    ddd: Entity,
+}
+
+const ON_AAA: [f32; 2] = [3.0, 7.0];
+const ON_DDD: [f32; 2] = [23.0, 27.0];
+
+fn nested() -> Nested {
+    let mut s = scene();
+    let (a, d) = (s.a, s.d);
+    let inner = |ui: &mut UiTestApp, parent: Entity| {
+        let link = ui.spawn("control", parent);
+        ui.get_mut::<UiMouse>(link).filter = MOUSE_IGNORE;
+        add(ui, link, [0.0, 5.0], [10.0, 10.0])
+    };
+    let aaa = inner(&mut s.ui, a);
+    let ddd = inner(&mut s.ui, d);
+    s.ui.step();
+    s.ui.events();
+    Nested { s, aaa, ddd }
+}
+
+impl Nested {
+    fn filter(&mut self, e: Entity, filter: u8) {
+        self.s.ui.get_mut::<UiMouse>(e).filter = filter;
+    }
+
+    fn top_level(&mut self, e: Entity, at: [f32; 2]) {
+        self.s.ui.get_mut::<UiNode>(e).flags |= NODE_TOP_LEVEL;
+        set_position(self.s.ui.world(), e, at, false).unwrap();
+        self.s.ui.step();
+    }
+}
+
+#[test]
+fn a_drag_and_a_drop_reach_the_parents_of_passing_nodes() {
+    let mut n = nested();
+    let (aaa, ddd) = (n.aaa, n.ddd);
+    n.filter(aaa, MOUSE_PASS);
+    n.filter(ddd, MOUSE_PASS);
+    let s = &mut n.s;
+    s.press(ON_AAA);
+    assert!(!s.dragging());
+    s.ui.mouse_motion(plus(ON_AAA, 0.0, MIN_GRAB));
+    assert!(s.dragging(), "aaa passes the drag to a");
+    s.ui.mouse_motion(ON_DDD);
+    assert!(s.dragging());
+    assert!(!s.successful());
+    s.release(ON_DDD);
+    assert!(!s.dragging());
+    assert!(s.successful(), "ddd passes the drop to d");
+}
+
+#[test]
+fn a_top_level_node_stops_the_search_for_a_drag_source() {
+    let mut n = nested();
+    let aaa = n.aaa;
+    n.filter(aaa, MOUSE_PASS);
+    n.top_level(aaa, [0.0, 5.0]);
+    let s = &mut n.s;
+    s.press(ON_AAA);
+    assert!(!s.dragging());
+    s.ui.mouse_motion(plus(ON_AAA, 0.0, MIN_GRAB));
+    assert!(!s.dragging());
+    s.release(ON_BACKGROUND);
+}
+
+#[test]
+fn a_top_level_node_stops_the_search_for_a_drop_target() {
+    let mut n = nested();
+    let (aaa, ddd) = (n.aaa, n.ddd);
+    n.filter(aaa, MOUSE_PASS);
+    n.filter(ddd, MOUSE_PASS);
+    n.top_level(ddd, [30.0, 100.0]);
+    let s = &mut n.s;
+    s.press(ON_AAA);
+    assert!(!s.dragging());
+    s.ui.mouse_motion(plus(ON_AAA, 0.0, MIN_GRAB));
+    assert!(s.dragging());
+    s.ui.mouse_motion([35.0, 105.0]);
+    assert!(s.dragging());
+    s.release([35.0, 105.0]);
+    assert!(!s.dragging());
+    assert!(!s.successful());
+}
+
+#[test]
+fn a_node_outside_the_parents_tree_starts_no_drag() {
+    // Godot's control under a plain node is a top-level node here.
+    let mut s = scene();
+    let g = s.g;
+    s.ui.get_mut::<UiMouse>(g).filter = MOUSE_PASS;
+    s.press(ON_G);
+    s.ui.mouse_motion(plus(ON_G, 0.0, MIN_GRAB));
+    assert!(!s.dragging());
+    s.release(ON_BACKGROUND);
+}
+
+#[test]
+fn a_drop_on_a_node_outside_the_parents_tree_ends_the_drag() {
+    let mut n = nested();
+    let g = n.s.g;
+    let s = &mut n.s;
+    s.ui.get_mut::<UiMouse>(g).filter = MOUSE_PASS;
+    s.press(plus(ON_A, -1.0, -1.0));
+    s.ui.mouse_motion(plus(ON_A, 0.0, MIN_GRAB));
+    assert!(s.dragging());
+    s.ui.mouse_motion(ON_G);
+    s.release(ON_G);
+    assert!(!s.dragging());
+    assert!(!s.successful());
+}
+
+#[test]
+fn a_forced_drag_drops_on_the_next_left_press_and_a_right_press_cancels_it() {
+    let mut s = scene();
+    let (a, item) = (s.a, s.item);
+    s.ui.mouse_motion(ON_BACKGROUND);
+    assert!(!s.dragging());
+    force_drag(s.ui.world(), a, item, None).unwrap();
+    assert!(s.dragging());
+
+    s.ui.mouse_motion(ON_D);
+    s.ui.mouse_button(ON_D, Middle, true);
+    s.ui.mouse_button(ON_A, Middle, false);
+    assert!(s.dragging(), "only the left button drops");
+
+    s.press(ON_D);
+    assert!(!s.dragging());
+    assert!(s.successful());
+    s.release(ON_D);
+
+    force_drag(s.ui.world(), a, item, None).unwrap();
+    assert!(s.dragging());
+    s.ui.mouse_button(ON_D, Right, true);
+    assert!(!s.dragging());
+    assert!(!s.successful());
+    s.ui.mouse_button(ON_A, Right, false);
+}
+
+#[test]
+fn cancelling_a_drag_ends_it_without_a_drop() {
+    let mut s = scene();
+    s.start_drag(ON_A);
+    s.ui.mouse_motion(ON_D);
+    s.ui.events();
+    cancel_drag(s.ui.world());
+    assert!(!s.dragging());
+    assert!(!s.successful());
+    let a = s.a;
+    assert_eq!(s.take("drag_end"), [(a, None, 0, String::new())]);
+    s.release(ON_D);
+    assert_eq!(s.take("dropped"), []);
+}
+
+#[test]
+fn a_second_drag_cannot_be_forced_while_one_is_in_progress() {
+    let mut s = scene();
+    let (a, item) = (s.a, s.item);
+    force_drag(s.ui.world(), a, item, None).unwrap();
+    assert!(force_drag(s.ui.world(), a, item, None).is_err());
+}

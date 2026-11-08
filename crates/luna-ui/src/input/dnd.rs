@@ -9,7 +9,7 @@
 use luna_ecs::{Entity, World, component};
 
 use super::{focus, hit};
-use crate::events::{emit, event};
+use crate::events::{CAUSE_API, emit, event};
 use crate::*;
 
 /// Blob holding a payload: on a [`UiDragSource`] what it drags, on the `luna.ui` singleton the
@@ -89,12 +89,15 @@ pub(crate) struct Arm {
     accum: [f32; 2],
     /// A drag was tried since that press.
     attempted: bool,
+    /// A drag was in progress when the last routing pass ended.
+    pub(super) seen: bool,
 }
 
 impl Arm {
     /// A left press captured a node: a new drag may start from it.
     pub fn press(&mut self) {
-        *self = Arm::default();
+        self.accum = [0.0; 2];
+        self.attempted = false;
     }
 
     /// The pointer moved by `delta` with the left button held over `capture`; starts a drag
@@ -141,6 +144,24 @@ fn source_from(world: &World, e: Entity) -> Option<Entity> {
             _ => return None,
         }
     }
+}
+
+/// Starts a drag from `source` at once, without a press (Godot: `Control::force_drag`): its
+/// [`DRAG_DATA`] blob is the payload, of `kind` (a symbol), shown by `preview`. The next left
+/// press drops it on the pressed node. Fails while another drag is in progress or when
+/// `source` is not a UI node.
+pub fn force_drag(
+    world: &mut World,
+    source: Entity,
+    kind: u32,
+    preview: Option<Entity>,
+) -> Result<(), String> {
+    start(world, source, kind, preview, CAUSE_API)
+}
+
+/// Ends the drag in progress without a drop (Godot: `Viewport::gui_cancel_drag`).
+pub fn cancel_drag(world: &mut World) {
+    drop_on(world, None, None, CAUSE_API);
 }
 
 /// Starts a drag of `source`'s [`DRAG_DATA`] as a payload of `kind`.

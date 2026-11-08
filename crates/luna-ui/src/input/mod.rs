@@ -25,7 +25,9 @@ use luna_platform_module::{
     PLATFORM, PointerCursor,
 };
 
-pub use dnd::{DRAG_DATA, UiDrag, UiDragSource, UiDropTarget, dragging};
+pub use dnd::{
+    DRAG_DATA, UiDrag, UiDragSource, UiDropTarget, cancel_drag, dragging, force_drag,
+};
 pub use focus::{
     FOCUS_ACCESSIBILITY, FOCUS_ALL, FOCUS_CLICK, FOCUS_NONE, UiWindowFocus, focus_owner, grab_focus,
 };
@@ -224,12 +226,18 @@ impl Router {
             .map(|e| (e.seq, InputEvent::from_bytes(e.record), e.payload.into()))
             .collect();
         self.validate(world, root, events::CAUSE_API);
+        if dnd::dragging(world) && !self.drag.seen {
+            // A drag forced since the last pass takes the pointer from its capture.
+            self.capture = None;
+            self.mask = 0;
+        }
         events::dispatch(world, inputs, |world, commands, (seq, record, payload)| {
             if !self.route(world, commands, root, seq, &record) {
                 let sent = world.send_event(self.unhandled, record_bytes(&record), &payload);
                 sent.expect("UnhandledInput records fit their channel");
             }
         });
+        self.drag.seen = dnd::dragging(world);
     }
 
     /// Drops what the tree no longer holds: hovered, captured and focused nodes that were
