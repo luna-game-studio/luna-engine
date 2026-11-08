@@ -38,6 +38,8 @@ pub enum RasterMode {
     /// One coverage byte per pixel.
     #[default]
     Gray,
+    /// Aliased coverage, 0 or 255 (Godot's antialiasing off).
+    Mono,
     /// Coverage per subpixel.
     Lcd(LcdLayout),
     /// Multi-channel signed distance field at the font's `msdf_size`.

@@ -266,6 +266,31 @@ fn lcd_samples_each_subpixel_a_third_of_a_pixel_apart() {
     assert!(swapped(&image, &lcd(&db, font, t, LcdLayout::VerticalBgr)));
 }
 
+#[wasm_bindgen_test(unsupported = test)]
+fn mono_glyphs_are_aliased_coverage_of_the_gray_shape() {
+    let (mut db, font) = load(INTER);
+    let font = unhinted(&mut db, font);
+    let a = db.glyph_index(font, 'A');
+    let gray = rasterize(&db, &GlyphKey::new(font, a, 16.0)).unwrap();
+    let key = GlyphKey {
+        mode: RasterMode::Mono,
+        ..GlyphKey::new(font, a, 16.0)
+    };
+    let mono = rasterize(&db, &key).unwrap();
+    assert_eq!(mono.format, ImageFormat::Coverage);
+    assert_eq!(bounds(&mono), bounds(&gray));
+    for (&m, &g) in mono.data.iter().zip(&gray.data) {
+        assert!(m == 0 || m == 255, "{m}");
+        if g > 192 {
+            assert_eq!(m, 255);
+        }
+        if g < 64 {
+            assert_eq!(m, 0);
+        }
+    }
+    assert_golden!("mono_a_16", mono);
+}
+
 #[cfg(feature = "msdf")]
 #[wasm_bindgen_test(unsupported = test)]
 fn msdf_glyphs_are_generated_once_at_the_msdf_size_with_a_range_border() {

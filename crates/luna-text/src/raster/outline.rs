@@ -285,6 +285,11 @@ pub(super) fn rasterize(
             .0
     };
     let (format, data) = match lcd {
+        None if key.mode == RasterMode::Mono => {
+            let aliased = render(0.0, 0.0).into_iter();
+            let aliased = aliased.map(|c| if c >= 128 { 255 } else { 0 });
+            (ImageFormat::Coverage, aliased.collect())
+        }
         None => (ImageFormat::Coverage, render(0.0, 0.0)),
         Some(layout) => {
             // Red samples the outline moved right (down when vertical), blue the other way.
