@@ -7,8 +7,8 @@ use crate::args::{desc, entity, invalid};
 use crate::caps::{floats, shape_schema, vec3_schema};
 use crate::character::{Character, character_info, create_character, move_character};
 
-/// Entity 3 (generation 1) of the capability check fixture is a character.
-const FIXTURE_CHARACTER: u64 = (1 << 32) | 3;
+/// Entity 4 (generation 1) of the capability check fixture is a character.
+const FIXTURE_CHARACTER: u64 = (1 << 32) | 4;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let character = || json!({"type": "integer", "description": "Character entity from physics.character.create."});
