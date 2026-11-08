@@ -244,8 +244,8 @@ pub struct ImeState {
     pub area: ImeArea,
 }
 
-/// The services the OS or browser gives a UI: clipboard, cursor, IME and virtual keyboard,
-/// plus a queue of input to inject. `Services::default()` keeps everything in memory (the
+/// The services the OS or browser gives a UI: clipboard (text and pictures), cursor, IME and
+/// virtual keyboard, opening URIs and dropped files, plus a queue of input to inject. `Services::default()` keeps everything in memory (the
 /// headless mock); the platform loop hands out one backed by the OS. Clones share state.
 #[derive(Clone, Default)]
 pub struct Services(Arc<Mutex<State>>);
