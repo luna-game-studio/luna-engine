@@ -1308,6 +1308,23 @@ LunaStatus luna_ui_detach(struct LunaApp *app, uint64_t node);
 // `app` must be a live App and `out` a valid pointer.
 LunaStatus luna_ui_rect(struct LunaApp *app, uint64_t node, struct LunaUiRect *out);
 
+// Saves the World into `out` (release it with `luna_buf_free`): descriptors, symbols,
+// singletons, entity ids, components not flagged transient, blobs and, with `channels`, the
+// events channels keep.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_world_snapshot(struct LunaApp *app, bool channels, struct LunaBuf *out);
+
+// Restores a snapshot made by `luna_world_snapshot`. Without `remap` the World's entities,
+// blobs, symbols and singletons are replaced and entity ids are kept; with `remap` the
+// snapshot's entities are added as new entities and their entity fields rewritten.
+// `LUNA_ERR_INVALID` for bytes that are not a snapshot; nothing changes then.
+//
+// # Safety
+// `app` must be a live App; `data` must point to `len` bytes.
+LunaStatus luna_world_restore(struct LunaApp *app, const uint8_t *data, size_t len, bool remap);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus
