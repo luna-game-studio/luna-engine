@@ -312,7 +312,7 @@ pub unsafe extern "C" fn luna_entity_spawn(
     })
 }
 
-/// Despawns an entity and all its components.
+/// Despawns an entity and all its components, with its children and their subtrees.
 ///
 /// # Safety
 /// `app` must be a live App.
@@ -321,6 +321,43 @@ pub unsafe extern "C" fn luna_entity_despawn(app: *mut LunaApp, entity: u64) -> 
     guard(|| {
         let world = &mut self::app(app)?.world;
         world.despawn(live(world, entity)?);
+        Ok(())
+    })
+}
+
+/// Makes `child` (with its subtree) a child of `parent`, in front of `before` (another child of
+/// `parent`), or last when `before` is 0. `LUNA_ERR_INVALID` if `parent` is `child` or below
+/// it, or `before` is not a child of `parent`.
+///
+/// # Safety
+/// `app` must be a live App.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_entity_attach(
+    app: *mut LunaApp,
+    child: u64,
+    parent: u64,
+    before: u64,
+) -> LunaStatus {
+    guard(|| {
+        let world = &mut self::app(app)?.world;
+        let before = match before {
+            0 => None,
+            b => Some(entity(b)?),
+        };
+        world.attach(entity(child)?, entity(parent)?, before)?;
+        Ok(())
+    })
+}
+
+/// Takes `entity`, with its subtree, out of its parent. Does nothing to a root.
+///
+/// # Safety
+/// `app` must be a live App.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_entity_detach(app: *mut LunaApp, entity: u64) -> LunaStatus {
+    guard(|| {
+        let world = &mut self::app(app)?.world;
+        world.detach(self::entity(entity)?)?;
         Ok(())
     })
 }
