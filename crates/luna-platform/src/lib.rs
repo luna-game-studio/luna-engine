@@ -4,11 +4,17 @@
 mod actions;
 mod app;
 mod assets;
+#[cfg(any(target_arch = "wasm32", feature = "gamepad"))]
+mod gamepad;
 mod input;
 mod keys;
 mod logging;
+mod services;
 mod tasks;
 mod time;
+#[cfg(target_arch = "wasm32")]
+mod web;
+mod web_text;
 
 pub use actions::{Action, ActionState, Actions, Binding, DEFAULT_DEADZONE, KeyMods, UI_DEADZONE};
 pub use app::{CANVAS_ID, DEFAULT_TITLE, Platform, PlatformApp, PlatformError, run, set_title};
@@ -19,6 +25,9 @@ pub use input::{
 };
 pub use keys::{key_name, parse_key, parse_key_code};
 pub use logging::init_logging;
+pub use services::{
+    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeState, Services, TextPurpose,
+};
 pub use tasks::{spawn_task, thread_count};
 pub use time::Time;
 

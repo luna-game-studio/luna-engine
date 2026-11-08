@@ -32,7 +32,7 @@ web-sys = { version = "0.3", features = [
   "Window", "Document", "Element", "HtmlCanvasElement", "Response",
   "HtmlElement", "HtmlTextAreaElement", "CssStyleDeclaration", "DomRect", "Navigator", "Clipboard",
   "Event", "EventTarget", "KeyboardEvent", "KeyboardEventInit", "CompositionEvent", "InputEvent",
-  "ClipboardEvent", "DataTransfer", "AddEventListenerOptions",
+  "ClipboardEvent", "DataTransfer", "Node", "Permissions", "PermissionStatus", "PermissionState",
 ] }
 
 [dev-dependencies]
