@@ -5,15 +5,20 @@ use std::ops::{BitOr, BitOrAssign, Range};
 use std::sync::{Arc, LazyLock};
 
 use fontique::{Blob, Synthesis};
-use parlance::{FontFeature, FontVariation, Language, Tag};
+use icu_properties::CodePointMapData;
+use icu_properties::props::BidiClass;
+use parlance::{BaseDirection, FontFeature, FontVariation, Language, Tag};
 use parley_engine::itemize::{Item, Segment};
 use parley_engine::shape::CharCluster;
 use parley_engine::{
     Analysis, AnalysisOptions, Analyzer, FontData, FontInstance, FontInstanceRef, FontSelector,
-    ShapeOptions, ShapedText as EngineText, Shaper,
+    LineBreakConfig, ShapeOptions, ShapedText as EngineText, Shaper,
 };
 
 use crate::fonts::{FontDb, FontId, Source};
+use crate::unicode::{
+    character_breaks, is_linebreak, is_punct, is_whitespace, kashida_position, word_boundaries,
+};
 
 thread_local! {
     // ICU data handles and HarfRust plan caches, reused by every paragraph shaped on this thread.
@@ -24,6 +29,10 @@ thread_local! {
 static PLACEHOLDER: LazyLock<Blob<u8>> =
     LazyLock::new(|| Blob::new(Arc::new(include_bytes!("placeholder.ttf").as_slice())));
 
+const OBJECT: char = '\u{fffc}';
+const SOFT_HYPHEN: char = '\u{ad}';
+const TATWEEL: char = '\u{640}';
+
 /// Glyph flags, as Godot's grapheme flags.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct GlyphFlags(pub u16);
@@ -32,12 +41,13 @@ impl GlyphFlags {
     /// The cluster's glyphs exist in its font (unset: draw a hex box).
     pub const VALID: Self = Self(1 << 0);
     pub const RTL: Self = Self(1 << 1);
-    /// Inserted by layout, not from the text (ellipsis, hyphen, tatweel).
+    /// Inserted by layout, not from the text (ellipsis, break points, tatweel).
     pub const VIRTUAL: Self = Self(1 << 2);
     pub const SPACE: Self = Self(1 << 3);
     pub const BREAK_HARD: Self = Self(1 << 4);
     pub const BREAK_SOFT: Self = Self(1 << 5);
     pub const TAB: Self = Self(1 << 6);
+    /// Can repeat to stretch the line (tatweel).
     pub const ELONGATION: Self = Self(1 << 7);
     pub const PUNCTUATION: Self = Self(1 << 8);
     pub const UNDERSCORE: Self = Self(1 << 9);
@@ -49,6 +59,10 @@ impl GlyphFlags {
 
     pub fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
+    }
+
+    pub(crate) fn any(self, other: Self) -> bool {
+        self.0 & other.0 != 0
     }
 }
 
@@ -72,15 +86,28 @@ pub struct Glyph {
     pub cluster: Range<u32>,
     /// Index of the span the cluster came from.
     pub span: u32,
-    /// `None` for embedded objects.
+    /// `None` for embedded objects and hex boxes.
     pub font: Option<FontId>,
-    /// Glyph index in `font`; 0 is missing. For bitmap fonts, the character code.
+    /// Glyph index in `font`; 0 is missing. For bitmap fonts and hex boxes, the character code.
     pub id: u32,
+    /// Font size in pixels (0 for objects).
+    pub size: f32,
     pub advance: f32,
+    /// For objects, `offset[1]` is the object's top relative to the baseline.
     pub offset: [f32; 2],
     /// Number of glyphs in the cluster on its first glyph (visual order), 0 on the others.
     pub count: u16,
+    /// Times the glyph is drawn, each `advance` further: 0 for an unused kashida point, more
+    /// for a stretched one or the three dots of an ellipsis.
+    pub repeat: u8,
     pub flags: GlyphFlags,
+}
+
+impl Glyph {
+    /// Space the glyph takes on the line.
+    pub fn width(&self) -> f32 {
+        self.advance * self.repeat as f32
+    }
 }
 
 /// A visual run: constant font, script and bidi level.
@@ -96,14 +123,70 @@ pub struct Run {
     pub script: [u8; 4],
 }
 
-/// Glyphs of a shaped paragraph in visual order, on one line.
+/// Glyphs of a shaped paragraph, or of one line of it, in visual order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShapedText {
     pub glyphs: Vec<Glyph>,
     pub runs: Vec<Run>,
+    /// Sum of the glyph widths.
     pub width: f32,
     pub ascent: f32,
     pub descent: f32,
+    /// Characters of the paragraph covered.
+    pub chars: Range<u32>,
+    /// The paragraph's base direction is right-to-left.
+    pub rtl: bool,
+    /// Glyphs of the ellipsis added by [`ShapedText::overrun_trim`]; empty when none.
+    pub ellipsis: Range<u32>,
+    pub(crate) data: Arc<TextData>,
+}
+
+/// What lines need from their paragraph after shaping.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct TextData {
+    pub(crate) text: Vec<char>,
+    pub(crate) spans: Vec<Span>,
+    /// Bidi level of every character.
+    pub(crate) levels: Vec<u8>,
+    pub(crate) rtl: bool,
+    /// End of every grapheme cluster.
+    pub(crate) graphemes: Vec<u32>,
+    /// Ascent and descent of the face (with its top / bottom spacing) or hex box that draws
+    /// each character; zero for objects.
+    pub(crate) extents: Vec<[f32; 2]>,
+    /// ISO 15924 script of every character.
+    pub(crate) scripts: Vec<[u8; 4]>,
+}
+
+/// Paragraph or override direction.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Direction {
+    /// From the first strong character; left-to-right when there is none.
+    #[default]
+    Auto,
+    Ltr,
+    Rtl,
+    /// The paragraph's direction (for overrides; a paragraph treats it as `Auto`).
+    Inherited,
+}
+
+/// A point on a line or on an inline object, for vertical alignment.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum VAlign {
+    Top,
+    #[default]
+    Center,
+    Baseline,
+    Bottom,
+}
+
+/// Places an inline object vertically: its `object` point goes on the line's `line` point.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct InlineAlign {
+    pub object: VAlign,
+    pub line: VAlign,
+    /// The object's baseline, down from its top (for `object: Baseline`).
+    pub baseline: f32,
 }
 
 /// Style of a text span.
@@ -115,7 +198,7 @@ pub struct TextStyle {
     pub size: f32,
     /// OpenType features after the font's own, e.g. `(*b"liga", 0)`.
     pub features: Vec<([u8; 4], u16)>,
-    /// BCP-47 language for shaping, e.g. `"tr"`.
+    /// BCP-47 language for shaping and line breaking, e.g. `"tr"`.
     pub language: Option<String>,
 }
 
@@ -131,15 +214,15 @@ impl TextStyle {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum SpanKind {
+pub(crate) enum SpanKind {
     Text(TextStyle),
-    Object { size: [f32; 2] },
+    Object { size: [f32; 2], align: InlineAlign },
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Span {
-    chars: Range<u32>,
-    kind: SpanKind,
+pub(crate) struct Span {
+    pub(crate) chars: Range<u32>,
+    pub(crate) kind: SpanKind,
 }
 
 /// Text and inline objects, shaped on demand and reshaped after any change.
@@ -148,6 +231,8 @@ pub struct Paragraph {
     text: String,
     chars: u32,
     spans: Vec<Span>,
+    direction: Direction,
+    overrides: Vec<(Range<u32>, Direction)>,
     shaped: Option<ShapedText>,
     /// Revision of every face in the span stacks when last shaped.
     revisions: Vec<(FontId, u64)>,
@@ -171,9 +256,9 @@ impl Paragraph {
 
     /// Adds an inline object of `size` covering `length` placeholder characters (at least one).
     /// Its glyph's `span` is the number of spans added before it.
-    pub fn add_object(&mut self, size: [f32; 2], length: u32) {
-        let text = "\u{FFFC}".repeat(length.max(1) as usize);
-        self.push(&text, SpanKind::Object { size });
+    pub fn add_object(&mut self, size: [f32; 2], length: u32, align: InlineAlign) {
+        let text = OBJECT.to_string().repeat(length.max(1) as usize);
+        self.push(&text, SpanKind::Object { size, align });
     }
 
     fn push(&mut self, text: &str, kind: SpanKind) {
@@ -187,10 +272,28 @@ impl Paragraph {
         self.shaped = None;
     }
 
+    pub fn set_direction(&mut self, direction: Direction) {
+        self.direction = direction;
+        self.shaped = None;
+    }
+
+    /// Lays each range out as a directional isolate of its own direction (structured text:
+    /// see [`crate::structured_text`]). Ranges are sorted, disjoint characters.
+    pub fn set_bidi_override(&mut self, ranges: Vec<(Range<u32>, Direction)>) {
+        self.overrides = ranges;
+        self.shaped = None;
+    }
+
     /// The shaped glyphs, reshaping first when the content or a font of its stacks changed.
     pub fn shape(&mut self, db: &FontDb) -> &ShapedText {
         if self.is_stale(db) {
-            self.shaped = Some(shape(db, &self.text, &self.spans));
+            self.shaped = Some(shape(
+                db,
+                &self.text,
+                &self.spans,
+                self.direction,
+                &self.overrides,
+            ));
             self.revisions.clear();
             for span in &self.spans {
                 if let SpanKind::Text(style) = &span.kind {
@@ -261,48 +364,141 @@ fn instance(blob: Blob<u8>, index: u32) -> FontInstance {
     }
 }
 
-fn shape(db: &FontDb, text: &str, spans: &[Span]) -> ShapedText {
+/// Whether the first strong character of `text` is right-to-left; `None` without one.
+fn first_strong_rtl(text: &[char]) -> Option<bool> {
+    let class = CodePointMapData::<BidiClass>::new();
+    text.iter().find_map(|&c| match class.get(c) {
+        BidiClass::LeftToRight => Some(false),
+        BidiClass::RightToLeft | BidiClass::ArabicLetter => Some(true),
+        _ => None,
+    })
+}
+
+/// The paragraph text with an isolate around every override range; `map[i]` is the paragraph
+/// character at or after analysis character `i` (one entry past the end).
+fn isolate(chars: &[char], rtl: bool, overrides: &[(Range<u32>, Direction)]) -> (String, Vec<u32>) {
+    let mut text = String::new();
+    let mut map = Vec::with_capacity(chars.len() + 2 * overrides.len() + 1);
+    let mut next = 0u32;
+    let copy_to = |end: u32, next: &mut u32, text: &mut String, map: &mut Vec<u32>| {
+        while *next < end {
+            text.push(chars[*next as usize]);
+            map.push(*next);
+            *next += 1;
+        }
+    };
+    for (range, dir) in overrides {
+        let (start, end) = (range.start.max(next), range.end.min(chars.len() as u32));
+        if start >= end {
+            continue;
+        }
+        copy_to(start, &mut next, &mut text, &mut map);
+        let open = match dir {
+            Direction::Ltr => '\u{2066}',
+            Direction::Rtl => '\u{2067}',
+            Direction::Auto => '\u{2068}',
+            Direction::Inherited if rtl => '\u{2067}',
+            Direction::Inherited => '\u{2066}',
+        };
+        text.push(open);
+        map.push(next);
+        copy_to(end, &mut next, &mut text, &mut map);
+        text.push('\u{2069}');
+        map.push(next);
+    }
+    copy_to(chars.len() as u32, &mut next, &mut text, &mut map);
+    map.push(next);
+    (text, map)
+}
+
+fn shape(
+    db: &FontDb,
+    text: &str,
+    spans: &[Span],
+    direction: Direction,
+    overrides: &[(Range<u32>, Direction)],
+) -> ShapedText {
+    let chars: Vec<char> = text.chars().collect();
+    let rtl = match direction {
+        Direction::Ltr => false,
+        Direction::Rtl => true,
+        Direction::Auto | Direction::Inherited => first_strong_rtl(&chars).unwrap_or(false),
+    };
+    let mut data = TextData {
+        graphemes: character_breaks(text),
+        text: chars,
+        spans: spans.to_vec(),
+        rtl,
+        ..Default::default()
+    };
     if text.is_empty() {
-        return ShapedText::default();
+        return ShapedText {
+            rtl,
+            data: Arc::new(data),
+            ..Default::default()
+        };
     }
     CX.with_borrow_mut(|(analyzer, shaper)| {
-        let mut analysis = Analysis::default();
-        analyzer.analyze(text, &AnalysisOptions::default(), &mut analysis);
+        let (atext, map) = isolate(&data.text, rtl, overrides);
+        let achars: Vec<char> = atext.chars().collect();
+        let n = achars.len();
 
-        let chars: Vec<char> = text.chars().collect();
-        let mut choices: Vec<Choice> = Vec::new();
-        let mut char_choice: Vec<u16> = Vec::with_capacity(chars.len());
-        for (span_index, span) in spans.iter().enumerate() {
-            let span_index = span_index as u32;
-            let mut choose = |kind: Kind| -> u16 {
-                let found = choices
-                    .iter()
-                    .rposition(|c| c.span == span_index && c.kind == kind);
-                found.unwrap_or_else(|| {
-                    choices.push(make_choice(db, span, span_index, kind));
-                    choices.len() - 1
-                }) as u16
+        // Line breaking language per span, in analysis text bytes.
+        let mut byte_at = Vec::with_capacity(n + 1);
+        byte_at.extend(atext.char_indices().map(|(b, _)| b));
+        byte_at.push(atext.len());
+        let first_at = |c: u32| map.iter().position(|&m| m >= c).unwrap_or(n);
+        let mut line_break = Vec::new();
+        for span in spans {
+            let SpanKind::Text(style) = &span.kind else {
+                continue;
             };
-            let range = span.chars.start as usize..span.chars.end as usize;
-            match &span.kind {
-                SpanKind::Object { .. } => {
-                    let c = choose(Kind::Object);
-                    char_choice.extend(range.map(|_| c));
-                }
-                SpanKind::Text(style) => {
-                    let stack = db.stack(style.font);
-                    let mut i = range.start;
-                    while i < range.end {
-                        let mut end = i + 1;
-                        while end < range.end && !analysis.char_info()[end].is_grapheme_start() {
-                            end += 1;
-                        }
-                        let c = choose(select(db, &stack, &chars[i..end]));
-                        char_choice.extend((i..end).map(|_| c));
-                        i = end;
-                    }
-                }
+            let language = style.language.as_deref().and_then(|l| l.parse().ok());
+            if language.is_some() {
+                let range = byte_at[first_at(span.chars.start)]..byte_at[first_at(span.chars.end)];
+                let config = LineBreakConfig {
+                    language,
+                    ..Default::default()
+                };
+                line_break.push((range, config));
             }
+        }
+        let options = AnalysisOptions {
+            base_direction: if rtl {
+                BaseDirection::Rtl
+            } else {
+                BaseDirection::Ltr
+            },
+            line_break: &line_break,
+            ..Default::default()
+        };
+        let mut analysis = Analysis::default();
+        analyzer.analyze(&atext, &options, &mut analysis);
+
+        // Pick the way every analysis character is shaped.
+        let mut choices: Vec<Choice> = Vec::new();
+        let mut char_choice: Vec<u16> = vec![0; n];
+        let mut i = 0;
+        while i < n {
+            let mut end = i + 1;
+            while end < n && !analysis.char_info()[end].is_grapheme_start() {
+                end += 1;
+            }
+            // Isolates take the span of the character after them.
+            let c = map[i].min(data.text.len() as u32 - 1);
+            let span_index = spans.iter().position(|s| s.chars.contains(&c)).unwrap() as u32;
+            let span = &spans[span_index as usize];
+            let kind = match &span.kind {
+                SpanKind::Object { .. } => Kind::Object,
+                SpanKind::Text(style) => select(db, &db.stack(style.font), &achars[i..end]),
+            };
+            let found = (choices.iter()).rposition(|c| c.span == span_index && c.kind == kind);
+            let choice = found.unwrap_or_else(|| {
+                choices.push(make_choice(db, span, span_index, kind));
+                choices.len() - 1
+            }) as u16;
+            char_choice[i..end].fill(choice);
+            i = end;
         }
 
         let mut items = Vec::new();
@@ -327,8 +523,44 @@ fn shape(db: &FontDb, text: &str, spans: &[Span]) -> ShapedText {
             scripts: &mut scripts,
         };
         let mut engine = EngineText::default();
-        shaper.shape_text(text, &analysis, &char_choice, items, selector, &mut engine);
-        convert(db, spans, &chars, &choices, &engine, &scripts)
+        shaper.shape_text(
+            &atext,
+            &analysis,
+            &char_choice,
+            items,
+            selector,
+            &mut engine,
+        );
+
+        let len = data.text.len();
+        let para_level = rtl as u8;
+        data.levels = vec![para_level; len];
+        data.scripts = vec![*b"Zyyy"; len];
+        for (i, &c) in map[..n].iter().enumerate() {
+            if map[i + 1] == c {
+                continue; // an isolate
+            }
+            if let Some(level) = analysis.bidi_levels().get(i) {
+                data.levels[c as usize] = level.to_u8();
+            }
+            if let Some((_, s)) = scripts.iter().find(|(r, _)| r.contains(&i)) {
+                data.scripts[c as usize] = *s;
+            }
+        }
+        // A break opportunity before each paragraph character (and at the end).
+        let mut soft = vec![false; len + 1];
+        for (i, info) in analysis.char_info().iter().enumerate() {
+            if info.is_soft_wrap_opportunity() {
+                soft[map[i] as usize] = true;
+            }
+        }
+
+        let mut groups = convert(db, spans, &achars, &map, &choices, &engine, &mut data);
+        apply_spacing(db, &data.text, &mut groups);
+        let mut glyphs = arrange(&data, groups, 0..len as u32);
+        mark_breaks(&mut glyphs, &data.text, &soft);
+        add_justification_points(db, &mut glyphs, &data.text);
+        finish(glyphs, Arc::new(data), 0..len as u32)
     })
 }
 
@@ -385,14 +617,15 @@ fn select(db: &FontDb, stack: &[FontId], grapheme: &[char]) -> Kind {
     }
 }
 
-/// Characters a font need not have: controls, joiners and variation selectors.
+/// Characters a font need not have: controls, joiners, isolates and variation selectors.
 fn ignorable(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+        || matches!(c, '\u{200c}' | '\u{200d}' | '\u{2066}'..='\u{2069}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{e0100}'..='\u{e01ef}')
 }
 
 /// Godot's hex code box size for a missing character at a font size.
-fn hex_box_size(size: f32, code: u32) -> [f32; 2] {
+pub(crate) fn hex_box_size(size: f32, code: u32) -> [f32; 2] {
     let w = if code <= 0xFF {
         1.0
     } else if code <= 0xFFFF {
@@ -407,28 +640,41 @@ fn hex_box_size(size: f32, code: u32) -> [f32; 2] {
 /// Godot's automatic subpixel positioning: fractional advances up to 20 px, whole pixels above.
 const SUBPIXEL_MAX_SIZE: f32 = 20.0;
 
+/// The advance of a single glyph shaped on its own, rounded as shaping rounds it.
+pub(crate) fn single_advance(db: &FontDb, font: FontId, id: u32, size: f32) -> f32 {
+    let advance = db.glyph_advance(font, id, size);
+    if size <= SUBPIXEL_MAX_SIZE {
+        advance
+    } else {
+        advance.round()
+    }
+}
+
+/// Clusters in logical order, each its glyphs in visual order. Fills the per-character extents.
 fn convert(
     db: &FontDb,
     spans: &[Span],
-    chars: &[char],
+    achars: &[char],
+    map: &[u32],
     choices: &[Choice],
     engine: &EngineText,
-    scripts: &[(Range<usize>, [u8; 4])],
-) -> ShapedText {
-    let mut out = ShapedText::default();
-    // Runs in logical order, each a list of clusters, each a list of glyphs.
-    let mut runs: Vec<(Run, Vec<Vec<Glyph>>)> = Vec::new();
+    data: &mut TextData,
+) -> Vec<Vec<Glyph>> {
+    data.extents = vec![[0.0; 2]; data.text.len()];
+    let mut extents_of: Vec<Option<[f32; 2]>> = vec![None; choices.len()];
+    let mut groups = Vec::new();
     for (run_index, run) in engine.runs().iter().enumerate() {
         let slice = engine.run_slice(run_index as u32);
-        let first_char = run.range.char_range.start;
-        let script =
-            (scripts.iter().find(|(r, _)| r.contains(&first_char))).map_or(*b"Zyyy", |(_, s)| *s);
-        let mut clusters = Vec::new();
+        let rtl = run.bidi_level.to_u8() % 2 == 1;
         // Rounding remainder carried between glyphs, as Godot keeps it.
         let mut remainder = 0.0;
         for ci in slice.shaped_clusters_range() {
             let cluster = engine.shaped_clusters()[ci as usize];
-            let range = cluster.chars_range();
+            let arange = cluster.chars_range();
+            let range = map[arange.start as usize]..map[arange.end as usize];
+            if range.is_empty() {
+                continue; // only isolates
+            }
             let choice = &choices[cluster.style_index as usize];
             let span = &spans[choice.span as usize];
             let glyph = |font, id, advance, offset| Glyph {
@@ -436,44 +682,46 @@ fn convert(
                 span: choice.span,
                 font,
                 id,
+                size: choice.size,
                 advance,
                 offset,
                 count: 0,
+                repeat: 1,
                 flags: GlyphFlags::default(),
             };
             let mut glyphs = Vec::new();
             match (choice.kind, &span.kind) {
-                (Kind::Object, SpanKind::Object { size }) => {
+                (Kind::Object, SpanKind::Object { size, .. }) => {
                     // One glyph for the whole object, emitted with its first cluster.
                     if range.start == span.chars.start {
                         glyphs.push(Glyph {
                             cluster: span.chars.clone(),
-                            count: 1,
+                            size: 0.0,
                             flags: GlyphFlags::VALID | GlyphFlags::EMBEDDED_OBJECT,
                             ..glyph(None, 0, size[0], [0.0; 2])
                         });
                     }
                 }
                 (Kind::Missing, _) => {
-                    for &c in &chars[range.start as usize..range.end as usize] {
-                        let advance = if ignorable(c) {
-                            0.0
-                        } else {
-                            hex_box_size(choice.size, c as u32)[0]
-                        };
+                    for &c in &achars[arange.start as usize..arange.end as usize] {
+                        let [w, h] = hex_box_size(choice.size, c as u32);
+                        let advance = if ignorable(c) { 0.0 } else { w };
                         glyphs.push(glyph(None, c as u32, advance, [0.0; 2]));
+                        for e in &mut data.extents[range.start as usize..range.end as usize] {
+                            *e = [e[0].max(h * 0.85), e[1].max(h * 0.15)];
+                        }
                     }
                 }
                 (Kind::Bitmap(font), _) => {
                     let bitmap = db.bitmap(font).unwrap();
                     let scale = choice.size / bitmap.size as f32;
-                    for i in range.start as usize..range.end as usize {
-                        let code = chars[i] as u32;
+                    for i in arange.start as usize..arange.end as usize {
+                        let code = achars[i] as u32;
                         let Some(g) = bitmap.glyphs.get(&code) else {
                             glyphs.push(glyph(Some(font), 0, 0.0, [0.0; 2]));
                             continue;
                         };
-                        let next = chars.get(i + 1).map(|&c| c as u32);
+                        let next = achars.get(i + 1).map(|&c| c as u32);
                         let kern = next.and_then(|n| bitmap.kerning.get(&(code, n))).copied();
                         let advance = (g.advance + kern.unwrap_or(0.0)) * scale;
                         glyphs.push(glyph(Some(font), code, advance, [0.0; 2]));
@@ -491,85 +739,41 @@ fn convert(
                 (Kind::Object, SpanKind::Text(_)) => unreachable!("objects come from object spans"),
             }
             if let Kind::Sfnt(font) | Kind::Bitmap(font) = choice.kind {
-                let first = chars[range.start as usize];
+                let first = data.text[range.start as usize];
                 if first == '\t' || first.is_whitespace() {
                     remainder = 0.0;
                 }
                 apply_font(db, font, choice.size, &mut glyphs, &mut remainder);
+                let e = *extents_of[cluster.style_index as usize].get_or_insert_with(|| {
+                    let m = db.face_metrics(font, choice.size);
+                    let spacing = db.settings(font).spacing;
+                    [m.ascent + spacing.top, m.descent + spacing.bottom]
+                });
+                data.extents[range.start as usize..range.end as usize].fill(e);
             }
-            if !glyphs.is_empty() {
-                clusters.push(glyphs);
+            if glyphs.is_empty() {
+                continue;
             }
-        }
-        if clusters.is_empty() {
-            continue;
-        }
-        let run = Run {
-            glyphs: 0..0,
-            chars: first_char as u32..run.range.char_range.end as u32,
-            level: run.bidi_level.to_u8(),
-            script,
-        };
-        runs.push((run, clusters));
-    }
-
-    apply_spacing(db, chars, &mut runs);
-
-    // Line extents from every face used (with its top / bottom spacing) and every hex box.
-    let mut seen: Vec<(FontId, u32)> = Vec::new();
-    for g in runs.iter().flat_map(|(_, cl)| cl.iter().flatten()) {
-        let SpanKind::Text(style) = &spans[g.span as usize].kind else {
-            continue;
-        };
-        let (ascent, descent) = match g.font {
-            Some(f) if seen.contains(&(f, g.span)) => continue,
-            Some(f) => {
-                seen.push((f, g.span));
-                let m = db.face_metrics(f, style.size);
-                let spacing = db.settings(f).spacing;
-                (m.ascent + spacing.top, m.descent + spacing.bottom)
-            }
-            None => {
-                let h = hex_box_size(style.size, g.id)[1];
-                (h * 0.85, h * 0.15)
-            }
-        };
-        out.ascent = out.ascent.max(ascent);
-        out.descent = out.descent.max(descent);
-    }
-
-    let levels: Vec<u8> = runs.iter().map(|(r, _)| r.level).collect();
-    let mut runs: Vec<_> = runs.into_iter().map(Some).collect();
-    for index in visual_order(&levels) {
-        let (mut run, mut clusters) = runs[index].take().unwrap();
-        let rtl = run.level % 2 == 1;
-        if rtl {
-            clusters.reverse();
-        }
-        let start = out.glyphs.len() as u32;
-        for mut cluster in clusters {
             if rtl {
-                cluster.reverse();
+                glyphs.reverse();
             }
-            if !cluster[0].flags.contains(GlyphFlags::EMBEDDED_OBJECT) {
-                cluster[0].count = cluster.len() as u16;
+            if !glyphs[0].flags.contains(GlyphFlags::EMBEDDED_OBJECT) {
+                glyphs[0].count = glyphs.len() as u16;
                 if rtl {
-                    cluster[0].flags |= GlyphFlags::RTL;
+                    glyphs[0].flags |= GlyphFlags::RTL;
                 }
-                let text =
-                    &chars[cluster[0].cluster.start as usize..cluster[0].cluster.end as usize];
+                let text = &data.text[range.start as usize..range.end as usize];
                 let blank = text.iter().all(|&c| ignorable(c) || c.is_whitespace());
-                if cluster[0].font.is_some() && (blank || cluster.iter().all(|g| g.id != 0)) {
-                    cluster[0].flags |= GlyphFlags::VALID;
+                if glyphs[0].font.is_some() && (blank || glyphs.iter().all(|g| g.id != 0)) {
+                    glyphs[0].flags |= GlyphFlags::VALID;
                 }
+            } else {
+                glyphs[0].count = 1;
             }
-            out.width += cluster.iter().map(|g| g.advance).sum::<f32>();
-            out.glyphs.extend(cluster);
+            groups.push(glyphs);
         }
-        run.glyphs = start..out.glyphs.len() as u32;
-        out.runs.push(run);
     }
-    out
+    groups
 }
 
 /// Embolden, whole-pixel rounding above the subpixel size and baseline offset, as Godot.
@@ -598,11 +802,8 @@ fn apply_font(db: &FontDb, font: FontId, size: f32, glyphs: &mut [Glyph], remain
 }
 
 /// Extra glyph and space spacing on every glyph but the paragraph's last with an advance.
-fn apply_spacing(db: &FontDb, chars: &[char], runs: &mut [(Run, Vec<Vec<Glyph>>)]) {
-    let mut glyphs: Vec<&mut Glyph> = runs
-        .iter_mut()
-        .flat_map(|(_, c)| c.iter_mut().flatten())
-        .collect();
+fn apply_spacing(db: &FontDb, chars: &[char], groups: &mut [Vec<Glyph>]) {
+    let mut glyphs: Vec<&mut Glyph> = groups.iter_mut().flatten().collect();
     if let Some(last) = glyphs.iter().rposition(|g| g.advance != 0.0) {
         glyphs.truncate(last);
     }
@@ -617,6 +818,313 @@ fn apply_spacing(db: &FontDb, chars: &[char], runs: &mut [(Run, Vec<Vec<Glyph>>)
         } else {
             g.advance += spacing.glyph;
         }
+    }
+}
+
+/// Bidi levels of the line `chars` after rule L1: trailing whitespace and isolates, and
+/// whitespace before tabs and paragraph separators, return to the paragraph level.
+fn line_levels(data: &TextData, chars: Range<u32>) -> Vec<u8> {
+    let class = CodePointMapData::<BidiClass>::new();
+    let para = data.rtl as u8;
+    let range = chars.start as usize..chars.end as usize;
+    let mut levels = data.levels[range.clone()].to_vec();
+    let mut trailing = true;
+    for i in range.rev() {
+        let c = class.get(data.text[i]);
+        if matches!(
+            c,
+            BidiClass::SegmentSeparator | BidiClass::ParagraphSeparator
+        ) {
+            levels[i - chars.start as usize] = para;
+            trailing = true;
+        } else if trailing
+            && matches!(
+                c,
+                BidiClass::WhiteSpace
+                    | BidiClass::LeftToRightIsolate
+                    | BidiClass::RightToLeftIsolate
+                    | BidiClass::FirstStrongIsolate
+                    | BidiClass::PopDirectionalIsolate
+                    | BidiClass::BoundaryNeutral
+            )
+        {
+            levels[i - chars.start as usize] = para;
+        } else {
+            trailing = false;
+        }
+    }
+    levels
+}
+
+/// Clusters of `chars` (logical order, glyphs of each in visual order) laid out in visual order.
+pub(crate) fn arrange(data: &TextData, groups: Vec<Vec<Glyph>>, chars: Range<u32>) -> Vec<Glyph> {
+    let levels = line_levels(data, chars.clone());
+    let level = |g: &[Glyph]| levels[(g[0].cluster.start - chars.start) as usize];
+    // Runs of clusters with one level, in logical order.
+    let mut runs: Vec<(u8, Vec<Vec<Glyph>>)> = Vec::new();
+    for group in groups {
+        let l = level(&group);
+        match runs.last_mut() {
+            Some((rl, run)) if *rl == l => run.push(group),
+            _ => runs.push((l, vec![group])),
+        }
+    }
+    let run_levels: Vec<u8> = runs.iter().map(|(l, _)| *l).collect();
+    let mut runs: Vec<_> = runs.into_iter().map(Some).collect();
+    let mut out = Vec::new();
+    for index in visual_order(&run_levels) {
+        let (level, mut groups) = runs[index].take().unwrap();
+        if level % 2 == 1 {
+            groups.reverse();
+        }
+        out.extend(groups.into_iter().flatten());
+    }
+    out
+}
+
+/// Width, extents, object placement and runs of visual-order glyphs covering `chars`.
+pub(crate) fn finish(glyphs: Vec<Glyph>, data: Arc<TextData>, chars: Range<u32>) -> ShapedText {
+    let mut out = ShapedText {
+        width: glyphs.iter().map(Glyph::width).sum(),
+        chars: chars.clone(),
+        rtl: data.rtl,
+        ..Default::default()
+    };
+    for e in &data.extents[chars.start as usize..chars.end as usize] {
+        out.ascent = out.ascent.max(e[0]);
+        out.descent = out.descent.max(e[1]);
+    }
+    let (ascent, descent) = (out.ascent, out.descent);
+    out.glyphs = glyphs;
+    for g in &mut out.glyphs {
+        if !g.flags.contains(GlyphFlags::EMBEDDED_OBJECT) {
+            continue;
+        }
+        let Some(Span {
+            kind: SpanKind::Object { size, align },
+            ..
+        }) = data.spans.get(g.span as usize)
+        else {
+            continue;
+        };
+        let line = match align.line {
+            VAlign::Top => -ascent,
+            VAlign::Center => (-ascent + descent) / 2.0,
+            VAlign::Baseline => 0.0,
+            VAlign::Bottom => descent,
+        };
+        let top = line
+            - match align.object {
+                VAlign::Top => 0.0,
+                VAlign::Center => size[1] / 2.0,
+                VAlign::Baseline => align.baseline,
+                VAlign::Bottom => size[1],
+            };
+        g.offset[1] = top;
+        out.ascent = out.ascent.max(-top);
+        out.descent = out.descent.max(top + size[1]);
+    }
+    // Runs: clusters in visual order with one level, script and font.
+    let mut start = 0;
+    for i in 1..=out.glyphs.len() {
+        let key = |g: &Glyph| {
+            let c = g.cluster.start as usize;
+            (
+                data.levels.get(c).copied(),
+                data.scripts.get(c).copied(),
+                g.font,
+            )
+        };
+        let split = i == out.glyphs.len()
+            || (out.glyphs[i].count > 0 && key(&out.glyphs[i]) != key(&out.glyphs[start]));
+        if split {
+            let run = &out.glyphs[start..i];
+            let first = run.iter().map(|g| g.cluster.start).min().unwrap_or(0);
+            let last = run.iter().map(|g| g.cluster.end).max().unwrap_or(0);
+            let c = run[0].cluster.start as usize;
+            out.runs.push(Run {
+                glyphs: start as u32..i as u32,
+                chars: first..last,
+                level: data.levels.get(c).copied().unwrap_or(0),
+                script: data.scripts.get(c).copied().unwrap_or(*b"Zyyy"),
+            });
+            start = i;
+        }
+    }
+    out.data = data;
+    out
+}
+
+/// Break and character-class flags, and a zero-width virtual break glyph after every break
+/// opportunity that is not a space (Thai and CJK words, after punctuation).
+fn mark_breaks(glyphs: &mut Vec<Glyph>, text: &[char], soft: &[bool]) {
+    let len = text.len();
+    let breaks = |end: usize| -> Option<bool> {
+        let before = text[end - 1];
+        let hard = is_linebreak(before) && !(before == '\r' && text.get(end) == Some(&'\n'));
+        (hard || soft[end] || end == len).then_some(hard)
+    };
+    let mut out = Vec::with_capacity(glyphs.len());
+    let mut i = 0;
+    while i < glyphs.len() {
+        let count = (glyphs[i].count as usize).max(1);
+        let mut group: Vec<Glyph> = glyphs[i..(i + count).min(glyphs.len())].to_vec();
+        i += group.len();
+        if glyphs[i - group.len()].count == 0 {
+            out.extend(group);
+            continue;
+        }
+        let g = &mut group[0];
+        let c = text[g.cluster.start as usize];
+        if c == OBJECT {
+            out.extend(group);
+            continue;
+        }
+        if c == '\t' || c == '\u{b}' {
+            g.flags |= GlyphFlags::TAB;
+        }
+        if c == SOFT_HYPHEN {
+            g.flags |= GlyphFlags::SOFT_HYPHEN;
+        }
+        if is_whitespace(c) {
+            g.flags |= GlyphFlags::SPACE;
+        }
+        let punct = is_punct(c) && c != '_';
+        if punct {
+            g.flags |= GlyphFlags::PUNCTUATION;
+        }
+        if c == '_' {
+            g.flags |= GlyphFlags::UNDERSCORE;
+        }
+        let end = g.cluster.end as usize;
+        match breaks(end) {
+            Some(true) if is_linebreak(c) => g.flags |= GlyphFlags::BREAK_HARD,
+            Some(_) if is_whitespace(c) || c == SOFT_HYPHEN => g.flags |= GlyphFlags::BREAK_SOFT,
+            Some(_) if end != len => {
+                let rtl = g.flags.contains(GlyphFlags::RTL);
+                let mut flags = GlyphFlags::BREAK_SOFT | GlyphFlags::VIRTUAL | GlyphFlags::SPACE;
+                if punct {
+                    // Not stretched by justification.
+                    flags |= GlyphFlags::PUNCTUATION;
+                }
+                if rtl {
+                    flags |= GlyphFlags::RTL;
+                }
+                let virt = virtual_glyph(g, flags);
+                if rtl {
+                    group.insert(0, virt);
+                } else {
+                    group.push(virt);
+                }
+            }
+            _ => {}
+        }
+        out.extend(group);
+    }
+    *glyphs = out;
+}
+
+/// A zero-width glyph of `host`'s cluster.
+fn virtual_glyph(host: &Glyph, flags: GlyphFlags) -> Glyph {
+    Glyph {
+        cluster: host.cluster.clone(),
+        span: host.span,
+        font: host.font,
+        id: 0,
+        size: host.size,
+        advance: 0.0,
+        offset: [0.0; 2],
+        count: 1,
+        repeat: 1,
+        flags,
+    }
+}
+
+/// Elongation flags on tatweels, an unused tatweel (repeat 0) at the kashida point of every
+/// Arabic word and a zero-width space after words that do not end at one, for justification.
+fn add_justification_points(db: &FontDb, glyphs: &mut Vec<Glyph>, text: &[char]) {
+    let len = text.len();
+    // Per position: Some(true) a kashida point, Some(false) a word end.
+    let mut stops: Vec<Option<bool>> = vec![None; len + 1];
+    let mut limit = 0;
+    for (pos, word) in word_boundaries(&text.iter().collect::<String>()) {
+        if word {
+            stops[pos as usize] = Some(false);
+            if let Some(k) = kashida_position(text, limit, pos as usize) {
+                stops[k] = Some(true);
+            }
+            limit = pos as usize;
+        }
+    }
+    let mut i = 0;
+    while i < glyphs.len() {
+        let g = &glyphs[i];
+        if g.count == 0 {
+            i += 1;
+            continue;
+        }
+        let start = g.cluster.start as usize;
+        let c = text[start];
+        if c == TATWEEL && g.cluster.len() == 1 {
+            glyphs[i].flags |= GlyphFlags::ELONGATION;
+        }
+        let g = &glyphs[i];
+        let count = g.count as usize;
+        match stops[start] {
+            _ if c == OBJECT || c == SOFT_HYPHEN => {}
+            Some(true) => {
+                if let Some(font) = g.font
+                    && c != TATWEEL
+                    && g.flags.contains(GlyphFlags::VALID)
+                {
+                    let id = db.glyph_index(font, TATWEEL);
+                    if id != 0 {
+                        let mut tatweel = virtual_glyph(
+                            g,
+                            GlyphFlags::RTL
+                                | GlyphFlags::VALID
+                                | GlyphFlags::ELONGATION
+                                | GlyphFlags::VIRTUAL,
+                        );
+                        tatweel.id = id;
+                        tatweel.advance = single_advance(db, font, id, g.size);
+                        tatweel.offset[1] = g.offset[1];
+                        tatweel.repeat = 0;
+                        glyphs.insert(i, tatweel);
+                        i += 1;
+                    }
+                }
+            }
+            Some(false)
+                if !g.flags.any(GlyphFlags::SPACE | GlyphFlags::PUNCTUATION)
+                    && g.cluster.end as usize != len =>
+            {
+                let rtl = g.flags.contains(GlyphFlags::RTL);
+                let after_space = |j: usize| {
+                    glyphs[j]
+                        .flags
+                        .contains(GlyphFlags::SPACE | GlyphFlags::BREAK_SOFT)
+                };
+                let skip = if rtl {
+                    i + count < glyphs.len() - 1 && after_space(i + count)
+                } else {
+                    i > 0 && after_space(i - 1)
+                };
+                if !skip {
+                    let mut flags = GlyphFlags::SPACE | GlyphFlags::VIRTUAL;
+                    if rtl {
+                        flags |= GlyphFlags::RTL;
+                        glyphs.insert(i, virtual_glyph(g, flags));
+                    } else {
+                        let virt = virtual_glyph(g, flags);
+                        glyphs.insert(i + count, virt);
+                    }
+                    i += count;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
     }
 }
 

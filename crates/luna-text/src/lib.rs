@@ -2,12 +2,15 @@
 
 mod bmfont;
 mod fonts;
+mod line;
 mod shape;
 mod unicode;
 
 pub use bmfont::{BitmapFont, BitmapGlyph};
 pub use fonts::{FontDb, FontError, FontId, FontInfo, FontMetrics, FontSettings, Spacing};
-pub use shape::{Glyph, GlyphFlags, Paragraph, Run, ShapedText, TextStyle};
+pub use shape::{
+    Direction, Glyph, GlyphFlags, InlineAlign, Paragraph, Run, ShapedText, TextStyle, VAlign,
+};
 pub use unicode::{
     character_breaks, is_valid_identifier, is_valid_letter, strip_diacritics, word_breaks,
 };

@@ -62,9 +62,11 @@ fn characters_no_font_has_become_hex_boxes() {
     let mut p = Paragraph::new();
     p.add_text("\u{4416}\u{e9}", TextStyle::new(hebrew, 30.0));
     let shaped = p.shape(&db);
+    // The ideograph is followed by a virtual break glyph.
     let boxes: Vec<_> = shaped
         .glyphs
         .iter()
+        .filter(|g| !g.flags.contains(GlyphFlags::VIRTUAL))
         .map(|g| (g.font, g.id, g.advance))
         .collect();
     // Box width (4 + 3w + (w - 1) + 1) × round(size / 15), w = 2 columns for 4 digits, 1 for 2.

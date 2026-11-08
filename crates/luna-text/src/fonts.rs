@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fontique::Blob;
 
@@ -114,6 +114,8 @@ pub(crate) struct Face {
     pub(crate) settings: FontSettings,
     fallbacks: Vec<FontId>,
     revision: u64,
+    /// Character → glyph pairs sorted by character, read from the cmap on first use.
+    charmap: OnceLock<Vec<(u32, u32)>>,
 }
 
 impl Face {
@@ -124,6 +126,7 @@ impl Face {
             settings: FontSettings::default(),
             fallbacks: Vec::new(),
             revision: 0,
+            charmap: OnceLock::new(),
         }
     }
 }
@@ -183,6 +186,7 @@ impl FontDb {
         let base = self.face(base);
         let mut face = Face::new(base.source.clone(), base.info.clone());
         face.settings = base.settings.clone();
+        face.charmap = base.charmap.clone();
         self.push(face)
     }
 
@@ -270,11 +274,22 @@ impl FontDb {
 
     /// Glyph for `ch` in this face alone (no fallbacks); 0 when missing.
     pub fn glyph_index(&self, id: FontId, ch: char) -> u32 {
-        match &self.face(id).source {
-            Source::Sfnt { blob, index } => FontRef::from_index(blob.as_ref(), *index)
-                .ok()
-                .and_then(|f| f.charmap().map(ch))
-                .map_or(0, |g| g.to_u32()),
+        let face = self.face(id);
+        match &face.source {
+            Source::Sfnt { blob, index } => {
+                let map = face.charmap.get_or_init(|| {
+                    let Ok(font) = FontRef::from_index(blob.as_ref(), *index) else {
+                        return Vec::new();
+                    };
+                    let mut map: Vec<_> = (font.charmap().mappings())
+                        .map(|(c, g)| (c, g.to_u32()))
+                        .collect();
+                    map.sort_unstable();
+                    map
+                });
+                map.binary_search_by_key(&(ch as u32), |&(c, _)| c)
+                    .map_or(0, |i| map[i].1)
+            }
             Source::Bitmap(b) => {
                 if b.glyphs.contains_key(&(ch as u32)) {
                     ch as u32
@@ -282,6 +297,29 @@ impl FontDb {
                     0
                 }
             }
+        }
+    }
+
+    /// Horizontal advance of glyph `glyph` at `size` pixels, at the face's variation coordinates.
+    pub(crate) fn glyph_advance(&self, id: FontId, glyph: u32, size: f32) -> f32 {
+        let face = self.face(id);
+        match &face.source {
+            Source::Sfnt { blob, index } => {
+                let Ok(font) = FontRef::from_index(blob.as_ref(), *index) else {
+                    return 0.0;
+                };
+                let coords = face.settings.variations.iter();
+                let location = font
+                    .axes()
+                    .location(coords.map(|(tag, v)| (skrifa::Tag::new(tag), *v)));
+                font.glyph_metrics(skrifa::instance::Size::new(size), &location)
+                    .advance_width(skrifa::GlyphId::new(glyph))
+                    .unwrap_or(0.0)
+            }
+            Source::Bitmap(b) => b
+                .glyphs
+                .get(&glyph)
+                .map_or(0.0, |g| g.advance * size / b.size as f32),
         }
     }
 
