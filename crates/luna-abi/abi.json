@@ -1,7 +1,7 @@
 {
   "abi": {
     "major": 2,
-    "minor": 3
+    "minor": 4
   },
   "status": [
     {
@@ -3734,6 +3734,149 @@
         {
           "name": "remap",
           "type": "bool"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "provide_api",
+      "surfaces": [
+        "host"
+      ],
+      "since": 4,
+      "thread": "load",
+      "params": [
+        {
+          "name": "ctx",
+          "type": "uint64_t"
+        },
+        {
+          "name": "json",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "len",
+          "type": "uint32_t"
+        },
+        {
+          "name": "api",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Provides the API table described by `json` (`{api: {name, minor}, functions: [{name, since, thread, input, output}]}`, `input` and `output` layout descriptors; an entry's index is its id); the host calls `luna_module_api_call(api, entry, ..)` for its entries. `INVALID` for a bad description, `CONFLICT` if an enabled module already provides the name."
+    },
+    {
+      "name": "use_api",
+      "surfaces": [
+        "host"
+      ],
+      "since": 4,
+      "thread": "load",
+      "params": [
+        {
+          "name": "ctx",
+          "type": "uint64_t"
+        },
+        {
+          "name": "name",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "len",
+          "type": "uint32_t"
+        },
+        {
+          "name": "minor",
+          "type": "uint32_t"
+        },
+        {
+          "name": "out_api",
+          "type": "uint32_t*"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "A handle to the enabled provider of API table `name` at `minor` or later, for `api_call`; the provider becomes a dependency, so the module is suspended while it is disabled. `NOT_FOUND` if no enabled module provides it."
+    },
+    {
+      "name": "api_call",
+      "surfaces": [
+        "host"
+      ],
+      "since": 4,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "api",
+          "type": "uint32_t"
+        },
+        {
+          "name": "entry",
+          "type": "uint32_t"
+        },
+        {
+          "name": "input",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "input_len",
+          "type": "uint32_t"
+        },
+        {
+          "name": "output",
+          "type": "uint8_t*"
+        },
+        {
+          "name": "output_cap",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Calls entry `entry` of the API table behind handle `api`: `input_len` must be the entry's input size and `output_cap` at least its output size, else `INVALID`; the output is written to the first bytes of `output`. Inside `run_chunk` only `chunk` and `any` entries (an `exclusive` entry is `WRONG_PHASE`); in `invoke` any entry. Returns the provider's status; `NOT_FOUND` for an unknown handle or entry."
+    },
+    {
+      "name": "luna_api_call",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 4,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "api",
+          "type": "const char*"
+        },
+        {
+          "name": "api_len",
+          "type": "size_t"
+        },
+        {
+          "name": "entry",
+          "type": "uint32_t"
+        },
+        {
+          "name": "input",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "input_len",
+          "type": "size_t"
+        },
+        {
+          "name": "output",
+          "type": "uint8_t*"
+        },
+        {
+          "name": "output_cap",
+          "type": "size_t"
         }
       ],
       "result": "LunaStatus"

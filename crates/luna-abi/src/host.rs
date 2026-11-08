@@ -65,6 +65,12 @@ pub struct LunaHostV2 {
     pub find_singleton: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_entity: *mut u64) -> i32,
     /// Thread class `chunk`. Inside `run_chunk`: marks `row` of the chunk written in every `write_marked` term of the system's query; only marked rows get a new changed tick and a change-log entry. `INVALID` for a row outside the chunk; does nothing for a query without `write_marked` terms.
     pub mark_changed: unsafe extern "C" fn(run: u64, row: u32) -> i32,
+    /// Thread class `load`. Provides the API table described by `json` (`{api: {name, minor}, functions: [{name, since, thread, input, output}]}`, `input` and `output` layout descriptors; an entry's index is its id); the host calls `luna_module_api_call(api, entry, ..)` for its entries. `INVALID` for a bad description, `CONFLICT` if an enabled module already provides the name.
+    pub provide_api: unsafe extern "C" fn(ctx: u64, json: *const u8, len: u32, api: u32) -> i32,
+    /// Thread class `load`. A handle to the enabled provider of API table `name` at `minor` or later, for `api_call`; the provider becomes a dependency, so the module is suspended while it is disabled. `NOT_FOUND` if no enabled module provides it.
+    pub use_api: unsafe extern "C" fn(ctx: u64, name: *const u8, len: u32, minor: u32, out_api: *mut u32) -> i32,
+    /// Thread class `chunk`. Calls entry `entry` of the API table behind handle `api`: `input_len` must be the entry's input size and `output_cap` at least its output size, else `INVALID`; the output is written to the first bytes of `output`. Inside `run_chunk` only `chunk` and `any` entries (an `exclusive` entry is `WRONG_PHASE`); in `invoke` any entry. Returns the provider's status; `NOT_FOUND` for an unknown handle or entry.
+    pub api_call: unsafe extern "C" fn(run: u64, api: u32, entry: u32, input: *const u8, input_len: u32, output: *mut u8, output_cap: u32) -> i32,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -100,5 +106,8 @@ pub(crate) mod imports {
         pub fn read_events(run: u64, channel: u32, since: u64, dst: *mut u8, cap: u32, out_next: *mut u64) -> i32;
         pub fn find_singleton(run: u64, name: *const u8, len: u32, out_entity: *mut u64) -> i32;
         pub fn mark_changed(run: u64, row: u32) -> i32;
+        pub fn provide_api(ctx: u64, json: *const u8, len: u32, api: u32) -> i32;
+        pub fn use_api(ctx: u64, name: *const u8, len: u32, minor: u32, out_api: *mut u32) -> i32;
+        pub fn api_call(run: u64, api: u32, entry: u32, input: *const u8, input_len: u32, output: *mut u8, output_cap: u32) -> i32;
     }
 }
