@@ -174,7 +174,7 @@
 - [ ] U3b 离屏 UI：clip_children、渲染目标、世界空间面板、线性 HDR 根 — #80
 - [ ] U40 无障碍基础（原生 AccessKit，网页 aria-live），各控件工单交付各自角色 — #78
 - [ ] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示 — #79
-- [ ] U13 静态显示控件（Panel、ColorRect、ReferenceRect、分隔线、NinePatchRect、TextureRect） — #82
+- [x] U13 静态显示控件（Panel、ColorRect、ReferenceRect、分隔线、NinePatchRect、TextureRect） — #82
 - [ ] U14 Label — #83
 - [ ] U16 数值控件（Range、Slider、ScrollBar、ProgressBar、TextureProgressBar） — #85
 - [ ] U17 基础容器（Margin、PanelContainer、AspectRatio、Grid、Flow） — #86
