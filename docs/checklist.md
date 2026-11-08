@@ -149,7 +149,54 @@
 ### C16 UI（R10，地图 #59）
 - [x] 调研：Godot 4.7 UI 完整清单（119 个类，切片 U0–U40）— #60
 - [x] 调研：自渲染 UI 的架构 — #61
-- [ ] 设计文档与实施切片（调研完成后按清单拆分，逐项列在这里）
+- [x] 设计：`docs/design/ui.md`，ADR 0004–0009；实施工单如下（工单号待建）
+- [~] U0 平台服务：剪贴板、IME 与网页文本桥、光标、虚拟键盘、手柄、输入动作与 `ui_*` 表 — #62
+- [ ] U2a ECS 的 Blob 与事件通道（host 函数、C 接口、`ecs.events`）
+- [ ] U3a RHI 混合模式与纹理拷贝；帧输出改为编码的 `Rgba8Unorm`
+- [ ] U1 `luna-ui` crate、UI 树与矩形模型（锚点、偏移、grow、最小/最大尺寸、RTL）
+- [ ] U6 文本 I：`luna-text`、字体加载与回退、整形
+- [ ] U2 布局两遍（按层并行、增量）与 UI 事件模型（两级、程序化规则、重入规则）
+- [ ] U3 UI 图元池、绘制顺序与批次、`ui` 渲染 pass（portable 与 bindless）
+- [ ] U7 文本 II：BiDi、分段、断行、两端对齐（含 kashida）、省略号、光标与命中测试
+- [ ] U8a 文本 III-a：字形光栅化（灰度、LCD、彩色、MSDF、描边）与 CPU 图集
+- [ ] U4 StyleBox：空、线、纹理九宫格、Flat（圆角、边框、阴影、倾斜、抗锯齿）
+- [ ] U8b UI 中的文本：布局测量、字形图元与 GPU 图集、翻译与语言方向
+- [ ] U3c UI 材质（自定义 WGSL 片段程序）
+- [ ] U5 主题级联与默认主题（全部取值、98 个图标、Open Sans）
+- [ ] U9 指针路由与悬停（命中测试、捕获、STOP/PASS/IGNORE、光标形状）
+- [ ] U10 焦点、键盘/手柄导航、输入阶段顺序、快捷键
+- [ ] U11 拖放服务
+- [ ] U3b 离屏 UI：clip_children、渲染目标、世界空间面板、线性 HDR 根
+- [ ] U40 无障碍基础（原生 AccessKit，网页 aria-live），各控件工单交付各自角色
+- [ ] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示
+- [ ] U13 静态显示控件（Panel、ColorRect、ReferenceRect、分隔线、NinePatchRect、TextureRect）
+- [ ] U14 Label
+- [ ] U16 数值控件（Range、Slider、ScrollBar、ProgressBar、TextureProgressBar）
+- [ ] U17 基础容器（Margin、PanelContainer、AspectRatio、Grid、Flow）
+- [ ] U26 输入解释器（VirtualJoystick、ViewPanner）
+- [ ] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup）
+- [ ] U18 ScrollContainer
+- [ ] U19 SplitContainer
+- [ ] U20 FoldableContainer 与 FoldableGroup
+- [ ] U21 LineEdit 与 SpinBox
+- [ ] U25 ItemList
+- [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码器不在本地图内）
+- [ ] U32 RichTextLabel I：文档、BBCode、排版
+- [ ] U36 GraphEdit I：画布、节点、端口
+- [ ] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar）
+- [ ] U23 对话框（AcceptDialog、ConfirmationDialog）
+- [ ] U24 TabBar 与 TabContainer
+- [ ] U28 TextEdit I：缓冲、撤销、多光标
+- [ ] U33 RichTextLabel II：图片、表格、特效、交互
+- [ ] U34 Tree I：模型、视图、选择
+- [ ] U37 GraphEdit II：连线、选择、框架
+- [ ] U38 ColorPicker 与 ColorPickerButton
+- [ ] U41 UI 演示、性能基准与浏览器冒烟测试
+- [ ] U29 TextEdit II：输入、视口、绘制
+- [ ] U35 Tree II：编辑与拖放
+- [ ] U39 FileDialog
+- [ ] U30 CodeEdit I
+- [ ] U31 CodeEdit II
 
 ## D. 遗留缺口
 
@@ -176,6 +223,8 @@
 明确不做：
 - [-] 软件光栅化（64 位原子）。设计上是可选层级，"never required"，见 `docs/design/virtual-geometry-runtime.md`。
 - [-] 虚拟几何体流式加载。v1 全部常驻，资产格式保留了以后做流式的可能，同上文档。
+- [-] 原生操作系统子窗口与 NativeMenu 全局菜单。UI 的所有窗口都嵌入引擎画面：平台层只有一个窗口，浏览器没有子窗口，Godot 默认也嵌入，见 `docs/design/ui.md` §6。
+- [-] SVG-in-OpenType 字形、Graphite 整形、竖排文本、AccessKit 网页适配器（镜像 DOM）、视频解码与音频、SubViewport 内渲染 3D 场景（需要渲染器多视图）。不在 UI 地图范围内，见 `docs/design/ui.md` 末节。
 
 ## E. 最终验收
 

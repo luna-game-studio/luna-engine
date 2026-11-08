@@ -124,7 +124,7 @@ Each family's ticket fixes the field list from the INV coverage block of its cla
 
 | Component | Holds | Families |
 |---|---|---|
-| `UiPressable` | `action_mode`, `button_mask`, `toggle_mode`, `pressed`, `disabled`, `keep_pressed_outside`, `group: entity`; blob `shortcut` refs | every button, tab-like and menu item behaviour (one press state machine) |
+| `UiPressable` | `action_mode`, `button_mask`, `toggle_mode`, `pressed`, `disabled`, `keep_pressed_outside`, `group: entity`, `shortcut: entity`, `shortcut_feedback`, `shortcut_in_tooltip` | every button, tab-like and menu item behaviour (one press state machine) |
 | `UiButton` | `flat`, `align`, `icon_align`, `v_icon_align`, `expand_icon`, `clip_text`, `overrun`, `autowrap`, `icon: entity`; blob `text` | Button, MenuButton, OptionButton, ColorPickerButton |
 | `UiCheck` | `style: u8` (box, radio, switch) | CheckBox, CheckButton |
 | `UiLink`, `UiTextureButton` | link underline mode, blob `uri`; six textures, click mask, stretch | LinkButton, TextureButton |

@@ -4,7 +4,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 
 ## Start here
 
-- [Requirements](requirements.md): what the engine must do (R1–R9).
+- [Requirements](requirements.md): what the engine must do (R1–R10).
 - [Checklist](checklist.md): every requirement and Jolt capability with its status, open gaps and their owning tickets, and the final acceptance checks.
 - [Architecture](design/architecture.md): layers, crates and what can be hot-plugged.
 - [Glossary](../GLOSSARY.md): the project's vocabulary.
@@ -25,12 +25,19 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 | MCP capability layer and doc query | [design/mcp.md](design/mcp.md) | `luna-mcp`, `luna-agent-link` |
 | C API and scripting readiness | [design/c-api.md](design/c-api.md) | `luna-capi` |
 | Physics (Jolt-modeled rigid bodies, ECS module) | [design/physics.md](design/physics.md) | `luna-physics`, `luna-physics-hair`, `luna-physics-module` |
+| Self-rendered UI (Godot 4.7 feature set), text | [design/ui.md](design/ui.md) | `luna-ui`, `luna-text` |
 
 ## Decisions (ADRs)
 
 - [0001](adr/0001-hot-modules-speak-a-json-and-integers-c-abi.md) Hot modules speak a C ABI of integers, byte ranges and JSON, and keep no state of their own.
 - [0002](adr/0002-rhi-handles-and-recorded-command-lists.md) The RHI uses handles and recorded command lists.
 - [0003](adr/0003-agents-reach-the-engine-through-four-static-mcp-tools.md) Agents reach the engine through four static MCP tools.
+- [0004](adr/0004-widgets-are-component-bundles-without-a-class-hierarchy.md) Widgets are bundles of POD components, not a class hierarchy.
+- [0005](adr/0005-events-are-records-in-world-event-channels.md) Events are records in World event channels, not callbacks.
+- [0006](adr/0006-variable-size-data-are-blobs-owned-by-entities.md) Variable-size data are blobs owned by entities.
+- [0007](adr/0007-text-stack-is-parley-behind-luna-text.md) Text is parley and the fontations crates behind luna's own glyph model.
+- [0008](adr/0008-ui-blends-in-srgb-encoded-space.md) UI blends in sRGB-encoded space on an encoded frame output.
+- [0009](adr/0009-ui-layout-is-luna-arrangers-not-taffy.md) UI layout is luna's own placement and arrangers.
 
 ## Research notes
 
@@ -45,4 +52,4 @@ Run the bridge with `cargo run -p luna-mcp`. It exposes four tools:
 3. `luna_invoke`: run a capability on the running engine.
 4. `luna_read_doc`: read a section of these documents.
 
-Capability ids are `<area>.<verb>` or `<area>.<group>.<verb>` (`physics.constraint.create`): `ecs.*`, `module.*`, `render.*`, `physics.*`, `platform.*`, `agent_link.*`, plus whatever hot modules add.
+Capability ids are `<area>.<verb>` or `<area>.<group>.<verb>` (`physics.constraint.create`): `ecs.*`, `module.*`, `render.*`, `physics.*`, `platform.*`, `agent_link.*`, `ui.*` (planned, `design/ui.md`), plus whatever hot modules add.
