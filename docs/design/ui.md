@@ -1,0 +1,705 @@
+# UI: self-rendered UI (`luna-ui`, `luna-text`)
+
+Resolves the map ticket "UI design" (map #59). Evidence: `docs/research/self-rendered-ui.md` (architecture, crate survey; cited as RES §n) and `docs/research/godot-ui-inventory.md` (every Godot 4.7 UI capability, event, styleable part, algorithm and test oracle; cited as INV §n). Requirements R10.0–R10.4, R6, R7, R8.2. Decision records: ADR 0004–0009.
+
+Godot 4.7 is the feature and behaviour reference only (R10.1a). Where this document says "as Godot", the behaviour, defaults, event order and pixel arithmetic of the cited INV section are the specification and its Godot tests are the oracle; the structure (classes, signals, nodes, notifications) is not copied.
+
+## Decisions
+
+1. **Two new crates.** `luna-text` (fonts, shaping, paragraph layout, carets, editing buffer, rich-text document, glyph rasterization and CPU atlases; no ECS, no RHI) and `luna-ui` (the static engine module `luna.ui`). The `ui` render pass and its shader live in `luna-renderer`, which draws what `luna.ui` publishes in the `RenderUi` resource, as it does for strands and dynamic meshes.
+2. **A widget is an entity with POD components, one per capability.** A widget kind is a named bundle of components plus the systems keyed by those components. There is no class hierarchy; a Godot class becomes a spawn helper (ADR 0004).
+3. **Variable-size data are Blobs**: bytes an entity holds under a registered name (`text`, `tooltip`, `items`, `draw`), freed with the entity and tracked by change logs (ADR 0006). Shared resources (themes, style boxes, fonts, textures, shortcuts, button groups) are entities, referenced by `entity` fields.
+4. **Layout is luna's own**: per-node placement plus a closed set of arrangers, each a literal port of its Godot algorithm and rounding. Measure bottom-up and arrange top-down by depth level, parallel within a level, incremental from change logs, settled within the frame (ADR 0009).
+5. **Events are records in a World event channel** (generic, in `luna-ecs`; exposed by `luna-app`, the hot-module ABI, C and MCP). UI events go to channel `luna_ui::UiEvent` in a deterministic order, in two tiers (immediate, end-of-frame coalesced). No callbacks, no observers (ADR 0005).
+6. **One sequential routing system** consumes the platform's ordered input queue (U0) in Godot's stage order. Agents' synthetic input enters the same queue.
+7. **All windows are embedded** (popups, menus, dialogs, tooltips, sub-windows), on native and web. Native OS sub-windows are not supported.
+8. **Themes are data** with Godot's lookup cascade. Godot's default theme is reproduced value for value, with Godot's default font (Open Sans SemiBold) and its 98 icons.
+9. **Text**: parley 0.12 behind luna-text's own glyph-run model; skrifa outlines, hinting and COLR; zeno rasterization; etagere atlases; fdsm MSDF. luna-text adds what parley lacks (ellipsis, kashida, tab stops, visible characters, multi-caret editing, structured BiDi overrides) (ADR 0007).
+10. **Rendering**: a persistent pool of fixed 96-byte primitives drawn by one uber-shader with vertex pulling and per-instance clipping. Triangles are primitives too, so polygons never break a batch. One `Draw` per batch; batches break only on blend mode, custom material, target and (portable path) texture-slot overflow. CPU work and uploads follow changed widgets (R5.3 spirit).
+11. **Colour**: UI blends in sRGB-encoded space; the frame output becomes `Rgba8Unorm` holding encoded values (tonemap encodes in the shader). A root can opt into a linear `Rgba16Float` target (Godot's HDR 2D) (ADR 0008).
+12. **HiDPI**: layout in logical units; a root's scale = platform scale factor × content scale; glyphs, SDF edges and icons raster at physical size; positions snap to physical pixels.
+13. **Accessibility**: AccessKit natively (adapter in `luna-platform`, tree built by `luna.ui` from change logs while a reader is attached). Web: announcements through an `aria-live` region and the text bridge; no tree.
+14. **Agents and C**: `ui.*` capabilities in groups; agents find widgets by name, text, kind or role, drive them with synthetic input through normal routing and read the event log; `ui.screenshot` crops the frame to a widget. C gets `luna_ui_*` plus generic `luna_blob_*` and `luna_events_*`.
+15. **Testing**: every Godot `tests/scene/test_*.cpp` and `tests/servers/test_text_server.cpp` case covering a slice is ported as a Rust test through a headless `UiTestApp` that mirrors Godot's test harness; event order is asserted on the event log.
+
+## Deviations from the research note
+
+| RES recommended | This design | Why |
+|---|---|---|
+| Everything in one `luna-ui` crate | Text in its own crate `luna-text` | Text is the longest dependency chain (INV §16 notes); a separate crate lets U6–U8 run in parallel with UI-core tickets without file conflicts, its Godot oracles need no ECS, and it walls off parley's 0.x API churn behind luna's glyph model. Same split as `luna-physics` / `luna-physics-module`. |
+| World blob stores keyed by `u32` handles with generations | Blobs keyed by (entity, blob name) in `luna-ecs` | No handle to leak, dangle or reference-count; the blob dies with its entity; writes reuse the change-log machinery; one ABI serves every module, not only UI (ADR 0006). |
+| Event channel in `luna-app` | Storage in the `luna-ecs` World; `luna-app`, ABI, C and MCP expose it | Systems only see `&mut World`; parallel writers need the per-chunk `Commands` ordering that lives in `luna-ecs`. |
+| Controlled widgets (`UiControlled`) | Not in v1 | Godot parity needs only self-updating widgets. A game that wants to veto writes the state back after reading the event. Two semantics per event would double every widget test. |
+| `luna.ui` records its pass through the renderer's device | `luna.ui` owns the GPU buffers and atlases; `luna-renderer` records the `ui` pass from `RenderUi` | A module cannot add passes to another module's graph without a callback across modules (modules rule 3). Strands and dynamic meshes already work this way. |
+| Triangle-list primitive referencing a vertex range | Each triangle is one primitive | Keeps painter's order and one `Draw` per batch for polylines, polygons, arcs, graph connections and colour-picker meshes; Godot breaks a batch per polygon. |
+| Accessibility as the last slice (U40) | Foundation early; every widget ticket delivers its roles | Roles, names and actions are per widget; retrofitting 27 widget tickets later is a merge-conflict storm. |
+| Fonts: system fonts natively, fetched bundles on the web | Plus Open Sans SemiBold compiled in on every target | Godot's tests assume its default font; exact pixel expectations and deterministic tests need the same font everywhere. |
+| (not decided) root scale | Default root scale = platform scale factor | Godot defaults to no HiDPI scaling, which leaves UI tiny on DPR-2 screens and browsers. Tests set scale 1, so oracles are unaffected. |
+
+Everything else in RES §9 is accepted: parley/skrifa/zeno/etagere/fdsm, SDF instanced boxes, per-instance clipping, own layout instead of taffy, encoded-space blending, AccessKit, the platform text bridge, arboard/gilrs (in U0).
+
+## 1. Crates and modules
+
+| Crate | Role | Depends on | wasm32 |
+|---|---|---|---|
+| `luna-text` (new) | Font database and fallback, shaping and paragraph layout, luna glyph-run model, line breaking, justification, overrun, tab stops, carets / selection / hit testing, `TextBuffer` (multi-caret editing with undo), rich-text document and BBCode parser, glyph rasterization (gray, LCD, color, MSDF, outlines, synthetic bold/slant) into CPU atlas pages | parley 0.12 (+ parley_engine, fontique), skrifa (parley_engine's version), zeno 0.3, etagere 0.3, fdsm 0.8 (feature `msdf`) | yes; feature `system-fonts` native only, `icu-dictionary` default native, opt-in web |
+| `luna-ui` (new) | Static module `luna.ui`: components, tree, layout, themes and style boxes, input routing, focus, shortcuts, drag and drop, tooltips, overlays, widget behaviour systems, draw-list building, GPU buffers and atlases on the renderer's device, AccessKit tree, `ui.*` capabilities | luna-app, luna-ecs, luna-text, luna-renderer, luna-platform, resvg (default-theme icons, SVG textures), accesskit (feature `a11y`) | yes |
+| `luna-renderer` (extended) | `ui` pass family and `ui.wgsl` (portable and bindless variants) drawing `RenderUi`; encoded frame output; render-target textures usable as material textures | + | yes |
+| `luna-rhi` (extended) | `BlendMode::{Subtract, Multiply, Constant}`, `Command::SetBlendConstant`, `Command::CopyTextureToTexture` | + | yes |
+| `luna-ecs` (extended) | Blobs and event channels | + | yes |
+| `luna-app`, `luna-abi`, `luna-capi` (extended) | Host functions `blob_*`, `events_*`; C `luna_blob_*`, `luna_events_*`, `luna_ui_*`; `ecs.events`, blob fields in `ecs.get` | + | capi no |
+| `luna-platform` (extended by U0 #62, U40) | Ordered input event queue, input actions with the `ui_*` table, clipboard, IME and web text bridge, cursors, virtual keyboard, gamepads, file drops; AccessKit adapter (native) and `aria-live` announcer (web) | + accesskit_winit 0.34 (native) | yes |
+| `luna` (extended) | `luna::run` pumps AccessKit updates and IME requests between the platform and the World; default plugin gains `luna.ui` | + | yes |
+
+`luna.ui` has no manifest dependency on `luna.renderer`: layout, routing and events run headless (Godot-test ports run without a renderer). The paint and upload systems do nothing while no `Renderer` resource exists.
+
+**Hot-plug.** Disabling `luna.ui` removes its systems and capabilities and drops GPU buffers, atlases, shaping caches and tree caches. Entities, components, blobs, theme / font / texture entities, event channels, undo histories (`UiUndo` resource) and the `UiNames` interning table stay in the World; enabling rebuilds every cache, relays out and uploads everything once. **Hot modules** can be widget modules (new kinds composed from built-in components, their own systems, custom drawing through the `draw` blob, their own capabilities) and game HUD logic. They cannot add render passes or shaders (custom UI materials are WGSL text registered as data, U3c). Unloading a widget module stops its behaviour; its entities keep their look and layout.
+
+**Source layout** (keeps tickets in separate files):
+
+```
+crates/luna-text/src/   fonts.rs fallback.rs shape.rs paragraph.rs breaks.rs justify.rs overrun.rs caret.rs
+                        buffer.rs undo.rs rich/{doc,bbcode}.rs raster/{glyph,color,msdf,atlas}.rs
+crates/luna-ui/src/     lib.rs (module) components.rs names.rs kinds.rs (one line per family) tree.rs events.rs
+                        layout/{place,measure,arrange,fit}.rs layout/arrangers/<kind>.rs
+                        style/{theme,cascade,stylebox,default_theme}.rs text.rs
+                        input/{queue,route,hit,hover,capture,focus,nav,shortcut,dnd,tooltip,ime}.rs
+                        overlay/{window,popup,stacking,decor,content_scale}.rs
+                        draw/{prim,pool,order,paint,clip,upload,custom}.rs a11y/{tree,roles}.rs
+                        widgets/<family>.rs caps/<group>.rs testing.rs
+crates/luna-renderer/src/ui.rs, ui shader in shaders.rs
+crates/luna-capi/src/ui.rs, ui_<family>.rs
+```
+
+Shared hot spots: `kinds.rs` and `caps/mod.rs` (one line per family), `crates/luna-capi/include/luna.h` (generated: resolve conflicts by regenerating), `GLOSSARY.md`, `docs/checklist.md`.
+
+## 2. Data model
+
+### 2.1 Rules
+
+- Every UI node is an entity with `UiNode`. Roots (screen, embedded window, offscreen target, world panel) also have `UiRoot`.
+- Components follow the ECS rules (POD, reflected, `luna_ui::<Type>`). A component that is absent means its defaults (`UiTransform` absent = identity, `UiModulate` absent = white), which keeps archetypes small.
+- Strings, arrays and documents are Blobs on the node (§2.4). References are `entity` fields (`0` = none); Godot `NodePath`s become entities.
+- Interned names (theme types, variations, theme items, kinds, actions, event kinds, part names) are `u32` ids from the `UiNames` World resource; capabilities and C show them as strings. Ids are stable while the World lives.
+- Colours are `[f32; 4]` in the UI colour space (sRGB-encoded, straight alpha), exactly Godot's `Color` values; values above 1 are allowed (overbright modulate).
+- A freshly spawned kind has Godot's defaults (the INV coverage block of the class).
+- Settings that Godot keeps in project settings or the root Viewport live in the `UiSettings` component on the singleton entity `luna_ui.settings`: `tooltip_delay` 0.5 s, `tooltip_offset` (10, 10), `drag_threshold` 10, `theme_scale` 1.0, `snap_controls_to_pixels` true, `show_focus_on_pointer` (never / text input (default) / always), `project_theme: entity`, `default_font: entity`, `locale: u32`, `root_layout_direction`, `emulate_mouse_from_touch` true, `emulate_touch_from_mouse` false.
+
+### 2.2 Core components
+
+Written by users (inputs):
+
+| Component | Fields | Godot origin |
+|---|---|---|
+| `UiNode` | `parent, first_child, last_child, next_sibling, prev_sibling: entity`, `flags: u32` (`TOP_LEVEL`, `PART`) | tree links; `top_level` |
+| `UiPart` | `owner: entity`, `part: u32` (interned name) | internal parts (X13): scroll bars of a scroll container, the line edit of a spin box. Parts are not arranged by the owner's arranger, are hit-testable, styleable and reachable by API |
+| `UiRoot` | `kind: u8` (screen, window, offscreen, world_panel), `layer: i32`, `size: [f32; 2]` (logical; written by `luna.ui` for screen and window roots), `scale: f32`, `target: entity` (texture entity for offscreen), `flags: u32` (`LINEAR_HDR`, `TRANSPARENT`, `DISABLE_INPUT`) | Viewport, Window, SubViewport, CanvasLayer |
+| `UiPlace` | `anchors: [f32; 4]`, `offsets: [f32; 4]` (left, top, right, bottom), `grow: [u8; 2]` (begin, end, both), `size_flags: [u8; 2]` (FILL 1, EXPAND 2, SHRINK_CENTER 4, SHRINK_END 8), `stretch_ratio: f32`, `min_size: [f32; 2]`, `max_size: [f32; 2]` (-1 = none), `propagate_max: bool`, `layout_dir: u8` | anchors, offsets, grow, size flags, custom min / max (INV §2.2) |
+| `UiTransform` | `rotation: f32`, `scale: [f32; 2]`, `pivot: [f32; 2]`, `pivot_ratio: [f32; 2]` | applied after layout, never affects it |
+| `UiOffsetTransform` | `position, position_ratio, scale, pivot, pivot_ratio: [f32; 2]`, `rotation: f32`, `visual_only: bool` | 4.7 offset transform |
+| `UiCanvas` | `visible: bool`, `clip_contents: bool`, `clip_children: u8`, `show_behind_parent: bool`, `z_index: i32`, `z_relative: bool`, `texture_filter: u8`, `texture_repeat: u8`, `material: entity` | CanvasItem + Control drawing flags |
+| `UiModulate` | `color: [f32; 4]`, `self_color: [f32; 4]` | modulate, self_modulate |
+| `UiMouse` | `filter: u8` (stop, pass, ignore), `force_pass_scroll: bool`, `behavior_recursive: u8`, `cursor: u8` | mouse filter, default cursor shape |
+| `UiFocus` | `mode: u8` (none, click, all, accessibility), `behavior_recursive: u8`, `next, prev: entity`, `neighbors: [entity; 4]`, `shortcut_context: entity` | focus mode and neighbours |
+| `UiStyle` | `type_name: u32`, `variation: u32`, `theme: entity` | theme type, variation, own theme |
+| `UiKind` | `kind: u32` | widget kind (§2.5) |
+| `UiA11y` | `role: u32` (0 = kind default), `live: u8` | accessibility overrides; name and description are blobs, relations a blob of entities |
+
+Written by `luna.ui` (outputs; users read them, writes are overwritten):
+
+| Component | Fields |
+|---|---|
+| `UiMeasure` | `min, desired, max: [f32; 2]` (combined and bound, INV §3.0) |
+| `UiRect` | `position: [f32; 2]` (parent-local), `size: [f32; 2]` |
+| `UiGlobal` | `xform: [f32; 6]` (root-space affine), `clip: u32`, `modulate: [f32; 4]` (accumulated), `z: i32`, `flags: u32` (`VISIBLE_IN_TREE`, `RTL`, `DISABLED`) |
+| `UiState` | `flags: u32` (`HOVERED`, `HOVERED_SELF`, `PRESSED`, `FOCUSED`, `FOCUS_VISIBLE`, `DRAG_OVER`) |
+
+`ui::set_position / set_size / set_rect / set_anchors_preset / set_offsets_preset` rewrite `UiPlace` exactly as Godot's setters (presets, preset modes, keep-offset rules) do (INV §2.2, U1).
+
+**Tree edits.** Rust uses `luna_ui::tree::{attach, detach, move_before, despawn_recursive}`, which maintain all five links. C, hot modules and MCP insert request components (`UiAttach { parent, before }`, `UiDetach`, `UiDespawn`, `UiSpawnKind { kind, parent, before }`), applied by `ui.requests` at the start of `PreUpdate` and `PostUpdate` in entity-command order. A raw `despawn` of a node is repaired by `ui.tree`: siblings relinked and the node's children despawned (Godot frees children with their parent). Child order is sibling order; Godot's `move_child` is `move_before`.
+
+### 2.3 Capability components (by family)
+
+Each family's ticket fixes the field list from the INV coverage block of its classes (every configurable aspect with its Godot default; strings and arrays become blobs; references become entities). The components and their split:
+
+| Component | Holds | Families |
+|---|---|---|
+| `UiPressable` | `action_mode`, `button_mask`, `toggle_mode`, `pressed`, `disabled`, `keep_pressed_outside`, `group: entity`, `shortcut: entity`, `shortcut_feedback`, `shortcut_in_tooltip` | every button, tab-like and menu item behaviour (one press state machine) |
+| `UiButton` | `flat`, `align`, `icon_align`, `v_icon_align`, `expand_icon`, `clip_text`, `overrun`, `autowrap`, `icon: entity`; blob `text` | Button, MenuButton, OptionButton, ColorPickerButton |
+| `UiCheck` | `style: u8` (box, radio, switch) | CheckBox, CheckButton |
+| `UiLink`, `UiTextureButton` | link underline mode, blob `uri`; six textures, click mask, stretch | LinkButton, TextureButton |
+| `UiButtonGroup` (group entity) | `allow_unpress` | ButtonGroup |
+| `UiRange` | `min, max, step, page, value: f64`, `exp_ratio`, `rounded`, `allow_greater`, `allow_lesser`, `share: entity` | Range and every value widget |
+| `UiSlider`, `UiScrollBar`, `UiProgress`, `UiTextureProgress`, `UiSpinBox` | per-kind configuration | Slider, ScrollBar, ProgressBar, TextureProgressBar, SpinBox |
+| `UiLabel` | alignment, autowrap, justification flags, overrun, `visible_chars`, `visible_ratio`, `chars_behavior`, `lines_skipped`, `max_lines`, `uppercase`, `settings: entity`; blobs `text`, `tab_stops` | Label |
+| `UiTextEdit` | `editable`, `max_length`, `secret`, `secret_char`, `placeholder` (blob), `select_on_focus`, `context_menu`, `virtual_keyboard_type`, caret options | LineEdit, TextEdit, CodeEdit (shared edit model) |
+| `UiLineEdit`, `UiTextArea`, `UiCodeEdit` | per-kind options (clear button, wrap, minimap, gutters, folding, completion) | LineEdit, TextEdit, CodeEdit |
+| `UiRichText` | `bbcode`, `fit_content`, `scroll_active`, `scroll_following`, `selection_enabled`, `visible_chars`, `threaded`; blobs `text`, `doc` | RichTextLabel |
+| `UiItemList` + `UiListItem` (child entities) | list options; per item: `selectable`, `selected`, `disabled`, `icon`, colours; blobs `text`, `tooltip` | ItemList |
+| `UiTree` + `UiTreeItem` (nested child entities) | tree options; per item: `collapsed`, `visible`, cells blob (`UiTreeCell` records per column), blob `cell_text` | Tree, TreeItem |
+| `UiTabBar` + `UiTab` (child entities), `UiTabContainer` | tab options; per tab: `disabled`, `hidden`, `icon`, button icon; blobs `title`, `tooltip` | TabBar, TabContainer |
+| `UiWindow`, `UiPopup`, `UiDialog`, `UiFileDialog` | window properties (§6) | Window, Popup, dialogs |
+| `UiMenu` + `UiMenuItem` (child entities), `UiMenuBar` | per item: `id`, `kind` (normal, check, radio, separator, submenu), `checked`, `disabled`, `accel`, `shortcut: entity`, `submenu: entity` | PopupMenu, MenuBar, MenuButton, OptionButton |
+| `UiScroll`, `UiSplit`, `UiFoldable`, `UiFoldableGroup` | container state (scroll values, split offsets blob, folded) | ScrollContainer, SplitContainer, FoldableContainer |
+| `UiColorPicker` | colour, mode, shape, toggles; blob `presets`, `recent` | ColorPicker, ColorPickerButton |
+| `UiGraphEdit`, `UiGraphElement`, `UiGraphNode`, `UiGraphFrame`, `UiGraphConnection` (entities) | graph state; slots blob per node; one entity per connection | GraphEdit family |
+| `UiColorRect`, `UiTextureRect`, `UiNinePatch`, `UiSeparator`, `UiReferenceRect`, `UiJoystick`, `UiViewPanner`, `UiSubViewportHost`, `UiVideo` | per-kind configuration | static visuals and the rest |
+| `UiDragSource`, `UiDropTarget` | `kinds` (interned payload kinds), acceptance area | custom drag and drop (§5.6) |
+| `UiInputLog` (tag) | node wants its routed input in the event log | custom widgets (`gui_input`) |
+
+### 2.4 Blobs and shared resources
+
+- **Blobs** (ADR 0006, `luna-ecs`): `world.register_blob("luna_ui::text")`, `world.blob(e, id) -> Option<&[u8]>`, `world.set_blob(e, id, bytes)`, `Commands::set_blob`, freed on despawn, logged in the blob's change log like a component. Blobs are not table columns, so setting one never moves the entity between tables. UI blob names: `text`, `tooltip`, `placeholder`, `name` (node name, Godot's `Node.name`), `a11y_name`, `a11y_description`, `a11y_relations`, `theme_overrides`, `tab_stops`, `items`, `cells`, `cell_text`, `carets`, `doc`, `draw`, `split_offsets`, `presets`, `highlight`, `fx`, plus per-family ones.
+- **Shared resources are entities**, referenced by `entity` fields; despawning one makes every reference fall back (theme → default theme, font → theme default font, texture → nothing drawn):
+
+| Resource entity | Component (+ blobs) | Godot |
+|---|---|---|
+| Theme | `UiTheme { default_font, default_font_size, default_base_scale }` + blobs `items`, `variations` | Theme |
+| Style box | one of `UiStyleBoxFlat`, `UiStyleBoxTexture`, `UiStyleBoxLine`, `UiStyleBoxEmpty` (all Godot fields: content margins, radii, corner detail, borders, border blend, expand, shadow, skew, AA, draw center, texture region and axis modes, line thickness / grow / vertical) | StyleBox* |
+| Font | `UiFont { source: u8 (data, system), size_hint, antialiasing, hinting, subpixel, msdf, msdf_pixel_range, msdf_size, oversampling, … }` + blobs `data`, `fallbacks` (entities), `features`, `variation`, `system_names` | FontFile, FontVariation, SystemFont |
+| Texture | `UiTexture { width, height, format, source: u8 (pixels, svg, render_target), scale }` + blob `pixels` or `svg` | Texture2D, DPITexture, ViewportTexture |
+| Label settings | `UiLabelSettings` + blob `layers` (stacked outlines and shadows) | LabelSettings |
+| Shortcut | `UiShortcutDef` + blob `events` (key / button chords) | Shortcut |
+| Button group, foldable group | `UiButtonGroup`, `UiFoldableGroup` | ButtonGroup, FoldableGroup |
+| Highlighter | `UiHighlighter { kind }` + blob `rules` | SyntaxHighlighter, CodeHighlighter |
+| Translation | `UiTranslation { locale }` + blob `table` | TranslationServer (auto-translate of UI text) |
+| Text effect | `UiTextEffect { kind, params }` | RichTextEffect |
+| Material | `UiMaterial { blend }` + blob `wgsl` | CanvasItemMaterial, ShaderMaterial (U3c) |
+
+### 2.5 Widget kinds and spawn helpers
+
+- `UiKinds` (resource, filled by `luna.ui` at load and by widget modules) maps a kind name to: theme type chain (`["Button", "BaseButton", "Control"]`: Godot's type names are kept as theme type names so Godot themes and the default theme table map one to one), default bundle (component values), parts to spawn (internal children with `UiPart`), default accessibility role.
+- A kind's behaviour is the systems of its components, registered once per family. A new kind made from existing components needs no code.
+- Spawning: Rust `luna_ui::spawn(world, "button", parent).text("OK").id()`; capability `ui.spawn { kind, parent, props, text }`; C `luna_ui_spawn`; hot modules insert `UiSpawnKind`. All produce the same bundle.
+- `UiBase` = `UiNode, UiPlace, UiCanvas, UiMouse, UiFocus, UiStyle, UiKind` (+ outputs `UiMeasure, UiRect, UiGlobal, UiState` inserted by `luna.ui`).
+
+### 2.6 Godot class → luna mapping
+
+Every class of INV §1 maps to a kind (bundle beyond `UiBase`), the systems that give it behaviour, and the ticket that delivers it.
+
+| Godot class(es) | luna kind / entity | Components | Systems | Ticket |
+|---|---|---|---|---|
+| CanvasItem (UI parts), Control | `control` | `UiBase` | tree, layout, route, focus, paint | U1, U2, U9, U10 |
+| Container | (any kind with an arranger) | arranger component | layout | U2 |
+| BoxContainer, HBoxContainer, VBoxContainer | `box`, `hbox`, `vbox` | `UiBox` | arrange_box | U2 |
+| CenterContainer | `center` | `UiCenter` | arrange_center | U2 |
+| MarginContainer, PanelContainer, AspectRatioContainer, GridContainer, FlowContainer, HFlow, VFlow | `margin`, `panel_container`, `aspect`, `grid`, `flow`, `hflow`, `vflow` | `UiMargin`, `UiPanelBox`, `UiAspect`, `UiGrid`, `UiFlow` | arrangers | U17 |
+| ScrollContainer | `scroll_container` | `UiScroll`; parts `h_scroll`, `v_scroll` | arrange_scroll, scroll input, kinetic | U18 |
+| SplitContainer, H/V, SplitContainerDragger, SplitContainerMultiDragger | `split`, `hsplit`, `vsplit` | `UiSplit`; parts `dragger_<i>` | arrange_split, drag | U19 |
+| FoldableContainer, FoldableGroup | `foldable`; group entity | `UiFoldable`, `UiFoldableGroup` | fold, arrange | U20 |
+| SubViewportContainer, SubViewport | `sub_viewport_container`; offscreen root | `UiSubViewportHost`, `UiRoot{offscreen}` | input forwarding, offscreen pass | U27 |
+| Panel, ColorRect, ReferenceRect, TextureRect, NinePatchRect, Separator, H/VSeparator | `panel`, `color_rect`, `reference_rect`, `texture_rect`, `nine_patch_rect`, `hseparator`, `vseparator` | `UiColorRect`, `UiReferenceRect`, `UiTextureRect`, `UiNinePatch`, `UiSeparator` | paint | U13 |
+| Label, LabelSettings | `label`; settings entity | `UiLabel`, blob `text` | measure_text, paint_text | U14 |
+| BaseButton, Button, CheckBox, CheckButton, LinkButton, TextureButton, ButtonGroup | `button`, `check_box`, `check_button`, `link_button`, `texture_button`; group entity | `UiPressable`, `UiButton`, `UiCheck`, `UiLink`, `UiTextureButton`, `UiButtonGroup` | press state machine, groups, shortcut feedback | U15 |
+| Range, Slider, H/VSlider, ScrollBar, H/VScrollBar, ProgressBar, TextureProgressBar | `hslider`, `vslider`, `hscroll_bar`, `vscroll_bar`, `progress_bar`, `texture_progress_bar` | `UiRange` + per-kind | value model, drag, page, smooth scroll | U16 |
+| SpinBox, SpinBoxLineEdit | `spin_box` | `UiRange`, `UiSpinBox`; part `line_edit` | expression commit, arrows, drag-adjust | U21 |
+| LineEdit | `line_edit` | `UiTextEdit`, `UiLineEdit`, blobs `text`, `carets` | edit, IME, clipboard | U21 |
+| TextEdit | `text_edit` | `UiTextEdit`, `UiTextArea` | buffer, undo, multi-caret, viewport | U28, U29 |
+| CodeEdit, SyntaxHighlighter, CodeHighlighter | `code_edit`; highlighter entity | `UiCodeEdit`, `UiHighlighter` | folding, gutters, completion | U30, U31 |
+| RichTextLabel, RichTextEffect, CharFXTransform | `rich_text_label`; effect entities | `UiRichText`, `UiTextEffect`, blob `fx` | parse, layout, effects | U32, U33 |
+| ItemList | `item_list` + `list_item` children | `UiItemList`, `UiListItem` | selection core, layout, paint | U25 |
+| Tree, TreeItem | `tree` + `tree_item` children | `UiTree`, `UiTreeItem` | model, selection, editing | U34, U35 |
+| TabBar, TabContainer | `tab_bar` + `tab` children, `tab_container` (part `tab_bar`) | `UiTabBar`, `UiTab`, `UiTabContainer` | tabs, rearrange | U24 |
+| Window, Popup, PopupPanel | window roots `window`, `popup`, `popup_panel` | `UiRoot{window}`, `UiWindow`, `UiPopup` | overlay manager | U12 |
+| PopupMenu, PopupMenuItems, MenuButton, OptionButton, MenuBar | `popup_menu` + `menu_item` children, `menu_button`, `option_button`, `menu_bar` | `UiMenu`, `UiMenuItem`, `UiMenuBar` | menu navigation, submenus | U22 |
+| AcceptDialog, ConfirmationDialog | `accept_dialog`, `confirmation_dialog` | `UiWindow`, `UiDialog` | dialog keys and buttons | U23 |
+| FileDialog | `file_dialog` | `UiFileDialog` | listing, filters, modes | U39 |
+| ColorPicker (+ ColorMode*, ColorPickerShape*, ColorPresetButton, ColorPickerPopupPanel), ColorPickerButton | `color_picker`, `color_picker_button` | `UiColorPicker` (mode and shape enums) | colour maths, shapes | U38 |
+| GraphEdit (+ GraphEditArranger, GraphEditFilter, GraphEditMinimap), GraphElement, GraphNode, GraphFrame | `graph_edit`, `graph_node`, `graph_frame`; connection entities | `UiGraphEdit`, `UiGraphElement`, `UiGraphNode`, `UiGraphFrame`, `UiGraphConnection` | pan / zoom, slots, connections, arrange | U36, U37 |
+| VirtualJoystick, ViewPanner | `virtual_joystick`; `UiViewPanner` on a host | `UiJoystick`, `UiViewPanner` | interpreters | U26 |
+| VideoStreamPlayer | `video_player` | `UiVideo` | playback state over a frame source | U27 |
+| Theme, ThemeDB, StyleBox, StyleBoxEmpty/Flat/Texture/Line | theme and style-box entities, `UiSettings` | §2.4 | cascade, paint_stylebox | U4, U5 |
+| Font, FontFile, FontVariation, SystemFont, TextLine, TextParagraph, TextServer | font entities; `luna-text` API | §2.4 | — | U6, U7, U8a, U8b |
+| Shortcut, InputEventShortcut | shortcut entity | `UiShortcutDef` | shortcut stage | U10 |
+| AccessibilityServer | — | `UiA11y` | a11y tree | U40 |
+| DisplayServer UI services, NativeMenu | `luna-platform` | — | — | U0 (#62); NativeMenu out of scope |
+
+## 3. Layout
+
+### 3.1 Placement
+
+A node whose parent has no arranger (or which is `TOP_LEVEL`) gets its rect from `UiPlace` and the parent rect, Godot's pure function (INV §2.2, X2): `edge = offset + anchor × parent_size` per side; below the combined minimum the grow direction (begin, end, both) decides which edge moves; the maximum is applied after the minimum and wins; offsets are stored mirrored under RTL so rects are physical; rotation, scale, pivot and offset transform never affect layout. Children of an arranger get the rect the arranger computes; their `UiPlace` offsets are not rewritten (Godot rewrites them; luna keeps inputs and outputs apart so layout never writes its own inputs).
+
+Fitting a child into an arranger's slot is Godot's `fit_child_in_rect` (INV §3.0): FILL takes the slot; otherwise `max(min(desired, slot), min)` clamped to max, aligned begin / center (floored) / end, horizontally RTL-aware.
+
+### 3.2 Passes
+
+`ui.layout` (PostUpdate) runs per root on the pre-order cache (§3.4):
+
+1. **Measure, bottom-up by depth level.** For a dirty node: content minimum from its kind's measure function (text, icon, style box minimum size and content margins; RES §3.3) and its arranger over its children's bound minimums; combined = max(content, custom min); bound by the combined max (INV §3.0 bound / desired rules). If `UiMeasure` changed, the parent becomes dirty.
+2. **Arrange, top-down by depth level.** Root rect from `UiRoot.size`; placement or the parent's arranger per child; `UiRect` written only when it changed bit for bit.
+3. **Height for width.** Kinds whose height depends on width (autowrap labels and buttons, fit-content rich text and text edits, flow containers) re-measure with the width they were given; a changed minimum height dirties the ancestors and repeats 1–2, at most 4 rounds per frame; anything left is finished next frame and counted in `ui.stats` (`layout_rounds_overflow`). Godot settles these one frame late (X1); luna settles them in the same frame and keeps Godot's reported minimum sizes (an autowrapping label still reports minimum width 1).
+4. **Globals.** `UiGlobal` (affine, accumulated modulate, z, visibility in tree, clip index, RTL) for nodes whose rect, transform or ancestors changed.
+
+Layout events (`resized`, `rect_changed`, `sort_children`, `minimum_size_changed`) are appended in pre-order after the pass (§4). Rust code that needs layout inside `Update` calls `luna_ui::layout_now(world)` (Godot's forced update).
+
+### 3.3 Arrangers
+
+Each arranger is a pure function `(container rect, theme constants, children's measures and placement) → children's rects`, ported literally from the cited algorithm, with its own rounding (X3; do not unify). Oracles compare exact integer rects.
+
+| Component | Godot | Algorithm and rounding | Oracle |
+|---|---|---|---|
+| `UiBox { vertical, alignment }` | Box/H/V | INV §3.1: `ceil` minimums, float ratio share with an error accumulator, freeze-and-restart on min / max violation, last expanding child snaps to the end, RTL iterates last to first | `test_box_container.cpp` |
+| `UiCenter { use_top_left }` | CenterContainer | INV §3.2: `floor` centring | `test_center_container.cpp` |
+| `UiMargin` | MarginContainer | INV §3.3: theme `margin_*` constants | `test_margin_container.cpp` |
+| `UiPanelBox` | PanelContainer | INV §3.4: style box content margins | `test_panel_container.cpp` |
+| `UiAspect { ratio, stretch, align_h, align_v }` | AspectRatioContainer | INV §3.5 | `test_aspect_ratio_container.cpp` |
+| `UiGrid { columns }` | GridContainer | INV §3.6: truncated minimums, min-fit and max-cap loops, `int` share with the first `rem_px` expanded columns +1 | `test_grid_container.cpp` |
+| `UiFlow { vertical, alignment, last_wrap_alignment, reverse_fill }` | Flow/H/V | INV §3.7: greedy wrap, truncation, no remainder pass | `test_flow_container.cpp` |
+| `UiSplit` | Split/H/V | INV §3.8: N panes, offsets relative to defaults, clamping priority, collapse | `test_split_container.cpp` |
+| `UiScroll` | ScrollContainer | INV §3.9: content at its minimum, offset by scroll, scroll bars as parts | `test_scroll_container.cpp` |
+| `UiFoldable` | FoldableContainer | INV §3.10 | `test_foldable_container.cpp` |
+| `UiTabContainer` | TabContainer | INV §10.5: current page only | `test_tab_container.cpp` |
+| `UiSubViewportHost` | SubViewportContainer | INV §3.11: stretch, shrink | — |
+
+Widget-internal arrangement (GraphNode slots, SpinBox, dialogs' button rows) lives in the family file as private arrangers.
+
+### 3.4 Incremental relayout
+
+- `luna.ui` keeps a **pre-order cache** per root (module memory, rebuilt from the World): arrays of entity, depth, parent index, subtree end, and level start offsets; rebuilt for a subtree when `UiNode` changes in it (change log).
+- **Dirty sources** (change logs, read once per frame): `UiNode`, `UiPlace`, `UiCanvas.visible`, arranger components, measure-relevant kind components (`UiLabel`, `UiButton`, …), blobs `text` / `tab_stops` / `items`, resolved-style changes (§7), font changes, `UiRoot.size` / `scale`, locale and layout direction. A dirty node is re-measured; propagation upward stops where the measured value did not change (Godot `control.cpp:1877-1891`); arrangement re-runs only below nodes whose rect or children changed.
+- A change log that dropped entries (the reader fell behind) relays out the whole root once.
+- Unchanged frame: no node visited (`ui.stats.measured = arranged = 0`, tested).
+
+### 3.5 Parallelism
+
+Within one depth level, dirty nodes are independent: measure and arrange run `par_iter` over the level's dirty indices when there are at least 64 of them, else serially (and always serially on wasm32). Results go to per-index scratch arrays and are written to components afterwards in pre-order, so the output and the change logs do not depend on the thread count. Text shaping inside measure runs in the same parallel loop with one `luna_text::ShapeContext` per worker, checked out from a pool.
+
+### 3.6 Text measurement
+
+A text-bearing kind's measure function calls `luna_text::Paragraph::layout(width, flags)`. Shaped paragraphs are cached per (node, text blob version, resolved font and size, flags) and re-laid-out (not re-shaped) when only the width changes. Unwrapped text measures once; wrapped text measures at the arranged width in pass 3. Shaping cost is reported in `ui.stats` (`shaped_paragraphs`, `shape_ms`).
+
+### 3.7 Pixel snapping, transforms, RTL
+
+Layout values are `f32` logical units; arrangers do their own integer arithmetic where Godot does. With `snap_controls_to_pixels` (default on) global positions are rounded to physical pixels when building draw data and hit-testing, never in the stored rects. RTL is resolved per node (`layout_dir`: inherited, locale, ltr, rtl) into `UiGlobal.flags RTL`.
+
+## 4. Events
+
+### 4.1 Event channels (generic, ADR 0005)
+
+```rust
+// luna-ecs
+let ch = world.register_channel(ChannelDesc { record: ComponentDesc, capacity: 8192, payload_bytes: 1 << 20 })?;
+let seq = world.send_event(ch, &record_bytes, payload);          // or Commands::send_event in parallel chunks
+let mut cursor = world.channel_cursor(ch);                        // EventCursor: plain u64, starts at the end
+match world.read_events(&mut cursor) {
+    Ok(batch) => for ev in batch.iter() { ev.record(); ev.payload(); },
+    Err(Missed { lost }) => { /* cursor moved to the oldest retained record */ }
+}
+```
+
+- A channel is named by its record's component descriptor (`luna_ui::UiEvent`); registering it again with the same descriptor returns the same id, like components.
+- Bounded: it keeps the newest `capacity` records and their payloads (`payload_bytes` total, oldest dropped first); a reader behind the bound gets `Missed { lost }`, exactly the change-log contract.
+- `seq` is per channel, global and monotonic. Records appended from parallel queries go through `Commands` and are applied in chunk order, so the log is identical for every thread count.
+- Access: Rust as above; C `luna_events_channel`, `luna_events_describe`, `luna_events_read(app, ch, *cursor, LunaBuf *records, LunaBuf *payloads, *count)`, `luna_events_send`; hot modules `events_read` / `events_send` host functions appended to `LunaHostV1` (valid in `run_chunk` and `invoke`); MCP `ecs.events { channel, since, limit }` with fields decoded by reflection.
+
+### 4.2 The UI event record
+
+`luna_ui::UiEvent` (96 bytes; `LunaUiEvent` in `luna.h`):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `seq`, `frame` | u64 | order and frame |
+| `kind` | u32 | interned event name (`pressed`, …) |
+| `cause` | u32 | `pointer`, `key`, `text` (IME / typing), `api` (programmatic), `accessibility`, `agent` |
+| `source` | entity | widget that emits (Godot's emitting object) |
+| `item`, `other` | entity | item entity (list item, tree item, tab, menu item, graph node) and a second entity (connection target, previous focus) |
+| `i` | [i64; 2] | integer payload (index, id, column, button, port) |
+| `f` | [f64; 4] | float payload (value, position, size, colour) |
+| payload | bytes | strings and lists (submitted text, file paths, entity lists), held by the channel |
+
+### 4.3 Order and tiers (X4)
+
+- **Immediate.** Appended where Godot emits synchronously, in Godot's relative order, while routing input (PreUpdate) or inside the API call that caused it. Each widget ticket ports its event-order table (e.g. button group: other button `toggled(false)` → group `pressed` → `toggled(true)` → `pressed` → `button_up`).
+- **Coalesced.** Kinds Godot defers (TextEdit `text_changed`, `caret_changed`, `minimum_size_changed`, popup hide, Tree type-ahead, TabContainer page visibility) set a pending bit per (entity, kind); `ui.flush_events` at the end of PostUpdate appends one record per pending pair in pre-order.
+- **Layout.** `resized`, `rect_changed`, `sort_children` come from the layout pass in pre-order, before the coalesced flush.
+
+### 4.4 Programmatic changes (X5)
+
+Each event kind's row in the table (§4.7) says whether a programmatic change emits it, copied from Godot per widget. `luna_ui::api` setters (`set_pressed`, `set_value`, `select`, `set_text`, …), their `ui.*` capabilities and C functions emit according to that row; `*_silent` variants (Godot's `set_value_no_signal`) never emit. Raw component and blob writes never emit; `luna.ui` still applies their derived effects (clamping, button-group exclusivity, relayout) from change logs.
+
+### 4.5 Changes during handling (X6)
+
+No game code runs during routing: readers react in their own systems. Built-in behaviours change component state immediately, but structural changes they cause (spawn, despawn, reparent, show or hide a window, open a popup) go to a routing command buffer applied after the current input event is fully dispatched and before the next one. Game reactions take effect for layout and drawing in the same frame (PostUpdate runs after Update) and for routing on the next frame. Godot's ad-hoc guards (Tree rejecting edits during mouse selection, deferred popup hide) become this one rule.
+
+### 4.6 Readers
+
+- Rust: `UiEvents` reader helper (`reader.read(world).filter_kind("pressed").from(button)`), cursor stored in a component, resource or system state. Systems in `Update` see the frame's routing events; layout and coalesced events arrive at the next frame's `Update`.
+- C, scripts, hot modules, MCP: §4.1; `ui.events { since, kinds, source, limit }` returns records with kind and entity names resolved and a `next` cursor; agents poll between invocations, `missed` reports drops.
+- Rust game code may register closures (`luna_ui::on(world, "pressed", button, |w, ev| …)`); a system of the registering crate drains the log and calls them, so closure and owner unload together.
+
+### 4.7 Event kinds
+
+Payload notation: `item`, `other`, `i0`, `i1`, `f0..f3`, `text` (payload). Prog. = emitted on programmatic change. Tier I = immediate, C = coalesced, L = layout.
+
+| Family | Kinds (payload) | Prog. | Tier |
+|---|---|---|---|
+| Every node | `focus_entered`, `focus_exited` | yes (focus API) | I |
+| | `focus_changed` (on the window root; `item` new owner) | yes | I |
+| | `mouse_entered`, `mouse_exited` | no | I |
+| | `visibility_changed`, `hidden` | yes | I |
+| | `resized` (f0,f1 size), `rect_changed` (f0..f3) | yes | L |
+| | `minimum_size_changed`, `maximum_size_changed`, `theme_changed` | yes | C |
+| | `size_flags_changed` | yes | I |
+| | `input` (text: input record; only with `UiInputLog`) | no | I |
+| Containers | `sort_children`, `pre_sort_children` | yes | L |
+| | split `dragged` (i0 offset, i1 dragger), `drag_started`, `drag_ended`; scroll `scroll_started`, `scroll_ended`; foldable `folding_changed` (i0); foldable group `expanded` (item) | per INV §3 | I |
+| Buttons | `button_down`, `button_up`, `pressed` | no | I |
+| | `toggled` (i0) | yes | I |
+| | group `pressed` (source = group, item = button) | no | I |
+| Ranges | `value_changed` (f0), `changed` | yes (not `*_silent`) | I |
+| | slider `drag_started`, `drag_ended` (i0 value changed); scroll bar `scrolling` | no | I |
+| Joystick | `pressed`, `released` (f0,f1), `tapped`, `flicked` (f0,f1), `flick_canceled` | no | I |
+| Windows | `about_to_popup`, `popup_hidden`, `close_requested`, `window_focus_entered`, `window_focus_exited`, `window_mouse_entered`, `window_mouse_exited`, `files_dropped` (text: paths), `title_changed`, `dpi_changed`, `go_back_requested` | per INV §6.1.9 | I (`popup_hidden` C) |
+| Menus | `id_pressed` (item, i0 id, i1 index), `id_focused` (i0), `menu_changed`; option `item_selected` (i0), `item_focused` (i0) | per INV §6.5–6.8 | I |
+| Dialogs | `confirmed`, `canceled`, `custom_action` (text); file `file_selected`, `files_selected`, `dir_selected`, `filename_filter_changed` (text) | no | I |
+| Single-line text | `text_changed` (text), `text_submitted` (text), `text_change_rejected` (text), `editing_toggled` (i0) | per INV §7.1 | I |
+| Multi-line text | `text_changed`, `caret_changed` | yes | C |
+| | `lines_edited_from` (i0, i1), `text_set`, `gutter_added`, `gutter_removed`, `gutter_clicked` (i0 line, i1 gutter) | per INV §7.2 | I |
+| Code | `breakpoint_toggled` (i0), `code_completion_requested`, `symbol_hovered` / `symbol_lookup` (text, i0 line, i1 column), `symbol_validate` (text) | no | I |
+| Rich text | `meta_clicked`, `meta_hover_started`, `meta_hover_ended` (text), `finished` | no | I |
+| Item list | `item_selected` (i0), `multi_selected` (i0, i1), `item_activated` (i0), `item_clicked` (i0, i1 button, f0,f1), `empty_clicked` (f0,f1, i1) | no (INV §10.1) | I |
+| Tree | `item_selected`, `cell_selected`, `multi_selected` (item, i0 column, i1), `item_mouse_selected` (f0,f1, i1), `item_activated`, `item_edited`, `item_collapsed` (item), `button_clicked` (item, i0 column, i1 id, f0 button), `column_title_clicked` (i0, i1), `custom_item_clicked` (i1), `custom_popup_edited` (i0), `item_icon_double_clicked`, `check_propagated_to_item` (item, i0), `empty_clicked` (f0,f1, i1), `nothing_selected` | single / row: yes, multi: no (INV §10.2) | I (type-ahead C) |
+| Tabs | `tab_changed`, `tab_selected`, `tab_clicked`, `tab_hovered`, `tab_rmb_clicked`, `tab_close_pressed`, `tab_button_pressed` (i0), `active_tab_rearranged` (i0), `pre_popup_pressed` | `tab_selected` yes even if unchanged | I |
+| Colour | `color_changed` (f0..f3), `preset_added`, `preset_removed` (f0..f3), `picker_created`, `popup_closed` | no | I |
+| Graph | `connection_request`, `disconnection_request` (item from, other to, i0 from port, i1 to port), `connection_from_empty`, `connection_to_empty` (item, i0, f0,f1), `connection_drag_started` (item, i0 port, i1 is output), `connection_drag_ended`, `node_selected`, `node_deselected` (item), `delete_nodes_request` (text: entity list), `copy_nodes_request`, `cut_nodes_request`, `paste_nodes_request`, `duplicate_nodes_request`, `popup_request` (f0,f1), `scroll_offset_changed` (f0,f1), `begin_node_move`, `end_node_move`, `frame_rect_changed` (item, f0..f3), `elements_linked_to_frame_request` (item frame, text: entity list); element `dragged` (f0..f3), `position_offset_changed`, `raise_request`, `delete_request`, `resize_request`, `resize_end` (f0,f1); node `slot_updated` (i0), `slot_sizes_changed`; frame `autoshrink_changed` | no (`connect_node` silent) | I |
+| Drag and drop | `drag_begin` (text: payload kind), `drag_over` (item target, f0,f1), `dropped` (item target, other source, f0,f1, text: payload), `drag_end` (i0 success) | no | I |
+| Media | video `finished`; nine patch `texture_changed` | — | I |
+| Accessibility | `action` (i0 AccessKit action, text: data) | no | I |
+
+## 5. Input routing and focus
+
+### 5.1 Schedule
+
+| Stage | Systems (in order) |
+|---|---|
+| `First` | game systems that must see input before the UI (Godot `_input`) mark events handled |
+| `PreUpdate` | `ui.requests`, `ui.route` (all queued input of the frame, in order), `ui.timers` (tooltip delay, submenu open / close, kinetic scroll, key repeat of spin arrows, caret blink) |
+| `Update` | game; reads `ui.*` events and unhandled input (Godot `unhandled_input`, `unhandled_key_input`) |
+| `PostUpdate` | `ui.requests`, `ui.tree`, `ui.style`, `ui.layout`, `ui.overlay` (popup placement, stacking, content scale), `ui.flush_events`, `ui.a11y`, `ui.paint`, `ui.upload` |
+| `Render` | renderer records the `ui` passes from `RenderUi` |
+
+Routing in `PreUpdate` hit-tests against last frame's layout, which is what the user saw.
+
+### 5.2 Input queue and stages
+
+U0 provides `InputEvents`, the frame's ordered queue (keys with logical / physical key, text, repeat and modifiers; text commit, preedit, delete-surrounding; pointer motion, buttons, wheel; touch and gestures; gamepad; actions; window focus, leave and file drops; accessibility actions), each with a `handled` mark (`none`, `game`, `ui`). Agents' synthetic events are appended to it (`cause = agent`). Per event, `ui.route` runs Godot's stages (X7, INV §2.4.1):
+
+1. Skip if handled or the root has `DISABLE_INPUT`; map physical pixels to root logical units through the inverse content-scale transform (§6).
+2. Pointer events: update the hover chain (§5.3), before anything consumes them.
+3. Overlay manager: window move / resize / close state machine; the focused window takes all events; outside clicks change window focus (closing popups) (§6).
+4. GUI: pointer events by hit test, capture and bubbling; key and action events to the focus owner only, then focus navigation (§5.4).
+5. Shortcuts (§5.5).
+6. Left unhandled for the game (Godot's unhandled stages).
+
+### 5.3 Hit testing, capture, hover
+
+- **Hit test** (INV §2.4.2): window roots topmost first (stacking list), then screen roots by layer descending; within a root children last to first, children before parents; invisible nodes skipped; `ignore` skips the node, not its children; `clip_contents` hides children outside; `TOP_LEVEL` children are separate roots; the drag preview is never hit; `z_index` is ignored. Linear traversal of the pre-order cache; a spatial index is added only if the benchmark asks.
+- **Three pointer concepts** (X7): hit target, capture target (first press captures, further buttons join its mask, capture is released before the release is delivered; touch captures per finger), and hover chain.
+- **Bubbling** (INV §2.4.4): from the target up: `stop` consumes pointer events (wheel keeps bubbling while `force_pass_scroll`), `pass` delivers and continues, `ignore` skips. Built-in behaviours decide consumption synchronously from their component state inside `luna.ui`; custom widgets decide declaratively (`UiMouse.filter`, `UiDragSource`, `UiDropTarget`) and see their input through `UiInputLog`.
+- **Hover** (INV §2.4.5): chain rebuilt from the new hover target up to the common ancestor, a `stop` node or a top-level; exits innermost first, enters outermost first; re-evaluated without motion when filters, top-level or visibility change; leaving the window drops the chain but keeps capture.
+- **Cursor shape** walk; while dragging, can-drop / forbidden.
+- Disabled subtrees (`behavior_recursive = disabled`, Godot's process mode disabled) receive nothing.
+
+### 5.4 Focus and navigation
+
+- One focus owner per window root (`UiWindowFocus { owner, hidden }` on the root); the overlay manager decides which window gets keys.
+- Modes none / click / all / accessibility, with `behavior_recursive`. Click focus walks up from the pressed node to the first focusable node in the hover chain, stopping at `stop` and top-level (INV §2.4.3); right and middle buttons never focus.
+- Focus visibility (INV §2.4.6): pointer focus hides the focus style unless `show_focus_on_pointer` says otherwise; keyboard navigation shows it.
+- Order on A → B: A `focus_exited`, root `focus_changed`, B `focus_entered`. Hiding or despawning the owner releases focus.
+- Key and action events go to the focus owner only and never bubble. Unconsumed pressed events navigate: `ui_focus_next` / `ui_focus_prev` (tree order with `next` / `prev` overrides) and `ui_left/right/up/down` (Godot's geometric neighbour search, `control.cpp:3290-3500`, ported literally, with `neighbors` overrides). Matching is `allow_echo = true, exact_match = true`; joypad motion moves one step per push.
+
+### 5.5 Actions and shortcuts
+
+- The `ui_*` and `ui_text_*` action table (every Godot built-in, with platform variants and the Ctrl / Cmd remap) is U0's, in `luna-platform`; `luna.ui` only matches events against it. Shift is stripped before caret-movement actions are matched; text widgets take printable keys with modifiers they do not bind (X8).
+- `UiShortcutDef` entities hold chords; a button, menu item or any node with `UiPressable` and a shortcut is triggered in the shortcut stage. Nodes with a `shortcut_context` fire only when the focus owner is inside that context; context-free ones fire after all others (INV §2.4.1 step 6). Shortcut feedback, tooltips with the shortcut text and menu accelerators as Godot.
+
+### 5.6 Drag and drop
+
+`UiDrag` (resource per main window) is Godot's state machine (INV §2.4.8, X14): armed on left press; starts when the accumulated motion exceeds `drag_threshold` (strictly, so 11 px with 10); the source loses capture and never receives the release; right press or `ui_cancel` cancels; release drops on the node under the cursor, walking up through `pass` nodes. A drag payload is typed: `kind: u32` (interned: `tab`, `tree_items`, `text`, `list_items`, `files`, `color`, or a game kind), a payload blob and the source entity. Built-in widgets produce and accept their payloads in Rust (tabs between tab bars of one rearrange group, Tree drop sections −1 / 0 / 1 / 2 / −100, text selections, colour swatches). Custom widgets declare `UiDragSource { kind }` (payload from the node's `drag_data` blob) and `UiDropTarget { kinds, area }`; position-dependent acceptance updates `area` or `accepting` in response to `drag_over` events (one-event latency). Preview: an entity shown in the drag layer above all windows. Keyboard drag and drop through `ui_accessibility_drag_and_drop`. Drags cross embedded windows and sub-viewports because they share the main window's `UiDrag`.
+
+### 5.7 Tooltips
+
+INV §2.4.9: delay `tooltip_delay` (0.5 s, real time), re-armed on hover change or > 5 px motion; text from the `tooltip` blob of the hovered node, else its parents (stopping at `stop` or top-level); per-item tooltips of lists, trees, tabs and menus come from their item entities; `UiTooltipCustom { content: entity }` shows a custom subtree; placed at cursor + `tooltip_offset`, flipped at the right and bottom edges, clamped; an overlay window of kind tooltip (no focus, mouse passthrough) with theme types `TooltipPanel` / `TooltipLabel`; closed by any button press, gesture, `ui_cancel` (consumed), hover loss, focus loss or the owner hiding.
+
+### 5.8 Text input, IME, clipboard
+
+- When the focus owner has an editable `UiTextEdit`, `luna.ui` writes the platform's `TextInputRequest` (U0, shaped like winit 0.31's `ImeRequest`): enabled, purpose (normal, password, number, email, url, multiline, from `virtual_keyboard_type`), caret rectangle in physical pixels (updated when it moves), surrounding text. The same request shows the mobile keyboard through the web text bridge.
+- Preedit is drawn inline at the caret (underlined, with the IME's cursor range), never inserted into the document; it is committed or dropped on blur and on click as Godot does (INV §5.1, `line_edit.cpp:124-147`).
+- Clipboard reads are asynchronous on both targets: a paste action issues a read and the text is inserted when it arrives (same frame natively, the browser `paste` event carries it on the web). Copy and cut write synchronously (inside the browser's `copy` / `cut` events on the web, U0). Middle-click pastes the Linux primary selection.
+
+## 6. Overlays
+
+- **A window is a root**: `UiRoot { kind: window }` + `UiWindow` with Godot's properties (title blob, position, size, min / max size, mode, flags: resize disabled, borderless, always on top, transparent, no focus, popup, mouse passthrough, exclusive, transient, `wrap_controls`, `unparent_when_invisible`; content scale fields; initial position) and `owner: entity` (the node it belongs to, Godot's parent; theme inheritance and transient parent follow it). Popups, menus, dialogs and tooltips are window kinds. Hidden windows keep existing (`visible = false`).
+- **Overlay manager** (`UiOverlays` resource per main window): the stacking list (INV §6.2.1: always-on-top partition, an exclusive child just above its parent, raise = move to end), the focused window and its focus transfer events (§6.2.2), the move / resize / close state machine on title bars and resize margins (§6.2.4), popup safe rects (§6.2.5), and decorations (border style boxes, title, close icon; §6.2.3) drawn as primitives of the window.
+- **Draw order**: screen roots by layer, then windows in stacking order (Godot's layer 1024), then the drag preview, then tooltips.
+- **Modality**: a window with a visible exclusive child ignores close requests and input (INV §6.1.6); transient windows follow their parent. **Popup auto-close** (INV §6.3): `ui_cancel`, focus returning to an ancestor window (outside click), close request, application focus loss; hiding is applied at the end of the frame, emitting `popup_hidden` then `visibility_changed`. `popup`, `popup_centered`, `popup_centered_ratio`, `popup_centered_clamped`, `popup_exclusive*`, Popup's rect adjustment and `wrap_controls` sizing are ported from INV §6.1.3, §6.1.7, §6.3.
+- **Content scale** (INV §6.1.4, ported literally): `UiContentScale { mode, aspect, stretch, size, factor }` on the screen root (project stretch settings) and on windows; it sets the root's logical size, transform and font oversampling; input maps through its inverse, so letterbox bars are never hit (`test_window.cpp:66`).
+- **Embedded only**: every window is drawn inside the main surface on both targets. `force_native` is accepted and ignored (logged once). The platform has one window (R1.3 v1), the web has no sub-windows, and Godot embeds by default. Native file dialogs (rfd) are a mode of the file dialog, not a luna window (U39).
+- **In-control overlays** (CodeEdit completion list and code hint, Tree inline editors' popups excepted) are parts drawn inside the control with a high `z_index`, as Godot does.
+
+## 7. Theming
+
+- **Theme entity** (§2.4): blob `items` = sorted array of `UiThemeItem { type_name: u32, item: u32, kind: u8 (color, constant, font, font_size, icon, stylebox), value: [u8; 16] }`; blob `variations` = `(variation, base)` pairs. Node overrides (Godot `add_theme_*_override`) are the node's `theme_overrides` blob in the same format. Rename, merge, clear and batched updates are API functions over these blobs.
+- **Style boxes** are entities (§2.4) so that one box shared by many nodes restyles them all when changed.
+- **Cascade** (INV §12.2.4, X10, ported literally): local override (only for the node's own type or variation) → tree-owner themes nearest first, each trying the whole type chain before the next theme → global themes (`UiSettings.project_theme`, then the default theme) → fallback values (`Color(0,0,0,1)`, 0, theme default font and size, fallback icon and style box). Owners are found along `UiNode.parent` and continue from a window root through `UiWindow.owner`. A theme with `default_font` answers every font query except for declared variations. Type chains come from `UiKinds`.
+- **Resolved styles** are a module cache per node, holding only the items its kind reads; rebuilt when `UiStyle`, the owner chain, a theme's blobs, a referenced style box or font, the theme scale, locale or layout direction change. `ui.theme.resolve` answers any lookup on demand. `theme_changed` is emitted after the cache is refreshed (Godot emits before; recorded as a quirk not copied).
+- **Default theme**: a generated Rust table (`style/default_theme.rs`) built into the theme entity `luna_ui.default_theme` at load, for `UiSettings.theme_scale` (0.5–8): every item of INV §12.3 and the per-class coverage blocks (about 820 values), the shared colours of §12.3.3, every style box of §12.3.4 (`make_flat_stylebox` rules: `round(v × scale)` margins, `corner_detail = min(ceil(1.5 r), 6) × scale` clamped to 1–20, AA on), the type variations (`FlatButton`, `FlatMenuButton`, `HeaderSmall/Medium/Large`, `TooltipPanel`, `TooltipLabel`, `GraphNodeTitleLabel`, `GraphFrameTitleLabel`), and Godot's scale quirks kept (unscaled and double-scaled values) so oracles hold at scale 1. A test checks the table against the values listed in INV.
+- **Icons**: Godot's 98 SVG icons (MIT, copied with attribution to `crates/luna-ui/assets/icons/`) as texture entities with `source = svg`, rastered by resvg at icon scale × root scale × oversampling into the image atlas, re-rastered when the scale changes (Godot's `DPITexture`). Non-SVG defaults (hue gradient, 2 × 2 white, empty textures) are generated.
+- **Default font**: Open Sans SemiBold (OFL 1.1, Godot's embedded default) compiled into `luna-ui`, grayscale AA, light hinting, automatic subpixel positioning, no MSDF (Godot's project-setting defaults, INV §12.3.5); bold, italic and bold-italic font variations as Godot builds them (embolden 1.2, slant 0.2) for rich text.
+- **Style box drawing** (U4): flat → one SDF box primitive (+ one shadow primitive when `shadow_size > 0`) reproducing Godot's geometry: radius clamping and scaling to fit (`adapt_values`), per-side borders, `border_blend` (gradient across the border), `draw_center`, expand margins, skew (a shear in the primitive's transform), shadow as a linear falloff ring of `shadow_size` with offset, AA feather of one physical pixel, and `corner_detail` reproduced by an SDF of the polygonised arc (visible facets at 1–3). Texture → one nine-patch primitive (stretch, tile, tile-fit per axis, region, modulate, draw center, expand margins). Line → one line primitive (thickness, grow begin / end, vertical). Empty → nothing. Content-margin model (`-1` = unset, intrinsic margins, minimum size) as INV §12.4.
+
+## 8. Text
+
+### 8.1 Stack
+
+| Crate | Version | Use |
+|---|---|---|
+| parley, parley_engine, fontique | 0.12.0 | shaping (HarfRust), ICU4X segmentation and BiDi, fallback by script and locale, line breaking, alignment, selection geometry |
+| skrifa | the version parley_engine pins (one fontations copy) | outlines, hinting (TrueType interpreter, autohinter), variable fonts, COLRv0 / v1 painting, embedded bitmaps |
+| zeno | 0.3.3 | outline rasterization into coverage (gray, 3× horizontal for LCD, strokes for outlines and synthetic bold) |
+| etagere | 0.3.0 | atlas allocation |
+| fdsm | 0.8.0 (feature `msdf`) | MSDF generation |
+| resvg | in `luna-ui` | SVG icons and SVG textures |
+
+Versions are pinned in `Cargo.lock`; a parley upgrade is a ticket of its own. Neither cosmic-text nor swash is used.
+
+### 8.2 `luna-text` model
+
+- **Fonts**: `FontDb` (behind an `RwLock`, font bytes as `Arc<[u8]>`): TTF, OTF, TTC, WOFF and WOFF2 (decoded to SFNT at load; decoder chosen in U6), BMFont text/binary bitmap fonts; metrics; OpenType features and variation coordinates; embolden, transform, extra spacing (glyph, space, top, bottom), baseline offset; `FontStack` with fallbacks and cycle rejection; system fonts through fontique (feature `system-fonts`).
+- **Glyph runs** (X11): `Paragraph::shape(text, spans, settings)` produces luna's visual-order glyph array per line: `Glyph { cluster: Range<u32>, font, id, advance, offset, count, flags }` with Godot's flags (RTL, virtual, elongation, soft / hard break, space, tab, punctuation, …) and runs with direction, script and level. Accessibility text runs, carets, selection, hit tests, rich-text effects and drawing all read this one model.
+- **Line layout**: break flags (mandatory, word bound, grapheme bound, adaptive, trim start / end edge spaces), justification flags (kashida, word bound, trim, after last tab, skip last line, …), overrun (trim char, trim word, ellipsis, word ellipsis, custom ellipsis character, enforce), tab stops, max lines, visible characters (5 modes), drop caps, structured-text BiDi overrides (URIs, file paths, e-mail, lists) through directional isolates, uppercase with locale.
+- **Carets**: grapheme-based positions with split carets at BiDi boundaries (primary and secondary as Godot), selection rectangles, hit test → (char index, side), word boundaries.
+- **`TextBuffer`**: the editing model for LineEdit, TextEdit and CodeEdit: UTF-8 text with a line index and per-line paragraph caches, edit operations returning edited line ranges (`lines_edited_from`), multiple carets with selections, an operation-log undo with complex-operation grouping and versions (INV §7.2), search. The text blob is authoritative: edits splice it; an outside write of the blob rebuilds the buffer cache. Undo history lives in the `UiUndo` World resource.
+- **Rich text**: a span / item document (text, images, tables, lists, indents, drop caps, rules, meta, effects) built by the push / pop API or the BBCode parser (INV §9.4, full tag table and literal fallbacks), laid out into paragraphs.
+- **Rasterization**: `GlyphKey { font, glyph, size_px, subpixel_bin, mode (gray, lcd, msdf, color), embolden, transform, outline }` → bitmap in CPU atlas pages (1024² coverage `R8`, color `RGBA8`, MSDF `RGBA8`), etagere-packed, dirty rectangles for upload, whole-page LRU eviction. Physical size = font size × root scale × content scale (Godot oversampling). Subpixel x positions in bins by Godot's automatic rule: 4 bins up to 16 px, 2 up to 20 px, 1 above. Color glyphs: COLRv0 / v1 through skrifa's `ColorPainter` into a CPU painter (solid fills, linear / radial / sweep gradients, clips, composites); CBDT / sbix bitmaps copied. MSDF per font (`msdf_size` 48, `pixel_range` 16 defaults as Godot), drawn with Godot's shader formula.
+- **What parley lacks and luna-text adds**: ellipsis and trimming, kashida justification (tatweel insertion at Arabic joining positions, `test_text_server.cpp` values), tab stops, visible-character limits, max lines with ellipsis, structured BiDi overrides, multi-caret editing and undo (parley's `PlainEditor` is single-caret and unused), hex boxes for missing glyphs (drawn by `luna-ui` from a built-in 3 × 5 digit font), per-glyph transforms (rich-text effects), soft-hyphen hyphenation only (as Godot). Graphite shaping and vertical text are not supported (Godot's UI does not lay out vertical text; Graphite is out of scope).
+- **Fonts on each target**: Open Sans SemiBold compiled in everywhere (§7). Native: system fallback through fontique. Web: fallback packs fetched with `luna-platform` asset IO on demand when shaping meets a script without a font (`fonts/fallback/manifest.json` → Noto Sans Arabic, Hebrew, Thai, Devanagari, …; optional `noto-cjk` and `noto-emoji` COLRv1 packs, several MB, never in the base bundle); affected paragraphs reshape when a pack arrives. The same packs serve native machines lacking a script. Test fonts (Inter, Noto Sans Hebrew, Noto Sans Thai, Vazirmatn; OFL) are copied from Godot's `tests/data/fonts` into `crates/luna-text/tests/fonts`.
+- **wasm size**: ICU4X dictionary / LSTM data (~3 MB, needed for Thai, Lao, Khmer, Burmese and CJK line breaking) is feature `icu-dictionary`, default on native and opt-in on web.
+
+## 9. Rendering
+
+### 9.1 Flow
+
+`ui.paint` rebuilds the draw list of each node whose look changed (style, state, rect, text, modulate, custom draw blob) into the primitive pool; `ui.upload` writes changed pool ranges, rebuilt order lists, clip and transform buffers and atlas dirty rectangles through `Renderer::device()`, and publishes `RenderUi { roots: [{ root, target, size_px, linear, batches: [UiBatch { blend, material, texture_group, first, count }] }], buffers, atlases }`. The renderer records one `ui` pass per screen-target root group and one per offscreen root. Painting is parallel per dirty node.
+
+### 9.2 Primitives
+
+One storage buffer of fixed 96-byte instances, slot-allocated per node (a node owns a run; a run that grows is moved):
+
+| Field | Type | Use |
+|---|---|---|
+| `rect` | vec4<f32> | x, y, w, h in root logical units, before `xform` |
+| `p0`, `p1` | vec4<f32> | kind data: corner radii, border widths, UV rect, nine-patch margins, triangle vertices, gradient points |
+| `c0`, `c1`, `c2` | vec2<u32> | colours as packed RGBA16F (fill, border / gradient end, shadow / third vertex) |
+| `kind_flags` | u32 | kind (box, shadow, nine_patch, image, glyph_gray, glyph_color, glyph_msdf, glyph_lcd, triangle, line, gradient_linear / radial / conic, hsv_wheel, ok_rect, …) and flags (AA, draw center, tile modes, transpose, snap) |
+| `texture` | u32 | bindless slot, or portable slot / atlas layer |
+| `clip`, `xform`, `extra` | u32 | clip entry, transform entry (0 = identity), kind extra (corner detail, AA px, shadow size, MSDF range) |
+
+Every Godot `draw_*` primitive has a kind: rect (filled or outlined), line and dashed line, polyline and multiline with AA feather, polygon and coloured polygon, circle, arc, texture rect and region (tile, transpose, modulate), nine-patch, string and multiline string with outline, char, MSDF and LCD texture rects, primitives (points, lines, triangles). Polylines, polygons and arcs are tessellated on the CPU (`luna-ui`) into triangle primitives with feathered edges, Godot's AA approach.
+
+### 9.3 Order and batches
+
+- **Order list** (`array<u32>` per root) = Godot's draw order (INV §2.1, RES §2.1): pre-order with z buckets (−4096..4096, `z_relative`), `show_behind_parent` drawn before the parent, a node's own primitives (style box, custom `draw` blob, content) before its children; nodes with accumulated alpha < 0.007 and clip rectangles < 0.5 px are skipped. Rebuilt only when order inputs change.
+- **Batches** are runs of the order list with the same blend mode, material and texture group. Bindless: every texture has a global slot, so textures never break a batch. Portable (WebGPU): the four atlas arrays are always bound, plus up to 8 loose textures (large images, render targets); the 9th distinct loose texture starts a new batch.
+- **Commands**: per batch one `Draw { vertex_count: 6 × count }`; the vertex shader maps `vertex_index / 6` through the order list to a primitive. A root records: one pipeline per blend / material change, one bind group per texture group, one draw per batch. The command count depends on batches, never on widgets; an unchanged frame uploads nothing (both tested, §12).
+
+### 9.4 Shader
+
+`ui.wgsl`, written once in portable form; the bindless variant comes from the renderer's existing transform. The vertex stage pulls the primitive, expands the quad by the AA feather and shadow, applies `xform`, snaps to physical pixels and emits local coordinates. The fragment stage evaluates the kind: rounded-box SDF with per-side borders, per-corner radii, polygonised corners and border blend; shadow falloff; nine-patch axis modes; images; glyph coverage tinted, colour glyphs, MSDF (Godot `canvas.glsl:606-626` with outline); triangles with per-edge feather flags; gradients and colour-picker programs. Coverage is multiplied by the clip SDF; output is premultiplied.
+
+### 9.5 Blend modes, textures, clipping
+
+- **Blend modes** (Godot CanvasItemMaterial): mix (premultiplied over), add, subtract, multiply, premultiplied alpha, disabled. LCD subpixel glyphs use a constant blend colour per text colour (Godot's portable trick), one batch per text colour run.
+- **Textures**: texture entities get GPU textures on demand. Small images (≤ 256 px, icons, SVG rasters) go into the image atlas; larger ones and render targets are loose textures. Four samplers (nearest / linear × clamp / repeat, plus mirror) cover Godot's texture filter and repeat modes.
+- **Clipping**: `clip_contents` adds a clip entry (rounded or plain rectangle + transform + parent clip); nested axis-aligned clips are intersected on the CPU into one entry, others chain (the shader walks up to 4 levels). No scissors, so clips never break batches and rotated clips clip exactly (Godot clips to the AABB). `clip_children` (only / and draw) renders the subtree into a transient target in an earlier pass and composites it with the parent's alpha (U3b).
+
+### 9.6 Colour space (ADR 0008)
+
+UI blends in sRGB-encoded space, like Godot without HDR 2D and like every UI designer's tools. Impact:
+
+| Part | Change |
+|---|---|
+| `tonemap` | writes encoded values into `output: Rgba8Unorm` (encode in the shader) instead of `Rgba8UnormSrgb` |
+| debug overlay | blends in encoded space (tests keep their tolerances) |
+| `present` | sRGB surface: decode in the shader (the hardware re-encodes); non-sRGB surface: plain copy (today's rule inverted) |
+| `render.screenshot`, `read_frame` | bytes unchanged in meaning (encoded RGBA8) |
+| `ui` pass | `Load` on `output`, blends directly; theme colours are already encoded |
+| offscreen UI targets | `Rgba8Unorm` encoded; usable as material textures directly (materials already decode base colour in the shader) and as UI images |
+| HDR option | a root with `LINEAR_HDR` renders into `Rgba16Float` with linearised colours and is composited onto `output` with encoding (Godot `use_hdr_2d`, U3b) |
+
+### 9.7 UI in render targets
+
+- **Offscreen roots** (`UiRoot { kind: offscreen, target }`): rendered in passes declared before the scene passes, so the scene samples them in the same frame.
+- **SubViewportContainer** draws an offscreen root's texture as an image primitive and forwards input with its transform (stretch and shrink as INV §3.11). It hosts UI roots only; a 3D scene inside a sub-viewport needs renderer multi-view (not in this map).
+- **World-space UI**: `UiWorldPanel { root, size: [f32; 2] }` on an entity with `Transform` + `MeshInstance` (a quad); the renderer exposes the root's target as a material texture (`RenderAssets::add_render_target_texture`: a bindless slot, or on the portable path a `CopyTextureToTexture` into the material array layer each frame it changed). Pointer input: `luna.ui` intersects the camera ray with the panel plane, maps to UV and root coordinates and routes the event to that root.
+
+### 9.8 Custom drawing
+
+Any node may carry a `draw` blob: a sequence of `UiDrawCmd` records (`op: u16, words: u16`, then `f32` / `u32` data), covering the Godot `draw_*` set and `draw_set_transform`. It is painted after the node's style box and before its children (Godot `_draw` order) and re-painted when the blob changes. Hot-module widgets draw this way; built-in heavy widgets (GraphEdit connections on their own part layer between grid and nodes, colour-picker shapes and gradients, minimap) emit primitives in Rust. Custom materials: a `UiMaterial` entity holds a WGSL fragment function body compiled into a variant of the UI pipeline; a node using it breaks the batch (U3c).
+
+### 9.9 HiDPI
+
+Layout in logical units; `UiRoot.scale` = platform scale factor (watched for changes) × content-scale factor; glyphs, SVG icons and SDF feathers are rastered at physical size; snapping rounds to physical pixels; `UiSettings` can force scale 1 (tests do).
+
+### 9.10 RHI and renderer additions
+
+| Where | Addition | Why |
+|---|---|---|
+| `luna-rhi` | `BlendMode::Subtract` (reverse subtract), `BlendMode::Multiply` (dst colour, zero), `BlendMode::Constant` (constant, one minus src colour) + `Command::SetBlendConstant([f32; 4])` | Godot canvas blend modes; LCD text |
+| `luna-rhi` | `Command::CopyTextureToTexture` (WebGPU `copyTextureToTexture`, `vkCmdCopyImage2`) | render-target textures on the portable material path |
+| `luna-renderer` | encoded output, present decode, `RenderUi` + `ui` passes, render-target material textures | §9.6, §9.7 |
+| not needed | scissor / viewport commands, stencil, MSAA, dual-source blending | clipping is in the shader, AA is analytic; Godot's `msaa_2d` is replaced by analytic AA (recorded deviation) |
+
+## 10. Accessibility
+
+- **Native**: `luna-platform` owns an `accesskit_winit` 0.34 adapter on the main window. Activation sets `A11yActive`; `luna.ui`'s `ui.a11y` system then builds `TreeUpdate`s from change logs (`UiNode`, `UiGlobal`, `UiState`, kind components, `text` / `a11y_name` / `a11y_description` blobs) at most once per frame, only while active, and `luna::run` hands them to the adapter. `NodeId = Entity::to_bits()`; list items, tree items, tabs and menu items are entities and get their own nodes; text fields expose text runs (character positions, widths, word starts) from luna-text's glyph model.
+- **Roles, names, values, actions** per kind come from `UiKinds` and the per-widget table INV §14.6; each widget ticket delivers its rows. `UiA11y` overrides role and live mode; relations (labelled by, described by, controls, flows to) are an entity-list blob.
+- **Actions** arrive as input events (`accessibility` cause) and are routed: click → press, focus, blur, set value, increment / decrement, scroll into view, set text selection, replace selected text, expand / collapse, show context menu.
+- **Announcements**: `luna_ui::announce(world, text, polite)` and live regions.
+- **Web**: no AccessKit adapter exists; v1 ships the text bridge (U0) and an `aria-live` region fed by announcements and focus changes (role + name of the new focus owner). A mirrored-DOM adapter is not in this map.
+- The AccessKit-shaped view is also the test surface (`UiTestApp::a11y_tree()`) and what `ui.tree` returns.
+
+## 11. Agent and C surface
+
+### 11.1 Capabilities
+
+Ids follow `docs/design/mcp.md` (`ui.<verb>` or `ui.<group>.<verb>`); keywords include Godot class names so agents can search with Godot vocabulary. Groups disclose progressively: an agent finds `ui.tree` and `ui.find` first, the rest by search.
+
+| Id | Effects | Purpose |
+|---|---|---|
+| `ui.tree` | read-only | subtree of a root or node (paged): entity, kind, name, role, text, rect, visible, state, children |
+| `ui.find` | read-only | nodes by `name`, text substring, kind, role, or under a root; returns entities and rects |
+| `ui.get`, `ui.set` | read-only, mutating | a node's components and blobs as JSON (reflection; blobs as strings or arrays) |
+| `ui.spawn`, `ui.despawn`, `ui.reparent` | mutating, destructive, mutating | build and edit trees by kind |
+| `ui.text.get`, `ui.text.set` | read-only, mutating | the `text` blob through the widget API (events as for programmatic changes) |
+| `ui.events` | read-only | event log since a cursor (§4.6) |
+| `ui.focus.get`, `ui.focus.set` | read-only, mutating | focus owner per window |
+| `ui.input.click`, `.move`, `.drag`, `.scroll`, `.key`, `.type`, `.action`, `.touch`, `.ime` | mutating | synthetic input queued for the next routing pass; `click` / `drag` take an entity (its centre) or a point; results return `queued`, effects show in `ui.events` after a frame |
+| `ui.screenshot` | read-only | the renderer's frame readback, cropped to a node's global rect (native PNG path; web returns PNG bytes as base64 through async readback) |
+| `ui.theme.list`, `.get`, `.set`, `.resolve` | read-only / mutating | themes, items, overrides, cascade answer for a node |
+| `ui.window.list`, `.popup`, `.close` | read-only / mutating | overlays and their stacking |
+| `ui.layout.explain` | read-only | why a node has its rect: placement inputs, measure, arranger, slot, rounding |
+| `ui.stats` | read-only | nodes, measured / arranged / painted nodes, shaped paragraphs, primitives, uploaded bytes, batches, draws, atlas pages, ms per phase |
+| `ui.settings.get`, `.set` | read-only / mutating | `UiSettings` |
+| per family | — | delivered by widget tickets: `ui.button.press`, `ui.range.set`, `ui.list.select`, `ui.tree.select`, `ui.tree.edit`, `ui.menu.activate`, `ui.tab.select`, `ui.text_edit.caret`, `ui.text_edit.undo`, `ui.rich.append`, `ui.graph.connect`, `ui.color.set`, `ui.file_dialog.navigate`, … |
+
+### 11.2 C API
+
+- Generic: `luna_blob_get`, `luna_blob_set`, `luna_blob_len`, `luna_events_channel`, `luna_events_describe`, `luna_events_read`, `luna_events_send`.
+- UI: `luna_ui_add_module`, `luna_ui_spawn(app, kind, kind_len, parent, props_json, len, *out)`, `luna_ui_despawn`, `luna_ui_attach(app, node, parent, before)`, `luna_ui_detach`, `luna_ui_text_get`, `luna_ui_text_set`, `luna_ui_find(app, query_json, len, LunaBuf *out)`, `luna_ui_input(app, const LunaUiInput*)`, `luna_ui_focus_get`, `luna_ui_focus_set`, `luna_ui_rect(app, e, LunaUiRect*)`, `luna_ui_press`, `luna_ui_set_value`, `luna_ui_set_value_silent`; `LunaUiEvent` matches the event record. Widget families add `luna_ui_<family>_*` functions for their hot paths; everything else goes through `luna_capability_invoke`.
+
+### 11.3 Hot modules and scripts
+
+Queries over UI components (by name through reflection), deferred inserts of request components (`UiSpawnKind`, `UiAttach`, `UiDetach`, `UiDespawn`), `blob_get` / `blob_set`, `events_read`, custom drawing through the `draw` blob, own capabilities. Scripts use the same through the C API or the hot-module ABI.
+
+## 12. Testing
+
+- **`luna_ui::testing::UiTestApp`**: a headless App with `luna.ui`, no renderer by default, a mock platform (window 1920 × 1080, scale 1, in-memory clipboard and primary selection), the default theme at scale 1 and Open Sans, mirroring Godot's test harness (INV "Sources and conventions"). Helpers equal to Godot's `SEND_GUI_*`: `mouse_button`, `mouse_motion`, `double_click`, `key`, `action`, `touch`, `text`, `ime_preedit`, `ime_commit`; `step()`; `events()` and `assert_events!` (Godot's `SIGNAL_CHECK`: ordered kinds with arguments); `a11y_tree()`.
+- **Godot oracles**: each ticket ports every case of the Godot tests it lists with the same inputs and expected values (exact integer rects for layout, glyph flags and break arrays for text, event lists for interaction). Test names describe the behaviour; the Godot-case → Rust-test mapping goes into the ticket's Resolution comment, not into code (conventions). Where Godot has no test, the ticket writes tests from the cited INV section (event-order tables, formulas, defaults).
+- **Pixel tests** per backend (wgpu, wgpu with binding arrays, Vulkan; on the dev GPU and lavapipe; Vulkan validation errors fail): golden images per primitive kind, style box configuration, text mode (gray, LCD, MSDF, colour) and blend mode, with a tolerance of 2 levels on at most 0.5 % of pixels; bindless equals portable.
+- **Null-backend command tests**: 1 and 10 000 widgets record the same commands; an unchanged frame uploads 0 bytes and paints 0 nodes; one label change uploads only that label's primitives.
+- **Browser smoke** (`browser_smoke.py`, extended by U41): the UI scene renders (pixel probe on a button), `ui.input.click` produces `pressed`, real key events typed into a line edit through CDP change its text, an IME composition through CDP `Input.imeSetComposition` commits, a `paste` event pastes.
+- **Fuzzing** (cargo-fuzz, native, 10 minutes per target in each owning ticket's acceptance; proptest variants in unit tests): `text_buffer_ops` (random edits, caret moves, multi-caret, undo / redo: valid UTF-8, carets on grapheme boundaries, undo then redo is identity, line index consistent), `ime_sequences`, `paragraph_layout` (random text and widths: clusters cover the text, line ranges monotonic, no panic), `bbcode_parse`, `layout_tree` (random trees and placements: finite rects, children inside non-overflowing containers, results equal across thread counts).
+- **Performance budgets** (release build on the dev machine; `crates/luna-ui/benches/ui_bench.rs` and the `ui_bench` demo scene; asserted by an `#[ignore]` release test run in acceptance, reported by `ui.stats`). Scene: 10 000 widgets (4 000 labels, 3 000 buttons, 1 000 line edits, 1 000 sliders, 1 000 containers).
+
+| Measure | Budget |
+|---|---|
+| cold build: spawn to first published draw data (shaping dominated) | ≤ 50 ms |
+| steady frame, nothing changed (UI CPU, all systems) | ≤ 0.2 ms, 0 bytes uploaded |
+| one label's text changed | ≤ 0.3 ms |
+| window resize, full relayout | ≤ 6 ms with the thread pool, ≤ 10 ms on one thread |
+| pointer motion across buttons | ≤ 0.1 ms per event |
+| batches for the scene | ≤ 3 bindless, ≤ 8 portable; commands independent of widget count |
+
+## 13. Implementation tickets
+
+Slice ids follow INV §16, re-cut for luna: U2a, U3a, U3b, U3c, U8a, U8b and U41 are new; U8 is split into U8a / U8b; U40 moves forward as a foundation; each widget ticket delivers its own capabilities, C functions, accessibility rows and event-order tests (R6.4). Every ticket: TDD, its Godot tests ported, `cargo test --workspace`, clippy and fmt clean, wasm32 builds of the crates it touches, this document updated where it differs. U0 (platform services, #62) is in progress separately.
+
+| Id | Ticket | Contents | Depends on | Crates / files touched | Godot tests to port | Acceptance |
+|---|---|---|---|---|---|---|
+| U2a | ECS blobs and event channels | Blob registration, storage, despawn, change logs, `Commands::set_blob`; event channels (§4.1) with cursors, bounds, payloads, chunk-ordered parallel sends; host functions `blob_*`, `events_*`; C `luna_blob_*`, `luna_events_*`; `ecs.events`, blobs in `ecs.get` / `ecs.spawn`; Miri | — | luna-ecs, luna-app, luna-abi, luna-capi (+ header), luna-example-hot-counter | — | blob freed with entity; reader behind bound gets `Missed`; log identical at 1 and 8 threads; hot module (native and wasm) reads events and blobs; C smoke |
+| U3a | RHI blend and copy additions, encoded frame output | §9.10 RHI rows; conformance checks per backend; tonemap encodes, output `Rgba8Unorm`, present decode, overlay and screenshot adjusted | — | luna-rhi, luna-renderer | — | conformance passes on null, wgpu, wgpu-extended, Vulkan; existing renderer GPU tests pass; screenshot of the demo unchanged within 1 level |
+| U1 | `luna-ui` crate, tree and rect model | crate and `luna.ui` module, `UiNames`, `UiSettings`, core components (§2.2), tree API and request components, `ui.tree` repair, pre-order cache, placement function, presets, setters, RTL mirroring, transforms; `ui.tree`, `ui.get`, `ui.set`, `ui.spawn` (control only), `ui.reparent`; `luna_ui_add_module`, `luna_ui_spawn`, `_attach`, `_detach`, `_rect` | — | luna-ui (new), luna (plugin), luna-capi | `test_control.cpp:45`, `:1013`, `:1104`, `:1172`, `:1204` | anchors / grow / min / max oracles exact; despawned parent despawns children; disable / enable keeps the tree |
+| U6 | Text I: `luna-text`, fonts and shaping | crate; FontDb (TTF/OTF/TTC/WOFF/WOFF2/BMFont), metrics, font stacks and cycle rejection, variations and features, embolden / transform / spacing, shaping into the glyph model, invalidation | — | luna-text (new) | `test_fontfile.cpp:41-126`; `test_text_server.cpp:45-59`, `:979-1015` | oracles pass on native and wasm32 (wasm via `wasm-bindgen-test` or a native-only marker where fonts come from files) |
+| U2 | Layout passes and UI events | measure / arrange by level, dirty propagation from change logs, height for width loop, fit-in-rect, parts, `UiBox`, `UiCenter`, parallel levels; `ui` channel, tiers, programmatic rule, routing command buffer rule; `UiTestApp` skeleton, `assert_events!`; `ui.events`, `ui.layout.explain`, `ui.stats` (layout) | U1, U2a | luna-ui (layout/, events.rs, testing.rs) | `test_control.cpp:1104`, `:1204`; `test_box_container.cpp:42-623`; `test_center_container.cpp:42-101` | oracles exact; unchanged frame visits 0 nodes; same rects at 1 and 8 threads |
+| U7 | Text II: BiDi, segmentation, line layout | itemization, BiDi with structured overrides, fallback by script, grapheme / word / line segmentation with dictionaries, line breaking flags, justification incl. kashida, tab stops, overrun / ellipsis, max lines, visible characters, carets / selection / hit test | U6 | luna-text | `test_text_server.cpp:61-977` (all groups) | all oracle arrays equal; `paragraph_layout` fuzz 10 min clean |
+| U8a | Text III-a: glyph rasterization and atlases | gray / LCD / colour (COLRv0/v1, CBDT, sbix) / MSDF / outline rasters, synthetic bold and slant, hinting modes, subpixel bins, oversampling, CPU atlas pages with dirty rects and LRU eviction | U6 | luna-text (raster/) | `test_text_server.cpp:737-870`; golden bitmaps | raster goldens per mode; atlas eviction keeps live glyphs |
+| U3 | UI primitives and the `ui` pass | primitive pool, kinds (§9.2), CPU tessellation of polylines / polygons / arcs, order list with z buckets, batches, clip entries, modulate, visibility, snapping, custom `draw` blob, image atlas and loose textures, samplers, blend modes; renderer `RenderUi` + `ui` pass + `ui.wgsl` both variants; `ui.screenshot`, `ui.stats` (draw) | U1, U3a | luna-ui (draw/), luna-renderer (ui.rs, shaders.rs) | none (golden images, command-count tests) | pixel goldens per kind on every backend; commands equal for 1 and 10 000 nodes; unchanged frame uploads 0 bytes |
+| U4 | Style boxes | style-box entities, content-margin model, empty, line, texture (nine-patch modes), flat (radius clamping and scaling, borders, border blend, corner detail, skew, shadow, expand, AA) as primitives | U3 | luna-ui (style/stylebox.rs) | `test_style_box_empty.cpp:39-98`, `test_style_box_line.cpp:39-91`, `test_style_box_texture.cpp:39-189`; flat: goldens from INV §12.6 geometry | Godot margin / min-size values exact; flat goldens match Godot's tessellated geometry at sampled edge points within 0.5 px |
+| U8b | Text in the UI | text measure in layout, shaped-paragraph cache, glyph primitives and GPU atlas upload, hex boxes, oversampling from root scale, translation catalog and auto-translate, locale and layout direction; font entities and `UiFont` fields | U7, U8a, U2, U3 | luna-ui (text.rs, draw/), luna-renderer (atlas bindings) | `test_label.cpp:45` (sizes) as smoke | Arabic, Hebrew, Thai, CJK (with pack), emoji goldens; label relayout shapes only the changed paragraph |
+| U5 | Themes and the default theme | theme entities, variations, overrides, cascade, resolved-style cache and invalidation, `theme_changed`; default theme table, icons via resvg, Open Sans; `ui.theme.*` | U4, U2, U6 | luna-ui (style/theme.rs, cascade.rs, default_theme.rs, assets/) | `test_theme.cpp:60-268`; `test_panel_container.cpp:56-107` | table matches INV values; nearer-theme base-type item beats farther exact-type item |
+| U9 | Pointer routing and hover | input queue consumption, stages, hit test, capture and masks, bubbling with filters and wheel pass, hover chain and `_SELF` variants, cursor shapes, disabled subtrees; `ui.input.click/move/drag/scroll/touch` | U2, U0 | luna-ui (input/route, hit, hover, capture) | `test_viewport.cpp:251-1146`, `:1520` | all hover / focus-click / filter cases; synthetic and real input take one path |
+| U10 | Focus, navigation, stages, shortcuts | focus owner per window, modes, click focus, hidden focus, next / prev and directional search, owner-only key delivery, full stage order, `shortcut_context`, shortcut entities, action matching; `ui.input.key/type/action`, `ui.focus.*` | U9, U0 | luna-ui (input/focus, nav, shortcut) | `test_control.cpp:69`, `:205`; `test_viewport.cpp:303-467` | oracles; arrows consumed by a focused slider do not navigate |
+| U11 | Drag and drop | `UiDrag` state machine, typed payloads, source / target components, preview layer, cancel, keyboard DnD, cross-root drags | U9 | luna-ui (input/dnd.rs) | `test_viewport.cpp:1160-1517` | 10 px no drag, 11 px drag; drop success / failure cases |
+| U40 | Accessibility foundation | AccessKit adapter in luna-platform, `ui.a11y` incremental tree, roles for base kinds, actions routing, announcements, web `aria-live`; test surface | U10, U8b | luna-platform (a11y), luna-ui (a11y/), luna | none; scenarios from INV §14.6 | Orca / Narrator / VoiceOver smoke documented; tree updates only for changed nodes |
+| U12 | Overlays | window roots, overlay manager (stacking, focus transfer, move / resize / close, decorations, safe rects), modality, transient, popups and close rules, popup placement family, `wrap_controls`, content scale and inverse mapping, tooltips; `ui.window.*` | U10, U5, U8b | luna-ui (overlay/, input/tooltip.rs) | `test_viewport.cpp:1129`, `:1470-1496`, `:1963-1976`; `test_window.cpp:66` | oracles; outside click closes popup with `popup_hidden` before `visibility_changed` |
+| U3b | Offscreen UI | `clip_children` layers, offscreen roots, render-target textures as material textures, world panels with ray input, linear HDR roots | U3, U9 | luna-ui (draw/, input/), luna-renderer | — | goldens; a world panel button is pressed by a ray click |
+| U3c | UI materials | `UiMaterial` WGSL fragment variants, compile errors reported, batch breaks | U3 | luna-ui, luna-renderer | — | custom material goldens on every backend |
+| U13 | Static visuals | panel, colour rect, reference rect, separators, nine-patch rect, texture rect (expand and stretch modes, flips) | U5 | luna-ui (widgets/visuals.rs) | `test_nine_patch_rect.cpp:43-253`, `test_reference_rect.cpp:41-124`, `test_texture_rect.cpp:44-220` | oracles; goldens |
+| U14 | Label | paragraphs, autowrap, trim, alignment, justification, overrun, visible characters, max lines, tab stops, uppercase, label settings with stacked outlines and shadows | U8b, U5 | luna-ui (widgets/label.rs) | `test_label.cpp:45`, `:136` | oracles; goldens |
+| U15 | Buttons | press / toggle state machine and draw modes, action modes, groups, shortcuts with feedback, text + icon layout, check box / check button / radio, link button, texture button with click mask, event order | U10, U14 | luna-ui (widgets/button.rs) | `test_button.cpp:42-65`, `test_texture_button.cpp:49-350` | event-order table of INV §4.9 |
+| U16 | Value widgets | value model (snap, rounded, greater / lesser, exp ratio, sharing), sliders, scroll bars, progress bar (indeterminate), texture progress bar (9 fill modes) | U10, U5, U8b | luna-ui (widgets/range.rs) | `test_texture_progress_bar.cpp:42`, `:62`; `test_spin_box.cpp:44`, `:59` (value model) | oracles |
+| U17 | Basic containers | margin, panel container, aspect ratio, grid, flow | U5 | luna-ui (layout/arrangers/) | `test_margin_container.cpp`, `test_panel_container.cpp`, `test_aspect_ratio_container.cpp`, `test_grid_container.cpp`, `test_flow_container.cpp` (all cases) | oracles exact |
+| U18 | Scroll viewport | scroll container modes, content placement, wheel and pan, ensure visible, follow focus, focus border, scroll hints, kinetic touch scrolling | U16, U17 | luna-ui (widgets/scroll.rs) | `test_scroll_container.cpp:42`, `:114`, `:289`, `:357`, `:447` | oracles |
+| U19 | Splitter | N-pane split, clamping and priority, drag areas, collapse, dragger visibility, drag events, keyboard steps, pane-size preservation | U17, U9 | luna-ui (widgets/split.rs) | `test_split_container.cpp:127`, `:192`, `:262`, `:364`, `:401`, `:1770` | oracles |
+| U20 | Disclosure panel | foldable container and groups with event order | U17, U14, U10 | luna-ui (widgets/foldable.rs) | `test_foldable_container.cpp:44`, `:93`, `:154`, `:202` | oracles |
+| U21 | Line edit and spin box | edit model on `TextBuffer`, edit mode vs focus, submit / cancel, mouse selection, DnD of text, middle-click paste, clear button, secret, placeholder, IME, shared text context menu; spin box expression commit, arrows, drag-adjust | U8b, U10, U12, U16 | luna-ui (widgets/line_edit.rs, spin_box.rs), luna-text (buffer) | `test_spin_box.cpp:44-162`; `test_text_edit.cpp:6458` | oracles; `text_buffer_ops` and `ime_sequences` fuzz clean |
+| U22 | Menus and dropdowns | popup menu items, drawing, keyboard / gamepad navigation, type-to-search, press-drag-release, submenus with timers and safe area, search bar; menu button, option button, menu bar | U12, U15 | luna-ui (widgets/menu.rs) | `test_option_button.cpp:41`, `:52`, `:87`; `test_viewport.cpp:1967` | oracles |
+| U23 | Dialogs | accept / confirmation dialogs, button order, Enter / Escape / close, event order | U12, U15 | luna-ui (widgets/dialog.rs) | none; INV §6.9 | event-order tests |
+| U24 | Tabs | tab bar (clipping, offset arrows, close buttons, keyboard, hover) and tab container (pages, visibility, popup button, theme forwarding, rearrange groups) | U15, U11, U12 | luna-ui (widgets/tabs.rs) | `test_tab_bar.cpp:45`, `:629`, `:728`, `:874`; `test_tab_container.cpp:46`, `:331`, `:532`, `:665` | oracles |
+| U25 | Item list | selection core, column / grid layout, icon modes, auto size, drawing, events | U16, U8b | luna-ui (widgets/item_list.rs) | none; INV §10.1 | event rules tested |
+| U26 | Input interpreters | virtual joystick, view panner (schemes, gestures) | U10 | luna-ui (widgets/joystick.rs, panner.rs) | none; INV §5.7–5.8 | scenario tests |
+| U27 | Sub-viewport host and video | sub-viewport container (stretch, shrink, input forwarding, cursor), video player widget over a frame-source entity (image sequence source built in; codecs not in this map) | U12, U3b | luna-ui (widgets/subviewport.rs, video.rs) | `test_viewport.cpp:1402`, `:1521-1550` | oracles |
+| U28 | Multi-line text I | line storage and caches, editing primitives with immediate `lines_edited_from` and coalesced `text_changed`, undo with complex operations and versions, multi-caret, search | U21 | luna-text (buffer, undo), luna-ui (widgets/text_edit.rs) | `test_text_edit.cpp` text / undo / caret groups (INV §7 table) | oracles; fuzz clean |
+| U29 | Multi-line text II | every `ui_text_*` action, overtype, tab input, typing undo grouping, wrapping, scrolling, fit content, minimap, mouse selection modes, Alt-click carets, DnD, gutters, highlights, highlighter hook, IME, caret drawing | U28, U18 | luna-ui (widgets/text_edit*.rs) | `test_text_edit.cpp` input / viewport / gutter groups | oracles |
+| U30 | Code editing I | delimiters, indentation, gutter markers, folding and regions, auto brace completion, highlighter framework, code highlighter | U29 | luna-ui (widgets/code_edit.rs) | `test_code_edit.cpp:45-3895` | oracles |
+| U31 | Code editing II | completion model and popup, code hint, line commands, symbol lookup, guidelines | U30 | luna-ui (widgets/code_edit*.rs) | `test_code_edit.cpp:3897-5711` | oracles |
+| U32 | Rich text I | document, push / pop API, BBCode, paragraph layout with lists / indents / tab stops / alignment, invalidation, scrolling and follow, fit content | U8b, U16 | luna-text (rich/), luna-ui (widgets/rich_text.rs) | `test_rich_text_label.cpp:43`, `:85` | oracles; `bbcode_parse` fuzz clean |
+| U33 | Rich text II | images, rules, drop caps, tables, per-glyph drawing passes, built-in and custom effects (`fx` blob), meta / hint events, selection, copy, context menu, background layout with main-thread completion | U32, U12 | luna-ui (widgets/rich_text*.rs) | none; INV §9 | scenario and golden tests |
+| U34 | Tree I | item model (create, move, remove, traverse, collapse, visibility, check propagation, cells, buttons), columns, drawing, scrolling, selection modes and events, keyboard, type-ahead | U25, U18 | luna-ui (widgets/tree.rs) | `test_tree.cpp:41` (all subcases) | oracles |
+| U35 | Tree II | inline editors (line, multi-line, range with slider and spinner, enum popup), commit / cancel, custom cells, drop sections and indicators, auto-unfold, edge scroll | U34, U21, U22, U11 | luna-ui (widgets/tree*.rs) | none; INV §10.2 | scenario tests |
+| U36 | Graph canvas, nodes and ports | element model, zoom / pan / scroll range, grids, snapping, toolbar, slot table and ports, node layout and drawing | U26, U17, U3 | luna-ui (widgets/graph*.rs) | `test_graph_node.cpp:41-58` | oracles |
+| U37 | Graph connections, selection, frames | connections and AA curves, drag-to-connect with event order, hover, keyboard connecting, box selection, frames with autoshrink, minimap, deterministic arrange | U36, U11 | luna-ui (widgets/graph*.rs) | none; INV §11.3 tables | event-order tests |
+| U38 | Colour editor | colour maths, modes, picker shapes, swatches and recents, hex field, eyedropper, colour button with popup | U16, U21, U12, U3 | luna-ui (widgets/color*.rs) | `test_color_picker.cpp:48-59` | oracles; goldens per shape |
+| U39 | File dialog | filesystem access over luna-platform IO, listing, filters, sorting, modes, validation, history, favourites, options, shortcuts; optional native mode via rfd | U22, U23, U25, U0 | luna-ui (widgets/file_dialog.rs), luna-platform | none; INV §6.10 | scenario tests on a temp directory |
+| U41 | UI demo, benchmark, browser smoke | UI panel in luna-demo (native and web) driven over MCP, `ui_bench` scene and budgets (§12), `browser_smoke.py` UI checks | U15, U16, U17, U21 | luna-demo, tools, luna-ui (benches/) | — | budgets met; browser smoke ok |
+
+### 13.1 Critical path and parallel batches
+
+Batches are earliest-start levels of the dependency graph: every ticket in a batch depends only on earlier batches.
+
+Critical path (10 tickets): **U3a (or U1) → U3 → U4 → U5 → U12 → U21 → U28 → U29 → U30 → U31**. Drawing, style boxes and the default theme gate overlays, which gate text input and the editors. The text chain **U6 → U7 → U8b** has one batch of slack (U8b is needed by U12 and U14 in batch 5); U7 is the largest single ticket, so start U6 first and treat a U7 slip as a critical-path slip.
+
+| Batch | Tickets (can run in parallel) | Conflicts to watch |
+|---|---|---|
+| 1 | U0 (running), U1, U2a, U3a, U6 | U1 and U2a both touch luna-capi (separate files; regenerate `luna.h`) |
+| 2 | U2, U3, U7, U8a | U2 and U3 in luna-ui, disjoint directories; U7 and U8a in luna-text, disjoint files |
+| 3 | U4, U9, U8b, U3c | U4, U8b and U3c all add to `draw/` and the renderer's UI shader (separate files; shader kinds appended) |
+| 4 | U5, U10, U11, U3b | U10 and U11 in `input/` (separate files) |
+| 5 | U12, U13, U14, U16, U17, U26, U40 | one line each in `kinds.rs` |
+| 6 | U15, U18, U19, U20, U21, U25, U27, U32, U36 | U21 and U32 both touch luna-text (buffer vs rich/) |
+| 7 | U22, U23, U24, U28, U33, U34, U37, U38, U41 | U28 in luna-text `buffer.rs` and `undo.rs` |
+| 8 | U29, U35, U39 | — |
+| 9 | U30 | — |
+| 10 | U31 | — |
+
+## Godot quirks not copied
+
+| Godot behaviour | luna | Why |
+|---|---|---|
+| ItemList, Tree, autowrap buttons settle their minimum size one frame late (layout inside draw) | settled in the same frame | X1 calls the lag incidental |
+| `theme_changed` fires before the theme caches refresh | after | readers see the new values |
+| Container children's offsets are rewritten by `fit_child_in_rect` | only `UiRect` is written | layout never writes its own inputs |
+| clipping to the AABB of a rotated clipping control | exact rotated clip | per-instance SDF clip |
+| `GraphEditArranger.arrange_nodes` uses unseeded randomness | fixed seed | determinism (R9-style replay, tests) |
+| FileDialog `filename_filter_changed` passes the OptionButton | passes the filter string | payloads are data |
+| drop-cap lines shift the wrong way in LTR; vertical `hit_test` uses the wrong axis; `[rli]` emits U+2027 | fixed (U+2067 for `[rli]`) | bugs |
+| `RichTextLabel.finished` can fire on a worker thread | always from the main schedule | events are appended in order |
+| ViewPanner wheel zoom 1.1 vs GraphEdit `zoom_step` 1.2 | both kept as each widget's default | they are defaults, not a bug |
+| `msaa_2d` | analytic AA only | SDF and feathered primitives need no MSAA |
+| Godot does not scale UI for HiDPI by default | root scale = platform scale factor | §9.9 |
+
+## Out of scope (this map)
+
+Native OS sub-windows and `force_native`; NativeMenu global menus; SVG-in-OpenType glyphs; Graphite shaping; vertical text; an AccessKit web adapter (mirrored DOM); 3D scenes inside sub-viewports (needs renderer multi-view); video codecs and audio; editor-only theme contexts; CanvasItem 2D lighting, light masks and y-sort (not UI).

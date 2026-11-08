@@ -13,6 +13,7 @@ Resolves the map ticket "Engine layering and crate layout". Requirements: `docs/
    │ engine modules (static, can be enabled/disabled live)    │
    │   luna.renderer (deferred, GPU-driven, virtual geometry) │
    │   luna.physics, luna.physics_hair, luna.platform         │
+   │   luna.ui (self-rendered UI; planned, design/ui.md)      │
    ├──────────────────────────────────────────────────────────┤
    │ core (static, never unloaded)                            │
    │   luna-app: App, ModuleManager, Plugin, HostApi,         │
@@ -23,6 +24,7 @@ Resolves the map ticket "Engine layering and crate layout". Requirements: `docs/
    side: luna-capi (C ABI cdylib)   luna-mcp (native bridge binary)
          luna-vgeo (cluster DAG format + offline builder)
          luna-physics, luna-physics-hair (no ECS)
+         luna-text (fonts, shaping, text layout; no ECS)
 ```
 
 ## Crates
@@ -42,6 +44,8 @@ All crates live under `crates/`. `tools/jolt-reference` (C++ probes that print t
 | `luna-physics` | Rigid body physics modeled on Jolt (shapes, broadphase, contacts, solver, islands, sleeping, CCD); no ECS | glam, rayon | yes (serial) |
 | `luna-physics-hair` | GPU hair: Cosserat rod guide strands simulated in WGSL compute, colliding with luna-physics bodies | luna-physics, luna-rhi | yes |
 | `luna-physics-module` | Engine modules `luna.physics` (bodies, constraints, soft bodies, characters, ragdolls, vehicles, transform sync, fixed step, debug draw, `physics.*` capabilities) and `luna.physics_hair` (grooms on the GPU) | luna-physics, luna-physics-hair, luna-app, luna-renderer (`Transform`, debug lines, meshes), luna-rhi, luna-platform | yes |
+| `luna-text` (planned) | Fonts and fallback, shaping and paragraph layout (parley), luna's glyph-run model, carets, multi-caret text buffer with undo, rich-text document and BBCode, glyph rasterization (gray, LCD, colour, MSDF) into CPU atlas pages; no ECS, no RHI | parley, skrifa, zeno, etagere, fdsm | yes |
+| `luna-ui` (planned) | Engine module `luna.ui`: widgets as POD component bundles, blobs and the `ui` event channel, layout (placement + arrangers), themes and style boxes, input routing, focus, drag and drop, embedded windows, draw lists and atlases on the renderer's device (`RenderUi`, drawn by the renderer's `ui` pass), AccessKit tree, `ui.*` capabilities; see `docs/design/ui.md` | luna-app, luna-text, luna-renderer, luna-platform, resvg, accesskit | yes |
 | `luna-agent-link` | Peripheral module: WebSocket client from the engine to the MCP bridge, runs capability invocations between frames | luna-app | yes |
 | `luna-mcp` | Native binary: MCP server over stdio (rmcp), four meta tools, BM25 doc index, WebSocket server for engine links | rmcp, tokio | no |
 | `luna-capi` | `cdylib` + `staticlib` C ABI over World, modules, capabilities and physics; header generated to `include/luna.h` | luna-app, luna-physics-module | no |
@@ -59,5 +63,5 @@ All crates live under `crates/`. `tools/jolt-reference` (C++ probes that print t
 ## Core vs peripheral
 
 - Core (never unloaded, restart to change): ECS, platform, RHI and backends, render graph, module manager + host API, capability registry.
-- Static engine modules (`luna.renderer`, `luna.physics`, `luna.physics_hair`, `luna.platform`) are Rust `Module` implementations linked into the binary; they can be disabled and re-enabled at runtime, which unregisters and re-registers everything they own.
+- Static engine modules (`luna.renderer`, `luna.physics`, `luna.physics_hair`, `luna.platform`, and `luna.ui` once built) are Rust `Module` implementations linked into the binary; they can be disabled and re-enabled at runtime, which unregisters and re-registers everything they own.
 - Hot modules (peripheral) are loaded from files at runtime: native `cdylib` via libloading, wasm via wasmi on both targets. They can be loaded, unloaded and reloaded while the engine keeps running.
