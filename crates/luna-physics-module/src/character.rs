@@ -1,9 +1,10 @@
 //! Characters as entities: Jolt's `CharacterVirtual` (collide and slide, not a body) and the
-//! rigid body `Character`, steered through a `CharacterInput` component and reporting a
-//! `CharacterState`. The entity's `Transform` is the character's position (the shape's center).
+//! rigid body `Character`, described by a `Character` component, steered through a
+//! `CharacterInput` component and reporting a `CharacterState`. The entity's `Transform` is the
+//! character's position (the shape's center).
 
-use luna_ecs::{Entity, World, component};
-use luna_physics::body::{Activation, BodyId};
+use luna_ecs::{ChangeCursor, Disabled, Entity, Prefab, World, component};
+use luna_physics::body::{Activation, BodyId, MotionType};
 use luna_physics::character::{
     Character as RigidCharacter, CharacterSettings, CharacterVirtual, CharacterVirtualSettings,
     CharacterVsCharacterCollisionSimple, CollideWith, ExtendedUpdateSettings, GroundState,
@@ -12,10 +13,11 @@ use luna_physics::collision::AllHitCollector;
 use luna_physics::geometry::Plane;
 use luna_physics::layers::{NoFilter, ObjectLayer};
 use luna_physics::math::{Affine3A, Quat, Vec3A, to_rvec3, to_vec3a};
-use luna_physics::world::PhysicsWorld;
 use luna_physics::shape::ShapeRef;
 use luna_physics::state::StateRecorder;
 use luna_physics::stream::StreamIn;
+use luna_physics::world::PhysicsWorld;
+use luna_platform::log;
 use luna_scene::Transform;
 use serde_json::{Value, json};
 
@@ -28,22 +30,51 @@ pub const CHARACTER_VIRTUAL: u32 = 0;
 pub const CHARACTER_RIGID: u32 = 1;
 
 component! {
-    /// A character of `luna.physics`: `kind` is [`CHARACTER_VIRTUAL`] or [`CHARACTER_RIGID`],
-    /// `shape` its shape entity (a child of the character's), `layer` the object layer it
-    /// collides as. The
-    /// entity's `Transform` follows the character; moving the `Transform` teleports it.
-    /// Despawning the entity removes the character.
+    /// A character of `luna.physics`, made at the next sync-in at the entity's `Transform`.
+    /// `kind` is [`CHARACTER_VIRTUAL`] or [`CHARACTER_RIGID`], `shape` a shape entity, `layer` an
+    /// object layer that takes moving bodies, `max_slope_angle` the steepest walkable slope
+    /// (rad), `mass` in kg. Virtual characters only: `max_strength` is the most force they push
+    /// bodies with (N), `inner_body` gives them a kinematic body that follows them so ray casts
+    /// and sensors see them, `step_up` is the highest stair step they walk up and
+    /// `stick_to_floor` how far they step down to keep to the floor (m; 0 turns either off).
+    /// Rigid characters only: `friction`. The entity's `Transform` follows the character; moving
+    /// the `Transform` teleports it. Editing this component makes the character again where it
+    /// stands; removing it or despawning the entity removes the character.
     pub struct Character {
         pub kind: u32,
         pub shape: Option<Entity>,
         pub layer: u32,
+        pub max_slope_angle: f32,
+        pub mass: f32,
+        pub max_strength: f32,
+        pub friction: f32,
+        pub inner_body: bool,
+        pub step_up: f32,
+        pub stick_to_floor: f32,
+    }
+}
+
+impl Default for Character {
+    fn default() -> Self {
+        Character {
+            kind: CHARACTER_VIRTUAL,
+            shape: None,
+            layer: LAYER_MOVING,
+            max_slope_angle: 50f32.to_radians(),
+            mass: 70.0,
+            max_strength: 100.0,
+            friction: 0.2,
+            inner_body: true,
+            step_up: 0.4,
+            stick_to_floor: 0.5,
+        }
     }
 }
 
 component! {
     /// What the character should do: `velocity` is the desired horizontal velocity (m/s, the
-    /// component along up is ignored), `jump` a jump speed (m/s) used up at the next step the
-    /// character stands on the ground.
+    /// component along up is ignored), `jump` a jump speed (m/s). Each write of this component
+    /// with a `jump` makes the character jump once, at the first step it stands on the ground.
     pub struct CharacterInput {
         pub velocity: [f32; 3],
         pub jump: f32,
@@ -60,10 +91,12 @@ impl Default for CharacterInput {
 }
 
 component! {
-    /// The character after the last fixed step, written by the module. `ground_state` 0 on
-    /// ground, 1 on steep ground, 2 touching something that does not support it, 3 in the air;
-    /// `ground_entity` the entity it stands on (0 none); `contacts` its active contacts
-    /// (virtual characters).
+    /// The character after the last fixed step, written by the module when it changes.
+    /// `ground_state` 0 on ground, 1 on steep ground, 2 touching something that does not support
+    /// it, 3 in the air; `ground_entity` the entity it stands on (0 none); `contacts` its active
+    /// contacts (virtual characters); `status` [`CharacterState::LIVE`], or
+    /// [`CharacterState::INVALID`] when the `Character` component cannot make a character (the
+    /// reason is logged).
     pub struct CharacterState {
         pub ground_state: u32,
         pub ground_entity: u64,
@@ -71,6 +104,27 @@ component! {
         pub ground_velocity: [f32; 3],
         pub velocity: [f32; 3],
         pub contacts: u32,
+        pub status: u32,
+    }
+    flags: OUTPUT
+}
+
+impl CharacterState {
+    pub const LIVE: u32 = 1;
+    pub const INVALID: u32 = 3;
+}
+
+impl Default for CharacterState {
+    fn default() -> Self {
+        CharacterState {
+            ground_state: 3,
+            ground_entity: 0,
+            ground_normal: [0.0; 3],
+            ground_velocity: [0.0; 3],
+            velocity: [0.0; 3],
+            contacts: 0,
+            status: 0,
+        }
     }
 }
 
@@ -83,6 +137,8 @@ pub(crate) struct CharacterObject {
     pub kind: Kind,
     layer: ObjectLayer,
     input: CharacterInput,
+    /// The jump speed of the last input write, until a step on the ground uses it.
+    jump: f32,
     update: ExtendedUpdateSettings,
     /// The translation last written to the entity, to see teleports.
     written: [f32; 3],
@@ -105,6 +161,13 @@ impl CharacterObject {
             ),
         }
     }
+
+    fn body(&self) -> BodyId {
+        match &self.kind {
+            Kind::Virtual(v) => v.inner_body_id(),
+            Kind::Rigid(r) => r.body_id(),
+        }
+    }
 }
 
 const GROUND_STATES: [GroundState; 4] = [
@@ -123,11 +186,11 @@ fn supporting_volume(shape: &ShapeRef) -> Plane {
     Plane::new(Vec3A::Y, -(b.min.y + h / 3.0))
 }
 
-/// Creates a character from JSON (see `physics.character.create`) and spawns its entity.
+/// Spawns a character from JSON (see `physics.character.create`) and makes it at once.
 pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, String> {
-    if world.resource::<Physics>().is_none() {
+    let Some(physics) = world.resource::<Physics>() else {
         return Err("luna.physics is not running".into());
-    }
+    };
     let f = Fields::new(Some(args), "")?;
     let kind = f.choice(
         "kind",
@@ -143,31 +206,30 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
     };
     let position = f.vec3("position", Vec3A::ZERO)?;
     let rotation = f.quat("rotation", Quat::IDENTITY)?;
-    let layer = f.u32("layer", LAYER_MOVING)?;
-    let max_slope = f.f32_in("max_slope_angle", 50f32.to_radians(), 0.0, 1.57)?;
-    let mass = f.f32_in(
-        "mass",
-        if kind == CHARACTER_RIGID { 80.0 } else { 70.0 },
-        0.0,
-        1.0e6,
-    )?;
-    let max_strength = f.f32_in("max_strength", 100.0, 0.0, 1.0e9)?;
-    let friction = f.f32_in("friction", 0.2, 0.0, 10.0)?;
-    let inner_body = f.bool("inner_body", true)?;
-    let mut update = ExtendedUpdateSettings::default();
+    let d = Character::default();
+    let mut c = Character {
+        kind,
+        layer: f.u32("layer", LAYER_MOVING)?,
+        max_slope_angle: f.f32_in("max_slope_angle", d.max_slope_angle, 0.0, 1.57)?,
+        mass: f.f32_in(
+            "mass",
+            if kind == CHARACTER_RIGID { 80.0 } else { d.mass },
+            0.0,
+            1.0e6,
+        )?,
+        max_strength: f.f32_in("max_strength", d.max_strength, 0.0, 1.0e9)?,
+        friction: f.f32_in("friction", d.friction, 0.0, 10.0)?,
+        inner_body: f.bool("inner_body", true)?,
+        ..d
+    };
     if !f.bool("stick_to_floor", true)? {
-        update.stick_to_floor_step_down = Vec3A::ZERO;
+        c.stick_to_floor = 0.0;
     }
-    let step_up = f.f32_in("step_up", 0.4, 0.0, 10.0)?;
-    update.walk_stairs_step_up = Vec3A::new(0.0, step_up, 0.0);
+    c.step_up = f.f32_in("step_up", d.step_up, 0.0, 10.0)?;
     f.get("entity");
     f.finish()?;
-    let physics = world.resource::<Physics>().unwrap();
     let max_layer = physics.layers().count;
-    if !physics
-        .layers()
-        .allows(layer, luna_physics::body::MotionType::Dynamic)
-    {
+    if !physics.layers().allows(c.layer, MotionType::Dynamic) {
         return Err(format!(
             "`layer` must be one of the {max_layer} object layers that allow moving bodies"
         ));
@@ -180,105 +242,174 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
             scale: [1.0; 3],
         },
         CharacterInput::default(),
-        CharacterState {
-            ground_state: 3,
-            ground_entity: 0,
-            ground_normal: [0.0; 3],
-            ground_velocity: [0.0; 3],
-            velocity: [0.0; 3],
-            contacts: 0,
-        },
+        CharacterState::default(),
     ));
-    let shape_entity = spawn_owned_shape(world, &shape, e);
-    world.insert(
-        e,
-        (Character {
-            kind,
-            shape: Some(shape_entity),
-            layer,
-        },),
-    );
-    let mut physics = world.remove_resource::<Physics>().unwrap();
-    let w = &mut physics.world;
-    let support = supporting_volume(&shape);
-    let made = if kind == CHARACTER_VIRTUAL {
-        let mut s = CharacterVirtualSettings::new(shape.clone());
-        s.base.max_slope_angle = max_slope;
-        s.base.supporting_volume = support;
-        s.mass = mass;
-        s.max_strength = max_strength;
-        if inner_body {
-            s.inner_body_shape = Some(shape);
-            s.inner_body_layer = layer as ObjectLayer;
-        }
-        let c = CharacterVirtual::new(&s, to_rvec3(position), rotation, e.to_bits(), w);
-        Kind::Virtual(Box::new(c))
-    } else {
-        let mut s = CharacterSettings::new(shape);
-        s.base.max_slope_angle = max_slope;
-        s.base.supporting_volume = support;
-        s.layer = layer as ObjectLayer;
-        s.mass = mass;
-        s.friction = friction;
-        let c = RigidCharacter::new(&s, to_rvec3(position), rotation, e.to_bits(), w);
-        if !c.body_id().is_valid() {
-            world.insert_resource(physics);
-            world.despawn(e);
-            return Err("the physics world is full".into());
-        }
-        c.add_to_physics_system(w, Activation::Activate);
-        world.insert(
-            e,
-            (
-                PhysicsBody {
-                    id: c.body_id().to_bits(),
-                },
-                Velocity::default(),
-            ),
-        );
-        Kind::Rigid(c)
-    };
-    physics.objects.characters.insert(
-        e,
-        CharacterObject {
-            kind: made,
-            layer: layer as ObjectLayer,
-            input: CharacterInput::default(),
-            update,
-            written: position.to_array(),
-        },
-    );
-    world.insert_resource(physics);
+    c.shape = Some(spawn_owned_shape(world, &shape, e));
+    world.insert(e, (c,));
+    crate::sync_in(world);
+    if world.get::<CharacterState>(e).map(|s| s.status) != Some(CharacterState::LIVE) {
+        world.despawn(e);
+        crate::sync_in(world);
+        return Err("the physics world is full".into());
+    }
     Ok(e)
 }
 
-fn destroy(physics: &mut Physics, c: CharacterObject) {
-    let body = match &c.kind {
-        Kind::Virtual(v) => v.inner_body_id(),
-        Kind::Rigid(r) => r.body_id(),
+/// Makes the character `c` describes for entity `e`, or says why it cannot.
+fn make(
+    world: &mut World,
+    physics: &mut Physics,
+    e: Entity,
+    c: &Character,
+) -> Result<CharacterObject, String> {
+    if c.kind > CHARACTER_RIGID {
+        return Err(format!("`kind` {} is neither virtual (0) nor rigid (1)", c.kind));
+    }
+    let numbers = [
+        c.max_slope_angle,
+        c.mass,
+        c.max_strength,
+        c.friction,
+        c.step_up,
+        c.stick_to_floor,
+    ];
+    if !numbers.iter().all(|x| x.is_finite() && *x >= 0.0) {
+        return Err("the settings must be numbers of 0 or more".into());
+    }
+    if !physics.layers().allows(c.layer, MotionType::Dynamic) {
+        return Err(format!("layer {} takes no moving bodies", c.layer));
+    }
+    let shape = physics
+        .shape(world, c.shape)
+        .ok_or("`shape` names no entity holding a valid shape")?;
+    let t = world.get::<Transform>(e).copied().unwrap_or_default();
+    let (position, rotation) = (Vec3A::from_array(t.translation), Quat::from_array(t.rotation));
+    let mut update = ExtendedUpdateSettings {
+        stick_to_floor_step_down: Vec3A::new(0.0, -c.stick_to_floor, 0.0),
+        walk_stairs_step_up: Vec3A::new(0.0, c.step_up, 0.0),
+        ..Default::default()
     };
+    if c.step_up == 0.0 {
+        update.walk_stairs_step_up = Vec3A::ZERO;
+    }
+    let layer = c.layer as ObjectLayer;
+    let w = &mut physics.world;
+    let support = supporting_volume(&shape);
+    let kind = if c.kind == CHARACTER_VIRTUAL {
+        let mut s = CharacterVirtualSettings::new(shape.clone());
+        s.base.max_slope_angle = c.max_slope_angle;
+        s.base.supporting_volume = support;
+        s.mass = c.mass;
+        s.max_strength = c.max_strength;
+        if c.inner_body {
+            s.inner_body_shape = Some(shape);
+            s.inner_body_layer = layer;
+        }
+        let v = CharacterVirtual::new(&s, to_rvec3(position), rotation, e.to_bits(), w);
+        Kind::Virtual(Box::new(v))
+    } else {
+        let mut s = CharacterSettings::new(shape);
+        s.base.max_slope_angle = c.max_slope_angle;
+        s.base.supporting_volume = support;
+        s.layer = layer;
+        s.mass = c.mass;
+        s.friction = c.friction;
+        let r = RigidCharacter::new(&s, to_rvec3(position), rotation, e.to_bits(), w);
+        if !r.body_id().is_valid() {
+            return Err("the physics world is full".into());
+        }
+        r.add_to_physics_system(w, Activation::Activate);
+        world.insert(
+            e,
+            (PhysicsBody {
+                id: r.body_id().to_bits(),
+            },),
+        );
+        if world.get::<Velocity>(e).is_none() {
+            world.insert(e, (Velocity::default(),));
+        }
+        Kind::Rigid(r)
+    };
+    Ok(CharacterObject {
+        kind,
+        layer,
+        input: CharacterInput::default(),
+        jump: 0.0,
+        update,
+        written: t.translation,
+    })
+}
+
+fn destroy(physics: &mut Physics, c: &CharacterObject) {
+    let body = c.body();
     if body.is_valid() {
         crate::objects::destroy_bodies(physics, &[body]);
     }
 }
 
-pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
-    let gone: Vec<Entity> = physics
-        .objects
-        .characters
-        .keys()
-        .filter(|&&e| world.get::<Character>(e).is_none())
-        .copied()
-        .collect();
-    for e in gone {
-        let c = physics.objects.characters.remove(&e).unwrap();
-        destroy(physics, c);
+/// Where sync-in stopped reading the change logs of `Character` and `CharacterInput`.
+#[derive(Default)]
+pub(crate) struct CharacterSync {
+    cursors: Option<[ChangeCursor; 2]>,
+}
+
+fn tagged(world: &World, e: Entity) -> bool {
+    world.get::<Prefab>(e).is_some() || world.get::<Disabled>(e).is_some()
+}
+
+/// Makes, remakes and removes characters from the `Character` components that changed since the
+/// last sync-in and those whose shape entity is in `edited` (sorted), in entity order; then takes
+/// the inputs written since and the teleports. Runs after the bodies were synced.
+pub(crate) fn sync_in(world: &mut World, physics: &mut Physics, edited: &[Entity]) {
+    let logged = match &mut physics.objects.character_sync.cursors {
+        Some([made, input]) => world
+            .read_changes(made)
+            .map(<[Entity]>::to_vec)
+            .zip(world.read_changes(input).map(<[Entity]>::to_vec)),
+        None => {
+            let ids = [
+                world.register::<Character>(),
+                world.register::<CharacterInput>(),
+            ];
+            physics.objects.character_sync.cursors = Some(ids.map(|id| world.track_changes(id)));
+            None
+        }
+    };
+    let (mut dirty, mut inputs) = logged.unwrap_or_else(|| {
+        // Every character again; jumps written before are taken as written now.
+        let mut all: Vec<Entity> = physics.objects.characters.keys().copied().collect();
+        world
+            .query::<(Entity, &Character)>()
+            .for_each(world, |(e, _)| all.push(e));
+        (all.clone(), all)
+    });
+    dirty.extend(
+        physics
+            .objects
+            .characters
+            .iter()
+            .filter(|(e, _)| {
+                world
+                    .get::<Character>(**e)
+                    .and_then(|c| c.shape)
+                    .is_some_and(|s| crate::listed(edited, s))
+            })
+            .map(|(e, _)| *e),
+    );
+    for e in sorted(dirty) {
+        sync_character(world, physics, e);
+    }
+    for e in sorted(std::mem::take(&mut inputs)) {
+        if let (Some(c), Some(i)) = (
+            physics.objects.characters.get_mut(&e),
+            world.get::<CharacterInput>(e),
+        ) {
+            c.input = *i;
+            c.jump = i.jump;
+        }
     }
     let w = &mut physics.world;
     for (&e, c) in &mut physics.objects.characters {
-        if let Some(input) = world.get::<CharacterInput>(e) {
-            c.input = *input;
-        }
         let Some(t) = world.get::<Transform>(e) else {
             continue;
         };
@@ -289,6 +420,67 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
                 Kind::Rigid(r) => r.set_position(p, Activation::Activate, w),
             }
             c.written = t.translation;
+        }
+    }
+}
+
+fn sorted(mut v: Vec<Entity>) -> Vec<Entity> {
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Brings the character of `e` in line with its `Character` component.
+fn sync_character(world: &mut World, physics: &mut Physics, e: Entity) {
+    let old = physics.objects.characters.remove(&e);
+    if let Some(o) = &old {
+        destroy(physics, o);
+    }
+    let Some(c) = world.get::<Character>(e).copied().filter(|_| !tagged(world, e)) else {
+        if !world.contains(e) {
+            return;
+        }
+        if world.get::<CharacterState>(e).is_some() {
+            world.remove::<CharacterState>(e);
+        }
+        let rigid = old.as_ref().filter(|o| matches!(o.kind, Kind::Rigid(_)));
+        if let Some(o) = rigid
+            && world.get::<PhysicsBody>(e).map(|b| b.id) == Some(o.body().to_bits())
+        {
+            world.remove::<PhysicsBody>(e);
+        }
+        return;
+    };
+    let status = match make(world, physics, e, &c) {
+        Ok(mut made) => {
+            // A character made again keeps its input and unused jump.
+            if let Some(o) = &old {
+                (made.input, made.jump) = (o.input, o.jump);
+            } else if let Some(i) = world.get::<CharacterInput>(e) {
+                made.input = *i;
+            }
+            physics.objects.characters.insert(e, made);
+            CharacterState::LIVE
+        }
+        Err(error) => {
+            if world.get::<CharacterState>(e).map(|s| s.status) != Some(CharacterState::INVALID)
+            {
+                log::warn!("luna.physics: character {e:?} cannot be made: {error}");
+            }
+            CharacterState::INVALID
+        }
+    };
+    match world.get::<CharacterState>(e).map(|s| s.status) {
+        Some(s) if s == status => {}
+        Some(_) => world.get_mut::<CharacterState>(e).unwrap().status = status,
+        None => {
+            world.insert(
+                e,
+                (CharacterState {
+                    status,
+                    ..Default::default()
+                },),
+            );
         }
     }
 }
@@ -362,7 +554,7 @@ pub(crate) fn pre_step(physics: &mut Physics, dt: f32) {
         let (before, rest) = chars.split_at_mut(i);
         let (me, after) = rest.split_first_mut().unwrap();
         let input = Vec3A::from_array(me.input.velocity);
-        let jump = me.input.jump;
+        let jump = me.jump;
         match &mut me.kind {
             Kind::Virtual(c) => {
                 let up = c.up();
@@ -374,7 +566,7 @@ pub(crate) fn pre_step(physics: &mut Physics, dt: f32) {
                     let mut v = ground;
                     if jump > 0.0 {
                         v += jump * up;
-                        me.input.jump = 0.0;
+                        me.jump = 0.0;
                     }
                     v
                 } else {
@@ -405,7 +597,7 @@ pub(crate) fn pre_step(physics: &mut Physics, dt: f32) {
                 let mut v = 0.75 * current + 0.25 * desired;
                 if jump > 0.0 && c.ground_state() == GroundState::OnGround {
                     v.y += jump;
-                    me.input.jump = 0.0;
+                    me.jump = 0.0;
                 }
                 if v != current {
                     c.set_linear_velocity(v, w);
@@ -424,6 +616,8 @@ pub(crate) fn post_step(physics: &mut Physics) {
     }
 }
 
+/// Writes each character's `Transform` translation and `CharacterState` where they changed, so a
+/// character standing still is not written.
 pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
     for (&e, c) in &mut physics.objects.characters {
         let (state, body, normal, ground_velocity) = c.ground();
@@ -440,24 +634,22 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
                 0,
             ),
         };
-        if let Some(t) = world.get_mut::<Transform>(e) {
-            t.translation = position.to_array();
-            c.written = t.translation;
+        let position = position.to_array();
+        if world.get::<Transform>(e).is_some_and(|t| t.translation != position) {
+            world.get_mut::<Transform>(e).unwrap().translation = position;
         }
-        if world.get::<CharacterInput>(e).map(|i| i.jump) != Some(c.input.jump)
-            && let Some(i) = world.get_mut::<CharacterInput>(e)
-        {
-            i.jump = c.input.jump;
-        }
-        if let Some(s) = world.get_mut::<CharacterState>(e) {
-            *s = CharacterState {
-                ground_state: GROUND_STATES.iter().position(|g| *g == state).unwrap() as u32,
-                ground_entity,
-                ground_normal: normal.to_array(),
-                ground_velocity: ground_velocity.to_array(),
-                velocity: velocity.to_array(),
-                contacts,
-            };
+        c.written = position;
+        let s = CharacterState {
+            ground_state: GROUND_STATES.iter().position(|g| *g == state).unwrap() as u32,
+            ground_entity,
+            ground_normal: normal.to_array(),
+            ground_velocity: ground_velocity.to_array(),
+            velocity: velocity.to_array(),
+            contacts,
+            status: CharacterState::LIVE,
+        };
+        if world.get::<CharacterState>(e).is_some_and(|old| *old != s) {
+            *world.get_mut::<CharacterState>(e).unwrap() = s;
         }
     }
 }

@@ -1486,7 +1486,7 @@ pub fn sync_in(world: &mut World) {
         sync_all(world, &mut physics);
     }
     reshape_bodies(world, &mut physics, &edited);
-    joint::sync_in(world, &mut physics);
+    objects::sync_after_bodies(world, &mut physics, &edited);
     // Its own inserts and removals are not changes to look at again.
     skip_own_writes(world, &mut physics);
     world.insert_resource(physics);
