@@ -7,12 +7,15 @@
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
+//! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
+//!   primitives and publishes them in the renderer's `RenderUi`.
 //!
 //! Disabling the module keeps every entity, component and the `UiNames` table; enabling it
-//! rebuilds its caches and lays everything out again.
+//! rebuilds its caches, lays everything out and uploads everything again.
 
 mod caps;
 mod components;
+pub mod draw;
 pub mod events;
 mod kinds;
 pub mod layout;
@@ -69,6 +72,7 @@ pub fn init(world: &mut World) {
     world.register::<UiBox>();
     world.register::<UiCenter>();
     events::init(world);
+    draw::register(world);
     if world.resource::<UiNames>().is_none() {
         world.insert_resource(UiNames::default());
     }
@@ -97,7 +101,14 @@ impl Module for UiModule {
         ctx.world().insert_resource(cache);
         ctx.add_system(Stage::PostUpdate, "luna.ui.layout", layout::layout_now);
         ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", events::flush);
+        let mut draw = draw::Draw::new(ctx.world());
+        ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
         caps::register(ctx)
+    }
+
+    fn unload(&mut self, world: &mut World) {
+        world.remove_resource::<luna_renderer::RenderUi>();
+        world.remove_resource::<draw::UiDrawStats>();
     }
 }
 
