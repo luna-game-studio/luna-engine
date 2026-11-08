@@ -435,8 +435,10 @@ impl DrawList {
 /// The records of a `draw` blob: (op, data words). Stops at the first truncated record.
 pub(crate) fn records(bytes: &[u8]) -> Vec<(u16, Vec<u32>)> {
     let words: Vec<u32> = bytes
-        .chunks_exact(4)
-        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_le_bytes(*w))
         .collect();
     let mut out = vec![];
     let mut i = 0;

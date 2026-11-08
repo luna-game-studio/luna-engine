@@ -265,7 +265,7 @@ impl Painter<'_> {
                 match tess::dashes(from, to, dash, aligned) {
                     None => self.line(from, to, color, width, aa),
                     Some(points) => {
-                        for pair in points.chunks_exact(2) {
+                        for pair in points.as_chunks::<2>().0 {
                             self.line(pair[0], pair[1], color, width, aa);
                         }
                     }
@@ -279,7 +279,7 @@ impl Painter<'_> {
             MULTILINE => {
                 let (width, aa) = (r.f(), r.b());
                 let (colors, points, _) = Self::points_colors(r);
-                for (i, pair) in points.chunks_exact(2).enumerate() {
+                for (i, pair) in points.as_chunks::<2>().0.iter().enumerate() {
                     let c = colors
                         .get(i)
                         .or(colors.first())

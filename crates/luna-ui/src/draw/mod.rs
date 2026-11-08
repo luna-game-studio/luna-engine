@@ -231,8 +231,8 @@ impl Draw {
             self.walk(world, &mut ui);
         }
         if full {
-            ui.changes.prims = vec![0..ui.prims.len() as u32];
-            ui.changes.xforms = vec![0..ui.xforms.len() as u32];
+            ui.changes.prims = std::iter::once(0..ui.prims.len() as u32).collect();
+            ui.changes.xforms = std::iter::once(0..ui.xforms.len() as u32).collect();
             (ui.changes.clips, ui.changes.order) = (true, true);
         }
         let (pages, loose) = self.textures.counts();
