@@ -8,7 +8,7 @@
 
 use luna_ecs::{Entity, World, component};
 
-use super::hit;
+use super::{focus, hit};
 use crate::events::{emit, event};
 use crate::*;
 
@@ -177,4 +177,117 @@ fn start(
     let name = name.as_bytes().to_vec();
     emit(world, ev, &name);
     Ok(())
+}
+
+/// `PointerCursor` shapes while dragging over a node.
+pub(crate) const CAN_DROP: u8 = 7;
+pub(crate) const FORBIDDEN: u8 = 8;
+
+/// Whether `p` (in `e`'s rect space) lies in the drop area `area` of `e`.
+fn in_area(world: &World, e: Entity, area: [f32; 4], p: [f32; 2]) -> bool {
+    let [x, y, mut w, mut h] = area;
+    if w == 0.0 || h == 0.0 {
+        [w, h] = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    }
+    p[0] >= x && p[1] >= y && p[0] < x + w && p[1] < y + h
+}
+
+/// The first node from `e` up whose drop target takes the drag's payload at `at` (root units;
+/// `None` for a keyboard drop, which any point takes), with the point in that node's rect
+/// space; the walk stops at a node that stops the mouse and at a top-level node. With
+/// `notify`, every target of the payload's kind on the way gets a `drag_over` of that cause.
+fn accepting(
+    world: &mut World,
+    e: Entity,
+    d: &UiDrag,
+    at: Option<[f32; 2]>,
+    notify: Option<u32>,
+) -> Option<(Entity, [f32; 2])> {
+    let mut n = e;
+    loop {
+        let t = world.get::<UiDropTarget>(n).copied();
+        if let Some(t) = t.filter(|t| d.kind != 0 && t.kinds.contains(&d.kind)) {
+            let p = match at {
+                Some(at) => hit::local(world, n, at),
+                None => Some([f32::INFINITY; 2]),
+            };
+            if let (Some(cause), Some([x, y])) = (notify, p) {
+                let mut ev = event(world, "drag_over", cause, n);
+                ev.other = d.source;
+                ev.f = [x as f64, y as f64, 0.0, 0.0];
+                emit(world, ev, &[]);
+            }
+            if let Some(p) = p.filter(|&p| at.is_none() || in_area(world, n, t.area, p)) {
+                return Some((n, p));
+            }
+        }
+        if hit::filter(world, n) == MOUSE_STOP || hit::is_top(world, n) {
+            return None;
+        }
+        match tree::parent(world, n) {
+            Some(p) if !hit::is_root(world, p) => n = p,
+            _ => return None,
+        }
+    }
+}
+
+/// The pointer moved to `at` over `under` during a drag: marks the target that takes the
+/// payload there and returns the cursor to show, `None` off every node.
+pub(crate) fn over(
+    world: &mut World,
+    under: Option<Entity>,
+    at: [f32; 2],
+    cause: u32,
+) -> Option<u8> {
+    let d = state(world)?;
+    let found = under.and_then(|u| accepting(world, u, &d, Some(at), Some(cause)));
+    let target = found.map(|(t, _)| t);
+    if target != d.target {
+        if let Some(old) = d.target {
+            focus::set_state(world, old, STATE_DRAG_OVER, false);
+        }
+        if let Some(new) = target {
+            focus::set_state(world, new, STATE_DRAG_OVER, true);
+        }
+        set_state(world, UiDrag { target, ..d });
+    }
+    under.map(|_| if target.is_some() { CAN_DROP } else { FORBIDDEN })
+}
+
+/// Ends the drag with a drop on `on` at `at` (root units; `None` for a keyboard drop), or
+/// without one when `on` is `None` or nothing there takes the payload.
+pub(crate) fn drop_on(world: &mut World, on: Option<Entity>, at: Option<[f32; 2]>, cause: u32) {
+    let Some(d) = state(world).filter(|d| d.dragging) else {
+        return;
+    };
+    let found = on.and_then(|e| accepting(world, e, &d, at, None));
+    let blob = world.register_blob(DRAG_DATA);
+    let s = settings_entity(world).expect("a drag implies luna.ui");
+    let payload = world.blob(s, blob).unwrap_or_default().to_vec();
+    if let Some((t, [x, y])) = found {
+        let mut ev = event(world, "dropped", cause, t);
+        ev.other = d.source;
+        ev.f = [x as f64, y as f64, 0.0, 0.0];
+        emit(world, ev, &payload);
+    }
+    if let Some(t) = d.target {
+        focus::set_state(world, t, STATE_DRAG_OVER, false);
+    }
+    if let Some(p) = d.preview.filter(|&p| world.contains(p)) {
+        let _ = world.detach(p);
+    }
+    world.set_blob(s, blob, Vec::new());
+    let successful = found.is_some();
+    set_state(
+        world,
+        UiDrag {
+            successful,
+            ..UiDrag::default()
+        },
+    );
+    if let Some(src) = d.source {
+        let mut ev = event(world, "drag_end", cause, src);
+        ev.i[0] = successful as i64;
+        emit(world, ev, &[]);
+    }
 }

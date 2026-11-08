@@ -41,6 +41,8 @@ pub const UNHANDLED_INPUT: &str = "luna-ui::UnhandledInput";
 
 /// `PointerState::buttons` bit of the left button.
 const LEFT: u32 = 1;
+/// `PointerState::buttons` bit of the right button.
+const RIGHT: u32 = 2;
 /// The cursor shape shown off any node (arrow).
 const ARROW: u8 = 0;
 
@@ -382,7 +384,10 @@ impl Router {
         }
         let under = self.update_hover(world, root, cause);
         let over = self.capture.or(under);
-        let shape = over.map_or(ARROW, |o| self.cursor_shape(world, o, at));
+        let mut shape = over.map_or(ARROW, |o| self.cursor_shape(world, o, at));
+        if dnd::dragging(world) {
+            shape = dnd::over(world, under, at, cause).unwrap_or(shape);
+        }
         self.show_cursor(world, shape);
         self.send(world, commands, root, over, seq, r)
     }
@@ -429,6 +434,10 @@ impl Router {
         bit: u32,
     ) -> bool {
         let cause = cause_of(r);
+        if bit == RIGHT && dnd::dragging(world) {
+            dnd::drop_on(world, None, None, cause);
+            return true;
+        }
         if self.mask != 0 && self.mask & bit == 0 {
             // Another button is held: this one joins the capture's mask.
             if self.capture.is_none() {
@@ -451,7 +460,13 @@ impl Router {
         if bit == LEFT {
             focus::click(world, target, &self.hover.chain, cause);
         }
-        self.send(world, commands, root, Some(target), seq, r)
+        let handled = self.send(world, commands, root, Some(target), seq, r);
+        if bit == LEFT && dnd::dragging(world) {
+            // A forced drag drops on the pressed node.
+            let at = self.at(world, root);
+            dnd::drop_on(world, Some(target), Some(at), cause);
+        }
+        handled
     }
 
     fn release(
@@ -463,6 +478,13 @@ impl Router {
         r: &InputEvent,
         bit: u32,
     ) -> bool {
+        if bit == LEFT && dnd::dragging(world) {
+            let at = self.at(world, root);
+            let on = if self.inside { self.hit(world, root) } else { None };
+            dnd::drop_on(world, on, Some(at), cause_of(r));
+            let shape = on.map_or(ARROW, |o| self.cursor_shape(world, o, at));
+            self.show_cursor(world, shape);
+        }
         self.mask &= !bit;
         let Some(target) = self.capture else {
             return false;
