@@ -132,6 +132,8 @@ pub(crate) struct Draw {
     draw: BlobId,
     pixels: BlobId,
     draw_log: ChangeCursor,
+    /// Nodes whose resolved theme items changed.
+    style_log: ChangeCursor,
     pixels_log: ChangeCursor,
     texture_log: ChangeCursor,
     /// Style box components: nodes drawing a changed box are painted again.
@@ -172,6 +174,10 @@ impl Draw {
             draw,
             pixels,
             draw_log: world.track_blob_changes(draw),
+            style_log: {
+                let id = world.register_blob(crate::style::RESOLVED_BLOB);
+                world.track_blob_changes(id)
+            },
             pixels_log: world.track_blob_changes(pixels),
             texture_log: changed::<UiTexture>(world),
             box_logs: vec![
@@ -246,6 +252,7 @@ impl Draw {
             }
         };
         let mut drawn: BTreeSet<Entity> = read(world, &mut self.draw_log).into_iter().collect();
+        drawn.extend(read(world, &mut self.style_log));
         let mut textures: BTreeSet<Entity> =
             read(world, &mut self.pixels_log).into_iter().collect();
         textures.extend(read(world, &mut self.texture_log));
@@ -262,8 +269,13 @@ impl Draw {
             labels.extend(read(world, c));
         }
         for c in &mut self.geometry_logs {
-            let moved = read(world, c).into_iter();
+            let moved = read(world, c);
+            // shortcut: a panel paints again when it only moves too; compare its painted size
+            // when panels are many.
+            let panel = |e: &Entity| world.get::<UiPanelBox>(*e).is_some();
+            drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
+            let moved = moved.into_iter();
             labels.extend(moved.filter(|&e| label(e) && self.glyphs.reshaped(world, e)));
         }
         let mut all_labels = false;
@@ -290,7 +302,9 @@ impl Draw {
             drawn.extend(
                 nodes
                     .into_iter()
-                    .filter(|&e| world.blob(e, self.draw).is_some()),
+                    .filter(|&e| {
+                        world.blob(e, self.draw).is_some() || world.get::<UiPanelBox>(e).is_some()
+                    }),
             );
             textures.clear();
         }
@@ -367,10 +381,12 @@ impl Draw {
 
     /// Rebuilds `e`'s primitives from its `draw` blob.
     fn paint(&mut self, world: &World, e: Entity, ui: &mut RenderUi) {
-        let bytes = world
+        let blob = world
             .get::<UiNode>(e)
             .and_then(|_| world.blob(e, self.draw))
             .unwrap_or(&[]);
+        // A panel's box draws before the node's own drawing.
+        let bytes = [layout::arrangers::panel::drawing(world, e), blob.to_vec()].concat();
         let ids = &mut self.textures;
         let text = self.glyphs.paint(world, e, &mut || ids.id(), ui);
         let pixels = self.pixels;
@@ -381,7 +397,7 @@ impl Draw {
             }
             textures.get(t)
         };
-        let mut painted = paint::paint(bytes, world, &mut place);
+        let mut painted = paint::paint(&bytes, world, &mut place);
         // A node's own content draws before its custom drawing.
         painted.prims.splice(0..0, text);
         let old = self.runs.get(&e).map(|r| (r.prim_cap, r.xform_cap));

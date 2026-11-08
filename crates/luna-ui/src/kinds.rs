@@ -26,6 +26,23 @@ const KIND_CLASSES: &[(&str, &str)] = &[
     ("panel_container", "PanelContainer"),
 ];
 
+/// The theme items a node of each kind reads: its resolved style (data type, item name).
+pub(crate) fn theme_items(kind: &str) -> &'static [(u8, &'static str)] {
+    use crate::style::*;
+    match kind {
+        "box" | "hbox" | "vbox" => &[(DATA_CONSTANT, "separation")],
+        "label" => &[
+            (DATA_FONT, "font"),
+            (DATA_FONT_SIZE, "font_size"),
+            (DATA_COLOR, "font_color"),
+            (DATA_CONSTANT, "line_spacing"),
+            (DATA_CONSTANT, "paragraph_spacing"),
+        ],
+        "panel_container" => &[(DATA_STYLEBOX, "panel")],
+        _ => &[],
+    }
+}
+
 /// Godot's UI classes and their parents: a theme lookup for a class tries the class, then its
 /// parents.
 const CLASS_PARENTS: &[(&str, &str)] = &[
@@ -191,6 +208,7 @@ pub(crate) fn insert_kind(world: &mut World, e: Entity, kind: &str) -> Result<()
             },),
         ),
         "center" => world.insert(e, (UiCenter::default(),)),
+        "panel_container" => world.insert(e, (UiPanelBox {},)),
         "label" => {
             // Godot's label ignores the mouse and shrinks to its text in containers.
             world.insert(e, (text::UiLabel::default(),));
@@ -201,7 +219,10 @@ pub(crate) fn insert_kind(world: &mut World, e: Entity, kind: &str) -> Result<()
         _ => false,
     };
     if container {
-        world.get_mut::<UiMouse>(e).unwrap().filter = MOUSE_PASS;
+        // Godot's panel container stops the mouse like a plain control.
+        if name != "panel_container" {
+            world.get_mut::<UiMouse>(e).unwrap().filter = MOUSE_PASS;
+        }
         world.get_mut::<UiPlace>(e).unwrap().propagate_max = true;
     }
     Ok(())
