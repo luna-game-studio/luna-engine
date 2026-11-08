@@ -1,5 +1,6 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::entity::{Entities, Location};
 use crate::event::Channel;
@@ -13,7 +14,7 @@ pub struct World {
     entities: Entities,
     components: Vec<ComponentDesc>,
     by_name: HashMap<String, ComponentId>,
-    by_type: HashMap<TypeId, ComponentId>,
+    by_type: HashMap<TypeId, ComponentId, BuildHasherDefault<TypeIdHasher>>,
     pub(crate) tables: Vec<Table>,
     table_by_ids: HashMap<Box<[ComponentId]>, u32>,
     resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
@@ -46,6 +47,25 @@ struct InsertBuf {
 // SAFETY: the pointers are only held during one `insert` call, which borrows the World mutably.
 unsafe impl Send for InsertBuf {}
 unsafe impl Sync for InsertBuf {}
+
+/// Hashes a `TypeId` by keeping its bits: they are a hash already, and SipHash would double the
+/// cost of every typed insert, remove and get.
+#[derive(Default)]
+struct TypeIdHasher(u64);
+
+impl Hasher for TypeIdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 ^= n;
+    }
+}
 
 type HeldBlob = (BlobId, Box<[u8]>);
 
@@ -178,7 +198,7 @@ impl World {
             entities: Entities::default(),
             components: Vec::new(),
             by_name: HashMap::new(),
-            by_type: HashMap::new(),
+            by_type: HashMap::default(),
             tables: Vec::new(),
             table_by_ids: HashMap::new(),
             resources: HashMap::new(),
@@ -532,7 +552,7 @@ impl World {
         for (&id, &src) in ids.iter().zip(ptrs) {
             let c = table.column_index(id).unwrap();
             let col = &mut table.columns[c];
-            let size = self.components[id.0 as usize].size as usize;
+            let size = col.size();
             // SAFETY: row in bounds, size matches descriptor, caller guarantees src.
             unsafe { std::ptr::copy_nonoverlapping(src, col.row_ptr_mut(loc.row as usize), size) };
             col.ticks[loc.row as usize] = tick;
@@ -554,23 +574,10 @@ impl World {
     fn move_entity(&mut self, e: Entity, loc: Location, target: u32) -> Location {
         let tick = self.ticks as u32;
         let (src, dst) = two_mut(&mut self.tables, loc.table as usize, target as usize);
-        let row = dst.push(e, tick);
-        for (i, id) in dst.ids.iter().enumerate() {
-            if let Some(si) = src.column_index(*id) {
-                let size = self.components[id.0 as usize].size as usize;
-                let s = &src.columns[si];
-                // SAFETY: both rows are in bounds of their columns, columns have the same size.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        s.row_ptr(loc.row as usize),
-                        dst.columns[i].row_ptr_mut(row),
-                        size,
-                    )
-                };
-                dst.columns[i].ticks[row] = s.ticks[loc.row as usize];
-            }
+        let (row, moved) = src.move_row(loc.row as usize, dst, tick);
+        if let Some(moved) = moved {
+            self.entities.set_row(moved.index(), loc.row);
         }
-        self.remove_row(loc);
         let new = Location {
             table: target,
             row: row as u32,

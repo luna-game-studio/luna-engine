@@ -254,6 +254,64 @@ fn query_structure_and_event_costs_meet_their_gates() {
     let auto = auto_vs_serial(1_000);
     auto_vs_serial(100_000);
     let tag = tag_pair_ns(10_000);
+    {
+        for n in [1_000, 10_000, 100_000] {
+            println!("EXP fresh {n}: {:.1}", tag_pair_ns(n));
+        }
+        let (mut w, es) = world(1000);
+        let id = w.component_id::<Pos>().unwrap();
+        let _c = w.track_changes(id);
+        let t = us(|| {
+            for &e in &es {
+                w.insert(e, (Tag {},));
+            }
+            for &e in &es {
+                w.remove::<Tag>(e);
+            }
+        });
+        println!("EXP tracked 1k: {:.1}", t);
+        let t = us(|| {
+            for &e in &es {
+                w.insert(e, (Tag {},));
+            }
+        });
+        let t2 = us(|| {
+            for &e in &es {
+                w.remove::<Tag>(e);
+                w.insert(e, (Tag {},));
+            }
+        });
+        println!("EXP insert-only(noop) 1k: {:.1} ; remove+insert {:.1}", t, t2);
+        let (mut w, es) = world(10_000);
+        let mut ins = Vec::new();
+        let mut rem = Vec::new();
+        let mut look = Vec::new();
+        let tid = w.register::<Tag>();
+        for _ in 0..41 {
+            let s = Instant::now();
+            for &e in &es {
+                w.insert(e, (Tag {},));
+            }
+            ins.push(s.elapsed().as_secs_f64() * 1e5);
+            let s = Instant::now();
+            for &e in &es {
+                w.remove_raw(e, tid);
+            }
+            rem.push(s.elapsed().as_secs_f64() * 1e5);
+            let s = Instant::now();
+            for _ in &es {
+                black_box(w.component_id::<Tag>());
+            }
+            look.push(s.elapsed().as_secs_f64() * 1e5);
+        }
+        for v in [&mut ins, &mut rem, &mut look] {
+            v.sort_by(f64::total_cmp);
+        }
+        println!(
+            "EXP ns: insert(move) {:.1} remove_raw {:.1} component_id {:.1}",
+            ins[20], rem[20], look[20]
+        );
+    }
     let send = send_ns(10_000);
     println!(
         "500 tables for_each {fragmented:.1} µs | for_each_auto at 1k {auto:.2}x serial | \
