@@ -1,9 +1,11 @@
-use luna_app::testing::check_capabilities;
+use luna_app::testing::{check_capabilities, check_module};
 use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest,
 };
-use luna_ecs::{ChannelDesc, ComponentDesc, FieldDesc, ScalarKind};
+use luna_ecs::{
+    ChannelDesc, ComponentDesc, FieldDesc, QueryState, ScalarKind, Stage, SystemDesc,
+};
 use serde_json::json;
 
 struct Stub(&'static str);
@@ -62,6 +64,68 @@ fn core_fixture() -> App {
 }
 
 mod common;
+
+luna_ecs::component! { pub struct Spin { pub speed: f32 } }
+
+/// `game.spin`: owns `Spin`, a declared system labelled `game.spin.rotate` and one exclusive
+/// system. `sloppy` breaks every manifest rule instead.
+struct Spinner {
+    sloppy: bool,
+}
+
+impl Module for Spinner {
+    fn manifest(&self) -> ModuleManifest {
+        if self.sloppy {
+            ModuleManifest::new("Game Spin", "one")
+                .contract_components(&["Spin", "Gone"])
+        } else {
+            ModuleManifest::new("game.spin", "0.1.0")
+                .provides_label("game.spin.rotate")
+                .contract_components(&["Spin"])
+        }
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.world().register::<Spin>();
+        let desc = SystemDesc {
+            labels: vec!["game.spin.rotate".into()],
+            ..SystemDesc::new("game.spin.rotate", Stage::Update)
+        };
+        ctx.system(desc, |_, _: &mut QueryState<&Spin>| {})?;
+        let exclusive = if self.sloppy { 3 } else { 1 };
+        for i in 0..exclusive {
+            ctx.add_system(Stage::Update, format!("game.spin.whole_{i}"), |_| {});
+        }
+        Ok(())
+    }
+}
+
+fn spinner(sloppy: bool) -> App {
+    let mut app = App::new();
+    app.add_module(Spinner { sloppy }).unwrap();
+    app
+}
+
+#[test]
+fn a_module_that_keeps_its_contract_passes_the_module_check() {
+    check_module(|| spinner(false), "game.spin").unwrap();
+}
+
+#[test]
+fn the_module_check_reports_every_broken_rule() {
+    let problems = check_module(|| spinner(true), "Game Spin").unwrap_err();
+    assert_eq!(
+        problems,
+        [
+            "`Game Spin`: name must be `<owner>.<area>` using only a-z, 0-9 and _",
+            "`Game Spin`: version `one` is not semver",
+            "`Game Spin`: contract lists `Gone`, which it does not register",
+            "`Game Spin`: system `game.spin.rotate` has label `game.spin.rotate`, which `provides.labels` does not list",
+            "`Game Spin`: 3 exclusive systems; at most 2 may skip declaring their access",
+        ]
+    );
+    let missing = check_module(App::new, "game.none").unwrap_err();
+    assert_eq!(missing, ["no module named `game.none`"]);
+}
 
 #[test]
 fn the_core_capabilities_pass_the_capability_check() {
