@@ -141,7 +141,13 @@ fn colour_glyph_outlines_stroke_the_base_glyph() {
 }
 
 fn placement(image: &GlyphImage) -> (f32, f32, u32, u32, f32) {
-    (image.left, image.top, image.width, image.height, image.scale)
+    (
+        image.left,
+        image.top,
+        image.width,
+        image.height,
+        image.scale,
+    )
 }
 
 /// The fixture PNG's quadrants, premultiplied: red, green / blue, half-transparent white.

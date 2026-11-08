@@ -265,3 +265,38 @@ fn lcd_samples_each_subpixel_a_third_of_a_pixel_apart() {
     assert_golden!("lcd_t_16_vrgb", image);
     assert!(swapped(&image, &lcd(&db, font, t, LcdLayout::VerticalBgr)));
 }
+
+#[cfg(feature = "msdf")]
+#[wasm_bindgen_test(unsupported = test)]
+fn msdf_glyphs_are_generated_once_at_the_msdf_size_with_a_range_border() {
+    let (mut db, font) = load(INTER);
+    let font = unhinted(&mut db, font);
+    let t = db.glyph_index(font, 'T');
+    let msdf = |size| {
+        let key = GlyphKey {
+            mode: RasterMode::Msdf,
+            ..GlyphKey::new(font, t, size)
+        };
+        rasterize(&db, &key).unwrap()
+    };
+    // At 48 px 'T' spans x 2.30..28.69, y 0..34.92; 16 px of range surround it.
+    let image = msdf(48.0);
+    assert_eq!(image.format, ImageFormat::Msdf);
+    assert_eq!(bounds(&image), (-13.703125, -50.921875, 58, 66));
+    assert_eq!(image.scale, 1.0);
+    let median = |col: usize, row: usize| {
+        let i = (row * image.width as usize + col) * 4;
+        let mut c = [image.data[i], image.data[i + 1], image.data[i + 2]];
+        c.sort();
+        (c[1], image.data[i + 3])
+    };
+    // Inside the stem (x 13.3..17.7) 10 px up, and far outside at the corner.
+    let (inside, _) = median(29, 40);
+    assert!(inside > 140, "{inside}");
+    assert_eq!(median(0, 0), (0, 0));
+    assert_golden!("msdf_t", image);
+    // Any size reuses the same field, scaled.
+    let small = msdf(16.0);
+    assert_eq!(small.data, image.data);
+    assert_eq!((small.left, small.scale), (-13.703125 / 3.0, 1.0 / 3.0));
+}

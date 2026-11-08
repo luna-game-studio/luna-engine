@@ -2,6 +2,8 @@
 
 mod bitmap;
 mod color;
+#[cfg(feature = "msdf")]
+mod msdf;
 mod outline;
 
 use skrifa::color::Transform;
@@ -164,5 +166,36 @@ pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
             return Some(image);
         }
     }
+    if key.mode == RasterMode::Msdf {
+        return msdf(&font, &location, settings, glyph, key);
+    }
     outline::rasterize(&font, &location, settings, glyph, key)
+}
+
+#[cfg(feature = "msdf")]
+fn msdf(
+    font: &FontRef,
+    location: &skrifa::instance::Location,
+    settings: &crate::fonts::FontSettings,
+    glyph: GlyphId,
+    key: &GlyphKey,
+) -> Option<GlyphImage> {
+    let size = settings.msdf_size.max(1) as f32;
+    let outline = outline::prepare(font, location, settings, glyph, size, 0.0)?;
+    msdf::rasterize(
+        &outline,
+        settings.msdf_pixel_range as f32,
+        key.size_px() / size,
+    )
+}
+
+#[cfg(not(feature = "msdf"))]
+fn msdf(
+    _: &FontRef,
+    _: &skrifa::instance::Location,
+    _: &crate::fonts::FontSettings,
+    _: GlyphId,
+    _: &GlyphKey,
+) -> Option<GlyphImage> {
+    None
 }
