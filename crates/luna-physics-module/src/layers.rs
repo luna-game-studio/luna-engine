@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 
 use crate::args::{desc, invalid};
 use crate::{
-    MAX_LAYERS, PHYSICS, Physics, PhysicsGroupFilters, PhysicsLayerTable, PhysicsSnapshot,
-    sync_in, sync_out,
+    MAX_LAYERS, PHYSICS, Physics, PhysicsGroupFilters, PhysicsLayerTable, PhysicsSnapshot, sync_in,
+    sync_out,
 };
 
 /// Replaces the layer table, rebuilding the world with every body, constraint and object kept,
@@ -86,7 +86,9 @@ pub(crate) fn sync(world: &mut World) {
         Some(t) if t == running => {}
         Some(t) => {
             if let Err(e) = set_layers(world, t) {
-                log::warn!("luna.physics: layer table not applied ({e}); keeping the running layers");
+                log::warn!(
+                    "luna.physics: layer table not applied ({e}); keeping the running layers"
+                );
                 world.insert(single, (running,));
             }
         }
@@ -125,7 +127,9 @@ fn in_table(p: [u32; 2]) -> Result<[u32; 2], String> {
     if p.iter().all(|&l| l < MAX_LAYERS) {
         Ok(p)
     } else {
-        Err(format!("layer pair {p:?} names a layer that does not exist"))
+        Err(format!(
+            "layer pair {p:?} names a layer that does not exist"
+        ))
     }
 }
 

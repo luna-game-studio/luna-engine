@@ -153,7 +153,10 @@ fn the_layer_table_is_world_data_on_the_physics_singleton() {
     assert_eq!(t["static_only"], 0b01);
     assert_eq!(t["collides"][0], 0b10);
     assert_eq!(t["collides"][1], 0b11);
-    assert_eq!(t["broad_phase"].as_array().unwrap()[..2], [json!(0), json!(1)]);
+    assert_eq!(
+        t["broad_phase"].as_array().unwrap()[..2],
+        [json!(0), json!(1)]
+    );
     assert_eq!(t["collides"].as_array().unwrap().len(), 32);
 
     invoke(&mut app, "physics.layer.set", json!({"disable": [1, 1]}));
