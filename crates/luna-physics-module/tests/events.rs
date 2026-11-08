@@ -219,3 +219,24 @@ fn records_are_identical_at_one_and_eight_threads() {
     assert!(!one.1.is_empty());
     assert!(one == eight, "the records differ between 1 and 8 threads");
 }
+
+#[test]
+fn records_carry_the_fixed_step_they_were_sent_in() {
+    let mut app = app();
+    ground(&mut app, 0);
+    ball(&mut app, [0.0, 0.6, 0.0], RigidBody::CONTACTS);
+    // Fixed steps go on while physics is paused, so its own step count falls behind.
+    app.invoke("physics.pause", json!({"paused": true}))
+        .unwrap();
+    run(&mut app, 5);
+    app.invoke("physics.pause", json!({"paused": false}))
+        .unwrap();
+    run(&mut app, 30);
+    let out = app
+        .invoke("ecs.events", json!({ "channel": CONTACTS }))
+        .unwrap();
+    let e = &out["events"][0];
+    assert_eq!(e["record"]["kind"], ContactEvent::BEGAN);
+    assert_eq!(e["record"]["step"], e["step"]);
+    assert!(e["step"].as_u64().unwrap() > 5, "{e}");
+}

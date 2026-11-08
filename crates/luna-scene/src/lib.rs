@@ -4,8 +4,8 @@
 //!
 //! Propagation reads the change logs of `Transform`, `Hierarchy` and `Visibility` and rewalks
 //! the subtrees below the entities they name; it runs as `luna.scene.propagate` in the `Fixed`
-//! stage after `fixed.gameplay` and again in `PostUpdate`, sharing one set of cursors, so a frame
-//! in which nothing moved writes nothing.
+//! stage after `fixed.gameplay` and physics' sync-out, and again in `PostUpdate`, sharing one
+//! set of cursors, so a frame in which nothing moved writes nothing.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -23,7 +23,7 @@ pub const SCENE: &str = "luna.scene";
 pub const PROPAGATE: &str = "luna.scene.propagate";
 /// Label of the interpolation system (`PostUpdate`, after propagation).
 pub const INTERPOLATE: &str = "luna.scene.interpolate";
-/// Label of physics' write-back, which `PostUpdate` propagation runs after.
+/// Label of physics' write-back, which `Fixed` propagation runs after.
 const PHYSICS_SYNC_OUT: &str = "luna.physics.sync_out";
 
 component! {
@@ -224,17 +224,17 @@ impl Module for SceneModule {
         world.register::<RenderTransform>();
         let interpolated = world.register::<Interpolated>();
 
-        let propagate_desc = |stage, after: &str| {
+        let propagate_desc = |stage, after: &[&str]| {
             let mut d = SystemDesc::new(PROPAGATE, stage);
             d.labels = vec![PROPAGATE.into()];
-            d.after = vec![after.into()];
+            d.after = after.iter().map(|a| a.to_string()).collect();
             d.reads = vec![hierarchy, transform, visibility];
             d.writes = vec![global, inherited];
             d
         };
         let state = Arc::new(Mutex::new(State::default()));
 
-        let mut fixed = propagate_desc(Stage::Fixed, FIXED_ANCHOR);
+        let mut fixed = propagate_desc(Stage::Fixed, &[FIXED_ANCHOR, PHYSICS_SYNC_OUT]);
         fixed.query.with = vec![interpolated];
         let s = state.clone();
         ctx.system(fixed, move |world, q: &mut Interpolating| {
@@ -245,7 +245,7 @@ impl Module for SceneModule {
 
         let s = state.clone();
         ctx.system(
-            propagate_desc(Stage::PostUpdate, PHYSICS_SYNC_OUT),
+            propagate_desc(Stage::PostUpdate, &[]),
             move |world, _: &mut QueryState<()>| {
                 propagate(world, &mut s.lock().unwrap_or_else(PoisonError::into_inner));
             },

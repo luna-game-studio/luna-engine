@@ -101,7 +101,8 @@ fn translation_of(app: &App, entity: u64) -> Vec3 {
 #[test]
 fn every_scene_object_is_a_physics_body_and_the_thrown_balls_move() {
     let mut app = demo();
-    step(&mut app, &Input::default(), &time(0.016));
+    // Long enough for one fixed step, whose sync-in creates the bodies.
+    step(&mut app, &Input::default(), &time(0.02));
     let stats = app.invoke("physics.stats", json!({})).unwrap();
     assert_eq!(stats["bodies"], 56);
     let before = stats["steps"].as_u64().unwrap();

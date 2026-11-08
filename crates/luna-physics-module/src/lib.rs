@@ -1,19 +1,21 @@
 //! The `luna.physics` module: rigid bodies as POD components, simulated by a `luna-physics`
-//! world on a fixed timestep and kept in sync with the entities' `Transform`.
+//! world and kept in sync with the entities' `Transform`.
 //!
-//! - **sync-in** (`PreUpdate`): looks only at the entities the change logs name. It creates
-//!   bodies for new `RigidBody` entities in one batch (in entity order), removes the bodies of
-//!   despawned entities or removed components, and applies `Transform` and `Velocity` values that
-//!   differ from the body (a moved kinematic body is driven there with `move_kinematic`, other
-//!   bodies are placed there).
-//! - **step** (`Update`): runs fixed steps for the frame time in `Time` (one step per update when
-//!   there is no `Time` resource).
-//! - **sync-out** (`PostUpdate`): writes `Transform` and `Velocity` of awake bodies and of bodies
-//!   that fell asleep since the last frame, so sleeping and static bodies keep their change ticks.
-//!   A pose or velocity game code wrote into an awake body's `Transform` or `Velocity` since
-//!   sync-in is kept, and the next sync-in applies it to the body.
-//! - **events** (`PostUpdate`, after sync-out): sends the contact and trigger records of the
-//!   fixed steps run this frame to the `ContactEvent` and `TriggerEvent` channels.
+//! Its systems run in the `Fixed` stage after `fixed.gameplay`, once per fixed step, in this
+//! order (each is also a label other modules order themselves by):
+//!
+//! - **sync-in**: looks only at the entities the change logs name. It creates bodies for new
+//!   `RigidBody` entities in one batch (in entity order), removes the bodies of despawned
+//!   entities or removed components, and applies `Transform` and `Velocity` values that differ
+//!   from the body (a moved kinematic body is driven there with `move_kinematic`, other bodies
+//!   are placed there).
+//! - **step**: one simulation step of `FixedTime.dt`, unless physics is paused.
+//! - **sync-out**: writes `Transform` and `Velocity` of awake bodies and of bodies that fell
+//!   asleep since the last sync-out, so sleeping and static bodies keep their change ticks. A pose
+//!   or velocity game code wrote into an awake body's `Transform` or `Velocity` since sync-in is
+//!   kept, and the next sync-in applies it to the body.
+//! - **events**: sends the step's contact and trigger records to the `ContactEvent` and
+//!   `TriggerEvent` channels.
 
 mod args;
 mod caps;
@@ -39,7 +41,8 @@ use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
-    ChangeCursor, ComponentId, Entity, QueryState, Stage, SystemDesc, World, component,
+    CORE, ChangeCursor, ComponentId, Entity, FIXED_ANCHOR, FixedTime, QueryState, Stage,
+    SystemDesc, World, component,
 };
 use luna_physics::body::{
     Activation, AllowedDofs, Body, BodyCreationSettings, BodyId, MotionQuality,
@@ -66,7 +69,7 @@ use luna_physics::soft_body::SoftBodyCreationSettings;
 use luna_physics::state::{StateRecorder, StateRecorderState};
 use luna_physics::stream::{StreamIn, StreamOut, StreamReader};
 use luna_physics::world::PhysicsWorld;
-use luna_platform::{Instant, Time, log};
+use luna_platform::{Instant, log};
 use luna_scene::Transform;
 
 pub use debug_draw::{PhysicsDebugDraw, PhysicsDebugSettings};
@@ -423,15 +426,11 @@ pub struct Physics {
     /// The simulated world. Poses and velocities changed here directly are overwritten by the
     /// entity's `Transform` and `Velocity` unless [`Physics::write_back`] copies them over.
     pub world: PhysicsWorld,
-    /// Seconds per fixed step.
-    pub fixed_dt: f32,
     /// Collision steps per fixed step.
     pub collision_steps: u32,
-    /// Fixed steps one frame may run; time beyond that is dropped so a slow frame cannot snowball.
-    pub max_steps_per_frame: u32,
-    /// While paused, only explicit steps (`physics.step`) advance the simulation.
+    /// While paused, fixed steps skip the simulation step (sync-in still applies edits); only
+    /// `physics.step` advances it.
     pub paused: bool,
-    accumulator: f32,
     /// The body of each `RigidBody` entity.
     owners: BTreeMap<Entity, BodyId>,
     /// The `RigidBody` each body of a `RigidBody` entity was made from or last edited with, by
@@ -471,8 +470,7 @@ impl Default for Physics {
 }
 
 impl Physics {
-    /// An empty world with the default layers (non-moving, moving), Jolt's default settings and
-    /// 60 fixed steps per second.
+    /// An empty world with the default layers (non-moving, moving) and Jolt's default settings.
     pub fn new() -> Self {
         Self::with_layers(PhysicsLayerTable::default()).expect("the default layers are valid")
     }
@@ -506,11 +504,8 @@ impl Physics {
         world.set_contact_listener(Some(contacts.clone()));
         Ok(Physics {
             world,
-            fixed_dt: 1.0 / 60.0,
             collision_steps: 1,
-            max_steps_per_frame: 4,
             paused: false,
-            accumulator: 0.0,
             owners: BTreeMap::new(),
             applied: Vec::new(),
             synced: Vec::new(),
@@ -566,7 +561,7 @@ impl Physics {
         self.steps
     }
 
-    /// Wall time of the fixed steps of the last frame that ran any, in milliseconds.
+    /// Wall time of the last simulation step, in milliseconds.
     pub fn step_ms(&self) -> f32 {
         self.step_ms
     }
@@ -690,54 +685,23 @@ impl Physics {
         out
     }
 
-    /// Runs the fixed steps that `frame_dt` seconds add up to; `None` runs exactly one.
-    pub fn advance(&mut self, frame_dt: Option<f32>) {
-        if self.paused {
-            return;
-        }
-        let n = match frame_dt {
-            None => 1,
-            Some(dt) => {
-                self.accumulator += dt.max(0.0);
-                let n = (self.accumulator / self.fixed_dt).floor();
-                self.accumulator -= n * self.fixed_dt;
-                (n as u32).min(self.max_steps_per_frame)
-            }
-        };
-        self.run_steps(n);
-    }
-
-    /// Runs `n` fixed steps now, paused or not.
-    pub fn run_steps(&mut self, n: u32) {
-        if n == 0 {
-            return;
-        }
+    /// Runs one simulation step of `dt` seconds; its contact and trigger records carry `step`.
+    pub fn run_step(&mut self, dt: f32, step: u64) {
         let start = Instant::now();
-        for i in 0..n {
-            for &(id, position, rotation) in &self.kinematic_targets {
-                if i == 0 {
-                    self.world
-                        .move_kinematic(id, position, rotation, self.fixed_dt);
-                } else if i == 1 {
-                    self.world
-                        .set_linear_and_angular_velocity(id, Vec3A::ZERO, Vec3A::ZERO);
-                }
-            }
-            objects::pre_step(self, self.fixed_dt);
-            self.world.update(self.fixed_dt, self.collision_steps);
-            self.contacts.drain(
-                self.steps + i as u64 + 1,
-                &mut self.contact_events,
-                &mut self.trigger_events,
-            );
-            objects::post_step(self);
+        for &(id, position, rotation) in &self.kinematic_targets {
+            self.world.move_kinematic(id, position, rotation, dt);
         }
+        objects::pre_step(self, dt);
+        self.world.update(dt, self.collision_steps);
+        self.contacts
+            .drain(step, &mut self.contact_events, &mut self.trigger_events);
+        objects::post_step(self);
         // A kinematic body moved to a pose stops there.
         for (id, ..) in self.kinematic_targets.drain(..) {
             self.world
                 .set_linear_and_angular_velocity(id, Vec3A::ZERO, Vec3A::ZERO);
         }
-        self.steps += n as u64;
+        self.steps += 1;
         self.step_ms = start.elapsed().as_secs_f32() * 1000.0;
     }
 
@@ -1605,9 +1569,16 @@ fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>)
         let rb = *world.get::<RigidBody>(e).unwrap();
         let t = *world.get::<Transform>(e).unwrap();
         let v = world.get::<Velocity>(e).copied().unwrap_or_default();
-        let settings = creation_settings(&rb, &BodyInputs::new(world, physics), &t, &v, e);
+        // shortcut: a body's pose is its local `Transform`, so a body under a parent would be
+        // placed wrongly; refused until bodies read and write the global pose.
+        let parent = world.parent(e);
+        let settings = creation_settings(&rb, &BodyInputs::new(world, physics), &t, &v, e)
+            .filter(|_| parent.is_none());
         let id = settings.and_then(|s| physics.world.create_body(&s));
         match id {
+            None if parent.is_some() => log::warn!(
+                "luna.physics: no body for entity {e:?}: it has a parent, and bodies must be roots"
+            ),
             Some(id) => {
                 physics.owners.insert(e, id);
                 physics.set_applied(
@@ -1768,10 +1739,17 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
     );
 }
 
+/// One simulation step of `FixedTime.dt`, unless paused.
 fn step(world: &mut World) {
-    let dt = world.resource::<Time>().map(Time::delta_secs);
-    if let Some(physics) = world.resource_mut::<Physics>() {
-        physics.advance(dt);
+    let ft = world
+        .find_singleton(CORE)
+        .and_then(|c| world.get::<FixedTime>(c))
+        .copied()
+        .unwrap_or_default();
+    if let Some(physics) = world.resource_mut::<Physics>()
+        && !physics.paused
+    {
+        physics.run_step(ft.dt as f32, ft.step);
     }
 }
 
@@ -1870,13 +1848,21 @@ pub fn sync_out(world: &mut World) {
     world.insert_resource(physics);
 }
 
+/// The labels of `luna.physics`' systems in the `Fixed` stage, in run order.
+pub const LABELS: [&str; 4] = [
+    "luna.physics.sync_in",
+    "luna.physics.step",
+    "luna.physics.sync_out",
+    "luna.physics.events",
+];
+
 /// The `luna.physics` static module.
 pub struct PhysicsModule;
 
 impl Module for PhysicsModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"))
-            .provides_label("luna.physics.sync_out")
+        let m = ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"));
+        LABELS.into_iter().fold(m, |m, l| m.provides_label(l))
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -1926,15 +1912,19 @@ impl Module for PhysicsModule {
             world.insert(single, (physics.layers,));
         }
         world.insert_resource(physics);
-        ctx.add_system(Stage::PreUpdate, "luna.physics.sync_in", sync_in);
-        ctx.add_system(Stage::Update, "luna.physics.step", step);
-        let write_back = SystemDesc {
-            exclusive: true,
-            labels: vec!["luna.physics.sync_out".into()],
-            ..SystemDesc::new("luna.physics.sync_out", Stage::PostUpdate)
-        };
-        ctx.system(write_back, |w, _: &mut QueryState<()>| sync_out(w))?;
-        ctx.add_system(Stage::PostUpdate, "luna.physics.events", events::send);
+        // Each system is named after its label and runs after the one before it.
+        let systems: [fn(&mut World); 4] = [sync_in, step, sync_out, events::send];
+        let mut after = FIXED_ANCHOR;
+        for (name, run) in LABELS.into_iter().zip(systems) {
+            let desc = SystemDesc {
+                exclusive: true,
+                labels: vec![name.into()],
+                after: vec![after.into()],
+                ..SystemDesc::new(name, Stage::Fixed)
+            };
+            ctx.system(desc, move |w, _: &mut QueryState<()>| run(w))?;
+            after = name;
+        }
         let debug = SystemDesc {
             exclusive: true,
             ..SystemDesc::new("luna.physics.debug_draw", Stage::PostUpdate)
