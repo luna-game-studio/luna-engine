@@ -30,6 +30,7 @@ pub use focus::{
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
+pub(crate) use hit::local as local_point;
 
 use crate::events::{CAUSE_AGENT, CAUSE_POINTER, emit, event};
 use crate::*;
@@ -162,6 +163,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
             log.i = [ev.record.kind as i64, ev.seq as i64];
             log.f = [x as f64, y as f64, 0.0, 0.0];
             emit(world, log, record_bytes(ev.record));
+        }
+        if f != MOUSE_IGNORE && widgets::split::pointer(world, n, ev.record, ev.at) {
+            return true;
         }
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
         if f == MOUSE_STOP && !force_pass {

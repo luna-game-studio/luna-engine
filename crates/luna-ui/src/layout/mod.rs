@@ -186,7 +186,8 @@ pub fn slot_of(world: &World, e: Entity) -> Option<(Arranger, UiRect)> {
     let ks: Vec<_> = kids.iter().map(|&k| kid(world, k)).collect();
     let size = world.get::<UiRect>(pe).map_or([0.0; 2], |r| r.size);
     let me = me_of(world, pe);
-    Some((a, a.sort(size, &me, &ks)[at].0))
+    let slot = a.sort(size, &me, &ks)[at].0;
+    Some((a, slot))
 }
 
 /// What an arranger reads of the node `e` it arranges, as last laid out.
@@ -303,6 +304,8 @@ impl Cache {
             track::<arrangers::UiAspect>(world, Source::Arranger),
             track::<arrangers::UiGrid>(world, Source::Arranger),
             track::<arrangers::UiFlow>(world, Source::Arranger),
+            track::<arrangers::UiSplit>(world, Source::Arranger),
+            track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
             // shortcut: any style box change relayouts everything; dirty only the nodes whose
@@ -353,7 +356,9 @@ impl Cache {
         kinds::complete_requested(world, &mut self.kinds);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
+        widgets::split::sync(world);
         self.run(world);
+        widgets::split::paint(world);
     }
 
     fn run(&mut self, world: &mut World) {
@@ -856,6 +861,9 @@ fn arrange(
                 let m = UiMeasure { max, ..k.measure };
                 let kid_rtl = env.rtl(k.place.layout_dir, rtl);
                 out.push((ke, fit::fit(&m, &k.place, slot, rect.size, rtl, kid_rtl)));
+            }
+            if let Arranger::Split(s) = &a {
+                out.extend(widgets::split::drag_areas(world, e, s, rect.size, rtl, &ks));
             }
             Some(out)
         }

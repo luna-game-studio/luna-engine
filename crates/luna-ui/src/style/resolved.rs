@@ -65,6 +65,7 @@ impl Styles {
             track::<UiMargin>(world, Scope::Node),
             track::<UiGrid>(world, Scope::Node),
             track::<UiFlow>(world, Scope::Node),
+            track::<UiSplit>(world, Scope::Node),
             track::<UiNode>(world, Scope::Subtree),
             track::<Hierarchy>(world, Scope::Moved),
             track::<UiTheme>(world, Scope::Theme),
