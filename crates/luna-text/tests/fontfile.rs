@@ -65,3 +65,32 @@ fn dynamic_font_getters_come_from_the_file() {
     assert!(approx(m.underline_position, 12.5), "{m:?}");
     assert!(approx(m.underline_thickness, 5.0), "{m:?}");
 }
+
+const INTER: &[u8] = include_bytes!("fonts/Inter_Regular.woff2");
+
+#[wasm_bindgen_test(unsupported = test)]
+fn invalid_data_loads_no_font() {
+    let mut db = FontDb::new();
+    assert!(db.load(Vec::new()).is_err());
+    assert!(db.load(b"nofonthasthisname".to_vec()).is_err());
+    assert!(db.load(b"wOF2 truncated".to_vec()).is_err());
+    let ids = db.load(INTER.to_vec()).unwrap();
+    assert_eq!(ids.len(), 1);
+    assert_eq!(db.len(), 1, "failed loads leave no faces behind");
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn created_font_file_has_names_and_glyphs() {
+    let mut db = FontDb::new();
+    let font = db.load(INTER.to_vec()).unwrap()[0];
+
+    assert_eq!(db.info(font).family, "Inter");
+    assert_eq!(db.info(font).style, "Regular");
+
+    for ch in ['a', 'b', '\u{0103}', '\u{03a8}', '\u{0416}', '&'] {
+        assert_ne!(db.glyph_index(font, ch), 0, "{ch:?} has a glyph");
+    }
+    for ch in ['\u{4416}', '\u{5555}', '\u{2901}'] {
+        assert_eq!(db.glyph_index(font, ch), 0, "{ch:?} has no glyph");
+    }
+}

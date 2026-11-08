@@ -162,6 +162,25 @@ impl FontDb {
         face_metrics(self.face(id), size)
     }
 
+    /// Glyph for `ch` in this face alone (no fallbacks); 0 when missing.
+    pub fn glyph_index(&self, id: FontId, ch: char) -> u32 {
+        match &self.face(id).source {
+            Source::Sfnt { blob, index } => FontRef::from_index(blob.as_ref(), *index)
+                .ok()
+                .and_then(|f| f.charmap().map(ch))
+                .map_or(0, |g| g.to_u32()),
+        }
+    }
+
+    /// Number of faces loaded.
+    pub fn len(&self) -> usize {
+        self.faces.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.faces.is_empty()
+    }
+
     pub(crate) fn face(&self, id: FontId) -> &Face {
         &self.faces[id.0 as usize]
     }
