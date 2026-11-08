@@ -153,6 +153,33 @@ impl Entities {
         self.slots[index as usize].loc.row = row;
     }
 
+    /// Every slot's generation, the free list, the reserved ids and the next fresh index.
+    pub fn state(&self) -> (Vec<u32>, Vec<Entity>, Vec<Entity>, u32) {
+        let a = self.alloc.0.lock().unwrap();
+        let gens = self.slots.iter().map(|s| s.generation).collect();
+        (gens, a.free.clone(), a.pending.clone(), a.fresh)
+    }
+
+    /// Replaces the slots (all dead) and the allocator with a saved [`Entities::state`].
+    pub fn restore(&mut self, gens: &[u32], free: Vec<Entity>, pending: Vec<Entity>, fresh: u32) {
+        let dead = Location {
+            table: DEAD,
+            row: 0,
+        };
+        self.slots = gens
+            .iter()
+            .map(|&generation| Slot {
+                generation,
+                loc: dead,
+            })
+            .collect();
+        *self.alloc.0.lock().unwrap() = AllocState {
+            free,
+            fresh,
+            pending,
+        };
+    }
+
     /// Frees `e`'s slot for reuse with the next generation, or retires it after the last one.
     pub fn free(&mut self, e: Entity) {
         let slot = &mut self.slots[e.index() as usize];

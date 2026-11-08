@@ -3687,6 +3687,56 @@
         }
       ],
       "result": "LunaStatus"
+    },
+    {
+      "name": "luna_world_snapshot",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 3,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "channels",
+          "type": "bool"
+        },
+        {
+          "name": "out",
+          "type": "LunaBuf*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_world_restore",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 3,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "data",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "len",
+          "type": "size_t"
+        },
+        {
+          "name": "remap",
+          "type": "bool"
+        }
+      ],
+      "result": "LunaStatus"
     }
   ]
 }

@@ -8,6 +8,7 @@ mod event;
 mod hierarchy;
 mod query;
 mod schedule;
+mod snapshot;
 mod symbol;
 mod table;
 mod world;
@@ -53,6 +54,8 @@ pub enum EcsError {
     InvalidLink(String),
     /// A query term writes a component only the World may change.
     ManagedWrite(String),
+    /// Bytes that are not a World snapshot this engine can read, or that contradict themselves.
+    InvalidSnapshot(String),
 }
 
 impl std::fmt::Display for EcsError {
@@ -94,6 +97,7 @@ impl std::fmt::Display for EcsError {
                 f,
                 "component `{n}` is managed by the World; a query cannot write it"
             ),
+            EcsError::InvalidSnapshot(m) => write!(f, "invalid World snapshot: {m}"),
             EcsError::OrderCycle(names) => write!(
                 f,
                 "systems are ordered in a cycle: {} → {}",

@@ -17,6 +17,7 @@ mod physics_objects;
 mod platform;
 mod symbol;
 mod ui;
+mod world;
 
 pub use blob::*;
 pub use ecs::*;
@@ -27,6 +28,7 @@ pub use physics_objects::*;
 pub use platform::*;
 pub use symbol::*;
 pub use ui::*;
+pub use world::*;
 
 /// `0` is success, negative values are errors; `luna_last_error` has the message. The same
 /// table as hot modules' host functions and agents' capability errors.

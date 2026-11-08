@@ -39,7 +39,7 @@ Every App has `luna.core`, the core (listed with state `core`), which cannot be 
 
 Unloading removes **code-bound registrations** owned by the module: its systems and its capabilities. Then `unload` runs, and for hot modules the library is closed or the wasm instance dropped.
 
-**Data stays.** Entities, components and component registrations remain in the World. This is what makes reload keep state, and why other modules that read those components keep working. Component names are stable, so the reloaded module re-binds to the same `ComponentId`s. A reload that registers a name with a different layout fails, and the module stays unloaded with an error. Other modules are not affected.
+**Data stays.** Entities, components and component registrations remain in the World. This is what makes reload keep state, and why other modules that read those components keep working. Component names are stable, so the reloaded module re-binds to the same `ComponentId`s. A hot module that registers a component it owns (named `<module>::*`) with a different layout migrates every row by field name (`World::migrate_component`; `docs/design/ecs.md` "Snapshots and layout migration"); any other module registering a different layout fails with `CONFLICT` and stays unloaded with an error. Other modules are not affected.
 
 Dependencies: disabling or unloading a module first suspends the enabled modules that depend on it; they load again when it is enabled. Disabling a plugin disables its modules in reverse dependency order.
 

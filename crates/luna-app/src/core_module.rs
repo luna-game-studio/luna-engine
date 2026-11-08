@@ -762,7 +762,8 @@ impl Module for CoreModule {
             },
             schedule_list,
         )?;
-        hierarchy_capabilities(ctx)
+        hierarchy_capabilities(ctx)?;
+        snapshot_capabilities(ctx)
     }
 }
 
@@ -873,6 +874,92 @@ fn hierarchy_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             ..CapabilityDesc::new("ecs.child.list", Effects::ReadOnly)
         },
         ecs_child_list,
+    )?;
+    Ok(())
+}
+
+fn ecs_snapshot_restore(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let bytes: Option<Vec<u8>> = args
+        .get("snapshot")
+        .and_then(Value::as_array)
+        .and_then(|a| {
+            a.iter()
+                .map(|b| b.as_u64().and_then(|b| u8::try_from(b).ok()))
+                .collect()
+        });
+    let bytes = bytes.ok_or_else(|| {
+        invalid("`snapshot` must be the array of bytes ecs.snapshot.save returned")
+    })?;
+    let w = &mut app.world;
+    if args.get("remap").and_then(Value::as_bool).unwrap_or(false) {
+        let pairs = w.load_remapped(&bytes)?;
+        let pairs: Vec<[u64; 2]> = pairs
+            .iter()
+            .map(|(a, b)| [a.to_bits(), b.to_bits()])
+            .collect();
+        return Ok(json!({ "entities": w.entity_count(), "remapped": pairs }));
+    }
+    w.restore(&bytes)?;
+    Ok(json!({ "entities": w.entity_count() }))
+}
+
+fn snapshot_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+    ctx.capability(
+        CapabilityDesc {
+            title: "Save World snapshot".into(),
+            summary: "Saves the whole World as snapshot bytes.".into(),
+            description: "The snapshot holds component descriptors, symbols, singletons, entity ids, every component \
+                          not flagged transient, blobs and, with `channels`, the events channels keep. Pass the \
+                          returned `snapshot` to ecs.snapshot.restore."
+                .into(),
+            keywords: strings(&["snapshot", "save", "world", "state", "rollback", "serialize"]),
+            input_schema: json!({
+                "type": "object",
+                "properties": { "channels": { "type": "boolean", "default": false, "description": "Also save the events channels keep" } },
+            }),
+            output_schema: Some(json!({ "type": "object", "properties": { "snapshot": { "type": "array", "items": { "type": "integer" } } } })),
+            idempotent: true,
+            examples: vec![Example::new(json!({}), "save the World")],
+            ..CapabilityDesc::new("ecs.snapshot.save", Effects::ReadOnly)
+        },
+        |app, args| {
+            let channels = args.get("channels").and_then(Value::as_bool).unwrap_or(false);
+            Ok(json!({ "snapshot": app.world.snapshot(channels) }))
+        },
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            title: "Restore World snapshot".into(),
+            summary: "Replaces the World with a snapshot, or loads its entities as new ones.".into(),
+            description: "Without `remap` the World's entities, blobs, symbols and singletons are replaced and entity ids \
+                          are kept. With `remap: true` the snapshot's entities are added as new entities, entity fields \
+                          are rewritten to the new ids and `remapped` lists `[saved, new]` id pairs. Components are \
+                          matched by name; a changed layout is converted by field name. Returns the live entity count. \
+                          INVALID for bytes that are not a snapshot (nothing changes then)."
+                .into(),
+            keywords: strings(&["snapshot", "restore", "load", "rollback", "world", "remap", "prefab"]),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "snapshot": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 } },
+                    "remap": { "type": "boolean", "default": false, "description": "Load as new entities instead of replacing the World" },
+                },
+                "required": ["snapshot"],
+            }),
+            output_schema: Some(json!({
+                "type": "object",
+                "properties": {
+                    "entities": { "type": "integer" },
+                    "remapped": { "type": "array", "items": { "type": "array", "items": { "type": "integer" } } },
+                },
+            })),
+            examples: vec![Example::new(
+                json!({ "snapshot": World::new().snapshot(false), "remap": true }),
+                "load the entities of an empty World's snapshot as new ones",
+            )],
+            ..CapabilityDesc::new("ecs.snapshot.restore", Effects::Destructive)
+        },
+        ecs_snapshot_restore,
     )?;
     Ok(())
 }
