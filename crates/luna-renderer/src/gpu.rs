@@ -1534,8 +1534,14 @@ impl Gpu {
             true => None,
         };
         let batches = self.debug.as_ref().map_or(0, DebugGpu::batches);
-        let debug_counts = [d.lines(), d.triangles(), d.texts(), batches, d.batch_draws()]
-            .map(|n| n as u32);
+        let debug_counts = [
+            d.lines(),
+            d.triangles(),
+            d.texts(),
+            batches,
+            d.batch_draws(),
+        ]
+        .map(|n| n as u32);
         let (debug, shadow) = debug.map_or((None, None), |(f, s)| (Some(f), s));
         let view = ViewGpu {
             clip_from_world: clip_from_world.to_cols_array(),
@@ -2304,7 +2310,8 @@ impl Gpu {
             let gbuffer = [albedo, normal, emissive];
             dynamic.add_pass(&mut g, binder, view, materials, gbuffer, vis, depth);
         }
-        let [_, albedo, normal, emissive, ..] = slot(&mut g, Slot::AfterGbuffer, &mut targets, &mut imports);
+        let [_, albedo, normal, emissive, ..] =
+            slot(&mut g, Slot::AfterGbuffer, &mut targets, &mut imports);
 
         let debug = debug.map(|d| {
             let buffers = d.import(&mut g);

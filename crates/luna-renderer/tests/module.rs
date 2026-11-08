@@ -706,7 +706,10 @@ fn a_strand_set_reads_a_buffer_shared_under_an_entity_and_skips_buffers_it_canno
     });
     app.update();
     let s = stats(&mut app);
-    assert_eq!((&s["strand_draws"], &s["strand_segments"]), (&json!(1), &json!(8)));
+    assert_eq!(
+        (&s["strand_draws"], &s["strand_segments"]),
+        (&json!(1), &json!(8))
+    );
     handle.with(|r| r.share_buffer(shared, None));
     app.update();
     assert_eq!(stats(&mut app)["strand_draws"], 0);
@@ -797,7 +800,14 @@ fn creating_or_destroying_a_debug_batch_uploads_only_what_changed() {
     for n in 0..4 {
         ids.push(spawn_debug_batch(&mut app.world, &v, &[0, 1, 2]));
         let mut d = DebugDraw::default();
-        d.draw_batch(ids[0], glam::Mat4::IDENTITY, [255; 4], DebugCull::None, false, true);
+        d.draw_batch(
+            ids[0],
+            glam::Mat4::IDENTITY,
+            [255; 4],
+            DebugCull::None,
+            false,
+            true,
+        );
         d.write(&mut app.world, &mut sets);
         app.update();
         assert_eq!(uploaded(&mut app), BATCH, "batch {n}");

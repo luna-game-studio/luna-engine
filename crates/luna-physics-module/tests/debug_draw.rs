@@ -1,13 +1,15 @@
-//! `physics.debug_draw`: physics drawn into the renderer's debug overlay.
+//! `physics.debug_draw`: physics drawn into the renderer's debug overlay as line sets.
 
 use luna_app::App;
 use luna_physics_module::{PhysicsDebugDraw, PhysicsModule};
-use luna_renderer::DebugDraw;
+use luna_renderer::{BATCH_DRAWS_BLOB, DebugBatch, LINES_BLOB, LineSet, TRIANGLES_BLOB};
 use serde_json::{Value, json};
 
 fn app() -> App {
     let mut app = App::new();
-    app.world.insert_resource(DebugDraw::default());
+    // The renderer's overlay components, without a renderer.
+    app.world.register::<LineSet>();
+    app.world.register::<DebugBatch>();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule).unwrap();
     for (shape, motion_type, y) in [
@@ -28,14 +30,37 @@ fn debug_draw(app: &mut App, args: Value) -> Value {
     app.invoke("physics.debug_draw", args).unwrap()
 }
 
-/// Runs a frame and returns (lines, batch draws, live batches) the overlay got, then clears the
-/// frame's items as the renderer does after drawing.
+/// What the line sets hold: (lines, batch draws, shadow casters, sets).
+fn overlay(app: &mut App) -> (usize, usize, usize, usize) {
+    let mut sets = vec![];
+    app.world
+        .query::<(luna_ecs::Entity, &LineSet)>()
+        .for_each(&mut app.world, |(e, s)| sets.push((e, *s)));
+    let blob = |app: &mut App, e, name: &str| {
+        let id = app.world.register_blob(name);
+        app.world.blob(e, id).map_or(0, <[u8]>::len)
+    };
+    let (mut lines, mut draws, mut casters) = (0, 0, 0);
+    for &(e, s) in &sets {
+        lines += blob(app, e, LINES_BLOB) / 32;
+        let n = blob(app, e, BATCH_DRAWS_BLOB) / 80;
+        draws += n;
+        if s.cast_shadow {
+            casters += n + blob(app, e, TRIANGLES_BLOB) / 48;
+        }
+    }
+    (lines, draws, casters, sets.len())
+}
+
+/// Runs a frame and returns (lines, batch draws, live batches) the overlay got.
 fn frame(app: &mut App) -> (usize, usize, usize) {
     app.update();
-    let draw = app.world.resource_mut::<DebugDraw>().unwrap();
-    let counts = (draw.lines(), draw.batch_draws(), draw.batch_count());
-    draw.clear();
-    counts
+    let mut batches = 0;
+    app.world
+        .query::<&DebugBatch>()
+        .for_each(&mut app.world, |_| batches += 1);
+    let (lines, draws, ..) = overlay(app);
+    (lines, draws, batches)
 }
 
 #[test]
@@ -43,7 +68,7 @@ fn nothing_is_drawn_until_debug_drawing_is_enabled() {
     let mut app = app();
     assert_eq!(debug_draw(&mut app, json!({}))["enabled"], false);
     assert_eq!(frame(&mut app), (0, 0, 0));
-    assert!(app.world.resource::<DebugDraw>().unwrap().is_empty());
+    assert_eq!(overlay(&mut app).3, 0);
 }
 
 #[test]
@@ -65,17 +90,29 @@ fn body_shapes_cast_shadows_onto_the_scene() {
     let mut app = app();
     debug_draw(&mut app, json!({"enabled": true}));
     app.update();
-    let draw = app.world.resource::<DebugDraw>().unwrap();
-    assert_eq!((draw.batch_draws(), draw.shadow_casters()), (2, 2));
+    let (_, draws, casters, _) = overlay(&mut app);
+    assert_eq!((draws, casters), (2, 2));
 }
 
 #[test]
-fn turning_debug_drawing_off_releases_its_overlay_batches() {
+fn turning_debug_drawing_off_despawns_its_line_sets_and_batches() {
     let mut app = app();
     debug_draw(&mut app, json!({"enabled": true}));
     assert!(frame(&mut app).2 > 0);
+    assert!(overlay(&mut app).3 > 0);
     debug_draw(&mut app, json!({"enabled": false}));
     assert_eq!(frame(&mut app), (0, 0, 0));
+    assert_eq!(overlay(&mut app).3, 0);
+}
+
+#[test]
+fn without_the_renderers_components_nothing_is_drawn() {
+    let mut app = App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(PhysicsModule).unwrap();
+    debug_draw(&mut app, json!({"enabled": true}));
+    app.update();
+    assert!(app.world.component_id::<LineSet>().is_none());
 }
 
 #[test]
@@ -221,23 +258,18 @@ fn skeletons_draw_the_pose_of_every_ragdoll() {
 }
 
 #[test]
-fn without_a_consumer_clearing_the_overlay_its_items_stop_growing() {
+fn each_frame_replaces_the_last_frames_line_sets() {
     let mut app = app();
     debug_draw(
         &mut app,
         json!({"enabled": true, "bounding_boxes": true, "constraints": false}),
     );
-    app.update();
-    let draw = app.world.resource::<DebugDraw>().unwrap();
-    let one_frame = (draw.lines(), draw.batch_draws());
+    let one_frame = frame(&mut app);
     assert!(one_frame.0 > 0 && one_frame.1 > 0);
-    // Nothing clears the overlay, as with the renderer module disabled.
+    let sets = overlay(&mut app).3;
     for _ in 0..10 {
         app.update();
     }
-    let draw = app.world.resource::<DebugDraw>().unwrap();
-    assert_eq!((draw.lines(), draw.batch_draws()), one_frame);
-    // Once something clears it again, drawing resumes.
-    frame(&mut app);
-    assert_eq!(frame(&mut app).0, one_frame.0);
+    assert_eq!(frame(&mut app), one_frame);
+    assert_eq!(overlay(&mut app).3, sets);
 }

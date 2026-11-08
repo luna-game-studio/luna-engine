@@ -167,7 +167,9 @@ impl DynamicGpu {
         material: impl Fn(Option<Entity>) -> u32,
     ) -> Result<DynamicFrame> {
         let draws = packed.draws.iter();
-        let draws = draws.map(|&(first, count, m)| [first, count, material(m)]).collect();
+        let draws = draws
+            .map(|&(first, count, m)| [first, count, material(m)])
+            .collect();
         self.vertices.write(device, &packed.vertices)?;
         self.indices
             .write(device, bytemuck::cast_slice(&packed.indices))?;

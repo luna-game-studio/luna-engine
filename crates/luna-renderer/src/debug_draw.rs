@@ -878,7 +878,9 @@ impl DebugGpu {
             // Everything again: the kept batches are unchanged in the World.
             let mut kept: Vec<Entity> = self.placed.drain().map(|(e, _)| e).collect();
             kept.sort_unstable();
-            let kept = kept.into_iter().filter_map(|e| Some((e, load_batch(world, b, e)?)));
+            let kept = kept
+                .into_iter()
+                .filter_map(|e| Some((e, load_batch(world, b, e)?)));
             new = kept.chain(new).collect();
             self.dead = (0, 0);
             (0, 0)
@@ -1201,9 +1203,15 @@ mod tests {
         assert_eq!(back.lines, d.lines);
         assert_eq!(back.triangles, d.triangles);
         let t = &back.texts[0];
-        assert_eq!((t.text.as_str(), t.position, t.height), ("hi?", Vec3::new(1.0, 2.0, 3.0), 0.5));
+        assert_eq!(
+            (t.text.as_str(), t.position, t.height),
+            ("hi?", Vec3::new(1.0, 2.0, 3.0), 0.5)
+        );
         let b = back.draws[0];
-        assert_eq!((b.batch, b.world_from_local, b.cull), (batch, m, DebugCull::Front));
+        assert_eq!(
+            (b.batch, b.world_from_local, b.cull),
+            (batch, m, DebugCull::Front)
+        );
         assert!(b.wireframe && b.depth_test && !b.cast_shadow);
         // Writing less reuses the first set and despawns the others.
         let mut fewer = DebugDraw::default();
