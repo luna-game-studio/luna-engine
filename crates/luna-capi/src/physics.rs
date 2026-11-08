@@ -189,7 +189,8 @@ fn vec3(p: *const f32, what: &str) -> Res<Vec3A> {
     }))
 }
 
-/// Adds and enables the `luna.physics` module; enables it again if it was disabled.
+/// Adds and enables the `luna.physics` module (and `luna.scene`, which it uses, when the App
+/// lacks it); enables it again if it was disabled.
 ///
 /// # Safety
 /// `app` must be a live App.
@@ -199,6 +200,9 @@ pub unsafe extern "C" fn luna_physics_add_module(app: *mut LunaApp) -> LunaStatu
         let app = self::app(app)?;
         if app.module(luna_physics_module::PHYSICS).is_some() {
             return Ok(app.enable_module(luna_physics_module::PHYSICS)?);
+        }
+        if app.module(luna_scene::SCENE).is_none() {
+            app.add_module(luna_scene::SceneModule)?;
         }
         Ok(app.add_module(PhysicsModule)?)
     })

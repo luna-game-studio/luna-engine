@@ -15,6 +15,7 @@ fn invoke(app: &mut App, id: &str, args: Value) -> Value {
 /// A floor, a jointed pair of boxes, both kinds of character and a car, run for a while.
 fn scene() -> App {
     let mut app = App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule).unwrap();
     invoke(
         &mut app,

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 fn app() -> App {
     let mut app = App::new();
     app.world.insert_resource(DebugDraw::default());
+    app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule).unwrap();
     for (shape, motion_type, y) in [
         (

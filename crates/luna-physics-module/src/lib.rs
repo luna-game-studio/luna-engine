@@ -19,6 +19,7 @@
 
 mod args;
 mod caps;
+pub mod codec;
 pub mod character;
 mod character_caps;
 mod debug_draw;
@@ -1972,7 +1973,9 @@ pub struct PhysicsModule;
 
 impl Module for PhysicsModule {
     fn manifest(&self) -> ModuleManifest {
-        let m = ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"));
+        let m = ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"))
+            .provides_api(codec::CODEC, 0)
+            .uses_api(luna_scene::codec_api::NAME, 0);
         LABELS.into_iter().fold(m, |m, l| m.provides_label(l))
     }
 
@@ -2042,6 +2045,7 @@ impl Module for PhysicsModule {
             ..SystemDesc::new("luna.physics.debug_draw", Stage::PostUpdate)
         };
         ctx.system(debug, debug_draw::debug_draw)?;
+        codec::provide(ctx)?;
         caps::register(ctx)?;
         joint_caps::register(ctx)?;
         character_caps::register(ctx)?;

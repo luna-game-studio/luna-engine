@@ -1187,11 +1187,14 @@ fn sorted(mut v: Vec<Entity>) -> Vec<Entity> {
 /// were synced; looks at no joint when nothing changed.
 pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
     let sync = &mut physics.objects.joint_sync;
-    let cursors = match &mut sync.cursors {
-        Some(c) => c,
-        None => sync.cursors.insert(track(world)),
+    let logged = match &mut sync.cursors {
+        Some(c) => read_logs(world, c),
+        None => {
+            sync.cursors = Some(track(world));
+            None
+        }
     };
-    let (mut dirty, paths) = match read_logs(world, cursors) {
+    let (mut dirty, paths) = match logged {
         Some(found) => found,
         None => {
             let mut all: Vec<Entity> = physics.objects.joints.keys().copied().collect();
