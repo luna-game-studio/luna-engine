@@ -37,7 +37,7 @@ impl luna_platform::PlatformApp for Runner {
 
     fn frame(&mut self, platform: &mut luna_platform::Platform) {
         let frame = PlatformFrame {
-            input: Some(platform.input().clone()),
+            events: std::mem::take(&mut platform.input_mut().events),
             time: *platform.time(),
         };
         if !step(&mut self.app, frame) {

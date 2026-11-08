@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use glam::Mat4;
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Entity, QueryState, Stage, SystemDesc, World, component};
+use luna_ecs::{CORE, Entity, FixedTime, QueryState, Stage, SystemDesc, World, component};
 use luna_physics::debug::DebugRenderer;
 use luna_physics::math::{Quat, Vec3, to_rvec3, unit_sphere};
 use luna_physics::shape::{ConvexHullShapeSettings, ShapeSettings};
@@ -19,7 +19,6 @@ use luna_physics_hair::{
     Gradient, Hair, HairDrawSettings, HairSettings, HairShaders, HairStateRead, Material, SStrand,
     SVertex,
 };
-use luna_platform::Time;
 use luna_renderer::{RENDERER, RenderStrands, Renderer, RendererHandle, StrandDraw};
 use luna_rhi::{BackendKind, BufferDesc, BufferHandle, BufferUsage, Device, PendingRead};
 use luna_scene::Transform;
@@ -36,6 +35,8 @@ const HAIR_WIDTH: f32 = 0.003;
 
 /// The module name.
 pub const PHYSICS_HAIR: &str = "luna.physics_hair";
+/// Label (and name) of the groom simulation system in the `Fixed` stage.
+pub const STEP: &str = "luna.physics_hair.step";
 
 component! {
     /// A groom on its entity: `strands` strands of `segments` rods, `length` long, rooted on the
@@ -544,7 +545,8 @@ fn restore_saved(world: &mut World, saved: BTreeMap<Entity, Arc<SavedGroom>>) {
     }
 }
 
-/// Steps every groom on the renderer's device after the physics step and collects read backs.
+/// Steps every groom on the renderer's device after physics' sync-out, once per fixed step,
+/// and collects read backs.
 fn update(world: &mut World, hair_entities: &mut QueryState<(Entity, &PhysicsHair)>) {
     let Some(mut hairs) = world.remove_resource::<PhysicsHairs>() else {
         return;
@@ -614,8 +616,9 @@ fn run(
         return;
     };
     let dt = world
-        .resource::<Time>()
-        .map_or(1.0 / 60.0, |t| t.delta_secs().min(0.1));
+        .find_singleton(CORE)
+        .and_then(|c| world.get::<FixedTime>(c))
+        .map_or(FixedTime::default().dt, |f| f.dt) as f32;
     let shaders = hairs.shaders.as_ref().unwrap();
     device.poll();
     for (&e, g) in &mut hairs.grooms {
@@ -730,6 +733,7 @@ impl Module for PhysicsHairModule {
         ModuleManifest::new(PHYSICS_HAIR, env!("CARGO_PKG_VERSION"))
             .requires(PHYSICS, "*")
             .requires(RENDERER, "*")
+            .provides_label(STEP)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -747,7 +751,9 @@ impl Module for PhysicsHairModule {
         });
         let desc = SystemDesc {
             exclusive: true,
-            ..SystemDesc::new("luna.physics_hair.update", Stage::Update)
+            labels: vec![STEP.into()],
+            after: vec!["luna.physics.sync_out".into()],
+            ..SystemDesc::new(STEP, Stage::Fixed)
         };
         ctx.system(desc, update)?;
         crate::hair_caps::register(ctx)

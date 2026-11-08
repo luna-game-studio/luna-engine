@@ -110,7 +110,12 @@ fn measure(n: u32, asleep: bool) -> (f64, f64, f64) {
     let (mut sin, mut step, mut sout) = (Vec::new(), Vec::new(), Vec::new());
     for frame in 0..FRAMES + 3 {
         let t_in = ms(|| sync_in(world));
-        let t_step = ms(|| world.resource_mut::<Physics>().unwrap().run_steps(1));
+        let t_step = ms(|| {
+            world
+                .resource_mut::<Physics>()
+                .unwrap()
+                .run_step(1.0 / 60.0, 1)
+        });
         let t_out = ms(|| sync_out(world));
         if frame >= 3 {
             sin.push(t_in);
