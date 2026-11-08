@@ -142,6 +142,107 @@ fn an_agent_builds_a_tree_reads_its_rects_and_edits_placement() {
 }
 
 #[test]
+fn an_agent_reads_the_event_log_and_pages_through_it() {
+    let mut app = app();
+    let b = invoke(
+        &mut app,
+        "ui.spawn",
+        json!({"kind": "vbox", "props": {"UiPlace": {"offsets": [0.0, 0.0, 100.0, 100.0]}}}),
+    )["entity"]
+        .clone();
+    let c = invoke(
+        &mut app,
+        "ui.spawn",
+        json!({"kind": "control", "parent": b, "props": {"UiPlace": {"min_size": [10.0, 20.0]}}}),
+    )["entity"]
+        .clone();
+    app.update();
+
+    let got = invoke(
+        &mut app,
+        "ui.events",
+        json!({"kinds": ["minimum_size_changed"]}),
+    );
+    let evs = got["events"].as_array().unwrap();
+    let sources: Vec<&Value> = evs.iter().map(|e| &e["source"]).collect();
+    assert_eq!(sources, [&b, &c]);
+    assert_eq!(evs[0]["kind"], "minimum_size_changed");
+    assert_eq!(evs[0]["cause"], "api");
+    assert_eq!(got["missed"], 0);
+
+    let resized = invoke(
+        &mut app,
+        "ui.events",
+        json!({"kinds": ["resized"], "source": c}),
+    );
+    assert_eq!(resized["events"][0]["f"], json!([100.0, 20.0, 0.0, 0.0]));
+
+    let first = invoke(&mut app, "ui.events", json!({"limit": 1}));
+    assert_eq!(first["events"].as_array().unwrap().len(), 1);
+    let rest = invoke(&mut app, "ui.events", json!({"since": first["next"]}));
+    let all = invoke(&mut app, "ui.events", json!({}));
+    assert_eq!(
+        rest["events"].as_array().unwrap().len() + 1,
+        all["events"].as_array().unwrap().len()
+    );
+    let after = invoke(&mut app, "ui.events", json!({"since": all["next"]}));
+    assert_eq!(after["events"], json!([]));
+    assert_eq!(after["next"], all["next"]);
+}
+
+#[test]
+fn an_agent_asks_why_a_node_has_its_rect() {
+    let mut app = app();
+    set_screen_size(&mut app.world, [800.0, 600.0], 1.0);
+    let b = invoke(
+        &mut app,
+        "ui.spawn",
+        json!({"kind": "hbox", "props": {"UiPlace": {"offsets": [10.0, 0.0, 110.0, 50.0]}}}),
+    )["entity"]
+        .clone();
+    let c = invoke(
+        &mut app,
+        "ui.spawn",
+        json!({"kind": "control", "parent": b, "props": {"UiPlace": {"min_size": [30.0, 0.0], "size_flags": [1, 4]}}}),
+    )["entity"]
+        .clone();
+    app.update();
+
+    let why = invoke(&mut app, "ui.layout.explain", json!({"entity": c}));
+    assert_eq!(why["placed_by"], "box");
+    assert_eq!(
+        why["slot"],
+        json!({"position": [0.0, 0.0], "size": [30.0, 50.0]})
+    );
+    assert_eq!(
+        why["rect"],
+        json!({"position": [0.0, 25.0], "size": [30.0, 0.0]})
+    );
+    assert_eq!(why["measure"]["min"], json!([30.0, 0.0]));
+    assert!(why["rounding"].as_str().unwrap().contains("ceil"));
+
+    let why = invoke(&mut app, "ui.layout.explain", json!({"entity": b}));
+    assert_eq!(why["placed_by"], "anchors");
+    assert_eq!(why["arranger"]["box"]["vertical"], false);
+    assert_eq!(why["measure"]["content_min"], json!([30.0, 0.0]));
+    assert_eq!(why["place"]["offsets"], json!([10.0, 0.0, 110.0, 50.0]));
+}
+
+#[test]
+fn ui_stats_counts_the_nodes_the_last_layout_visited() {
+    let mut app = app();
+    invoke(&mut app, "ui.spawn", json!({"kind": "vbox"}));
+    app.update();
+    let s = invoke(&mut app, "ui.stats", json!({}));
+    assert_eq!(s["layout"]["nodes"], 2);
+    assert_eq!(s["layout"]["arranged"], 2);
+    app.update();
+    let s = invoke(&mut app, "ui.stats", json!({}));
+    assert_eq!(s["layout"]["measured"], 0);
+    assert_eq!(s["layout"]["arranged"], 0);
+}
+
+#[test]
 fn ui_set_refuses_outputs_and_tree_links() {
     let mut app = app();
     let e = invoke(&mut app, "ui.spawn", json!({"kind": "control"}))["entity"].clone();

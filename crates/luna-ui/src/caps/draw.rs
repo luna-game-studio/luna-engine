@@ -1,6 +1,7 @@
-//! `ui.screenshot` and `ui.stats`.
+//! `ui.screenshot` and the `draw` group of `ui.stats`.
 
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
+use luna_ecs::World;
 use luna_renderer::{RenderUi, Renderer};
 use serde_json::{Value, json};
 
@@ -70,30 +71,24 @@ fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
     }))
 }
 
-fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
-    let d = app
-        .world
-        .resource::<UiDrawStats>()
-        .copied()
-        .unwrap_or_default();
-    let upload = app
-        .world
+/// The `draw` group of `ui.stats`.
+pub(super) fn stats(world: &World) -> Value {
+    let d = world.resource::<UiDrawStats>().copied().unwrap_or_default();
+    let upload = world
         .resource::<RenderUi>()
         .map(|ui| ui.stats)
         .unwrap_or_default();
-    Ok(json!({
-        "draw": {
-            "renderer": app.world.resource::<Renderer>().is_some(),
-            "painted_nodes": d.painted_nodes,
-            "drawn_nodes": d.drawn_nodes,
-            "primitives": d.primitives,
-            "batches": d.batches,
-            "draws": upload.draws,
-            "uploaded_bytes": upload.uploaded_bytes,
-            "atlas_pages": d.atlas_pages,
-            "loose_textures": d.loose_textures,
-        }
-    }))
+    json!({
+        "renderer": world.resource::<Renderer>().is_some(),
+        "painted_nodes": d.painted_nodes,
+        "drawn_nodes": d.drawn_nodes,
+        "primitives": d.primitives,
+        "batches": d.batches,
+        "draws": upload.draws,
+        "uploaded_bytes": upload.uploaded_bytes,
+        "atlas_pages": d.atlas_pages,
+        "loose_textures": d.loose_textures,
+    })
 }
 
 pub(super) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -117,25 +112,5 @@ pub(super) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         screenshot,
-    )?;
-    ctx.capability(
-        CapabilityDesc {
-            idempotent: true,
-            examples: vec![Example::new(
-                json!({}),
-                "drawing counters of the last frame",
-            )],
-            ..desc(
-                "ui.stats",
-                Effects::ReadOnly,
-                "UI stats",
-                "Counters of the last frame's UI work: painted nodes, primitives, batches, \
-                 draws, uploaded bytes, atlas pages.",
-                "`draw.painted_nodes` counts nodes whose drawing was rebuilt; an unchanged \
-                 frame paints and uploads nothing. `draw.draws` is one per batch whatever the \
-                 node count. Everything is 0 while no renderer runs.",
-            )
-        },
-        stats,
     )
 }

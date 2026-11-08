@@ -7,6 +7,7 @@ use std::sync::Arc;
 use fontique::Blob;
 
 use crate::bmfont::{self, BitmapFont};
+use crate::raster::Hinting;
 use skrifa::raw::{FileRef, FontRef, TableProvider};
 use skrifa::{MetadataProvider, string::StringId};
 
@@ -74,6 +75,12 @@ pub struct FontSettings {
     pub spacing: Spacing,
     /// Baseline shift as a fraction of ascent + descent, positive moves glyphs down.
     pub baseline_offset: f32,
+    /// Grid fitting of rasterized outlines.
+    pub hinting: Hinting,
+    /// Size in pixels at which MSDF glyphs are generated.
+    pub msdf_size: u32,
+    /// Distance range in pixels encoded by MSDF glyphs.
+    pub msdf_pixel_range: u32,
 }
 
 impl Default for FontSettings {
@@ -85,6 +92,9 @@ impl Default for FontSettings {
             transform: [1.0, 0.0, 0.0, 1.0],
             spacing: Spacing::default(),
             baseline_offset: 0.0,
+            hinting: Hinting::Light,
+            msdf_size: 48,
+            msdf_pixel_range: 16,
         }
     }
 }

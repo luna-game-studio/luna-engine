@@ -25,6 +25,11 @@ pub const DIR_LOCALE: u8 = 1;
 pub const DIR_LTR: u8 = 2;
 pub const DIR_RTL: u8 = 3;
 
+/// `UiMouse::filter` values.
+pub const MOUSE_STOP: u8 = 0;
+pub const MOUSE_PASS: u8 = 1;
+pub const MOUSE_IGNORE: u8 = 2;
+
 /// `UiRoot::kind` values.
 pub const ROOT_SCREEN: u8 = 0;
 pub const ROOT_WINDOW: u8 = 1;

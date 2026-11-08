@@ -1,0 +1,127 @@
+//! `ui.layout.explain` and `ui.stats`.
+
+use luna_app::reflect;
+use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
+use luna_ecs::{Component, Entity};
+use serde_json::{Value, json};
+
+use super::{ROOT, desc, entity_schema, node_at};
+use crate::layout::arrangers::Arranger;
+use crate::*;
+
+fn reflected<T: Component>(v: &T) -> Value {
+    // SAFETY: a component is plain data of exactly its descriptor's size.
+    let bytes = unsafe { std::slice::from_raw_parts(v as *const T as *const u8, size_of::<T>()) };
+    reflect::read(&T::descriptor(), bytes).unwrap()
+}
+
+fn rect_json(r: &UiRect) -> Value {
+    json!({"position": r.position, "size": r.size})
+}
+
+fn arranger_json(a: &Arranger) -> Value {
+    match a {
+        Arranger::Box(b) => json!({"box": reflected(b)}),
+        Arranger::Center(c) => json!({"center": reflected(c)}),
+    }
+}
+
+fn explain(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let e = node_at(app, &args, "entity")?;
+    let w = &app.world;
+    let place = w.get::<UiPlace>(e).copied().unwrap_or_default();
+    let m = w.get::<UiMeasure>(e).copied().unwrap_or_default();
+    let rect = w.get::<UiRect>(e).copied().unwrap_or_default();
+    let parent = tree::parent(w, e);
+    let top = w
+        .get::<UiNode>(e)
+        .is_some_and(|n| n.flags & NODE_TOP_LEVEL != 0);
+    let (placed_by, slot, rounding) = match layout::slot_of(w, e) {
+        Some((a, slot)) => (a.name(), Some(rect_json(&slot)), a.rounding()),
+        None if parent.is_none() => ("root", None, "the root's logical size"),
+        None => (
+            "anchors",
+            None,
+            "edges are offset + anchor × parent size, unrounded; below the minimum (then above \
+             the maximum) the grow direction decides which edges move; mirrored under RTL",
+        ),
+    };
+    Ok(json!({
+        "entity": e.to_bits(),
+        "parent": parent.map(Entity::to_bits),
+        "placed_by": placed_by,
+        "top_level": top,
+        "place": reflected(&place),
+        "measure": {
+            "content_min": layout::content_min(w, e),
+            "min": m.min,
+            "desired": m.desired,
+            "max": m.max,
+        },
+        "arranger": Arranger::of(w, e).as_ref().map(arranger_json),
+        "slot": slot,
+        "rect": rect_json(&rect),
+        "rounding": rounding,
+    }))
+}
+
+fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
+    let s = app
+        .world
+        .resource::<UiLayoutStats>()
+        .copied()
+        .unwrap_or_default();
+    Ok(json!({"layout": {
+        "nodes": s.nodes,
+        "measured": s.measured,
+        "arranged": s.arranged,
+        "rounds": s.rounds,
+        "rounds_overflow": s.rounds_overflow,
+        "measure_ms": s.measure_ms,
+        "arrange_ms": s.arrange_ms,
+    }, "draw": super::draw::stats(&app.world)}))
+}
+
+pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+    ctx.capability(
+        CapabilityDesc {
+            idempotent: true,
+            input_schema: json!({"type": "object", "required": ["entity"], "properties": {
+                "entity": entity_schema("UI node."),
+            }}),
+            examples: vec![Example::new(json!({"entity": ROOT}), "the screen root")],
+            ..desc(
+                "ui.layout.explain",
+                Effects::ReadOnly,
+                "Explain UI layout",
+                "Explains why a UI node has its rect: placement, measure, arranger slot and rounding.",
+                "`placed_by` is `root`, `anchors` or the parent's arranger (`box`, `center`), \
+                 whose `slot` the node was fitted into. `measure` holds the content minimum, the \
+                 combined minimum, desired and maximum sizes; `arranger` is the node's own \
+                 (Godot: Container sorting, `fit_child_in_rect`, combined minimum size).",
+            )
+        },
+        explain,
+    )?;
+    ctx.capability(
+        CapabilityDesc {
+            idempotent: true,
+            input_schema: json!({"type": "object", "properties": {}}),
+            examples: vec![Example::new(json!({}), "counters of the last frame")],
+            ..desc(
+                "ui.stats",
+                Effects::ReadOnly,
+                "UI stats",
+                "Reports how much UI work the last frame did: nodes measured, arranged and \
+                 painted, primitives, batches, draws, uploaded bytes, time.",
+                "`layout.nodes` counts nodes under roots; `measured` and `arranged` are the nodes \
+                 the last layout visited (0 when nothing changed); `rounds` above 1 means heights \
+                 followed widths; `rounds_overflow` counts frames that left such work for the \
+                 next frame. `draw.painted_nodes` counts nodes whose drawing was rebuilt (an \
+                 unchanged frame paints and uploads nothing); `draw.draws` is one per batch \
+                 whatever the node count; draw counters are 0 while no renderer runs.",
+            )
+        },
+        stats,
+    )
+}
