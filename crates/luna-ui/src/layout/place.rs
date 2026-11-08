@@ -317,14 +317,13 @@ pub fn set_offsets_preset(
     let m = margin as f32;
     let k = preset.anchors();
     edit(world, e, |p| {
-        for side in 0..4 {
+        for (side, k) in k.into_iter().enumerate() {
             let (range, size) = if side % 2 == 0 {
                 (x, n[0])
             } else {
                 (ps[1], n[1])
             };
-            let a = p.anchors[side];
-            let shift = match (side < 2, k[side]) {
+            let shift = match (side < 2, k) {
                 (true, 0.0) => m,
                 (true, 0.5) => -size / 2.0,
                 (true, _) => -size - m,
@@ -332,7 +331,7 @@ pub fn set_offsets_preset(
                 (false, 0.5) => size / 2.0,
                 (false, _) => -m,
             };
-            p.offsets[side] = range * (k[side] - a) + shift;
+            p.offsets[side] = range * (k - p.anchors[side]) + shift;
         }
     });
     Ok(())

@@ -51,6 +51,7 @@ pub const STATE_DRAG_OVER: u32 = 32;
 
 component! {
     /// Tree links of a UI node; edit them through `luna_ui::tree` or the request components.
+    #[derive(Default)]
     pub struct UiNode {
         pub parent: Option<Entity>,
         pub first_child: Option<Entity>,
@@ -140,6 +141,7 @@ component! {
 
 component! {
     /// Mouse filter (0 stop, 1 pass, 2 ignore) and cursor shape.
+    #[derive(Default)]
     pub struct UiMouse {
         pub filter: u8,
         pub force_pass_scroll: bool,
@@ -150,6 +152,7 @@ component! {
 
 component! {
     /// Focus mode (0 none, 1 click, 2 all, 3 accessibility) and focus neighbours.
+    #[derive(Default)]
     pub struct UiFocus {
         pub next: Option<Entity>,
         pub prev: Option<Entity>,
@@ -162,6 +165,7 @@ component! {
 
 component! {
     /// Theme type and variation (interned names) and the node's own theme.
+    #[derive(Default)]
     pub struct UiStyle { pub theme: Option<Entity>, pub type_name: u32, pub variation: u32 }
 }
 
@@ -172,6 +176,7 @@ component! {
 
 component! {
     /// Accessibility overrides; 0 role is the kind's default.
+    #[derive(Default)]
     pub struct UiA11y { pub role: u32, pub live: u8 }
 }
 
@@ -182,6 +187,7 @@ component! {
 
 component! {
     /// Written by `luna.ui`: the rect in the parent's space (before the node's transform).
+    #[derive(Default)]
     pub struct UiRect { pub position: [f32; 2], pub size: [f32; 2] }
 }
 
@@ -241,19 +247,6 @@ component! {
 }
 
 pub const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-
-impl Default for UiNode {
-    fn default() -> Self {
-        UiNode {
-            parent: None,
-            first_child: None,
-            last_child: None,
-            next_sibling: None,
-            prev_sibling: None,
-            flags: 0,
-        }
-    }
-}
 
 impl Default for UiPlace {
     fn default() -> Self {
@@ -321,61 +314,12 @@ impl Default for UiModulate {
     }
 }
 
-impl Default for UiMouse {
-    fn default() -> Self {
-        UiMouse {
-            filter: 0,
-            force_pass_scroll: false,
-            behavior_recursive: 0,
-            cursor: 0,
-        }
-    }
-}
-
-impl Default for UiFocus {
-    fn default() -> Self {
-        UiFocus {
-            next: None,
-            prev: None,
-            neighbors: [None; 4],
-            shortcut_context: None,
-            mode: 0,
-            behavior_recursive: 0,
-        }
-    }
-}
-
-impl Default for UiStyle {
-    fn default() -> Self {
-        UiStyle {
-            theme: None,
-            type_name: 0,
-            variation: 0,
-        }
-    }
-}
-
-impl Default for UiA11y {
-    fn default() -> Self {
-        UiA11y { role: 0, live: 0 }
-    }
-}
-
 impl Default for UiMeasure {
     fn default() -> Self {
         UiMeasure {
             min: [0.0; 2],
             desired: [0.0; 2],
             max: [-1.0; 2],
-        }
-    }
-}
-
-impl Default for UiRect {
-    fn default() -> Self {
-        UiRect {
-            position: [0.0; 2],
-            size: [0.0; 2],
         }
     }
 }
