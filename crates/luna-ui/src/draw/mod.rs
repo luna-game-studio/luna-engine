@@ -436,8 +436,13 @@ impl Draw {
             .get::<UiNode>(e)
             .and_then(|_| world.blob(e, self.draw))
             .unwrap_or(&[]);
-        // A panel's box draws before the node's own drawing.
-        let bytes = [layout::arrangers::panel::drawing(world, e), blob.to_vec()].concat();
+        // A panel's or label's box draws first, then the label's text, then the node's own
+        // drawing.
+        let behind = [
+            layout::arrangers::panel::drawing(world, e),
+            crate::widgets::label::drawing(world, e),
+        ]
+        .concat();
         let ids = &mut self.textures;
         let text = self.glyphs.paint(world, e, &mut || ids.id(), ui);
         let pixels = self.pixels;
@@ -448,9 +453,11 @@ impl Draw {
             }
             textures.get(t)
         };
-        let mut painted = paint::paint(&bytes, world, &mut place);
-        // A node's own content draws before its custom drawing.
-        painted.prims.splice(0..0, text);
+        let boxes = paint::paint(&behind, world, &mut place);
+        let mut painted = paint::paint(blob, world, &mut place);
+        // Boxes set no transforms, so their primitives keep the node's own entry.
+        painted.prims.splice(0..0, boxes.prims.into_iter().chain(text));
+        painted.textures.extend(boxes.textures);
         let old = self.runs.get(&e).map(|r| (r.prim_cap, r.xform_cap));
         let n = painted.prims.len() as u32;
         let x = painted.customs.len() as u32 + 1;

@@ -142,7 +142,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
     let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
     added.get(&kind).copied().or_else(|| {
         world.get::<text::UiLabel>(e).map(|_| MeasureFn {
-            min: text::measure_label,
+            min: crate::widgets::label::measure,
             height_for_width: true,
         })
     })
@@ -278,6 +278,7 @@ impl Cache {
             track::<UiSettings>(world, Source::Everything),
             track::<text::UiLabel>(world, Source::Kind),
             track_blob(world, text::TEXT_BLOB, Source::Kind),
+            track_blob(world, text::TAB_STOPS_BLOB, Source::Kind),
             // Fonts and translations reach any text node; unchanged paragraphs stay shaped.
             track::<text::UiLabelSettings>(world, Source::Everything),
             track::<text::UiFont>(world, Source::Everything),
@@ -707,9 +708,12 @@ fn measure(world: &World, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure) 
     let old = measure_of(world, e);
     let mut content = [0.0f32; 2];
     let mut desired = [0.0f32; 2];
+    let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
     if let Some(f) = measure_fn(world, e, added) {
-        let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
         content = (f.min)(world, e, width);
+    }
+    if let Some(d) = crate::widgets::label::desired(world, e, width) {
+        desired = d;
     }
     if let Some(a) = Arranger::of(world, e) {
         let kids: Vec<_> = arranged(world, e).iter().map(|&k| kid(world, k)).collect();
@@ -769,7 +773,9 @@ fn arrange(
             None => {
                 let m = measure_of(world, e);
                 let size = world.get::<UiRect>(base).map_or([0.0; 2], |r| r.size);
-                place::place(&p, m.min, m.max, size, rtl)
+                // A placed node grows to its desired size, as Godot's grow to desired size.
+                let min = std::array::from_fn(|i| m.min[i].max(m.desired[i]));
+                place::place(&p, min, m.max, size, rtl)
             }
         };
         let base_xform = world.get::<UiGlobal>(base).map_or(IDENTITY, |g| g.xform);

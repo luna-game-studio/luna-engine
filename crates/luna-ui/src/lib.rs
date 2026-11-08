@@ -22,6 +22,7 @@ pub mod style;
 pub mod testing;
 pub mod text;
 pub mod tree;
+mod widgets;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
