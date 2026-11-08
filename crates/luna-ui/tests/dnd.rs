@@ -450,3 +450,162 @@ fn the_preview_follows_the_pointer_above_every_root_and_is_never_hit() {
     assert_eq!(tree::parent(s.ui.world(), preview), None, "hidden after the drop");
     assert!(s.ui.world().contains(preview), "kept for the next drag");
 }
+
+/// The scene plus a second screen root on a higher layer holding a source of `item` at
+/// (210, 60, 10 × 10) and a target of `item` at (230, 80, 20 × 20) (Godot's drags between
+/// viewports).
+struct TwoRoots {
+    s: Scene,
+    other_source: Entity,
+    other_target: Entity,
+}
+
+const ON_OTHER_SOURCE: [f32; 2] = [215.0, 65.0];
+const ON_OTHER_TARGET: [f32; 2] = [235.0, 85.0];
+
+fn two_roots() -> TwoRoots {
+    let mut s = scene();
+    let item = s.item;
+    let other = spawn_root(s.ui.world(), ROOT_SCREEN, [1920.0, 1080.0]);
+    s.ui.get_mut::<UiRoot>(other).layer = 1;
+    let other_source = add(&mut s.ui, other, [210.0, 60.0], [10.0, 10.0]);
+    source(&mut s.ui, other_source, item, b"Drag Data");
+    let other_target = add(&mut s.ui, other, [230.0, 80.0], [20.0, 20.0]);
+    target(&mut s.ui, other_target, item, [0.0; 4]);
+    s.ui.step();
+    s.ui.events();
+    TwoRoots {
+        s,
+        other_source,
+        other_target,
+    }
+}
+
+#[test]
+fn a_drag_drops_on_a_target_in_another_root() {
+    let mut t = two_roots();
+    let (a, target) = (t.s.a, t.other_target);
+    let s = &mut t.s;
+    s.press(ON_A);
+    s.ui.mouse_motion(plus(ON_A, MIN_GRAB, 0.0));
+    assert!(s.dragging());
+    assert_eq!(s.take("drag_begin").len(), 1, "every root sees the drag begin");
+    s.ui.mouse_motion(ON_OTHER_TARGET);
+    assert_eq!(s.cursor(), CAN_DROP);
+    s.release(ON_OTHER_TARGET);
+    assert!(s.successful());
+    assert_eq!(
+        s.take("dropped"),
+        [(target, Some(a), 0, "Drag Data".to_string())]
+    );
+}
+
+#[test]
+fn a_drag_from_another_root_drops_on_a_target_in_the_main_one() {
+    let mut t = two_roots();
+    let (from, d) = (t.other_source, t.s.d);
+    let s = &mut t.s;
+    s.press(ON_OTHER_SOURCE);
+    s.ui.mouse_motion(plus(ON_OTHER_SOURCE, MIN_GRAB, 0.0));
+    assert!(s.dragging());
+    s.ui.mouse_motion(ON_D);
+    assert_eq!(s.cursor(), CAN_DROP);
+    s.ui.events();
+    s.release(ON_D);
+    assert!(s.successful());
+    assert_eq!(s.take("drag_end"), [(from, None, 1, String::new())]);
+}
+
+#[test]
+fn a_target_sees_the_payload_pass_over_it_where_it_does_not_take_it() {
+    let mut s = scene();
+    let (a, d) = (s.a, s.d);
+    s.start_drag(ON_A);
+    s.ui.events();
+    s.ui.mouse_motion(plus(ON_D, 20.0, 0.0));
+    let over: Vec<_> = s
+        .ui
+        .events()
+        .into_iter()
+        .filter(|(ev, _)| s.ui.kind_name(ev.kind) == "drag_over")
+        .map(|(ev, _)| (ev.source, ev.other, ev.f[0], ev.f[1]))
+        .collect();
+    assert_eq!(over, [(Some(d), Some(a), 25.0, 5.0)]);
+    assert_eq!(s.ui.state(d) & STATE_DRAG_OVER, 0, "the right half takes nothing");
+    s.ui.mouse_motion(ON_D);
+    assert_ne!(s.ui.state(d) & STATE_DRAG_OVER, 0);
+    s.release(ON_D);
+    assert_eq!(s.ui.state(d) & STATE_DRAG_OVER, 0);
+}
+
+impl Scene {
+    /// `name` is pressed and released, one frame each.
+    fn tap(&mut self, name: &str) {
+        for pressed in [true, false] {
+            let key = luna_platform::InputEvent::Key(luna_platform::KeyInput {
+                code: luna_platform::parse_key_code(name),
+                key: luna_platform::parse_key(name).unwrap(),
+                text: None,
+                pressed,
+                repeat: false,
+                modifiers: Default::default(),
+            });
+            self.ui.input(vec![key]);
+        }
+    }
+
+    /// Binds the keyboard drag-and-drop action, which has no default key, to F12.
+    fn bind_keyboard_drag(&mut self) {
+        let w = self.ui.world();
+        let action = luna_platform_module::action(w, "ui_accessibility_drag_and_drop").unwrap();
+        let blob = w.register_blob(luna_platform_module::BINDINGS);
+        w.set_blob(action, blob, b"F12".to_vec());
+    }
+
+    fn focus(&mut self, e: Entity) {
+        self.ui.get_mut::<UiFocus>(e).mode = FOCUS_ALL;
+        grab_focus(self.ui.world(), e).unwrap();
+    }
+}
+
+#[test]
+fn escape_cancels_a_drag() {
+    let mut s = scene();
+    s.start_drag(ON_A);
+    s.ui.mouse_motion(ON_D);
+    s.tap("Escape");
+    assert!(!s.dragging());
+    assert!(!s.successful());
+    s.release(ON_D);
+    assert_eq!(s.take("dropped"), []);
+}
+
+#[test]
+fn the_keyboard_drags_from_the_focused_node_and_drops_on_the_next_one() {
+    let mut s = scene();
+    let (a, d) = (s.a, s.d);
+    s.bind_keyboard_drag();
+    s.focus(a);
+    s.tap("F12");
+    assert!(s.dragging());
+    assert_eq!(s.drag().source, Some(a));
+    s.focus(d);
+    s.ui.events();
+    s.tap("F12");
+    assert!(!s.dragging());
+    assert!(s.successful(), "a keyboard drop takes no point into account");
+    assert_eq!(
+        s.take("dropped"),
+        [(d, Some(a), 0, "Drag Data".to_string())]
+    );
+}
+
+#[test]
+fn the_keyboard_starts_no_drag_from_a_focused_node_without_a_source() {
+    let mut s = scene();
+    let d = s.d;
+    s.bind_keyboard_drag();
+    s.focus(d);
+    s.tap("F12");
+    assert!(!s.dragging());
+}

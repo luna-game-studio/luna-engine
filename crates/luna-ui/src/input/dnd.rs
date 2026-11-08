@@ -9,7 +9,7 @@
 use luna_ecs::{Entity, World, component};
 
 use super::{focus, hit};
-use crate::events::{CAUSE_API, emit, event};
+use crate::events::{CAUSE_API, CAUSE_KEY, emit, event};
 use crate::*;
 
 /// Blob holding a payload: on a [`UiDragSource`] what it drags, on the `luna.ui` singleton the
@@ -157,6 +157,37 @@ pub fn force_drag(
     preview: Option<Entity>,
 ) -> Result<(), String> {
     start(world, source, kind, preview, CAUSE_API)
+}
+
+/// Whether the `ui_*` action `name` was pressed this frame.
+fn just_pressed(world: &mut World, name: &str) -> bool {
+    let Some(name) = world.symbol(name) else {
+        return false;
+    };
+    let actions = all::<luna_platform_module::Action>(world);
+    actions
+        .iter()
+        .any(|(_, a)| a.name == name.0 && a.just_pressed != 0)
+}
+
+/// The frame's drag keys: `ui_cancel` cancels the drag; `ui_accessibility_drag_and_drop`
+/// starts one from the focus owner of `root` (its own source only) or drops the drag on it,
+/// whatever the point.
+pub(crate) fn keys(world: &mut World, root: Entity) {
+    if dragging(world) && just_pressed(world, "ui_cancel") {
+        drop_on(world, None, None, CAUSE_KEY);
+    }
+    if !just_pressed(world, "ui_accessibility_drag_and_drop") {
+        return;
+    }
+    let Some(owner) = focus::focus_owner(world, root) else {
+        return;
+    };
+    if dragging(world) {
+        drop_on(world, Some(owner), None, CAUSE_KEY);
+    } else if let Some(s) = world.get::<UiDragSource>(owner).copied() {
+        let _ = start(world, owner, s.kind, s.preview, CAUSE_KEY);
+    }
 }
 
 /// Ends the drag in progress without a drop (Godot: `Viewport::gui_cancel_drag`).

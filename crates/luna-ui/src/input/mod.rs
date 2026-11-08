@@ -226,6 +226,9 @@ impl Router {
             .map(|e| (e.seq, InputEvent::from_bytes(e.record), e.payload.into()))
             .collect();
         self.validate(world, root, events::CAUSE_API);
+        // shortcut: drag keys act on the frame's action state, before the frame's records and
+        // without marking their key records handled, until keys are routed record by record.
+        dnd::keys(world, root);
         if dnd::dragging(world) && !self.drag.seen {
             // A drag forced since the last pass takes the pointer from its capture.
             self.capture = None;
