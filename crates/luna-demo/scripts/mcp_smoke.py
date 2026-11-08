@@ -6,8 +6,9 @@ bridge's stdio: `luna_search` for the body-dropping capability, `luna_invoke` of
 `physics.create_body` (a box and a ball dropped into the scene), `render.stats`, `physics.stats`,
 `render.screenshot`, `physics.debug_draw` with a second screenshot, then builds the advanced
 physics scene (`advanced_scene.json`: a jointed chain, a walking character, a cloth, a car, a
-ragdoll and GPU hair), checks each object moves and screenshots it and the hair, round-trips the system clipboard and
-primary selection, sets cursors and the IME and holds a simulated key, then `platform.exit`. Fails unless the demo connects, renders frames without error, the dropped bodies
+ragdoll and GPU hair), checks each object moves and screenshots it and the hair, round-trips the system clipboard
+(text and a picture) and primary selection, sets cursors, a shape's picture and the IME with surrounding text, sees
+simulated gestures and a file drop arrive, launches the URI opener and holds a simulated key, then `platform.exit`. Fails unless the demo connects, renders frames without error, the dropped bodies
 exist, the screenshot shows more than sky, the debug overlay draws, the advanced objects behave,
 and the demo exits when asked.
 

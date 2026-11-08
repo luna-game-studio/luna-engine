@@ -7,7 +7,8 @@ localhost port, starts the bridge, opens the page in headless Chrome through `ag
 the WebGPU backend, drops a box with `physics.create_body` and follows it down with
 `physics.raycast`, reads `physics.stats` and `render.stats`, renames the page with
 `platform.set_title`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
-forwarded key, the CSS cursor), saves a browser screenshot (into `target/browser-smoke/`) and a second one
+forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
+pasted picture, a copy event, `window.open`, a shape's picture as cursor), saves a browser screenshot (into `target/browser-smoke/`) and a second one
 with `physics.debug_draw` on, then opens the
 page again with a WebGPU adapter request that never finishes and waits for `render.stats` to report
 that the renderer gave up on the device while physics keeps stepping. Fails unless all of that
