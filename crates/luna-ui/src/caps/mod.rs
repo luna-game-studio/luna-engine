@@ -323,7 +323,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["kind"], "properties": {
-                "kind": {"type": "string", "description": "A kind's name: control, box, hbox, vbox, center, label, panel_container, or one a module defined (`UiKindDef` entities)."},
+                "kind": {"type": "string", "description": "A kind's name: control, box, hbox, vbox, center, label, panel_container, margin, aspect, grid, flow, hflow, vflow, or one a module defined (`UiKindDef` entities)."},
                 "parent": entity_schema("Parent node (default: the screen root)."),
                 "before": entity_schema("Child of `parent` to insert before (default: last)."),
                 "props": {"type": "object", "description": "Initial component fields, as ui.set takes."},

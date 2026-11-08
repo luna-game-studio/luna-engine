@@ -61,6 +61,12 @@ fn the_built_in_kinds_are_kind_definition_entities() {
         "center",
         "label",
         "panel_container",
+        "margin",
+        "aspect",
+        "grid",
+        "flow",
+        "hflow",
+        "vflow",
     ] {
         assert!(names.iter().any(|n| n == kind), "{kind} in {names:?}");
     }
