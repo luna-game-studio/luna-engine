@@ -13,7 +13,6 @@ use luna_physics::math::{Quat, Vec3A, to_vec3a};
 use luna_physics::shape::{BoxShape, OffsetCenterOfMassShape, ShapeRef};
 use luna_physics::step::PhysicsStepListener;
 use luna_physics::stream::StreamReader;
-use luna_physics::world::PhysicsWorld;
 use luna_physics::vehicle::{
     LinearCurve, MotorcycleController, MotorcycleControllerSettings, TrackedVehicleController,
     TrackedVehicleControllerSettings, TransmissionMode, VehicleAntiRollBar, VehicleCollisionTester,
@@ -23,6 +22,7 @@ use luna_physics::vehicle::{
     VehicleStepListener, VehicleTransmissionSettings, WheelSettings, WheelSettingsKind,
     WheelSettingsTv, WheelSettingsWv, WheeledVehicleController, WheeledVehicleControllerSettings,
 };
+use luna_physics::world::PhysicsWorld;
 use luna_platform::log;
 use luna_scene::Transform;
 use serde_json::{Value, json};
@@ -484,7 +484,9 @@ pub fn curves_from_bytes(bytes: &[u8]) -> Result<Vec<LinearCurve>, String> {
 
 fn curves_of(world: &World, e: Entity) -> Result<Vec<LinearCurve>, String> {
     match world.blob_id(CURVES_BLOB).and_then(|b| world.blob(e, b)) {
-        Some(bytes) => curves_from_bytes(bytes).map_err(|err| format!("entity {}: {err}", e.to_bits())),
+        Some(bytes) => {
+            curves_from_bytes(bytes).map_err(|err| format!("entity {}: {err}", e.to_bits()))
+        }
         None => Ok(Vec::new()),
     }
 }
@@ -540,7 +542,9 @@ fn build(world: &World, e: Entity, v: &Vehicle, body: &Body) -> Result<Built, St
         settings.push(w.settings(v.kind, curves_of(world, we)?)?);
     }
     if let Some(w) = ws.iter().find(|w| {
-        w.side > 1 || w.differential as usize > MAX_DIFFERENTIALS || w.anti_roll_bar as usize > MAX_DIFFERENTIALS
+        w.side > 1
+            || w.differential as usize > MAX_DIFFERENTIALS
+            || w.anti_roll_bar as usize > MAX_DIFFERENTIALS
     }) {
         return Err(format!(
             "a wheel's `side` is 0 or 1 and its `differential` and `anti_roll_bar` at most {MAX_DIFFERENTIALS}, not {}, {} and {}",
@@ -584,7 +588,9 @@ fn build(world: &World, e: Entity, v: &Vehicle, body: &Body) -> Result<Built, St
             ..Default::default()
         };
         for (side, track) in c.tracks.iter_mut().enumerate() {
-            track.wheels = (0..ws.len()).filter(|&i| ws[i].side as usize == side).collect();
+            track.wheels = (0..ws.len())
+                .filter(|&i| ws[i].side as usize == side)
+                .collect();
             track.driven_wheel = track
                 .wheels
                 .iter()
@@ -663,7 +669,9 @@ fn build(world: &World, e: Entity, v: &Vehicle, body: &Body) -> Result<Built, St
         1 if r.is_finite() && r > 0.0 => {
             Arc::new(VehicleCollisionTesterCastSphere::with_layer(layer, r))
         }
-        2 if (0.0..=1.0).contains(&r) => Arc::new(VehicleCollisionTesterCastCylinder::new(layer, r)),
+        2 if (0.0..=1.0).contains(&r) => {
+            Arc::new(VehicleCollisionTesterCastCylinder::new(layer, r))
+        }
         t => {
             return Err(format!(
                 "`tester` {t} with `tester_radius` {r}: 0 a ray, 1 a sphere (radius above 0), 2 a cylinder (fraction 0 to 1)"
@@ -706,7 +714,8 @@ fn track(world: &mut World) -> Vec<ChangeCursor> {
         world.register::<VehicleWheel>(),
         world.register::<Hierarchy>(),
     ];
-    let mut cursors: Vec<ChangeCursor> = ids.into_iter().map(|id| world.track_changes(id)).collect();
+    let mut cursors: Vec<ChangeCursor> =
+        ids.into_iter().map(|id| world.track_changes(id)).collect();
     let curves = world.register_blob(CURVES_BLOB);
     cursors.push(world.track_blob_changes(curves));
     cursors
@@ -1130,7 +1139,11 @@ fn sync_vehicle(world: &mut World, physics: &mut Physics, e: Entity) {
         remove(physics, &old);
     }
     physics.objects.vehicle_sync.waiting.remove(&e);
-    let Some(v) = world.get::<Vehicle>(e).copied().filter(|_| !tagged(world, e)) else {
+    let Some(v) = world
+        .get::<Vehicle>(e)
+        .copied()
+        .filter(|_| !tagged(world, e))
+    else {
         if world.contains(e) && world.get::<VehicleState>(e).is_some() {
             world.remove::<VehicleState>(e);
         }
@@ -1177,7 +1190,10 @@ fn make(
         .ok_or((VehicleState::DETACHED, "the chassis has no body".into()))?;
     let body = physics.world.body(id).unwrap();
     if !body.is_dynamic() {
-        return Err((VehicleState::INVALID, "the chassis body is not dynamic".into()));
+        return Err((
+            VehicleState::INVALID,
+            "the chassis body is not dynamic".into(),
+        ));
     }
     let built = build(world, e, v, body).map_err(|m| (VehicleState::INVALID, m))?;
     let mut c = VehicleConstraint::new(body, &built.settings);

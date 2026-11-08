@@ -208,7 +208,12 @@ fn spawned_car(app: &mut App) -> (u64, Vec<u64>) {
         }),
     );
     let mut wheels = Vec::new();
-    for (x, z, side) in [(0.9, 1.4, 0), (-0.9, 1.4, 1), (0.9, -1.4, 0), (-0.9, -1.4, 1)] {
+    for (x, z, side) in [
+        (0.9, 1.4, 0),
+        (-0.9, 1.4, 1),
+        (0.9, -1.4, 0),
+        (-0.9, -1.4, 1),
+    ] {
         let front = z > 0.0;
         let w = spawn(
             app,

@@ -213,7 +213,11 @@ pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, Strin
         max_slope_angle: f.f32_in("max_slope_angle", d.max_slope_angle, 0.0, 1.57)?,
         mass: f.f32_in(
             "mass",
-            if kind == CHARACTER_RIGID { 80.0 } else { d.mass },
+            if kind == CHARACTER_RIGID {
+                80.0
+            } else {
+                d.mass
+            },
             0.0,
             1.0e6,
         )?,
@@ -263,7 +267,10 @@ fn make(
     c: &Character,
 ) -> Result<CharacterObject, String> {
     if c.kind > CHARACTER_RIGID {
-        return Err(format!("`kind` {} is neither virtual (0) nor rigid (1)", c.kind));
+        return Err(format!(
+            "`kind` {} is neither virtual (0) nor rigid (1)",
+            c.kind
+        ));
     }
     let numbers = [
         c.max_slope_angle,
@@ -283,7 +290,10 @@ fn make(
         .shape(world, c.shape)
         .ok_or("`shape` names no entity holding a valid shape")?;
     let t = world.get::<Transform>(e).copied().unwrap_or_default();
-    let (position, rotation) = (Vec3A::from_array(t.translation), Quat::from_array(t.rotation));
+    let (position, rotation) = (
+        Vec3A::from_array(t.translation),
+        Quat::from_array(t.rotation),
+    );
     let mut update = ExtendedUpdateSettings {
         stick_to_floor_step_down: Vec3A::new(0.0, -c.stick_to_floor, 0.0),
         walk_stairs_step_up: Vec3A::new(0.0, c.step_up, 0.0),
@@ -436,7 +446,11 @@ fn sync_character(world: &mut World, physics: &mut Physics, e: Entity) {
     if let Some(o) = &old {
         destroy(physics, o);
     }
-    let Some(c) = world.get::<Character>(e).copied().filter(|_| !tagged(world, e)) else {
+    let Some(c) = world
+        .get::<Character>(e)
+        .copied()
+        .filter(|_| !tagged(world, e))
+    else {
         if !world.contains(e) {
             return;
         }
@@ -463,8 +477,7 @@ fn sync_character(world: &mut World, physics: &mut Physics, e: Entity) {
             CharacterState::LIVE
         }
         Err(error) => {
-            if world.get::<CharacterState>(e).map(|s| s.status) != Some(CharacterState::INVALID)
-            {
+            if world.get::<CharacterState>(e).map(|s| s.status) != Some(CharacterState::INVALID) {
                 log::warn!("luna.physics: character {e:?} cannot be made: {error}");
             }
             CharacterState::INVALID
@@ -635,7 +648,10 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
             ),
         };
         let position = position.to_array();
-        if world.get::<Transform>(e).is_some_and(|t| t.translation != position) {
+        if world
+            .get::<Transform>(e)
+            .is_some_and(|t| t.translation != position)
+        {
             world.get_mut::<Transform>(e).unwrap().translation = position;
         }
         c.written = position;

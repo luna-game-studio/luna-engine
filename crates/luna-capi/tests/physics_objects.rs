@@ -270,7 +270,11 @@ fn c_spawns_a_character_from_components_and_it_lands() {
         unsafe { luna_entity_get(app.0, holder, rigid_body, &mut p, &mut len) },
         LUNA_OK
     );
-    let shape = u64::from_le_bytes(unsafe { std::slice::from_raw_parts(p, 8) }.try_into().unwrap());
+    let shape = u64::from_le_bytes(
+        unsafe { std::slice::from_raw_parts(p, 8) }
+            .try_into()
+            .unwrap(),
+    );
     // Transform { translation, rotation, scale }.
     let mut transform = Vec::new();
     for v in [0.0f32, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0] {
