@@ -419,10 +419,22 @@ impl Scope<'_, '_> {
         let Scope::Load { ctx, .. } = self else {
             return Err(status::WRONG_PHASE);
         };
+        // shortcut: a module owns the components named `<module>::*`; use the registry of
+        // first registrations once modules record what they own.
+        let owner = format!("{}::", ctx.module_name());
         let r = parse(json)
             .and_then(|v| crate::reflect::parse_descriptor(&v).map_err(|e| e.0))
             .map_err(invalid)
-            .and_then(|d| ctx.world().register_dynamic(d).map_err(ecs));
+            .and_then(|d| {
+                let w = ctx.world();
+                // The owner may change a layout; its rows migrate by field name.
+                if d.name.starts_with(&owner) {
+                    w.migrate_component(d)
+                } else {
+                    w.register_dynamic(d)
+                }
+                .map_err(ecs)
+            });
         r.map(|id| id.0).map_err(|e| self.fail(e))
     }
 

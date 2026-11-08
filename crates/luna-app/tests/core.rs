@@ -88,6 +88,8 @@ fn the_core_capabilities_are_in_the_catalog() {
             "ecs.query",
             "ecs.set",
             "ecs.singleton.get",
+            "ecs.snapshot.restore",
+            "ecs.snapshot.save",
             "ecs.spawn",
             "ecs.symbol.list",
             "module.disable",
@@ -567,4 +569,35 @@ fn hierarchy_capabilities_refuse_cycles_dead_entities_and_generic_writes() {
         json!({ "entity": a, "components": { "luna-ecs::Hierarchy": {} } }),
     );
     assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
+}
+
+#[test]
+fn a_snapshot_saved_through_a_capability_restores_exactly_or_loads_remapped() {
+    let mut app = App::new();
+    app.world.register::<Position>();
+    let e = app.world.spawn((Position { x: 1.0, y: 2.0 },));
+    let saved = app.invoke("ecs.snapshot.save", json!({})).unwrap();
+    assert!(saved["snapshot"].as_array().unwrap().len() > 8);
+
+    let later = app.world.spawn((Position { x: 5.0, y: 5.0 },));
+    app.world.get_mut::<Position>(e).unwrap().x = 7.0;
+    let got = app.invoke("ecs.snapshot.restore", saved.clone()).unwrap();
+    assert_eq!(got, json!({ "entities": 1 }));
+    assert_eq!(app.world.get::<Position>(e).unwrap().x, 1.0);
+    assert!(!app.world.contains(later));
+
+    let mut args = saved.clone();
+    args["remap"] = json!(true);
+    let got = app.invoke("ecs.snapshot.restore", args).unwrap();
+    let pair = &got["remapped"][0];
+    assert_eq!(pair[0], json!(e.to_bits()));
+    let copy = Entity::from_bits(pair[1].as_u64().unwrap()).unwrap();
+    assert_ne!(copy, e);
+    assert_eq!(app.world.get::<Position>(copy).unwrap().x, 1.0);
+    assert_eq!(got["entities"], json!(2));
+
+    let err = app
+        .invoke("ecs.snapshot.restore", json!({ "snapshot": [1, 2, 3] }))
+        .unwrap_err();
+    assert!(matches!(err, CapError::InvalidArgs(_)), "{err:?}");
 }

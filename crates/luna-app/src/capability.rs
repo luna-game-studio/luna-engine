@@ -282,7 +282,9 @@ impl From<luna_ecs::EcsError> for CapError {
                 CapError::Conflict(m)
             }
             PayloadTooLarge { .. } => CapError::Limit(m),
-            InvalidDescriptor(_) | SizeMismatch { .. } | InvalidLink(_) => CapError::InvalidArgs(m),
+            InvalidDescriptor(_) | SizeMismatch { .. } | InvalidLink(_) | InvalidSnapshot(_) => {
+                CapError::InvalidArgs(m)
+            }
         }
     }
 }
