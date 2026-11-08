@@ -10,13 +10,17 @@
 //! through a `changed` filter.
 //!
 //! It provides the API table `counter.v1` (`api/counter.v1.json`): `value` reads an entity's
-//! counter from any chunk, `add` adds to it in exclusive code.
+//! counter from any chunk, `add` adds to it in exclusive code. `counter.gain.set` sets the
+//! `counter::Gain` of the `counter.input` singleton. Its manifest is `counter.toml`.
+//!
+//! Its statics are caches: ids looked up again at every load, and the sum one `counter.total`
+//! gathers from its chunks. Counters, events and labels live in the World.
 //!
 //! Builds as a native `cdylib` and for `wasm32-unknown-unknown`. The `v2` feature increments by
 //! 2 instead of 1; the `wide` feature changes the component's layout; the `undeclared` feature
 //! leaves `counter::Gain` out of the mirror system's declared reads; the `step_api` feature
 //! takes each increment from the `counter.step.v1` API (`step(value) -> value`), called from
-//! the increment system's chunks.
+//! the increment system's chunks; the `runaway` feature makes every chunk loop forever.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -63,6 +67,7 @@ const LABEL: &str = "counter::label";
 const MIRROR: &str = "counter::Mirror";
 const GAIN: &str = "counter::Gain";
 const INPUT: &str = "counter.input";
+#[cfg(not(feature = "step_api"))]
 const STEP: Value = if cfg!(feature = "v2") { 2 } else { 1 };
 
 const INCREMENT: u32 = 0;
@@ -77,6 +82,7 @@ const SINGLETON: u32 = 4;
 const SYMBOL: u32 = 5;
 const ATTACH: u32 = 6;
 const DETACH: u32 = 7;
+const GAIN_CAP: u32 = 8;
 /// The `counter.v1` table and its entries.
 const COUNTER_API: u32 = 0;
 const VALUE_FN: u32 = 0;
@@ -91,6 +97,7 @@ static COUNTER_ID: AtomicU32 = AtomicU32::new(0);
 static GAIN_ID: AtomicU32 = AtomicU32::new(0);
 static LABEL_ID: AtomicU32 = AtomicU32::new(0);
 /// The `counter.step.v1` handle, with the `step_api` feature.
+#[cfg(feature = "step_api")]
 static STEP_API: AtomicU32 = AtomicU32::new(0);
 
 fn id(a: &AtomicU32) -> u32 {
@@ -132,10 +139,14 @@ fn gain(host: Host) -> Result<u32, i32> {
 }
 
 /// The next value of a counter at `v`.
+#[cfg(not(feature = "step_api"))]
+fn step(_: Host, v: Value) -> Result<Value, i32> {
+    Ok(v.checked_add(STEP).expect("counter overflow"))
+}
+
+/// The next value of a counter at `v`, from the `counter.step.v1` API.
+#[cfg(feature = "step_api")]
 fn step(host: Host, v: Value) -> Result<Value, i32> {
-    if !cfg!(feature = "step_api") {
-        return Ok(v.checked_add(STEP).expect("counter overflow"));
-    }
     // The `wide` counter is u64; the step API takes and returns u32.
     #[allow(clippy::unnecessary_cast)]
     let input = (v as u32).to_ne_bytes();
@@ -428,10 +439,22 @@ impl HotModule for CounterModule {
             examples: &[(r#"{"entity":4294967297}"#, "make entity 1 a root")],
         };
         host.register_capability(&detach.to_json(), DETACH)?;
+        let gain = Capability {
+            id: "counter.gain.set",
+            title: "Set gain",
+            summary: "Sets the `counter::Gain` of the `counter.input` singleton, which the mirror system multiplies by.",
+            description: "Creates the singleton if there is none. Deferred: applied when the call returns.",
+            keywords: &["counter", "gain", "input", "mirror", "factor"],
+            effects: "mutating",
+            idempotent: true,
+            input_schema: r#"{"type":"object","properties":{"gain":{"type":"integer","minimum":0}},"required":["gain"]}"#,
+            output_schema: Some(r#"{"type":"object"}"#),
+            examples: &[(r#"{"gain":3}"#, "mirrors follow their source times 3")],
+        };
+        host.register_capability(&gain.to_json(), GAIN_CAP)?;
         host.provide_api(include_str!("../api/counter.v1.json"), COUNTER_API)?;
-        if cfg!(feature = "step_api") {
-            STEP_API.store(host.use_api("counter.step.v1", 0)?, Ordering::Relaxed);
-        }
+        #[cfg(feature = "step_api")]
+        STEP_API.store(host.use_api("counter.step.v1", 0)?, Ordering::Relaxed);
         Ok(())
     }
 
@@ -465,7 +488,11 @@ impl HotModule for CounterModule {
         Ok(())
     }
 
+    #[allow(clippy::empty_loop)]
     fn run_chunk(system: u32, chunk: Chunk<'_>) -> Result<(), i32> {
+        if cfg!(feature = "runaway") {
+            loop {}
+        }
         // SAFETY: the increment query is (entity, `counter::Counter`), the sum query
         // (`counter::Counter`); the counter is laid out as `Counter`.
         match system {
@@ -598,6 +625,12 @@ impl HotModule for CounterModule {
             }
             DETACH => {
                 host.detach(int_arg(args, "entity").ok_or(status::INVALID)?)?;
+                host.set_result("{}")
+            }
+            GAIN_CAP => {
+                let gain = int_arg(args, "gain").ok_or(status::INVALID)? as u32;
+                let input = host.singleton(INPUT)?;
+                host.insert(input, host.component_id(GAIN)?, &gain.to_ne_bytes())?;
                 host.set_result("{}")
             }
             _ => Err(status::NOT_FOUND),

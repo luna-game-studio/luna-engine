@@ -3,7 +3,10 @@
 //! `counter.step.v1` inside its chunks.
 
 mod common;
-use common::{Target, install};
+use common::{Target, install, manifest};
+
+/// The manifest tables of the `step_api` build, which uses `counter.step.v1`.
+const USES_STEP: &str = "\n[uses]\napis = [{ name = \"counter.step.v1\", minor = 0 }]\n";
 
 use luna_abi::status;
 use luna_app::{ApiCall, App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
@@ -141,6 +144,7 @@ impl Module for Step {
 
 fn uses(test: &str, target: Target) {
     let path = install(test, target, "step_api");
+    manifest(&path, USES_STEP);
     let mut app = App::new();
     app.add_module(Step).unwrap();
     app.load_hot_module(&path).unwrap();
@@ -171,6 +175,7 @@ fn a_native_module_calls_a_static_modules_api_from_a_chunk() {
 #[test]
 fn a_hot_module_using_an_api_no_module_provides_fails_to_load() {
     let path = install("api_missing", Target::Wasm, "step_api");
+    manifest(&path, USES_STEP);
     let mut app = App::new();
     let err = app.load_hot_module(&path).unwrap_err().to_string();
     assert!(err.contains("counter.step.v1"), "{err}");

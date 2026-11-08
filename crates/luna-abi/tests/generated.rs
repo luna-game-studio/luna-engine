@@ -59,6 +59,13 @@ fn generate(abi: &Value) -> String {
     );
     writeln!(
         out,
+        "/// The host ABI's minor version: the `since` of the newest host or C function.\n\
+         pub const ABI_MINOR: u32 = {};\n",
+        abi["abi"]["minor"].as_u64().unwrap()
+    )
+    .unwrap();
+    writeln!(
+        out,
         "/// The host functions, passed to `luna_module_load` on native targets. On wasm the same\n\
          /// functions are imports from [`crate::HOST_IMPORT_MODULE`], named like the fields.\n\
          #[repr(C)]\n\

@@ -4,6 +4,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use luna_abi::status;
 use luna_ecs::{Component, World};
@@ -146,6 +147,8 @@ pub(crate) struct Provider {
     pub(crate) module: String,
     desc: ApiDesc,
     imp: Box<ApiFn>,
+    /// An entry panicked: the provider's module faults, and calls fail until it is unloaded.
+    panicked: AtomicBool,
 }
 
 /// A handle to the enabled provider of an API table. Its user is unloaded before the provider
@@ -160,7 +163,8 @@ impl Api {
 
     /// Calls entry `entry`. `input` must be the entry's input size and `output` at least its
     /// output size (`INVALID`); an `exclusive` entry needs an exclusive World (`WRONG_PHASE`).
-    /// A panicking provider returns `PANIC`.
+    /// A panicking provider returns `PANIC` and faults its module; until the App unloads it
+    /// (after the current system or invoke), its entries return `FAILED`.
     pub fn call_raw(&self, entry: u32, world: ApiWorld, input: &[u8], output: &mut [u8]) -> i32 {
         let Some(e) = self.0.desc.entries.get(entry as usize) else {
             return status::NOT_FOUND;
@@ -171,13 +175,19 @@ impl Api {
         if e.thread == Thread::Exclusive && matches!(world, ApiWorld::Chunk(_)) {
             return status::WRONG_PHASE;
         }
+        if self.0.panicked.load(Ordering::Acquire) {
+            return status::FAILED;
+        }
         let mut call = ApiCall {
             entry,
             input,
             output: &mut output[..e.output],
             world,
         };
-        catch_unwind(AssertUnwindSafe(|| (self.0.imp)(&mut call))).unwrap_or(status::PANIC)
+        catch_unwind(AssertUnwindSafe(|| (self.0.imp)(&mut call))).unwrap_or_else(|_| {
+            self.0.panicked.store(true, Ordering::Release);
+            status::PANIC
+        })
     }
 
     /// Calls entry `entry` with typed input and output; the generated facades call this.
@@ -222,6 +232,7 @@ impl ApiBroker {
             module: module.to_string(),
             desc,
             imp,
+            panicked: AtomicBool::new(false),
         })));
         Ok(())
     }
@@ -230,6 +241,13 @@ impl ApiBroker {
     pub(crate) fn get(&self, name: &str, minor: u32) -> Option<Api> {
         let p = self.providers.iter().find(|p| p.name() == name)?;
         (p.0.desc.minor >= minor).then(|| p.clone())
+    }
+
+    /// The modules whose provided entries panicked.
+    pub(crate) fn panicked(&self) -> Vec<String> {
+        let panicked = self.providers.iter().map(|p| &p.0);
+        let panicked = panicked.filter(|p| p.panicked.load(Ordering::Acquire));
+        panicked.map(|p| p.module.clone()).collect()
     }
 
     pub(crate) fn remove_module(&mut self, module: &str) {

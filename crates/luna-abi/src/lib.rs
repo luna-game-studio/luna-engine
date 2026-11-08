@@ -13,7 +13,7 @@
 mod host;
 mod json;
 
-pub use host::LunaHostV2;
+pub use host::{ABI_MINOR, LunaHostV2};
 pub use json::{
     Capability, Field, Query, System, Term, channel_json, component_json, component_json_flags,
 };

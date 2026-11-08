@@ -267,6 +267,7 @@ impl From<ModuleError> for CapError {
             | ModuleError::DuplicateCapability { .. }
             | ModuleError::DuplicateApi { .. }
             | ModuleError::DependencyCycle(_) => CapError::Conflict(m),
+            ModuleError::Denied(_) => CapError::Denied(m),
             ModuleError::Ecs(e) => CapError::from(e),
             _ => CapError::Failed(m),
         }

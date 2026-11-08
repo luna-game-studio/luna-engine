@@ -1,16 +1,17 @@
 use std::sync::Arc;
 
 use luna_ecs::{
-    EcsError, Entity, QueryData, QueryState, Schedule, Stage, SystemDesc, SystemId, World,
+    ChannelId, ComponentId, EcsError, Entity, QueryData, QueryState, Schedule, Stage, SystemDesc,
+    SystemId, World,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::{ApiBroker, ApiCall, ApiDesc};
 use crate::{Api, App, CapError, CapabilityDesc, CapabilityRegistry};
 
 /// How a module's code is loaded. The host fills it in; static modules are `Static`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Build {
     #[default]
@@ -21,7 +22,7 @@ pub enum Build {
 
 /// What a module promises about repeating its simulation: nothing, the same result for any
 /// thread count, or also across platforms.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Determinism {
     #[default]
@@ -31,34 +32,39 @@ pub enum Determinism {
 }
 
 /// A module that must be enabled first, with a semver range its version must match.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Requirement {
     pub name: String,
     pub version: String,
 }
 
 /// An API table by versioned name and minor version.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ApiRef {
     pub name: String,
     pub minor: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Provides {
     /// Labels other modules may order their systems against.
     pub labels: Vec<String>,
     pub apis: Vec<ApiRef>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Uses {
     pub apis: Vec<ApiRef>,
 }
 
 /// The data a module owns. A name matches a registered name exactly or after its `crate::`
 /// prefix (`Spin` matches `game-spin::Spin`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Contract {
     pub components: Vec<String>,
     pub channels: Vec<String>,
@@ -103,7 +109,8 @@ fn names_match(listed: &str, name: &str) -> bool {
 }
 
 /// What a module may touch beyond its own data contract.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Grants {
     /// Owners whose input components it may write.
     pub world_write: Vec<String>,
@@ -117,22 +124,57 @@ pub struct Grants {
     pub io_write: bool,
 }
 
-/// What the host reads before running any of a module's code.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// What a wasm module may spend. Native and static modules are not limited.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    /// wasm fuel (about one per instruction) for each frame, and again for each capability call.
+    pub fuel_per_frame: u64,
+    /// The cap on the module's linear memory.
+    pub memory_mb: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            fuel_per_frame: 200_000_000,
+            memory_mb: 64,
+        }
+    }
+}
+
+/// What the host reads before running any of a module's code. Hot modules ship it as
+/// `<file stem>.toml` beside the file, in the same shape.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModuleManifest {
     /// `<owner>.<area>`, unique in the App.
     pub name: String,
     /// Semver.
     pub version: String,
+    /// The host ABI `major.minor` the module needs: the major must match, the minor be at most
+    /// the host's. `None` for static modules, which are built with the host.
+    #[serde(default)]
+    pub abi: Option<String>,
+    #[serde(default)]
     pub build: Build,
+    #[serde(default)]
     pub determinism: Determinism,
+    #[serde(default)]
     pub requires: Vec<Requirement>,
+    #[serde(default)]
     pub provides: Provides,
+    #[serde(default)]
     pub uses: Uses,
     /// `None` until the module lists its data; from then on `load` may register nothing else.
+    #[serde(default)]
     pub contract: Option<Contract>,
+    #[serde(default)]
     pub grants: Grants,
+    #[serde(default)]
+    pub limits: Limits,
     /// The module's documentation directory, `crates/<crate>/docs` for engine modules.
+    #[serde(default)]
     pub docs: Option<String>,
 }
 
@@ -141,6 +183,7 @@ impl ModuleManifest {
         ModuleManifest {
             name: name.into(),
             version: version.into(),
+            abi: None,
             build: Build::Static,
             determinism: Determinism::None,
             requires: Vec::new(),
@@ -148,8 +191,14 @@ impl ModuleManifest {
             uses: Uses::default(),
             contract: None,
             grants: Grants::default(),
+            limits: Limits::default(),
             docs: None,
         }
+    }
+
+    /// Parses a manifest in its TOML form (a hot module's sidecar).
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        toml::from_str(text).map_err(|e| e.to_string())
     }
 
     /// Requires module `name` at a version matching the semver range `version` (`^1.2`, `*`).
@@ -222,6 +271,16 @@ pub trait Module: Send + 'static {
     fn faulted(&self) -> bool {
         false
     }
+    /// Called on every enabled module when a frame starts, before any system runs.
+    fn begin_frame(&mut self) {}
+}
+
+/// Components and channels other modules own that a module's grants do not open to it, with
+/// their owners.
+#[derive(Clone, Default)]
+pub(crate) struct Foreign {
+    pub(crate) components: Vec<(ComponentId, String)>,
+    pub(crate) channels: Vec<(ChannelId, String)>,
 }
 
 /// What a module sees while loading.
@@ -229,21 +288,22 @@ pub struct ModuleContext<'a> {
     pub(crate) world: &'a mut World,
     pub(crate) schedule: &'a mut Schedule,
     pub(crate) caps: &'a mut CapabilityRegistry,
-    pub(crate) module: &'a str,
+    pub(crate) manifest: &'a ModuleManifest,
     /// The module's load order; ties in the system order go to the lower rank.
     pub(crate) rank: u32,
     pub(crate) systems: Vec<(SystemId, String)>,
     pub(crate) apis: &'a mut ApiBroker,
-    /// The APIs the manifest uses.
-    pub(crate) uses: &'a [ApiRef],
-    /// APIs this load provided, and the APIs it got handles to with their providers.
-    pub(crate) provided: Vec<ApiRef>,
-    pub(crate) used: Vec<(ApiRef, String)>,
+    /// What the module may not write or send to, as of this load.
+    pub(crate) foreign: Foreign,
 }
 
 impl ModuleContext<'_> {
     pub fn module_name(&self) -> &str {
-        self.module
+        &self.manifest.name
+    }
+
+    pub fn manifest(&self) -> &ModuleManifest {
+        self.manifest
     }
 
     pub fn world(&mut self) -> &mut World {
@@ -254,7 +314,7 @@ impl ModuleContext<'_> {
     /// components hold the module's settings and global state, its blobs the state the module
     /// left on unload.
     pub fn singleton(&mut self) -> Entity {
-        self.world.singleton(self.module)
+        self.world.singleton(&self.manifest.name)
     }
 
     /// Adds a system declared by `desc`. The schedule keeps its query (`Q`'s terms, or
@@ -292,11 +352,12 @@ impl ModuleContext<'_> {
         desc: CapabilityDesc,
         handler: impl Fn(&mut App, Value) -> Result<Value, CapError> + Send + Sync + 'static,
     ) -> Result<(), ModuleError> {
-        self.caps.insert(self.module, desc, Arc::new(handler))
+        self.caps.insert(&self.manifest.name, desc, Arc::new(handler))
     }
 
     /// Provides the API table described by `description` (JSON: `{api: {name, minor},
     /// functions: [{name, since, thread, input, output}]}`); `imp` serves every entry. Fails if
+    /// the manifest's `provides` does not list the table at this minor or below (`Denied`), or
     /// another enabled module provides the name.
     pub fn provide_api(
         &mut self,
@@ -312,40 +373,40 @@ impl ModuleContext<'_> {
         desc: ApiDesc,
         imp: Box<crate::api::ApiFn>,
     ) -> Result<(), ModuleError> {
-        let api = ApiRef {
-            name: desc.name.clone(),
-            minor: desc.minor,
-        };
-        self.apis.insert(self.module, desc, imp)?;
-        self.provided.push(api);
-        Ok(())
+        let m = self.manifest;
+        let listed = m.provides.apis.iter();
+        if !listed.clone().any(|a| a.name == desc.name && a.minor <= desc.minor) {
+            return Err(ModuleError::Denied(format!(
+                "module `{}` provides API `{}` minor {}, which its manifest's provides does not list",
+                m.name, desc.name, desc.minor
+            )));
+        }
+        self.apis.insert(&m.name, desc, imp)
     }
 
     /// A handle to an API table the manifest uses, served by its enabled provider.
     pub fn api(&mut self, name: &str) -> Result<Api, ModuleError> {
-        let Some(minor) = self.uses.iter().find(|a| a.name == name).map(|a| a.minor) else {
-            return Err(ModuleError::Failed(format!(
-                "module `{}` does not list API `{name}` in its manifest's uses",
-                self.module
-            )));
-        };
-        self.use_api(name, minor)
+        self.use_api(name, 0)
     }
 
-    /// A handle to API `name` at `minor` or later; its provider becomes a dependency.
+    /// A handle to API `name` at `minor` or at the minor the manifest's `uses` lists, whichever
+    /// is later; resolution made its provider a dependency.
     pub(crate) fn use_api(&mut self, name: &str, minor: u32) -> Result<Api, ModuleError> {
-        let missing = || ModuleError::MissingApi {
-            module: self.module.to_string(),
-            api: name.to_string(),
-            minor,
+        let module = &self.manifest.name;
+        let uses = self.manifest.uses.apis.iter();
+        let Some(listed) = uses.clone().find(|a| a.name == name).map(|a| a.minor) else {
+            return Err(ModuleError::Denied(format!(
+                "module `{module}` does not list API `{name}` in its manifest's uses"
+            )));
         };
-        let api = self.apis.get(name, minor).ok_or_else(missing)?;
-        let r = ApiRef {
-            name: name.to_string(),
-            minor,
-        };
-        self.used.push((r, api.0.module.clone()));
-        Ok(api)
+        let minor = minor.max(listed);
+        self.apis
+            .get(name, minor)
+            .ok_or_else(|| ModuleError::MissingApi {
+                module: module.clone(),
+                api: name.to_string(),
+                minor,
+            })
     }
 }
 
@@ -372,6 +433,14 @@ pub enum ModuleError {
         api: String,
         minor: u32,
     },
+    /// The module needs a host ABI this host does not speak.
+    Abi {
+        module: String,
+        abi: String,
+    },
+    /// Not granted by the manifest: an API it does not list, a write or send its grants do not
+    /// open, a write to an output or managed component.
+    Denied(String),
     /// `load` registered a component, channel or blob its manifest's contract does not list.
     Undeclared {
         module: String,
@@ -430,6 +499,13 @@ impl std::fmt::Display for ModuleError {
                 f,
                 "module `{module}` uses API `{api}` minor {minor}, which no module provides"
             ),
+            ModuleError::Abi { module, abi } => write!(
+                f,
+                "module `{module}` needs host ABI {abi}, the engine speaks {}.{}",
+                luna_abi::ABI_VERSION,
+                luna_abi::ABI_MINOR
+            ),
+            ModuleError::Denied(m) => f.write_str(m),
             ModuleError::Undeclared { module, name } => write!(
                 f,
                 "module `{module}` registered `{name}`, which its manifest's contract does not list"

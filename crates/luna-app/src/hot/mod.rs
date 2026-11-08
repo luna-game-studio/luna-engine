@@ -19,6 +19,7 @@ use luna_ecs::{
 };
 use serde_json::Value;
 
+use crate::module::Foreign;
 use crate::{
     Api, ApiCall, ApiDesc, ApiWorld, App, CapError, CapabilityDesc, Module, ModuleContext,
     ModuleError, ModuleManifest,
@@ -33,7 +34,8 @@ pub(crate) enum Source {
 /// A hot module as the App's module list sees it. `load` opens the code (a fresh shadow copy
 /// for native libraries) and `unload` closes it.
 pub(crate) struct HotModule {
-    name: String,
+    /// From the sidecar, with `build` set by the host.
+    manifest: ModuleManifest,
     source: Source,
     code: Option<Arc<Code>>,
     /// Components this module's registration created; its systems may write them even when
@@ -42,9 +44,9 @@ pub(crate) struct HotModule {
 }
 
 impl HotModule {
-    pub(crate) fn new(name: String, source: Source) -> Self {
+    pub(crate) fn new(manifest: ModuleManifest, source: Source) -> Self {
         HotModule {
-            name,
+            manifest,
             source,
             code: None,
             owned: Vec::new(),
@@ -54,13 +56,13 @@ impl HotModule {
 
 impl Module for HotModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(&self.name, "hot")
+        self.manifest.clone()
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let failed =
-            |why: String| ModuleError::Failed(format!("hot module `{}`: {why}", self.name));
-        let code = Arc::new(Code::open(&self.name, &self.source).map_err(failed)?);
+        let name = &self.manifest.name;
+        let failed = |why: String| ModuleError::Failed(format!("hot module `{name}`: {why}"));
+        let code = Arc::new(Code::open(&self.manifest, &self.source).map_err(failed)?);
         let mut scope = Scope::Load {
             ctx,
             code: code.clone(),
@@ -74,12 +76,24 @@ impl Module for HotModule {
             Kind::Native(lib) => Ok(lib.load(h)),
             Kind::Wasm(m) => lock(m).load(h).map_err(|e| e.to_string()),
         };
-        let Scope::Load { error, apis, .. } = scope else {
+        let Scope::Load {
+            ctx,
+            error,
+            apis,
+            owned,
+            ..
+        } = scope
+        else {
             unreachable!()
         };
         match status {
             Ok(s) if s >= 0 => {
-                let _ = code.apis.set(apis);
+                let loaded = Loaded {
+                    apis,
+                    owned: owned.clone(),
+                    foreign: ctx.foreign.clone(),
+                };
+                let _ = code.loaded.set(loaded);
                 self.code = Some(code);
                 Ok(())
             }
@@ -105,7 +119,7 @@ impl Module for HotModule {
         if !matches!(status, Ok(s) if s >= 0) {
             eprintln!(
                 "hot module `{}`: luna_module_unload failed: {status:?}",
-                self.name
+                self.manifest.name
             );
         }
     }
@@ -113,6 +127,55 @@ impl Module for HotModule {
     fn faulted(&self) -> bool {
         self.code.as_ref().is_some_and(|c| c.faulted())
     }
+
+    fn begin_frame(&mut self) {
+        if let Some(Kind::Wasm(m)) = self.code.as_deref().map(|c| &c.kind) {
+            lock(m).refuel();
+        }
+    }
+}
+
+/// What a successful load leaves for the module's calls.
+struct Loaded {
+    /// The API handles `use_api` gave out, by handle.
+    apis: Vec<Api>,
+    /// The components the module's registrations created.
+    owned: Vec<ComponentId>,
+    foreign: Foreign,
+}
+
+/// Why a module owning `owned` and kept from `foreign` may not write component `id`, as the
+/// end of a sentence starting "writes".
+fn write_denied(
+    world: &World,
+    id: ComponentId,
+    owned: &[ComponentId],
+    foreign: &Foreign,
+) -> Option<String> {
+    let d = world.component_desc(id)?;
+    if d.flags.contains(ComponentFlags::MANAGED)
+        || (d.flags.contains(ComponentFlags::OUTPUT) && !owned.contains(&id))
+    {
+        return Some(format!(
+            "`{}`, which is written by its owner only (an output or managed component)",
+            d.name
+        ));
+    }
+    let (_, owner) = foreign.components.iter().find(|(c, _)| *c == id)?;
+    Some(format!(
+        "`{}` of module `{owner}`, which its manifest's grants.world_write does not list",
+        d.name
+    ))
+}
+
+/// Why a module kept from `foreign` may not send to `channel`, as the end of a sentence
+/// starting "sends to".
+fn send_denied(world: &World, channel: ChannelId, foreign: &Foreign) -> Option<String> {
+    let (_, owner) = foreign.channels.iter().find(|(c, _)| *c == channel)?;
+    let name = &world.channel_desc(channel)?.record.name;
+    Some(format!(
+        "`{name}` of module `{owner}`, which its manifest's grants.send does not list"
+    ))
 }
 
 /// The loaded code of one hot module. Systems and capabilities hold it, so it stays open until
@@ -121,8 +184,8 @@ pub(crate) struct Code {
     name: String,
     faulted: AtomicBool,
     kind: Kind,
-    /// The API handles `use_api` gave out during load, by handle.
-    apis: OnceLock<Vec<Api>>,
+    /// Set when `luna_module_load` succeeds, before any other call into the module.
+    loaded: OnceLock<Loaded>,
 }
 
 // One per loaded module, behind an Arc, so the size difference costs nothing.
@@ -138,13 +201,14 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Code {
-    fn open(name: &str, source: &Source) -> Result<Code, String> {
+    fn open(manifest: &ModuleManifest, source: &Source) -> Result<Code, String> {
+        let wasm = |bytes: &[u8]| wasm::Instance::new(bytes, manifest).map(Mutex::new);
         let kind = match source {
-            Source::Wasm(bytes) => Kind::Wasm(Mutex::new(wasm::Instance::new(bytes)?)),
+            Source::Wasm(bytes) => Kind::Wasm(wasm(bytes)?),
             Source::Path(p) if p.extension().is_some_and(|e| e == "wasm") => {
                 let bytes =
                     std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-                Kind::Wasm(Mutex::new(wasm::Instance::new(&bytes)?))
+                Kind::Wasm(wasm(&bytes)?)
             }
             #[cfg(not(target_arch = "wasm32"))]
             Source::Path(p) => Kind::Native(native::Library::open(p)?),
@@ -157,10 +221,10 @@ impl Code {
             }
         };
         Ok(Code {
-            name: name.to_string(),
+            name: manifest.name.clone(),
             faulted: AtomicBool::new(false),
             kind,
-            apis: OnceLock::new(),
+            loaded: OnceLock::new(),
         })
     }
 
@@ -168,8 +232,17 @@ impl Code {
         self.faulted.load(Ordering::Acquire)
     }
 
+    fn loaded(&self) -> &Loaded {
+        self.loaded.get().expect("systems, capabilities and APIs run after load")
+    }
+
     fn apis(&self) -> &[Api] {
-        self.apis.get().map_or(&[], Vec::as_slice)
+        &self.loaded().apis
+    }
+
+    fn write_denied(&self, world: &World, id: ComponentId) -> Option<String> {
+        let l = self.loaded();
+        write_denied(world, id, &l.owned, &l.foreign)
     }
 
     /// Stops all calls into the module; the App unloads it after the current update or invoke.
@@ -257,18 +330,23 @@ pub(crate) enum Scope<'a, 'c> {
         /// The module's API handles.
         apis: &'a [Api],
     },
-    /// A `chunk` API entry served by a hot module: reads only, like a chunk that declared
-    /// everything.
+    /// A `chunk` API entry served by a hot module: reads only, and of components only those
+    /// its module created, since the caller's chunks may be writing any other column.
     Read {
         world: *const World,
         apis: &'a [Api],
+        owned: &'a [ComponentId],
     },
     Invoke {
         world: *mut World,
-        /// For native `query`, which calls back into the library, and the module's API handles.
+        /// For native `query`, which calls back into the library, the module's API handles and
+        /// what it may write.
         code: Arc<Code>,
         ops: Vec<Op>,
         result: Option<String>,
+        /// Why the last refused host call was refused, the message if the call fails without a
+        /// result.
+        error: Option<String>,
         /// A `query` is running; the World is borrowed by it.
         busy: bool,
     },
@@ -412,23 +490,20 @@ fn parse_system(world: &mut World, v: &Value) -> Result<SystemDesc, String> {
     r.map_err(|e: String| format!("system `{name}`: {e}"))
 }
 
-/// The first component `desc` writes that is managed, or an output component `owned` lacks.
-fn protected_write(world: &World, desc: &SystemDesc, owned: &[ComponentId]) -> Option<String> {
+/// Why the module loading in `ctx`, having created `owned`, may not register `desc`: the first
+/// write or send its grants do not allow, as the end of a sentence starting with the system.
+fn denied(ctx: &ModuleContext, desc: &SystemDesc, owned: &[ComponentId]) -> Option<String> {
     let query_writes = desc.query.terms.iter().filter_map(|t| match *t {
         Access::Write(id) | Access::WriteMarked(id) => Some(id),
         _ => None,
     });
-    query_writes.chain(desc.writes.iter().copied()).find_map(|id| {
-        let d = world.component_desc(id)?;
-        let refused = d.flags.contains(ComponentFlags::MANAGED)
-            || (d.flags.contains(ComponentFlags::OUTPUT) && !owned.contains(&id));
-        refused.then(|| {
-            format!(
-                "system `{}` writes `{}`, which is written by its owner only (an output or managed component)",
-                desc.name, d.name
-            )
-        })
-    })
+    let (world, foreign) = (&*ctx.world, &ctx.foreign);
+    let mut writes = query_writes.chain(desc.writes.iter().copied());
+    let write = writes.find_map(|id| write_denied(world, id, owned, foreign));
+    let send = || desc.sends.iter().find_map(|&ch| send_denied(world, ch, foreign));
+    write
+        .map(|why| format!("writes {why}"))
+        .or_else(|| send().map(|why| format!("sends to {why}")))
 }
 
 fn parse_stage(s: &str) -> Option<Stage> {
@@ -600,7 +675,7 @@ fn serial_chunks<E>(
 /// The host functions, shared by the native table and the wasm imports. Errors are statuses.
 impl Scope<'_, '_> {
     fn fail(&mut self, (status, why): Failure) -> i32 {
-        if let Scope::Load { error, .. } = self {
+        if let Scope::Load { error, .. } | Scope::Invoke { error, .. } = self {
             *error = Some(why);
         }
         status
@@ -644,11 +719,11 @@ impl Scope<'_, '_> {
         let code = code.clone();
         let r = (|| {
             let v = parse(json).map_err(invalid)?;
-            let world = ctx.world();
-            let desc = parse_system(world, &v).map_err(invalid)?;
-            if let Some(why) = protected_write(world, &desc, owned) {
-                return Err((status::DENIED, why));
+            let desc = parse_system(ctx.world(), &v).map_err(invalid)?;
+            if let Some(why) = denied(ctx, &desc, owned) {
+                return Err((status::DENIED, format!("system `{}` {why}", desc.name)));
             }
+            let world = ctx.world();
             let mut sys = HotSystem {
                 terms: Terms::new(world, &desc.query),
                 layouts: Layouts::new(world, &desc, false),
@@ -694,27 +769,21 @@ impl Scope<'_, '_> {
         r.map_or_else(|e| self.fail(e), |()| status::OK)
     }
 
+    /// A handle to an API the manifest's `uses` lists (`DENIED` otherwise).
     pub(crate) fn use_api(&mut self, name: &[u8], minor: u32) -> Result<u32, i32> {
         let Scope::Load { ctx, apis, .. } = self else {
             return Err(status::WRONG_PHASE);
         };
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
-        let r = if ctx.provided.iter().any(|a| a.name == name) {
-            // Serving a call would re-enter the module's own code.
-            Err((
-                status::CONFLICT,
-                format!("a module cannot use API `{name}`, which it provides"),
-            ))
-        } else {
-            let e = |e: ModuleError| (status::NOT_FOUND, e.to_string());
-            ctx.use_api(name, minor).map_err(e)
-        };
-        match r {
+        match ctx.use_api(name, minor) {
             Ok(api) => {
                 apis.push(api);
                 Ok(apis.len() as u32 - 1)
             }
-            Err(e) => Err(self.fail(e)),
+            Err(e @ ModuleError::MissingApi { .. }) => {
+                Err(self.fail((status::NOT_FOUND, e.to_string())))
+            }
+            Err(e) => Err(self.fail(module(e))),
         }
     }
 
@@ -728,7 +797,7 @@ impl Scope<'_, '_> {
     ) -> i32 {
         let (apis, world) = match self {
             // SAFETY: see `Scope::Chunk::world`; a read scope's World is shared the same way.
-            Scope::Chunk { apis, world, .. } | Scope::Read { apis, world } => {
+            Scope::Chunk { apis, world, .. } | Scope::Read { apis, world, .. } => {
                 (*apis, ApiWorld::Chunk(unsafe { &**world }))
             }
             // SAFETY: the invoke owns the World exclusively while no query runs.
@@ -746,28 +815,39 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// Checks `need` in the chunk's layouts, or looks the invoke's World up with `in_world`
-    /// (`NOT_FOUND` if absent).
+    /// Checks `need` in the chunk's layouts, or the invoke's World and module with `in_world`,
+    /// which says why it refuses.
     fn lookup<T>(
-        &self,
+        &mut self,
         in_chunk: impl FnOnce(&Layouts) -> Result<T, i32>,
-        in_world: impl FnOnce(&World) -> Option<T>,
+        in_world: impl FnOnce(&World, &Code) -> Result<T, Failure>,
     ) -> Result<T, i32> {
-        match self {
-            Scope::Chunk { layouts, .. } => in_chunk(layouts),
+        let r = match self {
+            Scope::Chunk { layouts, .. } => return in_chunk(layouts),
             // SAFETY: the invoke owns the World exclusively while no query runs.
             Scope::Invoke {
-                world, busy: false, ..
-            } => in_world(unsafe { &**world }).ok_or(status::NOT_FOUND),
-            _ => Err(status::WRONG_PHASE),
-        }
+                world,
+                code,
+                busy: false,
+                ..
+            } => in_world(unsafe { &**world }, code),
+            _ => return Err(status::WRONG_PHASE),
+        };
+        r.map_err(|e| self.fail(e))
     }
 
-    /// Size of component `id`, for checking the data of a write.
-    pub(crate) fn component_size(&self, id: u32) -> Result<usize, i32> {
+    /// Size of component `id`, for checking the data of a write the module may make.
+    pub(crate) fn component_size(&mut self, id: u32) -> Result<usize, i32> {
         self.lookup(
             |l| l.component(id, WRITE),
-            |w| w.component_desc(ComponentId(id)).map(|d| d.size as usize),
+            |w, code| {
+                let id = ComponentId(id);
+                let d = w.component_desc(id).ok_or((status::NOT_FOUND, String::new()))?;
+                match code.write_denied(w, id) {
+                    Some(why) => Err((status::DENIED, format!("writes {why}"))),
+                    None => Ok(d.size as usize),
+                }
+            },
         )
     }
 
@@ -884,8 +964,14 @@ impl Scope<'_, '_> {
     /// The component's bytes, in a chunk if the system may read it; the caller copies them
     /// out right away.
     pub(crate) fn read_component(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
-        if let Scope::Chunk { layouts, .. } = self {
-            layouts.component(component, READ)?;
+        match self {
+            Scope::Chunk { layouts, .. } => {
+                layouts.component(component, READ)?;
+            }
+            Scope::Read { owned, .. } if !owned.contains(&ComponentId(component)) => {
+                return Err(status::DENIED);
+            }
+            _ => {}
         }
         let world = self.reader()?;
         let e = Entity::from_bits(entity).ok_or(status::INVALID)?;
@@ -944,9 +1030,13 @@ impl Scope<'_, '_> {
     pub(crate) fn events_send(&mut self, channel: u32, record: &[u8], payload: &[u8]) -> i32 {
         let bounds = self.lookup(
             |l| l.channel(channel, WRITE),
-            |w| {
-                let d = w.channel_desc(ChannelId(channel))?;
-                Some((d.record.size, d.payload_bytes))
+            |w, code| {
+                let ch = ChannelId(channel);
+                let d = w.channel_desc(ch).ok_or((status::NOT_FOUND, String::new()))?;
+                match send_denied(w, ch, &code.loaded().foreign) {
+                    Some(why) => Err((status::DENIED, format!("sends to {why}"))),
+                    None => Ok((d.record.size, d.payload_bytes)),
+                }
             },
         );
         match bounds {
@@ -1064,7 +1154,10 @@ impl Scope<'_, '_> {
         };
         let known = self.lookup(
             |l| l.blob(blob, WRITE),
-            |w| w.blob_name(BlobId(blob)).map(|_| ()),
+            |w, _| {
+                let name = w.blob_name(BlobId(blob));
+                name.map(|_| ()).ok_or((status::NOT_FOUND, String::new()))
+            },
         );
         match known {
             Ok(()) => self.push(Op::SetBlob(e, BlobId(blob), bytes.to_vec())),
@@ -1118,6 +1211,7 @@ impl Scope<'_, '_> {
             world,
             ops,
             code,
+            error,
             busy: busy @ false,
             ..
         } = self
@@ -1129,12 +1223,28 @@ impl Scope<'_, '_> {
         let Ok(desc) = parse(json).and_then(|v| parse_query(world, &v)) else {
             return Ok(status::INVALID);
         };
+        let written = desc.terms.iter().filter_map(|t| match *t {
+            Access::Write(id) | Access::WriteMarked(id) => Some(id),
+            _ => None,
+        });
+        if let Some(why) = written.clone().find_map(|id| code.write_denied(world, id)) {
+            *error = Some(format!("query writes {why}"));
+            return Ok(status::DENIED);
+        }
         let terms = Terms::new(world, &desc);
         let all = SystemDesc {
             query: desc.clone(),
             ..SystemDesc::new("", Stage::Update)
         };
-        let layouts = Layouts::new(world, &all, true);
+        let mut layouts = Layouts::new(world, &all, true);
+        for (i, c) in layouts.components.iter_mut().enumerate() {
+            if code.write_denied(world, ComponentId(i as u32)).is_some() {
+                c.1 &= !WRITE;
+            }
+        }
+        for (ch, _) in &code.loaded().foreign.channels {
+            grant(&mut layouts.channels, [ch.0], |c| c.2 &= !WRITE);
+        }
         let Ok(mut q) = world.query_dynamic(desc) else {
             return Ok(status::INVALID);
         };
@@ -1193,7 +1303,7 @@ impl HotSystem {
                 let mut inst = lock(m);
                 serial_chunks(query, world, layouts, apis, |h, c| {
                     inst.run_chunk(system, h, c, &self.terms)
-                        .map_err(|e| format!("run_chunk trapped: {e}"))
+                        .map_err(|e| format!("run_chunk {}: {e}", wasm::trapped(&e)))
                 })
             }
         };
@@ -1217,12 +1327,14 @@ fn serve(code: &Arc<Code>, api: u32, call: &mut ApiCall) -> i32 {
         ApiWorld::Chunk(w) => Scope::Read {
             world: *w,
             apis: code.apis(),
+            owned: &code.loaded().owned,
         },
         ApiWorld::Exclusive(w) => Scope::Invoke {
             world: &mut **w,
             code: code.clone(),
             ops: Vec::new(),
             result: None,
+            error: None,
             busy: false,
         },
     };
@@ -1233,12 +1345,12 @@ fn serve(code: &Arc<Code>, api: u32, call: &mut ApiCall) -> i32 {
         Kind::Native(lib) => Ok(lib.api_call(api, entry, h, input, call.output)),
         Kind::Wasm(m) => lock(m)
             .api_call(api, entry, h, input, call.output)
-            .map_err(|e| e.to_string()),
+            .map_err(|e| (wasm::status(&e), format!("{}: {e}", wasm::trapped(&e)))),
     };
     match ran {
-        Err(trap) => {
-            code.fault(&format!("api_call trapped: {trap}"));
-            status::PANIC
+        Err((s, why)) => {
+            code.fault(&format!("api_call {why}"));
+            s
         }
         Ok(status::PANIC) => {
             code.fault("api_call panicked");
@@ -1280,6 +1392,7 @@ fn invoke(
         code: code.clone(),
         ops: Vec::new(),
         result: None,
+        error: None,
         busy: false,
     };
     let h = handle(&mut scope);
@@ -1288,18 +1401,21 @@ fn invoke(
         Kind::Native(lib) => Ok(lib.invoke(capability, h, args.as_bytes())),
         Kind::Wasm(m) => lock(m).invoke(capability, h, args.as_bytes()),
     };
-    let Scope::Invoke { ops, result, .. } = scope else {
+    let Scope::Invoke {
+        ops, result, error, ..
+    } = scope
+    else {
         unreachable!()
     };
     let message = |s: i32| {
-        result
-            .clone()
-            .unwrap_or_else(|| format!("capability failed with status {s}"))
+        let m = result.clone().or_else(|| error.clone());
+        m.unwrap_or_else(|| format!("capability failed with status {s}"))
     };
     match ran {
         Err(trap) => {
-            code.fault(&format!("invoke trapped: {trap}"));
-            Err(CapError::Panic(format!("invoke trapped: {trap}")))
+            let why = format!("invoke {}: {trap}", wasm::trapped(&trap));
+            code.fault(&why);
+            Err(CapError::from_status(wasm::status(&trap), why))
         }
         Ok(status::PANIC) => {
             code.fault("invoke panicked");

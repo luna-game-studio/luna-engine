@@ -16,6 +16,6 @@ pub use capability::{
 };
 pub use core_module::CORE;
 pub use module::{
-    ApiRef, Build, Contract, Determinism, Grants, Module, ModuleContext, ModuleError, ModuleInfo,
+    ApiRef, Build, Contract, Determinism, Grants, Limits, Module, ModuleContext, ModuleError, ModuleInfo,
     ModuleManifest, ModuleState, Plugin, Provides, Requirement, Uses, set_state_blob, state_blob,
 };
