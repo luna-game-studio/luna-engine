@@ -808,10 +808,6 @@ fn pixel_ray(pixel: vec2f, size: vec2f) -> vec3f {
     return normalize(near.xyz / near.w - view.eye.xyz);
 }
 
-fn srgb_to_linear(c: vec3f) -> vec3f {
-    return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
-}
-
 // The normal with a tangent-space normal map texel applied; the tangent frame follows the
 // triangle's texture coordinates.
 fn perturb(n: vec3f, p: array<vec3f, 3>, uv: array<vec2f, 3>, texel: vec3f) -> vec3f {
@@ -1025,6 +1021,17 @@ fn light_visibility(position: vec3f, n: vec3f) -> f32 {
 }
 "#;
 
+// sRGB transfer functions: the frame output holds encoded values.
+const SRGB: &str = r#"
+fn srgb_to_linear(c: vec3f) -> vec3f {
+    return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+}
+
+fn linear_to_srgb(c: vec3f) -> vec3f {
+    return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
+}
+"#;
+
 const FULLSCREEN: &str = r#"
 @vertex
 fn fullscreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -1055,7 +1062,7 @@ fn hash_color(x: u32) -> vec3f {
     return vec3f(f32(h & 255u), f32((h >> 8u) & 255u), f32((h >> 16u) & 255u)) / 255.0;
 }
 
-// Output is linear; the sRGB target encodes it.
+// The output holds sRGB-encoded values.
 @fragment
 fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let p = vec2u(frag.xy);
@@ -1077,25 +1084,24 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             default: {}
         }
     }
-    return vec4f(color, 1.0);
+    return vec4f(linear_to_srgb(color), 1.0);
 }
 "#;
 
 const PRESENT: &str = r#"
 @group(0) @binding(0) var image: texture_2d<f32>;
 
+// The image holds encoded values; an sRGB target encodes them again.
 @fragment
 fn present_srgb(@builtin(position) frag: vec4f) -> @location(0) vec4f {
-    return textureLoad(image, vec2u(frag.xy), 0);
+    let c = textureLoad(image, vec2u(frag.xy), 0);
+    return vec4f(srgb_to_linear(c.rgb), c.a);
 }
 
 // For targets without hardware sRGB encoding.
 @fragment
 fn present_linear(@builtin(position) frag: vec4f) -> @location(0) vec4f {
-    let c = textureLoad(image, vec2u(frag.xy), 0);
-    let lo = c.rgb * 12.92;
-    let hi = 1.055 * pow(c.rgb, vec3f(1.0 / 2.4)) - 0.055;
-    return vec4f(select(hi, lo, c.rgb <= vec3f(0.0031308)), c.a);
+    return textureLoad(image, vec2u(frag.xy), 0);
 }
 "#;
 
@@ -1118,10 +1124,6 @@ struct DebugOut {
     @location(0) color: vec4f,
     @location(1) world: vec3f,
     @location(2) @interpolate(flat) unlit: u32,
-}
-
-fn srgb_to_linear(c: vec3f) -> vec3f {
-    return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
 }
 
 struct DebugVertex {
@@ -1167,7 +1169,7 @@ fn debug_shadow_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) i
 
 @fragment
 fn debug_line_fs(in: DebugOut) -> @location(0) vec4f {
-    return in.color;
+    return vec4f(linear_to_srgb(in.color.rgb), in.color.a);
 }
 
 // Flat shading from the face normal against the view direction, so solids read as 3D.
@@ -1179,7 +1181,7 @@ fn debug_triangle_fs(in: DebugOut) -> @location(0) vec4f {
     if in.unlit == 0u && dot(face, face) > 0.0 && dot(to_eye, to_eye) > 0.0 {
         shade = 0.45 + 0.55 * abs(dot(normalize(face), normalize(to_eye)));
     }
-    return vec4f(in.color.rgb * shade, in.color.a);
+    return vec4f(linear_to_srgb(in.color.rgb * shade), in.color.a);
 }
 "#;
 
@@ -1365,12 +1367,12 @@ const EXPAND_PARTS: &[&str] = &[PRELUDE, EXPAND];
 const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
-const RESOLVE_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RESOLVE];
+const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
 const LIGHTING_PARTS: &[&str] = &[PRELUDE, LIGHTING, UNSHADOWED];
 const LIGHTING_SHADOWED_PARTS: &[&str] = &[PRELUDE, LIGHTING, SHADOWED];
-const TONEMAP_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, TONEMAP];
-const PRESENT_PARTS: &[&str] = &[FULLSCREEN, PRESENT];
-const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, DEBUG_DRAW];
+const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
+const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
+const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
 const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS];
 const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 

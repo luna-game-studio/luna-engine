@@ -233,6 +233,7 @@ impl<'a> Recorder<'a> {
             self.d().cmd_begin_rendering(self.cb, &info);
             self.d().cmd_set_viewport(self.cb, 0, &[viewport]);
             self.d().cmd_set_scissor(self.cb, 0, &[area]);
+            self.d().cmd_set_blend_constants(self.cb, &[0.0; 4]);
         }
         self.start_pass(vk::PipelineBindPoint::GRAPHICS);
         Ok(())
@@ -419,6 +420,7 @@ impl<'a> Recorder<'a> {
                     },
                 )
             },
+            Command::SetBlendConstant(c) => unsafe { d.cmd_set_blend_constants(cb, c) },
             &Command::Draw {
                 vertex_count,
                 instance_count,
@@ -577,6 +579,43 @@ impl<'a> Recorder<'a> {
                     "CopySrc",
                 )?;
                 unsafe { d.cmd_copy_image_to_buffer(cb, t.raw, layout, dst, &[copy]) }
+            }
+            &Command::CopyTextureToTexture { src, dst } => {
+                let (src_tex, dst_tex) = (
+                    self.b.textures.get(src.texture.0)?,
+                    self.b.textures.get(dst.texture.0)?,
+                );
+                if src_tex.desc.format != dst_tex.desc.format {
+                    return Err(invalid("texture copy between different formats"));
+                }
+                let row = src.size[0] * src_tex.desc.format.bytes_per_pixel();
+                let (from, src_range) = src_tex.copy_region(&src, 0, row)?;
+                let (to, dst_range) = dst_tex.copy_region(&dst, 0, row)?;
+                let src_layout = self.layout_in(
+                    src.texture,
+                    src_range,
+                    &[L::TRANSFER_SRC_OPTIMAL, L::GENERAL],
+                    "CopySrc",
+                )?;
+                let dst_layout = self.layout_in(
+                    dst.texture,
+                    dst_range,
+                    &[L::TRANSFER_DST_OPTIMAL, L::GENERAL],
+                    "CopyDst",
+                )?;
+                let region = vk::ImageCopy2::default()
+                    .src_subresource(from.image_subresource)
+                    .src_offset(from.image_offset)
+                    .dst_subresource(to.image_subresource)
+                    .dst_offset(to.image_offset)
+                    .extent(from.image_extent);
+                let info = vk::CopyImageInfo2::default()
+                    .src_image(src_tex.raw)
+                    .src_image_layout(src_layout)
+                    .dst_image(dst_tex.raw)
+                    .dst_image_layout(dst_layout)
+                    .regions(std::slice::from_ref(&region));
+                unsafe { d.cmd_copy_image2(cb, &info) }
             }
             &Command::ClearBuffer {
                 buffer,

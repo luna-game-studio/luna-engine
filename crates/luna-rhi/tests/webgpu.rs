@@ -4,16 +4,23 @@
 use luna_rhi::*;
 
 fn on_gpu(check: fn(&mut Device)) {
-    on(pollster::block_on(Device::webgpu()), check);
+    on(|| pollster::block_on(Device::webgpu()), check);
 }
 
 /// The extended device: WebGPU limits plus binding arrays where the adapter has them.
 fn on_extended(check: fn(&mut Device)) {
-    on(pollster::block_on(Device::webgpu_native_extended()), check);
+    on(
+        || pollster::block_on(Device::webgpu_native_extended()),
+        check,
+    );
 }
 
-fn on(device: Result<Device>, check: fn(&mut Device)) {
-    match device {
+/// Runs one check at a time: wgpu devices created on parallel threads crash inside the Vulkan
+/// loader when wgpu names objects.
+fn on(device: impl FnOnce() -> Result<Device>, check: fn(&mut Device)) {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    match device() {
         Ok(mut device) => {
             println!("adapter: {}", device.capabilities().adapter_name);
             check(&mut device);
@@ -79,6 +86,26 @@ fn dynamic_offset_selects_uniform_slice() {
 }
 
 #[test]
+fn subtract_blend_takes_the_source_from_the_target() {
+    on_gpu(conformance::subtract_blend_takes_the_source_from_the_target);
+}
+
+#[test]
+fn multiply_blend_scales_the_target_by_the_source() {
+    on_gpu(conformance::multiply_blend_scales_the_target_by_the_source);
+}
+
+#[test]
+fn constant_blend_weighs_the_source_by_the_blend_constant() {
+    on_gpu(conformance::constant_blend_weighs_the_source_by_the_blend_constant);
+}
+
+#[test]
+fn copy_texture_to_texture_copies_a_region_into_an_array_layer() {
+    on_gpu(conformance::copy_texture_to_texture_copies_a_region_into_an_array_layer);
+}
+
+#[test]
 fn capabilities_report_webgpu_limits_and_no_native_only_features() {
     on_gpu(|device| {
         let caps = device.capabilities();
@@ -126,6 +153,10 @@ fn extended_device_still_runs_the_portable_checks() {
     on_extended(conformance::compute_writes_storage_buffer);
     on_extended(conformance::texture_upload_is_sampled_by_compute);
     on_extended(conformance::dynamic_offset_selects_uniform_slice);
+    on_extended(conformance::subtract_blend_takes_the_source_from_the_target);
+    on_extended(conformance::multiply_blend_scales_the_target_by_the_source);
+    on_extended(conformance::constant_blend_weighs_the_source_by_the_blend_constant);
+    on_extended(conformance::copy_texture_to_texture_copies_a_region_into_an_array_layer);
 }
 
 #[test]

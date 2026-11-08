@@ -245,28 +245,51 @@ pub(super) fn blend(mode: BlendMode) -> vk::PipelineColorBlendAttachmentState {
     use vk::BlendFactor as F;
     let state = vk::PipelineColorBlendAttachmentState::default()
         .color_write_mask(vk::ColorComponentFlags::RGBA);
-    let (src_color, dst_color, src_alpha, dst_alpha) = match mode {
+    let (src_color, dst_color, src_alpha, dst_alpha, op) = match mode {
         BlendMode::Replace => return state,
         BlendMode::Alpha => (
             F::SRC_ALPHA,
             F::ONE_MINUS_SRC_ALPHA,
             F::ONE,
             F::ONE_MINUS_SRC_ALPHA,
+            vk::BlendOp::ADD,
         ),
         BlendMode::PremultipliedAlpha => (
             F::ONE,
             F::ONE_MINUS_SRC_ALPHA,
             F::ONE,
             F::ONE_MINUS_SRC_ALPHA,
+            vk::BlendOp::ADD,
         ),
-        BlendMode::Additive => (F::ONE, F::ONE, F::ONE, F::ONE),
+        BlendMode::Additive => (F::ONE, F::ONE, F::ONE, F::ONE, vk::BlendOp::ADD),
+        BlendMode::Subtract => (
+            F::ONE,
+            F::ONE,
+            F::ONE,
+            F::ONE,
+            vk::BlendOp::REVERSE_SUBTRACT,
+        ),
+        BlendMode::Multiply => (
+            F::DST_COLOR,
+            F::ZERO,
+            F::DST_ALPHA,
+            F::ZERO,
+            vk::BlendOp::ADD,
+        ),
+        BlendMode::Constant => (
+            F::CONSTANT_COLOR,
+            F::ONE_MINUS_SRC_COLOR,
+            F::ONE,
+            F::ONE_MINUS_SRC_ALPHA,
+            vk::BlendOp::ADD,
+        ),
     };
     state
         .blend_enable(true)
         .src_color_blend_factor(src_color)
         .dst_color_blend_factor(dst_color)
-        .color_blend_op(vk::BlendOp::ADD)
+        .color_blend_op(op)
         .src_alpha_blend_factor(src_alpha)
         .dst_alpha_blend_factor(dst_alpha)
-        .alpha_blend_op(vk::BlendOp::ADD)
+        .alpha_blend_op(op)
 }
