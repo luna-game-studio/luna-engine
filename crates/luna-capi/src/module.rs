@@ -2,15 +2,16 @@
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
     App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
 };
-use luna_ecs::{QueryDesc, QueryState, Stage, SystemDesc, SystemId};
+use luna_ecs::{QueryState, SystemDesc, SystemId};
 use serde_json::{Value, json};
 
-use crate::ecs::{ChunkFn, run_chunks};
+use crate::ecs::{ChunkFn, declared_writes, run_chunks};
 use crate::*;
 
 /// A pointer handed back to C callbacks untouched.
@@ -57,12 +58,10 @@ type CapFn = unsafe extern "C" fn(
 
 pub(crate) struct SystemReg {
     pub id: u64,
-    pub name: String,
-    pub stage: Stage,
-    pub desc: QueryDesc,
+    /// Exclusive for `luna_system_add`; declared for `luna_system_register`.
+    pub desc: SystemDesc,
     pub cb: ChunkFn,
     pub user: UserData,
-    pub parallel: bool,
     /// The schedule's id while the module is enabled.
     pub live: Option<SystemId>,
 }
@@ -78,10 +77,17 @@ pub(crate) enum Reg {
 
 type Regs = Arc<Mutex<Vec<Reg>>>;
 
+/// What a C module's systems share: its registrations and whether one of its systems failed.
+#[derive(Clone, Default)]
+struct Shared {
+    regs: Regs,
+    faulted: Arc<AtomicBool>,
+}
+
 /// C-side bookkeeping, kept as a World resource so it lives and dies with the App.
 #[derive(Default)]
 struct CState {
-    modules: HashMap<String, Regs>,
+    modules: HashMap<String, Shared>,
     current: Option<String>,
     next_system: u64,
 }
@@ -95,36 +101,47 @@ fn state(app: &mut App) -> &mut CState {
 
 /// A module whose systems and capabilities come from C; `load` registers them again.
 struct CModule {
-    name: String,
-    regs: Regs,
+    manifest: ModuleManifest,
+    shared: Shared,
 }
 
 impl Module for CModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(self.name.clone(), "0.0.0")
+        self.manifest.clone()
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        for reg in self.regs.lock().unwrap().iter_mut() {
-            register(ctx, reg)?;
+        self.shared.faulted.store(false, Ordering::Release);
+        for reg in self.shared.regs.lock().unwrap().iter_mut() {
+            register(ctx, reg, &self.shared.faulted)?;
         }
         Ok(())
     }
+
+    fn faulted(&self) -> bool {
+        self.shared.faulted.load(Ordering::Acquire)
+    }
 }
 
-fn register(ctx: &mut ModuleContext, reg: &mut Reg) -> Result<(), ModuleError> {
+fn register(
+    ctx: &mut ModuleContext,
+    reg: &mut Reg,
+    faulted: &Arc<AtomicBool>,
+) -> Result<(), ModuleError> {
     match reg {
         Reg::System(s) => {
-            // Exclusive until C systems declare what their chunks touch beyond the query.
-            let desc = SystemDesc {
-                query: s.desc.clone(),
-                parallel: s.parallel,
-                exclusive: true,
-                ..SystemDesc::new(s.name.clone(), s.stage)
-            };
-            let (cb, user, parallel) = (s.cb, s.user, s.parallel);
-            s.live = Some(ctx.system(desc, move |w, q: &mut QueryState| {
-                run_chunks(w, q, cb, user, parallel);
+            let (cb, user, faulted) = (s.cb, s.user, faulted.clone());
+            let parallel = s.desc.parallel;
+            // An exclusive system may write what C may write; a declared one what it declares.
+            let declared = (!s.desc.exclusive).then(|| declared_writes(&s.desc));
+            s.live = Some(ctx.system(s.desc.clone(), move |w, q: &mut QueryState| {
+                // A failed system's module is unloaded after the frame; its systems stop now.
+                if faulted.load(Ordering::Acquire) {
+                    return;
+                }
+                if run_chunks(w, q, cb, user, parallel, declared.as_deref()) != LUNA_OK {
+                    faulted.store(true, Ordering::Release);
+                }
             })?);
             Ok(())
         }
@@ -171,12 +188,12 @@ pub(crate) fn add_registration(app: &mut App, mut reg: Reg) -> Res {
             "no module is open; call luna_module_begin first",
         );
     };
-    let regs = st.modules[&name].clone();
+    let shared = st.modules[&name].clone();
     // A disabled module registers it when it is enabled again.
     if app.module_state(&name) == Some(ModuleState::Enabled) {
-        app.with_module(&name, |ctx| register(ctx, &mut reg))??;
+        app.with_module(&name, |ctx| register(ctx, &mut reg, &shared.faulted))??;
     }
-    regs.lock().unwrap().push(reg);
+    shared.regs.lock().unwrap().push(reg);
     Ok(())
 }
 
@@ -187,7 +204,7 @@ pub(crate) fn next_system_id(app: &mut App) -> u64 {
 }
 
 pub(crate) fn remove_system(app: &mut App, id: u64) -> Res {
-    let regs: Vec<Regs> = state(app).modules.values().cloned().collect();
+    let regs: Vec<Regs> = state(app).modules.values().map(|m| m.regs.clone()).collect();
     for regs in regs {
         let mut regs = regs.lock().unwrap();
         if let Some(i) = regs
@@ -305,31 +322,35 @@ pub unsafe extern "C" fn luna_module_begin(
     name_len: usize,
 ) -> LunaStatus {
     guard(|| {
-        let app = self::app(app)?;
-        let name = text(name, name_len, "name")?.to_string();
-        if let Some(open) = &state(app).current {
+        let name = text(name, name_len, "name")?;
+        begin(self::app(app)?, ModuleManifest::new(name, "0.0.0"))
+    })
+}
+
+fn begin(app: &mut App, manifest: ModuleManifest) -> Res {
+    let name = manifest.name.clone();
+    if let Some(open) = &state(app).current {
+        return err(
+            LUNA_ERR_FAILED,
+            format!("module `{open}` is still open; call luna_module_end first"),
+        );
+    }
+    if !state(app).modules.contains_key(&name) {
+        if app.module(&name).is_some() {
             return err(
                 LUNA_ERR_FAILED,
-                format!("module `{open}` is still open; call luna_module_end first"),
+                format!("module `{name}` was not created through the C API"),
             );
         }
-        if !state(app).modules.contains_key(&name) {
-            if app.module(&name).is_some() {
-                return err(
-                    LUNA_ERR_FAILED,
-                    format!("module `{name}` was not created through the C API"),
-                );
-            }
-            let regs = Regs::default();
-            app.add_module(CModule {
-                name: name.clone(),
-                regs: regs.clone(),
-            })?;
-            state(app).modules.insert(name.clone(), regs);
-        }
-        state(app).current = Some(name);
-        Ok(())
-    })
+        let shared = Shared::default();
+        app.add_module(CModule {
+            manifest,
+            shared: shared.clone(),
+        })?;
+        state(app).modules.insert(name.clone(), shared);
+    }
+    state(app).current = Some(name);
+    Ok(())
 }
 
 /// Closes the module opened by `luna_module_begin`.

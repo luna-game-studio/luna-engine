@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use luna_app::reflect;
 use luna_ecs::{
     Access, Commands, ComponentDesc, ComponentId, Entity, QueryDesc, QueryState, RawChunk, Stage,
-    World,
+    SystemDesc, World,
 };
 
 use crate::module::{Reg, SystemReg, UserData, add_registration, next_system_id, remove_system};
@@ -179,6 +179,15 @@ fn split<'a>(sizes: &[u32], ids: &[u32], mut data: &'a [u8]) -> Res<Vec<(Compone
     Ok(parts)
 }
 
+/// The components a declared system may write: its query's write terms and `writes`.
+pub(crate) fn declared_writes(desc: &SystemDesc) -> Vec<ComponentId> {
+    let terms = desc.query.terms.iter().filter_map(|t| match *t {
+        Access::Write(id) | Access::WriteMarked(id) => Some(id),
+        _ => None,
+    });
+    terms.chain(desc.writes.iter().copied()).collect()
+}
+
 /// Runs `cb` over every chunk the query matches, then applies the commands it recorded.
 pub(crate) fn run_chunks(
     world: &mut World,
@@ -186,6 +195,7 @@ pub(crate) fn run_chunks(
     cb: ChunkFn,
     user: UserData,
     parallel: bool,
+    _declared: Option<&[ComponentId]>,
 ) -> LunaStatus {
     let sizes = sizes(world);
     let status = AtomicI32::new(LUNA_OK);
@@ -524,7 +534,7 @@ fn for_each(
     let Some(cb) = cb else {
         return err(LUNA_ERR_INVALID, "`callback` is null");
     };
-    match run_chunks(&mut a.world, &mut q.state, cb, UserData(user), parallel) {
+    match run_chunks(&mut a.world, &mut q.state, cb, UserData(user), parallel, None) {
         LUNA_OK => Ok(()),
         s => err(s, format!("chunk callback returned status {s}")),
     }
@@ -598,16 +608,19 @@ pub unsafe extern "C" fn luna_system_add(
         };
         let out = non_null(out_id, "out_id")?;
         let id = next_system_id(app);
+        let desc = SystemDesc {
+            query: desc,
+            parallel,
+            exclusive: true,
+            ..SystemDesc::new(text(name, name_len, "name")?, stage)
+        };
         add_registration(
             app,
             Reg::System(SystemReg {
                 id,
-                name: text(name, name_len, "name")?.to_string(),
-                stage,
                 desc,
                 cb,
                 user: UserData(user_data),
-                parallel,
                 live: None,
             }),
         )?;
