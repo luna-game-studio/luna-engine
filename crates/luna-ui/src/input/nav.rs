@@ -262,7 +262,10 @@ impl Search {
         let origin = [cc[0] - pc[0], cc[1] - pc[1]];
         let size = |(p, e): ([f32; 2], [f32; 2]), i: usize| e[i] - p[i];
         let ab = |i: usize| origin[i].abs() - 0.5 * size(r, i) - 0.5 * size(self.rect, i);
-        let d2 = [ab(0), ab(1)].iter().map(|v| v.max(0.0).powi(2)).sum::<f32>();
+        let d2 = [ab(0), ab(1)]
+            .iter()
+            .map(|v| v.max(0.0).powi(2))
+            .sum::<f32>();
         let cross = |v: [f32; 2]| (self.dir[0] * v[1] - self.dir[1] * v[0]).abs();
         match self.best {
             Some(_) if d2 > self.dist => {}

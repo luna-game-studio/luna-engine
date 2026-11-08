@@ -252,7 +252,13 @@ impl UiTestApp {
     }
 }
 
-fn key_event(code: Option<KeyCode>, key: Key, m: KeyMods, pressed: bool, apple: bool) -> InputEvent {
+fn key_event(
+    code: Option<KeyCode>,
+    key: Key,
+    m: KeyMods,
+    pressed: bool,
+    apple: bool,
+) -> InputEvent {
     InputEvent::Key(KeyInput {
         code,
         key,

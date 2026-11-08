@@ -92,7 +92,11 @@ fn a_disabled_focus_behavior_keeps_the_node_and_its_children_from_focus() {
 
     ui.get_mut::<UiFocus>(c).behavior_recursive = FOCUS_BEHAVIOR_DISABLED;
     ui.step();
-    assert_eq!(owner(&mut ui), None, "disabling the behavior releases the focus");
+    assert_eq!(
+        owner(&mut ui),
+        None,
+        "disabling the behavior releases the focus"
+    );
     assert!(grab_focus(ui.world(), child).is_err());
 }
 

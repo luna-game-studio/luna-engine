@@ -73,7 +73,11 @@ fn what_the_owner_and_navigation_leave_goes_to_the_game() {
     ui.key("Enter", true);
     ui.action("ui_focus_next");
     ui.key("x", true);
-    assert_eq!(unhandled(&mut ui), [INPUT_KEY], "only the plain key is left");
+    assert_eq!(
+        unhandled(&mut ui),
+        [INPUT_KEY],
+        "only the plain key is left"
+    );
 }
 
 struct Shortcuts {
@@ -111,15 +115,25 @@ fn a_shortcut_fires_its_node_on_an_exact_press() {
         .iter()
         .find(|(e, _)| s.ui.kind_name(e.kind) == "shortcut")
         .expect("the shortcut fired");
-    assert_eq!((shortcut.0.source, shortcut.0.item), (Some(s.a), Some(s.save)));
-    assert!(unhandled(&mut s.ui).is_empty(), "the shortcut handled the press");
+    assert_eq!(
+        (shortcut.0.source, shortcut.0.item),
+        (Some(s.a), Some(s.save))
+    );
+    assert!(
+        unhandled(&mut s.ui).is_empty(),
+        "the shortcut handled the press"
+    );
 
     s.ui.key("ctrl+shift+s", true);
     s.ui.key("ctrl+s", false);
     s.ui.key("s", true);
     assert_eq!(fired(&mut s.ui), []);
     s.ui.key("Escape", true);
-    assert_eq!(fired(&mut s.ui), [("shortcut".into(), s.a)], "an action input");
+    assert_eq!(
+        fired(&mut s.ui),
+        [("shortcut".into(), s.a)],
+        "an action input"
+    );
 
     let a = s.a;
     s.ui.get_mut::<UiCanvas>(a).visible = false;
@@ -153,15 +167,28 @@ fn context_shortcuts_fire_first_and_only_with_the_focus_inside() {
     let field = control(&mut s.ui, panel, FOCUS_ALL);
     let b = control(&mut s.ui, panel, FOCUS_NONE);
     let save = s.save;
-    s.ui.world().insert(b, (UiShortcut { shortcut: Some(save) },));
+    s.ui.world().insert(
+        b,
+        (UiShortcut {
+            shortcut: Some(save),
+        },),
+    );
     s.ui.get_mut::<UiFocus>(b).shortcut_context = Some(panel);
     let a = s.a;
 
     s.ui.key("ctrl+s", true);
-    assert_eq!(fired(&mut s.ui), [("shortcut".into(), a)], "focus outside the context");
+    assert_eq!(
+        fired(&mut s.ui),
+        [("shortcut".into(), a)],
+        "focus outside the context"
+    );
     grab_focus(s.ui.world(), field).unwrap();
     s.ui.key("ctrl+s", true);
-    assert_eq!(fired(&mut s.ui), [("shortcut".into(), b)], "focus inside the context");
+    assert_eq!(
+        fired(&mut s.ui),
+        [("shortcut".into(), b)],
+        "focus inside the context"
+    );
 }
 
 #[test]
@@ -170,7 +197,12 @@ fn among_nodes_without_a_context_the_later_one_fires() {
     let root = s.ui.root;
     let save = s.save;
     let later = control(&mut s.ui, root, FOCUS_NONE);
-    s.ui.world().insert(later, (UiShortcut { shortcut: Some(save) },));
+    s.ui.world().insert(
+        later,
+        (UiShortcut {
+            shortcut: Some(save),
+        },),
+    );
     s.ui.key("ctrl+s", true);
     assert_eq!(fired(&mut s.ui), [("shortcut".into(), later)]);
 }
@@ -181,7 +213,12 @@ fn a_shortcut_comes_after_the_owner_and_navigation() {
     let a = s.a;
     let tab = s.ui.world().spawn((UiShortcutDef {},));
     set_text_blob(&mut s.ui, tab, SHORTCUT_EVENTS, "Tab");
-    s.ui.world().insert(a, (UiShortcut { shortcut: Some(tab) },));
+    s.ui.world().insert(
+        a,
+        (UiShortcut {
+            shortcut: Some(tab),
+        },),
+    );
     grab_focus(s.ui.world(), a).unwrap();
     let root = s.ui.root;
     let _b = control(&mut s.ui, root, FOCUS_ALL);
@@ -239,7 +276,11 @@ fn input_the_game_handled_first_never_reaches_the_ui() {
     ui.text("t");
     assert_eq!(focus_owner(ui.world(), root), Some(a));
     assert_eq!(inputs(&mut ui), [(a, INPUT_TEXT as i64)]);
-    assert_eq!(unhandled(&mut ui), [INPUT_TEXT], "handled input is not left to the game");
+    assert_eq!(
+        unhandled(&mut ui),
+        [INPUT_TEXT],
+        "handled input is not left to the game"
+    );
     let _ = b;
 }
 

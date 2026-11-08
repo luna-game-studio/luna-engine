@@ -148,13 +148,7 @@ fn tree(more: bool) -> Tree {
             kids.push(row);
         }
     }
-    Tree {
-        s,
-        c0,
-        c1,
-        x,
-        kids,
-    }
+    Tree { s, c0, c1, x, kids }
 }
 
 const NEXT: &str = "ui_focus_next";
@@ -228,8 +222,14 @@ fn next_follows_the_next_overrides() {
     chain(&mut t);
     let (ctrl, c0, c1) = (t.s.ctrl, t.c0, t.c1);
     let (c10, c21, c02) = (t.kids[1][0], t.kids[2][1], t.kids[0][2]);
-    walk(&mut t.s.ui, &[(NEXT, c21), (NEXT, c10), (NEXT, c0), (NEXT, ctrl)]);
-    walk(&mut t.s.ui, &[(NEXT, c21), (NEXT, c10), (NEXT, c0), (PREV, c02)]);
+    walk(
+        &mut t.s.ui,
+        &[(NEXT, c21), (NEXT, c10), (NEXT, c0), (NEXT, ctrl)],
+    );
+    walk(
+        &mut t.s.ui,
+        &[(NEXT, c21), (NEXT, c10), (NEXT, c0), (PREV, c02)],
+    );
     grab_focus(t.s.ui.world(), c10).unwrap();
     walk(&mut t.s.ui, &[(PREV, c1)]);
     grab_focus(t.s.ui.world(), c21).unwrap();
@@ -256,8 +256,14 @@ fn prev_follows_the_prev_overrides() {
     chain(&mut t);
     let (ctrl, c0) = (t.s.ctrl, t.c0);
     let (c02, c11, c12, c20) = (t.kids[0][2], t.kids[1][1], t.kids[1][2], t.kids[2][0]);
-    walk(&mut t.s.ui, &[(PREV, c02), (PREV, c11), (PREV, c20), (PREV, ctrl)]);
-    walk(&mut t.s.ui, &[(PREV, c02), (PREV, c11), (PREV, c20), (NEXT, c20)]);
+    walk(
+        &mut t.s.ui,
+        &[(PREV, c02), (PREV, c11), (PREV, c20), (PREV, ctrl)],
+    );
+    walk(
+        &mut t.s.ui,
+        &[(PREV, c02), (PREV, c11), (PREV, c20), (NEXT, c20)],
+    );
     grab_focus(t.s.ui.world(), c11).unwrap();
     walk(&mut t.s.ui, &[(NEXT, c12)]);
     grab_focus(t.s.ui.world(), c02).unwrap();
@@ -285,8 +291,14 @@ fn grid() -> (UiTestApp, Vec<Vec<Entity>>) {
     let mut ui = UiTestApp::new();
     let root = ui.root;
     let page = control(&mut ui, root, FOCUS_NONE);
-    set_anchors_and_offsets_preset(ui.world(), page, LayoutPreset::FullRect, PresetMode::MinSize, 0)
-        .unwrap();
+    set_anchors_and_offsets_preset(
+        ui.world(),
+        page,
+        LayoutPreset::FullRect,
+        PresetMode::MinSize,
+        0,
+    )
+    .unwrap();
     let root = page;
     let g = (0..3)
         .map(|row| {

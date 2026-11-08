@@ -167,7 +167,13 @@ fn deliver(
 
 impl Keys {
     /// Routes a key, text, IME or gamepad record; returns whether it was handled.
-    pub(crate) fn route(&mut self, world: &mut World, root: Entity, seq: u64, r: &InputEvent) -> bool {
+    pub(crate) fn route(
+        &mut self,
+        world: &mut World,
+        root: Entity,
+        seq: u64,
+        r: &InputEvent,
+    ) -> bool {
         let owner = key_owner(world);
         let ev = device_event(world, r);
         if let Some((_, o)) = owner

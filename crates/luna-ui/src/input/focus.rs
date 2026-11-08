@@ -115,7 +115,10 @@ pub(crate) fn grab(world: &mut World, e: Entity, hide: bool, cause: u32) -> Resu
         release(world, root, prev, cause);
     }
     // Screen roots share the window's one focus owner.
-    if world.get::<UiRoot>(root).is_some_and(|r| r.kind == ROOT_SCREEN) {
+    if world
+        .get::<UiRoot>(root)
+        .is_some_and(|r| r.kind == ROOT_SCREEN)
+    {
         for other in hit::screens(world) {
             if let Some(o) = focus_owner(world, other).filter(|_| other != root) {
                 release(world, other, o, cause);
