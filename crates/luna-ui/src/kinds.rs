@@ -21,12 +21,12 @@ pub fn spawn(world: &mut World, kind: &str, parent: Option<Entity>) -> Result<En
     let e = world.spawn_empty();
     insert_kind(world, e, kind)?;
     if let Some(p) = parent {
-        tree::attach(world, e, p, None)?;
+        world.attach(e, p, None).map_err(|err| err.to_string())?;
     }
     Ok(e)
 }
 
-/// Gives `e` the bundle of `kind`, keeping its tree links if it already is a node.
+/// Gives `e` the bundle of `kind`, keeping its flags if it already is a node.
 pub(crate) fn insert_kind(world: &mut World, e: Entity, kind: &str) -> Result<(), String> {
     if !KINDS.contains(&kind) {
         return Err(format!(

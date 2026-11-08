@@ -55,16 +55,9 @@ pub const STATE_FOCUS_VISIBLE: u32 = 16;
 pub const STATE_DRAG_OVER: u32 = 32;
 
 component! {
-    /// Tree links of a UI node; edit them through `luna_ui::tree` or the request components.
+    /// Marks a UI node and holds its `NODE_*` flags; its links are the World's `Hierarchy`.
     #[derive(Default)]
-    pub struct UiNode {
-        pub parent: Option<Entity>,
-        pub first_child: Option<Entity>,
-        pub last_child: Option<Entity>,
-        pub next_sibling: Option<Entity>,
-        pub prev_sibling: Option<Entity>,
-        pub flags: u32,
-    }
+    pub struct UiNode { pub flags: u32 }
 }
 
 component! {
@@ -229,26 +222,6 @@ component! {
         pub emulate_mouse_from_touch: bool,
         pub emulate_touch_from_mouse: bool,
     }
-}
-
-component! {
-    /// Request: attach the entity under `parent` before `before` (none = last); no parent detaches.
-    pub struct UiAttach { pub parent: Option<Entity>, pub before: Option<Entity> }
-}
-
-component! {
-    /// Request: detach the entity from its parent.
-    pub struct UiDetach {}
-}
-
-component! {
-    /// Request: despawn the entity and its subtree.
-    pub struct UiDespawn {}
-}
-
-component! {
-    /// Request: give the entity the bundle of `kind` (an interned name) and attach it.
-    pub struct UiSpawnKind { pub parent: Option<Entity>, pub before: Option<Entity>, pub kind: u32 }
 }
 
 pub const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];

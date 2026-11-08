@@ -188,7 +188,7 @@ pub fn add_spacer(world: &mut World, b: Entity, begin: bool) -> Result<Entity, S
     world.get_mut::<UiMouse>(e).unwrap().filter = MOUSE_PASS;
     world.get_mut::<UiPlace>(e).unwrap().size_flags[vertical as usize] = SIZE_FILL | SIZE_EXPAND;
     if let (true, Some(f)) = (begin, first) {
-        tree::move_before(world, e, f)?;
+        world.move_before(e, f).map_err(|err| err.to_string())?;
     }
     Ok(e)
 }

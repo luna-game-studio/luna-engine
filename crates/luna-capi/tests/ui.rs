@@ -1,4 +1,4 @@
-//! The `luna_ui_*` functions.
+//! The `luna_ui_*` functions and UI trees edited through the core attach functions.
 
 use std::ptr;
 
@@ -62,16 +62,16 @@ fn c_builds_a_ui_tree_and_reads_laid_out_rects() {
     assert_eq!(r.xform, [1.0, 0.0, 0.0, 1.0, 15.0, 25.0]);
 
     let other = app.spawn(0, "").unwrap();
-    assert_eq!(unsafe { luna_ui_attach(app.0, child, other, 0) }, LUNA_OK);
+    assert_eq!(unsafe { luna_entity_attach(app.0, child, other, 0) }, LUNA_OK);
     assert_eq!(app.rect(child).xform[4..], [5.0, 5.0]);
     assert_eq!(
-        unsafe { luna_ui_attach(app.0, other, child, 0) },
+        unsafe { luna_entity_attach(app.0, other, child, 0) },
         LUNA_ERR_INVALID
     );
-    assert_eq!(unsafe { luna_ui_detach(app.0, child) }, LUNA_OK);
+    assert_eq!(unsafe { luna_entity_detach(app.0, child) }, LUNA_OK);
     let sibling = app.spawn(other, "").unwrap();
     assert_eq!(
-        unsafe { luna_ui_attach(app.0, child, other, sibling) },
+        unsafe { luna_entity_attach(app.0, child, other, sibling) },
         LUNA_OK
     );
 }
@@ -99,7 +99,7 @@ fn unknown_kinds_and_entities_are_reported() {
         LUNA_ERR_NOT_FOUND
     );
     assert_eq!(
-        unsafe { luna_ui_detach(app.0, 1 << 40) },
+        unsafe { luna_entity_detach(app.0, 1 << 40) },
         LUNA_ERR_NOT_FOUND
     );
 }

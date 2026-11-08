@@ -13,7 +13,7 @@ mod tess;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
-use luna_ecs::{BlobId, ChangeCursor, Component, Entity, World, component};
+use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, World, component};
 use luna_renderer::{
     PrimKind, RenderUi, Renderer, UI_BATCH_TEXTURES, UI_NO_TEXTURE, UiBatch, UiBlend, UiClip,
     UiImage, UiXform, unpack_color, xform_flags,
@@ -162,6 +162,7 @@ impl Draw {
             texture_log: changed::<UiTexture>(world),
             walk_logs: vec![
                 changed::<UiNode>(world),
+                changed::<Hierarchy>(world),
                 changed::<UiCanvas>(world),
                 changed::<UiGlobal>(world),
                 changed::<UiModulate>(world),
@@ -348,7 +349,8 @@ impl Draw {
             .into_iter()
             .filter(|(e, r)| {
                 matches!(r.kind, ROOT_SCREEN | ROOT_WINDOW)
-                    && world.get::<UiNode>(*e).is_some_and(|n| n.parent.is_none())
+                    && world.get::<UiNode>(*e).is_some()
+                    && tree::parent(world, *e).is_none()
             })
             .map(|(e, r)| {
                 (

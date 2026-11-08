@@ -21,7 +21,7 @@ pub mod place;
 use std::collections::{BTreeMap, HashMap};
 
 use arrangers::{Arranger, Me, arranged, kid};
-use luna_ecs::{ChangeCursor, Component, Entity, World};
+use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, World};
 
 use crate::*;
 
@@ -109,12 +109,12 @@ impl PreOrder {
     }
 }
 
-/// Roots: nodes with `UiRoot` and no parent.
+/// Roots: nodes with `UiRoot` and no UI parent.
 pub(crate) fn roots(world: &mut World) -> Vec<Entity> {
     let roots = all::<UiRoot>(world);
     let roots = roots.into_iter().map(|(e, _)| e);
     roots
-        .filter(|&e| world.get::<UiNode>(e).is_some_and(|n| n.parent.is_none()))
+        .filter(|&e| world.get::<UiNode>(e).is_some() && tree::parent(world, e).is_none())
         .collect()
 }
 
@@ -245,6 +245,7 @@ impl Cache {
     pub fn new(world: &mut World) -> Self {
         let logs = vec![
             track::<UiNode>(world, Source::Tree),
+            track::<Hierarchy>(world, Source::Tree),
             track::<UiRoot>(world, Source::Root),
             track::<UiPlace>(world, Source::Place),
             track::<UiCanvas>(world, Source::Canvas),

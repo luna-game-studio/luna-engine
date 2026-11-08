@@ -1,8 +1,9 @@
-//! Tree edits, the repair after raw despawns, request components and hot-plug.
+//! The UI tree on the World's hierarchy: edits, despawns, `ui.reparent` and hot-plug.
 
 use luna_app::App;
 use luna_ecs::{Entity, World};
 use luna_ui::*;
+use serde_json::json;
 
 fn app() -> (App, Entity) {
     let mut app = App::new();
@@ -15,17 +16,10 @@ fn kids(world: &World, e: Entity) -> Vec<Entity> {
     tree::children(world, e)
 }
 
-/// Every link agrees with its counterpart: parent ↔ first / last child, next ↔ prev.
+/// Every node's children list it as their parent, down the whole subtree.
 fn assert_consistent(world: &World, parent: Entity) {
-    let kids = kids(world, parent);
-    let n = world.get::<UiNode>(parent).unwrap();
-    assert_eq!(n.first_child, kids.first().copied());
-    assert_eq!(n.last_child, kids.last().copied());
-    for (i, &k) in kids.iter().enumerate() {
-        let n = world.get::<UiNode>(k).unwrap();
-        assert_eq!(n.parent, Some(parent));
-        assert_eq!(n.prev_sibling, i.checked_sub(1).map(|j| kids[j]));
-        assert_eq!(n.next_sibling, kids.get(i + 1).copied());
+    for k in kids(world, parent) {
+        assert_eq!(tree::parent(world, k), Some(parent));
         assert_consistent(world, k);
     }
 }
@@ -43,17 +37,80 @@ fn attach_inserts_before_a_sibling_or_last_and_moves_whole_subtrees() {
     let [a, b, c] = spawn_n(w, root, 3).try_into().unwrap();
     let d = spawn(w, "control", Some(a)).unwrap();
     assert_eq!(kids(w, root), [a, b, c]);
-    tree::move_before(w, c, a).unwrap();
+    w.move_before(c, a).unwrap();
     assert_eq!(kids(w, root), [c, a, b]);
-    tree::attach(w, a, b, None).unwrap();
+    w.attach(a, b, None).unwrap();
     assert_eq!(kids(w, root), [c, b]);
     assert_eq!(kids(w, b), [a]);
     assert_eq!(kids(w, a), [d]);
-    tree::detach(w, b);
+    w.detach(b).unwrap();
     assert_eq!(kids(w, root), [c]);
     assert_eq!(tree::parent(w, b), None);
     assert_consistent(w, root);
     assert_consistent(w, b);
+}
+
+#[test]
+fn spawn_before_a_sibling_and_add_spacer_at_the_start_keep_sibling_order() {
+    let (mut app, root) = app();
+    let w = &mut app.world;
+    let b = spawn(w, "hbox", Some(root)).unwrap();
+    let [x, y] = spawn_n(w, b, 2).try_into().unwrap();
+    let s = add_spacer(w, b, true).unwrap();
+    assert_eq!(kids(w, b), [s, x, y]);
+}
+
+#[test]
+fn a_raw_despawn_of_a_node_despawns_its_subtree_and_keeps_its_siblings_in_order() {
+    let (mut app, root) = app();
+    let w = &mut app.world;
+    let [a, b, c] = spawn_n(w, root, 3).try_into().unwrap();
+    let kids_of_b = spawn_n(w, b, 3);
+    let grandchild = spawn(w, "control", Some(kids_of_b[1])).unwrap();
+    app.update();
+    app.world.despawn(b);
+    assert!(kids_of_b.iter().all(|&k| !app.world.contains(k)));
+    assert!(!app.world.contains(grandchild));
+    assert_eq!(kids(&app.world, root), [a, c]);
+    app.update();
+    assert_consistent(&app.world, root);
+}
+
+#[test]
+fn nodes_spawned_and_raw_despawned_in_one_frame_leave_a_laid_out_tree() {
+    let (mut app, root) = app();
+    let k = spawn_n(&mut app.world, root, 4);
+    app.world.despawn(k[1]);
+    app.update();
+    assert_eq!(kids(&app.world, root), [k[0], k[2], k[3]]);
+    let o = PreOrder::build(&app.world, root);
+    assert_eq!(o.entities, [root, k[0], k[2], k[3]]);
+}
+
+#[test]
+fn ui_reparent_places_the_node_before_a_sibling_and_keeps_the_others_in_order() {
+    let (mut app, root) = app();
+    let w = &mut app.world;
+    let [a, b, c] = spawn_n(w, root, 3).try_into().unwrap();
+    let [d, e, f] = spawn_n(w, a, 3).try_into().unwrap();
+    let reparent = |app: &mut App, args: serde_json::Value| app.invoke("ui.reparent", args);
+    reparent(&mut app, json!({"entity": a.to_bits(), "parent": c.to_bits()})).unwrap();
+    assert_eq!(kids(&app.world, root), [b, c]);
+    assert_eq!(kids(&app.world, c), [a]);
+    assert_eq!(kids(&app.world, a), [d, e, f]);
+    reparent(&mut app, json!({"entity": e.to_bits(), "parent": root.to_bits(), "before": b.to_bits()})).unwrap();
+    assert_eq!(kids(&app.world, root), [e, b, c]);
+    assert_eq!(kids(&app.world, a), [d, f]);
+    reparent(&mut app, json!({"entity": f.to_bits(), "parent": a.to_bits(), "before": d.to_bits()})).unwrap();
+    assert_eq!(kids(&app.world, a), [f, d]);
+    let err = reparent(&mut app, json!({"entity": c.to_bits(), "parent": a.to_bits()})).unwrap_err();
+    assert!(err.to_string().contains("descendant"), "{err}");
+    assert_eq!(kids(&app.world, root), [e, b, c]);
+    let got = reparent(&mut app, json!({"entity": b.to_bits()})).unwrap();
+    assert_eq!(got["parent"], serde_json::Value::Null);
+    assert_eq!(kids(&app.world, root), [e, c]);
+    app.update();
+    assert_consistent(&app.world, root);
 }
 
 #[test]
@@ -62,125 +119,27 @@ fn a_node_cannot_be_attached_under_itself_or_its_descendants() {
     let w = &mut app.world;
     let a = spawn(w, "control", Some(root)).unwrap();
     let b = spawn(w, "control", Some(a)).unwrap();
-    assert!(tree::attach(w, a, a, None).is_err());
-    assert!(tree::attach(w, a, b, None).is_err());
-    assert!(tree::attach(w, b, root, Some(b)).is_err());
+    assert!(w.attach(a, a, None).is_err());
+    assert!(w.attach(a, b, None).is_err());
+    assert!(w.attach(b, root, Some(b)).is_err());
     assert_eq!(kids(w, a), [b]);
 }
 
 #[test]
-fn despawn_recursive_removes_the_subtree_and_relinks_siblings() {
+fn entities_without_ui_node_in_the_hierarchy_are_not_ui_children_or_parents() {
     let (mut app, root) = app();
     let w = &mut app.world;
-    let [a, b, c] = spawn_n(w, root, 3).try_into().unwrap();
-    let d = spawn(w, "control", Some(b)).unwrap();
-    tree::despawn_recursive(w, b);
-    assert!(!w.contains(b) && !w.contains(d));
-    assert_eq!(kids(w, root), [a, c]);
-    assert_consistent(w, root);
-}
-
-#[test]
-fn a_raw_despawned_parent_takes_its_children_along() {
-    let (mut app, root) = app();
-    let w = &mut app.world;
-    let [a, b] = spawn_n(w, root, 2).try_into().unwrap();
-    let kids_of_a = spawn_n(w, a, 3);
-    let grandchild = spawn(w, "control", Some(kids_of_a[1])).unwrap();
+    let a = spawn(w, "control", Some(root)).unwrap();
+    let other = w.spawn_empty();
+    w.attach(other, a, None).unwrap();
+    let b = spawn(w, "control", Some(a)).unwrap();
+    assert_eq!(kids(w, a), [b]);
+    let holder = w.spawn_empty();
+    w.attach(root, holder, None).unwrap();
+    assert_eq!(tree::parent(w, root), None);
     app.update();
-    app.world.despawn(a);
-    app.update();
-    assert!(kids_of_a.iter().all(|&k| !app.world.contains(k)));
-    assert!(!app.world.contains(grandchild));
-    assert_eq!(kids(&app.world, root), [b]);
-    assert_consistent(&app.world, root);
-}
-
-#[test]
-fn raw_despawned_siblings_are_bridged_in_order() {
-    let (mut app, root) = app();
-    let k = spawn_n(&mut app.world, root, 7);
-    app.update();
-    for i in [0, 2, 3, 6] {
-        app.world.despawn(k[i]);
-    }
-    app.update();
-    assert_eq!(kids(&app.world, root), [k[1], k[4], k[5]]);
-    assert_consistent(&app.world, root);
-}
-
-#[test]
-fn siblings_spawned_and_raw_despawned_in_one_frame_still_leave_a_consistent_tree() {
-    let (mut app, root) = app();
-    let k = spawn_n(&mut app.world, root, 4);
-    app.world.despawn(k[1]);
-    app.update();
-    assert_eq!(kids(&app.world, root), [k[0], k[2], k[3]]);
-    assert_consistent(&app.world, root);
-}
-
-#[test]
-fn requests_inserted_in_one_run_spawn_before_they_attach() {
-    let (mut app, root) = app();
-    let w = &mut app.world;
-    let kind = names(w).intern("control");
-    let b = spawn_n(w, root, 1)[0];
-    w.begin_run();
-    let c = w.spawn((UiSpawnKind {
-        parent: Some(root),
-        before: None,
-        kind,
-    },));
-    w.insert(
-        b,
-        (UiAttach {
-            parent: Some(c),
-            before: None,
-        },),
-    );
-    w.end_run();
-    app.update();
-    assert_eq!(kids(&app.world, root), [c]);
-    assert_eq!(kids(&app.world, c), [b]);
-}
-
-#[test]
-fn requests_apply_in_the_order_they_were_inserted() {
-    let (mut app, root) = app();
-    let w = &mut app.world;
-    let [a, b] = spawn_n(w, root, 2).try_into().unwrap();
-    let kind = names(w).intern("control");
-    let c = w.spawn((UiSpawnKind {
-        parent: Some(root),
-        before: Some(a),
-        kind,
-    },));
-    w.insert(
-        b,
-        (UiAttach {
-            parent: Some(c),
-            before: None,
-        },),
-    );
-    w.insert(a, (UiDetach {},));
-    w.insert(
-        a,
-        (UiAttach {
-            parent: Some(root),
-            before: None,
-        },),
-    );
-    app.update();
-    let w = &app.world;
-    assert_eq!(kids(w, root), [c, a]);
-    assert_eq!(kids(w, c), [b]);
-    assert!(w.get::<UiAttach>(a).is_none() && w.get::<UiSpawnKind>(c).is_none());
-    assert_eq!(w.get::<UiKind>(c).unwrap().kind, kind);
-
-    app.world.insert(c, (UiDespawn {},));
-    app.update();
-    assert!(!app.world.contains(c) && !app.world.contains(b));
-    assert_eq!(kids(&app.world, root), [a]);
+    assert_eq!(app.world.get::<UiRect>(b).unwrap().size, [0.0, 0.0]);
+    assert!(app.world.get::<UiRect>(other).is_none());
 }
 
 #[test]
@@ -217,4 +176,23 @@ fn disabling_and_enabling_the_module_keeps_the_tree_and_lays_it_out_again() {
     assert_eq!(kids(&app.world, root), [a]);
     assert_eq!(kids(&app.world, a), [b]);
     assert_eq!(app.world.get::<UiRect>(a).unwrap().size, [200.0, 80.0]);
+}
+
+#[test]
+fn layout_follows_nodes_moved_through_the_core_hierarchy() {
+    let mut ui = testing::UiTestApp::new();
+    let root = ui.root;
+    let [a, b] = [ui.spawn("control", root), ui.spawn("control", root)];
+    ui.place(a).offsets = [100.0, 50.0, 200.0, 150.0];
+    ui.place(b).offsets = [10.0, 10.0, 20.0, 20.0];
+    ui.step();
+    assert_eq!(ui.get::<UiGlobal>(b).xform[4..], [10.0, 10.0]);
+    ui.world().attach(b, a, None).unwrap();
+    ui.step();
+    assert_eq!(ui.get::<UiGlobal>(b).xform[4..], [110.0, 60.0]);
+    ui.world().detach(b).unwrap();
+    ui.world().attach(b, root, Some(a)).unwrap();
+    ui.step();
+    assert_eq!(ui.get::<UiGlobal>(b).xform[4..], [10.0, 10.0]);
+    assert_eq!(ui.world().children(root).collect::<Vec<_>>(), [b, a]);
 }

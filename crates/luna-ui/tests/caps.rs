@@ -125,7 +125,7 @@ fn an_agent_builds_a_tree_reads_its_rects_and_edits_placement() {
     let got = invoke(&mut app, "ui.get", json!({"entity": child}));
     assert_eq!(got["components"]["UiRect"]["size"], json!([30.0, 20.0]));
     assert_eq!(got["components"]["UiTransform"]["rotation"], json!(0.5));
-    assert_eq!(got["components"]["UiNode"]["parent"], panel);
+    assert_eq!(got["parent"], panel);
 
     invoke(
         &mut app,
@@ -243,10 +243,13 @@ fn ui_stats_counts_the_nodes_the_last_layout_visited() {
 }
 
 #[test]
-fn ui_set_refuses_outputs_and_tree_links() {
+fn ui_set_refuses_outputs_and_tree_links_but_takes_node_flags() {
     let mut app = app();
     let e = invoke(&mut app, "ui.spawn", json!({"kind": "control"}))["entity"].clone();
-    for comp in ["UiRect", "UiNode"] {
+    let flags = json!({"UiNode": {"flags": NODE_TOP_LEVEL}});
+    let got = invoke(&mut app, "ui.set", json!({"entity": e, "components": flags}));
+    assert_eq!(got["components"]["UiNode"]["flags"], NODE_TOP_LEVEL);
+    for comp in ["UiRect", "Hierarchy"] {
         let err = app
             .invoke("ui.set", json!({"entity": e, "components": {comp: {}}}))
             .unwrap_err();

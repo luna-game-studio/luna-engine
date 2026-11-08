@@ -36,7 +36,7 @@ fn node_at(app: &App, args: &Value, key: &str) -> Result<Entity, CapError> {
     Ok(e)
 }
 
-/// Components agents read and write, by short name. Outputs and tree links are read-only.
+/// Components agents read and write, by short name. Outputs are read-only.
 fn component_ids(world: &mut World) -> Vec<(&'static str, ComponentId, bool)> {
     fn c<T: Component>(w: &mut World, writable: bool) -> (&'static str, ComponentId, bool) {
         (
@@ -46,7 +46,7 @@ fn component_ids(world: &mut World) -> Vec<(&'static str, ComponentId, bool)> {
         )
     }
     vec![
-        c::<UiNode>(world, false),
+        c::<UiNode>(world, true),
         c::<UiPart>(world, true),
         c::<UiRoot>(world, true),
         c::<UiPlace>(world, true),
@@ -110,7 +110,7 @@ fn write_components(world: &mut World, e: Entity, comps: &Value) -> Result<(), C
         };
         if !writable {
             return Err(invalid(format!(
-                "`{short}` is written by luna.ui; use ui.reparent for tree links"
+                "`{short}` is written by luna.ui"
             )));
         }
         if !world.has(e, id) {
@@ -130,7 +130,9 @@ fn write_components(world: &mut World, e: Entity, comps: &Value) -> Result<(), C
 
 fn ui_get(app: &mut App, args: Value) -> Result<Value, CapError> {
     let e = node_at(app, &args, "entity")?;
-    Ok(json!({ "entity": e.to_bits(), "components": read_components(&mut app.world, e) }))
+    let parent = tree::parent(&app.world, e).map(Entity::to_bits);
+    let components = read_components(&mut app.world, e);
+    Ok(json!({ "entity": e.to_bits(), "parent": parent, "components": components }))
 }
 
 fn ui_set(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -157,7 +159,7 @@ fn ui_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
     let before = entity_at(&args, "before")?;
     let e = spawn(&mut app.world, kind, Some(parent)).map_err(invalid)?;
     let res = match before {
-        Some(b) => tree::attach(&mut app.world, e, parent, Some(b)).map_err(invalid),
+        Some(b) => (app.world.attach(e, parent, Some(b))).map_err(|err| invalid(err.to_string())),
         None => Ok(()),
     }
     .and_then(|_| match args.get("props") {
@@ -165,7 +167,7 @@ fn ui_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
         None => Ok(()),
     });
     if let Err(err) = res {
-        tree::despawn_recursive(&mut app.world, e);
+        app.world.despawn(e);
         return Err(err);
     }
     Ok(json!({ "entity": e.to_bits() }))
@@ -175,10 +177,11 @@ fn ui_reparent(app: &mut App, args: Value) -> Result<Value, CapError> {
     let e = node_at(app, &args, "entity")?;
     match entity_at(&args, "parent")? {
         Some(p) => {
+            tree::node(&app.world, p).map_err(invalid)?;
             let before = entity_at(&args, "before")?;
-            tree::attach(&mut app.world, e, p, before).map_err(invalid)?
+            (app.world.attach(e, p, before)).map_err(|err| invalid(err.to_string()))?
         }
-        None => tree::detach(&mut app.world, e),
+        None => app.world.detach(e)?,
     }
     let parent = tree::parent(&app.world, e).map(Entity::to_bits);
     Ok(json!({ "entity": e.to_bits(), "parent": parent }))
@@ -313,7 +316,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Fields not named keep their values. `UiTransform`, `UiOffsetTransform`, \
                  `UiModulate` and `UiA11y` are added with defaults when missing. `UiPlace` holds \
                  anchors and offsets (left, top, right, bottom), grow, min / max size. Outputs \
-                 (`UiRect`, `UiGlobal`, `UiMeasure`, `UiState`) and `UiNode` links are refused. \
+                 (`UiRect`, `UiGlobal`, `UiMeasure`, `UiState`) are refused; tree links are edited by \
+                 ui.reparent. \
                  Returns the node as ui.get does.",
             )
         },

@@ -1,9 +1,8 @@
 //! The `luna.ui` module: UI nodes are entities with POD components, one per capability.
 //!
-//! - **tree** (`PreUpdate`, `PostUpdate`): repairs the links around nodes despawned without
-//!   `tree::despawn_recursive` (siblings relinked, children despawned).
-//! - **requests** (`PreUpdate`, `PostUpdate`): applies `UiAttach`, `UiDetach`, `UiDespawn` and
-//!   `UiSpawnKind` in the order they were inserted.
+//! The tree is the World's hierarchy over UI nodes (`tree`); despawning a node despawns its
+//! subtree.
+//!
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
@@ -65,10 +64,6 @@ pub fn init(world: &mut World) {
     world.register::<UiGlobal>();
     world.register::<UiState>();
     world.register::<UiSettings>();
-    world.register::<UiAttach>();
-    world.register::<UiDetach>();
-    world.register::<UiDespawn>();
-    world.register::<UiSpawnKind>();
     world.register::<UiBox>();
     world.register::<UiCenter>();
     events::init(world);
@@ -92,11 +87,6 @@ impl Module for UiModule {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         init(ctx.world());
-        for stage in [Stage::PreUpdate, Stage::PostUpdate] {
-            let mut repair = tree::Repair::new(ctx.world());
-            ctx.add_system(stage, "luna.ui.tree", move |w| repair.run(w));
-            ctx.add_system(stage, "luna.ui.requests", tree::apply_requests);
-        }
         let cache = layout::Cache::new(ctx.world());
         ctx.world().insert_resource(cache);
         ctx.add_system(Stage::PostUpdate, "luna.ui.layout", layout::layout_now);

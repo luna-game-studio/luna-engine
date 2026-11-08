@@ -139,19 +139,12 @@ pub(crate) fn flush(world: &mut World) {
         let mut path = Vec::new();
         let mut x = e;
         loop {
-            let n = world.get::<UiNode>(x).copied().unwrap_or_default();
-            let Some(p) = n.parent else {
+            let Some(p) = tree::parent(world, x) else {
                 let r = roots.iter().position(|&r| r == x);
                 path.push(r.map_or(u32::MAX, |r| r as u32));
                 break;
             };
-            let mut pos = 0;
-            let mut s = n.prev_sibling;
-            while let Some(y) = s {
-                pos += 1;
-                s = world.get::<UiNode>(y).and_then(|n| n.prev_sibling);
-            }
-            path.push(pos);
+            path.push(world.children(p).position(|c| c == x).unwrap_or(0) as u32);
             x = p;
         }
         path.reverse();

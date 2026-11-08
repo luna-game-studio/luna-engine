@@ -125,6 +125,18 @@ fn nodes_draw_in_tree_order_children_after_parents_and_behind_children_before() 
 }
 
 #[test]
+fn moving_a_node_before_its_sibling_redraws_in_the_new_order() {
+    let mut app = app();
+    let a = node(&mut app, None, &rect([0.1, 0.0, 0.0, 1.0]));
+    let b = node(&mut app, None, &rect([0.2, 0.0, 0.0, 1.0]));
+    app.update();
+    app.world.move_before(b, a).unwrap();
+    app.update();
+    let r: Vec<f32> = reds(&app).iter().map(|x| (x * 10.0).round()).collect();
+    assert_eq!(r, [2.0, 1.0]);
+}
+
+#[test]
 fn z_index_sorts_into_buckets_and_relative_z_adds_the_parents() {
     let mut app = app();
     let a = node(&mut app, None, &rect([0.1, 0.0, 0.0, 1.0]));
@@ -274,7 +286,7 @@ fn a_despawned_node_is_no_longer_drawn_and_a_texture_change_repaints_its_users()
     let gone = node(&mut app, None, &rect([1.0; 4]));
     app.update();
     assert_eq!(stats(&app).drawn_nodes, 2);
-    tree::despawn_recursive(&mut app.world, gone);
+    app.world.despawn(gone);
     app.world.get_mut::<UiTexture>(t).unwrap().width = 1;
     let pixels = app.world.blob_id(PIXELS_BLOB).unwrap();
     app.world.set_blob(t, pixels, vec![0u8; 8]);

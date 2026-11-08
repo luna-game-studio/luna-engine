@@ -1,9 +1,10 @@
-//! UI (`luna.ui`): spawning widgets, editing the tree and reading laid-out rects.
+//! UI (`luna.ui`): spawning widgets and reading laid-out rects. Tree edits use `luna_entity_attach`
+//! and `luna_entity_detach`.
 
 use std::ffi::c_char;
 
 use luna_ecs::{Entity, World};
-use luna_ui::{UiGlobal, UiModule, UiRect, tree};
+use luna_ui::{UiGlobal, UiModule, UiRect};
 use serde_json::json;
 
 use crate::*;
@@ -74,43 +75,6 @@ pub unsafe extern "C" fn luna_ui_spawn(
         }
         let e = app.invoke("ui.spawn", args)?["entity"].as_u64().unwrap();
         put(out, e, "out")
-    })
-}
-
-/// Moves `node` with its subtree under `parent`, before its child `before` (0 = last).
-/// `LUNA_ERR_INVALID` when `parent` is `node` or below it, or `before` is not its child.
-///
-/// # Safety
-/// `app` must be a live App.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_ui_attach(
-    app: *mut LunaApp,
-    node: u64,
-    parent: u64,
-    before: u64,
-) -> LunaStatus {
-    guard(|| {
-        let w = &mut self::app(app)?.world;
-        let (e, p) = (self::node(w, node)?, self::node(w, parent)?);
-        let before = match before {
-            0 => None,
-            b => Some(self::node(w, b)?),
-        };
-        tree::attach(w, e, p, before).or_else(|m| err(LUNA_ERR_INVALID, m))
-    })
-}
-
-/// Takes `node` with its subtree out of its parent. A node without parent is left as it is.
-///
-/// # Safety
-/// `app` must be a live App.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_ui_detach(app: *mut LunaApp, node: u64) -> LunaStatus {
-    guard(|| {
-        let w = &mut self::app(app)?.world;
-        let e = self::node(w, node)?;
-        tree::detach(w, e);
-        Ok(())
     })
 }
 

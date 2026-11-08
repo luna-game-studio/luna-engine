@@ -101,7 +101,9 @@ fn structural_changes_made_while_handling_an_input_apply_before_the_next_input()
     events::dispatch(ui.world(), [1, 2], |world, cmds, input| {
         seen.push((input, tree::children(world, b).len()));
         if input == 1 {
-            cmds.push(move |w| tree::despawn_recursive(w, c));
+            cmds.push(move |w| {
+                w.despawn(c);
+            });
             seen.push((input, tree::children(world, b).len()));
         }
     });
