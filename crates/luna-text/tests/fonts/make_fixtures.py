@@ -6,6 +6,9 @@ Run from anywhere: python3 make_fixtures.py  (needs fontTools and brotli)
 import os
 import struct
 
+# Reproducible head.modified timestamps.
+os.environ.setdefault("SOURCE_DATE_EPOCH", "0")
+
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -87,6 +90,20 @@ def variable_font():
     return fb.font
 
 
+def placeholder_font():
+    """An empty face the shaper runs over clusters it does not shape (objects, bitmap text)."""
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder([".notdef"])
+    fb.setupCharacterMap({})
+    fb.setupGlyf({".notdef": TTGlyphPen(None).glyph()})
+    fb.setupHorizontalMetrics({".notdef": (0, 0)})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "Luna Placeholder", "styleName": "Regular"})
+    fb.setupOS2()
+    fb.setupPost()
+    return fb.font
+
+
 def bmfont_text():
     return (
         'info face="Luna Bitmap" size=-16 bold=0 italic=0 charset="" unicode=1 stretchH=100 smooth=0 aa=1 padding=0,0,0,0 spacing=1,1\n'
@@ -139,6 +156,7 @@ def main():
     os.remove(path("hebrew_subset.ttf"))
 
     variable_font().save(path("variable.ttf"))
+    placeholder_font().save(os.path.join(HERE, "..", "..", "src", "placeholder.ttf"))
 
     with open(path("bitmap.fnt"), "w") as f:
         f.write(bmfont_text())

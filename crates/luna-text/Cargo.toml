@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 parley_engine = { version = "0.12.0", default-features = false, features = ["std"] }
 fontique = { version = "0.12.0", default-features = false, features = ["std"] }
+parlance = "0.1.1"
 # The version parley_engine pins, so there is one fontations copy.
 skrifa = "0.44.0"
 wuff = "0.2.10"

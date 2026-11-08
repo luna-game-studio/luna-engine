@@ -1647,6 +1647,7 @@ name = "luna-text"
 version = "0.1.0"
 dependencies = [
  "fontique",
+ "parlance",
  "parley_engine",
  "skrifa",
  "wasm-bindgen-test",
