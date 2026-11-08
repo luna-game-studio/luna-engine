@@ -2,6 +2,8 @@
 
 Resolves the map ticket "RenderGraph design". Evidence: `docs/research/virtual-geometry.md` §8.4 (the frame the graph must express), `docs/design/rhi.md` (barriers, resource states, command lists). Requirements R5.1, R5.3, R6.1. Depends only on `luna-rhi`.
 
+> **Paradigm (R11).** The graph is rebuilt every frame without per-frame `String` names, boxed closures or maps per pass (R11-33); passes from other modules arrive as render-slot data compiled by the renderer (`docs/design/paradigm.md` §16.1).
+
 ## Shape
 
 ```

@@ -7,3 +7,7 @@ Components must be POD, but UI needs strings, item arrays, documents, theme tabl
 - Setting a blob never moves its entity between tables.
 - C (`luna_blob_*`), hot modules (`blob_*` host functions) and MCP (`ecs.get`) gain one generic access path that every module can use, not only UI.
 - A blob cannot be shared by reference; data that many entities share lives on its own entity.
+
+## Status
+
+Extended by ADR 0012 from UI to every subsystem: meshes, materials, textures, physics shapes, fonts and assets are entities too.

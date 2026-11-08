@@ -1,66 +1,232 @@
 # Module authoring guide
 
-How to add functionality to luna-engine so that it can be enabled, disabled and hot-plugged without disturbing the rest of the engine, and so that agents can use it. The rules behind this guide are in [design/modules.md](../design/modules.md).
+Written for the paradigm. APIs introduced by a refactor ticket that has not landed are marked with its id (R11-xx).
 
-## The paradigm in five rules
+How to add anything to luna-engine: an engine feature, a game feature, a tool, a script host or a third-party extension. **A module is the extension unit.** There is no separate plugin, extension or gameplay tier: the renderer, physics, UI and your game's combat code are all modules under one contract. The rules behind this guide are in [design/paradigm.md](../design/paradigm.md) (§2, §10); the gameplay side is in [gameplay.md](gameplay.md).
 
-1. **Data is POD components.** Declare them with `luna_ecs::component!`, or register a JSON layout descriptor through the ABI. No pointers, `String`, `Vec`, `Box` or references inside a component. Variable-size data belongs in resources or assets owned by the engine.
-2. **State lives in the World.** A module keeps nothing it cannot rebuild in `load`. This is what makes unload and reload free: the data stays, the code comes and goes.
-3. **Behavior is systems over queries.** A system runs with exclusive access to the World. Parallelism comes from `par_for_each*`, which splits rows into ranges on worker threads. Structural changes go through `Commands`.
-4. **Modules talk only through the World and capabilities.** No function pointers or shared memory between modules.
-5. **Every feature ships capabilities.** Each module registers at least one capability with a summary, an input schema and runnable examples. `luna_app::testing::check_capabilities` enforces this in tests.
+## 1. One contract
 
-## A static module (Rust)
+Every module, whatever language or build, has:
+
+| Part | What it is | Paradigm |
+|---|---|---|
+| Manifest | name, semver version, host ABI, `requires`, `provides` (labels, APIs), `uses` (APIs), `contract`, `grants`, `determinism`; read before any code runs | §10.1 |
+| Data contract | the components, channels, blob names, symbols and singleton entity it owns; they stay in the World when the code goes | §3.2 |
+| Systems | registered with a `SystemDesc`: stage, labels, `before`/`after`, declared reads and writes | §9 |
+| Cache | private derived state (GPU objects, a side world, lookup tables) kept in the module instance and rebuilt from the World on load | §3.3 |
+| State blobs | optional bytes the module writes to its singleton on unload to continue exactly on load | §3.3 |
+| API tables | versioned function tables it provides or uses for per-frame calls | §10.3 |
+| Capabilities | JSON operations for agents and tools; at least one, plus one per mutating API entry | §15 |
+| Grants | what it may touch beyond its own data | §10.4 |
+| Lifecycle | resolve, load, run, unload, reload; faults suspend dependents | §10.6 |
+
+What may differ between modules are three properties, never the contract:
+
+- **build**: `static` (Rust linked into the binary), `native` (a `cdylib` loaded from a file) or `wasm` (run by wasmi on every target);
+- **grants**: what the App's policy gives it; wasm modules are sandboxed and have fuel and memory limits, native and static code is trusted but still checked at every host and API boundary;
+- **restart**: every module can be disabled and enabled live; `native` and `wasm` modules reload code live; `static` modules need a process restart for new code.
+
+A **Plugin** is only a named bundle of modules enabled together (a game, a game mode).
+
+## 2. The rules
+
+| # | Rule | Enforced by |
+|---|---|---|
+| 1 | Components are POD with a descriptor: `component!` in Rust, a JSON layout descriptor from C and hot modules. No pointers, `String`, `Vec`, `Box`. Variable-size data are blobs; shared data live on their own entity. | `component!` layout asserts; descriptor validation on registration |
+| 2 | All observable state is reflected World data: components, singleton entities, blobs, channels, symbols, the hierarchy. No Rust resources, no statics except caches. | `crates/luna/tests/paradigm.rs` (no undescribed World items); `check_module` |
+| 3 | Cross-boundary references are `Entity` values; your private ids (GPU handles, body ids, indices) never leave the module. `0` is none. | review; `ecs.get` shows only entities |
+| 4 | Every system declares stage, labels and access. Order against other modules uses their exported labels only. | debug access guard; `check_module`; `reload_keeps_system_order` |
+| 5 | Caches sync in from change logs and out through their own active lists; nothing scans every entity per frame when nothing changed. | perf gates (`sync_cost.rs`, `luna-ecs/tests/cost.rs`, renderer steady frame) |
+| 6 | Events are records in channels; no observers or callbacks across modules. Side effects are intents to a presentation channel. | review; ADR 0005 |
+| 7 | Modules meet only through data contracts, API tables and capabilities. A module crate depends on another module crate only through its `contract` feature. | `crates/luna/tests/paradigm.rs` (`cargo metadata` check) |
+| 8 | Structural changes go through `Commands`; parallelism is row ranges inside a system. | API shape; determinism tests |
+| 9 | Simulation runs in the fixed stages, uses `FixedTime` and the World's `Rng`, never the wall clock. | `clippy.toml` disallowed methods in simulation crates; `determinism.rs` |
+| 10 | Every feature ships capabilities named `<area>.<verb>` or `<area>.<group>.<verb>` with runnable examples. | `check_capabilities` (`check_capability_ids`) |
+| 11 | Host and API surfaces are versioned by addition only. | `abi_append_only.rs`, `header.rs` |
+
+## 3. A static module (Rust)
+
+A crate exposes its data contract and API facades behind feature `contract`, and its systems behind the default feature `module` (R11-44). Other modules depend on it with `default-features = false, features = ["contract"]`.
 
 ```rust
-use luna::{component, App, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError, ModuleManifest, Stage};
-use serde_json::json;
+// crates/game-spin/src/lib.rs
+pub mod contract {
+    use luna::component;
+    component! { pub struct Spin { pub speed: f32 } }       // default from Default: speed 0
+    pub const LABEL_SPIN: &str = "game.spin.rotate";
+}
 
-component! { pub struct Spin { pub speed: f32 } }
+#[cfg(feature = "module")]
+mod module {
+    use super::contract::*;
+    use luna::prelude::*;                                  // Module, ModuleContext, SystemDesc, Mut, Single, ...
+    use luna_scene::contract::Transform;
 
-pub struct SpinModule;
+    pub struct SpinModule;
 
-impl Module for SpinModule {
-    fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("game.spin", "0.1.0", &["luna.renderer"])
-    }
+    impl Module for SpinModule {
+        fn manifest(&self) -> ModuleManifest {
+            ModuleManifest::new("game.spin", "0.1.0")
+                .requires("luna.scene", "^1")
+                .provides_label(LABEL_SPIN)
+                .contract_components(&["Spin"])
+                .grant_world_write("luna.scene")          // Transform is an input of luna.scene
+        }
 
-    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.world().register::<Spin>();
-        ctx.add_system(Stage::Update, "spin", |world| {
-            let mut q = world.query::<(&mut luna::luna_renderer::Transform, &Spin)>();
-            q.par_for_each(world, |(t, s)| { /* rotate t by s.speed */ });
-        });
-        ctx.capability(
-            CapabilityDesc {
-                summary: "Sets the spin speed of every spinning entity.".into(),
-                input_schema: json!({"type": "object", "properties": {"speed": {"type": "number"}}, "required": ["speed"]}),
-                examples: vec![Example::new(json!({"speed": 2.0}), "spin faster")],
-                ..CapabilityDesc::new("spin.set_speed", Effects::Mutating)
-            },
-            |app, args| { /* … */ Ok(json!({})) },
-        )?;
-        Ok(())
+        fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+            ctx.register::<Spin>()?;
+            ctx.system(
+                SystemDesc::new("game.spin.rotate", Stage::FixedUpdate)  // (R11-10)
+                    .label(LABEL_SPIN)
+                    .before("luna.physics.sync_in"),
+                |q: Query<(Mut<Transform>, &Spin)>, time: Single<FixedTime>| {
+                    q.for_each_auto(|(mut t, s)| t.rotate_y(s.speed * time.dt));
+                },
+            )?;
+            ctx.capability(
+                CapabilityDesc::new("spin.set", Effects::Mutating)
+                    .summary("Sets the spin speed of one entity.")
+                    .input_schema(json!({"type": "object", "required": ["entity", "speed"],
+                        "properties": {"entity": {"type": "integer"}, "speed": {"type": "number"}}}))
+                    .example(json!({"entity": 1, "speed": 2.0}), "spin faster"),
+                |ctx: &mut CapCtx, args| { /* write Spin on args.entity */ Ok(json!({})) },
+            )?;
+            Ok(())
+        }
     }
 }
 ```
 
-`app.disable_module("game.spin")` removes the system and the capability. The `Spin` components stay in the World, and `enable_module` brings the behavior back.
+- `Mut<Transform>` marks a row only when it is written, so a spin of 0 does not wake the renderer's change log (R11-01).
+- `Single<FixedTime>` reads a singleton component; singletons are entities, so C, hot modules and agents see the same value (R11-06).
+- The system is in `FixedUpdate` because it changes simulated state; a camera follow would go in `Update`.
 
-## A hot module (native library or wasm)
+## 4. The same module as a hot module
 
-A hot module depends only on `luna-abi`. It builds as a `cdylib` for native use and for `wasm32-unknown-unknown`, and implements `luna_abi::HotModule`; the `luna_module!` macro generates the exports. See `crates/luna-example-hot-counter` for a complete module: a component, a parallel system and two capabilities.
+A hot module depends only on `luna-abi`, builds as `cdylib` for native and for `wasm32-unknown-unknown`, and ships a manifest next to the file:
 
-- Load: `app.load_hot_module("path/to/counter.wasm")` or the `module.load_hot` capability.
-- Reload after rebuilding: `app.reload_module("counter")` or `module.reload`. Components re-bind by name and their values persist.
-- A panic or trap marks the module `Faulted` and unloads it; the engine keeps running.
+```toml
+# spin.toml, next to spin.wasm or libspin.so
+name = "game.spin"
+version = "0.1.0"
+abi = "2.0"
+[[requires]]
+name = "luna.scene"
+version = "^1"
+[provides]
+labels = ["game.spin.rotate"]
+[contract]
+components = ["Spin"]
+[grants]
+world_write = ["luna.scene"]
+```
 
-## From C (and future script hosts)
+```rust
+use luna_abi::sdk::*;
 
-`crates/luna-capi/include/luna.h`: open a module with `luna_module_begin`, then register components (JSON descriptors), systems (chunk callbacks) and capabilities (callbacks), and close it with `luna_module_end`. Disabling the module removes everything it registered.
+#[repr(C)] #[derive(Clone, Copy)] struct SpinRow { speed: f32 }   // layout of the Spin component
+struct Spin;                                                        // no fields: no state outside the World
 
-## Testing a module
+impl HotModule for Spin {
+    fn load(host: &Host) -> Status {
+        host.register_component(component_json!("Spin", { speed: f32 }))?;
+        host.register_system(
+            SystemDesc::new("game.spin.rotate", "fixed_update")
+                .label("game.spin.rotate")
+                .before("luna.physics.sync_in")
+                .write_marked("luna-scene::Transform")
+                .read("Spin")
+                .read_singleton("luna-ecs::FixedTime"),
+            0,
+        )
+    }
+    fn run_chunk(_system: u32, chunk: &mut Chunk) -> Status {
+        let dt = chunk.singleton::<FixedTime>()?.dt;
+        let (t, s) = (chunk.column_mut::<Transform>(0), chunk.column::<SpinRow>(1));
+        for row in 0..chunk.len() {
+            if s[row].speed != 0.0 { t[row].rotate_y(s[row].speed * dt); chunk.mark_changed(row); }
+        }
+        Status::OK
+    }
+}
+luna_module!(Spin);
+```
 
-- Test behavior through the App: spawn entities, call `app.update()`, read components.
-- Call `check_capabilities(|| make_app(), "game.spin")` so every capability example runs against a fresh App.
-- Rendering features: render offscreen with `RendererConfig { target: Offscreen { .. } }` and read pixels or `render.stats`.
+- Load with `app.load_hot_module("spin.wasm")` or `module.load_hot`; reload with `module.reload`. The `Spin` rows stay in the World across reloads; if the new build changes the `Spin` layout, rows migrate by field name (R11-19).
+- Reading another entity, a declared singleton, a channel or a blob is allowed inside `run_chunk` for declared data (R11-15). Writes beyond the query go through deferred commands.
+- A panic, trap, negative status or exhausted fuel faults the module; the engine keeps running and its dependents are suspended (R11-26).
+
+## 5. From C and script hosts
+
+```c
+luna_module_begin(app, "{\"name\":\"game.spin\",\"version\":\"0.1.0\",\"abi\":\"2.0\","
+                       "\"contract\":{\"components\":[\"Spin\"]},\"grants\":{\"world_write\":[\"luna.scene\"]}}", len);
+luna_component_register(app, spin_desc_json, len, &spin_id);
+luna_system_add(app, system_desc_json, len, spin_chunk, NULL);   /* same SystemDesc JSON as hot modules */
+luna_capability_register(app, cap_json, len, spin_set, NULL);
+luna_module_end(app);
+```
+
+- A C system's chunk callback gets the same `LunaChunk` as a hot module; a non-zero status faults the module (R11-22).
+- A script host is a module whose scripts are child modules registered the same way, each with its own manifest and grants (paradigm §14).
+
+## 6. API tables
+
+Use capabilities for agents and tools (JSON, between frames). Use API tables for per-frame calls.
+
+- **Provide**: describe the table in `api/<name>.json` (functions, POD argument and result layouts, statuses, thread class `chunk` or `exclusive`), add it to `provides.apis`, and implement each entry against your cache. Entries are append-only.
+- **Use**: list it in `uses.apis`; the provider becomes a dependency. Rust gets a typed facade, everyone else `api_call` (R11-20):
+
+```rust
+use luna_physics_module::contract::query;                  // facade over luna.physics.query.v1
+let hit = query::raycast(&ctx, &Ray { origin, dir, max_distance: 50.0, layers: LAYER_WORLD })?;
+```
+
+A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one only from capability handlers and exclusive systems.
+
+## 7. Capabilities
+
+- Id: `<area>.<verb>` or `<area>.<group>.<verb>`, `area` = the module's short name, `verb` from the list in paradigm §15.2 (`get`, `list`, `find`, `set`, `create`, `remove`, `spawn`, `step`, `import`, `press`, `stats`, …).
+- Required: `summary` (≤ 120 chars), `input_schema`, `effects` (`read_only`, `mutating`, `destructive`), 1–3 runnable `examples`. Read-only capabilities must not block on the GPU.
+- Plain data edits need no capability: `ecs.get`, `ecs.set`, `ecs.spawn`, `ecs.events` reach every reflected item. Add capabilities for verbs and for every mutating API entry.
+- Errors use the one status table (paradigm §15.3); `INVALID` reaches agents as JSON-RPC −32602.
+
+## 8. Extension points
+
+| Subsystem | How a module extends it | Grant |
+|---|---|---|
+| Renderer | spawn `GpuBuffer` / `GpuTexture` entities and `RenderPass` entities (WGSL blob) in a named slot: `simulate`, `after_gbuffer`, `after_lighting`, `post_process`, `overlay`, `ui` (R11-28) | `gpu` |
+| Physics | read `ContactEvent` / `TriggerEvent` channels (opt-in flag on `RigidBody`); pair and material rules on the `luna.physics` singleton; queries through `luna.physics.query.v1` | `world_write = ["luna.physics"]` to configure |
+| UI | spawn a `UiKindDef` entity for a new widget kind; draw through the `draw` blob; `UiMaterial` WGSL; react to `luna-ui::UiEvent` (R11-29) | `send = ["luna-ui::UiEvent"]` to emit UI events |
+| Assets | provide `luna.assets.importer.v1` entries for file extensions with a version (R11-35) | `io_read` |
+| Input | spawn `ActionSet` and `Action` entities (R11-27) | — |
+
+## 9. Lifecycle, reload and faults
+
+| Event | What happens | What you write |
+|---|---|---|
+| load | host creates your singleton entity, links the code | register the contract, systems, capabilities, APIs; rebuild the cache from the World; read your state blob if present |
+| unload | systems, capabilities and APIs removed; dependents suspended first | optionally write a state blob to your singleton; drop the cache |
+| reload | dependents unloaded, you reload, owned layouts migrate by field name, dependents reloaded | nothing extra if `load` rebuilds from the World |
+| fault | panic, trap, error status, limit or access violation: you are unloaded, dependents suspended | — |
+
+Requests to enable, disable or reload modules are applied after the frame, at the invoke boundary.
+
+## 10. Testing a module
+
+- Test through a headless App: spawn entities, `app.update()` (one fixed step per update when no platform writes `Time`), read components and channels.
+- `luna_app::testing::check_module(|| make_app(), "game.spin")`: manifest, contract, systems and access (R11-14).
+- `check_capabilities(|| make_app(), "game.spin")`: ids, schemas and every example run against a fresh App.
+- Run tests in debug: the access guard faults a system that touches undeclared data.
+- Reload: `reload_keeps_system_order`-style tests that disable and enable your module and compare `schedule.list`.
+- Determinism, if your module declares `threads`: run N fixed steps with a 1-thread and an 8-thread pool and compare `ecs.snapshot.save` hashes:
+
+```rust
+#[test]
+fn spin_is_identical_for_any_thread_count() {
+    let hash = |threads| run_in_pool(threads, || { let mut app = make_app(); app.run_fixed_steps(600); app.snapshot_hash() });
+    assert_eq!(hash(1), hash(8));
+}
+```
+
+- Rendering features: render offscreen and read pixels, or assert on `render.stats` and upload counters.

@@ -4,16 +4,19 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 
 ## Start here
 
-- [Requirements](requirements.md): what the engine must do (R1–R10).
+- [Requirements](requirements.md): what the engine must do (R1–R11).
 - [Checklist](checklist.md): every requirement and Jolt capability with its status, open gaps and their owning tickets, and the final acceptance checks.
-- [Architecture](design/architecture.md): layers, crates and what can be hot-plugged.
+- [Development paradigm](design/paradigm.md): the rules every line of engine, gameplay and extension code follows (a minimal core, everything else a module), how each subsystem maps onto them, and the refactor tickets.
+- [Architecture](design/architecture.md): the core, the modules, the libraries and their crates.
 - [Glossary](../GLOSSARY.md): the project's vocabulary.
-- [Module authoring guide](guides/module-authoring.md): how to write a static module, a hot module and its agent capabilities.
+- [Module authoring guide](guides/module-authoring.md): how to write a module (the extension unit) as static Rust, a hot native or wasm module, or from C, with its API tables and capabilities.
+- [Gameplay guide](guides/gameplay.md): one gameplay feature written as a Rust module, a hot module, from C and by an agent.
 
 ## Design (one document per subsystem)
 
 | Subsystem | Document | Crate |
 |---|---|---|
+| Development paradigm (all subsystems) | [design/paradigm.md](design/paradigm.md) | all |
 | ECS | [design/ecs.md](design/ecs.md) | `luna-ecs` |
 | Modules, plugins, hot-plug, module ABI | [design/modules.md](design/modules.md) | `luna-app`, `luna-abi` |
 | Cross-platform API | [design/platform.md](design/platform.md) | `luna-platform`, `luna` |
@@ -29,7 +32,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 
 ## Decisions (ADRs)
 
-- [0001](adr/0001-hot-modules-speak-a-json-and-integers-c-abi.md) Hot modules speak a C ABI of integers, byte ranges and JSON, and keep no state of their own.
+- [0001](adr/0001-hot-modules-speak-a-json-and-integers-c-abi.md) Hot modules speak a C ABI of integers, byte ranges and JSON, and keep no state of their own (the state rule is superseded by 0011).
 - [0002](adr/0002-rhi-handles-and-recorded-command-lists.md) The RHI uses handles and recorded command lists.
 - [0003](adr/0003-agents-reach-the-engine-through-four-static-mcp-tools.md) Agents reach the engine through four static MCP tools.
 - [0004](adr/0004-widgets-are-component-bundles-without-a-class-hierarchy.md) Widgets are bundles of POD components, not a class hierarchy.
@@ -38,6 +41,19 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0007](adr/0007-text-stack-is-parley-behind-luna-text.md) Text is parley and the fontations crates behind luna's own glyph model.
 - [0008](adr/0008-ui-blends-in-srgb-encoded-space.md) UI blends in sRGB-encoded space on an encoded frame output.
 - [0009](adr/0009-ui-layout-is-luna-arrangers-not-taffy.md) UI layout is luna's own placement and arrangers.
+- [0010](adr/0010-a-minimal-core-and-everything-else-is-a-module.md) A minimal core, and everything else is a module.
+- [0011](adr/0011-the-world-holds-only-reflected-data-and-modules-keep-caches.md) The World holds only reflected data; modules keep rebuildable caches.
+- [0012](adr/0012-entity-is-the-one-handle-across-module-boundaries.md) `Entity` is the one handle across module boundaries.
+- [0013](adr/0013-writes-are-marked-and-caches-sync-from-change-logs.md) Writes are marked; caches sync from change logs and active lists.
+- [0014](adr/0014-systems-declare-access-and-order-by-labels-in-a-sequential-schedule.md) Systems declare access and order by labels in a sequential schedule.
+- [0015](adr/0015-modules-call-each-other-through-versioned-api-tables.md) Modules call each other through versioned API tables brokered by the host.
+- [0016](adr/0016-the-hierarchy-is-core-world-data.md) The hierarchy is core World data with linked despawn.
+- [0017](adr/0017-gpu-work-from-other-modules-is-data-in-render-slots.md) GPU work from other modules is data in named render slots.
+- [0018](adr/0018-the-world-describes-physics-and-the-module-simulates-in-a-side-world.md) The World describes physics; the module simulates in a side world.
+- [0019](adr/0019-simulation-runs-in-a-fixed-step-and-snapshots-are-the-one-save-primitive.md) Simulation runs in a fixed step; the World snapshot is the one save primitive.
+- [0020](adr/0020-one-status-table-and-one-naming-scheme-for-c-hot-modules-and-agents.md) One status table and one naming scheme for C, hot modules and agents.
+- [0021](adr/0021-scenes-prefabs-and-assets-are-entities.md) Scenes, prefabs and assets are entities.
+- [0022](adr/0022-script-hosts-are-modules-whose-scripts-are-modules.md) Script hosts are modules, and each script they load is a module.
 
 ## Research notes
 
@@ -52,4 +68,4 @@ Run the bridge with `cargo run -p luna-mcp`. It exposes four tools:
 3. `luna_invoke`: run a capability on the running engine.
 4. `luna_read_doc`: read a section of these documents.
 
-Capability ids are `<area>.<verb>` or `<area>.<group>.<verb>` (`physics.constraint.create`): `ecs.*`, `module.*`, `render.*`, `physics.*`, `platform.*`, `agent_link.*`, `ui.*` (planned, `design/ui.md`), plus whatever hot modules add.
+Capability ids are `<area>.<verb>` or `<area>.<group>.<verb>` (`physics.constraint.create`), with the verb from the list in `design/paradigm.md` §15.2: `ecs.*`, `module.*`, `render.*`, `physics.*`, `platform.*`, `agent_link.*`, `ui.*` (planned, `design/ui.md`), plus whatever hot modules add.

@@ -2,6 +2,8 @@
 
 Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetype.md`. Requirements R2.1–R2.4.
 
+> **Paradigm (R11).** This document describes the ECS as built. `docs/design/paradigm.md` sets its target: write marking and one tick per system (§7), symbols and singleton entities replacing typed resources (§5), the core hierarchy (§6), declared access, labels and the fixed-step group (§9), deterministic spawn ids and commands as data (§9.6), snapshots and migration by field name (§13.1, §10.7). Tickets R11-01, 06, 07, 09, 10, 13, 19, 44.
+
 ## Entities
 
 - `Entity` is a `u64`: low 32 bits index, high 32 bits generation. Generations start at 1, so the bit pattern `0` is never a live entity (`LUNA_NULL_ENTITY` in C, `Option<Entity>` niche through `NonZeroU64`).

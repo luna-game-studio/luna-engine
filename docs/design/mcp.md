@@ -2,6 +2,8 @@
 
 Resolves the map ticket "MCP capability layer". Evidence: `docs/research/mcp-progressive-disclosure.md` (§6). Requirements R6.1–R6.4. Decision record: `docs/adr/0003-agents-reach-the-engine-through-four-static-mcp-tools.md`.
 
+> **Paradigm (R11).** Capability ids take their verb from a closed list and descriptors gain `module`, `since`, `deprecated` and `aliases` (`docs/design/paradigm.md` §15.2); errors carry the status name of the one status table (§15.3); the agent link becomes an ordinary module served through the invoke boundary (§10.5). Tickets R11-03, 21.
+
 ## Shape
 
 ```

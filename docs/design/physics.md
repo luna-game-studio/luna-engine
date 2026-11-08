@@ -1,6 +1,6 @@
 # Physics (`luna-physics`, `luna-physics-module`)
 
-Resolves the map ticket "Physics engine design". Evidence: `docs/research/jolt-architecture.md` (architecture and performance strategies) and `docs/research/jolt-feature-inventory.md` (complete capability list with test oracles). Requirements R9.0–R9.4.
+Resolves the map ticket "Physics engine design". Evidence: `docs/research/jolt-architecture.md` (architecture and performance strategies) and `docs/research/jolt-feature-inventory.md` (complete capability list with test oracles). Requirements R9.0–R9.4, R11.3. How physics meets the rest of the engine is in "Physics on luna's terms" below (ADR 0018).
 
 ## Goal
 
@@ -44,6 +44,119 @@ Re-implement **every** Jolt Physics capability in Rust using Jolt's data structu
   - Feature `cross-platform-deterministic`: results are bit identical between native x86_64 and wasm32. glam is built with `scalar-math`, so every target runs the same scalar vector code; glam's SIMD paths group sums differently (quaternion products, for example) and do not match its scalar path. Trigonometry, in `math::{sin, cos, tan, asin, acos, atan2}` and inside glam, uses `libm` instead of the platform library, and a clippy `disallowed-methods` list keeps `f32::sin` and the like out of non-test code. There is no FMA, because Rust never contracts and nothing calls `mul_add`. +, −, ×, ÷ and sqrt are correctly rounded on every target. Nothing needs to canonicalize −0, because all targets run the same operations and so produce the same zero signs (f32 `min`/`max` ties return the second operand on both targets). Hashes are fed fixed-width words, so `usize` width does not matter, and sort keys are unique. The test `tests/cross_platform_determinism.rs` builds `examples/golden_state.rs` for `wasm32-unknown-unknown`, runs it under Node and compares its per-frame hashes against the native run. The hashes cover 300 frames of every body, every soft body vertex and a virtual character, in a scene with box pyramids, linear cast bodies, a motorized hinge and slider, a joint chain, two soft bodies, a motorized ragdoll, a car, and a virtual and a rigid character. The test skips when Node or the target is missing. Without the feature it is ignored: the default build differs from wasm32 from the first frame (SSE2 versus scalar glam, and glibc versus libm). The feature makes the native step about 14% slower: the release busy-scene benchmark goes from 36.8 to 41.8 ms per step on one thread, and from 7.7 to 8.5 ms on 16; the soft body benchmark slows by a similar amount.
 - **State**: save and restore covers bodies, contacts and constraints (rollback and hot reload), and shapes and settings have a binary format.
 - **Object streams**: Jolt's reflection based `ObjectStream` files (text and binary) read and write all serializable settings types, byte compatible with Jolt; see "Implementation notes: object streams".
+
+## Physics on luna's terms
+
+The target shape of `luna.physics` under the development paradigm (`docs/design/paradigm.md`), from the research note `docs/research/physics-on-luna.md` (cited as PHYS §n). Decision record: ADR 0018. Requirement R11.3: Jolt's capabilities, data structures, algorithms and optimization strategies stay exactly as above; only where the data lives and how it meets the rest of the engine changes. `luna-physics` does not change. The R11 tickets named below move the module there one step at a time; until a step lands, the implementation notes further down describe the code.
+
+### The rule: the World describes, the module simulates
+
+- **The World holds the complete description of the physics scene** as POD components, entity references and blobs: bodies, shapes, joints, characters, vehicles, soft bodies, ragdolls, grooms, the layer table, pair rules and settings. Anything C, a hot module, a script or an agent creates through `ecs.spawn`, `luna_entity_spawn` or blobs becomes real physics at the next sync-in. No physics object exists only in the side world.
+- **The side `PhysicsWorld` is the module's cache** (paradigm §3.3) plus the simulation state the World does not describe: contact cache, warm-start impulses, sleep timers, island data. It lives in the module instance, not in a World resource, so systems and API calls reach it without `remove_resource` / `insert_resource`. Its keys back to the World are entities, stored in each body's `user_data`.
+- **It can always be rebuilt**: cold from the World alone (deterministic, warm starting and the contact cache start empty), or exactly from the World plus the state blob (below).
+- Why a side world and not ECS columns: Jolt's step addresses bodies by stable slot index everywhere (contacts, islands, broadphase leaves, CCD keys, the active list), keeps hot and cold data in one array, and writes per island, not per row range; archetype rows move on every structural change and would make iteration order follow table layout. Every engine surveyed, avian included, gathers solver state into a dense side array (PHYS §5.1). The side world itself is cheap to sync (reading 100k bodies' columns takes 0.1 ms); today's cost is visiting every body through ordered maps and per-entity lookups (PHYS §3).
+
+### Schedule
+
+Physics runs in the fixed-step group (paradigm §9.2) with exported labels, in this order in `FixedPostUpdate`:
+
+| Label | Work |
+|---|---|
+| `luna.physics.sync_in` | apply the World's changes since the last sync-in to the side world |
+| `luna.physics.step` | one `PhysicsWorld::update` of `FixedTime.dt` with `collision_steps` sub-steps; characters, vehicles and ragdoll drives update around it as today |
+| `luna.physics.sync_out` | write outputs of active objects |
+| `luna.physics.events` | sort and send this step's contact and trigger records |
+| `luna.physics_hair.step` | groom simulation passes for this step, after `luna.physics.sync_out` |
+
+- There is no private accumulator: the schedule runs the group 0..n times per frame. `physics.step { steps }` runs fixed steps through the schedule; `physics.pause` sets `paused` on the `luna.physics` singleton, which skips `luna.physics.step` (sync-in still runs, so edits made while paused are applied). Hair advances per fixed step on `FixedTime`, not on frame `dt`.
+- Game simulation that reads physics results runs in `FixedUpdate` of the next step, or after `luna.physics.events` in `FixedPostUpdate`.
+
+### Bodies and sync
+
+- **Components** (all `luna-physics-module::*`): `RigidBody` (creation settings as today, `shape` becomes an `entity` field, plus `events: u8`, see Events), `PhysicsBody { id }` (output), `Velocity` (input and output), `PhysicsForce { force, torque, impulse, angular_impulse }` (input, consumed and zeroed by sync-in), and the pose in `luna-scene::Transform`. `RigidBody::bundle(..)` spawns `RigidBody`, `Velocity` and `PhysicsBody { id: 0 }` together, so creating a body never moves its entity to another table; sync-in writes the id in place (PHYS §9 question 2).
+- **Sync-in** (`luna.physics.sync_in`, R11-05) reads the change logs of `RigidBody`, `Transform`, `Velocity`, `PhysicsBody`, `PhysicsForce`, the shape blob and every object component below, and looks only at logged entities:
+  - removed or despawned → remove the body (and the objects that reference it, see "Losing a referenced body");
+  - new → create, batched with `add_bodies_prepare` / `finalize`, **sorted by entity** so `BodyId`s depend only on the order the game created entities;
+  - changed → compare with the body as today and apply differences in entity order.
+  The body → `RigidBody` map becomes a `Vec` indexed by body slot; the body → entity map goes (the entity is in `user_data`). A log that overflowed (`None`) causes one full pass. Creating N bodies one call at a time is O(N), because capabilities and C write components and the next sync-in creates them in one batch.
+- **Sync-out** (`luna.physics.sync_out`, R11-08) walks `active_bodies()` plus the bodies that fell asleep this step, takes the entity from `user_data` and writes `Transform` and `Velocity` with component ids resolved once and marked writes. Before writing, it reads the logs up to its own writes and keeps the entities game code edited since sync-in; after writing it moves its cursors past its own entries, so 100k awake bodies do not come back as 100k pieces of work.
+- **Game writes win** (PHYS §9 question 1). A write by game code to the `Transform` of an awake dynamic body, seen in the log since sync-in and not made by sync-out, is a teleport: the body is placed with `set_position_and_rotation` and woken at the next sync-in, even if a sync-out ran in between. A write to `Velocity` sets the velocity. A write to a kinematic body's `Transform` becomes a `move_kinematic` target, as today.
+- **One write-back rule for every object**: sync-out writes outputs (`Transform`, `Velocity`, `CharacterState`, `VehicleState`, `WheelState`, soft-body vertices, ragdoll part poses) only for objects that are active this step or fell asleep this step. Sleeping and static objects are never written, so their change ticks stay and the renderer uploads nothing for them. Inputs are never written by the module, except `Transform` and `Velocity`, which are both.
+- **Losing a referenced body.** When an entity a physics object references is despawned or loses its `RigidBody` (a joint's body, a vehicle's chassis, a ragdoll part), the object is removed from the side world, its entity is kept with all its components, and its output state component reports `detached` (a `status` field). Pointing the reference at a live body again recreates the object at the next sync-in. Today joints despawn, vehicles leave stale components and ragdolls despawn every part (`docs/research/luna-architecture-audit.md` §7); the module never despawns user entities after R11-36 to R11-38, because data the game, a script or an agent spawned should not vanish behind its back.
+
+### Shapes
+
+- A shape is an **entity** marked `luna-physics-module::Shape { kind }` holding the blob `luna-physics-module::shape` in `luna-physics`' binary shape format (`save_shape_with_children`: children and materials included). It is an asset entity like a mesh (paradigm §11.3) and may carry `luna-scene::Asset`.
+- `RigidBody::shape` (and every shape reference in characters, vehicles and ragdoll settings) is an `entity` field. The module caches `Entity → Arc<dyn Shape>`, built on first use and rebuilt when the shape blob's change log says it changed; every body referencing an edited shape gets the new shape at the next sync-in (`set_shape`).
+- Despawning the shape entity frees its blob; bodies keep their `Arc` until they are rebuilt or pointed elsewhere. The `PhysicsShapes` resource and its `u32` handles go, and with them the leak of one shape per create (`docs/research/luna-architecture-audit.md` §7). `physics.body.create` and the C API create shape entities for their primitive descriptions (R11-31).
+
+### Joints, characters, vehicles, soft bodies, ragdolls, grooms
+
+All declarative: spawning the components creates the object, editing them changes it, removing them or despawning removes it.
+
+| Object | Description in the World | Inputs | Outputs | Ticket |
+|---|---|---|---|---|
+| Joint | one entity per joint with `PhysicsJoint { body1, body2: entity, enabled }` and one POD settings component per kind (`HingeJoint`, `SliderJoint`, `PointJoint`, `DistanceJoint`, `FixedJoint`, `ConeJoint`, `SwingTwistJoint`, `SixDofJoint`, `PathJoint`, `GearJoint`, `RackAndPinionJoint`, `PulleyJoint`) holding frames, limits, springs and motor settings; the path joint's Hermite path is the blob `luna-physics-module::path`; gear and rack-and-pinion name the two joint entities they couple | `enabled`, motor state and targets | `JointState { lambda, status }` | R11-36 |
+| Character | `Character` (virtual or rigid, shape entity, settings) | `CharacterInput` | `CharacterState`, `Transform` | R11-37 |
+| Vehicle | chassis entity with `RigidBody`, `Vehicle` (kind, controller settings: engine, transmission, differentials; the torque curves as the blob `luna-physics-module::curves`); each wheel a **child entity** in the hierarchy with `VehicleWheel` (suspension, tyre, attachment) | `VehicleInput` on the chassis | `VehicleState` on the chassis, `WheelState` (pose, contact) on each wheel | R11-37 |
+| Soft body | `SoftBody { settings: entity }` per instance; shared settings (vertices, faces, constraints, groups) as the blob `luna-physics-module::soft_settings` on their own entity | pins, external forces as components | vertex positions as the blob `luna-physics-module::vertices`, written per the write-back rule | R11-38 |
+| Ragdoll | `Ragdoll { settings: entity }` on the root; settings (skeleton, parts, constraints) as a blob on their own entity; parts are child entities with `RagdollPart` and their own `RigidBody` | pose targets, drive mode | part poses | R11-38 |
+| Groom | `PhysicsHair` with settings and guide data as blobs | collision bodies are ordinary bodies | strand buffers as GPU data entities (`docs/design/paradigm.md` §16.1) | R11-40 |
+
+Per-object Rust APIs taking `&serde_json::Value` go; the `physics.*` capabilities keep their ids (with aliases for renamed ones) and work by writing these components (R11-39). Characters' O(n²) pre-step becomes a broadphase query (R11-37).
+
+### Events
+
+- Two channels: `luna-physics-module::ContactEvent { step: u64, entity1, entity2: entity, sub_shape1, sub_shape2: u32, kind: u8 (began, ended), point: [f32; 3], normal: [f32; 3], relative_speed: f32 }` and `luna-physics-module::TriggerEvent { step: u64, sensor, other: entity, sub_shape_other: u32, kind: u8 (entered, exited) }`; `entity1 < entity2`.
+- Opt-in per body: `RigidBody::events` bit `CONTACTS` makes the body report contacts; sensors report triggers unless bit `NO_TRIGGERS` is set (a sensor exists to report). A pair reports when either body opted in.
+- The module installs a `ContactListener` (the existing trait) that appends to per-batch buffers on worker threads; `luna.physics.events` sorts them by (entity1, entity2, sub_shape1, sub_shape2, kind) after each fixed step and sends them, so the channel's content is the same for any thread count (R11-11). Removing a body sends `ended` / `exited` for its open pairs.
+- "Persisted" is state, not an edge: whether two bodies are touching now, and the impulses of a persisted contact, are read through the query API (`contacts_of`), not stored in the World (PHYS §9 question 3).
+
+### Layers, pair rules and settings
+
+- `PhysicsLayerTable { count: u32, broad_phase: [u8; 32], collides: [u32; 32] }` on the `luna.physics` singleton: up to 32 object layers, each with its broadphase layer and one bit row of layers it collides with. A change, seen through the change log, triggers today's rebuild. `physics.layer.set` writes it; the `PhysicsLayers` resource goes (R11-12). `luna-physics` keeps Jolt's table of up to 65,535 layers; the World's table is the 32-layer subset every mask-based engine offers.
+- Pair rules as data instead of contact callbacks: the blob `luna-physics-module::pair_rules` on the singleton holds records keyed by layer pair (friction and restitution combine modes, overrides, disable, treat as sensor), applied by the module's contact listener inside the step. Collision group filters are entities with `GroupFilter` settings referenced by `RigidBody::group_filter: entity`.
+- `PhysicsSettings` on the singleton: gravity, solver iterations, Baumgarte, slop, speculative distance, restitution threshold, sleep settings, `collision_steps`, `max_bodies` (a change of capacity rebuilds), `paused`. The step length is `FixedTime.dt`; `physics.set_settings` writes these components.
+
+### Query API
+
+`luna.physics.query.v1` (paradigm §10.3), provided by `luna.physics`, used from Rust, C, hot modules and scripts (R11-39):
+
+| Entry | Class | What |
+|---|---|---|
+| `raycast`, `raycast_all` | chunk | honours object layers, group filters and an optional "ignore sensors" flag (today raycast and overlap ignore layers and hit sensors) |
+| `shape_cast` | chunk | shape entity or primitive, pose, direction |
+| `overlap_point`, `overlap_shape` | chunk | entities in id order |
+| `contacts_of` | chunk | current contacts of a body with points, normals and last-step impulses |
+| `get_body` | chunk | the live body as `physics.get_body` returns it |
+| `add_force`, `add_torque`, `apply_impulse` | exclusive | immediate; from parallel code write `PhysicsForce` instead, which is deterministic and consumed at sync-in |
+
+`chunk` entries read the side world only, so systems call them from parallel row ranges. The JSON capabilities (`physics.raycast`, …) wrap the same entries.
+
+### Save, restore and determinism
+
+- **Cold**: a World snapshot (paradigm §13.1) holds every description above; loading it rebuilds the physics world at the next sync-in. Deterministic, but warm starting and the contact cache start empty, so it is not bit-identical to an uninterrupted run.
+- **Exact**: on unload and on `physics.save_state`, the module writes `PhysicsWorld::save_state` bytes (bodies, contacts, constraints, soft-body vertices, groom state read back from the GPU) as the blob `luna-physics-module::state` on the `luna.physics` singleton. Restoring the World and then that blob continues bit for bit, because bodies are recreated with their saved ids (`create_body_with_id`). `PhysicsSnapshot` shrinks to this blob; disable, enable and reload use it (R11-43).
+- **Named save slots** (`physics.save_state { name }`) are child entities of the singleton with `PhysicsSavedState { name: symbol }` and a state blob, visible to C and agents; the `PhysicsSavedStates` resource goes.
+- **Determinism**: the step stays deterministic for any thread count (and across platforms with the feature). The module adds: bodies and constraints created in entity order, changes applied in entity order, events sorted per step, forces from parallel code through components. Its determinism class in the manifest is `platform` with the `cross-platform-deterministic` feature and `threads` without it.
+
+### Migration and performance gates
+
+The research note's nine steps (PHYS §8), as R11 tickets in `docs/design/paradigm.md` §20. Each is test-first and keeps the module's existing tests passing; `crates/luna-physics-module/tests/sync_cost.rs` is the performance gate.
+
+| Step | Ticket | Gate |
+|---|---|---|
+| 1 change-driven sync-in | R11-05 | 100k sleeping bodies: sync-in < 0.5 ms per frame (14.6 ms on one thread today) |
+| 2 active-list sync-out | R11-08 | 100k awake bodies: sync-out within 1.5× the "3 lookups/body" floor (about 4.8 ms; 14.1 ms today) |
+| 3 contact and trigger channels | R11-11 | records identical at 1 and 8 threads |
+| 4 shape entities | R11-31 | despawning a shape frees it; one shared-shape edit reaches every body |
+| 5 declarative joints | R11-36 | a joint spawned through `ecs.spawn` works |
+| 6 characters, vehicles, soft bodies, ragdolls, grooms | R11-37, R11-38, R11-40 | each built from components alone; no per-frame hair readback with debug draw off |
+| 7 layer table | R11-12 | the table is editable through `ecs.set` |
+| 8 save and restore | R11-43 | exact restore bit for bit; cold restore deterministic |
+| 9 docs and ADR | this section, ADR 0018 | — |
+| (paradigm) fixed stages | R11-25 | continuity and determinism tests unchanged |
+| (paradigm) query API, C through components | R11-39 | 10k bodies created one call at a time in ≤ 20 ms |
 
 ## Implementation notes: foundation
 
@@ -294,6 +407,8 @@ What the islands ticket (P9, P10) built: simulation islands with the large islan
 
 ## Implementation notes: ECS module, capabilities, C API
 
+> This section and "ECS integration" below describe the code before the R11 refactor. The target is "Physics on luna's terms"; each R11 ticket rewrites the part it changes as built.
+
 What the ECS module ticket (R9.2–R9.4) built: `crates/luna-physics-module` (the static module `luna.physics`), the `physics.*` capabilities, `luna_physics_*` in `luna-capi`, and physics in the demo. The design is the section below; this records what it became.
 
 - **Components** (POD, registered in `load`; names `luna-physics-module::<Type>`):
@@ -304,9 +419,9 @@ What the ECS module ticket (R9.2–R9.4) built: `crates/luna-physics-module` (th
 - **Resources**: `PhysicsShapes` (shapes by `u32` handle, `add`, `add_desc(ShapeDesc)` for box, sphere, capsule, cylinder; World data that survives disabling) and `Physics` (the `PhysicsWorld`, fixed step settings, the body → entity map, kinematic targets, step counters).
 - **Layers**: by default two object layers, `LAYER_NON_MOVING` (0) and `LAYER_MOVING` (1), each its own broadphase layer; non-moving pairs never collide. A `PhysicsLayers` resource replaces them (see the leftover gaps notes). Room for 65,536 bodies by default; a `Physics::with_capacity(layers, max_bodies)` resource inserted before the module loads sets another capacity, which disable/enable keeps. `tests/sync_cost.rs` (ignored; run with `--release --ignored --nocapture`) times sync-in, step and sync-out at 10k and 100k bodies.
 - **Systems**:
-  - `luna.physics.sync_in` (`PreUpdate`): removes bodies whose entity is gone, lost its `RigidBody`, or no longer carries the body's id (removing `PhysicsBody` rebuilds the body from the current `RigidBody`, the way to apply `RigidBody` edits); creates bodies for `RigidBody` + `Transform` entities without `PhysicsBody` in one `add_bodies_prepare`/`finalize` batch; then compares every body with its entity's `Transform` and `Velocity` in a `par_for_each` over row ranges (read-only terms, so no change ticks are stamped). Differences are applied in entity order: velocities with `set_linear_and_angular_velocity`, a moved kinematic body becomes a target that `move_kinematic` reaches in the next fixed step (it stops there), other moved bodies are placed with `set_position_and_rotation` and woken.
+  - `luna.physics.sync_in` (`PreUpdate`): removes bodies whose entity is gone, lost its `RigidBody`, or no longer carries the body's id (removing `PhysicsBody` rebuilds the body from the current `RigidBody`; since the advanced feature exposure ticket most `RigidBody` edits are also applied in place by `apply_changes`, so removal is only needed for edits that require a new body); creates bodies for `RigidBody` + `Transform` entities without `PhysicsBody` in one `add_bodies_prepare`/`finalize` batch; then compares every body with its entity's `Transform` and `Velocity` in a `par_for_each` over row ranges (read-only terms, so no change ticks are stamped). Differences are applied in entity order: velocities with `set_linear_and_angular_velocity`, a moved kinematic body becomes a target that `move_kinematic` reaches in the next fixed step (it stops there), other moved bodies are placed with `set_position_and_rotation` and woken.
   - `luna.physics.step` (`Update`): adds `Time::delta_secs` to an accumulator and runs `floor(acc / fixed_dt)` fixed steps of `fixed_dt` (default 1/60 s) with `collision_steps` sub-steps (default 1), at most `max_steps_per_frame` (default 4; the rest of a long frame is dropped). Without a `Time` resource (headless Apps, the C API) every update runs one fixed step. Paused, nothing runs.
-  - `luna.physics.sync_out` (`PostUpdate`): writes `Transform` translation/rotation and `Velocity` of the bodies awake now or after the previous sync-out (so a body that fell asleep gets its zero velocity once). Sleeping and static bodies are not touched, so their change ticks stay and the renderer does not upload them again. This is a serial loop over the awake bodies: the work per body is a few copies, and a parallel query would have stamped every row.
+  - `luna.physics.sync_out` (`PostUpdate`): writes `Transform` translation/rotation and `Velocity` of the bodies awake now or after the previous sync-out (so a body that fell asleep gets its zero velocity once). Sleeping and static rigid bodies are not touched, so their change ticks stay and the renderer does not upload them again. Other objects do not follow this rule today: characters write `Transform` and `CharacterState` every frame and soft bodies write their pose every frame, asleep or not (R11-37 and R11-38 give them the rigid-body rule). This is a serial loop over the awake bodies: the work per body is a few copies, and a parallel query would have stamped every row.
   - Anything that changes a body directly (`physics.apply_impulse`, `Physics::write_back`) copies the result back into the components, since sync-in treats the components as the truth.
 - **Disable, enable, unload**: `unload` moves `Physics` into a `PhysicsSnapshot` resource; `load` takes it back, so a disable/enable or reload continues bit for bit (tested against an uninterrupted run). Components and `PhysicsShapes` stay in the World; entities despawned while disabled lose their bodies at the next sync-in. Since the state ticket the snapshot is bytes, not the live world (see the state notes).
 - **`luna-physics` API added**: `PhysicsWorld::num_islands` and `num_contact_constraints` (of the last step that had awake bodies).
@@ -629,6 +744,8 @@ What the soft bodies II ticket (P19) added: soft bodies colliding with rigid bod
 
 ## ECS integration (`luna.physics`)
 
+> As built before the R11 refactor; the target is "Physics on luna's terms".
+
 - POD components:
   - `RigidBody`: shape handle, motion type, motion quality, mass, friction, restitution, layer, gravity factor, damping, allowed DOFs, sensor flag, collision group, step overrides;
   - `PhysicsBody`: the `BodyId` written by the module;
@@ -637,7 +754,7 @@ What the soft bodies II ticket (P19) added: soft bodies colliding with rigid bod
 - Shapes live in a `PhysicsShapes` resource and are referenced by a `u32` handle; collision group filters in `PhysicsGroupFilters`; the layers in `PhysicsLayers`, which `physics.layer.set` changes at runtime.
 - Systems:
   - **sync-in** (`Stage::PreUpdate`): creates bodies for new `RigidBody` entities in batches, removes despawned ones and the objects of despawned entities, applies joint `enabled`, character and vehicle input, and turns kinematic `Transform` changes into `move_kinematic`;
-  - **step** (`Stage::Update`, fixed timestep with an accumulator and collision sub-steps; characters and ragdoll drives update around each fixed step); the hair module's update runs after it;
+  - **step** (`Stage::Update`, fixed timestep with an accumulator and collision sub-steps; characters and ragdoll drives update around each fixed step); the hair module's update is meant to run after it, but nothing enforces that today: the order is insertion order, and a reload of `luna.physics` puts its systems after hair's (R11-25 orders them with labels);
   - **sync-out** (`Stage::PostUpdate`): writes `Transform` and `Velocity` of awake bodies, soft body poses and the character and vehicle state components.
 - On disable, the module saves the world (bodies, soft bodies, constraints as values) into a `PhysicsSnapshot` resource. On enable, it restores the snapshot, so a disable/enable or reload continues the simulation exactly (rule 2 of `docs/design/modules.md`); see the advanced feature exposure notes.
 - Capabilities:

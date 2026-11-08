@@ -2,6 +2,8 @@
 
 Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research/virtual-geometry.md` §8, `docs/research/rhi-vulkan-webgpu.md`. Builds on `docs/design/rhi.md`, `docs/design/render-graph.md`, `docs/design/virtual-geometry-assets.md`. Requirements R5.2, R5.3, R6.
 
+> **Paradigm (R11).** Under `docs/design/paradigm.md` the renderer's state becomes its module cache, meshes, materials and textures become entities (ADR 0012), extraction follows change logs, and other modules' GPU work arrives as data in render slots (§16.1, ADR 0017). Tickets R11-16, 24, 28, 33, 34.
+
 ## Decisions
 
 1. **One geometry path.** All opaque geometry is drawn as clusters from `luna-vgeo` meshes. A small mesh is a `VgMesh` with a single LOD level. GPU-driven culling, virtual geometry and the visibility buffer are one pipeline, not three.
