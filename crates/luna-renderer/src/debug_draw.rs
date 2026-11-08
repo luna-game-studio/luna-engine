@@ -81,10 +81,10 @@ struct Batch {
     bounds: [Vec3; 2],
 }
 
-/// Debug geometry for the next frame. Colors are sRGB RGBA8 and alpha blended; triangles are
-/// flat shaded by their facing, lines and text are not. Depth-tested items are hidden behind the
-/// scene. Triangles and batch draws can also cast a shadow from the first directional light onto
-/// the scene.
+/// Debug geometry for the next frame. Colors are sRGB RGBA8, alpha blended in sRGB-encoded
+/// values; triangles are flat shaded by their facing, lines and text are not.
+/// Depth-tested items are hidden behind the scene. Triangles and batch draws can also cast a
+/// shadow from the first directional light onto the scene.
 #[derive(Default)]
 pub struct DebugDraw {
     /// Vertex pairs, without and with depth test.
