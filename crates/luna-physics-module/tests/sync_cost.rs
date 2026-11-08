@@ -8,6 +8,7 @@ use std::time::Instant;
 use luna_app::App;
 use luna_ecs::{Entity, World};
 use luna_physics_module::luna_physics::body::BodyId;
+use luna_physics_module::luna_physics::math::to_vec3a;
 use luna_physics_module::{
     MotionType, Physics, PhysicsBody, PhysicsLayers, PhysicsModule, PhysicsShapes, RigidBody,
     ShapeDesc, Velocity, sync_in, sync_out,
@@ -74,8 +75,7 @@ fn dense_write(world: &mut World) {
                 .world
                 .body(BodyId::new(pb.id as u32, (pb.id >> 32) as u32))
                 .unwrap();
-            let p = body.position();
-            t.translation = [p.x as f32, p.y as f32, p.z as f32];
+            t.translation = to_vec3a(body.position()).to_array();
             t.rotation = body.rotation().to_array();
             v.linear = body.linear_velocity().to_array();
             v.angular = body.angular_velocity().to_array();
