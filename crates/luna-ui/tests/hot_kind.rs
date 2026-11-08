@@ -50,6 +50,11 @@ fn install(test: &str, target: Target) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let dst = dir.join(format!("badge.{ext}"));
     std::fs::copy(built, &dst).unwrap();
+    std::fs::copy(
+        workspace().join("crates/luna-example-hot-ui/badge.toml"),
+        dir.join("badge.toml"),
+    )
+    .unwrap();
     dst
 }
 

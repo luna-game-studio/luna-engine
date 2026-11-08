@@ -65,7 +65,9 @@ fn shape_codec(call: &mut ApiCall) -> i32 {
 
 impl Module for Shapes {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("game.shapes", "0.1.0").uses_api("luna.scene.codec.v1", 0)
+        ModuleManifest::new("game.shapes", "0.1.0")
+            .provides_api("game.shapes.codec.v1", 0)
+            .uses_api("luna.scene.codec.v1", 0)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
