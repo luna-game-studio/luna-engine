@@ -1253,9 +1253,9 @@ impl Gpu {
         let dynamic_counts = dynamic.as_ref().map_or((0, 0), DynamicFrame::counts);
         let target = match &self.surface {
             Some(s) if window.is_some() => {
-                let present = s
-                    .present
-                    .ok_or(RhiError::Unsupported("presenting to an unconfigured surface"))?;
+                let present = s.present.ok_or(RhiError::Unsupported(
+                    "presenting to an unconfigured surface",
+                ))?;
                 Some((self.device.acquire_frame(s.handle)?, present, s.handle))
             }
             _ => None,

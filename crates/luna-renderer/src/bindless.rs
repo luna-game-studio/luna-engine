@@ -385,7 +385,9 @@ impl Bindless {
                         continue;
                     }
                     let (slots, handle) = match resource {
-                        BindingResource::Buffer { buffer, .. } => (&mut self.buffers, (*buffer).into()),
+                        BindingResource::Buffer { buffer, .. } => {
+                            (&mut self.buffers, (*buffer).into())
+                        }
                         BindingResource::TextureView(view) => (&mut self.textures, (*view).into()),
                         _ => return Err(RhiError::Unsupported("arrays as pass resources")),
                     };
