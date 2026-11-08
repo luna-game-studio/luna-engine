@@ -747,7 +747,7 @@ The development paradigm (`docs/design/paradigm.md` §20) pauses the UI tickets 
 
 **Batch 2 adjustments (U2 #68, U3 #71).** Both land as designed; the refactor tickets then move them.
 
-- U2: keep the per-root pre-order and layout scratch in module memory (they are the module cache); read dirty sources from change logs as §3.4 says; register systems as `luna.ui.<name>` so R11-10 can turn them into labels; add no new typed resources (the `luna-ui::UiEvent` channel and `UiTestApp` stay as they are); leave the request components and `luna.ui.tree` repair untouched, R11-17 removes them in one place.
+- U2: keep the per-root pre-order and layout scratch in module memory (they are the module cache); read dirty sources from change logs as §3.4 says; register systems as `luna.ui.<name>` so R11-10 can turn them into labels; the `luna-ui::UiEvent` channel and `UiTestApp` stay as they are. U2 merged with three typed resources (`EventState` in `events.rs`, `UiMeasureFns` and the layout cache in `layout/mod.rs`); R11-29 moves them into the module cache, with measure functions keyed by kind symbol. Leave the request components and `luna.ui.tree` repair untouched, R11-17 removes them in one place.
 - U3: publishing `RenderUi` / `UiChanges` as a World resource is accepted until R11-30; keep the publish step in one function that builds the published data from the pool, so R11-30 only swaps the container for reflected data on root entities; do not call `Renderer::device()` from `luna-ui`; `luna.ui.draw` runs only while a `Renderer` resource exists today and will test for the renderer's singleton after R11-24.
 
 ## Godot quirks not copied
