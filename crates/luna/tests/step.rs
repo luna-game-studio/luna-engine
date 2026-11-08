@@ -1,5 +1,5 @@
 use luna::{
-    App, AppExit, Input, Module, ModuleContext, ModuleError, ModuleManifest, PlatformFrame,
+    App, AppExit, Module, ModuleContext, ModuleError, ModuleManifest, PlatformFrame,
     PlatformModule, Stage, Time, World, step,
 };
 use luna_platform::Instant;
@@ -30,7 +30,7 @@ fn with_system(stage: Stage, run: impl FnMut(&mut World) + Send + 'static) -> Ap
 
 fn frame(time: Time) -> PlatformFrame {
     PlatformFrame {
-        input: Some(Input::default()),
+        events: vec![],
         time,
     }
 }
@@ -45,7 +45,13 @@ struct Seen {
 fn step_publishes_input_and_time_then_runs_the_schedule() {
     let mut app = with_system(Stage::Update, |w| {
         let delta = w.resource::<Time>().unwrap().delta_secs();
-        assert!(w.resource::<Input>().is_some());
+        let platform = w
+            .find_singleton(luna::luna_platform_module::PLATFORM)
+            .unwrap();
+        assert!(
+            w.get::<luna::luna_platform_module::PointerState>(platform)
+                .is_some()
+        );
         let seen = w.resource_mut::<Seen>().unwrap();
         seen.frames += 1;
         seen.last_delta = delta;

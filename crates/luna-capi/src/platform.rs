@@ -8,7 +8,8 @@ use luna::luna_platform::{
     Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeSurrounding, Instant, RgbaImage,
     TextPurpose, Time,
 };
-use luna::{Actions, PlatformFrame, PlatformModule, Services};
+use luna::luna_platform_module::{Action, action};
+use luna::{PlatformFrame, PlatformModule, Services};
 
 use crate::*;
 
@@ -128,7 +129,13 @@ pub unsafe extern "C" fn luna_platform_step(app: *mut LunaApp, dt: f32) -> LunaS
         time.delta = Duration::from_secs_f32(dt);
         time.elapsed += time.delta;
         time.frame += 1;
-        luna::step(app, PlatformFrame { input: None, time });
+        luna::step(
+            app,
+            PlatformFrame {
+                events: Vec::new(),
+                time,
+            },
+        );
         Ok(())
     })
 }
@@ -515,14 +522,16 @@ pub unsafe extern "C" fn luna_action_state(
     guard(|| {
         let app = self::app(app)?;
         let name = text(name, len, "name")?;
-        let Some(actions) = app.world.resource::<Actions>() else {
+        if app.world.component_id::<Action>().is_none() {
             return err(LUNA_ERR_FAILED, "luna.platform is not added");
-        };
-        let s = actions.state(name);
+        }
+        let s = action(&mut app.world, name)
+            .and_then(|e| app.world.get::<Action>(e).copied())
+            .unwrap_or_default();
         let state = LunaActionState {
-            pressed: s.pressed.into(),
-            just_pressed: s.just_pressed.into(),
-            just_released: s.just_released.into(),
+            pressed: s.pressed,
+            just_pressed: s.just_pressed,
+            just_released: s.just_released,
             strength: s.strength,
         };
         put(out, state, "out")
