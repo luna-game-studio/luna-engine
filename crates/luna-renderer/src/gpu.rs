@@ -20,6 +20,7 @@ use crate::lod::{LodProjection, frustum_planes, perspective};
 use crate::shaders::{self, Shader, Variant};
 use crate::strands::{RenderStrands, StrandFrame, StrandGpu};
 use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
+use crate::ui::{RenderUi, UiFrame, UiGpu};
 use crate::{
     Camera, DirectionalLight, Material, NO_TEXTURE, PointLight, RenderAssets, RenderSettings,
     RendererConfig, TextureData, Transform,
@@ -242,7 +243,7 @@ const WRITE: BindingKind = BindingKind::StorageBuffer {
     dynamic_offset: false,
 };
 
-const fn sampled(sample_type: SampleType) -> BindingKind {
+pub(crate) const fn sampled(sample_type: SampleType) -> BindingKind {
     BindingKind::SampledTexture {
         sample_type,
         dimension: ViewDimension::D2,
@@ -650,6 +651,10 @@ pub(crate) struct Gpu {
     dynamic: Option<DynamicGpu>,
     /// What the last frame's dynamic mesh pass drew; `None` when it drew nothing.
     last_dynamic: Option<DynamicFrame>,
+    /// The `ui` pass, made on the first frame with a `RenderUi`.
+    ui: Option<UiGpu>,
+    /// What the last frame's `ui` pass drew; `None` when it drew nothing.
+    last_ui: Option<UiFrame>,
 }
 
 impl Gpu {
@@ -736,6 +741,8 @@ impl Gpu {
             last_strands: None,
             dynamic: None,
             last_dynamic: None,
+            ui: None,
+            last_ui: None,
         })
     }
 
@@ -1253,6 +1260,16 @@ impl Gpu {
             _ => None,
         };
         let dynamic_counts = dynamic.as_ref().map_or((0, 0), DynamicFrame::counts);
+        let ui = match world.resource_mut::<RenderUi>() {
+            Some(ui) => {
+                if self.ui.is_none() {
+                    self.ui = Some(UiGpu::new(&mut self.device, self.variants)?);
+                }
+                let gpu = self.ui.as_mut().unwrap();
+                gpu.prepare(&mut self.device, ui, (width, height))?
+            }
+            None => None,
+        };
         let target = match &self.surface {
             Some(s) if window.is_some() => {
                 Some((self.device.acquire_frame(s.handle)?, s.present, s.handle))
@@ -1270,6 +1287,7 @@ impl Gpu {
             debug.clone(),
             strands.clone(),
             dynamic.clone(),
+            ui.clone(),
         );
         let result = graph
             .compile()
@@ -1297,6 +1315,7 @@ impl Gpu {
         self.last_debug = debug;
         self.last_strands = strands;
         self.last_dynamic = dynamic;
+        self.last_ui = ui;
         self.stats = FrameStats {
             frames: self.stats.frames + 1,
             frame_ms: start.elapsed().as_secs_f32() * 1000.0,
@@ -1340,6 +1359,7 @@ impl Gpu {
             self.last_debug.clone(),
             self.last_strands.clone(),
             self.last_dynamic.clone(),
+            self.last_ui.clone(),
         );
         Ok(graph.compile()?.describe())
     }
@@ -1432,6 +1452,7 @@ impl Gpu {
         debug: Option<DebugFrame>,
         strands: Option<StrandFrame>,
         dynamic: Option<DynamicFrame>,
+        ui: Option<UiFrame>,
     ) -> RenderGraph<'static> {
         let p = self.pipelines;
         let b = &self.buffers;
@@ -1911,6 +1932,10 @@ impl Gpu {
 
         if let Some((debug, buffers)) = debug {
             debug.add_pass(&mut g, binder, view, buffers, out, depth);
+        }
+
+        if let Some(ui) = ui {
+            ui.add_pass(&mut g, binder, out);
         }
 
         if let Some((frame, present)) = surface {
