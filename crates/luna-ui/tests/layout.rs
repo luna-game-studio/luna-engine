@@ -1,7 +1,7 @@
 //! The layout pass: incremental work, height for width, parts and thread-count independence.
 
 use luna_ecs::{Entity, World};
-use luna_ui::layout::{MeasureFn, set_measure};
+use luna_ui::layout::MeasureFn;
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
@@ -52,19 +52,17 @@ fn wrapping(_: &World, _: Entity, width: f32) -> [f32; 2] {
 
 #[test]
 fn a_height_that_follows_the_width_settles_within_the_frame() {
-    let mut ui = UiTestApp::new();
-    set_measure(
-        ui.world(),
+    let mut ui = UiTestApp::with(UiModule::default().measure(
         "wrapping",
         MeasureFn {
             min: wrapping,
             height_for_width: true,
         },
-    );
+    ));
     let b = ui.spawn("vbox", ui.root);
     set_size(ui.world(), b, [100.0, 50.0], false).unwrap();
     let c = ui.spawn("control", b);
-    let kind = names(ui.world()).intern("wrapping");
+    let kind = ui.world().intern("wrapping").0;
     ui.get_mut::<UiKind>(c).kind = kind;
     ui.step();
     assert_eq!(ui.size(c), [100.0, 10.0]);
@@ -80,20 +78,18 @@ fn greedy(_: &World, _: Entity, width: f32) -> [f32; 2] {
 
 #[test]
 fn height_for_width_work_beyond_four_rounds_finishes_next_frame() {
-    let mut ui = UiTestApp::new();
-    set_measure(
-        ui.world(),
+    let mut ui = UiTestApp::with(UiModule::default().measure(
         "greedy",
         MeasureFn {
             min: greedy,
             height_for_width: true,
         },
-    );
+    ));
     let b = ui.spawn("hbox", ui.root);
     let c = ui.spawn("control", b);
     set_size(ui.world(), b, [100.0, 100.0], false).unwrap();
     ui.step();
-    let kind = names(ui.world()).intern("greedy");
+    let kind = ui.world().intern("greedy").0;
     ui.get_mut::<UiKind>(c).kind = kind;
     ui.step();
     assert_eq!(ui.size(c)[0], 4.0);
@@ -215,4 +211,34 @@ fn rects_and_events_are_the_same_on_one_and_eight_threads() {
     let one = run(1);
     assert!(one.1.len() > 1000);
     assert_eq!(one, run(8));
+}
+
+#[test]
+fn a_tree_change_rebuilds_only_the_pre_order_of_its_root() {
+    let (mut ui, [a, _], _) = two_panels(50);
+    let other = spawn_root(ui.world(), ROOT_WINDOW, [200.0, 200.0]);
+    let other_kid = ui.spawn("control", other);
+    ui.step();
+    assert_eq!(stats(&ui).rebuilt, 2, "a new root builds its own pre-order");
+
+    let leaf = ui.spawn("control", a);
+    ui.step();
+    assert_eq!(stats(&ui).rebuilt, 104, "the screen root's tree only");
+
+    ui.world().despawn(other_kid);
+    ui.step();
+    assert_eq!(stats(&ui).rebuilt, 1, "the window root's tree only");
+
+    // An entity outside the UI changes the hierarchy: no tree is rebuilt.
+    let (x, y) = (ui.world().spawn_empty(), ui.world().spawn_empty());
+    ui.world().attach(y, x, None).unwrap();
+    ui.step();
+    assert_eq!(stats(&ui).rebuilt, 0);
+
+    // A node moved from one root to another rebuilds both.
+    ui.world().attach(leaf, other, None).unwrap();
+    ui.step();
+    assert_eq!(stats(&ui).rebuilt, 103 + 2);
+    assert_eq!(ui.position(leaf), [0.0, 0.0]);
+    assert_eq!(stats(&ui).nodes, 105);
 }

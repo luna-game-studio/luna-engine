@@ -30,8 +30,7 @@ fn ui_events(app: &mut App, args: Value) -> Result<Value, CapError> {
         Ok(evs) => (evs, 0),
         Err(m) => (events::read(&app.world, &mut cursor).unwrap(), m.lost),
     };
-    let names = app.world.resource::<UiNames>();
-    let name = |id: u32| names.and_then(|n| n.name(id)).unwrap_or("").to_string();
+    let name = |id: u32| app.world.symbol_name(Symbol(id)).unwrap_or("").to_string();
     let mut out = Vec::new();
     let mut next = cursor.next;
     for (ev, payload) in read {

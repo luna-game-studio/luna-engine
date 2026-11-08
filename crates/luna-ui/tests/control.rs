@@ -13,7 +13,7 @@ struct Ui {
 impl Ui {
     fn new() -> Self {
         let mut app = App::new();
-        app.add_module(UiModule).unwrap();
+        app.add_module(UiModule::default()).unwrap();
         let root = screen_root(&mut app.world).unwrap();
         app.world.get_mut::<UiRoot>(root).unwrap().size = [1024.0, 600.0];
         Ui { app, root }
@@ -322,7 +322,7 @@ fn a_right_to_left_locale_makes_the_layout_right_to_left() {
     let c = ui.control(ui.root);
     assert!(!rtl(&mut ui, c));
     let s = settings_entity(&mut ui.app.world).unwrap();
-    let ar = names(&mut ui.app.world).intern("ar_EG");
+    let ar = ui.app.world.intern("ar_EG").0;
     ui.app.world.get_mut::<UiSettings>(s).unwrap().locale = ar;
     assert!(rtl(&mut ui, c));
 }

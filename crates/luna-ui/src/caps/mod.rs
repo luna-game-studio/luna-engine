@@ -196,7 +196,6 @@ fn ui_tree(app: &mut App, args: Value) -> Result<Value, CapError> {
     let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize;
     let w = &app.world;
-    let names = w.resource::<UiNames>();
     let mut nodes = Vec::new();
     let mut total = 0;
     for top in tops {
@@ -213,7 +212,7 @@ fn ui_tree(app: &mut App, args: Value) -> Result<Value, CapError> {
             let parent = tree::parent(w, e).map(Entity::to_bits);
             nodes.push(json!({
                 "entity": e.to_bits(),
-                "kind": names.and_then(|n| n.name(kind)).unwrap_or(""),
+                "kind": w.symbol_name(Symbol(kind)).unwrap_or(""),
                 "depth": o.depth[i],
                 "parent": parent,
                 "rect": { "position": rect.position, "size": rect.size },
@@ -324,7 +323,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["kind"], "properties": {
-                "kind": {"type": "string", "enum": KINDS},
+                "kind": {"type": "string", "description": "A kind's name: control, box, hbox, vbox, center, label, panel_container, or one a module defined (`UiKindDef` entities)."},
                 "parent": entity_schema("Parent node (default: the screen root)."),
                 "before": entity_schema("Child of `parent` to insert before (default: last)."),
                 "props": {"type": "object", "description": "Initial component fields, as ui.set takes."},

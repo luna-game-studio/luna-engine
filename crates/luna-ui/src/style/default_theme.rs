@@ -16,7 +16,6 @@ use super::stylebox::*;
 use super::theme::*;
 use crate::draw::{PIXELS_BLOB, SVG_BLOB, UiTexture};
 use crate::text::UiFont;
-use crate::*;
 
 type Color = [f32; 4];
 
@@ -46,7 +45,7 @@ struct Builder<'w> {
 
 impl Builder<'_> {
     fn set(&mut self, name: &str, ty: &str, v: ThemeValue) {
-        let (ty, name) = (names(self.w).intern(ty), names(self.w).intern(name));
+        let (ty, name) = (self.w.intern(ty).0, self.w.intern(name).0);
         self.items.insert((ty, name, v.data_type()), v.to_bytes());
     }
 
@@ -80,7 +79,7 @@ impl Builder<'_> {
     }
 
     fn variation(&mut self, variation: &str, base: &str) {
-        let (v, b) = (names(self.w).intern(variation), names(self.w).intern(base));
+        let (v, b) = (self.w.intern(variation).0, self.w.intern(base).0);
         self.variations.retain(|p| p.0 != v);
         self.variations.push((v, b));
     }

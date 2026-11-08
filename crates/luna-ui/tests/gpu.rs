@@ -82,7 +82,7 @@ fn app(backend: Backend) -> Option<App> {
         }
         Err(e) => panic!("{backend:?}: {e}"),
     }
-    app.add_module(UiModule).unwrap();
+    app.add_module(UiModule::default()).unwrap();
     set_screen_size(&mut app.world, [SIZE as f32; 2], 1.0);
     Some(app)
 }

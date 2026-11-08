@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 fn app() -> App {
     let mut app = App::new();
-    app.add_module(UiModule).unwrap();
+    app.add_module(UiModule::default()).unwrap();
     app
 }
 
@@ -24,7 +24,7 @@ fn drawing_app() -> App {
         ..RendererConfig::default()
     };
     app.add_module(RendererModule::new(config)).unwrap();
-    app.add_module(UiModule).unwrap();
+    app.add_module(UiModule::default()).unwrap();
     set_screen_size(&mut app.world, [64.0; 2], 1.0);
     app.update();
     app

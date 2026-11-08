@@ -7,7 +7,7 @@ use serde_json::json;
 
 fn app() -> (App, Entity) {
     let mut app = App::new();
-    app.add_module(UiModule).unwrap();
+    app.add_module(UiModule::default()).unwrap();
     let root = screen_root(&mut app.world).unwrap();
     (app, root)
 }

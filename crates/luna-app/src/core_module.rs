@@ -662,8 +662,8 @@ impl Module for CoreModule {
             CapabilityDesc {
                 title: "List symbols".into(),
                 summary: "Lists the World's interned symbols: names whose index is their id.".into(),
-                description: "Symbols are `u32` ids for names (UI names, action names, tags, state names). Ids follow \
-                              the order names were first interned; a dotted name's parent (`status` for \
+                description: "Symbols are `u32` ids for names (UI names, action names, tags, state names). Id 0 is the \
+                              empty name (no name); the others follow the order names were first interned; a dotted name's parent (`status` for \
                               `status.burning`) is interned before it."
                     .into(),
                 keywords: strings(&["symbol", "name", "intern", "tag", "string", "id"]),

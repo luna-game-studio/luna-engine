@@ -231,6 +231,8 @@ impl World {
         w.table_for(&[]); // table 0 holds entities without components
         let id = w.register::<Hierarchy>();
         debug_assert_eq!(id, HIERARCHY);
+        // Symbol 0 names nothing, as entity 0 does: a zeroed symbol field reads as no name.
+        w.intern("");
         w
     }
 

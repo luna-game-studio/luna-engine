@@ -22,7 +22,7 @@ fn app() -> App {
         ..RendererConfig::default()
     };
     app.add_module(RendererModule::new(config)).unwrap();
-    app.add_module(UiModule).unwrap();
+    app.add_module(UiModule::default()).unwrap();
     set_screen_size(&mut app.world, [64.0; 2], 1.0);
     app
 }

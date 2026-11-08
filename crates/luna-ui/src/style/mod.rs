@@ -8,10 +8,9 @@ mod resolved;
 pub mod stylebox;
 pub mod theme;
 
-pub(crate) use cascade::SETTINGS;
 pub use cascade::{has, resolve};
-pub(crate) use resolved::sync;
 pub use resolved::{RESOLVED_BLOB, value};
+pub(crate) use resolved::{Styles, sync};
 pub use stylebox::*;
 pub use theme::*;
 

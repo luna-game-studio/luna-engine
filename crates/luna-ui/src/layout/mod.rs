@@ -18,7 +18,7 @@ pub mod arrangers;
 pub mod fit;
 pub mod place;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use arrangers::{Arranger, Me, arranged, kid};
 use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, World};
@@ -109,6 +109,13 @@ impl PreOrder {
     }
 }
 
+/// Whether `e` is a root: a node with `UiRoot` and no UI parent.
+fn is_root(world: &World, e: Entity) -> bool {
+    world.get::<UiRoot>(e).is_some()
+        && world.get::<UiNode>(e).is_some()
+        && tree::parent(world, e).is_none()
+}
+
 /// Roots: nodes with `UiRoot` and no UI parent.
 pub(crate) fn roots(world: &mut World) -> Vec<Entity> {
     let roots = all::<UiRoot>(world);
@@ -126,21 +133,19 @@ pub struct MeasureFn {
     pub height_for_width: bool,
 }
 
-/// Measure functions by interned kind name, a World resource.
-#[derive(Default)]
-pub struct UiMeasureFns(pub HashMap<u32, MeasureFn>);
+/// Measure functions added to the module, by kind symbol.
+pub(crate) type Measures = HashMap<u32, MeasureFn>;
 
-/// Gives nodes of `kind` the content minimum `f` (widget families call this at load).
-pub fn set_measure(world: &mut World, kind: &str, f: MeasureFn) {
-    let kind = names(world).intern(kind);
-    if world.resource::<UiMeasureFns>().is_none() {
-        world.insert_resource(UiMeasureFns::default());
-    }
-    world
-        .resource_mut::<UiMeasureFns>()
-        .unwrap()
-        .0
-        .insert(kind, f);
+/// The measure function of node `e`: one added for its kind, else the built-in one of its
+/// components (a `UiLabel` measures its text).
+fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
+    let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
+    added.get(&kind).copied().or_else(|| {
+        world.get::<text::UiLabel>(e).map(|_| MeasureFn {
+            min: text::measure_label,
+            height_for_width: true,
+        })
+    })
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
@@ -158,23 +163,14 @@ pub struct UiLayoutStats {
     pub arrange_ms: f32,
     /// Text paragraphs shaped (not found in the shaped-paragraph cache).
     pub shaped_paragraphs: u32,
+    /// Nodes in the pre-orders rebuilt because their root's tree changed.
+    pub rebuilt: u32,
 }
 
-/// Lays out every root now (Godot's forced update): applies what changed since the last pass.
-pub fn layout_now(world: &mut World) {
-    style::sync(world);
-    text::sync(world);
-    let mut cache = world
-        .remove_resource::<Cache>()
-        .unwrap_or_else(|| Cache::new(world));
-    cache.run(world);
-    world.insert_resource(cache);
-}
-
-/// The content minimum of a node: its kind's measure and its arranger over its children, as
+/// The content minimum of a node: its built-in measure and its arranger over its children, as
 /// last measured, without the custom minimum.
 pub fn content_min(world: &World, e: Entity) -> [f32; 2] {
-    measure(world, e).0
+    measure(world, e, &Measures::new()).0
 }
 
 /// The arranger of `e`'s parent and the slot it gives `e`, when that arranger places `e`.
@@ -227,8 +223,9 @@ struct Touch {
     sorted: bool,
 }
 
-/// The layout system's memory (a World resource): change-log cursors, the pre-order of each
-/// root and the nodes still dirty.
+/// The module cache of `luna.ui`, rebuilt from the World when the module loads: the layout's
+/// change-log cursors, the pre-order of each root and the nodes still dirty, the resolved-style
+/// cursors, the coalesced events of the frame and the added measure functions.
 pub(crate) struct Cache {
     logs: Vec<(ChangeCursor, Source)>,
     trees: Vec<Tree>,
@@ -238,6 +235,11 @@ pub(crate) struct Cache {
     dirty: bool,
     /// Height-for-width nodes left over when a frame ran out of rounds.
     carry: Vec<Entity>,
+    /// Where the `UiKind` log was read to turn requested kinds into nodes.
+    kinds: Option<ChangeCursor>,
+    styles: style::Styles,
+    pub events: events::Pending,
+    measures: Measures,
 }
 
 fn track<T: Component>(world: &mut World, src: Source) -> (ChangeCursor, Source) {
@@ -251,7 +253,7 @@ fn track_blob(world: &mut World, name: &str, src: Source) -> (ChangeCursor, Sour
 }
 
 impl Cache {
-    pub fn new(world: &mut World) -> Self {
+    pub fn new(world: &mut World, measures: Measures) -> Self {
         let logs = vec![
             track::<UiNode>(world, Source::Tree),
             track::<Hierarchy>(world, Source::Tree),
@@ -295,13 +297,27 @@ impl Cache {
             full: true,
             dirty: false,
             carry: Vec::new(),
+            kinds: None,
+            styles: style::Styles::new(world),
+            events: events::Pending::default(),
+            measures,
         }
     }
 
-    pub fn run(&mut self, world: &mut World) {
-        self.collect(world);
+    /// Lays out every root: turns requested kinds into nodes, resolves styles, syncs text and
+    /// applies what changed since the last pass.
+    pub fn frame(&mut self, world: &mut World) {
+        kinds::complete_requested(world, &mut self.kinds);
+        style::sync(world, &mut self.styles, &mut self.events);
+        text::sync(world);
+        self.run(world);
+    }
+
+    fn run(&mut self, world: &mut World) {
+        let rebuilt = self.collect(world);
         let mut stats = UiLayoutStats {
             nodes: self.index.len() as u32,
+            rebuilt,
             rounds_overflow: world
                 .resource::<UiLayoutStats>()
                 .map_or(0, |s| s.rounds_overflow),
@@ -369,48 +385,33 @@ impl Cache {
         }
     }
 
-    /// Reads the change logs into dirty flags, rebuilding the pre-orders when the tree changed.
-    fn collect(&mut self, world: &mut World) {
+    /// Reads the change logs into dirty flags, rebuilding the pre-orders of the roots whose tree
+    /// changed. Returns how many nodes the rebuilt pre-orders hold.
+    fn collect(&mut self, world: &mut World) -> u32 {
         let mut changed = Vec::new();
         for (cursor, src) in &mut self.logs {
             match world.read_changes(cursor) {
-                None => self.full = true,
+                None => {
+                    self.full = true;
+                    self.rebuild |= matches!(src, Source::Tree | Source::Root);
+                }
                 Some([]) => {}
                 Some(list) => {
-                    match src {
-                        Source::Everything => self.full = true,
-                        Source::Tree | Source::Root => self.rebuild = true,
-                        _ => {}
+                    if let Source::Everything = src {
+                        self.full = true;
                     }
                     changed.extend(list.iter().map(|&e| (e, *src)));
                 }
             }
         }
-        if std::mem::take(&mut self.rebuild) {
-            // shortcut: rebuilds every root's pre-order on any tree change; rebuild only the
-            // changed subtree when trees get large.
-            self.trees = roots(world)
-                .into_iter()
-                .map(|r| {
-                    let o = PreOrder::build(world, r);
-                    let flags = vec![0; o.entities.len()];
-                    Tree { o, flags }
-                })
-                .collect();
-            self.index.clear();
-            for (t, tree) in self.trees.iter().enumerate() {
-                for (i, &e) in tree.o.entities.iter().enumerate() {
-                    self.index.insert(e, (t as u32, i as u32));
-                }
-            }
-        }
+        let rebuilt = self.rebuild_trees(world, &changed);
         if std::mem::take(&mut self.full) {
             for t in &mut self.trees {
                 t.flags.fill(ALL);
             }
             self.dirty = !self.index.is_empty();
             self.carry.clear();
-            return;
+            return rebuilt;
         }
         for e in std::mem::take(&mut self.carry) {
             if let Some(&(t, i)) = self.index.get(&e) {
@@ -443,6 +444,72 @@ impl Cache {
                 Source::Everything => unreachable!("handled as a full relayout"),
             }
         }
+        rebuilt
+    }
+
+    /// Rebuilds the pre-order of each root a logged tree change reaches (the root a changed node
+    /// was under and the one it is under now), or of every root after a missed log. Returns how
+    /// many nodes the rebuilt pre-orders hold.
+    fn rebuild_trees(&mut self, world: &mut World, changed: &[(Entity, Source)]) -> u32 {
+        let all = std::mem::take(&mut self.rebuild);
+        let mut stale = HashSet::new();
+        for &(e, src) in changed {
+            let at = self.index.get(&e).copied();
+            match src {
+                // A root that stays a root changed only its size or scale.
+                Source::Root if at.is_some_and(|(_, i)| i == 0) && is_root(world, e) => continue,
+                Source::Tree | Source::Root => {}
+                _ => continue,
+            }
+            if let Some((t, _)) = at {
+                stale.insert(self.trees[t as usize].o.entities[0]);
+            }
+            if world.get::<UiNode>(e).is_some() {
+                let up = std::iter::successors(Some(e), |&x| tree::parent(world, x));
+                stale.insert(up.last().unwrap());
+            }
+        }
+        if !all && stale.is_empty() {
+            return 0;
+        }
+        let mut old: HashMap<Entity, (usize, Tree)> = std::mem::take(&mut self.trees)
+            .into_iter()
+            .enumerate()
+            .map(|(t, tree)| (tree.o.entities[0], (t, tree)))
+            .collect();
+        let (mut rebuilt, mut gone, mut reindex) = (0, Vec::new(), Vec::new());
+        for r in roots(world) {
+            let t = self.trees.len();
+            let tree = match old.remove(&r) {
+                Some((was, tree)) if !all && !stale.contains(&r) => {
+                    if was != t {
+                        reindex.push(t);
+                    }
+                    tree
+                }
+                prev => {
+                    gone.extend(prev.into_iter().flat_map(|(_, tree)| tree.o.entities));
+                    let o = PreOrder::build(world, r);
+                    rebuilt += o.entities.len() as u32;
+                    reindex.push(t);
+                    Tree {
+                        flags: vec![0; o.entities.len()],
+                        o,
+                    }
+                }
+            };
+            self.trees.push(tree);
+        }
+        gone.extend(old.into_values().flat_map(|(_, tree)| tree.o.entities));
+        for e in gone {
+            self.index.remove(&e);
+        }
+        for t in reindex {
+            for (i, &e) in self.trees[t].o.entities.iter().enumerate() {
+                self.index.insert(e, (t as u32, i as u32));
+            }
+        }
+        rebuilt
     }
 
     /// Indices of tree `t` at depth `d` with any of `f`.
@@ -489,7 +556,8 @@ impl Cache {
                 let idx = self.dirty_at(t, d, MEASURE);
                 let tree = &self.trees[t];
                 let w: &World = world;
-                let out = par_map(&idx, |i| measure(w, tree.o.entities[i as usize]).1);
+                let fns = &self.measures;
+                let out = par_map(&idx, |i| measure(w, tree.o.entities[i as usize], fns).1);
                 stats.measured += idx.len() as u32;
                 for (i, m) in idx.into_iter().zip(out) {
                     let (tu, e) = (t as u32, self.entity(t as u32, i));
@@ -498,7 +566,8 @@ impl Cache {
                         continue;
                     }
                     if m.min != old.min {
-                        events::queue(world, "minimum_size_changed", events::CAUSE_API, e);
+                        self.events
+                            .queue(world, "minimum_size_changed", events::CAUSE_API, e);
                     }
                     write(world, e, m);
                     self.mark(tu, i, PLACE);
@@ -549,7 +618,9 @@ impl Cache {
                                 }
                             }
                         }
-                        if out.rect.size[0] != old.size[0] && height_for_width(world, e) {
+                        if out.rect.size[0] != old.size[0]
+                            && height_for_width(world, e, &self.measures)
+                        {
                             rewrap.push((tu, i));
                         }
                     }
@@ -616,11 +687,8 @@ fn par_map<T: Send>(idx: &[u32], f: impl Fn(u32) -> T + Sync + Send) -> Vec<T> {
     idx.iter().map(|&i| f(i)).collect()
 }
 
-fn height_for_width(world: &World, e: Entity) -> bool {
-    let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
-    let fns = world.resource::<UiMeasureFns>();
-    fns.and_then(|f| f.0.get(&kind))
-        .is_some_and(|f| f.height_for_width)
+fn height_for_width(world: &World, e: Entity, added: &Measures) -> bool {
+    measure_fn(world, e, added).is_some_and(|f| f.height_for_width)
 }
 
 fn is_top(world: &World, e: Entity) -> bool {
@@ -634,16 +702,12 @@ fn measure_of(world: &World, e: Entity) -> UiMeasure {
 }
 
 /// The content minimum and the new `UiMeasure` of `e` from its children's measures.
-fn measure(world: &World, e: Entity) -> ([f32; 2], UiMeasure) {
+fn measure(world: &World, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure) {
     let p = place_of(world, e);
     let old = measure_of(world, e);
     let mut content = [0.0f32; 2];
     let mut desired = [0.0f32; 2];
-    let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
-    if let Some(f) = world
-        .resource::<UiMeasureFns>()
-        .and_then(|f| f.0.get(&kind))
-    {
+    if let Some(f) = measure_fn(world, e, added) {
         let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
         content = (f.min)(world, e, width);
     }
@@ -758,7 +822,7 @@ impl Env {
     pub fn new(world: &mut World) -> Self {
         let s = all::<UiSettings>(world).first().map(|(_, s)| *s);
         let s = s.unwrap_or(UiSettings::new(0));
-        let locale = world.resource::<UiNames>().and_then(|n| n.name(s.locale));
+        let locale = world.symbol_name(Symbol(s.locale));
         let locale_rtl = locale.is_some_and(is_locale_rtl);
         let root_rtl = match s.root_layout_direction {
             DIR_LTR => false,

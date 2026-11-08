@@ -251,7 +251,7 @@ pub fn set_fallbacks(world: &mut World, font: Entity, fallbacks: &[Entity]) -> b
 /// Spawns a translation catalog for `locale` from (message, translation) pairs.
 pub fn spawn_translation(world: &mut World, locale: &str, pairs: &[(&str, &str)]) -> Entity {
     let id = world.register_blob(TRANSLATIONS_BLOB);
-    let locale = names(world).intern(locale);
+    let locale = world.intern(locale).0;
     let e = world.spawn((UiTranslation { locale },));
     let mut bytes = Vec::new();
     for (k, v) in pairs {
@@ -266,7 +266,7 @@ pub fn spawn_translation(world: &mut World, locale: &str, pairs: &[(&str, &str)]
 
 /// Sets `UiSettings::locale` (e.g. `ar`, `pt_BR`).
 pub fn set_locale(world: &mut World, locale: &str) {
-    let id = names(world).intern(locale);
+    let id = world.intern(locale).0;
     if let Some(s) = settings_entity(world) {
         world.get_mut::<UiSettings>(s).unwrap().locale = id;
     }
@@ -442,7 +442,8 @@ pub fn sync(world: &mut World) {
     let s = crate::all::<UiSettings>(world).first().map(|(_, s)| *s);
     let s = s.unwrap_or(UiSettings::new(0));
     t.locale = s.locale;
-    t.language = (world.resource::<UiNames>().and_then(|n| n.name(s.locale)))
+    t.language = world
+        .symbol_name(Symbol(s.locale))
         .unwrap_or("")
         .to_string();
     t.default_entity = s.default_font;
@@ -668,11 +669,10 @@ fn shown_text(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> String {
         return raw;
     }
     let (locale, name) = (t.locale, t.language.as_str());
-    let names = world.resource::<UiNames>();
     let lang = name.split(['_', '-']).next().unwrap_or("");
     let by_lang = || {
         t.catalogs.iter().find_map(|(&l, c)| {
-            let other = names.and_then(|n| n.name(l)).unwrap_or("");
+            let other = world.symbol_name(Symbol(l)).unwrap_or("");
             (other != name && other.split(['_', '-']).next() == Some(lang)).then_some(c)
         })
     };

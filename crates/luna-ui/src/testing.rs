@@ -26,8 +26,13 @@ impl Default for UiTestApp {
 
 impl UiTestApp {
     pub fn new() -> Self {
+        Self::with(UiModule::default())
+    }
+
+    /// The harness with `module` as `luna.ui`.
+    pub fn with(module: UiModule) -> Self {
         let mut app = App::new();
-        app.add_module(UiModule).expect("luna.ui loads");
+        app.add_module(module).expect("luna.ui loads");
         set_screen_size(&mut app.world, [1920.0, 1080.0], 1.0);
         let root = screen_root(&mut app.world).unwrap();
         let cursor = events::cursor(&mut app.world);
@@ -92,8 +97,8 @@ impl UiTestApp {
 
     /// The name of an interned event kind.
     pub fn kind_name(&self, kind: u32) -> String {
-        let names = self.app.world.resource::<UiNames>();
-        names.and_then(|n| n.name(kind)).unwrap_or("").to_string()
+        let name = self.app.world.symbol_name(luna_ecs::Symbol(kind));
+        name.unwrap_or("").to_string()
     }
 
     /// Takes the unread events whose kind is one of `kinds` and returns (kind, source) in order;

@@ -9,7 +9,7 @@
 //! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
 //!   primitives and publishes them in the renderer's `RenderUi`.
 //!
-//! Disabling the module keeps every entity, component and the `UiNames` table; enabling it
+//! Disabling the module keeps every entity, component and symbol; enabling it
 //! rebuilds its caches, lays everything out and uploads everything again.
 
 mod caps;
@@ -18,7 +18,6 @@ pub mod draw;
 pub mod events;
 mod kinds;
 pub mod layout;
-mod names;
 pub mod style;
 pub mod testing;
 pub mod text;
@@ -26,14 +25,15 @@ pub mod tree;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Component, Entity, QueryState, Stage, World};
+use luna_ecs::{Component, Entity, QueryState, Stage, Symbol, World};
 use luna_platform_module::Window;
 
 pub use components::*;
 pub use events::UiEvent;
-pub use kinds::{KINDS, spawn, spawn_root};
+pub use kinds::{UiKindDef, spawn, spawn_root};
 pub use layout::arrangers::{
     ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
 };
@@ -42,15 +42,27 @@ pub use layout::place::{
     set_anchors_preset, set_grow_direction_preset, set_offsets_preset, set_position, set_rect,
     set_size, set_size_flags, set_stretch_ratio,
 };
-pub use layout::{PreOrder, UiLayoutStats, layout_now};
-pub use names::UiNames;
+pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
 
 /// Name of the UI module.
 pub const UI: &str = "luna.ui";
 
-pub struct UiModule;
+/// The `luna.ui` module. Its cache (layout, resolved styles, the frame's coalesced events) lives
+/// in its systems and is rebuilt from the World when it loads.
+#[derive(Default)]
+pub struct UiModule {
+    measures: Vec<(String, MeasureFn)>,
+}
 
-/// Registers the UI components and creates `UiNames`, the settings entity and a screen root
+impl UiModule {
+    /// Gives nodes of `kind` the content minimum `f` (instead of their components' own).
+    pub fn measure(mut self, kind: &str, f: MeasureFn) -> Self {
+        self.measures.push((kind.to_string(), f));
+        self
+    }
+}
+
+/// Registers the UI components and creates the settings and a screen root
 /// when they are missing. `luna.ui` does this at load; call it to use the tree and layout
 /// functions on a World without the module.
 pub fn init(world: &mut World) {
@@ -75,27 +87,19 @@ pub fn init(world: &mut World) {
     world.register::<UiBox>();
     world.register::<UiCenter>();
     world.register::<UiPanelBox>();
-    events::init(world);
+    events::channel(world);
     draw::register(world);
     style::register(world);
     text::register(world);
-    layout::set_measure(
-        world,
-        "label",
-        layout::MeasureFn {
-            min: text::measure_label,
-            height_for_width: true,
-        },
-    );
-    if world.resource::<UiNames>().is_none() {
-        world.insert_resource(UiNames::default());
-    }
-    if screen_root(world).is_none() {
-        kinds::spawn_root(world, ROOT_SCREEN, [0.0; 2]);
+    // The screen root is a fresh App's entity 0, ahead of the kind definitions.
+    let root = screen_root(world).is_none().then(|| world.spawn_empty());
+    kinds::init(world);
+    if let Some(e) = root {
+        kinds::make_root(world, e, ROOT_SCREEN, [0.0; 2]);
     }
     if settings_entity(world).is_none() {
-        let locale = names(world).intern("en");
-        let e = world.singleton(style::SETTINGS);
+        let locale = world.intern("en").0;
+        let e = world.singleton(UI);
         world.insert(e, (UiSettings::new(locale),));
     }
     if style::default_theme(world).is_none() {
@@ -111,11 +115,21 @@ impl Module for UiModule {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         init(ctx.world());
-        let cache = layout::Cache::new(ctx.world());
-        ctx.world().insert_resource(cache);
+        let w = ctx.world();
+        let measures = self
+            .measures
+            .iter()
+            .map(|(k, f)| (w.intern(k).0, *f))
+            .collect();
+        let cache = Arc::new(Mutex::new(layout::Cache::new(w, measures)));
         ctx.add_system(Stage::PreUpdate, "luna.ui.screen", screen_from_window);
-        ctx.add_system(Stage::PostUpdate, "luna.ui.layout", layout::layout_now);
-        ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", events::flush);
+        let c = cache.clone();
+        ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| {
+            c.lock().unwrap().frame(w)
+        });
+        ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
+            events::flush(w, &mut cache.lock().unwrap().events)
+        });
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
         caps::register(ctx)
@@ -148,14 +162,6 @@ impl UiSettings {
     }
 }
 
-/// The `UiNames` resource; created on first use.
-pub fn names(world: &mut World) -> &mut UiNames {
-    if world.resource::<UiNames>().is_none() {
-        world.insert_resource(UiNames::default());
-    }
-    world.resource_mut::<UiNames>().unwrap()
-}
-
 /// The queries of [`all`], kept from call to call by component type.
 #[derive(Default)]
 struct AllQueries(HashMap<TypeId, Box<dyn Any + Send + Sync>>);
@@ -175,9 +181,10 @@ pub(crate) fn all<T: Component>(world: &mut World) -> Vec<(Entity, T)> {
     out
 }
 
-/// The entity holding `UiSettings`.
+/// The entity holding `UiSettings`: the `luna.ui` singleton.
 pub fn settings_entity(world: &mut World) -> Option<Entity> {
-    all::<UiSettings>(world).first().map(|(e, _)| *e)
+    let e = world.find_singleton(UI)?;
+    world.get::<UiSettings>(e).is_some().then_some(e)
 }
 
 /// The first screen root.

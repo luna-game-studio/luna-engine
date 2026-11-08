@@ -11,15 +11,13 @@ use super::cascade;
 use super::theme::*;
 use crate::*;
 
-/// A node's resolved style: 16 bytes per item its kind reads, in the kind's order.
+/// A node's resolved style: 16 bytes per item its components read, in their order.
 pub const RESOLVED_BLOB: &str = "luna-ui::style";
 
-/// Node `e`'s value of item `name` of its own type: as last resolved when its kind reads the
-/// item, else looked up now.
+/// Node `e`'s value of item `name` of its own type: as last resolved when its components read
+/// the item, else looked up now.
 pub fn value(world: &World, e: Entity, dt: u8, name: &str) -> ThemeValue {
-    let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
-    let kind = world.resource::<UiNames>().and_then(|n| n.name(kind));
-    let items = kinds::theme_items(kind.unwrap_or(""));
+    let items = kinds::theme_items(world, e);
     let at = items.iter().position(|&(d, n)| d == dt && n == name);
     let bytes = blob_bytes(world, e, RESOLVED_BLOB);
     match at {
@@ -42,8 +40,8 @@ enum Scope {
     All,
 }
 
-/// The resolver's memory (a World resource): change-log cursors and each node's parent as of
-/// the last refresh.
+/// The resolver's memory (part of the module cache): change-log cursors and each node's parent
+/// as of the last refresh.
 pub(crate) struct Styles {
     logs: Vec<(ChangeCursor, Scope)>,
     parents: HashMap<Entity, Option<Entity>>,
@@ -51,14 +49,17 @@ pub(crate) struct Styles {
 }
 
 impl Styles {
-    fn new(world: &mut World) -> Self {
+    pub(crate) fn new(world: &mut World) -> Self {
         fn track<C: Component>(world: &mut World, scope: Scope) -> (ChangeCursor, Scope) {
             let id = world.register::<C>();
             (world.track_changes(id), scope)
         }
         let mut logs = vec![
             track::<UiStyle>(world, Scope::Subtree),
-            track::<UiKind>(world, Scope::Node),
+            // The components whose systems read theme items decide which items a node holds.
+            track::<UiBox>(world, Scope::Node),
+            track::<text::UiLabel>(world, Scope::Node),
+            track::<UiPanelBox>(world, Scope::Node),
             track::<UiNode>(world, Scope::Subtree),
             track::<Hierarchy>(world, Scope::Moved),
             track::<UiTheme>(world, Scope::Theme),
@@ -99,11 +100,7 @@ fn stale_default_theme(world: &World, s: &UiSettings) -> bool {
 
 /// Rebuilds the default theme when the settings ask for another one, then re-resolves the
 /// nodes the logged changes can restyle. Layout calls it first.
-pub(crate) fn sync(world: &mut World) {
-    let mut st = match world.remove_resource::<Styles>() {
-        Some(st) => st,
-        None => Styles::new(world),
-    };
+pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pending) {
     let settings = all::<UiSettings>(world).first().map(|(_, s)| *s);
     if let Some(s) = settings.filter(|s| stale_default_theme(world, s)) {
         super::default_theme::build(world, s.theme_scale, s.default_font);
@@ -161,11 +158,10 @@ pub(crate) fn sync(world: &mut World) {
     st.ready = true;
     let blob = world.register_blob(RESOLVED_BLOB);
     for e in nodes {
-        let (Some(_), Some(kind)) = (world.get::<UiNode>(e), world.get::<UiKind>(e)) else {
+        if world.get::<UiNode>(e).is_none() {
             continue;
-        };
-        let kind = world.resource::<UiNames>().and_then(|n| n.name(kind.kind));
-        let items = kinds::theme_items(kind.unwrap_or(""));
+        }
+        let items = kinds::theme_items(world, e);
         if items.is_empty() {
             continue;
         }
@@ -179,9 +175,8 @@ pub(crate) fn sync(world: &mut World) {
             let changed = old.is_some();
             world.set_blob(e, blob, values);
             if changed {
-                events::queue(world, "theme_changed", events::CAUSE_API, e);
+                pending.queue(world, "theme_changed", events::CAUSE_API, e);
             }
         }
     }
-    world.insert_resource(st);
 }
