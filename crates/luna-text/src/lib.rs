@@ -19,8 +19,8 @@ pub use line::{
     BreakFlags, JustifyFlags, LineLayout, OverrunFlags, VisibleCharacters, visible_glyphs,
 };
 pub use raster::{
-    GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, physical_size, rasterize,
-    subpixel_bins, subpixel_position,
+    GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, SubpixelPositioning,
+    physical_size, rasterize, subpixel_bins, subpixel_position,
 };
 pub use shape::{
     Direction, Glyph, GlyphFlags, InlineAlign, Paragraph, Run, ShapedText, TextStyle, VAlign,

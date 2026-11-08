@@ -260,7 +260,8 @@ pub(super) fn rasterize(
     glyph: GlyphId,
     key: &GlyphKey,
 ) -> Option<GlyphImage> {
-    let shift = key.subpixel as f32 / subpixel_bins(key.size) as f32;
+    let bins = subpixel_bins(settings.subpixel_positioning, key.size);
+    let shift = key.subpixel as f32 / bins as f32;
     let outline = prepare(font, location, settings, glyph, key.size_px(), shift)?;
     let path = outline.commands(|[x, y]| [x, -y]);
     // Godot strokes outlines with a radius of a quarter of their size, butt caps, round joins.

@@ -1,6 +1,8 @@
 //! Per-font settings: variations, features, embolden, spacing, baseline offset, transform.
 
-use luna_text::{FontDb, FontId, FontSettings, Paragraph, ShapedText, Spacing, TextStyle};
+use luna_text::{
+    FontDb, FontId, FontSettings, Paragraph, ShapedText, Spacing, SubpixelPositioning, TextStyle,
+};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 const INTER: &[u8] = include_bytes!("fonts/Inter_Regular.woff2");
@@ -168,6 +170,27 @@ fn advances_round_to_whole_pixels_above_20px_keeping_the_remainder() {
     // Carrying the remainder keeps the total within half a pixel of the exact width.
     let exact: f32 = small.iter().sum::<f32>() * 2.0;
     assert!((large.iter().sum::<f32>() - exact).abs() <= 0.5);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn subpixel_positioning_override_decides_whether_advances_round() {
+    let (mut db, font) = load(INTER);
+    let text = "Taba&Tab";
+    let positioned = |positioning| FontSettings {
+        subpixel_positioning: positioning,
+        ..Default::default()
+    };
+    let off = with(&mut db, font, positioned(SubpixelPositioning::Disabled));
+    let small = advances(&shape(&db, text, TextStyle::new(off, 12.0)));
+    assert!(small.iter().all(|a| a.fract() == 0.0), "{small:?}");
+    for positioning in [
+        SubpixelPositioning::OneHalf,
+        SubpixelPositioning::OneQuarter,
+    ] {
+        let on = with(&mut db, font, positioned(positioning));
+        let large = advances(&shape(&db, text, TextStyle::new(on, 24.0)));
+        assert!(large.iter().any(|a| a.fract() != 0.0), "{large:?}");
+    }
 }
 
 #[wasm_bindgen_test(unsupported = test)]

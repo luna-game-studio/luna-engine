@@ -5,7 +5,7 @@ mod golden;
 
 use luna_text::{
     FontDb, FontId, FontSettings, GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout,
-    RasterMode, physical_size, rasterize, subpixel_bins, subpixel_position,
+    RasterMode, SubpixelPositioning, physical_size, rasterize, subpixel_bins, subpixel_position,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -84,19 +84,55 @@ fn hinting_snaps_flat_tops_to_whole_pixels() {
 
 #[wasm_bindgen_test(unsupported = test)]
 fn subpixel_bins_follow_the_automatic_rule() {
-    assert_eq!(subpixel_bins(16 * 64), 4);
-    assert_eq!(subpixel_bins(16 * 64 + 1), 2);
-    assert_eq!(subpixel_bins(20 * 64), 2);
-    assert_eq!(subpixel_bins(20 * 64 + 1), 1);
+    let auto = SubpixelPositioning::Auto;
+    assert_eq!(subpixel_bins(auto, 16 * 64), 4);
+    assert_eq!(subpixel_bins(auto, 16 * 64 + 1), 2);
+    assert_eq!(subpixel_bins(auto, 20 * 64), 2);
+    assert_eq!(subpixel_bins(auto, 20 * 64 + 1), 1);
     // Quarter bins round to the nearest quarter: x + 1/8, then split into pixel and bin.
-    assert_eq!(subpixel_position(16 * 64, 10.0), (10.0, 0));
-    assert_eq!(subpixel_position(16 * 64, 10.3), (10.0, 1));
-    assert_eq!(subpixel_position(16 * 64, 10.9), (11.0, 0));
-    assert_eq!(subpixel_position(16 * 64, -0.3), (-1.0, 3));
-    assert_eq!(subpixel_position(18 * 64, 10.3), (10.0, 1));
-    assert_eq!(subpixel_position(18 * 64, 10.2), (10.0, 0));
+    assert_eq!(subpixel_position(auto, 16 * 64, 10.0), (10.0, 0));
+    assert_eq!(subpixel_position(auto, 16 * 64, 10.3), (10.0, 1));
+    assert_eq!(subpixel_position(auto, 16 * 64, 10.9), (11.0, 0));
+    assert_eq!(subpixel_position(auto, 16 * 64, -0.3), (-1.0, 3));
+    assert_eq!(subpixel_position(auto, 18 * 64, 10.3), (10.0, 1));
+    assert_eq!(subpixel_position(auto, 18 * 64, 10.2), (10.0, 0));
     // One bin: the pen snaps down to the pixel.
-    assert_eq!(subpixel_position(24 * 64, 10.9), (10.0, 0));
+    assert_eq!(subpixel_position(auto, 24 * 64, 10.9), (10.0, 0));
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn a_fonts_subpixel_positioning_fixes_the_bins_at_any_size() {
+    for size in [8 * 64, 18 * 64, 64 * 64] {
+        assert_eq!(subpixel_bins(SubpixelPositioning::Disabled, size), 1);
+        assert_eq!(subpixel_bins(SubpixelPositioning::OneHalf, size), 2);
+        assert_eq!(subpixel_bins(SubpixelPositioning::OneQuarter, size), 4);
+    }
+    let quarter = SubpixelPositioning::OneQuarter;
+    assert_eq!(subpixel_position(quarter, 64 * 64, 10.3), (10.0, 1));
+    assert_eq!(
+        subpixel_position(SubpixelPositioning::Disabled, 8 * 64, 10.9),
+        (10.0, 0)
+    );
+    // The rasterizer reads the font's setting: a quarter bin at 32 px moves the outline.
+    let (mut db, font) = load(INTER);
+    let font = with(
+        &mut db,
+        font,
+        FontSettings {
+            hinting: Hinting::None,
+            subpixel_positioning: quarter,
+            ..Default::default()
+        },
+    );
+    let t = db.glyph_index(font, 'T');
+    let at = |bin| {
+        let key = GlyphKey {
+            subpixel: bin,
+            ..GlyphKey::new(font, t, 32.0)
+        };
+        centroid_x(&rasterize(&db, &key).unwrap())
+    };
+    assert!((at(1) - at(0) - 0.25).abs() < 0.1, "{}", at(1) - at(0));
 }
 
 fn centroid_x(image: &GlyphImage) -> f32 {

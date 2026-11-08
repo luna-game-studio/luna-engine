@@ -23,6 +23,29 @@ pub enum Hinting {
     Normal,
 }
 
+/// Horizontal glyph positions finer than a pixel, as Godot's font option.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SubpixelPositioning {
+    /// Whole pixels: shaped advances round, one raster bin.
+    Disabled,
+    /// Quarter pixels up to 16 px, half pixels up to 20 px, whole pixels above.
+    #[default]
+    Auto,
+    OneHalf,
+    OneQuarter,
+}
+
+impl SubpixelPositioning {
+    /// Whether shaping keeps fractional advances at `size` pixels.
+    pub(crate) fn fractional(self, size: f32) -> bool {
+        match self {
+            Self::Disabled => false,
+            Self::Auto => size <= 20.0,
+            Self::OneHalf | Self::OneQuarter => true,
+        }
+    }
+}
+
 /// Order of an LCD panel's subpixels.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LcdLayout {
@@ -54,7 +77,7 @@ pub struct GlyphKey {
     pub glyph: u32,
     /// Physical size (font size × oversampling) in 1/64 pixels.
     pub size: u32,
-    /// Horizontal subpixel position, `0..subpixel_bins(size)`.
+    /// Horizontal subpixel position, `0..subpixel_bins(font's positioning, size)`.
     pub subpixel: u8,
     pub mode: RasterMode,
     /// Outline width in physical pixels; 0 rasterizes the glyph itself.
@@ -114,19 +137,23 @@ pub fn physical_size(size: f32, oversampling: f32) -> u32 {
     (size * 64.0 * level as f32 / 64.0) as u32
 }
 
-/// Subpixel positions per pixel at a physical size (1/64 px): 4 up to 16 px, 2 up to 20 px.
-pub fn subpixel_bins(size: u32) -> u8 {
-    match size {
-        0..=1024 => 4,
-        1025..=1280 => 2,
-        _ => 1,
+/// Subpixel positions per pixel at a physical size (1/64 px); automatic: 4 up to 16 px, 2 up
+/// to 20 px.
+pub fn subpixel_bins(positioning: SubpixelPositioning, size: u32) -> u8 {
+    match (positioning, size) {
+        (SubpixelPositioning::Disabled, _) => 1,
+        (SubpixelPositioning::OneHalf, _) => 2,
+        (SubpixelPositioning::OneQuarter, _) => 4,
+        (SubpixelPositioning::Auto, 0..=1024) => 4,
+        (SubpixelPositioning::Auto, 1025..=1280) => 2,
+        (SubpixelPositioning::Auto, _) => 1,
     }
 }
 
 /// Splits a pen x position into the whole pixel the glyph image is placed from and the
 /// subpixel bin to rasterize, rounding to the nearest bin.
-pub fn subpixel_position(size: u32, x: f32) -> (f32, u8) {
-    let bins = subpixel_bins(size) as f32;
+pub fn subpixel_position(positioning: SubpixelPositioning, size: u32, x: f32) -> (f32, u8) {
+    let bins = subpixel_bins(positioning, size) as f32;
     let x = if bins > 1.0 { x + 0.5 / bins } else { x };
     let pixel = x.floor();
     (pixel, ((x * bins).floor() - bins * pixel) as u8)
@@ -167,7 +194,7 @@ pub fn rasterize(db: &FontDb, key: &GlyphKey) -> Option<GlyphImage> {
             xy: s * xy,
             yx: -s * yx,
             yy: -s * yy,
-            dx: key.subpixel as f32 / subpixel_bins(key.size) as f32,
+            dx: key.subpixel as f32 / subpixel_bins(settings.subpixel_positioning, key.size) as f32,
             dy: 0.0,
         };
         if let Some(image) = color::rasterize(&font, &location, glyph, device) {

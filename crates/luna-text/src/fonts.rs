@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use fontique::Blob;
 
 use crate::bmfont::{self, BitmapFont};
-use crate::raster::Hinting;
+use crate::raster::{Hinting, SubpixelPositioning};
 use skrifa::raw::{FileRef, FontRef, TableProvider};
 use skrifa::{MetadataProvider, string::StringId};
 
@@ -77,6 +77,8 @@ pub struct FontSettings {
     pub baseline_offset: f32,
     /// Grid fitting of rasterized outlines.
     pub hinting: Hinting,
+    /// Fractional advances when shaping and subpixel raster bins.
+    pub subpixel_positioning: SubpixelPositioning,
     /// Hint with the automatic hinter even when the font has its own instructions.
     pub force_autohinter: bool,
     /// Size in pixels at which MSDF glyphs are generated.
@@ -96,6 +98,7 @@ impl Default for FontSettings {
             baseline_offset: 0.0,
             hinting: Hinting::Light,
             force_autohinter: false,
+            subpixel_positioning: SubpixelPositioning::Auto,
             msdf_size: 48,
             msdf_pixel_range: 16,
         }

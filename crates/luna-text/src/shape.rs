@@ -660,13 +660,10 @@ pub(crate) fn hex_box_size(size: f32, code: u32) -> [f32; 2] {
     [(4.0 + 3.0 * w + (w - 1.0) + 1.0) * sz, 15.0 * sz]
 }
 
-/// Godot's automatic subpixel positioning: fractional advances up to 20 px, whole pixels above.
-const SUBPIXEL_MAX_SIZE: f32 = 20.0;
-
 /// The advance of a single glyph shaped on its own, rounded as shaping rounds it.
 pub(crate) fn single_advance(db: &FontDb, font: FontId, id: u32, size: f32) -> f32 {
     let advance = db.glyph_advance(font, id, size);
-    if size <= SUBPIXEL_MAX_SIZE {
+    if db.settings(font).subpixel_positioning.fractional(size) {
         advance
     } else {
         advance.round()
@@ -803,8 +800,8 @@ fn convert(
 fn apply_font(db: &FontDb, font: FontId, size: f32, glyphs: &mut [Glyph], remainder: &mut f32) {
     let settings = db.settings(font);
     let extra = settings.embolden * size / 64.0;
-    let subpixel =
-        size <= SUBPIXEL_MAX_SIZE || db.bitmap(font).is_some_and(|b| b.size as f32 != size);
+    let subpixel = settings.subpixel_positioning.fractional(size)
+        || db.bitmap(font).is_some_and(|b| b.size as f32 != size);
     let baseline = if settings.baseline_offset != 0.0 {
         let m = db.face_metrics(font, size);
         settings.baseline_offset * (m.ascent + m.descent)
