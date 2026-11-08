@@ -237,9 +237,11 @@ impl Draw {
             glyphs: glyphs::Glyphs::new(),
             label_logs: {
                 let text = world.register_blob(text::TEXT_BLOB);
+                let stops = world.register_blob(text::TAB_STOPS_BLOB);
                 vec![
                     changed::<text::UiLabel>(world),
                     world.track_blob_changes(text),
+                    world.track_blob_changes(stops),
                 ]
             },
             geometry_logs: vec![
@@ -267,6 +269,9 @@ impl Draw {
                     text::VARIATIONS_BLOB,
                     text::FEATURES_BLOB,
                     text::TRANSLATIONS_BLOB,
+                    text::STACKED_OUTLINES_BLOB,
+                    text::STACKED_SHADOWS_BLOB,
+                    text::FONT_PAGES_BLOB,
                 ] {
                     let id = world.register_blob(name);
                     logs.push(world.track_blob_changes(id));
@@ -449,15 +454,16 @@ impl Draw {
             .get::<UiNode>(e)
             .and_then(|_| world.blob(e, self.draw))
             .unwrap_or(&[]);
-        // A panel's box and a static visual draw before the node's own drawing.
-        let bytes = [
+        // A panel's or label's box and a static visual draw first, then the label's text,
+        // then the node's own drawing.
+        let behind = [
             layout::arrangers::panel::drawing(world, e),
             widgets::visuals::drawing(world, e),
-            blob.to_vec(),
+            widgets::label::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;
-        let text = self.glyphs.paint(world, e, &mut || ids.id(), ui);
+        let (text, bitmaps) = self.glyphs.paint(world, e, &mut || ids.id(), ui);
         let pixels = self.pixels;
         let textures = &mut self.textures;
         let mut place = |t: Entity| {
@@ -466,9 +472,14 @@ impl Draw {
             }
             textures.get(t)
         };
+        let boxes = paint::paint(&behind, world, &mut place);
+        let bytes = [bitmaps.to_bytes(), blob.to_vec()].concat();
         let mut painted = paint::paint(&bytes, world, &mut place);
-        // A node's own content draws before its custom drawing.
-        painted.prims.splice(0..0, text);
+        // Boxes and visuals set no transforms, so their primitives keep the node's own entry.
+        painted
+            .prims
+            .splice(0..0, boxes.prims.into_iter().chain(text));
+        painted.textures.extend(boxes.textures);
         let old = self.runs.get(&e).map(|r| (r.prim_cap, r.xform_cap));
         let n = painted.prims.len() as u32;
         let x = painted.customs.len() as u32 + 1;
@@ -687,7 +698,8 @@ impl Walk<'_> {
             },
             clip: inherit.clip,
         };
-        if canvas.clip_contents {
+        let clip_text = world.get::<text::UiLabel>(e).is_some_and(|l| l.clip_text);
+        if canvas.clip_contents || clip_text {
             let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
             match self.clip(g.xform, size, inherit.clip) {
                 Some(c) => here.clip = c,

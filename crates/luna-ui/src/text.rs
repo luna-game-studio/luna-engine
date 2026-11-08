@@ -19,8 +19,8 @@ use std::sync::{Mutex, RwLock};
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, World, component};
 use luna_text::{
-    BreakFlags, Direction, FontDb, FontId, FontSettings, Hinting, LineLayout, OverrunFlags,
-    Paragraph, ShapedText, Spacing, SubpixelPositioning, TextStyle,
+    Direction, FontDb, FontId, FontSettings, Hinting, Paragraph, ShapedText, Spacing,
+    SubpixelPositioning, TextStyle,
 };
 
 use crate::*;
@@ -40,6 +40,17 @@ pub const VARIATIONS_BLOB: &str = "luna-ui::variations";
 pub const FEATURES_BLOB: &str = "luna-ui::features";
 /// A translation entity's catalog: `message\0translation\0` pairs, UTF-8.
 pub const TRANSLATIONS_BLOB: &str = "luna-ui::translations";
+/// A bitmap (BMFont) font entity's page textures, in page order: texture entity bits, `u64`
+/// little endian.
+pub const FONT_PAGES_BLOB: &str = "luna-ui::font_pages";
+/// A label's tab stops: distances between stops in pixels, cycled; `f32` little endian.
+pub const TAB_STOPS_BLOB: &str = "luna-ui::tab_stops";
+/// A label settings entity's stacked outlines, innermost first: (size, colour RGBA) as five
+/// `f32` little endian.
+pub const STACKED_OUTLINES_BLOB: &str = "luna-ui::stacked_outlines";
+/// A label settings entity's stacked shadows, front first: (offset x, y, colour RGBA, outline
+/// size) as seven `f32` little endian.
+pub const STACKED_SHADOWS_BLOB: &str = "luna-ui::stacked_shadows";
 
 /// `UiLabel::autowrap` values (Godot's autowrap modes).
 pub const AUTOWRAP_OFF: u8 = 0;
@@ -60,6 +71,31 @@ pub const OVERRUN_TRIM_WORD_ELLIPSIS_FORCE: u8 = 6;
 pub const ALIGN_LEFT: u8 = 0;
 pub const ALIGN_H_CENTER: u8 = 1;
 pub const ALIGN_RIGHT: u8 = 2;
+/// Lines are justified to the width (`UiLabel::justification`).
+pub const ALIGN_FILL: u8 = 3;
+
+/// `UiLabel::v_align` values.
+pub const VALIGN_TOP: u8 = 0;
+pub const VALIGN_CENTER: u8 = 1;
+pub const VALIGN_BOTTOM: u8 = 2;
+/// The lines spread over the height.
+pub const VALIGN_FILL: u8 = 3;
+
+/// `UiLabel::visible_behavior` values (Godot's visible characters behaviours).
+/// The text is cut to the visible characters before it is shaped and laid out.
+pub const VC_CHARS_BEFORE_SHAPING: u8 = 0;
+/// Glyphs of the visible characters draw; the layout is the full text's.
+pub const VC_CHARS_AFTER_SHAPING: u8 = 1;
+/// The visible fraction of glyphs draws, left to right under a left-to-right layout.
+pub const VC_GLYPHS_AUTO: u8 = 2;
+pub const VC_GLYPHS_LTR: u8 = 3;
+pub const VC_GLYPHS_RTL: u8 = 4;
+
+/// `UiLabel::justification` default: kashidas, word gaps, the last line skipped unless it is
+/// the only one.
+pub const DEFAULT_JUSTIFICATION: u16 = 163;
+/// `UiLabel::trim_flags` default: spaces at the edges of wrapped lines take no room.
+pub const DEFAULT_TRIM_FLAGS: u16 = 192;
 
 /// `UiLabel::text_direction` values (Godot's text directions).
 pub const TEXT_DIR_AUTO: u8 = 0;
@@ -142,6 +178,25 @@ component! {
         pub clip_text: bool,
         // Shows the translation of the text for the locale.
         pub auto_translate: bool,
+        // `VALIGN_*`.
+        pub v_align: u8,
+        pub uppercase: bool,
+        // `luna_text::JustifyFlags` bits used by `ALIGN_FILL`.
+        pub justification: u16,
+        // Edge trimming bits of `luna_text::BreakFlags` (indent, start and end spaces).
+        pub trim_flags: u16,
+        // Lines hidden above the first drawn one.
+        pub lines_skipped: i32,
+        // At most this many lines show; -1 for all.
+        pub max_lines_visible: i32,
+        // Characters that show; -1 for all (then `visible_ratio` decides).
+        pub visible_characters: i32,
+        // Fraction of the characters that show while `visible_characters` is -1.
+        pub visible_ratio: f32,
+        // `VC_*`.
+        pub visible_behavior: u8,
+        // Drawn where text is cut; 0 is U+2026.
+        pub ellipsis_char: u32,
     }
 }
 
@@ -155,6 +210,16 @@ impl Default for UiLabel {
             text_direction: TEXT_DIR_AUTO,
             clip_text: false,
             auto_translate: true,
+            v_align: VALIGN_TOP,
+            uppercase: false,
+            justification: DEFAULT_JUSTIFICATION,
+            trim_flags: DEFAULT_TRIM_FLAGS,
+            lines_skipped: 0,
+            max_lines_visible: -1,
+            visible_characters: -1,
+            visible_ratio: 1.0,
+            visible_behavior: VC_CHARS_BEFORE_SHAPING,
+            ellipsis_char: 0x2026,
         }
     }
 }
@@ -168,6 +233,12 @@ component! {
         pub font_size: f32,
         pub line_spacing: f32,
         pub paragraph_spacing: f32,
+        pub outline_size: f32,
+        pub outline_color: [f32; 4],
+        // Outline size of the shadow.
+        pub shadow_size: f32,
+        pub shadow_color: [f32; 4],
+        pub shadow_offset: [f32; 2],
     }
 }
 
@@ -179,6 +250,11 @@ impl Default for UiLabelSettings {
             font_size: DEFAULT_FONT_SIZE,
             line_spacing: DEFAULT_LINE_SPACING,
             paragraph_spacing: 0.0,
+            outline_size: 0.0,
+            outline_color: [1.0; 4],
+            shadow_size: 1.0,
+            shadow_color: [0.0; 4],
+            shadow_offset: [1.0; 2],
         }
     }
 }
@@ -205,7 +281,8 @@ pub(crate) fn register(world: &mut World) {
     }
 }
 
-const BLOBS: [&str; 7] = [
+const BLOBS: [&str; 11] = [
+    FONT_PAGES_BLOB,
     TEXT_BLOB,
     FONT_DATA_BLOB,
     FALLBACKS_BLOB,
@@ -213,6 +290,9 @@ const BLOBS: [&str; 7] = [
     VARIATIONS_BLOB,
     FEATURES_BLOB,
     TRANSLATIONS_BLOB,
+    TAB_STOPS_BLOB,
+    STACKED_OUTLINES_BLOB,
+    STACKED_SHADOWS_BLOB,
 ];
 
 /// Sets `e`'s text; false when `e` does not exist.
@@ -246,6 +326,97 @@ pub fn set_fallbacks(world: &mut World, font: Entity, fallbacks: &[Entity]) -> b
     let id = world.register_blob(FALLBACKS_BLOB);
     let bytes = fallbacks.iter().flat_map(|e| e.to_bits().to_le_bytes());
     world.set_blob(font, id, bytes.collect::<Vec<u8>>())
+}
+
+/// Sets the page textures of bitmap font `font`, in page order.
+pub fn set_font_pages(world: &mut World, font: Entity, pages: &[Entity]) -> bool {
+    let id = world.register_blob(FONT_PAGES_BLOB);
+    let bytes = pages.iter().flat_map(|e| e.to_bits().to_le_bytes());
+    world.set_blob(font, id, bytes.collect::<Vec<u8>>())
+}
+
+/// The texture of page `page` of the bitmap font loaded as `font`.
+pub(crate) fn font_page(world: &World, font: FontId, page: u32) -> Option<Entity> {
+    let t = world.resource::<UiText>()?;
+    let mut e = t
+        .fonts
+        .iter()
+        .find(|(_, id)| **id == font)
+        .map(|(e, _)| *e)?;
+    // A variation draws from its base's pages.
+    for _ in 0..t.fonts.len() {
+        if let Some(bytes) = world.blob(e, world.blob_id(FONT_PAGES_BLOB)?) {
+            return entities_of(Some(bytes)).nth(page as usize);
+        }
+        e = world.get::<UiFont>(e)?.base?;
+    }
+    None
+}
+
+fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
+    values.into_iter().flat_map(f32::to_le_bytes).collect()
+}
+
+fn read_floats(bytes: Option<&[u8]>) -> Vec<f32> {
+    let words = bytes.unwrap_or(&[]).as_chunks::<4>().0;
+    words.iter().map(|w| f32::from_le_bytes(*w)).collect()
+}
+
+/// Sets label `e`'s tab stops: the distances between stops, cycled.
+pub fn set_tab_stops(world: &mut World, e: Entity, stops: &[f32]) -> bool {
+    let id = world.register_blob(TAB_STOPS_BLOB);
+    world.set_blob(e, id, floats(stops.iter().copied()))
+}
+
+/// An outline drawn around the label's own outline and the stacked outlines inside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StackedOutline {
+    pub size: f32,
+    pub color: [f32; 4],
+}
+
+impl Default for StackedOutline {
+    fn default() -> Self {
+        StackedOutline {
+            size: 0.0,
+            color: [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+}
+
+/// A shadow drawn behind the label's own shadow and the stacked shadows before it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StackedShadow {
+    pub offset: [f32; 2],
+    pub color: [f32; 4],
+    pub outline_size: f32,
+}
+
+impl Default for StackedShadow {
+    fn default() -> Self {
+        StackedShadow {
+            offset: [1.0; 2],
+            color: [0.0, 0.0, 0.0, 1.0],
+            outline_size: 0.0,
+        }
+    }
+}
+
+/// Sets label settings `e`'s stacked outlines, innermost first.
+pub fn set_stacked_outlines(world: &mut World, e: Entity, outlines: &[StackedOutline]) -> bool {
+    let id = world.register_blob(STACKED_OUTLINES_BLOB);
+    let values = outlines
+        .iter()
+        .flat_map(|o| [o.size].into_iter().chain(o.color));
+    world.set_blob(e, id, floats(values))
+}
+
+/// Sets label settings `e`'s stacked shadows, front first.
+pub fn set_stacked_shadows(world: &mut World, e: Entity, shadows: &[StackedShadow]) -> bool {
+    let id = world.register_blob(STACKED_SHADOWS_BLOB);
+    let values =
+        (shadows.iter()).flat_map(|s| s.offset.into_iter().chain(s.color).chain([s.outline_size]));
+    world.set_blob(e, id, floats(values))
 }
 
 /// Spawns a translation catalog for `locale` from (message, translation) pairs.
@@ -328,6 +499,9 @@ struct Blobs {
     variations: BlobId,
     features: BlobId,
     translations: BlobId,
+    tab_stops: BlobId,
+    stacked_outlines: BlobId,
+    stacked_shadows: BlobId,
 }
 
 impl Blobs {
@@ -340,6 +514,9 @@ impl Blobs {
             variations: world.register_blob(VARIATIONS_BLOB),
             features: world.register_blob(FEATURES_BLOB),
             translations: world.register_blob(TRANSLATIONS_BLOB),
+            tab_stops: world.register_blob(TAB_STOPS_BLOB),
+            stacked_outlines: world.register_blob(STACKED_OUTLINES_BLOB),
+            stacked_shadows: world.register_blob(STACKED_SHADOWS_BLOB),
         }
     }
 }
@@ -617,7 +794,7 @@ fn read_catalogs(world: &mut World, blob: BlobId) -> HashMap<u32, HashMap<String
 }
 
 /// What a label draws with.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct LabelStyle {
     pub font: FontId,
     pub size: f32,
@@ -628,37 +805,71 @@ pub(crate) struct LabelStyle {
     pub oversampling: f32,
     pub antialiasing: u8,
     pub msdf: bool,
+    pub outline_size: f32,
+    pub outline_color: [f32; 4],
+    pub shadow_color: [f32; 4],
+    pub shadow_offset: [f32; 2],
+    pub shadow_outline_size: f32,
+    pub stacked_outlines: Vec<StackedOutline>,
+    pub stacked_shadows: Vec<StackedShadow>,
 }
 
 fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelStyle {
-    let settings = label
-        .settings
-        .and_then(|s| world.get::<UiLabelSettings>(s).copied());
+    let settings = (label.settings).and_then(|s| Some((s, *world.get::<UiLabelSettings>(s)?)));
     let theme = |dt, name| style::value(world, e, dt, name);
     let loaded = |f: &Entity| t.fonts.contains_key(f);
-    let entity = (settings.and_then(|s| s.font).filter(loaded))
+    let entity = (settings.and_then(|(_, s)| s.font).filter(loaded))
         .or(theme(style::DATA_FONT, "font").entity().filter(loaded))
         .or(t.default_entity.filter(loaded));
     let f = entity.and_then(|e| world.get::<UiFont>(e).copied());
-    let int = |dt, name| theme(dt, name).int() as f32;
-    LabelStyle {
+    let int = |name| theme(style::DATA_CONSTANT, name).int() as f32;
+    let color = |name| theme(style::DATA_COLOR, name).color();
+    let base = LabelStyle {
         font: entity.map_or(t.default_font, |e| t.fonts[&e]),
-        size: settings.map_or_else(|| int(style::DATA_FONT_SIZE, "font_size"), |s| s.font_size),
-        color: settings.map_or_else(
-            || theme(style::DATA_COLOR, "font_color").color(),
-            |s| s.font_color,
-        ),
-        line_spacing: settings.map_or_else(
-            || int(style::DATA_CONSTANT, "line_spacing"),
-            |s| s.line_spacing,
-        ),
-        paragraph_spacing: settings.map_or_else(
-            || int(style::DATA_CONSTANT, "paragraph_spacing"),
-            |s| s.paragraph_spacing,
-        ),
+        size: theme(style::DATA_FONT_SIZE, "font_size").int() as f32,
+        color: color("font_color"),
+        line_spacing: int("line_spacing"),
+        paragraph_spacing: int("paragraph_spacing"),
         oversampling: f.map_or(0.0, |f| f.oversampling),
         antialiasing: f.map_or(AA_GRAY, |f| f.antialiasing),
         msdf: f.is_some_and(|f| f.msdf),
+        outline_size: int("outline_size"),
+        outline_color: color("font_outline_color"),
+        shadow_color: color("font_shadow_color"),
+        shadow_offset: [int("shadow_offset_x"), int("shadow_offset_y")],
+        shadow_outline_size: int("shadow_outline_size"),
+        stacked_outlines: vec![],
+        stacked_shadows: vec![],
+    };
+    let Some((se, s)) = settings else {
+        return base;
+    };
+    let floats = |id: BlobId| read_floats(world.blob(se, id));
+    // With settings every value is theirs; only the font falls back to the theme's.
+    LabelStyle {
+        size: s.font_size,
+        color: s.font_color,
+        line_spacing: s.line_spacing,
+        paragraph_spacing: s.paragraph_spacing,
+        outline_size: s.outline_size,
+        outline_color: s.outline_color,
+        shadow_color: s.shadow_color,
+        shadow_offset: s.shadow_offset,
+        shadow_outline_size: s.shadow_size,
+        stacked_outlines: (floats(t.blobs.stacked_outlines).as_chunks::<5>().0.iter())
+            .map(|r| StackedOutline {
+                size: r[0],
+                color: [r[1], r[2], r[3], r[4]],
+            })
+            .collect(),
+        stacked_shadows: (floats(t.blobs.stacked_shadows).as_chunks::<7>().0.iter())
+            .map(|r| StackedShadow {
+                offset: [r[0], r[1]],
+                color: [r[2], r[3], r[4], r[5]],
+                outline_size: r[6],
+            })
+            .collect(),
+        ..base
     }
 }
 
@@ -681,28 +892,52 @@ fn shown_text(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> String {
     found.cloned().unwrap_or(raw)
 }
 
-/// One laid-out line of a label: the glyphs and where its baseline sits.
-pub(crate) struct Line {
-    pub text: ShapedText,
-    /// Top of the line and its ascent after growing to the font height.
-    pub top: f32,
-    pub ascent: f32,
-}
-
-/// A label's lines at `width` and the size they take.
-pub(crate) struct Laid {
+/// A label's shaped paragraphs and what it draws them with.
+pub(crate) struct Shaped {
+    pub label: UiLabel,
     pub style: LabelStyle,
-    pub lines: Vec<Line>,
-    pub size: [f32; 2],
+    /// Each paragraph's first character in the shown text, and its glyphs.
+    pub paras: Vec<(u32, ShapedText)>,
+    /// Characters of the shown text (before uppercasing and cutting).
+    pub chars: u32,
+    /// Characters that show (-1: all) and their fraction of `chars`.
+    pub visible: i32,
+    pub ratio: f32,
+    /// Distances between tab stops.
+    pub tab_stops: Vec<f32>,
 }
 
-/// Shapes `e`'s paragraphs (reusing those whose text and style did not change) and lays them
-/// out at `width` with the label's wrapping; `trim` applies its overrun.
-pub(crate) fn lay_out(world: &World, e: Entity, width: f32, trim: bool) -> Option<Laid> {
+/// Shapes `e`'s paragraphs, reusing those whose text and style did not change.
+pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
     let t = world.resource::<UiText>()?;
     let label = world.get::<UiLabel>(e).copied()?;
     let style = label_style(world, t, e, &label);
-    let text = shown_text(world, t, e, &label);
+    let shown = shown_text(world, t, e, &label);
+    let chars = shown.chars().count() as u32;
+    // Characters win over the ratio; a ratio below 1 picks whole characters.
+    let (visible, ratio) = if label.visible_characters >= 0 {
+        let n = label.visible_characters;
+        (
+            n,
+            if chars == 0 {
+                1.0
+            } else {
+                n as f32 / chars as f32
+            },
+        )
+    } else if label.visible_ratio < 1.0 {
+        let r = label.visible_ratio.max(0.0);
+        ((chars as f32 * r) as i32, r)
+    } else {
+        (-1, 1.0)
+    };
+    let mut text = match label.uppercase {
+        true => luna_text::to_upper(&shown, Some(t.language.as_str()).filter(|l| !l.is_empty())),
+        false => shown,
+    };
+    if visible >= 0 && label.visible_behavior == VC_CHARS_BEFORE_SHAPING {
+        text = text.chars().take(visible as usize).collect();
+    }
     let rtl = world
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0);
@@ -740,102 +975,24 @@ pub(crate) fn lay_out(world: &World, e: Entity, width: f32, trim: bool) -> Optio
         })
         .collect();
     let mut node = NodeText { style: key, paras };
-    let wraps = label.autowrap != AUTOWRAP_OFF;
-    let mut breaks = BreakFlags::MANDATORY;
-    breaks = match label.autowrap {
-        AUTOWRAP_ARBITRARY => breaks | BreakFlags::GRAPHEME_BOUND,
-        AUTOWRAP_WORD => breaks | BreakFlags::WORD_BOUND,
-        AUTOWRAP_WORD_SMART => breaks | BreakFlags::WORD_BOUND | BreakFlags::ADAPTIVE,
-        _ => breaks,
-    };
-    let overrun = match label.overrun {
-        _ if !trim => OverrunFlags::NONE,
-        OVERRUN_TRIM_CHAR => OverrunFlags::TRIM,
-        OVERRUN_TRIM_WORD => OverrunFlags::TRIM | OverrunFlags::TRIM_WORD_ONLY,
-        OVERRUN_TRIM_ELLIPSIS => OverrunFlags::TRIM | OverrunFlags::ADD_ELLIPSIS,
-        OVERRUN_TRIM_WORD_ELLIPSIS => {
-            OverrunFlags::TRIM | OverrunFlags::TRIM_WORD_ONLY | OverrunFlags::ADD_ELLIPSIS
-        }
-        OVERRUN_TRIM_ELLIPSIS_FORCE => {
-            OverrunFlags::TRIM | OverrunFlags::ADD_ELLIPSIS | OverrunFlags::SHORT_STRING_ELLIPSIS
-        }
-        OVERRUN_TRIM_WORD_ELLIPSIS_FORCE => {
-            OverrunFlags::TRIM
-                | OverrunFlags::TRIM_WORD_ONLY
-                | OverrunFlags::ADD_ELLIPSIS
-                | OverrunFlags::SHORT_STRING_ELLIPSIS
-        }
-        _ => OverrunFlags::NONE,
-    };
-    let layout = LineLayout {
-        width: if wraps || trim { width.max(1.0) } else { 0.0 },
-        breaks,
-        overrun,
-        ..LineLayout::default()
-    };
-    let font_h = db.metrics(style.font, style.size).height;
-    let (mut lines, mut y, mut w) = (Vec::new(), 0.0f32, 0.0f32);
+    let mut out = Vec::with_capacity(node.paras.len());
+    let mut start = 0;
     for p in &mut node.paras {
         if p.paragraph.is_stale(&db) {
             t.shaped.fetch_add(1, Ordering::Relaxed);
         }
-        let shaped = p.paragraph.shape(&db);
-        let laid = if p.text.is_empty() {
-            vec![]
-        } else {
-            shaped.layout(&db, &layout)
-        };
-        if laid.is_empty() {
-            // An empty paragraph is one empty line of the font's height.
-            y += font_h + style.line_spacing;
-        }
-        for line in laid {
-            let (mut asc, mut dsc) = (line.ascent, line.descent);
-            if asc + dsc < font_h {
-                let diff = font_h - (asc + dsc);
-                asc += diff / 2.0;
-                dsc += diff - diff / 2.0;
-            }
-            w = w.max(line.width);
-            lines.push(Line {
-                text: line,
-                top: y,
-                ascent: asc,
-            });
-            y += asc + dsc + style.line_spacing;
-        }
-        y += style.paragraph_spacing;
+        out.push((start, p.paragraph.shape(&db).clone()));
+        start += p.text.chars().count() as u32 + 1;
     }
-    y -= style.line_spacing + style.paragraph_spacing;
     drop(db);
     t.nodes.lock().unwrap().insert(e, node);
-    Some(Laid {
+    Some(Shaped {
+        label,
         style,
-        lines,
-        size: [w, y.max(0.0)],
+        paras: out,
+        chars,
+        visible,
+        ratio,
+        tab_stops: read_floats(world.blob(e, t.blobs.tab_stops)),
     })
-}
-
-/// A label's content minimum, as Godot's label: its widest line (1 when it wraps, clips or
-/// trims) by the height of its lines at `width`, at least one font height.
-pub(crate) fn measure_label(world: &World, e: Entity, width: f32) -> [f32; 2] {
-    let Some(label) = world.get::<UiLabel>(e).copied() else {
-        return [0.0; 2];
-    };
-    let Some(laid) = lay_out(world, e, width, false) else {
-        return [0.0; 2];
-    };
-    let t = world.resource::<UiText>().unwrap();
-    let font_h = t.db().metrics(laid.style.font, laid.style.size).height;
-    let cut = label.clip_text || label.overrun != OVERRUN_NO_TRIMMING;
-    let mut size = [laid.size[0], laid.size[1].max(font_h)];
-    if label.autowrap != AUTOWRAP_OFF {
-        size[0] = 1.0;
-        if cut {
-            size[1] = 1.0;
-        }
-    } else if cut {
-        size[0] = 1.0;
-    }
-    size
 }
