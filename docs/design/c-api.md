@@ -22,7 +22,8 @@ Resolves the map ticket "C API and scripting readiness". Requirements R7.1, R7.2
 
 | Area | Functions |
 |---|---|
-| App | `luna_app_create`, `luna_app_destroy`, `luna_app_update` |
+| App | `luna_app_create`, `luna_app_destroy`, `luna_app_update` (runs the schedule, then the invoke boundary: invocations queued during the frame, such as the agent link's requests) |
+| Agent link | `luna_agent_link_add_module(app, port)` (adds or re-enables `luna.agent_link`, connecting to the MCP bridge on `port`, 0 for 7710; ABI 2.5): every `luna_app_update` then serves agents |
 | Modules | `luna_module_list` (JSON, same as the `module.list` capability), `luna_module_enable`, `luna_module_disable`, `luna_module_begin`, `luna_module_end`, `luna_module_load_hot` (path → module name), `luna_module_unload`, `luna_module_reload` |
 | Components | `luna_component_register` (JSON descriptor → id; optional `default` field values and `flags`), `luna_component_id` (name → id), `luna_component_describe` (id → JSON descriptor) |
 | Symbols and singletons | `luna_symbol_intern` (name → id, interned if new), `luna_symbol_name` (id → `LunaBuf`; `LUNA_ERR_NOT_FOUND` for an unknown id), `luna_singleton_get` (name → entity, created if there is none) |

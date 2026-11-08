@@ -383,6 +383,15 @@ LunaStatus luna_app_destroy(struct LunaApp *app);
 // `app` must be a live App.
 LunaStatus luna_app_update(struct LunaApp *app);
 
+// Adds and enables the `luna.agent_link` module, which connects to the MCP bridge at
+// `ws://127.0.0.1:<port>` (`port` 0: the default, 7710) and reconnects whenever it is not
+// there; enables it again if it was disabled. Every `luna_app_update` then answers the
+// bridge's requests: they run after the frame, and their replies are sent the frame after.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_agent_link_add_module(struct LunaApp *app, uint16_t port);
+
 // Calls entry `entry` of the API table named `api` (`api_len` bytes of UTF-8), served by its
 // enabled provider with the whole World. `input_len` must be the entry's input size and
 // `output_cap` at least its output size (`LUNA_ERR_INVALID`); the output goes to the first

@@ -17,7 +17,8 @@ pub use capability::{
 };
 pub use core_module::CORE;
 pub use invoke::{
-    Catalog, InvokeRequest, InvokeResult, catalog_async, catalog_version, invoke_async, invoke_result,
+    Catalog, InvokeRequest, InvokeResult, catalog_async, catalog_version, invoke_async,
+    invoke_result,
 };
 pub use module::{
     ApiRef, Build, Contract, Determinism, Grants, Module, ModuleContext, ModuleError, ModuleInfo,

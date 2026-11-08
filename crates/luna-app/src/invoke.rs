@@ -4,7 +4,7 @@
 use luna_ecs::{ChannelDesc, ChannelId, Component, Event, World};
 use serde_json::{Value, json};
 
-use crate::{App, CapError, CORE};
+use crate::{App, CORE, CapError};
 
 luna_ecs::component! {
     /// A queued invocation; `ticket` is its sequence number in the channel. The payload is the
@@ -95,7 +95,8 @@ pub fn invoke_result(event: &Event) -> (u64, Result<Value, CapError>) {
 /// The catalog version the `luna.core` singleton holds; 0 before the first frame.
 pub fn catalog_version(world: &World) -> u64 {
     let core = world.find_singleton(CORE);
-    core.and_then(|e| world.get::<Catalog>(e)).map_or(0, |c| c.version)
+    core.and_then(|e| world.get::<Catalog>(e))
+        .map_or(0, |c| c.version)
 }
 
 fn post(world: &mut World, ticket: u64, result: &Result<Value, CapError>) {

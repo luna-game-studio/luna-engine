@@ -1,7 +1,7 @@
 {
   "abi": {
     "major": 2,
-    "minor": 4
+    "minor": 5
   },
   "status": [
     {
@@ -3877,6 +3877,25 @@
         {
           "name": "output_cap",
           "type": "size_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_agent_link_add_module",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "port",
+          "type": "uint16_t"
         }
       ],
       "result": "LunaStatus"

@@ -30,7 +30,11 @@ impl Module for Caller {
         let results = world.channel_id(InvokeResult::NAME).unwrap();
         let mut cursor = world.channel_cursor(results);
         ctx.add_system(Stage::First, "test.caller.read", move |w: &mut World| {
-            let read: Vec<_> = w.read_events(&mut cursor).unwrap().map(|e| invoke_result(&e)).collect();
+            let read: Vec<_> = w
+                .read_events(&mut cursor)
+                .unwrap()
+                .map(|e| invoke_result(&e))
+                .collect();
             w.resource_mut::<Answers>().unwrap().0.extend(read);
         });
         ctx.add_system(Stage::Update, "test.caller.ask", |w: &mut World| {
@@ -77,7 +81,11 @@ fn app() -> App {
 }
 
 fn ask(app: &mut App, id: &str, args: Value) {
-    app.world.resource_mut::<Asks>().unwrap().0.push((id.into(), args));
+    app.world
+        .resource_mut::<Asks>()
+        .unwrap()
+        .0
+        .push((id.into(), args));
 }
 
 fn answers(app: &mut App) -> Vec<(u64, Result<Value, CapError>)> {
@@ -139,7 +147,10 @@ fn disabling_a_module_from_a_capability_takes_effect_after_the_frame() {
     app.update();
     assert_eq!(app.world.resource::<LastRuns>().unwrap().0, 1);
     let got = answers(&mut app);
-    assert_eq!(got[0].1, Ok(json!({ "name": "test.victim", "state": "disabled" })));
+    assert_eq!(
+        got[0].1,
+        Ok(json!({ "name": "test.victim", "state": "disabled" }))
+    );
 }
 
 #[test]

@@ -513,7 +513,10 @@ fn ecs_components_shows_defaults_and_flags() {
         component(&got, "luna-app::Mass")["default"],
         json!({ "kg": 1.0, "fixed": true })
     );
-    assert_eq!(component(&got, "luna-app::Rect")["flags"], json!(["output"]));
+    assert_eq!(
+        component(&got, "luna-app::Rect")["flags"],
+        json!(["output"])
+    );
 }
 
 #[test]

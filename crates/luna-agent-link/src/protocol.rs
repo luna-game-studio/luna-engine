@@ -1,7 +1,7 @@
 //! Engine-link messages: JSON-RPC 2.0 values, one per WebSocket text frame.
 
 use luna_abi::status;
-use luna_app::{App, CapError};
+use luna_app::CapError;
 use serde_json::{Value, json};
 
 const INVALID_PARAMS: i64 = -32602;
@@ -9,24 +9,47 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INTERNAL_ERROR: i64 = -32603;
 const SERVER_ERROR: i64 = -32000;
 
-/// Answers a bridge request; `None` for anything that is not a request.
-pub fn handle(app: &mut App, msg: &Value) -> Option<Value> {
+/// What a bridge request asks for.
+#[derive(Debug, PartialEq)]
+pub enum Request {
+    Catalog,
+    Invoke { id: String, args: Value },
+}
+
+/// Reads a bridge request: its JSON-RPC id and what it asks, or the error to reply with when
+/// it cannot be served. `None` for anything that is not a request.
+pub fn request(msg: &Value) -> Option<(Value, Result<Request, Value>)> {
     let id = msg.get("id")?.clone();
     let method = msg.get("method")?.as_str()?;
     let params = msg.get("params").unwrap_or(&Value::Null);
-    let result = match method {
-        "catalog" => Ok(app.catalog_json()),
-        "invoke" => invoke(app, params),
+    let r = match method {
+        "catalog" => Ok(Request::Catalog),
+        "invoke" => match params.get("id").and_then(Value::as_str) {
+            Some(cap) => Ok(Request::Invoke {
+                id: cap.to_string(),
+                args: params.get("args").cloned().unwrap_or_else(|| json!({})),
+            }),
+            None => Err(error(
+                INVALID_PARAMS,
+                "missing capability `id`".into(),
+                status::INVALID,
+            )),
+        },
         _ => Err(error(
             METHOD_NOT_FOUND,
             format!("unknown method `{method}`"),
             status::NOT_FOUND,
         )),
     };
-    Some(match result {
+    Some((id, r))
+}
+
+/// The reply to request `id`: its result or its error object.
+pub fn reply(id: &Value, result: Result<Value, Value>) -> Value {
+    match result {
         Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
         Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
-    })
+    }
 }
 
 /// The JSON-RPC error object for a failed capability: the status's JSON-RPC code (`INVALID`
@@ -46,23 +69,8 @@ fn error(code: i64, message: String, status: i32) -> Value {
     json!({"code": code, "message": message, "data": {"status": status::name(status)}})
 }
 
-fn invoke(app: &mut App, params: &Value) -> Result<Value, Value> {
-    let Some(id) = params.get("id").and_then(Value::as_str) else {
-        return Err(error(
-            INVALID_PARAMS,
-            "missing capability `id`".into(),
-            status::INVALID,
-        ));
-    };
-    let args = params.get("args").cloned().unwrap_or_else(|| json!({}));
-    match app.invoke(id, args) {
-        Ok(value) => Ok(json!({ "value": value })),
-        Err(e) => Err(rpc_error(&e)),
-    }
-}
-
 /// The notification that makes this connection the bridge's current engine.
-pub fn hello(app: &App) -> Value {
+pub fn hello(catalog_version: u64) -> Value {
     let target = if cfg!(target_arch = "wasm32") {
         "web"
     } else {
@@ -71,7 +79,7 @@ pub fn hello(app: &App) -> Value {
     json!({"jsonrpc": "2.0", "method": "hello", "params": {
         "engine_version": env!("CARGO_PKG_VERSION"),
         "target": target,
-        "catalog_version": app.catalog_version(),
+        "catalog_version": catalog_version,
     }})
 }
 

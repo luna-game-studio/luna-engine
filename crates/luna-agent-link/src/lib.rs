@@ -1,9 +1,11 @@
 //! Connects a running App to the MCP bridge so agents can read its capability catalog and invoke
 //! capabilities.
 //!
-//! Enable [`AgentLink`] like any module, then call [`pump`] once per frame from the thread that
-//! owns the App (after `App::update`). Bridge requests are queued by the transport and only run
-//! inside `pump`, so capabilities never run concurrently with the schedule.
+//! [`AgentLink`] is an ordinary module. Its `First` system reads the bridge's requests and queues
+//! them at the invoke boundary (`luna_app::invoke_async`); its `Last` system sends the results
+//! that arrived from the previous boundary and tells the bridge when the catalog changed. So
+//! capabilities never run concurrently with the schedule, and any host that calls
+//! `App::update` (the platform runner, `luna_app_update` from C) serves agents.
 
 pub mod protocol;
 
@@ -14,14 +16,17 @@ mod transport;
 #[path = "web.rs"]
 mod transport;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
-    App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
-    ModuleManifest,
+    CapError, CapabilityDesc, Effects, Example, InvokeResult, Module, ModuleContext, ModuleError,
+    ModuleManifest, catalog_async, catalog_version, invoke_async, invoke_result,
 };
-use luna_ecs::World;
+use luna_ecs::{Component, EventCursor, Stage, World};
 use serde_json::{Value, json};
+
+use protocol::Request;
 
 pub const MODULE: &str = "luna.agent_link";
 pub const DEFAULT_PORT: u16 = 7710;
@@ -49,18 +54,22 @@ pub(crate) enum Event {
     Disconnected(u64),
 }
 
-/// Lives in the World as a resource while the module is enabled; dropping it closes the link.
+/// The module's cache, shared by its systems and capability; dropping the last of them (when
+/// the module unloads) closes the link.
 struct Link {
     url: String,
     transport: transport::Transport,
     conn: Mutex<Conn>,
 }
 
-#[derive(Default)]
 struct Conn {
     current: Option<u64>,
     /// The catalog version the bridge last heard about.
     sent_version: u64,
+    /// Queued requests by ticket: the connection and JSON-RPC id to answer, and whether the
+    /// catalog was asked for (an invocation's output is wrapped as `{value}`).
+    pending: HashMap<u64, (u64, Value, bool)>,
+    results: EventCursor,
 }
 
 impl Module for AgentLink {
@@ -69,6 +78,20 @@ impl Module for AgentLink {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let url = format!("ws://127.0.0.1:{}", self.port);
+        let world = ctx.world();
+        let results = world.channel_id(InvokeResult::NAME).unwrap();
+        let link = Arc::new(Link {
+            transport: transport::Transport::open(url.clone()),
+            url,
+            conn: Mutex::new(Conn {
+                current: None,
+                sent_version: 0,
+                pending: HashMap::new(),
+                results: world.channel_cursor(results),
+            }),
+        });
+        let l = link.clone();
         ctx.capability(
             CapabilityDesc {
                 title: "Agent link status".into(),
@@ -83,76 +106,97 @@ impl Module for AgentLink {
                 examples: vec![Example::new(json!({}), "is the engine connected?")],
                 ..CapabilityDesc::new("agent_link.status", Effects::ReadOnly)
             },
-            status,
+            move |_, _| {
+                let connected = l.conn.lock().unwrap().current.is_some();
+                Ok(json!({ "connected": connected, "url": l.url }))
+            },
         )?;
-        let url = format!("ws://127.0.0.1:{}", self.port);
-        let link = Link {
-            transport: transport::Transport::open(url.clone()),
-            url,
-            conn: Mutex::default(),
-        };
-        ctx.world().insert_resource(Arc::new(link));
+        let l = link.clone();
+        ctx.add_system(Stage::First, "luna.agent_link.receive", move |w| {
+            receive(&l, w)
+        });
+        ctx.add_system(Stage::Last, "luna.agent_link.reply", move |w| {
+            reply(&link, w)
+        });
         Ok(())
     }
-
-    fn unload(&mut self, world: &mut World) {
-        world.remove_resource::<Arc<Link>>();
-    }
 }
 
-fn status(app: &mut App, _: Value) -> Result<Value, CapError> {
-    let link = app
-        .world
-        .resource::<Arc<Link>>()
-        .ok_or_else(|| CapError::Failed("the agent link is not running".into()))?;
-    let connected = link.conn.lock().unwrap().current.is_some();
-    Ok(json!({ "connected": connected, "url": link.url }))
-}
-
-/// Answers what the bridge sent since the last call and tells it when the catalog changed.
-/// Does nothing while the module is disabled.
-pub fn pump(app: &mut App) {
-    let Some(link) = app.world.resource::<Arc<Link>>().cloned() else {
-        return;
-    };
+/// Takes what the bridge sent since the last frame: greets new connections and queues requests.
+fn receive(link: &Link, world: &mut World) {
+    let mut conn = link.conn.lock().unwrap();
     for event in link.transport.poll() {
-        // A capability run below may have disabled this module.
-        if !app
-            .world
-            .resource::<Arc<Link>>()
-            .is_some_and(|l| Arc::ptr_eq(l, &link))
-        {
-            return;
-        }
         match event {
             Event::Connected(c) => {
-                *link.conn.lock().unwrap() = Conn {
-                    current: Some(c),
-                    sent_version: app.catalog_version(),
-                };
-                link.transport.send(c, protocol::hello(app).to_string());
+                conn.current = Some(c);
+                conn.sent_version = catalog_version(world);
+                conn.pending.clear();
+                let hello = protocol::hello(conn.sent_version);
+                link.transport.send(c, hello.to_string());
             }
             Event::Disconnected(c) => {
-                let mut conn = link.conn.lock().unwrap();
                 if conn.current == Some(c) {
                     conn.current = None;
                 }
             }
             Event::Message(c, text) => {
-                if link.conn.lock().unwrap().current != Some(c) {
+                if conn.current != Some(c) {
                     continue;
                 }
                 let Ok(msg) = serde_json::from_str::<Value>(&text) else {
                     continue;
                 };
-                if let Some(reply) = protocol::handle(app, &msg) {
-                    link.transport.send(c, reply.to_string());
+                let Some((id, request)) = protocol::request(&msg) else {
+                    continue;
+                };
+                let queued = request.and_then(|r| {
+                    let catalog = r == Request::Catalog;
+                    let ticket = match r {
+                        Request::Catalog => catalog_async(world),
+                        Request::Invoke { id, args } => invoke_async(world, &id, args),
+                    };
+                    ticket
+                        .map(|t| (t, catalog))
+                        .map_err(|e| protocol::rpc_error(&e))
+                });
+                match queued {
+                    Ok((ticket, catalog)) => {
+                        conn.pending.insert(ticket, (c, id, catalog));
+                    }
+                    Err(e) => link
+                        .transport
+                        .send(c, protocol::reply(&id, Err(e)).to_string()),
                 }
             }
         }
     }
-    let version = app.catalog_version();
+}
+
+/// Answers the requests whose results arrived and announces a changed catalog.
+fn reply(link: &Link, world: &mut World) {
     let mut conn = link.conn.lock().unwrap();
+    let results: Vec<(u64, Result<Value, CapError>)> = loop {
+        match world.read_events(&mut conn.results) {
+            Ok(events) => break events.map(|e| invoke_result(&e)).collect(),
+            Err(m) => eprintln!("the agent link missed {} invocation results", m.lost),
+        }
+    };
+    for (ticket, result) in results {
+        let Some((c, id, catalog)) = conn.pending.remove(&ticket) else {
+            continue;
+        };
+        if conn.current != Some(c) {
+            continue;
+        }
+        let result = match result {
+            Ok(v) if catalog => Ok(v),
+            Ok(v) => Ok(json!({ "value": v })),
+            Err(e) => Err(protocol::rpc_error(&e)),
+        };
+        link.transport
+            .send(c, protocol::reply(&id, result).to_string());
+    }
+    let version = catalog_version(world);
     if let Some(c) = conn.current
         && conn.sent_version != version
     {
