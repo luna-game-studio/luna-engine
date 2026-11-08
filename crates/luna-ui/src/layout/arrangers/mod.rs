@@ -2,11 +2,15 @@
 //! each child a slot. Each arranger is a pure function ported from its Godot container,
 //! rounding included.
 
+pub mod aspect;
 pub mod box_container;
 pub mod center;
 pub mod margin;
 pub mod panel;
 
+pub use aspect::{
+    STRETCH_COVER, STRETCH_FIT, STRETCH_HEIGHT_CONTROLS_WIDTH, STRETCH_WIDTH_CONTROLS_HEIGHT, UiAspect,
+};
 pub use box_container::{ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, add_spacer};
 pub use center::UiCenter;
 pub use margin::{Margin, UiMargin};
@@ -60,6 +64,7 @@ pub enum Arranger {
     Center(UiCenter),
     Panel(Panel),
     Margin(Margin),
+    Aspect(UiAspect),
 }
 
 impl Arranger {
@@ -77,6 +82,9 @@ impl Arranger {
         if world.get::<UiMargin>(e).is_some() {
             return Some(Arranger::Margin(Margin::of(world, e)));
         }
+        if let Some(&a) = world.get::<UiAspect>(e) {
+            return Some(Arranger::Aspect(a));
+        }
         world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
 
@@ -86,6 +94,7 @@ impl Arranger {
             Arranger::Center(_) => "center",
             Arranger::Panel(_) => "panel",
             Arranger::Margin(_) => "margin",
+            Arranger::Aspect(_) => "aspect",
         }
     }
 
@@ -110,6 +119,11 @@ impl Arranger {
                 "margin: every child gets the node's rect less the margin constants, its size \
                  truncated to whole pixels; the child is then fitted into that slot"
             }
+            Arranger::Aspect(_) => {
+                "aspect: each child gets a box of the ratio scaled by the stretch mode, at least \
+                 its minimum, offset by (size - box) × alignment, all unrounded; the child is \
+                 then fitted into that box"
+            }
         }
     }
 
@@ -120,6 +134,7 @@ impl Arranger {
             Arranger::Center(c) => c.measure(kids),
             Arranger::Panel(p) => p.measure(kids),
             Arranger::Margin(m) => m.measure(kids),
+            Arranger::Aspect(a) => a.measure(kids),
         }
     }
 
@@ -130,6 +145,7 @@ impl Arranger {
             Arranger::Center(c) => c.slots(size, me, kids),
             Arranger::Panel(p) => p.slots(size, me, kids),
             Arranger::Margin(m) => m.slots(size, me, kids),
+            Arranger::Aspect(a) => a.slots(size, me, kids),
         }
     }
 

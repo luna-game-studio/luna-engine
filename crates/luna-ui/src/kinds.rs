@@ -54,6 +54,10 @@ fn builtin(world: &mut World) {
         world.insert(e, (UiMargin {},));
         world.insert(e, container(MOUSE_PASS));
     }
+    if let Some(e) = define(world, "aspect", "AspectRatioContainer") {
+        world.insert(e, (UiAspect::default(),));
+        world.insert(e, container(MOUSE_PASS));
+    }
     if let Some(e) = define(world, "label", "Label") {
         // Godot's label ignores the mouse and shrinks to its text in containers.
         let mouse = UiMouse {

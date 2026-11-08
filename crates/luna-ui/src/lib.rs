@@ -34,7 +34,10 @@ use luna_platform_module::Window;
 pub use components::*;
 pub use events::UiEvent;
 pub use kinds::{UiKindDef, spawn, spawn_root};
-pub use layout::arrangers::UiMargin;
+pub use layout::arrangers::{
+    STRETCH_COVER, STRETCH_FIT, STRETCH_HEIGHT_CONTROLS_WIDTH, STRETCH_WIDTH_CONTROLS_HEIGHT, UiAspect,
+    UiMargin,
+};
 pub use layout::arrangers::{
     ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
 };
@@ -89,6 +92,7 @@ pub fn init(world: &mut World) {
     world.register::<UiCenter>();
     world.register::<UiPanelBox>();
     world.register::<UiMargin>();
+    world.register::<UiAspect>();
     events::channel(world);
     draw::register(world);
     style::register(world);

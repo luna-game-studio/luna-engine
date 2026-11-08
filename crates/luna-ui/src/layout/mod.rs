@@ -296,6 +296,7 @@ impl Cache {
             track::<UiCenter>(world, Source::Arranger),
             track::<arrangers::UiPanelBox>(world, Source::Arranger),
             track::<arrangers::UiMargin>(world, Source::Arranger),
+            track::<arrangers::UiAspect>(world, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
             // shortcut: any style box change relayouts everything; dirty only the nodes whose
