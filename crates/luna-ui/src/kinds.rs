@@ -5,7 +5,130 @@ use luna_ecs::{Entity, World};
 use crate::*;
 
 /// Kinds `spawn` knows.
-pub const KINDS: &[&str] = &["control", "box", "hbox", "vbox", "center", "label"];
+pub const KINDS: &[&str] = &[
+    "control",
+    "box",
+    "hbox",
+    "vbox",
+    "center",
+    "label",
+    "panel_container",
+];
+
+/// The theme type (Godot class) of each kind.
+const KIND_CLASSES: &[(&str, &str)] = &[
+    ("control", "Control"),
+    ("box", "BoxContainer"),
+    ("hbox", "HBoxContainer"),
+    ("vbox", "VBoxContainer"),
+    ("center", "CenterContainer"),
+    ("label", "Label"),
+    ("panel_container", "PanelContainer"),
+];
+
+/// Godot's UI classes and their parents: a theme lookup for a class tries the class, then its
+/// parents.
+const CLASS_PARENTS: &[(&str, &str)] = &[
+    ("Control", ""),
+    ("Container", "Control"),
+    ("BoxContainer", "Container"),
+    ("HBoxContainer", "BoxContainer"),
+    ("VBoxContainer", "BoxContainer"),
+    ("ColorPicker", "VBoxContainer"),
+    ("CenterContainer", "Container"),
+    ("MarginContainer", "Container"),
+    ("PanelContainer", "Container"),
+    ("ScrollContainer", "Container"),
+    ("SplitContainer", "Container"),
+    ("HSplitContainer", "SplitContainer"),
+    ("VSplitContainer", "SplitContainer"),
+    ("FlowContainer", "Container"),
+    ("HFlowContainer", "FlowContainer"),
+    ("VFlowContainer", "FlowContainer"),
+    ("GridContainer", "Container"),
+    ("AspectRatioContainer", "Container"),
+    ("TabContainer", "Container"),
+    ("SubViewportContainer", "Container"),
+    ("FoldableContainer", "Container"),
+    ("GraphElement", "Container"),
+    ("GraphNode", "GraphElement"),
+    ("GraphFrame", "GraphElement"),
+    ("BaseButton", "Control"),
+    ("Button", "BaseButton"),
+    ("CheckBox", "Button"),
+    ("CheckButton", "Button"),
+    ("MenuButton", "Button"),
+    ("OptionButton", "Button"),
+    ("ColorPickerButton", "Button"),
+    ("LinkButton", "BaseButton"),
+    ("TextureButton", "BaseButton"),
+    ("ColorPresetButton", "BaseButton"),
+    ("Label", "Control"),
+    ("RichTextLabel", "Control"),
+    ("LineEdit", "Control"),
+    ("TextEdit", "Control"),
+    ("CodeEdit", "TextEdit"),
+    ("Range", "Control"),
+    ("ScrollBar", "Range"),
+    ("HScrollBar", "ScrollBar"),
+    ("VScrollBar", "ScrollBar"),
+    ("Slider", "Range"),
+    ("HSlider", "Slider"),
+    ("VSlider", "Slider"),
+    ("ProgressBar", "Range"),
+    ("TextureProgressBar", "Range"),
+    ("SpinBox", "Range"),
+    ("Separator", "Control"),
+    ("HSeparator", "Separator"),
+    ("VSeparator", "Separator"),
+    ("Panel", "Control"),
+    ("ColorRect", "Control"),
+    ("TextureRect", "Control"),
+    ("NinePatchRect", "Control"),
+    ("ReferenceRect", "Control"),
+    ("ItemList", "Control"),
+    ("Tree", "Control"),
+    ("TabBar", "Control"),
+    ("MenuBar", "Control"),
+    ("GraphEdit", "Control"),
+    ("GraphEditMinimap", "Control"),
+    ("VideoStreamPlayer", "Control"),
+    ("VirtualJoystick", "Control"),
+    ("Window", ""),
+    ("AcceptDialog", "Window"),
+    ("ConfirmationDialog", "AcceptDialog"),
+    ("FileDialog", "ConfirmationDialog"),
+    ("Popup", "Window"),
+    ("PopupMenu", "Popup"),
+    ("PopupPanel", "Popup"),
+];
+
+/// The theme type of nodes of `kind`.
+pub(crate) fn class_of(kind: &str) -> &'static str {
+    KIND_CLASSES
+        .iter()
+        .find(|k| k.0 == kind)
+        .map_or("Control", |k| k.1)
+}
+
+/// Whether `name` is a widget class.
+pub(crate) fn is_class(name: &str) -> bool {
+    CLASS_PARENTS.iter().any(|c| c.0 == name)
+}
+
+/// `ty` and its parent classes, or just `ty` when it is not a class.
+pub(crate) fn class_chain(ty: &str) -> Vec<&str> {
+    let mut out = vec![ty];
+    let mut at = ty;
+    while let Some(&(_, parent)) = CLASS_PARENTS.iter().find(|c| c.0 == at) {
+        if parent.is_empty() {
+            break;
+        }
+        out.push(parent);
+        at = parent;
+    }
+    out
+}
 
 /// Spawns a node of `kind` with Godot's defaults, attached last under `parent`.
 pub fn spawn(world: &mut World, kind: &str, parent: Option<Entity>) -> Result<Entity, String> {
