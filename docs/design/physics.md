@@ -157,7 +157,7 @@ The research note's nine steps (PHYS §8), as R11 tickets in `docs/design/paradi
 | 2 active-list sync-out | R11-08 (done) | 100k awake bodies: sync-out within 1.5× the "3 lookups/body" floor of the same run (10.6 ms, 2.1× the floor, before; 5.3 ms, 1.1×, after). R11-07's faster typed lookups halved the floor (2.4 ms), leaving sync-out at 4.5 ms, 1.9×; the row pass brought it to 3.45 ms, 1.4× (one thread, pinned to P-cores) |
 | 3 contact and trigger channels | R11-11 (done) | records identical at 1 and 8 threads (`tests/events.rs`); the sync gate is unchanged |
 | 4 shape entities | R11-31 (done) | despawning a shape frees it; one shared-shape edit reaches every body (`tests/shapes.rs`); the sync gate is unchanged (sync-out 3.52 ms, 1.42× the floor; sync-in 2 µs at 100k awake bodies; pinned) |
-| 5 declarative joints | R11-36 | a joint spawned through `ecs.spawn` works |
+| 5 declarative joints | R11-36 (done) | a joint spawned through `ecs.spawn` works (`tests/constraints.rs`); joint sync reads 14 empty logs when no joint changed (sync-in 3-6 µs at 100k awake bodies; sync-out code unchanged, its ratio swung between 1.36 and 1.52 of the floor across runs on a machine at load average 40-90, so it was not re-measured quietly) |
 | 6 characters, vehicles, soft bodies, ragdolls, grooms | R11-37, R11-38, R11-40 | each built from components alone; no per-frame hair readback with debug draw off |
 | 7 layer table | R11-12 (done) | the table is editable through `ecs.set` (`tests/layers.rs`); the sync gate is unchanged |
 | 8 save and restore | R11-43 | exact restore bit for bit; cold restore deterministic |
