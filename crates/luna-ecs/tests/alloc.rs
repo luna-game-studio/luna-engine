@@ -71,8 +71,11 @@ fn a_kept_query_allocates_nothing_per_run() {
     let mut w = world();
     let mut q = w.query::<(&mut Pos, &Vel)>();
     let mut changed = w.query::<(&Pos,)>().changed::<Vel>();
-    run(&mut w, &mut q);
-    changed.count(&mut w);
+    // Two warm-up runs: a `changed` query's first run matches every row without reading ticks.
+    for _ in 0..2 {
+        run(&mut w, &mut q);
+        changed.count(&mut w);
+    }
     let n = allocs(|| {
         run(&mut w, &mut q);
         changed.count(&mut w);

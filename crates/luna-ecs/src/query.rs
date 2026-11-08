@@ -145,20 +145,26 @@ pub struct TermPtr {
 /// Typed query terms: `Entity`, `&T`, `&mut T` and tuples of them.
 ///
 /// # Safety
-/// `terms` must push exactly one access per term `fetch` consumes, and `item` must only
-/// create references the access allows.
+/// `terms` must push exactly one access per term `fetch` consumes, and `item` and `slice` must
+/// only create references the access allows.
 pub unsafe trait QueryData {
     type Item<'a>;
+    /// A run of rows: `&[Entity]`, `&[T]`, `&mut [T]` and tuples of them.
+    type Slice<'a>;
     type Fetch: Copy;
     fn terms(world: &mut World, out: &mut Vec<Access>);
     fn fetch(terms: &mut std::slice::Iter<'_, TermPtr>) -> Self::Fetch;
     /// # Safety
     /// `row` must be in bounds of the table the fetch was built from.
     unsafe fn item<'a>(fetch: Self::Fetch, row: usize) -> Self::Item<'a>;
+    /// # Safety
+    /// Rows `start..start + len` must be in bounds of the table the fetch was built from.
+    unsafe fn slice<'a>(fetch: Self::Fetch, start: usize, len: usize) -> Self::Slice<'a>;
 }
 
 unsafe impl QueryData for Entity {
     type Item<'a> = Entity;
+    type Slice<'a> = &'a [Entity];
     type Fetch = *const Entity;
     fn terms(_: &mut World, out: &mut Vec<Access>) {
         out.push(Access::Entity);
@@ -169,10 +175,14 @@ unsafe impl QueryData for Entity {
     unsafe fn item<'a>(f: Self::Fetch, row: usize) -> Self::Item<'a> {
         unsafe { *f.add(row) }
     }
+    unsafe fn slice<'a>(f: Self::Fetch, start: usize, len: usize) -> &'a [Entity] {
+        unsafe { std::slice::from_raw_parts(f.add(start), len) }
+    }
 }
 
 unsafe impl<T: Component> QueryData for &T {
     type Item<'a> = &'a T;
+    type Slice<'a> = &'a [T];
     type Fetch = *const T;
     fn terms(world: &mut World, out: &mut Vec<Access>) {
         out.push(Access::Read(world.register::<T>()));
@@ -183,10 +193,15 @@ unsafe impl<T: Component> QueryData for &T {
     unsafe fn item<'a>(f: Self::Fetch, row: usize) -> &'a T {
         unsafe { &*f.add(row) }
     }
+    unsafe fn slice<'a>(f: Self::Fetch, start: usize, len: usize) -> &'a [T] {
+        unsafe { std::slice::from_raw_parts(f.add(start), len) }
+    }
 }
 
 unsafe impl<T: Component> QueryData for &mut T {
     type Item<'a> = Mut<'a, T>;
+    /// Every row of the slice counts as written.
+    type Slice<'a> = &'a mut [T];
     type Fetch = TermPtr;
     fn terms(world: &mut World, out: &mut Vec<Access>) {
         out.push(Access::Write(world.register::<T>()));
@@ -203,20 +218,26 @@ unsafe impl<T: Component> QueryData for &mut T {
             marks: f.marks,
         }
     }
+    unsafe fn slice<'a>(f: Self::Fetch, start: usize, len: usize) -> &'a mut [T] {
+        unsafe { std::slice::from_raw_parts_mut((f.data as *mut T).add(start), len) }
+    }
 }
 
 unsafe impl QueryData for () {
     type Item<'a> = ();
+    type Slice<'a> = ();
     type Fetch = ();
     fn terms(_: &mut World, _: &mut Vec<Access>) {}
     fn fetch(_: &mut std::slice::Iter<'_, TermPtr>) {}
     unsafe fn item<'a>(_: (), _: usize) -> Self::Item<'a> {}
+    unsafe fn slice<'a>(_: (), _: usize, _: usize) -> Self::Slice<'a> {}
 }
 
 macro_rules! impl_query_tuple {
     ($($q:ident $i:tt),*) => {
         unsafe impl<$($q: QueryData),*> QueryData for ($($q,)*) {
             type Item<'a> = ($($q::Item<'a>,)*);
+            type Slice<'a> = ($($q::Slice<'a>,)*);
             type Fetch = ($($q::Fetch,)*);
             fn terms(world: &mut World, out: &mut Vec<Access>) {
                 $($q::terms(world, out);)*
@@ -226,6 +247,9 @@ macro_rules! impl_query_tuple {
             }
             unsafe fn item<'a>(f: Self::Fetch, row: usize) -> Self::Item<'a> {
                 unsafe { ($($q::item(f.$i, row),)*) }
+            }
+            unsafe fn slice<'a>(f: Self::Fetch, start: usize, len: usize) -> Self::Slice<'a> {
+                unsafe { ($($q::slice(f.$i, start, len),)*) }
             }
         }
     };
@@ -249,20 +273,63 @@ enum Filter {
 /// Rows a row range marked written, per term; empty when no write term is logged.
 type Marks = Vec<Vec<u32>>;
 
-/// Raw pointers into one matched table, valid for the duration of one query run.
-struct TablePtrs {
+/// Column index standing for the entity list in a matched table's column list.
+const ENTITY_COLUMN: u32 = u32::MAX;
+
+/// The engine's default row threshold for [`ParallelMode::Auto`]: below it, splitting work
+/// across threads costs more than it saves.
+pub const DEFAULT_PAR_MIN_ROWS: usize = 32_768;
+
+/// Whether a run's row ranges go to the thread pool. Serial and parallel runs of the same
+/// query produce the same writes, logs and command order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ParallelMode {
+    Serial,
+    Parallel,
+    /// Parallel from `min_rows` matched rows on.
+    Auto { min_rows: usize },
+}
+
+impl Default for ParallelMode {
+    fn default() -> Self {
+        ParallelMode::Auto {
+            min_rows: DEFAULT_PAR_MIN_ROWS,
+        }
+    }
+}
+
+impl ParallelMode {
+    /// `Serial` or `Parallel` for a run over `rows` matched rows with `threads` threads; one
+    /// thread is always serial.
+    pub fn effective(self, rows: usize, threads: usize) -> ParallelMode {
+        let parallel = match self {
+            ParallelMode::Serial => false,
+            ParallelMode::Parallel => true,
+            ParallelMode::Auto { min_rows } => rows >= min_rows,
+        };
+        if parallel && threads > 1 {
+            ParallelMode::Parallel
+        } else {
+            ParallelMode::Serial
+        }
+    }
+}
+
+/// Raw pointers into one non-empty matched table, valid for the duration of one query run.
+#[derive(Clone, Copy)]
+struct TablePtrs<'a> {
     table: u32,
     entities: *const Entity,
-    terms: Vec<TermPtr>,
-    sizes: Vec<usize>,
-    changed_ticks: Vec<*const u32>,
     len: usize,
+    terms: &'a [TermPtr],
+    sizes: &'a [usize],
+    changed_ticks: &'a [*const u32],
 }
 
 // SAFETY: tasks only touch disjoint row ranges of these pointers while the World is borrowed
 // mutably by the query run.
-unsafe impl Send for TablePtrs {}
-unsafe impl Sync for TablePtrs {}
+unsafe impl Send for TablePtrs<'_> {}
+unsafe impl Sync for TablePtrs<'_> {}
 
 fn is_newer(tick: u32, last_run: u32) -> bool {
     (tick.wrapping_sub(last_run) as i32) > 0
@@ -278,100 +345,196 @@ struct Run {
     now: u64,
 }
 
-impl TablePtrs {
-    /// The terms, pointing logged write terms at a fresh mark list each in `marks`.
-    fn with_marks(&self, logged: &[bool], marks: &mut Marks) -> Vec<TermPtr> {
-        *marks = vec![Vec::new(); self.terms.len()];
-        let base = marks.as_mut_ptr();
-        let mut terms = self.terms.clone();
-        for (i, t) in terms.iter_mut().enumerate() {
-            if logged[i] {
-                t.marks = base.wrapping_add(i);
-            }
-        }
-        terms
-    }
+/// Pointers into every non-empty matched table for the current run, flattened per table.
+#[derive(Default)]
+struct RunPtrs {
+    /// `(table, entities, len)` per non-empty matched table.
+    tables: Vec<(u32, *const Entity, usize)>,
+    /// One per term per table.
+    terms: Vec<TermPtr>,
+    /// `changed_per_table` per table.
+    changed_ticks: Vec<*const u32>,
+    changed_per_table: usize,
+    /// Byte size of each term's values.
+    sizes: Vec<usize>,
+    /// Which terms write a component whose changes are logged.
+    logged: Vec<bool>,
+}
 
+impl RunPtrs {
+    fn table(&self, k: usize) -> TablePtrs<'_> {
+        let (table, entities, len) = self.tables[k];
+        let (nt, nc) = (self.sizes.len(), self.changed_per_table);
+        TablePtrs {
+            table,
+            entities,
+            len,
+            terms: &self.terms[k * nt..(k + 1) * nt],
+            sizes: &self.sizes,
+            changed_ticks: &self.changed_ticks[k * nc..(k + 1) * nc],
+        }
+    }
+}
+
+/// Buffers a raw chunk run reuses for each chunk it hands out.
+#[derive(Default)]
+struct ChunkBufs {
+    columns: Vec<*mut u8>,
+    mask: Vec<u8>,
+}
+
+/// What a query reuses from run to run, so a kept query allocates nothing per run.
+#[derive(Default)]
+struct Scratch {
+    ptrs: RunPtrs,
+    marks: Marks,
+    marked_terms: Vec<TermPtr>,
+    chunk: ChunkBufs,
+}
+
+// SAFETY: the pointers are only dereferenced during a run, which borrows the World mutably;
+// between runs they are stale and never read.
+unsafe impl Send for Scratch {}
+unsafe impl Sync for Scratch {}
+
+/// Copies `terms` into `out`, pointing logged write terms at a mark list each in `marks`.
+fn point_marks(terms: &[TermPtr], logged: &[bool], marks: &mut Marks, out: &mut Vec<TermPtr>) {
+    marks.resize_with(terms.len(), Vec::new);
+    let base = marks.as_mut_ptr();
+    out.clear();
+    out.extend(terms.iter().zip(logged).enumerate().map(|(i, (t, &l))| TermPtr {
+        marks: if l {
+            base.wrapping_add(i)
+        } else {
+            std::ptr::null_mut()
+        },
+        ..*t
+    }));
+}
+
+/// Stamps rows `s..e` of `Write` terms, and the rows `mask` marks of `WriteMarked` terms.
+///
+/// # Safety
+/// The rows must be in bounds and visited by no other call; `terms` match `access`.
+unsafe fn stamp_span(
+    access: &[Access],
+    terms: &[TermPtr],
+    s: usize,
+    e: usize,
+    this_run: u32,
+    mask: &[u8],
+) {
+    for (a, t) in access.iter().zip(terms) {
+        match a {
+            Access::Write(_) => {
+                for row in s..e {
+                    unsafe { stamp(t.ticks, row, this_run, t.marks) };
+                }
+            }
+            Access::WriteMarked(_) => {
+                for (i, _) in mask.iter().enumerate().filter(|(_, m)| **m != 0) {
+                    unsafe { stamp(t.ticks, s + i, this_run, t.marks) };
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl TablePtrs<'_> {
     /// Calls `f` for each row in `start..end` passing the changed filters.
     ///
     /// # Safety
     /// Rows `start..end` must be in bounds and not visited concurrently by another call.
     unsafe fn rows(&self, start: usize, end: usize, last_run: u32, mut f: impl FnMut(usize)) {
+        if self.changed_ticks.is_empty() {
+            (start..end).for_each(f);
+            return;
+        }
         for row in start..end {
-            if !self
+            if self
                 .changed_ticks
                 .iter()
                 .all(|t| is_newer(unsafe { *t.add(row) }, last_run))
             {
-                continue;
+                f(row);
             }
-            f(row);
         }
     }
 
-    /// Calls `f` with each run of consecutive matching rows in `start..end`, then stamps the
-    /// rows of `Write` terms and the marked rows of `WriteMarked` terms.
+    /// Calls `f(s, e)` for each run `s..e` of consecutive matching rows in `start..end`.
     ///
     /// # Safety
-    /// As for [`TablePtrs::rows`]; `terms` comes from [`TablePtrs::with_marks`].
-    unsafe fn chunks(
+    /// As for [`TablePtrs::rows`].
+    unsafe fn spans(&self, start: usize, end: usize, last_run: u32, mut f: impl FnMut(usize, usize)) {
+        if self.changed_ticks.is_empty() {
+            if start < end {
+                f(start, end);
+            }
+            return;
+        }
+        let mut span: Option<(usize, usize)> = None;
+        unsafe {
+            self.rows(start, end, last_run, |row| {
+                span = match span {
+                    Some((s, e)) if e == row => Some((s, row + 1)),
+                    Some((s, e)) => {
+                        f(s, e);
+                        Some((row, row + 1))
+                    }
+                    None => Some((row, row + 1)),
+                }
+            });
+        }
+        if let Some((s, e)) = span {
+            f(s, e);
+        }
+    }
+
+    /// Calls `f` with each run of consecutive matching rows in `start..end` as a raw chunk,
+    /// then stamps the rows of `Write` terms and the marked rows of `WriteMarked` terms.
+    ///
+    /// # Safety
+    /// As for [`TablePtrs::rows`]; `terms` match `access`.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn raw_chunks(
         &self,
         start: usize,
         end: usize,
         run: Run,
         access: &[Access],
         terms: &[TermPtr],
+        bufs: &mut ChunkBufs,
         mut f: impl FnMut(RawChunk<'_>),
     ) {
         let marked = access.iter().any(|a| matches!(a, Access::WriteMarked(_)));
-        let mut emit = |s: usize, e: usize| {
-            let columns: Vec<*mut u8> = terms
-                .iter()
-                .zip(&self.sizes)
-                .map(|(t, size)| t.data.wrapping_add(s * size))
-                .collect();
-            let mut mask = if marked { vec![0u8; e - s] } else { vec![] };
-            // SAFETY: the entity pointer covers every row of the table.
-            let entities = unsafe { std::slice::from_raw_parts(self.entities.add(s), e - s) };
-            f(RawChunk {
-                entities,
-                columns: &columns,
-                len: e - s,
-                marks: if marked {
-                    mask.as_mut_ptr()
-                } else {
-                    std::ptr::null_mut()
-                },
-            });
-            for (a, t) in access.iter().zip(terms) {
-                for row in s..e {
-                    let hit = match a {
-                        Access::Write(_) => true,
-                        Access::WriteMarked(_) => mask[row - s] != 0,
-                        _ => break,
-                    };
-                    if hit {
-                        // SAFETY: the row is in this range; marks belong to this range.
-                        unsafe { stamp(t.ticks, row, run.this, t.marks) };
-                    }
-                }
-            }
-        };
-        let mut span: Option<(usize, usize)> = None;
         unsafe {
-            self.rows(start, end, run.last, |row| {
-                span = match span {
-                    Some((s, last)) if last + 1 == row => Some((s, row)),
-                    Some((s, last)) => {
-                        emit(s, last + 1);
-                        Some((row, row))
-                    }
-                    None => Some((row, row)),
+            self.spans(start, end, run.last, |s, e| {
+                bufs.columns.clear();
+                bufs.columns.extend(
+                    terms
+                        .iter()
+                        .zip(self.sizes)
+                        .map(|(t, size)| t.data.wrapping_add(s * size)),
+                );
+                bufs.mask.clear();
+                if marked {
+                    bufs.mask.resize(e - s, 0);
                 }
+                // SAFETY: the entity pointer covers every row of the table.
+                let entities = std::slice::from_raw_parts(self.entities.add(s), e - s);
+                f(RawChunk {
+                    entities,
+                    columns: &bufs.columns,
+                    len: e - s,
+                    marks: if marked {
+                        bufs.mask.as_mut_ptr()
+                    } else {
+                        std::ptr::null_mut()
+                    },
+                });
+                stamp_span(access, terms, s, e, run.this, &bufs.mask);
             });
-        }
-        if let Some((s, last)) = span {
-            emit(s, last + 1);
         }
     }
 }
@@ -418,16 +581,26 @@ fn thread_count() -> usize {
 
 type RegisterFn = fn(&mut World) -> ComponentId;
 
-/// A query with its cached table matches and change-detection state.
+/// A query with its cached table matches and change-detection state. Keep it from run to run
+/// (a system owns its queries): a kept query matches only tables created since its last run,
+/// allocates nothing per serial run, and `changed` compares against its last run.
 pub struct QueryState<Q = ()> {
     desc: QueryDesc,
     pending: Vec<(Filter, RegisterFn)>,
     matched: Vec<u32>,
+    /// Per matched table: the column index of each term (`ENTITY_COLUMN` for entity terms),
+    /// then of each `changed` filter.
+    cols: Vec<u32>,
     seen_tables: usize,
     /// Full tick count of the last run; 0 before the first run, which matches every row.
     last_run: u64,
+    scratch: Scratch,
     _q: PhantomData<fn() -> Q>,
 }
+
+/// What a serial run hands its per-table callback: the table, its terms (with mark lists when
+/// logged), the run's ticks, the query's access list and the chunk buffers.
+type SerialFn<'f> = dyn FnMut(&TablePtrs<'_>, &[TermPtr], Run, &[Access], &mut ChunkBufs) + 'f;
 
 impl<Q: QueryData> QueryState<Q> {
     pub(crate) fn new(desc: QueryDesc) -> Result<Self, EcsError> {
@@ -436,8 +609,10 @@ impl<Q: QueryData> QueryState<Q> {
             desc,
             pending: Vec::new(),
             matched: Vec::new(),
+            cols: Vec::new(),
             seen_tables: 0,
             last_run: 0,
+            scratch: Scratch::default(),
             _q: PhantomData,
         })
     }
@@ -461,9 +636,8 @@ impl<Q: QueryData> QueryState<Q> {
         self
     }
 
-    /// Resolves filters, matches new tables and returns this run's ticks: the World's run tick
-    /// inside a run, a fresh tick outside one.
-    fn prepare(&mut self, world: &mut World) -> Run {
+    /// Resolves filters and matches tables created since the last call.
+    fn match_tables(&mut self, world: &mut World) {
         if !self.pending.is_empty() {
             for (kind, reg) in std::mem::take(&mut self.pending) {
                 let id = reg(world);
@@ -474,16 +648,37 @@ impl<Q: QueryData> QueryState<Q> {
                 }
             }
             self.matched.clear();
+            self.cols.clear();
             self.seen_tables = 0;
         }
         for t in self.seen_tables..world.tables.len() {
-            let ids = &world.tables[t].ids;
-            let has = |id: ComponentId| ids.binary_search(&id).is_ok();
-            if self.desc.required().all(has) && !self.desc.without.iter().any(|&id| has(id)) {
-                self.matched.push(t as u32);
+            let table = &world.tables[t];
+            let col = |id: ComponentId| table.column_index(id).map(|c| c as u32);
+            if !self.desc.required().all(|id| col(id).is_some())
+                || self.desc.without.iter().any(|&id| col(id).is_some())
+            {
+                continue;
+            }
+            self.matched.push(t as u32);
+            for term in &self.desc.terms {
+                self.cols.push(match *term {
+                    Access::Entity => ENTITY_COLUMN,
+                    Access::Read(id) | Access::Write(id) | Access::WriteMarked(id) => {
+                        col(id).unwrap()
+                    }
+                });
+            }
+            for &id in &self.desc.changed {
+                self.cols.push(col(id).unwrap());
             }
         }
         self.seen_tables = world.tables.len();
+    }
+
+    /// Matches new tables and returns this run's ticks: the World's run tick inside a run, a
+    /// fresh tick outside one.
+    fn prepare(&mut self, world: &mut World) -> Run {
+        self.match_tables(world);
         let this = world.write_tick();
         let now = world.ticks();
         let last = if now.saturating_sub(self.last_run) > MAX_TICK_AGE as u64 {
@@ -494,10 +689,149 @@ impl<Q: QueryData> QueryState<Q> {
         Run { this, last, now }
     }
 
-    /// Which terms write a component whose changes are logged.
-    fn logged(&self, world: &World) -> Vec<bool> {
-        let logged = |a: &Access| a.writes().is_some_and(|id| world.is_tracked(id));
-        self.desc.terms.iter().map(logged).collect()
+    /// Points the run's pointers at every non-empty matched table.
+    fn fill(&mut self, world: &mut World, run: Run) {
+        let terms = &self.desc.terms;
+        let nt = terms.len();
+        let stride = nt + self.desc.changed.len();
+        let filter = self.last_run != 0;
+        let p = &mut self.scratch.ptrs;
+        if p.sizes.len() != nt {
+            p.sizes.clear();
+            p.sizes.extend(terms.iter().map(|t| match *t {
+                Access::Entity => size_of::<Entity>(),
+                Access::Read(id) | Access::Write(id) | Access::WriteMarked(id) => {
+                    world.component_desc(id).unwrap().size as usize
+                }
+            }));
+        }
+        p.logged.clear();
+        p.logged.extend(
+            terms
+                .iter()
+                .map(|a| a.writes().is_some_and(|id| world.is_tracked(id))),
+        );
+        p.tables.clear();
+        p.terms.clear();
+        p.changed_ticks.clear();
+        p.changed_per_table = if filter { self.desc.changed.len() } else { 0 };
+        for (i, &t) in self.matched.iter().enumerate() {
+            let table = &mut world.tables[t as usize];
+            if table.len() == 0 {
+                continue;
+            }
+            let cols = &self.cols[i * stride..(i + 1) * stride];
+            p.tables.push((t, table.entities.as_ptr(), table.len()));
+            for &c in &cols[..nt] {
+                let (data, ticks) = if c == ENTITY_COLUMN {
+                    (table.entities.as_mut_ptr() as *mut u8, std::ptr::null_mut())
+                } else {
+                    let col = &mut table.columns[c as usize];
+                    (col.ptr_mut(), col.ticks.as_mut_ptr())
+                };
+                p.terms.push(TermPtr {
+                    data,
+                    ticks,
+                    marks: std::ptr::null_mut(),
+                    this_run: run.this,
+                });
+            }
+            if filter {
+                for &c in &cols[nt..] {
+                    p.changed_ticks
+                        .push(table.columns[c as usize].ticks.as_ptr());
+                }
+            }
+        }
+    }
+
+    /// Calls `f` for each non-empty matched table in turn, logging the rows it marked after
+    /// each table, and remembers this run.
+    fn serial(&mut self, world: &mut World, f: &mut SerialFn<'_>) {
+        let run = self.prepare(world);
+        self.fill(world, run);
+        let s = &mut self.scratch;
+        let any_logged = s.ptrs.logged.contains(&true);
+        for k in 0..s.ptrs.tables.len() {
+            let p = s.ptrs.table(k);
+            if !any_logged {
+                f(&p, p.terms, run, &self.desc.terms, &mut s.chunk);
+                continue;
+            }
+            point_marks(p.terms, &s.ptrs.logged, &mut s.marks, &mut s.marked_terms);
+            f(&p, &s.marked_terms, run, &self.desc.terms, &mut s.chunk);
+            for (rows, access) in s.marks.iter_mut().zip(&self.desc.terms) {
+                if let (false, Some(id)) = (rows.is_empty(), access.writes()) {
+                    world.log_marked(p.table, id, rows);
+                }
+                rows.clear();
+            }
+        }
+        self.last_run = run.now;
+    }
+
+    /// Number of matching rows. Does not mark anything changed.
+    pub fn count(&mut self, world: &mut World) -> usize {
+        let mut n = 0;
+        self.serial(world, &mut |p, _, run, _, _| unsafe {
+            p.rows(0, p.len, run.last, |_| n += 1)
+        });
+        n
+    }
+
+    pub fn for_each(&mut self, world: &mut World, mut f: impl for<'a> FnMut(Q::Item<'a>)) {
+        self.serial(world, &mut |p, terms, run, _, _| {
+            let fetch = Q::fetch(&mut terms.iter());
+            // SAFETY: single-threaded, rows in bounds, access validated at construction.
+            unsafe { p.rows(0, p.len, run.last, |row| f(Q::item(fetch, row))) };
+        });
+    }
+
+    /// Hands each run of consecutive matching rows to `f` as slices, one per term. Every row
+    /// handed out in a `&mut [T]` slice counts as written.
+    pub fn for_each_chunk(&mut self, world: &mut World, mut f: impl for<'a> FnMut(Q::Slice<'a>)) {
+        self.serial(world, &mut |p, terms, run, access, _| {
+            let fetch = Q::fetch(&mut terms.iter());
+            // SAFETY: single-threaded, spans in bounds, access validated at construction.
+            unsafe {
+                p.spans(0, p.len, run.last, |s, e| {
+                    f(Q::slice(fetch, s, e - s));
+                    stamp_span(access, terms, s, e, run.this, &[]);
+                })
+            };
+        });
+    }
+
+    /// `for_each_mode` with the default [`ParallelMode`]. The default way to visit rows.
+    pub fn for_each_auto(
+        &mut self,
+        world: &mut World,
+        f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync,
+    ) {
+        self.for_each_mode(world, ParallelMode::default(), f);
+    }
+
+    /// Runs `par_for_each` or `for_each` as `mode` decides for the matched row count, and
+    /// returns the mode it used.
+    pub fn for_each_mode(
+        &mut self,
+        world: &mut World,
+        mode: ParallelMode,
+        f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync,
+    ) -> ParallelMode {
+        self.match_tables(world);
+        let rows: usize = self
+            .matched
+            .iter()
+            .map(|&t| world.tables[t as usize].len())
+            .sum();
+        let used = mode.effective(rows, thread_count());
+        if used == ParallelMode::Parallel {
+            self.par_for_each(world, f);
+        } else {
+            self.for_each(world, f);
+        }
+        used
     }
 
     /// Logs the rows each range marked, in range order, and remembers this run.
@@ -512,103 +846,27 @@ impl<Q: QueryData> QueryState<Q> {
         self.last_run = run.now;
     }
 
-    fn table_ptrs(&self, world: &mut World, run: Run) -> Vec<TablePtrs> {
-        let desc = &self.desc;
-        let filter = self.last_run != 0;
-        self.matched
-            .iter()
-            .map(|&t| {
-                let table = &mut world.tables[t as usize];
-                let mut p = TablePtrs {
-                    table: t,
-                    entities: table.entities.as_ptr(),
-                    terms: Vec::new(),
-                    sizes: Vec::new(),
-                    changed_ticks: Vec::new(),
-                    len: table.len(),
-                };
-                for term in &desc.terms {
-                    let (data, ticks, size) = match *term {
-                        Access::Entity => (
-                            table.entities.as_mut_ptr() as *mut u8,
-                            std::ptr::null_mut(),
-                            size_of::<Entity>(),
-                        ),
-                        Access::Read(id) | Access::Write(id) | Access::WriteMarked(id) => {
-                            let ci = table.column_index(id).unwrap();
-                            let col = &mut table.columns[ci];
-                            (col.ptr_mut(), col.ticks.as_mut_ptr(), col.size())
-                        }
-                    };
-                    p.terms.push(TermPtr {
-                        data,
-                        ticks,
-                        marks: std::ptr::null_mut(),
-                        this_run: run.this,
-                    });
-                    p.sizes.push(size);
-                }
-                if filter {
-                    for &id in &desc.changed {
-                        let i = table.column_index(id).unwrap();
-                        p.changed_ticks.push(table.columns[i].ticks.as_ptr());
-                    }
-                }
-                p
-            })
-            .collect()
-    }
-
-    /// Number of matching rows. Does not mark anything changed.
-    pub fn count(&mut self, world: &mut World) -> usize {
-        let run = self.prepare(world);
-        let mut n = 0;
-        for p in self.table_ptrs(world, run) {
-            unsafe { p.rows(0, p.len, run.last, |_| n += 1) };
-        }
-        self.finish(world, run, Vec::new());
-        n
-    }
-
-    pub fn for_each(&mut self, world: &mut World, mut f: impl for<'a> FnMut(Q::Item<'a>)) {
-        let run = self.prepare(world);
-        let logged = self.logged(world);
-        let any_logged = logged.contains(&true);
-        let mut all_marks = Vec::new();
-        for p in self.table_ptrs(world, run) {
-            let mut marks = Vec::new();
-            let fetch = if any_logged {
-                Q::fetch(&mut p.with_marks(&logged, &mut marks).iter())
-            } else {
-                Q::fetch(&mut p.terms.iter())
-            };
-            // SAFETY: single-threaded, rows in bounds, access validated at construction.
-            unsafe { p.rows(0, p.len, run.last, |row| f(Q::item(fetch, row))) };
-            if any_logged {
-                all_marks.push((p.table, marks));
-            }
-        }
-        self.finish(world, run, all_marks);
-    }
-
     /// Runs `task` over row ranges in parallel; results come back in range order.
     fn par_run<R: Send>(
         &mut self,
         world: &mut World,
-        task: impl Fn(&TablePtrs, usize, usize, Run, &[TermPtr]) -> R + Send + Sync,
+        task: impl Fn(&TablePtrs<'_>, usize, usize, Run, &[TermPtr]) -> R + Send + Sync,
     ) -> Vec<R> {
         let run = self.prepare(world);
-        let logged = self.logged(world);
+        self.fill(world, run);
+        let ptrs = &self.scratch.ptrs;
+        let logged = &ptrs.logged;
         let any_logged = logged.contains(&true);
-        let tables = self.table_ptrs(world, run);
+        let tables: Vec<TablePtrs> = (0..ptrs.tables.len()).map(|k| ptrs.table(k)).collect();
         let lens: Vec<usize> = tables.iter().map(|p| p.len).collect();
         let out = run_tasks(split_ranges(&lens, thread_count()), |(t, s, e)| {
             let p = &tables[t];
             if !any_logged {
-                return (task(p, s, e, run, &p.terms), None);
+                return (task(p, s, e, run, p.terms), None);
             }
-            let mut marks = Vec::new();
-            let r = task(p, s, e, run, &p.with_marks(&logged, &mut marks));
+            let (mut marks, mut terms) = (Vec::new(), Vec::new());
+            point_marks(p.terms, logged, &mut marks, &mut terms);
+            let r = task(p, s, e, run, &terms);
             (r, Some((p.table, marks)))
         });
         let (out, marks): (Vec<R>, Vec<_>) = out.into_iter().unzip();
@@ -648,21 +906,9 @@ impl<Q: QueryData> QueryState<Q> {
     }
 
     pub fn for_each_chunk_raw(&mut self, world: &mut World, mut f: impl FnMut(RawChunk<'_>)) {
-        let run = self.prepare(world);
-        let logged = self.logged(world);
-        let any_logged = logged.contains(&true);
-        let mut all_marks = Vec::new();
-        for p in self.table_ptrs(world, run) {
-            if !any_logged {
-                unsafe { p.chunks(0, p.len, run, &self.desc.terms, &p.terms, &mut f) };
-                continue;
-            }
-            let mut marks = Vec::new();
-            let terms = p.with_marks(&logged, &mut marks);
-            unsafe { p.chunks(0, p.len, run, &self.desc.terms, &terms, &mut f) };
-            all_marks.push((p.table, marks));
-        }
-        self.finish(world, run, all_marks);
+        self.serial(world, &mut |p, terms, run, access, bufs| unsafe {
+            p.raw_chunks(0, p.len, run, access, terms, bufs, &mut f)
+        });
     }
 
     pub fn par_for_each_chunk_raw(
@@ -672,7 +918,7 @@ impl<Q: QueryData> QueryState<Q> {
     ) {
         let access = self.desc.terms.clone();
         self.par_run(world, |p, s, e, run, terms| unsafe {
-            p.chunks(s, e, run, &access, terms, &f)
+            p.raw_chunks(s, e, run, &access, terms, &mut ChunkBufs::default(), &f)
         });
     }
 
@@ -686,7 +932,10 @@ impl<Q: QueryData> QueryState<Q> {
         let access = self.desc.terms.clone();
         let buffers = self.par_run(world, |p, s, e, run, terms| {
             let mut cmds = Commands::new(alloc.clone());
-            unsafe { p.chunks(s, e, run, &access, terms, |c| f(&mut cmds, c)) };
+            let mut bufs = ChunkBufs::default();
+            unsafe {
+                p.raw_chunks(s, e, run, &access, terms, &mut bufs, |c| f(&mut cmds, c))
+            };
             cmds
         });
         for cmds in buffers {

@@ -20,10 +20,6 @@ impl Column {
         }
     }
 
-    pub fn size(&self) -> usize {
-        self.size
-    }
-
     pub fn ptr_mut(&mut self) -> *mut u8 {
         self.data.as_mut_ptr() as *mut u8
     }
