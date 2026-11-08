@@ -130,15 +130,21 @@ fn requests_apply_in_the_order_they_were_inserted() {
         before: Some(a),
         kind,
     },));
-    w.insert(b, (UiAttach {
-        parent: Some(c),
-        before: None,
-    },));
+    w.insert(
+        b,
+        (UiAttach {
+            parent: Some(c),
+            before: None,
+        },),
+    );
     w.insert(a, (UiDetach {},));
-    w.insert(a, (UiAttach {
-        parent: Some(root),
-        before: None,
-    },));
+    w.insert(
+        a,
+        (UiAttach {
+            parent: Some(root),
+            before: None,
+        },),
+    );
     app.update();
     let w = &app.world;
     assert_eq!(kids(w, root), [c, a]);

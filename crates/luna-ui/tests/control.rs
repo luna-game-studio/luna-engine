@@ -93,13 +93,19 @@ fn a_parent_propagating_its_maximum_bounds_its_children() {
     ui.place(c).max_size = [4.0, 2.0];
     let child = ui.control(c);
     ui.app.update();
-    assert_eq!(ui.app.world.get::<UiMeasure>(child).unwrap().max, [-1.0, -1.0]);
+    assert_eq!(
+        ui.app.world.get::<UiMeasure>(child).unwrap().max,
+        [-1.0, -1.0]
+    );
     set_size(&mut ui.app.world, child, [5.0, 3.0], false).unwrap();
     assert_approx!(ui.size(child), [5.0, 3.0]);
 
     ui.place(c).propagate_max = true;
     ui.app.update();
-    assert_eq!(ui.app.world.get::<UiMeasure>(child).unwrap().max, [4.0, 2.0]);
+    assert_eq!(
+        ui.app.world.get::<UiMeasure>(child).unwrap().max,
+        [4.0, 2.0]
+    );
     set_size(&mut ui.app.world, child, [5.0, 3.0], false).unwrap();
     assert_approx!(ui.size(child), [4.0, 2.0]);
     set_size(&mut ui.app.world, child, [3.0, 1.0], false).unwrap();
@@ -285,7 +291,11 @@ fn rtl(ui: &mut Ui, e: Entity) -> bool {
 fn right_to_left_mirrors_rects_inside_the_parent() {
     let mut ui = Ui::new();
     let s = settings_entity(&mut ui.app.world).unwrap();
-    ui.app.world.get_mut::<UiSettings>(s).unwrap().root_layout_direction = DIR_RTL;
+    ui.app
+        .world
+        .get_mut::<UiSettings>(s)
+        .unwrap()
+        .root_layout_direction = DIR_RTL;
     let c = ui.control(ui.root);
     ui.place(c).offsets = [10.0, 0.0, 30.0, 20.0];
     assert!(rtl(&mut ui, c));

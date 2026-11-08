@@ -18,7 +18,11 @@ fn entity_at(args: &Value, key: &str) -> Result<Option<Entity>, CapError> {
             .as_u64()
             .and_then(Entity::from_bits)
             .map(Some)
-            .ok_or_else(|| invalid(format!("`{key}` must be an entity id (from ui.tree or ui.spawn)"))),
+            .ok_or_else(|| {
+                invalid(format!(
+                    "`{key}` must be an entity id (from ui.tree or ui.spawn)"
+                ))
+            }),
     }
 }
 
@@ -31,7 +35,11 @@ fn node_at(app: &App, args: &Value, key: &str) -> Result<Entity, CapError> {
 /// Components agents read and write, by short name. Outputs and tree links are read-only.
 fn component_ids(world: &mut World) -> Vec<(&'static str, ComponentId, bool)> {
     fn c<T: Component>(w: &mut World, writable: bool) -> (&'static str, ComponentId, bool) {
-        (T::NAME.rsplit("::").next().unwrap(), w.register::<T>(), writable)
+        (
+            T::NAME.rsplit("::").next().unwrap(),
+            w.register::<T>(),
+            writable,
+        )
     }
     vec![
         c::<UiNode>(world, false),
@@ -82,7 +90,9 @@ fn read_components(world: &mut World, e: Entity) -> Value {
 /// Writes `fields` per component name into the node, adding optional components it lacks.
 fn write_components(world: &mut World, e: Entity, comps: &Value) -> Result<(), CapError> {
     let Some(comps) = comps.as_object() else {
-        return Err(invalid("`components` must map component names to field objects"));
+        return Err(invalid(
+            "`components` must map component names to field objects",
+        ));
     };
     let known = component_ids(world);
     for (name, fields) in comps {
@@ -121,7 +131,11 @@ fn ui_get(app: &mut App, args: Value) -> Result<Value, CapError> {
 
 fn ui_set(app: &mut App, args: Value) -> Result<Value, CapError> {
     let e = node_at(app, &args, "entity")?;
-    write_components(&mut app.world, e, args.get("components").unwrap_or(&Value::Null))?;
+    write_components(
+        &mut app.world,
+        e,
+        args.get("components").unwrap_or(&Value::Null),
+    )?;
     ui_get(app, json!({ "entity": e.to_bits() }))
 }
 
@@ -132,7 +146,9 @@ fn ui_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
         .ok_or_else(|| invalid("`kind` must be a string"))?;
     let parent = match entity_at(&args, "parent")? {
         Some(p) => p,
-        None => screen_root(&mut app.world).ok_or_else(|| CapError::Failed("no screen root".into()))?,
+        None => {
+            screen_root(&mut app.world).ok_or_else(|| CapError::Failed("no screen root".into()))?
+        }
     };
     let before = entity_at(&args, "before")?;
     let e = spawn(&mut app.world, kind, Some(parent)).map_err(invalid)?;
@@ -204,7 +220,13 @@ fn ui_tree(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({ "nodes": nodes, "total": total, "offset": offset }))
 }
 
-fn desc(id: &str, effects: Effects, title: &str, summary: &str, description: &str) -> CapabilityDesc {
+fn desc(
+    id: &str,
+    effects: Effects,
+    title: &str,
+    summary: &str,
+    description: &str,
+) -> CapabilityDesc {
     let mut keywords = vec!["ui".into(), "gui".into(), "widget".into(), "control".into()];
     keywords.extend(id.split('.').skip(1).map(String::from));
     CapabilityDesc {
@@ -253,7 +275,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {
                 "entity": entity_schema("UI node."),
             }}),
-            examples: vec![Example::new(json!({"entity": ROOT}), "the screen root of a fresh app")],
+            examples: vec![Example::new(
+                json!({"entity": ROOT}),
+                "the screen root of a fresh app",
+            )],
             ..desc(
                 "ui.get",
                 Effects::ReadOnly,

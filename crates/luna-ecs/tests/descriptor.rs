@@ -141,8 +141,14 @@ component! {
 #[test]
 fn an_optional_entity_field_is_an_entity_field_where_zero_is_none() {
     let d = Link::descriptor();
-    assert_eq!((d.fields[0].kind, d.fields[0].count), (ScalarKind::Entity, 1));
-    assert_eq!((d.fields[1].kind, d.fields[1].count), (ScalarKind::Entity, 2));
+    assert_eq!(
+        (d.fields[0].kind, d.fields[0].count),
+        (ScalarKind::Entity, 1)
+    );
+    assert_eq!(
+        (d.fields[1].kind, d.fields[1].count),
+        (ScalarKind::Entity, 2)
+    );
     let mut world = World::new();
     let id = world.register::<Link>();
     let e = world.spawn_raw(&[(id, &[0u8; 24])]).unwrap();

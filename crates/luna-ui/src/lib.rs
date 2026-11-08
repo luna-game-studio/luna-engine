@@ -136,7 +136,10 @@ pub fn settings_entity(world: &mut World) -> Option<Entity> {
 /// The first screen root.
 pub fn screen_root(world: &mut World) -> Option<Entity> {
     let roots = all::<UiRoot>(world);
-    roots.into_iter().find(|(_, r)| r.kind == ROOT_SCREEN).map(|(e, _)| e)
+    roots
+        .into_iter()
+        .find(|(_, r)| r.kind == ROOT_SCREEN)
+        .map(|(e, _)| e)
 }
 
 /// Sets the logical size and scale of every screen root.

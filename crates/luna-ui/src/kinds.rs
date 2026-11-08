@@ -10,7 +10,10 @@ pub const KINDS: &[&str] = &["control"];
 /// Spawns a node of `kind` with Godot's defaults, attached last under `parent`.
 pub fn spawn(world: &mut World, kind: &str, parent: Option<Entity>) -> Result<Entity, String> {
     if !KINDS.contains(&kind) {
-        return Err(format!("unknown UI kind `{kind}` (kinds: {})", KINDS.join(", ")));
+        return Err(format!(
+            "unknown UI kind `{kind}` (kinds: {})",
+            KINDS.join(", ")
+        ));
     }
     if let Some(p) = parent {
         tree::node(world, p)?;
@@ -26,7 +29,10 @@ pub fn spawn(world: &mut World, kind: &str, parent: Option<Entity>) -> Result<En
 /// Gives `e` the bundle of `kind`, keeping its tree links if it already is a node.
 pub(crate) fn insert_kind(world: &mut World, e: Entity, kind: &str) -> Result<(), String> {
     if !KINDS.contains(&kind) {
-        return Err(format!("unknown UI kind `{kind}` (kinds: {})", KINDS.join(", ")));
+        return Err(format!(
+            "unknown UI kind `{kind}` (kinds: {})",
+            KINDS.join(", ")
+        ));
     }
     let node = world.get::<UiNode>(e).copied().unwrap_or_default();
     let kind = UiKind {

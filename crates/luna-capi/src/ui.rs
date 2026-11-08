@@ -22,7 +22,10 @@ pub struct LunaUiRect {
 fn node(world: &World, bits: u64) -> Res<Entity> {
     match Entity::from_bits(bits) {
         Some(e) if world.get::<luna_ui::UiNode>(e).is_some() => Ok(e),
-        _ => err(LUNA_ERR_NOT_FOUND, format!("entity {bits} is not a UI node")),
+        _ => err(
+            LUNA_ERR_NOT_FOUND,
+            format!("entity {bits} is not a UI node"),
+        ),
     }
 }
 
@@ -116,7 +119,11 @@ pub unsafe extern "C" fn luna_ui_detach(app: *mut LunaApp, node: u64) -> LunaSta
 /// # Safety
 /// `app` must be a live App and `out` a valid pointer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_ui_rect(app: *mut LunaApp, node: u64, out: *mut LunaUiRect) -> LunaStatus {
+pub unsafe extern "C" fn luna_ui_rect(
+    app: *mut LunaApp,
+    node: u64,
+    out: *mut LunaUiRect,
+) -> LunaStatus {
     guard(|| {
         let w = &self::app(app)?.world;
         let e = self::node(w, node)?;

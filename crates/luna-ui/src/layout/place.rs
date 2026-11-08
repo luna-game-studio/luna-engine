@@ -10,7 +10,13 @@ use crate::*;
 /// `offset + anchor × parent size`; below `min` the grow direction decides which edge moves,
 /// then `max` (negative = none) is applied the same way and wins. Under RTL the rect is
 /// mirrored inside the parent.
-pub fn place(p: &UiPlace, min: [f32; 2], max: [f32; 2], parent_size: [f32; 2], rtl: bool) -> UiRect {
+pub fn place(
+    p: &UiPlace,
+    min: [f32; 2],
+    max: [f32; 2],
+    parent_size: [f32; 2],
+    rtl: bool,
+) -> UiRect {
     let edge: [f32; 4] = std::array::from_fn(|i| p.offsets[i] + p.anchors[i] * parent_size[i & 1]);
     let mut pos = [edge[0], edge[1]];
     let mut size = [edge[2] - edge[0], edge[3] - edge[1]];
@@ -242,10 +248,18 @@ pub fn set_size(
         return Err(format!("size {size:?} is not finite"));
     }
     let (me, _) = current(world, e)?;
-    let min = world.get::<UiPlace>(e).copied().unwrap_or_default().min_size;
+    let min = world
+        .get::<UiPlace>(e)
+        .copied()
+        .unwrap_or_default()
+        .min_size;
     let size = std::array::from_fn(|i| {
         let s = size[i].max(min[i]);
-        if me.max[i] >= 0.0 { s.min(me.max[i]) } else { s }
+        if me.max[i] >= 0.0 {
+            s.min(me.max[i])
+        } else {
+            s
+        }
     });
     let rect = UiRect {
         position: me.rect.position,
@@ -304,7 +318,11 @@ pub fn set_offsets_preset(
     let k = preset.anchors();
     edit(world, e, |p| {
         for side in 0..4 {
-            let (range, size) = if side % 2 == 0 { (x, n[0]) } else { (ps[1], n[1]) };
+            let (range, size) = if side % 2 == 0 {
+                (x, n[0])
+            } else {
+                (ps[1], n[1])
+            };
             let a = p.anchors[side];
             let shift = match (side < 2, k[side]) {
                 (true, 0.0) => m,
