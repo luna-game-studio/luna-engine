@@ -685,10 +685,10 @@ impl World {
 
     /// The events after the cursor, oldest first, and moves the cursor past them. Panics if the
     /// cursor's channel is not registered.
-    pub fn read_events(
-        &self,
+    pub fn read_events<'a>(
+        &'a self,
         cursor: &mut EventCursor,
-    ) -> Result<impl ExactSizeIterator<Item = Event<'_>>, Missed> {
+    ) -> Result<impl ExactSizeIterator<Item = Event<'a>> + use<'a>, Missed> {
         self.channels[cursor.channel.0 as usize].read(cursor)
     }
 

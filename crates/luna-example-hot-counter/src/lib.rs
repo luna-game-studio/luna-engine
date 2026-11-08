@@ -1,10 +1,11 @@
 //! An example hot module: a `counter::Counter` component, a system that increments every
-//! counter each update, and capabilities to spawn counters and sum them.
+//! counter each update and sends a `counter::Stepped` event per counter, and capabilities to
+//! spawn counters, sum them, read the events and read or set a counter's `counter::label` blob.
 //!
 //! Builds as a native `cdylib` and for `wasm32-unknown-unknown`. The `v2` feature increments by
 //! 2 instead of 1; the `wide` feature changes the component's layout.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use luna_abi::{Capability, Chunk, Field, Host, HotModule, Query, System, Term, status};
 
@@ -19,16 +20,49 @@ struct Counter {
     value: Value,
 }
 
+/// The record of the `counter::Stepped` channel.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Stepped {
+    counter: u64,
+    value: u32,
+    _pad: u32,
+}
+
 const COUNTER: &str = "counter::Counter";
+const STEPPED: &str = "counter::Stepped";
+const LABEL: &str = "counter::label";
 const STEP: Value = if cfg!(feature = "v2") { 2 } else { 1 };
 
 const INCREMENT: u32 = 0;
 const SUM: u32 = 1;
 const TOTAL: u32 = 0;
 const SPAWN: u32 = 1;
+const EVENTS: u32 = 2;
+const LABEL_CAP: u32 = 3;
 
 /// Sum gathered by the `SUM` chunks of one `counter.total` invoke.
 static SUM_SO_FAR: AtomicU64 = AtomicU64::new(0);
+/// Id of the `counter::Stepped` channel, set at load.
+static STEPPED_ID: AtomicU32 = AtomicU32::new(0);
+
+/// The unsigned integer after `"key":` in compact JSON args.
+fn int_arg(args: &str, key: &str) -> Option<u64> {
+    let rest = &args[args.find(&format!("\"{key}\":"))? + key.len() + 3..];
+    let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    rest[..digits].parse().ok()
+}
+
+/// The string after `"key":` in compact JSON args, up to the next quote (no escapes).
+fn str_arg<'a>(args: &'a str, key: &str) -> Option<&'a str> {
+    let rest = &args[args.find(&format!("\"{key}\":\""))? + key.len() + 4..];
+    rest.split('"').next()
+}
+
+/// A JSON string literal of `s` for the simple text this module produces.
+fn json_str(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
 
 struct CounterModule;
 
@@ -46,11 +80,33 @@ impl HotModule for CounterModule {
                 count: 1,
             }],
         ))?;
+        let stepped = luna_abi::component_json(
+            STEPPED,
+            size_of::<Stepped>(),
+            align_of::<Stepped>(),
+            &[
+                Field {
+                    name: "counter",
+                    offset: std::mem::offset_of!(Stepped, counter),
+                    kind: "entity",
+                    count: 1,
+                },
+                Field {
+                    name: "value",
+                    offset: std::mem::offset_of!(Stepped, value),
+                    kind: "u32",
+                    count: 1,
+                },
+            ],
+        );
+        let ch = host.register_channel(&luna_abi::channel_json(&stepped, 16_384, 4096))?;
+        STEPPED_ID.store(ch, Ordering::Relaxed);
+        host.blob_id(LABEL)?;
         let system = System {
             name: "counter.increment",
             stage: "update",
             query: Query {
-                terms: &[Term::Write(COUNTER)],
+                terms: &[Term::Entity, Term::Write(COUNTER)],
                 ..Default::default()
             },
             parallel: true,
@@ -81,15 +137,53 @@ impl HotModule for CounterModule {
             output_schema: None,
             examples: &[("{}", "spawn a counter")],
         };
-        host.register_capability(&spawn.to_json(), SPAWN)
+        host.register_capability(&spawn.to_json(), SPAWN)?;
+        let events = Capability {
+            id: "counter.events",
+            title: "Counter steps",
+            summary: "Lists the `counter::Stepped` events from sequence number `since` on.",
+            description: "The increment system sends one event per counter it steps, in row order.",
+            keywords: &["counter", "events", "steps", "history"],
+            effects: "read_only",
+            idempotent: true,
+            input_schema: r#"{"type":"object","properties":{"since":{"type":"integer","minimum":0}}}"#,
+            output_schema: Some(
+                r#"{"type":"object","properties":{"events":{"type":"array"},"next":{"type":"integer"}}}"#,
+            ),
+            examples: &[(r#"{"since":0}"#, "every step still kept")],
+        };
+        host.register_capability(&events.to_json(), EVENTS)?;
+        let label = Capability {
+            id: "counter.label",
+            title: "Counter label",
+            summary: "Reads a counter's `counter::label` blob, or sets it when `label` is given.",
+            description: "Returns the label as text, or null if the counter has none. Labels with quotes are not supported.",
+            keywords: &["counter", "label", "name", "blob", "text"],
+            effects: "mutating",
+            idempotent: true,
+            input_schema: r#"{"type":"object","properties":{"entity":{"type":"integer","minimum":1},"label":{"type":"string"}},"required":["entity"]}"#,
+            output_schema: Some(r#"{"type":"object","properties":{"label":{"type":["string","null"]}}}"#),
+            examples: &[(r#"{"entity":4294967296}"#, "read the label of entity 0")],
+        };
+        host.register_capability(&label.to_json(), LABEL_CAP)
     }
 
     fn run_chunk(system: u32, chunk: Chunk<'_>) -> Result<(), i32> {
-        // SAFETY: term 0 of both queries is `counter::Counter`, laid out as `Counter`.
+        // SAFETY: the increment query is (entity, `counter::Counter`), the sum query
+        // (`counter::Counter`); the counter is laid out as `Counter`.
         match system {
             INCREMENT => {
-                for c in unsafe { chunk.column_mut::<Counter>(0) } {
+                let ch = STEPPED_ID.load(Ordering::Relaxed);
+                let entities = unsafe { chunk.column::<u64>(0) };
+                for (c, &e) in unsafe { chunk.column_mut::<Counter>(1) }.iter_mut().zip(entities) {
                     c.value = c.value.checked_add(STEP).expect("counter overflow");
+                    let ev = Stepped {
+                        counter: e,
+                        value: c.value as u32,
+                        _pad: 0,
+                    };
+                    // SAFETY: `Stepped` is a u64 and two u32, no padding.
+                    chunk.host.send_event(ch, unsafe { luna_abi::bytes_of(&ev) }, &[])?;
                 }
             }
             SUM => {
@@ -104,7 +198,7 @@ impl HotModule for CounterModule {
         Ok(())
     }
 
-    fn invoke(capability: u32, host: Host, _args: &str) -> Result<(), i32> {
+    fn invoke(capability: u32, host: Host, args: &str) -> Result<(), i32> {
         match capability {
             TOTAL => {
                 SUM_SO_FAR.store(0, Ordering::Relaxed);
@@ -122,6 +216,45 @@ impl HotModule for CounterModule {
                 // SAFETY: `Counter` is a single integer, no padding.
                 host.spawn(&[(id, unsafe { luna_abi::bytes_of(&zero) })])?;
                 host.set_result("{}")
+            }
+            EVENTS => {
+                let mut cursor = int_arg(args, "since").unwrap_or(0);
+                let ch = host.channel_id(STEPPED)?;
+                let events: Vec<String> = host
+                    .read_events(ch, &mut cursor)?
+                    .iter()
+                    .map(|ev| {
+                        // SAFETY: records of this channel are `Stepped`'s bytes.
+                        let r = unsafe { (ev.record.as_ptr() as *const Stepped).read_unaligned() };
+                        format!(
+                            r#"{{"seq":{},"counter":{},"value":{},"payload":{}}}"#,
+                            ev.seq,
+                            r.counter,
+                            r.value,
+                            json_str(&String::from_utf8_lossy(&ev.payload))
+                        )
+                    })
+                    .collect();
+                host.set_result(&format!(
+                    r#"{{"events":[{}],"next":{cursor}}}"#,
+                    events.join(",")
+                ))
+            }
+            LABEL_CAP => {
+                let entity = int_arg(args, "entity").ok_or(status::INVALID_ARGS)?;
+                let blob = host.blob_id(LABEL)?;
+                if let Some(label) = str_arg(args, "label") {
+                    host.set_blob(entity, blob, label.as_bytes())?;
+                    return host.set_result(&format!(r#"{{"label":{}}}"#, json_str(label)));
+                }
+                match host.blob(entity, blob) {
+                    Ok(b) => host.set_result(&format!(
+                        r#"{{"label":{}}}"#,
+                        json_str(&String::from_utf8_lossy(&b))
+                    )),
+                    Err(status::NOT_FOUND) => host.set_result(r#"{"label":null}"#),
+                    Err(e) => Err(e),
+                }
             }
             _ => Err(status::NOT_FOUND),
         }

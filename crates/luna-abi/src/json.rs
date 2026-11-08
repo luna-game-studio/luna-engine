@@ -54,6 +54,12 @@ pub fn component_json(name: &str, size: usize, align: usize, fields: &[Field]) -
     )
 }
 
+/// An event channel descriptor `{record, capacity, payload_bytes}`; `record` is a layout from
+/// [`component_json`].
+pub fn channel_json(record: &str, capacity: u32, payload_bytes: u32) -> String {
+    format!(r#"{{"record":{record},"capacity":{capacity},"payload_bytes":{payload_bytes}}}"#)
+}
+
 /// One query term; components are named.
 pub enum Term<'a> {
     Entity,

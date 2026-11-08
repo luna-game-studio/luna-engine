@@ -86,10 +86,10 @@ impl Channel {
         Ok(self.end() - 1)
     }
 
-    pub fn read(
-        &self,
+    pub fn read<'a>(
+        &'a self,
         cursor: &mut EventCursor,
-    ) -> Result<impl ExactSizeIterator<Item = Event<'_>>, Missed> {
+    ) -> Result<impl ExactSizeIterator<Item = Event<'a>> + use<'a>, Missed> {
         if cursor.next < self.first {
             let lost = self.first - cursor.next;
             cursor.next = self.first;

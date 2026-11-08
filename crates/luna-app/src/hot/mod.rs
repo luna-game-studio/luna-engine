@@ -13,7 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use luna_abi::status;
-use luna_ecs::{Access, ComponentId, Entity, QueryDesc, QueryState, RawChunk, Stage, World};
+use luna_ecs::{
+    Access, BlobId, ChannelDesc, ChannelId, ComponentId, Entity, EventCursor, QueryDesc, QueryState,
+    RawChunk, Stage, World,
+};
 use serde_json::Value;
 
 use crate::{App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest};
@@ -169,6 +172,8 @@ pub(crate) enum Op {
     Despawn(Entity),
     Insert(Entity, ComponentId, Vec<u8>),
     Remove(Entity, ComponentId),
+    SetBlob(Entity, BlobId, Vec<u8>),
+    Send(ChannelId, Vec<u8>, Vec<u8>),
 }
 
 fn apply(world: &mut World, ops: Vec<Op>) -> Result<(), String> {
@@ -189,6 +194,14 @@ fn apply(world: &mut World, ops: Vec<Op>) -> Result<(), String> {
             Op::Remove(e, id) => {
                 world.remove_raw(e, id);
             }
+            Op::SetBlob(e, id, bytes) => {
+                world.set_blob(e, id, bytes);
+            }
+            Op::Send(ch, record, payload) => {
+                world
+                    .send_event(ch, &record, &payload)
+                    .map_err(|e| e.to_string())?;
+            }
         }
     }
     Ok(())
@@ -203,8 +216,7 @@ pub(crate) enum Scope<'a, 'c> {
         error: Option<String>,
     },
     Chunk {
-        /// Size of every registered component, by id.
-        sizes: &'a [u32],
+        layouts: &'a Layouts,
         ops: Vec<Op>,
     },
     Invoke {
@@ -319,8 +331,27 @@ impl Terms {
     }
 }
 
-fn component_sizes(world: &World) -> Vec<u32> {
-    world.components().map(|(_, d)| d.size).collect()
+/// What `run_chunk` host calls check their arguments against, taken before the query runs.
+pub(crate) struct Layouts {
+    /// Size of every registered component, by id.
+    components: Vec<u32>,
+    /// Record size and payload bound of every channel, by id.
+    channels: Vec<(u32, u32)>,
+    blobs: usize,
+}
+
+impl Layouts {
+    pub(crate) fn of(world: &World) -> Layouts {
+        let channels = (0..)
+            .map_while(|i| world.channel_desc(ChannelId(i)))
+            .map(|d| (d.record.size, d.payload_bytes))
+            .collect();
+        Layouts {
+            components: world.components().map(|(_, d)| d.size).collect(),
+            channels,
+            blobs: world.blob_names().count(),
+        }
+    }
 }
 
 /// Calls `call(handle, chunk)` for each chunk with a fresh chunk scope, one after another, and
@@ -330,14 +361,14 @@ fn serial_chunks<E>(
     world: &mut World,
     mut call: impl FnMut(u64, &RawChunk) -> Result<i32, E>,
 ) -> Result<(Vec<Op>, i32), E> {
-    let sizes = component_sizes(world);
+    let layouts = Layouts::of(world);
     let (mut ops, mut status, mut err) = (Vec::new(), status::OK, None);
     query.for_each_chunk_raw(world, |chunk| {
         if status < 0 || err.is_some() {
             return;
         }
         let mut scope = Scope::Chunk {
-            sizes: &sizes,
+            layouts: &layouts,
             ops: Vec::new(),
         };
         match call(handle(&mut scope), &chunk) {
@@ -416,21 +447,30 @@ impl Scope<'_, '_> {
         r.map_or_else(|e| self.fail(e), |()| status::OK)
     }
 
-    /// Size of component `id`, for checking command data.
-    pub(crate) fn component_size(&self, id: u32) -> Result<usize, i32> {
-        let size = match self {
-            Scope::Chunk { sizes, .. } => sizes.get(id as usize).copied(),
+    /// Looks command data up in the chunk's layouts or the invoke's World; `NOT_FOUND` if absent.
+    fn lookup<T>(
+        &self,
+        in_chunk: impl FnOnce(&Layouts) -> Option<T>,
+        in_world: impl FnOnce(&World) -> Option<T>,
+    ) -> Result<T, i32> {
+        let found = match self {
+            Scope::Chunk { layouts, .. } => in_chunk(layouts),
+            // SAFETY: the invoke owns the World exclusively while no query runs.
             Scope::Invoke {
                 world, busy: false, ..
-            } => {
-                // SAFETY: the invoke owns the World exclusively while no query runs.
-                unsafe { &**world }
-                    .component_desc(ComponentId(id))
-                    .map(|d| d.size)
-            }
+            } => in_world(unsafe { &**world }),
             _ => return Err(status::WRONG_PHASE),
         };
-        size.map(|s| s as usize).ok_or(status::NOT_FOUND)
+        found.ok_or(status::NOT_FOUND)
+    }
+
+    /// Size of component `id`, for checking command data.
+    pub(crate) fn component_size(&self, id: u32) -> Result<usize, i32> {
+        self.lookup(
+            |l| l.components.get(id as usize).copied(),
+            |w| w.component_desc(ComponentId(id)).map(|d| d.size),
+        )
+        .map(|s| s as usize)
     }
 
     fn ops(&mut self) -> Result<&mut Vec<Op>, i32> {
@@ -533,6 +573,120 @@ impl Scope<'_, '_> {
             .component_id_by_name(name)
             .map(|id| id.0)
             .ok_or(status::NOT_FOUND)
+    }
+
+    /// The World of a load or of an invoke outside a query.
+    fn world(&mut self) -> Result<&mut World, i32> {
+        match self {
+            Scope::Load { ctx, .. } => Ok(ctx.world()),
+            // SAFETY: the invoke owns the World exclusively while no query runs.
+            Scope::Invoke {
+                world, busy: false, ..
+            } => Ok(unsafe { &mut **world }),
+            _ => Err(status::WRONG_PHASE),
+        }
+    }
+
+    pub(crate) fn register_channel(&mut self, json: &[u8]) -> Result<u32, i32> {
+        let Scope::Load { ctx, .. } = self else {
+            return Err(status::WRONG_PHASE);
+        };
+        let r = parse(json).and_then(|v| {
+            let record = crate::reflect::parse_descriptor(v.get("record").unwrap_or(&Value::Null))
+                .map_err(|e| format!("channel record: {}", e.0))?;
+            let bound = |key: &str| {
+                v.get(key)
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| format!("channel `{}` needs an integer `{key}`", record.name))
+            };
+            let desc = ChannelDesc {
+                capacity: bound("capacity")?,
+                payload_bytes: bound("payload_bytes")?,
+                record,
+            };
+            ctx.world()
+                .register_channel(desc)
+                .map_err(|e| e.to_string())
+        });
+        r.map(|id| id.0).map_err(|e| self.fail(e))
+    }
+
+    pub(crate) fn channel_id(&mut self, name: &[u8]) -> Result<u32, i32> {
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID_ARGS)?;
+        let id = self.world()?.channel_id(name).ok_or(status::NOT_FOUND)?;
+        Ok(id.0)
+    }
+
+    pub(crate) fn events_send(&mut self, channel: u32, record: &[u8], payload: &[u8]) -> i32 {
+        let bounds = self.lookup(
+            |l| l.channels.get(channel as usize).copied(),
+            |w| {
+                let d = w.channel_desc(ChannelId(channel))?;
+                Some((d.record.size, d.payload_bytes))
+            },
+        );
+        match bounds {
+            Ok((size, max)) if size as usize == record.len() && payload.len() <= max as usize => {
+                self.push(Op::Send(
+                    ChannelId(channel),
+                    record.to_vec(),
+                    payload.to_vec(),
+                ))
+            }
+            Ok(_) => status::INVALID_ARGS,
+            Err(s) => s,
+        }
+    }
+
+    /// The events from `since` on, packed, and the next unread sequence number.
+    pub(crate) fn events_read(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
+        let Scope::Invoke { .. } = self else {
+            return Err(status::WRONG_PHASE);
+        };
+        let world = self.world()?;
+        let channel = ChannelId(channel);
+        world.channel_desc(channel).ok_or(status::NOT_FOUND)?;
+        let mut cursor = EventCursor {
+            channel,
+            next: since,
+        };
+        let events = match world.read_events(&mut cursor) {
+            Ok(events) => events,
+            // The cursor moved to the oldest event kept; the module sees the gap in `seq`.
+            Err(_) => world.read_events(&mut cursor).expect("cursor is at the oldest event"),
+        };
+        let packed = luna_abi::pack_events(events.map(|e| (e.seq, e.record, e.payload)));
+        Ok((packed, cursor.next))
+    }
+
+    pub(crate) fn blob_id(&mut self, name: &[u8]) -> Result<u32, i32> {
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID_ARGS)?;
+        Ok(self.world()?.register_blob(name).0)
+    }
+
+    /// The entity's blob; the caller copies it out right away.
+    pub(crate) fn blob_get(&mut self, entity: u64, blob: u32) -> Result<&[u8], i32> {
+        let Scope::Invoke { .. } = self else {
+            return Err(status::WRONG_PHASE);
+        };
+        let e = Entity::from_bits(entity).ok_or(status::INVALID_ARGS)?;
+        let world: &World = self.world()?;
+        world.blob(e, BlobId(blob)).ok_or(status::NOT_FOUND)
+    }
+
+    pub(crate) fn blob_set(&mut self, entity: u64, blob: u32, bytes: &[u8]) -> i32 {
+        let Some(e) = Entity::from_bits(entity) else {
+            return status::INVALID_ARGS;
+        };
+        let known = self.lookup(
+            |l| ((blob as usize) < l.blobs).then_some(()),
+            |w| w.blob_name(BlobId(blob)).map(|_| ()),
+        );
+        match known {
+            Ok(()) => self.push(Op::SetBlob(e, BlobId(blob), bytes.to_vec())),
+            Err(s) => s,
+        }
     }
 
     pub(crate) fn set_result(&mut self, json: &[u8]) -> i32 {
