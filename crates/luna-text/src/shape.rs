@@ -139,7 +139,6 @@ enum SpanKind {
 #[derive(Clone, Debug, PartialEq)]
 struct Span {
     chars: Range<u32>,
-    key: u64,
     kind: SpanKind,
 }
 
@@ -167,22 +166,22 @@ impl Paragraph {
         if text.is_empty() {
             return;
         }
-        self.push(text, 0, SpanKind::Text(style));
+        self.push(text, SpanKind::Text(style));
     }
 
     /// Adds an inline object of `size` covering `length` placeholder characters (at least one).
-    pub fn add_object(&mut self, key: u64, size: [f32; 2], length: u32) {
+    /// Its glyph's `span` is the number of spans added before it.
+    pub fn add_object(&mut self, size: [f32; 2], length: u32) {
         let text = "\u{FFFC}".repeat(length.max(1) as usize);
-        self.push(&text, key, SpanKind::Object { size });
+        self.push(&text, SpanKind::Object { size });
     }
 
-    fn push(&mut self, text: &str, key: u64, kind: SpanKind) {
+    fn push(&mut self, text: &str, kind: SpanKind) {
         let start = self.chars;
         self.chars += text.chars().count() as u32;
         self.text.push_str(text);
         self.spans.push(Span {
             chars: start..self.chars,
-            key,
             kind,
         });
         self.shaped = None;

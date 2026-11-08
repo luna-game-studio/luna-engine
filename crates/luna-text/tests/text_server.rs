@@ -21,14 +21,14 @@ fn buffer_invalidation() {
     p.add_text("T", TextStyle::new(font, 16.0));
     assert_eq!(p.shape(&db).glyphs.len(), 1, "invalid glyph count");
 
-    p.add_object(7, [20.0, 20.0], 1);
+    p.add_object([20.0, 20.0], 1);
     let shaped = p.shape(&db);
     assert_eq!(shaped.glyphs.len(), 2, "invalid glyph count");
     let object = &shaped.glyphs[1];
     assert!(object.flags.contains(GlyphFlags::EMBEDDED_OBJECT));
     assert_eq!(
-        (object.advance, object.font, object.cluster.clone()),
-        (20.0, None, 1..2)
+        (object.advance, object.font, object.cluster.clone(), object.span),
+        (20.0, None, 1..2, 1)
     );
 
     p.add_text("B", TextStyle::new(font, 16.0));
