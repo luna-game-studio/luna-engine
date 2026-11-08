@@ -10,7 +10,7 @@ use crate::schedule::{Guard, Need};
 use crate::symbol::Symbols;
 use crate::table::Table;
 use crate::{
-    ChannelDesc, ChannelId, Commands, Component, ComponentDesc, ComponentId, EcsError, Entity,
+    ChannelDesc, ChannelId, Commands, Component, ComponentDesc, ComponentFlags, ComponentId, EcsError, Entity,
     Event, EventCursor, Missed,
 };
 
@@ -486,8 +486,10 @@ impl World {
     }
 
     /// Spawns an entity from raw component bytes; each slice must be exactly the component's size.
+    /// Managed components are refused.
     pub fn spawn_raw(&mut self, parts: &[(ComponentId, &[u8])]) -> Result<Entity, EcsError> {
         self.check_raw(parts)?;
+        self.refuse_managed(parts)?;
         let ids: Vec<_> = parts.iter().map(|p| p.0).collect();
         let ptrs: Vec<_> = parts.iter().map(|p| p.1.as_ptr()).collect();
         Ok(self.one_tick(|w| {
@@ -556,8 +558,19 @@ impl World {
         done
     }
 
-    /// Inserts or overwrites components from raw bytes.
+    /// Inserts or overwrites components from raw bytes. Managed components are refused: only the
+    /// World's own edits (attach, detach, despawn) change them.
     pub fn insert_raw(
+        &mut self,
+        e: Entity,
+        parts: &[(ComponentId, &[u8])],
+    ) -> Result<bool, EcsError> {
+        self.refuse_managed(parts)?;
+        self.write_raw(e, parts)
+    }
+
+    /// `insert_raw` that also writes managed components, for restoring snapshots.
+    pub(crate) fn write_raw(
         &mut self,
         e: Entity,
         parts: &[(ComponentId, &[u8])],
@@ -567,6 +580,17 @@ impl World {
         let ptrs: Vec<_> = parts.iter().map(|p| p.1.as_ptr()).collect();
         // SAFETY: sizes checked above.
         Ok(unsafe { self.insert_ptrs(e, &ids, &ptrs) })
+    }
+
+    fn refuse_managed(&self, parts: &[(ComponentId, &[u8])]) -> Result<(), EcsError> {
+        for (id, _) in parts {
+            if let Some(d) = self.components.get(id.0 as usize)
+                && d.flags.contains(ComponentFlags::MANAGED)
+            {
+                return Err(EcsError::ManagedWrite(d.name.clone()));
+            }
+        }
+        Ok(())
     }
 
     fn check_raw(&self, parts: &[(ComponentId, &[u8])]) -> Result<(), EcsError> {
@@ -666,9 +690,14 @@ impl World {
         }
     }
 
-    /// Removes one component. Returns false if the entity is dead or lacks it.
+    /// Removes one component. Returns false if the entity is dead or lacks it, or the component
+    /// is managed (only the World's own edits remove it).
     pub fn remove_raw(&mut self, e: Entity, id: ComponentId) -> bool {
         self.check(Need::WriteComponent(id));
+        let managed = self.components.get(id.0 as usize);
+        if managed.is_some_and(|d| d.flags.contains(ComponentFlags::MANAGED)) {
+            return false;
+        }
         let Some(loc) = self.entities.location(e) else {
             return false;
         };

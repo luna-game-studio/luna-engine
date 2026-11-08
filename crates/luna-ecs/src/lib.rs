@@ -52,7 +52,7 @@ pub enum EcsError {
     DeadEntity(Entity),
     /// A hierarchy edit that would break the tree (a cycle, a `before` that is not a sibling).
     InvalidLink(String),
-    /// A query term writes a component only the World may change.
+    /// A query term or a raw write targets a component only the World may change.
     ManagedWrite(String),
     /// Bytes that are not a World snapshot this engine can read, or that contradict themselves.
     InvalidSnapshot(String),
@@ -95,7 +95,7 @@ impl std::fmt::Display for EcsError {
             EcsError::InvalidLink(m) => f.write_str(m),
             EcsError::ManagedWrite(n) => write!(
                 f,
-                "component `{n}` is managed by the World; a query cannot write it"
+                "component `{n}` is managed by the World; only its own edits change it"
             ),
             EcsError::InvalidSnapshot(m) => write!(f, "invalid World snapshot: {m}"),
             EcsError::OrderCycle(names) => write!(

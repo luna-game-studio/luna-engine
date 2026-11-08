@@ -799,6 +799,17 @@ impl<Q: QueryData> QueryState<Q> {
         });
     }
 
+    /// Whether `for_each_auto` runs on threads: there is more than one, and the matched tables
+    /// hold enough rows to gain from them.
+    pub fn wants_threads(&mut self, world: &mut World) -> bool {
+        if thread_count() <= 1 {
+            return false;
+        }
+        self.match_tables(world);
+        let tables = self.matched.iter();
+        tables.map(|&t| world.tables[t as usize].len()).sum::<usize>() >= PAR_MIN_ROWS
+    }
+
     /// Runs `par_for_each` when the matched tables hold enough rows to gain from threads, and
     /// `for_each` otherwise; both write and log the same rows in the same order.
     pub fn for_each_auto(
@@ -806,13 +817,7 @@ impl<Q: QueryData> QueryState<Q> {
         world: &mut World,
         f: impl for<'a> Fn(Q::Item<'a>) + Send + Sync,
     ) {
-        self.match_tables(world);
-        let rows: usize = self
-            .matched
-            .iter()
-            .map(|&t| world.tables[t as usize].len())
-            .sum();
-        if rows >= PAR_MIN_ROWS && thread_count() > 1 {
+        if self.wants_threads(world) {
             self.par_for_each(world, f);
         } else {
             self.for_each(world, f);
@@ -842,16 +847,8 @@ impl<Q: QueryData> QueryState<Q> {
         world: &mut World,
         f: impl for<'a> Fn(&mut Commands, Q::Item<'a>) + Send + Sync,
     ) {
-        if self.parallel && thread_count() > 1 {
-            self.match_tables(world);
-            let rows: usize = self
-                .matched
-                .iter()
-                .map(|&t| world.tables[t as usize].len())
-                .sum();
-            if rows >= PAR_MIN_ROWS {
-                return self.par_for_each_with_commands(world, f);
-            }
+        if self.parallel && self.wants_threads(world) {
+            return self.par_for_each_with_commands(world, f);
         }
         let mut cmds = world.commands();
         self.for_each(world, |item| f(&mut cmds, item));

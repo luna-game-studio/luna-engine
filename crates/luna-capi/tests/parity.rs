@@ -226,6 +226,113 @@ fn a_c_system_declaration_with_unknown_names_is_invalid() {
     assert!(last_error().contains("game::None"), "{}", last_error());
 }
 
+#[test]
+fn a_parallel_c_system_over_few_rows_runs_on_the_calling_thread() {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    use std::thread::{self, ThreadId};
+
+    unsafe extern "C" fn note_thread(
+        user: *mut c_void,
+        _: *const LunaChunk,
+        _: *mut LunaCommands,
+    ) -> LunaStatus {
+        let seen = unsafe { &*(user as *const Mutex<HashSet<ThreadId>>) };
+        seen.lock().unwrap().insert(thread::current().id());
+        LUNA_OK
+    }
+    let app = App::new();
+    let s = app.score();
+    for v in 0..10_000 {
+        app.spawn(s, v);
+    }
+    let seen: &'static Mutex<HashSet<ThreadId>> = Box::leak(Box::default());
+    app.begin("c.game");
+    let json = json!({"name": "count", "parallel": true,
+        "terms": [{"access": "write", "component": "game::Score"}]})
+    .to_string();
+    let mut id = 0;
+    let user = (seen as *const Mutex<HashSet<ThreadId>>).cast_mut().cast();
+    let status = unsafe {
+        luna_system_register(app.0, c(&json), json.len(), Some(note_thread), user, &mut id)
+    };
+    assert_eq!(status, LUNA_OK, "{}", last_error());
+    app.end();
+    app.update();
+    let seen = seen.lock().unwrap();
+    assert_eq!(*seen, HashSet::from([thread::current().id()]));
+}
+
+#[test]
+fn events_read2_hands_out_the_step_and_flags_of_each_event() {
+    let app = App::new();
+    let json = json!({"record": {"name": "game::Hit", "size": 4, "align": 4,
+        "fields": [{"name": "damage", "offset": 0, "kind": "u32"}]}, "capacity": 8, "payload_bytes": 64})
+    .to_string();
+    let mut ch = 0;
+    let status = unsafe { luna_events_register(app.0, c(&json), json.len(), &mut ch) };
+    assert_eq!(status, LUNA_OK, "{}", last_error());
+    let mut seq = 0;
+    let record = 7u32.to_ne_bytes();
+    let sent = unsafe { luna_events_send(app.0, ch, record.as_ptr(), 4, b"xy".as_ptr(), 2, &mut seq) };
+    assert_eq!(sent, LUNA_OK);
+    let (mut cursor, mut buf, mut count) = (0u64, LunaBuf::default(), 0usize);
+    let read = unsafe { luna_events_read2(app.0, ch, &mut cursor, &mut buf, &mut count) };
+    assert_eq!(read, LUNA_OK, "{}", last_error());
+    assert_eq!((count, cursor), (1, seq + 1));
+    let bytes = unsafe { std::slice::from_raw_parts(buf.ptr, buf.len) }.to_vec();
+    unsafe { luna_buf_free(&mut buf) };
+    assert_eq!(bytes.len(), 32 + 8);
+    let header = unsafe { (bytes.as_ptr() as *const LunaEventHeader2).read_unaligned() };
+    assert_eq!(
+        (header.seq, header.step, header.record_len, header.payload_len, header.flags),
+        (seq, 0, 4, 2, 0)
+    );
+    assert_eq!(&bytes[32..38], &[7, 0, 0, 0, b'x', b'y']);
+}
+
+fn add_module(app: &App, name: &str) -> LunaStatus {
+    unsafe { luna_app_add_module(app.0, c(name), name.len()) }
+}
+
+fn begin_manifest(app: &App, manifest: Value) -> LunaStatus {
+    let json = manifest.to_string();
+    unsafe { luna_module_begin_manifest(app.0, c(&json), json.len()) }
+}
+
+#[test]
+fn modules_linked_into_the_library_are_added_by_name() {
+    let app = App::new();
+    assert_eq!(add_module(&app, "luna.nope"), LUNA_ERR_NOT_FOUND);
+    assert!(last_error().contains("luna.logic"), "{}", last_error());
+    assert_eq!(add_module(&app, "luna.logic"), LUNA_OK, "{}", last_error());
+    assert_eq!(app.module("luna.logic")["state"], json!("enabled"));
+    let name = "luna.logic";
+    assert_eq!(unsafe { luna_module_disable(app.0, c(name), name.len()) }, LUNA_OK);
+    assert_eq!(add_module(&app, "luna.logic"), LUNA_OK, "{}", last_error());
+    assert_eq!(app.module("luna.logic")["state"], json!("enabled"));
+}
+
+#[test]
+fn a_c_module_begins_with_a_manifest_that_is_resolved_like_any_other() {
+    let app = App::new();
+    let manifest = json!({"name": "c.combat", "version": "0.3.1",
+        "requires": [{"name": "luna.logic", "version": "*"}]});
+    assert_eq!(begin_manifest(&app, manifest.clone()), LUNA_ERR_FAILED);
+    assert!(last_error().contains("luna.logic"), "{}", last_error());
+    assert_eq!(
+        begin_manifest(&app, json!({"name": "c.x", "version": "1.0.0", "colour": 1})),
+        LUNA_ERR_INVALID
+    );
+    assert_eq!(add_module(&app, "luna.logic"), LUNA_OK);
+    assert_eq!(begin_manifest(&app, manifest), LUNA_OK, "{}", last_error());
+    app.end();
+    let listed = app.module("c.combat");
+    assert_eq!(listed["state"], json!("enabled"));
+    assert_eq!(listed["version"], json!("0.3.1"));
+    assert_eq!(listed["requires"][0]["name"], json!("luna.logic"));
+}
+
 impl App {
     fn id(&self, name: &str) -> u32 {
         let mut id = u32::MAX;

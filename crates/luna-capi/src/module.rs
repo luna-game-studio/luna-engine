@@ -151,6 +151,8 @@ fn register(
                 if faulted.load(Ordering::Acquire) {
                     return;
                 }
+                // Below the row threshold of `for_each_auto` the pool costs more than it saves.
+                let parallel = parallel && q.wants_threads(w);
                 if run_chunks(w, q, cb, user, parallel, declared.as_deref()) != LUNA_OK {
                     faulted.store(true, Ordering::Release);
                 }
@@ -336,6 +338,29 @@ pub unsafe extern "C" fn luna_module_begin(
     guard(|| {
         let name = text(name, name_len, "name")?;
         begin(self::app(app)?, ModuleManifest::new(name, "0.0.0"))
+    })
+}
+
+/// Opens the C module the manifest JSON describes, creating and enabling it if it does not
+/// exist: the manifest has the shape of a hot module's `<stem>.toml` sidecar (`name`,
+/// `version`, `requires`, `provides`, `uses`, `contract`, `grants`, ...; unknown keys are
+/// invalid) and is resolved like any other module's, so a missing required module fails. A
+/// module created earlier is reopened and keeps its first manifest. Otherwise as
+/// `luna_module_begin`.
+///
+/// # Safety
+/// `app` must be a live App; `manifest` must point to `manifest_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_module_begin_manifest(
+    app: *mut LunaApp,
+    manifest: *const c_char,
+    manifest_len: usize,
+) -> LunaStatus {
+    guard(|| {
+        let json = json_arg(manifest, manifest_len, "manifest")?;
+        let manifest = serde_json::from_value(json)
+            .or_else(|e| err(LUNA_ERR_INVALID, format!("`manifest` is not a manifest: {e}")))?;
+        begin(self::app(app)?, manifest)
     })
 }
 

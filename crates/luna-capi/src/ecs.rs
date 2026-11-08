@@ -26,6 +26,8 @@ pub const LUNA_STAGE_UPDATE: u32 = 3;
 pub const LUNA_STAGE_POST_UPDATE: u32 = 4;
 pub const LUNA_STAGE_RENDER: u32 = 5;
 pub const LUNA_STAGE_LAST: u32 = 6;
+/// One run per fixed step, between `LUNA_STAGE_PRE_UPDATE` and `LUNA_STAGE_UPDATE`.
+pub const LUNA_STAGE_FIXED: u32 = 7;
 
 /// One query term: `access` is a `LUNA_ACCESS_*` constant; `component` is ignored for entities.
 #[repr(C)]
@@ -104,7 +106,7 @@ pub struct LunaQuery {
 }
 
 /// Processes one chunk. A non-zero status stops further serial callbacks and is returned by the
-/// query call (system statuses are dropped). Parallel callbacks run on worker threads.
+/// query call; a system's faults its module. Parallel callbacks run on worker threads.
 pub type LunaChunkFn = Option<
     unsafe extern "C" fn(
         user_data: *mut c_void,
@@ -646,9 +648,12 @@ pub unsafe extern "C" fn luna_query_par_for_each_chunk(
     guard(|| for_each(app, query, callback, user_data, true))
 }
 
-/// Adds a system to the open C module: each update it runs `callback` over the chunks `desc`
-/// matches (on worker threads if `parallel`), then applies the recorded commands. `stage` is a
-/// `LUNA_STAGE_*` constant. Writes an id for `luna_system_remove` to `out_id`.
+/// Deprecated: use `luna_system_register`, which declares what the system touches.
+///
+/// Adds an exclusive system to the open C module: each update it runs `callback` over the
+/// chunks `desc` matches (on worker threads if `parallel` and there are enough rows), then
+/// applies the recorded commands. `stage` is a `LUNA_STAGE_*` constant. A non-zero callback
+/// status faults the module. Writes an id for `luna_system_remove` to `out_id`.
 ///
 /// # Safety
 /// `app` must be a live App; `name` must point to `name_len` bytes; `desc` must be valid;
@@ -675,6 +680,7 @@ pub unsafe extern "C" fn luna_system_add(
             LUNA_STAGE_POST_UPDATE => Stage::PostUpdate,
             LUNA_STAGE_RENDER => Stage::Render,
             LUNA_STAGE_LAST => Stage::Last,
+            LUNA_STAGE_FIXED => Stage::Fixed,
             s => return err(LUNA_ERR_INVALID, format!("unknown stage {s}")),
         };
         let desc = query_desc(desc)?;

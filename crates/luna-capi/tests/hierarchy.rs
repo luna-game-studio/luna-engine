@@ -74,7 +74,7 @@ fn c_attaches_detaches_and_despawns_subtrees() {
 }
 
 #[test]
-fn a_c_query_writing_the_hierarchy_is_a_conflict() {
+fn a_c_query_writing_the_hierarchy_is_denied() {
     let app = App::new();
     let terms = [LunaTerm {
         access: LUNA_ACCESS_WRITE,
@@ -93,6 +93,6 @@ fn a_c_query_writing_the_hierarchy_is_a_conflict() {
     let mut q = ptr::null_mut();
     assert_eq!(
         unsafe { luna_query_create(app.0, &desc, &mut q) },
-        LUNA_ERR_CONFLICT
+        LUNA_ERR_DENIED
     );
 }

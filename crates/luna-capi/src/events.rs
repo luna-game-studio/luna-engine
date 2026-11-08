@@ -3,7 +3,7 @@
 use std::ffi::c_char;
 
 use luna_app::reflect;
-use luna_ecs::{ChannelDesc, ChannelId, EventCursor, World};
+use luna_ecs::{ChannelDesc, ChannelId, Event, EventCursor, World};
 
 use crate::*;
 
@@ -16,6 +16,23 @@ pub struct LunaEventHeader {
     pub record_len: u32,
     pub payload_len: u32,
 }
+
+/// Precedes each event in the buffer `luna_events_read2` fills: `step` is the fixed step it was
+/// sent in, `flags` bit 0 (`LUNA_EVENT_RESIMULATING`) marks an event sent while resimulating;
+/// the record and payload follow, then zeros up to the next multiple of 8 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct LunaEventHeader2 {
+    pub seq: u64,
+    pub step: u64,
+    pub record_len: u32,
+    pub payload_len: u32,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+/// `LunaEventHeader2::flags`: the event was sent while a past step was simulated again.
+pub const LUNA_EVENT_RESIMULATING: u32 = 1;
 
 fn channel(world: &World, id: u32) -> Res<&ChannelDesc> {
     world.channel_desc(ChannelId(id)).map_or_else(
@@ -137,26 +154,57 @@ pub unsafe extern "C" fn luna_events_read(
     out_count: *mut usize,
 ) -> LunaStatus {
     guard(|| {
-        let world = &self::app(app)?.world;
-        self::channel(world, channel)?;
-        let since = non_null(cursor, "cursor")?;
-        non_null(out_count, "out_count")?;
-        let mut c = EventCursor {
-            channel: ChannelId(channel),
-            next: *since,
-        };
-        let events = match world.read_events(&mut c) {
-            Ok(events) => events,
-            Err(_) => world
-                .read_events(&mut c)
-                .expect("cursor is at the oldest event"),
-        };
-        let count = events.len();
-        put_buf(
-            out,
-            luna_abi::pack_events(events.map(|e| (e.seq, e.record, e.payload))),
-        )?;
-        *since = c.next;
-        put(out_count, count, "out_count")
+        read(app, channel, cursor, out, out_count, |events| {
+            luna_abi::pack_events(events.map(|e| (e.seq, e.record, e.payload)))
+        })
     })
+}
+
+/// As `luna_events_read`, with a `LunaEventHeader2` before each event, which also carries the
+/// fixed step it was sent in and whether it was sent while resimulating.
+///
+/// # Safety
+/// `app` must be a live App; `cursor`, `out` and `out_count` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_events_read2(
+    app: *mut LunaApp,
+    channel: u32,
+    cursor: *mut u64,
+    out: *mut LunaBuf,
+    out_count: *mut usize,
+) -> LunaStatus {
+    guard(|| {
+        read(app, channel, cursor, out, out_count, |events| {
+            let events = events.map(|e| (e.seq, e.step, e.resimulating, e.record, e.payload));
+            luna_abi::pack_read_events(events)
+        })
+    })
+}
+
+fn read<'w>(
+    app: *mut LunaApp,
+    channel: u32,
+    cursor: *mut u64,
+    out: *mut LunaBuf,
+    out_count: *mut usize,
+    pack: impl FnOnce(&mut dyn ExactSizeIterator<Item = Event<'w>>) -> Vec<u8>,
+) -> Res {
+    let world = &self::app(app)?.world;
+    self::channel(world, channel)?;
+    let since = non_null(cursor, "cursor")?;
+    non_null(out_count, "out_count")?;
+    let mut c = EventCursor {
+        channel: ChannelId(channel),
+        next: *since,
+    };
+    let mut events = match world.read_events(&mut c) {
+        Ok(events) => events,
+        Err(_) => world
+            .read_events(&mut c)
+            .expect("cursor is at the oldest event"),
+    };
+    let count = events.len();
+    put_buf(out, pack(&mut events))?;
+    *since = c.next;
+    put(out_count, count, "out_count")
 }

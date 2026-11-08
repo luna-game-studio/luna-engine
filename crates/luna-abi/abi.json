@@ -1182,7 +1182,8 @@
           "type": "uint64_t*"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_system_register"
     },
     {
       "name": "luna_system_remove",
@@ -1456,7 +1457,8 @@
           "type": "size_t*"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_events_read2"
     },
     {
       "name": "luna_module_list",
@@ -2739,7 +2741,8 @@
           "type": "LunaBuf*"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_clipboard_get"
     },
     {
       "name": "luna_clipboard_set",
@@ -2766,7 +2769,8 @@
           "type": "size_t"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_clipboard_set"
     },
     {
       "name": "luna_cursor_set_shape",
@@ -2785,7 +2789,8 @@
           "type": "uint32_t"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_cursor_set_shape"
     },
     {
       "name": "luna_cursor_set_image",
@@ -2820,7 +2825,8 @@
           "type": "uint32_t"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_cursor_set_image"
     },
     {
       "name": "luna_cursor_set_shape_image",
@@ -2859,7 +2865,8 @@
           "type": "uint32_t"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_cursor_set_shape_image"
     },
     {
       "name": "luna_clipboard_get_image",
@@ -2886,7 +2893,8 @@
           "type": "uint32_t*"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_clipboard_get_image"
     },
     {
       "name": "luna_clipboard_set_image",
@@ -2913,7 +2921,8 @@
           "type": "uint32_t"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_clipboard_set_image"
     },
     {
       "name": "luna_open_uri",
@@ -2936,7 +2945,8 @@
           "type": "size_t"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_open_uri"
     },
     {
       "name": "luna_dropped_file_read",
@@ -2963,7 +2973,8 @@
           "type": "LunaBuf*"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_dropped_file_read"
     },
     {
       "name": "luna_ime_set_surrounding",
@@ -2994,7 +3005,8 @@
           "type": "size_t"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_ime_set_surrounding"
     },
     {
       "name": "luna_ime_enable",
@@ -3017,7 +3029,8 @@
           "type": "const LunaRect*"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_ime_enable"
     },
     {
       "name": "luna_ime_update",
@@ -3036,7 +3049,8 @@
           "type": "const LunaRect*"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_ime_update"
     },
     {
       "name": "luna_ime_disable",
@@ -3051,7 +3065,8 @@
           "type": "LunaApp*"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_ime_disable"
     },
     {
       "name": "luna_virtual_keyboard_show",
@@ -3070,7 +3085,8 @@
           "type": "uint32_t"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_virtual_keyboard_show"
     },
     {
       "name": "luna_virtual_keyboard_hide",
@@ -3085,7 +3101,8 @@
           "type": "LunaApp*"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_virtual_keyboard_hide"
     },
     {
       "name": "luna_input_simulate",
@@ -3108,7 +3125,8 @@
           "type": "size_t"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_input_simulate"
     },
     {
       "name": "luna_actions_set",
@@ -3131,7 +3149,8 @@
           "type": "size_t"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_actions_set"
     },
     {
       "name": "luna_action_state",
@@ -3158,7 +3177,8 @@
           "type": "LunaActionState*"
         }
       ],
-      "result": "LunaStatus"
+      "result": "LunaStatus",
+      "deprecated": "use luna_platform_action_state"
     },
     {
       "name": "luna_ui_add_module",
@@ -3896,6 +3916,560 @@
         {
           "name": "port",
           "type": "uint16_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_clipboard_get",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "primary",
+          "type": "uint32_t"
+        },
+        {
+          "name": "out",
+          "type": "LunaBuf*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_clipboard_set",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "primary",
+          "type": "uint32_t"
+        },
+        {
+          "name": "text",
+          "type": "const char*"
+        },
+        {
+          "name": "len",
+          "type": "size_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_cursor_set_shape",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "shape",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_cursor_set_image",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "rgba",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "width",
+          "type": "uint32_t"
+        },
+        {
+          "name": "height",
+          "type": "uint32_t"
+        },
+        {
+          "name": "hotspot_x",
+          "type": "uint32_t"
+        },
+        {
+          "name": "hotspot_y",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_cursor_set_shape_image",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "shape",
+          "type": "uint32_t"
+        },
+        {
+          "name": "rgba",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "width",
+          "type": "uint32_t"
+        },
+        {
+          "name": "height",
+          "type": "uint32_t"
+        },
+        {
+          "name": "hotspot_x",
+          "type": "uint32_t"
+        },
+        {
+          "name": "hotspot_y",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_clipboard_get_image",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "out",
+          "type": "LunaBuf*"
+        },
+        {
+          "name": "width",
+          "type": "uint32_t*"
+        },
+        {
+          "name": "height",
+          "type": "uint32_t*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_clipboard_set_image",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "rgba",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "width",
+          "type": "uint32_t"
+        },
+        {
+          "name": "height",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_open_uri",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "uri",
+          "type": "const char*"
+        },
+        {
+          "name": "len",
+          "type": "size_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_dropped_file_read",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "path",
+          "type": "const char*"
+        },
+        {
+          "name": "len",
+          "type": "size_t"
+        },
+        {
+          "name": "out",
+          "type": "LunaBuf*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_ime_set_surrounding",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "text",
+          "type": "const char*"
+        },
+        {
+          "name": "len",
+          "type": "size_t"
+        },
+        {
+          "name": "cursor",
+          "type": "size_t"
+        },
+        {
+          "name": "anchor",
+          "type": "size_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_ime_enable",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "purpose",
+          "type": "uint32_t"
+        },
+        {
+          "name": "area",
+          "type": "const LunaRect*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_ime_update",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "area",
+          "type": "const LunaRect*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_ime_disable",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_virtual_keyboard_show",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "purpose",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_virtual_keyboard_hide",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_input_simulate",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "json",
+          "type": "const char*"
+        },
+        {
+          "name": "len",
+          "type": "size_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_actions_set",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "json",
+          "type": "const char*"
+        },
+        {
+          "name": "len",
+          "type": "size_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_platform_action_state",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "name",
+          "type": "const char*"
+        },
+        {
+          "name": "len",
+          "type": "size_t"
+        },
+        {
+          "name": "out",
+          "type": "LunaActionState*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_system_register",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "desc",
+          "type": "const char*"
+        },
+        {
+          "name": "desc_len",
+          "type": "size_t"
+        },
+        {
+          "name": "callback",
+          "type": "LunaChunkFn"
+        },
+        {
+          "name": "user_data",
+          "type": "void*"
+        },
+        {
+          "name": "out_id",
+          "type": "uint64_t*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_events_read2",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "channel",
+          "type": "uint32_t"
+        },
+        {
+          "name": "cursor",
+          "type": "uint64_t*"
+        },
+        {
+          "name": "out",
+          "type": "LunaBuf*"
+        },
+        {
+          "name": "out_count",
+          "type": "size_t*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_module_begin_manifest",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "manifest",
+          "type": "const char*"
+        },
+        {
+          "name": "manifest_len",
+          "type": "size_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_app_add_module",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "name",
+          "type": "const char*"
+        },
+        {
+          "name": "name_len",
+          "type": "size_t"
         }
       ],
       "result": "LunaStatus"
