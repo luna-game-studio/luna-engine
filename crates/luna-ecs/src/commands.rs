@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::entity::Allocator;
-use crate::{Bundle, Component, Entity, World};
+use crate::{BlobId, Bundle, Component, Entity, World};
 
 type Op = Box<dyn FnOnce(&mut World) + Send>;
 
@@ -53,6 +53,13 @@ impl Commands {
     pub fn remove<T: Component>(&mut self, e: Entity) {
         self.push(move |w| {
             w.remove::<T>(e);
+        });
+    }
+
+    pub fn set_blob(&mut self, e: Entity, id: BlobId, bytes: impl Into<Box<[u8]>>) {
+        let bytes = bytes.into();
+        self.push(move |w| {
+            w.set_blob(e, id, bytes);
         });
     }
 

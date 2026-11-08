@@ -14,7 +14,7 @@ pub use component::{Component, ComponentDesc, ComponentId, FieldDesc, FieldType,
 pub use entity::Entity;
 pub use query::{Access, QueryData, QueryDesc, QueryState, RawChunk};
 pub use schedule::{Schedule, Stage, SystemId};
-pub use world::{Bundle, ChangeCursor, World};
+pub use world::{BlobId, Bundle, ChangeCursor, World};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EcsError {

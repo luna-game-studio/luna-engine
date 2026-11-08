@@ -16,7 +16,17 @@ pub struct World {
     change_tick: u32,
     /// Per component id: the log of entities that changed it, while someone tracks it.
     change_logs: Vec<Option<ChangeLog>>,
+    blob_names: Vec<String>,
+    blob_by_name: HashMap<String, BlobId>,
+    /// The blobs each entity holds; entities without blobs have no entry.
+    blobs: HashMap<Entity, Vec<(BlobId, Box<[u8]>)>>,
+    /// Per blob id: the log of entities that changed it, while someone tracks it.
+    blob_logs: Vec<Option<ChangeLog>>,
 }
+
+/// Index of a registered blob name in one World.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BlobId(pub u32);
 
 /// Entities whose component was inserted, written or removed, oldest first.
 struct ChangeLog {
@@ -30,11 +40,54 @@ struct ChangeLog {
 /// Smallest log length that triggers a trim.
 const MIN_LOG_LIMIT: usize = 4096;
 
-/// Where a reader stopped in one component's change log; see [`World::track_changes`].
+/// Where a reader stopped in one component's or blob's change log; see
+/// [`World::track_changes`] and [`World::track_blob_changes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChangeCursor {
-    component: ComponentId,
+    log: LogKey,
     next: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LogKey {
+    Component(ComponentId),
+    Blob(BlobId),
+}
+
+impl ChangeLog {
+    fn new() -> Self {
+        ChangeLog {
+            start: 0,
+            entities: Vec::new(),
+            limit: MIN_LOG_LIMIT,
+        }
+    }
+
+    fn end(&self) -> u64 {
+        self.start + self.entities.len() as u64
+    }
+
+    /// Appends `e`, dropping the older half of the log once it outgrows its limit.
+    fn push(&mut self, e: Entity, entity_count: impl FnOnce() -> usize) {
+        self.entities.push(e);
+        if self.entities.len() <= self.limit {
+            return;
+        }
+        self.limit = MIN_LOG_LIMIT.max(4 * entity_count());
+        if self.entities.len() > self.limit {
+            let dropped = self.entities.len() - self.limit / 2;
+            self.entities.drain(..dropped);
+            self.start += dropped as u64;
+        }
+    }
+}
+
+/// Tracks `i` in `logs` (keeping an existing log) and returns the log's end.
+fn track(logs: &mut Vec<Option<ChangeLog>>, i: usize) -> u64 {
+    if logs.len() <= i {
+        logs.resize_with(i + 1, || None);
+    }
+    logs[i].get_or_insert_with(ChangeLog::new).end()
 }
 
 impl Default for World {
@@ -83,6 +136,10 @@ impl World {
             resources: HashMap::new(),
             change_tick: 0,
             change_logs: Vec::new(),
+            blob_names: Vec::new(),
+            blob_by_name: HashMap::new(),
+            blobs: HashMap::new(),
+            blob_logs: Vec::new(),
         };
         w.table_for(&[]); // table 0 holds entities without components
         w
@@ -240,6 +297,11 @@ impl World {
         if !self.change_logs.is_empty() {
             for id in self.tables[loc.table as usize].ids.clone() {
                 self.log_change(id, e);
+            }
+        }
+        if let Some(blobs) = self.blobs.remove(&e) {
+            for (id, _) in blobs {
+                self.log_blob_change(id, e);
             }
         }
         self.remove_row(loc);
@@ -441,54 +503,50 @@ impl World {
     /// query with write access) or removed, including by despawning; tracking a component again
     /// keeps its log. Returns a cursor at the log's end for [`World::read_changes`].
     pub fn track_changes(&mut self, id: ComponentId) -> ChangeCursor {
-        let i = id.0 as usize;
-        if self.change_logs.len() <= i {
-            self.change_logs.resize_with(i + 1, || None);
-        }
-        let log = self.change_logs[i].get_or_insert_with(|| ChangeLog {
-            start: 0,
-            entities: Vec::new(),
-            limit: MIN_LOG_LIMIT,
-        });
         ChangeCursor {
-            component: id,
-            next: log.start + log.entities.len() as u64,
+            log: LogKey::Component(id),
+            next: track(&mut self.change_logs, id.0 as usize),
         }
     }
 
-    /// The entities logged for the cursor's component since the cursor, oldest first (an entity
-    /// may repeat; look each one up to see what it holds now), and moves the cursor to the end.
-    /// `None` when the log dropped entries the cursor had not read: the reader missed changes and
-    /// must look at every entity again. A log keeps at least four entries per live entity.
+    /// Like [`World::track_changes`] for the entities whose `id` blob is set or that are
+    /// despawned while holding it.
+    pub fn track_blob_changes(&mut self, id: BlobId) -> ChangeCursor {
+        ChangeCursor {
+            log: LogKey::Blob(id),
+            next: track(&mut self.blob_logs, id.0 as usize),
+        }
+    }
+
+    /// The entities logged for the cursor's component or blob since the cursor, oldest first (an
+    /// entity may repeat; look each one up to see what it holds now), and moves the cursor to the
+    /// end. `None` when the log dropped entries the cursor had not read: the reader missed changes
+    /// and must look at every entity again. A log keeps at least four entries per live entity.
     pub fn read_changes(&self, cursor: &mut ChangeCursor) -> Option<&[Entity]> {
-        let log = self
-            .change_logs
-            .get(cursor.component.0 as usize)?
-            .as_ref()?;
-        let end = log.start + log.entities.len() as u64;
+        let log = match cursor.log {
+            LogKey::Component(id) => self.change_logs.get(id.0 as usize),
+            LogKey::Blob(id) => self.blob_logs.get(id.0 as usize),
+        }?
+        .as_ref()?;
+        let end = log.end();
         let skipped = cursor.next < log.start;
         let from = (cursor.next.max(log.start) - log.start) as usize;
         cursor.next = end;
         (!skipped).then(|| &log.entities[from.min(log.entities.len())..])
     }
 
-    /// Appends `e` to the change log of `id` if it is tracked, dropping the older half of the
-    /// log once it outgrows its limit.
+    /// Appends `e` to the change log of `id` if it is tracked.
     pub(crate) fn log_change(&mut self, id: ComponentId, e: Entity) {
-        let Some(Some(log)) = self.change_logs.get_mut(id.0 as usize) else {
-            return;
-        };
-        log.entities.push(e);
-        if log.entities.len() <= log.limit {
-            return;
+        if let Some(Some(log)) = self.change_logs.get_mut(id.0 as usize) {
+            let tables = &self.tables;
+            log.push(e, || tables.iter().map(Table::len).sum());
         }
-        let limit = MIN_LOG_LIMIT.max(4 * self.entity_count());
-        let log = self.change_logs[id.0 as usize].as_mut().unwrap();
-        log.limit = limit;
-        if log.entities.len() > limit {
-            let dropped = log.entities.len() - limit / 2;
-            log.entities.drain(..dropped);
-            log.start += dropped as u64;
+    }
+
+    fn log_blob_change(&mut self, id: BlobId, e: Entity) {
+        if let Some(Some(log)) = self.blob_logs.get_mut(id.0 as usize) {
+            let tables = &self.tables;
+            log.push(e, || tables.iter().map(Table::len).sum());
         }
     }
 
@@ -512,6 +570,70 @@ impl World {
                 self.log_change(id, e);
             }
         }
+    }
+
+    // ---- blobs ----
+
+    /// Registers a blob name; the same name returns the existing id.
+    pub fn register_blob(&mut self, name: &str) -> BlobId {
+        if let Some(&id) = self.blob_by_name.get(name) {
+            return id;
+        }
+        let id = BlobId(self.blob_names.len() as u32);
+        self.blob_names.push(name.to_string());
+        self.blob_by_name.insert(name.to_string(), id);
+        id
+    }
+
+    pub fn blob_id(&self, name: &str) -> Option<BlobId> {
+        self.blob_by_name.get(name).copied()
+    }
+
+    pub fn blob_name(&self, id: BlobId) -> Option<&str> {
+        self.blob_names.get(id.0 as usize).map(String::as_str)
+    }
+
+    /// Registered blob names by id.
+    pub fn blob_names(&self) -> impl Iterator<Item = (BlobId, &str)> {
+        self.blob_names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (BlobId(i as u32), n.as_str()))
+    }
+
+    pub fn blob(&self, e: Entity, id: BlobId) -> Option<&[u8]> {
+        let (_, bytes) = self.blobs.get(&e)?.iter().find(|(b, _)| *b == id)?;
+        Some(bytes)
+    }
+
+    /// Every blob `e` holds, in no particular order.
+    pub fn blobs_of(&self, e: Entity) -> impl Iterator<Item = (BlobId, &[u8])> {
+        self.blobs
+            .get(&e)
+            .into_iter()
+            .flatten()
+            .map(|(id, b)| (*id, &b[..]))
+    }
+
+    /// Gives `e` the bytes of blob `id`, replacing what it held, and logs the change. Returns
+    /// false if the entity is dead or the id is not registered. Never moves the entity.
+    pub fn set_blob(&mut self, e: Entity, id: BlobId, bytes: impl Into<Box<[u8]>>) -> bool {
+        if !self.contains(e) || id.0 as usize >= self.blob_names.len() {
+            return false;
+        }
+        let held = self.blobs.entry(e).or_default();
+        let bytes = bytes.into();
+        match held.iter_mut().find(|(b, _)| *b == id) {
+            Some(slot) => slot.1 = bytes,
+            None => held.push((id, bytes)),
+        }
+        self.log_blob_change(id, e);
+        true
+    }
+
+    /// Total bytes held in blobs.
+    pub fn blob_bytes(&self) -> usize {
+        self.blobs.values().flatten().map(|(_, b)| b.len()).sum()
     }
 
     // ---- resources ----
