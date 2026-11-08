@@ -340,7 +340,6 @@ pub fn create_soft_body(world: &mut World, args: &Value) -> Result<Entity, Strin
         .body_mut(id)
         .unwrap()
         .set_user_data(e.to_bits());
-    physics.entities.insert(id, e);
     physics.objects.soft_bodies.insert(
         e,
         SoftObject {
@@ -370,7 +369,8 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
 
 /// Soft bodies are not in the rigid active list, so their entities' poses are written here.
 pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
-    for &e in physics.objects.soft_bodies.keys() {
+    let entities: Vec<Entity> = physics.objects.soft_bodies.keys().copied().collect();
+    for e in entities {
         physics.write_back(world, e);
     }
 }

@@ -635,7 +635,7 @@ pub fn vehicle_info(world: &World, entity: Entity) -> Result<Value, String> {
             json!({
                 "position": p.position,
                 "contact": p.contact,
-                "contact_entity": physics.entities.get(&w.contact_body_id()).map_or(0, |e| e.to_bits()),
+                "contact_entity": physics.entity(w.contact_body_id()).map_or(0, |e| e.to_bits()),
                 "angular_velocity": w.angular_velocity(),
                 "suspension_length": w.suspension_length(),
             })
