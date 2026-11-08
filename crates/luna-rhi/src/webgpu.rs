@@ -260,7 +260,7 @@ impl WgpuBackend {
                         }),
                         None => None,
                     };
-                    let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: None,
                         color_attachments: &color,
                         depth_stencil_attachment: depth,
@@ -268,6 +268,8 @@ impl WgpuBackend {
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
+                    // WebGPU rejects constant-blended draws until the constant is set.
+                    pass.set_blend_constant(wgpu::Color::TRANSPARENT);
                     render = Some(pass.forget_lifetime());
                 }
                 Command::EndRenderPass => render = None,
@@ -328,6 +330,14 @@ impl WgpuBackend {
                         IndexFormat::U32 => wgpu::IndexFormat::Uint32,
                     };
                     open(&mut render)?.set_index_buffer(buf(*buffer)?.slice(offset..), format)
+                }
+                &Command::SetBlendConstant([r, g, b, a]) => {
+                    open(&mut render)?.set_blend_constant(wgpu::Color {
+                        r: r as f64,
+                        g: g as f64,
+                        b: b as f64,
+                        a: a as f64,
+                    })
                 }
                 &Command::Draw {
                     vertex_count,
@@ -407,6 +417,11 @@ impl WgpuBackend {
                         buffer: buf(dst)?,
                         layout: texel_layout(dst_offset, bytes_per_row, &src),
                     },
+                    extent(src.size),
+                ),
+                &Command::CopyTextureToTexture { src, dst } => enc.copy_texture_to_texture(
+                    self.texel_copy(&src)?,
+                    self.texel_copy(&dst)?,
                     extent(src.size),
                 ),
                 &Command::ClearBuffer {
@@ -741,21 +756,27 @@ fn binding_type(kind: BindingKind) -> wgpu::BindingType {
 }
 
 fn blend(mode: BlendMode) -> Option<wgpu::BlendState> {
+    use wgpu::{BlendFactor as F, BlendOperation as Op};
+    let component = |src_factor, dst_factor, operation| wgpu::BlendComponent {
+        src_factor,
+        dst_factor,
+        operation,
+    };
+    let both = |c| Some(wgpu::BlendState { color: c, alpha: c });
     match mode {
         BlendMode::Replace => None,
         BlendMode::Alpha => Some(wgpu::BlendState::ALPHA_BLENDING),
         BlendMode::PremultipliedAlpha => Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-        BlendMode::Additive => {
-            let add = wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::One,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            };
-            Some(wgpu::BlendState {
-                color: add,
-                alpha: add,
-            })
-        }
+        BlendMode::Additive => both(component(F::One, F::One, Op::Add)),
+        BlendMode::Subtract => both(component(F::One, F::One, Op::ReverseSubtract)),
+        BlendMode::Multiply => Some(wgpu::BlendState {
+            color: component(F::Dst, F::Zero, Op::Add),
+            alpha: component(F::DstAlpha, F::Zero, Op::Add),
+        }),
+        BlendMode::Constant => Some(wgpu::BlendState {
+            color: component(F::Constant, F::OneMinusSrc, Op::Add),
+            alpha: component(F::One, F::OneMinusSrcAlpha, Op::Add),
+        }),
     }
 }
 

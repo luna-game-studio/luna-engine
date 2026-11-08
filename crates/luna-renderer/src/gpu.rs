@@ -34,7 +34,9 @@ const VS: ShaderStages = ShaderStages::VERTEX;
 const FS: ShaderStages = ShaderStages::FRAGMENT;
 /// The state imported buffers rest in between frames.
 const REST: ResourceState = ResourceState::ShaderRead(ALL_STAGES);
-pub(crate) const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+/// The frame output holds sRGB-encoded values (tonemap encodes in its shader), so passes over it
+/// blend in encoded space.
+pub(crate) const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 /// Edge of each layer of the portable path's material texture array; textures are resized to it.
 const LAYER_SIZE: u32 = 1024;
 

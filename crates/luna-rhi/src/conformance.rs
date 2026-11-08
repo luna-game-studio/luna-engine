@@ -55,6 +55,22 @@ pub const ALL: &[(&str, Check)] = &[
         "update_bind_group_changes_the_next_submit",
         update_bind_group_changes_the_next_submit,
     ),
+    (
+        "subtract_blend_takes_the_source_from_the_target",
+        subtract_blend_takes_the_source_from_the_target,
+    ),
+    (
+        "multiply_blend_scales_the_target_by_the_source",
+        multiply_blend_scales_the_target_by_the_source,
+    ),
+    (
+        "constant_blend_weighs_the_source_by_the_blend_constant",
+        constant_blend_weighs_the_source_by_the_blend_constant,
+    ),
+    (
+        "copy_texture_to_texture_copies_a_region_into_an_array_layer",
+        copy_texture_to_texture_copies_a_region_into_an_array_layer,
+    ),
 ];
 
 fn bytes(words: &[u32]) -> Vec<u8> {
@@ -1321,4 +1337,208 @@ pub fn binding_array_samples_textures_non_uniformly(device: &mut Device) {
         .map(|&s| u32::from_le_bytes(colors[s as usize]))
         .collect();
     assert_eq!(run_into(device, pipeline, group, out, 8), expected);
+}
+
+/// A pipeline drawing one triangle over the whole target in the constant colour `src`, blended
+/// into an Rgba8 target with `blend`.
+fn fill_pipeline(device: &mut Device, blend: BlendMode, src: [f32; 4]) -> RenderPipelineHandle {
+    let [r, g, b, a] = src;
+    let shader = device
+        .create_shader(&format!(
+            "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{
+                 return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+             }}
+             @fragment fn fs() -> @location(0) vec4f {{ return vec4f({r:?}, {g:?}, {b:?}, {a:?}); }}"
+        ))
+        .unwrap();
+    let layout = device.create_pipeline_layout(&[]).unwrap();
+    device
+        .create_render_pipeline(&RenderPipelineDesc {
+            layout,
+            vertex: ShaderEntry::new(shader, "vs"),
+            vertex_buffers: vec![],
+            fragment: Some(ShaderEntry::new(shader, "fs")),
+            color_targets: vec![ColorTarget {
+                format: TextureFormat::Rgba8Unorm,
+                blend,
+            }],
+            primitive: PrimitiveState::default(),
+            depth: None,
+        })
+        .unwrap()
+}
+
+/// Appends a render pass that clears `view` to `DST` and draws `pipeline` over it, after setting
+/// the blend constant when one is given.
+fn fill_pass(
+    list: &mut CommandList,
+    view: TextureViewHandle,
+    pipeline: RenderPipelineHandle,
+    constant: Option<[f32; 4]>,
+) {
+    list.push(Command::BeginRenderPass(RenderPassDesc {
+        color: vec![ColorAttachment {
+            view,
+            load: LoadOp::Clear(DST),
+            store: StoreOp::Store,
+        }],
+        ..Default::default()
+    }));
+    if let Some(c) = constant {
+        list.push(Command::SetBlendConstant(c));
+    }
+    list.push(Command::SetRenderPipeline(pipeline))
+        .push(Command::Draw {
+            vertex_count: 3,
+            instance_count: 1,
+            first_vertex: 0,
+            first_instance: 0,
+        })
+        .push(Command::EndRenderPass);
+}
+
+/// The target colour every blend check starts from; exact in 8 bits (204, 153, 102, 255).
+const DST: [f64; 4] = [0.8, 0.6, 0.4, 1.0];
+/// The colour every blend check draws.
+const SRC: [f32; 4] = [0.2, 0.4, 0.4, 0.5];
+
+/// The pixel `SRC` drawn with `blend` leaves on a target cleared to `DST`.
+fn blended(device: &mut Device, blend: BlendMode) -> [u8; 4] {
+    let (texture, view) = target(device, TextureFormat::Rgba8Unorm);
+    let pipeline = fill_pipeline(device, blend, SRC);
+    let mut list = CommandList::new();
+    list.push(to_target(texture));
+    fill_pass(&mut list, view, pipeline, None);
+    let out = copy_out(device, &mut list, texture, ResourceState::ColorTarget);
+    device.submit(&list).unwrap();
+    pixel(device, out, SIZE / 2, SIZE / 2)
+}
+
+/// Each channel of `got` is within one level of `want`.
+fn assert_near(got: [u8; 4], want: [u8; 4], what: &str) {
+    assert!(
+        got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 1),
+        "{what}: got {got:?}, want {want:?}"
+    );
+}
+
+/// Subtract blending leaves the target minus the source, in colour and alpha.
+pub fn subtract_blend_takes_the_source_from_the_target(device: &mut Device) {
+    // (0.8, 0.6, 0.4, 1.0) - (0.2, 0.4, 0.4, 0.5)
+    assert_near(
+        blended(device, BlendMode::Subtract),
+        [153, 51, 0, 128],
+        "subtract",
+    );
+}
+
+/// Multiply blending leaves the target times the source, in colour and alpha.
+pub fn multiply_blend_scales_the_target_by_the_source(device: &mut Device) {
+    // (0.8, 0.6, 0.4, 1.0) * (0.2, 0.4, 0.4, 0.5)
+    assert_near(
+        blended(device, BlendMode::Multiply),
+        [41, 61, 41, 128],
+        "multiply",
+    );
+}
+
+/// Constant blending weighs the source by the pass's blend constant and the target by one minus
+/// the source colour; alpha blends as premultiplied over. The constant starts at zero in every
+/// render pass, including one that follows a pass which set it.
+pub fn constant_blend_weighs_the_source_by_the_blend_constant(device: &mut Device) {
+    let (set, set_view) = target(device, TextureFormat::Rgba8Unorm);
+    let (unset, unset_view) = target(device, TextureFormat::Rgba8Unorm);
+    let pipeline = fill_pipeline(device, BlendMode::Constant, SRC);
+    let mut list = CommandList::new();
+    list.push(to_target(set)).push(to_target(unset));
+    fill_pass(&mut list, set_view, pipeline, Some([1.0, 0.5, 0.0, 0.0]));
+    fill_pass(&mut list, unset_view, pipeline, None);
+    let set_out = copy_out(device, &mut list, set, ResourceState::ColorTarget);
+    let unset_out = copy_out(device, &mut list, unset, ResourceState::ColorTarget);
+    device.submit(&list).unwrap();
+
+    // (1.0, 0.5, 0.0) * (0.2, 0.4, 0.4) + (0.8, 0.6, 0.6) * (0.8, 0.6, 0.4); 0.5 + 0.5 * 1.0
+    assert_near(
+        pixel(device, set_out, SIZE / 2, SIZE / 2),
+        [214, 143, 61, 255],
+        "with the constant set",
+    );
+    // (0.8, 0.6, 0.6) * (0.8, 0.6, 0.4)
+    assert_near(
+        pixel(device, unset_out, SIZE / 2, SIZE / 2),
+        [163, 92, 61, 255],
+        "in a later pass without it",
+    );
+}
+
+/// A texture region copied into a layer of an array texture lands at the destination origin;
+/// texels outside it keep their bytes.
+pub fn copy_texture_to_texture_copies_a_region_into_an_array_layer(device: &mut Device) {
+    const W: u32 = 4;
+    let usage = TextureUsage::COPY_SRC | TextureUsage::COPY_DST;
+    let src = device
+        .create_texture(&TextureDesc::d2(TextureFormat::Rgba8Unorm, W, W, usage))
+        .unwrap();
+    let dst = device
+        .create_texture(&TextureDesc {
+            depth_or_layers: 2,
+            ..TextureDesc::d2(TextureFormat::Rgba8Unorm, W, W, usage)
+        })
+        .unwrap();
+    let region = |texture, origin, size| TextureRegion {
+        texture,
+        mip: 0,
+        origin,
+        size,
+    };
+    let texels: Vec<u8> = (0..W * W)
+        .flat_map(|i| [i as u8, 100 + i as u8, 200, 255])
+        .collect();
+    device
+        .write_texture(region(src, [0; 3], [W, W, 1]), &texels, W * 4)
+        .unwrap();
+    device
+        .write_texture(
+            region(dst, [0; 3], [W, W, 2]),
+            &[9; (W * W * 8) as usize],
+            W * 4,
+        )
+        .unwrap();
+    let out = buffer(
+        device,
+        (ROW * W) as u64,
+        BufferUsage::COPY_DST | BufferUsage::COPY_SRC,
+    );
+    let to_copy_src = |texture| TextureBarrier {
+        texture,
+        range: TextureRange::ALL,
+        before: ResourceState::CopyDst,
+        after: ResourceState::CopySrc,
+    };
+    let mut list = CommandList::new();
+    list.push(Command::Barrier {
+        buffers: vec![],
+        textures: vec![to_copy_src(src)],
+    })
+    .push(Command::CopyTextureToTexture {
+        src: region(src, [1, 2, 0], [2, 2, 1]),
+        dst: region(dst, [0, 1, 1], [2, 2, 1]),
+    })
+    .push(Command::Barrier {
+        buffers: vec![],
+        textures: vec![to_copy_src(dst)],
+    })
+    .push(Command::CopyTextureToBuffer {
+        src: region(dst, [0, 0, 1], [W, W, 1]),
+        dst: out,
+        dst_offset: 0,
+        bytes_per_row: ROW,
+    });
+    device.submit(&list).unwrap();
+
+    // Source texel (x, y) is index 4y + x.
+    assert_eq!(pixel(device, out, 0, 1), [9, 109, 200, 255], "from (1, 2)");
+    assert_eq!(pixel(device, out, 1, 2), [14, 114, 200, 255], "from (2, 3)");
+    assert_eq!(pixel(device, out, 2, 1), [9; 4], "right of the region");
+    assert_eq!(pixel(device, out, 0, 0), [9; 4], "above the region");
 }

@@ -3,13 +3,14 @@ use std::sync::Arc;
 
 use web_time::Instant;
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::error::{EventLoopError, OsError};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::window::{CustomCursor, ImePurpose, Window, WindowAttributes, WindowId};
 
-use crate::{Input, Time, init_logging};
+use crate::services::Snapshot;
+use crate::{Cursor, Input, Services, TextPurpose, Time, init_logging};
 
 /// Id of the page canvas the window binds to on the web; without it a canvas is appended to `<body>`.
 pub const CANVAS_ID: &str = "luna-canvas";
@@ -44,12 +45,18 @@ pub trait PlatformApp: 'static {
     fn frame(&mut self, platform: &mut Platform);
 }
 
-/// What the platform hands to the app: the window, input and time.
+/// What the platform hands to the app: the window, input, time and OS services.
 pub struct Platform {
     window: Arc<Window>,
     input: Input,
     time: Time,
     exit: bool,
+    services: Services,
+    applied: Option<Snapshot>,
+    #[cfg(any(target_arch = "wasm32", feature = "gamepad"))]
+    gamepads: Option<gilrs::Gilrs>,
+    #[cfg(target_arch = "wasm32")]
+    text_bridge: Option<crate::web::TextBridge>,
 }
 
 impl Platform {
@@ -66,6 +73,15 @@ impl Platform {
 
     pub fn input(&self) -> &Input {
         &self.input
+    }
+
+    pub fn input_mut(&mut self) -> &mut Input {
+        &mut self.input
+    }
+
+    /// Clipboard, cursor, IME and virtual keyboard of this window; changes show after the frame.
+    pub fn services(&self) -> &Services {
+        &self.services
     }
 
     pub fn time(&self) -> &Time {
@@ -94,6 +110,59 @@ impl fmt::Display for PlatformError {
 }
 
 impl std::error::Error for PlatformError {}
+
+impl Platform {
+    /// Applies queued input (agents, the browser text bridge) and gamepad events, so they land
+    /// in order with window events.
+    fn pump_input(&mut self) {
+        for event in self.services.take_input() {
+            self.input.apply(event);
+        }
+        #[cfg(any(target_arch = "wasm32", feature = "gamepad"))]
+        if let Some(gilrs) = self.gamepads.as_mut() {
+            crate::gamepad::poll(gilrs, &mut self.input);
+        }
+    }
+
+    /// Shows changed cursor, IME and keyboard requests on the window.
+    fn apply_services(&mut self, event_loop: &ActiveEventLoop) {
+        let next = self.services.snapshot();
+        let prev = self.applied.take();
+        let window = &self.window;
+        if prev.as_ref().map(|p| &p.cursor) != Some(&next.cursor) {
+            match &next.cursor {
+                Cursor::Shape(shape) => window.set_cursor(shape.icon()),
+                Cursor::Image(i) => {
+                    let (w, h, (x, y)) = (i.width, i.height, i.hotspot);
+                    match CustomCursor::from_rgba(i.rgba.clone(), w, h, x, y) {
+                        Ok(source) => window.set_cursor(event_loop.create_custom_cursor(source)),
+                        Err(e) => log::warn!("cursor image rejected: {e}"),
+                    }
+                }
+            }
+        }
+        if prev.as_ref().map(|p| p.ime) != Some(next.ime) {
+            window.set_ime_allowed(next.ime.is_some());
+            if let Some(ime) = next.ime {
+                window.set_ime_purpose(match ime.purpose {
+                    TextPurpose::Password => ImePurpose::Password,
+                    _ => ImePurpose::Normal,
+                });
+                window.set_ime_cursor_area(
+                    PhysicalPosition::new(ime.area.x, ime.area.y),
+                    PhysicalSize::new(ime.area.width, ime.area.height),
+                );
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if prev.as_ref() != Some(&next)
+            && let Some(bridge) = &self.text_bridge
+        {
+            bridge.apply(&next);
+        }
+        self.applied = Some(next);
+    }
+}
 
 impl From<EventLoopError> for PlatformError {
     fn from(e: EventLoopError) -> Self {
@@ -150,11 +219,20 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
                 return;
             }
         };
+        let services = Services::for_os();
         let mut platform = Platform {
-            window,
+            window: window.clone(),
             input: Input::default(),
             time: Time::new(Instant::now()),
             exit: false,
+            #[cfg(target_arch = "wasm32")]
+            text_bridge: crate::web::TextBridge::new(window.clone(), services.clone()),
+            services,
+            applied: None,
+            #[cfg(any(target_arch = "wasm32", feature = "gamepad"))]
+            gamepads: gilrs::Gilrs::new()
+                .inspect_err(|e| log::warn!("no gamepads: {e}"))
+                .ok(),
         };
         self.app.init(&mut platform);
         platform.window.request_redraw();
@@ -168,13 +246,16 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
         let Some(platform) = self.platform.as_mut() else {
             return;
         };
+        platform.pump_input();
         platform.input.handle_event(&event);
         self.app.window_event(platform, &event);
         match event {
             WindowEvent::CloseRequested => platform.exit = true,
             WindowEvent::RedrawRequested => {
+                platform.pump_input();
                 platform.time.tick(Instant::now());
                 self.app.frame(platform);
+                platform.apply_services(event_loop);
                 platform.input.end_frame();
                 platform.window.request_redraw();
             }

@@ -43,6 +43,58 @@
 
 #define LUNA_MOTION_DYNAMIC 2
 
+// Cursor shapes for `luna_cursor_set_shape`, in Godot's order.
+#define LUNA_CURSOR_ARROW 0
+
+#define LUNA_CURSOR_IBEAM 1
+
+#define LUNA_CURSOR_POINTING_HAND 2
+
+#define LUNA_CURSOR_CROSS 3
+
+#define LUNA_CURSOR_WAIT 4
+
+#define LUNA_CURSOR_BUSY 5
+
+#define LUNA_CURSOR_DRAG 6
+
+#define LUNA_CURSOR_CAN_DROP 7
+
+#define LUNA_CURSOR_FORBIDDEN 8
+
+#define LUNA_CURSOR_VSIZE 9
+
+#define LUNA_CURSOR_HSIZE 10
+
+#define LUNA_CURSOR_BDIAGSIZE 11
+
+#define LUNA_CURSOR_FDIAGSIZE 12
+
+#define LUNA_CURSOR_MOVE 13
+
+#define LUNA_CURSOR_VSPLIT 14
+
+#define LUNA_CURSOR_HSPLIT 15
+
+#define LUNA_CURSOR_HELP 16
+
+// What a text field expects, for the IME and the virtual keyboard.
+#define LUNA_TEXT_PURPOSE_TEXT 0
+
+#define LUNA_TEXT_PURPOSE_MULTILINE 1
+
+#define LUNA_TEXT_PURPOSE_NUMBER 2
+
+#define LUNA_TEXT_PURPOSE_DECIMAL 3
+
+#define LUNA_TEXT_PURPOSE_PHONE 4
+
+#define LUNA_TEXT_PURPOSE_EMAIL 5
+
+#define LUNA_TEXT_PURPOSE_PASSWORD 6
+
+#define LUNA_TEXT_PURPOSE_URL 7
+
 // A running game. Created by `luna_app_create`, used from one thread at a time.
 typedef struct LunaApp LunaApp;
 
@@ -236,6 +288,22 @@ typedef struct LunaPhysicsVehicleState {
   float speed;
   uint32_t wheels_in_contact;
 } LunaPhysicsVehicleState;
+
+// A rectangle in physical pixels from the window's top-left corner.
+typedef struct LunaRect {
+  float x;
+  float y;
+  float width;
+  float height;
+} LunaRect;
+
+// An input action this frame; flags are 0 or 1, `strength` from 0 to 1.
+typedef struct LunaActionState {
+  uint32_t pressed;
+  uint32_t just_pressed;
+  uint32_t just_released;
+  float strength;
+} LunaActionState;
 
 // A node's rect as laid out by the last frame: `position` and `size` in the parent's space,
 // `xform` the root-space affine (x axis, y axis, origin).
@@ -904,6 +972,102 @@ LunaStatus luna_physics_hair_create(struct LunaApp *app,
 // # Safety
 // `app` must be a live App and `out` a valid pointer.
 LunaStatus luna_physics_hair_get(struct LunaApp *app, uint64_t entity, struct LunaBuf *out);
+
+// Adds the `luna.platform` module (or re-enables it): platform capabilities, in-memory services
+// and the `ui_*` input actions.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_platform_add_module(struct LunaApp *app);
+
+// Runs one frame `dt` seconds after the last without a window: applies simulated input,
+// updates the input actions, advances the frame clock and runs the schedule.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_platform_step(struct LunaApp *app, float dt);
+
+// Writes the clipboard's text (`primary` 1: the Linux primary selection) to `out`.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_clipboard_get(struct LunaApp *app, uint32_t primary, struct LunaBuf *out);
+
+// Puts UTF-8 text on the clipboard (`primary` 1: the Linux primary selection).
+//
+// # Safety
+// `app` must be a live App; `text` must point to `len` bytes.
+LunaStatus luna_clipboard_set(struct LunaApp *app, uint32_t primary, const char *text, size_t len);
+
+// Shows a `LUNA_CURSOR_*` shape over the window.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_cursor_set_shape(struct LunaApp *app, uint32_t shape);
+
+// Shows a `width` x `height` RGBA8 picture as the cursor, pointing with pixel
+// (`hotspot_x`, `hotspot_y`).
+//
+// # Safety
+// `app` must be a live App; `rgba` must point to `width * height * 4` bytes.
+LunaStatus luna_cursor_set_image(struct LunaApp *app,
+                                 const uint8_t *rgba,
+                                 uint32_t width,
+                                 uint32_t height,
+                                 uint32_t hotspot_x,
+                                 uint32_t hotspot_y);
+
+// A text field took focus: turns the IME on for a `LUNA_TEXT_PURPOSE_*` with the caret at `area`.
+//
+// # Safety
+// `app` must be a live App and `area` a valid pointer.
+LunaStatus luna_ime_enable(struct LunaApp *app, uint32_t purpose, const struct LunaRect *area);
+
+// The caret moved to `area`. Fails while the IME is off.
+//
+// # Safety
+// `app` must be a live App and `area` a valid pointer.
+LunaStatus luna_ime_update(struct LunaApp *app, const struct LunaRect *area);
+
+// The text field lost focus: turns the IME off.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_ime_disable(struct LunaApp *app);
+
+// Shows the on-screen keyboard for a `LUNA_TEXT_PURPOSE_*` (mobile browsers; elsewhere nothing).
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_virtual_keyboard_show(struct LunaApp *app, uint32_t purpose);
+
+// Hides the on-screen keyboard.
+//
+// # Safety
+// `app` must be a live App.
+LunaStatus luna_virtual_keyboard_hide(struct LunaApp *app);
+
+// Queues input events for the next frame; `json` is `{"events": [...]}` as for the
+// `platform.input.simulate` capability.
+//
+// # Safety
+// `app` must be a live App; `json` must point to `len` bytes.
+LunaStatus luna_input_simulate(struct LunaApp *app, const char *json, size_t len);
+
+// Adds, replaces or removes input actions; `json` is the `platform.actions.set` argument object.
+//
+// # Safety
+// `app` must be a live App; `json` must point to `len` bytes.
+LunaStatus luna_actions_set(struct LunaApp *app, const char *json, size_t len);
+
+// Writes the state of the named input action this frame to `out` (all zero for unknown names).
+//
+// # Safety
+// `app` must be a live App; `name` must point to `len` bytes; `out` must be valid.
+LunaStatus luna_action_state(struct LunaApp *app,
+                             const char *name,
+                             size_t len,
+                             struct LunaActionState *out);
 
 // Adds and enables the `luna.ui` module; enables it again if it was disabled.
 //

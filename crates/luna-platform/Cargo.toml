@@ -4,14 +4,22 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Native gamepads through gilrs; on Linux this needs libudev (the libudev-dev package). The
+# browser always has gamepads (gilrs over the Gamepad API).
+gamepad = ["dep:gilrs"]
+
 [dependencies]
-winit = "0.30.13"
+winit = { version = "0.30.13", features = ["serde"] }
 web-time = "1.1"
 log = "0.4"
+serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 env_logger = "0.11"
 rayon.workspace = true
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+gilrs = { version = "0.11.2", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_log = "1.0"
@@ -19,4 +27,13 @@ console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Response"] }
+gilrs = "0.11.2"
+web-sys = { version = "0.3", features = [
+  "Window", "Document", "Element", "HtmlCanvasElement", "Response",
+  "HtmlElement", "HtmlTextAreaElement", "CssStyleDeclaration", "DomRect", "Navigator", "Clipboard",
+  "Event", "EventTarget", "KeyboardEvent", "KeyboardEventInit", "CompositionEvent", "InputEvent",
+  "ClipboardEvent", "DataTransfer", "Node", "Permissions", "PermissionStatus", "PermissionState",
+] }
+
+[dev-dependencies]
+serde_json = "1"

@@ -368,7 +368,10 @@ impl NullBackend {
             Command::SetBindGroup { group, .. } => self.bind_groups.get(group.0).map(drop),
             Command::SetVertexBuffer { buffer: b, .. } => buffer(*b, BufferUsage::VERTEX),
             Command::SetIndexBuffer { buffer: b, .. } => buffer(*b, BufferUsage::INDEX),
-            Command::Draw { .. } | Command::DrawIndexed { .. } | Command::Dispatch { .. } => Ok(()),
+            Command::Draw { .. }
+            | Command::DrawIndexed { .. }
+            | Command::Dispatch { .. }
+            | Command::SetBlendConstant(_) => Ok(()),
             Command::DrawIndirect {
                 buffer: b,
                 offset,
@@ -415,6 +418,10 @@ impl NullBackend {
             Command::CopyTextureToBuffer { src, dst, .. } => {
                 texture(src.texture)?;
                 buffer(*dst, BufferUsage::COPY_DST)
+            }
+            Command::CopyTextureToTexture { src, dst } => {
+                texture(src.texture)?;
+                texture(dst.texture)
             }
             Command::ClearBuffer {
                 buffer: b,
