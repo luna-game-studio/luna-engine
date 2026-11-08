@@ -12,9 +12,9 @@ Notes:
 
 luna has a written paradigm, the "five rules" of `docs/guides/module-authoring.md:5-11` (POD components, state in the World, systems over queries, modules talk only through World data and capabilities, every feature ships capabilities). The ECS core and the hot-module ABI follow it closely. The big engine modules do not: each one invented its own shape.
 
-- **The ECS core is small and consistent.** Name-keyed POD descriptors, archetype tables, one query engine shared by Rust, C and hot modules, row-range parallelism, bounded event channels, entity-owned blobs and change logs (`luna-ecs/src/*.rs`). Its costs are per-call allocations, not design flaws (section 2).
+- **The ECS core is small and consistent.** Name-keyed POD descriptors, archetype tables, one query engine shared by Rust, C and hot modules, row-range parallelism, bounded event channels, entity-owned blobs and change logs (`luna-ecs/src/*.rs`). Its costs are per-call allocations and coarse write stamping (every `&mut` row counts as changed), not structural flaws (section 2).
 - **Systems are opaque closures in a single ordered list.** No declared reads/writes, no ordering constraints, no run conditions, no fixed-timestep stage (`luna-ecs/src/schedule.rs:5-14,40-59`). A module reload moves its systems to the end of their stage (verified by a probe, section 3).
-- **"State lives in the World" is honoured in letter, not in spirit.** Every engine module keeps its real state in an opaque Rust resource that C, hot modules and MCP cannot see: `Physics` (`luna-physics-module/src/lib.rs:371-396`), `Renderer` (`luna-renderer/src/lib.rs:424-432`), `RenderAssets`, `Input`, `Actions`, `Services`, `UiNames`. Modules take that resource out of the World and put it back every frame (`remove_resource`/`insert_resource`), which reboxes it.
+- **"State lives in the World" is honoured in letter, not in spirit.** Apart from the renderer's scene components and the UI tree, engine modules keep their real state in an opaque Rust resource that C, hot modules and MCP cannot see: `Physics` (`luna-physics-module/src/lib.rs:371-396`), `Renderer` (`luna-renderer/src/lib.rs:424-432`), `RenderAssets`, `Input`, `Actions`, `Services`, `UiNames`. Modules take that resource out of the World and put it back every frame (`remove_resource`/`insert_resource`), which reboxes it.
 - **There are three ways to talk between modules, used inconsistently**: POD components (renderer, UI tree), opaque resources (physics debug draw, hair, input) and direct Rust calls across crates (the facade calls `luna_ui::set_screen_size`, physics borrows `luna_renderer::Transform`). The event channels of ADR 0005 have no producer in any engine module.
 - **Handles come in five shapes**: `Entity` (u64), RHI `XxxHandle(u64)`, render-graph `usize` ids, bare `u32` asset indices (meshes, materials, textures, shapes, group filters), and caller-chosen `u64` keys (strands, dynamic meshes). The C API adds "+1" encodings for layers and group filters.
 - **Change detection exists twice.** Tick filters (`changed::<T>()`) have no user in engine code; the renderer and UI use change logs; physics ignores both and diffs every body every frame.
@@ -62,10 +62,10 @@ luna has a written paradigm, the "five rules" of `docs/guides/module-authoring.m
 
 What the numbers show:
 
-- **Write access costs 2.7× read access** at 100k rows (216 vs 80 µs), because every `&mut` term writes a tick per row (`query.rs:196-200`). A tracked change log adds another 40 % and logs every row whether or not it changed (302 µs for a closure that writes nothing). Derived: any system that iterates `&mut Transform` over everything turns the renderer's change-log extraction into a full scan (`luna-renderer/src/instances.rs:73-91`).
+- **Write access costs 2.7× read access** at 100k rows (216 vs 80 µs), because every `&mut` term writes a tick per row (`query.rs:196-200`). A tracked change log adds another 40 to 65 % and logs every row whether or not it changed (302 µs for a closure that writes nothing). Derived: any system that iterates `&mut Transform` over everything turns the renderer's change-log extraction into a full scan (`luna-renderer/src/instances.rs:73-91`).
 - **Random access by id is ~14 ns per call**, for sequential ids. Each `get` hashes a `TypeId` through the default SipHash map (`world.rs:198-203`) and binary-searches the table's ids (`table.rs:87-89`).
 - **Per-table overhead is ~180 ns per run** (92 µs over 500 tables vs 11 µs over 10). `table_ptrs` allocates five `Vec`s per matched table per run (`query.rs:376-414`). Fragmented archetypes make `par_for_each` slower than serial: tiny tables each become a rayon task (`query.rs:252-265`).
-- **`par_for_each` loses below ~10k rows** (12 µs vs 1.8 µs at 1k).
+- **`par_for_each` loses at 10k rows and below** (12 µs vs 1.8 µs at 1k; 18 µs vs 11 µs at 10k) and wins 5× at 100k. Nothing picks serial or parallel for the caller.
 - **Each event costs ~30 ns and two boxed slices** (`world.rs:668-678`, `event.rs:65-90`); each command one boxed closure (`commands.rs:23-25`).
 - **Structural changes cost ~90 ns each** without an edge cache.
 - **Change ticks**: the demo consumes 89 ticks per frame (probe), so a `u32` tick lasts days. But `get_mut` consumes one tick per call (100 000 per 100k-entity loop, measured), so a game that writes 100k components per frame by id crosses 2^31 ticks in about 6 minutes at 60 fps. Nothing clamps old ticks (no hit for `clamp`/`check_tick` in `luna-ecs/src`), so after that `is_newer` (`query.rs:170-172`) reports long-untouched rows as changed. Derived; unmeasured in a running game.
@@ -74,7 +74,7 @@ What the numbers show:
 
 - Systems cannot declare access, so the schedule cannot run two systems at once or detect conflicting writers. R2.3 allows this, but it caps scaling at "parallel inside one query".
 - Typed chunk iteration (`for_each_chunk` with `&[T]` slices) does not exist; only raw chunks do (`query.rs:495-529`). Rust code cannot get SIMD-friendly slices without `unsafe`.
-- `QueryState` caches table matches, but every engine module builds a new one each frame (`world.query::<…>()` inside systems: `luna-renderer/src/gpu.rs:1083,1130,1140`, `luna-physics-module/src/lib.rs:1228,1271`, `luna-demo/src/lib.rs:325-456`). That re-matches every table and resets `last_run`, so a `changed` filter could never work in those systems.
+- `QueryState` caches table matches, but every engine module builds a new one each frame (`world.query::<…>()` inside systems: `luna-renderer/src/gpu.rs:1083,1130,1140`, `luna-physics-module/src/lib.rs:1228,1271`, `luna-demo/src/lib.rs:325-456`). Re-matching is cheap today (measured: no difference at 10 tables, +10 % at 500), but it resets `last_run`, so a `changed` filter could never work in those systems, and it hides the cost model from authors.
 - No relationships, observers, hooks, sparse storage, per-row added ticks or table freeing (`docs/design/ecs.md:76` lists them as out of v1).
 
 ## 3. App, modules, capabilities (`luna-app`)
@@ -253,7 +253,7 @@ The demo is the best evidence of what a gameplay programmer must write today (`l
 | Cost | Number | Source |
 |---|---|---|
 | `&mut` query term stamps every row | 2.7× a read-only pass at 100k rows | section 2 table |
-| Tracked change log on a written component | +40 %, logs rows the closure never wrote | section 2 table |
+| Tracked change log on a written component | +40 to 65 %, logs rows the closure never wrote | section 2 table |
 | `get`/`get_mut` by id | ~14 / 16 ns per call | section 2 table |
 | Archetype fragmentation | ~180 ns per matched table per query run; `par_for_each` slower than serial over 500 small tables | section 2 table |
 | `par_for_each` on small sets | 12 µs vs 1.8 µs serial at 1k rows | section 2 table |
