@@ -25,6 +25,8 @@ pub use raster::{
 pub use shape::{
     Direction, Glyph, GlyphFlags, InlineAlign, Paragraph, Run, ShapedText, TextStyle, VAlign,
 };
-pub use strings::{is_valid_identifier, is_valid_letter, strip_diacritics};
+pub use strings::{
+    is_valid_identifier, is_valid_letter, strip_diacritics, to_lower, to_title, to_upper,
+};
 pub use structured::{StructuredText, structured_text};
 pub use unicode::{character_breaks, word_breaks};

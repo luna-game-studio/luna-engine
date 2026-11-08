@@ -1,4 +1,8 @@
-//! String utilities of Godot's text server: identifiers (UAX #31), letters, diacritics.
+//! String utilities of Godot's text server: identifiers (UAX #31), letters, diacritics, case.
+
+use icu_casemap::options::TitlecaseOptions;
+use icu_casemap::{CaseMapper, TitlecaseMapper};
+use icu_locale_core::LanguageIdentifier;
 
 use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 use icu_properties::props::{
@@ -6,6 +10,44 @@ use icu_properties::props::{
     NoncharacterCodePoint, PatternSyntax, PatternWhiteSpace, Script,
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
+
+/// The language of a BCP-47 tag; the root language when absent or malformed.
+fn language(tag: Option<&str>) -> LanguageIdentifier {
+    tag.and_then(|t| t.parse().ok())
+        .unwrap_or(LanguageIdentifier::UNKNOWN)
+}
+
+/// `text` in upper case with the rules of BCP-47 `language` (Turkish dotted i, Greek accents).
+pub fn to_upper(text: &str, language: Option<&str>) -> String {
+    CaseMapper::new()
+        .uppercase_to_string(text, &self::language(language))
+        .into_owned()
+}
+
+/// `text` in lower case with the rules of BCP-47 `language` (Turkish dotless i).
+pub fn to_lower(text: &str, language: Option<&str>) -> String {
+    CaseMapper::new()
+        .lowercase_to_string(text, &self::language(language))
+        .into_owned()
+}
+
+/// `text` with every word (UAX #29) in title case and the rest of it in lower case.
+pub fn to_title(text: &str, language: Option<&str>) -> String {
+    let language = self::language(language);
+    let mapper = TitlecaseMapper::new();
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0;
+    for end in crate::unicode::word_segmenter().segment_str(text).skip(1) {
+        let segment = &text[start..end];
+        out.push_str(&mapper.titlecase_segment_to_string(
+            segment,
+            &language,
+            TitlecaseOptions::default(),
+        ));
+        start = end;
+    }
+    out
+}
 
 /// Whether `c` is a letter (Unicode `Alphabetic`).
 pub fn is_valid_letter(c: char) -> bool {
