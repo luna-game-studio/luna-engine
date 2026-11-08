@@ -8,11 +8,15 @@
 //! builds as a native `cdylib` and for `wasm32-unknown-unknown`.
 
 #[rustfmt::skip]
+// The SDK does not wrap the deprecated imports.
+#[allow(dead_code)]
 mod host;
 mod json;
 
 pub use host::LunaHostV2;
-pub use json::{Capability, Field, Query, System, Term, channel_json, component_json};
+pub use json::{
+    Capability, Field, Query, System, Term, channel_json, component_json, component_json_flags,
+};
 
 /// Returned by `luna_module_abi`; the host refuses modules built against another version.
 pub const ABI_VERSION: u32 = 2;
@@ -218,9 +222,10 @@ impl Host {
         check(host!(remove(self.0, entity, component)))
     }
 
-    /// Copies a component of `entity` into `dst` (exactly the component's size).
+    /// Copies a component of `entity` into `dst` (exactly the component's size). Inside
+    /// `run_chunk` only components the system declares reading and its query does not write.
     pub fn get(self, entity: u64, component: u32, dst: &mut [u8]) -> Result<(), i32> {
-        check(host!(get(
+        check(host!(read_component(
             self.0,
             entity,
             component,
@@ -291,10 +296,11 @@ impl Host {
 
     /// The events from sequence number `*cursor` on; moves the cursor past them. A first event
     /// whose `seq` is above the old cursor means the channel dropped the ones in between.
+    /// Inside `run_chunk` only channels the system declares in `reads_events`.
     pub fn read_events(self, channel: u32, cursor: &mut u64) -> Result<Vec<Event>, i32> {
         let mut buf = Vec::new();
         loop {
-            let need = host!(events_read(
+            let need = host!(read_events(
                 self.0,
                 channel,
                 *cursor,
@@ -304,7 +310,7 @@ impl Host {
             ));
             check(need)?;
             if need as usize <= buf.len() {
-                return Ok(unpack_events(&buf[..need as usize]));
+                return Ok(unpack_read_events(&buf[..need as usize]));
             }
             buf.resize(need as usize, 0);
         }
@@ -322,11 +328,12 @@ impl Host {
         Ok(id)
     }
 
-    /// The bytes of `entity`'s blob; `Err(NOT_FOUND)` if it holds none.
+    /// The bytes of `entity`'s blob; `Err(NOT_FOUND)` if it holds none. Inside `run_chunk`
+    /// only blobs the system declares.
     pub fn blob(self, entity: u64, blob: u32) -> Result<Vec<u8>, i32> {
         let mut buf = Vec::new();
         loop {
-            let len = host!(blob_get(
+            let len = host!(read_blob(
                 self.0,
                 entity,
                 blob,
@@ -346,6 +353,19 @@ impl Host {
     pub fn singleton(self, name: &str) -> Result<u64, i32> {
         let mut e = 0;
         check(host!(singleton(
+            self.0,
+            name.as_ptr(),
+            name.len() as u32,
+            &mut e
+        )))?;
+        Ok(e)
+    }
+
+    /// The singleton entity named `name`; `Err(NOT_FOUND)` if there is none. Also inside
+    /// `run_chunk`.
+    pub fn find_singleton(self, name: &str) -> Result<u64, i32> {
+        let mut e = 0;
+        check(host!(find_singleton(
             self.0,
             name.as_ptr(),
             name.len() as u32,
@@ -396,6 +416,10 @@ impl Host {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub seq: u64,
+    /// The fixed step the event was sent in.
+    pub step: u64,
+    /// Sent during a rollback re-run.
+    pub resimulating: bool,
     pub record: Vec<u8>,
     pub payload: Vec<u8>,
 }
@@ -419,21 +443,47 @@ pub fn pack_events<'a>(events: impl IntoIterator<Item = (u64, &'a [u8], &'a [u8]
     out
 }
 
-/// Reads events packed by [`pack_events`]; stops at the first truncated event.
-pub fn unpack_events(mut bytes: &[u8]) -> Vec<Event> {
+/// Bytes of the header before each event `read_events` packs: `seq: u64`, `step: u64`,
+/// `record_len: u32`, `payload_len: u32`, `flags: u32` (bit 0 resimulating), 4 zero bytes.
+pub const READ_EVENT_HEADER: usize = 32;
+
+/// Packs events as `read_events` returns them: per event a [`READ_EVENT_HEADER`] (native byte
+/// order), the record, the payload, then zeros up to the next multiple of 8 bytes.
+pub fn pack_read_events<'a>(
+    events: impl IntoIterator<Item = (u64, u64, bool, &'a [u8], &'a [u8])>,
+) -> Vec<u8> {
     let mut out = Vec::new();
-    while bytes.len() >= EVENT_HEADER {
-        let u32_at = |i: usize| u32::from_ne_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
-        let seq = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
-        let (r, p) = (u32_at(8), u32_at(12));
-        let end = EVENT_HEADER + r + p;
+    for (seq, step, resimulating, record, payload) in events {
+        out.extend_from_slice(&seq.to_ne_bytes());
+        out.extend_from_slice(&step.to_ne_bytes());
+        out.extend_from_slice(&(record.len() as u32).to_ne_bytes());
+        out.extend_from_slice(&(payload.len() as u32).to_ne_bytes());
+        out.extend_from_slice(&(resimulating as u32).to_ne_bytes());
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(record);
+        out.extend_from_slice(payload);
+        out.resize(out.len().next_multiple_of(8), 0);
+    }
+    out
+}
+
+/// Reads events packed by [`pack_read_events`]; stops at the first truncated event.
+pub fn unpack_read_events(mut bytes: &[u8]) -> Vec<Event> {
+    let mut out = Vec::new();
+    while bytes.len() >= READ_EVENT_HEADER {
+        let u64_at = |i: usize| u64::from_ne_bytes(bytes[i..i + 8].try_into().unwrap());
+        let u32_at = |i: usize| u32::from_ne_bytes(bytes[i..i + 4].try_into().unwrap());
+        let (r, p) = (u32_at(16) as usize, u32_at(20) as usize);
+        let end = READ_EVENT_HEADER + r + p;
         if bytes.len() < end {
             break;
         }
         out.push(Event {
-            seq,
-            record: bytes[EVENT_HEADER..EVENT_HEADER + r].to_vec(),
-            payload: bytes[EVENT_HEADER + r..end].to_vec(),
+            seq: u64_at(0),
+            step: u64_at(8),
+            resimulating: u32_at(24) & 1 != 0,
+            record: bytes[READ_EVENT_HEADER..READ_EVENT_HEADER + r].to_vec(),
+            payload: bytes[READ_EVENT_HEADER + r..end].to_vec(),
         });
         bytes = &bytes[end.next_multiple_of(8).min(bytes.len())..];
     }
@@ -468,7 +518,13 @@ impl<'a> Chunk<'a> {
         unsafe { std::slice::from_raw_parts(self.columns[term] as *const T, self.len()) }
     }
 
-    /// The column of a `write` query term.
+    /// Marks `row` written in every `write_marked` term of the system's query; unmarked rows
+    /// keep their changed tick.
+    pub fn mark_changed(&self, row: usize) -> Result<(), i32> {
+        check(host!(mark_changed(self.host.0, row as u32)))
+    }
+
+    /// The column of a `write` or `write_marked` query term.
     ///
     /// # Safety
     /// As for [`Chunk::column`]; the term must have write access and the slice must not be

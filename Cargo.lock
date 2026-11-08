@@ -1875,6 +1875,7 @@ dependencies = [
  "luna-agent-link",
  "luna-app",
  "luna-ecs",
+ "luna-logic",
  "luna-platform",
  "luna-renderer",
  "luna-scene",
@@ -1961,6 +1962,16 @@ name = "luna-example-hot-counter"
 version = "0.1.0"
 dependencies = [
  "luna-abi",
+]
+
+[[package]]
+name = "luna-logic"
+version = "0.1.0"
+dependencies = [
+ "luna-app",
+ "luna-ecs",
+ "rayon",
+ "serde_json",
 ]
 
 [[package]]
