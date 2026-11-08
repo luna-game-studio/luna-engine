@@ -205,3 +205,394 @@ One mechanism with two views, fed by the same marking:
 - **Re-entrancy.** None: a send never runs code. A reader that reacts by sending more events sends them to the log; a later reader picks them up. There is no dispatch loop to bound.
 - **Intents for side effects.** Simulation code that wants something to happen once (a sound, a decal, a UI toast, a log line) sends an intent record to a presentation channel; one presentation system consumes it (GAME "What makes gameplay code fast" 3). This is the single call site where budgeting, deduplication and the prediction guard (§13.4) live.
 - **Commands are not events.** Structural changes go through `Commands`; requests to a module (spawn this UI kind, connect these joints) are components or API calls, not event records, because they must be applied exactly once by their owner.
+
+## 9. The schedule
+
+### 9.1 Stages
+
+The schedule stays sequential (R2.3). Each stage has a contract: what is valid when it starts and what it must produce.
+
+| Stage | Runs | Valid at start | Produces |
+|---|---|---|---|
+| `Startup` | once, before the module's first frame | the module's data contract registered | initial entities |
+| `First` | every frame | invoke results of the last boundary | `Time`, `Window`, input singletons and the `InputEvent` channel (`luna.platform`); requests from the agent link |
+| `PreUpdate` | every frame | this frame's input | UI routing against last frame's layout (`luna.ui.route`), app-state transitions (`luna.logic.app_state`) |
+| `FixedFirst` | 0..n times per frame, one fixed step each | `FixedTime` advanced by one step | the step's input snapshot, timers ticked, state machines evaluated (`luna.logic`) |
+| `FixedUpdate` | same | timers and states of this step | gameplay simulation (game modules) |
+| `FixedPostUpdate` | same | simulation intents and component edits of this step | physics `luna.physics.sync_in` → `luna.physics.step` → `luna.physics.sync_out` → `luna.physics.events`; transform propagation `luna.scene.propagate` |
+| `Update` | every frame | the last fixed step's results; `FixedTime.alpha` | per-frame gameplay and presentation: cameras, animation, consuming intents, reading UI events |
+| `PostUpdate` | every frame | the frame's gameplay writes | `luna.scene.propagate`, `luna.scene.interpolate`; UI style, layout, overlays, paint; visibility |
+| `Render` | every frame | final transforms and draw data in the World | renderer extraction from change logs, render slots, submit |
+| `Last` | every frame | everything of the frame | diagnostics; outgoing agent messages |
+
+After `Last` the host runs the **invoke boundary** (§10.5): queued capability invocations, then module enable, disable, load and reload. Nothing else runs between frames.
+
+### 9.2 The fixed-step group
+
+- `FixedTime` (singleton component on `luna.core`): `dt` (default 1/60 s), `step` (u64 count), `accumulator`, `alpha` (accumulator / dt after the group ran), `max_steps_per_frame` (default 4), `dropped` (steps dropped so far), `resimulating` (set during a rollback re-run, §13.4), `paused`. Changing `dt` is a write to it.
+- Each frame adds `Time.delta` to the accumulator and runs the three fixed stages `floor(acc / dt)` times, at most `max_steps_per_frame`; the rest of a long frame is dropped and counted. A headless App that never writes `Time` runs exactly one fixed step per `update`, which keeps today's tests and C hosts stepping deterministically.
+- Physics' private accumulator and hair's frame `dt` go away (AUDIT §7 "Timesteps differ").
+
+### 9.3 Names, labels and order
+
+- A system is named `<module>.<system>`, unique in the App.
+- A **label** is a public order point a module exports (`luna.physics.step`, `luna.scene.propagate`, `luna.ui.layout`). A module's labels are part of its data contract and listed in its manifest.
+- A system declares its stage and any number of `before(x)` / `after(x)` constraints, where `x` is one of the module's own systems or labels, or another module's **label**, never another module's private system (Flecs' warning against cross-module per-system edges, ENG §12 "What fits" 3). A constraint against a label whose module is not enabled is ignored.
+- **Order** within a stage is the stable topological order of the constraints, ties broken by (module load order, registration order within the module). Load order is the dependency order resolved from manifests, ties broken by module name. Neither depends on when a module was last loaded, so a reload, a disable and enable, or a different load sequence of independent modules gives the same order (AUDIT §3 "Reload changes system order").
+- A cycle is an error at registration (`CONFLICT`), reported with the cycle.
+- `schedule.list` returns the resolved order per stage with each system's module, labels and access.
+
+### 9.4 Declared access
+
+Every system, in every build, registers a `SystemDesc`:
+
+```
+name, stage, labels, before, after,
+terms: [{component, access: entity | read | write | write_marked}], with, without, changed,   // the query
+reads, writes: [component | singleton component | blob name],                                 // beyond the query
+sends, reads_events: [channel],
+uses: [api],
+parallel: bool, exclusive: bool
+```
+
+- A query-shaped system gets its chunks: in Rust `for_each*` over the declared terms, for C and hot modules `run_chunk` callbacks. A chunk callback may also `get` declared extra reads of any entity, `events_read` its declared channels, `blob_get` its declared blobs, read declared singletons, and call `chunk`-class API functions (§10.3). Writes beyond the query go through `Commands` (deferred, chunk order).
+- `exclusive` systems get the whole World (Rust `&mut World`; C and hot modules the `exclusive` host class). They are for module-internal maintenance whose access cannot be listed, such as a cache rebuild after a log overflow. `module.list` and `schedule.list` show them, and the paradigm check caps their number (§18).
+- **Debug access guard**: in debug builds the World checks every component, singleton, blob and channel access of a running system against its declaration and faults the module on a violation (`DENIED`). Release builds skip the check.
+- Declarations are what MCP shows ("who reads and writes what"), what the guard checks, and what a later parallel scheduler would need. They never reorder systems.
+
+### 9.5 Parallelism
+
+- **Between systems: none.** The schedule is sequential, so the order of side effects is the declared order (R2.3, ENG §12 "What does not fit" 6).
+- **Inside a system: row ranges.** `par_for_each*` splits matched rows into chunks on rayon; closures are `Fn + Send + Sync`; each chunk gets disjoint rows and its own `Commands`; buffers are applied in chunk order. `for_each_auto` picks serial below a row threshold (parallel loses below about 10k rows, AUDIT §2) and is the default form in the guides.
+- **Inside a module's private work**: Jolt-style batch jobs over its own data (the physics step, layout levels), with per-worker outputs merged in a fixed order.
+- **wasm32**: the same code runs serially. Nothing may need a second thread to make progress.
+- **Thread classes** (§10.2) say which host and API functions a chunk callback may call.
+
+### 9.6 Deterministic spawn ids
+
+- Serial code gets real ids from the allocator at once, in a deterministic order (the free list is LIFO, filled in despawn order).
+- `Commands` in parallel chunks hand out **provisional ids** (a chunk-local index with a reserved bit) that may be stored in other records of the same buffer. When the buffers are applied in chunk order, each provisional id gets a real id, and every `entity` field in that buffer's records (components, events, entity-list blobs) is remapped through the descriptors.
+- A provisional id must not escape its buffer (written straight into a column or kept in a cache); debug builds check the entity columns a system wrote for the reserved bit.
+- Commands become recorded data (an op, ids and component bytes) instead of boxed closures, which also removes an allocation per command (AUDIT §2).
+
+### 9.7 The frame loop
+
+- The runner (`luna::run` natively and in the browser, `luna_app_update` from C) does two things per frame: it hands the platform's queued window and input events to the platform module's queue, and it calls `App::update`, which runs the stages and then the invoke boundary.
+- Input publication, action updates, UI screen sizing and agent pumping move into module systems (`luna.platform` in `First`, `luna.ui` reading the `Window` singleton, `luna.agent_link` in `First` and `Last`). The facade calls no module's functions (AUDIT §5, D14).
+
+## 10. Modules
+
+### 10.1 Manifest
+
+One manifest shape for every module. Static modules return it from `Module::manifest`; hot modules ship it as `module.toml` next to the file, read before the code is loaded; C and script modules pass it as JSON to `luna_module_begin`.
+
+```toml
+name = "game.combat"            # unique; <owner>.<area>
+version = "0.3.1"               # semver
+abi = "2.4"                     # host ABI major.minor it needs (major must match, minor at least)
+build = "wasm"                  # static | native | wasm (filled in by the host for static)
+determinism = "threads"         # none | threads | platform (§13.3)
+
+[[requires]]                    # modules that must be enabled first, with semver ranges
+name = "luna.physics"
+version = "^1.0"
+
+[provides]
+labels = ["game.combat.resolve"]
+apis = [{ name = "game.combat.v1", minor = 2 }]
+
+[uses]
+apis = [{ name = "luna.physics.query.v1", minor = 0 }]
+
+[contract]                      # the data it owns; registration still happens in load
+components = ["Health", "Hit"]
+channels = ["HitEvent"]
+blobs = ["loadout"]
+
+[grants]                        # §10.4
+world_write = ["luna.scene", "luna.physics"]
+invoke = ["physics"]
+gpu = false
+
+[limits]                        # wasm only
+fuel_per_frame = 200_000_000
+memory_mb = 64
+```
+
+- Resolution reads manifests only: names, versions, ABI, API providers, grants and dependency cycles are checked before any module code runs. A module whose requirements fail is not loaded and reports why.
+- The `contract` lists are checked against what `load` registers, so `module.list` can show a module's data contract while it is disabled.
+
+### 10.2 The host ABI, versioned by addition
+
+- **One machine-readable description**, `crates/luna-abi/abi.json`, lists every host function: name, parameters (integers, `(ptr, len)`, out pointers), result, the status codes it returns, `since` (ABI minor), `deprecated`, thread class, and surfaces (`host` for hot modules, `capi` for in-process C embedders, or both). Generated from it: the Rust `LunaHostV2` table and SDK wrappers, the wasm import list (module `luna_host_v2`), and the matching declarations in `luna.h` (EXT "Implications" 5).
+- **Append-only.** A test compares `abi.json` with `abi.lock.json`, the last released description: existing entries may gain `deprecated` and nothing else; new entries carry a new `since`. The table's `size` prefix lets a newer host serve an older module and a newer module detect a missing function.
+- **ABI 2 is the baseline.** The refactor changes signatures once (status codes, thread classes, new functions); from then on the rule applies. Hot modules built for ABI 1 are rejected with a message naming the version.
+- **Thread classes** of host and API functions: `load` (only during `luna_module_load`), `exclusive` (capability handlers, exclusive systems, the boundary), `chunk` (allowed in parallel chunk callbacks; reads only declared data, defers writes), `any`.
+
+### 10.3 API tables
+
+Capabilities are JSON and run between frames; they serve agents and tools. Gameplay needs per-frame calls (a raycast in a system, a timer query, an asset lookup). Those go through **API tables**:
+
+- A module **provides** a table under a versioned name (`luna.physics.query.v1`), described like the host ABI: functions with POD argument and result layouts (component-descriptor shapes), status codes and thread classes. The description lives in the module's crate (`api/<name>.json`) and is checked append-only in the same way.
+- A module **uses** a table by name and minimum minor in its manifest. The host resolves it to the one enabled provider and hands the user a handle at load. Using a table makes the provider a dependency.
+- **Calls** go through one host function, `api_call(run, api, fn, in_ptr, in_len, out_ptr, out_cap) -> status`. Static Rust modules get a generated typed facade over the same entries (`luna_physics_module::contract::query::raycast(&ctx, &Ray) -> Result<RayHit, Status>`); natively arguments pass by pointer without copies, wasm modules get them copied in and out.
+- A provider implements an entry against its own cache. `chunk`-class entries only read the cache and declared World data; `exclusive` entries get the World.
+- **Swapping**: another module may provide the same table name; one provider is enabled at a time.
+- API tables replace direct Rust calls between modules (D7) and the C functions that pack JSON for capabilities (AUDIT §4). A capability may wrap an API entry, and every mutating API entry has a capability (R6.1).
+
+### 10.4 Grants and limits
+
+Grants apply to every module; the build decides how strongly they are enforced.
+
+| Grant | Allows |
+|---|---|
+| (always) | reading reflected World data; writing its own data contract and singleton; sending to its own channels |
+| `world_write = [owner, …]` | writing inputs of other modules' data contracts |
+| `send = [channel, …]` | sending to other modules' channels (intents; widget modules sending `luna-ui::UiEvent`) |
+| `apis` (from `uses`) | calling those API tables |
+| `invoke = [area, …]` | invoking capabilities of those areas asynchronously (§10.5) |
+| `gpu` | creating GPU data and passes in render slots (§16.1) |
+| `modules` | enabling, disabling, loading and reloading other modules |
+| `io_read`, `io_write` | file IO through the platform's services |
+
+- The App's **policy** decides which requested grants are given. By default static and native modules get what they ask for (they are trusted code), and the grant is still checked at every host and API boundary, so a request that was not granted fails with `DENIED`. wasm modules get what they ask for except `modules` and `io_write`, unless the App allows them.
+- **wasm modules are sandboxed**: only the host-function groups of their grants are linked; each module has a fuel budget per frame (wasmi fuel), a memory cap (`StoreLimits`) and a stack limit. Exhaustion is status `LIMIT` and faults the module, so a looping wasm module no longer hangs the frame (EXT "Implications" 7).
+- **Native code is not sandboxed**, and the policy treats it as trusted because it can read any memory.
+
+### 10.5 Capabilities and the invoke boundary
+
+- Capability handlers run in the `exclusive` class with a `CapCtx` (World, the module's cache, its API handles, `invoke_async`) instead of `&mut App` (D9).
+- Any module may queue an invocation with `invoke_async(id, json) -> ticket` (grant `invoke`). The host runs queued invocations at the **invoke boundary** after `Last`, in queue order, and posts each result to the channel `luna-app::InvokeResult { ticket, status }` (payload: the JSON result), read in the next frame.
+- The agent link is an ordinary module: its `First` system reads requests from its socket and queues them; its `Last` system sends the results that arrived. `luna_agent_link::pump` and its call in the facade go away, and a C-hosted game is reachable by agents through the same boundary (AUDIT §4 "Gaps").
+- Module enable, disable, load and reload requested during a frame (by capability or API) are applied at the boundary, never inside a stage.
+
+### 10.6 Lifecycle, faults and restart
+
+| Step | What the host does | What the module does |
+|---|---|---|
+| resolve | read the manifest; check ABI, versions, APIs, grants | — |
+| load | create the module's singleton entity; link the code (static: construct; native: shadow copy and load; wasm: instantiate with the granted imports and limits) | `load(ctx)`: register its data contract, systems, labels, capabilities and APIs; rebuild its cache from the World; read its state blob if present |
+| run | run its systems in schedule order; route API calls and capabilities to it | work |
+| unload | suspend dependents; remove its systems, capabilities and API tables | `unload(ctx)`: optionally write state blobs to its singleton; drop the cache |
+| reload | unload dependents in reverse order, unload, load the new code, migrate changed layouts (§10.7), load dependents | as load |
+
+- **Data stays** on unload: entities, components, blobs, channels, symbols and registrations.
+- **Faults.** A panic (caught around each static system and handler, and in the SDK), a wasm trap, a negative status from a system or from `load`, a fuel or memory limit, or a debug access violation faults the module. The host unloads it after the current system and **suspends** its dependents (systems stop, state `Suspended`) until it is enabled again (D11, D12). A capability that returns an error is not a fault.
+- **Restart rules** follow from `build` (§2.3): every module can be disabled and enabled live; `native` and `wasm` modules swap code live; `static` modules need a process restart for new code. A module with an expensive cache (the renderer's device, pipelines and uploads) documents the cost of disabling it; that is a cost, not a different rule.
+
+### 10.7 Defaults and reload migration by field name
+
+- Components have **defaults**: `component!` takes them from `Default`, JSON descriptors from a `default` object. `ecs.spawn`, scene loading and migration fill missing fields with them instead of zero bytes (AUDIT §12 "Component defaults").
+- When a reloaded module registers a component it owns with a different layout, the host migrates every row instead of failing with `LayoutMismatch`: fields with the same name and kind are copied, a numeric kind change is converted with clamping, new fields get the default, dropped fields are lost and logged. Channels migrate their kept records the same way; blobs are opaque.
+- Only the owner may change a layout; anyone else registering a different layout gets `CONFLICT`.
+- The same migration loads snapshots and scene files saved with older layouts (§13.1).
+
+## 11. Scenes, prefabs and assets as data
+
+### 11.1 Scenes
+
+- A **scene** is a set of entities with components, blobs and hierarchy, in two forms: **JSON** for authoring (agents and diffs: components and fields by name, symbols as strings, entity references as scene-local ids, assets by GUID) and **binary**, a World snapshot restricted to the scene's entities (§13.1). JSON converts to binary offline or at load.
+- `scene.load` spawns a scene (scene-local ids remapped to new entities, asset GUIDs resolved to asset entities, attached under an optional parent); `scene.save` writes a subtree. Loading is a batch of commands applied at a stage boundary.
+- A scene holds no code: behaviour comes from the modules whose components it contains (ENG §6).
+
+### 11.2 Prefabs
+
+- A **prefab** is a scene whose root carries the core tag `luna-ecs::Prefab`. Prefab entities stay in the World, excluded from every query that does not name `Prefab` (the core tag `luna-ecs::Disabled` works the same way for switched-off entities).
+- **Instantiate** copies the prefab subtree row by row with its blobs, remaps every `entity` field that points inside the subtree (descriptors know which fields are entities), drops the `Prefab` tag, attaches the copy and records `PrefabInstance { prefab }` on its root. Overrides are ordinary writes after instantiation; a scene file stores an instance as the prefab GUID plus the changed fields.
+- **Variants** are prefabs authored as "another prefab plus overrides" and flattened at load. Runtime sharing of prefab components (Flecs `Inherit`) and pushing prefab edits into existing instances are not part of the paradigm (GAME item 9).
+
+### 11.3 Assets and importers
+
+- An **asset** is an entity with `luna-scene::Asset { guid, importer: symbol, version, state }` and the blobs of its imported form (a mesh entity holds cluster data, a texture entity its pixels, a shape entity its binary shape). The module that consumes a kind registers the component that marks it (`luna-renderer::Mesh`, `luna-renderer::Texture`, `luna-physics-module::Shape`).
+- An **importer** is an entry of an API table registered under file extensions and a version (`luna.assets.importer.v1`); `luna.assets` keeps the registry. `asset.import { path }` runs the importer on the source bytes from platform IO, caches the output by (source hash, importer version) and fills the asset entity; a newer importer version invalidates the cache (EXT "Implications" 12). Builds, tools and agents import through the same capability.
+- References to assets are `entity` fields at runtime and GUIDs in files.
+
+## 12. Gameplay building blocks
+
+### 12.1 Where gameplay code lives
+
+Gameplay is modules: a game is a plugin of game modules with components, systems in the fixed and frame stages, labels, channels and capabilities. The basic vocabulary of §12.2–12.4 is the module `luna.logic` (crate `luna-logic`); richer frameworks are optional modules. Every block is POD data plus systems, so it survives save, rollback and reload, works from C and scripts, and agents can author it (GAME "Add" 10–12).
+
+### 12.2 Timers and state machines
+
+- **Timers**: `Timer { remaining: f32, period: f32, flags (repeat, paused, in_steps), fired: u32 }`, ticked in `FixedFirst` by `luna.logic.timers` with `FixedTime.dt` (or one per step with `in_steps`). A firing timer increments `fired` and sends `TimerFired { entity, count }` to `luna-logic::TimerFired`. No closures, so timers live through save, rollback and reload.
+- **State machines**: `StateMachine { def: entity, state: symbol, previous: symbol, entered_step: u64 }` on the entity and a definition entity `StateMachineDef` with a blob of transition records (from, to, condition: a timer fired, an event of a channel whose source is this entity, a tag present or absent, a field compare; priority). `luna.logic.states` evaluates every machine in `FixedFirst` after the timers, in row ranges, and sends `StateChanged { entity, from, to }` in chunk order. Writing `state` directly also produces a `StateChanged`, through the change log. Definitions are data assets that agents and tools write as JSON.
+- **App states**: the game's mode (menu, playing, paused) is a state machine on the `luna.logic` singleton, applied at the start of `PreUpdate`. Entities with `StateScoped { state }` are despawned when that state is left; entering and leaving are `StateChanged` records.
+- **No coroutines in simulation state.** A coroutine's stack cannot be saved, rolled back, inspected or kept across a reload. A script host may offer coroutines only if it stores their state in components or blobs (§14).
+
+### 12.3 Tags
+
+- **Tags** are symbols with dotted names (`status.burning`), so the symbol table's parent links give the hierarchy.
+- `Tags { count: u8, ids: [u32; 7] }` (sorted) holds an entity's tags; more spill into the blob `luna-logic::tags`. Adding a tag writes a component, not a structural change, so frequently changing gameplay state does not churn tables. `TagQuery` (all of, any of, none of, with subtree matching) filters rows inside a query.
+- Zero-sized components stay for stable kinds (`Player`, `Enemy`) where table filtering pays for the move.
+
+### 12.4 Randomness and simulation input
+
+- `Rng { state: [u32; 4] }` (xoshiro128**) on the `luna.logic` singleton, plus an optional `Rng` per entity, seeded from (world seed, entity bits). Simulation code never uses an unseeded generator.
+- Simulation reads input from the per-step snapshot `StepInput` on the `luna.platform` singleton (actions' state and press counters for the step), not from frame input (§13.4).
+
+### 12.5 `luna.gameplay` (later, optional)
+
+A later module, not part of the refactor: **attributes** as POD components with base and current value, **effects** as entities targeting another entity (duration, period, stacking, modifier records in a blob), **cooldowns** as tagged effects, **abilities** as data assets driving state machines, with the tags of §12.3 as the glue. GAS's class hooks, ability subclasses and prediction keys are not copied: they do not cross the C ABI or survive reload (GAME item 15). A game that does not enable it pays nothing.
+
+### 12.6 AI
+
+Behaviour is systems over data: state machines (§12.2) for most entity logic. Behaviour trees, utility AI and navigation, when they come, are modules whose trees and settings are data assets evaluated by one system each, writing components and sending intents.
+
+## 13. Snapshots, save, rollback and replay
+
+### 13.1 The World snapshot
+
+- One binary format generated from descriptors: header and ABI version, the descriptor table, the symbol table, the entity allocator (generations, free-list order, retired slots), each table's rows of non-transient components, blobs, and optionally channel contents. The hierarchy travels in its component.
+- **Exact restore** replaces the World's contents and keeps entity ids: rollback, replay, reload safety nets.
+- **Remapped load** spawns the snapshot's entities as new ones and rewrites entity fields: scenes, prefabs, save games loaded into a running world.
+- Older layouts migrate by field name (§10.7). Components whose module is not loaded are kept as bytes with their descriptor until it is.
+- Capabilities `ecs.snapshot.save` and `ecs.snapshot.restore`; C `luna_world_snapshot` and `luna_world_restore`.
+
+### 13.2 Save games and module state
+
+A save game is a snapshot of persistent components (`transient` excluded), module state blobs included. Restoring it and loading the modules gives cold caches (rebuilt) or exact ones (from state blobs), per module (PHYS §5.8).
+
+### 13.3 Determinism
+
+- Each module declares its **determinism class**: `none`, `threads` (same results for any thread count in one binary) or `platform` (also bit-identical between native and wasm32, behind a feature, as physics already is).
+- What the engine guarantees: sequential schedule with stable order (§9.3), chunk-ordered commands and events (§9.5), deterministic ids (§9.6), the fixed step (§9.2), seeded randomness in the World (§12.4), sorted merges of internal parallel work.
+- What simulation code must not do: read the wall clock, iterate hash maps with random seeds, let table layout order decide anything observable, keep state outside the World.
+
+### 13.4 Prediction and rollback rules
+
+Networking is not built. These rules are written now so simulation code is ready for it (GAME item 14):
+
+1. Simulation runs only in the fixed stages.
+2. Time is `FixedTime` (step, dt), never the frame clock.
+3. Randomness comes from `Rng` in the World.
+4. Inputs are data per step (`StepInput`): held state plus one-shot press counters, so a re-simulated step sees the same input.
+5. Side effects that must not repeat (sounds, effects, UI, analytics) are intents to presentation channels; presentation consumers skip records sent while `FixedTime.resimulating` is set.
+6. Simulated components are marked `rollback` in their descriptor; rollback history is a ring of those columns and blobs (a memcpy of POD) plus the allocator state; everything else is recomputed.
+7. Spawns and despawns in simulation go through commands, so a rollback restores ids exactly and entities spawned in rolled-back steps vanish with the restore.
+8. Authoritative effects (damage, inventory) are not predicted.
+9. Replays and regression tests feed a recorded `StepInput` log and compare snapshot hashes after N steps (`crates/luna-demo/tests/determinism.rs`).
+
+## 14. Scripting host on the C ABI
+
+- A **script host is a module** (static or wasm) embedding a VM (Lua or Luau compiled to wasm, a JavaScript engine, a wasm-targeting language). It loads script assets and registers **each script as a child module** with its own manifest (from a header in the script or a sidecar) through `module_begin` / `module_end`, so scripts follow the module contract: data contract, systems with declared access, capabilities, grants, faults and reload.
+- Script systems are VM functions bound to chunk callbacks over declared queries. Per-entity conveniences (`on_update(entity)`) are a layer the host builds over a system, never per-object virtual calls (ENG §12 "What does not fit" 12).
+- Script state lives in components and blobs the script declares; VM globals are a cache rebuilt on load. Coroutines are allowed only if the host serializes them into a blob.
+- The host speaks the same ABI as hot modules (§10.2) and calls the same API tables; a wasm script host is sandboxed with each script's grants intersected with its own.
+- Code execution for agents (`script.eval`) is a `destructive` capability, off unless the App's policy grants it, and runs in the sandbox (EXT "Implications" 15).
+
+## 15. Agents, C and errors
+
+### 15.1 MCP exposure
+
+- Agents keep the four static tools (ADR 0003).
+- **Data is exposed generically.** Components, singletons, blobs, channels, symbols, the hierarchy and snapshots are reachable through `ecs.*` with no module code: `ecs.get`, `ecs.set`, `ecs.query`, `ecs.spawn`, `ecs.despawn`, `ecs.attach`, `ecs.detach`, `ecs.children`, `ecs.events`, `ecs.symbols`, `ecs.singleton.get`, `ecs.snapshot.save`, `ecs.snapshot.restore`. Outputs and managed components are read-only there.
+- **Verbs are capabilities.** A module registers capabilities for what is not a plain data edit (raycast, step, import, instantiate, press a button) and for every mutating API entry. Read-only capabilities never block on the GPU (`render.stats` returns the last frame's numbers).
+- Introspection: `module.list` (manifest, state, data contract, grants, labels), `schedule.list` (resolved order and access), `ecs.components` (descriptors with flags and defaults).
+
+### 15.2 Capability naming
+
+- Ids are `<area>.<verb>` or `<area>.<group>.<verb>`. `area` is the module's short name (`physics` for `luna.physics`, `combat` for `game.combat`). `verb` comes from a closed list in `luna-app`: `get`, `list`, `find`, `describe`, `explain`, `set`, `create`, `remove`, `spawn`, `despawn`, `attach`, `detach`, `load`, `save`, `restore`, `import`, `instantiate`, `step`, `pause`, `resume`, `enable`, `disable`, `reload`, `send`, `read`, `press`, `select`, `click`, `move`, `drag`, `scroll`, `key`, `type`, `cast`, `query`, `simulate`, `screenshot`, `stats`. Adding a verb is an edit to the list with a reason; `stats` is the one noun kept for counters.
+- Descriptors gain `module`, `since`, `deprecated` and `aliases`. A renamed id keeps its old id as an alias for one minor version (`platform.input` → `platform.input.get`, `physics.create_body` → `physics.body.create`).
+- `luna_search`'s `module` filter accepts a module name (`luna.renderer`) or an area (`render`).
+
+### 15.3 One status table
+
+| Code | Name | Meaning | JSON-RPC (agent link) |
+|---|---|---|---|
+| 0 | `OK` | success | result |
+| −1 | `INVALID` | bad argument: null pointer, bad UTF-8 or JSON, wrong size, unknown constant | −32602 |
+| −2 | `NOT_FOUND` | entity, component, channel, blob, module, API or capability does not exist | −32601 for an unknown capability, else −32000 |
+| −3 | `WRONG_PHASE` | not allowed in this thread class or stage | −32000 |
+| −4 | `DENIED` | not granted, or a write to an output or managed component | −32000 |
+| −5 | `CONFLICT` | layout mismatch, access conflict, duplicate id, ordering cycle | −32000 |
+| −6 | `LIMIT` | capacity, fuel, memory or a bound reached | −32000 |
+| −7 | `FAILED` | the operation failed for another reason | −32000 |
+| −8 | `PANIC` | a bug: a panic or trap caught at the boundary | −32603 |
+
+The same table is `LunaStatus` in C, the host ABI's status, `CapError`'s kinds, and the `data.status` field of JSON-RPC errors (D17). Functions that return a size (blob and event reads) return it as a non-negative value. The C error message is per thread and cleared at the start of every call.
+
+### 15.4 C API
+
+- `luna.h` holds the functions generated from `abi.json` (surface `capi`), typed wrappers generated from API table descriptions, and the app lifecycle (`luna_app_create`, `luna_app_add_module` by name from the static modules linked into the library, `luna_app_update`).
+- Physics, UI and platform functions that pack JSON for capabilities today become wrappers over API tables or component writes (AUDIT §4).
+- C functions are named like capabilities: `luna_<area>_<verb>` (`luna_platform_clipboard_get`, not `luna_clipboard_get`).
+
+## 16. Extension points per subsystem
+
+Every extension point is data or an API table, open to every module subject to its grants.
+
+### 16.1 Renderer: slots and GPU data
+
+- **Built-in drawables are data**: mesh instances (`MeshInstance { mesh, material: entity }`), lights, cameras (several, each with a target entity), dynamic meshes (`DynamicMesh` entities with vertex and index blobs), line sets (`LineSet` with a vertex blob; physics debug draw writes one), strands (`StrandSet` referencing GPU buffers), UI draw data (§16.3).
+- **GPU data are entities**: `GpuBuffer { size, usage }` with an optional `data` blob (uploads follow the blob's changed ranges), `GpuTexture { width, height, format, usage }` with an optional `pixels` blob, `GpuReadback { source, offset, size }` whose result blob appears frames later.
+- **Passes from other modules are entities**: `RenderPass { slot: symbol, kind (compute, fullscreen, indirect_draw), shader: entity (WGSL blob), order: i32 }` with a blob of bindings (GPU buffers and textures by entity, the frame's named targets) and dispatch or draw arguments, fixed or read from a GPU buffer, so the command count stays independent of scene size (R5.3).
+- **Slots** are named points of the frame: `simulate` (compute before culling: hair, particles), `after_gbuffer` (decals, extra G-buffer writes), `after_lighting` (HDR effects), `post_process` (before tonemap), `overlay` (after tonemap: debug lines), `ui` (UI roots). The renderer compiles each pass into its render graph with the declared accesses and caches pipelines per (shader entity, blob version).
+- RHI handles, the device and the render graph never leave the renderer (ADR 0017). Creating GPU data and passes needs the grant `gpu`.
+
+### 16.2 Physics
+
+- Contact and trigger events in the channels `luna-physics-module::ContactEvent` and `TriggerEvent`, opt-in per body, sorted after each fixed step (PHYS §5.3).
+- Pair and material rules as data (combine modes, pair overrides, sensor conversion) on the `luna.physics` singleton, so no contact callback runs inside the step.
+- Queries (raycast, shape cast, overlap, contacts of a body) through `luna.physics.query.v1`.
+- Characters, vehicles, joints, soft bodies, ragdolls and grooms are components and blobs whose inputs are components (`docs/design/physics.md` "Physics on luna's terms").
+
+### 16.3 UI
+
+- Widget kinds are data: `UiKindDef` entities (theme type chain, default bundle, parts, accessibility role), so widget modules of any build add kinds.
+- Custom drawing through the `draw` blob; custom materials as WGSL blobs on `UiMaterial` entities; custom input through `UiInputLog` and the event channel; drag and drop through `UiDragSource` and `UiDropTarget`.
+- `luna.ui` publishes its draw data as World data for the renderer's `ui` slot and owns no GPU objects (`docs/design/ui.md` §9).
+
+### 16.4 Assets
+
+Importers by extension and version through `luna.assets.importer.v1` (§11.3).
+
+### 16.5 Platform and input
+
+- Input arrives as singleton components (`KeyboardState`, `PointerState` with position and delta, `GamepadState`) and the channel `luna-platform-module::InputEvent` (records with text payloads).
+- Input actions are entities (`Action` with state and press counters, a bindings blob) grouped by `ActionSet` entities. The `ui_*` set and a default gameplay set (`move_*`, `look_*`, `jump`, `fire`, …) ship with `luna.platform`; games add sets by spawning them.
+- Platform services (clipboard, cursor, IME, URIs, file IO) through `luna.platform.services.v1`.
+
+### 16.6 Scene
+
+Transform propagation (label `luna.scene.propagate`), interpolation (`Interpolated` marker; `luna.scene.interpolate` blends previous and current `GlobalTransform` by `FixedTime.alpha` into `RenderTransform`), visibility inheritance.
+
+## 17. Naming
+
+| Thing | Rule | Example |
+|---|---|---|
+| Crate | `luna-<area>`; a module crate that wraps a library of the same area takes `-module` | `luna-scene`, `luna-physics-module` |
+| Module | `<owner>.<area>`, lowercase, `_` inside words | `luna.physics_hair`, `game.combat` |
+| System | `<module>.<name>` | `luna.physics.sync_in` |
+| Label | `<module>.<phase>` | `luna.scene.propagate` |
+| Component, channel record | `<crate>::<Type>`, `UpperCamelCase`, stable | `luna-scene::Transform` |
+| Blob | `<crate>::<snake_name>` | `luna-ui::text` |
+| Singleton | the module name | `luna.platform` |
+| Symbol | dotted lowercase | `status.burning` |
+| API table | `<module>.<group>.v<major>` | `luna.physics.query.v1` |
+| Capability | `<area>.<verb>`, `<area>.<group>.<verb>` | `physics.body.create` |
+| C function | `luna_<area>_<verb>`, `luna_<area>_<group>_<verb>` | `luna_physics_body_create` |
+| Host function | `snake_case` | `events_read`, `api_call` |
+| Test | the behaviour, never a document or issue | `reload_keeps_system_order` |
+
+Code comments, logs and test names describe behaviour and never cite documents or issues (`docs/conventions.md`).
+
+## 18. Enforcement
+
+| Rule | Check |
+|---|---|
+| Components are POD with descriptors | `component!` layout asserts at compile time; descriptor validation on registration from C and hot modules; `crates/luna-ecs/tests/descriptor.rs` |
+| The World holds reflected data only | the typed resource map is removed (R11-44); `crates/luna/tests/paradigm.rs` loads the default plugin and every engine module and asserts every World item has a descriptor |
+| Modules meet through contracts and APIs | each module crate exposes `pub mod contract` (components, records, blob and symbol names, API facades) behind feature `contract` and the rest behind default feature `module`; `crates/luna/tests/paradigm.rs` reads `cargo metadata` and fails when a module crate depends on another module crate with default features |
+| One manifest, declared data contract | `luna_app::testing::check_module`, called in every module's tests: manifest parses, registrations match `contract`, every system has a stage and declared access, at most two exclusive systems per module |
+| Access is what was declared | the debug access guard faults on violations; module test suites run in debug |
+| Order survives reload | `crates/luna-app/tests/schedule.rs`: `reload_keeps_system_order`, `disable_enable_keeps_system_order`, `ordering_cycle_is_reported` |
+| Capabilities named and complete | `check_capabilities` runs `check_capability_ids` (verb list, area matches module); its legacy allowlist is empty after R11-44 |
+| ABI append-only | `crates/luna-abi/tests/abi_append_only.rs` against `abi.lock.json`; `crates/luna-capi/tests/header.rs` (generated header up to date) |
+| One status table | `crates/luna-abi/tests/status.rs` (C, host and `CapError` agree); the agent-link mapping test |
+| Determinism | `crates/luna-demo/tests/determinism.rs` (snapshot hash after 600 fixed steps at 1 and 8 threads); the physics cross-thread and cross-platform tests; `clippy.toml` `disallowed-methods` (`Instant::now`, `SystemTime::now`, `HashMap::new`, `thread_rng`) in simulation crates (`luna-logic`, `luna-scene`, `luna-physics-module`, the gameplay examples) |
+| Work follows changes | `crates/luna-physics-module/tests/sync_cost.rs` thresholds (R11-05, R11-08); `crates/luna-ecs/tests/cost.rs` (R11-01, R11-07); renderer steady frame uploads 0 bytes with 10k static instances (R11-33); UI budgets (`docs/design/ui.md` §12) |
+| wasm limits | `crates/luna-app/tests/hot_limits.rs`: a looping wasm module faults with `LIMIT` and the frame finishes |
+| Docs match code | every ticket updates its design document "as built"; R11-44 rereads all of them |
+
+The workspace has no hosted CI. These checks run in each ticket's acceptance (`cargo test --workspace`, clippy with `-D warnings`, fmt, the wasm32 builds) and in the final checks of `docs/checklist.md` E.
