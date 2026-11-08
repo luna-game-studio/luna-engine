@@ -354,7 +354,11 @@ impl App {
                 let ids = ids.filter_map(|n| self.world.component_id_by_name(n));
                 f.components.extend(ids.map(|id| (id, owner.clone())));
             }
-            let channels = rec.owned.channels.iter().filter(|n| !grants.send.contains(n));
+            let channels = rec
+                .owned
+                .channels
+                .iter()
+                .filter(|n| !grants.send.contains(n));
             let ids = channels.filter_map(|n| self.world.channel_id(n));
             f.channels.extend(ids.map(|id| (id, owner.clone())));
         }

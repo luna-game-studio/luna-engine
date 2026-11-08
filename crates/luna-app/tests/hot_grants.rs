@@ -5,7 +5,9 @@ mod common;
 use common::{Target, install, manifest};
 
 use luna_abi::status;
-use luna_app::{App, Build, CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
+use luna_app::{
+    App, Build, CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
+};
 use luna_ecs::{ComponentDesc, ComponentFlags, Entity, FieldDesc, ScalarKind};
 use serde_json::json;
 
@@ -163,7 +165,8 @@ fn an_invoke_writing_another_modules_component_needs_a_grant_and_never_writes_an
     let mut app = App::new();
     app.add_module(gain(ComponentFlags::NONE)).unwrap();
     app.load_hot_module(&path).unwrap();
-    app.invoke("counter.gain.set", json!({ "gain": 3 })).unwrap();
+    app.invoke("counter.gain.set", json!({ "gain": 3 }))
+        .unwrap();
     let input: Entity = app.world.singleton("counter.input");
     let id = app.world.component_id_by_name("counter::Gain").unwrap();
     // SAFETY: the gain is a single u32.

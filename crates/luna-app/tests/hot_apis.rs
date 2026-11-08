@@ -5,12 +5,12 @@
 mod common;
 use common::{Target, install, manifest};
 
-/// The manifest tables of the `step_api` build, which uses `counter.step.v1`.
-const USES_STEP: &str = "\n[uses]\napis = [{ name = \"counter.step.v1\", minor = 0 }]\n";
-
 use luna_abi::status;
 use luna_app::{ApiCall, App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
 use luna_ecs::{Entity, Stage, World};
+
+/// The manifest tables of the `step_api` build, which uses `counter.step.v1`.
+const USES_STEP: &str = "\n[uses]\napis = [{ name = \"counter.step.v1\", minor = 0 }]\n";
 
 luna_ecs::component! {
     #[derive(Default)]

@@ -233,7 +233,9 @@ impl Code {
     }
 
     fn loaded(&self) -> &Loaded {
-        self.loaded.get().expect("systems, capabilities and APIs run after load")
+        self.loaded
+            .get()
+            .expect("systems, capabilities and APIs run after load")
     }
 
     fn apis(&self) -> &[Api] {
@@ -500,7 +502,11 @@ fn denied(ctx: &ModuleContext, desc: &SystemDesc, owned: &[ComponentId]) -> Opti
     let (world, foreign) = (&*ctx.world, &ctx.foreign);
     let mut writes = query_writes.chain(desc.writes.iter().copied());
     let write = writes.find_map(|id| write_denied(world, id, owned, foreign));
-    let send = || desc.sends.iter().find_map(|&ch| send_denied(world, ch, foreign));
+    let send = || {
+        desc.sends
+            .iter()
+            .find_map(|&ch| send_denied(world, ch, foreign))
+    };
     write
         .map(|why| format!("writes {why}"))
         .or_else(|| send().map(|why| format!("sends to {why}")))
@@ -842,7 +848,9 @@ impl Scope<'_, '_> {
             |l| l.component(id, WRITE),
             |w, code| {
                 let id = ComponentId(id);
-                let d = w.component_desc(id).ok_or((status::NOT_FOUND, String::new()))?;
+                let d = w
+                    .component_desc(id)
+                    .ok_or((status::NOT_FOUND, String::new()))?;
                 match code.write_denied(w, id) {
                     Some(why) => Err((status::DENIED, format!("writes {why}"))),
                     None => Ok(d.size as usize),
@@ -1032,7 +1040,9 @@ impl Scope<'_, '_> {
             |l| l.channel(channel, WRITE),
             |w, code| {
                 let ch = ChannelId(channel);
-                let d = w.channel_desc(ch).ok_or((status::NOT_FOUND, String::new()))?;
+                let d = w
+                    .channel_desc(ch)
+                    .ok_or((status::NOT_FOUND, String::new()))?;
                 match send_denied(w, ch, &code.loaded().foreign) {
                     Some(why) => Err((status::DENIED, format!("sends to {why}"))),
                     None => Ok((d.record.size, d.payload_bytes)),

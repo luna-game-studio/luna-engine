@@ -71,7 +71,10 @@ fn a_wasm_module_importing_the_api_functions_without_using_an_api_is_refused() {
     let path = install("limits_imports", Target::Wasm, "step_api");
     let mut app = App::new();
     let err = app.load_hot_module(&path).unwrap_err().to_string();
-    assert!(err.contains("`use_api`") || err.contains("`api_call`"), "{err}");
+    assert!(
+        err.contains("`use_api`") || err.contains("`api_call`"),
+        "{err}"
+    );
     assert!(err.contains("uses"), "{err}");
     assert_eq!(app.module_state("counter"), None);
 }

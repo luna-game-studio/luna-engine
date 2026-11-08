@@ -352,7 +352,8 @@ impl ModuleContext<'_> {
         desc: CapabilityDesc,
         handler: impl Fn(&mut App, Value) -> Result<Value, CapError> + Send + Sync + 'static,
     ) -> Result<(), ModuleError> {
-        self.caps.insert(&self.manifest.name, desc, Arc::new(handler))
+        self.caps
+            .insert(&self.manifest.name, desc, Arc::new(handler))
     }
 
     /// Provides the API table described by `description` (JSON: `{api: {name, minor},
@@ -375,7 +376,10 @@ impl ModuleContext<'_> {
     ) -> Result<(), ModuleError> {
         let m = self.manifest;
         let listed = m.provides.apis.iter();
-        if !listed.clone().any(|a| a.name == desc.name && a.minor <= desc.minor) {
+        if !listed
+            .clone()
+            .any(|a| a.name == desc.name && a.minor <= desc.minor)
+        {
             return Err(ModuleError::Denied(format!(
                 "module `{}` provides API `{}` minor {}, which its manifest's provides does not list",
                 m.name, desc.name, desc.minor
