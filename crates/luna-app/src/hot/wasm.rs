@@ -19,8 +19,11 @@ struct Funcs {
     run_chunk: TypedFunc<(i32, i64, i32, i32, i32, i32), i32>,
     invoke: TypedFunc<(i32, i64, i32, i32), i32>,
     /// Absent in modules that provide no API table.
-    api_call: Option<TypedFunc<(i32, i32, i64, i32, i32, i32, i32), i32>>,
+    api_call: Option<ApiCallFunc>,
 }
+
+/// `luna_module_api_call(api, entry, run, input, input_len, output, output_cap)`.
+type ApiCallFunc = TypedFunc<(i32, i32, i64, i32, i32, i32, i32), i32>;
 
 #[derive(Default)]
 struct State {
