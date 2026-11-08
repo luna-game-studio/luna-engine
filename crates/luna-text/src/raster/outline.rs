@@ -4,9 +4,9 @@ use skrifa::instance::{Location, Size};
 use skrifa::outline::{DrawSettings, HintingInstance, OutlinePen, SmoothMode, Target};
 use skrifa::raw::FontRef;
 use skrifa::{GlyphId, MetadataProvider};
-use zeno::{Cap, Command, Join, Mask, PathBuilder, Stroke, Style};
+use zeno::{Cap, Command, Join, Mask, PathBuilder, Stroke, Style, Vector};
 
-use super::{GlyphImage, GlyphKey, Hinting, ImageFormat, subpixel_bins};
+use super::{GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, subpixel_bins};
 use crate::fonts::FontSettings;
 
 #[derive(Copy, Clone, PartialEq)]
@@ -198,6 +198,32 @@ pub(super) fn load(
     Some(out)
 }
 
+/// The outline as Godot rasterizes it: hinted, shifted to its subpixel bin, emboldened and
+/// transformed by the font's settings.
+pub(super) fn prepare(
+    font: &FontRef,
+    location: &Location,
+    settings: &FontSettings,
+    glyph: GlyphId,
+    size: f32,
+    shift: f32,
+) -> Option<Outline> {
+    let mut outline = load(font, location, settings.hinting, glyph, size)?;
+    for p in outline.points_mut() {
+        p[0] += shift;
+    }
+    if settings.embolden != 0.0 {
+        outline.embolden(settings.embolden * size / 16.0);
+    }
+    if settings.transform != [1.0, 0.0, 0.0, 1.0] {
+        outline.transform(settings.transform);
+    }
+    Some(outline)
+}
+
+/// FreeType's LCD subpixel offset (21/64 px): each colour samples the outline moved by it.
+const LCD_SHIFT: f32 = 21.0 / 64.0;
+
 pub(super) fn rasterize(
     font: &FontRef,
     location: &Location,
@@ -205,35 +231,60 @@ pub(super) fn rasterize(
     glyph: GlyphId,
     key: &GlyphKey,
 ) -> Option<GlyphImage> {
-    let mut outline = load(font, location, settings.hinting, glyph, key.size_px())?;
-    // Godot shifts the outline before emboldening and transforming it.
     let shift = key.subpixel as f32 / subpixel_bins(key.size) as f32;
-    for p in outline.points_mut() {
-        p[0] += shift;
-    }
-    if settings.embolden != 0.0 {
-        outline.embolden(settings.embolden * key.size_px() / 16.0);
-    }
-    if settings.transform != [1.0, 0.0, 0.0, 1.0] {
-        outline.transform(settings.transform);
-    }
+    let outline = prepare(font, location, settings, glyph, key.size_px(), shift)?;
     let path = outline.commands();
     // Godot strokes outlines with a radius of a quarter of their size, butt caps, round joins.
     let style = match key.outline {
         0 => Style::default(),
         size => Style::Stroke(*Stroke::new(size as f32 / 2.0).join(Join::Round).cap(Cap::Butt)),
     };
-    let (data, place) = Mask::new(&path).style(style).render();
-    if place.width == 0 || place.height == 0 {
+    let lcd = match key.mode {
+        RasterMode::Lcd(layout) => Some(layout),
+        _ => None,
+    };
+    let (pad_x, pad_y) = match lcd {
+        Some(LcdLayout::Rgb | LcdLayout::Bgr) => (LCD_SHIFT, 0.0),
+        Some(_) => (0.0, LCD_SHIFT),
+        None => (0.0, 0.0),
+    };
+    let b = zeno::bounds(&path, style, None);
+    let (left, top) = ((b.min.x - pad_x).floor(), (b.min.y - pad_y).floor());
+    let width = ((b.max.x + pad_x).ceil() - left).max(0.0) as u32;
+    let height = ((b.max.y + pad_y).ceil() - top).max(0.0) as u32;
+    if width == 0 || height == 0 {
         return None;
     }
+    let render = |dx: f32, dy: f32| {
+        Mask::new(&path)
+            .style(style)
+            .size(width, height)
+            .offset(Vector::new(dx - left, dy - top))
+            .render()
+            .0
+    };
+    let (format, data) = match lcd {
+        None => (ImageFormat::Coverage, render(0.0, 0.0)),
+        Some(layout) => {
+            // Red samples the outline moved right (down when vertical), blue the other way.
+            let (dx, dy) = (pad_x, pad_y);
+            let mut channels = [render(dx, dy), render(0.0, 0.0), render(-dx, -dy)];
+            if matches!(layout, LcdLayout::Bgr | LcdLayout::VerticalBgr) {
+                channels.swap(0, 2);
+            }
+            let rgba = (0..channels[0].len())
+                .flat_map(|i| [channels[0][i], channels[1][i], channels[2][i], 255])
+                .collect();
+            (ImageFormat::Lcd, rgba)
+        }
+    };
     Some(GlyphImage {
-        format: ImageFormat::Coverage,
-        width: place.width,
-        height: place.height,
+        format,
+        width,
+        height,
         data,
-        left: place.left as f32,
-        top: place.top as f32,
+        left,
+        top,
         scale: 1.0,
     })
 }

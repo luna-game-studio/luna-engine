@@ -4,8 +4,8 @@
 mod golden;
 
 use luna_text::{
-    FontDb, FontId, FontSettings, GlyphImage, GlyphKey, Hinting, ImageFormat, physical_size,
-    rasterize, subpixel_bins, subpixel_position,
+    FontDb, FontId, FontSettings, GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout,
+    RasterMode, physical_size, rasterize, subpixel_bins, subpixel_position,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -212,4 +212,48 @@ fn outline_strokes_both_sides_of_the_contour_by_a_quarter_of_its_size() {
     assert_eq!(at(&filled, 20.0), 255);
     assert_eq!(at(&ring, 20.0), 0);
     assert_eq!(at(&ring, 17.0), 255);
+}
+
+fn lcd(db: &FontDb, font: FontId, glyph: u32, layout: LcdLayout) -> GlyphImage {
+    let key = GlyphKey {
+        mode: RasterMode::Lcd(layout),
+        ..GlyphKey::new(font, glyph, 16.0)
+    };
+    rasterize(db, &key).unwrap()
+}
+
+fn rgb(image: &GlyphImage, x: usize, y: usize) -> [u8; 3] {
+    let i = (y * image.width as usize + x) * 4;
+    [image.data[i], image.data[i + 1], image.data[i + 2]]
+}
+
+fn swapped(a: &GlyphImage, b: &GlyphImage) -> bool {
+    (a.data.chunks(4).zip(b.data.chunks(4))).all(|(a, b)| [a[0], a[1], a[2]] == [b[2], b[1], b[0]])
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn lcd_samples_each_subpixel_a_third_of_a_pixel_apart() {
+    let (mut db, font) = load(INTER);
+    let font = unhinted(&mut db, font);
+    let t = db.glyph_index(font, 'T');
+    let gray = rasterize(&db, &GlyphKey::new(font, t, 16.0)).unwrap();
+    let image = lcd(&db, font, t, LcdLayout::Rgb);
+    assert_eq!(image.format, ImageFormat::Lcd);
+    assert_eq!(bounds(&image), bounds(&gray));
+    assert!(image.data.chunks(4).all(|p| p[3] == 255));
+    // The stem's left edge (x 4.43) is in column 4: its red third lies further left, so less
+    // of it is covered than of its blue third.
+    let [r, g, b] = rgb(&image, 4, 8);
+    assert!(r < g && g < b, "{r} {g} {b}");
+    assert_golden!("lcd_t_16_rgb", image);
+    assert!(swapped(&image, &lcd(&db, font, t, LcdLayout::Bgr)));
+
+    // Vertically the bar's lower edge (y 10.33, in the second row) covers more of the red
+    // top third than of the blue bottom third.
+    let image = lcd(&db, font, t, LcdLayout::VerticalRgb);
+    assert_eq!(image.top, -12.0);
+    let [r, g, b] = rgb(&image, 1, 1);
+    assert!(r > g && g > b, "{r} {g} {b}");
+    assert_golden!("lcd_t_16_vrgb", image);
+    assert!(swapped(&image, &lcd(&db, font, t, LcdLayout::VerticalBgr)));
 }
