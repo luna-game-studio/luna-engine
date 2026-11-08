@@ -3,6 +3,7 @@
 mod atlas;
 mod bmfont;
 mod caret;
+mod dictionary;
 mod fonts;
 mod hyphenation;
 mod line;
@@ -15,6 +16,7 @@ mod unicode;
 pub use atlas::{AtlasGlyph, AtlasKind, AtlasPage, DirtyRect, GlyphAtlas};
 pub use bmfont::{BitmapFont, BitmapGlyph};
 pub use caret::{CaretRect, Carets};
+pub use dictionary::{DictionaryPackError, load_dictionary_pack};
 pub use fonts::{FontDb, FontError, FontId, FontInfo, FontMetrics, FontSettings, Spacing};
 pub use hyphenation::Hyphenator;
 pub use line::{

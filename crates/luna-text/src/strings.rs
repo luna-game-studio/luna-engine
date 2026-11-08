@@ -37,7 +37,7 @@ pub fn to_title(text: &str, language: Option<&str>) -> String {
     let mapper = TitlecaseMapper::new();
     let mut out = String::with_capacity(text.len());
     let mut start = 0;
-    for end in crate::unicode::word_segmenter().segment_str(text).skip(1) {
+    for (end, _) in crate::unicode::word_segments(text) {
         let segment = &text[start..end];
         out.push_str(&mapper.titlecase_segment_to_string(
             segment,

@@ -243,6 +243,7 @@ pub struct Paragraph {
     /// Revision of every face in the span stacks when last shaped.
     revisions: Vec<(FontId, u64)>,
     script_revision: u64,
+    pack_revision: u64,
 }
 
 impl Paragraph {
@@ -303,6 +304,7 @@ impl Paragraph {
             ));
             self.revisions.clear();
             self.script_revision = db.script_revision();
+            self.pack_revision = crate::dictionary::revision();
             for span in &self.spans {
                 if let SpanKind::Text(style) = &span.kind {
                     for f in db.stack(style.font) {
@@ -320,6 +322,7 @@ impl Paragraph {
     pub fn is_stale(&self, db: &FontDb) -> bool {
         self.shaped.is_none()
             || self.script_revision != db.script_revision()
+            || self.pack_revision != crate::dictionary::revision()
             || self.revisions.iter().any(|&(f, r)| db.revision(f) != r)
     }
 }
@@ -575,6 +578,13 @@ fn shape(
         let mut soft = vec![false; len + 1];
         for (i, info) in analysis.char_info().iter().enumerate() {
             if info.is_soft_wrap_opportunity() {
+                soft[map[i] as usize] = true;
+            }
+        }
+        // A dictionary pack adds the breaks inside words of the scripts it has dictionaries for.
+        if let Some(breaks) = crate::unicode::pack_line_breaks(&atext) {
+            for b in breaks {
+                let i = byte_at.partition_point(|&at| at < b);
                 soft[map[i] as usize] = true;
             }
         }
