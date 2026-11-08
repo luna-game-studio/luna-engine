@@ -301,3 +301,40 @@ fn a_despawned_node_is_no_longer_drawn_and_a_texture_change_repaints_its_users()
     assert_eq!(ui.prims[ui.order[0] as usize].p1[2], 1.0, "the new width");
     let _ = user;
 }
+
+#[test]
+fn changing_a_labels_text_repaints_only_that_label_and_uploads_only_new_glyphs() {
+    use luna_ui::text::*;
+    let mut app = app();
+    let root = screen_root(&mut app.world);
+    // Above 20 px glyphs sit on whole pixels: one raster per glyph.
+    let settings = app.world.spawn((UiLabelSettings {
+        font_size: 24.0,
+        ..UiLabelSettings::default()
+    },));
+    let labels: Vec<Entity> = ["aaa", "bbb"]
+        .map(|t| {
+            let e = spawn(&mut app.world, "label", root).unwrap();
+            app.world.get_mut::<UiLabel>(e).unwrap().settings = Some(settings);
+            set_text(&mut app.world, e, t);
+            e
+        })
+        .into();
+    app.update();
+    assert_eq!(stats(&app).painted_nodes, 2);
+    assert_eq!(stats(&app).primitives, 6, "one per glyph");
+
+    app.update();
+    assert_eq!(stats(&app).painted_nodes, 0);
+    assert_eq!(ui(&app).stats.uploaded_bytes, 0);
+
+    set_text(&mut app.world, labels[0], "aab");
+    app.update();
+    assert_eq!(stats(&app).painted_nodes, 1);
+    assert_eq!(ui(&app).stats.uploaded_bytes, 3 * 96, "glyphs already in the atlas");
+
+    set_text(&mut app.world, labels[0], "aac");
+    app.update();
+    let bytes = ui(&app).stats.uploaded_bytes;
+    assert!(bytes > 3 * 96 && bytes < 3 * 96 + 4 * 40 * 40, "{bytes}: one new glyph");
+}
