@@ -20,6 +20,7 @@ mod kinds;
 pub mod layout;
 mod names;
 pub mod testing;
+pub mod text;
 pub mod tree;
 
 use std::any::{Any, TypeId};
@@ -71,6 +72,15 @@ pub fn init(world: &mut World) {
     world.register::<UiCenter>();
     events::init(world);
     draw::register(world);
+    text::register(world);
+    layout::set_measure(
+        world,
+        "label",
+        layout::MeasureFn {
+            min: text::measure_label,
+            height_for_width: true,
+        },
+    );
     if world.resource::<UiNames>().is_none() {
         world.insert_resource(UiNames::default());
     }

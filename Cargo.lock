@@ -2116,6 +2116,7 @@ dependencies = [
  "luna-ecs",
  "luna-renderer",
  "luna-rhi",
+ "luna-text",
  "png",
  "rayon",
  "serde_json",
