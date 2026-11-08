@@ -1,9 +1,11 @@
 use luna_app::App;
 use luna_app::testing::{check_capabilities, check_module};
 use luna_ecs::Component;
-use luna_platform::{InputEvent, Instant, KeyCode, KeyInput, Services, Time};
+use luna_platform::{Cursor, CursorShape, InputEvent, Instant, KeyCode, KeyInput, Services, Time};
 use luna_platform_module::{
-    Action, AppExit, INPUT_KEY, INPUT_TEXT, PlatformFrame, PlatformModule, action,
+    Action, AppExit, INPUT_CAUSE_AGENT, INPUT_CAUSE_DEVICE, INPUT_KEY, INPUT_MOUSE_BUTTON,
+    INPUT_POINTER_MOVED, INPUT_TEXT, InputEvent as InputRecord, PlatformFrame, PlatformModule,
+    PointerCursor, action,
 };
 use serde_json::json;
 
@@ -469,5 +471,52 @@ fn open_uri_opens_links_and_rejects_non_uris() {
     assert!(
         app.invoke("platform.open_uri", json!({ "uri": "rm -rf" }))
             .is_err()
+    );
+}
+
+#[test]
+fn a_pointer_cursor_written_to_the_world_shows_on_the_window() {
+    let mut app = app();
+    let services = app.world.resource::<Services>().unwrap().clone();
+    let platform = app.world.find_singleton("luna.platform").unwrap();
+    let forbidden = CursorShape::ALL
+        .iter()
+        .position(|&s| s == CursorShape::Forbidden)
+        .unwrap() as u32;
+    app.world
+        .insert(platform, (PointerCursor { shape: forbidden },));
+    frame(&mut app);
+    assert_eq!(
+        services.shown_cursor(),
+        Cursor::Shape(CursorShape::Forbidden)
+    );
+}
+
+#[test]
+fn simulated_input_is_tagged_as_agent_input_after_the_frames_device_input() {
+    let mut app = app();
+    let channel = app.world.channel_id(InputRecord::NAME).unwrap();
+    let mut cursor = app.world.channel_cursor(channel);
+    let held = json!({ "events": [
+        { "type": "pointer_moved", "x": 5, "y": 6 },
+        { "type": "mouse_button", "button": "Left", "pressed": true }
+    ] });
+    app.invoke("platform.input.simulate", held).unwrap();
+    let real = InputEvent::PointerMoved { x: 1.0, y: 2.0 };
+    hand(&mut app, vec![real], Time::new(Instant::now()));
+    let got: Vec<_> = app
+        .world
+        .read_events(&mut cursor)
+        .unwrap()
+        .map(|e| InputRecord::from_bytes(e.record))
+        .map(|r| (r.kind, r.cause, r.buttons))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (INPUT_POINTER_MOVED, INPUT_CAUSE_DEVICE, 0),
+            (INPUT_POINTER_MOVED, INPUT_CAUSE_AGENT, 0),
+            (INPUT_MOUSE_BUTTON, INPUT_CAUSE_AGENT, 1),
+        ]
     );
 }

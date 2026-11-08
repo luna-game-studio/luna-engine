@@ -480,7 +480,7 @@ fn actions_set(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({ "count": all_actions(world).len() }))
 }
 
-fn simulate(app: &mut App, args: Value) -> Result<Value, CapError> {
+fn simulate(args: Value, cache: &mut Cache) -> Result<Value, CapError> {
     let Some(list) = args.get("events").and_then(Value::as_array) else {
         return Err(invalid("`events` must be an array"));
     };
@@ -497,11 +497,8 @@ fn simulate(app: &mut App, args: Value) -> Result<Value, CapError> {
             events.push(parse::<Event>(e.clone())?);
         }
     }
-    let services = services(app);
     let queued = events.len();
-    for e in events {
-        services.queue_input(e);
-    }
+    cache.agent.extend(events);
     Ok(json!({ "queued": queued }))
 }
 
@@ -522,6 +519,7 @@ impl Module for PlatformModule {
                 KeyboardState::NAME,
                 PointerState::NAME,
                 GamepadState::NAME,
+                PointerCursor::NAME,
                 ActionSet::NAME,
                 Action::NAME,
                 StepInput::NAME,
@@ -616,8 +614,9 @@ impl Module for PlatformModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Simulate input".into(),
-                summary: "Queues key, text, IME, pointer, touch and gamepad events for the next frame."
-                    .into(),
+                summary:
+                    "Queues key, text, IME, pointer, touch and gamepad events for the next frame."
+                        .into(),
                 description: "Each event has a `type`: `key` (`key` logical name like `a` or \
                     `Enter`, optional `code` physical name like `KeyA`, `pressed`, `repeat`, \
                     `text`, `modifiers` {shift, ctrl, alt, meta}; without `pressed` it is a press \
@@ -631,7 +630,9 @@ impl Module for PlatformModule {
                     `magnify_gesture` (`x`, `y`, `factor`, above 1 zooms in), `pan_gesture` \
                     (`x`, `y`, `dx`, `dy`), `files_dropped` (`paths`), `focus_lost`; IME \
                     `delete_surrounding` has `before_bytes` and `after_bytes`. \
-                    They are applied in order at the start of the next frame, as if the user made them."
+                    They are applied in order at the start of the next frame, after the frame's \
+                    own input, as if the user made them; their `InputEvent` records have \
+                    `cause` 1 (agent)."
                     .into(),
                 keywords: vec![
                     "type text".into(),
@@ -663,7 +664,10 @@ impl Module for PlatformModule {
                 ],
                 ..CapabilityDesc::new("platform.input.simulate", Effects::Mutating)
             },
-            simulate,
+            {
+                let cache = cache.clone();
+                move |_, args| simulate(args, &mut cache.lock().unwrap())
+            },
         )?;
         ctx.capability(
             CapabilityDesc {
