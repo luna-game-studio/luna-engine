@@ -1,5 +1,6 @@
 //! What the transform sync of `luna.physics` costs at 10k and 100k bodies: sync-in, one fixed
 //! step and sync-out, timed one by one, next to the dense column passes the same data needs.
+//! Gate: with 100k bodies asleep and nothing changed, sync-in takes under 0.5 ms.
 //!
 //! Run with `cargo test --release -p luna-physics-module --test sync_cost -- --ignored --nocapture`.
 
@@ -93,7 +94,8 @@ fn entity_lookups(world: &mut World, entities: &[Entity]) {
     }
 }
 
-fn measure(n: u32, asleep: bool) {
+/// Median milliseconds of sync-in with `n` bodies, all asleep or all awake.
+fn measure(n: u32, asleep: bool) -> f64 {
     let mut app = scene(n);
     let world = &mut app.world;
     let create = ms(|| sync_in(world));
@@ -103,47 +105,45 @@ fn measure(n: u32, asleep: bool) {
         let ids = physics.world.active_bodies().to_vec();
         physics.world.deactivate_bodies(&ids);
     }
-    let mut entities = Vec::new();
-    world
-        .query::<(Entity, &PhysicsBody)>()
-        .for_each(world, |(e, _)| entities.push(e));
-    let (mut sin, mut step, mut sout, mut read, mut write, mut lookups) = Default::default();
+    let (mut sin, mut step, mut sout) = (Vec::new(), Vec::new(), Vec::new());
     for frame in 0..FRAMES + 3 {
         let t_in = ms(|| sync_in(world));
         let t_step = ms(|| world.resource_mut::<Physics>().unwrap().run_steps(1));
         let t_out = ms(|| sync_out(world));
-        let mut seen = 0;
-        let t_read = ms(|| seen = dense_read(world));
-        assert_eq!(seen, n as usize);
-        // The poses are the bodies' already, so the next sync-in finds nothing to apply.
-        let t_write = ms(|| dense_write(world));
-        let t_lookups = ms(|| entity_lookups(world, &entities));
         if frame >= 3 {
-            for (v, t) in [
-                (&mut sin, t_in),
-                (&mut step, t_step),
-                (&mut sout, t_out),
-                (&mut read, t_read),
-                (&mut write, t_write),
-                (&mut lookups, t_lookups),
-            ] {
-                (v as &mut Vec<f64>).push(t);
-            }
+            sin.push(t_in);
+            step.push(t_step);
+            sout.push(t_out);
         }
     }
     let awake = world.resource::<Physics>().unwrap().stats().active_bodies;
     assert_eq!(awake, if asleep { 0 } else { n });
+    // The reference passes write every row, so they run after the frames: their writes would be
+    // changes for sync-in to look at.
+    let mut entities = Vec::new();
+    world
+        .query::<(Entity, &PhysicsBody)>()
+        .for_each(world, |(e, _)| entities.push(e));
+    let (mut read, mut write, mut lookups) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..FRAMES {
+        let mut seen = 0;
+        read.push(ms(|| seen = dense_read(world)));
+        assert_eq!(seen, n as usize);
+        write.push(ms(|| dense_write(world)));
+        lookups.push(ms(|| entity_lookups(world, &entities)));
+    }
+    let sync_in_ms = median(sin);
     println!(
-        "{n:>6} {:>6} {:>2} thr | create {create:8.2} | sync-in {:7.3} | step {:7.3} | sync-out {:7.3} | dense read {:6.3} | dense write {:6.3} | 3 lookups/body {:6.3}",
+        "{n:>6} {:>6} {:>2} thr | create {create:8.2} | sync-in {sync_in_ms:7.3} | step {:7.3} | sync-out {:7.3} | dense read {:6.3} | dense write {:6.3} | 3 lookups/body {:6.3}",
         if asleep { "asleep" } else { "awake" },
         rayon::current_num_threads(),
-        median(sin),
         median(step),
         median(sout),
         median(read),
         median(write),
         median(lookups),
     );
+    sync_in_ms
 }
 
 #[test]
@@ -158,7 +158,13 @@ fn sync_cost_at_10k_and_100k_bodies() {
         pool.install(|| {
             for n in [10_000, 100_000] {
                 measure(n, false);
-                measure(n, true);
+                let asleep = measure(n, true);
+                if n == 100_000 {
+                    assert!(
+                        asleep < 0.5,
+                        "sync-in of 100k sleeping bodies took {asleep:.3} ms (gate 0.5 ms)"
+                    );
+                }
             }
         });
     }

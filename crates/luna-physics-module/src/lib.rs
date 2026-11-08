@@ -1558,7 +1558,11 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
     for &(e, _) in &rebuild {
         world.remove::<PhysicsBody>(e);
     }
-    create_bodies(world, physics, rebuild.into_iter().map(|(e, _)| e).collect());
+    create_bodies(
+        world,
+        physics,
+        rebuild.into_iter().map(|(e, _)| e).collect(),
+    );
 }
 
 fn step(world: &mut World) {

@@ -651,3 +651,21 @@ fn game_write_to_awake_body_transform_teleports() {
         "placed there at sync-in, then one step: {t:?}"
     );
 }
+
+#[test]
+fn a_move_the_change_log_dropped_is_still_applied() {
+    let mut app = app();
+    let b = ball(&mut app, [0.0, 3.0, 0.0]);
+    let other = app.world.spawn((Transform::IDENTITY,));
+    app.update();
+    app.world.get_mut::<Transform>(b).unwrap().translation = [4.0, 5.0, 0.0];
+    for _ in 0..10_000 {
+        app.world.get_mut::<Transform>(other).unwrap().translation[0] += 1.0;
+    }
+    app.update();
+    let t = app.world.get::<Transform>(b).unwrap().translation;
+    assert!(
+        (t[0] - 4.0).abs() < 1e-4 && t[1] < 5.0 && t[1] > 4.9,
+        "{t:?}"
+    );
+}
