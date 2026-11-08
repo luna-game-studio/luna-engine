@@ -1,6 +1,8 @@
 //! `abi.json` may only grow from `abi.lock.json`, the last released description: existing
 //! entries may gain `deprecated` and nothing else, new entries carry a new `since`, host
-//! functions are appended at the end of the table, and the status table only gains codes.
+//! functions are appended at the end of the table, and the status table only gains codes. Each
+//! API table description (`crates/<crate>/api/<name>.json`) grows from its `<name>.lock.json` by
+//! the same rules; all its entries are appended, since an entry's index is its id.
 
 use std::path::Path;
 
@@ -16,8 +18,13 @@ fn functions(v: &Value) -> &[Value] {
     v["functions"].as_array().map_or(&[], Vec::as_slice)
 }
 
+/// `abi` (`{major, minor}`) of the host ABI, `api` (`{name, minor}`) of an API table.
+fn head(v: &Value) -> &Value {
+    v.get("api").unwrap_or(&v["abi"])
+}
+
 fn minor(v: &Value) -> u64 {
-    v["abi"]["minor"].as_u64().unwrap_or(0)
+    head(v)["minor"].as_u64().unwrap_or(0)
 }
 
 fn without_deprecated(f: &Value) -> Value {
@@ -28,13 +35,14 @@ fn without_deprecated(f: &Value) -> Value {
     f
 }
 
-fn host_names(v: &Value) -> Vec<&str> {
+/// The entries whose index is their id: host functions, and every entry of an API table.
+fn table_names(v: &Value) -> Vec<&str> {
     functions(v)
         .iter()
         .filter(|f| {
             f["surfaces"]
                 .as_array()
-                .is_some_and(|s| s.contains(&json!("host")))
+                .is_none_or(|s| s.contains(&json!("host")))
         })
         .filter_map(|f| f["name"].as_str())
         .collect()
@@ -42,11 +50,9 @@ fn host_names(v: &Value) -> Vec<&str> {
 
 /// Why `current` is not an append-only successor of `lock`.
 fn check(lock: &Value, current: &Value) -> Result<(), String> {
-    if current["abi"]["major"] != lock["abi"]["major"] || minor(current) < minor(lock) {
-        return Err(format!(
-            "ABI version went from {} to {}",
-            lock["abi"], current["abi"]
-        ));
+    let (old, new) = (head(lock), head(current));
+    if new["major"] != old["major"] || new["name"] != old["name"] || minor(current) < minor(lock) {
+        return Err(format!("version went from {old} to {new}"));
     }
     let (old, new) = (
         lock["status"].as_array().cloned().unwrap_or_default(),
@@ -85,8 +91,8 @@ fn check(lock: &Value, current: &Value) -> Result<(), String> {
             ));
         }
     }
-    if !host_names(current).starts_with(&host_names(lock)) {
-        return Err("host functions may only be appended at the end of the table".into());
+    if !table_names(current).starts_with(&table_names(lock)) {
+        return Err("host functions and API entries may only be appended at the end".into());
     }
     Ok(())
 }
@@ -171,6 +177,83 @@ fn changing_a_status_code_fails() {
     let mut current = sample();
     current["status"][1]["code"] = json!(-2);
     assert!(check(&sample(), &current).unwrap_err().contains("status"));
+}
+
+/// Every `crates/*/api/<name>.json` next to its `<name>.lock.json`.
+fn api_descriptions() -> Vec<(Value, Value)> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut found = Vec::new();
+    for dir in std::fs::read_dir(&crates).unwrap() {
+        let api = dir.unwrap().path().join("api");
+        let Ok(files) = std::fs::read_dir(&api) else {
+            continue;
+        };
+        for f in files {
+            let path = f.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            let Some(stem) = name.strip_suffix(".json") else {
+                continue;
+            };
+            if stem.ends_with(".lock") {
+                continue;
+            }
+            let lock = api.join(format!("{stem}.lock.json"));
+            assert!(lock.exists(), "{} has no lock file", path.display());
+            let read = |p: &Path| serde_json::from_str(&std::fs::read_to_string(p).unwrap());
+            found.push((read(&lock).unwrap(), read(&path).unwrap()));
+        }
+    }
+    found
+}
+
+#[test]
+fn every_api_table_description_only_grows_from_its_lock() {
+    let found = api_descriptions();
+    assert!(
+        found.iter().any(|(_, d)| d["api"]["name"] == "counter.v1"),
+        "the counter example's API is checked"
+    );
+    for (lock, current) in found {
+        check(&lock, &current).unwrap_or_else(|e| panic!("{}: {e}", current["api"]["name"]));
+    }
+}
+
+fn api_sample() -> Value {
+    json!({
+        "api": {"name": "game.nav.v1", "minor": 0},
+        "functions": [
+            {"name": "path", "since": 0, "thread": "chunk", "input": {}, "output": {}},
+            {"name": "bake", "since": 0, "thread": "exclusive", "input": {}, "output": {}}
+        ]
+    })
+}
+
+#[test]
+fn reordering_api_entries_fails_because_an_entry_id_is_its_index() {
+    let mut current = api_sample();
+    current["functions"].as_array_mut().unwrap().swap(0, 1);
+    assert!(
+        check(&api_sample(), &current)
+            .unwrap_err()
+            .contains("appended")
+    );
+}
+
+#[test]
+fn a_new_api_entry_needs_a_new_minor_and_renaming_the_table_fails() {
+    let mut current = api_sample();
+    let added = json!({"name": "clear", "since": 0, "thread": "exclusive"});
+    current["functions"].as_array_mut().unwrap().push(added);
+    assert!(
+        check(&api_sample(), &current)
+            .unwrap_err()
+            .contains("since")
+    );
+    current["api"]["minor"] = json!(1);
+    current["functions"][2]["since"] = json!(1);
+    check(&api_sample(), &current).unwrap();
+    current["api"]["name"] = json!("game.nav.v2");
+    assert!(check(&api_sample(), &current).is_err());
 }
 
 #[test]

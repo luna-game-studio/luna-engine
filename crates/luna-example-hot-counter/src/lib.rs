@@ -9,9 +9,14 @@
 //! label, and marks a row only when its value changes; `counter.changes` counts those changes
 //! through a `changed` filter.
 //!
+//! It provides the API table `counter.v1` (`api/counter.v1.json`): `value` reads an entity's
+//! counter from any chunk, `add` adds to it in exclusive code.
+//!
 //! Builds as a native `cdylib` and for `wasm32-unknown-unknown`. The `v2` feature increments by
 //! 2 instead of 1; the `wide` feature changes the component's layout; the `undeclared` feature
-//! leaves `counter::Gain` out of the mirror system's declared reads.
+//! leaves `counter::Gain` out of the mirror system's declared reads; the `step_api` feature
+//! takes each increment from the `counter.step.v1` API (`step(value) -> value`), called from
+//! the increment system's chunks.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -72,6 +77,10 @@ const SINGLETON: u32 = 4;
 const SYMBOL: u32 = 5;
 const ATTACH: u32 = 6;
 const DETACH: u32 = 7;
+/// The `counter.v1` table and its entries.
+const COUNTER_API: u32 = 0;
+const VALUE_FN: u32 = 0;
+const ADD_FN: u32 = 1;
 
 /// Sum gathered by the `SUM` chunks of one `counter.total` invoke.
 static SUM_SO_FAR: AtomicU64 = AtomicU64::new(0);
@@ -81,6 +90,8 @@ static STEPPED_ID: AtomicU32 = AtomicU32::new(0);
 static COUNTER_ID: AtomicU32 = AtomicU32::new(0);
 static GAIN_ID: AtomicU32 = AtomicU32::new(0);
 static LABEL_ID: AtomicU32 = AtomicU32::new(0);
+/// The `counter.step.v1` handle, with the `step_api` feature.
+static STEP_API: AtomicU32 = AtomicU32::new(0);
 
 fn id(a: &AtomicU32) -> u32 {
     a.load(Ordering::Relaxed)
@@ -118,6 +129,19 @@ fn gain(host: Host) -> Result<u32, i32> {
         Err(status::NOT_FOUND) => Ok(1),
         Err(e) => Err(e),
     }
+}
+
+/// The next value of a counter at `v`.
+fn step(host: Host, v: Value) -> Result<Value, i32> {
+    if !cfg!(feature = "step_api") {
+        return Ok(v.checked_add(STEP).expect("counter overflow"));
+    }
+    // The `wide` counter is u64; the step API takes and returns u32.
+    #[allow(clippy::unnecessary_cast)]
+    let input = (v as u32).to_ne_bytes();
+    let mut out = [0; 4];
+    host.api_call(id(&STEP_API), 0, &input, &mut out)?;
+    Ok(u32::from_ne_bytes(out) as Value)
 }
 
 /// Follows each mirror's source; marks the rows whose value changed.
@@ -403,7 +427,42 @@ impl HotModule for CounterModule {
             output_schema: Some(r#"{"type":"object"}"#),
             examples: &[(r#"{"entity":4294967297}"#, "make entity 1 a root")],
         };
-        host.register_capability(&detach.to_json(), DETACH)
+        host.register_capability(&detach.to_json(), DETACH)?;
+        host.provide_api(include_str!("../api/counter.v1.json"), COUNTER_API)?;
+        if cfg!(feature = "step_api") {
+            STEP_API.store(host.use_api("counter.step.v1", 0)?, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    fn api_call(
+        api: u32,
+        entry: u32,
+        host: Host,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<(), i32> {
+        if api != COUNTER_API || !matches!(entry, VALUE_FN | ADD_FN) {
+            return Err(status::NOT_FOUND);
+        }
+        let u64_at = |i: usize| {
+            input
+                .get(i..i + 8)
+                .map(|b| u64::from_ne_bytes(b.try_into().unwrap()))
+        };
+        let entity = u64_at(0).ok_or(status::INVALID)?;
+        let mut c = [0; size_of::<Value>()];
+        host.get(entity, id(&COUNTER_ID), &mut c)?;
+        let mut value = Value::from_ne_bytes(c);
+        if entry == ADD_FN {
+            let amount = input.get(8..12).ok_or(status::INVALID)?;
+            value += u32::from_ne_bytes(amount.try_into().unwrap()) as Value;
+            host.insert(entity, id(&COUNTER_ID), &value.to_ne_bytes())?;
+        }
+        // The `wide` counter is u64; the API returns the low 32 bits.
+        #[allow(clippy::unnecessary_cast)]
+        output.copy_from_slice(&(value as u32).to_ne_bytes());
+        Ok(())
     }
 
     fn run_chunk(system: u32, chunk: Chunk<'_>) -> Result<(), i32> {
@@ -417,7 +476,7 @@ impl HotModule for CounterModule {
                     .iter_mut()
                     .zip(entities)
                 {
-                    c.value = c.value.checked_add(STEP).expect("counter overflow");
+                    c.value = step(chunk.host, c.value)?;
                     // The `wide` counter is u64; the event keeps the low 32 bits.
                     #[allow(clippy::unnecessary_cast)]
                     let ev = Stepped {

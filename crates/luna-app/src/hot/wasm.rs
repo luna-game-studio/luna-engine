@@ -18,7 +18,12 @@ struct Funcs {
     unload: TypedFunc<(), i32>,
     run_chunk: TypedFunc<(i32, i64, i32, i32, i32, i32), i32>,
     invoke: TypedFunc<(i32, i64, i32, i32), i32>,
+    /// Absent in modules that provide no API table.
+    api_call: Option<ApiCallFunc>,
 }
+
+/// `luna_module_api_call(api, entry, run, input, input_len, output, output_cap)`.
+type ApiCallFunc = TypedFunc<(i32, i32, i64, i32, i32, i32, i32), i32>;
 
 #[derive(Default)]
 struct State {
@@ -83,6 +88,7 @@ impl Instance {
             invoke: inst
                 .get_typed_func(&store, export::INVOKE)
                 .map_err(missing(export::INVOKE))?,
+            api_call: inst.get_typed_func(&store, export::API_CALL).ok(),
         };
         store.data_mut().funcs = Some(funcs);
         Ok(Instance { store, funcs })
@@ -123,6 +129,39 @@ impl Instance {
                 ),
             )
         })
+    }
+}
+
+impl Instance {
+    /// Copies `input` into module memory, calls `luna_module_api_call` and copies the output
+    /// back into `output`.
+    pub(crate) fn api_call(
+        &mut self,
+        api: u32,
+        entry: u32,
+        run: u64,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<i32, Error> {
+        let f = self.funcs;
+        let Some(call) = f.api_call else {
+            return Ok(status::NOT_FOUND);
+        };
+        let base = alloc(&mut self.store, &f, input.len() + output.len())?;
+        f.memory.write(&mut self.store, base, input)?;
+        let out = base + input.len();
+        let args = (
+            api as i32,
+            entry as i32,
+            run as i64,
+            base as i32,
+            input.len() as i32,
+            out as i32,
+            output.len() as i32,
+        );
+        let s = in_scope(&mut self.store, run, |cx| call.call(cx, args))?;
+        f.memory.read(&self.store, out, output)?;
+        Ok(s)
     }
 }
 
@@ -537,6 +576,50 @@ fn link(l: &mut Linker<State>) -> Result<(), wasmi::errors::LinkerError> {
         |c: Caller<State>, h: i64, entity: i64, blob: i32, p: i32, len: i32| {
             args(&c, h, p, len)
                 .map_or_else(|e| e, |(s, b)| s.blob_set(entity as u64, blob as u32, &b))
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "provide_api",
+        |c: Caller<State>, h: i64, p: i32, len: i32, api: i32| {
+            args(&c, h, p, len).map_or_else(|e| e, |(s, json)| s.provide_api(&json, api as u32))
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "use_api",
+        |mut c: Caller<State>, h: i64, p: i32, len: i32, minor: i32, out: i32| match args(
+            &c, h, p, len,
+        ) {
+            Ok((s, name)) => out_u32(&mut c, s.use_api(&name, minor as u32), out),
+            Err(e) => e,
+        },
+    )?;
+    l.func_wrap(
+        HOST,
+        "api_call",
+        |mut c: Caller<State>,
+         h: i64,
+         api: i32,
+         entry: i32,
+         ip: i32,
+         ilen: i32,
+         op: i32,
+         ocap: i32| {
+            let (s, input) = match args(&c, h, ip, ilen) {
+                Ok(a) => a,
+                Err(e) => return e,
+            };
+            let Some(mut output) = read(&c, op, ocap) else {
+                return status::INVALID;
+            };
+            match s.api_call(api as u32, entry as u32, &input, &mut output) {
+                st if st < 0 => st,
+                st => match write(&mut c, op, &output) {
+                    w if w < 0 => w,
+                    _ => st,
+                },
+            }
         },
     )?;
     Ok(())

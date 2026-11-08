@@ -10,7 +10,7 @@ mod wasm;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use luna_abi::status;
 use luna_ecs::{
@@ -19,7 +19,10 @@ use luna_ecs::{
 };
 use serde_json::Value;
 
-use crate::{App, CapError, CapabilityDesc, Module, ModuleContext, ModuleError, ModuleManifest};
+use crate::{
+    Api, ApiCall, ApiDesc, ApiWorld, App, CapError, CapabilityDesc, Module, ModuleContext,
+    ModuleError, ModuleManifest,
+};
 
 pub(crate) enum Source {
     /// A native library, or a wasm file if the extension is `.wasm`.
@@ -63,6 +66,7 @@ impl Module for HotModule {
             code: code.clone(),
             owned: &mut self.owned,
             error: None,
+            apis: Vec::new(),
         };
         let h = handle(&mut scope);
         let status = match &code.kind {
@@ -70,11 +74,12 @@ impl Module for HotModule {
             Kind::Native(lib) => Ok(lib.load(h)),
             Kind::Wasm(m) => lock(m).load(h).map_err(|e| e.to_string()),
         };
-        let Scope::Load { error, .. } = scope else {
+        let Scope::Load { error, apis, .. } = scope else {
             unreachable!()
         };
         match status {
             Ok(s) if s >= 0 => {
+                let _ = code.apis.set(apis);
                 self.code = Some(code);
                 Ok(())
             }
@@ -116,6 +121,8 @@ pub(crate) struct Code {
     name: String,
     faulted: AtomicBool,
     kind: Kind,
+    /// The API handles `use_api` gave out during load, by handle.
+    apis: OnceLock<Vec<Api>>,
 }
 
 // One per loaded module, behind an Arc, so the size difference costs nothing.
@@ -153,11 +160,16 @@ impl Code {
             name: name.to_string(),
             faulted: AtomicBool::new(false),
             kind,
+            apis: OnceLock::new(),
         })
     }
 
     fn faulted(&self) -> bool {
         self.faulted.load(Ordering::Acquire)
+    }
+
+    fn apis(&self) -> &[Api] {
+        self.apis.get().map_or(&[], Vec::as_slice)
     }
 
     /// Stops all calls into the module; the App unloads it after the current update or invoke.
@@ -230,6 +242,8 @@ pub(crate) enum Scope<'a, 'c> {
         owned: &'a mut Vec<ComponentId>,
         /// Why the last failing host call failed, reported if load fails.
         error: Option<String>,
+        /// Handles from `use_api`, by handle.
+        apis: Vec<Api>,
     },
     Chunk {
         layouts: &'a Layouts,
@@ -240,11 +254,18 @@ pub(crate) enum Scope<'a, 'c> {
         marks: *mut u8,
         rows: usize,
         ops: Vec<Op>,
+        /// The module's API handles.
+        apis: &'a [Api],
+    },
+    /// A `chunk` API entry served by a hot module: reads only, like a chunk that declared
+    /// everything.
+    Read {
+        world: *const World,
+        apis: &'a [Api],
     },
     Invoke {
         world: *mut World,
-        /// For native `query`, which calls back into the library.
-        #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+        /// For native `query`, which calls back into the library, and the module's API handles.
         code: Arc<Code>,
         ops: Vec<Op>,
         result: Option<String>,
@@ -278,6 +299,11 @@ fn invalid(why: impl Into<String>) -> Failure {
 }
 
 fn ecs(e: EcsError) -> Failure {
+    let e = CapError::from(e);
+    (e.status(), e.message())
+}
+
+fn module(e: ModuleError) -> Failure {
     let e = CapError::from(e);
     (e.status(), e.message())
 }
@@ -539,6 +565,7 @@ fn serial_chunks<E>(
     query: &mut QueryState,
     world: &mut World,
     layouts: &Layouts,
+    apis: &[Api],
     mut call: impl FnMut(u64, &RawChunk) -> Result<i32, E>,
 ) -> Result<(Vec<Op>, i32), E> {
     let reader: *const World = world;
@@ -553,6 +580,7 @@ fn serial_chunks<E>(
             marks: chunk.marks,
             rows: chunk.len,
             ops: Vec::new(),
+            apis,
         };
         match call(handle(&mut scope), &chunk) {
             Ok(s) if s < 0 => status = s,
@@ -629,10 +657,7 @@ impl Scope<'_, '_> {
                 parallel: desc.parallel,
             };
             ctx.system(desc, move |w, q: &mut QueryState| sys.run(w, q))
-                .map_err(|e| {
-                    let e = CapError::from(e);
-                    (e.status(), e.message())
-                })?;
+                .map_err(module)?;
             Ok::<_, Failure>(())
         })();
         r.map_or_else(|e| self.fail(e), |()| status::OK)
@@ -648,12 +673,77 @@ impl Scope<'_, '_> {
             .map_err(invalid)
             .and_then(|desc| {
                 ctx.capability(desc, move |app, args| invoke(&code, capability, app, args))
-                    .map_err(|e| {
-                        let e = CapError::from(e);
-                        (e.status(), e.message())
-                    })
+                    .map_err(module)
             });
         r.map_or_else(|e| self.fail(e), |()| status::OK)
+    }
+
+    pub(crate) fn provide_api(&mut self, json: &[u8], api: u32) -> i32 {
+        let Scope::Load { ctx, code, .. } = self else {
+            return status::WRONG_PHASE;
+        };
+        let code = code.clone();
+        let r = std::str::from_utf8(json)
+            .map_err(|_| "the API description is not UTF-8".to_string())
+            .and_then(ApiDesc::parse)
+            .map_err(invalid)
+            .and_then(|desc| {
+                let serve = move |call: &mut ApiCall| serve(&code, api, call);
+                ctx.provide(desc, Box::new(serve)).map_err(module)
+            });
+        r.map_or_else(|e| self.fail(e), |()| status::OK)
+    }
+
+    pub(crate) fn use_api(&mut self, name: &[u8], minor: u32) -> Result<u32, i32> {
+        let Scope::Load { ctx, apis, .. } = self else {
+            return Err(status::WRONG_PHASE);
+        };
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
+        let r = if ctx.provided.iter().any(|a| a.name == name) {
+            // Serving a call would re-enter the module's own code.
+            Err((
+                status::CONFLICT,
+                format!("a module cannot use API `{name}`, which it provides"),
+            ))
+        } else {
+            let e = |e: ModuleError| (status::NOT_FOUND, e.to_string());
+            ctx.use_api(name, minor).map_err(e)
+        };
+        match r {
+            Ok(api) => {
+                apis.push(api);
+                Ok(apis.len() as u32 - 1)
+            }
+            Err(e) => Err(self.fail(e)),
+        }
+    }
+
+    /// Calls an API entry with the World of a chunk (shared) or an invoke (exclusive).
+    pub(crate) fn api_call(
+        &mut self,
+        api: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> i32 {
+        let (apis, world) = match self {
+            // SAFETY: see `Scope::Chunk::world`; a read scope's World is shared the same way.
+            Scope::Chunk { apis, world, .. } | Scope::Read { apis, world } => {
+                (*apis, ApiWorld::Chunk(unsafe { &**world }))
+            }
+            // SAFETY: the invoke owns the World exclusively while no query runs.
+            Scope::Invoke {
+                code,
+                world,
+                busy: false,
+                ..
+            } => (code.apis(), ApiWorld::Exclusive(unsafe { &mut **world })),
+            _ => return status::WRONG_PHASE,
+        };
+        match apis.get(api as usize) {
+            Some(a) => a.call_raw(entry, world, input, output),
+            None => status::NOT_FOUND,
+        }
     }
 
     /// Checks `need` in the chunk's layouts, or looks the invoke's World up with `in_world`
@@ -685,7 +775,7 @@ impl Scope<'_, '_> {
     fn reader(&self) -> Result<&World, i32> {
         match self {
             // SAFETY: see `Scope::Chunk::world`.
-            Scope::Chunk { world, .. } => Ok(unsafe { &**world }),
+            Scope::Chunk { world, .. } | Scope::Read { world, .. } => Ok(unsafe { &**world }),
             // SAFETY: the invoke owns the World exclusively while no query runs.
             Scope::Invoke {
                 world, busy: false, ..
@@ -1027,6 +1117,7 @@ impl Scope<'_, '_> {
         let Scope::Invoke {
             world,
             ops,
+            code,
             busy: busy @ false,
             ..
         } = self
@@ -1048,7 +1139,9 @@ impl Scope<'_, '_> {
             return Ok(status::INVALID);
         };
         *busy = true;
-        let r = serial_chunks(&mut q, world, &layouts, |h, c| call(h, c, &terms));
+        let r = serial_chunks(&mut q, world, &layouts, code.apis(), |h, c| {
+            call(h, c, &terms)
+        });
         *busy = false;
         let (chunk_ops, status) = r?;
         ops.extend(chunk_ops);
@@ -1081,6 +1174,7 @@ impl HotSystem {
         }
         let system = self.system;
         let layouts = &self.layouts;
+        let apis = self.code.apis();
         let ran: Result<(Vec<Op>, i32), String> = match &self.code.kind {
             #[cfg(not(target_arch = "wasm32"))]
             Kind::Native(lib) if self.parallel => Ok(native::parallel_chunks(
@@ -1088,15 +1182,16 @@ impl HotSystem {
                 world,
                 layouts,
                 &self.terms,
+                apis,
                 |h, c| lib.run_chunk(system, h, c),
             )),
             #[cfg(not(target_arch = "wasm32"))]
-            Kind::Native(lib) => serial_chunks(query, world, layouts, |h, c| {
+            Kind::Native(lib) => serial_chunks(query, world, layouts, apis, |h, c| {
                 Ok::<_, String>(lib.run_chunk(system, h, c))
             }),
             Kind::Wasm(m) => {
                 let mut inst = lock(m);
-                serial_chunks(query, world, layouts, |h, c| {
+                serial_chunks(query, world, layouts, apis, |h, c| {
                     inst.run_chunk(system, h, c, &self.terms)
                         .map_err(|e| format!("run_chunk trapped: {e}"))
                 })
@@ -1109,6 +1204,58 @@ impl HotSystem {
         if let Err(why) = done {
             self.code.fault(&why);
         }
+    }
+}
+
+/// Serves a call of an API entry the module provides with id `api`: a `chunk` call reads the
+/// World only; an exclusive call's deferred writes apply when it returns.
+fn serve(code: &Arc<Code>, api: u32, call: &mut ApiCall) -> i32 {
+    if code.faulted() {
+        return status::FAILED;
+    }
+    let mut scope = match &mut call.world {
+        ApiWorld::Chunk(w) => Scope::Read {
+            world: *w,
+            apis: code.apis(),
+        },
+        ApiWorld::Exclusive(w) => Scope::Invoke {
+            world: &mut **w,
+            code: code.clone(),
+            ops: Vec::new(),
+            result: None,
+            busy: false,
+        },
+    };
+    let h = handle(&mut scope);
+    let (entry, input) = (call.entry, call.input);
+    let ran = match &code.kind {
+        #[cfg(not(target_arch = "wasm32"))]
+        Kind::Native(lib) => Ok(lib.api_call(api, entry, h, input, call.output)),
+        Kind::Wasm(m) => lock(m)
+            .api_call(api, entry, h, input, call.output)
+            .map_err(|e| e.to_string()),
+    };
+    match ran {
+        Err(trap) => {
+            code.fault(&format!("api_call trapped: {trap}"));
+            status::PANIC
+        }
+        Ok(status::PANIC) => {
+            code.fault("api_call panicked");
+            status::PANIC
+        }
+        Ok(s) if s < 0 => s,
+        Ok(_) => match scope {
+            // SAFETY: the call's exclusive World, borrowed by no one while the call returns.
+            Scope::Invoke { world, ops, .. } => match apply(unsafe { &mut *world }, ops) {
+                Ok(()) => status::OK,
+                Err(why) => {
+                    eprintln!("hot module `{}`: api_call: {why}", code.name);
+                    status::FAILED
+                }
+            },
+            _ => status::OK,
+        },
     }
 }
 

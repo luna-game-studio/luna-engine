@@ -3,11 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use luna_abi::{AbiFn, InvokeFn, LoadFn, LunaHostV2, RunChunkFn, UnloadFn, export, status};
+use luna_abi::{
+    AbiFn, ApiCallFn, InvokeFn, LoadFn, LunaHostV2, RunChunkFn, UnloadFn, export, status,
+};
 use luna_ecs::{Entity, QueryState, RawChunk, World};
 use rayon::prelude::*;
 
 use super::{Layouts, Op, Scope, Terms, handle, resolve};
+use crate::Api;
 
 pub(crate) struct Library {
     lib: Option<libloading::Library>,
@@ -16,6 +19,8 @@ pub(crate) struct Library {
     unload: UnloadFn,
     run_chunk: RunChunkFn,
     invoke: InvokeFn,
+    /// Absent in modules that provide no API table.
+    api_call: Option<ApiCallFn>,
 }
 
 /// Copies `path` to `<temp>/luna-hot-<pid>/<stem>-<n>.<ext>` so every load maps a fresh file:
@@ -43,6 +48,8 @@ impl Library {
         }
         let (lib, load, unload, run_chunk, invoke) =
             opened.map_err(|e| format!("cannot load {}: {e}", path.display()))?;
+        // SAFETY: as in `open_shadow`.
+        let api_call = unsafe { lib.get::<ApiCallFn>(export::API_CALL).ok().map(|f| *f) };
         Ok(Library {
             lib: Some(lib),
             shadow,
@@ -50,6 +57,7 @@ impl Library {
             unload,
             run_chunk,
             invoke,
+            api_call,
         })
     }
 
@@ -103,6 +111,31 @@ impl Library {
     pub(crate) fn invoke(&self, capability: u32, run: u64, args: &[u8]) -> i32 {
         unsafe { (self.invoke)(capability, run, args.as_ptr(), args.len() as u32) }
     }
+
+    pub(crate) fn api_call(
+        &self,
+        api: u32,
+        entry: u32,
+        run: u64,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> i32 {
+        let Some(f) = self.api_call else {
+            return status::NOT_FOUND;
+        };
+        // SAFETY: the buffers are valid for their lengths during the call.
+        unsafe {
+            f(
+                api,
+                entry,
+                run,
+                input.as_ptr(),
+                input.len() as u32,
+                output.as_mut_ptr(),
+                output.len() as u32,
+            )
+        }
+    }
 }
 
 impl Drop for Library {
@@ -153,6 +186,7 @@ pub(crate) fn parallel_chunks(
     world: &mut World,
     layouts: &Layouts,
     terms: &Terms,
+    apis: &[Api],
     call: impl Fn(u64, &RawChunk) -> i32 + Sync,
 ) -> (Vec<Op>, i32) {
     let mut parts = Vec::new();
@@ -183,6 +217,7 @@ pub(crate) fn parallel_chunks(
             },
             rows: p.len,
             ops: Vec::new(),
+            apis,
         };
         // SAFETY: `entities` points at `len` ids of a table that no one changes meanwhile.
         let entities = unsafe { std::slice::from_raw_parts(p.entities, p.len) };
@@ -253,6 +288,9 @@ static HOST: LunaHostV2 = LunaHostV2 {
     read_events: host_read_events,
     find_singleton: host_find_singleton,
     mark_changed: host_mark_changed,
+    provide_api: host_provide_api,
+    use_api: host_use_api,
+    api_call: host_api_call,
 };
 
 /// # Safety
@@ -572,4 +610,40 @@ unsafe extern "C" fn host_attach(run: u64, child: u64, parent: u64, before: u64)
 
 unsafe extern "C" fn host_detach(run: u64, entity: u64) -> i32 {
     with(run, |s| s.detach(entity))
+}
+
+unsafe extern "C" fn host_provide_api(ctx: u64, p: *const u8, len: u32, api: u32) -> i32 {
+    with(ctx, |s| s.provide_api(unsafe { bytes(p, len) }, api))
+}
+
+unsafe extern "C" fn host_use_api(
+    ctx: u64,
+    p: *const u8,
+    len: u32,
+    minor: u32,
+    out: *mut u32,
+) -> i32 {
+    with(ctx, |s| {
+        out_u32(s.use_api(unsafe { bytes(p, len) }, minor), out)
+    })
+}
+
+unsafe extern "C" fn host_api_call(
+    run: u64,
+    api: u32,
+    entry: u32,
+    input: *const u8,
+    input_len: u32,
+    output: *mut u8,
+    output_cap: u32,
+) -> i32 {
+    with(run, |s| {
+        let output: &mut [u8] = if output_cap == 0 {
+            &mut []
+        } else {
+            // SAFETY: `output` points to `output_cap` writable bytes the module owns.
+            unsafe { std::slice::from_raw_parts_mut(output, output_cap as usize) }
+        };
+        s.api_call(api, entry, unsafe { bytes(input, input_len) }, output)
+    })
 }

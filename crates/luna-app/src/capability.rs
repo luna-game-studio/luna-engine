@@ -265,6 +265,7 @@ impl From<ModuleError> for CapError {
             ModuleError::Unknown(_) | ModuleError::UnknownPlugin(_) => CapError::NotFound(m),
             ModuleError::Duplicate(_)
             | ModuleError::DuplicateCapability { .. }
+            | ModuleError::DuplicateApi { .. }
             | ModuleError::DependencyCycle(_) => CapError::Conflict(m),
             ModuleError::Ecs(e) => CapError::from(e),
             _ => CapError::Failed(m),

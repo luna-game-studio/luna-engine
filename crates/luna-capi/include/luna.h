@@ -383,6 +383,24 @@ LunaStatus luna_app_destroy(struct LunaApp *app);
 // `app` must be a live App.
 LunaStatus luna_app_update(struct LunaApp *app);
 
+// Calls entry `entry` of the API table named `api` (`api_len` bytes of UTF-8), served by its
+// enabled provider with the whole World. `input_len` must be the entry's input size and
+// `output_cap` at least its output size (`LUNA_ERR_INVALID`); the output goes to the first
+// bytes of `output`. `LUNA_ERR_NOT_FOUND` if no module provides the table or it has no such
+// entry; otherwise the provider's status.
+//
+// # Safety
+// `app` must be a live App; `api`, `input` and `output` must point to `api_len`, `input_len`
+// and `output_cap` bytes (`output` writable).
+LunaStatus luna_api_call(struct LunaApp *app,
+                         const char *api,
+                         size_t api_len,
+                         uint32_t entry,
+                         const uint8_t *input,
+                         size_t input_len,
+                         uint8_t *output,
+                         size_t output_cap);
+
 // Registers a blob name, or finds it if it is registered.
 //
 // # Safety

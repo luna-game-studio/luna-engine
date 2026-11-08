@@ -1,0 +1,86 @@
+{
+  "api": {
+    "name": "counter.v1",
+    "minor": 0
+  },
+  "functions": [
+    {
+      "name": "value",
+      "since": 0,
+      "thread": "chunk",
+      "input": {
+        "name": "counter.v1::Ref",
+        "size": 8,
+        "align": 8,
+        "fields": [
+          {
+            "name": "entity",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "counter.v1::Value",
+        "size": 4,
+        "align": 4,
+        "fields": [
+          {
+            "name": "value",
+            "offset": 0,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "doc": "The entity's `counter::Counter` value (its low 32 bits); `NOT_FOUND` if it has no counter."
+    },
+    {
+      "name": "add",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "counter.v1::Add",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          {
+            "name": "entity",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "amount",
+            "offset": 8,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "counter.v1::Value",
+        "size": 4,
+        "align": 4,
+        "fields": [
+          {
+            "name": "value",
+            "offset": 0,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "doc": "Adds `amount` to the entity's counter when the call returns and returns the new value; `NOT_FOUND` if it has no counter."
+    }
+  ]
+}

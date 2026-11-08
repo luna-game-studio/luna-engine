@@ -32,6 +32,8 @@ pub mod export {
     pub const RUN_CHUNK: &str = "luna_module_run_chunk";
     pub const INVOKE: &str = "luna_module_invoke";
     pub const ALLOC: &str = "luna_module_alloc";
+    /// Optional: serves the entries of the API tables the module provides.
+    pub const API_CALL: &str = "luna_module_api_call";
 }
 
 /// The status table shared by host functions, the C API, capability errors and the agent link:
@@ -97,6 +99,15 @@ pub type RunChunkFn = unsafe extern "C" fn(
 pub type InvokeFn =
     unsafe extern "C" fn(capability: u32, run: u64, args: *const u8, args_len: u32) -> i32;
 pub type AllocFn = unsafe extern "C" fn(size: u32, align: u32) -> *mut u8;
+pub type ApiCallFn = unsafe extern "C" fn(
+    api: u32,
+    entry: u32,
+    run: u64,
+    input: *const u8,
+    input_len: u32,
+    output: *mut u8,
+    output_cap: u32,
+) -> i32;
 
 /// What a hot module implements. A hot module keeps no state of its own: everything lives in
 /// the World, so the functions take no `self`.
@@ -110,6 +121,18 @@ pub trait HotModule {
     /// Runs the capability registered with id `capability`; report the result with
     /// [`Host::set_result`]. Return [`status::INVALID`] for bad arguments.
     fn invoke(capability: u32, host: Host, args: &str) -> Result<(), i32>;
+    /// Serves entry `entry` of the API table provided with id `api`: reads `input` (the entry's
+    /// input layout) and writes `output` (exactly its output layout). Inside a `chunk` entry
+    /// `host` may only read.
+    fn api_call(
+        _api: u32,
+        _entry: u32,
+        _host: Host,
+        _input: &[u8],
+        _output: &mut [u8],
+    ) -> Result<(), i32> {
+        Err(status::NOT_FOUND)
+    }
 }
 
 /// A handle to the host for one call (`load`, `run_chunk` or `invoke`). Never keep it after the
@@ -175,6 +198,51 @@ impl Host {
             json.as_ptr(),
             json.len() as u32,
             capability
+        )))
+    }
+
+    /// Provides the API table described by `json`; the host calls `api_call(api, ..)` for its
+    /// entries.
+    pub fn provide_api(self, json: &str, api: u32) -> Result<(), i32> {
+        check(host!(provide_api(
+            self.0,
+            json.as_ptr(),
+            json.len() as u32,
+            api
+        )))
+    }
+
+    /// A handle to the provider of API table `name` at `minor` or later; the provider becomes a
+    /// dependency. During `load` only.
+    pub fn use_api(self, name: &str, minor: u32) -> Result<u32, i32> {
+        let mut id = 0;
+        check(host!(use_api(
+            self.0,
+            name.as_ptr(),
+            name.len() as u32,
+            minor,
+            &mut id
+        )))?;
+        Ok(id)
+    }
+
+    /// Calls entry `entry` of the API table behind `api` (from [`Host::use_api`]); `input` and
+    /// `output` are the entry's layouts. Inside `run_chunk` only `chunk` and `any` entries.
+    pub fn api_call(
+        self,
+        api: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<(), i32> {
+        check(host!(api_call(
+            self.0,
+            api,
+            entry,
+            input.as_ptr(),
+            input.len() as u32,
+            output.as_mut_ptr(),
+            output.len() as u32
         )))
     }
 
@@ -621,6 +689,30 @@ pub mod rt {
         })
     }
 
+    /// # Safety
+    /// `input` must point to `input_len` readable bytes and `output` to `output_cap` writable ones.
+    pub unsafe fn api_call<M: HotModule>(
+        api: u32,
+        entry: u32,
+        run: u64,
+        input: *const u8,
+        input_len: u32,
+        output: *mut u8,
+        output_cap: u32,
+    ) -> i32 {
+        guard(|| {
+            // Copied because on wasm both live in the alloc scratch buffer, which host calls made
+            // during the call may reuse; the output is written back last.
+            let input = unsafe { slice(input, input_len as usize) }.to_vec();
+            let mut out = vec![0; output_cap as usize];
+            M::api_call(api, entry, Host(run), &input, &mut out)?;
+            if !out.is_empty() {
+                unsafe { std::ptr::copy_nonoverlapping(out.as_ptr(), output, out.len()) };
+            }
+            Ok(())
+        })
+    }
+
     unsafe fn slice<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
         if len == 0 {
             &[]
@@ -695,6 +787,23 @@ macro_rules! luna_module {
             args_len: u32,
         ) -> i32 {
             unsafe { $crate::rt::invoke::<$m>(capability, run, args, args_len) }
+        }
+
+        /// # Safety
+        /// Called by the host only.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn luna_module_api_call(
+            api: u32,
+            entry: u32,
+            run: u64,
+            input: *const u8,
+            input_len: u32,
+            output: *mut u8,
+            output_cap: u32,
+        ) -> i32 {
+            unsafe {
+                $crate::rt::api_call::<$m>(api, entry, run, input, input_len, output, output_cap)
+            }
         }
 
         #[unsafe(no_mangle)]
