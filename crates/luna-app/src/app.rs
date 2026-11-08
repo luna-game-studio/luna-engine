@@ -62,9 +62,17 @@ fn registered(world: &World) -> [usize; 3] {
 fn registered_since(world: &World, [c, ch, b]: [usize; 3]) -> Contract {
     let channels = (ch as u32..).map_while(|i| world.channel_desc(ChannelId(i)));
     Contract {
-        components: world.components().skip(c).map(|(_, d)| d.name.clone()).collect(),
+        components: world
+            .components()
+            .skip(c)
+            .map(|(_, d)| d.name.clone())
+            .collect(),
         channels: channels.map(|d| d.record.name.clone()).collect(),
-        blobs: world.blob_names().skip(b).map(|(_, n)| n.to_string()).collect(),
+        blobs: world
+            .blob_names()
+            .skip(b)
+            .map(|(_, n)| n.to_string())
+            .collect(),
     }
 }
 
@@ -302,11 +310,12 @@ impl App {
         self.load_at(i)?;
         for j in i + 1..self.modules.len() {
             let rec = &self.modules[j];
-            if rec.state == ModuleState::Suspended && rec.deps.iter().all(|d| self.is_enabled(d)) {
-                if let Err(e) = self.load_at(j) {
-                    let name = &self.modules[j].manifest.name;
-                    eprintln!("module `{name}` stays suspended: {e}");
-                }
+            if rec.state == ModuleState::Suspended
+                && rec.deps.iter().all(|d| self.is_enabled(d))
+                && let Err(e) = self.load_at(j)
+            {
+                let name = &self.modules[j].manifest.name;
+                eprintln!("module `{name}` stays suspended: {e}");
             }
         }
         Ok(())

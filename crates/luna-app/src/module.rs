@@ -74,7 +74,10 @@ impl Contract {
     }
 
     /// Names in `owned` that this contract does not list.
-    pub(crate) fn undeclared<'a>(&'a self, owned: &'a Contract) -> impl Iterator<Item = &'a String> {
+    pub(crate) fn undeclared<'a>(
+        &'a self,
+        owned: &'a Contract,
+    ) -> impl Iterator<Item = &'a String> {
         self.lists(owned).into_iter().flat_map(|(listed, got)| {
             got.iter()
                 .filter(move |n| !listed.iter().any(|l| names_match(l, n)))
@@ -92,7 +95,10 @@ impl Contract {
 }
 
 fn names_match(listed: &str, name: &str) -> bool {
-    name == listed || name.rsplit_once("::").is_some_and(|(_, short)| short == listed)
+    name == listed
+        || name
+            .rsplit_once("::")
+            .is_some_and(|(_, short)| short == listed)
 }
 
 /// What a module may touch beyond its own data contract.

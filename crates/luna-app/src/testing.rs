@@ -93,16 +93,28 @@ pub fn check_module(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<
     match &m.contract {
         Some(c) => {
             for name in c.missing(&rec.owned) {
-                problem(format!("contract lists `{name}`, which it does not register"));
+                problem(format!(
+                    "contract lists `{name}`, which it does not register"
+                ));
             }
             for name in c.undeclared(&rec.owned) {
-                problem(format!("registers `{name}`, which its contract does not list"));
+                problem(format!(
+                    "registers `{name}`, which its contract does not list"
+                ));
             }
         }
         None => {
             let o = &rec.owned;
-            if let Some(name) = o.components.iter().chain(&o.channels).chain(&o.blobs).next() {
-                problem(format!("registers `{name}` but its manifest has no contract"));
+            if let Some(name) = o
+                .components
+                .iter()
+                .chain(&o.channels)
+                .chain(&o.blobs)
+                .next()
+            {
+                problem(format!(
+                    "registers `{name}` but its manifest has no contract"
+                ));
             }
         }
     }

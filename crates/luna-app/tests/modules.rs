@@ -1,6 +1,6 @@
 use luna_app::{
-    App, CapError, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleInfo, ModuleManifest,
-    ModuleState, Plugin,
+    App, CapError, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleInfo,
+    ModuleManifest, ModuleState, Plugin,
 };
 use luna_ecs::Stage;
 use serde_json::json;
@@ -343,8 +343,7 @@ impl Module for Fragile {
         let name = self.name;
         for (stage, step) in [(Stage::Update, "update"), (Stage::PostUpdate, "post")] {
             ctx.add_system(stage, format!("{name}.{step}"), move |w| {
-                if name == "game.base" && stage == Stage::Update && w.resource::<Boom>().is_some()
-                {
+                if name == "game.base" && stage == Stage::Update && w.resource::<Boom>().is_some() {
                     panic!("boom");
                 }
                 if let Some(ran) = w.resource_mut::<Ran>() {
@@ -396,7 +395,12 @@ fn a_panicking_static_system_faults_its_module_and_the_frame_finishes() {
     app.update();
     assert_eq!(
         ran(&mut app),
-        ["game.top.update", "game.other.update", "game.top.post", "game.other.post"],
+        [
+            "game.top.update",
+            "game.other.update",
+            "game.top.post",
+            "game.other.post"
+        ],
         "the faulted module's later systems are skipped, everyone else's run"
     );
     assert_eq!(app.module_state("game.base"), Some(ModuleState::Faulted));
@@ -427,7 +431,10 @@ fn a_panicking_capability_faults_its_module_and_suspends_dependents() {
     let mut app = fragile_pair();
     app.world.insert_resource(Boom);
     let err = app.invoke("game.base.ping", json!({})).unwrap_err();
-    assert!(matches!(&err, CapError::Panic(m) if m.contains("boom")), "{err:?}");
+    assert!(
+        matches!(&err, CapError::Panic(m) if m.contains("boom")),
+        "{err:?}"
+    );
     assert_eq!(app.module_state("game.base"), Some(ModuleState::Faulted));
     assert_eq!(app.module_state("game.top"), Some(ModuleState::Suspended));
 }
@@ -515,7 +522,10 @@ fn a_module_continues_from_the_state_blob_it_left_on_its_singleton() {
     assert_eq!(*count.lock().unwrap(), 3);
     let singleton = app.world.find_singleton("game.resume").unwrap();
     let blob = app.world.blob_id("game.resume::count").unwrap();
-    assert_eq!(app.world.blob(singleton, blob), Some(&2u32.to_le_bytes()[..]));
+    assert_eq!(
+        app.world.blob(singleton, blob),
+        Some(&2u32.to_le_bytes()[..])
+    );
 }
 
 /// Registers a system and a capability, then fails.

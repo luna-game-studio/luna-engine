@@ -3,9 +3,7 @@ use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest,
 };
-use luna_ecs::{
-    ChannelDesc, ComponentDesc, FieldDesc, QueryState, ScalarKind, Stage, SystemDesc,
-};
+use luna_ecs::{ChannelDesc, ComponentDesc, FieldDesc, QueryState, ScalarKind, Stage, SystemDesc};
 use serde_json::json;
 
 struct Stub(&'static str);
@@ -76,8 +74,7 @@ struct Spinner {
 impl Module for Spinner {
     fn manifest(&self) -> ModuleManifest {
         if self.sloppy {
-            ModuleManifest::new("Game Spin", "one")
-                .contract_components(&["Spin", "Gone"])
+            ModuleManifest::new("Game Spin", "one").contract_components(&["Spin", "Gone"])
         } else {
             ModuleManifest::new("game.spin", "0.1.0")
                 .provides_label("game.spin.rotate")
