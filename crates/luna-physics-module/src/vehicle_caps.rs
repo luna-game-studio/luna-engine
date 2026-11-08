@@ -10,8 +10,8 @@ use crate::vehicle::{
     VEHICLE_KINDS, Vehicle, VehicleInput, create_vehicle, drive_vehicle, vehicle_info,
 };
 
-/// Entity 4 (generation 1) of the capability check fixture is a car.
-const FIXTURE_VEHICLE: u64 = (1 << 32) | 4;
+/// Entity 5 (generation 1) of the capability check fixture is a car.
+const FIXTURE_VEHICLE: u64 = (1 << 32) | 5;
 
 fn input_number(args: &Value, key: &str) -> Result<f32, luna_app::CapError> {
     match args.get(key) {
