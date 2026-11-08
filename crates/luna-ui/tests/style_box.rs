@@ -117,9 +117,27 @@ fn a_texture_box_keeps_its_texture_margins_region_and_modes() {
     let tex = w.spawn((luna_ui::UiRect::default(),));
     let e = boxed(&mut w, UiStyleBoxTexture::default());
     for (margins, region, modes, center, modulate) in [
-        ([1.0; 4], [1.0; 4], [AXIS_TILE, AXIS_TILE_FIT], false, [0.0; 4]),
-        ([2.0; 4], [0.0; 4], [AXIS_TILE_FIT, AXIS_TILE], true, [1.0; 4]),
-        ([3.0, 4.0, 5.0, 6.0], [0.0; 4], [AXIS_STRETCH; 2], true, [1.0; 4]),
+        (
+            [1.0; 4],
+            [1.0; 4],
+            [AXIS_TILE, AXIS_TILE_FIT],
+            false,
+            [0.0; 4],
+        ),
+        (
+            [2.0; 4],
+            [0.0; 4],
+            [AXIS_TILE_FIT, AXIS_TILE],
+            true,
+            [1.0; 4],
+        ),
+        (
+            [3.0, 4.0, 5.0, 6.0],
+            [0.0; 4],
+            [AXIS_STRETCH; 2],
+            true,
+            [1.0; 4],
+        ),
     ] {
         {
             let t = &mut *w.get_mut::<UiStyleBoxTexture>(e).unwrap();
@@ -169,7 +187,10 @@ fn a_flat_box_defaults_to_a_grey_square_with_no_border() {
     assert_eq!(f.shadow_color, [0.0, 0.0, 0.0, 0.6]);
     assert_eq!((f.border_widths, f.corner_radii), ([0; 4], [0; 4]));
     assert_eq!((f.expand_margins, f.content_margins), ([0.0; 4], [-1.0; 4]));
-    assert_eq!((f.skew, f.shadow_offset, f.shadow_size), ([0.0; 2], [0.0; 2], 0));
+    assert_eq!(
+        (f.skew, f.shadow_offset, f.shadow_size),
+        ([0.0; 2], [0.0; 2], 0)
+    );
     assert_eq!((f.corner_detail, f.aa_size), (8, 1.0));
     assert!(f.draw_center && f.anti_aliasing && !f.border_blend);
 }
