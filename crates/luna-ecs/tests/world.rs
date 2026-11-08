@@ -97,7 +97,12 @@ fn typed_resources_are_singletons() {
 fn moving_back_and_forth_between_the_same_tables_keeps_every_value() {
     let mut world = World::new();
     let es: Vec<Entity> = (0..4)
-        .map(|i| world.spawn((Position { x: i as f32, y: 0.0 },)))
+        .map(|i| {
+            world.spawn((Position {
+                x: i as f32,
+                y: 0.0,
+            },))
+        })
         .collect();
     for round in 0..3 {
         for &e in &es {
@@ -110,7 +115,13 @@ fn moving_back_and_forth_between_the_same_tables_keeps_every_value() {
         world.remove::<Velocity>(es[round]);
     }
     for (i, &e) in es.iter().enumerate() {
-        assert_eq!(world.get::<Position>(e), Some(&Position { x: i as f32, y: 0.0 }));
+        assert_eq!(
+            world.get::<Position>(e),
+            Some(&Position {
+                x: i as f32,
+                y: 0.0
+            })
+        );
         assert_eq!(world.get::<Player>(e), None);
         assert_eq!(world.get::<Velocity>(e), None);
     }

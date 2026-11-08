@@ -341,7 +341,9 @@ fn for_each_chunk_hands_out_typed_slices_of_each_matching_table() {
 #[test]
 fn rows_handed_out_as_mutable_slices_count_as_written() {
     let mut world = World::new();
-    let es: Vec<Entity> = (0..3).map(|i| world.spawn((Pos { x: i as f32 },))).collect();
+    let es: Vec<Entity> = (0..3)
+        .map(|i| world.spawn((Pos { x: i as f32 },)))
+        .collect();
     let id = world.component_id::<Pos>().unwrap();
     let mut cursor = world.track_changes(id);
     let mut changed = world.query::<(&Pos,)>().changed::<Pos>();
@@ -356,7 +358,9 @@ fn rows_handed_out_as_mutable_slices_count_as_written() {
 #[test]
 fn a_changed_filter_splits_chunks_at_unchanged_rows() {
     let mut world = World::new();
-    let es: Vec<Entity> = (0..5).map(|i| world.spawn((Pos { x: i as f32 },))).collect();
+    let es: Vec<Entity> = (0..5)
+        .map(|i| world.spawn((Pos { x: i as f32 },)))
+        .collect();
     let mut q = world.query::<(&Pos,)>().changed::<Pos>();
     q.count(&mut world);
     for &i in &[1, 2, 4] {

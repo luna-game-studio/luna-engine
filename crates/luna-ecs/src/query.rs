@@ -367,14 +367,20 @@ fn point_marks(terms: &[TermPtr], logged: &[bool], marks: &mut Marks, out: &mut 
     marks.resize_with(terms.len(), Vec::new);
     let base = marks.as_mut_ptr();
     out.clear();
-    out.extend(terms.iter().zip(logged).enumerate().map(|(i, (t, &l))| TermPtr {
-        marks: if l {
-            base.wrapping_add(i)
-        } else {
-            std::ptr::null_mut()
-        },
-        ..*t
-    }));
+    out.extend(
+        terms
+            .iter()
+            .zip(logged)
+            .enumerate()
+            .map(|(i, (t, &l))| TermPtr {
+                marks: if l {
+                    base.wrapping_add(i)
+                } else {
+                    std::ptr::null_mut()
+                },
+                ..*t
+            }),
+    );
 }
 
 /// Stamps rows `s..e` of `Write` terms, and the rows `mask` marks of `WriteMarked` terms.
@@ -431,7 +437,13 @@ impl TablePtrs<'_> {
     ///
     /// # Safety
     /// As for [`TablePtrs::rows`].
-    unsafe fn spans(&self, start: usize, end: usize, last_run: u32, mut f: impl FnMut(usize, usize)) {
+    unsafe fn spans(
+        &self,
+        start: usize,
+        end: usize,
+        last_run: u32,
+        mut f: impl FnMut(usize, usize),
+    ) {
         if self.changed_ticks.is_empty() {
             if start < end {
                 f(start, end);
@@ -886,9 +898,7 @@ impl<Q: QueryData> QueryState<Q> {
         let buffers = self.par_run(world, |p, s, e, run, terms| {
             let mut cmds = Commands::new(alloc.clone());
             let mut bufs = ChunkBufs::default();
-            unsafe {
-                p.raw_chunks(s, e, run, &access, terms, &mut bufs, |c| f(&mut cmds, c))
-            };
+            unsafe { p.raw_chunks(s, e, run, &access, terms, &mut bufs, |c| f(&mut cmds, c)) };
             cmds
         });
         for cmds in buffers {

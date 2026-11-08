@@ -86,7 +86,8 @@ impl Channel {
         Event {
             seq,
             record: &self.records[at..at + size],
-            payload: &self.payloads[(s - self.payload_base) as usize..(e - self.payload_base) as usize],
+            payload: &self.payloads
+                [(s - self.payload_base) as usize..(e - self.payload_base) as usize],
         }
     }
 
@@ -119,8 +120,7 @@ impl Channel {
         let dead = (self.first - self.base) as usize;
         if dead > (end - self.first) as usize {
             let start = self.start(self.first);
-            self.records
-                .drain(..dead * self.desc.record.size as usize);
+            self.records.drain(..dead * self.desc.record.size as usize);
             self.starts.drain(..dead);
             self.payloads.drain(..(start - self.payload_base) as usize);
             self.payload_base = start;
@@ -140,7 +140,10 @@ impl Channel {
         }
         let from = cursor.next.min(self.end());
         cursor.next = self.end();
-        let (from, end) = ((from - self.base) as usize, (self.end() - self.base) as usize);
+        let (from, end) = (
+            (from - self.base) as usize,
+            (self.end() - self.base) as usize,
+        );
         Ok((from..end).map(move |i| self.event(self.base + i as u64)))
     }
 }
