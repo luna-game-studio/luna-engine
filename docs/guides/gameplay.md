@@ -23,13 +23,13 @@ It reuses: `luna-scene::Transform`, the physics sensor (`RigidBody { sensor: tru
 
 | Stage | What runs | This feature |
 |---|---|---|
-| `FixedFirst` | timers, state machines, `StepInput` | the zone's `Timer` ticks |
-| `FixedUpdate` | gameplay simulation | `game.combat.apply_damage`: on `TimerFired` for a zone, damage everything in `Inside`, send `HitEvent` |
-| `FixedPostUpdate` | physics, transform propagation | physics sends `TriggerEvent`; `game.combat.track` (after label `luna.physics.events`) updates `Inside` |
+| `Fixed`, before `fixed.gameplay` | timers, state machines, `StepInput` (engine modules) | the zone's `Timer` ticks |
+| `Fixed`, at `fixed.gameplay` (no `before` / `after`) | gameplay simulation | `game.combat.apply_damage`: on `TimerFired` for a zone, damage everything in `Inside`, send `HitEvent` |
+| `Fixed`, after `fixed.gameplay` | physics, then transform propagation | physics sends `TriggerEvent`; `game.combat.track` (after label `luna.physics.events`) updates `Inside` |
 | `Update` | presentation, per frame | `game.combat.flash`: consumes `HitEvent`, writes a flash parameter on the victim's material |
 | `PostUpdate`, `Render` | propagation, UI, rendering | nothing |
 
-Simulated state (`Health`, `Inside`, timers) changes only in fixed stages; presentation (`flash`) only in `Update`. Order between modules uses labels (`after("luna.physics.events")`), never another module's system name.
+`Fixed` is one stage that runs once per fixed step; order inside it comes from labels around the anchor `fixed.gameplay`. A gameplay system without constraints runs at the anchor: after this step's timers and input, before physics (as Unity runs script `FixedUpdate` before its physics step). Gameplay that needs this step's physics results declares `after("luna.physics.events")`. Simulated state (`Health`, `Inside`, timers) changes only in `Fixed`; presentation (`flash`) only in `Update`. Order between modules uses labels (`after("luna.physics.events")`), never another module's system name.
 
 ## 3. As a Rust module
 
@@ -57,7 +57,7 @@ impl Module for CombatModule {
         let damageable = ctx.intern("combat.damageable");
 
         // Membership follows trigger edges, never a scan of all entities.
-        ctx.system(SystemDesc::new("game.combat.track", Stage::FixedPostUpdate).after("luna.physics.events"),
+        ctx.system(SystemDesc::new("game.combat.track", Stage::Fixed).after("luna.physics.events"),
             move |triggers: Events<TriggerEvent>, mut inside: Lookup<Mut<Inside>>, tags: Lookup<&Tags>| {
                 for ev in triggers.read() {
                     if !tags.get(ev.other).is_some_and(|t| t.has(damageable)) { continue; }
@@ -68,7 +68,7 @@ impl Module for CombatModule {
             })?;
 
         // Damage on the zone's timer; hits are intents, applied effects are data.
-        ctx.system(SystemDesc::new("game.combat.apply_damage", Stage::FixedUpdate).label("game.combat.damage"),
+        ctx.system(SystemDesc::new("game.combat.apply_damage", Stage::Fixed).label("game.combat.damage"),
             move |fired: Events<TimerFired>, zones: Lookup<(&DamageZone, &Inside)>,
                   mut health: Lookup<Mut<Health>>, mut cmd: Commands| {
                 for ev in fired.read() {
@@ -126,7 +126,7 @@ world_write = ["luna.physics"]
 fn load(host: &Host) -> Status {
     host.register_component(component_json!("Health", { current: f32, max: f32 }))?;
     // ... DamageZone, Inside (output), channel HitEvent ...
-    host.register_system(SystemDesc::new("game.combat.apply_damage", "fixed_update")
+    host.register_system(SystemDesc::new("game.combat.apply_damage", "fixed")
         .label("game.combat.damage")
         .reads_events("luna-logic::TimerFired")
         .read("DamageZone").read("Inside")
@@ -145,7 +145,7 @@ fn load(host: &Host) -> Status {
 luna_module_begin(app, combat_manifest_json, len);
 luna_component_register(app, health_json, n, &health);
 luna_events_register(app, hit_channel_json, n, &hits);
-luna_system_add(app, apply_damage_desc_json, n, apply_damage, NULL);   /* SystemDesc JSON, fixed_update */
+luna_system_add(app, apply_damage_desc_json, n, apply_damage, NULL);   /* SystemDesc JSON, fixed */
 luna_capability_register(app, zone_create_desc_json, n, zone_create, NULL);
 luna_module_end(app);
 
@@ -210,7 +210,7 @@ Entity references (`"shape": 2`) are scene-local ids, remapped when instantiated
 
 The short list (full rules in paradigm §13.4):
 
-1. Simulation code only in `FixedFirst`, `FixedUpdate`, `FixedPostUpdate`.
+1. Simulation code only in `Fixed`.
 2. Time from `FixedTime`, randomness from `Rng`, input from `StepInput`.
 3. Side effects that must happen once (sounds, flashes, UI toasts) are intents; presentation skips records sent while `FixedTime.resimulating` is set.
 4. Spawns and despawns through `Commands`; ids are deterministic for any thread count.

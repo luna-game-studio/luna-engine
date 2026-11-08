@@ -40,7 +40,7 @@ A named order point a Module exports so other Modules' Systems can run before or
 _Avoid_: System set, phase (for a label)
 
 **Stage**:
-One fixed step of the frame's pipeline (`First`, `PreUpdate`, the fixed stages, `Update`, `PostUpdate`, `Render`, `Last`) with a stated contract of what is valid when it starts.
+One fixed step of the frame's pipeline (`First`, `PreUpdate`, `Fixed`, `Update`, `PostUpdate`, `Render`, `Last`) with a stated contract of what is valid when it starts.
 _Avoid_: Tick group, schedule (for one stage)
 
 **Singleton**:
@@ -256,7 +256,7 @@ _Avoid_: Hair system, hair asset
 One hair: a chain of vertices from a root on the scalp. The renderer draws strands as camera-facing ribbons straight from GPU buffers (`RenderStrands`).
 
 **Fixed Step**:
-One run of the fixed stages, advancing gameplay simulation and physics by a constant duration (default 1/60 s); a frame runs as many as its time adds up to.
+One run of the `Fixed` stage, advancing gameplay simulation and physics by a constant duration (default 1/60 s); a frame runs as many as its time adds up to.
 _Avoid_: Tick, physics frame
 
 **Ragdoll**:

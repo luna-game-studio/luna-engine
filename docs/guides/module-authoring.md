@@ -40,7 +40,7 @@ A **Plugin** is only a named bundle of modules enabled together (a game, a game 
 | 6 | Events are records in channels; no observers or callbacks across modules. Side effects are intents to a presentation channel. | review; ADR 0005 |
 | 7 | Modules meet only through data contracts, API tables and capabilities. A module crate depends on another module crate only through its `contract` feature. | `crates/luna/tests/paradigm.rs` (`cargo metadata` check) |
 | 8 | Structural changes go through `Commands`; parallelism is row ranges inside a system. | API shape; determinism tests |
-| 9 | Simulation runs in the fixed stages, uses `FixedTime` and the World's `Rng`, never the wall clock. | `clippy.toml` disallowed methods in simulation crates; `determinism.rs` |
+| 9 | Simulation runs in the `Fixed` stage, uses `FixedTime` and the World's `Rng`, never the wall clock. | `clippy.toml` disallowed methods in simulation crates; `determinism.rs` |
 | 10 | Every feature ships capabilities named `<area>.<verb>` or `<area>.<group>.<verb>` with runnable examples. | `check_capabilities` (`check_capability_ids`) |
 | 11 | Host and API surfaces are versioned by addition only. | `abi_append_only.rs`, `header.rs` |
 
@@ -76,7 +76,7 @@ mod module {
         fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             ctx.register::<Spin>()?;
             ctx.system(
-                SystemDesc::new("game.spin.rotate", Stage::FixedUpdate)  // (R11-10)
+                SystemDesc::new("game.spin.rotate", Stage::Fixed)  // (R11-10)
                     .label(LABEL_SPIN)
                     .before("luna.physics.sync_in"),
                 |q: Query<(Mut<Transform>, &Spin)>, time: Single<FixedTime>| {
@@ -99,7 +99,7 @@ mod module {
 
 - `Mut<Transform>` marks a row only when it is written, so a spin of 0 does not wake the renderer's change log (R11-01).
 - `Single<FixedTime>` reads a singleton component; singletons are entities, so C, hot modules and agents see the same value (R11-06).
-- The system is in `FixedUpdate` because it changes simulated state; a camera follow would go in `Update`.
+- The system is in `Fixed` because it changes simulated state; a camera follow would go in `Update`.
 
 ## 4. The same module as a hot module
 
@@ -131,7 +131,7 @@ impl HotModule for Spin {
     fn load(host: &Host) -> Status {
         host.register_component(component_json!("Spin", { speed: f32 }))?;
         host.register_system(
-            SystemDesc::new("game.spin.rotate", "fixed_update")
+            SystemDesc::new("game.spin.rotate", "fixed")
                 .label("game.spin.rotate")
                 .before("luna.physics.sync_in")
                 .write_marked("luna-scene::Transform")

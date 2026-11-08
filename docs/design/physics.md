@@ -58,7 +58,7 @@ The target shape of `luna.physics` under the development paradigm (`docs/design/
 
 ### Schedule
 
-Physics runs in the fixed-step group (paradigm §9.2) with exported labels, in this order in `FixedPostUpdate`:
+Physics runs in the `Fixed` stage (paradigm §9.2), after the anchor `fixed.gameplay` (its first system declares `after("fixed.gameplay")`), with exported labels in this order:
 
 | Label | Work |
 |---|---|
@@ -68,8 +68,8 @@ Physics runs in the fixed-step group (paradigm §9.2) with exported labels, in t
 | `luna.physics.events` | sort and send this step's contact and trigger records |
 | `luna.physics_hair.step` | groom simulation passes for this step, after `luna.physics.sync_out` |
 
-- There is no private accumulator: the schedule runs the group 0..n times per frame. `physics.step { steps }` runs fixed steps through the schedule; `physics.pause` sets `paused` on the `luna.physics` singleton, which skips `luna.physics.step` (sync-in still runs, so edits made while paused are applied). Hair advances per fixed step on `FixedTime`, not on frame `dt`.
-- Game simulation that reads physics results runs in `FixedUpdate` of the next step, or after `luna.physics.events` in `FixedPostUpdate`.
+- There is no private accumulator: the schedule runs `Fixed` 0..n times per frame. `physics.step { steps }` runs fixed steps through the schedule; `physics.pause` sets `paused` on the `luna.physics` singleton, which skips `luna.physics.step` (sync-in still runs, so edits made while paused are applied). Hair advances per fixed step on `FixedTime`, not on frame `dt`.
+- Gameplay at the anchor runs before this step's physics and reads the last step's results; gameplay that needs this step's results declares `after("luna.physics.events")`. Transform propagation (`luna.scene.propagate`) runs after the physics labels.
 
 ### Bodies and sync
 
@@ -155,7 +155,7 @@ The research note's nine steps (PHYS §8), as R11 tickets in `docs/design/paradi
 | 7 layer table | R11-12 | the table is editable through `ecs.set` |
 | 8 save and restore | R11-43 | exact restore bit for bit; cold restore deterministic |
 | 9 docs and ADR | this section, ADR 0018 | — |
-| (paradigm) fixed stages | R11-25 | continuity and determinism tests unchanged |
+| (paradigm) `Fixed` stage | R11-25 | continuity and determinism tests unchanged |
 | (paradigm) query API, C through components | R11-39 | 10k bodies created one call at a time in ≤ 20 ms |
 
 ## Implementation notes: foundation
