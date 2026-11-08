@@ -6,7 +6,8 @@ use std::mem::discriminant;
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_renderer::{
-    Backend, RenderUi, Renderer, RendererConfig, RendererModule, Target, UiBlend, unpack_color,
+    Backend, RenderUi, RendererConfig, RendererHandle, RendererModule, Target, UiBlend,
+    unpack_color,
 };
 use luna_ui::draw::*;
 use luna_ui::*;
@@ -58,8 +59,8 @@ fn reds(app: &App) -> Vec<f32> {
 }
 
 fn ui_commands(app: &App) -> Vec<luna_rhi::Command> {
-    let r = app.world.resource::<Renderer>().unwrap();
-    r.last_commands().to_vec()
+    let r = app.world.resource::<RendererHandle>().unwrap();
+    r.with(|r| r.last_commands().to_vec()).unwrap()
 }
 
 #[test]

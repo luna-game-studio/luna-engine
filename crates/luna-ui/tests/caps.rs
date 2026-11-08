@@ -23,8 +23,9 @@ fn drawing_app() -> App {
         backend: Backend::Null,
         ..RendererConfig::default()
     };
-    app.add_module(RendererModule::new(config)).unwrap();
+    // The UI first: capability examples name its screen root as entity 0.
     app.add_module(UiModule::default()).unwrap();
+    app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(luna_platform_module::PlatformModule)
         .unwrap();
     set_screen_size(&mut app.world, [64.0; 2], 1.0);
