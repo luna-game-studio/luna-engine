@@ -25,7 +25,9 @@ use luna_platform_module::{
 };
 
 pub use focus::{
-    FOCUS_ACCESSIBILITY, FOCUS_ALL, FOCUS_CLICK, FOCUS_NONE, UiWindowFocus, focus_owner, grab_focus,
+    FOCUS_ACCESSIBILITY, FOCUS_ALL, FOCUS_BEHAVIOR_DISABLED, FOCUS_BEHAVIOR_ENABLED,
+    FOCUS_BEHAVIOR_INHERITED, FOCUS_CLICK, FOCUS_NONE, UiWindowFocus, focus_owner, grab_focus,
+    release_focus,
 };
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
