@@ -4,7 +4,7 @@
 
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{CORE, Entity, FixedTime, QueryState, Stage, SystemDesc, Time};
-use luna_physics_module::{MotionType, PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc};
+use luna_physics_module::{MotionType, PhysicsModule, RigidBody, ShapeDesc};
 use luna_scene::{SceneModule, Transform};
 use serde_json::{Value, json};
 
@@ -38,11 +38,8 @@ fn app() -> (App, Entity) {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(PhysicsModule).unwrap();
-    let s = app
-        .world
-        .resource_mut::<PhysicsShapes>()
-        .unwrap()
-        .add_desc(ShapeDesc::Sphere { radius: 0.5 })
+    let s = ShapeDesc::Sphere { radius: 0.5 }
+        .spawn(&mut app.world)
         .unwrap();
     let ball = app.world.spawn((
         Transform::from_translation([0.0, 3.0, 0.0]),

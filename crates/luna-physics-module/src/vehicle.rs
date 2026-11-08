@@ -22,7 +22,9 @@ use luna_scene::Transform;
 use serde_json::{Value, json};
 
 use crate::args::Fields;
-use crate::{LAYER_MOVING, MotionType, Physics, PhysicsShapes, RigidBody, Velocity, entity_body};
+use crate::{
+    LAYER_MOVING, MotionType, Physics, RigidBody, Velocity, entity_body, spawn_owned_shape,
+};
 
 /// The vehicle kinds, in the order of `Vehicle::kind`.
 pub const VEHICLE_KINDS: [&str; 3] = ["car", "motorcycle", "tank"];
@@ -365,21 +367,12 @@ pub fn create_vehicle(
         }
     };
     f.finish()?;
-    let handle = world
-        .resource_mut::<PhysicsShapes>()
-        .ok_or("luna.physics is not running")?
-        .add(recipe.shape);
-    let body = RigidBody {
-        mass: recipe.mass,
-        ..RigidBody::new(handle, MotionType::Dynamic)
-    };
     let e = world.spawn((
         Transform {
             translation: position.to_array(),
             rotation: rotation.to_array(),
             scale: [1.0; 3],
         },
-        body,
         Velocity::default(),
         Vehicle {
             kind: VEHICLE_KINDS.iter().position(|k| *k == kind).unwrap() as u32,
@@ -393,6 +386,12 @@ pub fn create_vehicle(
             wheels_in_contact: 0,
         },
     ));
+    let shape = spawn_owned_shape(world, &recipe.shape, e);
+    let body = RigidBody {
+        mass: recipe.mass,
+        ..RigidBody::new(shape, MotionType::Dynamic)
+    };
+    world.insert(e, (body,));
     crate::sync_in(world);
     let id = match entity_body(world, e) {
         Ok(id) => id,

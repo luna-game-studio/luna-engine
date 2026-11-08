@@ -12,8 +12,8 @@ use luna_ecs::{Entity, World};
 use luna_physics_module::luna_physics::body::BodyId;
 use luna_physics_module::luna_physics::math::to_vec3a;
 use luna_physics_module::{
-    MotionType, Physics, PhysicsBody, PhysicsLayerTable, PhysicsModule, PhysicsShapes, RigidBody,
-    ShapeDesc, Velocity, sync_in, sync_out,
+    MotionType, Physics, PhysicsBody, PhysicsLayerTable, PhysicsModule, RigidBody, ShapeDesc,
+    Velocity, sync_in, sync_out,
 };
 use luna_scene::Transform;
 
@@ -26,11 +26,8 @@ fn scene(n: u32) -> App {
     let physics = Physics::with_capacity(PhysicsLayerTable::default(), n).unwrap();
     app.world.insert_resource(physics);
     app.add_module(PhysicsModule).unwrap();
-    let shape = app
-        .world
-        .resource_mut::<PhysicsShapes>()
-        .unwrap()
-        .add_desc(ShapeDesc::Sphere { radius: 0.5 })
+    let shape = ShapeDesc::Sphere { radius: 0.5 }
+        .spawn(&mut app.world)
         .unwrap();
     let side = (n as f32).sqrt().ceil() as u32;
     for i in 0..n {

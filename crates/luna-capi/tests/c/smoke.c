@@ -158,6 +158,31 @@ static int physics(void) {
     CHECK(luna_physics_raycast(app, origin, down, 100, &hit) == LUNA_OK);
     CHECK(hit.hit == 1 && hit.entity == floor_e);
 
+    /* A shape entity made with luna_blob_set (the floor's shape bytes) given to a new ball:
+       `RigidBody.shape` is the component's first field. */
+    LunaPhysicsBodyDesc far = ball;
+    far.position[0] = 50;
+    uint64_t far_e, shape_e, floor_shape;
+    CHECK(luna_physics_create_body(app, &far, &far_e) == LUNA_OK);
+    uint32_t shape_blob;
+    CHECK(luna_blob_register(app, STR("luna-physics-module::shape"), &shape_blob) == LUNA_OK);
+    const uint8_t *bytes;
+    size_t len;
+    CHECK(luna_entity_get(app, floor_e, rigid_body, &bytes, &len) == LUNA_OK);
+    memcpy(&floor_shape, bytes, sizeof floor_shape);
+    CHECK(luna_blob_get(app, floor_shape, shape_blob, &bytes, &len) == LUNA_OK);
+    CHECK(luna_entity_spawn(app, NULL, 0, NULL, 0, &shape_e) == LUNA_OK);
+    CHECK(luna_blob_set(app, shape_e, shape_blob, bytes, len) == LUNA_OK);
+    uint8_t far_rb[256];
+    CHECK(luna_entity_get(app, far_e, rigid_body, &bytes, &len) == LUNA_OK);
+    CHECK(len <= sizeof far_rb);
+    memcpy(far_rb, bytes, len);
+    memcpy(far_rb, &shape_e, sizeof shape_e);
+    CHECK(luna_entity_insert(app, far_e, rigid_body, far_rb, len) == LUNA_OK);
+    CHECK(luna_app_update(app) == LUNA_OK);
+    CHECK(luna_physics_get_body(app, far_e, &info) == LUNA_OK);
+    CHECK(info.bounds_max[0] - info.bounds_min[0] > 19.9f);
+
     /* Platform services: clipboard round trip, an IME caret, a simulated Enter tap. */
     CHECK(luna_platform_add_module(app) == LUNA_OK);
     const char *copied = "copied";

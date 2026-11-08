@@ -14,7 +14,7 @@ fn entity_schema(what: &str) -> Value {
 }
 
 /// Entity 3 (generation 1) of the capability check fixture is a hinge joint.
-const FIXTURE_JOINT: u64 = (1 << 32) | 3;
+const FIXTURE_JOINT: u64 = (1 << 32) | 5;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let joint = || entity_schema("Joint entity from physics.constraint.create.");
@@ -33,7 +33,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             output_schema: Some(json!({"type": "object", "properties": {"entity": {"type": "integer"}}})),
             examples: vec![
                 Example::new(json!({"type": "hinge", "body2": 4294967297u64, "settings": {"point1": [0.0, 3.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]}}), "hang entity 0 from a hinge in the world"),
-                Example::new(json!({"type": "distance", "body1": 4294967297u64, "body2": 4294967298u64, "settings": {"point1": [0.0, 2.0, 0.0], "point2": [1.5, 2.0, 0.0]}}), "a rod between entities 0 and 1"),
+                Example::new(json!({"type": "distance", "body1": 4294967297u64, "body2": 4294967299u64, "settings": {"point1": [0.0, 2.0, 0.0], "point2": [1.5, 2.0, 0.0]}}), "a rod between entities 1 and 3"),
                 Example::new(json!({"type": "six_dof", "body2": 4294967297u64, "settings": {"position1": [0.0, 2.0, 0.0], "fixed": ["translation_x", "translation_z", "rotation_x", "rotation_y", "rotation_z"]}}), "let entity 0 only move up and down"),
             ],
             ..desc(

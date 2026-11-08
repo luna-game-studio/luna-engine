@@ -22,9 +22,7 @@ use luna_physics_module::luna_physics::shape::{ShapeRef, ShapeSubType};
 use luna_physics_module::ragdoll::RagdollPart;
 use luna_physics_module::soft::{SoftBody, soft_body_mesh};
 use luna_physics_module::vehicle::{Vehicle, vehicle_wheels};
-use luna_physics_module::{
-    MotionType, PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, Velocity,
-};
+use luna_physics_module::{MotionType, PhysicsModule, RigidBody, ShapeDesc, Velocity, shape_of};
 use luna_vgeo::VgMesh;
 
 /// A unit cube sphere with 196,608 triangles, cooked by `build.rs`.
@@ -219,10 +217,7 @@ fn spawn_scene(world: &mut World) {
         tire,
     });
 
-    let shapes = world
-        .resource_mut::<PhysicsShapes>()
-        .expect("the physics module inserts PhysicsShapes");
-    let mut shape = |desc| shapes.add_desc(desc).expect("valid demo shape");
+    let mut shape = |desc: ShapeDesc| desc.spawn(world).expect("valid demo shape");
     let ground_shape = shape(ShapeDesc::Box {
         half_extents: [40.0, 0.5, 40.0],
     });
@@ -377,20 +372,17 @@ type BareQueries = (
 );
 
 fn draw_bodies(world: &mut World, (bodies, parts, characters): &mut BareQueries) {
-    let mut bare: Vec<(Entity, u32)> = Vec::new();
+    let mut bare: Vec<(Entity, Option<Entity>)> = Vec::new();
     bodies.for_each(world, |(e, rb)| bare.push((e, rb.shape)));
     parts.for_each(world, |(e, p)| bare.push((e, p.shape)));
     characters.for_each(world, |(e, c)| bare.push((e, c.shape)));
-    let (Some(meshes), Some(shapes)) = (
-        world.resource::<BodyMeshes>(),
-        world.resource::<PhysicsShapes>(),
-    ) else {
+    let Some(meshes) = world.resource::<BodyMeshes>() else {
         return;
     };
     let drawn: Vec<(Entity, MeshInstance, [f32; 3])> = bare
         .into_iter()
         .filter_map(|(e, shape)| {
-            let (mesh, scale) = mesh_for(meshes, shapes.get(shape)?);
+            let (mesh, scale) = mesh_for(meshes, &shape_of(world, shape?)?);
             let material = meshes.materials[e.index() as usize % meshes.materials.len()];
             Some((e, MeshInstance { mesh, material }, scale))
         })

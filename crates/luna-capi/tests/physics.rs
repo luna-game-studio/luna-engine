@@ -321,3 +321,75 @@ fn debug_draw_settings_set_from_c_are_what_physics_debug_draw_reports() {
     assert_eq!(settings["step_submerged_volumes"], true);
     assert_eq!(settings["broad_phase"], false);
 }
+
+/// The bytes of a component or blob behind a C pointer.
+fn bytes(p: *const u8, len: usize) -> Vec<u8> {
+    unsafe { std::slice::from_raw_parts(p, len) }.to_vec()
+}
+
+#[test]
+fn c_makes_a_shape_entity_with_blob_set_and_a_body_takes_it() {
+    let app = App::with_physics();
+    let g = ground(&app);
+    let ball = app
+        .create(body(
+            LUNA_SHAPE_SPHERE,
+            [0.5, 0.0, 0.0],
+            LUNA_MOTION_DYNAMIC,
+            [50.0, 50.0, 0.0],
+        ))
+        .unwrap();
+    let (mut rigid_body, mut blob) = (0, 0);
+    let name = "luna-physics-module::RigidBody";
+    assert_eq!(
+        unsafe { luna_component_id(app.0, name.as_ptr().cast(), name.len(), &mut rigid_body) },
+        LUNA_OK
+    );
+    let name = "luna-physics-module::shape";
+    assert_eq!(
+        unsafe { luna_blob_register(app.0, name.as_ptr().cast(), name.len(), &mut blob) },
+        LUNA_OK
+    );
+    let get = |e: u64| {
+        let (mut p, mut len) = (ptr::null(), 0);
+        assert_eq!(
+            unsafe { luna_entity_get(app.0, e, rigid_body, &mut p, &mut len) },
+            LUNA_OK
+        );
+        bytes(p, len)
+    };
+    // `RigidBody::shape` is its first field: the ground's shape entity.
+    let ground_shape = u64::from_le_bytes(get(g)[..8].try_into().unwrap());
+    let (mut p, mut len) = (ptr::null(), 0);
+    assert_eq!(
+        unsafe { luna_blob_get(app.0, ground_shape, blob, &mut p, &mut len) },
+        LUNA_OK
+    );
+    let slab = bytes(p, len);
+    let mut shape = 0;
+    assert_eq!(
+        unsafe { luna_entity_spawn(app.0, ptr::null(), 0, ptr::null(), 0, &mut shape) },
+        LUNA_OK
+    );
+    assert_eq!(
+        unsafe { luna_blob_set(app.0, shape, blob, slab.as_ptr(), slab.len()) },
+        LUNA_OK
+    );
+    let mut rb = get(ball);
+    rb[..8].copy_from_slice(&shape.to_le_bytes());
+    assert_eq!(
+        unsafe { luna_entity_insert(app.0, ball, rigid_body, rb.as_ptr(), rb.len()) },
+        LUNA_OK
+    );
+    app.update(1);
+    let mut info = LunaPhysicsBodyInfo::default();
+    assert_eq!(
+        unsafe { luna_physics_get_body(app.0, ball, &mut info) },
+        LUNA_OK
+    );
+    let width = info.bounds_max[0] - info.bounds_min[0];
+    assert!(
+        (width - 20.0).abs() < 0.1,
+        "the ball is a 20 m slab now: {info:?}"
+    );
+}
