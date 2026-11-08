@@ -11,7 +11,7 @@ fn app() -> App {
     app
 }
 
-/// With a null-backend renderer that drew one 64 x 64 frame.
+/// With a null-backend renderer that drew one 64 x 64 frame, and `luna.platform` for input.
 fn drawing_app() -> App {
     use luna_renderer::{Backend, RendererConfig, RendererModule, Target};
     let mut app = App::new();
@@ -26,6 +26,8 @@ fn drawing_app() -> App {
     // The UI first: capability examples name its screen root as entity 0.
     app.add_module(UiModule::default()).unwrap();
     app.add_module(RendererModule::new(config)).unwrap();
+    app.add_module(luna_platform_module::PlatformModule)
+        .unwrap();
     set_screen_size(&mut app.world, [64.0; 2], 1.0);
     app.update();
     app

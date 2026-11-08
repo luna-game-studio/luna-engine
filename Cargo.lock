@@ -2172,6 +2172,7 @@ dependencies = [
  "log",
  "luna-app",
  "luna-ecs",
+ "luna-platform",
  "luna-platform-module",
  "luna-renderer",
  "luna-rhi",

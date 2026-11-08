@@ -69,6 +69,11 @@ pub const INPUT_REPEAT: u32 = 32;
 /// `InputEvent::flags`: a preedit with a caret.
 pub const INPUT_CARET: u32 = 64;
 
+/// `InputEvent::cause`: input from a device, through the window.
+pub const INPUT_CAUSE_DEVICE: u32 = 0;
+/// `InputEvent::cause`: input an agent simulated (`platform.input.simulate`).
+pub const INPUT_CAUSE_AGENT: u32 = 1;
+
 /// Value of symbol fields that name nothing.
 pub const NONE: u32 = u32::MAX;
 /// Blob of an `Action`: its bindings as text, one per line (`code:Space`, `pad:south`).
@@ -110,6 +115,16 @@ component! {
 }
 
 component! {
+    /// The cursor shape to show over the window, on the `luna.platform` singleton: an index into
+    /// `CursorShape::ALL` (0 arrow, 8 forbidden; Godot's `CursorShape` values). Shown at the
+    /// start of the next frame when it changed; `luna.ui` writes it from the hovered node.
+    #[derive(Default)]
+    pub struct PointerCursor {
+        pub shape: u32,
+    }
+}
+
+component! {
     /// Gamepads 0 to 3 on the `luna.platform` singleton: `connected` bit per pad, held buttons
     /// per pad (bit `GamepadButton as u32`), and six axes per pad at `pad * 6 + axis`.
     pub struct GamepadState {
@@ -122,12 +137,15 @@ component! {
 component! {
     /// A record of the `luna-platform-module::InputEvent` channel, sent in `First` in the order
     /// the input happened. `kind` is an `INPUT_*` value; the other fields as each kind says.
-    /// `code` and `key` are symbols (`NONE` when unused).
+    /// `code` and `key` are symbols (`NONE` when unused). `cause` is an `INPUT_CAUSE_*` value;
+    /// `buttons` the mouse buttons held after the event (`PointerState::buttons` bits).
     pub struct InputEvent {
         pub kind: u32,
         pub code: u32,
         pub key: u32,
         pub flags: u32,
+        pub cause: u32,
+        pub buttons: u32,
         pub id: u64,
         pub x: f32,
         pub y: f32,
@@ -303,6 +321,7 @@ pub(crate) fn register(world: &mut World) -> ChannelId {
     world.register::<KeyboardState>();
     world.register::<PointerState>();
     world.register::<GamepadState>();
+    world.register::<PointerCursor>();
     world.register::<ActionSet>();
     world.register::<Action>();
     world.register::<StepInput>();
@@ -321,6 +340,12 @@ pub(crate) fn register(world: &mut World) -> ChannelId {
 pub(crate) struct Cache {
     pub input: Input,
     pub recent: VecDeque<PlatformEvent>,
+    /// Simulated input waiting for the next frame.
+    pub agent: Vec<PlatformEvent>,
+    /// Mouse buttons held after the last sent event.
+    buttons: u32,
+    /// The `PointerCursor` shape last shown.
+    cursor: u32,
     pub apple: bool,
     channel: ChannelId,
     last_cursor: Option<(f32, f32)>,
@@ -334,6 +359,9 @@ impl Cache {
         Cache {
             input: Input::default(),
             recent: VecDeque::new(),
+            agent: Vec::new(),
+            buttons: 0,
+            cursor: 0,
             apple: luna_platform::command_is_meta(),
             channel,
             last_cursor: None,
@@ -342,7 +370,7 @@ impl Cache {
         }
     }
 
-    /// Replays the frame's events, applies queued simulated ones and publishes the result.
+    /// Replays the frame's events, applies queued and simulated ones and publishes the result.
     pub fn ingest(&mut self, world: &mut World, events: Vec<PlatformEvent>) {
         self.input.end_frame();
         for e in events {
@@ -353,12 +381,32 @@ impl Cache {
                 self.input.apply(e);
             }
         }
+        let agent = self.input.events.len();
+        for e in std::mem::take(&mut self.agent) {
+            self.input.apply(e);
+        }
         self.recent.extend(self.input.events.iter().cloned());
         let excess = self.recent.len().saturating_sub(RECENT_INPUT);
         self.recent.drain(..excess);
         self.publish_devices(world);
-        self.send_events(world);
+        self.send_events(world, agent);
         self.update_actions(world);
+        self.show_cursor(world);
+    }
+
+    fn show_cursor(&mut self, world: &mut World) {
+        let platform = world.singleton(PLATFORM);
+        let shape = world.get::<PointerCursor>(platform).map_or(0, |c| c.shape);
+        let Some(&s) = luna_platform::CursorShape::ALL.get(shape as usize) else {
+            return;
+        };
+        if shape != self.cursor
+            && let Some(services) = world.resource::<luna_platform::Services>()
+        {
+            self.cursor = shape;
+            let shown = services.set_cursor(luna_platform::Cursor::Shape(s));
+            shown.expect("a cursor shape is always valid");
+        }
     }
 
     fn publish_devices(&mut self, world: &mut World) {
@@ -418,9 +466,22 @@ impl Cache {
         set_if_changed(world, platform, pads);
     }
 
-    fn send_events(&self, world: &mut World) {
-        for e in &self.input.events {
-            let (record, payload) = record(world, e);
+    /// Sends the frame's events; those from index `agent` on were simulated.
+    fn send_events(&mut self, world: &mut World, agent: usize) {
+        for (i, e) in self.input.events.iter().enumerate() {
+            self.buttons = match e {
+                PlatformEvent::MouseButton { button, pressed } if *pressed => {
+                    self.buttons | button_bit(*button)
+                }
+                PlatformEvent::MouseButton { button, .. } => self.buttons & !button_bit(*button),
+                PlatformEvent::FocusLost => 0,
+                _ => self.buttons,
+            };
+            let (mut record, payload) = record(world, e);
+            record.buttons = self.buttons;
+            if i >= agent {
+                record.cause = INPUT_CAUSE_AGENT;
+            }
             if let Err(err) = world.send_event(self.channel, record.bytes(), payload.as_bytes()) {
                 log::warn!("input event not sent: {err}");
             }
@@ -568,6 +629,8 @@ fn record(world: &mut World, e: &PlatformEvent) -> (InputEvent, String) {
         code: NONE,
         key: NONE,
         flags: 0,
+        cause: INPUT_CAUSE_DEVICE,
+        buttons: 0,
         id: 0,
         x: 0.0,
         y: 0.0,
