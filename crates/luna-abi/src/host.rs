@@ -2,7 +2,7 @@
 // `LUNA_UPDATE_ABI=1 cargo test -p luna-abi --test generated`.
 
 /// The host ABI's minor version: the `since` of the newest host or C function.
-pub const ABI_MINOR: u32 = 4;
+pub const ABI_MINOR: u32 = 5;
 
 /// The host functions, passed to `luna_module_load` on native targets. On wasm the same
 /// functions are imports from [`crate::HOST_IMPORT_MODULE`], named like the fields.
