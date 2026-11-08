@@ -7,6 +7,10 @@
 //! stage after `fixed.gameplay` and physics' sync-out, and again in `PostUpdate`, sharing one
 //! set of cursors, so a frame in which nothing moved writes nothing.
 
+mod scene;
+
+pub use scene::{Guid, PrefabInstance, instantiate, load};
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
