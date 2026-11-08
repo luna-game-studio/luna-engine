@@ -109,6 +109,7 @@ pub const VERBS: &[&str] = &[
 const AREA_OWNERS: &[(&str, &str)] = &[
     ("ecs", crate::CORE),
     ("module", crate::CORE),
+    ("schedule", crate::CORE),
     ("render", "luna.renderer"),
 ];
 

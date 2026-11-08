@@ -91,7 +91,8 @@ fn the_core_capabilities_are_in_the_catalog() {
             "module.enable",
             "module.list",
             "module.load_hot",
-            "module.reload"
+            "module.reload",
+            "schedule.list"
         ]
     );
 }
@@ -320,8 +321,8 @@ fn ecs_events_reads_a_channel_with_records_decoded_by_field() {
         .unwrap();
     assert_eq!(
         got,
-        json!({ "events": [{ "seq": 1, "record": note(1), "payload": [0, 255] },
-                           { "seq": 2, "record": note(2), "payload": "two" }],
+        json!({ "events": [{ "seq": 1, "step": 0, "resimulating": false, "record": note(1), "payload": [0, 255] },
+                           { "seq": 2, "step": 0, "resimulating": false, "record": note(2), "payload": "two" }],
                 "next": 3, "missed": 1 })
     );
     let got = app
@@ -332,7 +333,7 @@ fn ecs_events_reads_a_channel_with_records_decoded_by_field() {
         .unwrap();
     assert_eq!(
         got,
-        json!({ "events": [{ "seq": 1, "record": note(1), "payload": [0, 255] }], "next": 2, "missed": 0 })
+        json!({ "events": [{ "seq": 1, "step": 0, "resimulating": false, "record": note(1), "payload": [0, 255] }], "next": 2, "missed": 0 })
     );
     assert!(matches!(
         app.invoke("ecs.events", json!({ "channel": "nope::Event" })),

@@ -266,6 +266,7 @@ impl From<ModuleError> for CapError {
             ModuleError::Duplicate(_)
             | ModuleError::DuplicateCapability { .. }
             | ModuleError::DependencyCycle(_) => CapError::Conflict(m),
+            ModuleError::Ecs(e) => CapError::from(e),
             _ => CapError::Failed(m),
         }
     }
@@ -277,7 +278,7 @@ impl From<luna_ecs::EcsError> for CapError {
         let m = e.to_string();
         match e {
             UnknownComponent(_) | UnknownChannel(_) => CapError::NotFound(m),
-            LayoutMismatch(_) | AccessConflict(_) => CapError::Conflict(m),
+            LayoutMismatch(_) | AccessConflict(_) | OrderCycle(_) => CapError::Conflict(m),
             PayloadTooLarge { .. } => CapError::Limit(m),
             InvalidDescriptor(_) | SizeMismatch { .. } => CapError::InvalidArgs(m),
         }

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use luna_ecs::{Schedule, Stage, SystemId, World};
+use luna_ecs::{EcsError, QueryData, QueryState, Schedule, Stage, SystemDesc, SystemId, World};
 use serde_json::Value;
 
 use crate::{App, CapError, CapabilityDesc, CapabilityRegistry};
@@ -43,6 +43,8 @@ pub struct ModuleContext<'a> {
     pub(crate) schedule: &'a mut Schedule,
     pub(crate) caps: &'a mut CapabilityRegistry,
     pub(crate) module: &'a str,
+    /// The module's load order; ties in the system order go to the lower rank.
+    pub(crate) rank: u32,
     pub(crate) systems: Vec<(SystemId, String)>,
 }
 
@@ -55,6 +57,21 @@ impl ModuleContext<'_> {
         self.world
     }
 
+    /// Adds a system declared by `desc`. The schedule keeps its query (`Q`'s terms, or
+    /// `desc.query` when `Q` is `()`) and hands it to every run. Fails if the system's
+    /// constraints close an ordering cycle.
+    pub fn system<Q: QueryData + 'static>(
+        &mut self,
+        desc: SystemDesc,
+        run: impl FnMut(&mut World, &mut QueryState<Q>) + Send + 'static,
+    ) -> Result<SystemId, ModuleError> {
+        let name = desc.name.clone();
+        let id = self.schedule.add_ranked(self.rank, self.world, desc, run)?;
+        self.systems.push((id, name));
+        Ok(id)
+    }
+
+    /// Adds an exclusive system: no constraints, no declared access, the whole World.
     pub fn add_system(
         &mut self,
         stage: Stage,
@@ -62,7 +79,9 @@ impl ModuleContext<'_> {
         run: impl FnMut(&mut World) + Send + 'static,
     ) -> SystemId {
         let name = name.into();
-        let id = self.schedule.add_system(stage, name.clone(), run);
+        let id = self
+            .schedule
+            .add_exclusive(self.rank, stage, name.clone(), run);
         self.systems.push((id, name));
         id
     }
@@ -99,6 +118,14 @@ pub enum ModuleError {
     Core(String),
     /// A module-specific failure, e.g. from `load`.
     Failed(String),
+    /// Registering with the World or the schedule failed (e.g. an ordering cycle).
+    Ecs(EcsError),
+}
+
+impl From<EcsError> for ModuleError {
+    fn from(e: EcsError) -> Self {
+        ModuleError::Ecs(e)
+    }
 }
 
 impl std::fmt::Display for ModuleError {
@@ -132,6 +159,7 @@ impl std::fmt::Display for ModuleError {
                 write!(f, "module `{m}` is part of the core and cannot be disabled")
             }
             ModuleError::Failed(m) => f.write_str(m),
+            ModuleError::Ecs(e) => e.fmt(f),
         }
     }
 }

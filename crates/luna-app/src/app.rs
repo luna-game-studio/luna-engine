@@ -49,10 +49,38 @@ impl App {
         app
     }
 
-    /// Runs the schedule once, then unloads modules whose code faulted during it.
+    /// Runs the schedule once, then unloads modules whose code faulted during it, including
+    /// modules whose systems broke their declared access (debug builds).
     pub fn update(&mut self) {
         self.schedule.run(&mut self.world);
+        for (id, why) in self.schedule.take_faults() {
+            let owner = self
+                .modules
+                .iter()
+                .position(|m| m.enabled && m.systems.iter().any(|(s, _)| *s == id));
+            match owner {
+                Some(i) => {
+                    let name = &self.modules[i].manifest.name;
+                    eprintln!("module `{name}` faulted and will be unloaded: {why}");
+                    self.unload_at(i);
+                    self.modules[i].faulted = true;
+                }
+                None => {
+                    eprintln!("{why}; the system is removed");
+                    self.schedule.remove_system(id);
+                }
+            }
+        }
         self.unload_faulted();
+    }
+
+    /// The module that registered system `id`, if a module did.
+    pub fn system_module(&self, id: SystemId) -> Option<&str> {
+        let m = self
+            .modules
+            .iter()
+            .find(|m| m.systems.iter().any(|(s, _)| *s == id))?;
+        Some(&m.manifest.name)
     }
 
     /// Unloads faulted modules, leaving their dependents enabled.
@@ -216,6 +244,7 @@ impl App {
             schedule: &mut self.schedule,
             caps: &mut self.capabilities,
             module: &rec.manifest.name,
+            rank: i as u32,
             systems: Vec::new(),
         };
         let loaded = rec.module.load(&mut ctx);
@@ -248,6 +277,7 @@ impl App {
             schedule: &mut self.schedule,
             caps: &mut self.capabilities,
             module: &rec.manifest.name,
+            rank: i as u32,
             systems: Vec::new(),
         };
         let r = f(&mut ctx);
