@@ -5,7 +5,8 @@ use std::ffi::c_char;
 use std::time::Duration;
 
 use luna::luna_platform::{
-    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, Input, Instant, TextPurpose, Time,
+    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeSurrounding, Input, Instant,
+    RgbaImage, TextPurpose, Time,
 };
 use luna::{Actions, PlatformModule, Services};
 
@@ -185,11 +186,8 @@ pub unsafe extern "C" fn luna_clipboard_set(
 pub unsafe extern "C" fn luna_cursor_set_shape(app: *mut LunaApp, shape: u32) -> LunaStatus {
     guard(|| {
         let services = services(self::app(app)?)?;
-        let Some(shape) = CursorShape::ALL.get(shape as usize) else {
-            return err(LUNA_ERR_INVALID, format!("{shape} is not a LUNA_CURSOR_*"));
-        };
         services
-            .set_cursor(Cursor::Shape(*shape))
+            .set_cursor(Cursor::Shape(self::shape(shape)?))
             .or_else(|e| err(LUNA_ERR_INVALID, e))
     })
 }
@@ -210,17 +208,185 @@ pub unsafe extern "C" fn luna_cursor_set_image(
 ) -> LunaStatus {
     guard(|| {
         let services = services(self::app(app)?)?;
-        let size = |v: u32| u16::try_from(v).or_else(|_| err(LUNA_ERR_INVALID, "cursor too large"));
-        let (w, h) = (size(width)?, size(height)?);
-        let rgba = bytes(rgba, w as usize * h as usize * 4, "rgba")?.to_vec();
-        let image = CursorImage {
-            width: w,
-            height: h,
-            rgba,
-            hotspot: (size(hotspot_x)?, size(hotspot_y)?),
-        };
+        let image = cursor_picture(rgba, width, height, hotspot_x, hotspot_y)?;
         services
             .set_cursor(Cursor::Image(image))
+            .or_else(|e| err(LUNA_ERR_INVALID, e))
+    })
+}
+
+fn shape(shape: u32) -> Res<CursorShape> {
+    match CursorShape::ALL.get(shape as usize) {
+        Some(s) => Ok(*s),
+        None => err(LUNA_ERR_INVALID, format!("{shape} is not a LUNA_CURSOR_*")),
+    }
+}
+
+fn cursor_picture(
+    rgba: *const u8,
+    width: u32,
+    height: u32,
+    hotspot_x: u32,
+    hotspot_y: u32,
+) -> Res<CursorImage> {
+    let size = |v: u32| u16::try_from(v).or_else(|_| err(LUNA_ERR_INVALID, "cursor too large"));
+    let (w, h) = (size(width)?, size(height)?);
+    Ok(CursorImage {
+        width: w,
+        height: h,
+        rgba: bytes(rgba, w as usize * h as usize * 4, "rgba")?.to_vec(),
+        hotspot: (size(hotspot_x)?, size(hotspot_y)?),
+    })
+}
+
+/// Shows a `width` x `height` RGBA8 picture wherever the `LUNA_CURSOR_*` `shape` is asked for,
+/// pointing with pixel (`hotspot_x`, `hotspot_y`); a null `rgba` restores the system cursor.
+///
+/// # Safety
+/// `app` must be a live App; `rgba` must be null or point to `width * height * 4` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_cursor_set_shape_image(
+    app: *mut LunaApp,
+    shape: u32,
+    rgba: *const u8,
+    width: u32,
+    height: u32,
+    hotspot_x: u32,
+    hotspot_y: u32,
+) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let shape = self::shape(shape)?;
+        let image = match rgba.is_null() {
+            true => None,
+            false => Some(cursor_picture(rgba, width, height, hotspot_x, hotspot_y)?),
+        };
+        services
+            .set_cursor_image(shape, image)
+            .or_else(|e| err(LUNA_ERR_INVALID, e))
+    })
+}
+
+/// Writes the clipboard's RGBA8 picture to `out` and its size to `width` and `height`; all
+/// empty and 0 when the clipboard holds no picture.
+///
+/// # Safety
+/// `app` must be a live App; `out`, `width` and `height` must be valid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_clipboard_get_image(
+    app: *mut LunaApp,
+    out: *mut LunaBuf,
+    width: *mut u32,
+    height: *mut u32,
+) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        non_null(width, "width")?;
+        non_null(height, "height")?;
+        let image = services.clipboard_image().unwrap_or(RgbaImage {
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+        });
+        put_buf(out, image.rgba)?;
+        put(width, image.width, "width")?;
+        put(height, image.height, "height")
+    })
+}
+
+/// Puts a `width` x `height` RGBA8 picture on the clipboard, replacing its text.
+///
+/// # Safety
+/// `app` must be a live App; `rgba` must point to `width * height * 4` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_clipboard_set_image(
+    app: *mut LunaApp,
+    rgba: *const u8,
+    width: u32,
+    height: u32,
+) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .map_or_else(|| err(LUNA_ERR_INVALID, "image too large"), Ok)?;
+        let image = RgbaImage {
+            width,
+            height,
+            rgba: bytes(rgba, len, "rgba")?.to_vec(),
+        };
+        services
+            .set_clipboard_image(image)
+            .or_else(|e| err(LUNA_ERR_INVALID, e))
+    })
+}
+
+/// Opens a URI (`https:`, `mailto:`, `file:` ...) with the system's handler.
+///
+/// # Safety
+/// `app` must be a live App; `uri` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_open_uri(
+    app: *mut LunaApp,
+    uri: *const c_char,
+    len: usize,
+) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let uri = text(uri, len, "uri")?;
+        services.open_uri(uri).or_else(|e| err(LUNA_ERR_INVALID, e))
+    })
+}
+
+/// Writes the bytes of a file dropped onto the window (a name from a `files_dropped` event) to
+/// `out`; `LUNA_ERR_NOT_FOUND` for files that were not dropped or cannot be read.
+///
+/// # Safety
+/// `app` must be a live App; `path` must point to `len` bytes; `out` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_dropped_file_read(
+    app: *mut LunaApp,
+    path: *const c_char,
+    len: usize,
+    out: *mut LunaBuf,
+) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let path = text(path, len, "path")?;
+        match services.dropped_file(path) {
+            Some(bytes) => put_buf(out, bytes),
+            None => err(LUNA_ERR_NOT_FOUND, format!("no dropped file {path}")),
+        }
+    })
+}
+
+/// Tells the IME the `len` bytes of UTF-8 text around the caret, with the selection from byte
+/// `anchor` to byte `cursor` (equal for a caret). Fails while the IME is off.
+///
+/// # Safety
+/// `app` must be a live App; `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_ime_set_surrounding(
+    app: *mut LunaApp,
+    text: *const c_char,
+    len: usize,
+    cursor: usize,
+    anchor: usize,
+) -> LunaStatus {
+    guard(|| {
+        let services = services(self::app(app)?)?;
+        let text = self::text(text, len, "text")?.to_owned();
+        if services.ime().is_none() {
+            return err(LUNA_ERR_FAILED, "the IME is not enabled");
+        }
+        let surrounding = ImeSurrounding {
+            text,
+            cursor,
+            anchor,
+        };
+        services
+            .set_ime_surrounding(surrounding)
             .or_else(|e| err(LUNA_ERR_INVALID, e))
     })
 }

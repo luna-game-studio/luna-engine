@@ -141,6 +141,18 @@ static int physics(void) {
     CHECK(luna_cursor_set_shape(app, LUNA_CURSOR_IBEAM) == LUNA_OK);
     LunaRect caret = {10, 20, 2, 16};
     CHECK(luna_ime_enable(app, LUNA_TEXT_PURPOSE_TEXT, &caret) == LUNA_OK);
+    const char *around = "I tihnk";
+    CHECK(luna_ime_set_surrounding(app, around, strlen(around), 7, 7) == LUNA_OK);
+    const uint8_t pixel[4] = {255, 0, 0, 255};
+    CHECK(luna_cursor_set_shape_image(app, LUNA_CURSOR_IBEAM, pixel, 1, 1, 0, 0) == LUNA_OK);
+    CHECK(luna_clipboard_set_image(app, pixel, 1, 1) == LUNA_OK);
+    LunaBuf picture = {0};
+    uint32_t pw = 0, ph = 0;
+    CHECK(luna_clipboard_get_image(app, &picture, &pw, &ph) == LUNA_OK);
+    CHECK(pw == 1 && ph == 1 && picture.len == 4 && picture.ptr[0] == 255);
+    CHECK(luna_buf_free(&picture) == LUNA_OK);
+    const char *link = "https://example.com";
+    CHECK(luna_open_uri(app, link, strlen(link)) == LUNA_OK);
     const char *tap = "{\"events\":[{\"type\":\"key\",\"key\":\"Enter\"}]}";
     CHECK(luna_input_simulate(app, tap, strlen(tap)) == LUNA_OK);
     CHECK(luna_platform_step(app, 1.0f / 60.0f) == LUNA_OK);
