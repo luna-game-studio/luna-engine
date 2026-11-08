@@ -1,5 +1,5 @@
 //! What the ECS's basic operations cost at 1k and 100k entities in one table, and over 10 and
-//! 500 tables, with the write-marking gates asserted.
+//! 500 tables, with the write-marking, query, structural-change and event gates asserted.
 //!
 //! Run with `cargo test --release -p luna-ecs --test cost -- --ignored --nocapture`.
 
@@ -155,7 +155,7 @@ fn passes(n: usize) -> Row {
     }
 }
 
-fn tables(n: usize, tables: usize) {
+fn tables(n: usize, tables: usize) -> f64 {
     let mut w = fragmented(n, tables);
     let mut q = w.query::<(&mut Pos, &Vel)>();
     let serial = us(|| q.for_each(&mut w, |(mut p, v)| p.x += v.x));
@@ -168,6 +168,58 @@ fn tables(n: usize, tables: usize) {
     println!(
         "{n:>7} in {tables:>3} tables | for_each {serial:7.1} | par_for_each {par:7.1} | changed, none {unchanged:7.1}"
     );
+    serial
+}
+
+/// `for_each_auto` over `n` rows of one table as a multiple of `for_each`.
+fn auto_vs_serial(n: usize) -> f64 {
+    let (mut w, _) = world(n);
+    let mut q = w.query::<(&mut Pos, &Vel)>();
+    let serial = us(|| q.for_each(&mut w, |(mut p, v)| p.x += v.x));
+    let auto = us(|| q.for_each_auto(&mut w, |(mut p, v)| p.x += v.x));
+    let chunk = us(|| {
+        q.for_each_chunk(&mut w, |(ps, vs)| {
+            for (p, v) in ps.iter_mut().zip(vs) {
+                p.x += v.x;
+            }
+        })
+    });
+    println!(
+        "{n:>7} | for_each {serial:9.1} | for_each_auto {auto:9.1} | for_each_chunk {chunk:9.1}"
+    );
+    auto / serial
+}
+
+/// Nanoseconds per insert-then-remove of a tag, direct calls, over `n` entities.
+fn tag_pair_ns(n: usize) -> f64 {
+    let (mut w, es) = world(n);
+    us(|| {
+        for &e in &es {
+            w.insert(e, (Tag {},));
+        }
+        for &e in &es {
+            w.remove::<Tag>(e);
+        }
+    }) * 1e3
+        / n as f64
+}
+
+/// Nanoseconds per `send_event` of an 8-byte record into a channel that keeps `n` events.
+fn send_ns(n: usize) -> f64 {
+    let mut w = World::new();
+    let ch = w
+        .register_channel(luna_ecs::ChannelDesc {
+            record: Ping::descriptor(),
+            capacity: n as u32,
+            payload_bytes: 0,
+        })
+        .unwrap();
+    us(|| {
+        for i in 0..n as u64 {
+            w.send_event(ch, &i.to_ne_bytes(), &[]).unwrap();
+        }
+    }) * 1e3
+        / n as f64
 }
 
 #[test]
@@ -193,6 +245,33 @@ fn cost_of_ecs_operations() {
         ratio <= 1.3,
         "a writing pass that writes nothing costs {ratio:.2}x the read pass (gate 1.3x)"
     );
+}
+
+#[test]
+#[ignore = "benchmark: run with --release --ignored --nocapture"]
+fn query_structure_and_event_costs_meet_their_gates() {
+    let fragmented = tables(10_000, 500);
+    let auto = auto_vs_serial(1_000);
+    auto_vs_serial(100_000);
+    let tag = tag_pair_ns(10_000);
+    let send = send_ns(10_000);
+    println!(
+        "500 tables for_each {fragmented:.1} µs | for_each_auto at 1k {auto:.2}x serial | \
+         tag insert+remove {tag:.1} ns | send_event {send:.1} ns"
+    );
+    assert!(
+        fragmented <= 40.0,
+        "for_each over 500 tables takes {fragmented:.1} µs (gate 40 µs)"
+    );
+    assert!(
+        auto <= 1.1,
+        "for_each_auto at 1k rows costs {auto:.2}x for_each (gate 1.1x)"
+    );
+    assert!(
+        tag <= 60.0,
+        "inserting then removing a tag takes {tag:.1} ns (gate 60 ns)"
+    );
+    assert!(send <= 15.0, "sending an event takes {send:.1} ns (gate 15 ns)");
 }
 
 #[test]

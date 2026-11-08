@@ -308,3 +308,87 @@ fn commands_from_parallel_raw_chunks_apply_in_row_order() {
         .for_each(&mut world, |(s,)| order.push(s.from));
     assert_eq!(order, (0..5).map(|i| i * step).collect::<Vec<_>>());
 }
+
+#[test]
+fn for_each_chunk_hands_out_typed_slices_of_each_matching_table() {
+    let mut world = World::new();
+    let a = world.spawn((Pos { x: 1.0 }, Vel { x: 10.0 }));
+    let b = world.spawn((Pos { x: 2.0 }, Vel { x: 20.0 }, Frozen {}));
+    let c = world.spawn((Pos { x: 3.0 }, Vel { x: 30.0 }));
+    world.spawn((Pos { x: 4.0 },));
+    let mut q = world.query::<(Entity, &mut Pos, &Vel)>();
+    let mut lens = Vec::new();
+    let mut seen = Vec::new();
+    q.for_each_chunk(&mut world, |(es, ps, vs)| {
+        lens.push(es.len());
+        for ((e, p), v) in es.iter().zip(ps.iter_mut()).zip(vs) {
+            p.x += v.x;
+            seen.push(*e);
+        }
+    });
+    lens.sort();
+    seen.sort();
+    let mut want = vec![a, b, c];
+    want.sort();
+    assert_eq!((lens, seen), (vec![1, 2], want));
+    let xs: Vec<f32> = [a, b, c]
+        .iter()
+        .map(|&e| world.get::<Pos>(e).unwrap().x)
+        .collect();
+    assert_eq!(xs, vec![11.0, 22.0, 33.0]);
+}
+
+#[test]
+fn rows_handed_out_as_mutable_slices_count_as_written() {
+    let mut world = World::new();
+    let es: Vec<Entity> = (0..3).map(|i| world.spawn((Pos { x: i as f32 },))).collect();
+    let id = world.component_id::<Pos>().unwrap();
+    let mut cursor = world.track_changes(id);
+    let mut changed = world.query::<(&Pos,)>().changed::<Pos>();
+    changed.count(&mut world);
+    world
+        .query::<(&mut Pos,)>()
+        .for_each_chunk(&mut world, |(ps,)| assert_eq!(ps.len(), 3));
+    assert_eq!(changed.count(&mut world), 3);
+    assert_eq!(world.read_changes(&mut cursor).unwrap(), &es[..]);
+}
+
+#[test]
+fn a_changed_filter_splits_chunks_at_unchanged_rows() {
+    let mut world = World::new();
+    let es: Vec<Entity> = (0..5).map(|i| world.spawn((Pos { x: i as f32 },))).collect();
+    let mut q = world.query::<(&Pos,)>().changed::<Pos>();
+    q.count(&mut world);
+    for &i in &[1, 2, 4] {
+        world.get_mut::<Pos>(es[i]).unwrap().x += 10.0;
+    }
+    let mut chunks = Vec::new();
+    q.for_each_chunk(&mut world, |(ps,)| {
+        chunks.push(ps.iter().map(|p| p.x).collect::<Vec<_>>())
+    });
+    assert_eq!(chunks, vec![vec![11.0, 12.0], vec![14.0]]);
+}
+
+#[test]
+fn for_each_auto_visits_every_row_once_below_and_above_the_parallel_threshold() {
+    for rows in [10, n(100_000)] {
+        let mut world = World::new();
+        let es: Vec<Entity> = (0..rows)
+            .map(|i| world.spawn((Pos { x: i as f32 }, Vel { x: 1.0 })))
+            .collect();
+        let id = world.component_id::<Pos>().unwrap();
+        let mut cursor = world.track_changes(id);
+        let mut q = world.query::<(&mut Pos, &Vel)>();
+        q.for_each_auto(&mut world, |(mut p, v)| p.x += v.x);
+        assert!(
+            es.iter()
+                .enumerate()
+                .all(|(i, &e)| world.get::<Pos>(e).unwrap().x == i as f32 + 1.0)
+        );
+        assert_eq!(
+            world.read_changes(&mut cursor).unwrap(),
+            &es[..],
+            "rows are logged in row order"
+        );
+    }
+}

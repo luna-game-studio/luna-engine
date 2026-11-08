@@ -196,3 +196,32 @@ fn events_sent_from_parallel_queries_are_logged_in_row_order_whatever_the_thread
     assert!(one.windows(2).all(|w| w[0].1 < w[1].1), "row order");
     assert_eq!(one, run(8));
 }
+
+#[test]
+fn a_full_channel_keeps_the_newest_records_and_payloads_over_many_sends() {
+    let mut world = World::new();
+    let ch = hit_channel(&mut world, 5, 64);
+    let e = world.spawn((Pos { x: 0.0 },));
+    let sent = n(10_000);
+    for i in 0..sent {
+        let payload = vec![i as u8; (i % 7) as usize];
+        send(&mut world, ch, e, i, &payload);
+    }
+    let last = sent as u64;
+    let mut cursor = EventCursor {
+        channel: ch,
+        next: last - 5,
+    };
+    let want: Vec<(u64, u32, Vec<u8>)> = (last - 5..last)
+        .map(|s| (s, s as u32, vec![s as u8; (s % 7) as usize]))
+        .collect();
+    assert_eq!(read(&world, &mut cursor), Ok(want));
+}
+
+#[test]
+fn a_channel_is_found_by_its_record_name() {
+    let mut world = World::new();
+    let ch = hit_channel(&mut world, 4, 0);
+    assert_eq!(world.channel_id(Hit::NAME), Some(ch));
+    assert_eq!(world.channel_id("nope"), None);
+}
