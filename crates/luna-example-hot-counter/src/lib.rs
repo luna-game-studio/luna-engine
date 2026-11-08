@@ -252,7 +252,7 @@ impl HotModule for CounterModule {
                 ))
             }
             LABEL_CAP => {
-                let entity = int_arg(args, "entity").ok_or(status::INVALID_ARGS)?;
+                let entity = int_arg(args, "entity").ok_or(status::INVALID)?;
                 let blob = host.blob_id(LABEL)?;
                 if let Some(label) = str_arg(args, "label") {
                     host.set_blob(entity, blob, label.as_bytes())?;

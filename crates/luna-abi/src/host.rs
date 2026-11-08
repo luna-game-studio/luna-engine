@@ -1,0 +1,74 @@
+// Generated from abi.json by tests/generated.rs; do not edit. After changing abi.json run
+// `LUNA_UPDATE_ABI=1 cargo test -p luna-abi --test generated`.
+
+/// The host functions, passed to `luna_module_load` on native targets. On wasm the same
+/// functions are imports from [`crate::HOST_IMPORT_MODULE`], named like the fields.
+#[repr(C)]
+pub struct LunaHostV2 {
+    /// `size_of::<LunaHostV2>()` of the host; functions appended later lie beyond it.
+    pub size: u32,
+    /// Thread class `any`. Logs a UTF-8 message at `level` (0 error, 1 warn, 2 info, 3 debug).
+    pub log: unsafe extern "C" fn(level: u32, ptr: *const u8, len: u32),
+    /// Thread class `load`. Layout descriptor `{name, size, align, fields: [{name, offset, kind, count}]}`.
+    pub register_component: unsafe extern "C" fn(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32,
+    /// Thread class `load`. `{name, stage, terms: [{access, component}], with, without, parallel}`.
+    pub register_system: unsafe extern "C" fn(ctx: u64, json: *const u8, len: u32, system: u32) -> i32,
+    /// Thread class `load`. The capability descriptor.
+    pub register_capability: unsafe extern "C" fn(ctx: u64, json: *const u8, len: u32, capability: u32) -> i32,
+    /// Thread class `chunk`. Deferred spawn; `data` holds the components' bytes back to back in `ids` order.
+    pub spawn: unsafe extern "C" fn(run: u64, ids: *const u32, data: *const u8, count: u32) -> i32,
+    /// Thread class `chunk`. Deferred despawn.
+    pub despawn: unsafe extern "C" fn(run: u64, entity: u64) -> i32,
+    /// Thread class `chunk`. Deferred insert of one component.
+    pub insert: unsafe extern "C" fn(run: u64, entity: u64, component: u32, ptr: *const u8, len: u32) -> i32,
+    /// Thread class `chunk`. Deferred removal of one component.
+    pub remove: unsafe extern "C" fn(run: u64, entity: u64, component: u32) -> i32,
+    /// Thread class `exclusive`. Copies a component out of the World.
+    pub get: unsafe extern "C" fn(run: u64, entity: u64, component: u32, dst: *mut u8, len: u32) -> i32,
+    /// Thread class `exclusive`. A component by name; also during load.
+    pub component_id: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
+    /// Thread class `exclusive`. The capability's JSON result, or its error message on failure.
+    pub set_result: unsafe extern "C" fn(run: u64, json: *const u8, len: u32) -> i32,
+    /// Thread class `exclusive`. Runs the query `{terms, with, without}` now and calls `luna_module_run_chunk(system, ..)` for each matching chunk, one after another.
+    pub query: unsafe extern "C" fn(run: u64, json: *const u8, len: u32, system: u32) -> i32,
+    /// Thread class `load`. `{record: <layout descriptor>, capacity, payload_bytes}`; registering the same record layout again returns the existing channel.
+    pub register_channel: unsafe extern "C" fn(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32,
+    /// Thread class `exclusive`. A channel by its record's name; also during load.
+    pub channel_id: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
+    /// Thread class `chunk`. Deferred like `insert`; events sent from the chunks of one system are appended in chunk order.
+    pub events_send: unsafe extern "C" fn(run: u64, channel: u32, record: *const u8, record_len: u32, payload: *const u8, payload_len: u32) -> i32,
+    /// Thread class `exclusive`. Packs the events from sequence number `since` on (from the oldest kept event if older ones were dropped) and returns the packed size. Copies them to `dst` and writes the next unread sequence number to `out_next` only if the packed size fits in `cap`.
+    pub events_read: unsafe extern "C" fn(run: u64, channel: u32, since: u64, dst: *mut u8, cap: u32, out_next: *mut u64) -> i32,
+    /// Thread class `exclusive`. Registers a blob name, or finds it; also during load.
+    pub blob_id: unsafe extern "C" fn(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32,
+    /// Thread class `exclusive`. Returns the length of the entity's blob and copies it to `dst` if it fits in `cap`; `NOT_FOUND` if the entity holds no such blob.
+    pub blob_get: unsafe extern "C" fn(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32,
+    /// Thread class `chunk`. Deferred like `insert`.
+    pub blob_set: unsafe extern "C" fn(run: u64, entity: u64, blob: u32, ptr: *const u8, len: u32) -> i32,
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod imports {
+    #[link(wasm_import_module = "luna_host_v2")]
+    unsafe extern "C" {
+        pub fn log(level: u32, ptr: *const u8, len: u32);
+        pub fn register_component(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32;
+        pub fn register_system(ctx: u64, json: *const u8, len: u32, system: u32) -> i32;
+        pub fn register_capability(ctx: u64, json: *const u8, len: u32, capability: u32) -> i32;
+        pub fn spawn(run: u64, ids: *const u32, data: *const u8, count: u32) -> i32;
+        pub fn despawn(run: u64, entity: u64) -> i32;
+        pub fn insert(run: u64, entity: u64, component: u32, ptr: *const u8, len: u32) -> i32;
+        pub fn remove(run: u64, entity: u64, component: u32) -> i32;
+        pub fn get(run: u64, entity: u64, component: u32, dst: *mut u8, len: u32) -> i32;
+        pub fn component_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
+        pub fn set_result(run: u64, json: *const u8, len: u32) -> i32;
+        pub fn query(run: u64, json: *const u8, len: u32, system: u32) -> i32;
+        pub fn register_channel(ctx: u64, json: *const u8, len: u32, out_id: *mut u32) -> i32;
+        pub fn channel_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
+        pub fn events_send(run: u64, channel: u32, record: *const u8, record_len: u32, payload: *const u8, payload_len: u32) -> i32;
+        pub fn events_read(run: u64, channel: u32, since: u64, dst: *mut u8, cap: u32, out_next: *mut u64) -> i32;
+        pub fn blob_id(run: u64, name: *const u8, len: u32, out_id: *mut u32) -> i32;
+        pub fn blob_get(run: u64, entity: u64, blob: u32, dst: *mut u8, cap: u32) -> i32;
+        pub fn blob_set(run: u64, entity: u64, blob: u32, ptr: *const u8, len: u32) -> i32;
+    }
+}

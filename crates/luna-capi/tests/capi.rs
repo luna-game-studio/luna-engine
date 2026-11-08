@@ -61,9 +61,12 @@ fn null_handles_are_rejected_instead_of_crashing() {
     let mut buf = LunaBuf::default();
     assert_eq!(
         unsafe { luna_module_list(ptr::null_mut(), &mut buf) },
-        LUNA_ERR_NULL
+        LUNA_ERR_INVALID
     );
-    assert_eq!(unsafe { luna_app_update(ptr::null_mut()) }, LUNA_ERR_NULL);
+    assert_eq!(
+        unsafe { luna_app_update(ptr::null_mut()) },
+        LUNA_ERR_INVALID
+    );
 }
 
 fn c(s: &str) -> *const c_char {
@@ -537,6 +540,62 @@ fn a_failing_capability_callback_reports_its_message() {
     assert_eq!(unsafe { luna_module_end(app.0) }, LUNA_OK);
     assert_eq!(invoke(&app, "game.refuse"), Err(LUNA_ERR_FAILED));
     assert!(last_error().contains("not today"));
+}
+
+#[test]
+fn a_capability_callback_returning_invalid_reaches_agents_as_invalid_params() {
+    unsafe extern "C" fn picky(
+        _: *mut c_void,
+        _: *mut LunaApp,
+        _: *const c_char,
+        _: usize,
+        r: *mut LunaResult,
+    ) -> LunaStatus {
+        let msg = "`speed` must be a number";
+        unsafe { luna_result_set(r, c(msg), msg.len()) };
+        LUNA_ERR_INVALID
+    }
+    let app = App::new();
+    assert_eq!(begin(&app, "c.picky"), LUNA_OK);
+    let desc = r#"{"id": "game.picky.set", "effects": "mutating"}"#;
+    let status = unsafe {
+        luna_capability_register(app.0, c(desc), desc.len(), Some(picky), ptr::null_mut())
+    };
+    assert_eq!(status, LUNA_OK);
+    assert_eq!(unsafe { luna_module_end(app.0) }, LUNA_OK);
+    assert_eq!(invoke(&app, "game.picky.set"), Err(LUNA_ERR_INVALID));
+
+    // SAFETY: a `LunaApp` is the library's `App`.
+    let rust_app = unsafe { &mut *(app.0 as *mut luna_app::App) };
+    let reply = luna_agent_link::protocol::handle(
+        rust_app,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {"id": "game.picky.set"}}),
+    )
+    .unwrap();
+    assert_eq!(reply["error"]["code"], -32602);
+    assert_eq!(reply["error"]["message"], "`speed` must be a number");
+    assert_eq!(reply["error"]["data"]["status"], "INVALID");
+}
+
+#[test]
+fn the_last_error_is_cleared_at_the_start_of_every_call() {
+    let app = App::new();
+    let name = "no.such";
+    let status = unsafe { luna_module_disable(app.0, c(name), name.len()) };
+    assert_eq!(status, LUNA_ERR_NOT_FOUND);
+    assert_eq!(unsafe { luna_app_update(app.0) }, LUNA_OK);
+    assert_eq!(last_error(), "");
+}
+
+#[test]
+fn a_component_descriptor_with_a_bad_count_is_rejected() {
+    let app = App::new();
+    let desc = r#"{"name": "game::Bad", "size": 4, "align": 4,
+                   "fields": [{"name": "v", "offset": 0, "kind": "u32", "count": "two"}]}"#;
+    let mut id = 0;
+    let status = unsafe { luna_component_register(app.0, c(desc), desc.len(), &mut id) };
+    assert_eq!(status, LUNA_ERR_INVALID);
+    assert!(last_error().contains("count"), "{}", last_error());
 }
 
 #[test]
