@@ -276,10 +276,10 @@ impl From<luna_ecs::EcsError> for CapError {
         use luna_ecs::EcsError::*;
         let m = e.to_string();
         match e {
-            UnknownComponent(_) | UnknownChannel(_) => CapError::NotFound(m),
-            LayoutMismatch(_) | AccessConflict(_) => CapError::Conflict(m),
+            UnknownComponent(_) | UnknownChannel(_) | DeadEntity(_) => CapError::NotFound(m),
+            LayoutMismatch(_) | AccessConflict(_) | ManagedWrite(_) => CapError::Conflict(m),
             PayloadTooLarge { .. } => CapError::Limit(m),
-            InvalidDescriptor(_) | SizeMismatch { .. } => CapError::InvalidArgs(m),
+            InvalidDescriptor(_) | SizeMismatch { .. } | InvalidLink(_) => CapError::InvalidArgs(m),
         }
     }
 }

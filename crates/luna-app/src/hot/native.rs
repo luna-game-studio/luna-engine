@@ -205,6 +205,8 @@ static HOST: LunaHostV2 = LunaHostV2 {
     singleton: host_singleton,
     symbol_intern: host_symbol_intern,
     symbol_name: host_symbol_name,
+    attach: host_attach,
+    detach: host_detach,
 };
 
 /// # Safety
@@ -453,4 +455,12 @@ unsafe extern "C" fn host_symbol_name(run: u64, symbol: u32, dst: *mut u8, cap: 
         Ok(b) => copy_out(b, dst, cap).unwrap_or_else(|e| e),
         Err(e) => e,
     })
+}
+
+unsafe extern "C" fn host_attach(run: u64, child: u64, parent: u64, before: u64) -> i32 {
+    with(run, |s| s.attach(child, parent, before))
+}
+
+unsafe extern "C" fn host_detach(run: u64, entity: u64) -> i32 {
+    with(run, |s| s.detach(entity))
 }

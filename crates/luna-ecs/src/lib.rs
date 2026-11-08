@@ -5,6 +5,7 @@ mod commands;
 mod component;
 mod entity;
 mod event;
+mod hierarchy;
 mod query;
 mod schedule;
 mod symbol;
@@ -19,6 +20,7 @@ pub use component::{
 };
 pub use entity::Entity;
 pub use event::{ChannelDesc, ChannelId, Event, EventCursor, Missed};
+pub use hierarchy::Hierarchy;
 #[doc(hidden)]
 pub use query::TermPtr;
 pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
@@ -43,6 +45,12 @@ pub enum EcsError {
         limit: u32,
         got: usize,
     },
+    /// The entity is not alive.
+    DeadEntity(Entity),
+    /// A hierarchy edit that would break the tree (a cycle, a `before` that is not a sibling).
+    InvalidLink(String),
+    /// A query term writes a component only the World may change.
+    ManagedWrite(String),
 }
 
 impl std::fmt::Display for EcsError {
@@ -77,6 +85,12 @@ impl std::fmt::Display for EcsError {
             } => write!(
                 f,
                 "event payload of {got} bytes exceeds channel `{channel}`'s {limit}-byte payload bound"
+            ),
+            EcsError::DeadEntity(e) => write!(f, "entity {} does not exist", e.to_bits()),
+            EcsError::InvalidLink(m) => f.write_str(m),
+            EcsError::ManagedWrite(n) => write!(
+                f,
+                "component `{n}` is managed by the World; a query cannot write it"
             ),
         }
     }

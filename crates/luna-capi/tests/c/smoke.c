@@ -249,7 +249,7 @@ static int physics_objects(void) {
     return 0;
 }
 
-/* A text blob dies with its entity; a channel keeps its newest events, read after a cursor. */
+/* A text blob dies with its entity, here despawned with its parent; a channel keeps its newest events, read after a cursor. */
 static int blobs_and_events(void) {
     LunaApp *app = NULL;
     CHECK(luna_app_create(&app) == LUNA_OK);
@@ -262,8 +262,13 @@ static int blobs_and_events(void) {
     size_t len;
     CHECK(luna_blob_get(app, e, text, &bytes, &len) == LUNA_OK);
     CHECK(len == 2 && memcmp(bytes, "hi", 2) == 0);
-    CHECK(luna_entity_despawn(app, e) == LUNA_OK);
+    uint64_t parent;
+    CHECK(luna_entity_spawn(app, NULL, 0, NULL, 0, &parent) == LUNA_OK);
+    CHECK(luna_entity_attach(app, e, parent, 0) == LUNA_OK);
+    CHECK(luna_entity_attach(app, parent, e, 0) == LUNA_ERR_INVALID);
+    CHECK(luna_entity_despawn(app, parent) == LUNA_OK);
     CHECK(luna_blob_get(app, e, text, &bytes, &len) == LUNA_ERR_NOT_FOUND);
+    CHECK(luna_entity_detach(app, e) == LUNA_ERR_NOT_FOUND);
 
     const char *hit = "{\"record\":{\"name\":\"smoke::Hit\",\"size\":4,\"align\":4,\"fields\":["
                       "{\"name\":\"damage\",\"offset\":0,\"kind\":\"u32\"}]},"
