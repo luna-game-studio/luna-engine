@@ -553,7 +553,7 @@ Every extension point is data or an API table, open to every module subject to i
 
 ### 16.2 Physics
 
-- Contact and trigger events in the channels `luna-physics-module::ContactEvent` and `TriggerEvent`, opt-in per body, sorted after each fixed step (PHYS §5.3).
+- Contact and trigger events in the channels `luna-physics-module::ContactEvent` and `TriggerEvent`, opt-in per body, sorted after each fixed step (PHYS §5.3). Built in R11-11; sent in `PostUpdate` after sync-out until R11-25 moves physics into `Fixed` (`docs/design/physics.md` "Events").
 - Pair and material rules as data (combine modes, pair overrides, sensor conversion) on the `luna.physics` singleton, so no contact callback runs inside the step.
 - Queries (raycast, shape cast, overlap, contacts of a body) through `luna.physics.query.v1`.
 - Characters, vehicles, joints, soft bodies, ragdolls and grooms are components and blobs whose inputs are components (`docs/design/physics.md` "Physics on luna's terms").
