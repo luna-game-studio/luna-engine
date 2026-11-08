@@ -340,7 +340,7 @@ luna today (`LUNA/docs/design/ecs.md`, `LUNA/docs/design/modules.md`, ADR 0004�
 | Code hot-patching (Bevy subsecond, Live Coding) | — | ✗ redundant with hot modules | ✗ | — | — | not needed |
 | Remote JSON world API (BRP, Flecs REST, Roblox Studio MCP) | ✓ | ✓ | — | ✓ | ✓ between frames | keep (capabilities), extend |
 
-Each item below says what to adopt, from where, and why it fits (or what to reject).
+Each item below says what to adopt, from where, and why it fits (or what to reject). The current state of each subsystem, with measured costs, is in the [audit of luna's current paradigm](luna-architecture-audit.md).
 
 ### Keep (the evidence supports what luna already does)
 
