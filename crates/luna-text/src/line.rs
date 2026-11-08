@@ -123,24 +123,28 @@ impl ShapedText {
     }
 }
 
-/// Gives a soft hyphen glyph the hyphen of its font, or of the first face of its span that has one.
-fn show_hyphen(db: &FontDb, spans: &[crate::shape::Span], g: &mut Glyph) {
-    let Some(mut font) = g.font else { return };
-    let mut id = db.glyph_index(font, SOFT_HYPHEN);
-    if id == 0
-        && let Some(crate::shape::SpanKind::Text(style)) =
-            spans.get(g.span as usize).map(|s| &s.kind)
-        && let Some(f) = db
-            .stack(style.font)
-            .into_iter()
-            .find(|&f| db.glyph_index(f, SOFT_HYPHEN) != 0)
-    {
-        font = f;
-        id = db.glyph_index(f, SOFT_HYPHEN);
+/// The glyph drawn for a soft hyphen glyph ending a line: the soft hyphen of its font or of
+/// the first face of its span's stack that has one, else their hyphen-minus.
+fn hyphen_glyph(db: &FontDb, spans: &[crate::shape::Span], g: &Glyph) -> Option<(FontId, u32)> {
+    let font = g.font?;
+    let mut faces = vec![font];
+    if let Some(crate::shape::SpanKind::Text(style)) = spans.get(g.span as usize).map(|s| &s.kind) {
+        faces.extend(db.stack(style.font));
     }
-    g.font = Some(font);
-    g.id = id;
-    g.advance = single_advance(db, font, id, g.size);
+    [SOFT_HYPHEN, '-'].into_iter().find_map(|c| {
+        (faces.iter())
+            .map(|&f| (f, db.glyph_index(f, c)))
+            .find(|&(_, id)| id != 0)
+    })
+}
+
+/// Gives a soft hyphen glyph its hyphen.
+fn show_hyphen(db: &FontDb, spans: &[crate::shape::Span], g: &mut Glyph) {
+    if let Some((font, id)) = hyphen_glyph(db, spans, g) {
+        g.font = Some(font);
+        g.id = id;
+        g.advance = single_advance(db, font, id, g.size);
+    }
 }
 
 impl ShapedText {
@@ -271,10 +275,8 @@ impl ShapedText {
                 if has(BreakFlags::WORD_BOUND) {
                     if gl[i].flags.contains(GlyphFlags::BREAK_SOFT) {
                         if gl[i].flags.contains(GlyphFlags::SOFT_HYPHEN) {
-                            let hyphen = gl[i].font.map_or(0.0, |f| {
-                                let id = db.glyph_index(f, SOFT_HYPHEN);
-                                single_advance(db, f, id, gl[i].size)
-                            });
+                            let hyphen = hyphen_glyph(db, &self.data.spans, &gl[i])
+                                .map_or(0.0, |(f, id)| single_advance(db, f, id, gl[i].size));
                             if width + adv + hyphen <= l_width || hyphen >= l_width {
                                 last_safe_break = Some(i);
                                 word_count += 1;

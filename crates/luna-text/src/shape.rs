@@ -16,6 +16,7 @@ use parley_engine::{
 };
 
 use crate::fonts::{FontDb, FontId, Source};
+use crate::hyphenation::Hyphenator;
 use crate::unicode::{
     character_breaks, is_linebreak, is_punct, is_whitespace, kashida_position, word_boundaries,
 };
@@ -202,6 +203,8 @@ pub struct TextStyle {
     pub features: Vec<([u8; 4], u16)>,
     /// BCP-47 language for shaping and line breaking, e.g. `"tr"`.
     pub language: Option<String>,
+    /// Breaks words at its hyphenation points as well as at soft hyphens.
+    pub hyphenation: Option<Arc<Hyphenator>>,
 }
 
 impl TextStyle {
@@ -211,6 +214,7 @@ impl TextStyle {
             size,
             features: Vec::new(),
             language: None,
+            hyphenation: None,
         }
     }
 }
@@ -579,6 +583,7 @@ fn shape(
         apply_spacing(db, &data.text, &mut groups);
         let mut glyphs = arrange(&data, groups, 0..len as u32);
         mark_breaks(&mut glyphs, &data.text, &soft);
+        add_hyphenation_points(&mut glyphs, &data.text, spans);
         add_justification_points(db, &mut glyphs, &data.text);
         finish(glyphs, Arc::new(data), 0..len as u32)
     })
@@ -1050,6 +1055,52 @@ fn mark_breaks(glyphs: &mut Vec<Glyph>, text: &[char], soft: &[bool]) {
         out.extend(group);
     }
     *glyphs = out;
+}
+
+/// A zero-width virtual soft hyphen after every cluster that ends at a hyphenation point of its
+/// span's hyphenator.
+fn add_hyphenation_points(glyphs: &mut Vec<Glyph>, text: &[char], spans: &[Span]) {
+    let mut points = vec![false; text.len() + 1];
+    for span in spans {
+        let SpanKind::Text(TextStyle {
+            hyphenation: Some(hyphenator),
+            ..
+        }) = &span.kind
+        else {
+            continue;
+        };
+        let chars = &text[span.chars.start as usize..span.chars.end as usize];
+        let mut start = 0;
+        for (end, word) in word_boundaries(&chars.iter().collect::<String>()) {
+            if word {
+                let w: String = chars[start as usize..end as usize].iter().collect();
+                for p in hyphenator.hyphenate(&w) {
+                    points[(span.chars.start + start + p) as usize] = true;
+                }
+            }
+            start = end;
+        }
+    }
+    let mut i = 0;
+    while i < glyphs.len() {
+        let g = &glyphs[i];
+        let count = (g.count as usize).max(1);
+        let end = g.cluster.end as usize;
+        if g.count > 0 && points[end] {
+            points[end] = false;
+            let rtl = g.flags.contains(GlyphFlags::RTL);
+            let mut flags = GlyphFlags::BREAK_SOFT | GlyphFlags::SOFT_HYPHEN | GlyphFlags::VIRTUAL;
+            if rtl {
+                flags |= GlyphFlags::RTL;
+                glyphs.insert(i, virtual_glyph(g, flags));
+            } else {
+                let virt = virtual_glyph(g, flags);
+                glyphs.insert(i + count, virt);
+            }
+            i += 1;
+        }
+        i += count;
+    }
 }
 
 /// A zero-width glyph of `host`'s cluster.

@@ -4,6 +4,7 @@ mod atlas;
 mod bmfont;
 mod caret;
 mod fonts;
+mod hyphenation;
 mod line;
 mod raster;
 mod shape;
@@ -15,6 +16,7 @@ pub use atlas::{AtlasGlyph, AtlasKind, AtlasPage, DirtyRect, GlyphAtlas};
 pub use bmfont::{BitmapFont, BitmapGlyph};
 pub use caret::{CaretRect, Carets};
 pub use fonts::{FontDb, FontError, FontId, FontInfo, FontMetrics, FontSettings, Spacing};
+pub use hyphenation::Hyphenator;
 pub use line::{
     BreakFlags, JustifyFlags, LineLayout, OverrunFlags, VisibleCharacters, visible_glyphs,
 };
