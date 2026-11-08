@@ -95,8 +95,10 @@ fn read(host: Host) -> Result<(), i32> {
     let e = host.singleton(SINGLETON)?;
     let words = match host.blob(e, host.blob_id("luna-renderer::readback")?) {
         Ok(bytes) => bytes
-            .chunks_exact(4)
-            .map(|w| u32::from_le_bytes(w.try_into().unwrap()).to_string())
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| u32::from_le_bytes(*w).to_string())
             .collect::<Vec<_>>()
             .join(","),
         Err(status::NOT_FOUND) => return host.set_result(r#"{"words":null}"#),

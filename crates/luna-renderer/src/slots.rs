@@ -539,8 +539,8 @@ impl Slots {
             };
             if reads.len() < 3
                 && r.size > 0
-                && r.size % 4 == 0
-                && r.offset % 4 == 0
+                && r.size.is_multiple_of(4)
+                && r.offset.is_multiple_of(4)
                 && let Ok(read) =
                     device.read_buffer_async(buffer.handle, u64::from(r.offset), u64::from(r.size))
             {
@@ -780,22 +780,28 @@ impl Slots {
         });
         let shader = p.shader.ok_or("`shader` is not set")?;
         let key = (shader, p.kind, format);
-        if !self.programs.contains_key(&key) {
-            let source = world
-                .blob(shader, blobs.wgsl)
-                .ok_or("the shader entity has no WGSL blob")?;
-            let source = std::str::from_utf8(source).map_err(|_| "the WGSL blob is not UTF-8")?;
-            self.programs
-                .insert(key, compile(device, source, p.kind, format));
-            self.compiled += 1;
-        }
-        let program = self.programs[&key].as_ref().map_err(Clone::clone)?;
+        let program = match self.programs.entry(key) {
+            std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
+            std::collections::hash_map::Entry::Vacant(v) => {
+                let source = world
+                    .blob(shader, blobs.wgsl)
+                    .ok_or("the shader entity has no WGSL blob")?;
+                let source =
+                    std::str::from_utf8(source).map_err(|_| "the WGSL blob is not UTF-8")?;
+                self.compiled += 1;
+                v.insert(compile(device, source, p.kind, format))
+            }
+        };
+        let program = program.as_ref().map_err(Clone::clone)?;
+        let (pipe, layout, wanted) = (program.pipe, program.layout, program.bindings.clone());
 
         let entries: Vec<u64> = world
             .blob(e, blobs.bindings)
             .unwrap_or(&[])
-            .chunks_exact(8)
-            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| u64::from_le_bytes(*c))
             .collect();
         let stages = if render {
             ShaderStages::VERTEX | ShaderStages::FRAGMENT
@@ -803,7 +809,7 @@ impl Slots {
             ShaderStages::COMPUTE
         };
         let mut bindings = vec![];
-        for (i, &(kind, min_size)) in program.bindings.iter().enumerate() {
+        for (i, &(kind, min_size)) in wanted.iter().enumerate() {
             let entry = entries.get(i).copied().unwrap_or(0);
             let binding = Binding::from_bits(entry)
                 .ok_or_else(|| format!("binding {i}: {entry:#x} is no entity or frame image"))?;
@@ -820,7 +826,7 @@ impl Slots {
                 .filter(|b| b.usage & usage_bit != 0)
                 .ok_or("`args` is no GpuBuffer with INDIRECT usage")?;
             let need = if render { 16 } else { 12 };
-            if p.args_offset % 4 != 0 || u64::from(p.args_offset) + need > b.desc.size {
+            if !p.args_offset.is_multiple_of(4) || u64::from(p.args_offset) + need > b.desc.size {
                 return Err(format!(
                     "`args_offset` {} leaves no {need} bytes of arguments",
                     p.args_offset
@@ -865,8 +871,8 @@ impl Slots {
         Ok(FramePass {
             name: format!("{}.{}", slot.name(), e.to_bits()),
             slot,
-            pipe: program.pipe,
-            layout: program.layout,
+            pipe,
+            layout,
             bindings,
             work,
             target,

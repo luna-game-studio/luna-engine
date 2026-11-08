@@ -78,7 +78,7 @@ fn a_hot_modules_compute_pass_counts_in_a_buffer_it_reads_back_frames_later() {
         assert_eq!(w.len(), 16);
         // After n frames word i holds n * (i + 1).
         let n = w[0];
-        assert!(n >= 1 && n <= 30, "{w:?}");
+        assert!((1..=30).contains(&n), "{w:?}");
         assert_eq!(*w, (1..=16).map(|i| n * i).collect::<Vec<_>>());
     }
     assert!(seen.windows(2).all(|p| p[0][0] < p[1][0]), "{seen:?}");

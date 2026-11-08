@@ -1855,8 +1855,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             app.update();
             if let Some(bytes) = app.world.blob(readback, blob) {
                 let words: Vec<u32> = bytes
-                    .chunks_exact(4)
-                    .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|w| u32::from_le_bytes(*w))
                     .collect();
                 assert_eq!(words.len(), 64, "{backend:?}");
                 assert!(
