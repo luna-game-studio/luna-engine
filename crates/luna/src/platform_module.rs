@@ -1,12 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use luna_app::{
     App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest,
 };
 use luna_platform::{
-    Action, Actions, Cursor, CursorShape, Ime, ImeArea, ImeRequest, Input, InputEvent, Services,
-    TextPurpose, Time,
+    Action, Actions, Cursor, CursorImage, CursorShape, Ime, ImeArea, ImeRequest, ImeSurrounding,
+    Input, InputEvent, RgbaImage, Services, TextPurpose, Time,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -14,11 +14,27 @@ use serde_json::{Value, json};
 use crate::{AppExit, MainWindow};
 
 /// Exposes the platform layer (window, frame timing, input, input actions, clipboard, cursor,
-/// IME, virtual keyboard, simulated input, exit) as agent capabilities.
+/// IME, virtual keyboard, simulated input and file drops, opening URIs, exit) as agent
+/// capabilities.
 pub struct PlatformModule;
 
 /// The main window's title as last set, kept while headless too.
 struct WindowTitle(String);
+
+/// How many input events `platform.input` keeps for agents that poll after the frame passed.
+const RECENT_INPUT: usize = 64;
+
+/// The last input events across frames, oldest first.
+#[derive(Default)]
+pub(crate) struct RecentInput(VecDeque<InputEvent>);
+
+impl RecentInput {
+    pub(crate) fn record(&mut self, events: &[InputEvent]) {
+        self.0.extend(events.iter().cloned());
+        let excess = self.0.len().saturating_sub(RECENT_INPUT);
+        self.0.drain(..excess);
+    }
+}
 
 fn no_args() -> Value {
     json!({ "type": "object", "properties": {} })
@@ -48,7 +64,13 @@ fn actions(app: &mut App) -> &mut Actions {
 }
 
 fn info(app: &mut App, _: Value) -> Result<Value, CapError> {
-    let cursor = serde_json::to_value(services(app).cursor()).unwrap_or_default();
+    let services = services(app);
+    let cursor = serde_json::to_value(services.cursor()).unwrap_or_default();
+    let shown_cursor = serde_json::to_value(services.shown_cursor()).unwrap_or_default();
+    let custom_cursors: Vec<_> = CursorShape::ALL
+        .into_iter()
+        .filter(|s| services.cursor_image(*s).is_some())
+        .collect();
     let w = &app.world;
     let time = w.resource::<Time>();
     let window = w.resource::<MainWindow>().map(|MainWindow(win)| {
@@ -63,6 +85,8 @@ fn info(app: &mut App, _: Value) -> Result<Value, CapError> {
         "elapsed_s": time.map_or(0.0, |t| t.elapsed.as_secs_f64()),
         "window": window,
         "cursor": cursor,
+        "shown_cursor": shown_cursor,
+        "custom_cursors": custom_cursors,
     }))
 }
 
@@ -84,15 +108,21 @@ fn sorted(names: impl Iterator<Item = String>) -> Vec<String> {
     v
 }
 
-fn input(app: &mut App, _: Value) -> Result<Value, CapError> {
+fn input(app: &mut App, args: Value) -> Result<Value, CapError> {
     let default = Input::default();
     let input = app.world.resource::<Input>().unwrap_or(&default);
-    let mut text = String::new();
+    let (mut text, mut magnify, mut pan, mut dropped) = (String::new(), 1.0, [0.0; 2], vec![]);
     for event in &input.events {
         match event {
             InputEvent::Text { text: t } | InputEvent::Ime(Ime::Commit { text: t }) => {
                 text.push_str(t)
             }
+            InputEvent::MagnifyGesture { factor, .. } => magnify *= factor,
+            InputEvent::PanGesture { dx, dy, .. } => {
+                pan[0] += dx;
+                pan[1] += dy;
+            }
+            InputEvent::FilesDropped { paths } => dropped.extend(paths.iter().cloned()),
             _ => {}
         }
     }
@@ -120,17 +150,25 @@ fn input(app: &mut App, _: Value) -> Result<Value, CapError> {
                 .map(|(n, _)| n.to_string()),
         )
     });
-    Ok(json!({
+    let mut state = json!({
         "keys": sorted(input.keys.iter_pressed().map(|k| format!("{k:?}"))),
         "mouse_buttons": sorted(input.mouse_buttons.iter_pressed().map(|b| format!("{b:?}"))),
         "modifiers": input.modifiers,
         "cursor": input.cursor.map(|(x, y)| json!([x, y])),
         "wheel": [input.wheel.0, input.wheel.1],
         "text": text,
+        "magnify": magnify,
+        "pan": pan,
+        "files_dropped": dropped,
         "touches": touches,
         "gamepads": gamepads,
         "actions": held.unwrap_or_default(),
-    }))
+    });
+    if args.get("recent").and_then(Value::as_bool) == Some(true) {
+        let recent = app.world.resource::<RecentInput>().map(|r| &r.0);
+        state["recent"] = json!(recent.map_or(vec![], |r| r.iter().collect()));
+    }
+    Ok(state)
 }
 
 fn clipboard_get(app: &mut App, args: Value) -> Result<Value, CapError> {
@@ -141,10 +179,19 @@ fn clipboard_get(app: &mut App, args: Value) -> Result<Value, CapError> {
     } else {
         services.clipboard()
     };
+    if args.get("image").and_then(Value::as_bool) == Some(true) {
+        return Ok(json!({ "text": text, "image": services.clipboard_image() }));
+    }
     Ok(json!({ "text": text }))
 }
 
 fn clipboard_set(app: &mut App, args: Value) -> Result<Value, CapError> {
+    if let Some(image) = args.get("image") {
+        let image: RgbaImage = parse(image.clone())?;
+        let size = json!({ "width": image.width, "height": image.height });
+        services(app).set_clipboard_image(image).map_err(invalid)?;
+        return Ok(json!({ "image": size }));
+    }
     let text = args
         .get("text")
         .and_then(Value::as_str)
@@ -164,6 +211,60 @@ fn set_cursor(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({ "cursor": cursor }))
 }
 
+fn set_cursor_image(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let shape: CursorShape = parse(args.get("shape").cloned().unwrap_or_default())?;
+    let Some(image) = args.get("image") else {
+        return Err(invalid("`image` must be a picture or null"));
+    };
+    let image: Option<CursorImage> = parse(image.clone())?;
+    let services = services(app);
+    services.set_cursor_image(shape, image).map_err(invalid)?;
+    Ok(json!({ "shape": shape, "shown_cursor": services.shown_cursor() }))
+}
+
+fn copy_text_set(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let text = match args.get("text") {
+        Some(Value::Null) => None,
+        Some(Value::String(t)) => Some(t.clone()),
+        _ => return Err(invalid("`text` must be a string or null")),
+    };
+    services(app).set_copy_text(text.clone());
+    Ok(json!({ "copy_text": text }))
+}
+
+fn open_uri(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let uri = args
+        .get("uri")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("`uri` must be a string"))?;
+    services(app).open_uri(uri).map_err(invalid)?;
+    Ok(json!({ "opened": uri }))
+}
+
+fn drop_files(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let Some(list) = args.get("files").and_then(Value::as_array) else {
+        return Err(invalid("`files` must be an array"));
+    };
+    let mut files = Vec::new();
+    for f in list {
+        let name = f.get("name").and_then(Value::as_str);
+        let bytes = match (f.get("text").and_then(Value::as_str), f.get("bytes")) {
+            (Some(text), None) => text.as_bytes().to_vec(),
+            (None, Some(bytes)) => parse::<Vec<u8>>(bytes.clone())?,
+            _ => {
+                return Err(invalid(
+                    "each file needs `name` and one of `text` or `bytes`",
+                ));
+            }
+        };
+        let name = name.ok_or_else(|| invalid("each file needs a `name`"))?;
+        files.push((name.to_owned(), bytes));
+    }
+    let names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
+    services(app).drop_files(files);
+    Ok(json!({ "dropped": names }))
+}
+
 fn area_json(a: ImeArea) -> Value {
     json!([a.x, a.y, a.width, a.height])
 }
@@ -181,6 +282,7 @@ fn ime_get(app: &mut App, _: Value) -> Result<Value, CapError> {
         "purpose": ime.map(|i| i.purpose),
         "area": ime.map(|i| area_json(i.area)),
         "preedit": preedit,
+        "surrounding": services.ime_surrounding(),
         "virtual_keyboard": services.virtual_keyboard(),
     }))
 }
@@ -191,6 +293,10 @@ fn ime_set(app: &mut App, args: Value) -> Result<Value, CapError> {
         .and_then(Value::as_bool)
         .ok_or_else(|| invalid("`enabled` must be a boolean"))?;
     let services = services(app);
+    let surrounding = match args.get("surrounding") {
+        Some(s) => parse::<Option<ImeSurrounding>>(s.clone())?,
+        None => services.ime_surrounding(),
+    };
     let request = if enabled {
         let current = services.ime();
         let purpose = match args.get("purpose") {
@@ -214,6 +320,9 @@ fn ime_set(app: &mut App, args: Value) -> Result<Value, CapError> {
         ImeRequest::Disable
     };
     services.request_ime(request);
+    if let Some(surrounding) = surrounding.filter(|_| enabled) {
+        services.set_ime_surrounding(surrounding).map_err(invalid)?;
+    }
     ime_get(app, Value::Null)
 }
 
@@ -320,6 +429,9 @@ impl Module for PlatformModule {
         if ctx.world().resource::<Actions>().is_none() {
             ctx.world().insert_resource(Actions::ui());
         }
+        if ctx.world().resource::<RecentInput>().is_none() {
+            ctx.world().insert_resource(RecentInput::default());
+        }
         ctx.capability(
             CapabilityDesc {
                 title: "Platform info".into(),
@@ -344,11 +456,13 @@ impl Module for PlatformModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Input state".into(),
-                summary: "Held keys, buttons and actions, modifiers, cursor, wheel, typed text, touches, gamepads."
+                summary: "Held keys, buttons and actions, modifiers, cursor, wheel, typed text, gestures, dropped files, touches, gamepads."
                     .into(),
                 description: "Key names are physical key codes such as `KeyW`, `Space`, `ArrowLeft`. \
-                    `text` is what was typed this frame (keys and IME commits); `actions` lists the \
-                    input actions held."
+                    `text` is what was typed this frame (keys and IME commits), `magnify` the \
+                    frame's zoom factor and `pan` its two-finger pan, `files_dropped` the files \
+                    dropped this frame; `actions` lists the input actions held. `recent: true` \
+                    adds `recent`, the last 64 input events of any frame, oldest first."
                     .into(),
                 keywords: vec![
                     "keyboard".into(),
@@ -358,9 +472,15 @@ impl Module for PlatformModule {
                     "gamepad".into(),
                     "touch".into(),
                 ],
-                input_schema: no_args(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "recent": { "type": "boolean" } }
+                }),
                 idempotent: true,
-                examples: vec![Example::new(json!({}), "see what the player is pressing")],
+                examples: vec![
+                    Example::new(json!({}), "see what the player is pressing"),
+                    Example::new(json!({ "recent": true }), "check simulated events arrived"),
+                ],
                 ..CapabilityDesc::new("platform.input", Effects::ReadOnly)
             },
             input,
@@ -379,7 +499,10 @@ impl Module for PlatformModule {
                     (`button` `Left`/`Right`/`Middle`, `pressed`), `wheel` (`x`, `y` lines), \
                     `touch` (`id`, `phase` Started/Moved/Ended/Cancelled, `x`, `y`), \
                     `gamepad_button` (`gamepad`, `button` such as `south`, `pressed`), \
-                    `gamepad_axis` (`gamepad`, `axis` such as `left_x`, `value`), `focus_lost`. \
+                    `gamepad_axis` (`gamepad`, `axis` such as `left_x`, `value`), \
+                    `magnify_gesture` (`x`, `y`, `factor`, above 1 zooms in), `pan_gesture` \
+                    (`x`, `y`, `dx`, `dy`), `files_dropped` (`paths`), `focus_lost`; IME \
+                    `delete_surrounding` has `before_bytes` and `after_bytes`. \
                     They are applied in order at the start of the next frame, as if the user made them."
                     .into(),
                 keywords: vec![
@@ -468,14 +591,18 @@ impl Module for PlatformModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Read clipboard".into(),
-                summary: "The clipboard's text, or the Linux primary selection.".into(),
+                summary: "The clipboard's text (or the Linux primary selection), and its picture."
+                    .into(),
                 description: "In the browser this is the last text pasted into or copied from \
-                    the page."
+                    the page. `image: true` adds `image` {width, height, rgba} or null."
                     .into(),
                 keywords: vec!["paste".into(), "clipboard".into()],
                 input_schema: json!({
                     "type": "object",
-                    "properties": { "primary": { "type": "boolean" } }
+                    "properties": {
+                        "primary": { "type": "boolean" },
+                        "image": { "type": "boolean" }
+                    }
                 }),
                 idempotent: true,
                 examples: vec![Example::new(json!({}), "read the clipboard")],
@@ -486,12 +613,19 @@ impl Module for PlatformModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Write clipboard".into(),
-                summary: "Puts text on the clipboard, or the Linux primary selection.".into(),
+                summary: "Puts text (or a picture) on the clipboard, or text on the Linux primary selection."
+                    .into(),
+                description: "Either `text` or `image` {width, height, rgba: [bytes]}; a picture \
+                    replaces the clipboard's text."
+                    .into(),
                 keywords: vec!["copy".into(), "clipboard".into()],
                 input_schema: json!({
                     "type": "object",
-                    "properties": { "text": { "type": "string" }, "primary": { "type": "boolean" } },
-                    "required": ["text"]
+                    "properties": {
+                        "text": { "type": "string" },
+                        "image": { "type": "object" },
+                        "primary": { "type": "boolean" }
+                    }
                 }),
                 idempotent: true,
                 examples: vec![Example::new(json!({ "text": "hello" }), "copy a word")],
@@ -542,10 +676,12 @@ impl Module for PlatformModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Set text input".into(),
-                summary: "Turns the IME on (with purpose and caret area) or off, as a text field does on focus."
+                summary: "Turns the IME on (with purpose, caret area and surrounding text) or off, as a text field does on focus."
                     .into(),
                 description: "`area` is [x, y, width, height] of the caret in physical pixels; \
-                    the candidate window opens next to it. Omitted fields keep their values."
+                    the candidate window opens next to it. `surrounding` {text, cursor, anchor} \
+                    is the text around the caret with byte offsets of the selection (null \
+                    clears it). Omitted fields keep their values."
                     .into(),
                 keywords: vec!["ime".into(), "input method".into(), "text field".into()],
                 input_schema: json!({
@@ -553,7 +689,8 @@ impl Module for PlatformModule {
                     "properties": {
                         "enabled": { "type": "boolean" },
                         "purpose": { "enum": purpose_names() },
-                        "area": { "type": "array", "items": { "type": "number" } }
+                        "area": { "type": "array", "items": { "type": "number" } },
+                        "surrounding": { "type": ["object", "null"] }
                     },
                     "required": ["enabled"]
                 }),
@@ -600,6 +737,105 @@ impl Module for PlatformModule {
                 ..CapabilityDesc::new("platform.virtual_keyboard.set", Effects::Mutating)
             },
             virtual_keyboard_set,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Set a cursor shape's picture".into(),
+                summary: "Shows an RGBA picture wherever a cursor shape is asked for, or restores the system one."
+                    .into(),
+                description: "`image` is {width, height, rgba: [bytes], hotspot: [x, y]} or null \
+                    to restore the system cursor of `shape`. `platform.info` lists the shapes \
+                    with pictures and the cursor shown."
+                    .into(),
+                keywords: vec!["custom cursor".into(), "mouse cursor".into(), "theme".into()],
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "shape": { "enum": shape_names() },
+                        "image": { "type": ["object", "null"] }
+                    },
+                    "required": ["shape", "image"]
+                }),
+                idempotent: true,
+                examples: vec![Example::new(
+                    json!({ "shape": "arrow", "image": { "width": 1, "height": 1, "rgba": [255, 255, 255, 255], "hotspot": [0, 0] } }),
+                    "a one-pixel white arrow",
+                )],
+                ..CapabilityDesc::new("platform.set_cursor_image", Effects::Mutating)
+            },
+            set_cursor_image,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Offer copy text".into(),
+                summary: "Sets the text the next Copy or Cut takes (the focused selection), or null for none."
+                    .into(),
+                description: "A text widget sets it whenever its selection changes; the browser's \
+                    `copy` and `cut` events write it to the clipboard, which is the only way \
+                    Safari lets a page copy."
+                    .into(),
+                keywords: vec!["copy".into(), "selection".into(), "clipboard".into(), "safari".into()],
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "text": { "type": ["string", "null"] } },
+                    "required": ["text"]
+                }),
+                idempotent: true,
+                examples: vec![Example::new(json!({ "text": "selected words" }), "offer a selection")],
+                ..CapabilityDesc::new("platform.copy_text.set", Effects::Mutating)
+            },
+            copy_text_set,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Open URI".into(),
+                summary: "Opens a link with the system's handler (a new tab in the browser)."
+                    .into(),
+                description: "The URI needs a scheme such as `https:` or `mailto:`; links and \
+                    rich-text meta use this."
+                    .into(),
+                keywords: vec![
+                    "open link".into(),
+                    "url".into(),
+                    "browser".into(),
+                    "shell open".into(),
+                ],
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "uri": { "type": "string" } },
+                    "required": ["uri"]
+                }),
+                examples: vec![Example::new(
+                    json!({ "uri": "https://godotengine.org" }),
+                    "open a web page",
+                )],
+                ..CapabilityDesc::new("platform.open_uri", Effects::Mutating)
+            },
+            open_uri,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Drop files".into(),
+                summary:
+                    "Drops files with given contents onto the window, as a user dragging them in."
+                        .into(),
+                description: "`files` is a list of {name, text} or {name, bytes: [..]}. The next \
+                    frame has one `files_dropped` event with the names; \
+                    `Services::dropped_file` reads the contents."
+                    .into(),
+                keywords: vec!["drag and drop".into(), "file drop".into(), "import".into()],
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "files": { "type": "array", "items": { "type": "object" } } },
+                    "required": ["files"]
+                }),
+                examples: vec![Example::new(
+                    json!({ "files": [{ "name": "level.json", "text": "{}" }] }),
+                    "drop a level file",
+                )],
+                ..CapabilityDesc::new("platform.drop_files", Effects::Mutating)
+            },
+            drop_files,
         )?;
         ctx.capability(
             CapabilityDesc {

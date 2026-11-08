@@ -204,3 +204,107 @@ fn actions_can_be_rebound() {
     assert_eq!(app.action("jump").pressed, 1);
     assert_eq!(app.action("no_such").pressed, 0);
 }
+
+const CARET: LunaRect = LunaRect {
+    x: 10.0,
+    y: 20.0,
+    width: 2.0,
+    height: 16.0,
+};
+
+#[test]
+fn surrounding_text_reaches_the_ime_while_it_is_enabled() {
+    let app = App::with_platform();
+    let text = "I tihnk";
+    let set = |cursor, anchor| unsafe {
+        luna_ime_set_surrounding(app.0, text.as_ptr().cast(), text.len(), cursor, anchor)
+    };
+    assert_eq!(set(7, 7), LUNA_ERR_FAILED, "the IME is off");
+    assert_eq!(
+        unsafe { luna_ime_enable(app.0, LUNA_TEXT_PURPOSE_TEXT, &CARET) },
+        LUNA_OK
+    );
+    assert_eq!(set(7, 2), LUNA_OK);
+    assert_eq!(
+        app.invoke("platform.ime.get", json!({}))["surrounding"],
+        json!({ "text": "I tihnk", "cursor": 7, "anchor": 2 })
+    );
+    assert_eq!(set(99, 0), LUNA_ERR_INVALID);
+}
+
+fn clipboard_image(app: &App) -> (u32, u32, Vec<u8>) {
+    let (mut out, mut w, mut h) = (LunaBuf::default(), 7, 7);
+    let status = unsafe { luna_clipboard_get_image(app.0, &mut out, &mut w, &mut h) };
+    assert_eq!(status, LUNA_OK);
+    let rgba = if out.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(out.ptr, out.len) }.to_vec()
+    };
+    unsafe { luna_buf_free(&mut out) };
+    (w, h, rgba)
+}
+
+#[test]
+fn clipboard_images_round_trip_and_text_replaces_them() {
+    let app = App::with_platform();
+    let rgba = [1u8, 2, 3, 4, 5, 6, 7, 8];
+    assert_eq!(
+        unsafe { luna_clipboard_set_image(app.0, rgba.as_ptr(), 2, 1) },
+        LUNA_OK
+    );
+    assert_eq!(clipboard_image(&app), (2, 1, rgba.to_vec()));
+    assert_eq!(
+        unsafe { luna_clipboard_set_image(app.0, rgba.as_ptr(), 0, 1) },
+        LUNA_ERR_INVALID
+    );
+    let text = "words";
+    unsafe { luna_clipboard_set(app.0, 0, text.as_ptr().cast(), text.len()) };
+    assert_eq!(clipboard_image(&app), (0, 0, Vec::new()));
+}
+
+#[test]
+fn a_cursor_shape_takes_a_picture_and_null_restores_the_system_one() {
+    let app = App::with_platform();
+    let rgba = [255u8; 16];
+    let set = |rgba: *const u8| unsafe {
+        luna_cursor_set_shape_image(app.0, LUNA_CURSOR_IBEAM, rgba, 2, 2, 1, 1)
+    };
+    assert_eq!(set(rgba.as_ptr()), LUNA_OK);
+    unsafe { luna_cursor_set_shape(app.0, LUNA_CURSOR_IBEAM) };
+    let info = app.invoke("platform.info", json!({}));
+    assert_eq!(info["shown_cursor"]["image"]["width"], 2);
+    assert_eq!(set(ptr::null()), LUNA_OK);
+    let info = app.invoke("platform.info", json!({}));
+    assert_eq!(info["shown_cursor"], json!({ "shape": "ibeam" }));
+    let bad = unsafe { luna_cursor_set_shape_image(app.0, 17, ptr::null(), 0, 0, 0, 0) };
+    assert_eq!(bad, LUNA_ERR_INVALID);
+}
+
+#[test]
+fn open_uri_takes_uris_and_rejects_other_text() {
+    let app = App::with_platform();
+    let open = |uri: &str| unsafe { luna_open_uri(app.0, uri.as_ptr().cast(), uri.len()) };
+    assert_eq!(open("https://example.com"), LUNA_OK);
+    assert_eq!(open("not a uri"), LUNA_ERR_INVALID);
+}
+
+#[test]
+fn dropped_files_are_read_back_by_name() {
+    let app = App::with_platform();
+    app.invoke(
+        "platform.drop_files",
+        json!({ "files": [{ "name": "a.txt", "text": "alpha" }] }),
+    );
+    let read = |name: &str| {
+        let mut out = LunaBuf::default();
+        let status =
+            unsafe { luna_dropped_file_read(app.0, name.as_ptr().cast(), name.len(), &mut out) };
+        let bytes = (status == LUNA_OK)
+            .then(|| unsafe { std::slice::from_raw_parts(out.ptr, out.len) }.to_vec());
+        unsafe { luna_buf_free(&mut out) };
+        (status, bytes)
+    };
+    assert_eq!(read("a.txt"), (LUNA_OK, Some(b"alpha".to_vec())));
+    assert_eq!(read("no/such/file").0, LUNA_ERR_NOT_FOUND);
+}
