@@ -3,8 +3,15 @@
 //! spawn counters, sum them, read the events, read or set a counter's `counter::label` blob, read
 //! the counter of a singleton found by name, intern symbols, and attach and detach entities.
 //!
+//! Two fixed-step systems show what a chunk may read beyond its query: `counter.mirror` sets
+//! each `counter::Mirror` to its source entity's counter times the `counter::Gain` of the
+//! `counter.input` singleton, follows the source's `counter::Stepped` events and copies its
+//! label, and marks a row only when its value changes; `counter.changes` counts those changes
+//! through a `changed` filter.
+//!
 //! Builds as a native `cdylib` and for `wasm32-unknown-unknown`. The `v2` feature increments by
-//! 2 instead of 1; the `wide` feature changes the component's layout.
+//! 2 instead of 1; the `wide` feature changes the component's layout; the `undeclared` feature
+//! leaves `counter::Gain` out of the mirror system's declared reads.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -30,13 +37,33 @@ struct Stepped {
     _pad: u32,
 }
 
+/// A follower of another entity's counter, written by the mirror system only.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Mirror {
+    source: u64,
+    /// Next unread `counter::Stepped` sequence number.
+    cursor: u64,
+    /// Fixed step of the source's last `counter::Stepped` event.
+    step: u64,
+    /// The source's counter times the gain; the only field whose change marks the row.
+    value: u32,
+    /// How often `value` changed, counted by the changes system.
+    changes: u32,
+}
+
 const COUNTER: &str = "counter::Counter";
 const STEPPED: &str = "counter::Stepped";
 const LABEL: &str = "counter::label";
+const MIRROR: &str = "counter::Mirror";
+const GAIN: &str = "counter::Gain";
+const INPUT: &str = "counter.input";
 const STEP: Value = if cfg!(feature = "v2") { 2 } else { 1 };
 
 const INCREMENT: u32 = 0;
 const SUM: u32 = 1;
+const MIRROR_SYS: u32 = 2;
+const CHANGES_SYS: u32 = 3;
 const TOTAL: u32 = 0;
 const SPAWN: u32 = 1;
 const EVENTS: u32 = 2;
@@ -48,8 +75,85 @@ const DETACH: u32 = 7;
 
 /// Sum gathered by the `SUM` chunks of one `counter.total` invoke.
 static SUM_SO_FAR: AtomicU64 = AtomicU64::new(0);
-/// Id of the `counter::Stepped` channel, set at load.
+/// Ids looked up again at every load: the `counter::Stepped` channel, the `counter::Counter`
+/// and `counter::Gain` components and the `counter::label` blob.
 static STEPPED_ID: AtomicU32 = AtomicU32::new(0);
+static COUNTER_ID: AtomicU32 = AtomicU32::new(0);
+static GAIN_ID: AtomicU32 = AtomicU32::new(0);
+static LABEL_ID: AtomicU32 = AtomicU32::new(0);
+
+fn id(a: &AtomicU32) -> u32 {
+    a.load(Ordering::Relaxed)
+}
+
+/// Fields of a single-integer component of `kind`.
+fn int_field(kind: &str) -> [Field<'_>; 1] {
+    [Field {
+        name: "value",
+        offset: 0,
+        kind,
+        count: 1,
+    }]
+}
+
+fn u64_field(name: &str, offset: usize) -> Field<'_> {
+    Field {
+        name,
+        offset,
+        kind: "u64",
+        count: 1,
+    }
+}
+
+/// The gain on the `counter.input` singleton, 1 when there is none.
+fn gain(host: Host) -> Result<u32, i32> {
+    let input = match host.find_singleton(INPUT) {
+        Ok(e) => e,
+        Err(status::NOT_FOUND) => return Ok(1),
+        Err(e) => return Err(e),
+    };
+    let mut g = [0; 4];
+    match host.get(input, id(&GAIN_ID), &mut g) {
+        Ok(()) => Ok(u32::from_ne_bytes(g)),
+        Err(status::NOT_FOUND) => Ok(1),
+        Err(e) => Err(e),
+    }
+}
+
+/// Follows each mirror's source; marks the rows whose value changed.
+fn mirror(chunk: Chunk<'_>) -> Result<(), i32> {
+    let host = chunk.host;
+    let factor = gain(host)?;
+    let (stepped, label) = (id(&STEPPED_ID), id(&LABEL_ID));
+    // SAFETY: the mirror query is (entity, `counter::Mirror`).
+    let entities = unsafe { chunk.column::<u64>(0) };
+    let mirrors = unsafe { chunk.column_mut::<Mirror>(1) };
+    for (row, (m, &e)) in mirrors.iter_mut().zip(entities).enumerate() {
+        for ev in host.read_events(stepped, &mut m.cursor)? {
+            // SAFETY: records of this channel are `Stepped`'s bytes.
+            let r = unsafe { (ev.record.as_ptr() as *const Stepped).read_unaligned() };
+            if r.counter == m.source {
+                m.step = ev.step;
+            }
+        }
+        match host.blob(m.source, label) {
+            Ok(b) => host.set_blob(e, label, &b)?,
+            Err(status::NOT_FOUND) => {}
+            Err(e) => return Err(e),
+        }
+        let mut c = [0; size_of::<Value>()];
+        let value = match host.get(m.source, id(&COUNTER_ID), &mut c) {
+            Ok(()) => (Value::from_ne_bytes(c) as u32).wrapping_mul(factor),
+            Err(status::NOT_FOUND) => continue,
+            Err(e) => return Err(e),
+        };
+        if value != m.value {
+            m.value = value;
+            chunk.mark_changed(row)?;
+        }
+    }
+    Ok(())
+}
 
 /// The unsigned integer after `"key":` in compact JSON args.
 fn int_arg(args: &str, key: &str) -> Option<u64> {
@@ -76,16 +180,47 @@ struct CounterModule;
 impl HotModule for CounterModule {
     fn load(host: Host) -> Result<(), i32> {
         let kind = if cfg!(feature = "wide") { "u64" } else { "u32" };
-        host.register_component(&luna_abi::component_json(
+        let counter = host.register_component(&luna_abi::component_json(
             COUNTER,
             size_of::<Counter>(),
             align_of::<Counter>(),
-            &[Field {
-                name: "value",
-                offset: std::mem::offset_of!(Counter, value),
-                kind,
-                count: 1,
-            }],
+            &int_field(kind),
+        ))?;
+        COUNTER_ID.store(counter, Ordering::Relaxed);
+        let gain = host.register_component(&luna_abi::component_json(
+            GAIN,
+            4,
+            4,
+            &int_field("u32"),
+        ))?;
+        GAIN_ID.store(gain, Ordering::Relaxed);
+        host.register_component(&luna_abi::component_json_flags(
+            MIRROR,
+            size_of::<Mirror>(),
+            align_of::<Mirror>(),
+            &[
+                Field {
+                    name: "source",
+                    offset: std::mem::offset_of!(Mirror, source),
+                    kind: "entity",
+                    count: 1,
+                },
+                u64_field("cursor", std::mem::offset_of!(Mirror, cursor)),
+                u64_field("step", std::mem::offset_of!(Mirror, step)),
+                Field {
+                    name: "value",
+                    offset: std::mem::offset_of!(Mirror, value),
+                    kind: "u32",
+                    count: 1,
+                },
+                Field {
+                    name: "changes",
+                    offset: std::mem::offset_of!(Mirror, changes),
+                    kind: "u32",
+                    count: 1,
+                },
+            ],
+            &["output"],
         ))?;
         let stepped = luna_abi::component_json(
             STEPPED,
@@ -108,7 +243,7 @@ impl HotModule for CounterModule {
         );
         let ch = host.register_channel(&luna_abi::channel_json(&stepped, 16_384, 4096))?;
         STEPPED_ID.store(ch, Ordering::Relaxed);
-        host.blob_id(LABEL)?;
+        LABEL_ID.store(host.blob_id(LABEL)?, Ordering::Relaxed);
         let system = System {
             name: "counter.increment",
             stage: "update",
@@ -116,9 +251,43 @@ impl HotModule for CounterModule {
                 terms: &[Term::Entity, Term::Write(COUNTER)],
                 ..Default::default()
             },
+            sends: &[STEPPED],
             parallel: true,
+            ..Default::default()
         };
         host.register_system(&system.to_json(), INCREMENT)?;
+        let reads: &[&str] = if cfg!(feature = "undeclared") {
+            &[COUNTER]
+        } else {
+            &[COUNTER, GAIN]
+        };
+        let mirror = System {
+            name: "counter.mirror",
+            stage: "fixed",
+            query: Query {
+                terms: &[Term::Entity, Term::WriteMarked(MIRROR)],
+                ..Default::default()
+            },
+            reads,
+            blob_reads: &[LABEL],
+            blob_writes: &[LABEL],
+            reads_events: &[STEPPED],
+            parallel: true,
+            ..Default::default()
+        };
+        host.register_system(&mirror.to_json(), MIRROR_SYS)?;
+        let changes = System {
+            name: "counter.changes",
+            stage: "fixed",
+            after: &["counter.mirror"],
+            query: Query {
+                terms: &[Term::Write(MIRROR)],
+                changed: &[MIRROR],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        host.register_system(&changes.to_json(), CHANGES_SYS)?;
         let total = Capability {
             id: "counter.total",
             title: "Sum counters",
@@ -270,6 +439,13 @@ impl HotModule for CounterModule {
                     .map(|c| c.value as u64)
                     .sum();
                 SUM_SO_FAR.fetch_add(sum, Ordering::Relaxed);
+            }
+            MIRROR_SYS => mirror(chunk)?,
+            CHANGES_SYS => {
+                // SAFETY: the changes query is (`counter::Mirror`).
+                for m in unsafe { chunk.column_mut::<Mirror>(0) } {
+                    m.changes += 1;
+                }
             }
             _ => return Err(status::NOT_FOUND),
         }

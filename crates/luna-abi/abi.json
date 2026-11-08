@@ -1,7 +1,7 @@
 {
   "abi": {
     "major": 2,
-    "minor": 2
+    "minor": 3
   },
   "status": [
     {
@@ -274,6 +274,7 @@
     },
     {
       "name": "get",
+      "deprecated": "use read_component",
       "surfaces": [
         "host"
       ],
@@ -478,6 +479,7 @@
     },
     {
       "name": "events_read",
+      "deprecated": "use read_events",
       "surfaces": [
         "host"
       ],
@@ -542,6 +544,7 @@
     },
     {
       "name": "blob_get",
+      "deprecated": "use read_blob",
       "surfaces": [
         "host"
       ],
@@ -3490,6 +3493,154 @@
       ],
       "result": "int32_t",
       "doc": "Deferred like `insert`: takes `entity`, with its subtree, out of its parent."
+    },
+    {
+      "name": "read_component",
+      "surfaces": [
+        "host"
+      ],
+      "since": 3,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "entity",
+          "type": "uint64_t"
+        },
+        {
+          "name": "component",
+          "type": "uint32_t"
+        },
+        {
+          "name": "dst",
+          "type": "uint8_t*"
+        },
+        {
+          "name": "len",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Copies a component of any entity to `dst` (`len` must be the component's size); `NOT_FOUND` if the entity lacks it. Inside `run_chunk` only a component the system reads (a read term, `reads` or `writes`, singleton components included) and its query does not write, else `DENIED`; in `invoke` any component."
+    },
+    {
+      "name": "read_blob",
+      "surfaces": [
+        "host"
+      ],
+      "since": 3,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "entity",
+          "type": "uint64_t"
+        },
+        {
+          "name": "blob",
+          "type": "uint32_t"
+        },
+        {
+          "name": "dst",
+          "type": "uint8_t*"
+        },
+        {
+          "name": "cap",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Returns the length of the entity's blob and copies it to `dst` if it fits in `cap`; `NOT_FOUND` if the entity holds no such blob. Inside `run_chunk` only a blob the system declares (`blob_reads` or `blob_writes`), else `DENIED`."
+    },
+    {
+      "name": "read_events",
+      "surfaces": [
+        "host"
+      ],
+      "since": 3,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "channel",
+          "type": "uint32_t"
+        },
+        {
+          "name": "since",
+          "type": "uint64_t"
+        },
+        {
+          "name": "dst",
+          "type": "uint8_t*"
+        },
+        {
+          "name": "cap",
+          "type": "uint32_t"
+        },
+        {
+          "name": "out_next",
+          "type": "uint64_t*"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Like `events_read`, with a 32-byte header per event: `seq: u64`, `step: u64` (the fixed step it was sent in), `record_len: u32`, `payload_len: u32`, `flags: u32` (bit 0: sent while resimulating), 4 zero bytes. Inside `run_chunk` only a channel the system declares in `reads_events`, else `DENIED`."
+    },
+    {
+      "name": "find_singleton",
+      "surfaces": [
+        "host"
+      ],
+      "since": 3,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "name",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "len",
+          "type": "uint32_t"
+        },
+        {
+          "name": "out_entity",
+          "type": "uint64_t*"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "The singleton entity named `name`; `NOT_FOUND` if there is none (never creates one)."
+    },
+    {
+      "name": "mark_changed",
+      "surfaces": [
+        "host"
+      ],
+      "since": 3,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "row",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Inside `run_chunk`: marks `row` of the chunk written in every `write_marked` term of the system's query; only marked rows get a new changed tick and a change-log entry. `INVALID` for a row outside the chunk; does nothing for a query without `write_marked` terms."
     },
     {
       "name": "luna_entity_attach",

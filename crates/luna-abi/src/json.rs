@@ -39,6 +39,17 @@ pub struct Field<'a> {
 
 /// A component layout descriptor `{name, size, align, fields: [{name, offset, kind, count}]}`.
 pub fn component_json(name: &str, size: usize, align: usize, fields: &[Field]) -> String {
+    component_json_flags(name, size, align, fields, &[])
+}
+
+/// [`component_json`] with `flags` (`output`, `managed`, `transient`, `rollback`).
+pub fn component_json_flags(
+    name: &str,
+    size: usize,
+    align: usize,
+    fields: &[Field],
+    flags: &[&str],
+) -> String {
     let fields = list(fields, |f| {
         format!(
             r#"{{"name":{},"offset":{},"kind":{},"count":{}}}"#,
@@ -49,9 +60,14 @@ pub fn component_json(name: &str, size: usize, align: usize, fields: &[Field]) -
         )
     });
     format!(
-        r#"{{"name":{},"size":{size},"align":{align},"fields":{fields}}}"#,
-        s(name)
+        r#"{{"name":{},"size":{size},"align":{align},"fields":{fields},"flags":{}}}"#,
+        s(name),
+        names(flags)
     )
+}
+
+fn names(v: &[&str]) -> String {
+    list(v, |n| s(n))
 }
 
 /// An event channel descriptor `{record, capacity, payload_bytes}`; `record` is a layout from
@@ -64,7 +80,10 @@ pub fn channel_json(record: &str, capacity: u32, payload_bytes: u32) -> String {
 pub enum Term<'a> {
     Entity,
     Read(&'a str),
+    /// Every row handed out counts as written.
     Write(&'a str),
+    /// Only rows marked with [`crate::Chunk::mark_changed`] count as written.
+    WriteMarked(&'a str),
 }
 
 /// Which rows a system or an invoke-time query visits.
@@ -73,47 +92,76 @@ pub struct Query<'a> {
     pub terms: &'a [Term<'a>],
     pub with: &'a [&'a str],
     pub without: &'a [&'a str],
+    /// Rows match only if each of these components changed since the query's last run.
+    pub changed: &'a [&'a str],
 }
 
 impl Query<'_> {
     fn fields(&self) -> String {
+        let term = |access: &str, c: &str| {
+            format!(r#"{{"access":"{access}","component":{}}}"#, s(c))
+        };
         let terms = list(self.terms, |t| match t {
             Term::Entity => r#"{"access":"entity"}"#.to_string(),
-            Term::Read(c) => format!(r#"{{"access":"read","component":{}}}"#, s(c)),
-            Term::Write(c) => format!(r#"{{"access":"write","component":{}}}"#, s(c)),
+            Term::Read(c) => term("read", c),
+            Term::Write(c) => term("write", c),
+            Term::WriteMarked(c) => term("write_marked", c),
         });
-        let names = |v: &[&str]| list(v, |n| s(n));
         format!(
-            r#""terms":{terms},"with":{},"without":{}"#,
+            r#""terms":{terms},"with":{},"without":{},"changed":{}"#,
             names(self.with),
-            names(self.without)
+            names(self.without),
+            names(self.changed)
         )
     }
 
-    /// `{terms, with, without}`.
+    /// `{terms, with, without, changed}`.
     pub fn to_json(&self) -> String {
         format!("{{{}}}", self.fields())
     }
 }
 
-/// A system descriptor. `stage` is one of `startup first pre_update fixed update post_update
-/// render last`. `parallel` is the system's switch: on, its
-/// chunks may run on several threads at once (native only).
+/// A system descriptor: what the system runs on and everything its chunks touch beyond the
+/// query. `stage` is one of `startup first pre_update fixed update post_update render last`.
+/// Components, blobs and channels are named (a channel by its record's name). `parallel` is
+/// the system's switch: on, its chunks may run on several threads at once (native only).
+#[derive(Default)]
 pub struct System<'a> {
     pub name: &'a str,
     pub stage: &'a str,
+    pub labels: &'a [&'a str],
+    pub before: &'a [&'a str],
+    pub after: &'a [&'a str],
     pub query: Query<'a>,
+    /// Components (singleton ones included) read beyond the query.
+    pub reads: &'a [&'a str],
+    /// Components written, inserted or removed beyond the query (through commands).
+    pub writes: &'a [&'a str],
+    pub blob_reads: &'a [&'a str],
+    pub blob_writes: &'a [&'a str],
+    pub sends: &'a [&'a str],
+    pub reads_events: &'a [&'a str],
     pub parallel: bool,
 }
 
 impl System<'_> {
-    /// `{name, stage, terms, with, without, parallel}`.
+    /// `{name, stage, labels, before, after, terms, with, without, changed, reads, writes,
+    /// blob_reads, blob_writes, sends, reads_events, parallel}`.
     pub fn to_json(&self) -> String {
         format!(
-            r#"{{"name":{},"stage":{},{},"parallel":{}}}"#,
+            r#"{{"name":{},"stage":{},"labels":{},"before":{},"after":{},{},"reads":{},"writes":{},"blob_reads":{},"blob_writes":{},"sends":{},"reads_events":{},"parallel":{}}}"#,
             s(self.name),
             s(self.stage),
+            names(self.labels),
+            names(self.before),
+            names(self.after),
             self.query.fields(),
+            names(self.reads),
+            names(self.writes),
+            names(self.blob_reads),
+            names(self.blob_writes),
+            names(self.sends),
+            names(self.reads_events),
             self.parallel
         )
     }

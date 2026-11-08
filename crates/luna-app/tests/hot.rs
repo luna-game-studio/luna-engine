@@ -371,3 +371,119 @@ fn events_from_a_parallel_native_system_are_logged_in_row_order() {
         .collect();
     assert_eq!(logged, counters);
 }
+
+/// `counter::Mirror` as the module lays it out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+struct Mirror {
+    source: u64,
+    cursor: u64,
+    step: u64,
+    value: u32,
+    changes: u32,
+}
+
+fn mirror_of(source: Entity) -> Mirror {
+    Mirror {
+        source: source.to_bits(),
+        cursor: 0,
+        step: 0,
+        value: 0,
+        changes: 0,
+    }
+}
+
+fn spawn_mirror(app: &mut App, m: Mirror) -> Entity {
+    let id = app.world.component_id_by_name("counter::Mirror").unwrap();
+    // SAFETY: `Mirror` has no padding.
+    let bytes = unsafe {
+        std::slice::from_raw_parts(&m as *const Mirror as *const u8, size_of::<Mirror>())
+    };
+    app.world.spawn_raw(&[(id, bytes)]).unwrap()
+}
+
+fn mirror(app: &App, e: Entity) -> Mirror {
+    let id = app.world.component_id_by_name("counter::Mirror").unwrap();
+    let p = app.world.get_raw(e, id).unwrap();
+    // SAFETY: the component is laid out as `Mirror`.
+    unsafe { (p as *const Mirror).read_unaligned() }
+}
+
+fn set_gain(app: &mut App, factor: u32) {
+    let input = app.world.singleton("counter.input");
+    let id = app.world.component_id_by_name("counter::Gain").unwrap();
+    app.world
+        .insert_raw(input, &[(id, &factor.to_ne_bytes())])
+        .unwrap();
+}
+
+/// The mirror system (fixed stage) reads the `counter.input` singleton's gain and another
+/// entity's counter, `Stepped` events with their step, and the source's label, inside its
+/// chunks, and marks a row only when its value changes; the changes system counts the marked
+/// rows through a `changed` filter.
+fn chunk_reads(test: &str, target: Target) {
+    let path = install(test, target, "");
+    let mut app = App::new();
+    app.load_hot_module(&path).unwrap();
+    set_gain(&mut app, 3);
+    let source = spawn_counter(&mut app, 5);
+    let label = app.world.blob_id("counter::label").unwrap();
+    app.world.set_blob(source, label, b"src");
+    let followed = spawn_mirror(&mut app, mirror_of(source));
+    let input = app.world.singleton("counter.input");
+    let lonely = spawn_mirror(&mut app, mirror_of(input));
+    for _ in 0..3 {
+        app.update();
+    }
+    let f = mirror(&app, followed);
+    assert_eq!((f.value, f.changes, f.step), (21, 3, 2));
+    assert_eq!(app.world.blob(followed, label), Some(&b"src"[..]));
+    let l = mirror(&app, lonely);
+    assert_eq!((l.value, l.changes, l.step), (0, 1, 0));
+
+    set_gain(&mut app, 0);
+    app.update();
+    app.update();
+    let f = mirror(&app, followed);
+    assert_eq!((f.value, f.changes), (0, 4), "only the change to 0 is marked");
+
+    let list = app.invoke("schedule.list", json!({})).unwrap();
+    let fixed = list["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["stage"] == "fixed")
+        .unwrap();
+    let names: Vec<&str> = fixed["systems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["counter.mirror", "counter.changes"]);
+    let m = &fixed["systems"][0];
+    assert_eq!(m["exclusive"], false);
+    assert_eq!(
+        m["access"]["reads"],
+        json!(["counter::Counter", "counter::Gain"])
+    );
+    assert_eq!(m["access"]["reads_events"], json!(["counter::Stepped"]));
+    assert_eq!(
+        m["access"]["terms"][1],
+        json!({ "component": "counter::Mirror", "access": "write_marked" })
+    );
+    assert_eq!(
+        fixed["systems"][1]["access"]["changed"],
+        json!(["counter::Mirror"])
+    );
+}
+
+#[test]
+fn a_native_system_reads_declared_singletons_entities_events_and_blobs_in_its_chunks() {
+    chunk_reads("native_chunk_reads", Target::Native);
+}
+
+#[test]
+fn a_wasm_system_reads_declared_singletons_entities_events_and_blobs_in_its_chunks() {
+    chunk_reads("wasm_chunk_reads", Target::Wasm);
+}
