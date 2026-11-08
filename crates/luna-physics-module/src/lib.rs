@@ -8,7 +8,7 @@
 //!   `RigidBody` entities in one batch (in entity order), removes the bodies of despawned
 //!   entities or removed components, and applies `Transform` and `Velocity` values that differ
 //!   from the body (a moved kinematic body is driven there with `move_kinematic`, other bodies
-//!   are placed there).
+//!   are placed there). Bodies whose shape entity's blob changed get the new shape in place.
 //! - **step**: one simulation step of `FixedTime.dt`, unless physics is paused.
 //! - **sync-out**: writes `Transform` and `Velocity` of awake bodies and of bodies that fell
 //!   asleep since the last sync-out, so sleeping and static bodies keep their change ticks. A pose
@@ -93,8 +93,9 @@ const MAX_BODIES: u32 = 65536;
 component! {
     /// A body simulated by `luna.physics`. It starts at the entity's `Transform` (scale is
     /// ignored) with the entity's `Velocity`, if any. `shape` is an entity holding the
-    /// [`SHAPE_BLOB`] blob (a body naming none gets no body), `motion_type` 0 static, 1 kinematic, 2 dynamic, `motion_quality` 0 discrete, 1 linear cast
-    /// (continuous collision), `layer` an object layer of [`PhysicsLayerTable`] ([`LAYER_NON_MOVING`]
+    /// [`SHAPE_BLOB`] blob (a body naming none gets no body); editing that blob reshapes every
+    /// body naming it at the next sync-in. `motion_type` is 0 static, 1 kinematic, 2 dynamic,
+    /// `motion_quality` 0 discrete, 1 linear cast (continuous collision), `layer` an object layer of [`PhysicsLayerTable`] ([`LAYER_NON_MOVING`]
     /// or [`LAYER_MOVING`] by default). A `mass` of 0 takes the mass from the shape (density
     /// 1000 kg/m³). `allowed_dofs` are the degrees of freedom the body moves in: bits 0-2
     /// translation along X, Y, Z, bits 3-5 rotation around X, Y, Z (63 = all, 0x23 = a body in
