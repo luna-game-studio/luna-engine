@@ -129,6 +129,24 @@ static int physics(void) {
     CHECK(luna_physics_remove_body(app, ball_e) == LUNA_OK);
     CHECK(luna_physics_raycast(app, origin, down, 100, &hit) == LUNA_OK);
     CHECK(hit.hit == 1 && hit.entity == floor_e);
+
+    /* Platform services: clipboard round trip, an IME caret, a simulated Enter tap. */
+    CHECK(luna_platform_add_module(app) == LUNA_OK);
+    const char *copied = "copied";
+    CHECK(luna_clipboard_set(app, 0, copied, strlen(copied)) == LUNA_OK);
+    LunaBuf clip = {0};
+    CHECK(luna_clipboard_get(app, 0, &clip) == LUNA_OK);
+    CHECK(strcmp((const char *)clip.ptr, "copied") == 0);
+    CHECK(luna_buf_free(&clip) == LUNA_OK);
+    CHECK(luna_cursor_set_shape(app, LUNA_CURSOR_IBEAM) == LUNA_OK);
+    LunaRect caret = {10, 20, 2, 16};
+    CHECK(luna_ime_enable(app, LUNA_TEXT_PURPOSE_TEXT, &caret) == LUNA_OK);
+    const char *tap = "{\"events\":[{\"type\":\"key\",\"key\":\"Enter\"}]}";
+    CHECK(luna_input_simulate(app, tap, strlen(tap)) == LUNA_OK);
+    CHECK(luna_platform_step(app, 1.0f / 60.0f) == LUNA_OK);
+    LunaActionState accept;
+    CHECK(luna_action_state(app, "ui_accept", 9, &accept) == LUNA_OK);
+    CHECK(accept.just_pressed == 1 && accept.pressed == 0);
     CHECK(luna_app_destroy(app) == LUNA_OK);
     return 0;
 }

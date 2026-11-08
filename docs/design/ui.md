@@ -149,7 +149,7 @@ Each family's ticket fixes the field list from the INV coverage block of its cla
 
 ### 2.4 Blobs and shared resources
 
-- **Blobs** (ADR 0006, `luna-ecs`): `world.register_blob("luna_ui::text")`, `world.blob(e, id) -> Option<&[u8]>`, `world.set_blob(e, id, bytes)`, `Commands::set_blob`, freed on despawn, logged in the blob's change log like a component. Blobs are not table columns, so setting one never moves the entity between tables. UI blob names: `text`, `tooltip`, `placeholder`, `name` (node name, Godot's `Node.name`), `a11y_name`, `a11y_description`, `a11y_relations`, `theme_overrides`, `tab_stops`, `items`, `cells`, `cell_text`, `carets`, `doc`, `draw`, `split_offsets`, `presets`, `highlight`, `fx`, plus per-family ones.
+- **Blobs** (ADR 0006, `luna-ecs`): `world.register_blob("luna_ui::text") -> BlobId`, `world.blob(e, id) -> Option<&[u8]>`, `world.blobs_of(e)`, `world.set_blob(e, id, bytes) -> bool`, `Commands::set_blob`, freed on despawn, logged in the blob's change log like a component (`world.track_blob_changes(id)`, read with `read_changes`). There is no blob removal: a widget clears a blob by setting it empty. Blobs are not table columns, so setting one never moves the entity between tables. UI blob names: `text`, `tooltip`, `placeholder`, `name` (node name, Godot's `Node.name`), `a11y_name`, `a11y_description`, `a11y_relations`, `theme_overrides`, `tab_stops`, `items`, `cells`, `cell_text`, `carets`, `doc`, `draw`, `split_offsets`, `presets`, `highlight`, `fx`, plus per-family ones.
 - **Shared resources are entities**, referenced by `entity` fields; despawning one makes every reference fall back (theme → default theme, font → theme default font, texture → nothing drawn):
 
 | Resource entity | Component (+ blobs) | Godot |
@@ -280,18 +280,19 @@ Layout values are `f32` logical units; arrangers do their own integer arithmetic
 ```rust
 // luna-ecs
 let ch = world.register_channel(ChannelDesc { record: ComponentDesc, capacity: 8192, payload_bytes: 1 << 20 })?;
-let seq = world.send_event(ch, &record_bytes, payload);          // or Commands::send_event in parallel chunks
-let mut cursor = world.channel_cursor(ch);                        // EventCursor: plain u64, starts at the end
+let seq = world.send_event(ch, &record_bytes, &payload)?;       // or Commands::send_event in parallel chunks
+let mut cursor = world.channel_cursor(ch);                        // EventCursor { channel, next: u64 }, at the end
 match world.read_events(&mut cursor) {
-    Ok(batch) => for ev in batch.iter() { ev.record(); ev.payload(); },
+    Ok(events) => for ev in events { ev.seq; ev.record; ev.payload; },
     Err(Missed { lost }) => { /* cursor moved to the oldest retained record */ }
 }
 ```
 
-- A channel is named by its record's component descriptor (`luna_ui::UiEvent`); registering it again with the same descriptor returns the same id, like components.
+- A channel is named by its record's component descriptor (`luna_ui::UiEvent`); registering it again with the same descriptor returns the same id, like components (the first registration's bounds stay). The record is not registered as a component.
 - Bounded: it keeps the newest `capacity` records and their payloads (`payload_bytes` total, oldest dropped first); a reader behind the bound gets `Missed { lost }`, exactly the change-log contract.
 - `seq` is per channel, global and monotonic. Records appended from parallel queries go through `Commands` and are applied in chunk order, so the log is identical for every thread count.
-- Access: Rust as above; C `luna_events_channel`, `luna_events_describe`, `luna_events_read(app, ch, *cursor, LunaBuf *records, LunaBuf *payloads, *count)`, `luna_events_send`; hot modules `events_read` / `events_send` host functions appended to `LunaHostV1` (valid in `run_chunk` and `invoke`); MCP `ecs.events { channel, since, limit }` with fields decoded by reflection.
+- `seq` starts at 0; a cursor with `next: 0` reads everything still kept.
+- Access: Rust as above; C `luna_events_register` (JSON descriptor), `luna_events_channel` (by record name), `luna_events_describe`, `luna_events_read(app, ch, *cursor, LunaBuf *out, *count)` (one buffer of `LunaEventHeader {seq, record_len, payload_len}` + record + payload, 8-byte aligned; dropped events show as a gap between the old cursor and the first `seq`), `luna_events_send`; hot modules `register_channel` (load), `channel_id`, `events_send` (`run_chunk` and `invoke`, deferred, chunk order) and `events_read` (`invoke` only: a running query holds the World, so `run_chunk` cannot read it; same packed format and gap rule) appended to `LunaHostV1`; MCP `ecs.events { channel, since, limit }` → `{events: [{seq, record, payload}], next, missed}` with record fields decoded by reflection and payloads as text or byte arrays.
 
 ### 4.2 The UI event record
 
@@ -383,7 +384,7 @@ Routing in `PreUpdate` hit-tests against last frame's layout, which is what the 
 
 ### 5.2 Input queue and stages
 
-U0 provides `InputEvents`, the frame's ordered queue (keys with logical / physical key, text, repeat and modifiers; text commit, preedit, delete-surrounding; pointer motion, buttons, wheel; touch and gestures; gamepad; actions; window focus, leave and file drops; accessibility actions), each with a `handled` mark (`none`, `game`, `ui`). Agents' synthetic events are appended to it (`cause = agent`). Per event, `ui.route` runs Godot's stages (X7, INV §2.4.1):
+U0 provides `InputEvents`, the frame's ordered queue (keys with logical / physical key, text, repeat and modifiers; text commit, preedit, delete-surrounding; pointer motion, buttons, wheel; touch and gestures; gamepad; actions; window focus, leave and file drops; accessibility actions), each with a `handled` mark (`none`, `game`, `ui`). Agents' synthetic events are appended to it (`cause = agent`). As delivered by U0 (`docs/design/platform.md`), the queue is `Input::events` (`InputEvent`: keys, text, IME start / preedit / end / commit, modifiers, pointer, wheel, touch, gamepad, focus lost) and actions are state in the `Actions` resource; agents' events enter through the same path (`Services::queue_input`, `platform.input.simulate`) without a cause tag. The `handled` mark and the cause are added by U9 with routing; delete-surrounding, gestures, file drops and accessibility actions are not in the queue yet. Per event, `ui.route` runs Godot's stages (X7, INV §2.4.1):
 
 1. Skip if handled or the root has `DISABLE_INPUT`; map physical pixels to root logical units through the inverse content-scale transform (§6).
 2. Pointer events: update the hover chain (§5.3), before anything consumes them.
@@ -424,9 +425,9 @@ INV §2.4.9: delay `tooltip_delay` (0.5 s, real time), re-armed on hover change 
 
 ### 5.8 Text input, IME, clipboard
 
-- When the focus owner has an editable `UiTextEdit`, `luna.ui` writes the platform's `TextInputRequest` (U0, shaped like winit 0.31's `ImeRequest`): enabled, purpose (normal, password, number, email, url, multiline, from `virtual_keyboard_type`), caret rectangle in physical pixels (updated when it moves), surrounding text. The same request shows the mobile keyboard through the web text bridge.
+- When the focus owner has an editable `UiTextEdit`, `luna.ui` writes the platform's `TextInputRequest` (U0, shaped like winit 0.31's `ImeRequest`): enabled, purpose (normal, password, number, email, url, multiline, from `virtual_keyboard_type`), caret rectangle in physical pixels (updated when it moves), surrounding text. The same request shows the mobile keyboard through the web text bridge. U0 delivered it as `Services::request_ime(ImeRequest::{Enable { purpose, area }, Update { area }, Disable})` with `TextPurpose` (Godot's eight virtual keyboard types) and, separately, `show_virtual_keyboard(purpose)`; surrounding text is not passed yet.
 - Preedit is drawn inline at the caret (underlined, with the IME's cursor range), never inserted into the document; it is committed or dropped on blur and on click as Godot does (INV §5.1, `line_edit.cpp:124-147`).
-- Clipboard reads are asynchronous on both targets: a paste action issues a read and the text is inserted when it arrives (same frame natively, the browser `paste` event carries it on the web). Copy and cut write synchronously (inside the browser's `copy` / `cut` events on the web, U0). Middle-click pastes the Linux primary selection.
+- Clipboard reads are asynchronous on both targets: a paste action issues a read and the text is inserted when it arrives (same frame natively, the browser `paste` event carries it on the web). Copy and cut write synchronously (inside the browser's `copy` / `cut` events on the web, U0). Middle-click pastes the Linux primary selection. As delivered by U0, `Services::clipboard()` is synchronous on both targets: natively a live arboard read; on the web a cache that the `paste` event fills before the frame handling Ctrl/Cmd+V runs, so a key paste sees the new text; `refresh_clipboard()` re-reads it asynchronously for menu pastes. Web copies are written with `navigator.clipboard.writeText` right after the frame (Chrome and Firefox allow it within the key press's user activation; Safari, which only allows writes inside the `copy` event, is not covered yet).
 
 ## 6. Overlays
 
@@ -586,12 +587,12 @@ Ids follow `docs/design/mcp.md` (`ui.<verb>` or `ui.<group>.<verb>`); keywords i
 
 ### 11.2 C API
 
-- Generic: `luna_blob_get`, `luna_blob_set`, `luna_blob_len`, `luna_events_channel`, `luna_events_describe`, `luna_events_read`, `luna_events_send`.
+- Generic: `luna_blob_register`, `luna_blob_get` (pointer and length, so no `luna_blob_len`), `luna_blob_set`, `luna_events_register`, `luna_events_channel`, `luna_events_describe`, `luna_events_read`, `luna_events_send`.
 - UI: `luna_ui_add_module`, `luna_ui_spawn(app, kind, kind_len, parent, props_json, len, *out)`, `luna_ui_despawn`, `luna_ui_attach(app, node, parent, before)`, `luna_ui_detach`, `luna_ui_text_get`, `luna_ui_text_set`, `luna_ui_find(app, query_json, len, LunaBuf *out)`, `luna_ui_input(app, const LunaUiInput*)`, `luna_ui_focus_get`, `luna_ui_focus_set`, `luna_ui_rect(app, e, LunaUiRect*)`, `luna_ui_press`, `luna_ui_set_value`, `luna_ui_set_value_silent`; `LunaUiEvent` matches the event record. Widget families add `luna_ui_<family>_*` functions for their hot paths; everything else goes through `luna_capability_invoke`.
 
 ### 11.3 Hot modules and scripts
 
-Queries over UI components (by name through reflection), deferred inserts of request components (`UiSpawnKind`, `UiAttach`, `UiDetach`, `UiDespawn`), `blob_get` / `blob_set`, `events_read`, custom drawing through the `draw` blob, own capabilities. Scripts use the same through the C API or the hot-module ABI.
+Queries over UI components (by name through reflection), deferred inserts of request components (`UiSpawnKind`, `UiAttach`, `UiDetach`, `UiDespawn`), `blob_id` / `blob_get` (invoke) / `blob_set` (deferred, also in `run_chunk`), `events_read` (invoke) / `events_send`, custom drawing through the `draw` blob, own capabilities. Scripts use the same through the C API or the hot-module ABI.
 
 ## 12. Testing
 

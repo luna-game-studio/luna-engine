@@ -20,7 +20,7 @@ fn info_reports_frame_timing_and_no_window_when_headless() {
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + std::time::Duration::from_millis(20));
-    step(&mut app, &Input::default(), &time);
+    step(&mut app, &mut Input::default(), &time);
     let info = app.invoke("platform.info", json!({})).unwrap();
     assert_eq!(info["frame"], json!(1));
     assert!((info["delta_ms"].as_f64().unwrap() - 20.0).abs() < 1e-3);
@@ -33,7 +33,7 @@ fn input_lists_held_keys() {
     let mut input = Input::default();
     input.keys.press(KeyCode::KeyW);
     input.cursor = Some((10.0, 20.0));
-    step(&mut app, &input, &Time::new(Instant::now()));
+    step(&mut app, &mut input, &Time::new(Instant::now()));
     let state = app.invoke("platform.input", json!({})).unwrap();
     assert_eq!(state["keys"], json!(["KeyW"]));
     assert_eq!(state["cursor"], json!([10.0, 20.0]));
@@ -46,7 +46,7 @@ fn exit_capability_stops_the_loop() {
     assert!(app.world.resource::<AppExit>().is_some());
     assert!(!step(
         &mut app,
-        &Input::default(),
+        &mut Input::default(),
         &Time::new(Instant::now())
     ));
 }
@@ -72,4 +72,181 @@ fn set_title_renames_the_window_and_info_reports_it() {
         app.invoke("platform.set_title", json!({ "title": 3 }))
             .is_err()
     );
+}
+
+fn frame(app: &mut App, input: &mut Input) {
+    input.end_frame();
+    step(app, input, &Time::new(Instant::now()));
+}
+
+#[test]
+fn clipboard_capabilities_set_and_get_the_clipboard_and_primary_selection() {
+    let mut app = app();
+    let set = json!({ "text": "hello" });
+    assert_eq!(
+        app.invoke("platform.clipboard.set", set).unwrap()["text"],
+        "hello"
+    );
+    let primary = json!({ "text": "sel", "primary": true });
+    app.invoke("platform.clipboard.set", primary).unwrap();
+    let mut get = |args| app.invoke("platform.clipboard.get", args).unwrap()["text"].clone();
+    assert_eq!(get(json!({})), "hello");
+    assert_eq!(get(json!({ "primary": true })), "sel");
+    assert!(app.invoke("platform.clipboard.set", json!({})).is_err());
+}
+
+#[test]
+fn set_cursor_takes_a_shape_or_an_image_and_info_reports_it() {
+    let mut app = app();
+    app.invoke("platform.set_cursor", json!({ "shape": "ibeam" }))
+        .unwrap();
+    let info = app.invoke("platform.info", json!({})).unwrap();
+    assert_eq!(info["cursor"], json!({ "shape": "ibeam" }));
+    let image =
+        json!({ "image": { "width": 1, "height": 1, "rgba": [1, 2, 3, 4], "hotspot": [0, 0] } });
+    app.invoke("platform.set_cursor", image).unwrap();
+    let info = app.invoke("platform.info", json!({})).unwrap();
+    assert_eq!(info["cursor"]["image"]["width"], 1);
+    for bad in [
+        json!({ "shape": "nope" }),
+        json!({}),
+        json!({ "image": { "width": 2, "height": 2, "rgba": [0], "hotspot": [0, 0] } }),
+    ] {
+        assert!(app.invoke("platform.set_cursor", bad).is_err());
+    }
+}
+
+#[test]
+fn ime_capabilities_enable_move_and_disable_text_input() {
+    let mut app = app();
+    let get = |app: &mut App| app.invoke("platform.ime.get", json!({})).unwrap();
+    assert_eq!(get(&mut app)["enabled"], false);
+    let enable = json!({ "enabled": true, "purpose": "email", "area": [10, 20, 2, 16] });
+    app.invoke("platform.ime.set", enable).unwrap();
+    let state = get(&mut app);
+    assert_eq!(state["enabled"], true);
+    assert_eq!(state["purpose"], "email");
+    assert_eq!(state["area"], json!([10.0, 20.0, 2.0, 16.0]));
+    let moved = json!({ "enabled": true, "area": [30, 20, 2, 16] });
+    app.invoke("platform.ime.set", moved).unwrap();
+    assert_eq!(get(&mut app)["area"][0], 30.0);
+    assert_eq!(
+        get(&mut app)["purpose"],
+        "email",
+        "moving keeps the purpose"
+    );
+    app.invoke("platform.ime.set", json!({ "enabled": false }))
+        .unwrap();
+    assert_eq!(get(&mut app)["enabled"], false);
+    let bad = json!({ "enabled": true, "purpose": "nope" });
+    assert!(app.invoke("platform.ime.set", bad).is_err());
+}
+
+#[test]
+fn virtual_keyboard_capability_shows_and_hides_it() {
+    let mut app = app();
+    let set = json!({ "visible": true, "purpose": "number" });
+    app.invoke("platform.virtual_keyboard.set", set).unwrap();
+    let state = app.invoke("platform.ime.get", json!({})).unwrap();
+    assert_eq!(state["virtual_keyboard"], "number");
+    app.invoke("platform.virtual_keyboard.set", json!({ "visible": false }))
+        .unwrap();
+    let state = app.invoke("platform.ime.get", json!({})).unwrap();
+    assert_eq!(state["virtual_keyboard"], json!(null));
+}
+
+#[test]
+fn actions_list_shows_the_ui_set_and_set_overrides_adds_removes_and_resets() {
+    let mut app = app();
+    let list = app.invoke("platform.actions.list", json!({})).unwrap();
+    assert_eq!(
+        list["actions"]["ui_accept"]["bindings"],
+        json!(["Enter", "Space"])
+    );
+    assert_eq!(list["actions"]["ui_accept"]["deadzone"], 0.5);
+    let one = app
+        .invoke("platform.actions.list", json!({ "name": "ui_cancel" }))
+        .unwrap();
+    assert_eq!(one["actions"].as_object().unwrap().len(), 1);
+
+    let set = json!({ "actions": {
+        "jump": { "bindings": ["Space", "pad:south"] },
+        "ui_cancel": null
+    } });
+    app.invoke("platform.actions.set", set).unwrap();
+    let list = app.invoke("platform.actions.list", json!({})).unwrap();
+    assert_eq!(list["actions"]["jump"]["deadzone"], 0.2f32 as f64);
+    assert!(list["actions"].get("ui_cancel").is_none());
+
+    app.invoke("platform.actions.set", json!({ "reset": true }))
+        .unwrap();
+    let list = app.invoke("platform.actions.list", json!({})).unwrap();
+    assert!(list["actions"].get("jump").is_none());
+    assert!(list["actions"].get("ui_cancel").is_some());
+
+    let bad = json!({ "actions": { "x": { "bindings": ["pad:nope"] } } });
+    assert!(app.invoke("platform.actions.set", bad).is_err());
+}
+
+#[test]
+fn simulated_input_lands_in_the_next_frame_and_presses_actions() {
+    let mut app = app();
+    let mut input = Input::default();
+    let events = json!({ "events": [
+        { "type": "key", "code": "Enter", "key": "Enter" },
+        { "type": "text", "text": "hi" },
+        { "type": "pointer_moved", "x": 5, "y": 6 }
+    ] });
+    let queued = app.invoke("platform.input.simulate", events).unwrap();
+    assert_eq!(
+        queued["queued"], 4,
+        "a key without `pressed` is a press and a release"
+    );
+    frame(&mut app, &mut input);
+    let actions = app.world.resource::<luna::Actions>().unwrap();
+    assert!(actions.just_pressed("ui_accept") && actions.just_released("ui_accept"));
+    let state = app.invoke("platform.input", json!({})).unwrap();
+    assert_eq!(state["text"], "hi");
+    assert_eq!(state["cursor"], json!([5.0, 6.0]));
+    assert_eq!(state["actions"], json!([]), "nothing is held after a tap");
+
+    let hold = json!({ "events": [{ "type": "key", "code": "KeyZ", "key": "z", "pressed": true,
+        "modifiers": { "ctrl": true } }] });
+    app.invoke("platform.input.simulate", hold).unwrap();
+    frame(&mut app, &mut input);
+    frame(&mut app, &mut input);
+    let state = app.invoke("platform.input", json!({})).unwrap();
+    assert_eq!(state["keys"], json!(["KeyZ"]));
+    assert_eq!(state["modifiers"]["ctrl"], true);
+    if !luna_platform::command_is_meta() {
+        let held = state["actions"].as_array().unwrap();
+        assert!(held.contains(&json!("ui_undo")));
+    }
+
+    let bad = json!({ "events": [{ "type": "key", "key": "NoSuchKey" }] });
+    assert!(app.invoke("platform.input.simulate", bad).is_err());
+}
+
+#[test]
+fn a_simulated_composition_shows_as_preedit_until_it_commits() {
+    let mut app = app();
+    let mut input = Input::default();
+    let compose = json!({ "events": [
+        { "type": "ime", "ime": "start" },
+        { "type": "ime", "ime": "preedit", "text": "ni", "cursor": [2, 2] }
+    ] });
+    app.invoke("platform.input.simulate", compose).unwrap();
+    frame(&mut app, &mut input);
+    let state = app.invoke("platform.ime.get", json!({})).unwrap();
+    assert_eq!(state["preedit"], json!({ "text": "ni", "cursor": [2, 2] }));
+    let commit = json!({ "events": [
+        { "type": "ime", "ime": "end" },
+        { "type": "ime", "ime": "commit", "text": "你" }
+    ] });
+    app.invoke("platform.input.simulate", commit).unwrap();
+    frame(&mut app, &mut input);
+    let state = app.invoke("platform.ime.get", json!({})).unwrap();
+    assert_eq!(state["preedit"], json!(null));
+    let state = app.invoke("platform.input", json!({})).unwrap();
+    assert_eq!(state["text"], "你");
 }

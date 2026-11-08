@@ -149,58 +149,59 @@
 ### C16 UI（R10，地图 #59）
 - [x] 调研：Godot 4.7 UI 完整清单（119 个类，切片 U0–U40）— #60
 - [x] 调研：自渲染 UI 的架构 — #61
-- [x] 设计：`docs/design/ui.md`，ADR 0004–0009；实施工单如下（工单号待建）
-- [~] U0 平台服务：剪贴板、IME 与网页文本桥、光标、虚拟键盘、手柄、输入动作与 `ui_*` 表 — #62
-- [ ] U2a ECS 的 Blob 与事件通道（host 函数、C 接口、`ecs.events`）
-- [ ] U3a RHI 混合模式与纹理拷贝；帧输出改为编码的 `Rgba8Unorm`
-- [ ] U1 `luna-ui` crate、UI 树与矩形模型（锚点、偏移、grow、最小/最大尺寸、RTL）
-- [ ] U6 文本 I：`luna-text`、字体加载与回退、整形
-- [ ] U2 布局两遍（按层并行、增量）与 UI 事件模型（两级、程序化规则、重入规则）
-- [ ] U3 UI 图元池、绘制顺序与批次、`ui` 渲染 pass（portable 与 bindless）
-- [ ] U7 文本 II：BiDi、分段、断行、两端对齐（含 kashida）、省略号、光标与命中测试
-- [ ] U8a 文本 III-a：字形光栅化（灰度、LCD、彩色、MSDF、描边）与 CPU 图集
-- [ ] U4 StyleBox：空、线、纹理九宫格、Flat（圆角、边框、阴影、倾斜、抗锯齿）
-- [ ] U8b UI 中的文本：布局测量、字形图元与 GPU 图集、翻译与语言方向
-- [ ] U3c UI 材质（自定义 WGSL 片段程序）
-- [ ] U5 主题级联与默认主题（全部取值、98 个图标、Open Sans）
-- [ ] U9 指针路由与悬停（命中测试、捕获、STOP/PASS/IGNORE、光标形状）
-- [ ] U10 焦点、键盘/手柄导航、输入阶段顺序、快捷键
-- [ ] U11 拖放服务
-- [ ] U3b 离屏 UI：clip_children、渲染目标、世界空间面板、线性 HDR 根
-- [ ] U40 无障碍基础（原生 AccessKit，网页 aria-live），各控件工单交付各自角色
-- [ ] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示
-- [ ] U13 静态显示控件（Panel、ColorRect、ReferenceRect、分隔线、NinePatchRect、TextureRect）
-- [ ] U14 Label
-- [ ] U16 数值控件（Range、Slider、ScrollBar、ProgressBar、TextureProgressBar）
-- [ ] U17 基础容器（Margin、PanelContainer、AspectRatio、Grid、Flow）
-- [ ] U26 输入解释器（VirtualJoystick、ViewPanner）
-- [ ] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup）
-- [ ] U18 ScrollContainer
-- [ ] U19 SplitContainer
-- [ ] U20 FoldableContainer 与 FoldableGroup
-- [ ] U21 LineEdit 与 SpinBox
-- [ ] U25 ItemList
-- [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c）
-- [ ] U32 RichTextLabel I：文档、BBCode、排版
-- [ ] U36 GraphEdit I：画布、节点、端口
-- [ ] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar）
-- [ ] U23 对话框（AcceptDialog、ConfirmationDialog）
-- [ ] U24 TabBar 与 TabContainer
-- [ ] U28 TextEdit I：缓冲、撤销、多光标
-- [ ] U33 RichTextLabel II：图片、表格、特效、交互
-- [ ] U34 Tree I：模型、视图、选择
-- [ ] U37 GraphEdit II：连线、选择、框架
-- [ ] U38 ColorPicker 与 ColorPickerButton
-- [ ] U41 UI 演示、性能基准与浏览器冒烟测试
-- [ ] U29 TextEdit II：输入、视口、绘制
-- [ ] U35 Tree II：编辑与拖放
-- [ ] U39 FileDialog
-- [ ] U30 CodeEdit I
-- [ ] U31 CodeEdit II
-- [ ] U8c 文本补充：SVG-in-OpenType 彩色字形（resvg）、竖排文本方向
-- [ ] U12b 原生操作系统子窗口（桌面，Window 的 embed_subwindows=false）
-- [ ] U27b 视频解码：VideoStreamPlayer 的 Ogg Theora（Godot 内置格式），原生与 wasm；音轨解码为 PCM 供将来的音频模块使用
-- [ ] U27c 渲染器多视图：把任意相机渲染到纹理，供 SubViewport 显示 3D 场景
+- [x] 设计：`docs/design/ui.md`，ADR 0004–0009；实施工单如下（均为 #59 的子工单）
+- [x] U0 平台服务：剪贴板（含 Linux primary selection）、IME 组合事件与候选窗位置、网页隐藏 textarea 文本桥、文本输入与按键分离（重复标志、物理/逻辑键、command 修饰键）、Godot 全部光标形状与自定义图片光标、虚拟键盘类型提示、触摸与手柄（gilrs）、输入动作与 Godot 默认 `ui_*` 表；无头 mock 后端，MCP 能力与 C 接口，见 `docs/design/platform.md` — #62
+- [ ] U0b 平台服务 II：IME 周边文本与删除周边、缩放/平移手势、文件拖放、剪贴板图片、打开 URI、按形状自定义光标图片、Safari 复制、Wayland 剪贴板回退 — #114
+- [ ] U2a ECS 的 Blob 与事件通道（host 函数、C 接口、`ecs.events`） — #64
+- [ ] U3a RHI 混合模式与纹理拷贝；帧输出改为编码的 `Rgba8Unorm` — #65
+- [ ] U1 `luna-ui` crate、UI 树与矩形模型（锚点、偏移、grow、最小/最大尺寸、RTL） — #66
+- [ ] U6 文本 I：`luna-text`、字体加载与回退、整形 — #67
+- [ ] U2 布局两遍（按层并行、增量）与 UI 事件模型（两级、程序化规则、重入规则） — #68
+- [ ] U3 UI 图元池、绘制顺序与批次、`ui` 渲染 pass（portable 与 bindless） — #71
+- [ ] U7 文本 II：BiDi、分段、断行、两端对齐（含 kashida）、省略号、光标与命中测试 — #69
+- [ ] U8a 文本 III-a：字形光栅化（灰度、LCD、彩色、MSDF、描边）与 CPU 图集 — #70
+- [ ] U4 StyleBox：空、线、纹理九宫格、Flat（圆角、边框、阴影、倾斜、抗锯齿） — #72
+- [ ] U8b UI 中的文本：布局测量、字形图元与 GPU 图集、翻译与语言方向 — #73
+- [ ] U3c UI 材质（自定义 WGSL 片段程序） — #81
+- [ ] U5 主题级联与默认主题（全部取值、98 个图标、Open Sans） — #74
+- [ ] U9 指针路由与悬停（命中测试、捕获、STOP/PASS/IGNORE、光标形状） — #75
+- [ ] U10 焦点、键盘/手柄导航、输入阶段顺序、快捷键 — #76
+- [ ] U11 拖放服务 — #77
+- [ ] U3b 离屏 UI：clip_children、渲染目标、世界空间面板、线性 HDR 根 — #80
+- [ ] U40 无障碍基础（原生 AccessKit，网页 aria-live），各控件工单交付各自角色 — #78
+- [ ] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示 — #79
+- [ ] U13 静态显示控件（Panel、ColorRect、ReferenceRect、分隔线、NinePatchRect、TextureRect） — #82
+- [ ] U14 Label — #83
+- [ ] U16 数值控件（Range、Slider、ScrollBar、ProgressBar、TextureProgressBar） — #85
+- [ ] U17 基础容器（Margin、PanelContainer、AspectRatio、Grid、Flow） — #86
+- [ ] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
+- [ ] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
+- [ ] U18 ScrollContainer — #87
+- [ ] U19 SplitContainer — #88
+- [ ] U20 FoldableContainer 与 FoldableGroup — #89
+- [ ] U21 LineEdit 与 SpinBox — #90
+- [ ] U25 ItemList — #94
+- [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
+- [ ] U32 RichTextLabel I：文档、BBCode、排版 — #101
+- [ ] U36 GraphEdit I：画布、节点、端口 — #105
+- [ ] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91
+- [ ] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
+- [ ] U24 TabBar 与 TabContainer — #93
+- [ ] U28 TextEdit I：缓冲、撤销、多光标 — #97
+- [ ] U33 RichTextLabel II：图片、表格、特效、交互 — #102
+- [ ] U34 Tree I：模型、视图、选择 — #103
+- [ ] U37 GraphEdit II：连线、选择、框架 — #106
+- [ ] U38 ColorPicker 与 ColorPickerButton — #107
+- [ ] U41 UI 演示、性能基准与浏览器冒烟测试 — #109
+- [ ] U29 TextEdit II：输入、视口、绘制 — #98
+- [ ] U35 Tree II：编辑与拖放 — #104
+- [ ] U39 FileDialog — #108
+- [ ] U30 CodeEdit I — #99
+- [ ] U31 CodeEdit II — #100
+- [ ] U8c 文本补充：SVG-in-OpenType 彩色字形（resvg）、竖排文本方向 — #110
+- [ ] U12b 原生操作系统子窗口（桌面，Window 的 embed_subwindows=false） — #111
+- [ ] U27b 视频解码：VideoStreamPlayer 的 Ogg Theora（Godot 内置格式），原生与 wasm；音轨解码为 PCM 供将来的音频模块使用 — #112
+- [ ] U27c 渲染器多视图：把任意相机渲染到纹理，供 SubViewport 显示 3D 场景 — #113
 
 ## D. 遗留缺口
 

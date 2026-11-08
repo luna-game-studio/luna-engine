@@ -81,6 +81,13 @@ Host functions (`LunaHostV1` table natively; imports module `luna_host_v1` on wa
 | `component_id(run, name_ptr, name_len, out_id)` | invoke / load | look a component up by name |
 | `set_result(run, json_ptr, json_len)` | invoke | the capability's JSON result |
 | `query(run, json_ptr, json_len, system: u32)` | invoke | run the query `{terms, with, without}` now and call `luna_module_run_chunk(system, ..)` per chunk, one after another. Each chunk gets its own `run` handle; its commands join the invoke's |
+| `register_channel(ctx, json_ptr, json_len, out_id)` | load | event channel `{record: <layout descriptor>, capacity, payload_bytes}`; the same record returns the existing id |
+| `channel_id(run, name_ptr, name_len, out_id)` | invoke / load | look a channel up by its record's name |
+| `events_send(run, channel, record_ptr, record_len, payload_ptr, payload_len)` | run_chunk / invoke | deferred; a parallel system's events land in chunk order |
+| `events_read(run, channel, since: u64, dst, cap, out_next: *mut u64) -> i32` | invoke | returns the packed size of the events from `since` on (from the oldest kept if older ones were dropped); copies them and writes the next sequence number only if they fit in `cap`. Each event: `seq: u64`, `record_len: u32`, `payload_len: u32`, record, payload, zeros to a multiple of 8 (`luna_abi::unpack_events`) |
+| `blob_id(run, name_ptr, name_len, out_id)` | invoke / load | register or find a blob name |
+| `blob_get(run, entity, blob, dst, cap) -> i32` | invoke | returns the blob's length and copies it if it fits in `cap`; `-3` if the entity holds none |
+| `blob_set(run, entity, blob, ptr, len)` | run_chunk / invoke | deferred |
 
 `ctx` and `run` handles are host addresses of the call's state. On wasm the host only accepts the handle of the call in progress, so a module cannot forge one.
 
