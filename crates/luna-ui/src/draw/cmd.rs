@@ -28,6 +28,7 @@ pub(crate) const SHADOW: u16 = 17;
 pub(crate) const NINE_PATCH: u16 = 18;
 pub(crate) const GRADIENT: u16 = 19;
 pub(crate) const GLYPH: u16 = 20;
+pub(crate) const STYLE_BOX: u16 = 21;
 
 /// Gradient shapes of [`DrawList::gradient`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -429,6 +430,12 @@ impl DrawList {
                 .into_iter()
                 .chain(data.into_iter().map(f)),
         )
+    }
+
+    /// `draw_style_box`: style box entity `style_box` over `rect`; nothing when it is none.
+    pub fn style_box(&mut self, style_box: Entity, rect: [f32; 4]) -> &mut Self {
+        let data = tex(Some(style_box)).into_iter().chain(rect.map(f));
+        self.push(STYLE_BOX, data)
     }
 }
 

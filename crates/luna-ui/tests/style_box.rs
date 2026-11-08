@@ -206,3 +206,207 @@ fn only_style_box_entities_are_style_boxes() {
     let e = w.spawn((luna_ui::UiRect::default(),));
     assert!(StyleBox::get(&w, e).is_none());
 }
+
+// ---- drawing (null backend) ----
+
+use luna_app::App;
+use luna_renderer::{
+    Backend, PrimKind, RenderUi, RendererConfig, RendererModule, Target, UiPrim, prim_flags,
+    unpack_color,
+};
+use luna_ui::draw::{DrawList, UiDrawStats, set_draw, spawn_texture};
+
+fn app() -> App {
+    let mut app = App::new();
+    let config = RendererConfig {
+        target: Target::Offscreen {
+            width: 64,
+            height: 64,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    };
+    app.add_module(RendererModule::new(config)).unwrap();
+    app.add_module(luna_ui::UiModule).unwrap();
+    luna_ui::set_screen_size(&mut app.world, [64.0; 2], 1.0);
+    app
+}
+
+/// A node drawing style box `b` over `rect`.
+fn drawer(app: &mut App, b: Entity, rect: [f32; 4]) -> Entity {
+    let root = luna_ui::screen_root(&mut app.world);
+    let e = luna_ui::spawn(&mut app.world, "control", root).unwrap();
+    let mut l = DrawList::new();
+    l.style_box(b, rect);
+    set_draw(&mut app.world, e, &l);
+    e
+}
+
+/// The drawn primitives, back to front.
+fn prims(app: &App) -> Vec<UiPrim> {
+    let ui = app.world.resource::<RenderUi>().unwrap();
+    ui.order.iter().map(|&i| ui.prims[i as usize]).collect()
+}
+
+fn kind(p: &UiPrim) -> u32 {
+    p.kind_flags & 0xff
+}
+
+fn painted(app: &App) -> u32 {
+    app.world.resource::<UiDrawStats>().unwrap().painted_nodes
+}
+
+#[test]
+fn a_shared_style_box_restyles_every_node_drawing_it() {
+    let mut app = app();
+    let b = app.world.spawn((UiStyleBoxFlat::default(),));
+    drawer(&mut app, b, [0.0, 0.0, 10.0, 10.0]);
+    drawer(&mut app, b, [20.0, 0.0, 10.0, 10.0]);
+    app.update();
+    assert_eq!(prims(&app).len(), 2);
+    app.update();
+    assert_eq!(painted(&app), 0);
+    app.world.get_mut::<UiStyleBoxFlat>(b).unwrap().bg_color = [1.0, 0.0, 0.0, 1.0];
+    app.update();
+    assert_eq!(painted(&app), 2);
+    for p in prims(&app) {
+        assert_eq!(unpack_color(p.c0), [1.0, 0.0, 0.0, 1.0]);
+    }
+    app.world.despawn(b);
+    app.update();
+    assert!(prims(&app).is_empty(), "a despawned box draws nothing");
+}
+
+#[test]
+fn an_empty_box_draws_nothing() {
+    let mut app = app();
+    let b = app.world.spawn((UiStyleBoxEmpty::default(),));
+    drawer(&mut app, b, [0.0, 0.0, 10.0, 10.0]);
+    app.update();
+    assert!(prims(&app).is_empty());
+}
+
+#[test]
+fn a_line_box_draws_a_bar_along_the_top_of_the_truncated_rect() {
+    let mut app = app();
+    let line = UiStyleBoxLine {
+        color: [0.0, 0.0, 1.0, 1.0],
+        thickness: 3,
+        grow_begin: 0.5,
+        grow_end: 0.25,
+        ..UiStyleBoxLine::default()
+    };
+    let b = app.world.spawn((line,));
+    drawer(&mut app, b, [2.7, 3.9, 10.5, 4.0]);
+    let v = app.world.spawn((UiStyleBoxLine {
+        vertical: true,
+        ..line
+    },));
+    drawer(&mut app, v, [2.7, 3.9, 10.5, 4.0]);
+    app.update();
+    let p = prims(&app);
+    assert_eq!(p.len(), 2);
+    assert_eq!(kind(&p[0]), PrimKind::Box as u32);
+    // (2, 3, 10, 4) as integers; the start - 0.5 and the length + 0.75 truncate again.
+    assert_eq!(p[0].rect, [1.0, 3.0, 10.0, 3.0]);
+    assert_eq!(p[1].rect, [2.0, 2.0, 3.0, 4.0]);
+    assert_eq!(unpack_color(p[0].c0), [0.0, 0.0, 1.0, 1.0]);
+}
+
+#[test]
+fn a_texture_box_draws_a_nine_patch_of_the_whole_texture_over_the_expanded_rect() {
+    let mut app = app();
+    let tex = spawn_texture(&mut app.world, 8, 6, vec![255; 8 * 6 * 4]);
+    let b = app.world.spawn((UiStyleBoxTexture {
+        texture: Some(tex),
+        texture_margins: [1.0, 2.0, 3.0, 2.0],
+        expand_margins: [1.0; 4],
+        axis_stretch: [AXIS_TILE, AXIS_TILE_FIT],
+        draw_center: false,
+        ..UiStyleBoxTexture::default()
+    },));
+    drawer(&mut app, b, [10.0, 10.0, 20.0, 20.0]);
+    app.update();
+    let p = prims(&app);
+    assert_eq!(p.len(), 1);
+    assert_eq!(kind(&p[0]), PrimKind::NinePatch as u32);
+    assert_eq!(p[0].rect, [9.0, 9.0, 22.0, 22.0]);
+    assert_eq!(p[0].p0, [0.0, 0.0, 8.0, 6.0]);
+    assert_eq!(unpack_color(p[0].c1), [1.0, 2.0, 3.0, 2.0]);
+    let modes = p[0].kind_flags >> prim_flags::NINE_H_SHIFT & 0xf;
+    assert_eq!(modes, 1 | 2 << 2);
+    assert_eq!(p[0].kind_flags & prim_flags::DRAW_CENTER, 0);
+    let none = app.world.spawn((UiStyleBoxTexture::default(),));
+    drawer(&mut app, none, [0.0; 4]);
+    app.update();
+    assert_eq!(prims(&app).len(), 1, "no texture, nothing drawn");
+}
+
+#[test]
+fn a_flat_box_clamps_its_radii_to_fit_and_draws_its_shadow_first() {
+    let mut app = app();
+    let b = app.world.spawn((UiStyleBoxFlat {
+        corner_radii: [40; 4],
+        border_widths: [2; 4],
+        shadow_size: 4,
+        shadow_offset: [1.0, 2.0],
+        corner_detail: 50,
+        ..UiStyleBoxFlat::default()
+    },));
+    drawer(&mut app, b, [10.0, 10.0, 30.0, 20.0]);
+    app.update();
+    let p = prims(&app);
+    assert_eq!(p.len(), 2);
+    assert!(p.iter().all(|p| kind(p) == PrimKind::StyleBox as u32));
+    let (shadow, body) = (p[0], p[1]);
+    assert_ne!(shadow.kind_flags & prim_flags::STYLE_SHADOW, 0);
+    assert_eq!(shadow.rect, [11.0, 12.0, 30.0, 20.0]);
+    assert_eq!(f32::from_bits(shadow.extra), 4.0);
+    // 40 + 40 on a 20-high side scale to 10 each.
+    assert_eq!(
+        (body.rect, body.p0, body.p1),
+        ([10.0, 10.0, 30.0, 20.0], [10.0; 4], [2.0; 4])
+    );
+    assert_eq!(
+        body.kind_flags >> prim_flags::DETAIL_SHIFT,
+        20,
+        "detail clamped to 20"
+    );
+    assert_ne!(body.kind_flags & prim_flags::AA, 0);
+    assert_eq!(f32::from_bits(body.extra), 1.0);
+}
+
+#[test]
+fn a_flat_box_draws_nothing_without_border_centre_or_shadow_or_area() {
+    let mut app = app();
+    let none = app.world.spawn((UiStyleBoxFlat {
+        draw_center: false,
+        ..UiStyleBoxFlat::default()
+    },));
+    drawer(&mut app, none, [0.0, 0.0, 10.0, 10.0]);
+    let flat = app.world.spawn((UiStyleBoxFlat::default(),));
+    drawer(&mut app, flat, [0.0, 0.0, 10.0, 0.0]);
+    app.update();
+    assert!(prims(&app).is_empty());
+}
+
+#[test]
+fn a_sharp_unskewed_flat_box_is_not_anti_aliased_and_a_skewed_one_is_sheared() {
+    let mut app = app();
+    let sharp = app.world.spawn((UiStyleBoxFlat::default(),));
+    drawer(&mut app, sharp, [0.0, 0.0, 10.0, 10.0]);
+    let skewed = app.world.spawn((UiStyleBoxFlat {
+        skew: [0.5, 0.0],
+        ..UiStyleBoxFlat::default()
+    },));
+    drawer(&mut app, skewed, [0.0, 0.0, 10.0, 20.0]);
+    app.update();
+    let p = prims(&app);
+    assert_eq!(p[0].kind_flags & prim_flags::AA, 0);
+    assert_ne!(p[1].kind_flags & prim_flags::AA, 0);
+    let ui = app.world.resource::<RenderUi>().unwrap();
+    let x = ui.xforms[p[1].xform as usize];
+    // x' = x - 0.5 (y - 10): the shear about the box's centre.
+    assert_eq!(x.axes, [1.0, 0.0, -0.5, 1.0]);
+    assert_eq!(x.origin, [5.0, 0.0]);
+}
