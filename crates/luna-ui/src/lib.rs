@@ -64,12 +64,12 @@ pub fn init(world: &mut World) {
     if world.resource::<UiNames>().is_none() {
         world.insert_resource(UiNames::default());
     }
+    if screen_root(world).is_none() {
+        kinds::spawn_root(world, ROOT_SCREEN, [0.0; 2]);
+    }
     if settings_entity(world).is_none() {
         let locale = names(world).intern("en");
         world.spawn((UiSettings::new(locale),));
-    }
-    if screen_root(world).is_none() {
-        kinds::spawn_root(world, ROOT_SCREEN, [0.0; 2]);
     }
 }
 

@@ -63,7 +63,7 @@ impl PreOrder {
 }
 
 /// Roots: nodes with `UiRoot` and no parent.
-fn roots(world: &mut World) -> Vec<Entity> {
+pub(crate) fn roots(world: &mut World) -> Vec<Entity> {
     let roots = all::<UiRoot>(world);
     let roots = roots.into_iter().map(|(e, _)| e);
     roots
