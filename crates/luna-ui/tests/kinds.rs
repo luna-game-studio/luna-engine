@@ -130,3 +130,19 @@ fn spawning_an_unknown_kind_names_the_known_ones() {
     assert!(err.contains("unknown UI kind `nope`"), "{err}");
     assert!(err.contains("label"), "{err}");
 }
+
+#[test]
+fn a_node_given_a_box_later_resolves_the_box_theme_items() {
+    let mut ui = UiTestApp::new();
+    let c = ui.spawn("control", ui.root);
+    ui.step();
+    let blob = ui.world().register_blob(style::RESOLVED_BLOB);
+    assert_eq!(ui.world().blob(c, blob), None);
+    ui.world().insert(c, (UiBox::default(),));
+    ui.step();
+    assert_eq!(
+        ui.world().blob(c, blob).map(<[u8]>::len),
+        Some(16),
+        "`separation`"
+    );
+}

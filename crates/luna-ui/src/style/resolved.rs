@@ -56,7 +56,10 @@ impl Styles {
         }
         let mut logs = vec![
             track::<UiStyle>(world, Scope::Subtree),
-            track::<UiKind>(world, Scope::Node),
+            // The components whose systems read theme items decide which items a node holds.
+            track::<UiBox>(world, Scope::Node),
+            track::<text::UiLabel>(world, Scope::Node),
+            track::<UiPanelBox>(world, Scope::Node),
             track::<UiNode>(world, Scope::Subtree),
             track::<Hierarchy>(world, Scope::Moved),
             track::<UiTheme>(world, Scope::Theme),
