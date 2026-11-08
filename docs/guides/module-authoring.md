@@ -66,11 +66,12 @@ mod module {
 
     impl Module for SpinModule {
         fn manifest(&self) -> ModuleManifest {
-            ModuleManifest::new("game.spin", "0.1.0")
+            let m = ModuleManifest::new("game.spin", "0.1.0")
                 .requires("luna.scene", "^1")
                 .provides_label(LABEL_SPIN)
-                .contract_components(&["Spin"])
-                .grant_world_write("luna.scene")          // Transform is an input of luna.scene
+                .contract_components(&["Spin"]);           // load may register nothing else
+            let grants = Grants { world_write: vec!["luna.scene".into()], ..Grants::default() };
+            ModuleManifest { grants, ..m }                 // Transform is an input of luna.scene
         }
 
         fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -205,17 +206,17 @@ A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one on
 
 | Event | What happens | What you write |
 |---|---|---|
-| load | host creates your singleton entity, links the code | register the contract, systems, capabilities, APIs; rebuild the cache from the World; read your state blob if present |
-| unload | systems, capabilities and APIs removed; dependents suspended first | optionally write a state blob to your singleton; drop the cache |
+| load | host links the code | register the contract, systems, capabilities, APIs; rebuild the cache from the World; read your state blob if present (`luna_app::state_blob(world, name, blob)`; `ctx.singleton()` is your singleton entity) |
+| unload | dependents suspended first; systems, capabilities and APIs removed | optionally write a state blob to your singleton (`luna_app::set_state_blob(world, name, blob, bytes)`); drop the cache |
 | reload | dependents unloaded, you reload, owned layouts migrate by field name, dependents reloaded | nothing extra if `load` rebuilds from the World |
-| fault | panic, trap, error status, limit or access violation: you are unloaded, dependents suspended | — |
+| fault | panic, trap, error status, limit or access violation: your remaining systems that frame are skipped, you are unloaded after it, dependents suspended | — |
 
 Requests to enable, disable or reload modules are applied after the frame, at the invoke boundary.
 
 ## 10. Testing a module
 
 - Test through a headless App: spawn entities, `app.update()` (one fixed step per update when no platform writes `Time`), read components and channels.
-- `luna_app::testing::check_module(|| make_app(), "game.spin")`: manifest, contract, systems and access (R11-14).
+- `luna_app::testing::check_module(|| make_app(), "game.spin")`: name and semver version, contract against what `load` registered, system labels listed in `provides.labels`, at most two exclusive systems.
 - `check_capabilities(|| make_app(), "game.spin")`: ids, schemas and every example run against a fresh App.
 - Run tests in debug: the access guard faults a system that touches undeclared data.
 - Reload: `reload_keeps_system_order`-style tests that disable and enable your module and compare `schedule.list`.

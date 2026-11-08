@@ -672,7 +672,7 @@ fn game_write(app: &mut App, f: impl FnOnce(&mut luna_ecs::World) + Send + Sync 
 
 impl luna_app::Module for WritingGame {
     fn manifest(&self) -> luna_app::ModuleManifest {
-        luna_app::ModuleManifest::new("game.write", "0.1.0", &[])
+        luna_app::ModuleManifest::new("game.write", "0.1.0")
     }
 
     fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {

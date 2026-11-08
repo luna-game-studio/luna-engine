@@ -77,7 +77,7 @@ struct Ticker;
 
 impl Module for Ticker {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("ticker", "0.1.0", &[])
+        ModuleManifest::new("ticker", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.world().insert_resource(Ticks(0));

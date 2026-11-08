@@ -33,23 +33,28 @@ fn state_name(s: ModuleState) -> &'static str {
         ModuleState::Enabled => "enabled",
         ModuleState::Disabled => "disabled",
         ModuleState::Faulted => "faulted",
+        ModuleState::Suspended => "suspended",
+        ModuleState::Core => "core",
     }
 }
 
+/// Each module's manifest with its plugin, state and registrations; the core has no manifest.
 fn module_list(app: &mut App, _: Value) -> Result<Value, CapError> {
     let modules: Vec<Value> = app
         .modules()
         .into_iter()
         .map(|m| {
-            json!({
-                "name": m.manifest.name,
-                "version": m.manifest.version,
-                "dependencies": m.manifest.dependencies,
-                "plugin": m.plugin,
-                "state": state_name(m.state),
-                "systems": m.systems,
-                "capabilities": m.capabilities,
-            })
+            let mut v = if m.state == ModuleState::Core {
+                json!({ "name": m.manifest.name, "version": m.manifest.version })
+            } else {
+                let mut v = serde_json::to_value(&m.manifest).expect("manifests serialize");
+                v["plugin"] = json!(m.plugin);
+                v
+            };
+            v["state"] = json!(state_name(m.state));
+            v["systems"] = json!(m.systems);
+            v["capabilities"] = json!(m.capabilities);
+            v
         })
         .collect();
     Ok(json!({ "modules": modules }))
@@ -416,22 +421,25 @@ fn name_schema() -> Value {
 fn state_schema() -> Value {
     json!({
         "type": "object",
-        "properties": { "name": { "type": "string" }, "state": { "enum": ["enabled", "disabled"] } },
+        "properties": { "name": { "type": "string" }, "state": { "enum": ["enabled", "disabled", "faulted", "suspended"] } },
     })
 }
 
 impl Module for CoreModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(CORE, env!("CARGO_PKG_VERSION"), &[])
+        ModuleManifest::new(CORE, env!("CARGO_PKG_VERSION"))
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.capability(
             CapabilityDesc {
                 title: "List modules".into(),
-                summary: "Lists every registered module with its version, dependencies, plugin, state and what it owns.".into(),
-                description: "Modules are listed in dependency order. `systems` and `capabilities` are what the module \
-                              registered when it was last enabled; a disabled module owns none."
+                summary: "Lists every registered module with its manifest, plugin, state and what it owns.".into(),
+                description: "Modules are listed in dependency order with their manifest (version, build, determinism, \
+                              requires, provides, uses, contract, grants, docs). `state` is enabled, disabled, faulted, \
+                              suspended (a module it depends on is disabled or faulted) or, for `luna.core`, core: the \
+                              ECS, schedule and module host, which has no manifest. `systems` and `capabilities` are \
+                              what the module registered when it was last enabled; an unloaded module owns none."
                     .into(),
                 keywords: strings(&["module", "plugin", "list", "status", "dependencies"]),
                 output_schema: Some(json!({ "type": "object", "properties": { "modules": { "type": "array" } } })),
@@ -445,7 +453,7 @@ impl Module for CoreModule {
             CapabilityDesc {
                 title: "Disable module".into(),
                 summary: "Disables a module: removes its systems and capabilities, keeps its World data.".into(),
-                description: "Fails if an enabled module depends on it; disable the dependents first. \
+                description: "Enabled modules that depend on it are suspended until it is enabled again. \
                               `luna.core` cannot be disabled. Disabling a disabled module does nothing."
                     .into(),
                 keywords: strings(&["module", "disable", "unload", "turn off"]),
@@ -461,7 +469,9 @@ impl Module for CoreModule {
             CapabilityDesc {
                 title: "Enable module".into(),
                 summary: "Enables a disabled module, registering its systems and capabilities again.".into(),
-                description: "Fails if one of its dependencies is not enabled. Enabling an enabled module does nothing.".into(),
+                description: "Fails if one of its dependencies is not enabled. Modules suspended for want of it are \
+                              enabled again too. Enabling an enabled module does nothing."
+                    .into(),
                 keywords: strings(&["module", "enable", "load", "turn on"]),
                 input_schema: name_schema(),
                 output_schema: Some(state_schema()),

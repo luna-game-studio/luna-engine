@@ -101,7 +101,7 @@ struct CModule {
 
 impl Module for CModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(self.name.clone(), "0.0.0", &[])
+        ModuleManifest::new(self.name.clone(), "0.0.0")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

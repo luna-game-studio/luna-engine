@@ -11,8 +11,8 @@ use luna::luna_renderer::{
     RenderDynamicMeshes, RendererConfig, RendererModule, Transform, checker,
 };
 use luna::{
-    AgentLink, App, Entity, Input, KeyCode, MouseButton, PlatformModule, QueryState, Stage,
-    SystemDesc, Time, World,
+    AgentLink, App, Entity, Input, KeyCode, Module, ModuleContext, ModuleError, ModuleManifest,
+    MouseButton, PlatformModule, QueryState, Stage, SystemDesc, Time, World,
 };
 use luna_physics_module::character::Character;
 use luna_physics_module::hair::PhysicsHairModule;
@@ -55,40 +55,55 @@ pub fn app(renderer: RendererConfig) -> App {
     app.add_module(PhysicsModule).expect("physics module");
     app.add_module(PhysicsHairModule)
         .expect("physics hair module");
-    spawn_scene(&mut app.world);
-    app.world.insert_resource(Extras::default());
-    app.world.insert_resource(DragCursor(None));
-    let camera = SystemDesc {
-        exclusive: true,
-        ..SystemDesc::new("luna_demo.fly_camera", Stage::Update)
-    };
-    app.schedule
-        .add(&mut app.world, camera, fly_camera)
-        .expect("the demo systems have no order constraints");
-    let mut bare = (
-        app.world
-            .query::<(Entity, &RigidBody)>()
-            .without::<MeshInstance>(),
-        app.world
-            .query::<(Entity, &RagdollPart)>()
-            .without::<MeshInstance>(),
-        app.world
-            .query::<(Entity, &Character)>()
-            .without::<MeshInstance>(),
-    );
-    app.schedule
-        .add_system(Stage::Update, "luna_demo.draw_bodies", move |w| {
-            draw_bodies(w, &mut bare)
-        });
-    let mut drawn = (
-        app.world.query::<(Entity, &SoftBody)>(),
-        app.world.query::<(Entity, &Vehicle)>(),
-    );
-    app.schedule
-        .add_system(Stage::PostUpdate, "luna_demo.draw_extras", move |w| {
-            draw_extras(w, &mut drawn)
-        });
+    app.add_module(SceneModule).expect("demo scene module");
     app
+}
+
+/// `demo.scene`: spawns the scene on its first load, flies the camera, and draws physics
+/// objects that come without a mesh of their own.
+pub struct SceneModule;
+
+impl Module for SceneModule {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("demo.scene", env!("CARGO_PKG_VERSION"))
+            .requires("luna.renderer", "*")
+            .requires("luna.physics", "*")
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let world = ctx.world();
+        if world.resource::<BodyMeshes>().is_none() {
+            spawn_scene(world);
+            world.insert_resource(Extras::default());
+            world.insert_resource(DragCursor(None));
+        }
+        let mut bare = (
+            world
+                .query::<(Entity, &RigidBody)>()
+                .without::<MeshInstance>(),
+            world
+                .query::<(Entity, &RagdollPart)>()
+                .without::<MeshInstance>(),
+            world
+                .query::<(Entity, &Character)>()
+                .without::<MeshInstance>(),
+        );
+        let mut drawn = (
+            world.query::<(Entity, &SoftBody)>(),
+            world.query::<(Entity, &Vehicle)>(),
+        );
+        let camera = SystemDesc {
+            exclusive: true,
+            ..SystemDesc::new("demo.scene.fly_camera", Stage::Update)
+        };
+        ctx.system(camera, fly_camera)?;
+        // After physics writes this frame's poses and soft-body vertices.
+        ctx.add_system(Stage::PostUpdate, "demo.scene.draw", move |w| {
+            draw_bodies(w, &mut bare);
+            draw_extras(w, &mut drawn);
+        });
+        Ok(())
+    }
 }
 
 /// Opens the window and runs the demo with the agent link. Natively it blocks until the window

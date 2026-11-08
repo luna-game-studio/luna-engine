@@ -415,7 +415,7 @@ fn purpose_names() -> Vec<Value> {
 
 impl Module for PlatformModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("luna.platform", env!("CARGO_PKG_VERSION"), &[])
+        ModuleManifest::new("luna.platform", env!("CARGO_PKG_VERSION"))
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

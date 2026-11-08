@@ -28,7 +28,7 @@ fn strings(v: &[&str]) -> Vec<String> {
 
 impl Module for Logger {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(self.name, "0.1.0", &[])
+        ModuleManifest::new(self.name, "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         for &(name, before, labels) in &self.systems {
@@ -126,7 +126,7 @@ struct Sneaky;
 
 impl Module for Sneaky {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("game.sneaky", "0.1.0", &[])
+        ModuleManifest::new("game.sneaky", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let desc = SystemDesc::new("game.sneaky.heal", Stage::Update);
