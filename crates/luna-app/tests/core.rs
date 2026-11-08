@@ -141,14 +141,16 @@ fn ecs_components_lists_registered_component_descriptors() {
     let got = app.invoke("ecs.components", json!({})).unwrap();
     assert_eq!(got["components"][0]["name"], "luna-ecs::Hierarchy");
     assert_eq!(got["components"][0]["flags"], json!(["managed"]));
+    assert_eq!(got["components"][1]["name"], "luna-ecs::Prefab");
+    assert_eq!(got["components"][2]["name"], "luna-ecs::Disabled");
     assert_eq!(
-        got["components"][1],
+        got["components"][3],
         json!({ "name": "luna-app::Position", "size": 8, "align": 4, "fields": [
             { "name": "x", "offset": 0, "kind": "f32", "count": 1 },
             { "name": "y", "offset": 4, "kind": "f32", "count": 1 },
         ]})
     );
-    assert_eq!(got["components"].as_array().unwrap().len(), 2);
+    assert_eq!(got["components"].as_array().unwrap().len(), 4);
 }
 
 #[test]
@@ -503,10 +505,10 @@ fn ecs_components_shows_defaults_and_flags() {
     app.world.register::<Rect>();
     let got = app.invoke("ecs.components", json!({})).unwrap();
     assert_eq!(
-        got["components"][1]["default"],
+        got["components"][3]["default"],
         json!({ "kg": 1.0, "fixed": true })
     );
-    assert_eq!(got["components"][2]["flags"], json!(["output"]));
+    assert_eq!(got["components"][4]["flags"], json!(["output"]));
 }
 
 #[test]
