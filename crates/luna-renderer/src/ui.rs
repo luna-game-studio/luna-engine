@@ -206,8 +206,8 @@ impl UiBlend {
     }
 }
 
-/// One `Draw`: order list entries `first..first + count` with one blend mode and up to
-/// [`UI_BATCH_TEXTURES`] textures.
+/// One `Draw`: order list entries `first..first + count` with one blend mode, one material and
+/// up to [`UI_BATCH_TEXTURES`] textures.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiBatch {
     pub first: u32,
@@ -219,6 +219,8 @@ pub struct UiBatch {
     pub textures: [u32; UI_BATCH_TEXTURES],
     /// Physical pixels per logical unit of the batch's root.
     pub scale: f32,
+    /// The custom material (a key of [`RenderUi::materials`]); `None` is the default one.
+    pub material: Option<u64>,
 }
 
 /// An RGBA8 image (sRGB-encoded, straight alpha), rows top to bottom.
@@ -259,9 +261,15 @@ pub struct RenderUi {
     pub order: Vec<u32>,
     pub batches: Vec<UiBatch>,
     pub textures: BTreeMap<u32, UiImage>,
+    /// Custom materials by id: the body of `fn ui_material(f: UiFragment) -> vec4f`, the WGSL
+    /// function that turns a fragment's colour into the colour drawn.
+    pub materials: BTreeMap<u64, String>,
     pub changes: UiChanges,
     /// Written by the renderer.
     pub stats: UiUploadStats,
+    /// Written by the renderer: the materials that do not compile, and why. Their batches draw
+    /// with the default material.
+    pub material_errors: BTreeMap<u64, String>,
 }
 
 /// RGBA as four halves (IEEE binary16, rounded to nearest even), two per word.

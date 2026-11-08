@@ -369,3 +369,40 @@ fn a_moved_label_keeps_its_primitives_and_a_despawned_one_is_not_drawn() {
     assert_eq!(stats(&app).primitives, 0);
     assert_eq!(stats(&app).painted_nodes, 1, "its primitives are freed");
 }
+
+/// A material entity whose fragment function is `body`.
+fn material(app: &mut App, body: &str) -> Entity {
+    let m = app.world.spawn((UiMaterial::default(),));
+    assert!(set_wgsl(&mut app.world, m, body));
+    m
+}
+
+fn material_error(app: &App, m: Entity) -> Option<String> {
+    let id = app.world.blob_id(WGSL_ERROR_BLOB)?;
+    let bytes = app.world.blob(m, id)?;
+    Some(String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+const RED: &str = "return vec4f(f.color.a, 0.0, 0.0, f.color.a);";
+
+#[test]
+fn batches_split_only_around_custom_material_changes() {
+    let mut app = app();
+    let red = material(&mut app, RED);
+    for m in [None, None, Some(red), Some(red), None] {
+        let e = node(&mut app, None, &rect([1.0; 4]));
+        app.world.get_mut::<UiCanvas>(e).unwrap().material = m;
+    }
+    app.update();
+    let batches: Vec<(Option<u64>, u32)> = ui(&app)
+        .batches
+        .iter()
+        .map(|b| (b.material, b.count))
+        .collect();
+    let red_id = Some(red.to_bits());
+    assert_eq!(batches, [(None, 2), (red_id, 2), (None, 1)]);
+    assert_eq!(
+        ui(&app).materials.get(&red.to_bits()).map(String::as_str),
+        Some(RED)
+    );
+}

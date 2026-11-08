@@ -11,7 +11,7 @@ mod glyphs;
 pub(crate) mod paint;
 mod tess;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, World, component};
@@ -26,6 +26,15 @@ use crate::*;
 
 /// The blob name of a texture's pixels: RGBA8, sRGB-encoded, straight alpha, rows top to bottom.
 pub const PIXELS_BLOB: &str = "luna-ui::pixels";
+/// The blob of a material's custom fragment function: the UTF-8 WGSL body of
+/// `fn ui_material(f: UiFragment) -> vec4f`. `f.color` is what the default material draws
+/// (premultiplied, modulated, not yet clipped); `f.uv` runs 0..1 across the primitive's rect;
+/// `f.local`, `f.root` and `f.pixel` are the position in the primitive's space, in root units
+/// and in target pixels. The result is premultiplied.
+pub const WGSL_BLOB: &str = "luna-ui::wgsl";
+/// The blob the renderer's compile error of a material's `wgsl` is written to (UTF-8); empty
+/// once it compiles. Nodes using a material that does not compile draw with the default one.
+pub const WGSL_ERROR_BLOB: &str = "luna-ui::wgsl_error";
 
 component! {
     /// A texture resource entity; its pixels are the `pixels` blob (`width * height * 4`
@@ -35,7 +44,7 @@ component! {
 
 component! {
     /// A material resource entity, referenced by `UiCanvas::material`: how the node's drawing
-    /// blends (`BLEND_*`).
+    /// blends (`BLEND_*`). Its `wgsl` blob, when it has one, is a custom fragment function.
     #[derive(Default)]
     pub struct UiMaterial { pub blend: u8 }
 }
@@ -76,6 +85,13 @@ pub fn set_draw(world: &mut World, e: Entity, list: &DrawList) -> bool {
     world.set_blob(e, id, list.to_bytes())
 }
 
+/// Sets material `e`'s custom fragment function (see [`WGSL_BLOB`]); returns false when `e`
+/// does not exist.
+pub fn set_wgsl(world: &mut World, e: Entity, body: &str) -> bool {
+    let id = world.register_blob(WGSL_BLOB);
+    world.set_blob(e, id, body.as_bytes())
+}
+
 /// Spawns a texture entity holding `rgba` (`width * height * 4` bytes).
 pub fn spawn_texture(world: &mut World, width: u32, height: u32, rgba: Vec<u8>) -> Entity {
     let id = world.register_blob(PIXELS_BLOB);
@@ -89,6 +105,8 @@ pub(crate) fn register(world: &mut World) {
     world.register::<UiMaterial>();
     world.register_blob(DRAW_BLOB);
     world.register_blob(PIXELS_BLOB);
+    world.register_blob(WGSL_BLOB);
+    world.register_blob(WGSL_ERROR_BLOB);
 }
 
 /// A node's runs in the primitive pool and the transform entries.
@@ -127,6 +145,10 @@ impl Free {
 pub(crate) struct Draw {
     draw: BlobId,
     pixels: BlobId,
+    wgsl: BlobId,
+    wgsl_error: BlobId,
+    /// Materials given a compile error.
+    failed: BTreeSet<Entity>,
     draw_log: ChangeCursor,
     pixels_log: ChangeCursor,
     texture_log: ChangeCursor,
@@ -164,9 +186,16 @@ impl Draw {
             world.register_blob(DRAW_BLOB),
             world.register_blob(PIXELS_BLOB),
         );
+        let (wgsl, wgsl_error) = (
+            world.register_blob(WGSL_BLOB),
+            world.register_blob(WGSL_ERROR_BLOB),
+        );
         Draw {
             draw,
             pixels,
+            wgsl,
+            wgsl_error,
+            failed: BTreeSet::new(),
             draw_log: world.track_blob_changes(draw),
             pixels_log: world.track_blob_changes(pixels),
             texture_log: changed::<UiTexture>(world),
@@ -186,6 +215,7 @@ impl Draw {
                 changed::<UiRect>(world),
                 changed::<UiMaterial>(world),
                 changed::<UiSettings>(world),
+                world.track_blob_changes(wgsl),
             ],
             runs: HashMap::new(),
             free_prims: Free::default(),
@@ -233,6 +263,7 @@ impl Draw {
             return;
         }
         let mut ui = world.remove_resource::<RenderUi>().unwrap_or_default();
+        self.report(world, &ui);
         let mut missed = false;
         let mut read = |world: &World, c: &mut ChangeCursor| match world.read_changes(c) {
             Some(v) => v.to_vec(),
@@ -335,6 +366,30 @@ impl Draw {
         self.ready = true;
     }
 
+    /// Copies the renderer's compile errors onto the material entities.
+    fn report(&mut self, world: &mut World, ui: &RenderUi) {
+        for (&bits, error) in &ui.material_errors {
+            let Some(m) = Entity::from_bits(bits) else {
+                continue;
+            };
+            if world.blob(m, self.wgsl_error) != Some(error.as_bytes()) {
+                log::warn!(
+                    "UI material {bits} does not compile; its nodes draw with the default material: {error}"
+                );
+                world.set_blob(m, self.wgsl_error, error.as_bytes());
+                self.failed.insert(m);
+            }
+        }
+        let id = self.wgsl_error;
+        self.failed.retain(|m| {
+            let failed = ui.material_errors.contains_key(&m.to_bits());
+            if !failed {
+                world.set_blob(*m, id, Vec::new());
+            }
+            failed
+        });
+    }
+
     fn reset(&mut self, ui: &mut RenderUi) {
         self.runs.clear();
         self.free_prims = Free::default();
@@ -342,9 +397,9 @@ impl Draw {
         self.textures = atlas::Textures::default();
         self.glyphs = glyphs::Glyphs::new();
         self.users.clear();
-        let stats = ui.stats;
         *ui = RenderUi {
-            stats,
+            stats: ui.stats,
+            material_errors: std::mem::take(&mut ui.material_errors),
             ..RenderUi::default()
         };
     }
@@ -457,6 +512,8 @@ impl Draw {
             world,
             runs: &self.runs,
             ui,
+            wgsl: self.wgsl,
+            materials: BTreeMap::new(),
             clips: vec![UiClip::default()],
             aabbs: vec![None],
             dirty: vec![],
@@ -480,7 +537,10 @@ impl Draw {
             self.drawn += w.items.len() as u32;
             batch(&w.items, w.runs, w.ui, scale, &mut order, &mut batches);
         }
-        let (clips, dirty) = (w.clips, w.dirty);
+        let (clips, dirty, materials) = (w.clips, w.dirty, w.materials);
+        if ui.materials != materials {
+            ui.materials = materials;
+        }
         if ui.clips != clips {
             ui.clips = clips;
             ui.changes.clips = true;
@@ -549,13 +609,16 @@ struct Walk<'a> {
     world: &'a World,
     runs: &'a HashMap<Entity, Run>,
     ui: &'a mut RenderUi,
+    wgsl: BlobId,
+    /// The custom materials the drawn nodes use.
+    materials: BTreeMap<u64, String>,
     clips: Vec<UiClip>,
     /// Root-space bounds of the axis-aligned clip entries.
     aabbs: Vec<Option<[f32; 4]>>,
     /// Transform entries written with new values.
     dirty: Vec<u32>,
-    /// (z, node, blend) in draw order within each z.
-    items: Vec<(i32, Entity, UiBlend)>,
+    /// (z, node, blend, custom material) in draw order within each z.
+    items: Vec<(i32, Entity, UiBlend, Option<u64>)>,
     snap: bool,
     scale: f32,
 }
@@ -604,6 +667,12 @@ impl Walk<'_> {
                 BLEND_DISABLED => UiBlend::Disabled,
                 _ => UiBlend::Mix,
             });
+        let custom = canvas.material.and_then(|m| {
+            let body = world.blob(m, self.wgsl)?;
+            let body = String::from_utf8_lossy(body).into_owned();
+            self.materials.insert(m.to_bits(), body);
+            Some(m.to_bits())
+        });
         let drawn = self.runs.get(&e).is_some_and(|r| r.count > 0);
         if drawn {
             self.entries(e, g, here, blend);
@@ -618,7 +687,8 @@ impl Walk<'_> {
             self.visit(c, here);
         }
         if drawn {
-            self.items.push((g.z.clamp(-Z_RANGE, Z_RANGE), e, blend));
+            self.items
+                .push((g.z.clamp(-Z_RANGE, Z_RANGE), e, blend, custom));
         }
         for &c in children.iter().filter(|c| !behind(c)) {
             self.visit(c, here);
@@ -715,10 +785,10 @@ impl Walk<'_> {
     }
 }
 
-/// Appends a root's order entries and batches: a batch breaks on a blend mode change, an LCD
-/// text colour change, or a texture that does not fit its texture group.
+/// Appends a root's order entries and batches: a batch breaks on a blend mode change, a custom
+/// material change, an LCD text colour change, or a texture that does not fit its texture group.
 fn batch(
-    items: &[(i32, Entity, UiBlend)],
+    items: &[(i32, Entity, UiBlend, Option<u64>)],
     runs: &HashMap<Entity, Run>,
     ui: &RenderUi,
     scale: f32,
@@ -726,16 +796,17 @@ fn batch(
     batches: &mut Vec<UiBatch>,
 ) {
     let start = batches.len();
-    for &(_, e, node_blend) in items {
+    for &(_, e, node_blend, node_material) in items {
         let run = &runs[&e];
         for i in run.prims..run.prims + run.count {
             let p = &ui.prims[i as usize];
-            let (blend, constant) = if p.kind_flags & 0xff == PrimKind::GlyphLcd as u32 {
+            // Subpixel glyphs draw with their own blend and no custom material.
+            let (blend, constant, material) = if p.kind_flags & 0xff == PrimKind::GlyphLcd as u32 {
                 let c = unpack_color(p.c0);
                 let m = ui.xforms[p.xform as usize].modulate;
-                (UiBlend::Lcd, std::array::from_fn(|k| c[k] * m[k]))
+                (UiBlend::Lcd, std::array::from_fn(|k| c[k] * m[k]), None)
             } else {
-                (node_blend, [0.0; 4])
+                (node_blend, [0.0; 4], node_material)
             };
             let fits = |b: &UiBatch| {
                 p.texture == UI_NO_TEXTURE
@@ -744,7 +815,9 @@ fn batch(
             };
             let current = batches[start..]
                 .last()
-                .filter(|b| b.blend == blend && b.constant == constant && fits(b));
+                .filter(|b| {
+                    b.blend == blend && b.constant == constant && b.material == material && fits(b)
+                });
             if current.is_none() {
                 batches.push(UiBatch {
                     first: order.len() as u32,
@@ -753,6 +826,7 @@ fn batch(
                     constant,
                     textures: [UI_NO_TEXTURE; UI_BATCH_TEXTURES],
                     scale,
+                    material,
                 });
             }
             let b = batches.last_mut().unwrap();
