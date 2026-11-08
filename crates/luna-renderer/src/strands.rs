@@ -5,7 +5,7 @@
 //! [`RenderStrands`] is a World resource. Its draws stay until their owner changes or removes
 //! them. Without draws the frame has no strand pass.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use glam::Mat4;
 use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
@@ -142,9 +142,9 @@ impl StrandFrame {
         // Compute shaders write the strand buffers between frames and leave them there.
         let written = ResourceState::ShaderReadWrite(ShaderStages::COMPUTE);
         let items = self.items.import(g, "strand_items");
-        let mut imported: BTreeMap<u64, BufferId> = BTreeMap::new();
+        let mut imported: HashMap<BufferHandle, BufferId> = HashMap::new();
         let mut import = |g: &mut RenderGraph<'static>, name: &str, handle: BufferHandle, size| {
-            *imported.entry(handle.0).or_insert_with(|| {
+            *imported.entry(handle).or_insert_with(|| {
                 let desc = BufferDesc {
                     size,
                     usage: BufferUsage::STORAGE,

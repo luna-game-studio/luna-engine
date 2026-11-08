@@ -54,6 +54,11 @@ fn buffer_round_trip() {
 }
 
 #[test]
+fn host_writes_land_intact_while_earlier_submits_run() {
+    on_gpu(conformance::host_writes_land_intact_while_earlier_submits_run);
+}
+
+#[test]
 fn compute_writes_storage_buffer() {
     on_gpu(conformance::compute_writes_storage_buffer);
 }
@@ -270,6 +275,26 @@ fn host_transfers_check_usage_and_bounds() {
             device.write_buffer(b, 0, &[0; 4]),
             Err(RhiError::InvalidHandle("buffer"))
         );
+    });
+}
+
+#[test]
+fn a_handle_from_a_dropped_device_is_rejected_by_a_new_one() {
+    let desc = BufferDesc {
+        size: 16,
+        usage: BufferUsage::COPY_DST,
+    };
+    let mut old = None;
+    on_gpu(|device| old = Some(device.create_buffer(&desc).unwrap()));
+    on_gpu(|device| {
+        let new = device.create_buffer(&desc).unwrap();
+        let old = old.expect("the first device made a buffer");
+        assert_ne!(old, new);
+        assert_eq!(
+            device.write_buffer(old, 0, &[0; 4]),
+            Err(RhiError::InvalidHandle("buffer"))
+        );
+        device.write_buffer(new, 0, &[0; 4]).unwrap();
     });
 }
 
