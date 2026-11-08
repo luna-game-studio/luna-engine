@@ -35,7 +35,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{ChangeCursor, ComponentId, Entity, QueryState, Stage, SystemDesc, World, component};
+use luna_ecs::{
+    ChangeCursor, ComponentId, Entity, QueryState, Stage, SystemDesc, World, component,
+};
 use luna_physics::body::{
     Activation, AllowedDofs, Body, BodyCreationSettings, BodyId, MotionQuality,
     OverrideMassProperties,
