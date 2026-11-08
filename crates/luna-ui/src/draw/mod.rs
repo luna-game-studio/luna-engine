@@ -150,7 +150,10 @@ fn changed<C: Component>(world: &mut World) -> ChangeCursor {
 impl Draw {
     pub fn new(world: &mut World) -> Self {
         register(world);
-        let (draw, pixels) = (world.register_blob(DRAW_BLOB), world.register_blob(PIXELS_BLOB));
+        let (draw, pixels) = (
+            world.register_blob(DRAW_BLOB),
+            world.register_blob(PIXELS_BLOB),
+        );
         Draw {
             draw,
             pixels,
@@ -192,7 +195,8 @@ impl Draw {
             }
         };
         let mut drawn: BTreeSet<Entity> = read(world, &mut self.draw_log).into_iter().collect();
-        let mut textures: BTreeSet<Entity> = read(world, &mut self.pixels_log).into_iter().collect();
+        let mut textures: BTreeSet<Entity> =
+            read(world, &mut self.pixels_log).into_iter().collect();
         textures.extend(read(world, &mut self.texture_log));
         let mut walk = false;
         for c in &mut self.walk_logs {
@@ -205,7 +209,10 @@ impl Draw {
             world
                 .query::<(Entity, &UiNode)>()
                 .for_each(world, |(e, _)| nodes.push(e));
-            drawn = nodes.into_iter().filter(|&e| world.blob(e, self.draw).is_some()).collect();
+            drawn = nodes
+                .into_iter()
+                .filter(|&e| world.blob(e, self.draw).is_some())
+                .collect();
             textures.clear();
         }
         for t in textures {
@@ -343,7 +350,14 @@ impl Draw {
                 matches!(r.kind, ROOT_SCREEN | ROOT_WINDOW)
                     && world.get::<UiNode>(*e).is_some_and(|n| n.parent.is_none())
             })
-            .map(|(e, r)| (r.layer, e.to_bits(), e, if r.scale > 0.0 { r.scale } else { 1.0 }))
+            .map(|(e, r)| {
+                (
+                    r.layer,
+                    e.to_bits(),
+                    e,
+                    if r.scale > 0.0 { r.scale } else { 1.0 },
+                )
+            })
             .collect();
         roots.sort_by_key(|r| (r.0, r.1));
         let mut w = Walk {
@@ -490,7 +504,11 @@ impl Walk<'_> {
         if drawn {
             self.entries(e, g, here, blend);
         }
-        let behind = |c: &Entity| world.get::<UiCanvas>(*c).is_some_and(|c| c.show_behind_parent);
+        let behind = |c: &Entity| {
+            world
+                .get::<UiCanvas>(*c)
+                .is_some_and(|c| c.show_behind_parent)
+        };
         let children = tree::children(world, e);
         for &c in children.iter().filter(|c| behind(c)) {
             self.visit(c, here);
@@ -511,7 +529,10 @@ impl Walk<'_> {
             x[4] = (x[4] * self.scale).round() / self.scale;
             x[5] = (x[5] * self.scale).round() / self.scale;
         }
-        let own = self.world.get::<UiModulate>(e).map_or([1.0; 4], |m| m.self_color);
+        let own = self
+            .world
+            .get::<UiModulate>(e)
+            .map_or([1.0; 4], |m| m.self_color);
         let flags = u32::from(here.nearest)
             | here.repeat << xform_flags::REPEAT_SHIFT
             | (blend as u32) << xform_flags::BLEND_SHIFT;
@@ -545,7 +566,12 @@ impl Walk<'_> {
             let mut r = [x[4], x[5], x[4] + size[0] * x[0], x[5] + size[1] * x[3]];
             let mut up = parent;
             if let Some(p) = self.aabbs[parent as usize] {
-                r = [r[0].max(p[0]), r[1].max(p[1]), r[2].min(p[2]), r[3].min(p[3])];
+                r = [
+                    r[0].max(p[0]),
+                    r[1].max(p[1]),
+                    r[2].min(p[2]),
+                    r[3].min(p[3]),
+                ];
                 up = self.clips[parent as usize].parent;
             }
             if (r[2] - r[0]) * scale < 0.5 || (r[3] - r[1]) * scale < 0.5 {

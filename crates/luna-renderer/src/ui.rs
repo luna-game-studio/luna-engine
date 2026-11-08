@@ -366,11 +366,14 @@ impl UiGpu {
             })?;
         }
         let storage = BufferUsage::STORAGE;
-        let placeholder = texture(device, &UiImage {
-            width: 1,
-            height: 1,
-            rgba: vec![0; 4],
-        })?;
+        let placeholder = texture(
+            device,
+            &UiImage {
+                width: 1,
+                height: 1,
+                rgba: vec![0; 4],
+            },
+        )?;
         Ok(UiGpu {
             layout,
             pipelines,
@@ -595,7 +598,13 @@ impl UiFrame {
     /// Adds the `ui` pass: loads `out` and draws every batch over it.
     pub fn add_pass(self, g: &mut RenderGraph<'static>, binder: &Binder, out: TextureId) {
         const VS_FS: ShaderStages = ShaderStages::VERTEX.union(ShaderStages::FRAGMENT);
-        let names = ["ui_prims", "ui_order", "ui_xforms", "ui_clips", "ui_batches"];
+        let names = [
+            "ui_prims",
+            "ui_order",
+            "ui_xforms",
+            "ui_clips",
+            "ui_batches",
+        ];
         let ids: Vec<BufferId> = self
             .buffers
             .iter()
@@ -628,9 +637,7 @@ impl UiFrame {
                         continue;
                     }
                     if pipeline != Some(b.blend) {
-                        ctx.push(Command::SetRenderPipeline(
-                            self.pipelines[b.blend as usize],
-                        ));
+                        ctx.push(Command::SetRenderPipeline(self.pipelines[b.blend as usize]));
                         pipeline = Some(b.blend);
                         // A new pipeline starts without bind groups on some backends.
                         bound = None;
@@ -680,6 +687,9 @@ mod tests {
         assert_eq!(half(1.0 + 3.0 / 2048.0), 0x3c02);
         assert_eq!(pack_color([1.0, 0.5, 0.0, 1.0]), [0x3800_3c00, 0x3c00_0000]);
         let c = [0.25, -3.5, 1.0e-6, 2.0];
-        assert_eq!(unpack_color(pack_color(c)).map(|x| (x * 1e3).round()), c.map(|x| (x * 1e3).round()));
+        assert_eq!(
+            unpack_color(pack_color(c)).map(|x| (x * 1e3).round()),
+            c.map(|x| (x * 1e3).round())
+        );
     }
 }

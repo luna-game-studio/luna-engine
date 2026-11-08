@@ -98,7 +98,9 @@ fn an_unchanged_frame_paints_nothing_and_uploads_nothing() {
 #[test]
 fn changing_one_node_uploads_only_its_primitives() {
     let mut app = app();
-    let nodes: Vec<Entity> = (0..100).map(|_| node(&mut app, None, &rect([1.0; 4]))).collect();
+    let nodes: Vec<Entity> = (0..100)
+        .map(|_| node(&mut app, None, &rect([1.0; 4])))
+        .collect();
     app.update();
     set_draw(&mut app.world, nodes[40], &rect([0.5, 0.5, 0.5, 1.0]));
     app.update();
@@ -112,7 +114,10 @@ fn nodes_draw_in_tree_order_children_after_parents_and_behind_children_before() 
     let a = node(&mut app, None, &rect([0.1, 0.0, 0.0, 1.0]));
     node(&mut app, Some(a), &rect([0.2, 0.0, 0.0, 1.0]));
     let behind = node(&mut app, Some(a), &rect([0.3, 0.0, 0.0, 1.0]));
-    app.world.get_mut::<UiCanvas>(behind).unwrap().show_behind_parent = true;
+    app.world
+        .get_mut::<UiCanvas>(behind)
+        .unwrap()
+        .show_behind_parent = true;
     node(&mut app, None, &rect([0.4, 0.0, 0.0, 1.0]));
     app.update();
     let r: Vec<f32> = reds(&app).iter().map(|x| (x * 10.0).round()).collect();
@@ -168,7 +173,11 @@ fn batches_break_on_blend_mode_changes_not_per_node() {
     app.world.get_mut::<UiCanvas>(added).unwrap().material = Some(add);
     node(&mut app, None, &rect([1.0; 4]));
     app.update();
-    let blends: Vec<(UiBlend, u32)> = ui(&app).batches.iter().map(|b| (b.blend, b.count)).collect();
+    let blends: Vec<(UiBlend, u32)> = ui(&app)
+        .batches
+        .iter()
+        .map(|b| (b.blend, b.count))
+        .collect();
     assert_eq!(
         blends,
         [(UiBlend::Mix, 3), (UiBlend::Add, 1), (UiBlend::Mix, 1)]
@@ -191,8 +200,15 @@ fn a_ninth_loose_texture_starts_a_new_batch_but_atlas_images_share_one() {
     node(&mut app, None, &l);
     app.update();
     let counts: Vec<u32> = ui(&app).batches.iter().map(|b| b.count).collect();
-    assert_eq!(counts, [8, 21], "8 loose; then the 9th with 20 images from one atlas page");
-    assert_eq!((stats(&app).atlas_pages, stats(&app).loose_textures), (1, 9));
+    assert_eq!(
+        counts,
+        [8, 21],
+        "8 loose; then the 9th with 20 images from one atlas page"
+    );
+    assert_eq!(
+        (stats(&app).atlas_pages, stats(&app).loose_textures),
+        (1, 9)
+    );
 }
 
 #[test]
@@ -212,7 +228,10 @@ fn nested_axis_aligned_clips_merge_into_one_entry() {
     let x = ui.xforms[ui.prims[ui.order[0] as usize].xform as usize];
     let clip = ui.clips[x.clip as usize];
     // Outer covers (10, 10)..(50, 50); inner (30, 5)..(70, 30) in root space.
-    assert_eq!((clip.origin, clip.size, clip.parent), ([-30.0, -10.0], [20.0, 20.0], 0));
+    assert_eq!(
+        (clip.origin, clip.size, clip.parent),
+        ([-30.0, -10.0], [20.0, 20.0], 0)
+    );
     let _ = leaf;
 }
 
@@ -261,7 +280,11 @@ fn a_despawned_node_is_no_longer_drawn_and_a_texture_change_repaints_its_users()
     app.world.set_blob(t, pixels, vec![0u8; 8]);
     app.update();
     assert_eq!(stats(&app).drawn_nodes, 1);
-    assert_eq!(stats(&app).painted_nodes, 2, "the despawned node and the texture's user");
+    assert_eq!(
+        stats(&app).painted_nodes,
+        2,
+        "the despawned node and the texture's user"
+    );
     let ui = ui(&app);
     assert_eq!(ui.prims[ui.order[0] as usize].p1[2], 1.0, "the new width");
     let _ = user;

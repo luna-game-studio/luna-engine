@@ -114,7 +114,16 @@ impl Painter<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn rounded_box(&mut self, rect: V4, radii: V4, borders: V4, fill: V4, border: V4, center: bool, aa: bool) {
+    fn rounded_box(
+        &mut self,
+        rect: V4,
+        radii: V4,
+        borders: V4,
+        fill: V4,
+        border: V4,
+        center: bool,
+        aa: bool,
+    ) {
         let flags = if center { pf::DRAW_CENTER } else { 0 } | if aa { pf::AA } else { 0 };
         let p = self.prim(PrimKind::Box, flags);
         (p.rect, p.p0, p.p1) = (rect, radii, borders);
@@ -133,7 +142,9 @@ impl Painter<'_> {
         p.rect = [t.p[0][0], t.p[0][1], t.p[1][0], t.p[1][1]];
         p.p0 = [t.p[2][0], t.p[2][1], uvs[2][0], uvs[2][1]];
         (p.c0, p.c1, p.c2) = (pack_color(t.c[0]), pack_color(t.c[1]), pack_color(t.c[2]));
-        let halves = |uv: V2| u32::from(luna_renderer::half(uv[0])) | u32::from(luna_renderer::half(uv[1])) << 16;
+        let halves = |uv: V2| {
+            u32::from(luna_renderer::half(uv[0])) | u32::from(luna_renderer::half(uv[1])) << 16
+        };
         (p.extra, p.extra2) = (halves(uvs[0]), halves(uvs[1]));
         if let Some(t) = tex {
             (p.texture, p.p1) = (t.id, t.atlas);
@@ -148,7 +159,15 @@ impl Painter<'_> {
 
     /// A textured rect: negative `rect` or `src` sizes flip, as Godot's region rects.
     #[allow(clippy::too_many_arguments)]
-    fn image(&mut self, kind: PrimKind, t: TexRef, rect: V4, src: V4, color: V4, mut flags: u32) -> &mut UiPrim {
+    fn image(
+        &mut self,
+        kind: PrimKind,
+        t: TexRef,
+        rect: V4,
+        src: V4,
+        color: V4,
+        mut flags: u32,
+    ) -> &mut UiPrim {
         for (axis, flip) in [(2, pf::FLIP_H), (3, pf::FLIP_V)] {
             if (rect[axis] < 0.0) != (src[axis] < 0.0) {
                 flags |= flip;
@@ -187,12 +206,20 @@ impl Painter<'_> {
         }
         if width < 0.0 {
             for (i, w) in points.windows(2).enumerate() {
-                let c = colors.get(i).or(colors.first()).copied().unwrap_or([1.0; 4]);
+                let c = colors
+                    .get(i)
+                    .or(colors.first())
+                    .copied()
+                    .unwrap_or([1.0; 4]);
                 self.line(w[0], w[1], c, -1.0, false);
             }
             return;
         }
-        let colors = if colors.is_empty() { &[[1.0; 4]][..] } else { colors };
+        let colors = if colors.is_empty() {
+            &[[1.0; 4]][..]
+        } else {
+            colors
+        };
         self.triangles(tess::polyline(points, colors, width, aa));
     }
 
@@ -208,10 +235,15 @@ impl Painter<'_> {
                 }
             }
             RECT => {
-                let (rect, color, filled, width, aa) = (abs_rect(r.v4()), r.v4(), r.b(), r.f(), r.b());
+                let (rect, color, filled, width, aa) =
+                    (abs_rect(r.v4()), r.v4(), r.b(), r.f(), r.b());
                 let none = [0.0; 4];
                 if filled || width >= rect[2] || width >= rect[3] {
-                    let rect = if filled { rect } else { grow(rect, 0.5 * width) };
+                    let rect = if filled {
+                        rect
+                    } else {
+                        grow(rect, 0.5 * width)
+                    };
                     self.rounded_box(rect, none, none, color, none, true, aa);
                 } else if width < 0.0 {
                     self.rounded_box(rect, none, [-1.0; 4], none, color, false, false);
@@ -248,7 +280,11 @@ impl Painter<'_> {
                 let (width, aa) = (r.f(), r.b());
                 let (colors, points, _) = Self::points_colors(r);
                 for (i, pair) in points.chunks_exact(2).enumerate() {
-                    let c = colors.get(i).or(colors.first()).copied().unwrap_or([1.0; 4]);
+                    let c = colors
+                        .get(i)
+                        .or(colors.first())
+                        .copied()
+                        .unwrap_or([1.0; 4]);
                     self.line(pair[0], pair[1], c, width, aa);
                 }
             }
@@ -262,7 +298,13 @@ impl Painter<'_> {
                 let tex = r.tex();
                 let (colors, points, uvs) = Self::points_colors(r);
                 let tex = self.texture(tex);
-                let c = |i: usize| colors.get(i).or(colors.first()).copied().unwrap_or([1.0; 4]);
+                let c = |i: usize| {
+                    colors
+                        .get(i)
+                        .or(colors.first())
+                        .copied()
+                        .unwrap_or([1.0; 4])
+                };
                 let uv = |i: usize| uvs.get(i).copied().unwrap_or([0.0; 2]);
                 match points.len() {
                     1 => {
@@ -286,17 +328,38 @@ impl Painter<'_> {
                 let (center, radius, color) = (r.v2(), r.f(), r.v4());
                 let (filled, width, aa) = (r.b(), r.f(), r.b());
                 let circle = |radius: f32| {
-                    [center[0] - radius, center[1] - radius, 2.0 * radius, 2.0 * radius]
+                    [
+                        center[0] - radius,
+                        center[1] - radius,
+                        2.0 * radius,
+                        2.0 * radius,
+                    ]
                 };
                 let none = [0.0; 4];
                 if filled || width >= 2.0 * radius {
                     let radius = if filled { radius } else { radius + 0.5 * width };
                     self.rounded_box(circle(radius), [radius; 4], none, color, none, true, aa);
                 } else if width < 0.0 {
-                    self.rounded_box(circle(radius), [radius; 4], [-1.0; 4], none, color, false, false);
+                    self.rounded_box(
+                        circle(radius),
+                        [radius; 4],
+                        [-1.0; 4],
+                        none,
+                        color,
+                        false,
+                        false,
+                    );
                 } else {
                     let outer = radius + 0.5 * width;
-                    self.rounded_box(circle(outer), [outer; 4], [width; 4], none, color, false, aa);
+                    self.rounded_box(
+                        circle(outer),
+                        [outer; 4],
+                        [width; 4],
+                        none,
+                        color,
+                        false,
+                        aa,
+                    );
                 }
             }
             ARC => {
@@ -312,18 +375,27 @@ impl Painter<'_> {
                 if let Some(t) = self.texture(tex) {
                     let size = [t.atlas[2], t.atlas[3]];
                     let full = [0.0, 0.0, size[0], size[1]];
-                    self.image(PrimKind::Image, t, [pos[0], pos[1], size[0], size[1]], full, modulate, 0);
+                    self.image(
+                        PrimKind::Image,
+                        t,
+                        [pos[0], pos[1], size[0], size[1]],
+                        full,
+                        modulate,
+                        0,
+                    );
                 }
             }
             TEXTURE_RECT => {
-                let (tex, rect, tile, modulate, transpose) = (r.tex(), r.v4(), r.b(), r.v4(), r.b());
+                let (tex, rect, tile, modulate, transpose) =
+                    (r.tex(), r.v4(), r.b(), r.v4(), r.b());
                 if let Some(t) = self.texture(tex) {
                     let src = if tile {
                         [0.0, 0.0, rect[2].abs(), rect[3].abs()]
                     } else {
                         [0.0, 0.0, t.atlas[2], t.atlas[3]]
                     };
-                    let flags = if tile { pf::TILE } else { 0 } | if transpose { pf::TRANSPOSE } else { 0 };
+                    let flags =
+                        if tile { pf::TILE } else { 0 } | if transpose { pf::TRANSPOSE } else { 0 };
                     self.image(PrimKind::Image, t, rect, src, modulate, flags);
                 }
             }
@@ -331,7 +403,8 @@ impl Painter<'_> {
                 let (tex, rect, src, modulate) = (r.tex(), r.v4(), r.v4(), r.v4());
                 let (transpose, clip_uv) = (r.b(), r.b());
                 if let Some(t) = self.texture(tex) {
-                    let flags = if transpose { pf::TRANSPOSE } else { 0 } | if clip_uv { pf::CLIP_UV } else { 0 };
+                    let flags = if transpose { pf::TRANSPOSE } else { 0 }
+                        | if clip_uv { pf::CLIP_UV } else { 0 };
                     self.image(PrimKind::Image, t, rect, src, modulate, flags);
                 }
             }
@@ -358,7 +431,8 @@ impl Painter<'_> {
             SHADOW => {
                 let (rect, radii, color, size) = (r.v4(), r.v4(), r.v4(), r.f());
                 let p = self.prim(PrimKind::Shadow, 0);
-                (p.rect, p.p0, p.c0, p.extra) = (rect, radii, pack_color(color), size.max(0.0).to_bits());
+                (p.rect, p.p0, p.c0, p.extra) =
+                    (rect, radii, pack_color(color), size.max(0.0).to_bits());
             }
             NINE_PATCH => {
                 let (tex, rect, src, margins, modulate) = (r.tex(), r.v4(), r.v4(), r.v4(), r.v4());

@@ -143,7 +143,10 @@ impl Textures {
                 rgba: vec![0; (PAGE * PAGE * 4) as usize],
             },
         );
-        let mut page = Page { id, shelves: vec![] };
+        let mut page = Page {
+            id,
+            shelves: vec![],
+        };
         let (x, y) = spot(&mut page).unwrap();
         self.pages.push(page);
         TexRef {
@@ -176,7 +179,10 @@ mod tests {
         let b = t.place(e(2), image(100, 30), &mut ui).unwrap().unwrap();
         let c = t.place(e(3), image(300, 300), &mut ui).unwrap().unwrap();
         assert_eq!(a.id, b.id);
-        assert_eq!((a.atlas, b.atlas), ([0.0, 0.0, 100.0, 40.0], [100.0, 0.0, 100.0, 30.0]));
+        assert_eq!(
+            (a.atlas, b.atlas),
+            ([0.0, 0.0, 100.0, 40.0], [100.0, 0.0, 100.0, 30.0])
+        );
         assert_ne!(c.id, a.id);
         assert_eq!(ui.textures[&c.id].width, 300);
         assert_eq!(t.counts(), (1, 1));

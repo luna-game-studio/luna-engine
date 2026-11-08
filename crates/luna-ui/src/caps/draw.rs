@@ -37,6 +37,9 @@ fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
         None => screen_root(&mut app.world).ok_or_else(|| invalid("there is no screen root"))?,
     };
     tree::node(&app.world, e).map_err(CapError::Failed)?;
+    if cfg!(target_arch = "wasm32") {
+        return Err(CapError::Failed("UI screenshots are native only".into()));
+    }
     let path = match args.get("path") {
         None => std::env::temp_dir().join("luna-ui-screenshot.png"),
         Some(Value::String(p)) if !p.is_empty() => p.into(),
@@ -68,7 +71,11 @@ fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
 }
 
 fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
-    let d = app.world.resource::<UiDrawStats>().copied().unwrap_or_default();
+    let d = app
+        .world
+        .resource::<UiDrawStats>()
+        .copied()
+        .unwrap_or_default();
     let upload = app
         .world
         .resource::<RenderUi>()
@@ -114,7 +121,10 @@ pub(super) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             idempotent: true,
-            examples: vec![Example::new(json!({}), "drawing counters of the last frame")],
+            examples: vec![Example::new(
+                json!({}),
+                "drawing counters of the last frame",
+            )],
             ..desc(
                 "ui.stats",
                 Effects::ReadOnly,

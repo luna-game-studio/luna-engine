@@ -382,7 +382,9 @@ impl Image {
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
         let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        writer.write_image_data(&self.rgba).map_err(|e| e.to_string())
+        writer
+            .write_image_data(&self.rgba)
+            .map_err(|e| e.to_string())
     }
 
     #[cfg(target_arch = "wasm32")]

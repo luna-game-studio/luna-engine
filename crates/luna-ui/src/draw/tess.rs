@@ -131,7 +131,11 @@ pub(crate) fn polyline(points: &[V2], colors: &[Color], width: f32, aa: bool) ->
     let side = 2 * n + if closed { 0 } else { 5 };
     let (mut left, mut left_c) = (vec![[0.0; 2]; side], vec![[0.0; 4]; side]);
     let (mut right, mut right_c) = (vec![[0.0; 2]; side], vec![[0.0; 4]; side]);
-    let border_size = if width < 1.0 { FEATHER * width } else { FEATHER };
+    let border_size = if width < 1.0 {
+        FEATHER * width
+    } else {
+        FEATHER
+    };
     let (mut color, mut color2) = ([1.0; 4], [1.0, 1.0, 1.0, 0.0]);
     let mut prev_dir = [0.0; 2];
     for i in 0..n {
@@ -265,9 +269,7 @@ pub(crate) fn triangulate(points: &[V2]) -> Vec<[usize; 3]> {
     if n < 3 {
         return vec![];
     }
-    let area: f32 = (0..n)
-        .map(|i| cross(points[i], points[(i + 1) % n]))
-        .sum();
+    let area: f32 = (0..n).map(|i| cross(points[i], points[(i + 1) % n])).sum();
     let mut v: Vec<usize> = if area > 0.0 {
         (0..n).collect()
     } else {
@@ -314,7 +316,12 @@ mod tests {
 
     #[test]
     fn a_straight_polyline_without_aa_covers_its_length_times_its_width() {
-        let tris = polyline(&[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]], &[[1.0; 4]], 4.0, false);
+        let tris = polyline(
+            &[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]],
+            &[[1.0; 4]],
+            4.0,
+            false,
+        );
         assert_eq!(tris.len(), 4, "a strip of 6 points");
         let total: f32 = tris.iter().map(area).sum();
         assert!((total - 80.0).abs() < 1e-3, "{total}");
@@ -322,17 +329,36 @@ mod tests {
 
     #[test]
     fn an_anti_aliased_polyline_adds_feather_strips_fading_to_transparent() {
-        let tris = polyline(&[[0.0, 0.0], [10.0, 0.0]], &[[1.0, 0.0, 0.0, 1.0]], 4.0, true);
+        let tris = polyline(
+            &[[0.0, 0.0], [10.0, 0.0]],
+            &[[1.0, 0.0, 0.0, 1.0]],
+            4.0,
+            true,
+        );
         // Main strip of 2 * 2 + 4 points, two feather strips of 2 * 2 + 5 points.
         assert_eq!(tris.len(), 6 + 7 + 7);
-        let transparent = tris.iter().flat_map(|t| t.c).filter(|c| c[3] == 0.0).count();
+        let transparent = tris
+            .iter()
+            .flat_map(|t| t.c)
+            .filter(|c| c[3] == 0.0)
+            .count();
         assert!(transparent > 0);
-        assert!(tris.iter().flat_map(|t| t.c).all(|c| c[..3] == [1.0, 0.0, 0.0]));
+        assert!(
+            tris.iter()
+                .flat_map(|t| t.c)
+                .all(|c| c[..3] == [1.0, 0.0, 0.0])
+        );
     }
 
     #[test]
     fn a_closed_square_polyline_mitres_its_corners() {
-        let square = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]];
+        let square = [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [0.0, 10.0],
+            [0.0, 0.0],
+        ];
         let tris = polyline(&square, &[[1.0; 4]], 2.0, false);
         let total: f32 = tris.iter().map(area).sum();
         // A 12 x 12 square minus the 8 x 8 hole, the last strip quad closing onto the first.
@@ -341,7 +367,14 @@ mod tests {
 
     #[test]
     fn polygons_triangulate_into_n_minus_2_triangles_in_either_winding() {
-        let l = [[0.0, 0.0], [4.0, 0.0], [4.0, 1.0], [1.0, 1.0], [1.0, 3.0], [0.0, 3.0]];
+        let l = [
+            [0.0, 0.0],
+            [4.0, 0.0],
+            [4.0, 1.0],
+            [1.0, 1.0],
+            [1.0, 3.0],
+            [0.0, 3.0],
+        ];
         assert_eq!(triangulate(&l).len(), 4);
         let mut r = l;
         r.reverse();
@@ -351,7 +384,10 @@ mod tests {
             .iter()
             .map(|t| cross(sub(r[t[1]], r[t[0]]), sub(r[t[2]], r[t[0]])).abs() / 2.0)
             .sum();
-        assert!((a - 6.0).abs() < 1e-4, "the L covers 6 square units, got {a}");
+        assert!(
+            (a - 6.0).abs() < 1e-4,
+            "the L covers 6 square units, got {a}"
+        );
         assert!(triangulate(&l[..2]).is_empty());
     }
 
@@ -359,7 +395,11 @@ mod tests {
     fn dashes_alternate_with_gaps_and_aligned_dashes_end_on_both_ends() {
         let d = dashes([0.0, 0.0], [10.0, 0.0], 2.0, false).unwrap();
         let xs: Vec<f32> = d.iter().map(|p| p[0]).collect();
-        assert_eq!(xs, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0], "three dashes, two gaps");
+        assert_eq!(
+            xs,
+            [0.0, 2.0, 4.0, 6.0, 8.0, 10.0],
+            "three dashes, two gaps"
+        );
         let d = dashes([0.0, 0.0], [9.0, 0.0], 2.0, true).unwrap();
         assert_eq!((d[0], *d.last().unwrap()), ([0.0, 0.0], [9.0, 0.0]));
         assert!(dashes([0.0, 0.0], [1.0, 0.0], 2.0, false).is_none());

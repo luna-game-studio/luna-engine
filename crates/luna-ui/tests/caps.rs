@@ -55,18 +55,33 @@ fn an_agent_reads_draw_counters_and_screenshots_a_node() {
     assert_eq!(stats["draw"]["draws"], 1);
     app.update();
     let stats = invoke(&mut app, "ui.stats", json!({}));
-    assert_eq!((stats["draw"]["painted_nodes"].clone(), stats["draw"]["uploaded_bytes"].clone()), (json!(0), json!(0)));
+    assert_eq!(
+        (
+            stats["draw"]["painted_nodes"].clone(),
+            stats["draw"]["uploaded_bytes"].clone()
+        ),
+        (json!(0), json!(0))
+    );
     let path = std::env::temp_dir().join("luna-ui-screenshot-test.png");
     let shot = invoke(
         &mut app,
         "ui.screenshot",
         json!({"entity": e.to_bits(), "path": path.display().to_string()}),
     );
-    assert_eq!((shot["x"].clone(), shot["y"].clone()), (json!(10), json!(20)));
-    assert_eq!((shot["width"].clone(), shot["height"].clone()), (json!(20), json!(5)));
+    assert_eq!(
+        (shot["x"].clone(), shot["y"].clone()),
+        (json!(10), json!(20))
+    );
+    assert_eq!(
+        (shot["width"].clone(), shot["height"].clone()),
+        (json!(20), json!(5))
+    );
     assert!(path.exists());
     let mut bare = self::app();
-    let none = bare.invoke("ui.screenshot", json!({})).unwrap_err().to_string();
+    let none = bare
+        .invoke("ui.screenshot", json!({}))
+        .unwrap_err()
+        .to_string();
     assert!(none.contains("renderer is not running"), "{none}");
 }
 

@@ -92,7 +92,12 @@ impl DrawList {
     }
 
     /// `draw_set_transform`: offset, rotation (radians), scale.
-    pub fn set_transform_parts(&mut self, offset: [f32; 2], rotation: f32, scale: [f32; 2]) -> &mut Self {
+    pub fn set_transform_parts(
+        &mut self,
+        offset: [f32; 2],
+        rotation: f32,
+        scale: [f32; 2],
+    ) -> &mut Self {
         let (s, c) = rotation.sin_cos();
         self.set_transform([
             c * scale[0],
@@ -105,15 +110,35 @@ impl DrawList {
     }
 
     /// `draw_rect`: `rect` is x, y, width, height; `width` < 0 outlines with one pixel.
-    pub fn rect(&mut self, rect: [f32; 4], color: [f32; 4], filled: bool, width: f32, aa: bool) -> &mut Self {
+    pub fn rect(
+        &mut self,
+        rect: [f32; 4],
+        color: [f32; 4],
+        filled: bool,
+        width: f32,
+        aa: bool,
+    ) -> &mut Self {
         let data = [rect.map(f), color.map(f)].concat();
-        self.push(RECT, data.into_iter().chain([filled as u32, f(width), aa as u32]))
+        self.push(
+            RECT,
+            data.into_iter().chain([filled as u32, f(width), aa as u32]),
+        )
     }
 
     /// `draw_line`; `width` < 0 draws a one-pixel line.
-    pub fn line(&mut self, from: [f32; 2], to: [f32; 2], color: [f32; 4], width: f32, aa: bool) -> &mut Self {
+    pub fn line(
+        &mut self,
+        from: [f32; 2],
+        to: [f32; 2],
+        color: [f32; 4],
+        width: f32,
+        aa: bool,
+    ) -> &mut Self {
         let data = [from.map(f), to.map(f)].concat();
-        let data = data.into_iter().chain(color.map(f)).chain([f(width), aa as u32]);
+        let data = data
+            .into_iter()
+            .chain(color.map(f))
+            .chain([f(width), aa as u32]);
         self.push(LINE, data)
     }
 
@@ -130,7 +155,10 @@ impl DrawList {
     ) -> &mut Self {
         let data = [from.map(f), to.map(f)].concat();
         let data = data.into_iter().chain(color.map(f));
-        self.push(DASHED_LINE, data.chain([f(width), f(dash), aligned as u32, aa as u32]))
+        self.push(
+            DASHED_LINE,
+            data.chain([f(width), f(dash), aligned as u32, aa as u32]),
+        )
     }
 
     fn points_colors(
@@ -149,12 +177,24 @@ impl DrawList {
     }
 
     /// `draw_polyline` (one colour) and `draw_polyline_colors` (one per point).
-    pub fn polyline(&mut self, points: &[[f32; 2]], colors: &[[f32; 4]], width: f32, aa: bool) -> &mut Self {
+    pub fn polyline(
+        &mut self,
+        points: &[[f32; 2]],
+        colors: &[[f32; 4]],
+        width: f32,
+        aa: bool,
+    ) -> &mut Self {
         self.points_colors(POLYLINE, &[f(width), aa as u32], points, colors, &[])
     }
 
     /// `draw_multiline` (one colour) and `draw_multiline_colors` (one per segment).
-    pub fn multiline(&mut self, points: &[[f32; 2]], colors: &[[f32; 4]], width: f32, aa: bool) -> &mut Self {
+    pub fn multiline(
+        &mut self,
+        points: &[[f32; 2]],
+        colors: &[[f32; 4]],
+        width: f32,
+        aa: bool,
+    ) -> &mut Self {
         self.points_colors(MULTILINE, &[f(width), aa as u32], points, colors, &[])
     }
 
@@ -182,8 +222,20 @@ impl DrawList {
     }
 
     /// `draw_circle`; `width` < 0 outlines with one pixel.
-    pub fn circle(&mut self, center: [f32; 2], radius: f32, color: [f32; 4], filled: bool, width: f32, aa: bool) -> &mut Self {
-        let data = center.map(f).into_iter().chain([f(radius)]).chain(color.map(f));
+    pub fn circle(
+        &mut self,
+        center: [f32; 2],
+        radius: f32,
+        color: [f32; 4],
+        filled: bool,
+        width: f32,
+        aa: bool,
+    ) -> &mut Self {
+        let data = center
+            .map(f)
+            .into_iter()
+            .chain([f(radius)])
+            .chain(color.map(f));
         self.push(CIRCLE, data.chain([filled as u32, f(width), aa as u32]))
     }
 
@@ -199,12 +251,20 @@ impl DrawList {
         width: f32,
         aa: bool,
     ) -> &mut Self {
-        let data = center.map(f).into_iter().chain([f(radius), f(start), f(end), point_count]);
+        let data = center
+            .map(f)
+            .into_iter()
+            .chain([f(radius), f(start), f(end), point_count]);
         self.push(ARC, data.chain(color.map(f)).chain([f(width), aa as u32]))
     }
 
     /// `draw_texture`: the whole texture at `position`.
-    pub fn texture(&mut self, texture: Entity, position: [f32; 2], modulate: [f32; 4]) -> &mut Self {
+    pub fn texture(
+        &mut self,
+        texture: Entity,
+        position: [f32; 2],
+        modulate: [f32; 4],
+    ) -> &mut Self {
         let data = tex(Some(texture)).into_iter().chain(position.map(f));
         self.push(TEXTURE, data.chain(modulate.map(f)))
     }
@@ -218,8 +278,14 @@ impl DrawList {
         modulate: [f32; 4],
         transpose: bool,
     ) -> &mut Self {
-        let data = tex(Some(texture)).into_iter().chain(rect.map(f)).chain([tile as u32]);
-        self.push(TEXTURE_RECT, data.chain(modulate.map(f)).chain([transpose as u32]))
+        let data = tex(Some(texture))
+            .into_iter()
+            .chain(rect.map(f))
+            .chain([tile as u32]);
+        self.push(
+            TEXTURE_RECT,
+            data.chain(modulate.map(f)).chain([transpose as u32]),
+        )
     }
 
     /// `draw_texture_rect_region`: `src` in texels; negative sizes flip.
@@ -232,9 +298,15 @@ impl DrawList {
         transpose: bool,
         clip_uv: bool,
     ) -> &mut Self {
-        let data = tex(Some(texture)).into_iter().chain(rect.map(f)).chain(src.map(f));
+        let data = tex(Some(texture))
+            .into_iter()
+            .chain(rect.map(f))
+            .chain(src.map(f));
         let data = data.chain(modulate.map(f));
-        self.push(TEXTURE_RECT_REGION, data.chain([transpose as u32, clip_uv as u32]))
+        self.push(
+            TEXTURE_RECT_REGION,
+            data.chain([transpose as u32, clip_uv as u32]),
+        )
     }
 
     /// `draw_msdf_texture_rect_region`.
@@ -248,9 +320,15 @@ impl DrawList {
         pixel_range: f32,
         scale: f32,
     ) -> &mut Self {
-        let data = tex(Some(texture)).into_iter().chain(rect.map(f)).chain(src.map(f));
+        let data = tex(Some(texture))
+            .into_iter()
+            .chain(rect.map(f))
+            .chain(src.map(f));
         let data = data.chain(modulate.map(f));
-        self.push(MSDF_RECT_REGION, data.chain([f(outline), f(pixel_range), f(scale)]))
+        self.push(
+            MSDF_RECT_REGION,
+            data.chain([f(outline), f(pixel_range), f(scale)]),
+        )
     }
 
     /// `draw_lcd_texture_rect_region`.
@@ -261,7 +339,10 @@ impl DrawList {
         src: [f32; 4],
         modulate: [f32; 4],
     ) -> &mut Self {
-        let data = tex(Some(texture)).into_iter().chain(rect.map(f)).chain(src.map(f));
+        let data = tex(Some(texture))
+            .into_iter()
+            .chain(rect.map(f))
+            .chain(src.map(f));
         self.push(LCD_RECT_REGION, data.chain(modulate.map(f)))
     }
 
@@ -278,12 +359,21 @@ impl DrawList {
         aa: bool,
     ) -> &mut Self {
         let data = [rect, radii, borders, fill, border].concat();
-        let data = data.into_iter().map(f).chain([draw_center as u32, aa as u32]);
+        let data = data
+            .into_iter()
+            .map(f)
+            .chain([draw_center as u32, aa as u32]);
         self.push(BOX, data)
     }
 
     /// A box shadow fading linearly to nothing over `size` outside `rect`.
-    pub fn shadow(&mut self, rect: [f32; 4], radii: [f32; 4], color: [f32; 4], size: f32) -> &mut Self {
+    pub fn shadow(
+        &mut self,
+        rect: [f32; 4],
+        radii: [f32; 4],
+        color: [f32; 4],
+        size: f32,
+    ) -> &mut Self {
         let data = [rect, radii, color].concat();
         self.push(SHADOW, data.into_iter().map(f).chain([f(size)]))
     }
@@ -301,7 +391,9 @@ impl DrawList {
         draw_center: bool,
     ) -> &mut Self {
         let data = [rect, src, margins, modulate].concat();
-        let data = tex(Some(texture)).into_iter().chain(data.into_iter().map(f));
+        let data = tex(Some(texture))
+            .into_iter()
+            .chain(data.into_iter().map(f));
         let axis = [axis[0] as u32, axis[1] as u32];
         self.push(NINE_PATCH, data.chain(axis).chain([draw_center as u32]))
     }
@@ -316,13 +408,27 @@ impl DrawList {
         to: [f32; 4],
     ) -> &mut Self {
         let data = [rect, params, from, to].concat();
-        self.push(GRADIENT, [shape as u32].into_iter().chain(data.into_iter().map(f)))
+        self.push(
+            GRADIENT,
+            [shape as u32].into_iter().chain(data.into_iter().map(f)),
+        )
     }
 
     /// A grey glyph: the alpha of texture region `src` as coverage of `color`.
-    pub fn glyph(&mut self, texture: Entity, rect: [f32; 4], src: [f32; 4], color: [f32; 4]) -> &mut Self {
+    pub fn glyph(
+        &mut self,
+        texture: Entity,
+        rect: [f32; 4],
+        src: [f32; 4],
+        color: [f32; 4],
+    ) -> &mut Self {
         let data = [rect, src, color].concat();
-        self.push(GLYPH, tex(Some(texture)).into_iter().chain(data.into_iter().map(f)))
+        self.push(
+            GLYPH,
+            tex(Some(texture))
+                .into_iter()
+                .chain(data.into_iter().map(f)),
+        )
     }
 }
 
