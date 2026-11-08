@@ -18,7 +18,7 @@ impl Module for Stub {
 }
 
 /// An App with what the core examples refer to: a `game::Position` component, entity 0, a
-/// `game::Hit` event channel and a `luna.renderer` module.
+/// `game::Hit` event channel, a `luna.renderer` module and a `game.rules` singleton.
 fn core_fixture() -> App {
     let mut app = App::new();
     let field = |name: &str, offset| FieldDesc {
@@ -57,6 +57,7 @@ fn core_fixture() -> App {
         .send_event(ch, &1.5f32.to_ne_bytes(), &[])
         .unwrap();
     app.add_module(Stub("luna.renderer")).unwrap();
+    app.world.singleton("game.rules");
     app
 }
 

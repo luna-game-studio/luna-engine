@@ -105,7 +105,8 @@ pub fn describe(desc: &ComponentDesc) -> Value {
         .iter()
         .map(|f| json!({ "name": f.name, "offset": f.offset, "kind": kind_name(f.kind), "count": f.count }))
         .collect();
-    let mut v = json!({ "name": desc.name, "size": desc.size, "align": desc.align, "fields": fields });
+    let mut v =
+        json!({ "name": desc.name, "size": desc.size, "align": desc.align, "fields": fields });
     if !desc.default.is_empty()
         && let Ok(default) = read(desc, &desc.default)
     {
@@ -175,7 +176,12 @@ pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
         });
     }
     let mut flags = ComponentFlags::NONE;
-    for f in v.get("flags").and_then(Value::as_array).into_iter().flatten() {
+    for f in v
+        .get("flags")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         let f = f.as_str().unwrap_or("");
         let Some((flag, _)) = ComponentFlags::NAMED.iter().find(|(_, n)| *n == f) else {
             return err(format!(
@@ -194,11 +200,14 @@ pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
     };
     if let Some(default) = v.get("default") {
         let mut bytes = vec![0; size as usize];
-        if desc.fields.iter().any(|f| f.offset + f.kind.size() * f.count > size) {
+        if desc
+            .fields
+            .iter()
+            .any(|f| f.offset + f.kind.size() * f.count > size)
+        {
             return err(format!("component `{name}` has a field outside its size"));
         }
-        write(&desc, default, &mut bytes)
-            .map_err(|e| ReflectError(format!("default: {}", e.0)))?;
+        write(&desc, default, &mut bytes).map_err(|e| ReflectError(format!("default: {}", e.0)))?;
         desc.default = bytes;
     }
     Ok(desc)

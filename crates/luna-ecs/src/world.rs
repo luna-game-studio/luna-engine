@@ -773,7 +773,11 @@ impl World {
     /// the existing id (keeping the first registration's bounds).
     pub fn register_channel(&mut self, desc: ChannelDesc) -> Result<ChannelId, EcsError> {
         if let Some(id) = self.channel_id(&desc.record.name) {
-            return if self.channels[id.0 as usize].desc.record.same_layout(&desc.record) {
+            return if self.channels[id.0 as usize]
+                .desc
+                .record
+                .same_layout(&desc.record)
+            {
                 Ok(id)
             } else {
                 Err(EcsError::LayoutMismatch(desc.record.name))

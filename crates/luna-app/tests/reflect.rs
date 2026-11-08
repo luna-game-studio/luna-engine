@@ -123,7 +123,12 @@ fn a_parsed_default_fills_missing_fields_with_zeros() {
 #[test]
 fn a_descriptor_with_an_unknown_flag_is_rejected() {
     let v = json!({ "name": "x::X", "size": 4, "align": 4, "flags": ["sticky"] });
-    assert!(reflect::parse_descriptor(&v).unwrap_err().0.contains("sticky"));
+    assert!(
+        reflect::parse_descriptor(&v)
+            .unwrap_err()
+            .0
+            .contains("sticky")
+    );
 }
 
 #[test]
