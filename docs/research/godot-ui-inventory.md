@@ -711,19 +711,51 @@ Directional neighbour `find_valid_focus_neighbor(side)` → `_get_focus_neighbor
    parts dropped). Smallest wins; ties prefer the candidate whose centre offset has smaller `|dir × Δ|` (better
    aligned). Subwindow roots (`RI`) and invisible subtrees are skipped; ScrollContainers clip the clamp rect.
 
-#### 2.2.15 Notifications relevant to UI
+#### 2.2.15 Events (signals) and notifications
+
+Events the control emits. "Prog." = also fires on programmatic changes; "User" = only as a result of input routing.
+
+| Event | Args | Fires when / ordering | Prog.? |
+|---|---|---|---|
+| `resized` | — | Emitted from `NOTIFICATION_RESIZED` (`scene/gui/control.cpp:4613-4615`), which `_size_changed` sends when the size changes by more than `is_equal_approx`, **after** `_notify_transform()` and `item_rect_changed` (`:2241-2250`). Synchronous inside the setter (`set_size`, `set_offset`, anchor change, parent resize via `item_rect_changed` → child `_size_changed`, container `fit_child_in_rect`). Never fires for position-only changes. Parent `resized` fires before children re-layout (children react to the parent's `item_rect_changed`, which precedes RESIZED). | yes |
+| `item_rect_changed` (CanvasItem) | — | Position or size changed approx; emitted before `resized` (`scene/main/canvas_item.cpp:761-767`). Children's `_size_changed` is connected to it (`scene/gui/control.cpp:4577`), so anchored children update synchronously and recursively during the parent's emission. | yes |
+| `minimum_size_changed` | — | Deferred: one frame-flush after `update_minimum_size()`, only if the combined minimum actually changed, after `_size_changed()` re-clamps self (`:1877-1891`). Not emitted while hidden (fires later when shown). | yes |
+| `maximum_size_changed` | — | Same pattern for the combined maximum (`:1716-1730`). | yes |
+| `size_flags_changed` | — | Synchronously from `set_h/v_size_flags`, `set_stretch_ratio` when the value differs (`:2266-2302`). | yes |
+| `focus_entered` / `focus_exited` | — | From `NOTIFICATION_FOCUS_ENTER/EXIT` (`:4623-4631`). On a focus switch A→B the order is: A `FOCUS_EXIT` + `focus_exited`, then Viewport `gui_focus_changed(B)`, then B `FOCUS_ENTER` + `focus_entered` (2.4.6). Fires for `grab_focus()`/`release_focus()` and for click/keyboard navigation alike. Re-grabbing the current owner emits nothing. | yes |
+| `mouse_entered` / `mouse_exited` | — | Emitted by the Viewport immediately after sending `NOTIFICATION_MOUSE_ENTER/EXIT` (`scene/main/viewport.cpp:3385-3386`, `:3481-3482`). Hierarchical: fires for every non-IGNORE control in the hover chain (2.4.5); moving between a parent and its child does not re-fire on the parent. Also fires when hover state changes without motion (mouse_filter change, top-level change, hide, removal). | user (plus tree changes under the cursor) |
+| `gui_input` | `event` | First step of `_call_gui_input`, before script `_gui_input` and C++ `gui_input` (`:2523-2538`); not emitted for internal synthetic events (`DEVICE_ID_INTERNAL`). Event positions are local to this control. | user |
+| `theme_changed` | — | First action of `NOTIFICATION_THEME_CHANGED`, emitted **before** the per-control lookup caches are cleared and the theme-item cache is refilled (`:4633-4642`), so a handler calling `get_theme_*` can observe stale cached values; luna should emit after the refresh or document the same quirk. | yes |
+| `visibility_changed` / `hidden` / `draw` (CanvasItem) | — | See 2.1.1–2.1.2. `draw` is emitted inside the deferred redraw, after the C++ DRAW notification. | yes |
+
+Notifications (C++/script hooks, not signals):
 
 | Notification | Value | Sent by / when |
 |---|---|---|
-| `NOTIFICATION_RESIZED` | 40 | `_size_changed` when size changes approx (`scene/gui/control.cpp:2247-2249`) → emits `resized` |
-| `NOTIFICATION_MOUSE_ENTER` / `_EXIT` | 41 / 42 | Viewport hover tracking, for the hovered control **and all its ancestors up to the first top-level/root**, entering outer-first, exiting inner-first (2.4.5) → Node emits `mouse_entered`/`mouse_exited` |
-| `NOTIFICATION_MOUSE_ENTER_SELF` / `_EXIT_SELF` | 60 / 61 | Viewport, only for the single control directly under the mouse (2.4.5) |
-| `NOTIFICATION_FOCUS_ENTER` / `_EXIT` | 43 / 44 | Viewport focus change → emits `focus_entered`/`focus_exited`, redraw (`:4623-4631`) |
+| `NOTIFICATION_RESIZED` | 40 | see `resized` |
+| `NOTIFICATION_MOUSE_ENTER` / `_EXIT` | 41 / 42 | hover chain enter (outer-first) / exit (inner-first) (2.4.5) |
+| `NOTIFICATION_MOUSE_ENTER_SELF` / `_EXIT_SELF` | 60 / 61 | only the single control directly under the cursor; `_EXIT_SELF` precedes the chain exits, `_ENTER_SELF` follows the chain enters (2.4.5) |
+| `NOTIFICATION_FOCUS_ENTER` / `_EXIT` | 43 / 44 | see `focus_*` |
 | `NOTIFICATION_THEME_CHANGED` | 45 | theme set/changed, override changed, variation changed, enter tree (2.2.8) |
-| `NOTIFICATION_SCROLL_BEGIN` / `_END` | 47 / 48 | ScrollContainer drag-scrolling (touch) sends these to its descendants so they can cancel presses (ScrollContainer section) |
-| `NOTIFICATION_LAYOUT_DIRECTION_CHANGED` | 49 | `set_layout_direction` propagates to subtree (`:4185`) |
+| `NOTIFICATION_SCROLL_BEGIN` / `_END` | 47 / 48 | `ScrollContainer` propagates to its subtree when a touch drag-scroll starts/ends (`scene/gui/scroll_container.cpp:283`, `:132`); BaseButton uses BEGIN to cancel a press (`scene/gui/base_button.cpp:181`) |
+| `NOTIFICATION_LAYOUT_DIRECTION_CHANGED` | 49 | `set_layout_direction` propagates to subtree (`scene/gui/control.cpp:4185`) |
 | `NOTIFICATION_PRE_SORT_CHILDREN` / `SORT_CHILDREN` | 50 / 51 | Container sort (2.3) |
-| `NOTIFICATION_DRAG_BEGIN` / `DRAG_END` | Node 21 / 22 | Viewport propagates to the whole tree when a drag starts/ends (2.4.8) |
+| `NOTIFICATION_DRAG_BEGIN` / `DRAG_END` | 21 / 22 (Node, `scene/main/node.h:468-469`) | Viewport propagates to every node of the section-root viewport (skipping SubViewports not under a SubViewportContainer) when a drag starts/ends (`scene/main/viewport.cpp:1369-1380`) |
+
+Re-entrancy notes:
+- `resized`/`item_rect_changed` are synchronous; handlers that resize siblings or the parent re-enter `_size_changed`
+  immediately. Min-size and container sorts are deferred and coalesced, which is what keeps layout from recursing.
+- `_update_mouse_over` guards against handlers that change hover state during enter/exit emission with
+  `sending_mouse_enter_exit_notifications`; nested requests are deferred (`_drop_mouse_over` via `call_deferred`,
+  `_gui_update_mouse_over` to the next `process_frame`) (`scene/main/viewport.cpp:2599-2605`, `:3447-3451`).
+- Input dispatch re-checks `is_inside_tree()` and `is_input_handled()` after each callback
+  (`scene/gui/control.cpp:2527-2537`, `scene/main/viewport.cpp:1761-1774`), so handlers may free or reparent the
+  control mid-dispatch.
+
+Incidental vs required: Godot exposes the hover/focus/size events both as notifications and as signals and drives
+layout through signal connections between nodes; that wiring is incidental. The required behaviour is the event set,
+their payloads, the ordering above, and the deferral/coalescing semantics (min-size change visible one flush later,
+one sort per container per flush).
 
 #### 2.2.16 Oracles — `tests/scene/test_control.cpp`
 
@@ -1198,7 +1230,9 @@ Effect: the last line's children line up with the grid of the line above (its le
 | VFlow expand | 470-511 | 20x50 each, 2nd at y=50; ratio 1:3 -> 35/65, 2nd at y=35 |
 | VFlow reverse fill (100x30) | 513-571 | columns x = 0, 20, 40; reverse -> 80, 60, 40; + RTL -> 0, 20, 40 |
 
-### 3.A Coverage reference blocks
+### 3.8 SplitContainer, HSplitContainer, VSplitContainer (+ SplitContainerDragger, SplitContainerMultiDragger)
+
+`SplitContainer : Container` (`scene/gui/split_container.h:98`); `HSplitContainer`/`VSplitContainer` fix `vertical` (`is_fixed`, `scene/gui/split_container.h:250-264`; `set_vertical` error `scene/gui/split_container.cpp:1564`; property hidden `:1104-1108`). In 4.7 a SplitContainer holds **N children and N-1 split bars**; `split_offsets[i]` belongs to bar i. Theme items are set for all three classes (`scene/theme/default_theme.cpp:1258-1286`, `:1297-1299`); `grabber`/`touch_dragger` icons are only defined for the H/V subclasses, a plain `SplitContainer` uses `h_grabber`/`v_grabber`, `h_touch_dragger`/`v_touch_dragger` by orientation (`scene/gui/split_container.cpp:407-429`). Default grabber icons are `hsplitter.svg` 8x48 / `vsplitter.svg` 48x8 (`scene/theme/icons/hsplitter.svg`), so at scale 1 the effective separation is `max(12, 8) = 12`.
 
 **Coverage reference — Godot `SplitContainer`** (declared `scene/gui/split_container.h:98` (`: Container`); binds `scene/gui/split_container.cpp:1730`; reference `doc/classes/SplitContainer.xml`). A container that arranges child controls horizontally or vertically and provides grabbers for adjusting the split ratios between them.
 
@@ -1244,6 +1278,104 @@ Operations (Godot methods, 3): `clamp_split_offset(priority_index)`, `get_drag_a
 
 **Coverage reference — Godot `VSplitContainer`** (declared `scene/gui/split_container.h:258` (`: SplitContainer`); reference `doc/classes/VSplitContainer.xml`). A container that splits two child controls vertically and provides a grabber for adjusting the split ratio.
 
+Incidental vs required: the per-bar `SplitContainerDragger` child Controls, the `TextureRect` touch handle and the `SplitContainerMultiDragger` nodes are Godot's implementation vehicle (internal children). The requirement is the observable behaviour: one hit/draw region per bar with the geometry below, its cursor, the drag state machine and events, keyboard/accessibility stepping, and the exact clamping. `get_drag_area_controls()` does expose the per-bar regions to scripts (one `Control` per bar), so luna needs some handle per bar.
+
+#### 3.8.1 Internal children
+- Constructor: `split_offsets = [0]`, creates one `SplitContainerDragger` as an `INTERNAL_MODE_BACK` child (`scene/gui/split_container.cpp:1812-1819`). `_update_draggers()` keeps `max(valid_children - 1, 1)` draggers, adding new ones as internal-back children (and enabling their touch dragger if needed), removing extras from the end after `stop_dragging()`, then renumbering `dragger_index` (`:1020-1074`). When the count changes, all nested multi-draggers are removed and re-requested deferred (`:1029-1045`).
+- `SplitContainerDragger`: `focus_mode = FOCUS_ACCESSIBILITY` (focusable only while a screen reader / accessibility is active) (`:403-405`); `mouse_filter` set every sort to `STOP` if `dragging_enabled` else `IGNORE` (`:992`). Hidden when fewer than 2 valid children (`:942-944`), else `visible = !collapsed` (`:951-953`).
+- **Valid children** (`valid_children`): non-internal, non-top-level `Control` children with `is_visible()` (not `is_visible_in_tree`), kept incrementally in child order by `add_child_notify`/`remove_child_notify`/`move_child_notify`/`visibility_changed` (`:1140-1223`, `_add_valid_child` `:1225-1285`, `_remove_valid_child` `:1287-1326`).
+
+#### 3.8.2 Separation and minimum size
+- `_get_separation()` (`:431-442`): `DRAGGER_HIDDEN_COLLAPSED` -> 0; `touch_dragger_enabled` -> theme `separation`; else `max(separation, grabber icon width (H) / height (V))`. So `DRAGGER_HIDDEN` keeps the full gap, only hides the icon.
+- Min size (`_get_minimum_size`, `:1076-1094`): main axis `sep*(n-1) + sum(int(bound_min))` (sep only when `n >= 2`); cross axis `max`. Desired size: same with `bound_desired`. Only *valid* children count.
+- Allowed size flags: `EXPAND` only on the main axis (`:1606-1628`).
+
+#### 3.8.3 Default bar positions (`_update_default_dragger_positions`, `scene/gui/split_container.cpp:713-825`)
+`L = int(size on axis)`. Every child: `min = int(bound_min)`, `max = int(combined_max)`. A child *expands* if it has `EXPAND` on the main axis **and** `stretch_ratio > 0`. `stretchable = L - sep*(n-1) - sum(min of non-expanding)`.
+- **Deprecated two-child special case** (compiled unless `DISABLE_DEPRECATED`, so present in normal builds): if exactly two valid children and both expand, `default[0] = int(L * r0/(r0+r1) - sep*0.5)`, ignoring min sizes (`:755-762`). E.g. L=500, sep=12: equal ratios -> 244; ratio 2:1 -> `int(333.33 - 6)` = 327.
+- Otherwise a refit loop like BoxContainer's (`:765-804`): `want = ratio/total * stretchable` (float); `error += frac(want)`; `want < min` -> stop expanding (final = min, `stretchable -= min`), restart; `max >= 0 && want > max` -> final = max, restart; else `final = int(want)` (+1 when `error >= 1`).
+- Positions (`:806-824`): walk bars i = 0..n-2 accumulating `pos += final[i]` (then `+ sep`); `expands_seen` counts expanding children `<= i`. `expands_seen == 0` -> `default[i] = 0` (bar hugs the start); `expands_seen >= expand_count` -> `default[i] = L - sep` (bar hugs the end); else `default[i] = pos`. With no expanding children every default is 0 (then clamping pushes bars to the children's min sizes).
+
+#### 3.8.4 Actual bar positions (`_update_dragger_positions(clamp_index = -1)`, `scene/gui/split_container.cpp:827-930`)
+- `split_offsets` is grown (zero-filled) to `max(1, n-1)` if shorter; never shrunk here (`:838-840`).
+- **Valid range** of bar i (`_get_valid_range`, `:444-492`): `lo = sep*i + sum(min of children 0..i)`, `hi = L - sep*(n-1-i) - sum(min of children i+1..n-1)`; if all children `0..i` have a max size, `hi = min(hi, sep*i + sum(their max))`; if all children right of the bar have a max, `lo = max(lo, L - (sep*(n-1-i) + sum(their max)))`.
+- **Collapsed** (`:842-855`): `pos[i] = clamp(default[i], range)`; offsets are untouched unless a clamp index was passed (then `offset = pos - default`). Children are laid out as if all offsets were 0; the stored offsets survive un-collapsing.
+- Otherwise `pos[i] = clamp(default[i] + offset[i], range)` (`:858-862`), then overlap resolution:
+  - `clamp_index == -1` (normal sort, `:865-875`): left to right, if `pos[i+1] < pos[i] + sep + min[i+1]` push bar i+1 right to that value and re-clamp bar i to its range. Net effect: an earlier bar wins over a later one.
+  - `clamp_index = k` (drag / `clamp_split_offset(k)`, `:876-915`): bar k keeps its clamped position; bars left of k are pushed so child i+1 keeps `>= min` and `<= max`; bars right of k likewise. Then **all** offsets are rewritten as `pos - default` (`:917-922`), i.e. the clamped result is stored back.
+- RTL horizontal: `pos[i] = L - pos[i] - sep` after everything (`:924-929`). Offsets are always in logical (start-relative) space.
+
+#### 3.8.5 Sort (`_resort`, `scene/gui/split_container.cpp:932-1018`)
+- Returns if not visible in tree. `n < 2`: the single child (if any) gets the whole rect; draggers hidden (`:936-950`).
+- Recompute defaults and positions; child i rect on the main axis: LTR `start = i==0 ? 0 : pos[i-1] + sep`, `end = i==n-1 ? L : pos[i]`; horizontal RTL `start = i==n-1 ? 0 : pos[i] + sep`, `end = i==0 ? L : pos[i-1]` (`:964-982`). Cross axis = full int size. Then `fit_child_in_rect`.
+- Bar regions (`:986-1003`): `ctrl = max(sep, minimum_grab_thickness)`, `bo = (ctrl - sep)*0.5`. Horizontal: dragger rect `(pos - bo + drag_area_offset*(rtl?-1:1), margin_begin, ctrl, H - margin_begin - margin_end)`; its local `split_bar_rect = (int(bo) - drag_area_offset*(rtl?-1:1), 0, sep, H - mb - me)`. Vertical: rect `(rtl ? margin_end : margin_begin, pos - bo + drag_area_offset, W - mb - me, ctrl)`, local bar `(0, int(bo) - drag_area_offset, W - mb - me, sep)`. So `drag_area_offset` shifts the hit region but not the drawn bar; margins shrink both along the cross axis (vertical containers swap the margins in RTL, horizontal ones do not).
+- `NOTIFICATION_SORT_CHILDREN` -> `_resort()`; `THEME_CHANGED` -> `update_minimum_size()`; `TRANSLATION_CHANGED`/`LAYOUT_DIRECTION_CHANGED` -> `queue_sort()`; hidden -> nested ancestors updated (`:1110-1138`).
+
+#### 3.8.6 Keeping child sizes when the child set changes (`_set_desired_sizes`, `scene/gui/split_container.cpp:494-711`)
+- With > 2 valid children, removing / hiding a child, moving a child, or (after the first removal ever, `can_use_desired_sizes`) adding / showing one, captures each child's current size from the offsets (`_get_desired_sizes`, `:494-511`), edits the list (removed child dropped; moved child's size moved with it; a shown/added child inserted with its *current* `get_size()`), and recomputes `split_offsets` so the other children keep their sizes (`:1183-1214`, `:1252-1284`, `:1293-1325`). With 2 or fewer children offsets are simply kept as-is (oracles at `tests/scene/test_split_container.cpp:146-189`, `:1006-1214`).
+- Algorithm: `final[i] = max(min[i], desired[i])`; `available = L - sum - sep*(n-1)` (or the propagated max size when expanding children exist). Grow: distribute positive `available` over expanding children (EXPAND && ratio > 0, excluding the *priority* child = the inserted/moved one) by ratio, capped by max, iterate (`:556-590`). Shrink expanding children by ratio down to their min (`:592-625`). Then shrink non-expanding children "largest first": repeatedly reduce all children equal to the largest size toward the second-largest (or just enough), skipping the priority child until nothing else can shrink (`:627-675`). If expanding children make the total exceed the size, the container itself is resized (`:677-690`). Offsets are rebuilt as `pos - default[i]` with an error accumulator (`:694-710`).
+- `set_split_offsets(arr)`: if unequal, stores it; `split_offset_pending = arr.size() > 1 && arr.size() != n-1` (a scene can set offsets before its children exist, `:1515-1522`); `queue_sort()`.
+
+#### 3.8.7 Methods
+- `set_split_offset(offset, index=0)` (C++; scripts get the deprecated `split_offset` property bound to index 0, `:1804-1809`): index out of range -> error; unchanged -> return; else store and `queue_sort()`. **Not clamped**: the stored value may lie outside the reachable range (oracle `tests/scene/test_split_container.cpp:801-822`: `set_split_offset(1000)` keeps 1000 while the bar sits at `L - sep`). `get_split_offset(index)` -> 0 with error when out of range (`:1500-1513`).
+- `clamp_split_offset(priority_index = 0)`: index must be valid; `< 2` valid children -> no-op; else `_update_dragger_positions(priority_index)` (rewrites all offsets to the reachable values, priority bar wins) and `queue_sort()` (`:1528-1537`).
+- `set_collapsed`, `set_dragger_visibility`, `set_drag_area_margin_begin/_end`, `set_drag_area_offset`: return if unchanged, else `queue_sort()` (`:1539-1553`, `:1630-1660`). `set_vertical`: updates touch draggers, `update_minimum_size()`, `_resort()` synchronously (`:1563-1575`). `set_dragging_enabled`: stops all drags when disabling, refreshes touch handles, `viewport->update_mouse_cursor_state()`, `_resort()` (`:1581-1600`). `set_drag_area_highlight_in_editor` only redraws the draggers (`:1666-1671`). `set_touch_dragger_enabled` toggles the touch handle on every dragger (`:1686-1694`). `get_drag_area_controls()` returns the dragger Controls in bar order (`:1677-1684`); deprecated `get_drag_area_control()` returns the first (`scene/gui/split_container.h:240`).
+- C++ `show_grabber_icon(i)` forces the grabber of bar i to draw (−1 = none) (`:1700-1708`).
+
+#### 3.8.8 Interaction and events
+Mouse on a bar region (`SplitContainerDragger::gui_input`, `scene/gui/split_container.cpp:148-211`); everything is ignored when `collapsed`, `< 2` valid children or `!dragging_enabled` (`:154-156`):
+
+| Input | Effect | Events |
+|---|---|---|
+| LMB press | `_update_dragger_positions(0)` (clamps and stores all offsets, so an out-of-range offset snaps to the visible position), `dragging = true`, remembers `start = offset[i]`, `drag_from` = press position on the axis in parent space; `accept_event` | `drag_started` (immediately, synchronous) |
+| Mouse motion while dragging | `new = start + (pos - drag_from)` (horizontal RTL: `start - (x - drag_from)`), `set_split_offset(new, i)`, `_update_dragger_positions(i)` (clamped value stored back), `queue_sort()` | `dragged(offset)` with the **clamped** stored offset, on every motion event, even if unchanged; layout is applied later in the deferred sort |
+| LMB release | `stop_dragging()`; `accept_event` | `drag_ended` |
+| `ui_left`/`ui_up` (`ui_right` in RTL H), echo allowed | `offset -= int(0.1 * size on axis)`, `clamp_split_offset(i)`, accept | none |
+| `ui_right`/`ui_down` (`ui_left` in RTL H) | `offset += 0.1 * size`, clamp | none |
+
+- The drag keeps tracking outside the container (oracle `tests/scene/test_split_container.cpp:1497-1504`: motion to y=1000 puts the bar at `L - sep`, offset `L - sep`).
+- `stop_dragging()` (`:308-323`) also fires on `NOTIFICATION_FOCUS_EXIT`, when the dragger becomes invisible in tree while dragging, on `set_dragging_enabled(false)`, and when a dragger is removed (`:376-384`, `:1586-1590`, `:1061`); it emits `drag_ended` once (guarded by `dragging`) and then stops every multi-dragger child.
+- Programmatic changes (`set_split_offset(s)`, `clamp_split_offset`, keyboard and accessibility steps) emit **no** signal.
+- Cursor: `CURSOR_HSPLIT` / `CURSOR_VSPLIT` while `!collapsed && dragging_enabled`, else the Control default (`:213-219`).
+- Accessibility: role `SPLITTER`, numeric value = clamped offset, actions DECREMENT (+10%), INCREMENT (−10%) — note the inverted naming in the source — and SET_VALUE (set then clamp); name "Drag to resize" (`:221-249`, `:325-350`).
+- Touch handle (`touch_dragger_enabled`): a centred `TextureRect` with the touch icon, modulate `touch_dragger_color`, `touch_dragger_pressed_color` on LMB press, back on release, `touch_dragger_hover_color` on motion when not dragging, normal on mouse exit; visible only when `dragging_enabled`; cursor H/VSPLIT (`:251-306`). The grabber icon is not drawn when the touch handle is on (`:389`).
+
+#### 3.8.9 Drawing (`SplitContainerDragger` `NOTIFICATION_DRAW`, `scene/gui/split_container.cpp:386-399`)
+1. `split_bar_background` stylebox in `split_bar_rect` (always).
+2. Grabber icon centred in `split_bar_rect` when `!touch_dragger_enabled && dragger_visibility == VISIBLE && (dragging || mouse_inside || !autohide || forced)` and `cross_size - icon_cross - margin_begin - margin_end > 0` (`autohide` theme constant, default 1, means "only on hover/drag"; mouse enter/exit redraw only when autohide, `:360-374`).
+3. Editor-only highlight of the whole region (yellow 0.3 if draggable, red 0.3 otherwise) when `drag_area_highlight_in_editor` and running in the editor.
+
+#### 3.8.10 Nested intersections (`drag_nested_intersections`, `scene/gui/split_container.cpp:1328-1498`, `:1710-1724`)
+When an ancestor SplitContainer and an orthogonal descendant SplitContainer both enable it, the descendant is draggable at the bar intersections: for each descendant bar the ancestor adds a square `SplitContainerMultiDragger` (`drag_thickness = max(sep, minimum_grab_thickness)`) as a child of each adjacent ancestor bar (adjacent = the descendant's start/end edge within `minimum_grab_thickness` of the direct child's edge, start/end swapped in horizontal RTL) (`:1349-1446`). Conditions to keep them: descendant dragging enabled, not collapsed, visible in tree, orthogonal, `>= 2` valid children (`:1352`). A multi-dragger's press starts the descendant's drag *without accepting the event*, so the ancestor bar receives the same press and both bars drag together (`:59-107`); cursor `CURSOR_DRAG`; hovering forces the descendant grabber visible (`:43-57`). The traversal stops at top-level controls and edited-scene boundaries (`:1466-1472`).
+
+#### 3.8.11 Oracles — `tests/scene/test_split_container.cpp` (container 500x500, sep = 12 = `max(separation 12, grabber 8)`)
+Helper `get_rects(sc, pos, sep)` builds `[(0,0,pos,H), (pos+sep,0,L-pos-sep,H)]`; RTL mirrors (`:51-106`).
+
+| Group | Line | What / expected |
+|---|---|---|
+| One child | 132-144 | single child rect == container rect, also after `set_vertical(true)` |
+| Preserve offset | 146-189 | offset 100 survives adding, hiding, showing, removing, re-adding children (≤2 children) |
+| Dragger visibility | 192-260 | dragger hidden with 0/1 child, visible with 2; `DRAGGER_HIDDEN` -> bar at 0 gap 12; `HIDDEN_COLLAPSED` -> gap 0; collapsed hides the dragger |
+| Collapsed | 262-362 | while collapsed: cursor ARROW, drag ignored, offset 0; children at default pos (0; `L-sep`=488 for first expanded; 244 both expanded) while the stored offset (10 / −10) is kept |
+| Cursor shape | 364-399 | ARROW off the bar, HSPLIT on it at (1,1), VSPLIT after `set_vertical(true)` |
+| Min size | 414-430 | children 100x200 each -> min (212, 200); vertical -> (100, 412) |
+| Default position | 431-781 | defaults: none expanded 0; first expanded 488; second expanded 0; both 244; ratio 2:1 327; same vertical and RTL (mirrored rects). Min sizes: A min 400 -> bar 400 and `clamp_split_offset()` stores 400 (no expand) or `400-488` (first expanded); B min 400 -> bar 88; mins 200/288 -> bar 200 |
+| Set split offset | 783-933 | ±10 moves the bar from the default; 1000 / −1000 are stored unchanged while the bar stops at 488 / 0; RTL offset 10 -> rects mirrored, −10 clamps to 0 |
+| Keep offset on min-size change | 935-1004 | offsets 100/−100/20 kept when children's min sizes change but still fit |
+| Keep offset on visibility / removal / flags / move | 1006-1259 | 2-child container: offsets unchanged by hide/show, remove/add, changing expand flags (bar = new default + offset), `move_child` |
+| Resize | 1261-1462 | bar = default(L) + offset at 600/400/500 widths; at width 80 the bar clamps to `80-12`=68 (or 0 for first expanded) but the stored offset is unchanged and restores at 500 |
+| Drag | 1464-1767 | press at (1,1)+bar: no `dragged`; motion to 10 -> bar 10, offset 10, `dragged(10)`; 400 -> 400; mouse at 1000 -> bar 488 and offset 488; back to 100; release -> no signal; motion after release does nothing. First expanded: press at 488 then button-less motion does not move (offset 0). Both expanded: offset = pos − 244 |
+| More children: default | 1799-1887 | 3 children min 10: offsets `[0,0]`; none expanded -> bars `[10, 32]` and clamp stores `[10, 32]`; first expanded -> `[456, 478]`, clamp -> `[-32, -10]`; second -> `[10, 478]` (`[10, -10]`); third -> `[10, 32]`; first+second -> `[233, 478]` (`[0, -10]`); first+third -> `[233, 255]` (`[0,0]`); second+third -> `[10, 255]` (`[10, 0]`); all -> `[158, 329]` (+1 pixel error); ratios 1:2:3 -> `[79, 250]` |
+| More children: set offsets | 1889-2042 | none expanded: `[50,0]` -> bars `[50,72]`; `[0,50]` -> `[10,50]`; `[-50,-50]` -> `[10,32]`; `[1000,0]` -> `[456,478]`; first bar has priority in conflicts; first expanded and all expanded variants (bars move independently until they collide; earlier bar wins) |
+| More children: resize | 2044-2163 | bars follow defaults on resize, offsets kept |
+| Visibility changes (3 children) | 2165-2248 | none expanded, offsets `[50,122]`: hide A -> `[60]`; show -> `[50,122]`; hide B or C -> `[50]`. All expanded `[50,60]`: hide/show recomputes; after show the offsets are `[49,59]` (one pixel lost to int rounding) |
+| Move children | 2250-2272 | `[50,80]`, move A to 1 -> `[18, 80]` (`30 - sep`); move C to 0 -> `[408, 470]`; move back -> `[50, 80]` |
+| Show child without room | 2274-2366 | showing a hidden child (size 100) shrinks the *largest* visible child first: `[360]` -> `[100,360]`; `[60]` -> `[100, 172]`; equal halves -> `[100, 300]` with B and C equal |
+
+### 3.9 ScrollContainer
+
+`ScrollContainer : Container` (`scene/gui/scroll_container.h:39`). Constructor (`scene/gui/scroll_container.cpp:973-1017`): `clip_contents = true`, `propagate_maximum_size = false`, `deadzone = ProjectSettings gui/common/default_scroll_deadzone` (default 0, `:951`). Theme (`scene/theme/default_theme.cpp:653-670`): `panel` = empty StyleBox; `focus` = flat box in the focus colour, expanded 4 px on every side, 2 px border, no centre; `scroll_hint_vertical/horizontal` icons, colours black; `scrollbar_h/v_separation` not set (0). It also reads `Tree`'s `scroll_border` (4) and `scroll_speed` (12) on theme change for drag-hover scrolling (`scene/gui/scroll_container.cpp:510-514`, `scene/theme/default_theme.cpp:952-953`).
+
 **Coverage reference — Godot `ScrollContainer`** (declared `scene/gui/scroll_container.h:39` (`: Container`); binds `scene/gui/scroll_container.cpp:866`; reference `doc/classes/ScrollContainer.xml`). A container used to provide scrollbars to a child control when needed.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `scroll_container.cpp` |
@@ -1281,6 +1413,69 @@ Enumerated options:
 | `panel` | stylebox | 657: `empty` | 942 |
 
 Operations (Godot methods, 3): `ensure_control_visible(control)`, `get_h_scroll_bar()`, `get_v_scroll_bar()`.
+
+Incidental vs required: Godot implements the bars as real `HScrollBar`/`VScrollBar` children, the focus ring as a `PanelContainer` and the hints as two `TextureRect`s, all `INTERNAL_MODE_BACK` children (`:974-1011`); the scrollbars are reachable via `get_h_scroll_bar()`/`get_v_scroll_bar()` and the code tolerates them being re-parented away (`_is_h_scroll_visible` checks `get_parent() == this`, `:137-144`). The requirement: two scroll ranges (value/max/page/step, the ScrollBar behaviour from the Range section), drawn and hit-tested over the content, a focus ring drawn *above* the scrolled content (the reason for the panel, `:1002-1005`), and edge hints.
+
+#### 3.9.1 Scrollbars and modes
+- Internal bars: `_h_scroll`, `_v_scroll`, `focus_mode = NONE`, `use_parent_material`; their `value_changed` -> `_scroll_moved` -> `queue_sort()` (the content is moved in the next sort, not immediately) (`:988-1000`, `:715-717`).
+- Mode semantics (`_update_scrollbars`, `:639-660`; `_reposition_children` `:394-406`): with `largest` = per-axis max of content children's `bound_min`, and the inner size = size minus panel margins:
+
+| Mode | Bar visible | Space reserved for bar | User/programmatic scrolling |
+|---|---|---|---|
+| `DISABLED` (0) | never | no | wheel/drag ignored on that axis; content min size propagates (the container's min size grows to the content, `:64-68`, `:77-81`) |
+| `AUTO` (1, default) | if `largest > inner` | when visible | yes |
+| `SHOW_ALWAYS` (2) | always | yes | yes |
+| `SHOW_NEVER` (3) | never | no | yes (wheel, drag, `ensure_control_visible`) |
+| `RESERVE` (4) | if `largest > inner` | always | yes |
+| `MAXIMIZE_FIRST` (5) | like AUTO | when visible | yes; min size on that axis = `min(largest, combined max)` so the container grows up to its max size before scrolling (`:69-75`, `:82-88`) |
+
+- Ranges: `h.max = largest.x`, `h.page = inner.x - (v visible ? v.bound_min.x : 0)`; `v.max = largest.y`, `v.page = inner.y - (h visible ? h.bound_min.y : 0)` (`:651-655`). Bar rects are set *deferred* (`_update_scrollbar_position`, `:327-351`, guarded by `_updating_scrollbars`): H bar along the bottom inside the margins, leaving room for the V bar on the right (on the left in RTL, margins swapped); V bar on the right edge (left in RTL, via anchors).
+- **Minimum size** (`_get_minimum_size`, `:43-94`): only axes in `DISABLED` or `MAXIMIZE_FIRST` contribute content size (+ the other bar's min width + separation when that bar would show); other axes contribute 0; plus panel/focus margins. Also caches `largest_child_min_size`, which `_update_scrollbars` relies on (computed in the min-size pass).
+- Inner max size (for children): own max minus panel min size minus visible/reserved bars (`:104-119`), but `propagate_maximum_size` is off by default.
+
+#### 3.9.2 Content placement (`_reposition_children`, `scene/gui/scroll_container.cpp:384-443`)
+Area = size minus margins (`_get_margins`: panel margins, each raised to the focus style's margin when `draw_focus_border`, `:146-172`), minus `h.min.y + scrollbar_v_separation` if the H bar is visible or RESERVE, minus `v.min.x + scrollbar_h_separation` if the V bar is visible or RESERVE (in RTL the origin also moves right by that width). For every content child (all sortable children except the internal ones): `r = Rect2(-(h_scroll, v_scroll), combined_min)`; on an axis with `EXPAND`, `r.size = max(area, min)` capped by the child's max; `r.position += margin origin`, `floor()`; `fit_child_in_rect`. Not EXPAND -> the child keeps its min size (there is no FILL-to-area without EXPAND). Then the focus panel covers the whole container, `update_maximum_size()`, redraw. Several content children are all placed at the same scroll origin (a configuration warning is issued unless there is exactly one, `:833-852`).
+Re-sort triggers: `SORT_CHILDREN`, `READY` (also connects `viewport.gui_focus_changed`), scroll value changes; `THEME_CHANGED` / `LAYOUT_DIRECTION_CHANGED` / `TRANSLATION_CHANGED` call `_reposition_children` (or only the bar positions before ready) deferred (`:502-526`).
+
+#### 3.9.3 Methods
+- `set_h_scroll(px)` / `set_v_scroll(px)`: `bar.set_value(px)` (clamped by the Range to `[0, max - page]`), then `_cancel_drag()` (ends any touch drag/inertia, may emit `scroll_ended`) (`:719-735`). Getters return `int(bar.value)`. Properties `scroll_horizontal`/`scroll_vertical`.
+- Custom steps forward to the bars (`:737-751`); `set_horizontal/vertical_scroll_mode`: if changed, `update_minimum_size()` + `queue_sort()` (`:753-775`). `set_deadzone`, `set_follow_focus`, `set_scroll_horizontal_by_default`, C++ `set_scroll_on_drag_hover` just store. `set_scroll_hint_mode` -> `_update_scroll_hints()`; `set_tile_scroll_hint` switches hint textures between `STRETCH_TILE` and `STRETCH_SCALE` (`:797-819`). `set_draw_focus_border`: if changed and ready, `_reposition_children()` (margins change) (`:954-962`).
+- `ensure_control_visible(c)` (`:365-382`): `c` must be a descendant (error otherwise). Takes `c`'s rect in this container's local space (rotation of the container removed); `side = v bar visible ? v.width : 0`, `bottom = h bar visible ? h.height : 0`; `dx = max(min(x - (rtl ? side : 0), 0), x + w - W + (rtl ? 0 : side))`, `dy = max(min(y, 0), y + h - H + bottom)`; then `set_h_scroll(h + dx)`, `set_v_scroll(v + dy)`. Minimal scroll to reveal; when the control is larger than the view and overflows on both sides, `max(...)` reveals its **end** (right/bottom) edge. Panel margins are not considered.
+- `follow_focus`: on `viewport.gui_focus_changed(c)`, if `c` is a descendant, `ensure_control_visible(c)` (`:353-363`). Note `ensure_control_visible` uses the child's *current* position, so it is exact only after the content was sorted.
+
+#### 3.9.4 Input (`gui_input`, `scene/gui/scroll_container.cpp:174-325`)
+- **Wheel** (press events only): `swap = scroll_horizontal_by_default XOR shift`. `WHEEL_UP/DOWN` scroll H instead of V when (`h enabled && swap`) or the V bar is hidden while V mode is not `SHOW_NEVER`; else V. `WHEEL_LEFT/RIGHT` mirror that. Amount = `±page / 8 * factor` (`ScrollBar::PAGE_DIVISOR = 8`, `scene/gui/scroll_bar.h:116`) via `ScrollBar::scroll` (`scroll_to(value + delta)`, which emits the bar's `scrolling` signal when the value changes, `scene/gui/scroll_bar.cpp:554-564`). The event is accepted only if a value actually changed, so nested scroll containers pass the wheel up at their limits (`:231-234`).
+- **Pan gesture**: `bar.scroll(page * delta / 8)` on each enabled axis; accepted if changed (`:311-324`).
+- **Touch drag scrolling** (only when `DisplayServer::is_touchscreen_available()`; LMB events, which include emulated touch) (`:237-309`):
+
+| Step | Behaviour |
+|---|---|
+| LMB press | cancel a running drag; `drag_from = (h, v)`, reset accumulators and speed, `drag_touching = true`, enable internal process (`:246-260`) |
+| Motion while touching | `drag_accum -= relative`; once `|accum| > deadzone` on an enabled axis: first time -> `propagate_notification(NOTIFICATION_SCROLL_BEGIN)` **then** emit `scroll_started`, `accum = -motion` (restart from this motion); each time -> `scroll_to(drag_from + accum)` on enabled axes (`:276-302`). Event accepted if a value changed |
+| Internal process while touching | every frame where `time_since_motion == 0` or `> 0.1 s`: `drag_speed = (accum - last_accum)/delta`; `time_since_motion += delta` (`:625-633`) |
+| LMB release | `speed == 0` -> `_cancel_drag()`; else switch to inertia (`:262-270`) |
+| Inertia (process) | `pos += speed*delta`, clamped to `[0, max - page]` (an axis that hits a bound stops); speed magnitude decays by `1000 px/s` per second; when both axes stopped -> `_cancel_drag()` (`:570-624`) |
+| `_cancel_drag()` | stop processing, reset state; if past the deadzone: emit `scroll_ended` **then** `propagate_notification(NOTIFICATION_SCROLL_END)` (`:121-135`) |
+
+  `NOTIFICATION_SCROLL_BEGIN` reaches every descendant; e.g. `BaseButton` drops a pending press on it (`scene/gui/base_button.cpp:180-186`), which is how touch-scrolling a list of buttons does not click them. Note the asymmetric order (notification before `scroll_started`, `scroll_ended` before notification). `scroll_started`/`scroll_ended` fire **only** for touch-drag scrolling, never for wheel, scrollbar dragging or programmatic changes; `set_h_scroll`/`set_v_scroll` during a drag end it with `scroll_ended`.
+- **Drag-and-drop hover scrolling** (`scroll_on_drag_hover`, C++ only, used by editors): during a GUI drag, while the mouse is within `scroll_border` of an edge (rect grown by `scroll_border`), the view scrolls by `(distance into the border) * scroll_speed * delta` per frame (`:534-568`).
+- No keyboard handling of its own; keyboard navigation moves focus and `follow_focus` scrolls. Accessibility: role `SCROLL_VIEW` (or `REGION`), actions scroll up/down/left/right (item unit = page/8, otherwise a full page) and set-offset (`:445-500`).
+
+#### 3.9.5 Drawing
+`NOTIFICATION_DRAW`: `panel` stylebox over the whole rect; `focus_border_is_drawn = draw_focus_border && (has_focus(true) || a descendant has focus)` toggles the focus panel's visibility (`:528-531`); focus changes anywhere in the viewport re-evaluate and redraw (`:357-362`). The focus panel is an internal child after the content, so the ring is drawn over the content.
+**Scroll hints** (`_update_scroll_hints`, `:662-713`, run on every reposition and theme change): vertical hints are used when `v > 1` or `v < largest.y - inner.y - 1`; then the top hint (vertical texture, full width, texture height, at the top) shows when `v > 1` and mode is ALL or TOP_AND_LEFT, the bottom hint (same texture flipped vertically, at the bottom) when below max and mode ALL or BOTTOM_AND_RIGHT — but both only when there is **no** horizontal hint need. Otherwise horizontal hints (texture width, full height; right one flipped horizontally; in RTL the TOP_AND_LEFT/BOTTOM_AND_RIGHT meaning swaps sides). Consequence: when both axes are scrolled, no hint is shown at all. Hints ignore the mouse and are modulated with the hint colours.
+
+#### 3.9.6 Oracles — `tests/scene/test_scroll_container.cpp`
+- `:38-91` defaults: both modes AUTO, hint mode DISABLED, tile off, follow_focus off, horizontal-by-default off, focus border off, `clip_contents` on, scroll 0/0, both bars exist and are hidden for a 20x20 child in 100x100.
+- `:93-218` modes with a 100x100 child: AUTO at 50x50 both bars visible, at 150x150 hidden; DISABLED: hidden at both sizes and `ensure_control_visible` on an out-of-view grandchild does not scroll; SHOW_ALWAYS: visible at both sizes; SHOW_NEVER: hidden, but `ensure_control_visible` still scrolls (> 0); RESERVE: visible at 50x50, hidden at 150x150.
+- `:220-280` setters: scroll (25,35) round-trip with a 300x300 child in 100x100; custom steps 7/9; deadzone 13; flags round-trip.
+- `:282-357` `ensure_control_visible` of a 20x20 target at (260,250) inside 300x300 content in 100x100: both scrolls > 0 and the target lies fully inside `[scroll, scroll + size - bar size]`; same via `follow_focus` + `grab_focus()`.
+- `:359-473` configuration warnings: 1 with no content child, 0 with one, 1 with two.
+- No tests for wheel, touch drag/inertia, `scroll_started`/`scroll_ended`, hints, focus border.
+
+### 3.10 FoldableContainer and FoldableGroup
+
+`FoldableContainer : Container` (`scene/gui/foldable_container.h:38`): a collapsible panel with a clickable title bar. `FoldableGroup : Resource` (`scene/gui/foldable_container.h:153`, `resource_local_to_scene = true` in its constructor, `scene/gui/foldable_container.cpp:689-691`) makes a set of containers behave like an accordion. Constructor `FoldableContainer(title = "")`: shapes the title, `focus_mode = FOCUS_ALL`, `mouse_filter = STOP` (`:627-632`). Default theme (`scene/theme/default_theme.cpp:1325-1357`): `title_panel` flat pressed-colour box with square bottom corners; `title_hover_panel` hover colour, square bottom; `title_collapsed_panel` / `title_collapsed_hover_panel` fully rounded pressed / hover boxes; `panel` normal colour, content margin `default_margin`, square top corners; `focus` 2 px outline; font null (theme default) at `default_font_size`; colours `font_color`, `hover_font_color`, `collapsed_font_color`, outline white; arrows `arrow_down` (expanded), `arrow_up` (expanded, bottom title), `arrow_right` (folded), `arrow_left` (folded, RTL); `outline_size` 0; `h_separation` `round(2*scale)`.
 
 **Coverage reference — Godot `FoldableContainer`** (declared `scene/gui/foldable_container.h:38` (`: Container`); binds `scene/gui/foldable_container.cpp:565`; reference `doc/classes/FoldableContainer.xml`). A container that can be expanded/collapsed.
 
@@ -1337,6 +1532,51 @@ Events (Godot signals; see the prose for firing rules): `expanded(container: Fol
 
 Operations (Godot methods, 2): `get_containers() const`, `get_expanded_container() const`.
 
+Incidental vs required: title-bar controls are realised as `INTERNAL_MODE_FRONT` children of the container; folding is realised by toggling the *content children's* `visible` property. Both are observable in Godot (scripts see `visible` change), so luna must at least reproduce "content children are hidden while folded" as state, even if the mechanism differs.
+
+#### 3.10.1 Title metrics (`_update_title_min_size`, `scene/gui/foldable_container.cpp:472-510`)
+`ts` = `title_collapsed_panel` when folded else `title_panel` (the *hover* variants never affect metrics); `icon` per `_get_title_icon()` (`:459-466`: expanded -> `expanded_arrow` (top) / `expanded_arrow_mirrored` (bottom); folded -> `folded_arrow`, or `folded_arrow_mirrored` in RTL); `sep = max(h_separation, 0)` (`scene/gui/foldable_container.h:93`).
+- `w = ts.min.w + icon.w`; with a title: `w += sep`, `h = ts.min.h + max(text.h, icon.h)`, and `w += text.w` only when `title_text_overrun_behavior == NO_TRIMMING`; without a title `h = ts.min.h + icon.h`.
+- Visible title-bar controls: `w += sum(bound_min.w) + sep * count`; `h = max(h, ts.min.h + max control height)`.
+
+#### 3.10.2 Minimum size and layout
+- Min size (`:37-55`): folded -> the title size only; else `(max(content.w + panel.min.w, title.w), content.h + panel.min.h + title.h)` where content = per-axis max `bound_min` of `VISIBLE_IN_TREE` sortable children. Desired size analogous (`:57-75`). Inner max = own max minus panel min size (`:77-85`).
+- Sort (`:360-418`): title controls are placed in a row at the title's vertical centre (`v = title.h/2 + (ts.top - ts.bottom)/2`; bottom title: `size.h - title.h/2 + (ts.bottom - ts.top)/2`), each at its `bound_min` size, starting at `size.w - ts.right - controls_width` (LTR) or `ts.left` iterating in reverse (RTL), spaced by `sep`; hidden controls are skipped. Content rect: `x = rtl ? panel.right : panel.left`, `w = size.w - panel.left - panel.right`, `y = panel.top (+ title.h if title at top)`, `h = size.h - panel.top - panel.bottom - title.h`. **Every** non-internal Control child (visibility ignored) gets `set_visible(!folded)`, and when expanded is fitted into that rect. Consequence: a content child hidden by user code becomes visible again on the next sort of an expanded container.
+- Re-shaping and min-size update on `LAYOUT_DIRECTION_CHANGED`, `TRANSLATION_CHANGED`, `THEME_CHANGED` (`:427-433`). `set_title`, `set_language`, `set_title_text_overrun_behavior` reshape + `update_minimum_size()` + redraw; `set_title_text_direction` reshape + redraw (invalid index -> error); `set_title_alignment` (index 0..2 checked) reshapes only if the effective alignment changed; `set_title_position` (checked against `POSITION_MAX`) redraw + `queue_sort()` (`:144-226`).
+- Shaping (`_shape`, `:512-531`): skipped if the font is null or size 0; one `TextLine`, direction from `title_text_direction` (INHERITED -> the control's layout direction), alignment LEFT/RIGHT swapped in RTL (`_get_actual_alignment`, `:533-542`), overrun behaviour, translated title (`atr`), `language` or the locale.
+
+#### 3.10.3 Folding state and events
+| Call / input | State change | Events |
+|---|---|---|
+| `set_folded(b)` / property `folded` | applies group rules (below); on change: `update_minimum_size()`, `queue_sort()`, redraw (`:97-113`) | **none** from the container; expanding a grouped container emits the group's `expanded(container)` *before* `folded` is updated (`:100-102`) |
+| `fold()` / `expand()` | `set_folded(true/false)` | `folding_changed(is_folded)` **always**, with the resulting state, even when nothing changed or the group refused (`:87-95`) |
+| LMB press inside the title rect | `set_folded(!folded)`; accept | `folding_changed(folded)` always (`:272-279`) |
+| `ui_accept` (pressed, no echo, exact modifiers) while focused | toggle; accept | `folding_changed(folded)` always (`:265-270`) |
+| mouse motion | hover flag = pointer in title rect; redraw on change (`:251-263`); `MOUSE_EXIT` clears it (`:420-425`) | — |
+
+**Group rules** (`set_folded`, `scene/gui/foldable_container.cpp:97-113`; `set_foldable_group` `:119-138`; `FoldableGroup` `:640-687`):
+- Expanding a grouped container folds every other container of the group first (`_update_group`, via `set_folded(true)` with `updating_group` set so the "keep one open" rule is bypassed; these fold silently — no `folding_changed`), then emits `expanded(this)`, then changes state.
+- Folding the group's expanded container is refused (silent no-op) unless `allow_folding_all` (or while the group itself is updating).
+- Joining a group (`set_foldable_group`): leaves the old group; if this container is folded and the group has no expanded container and `!allow_folding_all` -> it expands; if it is expanded and the group already has one -> it folds (`changing_group` suppresses group side-effects and `expanded`).
+- `get_expanded_container()` returns the first non-folded member in set iteration order, or null. `get_containers()` returns all members. `set_allow_folding_all(false)` with nothing expanded expands the first member (`:650-657`). Members are removed on group change and in the destructor (`:634-638`).
+
+#### 3.10.4 Hit-testing, tooltip, focus, drawing
+- `has_point`: folded -> only the title rect (the area below/above passes through); else the whole rect (`:289-294`). Tooltip only over the title strip (`:282-287`).
+- Focus: `FOCUS_ALL`, keyboard toggle with `ui_accept`; the focus box surrounds the whole control (expanded) or the title rect (folded).
+- Draw order (`:298-358`): title stylebox (hover/collapsed variant) in the title rect; arrow icon at `ts.left` (RTL: `size.w - ts.right - icon.w`), vertically centred; title text after icon + `sep` (RTL: text starts after the title controls), available width `size.w - ts.min.w - icon.w - sep - controls_width(+sep)`, drawn only if `> 0`, outline first when `outline_size > 0` and outline alpha > 0; colour: hover > collapsed > normal; then (expanded only) `panel` in the content area; then `focus` if `has_focus(true)`.
+- `title_position = BOTTOM`: title rect at the bottom; every stylebox is drawn vertically flipped (`_draw_flippable_stylebox`, `:554-563`) so the square-cornered edge faces the content.
+
+#### 3.10.5 Oracles — `tests/scene/test_foldable_container.cpp`
+- `:42-89` defaults: expanded, empty title, alignment LEFT, position TOP, text direction AUTO, overrun NO_TRIMMING, empty language, `FOCUS_ALL`, `MOUSE_FILTER_STOP`, no group.
+- `:91-150` "Section" with a 120x80 child: child visible; `fold()` -> folded, child hidden, min height smaller; `expand()` -> child visible; `set_folded(true/false)` round-trip.
+- `:152-195` title-bar control 30x20 with 40x40 content in 200x140: control re-parented to the container; switching to `POSITION_BOTTOM` moves the control down and the content up; `remove_title_bar_control` detaches it (parent null).
+- `:197-268` group: A and B folded, then joined -> A auto-expands, B stays folded, `get_expanded_container() == A`; expanding B folds A; folding B is refused; with `allow_folding_all` folding B works and `get_expanded_container()` is null.
+- Not covered: `folding_changed` emission (incl. the "always emits" quirk), `expanded` signal order, mouse/keyboard toggling, drawing.
+
+### 3.11 SubViewportContainer
+
+`SubViewportContainer : Container` (`scene/gui/subviewport_container.h:35`): displays the texture of its `SubViewport` children and forwards input into them. Defaults `stretch = false`, `stretch_shrink = 1`, `mouse_target = false` (`scene/gui/subviewport_container.h:38-40`); constructor enables unhandled-input processing and sets `focus_mode = FOCUS_CLICK` (`scene/gui/subviewport_container.cpp:308-311`). No theme items. It does not position children (SubViewports are not Controls); the only "layout" is the viewport size.
+
 **Coverage reference — Godot `SubViewportContainer`** (declared `scene/gui/subviewport_container.h:35` (`: Container`); binds `scene/gui/subviewport_container.cpp:291`; reference `doc/classes/SubViewportContainer.xml`). A container used for displaying the contents of a .
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `subviewport_container.cpp` |
@@ -1349,11 +1589,24 @@ Overridden inherited defaults: `focus_mode` = `1`.
 
 Operations (Godot methods, 1): `_propagate_input_event(event) virtual const`.
 
+Incidental vs required: the requirement is "embed an independent render target + input root inside a UI rect, with optional scaling"; the specific node pairing (container + child SubViewport node, `push_input`) is Godot structure. Its coupling to `Viewport` (input routing, mouse-over, section root, drag-and-drop targets) is the hard part and belongs with the Viewport/Window section.
+
+- **Size** (`:37-97`): min size = `(0,0)` when `stretch`, else per-axis max of child SubViewports' `size`. With `stretch`, on `RESIZED` and on `set_stretch`/`set_stretch_shrink`, each child SubViewport gets `set_size_force(get_size() / shrink)` (integer `Size2i` conversion truncates), and manual `SubViewport.size` changes are refused with a warning (`scene/main/viewport.cpp:5616-5632`). `set_stretch` (if changed): recalc, `update_minimum_size()`, `queue_sort()`, redraw. `set_stretch_shrink(n)`: `n < 1` -> error; recalc + redraw only. Allowed size flags: none (`:103-109`).
+- **Update mode**: on `ENTER_TREE` and `VISIBILITY_CHANGED` every child SubViewport gets `UPDATE_ALWAYS` if the container is visible in tree, else `UPDATE_DISABLED`, and `handle_input_locally = false` (`:117-133`).
+- **Drawing** (`:135-148`): for each child SubViewport, its texture drawn at `(0,0)` with size = container size (stretch) or the viewport's own size (no stretch; the texture is not clipped or scaled to the container). Child add/remove redraws (`:258-268`).
+- **Input forwarding**: positional events (`InputEventMouse*`, `ScreenDrag`, `ScreenTouch`, `Gesture`) arrive through `gui_input` (already in container-local coordinates), are scaled by `1/shrink` when `stretch && shrink > 1`, and are `push_input` into every child SubViewport not `input_disabled` (`:203-248`). Non-positional events (keys, joypad, actions) are forwarded from `input()` while the container has focus (`FOCUS_ENTER` enables `input`, disables `unhandled_input`) or from `unhandled_input()` otherwise (`FOCUS_EXIT`), so a focused container sees keys *before* the GUI of its own viewport, an unfocused one only after nobody handled them (`:150-201`). Optional script hook `_propagate_input_event(event) -> bool` vetoes forwarding per event (`:194-198`, `:214-219`). Nothing is forwarded in the editor (`:185-187`, `:206-208`).
+- **Mouse-over / `mouse_target`**: when the mouse hovers the container, the parent viewport computes the position in each child SubViewport (`global_transform_with_canvas⁻¹`, `/ shrink`) and updates their mouse-over state (`scene/main/viewport.cpp:3402-3422`). `mouse_target = false` (default): Controls inside the SubViewport are the targets for drag-and-drop drop detection and cursor shape; `true`: the container itself is (`scene/main/viewport.cpp:3424-3429`, `doc/classes/SubViewportContainer.xml:24-28`). A container with `mouse_filter = IGNORE` also disables passive physics-picking hover in its SubViewports (`scene/main/viewport.cpp:822-829`). The container's own `default_cursor_shape` has no effect (configuration warning, `:284-286`).
+- Coordinate mapping for popups/screen transforms inside the SubViewport multiplies by `shrink` when stretched (`scene/main/viewport.cpp:5714-5742`).
+- Configuration warnings: no SubViewport child; non-arrow default cursor (`:270-289`).
+- **Oracles**: no `tests/scene/test_subviewport_container.cpp`. Two cases in `tests/scene/test_viewport.cpp`: `:1402` drag-and-drop from the root into a 100x100 SubViewport shown by a container at (200,50) and into an embedded Window (positions map 1:1, e.g. screen (215,65) hits the SubViewport's control at (10,10)); `:1521-1550` cursor shape over a Control inside the SubViewport (`CURSOR_FORBIDDEN`) wins over the container's own `CURSOR_ARROW`. No tests for `stretch`/`stretch_shrink` sizing, input scaling, focus-dependent key forwarding or `mouse_target`.
+
 ## 4. Display controls and buttons
 
 ### 4.1 Label
 
 Role: `Label : Control` — non-interactive plain-text display with shaping, wrapping, trimming and partial reveal (`scene/gui/label.h:36`). Creates no child nodes; owns one TextServer shaped-text buffer per paragraph plus one shaped-line buffer per visual line (`scene/gui/label.h:53-61`). Constructor: connects `maximum_size_changed` to `_maximum_size_changed`, sets `mouse_filter = MOUSE_FILTER_IGNORE`, `size_flags_vertical = SIZE_SHRINK_CENTER` (`scene/gui/label.cpp:1526-1532`).
+
+Events: none (Label emits no signals). Incidental vs required: the per-paragraph/per-line RID cache and its four dirty flags are a Godot caching strategy; the requirement is the observable output — line breaks, line count, visible lines, minimum/desired size, character bounds and the layered glyph drawing below. `visible_characters`/`visible_ratio` are the hook typewriter effects use, so their exact rounding (`int(total * ratio)`) is observable.
 
 **Coverage reference — Godot `Label`** (declared `scene/gui/label.h:36` (`: Control`); binds `scene/gui/label.cpp:1429`; reference `doc/classes/Label.xml`). A control for displaying plain text.
 
@@ -1535,7 +1788,9 @@ Array methods (both families identical): `set_*_count(n)` (`ERR_FAIL_COND(n < 0)
 - `:136-259` "Sizing": custom max `(50, -1)`, min `(25, 0)`. For AUTOWRAP_OFF, every wrap mode, clip, and every overrun behaviour: `25 < size.width <= 50` (desired size grows to the max width; set_size clamps to max, `scene/gui/control.cpp:1537-1543`).
 No tests for LabelSettings, visible_characters, alignment, or drawing; port these by golden checks on line counts / `get_character_bounds`.
 
-### 4.A Coverage reference blocks
+### 4.2 Panel
+
+Role: `Panel : Control` — draws the `panel` stylebox over its full rect, nothing else (`scene/gui/panel.cpp:45-48`). Constructor sets `mouse_filter = MOUSE_FILTER_STOP` ("has visible stylebox") (`scene/gui/panel.cpp:56-59`). No `get_minimum_size` override (contrast PanelContainer, which adds stylebox padding to children). No events, no focus handling. Accessibility role `ROLE_PANEL` (`scene/gui/panel.cpp:42`). Default theme `panel` = flat stylebox in `style_normal_color` with zero content margins (`scene/theme/default_theme.cpp:134`).
 
 **Coverage reference — Godot `Panel`** (declared `scene/gui/panel.h:35` (`: Control`); binds `scene/gui/panel.cpp:52`; reference `doc/classes/Panel.xml`). A GUI control that displays a .
 
@@ -1543,11 +1798,23 @@ No tests for LabelSettings, visible_characters, alignment, or drawing; port thes
 |---|---|---|---|
 | `panel` | stylebox | 134: `make_flat_stylebox(style_normal_color, 0, 0, 0, 0)` | 53 |
 
+Oracles: none (`tests/scene/test_panel_container.cpp` covers PanelContainer only).
+
+### 4.3 ColorRect
+
+Role: `ColorRect : Control` — one filled `draw_rect(Rect2(0, size), color)` (`scene/gui/color_rect.cpp:58-60`). `set_color` is a no-op if equal, else redraw + accessibility update (`scene/gui/color_rect.cpp:36-43`). Default `Color(1,1,1)` (`scene/gui/color_rect.h:38`). No constructor override → Control defaults (mouse filter STOP, focus none). Minimum size 0. Accessibility exposes the colour value (`scene/gui/color_rect.cpp:55`). No events.
+
 **Coverage reference — Godot `ColorRect`** (declared `scene/gui/color_rect.h:35` (`: Control`); binds `scene/gui/color_rect.cpp:64`; reference `doc/classes/ColorRect.xml`). A control that displays a solid color rectangle.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `color_rect.cpp` |
 |---|---|---|---|
 | `color` | Color | `Color(1, 1, 1, 1)` | 68 |
+
+Oracles: none.
+
+### 4.4 TextureRect
+
+Role: `TextureRect : Control` — draws one `Texture2D` with an expand rule (minimum size) and a stretch rule (drawing). Constructor: `mouse_filter = MOUSE_FILTER_PASS` (`scene/gui/texture_rect.cpp:299-301`). No events.
 
 **Coverage reference — Godot `TextureRect`** (declared `scene/gui/texture_rect.h:35` (`: Control`); binds `scene/gui/texture_rect.cpp:173`; reference `doc/classes/TextureRect.xml`). A control that displays a texture.
 
@@ -1564,6 +1831,43 @@ Overridden inherited defaults: `mouse_filter` = `1`.
 Enumerated options:
 - `ExpandMode`: `EXPAND_KEEP_SIZE`=0, `EXPAND_IGNORE_SIZE`=1, `EXPAND_FIT_WIDTH`=2, `EXPAND_FIT_WIDTH_PROPORTIONAL`=3, `EXPAND_FIT_HEIGHT`=4, `EXPAND_FIT_HEIGHT_PROPORTIONAL`=5
 - `StretchMode`: `STRETCH_SCALE`=0, `STRETCH_TILE`=1, `STRETCH_KEEP`=2, `STRETCH_KEEP_CENTERED`=3, `STRETCH_KEEP_ASPECT`=4, `STRETCH_KEEP_ASPECT_CENTERED`=5, `STRETCH_KEEP_ASPECT_COVERED`=6
+
+Minimum size (`scene/gui/texture_rect.cpp:128-154`); `(0,0)` without a texture:
+
+| expand_mode | minimum size |
+|---|---|
+| KEEP_SIZE | `texture.get_size()` |
+| IGNORE_SIZE | `(0, 0)` |
+| FIT_WIDTH | `(size.y, 0)` (square: width follows the current height) |
+| FIT_WIDTH_PROPORTIONAL | `(size.y * tex_w / tex_h, 0)` |
+| FIT_HEIGHT | `(0, size.x)` |
+| FIT_HEIGHT_PROPORTIONAL | `(0, size.x * tex_h / tex_w)` |
+
+The FIT_* modes depend on the current size, so `NOTIFICATION_RESIZED` calls `update_minimum_size()` (`scene/gui/texture_rect.cpp:122-124`) — a size → min-size feedback that the layout pass must tolerate (it converges because only the cross axis is constrained).
+
+Drawing (`scene/gui/texture_rect.cpp:38-121`), nothing if the texture is null:
+
+| stretch_mode | dest rect | notes |
+|---|---|---|
+| SCALE | `(0,0,size)` | |
+| TILE | `(0,0,size)`, tiled | AtlasTexture tiling goes through a nine-patch with zero margins and TILE axes (`:105-116`); config warning if an atlas in the chain has a non-zero margin (`:156-171`) |
+| KEEP | `(0,0,tex_size)` | |
+| KEEP_CENTERED | `((size - tex)/2, tex_size)` | |
+| KEEP_ASPECT | fit inside: `w = int(tex_w * size.h / tex_h)`, `h = size.h`; if `w > size.w`: `w = size.w`, `h = int(tex_h * w / tex_w)`; at origin | integer truncation (`:65-83`) |
+| KEEP_ASPECT_CENTERED | same, offset `(size - (w,h)) / 2` | |
+| KEEP_ASPECT_COVERED | dest = full rect; source region `pos = abs((tex*scale - size)/scale)/2`, `size = size/scale`, `scale = max(size.w/tex.w, size.h/tex.h)` | `draw_texture_rect_region` (`:84-94`, `:100-101`) |
+
+Flip: `flip_h`/`flip_v` negate the dest size (`scene/gui/texture_rect.cpp:97-98`); the renderer turns a negative size into a flip flag and keeps the rect position (`servers/rendering/renderer_canvas_cull.cpp:1585-1592`) — the image mirrors in place. Setters: `texture` (re)connects the texture's `changed` → redraw + min size + warnings (`scene/gui/texture_rect.cpp:217-239`); `expand_mode` → redraw + min size (`:245-253`); `stretch_mode` → redraw + warnings (`:259-267`); flips → redraw (`:273-293`). Deprecated `expand`/`ignore_texture_size = true` map to `EXPAND_IGNORE_SIZE` (`:208-214`).
+
+Oracles `tests/scene/test_texture_rect.cpp`:
+- `:44-59` defaults: null texture, KEEP_SIZE, SCALE, no flips, `mouse_filter == PASS`, min size `(0,0)`.
+- `:61-74` set/get texture; `:76-98` expand-mode round trip; `:100-125` stretch-mode round trip; `:127-155` flips independent.
+- `:157-191` min size with a 64x32 texture: KEEP_SIZE → `(64,32)`; IGNORE_SIZE → `(0,0)`; clearing the texture → `(0,0)`.
+- `:193-220` warnings: none by default; none for TILE + plain texture; exactly 1 for TILE + AtlasTexture with margin `(1,0,0,0)`.
+
+### 4.5 NinePatchRect
+
+Role: `NinePatchRect : Control` — draws a texture region as a 9-slice (`scene/gui/nine_patch_rect.cpp:37-53`). Constructor `mouse_filter = MOUSE_FILTER_IGNORE` (`scene/gui/nine_patch_rect.cpp:192-194`).
 
 **Coverage reference — Godot `NinePatchRect`** (declared `scene/gui/nine_patch_rect.h:35` (`: Control`); binds `scene/gui/nine_patch_rect.cpp:59`; reference `doc/classes/NinePatchRect.xml`). A control that displays a texture by keeping its corners intact, but tiling its edges and center.
 
@@ -1588,6 +1892,23 @@ Enumerated options:
 
 Operations (Godot methods, 2): `get_patch_margin(margin) const`, `set_patch_margin(margin, value)`.
 
+- Minimum size = `(left + right, top + bottom)` patch margins (`scene/gui/nine_patch_rect.cpp:55-57`), independent of the texture.
+- `set_patch_margin(side, value)`: `ERR_FAIL_INDEX(side, 4)`; value not clamped (inspector hint 0..16384 only, `:80-83`); redraw + min size (`:122-132`). `get_patch_margin` returns `0` on a bad index (`:134-137`).
+- `region_rect`: zero rect means "whole texture" — the renderer substitutes the full UV rect when the source is empty (`drivers/gles3/rasterizer_canvas_gles3.cpp:1047-1054`). Setter calls `item_rect_changed()` (redraw) (`scene/gui/nine_patch_rect.cpp:139-147`). AtlasTexture regions resolve through `Texture2D::get_rect_region` (`scene/gui/nine_patch_rect.cpp:47`; identity in the base class, `scene/resources/texture.cpp:110-114`).
+- Draw: one `canvas_item_add_nine_patch(rect=(0,size), src=region, margins, axis_h, axis_v, draw_center)` (`scene/gui/nine_patch_rect.cpp:50`). Per-pixel axis mapping (`servers/rendering/renderer_rd/shaders/canvas.glsl:435-470`): inside a margin → 1:1 texels from that edge; middle STRETCH → linear map of the source middle span; TILE → repeat of the source middle span at 1:1; TILE_FIT → repeat count `max(1, round(dst_mid / src_mid))`, each copy scaled to fit exactly. `draw_center = false` makes a pixel transparent only where both axes are in the middle span (edges still drawn) (`canvas.glsl:443`, `:584-592`).
+- Event `texture_changed()`: emitted synchronously from `set_texture` when the reference changes, including to null; NOT emitted when the current texture resource emits `changed` (that path only redraws and updates min size) (`scene/gui/nine_patch_rect.cpp:93-116`). Programmatic only (no user path).
+
+Oracles `tests/scene/test_nine_patch_rect.cpp`:
+- `:43-65` defaults: margins 0, region `Rect2(0,0,0,0)`, draw_center true, both axes STRETCH, `mouse_filter == IGNORE`, min size `(0,0)`.
+- `:82-124` `texture_changed`: emitted on new texture; not re-emitted for the same texture; emitted on replace; emitted on clear.
+- `:126-154` margins independent; `:156-175` margins 10/20/30/40 → min `(40,60)`, right → 0 → `(10,60)`.
+- `:177-197` side index 4: setter ignored, getter returns 0, other sides unchanged.
+- `:199-217` region / draw_center round trip; `:219-253` axis modes round trip, independent.
+
+### 4.6 ReferenceRect
+
+Role: `ReferenceRect : Control` — outline rectangle for layout design. Draws `draw_rect(Rect2(0,size), border_color, filled=false, border_width)` only when inside the tree and (editor hint or `!editor_only`) (`scene/gui/reference_rect.cpp:36-47`) — at runtime with the default `editor_only = true` it draws nothing. `set_border_width` clamps to `>= 0` (`scene/gui/reference_rect.cpp:62-70`). Defaults red, width 1, editor_only true (`scene/gui/reference_rect.h:38`). Mouse filter STOP (Control default). Min size 0. No events.
+
 **Coverage reference — Godot `ReferenceRect`** (declared `scene/gui/reference_rect.h:35` (`: Control`); binds `scene/gui/reference_rect.cpp:89`; reference `doc/classes/ReferenceRect.xml`). A rectangular box for designing UIs.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `reference_rect.cpp` |
@@ -1595,6 +1916,12 @@ Operations (Godot methods, 2): `get_patch_margin(margin) const`, `set_patch_marg
 | `border_color` | Color | `Color(1, 0, 0, 1)` | 99 |
 | `border_width` | float | `1.0` | 100 |
 | `editor_only` | bool | `true` | 101 |
+
+Oracles `tests/scene/test_reference_rect.cpp`: `:41-53` defaults (`Color(1,0,0,1)`, 1.0, editor_only, STOP, min `(0,0)`); `:55-63` colour round trip; `:65-84` width 3.5 stored, −2 → 0, 12 stored (above hint); `:86-109` editor_only toggles, min size stays `(0,0)`; `:111-124` in tree, min size `(0,0)`.
+
+### 4.7 Separator, HSeparator, VSeparator
+
+Role: `Separator : Control` (abstract); `HSeparator` / `VSeparator` only set `orientation` (`scene/gui/separator.cpp:71-77`). The class split is incidental: one separator with an orientation covers it.
 
 **Coverage reference — Godot `Separator`** (declared `scene/gui/separator.h:34` (`: Control`); binds `scene/gui/separator.cpp:60`; reference `doc/classes/Separator.xml`). Abstract base class for separators.
 
@@ -1606,6 +1933,16 @@ Operations (Godot methods, 2): `get_patch_margin(margin) const`, `set_patch_marg
 **Coverage reference — Godot `HSeparator`** (declared `scene/gui/separator.h:62` (`: Separator`); reference `doc/classes/HSeparator.xml`). A horizontal line used for separating other controls.
 
 **Coverage reference — Godot `VSeparator`** (declared `scene/gui/separator.h:55` (`: Separator`); reference `doc/classes/VSeparator.xml`). A vertical line used for separating other controls.
+
+- Minimum size `(3, 3)` with the cross axis replaced by theme `separation`: H → `(3, separation)`, V → `(separation, 3)` (`scene/gui/separator.cpp:35-43`). Default `separation = round(4*scale)` for both (`scene/theme/default_theme.cpp:1089-1090`) → `(3,4)` / `(4,3)`.
+- Draw: `separator` stylebox in a centred strip as thick as the stylebox minimum size on the cross axis: H → `Rect2(0, (h - ss.y)/2, w, ss.y)`, V → `Rect2((w - ss.x)/2, 0, ss.x, h)`, integer math (`scene/gui/separator.cpp:47-55`). Default styleboxes are `StyleBoxLine` thickness `round(scale)`, colour `(0.5,0.5,0.5)`, content margins 4 along the line axis and 0 across (vertical variant for V) (`scene/theme/default_theme.cpp:752-758`, `:1084-1085`) — a 0-px strip with the line centred on it.
+- Mouse filter STOP (Control default). No events.
+
+Oracles: none.
+
+### 4.8 VideoStreamPlayer
+
+Role: `VideoStreamPlayer : Control` — presents the current frame texture of a `VideoStreamPlayback` and mixes its audio into an AudioServer bus. Hard dependency: decoding lives entirely in `VideoStream`/`VideoStreamPlayback` (`scene/resources/video_stream.h:47-107`: `_play`, `_stop`, `_update(delta)` (required), `_get_texture`, `_seek`, `_get_channels`, `_get_mix_rate`, …); the only built-in decoder is Theora (`modules/theora`). The Control is a thin presenter; luna needs a decoder backend, a per-frame texture upload path and an audio-mixer hook. Audio path: the player registers an AudioServer mix callback on enter tree (`scene/gui/video_stream_player.cpp:141-147`); playback pushes PCM through `_audio_mix_callback` into a resampler (`:62-79`); the audio thread mixes it with `volume` into bus `bus_index`, copying the stereo frame to every channel pair (`:87-130`); up to `wait_resampler_limit = 2` mix calls are skipped while the resampler underruns (`scene/gui/video_stream_player.h:53`, `scene/gui/video_stream_player.cpp:52-58`).
 
 **Coverage reference — Godot `VideoStreamPlayer`** (declared `scene/gui/video_stream_player.h:37` (`: Control`); binds `scene/gui/video_stream_player.cpp:528`; reference `doc/classes/VideoStreamPlayer.xml`). A control used for video playback.
 
@@ -1627,6 +1964,27 @@ Operations (Godot methods, 2): `get_patch_margin(margin) const`, `set_patch_marg
 Events (Godot signals; see the prose for firing rules): `finished()` (video_stream_player.cpp:575).
 
 Operations (Godot methods, 6): `get_stream_length() const`, `get_stream_name() const`, `get_video_texture() const`, `is_playing() const`, `play()`, `stop()`.
+
+Display:
+- Nothing drawn if no texture or texture width 0; else `draw_texture_rect(texture, Rect2(0, expand ? size : texture_size))` (`scene/gui/video_stream_player.cpp:178-188`). No aspect fitting, no centring.
+- Minimum size = `texture_size` when `!expand` and a texture exists, else `(0,0)` (`:236-242`). Frame texture `changed` with a new size → redraw, and min-size update if `!expand` (`:220-234`).
+
+Playback API and state:
+- `set_stream(s)` (`:266-329`): `stop()`; disconnect the old stream's `changed`; under the AudioServer lock resize the mix buffer, apply `audio_track`, `instantiate_playback()`; connect the new stream's `changed` back to `set_stream(stream)` (a resource change re-instantiates the playback, stopped); apply `paused`; take the playback texture; set up the resampler from `channels`/`mix_rate`/`buffering_msec` (cleared if 0 channels); redraw; min size if `!expand`.
+- `play()`: `ERR_FAIL_COND(!is_inside_tree())`; no-op without playback; `playback.play()`, enable internal process, `first_frame = true`; if the node cannot process (tree paused) it handles `NOTIFICATION_PAUSED` immediately (`:335-347`). `stop()`: no-op outside the tree or without playback; `playback.stop()`, flush resampler, disable internal process (`:349-360`). `is_playing()` = `playback.is_playing()` (`:362-368`).
+- `paused` (`:370-388`): setting false while the node cannot process only records `paused_from_tree`; setting true while `paused_from_tree` clears it; otherwise forwards to the playback and toggles internal processing. Tree pause/suspend (`NOTIFICATION_PAUSED/SUSPENDED`) pauses the playback if playing and not user-paused and sets `paused_from_tree`; `UNPAUSED` (and `UNSUSPENDED` when the tree is not paused) resumes it (`:190-216`).
+- Each internal-process frame (`:154-176`): refresh bus index; skip if no stream, paused, no playback or not playing; `delta = 0` on the first frame after play/seek, else process delta; resampler speed = `Engine time_scale * speed_scale`; `playback.update(delta * speed_scale)`; when the playback stops: flush; `loop` → `play()` (no `finished`), else emit `finished`.
+- `stream_position` get → `playback.get_playback_position()` (0 without playback); set → flush resampler, `seek`, `first_frame = true` (`:463-476`). `get_stream_length()` → 0 without playback (`:456-461`). `get_stream_name()` → `"<No Stream>"` without a stream (`:449-454`). `get_video_texture()` → playback texture or null (`:478-484`).
+- `volume_db` setter: `< -79` → linear 0, else `db_to_linear`; getter returns `-80` for 0 (`:424-438`). `speed_scale`: `ERR_FAIL_COND(< 0)` (`:440-443`). `get_bus()` returns `"Master"` when the stored bus no longer exists (`:501-508`). `audio_track` forwarded to stream and playback (`:402-410`). `loop`, `autoplay`, `buffering_msec`, `volume` are plain stores (buffering applies at the next `set_stream`).
+- Enter tree with `autoplay` and a stream (not in the editor) → `play()` (`:144-146`). Exit tree → `stop()`, remove mix callback (`:149-152`).
+
+Event `finished()`: emitted from internal process in the frame whose `update` ended playback, only on natural end with `loop == false`; never on `stop()`, stream change or seek (`scene/gui/video_stream_player.cpp:168-175`).
+
+Oracles: none (no test references VideoStreamPlayer).
+
+### 4.9 BaseButton and ButtonGroup
+
+Role: `BaseButton : Control` — abstract press/toggle state machine shared by every button-like control (Button, LinkButton, TextureButton, and outside this section MenuButton, OptionButton, ColorPickerButton). Constructor: `focus_mode = FOCUS_ALL` (`scene/gui/base_button.cpp:639-641`). Creates one internal child lazily: a one-shot `Timer` for shortcut feedback (`:493-500`). Incidental: the inheritance chain and the Timer node. Required: the state machine, event order and draw-mode mapping below — in luna a reusable "pressable" component.
 
 **Coverage reference — Godot `BaseButton`** (declared `scene/gui/base_button.h:39` (`: Control`); binds `scene/gui/base_button.cpp:579`; reference `doc/classes/BaseButton.xml`). Abstract base class for GUI buttons.
 
@@ -1664,6 +2022,91 @@ Overridden inherited defaults: `resource_local_to_scene` = `true`.
 Events (Godot signals; see the prose for firing rules): `pressed(button: BaseButton)` (base_button.cpp:689).
 
 Operations (Godot methods, 2): `get_buttons()`, `get_pressed_button()`.
+
+#### 4.9.1 State and draw mode
+
+`status` (`scene/gui/base_button.h:59-67`): `pressed` (toggle state), `hovering`, `press_attempt` (a press is in progress), `pressing_inside` (pointer inside while pressing), `pressed_down_with_focus` (a `button_down` awaits its `button_up`; set regardless of focus), `disabled`, `touch_index` (−1 = none); plus `in_shortcut_feedback` (`:78`).
+
+- `is_pressed()` (getter of property `button_pressed`) = `toggle_mode ? pressed : press_attempt` (`scene/gui/base_button.cpp:353-355`) — a non-toggle button reads true while held.
+- `is_pressing()` = `press_attempt` (`:349-351`, not bound). `is_hovered()` = `hovering` (`:357-359`).
+
+`get_draw_mode()` (`scene/gui/base_button.cpp:361-394`), first matching row wins:
+
+| condition | result |
+|---|---|
+| `disabled` | DRAW_DISABLED |
+| `in_shortcut_feedback` | DRAW_HOVER_PRESSED |
+| `!press_attempt && hovering` | `pressed` ? DRAW_HOVER_PRESSED : DRAW_HOVER |
+| `press_attempt` | `p = pressing_inside \|\| keep_pressed_outside`; if `pressed`: `p = !p`; `p` ? DRAW_PRESSED : DRAW_NORMAL |
+| otherwise | `pressed` ? DRAW_PRESSED : DRAW_NORMAL |
+
+Holding a toggled-on button inside it draws NORMAL (preview of the release). `keep_pressed_outside` only changes drawing; a release outside never triggers.
+
+#### 4.9.2 Input (`gui_input`, `scene/gui/base_button.cpp:59-115`)
+
+- Disabled → all input ignored (`:62-64`).
+- Touch (events not marked `DEVICE_ID_EMULATION`): the first touch press captures `touch_index`, sets `press_attempt`, `pressing_inside = has_point(pos)`, runs `on_action_event`; release of that index clears `touch_index` and runs `on_action_event`; other indices are ignored. Screen drag of the captured index updates `pressing_inside`, redraw on change (`:66-93`).
+- Mouse button whose bit is in `button_mask` (default LEFT, `scene/gui/base_button.h:49`), or `ui_accept` (exact match, echo ignored; default Enter, KP Enter, Space, `core/input/input_map.cpp:458-462`) → `on_action_event`; `_was_pressed_by_mouse()` is true during that call for mouse events (`scene/gui/base_button.cpp:95-102`, `:565-567`). `ui_accept` reaches the button only through focused-control key routing.
+- Mouse motion during a press attempt updates `pressing_inside` via `has_point` (overridable: TextureButton click mask), redraw on change (`:104-113`).
+
+`on_action_event` (`scene/gui/base_button.cpp:236-286`):
+1. Press event and (key/accept event, or `hovering`, or touch press inside) → `press_attempt = pressing_inside = true`; emit `button_down` unless one is pending (`:243-250`). A mouse press counts only if `NOTIFICATION_MOUSE_ENTER` set `hovering` earlier.
+2. If `press_attempt && pressing_inside` and the phase matches `action_mode` (PRESS mode on press, RELEASE mode on release) (`:252-274`): toggle mode — PRESS mode also clears `press_attempt`/`pressing_inside`/`touch_index`; `pressed = !pressed`; `_unpress_group()`; group `pressed(this)`; `_toggled(pressed)`; `_pressed()`. Non-toggle — `_pressed()`.
+3. Release event → clear `press_attempt`, `pressing_inside`; emit pending `button_up` (`:276-283`).
+4. `queue_redraw()`.
+
+`_pressed()` = script `_pressed()` → C++ hook `pressed()` (LinkButton opens its URI; MenuButton/OptionButton show popups) → signal `pressed` (`scene/gui/base_button.cpp:224-228`). `_toggled(b)` = script `_toggled(b)` → C++ `toggled(b)` → signal `toggled(b)` (`:230-234`).
+
+#### 4.9.3 Events: exact semantics and order
+
+- `button_down()`: user input only (mouse/touch/`ui_accept` press accepted by step 1); at most once per press.
+- `button_up()`: pairs every `button_down`: release (inside or outside), focus loss mid-press, or `set_disabled(true)` mid-press.
+- `pressed()`: activation by user input, shortcut or accessibility click; never from `set_pressed`.
+- `toggled(toggled_on)`: toggle mode; from user input, shortcut, accessibility click AND programmatic `set_pressed` / `button_pressed` / `set_toggle_mode(false)`; not from `set_pressed_no_signal`.
+- ButtonGroup `pressed(button)`: see 4.9.5.
+
+All emissions are immediate (`emit_signal`), from inside input dispatch; handlers run re-entrantly with the button mid-update (in RELEASE mode `press_attempt` is still true during `toggled`/`pressed`, and `button_up` follows them). A handler that frees the button synchronously leaves the remaining steps (`button_up`, `queue_redraw`) running on a dead object; Godot code relies on `queue_free` (deferred deletion).
+
+| scenario | emitted sequence |
+|---|---|
+| click, non-toggle, RELEASE (default) | press: `button_down` · release: `pressed`, `button_up` |
+| click, non-toggle, PRESS | press: `button_down`, `pressed` · release: `button_up` |
+| click, toggle, RELEASE | press: `button_down` · release: [each other group member `toggled(false)`] → group `pressed(self)` → `toggled(new)` → `pressed` → `button_up` |
+| click, toggle, PRESS | press: `button_down`, [group…], `toggled(new)`, `pressed` · release: `button_up` |
+| press, move out, release | `button_down` … `button_up` only |
+| `ui_accept` | as mouse; key press/release are the two phases |
+| shortcut | [group…], `toggled(new)`, `pressed` (toggle) or `pressed`; no `button_down`/`button_up` |
+| `set_pressed(b)` | toggle mode and value changes only: if `b`: [others `toggled(false)`] → group `pressed(self)`; then `toggled(b)` (`scene/gui/base_button.cpp:320-335`) |
+| `set_pressed_no_signal(b)` | nothing; toggle mode only; redraw (`:337-347`) |
+| `set_toggle_mode(false)` while on | `toggled(false)` via `set_pressed(false)` before the flag flips (`:396-405`) |
+| `set_disabled(true)` mid-press | pending `button_up`; non-toggle `pressed` cleared; also updates min size (`:294-314`) |
+| focus lost mid-press | press cancelled; pending `button_up` (`:193-206`) |
+| accessibility click | toggle: flip; when turning on, group unpress + group `pressed`; `toggled`; `pressed`. Else `pressed` (`:117-135`) |
+
+Group rule (`_unpress_group`, `scene/gui/base_button.cpp:40-57`): a toggle member of a group without `allow_unpress` has `pressed` forced back to `true` before the others are unpressed — clicking the already-pressed member keeps it on yet still emits group `pressed(self)`, `toggled(true)` and `pressed`. With `allow_unpress` it toggles off normally. Others are unpressed with `set_pressed(false)` (they emit `toggled(false)`, never `pressed`). The member set is iterated while emitting; changing group membership from a `toggled` handler mutates the set under iteration.
+
+Other resets: `NOTIFICATION_VISIBILITY_CHANGED` (to hidden) and `EXIT_TREE` clear hover/press/touch and, for non-toggle, `pressed`, without emitting `button_up` and without clearing `pressed_down_with_focus` (`scene/gui/base_button.cpp:208-220`) — a button hidden while held without focus never emits `button_up`, and its next press skips `button_down`. Incidental Godot quirk; luna should decide deliberately. `NOTIFICATION_DRAG_BEGIN` / `SCROLL_BEGIN` (drag-and-drop start, ScrollContainer drag-scroll) cancel the press attempt silently (`:180-187`). Mouse enter/exit set `hovering` and redraw (`:168-178`); focus enter redraws (`:189-191`).
+
+#### 4.9.4 Shortcut
+
+- `set_shortcut` enables `shortcut_input` processing iff a shortcut is set (`scene/gui/base_button.cpp:454-460`).
+- `shortcut_input` (`:471-506`): requires not disabled, pressed, not echo, visible in tree, `shortcut.matches_event`. Performs the toggle/press per the table, `accept_event()`. If `shortcut_feedback` and in tree: (re)start a one-shot, time-scale-independent timer of `gui/timers/button_shortcut_feedback_highlight_time` (default `0.2` s, `:636`); until it fires the draw mode is HOVER_PRESSED (`:366-368`, `:466-469`).
+- Tooltip `make_custom_tooltip` (`:508-543`): a user custom tooltip wins; else if `shortcut_in_tooltip` and the shortcut has events or a name: text = `atr(name)` + `" (" + as_text + ")"` when it has events, + `"\n" + atr(tooltip)` if the tooltip differs case-insensitively from the name; shown in a `Label` with type variation `TooltipLabel`, auto-translate disabled.
+
+#### 4.9.5 ButtonGroup
+
+`ButtonGroup : Resource`, `resource_local_to_scene = true` (`scene/gui/base_button.cpp:692-694`). Membership is maintained by `BaseButton::set_button_group` (remove from old, insert into new, redraw — CheckBox switches to radio icons — config warning if not toggle mode) (`:545-559`, `:569-577`) and by the button destructor (`:643-647`). Storage is a `HashSet`: iteration (`get_buttons()`, `get_pressed_button()`, unpress order) follows insertion order, except that erasing a member moves the last member into its slot (`core/templates/hash_set.h:290-296`).
+- `get_pressed_button()`: first member with `is_pressed()`, else null (`scene/gui/base_button.cpp:664-672`) — for a non-toggle member that means "currently held".
+- `allow_unpress` default false (`scene/gui/base_button.h:156`).
+- Event `pressed(button)`: emitted on behalf of the member that turned on, after the others were unpressed and before that member's `toggled`; from user input, shortcut, accessibility click and programmatic `set_pressed(true)` (`scene/gui/base_button.cpp:261-264`, `:328-333`, `:478-481`).
+
+#### 4.9.6 Oracles
+
+`tests/scene/test_button.cpp:42-65` "is_hovered()": Button size 50x50 at (10,10); motion to (25,25) → `is_hovered() == true`; motion to (150,150) → false. No Godot tests cover signals, toggle mode, action modes, ButtonGroup or shortcuts; luna should add one test per row of the event table.
+
+### 4.10 Button
+
+Role: `Button : BaseButton` — themed button with a text paragraph (`TextParagraph text_buf`, `scene/gui/button.h:43`) and an optional icon. Constructor: create `text_buf` with break flags `MANDATORY | autowrap_trim_flags`, `mouse_filter = STOP`, `set_text` (`scene/gui/button.cpp:878-884`). Subclasses reserve horizontal space via `_internal_margin[side]` (`scene/gui/button.h:57`, `scene/gui/button.cpp:48-50`) — CheckBox/CheckButton use it for their indicator. No events of its own.
 
 **Coverage reference — Godot `Button`** (declared `scene/gui/button.h:36` (`: BaseButton`); binds `scene/gui/button.cpp:790`; reference `doc/classes/Button.xml`). A themed button that can contain text and an icon.
 
@@ -1720,6 +2163,42 @@ Operations (Godot methods, 2): `get_buttons()`, `get_pressed_button()`.
 
 Default-theme type variations based on this type: `FlatButton` (`default_theme.cpp:357`).
 
+#### 4.10.1 Stylebox selection and RTL mirroring
+
+`_get_current_stylebox()` (`scene/gui/button.cpp:103-154`): NORMAL→`normal`, HOVER→`hover`, PRESSED→`pressed`, DISABLED→`disabled`, HOVER_PRESSED→`hover_pressed` if the theme defines it, else `pressed`. In RTL layout each `X` is replaced by `X_mirrored` when the theme has it. Default Button theme defines only `normal/hover/pressed/disabled/focus` (`scene/theme/default_theme.cpp:146-150`); `*_mirrored` exist for OptionButton (`:230-233`), `hover_pressed` for CheckBox/CheckButton (`:284`, `:323`).
+
+`_update_theme_item_cache()` (`scene/gui/button.cpp:59-97`) precomputes over normal, hover_pressed (if defined), pressed, hover, disabled (mirrored variants in RTL): per-side maximum margins and the max stylebox minimum size (`:696-702`). With theme constant `align_to_largest_stylebox != 0` these replace the current stylebox margins for layout and min size, so content does not shift between states (`:241-244`, `:533`).
+
+#### 4.10.2 Minimum size
+
+`get_minimum_size()` = `get_minimum_size_for_text_and_icon("", icon or theme icon)` (`scene/gui/button.cpp:39-46`). `get_minimum_size_for_text_and_icon(text, icon)` (also used by OptionButton/MenuButton to size for their widest item) (`:489-534`):
+1. `minsize = paragraph.get_size()` (current `text_buf`, or a temporary paragraph shaped from `text`).
+2. `clip_text || overrun != NO_TRIMMING || autowrap != OFF` → `minsize.width = 0`.
+3. Icon present and `!expand_icon`: icon size after `_fit_icon_size` (scale down to theme `icon_max_width` if `> 0`, keeping aspect, `:477-487`); height: max with icon (vertical CENTER) or added (TOP/BOTTOM); width: icon left/right → `+ icon_w`, plus `max(0, h_separation)` if there is text; icon CENTER → max with icon width.
+4. With text: height = max(font height, height) (CENTER) or `+ font height` (TOP/BOTTOM).
+5. Add the largest stylebox size if `align_to_largest_stylebox`, else the current stylebox minimum size. Internal margins are not included (subclasses add them).
+Default theme Button styleboxes have content margins 4 per side (`scene/theme/default_theme.cpp:57-60`, `:139-142`) → empty Button min size `(8,8)`. Because the current stylebox follows draw mode, `set_disabled` calls `update_minimum_size` (`scene/gui/base_button.cpp:313`). With autowrap the height depends on the width set on `text_buf` during the previous draw; draw calls `update_minimum_size()` when that width changes (`scene/gui/button.cpp:436-440`) — wrapped buttons settle one frame later.
+
+#### 4.10.3 Drawing (`scene/gui/button.cpp:211-473`)
+
+1. Reshape + min-size update if the text buffer was invalidated externally (e.g. font oversampling) (`:213-217`).
+2. Current stylebox over the full rect unless `flat` (`:222-226`); `focus` stylebox over it when `has_focus(true)`, also when flat (`:228-230`). Default `focus` = unfilled flat box, 2 px border, expand margin 2 (`scene/theme/default_theme.cpp:143-145`).
+3. Stop if no text and no icon (`:237-239`).
+4. Content box = size − style margins (current or largest) − internal margins; a non-zero internal margin also takes `h_separation` (`:241-268`).
+5. RTL swaps LEFT↔RIGHT for both `alignment` and `icon_alignment` (`:270-284`).
+6. Colours by draw mode (`:286-338`): NORMAL → `font_focus_color`/`icon_focus_color` if focused, else `font_color`/`icon_normal_color`; HOVER_PRESSED → `font_hover_pressed_color`/`icon_hover_pressed_color`; PRESSED → `font_pressed_color` (fallback `font_color`)/`icon_pressed_color`; HOVER → `font_hover_color`/`icon_hover_color`; DISABLED → `font_disabled_color`/`icon_disabled_color` (fallback alpha 0.4). Icon colours apply only if the theme defines them, else white.
+7. Icon (`:344-430`): natural size; with `expand_icon` fitted (aspect kept) into the content box minus text width + separation (only when not clipped, icon not centred, text non-empty) and minus text height (vertical not centred); then `_fit_icon_size`, rounded. x: CENTER `(content_w − icon_w)/2 + margin_left + left_internal`; LEFT/FILL `margin_left + left_internal`; RIGHT `size.x − margin_right − right_internal − icon_w`. y: CENTER `(content_h − icon_h)/2 + margin_top`; TOP `margin_top`; BOTTOM `size.y − margin_bottom − icon_h`. Floored; drawn with the icon modulate. Text box then shrinks by `icon_w + h_separation` (unless icon centred) and by `icon_h` (unless vertical centre).
+8. Text (`:433-472`): `text_buf.set_alignment(align)`; width = `ceil(max(1, remaining_w))`; x = style left + left internal (+ `(remaining − width)/2` for CENTER; + icon space when the icon is LEFT); y = `(remaining_h − text_h)/2 + margin_top` (+ icon height when the icon is TOP). Outline first if `outline_size > 0` and outline alpha > 0, then fill.
+9. `clip_text` only removes the text width from the minimum size; Button sets no canvas clip (no clip call in `scene/gui/button.cpp`) — overflow is drawn unless an overrun behaviour trims it.
+
+Shaping `_shape()` (`scene/gui/button.cpp:536-580`): skipped if font null or size 0; break flags from `autowrap_mode` (same mapping as Label) | trim flags; theme `line_spacing`; direction from `text_direction` (INHERITED → layout direction); language or locale; overrun behaviour. Reshape triggers: text, overrun, autowrap, trim flags, direction, language, theme change, translation change, resize when autowrap is on (`:181-209`, `:582-666`). `set_text` is a no-op only if both text and translation are unchanged (`:600-613`). `alignment` and `flat` only redraw; `icon_alignment` / `vertical_icon_alignment` also update min size (`:721-780`). `icon` (re)connects the texture's `changed` → redraw + min size (`:672-694`). Accessibility name = text, `"<name>: <text>"`, or tooltip fallback (`:156-167`); the OK button of an `AcceptDialog` parent gets `ROLE_DEFAULT_BUTTON` (`:175-178`).
+
+Oracles: `tests/scene/test_button.cpp:42-65` (hover only). No layout/min-size tests; add golden tests for min size with/without icon per alignment and for the colour/stylebox per draw mode.
+
+### 4.11 CheckBox
+
+Role: `CheckBox : Button` — toggle with a box indicator on the leading side; a radio indicator when it belongs to a ButtonGroup (`is_radio()` = group set, `scene/gui/check_box.cpp:149-151`). Constructor: `toggle_mode = true`, `alignment = LEFT`, leading internal margin = indicator width (`scene/gui/check_box.cpp:171-182`), recomputed on theme / layout-direction / translation change (LTR left, RTL right) (`:96-106`). The radio look is a presentation of "toggle in an exclusive group"; the class is incidental.
+
 **Coverage reference — Godot `CheckBox`** (declared `scene/gui/check_box.h:35` (`: Button`); binds `scene/gui/check_box.cpp:153`; reference `doc/classes/CheckBox.xml`). A button that represents a binary choice.
 
 Overridden inherited defaults: `alignment` = `0`, `toggle_mode` = `true`.
@@ -1738,6 +2217,18 @@ Overridden inherited defaults: `alignment` = `0`, `toggle_mode` = `true`.
 | `unchecked` | icon | 290: `icons["unchecked"]` | 159 |
 | `unchecked_disabled` | icon | 291: `icons["unchecked_disabled"]` | 163 |
 
+- Indicator size `get_icon_size()` = component-wise max over all 8 icons (checked/unchecked/radio × normal/disabled), then `_fit_icon_size` (`scene/gui/check_box.cpp:36-63`) — layout does not jump when switching to radio or disabled.
+- Min size (`:65-81`): Button min size; if the indicator is non-zero: content = min − largest stylebox size; `+ max(0, h_separation)` if content width > 0; `+ indicator width`; height = max(content, indicator); re-add the padding. It subtracts/adds the *largest* stylebox size even though Button added the current one.
+- Draw, after Button's own draw (base-class notification runs first) (`:108-145`): radio → `radio_checked[_disabled]` / `radio_unchecked[_disabled]`, else `checked[_disabled]` / `unchecked[_disabled]` (disabled variants when `is_disabled()`); x = `normal.margin_left` (LTR) or `width − normal.margin_right − indicator_w` (RTL) — always the `normal` stylebox; y = `int((height − indicator_h)/2) + check_v_offset`; on-texture with `checkbox_checked_color` if `is_pressed()`, else off-texture with `checkbox_unchecked_color`, each at its own fitted size.
+- Default theme: every state stylebox incl. `hover_pressed` is one `StyleBoxEmpty` with margins 4 (`scene/theme/default_theme.cpp:275-285`).
+- Accessibility role radio button vs check box (`scene/gui/check_box.cpp:89-93`). Events: BaseButton's.
+
+Oracles: none.
+
+### 4.12 CheckButton
+
+Role: `CheckButton : Button` — toggle with a switch indicator on the trailing side. Constructor: `toggle_mode = true`, `alignment = LEFT`, trailing internal margin (`scene/gui/check_button.cpp:170-181`), recomputed on theme / direction / translation change (`:96-106`). No radio mode.
+
 **Coverage reference — Godot `CheckButton`** (declared `scene/gui/check_button.h:35` (`: Button`); binds `scene/gui/check_button.cpp:152`; reference `doc/classes/CheckButton.xml`). A button that represents a binary choice.
 
 Overridden inherited defaults: `alignment` = `0`, `toggle_mode` = `true`.
@@ -1755,6 +2246,17 @@ Overridden inherited defaults: `alignment` = `0`, `toggle_mode` = `true`.
 | `unchecked_disabled` | icon | 330: `icons["toggle_off_disabled"]` | 160 |
 | `unchecked_disabled_mirrored` | icon | 335: `icons["toggle_off_disabled_mirrored"]` | 164 |
 | `unchecked_mirrored` | icon | 334: `icons["toggle_off_mirrored"]` | 162 |
+
+- Icon set (`scene/gui/check_button.cpp:36-67`, `:110-131`): RTL → `checked_mirrored` / `unchecked_mirrored` (or `*_disabled_mirrored`); LTR → `checked` / `unchecked` (or `*_disabled`). Indicator size = max(on, off) of the current set, fitted.
+- Min size: same formula as CheckBox (`:69-85`).
+- Draw: x = `width − (indicator_w + normal.margin_right)` (LTR) or `normal.margin_left` (RTL); y = `(height − indicator_h)/2 + check_v_offset` (no `int()` truncation, unlike CheckBox) (`:133-141`); on-texture with `button_checked_color` if pressed, else off-texture with `button_unchecked_color` (`:143-147`).
+- Default theme: `StyleBoxEmpty` margins (6,4,6,4) for every state incl. `hover_pressed` (`scene/theme/default_theme.cpp:316-325`); icons `toggle_on/off[_disabled][_mirrored]` (`:327-335`). Events: BaseButton's.
+
+Oracles: none.
+
+### 4.13 LinkButton
+
+Role: `LinkButton : BaseButton` — single-line text (`TextLine text_buf`, `scene/gui/link_button.h:49`) drawn as a hyperlink; activation opens `uri`. Constructor: `focus_mode = FOCUS_ACCESSIBILITY`, default cursor `CURSOR_POINTING_HAND` (`scene/gui/link_button.cpp:386-392`); cursor is ARROW while disabled (`:206-208`). Events: BaseButton's; none added.
 
 **Coverage reference — Godot `LinkButton`** (declared `scene/gui/link_button.h:36` (`: BaseButton`); binds `scene/gui/link_button.cpp:331`; reference `doc/classes/LinkButton.xml`). A button that represents a link.
 
@@ -1790,6 +2292,18 @@ Enumerated options:
 | `font_size` | font_size | 201: `-1` | 379 |
 | `focus` | stylebox | 198: `focus` | 369 |
 
+- `pressed()` hook: if `uri` non-empty → `OS::shell_open(uri)` (`scene/gui/link_button.cpp:189-195`); runs before the `pressed` signal. luna needs a platform "open URI" service.
+- `_shape()` (`:38-56`): clear, width −1 (unbounded), direction, structured-text BiDi override, language/locale, overrun, ellipsis char. Reshaped on text, overrun, BiDi parser/options, direction, language, theme change and every resize (`:246-251`). `set_ellipsis_char` truncates to one char with a warning and reshapes only if overrun is active (`:95-112`).
+- Min size = text line size; width 0 if overrun != NO_TRIMMING (`:197-204`). No stylebox padding.
+- Draw (`:253-327`): colour by draw mode — NORMAL `font_focus_color` if focused else `font_color`; PRESSED/HOVER_PRESSED `font_pressed_color` (fallback `font_color`); HOVER `font_hover_color`; DISABLED `font_disabled_color` (absent from the default theme, `scene/theme/default_theme.cpp:198-210`). `focus` stylebox drawn under the text when focused. With overrun, line width = `max(1, size.w)`. Text at `(0,0)`, or `(size.w − line_w, 0)` in RTL; outline first if enabled.
+- Underline (`scene/gui/link_button.cpp:267-326`): ALWAYS → every state; ON_HOVER → HOVER, PRESSED, HOVER_PRESSED; NEVER → none. Line at `y = ascent + underline_spacing + font underline position`, thickness `max(1, font underline thickness)`, spanning the text width (right-aligned in RTL), in the state colour.
+
+Oracles: none.
+
+### 4.14 TextureButton
+
+Role: `TextureButton : BaseButton` — button drawn from per-state textures, with an optional pixel-exact hit mask. No theme items. Mouse filter STOP, focus ALL (inherited). Events: BaseButton's.
+
 **Coverage reference — Godot `TextureButton`** (declared `scene/gui/texture_button.h:35` (`: BaseButton`); binds `scene/gui/texture_button.cpp:248`; reference `doc/classes/TextureButton.xml`). Texture-based button. Supports Pressed, Hover, Disabled and Focused states.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `texture_button.cpp` |
@@ -1808,6 +2322,24 @@ Enumerated options:
 Enumerated options:
 - `StretchMode`: `STRETCH_SCALE`=0, `STRETCH_TILE`=1, `STRETCH_KEEP`=2, `STRETCH_KEEP_CENTERED`=3, `STRETCH_KEEP_ASPECT`=4, `STRETCH_KEEP_ASPECT_CENTERED`=5, `STRETCH_KEEP_ASPECT_COVERED`=6
 
+- Texture per draw mode (`scene/gui/texture_button.cpp:119-164`): NORMAL → normal; PRESSED/HOVER_PRESSED → pressed, else hover, else normal; HOVER → hover, else pressed (if `is_pressed()` and set), else normal; DISABLED → disabled, else normal. If focused and `texture_focused` is set: when the state texture is null the focused texture only supplies the rect; the focused texture is drawn over the state texture with the same rect and flips (`:166-174`, `:228-243`).
+- Rect per `stretch_mode` (default KEEP, `scene/gui/texture_button.h:57`) (`scene/gui/texture_button.cpp:176-226`): TextureRect formulas in float (no int truncation); COVERED stores a source region. With no texture but a click mask, the mask size is used. `_position_rect`, `_texture_region`, `_tile` are recorded during draw (`:180`, `:223`) for hit testing.
+- Min size (`:37-62`): `ignore_texture_size` → Control base min size (0); else first of normal, pressed, hover, click mask size, else 0; `abs()` applied.
+- `has_point` (`:64-114`): no mask → Control rect. With mask: no draw rect yet → test at 1:1; TILE → wrap into one mask cell (`col = int(x / mask_w) % cols`); otherwise map `(p − pos) * mask_size / rect_size` (COVERED: uniform `min` scale and region offset), reject outside region/mask bounds, then `mask.get_bit(int(point))`. Hit testing depends on the last draw — luna should compute this geometry in layout, keeping the observable hit result.
+- Setters: each texture slot and the click mask → redraw + min size; texture `changed` connected reference-counted (same texture in two slots) (`:292-364`); `ignore_texture_size` → min size + redraw; stretch / flips → redraw (`:366-413`).
+
+Oracles `tests/scene/test_texture_button.cpp`:
+- `:49-69` defaults: textures/mask null, ignore false, STRETCH_KEEP, no flips, `mouse_filter == STOP`, min `(0,0)`.
+- `:71-120` slots independent; `:122-136` click mask round trip.
+- `:138-178` min-size priority: normal 16x8 → `(16,8)`; pressed 10x20 → `(10,20)`; hover 4x4 → `(4,4)`; mask 7x5 only → `(7,5)`.
+- `:180-193` ignore_texture_size with a 32x16 normal → `(0,0)`.
+- `:195-220` stretch modes round trip; `:222-247` flips.
+- `:249-258` no mask, size 20x15: `(10,7)` in, `(25,7)` out.
+- `:260-280` 4x4 mask with only bit (2,2), KEEP, size 4x4, after a draw notification: `(0.5,0.5)` false, `(2.5,2.5)` true.
+- `:282-302` 10x10 full mask, SCALE, size 40x40: `(20,20)` true.
+- `:304-328` 4x4 mask bit (2,2), TILE, size 12x12: `(1,1)` false, `(2.5,2.5)` true, `(6.5,2.5)` true.
+- `:330-350` 10x10 full mask, KEEP_ASPECT_COVERED, size 20x20: `(10,10)` true.
+
 ## 5. Range family, joystick and view panning
 
 Registration: `Range` is a virtual class (instantiable from scripts only through subclasses), `ScrollBar` and `Slider`
@@ -1816,11 +2348,25 @@ are abstract; `HScrollBar`, `VScrollBar`, `ProgressBar`, `HSlider`, `VSlider`, `
 is a compatibility alias of `TextureProgressBar` (`scene/register_scene_types.cpp:1182`). `ViewPanner` and
 `SpinBoxLineEdit` are not registered (GDCLASS only; `scene/gui/view_panner.h:39-40`, `scene/gui/spin_box.h:37-38`).
 
+Capability framing for luna. The required behaviour is: (a) a numeric value model (value/min/max/step/page, snapping,
+clamping, ratio mapping, optional sharing between widgets) with two events, "value changed" and "configuration
+changed"; (b) four presentations of it: a draggable slider, a scrollbar, two progress displays (stylebox-based and
+texture-based), and a numeric text field with step buttons; (c) two input interpreters that are not value widgets: a
+touch joystick that drives input actions and a pan/zoom gesture interpreter. Incidental in Godot: the class tree
+(`Range` as a Control base class, H/V subclasses that differ only in an orientation flag and size-flag defaults), the
+heap `Shared` record with an owner set, SpinBox being a Range that owns a child `LineEdit` node and a child `Timer`
+node, and ViewPanner being a RefCounted object with Callables. luna can model (a) as a POD value component shared by
+entity reference, the field+buttons as one widget whose text editing reuses the line-edit capability, and timers as
+per-widget timestamps. Each class subsection below ends with an **Events** table (when it fires, arguments, order,
+programmatic vs user) and an **Incidental vs required** list.
+
 ### 5.1 Range
 
 Role: `Range : Control`, abstract numeric model (value/min/max/step/page) shared by every class in this section
-(`scene/gui/range.h:35`). Creates no children. Default `focus_mode` stays Control's default (none); the `size_flags_vertical = 0`
-override in the api table comes from ProgressBar/HSlider-style subclasses' doc baseline.
+(`scene/gui/range.h:35`). Creates no children. Default `focus_mode` stays Control's default (none). The
+`size_flags_vertical = 0` override listed for Range (`doc/classes/Range.xml:65`) is not set by the Range constructor
+(`scene/gui/range.cpp:476-479`); it is set by the HSlider, HScrollBar and ProgressBar constructors
+(`scene/gui/slider.h:121`, `scene/gui/scroll_bar.h:144`, `scene/gui/progress_bar.cpp:293`).
 
 **Coverage reference — Godot `Range`** (declared `scene/gui/range.h:35` (`: Control`); binds `scene/gui/range.cpp:389`; reference `doc/classes/Range.xml`). Abstract base class for controls that represent a number within a range.
 
@@ -1920,7 +2466,36 @@ Order, applied to every `set_value` / `set_value_no_signal`:
 Role `SPIN_BUTTON`, numeric value/range, step (`step` or 1 when `step <= 0`); actions increment/decrement by that step
 and set-value (`scene/gui/range.cpp:97-131`). Subclasses override the role.
 
-#### 5.1.6 Oracles
+#### 5.1.6 Events, ordering and re-entrancy
+
+| Event | Fires when | Args | Programmatic? | Order |
+|---|---|---|---|---|
+| `value_changed` | stored value differs after `_calc_value` (NaN→NaN does not count) (`scene/gui/range.cpp:172-180`) | new value | yes: any `set_value`, `set_as_ratio`, `value` property, and the `set_value` inside `set_min/max/page`; not `set_value_no_signal` | per owner: virtual `_value_changed` hook first, then the signal, then redraw (`:90-95`); emitted synchronously inside the setter |
+| `changed` | min, max, step or page actually change (`:224-279`) | none | yes (programmatic only; no user input changes these) | after the `value_changed` caused by the same setter (`:232-234`, `:249-251`, `:274-276`) |
+| both, on `share()` | the joining Range adopts the group (`:346-352`) | value | yes | `changed` then `value_changed`, only on the joining Range, emitted even if it is not in the tree and even if nothing differs |
+
+- Silence rules: owners outside the tree receive nothing (`:137-139`, `:152-154`, `:162-164`); value-only flag
+  setters (`allow_*`, `rounded`, `exp_edit`) emit nothing and do not re-clamp.
+- Re-entrancy: the fan-out loops iterate the live `owners` HashSet (`scene/gui/range.cpp:135-141`). A handler that
+  calls `set_value` re-enters `emit_value_changed` and notifies every owner with the newer value; when the outer loop
+  resumes, each remaining owner is notified again, reading `shared->val` at that moment (`:91-92`), so sharers can see
+  duplicate events carrying the final value. A handler that calls `share()`/`unshare()` mutates the set being
+  iterated (undefined in Godot). Notification order among sharers is HashSet order, i.e. unspecified. luna should
+  define: one event per actual change, delivered after the value settles, no mutation of the share group during
+  delivery (queue it).
+- Nothing in Range is deferred; all events are synchronous inside the setter call.
+
+#### 5.1.7 Incidental vs required
+
+- Required: snapping order (step relative to min → round → clamp to `max - page` → clamp to min), decimal-exact
+  snapping, ratio mapping incl. exp mode and the `min == max → 1.0` rule, page semantics, allow_greater/lesser, the two
+  events and their order, `set_value_no_signal` refreshing presentation without the event.
+- Incidental: `Range` being a Control base class; the shared heap record and owner set (luna: one value component
+  referenced by several widgets); `rounded` being per-widget while everything else is shared (keep the observable
+  effect: rounding applies only when the widget that sets the value has it on); GDScript `_value_changed` virtual
+  (luna: an event subscription).
+
+#### 5.1.8 Oracles
 
 No dedicated `test_range.cpp`. Range behaviour is exercised through SpinBox:
 - `tests/scene/test_spin_box.cpp:44` "Line edit and range defaults": value 0, min 0, max 100, step 1, both allow flags
@@ -2041,6 +2616,25 @@ and `grab.active` (`scene/gui/slider.cpp:258-272`). `set_editable` clears `grab.
   (`scene/gui/slider.cpp:373-380`).
 
 Accessibility role `SLIDER` (`scene/gui/slider.cpp:246-251`).
+
+#### 5.2.4 Events
+
+| Event | Fires when | Args | Programmatic? |
+|---|---|---|---|
+| `drag_started` | LMB press anywhere on an editable slider, **before** the value jumps (`scene/gui/slider.cpp:70-71`) | none | user only |
+| `value_changed` (Range) | on LMB press: always, even if the jump left the value unchanged (`:76-87`); on drag motion, keys, wheel, gamepad repeat: only when the value changes | value | also programmatic (Range rules) |
+| `drag_ended` | any LMB release delivered to the slider (`:88-93`), even without a preceding press on it | `value_changed`: `!is_equal_approx(ratio at press, ratio now)` | user only |
+
+User sequence: `drag_started` → `value_changed` (press jump) → `value_changed`* (motion) → `drag_ended(bool)`.
+Ordering detail: the press jump runs under `set_block_signals(true)` on this slider only, so other in-tree sharers of
+the same value already receive `value_changed` from the inner `set_value`, and then all owners (including them) receive
+it again from `_notify_shared_value_changed()` (`scene/gui/slider.cpp:76-87`, `scene/gui/range.h:68`). luna: emit
+exactly one "value changed" for the press jump. No deferred emission.
+
+Incidental vs required: H/V subclasses (an orientation flag), the unbound C++ `custom_step` (luna can expose it),
+the misnamed gamepad delay constants. Required: click-to-jump with grabber-size compensation, drag by relative motion,
+RTL mirroring of horizontal sliders, the key table, gamepad initial delay 0.5 s / repeat 0.05 s, ticks layout,
+highlight = hover or visible focus, disabled grabber when not editable.
 
 Oracles: none (no `test_slider.cpp`). Write: min size from theme, click-to-jump ratio incl. RTL and center_grabber,
 drag_started/drag_ended(bool) order, unconditional value_changed on press, key table above, wheel step.
@@ -2171,6 +2765,22 @@ scroll.margin(left|top)`, length `grabber_size`.
 
 Accessibility role `SCROLL_BAR` (`scene/gui/scroll_bar.cpp:262-267`).
 
+#### 5.3.5 Events
+
+| Event | Fires when | Args | Programmatic? |
+|---|---|---|---|
+| `value_changed` (Range) | any value change | value | yes |
+| `scrolling` | after `scroll()`/`scroll_to()` changed the value (`is_equal_approx`) (`scene/gui/scroll_bar.cpp:558-564`), and on grabber drag motion that changed it (`:190-196`) | none | not on `set_value`/`value` property; yes on the C++ `scroll`/`scroll_to` calls, which containers (ScrollContainer wheel/keys, smooth scrolling, kinetic drag node) use |
+
+Order: `value_changed` (inside `set_value`) then `scrolling`. Smooth scrolling and kinetic deceleration emit one pair
+per frame from internal process (`:372-459`). Nothing is deferred.
+
+Incidental vs required: H/V subclasses; increment/decrement "buttons" being icons with zero default size (default
+theme has no buttons); the drag-node mechanism (signal connection to another node's `gui_input`; luna: the scroll
+container owns the kinetic drag); the static `focus_by_default`. Required: geometry formulas (grabber length from page,
+min grabber size), hover zones, page click and wheel amounts, smooth-scroll speed, `scrolling` vs `value_changed`
+distinction, focus-styled track.
+
 Oracles: no `test_scroll_bar.cpp`. Indirect: `tests/scene/test_scroll_container.cpp:42` (default h/v scroll 0, bars
 exist and hidden), `:114` (scroll modes and bar visibility), `:289` (scroll values/setters), `:357`
 (`ensure_control_visible`, follow focus). Write own tests for grabber geometry, wheel amount, page clicks, `scrolling`
@@ -2239,7 +2849,14 @@ Default styleboxes have 2 px content margins (`scene/theme/default_theme.cpp:440
   indeterminate; `editor_preview_indeterminate` hidden when not indeterminate (`:193-199`).
 - `set_show_percentage` updates min size + redraw (`:212-219`).
 
-Accessibility role `PROGRESS_INDICATOR` (`:62-67`). Oracles: none. Write: min size with/without percentage, fill
+Accessibility role `PROGRESS_INDICATOR` (`:62-67`).
+
+Events: none of its own; only Range `value_changed`/`changed`, all programmatic (no input handling; no `gui_input`
+override in `scene/gui/progress_bar.cpp`). Incidental: the indeterminate animation driven by Godot's internal process
+notification and the editor-preview flag (luna: an animation time in the component; editor preview only matters for
+an editor). Required: fill geometry incl. RTL, percentage text, min size rule, indeterminate motion speed/wrap.
+
+Oracles: none. Write: min size with/without percentage, fill
 width at r = 0/0.5/1 incl. RTL, percentage text incl. allow_greater, indeterminate wrap positions after N frames.
 
 ### 5.5 TextureProgressBar
@@ -2329,6 +2946,10 @@ bilinear modes shrink both ends by `(total - filled)/2` and recentre the source 
 progress texture is offset by `texture_progress_offset` (`:427-433`).
 
 Accessibility role `PROGRESS_INDICATOR` (`:438-443`).
+
+Events: none of its own (no input handling; `mouse_filter = PASS` so clicks reach the parent). Incidental: textures
+re-shaping via resource `changed` connections (luna: asset change notifications), the editor reference cross.
+Required: all nine fill modes, radial geometry, nine-patch partial fill, tints, offsets, min size.
 
 #### 5.5.4 Oracles
 
@@ -2498,7 +3119,42 @@ mode (`:528-533`).
   skipped (`:499-507`, assigned flag set on theme change `:541`).
 - Translation change / layout direction change → redraw (`:535-549`).
 
-#### 5.6.7 Oracles (`tests/scene/test_spin_box.cpp`)
+#### 5.6.7 Events, deferral and re-entrancy
+
+SpinBox has no signals of its own; observers use Range `value_changed`/`changed` and the inner LineEdit's signals.
+
+| Path | When `value_changed` fires | Timing |
+|---|---|---|
+| `set_value` / property | immediately | synchronous |
+| Arrow click (press, timer repeat), RMB min/max, wheel, drag-adjust | immediately in `gui_input` / timer timeout | synchronous with the input event (timer: first repeat 0.6 s after press, then every 0.075 s) |
+| Enter in the field | LineEdit `text_submitted` → `_text_submitted` is connected **deferred** (`scene/gui/spin_box.cpp:746`) | at the end of the frame (message-queue flush), not inside the key event |
+| Focus loss / editing end | `editing_toggled(false)` is connected **deferred** (`:747`) | end of frame; the handler checks `Input.is_action_pressed("ui_cancel")` at that later time to decide revert vs commit (`:383`) |
+| Typing with `update_on_text_changed` | `text_changed` connected **deferred** (`:595`) | end of frame per keystroke |
+| `apply()` | synchronous | immediate |
+
+- Before the signal, the `_value_changed` override refreshes the button disabled states (`:642-645`), so a
+  `value_changed` handler already sees the correct button state.
+- The text is not rewritten inside `set_value`; it is rewritten on the next draw by `_update_text(true)` (`:443`), or
+  explicitly after submit. A handler reading `get_line_edit().text` during `value_changed` may see the old text.
+- Re-entrancy: `_text_submitted` calls `set_value` then `_update_text` (`:173-177`); a `value_changed` handler that
+  calls `set_value` again is fine (text is rewritten from the final value). `_text_changed` resubmits the text and
+  then restores the caret (`:180-192`), so during typing value and text are kept in lock-step one frame late.
+- luna should treat the deferral as incidental (it exists because Godot's LineEdit emits during its own input
+  handling) but keep the observable rule: committing text updates the value once, after the editing event, and
+  Escape reverts.
+
+#### 5.6.8 Incidental vs required
+
+- Incidental: SpinBox as a Range subclass owning a child `LineEdit` subclass and a child `Timer` node; the
+  `SpinBoxInnerLineEdit` theme variation; deferred signal plumbing; the deprecated `updown` icon path; the
+  `SpinBoxLineEdit` accessibility proxy (luna: one accessibility node for the composite widget).
+- Required: text format (step decimals, prefix/suffix with single spaces, hidden while editing), expression
+  evaluation with locale number parsing and the comma/semicolon rules, arrow click and hold-repeat timings, custom
+  arrow step and arrow rounding, RMB to min/max, wheel only while editing, vertical drag-adjust curve with pointer
+  capture and warp-back, per-button four-state styling, button disabled at the limits, layout of the button column
+  incl. RTL, min size = field min + button column.
+
+#### 5.6.9 Oracles (`tests/scene/test_spin_box.cpp`)
 
 | Test | Line | Checks |
 |---|---|---|
@@ -2583,6 +3239,27 @@ Skipped at runtime when `visibility_mode == WHEN_TOUCHED` and not pressed (alway
 (`pressed_tip` / `normal_tip`) in a square of `tip_size` centred at `tip_pos`. Default styles: round flat boxes, the
 base drawn as a 4 px border only (`draw_center = false`), tip filled (`scene/theme/default_theme.cpp:674-682`).
 
+#### 5.7.4 Events
+
+All user-only (touch); none fire on property changes. All synchronous inside `gui_input`.
+
+| Event | When | Args | Order |
+|---|---|---|---|
+| `pressed` | accepted touch press (FIXED: inside base circle's square; others: anywhere in the control) | none | before the first `_update_joystick`, so before any action press and before a possible `flick_canceled` |
+| `flick_canceled` | stick re-enters the deadzone after having had input during this touch; once per entry | none | during a drag update, before the action state for that update is applied |
+| `released` | release of the tracked touch | `input_vector` (last value, deadzone-scaled) | first on release |
+| `tapped` | after `released` when the touch never moved and is not flick-canceled | none | second |
+| `flicked` | after `released` when it moved and the stick is outside the deadzone | `input_vector` | second (exclusive with `tapped`) |
+
+Side effects that observers see as input: `Input.action_press/action_release` on the four actions with analog
+strength during every update, and release of all four on `_reset` (release, resize, size/offset property changes)
+(`scene/gui/virtual_joystick.cpp:142-194`). Note the release order: `released`/`tapped`/`flicked` fire **before**
+`_reset` releases the actions (`:57-65`), so handlers still see the actions pressed.
+
+Incidental vs required: being a Control node; using the global `Input` singleton to inject actions (luna: write to its
+action-state resource). Required: three modes, deadzone/clamp maths, single tracked touch index, event sequence,
+analog action strengths, visibility-when-touched.
+
 Oracles: none. Write: deadzone/clamp maths, FIXED hit test, FOLLOWING base drag, signal sequences (tap, flick, flick
 canceled), action strengths.
 
@@ -2637,13 +3314,27 @@ API (C++ only, not script-bound):
 - Key matching the pan shortcut: `pan_key_pressed = pressed`; if simple panning or LMB held: press → PAN, release →
   NONE; consumed (`:176-189`).
 
+Events: ViewPanner emits no signals; it calls the pan and zoom callbacks synchronously from `gui_input` and reports
+consumption through the return value. Callbacks fire only on user input. The owner must stop its own handling when
+`true` is returned (`scene/gui/graph_edit.cpp:1986-1988`); pan-gesture and screen-drag pans return `false`, so the owner
+also sees those events.
+
+Incidental vs required: being a RefCounted object with Callables, the Space `Shortcut` object, warped panning via the
+Viewport. Required: the scheme table, modifier rules, drag-pan buttons, drag-zoom maths, gesture handling, hold-key
+panning, and "consumed" reporting. In luna this is a pure function `(state, event) -> (state, [Pan|Zoom], consumed)`
+reused by GraphEdit and editor views.
+
 Oracles: none in `tests/`. Write table-driven tests of the rules above with a recording callback pair.
 
 ## 6. Windows, popups, menus, dialogs and DisplayServer UI services
 
-### 6.A Coverage reference blocks
+Framing. In Godot every window, popup, menu, dialog and tooltip is a node (`Window : Viewport`) that may either become an OS window or be *embedded* (composited as a textured quad inside an ancestor viewport). That node-per-popup design, the internal helper children (PanelContainer/ScrollContainer/LineEdit inside PopupMenu, HBoxContainer of Buttons inside AcceptDialog, the whole FileDialog widget tree) and the class hierarchy are **incidental**. The **required** behaviour is: stacking/focus rules of overlay surfaces, modality (exclusive) and blocking, auto-close on outside click / Escape / app focus loss, placement and clamping algorithms, content scaling, the menu item model with keyboard/mouse/gamepad navigation and submenu timing, dialog button semantics, file-dialog selection rules, and the platform-service contracts (IME, clipboard, cursor, virtual keyboard, native dialogs/menus). Each subsection marks which is which. Events are listed with when they fire, arguments, order, and whether programmatic changes trigger them.
 
-The behaviour prose for this section is still being written; the generated coverage blocks below are complete.
+Default runtime mode: the root window embeds subwindows when `--single-window`, or when the project setting `display/window/subwindows/embed_subwindows` is on (non-editor), or when the display server lacks `FEATURE_SUBWINDOWS` (`main/main.cpp:4488-4491`). The unit-test harness forces embedding because the mock server has no `FEATURE_SUBWINDOWS` (`tests/test_main.cpp:233-234`, `tests/display_server_mock.cpp:64-75`). **For luna (self-rendered UI), the embedded path is the one to reproduce in full; the native path is an optional backend.**
+
+### 6.1 Window
+
+Role: `Window : Viewport` — a top-level surface with its own canvas, input routing, focus state, theme scope and content scaling (`scene/main/window.h:42`). Created children: none (a `ThemeOwner` helper object, `scene/main/window.cpp:3713`). Constructor sets `max_size` to the renderer's maximum viewport size and disables viewport updates until shown (`scene/main/window.cpp:3706-3715`); default `size` is 100×100, `visible = true` (`scene/main/window.h:125`, `:131`).
 
 **Coverage reference — Godot `Window`** (declared `scene/main/window.h:42` (`: Viewport`); binds `scene/main/window.cpp:3363`; reference `doc/classes/Window.xml`). Base class for all windows, dialogs, and popups.
 
@@ -2720,6 +3411,195 @@ Enumerated options:
 | `embedded_unfocused_border` | stylebox | 687: `sb_expand(make_flat_stylebox(style_popup_hover_color, 10, 28, 10, 8), 8, 32, 8, 6)` | 3689 |
 
 Operations (Godot methods, 78): `_get_contents_minimum_size() virtual const`, `add_theme_color_override(name, color)`, `add_theme_constant_override(name, constant)`, `add_theme_font_override(name, font)`, `add_theme_font_size_override(name, font_size)`, `add_theme_icon_override(name, texture)`, `add_theme_stylebox_override(name, stylebox)`, `begin_bulk_theme_override()`, `can_draw() const`, `child_controls_changed()`, `end_bulk_theme_override()`, `get_contents_minimum_size() const`, `get_flag(flag) const`, `get_focused_window() static`, `get_layout_direction() const`, `get_output_max_linear_value() const`, `get_position_with_decorations() const`, `get_size_with_decorations() const`, `get_theme_color(name, theme_type) const`, `get_theme_constant(name, theme_type) const`, `get_theme_default_base_scale() const`, `get_theme_default_font() const`, `get_theme_default_font_size() const`, `get_theme_font(name, theme_type) const`, `get_theme_font_size(name, theme_type) const`, `get_theme_icon(name, theme_type) const`, `get_theme_stylebox(name, theme_type) const`, `get_window_id() const`, `grab_focus()`, `has_focus() const`, `has_theme_color(name, theme_type) const`, `has_theme_color_override(name) const`, `has_theme_constant(name, theme_type) const`, `has_theme_constant_override(name) const`, `has_theme_font(name, theme_type) const`, `has_theme_font_override(name) const`, `has_theme_font_size(name, theme_type) const`, `has_theme_font_size_override(name) const`, `has_theme_icon(name, theme_type) const`, `has_theme_icon_override(name) const`, `has_theme_stylebox(name, theme_type) const`, `has_theme_stylebox_override(name) const`, `hide()`, `is_embedded() const`, `is_layout_rtl() const`, `is_maximize_allowed() const`, `is_using_font_oversampling() const`, `move_to_center()`, `move_to_foreground()`, `popup(rect)`, `popup_centered(minsize)`, `popup_centered_clamped(minsize, fallback_ratio)`, `popup_centered_ratio(ratio)`, `popup_exclusive(from_node, rect)`, `popup_exclusive_centered(from_node, minsize)`, `popup_exclusive_centered_clamped(from_node, minsize, fallback_ratio)`, `popup_exclusive_centered_ratio(from_node, ratio)`, `popup_exclusive_on_parent(from_node, parent_rect)`, `popup_on_parent(parent_rect)`, `remove_theme_color_override(name)`, `remove_theme_constant_override(name)`, `remove_theme_font_override(name)`, `remove_theme_font_size_override(name)`, `remove_theme_icon_override(name)`, `remove_theme_stylebox_override(name)`, `request_attention()`, `reset_size()`, `set_flag(flag, enabled)`, `set_ime_active(active)`, `set_ime_position(position)`, `set_layout_direction(direction)`, `set_taskbar_progress_state(state)`, `set_taskbar_progress_value(value)`, `set_unparent_when_invisible(unparent)`, `set_use_font_oversampling(enable)`, `show()`, `start_drag()`, `start_resize(edge)`.
+
+#### 6.1.1 Native vs embedded resolution
+
+- `get_embedder()`: returns `nullptr` if `force_native` and the server has `FEATURE_SUBWINDOWS`; otherwise walks up parent viewports and returns the first one with `gui_embed_subwindows == true` (`scene/main/window.cpp:1477-1497`). `is_embedded()` = embedder non-null (`:682-685`).
+- On `NOTIFICATION_ENTER_TREE`, a non-root window whose root embeds calls `set_embedding_subwindows(force_native)` on itself — i.e. a window forced native embeds its own children (`scene/main/window.cpp:1647-1649`). `set_force_native` while visible is an error (`:1457-1471`).
+- `Viewport::set_embedding_subwindows` refuses to change while any child window is displayed (embedded in this viewport, embedded in an ancestor, or native) and warns (`scene/main/viewport.cpp:4281-4333`).
+- `get_window_id()` of an embedded window is the embedder's window id (`scene/main/window.cpp:1908-1919`); all `DisplayServer` calls that need an OS window (IME, title) are skipped or redirected when embedded.
+
+#### 6.1.2 Visibility lifecycle and event order
+
+`set_visible(v)` (`scene/main/window.cpp:1006-1097`):
+1. No-op if unchanged; outside the tree only stores the flag. Main window cannot be hidden (`ERR_FAIL_NULL_MSG(get_parent())`).
+2. Cancels any pending deferred child-control resize (`:1021`).
+3. Native: hide → `_clear_window()` (deletes OS window, returns focus to transient parent if this had focus, `:760-800`); show → `_make_window()` (`:696-750`).
+   Embedded: show → set embedder, centre if `initial_position != ABSOLUTE` (`(embedder visible size - size)/2`), `embedder->_sub_window_register(this)` (which also focuses it, §6.2), inherit HDR; hide → `_sub_window_remove(this)` (`:1038-1063`). Then `_update_window_size()`.
+4. On hide: `focused = false` (`:1080-1083`).
+5. `NOTIFICATION_VISIBILITY_CHANGED` then signal `visibility_changed` (`:1088-1089`) — fires for programmatic show/hide too. Subclasses act inside the notification (Popup emits `popup_hide` there, §6.3) so **`popup_hide` precedes `visibility_changed`**.
+6. Viewport active flag, then exclusive-child bookkeeping on the transient parent (`:1091-1096`).
+
+Enter tree (`scene/main/window.cpp:1640-1741`): root window adopts the OS main window; embedded+visible windows register with the embedder; native+visible windows create the OS window; `transient && !transient_to_focused` → `_make_transient()`; if visible, `NOTIFICATION_VISIBILITY_CHANGED` + `visibility_changed` fire at enter-tree as well (`:1728-1729`); finally the theme context is assigned (emits `NOTIFICATION_THEME_CHANGED`) (`:1740`). Exit tree clears transient link and removes/destroys the surface (`:1768-1820`).
+
+`set_unparent_when_invisible(true)`: on becoming invisible the window removes itself from its parent (`scene/main/window.cpp:1762-1768`) — used for fire-and-forget popups.
+
+#### 6.1.3 Size, limits and `wrap_controls`
+
+- `_clamp_limit_size`: min/max are clamped to `[0, renderer max viewport size]` (`scene/main/window.cpp:473-481`). `max_size_used` = `max_size` if it is non-zero on some axis and `>= min_size` on both axes, else renderer max (`:483-487`).
+- `get_clamped_minimum_size()` = `min_size` when `wrap_controls` is off, else `max(min_size, contents_minimum_size * content_scale_factor)` (`:2369-2376`).
+- `get_contents_minimum_size()` = script override `_get_contents_minimum_size` if implemented, else the max over direct `Control` children of `position + bound_minimum_size` (`:1954-1968`, `:2360-2367`). Subclasses override (PopupPanel, PopupMenu, AcceptDialog).
+- `_update_window_size()` (`:1253-1300`): `size = max(size, clamped_min)` (plus native title width when `keep_title_visible`), then `min(size, max_size_used)`; embedded windows also `size = max(size, 1)` (`:1279`) and repaint decorations; native windows push min/max/size to the OS. Ends with `_update_viewport_size()`.
+- `reset_size()` = `set_size(0,0)` → shrinks to the clamped minimum (`:432-435`).
+- Child control changes: with `wrap_controls`, adding/removing children (`:2498-2508`) or any child minimum-size change calls `child_controls_changed()`, which defers one `_update_child_controls` → `_update_window_size` (`:1970-1998`). Re-entrancy: coalesced by `updating_child_controls`; `NOTIFICATION_READY` flushes immediately (`:1743-1748`); `set_visible` cancels a pending flush (`:1021`).
+- Embedded windows are refitted into the embedder whenever the embedder resizes, for every subwindow, via `fit_rect_in_parent` (`scene/main/viewport.cpp:1189-1197`). `fit_rect_in_parent`: shift left/up to fit right/bottom edge, then clamp `x >= 0` and `y >= title_height` (0 if borderless) (`scene/main/window.cpp:2337-2358`). Note it never shrinks.
+
+#### 6.1.4 Content scale → 2D transform
+
+`_update_viewport_size()` (`scene/main/window.cpp:1302-1447`) — **required** algorithm (this is how project stretch modes work):
+
+1. `content_scale_stretch == INTEGER`: `content_scale_factor = max(1, floor(factor))` (`:1316-1325`).
+2. If mode DISABLED or `content_scale_size` has a zero axis: viewport pixel size = window size, 2D override size = `size / factor` (`:1327-1329`).
+3. Else, with `desired = content_scale_size`, `video = size`: if aspect IGNORE or aspects equal → viewport=desired, screen=video. If desired aspect < video aspect: KEEP_HEIGHT/EXPAND widen the viewport (`viewport.x = desired.y * video_aspect`), otherwise letterbox (`screen.x = video.y * desired_aspect`). Symmetric for the other case with KEEP_WIDTH/EXPAND (`:1340-1374`). Floor both (`:1377-1378`).
+4. INTEGER stretch: `screen = viewport * max(1, min(floor(screen/viewport)))` (`:1380-1389`).
+5. Bars: `margin = round((video - screen)/2)` per axis; `offset` computed but unused by the transform (`:1391-1402`).
+6. CANVAS_ITEMS: render target = screen size, 2D override = `viewport / factor`, attach rect `(margin, screen)`, `window_transform = translate(margin)` (`:1407-1413`). VIEWPORT: render target = `floor(viewport/factor)`, transform = translate(margin) × scale(screen/target) (`:1414-1423`).
+7. `Viewport::_set_size` turns the 2D override into `stretch_transform = scale(size / override)` and sets font oversampling to `max(scale)` (`scene/main/viewport.cpp:1133-1151`); `get_visible_rect()` returns the override size when set (`:1238-1253`).
+8. Always emits `NOTIFICATION_WM_SIZE_CHANGED` (`scene/main/window.cpp:1437`). Embedded: oversampling = min embedder stretch scale; the window's canvas transform is multiplied by `scale * content_scale_factor` (`:1439-1446`).
+
+`get_final_transform() = window_transform * stretch_transform * global_canvas_transform` (`:3233-3236`). Input arriving at the window is mapped through its inverse; the oracle checks that black-bar regions do not hit controls (§6.1.10).
+
+Setters `content_scale_size` (rejects negative), `_mode`, `_aspect`, `_stretch`, `_factor` (rejects `<= 0`) each rerun this (`:1829-1897`).
+
+#### 6.1.5 Flags
+
+`set_flag` stores the flag; `FLAG_TRANSPARENT` also sets the viewport's transparent background; embedded → repaint decorations; native → forwarded to the OS (`scene/main/window.cpp:555-571`). `get_flag` reads back from the OS for native windows (`:573-582`).
+
+| Flag (value) | Embedded behaviour (required for luna) | Cite |
+|---|---|---|
+| `RESIZE_DISABLED` 0 (`unresizable`) | no edge-resize hit zones; `start_resize` ignored | `viewport.cpp:2874-2877`, `window.cpp:2412-2415` |
+| `BORDERLESS` 1 | no frame/title/close drawn; no title-bar drag; `fit_rect_in_parent` uses title height 0 | `viewport.cpp:372`, `:3074`, `window.cpp:2351` |
+| `ALWAYS_ON_TOP` 2 | kept above normal subwindows; an exclusive child of an always-on-top parent also kept on top | `viewport.cpp:292-304` |
+| `TRANSPARENT` 3 | viewport clears to transparent | `window.cpp:559-561` |
+| `NO_FOCUS` 4 (`unfocusable`) | registering does not take focus, only raises; never becomes `subwindow_focused`; receives mouse events only when no window is focused and the mouse is over it | `viewport.cpp:343-345`, `:442-456`, `:3176-3197` |
+| `POPUP` 5 (`popup_window`) | enables auto-close behaviour in Popup/PopupMenu/AcceptDialog; native: popup windows send a deferred FOCUS_OUT to all viewports when opened | `popup.cpp:45`, `window.cpp:2230-2236` |
+| `EXTEND_TO_TITLE` 6 | native only | — |
+| `MOUSE_PASSTHROUGH` 7 | skipped for unfocused hover delivery; `is_popup()` true | `viewport.cpp:3182`, `window.cpp:584-586` |
+| `SHARP_CORNERS` 8, `EXCLUDE_FROM_CAPTURE` 9, `POPUP_WM_HINT` 10, `MINIMIZE_DISABLED` 11, `MAXIMIZE_DISABLED` 12 | native-only hints | — |
+
+`is_popup()` = (POPUP && NO_FOCUS) || MOUSE_PASSTHROUGH (`scene/main/window.cpp:584-586`); `get_non_popup_window()` walks parents past such windows (`:2050-2056`).
+
+#### 6.1.6 Transient, transient_to_focused, exclusive
+
+- Transient parent = nearest ancestor `Window` (walking parent viewports), or, when `transient_to_focused` and native, the OS-focused window (`scene/main/window.cpp:1112-1153`). Made at enter-tree (`:1734-1736`) or when `transient` is set in tree; with `transient_to_focused` the link is made at OS window creation and cleared at destruction (`:699-701`, `:797-799`).
+- `exclusive`: while visible and in the tree, the window registers as `transient_parent->exclusive_child`; a second exclusive child prints an error but replaces the first (`:1155-1169`). Cleared on hide (`:1094-1096`).
+- **Parent blocking (required):** a window with an `exclusive_child`:
+  - ignores `WINDOW_EVENT_CLOSE_REQUEST` (`:906-909`);
+  - drops input: `_window_input` returns early unless it embeds subwindows (then the embedder forwards to the focused child) (`:2004-2018`); `_can_consume_input_events()` is false so `push_input` stops before `_input`/GUI/unhandled (`:2000-2002`, `scene/main/viewport.cpp:3531-3533`). Mouse events inside `nonclient_area` are still emitted as `nonclient_window_input` (`scene/main/window.cpp:2006-2011`).
+  - In embedded stacking the exclusive child is always moved above its parent (`scene/main/viewport.cpp:307-319`).
+  - With accessibility on, focusing a blocked window forwards focus to the deepest exclusive child (`scene/main/window.cpp:885-895`).
+- `Node::get_last_exclusive_window()` follows `exclusive_child` from a node's window to the deepest one (`scene/main/node.cpp:2142-2149`); `popup_exclusive*` reparent the (unparented) window under it before popping (`scene/main/window.cpp:2295-2335`).
+
+#### 6.1.7 The popup_* family
+
+All fail if not in the tree or if called on the main window. Sequence common to all: compute rect → emit **`about_to_popup`** → `set_size` → virtual `_pre_popup()` (subclass may resize) → recompute position from the possibly new size → `_popup_base(rect)` (`scene/main/window.cpp:2076-2225`).
+
+| Method | Rect | Cite |
+|---|---|---|
+| `popup(rect = empty)` | rect as given (screen coords for native, embedder coords for embedded); empty → current pos/size | `window.cpp:2212-2225` |
+| `popup_on_parent(rect)` | native: offset by parent visible window position; embedded: as given | `:2076-2092` |
+| `popup_centered(minsize = 0)` | size = clamp(minsize or current size); centered in embedder visible rect, or in the parent window's screen | `:2136-2173` |
+| `popup_centered_ratio(r = 0.8)` | `r` must be in (0,1]; size = parent size × r, clamped | `:2175-2210` |
+| `popup_centered_clamped(size = 0, fallback = 0.75)` | size = `min(parent * fallback, size or current)` then clamped | `:2094-2134` |
+| `popup_exclusive*(from_node, …)` | as above after reparenting to `from_node.get_last_exclusive_window()` | `:2307-2335` |
+
+`_popup_base(rect)` (`scene/main/window.cpp:2227-2293`): native POPUP windows broadcast a deferred focus-out; `_update_window_size()`; if rect given set position, and size `= min(rect.size, usable screen size)` when this side must fit (embedded or no `FEATURE_SELF_FITTING_WINDOWS`); apply `_popup_adjust_rect()` (Popup overrides it to keep inside the parent rect, §6.3); pick `current_screen`; **`set_transient(true)`; `set_visible(true)`**; if the result does not intersect the parent rect, error and re-center; if `clamp_to_embedder` and embedded, `fit_rect_in_parent`; virtual `_post_popup()`; `NOTIFICATION_POST_POPUP`.
+
+Event order for a popup call: `about_to_popup` → (`_pre_popup`) → `NOTIFICATION_VISIBILITY_CHANGED` + `visibility_changed` (and embedded: `focus_entered` from registration happens inside `set_visible` before the visibility notification) → `_post_popup` → `NOTIFICATION_POST_POPUP`.
+
+#### 6.1.8 Focus and input routing
+
+- Focus state: native windows query the OS; embedded windows track `focused`, set by `_event_callback(FOCUS_IN/OUT)` that the embedder sends (`scene/main/window.cpp:881-903`, `:2387-2393`). `grab_focus()`: embedded → `embedder->_sub_window_grab_focus(this)`; native → `window_move_to_foreground` (`:2378-2385`). `Window.get_focused_window()` static returns the last focused window.
+- Input path: OS/embedder → `_window_input(ev)` → virtual `_input_from_window(ev)` (subclasses: Popup/PopupMenu/PopupPanel/AcceptDialog use it for Escape / outside-click / navigation) → signal `window_input(ev)` **only for non-internal device events** → `push_input` (embedded-subwindow forwarding first, then `_input`, GUI, unhandled) (`:2004-2031`, `scene/main/viewport.cpp:3489-3554`). Note `_input_from_window` runs *before* any Control sees the event.
+- Text input (IME commit / OS text) arrives via `_window_input_text` → `_push_text_input` (`scene/main/window.cpp:2033-2035`).
+- `start_drag()` / `start_resize(edge)`: native → OS; embedded → embedder drag state machine (§6.2) (`:2403-2449`).
+
+#### 6.1.9 Events (signals)
+
+| Event | Fires when | Programmatic? | Cite |
+|---|---|---|---|
+| `visibility_changed()` | after every effective show/hide, and at enter-tree if visible | yes | `window.cpp:1089`, `:1729` |
+| `about_to_popup()` | at the start of every `popup*` call, before size/position applied and before showing; **not** on `show()` | yes (popup calls) | `:2117`, `:2160`, `:2197`, `:2214` |
+| `close_requested()` | OS close button, or embedded close-icon release inside its rect; suppressed while an exclusive child exists; preceded by `NOTIFICATION_WM_CLOSE_REQUEST` propagated to the subtree. Does **not** hide the window by itself (Popup/AcceptDialog hide in the notification) | no | `:905-911`, `viewport.cpp:2944-2949` |
+| `focus_entered()` / `focus_exited()` | after `NOTIFICATION_WM_WINDOW_FOCUS_IN/OUT` propagation; for embedded windows emitted by the embedder on focus transfer (old window's `focus_exited` before new window's `focus_entered`) | via `grab_focus()`/show | `window.cpp:881-903`, `viewport.cpp:466-476` |
+| `mouse_entered()` / `mouse_exited()` | `NOTIFICATION_VP_MOUSE_ENTER/EXIT` (mouse over the visible rect) | no | `window.cpp:1822-1828`, `:3294-3324` |
+| `window_input(event)` | every non-internal input event delivered to the window, before GUI processing | no | `:2024-2026` |
+| `nonclient_window_input(event)` | mouse events in `nonclient_area` while blocked by an exclusive child | no | `:2006-2011` |
+| `files_dropped(files)` | OS drag-and-drop | no | `:2037-2039` |
+| `title_changed()` | every `set_title`, even with an unchanged value | yes | `:314-321` |
+| `titlebar_changed()` | OS titlebar layout change (macOS extend-to-title) | no | `:920-922` |
+| `dpi_changed()` | OS DPI change; after viewport resize and `NOTIFICATION_WM_DPI_CHANGE` | no | `:915-919` |
+| `go_back_requested()` | Android back | no | `:911-914` |
+| `theme_changed()` | on `NOTIFICATION_THEME_CHANGED`, before theme caches refresh | yes | `:1750-1754` |
+| `output_max_linear_value_changed(v)` | HDR output headroom change | no | `:928-931` |
+
+`WINDOW_EVENT_FORCE_CLOSE` hides the window directly (`:925-927`).
+
+#### 6.1.10 Theme, translation, layout direction
+
+- A Window is a theme scope like a Control: own `theme`, `theme_type_variation`, per-item overrides with the same lookup (override map when the type is empty/own class/variation → per-type cache → ThemeOwner dependency walk) (`scene/main/window.cpp:2532-2562`, `:2630-2652`). Theme items are read into `theme_cache` (embedded decorations use it). After a theme change, embedded decorations repaint one frame later (deferred `_update_embedded_window`), or, with `wrap_controls`, a deferred size update runs (`:2590-2613`).
+- Auto-translate: displayed title = `atr(title)` (+ `" (DEBUG)"` on the main window in debug builds) re-evaluated on `NOTIFICATION_TRANSLATION_CHANGED` (`:1756-1760`, `:3326-3361`). Deprecated `auto_translate` bool maps to `auto_translate_mode` ALWAYS/DISABLED (`:3222-3230`).
+- `is_layout_rtl()`: INHERITED → nearest Control/Window ancestor in the same translation domain, else the root setting (`internationalization/rendering/root_node_layout_direction`) / locale; `force_right_to_left_layout_direction` overrides (`:3144-3212`). Changing `layout_direction` propagates `NOTIFICATION_LAYOUT_DIRECTION_CHANGED` (`:3131-3137`).
+- Accessibility (role WINDOW, modal flag = exclusive, title-bar sub-element) — see §14 (`:1583-1622`).
+
+#### 6.1.11 Oracles
+
+- `tests/scene/test_window.cpp:63-95` `[SceneTree][Window]`, SUBCASE `:66` "Control-mouse-over within Window-black bars should not happen": embedded Window size 400×200 at (0,0), `content_scale_size` 200×200, CANVAS_ITEMS + KEEP → 100 px bars left/right. Control at (-50,-50) size 100×100. Letterbox: screen 200×200, margin.x = 100, so content = mouse − (100,0). Mouse at (110,10) → content (10,10), inside the control → MOUSE_ENTER; at (90,10) → content (−10,10), geometrically still inside the control but in the black bar → MOUSE_EXIT expected. Verifies the inverse of `window_transform` and that bar regions are not hit-tested.
+- No tests for popup_* placement, transient/exclusive, flags or signals.
+
+### 6.2 Embedded subwindow manager (Viewport side)
+
+Required behaviour; in Godot it lives in `Viewport` (`gui.sub_windows`, `scene/main/viewport.cpp`). Each registered window owns one canvas item on a dedicated canvas at layer `SUBWINDOW_CANVAS_LAYER = 1024` (`scene/main/viewport.h:225`, `scene/main/viewport.cpp:325-357`), i.e. above every CanvasLayer of the embedder.
+
+#### 6.2.1 Stacking order
+
+`_sub_window_update_order()` (`scene/main/viewport.cpp:287-323`), run after every raise/register: (1) stable-partition always-on-top windows (and exclusive children of always-on-top parents) to the end; (2) for each window whose visible exclusive child sits below it, move the child just above it; (3) assign draw index = list position. Raise = move to end of list (`:477-485`). Registration of a window while another subwindow is being dragged keeps the dragged window on top (`:348-354`).
+
+#### 6.2.2 Focus transfer
+
+`_sub_window_grab_focus(w)` (`scene/main/viewport.cpp:421-493`):
+- `w == null`: send FOCUS_OUT to the focused subwindow, cancel drag, then FOCUS_IN to the embedder window itself.
+- `w` NO_FOCUS: unfocus current, raise only.
+- otherwise: FOCUS_OUT to the previous focused subwindow (or to the embedder window if none), set focused, FOCUS_IN to `w`, raise, repaint old and new decorations (focused/unfocused border).
+`_sub_window_remove(w)` (`:495-546`): if it was focused → FOCUS_OUT, then focus goes to `w`'s nearest visible parent window (or the embedder window) with FOCUS_IN. Events are synchronous; handlers may hide windows during emission, hence the code re-finds indices after each callback (`:436-437`).
+
+#### 6.2.3 Decorations drawing
+
+`_sub_window_update(w)` (`scene/main/viewport.cpp:359-419`), rect `r = (position, size)` in embedder coordinates; nothing drawn when BORDERLESS:
+1. Stylebox `embedded_border` if focused else `embedded_unfocused_border`, drawn on `r` (the default styleboxes use expand margins 8/32/8/6 to grow outside `r`, `scene/theme/default_theme.cpp:686-687`).
+2. Title: `TextLine(displayed_title, title_font, title_font_size)`, width = `r.w - border.min_size.x - close_h_offset` (skipped if ≤ 0), direction from `is_layout_rtl()`, centred: `x = (r.w - text.w)/2`, `y = (-title_height - text.h)/2` (above the content), outline if `title_outline_size > 0`, colour `title_color`.
+3. Close icon `close` (or `close_pressed` while a close-drag is inside the button) at `r.pos + (r.w - close_h_offset, -close_v_offset)`.
+4. Content: window texture drawn into `xform(visible_rect) + position`; if that is not exactly `r`, a transparent rect fill of `r` precedes it.
+`get_position_with_decorations()` / `get_size_with_decorations()` subtract/add the max of both border styleboxes' offset/min size when embedded and not borderless (`scene/main/window.cpp:437-471`).
+
+#### 6.2.4 Mouse/drag/resize state machine
+
+States `DISABLED, MOVE, CLOSE, RESIZE` (`_sub_windows_forward_input`, `scene/main/viewport.cpp:2938-3208`):
+
+| State | Event | Action |
+|---|---|---|
+| DISABLED | LMB press | scan windows top→bottom: in title bar (`[x, y-title_height, w, title_height]`): refocus if needed; on close icon rect → CLOSE (inside=true), else → MOVE; record drag origin (`:3070-3110`). Else in resize margin (outside rect incl. title, within `resize_margin` px) → refocus, RESIZE with edge (`:3111-3122`). Else inside client rect → refocus. Nothing hit → `_sub_window_grab_focus(null)` (`:3143-3146`) |
+| DISABLED | mouse motion over a resize margin of the *focused* window | set cursor (TL/BR=FDIAGSIZE, T/B=VSIZE, TR/BL=BDIAGSIZE, L/R=HSIZE) and swallow the event (`:3149-3171`) |
+| MOVE | motion | new rect = drag_pos + delta, `fit_rect_in_parent` if clamped, `_rect_changed_callback`, cursor MOVE (`:2957-2971`) |
+| CLOSE | motion | `inside = close_rect.has_point(pos)`; icon toggles (`:2972-2974`) |
+| RESIZE | motion | per-edge delta limited so size ≥ `max(clamped_min,1)`, then capped at `max_size` if valid (`:2975-3058`) |
+| any drag | LMB release | CLOSE and inside → `WINDOW_EVENT_CLOSE_REQUEST`; → DISABLED, repaint (`:2941-2955`) |
+
+All events during a drag are swallowed (`:3060`, `:3173-3175`). With no drag: events go to the focused subwindow translated by `-position` (`:3200-3207`); if none focused, mouse events over a NO_FOCUS non-passthrough window go to it (`:3176-3197`); otherwise the embedder handles them. `_sub_window_get_resize_margin` returns DISABLED for borderless/unresizable windows and for points inside the window+title rect (`:2874-2936`).
+Hover: the subwindow under the mouse (rect grown by title + resize margin) blocks hover of embedder controls; only the client rect forwards hover into the window (`:3279-3328`).
+
+#### 6.2.5 Popup safe rect
+
+`subwindow_set_popup_safe_rect(w, rect)` / `subwindow_get_popup_safe_rect(w)`: per-registered-window rect; get returns empty for unregistered windows (`scene/main/viewport.cpp:4359-4376`). Used by PopupMenu so clicks on the parent menu don't close a submenu (§6.5.6).
+
+#### 6.2.6 Oracles
+
+- `tests/scene/test_viewport.cpp:1963-1976` `[SceneTree][Viewport] Embedded Windows` / SUBCASE `:1967` "Safe-rect of embedded Window": set (10,10,10,10) → get returns it; after `remove_child` → `Rect2i()`.
+- `tests/scene/test_viewport.cpp:1129-1144` "Window Mouse Enter/Exit signals": root `mouse_exited` when the mouse moves outside all controls' area, `mouse_entered` when back.
+- `tests/scene/test_viewport.cpp:1425-1438` setup + `:1470-1482` "Drag to embedded Window" and `:1484-1496` "Drag from embedded Window": embedded Window at (50,200) size 100×100 (default title bar), DragStart at window-local (10,10) → screen (65,215); drag across the embedder boundary works both ways, cursor `CURSOR_CAN_DROP` over the target, drop delivered.
+- No tests for stacking, focus transfer, drag/resize/close state machine.
+
+### 6.A Coverage reference blocks
 
 **Coverage reference — Godot `SubViewport`** (declared `scene/main/viewport.h:900` (`: Viewport`); binds `scene/main/viewport.cpp:5774`; reference `doc/classes/SubViewport.xml`). An interface to a game world that doesn't create a window or draw to the screen directly.
 
@@ -3026,6 +3906,13 @@ Both are direct `Control` subclasses that shape their own text through `TextServ
 a lazily-created `PopupMenu` context menu with two sub-menus, and route editing through the `ui_text_*` input actions.
 All paths below are relative to the Godot root.
 
+Framing for luna: the observable requirements are the editing model (text buffer, caret(s), selection, undo grouping),
+the key/mouse bindings, the event semantics and the drawing contract. Incidental Godot design (not required): the
+class split LineEdit/TextEdit/CodeEdit, the context menu being a node-based `PopupMenu` child, TextEdit's `HScrollBar`/
+`VScrollBar`/`Timer` children, the `Label` used as drag preview, `call_deferred` as the mechanism for coalescing
+events (luna needs "at most once per frame, after the edit batch" semantics, not a message queue), and
+`GDVIRTUAL` override hooks (luna can expose the same override points as callbacks/strategy components).
+
 ### 7.1 LineEdit
 
 Role: single-line text input. `class LineEdit : public Control` (`scene/gui/line_edit.h:36`). Constructor
@@ -3276,7 +4163,21 @@ do (directly or deferred).
 `delete_text(from, to)` errors unless `0 <= from <= to <= len`; caret shifts left by the overlap
 (`caret - clamp(caret - from, 0, to - from)`), deferred `text_changed` (`:2109-2124`).
 
-#### 7.1.6 Signals and text_changed timing
+#### 7.1.6 Events (signals) and text_changed timing
+
+| Event | Args | Fires when | Programmatic? | Timing / order |
+|---|---|---|---|---|
+| `text_changed` | `new_text: String` | text content changed by user editing, paste, drop, middle-click paste, alt-code commit, control-char insert, `delete_text`, `delete_char`, `undo`, `redo`, `clear` (if was non-empty) | `set_text`, `set_text_with_selection`, `set_max_length`, `insert_text_at_caret` do **not** fire it; `delete_text`, `delete_char`, `clear`, `undo`, `redo` do | **deferred & coalesced** (once per frame, flag `text_changed_dirty`) for the gui typing, paste, drop, Delete and delete-word paths (all via `delete_text`/`insert_text_at_caret`) (`line_edit.cpp:1065-1071`, `:1776-1781`, `:1158-1163`, `:2118-2123`); **immediate** for `delete_char` (plain Backspace), backspace-all-to-left, delete-all-to-right, unhandled-key typing, undo/redo/clear (`:2106`, `:301`, `:346`, `:432`, `:1819`, `:1841`, `:2246`). An immediate emission resets the dirty flag, so a pending deferred call later emits again with the same text. `_text_changed` also commits an undo snapshot after emitting (`:3077-3080`). |
+| `text_change_rejected` | `rejected_substring` | an insertion exceeded `max_length`; arg is the truncated tail | yes (any `insert_text_at_caret`, incl. `set_text` via `set_max_length`) | immediate, **before** the (truncated) text is inserted, hence before `text_changed` (`:2424-2431`) |
+| `text_submitted` | `new_text` | `ui_text_submit` (Enter/KP Enter) pressed while editing | user only | immediate; precedes `editing_toggled(false)` (`:925-938`) |
+| `editing_toggled` | `toggled_on: bool` | edit mode entered/left (focus enter/exit, click, Enter, Escape, `set_editable`) | `edit()`/`unedit()` do **not** emit it; the call sites do (7.1.2) | immediate, emitted after the state change |
+
+Re-entrancy note: handlers of `text_changed` run either during input processing (immediate paths) or at the end of the
+frame (deferred paths); `text_change_rejected` handlers run while the LineEdit is mid-insert (caret/selection not yet
+updated). luna should specify a single rule (e.g. emit after the edit is fully applied, coalesced per frame) and
+document the Godot ordering as the reference for tests.
+
+Details:
 
 - `set_text(t)` = `_set_text(t, emit=false)`: `clear_internal()` (deselect, **clear undo stack**, caret 0, scroll 0),
   insert, push undo state if changed, caret forced back to 0 and scroll 0 (`:2126-2146`). No `text_changed` unless the
@@ -3620,7 +4521,7 @@ lines on insert/remove and is merged on backspace (`merge_gutters`, `scene/gui/c
   (`:1495-1497`). Only `set_draw_breakpoints_gutter` makes the gutter clickable (`:1499-1503`).
 - `set_line_as_breakpoint(line, b)`: `ERR_FAIL_INDEX` on line; updates mask and the `breakpointed_lines` map;
   **always** emits `breakpoint_toggled(line)` (even if unchanged) and redraws (`:1579-1591`).
-  `set_line_as_bookmarked` / `set_line_as_executing`: mask only, no signal, no index check (`:1616-1620`,
+  `set_line_as_bookmarked` / `set_line_as_executing`: mask only, no signal; out-of-range lines are rejected by TextEdit's gutter-metadata setter (`:1616-1620`,
   `:1645-1649`). `is_line_*` read the mask (`:1593-1595`, `:1622-1624`, `:1651-1653`). `clear_*` iterate all lines
   and unset (clear_breakpointed emits one signal per breakpointed line) (`:1597-1603`). `get_*_lines()` return
   ascending `PackedInt32Array` (`:1605-1613`).
@@ -3628,7 +4529,8 @@ lines on insert/remove and is merged on backspace (`merge_gutters`, `scene/gui/c
   `>= lines_edited_from` whose mask bit is gone is erased and `breakpoint_toggled(old_line)` emitted; if
   `old_line + lines_edited_changed` is breakpointed, `breakpoint_toggled(new_line)` is emitted too. So moving a
   breakpoint by inserting lines emits two signals (old, new). `set_text` uses `lines_edited_from = 0, to = 9999`
-  (`:4082-4086`). `lines_edited_changed` accumulates `to - from` of every `lines_edited_from` signal (`:4070-4080`).
+  (`:4082-4086`). Line metadata survives `set_text` for lines that still exist (`set_text("")` keeps a breakpoint
+  on line 0) but `clear()` removes it; undo does not restore a removed breakpoint (`tests/scene/test_code_edit.cpp:102`, `:135`, `:369`). `lines_edited_changed` accumulates `to - from` of every `lines_edited_from` signal (`:4070-4080`).
 - Click (`_gutter_clicked`, `:3338-3348`): Shift not held and breakpoints drawn → toggle breakpoint; Shift held and
   bookmarks drawn → toggle bookmark. (Shift state is polled from `Input`, not from the event.)
 - Drawing (`_main_gutter_draw_callback`, `:1527-1576`), into the text canvas item, in order:
@@ -4146,7 +5048,287 @@ Oracles: none in `tests/` (see 8.2).
 
 ### 8.4 Oracles: `tests/scene/test_code_edit.cpp`
 
-(Filled below.)
+Every TEST_CASE creates a `CodeEdit`, adds it to the scene root and grabs focus. `SEND_GUI_ACTION(name)` sends the
+action's default key event through `gui_input`; `MessageQueue::flush()` is called where the deferred `text_changed`
+must have run before checking `breakpoint_toggled`. File path prefix `tests/scene/test_code_edit.cpp` omitted below.
+
+#### 8.4.1 TEST_CASE "line gutters" (`:45-840`)
+
+- `:50` breakpoints (with `SIGNAL_WATCH("breakpoint_toggled")`):
+  - `:53` draw breakpoints gutter: setter/getter round-trip.
+  - `:61` set line as breakpoint: lines `-1` and `1` (only 1 line) error, stay false, **no signal**; `(0,true)` →
+    true, `get_breakpointed_lines()[0]==0`, signal `[0]`; `(0,false)` → false, signal `[0]`.
+  - `:87` clear breakpointed lines: clear with none → no signal; one at 0 then clear → signal `[0]`.
+  - `:102` breakpoints and set text: text `"test\nline"`, bp 0; `set_text("")` + flush → line 0 **still**
+    breakpointed, no signal. bp at 1, `set_text("")` + flush → removed, signal `[1]`.
+  - `:135` breakpoints and clear: `clear()` (unlike `set_text("")`) removes bp on line 0, signal `[0]`; bp at 1 → also
+    removed, signal `[1]`.
+  - `:168` new lines, no text: bp 0 on empty line; `ui_text_newline` → 2 lines, bp moves to 1, signals `[0],[1]`;
+    `ui_text_newline_blank` → 3 lines, bp 1→2, signals `[1],[2]`; `ui_text_newline_above` → 4 lines, bp 2→3.
+  - `:202` new lines with text: line `"text"`, bp 0, caret at end; newline / newline_blank keep bp on 0, no signal;
+    `ui_text_newline_above` with caret on 0 moves bp to 1, signals `[0],[1]`.
+  - `:237` backspace: text `"\n\n"`, bp 1, caret line 2: backspace (joins line 2 into 1) keeps bp 1, no signal;
+    second backspace (joins 1 into 0) removes it, signal `[1]`. Text `"\n\n"`, bp 2, caret line 1, backspace → bp
+    at 1, signals `[2],[1]`.
+  - `:279` delete: `"\n\n"`, bp 1, caret line 1, `ui_text_delete` → 2 lines, bp kept; caret line 0, delete → 1
+    line, bp removed, signal `[1]`. bp 2, caret 0, delete → bp moves to 1, signals `[2],[1]`.
+  - `:322` delete selection: `"\n\n"`, bp 1, `select(0,0,2,0)`, `delete_selection()` + flush → none, signal `[1]`.
+    Text of 10 lines, bp 9, select (0,0)-(6,0), `ui_text_newline` → bp at 4, signals `[9],[4]`; then insert 5
+    newlines (bp back at 9), select (0,0)-(6,0), insert 11 newlines → bp at 14, signals `[9],[14]`.
+  - `:369` undo: after deleting the bp line, `undo()` does **not** restore the breakpoint, no signal.
+- `:392` bookmarks (`:393-597`): same scenarios as breakpoints without signals: out-of-range `-1`/`1` ignored;
+  `set_text("")` keeps bookmark on 0; `clear()` removes; newline on empty line moves it down; with text only
+  newline_above moves it; backspace/delete merging the line removes it; delete selection removes; undo doesn't
+  restore.
+- `:598` executing lines (`:599-803`): identical to bookmarks with `set_line_as_executing`.
+- `:804-827` line numbers: `set_draw_line_numbers` and `set_line_numbers_zero_padded` round-trips, independent of
+  each other.
+- `:829-838` fold gutter: `set_draw_fold_gutter` round-trip.
+
+#### 8.4.2 TEST_CASE "delimiters" (`:842-1743`)
+
+Setup: string and comment delimiters cleared; `OUTSIDE_DELIMITER = Point2(-1,-1)` (`:848-850`).
+- `:853` add/remove string delimiters: add `" "` ok; duplicate start `"` rejected (size stays 1); duplicate end key
+  allowed (`' "`); non-symbol start/end (`f`, `@ f`, `f f`) rejected; empty start rejected; empty end allowed
+  (`#`, size 3); remove `#` → 2; `set_string_delimiters(["^^ ^^"])` replaces all (size 1, has `^^`); clear → 0.
+- `:918` add/remove comment delimiters: same vectors for comments.
+- `:983` mixed: a string cannot reuse a comment start key and vice versa; `remove_comment_delimiter('"')` does not
+  remove the string `"`; `remove_string_delimiter("#")` does not remove the comment; `clear_comment_delimiters`
+  leaves strings and vice versa.
+- `:1033` single-line string delimiters (`#` with empty end → line-only): text `" \n#\n "`:
+  `is_in_string(0,1)==-1`; `(1,0)` outside; `(1,1)` inside, start `(1,1)`, end `(2,1)`; `(2,1)` outside;
+  `get_delimiter_start_key(idx)=="#"`, end key `""`. Text `" \n#  # \n "`: `(1,1)` and `(1,5)` → start `(1,1)`,
+  end `(6,1)` (second `#` is inside the first region). Whole-line form: `" \n  #  # \n "` → `is_in_string(1)!=-1`;
+  `" \n  text #  # \n "` → `-1`. Removing/adding/clearing the delimiter immediately updates `is_in_string(1)`.
+- `:1124` single-line comment delimiters: identical vectors to `:1033` with `add_comment_delimiter("#","")` and
+  `is_in_comment`.
+- `:1215` single-line mixed: string `&` (line-only) and comment `#`; text `" \n#  & \n "`: `(1,5)` is in comment
+  (start `(1,1)`, end `(6,1)`) and **not** in string; after removing the comment delimiter, `(1,1)` not in comment
+  and `(1,5)` in string with start `(4,1)`, end `(6,1)`.
+- `:1274` multiline string delimiters (`# #`, not line-only): `" \n #  # \n "`: `(1,2)` in, start `(2,1)`, end
+  `(5,1)`, `(1,6)` out. `" \n # \n\n # \n "` (blank middle) and `" \n # \n \n # \n "`: `(1,2)`, `(2,0)`, `(3,0)` in
+  with start `(2,1)` end `(2,3)`; `(3,3)` and `(4,1)` out. Nested with `^ ^` added: `" \n # ^\n \n^ # \n "` → end
+  `(3,3)` (inner `^` ignored). No end key: `" \n # \n "` → start `(2,1)`, end `(-1,-1)`. Whole-line form:
+  `" \n # \n\n #\n "` lines 1,2,3 all `!= -1`; `" \n test # \n\n # test \n "` → `-1, !=-1, -1`. Cache updates while
+  typing: text `"\n\n"`, type `#` at (0,0) → lines 0 and 1 in string; type second `#` → line 0 in, line 1 out.
+- `:1479` multiline comment delimiters: same vectors as `:1274` for comments.
+- `:1681` multiline mixed: comment `# #` with string `^ ^` nested inside: positions as above, and whole-line
+  `is_in_comment(1..3) != -1` (inner string is not counted).
+
+#### 8.4.3 TEST_CASE "indent" (`:1745-2896`)
+
+- `:1750` settings: `set_indent_size(10)` → `get_tab_size()==10`; auto-indent and use-spaces round-trips;
+  `set_auto_indent_prefixes(["::","s","1"])` → getter has `":"`, `"s"`, `"1"` (first char only).
+- `:1777` indent tabs (size 4): not editable → `do_indent`/`indent_lines` do nothing. `do_indent` on empty →
+  `"\t"`; `ui_text_indent` → `"\t\t"`; `"test"` caret end → `"test\t"`. Multi-caret `"test text"` carets at 5, 7, 2
+  → `"te\tst \tte\txt"`, caret columns 7, 10, 3. `indent_lines()` without selection on `"test"` → `"\ttest"`, caret
+  col 5. `select_all` + `do_indent` → `"\ttest"`, selection kept, origin (0,0), caret (0,5); reversed selection
+  origin col 5, caret 0. Two lines all selected → both indented. Selection `(0,0)-(1,0)` → only line 0 indented
+  (a selection ending at column 0 excludes that line); `(0,4)-(1,0)` → line 0 indented. Selection `(0,1)-(0,2)` →
+  becomes `(0,2)-(0,3)`. Two selections on one line → line indented once.
+- `:1928` indent spaces (size 4): `do_indent` → `"    "`, twice → 8 spaces; `"test"` → `"test    "`; multi-caret
+  `"test text"` at 5,7,2 → `"te  st    te  xt"`; `" test"` + indent selection → `"    test"` (only needed
+  spaces); other vectors as tabs.
+- `:2090` unindent tabs: not editable no-op; `"\t"` → `""`; backspace after `"\t"` → `""`; `"\ttest"` →
+  `"test"`; `"\t\ttest"` with two carets → `"\ttest"` (once per line); `ui_text_dedent` works; selection `(0,0)-(1,0)`
+  on `"\ttest\n\ttext"` → only line 0; `(0,5)-(1,1)` → both; selecting only the tab `(0,0)-(0,1)` then unindent
+  deselects.
+- `:2261` unindent spaces: `"    "` → `""`; backspace after typing 4 spaces → `""`; `"        test"` → 4 spaces;
+  `"       test"` (7 spaces) → `"    test"` (only as far as needed); other vectors as tabs.
+- `:2442` auto indent tabs (comment `#` added where needed): `"test:"` + Enter → line 1 `"\t"`, caret (1,1);
+  `ui_text_newline_blank` same; `ui_text_newline_above` → `""` above, caret (0,0), no extra indent. `"test:  "`
+  (trailing spaces) and `"test: # comment"` → indent; with `#` as a *string* delimiter `"test: # string"` → no
+  indent; `"test := 0 # comment"` and `"test := 0"` → no indent. `"\ttest"` caret 3, Enter → `"\tte"` / `"\tst"`,
+  caret (1,1); blank → line 1 `"\t"`; above → line 0 `"\t"`, caret (0,1). `"\ttest:"` Enter → `"\t\t"`, caret
+  (1,2). `"test{}"` caret 5 (between braces) Enter → `"test{"`, `"\t"`, `"}"`, caret (1,1); above →
+  `""`/`"test{}"`; blank → `"test{}"`/`""` caret (1,0). `"test:test#:"` (prefix inside comment) → no indent.
+- `:2602` auto indent spaces: same vectors with 4 spaces (`"    "`, caret col 4/8).
+- `:2776` convert indent to tabs: `"        test"` select (0,9)-(0,8) → `"\t\ttest"`, origin col 3, caret col 2
+  (columns shift with the text); first/middle/end line variants; `convert_indent(1,1)` only touches line 1;
+  `"'''\n    test\n        test\n'''"` → lines inside the multiline string are untouched.
+- `:2837` convert indent to spaces: `"\t\ttest"` → 8 spaces + `test`, selection (0,3)-(0,2) → origin 9, caret 8;
+  out-of-range calls `(0,4)`, `(4,5)`, `(4,1)` error and change nothing.
+
+#### 8.4.4 TEST_CASE "folding" (`:2898-3457`)
+
+Setup: `set_line_folding_enabled(true)`. Visibility is checked with TextEdit
+`get_next_visible_line_offset_from(1, 1)` (number of lines from line 1 to the next visible one; 1 = nothing hidden).
+- `:2904` settings round-trip.
+- `:2912` folding (rule-defining):
+  - `"line1\nline2\nline3"` and `"\tline1\n\tline2\n\tline3"`: no line foldable; `fold_line` is a no-op.
+  - `"line1\n\tline2\nline3"`: only line 0 foldable; fold 0 → offset 2.
+  - `"line1\n\tline2\n\n\nline3"`: fold 0 → offset 2 (trailing blank lines stay visible).
+  - nested `"line1\n\tline2\n\t\tline3\nline4"`: 0 and 1 foldable, 2 not; fold 1 → `offset(2,1)==2`; fold 0 →
+    `is_line_folded(1)` false (hidden), offset 3; `get_folded_lines()==[0]` (and the bind variant).
+  - `unfold_line(1)` (a hidden line) unfolds the enclosing fold (offset 1); `fold_all_lines()` → only 0 folded,
+    offset 3; `unfold_all_lines()`; `toggle_foldable_line(0)` folds.
+  - blank lines `"line1\n\tline2\n\n\n\ttest\n\nline3"` → fold 0 → offset 5 (hides up to `\ttest`, keeps the last
+    blank).
+  - end of file `"line1\n\tline2"`: line 0 foldable, last line not; fold 0 → offset 1 (nothing below line 1).
+  - single-line comment block (`#` line-only): `"#line1\n#\tline2"` → 0 foldable, 1 not, fold 0 → folded;
+    `"test #line1\n#\tline2"` / `"#line1\ntest #\tline2"` → no fold (must be whole-line comments). Same for string
+    `^` line-only.
+  - multiline comment `& &`: `"&line1\n\tline2&\nline3"` and `"&line1\nline2&\ntest"` → fold 0, offset 2; not
+    whole-line variants → no fold. Multiline string `$ $`: `"$line1\n\tline2$"` → folds.
+  - comments/strings among indented code: `"test\n\tline1\n#line1\n#line2\n\ttest"` → fold 0 hides through
+    `\ttest` (offset 4); `"line1\n\tline2\n#test"` → offset 2 (trailing comment not hidden);
+    `"line1\n#test\n\tline2\nline3"` → offset 3; `"\tline1\n#test\n\t\tline2\nline3"` → line 2 not foldable, fold 0
+    offset 3; multiline `&`/`$` inside indented code → offset 4.
+- `:3282` comments adjacent to code regions (`#` line-only): `"#line0\n#region a\nnothing\n#line3\n#endregion"`
+  → lines 0 and 3 not foldable (a one-line comment block adjacent to a tag). `"#line0\n#line1\n#region a\n#line3\n
+  #line4\nnothing\n#endregion"` → line 3 foldable; fold 0 hides only line 1 (`get_visible_line_count_in_range(0,1)
+  ==1`, line 2 visible). Same below an end tag. With `/* */`: `"/*\nnothing\n#region a\n*/\n#endregion"` → fold 0
+  hides lines 1-3, line 4 visible.
+- `:3323` folding carets: text `"test\n\tline1\n\t\tline 2\n"`, carets at (1,0), (1,3), (2,8), selection (2,0)-(2,1);
+  fold 0 → one caret, no selection, at (0,4). Duplicate selection then fold then `undo()` restores text/selection
+  and unfolds line 0; `redo()` does not refold.
+- `:3379` actions unfold: `add_selection_for_next_occurrence()` from a selection `test` on folded line 0 adds a
+  caret selecting `test` on line 1 (cols 7-11) and unfolds 0; `skip_selection_for_next_occurrence()` likewise.
+- `:3418` toggle folding carets: `"test\n\tline1\ntest2\n\tline2"`, caret (0,1) → toggles fold 0; add caret (2,0)
+  → 0 unfolded, 2 folded, carets unchanged; carets (0,1), (0,4), (1,2) → fold 0, the caret inside the fold is
+  removed (2 carets left at (0,1), (0,4)).
+
+#### 8.4.5 TEST_CASE "region folding" (`:3459-3729`)
+
+- `:3464` region tags: comment `#` → `"#region region_name"` start, `"#endregion"` end;
+  `set_code_region_tags("open","close")` → `#open name` / `#close` detected; `("same_tag","same_tag")` errors and
+  keeps `region`/`endregion`.
+- `:3503` create code region: `"line1\nline2\nline3"`, select (1,0)-(1,4) → text
+  `"line1\n#region New Code Region\nline2\n#endregion\nline3"`, one caret, selection `"New Code Region"` = (1,8)-(1,23),
+  line 1 folded. `undo()` → original text, selection (1,0)-(1,4), unfolded; `redo()` → region text and selection,
+  **not** folded. No selection → no change. Two selections on lines 0 and 2 → two regions
+  (`"#region New Code Region\nline1\n#endregion\nline2\n#region New Code Region\nline3\n#endregion"`), first name
+  selected at (0,8)-(0,23). Mixed selection + plain caret → plain caret ignored. Two selections touching the same
+  line → one region spanning both. `//` delimiter → `//region`/`//endregion`. No line comment delimiter (none, or only
+  `/* */`) → no change.
+- `:3610` region comment delimiters: with `/* */` and `//` → `//region` used; with `//` and `#` → `#` (shorter
+  wins); removing `#` switches to `//`.
+- `:3647` fold region: `"#region region_name\nline2\nline3\n#endregion\nvisible line"` → only 0 foldable, fold → offset
+  4 (end tag hidden). Missing end tag → not foldable. `"#region without end\n#region region2\nline3\n#endregion\n
+  #no_end"` → 0 not, 1 foldable. Nested regions: fold 1 → `offset(2,1)==3`, then fold 0 → offset 4. `unfold_line(1)`
+  inside a folded region unfolds it. Tags inside a `" "` multiline string are ignored:
+  `"#region region_name1\nline2\n\"\n#region region_name2\n#endregion\n\"\n#endregion\nvisible"` → start 0, end 6,
+  only 0 (and 2, the string start) foldable; fold 0 → offset 7.
+
+#### 8.4.6 TEST_CASE "completion" (`:3731-4516`)
+
+- `:3736` auto brace completion: `set_auto_brace_completion_pairs({"[":"]", "'":"'", ";":"'", "'''":"'''"})` →
+  size 4; duplicate `[`, empty keys, non-symbol keys (`a`) rejected; `has_..._open_key`, `has_..._close_key`,
+  `get_..._close_key("(")` empty. Typing (key events): `[` → `"[]"`; `'` → `"''"`; caret right then `'` →
+  `"''''''"` (now matches the 3-char `'''` key and inserts `'''`); backspace → `""` (removes whole pair); `[` then
+  `]` → `"[]"` (overtype skip); `A` then `'` → `"A'"`; with comment `#`: `#` then `'` → `"#'"`; `'` then `"` →
+  `"'\"'"` (no completion of a string delimiter inside a string); selection `abc` + `[` → `"[abc]"`; multi-line
+  `"abc\nabc"` selected + `[` → `"[abc\nabc]"`; selection + `1` → `"1"`; `"''abc"` select (0,2)-(0,5) + `'` →
+  `"'''abc'"` (wraps with the single-char pair); after removing the `'` pair → `"'''"` (multi-char key alone does not
+  wrap or complete).
+- `:3897` autocomplete with brace completion: line `"(te)"`, caret 3. Option `test()` confirm → `"(test())"`;
+  option `test(` → `"(test())"` (closing pair added); with auto-brace disabled `test(` → `"(test()"`. String
+  `"\"\""` caret 1: option `"test"` (with quotes) → `"\"test\""`; option `"test` → `"\"\"test\""` (both with and
+  without auto-brace).
+- `:3980` autocomplete settings: prefixes `["", ".", ".", ",,"]` → error for empty, result `{".", ","}` (size 2);
+  `get_text_for_code_completion()` on `"test\ntest"` caret (0,0) → `U+FFFF + "test\ntest"`.
+- `:3999` request (`SIGNAL_WATCH("code_completion_requested")`): `request_code_completion()` on empty text → no
+  signal; `request_code_completion(true)` → signal; `ui_text_completion_query` → signal; prefix `.` typed then
+  request → signal; `". "` (space after prefix) → signal; text `t`, option `test.` confirmed → line `"test."` and
+  signal (re-request because last char is a prefix).
+- `:4040` autocomplete completion (only with a dynamic-font text server): inactive → selected index `-1`,
+  `get_code_completion_option(0)` empty, options empty, `set_code_completion_selected_index(1)` ignored; added but not
+  updated options are invisible; after typing `i` and update, only previously submitted options appear (size 1,
+  setting index 1 errors, index stays 0; option dictionary has 7 keys); `ui_cancel` → `-1`; update → 3 options,
+  index 0, set 1 → 1; option 0 dictionary: kind CLASS, `display_text "item_0."`, `insert_text "item_0"`, font color
+  red, icon null, default_value red. Size set to 100×100. `ui_text_caret_line_start` cancels and caret col 0;
+  `ui_text_caret_line_end` cancels. With 3 options: `ui_page_down` → 2, `ui_page_up` → 0, `ui_up` → 2 (wrap), `ui_down`
+  → 0 (wrap), typing `T`, `ui_left`, `ui_right`, backspace keep 0. Mouse at caret y + line_height: wheel down → 1,
+  wheel up → 0; one line lower LMB click → 1; double click → confirms, inactive, line `"item_1"`. Read-only:
+  confirm does nothing (`"i"`). Replace/accept vectors (base `it`, caret col 2):
+
+  | text before | option (display/insert) | action | result | caret |
+  |---|---|---|---|---|
+  | `item_1 test` | `item_0.`/`item_0` | replace | `item_0 test` | |
+  | `"item_1 test"` | same | replace | `"item_0"` | |
+  | `"item_1 test` (unclosed) | same | replace | `"item_0" test` | |
+  | `item_1 test` | same | accept | `item_01 test` | |
+  | `"item_1 test"` | same | accept | `"item_0"1 test"` | |
+  | `item_1 test` | `item_0(` | replace | `item_0( test` | 7 |
+  | `item_1( test` | `item_0` | replace | `item_0( test` | 6 |
+  | `item_1( test` | `item_0(` | replace | `item_0( test` | 7 |
+  | `item_1 test` | `item_0()` | replace | `item_0() test` | 8 |
+  | `item_1() test` | `item_0` | replace | `item_0() test` | 6 |
+  | `item_1() test` | `item_0()` | replace | `item_0() test` | 8 |
+  | with auto-brace on: `item_1 test` | `item_0(` | replace | `item_0() test` | 7 |
+  | auto-brace: `item_1( test` | `item_0` / `item_0(` | replace | `item_0( test` | 6 / 7 |
+  | auto-brace: `item_1 test`, `item_1() test` | `item_0()`, `item_0` | replace | `item_0() test` | 8 / 6 / 8 |
+- `:4362` suggestion order (base `te`, the first option after sorting is confirmed): `test` > `tset` (fewer
+  segments); `test` > `stest` (match at start); `stest` > `tset` (fewer segments beats start); `test` > `Test`
+  (case); `Test` > `stest_bis` (start beats case); `test_bis` (LOCAL) > `test` (OTHER) (location); `test` > `Test`
+  (LOCAL) (case beats location); `stest` > `sstest` (earlier match); `sstest` (LOCAL) > `stest` (location beats
+  position).
+- `:4454` currently selected option: base `te`, options `te1, te3` → index 0; re-update with `te4` appended → 0;
+  set 2, append `te5, te6` → stays 2; remove/change options after the selected one → stays 2; change an option
+  before it (`te1`→`te2`) → reset 0; remove an earlier option → reset 0.
+
+#### 8.4.7 TEST_CASE "symbol lookup" (`:4518-4553`) and "line length guidelines" (`:4555-4574`)
+
+- Symbol lookup (dynamic font only): size 100×100, text `"this is some text"`, mouse motion to caret draw pos +
+  60 px → `get_text_for_symbol_lookup() == "this is s" + U+FFFF + "ome text"`; pressing Ctrl (Meta on macOS) emits
+  `symbol_validate("some")`. `symbol_lookup`, `symbol_hovered` and the underline are not tested.
+- Guidelines: empty array round-trip; `[80, 120]` order preserved. Drawing not tested.
+
+#### 8.4.8 TEST_CASE "text manipulation" (`:4576-5711`)
+
+- `:4581` backspace: selection (0,0)-(0,5) or reversed on `"test backspace"` → `"backspace"`, caret (0,0); caret
+  (1,0) on `"line 1\nline 2"` → `"line 1line 2"`, caret (0,6); carets (1,2), (1,0), (1,5) → `"line 1lne2"`, carets
+  (0,7), (0,6), (0,9); carets (1,2), (1,1) → `"line 1\nne 2"`, carets merge to one at (1,0); select all → `""`;
+  caret (0,0) → no change; with folding: caret (2,0) under folded line 0 → backspace unfolds 0; caret (2,4) → stays
+  folded.
+- `:4674` cut (DisplayServerMock clipboard; folding on): no selection, caret (0,6) on `"this is\nsome\n"` → clipboard
+  `"this is\n"`, text `"some\n"`, caret col 3 (same x); undo/redo restore/repeat; cut on a folded line unfolds it;
+  selection (0,5)-(0,7) via `ui_cut` → clipboard `"is"`, text `"this \nsome\n"`, input handled; not editable →
+  clipboard set, text unchanged; carets (0,3), (0,2), (0,4), (2,0) → clipboard `"this is\n\n"`, text `"some"`, 3
+  carets on line 0 at cols 2, 3, 4; single remaining line `"some"` → `""` (1 line); cutting the empty line →
+  clipboard `"\n"`; carets on lines 2, 3, 0 of `"this is\nsome\ntext to\nbe\n\ncut"` → clipboard
+  `"this is\ntext to\nbe\n"` (document order), text `"some\n\ncut"`; multiple selections, plain carets ignored →
+  clipboard `"s \nso\nbe\n"`, text `"thiis\nme\ntext to\n\ncut"`.
+- `:4822` cut with `empty_selection_clipboard_enabled = false` and no selection: nothing copied or removed, no
+  `caret_changed`/`text_changed`/`lines_edited_from` signals.
+- `:4847` new line: `"test new line"` caret 13 → `""` second line; caret 5 → `"test "` / `"new line"`; selection
+  (0,0)-(0,5) + newline → `""` / `"new line"`; `ui_text_newline_blank` with selection → no split, new empty line
+  below; `ui_text_newline_above` → empty line above; carets 5 and 8 → `"test "`, `"new"`, `" line"`, carets (1,0),
+  (2,0); blank with two carets on one line → two empty lines below, carets (2,0) and (1,0); above → two empty lines
+  above, carets (0,0), (1,0).
+- `:4945` move lines up on `"test\nlines\nto\n\nmove\naround"`: caret line 2 → `"test\nto\nlines\n\nmove\naround"`,
+  undo/redo; line 0 → unchanged (also selection (0,0)-(1,0)); empty line 3 → `"test\nlines\n\nto\nmove\naround"`;
+  selection (4,0)-(5,1) → `"test\nlines\nto\nmove\naround\n"`; selection (4,0)-(5,0) moves only line 4 →
+  `"test\nlines\nto\nmove\n\naround"`; several carets on one line move it once; two selections → 
+  `"lines\nto\ntest\n\naround\nmove"`; adjacent selections ending at column 0 → `"lines\nto\ntest\n\nmove\naround"`;
+  moving a line up into a folded block (`"test\n\tline1 test\n\t\tline 2\ntest2"`, caret line 3) → 
+  `"test\n\tline1 test\ntest2\n\t\tline 2"`, fold removed. Selection/caret positions after each move are also
+  checked (they follow the moved text).
+- `:5109` move lines down: mirror vectors: caret line 1 → `"test\nto\nlines\n\nmove\naround"`; last line /
+  selection (4,0)-(5,0) → unchanged; selection (1,0)-(2,1) → `"test\n\nlines\nto\nmove\naround"`; (1,0)-(2,0) →
+  `"test\nto\nlines\n\nmove\naround"`; carets on lines 0 and 1 → `"to\ntest\nlines\n\nmove\naround"`; separate
+  selections → `"to\ntest\nlines\n\naround\nmove"`; disconnected adjacent selections ending at column 0 →
+  `"lines\ntest\n\nto\nmove\naround"`; moving into a folded line (`"test\ntest2\n\tline1 test\n\t\tline 2\ntest2"`,
+  line 1 folded, caret line 0) → `"test2\ntest\n\tline1 test\n\t\tline 2\ntest2"`, unfolded, 1 caret.
+- `:5293` delete lines on `"test\nlines\nto\n\ndelete"`: caret line 1 → `"test\nto\n\ndelete"`, undo/redo; empty
+  line → `"test\nto\ndelete"`; three carets on line 0 → one line removed (`"to\ndelete"`), 3 carets kept on the next
+  line with clamped columns; selection (0,1)-(2,1) → `"\ndelete"`; (0,1)-(1,0) → only line 0; carets on lines 0, 1, 4
+  → `"to\n"`, 2 carets; single line `"test"` → `""`.
+- `:5399` duplicate selection on `"test\nlines\nto\n\nduplicate"`: selection (0,1)-(1,2) →
+  `"test\nliest\nlines\nto\n\nduplicate"` (inserted before the selection; selection stays on the second copy);
+  reversed (1,1)-(0,2) → `"test\nlst\nlines\nto\n\nduplicate"`; no selection on line 1 → line duplicated; carets on
+  lines 1, 5, 0 → `"test\ntest\nlines\nlines\nto\n\nduplicate\nduplicate"`; four separate selections →
+  `"ttestst\nlines\ntto\n\ndupl\nduplicate"`; adjacent selections on one line → `"test\nllineines\nto\n\nduplicate"`;
+  mixed selections and plain carets on `"test duplicate"` → lines duplicated first, then selections:
+  `"test duplicate\ntestst duplicatee"`.
+- `:5549` duplicate lines on a 10-line GDScript sample (`:5550-5560`): caret line 0 → lines 0 and 1 both
+  `"extends Node"`, caret moves to line 1; selection (4,8)-(6,15) and reversed duplicate lines 4-6 below
+  themselves (selection moves with the copy); carets on lines 3, 5, 5, 4 duplicate each line once (4 carets kept);
+  four selections → per-range duplication with exact selection positions checked (`:5690-5711`).
+- Not covered by any test: `join_lines`, code hint, symbol_lookup / symbol_hovered signals, gutter clicks,
+  line-number text/width, brace highlighting draw, completion popup drawing/placement, line-length guideline
+  drawing, `_filter_code_completion_candidates` / `_confirm_code_completion` / `_request_code_completion` script
+  overrides, SyntaxHighlighter / CodeHighlighter (no tests at all).
 
 ## 9. RichTextLabel, BBCode and text effects
 
@@ -4167,6 +5349,8 @@ Internal children, all added with `INTERNAL_MODE_FRONT` in the constructor (`rtl
 Constructor state: `main` is an `ItemFrame` with one empty `Line` (`rtl.cpp:8476-8484`); `set_focus_mode(FOCUS_ACCESSIBILITY)` (`rtl.cpp:8498`); `set_clip_contents(true)` (`rtl.cpp:8505`); `maximum_size_changed -> _maximum_size_changed` (`rtl.cpp:8474`). The api checklist's overridden defaults `clip_contents = true`, `focus_mode = 3` come from these lines.
 
 Theme items not listed in the api table but bound: `progress_bg_style` = ProgressBar `background` and `progress_fg_style` = ProgressBar `fill` (`rtl.cpp:8087-8088`), used for the threaded-loading progress bar (9.5). `use_selected_font_color` is derived: true iff `font_selected_color != Color(0,0,0,0)` (`rtl.cpp:2224`); `base_scale = get_theme_default_base_scale()` (`rtl.cpp:2223`). Default theme (`scene/theme/default_theme.cpp:1207-1254`): `normal` is an empty stylebox with 0 margins, `horizontal_rule` is a 2x2 white `ImageTexture` (`default_theme.cpp:1210-1214`), `normal_font`/`mono_font` are null `Ref<Font>` (fall back to the theme default font), all `*_font_size` are `-1` (fall back to the theme default size).
+
+Incidental vs required: the scrollbar node, the selection `Timer` node, the `PopupMenu` node, the `RID_PtrOwner` item registry, `WorkerThreadPool` usage and the `List<Item*>` linked tree are Godot implementation choices. What luna must reproduce is the observable behaviour: a vertical scroll range with the same max/page/value semantics, drag-selection that updates ~every 50 ms and auto-scrolls, a Copy/Select All context menu, the document model semantics (nesting, paragraph boundaries, character offsets) and the exact layout/draw results. The item tree maps naturally onto a flat span/run table (paragraph list + span stack) in an ECS-friendly POD representation, as long as the "nearest enclosing tag wins" and "paragraph properties come from the paragraph's first item" rules (9.2.2) are kept.
 
 **Coverage reference — Godot `RichTextLabel`** (declared `scene/gui/rich_text_label.h:50` (`: Control`); binds `scene/gui/rich_text_label.cpp:7826`; reference `doc/classes/RichTextLabel.xml`). A control for displaying text that can contain different font styles, images, and basic formatting.
 
@@ -4376,6 +5560,143 @@ All mutating calls first `_stop_thread()` and lock `data_mutex`. Unless noted, `
 | `install_effect(effect)` | errors if not a `RichTextEffect`; appends to `custom_effects`, `reload_effects()` | `rtl.cpp:7716-7723` |
 | `reload_effects()` / `set_effects` | re-parses `atr(text)` only if `bbcode_enabled` and the stack was not externally modified | `rtl.cpp:7707-7731` |
 | `parse_expressions_for_values(expressions)` | see 9.10.3 | `rtl.cpp:8416-8471` |
+
+### 9.4 BBCode parser (`append_text`)
+
+#### 9.4.1 Tokenising
+
+`append_text` (`rtl.cpp:5527-6769`) stops the shaping thread, locks data, sets `parsing_bbcode = true` (API pushes then do not touch `tag_stack`), normalises `\r\n` → `\n` (`rtl.cpp:5540`) and loops:
+
+1. Text up to the next `[` is collected as `txt` (`rtl.cpp:5543-5549`). If no `[` remains, `txt` is added and parsing ends (`rtl.cpp:5556-5566`).
+2. The tag ends at the next `]` **outside quotes** (`_find_unquoted` tracks `'…'` and `"…"`, `rtl.cpp:5463-5497`). No closing `]` → `[` and everything after it is added as literal text (`rtl.cpp:5568-5575`).
+3. `tag` = text between brackets. It is split on unquoted spaces (`_split_unquoted`, empty pieces dropped, `rtl.cpp:5499-5525`). Token 0 is `bbcode_name[=bbcode_value]` (split at the first `=`, `rtl.cpp:5597-5603`); each further token containing `=` becomes `bbcode_options[key] = value.unquote()` (`rtl.cpp:5584-5592`). Tokens without `=` are ignored.
+4. Many branches match on the **raw `tag` string** (`tag == "u"`, `tag.begins_with("u ")`, `tag.begins_with("color=")`), others on `bbcode_name` (effects). Order of the `if` chain matters (`font_size=` and `opentype_features=` are tested before `font`, `rtl.cpp:6382-6432`).
+5. Values: `_get_tag_value(tag)` = substring after the first `=` of the whole tag (`rtl.cpp:5459-5461`). Comma lists use `_split_unquoted(…, ',')` + `unquote()` per element (`_normalize_subtags`, `rtl.cpp:3902-3906`). Integers use `String::to_int`, which **skips non-digit characters and concatenates the digits**, stops at the first `.`, and treats a `-` before any digit as sign (`core/string/ustring.cpp:2265-2291,2300-2307`); e.g. `connected=true` parses as 0. Colours use `Color::from_string(str, fallback)`.
+
+Closing tags (`rtl.cpp:5605-5654`): `[/x]` is accepted only if `x` equals the **top** of `tag_stack` exactly. A mismatched closer is emitted as literal text `"[/x"` and parsing resumes at the `]` (which is then literal too), so the whole `[/x]` appears verbatim. `[/b]`/`[/i]` reset the bold/italics flags. Accepted closers call `pop()`, except `[/img]` and `[/dropcap]` (their items are non-entering). A `/` tag with an empty stack falls through to the unknown-tag path.
+
+Unknown tag (`rtl.cpp:6745-6765`): `[name key=v …]` is looked up as a custom effect (9.10); if none matches, a literal `[` is added and parsing continues right after it, so the tag text appears literally.
+
+List newline handling (`rtl.cpp:5551-5566,5624-5642,5656-5667`): after `[ol]`/`[ul]` open or close tags the first `\n` of the following text is trimmed; an empty list (`[ul][/ul]`) gets one `\n` so it has one item; text before `[/ul]`/`[/ol]` is forced to end with `\n`; consecutive closers add one `\n` only for the innermost list.
+
+Bold/italic composition uses flags `in_bold`/`in_italics` local to one `append_text` call (`rtl.cpp:5535-5536,5669-5688`), unlike `push_bold`/`push_italics`, which inspect the current font item (`rtl.cpp:4870-4888`).
+
+#### 9.4.2 Tag table
+
+"Stack name" is what the closing tag must be; "—" = self-closing.
+
+| Tag / form | Options (aliases) and defaults | Effect | Stack name | Cite |
+|---|---|---|---|---|
+| `[b]` | — | default font BOLD (BOLD_ITALICS inside `[i]` of the same call) | `b` | `rtl.cpp:5669-5678` |
+| `[i]` | — | ITALICS (BOLD_ITALICS inside `[b]`) | `i` | `rtl.cpp:5679-5688` |
+| `[code]` | — | MONO default font | `code` | `rtl.cpp:5689-5693` |
+| `[table=cols]`, `[table=cols,valign]`, `[table=cols,img_pt,text_pt]`, `[table=cols,img_pt,text_pt,row]` | cols < 1 → 1. 2 values: `top/t`, `center/c`, `bottom/b` → TOP/CENTER/BOTTOM preset. 3+ values: image point `top/t`→TOP_TO, `center/c`→CENTER_TO, `baseline/l`→BASELINE_TO, `bottom/b`→BOTTOM_TO; text point `top/t`, `center/c`, `baseline/l`, `bottom/b` → TO_*. Default INLINE_ALIGNMENT_TOP. 4th value = `align_to_row` (default −1). Option `name=` = accessibility name. Plain `[table]` is not recognised (literal). | `push_table` | `table` | `rtl.cpp:5694-5745` |
+| `[cell]` | — | `push_cell` | `cell` | `rtl.cpp:5746-5749` |
+| `[cell=ratio]` | ratio < 1 → 1; `set_table_column_expand(current column, true, ratio)` (shrink true), then `push_cell` | cell | `cell` | `rtl.cpp:5750-5760` |
+| `[cell …]` | before `push_cell`: `expand=ratio` (< 1 → 1) with `shrink=` (default true; anything but `"true"` = false). After `push_cell`: `border=color` (fallback transparent), `bg=c` (both parities) or `bg=odd,even`, `padding=l,t,r,b` (exactly 4 floats) | cell | `cell` | `rtl.cpp:5761-5811` |
+| `[u]`, `[u color=c]` | colour default `(0,0,0,0)` = derive | underline | `u` | `rtl.cpp:5812-5825` |
+| `[s]`, `[s color=c]` | same | strikethrough | `s` | `rtl.cpp:5826-5839` |
+| `[char=HEX]` | hex code point | adds `chr(HEX)` | — | `rtl.cpp:5840-5843` |
+| `[lb]`, `[rb]` | — | adds `[` / `]` | — | `rtl.cpp:5844-5849` |
+| `[lrm]` U+200E, `[rlm]` U+200F, `[lre]` U+202A, `[rle]` U+202B, `[lro]` U+202D, `[rlo]` U+202E, `[pdf]` U+202C, `[alm]` U+061C, `[lri]` U+2066, `[rli]` **U+2027** (sic; not U+2067), `[fsi]` U+2068, `[pdi]` U+2069, `[zwj]` U+200D, `[zwnj]` U+200C, `[wj]` U+2060, `[shy]` U+00AD | — | adds the character | — | `rtl.cpp:5850-5897` |
+| `[center]`, `[fill]`, `[left]`, `[right]` | uses the control's `text_direction`, `language`, `st_parser`, `default_jst_flags`, `default_tab_stops` | paragraph with that alignment | as tag | `rtl.cpp:5898-5913` |
+| `[ul]`, `[ul bullet=X]` | bullet = raw text after `=` (**not unquoted**), default `•` | `push_list(1, LIST_DOTS, false, bullet)` | `ul` | `rtl.cpp:5914-5922` |
+| `[ol]` = `[ol type=1]`, `[ol type=a]`, `[ol type=A]`, `[ol type=i]`, `[ol type=I]` | exact string match only | `push_list(1, NUMBERS/LETTERS/ROMAN, capitalize)` | `ol` | `rtl.cpp:5923-5942` |
+| `[indent]` | — | `push_indent(1)` | `indent` | `rtl.cpp:5943-5946` |
+| `[lang=xx]` | unquoted | `push_language` | `lang` | `rtl.cpp:5947-5951` |
+| `[br]` | — | adds `\r` (break inside the paragraph) | — | `rtl.cpp:5952-5955` |
+| `[p]` | — | `push_paragraph(LEFT)` with C++ defaults (direction INHERITED, language "", jst 163, no tab stops); ignores the `horizontal_alignment` property | `p` | `rtl.cpp:5956-5959` |
+| `[p …]` | `align` = `l/left`, `c/center`, `r/right`, `f/fill` (default LEFT); `direction` (`dir`) = `a/auto`, `l/ltr`, `r/rtl` (default INHERITED); `language` (`lang`) (default control `language`); `bidi_override` (`st`) = `d/default`, `u/uri`, `f/file`, `e/email`, `l/list`, `n/gdscript`, `c/custom` (default DEFAULT); `justification_flags` (`jst`) = comma list of `kashida/k`, `word/w`, `trim/tr`, `after_last_tab/lt`, `skip_last/sl`, `skip_last_with_chars/sv`, `do_not_skip_single/ns` (replaces the default `default_jst_flags`); `tab_stops` = floats split on `,` or `;` (default `default_tab_stops`) | paragraph | `p` | `rtl.cpp:5960-6056` |
+| `[url]text[/url]` | meta = raw text up to next `[`, unquoted | `push_meta(url, ALWAYS)` | `url` | `rtl.cpp:6057-6066` |
+| `[url=target]` | unquoted | `push_meta(target, ALWAYS)` | `url` | `rtl.cpp:6096-6100` |
+| `[url href=… underline=never/always/hover tooltip=…]` | href default `""`; underline default always | `push_meta(href, mode, tooltip)` | `url` | `rtl.cpp:6068-6095` |
+| `[hint=text]` | unquoted | `push_hint` | `hint` | `rtl.cpp:6101-6105` |
+| `[dropcap …]X[/dropcap]` | `font` (`f`) = resource path (load failure keeps default), default theme `normal_font`; `font_size` default `normal_font_size*3`; `margins=l,t,r,b`; `outline_size` default theme `outline_size`; `color` default theme `default_color`; `outline_color` default theme `font_outline_color`. Dropcap string = raw text up to the next `[` | `push_dropcap` (non-entering) | `dropcap` | `rtl.cpp:6106-6164` |
+| `[hr …]` | `align` = `l/left`, `c/center`, `r/right` (default CENTER); `color` default theme `default_color`; `width` default 90 percent, a value ending in `%` = percent, else pixels; `height` default 2 px, `%` = percent | `add_hr` | — | `rtl.cpp:6165-6200` |
+| `[img]path[/img]` and forms | 9.4.3 | `add_image` | `img` (closer does not pop) | `rtl.cpp:6202-6367` |
+| `[color=c]` | fallback theme `default_color` | `push_color` | `color` | `rtl.cpp:6368-6373` |
+| `[outline_color=c]` | fallback `default_color` | `push_outline_color` | `outline_color` | `rtl.cpp:6375-6380` |
+| `[font_size=n]` | | `push_font_size` | `font_size` | `rtl.cpp:6382-6386` |
+| `[opentype_features=…]`, `[otf=…]` | comma list `tag=int` or `tag` (= 1); tag names via `TS->name_to_tag` | new `FontVariation` over the current font (theme `normal_font` if none); keeps the default-font kind if the current font is a default font | as spelled | `rtl.cpp:6388-6430` |
+| `[font=path …]`, `[font …]` | `name` (`n`) = path; `size` (`s`) int; `glyph_spacing` (`gl`), `space_spacing` (`sp`), `top_spacing` (`top`), `bottom_spacing` (`bt`) ints; `embolden` (`emb`) float; `face_index` (`fi`) int; `slant` (`sln`) float → variation transform `(1, slant, 0, 1, 0, 0)`; `opentype_variation` (`otv`) = `tag=float,…`; `opentype_features` (`otf`) = `tag=float` or `tag` (= 1). Always wraps the loaded or current font in a new `FontVariation`; a successfully loaded font makes it a custom font | `push_font(fv, size)` or default-font variation | `font` | `rtl.cpp:6432-6584` |
+| `[outline_size=n]` | `MAX(0, n)` | `push_outline_size` | `outline_size` | `rtl.cpp:6586-6590` |
+| `[fade start=0 length=10]` | ints | `push_fade` | `fade` | `rtl.cpp:6592-6607` |
+| `[shake level=5 rate=20 connected=1]` | `level` int, `rate` float, `connected` via `to_int` | `push_shake` + enable internal process | `shake` | `rtl.cpp:6608-6630` |
+| `[wave amp=20 freq=5 connected=1]` | floats | `push_wave(freq, amp, connected)` + process | `wave` | `rtl.cpp:6631-6653` |
+| `[tornado radius=10 freq=1 connected=1]` | floats | `push_tornado(freq, radius, connected)` + process | `tornado` | `rtl.cpp:6654-6676` |
+| `[rainbow sat=0.8 val=0.8 freq=1 speed=1]` | floats | `push_rainbow` + process | `rainbow` | `rtl.cpp:6677-6705` |
+| `[pulse color=(1,1,1,0.25) freq=1 ease=-2]` | | `push_pulse` + process | `pulse` | `rtl.cpp:6706-6728` |
+| `[bgcolor=c]`, `[fgcolor=c]` | fallback `default_color` | `push_bgcolor` / `push_fgcolor` | `bgcolor` / `fgcolor` | `rtl.cpp:6729-6743` |
+| `[name k=v …]` | custom effect, 9.10.3 | `push_customfx(effect, env)` | `name` | `rtl.cpp:6745-6765` |
+
+The BBCode effect defaults differ from both the item struct defaults and the C++ `push_*` defaults (shake 5/20 vs 10/24; wave amp 20, freq 5 vs 10/1; rainbow sat 0.8 vs 0.9).
+
+#### 9.4.3 `[img]` forms
+
+`[img]res://a.png[/img]`, `[img=WxH]…`, `[img=W]…`, `[img=valign]…`, `[img=img_pt,text_pt]…`, `[img width=… height=… align=… region=x,y,w,h color=c pad=true tooltip=… alt=…]…` (`rtl.cpp:6202-6367`):
+- Path = raw text from `]` to the next `[`, loaded as `Texture2D`; on load failure **nothing is added** but the path is still consumed (`rtl.cpp:6239-6248,6366`).
+- The main value of `img=…` is parsed twice: as alignment (1 value `top/t`, `center/c`, `bottom/b` → preset; 2 values = image point `top/center/bottom` (no baseline) + text point `top/center/baseline(l)/bottom`), and as size `W` or `WxH` (non-numeric → 0 = auto). In `WxH`, a `%` suffix on **either** part sets `width_unit` to percent; `height_unit` is never set in this form (`rtl.cpp:6286-6293`).
+- Named options `width`, `height` (`%` → percent, `em` → em), `align`, `tooltip`, `pad` (`== "true"`) are read **only without a main value**; `region` (exactly 4 floats), `color` (default white) and `alt` are always read.
+- Default alignment CENTER; key `Variant()` (BBCode images cannot be addressed by `update_image`).
+
+### 9.5 Layout pipeline
+
+#### 9.5.1 Invalidation watermarks
+
+Every frame (main and cells) has three atomic watermarks (`rtl.h:236-238`); lines at or after the mark need work:
+
+| Watermark | Work | Lowered by |
+|---|---|---|
+| `first_invalid_line` | full reshape (`_shape_line`) | content edits (`_invalidate_current_line`, `rtl.cpp:4255-4260`), `ENTER_TREE`, autowrap mode/trim flags, visible-characters behaviour (`rtl.cpp:8139-8149`), direction/alignment/jst/tab-stops/language/st-parser when the stack is externally modified (`rtl.cpp:7460-7604`), image size change (`rtl.cpp:4262-4273,4599-4601`) |
+| `first_invalid_font_line` | re-font spans in place (`_update_line_font`, `rtl.cpp:436-522`) then resize | `THEME_CHANGED` (`rtl.cpp:2683-2704`), any pushed font's `changed` (`_invalidate_fonts`, `rtl.cpp:4856-4862`) |
+| `first_resized_line` | re-wrap at the new width without reshaping (`_resize_line`, `rtl.cpp:524-625`) | `RESIZED` (`rtl.cpp:2675-2681`), `tab_size` (`rtl.cpp:5344-5356`), maximum size change with `fit_content` and wrapping (`rtl.cpp:7813-7824`), scrollbar appearing/disappearing |
+
+`_validate_line_caches()` (`rtl.cpp:4102-4176`) is called lazily from `DRAW`, accessibility update and every query (`get_line_count`, `get_content_height`, `is_finished`, …). If all lines are shaped it updates fonts and resizes synchronously (even in threaded mode); otherwise it shapes from `first_invalid_line`, synchronously or on a worker (9.5.4). After layout, `update_minimum_size()` when `fit_content` (`rtl.cpp:4146-4148,4249-4251`).
+
+Text rect: `Rect2(normal.offset, size - normal.minimum_size)` (`rtl.cpp:205-207`). Wrap width = text rect width, or `min(that, combined_maximum_width - normal.min_width)` (≥ 1) when autowrap is on and a maximum width is set (`rtl.cpp:209-221`). Main-frame lines are laid out at `wrap_width - scroll_w` (`rtl.cpp:4139,4230`).
+
+#### 9.5.2 Shaping one paragraph (`_shape_line`, `rtl.cpp:662-914`)
+
+1. Break flags from `autowrap_mode`: WORD_SMART → `WORD_BOUND|ADAPTIVE|MANDATORY`; WORD → `WORD_BOUND|MANDATORY`; ARBITRARY → `GRAPHEME_BOUND|MANDATORY`; OFF → `MANDATORY`; OR `autowrap_trim_flags` (stored masked with `BREAK_TRIM_MASK`, `rtl.cpp:7627-7637`) (`rtl.cpp:670-684`).
+2. Clear buffer; set justification flags; `char_offset` from the running counter; list prefixes (9.7.1); `indent = _find_margin + prefix_width`; `offset.x = indent`; width `p_width - indent`; alignment; direction (`rtl.cpp:686-703`).
+3. Tabs: paragraph/default tab stops if non-empty, else a single stop of `max(1, tab_size * (space advance + SPACING_SPACE))` of the base font (`rtl.cpp:705-712`).
+4. Items of the paragraph: DROPCAP → `set_dropcap` (last wins); NEWLINE → U+200B span with the resolved font, counts 1 char; TEXT → span with resolved font/size/language and the item `rid` as span meta; IMAGE → inline object (1 char; percent/em sizes resolved); TABLE → shape cells (9.6), inline object `(total_width, total_height)` with baseline `rows_baseline[align_to_row]` (row −1 = last row), counts the cells' chars (`rtl.cpp:720-879`).
+5. If the paragraph did not end with a NEWLINE, a U+200B with the last item's font is appended so lines keep uniform height (`rtl.cpp:881-901`).
+6. BiDi override from the paragraph's structured-text parser and `structured_text_bidi_override_options` (`rtl.cpp:903-908`).
+7. `offset.y` = running height; returns `get_height(...)` (`rtl.cpp:912-913`).
+
+`_resize_line` redoes steps 2–3, re-resolves percent/em image sizes and re-lays tables without reshaping (`rtl.cpp:524-625`). Note its display buffer uses a tab stop without `MAX(1, …)` and without space spacing (`rtl.cpp:549-553`).
+
+#### 9.5.3 Scrollbar and content size
+
+After each laid-out line `_update_scroll_exceeds` (`rtl.cpp:4066-4100`): `exceeds = scroll_active && total_height > control height (get_size().height, not the text rect) && wrap_width > scrollbar min width`. If visibility changes: show and anchor (or hide, `scroll_w = 0`) the scrollbar and re-resize all lines so far at the new width. Then `max = total_height`, `page = text_rect.height`, value = `total_height` when `scroll_follow && scroll_following`, else the previous value. `updating_scroll` suppresses `_scroll_changed` meanwhile. The bar is hidden at the end of validation when not needed (`rtl.cpp:4127-4129,4150-4152`).
+
+`get_content_height()` (`rtl.cpp:7733-7748`) = last paragraph `offset.y + size.y + line_count*line_separation + paragraph_separation`; with negative `line_separation`: `offset.y + size.y + (line_count-1)*line_separation`, no paragraph separation. `get_content_width()` = max over paragraphs of `offset.x + size.x` (`rtl.cpp:7754-7764`).
+
+#### 9.5.4 Threaded layout and the `finished` event
+
+- `threaded = true`: `_validate_line_caches` sets `updating`, adds a `WorkerThreadPool` task running `_process_line_caches`, enables internal *physics* processing (only `queue_redraw()` while visible, `rtl.cpp:2745-2749`), stamps `loading_started`, returns false (`rtl.cpp:4156-4165`). Every mutator calls `_stop_thread()` first: sets `stop_thread` and waits for the task (`rtl.cpp:4012-4017,4039-4044`); the worker checks `stop_thread` after each line and returns early (`rtl.cpp:4204-4241`).
+- Progress `loaded = i / line_count` after each shaped line (`rtl.cpp:4241`).
+- While unfinished, `DRAW` shows a progress bar once `progress_bar_delay` ms (default 1000; ≤ 0 disables) have elapsed: at `x = normal.offset.x`, `y = size.h - normal.offset.y - sb_w`, width `size.w - (normal.offset.x + sb_w)*2`, height `sb_w` (scrollbar min width); ProgressBar `background` stylebox, then `fill` of width `round(loaded*(w - fill_min_w)) + fill_min_w`, right-aligned for RTL layout (`rtl.cpp:2766-2784`). Already shaped lines are drawn.
+- Completion: `_thread_end` via `call_deferred` on the main thread disables physics processing, hides an unneeded scrollbar, redraws (`rtl.cpp:3995-4010`).
+- `is_finished()` validates and is true only when not updating and all three watermarks are at the end (`rtl.cpp:4026-4033`); `is_updating()` = updating or validating (`rtl.cpp:4035-4037`); `get_pending_paragraphs()` = lines − first_invalid_line (`rtl.cpp:4019-4024`). `set_threaded` stops a running task and redraws (`rtl.cpp:4046-4052`).
+- Effects do not advance while unfinished (`rtl.cpp:2883-2891`).
+
+**Event `finished()`** — emitted at the end of `_process_line_caches` (`rtl.cpp:4252`), i.e. whenever a full shaping pass from `first_invalid_line` completes. Fires synchronously inside whatever triggered validation (draw, a query, `set_autowrap_mode`, `set_text_direction`, …) when not threaded, and **immediately on the worker thread** (not deferred) when threaded. Not emitted for font-only or resize-only passes, for aborted passes, or outside the tree (`rtl.cpp:4180-4183`). It reflects programmatic content/layout changes, never user input directly. Re-entrancy: a handler that mutates the label calls `_stop_thread()`/locks `data_mutex` while the pass is ending; in threaded mode the handler runs off the main thread.
+
+#### 9.5.5 Property changes, `text`, auto-translate
+
+- `_apply_translation()` (`rtl.cpp:7400-7416`): `atr(text)` then reparse (BBCode) or `clear()+add_text`. Runs on `set_text`, `set_use_bbcode` (`rtl.cpp:7422-7432`), `NOTIFICATION_TRANSLATION_CHANGED`/`LAYOUT_DIRECTION_CHANGED` (`rtl.cpp:2736-2743`), `set_scroll_active` (`rtl.cpp:5410`), and the paragraph-default setters (`text_direction`, `horizontal_alignment`, `justification_flags`, `tab_stops`, `structured_text_bidi_override`, `language`) — but only while `!stack_externally_modified`. Once content was built through the API, those setters instead invalidate all lines and validate (`rtl.cpp:7464-7473,7485-7494,7519-7528,7538-7547,7559-7566,7595-7602`). Reparsing discards API-built content.
+- `ENTER_TREE` calls `set_text(text)` (no-op when unchanged) and invalidates all lines (`rtl.cpp:2706-2716`).
+- Setters validate ranges: alignments 0..3 (`rtl.cpp:7482,7502`), text direction −1..3 (`rtl.cpp:7461`). `vertical_alignment` only redraws (applied at draw/hit time).
+- `set_autowrap_mode`/`set_autowrap_trim_flags`: invalidate, validate, redraw, `update_minimum_size` (`rtl.cpp:7610-7637`). `set_fit_content`: `update_minimum_size` (`rtl.cpp:5362-5369`). `set_meta_underline`, `set_hint_underline`: redraw only (`rtl.cpp:5375-5395`). `set_structured_text_bidi_override_options` always invalidates (`rtl.cpp:7574-7584`).
+
+#### 9.5.6 Minimum size (`get_minimum_size`, `rtl.cpp:8295-8327`)
+
+With `sb = normal.minimum_size`, `wrap_max = autowrap != OFF && combined_maximum_size.x > 0`:
+- `fit_content`: `min.y = get_content_height()`; `min.x = get_content_width()` unless `wrap_max`.
+- `wrap_max`: validates; `natural = max ceil(offset.x + non_wrapped_width)` over shaped paragraphs; `min.x = min(natural, max(1, max.x - sb.x))`.
+- Result: autowrap on → `sb + (wrap_max ? max(1, min.x) : 1, min.y)`; autowrap off → `sb + min`. Without `fit_content`: `sb + (1, 0)` when wrapping, `sb` when not.
 
 ### 9.A Coverage reference blocks
 
@@ -5525,36 +6846,18 @@ Operations (Godot methods, 1): `get_titlebar_hbox()`.
 
 ## 12. Theme, ThemeDB, the default theme and StyleBoxes
 
-### 12.A Coverage reference blocks
+Paths are relative to the Godot root. "Behaviour" marks observable rules an implementation must reproduce;
+"Incidental" marks Godot implementation choices (class layout, caches, macros) that luna may replace.
 
-The behaviour prose for this section is still being written; the generated coverage blocks below are complete.
+(12.1-12.3 in progress)
 
-**Coverage reference — Godot `Theme`** (declared `scene/resources/theme.h:38` (`: Resource`); binds `scene/resources/theme.cpp:1833`; reference `doc/classes/Theme.xml`). A resource used for styling/skinning s and s.
+### 12.4 StyleBox (base)
 
-| Configurable aspect (Godot property) | Type | Default | Bound at `theme.cpp` |
-|---|---|---|---|
-| `default_base_scale` | float | `0.0` | 1916 |
-| `default_font` | Font | — | 1917 |
-| `default_font_size` | int | `-1` | 1918 |
-
-Enumerated options:
-- `DataType`: `DATA_TYPE_COLOR`=0, `DATA_TYPE_CONSTANT`=1, `DATA_TYPE_FONT`=2, `DATA_TYPE_FONT_SIZE`=3, `DATA_TYPE_ICON`=4, `DATA_TYPE_STYLEBOX`=5, `DATA_TYPE_MAX`=6
-
-Operations (Godot methods, 63): `add_type(theme_type)`, `clear()`, `clear_color(name, theme_type)`, `clear_constant(name, theme_type)`, `clear_font(name, theme_type)`, `clear_font_size(name, theme_type)`, `clear_icon(name, theme_type)`, `clear_stylebox(name, theme_type)`, `clear_theme_item(data_type, name, theme_type)`, `clear_type_variation(theme_type)`, `get_color(name, theme_type) const`, `get_color_list(theme_type) const`, `get_color_type_list() const`, `get_constant(name, theme_type) const`, `get_constant_list(theme_type) const`, `get_constant_type_list() const`, `get_font(name, theme_type) const`, `get_font_list(theme_type) const`, `get_font_size(name, theme_type) const`, `get_font_size_list(theme_type) const`, `get_font_size_type_list() const`, `get_font_type_list() const`, `get_icon(name, theme_type) const`, `get_icon_list(theme_type) const`, `get_icon_type_list() const`, `get_stylebox(name, theme_type) const`, `get_stylebox_list(theme_type) const`, `get_stylebox_type_list() const`, `get_theme_item(data_type, name, theme_type) const`, `get_theme_item_list(data_type, theme_type) const`, `get_theme_item_type_list(data_type) const`, `get_type_list() const`, `get_type_variation_base(theme_type) const`, `get_type_variation_list(base_type) const`, `has_color(name, theme_type) const`, `has_constant(name, theme_type) const`, `has_default_base_scale() const`, `has_default_font() const`, `has_default_font_size() const`, `has_font(name, theme_type) const`, `has_font_size(name, theme_type) const`, `has_icon(name, theme_type) const`, `has_stylebox(name, theme_type) const`, `has_theme_item(data_type, name, theme_type) const`, `is_type_variation(theme_type, base_type) const`, `merge_with(other)`, `remove_type(theme_type)`, `rename_color(old_name, name, theme_type)`, `rename_constant(old_name, name, theme_type)`, `rename_font(old_name, name, theme_type)`, `rename_font_size(old_name, name, theme_type)`, `rename_icon(old_name, name, theme_type)`, `rename_stylebox(old_name, name, theme_type)`, `rename_theme_item(data_type, old_name, name, theme_type)`, `rename_type(old_theme_type, theme_type)`, `set_color(name, theme_type, color)`, `set_constant(name, theme_type, constant)`, `set_font(name, theme_type, font)`, `set_font_size(name, theme_type, font_size)`, `set_icon(name, theme_type, texture)`, `set_stylebox(name, theme_type, texture)`, `set_theme_item(data_type, name, theme_type, value)`, `set_type_variation(theme_type, base_type)`.
-
-**Coverage reference — Godot `ThemeDB`** (declared `scene/theme/theme_db.h:71` (`: Object`); binds `scene/theme/theme_db.cpp:419`; reference `doc/classes/ThemeDB.xml`). A singleton that provides access to static information about  resources used by the engine and by your project.
-
-| Configurable aspect (Godot property) | Type | Default | Bound at `theme_db.cpp` |
-|---|---|---|---|
-| `fallback_base_scale` | float | `1.0` | 435 |
-| `fallback_font` | Font | — | 436 |
-| `fallback_font_size` | int | `16` | 437 |
-| `fallback_icon` | Texture2D | — | 438 |
-| `fallback_stylebox` | StyleBox | — | 439 |
-
-Events (Godot signals; see the prose for firing rules): `fallback_changed()` (theme_db.cpp:441).
-
-Operations (Godot methods, 2): `get_default_theme()`, `get_project_theme()`.
+Role: `StyleBox : Resource`, an abstract "box painter" with content margins; every Control background/frame
+theme item of data type `stylebox` is one (`scene/resources/style_box.h:38-73`). Saved with extension
+`.stylebox` (`scene/resources/style_box.h:40`). Creates nothing. Script subclasses override four virtuals:
+`_draw(to_canvas_item, rect)` (required), `_get_draw_rect(rect)`, `_get_minimum_size()`, `_test_mask(point, rect)`
+(`scene/resources/style_box.h:49-52`, bound `scene/resources/style_box.cpp:136-139`).
 
 **Coverage reference — Godot `StyleBox`** (declared `scene/resources/style_box.h:38` (`: Resource`); binds `scene/resources/style_box.cpp:115`; reference `doc/classes/StyleBox.xml`). Abstract base class for defining stylized boxes for UI elements.
 
@@ -5566,6 +6869,52 @@ Operations (Godot methods, 2): `get_default_theme()`, `get_project_theme()`.
 | `content_margin_top` | float | `-1.0` | 132 |
 
 Operations (Godot methods, 13): `_draw(to_canvas_item, rect) virtual required const`, `_get_draw_rect(rect) virtual const`, `_get_minimum_size() virtual const`, `_test_mask(point, rect) virtual const`, `draw(canvas_item, rect) const`, `get_content_margin(margin) const`, `get_current_item_drawn() const`, `get_margin(margin) const`, `get_minimum_size() const`, `get_offset() const`, `set_content_margin(margin, offset)`, `set_content_margin_all(offset)`, `test_mask(point, rect) const`.
+
+Model: four `content_margin[side]` floats, default `-1` meaning "unset" (`scene/resources/style_box.cpp:142-146`).
+Each concrete subclass supplies a "style margin" per side via the protected virtual `get_style_margin(side)`
+(base returns 0; `scene/resources/style_box.h:47`).
+
+| Operation | Exact semantics | Cite |
+|---|---|---|
+| `get_margin(side)` | `content_margin[side] < 0` ? `get_style_margin(side)` : `content_margin[side]`. Bad side -> error, returns 0. | `scene/resources/style_box.cpp:79-87` |
+| `get_minimum_size()` | `(margin_L + margin_R, margin_T + margin_B)`, then each axis is maxed with the script `_get_minimum_size()` result (default `(0,0)`). | `scene/resources/style_box.cpp:36-49` |
+| `get_offset()` | `(margin_L, margin_T)` -- where content starts inside the box. | `scene/resources/style_box.cpp:89-91` |
+| `set_content_margin(side, v)` / `_all(v)` / `_individual(l,t,r,b)` | store, no clamping, no equality check; always emit `changed`. Bad side -> error, no change. | `scene/resources/style_box.cpp:51-71` |
+| `draw(canvas_item, rect)` | base calls script `_draw`; subclasses override in C++. | `scene/resources/style_box.cpp:93-95` |
+| `get_draw_rect(rect)` | script `_get_draw_rect` result if implemented, else `rect` unchanged. The rect actually painted (includes expand margins / shadow), used by callers that need the visual extent, e.g. flipped tab drawing. | `scene/resources/style_box.cpp:97-103`, `scene/gui/tab_bar.cpp:674`, `scene/gui/foldable_container.cpp:557` |
+| `test_mask(point, rect)` | script `_test_mask` result, default `true`. No C++ subclass overrides it and nothing in `scene/` calls it. | `scene/resources/style_box.cpp:109-113` |
+| `get_current_item_drawn()` | the CanvasItem currently inside its draw callback, else null (test: null on a fresh box). | `scene/resources/style_box.cpp:105-107`, `tests/scene/test_style_box_empty.cpp:39-44` |
+
+Events: only the inherited Resource `changed`. Every setter of every StyleBox subclass emits it synchronously
+(some skip when the value is equal, noted per class). A Theme holding the box re-emits it as its own `changed`
+(see 12.1), which is how a restyled box repaints every Control using it.
+
+Inspector hints (configurable range): content margins `-1..2048` px (`scene/resources/style_box.cpp:131-134`).
+
+Incidental: the "style margin" virtual and the `-1` sentinel are the mechanism; the behaviour is "explicit content
+margin overrides the box's intrinsic margin (border width / texture margin / half line thickness / 0)".
+
+### 12.5 StyleBoxEmpty
+
+Role: `StyleBoxEmpty : StyleBox`; draws nothing, intrinsic margins are 0 (`scene/resources/style_box.h:75-81`).
+Used as the "no background" value (e.g. focus boxes of many controls, see 12.3). Behaviour is entirely the base
+content-margin model.
+
+**Coverage reference — Godot `StyleBoxEmpty`** (declared `scene/resources/style_box.h:75` (`: StyleBox`); reference `doc/classes/StyleBoxEmpty.xml`). An empty  (does not display anything).
+
+Oracle `tests/scene/test_style_box_empty.cpp`:
+- `:39-44` constructor: `get_offset() == (0,0)`, `get_current_item_drawn() == null`.
+- `:46-98` content margins: set L,T,R,B = 2,3,4,5 reads back (`:49-59`); `set_content_margin_all(10)` (`:61-68`);
+  `get_margin` with L=-1, R=-2 returns 0 (negative = unset -> style margin 0), T=3, B=4 return as set (`:70-84`);
+  `set_content_margin_individual(-1,2,5,15)` -> `get_minimum_size() == (5,17)` (`:86-90`);
+  `set_content_margin_individual(-3,5,1,2)` -> `get_offset() == (0,5)` (`:92-97`).
+
+### 12.6 StyleBoxFlat
+
+Role: `StyleBoxFlat : StyleBox`, a procedurally generated rounded rectangle with per-side borders, per-corner
+radii, skew, drop shadow and analytic anti-aliasing, emitted as ONE coloured triangle list (no texture)
+(`scene/resources/style_box_flat.h:35-112`, `scene/resources/style_box_flat.cpp:459-647`). This is the
+workhorse of the default theme (every default panel/button/field box, 12.3).
 
 **Coverage reference — Godot `StyleBoxFlat`** (declared `scene/resources/style_box_flat.h:35` (`: StyleBox`); binds `scene/resources/style_box_flat.cpp:649`; reference `doc/classes/StyleBoxFlat.xml`). A customizable  that doesn't use a texture.
 
@@ -5597,6 +6946,125 @@ Operations (Godot methods, 13): `_draw(to_canvas_item, rect) virtual required co
 
 Operations (Godot methods, 10): `get_border_width(margin) const`, `get_border_width_min() const`, `get_corner_radius(corner) const`, `get_expand_margin(margin) const`, `set_border_width(margin, width)`, `set_border_width_all(width)`, `set_corner_radius(corner, radius)`, `set_corner_radius_all(radius)`, `set_expand_margin(margin, size)`, `set_expand_margin_all(size)`.
 
+#### 12.6.1 State, setters, margins
+
+- Fields: `bg_color (0.6,0.6,0.6,1)`, `shadow_color (0,0,0,0.6)`, `border_color (0.8,0.8,0.8,1)`,
+  `border_width[4]`, `expand_margin[4]`, `corner_radius[4]` all 0, `draw_center=true`, `border_blend=false`,
+  `skew=(0,0)`, `anti_aliasing=true`, `corner_detail=8`, `shadow_size=0`, `shadow_offset=(0,0)`,
+  `anti_aliasing_size=1` (`scene/resources/style_box_flat.h:38-54`).
+- Index order: sides `LEFT=0, TOP=1, RIGHT=2, BOTTOM=3`; corners `TOP_LEFT=0, TOP_RIGHT=1, BOTTOM_RIGHT=2,
+  BOTTOM_LEFT=3` (`set_corner_radius_individual(tl,tr,br,bl)`, `scene/resources/style_box_flat.cpp:118-125`).
+- All setters store and emit `changed` with no equality check (`scene/resources/style_box_flat.cpp:54-229`).
+  Clamping: `corner_detail` to `[1,20]` (`:133`), `anti_aliasing_size` to `[0.01,10]` (`:223`). Border widths,
+  corner radii, shadow size are `int` (truncated); no lower clamp in code (inspector hint `0..100, or_greater`,
+  `:704-730`). `set_anti_aliased` also notifies property-list change (editor hides `anti_aliasing_size` when off,
+  `:45-52`, `:212-216`).
+- `get_border_width_min()` = min of the 4 widths (`:80-82`).
+- Intrinsic margin = `border_width[side]` (`:40-43`), so with unset content margins the minimum size is
+  `(bw_L + bw_R, bw_T + bw_B)` and content is inset by the borders.
+- `get_draw_rect(rect)`: `rect` grown by the four expand margins; if `shadow_size > 0`, merged with that rect grown
+  by `shadow_size` and moved by `shadow_offset` (`:447-457`). The AA feather (up to `aa/2` outside) is not
+  included.
+- No `test_mask` override: hit testing ignores rounded corners (`scene/resources/style_box.cpp:109-113`).
+
+#### 12.6.2 Draw algorithm (`draw`, `scene/resources/style_box_flat.cpp:459-647`)
+
+Notation: `aa = anti_aliasing_size`, `D = corner_detail`, rect helpers: `grow_individual(l,t,r,b)` moves each
+edge outward by the given amount; `grow_side(s, d)` one edge.
+
+1. `draw_border = any border_width > 0`; `draw_shadow = shadow_size > 0`. If none of border, `draw_center`,
+   shadow: draw nothing (`:460-464`).
+2. `style_rect = rect.grow_individual(expand L,T,R,B)`; if its width or height is approximately zero: draw
+   nothing (`:466-469`).
+3. `aa_on = (any corner_radius > 0 || skew not ~zero) && anti_aliasing` (`:471-474`) -- sharp, unskewed boxes are
+   never anti-aliased (pixel-exact edges). `blend_on = border_blend && draw_border` (`:476`).
+4. Colours (`:478-480`): `border_alpha = border_color with a=0`; `border_blend_col = draw_center ? bg_color :
+   border_alpha`; `border_inner = blend_on ? border_blend_col : border_color`.
+5. Border clamping (`:483-487`), with `adapt(a, b, out, values, total, max_a, max_b)`:
+   `factor = min(1, total/(v_a+v_b))`; `out[a] = min(v_a*factor, max_a, out[a])`; same for b (`:439-445`); `out`
+   starts at `1e6`. Borders: `adapt(TOP,BOTTOM, total=h, max=h,h)`, `adapt(LEFT,RIGHT, total=w, max=w,w)` with
+   `w,h = max(style_rect.size, 0)`. Opposite borders that do not fit are scaled down proportionally.
+6. Radius clamping (`:490-494`), each corner ends as the min over its two adaptations:
+   `adapt(TR,BR, h, h-bB, h-bT)`, `adapt(TL,BL, h, h-bB, h-bT)`, `adapt(TL,TR, w, w-bR, w-bL)`,
+   `adapt(BL,BR, w, w-bR, w-bL)` (b* = adapted borders). Adjacent radii are scaled down proportionally so they
+   never exceed the side length.
+7. `infill_rect = style_rect` shrunk by adapted borders (`:496`). `border_style_rect = style_rect`.
+8. AA width (`:500-512`): `aa_s = aa / oversampling` of the item being drawn (0 treated as 1) when `aa_on`, else
+   `1`. Purpose: keep the feather one *physical* pixel wide under 2D scaling. If `aa_on`, every side with
+   `border_width > 0` moves `border_style_rect` inward by `aa_s` (`:514-520`).
+9. Geometry is appended in this order into one vertex/colour/index list (later geometry drawn over earlier):
+
+| # | Condition | Primitive (`draw_rounded_rectangle` args: radius-ref rect, ring/outer rect, inner rect, inner colour, outer colour, filled?) | Cite |
+|---|---|---|---|
+| a | shadow | ring: ref=`S`, outer=`style_rect.grow(shadow_size)+offset`, inner=`S`, `shadow_color` -> `shadow_color` with a=0 (`S = style_rect + shadow_offset`) | `:528-538` |
+| b | shadow && draw_center | filled: ref=`S`, rect=`S`, `shadow_color` | `:540-543` |
+| c | border && !aa_on | ring: ref=`border_style_rect`, outer=`border_style_rect`, inner=`infill_rect`, `border_inner` -> `border_color` | `:547-550` |
+| d | draw_center && (!aa_on \|\| blend_on) | filled: ref=`border_style_rect`, rect=`infill_rect`, `bg_color` | `:553-556` |
+| e | aa_on && draw_center && !blend_on | filled: rect=`fill_col`, `bg_color` | `:594-598` |
+| f | aa_on && draw_center && (!blend_on \|\| !border) | ring: outer=`fill_tr`, inner=`fill_col`, `bg_color` -> `bg_color` a=0 | `:599-604` |
+| g | aa_on && border | ring: outer=`out_col`, inner=`blend_on ? infill_rect : in_col`, `border_inner` -> `border_color` | `:621-623` |
+| h | aa_on && border && !blend_on | ring: outer=`in_col`, inner=`in_tr`, `border_blend_col` (inner) -> `border_color` (outer) | `:624-628` |
+| i | aa_on && border | ring: outer=`out_tr`, inner=`out_col`, `border_color` -> `border_color` a=0 | `:629-631` |
+
+   AA rects (`:559-619`), per side: if `draw_border`, a side with `border_width>0` gets `bw=aa_s, fw=0`, a side
+   without border gets `bw=0, fw=aa_s`; if no border at all, every side `fw=aa_s`. Then
+   `fill_tr = infill_rect.grow(fw/2)`, `fill_col = fill_tr.grow(-fw)` (= infill shrunk by fw/2);
+   `in_col = infill_rect.grow(bw/2)`, `in_tr = in_col.grow(-bw)`; `out_tr = style_rect.grow(bw/2)`,
+   `out_col = border_style_rect.grow(bw/2)` (all per side). All AA primitives (e..i) use `border_style_rect` as
+   the radius reference rect. Net effect: each edge gets a feather of width `aa_s` centred on the geometric edge,
+   colour fading to the same RGB with alpha 0.
+10. UVs (`:636-642`): `uv_rect = style_rect.grow(aa_on ? aa_s : 0)`, `uv = (v - uv_rect.pos)/uv_rect.size` for
+    every vertex (only matters for custom canvas shaders).
+11. One `canvas_item_add_triangle_array(indices, verts, colors, uvs)` call, no texture (`:645-646`).
+
+#### 12.6.3 Rounded-rectangle primitive (`draw_rounded_rectangle`, `scene/resources/style_box_flat.cpp:316-437`)
+
+Inputs: `ref` (style rect used to derive radii), `radius[4]` (the clamped radii from step 6), `ring_rect` (outer
+contour), `inner_rect` (inner contour), colours, `D`, `skew`, `is_filled`.
+
+1. `Dc = (any radius > 0) ? D : 1` (`:319`). A ring emits `(Dc+1)*8` vertices, a filled shape `(Dc+1)*4`
+   (`:359`).
+2. Contour radii (`set_inner_corner_radius`, `:231-241`): with `l = c.x - ref.x`, `t = c.y - ref.y`,
+   `r = ref.w - c.w - l`, `b = ref.h - c.h - t` for contour `c`:
+   `rTL = max(radius0 - min(t,l), 0)`, `rTR = max(radius1 - min(t,r), 0)`, `rBR = max(radius2 - min(b,r), 0)`,
+   `rBL = max(radius3 - min(b,l), 0)`. A contour larger than `ref` (negative l/t/r/b, e.g. shadow or AA outer
+   ring) therefore gets *larger* radii (concentric arcs).
+3. Corner scale (`set_corner_scale`, `:243-314`) keeps an inner contour's arcs from overlapping when borders are
+   thick. Per contour, with l,t,r,b as above and its radii `r_i`:
+   - `overflow[LEFT] = max(0, (r_TL + r_BL) - c.h)`, `overflow[TOP] = max(0, (r_TL + r_TR) - c.w)`,
+     `overflow[RIGHT] = max(0, (r_TR + r_BR) - c.h)`, `overflow[BOTTOM] = max(0, (r_BL + r_BR) - c.w)`.
+   - `ratio[LEFT] = l/(l+r)`, `ratio[RIGHT] = r/(l+r)`, `ratio[TOP] = t/(t+b)`, `ratio[BOTTOM] = b/(t+b)` (0 when
+     the sum is 0).
+   - reduction (x,y): `TL = (ovTOP*ratioL, ovLEFT*ratioT)`, `TR = (ovTOP*ratioR, ovRIGHT*ratioT)`,
+     `BR = (ovBOTTOM*ratioR, ovRIGHT*ratioB)`, `BL = (ovBOTTOM*ratioL, ovLEFT*ratioB)`.
+   - `p_i = (r_i, r_i)`; `left_i = max(0, red_i - p_i)` (per component);
+     `dist_i = max(0, p_i - red_i - left_{i-1} - left_{i+1})` (indices mod 4);
+     `unshr_i = max(0, left_{i+1} + left_{i-1} - dist_i)`; `scale_i = dist_i / max(p_i - unshr_i, FLT_EPSILON)`.
+   The arc of corner i is an ellipse with semi-axes `r_i*scale_i.x`, `r_i*scale_i.y`.
+4. Arc centres (`:330-348`): `TL = c.pos + r0*s0`, `TR = (c.right - r1*s1.x, c.top + r1*s1.y)`,
+   `BR = c.end - r2*s2`, `BL = (c.left + r3*s3.x, c.bottom - r3*s3.y)`.
+5. Vertex generation (`:366-395`): for corner `k = 0..3` (TL, TR, BR, BL) and `d = 0..Dc`:
+   angle `= (k + d/Dc) * pi/2 + pi` (TL sweeps from its left point to its top point, i.e. clockwise in y-down
+   space). Point `= centre_k + (r_k*cos*scale_k.x, r_k*sin*scale_k.y)`. Skew is applied per vertex with the
+   unskewed coords: `x' = x - skew.x*(y - ref_centre.y)`, `y' = y - skew.y*(x - ref_centre.x)` (centre of the `ref`
+   rect). Index `n = (Dc+1)*k + d`; for a ring the inner point goes to `2n` (inner colour) and the outer point to
+   `2n+1` (outer colour); for a filled shape the (inner-contour) point goes to `n` with the inner colour.
+6. Indices: ring of `N` vertices -> `N` triangles `(i, i+2, i+1) mod N` (`:401-411`). Filled -> `N/2 - 1` vertical
+   stripes, each `(i, last-i-1, i+1)` and `(i, last-i, last-i-1)` with `last = N-1` (`:414-435`).
+
+Consequences worth testing: with all radii 0 a ring is 8 vertices / 8 triangles, a fill 4 vertices / 2 triangles;
+`corner_detail` only matters if some radius > 0; a shadow is a gradient ring from `shadow_color` at the box edge
+to transparent at `shadow_size` outside (no blur kernel), plus a solid interior only when `draw_center`.
+
+Oracles: no unit test covers StyleBoxFlat drawing or setters; `tests/scene/test_theme.cpp:53` only instantiates
+one as a theme value. Vertex-exact reproduction must be validated against this algorithm directly (golden
+vertex lists generated from the formulas above).
+
+### 12.7 StyleBoxTexture
+
+Role: `StyleBoxTexture : StyleBox`, a nine-patch (9-slice) of a texture region
+(`scene/resources/style_box_texture.h:36-91`).
+
 **Coverage reference — Godot `StyleBoxTexture`** (declared `scene/resources/style_box_texture.h:36` (`: StyleBox`); binds `scene/resources/style_box_texture.cpp:187`; reference `doc/classes/StyleBoxTexture.xml`). A texture-based nine-patch .
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `style_box_texture.cpp` |
@@ -5621,6 +7089,44 @@ Enumerated options:
 
 Operations (Godot methods, 6): `get_expand_margin(margin) const`, `get_texture_margin(margin) const`, `set_expand_margin(margin, size)`, `set_expand_margin_all(size)`, `set_texture_margin(margin, size)`, `set_texture_margin_all(size)`.
 
+- Intrinsic margin = `texture_margin[side]` (`scene/resources/style_box_texture.cpp:36-40`): unset content margins
+  fall back to the slice margins, so content sits inside the frame.
+- Setters emit `changed`; `set_texture`, `set_region_rect`, `set_modulate` return early when the value is equal
+  (`:42-48`, `:108-115`, `:150-156`); margin/draw_center/stretch setters always emit. Stretch mode out of
+  `[0,2]` -> error, unchanged (`:130-144`). The box does not listen to its texture's own `changed`.
+- `get_draw_rect(rect)` = rect grown by expand margins (`:162-164`).
+- `draw(ci, rect)` (`:166-185`): nothing if no texture. `(rect, src) = texture.get_rect_region(rect, region_rect)`
+  (identity for plain textures, `scene/resources/texture.cpp:110-114`; AtlasTexture remaps into its atlas,
+  `scene/resources/atlas_texture.cpp:196-` -- the return value is ignored). Rect grown by expand margins
+  (`:176-179`). Emits one nine-patch command: dest rect, source rect, texture, top-left margins `(tm_L, tm_T)`,
+  bottom-right `(tm_R, tm_B)`, the two axis modes, `draw_center`, `modulate_color` (`:181-184`;
+  `servers/rendering/renderer_canvas_cull.cpp:1708-1727`).
+
+Nine-patch mapping (what a self-rendered implementation must produce; GPU path
+`servers/rendering/renderer_rd/shaders/canvas.glsl:435-470`, `:583-596`):
+- Source rect `Rect2()` (all zero) means the whole texture (`servers/rendering/renderer_rd/renderer_canvas_render_rd.cpp:2567-2576`).
+- Per axis, for destination offset `p` in `[0, Ddst)`, source size `T` (pixels), margins `mb`, `me` (source pixels,
+  drawn 1:1, never scaled): `p < mb` -> `src = p`; else `p >= Ddst - me` -> `src = T - (Ddst - p)`; else centre band:
+  - STRETCH (0): `src = mb + (p - mb)/(Ddst - mb - me) * (T - mb - me)`.
+  - TILE (1): `src = mb + mod(p - mb, T - mb - me)` (tiles start at the begin margin; last tile clipped).
+  - TILE_FIT (2): `n = max(1, floor((Ddst-mb-me)/max(T-mb-me, 1e-7) + 0.5))`;
+    `src = mb + mod((p-mb)/(Ddst-mb-me) * n, 1) * (T - mb - me)` (whole number of tiles, each stretched).
+- If the destination is smaller than `mb + me`, the begin rule wins for `p < mb` (corners overlap/crop).
+- `draw_center = false` hides only pixels in the centre band of *both* axes (edges still drawn)
+  (`canvas.glsl:443`, `:585-592`).
+- Final colour = texel * `modulate_color` * item modulate (`renderer_canvas_render_rd.cpp:2578`).
+
+Oracle `tests/scene/test_style_box_texture.cpp`: defaults (`:39-59`: stretch/stretch, draw_center true, expand 0,
+modulate `(1,1,1,1)`, region `Rect2(0,0,0,0)`, null texture, texture margins 0); texture get/set (`:61-67`);
+texture margins single/all/individual `(3,4,5,6)` (`:69-101`); expand margins same pattern (`:103-135`); region
+`(1,1,1,1)` (`:137-142`); draw_center (`:144-149`); stretch modes round-trip (`:151-175`); modulate (`:177-182`);
+`set_expand_margin_all(5)` -> `get_draw_rect(Rect2(0,0,1,1)) == Rect2(-5,-5,11,11)` (`:184-189`). No drawing test.
+
+### 12.8 StyleBoxLine
+
+Role: `StyleBoxLine : StyleBox`, a solid axis-aligned bar used for separators and some highlights
+(`scene/resources/style_box_line.h:35-64`).
+
 **Coverage reference — Godot `StyleBoxLine`** (declared `scene/resources/style_box_line.h:35` (`: StyleBox`); binds `scene/resources/style_box_line.cpp:112`; reference `doc/classes/StyleBoxLine.xml`). A  that displays a single line of a given color and thickness.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `style_box_line.cpp` |
@@ -5631,13 +7137,200 @@ Operations (Godot methods, 6): `get_expand_margin(margin) const`, `get_texture_m
 | `thickness` | int | `1` | 127 |
 | `vertical` | bool | `false` | 128 |
 
-**Coverage reference — Godot `StyleBoxEmpty`** (declared `scene/resources/style_box.h:75` (`: StyleBox`); reference `doc/classes/StyleBoxEmpty.xml`). An empty  (does not display anything).
+- Intrinsic margin: horizontal -> top/bottom = `thickness/2` (float), left/right 0; vertical -> left/right =
+  `thickness/2`, top/bottom 0 (`scene/resources/style_box_line.cpp:36-48`). Minimum size of a default line is
+  `(0, 1)`.
+- Setters always emit `changed`, no clamping (`:50-93`); hints: thickness `0..100`, grow `-300..300` (`:125-127`).
+  Default `color = Color()` = opaque black (`tests/scene/test_style_box_line.cpp:42`).
+- `draw(ci, rect)` (`:95-110`): `r = Rect2i(rect)` -- position and size each truncated toward zero
+  (`core/math/rect2.cpp:293-295`, `core/math/vector2.cpp:223-225`). Horizontal: `r.x -= grow_begin`,
+  `r.w += grow_begin + grow_end`, `r.h = thickness`; vertical: same on y/h and `r.w = thickness` (int
+  compound-assignment truncates the result). One solid rect `canvas_item_add_rect(r, color)`.
+  **The bar sits at the top (horizontal) or left (vertical) edge of the given rect, not centred**; callers
+  (separators) position the rect themselves. `grow_*` extend the bar beyond the rect ends (default 1 px each).
+
+Oracle `tests/scene/test_style_box_line.cpp`: defaults colour `(0,0,0,1)`, thickness 1, horizontal, grow 1/1
+(`:39-47`); colour (`:49-55`); thickness 5 (`:57-62`); vertical (`:64-69`, duplicated `:71-76`); grow 3.5
+(`:78-91`). No drawing test.
+
+### 12.A Coverage reference blocks
+
+**Coverage reference — Godot `Theme`** (declared `scene/resources/theme.h:38` (`: Resource`); binds `scene/resources/theme.cpp:1833`; reference `doc/classes/Theme.xml`). A resource used for styling/skinning s and s.
+
+| Configurable aspect (Godot property) | Type | Default | Bound at `theme.cpp` |
+|---|---|---|---|
+| `default_base_scale` | float | `0.0` | 1916 |
+| `default_font` | Font | — | 1917 |
+| `default_font_size` | int | `-1` | 1918 |
+
+Enumerated options:
+- `DataType`: `DATA_TYPE_COLOR`=0, `DATA_TYPE_CONSTANT`=1, `DATA_TYPE_FONT`=2, `DATA_TYPE_FONT_SIZE`=3, `DATA_TYPE_ICON`=4, `DATA_TYPE_STYLEBOX`=5, `DATA_TYPE_MAX`=6
+
+Operations (Godot methods, 63): `add_type(theme_type)`, `clear()`, `clear_color(name, theme_type)`, `clear_constant(name, theme_type)`, `clear_font(name, theme_type)`, `clear_font_size(name, theme_type)`, `clear_icon(name, theme_type)`, `clear_stylebox(name, theme_type)`, `clear_theme_item(data_type, name, theme_type)`, `clear_type_variation(theme_type)`, `get_color(name, theme_type) const`, `get_color_list(theme_type) const`, `get_color_type_list() const`, `get_constant(name, theme_type) const`, `get_constant_list(theme_type) const`, `get_constant_type_list() const`, `get_font(name, theme_type) const`, `get_font_list(theme_type) const`, `get_font_size(name, theme_type) const`, `get_font_size_list(theme_type) const`, `get_font_size_type_list() const`, `get_font_type_list() const`, `get_icon(name, theme_type) const`, `get_icon_list(theme_type) const`, `get_icon_type_list() const`, `get_stylebox(name, theme_type) const`, `get_stylebox_list(theme_type) const`, `get_stylebox_type_list() const`, `get_theme_item(data_type, name, theme_type) const`, `get_theme_item_list(data_type, theme_type) const`, `get_theme_item_type_list(data_type) const`, `get_type_list() const`, `get_type_variation_base(theme_type) const`, `get_type_variation_list(base_type) const`, `has_color(name, theme_type) const`, `has_constant(name, theme_type) const`, `has_default_base_scale() const`, `has_default_font() const`, `has_default_font_size() const`, `has_font(name, theme_type) const`, `has_font_size(name, theme_type) const`, `has_icon(name, theme_type) const`, `has_stylebox(name, theme_type) const`, `has_theme_item(data_type, name, theme_type) const`, `is_type_variation(theme_type, base_type) const`, `merge_with(other)`, `remove_type(theme_type)`, `rename_color(old_name, name, theme_type)`, `rename_constant(old_name, name, theme_type)`, `rename_font(old_name, name, theme_type)`, `rename_font_size(old_name, name, theme_type)`, `rename_icon(old_name, name, theme_type)`, `rename_stylebox(old_name, name, theme_type)`, `rename_theme_item(data_type, old_name, name, theme_type)`, `rename_type(old_theme_type, theme_type)`, `set_color(name, theme_type, color)`, `set_constant(name, theme_type, constant)`, `set_font(name, theme_type, font)`, `set_font_size(name, theme_type, font_size)`, `set_icon(name, theme_type, texture)`, `set_stylebox(name, theme_type, texture)`, `set_theme_item(data_type, name, theme_type, value)`, `set_type_variation(theme_type, base_type)`.
+
+**Coverage reference — Godot `ThemeDB`** (declared `scene/theme/theme_db.h:71` (`: Object`); binds `scene/theme/theme_db.cpp:419`; reference `doc/classes/ThemeDB.xml`). A singleton that provides access to static information about  resources used by the engine and by your project.
+
+| Configurable aspect (Godot property) | Type | Default | Bound at `theme_db.cpp` |
+|---|---|---|---|
+| `fallback_base_scale` | float | `1.0` | 435 |
+| `fallback_font` | Font | — | 436 |
+| `fallback_font_size` | int | `16` | 437 |
+| `fallback_icon` | Texture2D | — | 438 |
+| `fallback_stylebox` | StyleBox | — | 439 |
+
+Events (Godot signals; see the prose for firing rules): `fallback_changed()` (theme_db.cpp:441).
+
+Operations (Godot methods, 2): `get_default_theme()`, `get_project_theme()`.
 
 ## 13. Fonts, text layout and the TextServer
 
-### 13.A Coverage reference blocks
+Paths are relative to the Godot root. `adv` = `modules/text_server_adv/text_server_adv.cpp`, `fb` =
+`modules/text_server_fb/text_server_fb.cpp`, `ts` = `servers/text/text_server.cpp`, `tsh` = `servers/text/text_server.h`.
 
-The behaviour prose for this section is still being written; the generated coverage blocks below are complete.
+**Framing.** Everything in this section is a *service* the UI consumes; none of it is a Control. What luna must
+reproduce is the observable text behaviour: which glyphs come out for a string + font stack + size, where lines
+break, where carets/selection rectangles sit, how justification/ellipsis behave, and the pixel output of glyph
+drawing. Incidental Godot design: the RID-handle server API (`TextServer` as a swappable `RefCounted` with
+~244 virtuals), `TextServerManager` hot-swapping, `Font` as a `Resource` subclass tree, LRU caches of
+`TextLine`/`TextParagraph` objects inside `Font`, and the editor import pipeline. luna can collapse this into
+plain Rust structs (font stack → shaper → line layout) as long as the outputs below match.
+
+Events in this area are few: `Resource::changed` emitted by every `Font` when its RID set is invalidated
+(`scene/resources/font.cpp:132-140`), and `TextServerManager.interface_added/removed` (`ts:58-59`). There is no
+user input here; all "events" are programmatic.
+
+### 13.1 TextServer, TextServerManager and capability flags
+
+**Coverage reference — Godot `TextServerManager`** (declared `servers/text/text_server.h:668` (`: Object`); binds `servers/text/text_server.cpp:47`; reference `doc/classes/TextServerManager.xml`). A singleton for managing  implementations.
+
+Events (Godot signals; see the prose for firing rules): `interface_added(interface_name: StringName)` (text_server.cpp:58); `interface_removed(interface_name: StringName)` (text_server.cpp:59).
+
+Operations (Godot methods, 8): `add_interface(interface)`, `find_interface(name) const`, `get_interface(idx) const`, `get_interface_count() const`, `get_interfaces() const`, `get_primary_interface() const`, `remove_interface(interface)`, `set_primary_interface(index)`.
+
+**Coverage reference — Godot `TextServer`** (declared `servers/text/text_server.h:47` (`: RefCounted`); binds `servers/text/text_server.cpp:200`; reference `doc/classes/TextServer.xml`). A server interface for font management and text rendering.
+
+Enumerated options:
+- `FontAntialiasing`: `FONT_ANTIALIASING_NONE`=0, `FONT_ANTIALIASING_GRAY`=1, `FONT_ANTIALIASING_LCD`=2
+- `FontLCDSubpixelLayout`: `FONT_LCD_SUBPIXEL_LAYOUT_NONE`=0, `FONT_LCD_SUBPIXEL_LAYOUT_HRGB`=1, `FONT_LCD_SUBPIXEL_LAYOUT_HBGR`=2, `FONT_LCD_SUBPIXEL_LAYOUT_VRGB`=3, `FONT_LCD_SUBPIXEL_LAYOUT_VBGR`=4, `FONT_LCD_SUBPIXEL_LAYOUT_MAX`=5
+- `Direction`: `DIRECTION_AUTO`=0, `DIRECTION_LTR`=1, `DIRECTION_RTL`=2, `DIRECTION_INHERITED`=3
+- `Orientation`: `ORIENTATION_HORIZONTAL`=0, `ORIENTATION_VERTICAL`=1
+- `JustificationFlag` (bitfield): `JUSTIFICATION_NONE`=0, `JUSTIFICATION_KASHIDA`=1, `JUSTIFICATION_WORD_BOUND`=2, `JUSTIFICATION_TRIM_EDGE_SPACES`=4, `JUSTIFICATION_AFTER_LAST_TAB`=8, `JUSTIFICATION_CONSTRAIN_ELLIPSIS`=16, `JUSTIFICATION_SKIP_LAST_LINE`=32, `JUSTIFICATION_SKIP_LAST_LINE_WITH_VISIBLE_CHARS`=64, `JUSTIFICATION_DO_NOT_SKIP_SINGLE_LINE`=128
+- `AutowrapMode`: `AUTOWRAP_OFF`=0, `AUTOWRAP_ARBITRARY`=1, `AUTOWRAP_WORD`=2, `AUTOWRAP_WORD_SMART`=3
+- `LineBreakFlag` (bitfield): `BREAK_NONE`=0, `BREAK_MANDATORY`=1, `BREAK_WORD_BOUND`=2, `BREAK_GRAPHEME_BOUND`=4, `BREAK_ADAPTIVE`=8, `BREAK_TRIM_EDGE_SPACES`=16, `BREAK_TRIM_INDENT`=32, `BREAK_TRIM_START_EDGE_SPACES`=64, `BREAK_TRIM_END_EDGE_SPACES`=128
+- `VisibleCharactersBehavior`: `VC_CHARS_BEFORE_SHAPING`=0, `VC_CHARS_AFTER_SHAPING`=1, `VC_GLYPHS_AUTO`=2, `VC_GLYPHS_LTR`=3, `VC_GLYPHS_RTL`=4
+- `OverrunBehavior`: `OVERRUN_NO_TRIMMING`=0, `OVERRUN_TRIM_CHAR`=1, `OVERRUN_TRIM_WORD`=2, `OVERRUN_TRIM_ELLIPSIS`=3, `OVERRUN_TRIM_WORD_ELLIPSIS`=4, `OVERRUN_TRIM_ELLIPSIS_FORCE`=5, `OVERRUN_TRIM_WORD_ELLIPSIS_FORCE`=6
+- `TextOverrunFlag` (bitfield): `OVERRUN_NO_TRIM`=0, `OVERRUN_TRIM`=1, `OVERRUN_TRIM_WORD_ONLY`=2, `OVERRUN_ADD_ELLIPSIS`=4, `OVERRUN_ENFORCE_ELLIPSIS`=8, `OVERRUN_JUSTIFICATION_AWARE`=16, `OVERRUN_SHORT_STRING_ELLIPSIS`=32
+- `GraphemeFlag` (bitfield): `GRAPHEME_IS_VALID`=1, `GRAPHEME_IS_RTL`=2, `GRAPHEME_IS_VIRTUAL`=4, `GRAPHEME_IS_SPACE`=8, `GRAPHEME_IS_BREAK_HARD`=16, `GRAPHEME_IS_BREAK_SOFT`=32, `GRAPHEME_IS_TAB`=64, `GRAPHEME_IS_ELONGATION`=128, `GRAPHEME_IS_PUNCTUATION`=256, `GRAPHEME_IS_UNDERSCORE`=512, `GRAPHEME_IS_CONNECTED`=1024, `GRAPHEME_IS_SAFE_TO_INSERT_TATWEEL`=2048, `GRAPHEME_IS_EMBEDDED_OBJECT`=4096, `GRAPHEME_IS_SOFT_HYPHEN`=8192
+- `Hinting`: `HINTING_NONE`=0, `HINTING_LIGHT`=1, `HINTING_NORMAL`=2
+- `SubpixelPositioning`: `SUBPIXEL_POSITIONING_DISABLED`=0, `SUBPIXEL_POSITIONING_AUTO`=1, `SUBPIXEL_POSITIONING_ONE_HALF`=2, `SUBPIXEL_POSITIONING_ONE_QUARTER`=3, `SUBPIXEL_POSITIONING_ONE_HALF_MAX_SIZE`=20, `SUBPIXEL_POSITIONING_ONE_QUARTER_MAX_SIZE`=16
+- `Feature`: `FEATURE_SIMPLE_LAYOUT`=1, `FEATURE_BIDI_LAYOUT`=2, `FEATURE_VERTICAL_LAYOUT`=4, `FEATURE_SHAPING`=8, `FEATURE_KASHIDA_JUSTIFICATION`=16, `FEATURE_BREAK_ITERATORS`=32, `FEATURE_FONT_BITMAP`=64, `FEATURE_FONT_DYNAMIC`=128, `FEATURE_FONT_MSDF`=256, `FEATURE_FONT_SYSTEM`=512, `FEATURE_FONT_VARIABLE`=1024, `FEATURE_CONTEXT_SENSITIVE_CASE_CONVERSION`=2048, `FEATURE_USE_SUPPORT_DATA`=4096, `FEATURE_UNICODE_IDENTIFIERS`=8192, `FEATURE_UNICODE_SECURITY`=16384
+- `ContourPointTag`: `CONTOUR_CURVE_TAG_ON`=1, `CONTOUR_CURVE_TAG_OFF_CONIC`=0, `CONTOUR_CURVE_TAG_OFF_CUBIC`=2
+- `SpacingType`: `SPACING_GLYPH`=0, `SPACING_SPACE`=1, `SPACING_TOP`=2, `SPACING_BOTTOM`=3, `SPACING_MAX`=4
+- `FontStyle` (bitfield): `FONT_BOLD`=1, `FONT_ITALIC`=2, `FONT_FIXED_WIDTH`=4
+- `StructuredTextParser`: `STRUCTURED_TEXT_DEFAULT`=0, `STRUCTURED_TEXT_URI`=1, `STRUCTURED_TEXT_FILE`=2, `STRUCTURED_TEXT_EMAIL`=3, `STRUCTURED_TEXT_LIST`=4, `STRUCTURED_TEXT_GDSCRIPT`=5, `STRUCTURED_TEXT_CUSTOM`=6
+- `FixedSizeScaleMode`: `FIXED_SIZE_SCALE_DISABLE`=0, `FIXED_SIZE_SCALE_INTEGER_ONLY`=1, `FIXED_SIZE_SCALE_ENABLED`=2
+
+Operations (Godot methods, 244): `create_font()`, `create_font_linked_variation(font_rid)`, `create_shaped_text(direction, orientation)`, `draw_hex_code_box(canvas, size, pos, index, color) const`, `font_clear_glyphs(font_rid, size)`, `font_clear_kerning_map(font_rid, size)`, `font_clear_size_cache(font_rid)`, `font_clear_system_fallback_cache()`, `font_clear_textures(font_rid, size)`, `font_draw_glyph(font_rid, canvas, size, pos, index, color, oversampling) const`, `font_draw_glyph_outline(font_rid, canvas, size, outline_size, pos, index, color, oversampling) const`, `font_get_antialiasing(font_rid) const`, `font_get_ascent(font_rid, size) const`, `font_get_baseline_offset(font_rid) const`, `font_get_char_from_glyph_index(font_rid, size, glyph_index) const`, `font_get_descent(font_rid, size) const`, `font_get_disable_embedded_bitmaps(font_rid) const`, `font_get_embolden(font_rid) const`, `font_get_face_count(font_rid) const`, `font_get_face_index(font_rid) const`, `font_get_fixed_size(font_rid) const`, `font_get_fixed_size_scale_mode(font_rid) const`, `font_get_generate_mipmaps(font_rid) const`, `font_get_global_oversampling() const`, `font_get_glyph_advance(font_rid, size, glyph) const`, `font_get_glyph_contours(font, size, index) const`, `font_get_glyph_index(font_rid, size, char, variation_selector) const`, `font_get_glyph_list(font_rid, size) const`, `font_get_glyph_offset(font_rid, size, glyph) const`, `font_get_glyph_size(font_rid, size, glyph) const`, `font_get_glyph_texture_idx(font_rid, size, glyph) const`, `font_get_glyph_texture_rid(font_rid, size, glyph) const`, `font_get_glyph_texture_size(font_rid, size, glyph) const`, `font_get_glyph_uv_rect(font_rid, size, glyph) const`, `font_get_hinting(font_rid) const`, `font_get_keep_rounding_remainders(font_rid) const`, `font_get_kerning(font_rid, size, glyph_pair) const`, `font_get_kerning_list(font_rid, size) const`, `font_get_language_support_override(font_rid, language)`, `font_get_language_support_overrides(font_rid)`, `font_get_msdf_pixel_range(font_rid) const`, `font_get_msdf_size(font_rid) const`, `font_get_name(font_rid) const`, `font_get_opentype_feature_overrides(font_rid) const`, `font_get_ot_name_strings(font_rid) const`, `font_get_oversampling(font_rid) const`, `font_get_palette_colors(font_rid, index) const`, `font_get_palette_count(font_rid) const`, `font_get_palette_custom_colors(font_rid) const`, `font_get_palette_name(font_rid, index) const`, `font_get_scale(font_rid, size) const`, `font_get_script_support_override(font_rid, script)`, `font_get_script_support_overrides(font_rid)`, `font_get_size_cache_info(font_rid) const`, `font_get_size_cache_list(font_rid) const`, `font_get_spacing(font_rid, spacing) const`, `font_get_stretch(font_rid) const`, `font_get_style(font_rid) const`, `font_get_style_name(font_rid) const`, `font_get_subpixel_positioning(font_rid) const`, `font_get_supported_chars(font_rid) const`, `font_get_supported_glyphs(font_rid) const`, `font_get_texture_count(font_rid, size) const`, `font_get_texture_image(font_rid, size, texture_index) const`, `font_get_texture_offsets(font_rid, size, texture_index) const`, `font_get_transform(font_rid) const`, `font_get_underline_position(font_rid, size) const`, `font_get_underline_thickness(font_rid, size) const`, `font_get_used_palette(font_rid) const`, `font_get_variation_coordinates(font_rid) const`, `font_get_weight(font_rid) const`, `font_has_char(font_rid, char) const`, `font_is_allow_system_fallback(font_rid) const`, `font_is_force_autohinter(font_rid) const`, `font_is_language_supported(font_rid, language) const`, `font_is_modulate_color_glyphs(font_rid) const`, `font_is_multichannel_signed_distance_field(font_rid) const`, `font_is_script_supported(font_rid, script) const`, `font_remove_glyph(font_rid, size, glyph)`, `font_remove_kerning(font_rid, size, glyph_pair)`, `font_remove_language_support_override(font_rid, language)`, `font_remove_script_support_override(font_rid, script)`, `font_remove_size_cache(font_rid, size)`, `font_remove_texture(font_rid, size, texture_index)`, `font_render_glyph(font_rid, size, index)`, `font_render_range(font_rid, size, start, end)`, `font_set_allow_system_fallback(font_rid, allow_system_fallback)`, `font_set_antialiasing(font_rid, antialiasing)`, `font_set_ascent(font_rid, size, ascent)`, `font_set_baseline_offset(font_rid, baseline_offset)`, `font_set_data(font_rid, data)`, `font_set_descent(font_rid, size, descent)`, `font_set_disable_embedded_bitmaps(font_rid, disable_embedded_bitmaps)`, `font_set_embolden(font_rid, strength)`, `font_set_face_index(font_rid, face_index)`, `font_set_fixed_size(font_rid, fixed_size)`, `font_set_fixed_size_scale_mode(font_rid, fixed_size_scale_mode)`, `font_set_force_autohinter(font_rid, force_autohinter)`, `font_set_generate_mipmaps(font_rid, generate_mipmaps)`, `font_set_global_oversampling(oversampling)`, `font_set_glyph_advance(font_rid, size, glyph, advance)`, `font_set_glyph_offset(font_rid, size, glyph, offset)`, `font_set_glyph_size(font_rid, size, glyph, gl_size)`, `font_set_glyph_texture_idx(font_rid, size, glyph, texture_idx)`, `font_set_glyph_uv_rect(font_rid, size, glyph, uv_rect)`, `font_set_hinting(font_rid, hinting)`, `font_set_keep_rounding_remainders(font_rid, keep_rounding_remainders)`, `font_set_kerning(font_rid, size, glyph_pair, kerning)`, `font_set_language_support_override(font_rid, language, supported)`, `font_set_modulate_color_glyphs(font_rid, modulate)`, `font_set_msdf_pixel_range(font_rid, msdf_pixel_range)`, `font_set_msdf_size(font_rid, msdf_size)`, `font_set_multichannel_signed_distance_field(font_rid, msdf)`, `font_set_name(font_rid, name)`, `font_set_opentype_feature_overrides(font_rid, overrides)`, `font_set_oversampling(font_rid, oversampling)`, `font_set_palette_custom_colors(font_rid, colors)`, `font_set_scale(font_rid, size, scale)`, `font_set_script_support_override(font_rid, script, supported)`, `font_set_spacing(font_rid, spacing, value)`, `font_set_stretch(font_rid, weight)`, `font_set_style(font_rid, style)`, `font_set_style_name(font_rid, name)`, `font_set_subpixel_positioning(font_rid, subpixel_positioning)`, `font_set_texture_image(font_rid, size, texture_index, image)`, `font_set_texture_offsets(font_rid, size, texture_index, offset)`, `font_set_transform(font_rid, transform)`, `font_set_underline_position(font_rid, size, underline_position)`, `font_set_underline_thickness(font_rid, size, underline_thickness)`, `font_set_used_palette(font_rid, index)`, `font_set_variation_coordinates(font_rid, variation_coordinates)`, `font_set_weight(font_rid, weight)`, `font_supported_feature_list(font_rid) const`, `font_supported_variation_list(font_rid) const`, `format_number(number, language) const`, `free_rid(rid)`, `get_features() const`, `get_hex_code_box_size(size, index) const`, `get_name() const`, `get_support_data() const`, `get_support_data_filename() const`, `get_support_data_info() const`, `has(rid)`, `has_feature(feature) const`, `is_confusable(string, dict) const`, `is_locale_right_to_left(locale) const`, `is_locale_using_support_data(locale) const`, `is_valid_identifier(string) const`, `is_valid_letter(unicode) const`, `load_support_data(filename)`, `name_to_tag(name) const`, `parse_number(number, language) const`, `parse_structured_text(parser_type, args, text) const`, `percent_sign(language) const`, `save_support_data(filename) const`, `shaped_get_run_count(shaped) const`, `shaped_get_run_direction(shaped, index) const`, `shaped_get_run_font_rid(shaped, index) const`, `shaped_get_run_font_size(shaped, index) const`, `shaped_get_run_glyph_range(shaped, index) const`, `shaped_get_run_language(shaped, index) const`, `shaped_get_run_object(shaped, index) const`, `shaped_get_run_range(shaped, index) const`, `shaped_get_run_text(shaped, index) const`, `shaped_get_span_count(shaped) const`, `shaped_get_span_embedded_object(shaped, index) const`, `shaped_get_span_meta(shaped, index) const`, `shaped_get_span_object(shaped, index) const`, `shaped_get_span_text(shaped, index) const`, `shaped_get_text(shaped) const`, `shaped_set_span_update_font(shaped, index, fonts, size, opentype_features)`, `shaped_text_add_object(shaped, key, size, inline_align, length, baseline)`, `shaped_text_add_string(shaped, text, fonts, size, opentype_features, language, meta)`, `shaped_text_clear(rid)`, `shaped_text_closest_character_pos(shaped, pos) const`, `shaped_text_draw(shaped, canvas, pos, clip_l, clip_r, color, oversampling) const`, `shaped_text_draw_outline(shaped, canvas, pos, clip_l, clip_r, outline_size, color, oversampling) const`, `shaped_text_duplicate(rid)`, `shaped_text_fit_to_width(shaped, width, justification_flags)`, `shaped_text_get_ascent(shaped) const`, `shaped_text_get_carets(shaped, position) const`, `shaped_text_get_character_breaks(shaped) const`, `shaped_text_get_custom_ellipsis(shaped) const`, `shaped_text_get_custom_punctuation(shaped) const`, `shaped_text_get_descent(shaped) const`, `shaped_text_get_direction(shaped) const`, `shaped_text_get_dominant_direction_in_range(shaped, start, end) const`, `shaped_text_get_ellipsis_glyph_count(shaped) const`, `shaped_text_get_ellipsis_glyphs(shaped) const`, `shaped_text_get_ellipsis_pos(shaped) const`, `shaped_text_get_glyph_count(shaped) const`, `shaped_text_get_glyphs(shaped) const`, `shaped_text_get_grapheme_bounds(shaped, pos) const`, `shaped_text_get_inferred_direction(shaped) const`, `shaped_text_get_line_breaks(shaped, width, start, break_flags) const`, `shaped_text_get_line_breaks_adv(shaped, width, start, once, break_flags) const`, `shaped_text_get_object_glyph(shaped, key) const`, `shaped_text_get_object_range(shaped, key) const`, `shaped_text_get_object_rect(shaped, key) const`, `shaped_text_get_objects(shaped) const`, `shaped_text_get_orientation(shaped) const`, `shaped_text_get_parent(shaped) const`, `shaped_text_get_preserve_control(shaped) const`, `shaped_text_get_preserve_invalid(shaped) const`, `shaped_text_get_range(shaped) const`, `shaped_text_get_selection(shaped, start, end) const`, `shaped_text_get_size(shaped) const`, `shaped_text_get_spacing(shaped, spacing) const`, `shaped_text_get_trim_pos(shaped) const`, `shaped_text_get_underline_position(shaped) const`, `shaped_text_get_underline_thickness(shaped) const`, `shaped_text_get_width(shaped) const`, `shaped_text_get_word_breaks(shaped, grapheme_flags, skip_grapheme_flags) const`, `shaped_text_has_object(shaped, key) const`, `shaped_text_has_visible_chars(shaped) const`, `shaped_text_hit_test_grapheme(shaped, coords) const`, `shaped_text_hit_test_position(shaped, coords) const`, `shaped_text_is_ready(shaped) const`, `shaped_text_next_character_pos(shaped, pos) const`, `shaped_text_next_grapheme_pos(shaped, pos) const`, `shaped_text_overrun_trim_to_width(shaped, width, overrun_trim_flags)`, `shaped_text_prev_character_pos(shaped, pos) const`, `shaped_text_prev_grapheme_pos(shaped, pos) const`, `shaped_text_resize_object(shaped, key, size, inline_align, baseline)`, `shaped_text_set_bidi_override(shaped, override)`, `shaped_text_set_custom_ellipsis(shaped, char)`, `shaped_text_set_custom_punctuation(shaped, punct)`, `shaped_text_set_direction(shaped, direction)`, `shaped_text_set_orientation(shaped, orientation)`, `shaped_text_set_preserve_control(shaped, enabled)`, `shaped_text_set_preserve_invalid(shaped, enabled)`, `shaped_text_set_spacing(shaped, spacing, value)`, `shaped_text_shape(shaped)`, `shaped_text_sort_logical(shaped)`, `shaped_text_substr(shaped, start, length) const`, `shaped_text_tab_align(shaped, tab_stops)`, `spoof_check(string) const`, `string_get_character_breaks(string, language) const`, `string_get_word_breaks(string, language, chars_per_line) const`, `string_to_lower(string, language) const`, `string_to_title(string, language) const`, `string_to_upper(string, language) const`, `strip_diacritics(string) const`, `tag_to_name(tag) const`.
+
+**TextServerManager** (`tsh:668`) holds a list of interfaces and one *primary* interface; the global `TS` macro
+used everywhere is the primary.
+- `add_interface(i)`: error if null or already present (`ts:62-75`); appends, then emits
+  `interface_added(name)` synchronously.
+- `remove_interface(i)`: refuses to remove the primary (`ts:79`); emits `interface_removed(name)` *before*
+  removing it from the list (`ts:89-91`).
+- `get_interface(idx)` errors and returns null out of range (`ts:99-102`); `find_interface(name)` errors and
+  returns null if not found (`ts:104-115`); `get_interfaces()` returns `[{id, name}]` (`ts:117-130`).
+- `set_primary_interface(null)` clears; otherwise sets and sends `MainLoop::NOTIFICATION_TEXT_SERVER_CHANGED`
+  to the main loop (`ts:132-145`) – controls re-shape all text on that notification. Incidental for luna: a
+  single built-in shaper is enough, but "text backend changed → re-shape everything" is the hook to keep.
+
+**Two built-in implementations.** `TextServerAdvanced` (name `"ICU / HarfBuzz / Graphite (Built-in)"`,
+`adv:365-367`) and `TextServerFallback` (`"Fallback (Built-in)"`, `fb:88-90`). Feature support:
+
+| Feature (`tsh:176`) | adv `has_feature` (`adv:338-363`) | fb (`fb:71-86`) | Library in adv | Rust candidate |
+|---|---|---|---|---|
+| SIMPLE_LAYOUT 1 | yes | yes | – | own code |
+| BIDI_LAYOUT 2 | yes | no | ICU `ubidi_*` (`adv:7491-7590`) | `unicode-bidi` (UAX#9) |
+| VERTICAL_LAYOUT 4 | yes | no | HarfBuzz TTB/BTT (`adv:7598-7606`) | rustybuzz/harfrust TTB |
+| SHAPING 8 | yes | no | HarfBuzz `hb_shape` (+Graphite2 if built, `modules/text_server_adv/config.py:10`) | rustybuzz / harfrust (no Graphite) |
+| KASHIDA_JUSTIFICATION 16 | yes | no | own kashida rules (`adv:6740-6810`) + ICU word iterator | port the rules |
+| BREAK_ITERATORS 32 | yes | no | ICU `ubrk` LINE/WORD/CHARACTER with dictionary data (Thai/Lao/Khmer/Burmese/CJK) | `icu_segmenter` (icu4x; dictionary + LSTM models) |
+| FONT_BITMAP 64 | yes | yes | own BMFont + HarfBuzz custom font funcs (`adv:92-240`) | own code |
+| FONT_DYNAMIC 128 | if freetype module | if freetype | FreeType (TTF/OTF/WOFF; WOFF2 via brotli, `modules/freetype/SCsub:62-63`) | skrifa/read-fonts + swash or ttf-parser + own rasteriser; `woff2` decoder |
+| FONT_MSDF 256 | if msdfgen module | if msdfgen | msdfgen (`adv:983-1088`) | `fdsm`/`msdfgen` port |
+| FONT_SYSTEM 512 | not reported by either | – | (system fonts are via `OS::get_system_font_path*`, `core/os/os.h:212-213`) | `fontdb` / `font-kit` |
+| FONT_VARIABLE 1024 | yes | no | FreeType MM + HarfBuzz variations | skrifa / rustybuzz variations |
+| CONTEXT_SENSITIVE_CASE_CONVERSION 2048 | yes | no | ICU `u_strToUpper/Lower/Title` (`adv:7968-8049`) | `icu_casemap` |
+| USE_SUPPORT_DATA 4096 | yes | no | `icudt_godot.dat` (`adv:421-458`) | icu4x baked/blob data |
+| UNICODE_IDENTIFIERS 8192 | yes (`has_feature`), **not** in `get_features()` bitmask (`adv:369-379`) | no | ICU UAX#31 (`adv:8201`) | `unicode-ident` + UAX#31 ZWJ/ZWNJ rules |
+| UNICODE_SECURITY 16384 | yes (`has_feature`), not in `get_features()` | no | ICU `uspoof` (`adv:7858-7928`) | `unicode-security` (skeleton/confusables) |
+
+Quirk: `get_features()` and `has_feature()` disagree for the last two bits in adv (`adv:340-358` vs `adv:369-379`).
+
+No automatic hyphenation exists anywhere: only U+00AD SOFT HYPHEN is a break opportunity (`GRAPHEME_IS_SOFT_HYPHEN`,
+`adv:6614-6616`, `fb:4423-4425`). Line-break strictness comes from project setting
+`internationalization/locale/line_breaking_strictness` (Auto/Loose/Normal/Strict, `ts:2404`) and is appended to the
+ICU locale as `@lb=loose|normal|strict` (`adv:7048-7058`).
+
+Support data: adv loads `res://icudt_godot.dat` when ICU data is not static (`adv:430-455`);
+`is_locale_using_support_data` is true for `my, zh, ja, ko, km, lo, th` (`adv:504-511`) – exactly the
+dictionary-segmented languages. `is_locale_right_to_left` is true for `ar, dv, he, fa, ff, ku, ur` (`adv:513-520`);
+fb always false (`fb:168-170`). Without ICU data, string functions degrade to the base-class versions (e.g.
+`adv:7930-7935`, `adv:7969-7973`).
+
+Project settings registered by the TextServer constructor (`ts:2392-2407`): `gui/theme/default_font_antialiasing`
+(default 1 = gray), `default_font_hinting` (Light), `default_font_subpixel_positioning` (Auto),
+`default_font_multichannel_signed_distance_field` (false), `default_font_generate_mipmaps` (false),
+`gui/theme/lcd_subpixel_layout` (1 = HRGB), `internationalization/locale/include_text_server_data` (false).
+
+### 13.2 Data model: glyphs, graphemes, carets
+
+**Glyph** (`tsh:634-657`), the unit every layout/draw/hit-test function iterates over, in *visual* order:
+
+| Field | Meaning |
+|---|---|
+| `start`, `end` | source string range (UTF-32 offsets) of the grapheme cluster |
+| `count` | number of glyphs in the cluster; set only on the first glyph of a cluster (0 on the rest) |
+| `repeat` | draw N times in a row (kashida elongation); advance is per repeat |
+| `flags` | `GraphemeFlag` bits, on the first glyph only |
+| `x_off`, `y_off` | offset from pen position on the baseline |
+| `advance` | pen advance along the baseline (x horizontal, y vertical) |
+| `font_rid`, `font_size` | font actually used; `font_rid == RID()` means "no font" → hex box, `index` = codepoint |
+| `index` | glyph id; bits 24-26 = LCD layout, 27-28 = subpixel x shift (added at draw time, `adv:4283-4300`) |
+| `span_index` | which `add_string`/`add_object` span produced it |
+
+Equality compares `index, font_rid, font_size, start` (`ts:150-156`). Logical sort order: by `start`, then by
+`count` descending, virtual glyphs after real ones (`ts:158-184`).
+
+**GraphemeFlag** semantics (`tsh:143-158`): VALID (font had glyphs), RTL, VIRTUAL (inserted by breaking /
+justification / ellipsis; never a caret stop), SPACE, BREAK_HARD (mandatory), BREAK_SOFT (optional),
+TAB, ELONGATION (kashida), PUNCTUATION (not `_`), UNDERSCORE, CONNECTED (HarfBuzz unsafe-to-break),
+SAFE_TO_INSERT_TATWEEL, EMBEDDED_OBJECT, SOFT_HYPHEN.
+
+**CaretInfo** (`tsh:659-664`): `l_caret`/`t_caret` rects and their directions (leading/trailing);
+script-visible as dictionary `{leading_rect, leading_direction, trailing_rect, trailing_direction}` (`ts:1412-1423`).
+
+**Shaped-text buffer state** (adv `ShapedTextDataAdvanced`, `modules/text_server_adv/text_server_adv.h:480-580`):
+text (UTF-32 and a UTF-16 copy for ICU), spans (text or object, each with font list, size, OT features,
+language, meta), direction/orientation, `bidi_override` ranges, embedded objects (rect, inline_align, baseline),
+glyphs (visual) + lazily built `glyphs_logical`, ascent/descent/width/underline pos+thickness, extra spacing[4],
+trim/ellipsis data, and four lazily validated stages:
+
+| Stage flag | Built by | Invalidated by |
+|---|---|---|
+| `valid` | `shaped_text_shape` | any add/set that changes text, fonts, direction, orientation, bidi override, preserve flags, spacing (adv `invalidate`, `adv:4719`) |
+| `line_breaks_valid` | `shaped_text_update_breaks` | reshape |
+| `justification_ops_valid` | `shaped_text_update_justification_ops` | reshape |
+| `sort_valid` | `shaped_text_sort_logical` | break/justification passes (`adv:6603-6604`, `adv:6870-6871`) |
+
+Substrings (`shaped_text_substr`, `adv:5531-5565`) keep a `parent` RID and copy already-shaped glyphs for the
+range without reshaping (re-running BiDi per line with `ubidi_setLine`, `adv:5624-5630`); a substring of a
+substring re-targets the root parent (`adv:5537-5539`). `shaped_text_is_ready` is how `TextLine`/`TextParagraph`
+detect external invalidation (`scene/resources/text_line.cpp:117-121`).
+
+### 13.3 Font resources
+
+#### Font (abstract base)
 
 **Coverage reference — Godot `Font`** (declared `scene/resources/font.h:45` (`: Resource`); binds `scene/resources/font.cpp:51`; reference `doc/classes/Font.xml`). Abstract base class for fonts and font variations.
 
@@ -5646,6 +7339,40 @@ The behaviour prose for this section is still being written; the generated cover
 | `fallbacks` | Font[] | `[]` | 108 |
 
 Operations (Godot methods, 35): `draw_char(canvas_item, pos, char, font_size, modulate, oversampling) const`, `draw_char_outline(canvas_item, pos, char, font_size, size, modulate, oversampling) const`, `draw_multiline_string(canvas_item, pos, text, alignment, width, font_size, max_lines, modulate, brk_flags, justification_flags, direction, orientation, oversampling) const`, `draw_multiline_string_outline(canvas_item, pos, text, alignment, width, font_size, max_lines, size, modulate, brk_flags, justification_flags, direction, orientation, oversampling) const`, `draw_string(canvas_item, pos, text, alignment, width, font_size, modulate, justification_flags, direction, orientation, oversampling) const`, `draw_string_outline(canvas_item, pos, text, alignment, width, font_size, size, modulate, justification_flags, direction, orientation, oversampling) const`, `find_variation(variation_coordinates, face_index, strength, transform, spacing_top, spacing_bottom, spacing_space, spacing_glyph, baseline_offset, palette_index, custom_colors) const`, `get_ascent(font_size) const`, `get_char_size(char, font_size) const`, `get_descent(font_size) const`, `get_face_count() const`, `get_font_name() const`, `get_font_stretch() const`, `get_font_style() const`, `get_font_style_name() const`, `get_font_weight() const`, `get_height(font_size) const`, `get_multiline_string_size(text, alignment, width, font_size, max_lines, brk_flags, justification_flags, direction, orientation) const`, `get_opentype_features() const`, `get_ot_name_strings() const`, `get_palette_colors(index) const`, `get_palette_count() const`, `get_palette_name(index) const`, `get_rids() const`, `get_spacing(spacing) const`, `get_string_size(text, alignment, width, font_size, justification_flags, direction, orientation) const`, `get_supported_chars() const`, `get_supported_feature_list() const`, `get_supported_variation_list() const`, `get_underline_position(font_size) const`, `get_underline_thickness(font_size) const`, `has_char(char) const`, `is_language_supported(language) const`, `is_script_supported(script) const`, `set_cache_capacity(single_line, multi_line)`.
+
+Role: a *font stack*. Every concrete font contributes RIDs; `get_rids()` flattens self + fallbacks depth-first
+(`scene/resources/font.cpp:111-130`), recursion capped at `MAX_FALLBACK_DEPTH = 64` (`scene/resources/font.h:93`,
+error on exceed `font.cpp:112`). The ordered RID list is what is passed to the shaper as the span's font list.
+
+- `set_fallbacks(arr)`: rejects the whole array if any entry would create a cycle (`font.cpp:183-188`,
+  `_is_cyclic` at `font.cpp:142-157`); reconnects `changed` of each fallback to `_invalidate_rids`
+  (`font.cpp:189-201`). `_invalidate_rids` clears the RID list and both string caches and emits `changed`
+  (`font.cpp:132-140`). So any change in any font in the stack propagates up as `changed` (the event Controls
+  react to by re-shaping).
+- Metrics over the whole stack, by max: `get_height = max(ascent+descent) + spacing_top + spacing_bottom`
+  (`font.cpp:217-227`); `get_ascent = max(ascent) + spacing_top` (`font.cpp:229-238`); `get_descent = max + spacing_bottom`
+  (`font.cpp:240-249`); `get_underline_position = max + spacing_top` (quirk: adds TOP spacing, `font.cpp:251-260`);
+  `get_underline_thickness = max` (`font.cpp:262-271`). Name/style/weight/stretch/palettes/OT names/face count
+  query only the first RID (`_get_rid()`, `font.cpp:273-307`, `font.cpp:581-583`).
+- `get_char_size(c, size)`: first font in stack that has `c` → `(advance.x, get_height(size))`; `Size2()` if
+  none (`font.cpp:495-506`). `draw_char`/`draw_char_outline` draw that glyph at `pos` (pos is the **baseline**
+  origin, no ascent shift) and return advance.x, or 0 (`font.cpp:508-535`). `has_char` any in stack
+  (`font.cpp:537-547`); `get_supported_chars` union without duplicates (`font.cpp:549-563`).
+- `get_string_size` / `draw_string(_outline)`: single line through a cached `TextLine`
+  (`font.cpp:319-342`, `font.cpp:368-398`, `font.cpp:431-461`). Cache key `ShapedTextKey{text, font_size,
+  width, jst_flags, brk_flags, direction, orientation}` (`font.h:48-70`), but width and jst_flags only enter the
+  key when alignment is FILL (`font.cpp:320-321`). New buffers get `OVERRUN_TRIM_CHAR` (so `width > 0` clips by
+  character, no ellipsis). `draw_string` `pos` is the **baseline-left**: it subtracts the line ascent
+  (`font.cpp:385-390`). `width = -1` means unbounded; alignment only applies when width > 0.
+- `get_multiline_string_size` / `draw_multiline_string(_outline)`: through a cached `TextParagraph` keyed by the
+  full key (`font.cpp:344-366`, `font.cpp:400-429`); `pos` is baseline of the first line (`font.cpp:418-422`);
+  `max_lines` = `max_lines_visible` (-1 = all). Default break flags `MANDATORY|WORD_BOUND`, default justification
+  `KASHIDA|WORD_BOUND` (`font.h:145-150`). `DEFAULT_FONT_SIZE = 16` (`font.h:120`).
+- `set_cache_capacity(single, multi)`; defaults 64 / 16 entries (`font.cpp:314-317`, `font.cpp:586-587`).
+  Incidental (performance); luna needs *some* cache because Controls call these every frame.
+- `find_variation(...)` returns RID() on the base class (`font.h:128`).
+
+#### FontFile
 
 **Coverage reference — Godot `FontFile`** (declared `scene/resources/font.h:188` (`: Font`); binds `scene/resources/font.cpp:917`; reference `doc/classes/FontFile.xml`). Holds font source data and prerendered glyph cache, imported from a dynamic or a bitmap font.
 
@@ -5676,6 +7403,45 @@ Operations (Godot methods, 35): `draw_char(canvas_item, pos, char, font_size, mo
 
 Operations (Godot methods, 67): `clear_cache()`, `clear_glyphs(cache_index, size)`, `clear_kerning_map(cache_index, size)`, `clear_size_cache(cache_index)`, `clear_textures(cache_index, size)`, `get_cache_ascent(cache_index, size) const`, `get_cache_count() const`, `get_cache_descent(cache_index, size) const`, `get_cache_scale(cache_index, size) const`, `get_cache_underline_position(cache_index, size) const`, `get_cache_underline_thickness(cache_index, size) const`, `get_char_from_glyph_index(size, glyph_index) const`, `get_embolden(cache_index) const`, `get_extra_baseline_offset(cache_index) const`, `get_extra_spacing(cache_index, spacing) const`, `get_face_index(cache_index) const`, `get_glyph_advance(cache_index, size, glyph) const`, `get_glyph_index(size, char, variation_selector) const`, `get_glyph_list(cache_index, size) const`, `get_glyph_offset(cache_index, size, glyph) const`, `get_glyph_size(cache_index, size, glyph) const`, `get_glyph_texture_idx(cache_index, size, glyph) const`, `get_glyph_uv_rect(cache_index, size, glyph) const`, `get_kerning(cache_index, size, glyph_pair) const`, `get_kerning_list(cache_index, size) const`, `get_language_support_override(language) const`, `get_language_support_overrides() const`, `get_script_support_override(script) const`, `get_script_support_overrides() const`, `get_size_cache_list(cache_index) const`, `get_texture_count(cache_index, size) const`, `get_texture_image(cache_index, size, texture_index) const`, `get_texture_offsets(cache_index, size, texture_index) const`, `get_transform(cache_index) const`, `get_variation_coordinates(cache_index) const`, `load_bitmap_font(path)`, `load_dynamic_font(path)`, `remove_cache(cache_index)`, `remove_glyph(cache_index, size, glyph)`, `remove_kerning(cache_index, size, glyph_pair)`, `remove_language_support_override(language)`, `remove_script_support_override(script)`, `remove_size_cache(cache_index, size)`, `remove_texture(cache_index, size, texture_index)`, `render_glyph(cache_index, size, index)`, `render_range(cache_index, size, start, end)`, `set_cache_ascent(cache_index, size, ascent)`, `set_cache_descent(cache_index, size, descent)`, `set_cache_scale(cache_index, size, scale)`, `set_cache_underline_position(cache_index, size, underline_position)`, `set_cache_underline_thickness(cache_index, size, underline_thickness)`, `set_embolden(cache_index, strength)`, `set_extra_baseline_offset(cache_index, baseline_offset)`, `set_extra_spacing(cache_index, spacing, value)`, `set_face_index(cache_index, face_index)`, `set_glyph_advance(cache_index, size, glyph, advance)`, `set_glyph_offset(cache_index, size, glyph, offset)`, `set_glyph_size(cache_index, size, glyph, gl_size)`, `set_glyph_texture_idx(cache_index, size, glyph, texture_idx)`, `set_glyph_uv_rect(cache_index, size, glyph, uv_rect)`, `set_kerning(cache_index, size, glyph_pair, kerning)`, `set_language_support_override(language, supported)`, `set_script_support_override(script, supported)`, `set_texture_image(cache_index, size, texture_index, image)`, `set_texture_offsets(cache_index, size, texture_index, offset)`, `set_transform(cache_index, transform)`, `set_variation_coordinates(cache_index, variation_coordinates)`.
 
+Role: owns font bytes (or bitmap glyph tables) and a vector of TextServer font RIDs, one per *variation cache
+index* (`font.h:221-222`). Cache index 0 is the default face (`_get_rid` → `_ensure_rid(0)`, `font.cpp:2467-2470`).
+
+- `_ensure_rid(i, linked_from)` (`font.cpp:606-640`) creates the RID and pushes every FontFile property into it.
+  If `linked_from` is given it creates a *linked variation* (shares glyph caches, differs only in spacing/baseline,
+  adv `FontAdvancedLinkedVariation`, `text_server_adv.h:283-287`).
+- `find_variation(coords, face, embolden, transform, spacing×4, baseline_offset, palette, custom_colors)`
+  (`font.cpp:2385-2465`): scans caches; *match* = same face, embolden, transform, palette, custom colors and
+  every supported axis value equal after clamping to the axis range (coords may be keyed by tag int or by
+  `custom_xxxx`/name); *match_linked* additionally needs equal spacing + baseline. Full match → reuse; match
+  only → new linked cache; else new full cache. Pattern luna should keep: variations share rasterised glyphs
+  whenever only spacing differs.
+- Every rendering setter (antialiasing, mipmaps, msdf, msdf_pixel_range, msdf_size, fixed_size,
+  fixed_size_scale_mode, force_autohinter, modulate_color_glyphs, allow_system_fallback, hinting,
+  subpixel_positioning, keep_rounding_remainders, oversampling) applies the value to all existing caches and
+  emits `changed` only when the value changed (pattern `font.cpp:2160-2169`).
+- `load_dynamic_font(path)`: `reset_state()` then reads bytes; **returns OK even for a missing/empty file**
+  (data stays empty) (`font.cpp:2094-2101`; asserted by `tests/scene/test_fontfile.cpp:95-101`). Format
+  detection (TTF/OTF/TTC/WOFF/WOFF2) is FreeType's job.
+- `reset_state()` resets to values that differ from the property defaults: `subpixel_positioning = DISABLED`,
+  `msdf_pixel_range = 14`, `msdf_size = 128` (`font.cpp:1452-1456`) vs declared defaults Auto/16/48
+  (`font.h:201-209`). Quirk luna must decide on; script-visible defaults are the header ones.
+- `load_bitmap_font(path)` (`font.cpp:1478-2092`): BMFont text and binary (`BMF` v3 only, `font.cpp:1512-1514`);
+  sets AA none, hinting none (`font.cpp:1485-1493`); packed / channel layouts converted into LA8/RGBA8 pages,
+  outline pages stored under size `Vector2i(base, 1)` (`font.cpp:1630-1661`, converters `font.cpp:642-915`);
+  OEM code pages mapped via `_oem_to_unicode` tables (`font.cpp:1465-1476`); bold flag → weight 700
+  (`font.cpp:2083-2087`); ascent/descent stored at `(0, base_size)` (`font.cpp:2088-2089`). Image fonts
+  (`editor/import/resource_importer_imagefont.cpp`) are an editor importer producing the same bitmap tables.
+- Glyph cache API (`get/set_glyph_*`, `*_texture_*`, `*_kerning*`, `render_range/glyph`) addresses
+  `(cache_index, Vector2i(size, outline_size))` and is persisted as `cache/<i>/<size>/<outline>/...` properties
+  (`font.cpp:1377-1435`). Size key semantics in adv: `_get_size` = `(size*64, 0)` 26.6 fixed point, MSDF uses
+  `(msdf_size*64, 0)`, fixed-size fonts use `(fixed_size*64, ...)` (`text_server_adv.h:389-406`). Ascent/advance
+  /kerning are per `size` (outline 0 only); offsets/uv/texture per `(size, outline)`.
+- Language/script support overrides: map `lang → bool`, `"*"` wildcard; with no override language support is
+  **always true** (`adv:4525-4538`); script support defaults to "script tag present in GSUB/GPOS script list or
+  implied by OS/2 unicode-range bits" (`adv:4576-4598`, `adv:1760-1790`).
+
+#### FontVariation
+
 **Coverage reference — Godot `FontVariation`** (declared `scene/resources/font.h:417` (`: Font`); binds `scene/resources/font.cpp:2907`; reference `doc/classes/FontVariation.xml`). A variation of a font with additional settings.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `font.cpp` |
@@ -5695,6 +7461,25 @@ Operations (Godot methods, 67): `clear_cache()`, `clear_glyphs(cache_index, size
 | `variation_transform` | Transform2D | `Transform2D(1, 0, 0, 1, 0, 0)` | 2942 |
 
 Operations (Godot methods, 1): `set_spacing(spacing, value)`.
+
+Role: a parameter overlay over `base_font`: variable axes (`variation_opentype`), face index, embolden
+(-2..2), 2D transform (slant/condense), OT features, extra spacing, baseline offset (-2..2, fraction of height),
+palette (`font.cpp:2936-2958`). Its RID is `base->find_variation(...)` with its parameters
+(`font.cpp:3223-3229`).
+- If `base_font` is null it resolves the theme default: project/default theme contexts' `font` item for its
+  type, else fallback theme font, skipping cyclic candidates (`font.cpp:3060-3112`); connects to that font's
+  `changed`. Incidental (ThemeDB lookup), but the observable rule "an unset base means the current default UI
+  font" is required.
+- RID list: if the variation has no own fallbacks, it uses its RID + the *base font's* fallbacks
+  (`font.cpp:2997-3016`); otherwise its own.
+- Every setter compares (dictionaries with `recursive_equal`) and calls `_invalidate_rids` → `changed`
+  (`font.cpp:3114-3213`). `set_spacing` errors on index ≥ 4 (`font.cpp:3169-3175`).
+- Baseline offset is applied in shaping as `y_off += baseline_offset * (ascent + descent)` (`adv:7346-7355`).
+- Spacing: SPACING_GLYPH added to every glyph advance, SPACING_SPACE to whitespace instead, both skipped for
+  zero-width glyphs and for the last non-zero-width glyph of the string (`adv:7358-7365`); TOP/BOTTOM enlarge
+  ascent/descent (`adv:7437-7438`).
+
+#### SystemFont
 
 **Coverage reference — Godot `SystemFont`** (declared `scene/resources/font.h:490` (`: Font`); binds `scene/resources/font.cpp:3244`; reference `doc/classes/SystemFont.xml`). A font loaded from a system font. Falls back to a default theme font if not implemented on the host OS.
 
@@ -5718,6 +7503,232 @@ Operations (Godot methods, 1): `set_spacing(spacing, value)`.
 | `oversampling` | float | `0.0` | 3308 |
 | `subpixel_positioning` | TextServer.SubpixelPositioning | `1` | 3303 |
 
+Role: resolves `font_names` against the OS. `_update_base_font` (`font.cpp:3332-3427`) runs on every change of
+names/italic/weight/stretch: for each non-empty name, `OS::get_system_font_path(name, weight, stretch, italic)`;
+first path that loads wins. For collections, every face is scored: +80 name match (case-insensitive),
+`+20 - |w-weight|/50`, `+20 - |s-stretch|/10`, +30 italic match; best-score faces kept in `face_indices`
+(`font.cpp:3358-3383`). If best ≠ 150 and the font is variable, `wght`/`wdth`/`ital` axes are set to the request
+(`font.cpp:3386-3398`). Rendering properties are copied to the inner FontFile (`font.cpp:3400-3413`).
+- `font_weight` clamps to 100..999, `font_stretch` to 50..200 (`font.cpp:3716-3732`).
+- If nothing resolves, falls back to the theme default font exactly like FontVariation (`font.cpp:3463-3510`).
+- `get_face_count()` = number of matched faces (`font.cpp:3792-3794`); `find_variation` clamps face index into
+  them (`font.cpp:3746-3768`).
+- Rust: `fontdb` (fontconfig/CoreText/DirectWrite-like query) reproduces `get_system_font_path`.
+
+### 13.4 Shaping pipeline (adv)
+
+`shaped_text_shape` (`adv:7459-7674`):
+1. Paragraph direction: LTR/RTL forced; AUTO/INHERITED → ICU `ubidi_getBaseDirection` (first strong char);
+   if neutral, RTL-ness of the first span's language (or tool locale) (`adv:7491-7516`).
+2. BiDi ranges: `bidi_override` (from `parse_structured_text`) or one range with INHERITED (`adv:7518-7523`);
+   each range gets its own `UBiDi` paragraph with LTR/RTL/base/auto level (`adv:7527-7563`). Runs are visited in
+   visual order (`ubidi_getVisualRun`, `adv:7582-7590`).
+3. Script itemization (`modules/text_server_adv/script_iterator.cpp`), iterated reversed inside RTL runs
+   (`adv:7612-7614`), then spans (also reversed for RTL, `adv:7623-7625`).
+4. Embedded object spans become one glyph with `EMBEDDED_OBJECT` flag and object width as advance
+   (`adv:7631-7651`).
+5. Language for a text run: span language unless it does not support the script → project locale → OS locale;
+   `"force"` in the language string disables this (`adv:7654-7662`).
+6. `FontPriorityList` (`text_server_adv.h:692-768`) orders the span's fonts lazily: the first font always
+   first; then fonts with priority 0 (script AND language supported, or colour font when the run is emoji
+   script Zsye), then 1 (script only), then 2 (others).
+7. `_shape_run` (`adv:7072-7458`): HarfBuzz shape with BOT/EOT flags, `PRESERVE_DEFAULT_IGNORABLES` iff
+   `preserve_control`, OT features = font overrides then span features (`adv:7202-7226`). Clusters whose glyphs
+   are all valid are emitted; contiguous invalid sub-ranges are re-shaped with the next font
+   (`adv:7396-7432`). When the list is exhausted and the OS supports system fonts and the *first* font allows
+   it, `_find_sys_font_for_text` (`adv:6011-6195`) asks `OS::get_system_font_path_for_text` (emoji → "Apple Color
+   Emoji"/"Segoe UI Emoji"/"Noto Color Emoji") and scores faces like SystemFont (max 70). If no font at all:
+   per-character lookup in all fonts + previous font, else a **hex code box** glyph (`font_rid = RID()`,
+   `index = codepoint`, advance from `get_hex_code_box_size`, ascent 0.85·h, descent 0.15·h) (`adv:7100-7175`).
+   Zero-width chars (U+200B..200D, 2060, FEFF; only 200B/FEFF when preserving control) get index 0, advance 0
+   (`adv:7168-7172`, `adv:7310-7314`). Emoji script with a non-colour font skips to the next font
+   (`adv:7187-7191`).
+8. Positions: HarfBuzz 26.6 units / (64/scale). Subpixel positioning is on when scale ≠ 1, mode is 1/2 or 1/4, or
+   AUTO and size ≤ 20 (`adv:7196`). Without subpixel, advances are rounded and the rounding remainder carried to
+   the next glyph if `keep_rounding_remainders`, reset at blanks/tabs/linebreaks (`adv:7315-7344`).
+9. `_realign` positions embedded objects by `InlineAlignment` text/image masks and grows ascent/descent
+   (`adv:5456-5529`).
+
+Size-related metrics come from FreeType size metrics; FontFile oracle values (Noto Sans Hebrew woff2): size 10 →
+height 14, ascent 11, descent 3, underline pos 1.25, thickness 0.5; size 100 → 137 / 107 / 30 / 12.5 / 5
+(`tests/scene/test_fontfile.cpp:76-85`).
+
+**Fallback server** shapes one glyph per character via cmap, no BiDi, no ligatures; per-character font fallback
+through the font list (see `fb:4880`).
+
+### 13.5 Break analysis and line breaking
+
+`shaped_text_update_breaks` (adv `adv:6520-6702`): for each run of spans with the same language, an ICU line
+break iterator (cloned from a per-locale blueprint, `adv:7044-7070`) marks positions hard (rule status
+LINE_HARD) or soft. Without ICU data: break after every whitespace (soft) and linebreak (hard; CR of CRLF skipped)
+(`adv:6567-6581`). Then each grapheme gets flags: TAB (U+0009/000B), SOFT_HYPHEN, SPACE (`is_whitespace`,
+`core/string/char_utils.h:135-137`), PUNCTUATION (`u_ispunct` except `_`, or membership in `custom_punctuation`),
+UNDERSCORE; at a break position BREAK_HARD if the char is a linebreak, BREAK_SOFT if whitespace/SHY, otherwise a
+**virtual zero-width glyph** `BREAK_SOFT|VIRTUAL|SPACE` is inserted after (before for RTL) the grapheme, unless at
+text end, next to an existing space, or adjacent to an object (`adv:6627-6685`). This is how Thai/CJK get break
+opportunities without spaces. fb has no ICU: flags straight from characters (`fb:4381-4443`), non-breaking spaces
+(A0, 202F, 2060, 2007) are SPACE but not BREAK_SOFT (`fb:4411-4415`).
+
+`shaped_text_get_line_breaks(width, start, flags)` (`ts:1034-1219`) returns flat `[start0, end0, start1, end1, …]`
+over **logical** glyphs (`shaped_text_sort_logical`). Algorithm: accumulate advances; remember `last_safe_break`
+at BREAK_SOFT graphemes (WORD_BOUND; SHY counts only if its hyphen glyph would still fit), or at every grapheme
+(GRAPHEME_BOUND), or at the current grapheme while no word has been seen on this line (ADAPTIVE under
+WORD_BOUND); when width would overflow and a safe break exists, emit the line; BREAK_HARD always emits when
+MANDATORY. TRIM_START/END_EDGE_SPACES move line starts/ends past spaces/breaks (never past a SHY).
+TRIM_INDENT: leading spaces/tabs of the paragraph (capped 0.6·width) are subtracted from the width of the
+following lines. Empty text → `[0, 0]`. Deprecated `BREAK_TRIM_EDGE_SPACES` = both trims (`ts:1047-1051`).
+`shaped_text_get_line_breaks_adv(widths[], start, once, flags)` (`ts:840-1032`) cycles through per-line widths
+(`once` stops after the last width / first hard break) – note GRAPHEME_BOUND there is only used while
+`word_count == 0`, unlike the non-adv variant (`ts:976-978` vs `ts:1205-1207`).
+
+`shaped_text_get_word_breaks(grapheme_flags = SPACE|PUNCTUATION, skip = VIRTUAL)` (`ts:1221-1252`): ranges between
+graphemes having any of the flags. `string_get_word_breaks(str, lang, chars_per_line)` (adv `adv:8051-8177`,
+fb `fb:5264`): ICU WORD boundaries ∪ whitespace ∪ punctuation; with `chars_per_line > 0` returns fixed-width
+wrapped line ranges instead. `string_get_character_breaks` = grapheme cluster ends (ICU CHARACTER; base class and
+fb: every code point, `ts:1739-1748`, `fb:5232-5250`).
+
+### 13.6 Justification, tab stops, overrun
+
+`shaped_text_update_justification_ops` (`adv:6812-6963`): ICU WORD iterator marks word ends; kashida candidates per
+word by priority (tatweel > seen/sad > teh marbuta/dal/heh-final > alef/lam/tah/kaf/gaf-final > beh+reh/yeh > waw/
+ain/qaf/feh-final > reh, `adv:6740-6810`); a virtual tatweel glyph (`ELONGATION|VIRTUAL`, `repeat = 0`) is inserted
+where HarfBuzz says it is safe; inside words without spaces at word boundaries a virtual `SPACE` glyph is inserted
+(for non-space scripts) (`adv:6915-6956`). Existing U+0640 graphemes get `ELONGATION`.
+
+`shaped_text_fit_to_width(width, flags)` (`adv:5798-5953`): range = all glyphs, or after the last tab
+(AFTER_LAST_TAB), or up to the trim position (CONSTRAIN_ELLIPSIS, uses trimmed width; returns ceil(width) if not
+trimmed). TRIM_EDGE_SPACES zeroes leading/trailing space advances. KASHIDA: `(width - current)/elongation_count`
+distributed as `repeat` counts (clamped 0..255) once per elongation sequence. WORD_BOUND: delta per non-punctuation
+non-SHY space; real spaces never shrink below `0.1·font_size`, virtual ones to 0. Sets
+`fit_width_minimum_reached` when `floor(width) < floor(result)` (used by OVERRUN_JUSTIFICATION_AWARE). Returns
+`ceil(new_width)`; buffer width updated unless CONSTRAIN_ELLIPSIS. Quirk: the remainder-distribution variable is
+always 0 (`adv:5929-5930`), so no ±1 px dithering happens. fb: same word-bound logic, no kashida (`fb:4216`,
+`fb:4445-4459`).
+
+`shaped_text_tab_align(stops)` (`adv:5955-6009`): any stop ≤ 0 aborts; walking glyphs in paragraph order, each TAB
+advance becomes `next_stop - pen` where the pen resets to 0 after every tab and stops cycle (index persists).
+
+`shaped_text_overrun_trim_to_width(width, flags)` (`adv:6197-6416`): no-op unless TRIM set, width > 0 and text
+wider (or ENFORCE). Ellipsis glyph = custom ellipsis char from last glyph's font, else other span fonts, else
+system font, else 3×'.' (`adv:6247-6292`); its width + glyph spacing (+ a space if TRIM_WORD_ONLY). Walks from the
+logical end; ellipsis only allowed after ≥ 6 characters (`ell_min_characters`) unless ENFORCE/SHORT_STRING;
+TRIM_WORD_ONLY cuts only at BREAK_SOFT. Results: `trim_pos` (glyph index where drawing stops), `ellipsis_pos`,
+ellipsis glyph buffer (VIRTUAL; repeat 3 for dots). `OverrunBehavior → TextOverrunFlag` mapping
+(`ts:2412-2446`):
+
+| Behaviour | Flags |
+|---|---|
+| NO_TRIMMING | none |
+| TRIM_CHAR | TRIM |
+| TRIM_WORD | TRIM, TRIM_WORD_ONLY |
+| TRIM_ELLIPSIS | TRIM, ADD_ELLIPSIS |
+| TRIM_WORD_ELLIPSIS | TRIM, TRIM_WORD_ONLY, ADD_ELLIPSIS |
+| TRIM_ELLIPSIS_FORCE | TRIM, ADD_ELLIPSIS, SHORT_STRING_ELLIPSIS |
+| TRIM_WORD_ELLIPSIS_FORCE | TRIM, TRIM_WORD_ONLY, ADD_ELLIPSIS, SHORT_STRING_ELLIPSIS |
+
+ENFORCE_ELLIPSIS is added by TextParagraph when lines are hidden by `max_lines_visible`; JUSTIFICATION_AWARE when
+FILL alignment is active.
+
+### 13.7 Carets, selection, hit testing (base-class algorithms, `ts`)
+
+All operate on one shaped line in visual order, x measured from the line origin.
+- `shaped_text_get_carets(pos)` (`ts:1254-1410`): for each non-virtual grapheme: caret *before* it (`pos == start`)
+  → trailing caret; *after* (`pos == end`) → leading caret; *inside* a ligature → both, interpolated by
+  `advance / char_count`. Rect height = (ascent+descent)/2, full height at text start/end; leading caret at
+  lower half, trailing at upper half (split caret for BiDi boundaries). Width is ±1 char-advance with sign giving
+  direction (RTL negative). Inline objects (start==end) shift the leading caret (`ts:1355`).
+- `shaped_text_get_selection(start, end)` (`ts:1467-1539`): list of `Vector2(x0, x1)` ranges; adjacent ranges
+  merged (`_push_range`, `ts:1459-1465`); partial ligatures interpolated; empty if start == end.
+- `shaped_text_hit_test_position(x)` (`ts:1559-1651`): x ≤ 0 → leftmost caret (start or end for RTL);
+  x ≥ width → rightmost; virtual grapheme → its start/end; ligature → per sub-character halves; otherwise left/right
+  half of the grapheme decides; `-1` if nothing matched. `hit_test_grapheme(x)` returns glyph index or -1
+  (`ts:1541-1557`).
+- `get_grapheme_bounds(pos)` → `(x0, x1)` of the grapheme containing pos, `Vector2()` if none (`ts:1653-1672`);
+  `next/prev_grapheme_pos` (`ts:1674-1695`); `next/prev/closest_character_pos` via character breaks
+  (`ts:1697-1737`).
+- `shaped_text_get_dominant_direction_in_range` majority of grapheme RTL flags, AUTO on tie (`ts:1425-1457`).
+
+### 13.8 Drawing path
+
+`shaped_text_draw(rid, canvas, pos, clip_l, clip_r, color, oversampling)` (`ts:1750-1845`): `pos` is the baseline
+origin. RTL buffers draw the ellipsis first (reversed) then glyphs from `trim_pos`; LTR draws glyphs up to
+`trim_pos` then the ellipsis. Clip: stop when `pen + advance > clip_r` (clip_r > 0); skip glyphs whose pen
+`< clip_l`. Glyphs with no font draw `draw_hex_code_box` if preserve_control or preserve_invalid (and not virtual /
+object). Quirk: fill uses `get_direction()==RTL`, outline uses `get_inferred_direction()` (`ts:1754` vs `ts:1850`),
+and outline never draws hex boxes.
+
+Hex box (`ts:747-823`): `w` = 1/2/3 digit pairs for ≤FF/≤FFFF/more; scale `sz = max(1, round(size/15))`; box size
+`(4 + 3w + (w-1), 15)·sz` (measured +1 wide); placed at `pos.y - 0.85·h`; a 1-sz frame and 7-segment hex digits
+drawn as filled rects (`ts:755-779`). Must be reproduced pixel-exactly by a self-rendered UI.
+
+`font_draw_glyph` (adv `adv:4243-4384`), the per-glyph render:
+- Oversampling: explicit arg > font `oversampling` override > *current canvas item oversampling* > 1
+  (`adv:4253-4265`); quantised to 1/64, clamped 0.1..100 (`adv:4269-4272`); ignored for MSDF and fixed-size fonts.
+  The current oversampling is a static set around each CanvasItem draw: viewport oversampling (= max stretch scale
+  when `use_font_oversampling`, `scene/main/viewport.cpp:1138-1149`) or per-item override
+  (`scene/main/canvas_item.cpp:155-176`). Oversampling *levels* are refcounted; when a level's refcount reaches 0
+  all size caches created for it are freed (`adv:2171-2202`). luna equivalent: rasterise at
+  `font_size × effective_scale` and draw at logical size.
+- Glyph key = `(size·64·oversampling, outline)` and `index | lcd_layout<<24 | subpixel_shift<<27` (`adv:4283-4300`).
+  Subpixel: 1/4 px when mode ONE_QUARTER or AUTO and size ≤ 16; 1/2 px when ONE_HALF or AUTO and size ≤ 20
+  (`tsh:166-174`); outline translated by shift·16 or ·32 (26.6) before rasterisation (`adv:1349-1355`).
+- Rasterisation (`_ensure_glyph`, `adv:1279-1542`): FreeType load flags by hinting (NONE→NO_HINTING, LIGHT→TARGET_LIGHT,
+  NORMAL→TARGET_NORMAL; FORCE_AUTOHINT; NO_BITMAP when embedded bitmaps disabled; COLOR) (`adv:1314-1334`);
+  embolden `strength = embolden·size/16` (26.6) (`adv:1358-1360`); transform as FT matrix (`adv:1363-1365`); AA
+  none→MONO, gray→NORMAL, LCD→LCD/LCD_V by layout (`adv:1368-1398`); MSDF via msdfgen with `msdf_pixel_range`
+  (`adv:1409-1411`); COLRv1/colour glyphs via HarfBuzz raster paint with palette and custom colours
+  (`adv:1418-1460`); SVG-in-OT via ThorVG hooks (`adv:1591`, `modules/text_server_adv/thorvg_svg_in_ot.cpp`).
+- Atlas: shelf-packed textures per size; new page `next_pow2(max(size·64·0.125, 256))` capped 1024 (2048 MSDF),
+  grown for oversize glyphs; formats LA8 (gray), RGBA8 (colour/MSDF/LCD) (`adv:824-902`). Pages re-uploaded
+  lazily when dirty; mipmaps on request; SVG glyph pages get `fix_alpha_edges` (`adv:4313-4330`).
+- Emit: MSDF → `draw_msdf_rect_region(rect·size/msdf_size, pixel_range, scale)` (`adv:4331-4335`); LCD →
+  `draw_lcd_rect_region`; else `draw_rect_region` with rect/oversampling, position floored when scale == 1
+  (`adv:4336-4377`). Fixed-size fonts scale glyph quads by `size/fixed_size` (ENABLED) or its rounded value
+  (INTEGER_ONLY) (`adv:4351-4362`). Colour glyphs ignore the modulate RGB unless `modulate_color_glyphs`
+  (`adv:4307-4311`).
+
+Rust: swash or a FreeType-free rasteriser (skrifa outlines + `zeno`/`tiny-skia`) gives hinting-less output; FreeType
+light-hinting parity needs `freetype-rs` or accepting visual (not pixel) parity. Requirement is the *behaviour*
+(sizes, positions, subpixel, AA modes); exact antialiasing bytes are incidental.
+
+### 13.9 TextLine and TextParagraph
+
+#### TextLine
+
+**Coverage reference — Godot `TextLine`** (declared `scene/resources/text_line.h:38` (`: RefCounted`); binds `scene/resources/text_line.cpp:36`; reference `doc/classes/TextLine.xml`). Holds a line of text.
+
+| Configurable aspect (Godot property) | Type | Default | Bound at `text_line.cpp` |
+|---|---|---|---|
+| `alignment` | HorizontalAlignment | `0` | 80 |
+| `direction` | TextServer.Direction | `0` | 44 |
+| `ellipsis_char` | String | `"…"` | 96 |
+| `flags` | TextServer.JustificationFlag (flags) | `3` | 87 |
+| `orientation` | TextServer.Orientation | `0` | 53 |
+| `preserve_control` | bool | `false` | 63 |
+| `preserve_invalid` | bool | `true` | 58 |
+| `text_overrun_behavior` | TextServer.OverrunBehavior | `3` | 92 |
+| `width` | float | `-1.0` | 75 |
+
+Operations (Godot methods, 21): `add_object(key, size, inline_align, length, baseline)`, `add_string(text, font, font_size, language, meta)`, `clear()`, `draw(canvas, pos, color, oversampling) const`, `draw_outline(canvas, pos, outline_size, color, oversampling) const`, `duplicate() const`, `get_inferred_direction() const`, `get_line_ascent() const`, `get_line_descent() const`, `get_line_underline_position() const`, `get_line_underline_thickness() const`, `get_line_width() const`, `get_object_rect(key) const`, `get_objects() const`, `get_rid() const`, `get_size() const`, `has_object(key) const`, `hit_test(coords) const`, `resize_object(key, size, inline_align, baseline)`, `set_bidi_override(override)`, `tab_align(tab_stops)`.
+
+Role: one shaped line + layout state (`scene/resources/text_line.h:38-50`): `width` (-1), justification `flags`
+(KASHIDA|WORD_BOUND), `alignment`, `ellipsis_char` ("…"), overrun **TRIM_ELLIPSIS** by default, tab stops.
+- Lazy `_shape()` (`text_line.cpp:117-146`) runs when dirty or the buffer was invalidated externally: tab align,
+  then if overrun ≠ NO_TRIMMING: (FILL → fit_to_width + JUSTIFICATION_AWARE) + set ellipsis char (first char, or
+  U+2026 if empty) + overrun trim; else FILL → fit_to_width.
+- Dirtying rules: `set_width` dirties only if FILL or overrun active (`text_line.cpp:350-358`);
+  `set_horizontal_alignment` dirties only when switching to/from FILL (`text_line.cpp:291-300`);
+  `set_ellipsis_char` keeps only the first character with a warning (`text_line.cpp:333-344`); add/clear/
+  direction/orientation/bidi/preserve setters always dirty.
+- `draw(canvas, pos, color, oversampling)` (`text_line.cpp:394-439`): `pos` is the top-left; alignment offset
+  only when width > 0: CENTER `floor((width-len)/2)` if it fits else right-aligned for RTL; RIGHT `width-len`;
+  then baseline `+ascent`; clips to `[0, width]`.
+- `get_size()` = shaped size; `get_object_rect(key)` applies the same alignment + ascent offset
+  (`text_line.cpp:246-289`). `hit_test(x)` ignores alignment (`text_line.cpp:488-492`).
+- `duplicate()` copies the RID via `shaped_text_duplicate` and settings (`text_line.cpp:156-172`).
+
+#### TextParagraph
+
 **Coverage reference — Godot `TextParagraph`** (declared `scene/resources/text_paragraph.h:40` (`: RefCounted`); binds `scene/resources/text_paragraph.cpp:36`; reference `doc/classes/TextParagraph.xml`). Holds a paragraph of text.
 
 | Configurable aspect (Godot property) | Type | Default | Bound at `text_paragraph.cpp` |
@@ -5738,52 +7749,103 @@ Operations (Godot methods, 1): `set_spacing(spacing, value)`.
 
 Operations (Godot methods, 36): `add_object(key, size, inline_align, length, baseline)`, `add_string(text, font, font_size, language, meta)`, `clear()`, `clear_dropcap()`, `draw(canvas, pos, color, dc_color, oversampling) const`, `draw_dropcap(canvas, pos, color, oversampling) const`, `draw_dropcap_outline(canvas, pos, outline_size, color, oversampling) const`, `draw_line(canvas, pos, line, color, oversampling) const`, `draw_line_outline(canvas, pos, line, outline_size, color, oversampling) const`, `draw_outline(canvas, pos, outline_size, color, dc_color, oversampling) const`, `duplicate() const`, `get_dropcap_lines() const`, `get_dropcap_rid() const`, `get_dropcap_size() const`, `get_inferred_direction() const`, `get_line_ascent(line) const`, `get_line_count() const`, `get_line_descent(line) const`, `get_line_object_rect(line, key) const`, `get_line_objects(line) const`, `get_line_range(line) const`, `get_line_rid(line) const`, `get_line_size(line) const`, `get_line_underline_position(line) const`, `get_line_underline_thickness(line) const`, `get_line_width(line) const`, `get_non_wrapped_size() const`, `get_range() const`, `get_rid() const`, `get_size() const`, `has_object(key) const`, `hit_test(coords) const`, `resize_object(key, size, inline_align, baseline)`, `set_bidi_override(override)`, `set_dropcap(text, font, font_size, dropcap_margins, language)`, `tab_align(tab_stops)`.
 
-**Coverage reference — Godot `TextLine`** (declared `scene/resources/text_line.h:38` (`: RefCounted`); binds `scene/resources/text_line.cpp:36`; reference `doc/classes/TextLine.xml`). Holds a line of text.
+Role: multi-line layout with optional drop cap; thread-safe (`_THREAD_SAFE_CLASS_`,
+`scene/resources/text_paragraph.h:42`). Defaults: break flags MANDATORY|WORD_BOUND; justification
+WORD_BOUND|KASHIDA|SKIP_LAST_LINE|DO_NOT_SKIP_SINGLE_LINE (= 163); overrun NO_TRIMMING (`text_paragraph.h:58-61`).
 
-| Configurable aspect (Godot property) | Type | Default | Bound at `text_line.cpp` |
-|---|---|---|---|
-| `alignment` | HorizontalAlignment | `0` | 80 |
-| `direction` | TextServer.Direction | `0` | 44 |
-| `ellipsis_char` | String | `"…"` | 96 |
-| `flags` | TextServer.JustificationFlag (flags) | `3` | 87 |
-| `orientation` | TextServer.Orientation | `0` | 53 |
-| `preserve_control` | bool | `false` | 63 |
-| `preserve_invalid` | bool | `true` | 58 |
-| `text_overrun_behavior` | TextServer.OverrunBehavior | `3` | 92 |
-| `width` | float | `-1.0` | 75 |
+`_shape_lines()` (`text_paragraph.cpp:157-300`), re-run when dirty or any buffer was invalidated:
+1. Free line RIDs, tab-align the full buffer.
+2. Drop cap: `h_offset = dropcap.width + margins.size.x + margins.position.x`, `v_offset` likewise vertical.
+   While the dropcap is taller than the accumulated lines, break with `width - h_offset` (`dropcap_lines` counts
+   them).
+3. Remaining text broken at `width` from `start`; each line = `shaped_text_substr` + tab align.
+4. Autowrap (WORD_BOUND or GRAPHEME_BOUND): `visible = max_lines_visible ≥ 0 ? min(max, n) : n`; if lines are
+   hidden add ENFORCE_ELLIPSIS. FILL: justify lines `< jst_to_line` where `jst_to_line` = all if single line and
+   DO_NOT_SKIP_SINGLE_LINE, else `visible-1` with SKIP_LAST_LINE, or last line with visible chars with
+   SKIP_LAST_LINE_WITH_VISIBLE_CHARS; the last visible line is overrun-trimmed. Non-FILL: only the last visible
+   line is trimmed, and only when lines are hidden.
+5. No autowrap: every line is (justified + trimmed + re-justified with CONSTRAIN_ELLIPSIS when FILL) or trimmed.
+- `get_size()` (`text_paragraph.cpp:588-635`): over visible lines: max width (+h_offset on dropcap lines), sum of
+  heights + `line_spacing` between lines; at least the dropcap height. `get_non_wrapped_size()` = whole buffer.
+- `draw(canvas, pos, color, dc_color, oversampling)` (`text_paragraph.cpp:841-943`): per visible line,
+  `y += ascent`, alignment (FILL right-aligns RTL lines; CENTER/RIGHT as TextLine) against
+  `width > 0 ? width : get_size().x`, draw, `y += descent + line_spacing`. Draw-only setters (alignment
+  non-FILL) do not re-shape.
+- `hit_test(point)` (`text_paragraph.cpp:1048-1076`): finds the line whose vertical band contains y, returns
+  `hit_test_position(x)` in it (no alignment offset), else the buffer end.
+- Quirks to treat as upstream bugs, not requirements: dropcap lines shift *left* by h_offset in LTR
+  (`text_paragraph.cpp:876`, also 706, 979); `draw` positions the dropcap with `margins.position.y / 2` while
+  `draw_dropcap` uses `margins.position` (`text_paragraph.cpp:864` vs `1103`); vertical `hit_test` advances the
+  wrong axis (`text_paragraph.cpp:1072`).
 
-Operations (Godot methods, 21): `add_object(key, size, inline_align, length, baseline)`, `add_string(text, font, font_size, language, meta)`, `clear()`, `draw(canvas, pos, color, oversampling) const`, `draw_outline(canvas, pos, outline_size, color, oversampling) const`, `duplicate() const`, `get_inferred_direction() const`, `get_line_ascent() const`, `get_line_descent() const`, `get_line_underline_position() const`, `get_line_underline_thickness() const`, `get_line_width() const`, `get_object_rect(key) const`, `get_objects() const`, `get_rid() const`, `get_size() const`, `has_object(key) const`, `hit_test(coords) const`, `resize_object(key, size, inline_align, baseline)`, `set_bidi_override(override)`, `tab_align(tab_stops)`.
+### 13.10 String utilities and structured text
 
-**Coverage reference — Godot `TextServer`** (declared `servers/text/text_server.h:47` (`: RefCounted`); binds `servers/text/text_server.cpp:200`; reference `doc/classes/TextServer.xml`). A server interface for font management and text rendering.
+- `parse_structured_text(parser, args, text)` → `[Vector3i(start, end, direction)]` used as BiDi override
+  (`ts:2150-2304`): URI splits at `\ / . : & = @ ? #` (separators LTR, parts AUTO); FILE at `\ / :`; EMAIL keeps
+  the local part whole then splits domain at `.`; LIST splits by `args[0]` with INHERITED; GDSCRIPT separates
+  identifiers, string literals (quotes LTR) and `#` comments; DEFAULT/CUSTOM → one INHERITED range. Controls
+  expose this as `structured_text_bidi_override` and use it so paths/URLs render in LTR segment order inside RTL UI.
+- `string_to_upper/lower/title(str, lang)`: ICU locale-aware (Turkish i, Greek final sigma) in adv; plain
+  `to_upper/to_lower/capitalize` in fb (`fb:5252-5262`).
+- `strip_diacritics`: adv NFKD + drop combining class ≠ 0 (`adv:7930-7966`); base table-driven fallback skips
+  U+02B0..036F and maps via a diacritics table (`ts:2119-2132`, table `ts:2011-2117`).
+- `is_confusable(str, dict)` → index of the first dictionary word with the same ICU confusable skeleton, or -1
+  (`adv:7858-7902`); `spoof_check(str)` → true if ICU spoof checks (recommended+inclusion set, moderately
+  restrictive) flag it (`adv:7904-7928`); base class returns -1 / false (`tsh:609-610`).
+- `is_valid_identifier`: UAX#31 with ZWJ/ZWNJ contexts in adv (`adv:8201`), else `String::is_valid_unicode_identifier`
+  (`ts:2384-2386`); `is_valid_letter` = `is_unicode_letter` (`ts:2388-2390`).
+- `format_number`, `parse_number`, `percent_sign` are deprecated forwarders to TranslationServer (`ts:2134-2148`).
+- `name_to_tag`/`tag_to_name`: OT tag ↔ readable name; unknown tags as `custom_xxxx` (`ts:727-745`); adv registers
+  readable names for all registered OT features/axes (`adv:532-783`).
 
-Enumerated options:
-- `FontAntialiasing`: `FONT_ANTIALIASING_NONE`=0, `FONT_ANTIALIASING_GRAY`=1, `FONT_ANTIALIASING_LCD`=2
-- `FontLCDSubpixelLayout`: `FONT_LCD_SUBPIXEL_LAYOUT_NONE`=0, `FONT_LCD_SUBPIXEL_LAYOUT_HRGB`=1, `FONT_LCD_SUBPIXEL_LAYOUT_HBGR`=2, `FONT_LCD_SUBPIXEL_LAYOUT_VRGB`=3, `FONT_LCD_SUBPIXEL_LAYOUT_VBGR`=4, `FONT_LCD_SUBPIXEL_LAYOUT_MAX`=5
-- `Direction`: `DIRECTION_AUTO`=0, `DIRECTION_LTR`=1, `DIRECTION_RTL`=2, `DIRECTION_INHERITED`=3
-- `Orientation`: `ORIENTATION_HORIZONTAL`=0, `ORIENTATION_VERTICAL`=1
-- `JustificationFlag` (bitfield): `JUSTIFICATION_NONE`=0, `JUSTIFICATION_KASHIDA`=1, `JUSTIFICATION_WORD_BOUND`=2, `JUSTIFICATION_TRIM_EDGE_SPACES`=4, `JUSTIFICATION_AFTER_LAST_TAB`=8, `JUSTIFICATION_CONSTRAIN_ELLIPSIS`=16, `JUSTIFICATION_SKIP_LAST_LINE`=32, `JUSTIFICATION_SKIP_LAST_LINE_WITH_VISIBLE_CHARS`=64, `JUSTIFICATION_DO_NOT_SKIP_SINGLE_LINE`=128
-- `AutowrapMode`: `AUTOWRAP_OFF`=0, `AUTOWRAP_ARBITRARY`=1, `AUTOWRAP_WORD`=2, `AUTOWRAP_WORD_SMART`=3
-- `LineBreakFlag` (bitfield): `BREAK_NONE`=0, `BREAK_MANDATORY`=1, `BREAK_WORD_BOUND`=2, `BREAK_GRAPHEME_BOUND`=4, `BREAK_ADAPTIVE`=8, `BREAK_TRIM_EDGE_SPACES`=16, `BREAK_TRIM_INDENT`=32, `BREAK_TRIM_START_EDGE_SPACES`=64, `BREAK_TRIM_END_EDGE_SPACES`=128
-- `VisibleCharactersBehavior`: `VC_CHARS_BEFORE_SHAPING`=0, `VC_CHARS_AFTER_SHAPING`=1, `VC_GLYPHS_AUTO`=2, `VC_GLYPHS_LTR`=3, `VC_GLYPHS_RTL`=4
-- `OverrunBehavior`: `OVERRUN_NO_TRIMMING`=0, `OVERRUN_TRIM_CHAR`=1, `OVERRUN_TRIM_WORD`=2, `OVERRUN_TRIM_ELLIPSIS`=3, `OVERRUN_TRIM_WORD_ELLIPSIS`=4, `OVERRUN_TRIM_ELLIPSIS_FORCE`=5, `OVERRUN_TRIM_WORD_ELLIPSIS_FORCE`=6
-- `TextOverrunFlag` (bitfield): `OVERRUN_NO_TRIM`=0, `OVERRUN_TRIM`=1, `OVERRUN_TRIM_WORD_ONLY`=2, `OVERRUN_ADD_ELLIPSIS`=4, `OVERRUN_ENFORCE_ELLIPSIS`=8, `OVERRUN_JUSTIFICATION_AWARE`=16, `OVERRUN_SHORT_STRING_ELLIPSIS`=32
-- `GraphemeFlag` (bitfield): `GRAPHEME_IS_VALID`=1, `GRAPHEME_IS_RTL`=2, `GRAPHEME_IS_VIRTUAL`=4, `GRAPHEME_IS_SPACE`=8, `GRAPHEME_IS_BREAK_HARD`=16, `GRAPHEME_IS_BREAK_SOFT`=32, `GRAPHEME_IS_TAB`=64, `GRAPHEME_IS_ELONGATION`=128, `GRAPHEME_IS_PUNCTUATION`=256, `GRAPHEME_IS_UNDERSCORE`=512, `GRAPHEME_IS_CONNECTED`=1024, `GRAPHEME_IS_SAFE_TO_INSERT_TATWEEL`=2048, `GRAPHEME_IS_EMBEDDED_OBJECT`=4096, `GRAPHEME_IS_SOFT_HYPHEN`=8192
-- `Hinting`: `HINTING_NONE`=0, `HINTING_LIGHT`=1, `HINTING_NORMAL`=2
-- `SubpixelPositioning`: `SUBPIXEL_POSITIONING_DISABLED`=0, `SUBPIXEL_POSITIONING_AUTO`=1, `SUBPIXEL_POSITIONING_ONE_HALF`=2, `SUBPIXEL_POSITIONING_ONE_QUARTER`=3, `SUBPIXEL_POSITIONING_ONE_HALF_MAX_SIZE`=20, `SUBPIXEL_POSITIONING_ONE_QUARTER_MAX_SIZE`=16
-- `Feature`: `FEATURE_SIMPLE_LAYOUT`=1, `FEATURE_BIDI_LAYOUT`=2, `FEATURE_VERTICAL_LAYOUT`=4, `FEATURE_SHAPING`=8, `FEATURE_KASHIDA_JUSTIFICATION`=16, `FEATURE_BREAK_ITERATORS`=32, `FEATURE_FONT_BITMAP`=64, `FEATURE_FONT_DYNAMIC`=128, `FEATURE_FONT_MSDF`=256, `FEATURE_FONT_SYSTEM`=512, `FEATURE_FONT_VARIABLE`=1024, `FEATURE_CONTEXT_SENSITIVE_CASE_CONVERSION`=2048, `FEATURE_USE_SUPPORT_DATA`=4096, `FEATURE_UNICODE_IDENTIFIERS`=8192, `FEATURE_UNICODE_SECURITY`=16384
-- `ContourPointTag`: `CONTOUR_CURVE_TAG_ON`=1, `CONTOUR_CURVE_TAG_OFF_CONIC`=0, `CONTOUR_CURVE_TAG_OFF_CUBIC`=2
-- `SpacingType`: `SPACING_GLYPH`=0, `SPACING_SPACE`=1, `SPACING_TOP`=2, `SPACING_BOTTOM`=3, `SPACING_MAX`=4
-- `FontStyle` (bitfield): `FONT_BOLD`=1, `FONT_ITALIC`=2, `FONT_FIXED_WIDTH`=4
-- `StructuredTextParser`: `STRUCTURED_TEXT_DEFAULT`=0, `STRUCTURED_TEXT_URI`=1, `STRUCTURED_TEXT_FILE`=2, `STRUCTURED_TEXT_EMAIL`=3, `STRUCTURED_TEXT_LIST`=4, `STRUCTURED_TEXT_GDSCRIPT`=5, `STRUCTURED_TEXT_CUSTOM`=6
-- `FixedSizeScaleMode`: `FIXED_SIZE_SCALE_DISABLE`=0, `FIXED_SIZE_SCALE_INTEGER_ONLY`=1, `FIXED_SIZE_SCALE_ENABLED`=2
+### 13.11 What luna must implement (capability summary)
 
-Operations (Godot methods, 244): `create_font()`, `create_font_linked_variation(font_rid)`, `create_shaped_text(direction, orientation)`, `draw_hex_code_box(canvas, size, pos, index, color) const`, `font_clear_glyphs(font_rid, size)`, `font_clear_kerning_map(font_rid, size)`, `font_clear_size_cache(font_rid)`, `font_clear_system_fallback_cache()`, `font_clear_textures(font_rid, size)`, `font_draw_glyph(font_rid, canvas, size, pos, index, color, oversampling) const`, `font_draw_glyph_outline(font_rid, canvas, size, outline_size, pos, index, color, oversampling) const`, `font_get_antialiasing(font_rid) const`, `font_get_ascent(font_rid, size) const`, `font_get_baseline_offset(font_rid) const`, `font_get_char_from_glyph_index(font_rid, size, glyph_index) const`, `font_get_descent(font_rid, size) const`, `font_get_disable_embedded_bitmaps(font_rid) const`, `font_get_embolden(font_rid) const`, `font_get_face_count(font_rid) const`, `font_get_face_index(font_rid) const`, `font_get_fixed_size(font_rid) const`, `font_get_fixed_size_scale_mode(font_rid) const`, `font_get_generate_mipmaps(font_rid) const`, `font_get_global_oversampling() const`, `font_get_glyph_advance(font_rid, size, glyph) const`, `font_get_glyph_contours(font, size, index) const`, `font_get_glyph_index(font_rid, size, char, variation_selector) const`, `font_get_glyph_list(font_rid, size) const`, `font_get_glyph_offset(font_rid, size, glyph) const`, `font_get_glyph_size(font_rid, size, glyph) const`, `font_get_glyph_texture_idx(font_rid, size, glyph) const`, `font_get_glyph_texture_rid(font_rid, size, glyph) const`, `font_get_glyph_texture_size(font_rid, size, glyph) const`, `font_get_glyph_uv_rect(font_rid, size, glyph) const`, `font_get_hinting(font_rid) const`, `font_get_keep_rounding_remainders(font_rid) const`, `font_get_kerning(font_rid, size, glyph_pair) const`, `font_get_kerning_list(font_rid, size) const`, `font_get_language_support_override(font_rid, language)`, `font_get_language_support_overrides(font_rid)`, `font_get_msdf_pixel_range(font_rid) const`, `font_get_msdf_size(font_rid) const`, `font_get_name(font_rid) const`, `font_get_opentype_feature_overrides(font_rid) const`, `font_get_ot_name_strings(font_rid) const`, `font_get_oversampling(font_rid) const`, `font_get_palette_colors(font_rid, index) const`, `font_get_palette_count(font_rid) const`, `font_get_palette_custom_colors(font_rid) const`, `font_get_palette_name(font_rid, index) const`, `font_get_scale(font_rid, size) const`, `font_get_script_support_override(font_rid, script)`, `font_get_script_support_overrides(font_rid)`, `font_get_size_cache_info(font_rid) const`, `font_get_size_cache_list(font_rid) const`, `font_get_spacing(font_rid, spacing) const`, `font_get_stretch(font_rid) const`, `font_get_style(font_rid) const`, `font_get_style_name(font_rid) const`, `font_get_subpixel_positioning(font_rid) const`, `font_get_supported_chars(font_rid) const`, `font_get_supported_glyphs(font_rid) const`, `font_get_texture_count(font_rid, size) const`, `font_get_texture_image(font_rid, size, texture_index) const`, `font_get_texture_offsets(font_rid, size, texture_index) const`, `font_get_transform(font_rid) const`, `font_get_underline_position(font_rid, size) const`, `font_get_underline_thickness(font_rid, size) const`, `font_get_used_palette(font_rid) const`, `font_get_variation_coordinates(font_rid) const`, `font_get_weight(font_rid) const`, `font_has_char(font_rid, char) const`, `font_is_allow_system_fallback(font_rid) const`, `font_is_force_autohinter(font_rid) const`, `font_is_language_supported(font_rid, language) const`, `font_is_modulate_color_glyphs(font_rid) const`, `font_is_multichannel_signed_distance_field(font_rid) const`, `font_is_script_supported(font_rid, script) const`, `font_remove_glyph(font_rid, size, glyph)`, `font_remove_kerning(font_rid, size, glyph_pair)`, `font_remove_language_support_override(font_rid, language)`, `font_remove_script_support_override(font_rid, script)`, `font_remove_size_cache(font_rid, size)`, `font_remove_texture(font_rid, size, texture_index)`, `font_render_glyph(font_rid, size, index)`, `font_render_range(font_rid, size, start, end)`, `font_set_allow_system_fallback(font_rid, allow_system_fallback)`, `font_set_antialiasing(font_rid, antialiasing)`, `font_set_ascent(font_rid, size, ascent)`, `font_set_baseline_offset(font_rid, baseline_offset)`, `font_set_data(font_rid, data)`, `font_set_descent(font_rid, size, descent)`, `font_set_disable_embedded_bitmaps(font_rid, disable_embedded_bitmaps)`, `font_set_embolden(font_rid, strength)`, `font_set_face_index(font_rid, face_index)`, `font_set_fixed_size(font_rid, fixed_size)`, `font_set_fixed_size_scale_mode(font_rid, fixed_size_scale_mode)`, `font_set_force_autohinter(font_rid, force_autohinter)`, `font_set_generate_mipmaps(font_rid, generate_mipmaps)`, `font_set_global_oversampling(oversampling)`, `font_set_glyph_advance(font_rid, size, glyph, advance)`, `font_set_glyph_offset(font_rid, size, glyph, offset)`, `font_set_glyph_size(font_rid, size, glyph, gl_size)`, `font_set_glyph_texture_idx(font_rid, size, glyph, texture_idx)`, `font_set_glyph_uv_rect(font_rid, size, glyph, uv_rect)`, `font_set_hinting(font_rid, hinting)`, `font_set_keep_rounding_remainders(font_rid, keep_rounding_remainders)`, `font_set_kerning(font_rid, size, glyph_pair, kerning)`, `font_set_language_support_override(font_rid, language, supported)`, `font_set_modulate_color_glyphs(font_rid, modulate)`, `font_set_msdf_pixel_range(font_rid, msdf_pixel_range)`, `font_set_msdf_size(font_rid, msdf_size)`, `font_set_multichannel_signed_distance_field(font_rid, msdf)`, `font_set_name(font_rid, name)`, `font_set_opentype_feature_overrides(font_rid, overrides)`, `font_set_oversampling(font_rid, oversampling)`, `font_set_palette_custom_colors(font_rid, colors)`, `font_set_scale(font_rid, size, scale)`, `font_set_script_support_override(font_rid, script, supported)`, `font_set_spacing(font_rid, spacing, value)`, `font_set_stretch(font_rid, weight)`, `font_set_style(font_rid, style)`, `font_set_style_name(font_rid, name)`, `font_set_subpixel_positioning(font_rid, subpixel_positioning)`, `font_set_texture_image(font_rid, size, texture_index, image)`, `font_set_texture_offsets(font_rid, size, texture_index, offset)`, `font_set_transform(font_rid, transform)`, `font_set_underline_position(font_rid, size, underline_position)`, `font_set_underline_thickness(font_rid, size, underline_thickness)`, `font_set_used_palette(font_rid, index)`, `font_set_variation_coordinates(font_rid, variation_coordinates)`, `font_set_weight(font_rid, weight)`, `font_supported_feature_list(font_rid) const`, `font_supported_variation_list(font_rid) const`, `format_number(number, language) const`, `free_rid(rid)`, `get_features() const`, `get_hex_code_box_size(size, index) const`, `get_name() const`, `get_support_data() const`, `get_support_data_filename() const`, `get_support_data_info() const`, `has(rid)`, `has_feature(feature) const`, `is_confusable(string, dict) const`, `is_locale_right_to_left(locale) const`, `is_locale_using_support_data(locale) const`, `is_valid_identifier(string) const`, `is_valid_letter(unicode) const`, `load_support_data(filename)`, `name_to_tag(name) const`, `parse_number(number, language) const`, `parse_structured_text(parser_type, args, text) const`, `percent_sign(language) const`, `save_support_data(filename) const`, `shaped_get_run_count(shaped) const`, `shaped_get_run_direction(shaped, index) const`, `shaped_get_run_font_rid(shaped, index) const`, `shaped_get_run_font_size(shaped, index) const`, `shaped_get_run_glyph_range(shaped, index) const`, `shaped_get_run_language(shaped, index) const`, `shaped_get_run_object(shaped, index) const`, `shaped_get_run_range(shaped, index) const`, `shaped_get_run_text(shaped, index) const`, `shaped_get_span_count(shaped) const`, `shaped_get_span_embedded_object(shaped, index) const`, `shaped_get_span_meta(shaped, index) const`, `shaped_get_span_object(shaped, index) const`, `shaped_get_span_text(shaped, index) const`, `shaped_get_text(shaped) const`, `shaped_set_span_update_font(shaped, index, fonts, size, opentype_features)`, `shaped_text_add_object(shaped, key, size, inline_align, length, baseline)`, `shaped_text_add_string(shaped, text, fonts, size, opentype_features, language, meta)`, `shaped_text_clear(rid)`, `shaped_text_closest_character_pos(shaped, pos) const`, `shaped_text_draw(shaped, canvas, pos, clip_l, clip_r, color, oversampling) const`, `shaped_text_draw_outline(shaped, canvas, pos, clip_l, clip_r, outline_size, color, oversampling) const`, `shaped_text_duplicate(rid)`, `shaped_text_fit_to_width(shaped, width, justification_flags)`, `shaped_text_get_ascent(shaped) const`, `shaped_text_get_carets(shaped, position) const`, `shaped_text_get_character_breaks(shaped) const`, `shaped_text_get_custom_ellipsis(shaped) const`, `shaped_text_get_custom_punctuation(shaped) const`, `shaped_text_get_descent(shaped) const`, `shaped_text_get_direction(shaped) const`, `shaped_text_get_dominant_direction_in_range(shaped, start, end) const`, `shaped_text_get_ellipsis_glyph_count(shaped) const`, `shaped_text_get_ellipsis_glyphs(shaped) const`, `shaped_text_get_ellipsis_pos(shaped) const`, `shaped_text_get_glyph_count(shaped) const`, `shaped_text_get_glyphs(shaped) const`, `shaped_text_get_grapheme_bounds(shaped, pos) const`, `shaped_text_get_inferred_direction(shaped) const`, `shaped_text_get_line_breaks(shaped, width, start, break_flags) const`, `shaped_text_get_line_breaks_adv(shaped, width, start, once, break_flags) const`, `shaped_text_get_object_glyph(shaped, key) const`, `shaped_text_get_object_range(shaped, key) const`, `shaped_text_get_object_rect(shaped, key) const`, `shaped_text_get_objects(shaped) const`, `shaped_text_get_orientation(shaped) const`, `shaped_text_get_parent(shaped) const`, `shaped_text_get_preserve_control(shaped) const`, `shaped_text_get_preserve_invalid(shaped) const`, `shaped_text_get_range(shaped) const`, `shaped_text_get_selection(shaped, start, end) const`, `shaped_text_get_size(shaped) const`, `shaped_text_get_spacing(shaped, spacing) const`, `shaped_text_get_trim_pos(shaped) const`, `shaped_text_get_underline_position(shaped) const`, `shaped_text_get_underline_thickness(shaped) const`, `shaped_text_get_width(shaped) const`, `shaped_text_get_word_breaks(shaped, grapheme_flags, skip_grapheme_flags) const`, `shaped_text_has_object(shaped, key) const`, `shaped_text_has_visible_chars(shaped) const`, `shaped_text_hit_test_grapheme(shaped, coords) const`, `shaped_text_hit_test_position(shaped, coords) const`, `shaped_text_is_ready(shaped) const`, `shaped_text_next_character_pos(shaped, pos) const`, `shaped_text_next_grapheme_pos(shaped, pos) const`, `shaped_text_overrun_trim_to_width(shaped, width, overrun_trim_flags)`, `shaped_text_prev_character_pos(shaped, pos) const`, `shaped_text_prev_grapheme_pos(shaped, pos) const`, `shaped_text_resize_object(shaped, key, size, inline_align, baseline)`, `shaped_text_set_bidi_override(shaped, override)`, `shaped_text_set_custom_ellipsis(shaped, char)`, `shaped_text_set_custom_punctuation(shaped, punct)`, `shaped_text_set_direction(shaped, direction)`, `shaped_text_set_orientation(shaped, orientation)`, `shaped_text_set_preserve_control(shaped, enabled)`, `shaped_text_set_preserve_invalid(shaped, enabled)`, `shaped_text_set_spacing(shaped, spacing, value)`, `shaped_text_shape(shaped)`, `shaped_text_sort_logical(shaped)`, `shaped_text_substr(shaped, start, length) const`, `shaped_text_tab_align(shaped, tab_stops)`, `spoof_check(string) const`, `string_get_character_breaks(string, language) const`, `string_get_word_breaks(string, language, chars_per_line) const`, `string_to_lower(string, language) const`, `string_to_title(string, language) const`, `string_to_upper(string, language) const`, `strip_diacritics(string) const`, `tag_to_name(tag) const`.
+Required behaviour: font stack with fallback and cycle rejection; variable-font axes, embolden, transform,
+spacing, baseline offset; shaping with ligatures/kerning/marks; UAX#9 BiDi with per-segment overrides; UAX#24 script
+itemization; UAX#14 line breaking with dictionary segmentation for th/lo/km/my/CJK; UAX#29 grapheme/word breaks;
+kashida + inter-word justification; ellipsis trimming rules; caret/selection/hit-test geometry; hex boxes for
+missing glyphs; oversampled rasterisation into atlases with subpixel positioning; MSDF; colour emoji; system font
+lookup and per-script fallback. Incidental: RID handles, `TextServerManager`, Fallback server, FontFile's
+property-path serialisation, LRU sizes, BMFont OEM tables (only needed if luna imports BMFont).
 
-**Coverage reference — Godot `TextServerManager`** (declared `servers/text/text_server.h:668` (`: Object`); binds `servers/text/text_server.cpp:47`; reference `doc/classes/TextServerManager.xml`). A singleton for managing  implementations.
+### 13.12 Oracles
 
-Events (Godot signals; see the prose for firing rules): `interface_added(interface_name: StringName)` (text_server.cpp:58); `interface_removed(interface_name: StringName)` (text_server.cpp:59).
+`tests/servers/test_text_server.cpp` (whole suite under `TOOLS_ENABLED`, `:34`; loops over every registered
+interface and skips by feature):
 
-Operations (Godot methods, 8): `add_interface(interface)`, `find_interface(name) const`, `get_interface(idx) const`, `get_interface_count() const`, `get_interfaces() const`, `get_primary_interface() const`, `remove_interface(interface)`, `set_primary_interface(index)`.
+| Case | Location | Checks / reusable expected values |
+|---|---|---|
+| Loading fonts | `:45-59` | `create_font` + `font_set_data_ptr(Inter)` yields valid RID |
+| Font fallback | `:61-111` | fonts [Inter, NotoSansThai], system fallback off, text `"คนอ้วน khon uan ראה"`, size 16: glyphs with start < 6 use font 2 (Thai), 6 < start < 16 font 1, start > 16 (Hebrew, unsupported) have `font_rid == RID()` and `index == codepoint`; all `font_size == 16`, ranges within text |
+| BiDi | `:113-160` | `"Arabic (اَلْعَرَبِيَّةُ, al-ʿarabiyyah)"` with [Inter, Vazirmatn]: graphemes start < 7 LTR, 8 < start < 23 RTL, start > 26 LTR |
+| Line break and align points: substr char breaks | `:162-217` | `"Xtest"+"xs"` size 10: `substr(1,5)` char breaks `[2,3,4,5,6]`; full `[1..7]`; `string_get_character_breaks("Xtestxs") = [1..7]` |
+| — emoji ZWJ sequence | `:219-254` | (break iterators) `"X❤️‍🔥"+"xs"`: substr(1,5) `[5,6]`; full `[1,5,6,7]`; string `[1,5,6,7]` |
+| — flags, Latin | `:256-286` | `"Test test long text long text\n"`: 30 glyphs; glyphs 4,9,14,19,24 SOFT+SPACE only; 29 HARD+SPACE (no SOFT); others no flags |
+| — flags, Arabic with tatweel | `:288-328` | `"الحمـد"`: 6 glyphs, no flags; after justification ops (kashida) glyph 1 has ELONGATION only |
+| — Arabic without tatweel | `:330-371` | `"الحمد"`: 5 glyphs; after kashida ops 6 glyphs, glyph 1 VIRTUAL+ELONGATION |
+| — Arabic sentence | `:373-425` | `"الحمـد الرياضي العربي"`: 21 glyphs, 6 and 14 SOFT+SPACE; after kashida 23 glyphs: 7,16 SOFT+SPACE; 3,9 VIRTUAL+ELONGATION; 18 ELONGATION |
+| — Thai with spaces | `:427-453` | `"เป็น ภาษา ราชการ และ ภาษา"`: 25 glyphs, 4,9,16,20 SOFT+SPACE |
+| — Thai dictionary breaks | `:455-481` | `"เป็นภาษาราชการและภาษา"`: 25 glyphs, 4,9,16,20 SOFT+SPACE+VIRTUAL (inserted break glyphs) |
+| — break line @90px | `:483-516` | `get_line_breaks(90)` and `_adv({90},0,false)` both equal: `"            เมาส์ตัวนี้"`→`[0,17,17,23]`; `"              กู้ไฟล์"`→`[0,17,17,21]`; `"             ไม่มีคำ"`→`[0,18,18,20]`; `"             ไม่มีคำพูด"`→`[0,18,18,23]`; `"            ไม่มีคำ"`→`[0,17,17,19]`; `"         มีอุปกรณ์\nนี้"`→`[0,11,11,19,19,22]`; `"الحمدا لحمدا لحمـــد"`→`[0,13,13,20]`; `"         الحمد test"`→`[0,15,15,19]`; `"الحمـد الرياضي العربي"`→`[0,7,7,15,15,21]`; `"test \rtest"`→`[0,6,6,10]`; `"test\r test"`→`[0,5,5,10]`; `"test\r test \r test"`→`[0,5,5,12,12,17]` |
+| — trim flags @90px | `:518-551` | MANDATORY|WORD_BOUND plus: `"test \rtest"` S+E→`[0,4,6,10]`, S→`[0,6,6,10]`; `"test\r test"` S+E→`[0,4,6,10]`, E→`[0,4,5,10]`; `"test\r test \r test"` S+E→`[0,4,6,10,13,17]`, S→`[0,5,6,12,13,17]`, E→`[0,4,5,10,12,17]`, none→`[0,5,5,12,12,17]` (S = TRIM_START_EDGE_SPACES, E = TRIM_END) |
+| Line breaking | `:557-666` | `"test test test"` width 1 → `[0,5,5,10,10,14]`; width 35 with trims → `[0,4,5,9,10,14]`; `"Word Wrap"` width 43 → `[0,5,5,9]`; with trims `[0,4,5,9]`; +ADAPTIVE with trims `[0,4,5,9]`; ADAPTIVE without trims `[0,4,4,5,5,9]` |
+| Justification | `:668-735` | width 100 WORD_BOUND: `"الحمد"` unchanged width without KASHIDA, grows (≤100) with KASHIDA; `"الحمد test"` and `"test test"` grow to ≤100 |
+| Unicode identifiers | `:737-756` | `-30,100,10.1,10,1,1e2,1e-2,1e2e3,0xAB` false; `AB,Test1` true; `1Test,Test*1` false; `test_testeT` true; `test_tes teT` false; Arabic, Arabic+Latin, Cyrillic, `_test`, accented Latin true; with UNICODE_IDENTIFIERS: Persian ZWNJ, Malayalam ZWNJ, Sinhala ZWJ identifiers valid |
+| Unicode letters | `:758-847` | first non-letter index: `-30`→0, `a.1`→1, `a,1`→1, `1e-2`→0, `«`→0, `AB`→none, `Test1`→4, `Te*st`→2, `test_teste`→4, `test test`→4; Arabic/Cyrillic/CJK/accented → none |
+| Strip diacritics | `:849-870` | Arabic harakat removed (shaping servers); Latin/Greek/Cyrillic tables, e.g. `"pêches épinards…"`→`"peches epinards…"`, `ǢǼ`→`ÆÆ`, `ẖ ẗẘẙẛ`→`h twys` |
+| Word break | `:872-977` | `"linguistically similar and effectively form"` en → `[0,14,15,22,23,26,27,38,39,43]`; Thai `"เป็นภาษาราชการและภาษาประจำชาติของประเทศไทย"` th → `[0,4,4,8,8,14,14,17,17,21,21,26,26,30,30,33,33,42]`; character breaks of `"U+2764 U+FE0F U+200D U+1F525 ; 13.1 # ❤️‍🔥"` = 1..38 then 42 (39 entries) |
+| Buffer invalidation | `:979-1015` | add "T" → 1 glyph; add object → 2; add "B" → 3 (adding after shaping re-shapes) |
+
+`tests/scene/test_fontfile.cpp`: `:41-87` dynamic font getters (Noto Sans Hebrew: name, style "Regular", weight
+400, stretch 100, empty OT features, full `ot_name_strings["en"]` dictionary, metrics at size 10/100 listed in
+13.4); `:89-126` invalid paths load OK with empty data; Inter woff2 size 111268 bytes, name "Inter"; glyph index ≠ 0
+for `a b ă Ψ Ж &`, = 0 for U+4416, U+5555, U+2901.
+
+No unit tests exist for `TextLine`, `TextParagraph`, `FontVariation`, `SystemFont` or `TextServerManager`
+(grep of `tests/` finds none); they are covered indirectly by `tests/scene/test_label.cpp`,
+`test_rich_text_label.cpp`, `test_text_edit.cpp` (see their sections). luna should add its own tests for
+TextParagraph line metrics, max_lines_visible + ellipsis, FILL justification skip rules, and FontVariation
+invalidation → `changed`.
 
 ## 14. Accessibility (AccessKit integration)
 
@@ -5915,8 +7977,8 @@ background/foreground colour.
 - Base update for every Control (`scene/gui/control.cpp:4422-4489`): name, description, live, transform
   (`get_transform()`), bounds `(0,0,size)`, tooltip text, `FLAG_CLIPS_CHILDREN` = `clip_contents`,
   `FLAG_TOUCH_PASSTHROUGH` = `mouse_filter == PASS`; actions FOCUS/BLUR when focusable, SHOW/HIDE_TOOLTIP and
-  SCROLL_INTO_VIEW always (scroll-into-view calls the nearest ScrollContainer's `ensure_control_visible`,
-  `:4400-4407`); during a drag, extra info announcing whether the drag data can be dropped here; relation
+  SCROLL_INTO_VIEW always (scroll-into-view calls `ensure_control_visible` when the direct parent is a
+  ScrollContainer, `:4403-4407`); during a drag, extra info announcing whether the drag data can be dropped here; relation
   lists resolved from NodePaths. `CanvasItem` sets `FLAG_HIDDEN` from visibility (`scene/main/canvas_item.cpp:377`).
 - Keyboard drag and drop: action `ui_accessibility_drag_and_drop` (no default binding,
   `core/input/input_map.cpp:435`, `:531`). Viewport handles it on the focused control
@@ -5937,7 +7999,7 @@ GraphEdit, FileDialog, VirtualJoystick) only inherit the Control/Container defau
 
 | File | Role(s) | Sub-elements | Actions | Other state set |
 |---|---|---|---|---|
-| `container.cpp` | REGION if it has an accessibility name, else CONTAINER (`:219-221`) | — | — | — |
+| `container.cpp` | REGION when its `accessibility_region` flag is set, else CONTAINER (`:218-222`) | — | — | — |
 | `panel.cpp` | PANEL (`:42`) | — | — | — |
 | `color_rect.cpp` | (container default) | — | — | colour value (`:55`) |
 | `label.cpp` | STATIC_TEXT (`:725`) | — | — | value = displayed text, text align (`:726-727`) |
@@ -5955,7 +8017,7 @@ GraphEdit, FileDialog, VirtualJoystick) only inherit the Control/Container defau
 | `texture_progress_bar.cpp` | PROGRESS_INDICATOR (`:442`) | — | (Range's) | — |
 | `spin_box.cpp` | SPIN_BUTTON (`:75`) | — | DECREMENT, INCREMENT (`:86-87`) | description, live, num value/range/step/jump (`:76-85`) |
 | `split_container.cpp` (dragger) | SPLITTER (`:338`) | — | DECREMENT, INCREMENT, SET_VALUE (`:347-349`) | num value = split offset (`:345`) |
-| `scroll_container.cpp` | REGION if named, else SCROLL_VIEW (`:490-492`) | — | SCROLL_DOWN/LEFT/RIGHT/UP, SET_SCROLL_OFFSET (`:495-499`) | — |
+| `scroll_container.cpp` | REGION when `accessibility_region` is set, else SCROLL_VIEW (`:490-492`) | — | SCROLL_DOWN/LEFT/RIGHT/UP, SET_SCROLL_OFFSET (`:495-499`) | — |
 | `line_edit.cpp` | TEXT_FIELD (`:1249`) | text runs of the shaped line (`:1326`) | SET_TEXT_SELECTION, REPLACE_SELECTED_TEXT, SET_VALUE, SHOW_CONTEXT_MENU (`:1256-1259`) | placeholder, READONLY flag, language, text selection (`:1252-1333`) |
 | `text_edit.cpp` | MULTILINE_TEXT_FIELD (`:764`) | text runs per wrapped line (`:255`) | SET_TEXT_SELECTION, REPLACE_SELECTED_TEXT, SET_VALUE, SHOW_CONTEXT_MENU, SCROLL_DOWN/LEFT/RIGHT/UP, SET_SCROLL_OFFSET (`:770-779`); SCROLL_INTO_VIEW on runs (`:820`) | placeholder, READONLY, text selection across runs (`:766-833`) |
 | `code_edit.cpp` | completion popup: MENU (`:100`) with CONTAINER (`:104`) and MENU_ITEM options (`:204-208`) | — | — | list item count/index/level/selected, bounds, names (`:193-211`) |
@@ -5972,6 +8034,11 @@ GraphEdit, FileDialog, VirtualJoystick) only inherit the Control/Container defau
 | `video_stream_player.cpp` | VIDEO (`:138`) | — | — | — |
 
 ### 14.7 What luna needs
+
+Behaviour (required): every widget kind exposes the role, name, value/state and actions listed in §14.6,
+item-level focus follows keyboard focus, text fields expose per-character geometry and selection, live
+announcements reach the reader, and keyboard drag and drop works without a pointer. Incidental: the
+RID-element API shape, the change-queue implementation, and the choice of AccessKit's C binding.
 
 - A retained accessibility tree keyed by stable ids per UI node and per sub-item, filled by a per-node
   "describe" pass that only runs for dirty nodes and only when a reader is attached — mirroring the
