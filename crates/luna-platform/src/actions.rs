@@ -183,6 +183,26 @@ fn default_deadzone() -> f32 {
     DEFAULT_DEADZONE
 }
 
+impl Action {
+    /// The action's state this frame from `input`, given whether it was pressed last frame;
+    /// `apple` makes `cmd` bindings need Meta instead of Ctrl.
+    pub fn state(&self, input: &Input, apple: bool, was: bool) -> ActionState {
+        let (mut held, mut tapped, mut strength) = (false, false, 0.0f32);
+        for binding in &self.bindings {
+            let (h, t, s) = binding_state(binding, input, self.deadzone, apple);
+            held |= h;
+            tapped |= t;
+            strength = strength.max(s);
+        }
+        ActionState {
+            pressed: held,
+            just_pressed: (held || tapped) && !was,
+            just_released: was && !held || tapped && !held && !was,
+            strength,
+        }
+    }
+}
+
 /// What an action did this frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ActionState {
@@ -276,23 +296,9 @@ impl Actions {
 
     /// Recomputes every action's state from this frame's input.
     pub fn update(&mut self, input: &Input) {
-        let apple = self.apple;
         for (name, action) in &self.actions {
-            let (mut held, mut tapped, mut strength) = (false, false, 0.0f32);
-            for binding in &action.bindings {
-                let (h, t, s) = binding_state(binding, input, action.deadzone, apple);
-                held |= h;
-                tapped |= t;
-                strength = strength.max(s);
-            }
             let state = self.state.entry(name.clone()).or_default();
-            let was = state.pressed;
-            *state = ActionState {
-                pressed: held,
-                just_pressed: (held || tapped) && !was,
-                just_released: was && !held || tapped && !held && !was,
-                strength,
-            };
+            *state = action.state(input, self.apple, state.pressed);
         }
     }
 
