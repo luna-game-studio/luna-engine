@@ -1,0 +1,15 @@
+[package]
+name = "luna-text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+parley_engine = { version = "0.12.0", default-features = false, features = ["std"] }
+fontique = { version = "0.12.0", default-features = false, features = ["std"] }
+# The version parley_engine pins, so there is one fontations copy.
+skrifa = "0.44.0"
+wuff = "0.2.10"
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3"

@@ -1,0 +1,304 @@
+//! The font database: faces, their metadata, metrics and settings.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
+use fontique::Blob;
+use skrifa::raw::{FileRef, FontRef, TableProvider};
+use skrifa::{MetadataProvider, string::StringId};
+
+/// A face in a [`FontDb`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FontId(pub(crate) u32);
+
+/// Why a font could not be loaded or configured.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FontError {
+    /// The bytes are not a font in a supported format.
+    Malformed(String),
+    /// The fallback list would make a font its own fallback.
+    CyclicFallback,
+}
+
+impl fmt::Display for FontError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Malformed(why) => write!(f, "malformed font: {why}"),
+            Self::CyclicFallback => f.write_str("cyclic font fallback"),
+        }
+    }
+}
+
+impl std::error::Error for FontError {}
+
+/// Naming and style read from a font file.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FontInfo {
+    /// Family name (name ID 1, English when present).
+    pub family: String,
+    /// Style name (name ID 2).
+    pub style: String,
+    /// Weight, 100–900.
+    pub weight: u16,
+    /// Stretch in percent, 100 is normal width.
+    pub stretch: u16,
+    /// Every name-table string: BCP-47 language → key (`family_name`, `license`, …) → value.
+    pub names: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// Vertical metrics in pixels at a size, y down.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct FontMetrics {
+    pub ascent: f32,
+    pub descent: f32,
+    pub height: f32,
+    /// Distance from the baseline down to the underline centre.
+    pub underline_position: f32,
+    pub underline_thickness: f32,
+}
+
+/// Per-face settings, as Godot's font variation resource.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FontSettings {
+    /// Variation axis coordinates in user units, e.g. `(*b"wght", 700.0)`.
+    pub variations: Vec<([u8; 4], f32)>,
+    /// OpenType features applied before a span's own features, e.g. `(*b"zero", 1)`.
+    pub features: Vec<([u8; 4], u16)>,
+    /// Synthetic bold strength; widens every glyph advance by `embolden × size / 64`.
+    pub embolden: f32,
+    /// 2×2 matrix `[xx, xy, yx, yy]` applied to glyph outlines when rasterized.
+    pub transform: [f32; 4],
+    pub spacing: Spacing,
+    /// Baseline shift as a fraction of ascent + descent, positive moves glyphs down.
+    pub baseline_offset: f32,
+}
+
+impl Default for FontSettings {
+    fn default() -> Self {
+        Self {
+            variations: Vec::new(),
+            features: Vec::new(),
+            embolden: 0.0,
+            transform: [1.0, 0.0, 0.0, 1.0],
+            spacing: Spacing::default(),
+            baseline_offset: 0.0,
+        }
+    }
+}
+
+/// Extra spacing in pixels.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct Spacing {
+    /// Added to every glyph advance except the last of a paragraph.
+    pub glyph: f32,
+    /// Added instead of `glyph` to whitespace advances when non-zero.
+    pub space: f32,
+    /// Added to the ascent.
+    pub top: f32,
+    /// Added to the descent.
+    pub bottom: f32,
+}
+
+pub(crate) enum Source {
+    Sfnt { blob: Blob<u8>, index: u32 },
+}
+
+pub(crate) struct Face {
+    pub(crate) source: Source,
+    pub(crate) info: FontInfo,
+    pub(crate) settings: FontSettings,
+}
+
+/// Loaded faces. `luna-ui` keeps it behind a lock; reads are `&self`.
+#[derive(Default)]
+pub struct FontDb {
+    faces: Vec<Face>,
+}
+
+impl FontDb {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Loads every face in `bytes` (TTF, OTF, TTC/OTC, WOFF, WOFF2).
+    pub fn load(&mut self, bytes: Vec<u8>) -> Result<Vec<FontId>, FontError> {
+        let sfnt = match bytes.get(..4) {
+            Some(b"wOF2") => wuff::decompress_woff2(&bytes).map_err(woff_error)?,
+            Some(b"wOFF") => wuff::decompress_woff1(&bytes).map_err(woff_error)?,
+            _ => bytes,
+        };
+        let blob = Blob::new(Arc::new(sfnt));
+        let mut faces = Vec::new();
+        let file = FileRef::new(blob.as_ref()).map_err(read_error)?;
+        for (index, font) in file.fonts().enumerate() {
+            let font = font.map_err(read_error)?;
+            let info = read_info(&font);
+            faces.push(Face {
+                source: Source::Sfnt {
+                    blob: blob.clone(),
+                    index: index as u32,
+                },
+                info,
+                settings: FontSettings::default(),
+            });
+        }
+        let first = self.faces.len() as u32;
+        let ids = (first..first + faces.len() as u32).map(FontId).collect();
+        self.faces.extend(faces);
+        Ok(ids)
+    }
+
+    pub fn info(&self, id: FontId) -> &FontInfo {
+        &self.face(id).info
+    }
+
+    pub fn settings(&self, id: FontId) -> &FontSettings {
+        &self.face(id).settings
+    }
+
+    /// Metrics at `size` pixels, rounded to whole pixels as FreeType's scaled metrics.
+    pub fn metrics(&self, id: FontId, size: f32) -> FontMetrics {
+        face_metrics(self.face(id), size)
+    }
+
+    pub(crate) fn face(&self, id: FontId) -> &Face {
+        &self.faces[id.0 as usize]
+    }
+}
+
+fn woff_error(e: wuff::WuffErr) -> FontError {
+    FontError::Malformed(format!("{e:?}"))
+}
+
+fn read_error(e: skrifa::raw::ReadError) -> FontError {
+    FontError::Malformed(e.to_string())
+}
+
+fn name_key(id: StringId) -> String {
+    let key = match id.to_u16() {
+        0 => "copyright",
+        1 => "family_name",
+        2 => "subfamily_name",
+        3 => "unique_identifier",
+        4 => "full_name",
+        5 => "version",
+        6 => "postscript_name",
+        7 => "trademark",
+        8 => "manufacturer",
+        9 => "designer",
+        10 => "description",
+        11 => "vendor_url",
+        12 => "designer_url",
+        13 => "license",
+        14 => "license_url",
+        16 => "typographic_family_name",
+        17 => "typographic_subfamily_name",
+        18 => "full_name_macos",
+        19 => "sample_text",
+        20 => "cid_findfont_name",
+        21 => "weight_width_slope_family_name",
+        22 => "weight_width_slope_subfamily_name",
+        23 => "light_background_palette",
+        24 => "dark_background_palette",
+        25 => "postscript_name_prefix",
+        n => return format!("unknown_{n}"),
+    };
+    key.to_string()
+}
+
+fn read_info(font: &FontRef) -> FontInfo {
+    let mut names: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    if let Ok(name) = font.name() {
+        for record in name.name_record() {
+            // Unicode and Windows records only, as HarfBuzz lists them.
+            if !matches!(record.platform_id(), 0 | 3) {
+                continue;
+            }
+            let s = skrifa::string::LocalizedString::new(&name, record);
+            let Some(lang) = s.language() else { continue };
+            let value = s.to_string();
+            if !value.is_empty() {
+                names
+                    .entry(lang.to_string())
+                    .or_default()
+                    .insert(name_key(record.name_id()), value);
+            }
+        }
+    }
+    let english = |id: StringId| {
+        font.localized_strings(id)
+            .english_or_first()
+            .map(|s| s.to_string())
+            .unwrap_or_default()
+    };
+    let attrs = font.attributes();
+    FontInfo {
+        family: english(StringId::FAMILY_NAME),
+        style: english(StringId::SUBFAMILY_NAME),
+        weight: attrs.weight.value().round() as u16,
+        stretch: attrs.stretch.percentage().round() as u16,
+        names,
+    }
+}
+
+/// FreeType's 16.16 fixed-point multiply, rounding half away from zero.
+fn mul_fix(a: i64, b: i64) -> i64 {
+    let p = a * b;
+    p.signum() * ((p.abs() + 0x8000) >> 16)
+}
+
+/// FreeType's 16.16 fixed-point divide, rounding half away from zero.
+fn div_fix(a: i64, b: i64) -> i64 {
+    let sign = a.signum() * b.signum();
+    sign * (((a.abs() << 16) + b.abs() / 2) / b.abs())
+}
+
+fn face_metrics(face: &Face, size: f32) -> FontMetrics {
+    match &face.source {
+        Source::Sfnt { blob, index } => {
+            let Ok(font) = FontRef::from_index(blob.as_ref(), *index) else {
+                return FontMetrics::default();
+            };
+            sfnt_metrics(&font, size)
+        }
+    }
+}
+
+fn sfnt_metrics(font: &FontRef, size: f32) -> FontMetrics {
+    let upem = font.head().map(|h| h.units_per_em()).unwrap_or(1000).max(1) as i64;
+    let (mut asc, mut desc) = font
+        .hhea()
+        .map(|h| (h.ascender().to_i16(), h.descender().to_i16()))
+        .unwrap_or((0, 0));
+    // FreeType falls back to the OS/2 typographic, then Windows metrics.
+    if asc == 0
+        && desc == 0
+        && let Ok(os2) = font.os2()
+    {
+        (asc, desc) = (os2.s_typo_ascender(), os2.s_typo_descender());
+        if asc == 0 && desc == 0 {
+            (asc, desc) = (os2.us_win_ascent() as i16, -(os2.us_win_descent() as i16));
+        }
+    }
+    let (ul_pos, ul_thick) = font
+        .post()
+        .map(|p| {
+            let t = p.underline_thickness().to_i16();
+            (p.underline_position().to_i16() - t / 2, t)
+        })
+        .unwrap_or((0, 0));
+
+    let y_scale = div_fix((size * 64.0).round() as i64, upem);
+    let ceil = |v: i64| (v + 63) & !63;
+    let floor = |v: i64| v & !63;
+    let ascent = ceil(mul_fix(asc as i64, y_scale)) as f32 / 64.0;
+    let descent = -(floor(mul_fix(desc as i64, y_scale)) as f32) / 64.0;
+    FontMetrics {
+        ascent,
+        descent,
+        height: ascent + descent,
+        underline_position: -(mul_fix(ul_pos as i64, y_scale) as f32) / 64.0,
+        underline_thickness: mul_fix(ul_thick as i64, y_scale) as f32 / 64.0,
+    }
+}
