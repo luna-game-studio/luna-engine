@@ -40,7 +40,7 @@ pub struct LogicModule;
 
 impl Module for LogicModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(LOGIC, env!("CARGO_PKG_VERSION"), &[])
+        ModuleManifest::new(LOGIC, env!("CARGO_PKG_VERSION"))
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
