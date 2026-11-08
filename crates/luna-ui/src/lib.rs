@@ -34,7 +34,9 @@ use luna_platform_module::Window;
 pub use components::*;
 pub use events::UiEvent;
 pub use kinds::{KINDS, spawn, spawn_root};
-pub use layout::arrangers::{ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, add_spacer};
+pub use layout::arrangers::{
+    ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
+};
 pub use layout::place::{
     LayoutPreset, PresetMode, place, set_anchor, set_anchors_and_offsets_preset,
     set_anchors_preset, set_grow_direction_preset, set_offsets_preset, set_position, set_rect,
@@ -72,6 +74,7 @@ pub fn init(world: &mut World) {
     world.register::<UiSettings>();
     world.register::<UiBox>();
     world.register::<UiCenter>();
+    world.register::<UiPanelBox>();
     events::init(world);
     draw::register(world);
     style::register(world);
@@ -92,7 +95,12 @@ pub fn init(world: &mut World) {
     }
     if settings_entity(world).is_none() {
         let locale = names(world).intern("en");
-        world.spawn((UiSettings::new(locale),));
+        let e = world.singleton(style::SETTINGS);
+        world.insert(e, (UiSettings::new(locale),));
+    }
+    if style::default_theme(world).is_none() {
+        let s = all::<UiSettings>(world)[0].1;
+        style::default_theme::build(world, s.theme_scale, s.default_font);
     }
 }
 

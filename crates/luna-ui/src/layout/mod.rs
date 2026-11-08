@@ -162,6 +162,7 @@ pub struct UiLayoutStats {
 
 /// Lays out every root now (Godot's forced update): applies what changed since the last pass.
 pub fn layout_now(world: &mut World) {
+    style::sync(world);
     text::sync(world);
     let mut cache = world
         .remove_resource::<Cache>()
@@ -262,6 +263,15 @@ impl Cache {
             track::<UiModulate>(world, Source::Visual),
             track::<UiBox>(world, Source::Arranger),
             track::<UiCenter>(world, Source::Arranger),
+            track::<arrangers::UiPanelBox>(world, Source::Arranger),
+            // A node's resolved theme items: separations, fonts, style boxes.
+            track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
+            // shortcut: any style box change relayouts everything; dirty only the nodes whose
+            // resolved style holds the box when themes get large.
+            track::<style::UiStyleBoxEmpty>(world, Source::Everything),
+            track::<style::UiStyleBoxFlat>(world, Source::Everything),
+            track::<style::UiStyleBoxTexture>(world, Source::Everything),
+            track::<style::UiStyleBoxLine>(world, Source::Everything),
             track::<UiKind>(world, Source::Kind),
             track::<UiSettings>(world, Source::Everything),
             track::<text::UiLabel>(world, Source::Kind),

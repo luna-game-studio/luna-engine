@@ -23,6 +23,7 @@ fn arranger_json(a: &Arranger) -> Value {
     match a {
         Arranger::Box(b) => json!({"box": reflected(b)}),
         Arranger::Center(c) => json!({"center": reflected(c)}),
+        Arranger::Panel(p) => json!({"panel": {"min": p.min, "offset": p.offset}}),
     }
 }
 

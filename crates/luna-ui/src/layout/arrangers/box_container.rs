@@ -10,12 +10,9 @@ pub const ALIGN_BEGIN: u8 = 0;
 pub const ALIGN_CENTER: u8 = 1;
 pub const ALIGN_END: u8 = 2;
 
-/// The default theme's box separation.
-const THEME_SEPARATION: i32 = 4;
-
 component! {
     /// Lays children out in a row, or a column when `vertical`, `separation` pixels apart
-    /// (-1: the theme's, 4). `alignment` (`ALIGN_*`) places them when none expands.
+    /// (-1: the theme's `separation`). `alignment` (`ALIGN_*`) places them when none expands.
     pub struct UiBox { pub separation: i32, pub vertical: bool, pub alignment: u8 }
 }
 
@@ -39,11 +36,7 @@ struct Slot {
 
 impl UiBox {
     fn sep(&self) -> i32 {
-        if self.separation < 0 {
-            THEME_SEPARATION
-        } else {
-            self.separation
-        }
+        self.separation
     }
 
     fn axis(&self) -> usize {

@@ -4,8 +4,8 @@
 //! - **Fonts** are entities with [`UiFont`] and the font file in the `font_data` blob (or a
 //!   `base` font they vary); `fallbacks` lists font entities tried after it, `scripts` makes it a
 //!   script fallback (a font pack: ISO 15924 tags such as `Hani`). [`sync`] loads them into the
-//!   module's `FontDb`; a label without a font uses `UiSettings::default_font`, else Open Sans
-//!   SemiBold, which is compiled in.
+//!   module's `FontDb`; a font entity without a file and a base is Open Sans SemiBold, which is
+//!   compiled in (the default theme's font).
 //! - **Labels** keep their text in the `text` blob, split into paragraphs at `\n`. Each
 //!   paragraph is shaped once and kept while its text, font, size, language and direction stay;
 //!   a changed text reshapes only the paragraphs that changed.
@@ -129,7 +129,7 @@ impl Default for UiFont {
 component! {
     /// A label: its text is the `text` blob.
     pub struct UiLabel {
-        // A `UiLabelSettings` entity; none uses the theme's font, size and colour.
+        // A `UiLabelSettings` entity; none uses the theme's font, size, colour and spacing.
         pub settings: Option<Entity>,
         // `ALIGN_LEFT`, `ALIGN_H_CENTER`, `ALIGN_RIGHT`.
         pub h_align: u8,
@@ -189,10 +189,9 @@ component! {
     pub struct UiTranslation { pub locale: u32 }
 }
 
-/// The default theme's label values (Godot's).
+/// Label settings' defaults (Godot's LabelSettings).
 pub const DEFAULT_FONT_SIZE: f32 = 16.0;
 pub const DEFAULT_LINE_SPACING: f32 = 3.0;
-pub const DEFAULT_FONT_COLOR: [f32; 4] = [0.875, 0.875, 0.875, 1.0];
 
 const OPEN_SANS: &[u8] = include_bytes!("../assets/fonts/OpenSans_SemiBold.woff2");
 
@@ -483,18 +482,22 @@ fn sync_fonts(world: &mut World, t: &mut UiText, data: &[Entity], all: bool) {
                 Some(&b) => db.derive(b),
                 None => continue,
             },
-            None => match db.load(world.blob(e, b.data).unwrap_or(&[]).to_vec()) {
-                Ok(faces) => match faces.get(f.face as usize) {
-                    Some(&id) => id,
-                    None => {
-                        log::warn!("font {} has no face {}", e.to_bits(), f.face);
+            None => match world.blob(e, b.data) {
+                // A font without a file is the built-in face.
+                None => t.default_font,
+                Some(data) => match db.load(data.to_vec()) {
+                    Ok(faces) => match faces.get(f.face as usize) {
+                        Some(&id) => id,
+                        None => {
+                            log::warn!("font {} has no face {}", e.to_bits(), f.face);
+                            continue;
+                        }
+                    },
+                    Err(err) => {
+                        log::warn!("font {} does not load: {err:?}", e.to_bits());
                         continue;
                     }
                 },
-                Err(err) => {
-                    log::warn!("font {} does not load: {err:?}", e.to_bits());
-                    continue;
-                }
             },
         };
         // shortcut: replaced faces stay in the FontDb (it cannot unload them); add unloading
@@ -626,21 +629,32 @@ pub(crate) struct LabelStyle {
     pub msdf: bool,
 }
 
-fn label_style(world: &World, t: &UiText, label: &UiLabel) -> LabelStyle {
+fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelStyle {
     let settings = label
         .settings
         .and_then(|s| world.get::<UiLabelSettings>(s).copied());
-    let entity = settings
-        .and_then(|s| s.font)
-        .filter(|f| t.fonts.contains_key(f))
-        .or(t.default_entity.filter(|f| t.fonts.contains_key(f)));
+    let theme = |dt, name| style::value(world, e, dt, name);
+    let loaded = |f: &Entity| t.fonts.contains_key(f);
+    let entity = (settings.and_then(|s| s.font).filter(loaded))
+        .or(theme(style::DATA_FONT, "font").entity().filter(loaded))
+        .or(t.default_entity.filter(loaded));
     let f = entity.and_then(|e| world.get::<UiFont>(e).copied());
+    let int = |dt, name| theme(dt, name).int() as f32;
     LabelStyle {
         font: entity.map_or(t.default_font, |e| t.fonts[&e]),
-        size: settings.map_or(DEFAULT_FONT_SIZE, |s| s.font_size),
-        color: settings.map_or(DEFAULT_FONT_COLOR, |s| s.font_color),
-        line_spacing: settings.map_or(DEFAULT_LINE_SPACING, |s| s.line_spacing),
-        paragraph_spacing: settings.map_or(0.0, |s| s.paragraph_spacing),
+        size: settings.map_or_else(|| int(style::DATA_FONT_SIZE, "font_size"), |s| s.font_size),
+        color: settings.map_or_else(
+            || theme(style::DATA_COLOR, "font_color").color(),
+            |s| s.font_color,
+        ),
+        line_spacing: settings.map_or_else(
+            || int(style::DATA_CONSTANT, "line_spacing"),
+            |s| s.line_spacing,
+        ),
+        paragraph_spacing: settings.map_or_else(
+            || int(style::DATA_CONSTANT, "paragraph_spacing"),
+            |s| s.paragraph_spacing,
+        ),
         oversampling: f.map_or(0.0, |f| f.oversampling),
         antialiasing: f.map_or(AA_GRAY, |f| f.antialiasing),
         msdf: f.is_some_and(|f| f.msdf),
@@ -687,7 +701,7 @@ pub(crate) struct Laid {
 pub(crate) fn lay_out(world: &World, e: Entity, width: f32, trim: bool) -> Option<Laid> {
     let t = world.resource::<UiText>()?;
     let label = world.get::<UiLabel>(e).copied()?;
-    let style = label_style(world, t, &label);
+    let style = label_style(world, t, e, &label);
     let text = shown_text(world, t, e, &label);
     let rtl = world
         .get::<UiGlobal>(e)

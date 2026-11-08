@@ -2157,6 +2157,7 @@ dependencies = [
  "luna-text",
  "png",
  "rayon",
+ "resvg",
  "serde_json",
  "web-time",
 ]

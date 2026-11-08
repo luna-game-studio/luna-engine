@@ -4,9 +4,11 @@
 
 pub mod box_container;
 pub mod center;
+pub mod panel;
 
 pub use box_container::{ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, add_spacer};
 pub use center::UiCenter;
+pub use panel::{Panel, UiPanelBox};
 
 use luna_ecs::{Entity, World};
 
@@ -38,12 +40,20 @@ impl Kid {
 pub enum Arranger {
     Box(UiBox),
     Center(UiCenter),
+    Panel(Panel),
 }
 
 impl Arranger {
     pub fn of(world: &World, e: Entity) -> Option<Arranger> {
-        if let Some(b) = world.get::<UiBox>(e) {
-            return Some(Arranger::Box(*b));
+        if let Some(&b) = world.get::<UiBox>(e) {
+            let separation = match b.separation {
+                s if s < 0 => style::value(world, e, style::DATA_CONSTANT, "separation").int(),
+                s => s,
+            };
+            return Some(Arranger::Box(UiBox { separation, ..b }));
+        }
+        if world.get::<UiPanelBox>(e).is_some() {
+            return Some(Arranger::Panel(Panel::of(world, e)));
         }
         world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
@@ -52,6 +62,7 @@ impl Arranger {
         match self {
             Arranger::Box(_) => "box",
             Arranger::Center(_) => "center",
+            Arranger::Panel(_) => "panel",
         }
     }
 
@@ -68,6 +79,10 @@ impl Arranger {
                 "center: each child gets its minimum size at floor((size - minimum) / 2), or at \
                  floor(-minimum / 2) with use_top_left; the child is then fitted into that slot"
             }
+            Arranger::Panel(_) => {
+                "panel: every child gets the node's rect less the panel style box's content \
+                 margins, unrounded; the child is then fitted into that slot"
+            }
         }
     }
 
@@ -76,6 +91,7 @@ impl Arranger {
         match self {
             Arranger::Box(b) => b.measure(kids),
             Arranger::Center(c) => c.measure(kids),
+            Arranger::Panel(p) => p.measure(kids),
         }
     }
 
@@ -84,6 +100,7 @@ impl Arranger {
         match self {
             Arranger::Box(b) => b.slots(size, me, kids),
             Arranger::Center(c) => c.slots(size, me, kids),
+            Arranger::Panel(p) => p.slots(size, me, kids),
         }
     }
 }
