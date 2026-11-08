@@ -5,6 +5,7 @@ mod caret;
 mod fonts;
 mod line;
 mod shape;
+mod structured;
 mod unicode;
 
 pub use bmfont::{BitmapFont, BitmapGlyph};
@@ -16,6 +17,7 @@ pub use line::{
 pub use shape::{
     Direction, Glyph, GlyphFlags, InlineAlign, Paragraph, Run, ShapedText, TextStyle, VAlign,
 };
+pub use structured::{StructuredText, structured_text};
 pub use unicode::{
     character_breaks, is_valid_identifier, is_valid_letter, strip_diacritics, word_breaks,
 };

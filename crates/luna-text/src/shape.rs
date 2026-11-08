@@ -156,6 +156,8 @@ pub(crate) struct TextData {
     pub(crate) extents: Vec<[f32; 2]>,
     /// ISO 15924 script of every character.
     pub(crate) scripts: Vec<[u8; 4]>,
+    /// Level of the override isolates before each character, which split its bidi runs.
+    pub(crate) isolates: Vec<Option<u8>>,
 }
 
 /// Paragraph or override direction.
@@ -536,13 +538,18 @@ fn shape(
         let para_level = rtl as u8;
         data.levels = vec![para_level; len];
         data.scripts = vec![*b"Zyyy"; len];
+        data.isolates = vec![None; len + 1];
         for (i, &c) in map[..n].iter().enumerate() {
+            let level = analysis
+                .bidi_levels()
+                .get(i)
+                .map_or(para_level, |l| l.to_u8());
             if map[i + 1] == c {
-                continue; // an isolate
+                let before = &mut data.isolates[c as usize];
+                *before = Some(before.map_or(level, |b| b.min(level)));
+                continue;
             }
-            if let Some(level) = analysis.bidi_levels().get(i) {
-                data.levels[c as usize] = level.to_u8();
-            }
+            data.levels[c as usize] = level;
             if let Some((_, s)) = scripts.iter().find(|(r, _)| r.contains(&i)) {
                 data.scripts[c as usize] = *s;
             }
@@ -863,6 +870,14 @@ pub(crate) fn arrange(data: &TextData, groups: Vec<Vec<Glyph>>, chars: Range<u32
     // Runs of clusters with one level, in logical order.
     let mut runs: Vec<(u8, Vec<Vec<Glyph>>)> = Vec::new();
     for group in groups {
+        let start = group[0].cluster.start;
+        // An override isolate between clusters stands as an empty run at its own level.
+        if start > chars.start
+            && let Some(Some(l)) = data.isolates.get(start as usize)
+            && runs.last().is_some_and(|(rl, _)| rl != l)
+        {
+            runs.push((*l, Vec::new()));
+        }
         let l = level(&group);
         match runs.last_mut() {
             Some((rl, run)) if *rl == l => run.push(group),
