@@ -487,12 +487,12 @@ fn sync_fonts(world: &mut World, t: &mut UiText, data: &[Entity], all: bool) {
                 None => t.default_font,
                 Some(data) => match db.load(data.to_vec()) {
                     Ok(faces) => match faces.get(f.face as usize) {
-                    Some(&id) => id,
-                    None => {
-                        log::warn!("font {} has no face {}", e.to_bits(), f.face);
-                        continue;
-                    }
-                },
+                        Some(&id) => id,
+                        None => {
+                            log::warn!("font {} has no face {}", e.to_bits(), f.face);
+                            continue;
+                        }
+                    },
                     Err(err) => {
                         log::warn!("font {} does not load: {err:?}", e.to_bits());
                         continue;

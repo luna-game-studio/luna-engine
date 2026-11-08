@@ -90,7 +90,9 @@ fn stale_default_theme(world: &World, s: &UiSettings) -> bool {
     let font = match s.default_font {
         Some(f) => t.default_font == Some(f),
         // The built-in font is the theme's own.
-        None => t.default_font.is_some_and(|f| world.parent(f) == Some(theme)),
+        None => t
+            .default_font
+            .is_some_and(|f| world.parent(f) == Some(theme)),
     };
     t.default_base_scale != s.theme_scale.clamp(0.5, 8.0) || !font
 }
@@ -106,7 +108,7 @@ pub(crate) fn sync(world: &mut World) {
     if let Some(s) = settings.filter(|s| stale_default_theme(world, s)) {
         super::default_theme::build(world, s.theme_scale, s.default_font);
     }
-    let mut everything = !st.ready;
+    let (mut everything, mut moved) = (!st.ready, false);
     let (mut nodes, mut subtrees, mut themes) = (BTreeSet::new(), vec![], vec![]);
     for (cursor, scope) in &mut st.logs {
         let Some(list) = world.read_changes(cursor) else {
@@ -119,8 +121,9 @@ pub(crate) fn sync(world: &mut World) {
                     nodes.insert(e);
                 }
                 Scope::Subtree => subtrees.push(e),
-                Scope::Moved if world.get::<UiNode>(e).is_none() => {}
+                Scope::Moved if world.get::<UiNode>(e).is_none() => moved = true,
                 Scope::Moved => {
+                    moved = true;
                     let parent = tree::parent(world, e);
                     if st.parents.insert(e, parent) != Some(parent) {
                         subtrees.push(e);
@@ -152,7 +155,9 @@ pub(crate) fn sync(world: &mut World) {
             }
         }
     }
-    st.parents.retain(|&e, _| world.contains(e));
+    if moved {
+        st.parents.retain(|&e, _| world.contains(e));
+    }
     st.ready = true;
     let blob = world.register_blob(RESOLVED_BLOB);
     for e in nodes {
@@ -164,9 +169,9 @@ pub(crate) fn sync(world: &mut World) {
         if items.is_empty() {
             continue;
         }
-        let values = items.iter().flat_map(|&(dt, name)| {
-            cascade::resolve(world, e, dt, name, "").to_bytes()
-        });
+        let values = items
+            .iter()
+            .flat_map(|&(dt, name)| cascade::resolve(world, e, dt, name, "").to_bytes());
         let values: Vec<u8> = values.collect();
         let old = world.blob(e, blob);
         if old != Some(&values[..]) {

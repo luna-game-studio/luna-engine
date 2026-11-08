@@ -1,5 +1,4 @@
-//! The default theme against Godot 4.7's: every item Godot sets, and their values as the
-//! inventory of Godot's default theme lists them.
+//! The default theme against Godot 4.7's: every item Godot sets, with Godot's values.
 
 use std::collections::BTreeSet;
 
@@ -97,18 +96,32 @@ fn theme_defaults_and_variations_are_godot_s() {
     }
     let size = |ty| get(&w, DATA_FONT_SIZE, "font_size", ty).int();
     assert_eq!(
-        [size("HeaderSmall"), size("HeaderMedium"), size("HeaderLarge")],
+        [
+            size("HeaderSmall"),
+            size("HeaderMedium"),
+            size("HeaderLarge")
+        ],
         [20, 24, 28]
     );
     // Rich text's bold and italic faces vary the default font.
-    let bold = get(&w, DATA_FONT, "bold_font", "RichTextLabel").entity().unwrap();
+    let bold = get(&w, DATA_FONT, "bold_font", "RichTextLabel")
+        .entity()
+        .unwrap();
     let bold = *w.get::<UiFont>(bold).unwrap();
     assert_eq!((bold.base, bold.embolden), (Some(font), 1.2));
-    let italics = get(&w, DATA_FONT, "italics_font", "RichTextLabel").entity().unwrap();
-    assert_eq!(w.get::<UiFont>(italics).unwrap().transform, [1.0, 0.2, 0.0, 1.0]);
+    let italics = get(&w, DATA_FONT, "italics_font", "RichTextLabel")
+        .entity()
+        .unwrap();
+    assert_eq!(
+        w.get::<UiFont>(italics).unwrap().transform,
+        [1.0, 0.2, 0.0, 1.0]
+    );
     // Most fonts are placeholders for the default.
     assert_eq!(get(&w, DATA_FONT, "font", "Button"), ThemeValue::Font(None));
-    assert_eq!(get(&w, DATA_FONT_SIZE, "font_size", "Button"), ThemeValue::FontSize(-1));
+    assert_eq!(
+        get(&w, DATA_FONT_SIZE, "font_size", "Button"),
+        ThemeValue::FontSize(-1)
+    );
 }
 
 #[test]
@@ -146,9 +159,15 @@ fn style_boxes_match_godot() {
     assert_eq!(normal.corner_detail, 5);
     assert!(normal.anti_aliasing && normal.draw_center);
     assert_eq!(normal.border_widths, [0; 4]);
-    assert_eq!(flat(&w, "hover", "Button").bg_color, [0.225, 0.225, 0.225, 0.6]);
+    assert_eq!(
+        flat(&w, "hover", "Button").bg_color,
+        [0.225, 0.225, 0.225, 0.6]
+    );
     assert_eq!(flat(&w, "pressed", "Button").bg_color, STYLE_PRESSED);
-    assert_eq!(flat(&w, "disabled", "Button").bg_color, [0.1, 0.1, 0.1, 0.3]);
+    assert_eq!(
+        flat(&w, "disabled", "Button").bg_color,
+        [0.1, 0.1, 0.1, 0.3]
+    );
 
     let focus = flat(&w, "focus", "Button");
     assert_eq!(focus.bg_color, STYLE_FOCUS);
@@ -172,48 +191,83 @@ fn style_boxes_match_godot() {
         get(&w, DATA_STYLEBOX, "normal_mirrored", "OptionButton")
     );
     assert_eq!(empty(&w, "hover", "CheckBox").content_margins, [4.0; 4]);
-    assert_eq!(empty(&w, "normal", "CheckButton").content_margins, [6.0, 4.0, 6.0, 4.0]);
+    assert_eq!(
+        empty(&w, "normal", "CheckButton").content_margins,
+        [6.0, 4.0, 6.0, 4.0]
+    );
     assert_eq!(empty(&w, "normal", "FlatButton").content_margins, [4.0; 4]);
     // Godot's float product 0.6 × 0.85.
-    assert_eq!(flat(&w, "pressed", "FlatButton").bg_color, [0.0, 0.0, 0.0, 0.6f32 * 0.85]);
+    assert_eq!(
+        flat(&w, "pressed", "FlatButton").bg_color,
+        [0.0, 0.0, 0.0, 0.6f32 * 0.85]
+    );
     assert_eq!(empty(&w, "normal", "Label").content_margins, [-1.0; 4]);
 
     let line_edit = flat(&w, "normal", "LineEdit");
     assert_eq!(line_edit.border_widths, [0, 0, 0, 2]);
     assert_eq!(line_edit.border_color, [0.0, 0.0, 0.0, 0.6]);
-    assert_eq!(flat(&w, "read_only", "TextEdit").border_color, [0.0, 0.0, 0.0, 0.3]);
+    assert_eq!(
+        flat(&w, "read_only", "TextEdit").border_color,
+        [0.0, 0.0, 0.0, 0.3]
+    );
 
     let progress = flat(&w, "background", "ProgressBar");
     assert_eq!(
-        (progress.content_margins, progress.corner_radii, progress.corner_detail),
+        (
+            progress.content_margins,
+            progress.corner_radii,
+            progress.corner_detail
+        ),
         ([2.0; 4], [6; 4], 6)
     );
     let scroll = flat(&w, "scroll", "HScrollBar");
-    assert_eq!((scroll.content_margins, scroll.corner_radii), ([0.0, 4.0, 0.0, 4.0], [10; 4]));
-    assert_eq!(flat(&w, "grabber_pressed", "VScrollBar").bg_color, [0.75; 4]);
+    assert_eq!(
+        (scroll.content_margins, scroll.corner_radii),
+        ([0.0, 4.0, 0.0, 4.0], [10; 4])
+    );
+    assert_eq!(
+        flat(&w, "grabber_pressed", "VScrollBar").bg_color,
+        [0.75; 4]
+    );
 
     let scroll_focus = flat(&w, "focus", "ScrollContainer");
     assert_eq!(scroll_focus.expand_margins, [4.0; 4]);
     assert_eq!(scroll_focus.border_color, STYLE_FOCUS);
 
     let joystick = flat(&w, "normal_joystick", "VirtualJoystick");
-    assert_eq!((joystick.corner_detail, joystick.border_widths), (20, [4; 4]));
+    assert_eq!(
+        (joystick.corner_detail, joystick.border_widths),
+        (20, [4; 4])
+    );
     assert!(!joystick.draw_center);
 
     let border = flat(&w, "embedded_border", "Window");
     assert_eq!(border.content_margins, [10.0, 28.0, 10.0, 8.0]);
     assert_eq!(border.expand_margins, [8.0, 32.0, 8.0, 6.0]);
     let dialog = flat(&w, "panel", "AcceptDialog");
-    assert_eq!((dialog.content_margins, dialog.corner_radii), ([8.0; 4], [0; 4]));
+    assert_eq!(
+        (dialog.content_margins, dialog.corner_radii),
+        ([8.0; 4], [0; 4])
+    );
 
-    let e = get(&w, DATA_STYLEBOX, "separator", "PopupMenu").entity().unwrap();
+    let e = get(&w, DATA_STYLEBOX, "separator", "PopupMenu")
+        .entity()
+        .unwrap();
     let sep = *w.get::<UiStyleBoxLine>(e).unwrap();
     assert_eq!(sep.thickness, 1);
     assert_eq!(sep.content_margins, [4.0, 0.0, 4.0, 0.0]);
-    assert_eq!((sep.grow_begin, sep.grow_end, sep.vertical), (1.0, 1.0, false));
-    let e = get(&w, DATA_STYLEBOX, "separator", "VSeparator").entity().unwrap();
+    assert_eq!(
+        (sep.grow_begin, sep.grow_end, sep.vertical),
+        (1.0, 1.0, false)
+    );
+    let e = get(&w, DATA_STYLEBOX, "separator", "VSeparator")
+        .entity()
+        .unwrap();
     let vsep = *w.get::<UiStyleBoxLine>(e).unwrap();
-    assert_eq!((vsep.vertical, vsep.content_margins), (true, [0.0, 4.0, 0.0, 4.0]));
+    assert_eq!(
+        (vsep.vertical, vsep.content_margins),
+        (true, [0.0, 4.0, 0.0, 4.0])
+    );
 
     let popup = flat(&w, "panel", "PopupMenu");
     assert_eq!(popup.border_widths, [2; 4]);
@@ -230,15 +284,27 @@ fn style_boxes_match_godot() {
     assert_eq!(frame.expand_margins, [0.0, 38.0, 0.0, 0.0]);
     assert_eq!(frame.border_widths, [2; 4]);
 
-    assert_eq!(flat(&w, "panel", "Tree").content_margins, [4.0, 4.0, 4.0, 5.0]);
-    assert_eq!(flat(&w, "button_hover", "Tree").bg_color, [0.225, 0.225, 0.225, 0.6]);
+    assert_eq!(
+        flat(&w, "panel", "Tree").content_margins,
+        [4.0, 4.0, 4.0, 5.0]
+    );
+    assert_eq!(
+        flat(&w, "button_hover", "Tree").bg_color,
+        [0.225, 0.225, 0.225, 0.6]
+    );
 
     let tab = flat(&w, "tab_selected", "TabBar");
-    assert_eq!((tab.border_widths, tab.corner_radii), ([0, 2, 0, 0], [0; 4]));
+    assert_eq!(
+        (tab.border_widths, tab.corner_radii),
+        ([0, 2, 0, 0], [0; 4])
+    );
     assert_eq!(tab.border_color, STYLE_FOCUS);
     let unselected = flat(&w, "tab_unselected", "TabContainer");
     assert_eq!(unselected.border_widths, [1, 0, 1, 0]);
-    assert_eq!(flat(&w, "tab_hovered", "TabBar").bg_color, [0.1, 0.1, 0.1, 0.3]);
+    assert_eq!(
+        flat(&w, "tab_hovered", "TabBar").bg_color,
+        [0.1, 0.1, 0.1, 0.3]
+    );
 
     let circle = flat(&w, "picker_focus_circle", "ColorPicker");
     assert_eq!((circle.corner_radii, circle.corner_detail), ([256; 4], 20));
@@ -250,9 +316,15 @@ fn style_boxes_match_godot() {
     assert_eq!(tooltip.bg_color, [0.0, 0.0, 0.0, 0.5]);
     let foldable = flat(&w, "panel", "FoldableContainer");
     assert_eq!(foldable.corner_radii, [0, 0, 3, 3]);
-    assert_eq!(flat(&w, "title_panel", "FoldableContainer").corner_radii, [3, 3, 0, 0]);
+    assert_eq!(
+        flat(&w, "title_panel", "FoldableContainer").corner_radii,
+        [3, 3, 0, 0]
+    );
     let camera = flat(&w, "camera", "GraphEditMinimap");
-    assert_eq!((camera.border_widths, camera.corner_radii), ([1; 4], [0; 4]));
+    assert_eq!(
+        (camera.border_widths, camera.corner_radii),
+        ([1; 4], [0; 4])
+    );
 }
 
 #[test]
@@ -307,7 +379,9 @@ fn icons_are_godot_s_svgs_at_their_size() {
     assert_eq!(checked, icon("checked", "PopupMenu"), "one entity per icon");
     let toggle = *w.get::<UiTexture>(icon("checked", "CheckButton")).unwrap();
     assert_eq!((toggle.width, toggle.height), (32, 16));
-    let hue = *w.get::<UiTexture>(icon("color_hue", "ColorPicker")).unwrap();
+    let hue = *w
+        .get::<UiTexture>(icon("color_hue", "ColorPicker"))
+        .unwrap();
     assert_eq!((hue.width, hue.height), (800, 6));
     let svgs = items(&w, theme(&w))
         .into_iter()

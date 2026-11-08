@@ -103,7 +103,14 @@ impl Builder<'_> {
     }
 
     /// Godot's `make_flat_stylebox`.
-    fn flat(&self, c: Color, m: [f32; 4], radius: i32, center: bool, border: i32) -> UiStyleBoxFlat {
+    fn flat(
+        &self,
+        c: Color,
+        m: [f32; 4],
+        radius: i32,
+        center: bool,
+        border: i32,
+    ) -> UiStyleBoxFlat {
         let detail = ((1.5 * radius as f32).ceil().min(6.0) * self.s) as i32;
         UiStyleBoxFlat {
             bg_color: c,
@@ -150,7 +157,10 @@ fn svg_size(svg: &[u8]) -> [f32; 2] {
         let at = tag.find(&format!(" {name}=\""))? + name.len() + 3;
         tag[at..].split('"').next()?.parse::<f32>().ok()
     };
-    [attr("width").unwrap_or(16.0), attr("height").unwrap_or(16.0)]
+    [
+        attr("width").unwrap_or(16.0),
+        attr("height").unwrap_or(16.0),
+    ]
 }
 
 /// Builds the default theme at `scale` with `font` (none: the built-in Open Sans) into the
@@ -309,7 +319,11 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.color("font_pressed_color", "Button", control_font_pressed_color);
     b.color("font_hover_color", "Button", control_font_hover_color);
     b.color("font_focus_color", "Button", control_font_focus_color);
-    b.color("font_hover_pressed_color", "Button", control_font_pressed_color);
+    b.color(
+        "font_hover_pressed_color",
+        "Button",
+        control_font_pressed_color,
+    );
     b.color("font_disabled_color", "Button", control_font_disabled_color);
     b.color("font_outline_color", "Button", BLACK);
 
@@ -339,8 +353,16 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.color("font_pressed_color", "MenuBar", control_font_pressed_color);
     b.color("font_hover_color", "MenuBar", control_font_hover_color);
     b.color("font_focus_color", "MenuBar", control_font_focus_color);
-    b.color("font_hover_pressed_color", "MenuBar", control_font_pressed_color);
-    b.color("font_disabled_color", "MenuBar", control_font_disabled_color);
+    b.color(
+        "font_hover_pressed_color",
+        "MenuBar",
+        control_font_pressed_color,
+    );
+    b.color(
+        "font_disabled_color",
+        "MenuBar",
+        control_font_disabled_color,
+    );
     b.color("font_outline_color", "MenuBar", BLACK);
 
     b.constant("h_separation", "MenuBar", b.r(4.0));
@@ -352,7 +374,11 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.font_size("font_size", "LinkButton", -1);
 
     b.color("font_color", "LinkButton", control_font_color);
-    b.color("font_pressed_color", "LinkButton", control_font_pressed_color);
+    b.color(
+        "font_pressed_color",
+        "LinkButton",
+        control_font_pressed_color,
+    );
     b.color("font_hover_color", "LinkButton", control_font_hover_color);
     b.color("font_focus_color", "LinkButton", control_font_focus_color);
     b.color("font_outline_color", "LinkButton", BLACK);
@@ -363,7 +389,12 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     // OptionButton
     b.style("focus", "OptionButton", focus);
 
-    let opt = [2.0 * DEFAULT_MARGIN, DEFAULT_MARGIN, 2.0 * DEFAULT_MARGIN, DEFAULT_MARGIN];
+    let opt = [
+        2.0 * DEFAULT_MARGIN,
+        DEFAULT_MARGIN,
+        2.0 * DEFAULT_MARGIN,
+        DEFAULT_MARGIN,
+    ];
     for suffix in ["", "_mirrored"] {
         for (state, c) in [
             ("normal", style_normal_color),
@@ -383,11 +414,23 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.font_size("font_size", "OptionButton", -1);
 
     b.color("font_color", "OptionButton", control_font_color);
-    b.color("font_pressed_color", "OptionButton", control_font_pressed_color);
+    b.color(
+        "font_pressed_color",
+        "OptionButton",
+        control_font_pressed_color,
+    );
     b.color("font_hover_color", "OptionButton", control_font_hover_color);
-    b.color("font_hover_pressed_color", "OptionButton", control_font_pressed_color);
+    b.color(
+        "font_hover_pressed_color",
+        "OptionButton",
+        control_font_pressed_color,
+    );
     b.color("font_focus_color", "OptionButton", control_font_focus_color);
-    b.color("font_disabled_color", "OptionButton", control_font_disabled_color);
+    b.color(
+        "font_disabled_color",
+        "OptionButton",
+        control_font_disabled_color,
+    );
     b.color("font_outline_color", "OptionButton", BLACK);
 
     b.constant("h_separation", "OptionButton", b.r(4.0));
@@ -406,7 +449,11 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.font_size("font_size", "MenuButton", -1);
 
     b.color("font_color", "MenuButton", control_font_color);
-    b.color("font_pressed_color", "MenuButton", control_font_pressed_color);
+    b.color(
+        "font_pressed_color",
+        "MenuButton",
+        control_font_pressed_color,
+    );
     b.color("font_hover_color", "MenuButton", control_font_hover_color);
     b.color("font_focus_color", "MenuButton", control_font_focus_color);
     b.color("font_disabled_color", "MenuButton", [1.0, 1.0, 1.0, 0.3]);
@@ -444,9 +491,17 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.color("font_color", "CheckBox", control_font_color);
     b.color("font_pressed_color", "CheckBox", control_font_pressed_color);
     b.color("font_hover_color", "CheckBox", control_font_hover_color);
-    b.color("font_hover_pressed_color", "CheckBox", control_font_pressed_color);
+    b.color(
+        "font_hover_pressed_color",
+        "CheckBox",
+        control_font_pressed_color,
+    );
     b.color("font_focus_color", "CheckBox", control_font_focus_color);
-    b.color("font_disabled_color", "CheckBox", control_font_disabled_color);
+    b.color(
+        "font_disabled_color",
+        "CheckBox",
+        control_font_disabled_color,
+    );
     b.color("font_outline_color", "CheckBox", BLACK);
 
     b.constant("h_separation", "CheckBox", b.r(4.0));
@@ -474,7 +529,10 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
         ("checked_mirrored", "toggle_on_mirrored"),
         ("checked_disabled_mirrored", "toggle_on_disabled_mirrored"),
         ("unchecked_mirrored", "toggle_off_mirrored"),
-        ("unchecked_disabled_mirrored", "toggle_off_disabled_mirrored"),
+        (
+            "unchecked_disabled_mirrored",
+            "toggle_off_disabled_mirrored",
+        ),
     ] {
         b.icon(item, "CheckButton", icon);
     }
@@ -483,11 +541,23 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.font_size("font_size", "CheckButton", -1);
 
     b.color("font_color", "CheckButton", control_font_color);
-    b.color("font_pressed_color", "CheckButton", control_font_pressed_color);
+    b.color(
+        "font_pressed_color",
+        "CheckButton",
+        control_font_pressed_color,
+    );
     b.color("font_hover_color", "CheckButton", control_font_hover_color);
-    b.color("font_hover_pressed_color", "CheckButton", control_font_pressed_color);
+    b.color(
+        "font_hover_pressed_color",
+        "CheckButton",
+        control_font_pressed_color,
+    );
     b.color("font_focus_color", "CheckButton", control_font_focus_color);
-    b.color("font_disabled_color", "CheckButton", control_font_disabled_color);
+    b.color(
+        "font_disabled_color",
+        "CheckButton",
+        control_font_disabled_color,
+    );
     b.color("font_outline_color", "CheckButton", BLACK);
 
     b.constant("h_separation", "CheckButton", b.r(4.0));
@@ -562,14 +632,30 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.font_size("font_size", "LineEdit", -1);
 
     b.color("font_color", "LineEdit", control_font_color);
-    b.color("font_selected_color", "LineEdit", control_font_pressed_color);
-    b.color("font_uneditable_color", "LineEdit", control_font_disabled_color);
-    b.color("font_placeholder_color", "LineEdit", control_font_placeholder_color);
+    b.color(
+        "font_selected_color",
+        "LineEdit",
+        control_font_pressed_color,
+    );
+    b.color(
+        "font_uneditable_color",
+        "LineEdit",
+        control_font_disabled_color,
+    );
+    b.color(
+        "font_placeholder_color",
+        "LineEdit",
+        control_font_placeholder_color,
+    );
     b.color("font_outline_color", "LineEdit", BLACK);
     b.color("caret_color", "LineEdit", control_font_hover_color);
     b.color("selection_color", "LineEdit", control_selection_color);
     b.color("clear_button_color", "LineEdit", control_font_color);
-    b.color("clear_button_color_pressed", "LineEdit", control_font_pressed_color);
+    b.color(
+        "clear_button_color_pressed",
+        "LineEdit",
+        control_font_pressed_color,
+    );
 
     b.constant("minimum_character_width", "LineEdit", 4);
     b.constant("outline_size", "LineEdit", 0);
@@ -607,8 +693,16 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.color("background_color", "TextEdit", [0.0; 4]);
     b.color("font_color", "TextEdit", control_font_color);
     b.color("font_selected_color", "TextEdit", [0.0; 4]);
-    b.color("font_readonly_color", "TextEdit", control_font_disabled_color);
-    b.color("font_placeholder_color", "TextEdit", control_font_placeholder_color);
+    b.color(
+        "font_readonly_color",
+        "TextEdit",
+        control_font_disabled_color,
+    );
+    b.color(
+        "font_placeholder_color",
+        "TextEdit",
+        control_font_placeholder_color,
+    );
     b.color("font_outline_color", "TextEdit", BLACK);
     b.color("selection_color", "TextEdit", control_selection_color);
     b.color("current_line_color", "TextEdit", [0.25, 0.25, 0.26, 0.8]);
@@ -616,7 +710,11 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.color("caret_background_color", "TextEdit", BLACK);
     b.color("word_highlighted_color", "TextEdit", [0.5, 0.5, 0.5, 0.25]);
     b.color("search_result_color", "TextEdit", rgb(0.3, 0.3, 0.3));
-    b.color("search_result_border_color", "TextEdit", [0.3, 0.3, 0.3, 0.4]);
+    b.color(
+        "search_result_border_color",
+        "TextEdit",
+        [0.3, 0.3, 0.3, 0.4],
+    );
 
     b.constant("line_spacing", "TextEdit", b.r(4.0));
     b.constant("outline_size", "TextEdit", 0);
@@ -651,17 +749,41 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.font_size("font_size", "CodeEdit", -1);
 
     b.color("background_color", "CodeEdit", [0.0; 4]);
-    b.color("completion_background_color", "CodeEdit", rgb(0.17, 0.16, 0.2));
-    b.color("completion_selected_color", "CodeEdit", rgb(0.26, 0.26, 0.27));
-    b.color("completion_existing_color", "CodeEdit", [0.87, 0.87, 0.87, 0.13]);
+    b.color(
+        "completion_background_color",
+        "CodeEdit",
+        rgb(0.17, 0.16, 0.2),
+    );
+    b.color(
+        "completion_selected_color",
+        "CodeEdit",
+        rgb(0.26, 0.26, 0.27),
+    );
+    b.color(
+        "completion_existing_color",
+        "CodeEdit",
+        [0.87, 0.87, 0.87, 0.13],
+    );
     let scroll = mul(control_font_pressed_color, [1.0, 1.0, 1.0, 0.29]);
     b.color("completion_scroll_color", "CodeEdit", scroll);
     let scroll_hovered = mul(control_font_pressed_color, [1.0, 1.0, 1.0, 0.4]);
-    b.color("completion_scroll_hovered_color", "CodeEdit", scroll_hovered);
+    b.color(
+        "completion_scroll_hovered_color",
+        "CodeEdit",
+        scroll_hovered,
+    );
     b.color("font_color", "CodeEdit", control_font_color);
     b.color("font_selected_color", "CodeEdit", [0.0; 4]);
-    b.color("font_readonly_color", "CodeEdit", [0.875, 0.875, 0.875, 0.5]);
-    b.color("font_placeholder_color", "CodeEdit", control_font_placeholder_color);
+    b.color(
+        "font_readonly_color",
+        "CodeEdit",
+        [0.875, 0.875, 0.875, 0.5],
+    );
+    b.color(
+        "font_placeholder_color",
+        "CodeEdit",
+        control_font_placeholder_color,
+    );
     b.color("font_outline_color", "CodeEdit", BLACK);
     b.color("selection_color", "CodeEdit", control_selection_color);
     b.color("bookmark_color", "CodeEdit", [0.5, 0.64, 1.0, 0.8]);
@@ -669,15 +791,27 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.color("executing_line_color", "CodeEdit", rgb(0.98, 0.89, 0.27));
     b.color("current_line_color", "CodeEdit", [0.25, 0.25, 0.26, 0.8]);
     b.color("code_folding_color", "CodeEdit", [0.8, 0.8, 0.8, 0.8]);
-    b.color("folded_code_region_color", "CodeEdit", [0.68, 0.46, 0.77, 0.2]);
+    b.color(
+        "folded_code_region_color",
+        "CodeEdit",
+        [0.68, 0.46, 0.77, 0.2],
+    );
     b.color("caret_color", "CodeEdit", control_font_color);
     b.color("caret_background_color", "CodeEdit", BLACK);
     b.color("brace_mismatch_color", "CodeEdit", rgb(1.0, 0.2, 0.2));
     b.color("line_number_color", "CodeEdit", [0.67, 0.67, 0.67, 0.4]);
     b.color("word_highlighted_color", "CodeEdit", [0.8, 0.9, 0.9, 0.15]);
-    b.color("line_length_guideline_color", "CodeEdit", [0.3, 0.5, 0.8, 0.1]);
+    b.color(
+        "line_length_guideline_color",
+        "CodeEdit",
+        [0.3, 0.5, 0.8, 0.1],
+    );
     b.color("search_result_color", "CodeEdit", rgb(0.3, 0.3, 0.3));
-    b.color("search_result_border_color", "CodeEdit", [0.3, 0.3, 0.3, 0.4]);
+    b.color(
+        "search_result_border_color",
+        "CodeEdit",
+        [0.3, 0.3, 0.3, 0.4],
+    );
 
     b.constant("completion_lines", "CodeEdit", 7);
     b.constant("completion_max_width", "CodeEdit", 50);
@@ -761,20 +895,36 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
         let v = b.empty(unset);
         let e = b.spawn(v);
         b.style(&format!("{dir}_background"), "SpinBox", e);
-        b.style(&format!("{dir}_background_hovered"), "SpinBox", button_hover);
-        b.style(&format!("{dir}_background_pressed"), "SpinBox", button_pressed);
+        b.style(
+            &format!("{dir}_background_hovered"),
+            "SpinBox",
+            button_hover,
+        );
+        b.style(
+            &format!("{dir}_background_pressed"),
+            "SpinBox",
+            button_pressed,
+        );
         let v = b.empty(unset);
         let e = b.spawn(v);
         b.style(&format!("{dir}_background_disabled"), "SpinBox", e);
     }
 
     for dir in ["up", "down"] {
-        b.color(&format!("{dir}_icon_modulate"), "SpinBox", control_font_color);
+        b.color(
+            &format!("{dir}_icon_modulate"),
+            "SpinBox",
+            control_font_color,
+        );
         let hover = control_font_hover_color;
         b.color(&format!("{dir}_hover_icon_modulate"), "SpinBox", hover);
         b.color(&format!("{dir}_pressed_icon_modulate"), "SpinBox", hover);
         let disabled = control_font_disabled_color;
-        b.color(&format!("{dir}_disabled_icon_modulate"), "SpinBox", disabled);
+        b.color(
+            &format!("{dir}_disabled_icon_modulate"),
+            "SpinBox",
+            disabled,
+        );
     }
 
     for item in ["field_and_buttons_separator", "up_down_buttons_separator"] {
@@ -800,8 +950,16 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     let e = b.spawn(v);
     b.style("focus", "ScrollContainer", e);
 
-    b.icon("scroll_hint_vertical", "ScrollContainer", "scroll_hint_vertical");
-    b.icon("scroll_hint_horizontal", "ScrollContainer", "scroll_hint_horizontal");
+    b.icon(
+        "scroll_hint_vertical",
+        "ScrollContainer",
+        "scroll_hint_vertical",
+    );
+    b.icon(
+        "scroll_hint_horizontal",
+        "ScrollContainer",
+        "scroll_hint_horizontal",
+    );
     b.color("scroll_hint_vertical_color", "ScrollContainer", BLACK);
     b.color("scroll_hint_horizontal_color", "ScrollContainer", BLACK);
 
@@ -994,7 +1152,11 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.style("panel_selected", "GraphNode", graphnode_selected);
     b.style("panel_focus", "GraphNode", focus);
     b.style("titlebar", "GraphNode", graphn_sb_titlebar);
-    b.style("titlebar_selected", "GraphNode", graphn_sb_titlebar_selected);
+    b.style(
+        "titlebar_selected",
+        "GraphNode",
+        graphn_sb_titlebar_selected,
+    );
     b.style("slot", "GraphNode", graphnode_slot);
     b.style("slot_selected", "GraphNode", focus);
     b.icon("port", "GraphNode", "graph_port");
@@ -1119,7 +1281,11 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.color("font_color", "Tree", control_font_low_color);
     b.color("font_hovered_color", "Tree", control_font_hover_color);
     b.color("font_hovered_dimmed_color", "Tree", control_font_color);
-    b.color("font_hovered_selected_color", "Tree", control_font_pressed_color);
+    b.color(
+        "font_hovered_selected_color",
+        "Tree",
+        control_font_pressed_color,
+    );
     b.color("font_selected_color", "Tree", control_font_pressed_color);
     b.color("font_disabled_color", "Tree", control_font_disabled_color);
     b.color("font_outline_color", "Tree", BLACK);
@@ -1129,7 +1295,11 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.color("relationship_line_color", "Tree", rgb(0.27, 0.27, 0.27));
     b.color("parent_hl_line_color", "Tree", rgb(0.27, 0.27, 0.27));
     b.color("children_hl_line_color", "Tree", rgb(0.27, 0.27, 0.27));
-    b.color("custom_button_font_highlight", "Tree", control_font_hover_color);
+    b.color(
+        "custom_button_font_highlight",
+        "Tree",
+        control_font_hover_color,
+    );
     b.color("scroll_hint_color", "Tree", BLACK);
 
     for (item, v) in [
@@ -1179,8 +1349,16 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
 
     b.color("font_color", "ItemList", control_font_lower_color);
     b.color("font_hovered_color", "ItemList", control_font_hover_color);
-    b.color("font_hovered_selected_color", "ItemList", control_font_pressed_color);
-    b.color("font_selected_color", "ItemList", control_font_pressed_color);
+    b.color(
+        "font_hovered_selected_color",
+        "ItemList",
+        control_font_pressed_color,
+    );
+    b.color(
+        "font_selected_color",
+        "ItemList",
+        control_font_pressed_color,
+    );
     b.color("font_outline_color", "ItemList", BLACK);
     b.color("guide_color", "ItemList", [0.7, 0.7, 0.7, 0.25]);
     b.color("scroll_hint_color", "ItemList", BLACK);
@@ -1297,7 +1475,11 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.style("sample_focus", "ColorPicker", focus);
     b.style("picker_focus_rectangle", "ColorPicker", focus);
     b.style("picker_focus_circle", "ColorPicker", focus_circle);
-    b.color("focused_not_editing_cursor_color", "ColorPicker", [1.0, 1.0, 1.0, 0.275]);
+    b.color(
+        "focused_not_editing_cursor_color",
+        "ColorPicker",
+        [1.0, 1.0, 1.0, 0.275],
+    );
 
     for (item, icon) in [
         ("menu_option", "tabs_menu_hl"),
@@ -1336,10 +1518,18 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.font_size("font_size", "ColorPickerButton", -1);
 
     b.color("font_color", "ColorPickerButton", WHITE);
-    b.color("font_pressed_color", "ColorPickerButton", rgb(0.8, 0.8, 0.8));
+    b.color(
+        "font_pressed_color",
+        "ColorPickerButton",
+        rgb(0.8, 0.8, 0.8),
+    );
     b.color("font_hover_color", "ColorPickerButton", WHITE);
     b.color("font_focus_color", "ColorPickerButton", WHITE);
-    b.color("font_disabled_color", "ColorPickerButton", [0.9, 0.9, 0.9, 0.3]);
+    b.color(
+        "font_disabled_color",
+        "ColorPickerButton",
+        [0.9, 0.9, 0.9, 0.3],
+    );
     b.color("font_outline_color", "ColorPickerButton", BLACK);
 
     b.constant("h_separation", "ColorPickerButton", b.r(4.0));
@@ -1355,7 +1545,11 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.style("preset_fg", "ColorPresetButton", preset_sb);
     b.style("preset_focus", "ColorPresetButton", focus);
     b.icon("preset_bg", "ColorPresetButton", "mini_checkerboard");
-    b.icon("overbright_indicator", "ColorPresetButton", "color_picker_overbright");
+    b.icon(
+        "overbright_indicator",
+        "ColorPresetButton",
+        "color_picker_overbright",
+    );
 
     // TooltipPanel + TooltipLabel
     b.variation("TooltipPanel", "PopupPanel");
@@ -1389,7 +1583,11 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.font("normal_font", "RichTextLabel", none);
     b.font("bold_font", "RichTextLabel", Some(bold_font));
     b.font("italics_font", "RichTextLabel", Some(italics_font));
-    b.font("bold_italics_font", "RichTextLabel", Some(bold_italics_font));
+    b.font(
+        "bold_italics_font",
+        "RichTextLabel",
+        Some(bold_italics_font),
+    );
     b.font("mono_font", "RichTextLabel", none);
     for item in [
         "normal_font_size",
@@ -1431,9 +1629,17 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.constant("strikethrough_alpha", "RichTextLabel", 50);
 
     // Containers
-    b.color("touch_dragger_color", "SplitContainer", [1.0, 1.0, 1.0, 0.3]);
+    b.color(
+        "touch_dragger_color",
+        "SplitContainer",
+        [1.0, 1.0, 1.0, 0.3],
+    );
     b.color("touch_dragger_pressed_color", "SplitContainer", WHITE);
-    b.color("touch_dragger_hover_color", "SplitContainer", [1.0, 1.0, 1.0, 0.6]);
+    b.color(
+        "touch_dragger_hover_color",
+        "SplitContainer",
+        [1.0, 1.0, 1.0, 0.6],
+    );
 
     b.icon("h_touch_dragger", "SplitContainer", "h_dragger");
     b.icon("v_touch_dragger", "SplitContainer", "v_dragger");
@@ -1497,9 +1703,17 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.color("selection_fill", "GraphEdit", [1.0, 1.0, 1.0, 0.3]);
     b.color("selection_stroke", "GraphEdit", [1.0, 1.0, 1.0, 0.8]);
     b.color("activity", "GraphEdit", WHITE);
-    b.color("connection_hover_tint_color", "GraphEdit", [0.0, 0.0, 0.0, 0.3]);
+    b.color(
+        "connection_hover_tint_color",
+        "GraphEdit",
+        [0.0, 0.0, 0.0, 0.3],
+    );
     b.constant("connection_hover_thickness", "GraphEdit", 0);
-    b.color("connection_valid_target_tint_color", "GraphEdit", [1.0, 1.0, 1.0, 0.4]);
+    b.color(
+        "connection_valid_target_tint_color",
+        "GraphEdit",
+        [1.0, 1.0, 1.0, 0.4],
+    );
     b.color("connection_rim_color", "GraphEdit", style_normal_color);
 
     // Corners: top-left, top-right, bottom-right, bottom-left.
@@ -1534,8 +1748,16 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.font_size("font_size", "FoldableContainer", DEFAULT_FONT_SIZE as i32);
 
     b.color("font_color", "FoldableContainer", control_font_color);
-    b.color("hover_font_color", "FoldableContainer", control_font_hover_color);
-    b.color("collapsed_font_color", "FoldableContainer", control_font_pressed_color);
+    b.color(
+        "hover_font_color",
+        "FoldableContainer",
+        control_font_hover_color,
+    );
+    b.color(
+        "collapsed_font_color",
+        "FoldableContainer",
+        control_font_pressed_color,
+    );
     b.color("font_outline_color", "FoldableContainer", WHITE);
 
     b.icon("expanded_arrow", "FoldableContainer", "arrow_down");

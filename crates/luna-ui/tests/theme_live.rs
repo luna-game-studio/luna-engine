@@ -59,7 +59,11 @@ fn a_label_s_font_size_and_colour_come_from_its_themes() {
 
     set_override(ui.world(), label, "font_size", ThemeValue::FontSize(32)).unwrap();
     ui.step();
-    assert!(ui.size(label)[1] > 1.8 * small, "{small} → {}", ui.size(label)[1]);
+    assert!(
+        ui.size(label)[1] > 1.8 * small,
+        "{small} → {}",
+        ui.size(label)[1]
+    );
     assert_events!(ui, "theme_changed", [label]);
 
     // A placeholder removes the node's own value.
@@ -74,7 +78,14 @@ fn moving_a_node_under_another_theme_restyles_it() {
     let root = ui.root;
     let themed = ui.spawn("control", root);
     let t = spawn_theme(ui.world());
-    set_item(ui.world(), t, "separation", "BoxContainer", ThemeValue::Constant(9)).unwrap();
+    set_item(
+        ui.world(),
+        t,
+        "separation",
+        "BoxContainer",
+        ThemeValue::Constant(9),
+    )
+    .unwrap();
     ui.get_mut::<UiStyle>(themed).theme = Some(t);
     let vbox = ui.spawn("vbox", root);
     ui.step();
@@ -128,7 +139,14 @@ fn a_theme_change_repaints_only_the_nodes_it_restyles() {
         ..UiStyleBoxFlat::default()
     },));
     let t = spawn_theme(w);
-    set_item(w, t, "panel", "PanelContainer", ThemeValue::StyleBox(Some(red))).unwrap();
+    set_item(
+        w,
+        t,
+        "panel",
+        "PanelContainer",
+        ThemeValue::StyleBox(Some(red)),
+    )
+    .unwrap();
     w.get_mut::<UiStyle>(holder).unwrap().theme = Some(t);
     app.update();
     assert_eq!(painted(&app), 1, "only the panel under the theme");
@@ -144,14 +162,23 @@ fn an_icon_is_rasterised_from_its_svg_when_drawn() {
     let w = &mut app.world;
     let root = screen_root(w).unwrap();
     let node = spawn(w, "control", Some(root)).unwrap();
-    let icon = resolve(w, node, DATA_ICON, "checked", "CheckBox").entity().unwrap();
+    let icon = resolve(w, node, DATA_ICON, "checked", "CheckBox")
+        .entity()
+        .unwrap();
     let mut l = draw::DrawList::new();
     l.texture(icon, [0.0, 0.0], [1.0; 4]);
     draw::set_draw(w, node, &l);
     app.update();
     let ui = app.world.resource::<luna_renderer::RenderUi>().unwrap();
     let covered: usize = (ui.textures.values())
-        .map(|t| t.rgba.chunks_exact(4).filter(|p| p[3] > 0).count())
+        .map(|t| {
+            t.rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 0)
+                .count()
+        })
         .sum();
     // A 16 × 16 icon: a rounded 14 × 14 square and a check mark.
     assert!((150..=256).contains(&covered), "{covered} texels drawn");
@@ -181,7 +208,11 @@ fn a_theme_scale_rebuilds_the_default_theme_with_godot_s_quirks() {
     assert_eq!(flat("panel", "AcceptDialog").content_margins, [32.0; 4]);
     let button = flat("normal", "Button");
     assert_eq!(
-        (button.content_margins, button.corner_radii, button.corner_detail),
+        (
+            button.content_margins,
+            button.corner_radii,
+            button.corner_detail
+        ),
         ([8.0; 4], [6; 4], 10)
     );
     assert_eq!(flat("panel", "GraphFrame").expand_margins[1], 76.0);
@@ -190,6 +221,9 @@ fn a_theme_scale_rebuilds_the_default_theme_with_godot_s_quirks() {
     assert_eq!((icon.width, icon.height), (32, 32));
     // The rebuild replaced the resources of the first build.
     let svg = w.blob_id(luna_ui::draw::SVG_BLOB).unwrap();
-    let icons = w.children(theme).filter(|&e| w.blob(e, svg).is_some()).count();
+    let icons = w
+        .children(theme)
+        .filter(|&e| w.blob(e, svg).is_some())
+        .count();
     assert_eq!(icons, 98);
 }

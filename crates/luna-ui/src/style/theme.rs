@@ -181,7 +181,9 @@ impl Item {
 
 pub(crate) fn read_items(bytes: &[u8]) -> Vec<Item> {
     bytes
-        .chunks_exact(RECORD)
+        .as_chunks::<RECORD>()
+        .0
+        .iter()
         .map(|r| Item {
             ty: u32::from_le_bytes(r[0..4].try_into().unwrap()),
             name: u32::from_le_bytes(r[4..8].try_into().unwrap()),
@@ -227,7 +229,9 @@ pub(crate) fn find(bytes: &[u8], ty: u32, name: u32, dt: u8) -> Option<ThemeValu
 
 pub(crate) fn read_pairs(bytes: &[u8]) -> Vec<(u32, u32)> {
     bytes
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|r| {
             let word = |o: usize| u32::from_le_bytes(r[o..o + 4].try_into().unwrap());
             (word(0), word(4))
@@ -337,7 +341,15 @@ pub fn set_item(
     let (ty, name) = (names(world).intern(ty), names(world).intern(name));
     edit_items(world, theme, ITEMS_BLOB, |items| {
         let (dt, value) = (value.data_type(), value.to_bytes());
-        put(items, Item { ty, name, dt, value });
+        put(
+            items,
+            Item {
+                ty,
+                name,
+                dt,
+                value,
+            },
+        );
         Ok(())
     })
 }
@@ -390,7 +402,7 @@ pub(crate) fn has_id(world: &World, theme: Entity, dt: u8, name: u32, ty: u32) -
     };
     let stored = find(blob_bytes(world, theme, ITEMS_BLOB), ty, name, dt);
     stored.is_some_and(|v| v.is_set())
-        || (variation_base(world, theme, ty).is_none() && default_answers(t, dt))
+        || (default_answers(t, dt) && variation_base(world, theme, ty).is_none())
 }
 
 /// The value `theme` gives item `name` of `ty` (Godot's `get_theme_item`): the stored value,
@@ -551,8 +563,10 @@ pub fn type_variation_base(world: &World, theme: Entity, variation: &str) -> Opt
 }
 
 pub(crate) fn variation_base(world: &World, theme: Entity, variation: u32) -> Option<u32> {
-    let pairs = read_pairs(blob_bytes(world, theme, VARIATIONS_BLOB));
-    pairs.into_iter().find(|p| p.0 == variation).map(|p| p.1)
+    let pairs = blob_bytes(world, theme, VARIATIONS_BLOB).as_chunks::<8>().0;
+    let word = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
+    let pair = pairs.iter().find(|p| word(&p[..4]) == variation);
+    pair.map(|p| word(&p[4..]))
 }
 
 /// Copies every item and variation of `from` into `into` (overwriting equal keys), and the
@@ -612,7 +626,12 @@ pub fn set_override(
         items.retain(|i| i.key() != (0, name, dt));
         if value.is_set() {
             let value = value.to_bytes();
-            items.push(Item { ty: 0, name, dt, value });
+            items.push(Item {
+                ty: 0,
+                name,
+                dt,
+                value,
+            });
         }
         Ok(())
     })

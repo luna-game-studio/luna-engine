@@ -12,7 +12,13 @@ fn panel_with_margins(ui: &mut UiTestApp, margins: [f32; 4]) -> Entity {
     let style = ui.world().spawn((UiStyleBoxEmpty {
         content_margins: margins,
     },));
-    set_override(ui.world(), panel, "panel", ThemeValue::StyleBox(Some(style))).unwrap();
+    set_override(
+        ui.world(),
+        panel,
+        "panel",
+        ThemeValue::StyleBox(Some(style)),
+    )
+    .unwrap();
     panel
 }
 

@@ -299,13 +299,9 @@ impl Draw {
             world
                 .query::<(Entity, &UiNode)>()
                 .for_each(world, |(e, _)| nodes.push(e));
-            drawn.extend(
-                nodes
-                    .into_iter()
-                    .filter(|&e| {
-                        world.blob(e, self.draw).is_some() || world.get::<UiPanelBox>(e).is_some()
-                    }),
-            );
+            drawn.extend(nodes.into_iter().filter(|&e| {
+                world.blob(e, self.draw).is_some() || world.get::<UiPanelBox>(e).is_some()
+            }));
             textures.clear();
         }
         for t in textures {
