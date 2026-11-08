@@ -297,7 +297,7 @@ impl ShapedText {
         }
 
         if size == 0 {
-            return vec![range.start..range.start];
+            return std::iter::once(range.start..range.start).collect();
         }
         if lines.is_empty() || (*lines.last().unwrap() < range.end && prev_safe_break < size) {
             if has(BreakFlags::TRIM_START_EDGE_SPACES) {

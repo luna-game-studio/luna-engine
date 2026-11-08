@@ -60,7 +60,7 @@ fn bidi() {
     for g in shaped.glyphs.iter().filter(|g| g.count > 0) {
         let start = g.cluster.start;
         let rtl = g.flags.contains(GlyphFlags::RTL);
-        if start < 7 || start > 26 {
+        if !(7..=26).contains(&start) {
             assert!(!rtl, "incorrect direction at {start}");
         }
         if start > 8 && start < 23 {
