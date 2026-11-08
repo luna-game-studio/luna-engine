@@ -1712,8 +1712,11 @@ impl Backend for VulkanBackend {
             .map(|t| conv::blend(t.blend))
             .collect();
         let color_blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blends);
-        let dynamic = vk::PipelineDynamicStateCreateInfo::default()
-            .dynamic_states(&[vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR]);
+        let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&[
+            vk::DynamicState::VIEWPORT,
+            vk::DynamicState::SCISSOR,
+            vk::DynamicState::BLEND_CONSTANTS,
+        ]);
         let color_formats: Vec<_> = desc
             .color_targets
             .iter()

@@ -113,6 +113,9 @@ pub enum Command {
         offset: u64,
         format: IndexFormat,
     },
+    /// The constant `BlendMode::Constant` weighs the source by; zero at the start of every
+    /// render pass.
+    SetBlendConstant([f32; 4]),
 
     Draw {
         vertex_count: u32,
@@ -176,6 +179,12 @@ pub enum Command {
         dst: BufferHandle,
         dst_offset: u64,
         bytes_per_row: u32,
+    },
+    /// Both regions have the same size; the textures have the same format and are in `CopySrc`
+    /// and `CopyDst`.
+    CopyTextureToTexture {
+        src: TextureRegion,
+        dst: TextureRegion,
     },
     ClearBuffer {
         buffer: BufferHandle,
