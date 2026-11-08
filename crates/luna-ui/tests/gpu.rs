@@ -1234,7 +1234,6 @@ fn line_and_texture_boxes_draw_a_bar_and_a_nine_patch() {
     }
 }
 
-
 macro_rules! test_font {
     ($name:literal) => {
         include_bytes!(concat!("../../luna-text/tests/fonts/", $name)).to_vec()
