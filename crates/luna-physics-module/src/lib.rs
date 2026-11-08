@@ -12,6 +12,8 @@
 //!   that fell asleep since the last frame, so sleeping and static bodies keep their change ticks.
 //!   A pose or velocity game code wrote into an awake body's `Transform` or `Velocity` since
 //!   sync-in is kept, and the next sync-in applies it to the body.
+//! - **events** (`PostUpdate`, after sync-out): sends the contact and trigger records of the
+//!   fixed steps run this frame to the `ContactEvent` and `TriggerEvent` channels.
 
 mod args;
 mod caps;

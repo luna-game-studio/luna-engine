@@ -88,6 +88,8 @@ pub(crate) struct Contacts {
     reports: Vec<AtomicBool>,
     buffers: Vec<Mutex<Vec<Record>>>,
     /// The pairs that sent a began record and no ended one yet.
+    /// shortcut: not saved with the physics state, so a rollback can leave a pair without its
+    /// ended record; save it alongside the state when the state becomes a World blob.
     open: Mutex<HashMap<SubShapeIdPair, Pair>>,
 }
 
