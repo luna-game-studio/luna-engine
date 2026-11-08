@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use crate::entity::{Entities, Location};
 use crate::event::Channel;
+use crate::symbol::Symbols;
 use crate::table::Table;
 use crate::{
     ChannelDesc, ChannelId, Commands, Component, ComponentDesc, ComponentId, EcsError, Entity,
@@ -30,6 +31,7 @@ pub struct World {
     /// Per blob id: the log of entities that changed it, while someone tracks it.
     blob_logs: Vec<Option<ChangeLog>>,
     channels: Vec<Channel>,
+    pub(crate) symbols: Symbols,
 }
 
 type HeldBlob = (BlobId, Box<[u8]>);
@@ -175,6 +177,7 @@ impl World {
             blobs: HashMap::new(),
             blob_logs: Vec::new(),
             channels: Vec::new(),
+            symbols: Symbols::default(),
         };
         w.table_for(&[]); // table 0 holds entities without components
         w
@@ -268,7 +271,7 @@ impl World {
     /// Registers a component by descriptor. Same name + same layout returns the existing id.
     pub fn register_dynamic(&mut self, desc: ComponentDesc) -> Result<ComponentId, EcsError> {
         if let Some(&id) = self.by_name.get(&desc.name) {
-            return if self.components[id.0 as usize] == desc {
+            return if self.components[id.0 as usize].same_layout(&desc) {
                 Ok(id)
             } else {
                 Err(EcsError::LayoutMismatch(desc.name))
@@ -770,7 +773,11 @@ impl World {
     /// the existing id (keeping the first registration's bounds).
     pub fn register_channel(&mut self, desc: ChannelDesc) -> Result<ChannelId, EcsError> {
         if let Some(id) = self.channel_id(&desc.record.name) {
-            return if self.channels[id.0 as usize].desc.record == desc.record {
+            return if self.channels[id.0 as usize]
+                .desc
+                .record
+                .same_layout(&desc.record)
+            {
                 Ok(id)
             } else {
                 Err(EcsError::LayoutMismatch(desc.record.name))
@@ -854,6 +861,7 @@ fn validate(desc: &ComponentDesc) -> Result<(), EcsError> {
         || !desc.align.is_power_of_two()
         || desc.align > 16
         || !desc.size.is_multiple_of(desc.align)
+        || !(desc.default.is_empty() || desc.default.len() == desc.size as usize)
         || desc
             .fields
             .iter()

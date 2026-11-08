@@ -252,6 +252,64 @@ fn a_wasm_hot_module_sends_and_reads_events_and_reads_and_sets_blobs() {
     events_and_blobs("wasm_events", Target::Wasm);
 }
 
+/// The module reads a `counter::Counter` off a singleton found by name, and interns a symbol
+/// and reads its name back.
+fn singletons_and_symbols(test: &str, target: Target) {
+    let path = install(test, target, "");
+    let mut app = App::new();
+    app.load_hot_module(&path).unwrap();
+    let rules = app.world.singleton("game.rules");
+    app.world
+        .insert_raw(rules, &[(counter_id(&app), &42u32.to_ne_bytes())])
+        .unwrap();
+    assert_eq!(
+        app.invoke("counter.singleton.get", json!({ "name": "game.rules" }))
+            .unwrap(),
+        json!({ "entity": rules.to_bits(), "value": 42 })
+    );
+    let made = app
+        .invoke("counter.singleton.get", json!({ "name": "counter" }))
+        .unwrap();
+    let made_entity = app.world.find_singleton("counter").unwrap();
+    assert_eq!(
+        made,
+        json!({ "entity": made_entity.to_bits(), "value": null })
+    );
+
+    let jump = app.world.intern("jump");
+    let got = app
+        .invoke("counter.symbol.get", json!({ "name": "status.burning" }))
+        .unwrap();
+    let burning = app.world.symbol("status.burning").unwrap();
+    assert!(burning > jump);
+    assert_eq!(got, json!({ "id": burning.0, "name": "status.burning" }));
+    assert_eq!(
+        app.invoke("counter.symbol.get", json!({ "name": "jump" }))
+            .unwrap(),
+        json!({ "id": jump.0, "name": "jump" })
+    );
+
+    let symbols = app.invoke("ecs.symbol.list", json!({})).unwrap();
+    app.reload_module("counter").unwrap();
+    assert_eq!(app.invoke("ecs.symbol.list", json!({})).unwrap(), symbols);
+    assert_eq!(
+        app.invoke("counter.symbol.get", json!({ "name": "status.burning" }))
+            .unwrap(),
+        json!({ "id": burning.0, "name": "status.burning" })
+    );
+    assert_eq!(app.world.find_singleton("counter"), Some(made_entity));
+}
+
+#[test]
+fn a_native_hot_module_reads_a_singleton_by_name_and_interns_symbols() {
+    singletons_and_symbols("native_singletons", Target::Native);
+}
+
+#[test]
+fn a_wasm_hot_module_reads_a_singleton_by_name_and_interns_symbols() {
+    singletons_and_symbols("wasm_singletons", Target::Wasm);
+}
+
 #[test]
 fn events_from_a_parallel_native_system_are_logged_in_row_order() {
     let path = install("native_event_order", Target::Native, "");

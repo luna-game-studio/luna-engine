@@ -7,17 +7,23 @@ mod entity;
 mod event;
 mod query;
 mod schedule;
+mod symbol;
 mod table;
 mod world;
 
 pub use commands::Commands;
-pub use component::{Component, ComponentDesc, ComponentId, FieldDesc, FieldType, ScalarKind};
+#[doc(hidden)]
+pub use component::__private;
+pub use component::{
+    Component, ComponentDesc, ComponentFlags, ComponentId, FieldDesc, FieldType, ScalarKind,
+};
 pub use entity::Entity;
 pub use event::{ChannelDesc, ChannelId, Event, EventCursor, Missed};
 #[doc(hidden)]
 pub use query::TermPtr;
 pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
 pub use schedule::{Schedule, Stage, SystemId};
+pub use symbol::Symbol;
 pub use world::{BlobId, Bundle, ChangeCursor, ChangeKind, World};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

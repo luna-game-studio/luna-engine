@@ -77,6 +77,7 @@ fn invalid_descriptors_are_rejected() {
                 kind: ScalarKind::F32,
                 count: 1,
             }],
+            ..Default::default()
         },
     ] {
         assert!(matches!(
@@ -136,6 +137,81 @@ fn zero_sized_components_work_as_tags() {
 
 component! {
     pub struct Link { pub target: Option<luna_ecs::Entity>, pub targets: [Option<luna_ecs::Entity>; 2] }
+}
+
+component! {
+    pub struct Spring { pub stiffness: f32, pub damping: u8, pub on: bool }
+}
+
+impl Default for Spring {
+    fn default() -> Self {
+        Spring {
+            stiffness: 2.5,
+            damping: 7,
+            on: true,
+        }
+    }
+}
+
+#[test]
+fn a_component_with_default_carries_its_default_bytes_in_the_descriptor() {
+    let d = Spring::descriptor();
+    let mut expected = vec![0u8; 8];
+    expected[0..4].copy_from_slice(&2.5f32.to_ne_bytes());
+    expected[4] = 7;
+    expected[5] = 1;
+    assert_eq!(d.default, expected);
+    assert_eq!(d.default_bytes(), expected);
+}
+
+#[test]
+fn a_component_without_default_has_no_default_bytes_and_defaults_to_zeros() {
+    let d = Health::descriptor();
+    assert!(d.default.is_empty());
+    assert_eq!(d.default_bytes(), vec![0u8; 12]);
+}
+
+component! {
+    pub struct Pose { pub x: f32 }
+    flags: OUTPUT | TRANSIENT
+}
+
+#[test]
+fn component_macro_sets_descriptor_flags() {
+    use luna_ecs::ComponentFlags;
+    let f = Pose::descriptor().flags;
+    assert!(f.contains(ComponentFlags::OUTPUT) && f.contains(ComponentFlags::TRANSIENT));
+    assert!(!f.contains(ComponentFlags::MANAGED) && !f.contains(ComponentFlags::ROLLBACK));
+    assert_eq!(Health::descriptor().flags, ComponentFlags::NONE);
+}
+
+#[test]
+fn a_default_of_the_wrong_size_is_rejected() {
+    let mut world = World::new();
+    let bad = ComponentDesc {
+        default: vec![1, 2],
+        ..ComponentDesc::opaque("script::Bad", 4, 4)
+    };
+    assert!(matches!(
+        world.register_dynamic(bad),
+        Err(EcsError::InvalidDescriptor(_))
+    ));
+}
+
+#[test]
+fn registering_again_with_other_defaults_or_flags_keeps_the_first_registration() {
+    let mut world = World::new();
+    let id = world.register::<Spring>();
+    let again = ComponentDesc {
+        default: Vec::new(),
+        flags: luna_ecs::ComponentFlags::OUTPUT,
+        ..Spring::descriptor()
+    };
+    assert_eq!(world.register_dynamic(again), Ok(id));
+    assert_eq!(
+        world.component_desc(id).unwrap().default,
+        Spring::descriptor().default
+    );
 }
 
 #[test]

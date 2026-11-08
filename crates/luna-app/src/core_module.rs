@@ -1,6 +1,6 @@
 //! The core module: module management and generic ECS access by component name.
 
-use luna_ecs::{ComponentId, Entity, EventCursor, QueryDesc, World};
+use luna_ecs::{ComponentFlags, ComponentId, Entity, EventCursor, QueryDesc, World};
 use serde_json::{Map, Value, json};
 
 use crate::reflect;
@@ -123,7 +123,13 @@ fn blobs_arg(world: &World, args: &Value) -> Result<Vec<(luna_ecs::BlobId, Vec<u
         .collect()
 }
 
-fn ecs_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
+/// `components` as (id, bytes): the given fields written over `base(id)` or, without one, over
+/// the component's default.
+fn components_arg(
+    world: &World,
+    args: &Value,
+    base: impl Fn(ComponentId) -> Option<Vec<u8>>,
+) -> Result<Vec<(ComponentId, Vec<u8>)>, CapError> {
     let comps = args
         .get("components")
         .and_then(Value::as_object)
@@ -132,12 +138,17 @@ fn ecs_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
         })?;
     let mut parts = Vec::new();
     for (name, fields) in comps {
-        let id = component_by_name(&app.world, name)?;
-        let desc = app.world.component_desc(id).unwrap();
-        let mut bytes = vec![0u8; desc.size as usize];
+        let id = component_by_name(world, name)?;
+        let desc = world.component_desc(id).unwrap();
+        let mut bytes = base(id).unwrap_or_else(|| desc.default_bytes());
         reflect::write(desc, fields, &mut bytes).map_err(|e| invalid(e.0))?;
         parts.push((id, bytes));
     }
+    Ok(parts)
+}
+
+fn ecs_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let parts = components_arg(&app.world, &args, |_| None)?;
     let blobs = blobs_arg(&app.world, &args)?;
     let parts: Vec<(ComponentId, &[u8])> =
         parts.iter().map(|(id, b)| (*id, b.as_slice())).collect();
@@ -151,6 +162,50 @@ fn ecs_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({ "entity": e.to_bits() }))
 }
 
+/// The bytes of component `id` of `e`, if it has it.
+fn component_bytes(world: &World, e: Entity, id: ComponentId) -> Option<&[u8]> {
+    let size = world.component_desc(id)?.size as usize;
+    let p = world.get_raw(e, id)?;
+    if size == 0 {
+        // A tag's column pointer may dangle.
+        return Some(&[]);
+    }
+    // SAFETY: the entity has the component, its column holds `size` bytes per row, and the World
+    // is borrowed immutably while the bytes are used.
+    Some(unsafe { std::slice::from_raw_parts(p, size) })
+}
+
+fn ecs_set(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let e = entity_arg(&args)?;
+    let world = &app.world;
+    if !world.contains(e) {
+        return Err(CapError::NotFound(format!(
+            "entity {} does not exist",
+            e.to_bits()
+        )));
+    }
+    let parts = components_arg(world, &args, |id| {
+        component_bytes(world, e, id).map(<[u8]>::to_vec)
+    })?;
+    for (id, _) in &parts {
+        let desc = world.component_desc(*id).unwrap();
+        if desc.flags.contains(ComponentFlags::OUTPUT)
+            || desc.flags.contains(ComponentFlags::MANAGED)
+        {
+            return Err(CapError::Denied(format!(
+                "`{}` is written by its owner only (an output or managed component)",
+                desc.name
+            )));
+        }
+    }
+    let parts: Vec<(ComponentId, &[u8])> =
+        parts.iter().map(|(id, b)| (*id, b.as_slice())).collect();
+    app.world
+        .insert_raw(e, &parts)
+        .map_err(|e| CapError::Failed(e.to_string()))?;
+    Ok(json!({ "entity": e.to_bits() }))
+}
+
 fn ecs_get(app: &mut App, args: Value) -> Result<Value, CapError> {
     let e = entity_arg(&args)?;
     if !app.world.contains(e) {
@@ -159,27 +214,34 @@ fn ecs_get(app: &mut App, args: Value) -> Result<Value, CapError> {
             e.to_bits()
         )));
     }
+    entity_json(&app.world, e)
+}
+
+fn ecs_singleton_get(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let name = str_arg(&args, "name")?;
+    let e = app.world.find_singleton(name).ok_or_else(|| {
+        CapError::NotFound(format!(
+            "no singleton named `{name}`; singletons are named after their module"
+        ))
+    })?;
+    let mut v = entity_json(&app.world, e)?;
+    v["name"] = name.into();
+    Ok(v)
+}
+
+/// `{entity, components: name -> fields, blobs: name -> text or bytes}` of a live entity.
+fn entity_json(world: &World, e: Entity) -> Result<Value, CapError> {
     let mut out = Map::new();
-    for (id, desc) in app
-        .world
-        .components()
-        .filter(|(id, _)| app.world.has(e, *id))
-    {
-        let bytes = match (desc.size, app.world.get_raw(e, id)) {
-            (0, _) | (_, None) => &[][..],
-            // SAFETY: the entity has the component, its column holds `size` bytes per row, and the
-            // World is borrowed immutably until the bytes are read.
-            (size, Some(p)) => unsafe { std::slice::from_raw_parts(p, size as usize) },
-        };
+    for (id, desc) in world.components().filter(|(id, _)| world.has(e, *id)) {
+        let bytes = component_bytes(world, e, id).unwrap_or_default();
         out.insert(
             desc.name.clone(),
             reflect::read(desc, bytes).map_err(|e| CapError::Failed(e.0))?,
         );
     }
-    let blobs: Map<String, Value> = app
-        .world
+    let blobs: Map<String, Value> = world
         .blobs_of(e)
-        .map(|(id, b)| (app.world.blob_name(id).unwrap().to_string(), bytes_json(b)))
+        .map(|(id, b)| (world.blob_name(id).unwrap().to_string(), bytes_json(b)))
         .collect();
     Ok(json!({ "entity": e.to_bits(), "components": out, "blobs": blobs }))
 }
@@ -395,7 +457,10 @@ impl Module for CoreModule {
                 title: "List component types".into(),
                 summary: "Lists registered component types with their size, alignment and fields.".into(),
                 description: "Field `kind` is one of u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, entity. \
-                              Fields with `count` > 1 are arrays. Use the names and fields with ecs.spawn and ecs.get."
+                              Fields with `count` > 1 are arrays. `default` holds the field values missing fields take \
+                              (zero when absent). `flags` lists `output` and `managed` (ecs.set refuses them), \
+                              `transient` (not saved) and `rollback` (kept in rollback history). Use the names and \
+                              fields with ecs.spawn, ecs.set and ecs.get."
                     .into(),
                 keywords: strings(&["component", "type", "schema", "layout", "reflect", "fields"]),
                 output_schema: Some(json!({ "type": "object", "properties": { "components": { "type": "array" } } })),
@@ -410,7 +475,8 @@ impl Module for CoreModule {
                 title: "Spawn entity".into(),
                 summary: "Spawns an entity with components given by name and JSON field values, and optional blobs.".into(),
                 description: "`components` maps a component name (see ecs.components) to an object of field values. \
-                              Missing fields are zero. Arrays are JSON arrays; entity fields are entity ids. \
+                              Missing fields take the component's default (see ecs.components; zero without one). \
+                              Arrays are JSON arrays; entity fields are entity ids. \
                               `blobs` maps a registered blob name to its bytes: a string (stored as UTF-8) or an array of byte values."
                     .into(),
                 keywords: strings(&["entity", "spawn", "create", "add", "component", "blob", "text"]),
@@ -432,6 +498,35 @@ impl Module for CoreModule {
                 ..CapabilityDesc::new("ecs.spawn", Effects::Mutating)
             },
             ecs_spawn,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Set components".into(),
+                summary: "Writes field values into components of an existing entity, adding components it lacks.".into(),
+                description: "`components` maps a component name to an object of field values. Fields not given keep \
+                              their value; a component the entity lacks is added with its default for the fields not \
+                              given. Output and managed components (see `flags` in ecs.components) are written by their \
+                              owner only and are refused with DENIED; nothing is written then. Fails with NOT_FOUND if \
+                              the entity does not exist."
+                    .into(),
+                keywords: strings(&["entity", "set", "write", "edit", "update", "component", "fields"]),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "entity": { "type": "integer", "minimum": 1 },
+                        "components": { "type": "object", "additionalProperties": { "type": "object" } },
+                    },
+                    "required": ["entity", "components"],
+                }),
+                output_schema: Some(json!({ "type": "object", "properties": { "entity": { "type": "integer" } } })),
+                idempotent: true,
+                examples: vec![Example::new(
+                    json!({ "entity": 4294967296u64, "components": { "game::Position": { "x": 3.0 } } }),
+                    "move entity 0 (generation 1) to x = 3",
+                )],
+                ..CapabilityDesc::new("ecs.set", Effects::Mutating)
+            },
+            ecs_set,
         )?;
         ctx.capability(
             CapabilityDesc {
@@ -463,6 +558,46 @@ impl Module for CoreModule {
                 ..CapabilityDesc::new("ecs.get", Effects::ReadOnly)
             },
             ecs_get,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Get singleton".into(),
+                summary: "Reads a singleton entity, found by name, with all its components and blobs.".into(),
+                description: "Singletons hold a module's settings and global state and are named after the module \
+                              (`luna.physics`). Returns `name`, `entity`, `components` and `blobs` as ecs.get does. \
+                              Fails with NOT_FOUND if no singleton has that name."
+                    .into(),
+                keywords: strings(&["singleton", "settings", "global", "state", "resource", "module"]),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "name": { "type": "string", "description": "Singleton name, usually a module name" } },
+                    "required": ["name"],
+                }),
+                output_schema: Some(json!({ "type": "object", "properties": { "name": { "type": "string" }, "entity": { "type": "integer" }, "components": { "type": "object" }, "blobs": { "type": "object" } } })),
+                idempotent: true,
+                examples: vec![Example::new(json!({ "name": "game.rules" }), "read the game.rules singleton")],
+                ..CapabilityDesc::new("ecs.singleton.get", Effects::ReadOnly)
+            },
+            ecs_singleton_get,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "List symbols".into(),
+                summary: "Lists the World's interned symbols: names whose index is their id.".into(),
+                description: "Symbols are `u32` ids for names (UI names, action names, tags, state names). Ids follow \
+                              the order names were first interned; a dotted name's parent (`status` for \
+                              `status.burning`) is interned before it."
+                    .into(),
+                keywords: strings(&["symbol", "name", "intern", "tag", "string", "id"]),
+                output_schema: Some(json!({ "type": "object", "properties": { "symbols": { "type": "array", "items": { "type": "string" } } } })),
+                idempotent: true,
+                examples: vec![Example::new(json!({}), "list every symbol")],
+                ..CapabilityDesc::new("ecs.symbol.list", Effects::ReadOnly)
+            },
+            |app, _| {
+                let names: Vec<&str> = app.world.symbols().map(|(_, n)| n).collect();
+                Ok(json!({ "symbols": names }))
+            },
         )?;
         ctx.capability(
             CapabilityDesc {

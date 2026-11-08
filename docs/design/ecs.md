@@ -2,7 +2,7 @@
 
 Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetype.md`. Requirements R2.1–R2.4.
 
-> **Paradigm (R11).** This document describes the ECS as built. `docs/design/paradigm.md` sets its target: symbols and singleton entities replacing typed resources (§5), the core hierarchy (§6), declared access, labels and the fixed-step group (§9), deterministic spawn ids and commands as data (§9.6), snapshots and migration by field name (§13.1, §10.7). Write marking, run ticks and tick clamping (§7) are built (R11-01). Tickets 06, 07, 09, 10, 13, 19, 44.
+> **Paradigm (R11).** This document describes the ECS as built. `docs/design/paradigm.md` sets its target: symbols and singleton entities replacing typed resources (§5), the core hierarchy (§6), declared access, labels and the fixed-step group (§9), deterministic spawn ids and commands as data (§9.6), snapshots and migration by field name (§13.1, §10.7). Write marking, run ticks and tick clamping (§7) are built (R11-01); symbols, singletons, defaults and descriptor flags (§5, §10.7) too (R11-06). Tickets 06, 07, 09, 10, 13, 19, 44.
 
 ## Entities
 
@@ -13,7 +13,9 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 ## Components
 
 - A component is POD: `Copy + Send + Sync + 'static`, no drop, no pointers into other memory. Every component has a `ComponentDesc { name, size, align, fields }`. `fields` lists `{name, offset, kind, count}` with `kind` from a closed set of scalar kinds (`u8..u64`, `i8..i64`, `f32`, `f64`, `bool`, `entity`). The descriptor is what C, hot modules and scripts see; it also drives reflection and layout migration.
-- Components are identified by their stable **name**, never by `TypeId`. Registering a name a second time with an identical descriptor returns the existing `ComponentId`; a different layout is `EcsError::LayoutMismatch`.
+- Components are identified by their stable **name**, never by `TypeId`. Registering a name a second time with the same layout (name, size, align, fields) returns the existing `ComponentId` and keeps the first default and flags; a different layout is `EcsError::LayoutMismatch`.
+- **Defaults.** `ComponentDesc::default` is the value missing fields take: `size` bytes, or empty for all zeros (`default_bytes()`); another length is `InvalidDescriptor`. `component!` fills it from the type's `Default` impl when there is one (field bytes only; padding stays zero) and leaves it empty otherwise.
+- **Flags.** `ComponentDesc::flags` is a `ComponentFlags` bit set: `OUTPUT` (written by its owner only), `MANAGED` (changed only through a core API), `TRANSIENT` (left out of snapshots), `ROLLBACK` (kept in rollback history). `component! { pub struct Pose { .. } flags: OUTPUT | TRANSIENT }`. The World stores them; the generic write paths (`ecs.set`) enforce `OUTPUT` and `MANAGED`.
 - Rust components are declared with the `component!` macro, which emits `#[repr(C)]`, `Clone + Copy`, and a `Component` impl whose descriptor is computed with `offset_of!`. The default name is `<crate>::<Type>`.
 - `align` is at most 16. Larger alignment is rejected at registration (columns are stored in 16-byte aligned blocks). Zero-sized components (tags) are allowed.
 
@@ -39,6 +41,11 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 - **Blobs** hold variable-size bytes on an entity under a registered name (UI text, item lists, draw lists), stored beside the tables, not in columns, so setting one never moves the entity: `register_blob(name) -> BlobId` (same name, same id), `blob_id(name)`, `blob_name(id)`, `blob(e, id) -> Option<&[u8]>`, `blobs_of(e)`, `set_blob(e, id, bytes) -> bool` (false for a dead entity or unregistered id), `Commands::set_blob`, `blob_bytes()` (total held). Despawning frees an entity's blobs. `track_blob_changes(id)` gives a `ChangeCursor` for `read_changes` that logs sets and despawns, with the same bound and `None` rule as component logs. There is no removal: set empty bytes or despawn.
 - **Event channels** are bounded logs of POD records: `register_channel(ChannelDesc { record: ComponentDesc, capacity, payload_bytes }) -> ChannelId`, named by the record's name (the same record returns the existing id and keeps the first bounds; another layout under that name is `LayoutMismatch`). `send_event(ch, record, payload) -> seq` checks the record size and the payload against `payload_bytes`, then drops the oldest events while more than `capacity` events or more than `payload_bytes` of payload are kept. `seq` starts at 0 and counts every event sent to the channel. `channel_cursor(ch)` is an `EventCursor { channel, next }` at the end; `read_events(&mut cursor)` returns the events from `next` on (`Event { seq, record, payload }`) and moves the cursor past them, or `Err(Missed { lost })` with the cursor moved to the oldest event kept. `Commands::send_event` sends when applied, so events from parallel row ranges land in row order for every thread count.
 
+## Symbols and singletons
+
+- **Symbols** are `u32` ids for names (`Symbol`). `intern(name)` returns the existing id or appends a new one; a dotted name interns its parent first (`a`, then `a.b`), so ids follow first-interned order deterministically. `symbol(name)` looks up without interning; `symbol_name(s)`, `symbol_parent(s)` (`a` for `a.b`) and `symbols()` (id order) read the table. Symbols are never removed.
+- **Singletons** are entities registered under a name: `singleton(name)` returns the entity, spawning an empty one the first time (or after it was despawned); `find_singleton(name)` never creates; `singletons()` lists the live ones in creation order. The name is interned as a symbol. A singleton is an ordinary entity: components, blobs, change logs and queries apply.
+
 ## Queries
 
 - `QueryDesc { terms, with, without, changed }` over `ComponentId` is the single query engine; a term is `Entity`, `Read`, `Write` or `WriteMarked`. A term may not be both read and written (`EcsError::AccessConflict` at build time).
@@ -58,7 +65,7 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 
 ## Resources and schedule
 
-- Resources are typed singletons (`insert_resource`, `resource`, `resource_mut`) for Rust code. Resources visible through the ABI are components on a named singleton entity (handled in `luna-app`).
+- Resources are typed singletons (`insert_resource`, `resource`, `resource_mut`) for Rust code. State visible through the ABI belongs in components on a singleton entity (see Symbols and singletons).
 - `Schedule` holds systems in fixed stages: `Startup` (runs once), `First`, `PreUpdate`, `Update`, `PostUpdate`, `Render`, `Last`. Within a stage systems run in insertion order. A system is `Box<dyn FnMut(&mut World) + Send>` with a name. `add_system` returns a `SystemId`; `remove_system(id)` removes it (used when a module is disabled or unloaded).
 
 ## Agent capabilities
@@ -67,12 +74,16 @@ Resolves the map ticket "ECS core design". Evidence: `docs/research/ecs-archetyp
 
 | Id | Effects | Args | Returns |
 |---|---|---|---|
-| `ecs.components` | read-only | — | `components`: every registered type with size, alignment and fields (`kind` u8 … f64, bool, entity; `count` > 1 for arrays) |
-| `ecs.spawn` | mutating | `components`: component name → field values (missing fields are zero); `blobs`: registered blob name → string or byte array | `entity` |
+| `ecs.components` | read-only | — | `components`: every registered type with size, alignment and fields (`kind` u8 … f64, bool, entity; `count` > 1 for arrays), `default` (field values) when it has one and `flags` when it has any |
+| `ecs.spawn` | mutating | `components`: component name → field values (missing fields take the component's default); `blobs`: registered blob name → string or byte array | `entity` |
+| `ecs.set` | mutating | `entity`, `components`: component name → field values (fields not given keep their value; a component the entity lacks is added from its default) | `entity`; `DENIED` for an output or managed component (nothing is written), `NOT_FOUND` for a missing entity |
 | `ecs.despawn` | destructive | `entity` | `despawned` (false if it did not exist) |
 | `ecs.get` | read-only | `entity` | `entity`, `components`: name → field values, `blobs`: name → string if UTF-8, else byte array; fails if it does not exist |
 | `ecs.query` | read-only | `components` (names, all required; empty matches every entity), `limit` (default 100) | `entities` (up to `limit`), `total` |
 | `ecs.events` | read-only | `channel` (record name), `since` (default 0), `limit` (default 100) | `events`: `{seq, record: field values, payload: string or byte array}`, `next` (pass as `since`), `missed` (events dropped before `since` was read) |
+
+| `ecs.singleton.get` | read-only | `name` | `name`, `entity`, `components`, `blobs` as `ecs.get`; `NOT_FOUND` if no singleton has that name |
+| `ecs.symbol.list` | read-only | — | `symbols`: names in id order (the index is the id) |
 
 Entity ids are `Entity::to_bits()` (see Entities).
 

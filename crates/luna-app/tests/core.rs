@@ -83,7 +83,10 @@ fn the_core_capabilities_are_in_the_catalog() {
             "ecs.events",
             "ecs.get",
             "ecs.query",
+            "ecs.set",
+            "ecs.singleton.get",
             "ecs.spawn",
+            "ecs.symbol.list",
             "module.disable",
             "module.enable",
             "module.list",
@@ -335,4 +338,167 @@ fn ecs_events_reads_a_channel_with_records_decoded_by_field() {
         app.invoke("ecs.events", json!({ "channel": "nope::Event" })),
         Err(CapError::InvalidArgs(m)) if m.contains("nope::Event")
     ));
+}
+
+component! {
+    pub struct Mass { pub kg: f32, pub fixed: bool }
+}
+
+impl Default for Mass {
+    fn default() -> Self {
+        Mass {
+            kg: 1.0,
+            fixed: true,
+        }
+    }
+}
+
+component! {
+    pub struct Rect { pub w: f32 }
+    flags: OUTPUT
+}
+
+component! {
+    pub struct Link { pub to: u32 }
+    flags: MANAGED
+}
+
+#[test]
+fn spawn_without_fields_gets_the_component_defaults() {
+    let mut app = App::new();
+    app.world.register::<Mass>();
+    let spawned = app
+        .invoke(
+            "ecs.spawn",
+            json!({ "components": { "luna-app::Mass": {} } }),
+        )
+        .unwrap();
+    let e = Entity::from_bits(spawned["entity"].as_u64().unwrap()).unwrap();
+    assert_eq!(
+        app.world.get::<Mass>(e),
+        Some(&Mass {
+            kg: 1.0,
+            fixed: true
+        })
+    );
+    let spawned = app
+        .invoke(
+            "ecs.spawn",
+            json!({ "components": { "luna-app::Mass": { "kg": 3.0 } } }),
+        )
+        .unwrap();
+    let e = Entity::from_bits(spawned["entity"].as_u64().unwrap()).unwrap();
+    assert_eq!(
+        app.world.get::<Mass>(e),
+        Some(&Mass {
+            kg: 3.0,
+            fixed: true
+        })
+    );
+}
+
+#[test]
+fn ecs_set_writes_the_given_fields_and_adds_missing_components_from_defaults() {
+    let mut app = App::new();
+    app.world.register::<Mass>();
+    let e = app.world.spawn((Position { x: 1.0, y: 2.0 },));
+    let got = app
+        .invoke(
+            "ecs.set",
+            json!({ "entity": e.to_bits(), "components": {
+                "luna-app::Position": { "y": 5.0 }, "luna-app::Mass": { "kg": 2.0 } } }),
+        )
+        .unwrap();
+    assert_eq!(got, json!({ "entity": e.to_bits() }));
+    assert_eq!(
+        app.world.get::<Position>(e),
+        Some(&Position { x: 1.0, y: 5.0 })
+    );
+    assert_eq!(
+        app.world.get::<Mass>(e),
+        Some(&Mass {
+            kg: 2.0,
+            fixed: true
+        })
+    );
+}
+
+#[test]
+fn ecs_set_on_an_output_or_managed_component_is_denied_and_writes_nothing() {
+    let mut app = App::new();
+    app.world.register::<Rect>();
+    app.world.register::<Link>();
+    let e = app
+        .world
+        .spawn((Position { x: 1.0, y: 2.0 }, Rect { w: 4.0 }));
+    for name in ["luna-app::Rect", "luna-app::Link"] {
+        let r = app.invoke(
+            "ecs.set",
+            json!({ "entity": e.to_bits(), "components": {
+                "luna-app::Position": { "x": 9.0 }, name: { } } }),
+        );
+        assert!(
+            matches!(&r, Err(CapError::Denied(m)) if m.contains(name)),
+            "{r:?}"
+        );
+        assert_eq!(r.unwrap_err().status(), luna_abi::status::DENIED);
+    }
+    assert_eq!(
+        app.world.get::<Position>(e),
+        Some(&Position { x: 1.0, y: 2.0 })
+    );
+    assert_eq!(app.world.get::<Rect>(e), Some(&Rect { w: 4.0 }));
+}
+
+#[test]
+fn ecs_set_on_a_missing_entity_is_not_found() {
+    let mut app = App::new();
+    let dead = app.world.spawn_empty();
+    app.world.despawn(dead);
+    let r = app.invoke(
+        "ecs.set",
+        json!({ "entity": dead.to_bits(), "components": {} }),
+    );
+    assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");
+}
+
+#[test]
+fn ecs_components_shows_defaults_and_flags() {
+    let mut app = App::new();
+    app.world.register::<Mass>();
+    app.world.register::<Rect>();
+    let got = app.invoke("ecs.components", json!({})).unwrap();
+    assert_eq!(
+        got["components"][0]["default"],
+        json!({ "kg": 1.0, "fixed": true })
+    );
+    assert_eq!(got["components"][1]["flags"], json!(["output"]));
+}
+
+#[test]
+fn ecs_symbol_list_lists_interned_names_in_id_order() {
+    let mut app = App::new();
+    app.world.intern("status.burning");
+    app.world.intern("jump");
+    assert_eq!(
+        app.invoke("ecs.symbol.list", json!({})).unwrap(),
+        json!({ "symbols": ["status", "status.burning", "jump"] })
+    );
+}
+
+#[test]
+fn ecs_singleton_get_reads_a_singleton_by_name() {
+    let mut app = App::new();
+    let s = app.world.singleton("game.rules");
+    app.world.insert(s, (Position { x: 3.0, y: 4.0 },));
+    let got = app
+        .invoke("ecs.singleton.get", json!({ "name": "game.rules" }))
+        .unwrap();
+    assert_eq!(
+        got,
+        json!({ "name": "game.rules", "entity": s.to_bits(),
+                "components": { "luna-app::Position": { "x": 3.0, "y": 4.0 } }, "blobs": {} })
+    );
+    let r = app.invoke("ecs.singleton.get", json!({ "name": "nope" }));
+    assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");
 }

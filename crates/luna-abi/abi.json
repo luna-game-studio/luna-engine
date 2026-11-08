@@ -1,7 +1,7 @@
 {
   "abi": {
     "major": 2,
-    "minor": 0
+    "minor": 1
   },
   "status": [
     {
@@ -3276,6 +3276,167 @@
         {
           "name": "out",
           "type": "LunaUiRect*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "singleton",
+      "surfaces": [
+        "host"
+      ],
+      "since": 1,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "name",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "len",
+          "type": "uint32_t"
+        },
+        {
+          "name": "out_entity",
+          "type": "uint64_t*"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Finds the singleton entity named `name`, creating it if there is none."
+    },
+    {
+      "name": "symbol_intern",
+      "surfaces": [
+        "host"
+      ],
+      "since": 1,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "name",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "len",
+          "type": "uint32_t"
+        },
+        {
+          "name": "out_id",
+          "type": "uint32_t*"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "The symbol id of `name`, interned if it is new."
+    },
+    {
+      "name": "symbol_name",
+      "surfaces": [
+        "host"
+      ],
+      "since": 1,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "symbol",
+          "type": "uint32_t"
+        },
+        {
+          "name": "dst",
+          "type": "uint8_t*"
+        },
+        {
+          "name": "cap",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Returns the length of the symbol's name and copies it to `dst` if it fits in `cap`; `NOT_FOUND` for an unknown id."
+    },
+    {
+      "name": "luna_singleton_get",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 1,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "name",
+          "type": "const char*"
+        },
+        {
+          "name": "len",
+          "type": "size_t"
+        },
+        {
+          "name": "out_entity",
+          "type": "uint64_t*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_symbol_intern",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 1,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "name",
+          "type": "const char*"
+        },
+        {
+          "name": "len",
+          "type": "size_t"
+        },
+        {
+          "name": "out_id",
+          "type": "uint32_t*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_symbol_name",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 1,
+      "thread": "exclusive",
+      "params": [
+        {
+          "name": "app",
+          "type": "LunaApp*"
+        },
+        {
+          "name": "id",
+          "type": "uint32_t"
+        },
+        {
+          "name": "out",
+          "type": "LunaBuf*"
         }
       ],
       "result": "LunaStatus"

@@ -1,6 +1,7 @@
 //! An example hot module: a `counter::Counter` component, a system that increments every
 //! counter each update and sends a `counter::Stepped` event per counter, and capabilities to
-//! spawn counters, sum them, read the events and read or set a counter's `counter::label` blob.
+//! spawn counters, sum them, read the events, read or set a counter's `counter::label` blob, read
+//! the counter of a singleton found by name and intern symbols.
 //!
 //! Builds as a native `cdylib` and for `wasm32-unknown-unknown`. The `v2` feature increments by
 //! 2 instead of 1; the `wide` feature changes the component's layout.
@@ -40,6 +41,8 @@ const TOTAL: u32 = 0;
 const SPAWN: u32 = 1;
 const EVENTS: u32 = 2;
 const LABEL_CAP: u32 = 3;
+const SINGLETON: u32 = 4;
+const SYMBOL: u32 = 5;
 
 /// Sum gathered by the `SUM` chunks of one `counter.total` invoke.
 static SUM_SO_FAR: AtomicU64 = AtomicU64::new(0);
@@ -169,7 +172,40 @@ impl HotModule for CounterModule {
             ),
             examples: &[(r#"{"entity":4294967296}"#, "read the label of entity 0")],
         };
-        host.register_capability(&label.to_json(), LABEL_CAP)
+        host.register_capability(&label.to_json(), LABEL_CAP)?;
+        let singleton = Capability {
+            id: "counter.singleton.get",
+            title: "Singleton counter",
+            summary: "Reads the counter of the singleton entity named `name`, creating the singleton if there is none.",
+            description: "Returns the singleton's entity and its `counter::Counter` value, or null if it has none.",
+            keywords: &["counter", "singleton", "settings", "global"],
+            effects: "mutating",
+            idempotent: true,
+            input_schema: r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#,
+            output_schema: Some(
+                r#"{"type":"object","properties":{"entity":{"type":"integer"},"value":{"type":["integer","null"]}}}"#,
+            ),
+            examples: &[(
+                r#"{"name":"counter"}"#,
+                "the counter module's own singleton",
+            )],
+        };
+        host.register_capability(&singleton.to_json(), SINGLETON)?;
+        let symbol = Capability {
+            id: "counter.symbol.get",
+            title: "Symbol",
+            summary: "Interns `name` as a symbol and returns its id and the name read back by id.",
+            description: "Names with quotes are not supported.",
+            keywords: &["symbol", "intern", "name", "id"],
+            effects: "mutating",
+            idempotent: true,
+            input_schema: r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#,
+            output_schema: Some(
+                r#"{"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"}}}"#,
+            ),
+            examples: &[(r#"{"name":"status.burning"}"#, "intern a dotted name")],
+        };
+        host.register_capability(&symbol.to_json(), SYMBOL)
     }
 
     fn run_chunk(system: u32, chunk: Chunk<'_>) -> Result<(), i32> {
@@ -266,6 +302,30 @@ impl HotModule for CounterModule {
                     Err(status::NOT_FOUND) => host.set_result(r#"{"label":null}"#),
                     Err(e) => Err(e),
                 }
+            }
+            SINGLETON => {
+                let name = str_arg(args, "name").ok_or(status::INVALID)?;
+                let entity = host.singleton(name)?;
+                let mut c = Counter { value: 0 };
+                // SAFETY: `Counter` is a single integer, no padding.
+                let bytes = unsafe {
+                    std::slice::from_raw_parts_mut(
+                        &mut c as *mut Counter as *mut u8,
+                        size_of::<Counter>(),
+                    )
+                };
+                let value = match host.get(entity, host.component_id(COUNTER)?, bytes) {
+                    Ok(()) => c.value.to_string(),
+                    Err(status::NOT_FOUND) => "null".into(),
+                    Err(e) => return Err(e),
+                };
+                host.set_result(&format!(r#"{{"entity":{entity},"value":{value}}}"#))
+            }
+            SYMBOL => {
+                let name = str_arg(args, "name").ok_or(status::INVALID)?;
+                let id = host.intern(name)?;
+                let back = host.symbol_name(id)?;
+                host.set_result(&format!(r#"{{"id":{id},"name":{}}}"#, json_str(&back)))
             }
             _ => Err(status::NOT_FOUND),
         }

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use luna_abi::status;
 use luna_ecs::{
     Access, BlobId, ChannelId, ComponentId, EcsError, Entity, EventCursor, QueryDesc, QueryState,
-    RawChunk, Stage, World,
+    RawChunk, Stage, Symbol, World,
 };
 use serde_json::Value;
 
@@ -700,6 +700,23 @@ impl Scope<'_, '_> {
             Ok(()) => self.push(Op::SetBlob(e, BlobId(blob), bytes.to_vec())),
             Err(s) => s,
         }
+    }
+
+    pub(crate) fn singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
+        Ok(self.world()?.singleton(name).to_bits())
+    }
+
+    pub(crate) fn symbol_intern(&mut self, name: &[u8]) -> Result<u32, i32> {
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
+        Ok(self.world()?.intern(name).0)
+    }
+
+    /// The symbol's name; the caller copies it out right away.
+    pub(crate) fn symbol_name(&mut self, id: u32) -> Result<&[u8], i32> {
+        let world: &World = self.world()?;
+        let name = world.symbol_name(Symbol(id)).ok_or(status::NOT_FOUND)?;
+        Ok(name.as_bytes())
     }
 
     pub(crate) fn set_result(&mut self, json: &[u8]) -> i32 {

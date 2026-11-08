@@ -1225,6 +1225,28 @@ LunaStatus luna_action_state(struct LunaApp *app,
                              size_t len,
                              struct LunaActionState *out);
 
+// The symbol id of `name`, interned if it is new. Ids follow first-interned order; a dotted
+// name's parent (`status` for `status.burning`) is interned before it.
+//
+// # Safety
+// `app` must be a live App; `name` must point to `len` bytes; `out_id` must be valid.
+LunaStatus luna_symbol_intern(struct LunaApp *app, const char *name, size_t len, uint32_t *out_id);
+
+// Writes the name of symbol `id` into `out`; `LUNA_ERR_NOT_FOUND` for an unknown id.
+//
+// # Safety
+// `app` must be a live App and `out` a valid pointer.
+LunaStatus luna_symbol_name(struct LunaApp *app, uint32_t id, struct LunaBuf *out);
+
+// The singleton entity named `name` (usually a module name), created if there is none.
+//
+// # Safety
+// `app` must be a live App; `name` must point to `len` bytes; `out_entity` must be valid.
+LunaStatus luna_singleton_get(struct LunaApp *app,
+                              const char *name,
+                              size_t len,
+                              uint64_t *out_entity);
+
 // Adds and enables the `luna.ui` module; enables it again if it was disabled.
 //
 // # Safety
