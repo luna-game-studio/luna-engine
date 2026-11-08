@@ -521,7 +521,7 @@ UI blends in sRGB-encoded space, like Godot without HDR 2D and like every UI des
 | Part | Change |
 |---|---|
 | `tonemap` | writes encoded values into `output: Rgba8Unorm` (encode in the shader) instead of `Rgba8UnormSrgb` |
-| debug overlay | blends in encoded space (tests keep their tolerances) |
+| debug overlay | blends in encoded space: colours interpolate and shade linearly, the fragment shader encodes (tests keep their tolerances) |
 | `present` | sRGB surface: decode in the shader (the hardware re-encodes); non-sRGB surface: plain copy (today's rule inverted) |
 | `render.screenshot`, `read_frame` | bytes unchanged in meaning (encoded RGBA8) |
 | `ui` pass | `Load` on `output`, blends directly; theme colours are already encoded |
@@ -546,8 +546,8 @@ Layout in logical units; `UiRoot.scale` = platform scale factor (watched for cha
 
 | Where | Addition | Why |
 |---|---|---|
-| `luna-rhi` | `BlendMode::Subtract` (reverse subtract), `BlendMode::Multiply` (dst colour, zero), `BlendMode::Constant` (constant, one minus src colour) + `Command::SetBlendConstant([f32; 4])` | Godot canvas blend modes; LCD text |
-| `luna-rhi` | `Command::CopyTextureToTexture` (WebGPU `copyTextureToTexture`, `vkCmdCopyImage2`) | render-target textures on the portable material path |
+| `luna-rhi` | `BlendMode::Subtract` (reverse subtract, factors one / one, colour and alpha: premultiplied source), `BlendMode::Multiply` (dst colour, zero; alpha dst alpha, zero), `BlendMode::Constant` (constant, one minus src colour; alpha one, one minus src alpha) + `Command::SetBlendConstant([f32; 4])` (render passes only; the constant is zero at the start of every render pass) | Godot canvas blend modes; LCD text |
+| `luna-rhi` | `Command::CopyTextureToTexture { src: TextureRegion, dst: TextureRegion }` (equal sizes, same format, outside passes; WebGPU `copyTextureToTexture`, `vkCmdCopyImage2`) | render-target textures on the portable material path |
 | `luna-renderer` | encoded output, present decode, `RenderUi` + `ui` passes, render-target material textures | §9.6, §9.7 |
 | not needed | scissor / viewport commands, stencil, MSAA, dual-source blending | clipping is in the shader, AA is analytic; Godot's `msaa_2d` is replaced by analytic AA (recorded deviation) |
 
