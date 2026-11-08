@@ -26,7 +26,7 @@ use luna_platform_module::{
 };
 
 pub use dnd::{
-    DRAG_DATA, UiDrag, UiDragSource, UiDropTarget, cancel_drag, dragging, force_drag,
+    DRAG_DATA, PREVIEW_LAYER, UiDrag, UiDragSource, UiDropTarget, cancel_drag, dragging, force_drag,
 };
 pub use focus::{
     FOCUS_ACCESSIBILITY, FOCUS_ALL, FOCUS_CLICK, FOCUS_NONE, UiWindowFocus, focus_owner, grab_focus,
@@ -379,7 +379,9 @@ impl Router {
         let at = self.at(world, root);
         if let Some(c) = self.capture
             && self.mask & LEFT != 0
-            && self.drag.motion(world, c, [at[0] - from[0], at[1] - from[1]], cause)
+            && self
+                .drag
+                .motion(world, c, [at[0] - from[0], at[1] - from[1]], cause)
         {
             // The source loses the pointer and never sees the release.
             self.capture = None;
@@ -491,7 +493,11 @@ impl Router {
     ) -> bool {
         if bit == LEFT && dnd::dragging(world) {
             let at = self.at(world, root);
-            let on = if self.inside { self.hit(world, root) } else { None };
+            let on = if self.inside {
+                self.hit(world, root)
+            } else {
+                None
+            };
             dnd::drop_on(world, on, Some(at), cause_of(r));
             let shape = on.map_or(ARROW, |o| self.cursor_shape(world, o, at));
             self.show_cursor(world, shape);

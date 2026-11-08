@@ -348,7 +348,13 @@ pub(crate) fn over(
         }
         set_state(world, UiDrag { target, ..d });
     }
-    under.map(|_| if target.is_some() { CAN_DROP } else { FORBIDDEN })
+    under.map(|_| {
+        if target.is_some() {
+            CAN_DROP
+        } else {
+            FORBIDDEN
+        }
+    })
 }
 
 /// Ends the drag with a drop on `on` at `at` (root units; `None` for a keyboard drop), or

@@ -3,8 +3,8 @@
 
 use luna_ecs::Entity;
 use luna_platform::MouseButton::{Left, Middle, Right};
-use luna_ui::testing::UiTestApp;
 use luna_platform_module::{PLATFORM, PointerCursor};
+use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
 /// The scene of Godot's viewport input tests, with `a` a drag source of kind `item` (payload
@@ -239,11 +239,7 @@ fn the_source_never_sees_the_release_of_its_drag() {
     s.start_drag(ON_A);
     s.ui.events();
     s.release(ON_D);
-    let inputs: Vec<_> = s
-        .take("input")
-        .into_iter()
-        .filter(|e| e.0 == a)
-        .collect();
+    let inputs: Vec<_> = s.take("input").into_iter().filter(|e| e.0 == a).collect();
     assert_eq!(inputs, [], "a sees neither the move to d nor the release");
 }
 
@@ -447,7 +443,11 @@ fn the_preview_follows_the_pointer_above_every_root_and_is_never_hit() {
     assert_eq!(s.cursor(), CAN_DROP, "the preview hides no target");
 
     s.release(ON_D);
-    assert_eq!(tree::parent(s.ui.world(), preview), None, "hidden after the drop");
+    assert_eq!(
+        tree::parent(s.ui.world(), preview),
+        None,
+        "hidden after the drop"
+    );
     assert!(s.ui.world().contains(preview), "kept for the next drag");
 }
 
@@ -489,7 +489,11 @@ fn a_drag_drops_on_a_target_in_another_root() {
     s.press(ON_A);
     s.ui.mouse_motion(plus(ON_A, MIN_GRAB, 0.0));
     assert!(s.dragging());
-    assert_eq!(s.take("drag_begin").len(), 1, "every root sees the drag begin");
+    assert_eq!(
+        s.take("drag_begin").len(),
+        1,
+        "every root sees the drag begin"
+    );
     s.ui.mouse_motion(ON_OTHER_TARGET);
     assert_eq!(s.cursor(), CAN_DROP);
     s.release(ON_OTHER_TARGET);
@@ -513,7 +517,10 @@ fn a_drag_from_another_root_drops_on_a_target_in_the_main_one() {
     s.ui.events();
     s.release(ON_D);
     assert!(s.successful());
-    assert_eq!(s.take("drag_end"), [(from, None, 1, String::new())]);
+    assert_eq!(
+        s.take("dropped"),
+        [(d, Some(from), 0, "Drag Data".to_string())]
+    );
 }
 
 #[test]
@@ -523,15 +530,18 @@ fn a_target_sees_the_payload_pass_over_it_where_it_does_not_take_it() {
     s.start_drag(ON_A);
     s.ui.events();
     s.ui.mouse_motion(plus(ON_D, 20.0, 0.0));
-    let over: Vec<_> = s
-        .ui
-        .events()
-        .into_iter()
-        .filter(|(ev, _)| s.ui.kind_name(ev.kind) == "drag_over")
-        .map(|(ev, _)| (ev.source, ev.other, ev.f[0], ev.f[1]))
-        .collect();
+    let over: Vec<_> =
+        s.ui.events()
+            .into_iter()
+            .filter(|(ev, _)| s.ui.kind_name(ev.kind) == "drag_over")
+            .map(|(ev, _)| (ev.source, ev.other, ev.f[0], ev.f[1]))
+            .collect();
     assert_eq!(over, [(Some(d), Some(a), 25.0, 5.0)]);
-    assert_eq!(s.ui.state(d) & STATE_DRAG_OVER, 0, "the right half takes nothing");
+    assert_eq!(
+        s.ui.state(d) & STATE_DRAG_OVER,
+        0,
+        "the right half takes nothing"
+    );
     s.ui.mouse_motion(ON_D);
     assert_ne!(s.ui.state(d) & STATE_DRAG_OVER, 0);
     s.release(ON_D);
@@ -593,7 +603,10 @@ fn the_keyboard_drags_from_the_focused_node_and_drops_on_the_next_one() {
     s.ui.events();
     s.tap("F12");
     assert!(!s.dragging());
-    assert!(s.successful(), "a keyboard drop takes no point into account");
+    assert!(
+        s.successful(),
+        "a keyboard drop takes no point into account"
+    );
     assert_eq!(
         s.take("dropped"),
         [(d, Some(a), 0, "Drag Data".to_string())]
