@@ -260,6 +260,50 @@ def debug_draw(bridge, shot, screenshot=None, settings=None):
     return {**drawn, "screenshot": str(shot)}
 
 
+def check_platform_services(bridge):
+    """Round-trips the system clipboard and primary selection, sets cursors and the IME on the
+    real window, and holds a simulated key until it is released."""
+
+    def invoke(capability, args=None):
+        err, body = bridge.invoke(capability, args)
+        if err:
+            raise RuntimeError(f"{capability}: {body}")
+        return body
+
+    report = {}
+    for primary in (False, True):
+        text = f"luna smoke {'primary' if primary else 'clipboard'} {os.getpid()}"
+        invoke("platform.clipboard.set", {"text": text, "primary": primary})
+        got = invoke("platform.clipboard.get", {"primary": primary})["text"]
+        if got != text:
+            raise RuntimeError(f"clipboard (primary={primary}) read back {got!r}, wrote {text!r}")
+        report["primary" if primary else "clipboard"] = got
+    image = {"width": 2, "height": 2, "rgba": [255, 0, 0, 255] * 4, "hotspot": [0, 0]}
+    for cursor in ({"shape": "ibeam"}, {"image": image}, {"shape": "arrow"}):
+        invoke("platform.set_cursor", cursor)
+        time.sleep(0.1)
+    invoke("platform.ime.set", {"enabled": True, "purpose": "text", "area": [200, 120, 2, 18]})
+    time.sleep(0.1)
+    report["ime"] = invoke("platform.ime.get")
+    invoke("platform.ime.set", {"enabled": False})
+
+    def held():
+        return "KeyQ" in invoke("platform.input")["keys"]
+
+    invoke("platform.input.simulate", {"events": [{"type": "key", "key": "q", "code": "KeyQ", "pressed": True}]})
+    deadline = time.time() + 5
+    while not held() and time.time() < deadline:
+        time.sleep(0.05)
+    if not held():
+        raise RuntimeError("a simulated key press never showed as held")
+    invoke("platform.input.simulate", {"events": [{"type": "key", "key": "q", "code": "KeyQ", "pressed": False}]})
+    time.sleep(0.2)
+    if held():
+        raise RuntimeError("a simulated key release did not release the key")
+    report["simulated_key"] = "held and released"
+    return report
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--features", default="", help="luna-demo features, e.g. vulkan")
@@ -368,6 +412,8 @@ def main():
             report[f"{name}_screenshot"] = str(path)
         # Debug drawing of the hair: its simulated rods and render strands over it.
         report["hair_debug_draw"] = debug_draw(bridge, out / f"{label}-hair-debug-draw.png", settings=HAIR_DEBUG)
+
+        report["platform_services"] = check_platform_services(bridge)
 
         err, body = bridge.invoke("platform.exit")
         report["exit"] = body

@@ -106,6 +106,83 @@ def wait_for(what, timeout, probe):
     raise RuntimeError(f"{what} within {timeout} s; last: {last}")
 
 
+def check_text_bridge(bridge, browser):
+    """Drives the hidden text field the way an IME, a paste and a key press would, and checks the
+    engine sees it: focus follows `platform.ime.set`, the virtual keyboard sets `inputmode`, a
+    composition shows as preedit, a paste fills the clipboard, a key on the field is held, and
+    `platform.set_cursor` sets the canvas's CSS cursor."""
+
+    def js(code):
+        return browser.run("eval", code).strip().strip('"')
+
+    def invoke(capability, args=None):
+        err, body = bridge.invoke(capability, args)
+        if err:
+            raise RuntimeError(f"{capability}: {body}")
+        return body
+
+    field = "document.getElementById('luna-text-input')"
+    invoke("platform.ime.set", {"enabled": True, "purpose": "email", "area": [200, 120, 2, 18]})
+    wait_for(
+        "the text field focused by platform.ime.set",
+        5,
+        lambda: (js("document.activeElement && document.activeElement.id") == "luna-text-input", None),
+    )
+    invoke("platform.virtual_keyboard.set", {"visible": True, "purpose": "email"})
+    mode = wait_for(
+        "inputmode email",
+        5,
+        lambda: (lambda m: (m == "email", m))(js(f"{field}.getAttribute('inputmode')")),
+    )
+
+    js(
+        f"(() => {{ const f = {field};"
+        " f.dispatchEvent(new CompositionEvent('compositionstart', {data: ''}));"
+        " f.value = 'ni'; f.setSelectionRange(2, 2);"
+        " f.dispatchEvent(new InputEvent('input', {data: 'ni', isComposing: true}));"
+        " return 1; })()"
+    )
+    preedit = wait_for(
+        "the composition as preedit",
+        5,
+        lambda: (lambda p: (p == {"text": "ni", "cursor": [2, 2]}, p))(invoke("platform.ime.get")["preedit"]),
+    )
+    js(f"{field}.dispatchEvent(new CompositionEvent('compositionend', {{data: '你'}})) && 1")
+    wait_for("the composition ending", 5, lambda: (invoke("platform.ime.get")["preedit"] is None, None))
+
+    js(
+        "(() => { const d = new DataTransfer(); d.setData('text/plain', 'pasted in chrome');"
+        f" {field}.dispatchEvent(new ClipboardEvent('paste', {{clipboardData: d, bubbles: true}}));"
+        " return 1; })()"
+    )
+    pasted = invoke("platform.clipboard.get")["text"]
+    if pasted != "pasted in chrome":
+        raise RuntimeError(f"a paste event did not reach the clipboard: {pasted!r}")
+
+    key = "{key: 'w', code: 'KeyW', bubbles: true, cancelable: true}"
+    js(f"{field}.dispatchEvent(new KeyboardEvent('keydown', {key})) || 1")
+    wait_for("W held through the text field", 5, lambda: ("KeyW" in invoke("platform.input")["keys"], None))
+    js(f"{field}.dispatchEvent(new KeyboardEvent('keyup', {key})) || 1")
+    wait_for("W released", 5, lambda: ("KeyW" not in invoke("platform.input")["keys"], None))
+
+    invoke("platform.set_cursor", {"shape": "ibeam"})
+    css = wait_for(
+        "the text cursor on the canvas",
+        5,
+        lambda: (lambda c: (c == "text", c))(js("getComputedStyle(document.getElementById('luna-canvas')).cursor")),
+    )
+
+    invoke("platform.virtual_keyboard.set", {"visible": False})
+    invoke("platform.ime.set", {"enabled": False})
+    wait_for(
+        "focus back on the canvas",
+        5,
+        lambda: (js("document.activeElement && document.activeElement.id") == "luna-canvas", None),
+    )
+    invoke("platform.set_cursor", {"shape": "arrow"})
+    return {"inputmode": mode, "preedit": preedit, "pasted": pasted, "cursor": css}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "target" / "browser-smoke"))
@@ -194,6 +271,7 @@ def main():
         report["title"] = title
         if err or title != TITLE:
             raise RuntimeError(f"platform.set_title: {body}; document.title is {title!r}")
+        report["text_bridge"] = check_text_bridge(bridge, browser)
 
         browser.run("screenshot", str(shot))
         report["screenshot"] = str(shot)

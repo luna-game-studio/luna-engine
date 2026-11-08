@@ -148,3 +148,31 @@ _Avoid_: Rig
 **Saved State**:
 What the simulation changes (poses, velocities, sleep timers, cached contacts, constraint impulses, gravity) recorded as bytes, so a world with the same bodies and constraints can roll back to it and repeat the run bit for bit. Settings, shapes and the set of bodies are not part of it.
 _Avoid_: Savegame, checkpoint
+
+## Platform
+
+**Input Event**:
+One thing the user did (a key, typed text, an IME composition step, a pointer, touch or gamepad change), in the order it happened; the frame's events sit next to the held state in `Input`.
+_Avoid_: Message, signal
+
+**Input Action**:
+A named intent (`ui_accept`, `jump`) with bindings to keys, mouse buttons and gamepad inputs and a deadzone, pressed while any binding is held.
+_Avoid_: Shortcut (when meaning the action), keybinding
+
+**Binding**:
+One input of an Input Action, written as text: `cmd+shift+z`, `code:KeyW`, `mouse:Left`, `pad:south`, `pad:left_x-`.
+
+**Command Modifier**:
+The shortcut modifier of the platform: Meta (Command) on Apple systems, Ctrl elsewhere.
+_Avoid_: Cmd-or-Ctrl
+
+**Platform Services**:
+What the OS or browser offers a UI beyond the window: clipboard, cursor shape, IME, virtual keyboard, plus a queue for injected input. Headless they live in memory.
+_Avoid_: Display server
+
+**Preedit**:
+The text an IME is still composing, drawn at the caret until it is committed or cancelled.
+_Avoid_: Composition string, marked text
+
+**Text Bridge**:
+The hidden `<textarea>` the browser build focuses while a text field wants text, so IME composition, mobile keyboards and paste events reach the engine.
