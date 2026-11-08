@@ -627,6 +627,8 @@ pub unsafe extern "C" fn luna_system_remove(app: *mut LunaApp, id: u64) -> LunaS
 
 /// Records spawning an entity with `count` components (bytes back to back in `ids` order, as in
 /// `luna_entity_spawn`). The id written to `out_entity` can be used by other commands right away.
+/// In a parallel system it is provisional: valid in this chunk's commands, including entity
+/// fields of the components they insert, and replaced by the real id when they are applied.
 ///
 /// # Safety
 /// `commands` must be the pointer passed to the running chunk callback; `ids` must hold `count`
@@ -642,28 +644,18 @@ pub unsafe extern "C" fn luna_commands_spawn(
 ) -> LunaStatus {
     guard(|| {
         let c = non_null(commands, "commands")?;
-        let parts = owned(split(
+        let parts = split(
             c.sizes,
             slice(ids, count, "ids")?,
             bytes(data, data_len, "data")?,
-        )?);
+        )?;
         let e = c.cmds.spawn_empty();
-        c.cmds.push(move |w| insert_owned(w, e, &parts));
+        c.cmds.insert_raw(e, &parts);
         if let Some(out) = unsafe { out_entity.as_mut() } {
             *out = e.to_bits();
         }
         Ok(())
     })
-}
-
-fn owned(parts: Vec<(ComponentId, &[u8])>) -> Vec<(ComponentId, Vec<u8>)> {
-    parts.into_iter().map(|(id, b)| (id, b.to_vec())).collect()
-}
-
-fn insert_owned(w: &mut World, e: Entity, parts: &[(ComponentId, Vec<u8>)]) {
-    let parts: Vec<(ComponentId, &[u8])> = parts.iter().map(|(id, b)| (*id, &b[..])).collect();
-    // Sizes were checked when the command was recorded; a dead entity is skipped.
-    let _ = w.insert_raw(e, &parts);
 }
 
 /// Records despawning an entity. Entities that are gone when commands apply are skipped.
@@ -698,8 +690,8 @@ pub unsafe extern "C" fn luna_commands_insert(
     guard(|| {
         let e = self::entity(entity)?;
         let c = non_null(commands, "commands")?;
-        let parts = owned(split(c.sizes, &[component], bytes(data, len, "data")?)?);
-        c.cmds.push(move |w| insert_owned(w, e, &parts));
+        let parts = split(c.sizes, &[component], bytes(data, len, "data")?)?;
+        c.cmds.insert_raw(e, &parts);
         Ok(())
     })
 }
@@ -716,9 +708,9 @@ pub unsafe extern "C" fn luna_commands_remove(
 ) -> LunaStatus {
     guard(|| {
         let e = self::entity(entity)?;
-        non_null(commands, "commands")?.cmds.push(move |w| {
-            w.remove_raw(e, ComponentId(component));
-        });
+        non_null(commands, "commands")?
+            .cmds
+            .remove_raw(e, ComponentId(component));
         Ok(())
     })
 }

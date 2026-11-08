@@ -576,6 +576,8 @@ LunaStatus luna_system_remove(struct LunaApp *app, uint64_t id);
 
 // Records spawning an entity with `count` components (bytes back to back in `ids` order, as in
 // `luna_entity_spawn`). The id written to `out_entity` can be used by other commands right away.
+// In a parallel system it is provisional: valid in this chunk's commands, including entity
+// fields of the components they insert, and replaced by the real id when they are applied.
 //
 // # Safety
 // `commands` must be the pointer passed to the running chunk callback; `ids` must hold `count`

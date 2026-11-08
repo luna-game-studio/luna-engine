@@ -1,5 +1,5 @@
 //! What the ECS's basic operations cost at 1k and 100k entities in one table, and over 10 and
-//! 500 tables, with the write-marking, query, structural-change and event gates asserted.
+//! 500 tables, with the write-marking, query, structural-change, event and command gates asserted.
 //!
 //! Run with `cargo test --release -p luna-ecs --test cost -- --ignored --nocapture`. On a hybrid
 //! CPU, run the test binary under `taskset` on the performance cores: efficiency cores take
@@ -297,4 +297,74 @@ fn a_system_writing_100k_rows_by_id_takes_one_tick() {
     let ticks = w.change_tick().wrapping_sub(before);
     println!("100k get_mut in one system: {took:.1} µs, {ticks} tick(s)");
     assert_eq!(ticks, 1);
+}
+
+/// Nanoseconds per entity of (commands, direct) for inserting then removing a tag on `n`
+/// entities, and for spawning then despawning `n` entities with two components.
+fn command_and_direct_ns(n: usize) -> [(f64, f64); 2] {
+    let (mut w, es) = world(n);
+    let tag_commands = us(|| {
+        let mut cmds = w.commands();
+        for &e in &es {
+            cmds.insert(e, (Tag {},));
+        }
+        cmds.apply(&mut w);
+        let mut cmds = w.commands();
+        for &e in &es {
+            cmds.remove::<Tag>(e);
+        }
+        cmds.apply(&mut w);
+    });
+    let tag_direct = us(|| {
+        for &e in &es {
+            w.insert(e, (Tag {},));
+        }
+        for &e in &es {
+            w.remove::<Tag>(e);
+        }
+    });
+    let mut spawned = Vec::with_capacity(n);
+    let spawn_commands = us(|| {
+        let mut cmds = w.commands();
+        for i in 0..n {
+            spawned.push(cmds.spawn((Pos { x: i as f32 }, Vel { x: 1.0 })));
+        }
+        cmds.apply(&mut w);
+        for e in spawned.drain(..) {
+            w.despawn(e);
+        }
+    });
+    let spawn_direct = us(|| {
+        for i in 0..n {
+            spawned.push(w.spawn((Pos { x: i as f32 }, Vel { x: 1.0 })));
+        }
+        for e in spawned.drain(..) {
+            w.despawn(e);
+        }
+    });
+    let ns = |t: f64| t * 1e3 / n as f64;
+    [
+        (ns(tag_commands), ns(tag_direct)),
+        (ns(spawn_commands), ns(spawn_direct)),
+    ]
+}
+
+#[test]
+#[ignore = "benchmark: run with --release --ignored --nocapture"]
+fn commands_cost_at_most_direct_calls_plus_20_percent() {
+    let [(tag, tag_direct), (spawn, spawn_direct)] = command_and_direct_ns(10_000);
+    println!(
+        "per entity: tag insert+remove via commands {tag:.1} ns, direct {tag_direct:.1} ns | \
+         spawn+despawn via commands {spawn:.1} ns, direct {spawn_direct:.1} ns"
+    );
+    assert!(
+        tag <= 1.2 * tag_direct,
+        "a tag insert+remove through commands costs {:.2}x the direct calls (gate 1.2x)",
+        tag / tag_direct
+    );
+    assert!(
+        spawn <= 1.2 * spawn_direct,
+        "a spawn+despawn through commands costs {:.2}x the direct calls (gate 1.2x)",
+        spawn / spawn_direct
+    );
 }
