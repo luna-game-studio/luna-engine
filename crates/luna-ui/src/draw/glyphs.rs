@@ -95,7 +95,8 @@ impl Glyphs {
             if let Some(b) = db.bitmap(font) {
                 // shortcut: bitmap glyphs draw fills and shadows only, after the label's other
                 // glyphs; read outline channels when bitmap fonts with outlines appear.
-                let page = b.glyphs.get(&g.id).filter(|_| g.outline == 0.0);
+                let page = (b.glyphs.get(&g.id))
+                    .filter(|bg| g.outline == 0.0 && bg.uv[2] > 0.0 && bg.uv[3] > 0.0);
                 if let Some(bg) = page
                     && let Some(tex) = text::font_page(world, font, bg.page)
                 {
