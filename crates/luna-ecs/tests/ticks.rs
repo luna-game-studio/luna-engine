@@ -11,7 +11,10 @@ fn n(full: usize) -> usize {
 }
 
 fn logged(world: &World, cursor: &mut ChangeCursor) -> Vec<Entity> {
-    world.read_changes(cursor).expect("the log reaches back").to_vec()
+    world
+        .read_changes(cursor)
+        .expect("the log reaches back")
+        .to_vec()
 }
 
 #[test]
@@ -137,7 +140,11 @@ fn a_system_run_takes_one_tick_however_many_rows_it_writes() {
     let before = world.change_tick();
     s.run(&mut world);
     assert_eq!(world.change_tick().wrapping_sub(before), 1);
-    assert_eq!(logged(&world, &mut cursor).len(), n(100_000), "one entry per row");
+    assert_eq!(
+        logged(&world, &mut cursor).len(),
+        n(100_000),
+        "one entry per row"
+    );
 }
 
 #[test]
@@ -166,10 +173,7 @@ fn a_changed_filter_sees_writes_of_earlier_systems_and_runs() {
     s.run(&mut world);
     world.get_mut::<Pos>(a).unwrap().x = 5.0;
     s.run(&mut world);
-    assert_eq!(
-        *seen.lock().unwrap(),
-        vec![vec![a, b], vec![b], vec![a, b]]
-    );
+    assert_eq!(*seen.lock().unwrap(), vec![vec![a, b], vec![b], vec![a, b]]);
 }
 
 #[test]
@@ -188,7 +192,11 @@ fn old_rows_are_unchanged_after_tick_wrap() {
 
     let mut seen = Vec::new();
     recent.for_each(&mut world, |(e,)| seen.push(e));
-    assert_eq!(seen, vec![written], "rows older than the last run are unchanged");
+    assert_eq!(
+        seen,
+        vec![written],
+        "rows older than the last run are unchanged"
+    );
     let mut seen = Vec::new();
     stale.for_each(&mut world, |(e,)| seen.push(e));
     seen.sort();

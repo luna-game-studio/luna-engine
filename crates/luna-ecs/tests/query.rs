@@ -73,7 +73,9 @@ fn changed_filter_reports_only_rows_written_since_the_last_run() {
     assert_eq!(collect(&mut changed, &mut world), vec![]);
     world.get_mut::<Pos>(b).unwrap().x = 3.0;
     assert_eq!(collect(&mut changed, &mut world), vec![b]);
-    world.query::<(&mut Pos,)>().for_each(&mut world, |(mut p,)| p.x += 1.0);
+    world
+        .query::<(&mut Pos,)>()
+        .for_each(&mut world, |(mut p,)| p.x += 1.0);
     assert_eq!(collect(&mut changed, &mut world), vec![a, b]);
 }
 

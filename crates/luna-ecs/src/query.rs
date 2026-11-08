@@ -323,9 +323,7 @@ impl TablePtrs {
         terms: &[TermPtr],
         mut f: impl FnMut(RawChunk<'_>),
     ) {
-        let marked = access
-            .iter()
-            .any(|a| matches!(a, Access::WriteMarked(_)));
+        let marked = access.iter().any(|a| matches!(a, Access::WriteMarked(_)));
         let mut emit = |s: usize, e: usize| {
             let columns: Vec<*mut u8> = terms
                 .iter()

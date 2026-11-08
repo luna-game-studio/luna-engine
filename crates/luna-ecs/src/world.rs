@@ -640,7 +640,12 @@ impl World {
         cursor: &mut ChangeCursor,
     ) -> Option<impl ExactSizeIterator<Item = (Entity, ChangeKind)> + '_> {
         let (log, from) = self.read_log(cursor)?;
-        Some(log.entities[from..].iter().copied().zip(log.kinds[from..].iter().copied()))
+        Some(
+            log.entities[from..]
+                .iter()
+                .copied()
+                .zip(log.kinds[from..].iter().copied()),
+        )
     }
 
     /// The cursor's log and the index of its first unread entry; moves the cursor to the end.

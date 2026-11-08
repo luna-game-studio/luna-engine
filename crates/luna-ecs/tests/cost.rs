@@ -6,7 +6,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use luna_ecs::{Entity, Schedule, Stage, World, component};
+use luna_ecs::{Component, Entity, Schedule, Stage, World, component};
 
 component! { pub struct Pos { pub x: f32 } }
 component! { pub struct Vel { pub x: f32 } }
@@ -45,7 +45,7 @@ fn fragmented(n: usize, tables: usize) -> World {
     let ids: Vec<_> = (0..9)
         .map(|i| {
             world
-                .register_dynamic(luna_ecs::ComponentDesc::opaque(&format!("cost::T{i}"), 0, 1))
+                .register_dynamic(luna_ecs::ComponentDesc::opaque(format!("cost::T{i}"), 0, 1))
                 .unwrap()
         })
         .collect();
@@ -154,8 +154,6 @@ fn passes(n: usize) -> Row {
         logged_by_write_nothing: logged,
     }
 }
-
-use luna_ecs::Component;
 
 fn tables(n: usize, tables: usize) {
     let mut w = fragmented(n, tables);
