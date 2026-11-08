@@ -22,7 +22,7 @@ pub use event::{ChannelDesc, ChannelId, Event, EventCursor, Missed};
 #[doc(hidden)]
 pub use query::TermPtr;
 pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
-pub use schedule::{Schedule, Stage, SystemId};
+pub use schedule::{CORE, FixedTime, Schedule, Stage, SystemDesc, SystemId, Time};
 pub use symbol::Symbol;
 pub use world::{BlobId, Bundle, ChangeCursor, ChangeKind, World};
 
@@ -43,6 +43,8 @@ pub enum EcsError {
         limit: u32,
         got: usize,
     },
+    /// Systems' `before` / `after` constraints close a cycle; the systems in run order.
+    OrderCycle(Vec<String>),
 }
 
 impl std::fmt::Display for EcsError {
@@ -77,6 +79,12 @@ impl std::fmt::Display for EcsError {
             } => write!(
                 f,
                 "event payload of {got} bytes exceeds channel `{channel}`'s {limit}-byte payload bound"
+            ),
+            EcsError::OrderCycle(names) => write!(
+                f,
+                "systems are ordered in a cycle: {} → {}",
+                names.join(" → "),
+                names[0]
             ),
         }
     }
