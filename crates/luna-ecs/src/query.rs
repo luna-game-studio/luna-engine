@@ -829,6 +829,30 @@ impl<Q: QueryData> QueryState<Q> {
         }
     }
 
+    /// [`QueryState::for_each_sys`] with a command buffer: a serial run fills one buffer, a
+    /// parallel run one per row range; they are applied in row order after the pass, so the
+    /// results do not depend on the switch or the thread count.
+    pub fn for_each_sys_with_commands(
+        &mut self,
+        world: &mut World,
+        f: impl for<'a> Fn(&mut Commands, Q::Item<'a>) + Send + Sync,
+    ) {
+        if self.parallel && thread_count() > 1 {
+            self.match_tables(world);
+            let rows: usize = self
+                .matched
+                .iter()
+                .map(|&t| world.tables[t as usize].len())
+                .sum();
+            if rows >= PAR_MIN_ROWS {
+                return self.par_for_each_with_commands(world, f);
+            }
+        }
+        let mut cmds = world.commands();
+        self.for_each(world, |item| f(&mut cmds, item));
+        cmds.apply(world);
+    }
+
     /// Logs the rows each range marked, in range order, and remembers this run.
     fn finish(&mut self, world: &mut World, run: Run, marks: Vec<(u32, Marks)>) {
         for (table, per_term) in marks {
