@@ -11,4 +11,4 @@
 
 - skrifa is pinned to the version parley_engine uses, so there is one fontations copy; upgrading parley is a ticket of its own.
 - ICU4X dictionary data (~3 MB) is a feature, opt-in on the web. Browsers expose no system fonts, so fallback fonts are fetched packs there.
-- Graphite shaping and SVG-in-OpenType glyphs are not supported.
+- Graphite shaping is not supported. SVG-in-OpenType glyphs are rendered with resvg, which `luna-ui` already uses for icons.
