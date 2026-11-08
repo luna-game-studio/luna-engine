@@ -1877,6 +1877,7 @@ dependencies = [
  "luna-ecs",
  "luna-platform",
  "luna-renderer",
+ "luna-scene",
  "luna-ui",
  "serde",
  "serde_json",
@@ -1931,6 +1932,7 @@ dependencies = [
  "luna-ecs",
  "luna-physics-module",
  "luna-renderer",
+ "luna-scene",
  "luna-ui",
  "serde_json",
 ]
@@ -2008,6 +2010,7 @@ dependencies = [
  "luna-platform",
  "luna-renderer",
  "luna-rhi",
+ "luna-scene",
  "rayon",
  "serde_json",
 ]
@@ -2055,6 +2058,7 @@ dependencies = [
  "luna-platform",
  "luna-render-graph",
  "luna-rhi",
+ "luna-scene",
  "luna-vgeo",
  "naga",
  "png",
@@ -2076,6 +2080,16 @@ dependencies = [
  "pollster",
  "raw-window-handle",
  "wgpu",
+]
+
+[[package]]
+name = "luna-scene"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.2",
+ "luna-app",
+ "luna-ecs",
+ "serde_json",
 ]
 
 [[package]]
@@ -2116,6 +2130,7 @@ dependencies = [
  "luna-ecs",
  "luna-renderer",
  "luna-rhi",
+ "luna-scene",
  "png",
  "rayon",
  "serde_json",

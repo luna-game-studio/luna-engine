@@ -17,7 +17,8 @@ use luna_physics::debug::{
 use luna_physics::geometry::AABox;
 use luna_physics::math::{Affine3A, RVec3, Vec3A, to_vec3a};
 use luna_physics::skeleton::SkeletonPose;
-use luna_renderer::{Camera, DebugBatchId, DebugCull, DebugDraw, DebugDrawVertex, Transform};
+use luna_renderer::{Camera, DebugBatchId, DebugCull, DebugDraw, DebugDrawVertex};
+use luna_scene::Transform;
 use serde_json::{Map, Value, json};
 
 use crate::Physics;

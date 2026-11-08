@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use glam::{Quat, Vec3};
 use luna::luna_platform::Instant;
-use luna::luna_renderer::{Backend, Camera, RendererConfig, Target, Transform};
+use luna::luna_renderer::{Backend, Camera, RendererConfig, Target};
+use luna::luna_scene::Transform;
 use luna::{App, Input, KeyCode, MouseButton, Time, step};
 use serde_json::json;
 

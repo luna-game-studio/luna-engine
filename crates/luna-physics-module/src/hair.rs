@@ -20,7 +20,8 @@ use luna_physics_hair::{
     SVertex,
 };
 use luna_platform::Time;
-use luna_renderer::{RENDERER, RenderStrands, Renderer, StrandDraw, Transform};
+use luna_renderer::{RENDERER, RenderStrands, Renderer, StrandDraw};
+use luna_scene::Transform;
 use luna_rhi::{BackendKind, BufferDesc, BufferHandle, BufferUsage, Device, PendingRead};
 use serde_json::{Value, json};
 

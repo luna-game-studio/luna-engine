@@ -3,7 +3,7 @@
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::Entity;
 use luna_physics::math::{Quat, Vec3A};
-use luna_renderer::Transform;
+use luna_scene::Transform;
 use serde_json::{Map, Value, json};
 
 use crate::{

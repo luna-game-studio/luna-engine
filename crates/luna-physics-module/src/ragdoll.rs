@@ -15,7 +15,7 @@ use luna_physics::math::{Affine3A, PI, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
 use luna_physics::ragdoll::{Ragdoll as PhysicsRagdoll, RagdollPart as Part, RagdollSettings};
 use luna_physics::shape::{CapsuleShape, ShapeRef};
 use luna_physics::skeleton::{Skeleton, SkeletonPose};
-use luna_renderer::Transform;
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
 use crate::args::Fields;

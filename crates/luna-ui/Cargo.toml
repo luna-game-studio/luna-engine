@@ -21,6 +21,7 @@ web-time = "1.1"
 rayon.workspace = true
 
 [dev-dependencies]
+luna-scene = { path = "../luna-scene" }
 rayon.workspace = true
 luna-rhi = { path = "../luna-rhi" }
 

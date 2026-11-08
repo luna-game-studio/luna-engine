@@ -6,7 +6,7 @@ use luna_physics_module::{
     ContactEvent, MotionType, PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, TriggerEvent,
     Velocity,
 };
-use luna_renderer::Transform;
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
 const CONTACTS: &str = "luna-physics-module::ContactEvent";

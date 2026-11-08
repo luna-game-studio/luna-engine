@@ -9,7 +9,7 @@ use luna_physics_module::{
     MotionType, Physics, PhysicsDebugDraw, PhysicsModule, RigidBody, ShapeDesc, Velocity,
     apply_impulse, body_info, remove_body, restore_state, save_state, spawn_body,
 };
-use luna_renderer::Transform;
+use luna_scene::Transform;
 
 use crate::*;
 

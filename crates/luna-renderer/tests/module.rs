@@ -3,6 +3,7 @@
 use luna_app::App;
 use luna_app::testing::check_capabilities;
 use luna_renderer::*;
+use luna_scene::{SceneModule, Transform};
 use luna_rhi::BackendKind;
 use serde_json::json;
 
@@ -22,6 +23,7 @@ fn config() -> RendererConfig {
 /// A scene with a camera, a light and one sphere instance, rendered once.
 fn scene() -> App {
     let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
     let mesh = app
         .invoke("render.add_mesh_sphere", json!({ "subdivisions": 4 }))
@@ -46,6 +48,7 @@ fn scene() -> App {
 #[test]
 fn a_scene_without_mesh_instances_renders_frames_without_error() {
     let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
@@ -657,6 +660,7 @@ fn debug_triangles_casting_shadows_add_a_shadow_pass_before_lighting() {
 #[test]
 fn shadow_casting_debug_triangles_without_a_directional_light_add_no_shadow_pass() {
     let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),

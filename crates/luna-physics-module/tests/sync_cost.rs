@@ -15,7 +15,7 @@ use luna_physics_module::{
     MotionType, Physics, PhysicsBody, PhysicsLayers, PhysicsModule, PhysicsShapes, RigidBody,
     ShapeDesc, Velocity, sync_in, sync_out,
 };
-use luna_renderer::Transform;
+use luna_scene::Transform;
 
 const FRAMES: usize = 20;
 

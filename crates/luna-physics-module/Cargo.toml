@@ -11,6 +11,7 @@ luna-ecs = { path = "../luna-ecs" }
 luna-app = { path = "../luna-app" }
 luna-platform = { path = "../luna-platform" }
 luna-renderer = { path = "../luna-renderer" }
+luna-scene = { path = "../luna-scene" }
 luna-physics-hair = { path = "../luna-physics-hair" }
 luna-rhi = { path = "../luna-rhi" }
 glam = "0.34"

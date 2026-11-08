@@ -23,6 +23,7 @@ fn drawing_app() -> App {
         backend: Backend::Null,
         ..RendererConfig::default()
     };
+    app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(UiModule).unwrap();
     set_screen_size(&mut app.world, [64.0; 2], 1.0);

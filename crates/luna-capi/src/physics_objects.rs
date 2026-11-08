@@ -12,7 +12,8 @@ use luna_physics_module::hair::{PHYSICS_HAIR, PhysicsHairModule};
 use luna_physics_module::layers::add_group_filter;
 use luna_physics_module::soft::{pin_soft_body_vertices, soft_body_vertices};
 use luna_physics_module::vehicle::{VehicleInput, VehicleState, drive_vehicle};
-use luna_renderer::{RENDERER, RendererConfig, RendererModule, Target, Transform};
+use luna_renderer::{RENDERER, RendererConfig, RendererModule, Target};
+use luna_scene::{SCENE, SceneModule, Transform};
 use serde_json::{Value, json};
 
 use crate::*;
@@ -674,7 +675,8 @@ pub unsafe extern "C" fn luna_physics_add_group_filter(
 
 /// Adds and enables the `luna.physics_hair` module (GPU hair on the renderer's device); needs
 /// `luna.physics`. Without `luna.renderer` it first adds one that renders offscreen (1 x 1) on
-/// the first GPU found, so the hair has a device; without a GPU hair is not simulated.
+/// the first GPU found (and `luna.scene`, which the renderer needs), so the hair has a device;
+/// without a GPU hair is not simulated.
 ///
 /// # Safety
 /// `app` must be a live App.
@@ -684,6 +686,9 @@ pub unsafe extern "C" fn luna_physics_hair_add_module(app: *mut LunaApp) -> Luna
         let app = self::app(app)?;
         if app.module(PHYSICS_HAIR).is_some() {
             return Ok(app.enable_module(PHYSICS_HAIR)?);
+        }
+        if app.module(SCENE).is_none() {
+            app.add_module(SceneModule)?;
         }
         if app.module(RENDERER).is_none() {
             let config = RendererConfig {

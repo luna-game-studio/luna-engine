@@ -67,7 +67,7 @@ use luna_physics::state::{StateRecorder, StateRecorderState};
 use luna_physics::stream::{StreamIn, StreamOut, StreamReader};
 use luna_physics::world::PhysicsWorld;
 use luna_platform::{Instant, Time, log};
-use luna_renderer::Transform;
+use luna_scene::Transform;
 
 pub use debug_draw::{PhysicsDebugDraw, PhysicsDebugSettings};
 pub use events::{ContactEvent, TriggerEvent};

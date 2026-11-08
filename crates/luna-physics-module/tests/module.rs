@@ -9,7 +9,7 @@ use luna_physics_module::{
     MotionType, ObjectLayerDesc, Physics, PhysicsBody, PhysicsGroupFilters, PhysicsLayers,
     PhysicsModule, PhysicsShapes, RigidBody, ShapeDesc, Velocity,
 };
-use luna_renderer::Transform;
+use luna_scene::Transform;
 
 fn app() -> App {
     let mut app = App::new();
