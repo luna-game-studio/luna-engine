@@ -1,14 +1,17 @@
 //! The `luna.physics` module: rigid bodies as POD components, simulated by a `luna-physics`
 //! world on a fixed timestep and kept in sync with the entities' `Transform`.
 //!
-//! - **sync-in** (`PreUpdate`): creates bodies for new `RigidBody` entities in one batch, removes
-//!   the bodies of despawned entities or removed components, and applies `Transform` and
-//!   `Velocity` values that differ from the body (a moved kinematic body is driven there with
-//!   `move_kinematic`, other bodies are placed there).
+//! - **sync-in** (`PreUpdate`): looks only at the entities the change logs name. It creates
+//!   bodies for new `RigidBody` entities in one batch (in entity order), removes the bodies of
+//!   despawned entities or removed components, and applies `Transform` and `Velocity` values that
+//!   differ from the body (a moved kinematic body is driven there with `move_kinematic`, other
+//!   bodies are placed there).
 //! - **step** (`Update`): runs fixed steps for the frame time in `Time` (one step per update when
 //!   there is no `Time` resource).
 //! - **sync-out** (`PostUpdate`): writes `Transform` and `Velocity` of awake bodies and of bodies
 //!   that fell asleep since the last frame, so sleeping and static bodies keep their change ticks.
+//!   A pose game code wrote into an awake body's `Transform` since sync-in is kept, and the next
+//!   sync-in places the body there.
 
 mod args;
 mod caps;
