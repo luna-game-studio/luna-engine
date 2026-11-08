@@ -3,7 +3,7 @@
 //! entries, clip entries and batches, and publishes them in the renderer's `RenderUi`. Only
 //! nodes whose drawing changed are painted again, and only what changed is marked for upload.
 //!
-//! Nothing happens while no `Renderer` resource exists.
+//! Nothing happens while the renderer is not running (no `RendererHandle` resource).
 
 mod atlas;
 mod cmd;
@@ -17,7 +17,7 @@ use std::ops::Range;
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, World, component};
 use luna_renderer::{
-    PrimKind, RenderUi, Renderer, UI_BATCH_TEXTURES, UI_NO_TEXTURE, UiBatch, UiBlend, UiClip,
+    PrimKind, RenderUi, RendererHandle, UI_BATCH_TEXTURES, UI_NO_TEXTURE, UiBatch, UiBlend, UiClip,
     UiImage, UiXform, unpack_color, xform_flags,
 };
 
@@ -268,7 +268,7 @@ impl Draw {
     }
 
     pub fn run(&mut self, world: &mut World) {
-        if world.resource::<Renderer>().is_none() {
+        if world.resource::<RendererHandle>().is_none() {
             self.ready = false;
             return;
         }

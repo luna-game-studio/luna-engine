@@ -473,9 +473,9 @@ pub fn soft_body_vertices(world: &World, entity: Entity) -> Result<Vec<[f32; 3]>
 /// Sides of the tube a rope is drawn as.
 const TUBE_SIDES: u32 = 8;
 
-/// A soft body's surface in world space for the renderer (material 0): its faces with area
-/// weighted vertex normals, or for a body without faces (a rope, whose vertices form a chain in
-/// index order) a tube of `rope_radius` around its vertices.
+/// A soft body's surface in world space for the renderer (the default material): its faces with
+/// area weighted vertex normals, or for a body without faces (a rope, whose vertices form a chain
+/// in index order) a tube of `rope_radius` around its vertices.
 pub fn soft_body_mesh(
     world: &World,
     entity: Entity,
@@ -509,7 +509,7 @@ pub fn soft_body_mesh(
             })
             .collect(),
         indices: faces.iter().flat_map(|f| f.vertex).collect(),
-        material: 0,
+        material: None,
     })
 }
 
@@ -549,7 +549,7 @@ fn tube(points: &[Vec3], radius: f32) -> DynamicMesh {
     DynamicMesh {
         vertices,
         indices,
-        material: 0,
+        material: None,
     }
 }
 
