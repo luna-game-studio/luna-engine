@@ -126,3 +126,46 @@ fn unknown_kinds_and_entities_are_reported() {
         LUNA_ERR_NOT_FOUND
     );
 }
+
+fn symbol(app: &App, name: &str) -> u32 {
+    let mut id = 0;
+    let s = unsafe { luna_symbol_intern(app.0, name.as_ptr().cast(), name.len(), &mut id) };
+    assert_eq!(s, LUNA_OK);
+    id
+}
+
+fn component(app: &App, name: &str) -> u32 {
+    let mut id = 0;
+    let s = unsafe { luna_component_id(app.0, name.as_ptr().cast(), name.len(), &mut id) };
+    assert_eq!(s, LUNA_OK, "{name}");
+    id
+}
+
+#[test]
+fn c_defines_a_ui_kind_as_data_and_spawns_a_node_of_it() {
+    let app = App::with_ui();
+    let kind = symbol(&app, "game.badge");
+    let (def_id, kind_id) = (
+        component(&app, "luna-ui::UiKindDef"),
+        component(&app, "luna-ui::UiKind"),
+    );
+    let mut def = 0;
+    let bytes = kind.to_ne_bytes();
+    let s = unsafe { luna_entity_spawn(app.0, &def_id, 1, bytes.as_ptr(), 4, &mut def) };
+    assert_eq!(s, LUNA_OK);
+    let place = r#"{"min_size": [40, 20], "max_size": [-1, -1], "stretch_ratio": 1, "grow": [1, 1], "size_flags": [1, 1]}"#;
+    let place_id = component(&app, "luna-ui::UiPlace");
+    let s =
+        unsafe { luna_entity_set_json(app.0, def, place_id, place.as_ptr().cast(), place.len()) };
+    assert_eq!(s, LUNA_OK);
+
+    let panel = app.spawn(0, "").unwrap();
+    let mut badge = 0;
+    let s = unsafe { luna_entity_spawn(app.0, &kind_id, 1, bytes.as_ptr(), 4, &mut badge) };
+    assert_eq!(s, LUNA_OK);
+    assert_eq!(
+        unsafe { luna_entity_attach(app.0, badge, panel, 0) },
+        LUNA_OK
+    );
+    assert_eq!(app.rect(badge).size, [40.0, 20.0]);
+}

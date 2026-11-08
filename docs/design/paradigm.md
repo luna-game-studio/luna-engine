@@ -177,6 +177,8 @@ A module's configuration is components on its singleton entity (`PhysicsSettings
 
 **As built (R11-06).** `World::intern(name) -> Symbol` (interning `a` before `a.b`), `symbol(name)`, `symbol_name`, `symbol_parent` and `symbols()` (id order); `World::singleton(name) -> Entity` creates or finds an empty entity and `find_singleton` / `singletons()` look without creating; a despawned singleton is created again on the next `singleton` call. The table and the singleton list are World fields, not a blob on `luna.core`; the snapshot (R11-19) writes them. There is no `symbol` field kind yet: fields holding symbols are `u32`. Agents read them with `ecs.symbol.list` (the verb rule of §15.2 rules out `ecs.symbols`) and `ecs.singleton.get`; hot modules with host `singleton`, `symbol_intern`, `symbol_name` (ABI 2.1); C with `luna_singleton_get`, `luna_symbol_intern`, `luna_symbol_name`. Each module moves its state onto its singleton in its own ticket; the first is `luna.physics`'s layer table (R11-12, `docs/design/physics.md` "Layers, pair rules and settings").
 
+**As built (R11-29).** `World::new` interns the empty name first, so symbol 0 is `""` and a zeroed symbol field names nothing, as entity 0 does; `ecs.symbol.list` starts with it. `luna.ui` keeps no intern table of its own: kinds, theme types and items, event kinds and locales are World symbols.
+
 ## 6. Hierarchy and relationships
 
 - **The hierarchy is core data**: the managed component `luna-ecs::Hierarchy { parent, first_child, last_child, next_sibling, prev_sibling: entity }`, ordered siblings, maintained by the World (ADR 0016).
@@ -585,6 +587,7 @@ Every extension point is data or an API table, open to every module subject to i
 - Widget kinds are data: `UiKindDef` entities (theme type chain, default bundle, parts, accessibility role), so widget modules of any build add kinds.
 - Custom drawing through the `draw` blob; custom materials as WGSL blobs on `UiMaterial` entities; custom input through `UiInputLog` and the event channel; drag and drop through `UiDragSource` and `UiDropTarget`.
 - `luna.ui` publishes its draw data as World data for the renderer's `ui` slot and owns no GPU objects (`docs/design/ui.md` §9).
+- **As built (R11-29).** A `UiKindDef { name }` entity's other components are the kind's defaults; giving any entity `UiKind` makes it a node of that kind at the next layout, so C, hot modules and agents spawn kinds with plain entity edits (no API entry). `UiSettings` is on the `luna.ui` singleton. The layout cache, resolved-style cursors, the frame's coalesced events and measure functions (Rust-only, keyed by kind symbol, added on `UiModule`) are the module cache held by its systems; the text cache and stats are still World resources (`docs/design/ui.md` §2.5, §3.2).
 
 ### 16.4 Assets
 

@@ -48,7 +48,7 @@ An Entity registered under a name that holds a Module's settings and global stat
 _Avoid_: Resource, global, autoload
 
 **Symbol**:
-A small integer naming an interned string in the World's symbol table, used for tags, kinds, actions and state names.
+A small integer naming an interned string in the World's symbol table, used for tags, kinds, actions and state names. Symbol 0 is the empty name.
 _Avoid_: Interned id, name id
 
 **Hierarchy**:
@@ -310,7 +310,7 @@ A UI Node with the Components of a Widget Kind, such as a button or a tree view.
 _Avoid_: Control, gadget
 
 **Widget Kind**:
-A named bundle of Components (and the Systems keyed by them) that makes a UI Node behave as one kind of Widget.
+A named bundle of Components (and the Systems keyed by them) that makes a UI Node behave as one kind of Widget, defined by an Entity whose Components are the bundle's starting values.
 _Avoid_: Widget class, widget type
 
 **Part**:
