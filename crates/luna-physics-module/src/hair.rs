@@ -21,8 +21,8 @@ use luna_physics_hair::{
 };
 use luna_platform::Time;
 use luna_renderer::{RENDERER, RenderStrands, Renderer, StrandDraw};
-use luna_scene::Transform;
 use luna_rhi::{BackendKind, BufferDesc, BufferHandle, BufferUsage, Device, PendingRead};
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
 use crate::args::Fields;

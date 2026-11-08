@@ -83,7 +83,10 @@ fn a_falling_body_global_transform_follows_its_transform_in_the_same_frame() {
     run(&mut app, 5);
     let global = app.world.get::<luna_scene::GlobalTransform>(ball).unwrap();
     assert!(y(&app, ball) < 3.0);
-    assert_eq!(global.translation, app.world.get::<Transform>(ball).unwrap().translation);
+    assert_eq!(
+        global.translation,
+        app.world.get::<Transform>(ball).unwrap().translation
+    );
 }
 
 fn stat(app: &mut App, key: &str) -> u64 {

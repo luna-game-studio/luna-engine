@@ -249,7 +249,11 @@ impl Module for SceneModule {
         interpolate_desc.reads = vec![fixed_time, interpolated];
         interpolate_desc.writes = vec![render];
         ctx.system(interpolate_desc, move |world, q: &mut Interpolating| {
-            interpolate(world, &mut state.lock().unwrap_or_else(PoisonError::into_inner), q);
+            interpolate(
+                world,
+                &mut state.lock().unwrap_or_else(PoisonError::into_inner),
+                q,
+            );
         })?;
         Ok(())
     }

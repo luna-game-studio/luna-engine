@@ -1119,7 +1119,9 @@ impl Gpu {
             }
         });
         let (cam_entity, cam_t, cam) = camera;
-        let cam_t = cam_entity.and_then(|e| render_pose(world, e)).unwrap_or(cam_t);
+        let cam_t = cam_entity
+            .and_then(|e| render_pose(world, e))
+            .unwrap_or(cam_t);
         let (_, cam_rotation, eye) = cam_t.to_scale_rotation_translation();
         let world_from_view = Mat4::from_rotation_translation(cam_rotation, eye);
         let near = cam.near.max(1e-4);
@@ -1170,9 +1172,14 @@ impl Gpu {
             });
         });
         let mut lamps = vec![];
-        scene.lamps.for_each(world, |(e, t, l)| lamps.push((e, *t, *l)));
+        scene
+            .lamps
+            .for_each(world, |(e, t, l)| lamps.push((e, *t, *l)));
         for (e, t, l) in lamps {
-            if world.get::<InheritedVisibility>(e).is_some_and(|v| !v.visible) {
+            if world
+                .get::<InheritedVisibility>(e)
+                .is_some_and(|v| !v.visible)
+            {
                 continue;
             }
             let t = render_pose(world, e).unwrap_or(t);

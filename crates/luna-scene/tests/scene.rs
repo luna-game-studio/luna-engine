@@ -19,8 +19,12 @@ fn global_translation(app: &App, e: Entity) -> [f32; 3] {
 #[test]
 fn moving_a_parent_moves_its_childs_global_transform() {
     let mut app = app();
-    let parent = app.world.spawn((Transform::from_translation([1.0, 0.0, 0.0]),));
-    let child = app.world.spawn((Transform::from_translation([0.0, 2.0, 0.0]),));
+    let parent = app
+        .world
+        .spawn((Transform::from_translation([1.0, 0.0, 0.0]),));
+    let child = app
+        .world
+        .spawn((Transform::from_translation([0.0, 2.0, 0.0]),));
     app.world.attach(child, parent, None).unwrap();
     app.update();
     assert_eq!(global_translation(&app, child), [1.0, 2.0, 0.0]);
@@ -33,8 +37,12 @@ fn moving_a_parent_moves_its_childs_global_transform() {
 #[test]
 fn an_unchanged_frame_propagates_no_rows() {
     let mut app = app();
-    let parent = app.world.spawn((Transform::from_translation([1.0, 0.0, 0.0]),));
-    let child = app.world.spawn((Transform::IDENTITY, Visibility::default()));
+    let parent = app
+        .world
+        .spawn((Transform::from_translation([1.0, 0.0, 0.0]),));
+    let child = app
+        .world
+        .spawn((Transform::IDENTITY, Visibility::default()));
     app.world.attach(child, parent, None).unwrap();
     app.update();
     let globals = app.world.register::<GlobalTransform>();
@@ -81,7 +89,9 @@ fn writing_an_output_component_through_ecs_set_is_denied() {
 #[test]
 fn hiding_a_parent_hides_its_subtree_and_showing_it_shows_it_again() {
     let mut app = app();
-    let parent = app.world.spawn((Transform::IDENTITY, Visibility::default()));
+    let parent = app
+        .world
+        .spawn((Transform::IDENTITY, Visibility::default()));
     let child = app.world.spawn((Transform::IDENTITY,));
     let grandchild = app.world.spawn((Transform::IDENTITY,));
     app.world.attach(child, parent, None).unwrap();
@@ -102,8 +112,12 @@ fn hiding_a_parent_hides_its_subtree_and_showing_it_shows_it_again() {
 #[test]
 fn a_detached_child_keeps_only_its_own_transform() {
     let mut app = app();
-    let parent = app.world.spawn((Transform::from_translation([1.0, 0.0, 0.0]),));
-    let child = app.world.spawn((Transform::from_translation([0.0, 2.0, 0.0]),));
+    let parent = app
+        .world
+        .spawn((Transform::from_translation([1.0, 0.0, 0.0]),));
+    let child = app
+        .world
+        .spawn((Transform::from_translation([0.0, 2.0, 0.0]),));
     app.world.attach(child, parent, None).unwrap();
     app.update();
     app.world.detach(child).unwrap();

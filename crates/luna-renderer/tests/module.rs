@@ -3,8 +3,8 @@
 use luna_app::App;
 use luna_app::testing::check_capabilities;
 use luna_renderer::*;
-use luna_scene::{SceneModule, Transform, Visibility};
 use luna_rhi::BackendKind;
+use luna_scene::{SceneModule, Transform, Visibility};
 use serde_json::json;
 
 fn config() -> RendererConfig {
@@ -87,7 +87,8 @@ fn a_hidden_instance_is_not_drawn_until_it_is_shown_again() {
         .query::<(luna_ecs::Entity, &MeshInstance)>()
         .for_each(&mut app.world, |(e, _)| instance = Some(e));
     let e = instance.unwrap();
-    let instances = |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["instances"].clone();
+    let instances =
+        |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["instances"].clone();
     app.world.insert(e, (Visibility { visible: false },));
     app.update();
     assert_eq!(instances(&mut app), 0);

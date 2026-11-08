@@ -119,7 +119,8 @@ impl Instances {
             let visible = world
                 .get::<InheritedVisibility>(e)
                 .is_none_or(|v| v.visible);
-            let (Some(t), Some(&m), true) = (render_pose(world, e), world.get::<MeshInstance>(e), visible)
+            let (Some(t), Some(&m), true) =
+                (render_pose(world, e), world.get::<MeshInstance>(e), visible)
             else {
                 if let Some(&slot) = self.slots.get(&e) {
                     self.release(e, slot);
