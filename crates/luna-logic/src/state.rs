@@ -1,5 +1,5 @@
 use luna_ecs::{
-    ChannelId, Component, Entity, EventCursor, QueryState, ScalarKind, World, component,
+    ChannelId, Component, Entity, EventCursor, QueryState, ScalarKind, Symbol, World, component,
 };
 
 use crate::TimerFired;
@@ -159,6 +159,31 @@ pub fn state_channel(world: &World) -> ChannelId {
         .expect("luna.logic registers the StateChanged channel at load")
 }
 
+/// Requests the app state `name`: `luna.logic.app_state` enters it at the start of the next
+/// `PreUpdate`.
+pub fn set_app_state(world: &mut World, name: &str) {
+    let next = world.intern(name).0;
+    let e = world.singleton(crate::LOGIC);
+    match world.get_mut::<StateMachine>(e) {
+        Some(m) => m.next = next,
+        None => {
+            world.insert(
+                e,
+                (StateMachine {
+                    next,
+                    ..Default::default()
+                },),
+            );
+        }
+    }
+}
+
+/// The current app state, if one was entered.
+pub fn app_state(world: &World) -> Option<Symbol> {
+    let m = world.get::<StateMachine>(world.find_singleton(crate::LOGIC)?)?;
+    (m.state != NONE).then_some(Symbol(m.state))
+}
+
 struct Def {
     entity: Entity,
     initial: u32,
@@ -275,7 +300,7 @@ impl Watch {
     /// Starts reading the channel named by `symbol`, from its end, if it exists.
     fn watch(&mut self, world: &World, symbol: u32) {
         let Some(id) = world
-            .symbol_name(luna_ecs::Symbol(symbol))
+            .symbol_name(Symbol(symbol))
             .and_then(|n| world.channel_id(n))
         else {
             return;

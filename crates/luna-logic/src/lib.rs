@@ -94,6 +94,49 @@ impl Module for LogicModule {
                 }
             });
         })?;
+
+        let w = ctx.world();
+        let logic = w.singleton(LOGIC);
+        if w.get::<StateMachine>(logic).is_none() {
+            w.insert(logic, (StateMachine::default(),));
+        }
+        let mut watch = Watch::new(w);
+        let mut scoped = w.query::<(Entity, &StateScoped)>();
+        let app_state = SystemDesc {
+            labels: vec!["luna.logic.app_state".into()],
+            exclusive: true,
+            ..SystemDesc::new("luna.logic.app_state", Stage::PreUpdate)
+        };
+        ctx.system(app_state, move |w, _: &mut QueryState<()>| {
+            let seen = watch.gather(w);
+            let Some(logic) = w.find_singleton(LOGIC) else {
+                return;
+            };
+            let Some(&m) = w.get::<StateMachine>(logic) else {
+                return;
+            };
+            let Some(to) = seen.choose(logic, &m) else {
+                return;
+            };
+            let step = fixed_step(w);
+            let from = w.get_mut::<StateMachine>(logic).unwrap().enter(to, step);
+            let rec = StateChanged {
+                entity: logic,
+                from,
+                to,
+            };
+            w.send_event(changed, record_bytes(&rec), &[])
+                .expect("StateChanged records fit their channel");
+            let mut left = Vec::new();
+            scoped.for_each(w, |(e, s)| {
+                if s.state == from {
+                    left.push(e)
+                }
+            });
+            for e in left {
+                w.despawn(e);
+            }
+        })?;
         Ok(())
     }
 }
