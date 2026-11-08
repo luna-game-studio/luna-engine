@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use luna_mcp::catalog::CapabilityDesc;
+use luna_app::CapabilityDesc;
 use luna_mcp::link::{Catalog, EngineLink, LinkConfig};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
@@ -35,7 +35,9 @@ pub fn catalog_json() -> Value {
             "effects": "mutating",
             "idempotent": false,
             "examples": [{"args": {"components": {"Position": {"x": 0.0, "y": 0.0}}}, "note": "spawn at origin"}],
-            "docs": ["doc:design/ecs.md#entities"]
+            "docs": ["doc:design/ecs.md#entities"],
+            "module": "luna.core",
+            "aliases": ["ecs.create_entity"]
         },
         {
             "id": "ecs.despawn",
@@ -51,7 +53,8 @@ pub fn catalog_json() -> Value {
             "effects": "destructive",
             "idempotent": true,
             "examples": [{"args": {"entity": 4294967296u64}, "note": ""}],
-            "docs": []
+            "docs": [],
+            "module": "luna.core"
         },
         {
             "id": "render.set_debug_view",
@@ -67,13 +70,19 @@ pub fn catalog_json() -> Value {
             "effects": "mutating",
             "idempotent": true,
             "examples": [{"args": {"view": "normal"}, "note": "show normals"}],
-            "docs": []
+            "docs": [],
+            "module": "luna.renderer"
         }
     ])
 }
 
 pub fn catalog() -> Vec<CapabilityDesc> {
-    serde_json::from_value(catalog_json()).unwrap()
+    let caps = catalog_json();
+    caps.as_array()
+        .unwrap()
+        .iter()
+        .map(|c| CapabilityDesc::from_json(c).unwrap())
+        .collect()
 }
 
 /// An engine stand-in that speaks the engine-link protocol over a real WebSocket.

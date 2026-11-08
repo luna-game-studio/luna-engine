@@ -395,7 +395,7 @@ pub fn create_ragdoll(world: &mut World, args: &Value) -> Result<Entity, String>
                 shape: handles[j],
             },
         ));
-        physics.entities.insert(id, e);
+        w.body_mut(id).unwrap().set_user_data(e.to_bits());
         parts.push(e);
     }
     physics.objects.ragdolls.insert(

@@ -263,11 +263,12 @@ fn pending<T: Component>(
 /// that fails is logged and dropped.
 pub(crate) fn apply_requests(world: &mut World) {
     let mut reqs = Vec::new();
+    pending::<UiSpawnKind>(world, &mut reqs, Request::Spawn);
     pending::<UiAttach>(world, &mut reqs, Request::Attach);
     pending::<UiDetach>(world, &mut reqs, |_| Request::Detach);
     pending::<UiDespawn>(world, &mut reqs, |_| Request::Despawn);
-    pending::<UiSpawnKind>(world, &mut reqs, Request::Spawn);
-    // Ticks grow with every insert, so they order requests across components.
+    // Ticks order requests across runs; requests inserted in one run share a tick and keep the
+    // order above (spawn, attach, detach, despawn).
     reqs.sort_by_key(|r| r.0);
     for (_, e, r) in reqs {
         let res = match r {

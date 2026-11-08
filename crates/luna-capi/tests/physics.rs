@@ -156,7 +156,7 @@ fn bad_body_descriptions_are_rejected() {
     }
     let mut e = 0;
     let null = unsafe { luna_physics_create_body(app.0, ptr::null(), &mut e) };
-    assert_eq!(null, LUNA_ERR_NULL);
+    assert_eq!(null, LUNA_ERR_INVALID);
     assert_eq!(app.stats().bodies, 0);
 }
 
@@ -283,7 +283,7 @@ fn a_state_saved_from_c_rolls_the_simulation_back() {
     assert_eq!(cut, LUNA_ERR_INVALID);
     assert_eq!(
         unsafe { luna_physics_restore_state(app.0, ptr::null(), 4) },
-        LUNA_ERR_NULL
+        LUNA_ERR_INVALID
     );
     unsafe { luna_buf_free(&mut state) };
 }

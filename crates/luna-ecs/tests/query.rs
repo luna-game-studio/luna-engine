@@ -20,7 +20,7 @@ fn for_each_visits_every_matching_entity_across_tables() {
     world.spawn((Pos { x: 0.0 }, Vel { x: 2.0 }, Frozen {}));
     world.spawn((Pos { x: 0.0 },));
     let mut q = world.query::<(&mut Pos, &Vel)>();
-    q.for_each(&mut world, |(p, v)| p.x += v.x);
+    q.for_each(&mut world, |(mut p, v)| p.x += v.x);
     let mut xs = Vec::new();
     world
         .query::<(&Pos,)>()
@@ -73,7 +73,9 @@ fn changed_filter_reports_only_rows_written_since_the_last_run() {
     assert_eq!(collect(&mut changed, &mut world), vec![]);
     world.get_mut::<Pos>(b).unwrap().x = 3.0;
     assert_eq!(collect(&mut changed, &mut world), vec![b]);
-    world.query::<(&mut Pos,)>().for_each(&mut world, |_| {});
+    world
+        .query::<(&mut Pos,)>()
+        .for_each(&mut world, |(mut p,)| p.x += 1.0);
     assert_eq!(collect(&mut changed, &mut world), vec![a, b]);
 }
 
@@ -105,7 +107,7 @@ fn par_for_each_processes_all_rows_using_several_threads() {
     let threads = Mutex::new(HashSet::new());
     world
         .query::<(&mut Pos, &Vel)>()
-        .par_for_each(&mut world, |(p, v)| {
+        .par_for_each(&mut world, |(mut p, v)| {
             p.x += v.x;
             threads.lock().unwrap().insert(std::thread::current().id());
         });

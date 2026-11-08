@@ -18,7 +18,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
-use crate::catalog::CapabilityDesc;
+use luna_app::CapabilityDesc;
 
 pub const DEFAULT_PORT: u16 = 7710;
 
@@ -323,9 +323,8 @@ async fn refresh_catalog(shared: Arc<Shared>, conn: Arc<Conn>) {
         .capabilities
         .into_iter()
         .filter_map(|c| {
-            let id = c.get("id").cloned();
-            serde_json::from_value(c)
-                .map_err(|e| eprintln!("luna-mcp: skipping capability {id:?}: {e}"))
+            CapabilityDesc::from_json(&c)
+                .map_err(|e| eprintln!("luna-mcp: skipping capability: {e}"))
                 .ok()
         })
         .collect();

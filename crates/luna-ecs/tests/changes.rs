@@ -56,7 +56,7 @@ fn a_change_reader_sees_rows_handed_out_by_writing_queries_but_not_by_reading_on
 
     world
         .query::<(&mut Pos, &Vel)>()
-        .par_for_each(&mut world, |(p, v)| p.x += v.x);
+        .par_for_each(&mut world, |(mut p, v)| p.x += v.x);
     let mut expected = moving.clone();
     expected.sort();
     assert_eq!(read(&world, &mut cursor), expected);

@@ -2,7 +2,7 @@
 
 Resolves the map ticket "MCP capability layer". Evidence: `docs/research/mcp-progressive-disclosure.md` (§6). Requirements R6.1–R6.4. Decision record: `docs/adr/0003-agents-reach-the-engine-through-four-static-mcp-tools.md`.
 
-> **Paradigm (R11).** Capability ids take their verb from a closed list and descriptors gain `module`, `since`, `deprecated` and `aliases` (`docs/design/paradigm.md` §15.2); errors carry the status name of the one status table (§15.3); the agent link becomes an ordinary module served through the invoke boundary (§10.5). Tickets R11-03, 21.
+> **Paradigm (R11).** Built (R11-03): capability ids take their verb from a closed list, descriptors carry `module`, `since`, `deprecated` and `aliases`, and the bridge uses `luna-app`'s descriptor type (`docs/design/paradigm.md` §15.2). Still to come: errors carry the status name of the one status table (§15.3); the agent link becomes an ordinary module served through the invoke boundary (§10.5). Ticket R11-21.
 
 ## Shape
 
@@ -18,7 +18,7 @@ agent ──stdio, MCP (both eras, rmcp)──> luna-mcp ──ws://127.0.0.1:77
 
 ## Capability descriptor (engine side)
 
-`luna-app` owns the registry; this is the JSON shape every Capability has in the catalog. Ids are `<area>.<verb_noun>`, or `<area>.<group>.<verb_noun>` when an area has groups of related capabilities (`physics.constraint.create`), matching `^[a-z0-9_]+(\.[a-z0-9_]+){1,2}$`, unique and stable.
+`luna-app` owns the registry and the descriptor type (`luna_app::CapabilityDesc`, with `to_json` / `from_json`); the bridge uses the same type. This is the JSON shape every Capability has in the catalog. Ids are `<area>.<verb>`, or `<area>.<group>.<verb>` when an area has groups of related capabilities (`physics.body.create`), matching `^[a-z0-9_]+(\.[a-z0-9_]+){1,2}$`, unique and stable; the verb comes from a closed list and the area is the module's (`docs/design/paradigm.md` §15.2, checked by `check_capabilities`).
 
 ```json
 {
@@ -32,7 +32,11 @@ agent ──stdio, MCP (both eras, rmcp)──> luna-mcp ──ws://127.0.0.1:77
   "effects": "mutating",
   "idempotent": false,
   "examples": [{"args": {"components": {"Position": {"x": 0, "y": 0}}}, "note": "spawn at origin"}],
-  "docs": ["doc:design/ecs.md#entities"]
+  "docs": ["doc:design/ecs.md#entities"],
+  "module": "luna.core",
+  "since": "0.1.0",
+  "deprecated": null,
+  "aliases": []
 }
 ```
 
@@ -47,8 +51,12 @@ agent ──stdio, MCP (both eras, rmcp)──> luna-mcp ──ws://127.0.0.1:77
 | `idempotent` | no (`false`) | calling twice with the same args has the same effect as once |
 | `examples` | no (`[]`) | 1–3 `{args, note}`; `args` must validate against `input_schema` |
 | `docs` | no (`[]`) | related doc ids (`doc:<path>#<slug>`) |
+| `module` | filled in | the module that registered it; the registry sets it |
+| `since` | no (`""`) | the module version that added it; empty when not recorded |
+| `deprecated` | no (`null`) | why it is deprecated and what replaces it |
+| `aliases` | no (`[]`) | former ids; invoking or describing one reaches this capability. An alias cannot be another capability's id or alias |
 
-The handler side stays engine-internal: `fn(&mut App, serde_json::Value) -> Result<Value, CapError>`. The bridge skips (and logs) a catalog entry that does not parse, and keeps the rest.
+The handler side stays engine-internal: `fn(&mut App, serde_json::Value) -> Result<Value, CapError>`. The bridge parses entries with `CapabilityDesc::from_json` (`id` and `effects` required, the rest defaulted), skips (and logs) an entry that does not parse, and keeps the rest.
 
 ## Engine link protocol
 
@@ -71,7 +79,7 @@ JSON-RPC 2.0, one message per WebSocket text frame. The engine connects to `ws:/
 
 - A static module `luna.agent_link` (`AgentLink { port }`, `Default` = 7710 or the page's `?luna_mcp=`). Enabling it opens the link; disabling it closes it. It registers `agent_link.status` (`{connected, url}`).
 - The app loop calls `luna_agent_link::pump(&mut app)` once per frame after `app.update()`. `pump` drains the queued messages, answers `catalog` and `invoke` with `App::catalog_json` / `App::invoke`, and sends `catalog_changed` when `App::catalog_version` differs from what the bridge last heard. Capability handlers take `&mut App`, which a system cannot reach, so the drain is an app-level call rather than a system; `luna-app` is unchanged.
-- `invoke` error mapping: `CapError::InvalidArgs` → `-32602`, `CapError::Unknown` → `-32601`, `CapError::Failed` → `-32000`, each with the error's message. An unknown method is `-32601`.
+- `invoke` error mapping follows the one status table (`luna_abi::status`, paradigm §15.3) through `protocol::rpc_error`: `INVALID` (`CapError::InvalidArgs`) → `-32602`, an unknown capability (`CapError::Unknown`) → `-32601`, `PANIC` → `-32603`, every other status (`NOT_FOUND`, `WRONG_PHASE`, `DENIED`, `CONFLICT`, `LIMIT`, `FAILED`) → `-32000`; each error carries the handler's message and the status name as `data.status`. An unknown method is `-32601` with status `NOT_FOUND`, a request without a capability id `-32602` with `INVALID`.
 - Every (re)connect sends `hello`. Replies are tagged with the connection they answer and dropped if that connection has closed, so a newer connection never sees them.
 - Native: a background thread runs a blocking `tungstenite` client and exchanges messages with `pump` over channels; it reconnects with backoff from 100 ms doubling to 5 s and stops when the module is disabled. Web: the browser `WebSocket`, whose callbacks push into a queue `pump` drains; it reconnects with the same backoff through `setTimeout`.
 
@@ -94,11 +102,12 @@ Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 {"type":"object","additionalProperties":false,"required":["query"],"properties":{
   "query":{"type":"string","description":"Keywords or a short phrase."},
   "kind":{"type":"string","enum":["any","capability","doc"],"default":"any"},
-  "module":{"type":"string","description":"Only capabilities of this module id, e.g. 'render'."},
+  "module":{"type":"string","description":"Only capabilities of this module, by name or area, e.g. 'luna.renderer' or 'render'."},
   "limit":{"type":"integer","minimum":1,"maximum":25,"default":8}}}
 ```
 
 - Output (`outputSchema` declared): `{hits: [{id, kind: "capability"|"doc", title, summary, score}], total, note?}`. `total` counts matches before `limit`. Hits never carry schemas. The text block has one line per hit: `<id> [<kind>] <title> — <summary>`.
+- `module` keeps capabilities whose `module` is that name or whose id's area (first segment) is that area.
 - A doc hit's `summary` is the first line of the section containing a query term, cut to 160 chars.
 - Without an engine: `kind: "any"` returns doc hits and sets `note` to the no-engine message; `kind: "capability"` or a `module` filter is an `isError` result.
 

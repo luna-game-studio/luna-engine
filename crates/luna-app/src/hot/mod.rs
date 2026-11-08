@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use luna_abi::status;
 use luna_ecs::{
-    Access, BlobId, ChannelId, ComponentId, Entity, EventCursor, QueryDesc, QueryState, RawChunk,
-    Stage, World,
+    Access, BlobId, ChannelId, ComponentId, EcsError, Entity, EventCursor, QueryDesc, QueryState,
+    RawChunk, Stage, World,
 };
 use serde_json::Value;
 
@@ -241,6 +241,25 @@ unsafe fn resolve<'x>(h: u64) -> Option<&'x mut Scope<'x, 'x>> {
     unsafe { (h as *mut Scope<'x, 'x>).as_mut() }
 }
 
+fn wrong_abi(abi: u32) -> String {
+    format!(
+        "built for hot module ABI {abi}, the engine speaks {}",
+        luna_abi::ABI_VERSION
+    )
+}
+
+/// A failing host call: its status and, during load, the reason reported if load fails.
+type Failure = (i32, String);
+
+fn invalid(why: impl Into<String>) -> Failure {
+    (status::INVALID, why.into())
+}
+
+fn ecs(e: EcsError) -> Failure {
+    let e = CapError::from(e);
+    (e.status(), e.message())
+}
+
 fn parse(json: &[u8]) -> Result<Value, String> {
     serde_json::from_slice(json).map_err(|e| format!("invalid JSON: {e}"))
 }
@@ -319,13 +338,13 @@ impl Terms {
                 .iter()
                 .map(|t| match *t {
                     Access::Entity => size_of::<Entity>(),
-                    Access::Read(id) | Access::Write(id) => size(id),
+                    Access::Read(id) | Access::Write(id) | Access::WriteMarked(id) => size(id),
                 })
                 .collect(),
             writes: desc
                 .terms
                 .iter()
-                .map(|t| matches!(t, Access::Write(_)))
+                .map(|t| matches!(t, Access::Write(_) | Access::WriteMarked(_)))
                 .collect(),
         }
     }
@@ -388,11 +407,11 @@ fn serial_chunks<E>(
 
 /// The host functions, shared by the native table and the wasm imports. Errors are statuses.
 impl Scope<'_, '_> {
-    fn fail(&mut self, why: String) -> i32 {
+    fn fail(&mut self, (status, why): Failure) -> i32 {
         if let Scope::Load { error, .. } = self {
             *error = Some(why);
         }
-        status::FAILED
+        status
     }
 
     pub(crate) fn register_component(&mut self, json: &[u8]) -> Result<u32, i32> {
@@ -401,7 +420,8 @@ impl Scope<'_, '_> {
         };
         let r = parse(json)
             .and_then(|v| crate::reflect::parse_descriptor(&v).map_err(|e| e.0))
-            .and_then(|d| ctx.world().register_dynamic(d).map_err(|e| e.to_string()));
+            .map_err(invalid)
+            .and_then(|d| ctx.world().register_dynamic(d).map_err(ecs));
         r.map(|id| id.0).map_err(|e| self.fail(e))
     }
 
@@ -411,24 +431,25 @@ impl Scope<'_, '_> {
         };
         let code = code.clone();
         let r = (|| {
-            let v = parse(json)?;
+            let v = parse(json).map_err(invalid)?;
             let name = v
                 .get("name")
                 .and_then(Value::as_str)
-                .ok_or("system needs a string `name`")?;
+                .ok_or_else(|| invalid("system needs a string `name`"))?;
             let stage = v.get("stage").and_then(Value::as_str).unwrap_or("update");
             let stage = parse_stage(stage)
-                .ok_or_else(|| format!("system `{name}`: unknown stage `{stage}`"))?;
-            let desc = parse_query(ctx.world(), &v).map_err(|e| format!("system `{name}`: {e}"))?;
+                .ok_or_else(|| invalid(format!("system `{name}`: unknown stage `{stage}`")))?;
+            let desc = parse_query(ctx.world(), &v)
+                .map_err(|e| invalid(format!("system `{name}`: {e}")))?;
             let mut sys = HotSystem {
                 terms: Terms::new(ctx.world(), &desc),
-                query: ctx.world().query_dynamic(desc).map_err(|e| e.to_string())?,
+                query: ctx.world().query_dynamic(desc).map_err(ecs)?,
                 code,
                 system,
                 parallel: v.get("parallel").and_then(Value::as_bool).unwrap_or(false),
             };
             ctx.add_system(stage, name, move |w| sys.run(w));
-            Ok::<_, String>(())
+            Ok::<_, Failure>(())
         })();
         r.map_or_else(|e| self.fail(e), |()| status::OK)
     }
@@ -440,9 +461,13 @@ impl Scope<'_, '_> {
         let code = code.clone();
         let r = parse(json)
             .and_then(|v| CapabilityDesc::from_json(&v))
+            .map_err(invalid)
             .and_then(|desc| {
                 ctx.capability(desc, move |app, args| invoke(&code, capability, app, args))
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| {
+                        let e = CapError::from(e);
+                        (e.status(), e.message())
+                    })
             });
         r.map_or_else(|e| self.fail(e), |()| status::OK)
     }
@@ -493,7 +518,7 @@ impl Scope<'_, '_> {
                 Err(s) => return s,
             };
             let Some(bytes) = data.get(at..at + size) else {
-                return status::INVALID_ARGS;
+                return status::INVALID;
             };
             parts.push((ComponentId(id), bytes.to_vec()));
             at += size;
@@ -514,26 +539,26 @@ impl Scope<'_, '_> {
     pub(crate) fn despawn(&mut self, entity: u64) -> i32 {
         match Entity::from_bits(entity) {
             Some(e) => self.push(Op::Despawn(e)),
-            None => status::INVALID_ARGS,
+            None => status::INVALID,
         }
     }
 
     pub(crate) fn insert(&mut self, entity: u64, component: u32, bytes: &[u8]) -> i32 {
         let Some(e) = Entity::from_bits(entity) else {
-            return status::INVALID_ARGS;
+            return status::INVALID;
         };
         match self.component_size(component) {
             Ok(size) if size == bytes.len() => {
                 self.push(Op::Insert(e, ComponentId(component), bytes.to_vec()))
             }
-            Ok(_) => status::INVALID_ARGS,
+            Ok(_) => status::INVALID,
             Err(s) => s,
         }
     }
 
     pub(crate) fn remove(&mut self, entity: u64, component: u32) -> i32 {
         let Some(e) = Entity::from_bits(entity) else {
-            return status::INVALID_ARGS;
+            return status::INVALID;
         };
         match self.component_size(component) {
             Ok(_) => self.push(Op::Remove(e, ComponentId(component))),
@@ -551,7 +576,7 @@ impl Scope<'_, '_> {
         };
         // SAFETY: the invoke owns the World exclusively while no query runs.
         let world = unsafe { &**world };
-        let e = Entity::from_bits(entity).ok_or(status::INVALID_ARGS)?;
+        let e = Entity::from_bits(entity).ok_or(status::INVALID)?;
         let id = ComponentId(component);
         let size = world.component_desc(id).ok_or(status::NOT_FOUND)?.size as usize;
         let p = world.get_raw(e, id).ok_or(status::NOT_FOUND)?;
@@ -560,7 +585,7 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn component_id(&mut self, name: &[u8]) -> Result<u32, i32> {
-        let name = std::str::from_utf8(name).map_err(|_| status::INVALID_ARGS)?;
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         let world: &World = match self {
             Scope::Load { ctx, .. } => ctx.world(),
             // SAFETY: as in `get`.
@@ -593,12 +618,13 @@ impl Scope<'_, '_> {
         };
         let r = parse(json)
             .and_then(|v| crate::reflect::parse_channel(&v).map_err(|e| e.0))
-            .and_then(|d| ctx.world().register_channel(d).map_err(|e| e.to_string()));
+            .map_err(invalid)
+            .and_then(|d| ctx.world().register_channel(d).map_err(ecs));
         r.map(|id| id.0).map_err(|e| self.fail(e))
     }
 
     pub(crate) fn channel_id(&mut self, name: &[u8]) -> Result<u32, i32> {
-        let name = std::str::from_utf8(name).map_err(|_| status::INVALID_ARGS)?;
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         let id = self.world()?.channel_id(name).ok_or(status::NOT_FOUND)?;
         Ok(id.0)
     }
@@ -619,7 +645,7 @@ impl Scope<'_, '_> {
                     payload.to_vec(),
                 ))
             }
-            Ok(_) => status::INVALID_ARGS,
+            Ok(_) => status::INVALID,
             Err(s) => s,
         }
     }
@@ -648,7 +674,7 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn blob_id(&mut self, name: &[u8]) -> Result<u32, i32> {
-        let name = std::str::from_utf8(name).map_err(|_| status::INVALID_ARGS)?;
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         Ok(self.world()?.register_blob(name).0)
     }
 
@@ -657,14 +683,14 @@ impl Scope<'_, '_> {
         let Scope::Invoke { .. } = self else {
             return Err(status::WRONG_PHASE);
         };
-        let e = Entity::from_bits(entity).ok_or(status::INVALID_ARGS)?;
+        let e = Entity::from_bits(entity).ok_or(status::INVALID)?;
         let world: &World = self.world()?;
         world.blob(e, BlobId(blob)).ok_or(status::NOT_FOUND)
     }
 
     pub(crate) fn blob_set(&mut self, entity: u64, blob: u32, bytes: &[u8]) -> i32 {
         let Some(e) = Entity::from_bits(entity) else {
-            return status::INVALID_ARGS;
+            return status::INVALID;
         };
         let known = self.lookup(
             |l| ((blob as usize) < l.blobs).then_some(()),
@@ -690,7 +716,7 @@ impl Scope<'_, '_> {
                 *result = Some(s.to_string());
                 status::OK
             }
-            Err(_) => status::INVALID_ARGS,
+            Err(_) => status::INVALID,
         }
     }
 
@@ -713,11 +739,11 @@ impl Scope<'_, '_> {
         // SAFETY: the invoke owns the World; `busy` keeps host calls on this scope away from it.
         let world = unsafe { &mut **world };
         let Ok(desc) = parse(json).and_then(|v| parse_query(world, &v)) else {
-            return Ok(status::INVALID_ARGS);
+            return Ok(status::INVALID);
         };
         let terms = Terms::new(world, &desc);
         let Ok(mut q) = world.query_dynamic(desc) else {
-            return Ok(status::INVALID_ARGS);
+            return Ok(status::INVALID);
         };
         *busy = true;
         let r = serial_chunks(&mut q, world, |h, c| call(h, c, &terms));
@@ -822,14 +848,13 @@ fn invoke(
     match ran {
         Err(trap) => {
             code.fault(&format!("invoke trapped: {trap}"));
-            Err(gone())
+            Err(CapError::Panic(format!("invoke trapped: {trap}")))
         }
         Ok(status::PANIC) => {
             code.fault("invoke panicked");
-            Err(gone())
+            Err(CapError::Panic(message(status::PANIC)))
         }
-        Ok(status::INVALID_ARGS) => Err(CapError::InvalidArgs(message(status::INVALID_ARGS))),
-        Ok(s) if s < 0 => Err(CapError::Failed(message(s))),
+        Ok(s) if s < 0 => Err(CapError::from_status(s, message(s))),
         Ok(_) => {
             apply(&mut app.world, ops).map_err(CapError::Failed)?;
             match result {

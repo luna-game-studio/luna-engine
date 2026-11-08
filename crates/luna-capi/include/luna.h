@@ -107,7 +107,8 @@ typedef struct LunaQuery LunaQuery;
 // Collects the JSON result of a capability callback.
 typedef struct LunaResult LunaResult;
 
-// `0` is success, negative values are errors; `luna_last_error` has the message.
+// `0` is success, negative values are errors; `luna_last_error` has the message. The same
+// table as hot modules' host functions and agents' capability errors.
 typedef int32_t LunaStatus;
 
 // Bytes owned by the library; release with `luna_buf_free`. `ptr` is followed by a NUL byte
@@ -323,26 +324,36 @@ typedef struct LunaEventHeader {
 
 #define LUNA_OK 0
 
-// A required pointer argument was null.
-#define LUNA_ERR_NULL -1
+// Bad argument: null pointer, bad UTF-8 or JSON, wrong size, unknown constant.
+#define LUNA_ERR_INVALID -1
 
-// An argument is malformed: bad UTF-8, bad JSON, wrong size, unknown constant.
-#define LUNA_ERR_INVALID -2
+// The entity, component, channel, blob, module, API or capability does not exist.
+#define LUNA_ERR_NOT_FOUND -2
 
-// The named module, component, entity, capability or system does not exist.
-#define LUNA_ERR_NOT_FOUND -3
+// Not allowed in this thread class or stage.
+#define LUNA_ERR_WRONG_PHASE -3
 
-// The operation was valid but failed.
-#define LUNA_ERR_FAILED -4
+// Not granted, or a write to an output or managed component.
+#define LUNA_ERR_DENIED -4
 
-// A bug inside the library; the call was aborted.
-#define LUNA_ERR_PANIC -5
+// Layout mismatch, access conflict, duplicate id, ordering cycle.
+#define LUNA_ERR_CONFLICT -5
+
+// Capacity, fuel, memory or a bound reached.
+#define LUNA_ERR_LIMIT -6
+
+// The operation failed for another reason.
+#define LUNA_ERR_FAILED -7
+
+// A bug inside the library or a callback; the call was aborted.
+#define LUNA_ERR_PANIC -8
 
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
 
-// Writes the calling thread's last error message into `out`. Messages stay until the next error.
+// Writes the message of the calling thread's previous call into `out`: empty if it succeeded.
+// Every call clears the message when it starts, this one after reading it.
 //
 // # Safety
 // `out` must be a valid pointer.

@@ -81,7 +81,7 @@ fn purpose(p: u32) -> Res<TextPurpose> {
 fn area(rect: *const LunaRect) -> Res<ImeArea> {
     // SAFETY: the caller passes a valid pointer or null.
     let Some(r) = (unsafe { rect.as_ref() }) else {
-        return err(LUNA_ERR_NULL, "`area` is null");
+        return err(LUNA_ERR_INVALID, "`area` is null");
     };
     Ok(ImeArea {
         x: r.x,

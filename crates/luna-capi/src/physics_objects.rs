@@ -227,7 +227,7 @@ pub unsafe extern "C" fn luna_physics_constraint_get(
     out: *mut LunaBuf,
 ) -> LunaStatus {
     if out.is_null() {
-        return guard(|| err(LUNA_ERR_NULL, "`out` is null"));
+        return guard(|| err(LUNA_ERR_INVALID, "`out` is null"));
     }
     on_entity(
         app,
@@ -404,7 +404,7 @@ pub unsafe extern "C" fn luna_physics_soft_get(
     out: *mut LunaBuf,
 ) -> LunaStatus {
     if out.is_null() {
-        return guard(|| err(LUNA_ERR_NULL, "`out` is null"));
+        return guard(|| err(LUNA_ERR_INVALID, "`out` is null"));
     }
     on_entity(app, "physics.soft.get", entity, std::ptr::null(), 0, out)
 }
@@ -595,7 +595,7 @@ pub unsafe extern "C" fn luna_physics_ragdoll_get(
     out: *mut LunaBuf,
 ) -> LunaStatus {
     if out.is_null() {
-        return guard(|| err(LUNA_ERR_NULL, "`out` is null"));
+        return guard(|| err(LUNA_ERR_INVALID, "`out` is null"));
     }
     on_entity(app, "physics.ragdoll.get", entity, std::ptr::null(), 0, out)
 }
@@ -732,7 +732,7 @@ pub unsafe extern "C" fn luna_physics_hair_get(
     out: *mut LunaBuf,
 ) -> LunaStatus {
     if out.is_null() {
-        return guard(|| err(LUNA_ERR_NULL, "`out` is null"));
+        return guard(|| err(LUNA_ERR_INVALID, "`out` is null"));
     }
     on_entity(app, "physics.hair.get", entity, std::ptr::null(), 0, out)
 }

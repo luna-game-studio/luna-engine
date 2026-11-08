@@ -176,10 +176,57 @@ fn luminance(p: [u8; 4]) -> u32 {
     p[0] as u32 + p[1] as u32 + p[2] as u32
 }
 
+/// `render.stats`, with the cull counts of the last frame itself read back blocking: the
+/// capability reports those of a recent frame without waiting for the GPU.
 fn stats(app: &mut App) -> serde_json::Value {
-    let stats = app.invoke("render.stats", json!({})).unwrap();
+    let mut stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["error"], json!(null), "{stats}");
+    let c = app
+        .world
+        .resource_mut::<Renderer>()
+        .unwrap()
+        .counters()
+        .unwrap();
+    for (key, n) in [
+        ("visible_instances", c.visible_instances),
+        ("visible_clusters", c.visible_clusters),
+        ("visible_triangles", c.visible_triangles),
+        ("dropped_clusters", c.dropped_clusters),
+        ("dropped_triangles", c.dropped_triangles),
+        ("tested_clusters", c.tested_clusters),
+        ("occluded_clusters", c.occluded_clusters),
+        ("occluded_nodes", c.occluded_nodes),
+        ("occluded_instances", c.occluded_instances),
+        ("backfacing_clusters", c.backfacing_clusters),
+    ] {
+        stats[key] = json!(n);
+    }
     stats
+}
+
+#[test]
+fn render_stats_report_the_cull_counts_of_a_recent_frame_without_waiting_for_the_gpu() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        // Every frame of a still scene without occlusion culling counts the same.
+        app.invoke("render.set_occlusion", json!({ "enabled": false }))
+            .unwrap();
+        app.update();
+        let exact = stats(&mut app)["visible_triangles"].clone();
+        assert!(exact.as_u64().unwrap() > 0, "{backend:?}");
+        let mut reported = json!(null);
+        for _ in 0..100 {
+            app.update();
+            reported = app.invoke("render.stats", json!({})).unwrap()["visible_triangles"].clone();
+            if reported == exact {
+                break;
+            }
+        }
+        assert_eq!(reported, exact, "{backend:?}");
+    }
 }
 
 #[test]
