@@ -14,7 +14,7 @@ pub use luna_ecs::{
     Commands, Component, Entity, QueryState, Schedule, Stage, SystemDesc, World, component,
 };
 pub use luna_platform::{Actions, Input, InputEvent, KeyCode, MouseButton, Services, Time, Window};
-pub use {luna_agent_link, luna_app, luna_ecs, luna_platform, luna_renderer, luna_ui};
+pub use {luna_agent_link, luna_app, luna_ecs, luna_logic, luna_platform, luna_renderer, luna_ui};
 
 /// Insert this resource to stop the platform loop after the current frame.
 pub struct AppExit;

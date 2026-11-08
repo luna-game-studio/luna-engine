@@ -1,0 +1,202 @@
+//! The `luna.logic` module: gameplay building blocks as POD data.
+//!
+//! - **Timers** ([`Timer`]): ticked by `luna.logic.timers` in `Fixed`, before `fixed.gameplay`;
+//!   firing sends [`TimerFired`].
+//! - **State machines** ([`StateMachine`], [`StateMachineDef`], [`Transition`]): evaluated by
+//!   `luna.logic.states` in `Fixed`, after the timers and before `fixed.gameplay`; every change
+//!   sends [`StateChanged`].
+//! - **App states**: the state machine on the `luna.logic` singleton, evaluated by
+//!   `luna.logic.app_state` in `PreUpdate` ([`set_app_state`], [`app_state`]); leaving a state
+//!   despawns the entities [`StateScoped`] to it.
+//! - **Tags** ([`Tags`], [`TagQuery`]): symbols on an entity, queried by subtree.
+//! - **Randomness** ([`Rng`]): xoshiro128** on the `luna.logic` singleton or on an entity.
+//!
+//! Everything is POD components and channel records with descriptors, so C, hot modules and
+//! agents use it through the World.
+
+mod rng;
+mod state;
+mod tags;
+mod timer;
+
+pub use rng::*;
+pub use state::*;
+pub use tags::*;
+pub use timer::*;
+
+use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_ecs::{
+    CORE, ChannelDesc, Component, Entity, FIXED_ANCHOR, FixedTime, QueryState, Stage, SystemDesc,
+    World,
+};
+
+/// Name of the logic module and of its singleton.
+pub const LOGIC: &str = "luna.logic";
+
+/// Records each channel keeps.
+const CHANNEL_CAPACITY: u32 = 1 << 16;
+
+pub struct LogicModule;
+
+impl Module for LogicModule {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new(LOGIC, env!("CARGO_PKG_VERSION"), &[])
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let w = ctx.world();
+        w.register::<Timer>();
+        w.register::<StateMachine>();
+        w.register::<StateMachineDef>();
+        w.register::<Transition>();
+        w.register::<StateScoped>();
+        w.register::<Tags>();
+        w.register::<Rng>();
+        let fixed_time = w.register::<FixedTime>();
+        let fired = w.register_channel(channel::<TimerFired>())?;
+        let changed = w.register_channel(channel::<StateChanged>())?;
+        let mut watch = Watch::new(w);
+
+        let timers = SystemDesc {
+            labels: vec!["luna.logic.timers".into()],
+            before: vec![FIXED_ANCHOR.into()],
+            reads: vec![fixed_time],
+            sends: vec![fired],
+            parallel: true,
+            ..SystemDesc::new("luna.logic.timers", Stage::Fixed)
+        };
+        ctx.system(
+            timers,
+            move |w, q: &mut QueryState<(Entity, &mut Timer)>| {
+                let dt = fixed_dt(w);
+                q.for_each_sys_with_commands(w, |cmds, (entity, mut t)| {
+                    // Checked through a read so idle timers are not marked changed.
+                    if t.flags & (TIMER_PAUSED | TIMER_DONE) != 0 {
+                        return;
+                    }
+                    let count = t.tick(dt);
+                    if count > 0 {
+                        let rec = TimerFired {
+                            entity,
+                            count,
+                            fired: t.fired,
+                        };
+                        cmds.send_event(fired, record_bytes(&rec), &[]);
+                    }
+                });
+            },
+        )?;
+
+        // Exclusive: definitions name the channels it reads, so they cannot be declared.
+        let states = SystemDesc {
+            labels: vec!["luna.logic.states".into()],
+            after: vec!["luna.logic.timers".into()],
+            before: vec![FIXED_ANCHOR.into()],
+            parallel: true,
+            exclusive: true,
+            ..SystemDesc::new("luna.logic.states", Stage::Fixed)
+        };
+        ctx.system(
+            states,
+            move |w, q: &mut QueryState<(Entity, &mut StateMachine)>| {
+                let seen = watch.gather(w);
+                let step = fixed_step(w);
+                let app = w.find_singleton(LOGIC);
+                q.for_each_sys_with_commands(w, |cmds, (entity, mut m)| {
+                    if Some(entity) == app {
+                        return;
+                    }
+                    if let Some(to) = seen.choose(entity, &m) {
+                        let from = m.enter(to, step);
+                        let rec = StateChanged { entity, from, to };
+                        cmds.send_event(changed, record_bytes(&rec), &[]);
+                    }
+                });
+            },
+        )?;
+
+        let w = ctx.world();
+        let logic = w.singleton(LOGIC);
+        if w.get::<StateMachine>(logic).is_none() {
+            w.insert(logic, (StateMachine::default(),));
+        }
+        if w.get::<Rng>(logic).is_none() {
+            w.insert(logic, (Rng::seeded(0),));
+        }
+        let mut watch = Watch::new(w);
+        let mut scoped = w.query::<(Entity, &StateScoped)>();
+        let app_state = SystemDesc {
+            labels: vec!["luna.logic.app_state".into()],
+            exclusive: true,
+            ..SystemDesc::new("luna.logic.app_state", Stage::PreUpdate)
+        };
+        ctx.system(app_state, move |w, _: &mut QueryState<()>| {
+            let seen = watch.gather(w);
+            let Some(logic) = w.find_singleton(LOGIC) else {
+                return;
+            };
+            let Some(&m) = w.get::<StateMachine>(logic) else {
+                return;
+            };
+            let Some(to) = seen.choose(logic, &m) else {
+                return;
+            };
+            let step = fixed_step(w);
+            let from = w.get_mut::<StateMachine>(logic).unwrap().enter(to, step);
+            let rec = StateChanged {
+                entity: logic,
+                from,
+                to,
+            };
+            w.send_event(changed, record_bytes(&rec), &[])
+                .expect("StateChanged records fit their channel");
+            let mut left = Vec::new();
+            scoped.for_each(w, |(e, s)| {
+                if s.state == from {
+                    left.push(e)
+                }
+            });
+            for e in left {
+                w.despawn(e);
+            }
+        })?;
+        Ok(())
+    }
+}
+
+fn channel<T: Component>() -> ChannelDesc {
+    ChannelDesc {
+        record: T::descriptor(),
+        capacity: CHANNEL_CAPACITY,
+        payload_bytes: 0,
+    }
+}
+
+/// The current fixed step.
+fn fixed_step(world: &World) -> u64 {
+    world
+        .find_singleton(CORE)
+        .and_then(|c| world.get::<FixedTime>(c))
+        .map_or(0, |f| f.step)
+}
+
+/// The fixed step's length in seconds.
+fn fixed_dt(world: &World) -> f32 {
+    world
+        .find_singleton(CORE)
+        .and_then(|c| world.get::<FixedTime>(c))
+        .map_or(FixedTime::default().dt, |f| f.dt) as f32
+}
+
+/// The bytes of a channel record. Only for records without padding.
+fn record_bytes<T: Component>(v: &T) -> &[u8] {
+    // SAFETY: `T` is plain `repr(C)` data and the records passed here have no padding bytes.
+    unsafe { std::slice::from_raw_parts(v as *const T as *const u8, size_of::<T>()) }
+}
+
+/// A record read back from its channel bytes.
+fn read_record<T: Component>(b: &[u8]) -> T {
+    assert_eq!(b.len(), size_of::<T>(), "record size of `{}`", T::NAME);
+    // SAFETY: `T` is plain data valid for the bytes of a record of its own channel.
+    unsafe { (b.as_ptr() as *const T).read_unaligned() }
+}

@@ -72,6 +72,13 @@ static LunaStatus sum_x(void *user, LunaApp *app, const char *args, size_t args_
     return luna_result_set(result, json, (size_t)n);
 }
 
+/* A record of the `luna-physics-module::ContactEvent` channel; kind 0 began, 1 ended. */
+typedef struct {
+    uint64_t step, entity1, entity2;
+    uint32_t sub_shape1, sub_shape2, kind;
+    float point[3], normal[3], relative_speed;
+} ContactEvent;
+
 /* A ball dropped on a static floor comes to rest on it; a ray from above finds it. */
 static int physics(void) {
     LunaApp *app = NULL;
@@ -90,7 +97,28 @@ static int physics(void) {
     CHECK(luna_physics_create_body(app, &floor, &floor_e) == LUNA_OK);
     CHECK(luna_physics_create_body(app, &ball, &ball_e) == LUNA_OK);
     CHECK(luna_physics_apply_impulse(app, ball_e, 0, 100, 0) == LUNA_OK);
+    /* The ball reports its contacts: `RigidBody.events` bit 1. */
+    uint32_t rigid_body;
+    CHECK(luna_component_id(app, STR("luna-physics-module::RigidBody"), &rigid_body) == LUNA_OK);
+    CHECK(luna_entity_set_json(app, ball_e, rigid_body, STR("{\"events\": 1}")) == LUNA_OK);
     for (int i = 0; i < 180; i++) CHECK(luna_app_update(app) == LUNA_OK);
+
+    /* The ball landing on the floor is the first record of the ContactEvent channel. */
+    uint32_t contacts;
+    CHECK(luna_events_channel(app, STR("luna-physics-module::ContactEvent"), &contacts) ==
+          LUNA_OK);
+    uint64_t cursor = 0;
+    LunaBuf events = {0};
+    size_t count = 0;
+    CHECK(luna_events_read(app, contacts, &cursor, &events, &count) == LUNA_OK && count >= 1);
+    LunaEventHeader header;
+    ContactEvent contact;
+    memcpy(&header, events.ptr, sizeof header);
+    CHECK(header.record_len == sizeof contact);
+    memcpy(&contact, events.ptr + sizeof header, sizeof contact);
+    CHECK(contact.kind == 0 && contact.entity1 == floor_e && contact.entity2 == ball_e);
+    CHECK(contact.normal[1] > 0.9f && contact.step > 0);
+    CHECK(luna_buf_free(&events) == LUNA_OK);
 
     float origin[3] = {0, 10, 0}, down[3] = {0, -1, 0};
     LunaPhysicsRayHit hit;
