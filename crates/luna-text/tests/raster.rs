@@ -140,3 +140,76 @@ fn oversampling_scales_the_physical_size_in_64ths() {
     assert_eq!(physical_size(16.0, 0.01), 96);
     assert_eq!(physical_size(1.0, 1000.0), 6400);
 }
+
+fn bounds(image: &GlyphImage) -> (f32, f32, u32, u32) {
+    (image.left, image.top, image.width, image.height)
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn embolden_grows_the_glyph_right_and_up_by_strength_times_size_over_16() {
+    let (mut db, font) = load(INTER);
+    let plain = unhinted(&mut db, font);
+    let bold = with(
+        &mut db,
+        font,
+        FontSettings {
+            hinting: Hinting::None,
+            embolden: 1.0,
+            ..Default::default()
+        },
+    );
+    let t = db.glyph_index(font, 'T');
+    // 'T' spans x 0.77..9.56, y 0..11.64; one pixel of strength at 16 px moves the right
+    // and top edges out by a pixel and keeps the left and bottom edges.
+    let plain = rasterize(&db, &GlyphKey::new(plain, t, 16.0)).unwrap();
+    let bold = rasterize(&db, &GlyphKey::new(bold, t, 16.0)).unwrap();
+    assert_eq!(bounds(&plain), (0.0, -12.0, 10, 12));
+    assert_eq!(bounds(&bold), (0.0, -13.0, 11, 13));
+    assert_golden!("gray_t_16_bold", bold);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn transform_slants_and_flips_the_outline() {
+    let (mut db, font) = load(INTER);
+    let settings = |transform| FontSettings {
+        hinting: Hinting::None,
+        transform,
+        ..Default::default()
+    };
+    let slanted = with(&mut db, font, settings([1.0, 0.25, 0.0, 1.0]));
+    let flipped = with(&mut db, font, settings([1.0, 0.0, 0.0, -1.0]));
+    let t = db.glyph_index(font, 'T');
+    // x += y / 4 moves the bar's left end to 3.35 and its right end to 12.47.
+    let image = rasterize(&db, &GlyphKey::new(slanted, t, 16.0)).unwrap();
+    assert_eq!(bounds(&image), (3.0, -12.0, 10, 12));
+    assert_golden!("gray_t_16_slant", image);
+    // y = -y: the glyph hangs below the baseline.
+    let image = rasterize(&db, &GlyphKey::new(flipped, t, 16.0)).unwrap();
+    assert_eq!(bounds(&image), (0.0, 0.0, 10, 12));
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn outline_strokes_both_sides_of_the_contour_by_a_quarter_of_its_size() {
+    let (mut db, font) = load(INTER);
+    let font = unhinted(&mut db, font);
+    let t = db.glyph_index(font, 'T');
+    let outline = |size, outline| GlyphKey {
+        outline,
+        ..GlyphKey::new(font, t, size)
+    };
+    // Outline 8 strokes 2 px each side: x -1.23..11.56, y -2..13.64.
+    let image = rasterize(&db, &outline(16.0, 8)).unwrap();
+    assert_eq!(image.format, ImageFormat::Coverage);
+    assert_eq!(bounds(&image), (-2.0, -14.0, 14, 16));
+    assert_golden!("outline_t_16_8", image);
+    // At 64 px the stem spans x 17.72..23.64, so a 2 px stroke leaves its middle empty.
+    let filled = rasterize(&db, &GlyphKey::new(font, t, 64.0)).unwrap();
+    let ring = rasterize(&db, &outline(64.0, 8)).unwrap();
+    let at = |image: &GlyphImage, x: f32| {
+        let row = (-10.0 - image.top) as usize;
+        image.data[row * image.width as usize + (x - image.left) as usize]
+    };
+    assert_eq!(at(&filled, 20.0), 255);
+    assert_eq!(at(&ring, 20.0), 0);
+    assert_eq!(at(&ring, 17.0), 255);
+}
