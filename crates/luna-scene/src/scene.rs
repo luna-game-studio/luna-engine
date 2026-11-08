@@ -42,6 +42,7 @@ component! {
 /// Spawns the entities of a binary scene as new ones and attaches its root under `parent`.
 /// When the root is a prefab, every loaded entity is tagged [`Prefab`]. Returns the root.
 pub fn load(world: &mut World, scene: &[u8], parent: Option<Entity>) -> Result<Entity, EcsError> {
+    check_alive(world, parent)?;
     let loaded: Vec<Entity> = world
         .load_remapped(scene)?
         .into_iter()
@@ -67,6 +68,7 @@ pub fn instantiate(
     prefab: Entity,
     parent: Option<Entity>,
 ) -> Result<Entity, EcsError> {
+    check_alive(world, parent)?;
     let scene = world.snapshot_tree(prefab)?;
     let copies: Vec<Entity> = world
         .load_remapped(&scene)?
@@ -87,6 +89,13 @@ pub fn instantiate(
         world.attach(root, p, None)?;
     }
     Ok(root)
+}
+
+fn check_alive(world: &World, e: Option<Entity>) -> Result<(), EcsError> {
+    match e {
+        Some(e) if !world.contains(e) => Err(EcsError::DeadEntity(e)),
+        _ => Ok(()),
+    }
 }
 
 /// The one loaded entity without a parent.
@@ -246,8 +255,8 @@ pub fn from_json(world: &World, scene: &Value, codecs: &Codecs) -> Result<Vec<u8
 }
 
 /// The JSON form of a binary scene (see [`from_json`]): entities in pre-order from the root with
-/// ids from 1, components by name without `Hierarchy` and outputs, and blobs as byte arrays, or
-/// as the JSON value their codec in `codecs` encodes.
+/// ids from 1, components by name without `Hierarchy`, outputs and, below a prefab's root, the
+/// [`Prefab`] tag, and blobs as byte arrays, or as the JSON value their codec in `codecs` encodes.
 pub fn to_json(scene: &[u8], codecs: &Codecs) -> Result<Value, String> {
     let mut w = World::new();
     let loaded: Vec<Entity> = w
@@ -260,6 +269,10 @@ pub fn to_json(scene: &[u8], codecs: &Codecs) -> Result<Value, String> {
     let tree: Vec<Entity> = std::iter::once(root).chain(w.descendants(root)).collect();
     let local: HashMap<Entity, u64> = tree.iter().zip(1..).map(|(&e, i)| (e, i)).collect();
     let hierarchy = w.component_id::<Hierarchy>();
+    // A prefab is marked on its root; loading tags the rest.
+    let prefab = w
+        .component_id::<Prefab>()
+        .filter(|_| w.get::<Prefab>(root).is_some());
     let scratch = w.spawn_empty();
     let mut items = Vec::new();
     for &e in &tree {
@@ -270,7 +283,8 @@ pub fn to_json(scene: &[u8], codecs: &Codecs) -> Result<Value, String> {
         }
         let mut components = Map::new();
         for (id, desc) in w.components() {
-            if Some(id) == hierarchy || desc.flags.contains(ComponentFlags::OUTPUT) {
+            let below_root = e != root && Some(id) == prefab;
+            if Some(id) == hierarchy || below_root || desc.flags.contains(ComponentFlags::OUTPUT) {
                 continue;
             }
             let Some(p) = w.get_raw(e, id) else { continue };

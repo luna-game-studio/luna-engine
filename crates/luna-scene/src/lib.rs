@@ -7,8 +7,10 @@
 //! stage after `fixed.gameplay` and physics' sync-out, and again in `PostUpdate`, sharing one
 //! set of cursors, so a frame in which nothing moved writes nothing.
 
+mod api;
 mod scene;
 
+pub use api::{CodecName, Empty, Instantiate, Load, Root, SCENE_BLOB, Save, codec_api, scene_api};
 pub use scene::{
     BlobRef, Codecs, DECODE, ENCODE, Guid, JSON_BLOB, PrefabInstance, from_json, instantiate, load,
     to_json,
@@ -218,7 +220,12 @@ impl Module for SceneModule {
                 Visibility::NAME,
                 InheritedVisibility::NAME,
                 Interpolated::NAME,
+                Guid::NAME,
+                PrefabInstance::NAME,
             ])
+            .contract_blobs(&[SCENE_BLOB, JSON_BLOB])
+            .provides_api(scene_api::NAME, 0)
+            .provides_api(codec_api::NAME, 0)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -272,7 +279,7 @@ impl Module for SceneModule {
                 q,
             );
         })?;
-        Ok(())
+        api::provide(ctx)
     }
 }
 

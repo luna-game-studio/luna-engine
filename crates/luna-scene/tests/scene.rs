@@ -22,6 +22,16 @@ fn the_scene_module_keeps_the_module_contract() {
 }
 
 #[test]
+fn the_scene_capabilities_are_described_and_their_examples_run() {
+    let with_an_entity = || {
+        let mut app = app();
+        app.world.spawn((Transform::IDENTITY,));
+        app
+    };
+    luna_app::testing::check_capabilities(with_an_entity, luna_scene::SCENE).unwrap();
+}
+
+#[test]
 fn moving_a_parent_moves_its_childs_global_transform() {
     let mut app = app();
     let parent = app
