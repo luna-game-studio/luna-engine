@@ -100,7 +100,7 @@ impl Binder {
 struct Slots {
     /// Handle → its slot, the arrays it was written to (a bit per binding) and the last frame
     /// that bound it.
-    live: HashMap<u64, (u32, u64, u64)>,
+    live: HashMap<AnyHandle, (u32, u64, u64)>,
     free: Vec<u32>,
     /// Given back while frames that read them may still run; free once the GPU is idle.
     given_back: Vec<u32>,
@@ -117,7 +117,7 @@ impl Slots {
     }
 
     /// The handle's slot and its written-arrays mask, taking a free slot on first use.
-    fn get(&mut self, handle: u64, frame: u64) -> Result<(u32, &mut u64)> {
+    fn get(&mut self, handle: AnyHandle, frame: u64) -> Result<(u32, &mut u64)> {
         if !self.live.contains_key(&handle) {
             let slot = match self.free.pop() {
                 Some(slot) => slot,
@@ -385,8 +385,10 @@ impl Bindless {
                         continue;
                     }
                     let (slots, handle) = match resource {
-                        BindingResource::Buffer { buffer, .. } => (&mut self.buffers, buffer.0),
-                        BindingResource::TextureView(view) => (&mut self.textures, view.0),
+                        BindingResource::Buffer { buffer, .. } => {
+                            (&mut self.buffers, (*buffer).into())
+                        }
+                        BindingResource::TextureView(view) => (&mut self.textures, (*view).into()),
                         _ => return Err(RhiError::Unsupported("arrays as pass resources")),
                     };
                     let (slot, written) = slots.get(handle, self.frame)?;

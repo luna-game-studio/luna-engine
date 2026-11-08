@@ -5,6 +5,11 @@ fn buffer_bytes_round_trip_through_write_copy_and_read() {
     conformance::buffer_round_trip(&mut Device::null());
 }
 
+#[test]
+fn host_writes_land_intact_while_earlier_submits_run() {
+    conformance::host_writes_land_intact_while_earlier_submits_run(&mut Device::null());
+}
+
 fn buffer(device: &mut Device, usage: BufferUsage) -> BufferHandle {
     device
         .create_buffer(&BufferDesc { size: 64, usage })
@@ -28,9 +33,51 @@ fn destroyed_handle_is_rejected_and_never_aliases_a_new_object() {
 }
 
 #[test]
-fn handles_are_never_zero() {
+fn a_handle_from_a_dropped_device_is_rejected_by_a_new_one() {
+    let mut first = Device::null();
+    let old = buffer(&mut first, BufferUsage::COPY_DST);
+    drop(first);
+    let mut second = Device::null();
+    let new = buffer(&mut second, BufferUsage::COPY_DST);
+
+    assert_ne!(old, new);
+    assert_eq!(
+        second.write_buffer(old, 0, &[0; 4]),
+        Err(RhiError::InvalidHandle("buffer"))
+    );
+    assert_eq!(second.destroy(old), Err(RhiError::InvalidHandle("buffer")));
+    assert!(second.write_buffer(new, 0, &[0; 4]).is_ok());
+}
+
+#[test]
+fn a_handle_from_another_live_device_is_rejected() {
+    let mut a = Device::null();
+    let mut b = Device::null();
+    let from_a = buffer(&mut a, BufferUsage::COPY_DST);
+    buffer(&mut b, BufferUsage::COPY_DST);
+
+    assert_eq!(
+        b.write_buffer(from_a, 0, &[0; 4]),
+        Err(RhiError::InvalidHandle("buffer"))
+    );
+}
+
+#[test]
+fn a_destroyed_handle_stays_invalid_through_many_reuses_of_its_slot() {
     let mut device = Device::null();
-    assert_ne!(buffer(&mut device, BufferUsage::COPY_DST).0, 0);
+    let first = buffer(&mut device, BufferUsage::COPY_DST);
+    device.destroy(first).unwrap();
+    for _ in 0..70_000 {
+        let next = buffer(&mut device, BufferUsage::COPY_DST);
+        assert_ne!(next, first);
+        device.destroy(next).unwrap();
+    }
+    let last = buffer(&mut device, BufferUsage::COPY_DST);
+    assert_ne!(last, first);
+    assert_eq!(
+        device.write_buffer(first, 0, &[0; 4]),
+        Err(RhiError::InvalidHandle("buffer"))
+    );
 }
 
 #[test]

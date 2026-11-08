@@ -583,14 +583,15 @@ impl DebugGpu {
                 }),
             })
         };
-        let mut pipelines = [RenderPipelineHandle(0); PIPELINES];
+        let mut pipelines = [None; PIPELINES];
         for lines in [true, false] {
             for cull in [DebugCull::None, DebugCull::Back, DebugCull::Front] {
                 if lines && cull != DebugCull::None {
                     continue;
                 }
                 for depth in [false, true] {
-                    pipelines[pipeline_index(lines, cull, depth)] = pipeline(lines, cull, depth)?;
+                    pipelines[pipeline_index(lines, cull, depth)] =
+                        Some(pipeline(lines, cull, depth)?);
                 }
             }
         }
@@ -632,7 +633,8 @@ impl DebugGpu {
         )?;
         Ok(DebugGpu {
             layout,
-            pipelines,
+            // Every (lines, cull, depth) combination was filled above.
+            pipelines: pipelines.map(Option::unwrap),
             shadow_pipelines,
             lighting_shadowed,
             vertices: GpuBuffer::new(device, 16, STORAGE)?,

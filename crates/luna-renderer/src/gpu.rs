@@ -551,7 +551,8 @@ struct MaterialArray {
 struct Surface {
     handle: SurfaceHandle,
     size: (u32, u32),
-    present: Render,
+    /// Set when the surface is configured.
+    present: Option<Render>,
 }
 
 /// The parameters one frame's graph is built from.
@@ -1017,10 +1018,7 @@ impl Gpu {
             self.surface = Some(Surface {
                 handle,
                 size: (0, 0),
-                present: (
-                    Layout::portable(BindGroupLayoutHandle(0)),
-                    RenderPipelineHandle(0),
-                ),
+                present: None,
             });
         }
         let surface = self.surface.as_mut().unwrap();
@@ -1037,7 +1035,7 @@ impl Gpu {
                 format,
                 TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb
             );
-            surface.present = render(
+            surface.present = Some(render(
                 &mut self.device,
                 self.variants,
                 RenderDesc {
@@ -1054,7 +1052,7 @@ impl Gpu {
                     depth: None,
                     cull: CullMode::None,
                 },
-            )?;
+            )?);
             surface.size = size;
         }
         Ok(())
@@ -1278,7 +1276,10 @@ impl Gpu {
         };
         let target = match &self.surface {
             Some(s) if window.is_some() => {
-                Some((self.device.acquire_frame(s.handle)?, s.present, s.handle))
+                let present = s.present.ok_or(RhiError::Unsupported(
+                    "presenting to an unconfigured surface",
+                ))?;
+                Some((self.device.acquire_frame(s.handle)?, present, s.handle))
             }
             _ => None,
         };

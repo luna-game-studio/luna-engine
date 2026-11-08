@@ -36,6 +36,11 @@ fn buffer_round_trip() {
 }
 
 #[test]
+fn host_writes_land_intact_while_earlier_submits_run() {
+    on_gpu(conformance::host_writes_land_intact_while_earlier_submits_run);
+}
+
+#[test]
 fn compute_writes_storage_buffer() {
     on_gpu(conformance::compute_writes_storage_buffer);
 }

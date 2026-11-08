@@ -347,9 +347,9 @@ impl UiGpu {
             ShaderStages::VERTEX | ShaderStages::FRAGMENT,
             &kinds,
         )?;
-        let mut pipelines = [RenderPipelineHandle(0); 7];
+        let mut pipelines = [None; 7];
         for (p, blend) in pipelines.iter_mut().zip(UiBlend::ALL) {
-            *p = device.create_render_pipeline(&RenderPipelineDesc {
+            *p = Some(device.create_render_pipeline(&RenderPipelineDesc {
                 layout: pipeline_layout,
                 vertex: ShaderEntry::new(module, "ui_vs"),
                 vertex_buffers: vec![],
@@ -363,8 +363,10 @@ impl UiGpu {
                     ..PrimitiveState::default()
                 },
                 depth: None,
-            })?;
+            })?);
         }
+        // One pipeline per blend mode, all filled above.
+        let pipelines = pipelines.map(Option::unwrap);
         let storage = BufferUsage::STORAGE;
         let placeholder = texture(
             device,
