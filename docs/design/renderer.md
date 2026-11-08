@@ -10,7 +10,7 @@ Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research
 2. **Visibility-buffer deferred.** Rasterization writes only `vis: R32Uint` (`visible_cluster << 7 | triangle`) and `depth: Depth32Float` (reverse-Z). A compute **material resolve** pass rebuilds each pixel's surface from the visibility buffer and writes the G-buffer. A compute **lighting** pass shades from the G-buffer.
 3. **Materials are parameter sets** in a storage buffer: `base_color: vec4`, `metallic`, `roughness`, `emissive: vec3`, plus three texture indices (`base_color_tex`, `normal_tex`, `metal_rough_tex`). All materials resolve in one compute dispatch, so the per-material depth-equal trick is not needed. Textures are fetched by slot on the bindless path and from one array texture otherwise (`docs/design/bindless.md`).
 4. **Portable path first.** Every pass uses only what WebGPU guarantees (`drawIndirect`, `dispatchWorkgroupsIndirect`, storage buffers, R32Uint color targets, 32-bit atomics). Vulkan-only accelerations stay optional and are picked from `Capabilities`.
-5. **The renderer is a static engine module** (`luna.renderer`, depends on `luna.scene`). It reads ECS components, owns GPU resources, adds one `Stage::Render` system and registers capabilities. Disabling it releases its GPU resources and keeps World data.
+5. **The renderer is a static engine module** (`luna.renderer`). It reads ECS components, owns GPU resources, adds one `Stage::Render` system and registers capabilities. Disabling it releases its GPU resources and keeps World data.
 
 ## ECS vocabulary (POD components, registered by the module)
 
@@ -21,7 +21,7 @@ Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research
 | `DirectionalLight` | `direction: [f32;3]`, `color: [f32;3]`, `illuminance: f32` |
 | `PointLight` | `color: [f32;3]`, `intensity: f32`, `range: f32` (position from the entity's pose) |
 
-Poses come from `luna-scene` (`docs/design/paradigm.md` §16.6): the renderer reads an entity's `RenderTransform` when it has one (an `Interpolated` entity) and its `GlobalTransform` otherwise (`luna_scene::render_pose`); it never reads the local `Transform`. Instances and point lights whose `InheritedVisibility` is false are not drawn; the camera's scale is ignored.
+Poses come from `luna-scene` (`docs/design/paradigm.md` §16.6): the renderer reads an entity's `RenderTransform` when it has one (an `Interpolated` entity) and its `GlobalTransform` otherwise (`luna_scene::render_pose`); it never reads the local `Transform`. Without `luna.scene` in the App nothing writes those poses, so meshes, cameras and point lights are not drawn (UI-only Apps need no scene); the renderer does not require the module so they keep working. Instances and point lights whose `InheritedVisibility` is false are not drawn; the camera's scale is ignored.
 
 Assets live in the `RenderAssets` resource: `add_mesh(VgMesh) -> u32`, `add_material(Material) -> u32`, `add_texture(width, height, rgba8) -> u32`. Meshes are sub-allocated into global GPU pools: clusters, groups, vertices, triangles.
 

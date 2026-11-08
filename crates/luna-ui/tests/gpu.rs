@@ -74,7 +74,6 @@ fn app(backend: Backend) -> Option<App> {
         backend,
         ..RendererConfig::default()
     };
-    app.add_module(luna_scene::SceneModule).unwrap();
     match app.add_module(RendererModule::new(config)) {
         Ok(()) => {}
         Err(ModuleError::Failed(e)) if e.contains("adapter") => {

@@ -431,9 +431,6 @@ impl Module for CoreModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        // The clocks of its singleton are core data: no module that reads them owns them.
-        ctx.world().register::<luna_ecs::Time>();
-        ctx.world().register::<luna_ecs::FixedTime>();
         ctx.capability(
             CapabilityDesc {
                 title: "List modules".into(),

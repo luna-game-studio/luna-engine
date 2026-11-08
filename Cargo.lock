@@ -2143,7 +2143,6 @@ dependencies = [
  "luna-ecs",
  "luna-renderer",
  "luna-rhi",
- "luna-scene",
  "luna-text",
  "png",
  "rayon",

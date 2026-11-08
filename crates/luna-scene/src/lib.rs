@@ -221,9 +221,8 @@ impl Module for SceneModule {
         let visibility = world.register::<Visibility>();
         let global = world.register::<GlobalTransform>();
         let inherited = world.register::<InheritedVisibility>();
-        let render = world.register::<RenderTransform>();
+        world.register::<RenderTransform>();
         let interpolated = world.register::<Interpolated>();
-        let fixed_time = world.register::<FixedTime>();
 
         let propagate_desc = |stage, after: &str| {
             let mut d = SystemDesc::new(PROPAGATE, stage);
@@ -256,8 +255,9 @@ impl Module for SceneModule {
         interpolate_desc.labels = vec![INTERPOLATE.into()];
         interpolate_desc.after = vec![PROPAGATE.into()];
         interpolate_desc.query.with = vec![interpolated];
-        interpolate_desc.reads = vec![fixed_time, interpolated];
-        interpolate_desc.writes = vec![render];
+        // Exclusive because `FixedTime` may not be registered yet, so its read cannot be declared;
+        // registering it here would make this module its owner.
+        interpolate_desc.exclusive = true;
         ctx.system(interpolate_desc, move |world, q: &mut Interpolating| {
             interpolate(
                 world,
