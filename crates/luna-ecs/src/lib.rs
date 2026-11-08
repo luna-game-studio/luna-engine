@@ -24,7 +24,7 @@ pub use hierarchy::Hierarchy;
 #[doc(hidden)]
 pub use query::TermPtr;
 pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
-pub use schedule::{CORE, FixedTime, Schedule, Stage, SystemDesc, SystemId, Time};
+pub use schedule::{CORE, FIXED_ANCHOR, FixedTime, Schedule, Stage, SystemDesc, SystemId, Time};
 pub use symbol::Symbol;
 pub use world::{BlobId, Bundle, ChangeCursor, ChangeKind, World};
 

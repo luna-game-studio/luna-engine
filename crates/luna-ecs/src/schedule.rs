@@ -5,16 +5,20 @@ use crate::{BlobId, ChannelId, ComponentId, EcsError, QueryData, QueryDesc, Quer
 /// Name of the core singleton, which holds [`Time`] and [`FixedTime`].
 pub const CORE: &str = "luna.core";
 
-/// Stages run in this order; the three fixed stages run together 0..n times per run.
+/// The built-in label of the `Fixed` stage. A `Fixed` system without `before` / `after` sits
+/// at it: after the systems that run `before` it, before the systems that run `after` it.
+pub const FIXED_ANCHOR: &str = "fixed.gameplay";
+
+/// Stages run in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Stage {
     /// Runs once, on the first `run` after the system was added.
     Startup,
     First,
     PreUpdate,
-    FixedFirst,
-    FixedUpdate,
-    FixedPostUpdate,
+    /// Runs 0..n times per run, one fixed step each, as [`FixedTime`] says; ordered around
+    /// [`FIXED_ANCHOR`].
+    Fixed,
     Update,
     PostUpdate,
     Render,
@@ -22,13 +26,11 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub const ALL: [Stage; 10] = [
+    pub const ALL: [Stage; 8] = [
         Stage::Startup,
         Stage::First,
         Stage::PreUpdate,
-        Stage::FixedFirst,
-        Stage::FixedUpdate,
-        Stage::FixedPostUpdate,
+        Stage::Fixed,
         Stage::Update,
         Stage::PostUpdate,
         Stage::Render,
@@ -41,9 +43,7 @@ impl Stage {
             Stage::Startup => "startup",
             Stage::First => "first",
             Stage::PreUpdate => "pre_update",
-            Stage::FixedFirst => "fixed_first",
-            Stage::FixedUpdate => "fixed_update",
-            Stage::FixedPostUpdate => "fixed_post_update",
+            Stage::Fixed => "fixed",
             Stage::Update => "update",
             Stage::PostUpdate => "post_update",
             Stage::Render => "render",
@@ -73,11 +73,11 @@ impl Default for Time {
 
 crate::component! {
     /// The fixed-step clock on the `luna.core` singleton. Each run adds `Time.delta` to
-    /// `accumulator` and runs the fixed stages `floor(accumulator / dt)` times, at most
+    /// `accumulator` and runs the `Fixed` stage `floor(accumulator / dt)` times, at most
     /// `max_steps_per_frame`; the steps beyond that are dropped and counted in `dropped`.
-    /// Without a `Time` component the fixed stages run exactly once per run. `step` counts the
-    /// steps run (during the fixed stages: the one running), `alpha` is `accumulator / dt`
-    /// after the fixed stages ran, `resimulating` is set while a rollback re-runs steps (events
+    /// Without a `Time` component the `Fixed` stage runs exactly once per run. `step` counts the
+    /// steps run (during the `Fixed` stage: the one running), `alpha` is `accumulator / dt`
+    /// after the `Fixed` stage ran, `resimulating` is set while a rollback re-runs steps (events
     /// sent meanwhile carry it) and `paused` stops steps and accumulation.
     pub struct FixedTime {
         pub dt: f64,
@@ -418,7 +418,7 @@ impl Schedule {
             let members: Vec<usize> = (0..self.systems.len())
                 .filter(|&i| self.systems[i].desc.stage == stage)
                 .collect();
-            order.extend(sort_stage(&self.systems, &members)?);
+            order.extend(sort_stage(&self.systems, &members, stage == Stage::Fixed)?);
         }
         let mut slots: Vec<Option<System>> = self.systems.drain(..).map(Some).collect();
         self.systems = order
@@ -428,8 +428,8 @@ impl Schedule {
         Ok(())
     }
 
-    /// Runs every system once; each system run takes one tick for all its writes. The fixed
-    /// stages run as many times as [`FixedTime`] says.
+    /// Runs every system once; each system run takes one tick for all its writes. The `Fixed`
+    /// stage runs as many times as [`FixedTime`] says.
     pub fn run(&mut self, world: &mut World) {
         let startup: Vec<System> = self
             .systems
@@ -440,10 +440,10 @@ impl Schedule {
         }
         let fixed = self
             .systems
-            .partition_point(|s| s.desc.stage < Stage::FixedFirst);
+            .partition_point(|s| s.desc.stage < Stage::Fixed);
         let after = self
             .systems
-            .partition_point(|s| s.desc.stage <= Stage::FixedPostUpdate);
+            .partition_point(|s| s.desc.stage <= Stage::Fixed);
         for s in &mut self.systems[..fixed] {
             run_system(s, world, &mut self.faults);
         }
@@ -523,18 +523,27 @@ fn end_fixed(world: &mut World) {
 }
 
 /// The stage's members (indices into `all`) in stable topological order of their constraints,
-/// ties broken by (rank, registration).
-fn sort_stage(all: &[System], members: &[usize]) -> Result<Vec<usize>, EcsError> {
+/// ties broken by (rank, registration). With `anchored`, a node labelled [`FIXED_ANCHOR`] joins
+/// the sort without being returned, and members without constraints carry that label too.
+fn sort_stage(all: &[System], members: &[usize], anchored: bool) -> Result<Vec<usize>, EcsError> {
     let m = members.len();
+    let n = m + usize::from(anchored);
+    let sys = |k: usize| (k < m).then(|| &all[members[k]]);
+    let at_anchor =
+        |k: usize| sys(k).is_none_or(|t| t.desc.before.is_empty() && t.desc.after.is_empty());
     let targets = |s: &System, x: &str| -> Vec<usize> {
-        (0..m)
+        (0..n)
             .filter(|&k| {
-                let t = &all[members[k]];
-                t.desc.labels.iter().any(|l| l == x) || (t.desc.name == x && t.rank == s.rank)
+                let labelled = anchored && x == FIXED_ANCHOR && at_anchor(k);
+                labelled
+                    || sys(k).is_some_and(|t| {
+                        t.desc.labels.iter().any(|l| l == x)
+                            || (t.desc.name == x && t.rank == s.rank)
+                    })
             })
             .collect()
     };
-    let (mut succ, mut pred) = (vec![Vec::new(); m], vec![Vec::new(); m]);
+    let (mut succ, mut pred) = (vec![Vec::new(); n], vec![Vec::new(); n]);
     let mut edge = |a: usize, b: usize| {
         if a != b {
             succ[a].push(b);
@@ -550,22 +559,24 @@ fn sort_stage(all: &[System], members: &[usize]) -> Result<Vec<usize>, EcsError>
             targets(s, x).into_iter().for_each(|b| edge(b, a));
         }
     }
-    let key = |k: usize| (all[members[k]].rank, all[members[k]].id);
+    let key = |k: usize| sys(k).map_or((0, SystemId(0)), |t| (t.rank, t.id));
+    let name = |k: usize| sys(k).map_or(FIXED_ANCHOR.to_string(), |t| t.desc.name.clone());
     let mut waiting: Vec<usize> = pred.iter().map(Vec::len).collect();
-    let mut done = vec![false; m];
+    let mut done = vec![false; n];
     let mut out = Vec::with_capacity(m);
-    while out.len() < m {
-        let Some(k) = (0..m)
+    for _ in 0..n {
+        let Some(k) = (0..n)
             .filter(|&k| !done[k] && waiting[k] == 0)
             .min_by_key(|&k| key(k))
         else {
-            let start = (0..m).find(|&k| !done[k]).unwrap();
+            let start = (0..n).find(|&k| !done[k]).unwrap();
             let cycle = find_cycle(start, &pred, &done, key);
-            let names = cycle.into_iter().map(|k| all[members[k]].desc.name.clone());
-            return Err(EcsError::OrderCycle(names.collect()));
+            return Err(EcsError::OrderCycle(cycle.into_iter().map(name).collect()));
         };
         done[k] = true;
-        out.push(members[k]);
+        if k < m {
+            out.push(members[k]);
+        }
         for &b in &succ[k] {
             waiting[b] -= 1;
         }

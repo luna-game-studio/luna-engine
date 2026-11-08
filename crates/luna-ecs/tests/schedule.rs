@@ -1,6 +1,6 @@
 use luna_ecs::{
-    CORE, ChannelDesc, Component, EcsError, Entity, EventCursor, FixedTime, QueryState, Schedule,
-    Stage, SystemDesc, Time, World, component,
+    CORE, ChannelDesc, Component, EcsError, Entity, EventCursor, FIXED_ANCHOR, FixedTime,
+    QueryState, Schedule, Stage, SystemDesc, Time, World, component,
 };
 
 #[derive(Default)]
@@ -129,6 +129,53 @@ fn a_constraint_on_another_ranks_system_name_is_ignored_but_labels_apply() {
 }
 
 #[test]
+fn unconstrained_fixed_systems_sit_at_the_gameplay_anchor_between_its_before_and_after() {
+    let mut world = World::new();
+    let mut s = Schedule::new();
+    let fixed = |name: &str| SystemDesc::new(name, Stage::Fixed);
+    let after_anchor = SystemDesc {
+        after: vec![FIXED_ANCHOR.into()],
+        labels: vec!["engine.physics.step".into()],
+        ..fixed("engine.physics.step")
+    };
+    s.add_ranked(0, &mut world, after_anchor, noop).unwrap();
+    let before_anchor = SystemDesc {
+        before: vec![FIXED_ANCHOR.into()],
+        ..fixed("engine.timers.tick")
+    };
+    s.add_ranked(0, &mut world, before_anchor, noop).unwrap();
+    s.add_ranked(1, &mut world, fixed("game.move"), noop)
+        .unwrap();
+    let on_results = SystemDesc {
+        after: vec!["engine.physics.step".into()],
+        ..fixed("game.react")
+    };
+    s.add_ranked(1, &mut world, on_results, noop).unwrap();
+    assert_eq!(
+        names(&s),
+        [
+            "engine.timers.tick",
+            "game.move",
+            "engine.physics.step",
+            "game.react"
+        ]
+    );
+
+    let mut s = Schedule::new();
+    let after_anchor = SystemDesc {
+        after: vec![FIXED_ANCHOR.into()],
+        ..fixed("late")
+    };
+    s.add(&mut world, after_anchor, noop).unwrap();
+    let before_anchor = SystemDesc {
+        before: vec![FIXED_ANCHOR.into()],
+        ..fixed("early")
+    };
+    s.add(&mut world, before_anchor, noop).unwrap();
+    assert_eq!(names(&s), ["early", "late"], "the anchor orders them alone");
+}
+
+#[test]
 fn an_ordering_cycle_is_an_error_naming_the_cycle_and_adds_nothing() {
     let mut world = World::new();
     let mut s = Schedule::new();
@@ -149,7 +196,7 @@ fn an_ordering_cycle_is_an_error_naming_the_cycle_and_adds_nothing() {
 
 fn fixed_counter(world: &mut World, s: &mut Schedule) {
     world.insert_resource(Log::default());
-    s.add_system(Stage::FixedUpdate, "fixed", logger("fixed"));
+    s.add_system(Stage::Fixed, "fixed", logger("fixed"));
     s.add_system(Stage::Update, "update", logger("update"));
 }
 
@@ -236,7 +283,7 @@ fn events_carry_the_fixed_step_and_the_resimulating_flag() {
             w.send_event(ch, &n.to_ne_bytes(), b"").unwrap();
         }
     };
-    s.add_system(Stage::FixedUpdate, "fixed", send(1));
+    s.add_system(Stage::Fixed, "fixed", send(1));
     s.add_system(Stage::Update, "update", send(2));
     s.run(&mut world);
     s.run(&mut world);

@@ -733,10 +733,12 @@ impl Module for CoreModule {
             CapabilityDesc {
                 title: "List schedule".into(),
                 summary: "Lists every stage's systems in run order with module, labels, constraints, declared access and parallel switch.".into(),
-                description: "Stages run in the listed order; the fixed stages run 0..n times per frame as \
+                description: "Stages run in the listed order; `fixed` runs 0..n times per frame, one fixed step each, as \
                               `luna-ecs::FixedTime` on the `luna.core` singleton says. Within a stage systems run in \
                               the stable topological order of `before` / `after` (labels or systems of the same \
                               module), ties going to the earlier loaded module, then the earlier registered system. \
+                              In `fixed`, systems without constraints sit at the label `fixed.gameplay`: after the \
+                              systems `before` it, before the systems `after` it. \
                               `access` lists the query terms and what the system reads, writes, sends and reads \
                               beyond them; debug builds fault a module whose system touches anything else. \
                               `exclusive` systems get the whole World and are not checked. `parallel` is the \

@@ -44,7 +44,7 @@ fn step_reports_exit_once_a_system_requests_it() {
 fn step_writes_the_frame_clock_to_the_time_singleton_which_drives_the_fixed_steps() {
     let mut app = App::new();
     app.schedule
-        .add_system(Stage::FixedUpdate, "sim", |_: &mut luna::World| {});
+        .add_system(Stage::Fixed, "sim", |_: &mut luna::World| {});
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + std::time::Duration::from_millis(50));

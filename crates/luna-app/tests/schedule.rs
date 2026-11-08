@@ -170,7 +170,7 @@ fn schedule_list_shows_the_resolved_order_with_modules_access_and_the_parallel_s
             labels: strings(&["game.a.heal"]),
             before: strings(&["game.a.one"]),
             reads: vec![hp],
-            ..SystemDesc::new("game.a.heal", Stage::FixedUpdate)
+            ..SystemDesc::new("game.a.heal", Stage::Fixed)
         };
         ctx.system(desc, |w, q: &mut QueryState<(&mut Hp,)>| {
             q.for_each_sys(w, |(mut hp,)| hp.v += 1)
@@ -191,16 +191,14 @@ fn schedule_list_shows_the_resolved_order_with_modules_access_and_the_parallel_s
             "startup",
             "first",
             "pre_update",
-            "fixed_first",
-            "fixed_update",
-            "fixed_post_update",
+            "fixed",
             "update",
             "post_update",
             "render",
             "last"
         ]
     );
-    let heal = &list["stages"][4]["systems"][0];
+    let heal = &list["stages"][3]["systems"][0];
     assert_eq!(
         heal,
         &json!({
@@ -220,7 +218,7 @@ fn schedule_list_shows_the_resolved_order_with_modules_access_and_the_parallel_s
             },
         })
     );
-    let one = &list["stages"][6]["systems"][0];
+    let one = &list["stages"][4]["systems"][0];
     assert_eq!(
         (&one["name"], &one["module"], &one["parallel"]),
         (&json!("game.a.one"), &json!("game.a"), &json!(false))
@@ -237,7 +235,7 @@ fn the_fixed_stages_run_once_per_update_in_a_headless_app() {
     .unwrap();
     app.with_module("game.sim", |ctx| {
         ctx.system(
-            SystemDesc::new("game.sim.tick", Stage::FixedUpdate),
+            SystemDesc::new("game.sim.tick", Stage::Fixed),
             |w, _: &mut QueryState| w.resource_mut::<Log>().unwrap().0.push("tick".into()),
         )
         .unwrap();
