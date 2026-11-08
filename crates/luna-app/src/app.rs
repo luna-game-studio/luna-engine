@@ -1,7 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
-use luna_ecs::{ChannelId, Schedule, SystemId, World};
+use luna_ecs::{ChannelId, Component, EventCursor, Schedule, SystemId, World};
 use serde_json::Value;
 
 use crate::api::ApiBroker;
@@ -56,6 +56,8 @@ pub struct App {
     pub(crate) modules: Vec<ModuleRecord>,
     capabilities: CapabilityRegistry,
     apis: ApiBroker,
+    /// Where the invoke boundary stopped reading queued invocations.
+    pub(crate) requests: EventCursor,
 }
 
 impl Default for App {
@@ -107,16 +109,24 @@ impl App {
             modules: Vec::new(),
             capabilities: CapabilityRegistry::default(),
             apis: ApiBroker::default(),
+            requests: EventCursor {
+                channel: ChannelId(0),
+                next: 0,
+            },
         };
         app.add_module(CoreModule)
             .expect("the core module always loads");
+        let requests = app.world.channel_id(crate::InvokeRequest::NAME).unwrap();
+        app.requests = app.world.channel_cursor(requests);
         app
     }
 
     /// Runs the schedule once, then unloads modules whose code faulted during it (a panic, a
-    /// failing hot module, an access violation in debug builds) and suspends their dependents.
+    /// failing hot module, an access violation in debug builds) and suspends their dependents,
+    /// then runs the invoke boundary: the invocations queued during the frame, in order.
     /// A module's systems after its fault are skipped; everyone else's run.
     pub fn update(&mut self) {
+        self.publish_catalog_version();
         self.schedule.run(&mut self.world);
         self.unload_system_faults();
     }
@@ -138,6 +148,7 @@ impl App {
             }
         }
         self.unload_faulted();
+        self.run_invocations();
     }
 
     /// The module that registered system `id`, if a module did.

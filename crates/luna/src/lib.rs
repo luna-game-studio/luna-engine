@@ -16,11 +16,10 @@ pub use {
 };
 
 /// Runs one frame: hands `frame` to `luna.platform` (which publishes it in `First`), runs the
-/// schedule and serves pending agent requests. Returns false once a system requested exit.
+/// schedule and the invoke boundary. Returns false once a system requested exit.
 pub fn step(app: &mut App, frame: PlatformFrame) -> bool {
     app.world.insert_resource(frame);
     app.update();
-    luna_agent_link::pump(app);
     app.world.resource::<AppExit>().is_none()
 }
 

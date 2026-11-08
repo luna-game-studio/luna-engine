@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use luna_agent_link::{AgentLink, pump};
-use luna_app::testing::check_capabilities;
+use luna_agent_link::AgentLink;
+use luna_app::testing::{check_capabilities, check_module};
 use luna_app::{App, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::Entity;
 use luna_mcp::link::{EngineLink, LinkConfig};
@@ -23,7 +23,7 @@ fn app_linked_to(port: u16) -> App {
 }
 
 /// Runs frames of the app loop until `done` holds.
-fn pump_until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
+fn run_until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
     let start = Instant::now();
     while !done(app) {
         assert!(
@@ -31,7 +31,6 @@ fn pump_until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool)
             "timed out waiting for {what}"
         );
         app.update();
-        pump(app);
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -47,7 +46,7 @@ fn bridge_sees_the_catalog_and_invokes_capabilities_in_the_apps_world() {
     let link = bind(&rt, 0);
     let mut app = app_linked_to(link.local_addr().port());
 
-    pump_until(&mut app, "the catalog", |_| {
+    run_until(&mut app, "the catalog", |_| {
         has_capability(&link, "ecs.spawn")
     });
     assert!(has_capability(&link, "agent_link.status"));
@@ -59,7 +58,7 @@ fn bridge_sees_the_catalog_and_invokes_capabilities_in_the_apps_world() {
             .await
             .map_err(|e| e.to_string())
     });
-    pump_until(&mut app, "the invoke", |_| call.is_finished());
+    run_until(&mut app, "the invoke", |_| call.is_finished());
     let value = rt.block_on(call).unwrap().unwrap();
     let entity = Entity::from_bits(value["entity"].as_u64().unwrap()).unwrap();
     assert!(app.world.contains(entity));
@@ -87,12 +86,12 @@ fn registering_a_capability_makes_the_bridge_fetch_the_catalog_again() {
     let rt = Runtime::new().unwrap();
     let link = bind(&rt, 0);
     let mut app = app_linked_to(link.local_addr().port());
-    pump_until(&mut app, "the catalog", |_| {
+    run_until(&mut app, "the catalog", |_| {
         has_capability(&link, "ecs.spawn")
     });
 
     app.add_module(Ping).unwrap();
-    pump_until(&mut app, "the new capability", |_| {
+    run_until(&mut app, "the new capability", |_| {
         has_capability(&link, "test.ping")
     });
 }
@@ -106,7 +105,7 @@ fn link_connects_once_the_bridge_starts_listening() {
         .port();
     let mut app = app_linked_to(port);
     for _ in 0..20 {
-        pump(&mut app);
+        app.update();
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(
@@ -116,7 +115,7 @@ fn link_connects_once_the_bridge_starts_listening() {
 
     let rt = Runtime::new().unwrap();
     let link = bind(&rt, port);
-    pump_until(&mut app, "the catalog", |_| {
+    run_until(&mut app, "the catalog", |_| {
         has_capability(&link, "ecs.spawn")
     });
     let status: Value = app.invoke("agent_link.status", json!({})).unwrap();
@@ -129,16 +128,21 @@ fn disabling_the_module_disconnects_from_the_bridge() {
     let rt = Runtime::new().unwrap();
     let link = bind(&rt, 0);
     let mut app = app_linked_to(link.local_addr().port());
-    pump_until(&mut app, "the catalog", |_| {
+    run_until(&mut app, "the catalog", |_| {
         has_capability(&link, "ecs.spawn")
     });
 
     app.disable_module("luna.agent_link").unwrap();
-    pump_until(&mut app, "the disconnect", |_| link.catalog().is_none());
+    run_until(&mut app, "the disconnect", |_| link.catalog().is_none());
 }
 
 #[test]
 fn agent_link_describes_its_capabilities() {
     // Nothing listens on port 1, so the example runs without a bridge.
     check_capabilities(|| app_linked_to(1), "luna.agent_link").unwrap();
+}
+
+#[test]
+fn agent_link_follows_the_module_contract() {
+    check_module(|| app_linked_to(1), "luna.agent_link").unwrap();
 }

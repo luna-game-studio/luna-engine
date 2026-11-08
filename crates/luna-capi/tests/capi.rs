@@ -567,14 +567,11 @@ fn a_capability_callback_returning_invalid_reaches_agents_as_invalid_params() {
 
     // SAFETY: a `LunaApp` is the library's `App`.
     let rust_app = unsafe { &mut *(app.0 as *mut luna_app::App) };
-    let reply = luna_agent_link::protocol::handle(
-        rust_app,
-        &json!({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {"id": "game.picky.set"}}),
-    )
-    .unwrap();
-    assert_eq!(reply["error"]["code"], -32602);
-    assert_eq!(reply["error"]["message"], "`speed` must be a number");
-    assert_eq!(reply["error"]["data"]["status"], "INVALID");
+    let error = rust_app.invoke("game.picky.set", json!({})).unwrap_err();
+    let error = luna_agent_link::protocol::rpc_error(&error);
+    assert_eq!(error["code"], -32602);
+    assert_eq!(error["message"], "`speed` must be a number");
+    assert_eq!(error["data"]["status"], "INVALID");
 }
 
 #[test]

@@ -21,7 +21,7 @@ Resolves the map ticket "Module and plugin contract with hot-plug". Evidence: `d
 - `app.unload_module(name)` unloads a module but keeps it registered; `app.reload_module(name)` unloads it and loads its file again (a fresh shadow copy natively), so new code is picked up.
 - A module whose code fails while running (a static system or capability handler that panics, a failing hot module, an access violation in debug builds) is unloaded after the current `update` or `invoke` and reported as `ModuleState::Faulted`; its remaining systems in that frame are skipped and the frame finishes. Its dependents are suspended. `enable_module` / `reload_module` try again and resume them.
 - `ModuleContext::singleton()` is the module's singleton entity. `luna_app::set_state_blob(world, module, blob, bytes)` in `unload` and `luna_app::state_blob(world, module, blob)` in `load` let a module continue exactly; caches live in the module instance and its systems.
-- `app.update()` runs the schedule once; `app.invoke(capability_id, json)` runs a capability.
+- `app.update()` runs the schedule once, then the invoke boundary: the capability invocations systems queued with `luna_app::invoke_async` during the frame, in order, with results posted to the `luna-app::InvokeResult` channel for the next frame (`paradigm.md` §10.5). `app.invoke(capability_id, json)` runs a capability now; call it between frames.
 
 ## Module capabilities
 

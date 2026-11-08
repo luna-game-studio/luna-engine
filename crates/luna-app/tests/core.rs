@@ -1,6 +1,6 @@
 use luna_app::{App, CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
 use luna_ecs::{ChannelDesc, Component, Entity, component};
-use serde_json::json;
+use serde_json::{Value, json};
 
 struct Named(&'static str, &'static [&'static str]);
 
@@ -134,6 +134,12 @@ component! {
     pub struct Frozen {}
 }
 
+/// The descriptor named `name` in an `ecs.components` result.
+fn component(got: &Value, name: &str) -> Value {
+    let all = got["components"].as_array().unwrap();
+    all.iter().find(|c| c["name"] == name).unwrap().clone()
+}
+
 #[test]
 fn ecs_components_lists_registered_component_descriptors() {
     let mut app = App::new();
@@ -142,13 +148,14 @@ fn ecs_components_lists_registered_component_descriptors() {
     assert_eq!(got["components"][0]["name"], "luna-ecs::Hierarchy");
     assert_eq!(got["components"][0]["flags"], json!(["managed"]));
     assert_eq!(
-        got["components"][1],
+        component(&got, "luna-app::Position"),
         json!({ "name": "luna-app::Position", "size": 8, "align": 4, "fields": [
             { "name": "x", "offset": 0, "kind": "f32", "count": 1 },
             { "name": "y", "offset": 4, "kind": "f32", "count": 1 },
         ]})
     );
-    assert_eq!(got["components"].as_array().unwrap().len(), 2);
+    // The hierarchy, the core's catalog version and `Position`.
+    assert_eq!(got["components"].as_array().unwrap().len(), 3);
 }
 
 #[test]
@@ -503,10 +510,13 @@ fn ecs_components_shows_defaults_and_flags() {
     app.world.register::<Rect>();
     let got = app.invoke("ecs.components", json!({})).unwrap();
     assert_eq!(
-        got["components"][1]["default"],
+        component(&got, "luna-app::Mass")["default"],
         json!({ "kg": 1.0, "fixed": true })
     );
-    assert_eq!(got["components"][2]["flags"], json!(["output"]));
+    assert_eq!(
+        component(&got, "luna-app::Rect")["flags"],
+        json!(["output"])
+    );
 }
 
 #[test]

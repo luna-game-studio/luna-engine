@@ -1,0 +1,159 @@
+//! The invoke boundary: capability invocations queued during a frame, run after `Last`, with
+//! their results posted to a channel read in the next frame.
+
+use luna_ecs::{ChannelDesc, ChannelId, Component, Event, World};
+use serde_json::{Value, json};
+
+use crate::{App, CORE, CapError};
+
+luna_ecs::component! {
+    /// A queued invocation; `ticket` is its sequence number in the channel. The payload is the
+    /// JSON `{"id": capability, "args": {..}}`, or `{"catalog": true}` for the catalog.
+    pub struct InvokeRequest {
+        pub ticket: u64,
+    }
+}
+
+luna_ecs::component! {
+    /// The result of the invocation with `ticket`: `status` from the status table. The payload is
+    /// the JSON output when `status` is 0, else `{"message"}` (`{"unknown", "suggestions"}` for
+    /// an unknown capability).
+    pub struct InvokeResult {
+        pub ticket: u64,
+        pub status: i32,
+    }
+}
+
+luna_ecs::component! {
+    /// On the `luna.core` singleton: the capability catalog's version as of the frame's start.
+    pub struct Catalog {
+        pub version: u64,
+    }
+}
+
+const BOUNDS: (u32, u32) = (4096, 16 << 20);
+
+pub(crate) fn register(world: &mut World) -> Result<(), luna_ecs::EcsError> {
+    for record in [InvokeRequest::descriptor(), InvokeResult::descriptor()] {
+        world.register_channel(ChannelDesc {
+            record,
+            capacity: BOUNDS.0,
+            payload_bytes: BOUNDS.1,
+        })?;
+    }
+    world.register::<Catalog>();
+    Ok(())
+}
+
+fn channel(world: &World, name: &str) -> ChannelId {
+    world
+        .channel_id(name)
+        .expect("the core module registers the invoke channels")
+}
+
+fn queue(world: &mut World, payload: &Value) -> Result<u64, CapError> {
+    let ch = channel(world, InvokeRequest::NAME);
+    let ticket = world.channel_cursor(ch).next;
+    let payload = payload.to_string();
+    Ok(world.send_event(ch, &ticket.to_ne_bytes(), payload.as_bytes())?)
+}
+
+/// Queues capability `id` with `args` to run at the invoke boundary after this frame's `Last`;
+/// its [`InvokeResult`] carries the returned ticket. Fails with `LIMIT` if the arguments exceed
+/// the channel's payload bound.
+pub fn invoke_async(world: &mut World, id: &str, args: Value) -> Result<u64, CapError> {
+    queue(world, &json!({ "id": id, "args": args }))
+}
+
+/// Queues a request for the capability catalog (`{version, capabilities}`), answered like an
+/// invocation.
+pub fn catalog_async(world: &mut World) -> Result<u64, CapError> {
+    queue(world, &json!({ "catalog": true }))
+}
+
+/// The ticket and result of an `InvokeResult` event.
+pub fn invoke_result(event: &Event) -> (u64, Result<Value, CapError>) {
+    let r = event.record;
+    let at = std::mem::offset_of!(InvokeResult, status);
+    let ticket = u64::from_ne_bytes(r[..8].try_into().unwrap());
+    let status = i32::from_ne_bytes(r[at..at + 4].try_into().unwrap());
+    let payload: Value = serde_json::from_slice(event.payload).unwrap_or(Value::Null);
+    if status == luna_abi::status::OK {
+        return (ticket, Ok(payload));
+    }
+    let text = |key: &str| payload[key].as_str().unwrap_or("").to_string();
+    let error = match payload.get("unknown") {
+        Some(_) => CapError::Unknown {
+            id: text("unknown"),
+            suggestions: serde_json::from_value(payload["suggestions"].clone()).unwrap_or_default(),
+        },
+        None => CapError::from_status(status, text("message")),
+    };
+    (ticket, Err(error))
+}
+
+/// The catalog version the `luna.core` singleton holds; 0 before the first frame.
+pub fn catalog_version(world: &World) -> u64 {
+    let core = world.find_singleton(CORE);
+    core.and_then(|e| world.get::<Catalog>(e))
+        .map_or(0, |c| c.version)
+}
+
+fn post(world: &mut World, ticket: u64, result: &Result<Value, CapError>) {
+    let (status, payload) = match result {
+        Ok(v) => (luna_abi::status::OK, v.clone()),
+        Err(CapError::Unknown { id, suggestions }) => (
+            luna_abi::status::NOT_FOUND,
+            json!({ "unknown": id, "suggestions": suggestions }),
+        ),
+        Err(e) => (e.status(), json!({ "message": e.message() })),
+    };
+    let mut record = [0u8; size_of::<InvokeResult>()];
+    let at = std::mem::offset_of!(InvokeResult, status);
+    record[..8].copy_from_slice(&ticket.to_ne_bytes());
+    record[at..at + 4].copy_from_slice(&status.to_ne_bytes());
+    let ch = channel(world, InvokeResult::NAME);
+    if let Err(e) = world.send_event(ch, &record, payload.to_string().as_bytes()) {
+        let e = CapError::from(e);
+        let payload = json!({ "message": format!("the result does not fit: {}", e.message()) });
+        record[at..at + 4].copy_from_slice(&e.status().to_ne_bytes());
+        world
+            .send_event(ch, &record, payload.to_string().as_bytes())
+            .expect("a short error fits the result channel");
+    }
+}
+
+impl App {
+    /// Writes the catalog version to the `luna.core` singleton when it changed.
+    pub(crate) fn publish_catalog_version(&mut self) {
+        let version = self.catalog_version();
+        if catalog_version(&self.world) != version {
+            let core = self.world.singleton(CORE);
+            self.world.insert(core, (Catalog { version },));
+        }
+    }
+
+    /// Runs the invocations queued since the last boundary, in queue order, and posts their
+    /// results. A module enabled or disabled by one takes effect before the next one runs.
+    pub(crate) fn run_invocations(&mut self) {
+        let requests: Vec<(u64, Vec<u8>)> = loop {
+            match self.world.read_events(&mut self.requests) {
+                Ok(events) => break events.map(|e| (e.seq, e.payload.to_vec())).collect(),
+                Err(m) => eprintln!("{} queued invocations were dropped unrun", m.lost),
+            }
+        };
+        for (ticket, payload) in requests {
+            let request: Value = serde_json::from_slice(&payload).unwrap_or(Value::Null);
+            let result = if request["catalog"] == true {
+                Ok(self.catalog_json())
+            } else if let Some(id) = request["id"].as_str() {
+                self.invoke(id, request["args"].clone())
+            } else {
+                Err(CapError::InvalidArgs(
+                    "an invocation needs a capability `id`".into(),
+                ))
+            };
+            post(&mut self.world, ticket, &result);
+        }
+    }
+}

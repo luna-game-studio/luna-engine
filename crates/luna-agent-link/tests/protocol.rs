@@ -1,91 +1,87 @@
-use luna_agent_link::protocol::handle;
+use luna_agent_link::protocol::{Request, reply, request, rpc_error};
 use luna_app::App;
-use luna_ecs::Entity;
 use serde_json::{Value, json};
 
 #[test]
-fn catalog_request_is_answered_with_the_apps_catalog() {
-    let mut app = App::new();
-    let reply = handle(
-        &mut app,
-        &json!({"jsonrpc": "2.0", "id": 7, "method": "catalog", "params": {}}),
-    );
-    assert_eq!(
-        reply,
-        Some(json!({"jsonrpc": "2.0", "id": 7, "result": app.catalog_json()}))
-    );
-}
+fn catalog_and_invoke_requests_are_read_with_their_ids() {
+    let (id, r) = request(&json!({"jsonrpc": "2.0", "id": 7, "method": "catalog"})).unwrap();
+    assert_eq!(id, 7);
+    assert!(matches!(r, Ok(Request::Catalog)));
 
-fn invoke(app: &mut App, id: &str, args: Value) -> Value {
-    handle(
-        app,
-        &json!({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {"id": id, "args": args}}),
-    )
-    .unwrap()
+    let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "invoke",
+                     "params": {"id": "ecs.spawn", "args": {"components": {}}}});
+    let (_, r) = request(&msg).unwrap();
+    let Ok(Request::Invoke { id, args }) = r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(id, "ecs.spawn");
+    assert_eq!(args, json!({"components": {}}));
+
+    let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {"id": "x.get"}});
+    let Some((_, Ok(Request::Invoke { args, .. }))) = request(&msg) else {
+        panic!()
+    };
+    assert_eq!(args, json!({}), "missing arguments are an empty object");
 }
 
 #[test]
-fn invoke_runs_the_capability_and_returns_its_output_as_value() {
-    let mut app = App::new();
-    let reply = invoke(&mut app, "ecs.spawn", json!({"components": {}}));
-    let entity = reply["result"]["value"]["entity"].as_u64().unwrap();
-    assert_eq!(reply["id"], 1);
-    assert!(app.world.contains(Entity::from_bits(entity).unwrap()));
+fn replies_carry_the_request_id_and_the_result_or_error() {
+    assert_eq!(
+        reply(&json!(3), Ok(json!({"value": 1}))),
+        json!({"jsonrpc": "2.0", "id": 3, "result": {"value": 1}})
+    );
+    assert_eq!(
+        reply(&json!(4), Err(json!({"code": -1}))),
+        json!({"jsonrpc": "2.0", "id": 4, "error": {"code": -1}})
+    );
+}
+
+fn error_of(app: &mut App, id: &str, args: Value) -> Value {
+    rpc_error(&app.invoke(id, args).unwrap_err())
 }
 
 #[test]
 fn rejected_arguments_are_invalid_params_with_the_capabilitys_message() {
-    let mut app = App::new();
-    let reply = invoke(&mut app, "ecs.get", json!({}));
-    assert_eq!(reply["error"]["code"], -32602);
+    let error = error_of(&mut App::new(), "ecs.get", json!({}));
+    assert_eq!(error["code"], -32602);
     assert_eq!(
-        reply["error"]["message"],
+        error["message"],
         "`entity` must be an entity id (an integer returned by ecs.spawn or ecs.query)"
     );
 }
 
 #[test]
 fn unknown_capability_is_method_not_found_with_suggestions() {
-    let mut app = App::new();
-    let reply = invoke(&mut app, "ecs.spawm", json!({}));
-    assert_eq!(reply["error"]["code"], -32601);
-    let message = reply["error"]["message"].as_str().unwrap();
+    let error = error_of(&mut App::new(), "ecs.spawm", json!({}));
+    assert_eq!(error["code"], -32601);
+    let message = error["message"].as_str().unwrap();
     assert!(message.contains("ecs.spawn"), "{message}");
 }
 
 #[test]
 fn capability_failure_is_a_server_error_with_its_message() {
-    let mut app = App::new();
-    let reply = invoke(&mut app, "module.disable", json!({"name": "luna.core"}));
-    assert_eq!(reply["error"]["code"], -32000);
+    let error = error_of(
+        &mut App::new(),
+        "module.disable",
+        json!({"name": "luna.core"}),
+    );
+    assert_eq!(error["code"], -32000);
     assert_eq!(
-        reply["error"]["message"],
+        error["message"],
         "module `luna.core` is part of the core and cannot be disabled"
     );
 }
 
 #[test]
 fn invoke_without_a_capability_id_is_invalid_params() {
-    let mut app = App::new();
-    let reply = handle(
-        &mut app,
-        &json!({"jsonrpc": "2.0", "id": 2, "method": "invoke", "params": {}}),
-    )
-    .unwrap();
-    assert_eq!(reply["error"]["code"], -32602);
+    let msg = json!({"jsonrpc": "2.0", "id": 2, "method": "invoke", "params": {}});
+    let (_, r) = request(&msg).unwrap();
+    assert_eq!(r.unwrap_err()["code"], -32602);
 }
 
 #[test]
-fn unknown_methods_are_method_not_found_and_notifications_get_no_reply() {
-    let mut app = App::new();
-    let reply = handle(
-        &mut app,
-        &json!({"jsonrpc": "2.0", "id": 3, "method": "dance"}),
-    )
-    .unwrap();
-    assert_eq!(reply["error"]["code"], -32601);
-    assert_eq!(
-        handle(&mut app, &json!({"jsonrpc": "2.0", "method": "catalog"})),
-        None
-    );
+fn unknown_methods_are_method_not_found_and_notifications_are_not_requests() {
+    let (_, r) = request(&json!({"jsonrpc": "2.0", "id": 3, "method": "dance"})).unwrap();
+    assert_eq!(r.unwrap_err()["code"], -32601);
+    assert!(request(&json!({"jsonrpc": "2.0", "method": "catalog"})).is_none());
 }
