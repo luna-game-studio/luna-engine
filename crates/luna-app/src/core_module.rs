@@ -166,6 +166,10 @@ fn ecs_spawn(app: &mut App, args: Value) -> Result<Value, CapError> {
 fn component_bytes(world: &World, e: Entity, id: ComponentId) -> Option<&[u8]> {
     let size = world.component_desc(id)?.size as usize;
     let p = world.get_raw(e, id)?;
+    if size == 0 {
+        // A tag's column pointer may dangle.
+        return Some(&[]);
+    }
     // SAFETY: the entity has the component, its column holds `size` bytes per row, and the World
     // is borrowed immutably while the bytes are used.
     Some(unsafe { std::slice::from_raw_parts(p, size) })
