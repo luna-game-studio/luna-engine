@@ -1429,3 +1429,74 @@ fn fonts_draw_grey_subpixel_and_distance_field_glyphs() {
         assert!(ink(&image, 0, 24) > 60, "{b:?}");
     }
 }
+
+/// Pixels of the frame within 60 levels of `want` in every channel.
+fn count(image: &Image, want: [u8; 3]) -> usize {
+    (0..SIZE * SIZE)
+        .map(|i| image.pixel(i % SIZE, i / SIZE))
+        .filter(|p| (0..3).all(|c| p[c].abs_diff(want[c]) <= 60))
+        .count()
+}
+
+#[test]
+fn a_label_draws_its_shadow_stacked_outline_and_outline_under_its_text() {
+    use luna_ui::text::*;
+    for (b, image) in scene("label_layers", |app| {
+        let e = text_label(app, "Hi", None, 28.0);
+        let s = app.world.get::<UiLabel>(e).unwrap().settings.unwrap();
+        let settings = app.world.get_mut::<UiLabelSettings>(s).unwrap();
+        settings.outline_size = 8.0;
+        settings.outline_color = RED;
+        settings.shadow_color = BLUE;
+        settings.shadow_offset = [6.0, 6.0];
+        settings.shadow_size = 0.0;
+        let outer = StackedOutline {
+            size: 8.0,
+            color: GREEN,
+        };
+        set_stacked_outlines(&mut app.world, s, &[outer]);
+    }) {
+        assert!(count(&image, [255, 255, 255]) > 30, "{b:?}: white text");
+        assert!(count(&image, [255, 0, 0]) > 30, "{b:?}: red outline");
+        assert!(
+            count(&image, [0, 255, 0]) > 30,
+            "{b:?}: green outline around it"
+        );
+        assert!(count(&image, [0, 0, 255]) > 10, "{b:?}: blue shadow");
+    }
+}
+
+#[test]
+fn a_bitmap_font_label_draws_its_page_texture_tinted() {
+    use luna_ui::text::*;
+    for (b, image) in scene("label_bitmap", |app| {
+        let page = spawn_texture(&mut app.world, 64, 64, vec![255; 64 * 64 * 4]);
+        let font = spawn_font(
+            &mut app.world,
+            include_bytes!("../../luna-text/tests/fonts/bitmap.fnt").to_vec(),
+        );
+        set_font_pages(&mut app.world, font, &[page]);
+        let e = text_label(app, "AB", Some(font), 16.0);
+        let s = app.world.get::<UiLabel>(e).unwrap().settings.unwrap();
+        app.world.get_mut::<UiLabelSettings>(s).unwrap().font_color = RED;
+    }) {
+        // A: 9 x 12 at (0, 3) from the line top; B starts at 10 - 2 kerning + 1.
+        near(image.pixel(4, 8), [255, 0, 0], 0, &format!("{b:?}: A"));
+        near(image.pixel(12, 8), [255, 0, 0], 0, &format!("{b:?}: B"));
+        assert_eq!(image.pixel(4, 1), image.pixel(63, 63), "{b:?}: above A");
+    }
+}
+
+#[test]
+fn clipped_label_text_stays_inside_the_label() {
+    for (b, image) in scene("label_clip", |app| {
+        let e = text_label(app, "WWWWWW", None, 20.0);
+        app.world.get_mut::<UiPlace>(e).unwrap().anchors = [0.0; 4];
+        app.world.get_mut::<UiPlace>(e).unwrap().offsets = [0.0, 0.0, 24.0, 30.0];
+        let l = app.world.get_mut::<luna_ui::text::UiLabel>(e).unwrap();
+        l.clip_text = true;
+    }) {
+        assert!(ink(&image, 0, 24) > 60, "{b:?}: text inside");
+        assert_eq!(ink(&image, 24, 64), 0, "{b:?}: nothing past the label");
+    }
+}

@@ -111,8 +111,13 @@ fn the_normal_style_box_adds_its_margins_around_the_text() {
     let b = ui.world().spawn((style::UiStyleBoxEmpty {
         content_margins: [5.0, 6.0, 7.0, 8.0],
     },));
-    style::set_override(ui.world(), boxed, "normal", style::ThemeValue::StyleBox(Some(b)))
-        .unwrap();
+    style::set_override(
+        ui.world(),
+        boxed,
+        "normal",
+        style::ThemeValue::StyleBox(Some(b)),
+    )
+    .unwrap();
     ui.step();
     let (p, b) = (ui.size(plain), ui.size(boxed));
     assert_eq!(b, [p[0] + 12.0, p[1] + 14.0]);

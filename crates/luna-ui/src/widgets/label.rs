@@ -3,8 +3,7 @@
 //! (shadows, stacked shadows, stacked outlines, outline, fill) inside its `normal` style box.
 
 use luna_ecs::{Entity, World};
-use luna_text::{BreakFlags, FontDb, FontId, Glyph, GlyphFlags, JustifyFlags, OverrunFlags};
-use luna_text::ShapedText;
+use luna_text::{BreakFlags, FontDb, FontId, GlyphFlags, JustifyFlags, OverrunFlags, ShapedText};
 
 use crate::draw::DrawList;
 use crate::style::{DATA_STYLEBOX, SIDE_RIGHT, StyleBox, value};
@@ -198,7 +197,9 @@ impl Lines {
     /// The height of the lines that show whatever the label's height.
     fn shown_height(&self) -> f32 {
         let st = &self.s.style;
-        let last = self.total().min(self.max_lines(self.total()) + self.skipped());
+        let last = self
+            .total()
+            .min(self.max_lines(self.total()) + self.skipped());
         let h = self.height_of(&self.range(last));
         if h > 0.0 {
             h - st.line_spacing - st.paragraph_spacing
@@ -232,7 +233,9 @@ impl Lines {
         let cut = label.clip_text || label.overrun != OVERRUN_NO_TRIMMING;
         let [iw, ih] = self.inset.min;
         if label.autowrap != AUTOWRAP_OFF {
-            if !label.clip_text && label.overrun != OVERRUN_NO_TRIMMING && label.max_lines_visible > 0
+            if !label.clip_text
+                && label.overrun != OVERRUN_NO_TRIMMING
+                && label.max_lines_visible > 0
             {
                 let line = self.font_h + self.s.style.line_spacing;
                 h = h.min(line * label.max_lines_visible as f32);
@@ -276,53 +279,237 @@ pub(crate) struct GlyphDraw {
     pub outline: f32,
 }
 
+/// One drawing pass over a line's glyphs.
+#[derive(Clone, Copy)]
+struct Layer {
+    color: [f32; 4],
+    offset: [f32; 2],
+    outline: f32,
+    /// The text itself: characters no font has draw hex boxes.
+    fill: bool,
+}
+
+/// The passes of every line, back to front: shadow outline, shadow, stacked shadows (last
+/// first, each outline then fill), stacked outlines (outermost first, each as wide as the
+/// outlines inside it), outline, fill.
+fn layers(st: &LabelStyle) -> Vec<Layer> {
+    let layer = |color, offset, outline| Layer {
+        color,
+        offset,
+        outline,
+        fill: false,
+    };
+    let mut out = vec![];
+    if st.shadow_color[3] != 0.0 && st.shadow_outline_size > 0.0 {
+        out.push(layer(
+            st.shadow_color,
+            st.shadow_offset,
+            st.shadow_outline_size,
+        ));
+    }
+    if st.shadow_color[3] > 0.0 {
+        out.push(layer(st.shadow_color, st.shadow_offset, 0.0));
+    }
+    for s in st.stacked_shadows.iter().rev() {
+        if s.outline_size > 0.0 {
+            out.push(layer(s.color, s.offset, s.outline_size));
+        }
+        out.push(layer(s.color, s.offset, 0.0));
+    }
+    let sizes = st.stacked_outlines.iter().map(|o| o.size.max(0.0));
+    let mut size = st.outline_size + sizes.sum::<f32>();
+    for o in st.stacked_outlines.iter().rev().filter(|o| o.size > 0.0) {
+        if o.color[3] != 0.0 {
+            out.push(layer(o.color, [0.0; 2], size));
+        }
+        size -= o.size;
+    }
+    if st.outline_size > 0.0 && st.outline_color[3] != 0.0 {
+        out.push(layer(st.outline_color, [0.0; 2], st.outline_size));
+    }
+    out.push(Layer {
+        fill: true,
+        ..layer(st.color, [0.0; 2], 0.0)
+    });
+    out
+}
+
+fn overrun_flags(behavior: u8) -> OverrunFlags {
+    let (trim, word, dots, short) = (
+        OverrunFlags::TRIM,
+        OverrunFlags::TRIM_WORD_ONLY,
+        OverrunFlags::ADD_ELLIPSIS,
+        OverrunFlags::SHORT_STRING_ELLIPSIS,
+    );
+    match behavior {
+        OVERRUN_TRIM_CHAR => trim,
+        OVERRUN_TRIM_WORD => trim | word,
+        OVERRUN_TRIM_ELLIPSIS => trim | dots,
+        OVERRUN_TRIM_WORD_ELLIPSIS => trim | word | dots,
+        OVERRUN_TRIM_ELLIPSIS_FORCE => trim | dots | short,
+        OVERRUN_TRIM_WORD_ELLIPSIS_FORCE => trim | word | dots | short,
+        _ => OverrunFlags::NONE,
+    }
+}
+
+/// The lines of a paragraph that are justified: all but the skipped last ones.
+fn justified(lines: &[Line], flags: JustifyFlags) -> usize {
+    let n = lines.len();
+    if n == 1 && flags.contains(JustifyFlags::DO_NOT_SKIP_SINGLE_LINE) {
+        return n;
+    }
+    let mut to = n;
+    if flags.contains(JustifyFlags::SKIP_LAST_LINE) {
+        to = n.saturating_sub(1);
+    }
+    if flags.contains(JustifyFlags::SKIP_LAST_LINE_WITH_VISIBLE_CHARS)
+        && let Some(i) = lines.iter().rposition(|l| l.text.has_visible_chars())
+    {
+        to = i;
+    }
+    to
+}
+
+impl Lines {
+    /// Justifies and trims the lines when `shown` of them show: lines that do not wrap are
+    /// trimmed to the width; wrapped text ends in an ellipsis on the last line shown when lines
+    /// are hidden.
+    fn fit(&mut self, db: &FontDb, shown: usize) {
+        let label = self.s.label;
+        let hidden = shown > 0 && shown < self.total();
+        let wraps = label.autowrap != AUTOWRAP_OFF;
+        let fill = label.h_align == ALIGN_FILL;
+        let mut jst = JustifyFlags(label.justification);
+        if !self.s.tab_stops.is_empty() {
+            jst = jst | JustifyFlags::AFTER_LAST_TAB;
+        }
+        let ellipsis = char::from_u32(label.ellipsis_char)
+            .filter(|&c| c != '\0')
+            .unwrap_or('\u{2026}');
+        let mut overrun = overrun_flags(label.overrun);
+        if wraps && hidden {
+            overrun = overrun | OverrunFlags::ENFORCE_ELLIPSIS;
+        }
+        let width = self.width;
+        let mut at = 0;
+        for p in &mut self.paras {
+            let to = justified(&p.lines, jst);
+            let n = p.lines.len();
+            for (i, line) in p.lines.iter_mut().enumerate() {
+                let text = &mut line.text;
+                let last_shown = at + i + 1 == shown;
+                if wraps {
+                    if fill && i < to {
+                        text.fit_to_width(width, jst);
+                    } else if last_shown && (fill || hidden) {
+                        text.overrun_trim(db, width, overrun, ellipsis);
+                    }
+                } else if fill && i < to {
+                    text.fit_to_width(width, jst);
+                    // Trimmed only when justification could not shrink it enough.
+                    if text.width.floor() > width.floor() {
+                        text.overrun_trim(db, width, overrun, ellipsis);
+                        text.fit_to_width(width, jst);
+                    }
+                } else {
+                    text.overrun_trim(db, width, overrun, ellipsis);
+                }
+            }
+            at += n;
+        }
+    }
+}
+
 /// What label `e` draws at `size`: its text style and its glyphs back to front.
 pub(crate) fn draws(
     world: &World,
     e: Entity,
     size: [f32; 2],
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let l = Lines::new(world, e, size[0])?;
+    let mut l = Lines::new(world, e, size[0])?;
+    let shown = l.fitting(size[1]);
+    l.fit(&world.resource::<UiText>()?.db(), shown);
     let rtl_layout = world
         .get::<UiGlobal>(e)
         .is_some_and(|g| g.flags & GLOBAL_RTL != 0);
     let label = l.s.label;
     let st = &l.s.style;
+    let range = l.range(l.total().min(shown + l.skipped()));
+    // The block of lines shown, placed vertically.
+    let block = l.height_of(&range) + l.inset.min[1] - st.line_spacing - st.paragraph_spacing;
+    let free = size[1] - block;
+    let (top, gap) = match label.v_align {
+        _ if shown == 0 => (0, 0),
+        VALIGN_CENTER => ((free / 2.0) as i32, 0),
+        VALIGN_BOTTOM => (free as i32, 0),
+        VALIGN_FILL if shown > 1 => (0, (free / (shown - 1) as f32) as i32),
+        _ => (0, 0),
+    };
+    let spacing = st.line_spacing + gap as f32;
+    // Which glyphs show: the first characters, or a fraction of the glyphs from one side.
+    let lines = || {
+        range
+            .iter()
+            .flat_map(|(p, r)| &l.paras[*p].lines[r.clone()])
+    };
+    let total = lines().map(|line| line.text.glyphs.len()).sum::<usize>() as i32;
+    let behavior = label.visible_behavior;
+    let cut = l.s.visible >= 0;
+    let trim_chars = cut && behavior == VC_CHARS_AFTER_SHAPING;
+    let auto = behavior == VC_GLYPHS_AUTO;
+    let from_left = cut && (behavior == VC_GLYPHS_LTR || auto && !rtl_layout);
+    let from_right = cut && (behavior == VC_GLYPHS_RTL || auto && rtl_layout);
+    let shown_glyphs = (total as f32 * l.s.ratio) as i32;
+    let hides = |step: i32, char_end: u32| {
+        (trim_chars && char_end as i32 > l.s.visible)
+            || (from_left && step >= shown_glyphs)
+            || (from_right && step < total - shown_glyphs)
+    };
+    let layers = layers(st);
     let mut out = Vec::new();
-    let mut y = l.inset.offset[1];
-    for (p, lines) in l.range(usize::MAX) {
-        for line in &l.paras[p].lines[lines] {
-            let free = size[0] - line.text.width;
-            let x0 = match (label.h_align, rtl_layout) {
-                (ALIGN_H_CENTER, _) => (free as i32 / 2) as f32,
-                (ALIGN_RIGHT, false) | (ALIGN_LEFT, true) => (free - l.inset.right).trunc(),
+    let mut y = l.inset.offset[1] + top as f32;
+    let mut step = 0;
+    for (p, r) in &range {
+        let para = &l.paras[*p];
+        for line in &para.lines[r.clone()] {
+            let w = line.text.width;
+            let right = (size[0] - l.inset.right - w).trunc();
+            let x = match label.h_align {
+                ALIGN_FILL if para.rtl && label.autowrap != AUTOWRAP_OFF => right,
+                ALIGN_LEFT if rtl_layout => right,
+                ALIGN_H_CENTER => ((size[0] - w) as i32 / 2) as f32,
+                ALIGN_RIGHT if !rtl_layout => right,
                 _ => l.inset.offset[0],
             };
-            let baseline = y + line.ascent;
-            pass(&mut out, &line.text.glyphs, [x0, baseline], st.color, 0.0);
-            y = baseline + line.descent + st.line_spacing;
+            y += line.ascent;
+            let start = step;
+            for layer in &layers {
+                step = start;
+                let mut pen = x + layer.offset[0];
+                for g in &line.text.glyphs {
+                    for _ in 0..g.repeat {
+                        let drawn = layer.fill || g.font.is_some();
+                        if drawn && !hides(step, g.cluster.end + para.start) {
+                            out.push(GlyphDraw {
+                                font: g.font,
+                                id: g.id,
+                                size: g.size,
+                                flags: g.flags,
+                                at: [pen + g.offset[0], y + layer.offset[1] + g.offset[1]],
+                                color: layer.color,
+                                outline: layer.outline,
+                            });
+                        }
+                        step += 1;
+                        pen += g.advance;
+                    }
+                }
+            }
+            y += line.descent + spacing;
         }
         y += st.paragraph_spacing;
     }
     Some((l.s.style, out))
-}
-
-fn pass(out: &mut Vec<GlyphDraw>, glyphs: &[Glyph], pen: [f32; 2], color: [f32; 4], outline: f32) {
-    let mut x = pen[0];
-    for g in glyphs {
-        for _ in 0..g.repeat {
-            out.push(GlyphDraw {
-                font: g.font,
-                id: g.id,
-                size: g.size,
-                flags: g.flags,
-                at: [x + g.offset[0], pen[1] + g.offset[1]],
-                color,
-                outline,
-            });
-            x += g.advance;
-        }
-    }
 }
 
 /// What a label draws behind its text: its `normal` style box over its rect.

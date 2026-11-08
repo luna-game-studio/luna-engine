@@ -40,6 +40,9 @@ pub const VARIATIONS_BLOB: &str = "luna-ui::variations";
 pub const FEATURES_BLOB: &str = "luna-ui::features";
 /// A translation entity's catalog: `message\0translation\0` pairs, UTF-8.
 pub const TRANSLATIONS_BLOB: &str = "luna-ui::translations";
+/// A bitmap (BMFont) font entity's page textures, in page order: texture entity bits, `u64`
+/// little endian.
+pub const FONT_PAGES_BLOB: &str = "luna-ui::font_pages";
 /// A label's tab stops: distances between stops in pixels, cycled; `f32` little endian.
 pub const TAB_STOPS_BLOB: &str = "luna-ui::tab_stops";
 /// A label settings entity's stacked outlines, innermost first: (size, colour RGBA) as five
@@ -278,7 +281,8 @@ pub(crate) fn register(world: &mut World) {
     }
 }
 
-const BLOBS: [&str; 10] = [
+const BLOBS: [&str; 11] = [
+    FONT_PAGES_BLOB,
     TEXT_BLOB,
     FONT_DATA_BLOB,
     FALLBACKS_BLOB,
@@ -322,6 +326,31 @@ pub fn set_fallbacks(world: &mut World, font: Entity, fallbacks: &[Entity]) -> b
     let id = world.register_blob(FALLBACKS_BLOB);
     let bytes = fallbacks.iter().flat_map(|e| e.to_bits().to_le_bytes());
     world.set_blob(font, id, bytes.collect::<Vec<u8>>())
+}
+
+/// Sets the page textures of bitmap font `font`, in page order.
+pub fn set_font_pages(world: &mut World, font: Entity, pages: &[Entity]) -> bool {
+    let id = world.register_blob(FONT_PAGES_BLOB);
+    let bytes = pages.iter().flat_map(|e| e.to_bits().to_le_bytes());
+    world.set_blob(font, id, bytes.collect::<Vec<u8>>())
+}
+
+/// The texture of page `page` of the bitmap font loaded as `font`.
+pub(crate) fn font_page(world: &World, font: FontId, page: u32) -> Option<Entity> {
+    let t = world.resource::<UiText>()?;
+    let mut e = t
+        .fonts
+        .iter()
+        .find(|(_, id)| **id == font)
+        .map(|(e, _)| *e)?;
+    // A variation draws from its base's pages.
+    for _ in 0..t.fonts.len() {
+        if let Some(bytes) = world.blob(e, world.blob_id(FONT_PAGES_BLOB)?) {
+            return entities_of(Some(bytes)).nth(page as usize);
+        }
+        e = world.get::<UiFont>(e)?.base?;
+    }
+    None
 }
 
 fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
@@ -376,15 +405,17 @@ impl Default for StackedShadow {
 /// Sets label settings `e`'s stacked outlines, innermost first.
 pub fn set_stacked_outlines(world: &mut World, e: Entity, outlines: &[StackedOutline]) -> bool {
     let id = world.register_blob(STACKED_OUTLINES_BLOB);
-    let values = outlines.iter().flat_map(|o| [o.size].into_iter().chain(o.color));
+    let values = outlines
+        .iter()
+        .flat_map(|o| [o.size].into_iter().chain(o.color));
     world.set_blob(e, id, floats(values))
 }
 
 /// Sets label settings `e`'s stacked shadows, front first.
 pub fn set_stacked_shadows(world: &mut World, e: Entity, shadows: &[StackedShadow]) -> bool {
     let id = world.register_blob(STACKED_SHADOWS_BLOB);
-    let values = (shadows.iter())
-        .flat_map(|s| s.offset.into_iter().chain(s.color).chain([s.outline_size]));
+    let values =
+        (shadows.iter()).flat_map(|s| s.offset.into_iter().chain(s.color).chain([s.outline_size]));
     world.set_blob(e, id, floats(values))
 }
 
@@ -762,7 +793,6 @@ fn read_catalogs(world: &mut World, blob: BlobId) -> HashMap<u32, HashMap<String
     out
 }
 
-
 /// What a label draws with.
 #[derive(Clone, Debug)]
 pub(crate) struct LabelStyle {
@@ -887,7 +917,14 @@ pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
     // Characters win over the ratio; a ratio below 1 picks whole characters.
     let (visible, ratio) = if label.visible_characters >= 0 {
         let n = label.visible_characters;
-        (n, if chars == 0 { 1.0 } else { n as f32 / chars as f32 })
+        (
+            n,
+            if chars == 0 {
+                1.0
+            } else {
+                n as f32 / chars as f32
+            },
+        )
     } else if label.visible_ratio < 1.0 {
         let r = label.visible_ratio.max(0.0);
         ((chars as f32 * r) as i32, r)

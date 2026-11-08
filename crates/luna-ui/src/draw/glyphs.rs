@@ -11,7 +11,8 @@ use luna_text::{
     subpixel_position,
 };
 
-use crate::text::{AA_LCD, AA_NONE, UiLabel, UiText};
+use crate::draw::DrawList;
+use crate::text::{self, AA_LCD, AA_NONE, UiLabel, UiText};
 use crate::widgets::label;
 use crate::*;
 
@@ -51,23 +52,24 @@ impl Glyphs {
         self.atlas.next_frame();
     }
 
-    /// The primitives of label `e` in its node space; `id` hands out texture ids for new
-    /// pages.
+    /// The primitives of label `e` in its node space, and the drawing of its bitmap font
+    /// glyphs; `id` hands out texture ids for new pages.
     pub fn paint(
         &mut self,
         world: &World,
         e: Entity,
         id: &mut dyn FnMut() -> u32,
         ui: &mut RenderUi,
-    ) -> Vec<UiPrim> {
+    ) -> (Vec<UiPrim>, DrawList) {
+        let mut bitmaps = DrawList::new();
         let (Some(t), Some(_)) = (world.resource::<UiText>(), world.get::<UiLabel>(e)) else {
             self.painted.remove(&e);
-            return vec![];
+            return (vec![], bitmaps);
         };
         let (size, rtl) = geometry(world, e);
         self.painted.insert(e, (size, rtl));
         let Some((style, draws)) = label::draws(world, e, size) else {
-            return vec![];
+            return (vec![], bitmaps);
         };
         let os = if style.oversampling > 0.0 {
             style.oversampling
@@ -90,6 +92,20 @@ impl Glyphs {
                 }
                 continue;
             };
+            if let Some(b) = db.bitmap(font) {
+                // shortcut: bitmap glyphs draw fills and shadows only, after the label's other
+                // glyphs; read outline channels when bitmap fonts with outlines appear.
+                let page = b.glyphs.get(&g.id).filter(|_| g.outline == 0.0);
+                if let Some(bg) = page
+                    && let Some(tex) = text::font_page(world, font, bg.page)
+                {
+                    let s = g.size / b.size as f32;
+                    let [x, y] = [g.at[0] + bg.offset[0] * s, g.at[1] + bg.offset[1] * s];
+                    let rect = [x, y, bg.uv[2] * s, bg.uv[3] * s];
+                    bitmaps.texture_rect_region(tex, rect, bg.uv, g.color, false, false);
+                }
+                continue;
+            }
             let size = physical_size(g.size, os);
             let positioning = db.settings(font).subpixel_positioning;
             let (px, subpixel) = match mode {
@@ -144,7 +160,7 @@ impl Glyphs {
             }
             out.push(p);
         }
-        out
+        (out, bitmaps)
     }
 
     /// Copies the atlas regions that changed into the published pages; true when a page was
