@@ -69,7 +69,7 @@ Module exports (native symbol name = wasm export name):
 
 Host functions (`LunaHostV2` table natively; imports module `luna_host_v2` on wasm). The table starts with `size: u32`, the host's `size_of::<LunaHostV2>()`, so functions can be appended later.
 
-- **Description.** `crates/luna-abi/abi.json` describes every host function (surface `host`) and every C function (surface `capi`, see `c-api.md`): name, parameters as C types (`uint64_t run`, `const uint8_t* json`, out pointers), result, thread class (`load`, `exclusive`, `chunk`, `any`), `since` (ABI minor) and optionally `deprecated`; plus the status table with each code's JSON-RPC mapping. ABI 2.0 is the baseline: every entry has `since: 0`.
+- **Description.** `crates/luna-abi/abi.json` describes every host function (surface `host`) and every C function (surface `capi`, see `c-api.md`): name, parameters as C types (`uint64_t run`, `const uint8_t* json`, out pointers), result, thread class (`load`, `exclusive`, `chunk`, `any`), `since` (ABI minor) and optionally `deprecated`; plus the status table with each code's JSON-RPC mapping. ABI 2.0 is the baseline: its entries have `since: 0`. ABI 2.1 adds `singleton`, `symbol_intern` and `symbol_name` and the C functions `luna_singleton_get`, `luna_symbol_intern` and `luna_symbol_name` (`since: 1`).
 - **Append-only.** `abi.lock.json` is the last released description. `tests/abi_append_only.rs` fails when an entry is removed or changed (only `deprecated` may be added), when a new entry's `since` is not a new minor, when host functions are not appended at the end of the table, or when a status changes.
 - **Generated and checked.** `src/host.rs` (the `LunaHostV2` table and the wasm import list) is generated from `abi.json`; `tests/generated.rs` fails when it is stale and `LUNA_UPDATE_ABI=1 cargo test -p luna-abi --test generated` rewrites it. The native host's `static HOST: LunaHostV2` must name every field to compile; a `luna-app` unit test instantiates a wasm module importing every described host function with its signature against the host's linker; the `luna-capi` `header` tests compare `luna.h` with the `capi` entries.
 - **Status table** (`luna_abi::status`, the same for C, `CapError` and agents; `tests/status.rs` checks they agree): `0` ok, `-1` `INVALID` (bad argument), `-2` `NOT_FOUND`, `-3` `WRONG_PHASE` (the function is not valid in this call), `-4` `DENIED`, `-5` `CONFLICT` (e.g. a layout mismatch), `-6` `LIMIT`, `-7` `FAILED`, `-8` `PANIC` (the module panicked). Functions that return a size return it as a non-negative value.
@@ -78,7 +78,7 @@ Host functions (`LunaHostV2` table natively; imports module `luna_host_v2` on wa
 | Function | Valid during | Purpose |
 |---|---|---|
 | `log(level, ptr, len)` | always | log a UTF-8 message |
-| `register_component(ctx, json_ptr, json_len, out_id: *mut u32)` | load | layout descriptor `{name,size,align,fields:[{name,offset,kind,count}]}` |
+| `register_component(ctx, json_ptr, json_len, out_id: *mut u32)` | load | layout descriptor `{name,size,align,fields:[{name,offset,kind,count}],default,flags}`; `default` (field values) and `flags` (`output`, `managed`, `transient`, `rollback`) are optional; registering a name again with the same layout keeps the first default and flags |
 | `register_system(ctx, json_ptr, json_len, system: u32)` | load | `{name, stage, terms:[{access:"entity"|"read"|"write", component}], with, without, parallel}`; `component` is a name |
 | `register_capability(ctx, json_ptr, json_len, capability: u32)` | load | the capability descriptor JSON |
 | `spawn(run, ids: *const u32, data: *const u8, count) ` | run_chunk / invoke | deferred spawn; `data` is the components' bytes back to back in `ids` order |
@@ -96,6 +96,9 @@ Host functions (`LunaHostV2` table natively; imports module `luna_host_v2` on wa
 | `blob_id(run, name_ptr, name_len, out_id)` | invoke / load | register or find a blob name |
 | `blob_get(run, entity, blob, dst, cap) -> i32` | invoke | returns the blob's length and copies it if it fits in `cap`; `NOT_FOUND` if the entity holds none |
 | `blob_set(run, entity, blob, ptr, len)` | run_chunk / invoke | deferred |
+| `singleton(run, name_ptr, name_len, out_entity: *mut u64)` | invoke / load | the singleton entity named `name`, created now if there is none (2.1) |
+| `symbol_intern(run, name_ptr, name_len, out_id)` | invoke / load | the symbol id of `name`, interned now if new (2.1) |
+| `symbol_name(run, symbol, dst, cap) -> i32` | invoke / load | returns the name's length and copies it if it fits in `cap`; `NOT_FOUND` for an unknown id (2.1) |
 
 `ctx` and `run` handles are host addresses of the call's state. On wasm the host only accepts the handle of the call in progress, so a module cannot forge one.
 
@@ -111,4 +114,4 @@ Manifest: the module name comes from the file name (or the caller for wasm bytes
 
 `luna-abi` contains the `#[repr(C)] LunaHostV2` table, the status table, and the `luna_module!` macro, which generates the exports from a Rust type implementing `luna_abi::HotModule`. A `Host` handle wraps the native table or the wasm imports, so the same module source builds as `cdylib` for native and for `wasm32-unknown-unknown`.
 
-`HotModule` has no `self`: `load(host)`, `unload()`, `run_chunk(system, chunk)` and `invoke(capability, host, args)`. `Chunk` hands out the entity ids and typed column slices. `component_json`, `System`, `Query` and `Capability` build the descriptor JSON without serde. `crates/luna-example-hot-counter` is a complete example (feature `v2` changes its behavior, `wide` its component layout; the `luna-app` hot-module tests build and load both variants).
+`HotModule` has no `self`: `load(host)`, `unload()`, `run_chunk(system, chunk)` and `invoke(capability, host, args)`. `Chunk` hands out the entity ids and typed column slices. `component_json`, `System`, `Query` and `Capability` build the descriptor JSON without serde. `Host::singleton`, `Host::intern` and `Host::symbol_name` wrap the 2.1 functions. `crates/luna-example-hot-counter` is a complete example (its `counter.singleton.get` and `counter.symbol.get` read a singleton by name and intern symbols; feature `v2` changes its behavior, `wide` its component layout; the `luna-app` hot-module tests build and load both variants).
