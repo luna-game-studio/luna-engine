@@ -6,7 +6,8 @@ use winit::keyboard::{Key, KeyCode, NamedKey};
 /// Parses a logical key name: a `NamedKey` variant such as `"Enter"` or `"ArrowLeft"`, or a
 /// single character such as `"a"` or `"`"`.
 pub fn parse_key(name: &str) -> Option<Key> {
-    if let Ok(named) = NamedKey::deserialize(IntoDeserializer::<ValueError>::into_deserializer(name))
+    if let Ok(named) =
+        NamedKey::deserialize(IntoDeserializer::<ValueError>::into_deserializer(name))
     {
         return Some(Key::Named(named));
     }

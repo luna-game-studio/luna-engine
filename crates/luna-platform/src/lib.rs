@@ -1,6 +1,7 @@
 //! Cross-platform API: window and event loop, input state, time, asset IO, logging and tasks.
 //! The same API works natively and on wasm32 in the browser.
 
+mod actions;
 mod app;
 mod assets;
 mod input;
@@ -9,6 +10,7 @@ mod logging;
 mod tasks;
 mod time;
 
+pub use actions::{Action, ActionState, Actions, Binding, DEFAULT_DEADZONE, KeyMods, UI_DEADZONE};
 pub use app::{CANVAS_ID, DEFAULT_TITLE, Platform, PlatformApp, PlatformError, run, set_title};
 pub use assets::{AssetError, AssetRequest, AssetResult, Assets};
 pub use input::{

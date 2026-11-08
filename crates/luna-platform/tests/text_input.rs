@@ -31,7 +31,12 @@ fn texts(input: &Input) -> Vec<&str> {
 #[test]
 fn a_printable_key_press_records_the_key_event_then_its_text() {
     let mut input = Input::default();
-    input.apply(InputEvent::Key(key(KeyCode::KeyA, ch("a"), Some("a"), true)));
+    input.apply(InputEvent::Key(key(
+        KeyCode::KeyA,
+        ch("a"),
+        Some("a"),
+        true,
+    )));
     assert!(matches!(&input.events[0], InputEvent::Key(k) if k.pressed));
     assert_eq!(texts(&input), ["a"]);
     assert!(input.keys.pressed(KeyCode::KeyA));
@@ -42,16 +47,31 @@ fn a_printable_key_press_records_the_key_event_then_its_text() {
 fn control_characters_from_keys_are_not_text() {
     let mut input = Input::default();
     let enter = Key::Named(NamedKey::Enter);
-    input.apply(InputEvent::Key(key(KeyCode::Enter, enter, Some("\r"), true)));
+    input.apply(InputEvent::Key(key(
+        KeyCode::Enter,
+        enter,
+        Some("\r"),
+        true,
+    )));
     let back = Key::Named(NamedKey::Backspace);
-    input.apply(InputEvent::Key(key(KeyCode::Backspace, back, Some("\u{8}"), true)));
+    input.apply(InputEvent::Key(key(
+        KeyCode::Backspace,
+        back,
+        Some("\u{8}"),
+        true,
+    )));
     assert!(texts(&input).is_empty());
 }
 
 #[test]
 fn releasing_and_repeating_keys_produce_no_text() {
     let mut input = Input::default();
-    input.apply(InputEvent::Key(key(KeyCode::KeyA, ch("a"), Some("a"), false)));
+    input.apply(InputEvent::Key(key(
+        KeyCode::KeyA,
+        ch("a"),
+        Some("a"),
+        false,
+    )));
     assert!(texts(&input).is_empty());
     let mut repeat = key(KeyCode::KeyB, ch("b"), Some("b"), true);
     repeat.repeat = true;
@@ -64,8 +84,16 @@ fn releasing_and_repeating_keys_produce_no_text() {
 #[test]
 fn a_logical_key_is_released_with_its_physical_key_even_if_shift_changed_it() {
     let mut input = Input::default();
-    input.apply(InputEvent::Key(key(KeyCode::KeyZ, ch("Z"), Some("Z"), true)));
-    assert!(input.logical_keys.pressed(ch("z")), "letters are held in lower case");
+    input.apply(InputEvent::Key(key(
+        KeyCode::KeyZ,
+        ch("Z"),
+        Some("Z"),
+        true,
+    )));
+    assert!(
+        input.logical_keys.pressed(ch("z")),
+        "letters are held in lower case"
+    );
     input.apply(InputEvent::Key(key(KeyCode::KeyZ, ch("z"), None, false)));
     assert!(!input.logical_keys.pressed(ch("z")));
     assert!(input.logical_keys.just_released(ch("z")));
@@ -150,9 +178,7 @@ mod winit_events {
                     cursor: Some((2, 2))
                 },
                 Ime::End,
-                Ime::Commit {
-                    text: "你".into()
-                },
+                Ime::Commit { text: "你".into() },
             ]
         );
     }
@@ -163,7 +189,10 @@ mod winit_events {
         let mut input = Input::default();
         input.handle_event(&ime(W::Preedit("a".into(), None)));
         input.handle_event(&ime(W::Commit("a".into())));
-        assert_eq!(imes(&input)[2..], [Ime::End, Ime::Commit { text: "a".into() }]);
+        assert_eq!(
+            imes(&input)[2..],
+            [Ime::End, Ime::Commit { text: "a".into() }]
+        );
     }
 
     #[test]
