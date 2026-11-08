@@ -7,8 +7,8 @@
 use glam::{EulerRot, Quat, Vec3};
 use luna::luna_platform;
 use luna::luna_renderer::{
-    Camera, DirectionalLight, Material, MeshInstance, NO_TEXTURE, PointLight, RenderAssets,
-    RenderDynamicMeshes, RendererConfig, RendererModule, checker,
+    Camera, DirectionalLight, Material, MeshInstance, PointLight, RenderDynamicMeshes,
+    RendererConfig, RendererModule, checker, spawn_mesh, spawn_texture,
 };
 use luna::luna_scene::{PROPAGATE, Transform};
 use luna::{
@@ -147,18 +147,16 @@ fn mesh(bytes: &[u8]) -> VgMesh {
 }
 
 fn spawn_scene(world: &mut World) {
-    let assets = world
-        .resource_mut::<RenderAssets>()
-        .expect("the renderer module inserts RenderAssets");
-    let sphere = assets.add_mesh(mesh(SPHERE));
-    let cube = assets.add_mesh(mesh(CUBE));
-    let ground_material = assets.add_material(Material {
+    let sphere = spawn_mesh(world, &mesh(SPHERE));
+    let cube = spawn_mesh(world, &mesh(CUBE));
+    let ground_material = world.spawn((Material {
         base_color: [0.45, 0.45, 0.42, 1.0],
         roughness: 0.9,
         ..Material::default()
-    });
+    },));
     // Light and dark squares, tinted by each sphere's base color: 8 per cube face edge.
-    let checker = assets.add_texture(
+    let checker = spawn_texture(
+        world,
         256,
         256,
         checker(256, 8, [[240, 240, 240, 255], [70, 70, 70, 255]]),
@@ -174,13 +172,13 @@ fn spawn_scene(world: &mut World) {
     for row in 0..GRID {
         for col in 0..GRID {
             let [r, g, b] = palette[((row + col) % GRID) as usize];
-            let material = assets.add_material(Material {
+            let material = world.spawn((Material {
                 base_color: [r, g, b, 1.0],
                 metallic: row as f32 / (GRID - 1) as f32,
                 roughness: 0.15 + 0.7 * col as f32 / (GRID - 1) as f32,
-                base_color_tex: if row == col { checker } else { NO_TEXTURE },
+                base_color_tex: (row == col).then_some(checker),
                 ..Material::default()
-            });
+            },));
             let half = (GRID - 1) as f32 / 2.0;
             let at = [
                 (col as f32 - half) * SPACING,
@@ -192,23 +190,23 @@ fn spawn_scene(world: &mut World) {
     }
 
     // Materials for the pyramid and for bodies agents add (`draw_bodies`).
-    let body_materials: Vec<u32> = palette
+    let body_materials: Vec<Entity> = palette
         .iter()
         .map(|&[r, g, b]| {
-            assets.add_material(Material {
+            world.spawn((Material {
                 base_color: [r, g, b, 1.0],
                 roughness: 0.6,
                 ..Material::default()
-            })
+            },))
         })
         .collect();
     let mut flat = |base_color: [f32; 3], roughness: f32| {
         let [r, g, b] = base_color;
-        assets.add_material(Material {
+        world.spawn((Material {
             base_color: [r, g, b, 1.0],
             roughness,
             ..Material::default()
-        })
+        },))
     };
     let (cloth, tire) = (flat([0.9, 0.85, 0.7], 0.8), flat([0.08, 0.08, 0.08], 0.9));
     world.insert_resource(BodyMeshes {
@@ -236,8 +234,8 @@ fn spawn_scene(world: &mut World) {
         world.spawn((
             transform,
             MeshInstance {
-                mesh: sphere,
-                material,
+                mesh: Some(sphere),
+                material: Some(material),
             },
             RigidBody::new(unit_ball, MotionType::Dynamic),
         ));
@@ -249,8 +247,8 @@ fn spawn_scene(world: &mut World) {
             ..Transform::IDENTITY
         },
         MeshInstance {
-            mesh: cube,
-            material: ground_material,
+            mesh: Some(cube),
+            material: Some(ground_material),
         },
         RigidBody::new(ground_shape, MotionType::Static),
     ));
@@ -269,8 +267,8 @@ fn spawn_scene(world: &mut World) {
                     ..Transform::from_translation(at)
                 },
                 MeshInstance {
-                    mesh: cube,
-                    material: body_materials[(level + i) as usize % body_materials.len()],
+                    mesh: Some(cube),
+                    material: Some(body_materials[(level + i) as usize % body_materials.len()]),
                 },
                 RigidBody::new(brick, MotionType::Dynamic),
             ));
@@ -288,8 +286,8 @@ fn spawn_scene(world: &mut World) {
                 ..Transform::from_translation(at)
             },
             MeshInstance {
-                mesh: sphere,
-                material: body_materials[k],
+                mesh: Some(sphere),
+                material: Some(body_materials[k]),
             },
             RigidBody {
                 motion_quality: 1,
@@ -338,16 +336,16 @@ fn spawn_scene(world: &mut World) {
 
 /// Meshes and materials for drawing physics objects that come without a `MeshInstance`.
 struct BodyMeshes {
-    sphere: u32,
-    cube: u32,
-    materials: Vec<u32>,
-    cloth: u32,
-    tire: u32,
+    sphere: Entity,
+    cube: Entity,
+    materials: Vec<Entity>,
+    cloth: Entity,
+    tire: Entity,
 }
 
 /// The mesh and scale drawing `shape`: a box, a sphere stretched over a capsule or cylinder,
 /// and for other shapes a sphere (convex hulls) or box over their bounds.
-fn mesh_for(meshes: &BodyMeshes, shape: &ShapeRef) -> (u32, [f32; 3]) {
+fn mesh_for(meshes: &BodyMeshes, shape: &ShapeRef) -> (Entity, [f32; 3]) {
     match ShapeDesc::of(shape) {
         Some(ShapeDesc::Box { half_extents }) => (meshes.cube, half_extents),
         Some(ShapeDesc::Sphere { radius }) => (meshes.sphere, [radius; 3]),
@@ -392,6 +390,7 @@ fn draw_bodies(world: &mut World, (bodies, parts, characters): &mut BareQueries)
         .filter_map(|(e, shape)| {
             let (mesh, scale) = mesh_for(meshes, shapes.get(shape)?);
             let material = meshes.materials[e.index() as usize % meshes.materials.len()];
+            let (mesh, material) = (Some(mesh), Some(material));
             Some((e, MeshInstance { mesh, material }, scale))
         })
         .collect();
@@ -440,7 +439,7 @@ fn draw_extras(world: &mut World, (soft_bodies, vehicle_bodies): &mut ExtraQueri
             dynamic.0.remove(&id);
         }
         for (id, mut mesh) in soft_meshes {
-            mesh.material = cloth;
+            mesh.material = Some(cloth);
             dynamic.0.insert(id, mesh);
             extras.soft.push(id);
         }
@@ -448,8 +447,8 @@ fn draw_extras(world: &mut World, (soft_bodies, vehicle_bodies): &mut ExtraQueri
     let mut items: Vec<(MeshInstance, Transform)> = Vec::new();
     for e in vehicles {
         let instance = MeshInstance {
-            mesh: sphere,
-            material: tire,
+            mesh: Some(sphere),
+            material: Some(tire),
         };
         for w in vehicle_wheels(world, e).unwrap_or_default() {
             let t = Transform {

@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use luna_ecs::Entity;
 
 use crate::{
-    DebugView, Material, RENDERER, RenderSettings, Renderer, RendererHandle, Texture,
-    spawn_mesh, spawn_texture,
+    DebugView, Material, RENDERER, RenderSettings, Renderer, RendererHandle, Texture, spawn_mesh,
+    spawn_texture,
 };
 
 fn renderer<R>(handle: &RendererHandle, f: impl FnOnce(&mut Renderer) -> R) -> Result<R, CapError> {
@@ -112,7 +112,9 @@ fn add_mesh_sphere(app: &mut App, args: Value) -> Result<Value, CapError> {
     let (clusters, levels) = (mesh.clusters.len(), mesh.level_count);
     let triangles = 2 * 6 * n * n;
     let e = spawn_mesh(&mut app.world, &mesh);
-    Ok(json!({ "mesh": e.to_bits(), "triangles": triangles, "clusters": clusters, "levels": levels }))
+    Ok(
+        json!({ "mesh": e.to_bits(), "triangles": triangles, "clusters": clusters, "levels": levels }),
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -248,7 +250,10 @@ fn set_material(app: &mut App, args: Value) -> Result<Value, CapError> {
     Ok(json!({ "material": e.to_bits() }))
 }
 
-pub(crate) fn register(ctx: &mut ModuleContext, handle: &RendererHandle) -> Result<(), ModuleError> {
+pub(crate) fn register(
+    ctx: &mut ModuleContext,
+    handle: &RendererHandle,
+) -> Result<(), ModuleError> {
     let views = json!(["lit", "albedo", "normal", "clusters", "lod"]);
     ctx.capability(
         CapabilityDesc {

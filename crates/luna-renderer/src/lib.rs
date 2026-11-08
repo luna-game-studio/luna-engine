@@ -179,7 +179,10 @@ pub fn spawn_texture(world: &mut World, width: u32, height: u32, rgba: Vec<u8>) 
 /// Gives material entity `material` the materials of cluster slots 1, 2, ... ([`SLOTS_BLOB`]).
 pub fn set_material_slots(world: &mut World, material: Entity, slots: &[Entity]) {
     let blob = world.register_blob(SLOTS_BLOB);
-    let bytes: Vec<u8> = slots.iter().flat_map(|e| e.to_bits().to_le_bytes()).collect();
+    let bytes: Vec<u8> = slots
+        .iter()
+        .flat_map(|e| e.to_bits().to_le_bytes())
+        .collect();
     world.set_blob(material, blob, bytes);
 }
 

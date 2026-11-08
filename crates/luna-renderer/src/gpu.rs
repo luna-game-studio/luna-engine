@@ -915,7 +915,9 @@ impl Gpu {
                 }
                 any = true;
             }
-            let Some(bytes) = world.blob(e, blob).filter(|_| world.get::<Mesh>(e).is_some())
+            let Some(bytes) = world
+                .blob(e, blob)
+                .filter(|_| world.get::<Mesh>(e).is_some())
             else {
                 continue;
             };
@@ -1012,13 +1014,43 @@ impl Gpu {
             buffer.reserve(d, offset + data.len() as u64)?;
             buffer.write_at(d, offset, data)
         };
-        put(&mut b.clusters, size_of::<VgCluster>(), start(CLUSTERS), bytemuck::cast_slice(&clusters))?;
-        put(&mut b.groups, size_of::<VgGroup>(), start(GROUPS), bytemuck::cast_slice(&groups))?;
-        put(&mut b.nodes, size_of::<VgBvhNode>(), node_offset, bytemuck::cast_slice(&nodes))?;
-        put(&mut b.node_bounds, 16, node_offset, bytemuck::cast_slice(&node_bounds))?;
-        put(&mut b.vertices, size_of::<luna_vgeo::VgVertex>(), vertex_base, bytemuck::cast_slice(&m.vertices))?;
+        put(
+            &mut b.clusters,
+            size_of::<VgCluster>(),
+            start(CLUSTERS),
+            bytemuck::cast_slice(&clusters),
+        )?;
+        put(
+            &mut b.groups,
+            size_of::<VgGroup>(),
+            start(GROUPS),
+            bytemuck::cast_slice(&groups),
+        )?;
+        put(
+            &mut b.nodes,
+            size_of::<VgBvhNode>(),
+            node_offset,
+            bytemuck::cast_slice(&nodes),
+        )?;
+        put(
+            &mut b.node_bounds,
+            16,
+            node_offset,
+            bytemuck::cast_slice(&node_bounds),
+        )?;
+        put(
+            &mut b.vertices,
+            size_of::<luna_vgeo::VgVertex>(),
+            vertex_base,
+            bytemuck::cast_slice(&m.vertices),
+        )?;
         put(&mut b.triangles, 4, start(TRIANGLES), &triangles)?;
-        put(&mut b.meshes, size_of::<MeshGpu>(), slot, bytemuck::bytes_of(&mesh))?;
+        put(
+            &mut b.meshes,
+            size_of::<MeshGpu>(),
+            slot,
+            bytemuck::bytes_of(&mesh),
+        )?;
         if self.meshes.len() <= slot as usize {
             self.meshes.resize(slot as usize + 1, MeshInfo::default());
         }
@@ -1028,7 +1060,11 @@ impl Gpu {
             depth,
             ranges,
         };
-        let bytes: u64 = counts.iter().zip(POOL_ELEMENT).map(|(&n, s)| u64::from(n) * s).sum();
+        let bytes: u64 = counts
+            .iter()
+            .zip(POOL_ELEMENT)
+            .map(|(&n, s)| u64::from(n) * s)
+            .sum();
         self.mesh_uploads.0 += 1;
         self.mesh_uploads.1 += bytes;
         Ok(())
@@ -1036,7 +1072,11 @@ impl Gpu {
 
     /// Geometry pool bytes up to the last mesh in use.
     fn mesh_pool_bytes(&self) -> u64 {
-        self.pools.iter().zip(POOL_ELEMENT).map(|(p, s)| u64::from(p.end()) * s).sum()
+        self.pools
+            .iter()
+            .zip(POOL_ELEMENT)
+            .map(|(p, s)| u64::from(p.end()) * s)
+            .sum()
     }
 
     /// Gives each `Texture` entity with valid texels a texture index and uploads them: bindless,
@@ -1044,7 +1084,10 @@ impl Gpu {
     /// them again into one array texture with a layer per index. Returns whether anything
     /// changed.
     fn sync_textures(&mut self, world: &mut World) -> Result<bool> {
-        let (texture, blob) = (world.register::<Texture>(), world.register_blob(PIXELS_BLOB));
+        let (texture, blob) = (
+            world.register::<Texture>(),
+            world.register_blob(PIXELS_BLOB),
+        );
         let logged = self.texture_logs.changed(world, |w| {
             vec![w.track_changes(texture), w.track_blob_changes(blob)]
         });
@@ -1096,7 +1139,10 @@ impl Gpu {
                 d.destroy(old_view)?;
                 d.destroy(old)?;
             }
-            bindless.lock().unwrap().set_material_texture(d, slot, view)?;
+            bindless
+                .lock()
+                .unwrap()
+                .set_material_texture(d, slot, view)?;
             self.material_textures[i] = Some((texture, view));
         }
         if any && !self.bindless() {
@@ -1129,7 +1175,10 @@ impl Gpu {
             write_levels(d, texture, 0, &mip_chain(1, 1, &[255; 4]))?;
         }
         for layer in 0..layers {
-            let texels = self.texture_slots.entity(layer).and_then(|e| texels(world, e, blob));
+            let texels = self
+                .texture_slots
+                .entity(layer)
+                .and_then(|e| texels(world, e, blob));
             let Some((width, height, rgba)) = texels else {
                 continue;
             };
@@ -1153,7 +1202,10 @@ impl Gpu {
     /// Writes the materials buffer when a material, a slot list or the textures changed: the
     /// default material at index 0, then each `Material` entity followed by its slot materials.
     fn sync_materials(&mut self, world: &mut World, textures_changed: bool) -> Result<()> {
-        let (material, blob) = (world.register::<Material>(), world.register_blob(SLOTS_BLOB));
+        let (material, blob) = (
+            world.register::<Material>(),
+            world.register_blob(SLOTS_BLOB),
+        );
         let logged = self.material_logs.changed(world, |w| {
             vec![w.track_changes(material), w.track_blob_changes(blob)]
         });
@@ -1327,13 +1379,8 @@ impl Gpu {
             crate::Target::Offscreen { width, height } => Some((width.max(1), height.max(1), None)),
             crate::Target::Window => world.resource::<MainWindow>().and_then(|w| {
                 let size = w.0.inner_size();
-                (size.width > 0 && size.height > 0).then(|| {
-                    (
-                        size.width,
-                        size.height,
-                        Some(MainWindow(w.0.clone())),
-                    )
-                })
+                (size.width > 0 && size.height > 0)
+                    .then(|| (size.width, size.height, Some(MainWindow(w.0.clone()))))
             }),
         };
         let Some((width, height, window)) = window else {

@@ -206,9 +206,15 @@ fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_stran
         json!({"subdivisions": 2}),
     )["mesh"]
         .as_u64()
-        .unwrap() as u32;
+        .and_then(luna_ecs::Entity::from_bits);
     let at = Transform::from_translation([0.0, 0.0, -5.0]);
-    app.world.spawn((at, MeshInstance { mesh, material: 0 }));
+    app.world.spawn((
+        at,
+        MeshInstance {
+            mesh,
+            material: None,
+        },
+    ));
     app.world.spawn((DirectionalLight {
         direction: [0.0, -1.0, 0.0],
         color: [1.0; 3],

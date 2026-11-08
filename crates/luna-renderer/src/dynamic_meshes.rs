@@ -121,7 +121,11 @@ impl DynamicGpu {
         let mut draws = vec![];
         for m in meshes.0.values().filter(|m| drawable(m)) {
             let base = vertices.len() as u32;
-            draws.push([indices.len() as u32, m.indices.len() as u32, material(m.material)]);
+            draws.push([
+                indices.len() as u32,
+                m.indices.len() as u32,
+                material(m.material),
+            ]);
             vertices.extend_from_slice(&m.vertices);
             indices.extend(m.indices.iter().map(|i| base + i));
         }

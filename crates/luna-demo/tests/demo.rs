@@ -76,20 +76,31 @@ fn the_scene_has_spheres_a_ground_and_lights_in_view() {
             "most spheres face the camera ({visible} visible)"
         );
     }
-    let assets = app
-        .world
-        .resource::<luna::luna_renderer::RenderAssets>()
-        .unwrap();
-    let sphere_clusters = assets.meshes()[0].clusters.len();
+    use luna::luna_renderer::{MESH_BLOB, Material, Mesh};
+    let blob = app.world.blob_id(MESH_BLOB).unwrap();
+    let mut meshes = vec![];
+    app.world
+        .query::<(luna::Entity, &Mesh)>()
+        .for_each(&mut app.world, |(e, _)| meshes.push(e));
+    let clusters: Vec<usize> = meshes
+        .into_iter()
+        .map(|e| {
+            let bytes = app.world.blob(e, blob).unwrap();
+            luna_vgeo::VgMesh::from_bytes(bytes).unwrap().clusters.len()
+        })
+        .collect();
+    assert_eq!(clusters.len(), 2, "a sphere and a cube");
+    let sphere_clusters = clusters.into_iter().max().unwrap();
     assert!(
         sphere_clusters > 1000,
         "the sphere is high-poly ({sphere_clusters} clusters)"
     );
-    let textured = assets
-        .materials()
-        .iter()
-        .filter(|m| m.base_color_tex == 0)
-        .count();
+    let mut textured = 0;
+    app.world
+        .query::<&Material>()
+        .for_each(&mut app.world, |m| {
+            textured += m.base_color_tex.is_some() as u32
+        });
     assert_eq!(textured, 5, "the diagonal spheres wear the checker texture");
 }
 

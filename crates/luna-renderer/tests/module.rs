@@ -64,7 +64,10 @@ fn adding_a_mesh_uploads_only_that_mesh() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut app = scene();
     let first = stats(&mut app);
-    assert_eq!((&first["meshes"], &first["uploaded_meshes"]), (&json!(1), &json!(1)));
+    assert_eq!(
+        (&first["meshes"], &first["uploaded_meshes"]),
+        (&json!(1), &json!(1))
+    );
     let bytes = first["uploaded_mesh_bytes"].as_u64().unwrap();
     assert!(bytes > 0);
     app.update();
@@ -73,7 +76,10 @@ fn adding_a_mesh_uploads_only_that_mesh() {
     sphere(&mut app);
     app.update();
     let s = stats(&mut app);
-    assert_eq!((&s["meshes"], &s["uploaded_meshes"]), (&json!(2), &json!(1)));
+    assert_eq!(
+        (&s["meshes"], &s["uploaded_meshes"]),
+        (&json!(2), &json!(1))
+    );
     assert_eq!(s["uploaded_mesh_bytes"], bytes);
     assert_eq!(s["mesh_pool_bytes"], 2 * bytes);
 }
@@ -113,7 +119,11 @@ fn an_instance_draws_once_its_mesh_arrives() {
     app.update();
     let instances =
         |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["instances"].clone();
-    assert_eq!(instances(&mut app), 1, "a mesh without geometry draws nothing");
+    assert_eq!(
+        instances(&mut app),
+        1,
+        "a mesh without geometry draws nothing"
+    );
     let bytes = luna_vgeo::builder::build(&luna_vgeo::builder::cube_sphere(2)).to_bytes();
     let blob = app.world.register_blob(MESH_BLOB);
     app.world.set_blob(mesh, blob, bytes);
@@ -366,7 +376,10 @@ fn render_settings_are_a_component_on_the_renderer_singleton() {
     );
     // A plain data edit changes what the next frame does.
     let singleton = app.world.singleton(RENDERER);
-    app.world.get_mut::<RenderSettings>(singleton).unwrap().occlusion = false;
+    app.world
+        .get_mut::<RenderSettings>(singleton)
+        .unwrap()
+        .occlusion = false;
     app.update();
     assert!(!live_passes(&mut app).contains(&"raster_2".to_owned()));
 }
@@ -471,7 +484,10 @@ fn agents_build_a_textured_material_from_a_checker_texture() {
         json!({ "material": material.to_bits(), "base_color_tex": null }),
     )
     .unwrap();
-    assert_eq!(app.world.get::<Material>(material).unwrap().base_color_tex, None);
+    assert_eq!(
+        app.world.get::<Material>(material).unwrap().base_color_tex,
+        None
+    );
     app.update();
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["error"], json!(null));
@@ -587,7 +603,11 @@ fn add_strands(app: &mut App, segments: u32) {
     let buffer = |size| {
         let usage = luna_rhi::BufferUsage::STORAGE | luna_rhi::BufferUsage::COPY_DST;
         handle
-            .with(|r| r.device().unwrap().create_buffer(&luna_rhi::BufferDesc { size, usage }))
+            .with(|r| {
+                r.device()
+                    .unwrap()
+                    .create_buffer(&luna_rhi::BufferDesc { size, usage })
+            })
             .unwrap()
             .unwrap()
     };
