@@ -10,6 +10,10 @@ pub type Check = fn(&mut Device);
 pub const ALL: &[(&str, Check)] = &[
     ("buffer_round_trip", buffer_round_trip),
     (
+        "host_writes_land_intact_while_earlier_submits_run",
+        host_writes_land_intact_while_earlier_submits_run,
+    ),
+    (
         "compute_writes_storage_buffer",
         compute_writes_storage_buffer,
     ),
@@ -150,6 +154,51 @@ pub fn buffer_round_trip(device: &mut Device) {
         words(&device.read_buffer(b, 32, 16).unwrap()),
         [1, 2, 3, 0xdead_beef]
     );
+}
+
+/// Many host writes between submits that are never waited on, several megabytes in all, plus one
+/// write of several megabytes: each submit's copy sees the bytes written before it.
+pub fn host_writes_land_intact_while_earlier_submits_run(device: &mut Device) {
+    const PIECES: [u64; 4] = [4, 1020, 65_548, 200_000];
+    const FRAMES: u64 = 20;
+    let frame_bytes: u64 = PIECES.iter().sum();
+    let total = frame_bytes * FRAMES;
+    let usage = BufferUsage::COPY_SRC | BufferUsage::COPY_DST;
+    let src = buffer(device, total, usage);
+    let dst = buffer(device, total, usage);
+    let pattern = |seed: u64, len: u64| -> Vec<u8> {
+        (0..len)
+            .map(|i| (i ^ seed.wrapping_mul(0x9e37)) as u8)
+            .collect()
+    };
+
+    let mut expected = Vec::new();
+    for frame in 0..FRAMES {
+        let base = frame * frame_bytes;
+        let mut offset = base;
+        for (k, len) in PIECES.into_iter().enumerate() {
+            let data = pattern(frame * 4 + k as u64, len);
+            device.write_buffer(src, offset, &data).unwrap();
+            expected.extend(data);
+            offset += len;
+        }
+        let mut list = CommandList::new();
+        list.push(Command::CopyBufferToBuffer {
+            src,
+            src_offset: base,
+            dst,
+            dst_offset: base,
+            size: frame_bytes,
+        });
+        device.submit(&list).unwrap();
+    }
+    assert!(device.read_buffer(dst, 0, total).unwrap() == expected);
+
+    let big = 6 << 20;
+    let data = pattern(99, big);
+    let large = buffer(device, big, usage);
+    device.write_buffer(large, 0, &data).unwrap();
+    assert!(device.read_buffer(large, 0, big).unwrap() == data);
 }
 
 /// An asynchronous readback delivers the bytes a submitted copy wrote, once, after polling.

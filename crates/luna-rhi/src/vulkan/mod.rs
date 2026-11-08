@@ -7,6 +7,7 @@
 
 mod conv;
 mod record;
+mod staging;
 
 use std::ffi::{CStr, CString, c_void};
 
@@ -32,6 +33,9 @@ const SETS_PER_POOL: u32 = 64;
 /// The same for layouts with binding arrays, whose sets are large and few.
 // shortcut: pools of freed bindless sets are not reused, fine while such groups are long-lived.
 const ARRAY_SETS_PER_POOL: u32 = 1;
+/// Host-visible bytes that host writes are copied through; a write that finds no room gets a
+/// staging buffer of its own.
+const STAGING_RING_SIZE: u64 = 4 << 20;
 
 struct Buffer {
     raw: vk::Buffer,
@@ -227,6 +231,13 @@ struct Surface {
     frame: Option<(u32, SurfaceFrame)>,
 }
 
+/// The staging ring's buffer, persistently mapped.
+struct Staging {
+    raw: vk::Buffer,
+    alloc: Allocation,
+    ring: staging::Ring,
+}
+
 /// An object to destroy once the GPU no longer uses it.
 enum Garbage {
     Buffer(vk::Buffer, Allocation),
@@ -260,6 +271,8 @@ pub struct VulkanBackend {
     submitted: u64,
     /// Host writes recorded since the last submission; they run first in the next one.
     upload: Option<vk::CommandBuffer>,
+    /// Created by the first host write.
+    staging: Option<Staging>,
     /// Freed once the next submission completes.
     pending: Vec<Garbage>,
     /// Freed once the timeline reaches the value.
@@ -611,6 +624,7 @@ impl VulkanBackend {
             timeline: vk::Semaphore::null(),
             submitted: 0,
             upload: None,
+            staging: None,
             pending: Vec::new(),
             garbage: Vec::new(),
             reads: Vec::new(),
@@ -909,6 +923,9 @@ impl VulkanBackend {
         }
         .map_err(vk_err("submitting"))?;
         self.submitted = value;
+        if let Some(staging) = &mut self.staging {
+            staging.ring.submitted(value);
+        }
         self.garbage.extend(
             cbs.into_iter()
                 .map(|cb| (value, Garbage::CommandBuffer(cb))),
@@ -1002,7 +1019,47 @@ impl VulkanBackend {
         for (_, g) in ready {
             self.destroy_now(g);
         }
+        if let Some(staging) = &mut self.staging {
+            staging.ring.release(done);
+        }
         Ok(())
+    }
+
+    /// Copies `data` into host-visible memory that the next submission reads; returns that
+    /// buffer and the offset of the bytes in it.
+    fn stage(&mut self, data: &[u8]) -> Result<(vk::Buffer, u64)> {
+        if self.staging.is_none() {
+            let (raw, alloc) = self.raw_buffer(
+                STAGING_RING_SIZE,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                MemoryLocation::CpuToGpu,
+            )?;
+            self.staging = Some(Staging {
+                raw,
+                alloc,
+                ring: staging::Ring::new(STAGING_RING_SIZE),
+            });
+        }
+        let len = data.len() as u64;
+        let mut at = self.staging.as_mut().unwrap().ring.alloc(len);
+        if at.is_none() {
+            self.retire()?;
+            at = self.staging.as_mut().unwrap().ring.alloc(len);
+        }
+        if let Some(at) = at {
+            let staging = self.staging.as_mut().unwrap();
+            staging.alloc.mapped_slice_mut().unwrap()[at as usize..][..data.len()]
+                .copy_from_slice(data);
+            return Ok((staging.raw, at));
+        }
+        let (raw, mut alloc) = self.raw_buffer(
+            len,
+            vk::BufferUsageFlags::TRANSFER_SRC,
+            MemoryLocation::CpuToGpu,
+        )?;
+        alloc.mapped_slice_mut().unwrap()[..data.len()].copy_from_slice(data);
+        self.pending.push(Garbage::Buffer(raw, alloc));
+        Ok((raw, 0))
     }
 
     /// Frees `g` after all work recorded so far, including pending uploads, has completed.
@@ -1843,13 +1900,7 @@ impl Backend for VulkanBackend {
         if data.is_empty() {
             return Ok(());
         }
-        let (staging, mut alloc) = self.raw_buffer(
-            data.len() as u64,
-            vk::BufferUsageFlags::TRANSFER_SRC,
-            MemoryLocation::CpuToGpu,
-        )?;
-        alloc.mapped_slice_mut().unwrap()[..data.len()].copy_from_slice(data);
-        self.pending.push(Garbage::Buffer(staging, alloc));
+        let (staging, at) = self.stage(data)?;
         let cb = self.upload_commands()?;
         unsafe {
             self.device.cmd_copy_buffer(
@@ -1857,7 +1908,7 @@ impl Backend for VulkanBackend {
                 staging,
                 dst,
                 &[vk::BufferCopy {
-                    src_offset: 0,
+                    src_offset: at,
                     dst_offset: offset,
                     size: data.len() as u64,
                 }],
@@ -1872,7 +1923,7 @@ impl Backend for VulkanBackend {
         if !t.desc.usage.contains(TextureUsage::COPY_DST) {
             return Err(invalid("texture lacks usage COPY_DST"));
         }
-        let (copy, range) = t.copy_region(&dst, 0, bytes_per_row)?;
+        let (mut copy, range) = t.copy_region(&dst, 0, bytes_per_row)?;
         let [w, h, d] = dst.size;
         let rows = h as u64 * d as u64;
         let needed = bytes_per_row as u64 * rows.saturating_sub(1)
@@ -1888,13 +1939,8 @@ impl Backend for VulkanBackend {
         }
         let image = t.raw;
         let subresources: Vec<usize> = t.subresources(range).collect();
-        let (staging, mut alloc) = self.raw_buffer(
-            data.len() as u64,
-            vk::BufferUsageFlags::TRANSFER_SRC,
-            MemoryLocation::CpuToGpu,
-        )?;
-        alloc.mapped_slice_mut().unwrap()[..data.len()].copy_from_slice(data);
-        self.pending.push(Garbage::Buffer(staging, alloc));
+        let (staging, at) = self.stage(data)?;
+        copy.buffer_offset = at;
         let cb = self.upload_commands()?;
         let t = self.textures.get_mut(dst.texture.0)?;
         // The texture's earlier use is unknown here, so wait for all earlier work.
@@ -2270,6 +2316,7 @@ impl Drop for VulkanBackend {
             }
             let mut all: Vec<_> = self.garbage.drain(..).map(|(_, g)| g).collect();
             all.append(&mut self.pending);
+            all.extend(self.staging.take().map(|s| Garbage::Buffer(s.raw, s.alloc)));
             all.extend(
                 self.reads
                     .drain(..)

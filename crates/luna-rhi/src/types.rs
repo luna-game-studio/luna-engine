@@ -5,10 +5,11 @@ use bitflags::bitflags;
 macro_rules! handles {
     ($($name:ident),* $(,)?) => {
         $(
-            /// Copy id of a backend object: low 32 bits slot index, high 32 bits generation (never 0).
+            /// Copy id of a backend object, valid only on the device that created it: slot index,
+            /// generation and the epoch of the device's object pool.
             #[repr(transparent)]
             #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-            pub struct $name(pub u64);
+            pub struct $name(pub(crate) u64);
 
             impl From<$name> for AnyHandle {
                 fn from(h: $name) -> Self {
