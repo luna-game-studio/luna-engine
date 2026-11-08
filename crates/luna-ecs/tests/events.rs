@@ -180,7 +180,7 @@ fn events_sent_from_parallel_queries_are_logged_in_row_order_whatever_the_thread
                             amount: p.x as u32,
                             pad: 0,
                         };
-                        cmds.send_event(ch, bytes(&h), p.x.to_string().into_bytes());
+                        cmds.send_event(ch, &bytes(&h), p.x.to_string().as_bytes());
                     }
                 },
             );

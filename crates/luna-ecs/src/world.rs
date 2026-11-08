@@ -30,6 +30,7 @@ pub struct World {
     /// Per blob id: the log of entities that changed it, while someone tracks it.
     blob_logs: Vec<Option<ChangeLog>>,
     channels: Vec<Channel>,
+    channel_by_name: HashMap<String, ChannelId>,
     /// Reused by `insert` and table lookups; empty between calls.
     scratch: InsertBuf,
 }
@@ -189,6 +190,7 @@ impl World {
             blobs: HashMap::new(),
             blob_logs: Vec::new(),
             channels: Vec::new(),
+            channel_by_name: HashMap::new(),
             scratch: InsertBuf::default(),
         };
         w.table_for(&[]); // table 0 holds entities without components
@@ -825,16 +827,14 @@ impl World {
         if desc.capacity == 0 {
             return Err(EcsError::InvalidDescriptor(desc.record.name));
         }
+        let id = ChannelId(self.channels.len() as u32);
+        self.channel_by_name.insert(desc.record.name.clone(), id);
         self.channels.push(Channel::new(desc));
-        Ok(ChannelId(self.channels.len() as u32 - 1))
+        Ok(id)
     }
 
     pub fn channel_id(&self, name: &str) -> Option<ChannelId> {
-        let i = self
-            .channels
-            .iter()
-            .position(|c| c.desc.record.name == name)?;
-        Some(ChannelId(i as u32))
+        self.channel_by_name.get(name).copied()
     }
 
     pub fn channel_desc(&self, id: ChannelId) -> Option<&ChannelDesc> {
@@ -852,7 +852,7 @@ impl World {
         self.channels
             .get_mut(id.0 as usize)
             .ok_or(EcsError::UnknownChannel(id))?
-            .send(record.into(), payload.into())
+            .send(record, payload)
     }
 
     /// A cursor after the newest event of the channel. Panics if the channel is not registered.
