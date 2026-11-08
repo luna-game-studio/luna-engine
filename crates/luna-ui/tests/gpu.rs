@@ -1429,3 +1429,80 @@ fn fonts_draw_grey_subpixel_and_distance_field_glyphs() {
         assert!(ink(&image, 0, 24) > 60, "{b:?}");
     }
 }
+
+/// A node of `kind` at `rect` (x, y, width, height) on the screen root.
+fn visual(app: &mut App, kind: &str, rect: [f32; 4]) -> Entity {
+    let root = screen_root(&mut app.world).unwrap();
+    let e = spawn(&mut app.world, kind, Some(root)).unwrap();
+    set_position(&mut app.world, e, [rect[0], rect[1]], false).unwrap();
+    set_size(&mut app.world, e, [rect[2], rect[3]], false).unwrap();
+    e
+}
+
+#[test]
+fn static_visuals_fill_outline_separate_nine_patch_and_place_textures() {
+    use luna_ui::widgets::visuals::*;
+    for (b, image) in scene("visuals", |app| {
+        let root = screen_root(&mut app.world).unwrap();
+        app.world.get_mut::<UiCanvas>(root).unwrap().texture_filter = FILTER_NEAREST;
+        let t = quadrants(app);
+        let c = visual(app, "color_rect", [0.0, 0.0, 16.0, 16.0]);
+        app.world.get_mut::<UiColorRect>(c).unwrap().color = GREEN;
+        visual(app, "panel", [16.0, 0.0, 16.0, 16.0]);
+        let r = visual(app, "reference_rect", [33.0, 1.0, 14.0, 14.0]);
+        *app.world.get_mut::<UiReferenceRect>(r).unwrap() = UiReferenceRect {
+            border_color: BLUE,
+            border_width: 2.0,
+            editor_only: false,
+        };
+        visual(app, "hseparator", [48.0, 0.0, 16.0, 8.0]);
+        visual(app, "vseparator", [48.0, 8.0, 16.0, 8.0]);
+        let n = visual(app, "nine_patch_rect", [0.0, 16.0, 24.0, 24.0]);
+        *app.world.get_mut::<UiNinePatch>(n).unwrap() = UiNinePatch {
+            texture: Some(t),
+            patch_margins: [1; 4],
+            ..UiNinePatch::default()
+        };
+        let textured = |app: &mut App, rect, stretch_mode, flip_h| {
+            let e = visual(app, "texture_rect", rect);
+            *app.world.get_mut::<UiTextureRect>(e).unwrap() = UiTextureRect {
+                texture: Some(t),
+                expand_mode: EXPAND_IGNORE_SIZE,
+                stretch_mode,
+                flip_h,
+                flip_v: false,
+            };
+        };
+        textured(app, [24.0, 16.0, 16.0, 16.0], STRETCH_SCALE, true);
+        textured(
+            app,
+            [40.0, 16.0, 24.0, 16.0],
+            STRETCH_KEEP_ASPECT_CENTERED,
+            false,
+        );
+        textured(app, [0.0, 40.0, 24.0, 24.0], STRETCH_TILE, false);
+    }) {
+        let at = |x, y, want, what: &str| {
+            near(image.pixel(x, y), want, 0, &format!("{b:?}: {what}"));
+        };
+        let p = image.pixel(60, 60);
+        let clear = [p[0], p[1], p[2]];
+        at(8, 8, [0, 255, 0], "colour rect");
+        at(33, 8, [0, 0, 255], "reference rect border");
+        at(40, 8, clear, "inside the reference rect");
+        at(56, 4, [128, 128, 128], "horizontal separator line");
+        at(56, 1, clear, "beside the horizontal separator");
+        at(56, 12, [128, 128, 128], "vertical separator line");
+        at(0, 16, [255, 0, 0], "nine-patch top-left corner");
+        at(23, 16, [0, 255, 0], "nine-patch top-right corner");
+        at(0, 39, [0, 0, 255], "nine-patch bottom-left corner");
+        at(23, 39, [255, 255, 255], "nine-patch bottom-right corner");
+        at(27, 19, [0, 255, 0], "flipped: green on the left");
+        at(36, 19, [255, 0, 0], "flipped: red on the right");
+        at(42, 20, clear, "aspect: left of the centred square");
+        at(46, 18, [255, 0, 0], "aspect: centred square");
+        at(1, 41, [255, 0, 0], "tile");
+        at(5, 41, [255, 0, 0], "tile repeats every 4 pixels");
+        at(3, 41, [0, 255, 0], "tile");
+    }
+}
