@@ -1,6 +1,6 @@
 use luna_platform::{
-    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeState, InputEvent, Services,
-    TextPurpose,
+    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeState, ImeSurrounding, InputEvent,
+    Services, TextPurpose,
 };
 use serde_json::json;
 
@@ -195,4 +195,48 @@ fn input_events_read_from_json() {
     assert_eq!(events.len(), 12);
     assert!(matches!(&events[1], InputEvent::Key(k) if k.modifiers.ctrl && k.code.is_none()));
     assert!(serde_json::from_value::<InputEvent>(json!({ "type": "key", "key": "Nope" })).is_err());
+}
+
+fn surrounding(text: &str, cursor: usize, anchor: usize) -> ImeSurrounding {
+    ImeSurrounding {
+        text: text.into(),
+        cursor,
+        anchor,
+    }
+}
+
+#[test]
+fn surrounding_text_is_kept_while_the_ime_is_enabled() {
+    let services = Services::default();
+    let around = surrounding("héllo", 3, 1);
+    assert!(services.set_ime_surrounding(around.clone()).is_err());
+    services.request_ime(ImeRequest::Enable {
+        purpose: TextPurpose::Text,
+        area: AREA,
+    });
+    assert_eq!(services.ime_surrounding(), None);
+    services.set_ime_surrounding(around.clone()).unwrap();
+    assert_eq!(services.ime_surrounding(), Some(around.clone()));
+    services.request_ime(ImeRequest::Update { area: AREA });
+    assert_eq!(services.ime_surrounding(), Some(around));
+    services.request_ime(ImeRequest::Disable);
+    assert_eq!(services.ime_surrounding(), None);
+}
+
+#[test]
+fn surrounding_text_with_a_caret_off_a_character_boundary_or_too_long_is_rejected() {
+    let services = Services::default();
+    services.request_ime(ImeRequest::Enable {
+        purpose: TextPurpose::Text,
+        area: AREA,
+    });
+    let long = "a".repeat(ImeSurrounding::MAX_TEXT_BYTES + 1);
+    for bad in [
+        surrounding("héllo", 2, 2),
+        surrounding("héllo", 1, 9),
+        surrounding(&long, 0, 0),
+    ] {
+        assert!(services.set_ime_surrounding(bad).is_err());
+    }
+    assert_eq!(services.ime_surrounding(), None);
 }

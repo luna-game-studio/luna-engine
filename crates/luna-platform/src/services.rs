@@ -156,6 +156,42 @@ pub enum ImeRequest {
     Disable,
 }
 
+/// The text around the caret of the focused text field, so the IME can base suggestions and
+/// corrections on it. `cursor` and `anchor` are byte offsets in `text` (the selection runs between
+/// them; equal for a caret). Shaped like winit 0.31's `ImeSurroundingText`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImeSurrounding {
+    pub text: String,
+    pub cursor: usize,
+    pub anchor: usize,
+}
+
+impl ImeSurrounding {
+    /// The most text an IME takes (the Wayland protocol's limit).
+    pub const MAX_TEXT_BYTES: usize = 4000;
+
+    fn check(&self) -> Result<(), String> {
+        if self.text.len() > Self::MAX_TEXT_BYTES {
+            return Err(format!(
+                "surrounding text has {} bytes, at most {} fit",
+                self.text.len(),
+                Self::MAX_TEXT_BYTES
+            ));
+        }
+        for (name, at) in [("cursor", self.cursor), ("anchor", self.anchor)] {
+            if !self.text.is_char_boundary(at) {
+                return Err(format!("{name} {at} is not a character boundary in the text"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The selected byte range, start first.
+    pub fn selection(&self) -> (usize, usize) {
+        (self.cursor.min(self.anchor), self.cursor.max(self.anchor))
+    }
+}
+
 /// Text input of the focused text field while the IME is enabled.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ImeState {
@@ -184,6 +220,7 @@ struct State {
     os: bool,
     cursor: Cursor,
     ime: Option<ImeState>,
+    surrounding: Option<ImeSurrounding>,
     keyboard: Option<TextPurpose>,
     queue: Vec<InputEvent>,
 }
@@ -196,6 +233,7 @@ impl Default for State {
             os: Default::default(),
             cursor: Cursor::Shape(CursorShape::Arrow),
             ime: None,
+            surrounding: None,
             keyboard: None,
             queue: Vec::new(),
         }
@@ -207,6 +245,7 @@ impl Default for State {
 pub(crate) struct Snapshot {
     pub cursor: Cursor,
     pub ime: Option<ImeState>,
+    pub surrounding: Option<ImeSurrounding>,
     pub keyboard: Option<TextPurpose>,
 }
 
@@ -334,14 +373,38 @@ impl Services {
     pub fn request_ime(&self, request: ImeRequest) -> bool {
         let mut state = self.state();
         match request {
-            ImeRequest::Enable { purpose, area } => state.ime = Some(ImeState { purpose, area }),
+            ImeRequest::Enable { purpose, area } => {
+                state.ime = Some(ImeState { purpose, area });
+                state.surrounding = None;
+            }
             ImeRequest::Update { area } => match state.ime.as_mut() {
                 Some(ime) => ime.area = area,
                 None => return false,
             },
-            ImeRequest::Disable => state.ime = None,
+            ImeRequest::Disable => {
+                state.ime = None;
+                state.surrounding = None;
+            }
         }
         true
+    }
+
+    /// Tells the IME the text around the caret (until it changes or the IME is disabled). Fails
+    /// while the IME is off, for more than [`ImeSurrounding::MAX_TEXT_BYTES`] and for offsets
+    /// that are not character boundaries. The browser text bridge holds it, so mobile keyboards
+    /// can correct and recompose it; winit 0.30 has no way to pass it on natively.
+    pub fn set_ime_surrounding(&self, surrounding: ImeSurrounding) -> Result<(), String> {
+        surrounding.check()?;
+        let mut state = self.state();
+        if state.ime.is_none() {
+            return Err("the IME is not enabled".into());
+        }
+        state.surrounding = Some(surrounding);
+        Ok(())
+    }
+
+    pub fn ime_surrounding(&self) -> Option<ImeSurrounding> {
+        self.state().surrounding.clone()
     }
 
     /// The focused text field's input state; `None` while text input is off.
@@ -379,6 +442,7 @@ impl Services {
         Snapshot {
             cursor: state.cursor.clone(),
             ime: state.ime,
+            surrounding: state.surrounding.clone(),
             keyboard: state.keyboard,
         }
     }

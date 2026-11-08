@@ -26,7 +26,8 @@ pub use input::{
 pub use keys::{key_name, parse_key, parse_key_code};
 pub use logging::init_logging;
 pub use services::{
-    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeState, Services, TextPurpose,
+    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeState, ImeSurrounding, Services,
+    TextPurpose,
 };
 pub use tasks::{spawn_task, thread_count};
 pub use time::Time;

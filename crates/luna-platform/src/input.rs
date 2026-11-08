@@ -136,8 +136,14 @@ pub enum Ime {
     },
     /// The composition ended; the preedit text is gone. A `Commit` may follow.
     End,
-    /// Text to insert at the caret.
+    /// Text to insert at the caret, replacing the selection.
     Commit { text: String },
+    /// Delete `before_bytes` before and `after_bytes` after the caret or selection (not the
+    /// selection itself), as an IME correcting text it was given as surrounding text.
+    DeleteSurrounding {
+        before_bytes: usize,
+        after_bytes: usize,
+    },
 }
 
 /// The open composition, as text fields draw it at the caret.
@@ -243,6 +249,25 @@ pub enum InputEvent {
         axis: GamepadAxis,
         value: f32,
     },
+    /// Pinch to zoom: scale the content by `factor` around `(x, y)` (physical pixels); above 1
+    /// zooms in. From trackpads, two fingers on a touch screen and Ctrl + wheel in the browser.
+    MagnifyGesture {
+        x: f32,
+        y: f32,
+        factor: f32,
+    },
+    /// Two fingers moved by `(dx, dy)` physical pixels; `(x, y)` is their midpoint.
+    PanGesture {
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    },
+    /// Files dropped onto the window: paths on disk natively, names in the browser (read them
+    /// with `Services::dropped_file`).
+    FilesDropped {
+        paths: Vec<String>,
+    },
     /// The window lost focus; everything held is released.
     FocusLost,
 }
@@ -280,6 +305,23 @@ pub(crate) fn normalize_key(key: &Key) -> Key {
     }
 }
 
+/// Magnify and pan of two fingers moving from `a` to `b`, around their new midpoint.
+fn two_finger_gestures(a: [(f32, f32); 2], b: [(f32, f32); 2]) -> Vec<InputEvent> {
+    let mid = |[p, q]: [(f32, f32); 2]| ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+    let span = |[p, q]: [(f32, f32); 2]| (q.0 - p.0).hypot(q.1 - p.1);
+    let ((x0, y0), (x, y)) = (mid(a), mid(b));
+    let mut events = Vec::new();
+    if span(a) > 0.0 && span(a) != span(b) {
+        let factor = span(b) / span(a);
+        events.push(InputEvent::MagnifyGesture { x, y, factor });
+    }
+    if (x, y) != (x0, y0) {
+        let (dx, dy) = (x - x0, y - y0);
+        events.push(InputEvent::PanGesture { x, y, dx, dy });
+    }
+    events
+}
+
 fn is_printable(text: &str) -> bool {
     !text.is_empty() && !text.chars().any(char::is_control)
 }
@@ -287,6 +329,8 @@ fn is_printable(text: &str) -> bool {
 impl Input {
     /// Updates the state from one event and records it in `events`.
     pub fn apply(&mut self, event: InputEvent) {
+        // Events that follow from this one: typed text, touch gestures.
+        let mut derived = Vec::new();
         match &event {
             InputEvent::Key(k) => {
                 self.modifiers = k.modifiers;
@@ -315,7 +359,7 @@ impl Input {
                     })
                 }
                 Ime::End => self.preedit = None,
-                Ime::Commit { .. } => {}
+                Ime::Commit { .. } | Ime::DeleteSurrounding { .. } => {}
             },
             InputEvent::Text { .. } => {}
             InputEvent::PointerMoved { x, y } => self.cursor = Some((*x, *y)),
@@ -330,12 +374,21 @@ impl Input {
             }
             InputEvent::Touch { id, phase, x, y } => match phase {
                 TouchPhase::Started | TouchPhase::Moved => {
+                    let before = self.two_fingers();
                     self.touches.insert(*id, (*x, *y));
+                    if *phase == TouchPhase::Moved
+                        && let (Some(a), Some(b)) = (before, self.two_fingers())
+                    {
+                        derived.extend(two_finger_gestures(a, b));
+                    }
                 }
                 TouchPhase::Ended | TouchPhase::Cancelled => {
                     self.touches.remove(id);
                 }
             },
+            InputEvent::MagnifyGesture { .. }
+            | InputEvent::PanGesture { .. }
+            | InputEvent::FilesDropped { .. } => {}
             InputEvent::GamepadConnected { gamepad } => {
                 self.gamepads.entry(*gamepad).or_default();
             }
@@ -367,17 +420,25 @@ impl Input {
                 self.modifiers = Modifiers::default();
             }
         }
-        let text = match &event {
-            InputEvent::Key(KeyInput {
-                pressed: true,
-                text: Some(t),
-                ..
-            }) if is_printable(t) => Some(t.clone()),
-            _ => None,
-        };
+        if let InputEvent::Key(KeyInput {
+            pressed: true,
+            text: Some(t),
+            ..
+        }) = &event
+            && is_printable(t)
+        {
+            derived.push(InputEvent::Text { text: t.clone() });
+        }
         self.events.push(event);
-        if let Some(text) = text {
-            self.events.push(InputEvent::Text { text });
+        self.events.extend(derived);
+    }
+
+    /// The two finger positions when exactly two touch the screen.
+    fn two_fingers(&self) -> Option<[(f32, f32); 2]> {
+        let mut it = self.touches.values();
+        match (it.next(), it.next(), it.next()) {
+            (Some(a), Some(b), None) => Some([*a, *b]),
+            _ => None,
         }
     }
 
@@ -422,6 +483,32 @@ impl Input {
                 x: t.location.x as f32,
                 y: t.location.y as f32,
             },
+            WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
+                let (x, y) = self.cursor.unwrap_or_default();
+                InputEvent::MagnifyGesture {
+                    x,
+                    y,
+                    factor: 1.0 + *delta as f32,
+                }
+            }
+            WindowEvent::PanGesture { delta, .. } => {
+                let (x, y) = self.cursor.unwrap_or_default();
+                InputEvent::PanGesture {
+                    x,
+                    y,
+                    dx: delta.x,
+                    dy: delta.y,
+                }
+            }
+            // winit reports each file of a drop separately; they arrive back to back.
+            WindowEvent::DroppedFile(path) => {
+                let path = path.to_string_lossy().into_owned();
+                if let Some(InputEvent::FilesDropped { paths }) = self.events.last_mut() {
+                    paths.push(path);
+                    return;
+                }
+                InputEvent::FilesDropped { paths: vec![path] }
+            }
             WindowEvent::Focused(false) => InputEvent::FocusLost,
             _ => return,
         };
