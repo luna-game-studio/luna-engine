@@ -242,7 +242,16 @@ impl Draw {
                     world.track_blob_changes(text),
                 ]
             },
-            geometry_logs: vec![changed::<UiRect>(world), changed::<UiGlobal>(world)],
+            geometry_logs: vec![
+                changed::<UiRect>(world),
+                changed::<UiGlobal>(world),
+                changed::<widgets::visuals::UiPanel>(world),
+                changed::<widgets::visuals::UiColorRect>(world),
+                changed::<widgets::visuals::UiReferenceRect>(world),
+                changed::<widgets::visuals::UiSeparator>(world),
+                changed::<widgets::visuals::UiNinePatch>(world),
+                changed::<widgets::visuals::UiTextureRect>(world),
+            ],
             text_logs: {
                 let mut logs = vec![
                     changed::<text::UiLabelSettings>(world),
@@ -303,7 +312,9 @@ impl Draw {
             let moved = read(world, c);
             // shortcut: a panel paints again when it only moves too; compare its painted size
             // when panels are many.
-            let panel = |e: &Entity| world.get::<UiPanelBox>(*e).is_some();
+            let panel = |e: &Entity| {
+                world.get::<UiPanelBox>(*e).is_some() || widgets::visuals::draws(world, *e)
+            };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
             let moved = moved.into_iter();
@@ -331,7 +342,9 @@ impl Draw {
                 .query::<(Entity, &UiNode)>()
                 .for_each(world, |(e, _)| nodes.push(e));
             drawn.extend(nodes.into_iter().filter(|&e| {
-                world.blob(e, self.draw).is_some() || world.get::<UiPanelBox>(e).is_some()
+                world.blob(e, self.draw).is_some()
+                    || world.get::<UiPanelBox>(e).is_some()
+                    || widgets::visuals::draws(world, e)
             }));
             textures.clear();
         }
@@ -436,8 +449,13 @@ impl Draw {
             .get::<UiNode>(e)
             .and_then(|_| world.blob(e, self.draw))
             .unwrap_or(&[]);
-        // A panel's box draws before the node's own drawing.
-        let bytes = [layout::arrangers::panel::drawing(world, e), blob.to_vec()].concat();
+        // A panel's box and a static visual draw before the node's own drawing.
+        let bytes = [
+            layout::arrangers::panel::drawing(world, e),
+            widgets::visuals::drawing(world, e),
+            blob.to_vec(),
+        ]
+        .concat();
         let ids = &mut self.textures;
         let text = self.glyphs.paint(world, e, &mut || ids.id(), ui);
         let pixels = self.pixels;
