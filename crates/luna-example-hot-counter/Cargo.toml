@@ -12,6 +12,8 @@ crate-type = ["cdylib", "rlib"]
 v2 = []
 # Stores the counter as u64, a different component layout.
 wide = []
+# Leaves `counter::Gain` out of the mirror system's declared reads, so reading it is refused.
+undeclared = []
 
 [dependencies]
 luna-abi = { path = "../luna-abi" }
