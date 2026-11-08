@@ -1,29 +1,29 @@
-//! Object layers and collision group filters changed while the module runs: a new layer table
+//! The layer table on the `luna.physics` singleton, changed while the module runs: a new table
 //! rebuilds the world (through the same byte snapshot as disabling the module) so every body
-//! keeps its id and state.
+//! keeps its id and state. Collision group filters are registered here too.
 
 use std::sync::Arc;
 
 use luna_app::{CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::World;
 use luna_physics::layers::GroupFilterTable;
+use luna_platform::log;
 use serde_json::{Value, json};
 
 use crate::args::{desc, invalid};
 use crate::{
-    ObjectLayerDesc, Physics, PhysicsGroupFilters, PhysicsLayers, PhysicsSnapshot, sync_in,
+    MAX_LAYERS, PHYSICS, Physics, PhysicsGroupFilters, PhysicsLayerTable, PhysicsSnapshot, sync_in,
     sync_out,
 };
 
-/// Replaces the object layers and the layer pairs that collide, rebuilding the world with every
-/// body, constraint and object kept. Fails, changing nothing, when the layers are invalid or a
-/// body is in a layer that would no longer exist or allow its motion type. The `PhysicsLayers` resource
-/// follows, so the layers also hold after the module reloads.
-pub fn set_layers(world: &mut World, layers: PhysicsLayers) -> Result<(), String> {
+/// Replaces the layer table, rebuilding the world with every body, constraint and object kept,
+/// and writes it to the `luna.physics` singleton. Fails, changing nothing, when the table is
+/// invalid or a body is in a layer that would no longer exist or allow its motion type.
+pub fn set_layers(world: &mut World, layers: PhysicsLayerTable) -> Result<(), String> {
     if world.resource::<Physics>().is_none() {
         return Err("luna.physics is not running".into());
     }
-    Physics::with_layers(layers.clone())?;
+    layers.check()?;
     sync_in(world);
     let physics = world.resource::<Physics>().unwrap();
     if let Some(b) = physics
@@ -39,7 +39,7 @@ pub fn set_layers(world: &mut World, layers: PhysicsLayers) -> Result<(), String
         ));
     }
     let mut physics = world.remove_resource::<Physics>().unwrap();
-    physics.layers = layers.clone();
+    physics.layers = layers;
     let mut rebuilt = PhysicsSnapshot::save(physics).restore()?;
     // What held a sleeping body up may no longer collide with it.
     let ids: Vec<_> = rebuilt
@@ -51,39 +51,108 @@ pub fn set_layers(world: &mut World, layers: PhysicsLayers) -> Result<(), String
         .collect();
     rebuilt.world.activate_bodies(&ids);
     world.insert_resource(rebuilt);
-    world.insert_resource(layers);
+    let single = world.singleton(PHYSICS);
+    if world.get::<PhysicsLayerTable>(single) != Some(&layers) {
+        world.insert(single, (layers,));
+    }
     sync_out(world);
     Ok(())
 }
 
-fn layers_json(l: &PhysicsLayers) -> Value {
-    let layers: Vec<Value> = l
-        .layers
-        .iter()
-        .map(|d| json!({"broad_phase": d.broad_phase, "static_only": d.static_only}))
-        .collect();
-    json!({"layers": layers, "collide": l.collide})
+/// Applies the singleton's layer table when its change log has entries since the last look (and
+/// on the first look). A table that cannot be applied is logged and overwritten with the running
+/// layers; a removed one is put back.
+pub(crate) fn sync(world: &mut World) {
+    let Some(physics) = world.resource_mut::<Physics>() else {
+        return;
+    };
+    let mut cursor = physics.layer_cursor.take();
+    let look = match &mut cursor {
+        Some(c) => world.read_changes(c).is_none_or(|log| !log.is_empty()),
+        None => {
+            let id = world.register::<PhysicsLayerTable>();
+            cursor = Some(world.track_changes(id));
+            true
+        }
+    };
+    let physics = world.resource_mut::<Physics>().unwrap();
+    physics.layer_cursor = cursor;
+    let running = physics.layers;
+    if !look {
+        return;
+    }
+    let single = world.singleton(PHYSICS);
+    match world.get::<PhysicsLayerTable>(single).copied() {
+        Some(t) if t == running => {}
+        Some(t) => {
+            if let Err(e) = set_layers(world, t) {
+                log::warn!(
+                    "luna.physics: layer table not applied ({e}); keeping the running layers"
+                );
+                world.insert(single, (running,));
+            }
+        }
+        None => {
+            world.insert(single, (running,));
+        }
+    }
 }
 
-fn layers_arg(args: &Value, now: &PhysicsLayers) -> Result<PhysicsLayers, String> {
-    let mut out = now.clone();
+/// The singleton's layer table.
+fn table(world: &mut World) -> PhysicsLayerTable {
+    let single = world.singleton(PHYSICS);
+    world
+        .get::<PhysicsLayerTable>(single)
+        .copied()
+        .unwrap_or_default()
+}
+
+fn layers_json(t: &PhysicsLayerTable) -> Value {
+    let n = t.count.min(MAX_LAYERS);
+    let layers: Vec<Value> = (0..n)
+        .map(|i| {
+            let static_only = t.static_only & (1 << i) != 0;
+            json!({"broad_phase": t.broad_phase[i as usize], "static_only": static_only})
+        })
+        .collect();
+    let collide: Vec<[u32; 2]> = (0..n)
+        .flat_map(|a| (0..=a).map(move |b| [a, b]))
+        .filter(|&[a, b]| t.collides(a, b))
+        .collect();
+    json!({"layers": layers, "collide": collide})
+}
+
+/// `p` when both layers fit in the table.
+fn in_table(p: [u32; 2]) -> Result<[u32; 2], String> {
+    if p.iter().all(|&l| l < MAX_LAYERS) {
+        Ok(p)
+    } else {
+        Err(format!(
+            "layer pair {p:?} names a layer that does not exist"
+        ))
+    }
+}
+
+fn layers_arg(args: &Value, now: &PhysicsLayerTable) -> Result<PhysicsLayerTable, String> {
+    let mut out = *now;
     if let Some(v) = args.get("layers") {
         let items = v.as_array().ok_or("`layers` must be a list")?;
-        out.layers = items
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                let f = crate::args::Fields::new(Some(l), format!("layers[{i}]"))?;
-                let bp = f.u32("broad_phase", i as u32)?;
-                let d = ObjectLayerDesc {
-                    broad_phase: u8::try_from(bp)
-                        .map_err(|_| format!("`layers[{i}].broad_phase` must be below 255"))?,
-                    static_only: f.bool("static_only", false)?,
-                };
-                f.finish()?;
-                Ok(d)
-            })
-            .collect::<Result<_, String>>()?;
+        if items.len() > MAX_LAYERS as usize {
+            return Err(format!("need 1 to {MAX_LAYERS} object layers"));
+        }
+        out.count = items.len() as u32;
+        out.static_only = 0;
+        out.broad_phase = [0; 32];
+        for (i, l) in items.iter().enumerate() {
+            let f = crate::args::Fields::new(Some(l), format!("layers[{i}]"))?;
+            let bp = f.u32("broad_phase", i as u32)?;
+            out.broad_phase[i] = u8::try_from(bp)
+                .map_err(|_| format!("`layers[{i}].broad_phase` must be below 255"))?;
+            if f.bool("static_only", false)? {
+                out.static_only |= 1 << i;
+            }
+            f.finish()?;
+        }
     }
     if let Some(v) = args.get("collide") {
         let pairs: Option<Vec<[u32; 2]>> = v.as_array().and_then(|a| {
@@ -95,19 +164,19 @@ fn layers_arg(args: &Value, now: &PhysicsLayers) -> Result<PhysicsLayers, String
                 })
                 .collect()
         });
-        out.collide = pairs.ok_or("`collide` must list [layer, layer] pairs")?;
+        out.collides = [0; 32];
+        for p in pairs.ok_or("`collide` must list [layer, layer] pairs")? {
+            let [a, b] = in_table(p)?;
+            out.set_collides(a, b, true);
+        }
     }
     for (key, on) in [("enable", true), ("disable", false)] {
         let Some(v) = args.get(key) else { continue };
         let pair = crate::args::floats::<2>(v)
             .filter(|p| p.iter().all(|x| *x >= 0.0 && x.fract() == 0.0))
             .ok_or_else(|| format!("`{key}` must be a [layer, layer] pair"))?;
-        let pair = pair.map(|x| x as u32);
-        out.collide
-            .retain(|p| *p != pair && *p != [pair[1], pair[0]]);
-        if on {
-            out.collide.push(pair);
-        }
+        let [a, b] = in_table(pair.map(|x| x as u32))?;
+        out.set_collides(a, b, on);
     }
     Ok(out)
 }
@@ -148,13 +217,15 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::ReadOnly,
                 "Get collision layers",
                 "The object layers (broadphase layer, static only) and the pairs of layers that collide.",
-                "Bodies name their layer in `RigidBody::layer` (physics.create_body `layer`).",
+                "Bodies name their layer in `RigidBody::layer` (physics.create_body `layer`). \
+                 The same table is the `PhysicsLayerTable` component of the `luna.physics` \
+                 singleton (ecs.singleton.get), which ecs.set may write.",
                 &["layer", "collision", "filter", "broadphase"],
             )
         },
         |app, _| {
-            let p = crate::caps::physics(app)?;
-            Ok(layers_json(p.layers()))
+            crate::caps::physics(app)?;
+            Ok(layers_json(&table(&mut app.world)))
         },
     )?;
     ctx.capability(
@@ -184,10 +255,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             )
         },
         |app, args| {
-            let now = crate::caps::physics(app)?.layers().clone();
-            let layers = layers_arg(&args, &now).map_err(invalid)?;
+            crate::caps::physics(app)?;
+            let layers = layers_arg(&args, &table(&mut app.world)).map_err(invalid)?;
             set_layers(&mut app.world, layers).map_err(invalid)?;
-            Ok(layers_json(crate::caps::physics(app)?.layers()))
+            Ok(layers_json(&layers))
         },
     )?;
     ctx.capability(

@@ -12,7 +12,7 @@ use luna_ecs::{Entity, World};
 use luna_physics_module::luna_physics::body::BodyId;
 use luna_physics_module::luna_physics::math::to_vec3a;
 use luna_physics_module::{
-    MotionType, Physics, PhysicsBody, PhysicsLayers, PhysicsModule, PhysicsShapes, RigidBody,
+    MotionType, Physics, PhysicsBody, PhysicsLayerTable, PhysicsModule, PhysicsShapes, RigidBody,
     ShapeDesc, Velocity, sync_in, sync_out,
 };
 use luna_renderer::Transform;
@@ -23,7 +23,7 @@ const FRAMES: usize = 20;
 /// step does no contact work and every frame costs the same.
 fn scene(n: u32) -> App {
     let mut app = App::new();
-    let physics = Physics::with_capacity(PhysicsLayers::default(), n).unwrap();
+    let physics = Physics::with_capacity(PhysicsLayerTable::default(), n).unwrap();
     app.world.insert_resource(physics);
     app.add_module(PhysicsModule).unwrap();
     let shape = app
