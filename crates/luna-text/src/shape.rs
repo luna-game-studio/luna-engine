@@ -486,14 +486,18 @@ fn shape(
         let mut char_choice: Vec<u16> = vec![0; n];
         let mut i = 0;
         while i < n {
-            let mut end = i + 1;
-            while end < n && !analysis.char_info()[end].is_grapheme_start() {
-                end += 1;
-            }
             // Isolates take the span of the character after them.
             let c = map[i].min(data.text.len() as u32 - 1);
             let span_index = spans.iter().position(|s| s.chars.contains(&c)).unwrap() as u32;
             let span = &spans[span_index as usize];
+            // Graphemes end at span ends, so a mark after an object is shaped as text.
+            let mut end = i + 1;
+            while end < n
+                && !analysis.char_info()[end].is_grapheme_start()
+                && map[end] < span.chars.end
+            {
+                end += 1;
+            }
             let kind = match &span.kind {
                 SpanKind::Object { .. } => Kind::Object,
                 SpanKind::Text(style) => {
