@@ -216,15 +216,15 @@ What it would buy: no second copy of the pose. But the copy that remains is avia
 ### 5.4 Collision layers
 
 - Every engine has two `u32`-like masks with a symmetric AND (avian, rapier, Unity, PhysX word0/word1). Jolt has those as `ObjectLayerPairFilterMask`, plus the coarse `BroadPhaseLayer`, which picks the quad tree; a static tree that is rarely dirty and a dynamic tree rebuilt every step is a Jolt strategy (`Architecture.md:595`) and stays.
-- luna's version: keep the object layer field on `RigidBody`, and move `PhysicsLayers` from a Rust resource into POD on a singleton entity, so C and agents see it through `ecs.get`: `PhysicsLayerTable { count: u32, broad_phase: [u8; 32], collides: [u32; 32] }`, one bit row per layer. Thirty-two layers is what every mask-based engine offers. A change is seen through the change log and triggers today's rebuild (`layers.rs:15-55`). `luna-physics` itself keeps Jolt's unlimited table.
+- luna's version: keep the object layer field on `RigidBody`, and move `PhysicsLayers` from a Rust resource into POD on a singleton entity, so C and agents see it through `ecs.get`: `PhysicsLayerTable { count: u32, broad_phase: [u8; 32], collides: [u32; 32] }`, one bit row per layer. Thirty-two layers is what every mask-based engine offers. A change is seen through the change log and triggers today's rebuild (`layers.rs:15-55`). `luna-physics` itself keeps Jolt's table of up to 65,535 object layers.
 
 **Verdict:** Jolt's model, its table as POD in the World.
 
 ### 5.5 Constraints as relationships
 
 - luna-ecs has no relationships ("Out of v1" in ecs.md). avian, Unity and bevy_rapier all model joints as entities holding `Entity` fields for the two bodies (§4.1, §4.2, §4.4) and keep a side graph or a per-step map. luna's `PhysicsJoint { body1, body2 }` already does this; what is missing is the settings.
-- Settings as one POD component per joint kind (`HingeJoint`, `SliderJoint`, …: the frames, limits, springs, motor settings), so C and agents can create and read them field by field. The path joint's Hermite path, the one variable-size setting, is a blob. Runtime inputs (`enabled`, motor state and targets) are fields read through the change log. Sync-in creates, edits and removes constraints from these components, like bodies. A joint whose body entity is despawned is removed (as today).
-- An ECS relationship feature would add cascading despawn and fast reverse lookup. The module needs neither: Jolt removes a body's constraints itself before the body (`objects.rs:41-60`), and the reverse lookup lives in the side world.
+- Settings as one POD component per joint kind (`HingeJoint`, `SliderJoint`, …: the frames, limits, springs, motor settings), so C and agents can create and read them field by field. The path joint's Hermite path, the one variable-size setting, is a blob. Gear and rack-and-pinion joints name the two joint entities they couple, again as entity fields. Runtime inputs (`enabled`, motor state and targets) are fields read through the change log. Sync-in creates, edits and removes constraints from these components, like bodies. A joint whose body entity is despawned is removed (as today).
+- An ECS relationship feature would add cascading despawn and fast reverse lookup. The module needs neither: Jolt bodies do not track their constraints (§4.3), so the module already removes a body's constraints before the body (`objects.rs:40-61`), and the reverse lookup belongs in the side world.
 
 **Verdict:** entities with entity fields and POD settings; no ECS relationship feature needed.
 
@@ -239,13 +239,13 @@ What it would buy: no second copy of the pose. But the copy that remains is avia
 
 See §3 for the numbers. Both directions are fixable within the side-world design:
 
-- **In, by change log.** `track_changes` on `RigidBody`, `Transform`, `Velocity` and `PhysicsBody` (removal and despawn are logged too). Sync-in looks only at logged entities, compares them with their body as today, and applies the differences sorted by entity. Sync-out's own writes appear in the log and compare equal, so they cost one comparison each and change nothing. A reader that fell behind (`None`) does today's full pass once. The body → `RigidBody` map becomes a `Vec` indexed by body slot, and the body → entity map goes, since the entity is in `user_data`.
+- **In, by change log.** `track_changes` on `RigidBody`, `Transform`, `Velocity` and `PhysicsBody` (removal and despawn are logged too). Sync-in looks only at logged entities, compares them with their body as today, and applies the differences sorted by entity. Sync-out's own writes must not come back as work (100k awake bodies would mean 100k log entries every frame), so sync-out first reads the logs and keeps the entities that game code edited since sync-in, then writes, then moves its cursors past its own writes. The next sync-in looks at those kept entities plus whatever the logs gained since. A kept entity that sync-out overwrote compares equal and changes nothing, which is today's behaviour. A reader that fell behind (`None`) does today's full pass once. The body → `RigidBody` map becomes a `Vec` indexed by body slot, and the body → entity map goes, since the entity is in `user_data`.
 - **Out, by active list.** Walk `active_bodies()` plus the bodies that fell asleep this frame (as today), take the entity from `user_data`, and write with component ids resolved once (`get_raw_mut` by id) instead of `get_mut::<T>` with a `TypeId` hash per call.
 - Later, if profiles ask: a luna-ecs call that writes rows of a list of distinct entities in parallel (distinct entities have distinct rows, so the writes are disjoint).
 
 ### 5.8 Determinism and save/restore
 
-- Determinism stays where it is today: the step orders by body index, island and sort keys. Sync-in applies changes in entity order. Body creation runs in entity order, so `BodyId`s depend only on the order entities were created, which the game controls. Events are sorted (§5.3). On wasm32 the same code runs serially.
+- Determinism stays where it is today: the step orders by body index, island and sort keys. Sync-in applies changes in entity order. Body creation runs in query row order today, which follows the table layout; sorting new bodies by entity before creating them makes `BodyId`s depend only on the order entities were created, which the game controls. Events are sorted (§5.3). On wasm32 the same code runs serially.
 - Save/restore in two levels:
   1. *Cold*: a World snapshot (entities, components, blobs) rebuilds the physics world at the next sync-in. Warm starting and the contact cache start empty, which is what Unity Physics does every step. Deterministic, but not bit-identical to an uninterrupted run.
   2. *Exact*: the module also writes `PhysicsWorld::save_state` bytes (bodies, contacts, constraints) as a blob on the physics singleton entity. Restoring the World and then that blob continues bit for bit, because bodies are recreated with their saved ids (`create_body_with_id`, Jolt's `CreateBodyWithID` rule, §4.3).
@@ -275,7 +275,7 @@ Benefits:
 
 Costs:
 
-- **Work**: most of `luna-physics-module` (about 8.4k lines) is rewritten around components; `luna-capi` physics functions and the `physics.*` capabilities change their internals; tests move with them. `luna-physics` changes little (a module-installed contact listener needs no change; nothing else is needed).
+- **Work**: most of `luna-physics-module` (about 8.4k lines) is rewritten around components; `luna-capi` physics functions and the `physics.*` capabilities change their internals; tests move with them. `luna-physics` does not change: the module installs its contact listener through the existing trait.
 - **More components**: about a dozen joint components and the character, vehicle, soft body and ragdoll settings, each with a reflection descriptor. Large settings (six-DOF joints, vehicle engines) make large POD components.
 - **Two representations stay**: the creation settings in components and in bodies, a few hundred bytes per body.
 - **Change-log bound**: more changes per frame than the log keeps (`max(4096, 4 × live entities)`) fall back to today's full pass for that frame.
@@ -286,7 +286,7 @@ Costs:
 
 Each step is one ticket, test-first, with the module's existing tests passing after it. `sync_cost.rs` is the performance gate.
 
-1. **Change-driven sync-in.** Change logs for `RigidBody`, `Transform`, `Velocity`, `PhysicsBody`; body → `RigidBody` as a `Vec` by slot; the entity from `user_data`; no full pass unless a log overflowed. Gate: 100k sleeping bodies, sync-in under 0.5 ms; all module tests unchanged.
+1. **Change-driven sync-in.** Change logs for `RigidBody`, `Transform`, `Velocity`, `PhysicsBody`, with sync-out skipping its own writes (§5.7); new bodies created in entity order; body → `RigidBody` as a `Vec` by slot; the entity from `user_data`; no full pass unless a log overflowed. Gate: 100k sleeping bodies, sync-in under 0.5 ms; all module tests unchanged.
 2. **Active-list sync-out** with component ids resolved once. Gate: 100k awake bodies within 1.5× the "3 lookups/body" floor.
 3. **Contact and trigger channels**, opt-in flag on `RigidBody`, sorted per fixed step; tests that the records match across 1 and 8 threads and that C reads them with `events_read`.
 4. **Shape entities** with the binary shape blob; `RigidBody::shape` becomes an `entity`; `PhysicsShapes` goes; `physics.create_body` and the C API create shape entities; cache rebuilt on blob change.
@@ -296,7 +296,7 @@ Each step is one ticket, test-first, with the module's existing tests passing af
 8. **Save/restore**: the state blob on the singleton entity; `PhysicsSnapshot` shrinks to it; tests for a cold restore from a World snapshot and an exact restore from World plus state blob.
 9. **Docs**: rewrite the ECS integration section of `docs/design/physics.md` and record an ADR, "The World describes physics; the module simulates in a side world".
 
-Steps 1–3 change no public data and give most of the performance; 4 comes before 5–6, which reference shapes; 7 is independent; 8 needs 4–6.
+Steps 1 and 2 change no public data and give most of the performance; 3 adds one flag; 4 comes before 5 and 6, which reference shapes; 7 is independent; 8 needs 4 to 6.
 
 ## 9. Open questions
 
