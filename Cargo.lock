@@ -1752,6 +1752,7 @@ dependencies = [
  "luna-platform",
  "luna-renderer",
  "luna-rhi",
+ "rayon",
  "serde_json",
 ]
 

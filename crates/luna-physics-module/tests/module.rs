@@ -586,3 +586,25 @@ fn live_edits_keep_working_after_the_module_is_disabled_and_enabled() {
         assert_eq!(body.friction(), 0.7);
     });
 }
+
+#[test]
+fn a_world_built_with_room_for_two_bodies_gives_the_third_none() {
+    let mut app = App::new();
+    let physics = Physics::with_capacity(PhysicsLayers::default(), 2).unwrap();
+    app.world.insert_resource(physics);
+    app.add_module(PhysicsModule).unwrap();
+    let balls: Vec<Entity> = (0..3)
+        .map(|i| ball(&mut app, [3.0 * i as f32, 3.0, 0.0]))
+        .collect();
+    app.update();
+    let ids: Vec<u64> = balls
+        .iter()
+        .map(|&b| app.world.get::<PhysicsBody>(b).unwrap().id)
+        .collect();
+    assert!(ids[0] != 0 && ids[1] != 0, "{ids:?}");
+    assert_eq!(ids[2], 0);
+    app.disable_module("luna.physics").unwrap();
+    app.enable_module("luna.physics").unwrap();
+    let physics = app.world.resource::<Physics>().unwrap();
+    assert_eq!(physics.world.max_bodies(), 2);
+}

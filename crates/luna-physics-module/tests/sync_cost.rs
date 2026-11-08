@@ -1,0 +1,165 @@
+//! What the transform sync of `luna.physics` costs at 10k and 100k bodies: sync-in, one fixed
+//! step and sync-out, timed one by one, next to the dense column passes the same data needs.
+//!
+//! Run with `cargo test --release -p luna-physics-module --test sync_cost -- --ignored --nocapture`.
+
+use std::time::Instant;
+
+use luna_app::App;
+use luna_ecs::{Entity, World};
+use luna_physics_module::luna_physics::body::BodyId;
+use luna_physics_module::{
+    MotionType, Physics, PhysicsBody, PhysicsLayers, PhysicsModule, PhysicsShapes, RigidBody,
+    ShapeDesc, Velocity, sync_in, sync_out,
+};
+use luna_renderer::Transform;
+
+const FRAMES: usize = 20;
+
+/// `n` dynamic spheres on a grid 2 m apart, high in the air: they fall without touching, so the
+/// step does no contact work and every frame costs the same.
+fn scene(n: u32) -> App {
+    let mut app = App::new();
+    let physics = Physics::with_capacity(PhysicsLayers::default(), n).unwrap();
+    app.world.insert_resource(physics);
+    app.add_module(PhysicsModule).unwrap();
+    let shape = app
+        .world
+        .resource_mut::<PhysicsShapes>()
+        .unwrap()
+        .add_desc(ShapeDesc::Sphere { radius: 0.5 })
+        .unwrap();
+    let side = (n as f32).sqrt().ceil() as u32;
+    for i in 0..n {
+        let at = [2.0 * (i % side) as f32, 1000.0, 2.0 * (i / side) as f32];
+        app.world.spawn((
+            Transform::from_translation(at),
+            RigidBody::new(shape, MotionType::Dynamic),
+        ));
+    }
+    app
+}
+
+fn ms(f: impl FnOnce()) -> f64 {
+    let start = Instant::now();
+    f();
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v[v.len() / 2]
+}
+
+/// Reads the three columns sync-in compares, row by row.
+fn dense_read(world: &mut World) -> usize {
+    let mut seen = 0;
+    world
+        .query::<(&PhysicsBody, &Transform, &Velocity)>()
+        .for_each(world, |(pb, t, v)| {
+            seen += (pb.id != 0) as usize;
+            std::hint::black_box((t, v));
+        });
+    seen
+}
+
+/// Writes every body's pose and velocity into its row, reaching the body through the id in
+/// `PhysicsBody` (no entity lookups).
+fn dense_write(world: &mut World) {
+    let physics = world.remove_resource::<Physics>().unwrap();
+    world
+        .query::<(&PhysicsBody, &mut Transform, &mut Velocity)>()
+        .for_each(world, |(pb, t, v)| {
+            let body = physics
+                .world
+                .body(BodyId::new(pb.id as u32, (pb.id >> 32) as u32))
+                .unwrap();
+            let p = body.position();
+            t.translation = [p.x as f32, p.y as f32, p.z as f32];
+            t.rotation = body.rotation().to_array();
+            v.linear = body.linear_velocity().to_array();
+            v.angular = body.angular_velocity().to_array();
+        });
+    world.insert_resource(physics);
+}
+
+/// The entity lookups sync-out makes per body (`PhysicsBody`, then `Transform` and `Velocity`
+/// for writing), without touching the bodies.
+fn entity_lookups(world: &mut World, entities: &[Entity]) {
+    for &e in entities {
+        std::hint::black_box(world.get::<PhysicsBody>(e));
+        std::hint::black_box(world.get_mut::<Transform>(e).map(|t| t.translation));
+        std::hint::black_box(world.get_mut::<Velocity>(e).map(|v| v.linear));
+    }
+}
+
+fn measure(n: u32, asleep: bool) {
+    let mut app = scene(n);
+    let world = &mut app.world;
+    let create = ms(|| sync_in(world));
+    let physics = world.resource_mut::<Physics>().unwrap();
+    assert_eq!(physics.stats().bodies, n);
+    if asleep {
+        let ids = physics.world.active_bodies().to_vec();
+        physics.world.deactivate_bodies(&ids);
+    }
+    let mut entities = Vec::new();
+    world
+        .query::<(Entity, &PhysicsBody)>()
+        .for_each(world, |(e, _)| entities.push(e));
+    let (mut sin, mut step, mut sout, mut read, mut write, mut lookups) = Default::default();
+    for frame in 0..FRAMES + 3 {
+        let t_in = ms(|| sync_in(world));
+        let t_step = ms(|| world.resource_mut::<Physics>().unwrap().run_steps(1));
+        let t_out = ms(|| sync_out(world));
+        let mut seen = 0;
+        let t_read = ms(|| seen = dense_read(world));
+        assert_eq!(seen, n as usize);
+        // The poses are the bodies' already, so the next sync-in finds nothing to apply.
+        let t_write = ms(|| dense_write(world));
+        let t_lookups = ms(|| entity_lookups(world, &entities));
+        if frame >= 3 {
+            for (v, t) in [
+                (&mut sin, t_in),
+                (&mut step, t_step),
+                (&mut sout, t_out),
+                (&mut read, t_read),
+                (&mut write, t_write),
+                (&mut lookups, t_lookups),
+            ] {
+                (v as &mut Vec<f64>).push(t);
+            }
+        }
+    }
+    let awake = world.resource::<Physics>().unwrap().stats().active_bodies;
+    assert_eq!(awake, if asleep { 0 } else { n });
+    println!(
+        "{n:>6} {:>6} {:>2} thr | create {create:8.2} | sync-in {:7.3} | step {:7.3} | sync-out {:7.3} | dense read {:6.3} | dense write {:6.3} | 3 lookups/body {:6.3}",
+        if asleep { "asleep" } else { "awake" },
+        rayon::current_num_threads(),
+        median(sin),
+        median(step),
+        median(sout),
+        median(read),
+        median(write),
+        median(lookups),
+    );
+}
+
+#[test]
+#[ignore = "benchmark: run with --release --ignored --nocapture"]
+fn sync_cost_at_10k_and_100k_bodies() {
+    println!("median ms per frame over {FRAMES} frames (create: the first sync-in, once)");
+    for threads in [1, rayon::current_num_threads()] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            for n in [10_000, 100_000] {
+                measure(n, false);
+                measure(n, true);
+            }
+        });
+    }
+}
