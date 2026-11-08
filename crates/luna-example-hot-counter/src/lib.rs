@@ -445,7 +445,11 @@ impl HotModule for CounterModule {
         if api != COUNTER_API || !matches!(entry, VALUE_FN | ADD_FN) {
             return Err(status::NOT_FOUND);
         }
-        let u64_at = |i: usize| input.get(i..i + 8).map(|b| u64::from_ne_bytes(b.try_into().unwrap()));
+        let u64_at = |i: usize| {
+            input
+                .get(i..i + 8)
+                .map(|b| u64::from_ne_bytes(b.try_into().unwrap()))
+        };
         let entity = u64_at(0).ok_or(status::INVALID)?;
         let mut c = [0; size_of::<Value>()];
         host.get(entity, id(&COUNTER_ID), &mut c)?;

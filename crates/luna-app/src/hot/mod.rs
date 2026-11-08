@@ -719,7 +719,13 @@ impl Scope<'_, '_> {
     }
 
     /// Calls an API entry with the World of a chunk (shared) or an invoke (exclusive).
-    pub(crate) fn api_call(&mut self, api: u32, entry: u32, input: &[u8], output: &mut [u8]) -> i32 {
+    pub(crate) fn api_call(
+        &mut self,
+        api: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> i32 {
         let (apis, world) = match self {
             // SAFETY: see `Scope::Chunk::world`; a read scope's World is shared the same way.
             Scope::Chunk { apis, world, .. } | Scope::Read { apis, world } => {

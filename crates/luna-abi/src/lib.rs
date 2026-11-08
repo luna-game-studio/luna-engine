@@ -228,7 +228,13 @@ impl Host {
 
     /// Calls entry `entry` of the API table behind `api` (from [`Host::use_api`]); `input` and
     /// `output` are the entry's layouts. Inside `run_chunk` only `chunk` and `any` entries.
-    pub fn api_call(self, api: u32, entry: u32, input: &[u8], output: &mut [u8]) -> Result<(), i32> {
+    pub fn api_call(
+        self,
+        api: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<(), i32> {
         check(host!(api_call(
             self.0,
             api,

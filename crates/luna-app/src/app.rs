@@ -8,8 +8,8 @@ use crate::api::ApiBroker;
 use crate::core_module::{CORE, CoreModule};
 use crate::hot::{HotModule, Source};
 use crate::{
-    Api, ApiRef, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError, ModuleInfo,
-    ModuleManifest, ModuleState, Plugin,
+    Api, ApiRef, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError,
+    ModuleInfo, ModuleManifest, ModuleState, Plugin,
 };
 
 pub(crate) struct ModuleRecord {

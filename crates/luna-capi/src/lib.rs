@@ -8,6 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use luna_app::{App, CapError, ModuleError};
 use serde_json::{Value, json};
 
+mod api;
 mod blob;
 mod ecs;
 mod events;
@@ -19,6 +20,7 @@ mod symbol;
 mod ui;
 mod world;
 
+pub use api::*;
 pub use blob::*;
 pub use ecs::*;
 pub use events::*;

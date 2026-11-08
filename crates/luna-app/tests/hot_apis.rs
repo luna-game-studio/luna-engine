@@ -67,7 +67,10 @@ impl Module for Reader {
             };
             let shared = counter_v1::add(&api, &*w, &add);
             let added = counter_v1::add(&api, &mut *w, &add);
-            w.resource_mut::<Seen>().unwrap().0.push([value, added, shared]);
+            w.resource_mut::<Seen>()
+                .unwrap()
+                .0
+                .push([value, added, shared]);
         });
         Ok(())
     }

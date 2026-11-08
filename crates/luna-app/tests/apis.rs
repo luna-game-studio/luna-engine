@@ -108,8 +108,14 @@ fn an_exclusive_entry_called_with_a_shared_world_is_a_wrong_phase() {
     let api = app.api("game.math.v1").unwrap();
     let one = Number { value: 1 };
     assert_eq!(math::add(&api, &app.world, &one), Err(status::WRONG_PHASE));
-    assert_eq!(math::add(&api, &mut app.world, &one), Ok(Number { value: 1 }));
-    assert_eq!(math::add(&api, &mut app.world, &one), Ok(Number { value: 2 }));
+    assert_eq!(
+        math::add(&api, &mut app.world, &one),
+        Ok(Number { value: 1 })
+    );
+    assert_eq!(
+        math::add(&api, &mut app.world, &one),
+        Ok(Number { value: 2 })
+    );
     assert_eq!(
         math::double(&api, &mut app.world, &one),
         Ok(Number { value: 2 }),
