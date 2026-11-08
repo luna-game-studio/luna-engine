@@ -63,6 +63,22 @@ impl Commands {
         });
     }
 
+    /// [`World::attach`] when applied. Applying panics if the edit is refused.
+    pub fn attach(&mut self, child: Entity, parent: Entity, before: Option<Entity>) {
+        self.push(move |w| {
+            if let Err(e) = w.attach(child, parent, before) {
+                panic!("cannot apply a queued attach: {e}");
+            }
+        });
+    }
+
+    /// [`World::detach`] when applied; a dead entity is skipped.
+    pub fn detach(&mut self, e: Entity) {
+        self.push(move |w| {
+            let _ = w.detach(e);
+        });
+    }
+
     /// Sends an event when applied; buffers applied in row order keep events in row order.
     /// Applying panics if the channel rejects the event (unknown channel, wrong record size,
     /// payload beyond the channel's bound).
