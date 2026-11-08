@@ -221,23 +221,24 @@ fn texture_rect_min(world: &World, e: Entity, width: f32) -> [f32; 2] {
 
 /// The content minimum of a separator, nine-patch rect or texture rect.
 pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<MeasureFn> {
-    let (min, height_for_width): (fn(&World, Entity, f32) -> [f32; 2], bool) =
-        if world.get::<UiNinePatch>(e).is_some() {
-            (nine_patch_min, false)
-        } else if world.get::<UiSeparator>(e).is_some() {
-            (separator_min, false)
-        } else {
-            let r = world.get::<UiTextureRect>(e)?;
-            let fit_height = matches!(
-                r.expand_mode,
-                EXPAND_FIT_HEIGHT | EXPAND_FIT_HEIGHT_PROPORTIONAL
-            );
-            (texture_rect_min, fit_height)
-        };
-    Some(MeasureFn {
-        min,
-        height_for_width,
-    })
+    let f = |min, height_for_width| {
+        Some(MeasureFn {
+            min,
+            height_for_width,
+        })
+    };
+    if world.get::<UiNinePatch>(e).is_some() {
+        f(nine_patch_min, false)
+    } else if world.get::<UiSeparator>(e).is_some() {
+        f(separator_min, false)
+    } else {
+        let r = world.get::<UiTextureRect>(e)?;
+        let fit_height = matches!(
+            r.expand_mode,
+            EXPAND_FIT_HEIGHT | EXPAND_FIT_HEIGHT_PROPORTIONAL
+        );
+        f(texture_rect_min, fit_height)
+    }
 }
 
 /// Whether `e`'s minimum width follows its height (a texture rect fitting its width), so a new

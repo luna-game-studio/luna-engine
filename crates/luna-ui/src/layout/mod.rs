@@ -140,13 +140,16 @@ pub(crate) type Measures = HashMap<u32, MeasureFn>;
 /// components (a `UiLabel` measures its text).
 fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
     let kind = world.get::<UiKind>(e).map_or(0, |k| k.kind);
-    added.get(&kind).copied().or_else(|| {
-        world.get::<text::UiLabel>(e).map(|_| MeasureFn {
-            min: text::measure_label,
-            height_for_width: true,
+    added
+        .get(&kind)
+        .copied()
+        .or_else(|| {
+            world.get::<text::UiLabel>(e).map(|_| MeasureFn {
+                min: text::measure_label,
+                height_for_width: true,
+            })
         })
-    })
-    .or_else(|| widgets::visuals::measure_fn(world, e))
+        .or_else(|| widgets::visuals::measure_fn(world, e))
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
