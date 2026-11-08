@@ -91,7 +91,12 @@ pub fn init(world: &mut World) {
     }
     if settings_entity(world).is_none() {
         let locale = names(world).intern("en");
-        world.spawn((UiSettings::new(locale),));
+        let e = world.singleton(style::SETTINGS);
+        world.insert(e, (UiSettings::new(locale),));
+    }
+    if style::default_theme(world).is_none() {
+        let s = all::<UiSettings>(world)[0].1;
+        style::default_theme::build(world, s.theme_scale, s.default_font);
     }
 }
 

@@ -120,3 +120,126 @@ fn bad_item_names_are_rejected() {
         }
     }
 }
+
+// The cascade: a node's own items, then its ancestors' themes nearest first, each trying the
+// node's whole type chain, then the project theme and the default theme.
+
+fn node(w: &mut World, kind: &str, parent: luna_ecs::Entity) -> luna_ecs::Entity {
+    luna_ui::spawn(w, kind, Some(parent)).unwrap()
+}
+
+fn root(w: &mut World) -> luna_ecs::Entity {
+    luna_ui::screen_root(w).unwrap()
+}
+
+fn give_theme(w: &mut World, e: luna_ecs::Entity, items: &[(&str, &str, ThemeValue)]) {
+    let t = spawn_theme(w);
+    for (ty, name, v) in items {
+        set_item(w, t, name, ty, *v).unwrap();
+    }
+    w.get_mut::<luna_ui::UiStyle>(e).unwrap().theme = Some(t);
+}
+
+fn separation(w: &World, e: luna_ecs::Entity, ty: &str) -> i32 {
+    resolve(w, e, DATA_CONSTANT, "separation", ty).int()
+}
+
+#[test]
+fn a_nearer_theme_s_base_type_item_beats_a_farther_theme_s_exact_type_item() {
+    let mut w = world();
+    let r = root(&mut w);
+    let far = node(&mut w, "control", r);
+    let near = node(&mut w, "control", far);
+    let hbox = node(&mut w, "hbox", near);
+    give_theme(&mut w, far, &[("HBoxContainer", "separation", ThemeValue::Constant(10))]);
+    give_theme(&mut w, near, &[("BoxContainer", "separation", ThemeValue::Constant(7))]);
+    assert_eq!(separation(&w, hbox, ""), 7);
+    // Without the nearer theme, the farther one answers.
+    w.get_mut::<luna_ui::UiStyle>(near).unwrap().theme = None;
+    assert_eq!(separation(&w, hbox, ""), 10);
+}
+
+#[test]
+fn the_project_theme_s_base_type_item_beats_the_default_theme_s_exact_type_item() {
+    let mut w = world();
+    let r = root(&mut w);
+    let hbox = node(&mut w, "hbox", r);
+    assert_eq!(separation(&w, hbox, ""), 4, "the default theme's HBoxContainer");
+    let project = spawn_theme(&mut w);
+    set_item(&mut w, project, "separation", "Container", ThemeValue::Constant(9)).unwrap();
+    let s = luna_ui::settings_entity(&mut w).unwrap();
+    w.get_mut::<luna_ui::UiSettings>(s).unwrap().project_theme = Some(project);
+    assert_eq!(separation(&w, hbox, ""), 9);
+}
+
+#[test]
+fn a_node_s_own_item_wins_only_for_its_own_type() {
+    let mut w = world();
+    let r = root(&mut w);
+    let hbox = node(&mut w, "hbox", r);
+    give_theme(&mut w, r, &[("HBoxContainer", "separation", ThemeValue::Constant(10))]);
+    set_override(&mut w, hbox, "separation", ThemeValue::Constant(2)).unwrap();
+    assert_eq!(separation(&w, hbox, ""), 2);
+    assert_eq!(separation(&w, hbox, "HBoxContainer"), 2);
+    // Another type's items skip the node's own.
+    assert_eq!(separation(&w, hbox, "VBoxContainer"), 4);
+    clear_override(&mut w, hbox, DATA_CONSTANT, "separation").unwrap();
+    assert_eq!(separation(&w, hbox, ""), 10);
+}
+
+#[test]
+fn a_declared_variation_is_searched_before_its_base() {
+    let mut w = world();
+    let r = root(&mut w);
+    let hbox = node(&mut w, "hbox", r);
+    let theme = spawn_theme(&mut w);
+    set_item(&mut w, theme, "separation", "Spaced", ThemeValue::Constant(12)).unwrap();
+    w.get_mut::<luna_ui::UiStyle>(r).unwrap().theme = Some(theme);
+    let spaced = luna_ui::names(&mut w).intern("Spaced");
+    w.get_mut::<luna_ui::UiStyle>(hbox).unwrap().variation = spaced;
+    // Items of an undeclared variation are not searched.
+    assert_eq!(separation(&w, hbox, ""), 4);
+    set_type_variation(&mut w, theme, "Spaced", "HBoxContainer").unwrap();
+    assert_eq!(separation(&w, hbox, ""), 12);
+    assert_eq!(separation(&w, hbox, "Spaced"), 12);
+    // The variation's chain ends in its class's chain.
+    set_item(&mut w, theme, "x", "Container", ThemeValue::Constant(3)).unwrap();
+    assert_eq!(resolve(&w, hbox, DATA_CONSTANT, "x", "").int(), 3);
+}
+
+#[test]
+fn a_theme_s_default_font_answers_every_font_except_a_variation_s() {
+    let mut w = world();
+    let r = root(&mut w);
+    let label = node(&mut w, "label", r);
+    let font = w.spawn((UiFont::default(),));
+    let theme = spawn_theme(&mut w);
+    w.get_mut::<UiTheme>(theme).unwrap().default_font = Some(font);
+    w.get_mut::<luna_ui::UiStyle>(r).unwrap().theme = Some(theme);
+    assert_eq!(resolve(&w, label, DATA_FONT, "font", "").entity(), Some(font));
+    // A declared variation only has the fonts it sets: the lookup moves on to its base.
+    set_type_variation(&mut w, theme, "Big", "Label").unwrap();
+    let big = luna_ui::names(&mut w).intern("Big");
+    w.get_mut::<luna_ui::UiStyle>(label).unwrap().variation = big;
+    let size = |w: &World| resolve(w, label, DATA_FONT_SIZE, "font_size", "").int();
+    w.get_mut::<UiTheme>(theme).unwrap().default_font_size = 30;
+    assert_eq!(size(&w), 30, "the theme's default answers the base type Label");
+    set_item(&mut w, theme, "font_size", "Big", ThemeValue::FontSize(40)).unwrap();
+    assert_eq!(size(&w), 40);
+}
+
+#[test]
+fn a_missing_item_falls_back_to_black_zero_and_the_fallback_box() {
+    let mut w = world();
+    let r = root(&mut w);
+    let c = node(&mut w, "control", r);
+    assert_eq!(resolve(&w, c, DATA_COLOR, "nothing", "").color(), [0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(resolve(&w, c, DATA_CONSTANT, "nothing", "").int(), 0);
+    assert!(!has(&w, c, DATA_STYLEBOX, "nothing", ""));
+    let fallback = resolve(&w, c, DATA_STYLEBOX, "nothing", "").entity().unwrap();
+    let b = *w.get::<UiStyleBoxFlat>(fallback).unwrap();
+    assert_eq!(b.bg_color, [1.0, 0.365, 0.365, 1.0]);
+    assert_eq!(b.border_widths, [2; 4]);
+    assert!(!b.draw_center);
+    assert_eq!(resolve(&w, c, DATA_FONT_SIZE, "font_size", "").int(), 16);
+}

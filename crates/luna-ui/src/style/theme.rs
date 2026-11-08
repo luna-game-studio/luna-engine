@@ -342,6 +342,19 @@ pub fn set_item(
     })
 }
 
+/// Every item of `theme`, placeholders included: (type, item name, value), sorted by type
+/// and item.
+pub fn items(world: &World, theme: Entity) -> Vec<(String, String, ThemeValue)> {
+    let names = world.resource::<UiNames>();
+    let name = |id: u32| names.and_then(|n| n.name(id)).unwrap_or("").to_string();
+    let mut out: Vec<_> = read_items(blob_bytes(world, theme, ITEMS_BLOB))
+        .into_iter()
+        .map(|i| (name(i.ty), name(i.name), i.value()))
+        .collect();
+    out.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    out
+}
+
 /// The stored value of an item, placeholders included.
 pub fn item(world: &World, theme: Entity, dt: u8, name: &str, ty: &str) -> Option<ThemeValue> {
     let (ty, name) = (id(world, ty)?, id(world, name)?);

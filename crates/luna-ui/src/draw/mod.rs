@@ -9,6 +9,7 @@ mod atlas;
 mod cmd;
 mod glyphs;
 pub(crate) mod paint;
+mod svg;
 mod tess;
 
 use std::collections::{BTreeSet, HashMap};
@@ -26,6 +27,8 @@ use crate::*;
 
 /// The blob name of a texture's pixels: RGBA8, sRGB-encoded, straight alpha, rows top to bottom.
 pub const PIXELS_BLOB: &str = "luna-ui::pixels";
+/// The blob name of a texture's SVG source, rasterised at its size when it has no pixels.
+pub const SVG_BLOB: &str = "luna-ui::svg";
 
 component! {
     /// A texture resource entity; its pixels are the `pixels` blob (`width * height * 4`
@@ -89,6 +92,7 @@ pub(crate) fn register(world: &mut World) {
     world.register::<UiMaterial>();
     world.register_blob(DRAW_BLOB);
     world.register_blob(PIXELS_BLOB);
+    world.register_blob(SVG_BLOB);
 }
 
 /// A node's runs in the primitive pool and the transform entries.
@@ -507,6 +511,10 @@ fn text_nodes(world: &mut World) -> BTreeSet<Entity> {
 /// The pixels of texture entity `t`, when it is one and its blob holds them all.
 fn image(world: &World, t: Entity, pixels: BlobId) -> Option<UiImage> {
     let tex = world.get::<UiTexture>(t)?;
+    let svg = world.blob_id(SVG_BLOB).and_then(|id| world.blob(t, id));
+    if let (None, Some(svg)) = (world.blob(t, pixels), svg) {
+        return svg::rasterize(svg, tex.width, tex.height);
+    }
     let rgba = world.blob(t, pixels)?;
     if tex.width == 0 || tex.height == 0 || rgba.len() != (tex.width * tex.height * 4) as usize {
         log::warn!(
