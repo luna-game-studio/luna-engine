@@ -267,6 +267,7 @@ impl Cache {
             for t in &mut self.trees {
                 t.flags.fill(0);
             }
+            self.dirty = false;
             if rewrap.is_empty() {
                 break;
             }

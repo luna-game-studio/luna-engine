@@ -1,0 +1,199 @@
+//! The layout pass: incremental work, height for width, parts and thread-count independence.
+
+use luna_ecs::{Entity, World};
+use luna_ui::layout::{MeasureFn, set_measure};
+use luna_ui::testing::UiTestApp;
+use luna_ui::*;
+
+fn stats(ui: &UiTestApp) -> UiLayoutStats {
+    *ui.app.world.resource::<UiLayoutStats>().unwrap()
+}
+
+/// Two sibling vboxes of `n` controls each under the screen.
+fn two_panels(n: usize) -> (UiTestApp, [Entity; 2], Vec<Entity>) {
+    let mut ui = UiTestApp::new();
+    let panels = [(); 2].map(|_| ui.spawn("vbox", ui.root));
+    let leaves = (0..n).map(|_| ui.spawn("control", panels[0])).collect();
+    for _ in 0..n {
+        ui.spawn("control", panels[1]);
+    }
+    ui.step();
+    (ui, panels, leaves)
+}
+
+#[test]
+fn an_unchanged_frame_measures_and_arranges_no_node() {
+    let (mut ui, _, _) = two_panels(50);
+    assert!(stats(&ui).arranged > 100);
+    ui.step();
+    let s = stats(&ui);
+    assert_eq!((s.nodes, s.measured, s.arranged, s.rounds), (103, 0, 0, 0));
+}
+
+#[test]
+fn a_leaf_change_relays_out_its_ancestors_and_siblings_only() {
+    let (mut ui, [a, b], leaves) = two_panels(50);
+    let b_rect = ui.get::<UiRect>(b);
+    ui.place(leaves[10]).min_size = [0.0, 5.0];
+    ui.step();
+    let s = stats(&ui);
+    // The leaf, its panel and the root are measured; the panel re-sorts its 50 children.
+    assert_eq!(s.measured, 3);
+    assert!(s.arranged <= 53, "{s:?}");
+    assert_eq!(ui.position(leaves[11]), [0.0, 4.0 * 10.0 + 5.0 + 4.0]);
+    assert_eq!(ui.get::<UiMeasure>(a).min, [0.0, 5.0 + 49.0 * 4.0]);
+    assert_eq!(ui.get::<UiRect>(b), b_rect);
+}
+
+fn wrapping(_: &World, _: Entity, width: f32) -> [f32; 2] {
+    // A paragraph of area 1000 at its width.
+    [0.0, (1000.0 / width.max(1.0)).ceil()]
+}
+
+#[test]
+fn a_height_that_follows_the_width_settles_within_the_frame() {
+    let mut ui = UiTestApp::new();
+    set_measure(
+        ui.world(),
+        "wrapping",
+        MeasureFn {
+            min: wrapping,
+            height_for_width: true,
+        },
+    );
+    let b = ui.spawn("vbox", ui.root);
+    set_size(ui.world(), b, [100.0, 50.0], false).unwrap();
+    let c = ui.spawn("control", b);
+    let kind = names(ui.world()).intern("wrapping");
+    ui.get_mut::<UiKind>(c).kind = kind;
+    ui.step();
+    assert_eq!(ui.size(c), [100.0, 10.0]);
+    assert_eq!(ui.size(b), [100.0, 50.0]);
+    assert_eq!(stats(&ui).rounds, 2);
+    assert_eq!(stats(&ui).rounds_overflow, 0);
+}
+
+fn greedy(_: &World, _: Entity, width: f32) -> [f32; 2] {
+    // Wants one pixel more than it has, up to 6.
+    [(width + 1.0).min(6.0), 0.0]
+}
+
+#[test]
+fn height_for_width_work_beyond_four_rounds_finishes_next_frame() {
+    let mut ui = UiTestApp::new();
+    set_measure(
+        ui.world(),
+        "greedy",
+        MeasureFn {
+            min: greedy,
+            height_for_width: true,
+        },
+    );
+    let b = ui.spawn("hbox", ui.root);
+    let c = ui.spawn("control", b);
+    set_size(ui.world(), b, [100.0, 100.0], false).unwrap();
+    ui.step();
+    let kind = names(ui.world()).intern("greedy");
+    ui.get_mut::<UiKind>(c).kind = kind;
+    ui.step();
+    assert_eq!(ui.size(c)[0], 4.0);
+    assert_eq!((stats(&ui).rounds, stats(&ui).rounds_overflow), (4, 1));
+    ui.step();
+    assert_eq!(ui.size(c)[0], 6.0);
+    assert_eq!((stats(&ui).rounds, stats(&ui).rounds_overflow), (3, 1));
+}
+
+#[test]
+fn parts_top_level_and_hidden_children_are_not_arranged() {
+    let mut ui = UiTestApp::new();
+    let b = ui.spawn("hbox", ui.root);
+    set_size(ui.world(), b, [100.0, 100.0], false).unwrap();
+    let child = ui.spawn("control", b);
+    ui.place(child).min_size = [20.0, 20.0];
+    let part = ui.spawn("control", b);
+    ui.get_mut::<UiNode>(part).flags |= NODE_PART;
+    ui.world().insert(part, (UiPart { owner: Some(b), part: 0 },));
+    ui.place(part).offsets = [5.0, 5.0, 35.0, 35.0];
+    ui.place(part).min_size = [50.0, 0.0];
+    let top = ui.spawn("control", b);
+    ui.get_mut::<UiNode>(top).flags |= NODE_TOP_LEVEL;
+    ui.place(top).anchors = [1.0, 1.0, 1.0, 1.0];
+    let hidden = ui.spawn("control", b);
+    ui.place(hidden).min_size = [30.0, 0.0];
+    ui.get_mut::<UiCanvas>(hidden).visible = false;
+    ui.step();
+    assert_eq!(ui.get::<UiMeasure>(b).min, [20.0, 20.0]);
+    assert_eq!(ui.get::<UiRect>(child).position, [0.0, 0.0]);
+    let part_rect = ui.get::<UiRect>(part);
+    assert_eq!((part_rect.position, part_rect.size), ([5.0, 5.0], [50.0, 30.0]));
+    assert_eq!(ui.position(top), [1920.0, 1080.0]);
+
+    ui.get_mut::<UiCanvas>(hidden).visible = true;
+    ui.step();
+    assert_eq!(ui.get::<UiMeasure>(b).min, [54.0, 20.0]);
+    assert_eq!(ui.position(hidden), [24.0, 0.0]);
+}
+
+#[test]
+fn a_container_passes_its_maximum_to_its_children() {
+    let mut ui = UiTestApp::new();
+    let b = ui.spawn("vbox", ui.root);
+    let c = ui.spawn("control", b);
+    set_size(ui.world(), b, [100.0, 100.0], false).unwrap();
+    ui.place(b).max_size = [50.0, -1.0];
+    ui.step();
+    assert_eq!(ui.size(b), [50.0, 100.0]);
+    assert_eq!(ui.get::<UiMeasure>(c).max, [50.0, -1.0]);
+    assert_eq!(ui.size(c), [50.0, 0.0]);
+}
+
+/// A tree wide enough to lay out levels in parallel: 100 hboxes of 10 children with varied
+/// minimums, ratios and flags under a vbox.
+fn wide(ui: &mut UiTestApp) {
+    let v = ui.spawn("vbox", ui.root);
+    ui.place(v).anchors = [0.0, 0.0, 1.0, 1.0];
+    for i in 0..100 {
+        let h = ui.spawn("hbox", v);
+        ui.get_mut::<UiBox>(h).alignment = (i % 3) as u8;
+        for j in 0..10 {
+            let c = ui.spawn("control", h);
+            let p = ui.place(c);
+            p.min_size = [((i * 7 + j * 3) % 23) as f32 + 0.5, (j % 5) as f32];
+            p.stretch_ratio = 1.0 + (j % 4) as f32 * 0.7;
+            p.size_flags = [
+                if (i + j) % 3 == 0 { SIZE_FILL } else { SIZE_FILL | SIZE_EXPAND },
+                [SIZE_FILL, SIZE_SHRINK_CENTER, SIZE_SHRINK_END][j % 3],
+            ];
+        }
+    }
+}
+
+/// Every node's outputs and the event log after two frames (the second resizes the screen),
+/// laid out on `threads` threads.
+fn run(threads: usize) -> (Vec<(UiRect, UiGlobal, UiMeasure)>, Vec<(u64, u32, u64, [f64; 4])>) {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+    let mut ui = UiTestApp::new();
+    wide(&mut ui);
+    pool.install(|| ui.step());
+    set_screen_size(ui.world(), [1001.0, 777.0], 1.0);
+    pool.install(|| ui.step());
+    let order = PreOrder::build(&ui.app.world, ui.root);
+    let outputs = order
+        .entities
+        .iter()
+        .map(|&e| (ui.get(e), ui.get(e), ui.get(e)))
+        .collect();
+    let log = ui
+        .events()
+        .iter()
+        .map(|(ev, _)| (ev.seq, ev.kind, ev.source.unwrap().to_bits(), ev.f))
+        .collect();
+    (outputs, log)
+}
+
+#[test]
+fn rects_and_events_are_the_same_on_one_and_eight_threads() {
+    let one = run(1);
+    assert!(one.1.len() > 1000);
+    assert_eq!(one, run(8));
+}
