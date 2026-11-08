@@ -4,10 +4,11 @@ use std::path::Path;
 use luna_ecs::{ChannelId, Schedule, SystemId, World};
 use serde_json::Value;
 
+use crate::api::ApiBroker;
 use crate::core_module::{CORE, CoreModule};
 use crate::hot::{HotModule, Source};
 use crate::{
-    Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError, ModuleInfo,
+    Api, ApiRef, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError, ModuleInfo,
     ModuleManifest, ModuleState, Plugin,
 };
 
@@ -25,6 +26,27 @@ pub(crate) struct ModuleRecord {
     pub(crate) systems: Vec<(SystemId, String)>,
 }
 
+impl ModuleRecord {
+    /// Records the APIs a load provided and used that the manifest does not list (hot modules
+    /// declare them while loading); the providers of used APIs become dependencies.
+    fn absorb(&mut self, provided: Vec<ApiRef>, used: Vec<(ApiRef, String)>) {
+        let m = &mut self.manifest;
+        for api in provided {
+            if !m.provides.apis.iter().any(|a| a.name == api.name) {
+                m.provides.apis.push(api);
+            }
+        }
+        for (api, provider) in used {
+            if !m.uses.apis.iter().any(|a| a.name == api.name) {
+                m.uses.apis.push(api);
+            }
+            if !self.deps.contains(&provider) {
+                self.deps.push(provider);
+            }
+        }
+    }
+}
+
 /// A running game: the World, its Schedule, the modules and the capability catalog. Systems
 /// run only as part of a module: the schedule is reached through [`ModuleContext`].
 pub struct App {
@@ -33,6 +55,7 @@ pub struct App {
     /// In dependency order: every module comes after the modules it depends on.
     pub(crate) modules: Vec<ModuleRecord>,
     capabilities: CapabilityRegistry,
+    apis: ApiBroker,
 }
 
 impl Default for App {
@@ -83,6 +106,7 @@ impl App {
             schedule: Schedule::new(),
             modules: Vec::new(),
             capabilities: CapabilityRegistry::default(),
+            apis: ApiBroker::default(),
         };
         app.add_module(CoreModule)
             .expect("the core module always loads");
@@ -341,9 +365,15 @@ impl App {
             module: &rec.manifest.name,
             rank: i as u32,
             systems: Vec::new(),
+            apis: &mut self.apis,
+            uses: &rec.manifest.uses.apis,
+            provided: Vec::new(),
+            used: Vec::new(),
         };
         let loaded = rec.module.load(&mut ctx);
+        let (provided, used) = (ctx.provided, ctx.used);
         rec.systems = ctx.systems;
+        rec.absorb(provided, used);
         let new = registered_since(&self.world, before);
         rec.owned.components.extend(new.components);
         rec.owned.channels.extend(new.channels);
@@ -389,9 +419,15 @@ impl App {
             module: &rec.manifest.name,
             rank: i as u32,
             systems: Vec::new(),
+            apis: &mut self.apis,
+            uses: &rec.manifest.uses.apis,
+            provided: Vec::new(),
+            used: Vec::new(),
         };
         let r = f(&mut ctx);
+        let (provided, used) = (ctx.provided, ctx.used);
         rec.systems.extend(ctx.systems);
+        rec.absorb(provided, used);
         Ok(r)
     }
 
@@ -409,6 +445,7 @@ impl App {
             self.schedule.remove_system(id);
         }
         self.capabilities.remove_module(&rec.manifest.name);
+        self.apis.remove_module(&rec.manifest.name);
     }
 
     /// Unloads the module (removes its systems and capabilities, then runs its `unload`); its
@@ -508,6 +545,11 @@ impl App {
                 .map(|d| d.id.clone())
                 .collect(),
         }
+    }
+
+    /// The enabled provider of API table `name`, for calls from outside any module (C).
+    pub fn api(&self, name: &str) -> Option<Api> {
+        self.apis.get(name, 0)
     }
 
     pub fn capabilities(&self) -> &CapabilityRegistry {

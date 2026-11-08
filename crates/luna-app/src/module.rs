@@ -6,7 +6,8 @@ use luna_ecs::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{App, CapError, CapabilityDesc, CapabilityRegistry};
+use crate::api::{ApiBroker, ApiCall, ApiDesc};
+use crate::{Api, App, CapError, CapabilityDesc, CapabilityRegistry};
 
 /// How a module's code is loaded. The host fills it in; static modules are `Static`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -232,6 +233,12 @@ pub struct ModuleContext<'a> {
     /// The module's load order; ties in the system order go to the lower rank.
     pub(crate) rank: u32,
     pub(crate) systems: Vec<(SystemId, String)>,
+    pub(crate) apis: &'a mut ApiBroker,
+    /// The APIs the manifest uses.
+    pub(crate) uses: &'a [ApiRef],
+    /// APIs this load provided, and the APIs it got handles to with their providers.
+    pub(crate) provided: Vec<ApiRef>,
+    pub(crate) used: Vec<(ApiRef, String)>,
 }
 
 impl ModuleContext<'_> {
@@ -287,6 +294,59 @@ impl ModuleContext<'_> {
     ) -> Result<(), ModuleError> {
         self.caps.insert(self.module, desc, Arc::new(handler))
     }
+
+    /// Provides the API table described by `description` (JSON: `{api: {name, minor},
+    /// functions: [{name, since, thread, input, output}]}`); `imp` serves every entry. Fails if
+    /// another enabled module provides the name.
+    pub fn provide_api(
+        &mut self,
+        description: &str,
+        imp: impl Fn(&mut ApiCall) -> i32 + Send + Sync + 'static,
+    ) -> Result<(), ModuleError> {
+        let desc = ApiDesc::parse(description).map_err(ModuleError::Failed)?;
+        self.provide(desc, Box::new(imp))
+    }
+
+    pub(crate) fn provide(
+        &mut self,
+        desc: ApiDesc,
+        imp: Box<crate::api::ApiFn>,
+    ) -> Result<(), ModuleError> {
+        let api = ApiRef {
+            name: desc.name.clone(),
+            minor: desc.minor,
+        };
+        self.apis.insert(self.module, desc, imp)?;
+        self.provided.push(api);
+        Ok(())
+    }
+
+    /// A handle to an API table the manifest uses, served by its enabled provider.
+    pub fn api(&mut self, name: &str) -> Result<Api, ModuleError> {
+        let Some(minor) = self.uses.iter().find(|a| a.name == name).map(|a| a.minor) else {
+            return Err(ModuleError::Failed(format!(
+                "module `{}` does not list API `{name}` in its manifest's uses",
+                self.module
+            )));
+        };
+        self.use_api(name, minor)
+    }
+
+    /// A handle to API `name` at `minor` or later; its provider becomes a dependency.
+    pub(crate) fn use_api(&mut self, name: &str, minor: u32) -> Result<Api, ModuleError> {
+        let missing = || ModuleError::MissingApi {
+            module: self.module.to_string(),
+            api: name.to_string(),
+            minor,
+        };
+        let api = self.apis.get(name, minor).ok_or_else(missing)?;
+        let r = ApiRef {
+            name: name.to_string(),
+            minor,
+        };
+        self.used.push((r, api.0.module.clone()));
+        Ok(api)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -319,6 +379,11 @@ pub enum ModuleError {
     },
     DuplicateCapability {
         id: String,
+        owner: String,
+    },
+    /// Another enabled module already provides the API table.
+    DuplicateApi {
+        api: String,
         owner: String,
     },
     /// The module is part of the core and cannot be disabled.
@@ -371,6 +436,9 @@ impl std::fmt::Display for ModuleError {
             ),
             ModuleError::DuplicateCapability { id, owner } => {
                 write!(f, "capability `{id}` is already registered by `{owner}`")
+            }
+            ModuleError::DuplicateApi { api, owner } => {
+                write!(f, "API `{api}` is already provided by `{owner}`")
             }
             ModuleError::Core(m) => {
                 write!(f, "module `{m}` is part of the core and cannot be disabled")
