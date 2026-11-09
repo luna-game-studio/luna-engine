@@ -12,8 +12,8 @@ use crate::widgets::menu::UiMenuItem;
 use crate::widgets::range::UiRange;
 use crate::widgets::tabs::UiTab;
 use crate::widgets::{
-    button, foldable, graph_node, item_list, line_edit, menu, range, scroll, spin_box, split, tabs,
-    text_edit,
+    button, code_edit_assist, foldable, graph_node, item_list, line_edit, menu, range, scroll,
+    spin_box, split, tabs, text_edit,
 };
 use crate::*;
 
@@ -33,12 +33,15 @@ pub(crate) fn route(world: &mut World, r: &InputEvent, payload: &[u8]) -> bool {
     };
     let action = world.symbol_name(Symbol(r.code)).unwrap_or("").to_owned();
     let value = String::from_utf8_lossy(payload).into_owned();
-    // A tree row's action comes from its tree, about the row.
+    // A tree row's or completion option's action comes from its tree or code edit, about it.
     let tree = widgets::tree::item_tree(world, e).filter(|_| world.get::<UiNode>(e).is_none());
-    match tree {
-        Some(_) => widgets::tree_a11y::act(world, e, &action, cause),
-        None => act(world, e, &action, &value, [r.x, r.y], cause),
+    let popup = code_edit_assist::option_owner(world, e);
+    match (tree, popup) {
+        (Some(_), _) => widgets::tree_a11y::act(world, e, &action, cause),
+        (_, Some(ce)) => code_edit_assist::act(world, ce, e, &action, cause),
+        _ => act(world, e, &action, &value, [r.x, r.y], cause),
     }
+    let tree = tree.or(popup);
     let mut ev = event(world, "action", cause, tree.unwrap_or(e));
     ev.item = tree.map(|_| e);
     ev.i[0] = r.code as i64;
@@ -46,10 +49,14 @@ pub(crate) fn route(world: &mut World, r: &InputEvent, payload: &[u8]) -> bool {
     true
 }
 
-/// The tree row with accessibility node id `id`.
+/// The tree row or completion option with accessibility node id `id`.
 fn row_of(world: &World, id: u64) -> Option<Entity> {
     let e = entity_of(luna_platform::accesskit::NodeId(id))?;
-    (world.contains(e) && widgets::tree::item_tree(world, e).is_some()).then_some(e)
+    let item = |e| {
+        widgets::tree::item_tree(world, e).is_some()
+            || code_edit_assist::option_owner(world, e).is_some()
+    };
+    (world.contains(e) && item(e)).then_some(e)
 }
 
 fn act(world: &mut World, e: Entity, action: &str, value: &str, xy: [f32; 2], cause: u32) {

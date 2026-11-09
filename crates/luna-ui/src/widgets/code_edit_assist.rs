@@ -22,10 +22,15 @@
 //!
 //! Guidelines: the `luna-ui::line_length_guidelines` blob (little-endian `u32` columns) draws a
 //! vertical line at each column, the first in `line_length_guideline_color`.
+//!
+//! Screen readers: the open popup's options are [`UiCompletionOption`] entities under the
+//! popup part, read as a list box the code edit controls with the selected option as its
+//! active descendant; the code hint is the code edit's description.
 
 use std::hash::{Hash, Hasher};
 
-use luna_ecs::{Entity, Symbol, World};
+use luna_ecs::{Entity, Symbol, World, component};
+use luna_platform::accesskit::{Action, Node, Role};
 use luna_platform::{InputEvent as Device, KeyInput};
 use luna_platform_module::{
     INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_WHEEL, InputEvent,
@@ -67,6 +72,15 @@ pub const GUIDELINES_BLOB: &str = "luna-ui::line_length_guidelines";
 /// The part of a code edit drawing its completion popup and code hint over the text.
 pub const COMPLETION_PART: &str = "completion";
 
+component! {
+    /// An option of an open completion popup for a screen reader, written by `luna.ui`: a
+    /// plain entity (no UI node) under the code edit's popup part, its text the `luna-ui::text`
+    /// blob, `index` its place among the options shown, `selected` whether it is the selected
+    /// one.
+    #[derive(Default)]
+    pub struct UiCompletionOption { pub index: u32, pub selected: bool }
+}
+
 /// Seconds the pointer rests on a symbol before `symbol_hovered` (Godot's tooltip timer).
 const HOVER_DELAY: f64 = 0.5;
 /// Seconds within which a second press on the popup is a double click.
@@ -100,6 +114,7 @@ pub(crate) struct Assist {
 }
 
 pub(crate) fn register(world: &mut World) {
+    world.register::<UiCompletionOption>();
     for name in [
         COMPLETION_OPTIONS_BLOB,
         COMPLETION_SHOWN_BLOB,
@@ -213,18 +228,18 @@ fn prefixes(world: &World, e: Entity) -> Vec<char> {
 
 /// Writes code edit `e`'s completion outputs: the selected option and the options shown.
 fn publish(world: &mut World, e: Entity) {
-    let Some((selected, shown)) = read(world, e, |a| {
+    let Some((selected, shown, names)) = read(world, e, |a| {
         let c = &a.completion;
         let sel = c.selected_index().map_or(-1, |i| i as i32);
-        let shown = if c.active {
-            serialize(&c.options, &a.looks)
-        } else {
-            String::new()
-        };
-        (sel, shown)
+        if !c.active {
+            return (sel, String::new(), Vec::new());
+        }
+        let names = c.options.iter().map(|o| o.display.clone()).collect();
+        (sel, serialize(&c.options, &a.looks), names)
     }) else {
         return;
     };
+    reader_options(world, e, &names, selected);
     if let Some(ce) = code(world, e).filter(|c| c.completion_selected != selected) {
         world.insert(
             e,
@@ -235,6 +250,122 @@ fn publish(world: &mut World, e: Entity) {
         );
     }
     put_blob(world, e, COMPLETION_SHOWN_BLOB, shown.as_bytes());
+}
+
+/// Keeps one [`UiCompletionOption`] entity per option `names` shows under code edit `e`'s
+/// popup part, writing only what changed.
+fn reader_options(world: &mut World, e: Entity, names: &[String], selected: i32) {
+    let Some(p) = view::part(world, e, COMPLETION_PART) else {
+        return;
+    };
+    let mut have = options_of(world, p);
+    // A new count changes every option's place in the set (and the part's children).
+    let resized = have.len() != names.len();
+    for gone in have.split_off(names.len().min(have.len())) {
+        world.despawn(gone);
+    }
+    for (i, name) in names.iter().enumerate() {
+        let o = match have.get(i) {
+            Some(&o) => o,
+            None => {
+                let o = world.spawn((UiCompletionOption::default(),));
+                world
+                    .attach(o, p, None)
+                    .expect("the popup part holds options");
+                o
+            }
+        };
+        let want = UiCompletionOption {
+            index: i as u32,
+            selected: i as i32 == selected,
+        };
+        if resized || world.get::<UiCompletionOption>(o) != Some(&want) {
+            world.insert(o, (want,));
+        }
+        put_blob(world, o, crate::text::TEXT_BLOB, name.as_bytes());
+    }
+}
+
+/// The option entities under popup part `p`, in order.
+fn options_of(world: &World, p: Entity) -> Vec<Entity> {
+    let kids = world.children(p);
+    kids.filter(|&c| world.get::<UiCompletionOption>(c).is_some())
+        .collect()
+}
+
+/// A code edit for a reader, after its text area: while completion is open its popup part is
+/// a child it controls and the selected option its active descendant; the code hint, without
+/// its parameter marks, is its description.
+pub(crate) fn describe_editor(world: &World, e: Entity, n: &mut Node) -> bool {
+    if let Some(p) = view::part(world, e, COMPLETION_PART) {
+        let options = options_of(world, p);
+        if !options.is_empty() {
+            n.push_child(a11y::node_id(p));
+            n.push_controlled(a11y::node_id(p));
+            let sel = options.iter().find(|&&o| {
+                world
+                    .get::<UiCompletionOption>(o)
+                    .is_some_and(|o| o.selected)
+            });
+            if let Some(&o) = sel {
+                n.set_active_descendant(a11y::node_id(o));
+            }
+        }
+    }
+    let hint = text_blob(world, e, CODE_HINT_BLOB).replace('\u{ffff}', "");
+    if !hint.is_empty() {
+        n.set_description(hint);
+    }
+    true
+}
+
+/// A code edit's popup part for a reader: a list box of its options.
+pub(crate) fn describe_popup(world: &World, e: Entity, n: &mut Node) -> bool {
+    if !is_popup(world, e) {
+        return false;
+    }
+    n.set_role(Role::ListBox);
+    n.set_children(
+        (options_of(world, e).into_iter())
+            .map(a11y::node_id)
+            .collect::<Vec<_>>(),
+    );
+    true
+}
+
+/// A completion option for a reader: its text, place and selection; click accepts it, focus
+/// selects it. Options have no bounds of their own.
+pub(crate) fn describe_option(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(o) = world.get::<UiCompletionOption>(e) else {
+        return false;
+    };
+    n.set_role(Role::ListBoxOption);
+    n.clear_bounds();
+    n.set_label(text_blob(world, e, crate::text::TEXT_BLOB));
+    n.set_selected(o.selected);
+    n.set_position_in_set(o.index as usize + 1);
+    let count = world.parent(e).map_or(0, |p| options_of(world, p).len());
+    n.set_size_of_set(count);
+    n.add_action(Action::Click);
+    n.add_action(Action::Focus);
+    true
+}
+
+/// The code edit whose completion option `e` is.
+pub(crate) fn option_owner(world: &World, e: Entity) -> Option<Entity> {
+    world.get::<UiCompletionOption>(e)?;
+    owner(world, world.parent(e)?)
+}
+
+/// A reader's `action` on completion option `o` of code edit `e`: `focus` selects it,
+/// `click` selects and accepts it.
+pub(crate) fn act(world: &mut World, e: Entity, o: Entity, action: &str, cause: u32) {
+    let Some(i) = world.get::<UiCompletionOption>(o).map(|o| o.index as usize) else {
+        return;
+    };
+    if matches!(action, "focus" | "click") && select(world, e, i) && action == "click" {
+        confirm(world, e, false, cause);
+    }
 }
 
 /// Godot's `request_code_completion`: emits `code_completion_requested` when code edit `e`

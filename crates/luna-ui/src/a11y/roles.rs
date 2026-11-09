@@ -22,8 +22,8 @@ use crate::widgets::tab_container::UiTabContainer;
 use crate::widgets::tabs::{UiTab, UiTabBar};
 use crate::widgets::visuals::{UiColorRect, UiNinePatch, UiPanel, UiTextureRect};
 use crate::widgets::{
-    code_edit, color, dialog, file_dialog, item_list, line_edit, rich_text, spin_box, split,
-    subviewport, text_edit, tree_a11y, video,
+    code_edit, code_edit_assist, color, dialog, file_dialog, item_list, line_edit, rich_text,
+    spin_box, split, subviewport, text_edit, tree_a11y, video,
 };
 use crate::*;
 
@@ -102,7 +102,19 @@ pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     (&[UiPart::NAME, line_edit::UiTextEdit::NAME], text_run),
     (
         &[code_edit::UiCodeEdit::NAME, text_edit::UiTextArea::NAME],
-        |w, e, n| has::<code_edit::UiCodeEdit>(w, e) && text_area(w, e, n),
+        |w, e, n| {
+            has::<code_edit::UiCodeEdit>(w, e)
+                && text_area(w, e, n)
+                && code_edit_assist::describe_editor(w, e, n)
+        },
+    ),
+    (
+        &[UiPart::NAME, code_edit_assist::UiCompletionOption::NAME],
+        code_edit_assist::describe_popup,
+    ),
+    (
+        &[code_edit_assist::UiCompletionOption::NAME],
+        code_edit_assist::describe_option,
     ),
     (
         &[text_edit::UiTextArea::NAME, line_edit::UiTextEdit::NAME],
@@ -180,6 +192,7 @@ pub(crate) const BLOBS: &[&str] = &[
     CELLS_BLOB,
     CELL_TEXT_BLOB,
     text_edit::CARETS_BLOB,
+    code_edit_assist::CODE_HINT_BLOB,
 ];
 
 /// The nodes whose description reads `e`'s state beyond its parent and children: a colour
