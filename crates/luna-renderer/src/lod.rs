@@ -70,7 +70,11 @@ pub fn camera_ray(
 ) -> Option<([f32; 3], [f32; 3])> {
     let mut main = None;
     world
-        .query::<(luna_ecs::Entity, &luna_scene::GlobalTransform, &crate::Camera)>()
+        .query::<(
+            luna_ecs::Entity,
+            &luna_scene::GlobalTransform,
+            &crate::Camera,
+        )>()
         .for_each(world, |(e, t, c)| {
             if main.is_none() && c.active != 0 {
                 main = Some((e, *t, *c));

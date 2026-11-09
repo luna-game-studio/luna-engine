@@ -34,3 +34,4 @@ luna-rhi = { path = "../luna-rhi" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 png = "0.18"
+luna-vgeo = { path = "../luna-vgeo", features = ["builder"] }

@@ -25,10 +25,10 @@ use crate::shaders::{self, Shader, Variant};
 use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
 use crate::strands::{RenderStrands, StrandFrame, StrandGpu};
 use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
-use crate::ui::{UiFrame, UiGpu, UiUploadStats, draw_lists};
+use crate::ui::{SlotTexture, UiFrame, UiGpu, UiUploadStats, draw_lists};
 use crate::{
-    Camera, DirectionalLight, MESH_BLOB, Material, Mesh, MeshInstance, PIXELS_BLOB, PointLight,
-    RENDERER, RenderSettings, RendererConfig, SLOTS_BLOB, Texture,
+    Camera, DirectionalLight, GpuTexture, MESH_BLOB, Material, Mesh, MeshInstance, PIXELS_BLOB,
+    PointLight, RENDERER, RenderSettings, RendererConfig, SLOTS_BLOB, Texture,
 };
 use luna_scene::{GlobalTransform, InheritedVisibility, render_pose};
 
@@ -619,6 +619,41 @@ impl Hzb {
 struct MaterialArray {
     texture: TextureHandle,
     view: TextureViewHandle,
+    desc: TextureDesc,
+}
+
+/// Fills a layer of the portable material array from a render target, mip by mip: its group 0
+/// layout, pipeline and the (linear, clamped) sampler it reads the target with.
+type LayerCopy = (BindGroupLayoutHandle, ComputePipelineHandle, SamplerHandle);
+
+/// Every texel of the storage image bound at 2 sampled at its centre from the image at 0.
+// shortcut: smaller mips sample the target bilinearly instead of averaging it; average them
+// if distant panels shimmer.
+const LAYER_COPY: &str = r#"
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var src_sampler: sampler;
+@group(0) @binding(2) var dst: texture_storage_2d<rgba8unorm, write>;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    let size = textureDimensions(dst);
+    if id.x >= size.x || id.y >= size.y {
+        return;
+    }
+    let uv = (vec2f(id.xy) + 0.5) / vec2f(size);
+    textureStore(dst, id.xy, textureSampleLevel(src, src_sampler, uv, 0.0));
+}
+"#;
+
+/// A render target's copy on the bindless path: source texture, copy, its view and description.
+type TargetCopy = (TextureHandle, TextureHandle, TextureViewHandle, TextureDesc);
+
+/// Whether `e` is a `GpuTexture` UI roots draw into that materials may sample.
+fn render_target(world: &World, e: Entity) -> bool {
+    world.get::<GpuTexture>(e).is_some_and(|t| {
+        let usage = GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED;
+        t.usage & usage == usage && matches!(t.format, GpuTexture::RGBA8 | GpuTexture::RGBA16F)
+    })
 }
 
 struct Surface {
@@ -778,6 +813,14 @@ pub(crate) struct Gpu {
     last_ui: Option<UiFrame>,
     /// Render-slot GPU data and pass shaders.
     slots: Slots,
+    /// Bindless: by material texture index, the render-slot texture copied each frame into an
+    /// owned texture of its size and format (a render target bound in the global arrays could
+    /// not be drawn into), with that copy's view and description.
+    target_copies: HashMap<u32, TargetCopy>,
+    /// Material texture indices held by render targets this frame, with their textures.
+    target_slots: Vec<(u32, SlotTexture)>,
+    /// Portable: made when a material first samples a render target.
+    layer_copy: Option<LayerCopy>,
     /// The slot passes the last frame recorded.
     last_slots: SlotFrame,
     /// Made on the first frame.
@@ -883,6 +926,9 @@ impl Gpu {
             ui: None,
             last_ui: None,
             slots,
+            target_copies: HashMap::new(),
+            target_slots: vec![],
+            layer_copy: None,
             last_slots: SlotFrame::default(),
             scene: None,
         })
@@ -1106,13 +1152,22 @@ impl Gpu {
             world.register::<Texture>(),
             world.register_blob(PIXELS_BLOB),
         );
+        let target = world.register::<GpuTexture>();
         let logged = self.texture_logs.changed(world, |w| {
-            vec![w.track_changes(texture), w.track_blob_changes(blob)]
+            let targets = w.track_changes(target);
+            vec![
+                w.track_changes(texture),
+                w.track_blob_changes(blob),
+                targets,
+            ]
         });
         let changed = logged.unwrap_or_else(|| {
             let mut all: Vec<Entity> = self.texture_slots.entities().collect();
             world
                 .query::<(Entity, &Texture)>()
+                .for_each(world, |(e, _)| all.push(e));
+            world
+                .query::<(Entity, &GpuTexture)>()
                 .for_each(world, |(e, _)| all.push(e));
             all.sort_unstable();
             all.dedup();
@@ -1121,6 +1176,14 @@ impl Gpu {
         let mut any = !self.bindless() && self.material_array.is_none();
         for e in changed {
             let slot = self.texture_slots.get(e);
+            if render_target(world, e) {
+                // Drawn on the GPU: bound or copied into its layer every frame.
+                if slot.is_none() {
+                    self.texture_slots.insert(e);
+                    any = true;
+                }
+                continue;
+            }
             let Some((width, height, rgba)) = texels(world, e, blob) else {
                 if slot.is_some() {
                     self.texture_slots.remove(e);
@@ -1169,6 +1232,96 @@ impl Gpu {
         Ok(any)
     }
 
+    /// Finds the material texture indices render targets hold this frame and marks their
+    /// textures used. Bindless: binds each index to an owned copy of its render-slot texture
+    /// (made again with that texture). Portable: makes the layer copy on first use.
+    fn sync_render_targets(&mut self, world: &World, frame: &mut SlotFrame) -> Result<()> {
+        self.target_slots.clear();
+        let mut copies = std::mem::take(&mut self.target_copies);
+        let entities: Vec<Entity> = self.texture_slots.entities().collect();
+        for e in entities {
+            let Some(t) = self
+                .slots
+                .render_target(e)
+                .filter(|_| render_target(world, e))
+            else {
+                continue;
+            };
+            let slot = self.texture_slots.get(e).unwrap();
+            frame.use_texture(t.0);
+            self.target_slots.push((slot, t));
+            let Binder::Bindless(bindless) = &self.binder else {
+                continue;
+            };
+            let copy = match copies.remove(&slot) {
+                Some(c) if c.0 == t.0 => c,
+                old => {
+                    let d = &mut self.device;
+                    if let Some((_, texture, view, _)) = old {
+                        d.wait_idle()?;
+                        d.destroy(view)?;
+                        d.destroy(texture)?;
+                    }
+                    let usage = TextureUsage::SAMPLED | TextureUsage::COPY_DST;
+                    let desc = TextureDesc::d2(t.1.format, t.1.width, t.1.height, usage);
+                    let texture = d.create_texture(&desc)?;
+                    d.submit(&CommandList {
+                        commands: vec![Command::Barrier {
+                            buffers: vec![],
+                            textures: vec![TextureBarrier {
+                                texture,
+                                range: TextureRange::ALL,
+                                before: ResourceState::Undefined,
+                                after: ResourceState::ShaderRead(CS),
+                            }],
+                        }],
+                    })?;
+                    let view = d.create_texture_view(&TextureViewDesc::whole(texture))?;
+                    bindless
+                        .lock()
+                        .unwrap()
+                        .set_material_texture(d, slot, view)?;
+                    (t.0, texture, view, desc)
+                }
+            };
+            self.target_copies.insert(slot, copy);
+        }
+        if !copies.is_empty() {
+            self.device.wait_idle()?;
+        }
+        for (_, (_, texture, view, _)) in copies {
+            self.device.destroy(view)?;
+            self.device.destroy(texture)?;
+        }
+        if !self.bindless() && !self.target_slots.is_empty() && self.layer_copy.is_none() {
+            let d = &mut self.device;
+            let bgl = layout(
+                d,
+                CS,
+                &[
+                    sampled(SampleType::Float),
+                    BindingKind::Sampler(SamplerKind::Filtering),
+                    storage_texture(TextureFormat::Rgba8Unorm),
+                ],
+            )?;
+            let pipeline_layout = d.create_pipeline_layout(&[bgl])?;
+            let module = d.create_shader(LAYER_COPY)?;
+            let pipeline = d.create_compute_pipeline(&ComputePipelineDesc {
+                layout: pipeline_layout,
+                compute: ShaderEntry::new(module, "main"),
+            })?;
+            let sampler = d.create_sampler(&SamplerDesc {
+                mag_filter: Filter::Linear,
+                min_filter: Filter::Linear,
+                mip_filter: Filter::Linear,
+                address_mode: AddressMode::ClampToEdge,
+                compare: None,
+            })?;
+            self.layer_copy = Some((bgl, pipeline, sampler));
+        }
+        Ok(())
+    }
+
     /// The portable path's array texture: one `LAYER_SIZE` layer per texture index (a freed
     /// index's layer is left blank), or one white texel without textures.
     fn rebuild_material_array(&mut self, world: &World, blob: luna_ecs::BlobId) -> Result<()> {
@@ -1179,16 +1332,18 @@ impl Gpu {
         }
         let layers = self.texture_slots.capacity();
         let size = if layers == 0 { 1 } else { LAYER_SIZE };
-        let texture = d.create_texture(&TextureDesc {
+        let desc = TextureDesc {
             depth_or_layers: layers.max(1),
             mip_count: 32 - size.leading_zeros(),
             ..TextureDesc::d2(
                 TextureFormat::Rgba8Unorm,
                 size,
                 size,
-                TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+                // Render targets are copied into their layers by a compute pass.
+                TextureUsage::SAMPLED | TextureUsage::COPY_DST | TextureUsage::STORAGE,
             )
-        })?;
+        };
+        let texture = d.create_texture(&desc)?;
         if layers == 0 {
             write_levels(d, texture, 0, &mip_chain(1, 1, &[255; 4]))?;
         }
@@ -1213,7 +1368,11 @@ impl Gpu {
             dimension: ViewDimension::D2Array,
             range: TextureRange::ALL,
         })?;
-        self.material_array = Some(MaterialArray { texture, view });
+        self.material_array = Some(MaterialArray {
+            texture,
+            view,
+            desc,
+        });
         Ok(())
     }
 
@@ -1409,6 +1568,7 @@ impl Gpu {
         }
         self.sync_assets(world)?;
         let mut slots = self.slots.prepare(&mut self.device, world)?;
+        self.sync_render_targets(world, &mut slots)?;
         let settings = world
             .find_singleton(RENDERER)
             .and_then(|e| world.get::<RenderSettings>(e))
@@ -1949,6 +2109,42 @@ impl Gpu {
             ui.add_offscreen_passes(&mut g, binder, &imported, |g, t| imports.texture(g, t));
             (ui, imported)
         });
+        // Render targets reach the material resolve through copies: on the bindless path an
+        // owned texture per target, on the portable one their layers of the material array.
+        let rest = ResourceState::ShaderRead(CS);
+        let material_targets: Vec<(u32, TextureId)> = (self.target_slots.iter())
+            .map(|&(slot, t)| (slot, imports.texture(&mut g, t)))
+            .collect();
+        let mut sampled_targets = vec![];
+        for &(slot, target) in &material_targets {
+            let Some(&(_, copy, _, desc)) = self.target_copies.get(&slot) else {
+                continue;
+            };
+            let id = g.import_texture("material_target", copy, desc, rest, rest);
+            g.add_pass("material_target", PassKind::Transfer)
+                .texture(target, Access::CopySrc)
+                .texture(id, Access::CopyDst)
+                .record(move |ctx| {
+                    let region = |texture| TextureRegion {
+                        texture,
+                        mip: 0,
+                        origin: [0; 3],
+                        size: [desc.width, desc.height, 1],
+                    };
+                    let (src, dst) = (region(ctx.texture(target)), region(copy));
+                    ctx.push(Command::CopyTextureToTexture { src, dst });
+                    Ok(())
+                });
+            sampled_targets.push(id);
+        }
+        if let (Some(copy), Some(array)) = (self.layer_copy, self.material_array)
+            && !self.bindless()
+            && !material_targets.is_empty()
+        {
+            let id = g.import_texture("material_textures", array.texture, array.desc, rest, rest);
+            copy_layers(&mut g, copy, id, array.desc, &material_targets);
+            sampled_targets.push(id);
+        }
         // A slot's passes may replace frame images; later passes take the current ones.
         let mut slot = |g: &mut RenderGraph<'static>, s: Slot, t: &mut Targets| {
             slots.add_passes(g, s, t, &mut imports);
@@ -2242,7 +2438,11 @@ impl Gpu {
         }
 
         let (gx, gy) = (f.width.div_ceil(8), f.height.div_ceil(8));
-        g.add_pass("material_resolve", PassKind::Compute)
+        let mut resolve = g.add_pass("material_resolve", PassKind::Compute);
+        for id in sampled_targets {
+            resolve = resolve.texture(id, Access::Sampled(CS));
+        }
+        resolve
             .buffer(view, Access::Uniform(CS))
             .texture(vis, Access::Sampled(CS))
             .buffer(visible, Access::StorageRead(CS))
@@ -2390,6 +2590,53 @@ impl Gpu {
         }
         g
     }
+}
+
+/// Copies each render target `(layer, texture)` into every mip of its layer of the portable
+/// material array `array`.
+fn copy_layers(
+    g: &mut RenderGraph<'static>,
+    (layout, pipeline, sampler): LayerCopy,
+    array: TextureId,
+    desc: TextureDesc,
+    layers: &[(u32, TextureId)],
+) {
+    let mut pass = g.add_pass("material_layers", PassKind::Compute);
+    let range = |mip, layer| TextureRange {
+        base_mip: mip,
+        mip_count: 1,
+        base_layer: layer,
+        layer_count: 1,
+    };
+    for &(layer, target) in layers {
+        pass = pass.texture(target, Access::Sampled(CS));
+        for mip in 0..desc.mip_count {
+            pass = pass.subresource(array, range(mip, layer), Access::StorageWrite(CS));
+        }
+    }
+    let layers = layers.to_vec();
+    pass.record(move |ctx| {
+        ctx.push(Command::SetComputePipeline(pipeline));
+        for (layer, target) in layers {
+            let src = tex(ctx, target)?;
+            for mip in 0..desc.mip_count {
+                let dst = ctx.texture_view(array, ViewDimension::D2, range(mip, layer))?;
+                let res = [
+                    src.clone(),
+                    BindingResource::Sampler(sampler),
+                    BindingResource::TextureView(dst),
+                ];
+                Binder::Portable.bind(ctx, Layout::portable(layout), &res)?;
+                let size = (desc.width >> mip).max(1).div_ceil(8);
+                ctx.push(Command::Dispatch {
+                    x: size,
+                    y: size,
+                    z: 1,
+                });
+            }
+        }
+        Ok(())
+    });
 }
 
 fn fullscreen() -> Command {

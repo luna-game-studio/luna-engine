@@ -2177,6 +2177,7 @@ name = "luna-ui"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "glam 0.34.2",
  "log",
  "luna-abi",
  "luna-app",
@@ -2185,7 +2186,9 @@ dependencies = [
  "luna-platform-module",
  "luna-renderer",
  "luna-rhi",
+ "luna-scene",
  "luna-text",
+ "luna-vgeo",
  "png",
  "rayon",
  "resvg",

@@ -30,7 +30,12 @@ fn ray(world: &mut World, px: [f32; 2]) -> Option<(Vec3, Vec3)> {
 
 /// Where `ray` meets the plane of panel `e`: the distance along it, the point in the root's
 /// units, and whether it lies on the quad. `None` when it misses the plane.
-fn meet(world: &World, e: Entity, p: &UiWorldPanel, (o, d): (Vec3, Vec3)) -> Option<(f32, [f32; 2], bool)> {
+fn meet(
+    world: &World,
+    e: Entity,
+    p: &UiWorldPanel,
+    (o, d): (Vec3, Vec3),
+) -> Option<(f32, [f32; 2], bool)> {
     let root = world.get::<UiRoot>(p.root?)?;
     let local = luna_scene::render_pose(world, e)?.affine().inverse();
     let (o, d) = (local.transform_point3(o), local.transform_vector3(d));

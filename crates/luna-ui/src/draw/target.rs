@@ -21,7 +21,11 @@ pub const DEFAULT_CLEAR: [f32; 4] = [0.3, 0.3, 0.3, 1.0];
 /// Spawns an offscreen root drawing into a new `width` x `height` RGBA8 texture that UI roots
 /// render into and materials sample (`GpuTexture` with `SAMPLED | RENDER_TARGET`). The root's
 /// logical size is the texture's divided by `scale`. Returns the root and the texture.
-pub fn spawn_offscreen_root(world: &mut World, [width, height]: [u32; 2], scale: f32) -> (Entity, Entity) {
+pub fn spawn_offscreen_root(
+    world: &mut World,
+    [width, height]: [u32; 2],
+    scale: f32,
+) -> (Entity, Entity) {
     let texture = world.spawn((GpuTexture {
         width,
         height,

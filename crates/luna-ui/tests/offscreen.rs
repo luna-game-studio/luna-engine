@@ -72,7 +72,11 @@ fn an_offscreen_root_draws_into_its_texture_before_the_scene() {
     app.update();
     let list = *app.world.get::<UiDrawList>(root).expect("published");
     assert_eq!(list.target, Some(texture));
-    assert_eq!(list.clear, [0.3, 0.3, 0.3, 1.0], "Godot's default clear colour");
+    assert_eq!(
+        list.clear,
+        [0.3, 0.3, 0.3, 1.0],
+        "Godot's default clear colour"
+    );
     assert_eq!(UiDrawData::read(&app.world, root).order.len(), 1);
     let passes = passes(&mut app);
     let ui = position(&passes, &format!("ui.{}", root.to_bits()));
@@ -154,6 +158,10 @@ fn a_child_with_another_z_index_escapes_the_layer_and_a_parent_drawing_nothing_c
     app.update();
     assert_eq!(
         batches(&app, root),
-        [(1, 0, vec![0.25]), (0, 1, vec![0.125]), (0, 0, vec![0.5, 0.375])]
+        [
+            (1, 0, vec![0.25]),
+            (0, 1, vec![0.125]),
+            (0, 0, vec![0.5, 0.375])
+        ]
     );
 }

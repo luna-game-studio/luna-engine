@@ -1,6 +1,7 @@
 //! Drawing: each node's `draw` blob becomes primitives in a persistent pool per root; a walk of
-//! every screen and window root builds its order list (z buckets, nodes behind their parent
-//! first), transform entries, clip entries and batches, and publishes them on the root as the
+//! every screen and window root, and every offscreen root with a target, builds its order list
+//! (z buckets, nodes behind their parent first, `clip_children` layers), transform entries, clip
+//! entries and batches, and publishes them on the root as the
 //! renderer's `UiDrawList` with its blobs. Only nodes whose drawing changed are painted again,
 //! and each publish lists what changed so the renderer uploads only that. Textures are published
 //! as `UiDrawTexture` entities.
@@ -21,9 +22,8 @@ use std::ops::Range;
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, World, component};
 use luna_renderer::{
     PrimKind, RendererHandle, UI_BATCH_TEXTURES, UI_CHANGES_BLOB, UI_LAYER_TEXTURE, UI_LIST_BLOBS,
-    UI_NO_TEXTURE,
-    UI_WRITTEN_BLOB, UiBatch, UiBlend, UiClip, UiDrawList, UiDrawTexture, UiPrim, UiRange, UiXform,
-    ui_buffer, unpack_color, xform_flags,
+    UI_NO_TEXTURE, UI_WRITTEN_BLOB, UiBatch, UiBlend, UiClip, UiDrawList, UiDrawTexture, UiPrim,
+    UiRange, UiXform, ui_buffer, unpack_color, xform_flags,
 };
 
 pub use cmd::{AxisMode, DRAW_BLOB, DrawList, Gradient};
@@ -628,7 +628,9 @@ impl Draw {
             let list = world.get::<UiDrawList>(root).copied();
             let r = world.get::<UiRoot>(root).copied().unwrap_or_default();
             let header = target::list(&r, layer);
-            if pool.changes.is_empty() && list.is_some_and(|l| UiDrawList { version: 0, ..l } == header) {
+            if pool.changes.is_empty()
+                && list.is_some_and(|l| UiDrawList { version: 0, ..l } == header)
+            {
                 continue;
             }
             for (k, &id) in self.lists.iter().enumerate() {

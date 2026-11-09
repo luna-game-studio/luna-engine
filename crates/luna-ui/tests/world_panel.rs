@@ -79,7 +79,10 @@ fn a_ray_click_presses_the_world_panel_node_under_it() {
     assert_eq!((got[0].0, got[0].1), (s.button, INPUT_POINTER_MOVED as i64));
     for (e, kind, [x, y]) in &got[1..] {
         assert_eq!((*e, *kind), (s.button, button));
-        assert!((x - 25.0).abs() < 0.01 && (y - 25.0).abs() < 0.01, "{x}, {y}");
+        assert!(
+            (x - 25.0).abs() < 0.01 && (y - 25.0).abs() < 0.01,
+            "{x}, {y}"
+        );
     }
     assert!(s.ui.get::<UiState>(s.button).flags & STATE_HOVERED_SELF != 0);
 

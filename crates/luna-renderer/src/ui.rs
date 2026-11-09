@@ -1,6 +1,8 @@
-//! The `ui` pass: draws the UI draw lists another module (`luna.ui`) publishes on its root
-//! entities ([`UiDrawList`]) onto the frame output after tonemapping and the debug overlay,
-//! blending in sRGB-encoded space.
+//! The `ui` passes: draw the UI draw lists another module (`luna.ui`) publishes on its root
+//! entities ([`UiDrawList`]) onto the frame output after tonemapping and the debug overlay, or
+//! into their target textures before the scene, blending in sRGB-encoded space (or linear space
+//! for linear lists). A batch may draw into a layer of its root, an image that starts as a copy
+//! of what is under it and that a later batch shows through its primitives' alpha.
 //!
 //! Every primitive is one fixed 96-byte [`UiPrim`]; the vertex shader pulls it through the order
 //! list (6 vertices each) and the fragment shader evaluates its kind. One `Draw` per batch: the
@@ -629,7 +631,8 @@ impl UiGpu {
         };
         let mut kinds = vec![READ; 5];
         kinds.extend([sampled(SampleType::UnfilterableFloat); UI_BATCH_TEXTURES]);
-        let (module, layout, pipeline_layout) = variants.layouts(device, shaders::ui, VS_FS, &kinds)?;
+        let (module, layout, pipeline_layout) =
+            variants.layouts(device, shaders::ui, VS_FS, &kinds)?;
         let pipelines = formats(device, module, pipeline_layout)?;
         let composite = pipeline(
             device,
@@ -1015,9 +1018,12 @@ fn batch_params(batches: &[UiBatch], (width, height): (u32, u32), linear: bool) 
     batches
         .iter()
         .flat_map(|b| {
-            let layer = b.textures.iter().position(|t| t & UI_LAYER_TEXTURE != 0 && *t != UI_NO_TEXTURE);
-            let flags = u32::from(linear) * PARAM_LINEAR
-                | layer.map_or(0, |s| s as u32 + 1) << PARAM_LAYER_SHIFT;
+            let layer = b
+                .textures
+                .iter()
+                .position(|t| t & UI_LAYER_TEXTURE != 0 && *t != UI_NO_TEXTURE);
+            let slot = layer.map_or(0, |s| s as u32 + 1);
+            let flags = (u32::from(linear) * PARAM_LINEAR) | (slot << PARAM_LAYER_SHIFT);
             let mut p = [0u32; 12];
             p[..8].copy_from_slice(&b.textures);
             p[8..].copy_from_slice(&[b.scale.to_bits(), width, height, flags]);
@@ -1114,7 +1120,9 @@ impl UiFrame {
                         .collect();
                     let view = ctx.texture_view(linear, ViewDimension::D2, TextureRange::ALL)?;
                     res.push(BindingResource::TextureView(view));
-                    res.extend((1..UI_BATCH_TEXTURES).map(|_| BindingResource::TextureView(placeholder)));
+                    res.extend(
+                        (1..UI_BATCH_TEXTURES).map(|_| BindingResource::TextureView(placeholder)),
+                    );
                     ctx.push(Command::SetRenderPipeline(pipeline));
                     binder.bind(ctx, layout, &res)?;
                     ctx.push(Command::Draw {
@@ -1213,8 +1221,11 @@ impl UiFrame {
             pass = pass.texture(id, Access::Sampled(ShaderStages::FRAGMENT));
         }
         let pipelines = self.pipelines[format];
-        let materials: BTreeMap<u64, Pipelines> =
-            self.materials.iter().map(|(&m, f)| (m, f[format])).collect();
+        let materials: BTreeMap<u64, Pipelines> = self
+            .materials
+            .iter()
+            .map(|(&m, f)| (m, f[format]))
+            .collect();
         let textures: BTreeMap<u32, TextureViewHandle> =
             self.textures.iter().map(|(&id, t)| (id, t.1)).collect();
         let (layout, binder, run) = (self.layout, binder.clone(), run.to_vec());

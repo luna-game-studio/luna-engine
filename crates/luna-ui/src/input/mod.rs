@@ -49,11 +49,11 @@ pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
 pub use keys::CONSUMES;
-pub use panel::UiWorldPanel;
 pub use nav::{
     SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, find_focus_neighbor, find_next_valid_focus,
     find_prev_valid_focus,
 };
+pub use panel::UiWorldPanel;
 pub use shortcut::{SHORTCUT_EVENTS, UiShortcut, UiShortcutDef};
 
 use crate::events::{CAUSE_AGENT, CAUSE_POINTER, emit, event};

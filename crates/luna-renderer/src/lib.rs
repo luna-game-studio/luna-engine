@@ -54,9 +54,10 @@ pub use strands::{RenderStrands, StrandDraw};
 pub use textures::checker;
 pub use ui::{
     PrimKind, UI_BATCH_TEXTURES, UI_BATCHES_BLOB, UI_CHANGES_BLOB, UI_CLIPS_BLOB, UI_LAYER_TEXTURE,
-    UI_LIST_BLOBS, UI_LIST_LINEAR, UI_NO_TEXTURE, UI_ORDER_BLOB, UI_PRIMS_BLOB, UI_WGSL_BLOB, UI_WRITTEN_BLOB, UI_XFORMS_BLOB,
-    UiBatch, UiBlend, UiClip, UiDrawData, UiDrawList, UiDrawTexture, UiPrim, UiRange, UiXform,
-    half, pack_color, prim_flags, ui_buffer, unhalf, unpack_color, xform_flags,
+    UI_LIST_BLOBS, UI_LIST_LINEAR, UI_NO_TEXTURE, UI_ORDER_BLOB, UI_PRIMS_BLOB, UI_WGSL_BLOB,
+    UI_WRITTEN_BLOB, UI_XFORMS_BLOB, UiBatch, UiBlend, UiClip, UiDrawData, UiDrawList,
+    UiDrawTexture, UiPrim, UiRange, UiXform, half, pack_color, prim_flags, ui_buffer, unhalf,
+    unpack_color, xform_flags,
 };
 
 /// Name of the renderer module.
@@ -145,8 +146,10 @@ component! {
 }
 
 component! {
-    /// Parameters of an opaque surface. Texture fields name [`Texture`] entities, sampled with
-    /// the mesh's texture coordinates; none, or an entity that is no texture, counts as none.
+    /// Parameters of an opaque surface. Texture fields name [`Texture`] entities, or
+    /// [`GpuTexture`] render targets with `SAMPLED` usage (what offscreen UI roots draw into,
+    /// sampled as drawn this frame), sampled with the mesh's texture coordinates; none, or an
+    /// entity that is no texture, counts as none.
     /// Cluster slot 0 draws this material and slot `s` the `s`-th entity of its [`SLOTS_BLOB`];
     /// a slot past that list draws whichever material the renderer placed after it.
     /// `base_color_tex` holds sRGB-encoded color multiplied into `base_color`, `normal_tex` a
