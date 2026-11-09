@@ -366,6 +366,12 @@ impl Draw {
                 changed::<widgets::item_list::UiListItem>(world),
                 changed::<widgets::subviewport::UiSubViewportHost>(world),
                 changed::<widgets::video::UiVideo>(world),
+                changed::<widgets::graph::UiGraphEdit>(world),
+                changed::<widgets::graph::UiGraphElement>(world),
+                {
+                    let id = world.register_blob(widgets::graph_node::SLOTS_BLOB);
+                    world.track_blob_changes(id)
+                },
                 changed::<UiState>(world),
             ],
             text_logs: {
@@ -445,8 +451,15 @@ impl Draw {
                     || widgets::subviewport::draws(world, *e)
                     || widgets::video::draws(world, *e)
                     || widgets::rich_text::draws(world, *e)
+                    || widgets::graph::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
+            // A graph node draws its ports where its children are.
+            drawn.extend(
+                moved
+                    .iter()
+                    .filter_map(|&e| widgets::graph_node::slot_owner(world, e)),
+            );
             let label = |e: Entity| {
                 world.get::<text::UiLabel>(e).is_some() || widgets::rich_text::draws(world, e)
             };
@@ -490,6 +503,7 @@ impl Draw {
                     || widgets::subviewport::draws(world, e)
                     || widgets::video::draws(world, e)
                     || widgets::rich_text::draws(world, e)
+                    || widgets::graph::draws(world, e)
             }));
             textures.clear();
         }
@@ -600,6 +614,7 @@ impl Draw {
             widgets::subviewport::drawing(world, e),
             widgets::video::drawing(world, e),
             widgets::rich_text::drawing(world, e),
+            widgets::graph::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;
@@ -847,6 +862,7 @@ impl Draw {
                 misplaced: &mut misplaced,
                 snap,
                 scale,
+                origin: overlay::draw_origin(world, root),
             };
             let inherit = Inherit {
                 nearest: false,
@@ -984,6 +1000,8 @@ struct Walk<'a> {
     misplaced: &'a mut Vec<Entity>,
     snap: bool,
     scale: f32,
+    /// Where the root's draw list starts in the screen's space.
+    origin: [f32; 2],
 }
 
 /// Godot's canvas item z range.
@@ -995,7 +1013,9 @@ impl Walk<'_> {
     fn visit(&mut self, e: Entity, inherit: Inherit) {
         let world = self.world;
         let canvas = world.get::<UiCanvas>(e).copied().unwrap_or_default();
-        let g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
+        let mut g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
+        g.xform[4] -= self.origin[0];
+        g.xform[5] -= self.origin[1];
         if !canvas.visible || g.modulate[3] < MIN_ALPHA {
             return;
         }

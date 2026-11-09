@@ -1007,6 +1007,37 @@ pub(crate) fn add_step_listeners(physics: &mut Physics) {
     }
 }
 
+/// The vehicle entities in step listener order.
+pub(crate) fn listener_order(physics: &Physics) -> Vec<Entity> {
+    let mut vehicles: Vec<(u64, Entity)> = physics
+        .objects
+        .vehicles
+        .iter()
+        .map(|(&e, v)| (v.seq, e))
+        .collect();
+    vehicles.sort_unstable();
+    vehicles.into_iter().map(|(_, e)| e).collect()
+}
+
+/// Gives the vehicles new step listeners (for their constraint ids now), those in `order` first
+/// in that order, then the others in their order.
+pub(crate) fn listen_in_order(physics: &mut Physics, order: &[Entity]) {
+    let rank = |e: &Entity| order.iter().position(|o| o == e).unwrap_or(usize::MAX);
+    let mut vehicles: Vec<(usize, u64, Entity)> = physics
+        .objects
+        .vehicles
+        .iter()
+        .map(|(e, v)| (rank(e), v.seq, *e))
+        .collect();
+    vehicles.sort_unstable();
+    for (seq, (_, _, e)) in vehicles.into_iter().enumerate() {
+        let v = physics.objects.vehicles.get_mut(&e).unwrap();
+        physics.world.remove_step_listener(&v.listener);
+        v.seq = seq as u64;
+    }
+    add_step_listeners(physics);
+}
+
 fn remove(physics: &mut Physics, v: &VehicleObject) {
     physics.world.remove_step_listener(&v.listener);
     if physics.world.constraints().contains(v.id) {

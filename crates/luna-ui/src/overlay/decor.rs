@@ -62,6 +62,13 @@ pub(crate) fn paint(world: &mut World) {
         if win.flags & WINDOW_BORDERLESS != 0 {
             continue;
         }
+        // The OS decorates a native window.
+        if super::is_native(world, w) {
+            if world.blob(w, id).is_some_and(|b| !b.is_empty()) {
+                world.set_blob(w, id, Vec::new());
+            }
+            continue;
+        }
         let mut l = DrawList::new();
         // The root's space is its content's; decorations use the window's units.
         let (_, x) = root_frame(world, w);

@@ -188,23 +188,23 @@
 - [x] U25 ItemList — #94
 - [x] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
 - [x] U32 RichTextLabel I：文档、BBCode、排版 — #101
-- [ ] U36 GraphEdit I：画布、节点、端口 — #105
+- [x] U36 GraphEdit I：画布、节点、端口 — #105
 - [x] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91
 - [x] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
 - [x] U24 TabBar 与 TabContainer — #93
-- [ ] U28 TextEdit I：缓冲、撤销、多光标 — #97
+- [x] U28 TextEdit I：缓冲、撤销、多光标 — #97
 - [ ] U33 RichTextLabel II：图片、表格、特效、交互 — #102
 - [ ] U34 Tree I：模型、视图、选择 — #103
 - [ ] U37 GraphEdit II：连线、选择、框架 — #106
-- [ ] U38 ColorPicker 与 ColorPickerButton — #107
+- [x] U38 ColorPicker 与 ColorPickerButton — #107
 - [ ] U41 UI 演示、性能基准与浏览器冒烟测试 — #109
 - [ ] U29 TextEdit II：输入、视口、绘制 — #98
 - [ ] U35 Tree II：编辑与拖放 — #104
-- [ ] U39 FileDialog — #108
+- [x] U39 FileDialog — #108
 - [ ] U30 CodeEdit I — #99
 - [ ] U31 CodeEdit II — #100
 - [x] U8c 文本补充：SVG-in-OpenType 彩色字形（resvg）、竖排文本方向 — #110
-- [ ] U12b 原生操作系统子窗口（桌面，Window 的 embed_subwindows=false） — #111
+- [x] U12b 原生操作系统子窗口（桌面，Window 的 embed_subwindows=false） — #111
 - [ ] U27b 视频解码：VideoStreamPlayer 的 Ogg Theora（Godot 内置格式），原生与 wasm；音轨解码为 PCM 供将来的音频模块使用 — #112
 - [x] U27c 渲染器多视图：把任意相机渲染到纹理，供 SubViewport 显示 3D 场景 — #113
 
@@ -257,7 +257,7 @@
 - [x] R11-40 物理：头发声明式并走渲染槽位 — #161
 - [x] R11-41 演示改为范式（模块、场景文件、资源） — #162
 - [x] R11-42 gameplay 示例（Rust 模块、热模块、C、Agent） — #163
-- [ ] R11-43 物理：通过状态 blob 存档与恢复 — #164
+- [x] R11-43 物理：通过状态 blob 存档与恢复 — #164
 - [x] R11-45 结构化 API 与操作说明文档（按模块分开、随模块存放），引擎启动时读取并经接口提供（docs.search / docs.get，C，覆盖率测试）— #168
 - [x] R11-46 引擎自带 HTTP 文档浏览服务器（本机、只读、随模块实时更新；网页版走 agent link 与静态导出）— #169
 - [ ] R11-44 范式检查与收尾（移除类型化资源、范式测试、文档复核） — #165

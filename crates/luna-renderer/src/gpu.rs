@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
 use luna_ecs::{Entity, QueryState, World};
 use luna_platform::log;
-use luna_platform_module::MainWindow;
+use luna_platform_module::{MainWindow, NativeWindow};
 use luna_render_graph::{
     Access, BufferId, Name, PassContext, PassKind, RenderGraph, TextureId, TransientPool,
 };
@@ -1003,6 +1003,8 @@ pub(crate) struct Gpu {
     /// The commands the last frame recorded.
     pub last_commands: Vec<Command>,
     surface: Option<Surface>,
+    /// The surfaces of native windows, by window id (`NativeWindow` entity bits).
+    natives: HashMap<u64, Surface>,
     /// The views of the last frame, the main one last.
     last_views: Vec<ViewPlan>,
     instances: Instances,
@@ -1122,6 +1124,7 @@ impl Gpu {
             targets: vec![],
             last_commands: vec![],
             surface: None,
+            natives: HashMap::new(),
             last_views: vec![],
             instances: Instances::default(),
             extract: SceneLights::default(),
@@ -1768,42 +1771,124 @@ impl Gpu {
             });
         }
         let surface = self.surface.as_mut().unwrap();
-        if surface.size != size {
-            let format = self.device.configure_surface(
-                surface.handle,
-                &SurfaceConfig {
-                    width: size.0,
-                    height: size.1,
-                    vsync: true,
-                },
-            )?;
-            let srgb = matches!(
-                format,
-                TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb
-            );
-            surface.present = Some(render(
-                &mut self.device,
-                self.variants,
-                RenderDesc {
-                    shader: shaders::present,
-                    vertex: "fullscreen",
-                    fragment: if srgb {
-                        "present_srgb"
-                    } else {
-                        "present_linear"
-                    },
-                    stages: FS,
-                    kinds: &[sampled(SampleType::Float)],
-                    target: format,
-                    depth: None,
-                    cull: CullMode::None,
-                },
-            )?);
-            surface.size = size;
-        }
-        Ok(())
+        configure(&mut self.device, self.variants, surface, size)
     }
 
+    /// The native windows that show a texture this frame, each with its surface (made on first
+    /// use, reconfigured on resize) and that texture; surfaces of closed windows are destroyed.
+    fn native_surfaces(&mut self, world: &mut World) -> Result<Vec<NativeTarget>> {
+        let services = world.resource::<luna_platform::Services>().cloned();
+        let mut shown = vec![];
+        world
+            .query::<(Entity, &NativeWindow)>()
+            .for_each(world, |(e, w)| {
+                shown.extend(w.present.map(|t| (e.to_bits(), t)))
+            });
+        let mut out = vec![];
+        for (id, texture) in shown {
+            let (Some(window), Some(t)) = (
+                services.as_ref().and_then(|s| s.native_window(id)),
+                self.slots.render_target(texture),
+            ) else {
+                continue;
+            };
+            let size = window.inner_size();
+            if size.width == 0 || size.height == 0 {
+                continue;
+            }
+            if !self.natives.contains_key(&id) {
+                let handle = self.device.create_surface(Box::new(window))?;
+                let s = Surface {
+                    handle,
+                    size: (0, 0),
+                    present: None,
+                };
+                self.natives.insert(id, s);
+            }
+            let surface = self.natives.get_mut(&id).unwrap();
+            configure(
+                &mut self.device,
+                self.variants,
+                surface,
+                (size.width, size.height),
+            )?;
+            out.push((id, t));
+        }
+        let gone: Vec<u64> = (self.natives.keys())
+            .filter(|id| !out.iter().any(|o| o.0 == **id))
+            .copied()
+            .collect();
+        for id in gone {
+            let s = self.natives.remove(&id).unwrap();
+            self.device.destroy(s.handle)?;
+        }
+        out.into_iter()
+            .map(|(id, t)| {
+                let s = &self.natives[&id];
+                let present = s.present.ok_or(RhiError::Unsupported(
+                    "presenting to an unconfigured surface",
+                ))?;
+                Ok((
+                    self.device.acquire_frame(s.handle)?,
+                    present,
+                    s.size,
+                    t,
+                    s.handle,
+                ))
+            })
+            .collect()
+    }
+}
+
+/// Configures `surface` for `size` (and its present pipeline for the format it gets) when the
+/// size changed.
+fn configure(
+    device: &mut Device,
+    variants: Variants,
+    surface: &mut Surface,
+    size: (u32, u32),
+) -> Result<()> {
+    if surface.size != size {
+        let format = device.configure_surface(
+            surface.handle,
+            &SurfaceConfig {
+                width: size.0,
+                height: size.1,
+                vsync: true,
+            },
+        )?;
+        let srgb = matches!(
+            format,
+            TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb
+        );
+        surface.present = Some(render(
+            device,
+            variants,
+            RenderDesc {
+                shader: shaders::present,
+                vertex: "fullscreen",
+                fragment: if srgb {
+                    "present_srgb"
+                } else {
+                    "present_linear"
+                },
+                stages: FS,
+                kinds: &[sampled(SampleType::Float)],
+                target: format,
+                depth: None,
+                cull: CullMode::None,
+            },
+        )?);
+        surface.size = size;
+    }
+    Ok(())
+}
+
+/// A native window's frame this frame: the acquired image, its present pipeline and size, the
+/// render-slot texture it shows, and its surface.
+type NativeTarget = (SurfaceFrame, Render, (u32, u32), SlotTexture, SurfaceHandle);
+
+impl Gpu {
     /// Gathers the scene from the World, uploads it and renders one frame.
     pub fn render(&mut self, world: &mut luna_ecs::World, config: &RendererConfig) -> Result<()> {
         let start = luna_platform::Instant::now();
@@ -2073,6 +2158,10 @@ impl Gpu {
             }
             _ => None,
         };
+        let natives = match window {
+            Some(_) => self.native_surfaces(world)?,
+            None => vec![],
+        };
         if let Binder::Bindless(b) = &self.binder {
             b.lock().unwrap().begin_frame(&mut self.device)?;
         }
@@ -2086,6 +2175,7 @@ impl Gpu {
             strands.clone(),
             dynamic.clone(),
             ui.clone(),
+            &natives,
             &slots,
         );
         let compiled = graph.compile();
@@ -2093,6 +2183,9 @@ impl Gpu {
         let result = compiled.and_then(|g| g.execute(&mut self.device, &mut self.pool));
         if let Some((_, _, surface)) = target {
             self.device.present(surface)?;
+        }
+        for n in &natives {
+            self.device.present(n.4)?;
         }
         let list = result?;
         if let Binder::Bindless(b) = &self.binder {
@@ -2177,6 +2270,7 @@ impl Gpu {
             self.last_strands.clone(),
             self.last_dynamic.clone(),
             self.last_ui.clone(),
+            &[],
             &self.last_slots,
         );
         Ok(graph.compile()?.describe())
@@ -2304,6 +2398,7 @@ impl Gpu {
         strands: Option<StrandFrame>,
         dynamic: Option<DynamicFrame>,
         ui: Option<UiFrame>,
+        natives: &[NativeTarget],
         slots: &SlotFrame,
     ) -> RenderGraph<'static> {
         let b = &self.buffers;
@@ -2327,6 +2422,32 @@ impl Gpu {
             ui.add_offscreen_passes(&mut g, binder, &imported, |g, t| imports.texture(g, t));
             (ui, imported)
         });
+        // Native windows show their roots' textures, drawn just above.
+        for &(frame, present, (width, height), t, _) in natives {
+            let src = imports.texture(&mut g, t);
+            let desc = TextureDesc::d2(OUTPUT_FORMAT, width, height, TextureUsage::RENDER_TARGET);
+            let undefined = ResourceState::Undefined;
+            let swapchain = g.import_texture(
+                "native_swapchain",
+                frame.texture,
+                desc,
+                undefined,
+                ResourceState::Present,
+            );
+            g.add_pass("present_native", PassKind::Render)
+                .texture(src, Access::Sampled(FS))
+                .color_attachment(swapchain, LoadOp::Clear([0.0; 4]), StoreOp::Store)
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let res = [tex(ctx, src)?];
+                        ctx.push(Command::SetRenderPipeline(present.1));
+                        binder.bind(ctx, present.0, &res)?;
+                        ctx.push(fullscreen());
+                        Ok(())
+                    }
+                });
+        }
         // Render targets reach the material resolve through copies: on the bindless path an
         // owned texture per target, on the portable one their layers of the material array.
         let rest = ResourceState::ShaderRead(CS);

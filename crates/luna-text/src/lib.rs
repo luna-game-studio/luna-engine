@@ -8,6 +8,7 @@ mod dictionary;
 mod fonts;
 mod hyphenation;
 mod line;
+mod multiline;
 mod raster;
 pub mod rich;
 mod shape;
@@ -26,6 +27,10 @@ pub use fonts::{FontDb, FontError, FontId, FontInfo, FontMetrics, FontSettings, 
 pub use hyphenation::Hyphenator;
 pub use line::{
     BreakFlags, JustifyFlags, LineLayout, OverrunFlags, VisibleCharacters, visible_glyphs,
+};
+pub use multiline::{
+    Caret, ColumnMetrics, LineCache, LineMetrics, MultilineBuffer, MultilineEdit, SEARCH_BACKWARDS,
+    SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, ShapedMetrics, TextEvent,
 };
 pub use raster::{
     GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, SubpixelPositioning,
