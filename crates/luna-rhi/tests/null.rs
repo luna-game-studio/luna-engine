@@ -640,3 +640,30 @@ fn binding_array_writes_check_slot_range_and_resource_type() {
 fn async_readback_delivers_the_copied_bytes() {
     conformance::async_readback_after_submitted_work(&mut Device::null());
 }
+
+#[test]
+fn the_device_counts_the_bytes_written_to_buffers_and_textures() {
+    let mut device = Device::null();
+    let b = buffer(&mut device, BufferUsage::STORAGE | BufferUsage::COPY_DST);
+    assert_eq!(device.uploaded_bytes(), 0);
+    device.write_buffer(b, 16, &[1; 24]).unwrap();
+    device.write_buffer(b, 0, &[]).unwrap();
+    let texture = device
+        .create_texture(&TextureDesc::d2(
+            TextureFormat::Rgba8Unorm,
+            2,
+            2,
+            TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+        ))
+        .unwrap();
+    let region = TextureRegion {
+        texture,
+        mip: 0,
+        origin: [0; 3],
+        size: [2, 2, 1],
+    };
+    device.write_texture(region, &[7; 16], 8).unwrap();
+    assert_eq!(device.uploaded_bytes(), 24 + 16);
+    assert!(device.write_buffer(b, 60, &[0; 8]).is_err());
+    assert_eq!(device.uploaded_bytes(), 40, "a failed write uploads nothing");
+}

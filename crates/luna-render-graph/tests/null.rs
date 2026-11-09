@@ -41,7 +41,7 @@ fn pass_whose_output_is_never_read_is_culled() {
 fn imported_buffer(
     device: &mut Device,
     graph: &mut RenderGraph,
-    name: &str,
+    name: &'static str,
 ) -> (BufferId, BufferHandle) {
     let desc = BufferDesc {
         size: 1024,
@@ -278,7 +278,7 @@ fn hzb_mip_chain_transitions_one_mip_at_a_time() {
         });
     for mip in 1..4 {
         graph
-            .add_pass(&format!("hzb_{mip}"), PassKind::Compute)
+            .add_pass(Name::indexed("hzb_", mip.into()), PassKind::Compute)
             .subresource(hzb, TextureRange::mip(mip - 1), Access::Sampled(CS))
             .subresource(hzb, TextureRange::mip(mip), Access::StorageWrite(CS));
     }

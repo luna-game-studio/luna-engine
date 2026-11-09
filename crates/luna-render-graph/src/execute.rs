@@ -22,9 +22,16 @@ pub struct TransientPool {
         TextureRange,
         TextureViewHandle,
     )>,
+    /// The arrays of the last executed graph, for the next one.
+    storage: Storage,
 }
 
 impl TransientPool {
+    /// An empty graph that reuses the storage of the last graph this pool executed.
+    pub fn graph<'a>(&mut self) -> RenderGraph<'a> {
+        RenderGraph::with_storage(std::mem::take(&mut self.storage))
+    }
+
     fn buffer(&mut self, device: &mut Device, desc: &BufferDesc) -> Result<BufferHandle> {
         if let Some(p) = self.buffers.iter_mut().find(|p| !p.used && p.desc == *desc) {
             p.used = true;
@@ -93,9 +100,9 @@ impl TransientPool {
             }
             std::mem::take(&mut p.used)
         });
-        let owned: HashSet<TextureHandle> = self.textures.iter().map(|p| p.handle).collect();
+        let owned = &self.textures;
         self.views.retain(|(texture, _, _, view)| {
-            let keep = owned.contains(texture);
+            let keep = owned.iter().any(|p| p.handle == *texture);
             if !keep {
                 device.destroy(*view).ok();
             }
@@ -120,7 +127,7 @@ pub struct PassContext<'r> {
     resources: &'r [Resource],
     handles: &'r [Option<Handle>],
     declared: &'r [Use],
-    pass: &'r str,
+    pass: Name,
     frame_objects: &'r mut Vec<AnyHandle>,
 }
 
@@ -181,7 +188,7 @@ impl PassContext<'_> {
 
 impl CompiledGraph<'_> {
     /// Allocates transients, records every live pass with its barriers into one command list,
-    /// submits it and returns it.
+    /// submits it and returns it. The pool keeps the graph's storage for the next one.
     pub fn execute(mut self, device: &mut Device, pool: &mut TransientPool) -> Result<CommandList> {
         let mut frame_objects = vec![];
         let result = self.record(device, pool, &mut frame_objects);
@@ -190,6 +197,8 @@ impl CompiledGraph<'_> {
             device.destroy(object).ok();
         }
         pool.end_frame(device);
+        self.s.clear();
+        pool.storage = self.s;
         result
     }
 
@@ -199,9 +208,10 @@ impl CompiledGraph<'_> {
         pool: &mut TransientPool,
         frame_objects: &mut Vec<AnyHandle>,
     ) -> Result<CommandList> {
-        let mut handles = Vec::with_capacity(self.resources.len());
-        for (r, life) in self.resources.iter().zip(&self.lifetimes) {
-            handles.push(match (&r.import, r.desc) {
+        let s = &mut self.s;
+        s.handles.clear();
+        for (r, life) in s.resources.iter().zip(&s.lifetimes) {
+            s.handles.push(match (&r.import, r.desc) {
                 (Some(import), _) => Some(import.handle),
                 (None, _) if life.is_none() => None,
                 (None, Desc::Buffer(d)) => Some(Handle::Buffer(pool.buffer(device, &d)?)),
@@ -210,9 +220,13 @@ impl CompiledGraph<'_> {
         }
 
         let mut list = CommandList::new();
-        for p in (0..self.passes.len()).filter(|&p| self.live[p]) {
-            push_barriers(&mut list, &self.barriers[p], &handles);
-            let pass = &mut self.passes[p];
+        for p in 0..s.passes.len() {
+            let pass = s.passes[p].clone();
+            if !pass.live {
+                continue;
+            }
+            push_barriers(&mut list, &s.barriers[pass.barriers.clone()], &s.handles);
+            let handles = &s.handles;
             let mut attach = |id: TextureId| {
                 let Some(Handle::Texture(t)) = handles[id.0] else {
                     unreachable!("attachments are textures")
@@ -222,7 +236,7 @@ impl CompiledGraph<'_> {
             match pass.kind {
                 PassKind::Render => {
                     let mut desc = RenderPassDesc::default();
-                    for &(id, load, store) in &pass.color {
+                    for &(id, load, store) in &s.colors[pass.color.clone()] {
                         desc.color.push(ColorAttachment {
                             view: attach(id)?,
                             load,
@@ -243,17 +257,20 @@ impl CompiledGraph<'_> {
                 }
                 PassKind::Transfer => {}
             }
-            if let Some(record) = pass.record.take() {
-                record(&mut PassContext {
-                    device,
-                    pool,
-                    list: &mut list,
-                    resources: &self.resources,
-                    handles: &handles,
-                    declared: &self.uses[p],
-                    pass: &pass.name,
-                    frame_objects,
-                })?;
+            if let Some(record) = pass.record {
+                s.records.run(
+                    record,
+                    &mut PassContext {
+                        device,
+                        pool,
+                        list: &mut list,
+                        resources: &s.resources,
+                        handles: &s.handles,
+                        declared: &s.uses[pass.uses.clone()],
+                        pass: pass.name,
+                        frame_objects,
+                    },
+                )?;
             }
             match pass.kind {
                 PassKind::Render => list.push(Command::EndRenderPass),
@@ -261,7 +278,7 @@ impl CompiledGraph<'_> {
                 PassKind::Transfer => &mut list,
             };
         }
-        push_barriers(&mut list, &self.final_barriers, &handles);
+        push_barriers(&mut list, &s.barriers[s.final_barriers.clone()], &s.handles);
         Ok(list)
     }
 }

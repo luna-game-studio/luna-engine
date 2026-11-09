@@ -141,11 +141,39 @@ impl PendingRead {
 /// The engine's GPU device. Derefs to the backend; `submit` validates the list first.
 pub struct Device {
     backend: Box<dyn Backend>,
+    uploaded: u64,
 }
 
 impl Device {
     pub fn new(backend: Box<dyn Backend>) -> Self {
-        Device { backend }
+        Device {
+            backend,
+            uploaded: 0,
+        }
+    }
+
+    /// Bytes written with `write_buffer` and `write_texture` since the device was made.
+    pub fn uploaded_bytes(&self) -> u64 {
+        self.uploaded
+    }
+
+    /// [`Backend::write_buffer`], counted in [`Device::uploaded_bytes`].
+    pub fn write_buffer(&mut self, buffer: BufferHandle, offset: u64, data: &[u8]) -> Result<()> {
+        self.backend.write_buffer(buffer, offset, data)?;
+        self.uploaded += data.len() as u64;
+        Ok(())
+    }
+
+    /// [`Backend::write_texture`], counted in [`Device::uploaded_bytes`].
+    pub fn write_texture(
+        &mut self,
+        dst: TextureRegion,
+        data: &[u8],
+        bytes_per_row: u32,
+    ) -> Result<()> {
+        self.backend.write_texture(dst, data, bytes_per_row)?;
+        self.uploaded += data.len() as u64;
+        Ok(())
     }
 
     pub fn null() -> Self {
