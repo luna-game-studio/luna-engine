@@ -1,7 +1,9 @@
 //! Contact and trigger records in the `ContactEvent` and `TriggerEvent` channels.
 
+mod common;
+
 use luna_app::App;
-use luna_ecs::Entity;
+use luna_ecs::{Entity, EventCursor};
 use luna_physics_module::{
     ContactEvent, MotionType, PhysicsModule, RigidBody, ShapeDesc, TriggerEvent, Velocity,
 };
@@ -57,20 +59,28 @@ fn run(app: &mut App, frames: u32) {
     }
 }
 
-/// The records of `channel` as `ecs.event.read` reports them.
+/// Every event `channel` keeps, oldest first: the step it was sent in and its record as JSON.
+fn events(app: &mut App, channel: &str) -> Vec<(u64, Value)> {
+    let w = &app.world;
+    let id = w.channel_id(channel).unwrap();
+    let desc = &w.channel_desc(id).unwrap().record;
+    let mut cursor = EventCursor {
+        channel: id,
+        next: 0,
+    };
+    loop {
+        // A channel that dropped its oldest events moves the cursor to the oldest it kept.
+        if let Ok(events) = w.read_events(&mut cursor) {
+            break events
+                .map(|e| (e.step, luna_app::reflect::read(desc, e.record).unwrap()))
+                .collect();
+        }
+    }
+}
+
+/// The records of `channel`, oldest first.
 fn records(app: &mut App, channel: &str) -> Vec<Value> {
-    let out = app
-        .invoke(
-            "ecs.event.read",
-            json!({ "channel": channel, "limit": 100000 }),
-        )
-        .unwrap();
-    out["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["record"].clone())
-        .collect()
+    events(app, channel).into_iter().map(|(_, r)| r).collect()
 }
 
 fn bits(e: Entity) -> u64 {
@@ -254,17 +264,12 @@ fn records_carry_the_fixed_step_they_were_sent_in() {
     ground(&mut app, 0);
     ball(&mut app, [0.0, 0.6, 0.0], RigidBody::CONTACTS);
     // Fixed steps go on while physics is paused, so its own step count falls behind.
-    app.invoke("physics.pause", json!({"paused": true}))
-        .unwrap();
+    common::settings(&mut app).paused = true;
     run(&mut app, 5);
-    app.invoke("physics.pause", json!({"paused": false}))
-        .unwrap();
+    common::settings(&mut app).paused = false;
     run(&mut app, 30);
-    let out = app
-        .invoke("ecs.event.read", json!({ "channel": CONTACTS }))
-        .unwrap();
-    let e = &out["events"][0];
-    assert_eq!(e["record"]["kind"], ContactEvent::BEGAN);
-    assert_eq!(e["record"]["step"], e["step"]);
-    assert!(e["step"].as_u64().unwrap() > 5, "{e}");
+    let (step, record) = &events(&mut app, CONTACTS)[0];
+    assert_eq!(record["kind"], ContactEvent::BEGAN);
+    assert_eq!(record["step"], *step);
+    assert!(*step > 5, "{step}");
 }

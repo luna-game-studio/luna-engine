@@ -289,7 +289,7 @@ fn a_state_saved_from_c_rolls_the_simulation_back() {
 }
 
 #[test]
-fn debug_draw_settings_set_from_c_are_what_physics_debug_draw_reports() {
+fn debug_draw_settings_set_from_c_land_on_the_physics_debug_settings_component() {
     let app = App::with_physics();
     let set = |json: &str| unsafe {
         luna_physics_set_debug_draw(app.0, json.as_ptr().cast(), json.len())
@@ -300,19 +300,19 @@ fn debug_draw_settings_set_from_c_are_what_physics_debug_draw_reports() {
     );
     assert_eq!(set(r#"{"enabled": false, "glow": true}"#), LUNA_ERR_INVALID);
     assert_eq!(set("not json"), LUNA_ERR_INVALID);
-    let id = "physics.debug_draw.set";
+    let (name, component) = ("luna.physics", "luna-physics-module::PhysicsDebugSettings");
+    let (mut physics, mut id) = (0, 0);
+    let found =
+        unsafe { luna_singleton_get(app.0, name.as_ptr().cast(), name.len(), &mut physics) };
+    assert_eq!(found, LUNA_OK);
+    let found =
+        unsafe { luna_component_id(app.0, component.as_ptr().cast(), component.len(), &mut id) };
+    assert_eq!(found, LUNA_OK);
     let mut out = LunaBuf::default();
-    let status = unsafe {
-        luna_capability_invoke(
-            app.0,
-            id.as_ptr().cast(),
-            id.len(),
-            ptr::null(),
-            0,
-            &mut out,
-        )
-    };
-    assert_eq!(status, LUNA_OK);
+    assert_eq!(
+        unsafe { luna_entity_get_json(app.0, physics, id, &mut out) },
+        LUNA_OK
+    );
     let bytes = unsafe { std::slice::from_raw_parts(out.ptr, out.len) };
     let settings: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     unsafe { luna_buf_free(&mut out) };

@@ -250,12 +250,13 @@ fn read_tables(world: &mut World) -> Tables {
         }
         let n = f.sub_groups.clamp(1, 4096);
         let words: Vec<u32> = (world.blob(e, blob).unwrap_or_default())
-            .chunks_exact(4)
-            .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| u32::from_le_bytes(*w))
             .collect();
         let mut pairs = Vec::new();
-        for p in words.chunks_exact(2) {
-            let (a, b) = (p[0], p[1]);
+        for &[a, b] in words.as_chunks::<2>().0 {
             if a < n && b < n && a != b {
                 pairs.push([a, b]);
             } else {

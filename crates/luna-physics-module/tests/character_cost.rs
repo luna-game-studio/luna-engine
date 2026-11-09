@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use luna_app::App;
 use luna_physics_module::PhysicsModule;
+use luna_physics_module::character::create_character;
 use serde_json::json;
 
 const FRAMES: usize = 20;
@@ -24,8 +25,7 @@ fn scene(n: u32) -> App {
     let side = (n as f32).sqrt().ceil() as u32;
     for i in 0..n {
         let at = [3.0 * (i % side) as f32, 1000.0, 3.0 * (i / side) as f32];
-        app.invoke("physics.character.create", json!({"position": at}))
-            .unwrap();
+        create_character(&mut app.world, &json!({"position": at})).unwrap();
     }
     app
 }

@@ -8,10 +8,10 @@ use luna_ecs::Entity;
 use luna_physics_module::luna_physics::body::{Body, BodyId};
 use luna_physics_module::luna_physics::shape::{BoxShape, SphereShape};
 use luna_physics_module::{
-    MotionType, PhysicsBody, PhysicsModule, RigidBody, SHAPE_BLOB, ShapeDesc, shape_bytes, shape_of,
+    MotionType, PhysicsBody, PhysicsModule, RigidBody, SHAPE_BLOB, ShapeDesc, Velocity,
+    remove_body, shape_bytes, shape_of, spawn_body,
 };
 use luna_scene::Transform;
-use serde_json::json;
 
 fn app() -> App {
     let mut app = App::new();
@@ -104,20 +104,22 @@ fn a_body_naming_an_entity_without_a_shape_gets_no_body() {
 }
 
 #[test]
-fn create_body_spawns_a_shape_entity_that_goes_with_the_body() {
+fn spawn_body_makes_a_shape_entity_that_goes_with_the_body() {
     let mut app = app();
-    let out = app
-        .invoke(
-            "physics.body.create",
-            json!({"shape": {"kind": "sphere", "radius": 0.5}}),
-        )
-        .unwrap();
-    let body = Entity::from_bits(out["entity"].as_u64().unwrap()).unwrap();
-    let shape = Entity::from_bits(out["shape"].as_u64().unwrap()).unwrap();
-    assert_eq!(app.world.get::<RigidBody>(body).unwrap().shape, Some(shape));
+    let sphere = ShapeDesc::Sphere { radius: 0.5 };
+    let rb = RigidBody::new(None, MotionType::Dynamic);
+    let body = spawn_body(
+        &mut app.world,
+        sphere,
+        rb,
+        Transform::IDENTITY,
+        Velocity::default(),
+    )
+    .unwrap();
+    let shape = app.world.get::<RigidBody>(body).unwrap().shape.unwrap();
     let s = shape_of(&app.world, shape).unwrap();
     assert_eq!(s.downcast_ref::<SphereShape>().unwrap().radius(), 0.5);
-    app.invoke("physics.body.remove", json!({"entity": body.to_bits()}))
-        .unwrap();
+    app.update();
+    remove_body(&mut app.world, body).unwrap();
     assert!(!app.world.contains(shape));
 }

@@ -1,10 +1,15 @@
 //! Ragdolls: `physics.ragdoll.*` (the human falling, posed, driven by kinematics and by motors)
 //! and ragdolls spawned from their components.
 
+mod common;
+
+use common::ground;
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::PhysicsModule;
-use luna_physics_module::ragdoll::{Ragdoll, RagdollInput, RagdollPart, RagdollState};
+use luna_physics_module::ragdoll::{
+    Ragdoll, RagdollInput, RagdollPart, RagdollState, ragdoll_info,
+};
 use luna_physics_module::{PhysicsBody, Velocity};
 use luna_scene::{GlobalTransform, Transform};
 use serde_json::{Value, json};
@@ -13,11 +18,7 @@ fn app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule::default()).unwrap();
-    invoke(
-        &mut app,
-        "physics.body.create",
-        json!({"shape": {"kind": "box", "half_extents": [20.0, 0.5, 20.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}),
-    );
+    ground(&mut app);
     app
 }
 
@@ -37,7 +38,7 @@ fn f(v: &Value) -> f64 {
 }
 
 fn get(app: &mut App, e: u64) -> Value {
-    invoke(app, "physics.ragdoll.get", json!({"entity": e}))
+    ragdoll_info(&app.world, entity(e)).unwrap()
 }
 
 /// Position of the part with joint `name`.
@@ -76,11 +77,8 @@ fn a_human_ragdoll_falls_and_comes_to_rest_on_the_ground_in_one_piece() {
     let gap = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
     assert!((gap - 0.375).abs() < 0.08, "the arm came apart: {gap}");
     // A part is an ordinary body entity.
-    let p = info["parts"][0]["entity"].as_u64().unwrap();
-    assert_eq!(
-        invoke(&mut app, "physics.body.get", json!({"entity": p}))["motion_type"],
-        "dynamic"
-    );
+    let p = entity(info["parts"][0]["entity"].as_u64().unwrap());
+    assert_eq!(common::info(&mut app, p).motion_type, 2, "dynamic");
 }
 
 #[test]
@@ -118,11 +116,7 @@ fn a_kinematic_drive_holds_the_human_standing_and_off_lets_it_fall() {
 #[test]
 fn motors_drive_the_arms_down_and_teleport_poses_at_once() {
     let mut app = app();
-    invoke(
-        &mut app,
-        "physics.gravity.set",
-        json!({"gravity": [0.0, 0.0, 0.0]}),
-    );
+    common::settings(&mut app).gravity = [0.0; 3];
     let e = invoke(
         &mut app,
         "physics.ragdoll.create",
@@ -198,16 +192,13 @@ fn a_custom_ragdoll_hangs_together_and_removing_it_frees_its_bodies() {
     let (a, b) = (part(&info, "a"), part(&info, "b"));
     let gap = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
     assert!((gap - 0.7).abs() < 0.05, "{gap}");
-    invoke(&mut app, "physics.ragdoll.remove", json!({"entity": e}));
+    app.world.despawn(entity(e));
     run(&mut app, 1);
     assert_eq!(
         f(&invoke(&mut app, "physics.stats", json!({}))["bodies"]),
         bodies
     );
-    assert!(
-        app.invoke("physics.ragdoll.get", json!({"entity": e}))
-            .is_err()
-    );
+    assert!(ragdoll_info(&app.world, entity(e)).is_err());
     for (args, what) in [
         (json!({"preset": "custom", "parts": []}), "parts"),
         (
@@ -299,11 +290,8 @@ fn a_ragdoll_spawned_from_components_shares_settings_and_poses_its_part_entities
                 p["position"]
             );
         }
-        let body = invoke(&mut app, "physics.body.get", json!({"entity": p["entity"]}));
-        assert_eq!(
-            app.world.get::<PhysicsBody>(parts[j]).unwrap().id,
-            body["body"].as_u64().unwrap()
-        );
+        let body = common::info(&mut app, parts[j]).body;
+        assert_eq!(app.world.get::<PhysicsBody>(parts[j]).unwrap().id, body);
     }
 }
 
@@ -356,10 +344,7 @@ fn a_resting_ragdoll_is_not_written_and_losing_parts_or_its_component_keeps_enti
     app.world.remove::<Ragdoll>(root);
     run(&mut app, 1);
     assert_eq!(bodies(&mut app), all - 12.0);
-    assert!(
-        app.invoke("physics.ragdoll.get", json!({"entity": root.to_bits()}))
-            .is_err()
-    );
+    assert!(ragdoll_info(&app.world, root).is_err());
     assert_eq!(status(&app, root), None);
     assert!(app.world.contains(parts[0]));
     assert!(app.world.get::<PhysicsBody>(parts[0]).is_none());

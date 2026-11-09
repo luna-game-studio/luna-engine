@@ -3,8 +3,7 @@
 //! Gates: with 100k bodies asleep and nothing changed, sync-in takes under 0.5 ms; with 100k
 //! bodies awake, sync-out takes at most 1.5 times the "3 lookups/body" floor of the same run.
 //! Creating 10k bodies one call at a time, then the sync-in that makes them, takes at most 20 ms
-//! (median of 5 apps), through `spawn_body` (what C `luna_physics_create_body` does) and through
-//! `physics.body.create`, JSON included.
+//! (median of 5 apps), through `spawn_body` (what C `luna_physics_create_body` does).
 //!
 //! Run with `cargo test --release -p luna-physics-module --test sync_cost -- --ignored --nocapture`.
 
@@ -21,7 +20,6 @@ use luna_physics_module::{
     Velocity, sync_in, sync_out,
 };
 use luna_scene::Transform;
-use serde_json::json;
 
 const FRAMES: usize = 20;
 
@@ -238,17 +236,9 @@ fn creating_10k_bodies_one_call_at_a_time_is_linear() {
         luna_physics_module::spawn_body(&mut app.world, sphere, rb, t, Velocity::default())
             .unwrap();
     });
-    let invoked = creation(n, |app, at| {
-        let args = json!({"shape": {"kind": "sphere", "radius": 0.5}, "position": at});
-        app.invoke("physics.body.create", args).unwrap();
-    });
-    println!(
-        "{n} bodies one call at a time, with the sync-in: spawn_body {spawned:.2} ms, physics.body.create {invoked:.2} ms"
+    println!("{n} bodies one call at a time, with the sync-in: spawn_body {spawned:.2} ms");
+    assert!(
+        spawned <= 20.0,
+        "creating {n} bodies one spawn_body call at a time took {spawned:.2} ms (gate 20 ms)"
     );
-    for (how, t) in [("spawn_body", spawned), ("physics.body.create", invoked)] {
-        assert!(
-            t <= 20.0,
-            "creating {n} bodies one {how} call at a time took {t:.2} ms (gate 20 ms)"
-        );
-    }
 }

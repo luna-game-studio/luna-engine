@@ -4,11 +4,10 @@
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::luna_physics::body::{AllowedDofs, Body, MotionQuality};
-use luna_physics_module::luna_physics::layers::GroupFilterTable;
 use luna_physics_module::luna_physics::shape::SphereShape;
 use luna_physics_module::{
-    MotionType, PHYSICS, Physics, PhysicsBody, PhysicsLayerTable, PhysicsModule, RigidBody,
-    ShapeDesc, Velocity,
+    MotionType, PHYSICS, Physics, PhysicsBody, PhysicsLayerTable, PhysicsModule, PhysicsSettings,
+    RigidBody, ShapeDesc, Velocity,
 };
 use luna_scene::Transform;
 
@@ -364,9 +363,7 @@ fn with_body<R>(app: &App, e: Entity, f: impl FnOnce(&Body) -> R) -> R {
 fn editing_the_rigid_body_of_a_live_body_changes_that_body() {
     let mut app = app();
     let b = ball(&mut app, [0.0, 3.0, 0.0]);
-    let filter = luna_physics_module::group_filters_of_mut(&app.world)
-        .unwrap()
-        .add(std::sync::Arc::new(GroupFilterTable::new(4)));
+    let filter = luna_physics_module::layers::add_group_filter(&mut app.world, 4, &[]).unwrap();
     app.update();
     let id = body_id(&app, b);
     {
@@ -590,26 +587,18 @@ fn a_body_despawned_while_disabled_is_gone_after_enabling_and_settings_survive()
     let a = ball(&mut app, [0.0, 2.0, 0.0]);
     let b = ball(&mut app, [3.0, 2.0, 0.0]);
     run(&mut app, 5);
-    app.invoke(
-        "physics.settings.set",
-        serde_json::json!({"num_velocity_steps": 17}),
-    )
-    .unwrap();
-    app.invoke(
-        "physics.gravity.set",
-        serde_json::json!({"gravity": [0.0, -3.0, 0.0]}),
-    )
-    .unwrap();
+    let single = app.world.singleton("luna.physics");
+    let s = app.world.get_mut::<PhysicsSettings>(single).unwrap();
+    (s.num_velocity_steps, s.gravity) = (17, [0.0, -3.0, 0.0]);
     app.disable_module("luna.physics").unwrap();
     app.world.despawn(a);
     app.enable_module("luna.physics").unwrap();
     app.update();
     assert_eq!(stat(&mut app, "bodies"), 2);
-    let settings = app
-        .invoke("physics.settings.set", serde_json::json!({}))
-        .unwrap();
-    assert_eq!(settings["num_velocity_steps"], 17);
-    assert_eq!(settings["gravity"], serde_json::json!([0.0, -3.0, 0.0]));
+    let p = luna_physics_module::physics_of(&app.world).unwrap();
+    assert_eq!(p.world.settings().num_velocity_steps, 17);
+    assert_eq!(p.world.gravity().to_array(), [0.0, -3.0, 0.0]);
+    drop(p);
     let y0 = y(&app, b);
     run(&mut app, 5);
     assert!(y(&app, b) < y0, "still falling");
@@ -619,9 +608,7 @@ fn a_body_despawned_while_disabled_is_gone_after_enabling_and_settings_survive()
 fn live_edits_keep_working_after_the_module_is_disabled_and_enabled() {
     let mut app = app();
     let b = ball(&mut app, [0.0, 3.0, 0.0]);
-    let filter = luna_physics_module::group_filters_of_mut(&app.world)
-        .unwrap()
-        .add(std::sync::Arc::new(GroupFilterTable::new(4)));
+    let filter = luna_physics_module::layers::add_group_filter(&mut app.world, 4, &[]).unwrap();
     {
         let rb = &mut *app.world.get_mut::<RigidBody>(b).unwrap();
         rb.group_filter = filter;

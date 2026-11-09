@@ -1,9 +1,16 @@
 //! Joints, characters, vehicles, ragdolls and soft bodies carry on exactly across disabling and
 //! re-enabling the module, and across save_state / restore_state.
 
+mod common;
+
+use common::{body, cube, dynamic, entity, fixed};
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::PhysicsModule;
+use luna_physics_module::character::{character_info, create_character, move_character};
+use luna_physics_module::joint::{create_joint, set_joint_motor};
+use luna_physics_module::soft::{pin_soft_body_vertices, soft_body_info};
+use luna_physics_module::vehicle::{VehicleInput, drive_vehicle};
 use luna_scene::Transform;
 use serde_json::{Value, json};
 
@@ -23,70 +30,40 @@ fn scene() -> (App, u64, Vec<Value>) {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule::default()).unwrap();
-    invoke(
-        &mut app,
-        "physics.body.create",
-        json!({"shape": {"kind": "box", "half_extents": [30.0, 0.5, 30.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}),
-    );
-    let link = |app: &mut App, x: f32| {
-        invoke(
-            app,
-            "physics.body.create",
-            json!({"shape": {"kind": "box", "half_extents": [0.25, 0.05, 0.05]}, "position": [x, 4.0, 0.0]}),
-        )["entity"]
-            .clone()
-    };
+    body(&mut app, cube([30.0, 0.5, 30.0]), fixed(), [0.0, -0.5, 0.0]);
+    let link =
+        |app: &mut App, x: f32| body(app, cube([0.25, 0.05, 0.05]), dynamic(), [x, 4.0, 0.0]);
     let a = link(&mut app, 0.25);
     let b = link(&mut app, 0.75);
-    let hinge = invoke(
-        &mut app,
-        "physics.constraint.create",
-        json!({"type": "hinge", "body2": a, "settings": {"point1": [0.0, 4.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]}}),
-    )["entity"]
-        .clone();
-    invoke(
-        &mut app,
-        "physics.constraint.create",
-        json!({"type": "point", "body1": a, "body2": b, "settings": {"point1": [0.5, 4.0, 0.0]}}),
-    );
-    invoke(
-        &mut app,
-        "physics.constraint_motor.set",
-        json!({"entity": hinge, "state": "velocity", "target_angular_velocity": 2.0}),
-    );
-    let c = invoke(
-        &mut app,
-        "physics.character.create",
-        json!({"position": [-4.0, 0.0, 0.0]}),
-    )["entity"]
-        .clone();
-    invoke(
-        &mut app,
-        "physics.character.move",
-        json!({"entity": c, "velocity": [1.5, 0.0, 0.0]}),
-    );
-    let r = invoke(
-        &mut app,
-        "physics.character.create",
-        json!({"kind": "rigid", "position": [-4.0, 0.0, 3.0]}),
-    )["entity"]
-        .clone();
-    invoke(
-        &mut app,
-        "physics.character.move",
-        json!({"entity": r, "velocity": [0.0, 0.0, 1.0], "jump": 3.0}),
-    );
+    let w = &mut app.world;
+    let settings = json!({"point1": [0.0, 4.0, 0.0], "hinge_axis1": [0.0, 0.0, 1.0], "normal_axis1": [1.0, 0.0, 0.0]});
+    let hinge = create_joint(w, "hinge", None, a, Some(&settings)).unwrap();
+    create_joint(
+        w,
+        "point",
+        Some(a),
+        b,
+        Some(&json!({"point1": [0.5, 4.0, 0.0]})),
+    )
+    .unwrap();
+    let motor = json!({"state": "velocity", "target_angular_velocity": 2.0});
+    set_joint_motor(w, hinge, &motor).unwrap();
+    let c = create_character(w, &json!({"position": [-4.0, 0.0, 0.0]})).unwrap();
+    move_character(w, c, [1.5, 0.0, 0.0], 0.0).unwrap();
+    let r = create_character(w, &json!({"kind": "rigid", "position": [-4.0, 0.0, 3.0]})).unwrap();
+    move_character(w, r, [0.0, 0.0, 1.0], 3.0).unwrap();
     let car = invoke(
         &mut app,
         "physics.vehicle.create",
         json!({"kind": "car", "position": [0.0, 1.0, 8.0]}),
     )["entity"]
         .clone();
-    invoke(
-        &mut app,
-        "physics.vehicle_input.set",
-        json!({"entity": car, "forward": 1.0, "right": 0.2}),
-    );
+    let input = VehicleInput {
+        forward: 1.0,
+        right: 0.2,
+        ..VehicleInput::default()
+    };
+    drive_vehicle(&mut app.world, entity(car.as_u64().unwrap()), input).unwrap();
     let doll = invoke(
         &mut app,
         "physics.ragdoll.create",
@@ -107,12 +84,8 @@ fn scene() -> (App, u64, Vec<Value>) {
         .unwrap();
     run(&mut app, 5);
     // A pin changed at runtime is not part of the creation settings.
-    invoke(
-        &mut app,
-        "physics.soft_pin.set",
-        json!({"entity": cloth, "vertices": [0], "pinned": false}),
-    );
-    (app, cloth, vec![c, r])
+    pin_soft_body_vertices(&mut app.world, entity(cloth), &[0], false).unwrap();
+    (app, cloth, vec![json!(c.to_bits()), json!(r.to_bits())])
 }
 
 /// Every entity's pose (in entity order), the cloth's vertices and every character's state.
@@ -123,16 +96,11 @@ fn observe(app: &mut App, cloth: u64, chars: &[Value]) -> Vec<String> {
         .for_each(&mut app.world, |(e, t)| poses.push((e.to_bits(), *t)));
     poses.sort_by_key(|&(e, _)| e);
     let mut out: Vec<String> = poses.iter().map(|(e, t)| format!("{e} {t:?}")).collect();
-    out.push(
-        invoke(
-            app,
-            "physics.soft.get",
-            json!({"entity": cloth, "vertices": true}),
-        )["positions"]
-            .to_string(),
-    );
+    let soft = soft_body_info(&app.world, entity(cloth), true).unwrap();
+    out.push(soft["positions"].to_string());
     for c in chars {
-        out.push(invoke(app, "physics.character.get", json!({"entity": c})).to_string());
+        let c = entity(c.as_u64().unwrap());
+        out.push(character_info(&app.world, c).unwrap().to_string());
     }
     out
 }

@@ -1,7 +1,11 @@
-//! `physics.debug_draw.set`: physics drawn into the renderer's debug overlay as line sets.
+//! `PhysicsDebugSettings`: physics drawn into the renderer's debug overlay as line sets.
 
+mod common;
+
+use common::{ball, debug_draw, debug_settings, ground};
 use luna_app::App;
 use luna_physics_module::PhysicsModule;
+use luna_physics_module::character::create_character;
 use luna_renderer::{BATCH_DRAWS_BLOB, DebugBatch, LINES_BLOB, LineSet, TRIANGLES_BLOB};
 use serde_json::{Value, json};
 
@@ -12,22 +16,9 @@ fn app() -> App {
     app.world.register::<DebugBatch>();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule::default()).unwrap();
-    for (shape, motion_type, y) in [
-        (
-            json!({"kind": "box", "half_extents": [5.0, 0.5, 5.0]}),
-            "static",
-            -0.5,
-        ),
-        (json!({"kind": "sphere", "radius": 0.5}), "dynamic", 0.6),
-    ] {
-        let args = json!({"shape": shape, "motion_type": motion_type, "position": [0.0, y, 0.0]});
-        app.invoke("physics.body.create", args).unwrap();
-    }
+    ground(&mut app);
+    ball(&mut app, [0.0, 0.6, 0.0]);
     app
-}
-
-fn debug_draw(app: &mut App, args: Value) -> Value {
-    app.invoke("physics.debug_draw.set", args).unwrap()
 }
 
 /// What the line sets hold: (lines, batch draws, shadow casters, sets).
@@ -193,29 +184,22 @@ fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_world_and_the_bodies
         .world
         .step_draw_settings();
     assert!(step.internal_edge_removal && step.height_field_walk && step.submerged_volumes);
-    let settings = luna_physics_module::debug_draw_of(&app.world)
-        .unwrap()
-        .settings;
-    assert!(settings.bodies.draw_mesh_triangle_groups);
+    assert!(debug_settings(&mut app).mesh_triangle_groups);
 }
 
 #[test]
-fn bad_settings_are_rejected_and_change_nothing() {
+fn bad_json_settings_are_rejected() {
     let mut app = app();
+    let current = debug_settings(&mut app);
     for args in [
         json!({"enabled": true, "colour": "red"}),
         json!({"enabled": true, "contacts": 1}),
         json!({"enabled": true, "shape_color": "rainbow"}),
+        json!([true]),
     ] {
-        assert!(
-            app.invoke("physics.debug_draw.set", args.clone()).is_err(),
-            "{args}"
-        );
+        assert!(current.with_json(&args).is_err(), "{args}");
     }
-    let settings = luna_physics_module::debug_draw_of(&app.world)
-        .unwrap()
-        .settings;
-    assert!(!settings.enabled);
+    assert!(!debug_settings(&mut app).enabled);
     let s = debug_draw(&mut app, json!({"shape_color": "sleep"}));
     assert_eq!(s["shape_color"], "sleep");
     assert_eq!(s["soft_body_constraint_color"], "type");
@@ -225,7 +209,7 @@ fn bad_settings_are_rejected_and_change_nothing() {
 fn virtual_characters_are_drawn_unless_turned_off() {
     let mut app = app();
     let args = json!({"position": [3.0, 0.9, 0.0], "inner_body": false});
-    app.invoke("physics.character.create", args).unwrap();
+    create_character(&mut app.world, &args).unwrap();
     let s = debug_draw(&mut app, json!({"enabled": true}));
     assert_eq!(s["characters"], true);
     // The floor, the ball and the character's capsule (its cylinder and two caps).
@@ -238,7 +222,7 @@ fn virtual_characters_are_drawn_unless_turned_off() {
 fn character_traces_draw_what_a_character_did_while_it_moved() {
     let mut app = app();
     let args = json!({"position": [3.0, 0.9, 0.0], "inner_body": false});
-    app.invoke("physics.character.create", args).unwrap();
+    create_character(&mut app.world, &args).unwrap();
     let only_traces = json!({"enabled": true, "shapes": false, "characters": false,
         "constraints": false, "constraint_limits": false});
     debug_draw(&mut app, only_traces);

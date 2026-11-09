@@ -1,4 +1,7 @@
-//! `physics.vehicle.*`: a car, a motorcycle and a tank driven through capabilities.
+//! Vehicles: a car, a motorcycle and a tank made by `physics.vehicle.create` and driven through
+//! `VehicleInput`, and cars spawned from their components.
+
+mod common;
 
 use std::sync::Arc;
 
@@ -6,7 +9,9 @@ use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::luna_physics::math::Vec3A;
 use luna_physics_module::luna_physics::shape::{BoxShape, OffsetCenterOfMassShape, ShapeRef};
-use luna_physics_module::vehicle::{Vehicle, VehicleState, WheelState};
+use luna_physics_module::vehicle::{
+    Vehicle, VehicleInput, VehicleState, WheelState, drive_vehicle, vehicle_info,
+};
 use luna_physics_module::{PhysicsModule, RigidBody, spawn_shape};
 use luna_scene::Transform;
 use serde_json::{Value, json};
@@ -15,11 +20,8 @@ fn app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule::default()).unwrap();
-    invoke(
-        &mut app,
-        "physics.body.create",
-        json!({"shape": {"kind": "box", "half_extents": [200.0, 1.0, 200.0]}, "motion_type": "static", "position": [0.0, -1.0, 0.0]}),
-    );
+    let floor = common::cube([200.0, 1.0, 200.0]);
+    common::body(&mut app, floor, common::fixed(), [0.0, -1.0, 0.0]);
     app
 }
 
@@ -45,7 +47,26 @@ fn vehicle(app: &mut App, kind: &str) -> u64 {
 }
 
 fn get(app: &mut App, e: u64) -> Value {
-    invoke(app, "physics.vehicle.get", json!({"entity": e}))
+    vehicle_info(&app.world, entity(e)).unwrap()
+}
+
+/// Sets the driver input of vehicle `e`; the fields left out are 0.
+fn drive(app: &mut App, e: u64, input: VehicleInput) -> Result<(), String> {
+    drive_vehicle(&mut app.world, entity(e), input)
+}
+
+fn input(forward: f32, right: f32, brake: f32) -> VehicleInput {
+    VehicleInput {
+        forward,
+        right,
+        brake,
+        ..VehicleInput::default()
+    }
+}
+
+/// The simulated body of vehicle `e`.
+fn body(app: &mut App, e: u64) -> luna_physics_module::BodyInfo {
+    common::info(app, entity(e))
 }
 
 fn f(v: &Value) -> f64 {
@@ -60,11 +81,7 @@ fn a_car_settles_on_its_wheels_accelerates_through_gears_and_brakes() {
     let s = get(&mut app, car);
     assert_eq!(s["wheels_in_contact"], 4, "{s}");
     assert!(f(&s["speed"]).abs() < 0.05);
-    invoke(
-        &mut app,
-        "physics.vehicle_input.set",
-        json!({"entity": car, "forward": 1.0}),
-    );
+    drive(&mut app, car, input(1.0, 0.0, 0.0)).unwrap();
     run(&mut app, 240);
     let s = get(&mut app, car);
     assert!(f(&s["speed"]) > 5.0, "{s}");
@@ -79,11 +96,7 @@ fn a_car_settles_on_its_wheels_accelerates_through_gears_and_brakes() {
         .unwrap();
     assert!((state.speed as f64 - f(&s["speed"])).abs() < 1.0e-6);
 
-    invoke(
-        &mut app,
-        "physics.vehicle_input.set",
-        json!({"entity": car, "brake": 1.0}),
-    );
+    drive(&mut app, car, input(0.0, 0.0, 1.0)).unwrap();
     run(&mut app, 240);
     assert!(f(&get(&mut app, car)["speed"]).abs() < 0.1);
 }
@@ -93,14 +106,10 @@ fn steering_right_turns_the_car_clockwise_seen_from_above() {
     let mut app = app();
     let car = vehicle(&mut app, "car");
     run(&mut app, 60);
-    invoke(
-        &mut app,
-        "physics.vehicle_input.set",
-        json!({"entity": car, "forward": 0.5, "right": 1.0}),
-    );
+    drive(&mut app, car, input(0.5, 1.0, 0.0)).unwrap();
     run(&mut app, 180);
-    let b = invoke(&mut app, "physics.body.get", json!({"entity": car}));
-    assert!(f(&b["angular_velocity"][1]) < -0.3, "{b}");
+    let w = body(&mut app, car).angular_velocity;
+    assert!(w[1] < -0.3, "{w:?}");
     let s = get(&mut app, car);
     // Heading +z and turning right goes towards -x.
     assert!(f(&s["position"][0]) < -1.0, "{s}");
@@ -111,11 +120,7 @@ fn a_motorcycle_stays_upright_while_it_drives() {
     let mut app = app();
     let bike = vehicle(&mut app, "motorcycle");
     run(&mut app, 120);
-    invoke(
-        &mut app,
-        "physics.vehicle_input.set",
-        json!({"entity": bike, "forward": 1.0}),
-    );
+    drive(&mut app, bike, input(1.0, 0.0, 0.0)).unwrap();
     run(&mut app, 180);
     let s = get(&mut app, bike);
     assert_eq!(s["wheels_in_contact"], 2, "{s}");
@@ -132,14 +137,10 @@ fn a_tank_turns_on_the_spot() {
     let tank = vehicle(&mut app, "tank");
     run(&mut app, 120);
     let start = get(&mut app, tank)["position"].clone();
-    invoke(
-        &mut app,
-        "physics.vehicle_input.set",
-        json!({"entity": tank, "right": -1.0}),
-    );
+    drive(&mut app, tank, input(0.0, -1.0, 0.0)).unwrap();
     run(&mut app, 180);
-    let b = invoke(&mut app, "physics.body.get", json!({"entity": tank}));
-    assert!(f(&b["angular_velocity"][1]) > 1.0, "turns left: {b}");
+    let w = body(&mut app, tank).angular_velocity;
+    assert!(w[1] > 1.0, "turns left: {w:?}");
     let p = get(&mut app, tank)["position"].clone();
     let moved = (f(&p[0]) - f(&start[0])).hypot(f(&p[2]) - f(&start[2]));
     assert!(moved < 0.2, "moved {moved} m");
@@ -149,13 +150,7 @@ fn a_tank_turns_on_the_spot() {
 fn removing_a_vehicle_takes_its_body_and_bad_input_is_rejected() {
     let mut app = app();
     let car = vehicle(&mut app, "car");
-    let e = app
-        .invoke(
-            "physics.vehicle_input.set",
-            json!({"entity": car, "forward": 3.0}),
-        )
-        .unwrap_err()
-        .to_string();
+    let e = drive(&mut app, car, input(3.0, 0.0, 0.0)).unwrap_err();
     assert!(e.contains("-1..=1"), "{e}");
     let e = app
         .invoke(
@@ -165,30 +160,28 @@ fn removing_a_vehicle_takes_its_body_and_bad_input_is_rejected() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("wheel_count"), "{e}");
-    invoke(&mut app, "physics.vehicle.remove", json!({"entity": car}));
+    app.world.despawn(entity(car));
+    luna_physics_module::sync_in(&mut app.world);
     assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 1);
     run(&mut app, 10);
 }
 
 const VEHICLE: &str = "luna-physics-module::Vehicle";
 const WHEEL: &str = "luna-physics-module::VehicleWheel";
-const INPUT: &str = "luna-physics-module::VehicleInput";
 
 fn entity(bits: u64) -> Entity {
     Entity::from_bits(bits).unwrap()
 }
 
 fn spawn(app: &mut App, components: Value) -> u64 {
-    invoke(app, "ecs.spawn", json!({ "components": components }))["entity"]
-        .as_u64()
-        .unwrap()
+    common::spawn_json(app, components).to_bits()
 }
 
 fn state(app: &App, v: u64) -> VehicleState {
     *app.world.get::<VehicleState>(entity(v)).unwrap()
 }
 
-/// A 1500 kg car chassis built with `ecs.spawn`: a box with its center of mass at its bottom,
+/// A 1500 kg car chassis spawned from components: a box with its center of mass at its bottom,
 /// front wheels steering and driven by differential 1, back wheels with a hand brake.
 fn spawned_car(app: &mut App) -> (u64, Vec<u64>) {
     let shape = Arc::new(OffsetCenterOfMassShape::new(
@@ -225,14 +218,14 @@ fn spawned_car(app: &mut App) -> (u64, Vec<u64>) {
                     "max_hand_brake_torque": if front { 0.0 } else { 4000.0 }},
             }),
         );
-        invoke(app, "ecs.attach", json!({"entity": w, "parent": car}));
+        app.world.attach(entity(w), entity(car), None).unwrap();
         wheels.push(w);
     }
     (car, wheels)
 }
 
 #[test]
-fn a_car_spawned_through_ecs_spawn_with_wheel_children_drives() {
+fn a_car_spawned_from_components_with_wheel_children_drives() {
     let mut app = app();
     let (car, wheels) = spawned_car(&mut app);
     run(&mut app, 90);
@@ -246,11 +239,7 @@ fn a_car_spawned_through_ecs_spawn_with_wheel_children_drives() {
         let t = app.world.get::<Transform>(entity(w)).unwrap();
         assert!(t.translation[1] < -0.3, "{t:?}");
     }
-    invoke(
-        &mut app,
-        "ecs.set",
-        json!({"entity": car, "components": {INPUT: {"forward": 1.0}}}),
-    );
+    app.world.insert(entity(car), (input(1.0, 0.0, 0.0),));
     run(&mut app, 120);
     let s = state(&app, car);
     assert!(s.speed > 2.0 && s.gear >= 1, "{s:?}");
@@ -271,11 +260,7 @@ fn a_car_that_loses_its_chassis_body_waits_detached_until_the_body_returns() {
     app.world.insert(entity(car), (body,));
     run(&mut app, 60);
     assert_eq!(state(&app, car).status, VehicleState::LIVE);
-    invoke(
-        &mut app,
-        "physics.vehicle_input.set",
-        json!({"entity": car, "forward": 1.0}),
-    );
+    drive(&mut app, car, input(1.0, 0.0, 0.0)).unwrap();
     run(&mut app, 120);
     assert!(state(&app, car).speed > 2.0, "{:?}", state(&app, car));
 }
@@ -285,7 +270,7 @@ fn despawning_a_wheel_remakes_the_car_without_it() {
     let mut app = app();
     let (car, wheels) = spawned_car(&mut app);
     run(&mut app, 60);
-    invoke(&mut app, "ecs.despawn", json!({"entity": wheels[3]}));
+    app.world.despawn(entity(wheels[3]));
     run(&mut app, 1);
     assert_eq!(state(&app, car).status, VehicleState::LIVE);
     let left: Vec<u64> = get(&mut app, car)["wheels"]
@@ -302,7 +287,7 @@ fn a_car_without_wheels_is_invalid() {
     let mut app = app();
     let (car, wheels) = spawned_car(&mut app);
     for w in wheels {
-        invoke(&mut app, "ecs.despawn", json!({"entity": w}));
+        app.world.despawn(entity(w));
     }
     run(&mut app, 1);
     assert_eq!(state(&app, car).status, VehicleState::INVALID);
@@ -313,8 +298,7 @@ fn a_parked_car_is_not_written_once_asleep() {
     let mut app = app();
     let car = vehicle(&mut app, "car");
     run(&mut app, 600);
-    let b = invoke(&mut app, "physics.body.get", json!({"entity": car}));
-    assert_eq!(b["active"], false, "{b}");
+    assert_eq!(body(&mut app, car).active, 0, "asleep");
     let wheel = app
         .world
         .children(entity(car))

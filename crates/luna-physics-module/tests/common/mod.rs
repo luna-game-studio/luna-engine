@@ -5,8 +5,8 @@
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::{
-    BodyInfo, MotionType, PHYSICS, PhysicsModule, PhysicsSettings, RigidBody, ShapeDesc, Velocity,
-    body_info, spawn_body, sync_in,
+    BodyInfo, MotionType, PHYSICS, PhysicsDebugSettings, PhysicsModule, PhysicsSettings, RigidBody,
+    ShapeDesc, Velocity, body_info, spawn_body, sync_in,
 };
 use luna_scene::Transform;
 
@@ -83,4 +83,91 @@ pub fn info(app: &mut App, e: Entity) -> BodyInfo {
 pub fn settings(app: &mut App) -> &mut PhysicsSettings {
     let single = app.world.singleton(PHYSICS);
     app.world.get_mut::<PhysicsSettings>(single).unwrap()
+}
+
+/// Writes the components named in `components` (`{name: {field: value}}`) into `e`: the given
+/// fields over the component it has, or over the component's defaults.
+pub fn set_json(app: &mut App, e: Entity, components: serde_json::Value) {
+    let w = &mut app.world;
+    for (name, value) in components.as_object().unwrap() {
+        let id = w
+            .component_id_by_name(name)
+            .unwrap_or_else(|| panic!("{name}"));
+        let d = w.component_desc(id).unwrap().clone();
+        let mut bytes = match w.get_raw(e, id) {
+            // SAFETY: the column holds `size` bytes for this row.
+            Some(p) => unsafe { std::slice::from_raw_parts(p, d.size as usize) }.to_vec(),
+            None if d.default.is_empty() => vec![0; d.size as usize],
+            None => d.default.clone(),
+        };
+        luna_app::reflect::write(&d, value, &mut bytes).unwrap();
+        w.insert_raw(e, &[(id, &bytes)]).unwrap();
+    }
+}
+
+/// Spawns an entity with the components of [`set_json`].
+pub fn spawn_json(app: &mut App, components: serde_json::Value) -> Entity {
+    let e = app.world.spawn_empty();
+    set_json(app, e, components);
+    e
+}
+
+/// The JSON reading of component `name` on `e`, `Null` when it has none.
+pub fn get_json(app: &App, e: Entity, name: &str) -> serde_json::Value {
+    let w = &app.world;
+    let id = w.component_id_by_name(name).unwrap();
+    let d = w.component_desc(id).unwrap();
+    match w.get_raw(e, id) {
+        // SAFETY: the column holds `size` bytes for this row.
+        Some(p) => {
+            let bytes = unsafe { std::slice::from_raw_parts(p, d.size as usize) };
+            luna_app::reflect::read(d, bytes).unwrap()
+        }
+        None => serde_json::Value::Null,
+    }
+}
+
+/// A primitive shape from its JSON form (`{kind, half_extents | radius | half_height}`).
+pub fn shape_json(v: &serde_json::Value) -> ShapeDesc {
+    let n = |k: &str| v[k].as_f64().unwrap() as f32;
+    match v["kind"].as_str().unwrap() {
+        "box" => {
+            let h = v["half_extents"].as_array().unwrap();
+            let h: Vec<f32> = h.iter().map(|x| x.as_f64().unwrap() as f32).collect();
+            ShapeDesc::Box {
+                half_extents: [h[0], h[1], h[2]],
+            }
+        }
+        "sphere" => ShapeDesc::Sphere {
+            radius: n("radius"),
+        },
+        "capsule" => ShapeDesc::Capsule {
+            half_height: n("half_height"),
+            radius: n("radius"),
+        },
+        "cylinder" => ShapeDesc::Cylinder {
+            half_height: n("half_height"),
+            radius: n("radius"),
+        },
+        k => panic!("no shape {k}"),
+    }
+}
+
+pub fn entity(bits: u64) -> Entity {
+    Entity::from_bits(bits).unwrap()
+}
+
+/// The `luna.physics` singleton's debug draw settings with the fields of `args` applied (see
+/// `PhysicsDebugSettings::with_json`); returns them as JSON.
+pub fn debug_draw(app: &mut App, args: serde_json::Value) -> serde_json::Value {
+    let single = app.world.singleton(PHYSICS);
+    let s = app.world.get_mut::<PhysicsDebugSettings>(single).unwrap();
+    *s = s.with_json(&args).unwrap();
+    s.to_json()
+}
+
+/// The `luna.physics` singleton's debug draw settings.
+pub fn debug_settings(app: &mut App) -> PhysicsDebugSettings {
+    let single = app.world.singleton(PHYSICS);
+    *app.world.get::<PhysicsDebugSettings>(single).unwrap()
 }

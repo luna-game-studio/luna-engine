@@ -1,67 +1,54 @@
 //! Corrupted module states: `restore_state` fails and changes nothing, or the restored
 //! simulation runs on.
 
+mod common;
+
+use common::{body, cube, dynamic, fixed};
 use luna_app::App;
-use luna_physics_module::{PhysicsModule, restore_state, save_state};
-use serde_json::{Value, json};
+use luna_physics::math::{Quat, Vec3A};
+use luna_physics_module::character::{create_character, move_character};
+use luna_physics_module::joint::create_joint;
+use luna_physics_module::vehicle::{VehicleInput, create_vehicle, drive_vehicle};
+use luna_physics_module::{restore_state, save_state};
+use serde_json::json;
 
 const CASES: usize = 200;
 
-fn invoke(app: &mut App, id: &str, args: Value) -> Value {
-    app.invoke(id, args)
-        .unwrap_or_else(|e| panic!("{id} failed: {e}"))
-}
-
 /// A floor, a jointed pair of boxes, both kinds of character and a car, run for a while.
 fn scene() -> App {
-    let mut app = App::new();
-    app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule::default()).unwrap();
-    invoke(
+    let mut app = common::app();
+    body(&mut app, cube([30.0, 0.5, 30.0]), fixed(), [0.0, -0.5, 0.0]);
+    let a = body(
         &mut app,
-        "physics.body.create",
-        json!({"shape": {"kind": "box", "half_extents": [30.0, 0.5, 30.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}),
+        cube([0.25, 0.05, 0.05]),
+        dynamic(),
+        [0.25, 2.0, 0.0],
     );
-    let boxes: Vec<Value> = [0.25, 0.75]
-        .iter()
-        .map(|x| {
-            invoke(
-                &mut app,
-                "physics.body.create",
-                json!({"shape": {"kind": "box", "half_extents": [0.25, 0.05, 0.05]}, "position": [x, 2.0, 0.0]}),
-            )["entity"]
-                .clone()
-        })
-        .collect();
-    invoke(
+    let b = body(
         &mut app,
-        "physics.constraint.create",
-        json!({"type": "point", "body1": boxes[0], "body2": boxes[1], "settings": {"point1": [0.5, 2.0, 0.0]}}),
+        cube([0.25, 0.05, 0.05]),
+        dynamic(),
+        [0.75, 2.0, 0.0],
     );
+    let w = &mut app.world;
+    create_joint(
+        w,
+        "point",
+        Some(a),
+        b,
+        Some(&json!({"point1": [0.5, 2.0, 0.0]})),
+    )
+    .unwrap();
     for (kind, z) in [("virtual", 0.0), ("rigid", 3.0)] {
-        let c = invoke(
-            &mut app,
-            "physics.character.create",
-            json!({"kind": kind, "position": [-4.0, 0.0, z]}),
-        )["entity"]
-            .clone();
-        invoke(
-            &mut app,
-            "physics.character.move",
-            json!({"entity": c, "velocity": [1.0, 0.0, 0.0]}),
-        );
+        let c = create_character(w, &json!({"kind": kind, "position": [-4.0, 0.0, z]})).unwrap();
+        move_character(w, c, [1.0, 0.0, 0.0], 0.0).unwrap();
     }
-    let car = invoke(
-        &mut app,
-        "physics.vehicle.create",
-        json!({"kind": "car", "position": [0.0, 1.0, 8.0]}),
-    )["entity"]
-        .clone();
-    invoke(
-        &mut app,
-        "physics.vehicle_input.set",
-        json!({"entity": car, "forward": 1.0}),
-    );
+    let car = create_vehicle(w, "car", Vec3A::new(0.0, 1.0, 8.0), Quat::IDENTITY, None).unwrap();
+    let input = VehicleInput {
+        forward: 1.0,
+        ..VehicleInput::default()
+    };
+    drive_vehicle(w, car, input).unwrap();
     for _ in 0..20 {
         app.update();
     }

@@ -1,14 +1,18 @@
-//! `luna.physics_hair`: GPU hair on a head through `physics_hair.*`. The simulation tests skip
-//! without a GPU adapter.
+//! `luna.physics_hair`: GPU hair on a head, made with `create_hair` and read with
+//! `physics_hair.get`. The simulation tests skip without a GPU adapter.
+
+mod common;
 
 use luna_app::App;
 use luna_app::testing::check_capabilities;
 use luna_ecs::{CORE, Entity, Time};
 use luna_physics_module::PhysicsModule;
-use luna_physics_module::hair::{PHYSICS_HAIR, PhysicsHairModule, hair_state};
+use luna_physics_module::hair::{
+    PHYSICS_HAIR, PhysicsHair, PhysicsHairModule, create_hair, hair_state,
+};
 use luna_renderer::{
-    Backend, DirectionalLight, GpuReadback, MeshInstance, RenderPass, RendererConfig,
-    RendererModule, Target,
+    Backend, DirectionalLight, GpuReadback, MeshInstance, PROCEDURAL, RenderPass, RendererConfig,
+    RendererModule, SphereMesh, Target, procedural_api,
 };
 use luna_scene::{SceneModule, Transform};
 use serde_json::{Value, json};
@@ -45,6 +49,11 @@ fn invoke(app: &mut App, id: &str, args: Value) -> Value {
         .unwrap_or_else(|e| panic!("{id} failed: {e}"))
 }
 
+/// A head with hair from `args` (see `create_hair`), as entity bits.
+fn hair(app: &mut App, args: Value) -> Value {
+    json!(create_hair(&mut app.world, &args).unwrap().to_bits())
+}
+
 fn run(app: &mut App, frames: u32) {
     for _ in 0..frames {
         app.update();
@@ -61,7 +70,7 @@ fn hair_capabilities_pass_the_capability_check() {
     // luna.physics singletons).
     let fixture = || {
         let mut app = app(Backend::Null).unwrap();
-        let e = invoke(&mut app, "physics_hair.create", json!({}))["entity"].clone();
+        let e = hair(&mut app, json!({}));
         assert_eq!(e, (1u64 << 32) | 2);
         app
     };
@@ -71,12 +80,7 @@ fn hair_capabilities_pass_the_capability_check() {
 #[test]
 fn without_a_gpu_the_hair_exists_but_says_why_it_is_not_simulated() {
     let mut app = app(Backend::Null).unwrap();
-    let e = invoke(
-        &mut app,
-        "physics_hair.create",
-        json!({"strands": 10, "segments": 4}),
-    )["entity"]
-        .clone();
+    let e = hair(&mut app, json!({"strands": 10, "segments": 4}));
     run(&mut app, 3);
     let info = invoke(&mut app, "physics_hair.get", json!({"entity": e}));
     assert_eq!(info["simulated"], false);
@@ -91,13 +95,11 @@ fn without_a_gpu_the_hair_exists_but_says_why_it_is_not_simulated() {
         (json!({"entity": 999}), "entity"),
         (json!({"colour": "red"}), "colour"),
     ] {
-        let err = app
-            .invoke("physics_hair.create", args)
-            .unwrap_err()
-            .to_string();
+        let err = create_hair(&mut app.world, &args).unwrap_err();
         assert!(err.contains(what), "{err}");
     }
-    invoke(&mut app, "physics_hair.remove", json!({"entity": e}));
+    let head = Entity::from_bits(e.as_u64().unwrap()).unwrap();
+    app.world.remove::<PhysicsHair>(head);
     assert!(
         app.invoke("physics_hair.get", json!({"entity": e}))
             .is_err()
@@ -132,12 +134,10 @@ fn hangs_and_follows(backend: Backend) {
     let Some(mut app) = app(backend) else {
         return;
     };
-    let head = invoke(
+    let head = hair(
         &mut app,
-        "physics_hair.create",
         json!({"position": [0.0, 1.5, 0.0], "strands": 48, "length": 0.3, "radius": 0.12}),
-    )["entity"]
-        .clone();
+    );
     run(&mut app, 120);
     let info = read_back(&mut app, &head, true);
     assert_eq!(info["simulated"], true, "{info}");
@@ -194,14 +194,10 @@ fn hair_runs_as_simulate_passes_and_reads_back_only_when_asked() {
     run(&mut app, 200);
     assert_eq!(count::<GpuReadback>(&mut app), 0);
     // Debug drawing reads the whole state back.
-    invoke(&mut app, "physics.debug_draw.set", json!({"enabled": true}));
+    common::debug_draw(&mut app, json!({"enabled": true}));
     run(&mut app, 2);
     assert!(count::<GpuReadback>(&mut app) > 1);
-    invoke(
-        &mut app,
-        "physics.debug_draw.set",
-        json!({"enabled": false}),
-    );
+    common::debug_draw(&mut app, json!({"enabled": false}));
     run(&mut app, 2);
     assert_eq!(count::<GpuReadback>(&mut app), 0);
 }
@@ -212,15 +208,11 @@ fn hair_rests_on_a_box_floor() {
     let Some(mut app) = app(Backend::WebGpu) else {
         return;
     };
-    let floor = json!({
-        "shape": {"kind": "box", "half_extents": [2.0, 0.5, 2.0]},
-        "motion_type": "static",
-        "position": [0.0, -0.5, 0.0],
-    });
-    invoke(&mut app, "physics.body.create", floor);
+    let floor = common::cube([2.0, 0.5, 2.0]);
+    common::body(&mut app, floor, common::fixed(), [0.0, -0.5, 0.0]);
     // Without the floor the tips would hang 0.2 m below its top.
     let args = json!({"position": [0.0, 0.4, 0.0], "strands": 24, "length": 0.6});
-    let head = invoke(&mut app, "physics_hair.create", args)["entity"].clone();
+    let head = hair(&mut app, args);
     run(&mut app, 120);
     let info = read_back(&mut app, &head, false);
     assert!(f(&info["lowest_tip"]) > -0.02, "{info}");
@@ -230,11 +222,9 @@ fn hair_rests_on_a_box_floor() {
 fn hair_app(frames: u32) -> Option<(App, Entity)> {
     let mut app = app(Backend::WebGpu)?;
     let args = json!({"position": [0.0, 1.5, 0.0], "strands": 24, "segments": 8});
-    let head = invoke(&mut app, "physics_hair.create", args)["entity"]
-        .as_u64()
-        .unwrap();
+    let head = create_hair(&mut app.world, &args).unwrap();
     run(&mut app, frames);
-    Some((app, Entity::from_bits(head).unwrap()))
+    Some((app, head))
 }
 
 fn frames(app: &mut App, head: Entity) -> f64 {
@@ -300,13 +290,9 @@ fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_stran
         return;
     };
     // A mesh and a light in the scene too (wgpu refuses frames without them).
-    let mesh = invoke(
-        &mut app,
-        "render.mesh_sphere.create",
-        json!({"subdivisions": 2}),
-    )["mesh"]
-        .as_u64()
-        .and_then(luna_ecs::Entity::from_bits);
+    let api = app.api(PROCEDURAL).unwrap();
+    let made = procedural_api::sphere(&api, &mut app.world, &SphereMesh { subdivisions: 2 });
+    let mesh = made.unwrap().mesh;
     let at = Transform::from_translation([0.0, 0.0, -5.0]);
     app.world.spawn((
         at,
@@ -331,7 +317,7 @@ fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_stran
     );
     let only_hair = json!({"enabled": true, "wireframe": false, "constraints": false,
         "constraint_limits": false, "characters": false});
-    invoke(&mut app, "physics.debug_draw.set", only_hair);
+    common::debug_draw(&mut app, only_hair);
     // The rods and the render strands once a state came back.
     let mut lines = 0.0;
     for _ in 0..30 {
@@ -342,7 +328,7 @@ fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_stran
         }
     }
     assert_eq!(lines, 2.0 * 192.0);
-    invoke(&mut app, "physics.debug_draw.set", json!({"hair": false}));
+    common::debug_draw(&mut app, json!({"hair": false}));
     run(&mut app, 1);
     assert_eq!(f(&stats(&mut app)["debug_lines"]), 0.0);
     app.disable_module(PHYSICS_HAIR).unwrap();

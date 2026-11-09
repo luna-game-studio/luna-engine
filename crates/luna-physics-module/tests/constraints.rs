@@ -1,30 +1,41 @@
-//! `physics.constraint.*`: joints between entities, invoked as an agent would.
+//! Joints between entities: made from JSON settings or as components.
 
+mod common;
+
+use common::{
+    app, dynamic, entity, fixed, get_json, run, set_json, settings, shape_json, spawn_json,
+};
 use luna_app::App;
-use luna_physics_module::PhysicsModule;
-use luna_scene::{SceneModule, Transform};
+use luna_physics_module::joint::{
+    create_joint, joint_info, list_joints, remove_joint, set_joint_enabled, set_joint_motor,
+};
+use luna_physics_module::remove_body;
+use luna_scene::Transform;
 use serde_json::{Value, json};
 
-fn app() -> App {
-    let mut app = App::new();
-    app.add_module(SceneModule).unwrap();
-    app.add_module(PhysicsModule::default()).unwrap();
-    app
-}
-
-fn invoke(app: &mut App, id: &str, args: Value) -> Value {
-    app.invoke(id, args)
-        .unwrap_or_else(|e| panic!("{id} failed: {e}"))
-}
-
 fn body(app: &mut App, shape: Value, at: [f32; 3]) -> u64 {
-    invoke(
-        app,
-        "physics.body.create",
-        json!({"shape": shape, "position": at}),
-    )["entity"]
-        .as_u64()
-        .unwrap()
+    common::body(app, shape_json(&shape), dynamic(), at).to_bits()
+}
+
+fn get(app: &mut App, j: u64) -> Value {
+    joint_info(&mut app.world, entity(j)).unwrap()
+}
+
+fn list(app: &mut App) -> Vec<Value> {
+    list_joints(&mut app.world).unwrap()
+}
+
+fn motor(app: &mut App, j: u64, args: Value) -> Result<Value, String> {
+    set_joint_motor(&mut app.world, entity(j), &args)
+}
+
+fn no_gravity(app: &mut App) {
+    settings(app).gravity = [0.0; 3];
+}
+
+/// The angular velocity of `e`'s body.
+fn spin(app: &mut App, e: u64) -> [f32; 3] {
+    common::info(app, entity(e)).angular_velocity
 }
 
 fn ball(app: &mut App, at: [f32; 3]) -> u64 {
@@ -32,13 +43,10 @@ fn ball(app: &mut App, at: [f32; 3]) -> u64 {
 }
 
 fn joint(app: &mut App, kind: &str, body1: Option<u64>, body2: u64, settings: Value) -> u64 {
-    invoke(
-        app,
-        "physics.constraint.create",
-        json!({"type": kind, "body1": body1, "body2": body2, "settings": settings}),
-    )["entity"]
-        .as_u64()
-        .unwrap()
+    let (body1, body2) = (body1.map(entity), entity(body2));
+    create_joint(&mut app.world, kind, body1, body2, Some(&settings))
+        .unwrap_or_else(|e| panic!("{kind}: {e}"))
+        .to_bits()
 }
 
 fn position(app: &App, e: u64) -> [f32; 3] {
@@ -52,12 +60,6 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
         .map(|(x, y)| (x - y) * (x - y))
         .sum::<f32>()
         .sqrt()
-}
-
-fn run(app: &mut App, frames: u32) {
-    for _ in 0..frames {
-        app.update();
-    }
 }
 
 #[test]
@@ -83,7 +85,7 @@ fn a_hinge_to_the_world_swings_a_ball_on_a_circle() {
         lowest = lowest.min(p[1]);
     }
     assert!(lowest < 2.1, "swung down to {lowest}");
-    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    let info = get(&mut app, j);
     assert_eq!(info["type"], "hinge");
     assert_eq!(info["body1"], 0);
     assert_eq!(info["body2"], b);
@@ -101,11 +103,7 @@ fn a_hinge_to_the_world_swings_a_ball_on_a_circle() {
 #[test]
 fn a_velocity_motor_spins_a_hinged_wheel_at_its_target_speed() {
     let mut app = app();
-    invoke(
-        &mut app,
-        "physics.gravity.set",
-        json!({"gravity": [0.0, 0.0, 0.0]}),
-    );
+    no_gravity(&mut app);
     let wheel = body(
         &mut app,
         json!({"kind": "cylinder", "half_height": 0.1, "radius": 0.5}),
@@ -119,18 +117,16 @@ fn a_velocity_motor_spins_a_hinged_wheel_at_its_target_speed() {
         json!({"point1": [0.0, 2.0, 0.0], "hinge_axis1": [0.0, 1.0, 0.0], "normal_axis1": [1.0, 0.0, 0.0],
                "motor": {"max_torque_limit": 1000.0, "min_torque_limit": -1000.0}}),
     );
-    let motor = invoke(
+    let m = motor(
         &mut app,
-        "physics.constraint_motor.set",
-        json!({"entity": j, "state": "velocity", "target_angular_velocity": 2.0}),
+        j,
+        json!({"state": "velocity", "target_angular_velocity": 2.0}),
     );
-    assert_eq!(motor["state"], "velocity");
+    assert_eq!(m.unwrap()["state"], "velocity");
     run(&mut app, 60);
-    let w = invoke(&mut app, "physics.body.get", json!({"entity": wheel}))["angular_velocity"][1]
-        .as_f64()
-        .unwrap();
+    let w = spin(&mut app, wheel)[1];
     assert!((w - 2.0).abs() < 0.05, "spins at {w} rad/s");
-    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    let info = get(&mut app, j);
     assert_eq!(info["motor"]["target_angular_velocity"], 2.0);
 }
 
@@ -164,8 +160,7 @@ fn a_chain_of_point_joints_hangs_together() {
         "stretched to {end:?}"
     );
     assert!(end[1] < 3.0, "does not hang: {end:?}");
-    let list = invoke(&mut app, "physics.constraint.list", json!({}));
-    assert_eq!(list["constraints"].as_array().unwrap().len(), 6);
+    assert_eq!(list(&mut app).len(), 6);
 }
 
 #[test]
@@ -181,18 +176,14 @@ fn a_disabled_joint_lets_go_and_enabling_it_again_holds() {
     );
     run(&mut app, 30);
     assert!((position(&app, b)[1] - 3.0).abs() < 1.0e-3);
-    invoke(
-        &mut app,
-        "physics.constraint.set",
-        json!({"entity": j, "enabled": false}),
-    );
+    set_joint_enabled(&mut app.world, entity(j), false).unwrap();
     run(&mut app, 30);
     assert!(
         position(&app, b)[1] < 2.0,
         "fell to {:?}",
         position(&app, b)
     );
-    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    let info = get(&mut app, j);
     assert_eq!(info["enabled"], false);
 }
 
@@ -208,26 +199,16 @@ fn losing_a_body_detaches_its_joint_until_the_joint_names_a_live_body_again() {
         b,
         json!({"point1": [0.0, 3.0, 0.0], "point2": [1.0, 3.0, 0.0]}),
     );
-    invoke(&mut app, "physics.body.remove", json!({"entity": a}));
+    remove_body(&mut app.world, entity(a)).unwrap();
     assert!(app.world.contains(luna_ecs::Entity::from_bits(j).unwrap()));
     assert_eq!(status(&mut app, j), 2);
-    let list = invoke(&mut app, "physics.constraint.list", json!({}));
-    assert_eq!(list["constraints"][0]["status"], "detached", "{list}");
-    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    let list = list(&mut app);
+    assert_eq!(list[0]["status"], "detached", "{list:?}");
+    let info = get(&mut app, j);
     assert_eq!(info["lambdas"], Value::Null);
 
-    let c = invoke(
-        &mut app,
-        "physics.body.create",
-        json!({"shape": {"kind": "sphere", "radius": 0.2}, "position": [0.0, 3.0, 0.0], "motion_type": "static"}),
-    )["entity"]
-        .as_u64()
-        .unwrap();
-    invoke(
-        &mut app,
-        "ecs.set",
-        json!({"entity": j, "components": {JOINT: {"body1": c}}}),
-    );
+    let c = common::body(&mut app, common::sphere(0.2), fixed(), [0.0, 3.0, 0.0]).to_bits();
+    set_json(&mut app, entity(j), json!({JOINT: {"body1": c}}));
     run(&mut app, 60);
     assert_eq!(status(&mut app, j), 1);
     let d = distance(position(&app, c), position(&app, b));
@@ -320,10 +301,10 @@ fn every_joint_type_can_be_created_from_json() {
     ];
     for (kind, settings) in cases {
         let j = joint(&mut app, kind, Some(a), b, settings);
-        let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+        let info = get(&mut app, j);
         assert_eq!(info["type"], kind);
         run(&mut app, 2);
-        invoke(&mut app, "physics.constraint.remove", json!({"entity": j}));
+        remove_joint(&mut app.world, entity(j)).unwrap();
     }
     for (kind, settings, what) in [
         (
@@ -339,33 +320,17 @@ fn every_joint_type_can_be_created_from_json() {
         ),
         ("gear", json!({"hinge1": hinge_a}), "both joints"),
     ] {
-        let e = app
-            .invoke(
-                "physics.constraint.create",
-                json!({"type": kind, "body2": b, "settings": settings}),
-            )
-            .unwrap_err()
-            .to_string();
+        let e = create_joint(&mut app.world, kind, None, entity(b), Some(&settings)).unwrap_err();
         assert!(e.contains(what), "{kind}: {e}");
     }
-    let e = app
-        .invoke(
-            "physics.constraint_motor.set",
-            json!({"entity": hinge_a, "state": "on"}),
-        )
-        .unwrap_err()
-        .to_string();
+    let e = motor(&mut app, hinge_a, json!({"state": "on"})).unwrap_err();
     assert!(e.contains("state"), "{e}");
 }
 
 #[test]
 fn a_slider_position_motor_moves_its_body_to_the_target() {
     let mut app = app();
-    invoke(
-        &mut app,
-        "physics.gravity.set",
-        json!({"gravity": [0.0, 0.0, 0.0]}),
-    );
+    no_gravity(&mut app);
     let b = ball(&mut app, [0.0, 2.0, 0.0]);
     let j = joint(
         &mut app,
@@ -375,15 +340,16 @@ fn a_slider_position_motor_moves_its_body_to_the_target() {
         json!({"point1": [0.0, 2.0, 0.0], "slider_axis1": [1.0, 0.0, 0.0], "normal_axis1": [0.0, 1.0, 0.0],
                "motor": {"spring": {"frequency_or_stiffness": 2.0, "damping": 1.0}, "min_force_limit": -1000.0, "max_force_limit": 1000.0}}),
     );
-    invoke(
+    motor(
         &mut app,
-        "physics.constraint_motor.set",
-        json!({"entity": j, "state": "position", "target_position": 0.8}),
-    );
+        j,
+        json!({"state": "position", "target_position": 0.8}),
+    )
+    .unwrap();
     run(&mut app, 180);
     let p = position(&app, b);
     assert!((p[0] - 0.8).abs() < 0.02, "at {p:?}");
-    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    let info = get(&mut app, j);
     assert!((info["current"]["position"].as_f64().unwrap() - 0.8).abs() < 0.02);
 }
 
@@ -397,20 +363,18 @@ fn hinge_fields(at: [f32; 3]) -> Value {
 }
 
 fn status(app: &mut App, j: u64) -> Value {
-    invoke(app, "ecs.get", json!({"entity": j}))["components"][STATE]["status"].clone()
+    get_json(app, entity(j), STATE)["status"].clone()
 }
 
 #[test]
-fn a_hinge_spawned_through_ecs_spawn_swings_its_ball_on_a_circle() {
+fn a_hinge_spawned_as_components_swings_its_ball_on_a_circle() {
     let mut app = app();
     let b = ball(&mut app, [1.0, 3.0, 0.0]);
-    let j = invoke(
+    let j = spawn_json(
         &mut app,
-        "ecs.spawn",
-        json!({"components": {JOINT: {"body2": b}, HINGE: hinge_fields([0.0, 3.0, 0.0])}}),
-    )["entity"]
-        .as_u64()
-        .unwrap();
+        json!({JOINT: {"body2": b}, HINGE: hinge_fields([0.0, 3.0, 0.0])}),
+    )
+    .to_bits();
     let mut lowest = f32::MAX;
     for _ in 0..60 {
         run(&mut app, 1);
@@ -423,18 +387,14 @@ fn a_hinge_spawned_through_ecs_spawn_swings_its_ball_on_a_circle() {
     }
     assert!(lowest < 2.1, "swung down to {lowest}");
     assert_eq!(status(&mut app, j), 1);
-    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    let info = get(&mut app, j);
     assert_eq!(info["type"], "hinge");
 }
 
 #[test]
-fn a_motor_set_through_ecs_set_drives_the_hinge_it_was_spawned_with() {
+fn a_motor_written_to_the_hinge_component_drives_the_hinge_it_was_spawned_with() {
     let mut app = app();
-    invoke(
-        &mut app,
-        "physics.gravity.set",
-        json!({"gravity": [0.0, 0.0, 0.0]}),
-    );
+    no_gravity(&mut app);
     let wheel = body(
         &mut app,
         json!({"kind": "cylinder", "half_height": 0.1, "radius": 0.5}),
@@ -444,36 +404,24 @@ fn a_motor_set_through_ecs_set_drives_the_hinge_it_was_spawned_with() {
     hinge["hinge_axis1"] = json!([0.0, 1.0, 0.0]);
     hinge["hinge_axis2"] = json!([0.0, 1.0, 0.0]);
     hinge["motor_torque_limits"] = json!([-1000.0, 1000.0]);
-    let j = invoke(
-        &mut app,
-        "ecs.spawn",
-        json!({"components": {JOINT: {"body2": wheel}, HINGE: hinge}}),
-    )["entity"]
-        .as_u64()
-        .unwrap();
+    let j = spawn_json(&mut app, json!({JOINT: {"body2": wheel}, HINGE: hinge})).to_bits();
     run(&mut app, 2);
-    invoke(
+    set_json(
         &mut app,
-        "ecs.set",
-        json!({"entity": j, "components": {HINGE: {"motor_state": 1, "target_angular_velocity": 2.0}}}),
+        entity(j),
+        json!({HINGE: {"motor_state": 1, "target_angular_velocity": 2.0}}),
     );
     run(&mut app, 60);
-    let w = invoke(&mut app, "physics.body.get", json!({"entity": wheel}))["angular_velocity"][1]
-        .as_f64()
-        .unwrap();
+    let w = spin(&mut app, wheel)[1];
     assert!((w - 2.0).abs() < 0.05, "spins at {w} rad/s");
-    let info = invoke(&mut app, "physics.constraint.get", json!({"entity": j}));
+    let info = get(&mut app, j);
     assert_eq!(info["motor"]["state"], "velocity");
 }
 
 #[test]
 fn a_gear_spawned_as_components_couples_the_hinges_it_names() {
     let mut app = app();
-    invoke(
-        &mut app,
-        "physics.gravity.set",
-        json!({"gravity": [0.0, 0.0, 0.0]}),
-    );
+    no_gravity(&mut app);
     let gear = |app: &mut App, x: f32| {
         body(
             app,
@@ -482,11 +430,7 @@ fn a_gear_spawned_as_components_couples_the_hinges_it_names() {
         )
     };
     let (a, b) = (gear(&mut app, 0.0), gear(&mut app, 1.0));
-    let spawn = |app: &mut App, components: Value| {
-        invoke(app, "ecs.spawn", json!({"components": components}))["entity"]
-            .as_u64()
-            .unwrap()
-    };
+    let spawn = |app: &mut App, components: Value| spawn_json(app, components).to_bits();
     let mut hinge_a = hinge_fields([0.0, 2.0, 0.0]);
     hinge_a["motor_torque_limits"] = json!([-1000.0, 1000.0]);
     hinge_a["motor_state"] = json!(1);
@@ -503,12 +447,7 @@ fn a_gear_spawned_as_components_couples_the_hinges_it_names() {
     );
     run(&mut app, 60);
     assert_eq!(status(&mut app, g), 1);
-    let spin = |app: &mut App, e: u64| {
-        invoke(app, "physics.body.get", json!({"entity": e}))["angular_velocity"][2]
-            .as_f64()
-            .unwrap()
-    };
-    let (wa, wb) = (spin(&mut app, a), spin(&mut app, b));
+    let (wa, wb) = (spin(&mut app, a)[2], spin(&mut app, b)[2]);
     assert!((wa - 2.0).abs() < 0.1, "the driven gear spins at {wa}");
     assert!(
         (wa + wb).abs() < 0.1,
@@ -528,14 +467,12 @@ fn a_gear_spawned_as_components_couples_the_hinges_it_names() {
 fn a_joint_in_a_prefab_makes_no_constraint() {
     let mut app = app();
     let b = ball(&mut app, [0.0, 3.0, 0.0]);
-    let j = invoke(
+    let j = spawn_json(
         &mut app,
-        "ecs.spawn",
-        json!({"components": {"luna-ecs::Prefab": {}, JOINT: {"body2": b},
-            "luna-physics-module::PointJoint": {"point1": [0.0, 3.0, 0.0], "point2": [0.0, 3.0, 0.0]}}}),
-    )["entity"]
-        .as_u64()
-        .unwrap();
+        json!({"luna-ecs::Prefab": {}, JOINT: {"body2": b},
+            "luna-physics-module::PointJoint": {"point1": [0.0, 3.0, 0.0], "point2": [0.0, 3.0, 0.0]}}),
+    )
+    .to_bits();
     run(&mut app, 30);
     assert!(position(&app, b)[1] < 2.9, "held by a prefab");
     assert_eq!(status(&mut app, j), Value::Null);

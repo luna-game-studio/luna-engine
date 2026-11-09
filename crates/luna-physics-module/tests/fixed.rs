@@ -2,6 +2,8 @@
 //! gameplay before it and transform propagation after its sync-out, so gameplay ordered after
 //! `luna.physics.events` sees this step's poses.
 
+mod common;
+
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{CORE, Entity, FixedTime, QueryState, Stage, SystemDesc, Time};
 use luna_physics_module::{MotionType, PhysicsModule, RigidBody, ShapeDesc};
@@ -125,7 +127,7 @@ fn every_fixed_step_of_a_frame_steps_physics_once_between_gameplay_runs() {
 #[test]
 fn pausing_physics_stops_the_body_while_the_fixed_steps_go_on() {
     let (mut app, ball) = app();
-    invoke(&mut app, "physics.pause", json!({"paused": true}));
+    common::settings(&mut app).paused = true;
     let step = fixed_step(&mut app);
     for _ in 0..5 {
         app.update();
@@ -141,7 +143,7 @@ fn pausing_physics_stops_the_body_while_the_fixed_steps_go_on() {
 #[test]
 fn the_step_capability_runs_whole_fixed_steps_through_the_schedule() {
     let (mut app, ball) = app();
-    invoke(&mut app, "physics.pause", json!({"paused": true}));
+    common::settings(&mut app).paused = true;
     let step = fixed_step(&mut app);
     let out = invoke(&mut app, "physics.step", json!({"steps": 4}));
     assert_eq!(out["steps"], 4);
@@ -157,18 +159,15 @@ fn the_step_capability_runs_whole_fixed_steps_through_the_schedule() {
 }
 
 #[test]
-fn set_settings_reads_and_writes_the_fixed_clock() {
+fn the_fixed_clock_on_the_core_singleton_paces_the_physics_steps() {
     let (mut app, _) = app();
-    let out = invoke(
-        &mut app,
-        "physics.settings.set",
-        json!({"fixed_dt": 0.01, "max_steps_per_frame": 2}),
-    );
-    assert_eq!(out["fixed_dt"], 0.01);
-    assert_eq!(out["max_steps_per_frame"], 2);
     let core = app.world.singleton(CORE);
-    let ft = *app.world.get::<FixedTime>(core).unwrap();
-    assert_eq!((ft.dt, ft.max_steps_per_frame), (0.01, 2));
+    let clock = FixedTime {
+        dt: 0.01,
+        max_steps_per_frame: 2,
+        ..FixedTime::default()
+    };
+    app.world.insert(core, (clock,));
     set_frame_time(&mut app, 0.05);
     app.update();
     assert_eq!(seen(&mut app).len(), 2, "at most two steps a frame");

@@ -496,8 +496,8 @@ impl Default for PhysicsDebugSettings {
 
 impl PhysicsDebugSettings {
     /// The settings drawing uses.
-    pub(crate) fn to_draw(&self) -> DrawSettings {
-        let (mut s, mut d) = (*self, DrawSettings::default());
+    pub(crate) fn to_draw(self) -> DrawSettings {
+        let (mut s, mut d) = (self, DrawSettings::default());
         for (_, flag, draw) in FLAGS {
             *draw(&mut d) = *flag(&mut s);
         }

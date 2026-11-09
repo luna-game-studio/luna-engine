@@ -1,12 +1,16 @@
-//! Soft bodies: `physics.soft.*` (cloth, rope, pressurized sphere, cube and mesh) and soft
+//! Soft bodies: `physics.soft.create` (cloth, rope, pressurized sphere, cube and mesh) and soft
 //! bodies spawned from their components.
 
+mod common;
+
+use common::{entity, ground};
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::PhysicsModule;
 use luna_physics_module::luna_physics::soft_body::SoftBodySharedSettings;
 use luna_physics_module::soft::{
     SOFT_PINS_BLOB, SOFT_SETTINGS_BLOB, SoftBody, SoftBodyState, VERTICES_BLOB,
+    pin_soft_body_vertices, soft_body_info,
 };
 use luna_scene::Transform;
 use serde_json::{Value, json};
@@ -15,11 +19,7 @@ fn app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule::default()).unwrap();
-    invoke(
-        &mut app,
-        "physics.body.create",
-        json!({"shape": {"kind": "box", "half_extents": [20.0, 0.5, 20.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}),
-    );
+    ground(&mut app);
     app
 }
 
@@ -41,11 +41,15 @@ fn soft(app: &mut App, args: Value) -> u64 {
 }
 
 fn get(app: &mut App, e: u64) -> Value {
-    invoke(
-        app,
-        "physics.soft.get",
-        json!({"entity": e, "vertices": true}),
-    )
+    soft_body_info(&app.world, entity(e), true).unwrap()
+}
+
+/// The first entity a ray from `origin` along `direction` hits.
+fn ray(app: &mut App, origin: [f32; 3], direction: [f32; 3]) -> Option<u64> {
+    luna_physics_module::sync_in(&mut app.world);
+    let p = luna_physics_module::physics_of(&app.world).unwrap();
+    let hit = p.raycast(origin.into(), direction.into(), 1000.0, Default::default());
+    hit.map(|h| h.entity.to_bits())
 }
 
 fn f(v: &Value) -> f64 {
@@ -72,19 +76,11 @@ fn a_cloth_pinned_at_its_corners_sags_and_unpinned_falls_to_the_ground() {
     );
     assert!(f(&s["lowest"]) < 2.9, "does not sag: {}", s["lowest"]);
     // A ray from above hits the cloth.
-    let hit = invoke(
-        &mut app,
-        "physics.ray.cast",
-        json!({"origin": [0.05, 10.0, 0.05], "direction": [0.0, -1.0, 0.0]}),
-    );
-    assert_eq!(hit["entity"], cloth, "{hit}");
+    let hit = ray(&mut app, [0.05, 10.0, 0.05], [0.0, -1.0, 0.0]);
+    assert_eq!(hit, Some(cloth));
 
-    let n = invoke(
-        &mut app,
-        "physics.soft_pin.set",
-        json!({"entity": cloth, "vertices": [0, 9, 90, 99], "pinned": false}),
-    );
-    assert_eq!(n["pinned"], 0);
+    let n = pin_soft_body_vertices(&mut app.world, entity(cloth), &[0, 9, 90, 99], false);
+    assert_eq!(n, Ok(0));
     run(&mut app, 180);
     let s = get(&mut app, cloth);
     assert!(
@@ -174,7 +170,8 @@ fn a_soft_cube_and_a_mesh_tetrahedron_rest_on_the_ground() {
         assert!(e.contains(what), "{e}");
     }
     let bodies = f(&invoke(&mut app, "physics.stats", json!({}))["bodies"]);
-    invoke(&mut app, "physics.soft.remove", json!({"entity": cube}));
+    app.world.despawn(entity(cube));
+    luna_physics_module::sync_in(&mut app.world);
     assert_eq!(
         f(&invoke(&mut app, "physics.stats", json!({}))["bodies"]),
         bodies - 1.0
@@ -333,8 +330,5 @@ fn a_soft_body_without_valid_settings_is_invalid_and_removing_it_keeps_the_entit
     assert_eq!(bodies(&mut app), before);
     assert!(app.world.contains(c), "the entity stays");
     assert_eq!(status(&app, c), None);
-    assert!(
-        app.invoke("physics.soft.get", json!({"entity": c.to_bits()}))
-            .is_err()
-    );
+    assert!(soft_body_info(&app.world, c, false).is_err());
 }
