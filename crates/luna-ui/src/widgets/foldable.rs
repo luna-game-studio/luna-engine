@@ -58,6 +58,134 @@ component! {
     pub struct UiFoldableGroup { pub allow_folding_all: bool }
 }
 
+component! {
+    /// Input of `luna.ui.foldable.v1` `set_folded`.
+    #[derive(Default)]
+    pub struct FoldableFold { pub node: Option<Entity>, pub folded: u32, pub report: u32 }
+}
+
+component! {
+    /// Input of `luna.ui.foldable.v1` `set_group`.
+    #[derive(Default)]
+    pub struct FoldableJoin { pub node: Option<Entity>, pub group: Option<Entity> }
+}
+
+component! {
+    /// Input of `luna.ui.foldable.v1` `set_allow_folding_all`.
+    #[derive(Default)]
+    pub struct FoldableAllow { pub group: Option<Entity>, pub allow: u32 }
+}
+
+component! {
+    /// Input of `luna.ui.foldable.v1` `title_bar_control`.
+    #[derive(Default)]
+    pub struct FoldableTitleControl {
+        pub node: Option<Entity>,
+        pub control: Option<Entity>,
+        pub add: u32,
+    }
+}
+
+component! {
+    /// Output of the `luna.ui.foldable.v1` entries.
+    #[derive(Default)]
+    pub struct FoldableDone {}
+}
+
+luna_app::api_facade! {
+    /// Typed calls into `luna.ui.foldable.v1`: folding, groups and title bars from any module.
+    pub mod foldable_api = "luna.ui.foldable.v1" {
+        0 => fn set_folded(FoldableFold) -> FoldableDone;
+        1 => fn set_group(FoldableJoin) -> FoldableDone;
+        2 => fn set_allow_folding_all(FoldableAllow) -> FoldableDone;
+        3 => fn title_bar_control(FoldableTitleControl) -> FoldableDone;
+    }
+}
+
+/// Provides `luna.ui.foldable.v1`.
+pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
+    ctx.provide_api(include_str!("../../api/luna.ui.foldable.v1.json"), entry)
+}
+
+fn entry(call: &mut luna_app::ApiCall) -> i32 {
+    use luna_abi::status::{INVALID, NOT_FOUND, OK};
+    let foldable = |w: &World, e: Option<Entity>| {
+        e.filter(|&e| w.contains(e) && w.get::<UiFoldable>(e).is_some())
+    };
+    let done = match call.entry {
+        0 => {
+            let Ok(i) = call.input::<FoldableFold>() else {
+                return INVALID;
+            };
+            let Some(w) = call.world.write() else {
+                return luna_abi::status::WRONG_PHASE;
+            };
+            match foldable(w, i.node) {
+                Some(e) if i.report != 0 => {
+                    toggle_to(w, e, i.folded != 0, events::CAUSE_API);
+                    OK
+                }
+                Some(e) => {
+                    apply(w, e, i.folded != 0, events::CAUSE_API);
+                    OK
+                }
+                None => NOT_FOUND,
+            }
+        }
+        1 => {
+            let Ok(i) = call.input::<FoldableJoin>() else {
+                return INVALID;
+            };
+            let Some(w) = call.world.write() else {
+                return luna_abi::status::WRONG_PHASE;
+            };
+            match foldable(w, i.node) {
+                Some(e) => match set_foldable_group(w, e, i.group) {
+                    Ok(()) => OK,
+                    Err(_) => INVALID,
+                },
+                None => NOT_FOUND,
+            }
+        }
+        2 => {
+            let Ok(i) = call.input::<FoldableAllow>() else {
+                return INVALID;
+            };
+            let Some(w) = call.world.write() else {
+                return luna_abi::status::WRONG_PHASE;
+            };
+            match i.group.filter(|&g| w.contains(g)) {
+                Some(g) if set_allow_folding_all(w, g, i.allow != 0).is_ok() => OK,
+                _ => NOT_FOUND,
+            }
+        }
+        _ => {
+            let Ok(i) = call.input::<FoldableTitleControl>() else {
+                return INVALID;
+            };
+            let Some(w) = call.world.write() else {
+                return luna_abi::status::WRONG_PHASE;
+            };
+            let Some(e) = foldable(w, i.node) else {
+                return NOT_FOUND;
+            };
+            let Some(c) = i.control.filter(|&c| w.contains(c)) else {
+                return INVALID;
+            };
+            let r = if i.add != 0 {
+                add_title_bar_control(w, e, c)
+            } else {
+                remove_title_bar_control(w, e, c)
+            };
+            if r.is_ok() { OK } else { INVALID }
+        }
+    };
+    if done != OK {
+        return done;
+    }
+    call.output(&FoldableDone {})
+}
+
 pub(crate) fn register(world: &mut World) {
     world.register::<UiFoldable>();
     world.register::<UiFoldableGroup>();

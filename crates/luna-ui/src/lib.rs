@@ -150,6 +150,7 @@ impl Module for UiModule {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
             .provides_api(api::ui_api::NAME, 0)
             .provides_api(focus_api::NAME, 0)
+            .provides_api(widgets::foldable::foldable_api::NAME, 0)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -175,6 +176,7 @@ impl Module for UiModule {
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
         api::provide(ctx)?;
         input::provide_focus_api(ctx)?;
+        widgets::foldable::provide(ctx)?;
         caps::register(ctx)
     }
 
