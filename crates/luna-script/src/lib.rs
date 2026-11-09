@@ -4,6 +4,7 @@
 //! as the App's policy in `ScriptSettings` says.
 
 mod contract;
+mod dts;
 mod module;
 mod quickjs;
 mod raw;
@@ -22,6 +23,7 @@ use serde_json::Value;
 #[cfg(feature = "module")]
 use serde_json::json;
 
+pub use dts::{LUNA_D_TS, contract_declarations, declarations};
 pub use module::ScriptModule;
 use source::Source;
 pub use transform::{Transformed, transform};

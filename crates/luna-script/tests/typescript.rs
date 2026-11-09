@@ -88,6 +88,12 @@ impl Module for Provider {
         ModuleManifest::new("t.prov", "1.0.0").provides_api("t.prov.stats.v1", 0)
     }
 
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        let health = "[[entry]]\nid = \"t-prov::Health\"\nkind = \"component\"\n\
+                      summary = \"Hit points and where they show.\"\n";
+        vec![("crates/t-prov/docs/prov.toml", health)]
+    }
+
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let health = json!({ "name": "t-prov::Health", "size": 8, "align": 4, "fields": [
             { "name": "hp", "offset": 0, "kind": "f32", "count": 1 },
@@ -217,4 +223,29 @@ export function load(): void {
     luna_script::load_files(&mut app, manifest, "main.ts", files).unwrap();
     let got = app.invoke("files.both.get", json!({})).unwrap();
     assert_eq!(got, json!({ "four": 4, "label": "x6" }));
+}
+
+#[test]
+fn declarations_of_a_contract_module_list_its_components_channels_and_apis() {
+    let mut app = app();
+    app.add_module(Provider).unwrap();
+    let dts = luna_script::contract_declarations(&mut app, "t.prov").unwrap();
+    for line in [
+        "/** Hit points and where they show. */\nexport interface Health {",
+        "  hp: number;\n  pos: [number, number, number];\n}",
+        "export interface HealthView {\n  hp(i: number): number;\n  setHp(i: number, v: number): void;\n  pos(i: number, k: number): number;\n  setPos(i: number, k: number, v: number): void;\n}",
+        "export declare const Health: ComponentHandle<Health, HealthView>;",
+        "export interface Hurt {\n  amount: number;\n}\nexport declare const Hurt: ChannelHandle<Hurt>;",
+        "export declare const stats: ApiTable<{",
+        "  /** Heals `who` by `amount`. (exclusive) */\n  heal(input: { who: Entity; amount: number }): { hp: number };",
+    ] {
+        assert!(dts.contains(line), "missing\n{line}\nin\n{dts}");
+    }
+    luna_script::transform("t.prov.d.ts", &dts).expect("the declarations parse");
+    let all = luna_script::declarations(&mut app);
+    let files: Vec<&str> = all.iter().map(|(f, _)| f.as_str()).collect();
+    assert!(
+        files.contains(&"luna.d.ts") && files.contains(&"t.prov.d.ts"),
+        "{files:?}"
+    );
 }
