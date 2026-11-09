@@ -2,15 +2,21 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_physics_module::{MotionType, PhysicsModule, RigidBody, ShapeDesc, spawn_body, sync_in};
 use luna_scene::Transform;
 
-/// Builds the example raycast module for wasm32 and copies it with its manifest to
-/// `raycast.wasm` and `raycast.toml`, the files the App loads.
+/// Builds the example raycast module for wasm32 and copies it with its manifest and docs to
+/// `raycast.wasm`, `raycast.toml` and `docs/`, the files the App loads; once for all tests.
 fn install() -> PathBuf {
+    static INSTALLED: OnceLock<PathBuf> = OnceLock::new();
+    INSTALLED.get_or_init(build).clone()
+}
+
+fn build() -> PathBuf {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let target_dir = workspace.join("target/hot-modules/raycast");
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -26,9 +32,22 @@ fn install() -> PathBuf {
     let built = target_dir.join("wasm32-unknown-unknown/debug/luna_example_hot_raycast.wasm");
     let dst = dir.join("raycast.wasm");
     std::fs::copy(built, &dst).unwrap();
-    let manifest = workspace.join("crates/luna-example-hot-raycast/raycast.toml");
-    std::fs::copy(manifest, dir.join("raycast.toml")).unwrap();
+    let source = workspace.join("crates/luna-example-hot-raycast");
+    std::fs::copy(source.join("raycast.toml"), dir.join("raycast.toml")).unwrap();
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    std::fs::copy(
+        source.join("docs/raycast.toml"),
+        dir.join("docs/raycast.toml"),
+    )
+    .unwrap();
     dst
+}
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(PhysicsModule).unwrap();
+    app
 }
 
 /// The `raycast::Probe` of `e`: the entity hit and the distance.
@@ -46,9 +65,7 @@ fn probe(app: &App, e: Entity) -> (u64, f32) {
 
 #[test]
 fn a_wasm_module_raycasts_from_its_chunks() {
-    let mut app = App::new();
-    app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    let mut app = app();
     let floor = ShapeDesc::Box {
         half_extents: [50.0, 0.5, 50.0],
     };
@@ -78,4 +95,15 @@ fn a_wasm_module_raycasts_from_its_chunks() {
             "probe {i}"
         );
     }
+}
+
+#[test]
+fn the_raycast_module_documents_everything_it_registers() {
+    let path = install();
+    let make_app = || {
+        let mut app = app();
+        app.load_hot_module(&path).unwrap();
+        app
+    };
+    luna_app::testing::check_docs(make_app, "raycast").unwrap();
 }

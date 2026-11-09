@@ -597,7 +597,7 @@ since = "2.0"
 id = "luna_physics_create_body"
 kind = "c_function"
 summary = "Spawns an entity with a rigid body and writes its id to `out_entity`."
-details = "Spawns an entity with a rigid body and writes its id to `out_entity`. The body exists when the call returns."
+details = "Spawns an entity with a rigid body and writes its id to `out_entity`. The next sync-in (the next fixed step, or a `luna_physics_*` call that reads the simulation) makes the body, so creating many bodies one call at a time costs one batch."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "desc", type = "const LunaPhysicsBodyDesc*", summary = "The descriptor." },
@@ -674,8 +674,8 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_set_debug_draw"
 kind = "c_function"
-summary = "Changes what physics debug drawing shows from a JSON object of `physics.debug_draw` settings; fields left out keep their value."
-details = "Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw` settings (`{\"enabled\": true, \"contacts\": true}`; fields left out keep their value). It draws into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values, which change nothing."
+summary = "Changes what physics debug drawing shows from a JSON object of `physics.debug_draw.set` settings; fields left out keep their value."
+details = "Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw.set` settings (`{\"enabled\": true, \"contacts\": true}`; fields left out keep their value). It draws into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values, which change nothing."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "json", type = "const char*", summary = "JSON text." },
