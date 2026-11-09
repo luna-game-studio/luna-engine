@@ -500,6 +500,30 @@ fn scroll_bars_show_when_the_range_exceeds_the_view_and_scroll_the_graph() {
 }
 
 #[test]
+fn an_unchanged_graph_edit_lays_nothing_out() {
+    let mut ui = UiTestApp::new();
+    let g = graph(&mut ui);
+    let (n, _) = node(&mut ui, g, [0.0, 100.0], [100.0, 30.0]);
+    text::set_text(ui.world(), n, "Node");
+    set_graph_slot(
+        ui.world(),
+        n,
+        0,
+        GraphSlot {
+            enable_left: true,
+            ..GraphSlot::default()
+        },
+    )
+    .unwrap();
+    ui.get_mut::<UiGraphEdit>(g).show_zoom_label = true;
+    ui.step();
+    ui.step();
+    ui.step();
+    let stats = *ui.app.world.resource::<UiLayoutStats>().unwrap();
+    assert_eq!((stats.measured, stats.arranged), (0, 0));
+}
+
+#[test]
 fn a_selected_element_that_hides_is_deselected() {
     let mut ui = UiTestApp::new();
     let g = graph(&mut ui);

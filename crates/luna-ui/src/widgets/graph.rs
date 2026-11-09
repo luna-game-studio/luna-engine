@@ -859,12 +859,14 @@ fn ensure_parts(world: &mut World, g: Entity) -> [Entity; 3] {
 /// `move_to_front` of a raised node).
 fn raise(world: &mut World, e: Entity) {
     let Some(g) = graph_of(world, e) else { return };
-    let first_part = tree::children(world, g)
-        .into_iter()
-        .find(|&k| is_part(world, k));
-    let r = match first_part {
-        Some(p) if p != e => world.move_before(e, p),
-        Some(_) => return,
+    let kids = tree::children(world, g);
+    let parts = kids.iter().position(|&k| is_part(world, k));
+    let front = parts.unwrap_or(kids.len()).checked_sub(1);
+    if front.map(|i| kids[i]) == Some(e) {
+        return;
+    }
+    let r = match parts {
+        Some(i) => world.move_before(e, kids[i]),
         None => world.attach(e, g, None),
     };
     r.expect("an element moves among its graph edit's children");
@@ -912,7 +914,9 @@ fn sync_toolbar(world: &mut World, g: Entity, s: &UiGraphEdit) {
     let part = |world: &World, name| graph_part(world, g, name);
     if let Some(l) = part(world, ZOOM_LABEL_PART) {
         let percent = format!("{}%", (s.zoom * 100.0).round() as i32);
-        text::set_text(world, l, &percent);
+        if text::text(world, l) != percent {
+            text::set_text(world, l, &percent);
+        }
         set_visible(world, l, s.show_zoom_label);
     }
     for (name, _, _, icon, _) in TOOLBAR {
