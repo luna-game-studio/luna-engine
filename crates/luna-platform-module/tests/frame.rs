@@ -366,3 +366,69 @@ fn a_disabled_platform_module_publishes_no_input() {
     assert!(app.world.get::<KeyboardState>(platform).is_none());
     assert!(app.world.resource::<Time>().is_none());
 }
+
+#[test]
+fn accessibility_actions_arrive_as_records_naming_the_node_and_action() {
+    use luna_platform::A11yData;
+    use luna_platform_module::INPUT_ACCESSIBILITY;
+    let mut app = app();
+    let channel = app
+        .world
+        .channel_id(luna_platform_module::InputEvent::NAME)
+        .unwrap();
+    let mut cursor = app.world.channel_cursor(channel);
+    let set = InputEvent::Accessibility {
+        node: 42,
+        action: "set_value".into(),
+        data: A11yData::Value {
+            value: "7.5".into(),
+        },
+    };
+    let select = InputEvent::Accessibility {
+        node: 43,
+        action: "set_text_selection".into(),
+        data: A11yData::Selection {
+            anchor: 1,
+            focus: 4,
+        },
+    };
+    frame(&mut app, vec![set, select], 16);
+    let got: Vec<_> = app
+        .world
+        .read_events(&mut cursor)
+        .unwrap()
+        .map(|e| {
+            let r = luna_platform_module::InputEvent::from_bytes(e.record);
+            (r, String::from_utf8(e.payload.to_vec()).unwrap())
+        })
+        .collect();
+    let name = |s: u32| app.world.symbol_name(luna_ecs::Symbol(s)).unwrap_or("");
+    let (r, payload) = &got[0];
+    assert_eq!(
+        (r.kind, r.id, name(r.code)),
+        (INPUT_ACCESSIBILITY, 42, "set_value")
+    );
+    assert_eq!((name(r.key), payload.as_str()), ("value", "7.5"));
+    let (r, _) = &got[1];
+    assert_eq!((name(r.key), r.x, r.y), ("selection", 1.0, 4.0));
+}
+
+#[test]
+fn the_screen_reader_state_follows_the_services() {
+    use luna_platform_module::ScreenReader;
+    let mut app = app();
+    let services = app
+        .world
+        .resource::<luna_platform::Services>()
+        .unwrap()
+        .clone();
+    frame(&mut app, vec![], 16);
+    let reader = |app: &App| single::<ScreenReader>(app);
+    assert_eq!((reader(&app).active, reader(&app).requests), (0, 0));
+    services.activate_a11y();
+    frame(&mut app, vec![], 16);
+    assert_eq!((reader(&app).active, reader(&app).requests), (1, 1));
+    services.deactivate_a11y();
+    frame(&mut app, vec![], 16);
+    assert_eq!(reader(&app).active, 0);
+}

@@ -110,7 +110,7 @@ pub fn find_next_valid_focus(world: &World, this: Entity) -> Option<Entity> {
                 }
             }
         };
-        if mode(world, next) == FOCUS_ALL {
+        if focus::navigable(world, next) {
             return Some(next);
         }
         if !checked.insert(next) {
@@ -164,7 +164,7 @@ pub fn find_prev_valid_focus(world: &World, this: Entity) -> Option<Entity> {
                 }
             }
         };
-        if mode(world, prev) == FOCUS_ALL {
+        if focus::navigable(world, prev) {
             return Some(prev);
         }
         if !checked.insert(prev) {

@@ -32,10 +32,10 @@ use std::collections::HashMap;
 
 use luna_ecs::{ChannelDesc, ChannelId, Commands, Component, Entity, EventCursor, Symbol, World};
 use luna_platform_module::{
-    INPUT_CAUSE_AGENT, INPUT_FOCUS_LOST, INPUT_GAMEPAD_AXIS, INPUT_GAMEPAD_BUTTON,
-    INPUT_IME_DELETE_SURROUNDING, INPUT_IME_START, INPUT_KEY, INPUT_MAGNIFY, INPUT_MOUSE_BUTTON,
-    INPUT_PAN, INPUT_POINTER_LEFT, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_TEXT, INPUT_TOUCH,
-    INPUT_WHEEL, INPUT_WINDOW, InputEvent, PLATFORM, PointerCursor,
+    INPUT_ACCESSIBILITY, INPUT_CAUSE_AGENT, INPUT_FOCUS_LOST, INPUT_GAMEPAD_AXIS,
+    INPUT_GAMEPAD_BUTTON, INPUT_IME_DELETE_SURROUNDING, INPUT_IME_START, INPUT_KEY, INPUT_MAGNIFY,
+    INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_LEFT, INPUT_POINTER_MOVED, INPUT_PRESSED,
+    INPUT_TEXT, INPUT_TOUCH, INPUT_WHEEL, INPUT_WINDOW, InputEvent, PLATFORM, PointerCursor,
 };
 
 pub(crate) use dnd::state as drag_state;
@@ -43,6 +43,7 @@ pub use dnd::{
     DRAG_DATA, PREVIEW_LAYER, UiDrag, UiDragSource, UiDropTarget, cancel_drag, dragging, force_drag,
 };
 pub(crate) use focus::grab as focus_grab;
+pub(crate) use focus::mode as focus_mode;
 pub(crate) use focus::provide as provide_focus_api;
 pub use focus::{
     FOCUS_ACCESSIBILITY, FOCUS_ALL, FOCUS_BEHAVIOR_DISABLED, FOCUS_BEHAVIOR_ENABLED,
@@ -261,6 +262,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::rich_text::pointer(world, n, ev.record, at) {
             return true;
         }
+        if f != MOUSE_IGNORE && widgets::tree_view::pointer(world, n, ev.record, at) {
+            return true;
+        }
         // Gestures are not pointer events: a stopping node never consumes them.
         let gesture = matches!(ev.record.kind, INPUT_PAN | INPUT_MAGNIFY);
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
@@ -356,9 +360,6 @@ impl Router {
             .map(|e| (e.seq, InputEvent::from_bytes(e.record), e.payload.into()))
             .collect();
         self.validate(world, events::CAUSE_API);
-        // shortcut: drag keys act on the frame's action state, before the frame's records and
-        // without marking their key records handled, until keys are routed record by record.
-        dnd::keys(world, root);
         if dnd::dragging(world) && !self.drag.seen {
             // A drag forced since the last pass takes the pointer from its capture.
             if let Some(c) = self.capture {
@@ -474,6 +475,9 @@ impl Router {
         payload: &[u8],
     ) -> bool {
         let cause = cause_of(r);
+        if r.kind == INPUT_ACCESSIBILITY {
+            return a11y::route(world, r, payload);
+        }
         if let Some(handled) = self.windows(world, root, r) {
             return handled;
         }

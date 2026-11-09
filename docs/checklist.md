@@ -172,7 +172,7 @@
 - [x] U10 焦点、键盘/手柄导航、输入阶段顺序、快捷键 — #76
 - [x] U11 拖放服务（阈值状态机、类型化载荷、源与目标组件、预览层、取消、键盘拖放、跨根拖放、`luna.ui.api.v1`） — #77
 - [x] U3b 离屏 UI：clip_children、渲染目标、世界空间面板、线性 HDR 根 — #80
-- [ ] U40 无障碍基础（原生 AccessKit，网页 aria-live），各控件工单交付各自角色 — #78
+- [x] U40 无障碍基础（原生 AccessKit，网页 aria-live），各控件工单交付各自角色 — #78
 - [x] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示（窗口根、堆叠与窗口焦点、移动/缩放/关闭、装饰、弹出族放置、`wrap_controls`、`luna.ui.window.v1`） — #79
 - [x] U13 静态显示控件（Panel、ColorRect、ReferenceRect、分隔线、NinePatchRect、TextureRect） — #82
 - [x] U14 Label：段落、换行与裁剪、对齐与两端对齐、溢出省略、可见字符与比例、最大行数与跳过行、制表位、大写、样式框最小尺寸、裁剪绘制、叠加描边与阴影、BMFont 字形、期望尺寸 — #83
@@ -194,7 +194,7 @@
 - [x] U24 TabBar 与 TabContainer — #93
 - [x] U28 TextEdit I：缓冲、撤销、多光标 — #97
 - [ ] U33 RichTextLabel II：图片、表格、特效、交互 — #102
-- [ ] U34 Tree I：模型、视图、选择 — #103
+- [x] U34 Tree I：模型、视图、选择 — #103
 - [ ] U37 GraphEdit II：连线、选择、框架 — #106
 - [x] U38 ColorPicker 与 ColorPickerButton — #107
 - [ ] U41 UI 演示、性能基准与浏览器冒烟测试 — #109

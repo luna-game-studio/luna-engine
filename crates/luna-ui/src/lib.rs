@@ -11,12 +11,15 @@
 //! - **overlay** (`PostUpdate`, after layout): hides closing popups, places and sizes windows
 //!   (laying out again when one changed) and paints their decorations.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
+//! - **a11y** (end of `PostUpdate`): sends an attached screen reader the nodes that changed
+//!   (`a11y`).
 //! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
 //!   primitives and publishes them on the roots as the renderer's `UiDrawList`.
 //!
 //! Disabling the module keeps every entity, component and symbol; enabling it
 //! rebuilds its caches, lays everything out and uploads everything again.
 
+pub mod a11y;
 pub mod api;
 mod caps;
 mod components;
@@ -159,6 +162,12 @@ pub use widgets::text_edit::{
     TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB, text_edit, text_edit_api,
     text_edit_buffer,
 };
+pub use widgets::tree::*;
+pub use widgets::tree_view::{
+    TREE_CELL_PART, TREE_CONTENT_PART, TREE_H_SCROLL_PART, TREE_TITLE_PART, TREE_V_SCROLL_PART,
+    tree_button_id_at_position, tree_column_at_position, tree_content_part, tree_item_at_position,
+    tree_item_rect, tree_scroll, tree_scroll_bars,
+};
 pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
@@ -227,6 +236,7 @@ pub fn init(world: &mut World) {
     widgets::scroll::register(world);
     widgets::item_list::register(world);
     widgets::rich_text::register(world);
+    widgets::tree::register(world);
     widgets::text_edit::register(world);
     widgets::graph::register(world);
     widgets::color_picker::register(world);
@@ -238,6 +248,7 @@ pub fn init(world: &mut World) {
     input::register(world);
     overlay::register(world);
     draw::register(world);
+    a11y::register(world);
     style::register(world);
     text::register(world);
     // The screen root is a fresh App's entity 0, ahead of the kind definitions.
@@ -271,6 +282,7 @@ impl Module for UiModule {
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
             .provides_api(widgets::rich_text::rich_text_api::NAME, 0)
+            .provides_api(widgets::tree::tree_api::NAME, 0)
             .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
             .provides_api(widgets::graph::graph_api::NAME, 0)
             .provides_api(widgets::color_picker::color_picker_api::NAME, 0)
@@ -317,6 +329,8 @@ impl Module for UiModule {
             widgets::text_edit::flush(w, &mut c.events);
             events::flush(w, &mut c.events)
         });
+        let mut a11y = a11y::A11y::new(ctx.world());
+        ctx.add_system(Stage::PostUpdate, "luna.ui.a11y", move |w| a11y.run(w));
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
         api::provide(ctx)?;
@@ -330,6 +344,7 @@ impl Module for UiModule {
         widgets::scroll::provide(ctx)?;
         widgets::item_list::provide(ctx)?;
         widgets::rich_text::provide(ctx)?;
+        widgets::tree::provide(ctx)?;
         widgets::text_edit::provide(ctx)?;
         widgets::graph::provide(ctx)?;
         widgets::color_picker::provide(ctx)?;

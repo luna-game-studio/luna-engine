@@ -825,6 +825,31 @@ pub(crate) fn text_draws(
     Some((text::raster_style(world, t, font), glyphs))
 }
 
+// ---- accessibility ----
+
+/// What a screen reader gets of rich text label `e`: static text whose value is the text
+/// without tags, scrolled as its scroll bar.
+pub(crate) fn describe(world: &World, e: Entity, n: &mut luna_platform::accesskit::Node) -> bool {
+    if !draws(world, e) {
+        return false;
+    }
+    n.set_role(luna_platform::accesskit::Role::Label);
+    let docs = world.resource::<UiRichDocs>();
+    let nodes = docs.map(|d| d.nodes.lock().unwrap());
+    if let Some(node) = nodes.as_ref().and_then(|n| n.get(&e)) {
+        n.set_value(node.doc.parsed_text());
+    }
+    if let Some(r) = find_bar(world, e).and_then(|b| world.get::<UiRange>(b))
+        && state(world, e).bar
+    {
+        n.set_scroll_y(r.value);
+        n.set_scroll_y_min(r.min);
+        n.set_scroll_y_max((r.max - r.page).max(r.min));
+    }
+    n.clear_children();
+    true
+}
+
 // ---- API table ----
 
 component! {

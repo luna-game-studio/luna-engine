@@ -228,7 +228,7 @@ fn step_decimals(step: f64) -> i32 {
 }
 
 /// Godot's `Math::range_step_decimals`: 16 for a step of (almost) zero.
-fn range_step_decimals(step: f64) -> i32 {
+pub(crate) fn range_step_decimals(step: f64) -> i32 {
     if step < 0.000_000_000_000_1 {
         16
     } else {
@@ -238,7 +238,7 @@ fn range_step_decimals(step: f64) -> i32 {
 
 /// Godot's `String::num(v, decimals)`: fixed decimals with trailing zeros dropped (one kept
 /// after the point).
-fn num(v: f64, decimals: i32) -> String {
+pub(crate) fn num(v: f64, decimals: i32) -> String {
     if v.is_nan() {
         return "nan".into();
     }

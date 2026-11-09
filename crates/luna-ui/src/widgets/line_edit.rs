@@ -726,6 +726,29 @@ pub fn ime_text(world: &mut World, e: Entity) -> (String, [u32; 2]) {
     .unwrap_or_default()
 }
 
+/// A screen reader's action on field `e`: `set_value` replaces the text and
+/// `replace_selected_text` types over the selection (each one undo step with `text_changed`),
+/// `show_context_menu` opens the menu at the caret.
+pub(crate) fn a11y_action(world: &mut World, e: Entity, action: &str, value: &str, cause: u32) {
+    let Some(&te) = world.get::<UiTextEdit>(e) else {
+        return;
+    };
+    match action {
+        "set_value" | "replace_selected_text" if te.editable => {
+            with(world, e, |world, b| {
+                if action == "set_value" {
+                    b.select_all();
+                }
+                b.delete_selection();
+                insert(world, e, b, value, cause);
+                changed(world, e, b, cause);
+            });
+        }
+        "show_context_menu" if te.context_menu => open_menu_at_caret(world, e),
+        _ => {}
+    }
+}
+
 /// Runs a context menu action on field `e` (Godot's `menu_option`, `MENU_*`), as its menu item
 /// would, with `text_changed` where the text changed.
 pub fn menu_option(world: &mut World, e: Entity, option: u32) {
