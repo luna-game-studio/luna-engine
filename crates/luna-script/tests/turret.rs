@@ -6,13 +6,13 @@ mod common;
 use std::sync::Mutex;
 
 use common::*;
-use luna_app::testing::{check_docs, check_module};
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
 use luna_ecs::{Entity, EventCursor, Stage, World};
 use luna_physics_module::{
     MotionType, PhysicsModule, RigidBody, ShapeDesc, Velocity, spawn_body, sync_in,
 };
 use luna_scene::Transform;
+use luna_script::testing::check_script_module;
 use serde_json::json;
 
 luna_ecs::component! {
@@ -93,8 +93,7 @@ fn turret_state(app: &App, e: Entity) -> (f32, u64, u32) {
 
 #[test]
 fn the_turret_keeps_the_module_contract() {
-    check_module(turret_app, "game.turret").unwrap();
-    check_docs(turret_app, "game.turret").unwrap();
+    check_script_module(turret_app, "game.turret").unwrap();
 }
 
 #[test]

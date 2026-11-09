@@ -4,52 +4,20 @@
 
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::thread::ThreadId;
+use std::sync::{Arc, Mutex};
 
 use luna_abi::status;
-use luna_app::{Api, ApiCall, ApiWorld, App, Boundary, CapError, Limits, SystemAccess};
-use luna_ecs::{
-    Access, CORE, ComponentId, Entity, FixedTime, QueryState, RawChunk, Stage, SystemDesc, Time,
-    World,
-};
+use luna_app::Limits;
+use rquickjs::function::Rest;
 use rquickjs::loader::{Loader, Resolver};
 use rquickjs::{
-    ArrayBuffer, Context, Ctx, Error, Function, Module, Object, Persistent, Runtime, Value, qjs,
+    Array, ArrayBuffer, Context, Ctx, Error, FromJs, Function, Module, Object, Persistent, Runtime,
+    Value, qjs,
 };
-use serde_json::Value as Json;
 
-use crate::raw::{Fail, Scope, Shared};
+use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, PRUNE, RUNTIME, thrown};
+use crate::raw::{Arg, Fail, Kind, RAW, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
-
-/// The `luna` module every script imports.
-const RUNTIME: &str = include_str!("runtime/luna.js");
-
-/// Removes what would make a script depend on the clock, randomness or the collector, and
-/// what compiles code from strings. Each name throws a `ReferenceError` naming the way to go.
-const PRUNE: &str = r#"(() => {
-  const gone = (name, use) => ({
-    get() { throw new ReferenceError(`${name} is not available in script modules${use ? "; use " + use : ""}`); },
-    configurable: false,
-  });
-  const time = "the luna-ecs::Time or luna-ecs::FixedTime clock (chunk.dt, chunk.step)";
-  for (const [name, use] of [
-    ["Date", time], ["performance", time], ["setTimeout", "a system"], ["setInterval", "a system"],
-    ["WeakRef", "World data"], ["FinalizationRegistry", "World data"],
-    ["SharedArrayBuffer", "ArrayBuffer"], ["Atomics", null], ["eval", null], ["Function", null],
-  ]) {
-    delete globalThis[name];
-    Object.defineProperty(globalThis, name, gone(name, use));
-  }
-  delete Math.random;
-  Object.defineProperty(Math, "random", gone("Math.random", "the luna-logic::Rng generator"));
-})();"#;
-
-/// The module contract modules import their handle maker from: the runtime's, handed over once
-/// through a global it deletes before any script runs.
-const CONTRACT: &str = "const handle = globalThis.__luna_handle;
-delete globalThis.__luna_handle;
-export { handle };";
 
 /// How often QuickJS-NG calls the interrupt handler: every this many checkpoints.
 const CHECKPOINTS_PER_INTERRUPT: u64 = 10_000;
@@ -120,7 +88,7 @@ impl Loader for Load {
     }
 }
 
-/// The JS values the host keeps between calls.
+/// The JS values the engine keeps between calls.
 struct Kept {
     /// The runtime's raw object, with its entry points.
     raw: Persistent<Object<'static>>,
@@ -128,20 +96,23 @@ struct Kept {
     exports: Option<Persistent<Object<'static>>>,
 }
 
-/// One QuickJS-NG runtime and context. Its JS values are used only inside `Context::with`,
-/// which holds the runtime's lock.
-struct Js {
+/// A script module's QuickJS-NG runtime and context. Its JS values are used only inside
+/// `Context::with`, which holds the runtime's lock.
+pub(crate) struct QuickJs {
     kept: ManuallyDrop<Mutex<Kept>>,
     ctx: Context,
     _rt: Runtime,
+    sandboxed: bool,
+    fuel: Arc<Fuel>,
+    program: Arc<Program>,
 }
 
 // SAFETY: the kept values are touched only under the runtime's lock (`Context::with`),
 // including when they are dropped.
-unsafe impl Send for Js {}
-unsafe impl Sync for Js {}
+unsafe impl Send for QuickJs {}
+unsafe impl Sync for QuickJs {}
 
-impl Drop for Js {
+impl Drop for QuickJs {
     fn drop(&mut self) {
         // SAFETY: dropped once, under the runtime's lock.
         self.ctx
@@ -149,27 +120,12 @@ impl Drop for Js {
     }
 }
 
-/// A loaded script module: its JS context and what its systems and capabilities share.
-pub(crate) struct Host {
-    pub(crate) name: String,
-    js: Js,
-    program: Arc<Program>,
-    shared: Arc<Shared>,
-    sandboxed: bool,
-    fuel: Arc<Fuel>,
-    faulted: AtomicBool,
-    /// Why it faulted.
-    pub(crate) fault: Mutex<Option<String>>,
-    /// Set when its load succeeded.
-    pub(crate) boundary: OnceLock<Boundary>,
-    /// The thread inside a call into the module, if any. A call back into the module from that
-    /// thread (a capability it invokes that calls it again) would wait on itself, so it is
-    /// refused; another thread waits its turn.
-    running: Mutex<Option<ThreadId>>,
-}
-
 /// The text of a caught exception (name, message and stack) and its status.
 fn caught(ctx: &Ctx, e: Error) -> Fail {
+    if matches!(e, Error::WouldBlock) {
+        let why = "a promise was still pending when the call returned";
+        return (status::PANIC, why.into());
+    }
     if !matches!(e, Error::Exception) {
         return (status::PANIC, e.to_string());
     }
@@ -191,20 +147,16 @@ fn caught(ctx: &Ctx, e: Error) -> Fail {
             .flatten()
             .unwrap_or_default()
     };
-    let (name, message, stack) = (text("name"), text("message"), text("stack"));
-    // A thrown status is a call's error: its message is what the caller sees.
-    if let Ok(Some(s)) = o.get::<_, Option<i32>>("status")
-        && name == "Status"
-        && s < 0
-    {
-        return (s, message);
+    let code = o.get::<_, Option<i32>>("status").ok().flatten();
+    thrown(&text("name"), &text("message"), &text("stack"), code)
+}
+
+/// `v`, or the value its promise settled to within the call.
+fn settle(v: Value) -> rquickjs::Result<Value> {
+    match v.as_promise() {
+        Some(p) => p.finish::<Value>(),
+        None => Ok(v),
     }
-    let code = status::PANIC;
-    let mut why = format!("{name}: {message}");
-    if !stack.trim().is_empty() {
-        why = format!("{why}\n{}", stack.trim_end());
-    }
-    (code, why)
 }
 
 /// An external `ArrayBuffer` over `len` bytes at `ptr`, which JS cannot write if `read_only`.
@@ -236,37 +188,139 @@ unsafe fn external<'js>(
     }
 }
 
-impl Host {
-    /// A fresh context with the globals pruned and the `luna` runtime evaluated.
+/// Calls raw function `f` with the runtime's arguments.
+fn call_raw<'js>(
+    ctx: &Ctx<'js>,
+    shared: &Shared,
+    f: &RawFn,
+    values: &[Value<'js>],
+) -> rquickjs::Result<Value<'js>> {
+    let mut args = Vec::with_capacity(f.args.len());
+    for (k, kind) in f.args.iter().enumerate() {
+        let v = values.get(k);
+        args.push(match kind {
+            Kind::Num => Arg::Num(v.and_then(Value::as_number).unwrap_or(f64::NAN)),
+            Kind::Text => {
+                let s = v.and_then(Value::as_string).map(|s| s.to_string());
+                Arg::Text(s.transpose()?.unwrap_or_default())
+            }
+            Kind::Bytes => {
+                let b = v.and_then(|v| ArrayBuffer::from_value(v.clone()));
+                // SAFETY: a buffer of this context, which runs no JavaScript during the call
+                // (a call back into the module is refused); the runtime passes distinct ones.
+                Arg::Bytes(match b.as_ref().and_then(ArrayBuffer::as_raw) {
+                    Some(p) => unsafe { &mut *p.as_ptr() },
+                    None => &mut [],
+                })
+            }
+            Kind::Ids => {
+                let ids = v.map(|v| Vec::<u32>::from_js(ctx, v.clone()));
+                Arg::Ids(ids.transpose()?.unwrap_or_default())
+            }
+        });
+    }
+    let r = shared.raw(f.raw, &mut args);
+    drop(args);
+    let buffer = |b: Vec<u8>| ArrayBuffer::new(ctx.clone(), b).map(|b| b.into_value());
+    Ok(match r {
+        Ret::Undefined => Value::new_undefined(ctx.clone()),
+        Ret::Num(n) => Value::new_number(ctx.clone(), n),
+        Ret::Text(s) => rquickjs::String::from_str(ctx.clone(), &s)?.into_value(),
+        Ret::Bytes(b) => buffer(b)?,
+        Ret::Events(ev) => {
+            let a = Array::new(ctx.clone())?;
+            a.set(0, ev.next)?;
+            a.set(1, ev.size)?;
+            a.set(2, ArrayBuffer::new(ctx.clone(), ev.headers)?)?;
+            a.set(3, buffer(ev.records)?)?;
+            a.set(4, buffer(ev.payloads)?)?;
+            a.set(5, ArrayBuffer::new(ctx.clone(), ev.offsets)?)?;
+            a.into_value()
+        }
+    })
+}
+
+/// Puts the raw functions and the status table on `raw`.
+fn install<'js>(ctx: &Ctx<'js>, raw: &Object<'js>, shared: &Arc<Shared>) -> rquickjs::Result<()> {
+    let statuses = Object::new(ctx.clone())?;
+    for (code, name) in status::ALL {
+        statuses.set(name, code)?;
+    }
+    raw.set("statuses", statuses)?;
+    for f in RAW {
+        let s = shared.clone();
+        let call = move |ctx: Ctx<'js>, args: Rest<Value<'js>>| call_raw(&ctx, &s, f, &args.0);
+        raw.set(f.name, Function::new(ctx.clone(), call)?)?;
+    }
+    Ok(())
+}
+
+/// One call of a system's `run` over the chunk call's columns, detached when it returns.
+fn run_chunk<'js>(
+    ctx: &Ctx<'js>,
+    run: &Function<'js>,
+    system: u32,
+    c: &ChunkCall,
+    dt: f64,
+    step: f64,
+) -> rquickjs::Result<()> {
+    let mut buffers = Vec::with_capacity(c.columns.len() + 2);
+    // SAFETY (for every buffer): the chunk's rows stay valid while the script runs, and the
+    // buffers are detached before it returns.
+    let ents = unsafe { external(ctx, c.entities, c.rows * 8, true)? };
+    buffers.push(ents.clone());
+    let columns = Array::new(ctx.clone())?;
+    for (k, &(p, len, read_only)) in c.columns.iter().enumerate() {
+        let b = unsafe { external(ctx, p, len, read_only)? };
+        columns.set(k, b.clone())?;
+        buffers.push(b);
+    }
+    let marks = match c.marks {
+        None => Value::new_undefined(ctx.clone()),
+        Some(p) => {
+            let b = unsafe { external(ctx, p, c.rows, false)? };
+            buffers.push(b.clone());
+            b.into_value()
+        }
+    };
+    let r = run.call::<_, Value>((system, c.rows as u32, ents, columns, marks, dt, step));
+    let r = r.and_then(settle);
+    for b in &mut buffers {
+        b.detach();
+    }
+    r.map(|_| ())
+}
+
+impl QuickJs {
+    /// A fresh runtime and context with the globals pruned, the raw functions bound and the
+    /// `luna` runtime evaluated; with fuel, memory and stack limits when `sandbox` is given.
     pub(crate) fn new(
-        name: &str,
         program: Arc<Program>,
-        sandboxed: bool,
-        limits: &Limits,
-        invoke: Vec<String>,
-    ) -> Result<Host, String> {
+        shared: Arc<Shared>,
+        sandbox: Option<&Limits>,
+    ) -> Result<QuickJs, String> {
         let fail = |e: Error| e.to_string();
         let rt = Runtime::new().map_err(fail)?;
         rt.set_max_stack_size(STACK);
-        let per_frame = (limits.fuel_per_frame / CHECKPOINTS_PER_INTERRUPT).max(1);
+        let per_frame =
+            sandbox.map_or(1, |l| (l.fuel_per_frame / CHECKPOINTS_PER_INTERRUPT).max(1));
         let fuel = Arc::new(Fuel {
             left: AtomicU64::new(per_frame),
             per_frame,
             out: AtomicBool::new(false),
         });
-        if sandboxed {
+        if let Some(limits) = sandbox {
             rt.set_memory_limit(limits.memory_mb as usize * 1024 * 1024);
             let f = fuel.clone();
             rt.set_interrupt_handler(Some(Box::new(move || f.burn())));
         }
         rt.set_loader(Load(program.clone()), Load(program.clone()));
         let ctx = Context::full(&rt).map_err(fail)?;
-        let shared = Arc::new(Shared::new(name, invoke));
         let raw = ctx.with(|ctx| {
             let r = (|| {
                 ctx.eval::<(), _>(PRUNE)?;
                 let raw = Object::new(ctx.clone())?;
-                crate::raw::install(&ctx, &raw, &shared)?;
+                install(&ctx, &raw, &shared)?;
                 ctx.globals().set("__luna_raw", raw.clone())?;
                 let (_, done) = Module::declare(ctx.clone(), "luna", RUNTIME)?.eval()?;
                 done.finish::<()>()?;
@@ -278,106 +332,18 @@ impl Host {
             })();
             r.map_err(|e| caught(&ctx, e).1)
         })?;
-        Ok(Host {
-            name: name.to_string(),
-            js: Js {
-                kept: ManuallyDrop::new(Mutex::new(Kept { raw, exports: None })),
-                ctx,
-                _rt: rt,
-            },
-            program,
-            shared,
-            sandboxed,
+        Ok(QuickJs {
+            kept: ManuallyDrop::new(Mutex::new(Kept { raw, exports: None })),
+            ctx,
+            _rt: rt,
+            sandboxed: sandbox.is_some(),
             fuel,
-            faulted: AtomicBool::new(false),
-            fault: Mutex::new(None),
-            boundary: OnceLock::new(),
-            running: Mutex::new(None),
+            program,
         })
     }
 
-    /// Keeps the tables its load took with `api.use` for its later calls.
-    pub(crate) fn set_apis(&self, apis: Vec<Api>) {
-        let _ = self.shared.apis.set(apis);
-    }
-
-    pub(crate) fn faulted(&self) -> bool {
-        self.faulted.load(Ordering::Acquire)
-    }
-
-    /// Stops all calls into the module; the App unloads it after the current update or invoke.
-    pub(crate) fn fault(&self, (code, why): Fail) {
-        if self.faulted.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let name = status::ALL
-            .iter()
-            .find(|(c, _)| *c == code)
-            .map_or("FAILED", |(_, n)| n);
-        let why = format!("{name}: {why}");
-        eprintln!(
-            "script module `{}` faulted and will be unloaded: {why}",
-            self.name
-        );
-        *self.fault.lock().unwrap() = Some(why);
-    }
-
-    pub(crate) fn refuel(&self) {
-        self.fuel.refill();
-    }
-
-    /// Runs `f` in the context with `scope` as the call's scope; settles a returned promise and
-    /// turns exceptions into statuses (`LIMIT` when a sandboxed module ran out of something).
-    fn enter<R>(
-        &self,
-        scope: Option<&mut Scope>,
-        f: impl for<'js> FnOnce(&Ctx<'js>, &Object<'js>) -> rquickjs::Result<Value<'js>>,
-        done: impl for<'js> FnOnce(&Ctx<'js>, Value<'js>) -> R,
-    ) -> Result<R, Fail> {
-        let me = std::thread::current().id();
-        if *self.running.lock().unwrap() == Some(me) {
-            return Err((
-                status::WRONG_PHASE,
-                format!(
-                    "script module `{}` is in a call already; a call back into it from that \
-                     call is refused",
-                    self.name
-                ),
-            ));
-        }
-        let r = self.js.ctx.with(|ctx| {
-            *self.running.lock().unwrap() = Some(me);
-            let call = || {
-                let raw = self.js.kept.lock().unwrap().raw.clone();
-                let r = raw
-                    .restore(&ctx)
-                    .and_then(|raw| f(&ctx, &raw))
-                    .and_then(|v| match v.as_promise() {
-                        Some(p) => p.finish::<Value>(),
-                        None => Ok(v),
-                    });
-                match r {
-                    Ok(v) => Ok(done(&ctx, v)),
-                    Err(Error::WouldBlock) => Err((
-                        status::PANIC,
-                        "a promise was still pending when the call returned".into(),
-                    )),
-                    Err(e) => Err(caught(&ctx, e)),
-                }
-            };
-            // The scope is set under the runtime's lock: calls from other threads wait.
-            let r = match scope {
-                Some(scope) => self.shared.enter(scope, call),
-                None => call(),
-            };
-            *self.running.lock().unwrap() = None;
-            r
-        });
-        r.map_err(|(code, why)| self.limit(code, self.program.remap(why)))
-    }
-
     /// `LIMIT` for a sandboxed module out of fuel, memory or stack.
-    fn limit(&self, code: i32, why: String) -> Fail {
+    fn limit(&self, (code, why): Fail) -> Fail {
         if self.fuel.out.load(Ordering::Acquire) {
             let n = self.fuel.per_frame * CHECKPOINTS_PER_INTERRUPT;
             return (
@@ -392,292 +358,122 @@ impl Host {
         (code, why)
     }
 
-    /// Evaluates the entry module and calls its `load()`.
-    pub(crate) fn load(&self, scope: &mut Scope, entry: &str, text: String) -> Result<(), Fail> {
-        self.refuel();
-        let exports = self.enter(
-            Some(scope),
+    /// Runs `f` with the runtime's raw object; settles a returned promise and turns exceptions
+    /// into statuses.
+    fn call<R>(
+        &self,
+        f: impl for<'js> FnOnce(&Ctx<'js>, &Object<'js>) -> rquickjs::Result<Value<'js>>,
+        done: impl for<'js> FnOnce(&Ctx<'js>, Value<'js>) -> R,
+    ) -> Result<R, Fail> {
+        let r = self.ctx.with(|ctx| {
+            let raw = self.kept.lock().unwrap().raw.clone();
+            let r = raw.restore(&ctx).and_then(|raw| f(&ctx, &raw));
+            match r.and_then(settle) {
+                Ok(v) => Ok(done(&ctx, v)),
+                Err(e) => Err(caught(&ctx, e)),
+            }
+        });
+        r.map_err(|f| self.limit(f))
+    }
+
+    fn exports<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+        let ns = self.kept.lock().unwrap().exports.clone();
+        ns.expect("the entry module was evaluated").restore(ctx)
+    }
+}
+
+impl Engine for QuickJs {
+    fn evaluate(&self, entry: &str) -> Result<(), Fail> {
+        let code = self.program.code(entry).unwrap_or_default();
+        let exports = self.call(
             |ctx, raw| {
                 raw.get::<_, Function>("begin_eval")?.call::<_, ()>(())?;
                 let evaluated = (|| {
-                    let (m, done) = Module::declare(ctx.clone(), entry, text)?.eval()?;
+                    let (m, done) = Module::declare(ctx.clone(), entry, code)?.eval()?;
                     done.finish::<()>()?;
                     m.namespace()
                 })();
                 raw.get::<_, Function>("end_eval")?.call::<_, ()>(())?;
-                let ns = evaluated?;
-                Ok(ns.into_value())
+                Ok(evaluated?.into_value())
             },
             |ctx, v| Persistent::save(ctx, v.into_object().expect("a namespace")),
         )?;
-        self.js.kept.lock().unwrap().exports = Some(exports);
-        self.enter(
-            Some(scope),
+        self.kept.lock().unwrap().exports = Some(exports);
+        Ok(())
+    }
+
+    fn load(&self) -> Result<(), Fail> {
+        self.call(
+            |ctx, raw| raw.get::<_, Function>("load")?.call((self.exports(ctx)?,)),
+            |_, _| (),
+        )
+    }
+
+    fn unload(&self) -> Result<(), Fail> {
+        if self.kept.lock().unwrap().exports.is_none() {
+            return Ok(());
+        }
+        self.call(
             |ctx, raw| {
-                let ns = self.exports(ctx)?;
-                raw.get::<_, Function>("load")?.call((ns,))
+                raw.get::<_, Function>("unload")?
+                    .call((self.exports(ctx)?,))
             },
             |_, _| (),
         )
     }
 
-    fn exports<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
-        let ns = self.js.kept.lock().unwrap().exports.clone();
-        ns.expect("the entry module was evaluated").restore(ctx)
+    fn run_chunks(&self, system: u32, dt: f64, step: f64, feed: &mut Feed) -> Result<(), Fail> {
+        self.ctx.with(|ctx| {
+            let raw = self.kept.lock().unwrap().raw.clone();
+            let run = raw
+                .restore(&ctx)
+                .and_then(|raw| raw.get::<_, Function>("run_chunk"));
+            let run = run.map_err(|e| caught(&ctx, e))?;
+            feed(&mut |c: &ChunkCall| {
+                let r = run_chunk(&ctx, &run, system, c, dt, step);
+                r.map_err(|e| self.limit(caught(&ctx, e)))
+            })
+        })
     }
 
-    /// Calls the module's `unload()`, if it has one; it may not reach the host.
-    pub(crate) fn unload(&self) {
-        if self.faulted() || self.js.kept.lock().unwrap().exports.is_none() {
-            return;
-        }
-        let r = self.enter(
-            None,
-            |ctx, raw| {
-                let ns = self.exports(ctx)?;
-                raw.get::<_, Function>("unload")?.call((ns,))
-            },
-            |_, _| (),
-        );
-        if let Err((_, why)) = r {
-            eprintln!("script module `{}`: unload failed: {why}", self.name);
-        }
-    }
-
-    /// Runs one chunk of rows `start..end` of system `index`.
-    #[allow(clippy::too_many_arguments)]
-    fn run_chunk(
-        &self,
-        scope: &mut Scope,
-        index: u32,
-        chunk: &RawChunk,
-        rows: std::ops::Range<usize>,
-        terms: &[(usize, bool)],
-        dt: f64,
-        step: f64,
-    ) -> Result<(), Fail> {
-        let len = rows.len();
-        self.enter(
-            Some(scope),
-            |ctx, raw| {
-                let mut buffers = Vec::with_capacity(terms.len() + 2);
-                // SAFETY (for every buffer): the chunk's rows stay valid while the script runs,
-                // and the buffers are detached before it returns.
-                let ents = chunk.entities[rows.clone()].as_ptr() as *const u8;
-                buffers.push(unsafe { external(ctx, ents, len * size_of::<Entity>(), true)? });
-                let columns = rquickjs::Array::new(ctx.clone())?;
-                for (k, &(size, read_only)) in terms.iter().enumerate() {
-                    let p = chunk.columns[k].wrapping_add(rows.start * size);
-                    let b = unsafe { external(ctx, p, len * size, read_only)? };
-                    columns.set(k, b.clone())?;
-                    buffers.push(b);
-                }
-                let marks = if chunk.marks.is_null() {
-                    Value::new_undefined(ctx.clone())
-                } else {
-                    let p = chunk.marks.wrapping_add(rows.start);
-                    let b = unsafe { external(ctx, p, len, false)? };
-                    buffers.push(b.clone());
-                    b.into_value()
-                };
-                let run = raw.get::<_, Function>("run_chunk")?;
-                let ents = buffers[0].clone();
-                let r = run.call((index, len as u32, ents, columns, marks, dt, step));
-                for b in &mut buffers {
-                    b.detach();
-                }
-                r
-            },
-            |_, _| (),
-        )
-    }
-
-    /// Runs capability `index` with `args` on `app`'s World; its commands apply when it
-    /// succeeds. A thrown `luna.Status` is the capability's error; anything else faults.
-    pub(crate) fn invoke(&self, index: u32, app: &mut App, args: Json) -> Result<Json, CapError> {
-        if self.faulted() {
-            return Err(CapError::Failed(format!(
-                "script module `{}` faulted and is being unloaded",
-                self.name
-            )));
-        }
-        self.refuel();
-        let boundary = self.boundary.get().expect("capabilities run after load");
-        let mut cmds = app.world.commands();
-        let app: *mut App = app;
-        let mut scope = Scope::Invoke {
-            // SAFETY: `app` is the handler's exclusive App; the scope's pointers are its only
-            // users until the call returns.
-            world: unsafe { &mut (*app).world },
-            app,
-            boundary,
-            cmds: &mut cmds,
-        };
-        // SAFETY: as above; the scope is done with the App once the call returned.
-        let app = unsafe { &mut *app };
-        let args = args.to_string();
-        let r = self.enter(
-            Some(&mut scope),
+    fn invoke(&self, index: u32, args: &str) -> Result<String, Fail> {
+        let text = self.call(
             |_, raw| raw.get::<_, Function>("invoke")?.call((index, args)),
             |ctx, v| {
                 let text = ctx.json_stringify(v).ok().flatten();
                 text.and_then(|s| s.to_string().ok())
             },
-        );
-        match r {
-            Ok(text) => {
-                cmds.apply(&mut app.world);
-                let text = text.unwrap_or_else(|| "null".into());
-                serde_json::from_str(&text).map_err(|e| {
-                    CapError::Failed(format!("the capability returned invalid JSON: {e}"))
-                })
-            }
-            Err((code, why)) if code != status::PANIC && code != status::LIMIT => {
-                Err(CapError::from_status(code, why))
-            }
-            Err((code, why)) => {
-                self.fault((code, why.clone()));
-                Err(CapError::from_status(code, why))
-            }
-        }
+        )?;
+        Ok(text.unwrap_or_else(|| "null".into()))
     }
 
-    /// Serves a call of an entry of the table the module provided as the runtime's table
-    /// `index`. A `chunk` call reads the shared World, only components the module created; an
-    /// exclusive call's commands apply when the entry returns. A thrown `luna.Status` is the
-    /// call's status; any other exception faults the module, and its entries then return
-    /// `FAILED` until the App unloads it.
-    pub(crate) fn serve(&self, index: u32, call: &mut ApiCall) -> i32 {
-        let Some(boundary) = self.boundary.get().filter(|_| !self.faulted()) else {
-            return status::FAILED;
-        };
-        let exclusive = matches!(call.world, ApiWorld::Exclusive(_));
-        let mut cmds = call.world.read().commands();
-        let mut scope = match &mut call.world {
-            ApiWorld::Chunk(w) => Scope::Read {
-                world: *w,
-                owned: boundary.owned(),
-            },
-            ApiWorld::Exclusive(w) => Scope::Invoke {
-                world: &mut **w,
-                app: std::ptr::null_mut(),
-                boundary,
-                cmds: &mut cmds,
-            },
-        };
-        let (entry, input, output) = (call.entry, call.input, &mut *call.output);
-        let r = self.enter(
-            Some(&mut scope),
+    fn serve(
+        &self,
+        index: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+        exclusive: bool,
+    ) -> Result<(), Fail> {
+        self.call(
             |ctx, raw| {
                 // SAFETY: the call's buffers outlive it, and are detached before it returns.
                 let i = unsafe { external(ctx, input.as_ptr(), input.len(), true)? };
                 let o = unsafe { external(ctx, output.as_mut_ptr(), output.len(), false)? };
                 let serve = raw.get::<_, Function>("serve")?;
                 let r = serve.call::<_, Value>((index, entry, i.clone(), o.clone(), exclusive));
-                // A promise settles after this returns; it writes the output then.
-                let r = r.and_then(|v| match v.as_promise() {
-                    Some(p) => p.finish::<Value>(),
-                    None => Ok(v),
-                });
+                // A promise settles before the buffers are detached; it writes the output then.
+                let r = r.and_then(settle);
                 for mut b in [i, o] {
                     b.detach();
                 }
                 r
             },
             |_, _| (),
-        );
-        drop(scope);
-        match r {
-            Ok(()) => {
-                if let ApiWorld::Exclusive(w) = &mut call.world {
-                    cmds.apply(w);
-                }
-                status::OK
-            }
-            Err((code, why)) if code == status::PANIC || code == status::LIMIT => {
-                self.fault((code, why));
-                code
-            }
-            Err((code, _)) => code,
-        }
-    }
-}
-
-/// A system a script module registered: its query's chunks go to the script's `run`.
-pub(crate) struct ScriptSystem {
-    host: Arc<Host>,
-    index: u32,
-    /// Per query term: bytes per row, and whether the chunk only reads it.
-    terms: Vec<(usize, bool)>,
-    access: SystemAccess,
-    fixed: bool,
-}
-
-/// Rows per call into the script, as the parallel host cuts chunks.
-const ROWS: usize = 4096;
-
-impl ScriptSystem {
-    pub(crate) fn new(host: Arc<Host>, index: u32, world: &World, desc: &SystemDesc) -> Self {
-        let size = |id: ComponentId| world.component_desc(id).map_or(0, |d| d.size as usize);
-        let terms = desc.query.terms.iter().map(|t| match *t {
-            Access::Entity => (size_of::<Entity>(), true),
-            Access::Read(id) => (size(id), true),
-            Access::Write(id) | Access::WriteMarked(id) => (size(id), false),
-        });
-        ScriptSystem {
-            host,
-            index,
-            terms: terms.collect(),
-            access: SystemAccess::new(world, desc),
-            fixed: desc.stage == Stage::Fixed,
-        }
+        )
     }
 
-    /// `(dt, step)`: the fixed clock in the `fixed` stage, else the frame clock.
-    fn clock(&self, world: &World) -> (f64, f64) {
-        let Some(core) = world.find_singleton(CORE) else {
-            return (0.0, 0.0);
-        };
-        if self.fixed {
-            let ft = world.get::<FixedTime>(core);
-            ft.map_or((0.0, 0.0), |t| (t.dt, t.step as f64))
-        } else {
-            let t = world.get::<Time>(core);
-            t.map_or((0.0, 0.0), |t| (t.delta, t.frame as f64))
-        }
-    }
-
-    pub(crate) fn run(&mut self, world: &mut World, query: &mut QueryState) {
-        let host = &self.host;
-        if host.faulted() {
-            return;
-        }
-        let (dt, step) = self.clock(world);
-        let reader: *const World = world;
-        let mut cmds = world.commands();
-        let mut failure = None;
-        let (index, terms, access) = (self.index, &self.terms, &self.access);
-        query.for_each_chunk_raw(world, |chunk| {
-            let mut start = 0;
-            while failure.is_none() && start < chunk.len {
-                let end = (start + ROWS).min(chunk.len);
-                let mut scope = Scope::Chunk {
-                    access,
-                    world: reader,
-                    cmds: &mut cmds,
-                    violation: None,
-                };
-                let r = host.run_chunk(&mut scope, index, &chunk, start..end, terms, dt, step);
-                let Scope::Chunk { violation, .. } = scope else {
-                    unreachable!()
-                };
-                failure = r.err().or(violation.map(|v| (status::DENIED, v)));
-                start = end;
-            }
-        });
-        match failure {
-            Some(f) => host.fault(f),
-            None => cmds.apply(world),
-        }
+    fn refuel(&self) {
+        self.fuel.refill();
     }
 }

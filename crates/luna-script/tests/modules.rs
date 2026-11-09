@@ -5,6 +5,7 @@ mod common;
 use common::*;
 use luna_app::testing::{check_capabilities, check_docs, check_module};
 use luna_app::{App, ModuleState};
+use luna_script::testing::check_script_module;
 use serde_json::json;
 
 fn counter_app() -> App {
@@ -22,9 +23,7 @@ fn the_script_host_keeps_the_module_contract() {
 
 #[test]
 fn a_script_module_registers_its_contract_and_systems() {
-    check_module(counter_app, "example.counter_js").unwrap();
-    check_docs(counter_app, "example.counter_js").unwrap();
-    check_capabilities(counter_app, "example.counter_js").unwrap();
+    check_script_module(counter_app, "example.counter_js").unwrap();
     let app = counter_app();
     let m = app.module("example.counter_js").unwrap();
     assert_eq!(m.manifest.build, luna_app::Build::Script);

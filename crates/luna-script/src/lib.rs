@@ -1,17 +1,23 @@
 //! `luna.script`: the script host. It adds TypeScript and JavaScript script modules as child
 //! modules that require it; each registers its components, channels, systems and capabilities
-//! through the `luna` runtime and runs on QuickJS-NG, trusted or sandboxed (fuel, memory and
-//! stack limits) as the App's policy in `ScriptSettings` says. TypeScript is transformed by oxc;
+//! through the `luna` runtime, trusted or sandboxed (fuel, memory and stack limits) as the App's
+//! policy in `ScriptSettings` says: sandboxed ones on QuickJS-NG, trusted ones on V8 when the
+//! feature `v8` is on, else on QuickJS-NG. TypeScript is transformed by oxc;
 //! scripts import other modules' data and API tables through generated contract modules, and
 //! [`declarations`] gives editors the TypeScript declarations of both.
 
+mod backend;
 mod contract;
 mod dts;
+mod host;
 mod module;
 mod quickjs;
 mod raw;
 mod source;
+pub mod testing;
 mod transform;
+#[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
+mod v8;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -25,6 +31,7 @@ use serde_json::Value;
 #[cfg(feature = "module")]
 use serde_json::json;
 
+pub use backend::Backend;
 pub use dts::{LUNA_D_TS, contract_declarations, declarations};
 pub use module::ScriptModule;
 use source::Source;
@@ -102,7 +109,8 @@ impl Module for ScriptHost {
                 summary: "Adds the script module whose manifest is `path` and enables it.".into(),
                 description: "`path` is the module's `.toml` manifest; the entry file is its stem \
                               with `.ts` (or `.js`) beside it. The module requires `luna.script`, \
-                              runs on QuickJS-NG and is sandboxed when `ScriptSettings.trust` is \
+                              runs on V8 when built with it and trusted, else on QuickJS-NG, and \
+                              is sandboxed when `ScriptSettings.trust` is \
                               1. A module that fails to load stays registered and disabled; \
                               `script.list` shows why."
                     .into(),
@@ -213,8 +221,11 @@ fn add(
         manifest.grants.modules = false;
         manifest.grants.io_write = false;
     }
+    let backend = backend::choose(sandboxed)?;
     let name = manifest.name.clone();
-    app.add_module(ScriptModule::new(manifest, source, entry, sandboxed))?;
+    app.add_module(ScriptModule::new(
+        manifest, source, entry, sandboxed, backend,
+    ))?;
     Ok(name)
 }
 

@@ -14,10 +14,9 @@ use luna_ecs::{
     BlobId, ChannelId, Commands, ComponentId, EcsError, Entity, EventCursor, FixedTime, Symbol,
     Time, World,
 };
-use rquickjs::{Array, ArrayBuffer, Ctx, Function, Object, Value};
 use serde_json::{Value as Json, json};
 
-use crate::quickjs::Host;
+use crate::host::Host;
 use crate::source::Source;
 
 /// A failing raw call: its status and why.
@@ -291,7 +290,7 @@ impl Scope<'_, '_> {
             world.component_id::<FixedTime>(),
         ];
         desc.reads.extend(clocks.into_iter().flatten());
-        let mut system = crate::quickjs::ScriptSystem::new(host.clone(), index, world, &desc);
+        let mut system = crate::host::ScriptSystem::new(host.clone(), index, world, &desc);
         ctx.system(desc, move |w, q: &mut luna_ecs::QueryState| {
             system.run(w, q)
         })
@@ -416,7 +415,8 @@ impl Scope<'_, '_> {
         app.invoke(id, args).map(|v| v.to_string()).map_err(cap)
     }
 
-    fn read_component(&mut self, e: f64, id: u32) -> Result<Vec<u8>, Fail> {
+    /// Copies entity `e`'s component `id` into `out`, the runtime's record of its layout.
+    fn read_component(&mut self, e: f64, id: u32, out: &mut [u8]) -> Result<f64, Fail> {
         let e = entity(e)?;
         match self {
             Scope::Chunk { access, .. } => {
@@ -449,8 +449,15 @@ impl Scope<'_, '_> {
             status::NOT_FOUND,
             format!("entity {} has no component {}", e.to_bits(), id.0),
         ))?;
+        if out.len() != size {
+            let n = out.len();
+            return Err(invalid(format!(
+                "get: a record of {n} bytes for a component of {size}"
+            )));
+        }
         // SAFETY: the entity has the component, whose row holds `size` bytes.
-        Ok(unsafe { std::slice::from_raw_parts(p, size) }.to_vec())
+        out.copy_from_slice(unsafe { std::slice::from_raw_parts(p, size) });
+        Ok(0.0)
     }
 
     /// The events of `channel` from `since` on, if the call may read them.
@@ -624,225 +631,267 @@ impl Scope<'_, '_> {
 /// records back to back, and the payloads back to back with their start offsets (one more than
 /// events).
 #[derive(Default)]
-struct Events {
-    size: u32,
-    next: f64,
-    headers: Vec<f64>,
-    records: Vec<u8>,
-    payloads: Vec<u8>,
-    offsets: Vec<u32>,
+pub(crate) struct Events {
+    pub(crate) size: u32,
+    pub(crate) next: f64,
+    pub(crate) headers: Vec<f64>,
+    pub(crate) records: Vec<u8>,
+    pub(crate) payloads: Vec<u8>,
+    pub(crate) offsets: Vec<u32>,
 }
 
-/// The bytes of a buffer the runtime passed, copied out before any script runs again.
-fn bytes(b: &ArrayBuffer) -> Vec<u8> {
-    // SAFETY: no JavaScript runs while the bytes are copied.
-    unsafe { b.as_bytes() }.unwrap_or(&[]).to_vec()
+/// How the runtime passes an argument of a raw function.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    /// A number.
+    Num,
+    /// A string.
+    Text,
+    /// An `ArrayBuffer`, read or written in place during the call.
+    Bytes,
+    /// An array of numbers.
+    Ids,
 }
 
-/// A new `ArrayBuffer` holding `items`.
-fn buffer<'js, T: Copy>(ctx: &Ctx<'js>, items: &[T]) -> rquickjs::Result<ArrayBuffer<'js>> {
-    ArrayBuffer::new(ctx.clone(), items.to_vec())
+/// An argument as the engine read it.
+pub(crate) enum Arg<'a> {
+    Num(f64),
+    Text(String),
+    Bytes(&'a mut [u8]),
+    Ids(Vec<u32>),
 }
 
-/// A raw call's value for the runtime, or its status as a number.
-fn value_or_status<'js>(
-    ctx: Ctx<'js>,
-    r: Result<impl FnOnce(&Ctx<'js>) -> rquickjs::Result<Value<'js>>, i32>,
-) -> rquickjs::Result<Value<'js>> {
-    match r {
-        Ok(make) => make(&ctx),
-        Err(st) => Ok(Value::new_number(ctx, f64::from(st))),
+impl Arg<'_> {
+    fn num(&self) -> f64 {
+        match self {
+            Arg::Num(n) => *n,
+            _ => f64::NAN,
+        }
+    }
+
+    fn u32(&self) -> u32 {
+        self.num() as u32
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Arg::Text(s) => s,
+            _ => "",
+        }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Arg::Bytes(b) => b,
+            _ => &[],
+        }
     }
 }
 
-fn text<'js>(ctx: &Ctx<'js>, s: &str) -> rquickjs::Result<Value<'js>> {
-    rquickjs::String::from_str(ctx.clone(), s).map(|s| s.into_value())
+/// A raw function's result for the runtime: a value, or a negative status as a number.
+pub(crate) enum Ret {
+    Undefined,
+    Num(f64),
+    Text(String),
+    /// A new `ArrayBuffer` holding the bytes.
+    Bytes(Vec<u8>),
+    /// `[next, size, headers, records, payloads, offsets]`, the last four as `ArrayBuffer`s.
+    Events(Events),
 }
 
-/// Puts the raw functions and the status table on `raw`.
-pub(crate) fn install<'js>(
-    ctx: &Ctx<'js>,
-    raw: &Object<'js>,
-    shared: &Arc<Shared>,
-) -> rquickjs::Result<()> {
-    let statuses = Object::new(ctx.clone())?;
-    for (code, name) in status::ALL {
-        statuses.set(name, code)?;
+/// The raw functions.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Raw {
+    Error,
+    Log,
+    RegisterComponent,
+    RegisterChannel,
+    BlobId,
+    Singleton,
+    SymbolIntern,
+    SymbolName,
+    RegisterSystem,
+    RegisterCapability,
+    ProvideApi,
+    UseApi,
+    ApiCall,
+    InvokeCapability,
+    Violation,
+    ReadComponent,
+    ReadEvents,
+    ReadBlob,
+    Spawn,
+    Insert,
+    Remove,
+    Despawn,
+    Attach,
+    Detach,
+    SetBlob,
+    EventsSend,
+}
+
+/// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
+pub(crate) struct RawFn {
+    pub(crate) name: &'static str,
+    pub(crate) raw: Raw,
+    pub(crate) args: &'static [Kind],
+    /// It may run other modules' code (an API call, an invoked capability), so an engine that
+    /// keeps its context entered on the thread leaves it for the call.
+    #[cfg_attr(
+        not(all(feature = "v8", not(target_arch = "wasm32"))),
+        allow(dead_code)
+    )]
+    pub(crate) calls_out: bool,
+}
+
+const fn f(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
+    RawFn {
+        name,
+        raw,
+        args,
+        calls_out: false,
     }
-    raw.set("statuses", statuses)?;
-    macro_rules! raw_fn {
-        ($name:literal, $f:expr) => {{
-            let s = shared.clone();
-            #[allow(clippy::redundant_closure_call)]
-            raw.set($name, Function::new(ctx.clone(), ($f)(s))?)?;
-        }};
+}
+
+const fn out(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
+    RawFn {
+        name,
+        raw,
+        args,
+        calls_out: true,
     }
-    raw_fn!("error", |s: Arc<Shared>| move || std::mem::take(
-        &mut *s.error.lock().unwrap()
-    ));
-    raw_fn!("log", |s: Arc<Shared>| move |level: u32, text: String| {
-        let level = ["error", "warn", "info", "debug"]
-            .get(level as usize)
-            .unwrap_or(&"trace");
-        eprintln!("[script `{}` {level}] {text}", s.module);
-    });
-    raw_fn!("register_component", |s: Arc<Shared>| {
-        move |json: String| s.num(|sc| sc.register_component(&json))
-    });
-    raw_fn!("register_channel", |s: Arc<Shared>| move |json: String| {
-        s.num(|sc| sc.register_channel(&json))
-    });
-    raw_fn!("blob_id", |s: Arc<Shared>| move |name: String| s
-        .num(|sc| sc.blob_id(&name)));
-    raw_fn!("singleton", |s: Arc<Shared>| move |name: String| s
-        .num(|sc| sc.singleton(&name)));
-    raw_fn!("symbol_intern", |s: Arc<Shared>| move |name: String| {
-        s.num(|sc| sc.symbol_intern(&name))
-    });
-    raw_fn!("symbol_name", |s: Arc<Shared>| {
-        move |ctx: Ctx<'js>, id: u32| {
-            let r = s.call(|sc| sc.symbol_name(id));
-            value_or_status(ctx, r.map(|n| move |c: &Ctx<'js>| text(c, &n)))
-        }
-    });
-    raw_fn!("register_system", |s: Arc<Shared>| {
-        move |json: String, index: u32| s.num(|sc| sc.register_system(&json, index))
-    });
-    raw_fn!("register_capability", |s: Arc<Shared>| {
-        move |json: String, index: u32| s.num(|sc| sc.register_capability(&json, index))
-    });
-    raw_fn!("provide_api", |s: Arc<Shared>| {
-        move |ctx: Ctx<'js>, name: String, index: u32| {
-            let r = s.call(|sc| sc.provide_api(&name, index));
-            value_or_status(ctx, r.map(|t| move |c: &Ctx<'js>| text(c, &t)))
-        }
-    });
-    raw_fn!("use_api", |s: Arc<Shared>| {
-        move |ctx: Ctx<'js>, name: String| {
-            let r = s.call(|sc| sc.use_api(&name));
-            value_or_status(ctx, r.map(|t| move |c: &Ctx<'js>| text(c, &t)))
-        }
-    });
-    raw_fn!("api_call", |s: Arc<Shared>| {
-        move |api: u32, entry: u32, input: ArrayBuffer<'js>, output: ArrayBuffer<'js>| {
-            let (i, o) = (input.as_raw(), output.as_raw());
-            let apis = s.apis.get().map_or(&[][..], Vec::as_slice);
-            s.num(|sc| {
-                let (Some(i), Some(o)) = (i, o) else {
-                    return Err(invalid("an API call's buffers were detached"));
-                };
-                // SAFETY: the runtime's scratch buffers of this entry, distinct from each
-                // other; no JavaScript of this context runs during the call (a call back into
-                // the module is refused), so nothing else touches them.
-                let (i, o) = unsafe { (i.as_ref(), &mut *o.as_ptr()) };
-                sc.api_call(apis, api, entry, i, o)
+}
+
+use Kind::{Bytes, Ids, Num, Text};
+
+/// Every raw function, in the one table each backend binds.
+pub(crate) const RAW: &[RawFn] = &[
+    f("error", Raw::Error, &[]),
+    f("log", Raw::Log, &[Num, Text]),
+    f("register_component", Raw::RegisterComponent, &[Text]),
+    f("register_channel", Raw::RegisterChannel, &[Text]),
+    f("blob_id", Raw::BlobId, &[Text]),
+    f("singleton", Raw::Singleton, &[Text]),
+    f("symbol_intern", Raw::SymbolIntern, &[Text]),
+    f("symbol_name", Raw::SymbolName, &[Num]),
+    f("register_system", Raw::RegisterSystem, &[Text, Num]),
+    f("register_capability", Raw::RegisterCapability, &[Text, Num]),
+    f("provide_api", Raw::ProvideApi, &[Text, Num]),
+    f("use_api", Raw::UseApi, &[Text]),
+    out("api_call", Raw::ApiCall, &[Num, Num, Bytes, Bytes]),
+    out("invoke_capability", Raw::InvokeCapability, &[Text, Text]),
+    f("violation", Raw::Violation, &[Text]),
+    f("read_component", Raw::ReadComponent, &[Num, Num, Bytes]),
+    f("read_events", Raw::ReadEvents, &[Num, Num]),
+    f("read_blob", Raw::ReadBlob, &[Num, Num]),
+    f("spawn", Raw::Spawn, &[Ids, Bytes]),
+    f("insert", Raw::Insert, &[Num, Num, Bytes]),
+    f("remove", Raw::Remove, &[Num, Num]),
+    f("despawn", Raw::Despawn, &[Num]),
+    f("attach", Raw::Attach, &[Num, Num, Num]),
+    f("detach", Raw::Detach, &[Num]),
+    f("set_blob", Raw::SetBlob, &[Num, Num, Bytes]),
+    f("events_send", Raw::EventsSend, &[Num, Bytes, Bytes]),
+];
+
+impl Shared {
+    /// Whether the chunk call in progress did something its declaration does not cover.
+    pub(crate) fn violated(&self) -> bool {
+        let p = self.scope.load(Ordering::Acquire) as *const Scope;
+        // SAFETY: as in `call`; asked between chunk calls, while no script runs.
+        let scope = unsafe { p.as_ref() };
+        matches!(
+            scope,
+            Some(Scope::Chunk {
+                violation: Some(_),
+                ..
             })
+        )
+    }
+
+    fn ret<T>(&self, f: impl FnOnce(&mut Scope) -> Result<T, Fail>, ok: fn(T) -> Ret) -> Ret {
+        match self.call(f) {
+            Ok(v) => ok(v),
+            Err(s) => Ret::Num(f64::from(s)),
         }
-    });
-    raw_fn!("invoke_capability", |s: Arc<Shared>| {
-        move |ctx: Ctx<'js>, id: String, args: String| {
-            let r = s.call(|sc| sc.invoke(&s.invoke, &id, &args));
-            value_or_status(ctx, r.map(|t| move |c: &Ctx<'js>| text(c, &t)))
-        }
-    });
-    raw_fn!("violation", |s: Arc<Shared>| move |why: String| {
-        let _ = s.call(|sc| Err::<(), _>(sc.deny((status::DENIED, why))));
-    });
-    raw_fn!("read_component", |s: Arc<Shared>| {
-        move |ctx: Ctx<'js>, e: f64, id: u32| {
-            let r = s.call(|sc| sc.read_component(e, id));
-            value_or_status(
-                ctx,
-                r.map(|b| move |c: &Ctx<'js>| buffer(c, &b).map(|b| b.into_value())),
-            )
-        }
-    });
-    raw_fn!("read_events", |s: Arc<Shared>| {
-        move |ctx: Ctx<'js>, ch: u32, since: f64| {
-            let r = s.call(|sc| sc.read_events(ch, since));
-            value_or_status(
-                ctx,
-                r.map(|ev| {
-                    move |c: &Ctx<'js>| {
-                        let a = Array::new(c.clone())?;
-                        a.set(0, ev.next)?;
-                        a.set(1, ev.size)?;
-                        a.set(2, buffer(c, &ev.headers)?)?;
-                        a.set(3, buffer(c, &ev.records)?)?;
-                        a.set(4, buffer(c, &ev.payloads)?)?;
-                        a.set(5, buffer(c, &ev.offsets)?)?;
-                        Ok(a.into_value())
-                    }
-                }),
-            )
-        }
-    });
-    raw_fn!("read_blob", |s: Arc<Shared>| {
-        move |ctx: Ctx<'js>, e: f64, blob: u32| {
-            let r = s.call(|sc| sc.read_blob(e, blob));
-            value_or_status(
-                ctx,
-                r.map(|b| move |c: &Ctx<'js>| buffer(c, &b).map(|b| b.into_value())),
-            )
-        }
-    });
-    raw_fn!("spawn", |s: Arc<Shared>| {
-        move |ids: Vec<u32>, b: ArrayBuffer<'js>| {
-            let b = bytes(&b);
-            s.num(|sc| sc.spawn(&ids, &b))
-        }
-    });
-    raw_fn!("insert", |s: Arc<Shared>| {
-        move |e: f64, id: u32, b: ArrayBuffer<'js>| {
-            let b = bytes(&b);
-            s.num(|sc| sc.insert(e, id, &b))
-        }
-    });
-    raw_fn!("remove", |s: Arc<Shared>| move |e: f64, id: u32| s
-        .num(|sc| sc.remove(e, id)));
-    raw_fn!("despawn", |s: Arc<Shared>| move |e: f64| {
-        s.num(|sc| {
-            let e = entity(e)?;
-            sc.cmds("despawn")?.despawn(e);
-            Ok(0.0)
-        })
-    });
-    raw_fn!("attach", |s: Arc<Shared>| {
-        move |child: f64, parent: f64, before: f64| {
-            s.num(|sc| {
-                let (c, p) = (entity(child)?, entity(parent)?);
-                let before = if before == 0.0 {
-                    None
-                } else {
-                    Some(entity(before)?)
+    }
+
+    /// Runs raw function `raw` with the arguments its table entry describes.
+    pub(crate) fn raw(&self, raw: Raw, a: &mut [Arg]) -> Ret {
+        let num = |f: &dyn Fn(&mut Scope) -> Result<f64, Fail>| Ret::Num(self.num(f));
+        match raw {
+            Raw::Error => Ret::Text(std::mem::take(&mut *self.error.lock().unwrap())),
+            Raw::Log => {
+                let level = ["error", "warn", "info", "debug"]
+                    .get(a[0].u32() as usize)
+                    .unwrap_or(&"trace");
+                eprintln!("[script `{}` {level}] {}", self.module, a[1].text());
+                Ret::Undefined
+            }
+            Raw::RegisterComponent => num(&|sc| sc.register_component(a[0].text())),
+            Raw::RegisterChannel => num(&|sc| sc.register_channel(a[0].text())),
+            Raw::BlobId => num(&|sc| sc.blob_id(a[0].text())),
+            Raw::Singleton => num(&|sc| sc.singleton(a[0].text())),
+            Raw::SymbolIntern => num(&|sc| sc.symbol_intern(a[0].text())),
+            Raw::SymbolName => self.ret(|sc| sc.symbol_name(a[0].u32()), Ret::Text),
+            Raw::RegisterSystem => num(&|sc| sc.register_system(a[0].text(), a[1].u32())),
+            Raw::RegisterCapability => num(&|sc| sc.register_capability(a[0].text(), a[1].u32())),
+            Raw::ProvideApi => self.ret(|sc| sc.provide_api(a[0].text(), a[1].u32()), Ret::Text),
+            Raw::UseApi => self.ret(|sc| sc.use_api(a[0].text()), Ret::Text),
+            Raw::ApiCall => {
+                let apis = self.apis.get().map_or(&[][..], Vec::as_slice);
+                let [api, entry, Arg::Bytes(i), Arg::Bytes(o)] = a else {
+                    return Ret::Num(f64::from(status::INVALID));
                 };
+                let (api, entry) = (api.u32(), entry.u32());
+                Ret::Num(self.num(|sc| sc.api_call(apis, api, entry, i, o)))
+            }
+            Raw::InvokeCapability => {
+                let r = |sc: &mut Scope| sc.invoke(&self.invoke, a[0].text(), a[1].text());
+                self.ret(r, Ret::Text)
+            }
+            Raw::Violation => {
+                let why = a[0].text().to_string();
+                let _ = self.call(|sc| Err::<(), _>(sc.deny((status::DENIED, why))));
+                Ret::Undefined
+            }
+            Raw::ReadComponent => {
+                let [e, id, Arg::Bytes(out)] = a else {
+                    return Ret::Num(f64::from(status::INVALID));
+                };
+                let (e, id) = (e.num(), id.u32());
+                Ret::Num(self.num(|sc| sc.read_component(e, id, out)))
+            }
+            Raw::ReadEvents => self.ret(|sc| sc.read_events(a[0].u32(), a[1].num()), Ret::Events),
+            Raw::ReadBlob => self.ret(|sc| sc.read_blob(a[0].num(), a[1].u32()), Ret::Bytes),
+            Raw::Spawn => {
+                let ids = match &a[0] {
+                    Arg::Ids(ids) => ids.as_slice(),
+                    _ => &[],
+                };
+                num(&|sc| sc.spawn(ids, a[1].bytes()))
+            }
+            Raw::Insert => num(&|sc| sc.insert(a[0].num(), a[1].u32(), a[2].bytes())),
+            Raw::Remove => num(&|sc| sc.remove(a[0].num(), a[1].u32())),
+            Raw::Despawn => num(&|sc| {
+                let e = entity(a[0].num())?;
+                sc.cmds("despawn")?.despawn(e);
+                Ok(0.0)
+            }),
+            Raw::Attach => num(&|sc| {
+                let (c, p) = (entity(a[0].num())?, entity(a[1].num())?);
+                let b = a[2].num();
+                let before = if b == 0.0 { None } else { Some(entity(b)?) };
                 sc.cmds("attach")?.attach(c, p, before);
                 Ok(0.0)
-            })
+            }),
+            Raw::Detach => num(&|sc| {
+                let e = entity(a[0].num())?;
+                sc.cmds("detach")?.detach(e);
+                Ok(0.0)
+            }),
+            Raw::SetBlob => num(&|sc| sc.set_blob(a[0].num(), a[1].u32(), a[2].bytes())),
+            Raw::EventsSend => num(&|sc| sc.events_send(a[0].u32(), a[1].bytes(), a[2].bytes())),
         }
-    });
-    raw_fn!("detach", |s: Arc<Shared>| move |e: f64| {
-        s.num(|sc| {
-            let e = entity(e)?;
-            sc.cmds("detach")?.detach(e);
-            Ok(0.0)
-        })
-    });
-    raw_fn!("set_blob", |s: Arc<Shared>| {
-        move |e: f64, blob: u32, b: ArrayBuffer<'js>| {
-            let b = bytes(&b);
-            s.num(|sc| sc.set_blob(e, blob, &b))
-        }
-    });
-    raw_fn!("events_send", |s: Arc<Shared>| move |ch: u32,
-                                                  r: ArrayBuffer<
-        'js,
-    >,
-                                                  p: ArrayBuffer<
-        'js,
-    >| {
-        let (r, p) = (bytes(&r), bytes(&p));
-        s.num(|sc| sc.events_send(ch, &r, &p))
-    });
-    Ok(())
+    }
 }

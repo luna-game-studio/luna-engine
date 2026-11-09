@@ -6,13 +6,14 @@ use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{ComponentId, World};
 use serde_json::{Value, json};
 
+use crate::backend::Backend;
 use crate::contract::ContractModule;
-use crate::quickjs::Host;
+use crate::host::Host;
 use crate::raw::Scope;
 use crate::source::{Program, Source};
 
 /// A script module: `load` reads and transforms its files, generates the contract modules they
-/// import, evaluates them in a fresh QuickJS-NG context and calls the entry module's `load()`;
+/// import, evaluates them in a fresh context on its backend and calls the entry module's `load()`;
 /// `unload` drops the context.
 pub struct ScriptModule {
     /// From the sidecar, with `build = "script"` and a requirement on `luna.script`.
@@ -21,6 +22,7 @@ pub struct ScriptModule {
     /// The entry file, relative to the module's directory.
     entry: String,
     sandboxed: bool,
+    backend: Backend,
     /// Components its registrations created: it may write them even as outputs, and their
     /// layouts migrate on reload. Kept across reloads.
     owned: Vec<ComponentId>,
@@ -33,12 +35,14 @@ impl ScriptModule {
         source: Source,
         entry: String,
         sandboxed: bool,
+        backend: Backend,
     ) -> Self {
         ScriptModule {
             manifest,
             source,
             entry,
             sandboxed,
+            backend,
             owned: Vec::new(),
             host: None,
         }
@@ -58,9 +62,9 @@ impl ScriptModule {
             Ok(ContractModule::new(ctx.world(), &exports).js())
         });
         let program = Arc::new(program.map_err(failed)?);
-        let text = program.code(&self.entry).unwrap_or_default().to_string();
         let invoke = self.manifest.grants.invoke.clone();
-        let host = Host::new(name, program, self.sandboxed, &self.manifest.limits, invoke);
+        let sandbox = self.sandboxed.then_some(&self.manifest.limits);
+        let host = Host::new(name, program, self.backend, sandbox, invoke);
         let host = Arc::new(host.map_err(failed)?);
         let mut scope = Scope::Load {
             ctx,
@@ -69,7 +73,7 @@ impl ScriptModule {
             source: &self.source,
             apis: Vec::new(),
         };
-        let r = host.load(&mut scope, &self.entry, text);
+        let r = host.load(&mut scope, &self.entry);
         let Scope::Load {
             ctx, owned, apis, ..
         } = scope
@@ -87,7 +91,7 @@ impl ScriptModule {
     fn status(&self, error: Option<String>) -> Value {
         json!({
             "entry": self.entry,
-            "backend": "quickjs",
+            "backend": self.backend.name(),
             "trust": if self.sandboxed { "none" } else { "own" },
             "error": error,
         })

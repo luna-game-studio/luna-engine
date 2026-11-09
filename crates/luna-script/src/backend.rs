@@ -1,0 +1,194 @@
+//! The seam between the shared script runtime and a JavaScript engine.
+//!
+//! Shared by every backend: the `luna` runtime (`runtime/luna.js`), the raw functions it calls
+//! (`raw::RAW`, implemented once over the call's `Scope`), the host's checks, scopes, faults and
+//! source maps (`host::Host`). An engine ([`Engine`]) owns one context of one script module: it
+//! prunes the globals, binds every raw function of `RAW` to the runtime, evaluates the runtime
+//! and the module's program, hands columns and buffers to the runtime's entry points and turns
+//! exceptions into statuses.
+
+use std::cell::Cell;
+use std::sync::Arc;
+
+use luna_abi::status;
+use luna_app::{Limits, ModuleError};
+
+use crate::raw::{Fail, Shared};
+use crate::source::Program;
+
+/// The `luna` module every script imports.
+pub(crate) const RUNTIME: &str = include_str!("runtime/luna.js");
+
+/// Removes what would make a script depend on the clock, randomness or the collector, and
+/// what compiles code from strings. Each name throws a `ReferenceError` naming the way to go.
+pub(crate) const PRUNE: &str = r#"(() => {
+  const gone = (name, use) => ({
+    get() { throw new ReferenceError(`${name} is not available in script modules${use ? "; use " + use : ""}`); },
+    configurable: false,
+  });
+  const time = "the luna-ecs::Time or luna-ecs::FixedTime clock (chunk.dt, chunk.step)";
+  for (const [name, use] of [
+    ["Date", time], ["performance", time], ["setTimeout", "a system"], ["setInterval", "a system"],
+    ["WeakRef", "World data"], ["FinalizationRegistry", "World data"],
+    ["SharedArrayBuffer", "ArrayBuffer"], ["Atomics", null], ["eval", null], ["Function", null],
+  ]) {
+    delete globalThis[name];
+    Object.defineProperty(globalThis, name, gone(name, use));
+  }
+  delete Math.random;
+  Object.defineProperty(Math, "random", gone("Math.random", "the luna-logic::Rng generator"));
+})();"#;
+
+/// The module contract modules import their handle maker from: the runtime's, handed over once
+/// through a global it deletes before any script runs.
+pub(crate) const CONTRACT: &str = "const handle = globalThis.__luna_handle;
+delete globalThis.__luna_handle;
+export { handle };";
+
+/// A JavaScript engine a script module runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    /// QuickJS-NG: every build; the only one that sandboxes.
+    QuickJs,
+    /// V8: natively with the feature `v8`; trusted script modules only.
+    V8,
+}
+
+impl Backend {
+    /// Its name in `script.list` and `LUNA_SCRIPT_BACKEND`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::QuickJs => "quickjs",
+            Backend::V8 => "v8",
+        }
+    }
+
+    /// Whether this build has it.
+    pub fn built(self) -> bool {
+        match self {
+            Backend::QuickJs => true,
+            Backend::V8 => cfg!(all(feature = "v8", not(target_arch = "wasm32"))),
+        }
+    }
+}
+
+thread_local! {
+    /// The backend `testing::with_backend` asks for on this thread.
+    pub(crate) static CHOSEN: Cell<Option<Backend>> = const { Cell::new(None) };
+}
+
+/// The backend a script module added now runs on. Sandboxed modules always run on QuickJS-NG;
+/// a trusted one runs on the backend `testing::with_backend` chose on this thread, else on
+/// `LUNA_SCRIPT_BACKEND` (`quickjs` or `v8`), else on V8 when it is built, else on QuickJS-NG.
+pub(crate) fn choose(sandboxed: bool) -> Result<Backend, ModuleError> {
+    if sandboxed {
+        return Ok(Backend::QuickJs);
+    }
+    let backend = match CHOSEN.get() {
+        Some(b) => b,
+        None => match std::env::var("LUNA_SCRIPT_BACKEND").ok().as_deref() {
+            None | Some("") => [Backend::V8, Backend::QuickJs]
+                .into_iter()
+                .find(|b| b.built())
+                .expect("QuickJS-NG is always built"),
+            Some("quickjs") => Backend::QuickJs,
+            Some("v8") => Backend::V8,
+            Some(other) => {
+                return Err(ModuleError::Failed(format!(
+                    "LUNA_SCRIPT_BACKEND is `{other}`; it is `quickjs` or `v8`"
+                )));
+            }
+        },
+    };
+    if !backend.built() {
+        return Err(ModuleError::Failed(format!(
+            "the script backend `{}` is not built: build luna-script with its feature `v8` \
+             (natively) to run trusted script modules on V8",
+            backend.name()
+        )));
+    }
+    Ok(backend)
+}
+
+/// One call of a system's `run` over rows of a chunk: pointers into the chunk's columns, valid
+/// until the call returns.
+pub(crate) struct ChunkCall<'a> {
+    pub(crate) rows: usize,
+    /// `rows` entities, 8 bytes each.
+    pub(crate) entities: *const u8,
+    /// Per query term: its rows, their size in bytes, and whether the call only reads them.
+    pub(crate) columns: &'a [(*mut u8, usize, bool)],
+    /// One byte per row for `writeMarked` terms.
+    pub(crate) marks: Option<*mut u8>,
+}
+
+/// Runs the chunk calls of one system run: the engine hands the host a function that runs one
+/// chunk call, and the host feeds it the query's chunks.
+pub(crate) type Feed<'f> =
+    dyn FnMut(&mut dyn FnMut(&ChunkCall) -> Result<(), Fail>) -> Result<(), Fail> + 'f;
+
+/// One script module's context on a JavaScript engine. The host serialises calls (one at a time
+/// per module, with the call's scope set on the module's [`Shared`]); every method runs one call
+/// of the runtime's entry points and turns an exception into a [`Fail`].
+pub(crate) trait Engine: Send + Sync {
+    /// Evaluates the entry module (registration allowed) and keeps its namespace.
+    fn evaluate(&self, entry: &str) -> Result<(), Fail>;
+    /// Calls the entry module's `load()`.
+    fn load(&self) -> Result<(), Fail>;
+    /// Calls the entry module's `unload()`, if it has one.
+    fn unload(&self) -> Result<(), Fail>;
+    /// Runs system `system`'s `run` over the chunk calls `feed` makes, with the clock `dt`,
+    /// `step`.
+    fn run_chunks(&self, system: u32, dt: f64, step: f64, feed: &mut Feed) -> Result<(), Fail>;
+    /// Runs capability `index` with `args` (JSON); returns its result as JSON.
+    fn invoke(&self, index: u32, args: &str) -> Result<String, Fail>;
+    /// Runs entry `entry` of provided table `index` over the call's buffers.
+    fn serve(
+        &self,
+        index: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+        exclusive: bool,
+    ) -> Result<(), Fail>;
+    /// Refills a sandboxed module's fuel; engines without fuel ignore it.
+    fn refuel(&self) {}
+}
+
+/// Makes the engine `backend` for a script module.
+pub(crate) fn engine(
+    backend: Backend,
+    program: Arc<Program>,
+    shared: Arc<Shared>,
+    sandbox: Option<&Limits>,
+) -> Result<Box<dyn Engine>, String> {
+    match backend {
+        Backend::QuickJs => Ok(Box::new(crate::quickjs::QuickJs::new(
+            program, shared, sandbox,
+        )?)),
+        #[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
+        Backend::V8 => Ok(Box::new(crate::v8::V8::new(program, shared)?)),
+        #[cfg(not(all(feature = "v8", not(target_arch = "wasm32"))))]
+        Backend::V8 => Err("V8 is not built".into()),
+    }
+}
+
+/// The text and status of an exception from its `name`, `message`, `stack` and `status`
+/// properties: a thrown `luna.Status` is its status with its message (a call's error); anything
+/// else is `PANIC` with the name, message and stack.
+pub(crate) fn thrown(name: &str, message: &str, stack: &str, code: Option<i32>) -> Fail {
+    if let Some(s) = code
+        && name == "Status"
+        && s < 0
+    {
+        return (s, message.to_string());
+    }
+    let mut why = format!("{name}: {message}");
+    // V8's stack repeats the name and message on its first line.
+    let stack = stack.strip_prefix(why.as_str()).unwrap_or(stack);
+    let stack = stack.trim_start_matches('\n').trim_end();
+    if !stack.is_empty() {
+        why = format!("{why}\n{stack}");
+    }
+    (status::PANIC, why)
+}

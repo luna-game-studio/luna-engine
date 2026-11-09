@@ -1,0 +1,718 @@
+//! The V8 backend (feature `v8`, natively), for trusted script modules.
+//!
+//! One platform per process and one isolate per script module, shared between threads through
+//! V8's locker so that a caller on another thread (a parallel Rust system calling the module's
+//! `chunk` entry) waits its turn. Every raw function of `raw::RAW` is a function over one
+//! callback that dispatches through the table. A chunk call hands the script its columns as
+//! external backing stores, detached when the call returns; a small chunk's rows are copied
+//! into buffers the engine keeps instead, since making an external buffer costs more than
+//! copying a few rows, and the runtime reuses its typed arrays over a buffer it saw before.
+//! There is no fuel: a trusted module that loops hangs the frame, as a native module would. Its
+//! heap is limited: a module that reaches the limit is terminated and faults with `LIMIT`.
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Once};
+
+use luna_abi::status;
+use v8::Local;
+
+use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, PRUNE, RUNTIME, thrown};
+use crate::raw::{Arg, Fail, Kind, RAW, Ret, Shared};
+use crate::source::{CONTRACT_RUNTIME, Program};
+
+/// The heap of a trusted script module's isolate.
+const HEAP: usize = 512 << 20;
+/// Chunk calls of at most this many rows copy their rows into the engine's buffers.
+const COPY_ROWS: usize = 256;
+const PENDING: &str = "a promise was still pending when the call returned";
+
+/// Starts V8 once per process. The platform is the unprotected one: the engine's threads
+/// (the test harness, the job pool) may exist before V8 starts, and a protected platform would
+/// fault them.
+fn platform() {
+    static START: Once = Once::new();
+    START.call_once(|| {
+        let platform = v8::new_unprotected_default_platform(0, false).make_shared();
+        v8::V8::initialize_platform(platform);
+        v8::V8::initialize();
+    });
+}
+
+/// What the raw functions and module resolution reach through the isolate.
+struct Slot {
+    shared: Arc<Shared>,
+    program: Arc<Program>,
+    /// Compiled modules by name, and their names by identity hash.
+    modules: HashMap<String, v8::Global<v8::Module>>,
+    names: HashMap<i32, String>,
+}
+
+/// The heap limit's state: set when the isolate reached it.
+struct Heap {
+    out: AtomicBool,
+    handle: v8::IsolateHandle,
+}
+
+unsafe extern "C" fn near_heap_limit(data: *mut c_void, current: usize, _: usize) -> usize {
+    // SAFETY: `data` is the engine's `Heap`, which outlives its isolate.
+    let heap = unsafe { &*(data as *const Heap) };
+    heap.out.store(true, Ordering::Release);
+    heap.handle.terminate_execution();
+    // Room for the terminated call to unwind.
+    current * 2
+}
+
+fn heap_limit() -> Fail {
+    let mb = HEAP >> 20;
+    (
+        status::LIMIT,
+        format!("out of memory: a trusted script module's V8 heap is limited to {mb} MiB"),
+    )
+}
+
+/// A buffer the engine keeps for small chunk calls.
+struct Pooled {
+    buffer: v8::Global<v8::ArrayBuffer>,
+    data: *mut u8,
+    len: usize,
+}
+
+// SAFETY: `data` points into the buffer's backing store, which lives as long as `buffer`; it is
+// used only during calls, under the isolate's lock.
+unsafe impl Send for Pooled {}
+
+/// The JS values the engine keeps between calls.
+struct Kept {
+    context: v8::Global<v8::Context>,
+    /// The runtime's raw object, with its entry points.
+    raw: v8::Global<v8::Object>,
+    /// The entry module's namespace, once evaluated.
+    exports: Option<v8::Global<v8::Object>>,
+    /// Buffers for small chunk calls: the entities, one per query term, the marks.
+    pool: Vec<Option<Pooled>>,
+}
+
+/// A script module's V8 isolate and context.
+pub(crate) struct V8 {
+    // Dropped first: its handles are released before the isolate goes.
+    kept: Mutex<Kept>,
+    isolate: v8::SharedIsolate,
+    heap: Box<Heap>,
+}
+
+/// How a call into the script ended.
+enum Outcome<'s> {
+    Value(Local<'s, v8::Value>),
+    Threw(Option<Local<'s, v8::Value>>, Option<Local<'s, v8::Message>>),
+    Pending,
+}
+
+/// `v`, or what its promise settled to after the microtasks ran.
+fn settle<'s>(scope: &mut v8::PinScope<'s, '_>, v: Local<'s, v8::Value>) -> Outcome<'s> {
+    let Ok(p) = Local::<v8::Promise>::try_from(v) else {
+        return Outcome::Value(v);
+    };
+    scope.perform_microtask_checkpoint();
+    match p.state() {
+        v8::PromiseState::Fulfilled => Outcome::Value(p.result(scope)),
+        v8::PromiseState::Rejected => Outcome::Threw(Some(p.result(scope)), None),
+        v8::PromiseState::Pending => Outcome::Pending,
+    }
+}
+
+/// The value of the call result `$r` made in try-catch scope `$tc`, settled if it is a
+/// promise, or why it failed: what it threw, a promise still pending, or the heap limit.
+macro_rules! settled {
+    ($heap:expr, $tc:ident, $r:expr) => {{
+        let outcome = match $r {
+            Some(v) => settle($tc, v),
+            None => Outcome::Threw($tc.exception(), $tc.message()),
+        };
+        if $tc.has_terminated() || $heap.out.load(Ordering::Acquire) {
+            let _ = $tc.cancel_terminate_execution();
+            Err(heap_limit())
+        } else {
+            match outcome {
+                Outcome::Value(v) => Ok(v),
+                Outcome::Pending => Err((status::PANIC, PENDING.to_string())),
+                Outcome::Threw(e, m) => Err(describe($tc, e, m)),
+            }
+        }
+    }};
+}
+
+/// The failure an exception `e` makes; `m`, V8's message about it, gives the position of an
+/// error without a stack (a syntax error).
+fn describe(
+    scope: &mut v8::PinScope,
+    e: Option<Local<v8::Value>>,
+    m: Option<Local<v8::Message>>,
+) -> Fail {
+    let Some(e) = e else {
+        return (status::PANIC, "the call failed".into());
+    };
+    let Ok(o) = Local::<v8::Object>::try_from(e) else {
+        let text = v8::json::stringify(scope, e).map(|s| s.to_rust_string_lossy(scope));
+        let text = text.unwrap_or_else(|| "a value".into());
+        return (status::PANIC, format!("threw {text}"));
+    };
+    let prop = |k: &str| {
+        let key = v8::String::new(scope, k)?;
+        o.get(scope, key.into())
+    };
+    let text = |k: &str| {
+        let v = prop(k).filter(|v| v.is_string());
+        v.map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default()
+    };
+    let code = prop("status").filter(|v| v.is_number());
+    let code = code.and_then(|v| v.int32_value(scope));
+    let stack = text("stack");
+    let mut fail = thrown(&text("name"), &text("message"), &stack, code);
+    if fail.0 == status::PANIC
+        && !stack.contains("\n    at ")
+        && let Some(m) = m
+    {
+        let file = m.get_script_resource_name(scope);
+        let file = file
+            .map(|f| f.to_rust_string_lossy(scope))
+            .unwrap_or_default();
+        let line = m.get_line_number(scope).unwrap_or(0);
+        let col = m.get_start_column() + 1;
+        fail.1 = format!("{}\n    at {file}:{line}:{col}", fail.1);
+    }
+    fail
+}
+
+fn set(scope: &v8::PinScope, o: Local<v8::Object>, key: &str, v: Local<v8::Value>) {
+    let key = v8::String::new(scope, key).expect("a short key");
+    o.set(scope, key.into(), v);
+}
+
+/// The runtime's entry point `name`.
+fn entry<'s>(
+    scope: &v8::PinScope<'s, '_>,
+    raw: Local<'s, v8::Object>,
+    name: &str,
+) -> Result<Local<'s, v8::Function>, Fail> {
+    let key = v8::String::new(scope, name).expect("a short key");
+    let f = raw.get(scope, key.into());
+    let f = f.and_then(|f| Local::<v8::Function>::try_from(f).ok());
+    f.ok_or_else(|| (status::FAILED, format!("the runtime has no `{name}`")))
+}
+
+/// Calls the runtime's entry point `name` with `args`; returns its result as JSON if `json`.
+fn call_entry<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    heap: &Heap,
+    raw: Local<'s, v8::Object>,
+    name: &str,
+    args: &[Local<'s, v8::Value>],
+    json: bool,
+) -> Result<Option<String>, Fail> {
+    let f = entry(scope, raw, name)?;
+    let recv = v8::undefined(scope).into();
+    v8::tc_scope!(let tc, &mut *scope);
+    let r = f.call(tc, recv, args);
+    let v = settled!(heap, tc, r)?;
+    if !json || v.is_undefined() {
+        return Ok(None);
+    }
+    Ok(v8::json::stringify(tc, v).map(|s| s.to_rust_string_lossy(tc)))
+}
+
+/// The code of module `name`: the runtime, the contract runtime, or the program's.
+fn code<'p>(program: &'p Program, name: &str) -> Option<&'p str> {
+    match name {
+        "luna" => Some(RUNTIME),
+        CONTRACT_RUNTIME => Some(CONTRACT),
+        name => program.code(name),
+    }
+}
+
+/// Compiles module `name` and every module it imports, once each.
+fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str) -> Option<Local<'s, v8::Module>> {
+    let slot = scope.get_slot::<Slot>()?;
+    if let Some(m) = slot.modules.get(name) {
+        return Some(Local::new(scope, m));
+    }
+    let program = slot.program.clone();
+    let text = v8::String::new(scope, code(&program, name)?)?;
+    let file = v8::String::new(scope, name)?;
+    let origin = v8::ScriptOrigin::new(
+        scope,
+        file.into(),
+        0,
+        0,
+        false,
+        0,
+        None,
+        false,
+        false,
+        true,
+        None,
+    );
+    let mut source = v8::script_compiler::Source::new(text, Some(&origin));
+    let m = v8::script_compiler::compile_module(scope, &mut source)?;
+    let global = v8::Global::new(scope, m);
+    let slot = scope.get_slot_mut::<Slot>()?;
+    slot.names
+        .insert(m.get_identity_hash().get(), name.to_string());
+    slot.modules.insert(name.to_string(), global);
+    let requests = m.get_module_requests();
+    for i in 0..requests.length() {
+        let r = requests.get(scope, i)?;
+        let r = Local::<v8::ModuleRequest>::try_from(r).ok()?;
+        let spec = r.get_specifier().to_rust_string_lossy(scope);
+        compile(scope, program.link(name, &spec)?)?;
+    }
+    Some(m)
+}
+
+/// Resolves an import from the modules `compile` made.
+fn resolve<'s>(
+    context: Local<'s, v8::Context>,
+    specifier: Local<'s, v8::String>,
+    _: Local<'s, v8::FixedArray>,
+    referrer: Local<'s, v8::Module>,
+) -> Option<Local<'s, v8::Module>> {
+    v8::callback_scope!(unsafe scope, context);
+    let spec = specifier.to_rust_string_lossy(scope);
+    let slot = scope.get_slot::<Slot>()?;
+    let base = slot.names.get(&referrer.get_identity_hash().get())?;
+    let target = slot.program.link(base, &spec)?;
+    Some(Local::new(scope, slot.modules.get(target)?))
+}
+
+/// Compiles, instantiates and evaluates module `name`; returns its namespace.
+fn run_module(
+    scope: &mut v8::PinScope,
+    heap: &Heap,
+    name: &str,
+) -> Result<v8::Global<v8::Object>, Fail> {
+    v8::tc_scope!(let tc, &mut *scope);
+    let failed = |what: &str| (status::PANIC, format!("cannot {what} module `{name}`"));
+    let Some(m) = compile(tc, name) else {
+        let (e, msg) = (tc.exception(), tc.message());
+        return Err(match e {
+            Some(_) => describe(tc, e, msg),
+            None => failed("compile"),
+        });
+    };
+    if m.instantiate_module(tc, resolve).is_none() {
+        let (e, msg) = (tc.exception(), tc.message());
+        return Err(match e {
+            Some(_) => describe(tc, e, msg),
+            None => failed("link"),
+        });
+    }
+    let r = m.evaluate(tc);
+    settled!(heap, tc, r)?;
+    let ns = Local::<v8::Object>::try_from(m.get_module_namespace());
+    let ns = ns.map_err(|_| failed("evaluate"))?;
+    Ok(v8::Global::new(tc, ns))
+}
+
+/// The bytes of an `ArrayBuffer` argument.
+fn bytes<'a>(v: Local<v8::Value>) -> &'a mut [u8] {
+    let Ok(b) = Local::<v8::ArrayBuffer>::try_from(v) else {
+        return &mut [];
+    };
+    let len = b.byte_length();
+    match b.data() {
+        // SAFETY: a buffer of this isolate that the call's arguments keep alive; no JavaScript
+        // of the isolate runs during the raw call (a call back into the module is refused), and
+        // the runtime passes distinct buffers.
+        Some(p) if len > 0 => unsafe { std::slice::from_raw_parts_mut(p.as_ptr() as *mut u8, len) },
+        _ => &mut [],
+    }
+}
+
+/// A new `ArrayBuffer` holding `bytes`.
+fn buffer<'s>(scope: &v8::PinScope<'s, '_>, bytes: Vec<u8>) -> Local<'s, v8::ArrayBuffer> {
+    let store = v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared();
+    v8::ArrayBuffer::with_backing_store(scope, &store)
+}
+
+/// The callback of every raw function: the function's index in `RAW` is its data.
+fn raw_call(
+    scope: &mut v8::PinScope,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
+    let index = args.data().uint32_value(scope).unwrap_or(u32::MAX) as usize;
+    let Some(f) = RAW.get(index) else { return };
+    let Some(slot) = scope.get_slot::<Slot>() else {
+        return;
+    };
+    let shared = Arc::as_ptr(&slot.shared);
+    let mut a = [Arg::Num(0.0), Arg::Num(0.0), Arg::Num(0.0), Arg::Num(0.0)];
+    for (k, kind) in f.args.iter().enumerate() {
+        let v = args.get(k as i32);
+        a[k] = match kind {
+            Kind::Num => {
+                let n = Local::<v8::Number>::try_from(v).map(|n| n.value());
+                Arg::Num(n.unwrap_or(f64::NAN))
+            }
+            Kind::Text => Arg::Text(v.to_rust_string_lossy(scope)),
+            Kind::Bytes => Arg::Bytes(bytes(v)),
+            Kind::Ids => {
+                let ids = Local::<v8::Array>::try_from(v).ok().map(|ids| {
+                    let ids = (0..ids.length()).filter_map(|i| ids.get_index(scope, i));
+                    let ids = ids.filter_map(|id| Local::<v8::Number>::try_from(id).ok());
+                    ids.map(|id| id.value() as u32).collect()
+                });
+                Arg::Ids(ids.unwrap_or_default())
+            }
+        };
+    }
+    // SAFETY: the slot lives as long as the isolate.
+    let shared = unsafe { &*shared };
+    let a = &mut a[..f.args.len()];
+    let r = if f.calls_out {
+        // The call may enter other isolates (another V8 module's API entry or capability):
+        // this one leaves the thread for it and comes back after.
+        // SAFETY: this isolate is the entered one, and is entered again before returning.
+        unsafe { scope.exit() };
+        let r = shared.raw(f.raw, a);
+        unsafe { scope.enter() };
+        r
+    } else {
+        shared.raw(f.raw, a)
+    };
+    match r {
+        Ret::Undefined => rv.set_undefined(),
+        Ret::Num(n) => rv.set_double(n),
+        Ret::Text(s) => match v8::String::new(scope, &s) {
+            Some(s) => rv.set(s.into()),
+            None => rv.set_undefined(),
+        },
+        Ret::Bytes(b) => rv.set(buffer(scope, b).into()),
+        Ret::Events(ev) => {
+            let headers = ev.headers.iter().flat_map(|h| h.to_ne_bytes()).collect();
+            let offsets = ev.offsets.iter().flat_map(|o| o.to_ne_bytes()).collect();
+            let items: [Local<v8::Value>; 6] = [
+                v8::Number::new(scope, ev.next).into(),
+                v8::Number::new(scope, f64::from(ev.size)).into(),
+                buffer(scope, headers).into(),
+                buffer(scope, ev.records).into(),
+                buffer(scope, ev.payloads).into(),
+                buffer(scope, offsets).into(),
+            ];
+            rv.set(v8::Array::new_with_elements(scope, &items).into());
+        }
+    }
+}
+
+unsafe extern "C" fn keep(_: *mut c_void, _: usize, _: *mut c_void) {}
+
+/// An `ArrayBuffer` over `len` bytes at `p`, which V8 does not free.
+///
+/// # Safety
+/// The bytes must stay valid until the buffer is detached.
+unsafe fn external<'s>(
+    scope: &v8::PinScope<'s, '_>,
+    p: *mut u8,
+    len: usize,
+) -> Local<'s, v8::ArrayBuffer> {
+    let p = if len == 0 {
+        NonNull::<u8>::dangling().as_ptr()
+    } else {
+        p
+    };
+    let null = std::ptr::null_mut();
+    // SAFETY: as the caller promises.
+    let store = unsafe { v8::ArrayBuffer::new_backing_store_from_ptr(p.cast(), len, keep, null) };
+    v8::ArrayBuffer::with_backing_store(scope, &store.make_shared())
+}
+
+/// A buffer for `len` bytes at `p`: an external one, or with `copy` the pool's buffer `slot`
+/// holding a copy of them.
+fn place<'s>(
+    scope: &v8::PinScope<'s, '_>,
+    pool: &mut Vec<Option<Pooled>>,
+    copy: bool,
+    slot: usize,
+    p: *mut u8,
+    len: usize,
+) -> Local<'s, v8::ArrayBuffer> {
+    if !copy {
+        // SAFETY: the chunk's rows stay valid while the script runs; the caller detaches the
+        // buffer before it returns.
+        return unsafe { external(scope, p, len) };
+    }
+    if pool.len() <= slot {
+        pool.resize_with(slot + 1, || None);
+    }
+    if pool[slot].as_ref().is_none_or(|b| b.len < len) {
+        let size = len.max(64).next_power_of_two();
+        let b = v8::ArrayBuffer::new(scope, size);
+        let data = b.data().map_or(std::ptr::null_mut(), |d| d.as_ptr().cast());
+        let buffer = v8::Global::new(scope, b);
+        pool[slot] = Some(Pooled {
+            buffer,
+            data,
+            len: size,
+        });
+    }
+    let b = pool[slot].as_ref().expect("made above");
+    // SAFETY: the pooled buffer holds at least `len` bytes, the rows at `p` hold `len`.
+    unsafe { std::ptr::copy_nonoverlapping(p, b.data, len) };
+    Local::new(scope, &b.buffer)
+}
+
+/// One call of a system's `run` over a chunk call: the columns in external buffers detached
+/// after it, or for a small chunk copied into pooled buffers and the written ones copied back.
+#[allow(clippy::too_many_arguments)]
+fn run_chunk<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    heap: &Heap,
+    pool: &mut Vec<Option<Pooled>>,
+    run: Local<'s, v8::Function>,
+    recv: Local<'s, v8::Value>,
+    clock: [Local<'s, v8::Value>; 3],
+    c: &ChunkCall,
+) -> Result<(), Fail> {
+    v8::scope!(let hs, &mut *scope);
+    let copy = c.rows <= COPY_ROWS;
+    let ents = place(hs, pool, copy, 0, c.entities as *mut u8, c.rows * 8);
+    let mut columns = Vec::with_capacity(c.columns.len());
+    for (k, &(p, len, _)) in c.columns.iter().enumerate() {
+        columns.push(place(hs, pool, copy, k + 1, p, len));
+    }
+    let marks_slot = c.columns.len() + 1;
+    let marks = c
+        .marks
+        .map(|p| place(hs, pool, copy, marks_slot, p, c.rows));
+    let list: Vec<Local<v8::Value>> = columns.iter().map(|&b| b.into()).collect();
+    let args = [
+        clock[0],
+        v8::Integer::new_from_unsigned(hs, c.rows as u32).into(),
+        ents.into(),
+        v8::Array::new_with_elements(hs, &list).into(),
+        match marks {
+            Some(m) => m.into(),
+            None => v8::undefined(hs).into(),
+        },
+        clock[1],
+        clock[2],
+    ];
+    let r = {
+        v8::tc_scope!(let tc, hs);
+        let r = run.call(tc, recv, &args);
+        settled!(heap, tc, r).map(|_| ())
+    };
+    if copy {
+        let back = |slot: usize, p: *mut u8, len: usize| {
+            let b = pool[slot].as_ref().expect("placed above");
+            // SAFETY: as when the rows were copied in.
+            unsafe { std::ptr::copy_nonoverlapping(b.data, p, len) };
+        };
+        for (k, &(p, len, read_only)) in c.columns.iter().enumerate() {
+            if !read_only {
+                back(k + 1, p, len);
+            }
+        }
+        if let Some(p) = c.marks {
+            back(marks_slot, p, c.rows);
+        }
+    } else {
+        for b in columns.into_iter().chain([ents]).chain(marks) {
+            let _ = b.detach(None);
+        }
+    }
+    r
+}
+
+impl V8 {
+    /// A fresh isolate and context with the globals pruned, the raw functions bound and the
+    /// `luna` runtime evaluated.
+    pub(crate) fn new(program: Arc<Program>, shared: Arc<Shared>) -> Result<V8, String> {
+        platform();
+        let params = v8::CreateParams::default().heap_limits(0, HEAP);
+        let mut isolate = v8::Isolate::new(params);
+        isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
+        let heap = Box::new(Heap {
+            out: AtomicBool::new(false),
+            handle: isolate.thread_safe_handle(),
+        });
+        let data = &*heap as *const Heap as *mut c_void;
+        isolate.add_near_heap_limit_callback(near_heap_limit, data);
+        isolate.set_slot(Slot {
+            shared,
+            program,
+            modules: HashMap::new(),
+            names: HashMap::new(),
+        });
+        // SAFETY: the slot holds only `Send` values, and no Global was opened.
+        let isolate = unsafe { isolate.try_into_shared() }.map_err(|e| e.to_string())?;
+        let kept = {
+            let mut locker = isolate.lock();
+            v8::scope!(let hs, &mut *locker);
+            let context = v8::Context::new(hs, Default::default());
+            let scope = &mut v8::ContextScope::new(hs, context);
+            Self::setup(scope, &heap, context).map_err(|(_, why)| why)?
+        };
+        Ok(V8 {
+            kept: Mutex::new(kept),
+            isolate,
+            heap,
+        })
+    }
+
+    /// Prunes the globals, binds the raw functions and evaluates the runtime.
+    fn setup(
+        scope: &mut v8::PinScope,
+        heap: &Heap,
+        context: Local<v8::Context>,
+    ) -> Result<Kept, Fail> {
+        {
+            v8::tc_scope!(let tc, &mut *scope);
+            let code = v8::String::new(tc, PRUNE).expect("the pruning script");
+            let r = v8::Script::compile(tc, code, None).and_then(|s| s.run(tc));
+            if r.is_none() {
+                let (e, m) = (tc.exception(), tc.message());
+                return Err(describe(tc, e, m));
+            }
+        }
+        let raw = v8::Object::new(scope);
+        let statuses = v8::Object::new(scope);
+        for (code, name) in status::ALL {
+            let code = v8::Integer::new(scope, code).into();
+            set(scope, statuses, name, code);
+        }
+        set(scope, raw, "statuses", statuses.into());
+        for (i, f) in RAW.iter().enumerate() {
+            let data = v8::Integer::new_from_unsigned(scope, i as u32);
+            let func = v8::Function::builder(raw_call)
+                .data(data.into())
+                .build(scope);
+            let func = func.ok_or((status::FAILED, format!("cannot bind `{}`", f.name)))?;
+            set(scope, raw, f.name, func.into());
+        }
+        let global = context.global(scope);
+        set(scope, global, "__luna_raw", raw.into());
+        run_module(scope, heap, "luna")?;
+        let key = v8::String::new(scope, "handle").expect("a short key");
+        let handle = raw.get(scope, key.into());
+        let handle = handle.unwrap_or_else(|| v8::undefined(scope).into());
+        set(scope, global, "__luna_handle", handle);
+        run_module(scope, heap, CONTRACT_RUNTIME)?;
+        Ok(Kept {
+            context: v8::Global::new(scope, context),
+            raw: v8::Global::new(scope, raw),
+            exports: None,
+            pool: Vec::new(),
+        })
+    }
+
+    /// Runs `f` in the module's context, holding the isolate's lock.
+    fn with<R>(
+        &self,
+        f: impl FnOnce(&mut v8::PinScope, &mut Kept) -> Result<R, Fail>,
+    ) -> Result<R, Fail> {
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        let mut locker = self.isolate.lock();
+        v8::scope!(let hs, &mut *locker);
+        let context = Local::new(hs, &kept.context);
+        let scope = &mut v8::ContextScope::new(hs, context);
+        f(scope, &mut kept)
+    }
+
+    /// Calls the runtime's entry point `name` with the entry module's namespace.
+    fn with_exports(&self, name: &str) -> Result<(), Fail> {
+        let heap = &*self.heap;
+        self.with(|scope, kept| {
+            let Some(ns) = &kept.exports else {
+                return Ok(());
+            };
+            let ns = Local::new(scope, ns);
+            let raw = Local::new(scope, &kept.raw);
+            call_entry(scope, heap, raw, name, &[ns.into()], false).map(|_| ())
+        })
+    }
+}
+
+impl Engine for V8 {
+    fn evaluate(&self, entry: &str) -> Result<(), Fail> {
+        let heap = &*self.heap;
+        self.with(|scope, kept| {
+            let raw = Local::new(scope, &kept.raw);
+            call_entry(scope, heap, raw, "begin_eval", &[], false)?;
+            let ns = run_module(scope, heap, entry);
+            call_entry(scope, heap, raw, "end_eval", &[], false)?;
+            kept.exports = Some(ns?);
+            Ok(())
+        })
+    }
+
+    fn load(&self) -> Result<(), Fail> {
+        self.with_exports("load")
+    }
+
+    fn unload(&self) -> Result<(), Fail> {
+        self.with_exports("unload")
+    }
+
+    fn run_chunks(&self, system: u32, dt: f64, step: f64, feed: &mut Feed) -> Result<(), Fail> {
+        let heap = &*self.heap;
+        self.with(|scope, kept| {
+            let raw = Local::new(scope, &kept.raw);
+            let run = entry(scope, raw, "run_chunk")?;
+            let recv = v8::undefined(scope).into();
+            let clock = [
+                v8::Integer::new_from_unsigned(scope, system).into(),
+                v8::Number::new(scope, dt).into(),
+                v8::Number::new(scope, step).into(),
+            ];
+            let pool = &mut kept.pool;
+            feed(&mut |c: &ChunkCall| run_chunk(scope, heap, pool, run, recv, clock, c))
+        })
+    }
+
+    fn invoke(&self, index: u32, args: &str) -> Result<String, Fail> {
+        let heap = &*self.heap;
+        let text = self.with(|scope, kept| {
+            let raw = Local::new(scope, &kept.raw);
+            let args = [
+                v8::Integer::new_from_unsigned(scope, index).into(),
+                v8::String::new(scope, args)
+                    .ok_or((status::INVALID, "the arguments are too long".to_string()))?
+                    .into(),
+            ];
+            call_entry(scope, heap, raw, "invoke", &args, true)
+        })?;
+        Ok(text.unwrap_or_else(|| "null".into()))
+    }
+
+    fn serve(
+        &self,
+        index: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+        exclusive: bool,
+    ) -> Result<(), Fail> {
+        let heap = &*self.heap;
+        self.with(|scope, kept| {
+            let raw = Local::new(scope, &kept.raw);
+            // SAFETY: the call's buffers outlive it and are detached before it returns; the
+            // input is never written (the runtime copies it out).
+            let i = unsafe { external(scope, input.as_ptr() as *mut u8, input.len()) };
+            let o = unsafe { external(scope, output.as_mut_ptr(), output.len()) };
+            let args = [
+                v8::Integer::new_from_unsigned(scope, index).into(),
+                v8::Integer::new_from_unsigned(scope, entry).into(),
+                i.into(),
+                o.into(),
+                v8::Boolean::new(scope, exclusive).into(),
+            ];
+            let r = call_entry(scope, heap, raw, "serve", &args, false);
+            let _ = i.detach(None);
+            let _ = o.detach(None);
+            r.map(|_| ())
+        })
+    }
+}

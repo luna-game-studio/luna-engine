@@ -11,6 +11,9 @@ default = ["module"]
 contract = []
 # The running module: the script host's `Module` impl.
 module = ["contract"]
+# Trusted script modules run on V8 natively (+47.7 MB stripped; the `v8` crate downloads a
+# prebuilt static library when it builds). Off by default.
+v8 = ["dep:v8"]
 
 [dependencies]
 luna-abi = { path = "../luna-abi" }
@@ -26,6 +29,9 @@ oxc_span = "0.158"
 oxc_transformer = "0.158"
 rquickjs = { version = "0.14.0", features = ["disable-assertions", "loader", "parallel"] }
 serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+v8 = { version = "152.2.0", optional = true }
 
 [dev-dependencies]
 luna-physics-module = { path = "../luna-physics-module" }

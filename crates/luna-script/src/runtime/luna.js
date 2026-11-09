@@ -87,7 +87,9 @@ const setter = (name) => "set" + name[0].toUpperCase() + name.slice(1);
  *  `(i, k, v)` for arrays), each one indexed load or store of a typed array over the column.
  *  Returns `[view, bind]`; `bind(buffer, marks)` points it at a column, `bind(null)` makes
  *  every accessor throw. The accessors are closures over the bound arrays: an interpreter
- *  calls them faster than methods reading the arrays from `this`. */
+ *  calls them faster than methods reading the arrays from `this`. The typed arrays over the
+ *  last buffer are kept, so a backend that hands over the same buffer again (V8 reuses its
+ *  buffers for small chunks) binds without making new ones. */
 function makeView(desc, mode, what) {
   const view = {};
   const binders = [];
@@ -133,12 +135,26 @@ function makeView(desc, mode, what) {
     view[f.name] = get;
     view[setter(f.name)] = mode === READ ? deny : set;
   }
+  let held = null, arrays = [];
   const bind = (buffer, m) => {
-    const arrays = [];
-    for (const [K, to] of binders) to(buffer && (arrays[K] ??= new ARRAY[K](buffer)));
+    if (buffer && buffer !== held) {
+      held = buffer;
+      arrays = [];
+      for (const [K] of binders) arrays[K] ??= new ARRAY[K](buffer);
+    }
+    for (const [K, to] of binders) to(buffer ? arrays[K] : null);
     marks = m || null;
   };
   return [Object.freeze(view), bind];
+}
+
+/** `f(buffer)` for `buffer`, made again only when the buffer changes. */
+function cached(f) {
+  let held = null, made = null;
+  return (buffer) => {
+    if (buffer !== held) { held = buffer; made = buffer ? f(buffer) : null; }
+    return made;
+  };
 }
 
 /** A handle for a component or channel record: its descriptor, id, and scratch views for
@@ -146,7 +162,8 @@ function makeView(desc, mode, what) {
 function handle(desc, id) {
   const h = { name: desc.name, id, desc, fields: desc.fields.map((f) => ({ ...f, set: setter(f.name) })) };
   h.writer = makeView(desc, WRITE, desc.name);
-  h.reader = makeView(desc, READ, desc.name);
+  // The record `get` reads into: the host copies the row in, no buffer is made per call.
+  h.scratch = record(desc);
   // One-row records for sends, spawns and inserts start from the defaults.
   h.template = new ArrayBuffer(desc.size);
   if (desc.default) write(h, h.template, desc.default);
@@ -172,18 +189,6 @@ function encode(h, values) {
   const buffer = h.template.slice(0);
   if (values) write(h, buffer, values);
   return buffer;
-}
-
-function decode(h, buffer) {
-  const [v, bind] = h.reader;
-  bind(buffer);
-  const out = {};
-  for (const f of h.fields) {
-    const get = v[f.name];
-    out[f.name] = f.count === 1 ? get(0) : Array.from({ length: f.count }, (_, k) => get(0, k));
-  }
-  bind(null);
-  return out;
 }
 
 /** One record of layout `desc` in a buffer of its own, for API calls: `put(values)` zeroes it
@@ -418,9 +423,11 @@ function send(ch, record, payload) {
 
 /** Component `h` of entity `e` as an object of its fields, or undefined if it has none. */
 function get(e, h) {
-  const r = raw.read_component(e, isHandle(h, "get").id);
+  const s = isHandle(h, "get").scratch;
+  const r = raw.read_component(e, h.id, s.buffer);
   if (r === CODES.NOT_FOUND) return undefined;
-  return decode(h, check(r));
+  check(r);
+  return s.take({});
 }
 
 /** The events of channel `ch` from cursor `since` on: `len`, `next` (the cursor to read from
@@ -466,6 +473,7 @@ function chunkTerm(sys, h, write) {
 
 function makeChunk(sys) {
   let ents = null;
+  const entities = cached((b) => new Uint32Array(b));
   return {
     len: 0, dt: 0, step: 0,
     entity(i) { return ents[2 * i] + ents[2 * i + 1] * HI; },
@@ -476,9 +484,11 @@ function makeChunk(sys) {
     blob: blobOf,
     send,
     commands,
-    _bind(entities) { ents = entities && new Uint32Array(entities); },
+    _bind(buffer) { ents = buffer ? entities(buffer) : null; },
   };
 }
+
+const marksOf = cached((b) => new Uint8Array(b));
 
 // Entry points the host calls. `handle` makes the handles of contract modules.
 raw.handle = handle;
@@ -502,7 +512,8 @@ raw.run_chunk = function (index, len, entities, columns, marks, dt, step) {
   const chunk = sys.chunk;
   chunk.len = len; chunk.dt = dt; chunk.step = step;
   chunk._bind(entities);
-  for (const t of sys.views.values()) t.bind(columns[t.column], t.mode === MARKED ? new Uint8Array(marks) : null);
+  const m = marks ? marksOf(marks) : null;
+  for (const t of sys.views.values()) t.bind(columns[t.column], t.mode === MARKED ? m : null);
   try {
     return sys.run(chunk);
   } finally {
