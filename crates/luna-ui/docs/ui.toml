@@ -2754,3 +2754,83 @@ params = [
   { name = "node", type = "entity" },
 ]
 returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna-ui::UiRichText"
+kind = "component"
+summary = "A rich text label's settings: BBCode parsing, paragraph defaults, line breaking, vertical alignment, fit content, scrolling and following the end."
+details = "A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with `bbcode`; `tab_stops` blob holds its default tab stops. `h_align`, `text_direction`, `justification`, `language` (a symbol; 0 is the locale), `st_parser` and the tab stops are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab stops; `v_align` places short content; `fit_content` makes the content the minimum; `scroll_active` shows the scroll bar when the content is taller; `scroll_following` keeps the end in view while the reader is at it. Writing the `text` blob replaces the document; `luna.ui.rich_text.v1` (or `rich_text_append`, `rich_text_edit` in Rust) appends to it and closes tags, and appended text comes from the `luna-ui::rich_append` blob. The scroll bar is the `v_scroll` part (a `vscroll_bar` whose step is 1); the wheel scrolls by a sixteenth of a page per notch, the focused label scrolls with `ui_page_up`, `ui_page_down`, `ui_up`, `ui_down`, `ui_home` and `ui_end`. Emits `finished` after paragraphs were laid out."
+fields = [
+  { name = "language", type = "u32" },
+  { name = "tab_size", type = "i32" },
+  { name = "justification", type = "u16" },
+  { name = "trim_flags", type = "u16" },
+  { name = "autowrap", type = "u8" },
+  { name = "h_align", type = "u8" },
+  { name = "v_align", type = "u8" },
+  { name = "text_direction", type = "u8" },
+  { name = "st_parser", type = "u8" },
+  { name = "bbcode", type = "bool" },
+  { name = "fit_content", type = "bool" },
+  { name = "scroll_active", type = "bool" },
+  { name = "scroll_following", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiRichTextState"
+kind = "component"
+summary = "A rich text label's layout, written by `luna.ui`: content size, scroll position, wrap width and counts of lines, paragraphs and characters."
+details = "A rich text label's layout, written by `luna.ui`: the content's size, the scroll position, the width lines wrap at, wrapped lines, paragraphs, characters, whether it follows the end and whether the scroll bar shows."
+fields = [
+  { name = "content", type = "f32[2]" },
+  { name = "scroll", type = "f32" },
+  { name = "wrap", type = "f32" },
+  { name = "lines", type = "u32" },
+  { name = "paragraphs", type = "u32" },
+  { name = "chars", type = "u32" },
+  { name = "following", type = "bool" },
+  { name = "bar", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.rich_text.v1.append_text"
+kind = "api"
+summary = "Appends the `luna-ui::rich_append` blob of rich text label `node` to its document (Godot's `append_text` with `bbcode`, else `add_text`)."
+details = "Appends the `luna-ui::rich_append` blob of rich text label `node` to its document (Godot's `append_text` with `bbcode`, else `add_text`); tags left open stay open for the next append. The `text` blob is left as it is. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.clear"
+kind = "api"
+summary = "Empties the document of rich text label `node` and closes its tags (Godot's `clear`); the `text` blob is left as it is."
+details = "Empties the document of rich text label `node` and closes its tags (Godot's `clear`); the `text` blob is left as it is. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.pop"
+kind = "api"
+summary = "Closes the innermost tag of rich text label `node`'s document, those up to its innermost context, or all of them."
+details = "Closes tags of rich text label `node`'s document: with `mode` 0 the innermost one (Godot's `pop`), 1 those up to and including the innermost context (`pop_context`), 2 all of them (`pop_all`). Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+  { name = "mode", type = "u32" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.scroll_to"
+kind = "api"
+summary = "Scrolls rich text label `node` to wrapped line `index` (Godot's `scroll_to_line`), or with `paragraph` 1 to paragraph `index` (`scroll_to_paragraph`)."
+details = "Scrolls rich text label `node` to wrapped line `index` (Godot's `scroll_to_line`), or with `paragraph` 1 to paragraph `index` (`scroll_to_paragraph`): 0 and below to the top, past the last to the end. Emits `value_changed` of its scroll bar when it moves. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+  { name = "index", type = "i32" },
+  { name = "paragraph", type = "u32" },
+]
+returns = "luna-ui::RichTextDone"

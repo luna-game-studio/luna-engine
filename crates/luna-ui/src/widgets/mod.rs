@@ -21,6 +21,7 @@ pub mod menu;
 pub mod menu_button;
 pub mod panner;
 pub mod range;
+pub mod rich_text;
 pub mod scroll;
 pub mod spin_box;
 pub mod split;

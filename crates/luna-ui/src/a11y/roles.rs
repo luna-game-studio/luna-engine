@@ -22,7 +22,8 @@ use crate::widgets::tab_container::UiTabContainer;
 use crate::widgets::tabs::{UiTab, UiTabBar};
 use crate::widgets::visuals::{UiColorRect, UiNinePatch, UiPanel, UiTextureRect};
 use crate::widgets::{
-    color, dialog, file_dialog, item_list, line_edit, spin_box, split, subviewport, video,
+    color, dialog, file_dialog, item_list, line_edit, rich_text, spin_box, split, subviewport,
+    video,
 };
 use crate::*;
 
@@ -133,6 +134,13 @@ pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     }),
     (&[UiWindow::NAME], |w, e, n| window(w, e, n, Role::Window)),
     (&[UiLabel::NAME], label),
+    (
+        &[
+            rich_text::UiRichText::NAME,
+            rich_text::UiRichTextState::NAME,
+        ],
+        rich_text::describe,
+    ),
     (&[UiPanel::NAME], |w, e, n| {
         has::<UiPanel>(w, e) && set_role(n, Role::Pane)
     }),

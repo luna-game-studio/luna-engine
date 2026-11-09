@@ -327,6 +327,8 @@ impl Draw {
                 let stops = world.register_blob(text::TAB_STOPS_BLOB);
                 vec![
                     changed::<text::UiLabel>(world),
+                    changed::<widgets::rich_text::UiRichText>(world),
+                    changed::<widgets::rich_text::UiRichTextState>(world),
                     world.track_blob_changes(text),
                     world.track_blob_changes(stops),
                 ]
@@ -450,6 +452,7 @@ impl Draw {
                     || widgets::item_list::draws(world, *e)
                     || widgets::subviewport::draws(world, *e)
                     || widgets::video::draws(world, *e)
+                    || widgets::rich_text::draws(world, *e)
                     || widgets::graph::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
@@ -459,7 +462,9 @@ impl Draw {
                     .iter()
                     .filter_map(|&e| widgets::graph_node::slot_owner(world, e)),
             );
-            let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
+            let label = |e: Entity| {
+                world.get::<text::UiLabel>(e).is_some() || widgets::rich_text::draws(world, e)
+            };
             let moved = moved.into_iter();
             labels.extend(moved.filter(|&e| label(e) && self.glyphs.reshaped(world, e)));
         }
@@ -472,11 +477,11 @@ impl Draw {
             labels = text_nodes(world);
         }
         // Former labels too: painting a node that is gone frees its primitives.
-        drawn.extend(
-            labels
-                .into_iter()
-                .filter(|&e| world.get::<text::UiLabel>(e).is_some() || self.glyphs.was_painted(e)),
-        );
+        drawn.extend(labels.into_iter().filter(|&e| {
+            world.get::<text::UiLabel>(e).is_some()
+                || widgets::rich_text::draws(world, e)
+                || self.glyphs.was_painted(e)
+        }));
         self.glyphs.next_frame();
         if full {
             self.reset(world);
@@ -499,6 +504,7 @@ impl Draw {
                     || widgets::item_list::draws(world, e)
                     || widgets::subviewport::draws(world, e)
                     || widgets::video::draws(world, e)
+                    || widgets::rich_text::draws(world, e)
                     || widgets::graph::draws(world, e)
             }));
             textures.clear();
@@ -609,6 +615,7 @@ impl Draw {
             widgets::item_list::drawing(world, e),
             widgets::subviewport::drawing(world, e),
             widgets::video::drawing(world, e),
+            widgets::rich_text::drawing(world, e),
             widgets::graph::drawing(world, e),
         ]
         .concat();
@@ -914,6 +921,10 @@ fn text_nodes(world: &mut World) -> BTreeSet<Entity> {
         .for_each(world, |(e, _, _)| {
             out.insert(e);
         });
+    let rich = all::<widgets::rich_text::UiRichText>(world)
+        .into_iter()
+        .map(|(e, _)| e);
+    out.extend(rich.filter(|&e| widgets::rich_text::draws(world, e)));
     out
 }
 

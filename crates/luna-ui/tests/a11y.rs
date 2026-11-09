@@ -152,6 +152,32 @@ fn labels_and_text_fields_show_their_text() {
 }
 
 #[test]
+fn rich_text_shows_its_text_without_tags_and_its_scrolling() {
+    let mut ui = UiTestApp::new();
+    let e = spawn(&mut ui, "rich_text_label", "[b]Bold[/b] move");
+    let n = node(&mut ui, e);
+    assert_eq!(
+        (n.role(), n.value()),
+        (Role::Label, Some("[b]Bold[/b] move"))
+    );
+    ui.get_mut::<UiRichText>(e).bbcode = true;
+    ui.step();
+    let n = node(&mut ui, e);
+    assert_eq!(n.value(), Some("Bold move"));
+    assert_eq!(n.scroll_y(), None, "no scrolling while the text fits");
+    rich_text_append(ui.world(), e, "\nmore\nand more\nlines").unwrap();
+    ui.step();
+    let n = node(&mut ui, e);
+    assert_eq!(n.value(), Some("Bold move\nmore\nand more\nlines"));
+    assert_eq!(n.scroll_y(), Some(0.0));
+    assert!(n.scroll_y_max().unwrap() > 0.0);
+    assert!(
+        n.children().is_empty(),
+        "the scroll bar is not read on its own"
+    );
+}
+
+#[test]
 fn lists_tabs_and_menus_expose_their_items() {
     let mut ui = UiTestApp::new();
     let list = spawn(&mut ui, "item_list", "");
