@@ -52,7 +52,9 @@ pub(crate) fn drawn(r: &UiRoot) -> bool {
 
 /// The draw list header of root `r` at `layer` (its version left 0).
 pub(crate) fn list(r: &UiRoot, layer: i32) -> UiDrawList {
-    let offscreen = matches!(r.kind, ROOT_OFFSCREEN | ROOT_WORLD_PANEL);
+    // A native window's root draws into its own texture too.
+    let offscreen = matches!(r.kind, ROOT_OFFSCREEN | ROOT_WORLD_PANEL)
+        || r.kind == ROOT_WINDOW && r.target.is_some();
     let clear = if r.flags & ROOT_TRANSPARENT != 0 || !offscreen {
         [0.0; 4]
     } else {

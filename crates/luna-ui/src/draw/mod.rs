@@ -857,6 +857,7 @@ impl Draw {
                 misplaced: &mut misplaced,
                 snap,
                 scale,
+                origin: overlay::draw_origin(world, root),
             };
             let inherit = Inherit {
                 nearest: false,
@@ -990,6 +991,8 @@ struct Walk<'a> {
     misplaced: &'a mut Vec<Entity>,
     snap: bool,
     scale: f32,
+    /// Where the root's draw list starts in the screen's space.
+    origin: [f32; 2],
 }
 
 /// Godot's canvas item z range.
@@ -1001,7 +1004,9 @@ impl Walk<'_> {
     fn visit(&mut self, e: Entity, inherit: Inherit) {
         let world = self.world;
         let canvas = world.get::<UiCanvas>(e).copied().unwrap_or_default();
-        let g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
+        let mut g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
+        g.xform[4] -= self.origin[0];
+        g.xform[5] -= self.origin[1];
         if !canvas.visible || g.modulate[3] < MIN_ALPHA {
             return;
         }

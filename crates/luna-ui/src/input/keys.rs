@@ -189,6 +189,12 @@ fn deliver(
             return true;
         }
     }
+    if world.get::<widgets::tree::UiTree>(owner).is_some() {
+        let mut is = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
+        if widgets::tree_view::key(world, owner, r, &mut is) {
+            return true;
+        }
+    }
     if widgets::tabs::key(world, owner, r, &mut matches) {
         return true;
     }
@@ -214,7 +220,11 @@ impl Keys {
         r: &InputEvent,
         payload: &[u8],
     ) -> bool {
-        let owner = key_owner(world);
+        // A native window's keys go to its own focus owner.
+        let owner = match overlay::is_window(world, root) {
+            true => focus_owner(world, root).map(|o| (root, o)),
+            false => key_owner(world),
+        };
         let root = owner.map_or(root, |o| o.0);
         self.route_in(world, root, owner.map(|o| o.1), seq, r, payload, true)
     }

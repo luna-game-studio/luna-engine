@@ -4,6 +4,7 @@
 //! subtree.
 //!
 //! - **windows** (`PreUpdate`): shows and hides window roots (`overlay`).
+//! - **native** (`PreUpdate`): native windows the OS resized take the new size (`overlay`).
 //! - **route** (`PreUpdate`): routes the frame's pointer input to nodes (`input`).
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
@@ -166,6 +167,12 @@ pub use widgets::text_edit::{
     TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB, text_edit, text_edit_api,
     text_edit_buffer,
 };
+pub use widgets::tree::*;
+pub use widgets::tree_view::{
+    TREE_CELL_PART, TREE_CONTENT_PART, TREE_H_SCROLL_PART, TREE_TITLE_PART, TREE_V_SCROLL_PART,
+    tree_button_id_at_position, tree_column_at_position, tree_content_part, tree_item_at_position,
+    tree_item_rect, tree_scroll, tree_scroll_bars,
+};
 pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
@@ -233,6 +240,7 @@ pub fn init(world: &mut World) {
     widgets::menu_button::register(world);
     widgets::scroll::register(world);
     widgets::item_list::register(world);
+    widgets::tree::register(world);
     widgets::text_edit::register(world);
     widgets::graph::register(world);
     widgets::color_picker::register(world);
@@ -276,6 +284,7 @@ impl Module for UiModule {
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
+            .provides_api(widgets::tree::tree_api::NAME, 0)
             .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
             .provides_api(widgets::graph::graph_api::NAME, 1)
             .provides_api(widgets::color_picker::color_picker_api::NAME, 0)
@@ -303,6 +312,8 @@ impl Module for UiModule {
         ctx.add_system(Stage::PreUpdate, "luna.ui.windows", |w| {
             overlay::sync_windows(w, events::CAUSE_API)
         });
+        let mut os_sizes = overlay::OsSizes::new(ctx.world());
+        ctx.add_system(Stage::PreUpdate, "luna.ui.native", move |w| os_sizes.run(w));
         let mut router = input::Router::new(ctx.world());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
         let c = cache.clone();
@@ -332,6 +343,7 @@ impl Module for UiModule {
         widgets::menu::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
         widgets::item_list::provide(ctx)?;
+        widgets::tree::provide(ctx)?;
         widgets::text_edit::provide(ctx)?;
         widgets::graph::provide(ctx)?;
         widgets::color_picker::provide(ctx)?;
@@ -363,6 +375,7 @@ impl UiSettings {
             emulate_mouse_from_touch: true,
             emulate_touch_from_mouse: false,
             swap_cancel_ok: widgets::dialog::SWAP_CANCEL_OK_AUTO,
+            embed_subwindows: true,
         }
     }
 }

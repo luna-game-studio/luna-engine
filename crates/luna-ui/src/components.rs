@@ -219,6 +219,8 @@ component! {
 
 component! {
     /// UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name.
+    /// `embed_subwindows` off shows every window as its own OS window where the platform opens
+    /// them.
     pub struct UiSettings {
         pub project_theme: Option<Entity>,
         pub default_font: Option<Entity>,
@@ -233,6 +235,7 @@ component! {
         pub emulate_mouse_from_touch: bool,
         pub emulate_touch_from_mouse: bool,
         pub swap_cancel_ok: u8,
+        pub embed_subwindows: bool,
     }
 }
 

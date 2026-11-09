@@ -42,7 +42,8 @@ component! {
     /// logical units, limits (0 = none), `WINDOW_*` flags. `owner` is the node it belongs to:
     /// the window holding `owner` is its parent window (none: the screen). A window is shown
     /// while its root's `UiCanvas::visible` is set. `luna.ui` writes `position` and `size` when
-    /// it places, fits, moves or resizes the window.
+    /// it places, fits, moves or resizes the window. `force_native` shows it as its own OS window
+    /// where the platform opens them (Godot's `force_native`).
     pub struct UiWindow {
         pub owner: Option<Entity>,
         pub position: [f32; 2],
@@ -54,6 +55,7 @@ component! {
         pub exclusive: bool,
         pub wrap_controls: bool,
         pub clamp_to_embedder: bool,
+        pub force_native: bool,
     }
 }
 
@@ -88,6 +90,7 @@ impl Default for UiWindow {
             exclusive: false,
             wrap_controls: false,
             clamp_to_embedder: false,
+            force_native: false,
         }
     }
 }

@@ -2,12 +2,15 @@
 //! a left press focuses the window under it (or the screen); presses on a title bar, close
 //! button or resize margin move, close or resize the window; input for a window or the screen
 //! with a shown exclusive child goes nowhere; a popup with the focus closes on `ui_cancel`.
+//! Native windows are left to the OS: the manager only gives one the window focus on a press
+//! and blocks it while it has an exclusive child.
 
 use luna_ecs::{Entity, World};
 use luna_platform_module::{
-    INPUT_FOCUS_LOST, INPUT_GAMEPAD_AXIS, INPUT_GAMEPAD_BUTTON, INPUT_IME_DELETE_SURROUNDING,
-    INPUT_IME_START, INPUT_KEY, INPUT_MAGNIFY, INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_MOVED,
-    INPUT_PRESSED, INPUT_REPEAT, INPUT_TEXT, INPUT_TOUCH, INPUT_WHEEL, InputEvent,
+    INPUT_CLOSE_REQUESTED, INPUT_FOCUS_LOST, INPUT_GAMEPAD_AXIS, INPUT_GAMEPAD_BUTTON,
+    INPUT_IME_DELETE_SURROUNDING, INPUT_IME_START, INPUT_KEY, INPUT_MAGNIFY, INPUT_MOUSE_BUTTON,
+    INPUT_PAN, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_REPEAT, INPUT_TEXT, INPUT_TOUCH,
+    INPUT_WHEEL, InputEvent,
 };
 
 use super::hit::{find_in, has_point, screens};
@@ -68,6 +71,28 @@ fn rect_of(world: &World, w: Entity) -> [f32; 4] {
     [x.position[0], x.position[1], x.size[0], x.size[1]]
 }
 
+/// The shown embedded windows, bottom first: the main window's pointer reaches no native one.
+fn embedded(world: &mut World) -> Vec<Entity> {
+    let mut list = stack(world);
+    list.retain(|&w| !is_native(world, w));
+    list
+}
+
+/// The focused window when it is embedded.
+fn focused_embedded(world: &World) -> Option<Entity> {
+    focused_window(world).filter(|&w| !is_native(world, w))
+}
+
+/// Whether `p` lies in window `w`'s rect.
+pub(crate) fn in_rect(world: &World, w: Entity, p: [f32; 2]) -> bool {
+    has(rect_of(world, w), p)
+}
+
+/// Whether `p` lies in window `w`'s content.
+pub(crate) fn in_content(world: &World, w: Entity, p: [f32; 2]) -> bool {
+    in_rect(world, w, p) && has_point(world, w, p)
+}
+
 fn decorated(world: &World, w: Entity) -> bool {
     world
         .get::<UiWindow>(w)
@@ -125,7 +150,7 @@ fn resize_cursor(edge: u8) -> u8 {
 /// The window whose rect, grown by its title bar and resize margin, holds `p` (the topmost),
 /// and whether `p` lies in its content; such a window hides what is below it from the pointer.
 pub(crate) fn window_under(world: &mut World, p: [f32; 2]) -> Option<(Entity, bool)> {
-    for w in stack(world).into_iter().rev() {
+    for w in embedded(world).into_iter().rev() {
         let r = rect_of(world, w);
         let mut border = r;
         if decorated(world, w) {
@@ -134,7 +159,7 @@ pub(crate) fn window_under(world: &mut World, p: [f32; 2]) -> Option<(Entity, bo
             border = [r[0] - m, r[1] - t - m, r[2] + 2.0 * m, r[3] + t + 2.0 * m];
         }
         if has(border, p) {
-            return Some((w, has(r, p) && has_point(world, w, p)));
+            return Some((w, in_content(world, w, p)));
         }
     }
     None
@@ -143,10 +168,10 @@ pub(crate) fn window_under(world: &mut World, p: [f32; 2]) -> Option<(Entity, bo
 /// The node under `p` that receives pointer input: in the focused window; with none, in a
 /// window that takes no focus and lets the pointer through no further, else in the screen.
 pub(crate) fn target(world: &mut World, p: [f32; 2]) -> Option<Entity> {
-    if let Some(f) = focused_window(world) {
+    if let Some(f) = focused_embedded(world) {
         return find_in(world, f, p);
     }
-    for w in stack(world).into_iter().rev() {
+    for w in embedded(world).into_iter().rev() {
         let flags = world.get::<UiWindow>(w).map_or(0, |x| x.flags);
         if flags & WINDOW_NO_FOCUS != 0
             && flags & WINDOW_MOUSE_PASSTHROUGH == 0
@@ -163,10 +188,10 @@ pub(crate) fn target(world: &mut World, p: [f32; 2]) -> Option<Entity> {
 /// The root receiving pointer input at `p`: the focused window, a window that takes no focus
 /// under `p`, else the screen.
 fn input_root(world: &mut World, screen: Entity, p: [f32; 2]) -> Entity {
-    if let Some(f) = focused_window(world) {
+    if let Some(f) = focused_embedded(world) {
         return f;
     }
-    let under = stack(world).into_iter().rev().find(|&w| {
+    let under = embedded(world).into_iter().rev().find(|&w| {
         let flags = world.get::<UiWindow>(w).map_or(0, |x| x.flags);
         flags & WINDOW_NO_FOCUS != 0
             && flags & WINDOW_MOUSE_PASSTHROUGH == 0
@@ -228,11 +253,20 @@ impl Router {
             INPUT_MAGNIFY | INPUT_PAN => {
                 self.cancel_tooltip(world);
             }
+            INPUT_CLOSE_REQUESTED => {
+                if let Some(w) = self.native(world) {
+                    request_close(world, w, cause);
+                }
+                return Some(true);
+            }
             k if is_key(k) => return self.window_keys(world, root, r),
             _ => {}
         }
         if !is_pointer(r.kind) {
             return None;
+        }
+        if let Some(w) = self.native(world) {
+            return self.native_pointer(world, root, w, r);
         }
         let at = match r.kind {
             INPUT_MOUSE_BUTTON | INPUT_WHEEL => self.at(world, root),
@@ -265,7 +299,7 @@ impl Router {
             }
         }
         if r.kind == INPUT_POINTER_MOVED
-            && let Some(f) = focused_window(world)
+            && let Some(f) = focused_embedded(world)
         {
             let edge = resize_edge(world, f, at);
             if edge != 0 {
@@ -291,7 +325,7 @@ impl Router {
     /// resizing it (returns true: the press goes no further). A press on no window gives the
     /// focus back to the screen.
     fn press_window(&mut self, world: &mut World, at: [f32; 2], cause: u32) -> bool {
-        for w in stack(world).into_iter().rev() {
+        for w in embedded(world).into_iter().rev() {
             let r = rect_of(world, w);
             let mut mode = None;
             if decorated(world, w) {
@@ -332,6 +366,34 @@ impl Router {
             grab_window_focus(world, None, cause);
         }
         false
+    }
+
+    /// A pointer record from native window `w`: a left press gives it the window focus; none
+    /// reach it while it has a shown exclusive child.
+    fn native_pointer(
+        &mut self,
+        world: &mut World,
+        root: Entity,
+        w: Entity,
+        r: &InputEvent,
+    ) -> Option<bool> {
+        let cause = cause_of(r);
+        let left = r.kind == INPUT_MOUSE_BUTTON && button_bit(world, r.code) == LEFT;
+        if left
+            && r.flags & INPUT_PRESSED != 0
+            && self.mask == 0
+            && focused_window(world) != Some(w)
+        {
+            grab_window_focus(world, Some(w), cause);
+        }
+        if !blocked(world, w) {
+            return None;
+        }
+        if r.kind == INPUT_POINTER_MOVED {
+            self.pos = [r.x, r.y];
+        }
+        self.update_hover(world, root, cause);
+        Some(true)
     }
 
     /// Pointer motion while a window is moved, closed or resized.
@@ -405,7 +467,7 @@ impl Router {
     /// Keys for a window: none reach a window (or the screen) with a shown exclusive child; a
     /// focused popup closes on `ui_cancel`; `ui_cancel` hides a tooltip and is handled then.
     fn window_keys(&mut self, world: &mut World, root: Entity, r: &InputEvent) -> Option<bool> {
-        let focused = focused_window(world);
+        let focused = self.native(world).or_else(|| focused_window(world));
         if blocked(world, focused.unwrap_or(root)) {
             return Some(true);
         }

@@ -32,7 +32,8 @@ pub use keys::{key_name, parse_key, parse_key_code};
 pub use logging::init_logging;
 pub use services::{
     Cursor, CursorImage, CursorShape, FileDialogRequest, ImeArea, ImeRequest, ImeState,
-    ImeSurrounding, RgbaImage, Services, TextPurpose,
+    ImeSurrounding, NATIVE_ALWAYS_ON_TOP, NATIVE_BORDERLESS, NATIVE_NO_FOCUS, NATIVE_POPUP,
+    NATIVE_RESIZABLE, NATIVE_TRANSPARENT, RgbaImage, Services, TextPurpose, WindowRequest,
 };
 pub use tasks::{spawn_task, thread_count};
 pub use time::Time;

@@ -29,5 +29,7 @@ pub mod tab_container;
 pub mod tabs;
 pub mod text_edit;
 mod texture_button;
+pub mod tree;
+pub mod tree_view;
 pub mod video;
 pub mod visuals;

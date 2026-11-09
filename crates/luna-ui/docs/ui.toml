@@ -260,7 +260,7 @@ fields = [
 id = "luna-ui::UiSettings"
 kind = "component"
 summary = "UI settings, on one entity spawned by `luna.ui`."
-details = "UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name. `swap_cancel_ok` orders a dialog's Cancel and OK buttons (`SWAP_CANCEL_OK_AUTO` 0: OK first on Windows and the web, `_CANCEL_FIRST` 1, `_OK_FIRST` 2)."
+details = "UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name. `swap_cancel_ok` orders a dialog's Cancel and OK buttons (`SWAP_CANCEL_OK_AUTO` 0: OK first on Windows and the web, `_CANCEL_FIRST` 1, `_OK_FIRST` 2). `embed_subwindows` (default true) off shows every window as its own OS window where the platform opens them (Godot's `display/window/subwindows/embed_subwindows`)."
 fields = [
   { name = "project_theme", type = "entity" },
   { name = "default_font", type = "entity" },
@@ -275,6 +275,7 @@ fields = [
   { name = "emulate_mouse_from_touch", type = "bool" },
   { name = "emulate_touch_from_mouse", type = "bool" },
   { name = "swap_cancel_ok", type = "u8" },
+  { name = "embed_subwindows", type = "bool" },
 ]
 
 [[entry]]
@@ -1032,7 +1033,7 @@ fields = [
 id = "luna-ui::UiWindow"
 kind = "component"
 summary = "An embedded window (a root of kind `ROOT_WINDOW`): position and size in the screen's logical units, limits (0 = none), `WINDOW_*` flags."
-details = "An embedded window (a root of kind `ROOT_WINDOW`): position and size in the screen's logical units, limits (0 = none), `WINDOW_*` flags. `owner` is the node it belongs to: the window holding `owner` is its parent window (none: the screen). A window is shown while its root's `UiCanvas::visible` is set. `luna.ui` writes `position` and `size` when it places, fits, moves or resizes the window."
+details = "An embedded window (a root of kind `ROOT_WINDOW`): position and size in the screen's logical units, limits (0 = none), `WINDOW_*` flags. `owner` is the node it belongs to: the window holding `owner` is its parent window (none: the screen). A window is shown while its root's `UiCanvas::visible` is set. `luna.ui` writes `position` and `size` when it places, fits, moves or resizes the window. `force_native` shows it as its own OS window where the platform opens them (Godot's `force_native`); elsewhere it stays embedded."
 fields = [
   { name = "owner", type = "entity" },
   { name = "position", type = "f32[2]" },
@@ -1044,6 +1045,7 @@ fields = [
   { name = "exclusive", type = "bool" },
   { name = "wrap_controls", type = "bool" },
   { name = "clamp_to_embedder", type = "bool" },
+  { name = "force_native", type = "bool" },
 ]
 
 [[entry]]
@@ -2134,6 +2136,198 @@ fields = [
   { name = "length", type = "f64" },
   { name = "fps", type = "f32" },
 ]
+
+[[entry]]
+id = "luna-ui::UiTree"
+kind = "component"
+summary = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows)."
+details = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows), `enable_recursive_folding` (Shift folds a whole branch), `allow_reselect`, `allow_rmb_select`, `allow_search` (type-ahead), `scroll_horizontal_enabled` and `scroll_vertical_enabled` (an axis that does not scroll makes the content the tree's minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`. Written by `luna.ui`: `content`, the size of all rows (Godot's internal minimum size), `title_height`, and `scroll`, the whole-pixel scroll position."
+fields = [
+  { name = "content", type = "f32[2]" },
+  { name = "scroll", type = "i32[2]" },
+  { name = "title_height", type = "f32" },
+  { name = "columns", type = "i32" },
+  { name = "select_mode", type = "u8" },
+  { name = "scroll_hint_mode", type = "u8" },
+  { name = "column_titles_visible", type = "bool" },
+  { name = "hide_root", type = "bool" },
+  { name = "hide_folding", type = "bool" },
+  { name = "enable_recursive_folding", type = "bool" },
+  { name = "allow_reselect", type = "bool" },
+  { name = "allow_rmb_select", type = "bool" },
+  { name = "allow_search", type = "bool" },
+  { name = "scroll_horizontal_enabled", type = "bool" },
+  { name = "scroll_vertical_enabled", type = "bool" },
+  { name = "tile_scroll_hint", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeState"
+kind = "component"
+summary = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions)."
+details = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions): the `cursor` cell (Godot's selected item and column), the hovered item, column, button and column title, the anchor of a Shift range, a press whose single selection waits for its release (`deferred`), the pressed cell button or title, the last left press (`clicked` at `click_at`, `click_time`), when the type-ahead text was last typed (`search_time`), and a pending scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with `scroll_center`). Columns and buttons are -1 for none."
+fields = [
+  { name = "cursor", type = "entity" },
+  { name = "hovered", type = "entity" },
+  { name = "shift_anchor", type = "entity" },
+  { name = "deferred", type = "entity" },
+  { name = "pressed_item", type = "entity" },
+  { name = "scroll_to", type = "entity" },
+  { name = "click_time", type = "f64" },
+  { name = "search_time", type = "f64" },
+  { name = "click_at", type = "f32[2]" },
+  { name = "pressed_at", type = "f32[2]" },
+  { name = "cursor_column", type = "i32" },
+  { name = "hovered_column", type = "i32" },
+  { name = "hovered_button", type = "i32" },
+  { name = "hovered_title", type = "i32" },
+  { name = "deferred_column", type = "i32" },
+  { name = "pressed_column", type = "i32" },
+  { name = "pressed_button", type = "i32" },
+  { name = "pressed_id", type = "i32" },
+  { name = "pressed_title", type = "i32" },
+  { name = "clicked", type = "bool" },
+  { name = "ensure_visible", type = "bool" },
+  { name = "scroll_center", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeItem"
+kind = "component"
+summary = "A row of a tree (Godot's TreeItem): the root item hangs under the tree node, the others under their parent item."
+details = "A row of a tree (Godot's TreeItem): the root item hangs under the tree node, the others under their parent item. A `collapsed` item hides its children; a hidden one (`visible` false) hides its subtree; `disable_folding` removes its fold arrow; its row is at least `custom_min_height` tall. Its cells are its `luna-ui::cells`, `luna-ui::cell_text` and `luna-ui::cell_buttons` blobs."
+fields = [
+  { name = "custom_min_height", type = "i32" },
+  { name = "collapsed", type = "bool" },
+  { name = "visible", type = "bool" },
+  { name = "disable_folding", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeCell"
+kind = "component"
+summary = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults)."
+details = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults). `mode` (`CELL_MODE_*`); `icon` (a texture cut to `icon_region` when its size is not zero, drawn with `icon_modulate`, at most `icon_max_width` wide when above 0); `text_alignment` (`text::ALIGN_*`), `overrun` (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of its text; a range cell's `value` within `min`, `max` by `step`; `checked` and `indeterminate` of a check cell; `selectable`, `selected`, `editable`; `expand_right` spills it into the empty cells after it; `color` replaces the text colour with `custom_color`, `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`."
+fields = [
+  { name = "icon", type = "entity" },
+  { name = "value", type = "f64" },
+  { name = "min", type = "f64" },
+  { name = "max", type = "f64" },
+  { name = "step", type = "f64" },
+  { name = "icon_region", type = "f32[4]" },
+  { name = "icon_modulate", type = "f32[4]" },
+  { name = "color", type = "f32[4]" },
+  { name = "bg_color", type = "f32[4]" },
+  { name = "icon_max_width", type = "i32" },
+  { name = "mode", type = "u8" },
+  { name = "text_alignment", type = "u8" },
+  { name = "overrun", type = "u8" },
+  { name = "text_direction", type = "u8" },
+  { name = "selectable", type = "bool" },
+  { name = "selected", type = "bool" },
+  { name = "editable", type = "bool" },
+  { name = "checked", type = "bool" },
+  { name = "indeterminate", type = "bool" },
+  { name = "expand_right", type = "bool" },
+  { name = "custom_color", type = "bool" },
+  { name = "custom_bg", type = "bool" },
+  { name = "bg_outline", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeButton"
+kind = "component"
+summary = "A button of a tree item's cell, a record of its `luna-ui::cell_buttons` blob: the cell's buttons are the records of its `column`, in blob order."
+details = "A button of a tree item's cell, a record of its `luna-ui::cell_buttons` blob: the cell's buttons are the records of its `column`, in blob order, drawn from the cell's end. `texture` drawn with `color` (half alpha while `disabled`), `id` reported by `button_clicked`."
+fields = [
+  { name = "texture", type = "entity" },
+  { name = "color", type = "f32[4]" },
+  { name = "column", type = "i32" },
+  { name = "id", type = "i32" },
+  { name = "disabled", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeColumn"
+kind = "component"
+summary = "A tree column, a record of the tree's `luna-ui::columns` blob (missing records are defaults): at least `custom_min_width` wide."
+details = "A tree column, a record of the tree's `luna-ui::columns` blob (missing records are defaults): at least `custom_min_width` wide; with `expand` it shares the room left by `expand_ratio`; with `clip_content` its cells do not widen it; its title (in `luna-ui::column_titles`) is aligned by `title_alignment` (`text::ALIGN_*`, not fill) in direction `title_direction` (`text::TEXT_DIR_*`)."
+fields = [
+  { name = "custom_min_width", type = "i32" },
+  { name = "expand_ratio", type = "i32" },
+  { name = "expand", type = "bool" },
+  { name = "clip_content", type = "bool" },
+  { name = "title_alignment", type = "u8" },
+  { name = "title_direction", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeText"
+kind = "component"
+summary = "A label part of a tree showing a cell's or a column title's text, written by `luna.ui`: the text colour for the cell's state."
+fields = [
+  { name = "color", type = "f32[4]" },
+]
+
+[[entry]]
+id = "luna.ui.tree.v1.create_item"
+kind = "api"
+summary = "Creates an item in tree `node` (Godot's `create_item`): under item `parent` at `index` (-1 or past the end: last)."
+details = "Creates an item in tree `node` (Godot's `create_item`): under item `parent` at `index` (-1 or past the end: last); with `parent` 0 the root when the tree has none, else a child of the root. Returns the new item. `NOT_FOUND` if `node` is no tree or `parent` is no item of it."
+params = [
+  { name = "node", type = "entity" },
+  { name = "parent", type = "entity" },
+  { name = "index", type = "i32" },
+]
+returns = "luna-ui::TreeItemOut"
+
+[[entry]]
+id = "luna.ui.tree.v1.select"
+kind = "api"
+summary = "Selects cell `column` of `item` in tree `node`: with `add` 0 as the tree's only selection in every mode (Godot's `set_selected`)."
+details = "Selects cell `column` of `item` in tree `node`: with `add` 0 as the tree's only selection in every mode (Godot's `set_selected`), with `add` 1 as Godot's `TreeItem.select` (in multi select mode the cell joins the selection and takes the cursor silently). Outside multi mode, and for `set_selected` in it, the tree emits its selection events. With `item` 0 every cell is deselected and the cursor forgotten (Godot's `deselect_all`, silent). `NOT_FOUND` if `node` is no tree, `item` is no item of it or `column` is out of range."
+params = [
+  { name = "node", type = "entity" },
+  { name = "item", type = "entity" },
+  { name = "column", type = "i32" },
+  { name = "add", type = "u32" },
+]
+returns = "luna-ui::TreeDone"
+
+[[entry]]
+id = "luna.ui.tree.v1.set_collapsed"
+kind = "api"
+summary = "Collapses (`collapsed` 1) or expands `item`, with `recursive` 1 also every item below it (Godot's `set_collapsed` and `set_collapsed_recursive`)."
+details = "Collapses (`collapsed` 1) or expands `item`, with `recursive` 1 also every item below it (Godot's `set_collapsed` and `set_collapsed_recursive`): a cursor inside the folded subtree moves to the item, and each change emits `item_collapsed`. `NOT_FOUND` if `item` is no item of a tree."
+params = [
+  { name = "item", type = "entity" },
+  { name = "collapsed", type = "u32" },
+  { name = "recursive", type = "u32" },
+]
+returns = "luna-ui::TreeDone"
+
+[[entry]]
+id = "luna.ui.tree.v1.propagate_check"
+kind = "api"
+summary = "Godot's `propagate_check`: spreads the check state of `item` in `column` down its subtree and settles the items above it."
+details = "Godot's `propagate_check`: the items below `item` take its check state in `column`, the items above it become checked, unchecked or indeterminate from their children. With `report` 1 the tree emits `check_propagated_to_item` for `item`, each item below it in pre-order, then each item above it. `NOT_FOUND` if `item` is no item of a tree or `column` is out of range."
+params = [
+  { name = "item", type = "entity" },
+  { name = "column", type = "i32" },
+  { name = "report", type = "u32" },
+]
+returns = "luna-ui::TreeDone"
+
+[[entry]]
+id = "luna.ui.tree.v1.scroll_to_item"
+kind = "api"
+summary = "Scrolls the tree of `item` vertically at its next layout so the item shows, centred with `center` 1 (Godot's `scroll_to_item`)."
+details = "Scrolls the tree of `item` vertically at its next layout so the item shows, centred with `center` 1 (Godot's `scroll_to_item`). `NOT_FOUND` if `item` is no item of a tree."
+params = [
+  { name = "item", type = "entity" },
+  { name = "center", type = "u32" },
+]
+returns = "luna-ui::TreeDone"
 
 [[entry]]
 id = "luna-ui::UiFileDialog"
