@@ -4,9 +4,9 @@
 //!
 //! `cargo run -p luna-script --example luna-script-types -- <dir>`
 //!
-//! The App here is the script host, `luna.scene` and every script module in `<dir>` (a
-//! `<stem>.toml` beside its `<stem>.ts` or `<stem>.js`); a game writes the same files from its
-//! own App with `luna_script::declarations`.
+//! The App here is the script host, `luna.scene`, `luna.physics` and every script module in
+//! `<dir>` (a `<stem>.toml` beside its `<stem>.ts` or `<stem>.js`); a game writes the same files
+//! from its own App with `luna_script::declarations`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,6 +41,8 @@ fn main() {
     let mut app = App::new();
     app.add_module(luna_script::ScriptHost).unwrap();
     app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_physics_module::PhysicsModule::default())
+        .unwrap();
     let mut found = Vec::new();
     manifests(dir, &mut found);
     for manifest in found {
