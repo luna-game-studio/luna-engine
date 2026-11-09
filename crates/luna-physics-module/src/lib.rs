@@ -23,19 +23,18 @@
 mod args;
 mod caps;
 pub mod character;
-mod character_caps;
 pub mod codec;
 mod debug_draw;
 mod events;
 pub mod hair;
 mod hair_caps;
 pub mod joint;
-mod joint_caps;
 pub mod layers;
 pub mod objects;
 pub mod query;
 pub mod ragdoll;
 mod ragdoll_caps;
+mod settings;
 pub mod soft;
 mod soft_caps;
 mod state;
@@ -61,13 +60,13 @@ use luna_physics::collision::{
 };
 use luna_physics::constraints::{Constraint, ConstraintId};
 use luna_physics::layers::{
-    BroadPhaseLayer, BroadPhaseLayerInterfaceTable, CollisionGroup, GroupFilter, NoFilter,
-    ObjectLayer, ObjectLayerPairFilterTable, ObjectVsBroadPhaseLayerFilterTable,
+    BroadPhaseLayer, BroadPhaseLayerInterfaceTable, CollisionGroup, NoFilter, ObjectLayer,
+    ObjectLayerPairFilterTable, ObjectVsBroadPhaseLayerFilterTable,
 };
 use luna_physics::math::{Affine3A, Mat3A, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
 use luna_physics::query::RRayCast;
 use luna_physics::serialize::{IdToMaterialMap, MaterialToIdMap};
-use luna_physics::settings::PhysicsSettings;
+use luna_physics::settings::PhysicsSettings as SimSettings;
 use luna_physics::shape::{
     BoxShape, BoxShapeSettings, CapsuleShape, CapsuleShapeSettings, CylinderShape,
     CylinderShapeSettings, IdToShapeMap, ShapeRef, ShapeSettings, ShapeToIdMap, SphereShape,
@@ -82,9 +81,11 @@ use luna_scene::Transform;
 
 pub use debug_draw::{PhysicsDebugDraw, PhysicsDebugSettings};
 pub use events::{ContactEvent, TriggerEvent};
+pub use layers::{GROUP_FILTER_PAIRS_BLOB, PhysicsGroupFilter};
 pub use luna_physics;
 pub use luna_physics::body::MotionType;
 pub use query::QueryFilter;
+pub use settings::PhysicsSettings;
 pub use state::{PhysicsCacheMark, PhysicsSavedState, STATE_BLOB, restore_state, save_state};
 
 /// Name of the physics module.
@@ -107,8 +108,8 @@ component! {
     /// or [`LAYER_MOVING`] by default). A `mass` of 0 takes the mass from the shape (density
     /// 1000 kg/m³). `allowed_dofs` are the degrees of freedom the body moves in: bits 0-2
     /// translation along X, Y, Z, bits 3-5 rotation around X, Y, Z (63 = all, 0x23 = a body in
-    /// the XY plane). `group_filter` is the [`PhysicsGroupFilters`] handle of the filter that
-    /// decides which `group_id`/`sub_group_id` pairs collide ([`NO_GROUP_FILTER`] and `u32::MAX`
+    /// the XY plane). `group_filter` is the `handle` of the [`PhysicsGroupFilter`] table that
+    /// decides which `group_id`/`sub_group_id` pairs collide ([`NO_GROUP_FILTER`], `u32::MAX`,
     /// for none). `num_velocity_steps_override`/`num_position_steps_override` set the solver
     /// iterations of an island this body has a contact in (0 uses the settings; an island runs
     /// the most any of its contact bodies and constraints ask for). `events` holds
@@ -138,6 +139,13 @@ component! {
         pub num_velocity_steps_override: u32,
         pub num_position_steps_override: u32,
         pub events: u32,
+    }
+}
+
+impl Default for RigidBody {
+    /// A dynamic body on [`LAYER_MOVING`] without a shape, as [`RigidBody::new`] makes it.
+    fn default() -> Self {
+        RigidBody::new(None, MotionType::Dynamic)
     }
 }
 
@@ -360,24 +368,6 @@ pub(crate) fn spawn_owned_shape(world: &mut World, shape: &ShapeRef, owner: Enti
     e
 }
 
-/// Collision group filters that `RigidBody::group_filter` refers to by index. World data: it
-/// survives the module being disabled.
-#[derive(Default)]
-pub struct PhysicsGroupFilters {
-    filters: Vec<Arc<dyn GroupFilter>>,
-}
-
-impl PhysicsGroupFilters {
-    pub fn add(&mut self, filter: Arc<dyn GroupFilter>) -> u32 {
-        self.filters.push(filter);
-        self.filters.len() as u32 - 1
-    }
-
-    pub fn get(&self, handle: u32) -> Option<&Arc<dyn GroupFilter>> {
-        self.filters.get(handle as usize)
-    }
-}
-
 /// Object layers the [`PhysicsLayerTable`] has room for.
 pub const MAX_LAYERS: u32 = 32;
 
@@ -467,11 +457,18 @@ pub struct Physics {
     /// The simulated world. Poses and velocities changed here directly are overwritten by the
     /// entity's `Transform` and `Velocity` unless [`Physics::write_back`] copies them over.
     pub world: PhysicsWorld,
-    /// Collision steps per fixed step.
-    pub collision_steps: u32,
-    /// While paused, fixed steps skip the simulation step (sync-in still applies edits); only
-    /// `physics.step` advances it.
-    pub paused: bool,
+    /// Collision steps per fixed step, from [`PhysicsSettings`].
+    collision_steps: u32,
+    /// While paused ([`PhysicsSettings::paused`]), fixed steps skip the simulation step (sync-in
+    /// still applies edits); only `physics.step` advances it.
+    paused: bool,
+    /// The [`PhysicsSettings`] last applied; `None` until the first sync-in.
+    settings: Option<PhysicsSettings>,
+    /// The [`PhysicsGroupFilter`] tables by handle.
+    filters: BTreeMap<u32, layers::GroupTable>,
+    /// Where sync-in stopped reading the change logs of [`PhysicsGroupFilter`] and
+    /// [`GROUP_FILTER_PAIRS_BLOB`]; `None` until the first sync-in.
+    filter_cursors: Option<[ChangeCursor; 2]>,
     /// The body of each `RigidBody` entity.
     owners: BTreeMap<Entity, BodyId>,
     /// The `RigidBody` each body of a `RigidBody` entity was made from or last edited with, by
@@ -557,7 +554,6 @@ macro_rules! slot {
 pub(crate) use slot;
 
 slot!(PHYSICS_SLOT: Physics, pub physics_of, physics_of_mut, take_physics, put_physics);
-slot!(FILTERS_SLOT: PhysicsGroupFilters, pub group_filters_of, group_filters_of_mut, take_group_filters, put_group_filters);
 slot!(DEBUG_SLOT: PhysicsDebugDraw, pub debug_draw_of, debug_draw_of_mut, take_debug_draw, put_debug_draw);
 
 impl Default for Physics {
@@ -603,6 +599,9 @@ impl Physics {
             world,
             collision_steps: 1,
             paused: false,
+            settings: None,
+            filters: BTreeMap::new(),
+            filter_cursors: None,
             owners: BTreeMap::new(),
             applied: Vec::new(),
             synced: Vec::new(),
@@ -1013,7 +1012,7 @@ pub struct ShapeCastHit {
 
 component! {
     /// The live state of a body and the settings it was made with, as `luna.physics.query.v1`
-    /// `get_body` and `physics.body.get` report it. `motion_type` is a `MotionType` index
+    /// `get_body` reports it. `motion_type` is a `MotionType` index
     /// (static, kinematic, dynamic); `active` (awake), `sensor` and `allow_sleeping` are 0 or 1;
     /// `mass` (kg) is 0 for static and kinematic bodies. `body` holds the `BodyId` bits, `shape`
     /// the `RigidBody::shape` entity, and `bounds_min` and `bounds_max` the world bounds.
@@ -1101,9 +1100,11 @@ pub fn spawn_body(
     transform: Transform,
     velocity: Velocity,
 ) -> Result<Entity, String> {
+    // A group filter table spawned since the last sync-in counts.
+    layers::sync_group_filters(world);
     let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
     let shape = shape.create()?;
-    if !valid(&body, &BodyInputs::new(world, &physics)) {
+    if !valid(&body, &BodyInputs::new(&physics)) {
         return Err(format!(
             "no body for {body:?}: the motion type must be 0..=2, the motion quality 0..=1, the \
              layer an object layer that allows the motion type (by default {LAYER_NON_MOVING} \
@@ -1151,7 +1152,7 @@ pub fn remove_body(world: &mut World, entity: Entity) -> Result<(), String> {
 pub(crate) struct WorldCopy {
     bodies: Vec<u8>,
     state: Vec<u8>,
-    settings: PhysicsSettings,
+    settings: SimSettings,
     /// In constraint list order, with the ids they had.
     constraints: Vec<(ConstraintId, Box<dyn Constraint>)>,
     /// The module data, with an empty world.
@@ -1284,14 +1285,14 @@ pub(crate) fn body_id(bits: u64) -> BodyId {
 
 /// What a `RigidBody` refers to in the World, besides its shape.
 struct BodyInputs<'a> {
-    filters: Option<luna_app::SlotRef<PhysicsGroupFilters>>,
+    filters: &'a BTreeMap<u32, layers::GroupTable>,
     layers: &'a PhysicsLayerTable,
 }
 
 impl<'a> BodyInputs<'a> {
-    fn new(world: &'a World, physics: &'a Physics) -> Self {
+    fn new(physics: &'a Physics) -> Self {
         BodyInputs {
-            filters: crate::group_filters_of(world),
+            filters: &physics.filters,
             layers: &physics.layers,
         }
     }
@@ -1306,11 +1307,7 @@ fn valid(rb: &RigidBody, inputs: &BodyInputs) -> bool {
         && (1..=AllowedDofs::ALL.0 as u32).contains(&rb.allowed_dofs)
         && rb.num_velocity_steps_override <= 255
         && rb.num_position_steps_override <= 255
-        && (rb.group_filter == NO_GROUP_FILTER
-            || inputs
-                .filters
-                .as_ref()
-                .is_some_and(|f| f.get(rb.group_filter).is_some()))
+        && (rb.group_filter == NO_GROUP_FILTER || inputs.filters.contains_key(&rb.group_filter))
 }
 
 /// The settings `rb` makes with `shape`, or `None` when it has no shape or is not [`valid`].
@@ -1329,7 +1326,7 @@ fn creation_settings(
     }
     let group_filter = match rb.group_filter {
         NO_GROUP_FILTER => None,
-        handle => Some(inputs.filters.as_ref()?.get(handle)?.clone()),
+        handle => Some(inputs.filters.get(&handle)?.filter.clone()),
     };
     let mut s = BodyCreationSettings::new(
         shape,
@@ -1452,16 +1449,19 @@ struct Change {
     rigid_body: Option<(RigidBody, Option<RigidBody>)>,
 }
 
-/// Applies a changed [`PhysicsLayerTable`], then creates, removes and updates bodies from the
-/// components. It looks only at the entities the change logs of `Transform`, `RigidBody`,
-/// `Velocity` and `PhysicsBody` name, and compares every body once on its first run and after a
-/// log dropped entries it had not read. Runs in `PreUpdate`; capabilities call it to make their
+/// Applies a changed [`PhysicsLayerTable`], [`PhysicsSettings`] and [`PhysicsGroupFilter`]
+/// tables, then creates, removes and updates bodies from the components. It looks only at the
+/// entities the change logs of `Transform`, `RigidBody`, `Velocity` and `PhysicsBody` name, and
+/// compares every body once on its first run and after a log dropped entries it had not read.
+/// Runs in `Fixed`; capabilities and C functions that read the simulation call it to make their
 /// changes take effect at once.
 pub fn sync_in(world: &mut World) {
     if crate::physics_of(world).is_some() && !state::marked(world) {
         state::rebuild(world);
     }
     layers::sync(world);
+    settings::sync(world);
+    layers::sync_group_filters(world);
     let Some(mut physics) = crate::take_physics(world) else {
         return;
     };
@@ -1531,7 +1531,7 @@ fn reshape_bodies(world: &World, physics: &mut Physics, edited: &[Entity]) {
             continue;
         };
         let shape = physics.shape(world, rb.shape);
-        if let Some(s) = creation_settings(&rb, shape, &BodyInputs::new(world, physics), t, v, e) {
+        if let Some(s) = creation_settings(&rb, shape, &BodyInputs::new(physics), t, v, e) {
             apply_rigid_body(physics, id, (&rb, &rb), &s, true);
         }
     }
@@ -1697,7 +1697,7 @@ fn create_bodies(world: &mut World, physics: &mut Physics, mut new: Vec<Entity>)
             .parent(e)
             .filter(|&p| world.get::<Transform>(p).is_some());
         let shape = physics.shape(world, rb.shape);
-        let settings = creation_settings(&rb, shape, &BodyInputs::new(world, physics), &t, &v, e)
+        let settings = creation_settings(&rb, shape, &BodyInputs::new(physics), &t, &v, e)
             .filter(|_| parent.is_none());
         let id = settings.and_then(|s| {
             state::plan(physics, e);
@@ -1804,7 +1804,7 @@ fn apply_changes(world: &mut World, physics: &mut Physics, changes: Vec<Change>)
                 let s = creation_settings(
                     &new,
                     shape,
-                    &BodyInputs::new(world, physics),
+                    &BodyInputs::new(physics),
                     t.unwrap(),
                     v.unwrap(),
                     c.entity,
@@ -2000,7 +2000,6 @@ pub struct PhysicsModule {
 
 struct Owners {
     physics: SlotOwner<Physics>,
-    filters: SlotOwner<PhysicsGroupFilters>,
     debug: SlotOwner<PhysicsDebugDraw>,
 }
 
@@ -2074,17 +2073,19 @@ impl Module for PhysicsModule {
         }
         events::register(world);
         world.register_blob(SHAPE_BLOB);
-        // Filters and debug drawing settings outlive a disable, as the module instance does.
+        // The debug drawing cache outlives a disable, as the module instance does.
         let preset = self.preset.take();
         let owners = self.owners.get_or_insert_with(|| Owners {
             physics: SlotOwner::default(),
-            filters: SlotOwner::new(Some(PhysicsGroupFilters::default()).into()),
             debug: SlotOwner::new(Some(PhysicsDebugDraw::default()).into()),
         });
         PHYSICS_SLOT.set(world, &owners.physics);
-        FILTERS_SLOT.set(world, &owners.filters);
         DEBUG_SLOT.set(world, &owners.debug);
         world.register::<PhysicsLayerTable>();
+        world.register::<PhysicsSettings>();
+        world.register::<PhysicsDebugSettings>();
+        world.register::<PhysicsGroupFilter>();
+        world.register_blob(GROUP_FILTER_PAIRS_BLOB);
         world.register::<PhysicsSavedState>();
         world.register::<PhysicsCacheMark>();
         world.register_blob(STATE_BLOB);
@@ -2104,6 +2105,11 @@ impl Module for PhysicsModule {
         state::mark(world);
         if state::on_singleton(world) {
             state::rebuild(world);
+        }
+        settings::sync(world);
+        layers::sync_group_filters(world);
+        if world.get::<PhysicsDebugSettings>(single).is_none() {
+            world.insert(single, (PhysicsDebugSettings::default(),));
         }
         // Each system is named after its label and runs after the one before it.
         let systems: [fn(&mut World); 4] = [sync_in, step, sync_out, events::send];
@@ -2126,13 +2132,9 @@ impl Module for PhysicsModule {
         codec::provide(ctx)?;
         query::provide(ctx)?;
         caps::register(ctx)?;
-        joint_caps::register(ctx)?;
-        character_caps::register(ctx)?;
         vehicle_caps::register(ctx)?;
         soft_caps::register(ctx)?;
-        ragdoll_caps::register(ctx)?;
-        layers::register(ctx)?;
-        debug_draw::register(ctx)
+        ragdoll_caps::register(ctx)
     }
 
     fn unload(&mut self, world: &mut World) {

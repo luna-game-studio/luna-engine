@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::args::{desc, entity, invalid};
 use crate::caps::vec3_schema;
-use crate::ragdoll::{Ragdoll, activate_ragdoll, create_ragdoll, ragdoll_info, set_ragdoll_pose};
+use crate::ragdoll::{activate_ragdoll, create_ragdoll, ragdoll_info, set_ragdoll_pose};
 
 /// Entity 14 (generation 1) of the capability check fixture is a human ragdoll.
 const FIXTURE_RAGDOLL: u64 = (1 << 32) | 14;
@@ -23,7 +23,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
                     "motors": {"type": "boolean", "default": true, "description": "human: joint motors (20 Hz, 1000 N m) and 5 N m friction, needed to drive to poses."},
                     "activate": {"type": "boolean", "default": true},
-                    "parts": {"type": "array", "description": "custom: [{name, parent (an earlier part's name; none for the first), shape, position, rotation, constraint: {type, settings}}] in world space of the rest pose; constraint types and settings as physics.constraint.create."},
+                    "parts": {"type": "array", "description": "custom: [{name, parent (an earlier part's name; none for the first), shape, position, rotation, constraint: {type, settings}}] in world space of the rest pose; constraint types point, distance, fixed, hinge, slider, cone, swing_twist or six_dof with the fields of Jolt's <Type>ConstraintSettings in snake case."},
                 },
             }),
             output_schema: Some(json!({"type": "object", "properties": {"entity": {"type": "integer"}, "parts": {"type": "array"}}})),
@@ -104,50 +104,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             let e = entity(&args, "entity")?;
             activate_ragdoll(&mut app.world, e).map_err(invalid)?;
             Ok(json!({"entity": e.to_bits()}))
-        },
-    )?;
-    ctx.capability(
-        CapabilityDesc {
-            input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": ragdoll()}}),
-            idempotent: true,
-            examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "where ragdoll 14's parts are")],
-            ..desc(
-                "physics.ragdoll.get",
-                Effects::ReadOnly,
-                "Get ragdoll",
-                "A ragdoll's root pose, bounds, awake state, drive mode and every part's entity, joint name and position.",
-                "",
-                &["ragdoll", "parts", "pose", "state"],
-            )
-        }
-        .replaced_by_eval("luna.world.get(ragdoll, RagdollState) and its RagdollPart children's Transform"),
-        |app, args| {
-            let e = entity(&args, "entity")?;
-            ragdoll_info(&app.world, e).map_err(invalid)
-        },
-    )?;
-    ctx.capability(
-        CapabilityDesc {
-            input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": ragdoll()}}),
-            examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "remove ragdoll 14")],
-            ..desc(
-                "physics.ragdoll.remove",
-                Effects::Destructive,
-                "Remove ragdoll",
-                "Remove a ragdoll, its bodies and joints, and despawn its entities.",
-                "Despawning the ragdoll entity does the same; removing `Ragdoll` removes the bodies and keeps the entities.",
-                &["ragdoll", "despawn"],
-            )
-        }
-        .replaced_by_eval("luna.world.despawn(ragdoll)"),
-        |app, args| {
-            let e = entity(&args, "entity")?;
-            if app.world.get::<Ragdoll>(e).is_none() {
-                return Err(invalid(format!("entity {} is not a ragdoll", e.to_bits())));
-            }
-            app.world.despawn(e);
-            crate::sync_in(&mut app.world);
-            Ok(json!({"removed": e.to_bits()}))
         },
     )
 }

@@ -5,8 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
-use luna_ecs::{Entity, QueryState, World};
+use luna_ecs::{Entity, QueryState, World, component};
 use luna_physics::debug::{
     Batch, BodyDrawSettings, CastShadow, Color, CullMode, DebugGeometryCache, DebugRenderer,
     DebugTriangle, DebugVertex, DrawMode, GeometryRef, ShapeColor, SoftBodyConstraintColor,
@@ -22,11 +21,12 @@ use luna_renderer::{Camera, DebugCull, DebugDraw, DebugDrawVertex, LineSet, spaw
 use luna_scene::Transform;
 use serde_json::{Map, Value, json};
 
-use crate::Physics;
+use crate::{PHYSICS, Physics};
 
-/// What physics debug drawing shows.
+/// What physics debug drawing shows, in the form drawing uses
+/// ([`PhysicsDebugSettings::to_draw`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PhysicsDebugSettings {
+pub(crate) struct DrawSettings {
     pub enabled: bool,
     /// What each body draws (its shape by default).
     pub bodies: BodyDrawSettings,
@@ -57,7 +57,7 @@ pub struct PhysicsDebugSettings {
     pub depth_test: bool,
 }
 
-impl Default for PhysicsDebugSettings {
+impl Default for DrawSettings {
     fn default() -> Self {
         Self {
             enabled: false,
@@ -81,10 +81,11 @@ impl Default for PhysicsDebugSettings {
     }
 }
 
-/// Physics debug drawing: its settings and the line sets and batches it drew last. World data.
+/// Physics debug drawing's cache: the settings it last drew with, the line sets and batches it
+/// drew and the geometry it made. What it draws is the World's [`PhysicsDebugSettings`].
 #[derive(Default)]
 pub struct PhysicsDebugDraw {
-    pub settings: PhysicsDebugSettings,
+    pub(crate) settings: DrawSettings,
     cache: DebugGeometryCache,
     released: Arc<Mutex<Vec<Entity>>>,
     /// The `LineSet` entities it writes each frame.
@@ -265,17 +266,20 @@ pub(crate) fn release(world: &mut World) {
     }
 }
 
-/// `PostUpdate`, after sync-out: writes what the settings ask for into its line sets. Without
-/// the renderer's components (no `LineSet`) or while disabled it does nothing; turning it off
-/// despawns its line sets and batches.
+/// `PostUpdate`, after sync-out: writes what the singleton's [`PhysicsDebugSettings`] ask for
+/// into its line sets. Without the renderer's components (no `LineSet`) or while disabled it does
+/// nothing; turning it off (or removing the component) despawns its line sets and batches.
 pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Camera)>) {
-    let Some(enabled) = crate::debug_draw_of(world).map(|s| s.settings.enabled) else {
-        return;
-    };
-    if !enabled {
-        release(world);
+    if crate::debug_draw_of(world).is_none() {
         return;
     }
+    let wanted = (world.find_singleton(PHYSICS))
+        .and_then(|p| world.get::<PhysicsDebugSettings>(p).copied())
+        .filter(|s| s.enabled);
+    let Some(wanted) = wanted else {
+        release(world);
+        return;
+    };
     if world.component_id::<LineSet>().is_none() || crate::physics_of(world).is_none() {
         return;
     }
@@ -284,6 +288,7 @@ pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Came
     state.active = true;
     let mut physics = crate::take_physics(world).unwrap();
     let hairs = crate::hair::take_hairs(world);
+    state.settings = wanted.to_draw();
     let s = state.settings;
     if physics.world.step_draw_settings() != s.step {
         physics.world.set_step_draw_settings(s.step);
@@ -350,107 +355,102 @@ pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Came
     }
 }
 
-/// Boolean settings by their name in `physics.debug_draw.set`.
-type Flag = (&'static str, fn(&mut PhysicsDebugSettings) -> &mut bool);
+/// One boolean setting: its name (a field of [`PhysicsDebugSettings`]) and where it is in the
+/// component and in the settings drawing uses.
+type Flag = (
+    &'static str,
+    fn(&mut PhysicsDebugSettings) -> &mut bool,
+    fn(&mut DrawSettings) -> &mut bool,
+);
 
-const FLAGS: &[Flag] = &[
-    ("enabled", |s| &mut s.enabled),
-    ("shapes", |s| &mut s.bodies.draw_shape),
-    ("wireframe", |s| &mut s.bodies.draw_shape_wireframe),
-    ("bounding_boxes", |s| &mut s.bodies.draw_bounding_box),
-    ("center_of_mass", |s| {
-        &mut s.bodies.draw_center_of_mass_transform
-    }),
-    ("world_transform", |s| &mut s.bodies.draw_world_transform),
-    ("velocity", |s| &mut s.bodies.draw_velocity),
-    ("mass_and_inertia", |s| &mut s.bodies.draw_mass_and_inertia),
-    ("sleep_stats", |s| &mut s.bodies.draw_sleep_stats),
-    ("support_function", |s| {
-        &mut s.bodies.draw_get_support_function
-    }),
-    ("support_direction", |s| {
-        &mut s.bodies.draw_support_direction
-    }),
-    ("supporting_face", |s| {
-        &mut s.bodies.draw_get_supporting_face
-    }),
-    ("triangle_outlines", |s| {
-        &mut s.bodies.draw_triangle_outlines
-    }),
-    ("face_outlines", |s| &mut s.bodies.draw_face_outlines),
-    ("mesh_triangle_groups", |s| {
-        &mut s.bodies.draw_mesh_triangle_groups
-    }),
-    ("soft_body_vertices", |s| {
-        &mut s.bodies.draw_soft_body_vertices
-    }),
-    ("soft_body_vertex_velocities", |s| {
-        &mut s.bodies.draw_soft_body_vertex_velocities
-    }),
-    ("soft_body_edge_constraints", |s| {
-        &mut s.bodies.draw_soft_body_edge_constraints
-    }),
-    ("soft_body_bend_constraints", |s| {
-        &mut s.bodies.draw_soft_body_bend_constraints
-    }),
-    ("soft_body_volume_constraints", |s| {
-        &mut s.bodies.draw_soft_body_volume_constraints
-    }),
-    ("soft_body_skin_constraints", |s| {
-        &mut s.bodies.draw_soft_body_skin_constraints
-    }),
-    ("soft_body_lra_constraints", |s| {
-        &mut s.bodies.draw_soft_body_lra_constraints
-    }),
-    ("soft_body_rods", |s| &mut s.bodies.draw_soft_body_rods),
-    ("soft_body_rod_states", |s| {
-        &mut s.bodies.draw_soft_body_rod_states
-    }),
-    ("soft_body_rod_bend_twist_constraints", |s| {
-        &mut s.bodies.draw_soft_body_rod_bend_twist_constraints
-    }),
-    ("soft_body_predicted_bounds", |s| {
-        &mut s.bodies.draw_soft_body_predicted_bounds
-    }),
-    ("constraints", |s| &mut s.constraints),
-    ("constraint_limits", |s| &mut s.constraint_limits),
-    ("constraint_reference_frames", |s| {
-        &mut s.constraint_reference_frames
-    }),
-    ("contacts", |s| &mut s.contacts),
-    ("broad_phase", |s| &mut s.broad_phase),
-    ("hair", |s| &mut s.hair),
-    ("hair_grid", |s| &mut s.hair_grid),
-    ("step_contact_points", |s| &mut s.step.contact_point),
-    ("step_supporting_faces", |s| &mut s.step.supporting_faces),
-    ("step_contact_point_reduction", |s| {
-        &mut s.step.contact_point_reduction
-    }),
-    ("step_contact_manifolds", |s| &mut s.step.contact_manifolds),
-    ("step_linear_cast", |s| {
-        &mut s.step.motion_quality_linear_cast
-    }),
-    ("step_internal_edge_removal", |s| {
-        &mut s.step.internal_edge_removal
-    }),
-    ("step_height_field_walk", |s| &mut s.step.height_field_walk),
-    ("step_submerged_volumes", |s| &mut s.step.submerged_volumes),
-    ("characters", |s| &mut s.characters),
-    ("skeletons", |s| &mut s.skeletons),
-    ("character_constraints", |s| {
-        &mut s.character_traces.constraints
-    }),
-    ("character_walk_stairs", |s| {
-        &mut s.character_traces.walk_stairs
-    }),
-    ("character_stick_to_floor", |s| {
-        &mut s.character_traces.stick_to_floor
-    }),
-    ("character_supporting_volume", |s| {
-        &mut s.character_traces.supporting_volume
-    }),
-    ("depth_test", |s| &mut s.depth_test),
-];
+/// The component with one `bool` per flag, the flag table and the component with every flag off.
+macro_rules! debug_settings {
+    ($($name:ident => $d:ident $(. $path:ident)+),* $(,)?) => {
+        component! {
+            /// What physics debug drawing shows, on the `luna.physics` singleton; drawn into the
+            /// renderer's debug overlay each frame. `enabled` turns it on. Per body:
+            /// `shapes`, `wireframe` (the default), `bounding_boxes`, `center_of_mass`,
+            /// `world_transform`, `velocity`, `mass_and_inertia`, `sleep_stats`,
+            /// `support_function`, `support_direction`, `supporting_face`,
+            /// `triangle_outlines`, `face_outlines`, `mesh_triangle_groups` and every soft body
+            /// part (`soft_body_*`); `constraints` with their `constraint_limits` and
+            /// `constraint_reference_frames`; the `contacts` of the last step; the `broad_phase`
+            /// tree bounds; `hair` and its `hair_grid`; what the step draws while it runs
+            /// (`step_*`: contact points, supporting faces, contact point reduction, manifolds,
+            /// linear cast sweeps, internal edge removal, height field walks, submerged
+            /// volumes); virtual `characters`, ragdoll `skeletons` and what characters draw while
+            /// they move (`character_*`). `depth_test` hides what is behind scene geometry.
+            /// `shape_color` colors shapes by 0 instance, 1 shape type, 2 motion type (the
+            /// default), 3 sleep, 4 island or 5 material; `soft_body_constraint_color` colors
+            /// soft body constraints by 0 type (the default), 1 group or 2 order; another value
+            /// reads as the default.
+            pub struct PhysicsDebugSettings {
+                $(pub $name: bool,)*
+                pub shape_color: u32,
+                pub soft_body_constraint_color: u32,
+            }
+        }
+
+        const FLAGS: &[Flag] = &[$((stringify!($name), |s| &mut s.$name, |$d| &mut $d$(.$path)+)),*];
+
+        const OFF: PhysicsDebugSettings = PhysicsDebugSettings {
+            $($name: false,)*
+            shape_color: 0,
+            soft_body_constraint_color: 0,
+        };
+    };
+}
+
+debug_settings! {
+    enabled => d.enabled,
+    shapes => d.bodies.draw_shape,
+    wireframe => d.bodies.draw_shape_wireframe,
+    bounding_boxes => d.bodies.draw_bounding_box,
+    center_of_mass => d.bodies.draw_center_of_mass_transform,
+    world_transform => d.bodies.draw_world_transform,
+    velocity => d.bodies.draw_velocity,
+    mass_and_inertia => d.bodies.draw_mass_and_inertia,
+    sleep_stats => d.bodies.draw_sleep_stats,
+    support_function => d.bodies.draw_get_support_function,
+    support_direction => d.bodies.draw_support_direction,
+    supporting_face => d.bodies.draw_get_supporting_face,
+    triangle_outlines => d.bodies.draw_triangle_outlines,
+    face_outlines => d.bodies.draw_face_outlines,
+    mesh_triangle_groups => d.bodies.draw_mesh_triangle_groups,
+    soft_body_vertices => d.bodies.draw_soft_body_vertices,
+    soft_body_vertex_velocities => d.bodies.draw_soft_body_vertex_velocities,
+    soft_body_edge_constraints => d.bodies.draw_soft_body_edge_constraints,
+    soft_body_bend_constraints => d.bodies.draw_soft_body_bend_constraints,
+    soft_body_volume_constraints => d.bodies.draw_soft_body_volume_constraints,
+    soft_body_skin_constraints => d.bodies.draw_soft_body_skin_constraints,
+    soft_body_lra_constraints => d.bodies.draw_soft_body_lra_constraints,
+    soft_body_rods => d.bodies.draw_soft_body_rods,
+    soft_body_rod_states => d.bodies.draw_soft_body_rod_states,
+    soft_body_rod_bend_twist_constraints => d.bodies.draw_soft_body_rod_bend_twist_constraints,
+    soft_body_predicted_bounds => d.bodies.draw_soft_body_predicted_bounds,
+    constraints => d.constraints,
+    constraint_limits => d.constraint_limits,
+    constraint_reference_frames => d.constraint_reference_frames,
+    contacts => d.contacts,
+    broad_phase => d.broad_phase,
+    hair => d.hair,
+    hair_grid => d.hair_grid,
+    step_contact_points => d.step.contact_point,
+    step_supporting_faces => d.step.supporting_faces,
+    step_contact_point_reduction => d.step.contact_point_reduction,
+    step_contact_manifolds => d.step.contact_manifolds,
+    step_linear_cast => d.step.motion_quality_linear_cast,
+    step_internal_edge_removal => d.step.internal_edge_removal,
+    step_height_field_walk => d.step.height_field_walk,
+    step_submerged_volumes => d.step.submerged_volumes,
+    characters => d.characters,
+    skeletons => d.skeletons,
+    character_constraints => d.character_traces.constraints,
+    character_walk_stairs => d.character_traces.walk_stairs,
+    character_stick_to_floor => d.character_traces.stick_to_floor,
+    character_supporting_volume => d.character_traces.supporting_volume,
+    depth_test => d.depth_test,
+}
 
 const SHAPE_COLORS: [(&str, ShapeColor); 6] = [
     ("instance", ShapeColor::InstanceColor),
@@ -467,155 +467,101 @@ const CONSTRAINT_COLORS: [(&str, SoftBodyConstraintColor); 3] = [
     ("order", SoftBodyConstraintColor::ConstraintOrder),
 ];
 
-fn name_of<T: PartialEq + Copy>(table: &[(&'static str, T)], v: T) -> &'static str {
-    table.iter().find(|e| e.1 == v).map_or("", |e| e.0)
+/// The index of `v` in `table`.
+fn index_of<T: PartialEq>(table: &[(&'static str, T)], v: &T) -> u32 {
+    table.iter().position(|e| e.1 == *v).unwrap_or(0) as u32
 }
 
-fn settings_json(s: &PhysicsDebugSettings) -> Value {
-    let mut copy = *s;
-    let mut map = Map::new();
-    for (name, flag) in FLAGS {
-        map.insert((*name).into(), json!(*flag(&mut copy)));
-    }
-    map.insert(
-        "shape_color".into(),
-        json!(name_of(&SHAPE_COLORS, s.bodies.draw_shape_color)),
-    );
-    map.insert(
-        "soft_body_constraint_color".into(),
-        json!(name_of(
+fn names<T>(table: &[(&'static str, T)]) -> String {
+    let names: Vec<&str> = table.iter().map(|c| c.0).collect();
+    names.join(", ")
+}
+
+impl Default for PhysicsDebugSettings {
+    /// Off; once enabled, body wireframes, constraints and their limits, characters and hair,
+    /// depth tested.
+    fn default() -> Self {
+        let (mut s, mut d) = (OFF, DrawSettings::default());
+        for (_, flag, draw) in FLAGS {
+            *flag(&mut s) = *draw(&mut d);
+        }
+        s.shape_color = index_of(&SHAPE_COLORS, &d.bodies.draw_shape_color);
+        s.soft_body_constraint_color = index_of(
             &CONSTRAINT_COLORS,
-            s.bodies.draw_soft_body_constraint_color
-        )),
-    );
-    Value::Object(map)
-}
-
-fn shape_color_names() -> Vec<&'static str> {
-    SHAPE_COLORS.iter().map(|c| c.0).collect()
-}
-
-fn constraint_color_names() -> Vec<&'static str> {
-    CONSTRAINT_COLORS.iter().map(|c| c.0).collect()
+            &d.bodies.draw_soft_body_constraint_color,
+        );
+        s
+    }
 }
 
 impl PhysicsDebugSettings {
-    /// The settings as `physics.debug_draw.set` reports them.
-    pub fn to_json(&self) -> Value {
-        settings_json(self)
-    }
-
-    /// These settings with the fields of a `physics.debug_draw.set` argument object applied; an
-    /// unknown field or a wrong value is an error.
-    pub fn with_json(&self, args: &Value) -> Result<Self, String> {
-        apply_settings(self, args)
-    }
-}
-
-fn apply_settings(s: &PhysicsDebugSettings, args: &Value) -> Result<PhysicsDebugSettings, String> {
-    let empty = Map::new();
-    let args = match args {
-        Value::Null => &empty,
-        Value::Object(m) => m,
-        _ => return Err("the settings must be an object".into()),
-    };
-    let mut out = *s;
-    for (key, value) in args {
-        if let Some((_, flag)) = FLAGS.iter().find(|f| f.0 == key) {
-            *flag(&mut out) = value
-                .as_bool()
-                .ok_or_else(|| format!("`{key}` must be true or false"))?;
-        } else if key == "shape_color" || key == "soft_body_constraint_color" {
-            let name = value.as_str().unwrap_or_default();
-            let bad = |names: Vec<&str>| format!("`{key}` must be one of {}", names.join(", "));
-            if key == "shape_color" {
-                out.bodies.draw_shape_color = SHAPE_COLORS
-                    .iter()
-                    .find(|c| c.0 == name)
-                    .ok_or_else(|| bad(shape_color_names()))?
-                    .1;
-            } else {
-                out.bodies.draw_soft_body_constraint_color = CONSTRAINT_COLORS
-                    .iter()
-                    .find(|c| c.0 == name)
-                    .ok_or_else(|| bad(constraint_color_names()))?
-                    .1;
-            }
-        } else {
-            return Err(format!("unknown debug draw setting `{key}`"));
+    /// The settings drawing uses.
+    pub(crate) fn to_draw(&self) -> DrawSettings {
+        let (mut s, mut d) = (*self, DrawSettings::default());
+        for (_, flag, draw) in FLAGS {
+            *draw(&mut d) = *flag(&mut s);
         }
+        if let Some(c) = SHAPE_COLORS.get(self.shape_color as usize) {
+            d.bodies.draw_shape_color = c.1;
+        }
+        if let Some(c) = CONSTRAINT_COLORS.get(self.soft_body_constraint_color as usize) {
+            d.bodies.draw_soft_body_constraint_color = c.1;
+        }
+        d
     }
-    Ok(out)
-}
 
-fn set_debug_draw(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let mut state = crate::debug_draw_of_mut(&app.world)
-        .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))?;
-    state.settings = state
-        .settings
-        .with_json(&args)
-        .map_err(CapError::InvalidArgs)?;
-    Ok(state.settings.to_json())
-}
-
-pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    let mut properties = Map::new();
-    for (name, _) in FLAGS {
-        properties.insert((*name).into(), json!({"type": "boolean"}));
+    /// The settings as JSON: each flag by name, and the colors by name (`motion_type`, `type`).
+    pub fn to_json(&self) -> Value {
+        let mut s = *self;
+        let mut map = Map::new();
+        for (name, flag, _) in FLAGS {
+            map.insert((*name).into(), json!(*flag(&mut s)));
+        }
+        let d = self.to_draw();
+        let shape = SHAPE_COLORS[index_of(&SHAPE_COLORS, &d.bodies.draw_shape_color) as usize];
+        let i = index_of(
+            &CONSTRAINT_COLORS,
+            &d.bodies.draw_soft_body_constraint_color,
+        );
+        map.insert("shape_color".into(), json!(shape.0));
+        map.insert(
+            "soft_body_constraint_color".into(),
+            json!(CONSTRAINT_COLORS[i as usize].0),
+        );
+        Value::Object(map)
     }
-    properties.insert(
-        "shape_color".into(),
-        json!({"enum": shape_color_names(), "description": "How body shapes are colored (default motion_type)."}),
-    );
-    properties.insert(
-        "soft_body_constraint_color".into(),
-        json!({"enum": constraint_color_names(), "description": "How soft body constraints are colored (default type)."}),
-    );
-    ctx.capability(
-        CapabilityDesc {
-            title: "Physics debug drawing".into(),
-            summary: "Draw bodies, constraints, contacts and the broadphase over the scene.".into(),
-            description: "Turns physics debug drawing on or off and picks what it shows; \
-                 fields left out keep their value and `{}` reads the settings. Shapes, \
-                 bounding boxes, transforms, velocities, mass and inertia, sleep state and \
-                 every soft body part, mesh triangle and hull face outlines and mesh \
-                 triangles colored per tree leaf can be drawn per body; constraints with \
-                 their limits and reference frames; the contacts of the last step; the \
-                 broadphase tree bounds; and what the step draws while it runs (`step_*`: \
-                 every contact point, supporting faces, contact point reduction, manifolds \
-                 as they are made, linear cast sweeps, internal edge removal, height field \
-                 walks, submerged volumes of applied buoyancy); virtual \
-                 characters (`characters`), ragdoll skeletons (`skeletons`) and what \
-                 characters draw while they move (`character_*`: constraints, stair walks, \
-                 sticking to the floor, supporting volume). It draws into the renderer's \
-                 debug overlay each frame, depth tested against the scene unless \
-                 `depth_test` is false."
-                .into(),
-            keywords: vec![
-                "physics".into(),
-                "debug".into(),
-                "draw".into(),
-                "overlay".into(),
-                "wireframe".into(),
-                "visualize".into(),
-            ],
-            docs: vec!["doc:design/physics.md#implementation-notes-debug-rendering".into()],
-            input_schema: json!({
-                "type": "object",
-                "additionalProperties": false,
-                "properties": properties,
-            }),
-            idempotent: true,
-            examples: vec![
-                Example::new(json!({"enabled": true}), "show body wireframes and constraints"),
-                Example::new(
-                    json!({"enabled": true, "contacts": true, "velocity": true, "depth_test": false}),
-                    "contacts and velocities, visible through walls",
-                ),
-                Example::new(json!({"enabled": false}), "turn it off"),
-            ],
-            ..CapabilityDesc::new("physics.debug_draw.set", Effects::Mutating)
-        },
-        set_debug_draw,
-    )
+
+    /// These settings with the fields of a JSON object applied: flags by name as booleans,
+    /// `shape_color` and `soft_body_constraint_color` by name. An unknown field or a wrong value
+    /// is an error.
+    pub fn with_json(&self, args: &Value) -> Result<Self, String> {
+        let empty = Map::new();
+        let args = match args {
+            Value::Null => &empty,
+            Value::Object(m) => m,
+            _ => return Err("the settings must be an object".into()),
+        };
+        let mut out = *self;
+        for (key, value) in args {
+            let name = value.as_str().unwrap_or_default();
+            if let Some((_, flag, _)) = FLAGS.iter().find(|f| f.0 == key) {
+                *flag(&mut out) = value
+                    .as_bool()
+                    .ok_or_else(|| format!("`{key}` must be true or false"))?;
+            } else if key == "shape_color" {
+                let i = SHAPE_COLORS.iter().position(|c| c.0 == name);
+                out.shape_color = i
+                    .ok_or_else(|| format!("`{key}` must be one of {}", names(&SHAPE_COLORS)))?
+                    as u32;
+            } else if key == "soft_body_constraint_color" {
+                let i = CONSTRAINT_COLORS.iter().position(|c| c.0 == name);
+                out.soft_body_constraint_color = i.ok_or_else(|| {
+                    format!("`{key}` must be one of {}", names(&CONSTRAINT_COLORS))
+                })? as u32;
+            } else {
+                return Err(format!("unknown debug draw setting `{key}`"));
+            }
+        }
+        Ok(out)
+    }
 }

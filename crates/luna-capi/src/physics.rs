@@ -8,8 +8,8 @@ use luna_physics_module::hair::{restore_hair_bytes, save_hair_bytes};
 use luna_physics_module::luna_physics::math::Quat;
 use luna_physics_module::query::{BodyPush, BodyRef, QUERY, RayQuery, ShapeQuery, query_api};
 use luna_physics_module::{
-    MotionType, Physics, PhysicsModule, RigidBody, ShapeDesc, Velocity, remove_body, restore_state,
-    save_state, spawn_body, sync_in,
+    MotionType, PHYSICS, Physics, PhysicsDebugSettings, PhysicsModule, PhysicsSettings, RigidBody,
+    ShapeDesc, Velocity, remove_body, restore_state, save_state, spawn_body, sync_in,
 };
 use luna_scene::Transform;
 
@@ -94,7 +94,7 @@ pub struct LunaPhysicsShapeCastHit {
     pub penetration_depth: f32,
 }
 
-/// The live state of a body, as the `physics.body.get` capability reports it. Flags are 0 or 1;
+/// The live state of a body, as `luna.physics.query.v1` `get_body` reports it. Flags are 0 or 1;
 /// `mass` is 0 for static and kinematic bodies.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -422,7 +422,8 @@ pub unsafe extern "C" fn luna_physics_get_body(
     })
 }
 
-/// Sets the world's gravity (m/s²; the default is 0, -9.81, 0).
+/// Sets the world's gravity (m/s²; the default is 0, -9.81, 0): `gravity` of the
+/// `luna-physics-module::PhysicsSettings` component on the `luna.physics` singleton.
 ///
 /// # Safety
 /// `app` must be a live App.
@@ -435,15 +436,22 @@ pub unsafe extern "C" fn luna_physics_set_gravity(
 ) -> LunaStatus {
     guard(|| {
         let app = self::app(app)?;
-        physics(&mut app.world)?.world.set_gravity([x, y, z].into());
+        physics(&mut app.world)?;
+        let single = app.world.singleton(PHYSICS);
+        let mut s = app.world.get::<PhysicsSettings>(single).copied();
+        let s = s.get_or_insert_with(PhysicsSettings::default);
+        s.gravity = [x, y, z];
+        app.world.insert(single, (*s,));
         Ok(())
     })
 }
 
-/// Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw.set`
-/// settings (`{"enabled": true, "contacts": true}`; fields left out keep their value). It draws
-/// into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values,
-/// which change nothing.
+/// Changes what physics debug drawing shows from a JSON object of the fields of the
+/// `luna-physics-module::PhysicsDebugSettings` component on the `luna.physics` singleton
+/// (`{"enabled": true, "contacts": true}`; flags as booleans, `shape_color` and
+/// `soft_body_constraint_color` by name; fields left out keep their value). It draws into the
+/// renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values, which change
+/// nothing.
 ///
 /// # Safety
 /// `app` must be a live App; `json` must point to `len` bytes.
@@ -456,16 +464,12 @@ pub unsafe extern "C" fn luna_physics_set_debug_draw(
     guard(|| {
         let app = self::app(app)?;
         let args = json_arg(json, len, "json")?;
-        let Some(mut state) = luna_physics_module::debug_draw_of_mut(&app.world) else {
-            return err(
-                LUNA_ERR_FAILED,
-                "luna.physics is not running; call luna_physics_add_module first",
-            );
-        };
-        state.settings = state
-            .settings
-            .with_json(&args)
-            .or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        physics(&mut app.world)?;
+        let single = app.world.singleton(PHYSICS);
+        let now = app.world.get::<PhysicsDebugSettings>(single).copied();
+        let new =
+            (now.unwrap_or_default().with_json(&args)).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        app.world.insert(single, (new,));
         Ok(())
     })
 }

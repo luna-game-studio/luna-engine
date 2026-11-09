@@ -866,7 +866,8 @@ pub fn soft_body_edges(world: &World, entity: Entity) -> Result<Vec<[u32; 2]>, S
     Ok(object(&physics, entity)?.edges.clone())
 }
 
-/// What `physics.soft.get` reports.
+/// A soft body as JSON: counts, bounds, lowest point, volume and pinned vertices (every vertex
+/// with `vertices`).
 pub fn soft_body_info(world: &World, entity: Entity, vertices: bool) -> Result<Value, String> {
     let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
     let s = object(&physics, entity)?;

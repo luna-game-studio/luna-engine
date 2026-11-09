@@ -1068,7 +1068,7 @@ pub fn activate_ragdoll(world: &mut World, root: Entity) -> Result<(), String> {
     Ok(())
 }
 
-/// What `physics.ragdoll.get` reports.
+/// A ragdoll as JSON: its root pose, bounds, drive mode and parts.
 pub fn ragdoll_info(world: &World, root: Entity) -> Result<Value, String> {
     let physics = object(world, root)?;
     let r = &physics.objects.ragdolls[&root];

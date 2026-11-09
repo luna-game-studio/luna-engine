@@ -983,7 +983,8 @@ impl JointDesc {
         Ok(())
     }
 
-    /// Writes the motor fields of `f` (see `physics.constraint_motor.set`) into this joint.
+    /// Writes the motor fields of `f` (`state`, `swing_state`, `twist_state`, `states`, the
+    /// `target_*` fields) into this joint.
     fn set_motor(&mut self, f: &Fields) -> Result<(), String> {
         let state = |key: &str, i: u32| -> Result<u32, String> {
             Ok(index(&MOTOR_STATES, state_of(f, key, motor_state(i)?)?))
@@ -1042,7 +1043,7 @@ impl JointDesc {
         Ok(())
     }
 
-    /// The motor states and targets, as `physics.constraint_motor.set` takes them.
+    /// The motor states and targets, as [`set_joint_motor`] takes them.
     fn motor_json(&self) -> Value {
         let name = |i: u32| MOTOR_STATES.get(i as usize).map_or("off", |s| s.0);
         match self {
@@ -1465,7 +1466,9 @@ fn joint_of(world: &World, e: Entity) -> Result<(PhysicsJoint, JointDesc), Strin
 }
 
 /// Spawns a joint of `kind` between the bodies of `body1` (`None`: the world) and `body2` from
-/// JSON settings (see `physics.constraint.create`) and makes its constraint at once. Fails,
+/// JSON settings (the fields of Jolt's `<Type>ConstraintSettings` in snake case; common: `space`
+/// world or local, `enabled`, `priority`, the step overrides; the second point and axes default
+/// to the first) and makes its constraint at once. Fails,
 /// leaving nothing, for bad settings or bodies.
 pub fn create_joint(
     world: &mut World,
@@ -1528,7 +1531,9 @@ fn state_of(f: &Fields, key: &str, default: MotorState) -> Result<MotorState, St
 }
 
 /// Writes motor states and targets of a hinge, slider, swing twist, six DOF or path joint from
-/// JSON (see `physics.constraint_motor.set`) into its component and applies them. Returns the
+/// JSON (`state` off, velocity, position or position_and_velocity; `swing_state`, `twist_state`;
+/// six DOF `states` by axis; the component's `target_*` fields) into its component and applies
+/// them. Returns the
 /// motor as it is now.
 pub fn set_joint_motor(world: &mut World, entity: Entity, args: &Value) -> Result<Value, String> {
     running(world)?;
@@ -1542,7 +1547,7 @@ pub fn set_joint_motor(world: &mut World, entity: Entity, args: &Value) -> Resul
     Ok(desc.motor_json())
 }
 
-/// What `physics.constraint.get` reports: type, bodies, enabled, status, motor and, while the
+/// A joint as JSON: type, bodies, enabled, status, motor and, while the
 /// constraint exists, its lambdas and the current angle (hinge), position (slider), path
 /// fraction (path) or rope length (pulley).
 pub fn joint_info(world: &mut World, entity: Entity) -> Result<Value, String> {

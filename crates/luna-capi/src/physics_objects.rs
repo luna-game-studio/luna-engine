@@ -1,15 +1,20 @@
 //! Constraints, characters, vehicles, soft bodies, ragdolls, hair and runtime collision layers of
-//! `luna.physics` and `luna.physics_hair`. Settings go in as JSON objects shaped like the
-//! arguments of the matching `physics.*` capabilities; what a game polls every frame (inputs,
-//! character and vehicle state, soft body vertices) goes through plain structs and arrays.
+//! `luna.physics` and `luna.physics_hair`. Settings go in as JSON objects (for soft bodies,
+//! vehicles and ragdolls the arguments of the matching `physics.*` capabilities); what a game
+//! polls every frame (inputs, character and vehicle state, soft body vertices) goes through plain
+//! structs and arrays.
 
 use std::ffi::c_char;
 
 use luna_ecs::Entity;
-use luna_physics_module::character::{CharacterState, move_character};
-use luna_physics_module::hair::{PHYSICS_HAIR, PhysicsHairModule};
-use luna_physics_module::layers::add_group_filter;
-use luna_physics_module::soft::{pin_soft_body_vertices, soft_body_vertices};
+use luna_physics_module::character::{CharacterState, create_character, move_character};
+use luna_physics_module::hair::{PHYSICS_HAIR, PhysicsHairModule, create_hair, hairs_of};
+use luna_physics_module::joint::{
+    create_joint, joint_info, list_joints, set_joint_enabled, set_joint_motor,
+};
+use luna_physics_module::layers::{add_group_filter, get_layers_json, set_layers_json};
+use luna_physics_module::ragdoll::ragdoll_info;
+use luna_physics_module::soft::{pin_soft_body_vertices, soft_body_info, soft_body_vertices};
 use luna_physics_module::vehicle::{VehicleInput, VehicleState, drive_vehicle};
 use luna_renderer::{RENDERER, RendererConfig, RendererModule, Target};
 use luna_scene::{SCENE, SceneModule, Transform};
@@ -100,6 +105,29 @@ fn create(
     })
 }
 
+/// Writes the entity `made` returns, or fails with its message as `LUNA_ERR_INVALID`.
+fn made(made: Result<Entity, String>, out_entity: *mut u64) -> Res {
+    let e = made.or_else(|e| err(LUNA_ERR_INVALID, e))?;
+    put(out_entity, e.to_bits(), "out_entity")
+}
+
+/// Calls `f` with the live `entity` and writes its JSON result to `out`.
+fn info(
+    app: *mut LunaApp,
+    entity: u64,
+    out: *mut LunaBuf,
+    f: fn(&mut luna_ecs::World, Entity) -> Result<Value, String>,
+) -> LunaStatus {
+    guard(|| {
+        let app = self::app(app)?;
+        non_null(out, "out")?;
+        physics_running(app)?;
+        let e = live(app, entity)?;
+        let r = f(&mut app.world, e).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        put_json(out, &r)
+    })
+}
+
 /// Runs a capability on `entity` and writes its JSON result to `out` (when not null).
 fn on_entity(
     app: *mut LunaApp,
@@ -140,8 +168,9 @@ pub unsafe extern "C" fn luna_physics_remove(app: *mut LunaApp, entity: u64) -> 
 
 /// Creates a constraint of `type` (`fixed`, `point`, `distance`, `hinge`, `slider`, `cone`,
 /// `swing_twist`, `six_dof`, `path`, `pulley`, `gear`, `rack_and_pinion`) between `body1` (0
-/// for the world) and `body2` with the settings of `physics.constraint.create` (a JSON object,
-/// empty for the defaults) and writes the constraint's entity.
+/// for the world) and `body2` with JSON settings (the fields of Jolt's `<Type>ConstraintSettings`
+/// in snake case, `space` world or local; empty for the defaults) and writes the constraint's
+/// entity: a joint entity with `PhysicsJoint` and its type's component.
 ///
 /// # Safety
 /// `app` must be a live App; `type` and `settings` point to their lengths in bytes;
@@ -163,12 +192,16 @@ pub unsafe extern "C" fn luna_physics_constraint_create(
         physics_running(app)?;
         let kind = text(r#type, type_len, "type")?;
         let s = json_arg(settings, settings_len, "settings")?;
-        let mut args = json!({"type": kind, "body2": body2, "settings": s});
-        if body1 != 0 {
-            args["body1"] = json!(body1);
-        }
-        let r = app.invoke("physics.constraint.create", args)?;
-        put(out_entity, r["entity"].as_u64().unwrap_or(0), "out_entity")
+        let body1 = if body1 == 0 {
+            None
+        } else {
+            Some(live(app, body1)?)
+        };
+        let body2 = live(app, body2)?;
+        made(
+            create_joint(&mut app.world, kind, body1, body2, Some(&s)),
+            out_entity,
+        )
     })
 }
 
@@ -185,16 +218,14 @@ pub unsafe extern "C" fn luna_physics_constraint_set_enabled(
     guard(|| {
         let app = self::app(app)?;
         physics_running(app)?;
-        app.invoke(
-            "physics.constraint.set",
-            json!({"entity": entity, "enabled": enabled != 0}),
-        )?;
-        Ok(())
+        let e = live(app, entity)?;
+        set_joint_enabled(&mut app.world, e, enabled != 0).or_else(|e| err(LUNA_ERR_INVALID, e))
     })
 }
 
-/// Sets a constraint's motor state and targets from the JSON object of
-/// `physics.constraint_motor.set` (without `entity`).
+/// Sets a constraint's motor state and targets from a JSON object: `state` (`off`, `velocity`,
+/// `position`, `position_and_velocity`; swing twist also `swing_state`, `twist_state`, six DOF
+/// `states` by axis) and the `target_*` fields of the joint's component.
 ///
 /// # Safety
 /// `app` must be a live App; `motor` points to `motor_len` bytes.
@@ -205,14 +236,14 @@ pub unsafe extern "C" fn luna_physics_constraint_set_motor(
     motor: *const c_char,
     motor_len: usize,
 ) -> LunaStatus {
-    on_entity(
-        app,
-        "physics.constraint_motor.set",
-        entity,
-        motor,
-        motor_len,
-        std::ptr::null_mut(),
-    )
+    guard(|| {
+        let app = self::app(app)?;
+        physics_running(app)?;
+        let e = live(app, entity)?;
+        let args = json_arg(motor, motor_len, "motor")?;
+        set_joint_motor(&mut app.world, e, &args).or_else(|e| err(LUNA_ERR_INVALID, e))?;
+        Ok(())
+    })
 }
 
 /// Writes a constraint's type, bodies, enabled state, motor state and the impulses (lambdas) of
@@ -226,17 +257,7 @@ pub unsafe extern "C" fn luna_physics_constraint_get(
     entity: u64,
     out: *mut LunaBuf,
 ) -> LunaStatus {
-    if out.is_null() {
-        return guard(|| err(LUNA_ERR_INVALID, "`out` is null"));
-    }
-    on_entity(
-        app,
-        "physics.constraint.get",
-        entity,
-        std::ptr::null(),
-        0,
-        out,
-    )
+    info(app, entity, out, joint_info)
 }
 
 /// Writes every constraint (`{constraints: [...]}`) as JSON to `out`.
@@ -252,13 +273,15 @@ pub unsafe extern "C" fn luna_physics_constraint_list(
         let app = self::app(app)?;
         non_null(out, "out")?;
         physics_running(app)?;
-        let r = app.invoke("physics.constraint.list", json!({}))?;
-        put_json(out, &r)
+        let joints = list_joints(&mut app.world).or_else(|e| err(LUNA_ERR_FAILED, e))?;
+        put_json(out, &json!({ "constraints": joints }))
     })
 }
 
-/// Spawns a character with the settings of `physics.character.create` (JSON, empty for a virtual
-/// capsule character at the origin) and writes its entity.
+/// Spawns a character from JSON settings (empty for a virtual capsule character at the origin):
+/// `kind` (`virtual` or `rigid`), `shape`, `position`, `rotation`, `layer`, `max_slope_angle`,
+/// `mass`, `max_strength`, `friction`, `inner_body`, `stick_to_floor`, `step_up`; writes its
+/// entity.
 ///
 /// # Safety
 /// `app` must be a live App; `settings` points to `settings_len` bytes; `out_entity` valid.
@@ -269,13 +292,13 @@ pub unsafe extern "C" fn luna_physics_character_create(
     settings_len: usize,
     out_entity: *mut u64,
 ) -> LunaStatus {
-    create(
-        app,
-        "physics.character.create",
-        settings,
-        settings_len,
-        out_entity,
-    )
+    guard(|| {
+        let app = self::app(app)?;
+        non_null(out_entity, "out_entity")?;
+        physics_running(app)?;
+        let args = json_arg(settings, settings_len, "settings")?;
+        made(create_character(&mut app.world, &args), out_entity)
+    })
 }
 
 /// Sets the character's desired horizontal `velocity` (3 floats, m/s) and a `jump` speed (m/s,
@@ -403,10 +426,7 @@ pub unsafe extern "C" fn luna_physics_soft_get(
     entity: u64,
     out: *mut LunaBuf,
 ) -> LunaStatus {
-    if out.is_null() {
-        return guard(|| err(LUNA_ERR_INVALID, "`out` is null"));
-    }
-    on_entity(app, "physics.soft.get", entity, std::ptr::null(), 0, out)
+    info(app, entity, out, |w, e| soft_body_info(w, e, false))
 }
 
 /// Copies up to `capacity` world space vertex positions (3 floats each) of a soft body into
@@ -594,14 +614,13 @@ pub unsafe extern "C" fn luna_physics_ragdoll_get(
     entity: u64,
     out: *mut LunaBuf,
 ) -> LunaStatus {
-    if out.is_null() {
-        return guard(|| err(LUNA_ERR_INVALID, "`out` is null"));
-    }
-    on_entity(app, "physics.ragdoll.get", entity, std::ptr::null(), 0, out)
+    info(app, entity, out, |w, e| ragdoll_info(w, e))
 }
 
-/// Replaces the object layers and which layer pairs collide: the JSON of `physics.layer.set`
-/// (`layers`, `collide`, `enable`, `disable`). The world is rebuilt with every body kept.
+/// Replaces the object layers and which layer pairs collide from JSON: `layers`
+/// (`[{broad_phase, static_only}]`, layer i is entry i), `collide` (every colliding
+/// `[layer, layer]` pair), `enable` and `disable` (one pair each); absent fields keep their
+/// value. The world is rebuilt with every body kept.
 ///
 /// # Safety
 /// `app` must be a live App; `layers` points to `layers_len` bytes.
@@ -614,7 +633,8 @@ pub unsafe extern "C" fn luna_physics_set_layers(
     guard(|| {
         let app = self::app(app)?;
         physics_running(app)?;
-        invoke_with(app, "physics.layer.set", layers, layers_len, json!({}))?;
+        let args = json_arg(layers, layers_len, "layers")?;
+        set_layers_json(&mut app.world, &args).or_else(|e| err(LUNA_ERR_INVALID, e))?;
         Ok(())
     })
 }
@@ -632,7 +652,7 @@ pub unsafe extern "C" fn luna_physics_get_layers(
         let app = self::app(app)?;
         non_null(out, "out")?;
         physics_running(app)?;
-        let r = app.invoke("physics.layer.get", json!({}))?;
+        let r = get_layers_json(&mut app.world).or_else(|e| err(LUNA_ERR_FAILED, e))?;
         put_json(out, &r)
     })
 }
@@ -703,8 +723,8 @@ pub unsafe extern "C" fn luna_physics_hair_add_module(app: *mut LunaApp) -> Luna
     })
 }
 
-/// Grows hair with the settings of `physics_hair.create` (JSON: `entity` to grow on, or
-/// `position` of a new head; `strands`, `segments`, `length`, `radius`) and writes the entity.
+/// Grows hair from JSON settings (`entity` to grow on, or `position` of a new head; `strands`,
+/// `segments`, `length`, `radius`) and writes the entity, which holds `PhysicsHair`.
 ///
 /// # Safety
 /// `app` must be a live App; `settings` points to `settings_len` bytes; `out_entity` valid.
@@ -715,13 +735,18 @@ pub unsafe extern "C" fn luna_physics_hair_create(
     settings_len: usize,
     out_entity: *mut u64,
 ) -> LunaStatus {
-    create(
-        app,
-        "physics_hair.create",
-        settings,
-        settings_len,
-        out_entity,
-    )
+    guard(|| {
+        let app = self::app(app)?;
+        non_null(out_entity, "out_entity")?;
+        if hairs_of(&app.world).is_none() {
+            return err(
+                LUNA_ERR_FAILED,
+                "luna.physics_hair is not running; call luna_physics_hair_add_module first",
+            );
+        }
+        let args = json_arg(settings, settings_len, "settings")?;
+        made(create_hair(&mut app.world, &args), out_entity)
+    })
 }
 
 /// Writes a groom's counts, whether it is simulated (and why not), frames, bounds and lowest tip

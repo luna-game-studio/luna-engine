@@ -1,20 +1,13 @@
 //! The `physics.soft.*` capabilities.
 
 use luna_app::{CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::args::{desc, entity, invalid};
-use crate::caps::{boolean, vec3_schema};
-use crate::soft::{
-    SOFT_PRESETS, SoftBody, create_soft_body, pin_soft_body_vertices, soft_body_info,
-};
-
-/// Entity 28 (generation 1) of the capability check fixture is a cloth.
-const FIXTURE_SOFT: u64 = (1 << 32) | 28;
+use crate::args::{desc, invalid};
+use crate::caps::vec3_schema;
+use crate::soft::{SOFT_PRESETS, create_soft_body};
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    let soft =
-        || json!({"type": "integer", "description": "Soft body entity from physics.soft.create."});
     ctx.capability(
         CapabilityDesc {
             input_schema: json!({
@@ -55,7 +48,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Create soft body",
                 "Spawn a cloth, rope, pressurized sphere, soft cube or custom triangle mesh soft body.",
                 "Soft bodies collide with rigid bodies (not with each other) and are bodies: \
-                 physics.ray.cast hits their faces. The entity holds `SoftBody`, which names a \
+                 a ray cast of `luna.physics.query.v1` hits their faces. The entity holds `SoftBody`, which names a \
                  child entity holding the settings blob; its `Transform` follows the body's \
                  center and the `vertices` blob holds the vertices relative to it.",
                 &["soft body", "cloth", "rope", "deformable", "xpbd", "balloon"],
@@ -64,94 +57,6 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         |app, args| {
             let e = create_soft_body(&mut app.world, &args).map_err(invalid)?;
             Ok(json!({"entity": e.to_bits()}))
-        },
-    )?;
-    ctx.capability(
-        CapabilityDesc {
-            input_schema: json!({
-                "type": "object",
-                "required": ["entity", "vertices"],
-                "properties": {
-                    "entity": soft(),
-                    "vertices": {"type": "array", "items": {"type": "integer", "minimum": 0}},
-                    "pinned": {"type": "boolean", "default": true, "description": "false unpins."},
-                },
-            }),
-            examples: vec![Example::new(
-                json!({"entity": FIXTURE_SOFT, "vertices": [0], "pinned": false}),
-                "let one corner of cloth 28 go",
-            )],
-            ..desc(
-                "physics.soft_pin.set",
-                Effects::Mutating,
-                "Pin soft body vertices",
-                "Pin vertices of a soft body in place, or unpin them so they move again.",
-                "Pinned vertices are kinematic (inverse mass 0). Returns how many vertices are \
-                 pinned now. Wakes the body.",
-                &["soft body", "cloth", "pin", "attach", "release"],
-            )
-        }
-        .replaced_by_eval("luna.world.setBlob(soft, blob(\"luna-physics-module::soft_pins\"), new Uint32Array([0, 15]))"),
-        |app, args| {
-            let e = entity(&args, "entity")?;
-            let list: Option<Vec<u32>> =
-                args.get("vertices")
-                    .and_then(Value::as_array)
-                    .and_then(|a| {
-                        a.iter()
-                            .map(|i| i.as_u64().and_then(|i| u32::try_from(i).ok()))
-                            .collect()
-                    });
-            let list = list.ok_or_else(|| invalid("`vertices` must list vertex indices".into()))?;
-            let pinned = boolean(&args, "pinned", true)?;
-            let n = pin_soft_body_vertices(&mut app.world, e, &list, pinned).map_err(invalid)?;
-            Ok(json!({"entity": e.to_bits(), "pinned": n}))
-        },
-    )?;
-    ctx.capability(
-        CapabilityDesc {
-            input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": soft(), "vertices": {"type": "boolean", "default": false, "description": "Also return every vertex position."}}}),
-            idempotent: true,
-            examples: vec![Example::new(json!({"entity": FIXTURE_SOFT}), "how far cloth 28 sags")],
-            ..desc(
-                "physics.soft.get",
-                Effects::ReadOnly,
-                "Soft body stats",
-                "A soft body's vertex, face, edge and pin counts, center, lowest point, volume, bounds and sleep state.",
-                "`center` is the mean vertex, `lowest` the lowest vertex height; with \
-                 `vertices: true` also `positions` in world space.",
-                &["soft body", "cloth", "stats", "vertices"],
-            )
-        }
-        .replaced_by_eval("luna.world.get(soft, SoftBodyState) and its vertices blob"),
-        |app, args| {
-            let e = entity(&args, "entity")?;
-            let all = boolean(&args, "vertices", false)?;
-            soft_body_info(&app.world, e, all).map_err(invalid)
-        },
-    )?;
-    ctx.capability(
-        CapabilityDesc {
-            input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": soft()}}),
-            examples: vec![Example::new(json!({"entity": FIXTURE_SOFT}), "remove cloth 28")],
-            ..desc(
-                "physics.soft.remove",
-                Effects::Destructive,
-                "Remove soft body",
-                "Remove a soft body and despawn its entity.",
-                "Despawning the entity does the same.",
-                &["soft body", "despawn"],
-            )
-        }
-        .replaced_by_eval("luna.world.despawn(soft)"),
-        |app, args| {
-            let e = entity(&args, "entity")?;
-            if app.world.get::<SoftBody>(e).is_none() {
-                return Err(invalid(format!("entity {} is not a soft body", e.to_bits())));
-            }
-            app.world.despawn(e);
-            crate::sync_in(&mut app.world);
-            Ok(json!({"removed": e.to_bits()}))
         },
     )
 }

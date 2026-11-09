@@ -1,17 +1,18 @@
 //! The layer table on the `luna.physics` singleton, changed while the module runs: a new table
 //! rebuilds the world (through a byte copy of its bodies and state) so every body
-//! keeps its id and state. Collision group filters are registered here too.
+//! keeps its id and state. Collision group filter tables are World data here too.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use luna_app::{CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
-use luna_ecs::World;
-use luna_physics::layers::GroupFilterTable;
+use luna_ecs::{Entity, World, component};
+use luna_physics::layers::{CollisionGroup, GroupFilter, GroupFilterTable};
 use luna_platform::log;
 use serde_json::{Value, json};
 
-use crate::args::{desc, invalid};
-use crate::{MAX_LAYERS, PHYSICS, PhysicsLayerTable, WorldCopy, sync_in, sync_out};
+use crate::{
+    MAX_LAYERS, NO_GROUP_FILTER, PHYSICS, PhysicsLayerTable, WorldCopy, sync_in, sync_out,
+};
 
 /// Replaces the layer table, rebuilding the world with every body, constraint and object kept,
 /// and writes it to the `luna.physics` singleton. Fails, changing nothing, when the table is
@@ -180,8 +181,158 @@ fn layers_arg(args: &Value, now: &PhysicsLayerTable) -> Result<PhysicsLayerTable
     Ok(out)
 }
 
-/// Registers a collision group filter table: `sub_groups` sub groups that all collide except the
-/// `disabled` pairs. Returns its handle for `RigidBody::group_filter`.
+/// The object layers and colliding pairs as JSON: `{layers: [{broad_phase, static_only}],
+/// collide: [[a, b], ...]}`.
+pub fn get_layers_json(world: &mut World) -> Result<Value, String> {
+    if crate::physics_of(world).is_none() {
+        return Err("luna.physics is not running".into());
+    }
+    Ok(layers_json(&table(world)))
+}
+
+/// Changes the layer table from JSON: `layers` (`[{broad_phase, static_only}]`, layer i is
+/// entry i), `collide` (every colliding `[layer, layer]` pair, replacing the table), `enable`
+/// and `disable` (one pair each); absent fields keep their value. Then as [`set_layers`].
+/// Returns the layers as [`get_layers_json`] does.
+pub fn set_layers_json(world: &mut World, args: &Value) -> Result<Value, String> {
+    if crate::physics_of(world).is_none() {
+        return Err("luna.physics is not running".into());
+    }
+    let layers = layers_arg(args, &table(world))?;
+    set_layers(world, layers)?;
+    Ok(layers_json(&layers))
+}
+
+component! {
+    /// A collision group filter table: bodies whose `RigidBody::group_filter` is `handle` and
+    /// whose `group_id`s are equal collide unless their `sub_group_id`s are a pair in the
+    /// entity's blob [`GROUP_FILTER_PAIRS_BLOB`]; different group ids always collide.
+    /// `sub_groups` (1 to 4096) counts the sub groups. Any entity may hold one; `add_group_filter`
+    /// makes them children of the `luna.physics` singleton. A change applies at the next sync-in,
+    /// to bodies made from then on and to live bodies naming the handle. Of two tables with one
+    /// handle the one on the lower entity is used; pairs naming a sub group that does not exist
+    /// or the same one twice are left out (both logged).
+    pub struct PhysicsGroupFilter {
+        pub handle: u32,
+        pub sub_groups: u32,
+    }
+}
+
+/// The sub group pairs of a [`PhysicsGroupFilter`] table that do not collide: little-endian
+/// `u32` pairs.
+pub const GROUP_FILTER_PAIRS_BLOB: &str = "luna-physics-module::group_filter_pairs";
+
+/// A group filter table as the module uses it.
+pub(crate) struct GroupTable {
+    sub_groups: u32,
+    pairs: Vec<[u32; 2]>,
+    pub(crate) filter: Arc<dyn GroupFilter>,
+}
+
+type Tables = BTreeMap<u32, (u32, Vec<[u32; 2]>)>;
+
+/// The tables in the World by handle, as (sub groups, disabled pairs).
+fn read_tables(world: &mut World) -> Tables {
+    let blob = world.register_blob(GROUP_FILTER_PAIRS_BLOB);
+    let mut found: Vec<(Entity, PhysicsGroupFilter)> = Vec::new();
+    world
+        .query::<(Entity, &PhysicsGroupFilter)>()
+        .for_each(world, |(e, f)| found.push((e, *f)));
+    found.sort_by_key(|(e, _)| e.to_bits());
+    let mut tables = Tables::new();
+    for (e, f) in found {
+        if f.handle == NO_GROUP_FILTER || tables.contains_key(&f.handle) {
+            log::warn!(
+                "luna.physics: group filter {e:?} is not used: handle {} is taken",
+                f.handle
+            );
+            continue;
+        }
+        let n = f.sub_groups.clamp(1, 4096);
+        let words: Vec<u32> = (world.blob(e, blob).unwrap_or_default())
+            .chunks_exact(4)
+            .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+            .collect();
+        let mut pairs = Vec::new();
+        for p in words.chunks_exact(2) {
+            let (a, b) = (p[0], p[1]);
+            if a < n && b < n && a != b {
+                pairs.push([a, b]);
+            } else {
+                log::warn!("luna.physics: group filter {e:?} leaves out the pair [{a}, {b}]");
+            }
+        }
+        tables.insert(f.handle, (n, pairs));
+    }
+    tables
+}
+
+/// Reads the [`PhysicsGroupFilter`] tables when their change logs have entries since the last
+/// look (and on the first look), and gives live bodies naming a changed table its new filter.
+pub(crate) fn sync_group_filters(world: &mut World) {
+    let Some(mut cursors) = crate::physics_of_mut(world).map(|mut p| p.filter_cursors.take())
+    else {
+        return;
+    };
+    let look = match &mut cursors {
+        Some([tables, pairs]) => {
+            let a = (world.read_changes(tables)).is_none_or(|log| !log.is_empty());
+            let b = (world.read_changes(pairs)).is_none_or(|log| !log.is_empty());
+            a || b
+        }
+        None => {
+            let id = world.register::<PhysicsGroupFilter>();
+            let blob = world.register_blob(GROUP_FILTER_PAIRS_BLOB);
+            cursors = Some([world.track_changes(id), world.track_blob_changes(blob)]);
+            true
+        }
+    };
+    crate::physics_of_mut(world).unwrap().filter_cursors = cursors;
+    if !look {
+        return;
+    }
+    let tables = read_tables(world);
+    let mut physics = crate::physics_of_mut(world).unwrap();
+    let mut old = std::mem::take(&mut physics.filters);
+    let mut changed = Vec::new();
+    for (handle, (sub_groups, pairs)) in tables {
+        let table = match old.remove(&handle) {
+            Some(t) if t.sub_groups == sub_groups && t.pairs == pairs => t,
+            _ => {
+                changed.push(handle);
+                let mut f = GroupFilterTable::new(sub_groups);
+                for &[a, b] in &pairs {
+                    f.disable_collision(a, b);
+                }
+                GroupTable {
+                    sub_groups,
+                    pairs,
+                    filter: Arc::new(f),
+                }
+            }
+        };
+        physics.filters.insert(handle, table);
+    }
+    let live: Vec<_> = physics.owners.values().copied().collect();
+    for id in live {
+        let rb = physics.applied.get(id.index() as usize).copied().flatten();
+        let Some(rb) = rb.filter(|rb| changed.contains(&rb.group_filter)) else {
+            continue;
+        };
+        let filter = physics.filters[&rb.group_filter].filter.clone();
+        if let Some(body) = physics.world.body_mut(id) {
+            body.set_collision_group(CollisionGroup {
+                group_filter: Some(filter),
+                group_id: rb.group_id,
+                sub_group_id: rb.sub_group_id,
+            });
+        }
+    }
+}
+
+/// Adds a collision group filter table as a child of the `luna.physics` singleton:
+/// `sub_groups` sub groups that all collide except the `disabled` pairs. Returns its handle for
+/// `RigidBody::group_filter`, one above every handle in use (0 for the first).
 pub fn add_group_filter(
     world: &mut World,
     sub_groups: u32,
@@ -190,117 +341,29 @@ pub fn add_group_filter(
     if !(1..=4096).contains(&sub_groups) {
         return Err("`sub_groups` must be 1..=4096".into());
     }
-    let mut t = GroupFilterTable::new(sub_groups);
-    for &[a, b] in disabled {
-        if a >= sub_groups || b >= sub_groups || a == b {
-            return Err(format!(
-                "disabled pair [{a}, {b}] must name two different sub groups below {sub_groups}"
-            ));
-        }
-        t.disable_collision(a, b);
+    if let Some([a, b]) =
+        (disabled.iter().copied()).find(|&[a, b]| a >= sub_groups || b >= sub_groups || a == b)
+    {
+        return Err(format!(
+            "disabled pair [{a}, {b}] must name two different sub groups below {sub_groups}"
+        ));
     }
-    let mut filters = crate::group_filters_of_mut(world).ok_or("luna.physics is not running")?;
-    Ok(filters.add(Arc::new(t)))
-}
-
-pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    ctx.capability(
-        CapabilityDesc {
-            idempotent: true,
-            examples: vec![Example::new(json!({}), "which layers collide")],
-            output_schema: Some(json!({"type": "object", "properties": {"layers": {"type": "array"}, "collide": {"type": "array"}}})),
-            ..desc(
-                "physics.layer.get",
-                Effects::ReadOnly,
-                "Get collision layers",
-                "The object layers (broadphase layer, static only) and the pairs of layers that collide.",
-                "Bodies name their layer in `RigidBody::layer` (physics.body.create `layer`). \
-                 The same table is the `PhysicsLayerTable` component of the `luna.physics` \
-                 singleton (ecs.singleton.get), which ecs.set may write.",
-                &["layer", "collision", "filter", "broadphase"],
-            )
-        }
-        .replaced_by_eval("luna.world.get(luna.world.singleton(\"luna.physics\"), PhysicsLayerTable)"),
-        |app, _| {
-            crate::caps::physics(app)?;
-            Ok(layers_json(&table(&mut app.world)))
-        },
-    )?;
-    ctx.capability(
-        CapabilityDesc {
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "layers": {"type": "array", "description": "The new object layers, [{broad_phase, static_only}]; layer i is entry i."},
-                    "collide": {"type": "array", "description": "Every [layer, layer] pair that collides (replaces the table)."},
-                    "enable": {"type": "array", "description": "[layer, layer]: make one pair collide."},
-                    "disable": {"type": "array", "description": "[layer, layer]: make one pair stop colliding."},
-                },
-            }),
-            examples: vec![
-                Example::new(json!({"layers": [{"broad_phase": 0, "static_only": true}, {"broad_phase": 1}, {"broad_phase": 1}], "enable": [2, 0]}), "add a moving layer 2 that only hits the static layer"),
-                Example::new(json!({"disable": [1, 1]}), "moving bodies stop hitting each other"),
-            ],
-            ..desc(
-                "physics.layer.set",
-                Effects::Mutating,
-                "Set collision layers",
-                "Change the object layers and which layer pairs collide; the world is rebuilt with every body kept.",
-                "Absent fields keep their current value. Fails, changing nothing, when a body \
-                 is in a layer that would no longer exist or allow its motion type. \
-                 Bodies keep their ids and state and are woken.",
-                &["layer", "collision", "filter", "ignore", "pair"],
-            )
-        }
-        .replaced_by_eval("luna.world.set(luna.world.singleton(\"luna.physics\"), PhysicsLayerTable, { count, collides })"),
-        |app, args| {
-            crate::caps::physics(app)?;
-            let layers = layers_arg(&args, &table(&mut app.world)).map_err(invalid)?;
-            set_layers(&mut app.world, layers).map_err(invalid)?;
-            Ok(layers_json(&layers))
-        },
-    )?;
-    ctx.capability(
-        CapabilityDesc {
-            input_schema: json!({
-                "type": "object",
-                "required": ["sub_groups"],
-                "properties": {
-                    "sub_groups": {"type": "integer", "minimum": 1, "maximum": 4096},
-                    "disabled": {"type": "array", "description": "[sub group, sub group] pairs that do not collide within one group."},
-                },
-            }),
-            output_schema: Some(json!({"type": "object", "properties": {"group_filter": {"type": "integer"}}})),
-            examples: vec![Example::new(json!({"sub_groups": 3, "disabled": [[0, 1], [1, 2]]}), "a chain whose neighbouring links ignore each other")],
-            ..desc(
-                "physics.group_filter.create",
-                Effects::Mutating,
-                "Create group filter",
-                "Register a collision group filter table and return its handle for physics.body.create `group_filter`.",
-                "Bodies with this filter and the same `group_id` collide unless their \
-                 `sub_group_id`s are a disabled pair; different group ids always collide.",
-                &["collision group", "filter", "ignore", "sub group"],
-            )
-        },
-        |app, args| {
-            let n = crate::caps::integer(&args, "sub_groups", 0)?;
-            let disabled: Option<Vec<[u32; 2]>> = match args.get("disabled") {
-                None => Some(Vec::new()),
-                Some(v) => v.as_array().and_then(|a| {
-                    a.iter()
-                        .map(|p| {
-                            let p = p.as_array().filter(|p| p.len() == 2)?;
-                            let n = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
-                            Some([n(&p[0])?, n(&p[1])?])
-                        })
-                        .collect()
-                }),
-            };
-            let disabled = disabled.ok_or_else(|| invalid("`disabled` must list [a, b] pairs".into()))?;
-            let h = add_group_filter(&mut app.world, n, &disabled).map_err(|e| {
-                if e.contains("running") { CapError::Failed(e) } else { invalid(e) }
-            })?;
-            Ok(json!({"group_filter": h}))
-        },
-    )
+    if crate::physics_of(world).is_none() {
+        return Err("luna.physics is not running".into());
+    }
+    let mut top: Option<u32> = None;
+    world
+        .query::<&PhysicsGroupFilter>()
+        .for_each(world, |f| top = top.max(Some(f.handle)));
+    let handle = top.map_or(0, |h| h.saturating_add(1));
+    let e = world.spawn((PhysicsGroupFilter { handle, sub_groups },));
+    let single = world.singleton(PHYSICS);
+    world
+        .attach(e, single, None)
+        .expect("a new entity attaches under a live one");
+    let blob = world.register_blob(GROUP_FILTER_PAIRS_BLOB);
+    let bytes = disabled.iter().flatten().flat_map(|v| v.to_le_bytes());
+    world.set_blob(e, blob, bytes.collect::<Vec<u8>>());
+    sync_group_filters(world);
+    Ok(handle)
 }

@@ -186,7 +186,9 @@ fn supporting_volume(shape: &ShapeRef) -> Plane {
     Plane::new(Vec3A::Y, -(b.min.y + h / 3.0))
 }
 
-/// Spawns a character from JSON (see `physics.character.create`) and makes it at once.
+/// Spawns a character from JSON (`kind` virtual or rigid, `shape`, `position`, `rotation`,
+/// `layer`, `max_slope_angle`, `mass`, `max_strength`, `friction`, `inner_body`,
+/// `stick_to_floor`, `step_up`) and makes it at once.
 pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, String> {
     let Some(physics) = crate::physics_of(world) else {
         return Err("luna.physics is not running".into());
@@ -714,7 +716,7 @@ pub fn move_character(
     Ok(())
 }
 
-/// What `physics.character.get` reports.
+/// A character as JSON: its `CharacterState`.
 pub fn character_info(world: &World, entity: Entity) -> Result<Value, String> {
     let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
     let c = physics

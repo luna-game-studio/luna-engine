@@ -1406,7 +1406,7 @@ pub fn vehicle_wheels(world: &World, entity: Entity) -> Result<Vec<WheelPose>, S
         .collect())
 }
 
-/// What `physics.vehicle.get` reports.
+/// A vehicle as JSON: its `VehicleState` and each wheel's `WheelState`.
 pub fn vehicle_info(world: &World, entity: Entity) -> Result<Value, String> {
     let physics = object(world, entity)?;
     let o = &physics.objects.vehicles[&entity];

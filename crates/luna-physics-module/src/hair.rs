@@ -257,7 +257,8 @@ fn spec_from(args: &Value) -> Result<PhysicsHair, String> {
     Ok(spec)
 }
 
-/// `physics_hair.create`: a groom on `entity`, or on a new sphere head at `position`.
+/// A groom from JSON (`strands`, `segments`, `length`, `radius`) on `entity`, or on a new
+/// sphere head at `position`.
 pub fn create_hair(world: &mut World, args: &Value) -> Result<Entity, String> {
     let mut rest = args.clone();
     let obj = rest.as_object_mut().ok_or("arguments must be an object")?;
@@ -676,8 +677,8 @@ fn passes(world: &mut World) {
             .map(|k| spawn_shader(world, &k.source()))
             .collect();
     }
-    let debug = crate::debug_draw_of(world)
-        .map(|d| d.settings)
+    let debug = (world.find_singleton(crate::PHYSICS))
+        .and_then(|p| world.get::<crate::PhysicsDebugSettings>(p).copied())
         .filter(|s| s.enabled && s.hair);
     let blobs = [DATA_BLOB, BINDINGS_BLOB, READBACK_BLOB].map(|b| world.register_blob(b));
     let simulate = Slot::Simulate.symbol(world);
