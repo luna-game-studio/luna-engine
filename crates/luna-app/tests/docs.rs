@@ -126,6 +126,26 @@ fn search_filters_by_module_kind_and_since() {
 }
 
 #[test]
+fn an_empty_query_lists_every_entry_that_passes_the_filters_in_id_order() {
+    let mut app = spinning();
+    assert_eq!(
+        search(&mut app, json!({ "query": "", "module": "game.spin" })),
+        ["game.spin.speed_up", "spin.get"]
+    );
+    assert_eq!(
+        search(
+            &mut app,
+            json!({ "query": " ", "kind": "operation", "module": "game.spin" })
+        ),
+        ["game.spin.speed_up"]
+    );
+    let all = app.invoke("docs.search", json!({ "query": "" })).unwrap();
+    let hits = all["hits"].as_array().unwrap().len();
+    assert!(hits > 50, "a listing is not cut at a limit: {hits} hits");
+    assert_eq!(all["total"], hits);
+}
+
+#[test]
 fn the_core_s_entries_load_with_the_app() {
     let mut app = App::new();
     let got = get(&mut app, "ecs.spawn").unwrap();
