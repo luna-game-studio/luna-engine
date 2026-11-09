@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use oxc_allocator::Allocator;
+use oxc_ast::ast::{AssignmentExpression, AssignmentOperator, BinaryExpression, BinaryOperator};
+use oxc_ast_visit::{Visit, walk};
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_diagnostics::OxcDiagnostic;
 use oxc_parser::Parser;
@@ -21,6 +23,29 @@ pub struct Transformed {
     pub imports: Vec<String>,
     /// Positions in `code` back to the source; `None` for JavaScript that runs as written.
     pub(crate) map: Option<SourceMap<'static>>,
+    /// Line and column of the first `**` or `**=` in the source, which a `platform` module may
+    /// not use: engines round it differently and it is no `Math` function to replace.
+    pub(crate) power: Option<(usize, usize)>,
+}
+
+/// Finds the first `**` or `**=`.
+#[derive(Default)]
+struct Power(Option<u32>);
+
+impl<'a> Visit<'a> for Power {
+    fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
+        if it.operator == BinaryOperator::Exponential {
+            self.0.get_or_insert(it.span.start);
+        }
+        walk::walk_binary_expression(self, it);
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        if it.operator == AssignmentOperator::Exponential {
+            self.0.get_or_insert(it.span.start);
+        }
+        walk::walk_assignment_expression(self, it);
+    }
 }
 
 /// Line and column (both from 1) of byte `offset` in `text`.
@@ -72,10 +97,14 @@ pub fn transform(path: &str, text: &str) -> Result<Transformed, String> {
         .collect();
     imports.sort();
     let imports = imports.into_iter().map(|(_, n)| n).collect();
+    let mut power = Power::default();
+    power.visit_program(&parsed.program);
+    let power = power.0.map(|at| line_col(text, at));
     let as_written = |imports| Transformed {
         code: text.to_string(),
         imports,
         map: None,
+        power,
     };
     let mut program = parsed.program;
     let semantic = SemanticBuilder::new()
@@ -109,6 +138,7 @@ pub fn transform(path: &str, text: &str) -> Result<Transformed, String> {
         code: out.code,
         imports,
         map: out.map.map(SourceMap::into_owned),
+        power,
     })
 }
 

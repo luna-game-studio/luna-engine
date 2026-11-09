@@ -92,17 +92,18 @@ fn refused(path: &str, name: &str, why: &str) -> String {
 impl Program {
     /// Reads and transforms `entry` and every file it reaches. An import is `luna`, a relative
     /// path inside the module's directory, or a module name, whose contract module `contract`
-    /// generates or refuses.
+    /// generates or refuses. In a `platform` module a file with `**` is an error.
     pub(crate) fn build(
         source: &Source,
         entry: &str,
+        platform: bool,
         mut contract: impl FnMut(&str) -> Result<String, String>,
     ) -> Result<Program, String> {
         let mut program = Program {
             code: HashMap::new(),
             links: HashMap::new(),
             maps: Vec::new(),
-            platform: false,
+            platform,
         };
         let mut queue = vec![entry.to_string()];
         while let Some(path) = queue.pop() {
@@ -110,6 +111,13 @@ impl Program {
                 continue;
             }
             let t = transform(&path, &source.read(&path)?)?;
+            if let (true, Some((line, col))) = (platform, t.power) {
+                return Err(format!(
+                    "a `platform` module computes powers with `Math.pow`, which is luna.math's \
+                     there; `**` is the engine's, which rounds differently between engines\n    \
+                     at {path}:{line}:{col}"
+                ));
+            }
             for name in t.imports {
                 let target = if name == "luna" {
                     name.clone()

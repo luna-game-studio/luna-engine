@@ -266,8 +266,7 @@ pub(crate) fn test(
     named.sort();
     named.dedup();
     let boundary = app.boundary(&grants);
-    let mut program = Program::build(source, file, |name| contract(app, name))?;
-    program.platform = platform;
+    let program = Program::build(source, file, platform, |name| contract(app, name))?;
     let program = Arc::new(program);
     let host = Host::new(ID, program, Backend::QuickJs, None, named.clone())?;
     let eval = Eval {
@@ -331,7 +330,7 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let entry = format!("eval.{lang}");
     let files = BTreeMap::from([(entry.clone(), wrap(&entry, code))]);
     let source = Source::Files(Arc::new(files));
-    let program = Program::build(&source, &entry, |name| contract(app, name)).map_err(invalid)?;
+    let program = Program::build(&source, &entry, false, |name| contract(app, name)).map_err(invalid)?;
     // The sandbox, whatever backend trusted modules run on.
     let host = Host::new(
         ID,
