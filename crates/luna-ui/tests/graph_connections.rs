@@ -2,7 +2,7 @@
 //! minimap and arrange (Godot's GraphEdit, GraphNode and GraphFrame): event order and state.
 
 use luna_ecs::Entity;
-use luna_platform::MouseButton;
+use luna_platform::{InputEvent, Modifiers, MouseButton};
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
@@ -321,5 +321,209 @@ fn a_connection_line_is_a_tessellated_curve_or_a_straight_line() {
     assert_eq!(
         graph_connection_line(0.0, [0.0, 0.0], [100.0, 100.0]),
         vec![[0.0, 0.0], [100.0, 100.0]]
+    );
+}
+
+fn selected(ui: &UiTestApp, e: Entity) -> bool {
+    ui.get::<UiGraphElement>(e).selected
+}
+
+fn hold(ui: &mut UiTestApp, ctrl: bool, shift: bool) {
+    let m = Modifiers {
+        ctrl,
+        shift,
+        ..Modifiers::default()
+    };
+    ui.input(vec![InputEvent::Modifiers(m)]);
+}
+
+#[test]
+fn a_box_dragged_on_the_empty_canvas_selects_the_elements_it_meets() {
+    let mut ui = UiTestApp::new();
+    let (g, a, b) = pair(&mut ui, 0);
+    set_graph_element_selected(ui.world(), b, true).unwrap();
+    ui.step();
+    ui.events();
+    // From below the nodes up into a only: b is deselected at the press.
+    ui.mouse_button([20.0, 400.0], MouseButton::Left, true);
+    assert!(!selected(&ui, b));
+    ui.mouse_motion([60.0, 120.0]);
+    assert!(selected(&ui, a) && !selected(&ui, b));
+    let st = ui.get::<UiGraphGesture>(g);
+    assert!(st.box_selecting);
+    assert_eq!((st.box_from, st.box_to), ([20.0, 400.0], [60.0, 120.0]));
+    // Moving back out deselects it again.
+    ui.mouse_motion([60.0, 380.0]);
+    assert!(!selected(&ui, a));
+    ui.mouse_motion([350.0, 120.0]);
+    assert!(selected(&ui, a) && selected(&ui, b));
+    ui.mouse_button([350.0, 120.0], MouseButton::Left, false);
+    assert!(!ui.get::<UiGraphGesture>(g).box_selecting);
+    assert!(selected(&ui, a) && selected(&ui, b), "the selection stays");
+}
+
+#[test]
+fn ctrl_adds_to_the_selection_shift_removes_from_it_and_the_right_button_cancels() {
+    let mut ui = UiTestApp::new();
+    let (_, a, b) = pair(&mut ui, 0);
+    set_graph_element_selected(ui.world(), b, true).unwrap();
+    hold(&mut ui, true, false);
+    ui.mouse_button([20.0, 400.0], MouseButton::Left, true);
+    ui.mouse_motion([60.0, 120.0]);
+    assert!(selected(&ui, a) && selected(&ui, b));
+    ui.mouse_button([60.0, 120.0], MouseButton::Left, false);
+
+    hold(&mut ui, false, true);
+    ui.mouse_button([350.0, 400.0], MouseButton::Left, true);
+    ui.mouse_motion([350.0, 120.0]);
+    assert!(selected(&ui, a) && !selected(&ui, b));
+    // The right button puts the selection back as it was when the box began.
+    ui.mouse_button([350.0, 120.0], MouseButton::Right, true);
+    assert!(selected(&ui, a) && selected(&ui, b));
+    hold(&mut ui, false, false);
+}
+
+#[test]
+fn the_right_button_on_the_canvas_requests_a_popup_at_the_pointer() {
+    let mut ui = UiTestApp::new();
+    let (g, _, _) = pair(&mut ui, 0);
+    ui.mouse_button([500.0, 450.0], MouseButton::Right, true);
+    let evs = seen(&mut ui, &["popup_request"]);
+    assert_eq!(evs.len(), 1);
+    assert_eq!((evs[0].1, evs[0].5[..2].to_vec()), (g, vec![500.0, 450.0]));
+}
+
+/// The entity bits in an event's payload.
+fn listed(payload: &[u8]) -> Vec<u64> {
+    payload
+        .chunks(8)
+        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+        .collect()
+}
+
+#[test]
+fn keys_on_the_graph_edit_or_a_focused_node_emit_the_clipboard_and_delete_requests() {
+    let mut ui = UiTestApp::new();
+    let (g, a, b) = pair(&mut ui, 0);
+    set_graph_element_selected(ui.world(), b, true).unwrap();
+    set_graph_element_selected(ui.world(), a, true).unwrap();
+    grab_focus(ui.world(), g).unwrap();
+    ui.step();
+    ui.events();
+    for action in [
+        "ui_graph_duplicate",
+        "ui_copy",
+        "ui_cut",
+        "ui_paste",
+        "ui_graph_delete",
+    ] {
+        ui.action(action);
+    }
+    let evs = ui.events();
+    let reqs: Vec<(String, Box<[u8]>)> = evs
+        .into_iter()
+        .map(|(ev, p)| (ui.kind_name(ev.kind), p))
+        .filter(|(k, _)| k.ends_with("_nodes_request"))
+        .collect();
+    let kinds: Vec<&str> = reqs.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "duplicate_nodes_request",
+            "copy_nodes_request",
+            "cut_nodes_request",
+            "paste_nodes_request",
+            "delete_nodes_request"
+        ]
+    );
+    assert_eq!(
+        listed(&reqs[4].1),
+        vec![a.to_bits(), b.to_bits()],
+        "child order"
+    );
+
+    // A focused node passes the keys on to its graph edit.
+    ui.get_mut::<UiFocus>(a).mode = FOCUS_ALL;
+    grab_focus(ui.world(), a).unwrap();
+    ui.step();
+    ui.events();
+    ui.action("ui_graph_delete");
+    assert_eq!(seen(&mut ui, &["delete_nodes_request"]).len(), 1);
+}
+
+/// `n` takes the focus and walks its slots with the keyboard.
+fn slot_keys(ui: &mut UiTestApp, n: Entity) {
+    ui.get_mut::<UiFocus>(n).mode = FOCUS_ALL;
+    ui.get_mut::<UiGraphNode>(n).slots_focus_mode = FOCUS_ALL;
+    grab_focus(ui.world(), n).unwrap();
+    ui.step();
+}
+
+#[test]
+fn the_keyboard_walks_a_nodes_slots_and_connects_their_ports() {
+    let mut ui = UiTestApp::new();
+    let (g, a, b) = pair(&mut ui, 0);
+    slot_keys(&mut ui, a);
+    ui.action("ui_down");
+    assert_eq!(ui.get::<UiGraphNode>(a).selected_slot, 0);
+    // Past the last slot the selection ends and focus navigation goes on.
+    ui.action("ui_down");
+    assert_eq!(ui.get::<UiGraphNode>(a).selected_slot, -1);
+    slot_keys(&mut ui, a);
+    ui.action("ui_down");
+    ui.events();
+    ui.action("ui_right");
+    let st = ui.get::<UiGraphGesture>(g);
+    assert!(st.connecting && st.keyboard_connecting);
+    assert_eq!(
+        names(&seen(&mut ui, &DRAG)),
+        vec!["connection_drag_started"]
+    );
+    // Ending on b's input requests the connection.
+    slot_keys(&mut ui, b);
+    ui.action("ui_down");
+    ui.action("ui_left");
+    let evs = seen(&mut ui, &DRAG);
+    assert_eq!(
+        names(&evs),
+        vec!["connection_request", "connection_drag_ended"]
+    );
+    assert_eq!((evs[0].2, evs[0].3), (Some(a), Some(b)));
+    assert!(!ui.get::<UiGraphGesture>(g).keyboard_connecting);
+
+    // Cancel ends a keyboard connection; delete ends it nowhere, then requests the deletion.
+    ui.action("ui_right");
+    ui.action("ui_cancel");
+    assert_eq!(
+        names(&seen(&mut ui, &DRAG)),
+        vec!["connection_drag_started", "connection_drag_ended"]
+    );
+    ui.action("ui_right");
+    ui.action("ui_graph_delete");
+    let evs = seen(&mut ui, &[&DRAG[..], &["delete_nodes_request"]].concat());
+    assert_eq!(
+        names(&evs),
+        vec![
+            "connection_drag_started",
+            "connection_to_empty",
+            "connection_drag_ended",
+            "delete_nodes_request"
+        ]
+    );
+}
+
+#[test]
+fn following_a_slots_connection_focuses_the_node_at_its_other_end() {
+    let mut ui = UiTestApp::new();
+    let (g, a, b) = pair(&mut ui, 0);
+    connect_graph_nodes(ui.world(), g, a, 0, b, 0, false).unwrap();
+    slot_keys(&mut ui, b);
+    ui.action("ui_down");
+    ui.action("ui_graph_follow_left");
+    assert!(ui.state(a) & STATE_FOCUSED != 0);
+    assert_eq!(
+        ui.get::<UiGraphNode>(b).selected_slot,
+        -1,
+        "lost with the focus"
     );
 }
