@@ -11,7 +11,7 @@ use luna_app::{
 use luna_ecs::{ComponentId, QueryState, SystemDesc, SystemId, World};
 use serde_json::{Value, json};
 
-use crate::ecs::{ChunkFn, declared_writes, run_chunks};
+use crate::ecs::{ChunkFn, run_chunks};
 use crate::*;
 
 /// A pointer handed back to C callbacks untouched.
@@ -145,7 +145,7 @@ fn register(
             let (cb, user, faulted) = (s.cb, s.user, faulted.clone());
             let parallel = s.desc.parallel;
             // An exclusive system may write what C may write; a declared one what it declares.
-            let declared = (!s.desc.exclusive).then(|| declared_writes(&s.desc));
+            let declared = (!s.desc.exclusive).then(|| s.desc.clone());
             s.live = Some(ctx.system(s.desc.clone(), move |w, q: &mut QueryState| {
                 // A failed system's module is unloaded after the frame; its systems stop now.
                 if faulted.load(Ordering::Acquire) {
@@ -153,7 +153,7 @@ fn register(
                 }
                 // Below the row threshold of `for_each_auto` the pool costs more than it saves.
                 let parallel = parallel && q.wants_threads(w);
-                if run_chunks(w, q, cb, user, parallel, declared.as_deref()) != LUNA_OK {
+                if run_chunks(w, q, cb, user, parallel, declared.as_ref()) != LUNA_OK {
                     faulted.store(true, Ordering::Release);
                 }
             })?);

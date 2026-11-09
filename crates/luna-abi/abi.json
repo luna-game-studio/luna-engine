@@ -4475,6 +4475,103 @@
       "result": "LunaStatus"
     },
     {
+      "name": "luna_commands_get",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "commands",
+          "type": "LunaCommands*"
+        },
+        {
+          "name": "entity",
+          "type": "uint64_t"
+        },
+        {
+          "name": "component",
+          "type": "uint32_t"
+        },
+        {
+          "name": "out_ptr",
+          "type": "const uint8_t**"
+        },
+        {
+          "name": "out_len",
+          "type": "size_t*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_commands_read_events",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "commands",
+          "type": "LunaCommands*"
+        },
+        {
+          "name": "channel",
+          "type": "uint32_t"
+        },
+        {
+          "name": "cursor",
+          "type": "uint64_t*"
+        },
+        {
+          "name": "out",
+          "type": "LunaBuf*"
+        },
+        {
+          "name": "out_count",
+          "type": "size_t*"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
+      "name": "luna_commands_send_event",
+      "surfaces": [
+        "capi"
+      ],
+      "since": 5,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "commands",
+          "type": "LunaCommands*"
+        },
+        {
+          "name": "channel",
+          "type": "uint32_t"
+        },
+        {
+          "name": "record",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "record_len",
+          "type": "size_t"
+        },
+        {
+          "name": "payload",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "payload_len",
+          "type": "size_t"
+        }
+      ],
+      "result": "LunaStatus"
+    },
+    {
       "name": "luna_docs_get",
       "surfaces": [
         "capi"

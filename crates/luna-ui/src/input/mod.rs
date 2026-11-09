@@ -21,7 +21,10 @@ mod hit;
 mod hover;
 mod keys;
 mod nav;
+mod panel;
 mod shortcut;
+mod tooltip;
+mod windows;
 
 use std::collections::HashMap;
 
@@ -44,17 +47,20 @@ pub use focus::{
 };
 pub use handled::{UiHandledInput, handled_channel, set_input_as_handled};
 pub(crate) use hit::local as local_point;
-pub(crate) use hit::shown_in;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
+pub(crate) use hit::{has_point, shown_in};
 pub use keys::CONSUMES;
+pub(crate) use keys::key_cause;
 pub use nav::{
     SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, find_focus_neighbor, find_next_valid_focus,
     find_prev_valid_focus,
 };
+pub use panel::UiWorldPanel;
 pub(crate) use shortcut::matches as matches_shortcut;
 pub use shortcut::{SHORTCUT_EVENTS, UiShortcut, UiShortcutDef};
+pub use tooltip::TOOLTIP_BLOB;
 
 use crate::events::{CAUSE_AGENT, CAUSE_POINTER, emit, event};
 use crate::*;
@@ -79,8 +85,10 @@ luna_ecs::component! {
 /// Registers the routing components and the `UnhandledInput` channel.
 pub(crate) fn register(world: &mut World) -> ChannelId {
     world.register::<UiInputLog>();
+    world.register::<UiWorldPanel>();
     world.register::<UiWindowFocus>();
     world.register_blob(CONSUMES);
+    world.register_blob(TOOLTIP_BLOB);
     shortcut::register(world);
     handled_channel(world);
     unhandled_channel(world)
@@ -130,6 +138,8 @@ pub(crate) struct Router {
     keys: keys::Keys,
     /// Reads the game's `UiHandledInput` marks.
     handled: EventCursor,
+    wm: windows::Wm,
+    tooltip: tooltip::Tooltip,
 }
 
 fn cause_of(r: &InputEvent) -> u32 {
@@ -145,7 +155,7 @@ fn signal(world: &mut World, kind: &str, e: Entity, cause: u32) {
     emit(world, ev, &[]);
 }
 
-fn button_bit(world: &World, code: u32) -> u32 {
+pub(crate) fn button_bit(world: &World, code: u32) -> u32 {
     match world.symbol_name(Symbol(code)) {
         Some("Left") => 1,
         Some("Right") => 2,
@@ -157,7 +167,7 @@ fn button_bit(world: &World, code: u32) -> u32 {
 }
 
 /// Whether a touch record starts (`.0`) or ends (`.1`) its finger's touch.
-fn touch_phase(world: &World, r: &InputEvent) -> (bool, bool) {
+pub(crate) fn touch_phase(world: &World, r: &InputEvent) -> (bool, bool) {
     let phase = world.symbol_name(Symbol(r.code));
     let down = phase == Some("Started");
     (down, matches!(phase, Some("Ended" | "Cancelled")))
@@ -197,13 +207,22 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
             log.f = [x as f64, y as f64, 0.0, 0.0];
             emit(world, log, record_bytes(ev.record));
         }
-        if f != MOUSE_IGNORE && widgets::split::pointer(world, n, ev.record, ev.at) {
+        if f != MOUSE_IGNORE
+            && (widgets::split::pointer(world, n, ev.record, ev.at)
+                || widgets::range::pointer(world, n, ev.record, ev.at))
+        {
             return true;
         }
         if f != MOUSE_IGNORE && widgets::joystick::touch(world, n, ev.record, ev.at) {
             return true;
         }
         if f != MOUSE_IGNORE && widgets::panner::pointer(world, n, ev.record, ev.at) {
+            return true;
+        }
+        if f != MOUSE_IGNORE && widgets::button::pointer(world, n, ev.record, ev.at) {
+            return true;
+        }
+        if f != MOUSE_IGNORE && widgets::foldable::pointer(world, n, ev.record, ev.at) {
             return true;
         }
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
@@ -240,6 +259,8 @@ impl Router {
                 let ch = handled_channel(world);
                 world.channel_cursor(ch)
             },
+            wm: windows::Wm::default(),
+            tooltip: tooltip::Tooltip::default(),
         }
     }
 
@@ -272,6 +293,9 @@ impl Router {
         dnd::keys(world, root);
         if dnd::dragging(world) && !self.drag.seen {
             // A drag forced since the last pass takes the pointer from its capture.
+            if let Some(c) = self.capture {
+                widgets::button::end_press(world, c, events::CAUSE_API);
+            }
             self.capture = None;
             self.mask = 0;
         }
@@ -285,6 +309,7 @@ impl Router {
             }
         });
         self.drag.seen = dnd::dragging(world);
+        self.tooltip_tick(world);
     }
 
     /// Drops what the tree no longer holds: hovered, captured and focused nodes that were
@@ -300,9 +325,13 @@ impl Router {
         self.touches
             .retain(|_, e| hit::shown_in(world, *e).is_some());
         self.hover.validate(world, cause);
-        for root in hit::screens(world) {
+        for root in hit::screens(world)
+            .into_iter()
+            .chain(overlay::windows(world))
+        {
             focus::validate(world, root, cause);
         }
+        widgets::button::sync(world);
     }
 
     /// A record the game handled: the hover and the held buttons follow it, nothing else.
@@ -334,9 +363,19 @@ impl Router {
         to_root(world, root, self.pos)
     }
 
+    /// The node receiving pointer input under the pointer: in the focused window or on the
+    /// screen, else on the world panel the pointer's ray meets first.
     fn hit(&self, world: &mut World, root: Entity) -> Option<Entity> {
         let at = self.at(world, root);
-        find_control(world, at)
+        windows::target(world, at).or_else(|| panel::find(world, self.pos))
+    }
+
+    /// The pointer in the units of the root of `e`'s tree.
+    fn point(&self, world: &mut World, mut e: Entity) -> [f32; 2] {
+        while let Some(p) = tree::parent(world, e) {
+            e = p;
+        }
+        panel::point(world, e, self.pos)
     }
 
     /// Routes one record; returns whether a node handled it.
@@ -349,6 +388,9 @@ impl Router {
         r: &InputEvent,
     ) -> bool {
         let cause = cause_of(r);
+        if let Some(handled) = self.windows(world, root, r) {
+            return handled;
+        }
         match r.kind {
             INPUT_POINTER_MOVED => {
                 let from = self.at(world, root);
@@ -375,7 +417,7 @@ impl Router {
                 } else {
                     self.hit(world, root)
                 };
-                self.send(world, commands, root, target, seq, r)
+                self.send(world, commands, target, seq, r)
             }
             INPUT_MAGNIFY | INPUT_PAN => {
                 let at = to_root(world, root, [r.x, r.y]);
@@ -390,14 +432,17 @@ impl Router {
             }
             INPUT_TOUCH => self.touch(world, commands, root, seq, r),
             INPUT_FOCUS_LOST => {
-                self.drop_capture(world, commands, root, seq, r);
+                self.drop_capture(world, commands, seq, r);
                 false
             }
             INPUT_KEY
             | INPUT_TEXT
             | INPUT_IME_START..=INPUT_IME_DELETE_SURROUNDING
             | INPUT_GAMEPAD_BUTTON
-            | INPUT_GAMEPAD_AXIS => self.keys.route(world, root, seq, r),
+            | INPUT_GAMEPAD_AXIS => {
+                let root = overlay::focused_window(world).unwrap_or(root);
+                self.keys.route(world, root, seq, r)
+            }
             _ => false,
         }
     }
@@ -406,29 +451,43 @@ impl Router {
         &self,
         world: &mut World,
         commands: &mut Commands,
-        root: Entity,
         target: Option<Entity>,
         seq: u64,
         r: &InputEvent,
     ) -> bool {
-        let at = self.at(world, root);
+        let Some(target) = target else {
+            return false;
+        };
+        let at = self.point(world, target);
         let ev = Routed {
             seq,
             record: r,
             at,
             internal: false,
         };
-        target.is_some_and(|t| deliver(world, commands, t, &ev))
+        deliver(world, commands, target, &ev)
     }
 
     /// Hovers the node under the pointer and returns it.
     fn update_hover(&mut self, world: &mut World, root: Entity, cause: u32) -> Option<Entity> {
+        let at = self.at(world, root);
+        let window = self
+            .inside
+            .then(|| windows::window_under(world, at))
+            .flatten();
         let over = if self.inside {
-            self.hit(world, root)
+            find_control(world, at).or_else(|| panel::find(world, self.pos))
         } else {
             None
         };
+        let content = window.filter(|w| w.1).map(|w| w.0);
+        if content.is_some() {
+            self.track_window(world, content, cause);
+        }
         self.hover.set(world, over, cause);
+        if content.is_none() {
+            self.track_window(world, None, cause);
+        }
         over
     }
 
@@ -437,6 +496,8 @@ impl Router {
         if self.inside {
             self.inside = false;
             self.hover.drop_from(world, 0, cause);
+            self.track_window(world, None, cause);
+            self.cancel_tooltip(world);
             signal(world, "window_mouse_exited", root, cause);
         }
     }
@@ -459,6 +520,7 @@ impl Router {
                 .motion(world, c, [at[0] - from[0], at[1] - from[1]], cause)
         {
             // The source loses the pointer and never sees the release.
+            widgets::button::end_press(world, c, cause);
             self.capture = None;
             self.mask = 0;
         }
@@ -471,13 +533,17 @@ impl Router {
             signal(world, "window_mouse_entered", root, cause);
         }
         let under = self.update_hover(world, root, cause);
-        let over = self.capture.or(under);
-        let mut shape = over.map_or(ARROW, |o| self.cursor_shape(world, o, at));
+        let over = self.capture.or_else(|| self.hit(world, root));
+        self.tooltip_motion(world, over, at);
+        let mut shape = over.map_or(ARROW, |o| {
+            let at = self.point(world, o);
+            self.cursor_shape(world, o, at)
+        });
         if dnd::dragging(world) {
             shape = dnd::over(world, under, at, cause).unwrap_or(shape);
         }
         self.show_cursor(world, shape);
-        self.send(world, commands, root, over, seq, r)
+        self.send(world, commands, over, seq, r)
     }
 
     /// The cursor of the first node from `over` up that wants one other than the arrow and has
@@ -548,7 +614,7 @@ impl Router {
         if bit == LEFT {
             focus::click(world, target, &self.hover.chain, cause);
         }
-        let handled = self.send(world, commands, root, Some(target), seq, r);
+        let handled = self.send(world, commands, Some(target), seq, r);
         if bit == LEFT && dnd::dragging(world) {
             // A forced drag drops on the pressed node.
             let at = self.at(world, root);
@@ -569,7 +635,7 @@ impl Router {
         if bit == LEFT && dnd::dragging(world) {
             let at = self.at(world, root);
             let on = if self.inside {
-                self.hit(world, root)
+                find_control(world, at)
             } else {
                 None
             };
@@ -584,7 +650,7 @@ impl Router {
         if self.mask == 0 {
             self.capture = None;
         }
-        self.send(world, commands, root, Some(target), seq, r)
+        self.send(world, commands, Some(target), seq, r)
     }
 
     /// Focus left the window: the capture gets a release of each held button and ends.
@@ -592,14 +658,13 @@ impl Router {
         &mut self,
         world: &mut World,
         commands: &mut Commands,
-        root: Entity,
         seq: u64,
         r: &InputEvent,
     ) {
         let (Some(target), mask) = (self.capture.take(), std::mem::take(&mut self.mask)) else {
             return;
         };
-        let at = self.at(world, root);
+        let at = self.point(world, target);
         for (bit, name) in [(1, "Left"), (2, "Right"), (4, "Middle")] {
             if mask & bit != 0 {
                 let release = InputEvent {

@@ -452,6 +452,17 @@ impl Slots {
         })
     }
 
+    /// The texture of `GpuTexture` entity `e` when it is an `RGBA8` or `RGBA16F` render target
+    /// (what UI roots draw into), with the state the frame finds it in.
+    pub fn render_target(&self, e: Entity) -> Option<crate::ui::SlotTexture> {
+        let t = self.textures.get(&e)?;
+        let format = matches!(
+            t.desc.format,
+            TextureFormat::Rgba8Unorm | TextureFormat::Rgba16Float
+        );
+        (format && t.usage & GpuTexture::RENDER_TARGET != 0).then_some((t.handle, t.desc, t.state))
+    }
+
     /// Follows the World's slot entities: creates, uploads and frees GPU data, drops the
     /// programs of changed shaders, and resolves every pass for this frame.
     pub fn prepare(&mut self, device: &mut Device, world: &mut World) -> Result<SlotFrame> {
@@ -1176,9 +1187,28 @@ impl Imports {
 /// A frame image as the graph has it so far, with how to make a fresh one.
 pub(crate) type Targets = [Option<(TextureId, TextureDesc)>; 6];
 
+impl Imports {
+    /// Render-slot texture `t`, imported into `g` once.
+    pub fn texture(
+        &mut self,
+        g: &mut RenderGraph<'static>,
+        (handle, desc, state): crate::ui::SlotTexture,
+    ) -> TextureId {
+        *self
+            .textures
+            .entry(handle)
+            .or_insert_with(|| g.import_texture("gpu_texture", handle, desc, state, REST))
+    }
+}
+
 impl SlotFrame {
     pub fn passes(&self) -> u32 {
         self.passes.len() as u32
+    }
+
+    /// Marks render-slot texture `t` as used by the frame (it rests in shader-read state after).
+    pub fn use_texture(&mut self, t: TextureHandle) {
+        self.textures.push(t);
     }
 
     /// Adds the passes of `slot`. `targets` holds the frame images; a pass that samples the

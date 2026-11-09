@@ -1,7 +1,7 @@
 {
   "api": {
     "name": "luna.ui.api.v1",
-    "minor": 0
+    "minor": 1
   },
   "functions": [
     {
@@ -45,6 +45,73 @@
       },
       "status": ["OK"],
       "doc": "Ends the drag in progress, if any, without a drop: `luna-ui::UiDrag` on the `luna.ui` singleton reads not dragging and not successful, and the source emits `drag_end` with `i0` 0."
+    },
+    {
+      "name": "range_set",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::RangeSet",
+        "size": 24,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "value", "offset": 8, "kind": "f64", "count": 1 },
+          { "name": "silent", "offset": 16, "kind": "bool", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND"],
+      "doc": "Sets the value of the value widget `node` (any UI node with `luna-ui::UiRange`) and of the ranges sharing it, snapped, rounded and clamped as the range says. Unless `silent`, a change emits `value_changed` (`f0` the value) from each of them. `NOT_FOUND` if `node` is not a UI node with a range."
+    },
+    {
+      "name": "button_press",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::ButtonPress",
+        "size": 8,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND", "FAILED"],
+      "doc": "Presses button `node` as an accessibility click does: a toggle button flips (turning on, it unpresses the rest of its group, which emits `pressed` with `item` the button) and emits `toggled`, then the button emits `pressed`; no `button_down` or `button_up`. `NOT_FOUND` if `node` has no `luna-ui::UiPressable`, `FAILED` if it is disabled."
+    },
+    {
+      "name": "button_set_pressed",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::ButtonSetPressed",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "pressed", "offset": 8, "kind": "u32", "count": 1 },
+          { "name": "silent", "offset": 12, "kind": "u32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND"],
+      "doc": "Turns toggle button `node` on (`pressed` 1) or off (0); nothing changes outside toggle mode. Unless `silent` is 1, a change emits `toggled`, and turning on first unpresses the rest of its group, whose `pressed` names the button. `NOT_FOUND` if `node` has no `luna-ui::UiPressable`."
     }
   ]
 }

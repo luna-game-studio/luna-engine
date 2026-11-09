@@ -31,6 +31,9 @@ fn arranger_json(a: &Arranger) -> Value {
         Arranger::Split(s) => {
             json!({"split": reflected(&s.split), "separation": s.sep, "offsets": s.offsets})
         }
+        Arranger::Foldable(f) => {
+            json!({"foldable": {"folded": f.folded, "title": f.title, "panel": f.panel}})
+        }
     }
 }
 

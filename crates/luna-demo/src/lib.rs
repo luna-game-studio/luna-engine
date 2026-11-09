@@ -22,7 +22,9 @@ use luna_physics_module::luna_physics::shape::{ShapeRef, ShapeSubType};
 use luna_physics_module::ragdoll::RagdollPart;
 use luna_physics_module::soft::{SoftBody, soft_body_mesh};
 use luna_physics_module::vehicle::{Vehicle, vehicle_wheels};
-use luna_physics_module::{MotionType, PhysicsModule, RigidBody, ShapeDesc, Velocity, shape_of};
+use luna_physics_module::{
+    MotionType, Physics, PhysicsModule, RigidBody, ShapeDesc, Velocity, entity_body, shape_of,
+};
 use luna_vgeo::VgMesh;
 
 /// A unit cube sphere with 196,608 triangles, cooked by `build.rs`.
@@ -379,19 +381,34 @@ type BareQueries = (
 
 fn draw_bodies(world: &mut World, (bodies, parts, characters): &mut BareQueries) {
     let mut bare: Vec<(Entity, Option<Entity>)> = Vec::new();
+    let mut bare_parts: Vec<Entity> = Vec::new();
     bodies.for_each(world, |(e, rb)| bare.push((e, rb.shape)));
-    parts.for_each(world, |(e, p)| bare.push((e, p.shape)));
+    parts.for_each(world, |(e, _)| bare_parts.push(e));
     characters.for_each(world, |(e, c)| bare.push((e, c.shape)));
     let Some(meshes) = world.resource::<BodyMeshes>() else {
         return;
     };
-    let drawn: Vec<(Entity, MeshInstance, [f32; 3])> = bare
+    // A ragdoll part's shape is in its ragdoll's settings: take it from the body.
+    let part_shape = |e: Entity| {
+        let id = entity_body(world, e).ok()?;
+        Some(world.resource::<Physics>()?.world.body(id)?.shape().clone())
+    };
+    let shapes: Vec<(Entity, ShapeRef)> = bare
         .into_iter()
-        .filter_map(|(e, shape)| {
-            let (mesh, scale) = mesh_for(meshes, &shape_of(world, shape?)?);
+        .filter_map(|(e, shape)| Some((e, shape_of(world, shape?)?)))
+        .chain(
+            bare_parts
+                .into_iter()
+                .filter_map(|e| Some((e, part_shape(e)?))),
+        )
+        .collect();
+    let drawn: Vec<(Entity, MeshInstance, [f32; 3])> = shapes
+        .into_iter()
+        .map(|(e, shape)| {
+            let (mesh, scale) = mesh_for(meshes, &shape);
             let material = meshes.materials[e.index() as usize % meshes.materials.len()];
             let (mesh, material) = (Some(mesh), Some(material));
-            Some((e, MeshInstance { mesh, material }, scale))
+            (e, MeshInstance { mesh, material }, scale)
         })
         .collect();
     for (e, instance, scale) in drawn {

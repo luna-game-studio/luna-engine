@@ -70,7 +70,12 @@ impl Glyphs {
         };
         let (size, rtl) = geometry(world, e);
         self.painted.insert(e, (size, rtl));
-        let Some((style, draws)) = label::draws(world, e, size) else {
+        let drawn = if crate::widgets::button::is_text_button(world, e) {
+            crate::widgets::button::text_draws(world, e, size)
+        } else {
+            label::draws(world, e, size)
+        };
+        let Some((style, draws)) = drawn else {
             return (vec![], bitmaps);
         };
         let os = if style.oversampling > 0.0 {

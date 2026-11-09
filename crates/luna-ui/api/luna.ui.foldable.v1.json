@@ -1,0 +1,98 @@
+{
+  "api": {
+    "name": "luna.ui.foldable.v1",
+    "minor": 0
+  },
+  "functions": [
+    {
+      "name": "set_folded",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::FoldableFold",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "folded", "offset": 8, "kind": "u32", "count": 1 },
+          { "name": "report", "offset": 12, "kind": "u32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::FoldableDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND"],
+      "doc": "Folds foldable container `node` (`folded` 1) or expands it (0) with its group's rules: expanding folds the group's other members (silently) after the group emits `expanded` (`item` the container); folding the group's expanded container does nothing unless the group allows folding all. With `report` 1 the container then emits `folding_changed` (`i0` 1 folded) with the state it is in, even when nothing changed (Godot's `fold` and `expand`); with 0 it emits nothing (Godot's `set_folded`). Cause api. `NOT_FOUND` if `node` is no foldable container."
+    },
+    {
+      "name": "set_group",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::FoldableJoin",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "group", "offset": 8, "kind": "entity", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::FoldableDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND", "INVALID"],
+      "doc": "Moves foldable container `node` into the `luna-ui::UiFoldableGroup` entity `group` (0: out of any group). Joining folded where nothing is expanded and folding all is not allowed expands it; joining expanded where a member is expanded folds it. Emits nothing. `NOT_FOUND` if `node` is no foldable container, `INVALID` if `group` is no foldable group."
+    },
+    {
+      "name": "set_allow_folding_all",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::FoldableAllow",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "group", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "allow", "offset": 8, "kind": "u32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::FoldableDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND"],
+      "doc": "Sets whether every member of foldable group `group` may be folded (`allow` 1). Disallowing it while every member is folded expands the first member (lowest entity index), with the group's `expanded`. `NOT_FOUND` if `group` is no foldable group."
+    },
+    {
+      "name": "title_bar_control",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::FoldableTitleControl",
+        "size": 24,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "control", "offset": 8, "kind": "entity", "count": 1 },
+          { "name": "add", "offset": 16, "kind": "u32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::FoldableDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND", "INVALID"],
+      "doc": "With `add` 1 moves UI node `control` into the title bar of foldable container `node`, after its other title-bar controls (a part `title_bar` of `node`); with 0 takes it out, leaving it without a parent. `NOT_FOUND` if `node` is no foldable container, `INVALID` if `control` cannot be added (not a UI node, or it holds `node`) or removed (not in the title bar)."
+    }
+  ]
+}

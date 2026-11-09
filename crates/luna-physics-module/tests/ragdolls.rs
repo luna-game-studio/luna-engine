@@ -1,7 +1,12 @@
-//! `physics.ragdoll.*`: the human ragdoll falling, posed, driven by kinematics and by motors.
+//! Ragdolls: `physics.ragdoll.*` (the human falling, posed, driven by kinematics and by motors)
+//! and ragdolls spawned from their components.
 
 use luna_app::App;
+use luna_ecs::Entity;
 use luna_physics_module::PhysicsModule;
+use luna_physics_module::ragdoll::{Ragdoll, RagdollInput, RagdollPart, RagdollState};
+use luna_physics_module::{PhysicsBody, Velocity};
+use luna_scene::{GlobalTransform, Transform};
 use serde_json::{Value, json};
 
 fn app() -> App {
@@ -170,7 +175,7 @@ fn motors_drive_the_arms_down_and_teleport_poses_at_once() {
 }
 
 #[test]
-fn a_custom_ragdoll_hangs_together_and_removing_a_part_removes_it() {
+fn a_custom_ragdoll_hangs_together_and_removing_it_frees_its_bodies() {
     let mut app = app();
     let bodies = f(&invoke(&mut app, "physics.stats", json!({}))["bodies"]);
     let r = invoke(
@@ -193,8 +198,7 @@ fn a_custom_ragdoll_hangs_together_and_removing_a_part_removes_it() {
     let (a, b) = (part(&info, "a"), part(&info, "b"));
     let gap = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
     assert!((gap - 0.7).abs() < 0.05, "{gap}");
-    let p = r["parts"][1].as_u64().unwrap();
-    app.world.despawn(luna_ecs::Entity::from_bits(p).unwrap());
+    invoke(&mut app, "physics.ragdoll.remove", json!({"entity": e}));
     run(&mut app, 1);
     assert_eq!(
         f(&invoke(&mut app, "physics.stats", json!({}))["bodies"]),
@@ -218,4 +222,181 @@ fn a_custom_ragdoll_hangs_together_and_removing_a_part_removes_it() {
             .to_string();
         assert!(err.contains(what), "{err}");
     }
+}
+
+fn entity(bits: u64) -> Entity {
+    Entity::from_bits(bits).unwrap()
+}
+
+fn bodies(app: &mut App) -> f64 {
+    f(&invoke(app, "physics.stats", json!({}))["bodies"])
+}
+
+fn status(app: &App, e: Entity) -> Option<u32> {
+    app.world.get::<RagdollState>(e).map(|s| s.status)
+}
+
+/// Spawns a ragdoll from components alone: a root holding `Ragdoll` and a part child holding
+/// `RagdollPart` per joint.
+fn spawn_ragdoll(app: &mut App, ragdoll: Ragdoll, at: Transform, joints: u32) -> Entity {
+    let root = app.world.spawn((at, ragdoll));
+    for joint in 0..joints {
+        let part = app
+            .world
+            .spawn((Transform::IDENTITY, RagdollPart { joint }));
+        app.world.attach(part, root, None).unwrap();
+    }
+    root
+}
+
+#[test]
+fn a_ragdoll_spawned_from_components_shares_settings_and_poses_its_part_entities() {
+    let mut app = app();
+    let made = invoke(
+        &mut app,
+        "physics.ragdoll.create",
+        json!({"position": [0.0, 0.0, -4.0]}),
+    )["entity"]
+        .as_u64()
+        .unwrap();
+    let settings = app.world.get::<Ragdoll>(entity(made)).unwrap().settings;
+    let tipped = Transform {
+        translation: [0.0, 0.5, 0.0],
+        rotation: [0.149_438_13, 0.0, 0.0, 0.988_771_1],
+        scale: [1.0; 3],
+    };
+    let root = spawn_ragdoll(
+        &mut app,
+        Ragdoll {
+            settings,
+            ..Ragdoll::default()
+        },
+        tipped,
+        12,
+    );
+    run(&mut app, 1);
+    assert_eq!(status(&app, root), Some(RagdollState::LIVE));
+    let info = get(&mut app, root.to_bits());
+    let head = part(&info, "Head");
+    assert!(
+        (head[1] - (0.5 + 1.825 * 0.3f64.cos())).abs() < 2.0e-2,
+        "placed at {head:?}"
+    );
+    run(&mut app, 300);
+    let info = get(&mut app, root.to_bits());
+    assert!(f(&info["bounds_min"][1]) > -0.05, "{info}");
+    assert!(f(&info["bounds_max"][1]) < 1.0, "still standing: {info}");
+    // Every part entity is where its body is, through the hierarchy.
+    let parts: Vec<Entity> = app.world.children(root).collect();
+    for (j, p) in info["parts"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(p["entity"], parts[j].to_bits());
+        let g = app.world.get::<GlobalTransform>(parts[j]).unwrap();
+        for k in 0..3 {
+            assert!(
+                (g.translation[k] - f(&p["position"][k]) as f32).abs() < 1.0e-3,
+                "part {j} drawn at {:?}, its body is at {}",
+                g.translation,
+                p["position"]
+            );
+        }
+        let body = invoke(&mut app, "physics.get_body", json!({"entity": p["entity"]}));
+        assert_eq!(
+            app.world.get::<PhysicsBody>(parts[j]).unwrap().id,
+            body["body"].as_u64().unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_resting_ragdoll_is_not_written_and_losing_parts_or_its_component_keeps_entities() {
+    let mut app = app();
+    let r = invoke(&mut app, "physics.ragdoll.create", json!({"motors": false}));
+    let root = entity(r["entity"].as_u64().unwrap());
+    let parts: Vec<Entity> = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| entity(p.as_u64().unwrap()))
+        .collect();
+    let mut frames = 0;
+    while get(&mut app, root.to_bits())["active"] == true {
+        run(&mut app, 10);
+        frames += 10;
+        assert!(frames < 900, "the ragdoll does not fall asleep");
+    }
+    let transform = app.world.component_id::<Transform>().unwrap();
+    let ticks = |app: &App| {
+        parts
+            .iter()
+            .chain([&root])
+            .map(|&p| app.world.changed_tick(p, transform))
+            .collect::<Vec<_>>()
+    };
+    let before = ticks(&app);
+    run(&mut app, 10);
+    assert_eq!(ticks(&app), before, "a sleeping ragdoll was written");
+
+    // A part entity despawned leaves its body in the ragdoll.
+    let all = bodies(&mut app);
+    app.world.despawn(parts[11]);
+    run(&mut app, 1);
+    assert_eq!(bodies(&mut app), all);
+    assert_eq!(
+        get(&mut app, root.to_bits())["parts"][11]["entity"],
+        Value::Null
+    );
+
+    // Without `Ragdoll` the bodies go; the entities and their inputs stay.
+    app.world.insert(
+        root,
+        (RagdollInput {
+            drive: RagdollInput::OFF,
+        },),
+    );
+    app.world.remove::<Ragdoll>(root);
+    run(&mut app, 1);
+    assert_eq!(bodies(&mut app), all - 12.0);
+    assert!(
+        app.invoke("physics.ragdoll.get", json!({"entity": root.to_bits()}))
+            .is_err()
+    );
+    assert_eq!(status(&app, root), None);
+    assert!(app.world.contains(parts[0]));
+    assert!(app.world.get::<PhysicsBody>(parts[0]).is_none());
+    assert!(app.world.get::<Velocity>(parts[0]).is_some());
+    assert!(app.world.get::<RagdollInput>(root).is_some());
+}
+
+#[test]
+fn a_ragdoll_without_valid_settings_or_with_a_joint_twice_is_invalid() {
+    let mut app = app();
+    let all = bodies(&mut app);
+    let root = spawn_ragdoll(&mut app, Ragdoll::default(), Transform::IDENTITY, 12);
+    run(&mut app, 1);
+    assert_eq!(status(&app, root), Some(RagdollState::INVALID));
+    let made = invoke(&mut app, "physics.ragdoll.create", json!({}))["entity"]
+        .as_u64()
+        .unwrap();
+    let settings = app.world.get::<Ragdoll>(entity(made)).unwrap().settings;
+    app.world.get_mut::<Ragdoll>(root).unwrap().settings = settings;
+    let twice = app
+        .world
+        .spawn((Transform::IDENTITY, RagdollPart { joint: 3 }));
+    app.world.attach(twice, root, None).unwrap();
+    run(&mut app, 1);
+    assert_eq!(status(&app, root), Some(RagdollState::INVALID));
+    app.world.despawn(twice);
+    run(&mut app, 1);
+    assert_eq!(status(&app, root), Some(RagdollState::LIVE));
+    assert_eq!(bodies(&mut app), all + 24.0);
+    // Kinematic, then motors: the module reads the input and never writes it.
+    invoke(
+        &mut app,
+        "physics.ragdoll.set_pose",
+        json!({"entity": root.to_bits(), "mode": "kinematic"}),
+    );
+    run(&mut app, 2);
+    let input = *app.world.get::<RagdollInput>(root).unwrap();
+    assert_eq!(input.drive, RagdollInput::KINEMATIC);
+    assert_eq!(get(&mut app, root.to_bits())["drive"], "kinematic");
 }

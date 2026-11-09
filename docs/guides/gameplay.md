@@ -1,158 +1,257 @@
 # Gameplay guide
 
-Written for the paradigm. APIs introduced by a refactor ticket that has not landed are marked with its id (R11-xx).
+How a gameplay programmer writes a feature in luna. Gameplay is modules, like every other part of the engine ([module-authoring.md](module-authoring.md)); this guide shows the gameplay side of the contract with one feature written four ways: a Rust module, a hot module (native or wasm), C, and an agent through MCP. The rules behind it are in [design/paradigm.md](../design/paradigm.md) §8, §9, §12 and §13.
 
-How a gameplay programmer writes a feature in luna. Gameplay is modules, like every other part of the engine ([module-authoring.md](module-authoring.md)); this guide shows the gameplay side of the contract with one feature written four ways: a Rust module, a hot module (wasm), C, and an agent through MCP. The rules behind it are in [design/paradigm.md](../design/paradigm.md) §8, §9, §12 and §13.
+The feature is built and tested: the Rust module is `crates/luna-example-gameplay`, the hot module `crates/luna-example-hot-gameplay`, the C program `crates/luna-capi/tests/c/gameplay.c`, and `crates/luna-example-gameplay/tests/behaviour.rs` runs one behaviour test against all four (§10). Every code block below is an excerpt of those files, and a test fails when it no longer is.
 
 ## 1. The feature
 
-**A damage zone.** A zone is a sensor volume. Every entity tagged `combat.damageable` with a `Health` component that stands inside it loses `damage` health every `period` seconds. Each hit sends a `HitEvent` intent; a presentation system flashes the victim's material. Agents create zones with `combat.zone.create`.
+**A damage zone.** A zone is a sensor volume. Every entity tagged `combat.damageable` with a `Health` component that stands inside it loses `damage` health each time the zone's timer fires. Each hit sends a `HitEvent` intent for presentation to consume. Zones are data: anyone, an agent included, creates one by loading the zone's scene file (§7).
 
-Data contract of module `game.combat`:
+Data contract of module `game.combat` (component names carry the Rust crate's name; the hot module and the C program register the same names, so they are swappable implementations of one contract):
 
 | Item | Kind | Fields |
 |---|---|---|
-| `game-combat::Health` | component (input) | `current: f32`, `max: f32` |
-| `game-combat::DamageZone` | component (input) | `damage: f32`, `period: f32` |
-| `game-combat::Inside` | component (output, on the zone) | `count: u32`, `entities: [entity; 8]` (more spill to blob `game-combat::inside`) |
-| `game-combat::HitEvent` | channel record (intent) | `target: entity`, `source: entity`, `amount: f32` |
+| `luna-example-gameplay::Health` | component (input, rollback) | `current: f32`, `max: f32` |
+| `luna-example-gameplay::DamageZone` | component (input) | `damage: f32` |
+| `luna-example-gameplay::Inside` | component (output, rollback, on the zone) | `count: u32`, `missed: u32`, `entities: [entity; 8]` (entities entering a full zone are counted in `missed`, not tracked) |
+| `luna-example-gameplay::HitEvent` | channel record (intent) | `target: entity`, `source: entity`, `amount: f32`, `health: f32` (left after the hit) |
 
-It reuses: `luna-scene::Transform`, the physics sensor (`RigidBody { sensor: true, events: TRIGGER }`) and its `TriggerEvent` channel (R11-11), a `luna-logic::Timer` on the zone and `luna-logic::Tags`.
+It reuses: `luna-scene::Transform`, a static sensor body (`RigidBody { sensor: true }`) and its `TriggerEvent` channel, a repeating `luna-logic::Timer` on the zone, which sets the period, and `luna-logic::Tags`.
 
 ## 2. Where the code goes
 
 | Stage | What runs | This feature |
 |---|---|---|
-| `Fixed`, before `fixed.gameplay` | timers, state machines, `StepInput` (engine modules) | the zone's `Timer` ticks |
+| `Fixed`, before `fixed.gameplay` | timers, state machines, `StepInput` (engine modules) | the zone's `Timer` ticks and sends `TimerFired` |
 | `Fixed`, at `fixed.gameplay` (no `before` / `after`) | gameplay simulation | `game.combat.apply_damage`: on `TimerFired` for a zone, damage everything in `Inside`, send `HitEvent` |
 | `Fixed`, after `fixed.gameplay` | physics, then transform propagation | physics sends `TriggerEvent`; `game.combat.track` (after label `luna.physics.events`) updates `Inside` |
-| `Update` | presentation, per frame | `game.combat.flash`: consumes `HitEvent`, writes a flash parameter on the victim's material |
+| `Update` | presentation, per frame | a presentation module would consume `HitEvent` here (a flash, a sound), skipping records sent while resimulating; the example has none |
 | `PostUpdate`, `Render` | propagation, UI, rendering | nothing |
 
-`Fixed` is one stage that runs once per fixed step; order inside it comes from labels around the anchor `fixed.gameplay`. A gameplay system without constraints runs at the anchor: after this step's timers and input, before physics (as Unity runs script `FixedUpdate` before its physics step). Gameplay that needs this step's physics results declares `after("luna.physics.events")`. Simulated state (`Health`, `Inside`, timers) changes only in `Fixed`; presentation (`flash`) only in `Update`. Order between modules uses labels (`after("luna.physics.events")`), never another module's system name.
+`Fixed` is one stage that runs once per fixed step; order inside it comes from labels around the anchor `fixed.gameplay`. A gameplay system without constraints runs at the anchor: after this step's timers and input, before physics (as Unity runs script `FixedUpdate` before its physics step). Gameplay that needs this step's physics results declares `after("luna.physics.events")`. Simulated state (`Health`, `Inside`, timers) changes only in `Fixed`; presentation only in `Update`. Order between modules uses labels (`after("luna.physics.events")`), never another module's system name.
 
 ## 3. As a Rust module
 
+The contract is POD components:
+
 ```rust
-pub mod contract {
-    use luna::component;
-    component! { pub struct Health { pub current: f32, pub max: f32 } }
-    component! { pub struct DamageZone { pub damage: f32, pub period: f32 } }
-    component! { pub struct Inside { pub count: u32, pub entities: [Entity; 8] } }
-    component! { pub struct HitEvent { pub target: Entity, pub source: Entity, pub amount: f32 } }
+component! {
+    /// Health of a damageable entity; never below zero.
+    pub struct Health { pub current: f32, pub max: f32 }
+    flags: ROLLBACK
 }
 
+component! {
+    /// Makes a sensor a damage zone: `damage` per firing of the zone's timer.
+    pub struct DamageZone { pub damage: f32 }
+}
+
+component! {
+    /// The damageable entities inside a zone, the first `count` of `entities`; `missed` counts
+    /// those that entered while it was full and are not tracked.
+    #[derive(Default)]
+    pub struct Inside { pub count: u32, pub missed: u32, pub entities: [Option<Entity>; INSIDE_MAX] }
+    flags: OUTPUT | ROLLBACK
+}
+
+component! {
+    /// A zone hit `target` for `amount`, leaving it `health`.
+    pub struct HitEvent { pub target: Entity, pub source: Entity, pub amount: f32, pub health: f32 }
+}
+```
+
+The module declares what each system reads, writes and sends; the debug guard checks it. Membership follows trigger edges and damage follows timer records, so no system scans all entities:
+
+```rust
 impl Module for CombatModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("game.combat", "0.1.0")
-            .requires("luna.physics", "^1").requires("luna.logic", "^1")
-            .contract_components(&["Health", "DamageZone", "Inside"]).contract_channels(&["HitEvent"])
-            .grant_world_write("luna.physics")                     // spawning the zone's sensor body
-            .determinism(Determinism::Threads)
+        ModuleManifest::new("game.combat", env!("CARGO_PKG_VERSION"))
+            .requires("luna.physics", "^0.1")
+            .requires("luna.logic", "^0.1")
+            .contract_components(&[Health::NAME, DamageZone::NAME, Inside::NAME])
+            .contract_channels(&[HitEvent::NAME])
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.register::<Health>()?; ctx.register::<DamageZone>()?; ctx.register_output::<Inside>()?;
-        let hits = ctx.register_channel::<HitEvent>(ChannelBounds { capacity: 4096, payload_bytes: 0 })?;
-        let damageable = ctx.intern("combat.damageable");
+        let w = ctx.world();
+        let health = w.register::<Health>();
+        let zone = w.register::<DamageZone>();
+        let inside = w.register::<Inside>();
+        let tags = w.component_id::<Tags>().expect("luna.logic registers Tags");
+        let hits = w.register_channel(ChannelDesc {
+            record: HitEvent::descriptor(),
+            capacity: 4096,
+            payload_bytes: 0,
+        })?;
+        let damageable = w.intern(DAMAGEABLE);
+        let triggers = channel(w, TriggerEvent::NAME);
+        let fired = channel(w, TimerFired::NAME);
+        let mut trigger_cursor = w.channel_cursor(triggers);
+        let mut fired_cursor = w.channel_cursor(fired);
 
         // Membership follows trigger edges, never a scan of all entities.
-        ctx.system(SystemDesc::new("game.combat.track", Stage::Fixed).after("luna.physics.events"),
-            move |triggers: Events<TriggerEvent>, mut inside: Lookup<Mut<Inside>>, tags: Lookup<&Tags>| {
-                for ev in triggers.read() {
-                    if !tags.get(ev.other).is_some_and(|t| t.has(damageable)) { continue; }
-                    if let Some(mut set) = inside.get_mut(ev.sensor) {
-                        if ev.kind == TriggerKind::Entered { set.insert(ev.other) } else { set.remove(ev.other) }
+        let track = SystemDesc {
+            after: vec!["luna.physics.events".into()],
+            reads: vec![tags],
+            writes: vec![inside],
+            reads_events: vec![triggers],
+            ..SystemDesc::new("game.combat.track", Stage::Fixed)
+        };
+        ctx.system(track, move |w, _: &mut QueryState<()>| {
+            for ev in records::<TriggerEvent>(w, &mut trigger_cursor) {
+                let tagged = w.get::<Tags>(ev.other).is_some_and(|t| t.has(damageable));
+                if let (true, Some(set)) = (tagged, w.get_mut::<Inside>(ev.sensor)) {
+                    if ev.kind == TriggerEvent::ENTERED {
+                        set.insert(ev.other)
+                    } else {
+                        set.remove(ev.other)
                     }
                 }
-            })?;
+            }
+        })?;
 
-        // Damage on the zone's timer; hits are intents, applied effects are data.
-        ctx.system(SystemDesc::new("game.combat.apply_damage", Stage::Fixed).label("game.combat.damage"),
-            move |fired: Events<TimerFired>, zones: Lookup<(&DamageZone, &Inside)>,
-                  mut health: Lookup<Mut<Health>>, mut cmd: Commands| {
-                for ev in fired.read() {
-                    let Some((zone, inside)) = zones.get(ev.entity) else { continue };
-                    for &target in inside.iter() {
-                        if let Some(mut h) = health.get_mut(target) {
-                            h.current = (h.current - zone.damage).max(0.0);
-                            cmd.send_event(hits, &HitEvent { target, source: ev.entity, amount: zone.damage });
-                        }
-                    }
+        // Damage on the zone's timer; hits are intents, the applied damage is data.
+        let apply = SystemDesc {
+            reads: vec![zone, inside],
+            writes: vec![health],
+            reads_events: vec![fired],
+            sends: vec![hits],
+            ..SystemDesc::new("game.combat.apply_damage", Stage::Fixed)
+        };
+        ctx.system(apply, move |w, _: &mut QueryState<()>| {
+            for ev in records::<TimerFired>(w, &mut fired_cursor) {
+                let (Some(z), Some(&set)) =
+                    (w.get::<DamageZone>(ev.entity), w.get::<Inside>(ev.entity))
+                else {
+                    continue;
+                };
+                let amount = z.damage * ev.count as f32;
+                for target in set.iter() {
+                    let Some(h) = w.get_mut::<Health>(target) else {
+                        continue;
+                    };
+                    h.current = (h.current - amount).max(0.0);
+                    let hit = HitEvent {
+                        target,
+                        source: ev.entity,
+                        amount,
+                        health: h.current,
+                    };
+                    w.send_event(hits, bytes_of(&hit), &[])
+                        .expect("a hit fits its channel");
                 }
-            })?;
-
-        // Presentation: once per real step, never during a rollback re-run.
-        ctx.system(SystemDesc::new("game.combat.flash", Stage::Update),
-            |hits: Events<HitEvent>, mut cmd: Commands| {
-                for ev in hits.read().filter(|e| !e.resimulating) { cmd.insert(ev.target, Flash { remaining: 0.15 }); }
-            })?;
-
-        ctx.capability(CapabilityDesc::new("combat.zone.create", Effects::Mutating)
-            .summary("Creates a damage zone: a box sensor that hurts damageable entities inside it.")
-            .input_schema(zone_schema())
-            .example(json!({"position": [0, 0, 0], "half_extents": [2, 1, 2], "damage": 5, "period": 0.5}), "a small trap"),
-            |ctx: &mut CapCtx, args| Ok(json!({"entity": spawn_zone(ctx, args)?})))?;
-        Ok(())
-    }
-}
+            }
+        })?;
 ```
 
-`spawn_zone` spawns the `damage_zone` prefab (§7) and writes its settings; it never calls physics functions. Each channel record carries the `resimulating` flag of `FixedTime` at the time it was sent (R11-10), so the flash system skips hits that a rollback re-run sends again.
+A system keeps its channel cursors in its closure: they are caches, rebuilt at load.
 
-## 4. As a hot module (wasm)
+## 4. As a hot module (native or wasm)
 
-Same data contract, same systems, built against `luna-abi` only. `combat.toml` next to `combat.wasm`:
+Same data contract, same systems, built against `luna-abi` only. `combat.toml` sits next to `combat.wasm` (or `libcombat.so`):
 
 ```toml
+# The combat module's manifest, read by the host before the module's code loads. It sits beside
+# the built file as `combat.toml` (next to `combat.wasm` or `libcombat.so`).
 name = "game.combat"
 version = "0.1.0"
-abi = "2.0"
-determinism = "threads"
+abi = "2.5"
+
 [[requires]]
 name = "luna.physics"
-version = "^1"
+version = "^0.1"
+
 [[requires]]
 name = "luna.logic"
-version = "^1"
+version = "^0.1"
+
 [contract]
-components = ["Health", "DamageZone", "Inside"]
-channels = ["HitEvent"]
-[grants]
-world_write = ["luna.physics"]
+components = [
+    "luna-example-gameplay::Health",
+    "luna-example-gameplay::DamageZone",
+    "luna-example-gameplay::Inside",
+]
+channels = ["luna-example-gameplay::HitEvent"]
+```
+
+Systems are declared as JSON. Both run once per fixed step on the one row of the `luna-ecs::FixedTime` query (the `luna.core` singleton) and reach other entities with `get` and channels with `read_events`, as declared:
+
+```rust
+        let track = System {
+            name: "game.combat.track",
+            stage: "fixed",
+            after: &["luna.physics.events"],
+            query: once_per_step(),
+            reads: &[TAGS, INSIDE],
+            writes: &[INSIDE],
+            reads_events: &[TRIGGER],
+            ..Default::default()
+        };
+        host.register_system(&track.to_json(), TRACK)?;
 ```
 
 ```rust
-fn load(host: &Host) -> Status {
-    host.register_component(component_json!("Health", { current: f32, max: f32 }))?;
-    // ... DamageZone, Inside (output), channel HitEvent ...
-    host.register_system(SystemDesc::new("game.combat.apply_damage", "fixed")
-        .label("game.combat.damage")
-        .reads_events("luna-logic::TimerFired")
-        .read("DamageZone").read("Inside")
-        .write_marked("Health")
-        .sends("HitEvent"), SYS_DAMAGE)
-}
+    fn run_chunk(system: u32, chunk: Chunk<'_>) -> Result<(), i32> {
+        // SAFETY: both queries are (`luna-ecs::FixedTime`), whose leading fields these are.
+        let Some(time) = unsafe { chunk.column::<FixedTime>(0) }.first() else {
+            return Ok(());
+        };
+        match system {
+            TRACK => track(chunk.host, time.step),
+            DAMAGE => apply_damage(chunk.host, time.step),
+            _ => Err(status::NOT_FOUND),
+        }
+    }
 ```
 
-- The host runs exclusive or query-shaped systems the same way it runs Rust ones; inside the call the module reads declared channels and other entities with `events_read` and `get` (R11-15).
-- A wasm module keeps no state between calls except caches. Cursors into channels are stored by the host per system, or in a component if the module wants them saved.
-- It runs within its fuel and memory limits; an endless loop faults the module, not the frame (R11-26).
+- A hot module keeps no state between calls except caches: its channel cursors are statics that only skip records already read, and a record counts only in the fixed step it was sent in, so a cursor lost to a reload reads nothing twice.
+- Writes are commands (`insert`, `send_event`) applied after the chunk; a system that changes one entity several times in a step keeps its own copy until then.
+- It runs within its fuel and memory limits; an endless loop faults the module, not the frame.
 
 ## 5. From C
 
-```c
-luna_module_begin(app, combat_manifest_json, len);
-luna_component_register(app, health_json, n, &health);
-luna_events_register(app, hit_channel_json, n, &hits);
-luna_system_add(app, apply_damage_desc_json, n, apply_damage, NULL);   /* SystemDesc JSON, fixed */
-luna_capability_register(app, zone_create_desc_json, n, zone_create, NULL);
-luna_module_end(app);
+The C program registers the same module through the C API: a manifest, the components and channel, and two declared systems:
 
-static int32_t apply_damage(void *user, const LunaChunk *chunk, LunaCommands *cmd) {
-    /* read TimerFired with luna_events_read on the declared channel, look up zones and victims
-       with luna_chunk_get, write Health through the chunk columns, luna_commands_send_event(hits, ...) */
-    return LUNA_OK;
+```c
+static const char TRACK[] =
+    "{\"name\": \"game.combat.track\", \"stage\": \"fixed\", \"after\": [\"luna.physics.events\"],"
+    "\"terms\": [{\"access\": \"read\", \"component\": \"luna-ecs::FixedTime\"}],"
+    "\"reads\": [\"luna-logic::Tags\", " CONTRACT "Inside\"], \"writes\": [" CONTRACT "Inside\"],"
+    "\"reads_events\": [\"luna-physics-module::TriggerEvent\"]}";
+```
+
+```c
+static LunaStatus combat_load(LunaApp *app, Combat *c) {
+    uint64_t id;
+    LunaStatus s = luna_module_begin_manifest(app, STR(MANIFEST));
+    if (s == LUNA_OK) s = luna_component_register(app, STR(HEALTH), &c->health);
+    if (s == LUNA_OK) s = luna_component_register(app, STR(ZONE), &c->zone);
+    if (s == LUNA_OK) s = luna_component_register(app, STR(INSIDE), &c->inside);
+    if (s == LUNA_OK) s = luna_events_register(app, STR(HITS), &c->hits);
+    if (s == LUNA_OK) s = luna_component_id(app, STR("luna-logic::Tags"), &c->tags);
+    if (s == LUNA_OK) s = luna_events_channel(app, STR("luna-physics-module::TriggerEvent"), &c->triggers);
+    if (s == LUNA_OK) s = luna_events_channel(app, STR("luna-logic::TimerFired"), &c->fired);
+    if (s == LUNA_OK) s = luna_symbol_intern(app, STR("combat.damageable"), &c->damageable);
+    if (s == LUNA_OK) s = luna_system_register(app, STR(TRACK), track, c, &id);
+    if (s == LUNA_OK) s = luna_system_register(app, STR(APPLY_DAMAGE), apply_damage, c, &id);
+    if (s == LUNA_OK) s = luna_module_end(app);
+    return s;
+}
+```
+
+A declared system's chunk callback reads beyond its rows through its commands handle: `luna_commands_get` for components it declares reading, `luna_commands_read_events` for channels in `reads_events`, and `luna_commands_send_event` for channels in `sends`:
+
+```c
+/* Follows the step's trigger records into each zone's `Inside`. */
+static LunaStatus track(void *user, const LunaChunk *chunk, LunaCommands *cmds) {
+    Combat *c = user;
+    FixedTime t;
+    memcpy(&t, chunk->columns[0], sizeof t);
+    Pending inside = {.size = sizeof(Inside)};
+    LunaStatus s = each_record(cmds, c->triggers, &c->trigger_cursor, t.step, c, &inside, track_one);
+    LunaStatus w = pending_write(&inside, cmds, c->inside);
+    return s != LUNA_OK ? s : w;
 }
 ```
 
@@ -160,42 +259,38 @@ A script host does the same on behalf of a script: the script becomes the child 
 
 ## 6. By an agent
 
-An agent sees four MCP tools and calls capabilities through `luna_invoke`:
+An agent sees four MCP tools and calls capabilities through `luna_invoke`. It installs the module, builds the scene from data and reads the results with the generic `ecs.*` capabilities; no combat-specific capability is needed:
 
 ```text
-luna_search   {"query": "damage zone"}                          -> combat.zone.create
-luna_describe {"id": "combat.zone.create"}
-luna_invoke   {"id": "combat.zone.create", "args": {"position": [0,0,0], "half_extents": [2,1,2], "damage": 5, "period": 0.5}}
-luna_invoke   {"id": "ecs.spawn", "args": {"components": {
-                 "game-combat::Health": {"current": 100, "max": 100},
-                 "luna-scene::Transform": {"translation": [0,0,0]},
-                 "luna-logic::Tags": {"count": 1, "ids": [7,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}}}}   # 7: combat.damageable in ecs.symbol.list
-luna_invoke   {"id": "ecs.events", "args": {"channel": "game-combat::HitEvent", "since": 0}}
-luna_invoke   {"id": "ecs.get", "args": {"entity": 4294967298}}
+luna_invoke {"id": "module.load_hot", "args": {"path": "modules/combat.wasm"}}
+luna_invoke {"id": "ecs.symbol.list", "args": {}}                 -> index of "combat.damageable"
+luna_invoke {"id": "scene.load", "args": {"scene": <damage_zone.json>}}   -> {"root": zone}
+luna_invoke {"id": "scene.load", "args": {"scene": <a body with Health and Tags>}}
+luna_invoke {"id": "physics.step", "args": {"steps": 61}}
+luna_invoke {"id": "ecs.get", "args": {"entity": <victim>}}
+luna_invoke {"id": "ecs.events", "args": {"channel": "luna-example-gameplay::HitEvent"}}
 ```
 
-No combat-specific read capability is needed: `ecs.get`, `ecs.query` and `ecs.events` reach every reflected item. An agent can also build a zone without the capability by spawning the prefab with `scene.instantiate` and editing its components.
+`ecs.get`, `ecs.query` and `ecs.events` reach every reflected item. To step deterministically, the agent pauses `luna-ecs::FixedTime` on the `luna.core` singleton (`ecs.set`) and advances with `physics.step`, which runs whole fixed steps of every module.
 
 ## 7. The zone as data
 
-The zone is a prefab, authored as JSON and spawned by Rust, C, hot modules and agents alike (R11-32):
+The zone is a scene file, `damage_zone.json`; `scene.load` spawns one zone per load (mark the root `luna-ecs::Prefab` to keep it as a template for `scene.instantiate`):
 
 ```json
-{ "luna_scene": 1, "prefab": true, "guid": "6f1d2c0e-0b8f-4a7d-9a43-2b0d5c1e7a11",
-  "entities": [
-    { "id": 1, "name": "damage_zone",
-      "components": {
-        "luna-scene::Transform": {},
-        "luna-physics-module::RigidBody": { "shape": 2, "motion_type": "static", "sensor": true, "events": ["trigger"] },
-        "game-combat::DamageZone": { "damage": 5, "period": 0.5 },
-        "game-combat::Inside": {},
+{ "entities": [
+    { "id": 1, "components": {
+        "luna-scene::Transform": { "translation": [0, 0, 0] },
+        "luna-physics-module::RigidBody": { "shape": 2, "motion_type": 0, "layer": 0, "sensor": true,
+            "allowed_dofs": 63, "group_filter": 4294967295 },
+        "luna-example-gameplay::DamageZone": { "damage": 5 },
+        "luna-example-gameplay::Inside": {},
         "luna-logic::Timer": { "remaining": 0.5, "period": 0.5, "flags": 1 } } },
-    { "id": 2, "name": "zone_shape", "parent": 1,
-      "components": { "luna-physics-module::Shape": {} },
-      "blobs": { "luna-physics-module::shape": { "box": { "half_extents": [2, 1, 2] } } } } ] }
+    { "id": 2, "parent": 1,
+      "blobs": { "luna-physics-module::shape": { "kind": "box", "half_extents": [2, 1, 2] } } } ] }
 ```
 
-Entity references (`"shape": 2`) are scene-local ids, remapped when instantiated. Missing fields take the component's defaults.
+Entity references (`"shape": 2`) are scene-local ids, remapped when loaded. Missing fields are zero unless the component has defaults, so the body names its layer, degrees of freedom and group filter.
 
 ## 8. State, time and randomness
 
@@ -219,21 +314,78 @@ The short list (full rules in paradigm §13.4):
 
 ## 10. Testing a gameplay feature
 
+One behaviour test, written against capabilities only, runs against every implementation:
+
 ```rust
-#[test]
-fn entity_inside_zone_loses_health_every_half_second() {
-    let mut app = test_app_with(&[&CombatModule]);          // headless: one fixed step per update
-    let zone = spawn_zone(&mut app, [0.0; 3], [2.0, 1.0, 2.0], 5.0, 0.5);
-    let victim = spawn_damageable(&mut app, [0.0; 3], 100.0);
-    app.run_fixed_steps(61);                                // 1 s at 60 Hz plus the trigger step
-    assert_eq!(app.get::<Health>(victim).unwrap().current, 90.0);
-    assert_eq!(app.events::<HitEvent>().filter(|e| e.source == zone).count(), 2);
+/// A 4 x 2 x 4 zone dealing 5 damage every half second hurts the damageable creature inside it
+/// twice in a second, and leaves alone an untagged creature inside it and a damageable one
+/// outside it.
+fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
+    // Requests served between frames must not advance the simulation; physics.step does.
+    let core = invoke("ecs.singleton.get", json!({ "name": "luna.core" }))["entity"].clone();
+    invoke(
+        "ecs.set",
+        json!({ "entity": core, "components": { "luna-ecs::FixedTime": { "paused": true } } }),
+    );
+    let symbols = invoke("ecs.symbol.list", json!({}));
+    let damageable = symbols["symbols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|s| s == "combat.damageable")
+        .expect("the module interns combat.damageable") as u32;
+
+    let mut load = |scene: Value| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
+    let zone = load(serde_json::from_str(ZONE).unwrap());
+    let victim = load(creature(0.0, &[damageable]));
+    let untagged = load(creature(1.0, &[]));
+    let outside = load(creature(10.0, &[damageable]));
+
+    // One second at 60 Hz plus the step whose physics reports the creatures inside.
+    invoke("physics.step", json!({ "steps": 61 }));
+
+    let mut health = |e: &Value| {
+        let got = invoke("ecs.get", json!({ "entity": e }));
+        got["components"][HEALTH]["current"].as_f64().unwrap()
+    };
+    assert_eq!(health(&victim), 90.0);
+    assert_eq!(health(&untagged), 100.0);
+    assert_eq!(health(&outside), 100.0);
+
+    let events = invoke("ecs.events", json!({ "channel": HITS }));
+    let hits: Vec<&Value> = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["record"])
+        .collect();
+    assert_eq!(hits.len(), 2, "{events}");
+    for (hit, left) in hits.iter().zip([95.0, 90.0]) {
+        assert_eq!(hit["target"], victim);
+        assert_eq!(hit["source"], zone);
+        assert_eq!(hit["amount"], 5.0);
+        assert_eq!(hit["health"], left);
+    }
+}
+```
+
+Each implementation only supplies `invoke`: the Rust module and the hot module through `App::invoke`, the C program and the agent through `luna_invoke` over the MCP bridge.
+
+```rust
+/// Runs the behaviour on a started App.
+fn through_app(mut app: App) {
+    app.update();
+    damage_zone_behaviour(&mut |id, args| {
+        app.invoke(id, args.clone())
+            .unwrap_or_else(|e| panic!("{id} {args}: {e}"))
+    });
 }
 
 #[test]
-fn damage_zone_is_identical_for_any_thread_count() {
-    let run = |threads| in_pool(threads, || { let mut app = arena_app(); app.run_fixed_steps(600); app.snapshot_hash() });
-    assert_eq!(run(1), run(8));
+fn the_static_module_passes_the_damage_zone_behaviour() {
+    let mut app = engine();
+    app.add_module(luna_example_gameplay::CombatModule).unwrap();
+    through_app(app);
 }
 ```
 

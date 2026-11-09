@@ -7,7 +7,7 @@ use crate::args::{desc, entity, invalid};
 use crate::caps::vec3_schema;
 use crate::ragdoll::{Ragdoll, activate_ragdoll, create_ragdoll, ragdoll_info, set_ragdoll_pose};
 
-/// Entity 6 (generation 1) of the capability check fixture is a human ragdoll.
+/// Entity 14 (generation 1) of the capability check fixture is a human ragdoll.
 const FIXTURE_RAGDOLL: u64 = (1 << 32) | 14;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -39,9 +39,11 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::Mutating,
                 "Create ragdoll",
                 "Spawn a ragdoll (Jolt's human or your parts and joints) and return its entity and part entities.",
-                "Every part is an entity with `RagdollPart`, `Transform` and `PhysicsBody`; the \
-                 ragdoll entity's `Transform` follows the root. Parts are stabilized, adjacent \
-                 parts do not collide. Pose it with physics.ragdoll.set_pose.",
+                "The ragdoll entity holds `Ragdoll`, which names its last child holding the \
+                 settings blob; every part is a child entity with `RagdollPart`, `Transform` \
+                 (relative to the ragdoll) and `PhysicsBody`. The ragdoll entity's `Transform` \
+                 follows the root part. Parts are stabilized, adjacent parts do not collide. \
+                 Pose it with physics.ragdoll.set_pose.",
                 &["ragdoll", "skeleton", "human", "character", "limp"],
             )
         },
@@ -64,15 +66,16 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 },
             }),
             examples: vec![
-                Example::new(json!({"entity": FIXTURE_RAGDOLL, "mode": "motors", "turns": [{"joint": "UpperArmL", "axis": [0.0, 0.0, 1.0], "angle": -1.2}, {"joint": "UpperArmR", "axis": [0.0, 0.0, 1.0], "angle": 1.2}]}), "drive ragdoll 5 to lower its arms"),
-                Example::new(json!({"entity": FIXTURE_RAGDOLL, "mode": "kinematic"}), "hold ragdoll 5 in its rest pose"),
+                Example::new(json!({"entity": FIXTURE_RAGDOLL, "mode": "motors", "turns": [{"joint": "UpperArmL", "axis": [0.0, 0.0, 1.0], "angle": -1.2}, {"joint": "UpperArmR", "axis": [0.0, 0.0, 1.0], "angle": 1.2}]}), "drive ragdoll 14 to lower its arms"),
+                Example::new(json!({"entity": FIXTURE_RAGDOLL, "mode": "kinematic"}), "hold ragdoll 14 in its rest pose"),
             ],
             ..desc(
                 "physics.ragdoll.set_pose",
                 Effects::Mutating,
                 "Set ragdoll pose",
                 "Pose a ragdoll at once, drive it to a pose by kinematics or by its motors, or stop driving.",
-                "The pose is placed where the ragdoll's root is now. Motors need the human's \
+                "Writes the `ragdoll_pose` blob and `RagdollInput`. The pose is placed where the \
+                 ragdoll's root is now. Motors need the human's \
                  `motors` (or motor settings in custom joints) and swing twist or hinge joints.",
                 &["ragdoll", "pose", "animate", "motor", "kinematic"],
             )
@@ -87,7 +90,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": ragdoll()}}),
             idempotent: true,
-            examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "wake ragdoll 5")],
+            examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "wake ragdoll 14")],
             ..desc(
                 "physics.ragdoll.activate",
                 Effects::Mutating,
@@ -107,7 +110,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": ragdoll()}}),
             idempotent: true,
-            examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "where ragdoll 5's parts are")],
+            examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "where ragdoll 14's parts are")],
             ..desc(
                 "physics.ragdoll.get",
                 Effects::ReadOnly,
@@ -125,13 +128,13 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": ragdoll()}}),
-            examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "remove ragdoll 5")],
+            examples: vec![Example::new(json!({"entity": FIXTURE_RAGDOLL}), "remove ragdoll 14")],
             ..desc(
                 "physics.ragdoll.remove",
                 Effects::Destructive,
                 "Remove ragdoll",
                 "Remove a ragdoll, its bodies and joints, and despawn its entities.",
-                "Despawning the ragdoll entity or any part does the same.",
+                "Despawning the ragdoll entity does the same; removing `Ragdoll` removes the bodies and keeps the entities.",
                 &["ragdoll", "despawn"],
             )
         },

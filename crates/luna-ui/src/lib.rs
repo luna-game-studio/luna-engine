@@ -3,9 +3,12 @@
 //! The tree is the World's hierarchy over UI nodes (`tree`); despawning a node despawns its
 //! subtree.
 //!
+//! - **windows** (`PreUpdate`): shows and hides window roots (`overlay`).
 //! - **route** (`PreUpdate`): routes the frame's pointer input to nodes (`input`).
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
+//! - **overlay** (`PostUpdate`, after layout): hides closing popups, places and sizes windows
+//!   (laying out again when one changed) and paints their decorations.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
 //! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
 //!   primitives and publishes them on the roots as the renderer's `UiDrawList`.
@@ -21,6 +24,7 @@ pub mod events;
 pub mod input;
 mod kinds;
 pub mod layout;
+pub mod overlay;
 pub mod style;
 pub mod testing;
 pub mod text;
@@ -58,6 +62,13 @@ pub use layout::place::{
     set_size, set_size_flags, set_stretch_ratio,
 };
 pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
+pub use overlay::*;
+pub use widgets::foldable::{
+    Foldable, TITLE_BAR_PART, TITLE_BOTTOM, TITLE_PART, TITLE_TOP, UiFoldable, UiFoldableGroup,
+    add_title_bar_control, expand_foldable, fold_foldable, foldable_group_containers,
+    foldable_group_expanded, remove_title_bar_control, set_allow_folding_all, set_foldable_group,
+    set_folded, title_bar_controls, title_label,
+};
 pub use widgets::joystick::{
     JOYSTICK_DYNAMIC, JOYSTICK_FIXED, JOYSTICK_FOLLOWING, UiJoystick, UiJoystickState,
     VISIBILITY_ALWAYS, VISIBILITY_WHEN_TOUCHED,
@@ -123,12 +134,16 @@ pub fn init(world: &mut World) {
     widgets::split::register(world);
     widgets::joystick::register(world);
     widgets::panner::register(world);
+    widgets::range::register(world);
+    widgets::button::register(world);
+    widgets::foldable::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
     world.register::<UiFlow>();
     events::channel(world);
     input::register(world);
+    overlay::register(world);
     draw::register(world);
     style::register(world);
     text::register(world);
@@ -152,8 +167,10 @@ pub fn init(world: &mut World) {
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
-            .provides_api(api::ui_api::NAME, 0)
+            .provides_api(api::ui_api::NAME, 1)
             .provides_api(focus_api::NAME, 0)
+            .provides_api(widgets::foldable::foldable_api::NAME, 0)
+            .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
 
@@ -174,11 +191,20 @@ impl Module for UiModule {
             .collect();
         let cache = Arc::new(Mutex::new(layout::Cache::new(w, measures)));
         ctx.add_system(Stage::PreUpdate, "luna.ui.screen", screen_from_window);
+        ctx.add_system(Stage::PreUpdate, "luna.ui.windows", |w| {
+            overlay::sync_windows(w, events::CAUSE_API)
+        });
         let mut router = input::Router::new(ctx.world());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
         let c = cache.clone();
         ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| {
             c.lock().unwrap().frame(w)
+        });
+        let c = cache.clone();
+        ctx.add_system(Stage::PostUpdate, "luna.ui.overlay", move |w| {
+            if overlay::after_layout(w) {
+                c.lock().unwrap().frame(w)
+            }
         });
         ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
             events::flush(w, &mut cache.lock().unwrap().events)
@@ -187,6 +213,8 @@ impl Module for UiModule {
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
         api::provide(ctx)?;
         input::provide_focus_api(ctx)?;
+        widgets::foldable::provide(ctx)?;
+        overlay::provide(ctx)?;
         caps::register(ctx)
     }
 
