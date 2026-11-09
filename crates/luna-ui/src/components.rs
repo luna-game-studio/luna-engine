@@ -138,13 +138,24 @@ component! {
 }
 
 component! {
-    /// Mouse filter (0 stop, 1 pass, 2 ignore) and cursor shape.
-    #[derive(Default)]
+    /// Mouse filter (0 stop, 1 pass, 2 ignore), whether the wheel passes a stopping node
+    /// (default on) and cursor shape.
     pub struct UiMouse {
         pub filter: u8,
         pub force_pass_scroll: bool,
         pub behavior_recursive: u8,
         pub cursor: u8,
+    }
+}
+
+impl Default for UiMouse {
+    fn default() -> Self {
+        UiMouse {
+            filter: 0,
+            force_pass_scroll: true,
+            behavior_recursive: 0,
+            cursor: 0,
+        }
     }
 }
 

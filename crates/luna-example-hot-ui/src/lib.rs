@@ -124,7 +124,7 @@ impl HotModule for BadgeModule {
                 };
                 let mouse = UiMouse {
                     filter: MOUSE_IGNORE,
-                    force_pass_scroll: 0,
+                    force_pass_scroll: 1,
                     behavior_recursive: 0,
                     cursor: 0,
                 };

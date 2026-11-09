@@ -291,7 +291,6 @@ fn disabled_and_maximize_first_axes_hold_the_content_in_the_minimum() {
 fn the_wheel_scrolls_an_eighth_of_the_page_per_line_and_reports_the_bar_scrolling() {
     let mut ui = UiTestApp::new();
     let (sc, child) = scroller(&mut ui, [100.0, 100.0], [300.0, 300.0]);
-    ui.get_mut::<UiMouse>(child).filter = MOUSE_PASS;
     let [h, v] = scroll_bars(ui.world(), sc).unwrap();
     let page = range(&mut ui, v).page;
     ui.events();
@@ -314,10 +313,32 @@ fn the_wheel_scrolls_an_eighth_of_the_page_per_line_and_reports_the_bar_scrollin
 }
 
 #[test]
+fn the_wheel_over_a_button_scrolls_the_container_and_over_a_slider_moves_both() {
+    let mut ui = UiTestApp::new();
+    let (sc, child) = scroller(&mut ui, [100.0, 100.0], [300.0, 300.0]);
+    let b = ui.spawn("button", child);
+    set_size(ui.world(), b, [80.0, 20.0], false).unwrap();
+    let s = ui.spawn("hslider", child);
+    set_position(ui.world(), s, [0.0, 40.0], false).unwrap();
+    set_size(ui.world(), s, [80.0, 16.0], false).unwrap();
+    luna_ui::widgets::range::set_value(ui.world(), s, 50.0).unwrap();
+    ui.step();
+    let [_, v] = scroll_bars(ui.world(), sc).unwrap();
+    ui.wheel([40.0, 10.0], [0.0, -1.0]);
+    let step = range(&mut ui, v).value;
+    assert!(step > 0.0);
+    set_scroll(ui.world(), sc, 1, 0).unwrap();
+    ui.step();
+    // The slider takes the wheel without accepting it, so the container scrolls too.
+    ui.wheel([40.0, 48.0], [0.0, -1.0]);
+    assert_eq!(range(&mut ui, s).value, 49.0);
+    assert_eq!(range(&mut ui, v).value, step);
+}
+
+#[test]
 fn without_a_vertical_bar_the_wheel_scrolls_sideways() {
     let mut ui = UiTestApp::new();
-    let (sc, child) = scroller(&mut ui, [100.0, 100.0], [300.0, 20.0]);
-    ui.get_mut::<UiMouse>(child).filter = MOUSE_PASS;
+    let (sc, _) = scroller(&mut ui, [100.0, 100.0], [300.0, 20.0]);
     let [h, _] = scroll_bars(ui.world(), sc).unwrap();
     let page = range(&mut ui, h).page;
     ui.wheel([50.0, 50.0], [0.0, -1.0]);
@@ -335,7 +356,6 @@ fn a_container_at_its_end_lets_the_wheel_go_on_to_the_one_around_it() {
     ui.place(inner).min_size = [100.0, 100.0];
     let deep = ui.spawn("control", inner);
     ui.place(deep).min_size = [20.0, 300.0];
-    ui.get_mut::<UiMouse>(deep).filter = MOUSE_PASS;
     ui.step();
     let [_, ov] = scroll_bars(ui.world(), outer).unwrap();
     let [_, iv] = scroll_bars(ui.world(), inner).unwrap();
@@ -352,8 +372,7 @@ fn a_container_at_its_end_lets_the_wheel_go_on_to_the_one_around_it() {
 #[test]
 fn pan_gestures_scroll_by_their_share_of_the_page() {
     let mut ui = UiTestApp::new();
-    let (sc, child) = scroller(&mut ui, [100.0, 100.0], [300.0, 300.0]);
-    ui.get_mut::<UiMouse>(child).filter = MOUSE_PASS;
+    let (sc, _) = scroller(&mut ui, [100.0, 100.0], [300.0, 300.0]);
     let [h, v] = scroll_bars(ui.world(), sc).unwrap();
     let (hp, vp) = (range(&mut ui, h).page, range(&mut ui, v).page);
     ui.input(vec![luna_platform::InputEvent::PanGesture {

@@ -5,8 +5,8 @@ use luna_ecs::{Entity, EventCursor};
 use luna_platform::MouseButton::{Left, Right};
 use luna_platform::TouchPhase;
 use luna_platform_module::{
-    INPUT_CAUSE_AGENT, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_TOUCH, INPUT_WHEEL,
-    InputEvent, PLATFORM, PointerCursor,
+    INPUT_CAUSE_AGENT, INPUT_MAGNIFY, INPUT_MOUSE_BUTTON, INPUT_PAN, INPUT_POINTER_MOVED,
+    INPUT_TOUCH, INPUT_WHEEL, InputEvent, PLATFORM, PointerCursor,
 };
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
@@ -110,23 +110,50 @@ fn an_ignoring_node_is_skipped_and_its_parent_takes_the_event() {
 }
 
 #[test]
-fn the_wheel_passes_a_stopping_node_that_forces_scroll_through() {
+fn the_wheel_passes_a_stopping_node_unless_it_stops_scroll_too() {
     let mut p = pair();
     p.ui.mouse_motion(ON_CHILD);
     p.inputs();
-    p.ui.wheel(ON_CHILD, [0.0, 1.0]);
-    assert_eq!(p.inputs(), [(p.child, INPUT_WHEEL)]);
-    p.ui.get_mut::<UiMouse>(p.child).force_pass_scroll = true;
     p.ui.wheel(ON_CHILD, [0.0, 1.0]);
     assert_eq!(
         p.inputs(),
         [(p.child, INPUT_WHEEL), (p.parent, INPUT_WHEEL)]
     );
+    p.ui.get_mut::<UiMouse>(p.child).force_pass_scroll = false;
+    p.ui.wheel(ON_CHILD, [0.0, 1.0]);
+    assert_eq!(p.inputs(), [(p.child, INPUT_WHEEL)]);
+    p.ui.get_mut::<UiMouse>(p.child).force_pass_scroll = true;
     p.ui.mouse_button(ON_CHILD, Left, true);
     assert_eq!(
         p.inputs(),
         [(p.child, INPUT_MOUSE_BUTTON)],
         "only the wheel passes"
+    );
+}
+
+#[test]
+fn gestures_pass_a_stopping_node() {
+    let mut p = pair();
+    p.ui.get_mut::<UiMouse>(p.child).force_pass_scroll = false;
+    let [x, y] = ON_CHILD;
+    p.ui.input(vec![
+        luna_platform::InputEvent::PanGesture {
+            x,
+            y,
+            dx: 1.0,
+            dy: 0.0,
+        },
+        luna_platform::InputEvent::MagnifyGesture { x, y, factor: 2.0 },
+    ]);
+    let (c, pa) = (p.child, p.parent);
+    assert_eq!(
+        p.inputs(),
+        [
+            (c, INPUT_PAN),
+            (pa, INPUT_PAN),
+            (c, INPUT_MAGNIFY),
+            (pa, INPUT_MAGNIFY)
+        ]
     );
 }
 

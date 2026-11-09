@@ -169,7 +169,7 @@ fields = [
 [[entry]]
 id = "luna-ui::UiMouse"
 kind = "component"
-summary = "Mouse filter (0 stop, 1 pass, 2 ignore) and cursor shape."
+summary = "Mouse filter (0 stop, 1 pass, 2 ignore), whether the wheel passes a stopping node (default on) and cursor shape."
 fields = [
   { name = "filter", type = "u8" },
   { name = "force_pass_scroll", type = "bool" },

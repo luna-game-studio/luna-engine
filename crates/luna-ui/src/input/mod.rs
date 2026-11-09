@@ -7,8 +7,8 @@
 //!   Each finger captures the node it touched.
 //! - **Delivery** bubbles from the target up: each node that does not ignore the mouse
 //!   receives the event (a `UiInputLog` node logs it as an `input` event), a `MOUSE_STOP` node
-//!   ends it and marks it handled (a wheel passes on while `force_pass_scroll`), a top-level
-//!   node ends it.
+//!   ends it and marks it handled (a wheel passes on while `force_pass_scroll`, the default;
+//!   pan and magnify gestures always pass), a top-level node ends it.
 //! - Records nothing handled are copied to the `luna-ui::UnhandledInput` channel for the game.
 //! - **Keys**, text, IME and gamepad records go to the focus owner only, then move the focus
 //!   (`ui_focus_next`, `ui_up`, …), then trigger shortcuts; see `keys`.
@@ -228,8 +228,10 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::scroll::pointer(world, n, ev.record, ev.at) {
             return true;
         }
+        // Gestures are not pointer events: a stopping node never consumes them.
+        let gesture = matches!(ev.record.kind, INPUT_PAN | INPUT_MAGNIFY);
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
-        if f == MOUSE_STOP && !force_pass {
+        if f == MOUSE_STOP && !gesture && !force_pass {
             return true;
         }
         if hit::is_top(world, n) {
