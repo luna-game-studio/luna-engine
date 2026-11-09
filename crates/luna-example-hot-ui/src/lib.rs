@@ -153,4 +153,8 @@ impl HotModule for BadgeModule {
     }
 }
 
-luna_abi::luna_module!(BadgeModule);
+luna_abi::luna_module!(
+    BadgeModule,
+    manifest = "badge.toml",
+    docs = ["docs/badge.toml"]
+);

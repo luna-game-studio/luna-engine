@@ -93,3 +93,24 @@ fn the_jump_module_documents_everything_it_registers() {
     };
     luna_app::testing::check_docs(make_app, "jump").unwrap();
 }
+
+#[test]
+fn two_linked_modules_coexist_in_one_binary() {
+    let mut app = App::new();
+    app.add_module(PlatformModule).unwrap();
+    let linked = [
+        luna_example_hot_counter::linked(),
+        luna_example_hot_jump::linked(),
+    ];
+    app.add_linked_modules(&linked).unwrap();
+    app.invoke("counter.spawn", json!({})).unwrap();
+    frame(&mut app, vec![space(true), space(false)], 34);
+    let jumps = app.invoke("jump.count", json!({})).unwrap();
+    assert_eq!(jumps, json!({ "presses": 1, "steps": 2 }));
+    let total = app.invoke("counter.total.get", json!({})).unwrap();
+    assert_eq!(total, json!({ "total": 1 }));
+    for name in ["counter", "jump"] {
+        let build = app.module(name).unwrap().manifest.build;
+        assert_eq!(build, luna_app::Build::Linked, "{name}");
+    }
+}

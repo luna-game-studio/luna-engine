@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::api::ApiBroker;
 use crate::core_module::{CORE, CoreModule};
 use crate::docs::{DocStore, Text};
-use crate::hot::HotModule;
+use crate::hot::{HotModule, Source};
 use crate::module::{Foreign, names_match};
 use crate::{
     Api, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError,
@@ -191,16 +191,15 @@ impl App {
     /// returns its name. Its manifest is the sidecar `<stem>.toml` beside the file, where the
     /// stem drops a `lib` prefix (`libfoo.so` reads `foo.toml`), resolved before any of its code
     /// loads. Without a sidecar the module is named after the stem, at version `0.0.0`, with no
-    /// requirements, APIs or grants. A module that fails to load is not registered. A `.wasm`
-    /// file, and any file in the web build, is refused: the web build links source modules
-    /// statically and extends further through scripts.
+    /// requirements, APIs or grants. A module that fails to load is not registered. The web
+    /// build refuses every file: it links source modules statically and extends further
+    /// through scripts.
     pub fn load_hot_module(&mut self, path: impl AsRef<Path>) -> Result<String, ModuleError> {
         let path = path.as_ref();
-        if cfg!(target_arch = "wasm32") || path.extension().is_some_and(|e| e == "wasm") {
+        if cfg!(target_arch = "wasm32") {
             return Err(ModuleError::Failed(format!(
-                "cannot load {}: hot modules are native shared libraries (.so, .dll, .dylib) \
-                 only; the web build links source modules statically and extends further \
-                 through scripts",
+                "cannot load {}: the web build links source modules statically and extends \
+                 further through scripts",
                 path.display()
             )));
         }
@@ -223,8 +222,38 @@ impl App {
             manifest.docs = Some(dir.display().to_string());
         }
         manifest.build = Build::Native;
+        self.add_hot(manifest, Source::File(path.to_path_buf()))
+    }
+
+    /// Adds a module crate linked into the binary (its `luna_module!`'s `linked()`) and enables
+    /// it; returns its name. It is resolved from its manifest like a loaded hot module and runs
+    /// through the same host and checks, without loading a library; its `build` is `linked`.
+    /// A reload runs its load again on the same code. A module that fails to load is not
+    /// registered.
+    pub fn add_linked_module(
+        &mut self,
+        linked: crate::LinkedModule,
+    ) -> Result<String, ModuleError> {
+        let mut manifest = ModuleManifest::from_toml(linked.manifest)
+            .map_err(|e| ModuleError::Failed(format!("a linked module's manifest: {e}")))?;
+        manifest.build = Build::Linked;
+        self.add_hot(manifest, Source::Linked(linked))
+    }
+
+    /// Adds linked modules in order, as [`App::add_linked_module`]; stops at the first that
+    /// fails. An App's web build lists its source modules here, dependencies first.
+    pub fn add_linked_modules(
+        &mut self,
+        linked: &[crate::LinkedModule],
+    ) -> Result<(), ModuleError> {
+        linked
+            .iter()
+            .try_for_each(|l| self.add_linked_module(*l).map(drop))
+    }
+
+    fn add_hot(&mut self, manifest: ModuleManifest, source: Source) -> Result<String, ModuleError> {
         let name = manifest.name.clone();
-        let r = self.add_module(HotModule::new(manifest, path.to_path_buf()));
+        let r = self.add_module(HotModule::new(manifest, source));
         if let Err(e) = &r
             && !matches!(e, ModuleError::Duplicate(_))
             && let Ok(i) = self.index(&name)

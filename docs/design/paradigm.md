@@ -73,9 +73,9 @@ What differs between modules are three properties in the manifest:
 
 | Property | Values | Effect |
 |---|---|---|
-| `build` | `static` (Rust, linked into the binary), `native` (a `cdylib` loaded from a file); there are no wasm hot modules (ADR 0024); scripts are the flexible, cross-platform extension (ADR 0023) | how code is loaded; static modules call the host through the same API tables via generated Rust facades, hot modules through the host table |
+| `build` | `static` (Rust, linked into the binary), `native` (a `cdylib` loaded from a file), `linked` (a `native` module's crate linked into the binary as an `rlib`, how the web build runs it; `modules.md` "Linked modules"); there are no wasm hot modules (ADR 0024); scripts are the flexible, cross-platform extension (ADR 0023) | how code is loaded; static modules call the host through the same API tables via generated Rust facades, hot modules through the host table |
 | `grants` | permissions (§10.4) | what the module may touch; checked at the host boundary for all |
-| `restart` | derived from `build`: `static` modules can be disabled and enabled while running but need a process restart for new code; `native` modules reload code while running | when new code can take effect |
+| `restart` | derived from `build`: `static` modules can be disabled and enabled while running but need a process restart for new code, and so do `linked` ones; `native` modules reload code while running | when new code can take effect |
 
 A **Plugin** stays what R3.4 says: a named bundle of modules enabled and disabled together (the engine's default plugin, a game's plugin, an "experience" that lists the modules of one game mode, GAME item 16).
 
@@ -308,7 +308,7 @@ One manifest shape for every module. Static modules return it from `Module::mani
 name = "game.combat"            # unique; <owner>.<area>
 version = "0.3.1"               # semver
 abi = "2.4"                     # host ABI major.minor it needs (major must match, minor at least)
-build = "native"                # static | native (filled in by the host)
+build = "native"                # static | native | linked (filled in by the host)
 determinism = "threads"         # none | threads | platform (§13.3)
 
 [[requires]]                    # modules that must be enabled first, with semver ranges
@@ -682,7 +682,6 @@ Code comments, logs and test names describe behaviour and never cite documents o
 | One status table | `crates/luna-abi/tests/status.rs` (C, host and `CapError` agree); the agent-link mapping test |
 | Determinism | `crates/luna-demo/tests/determinism.rs` (snapshot hash after 600 fixed steps at 1 and 8 threads); the physics cross-thread and cross-platform tests; `clippy.toml` `disallowed-methods` (`Instant::now`, `SystemTime::now`, `HashMap::new`, `thread_rng`) in simulation crates (`luna-logic`, `luna-scene`, `luna-physics-module`, the gameplay examples) |
 | Work follows changes | `crates/luna-physics-module/tests/sync_cost.rs` thresholds (R11-05, R11-08); `crates/luna-ecs/tests/cost.rs` (R11-01, R11-07, R11-13); renderer steady frame uploads 0 bytes with 10k static instances (R11-33); UI budgets (`docs/design/ui.md` §12) once U41 builds them |
-| Hot modules are native | `crates/luna-app/tests/hot.rs`: a `.wasm` file is refused with a message naming native shared libraries and scripts |
 | Docs match code | every ticket updates its design document "as built"; R11-44 rereads all of them |
 
 **As built (R11-44).** Every row above has its check. `crates/luna/tests/paradigm.rs` holds the three that need the whole engine: the World source has no resource functions; an App with `luna.scene`, `luna.assets`, `luna.logic`, `luna.platform`, `luna.renderer` (null backend), `luna.render_import`, `luna.ui`, `luna.ui_import`, `luna.video`, `luna.physics`, `luna.physics_hair`, `luna.agent_link` and `luna.docs_http` registers only named, described components, channels and blobs; and `cargo metadata` shows `contract` and `module` features on `luna-scene`, `luna-logic`, `luna-platform-module`, `luna-renderer`, `luna-ui`, `luna-physics-module`, `luna-agent-link`, `luna-docs-http`, `luna-video` and `luna-example-gameplay`, with `module` a default and every dependency between them `default-features = false, features = ["contract"]` (dev-dependencies run whole modules in tests). `luna-ui`'s default feature `testing` (its test harness, which runs `luna.platform`) turns on `luna-platform-module/module`. `clippy.toml` in `luna-logic`, `luna-scene`, `luna-physics-module` and the two gameplay examples disallows `Instant::now`, `SystemTime::now`, `HashMap::new` and `rand::thread_rng`; the one wall-clock read left, the physics step timing in `physics.stats`, is allowed in place with its reason. Accepted deviations: the `contract` feature gates only the `Module` impls, so a contract-only build still compiles the implementation and its dependencies (wgpu, the physics library) and contract items sit at the crate root rather than in a `pub mod contract`; `luna.physics`, `luna.physics_hair`, `luna.ui` and `luna.logic` do not run `check_module` (§10.6); hot example modules' capability ids (`jump.count`, `badge.define`, `gpu_counter.read`, the hot counter's test ids) are not checked, since only static modules run `check_capabilities`.

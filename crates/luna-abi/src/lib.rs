@@ -4,7 +4,7 @@
 //! so the signatures are plain C function pointers.
 //!
 //! A module implements [`HotModule`] and calls [`luna_module!`] once; the crate then builds as a
-//! native `cdylib`.
+//! native `cdylib`, and as an `rlib` an App links in and adds with its `linked()`.
 
 #[rustfmt::skip]
 mod host;
@@ -121,6 +121,28 @@ pub type ApiCallFn = unsafe extern "C" fn(
     output: *mut u8,
     output_cap: u32,
 ) -> i32;
+
+/// A module's `luna_module_*` entry points as function pointers.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ModuleEntries {
+    pub abi: AbiFn,
+    pub load: LoadFn,
+    pub unload: UnloadFn,
+    pub run_chunk: RunChunkFn,
+    pub invoke: InvokeFn,
+    pub api_call: Option<ApiCallFn>,
+}
+
+/// A module crate linked into the App's binary, as `linked()` of [`luna_module!`] returns it.
+#[derive(Clone, Copy, Debug)]
+pub struct LinkedModule {
+    /// The text of the module's sidecar manifest.
+    pub manifest: &'static str,
+    /// Its doc files: path under the docs root (`crates/<crate>/docs/<file>.toml`) and text.
+    pub docs: &'static [(&'static str, &'static str)],
+    pub entries: ModuleEntries,
+}
 
 /// What a hot module implements. A hot module keeps no state of its own: everything lives in
 /// the World, so the functions take no `self`.
@@ -722,18 +744,46 @@ pub mod rt {
     }
 }
 
-/// Generates the `luna_module_*` exports for a type implementing [`HotModule`].
+/// Generates the `luna_module_*` entry points for a type implementing [`HotModule`], and
+/// `pub fn linked() -> LinkedModule` with them, the manifest and the doc files (paths relative
+/// to the crate's directory):
+///
+/// ```ignore
+/// luna_abi::luna_module!(CounterModule, manifest = "counter.toml", docs = ["docs/counter.toml"]);
+/// ```
+///
+/// The entry points are exported unmangled, for the host to find in the shared library, except
+/// on wasm32 and with the crate's feature `linked`: modules linked into one binary would collide.
 #[macro_export]
 macro_rules! luna_module {
-    ($m:ty) => {
-        #[unsafe(no_mangle)]
+    ($m:ty, manifest = $manifest:literal, docs = [$($doc:literal),* $(,)?] $(,)?) => {
+        /// The module linked into this binary: its manifest, docs and entry points.
+        pub fn linked() -> $crate::LinkedModule {
+            $crate::LinkedModule {
+                manifest: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $manifest)),
+                docs: &[$((
+                    concat!("crates/", env!("CARGO_PKG_NAME"), "/", $doc),
+                    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $doc)),
+                )),*],
+                entries: $crate::ModuleEntries {
+                    abi: luna_module_abi,
+                    load: luna_module_load,
+                    unload: luna_module_unload,
+                    run_chunk: luna_module_run_chunk,
+                    invoke: luna_module_invoke,
+                    api_call: Some(luna_module_api_call),
+                },
+            }
+        }
+
+        #[cfg_attr(not(any(target_arch = "wasm32", feature = "linked")), unsafe(no_mangle))]
         pub extern "C" fn luna_module_abi() -> u32 {
             $crate::ABI_VERSION
         }
 
         /// # Safety
         /// Called by the host only.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(any(target_arch = "wasm32", feature = "linked")), unsafe(no_mangle))]
         pub unsafe extern "C" fn luna_module_load(
             host: *const $crate::LunaHostV2,
             ctx: u64,
@@ -741,14 +791,14 @@ macro_rules! luna_module {
             unsafe { $crate::rt::load::<$m>(host, ctx) }
         }
 
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(any(target_arch = "wasm32", feature = "linked")), unsafe(no_mangle))]
         pub extern "C" fn luna_module_unload() -> i32 {
             $crate::rt::unload::<$m>()
         }
 
         /// # Safety
         /// Called by the host only.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(any(target_arch = "wasm32", feature = "linked")), unsafe(no_mangle))]
         pub unsafe extern "C" fn luna_module_run_chunk(
             system: u32,
             run: u64,
@@ -764,7 +814,7 @@ macro_rules! luna_module {
 
         /// # Safety
         /// Called by the host only.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(any(target_arch = "wasm32", feature = "linked")), unsafe(no_mangle))]
         pub unsafe extern "C" fn luna_module_invoke(
             capability: u32,
             run: u64,
@@ -776,7 +826,7 @@ macro_rules! luna_module {
 
         /// # Safety
         /// Called by the host only.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(any(target_arch = "wasm32", feature = "linked")), unsafe(no_mangle))]
         pub unsafe extern "C" fn luna_module_api_call(
             api: u32,
             entry: u32,

@@ -18,6 +18,8 @@ undeclared = []
 step_api = []
 # Exports only `luna_module_abi`, reporting ABI 1, so the host refuses the library.
 old_abi = []
+# Leaves the entry points unexported, for linking the module into a native binary with others.
+linked = []
 
 [dependencies]
 luna-abi = { path = "../luna-abi" }

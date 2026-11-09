@@ -65,3 +65,26 @@ pub fn manifest_text(extra: &str) -> String {
 pub fn manifest(module: &Path, extra: &str) {
     std::fs::write(module.with_extension("toml"), manifest_text(extra)).unwrap();
 }
+
+/// How a test adds the counter module: built as a shared library and loaded from its own
+/// directory under `target/hot-modules/tests`, or linked into the test binary.
+#[derive(Clone, Copy, Debug)]
+pub enum Form {
+    Loaded(&'static str),
+    Linked,
+}
+
+/// Adds the counter module in `form`. Tests adding it linked hold [`serial`] first.
+pub fn add_counter(app: &mut luna_app::App, form: Form) -> Result<String, luna_app::ModuleError> {
+    match form {
+        Form::Loaded(test) => app.load_hot_module(install(test, "")),
+        Form::Linked => app.add_linked_module(luna_example_hot_counter::linked()),
+    }
+}
+
+/// Runs one linked-counter test at a time: a linked module's statics are shared by every App in
+/// the process.
+pub fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}

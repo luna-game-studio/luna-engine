@@ -2303,6 +2303,7 @@ dependencies = [
  "libloading 0.9.0",
  "luna-abi",
  "luna-ecs",
+ "luna-example-hot-counter",
  "parking_lot",
  "rayon",
  "semver",
@@ -2337,6 +2338,8 @@ dependencies = [
  "glam 0.34.2",
  "luna",
  "luna-docs-http",
+ "luna-example-hot-counter",
+ "luna-example-hot-jump",
  "luna-physics-module",
  "luna-vgeo",
  "rayon",
@@ -2351,6 +2354,7 @@ dependencies = [
  "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-example-hot-counter",
  "serde_json",
 ]
 
@@ -2514,6 +2518,8 @@ version = "0.1.0"
 dependencies = [
  "luna-app",
  "luna-ecs",
+ "luna-example-hot-counter",
+ "luna-example-hot-jump",
  "luna-platform",
  "serde",
  "serde_json",

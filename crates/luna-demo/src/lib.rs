@@ -2,7 +2,7 @@
 //! checker-textured) next to a pyramid of boxes that two thrown balls knock over, all driven by
 //! `luna.physics`, lit by a sun and colored point lights and seen through a fly camera, with the
 //! agent link open. The same App runs natively (`main.rs`) and in the browser (the wasm32 `start`
-//! entry).
+//! entry in `web.rs`, which also links in the example modules listed there).
 //!
 //! The scene is data: `assets/scene.json`, loaded with `scene.load`, whose meshes and texture are
 //! assets imported with `asset.import`. Behaviour is the `demo` plugin: `demo.camera` flies the
@@ -11,6 +11,8 @@
 mod bodies;
 mod camera;
 mod ui;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 pub use bodies::{BodiesModule, Looks};
 pub use camera::CameraModule;
@@ -92,8 +94,8 @@ fn load_scene(app: &mut App) {
 }
 
 /// Opens the window and runs the demo with the agent link, natively also with the docs server
-/// unless the environment turns it off. Natively it blocks until the window closes; on wasm32 it
-/// returns and the browser drives the frames.
+/// unless the environment turns it off, on wasm32 with the web build's linked modules. Natively
+/// it blocks until the window closes; on wasm32 it returns and the browser drives the frames.
 pub fn run() -> Result<(), luna_platform::PlatformError> {
     luna_platform::init_logging();
     let mut app = app(RendererConfig::default());
@@ -102,6 +104,9 @@ pub fn run() -> Result<(), luna_platform::PlatformError> {
     if let Some(docs) = luna_docs_http::DocsHttp::from_env() {
         app.add_module(docs).expect("docs server module");
     }
+    #[cfg(target_arch = "wasm32")]
+    return luna::run_web(app, &web::linked());
+    #[cfg(not(target_arch = "wasm32"))]
     luna::run(app)
 }
 
@@ -115,10 +120,4 @@ fn agent_link() -> AgentLink {
         return AgentLink { port };
     }
     AgentLink::default()
-}
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen(start)]
-pub fn start() -> Result<(), wasm_bindgen::JsValue> {
-    run().map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))
 }

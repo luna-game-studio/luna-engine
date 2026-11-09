@@ -27,6 +27,7 @@ pub use invoke::{
     Catalog, InvokeRequest, InvokeResult, catalog_async, catalog_version, invoke_async,
     invoke_result,
 };
+pub use luna_abi::LinkedModule;
 pub use module::{
     ApiRef, Build, Contract, Determinism, Grants, Limits, Module, ModuleContext, ModuleError,
     ModuleInfo, ModuleManifest, ModuleState, Plugin, Provides, Requirement, Uses, set_state_blob,

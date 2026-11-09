@@ -16,9 +16,12 @@ use crate::{Api, App, CapError, CapabilityDesc, CapabilityRegistry};
 pub enum Build {
     #[default]
     Static,
+    /// A shared library loaded at runtime.
     Native,
     /// A script module, run by the script host; its code reloads live.
     Script,
+    /// A shared-library module crate linked into the binary (`App::add_linked_module`).
+    Linked,
 }
 
 /// What a module promises about repeating its simulation: nothing, the same result for any

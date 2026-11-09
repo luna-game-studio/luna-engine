@@ -8,5 +8,9 @@ description = "The game.combat example module as a native hot module"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Leaves the entry points unexported, for linking the module into a native binary with others.
+linked = []
+
 [dependencies]
 luna-abi = { path = "../luna-abi" }

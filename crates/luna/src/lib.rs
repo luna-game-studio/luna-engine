@@ -2,8 +2,8 @@
 
 pub use luna_agent_link::AgentLink;
 pub use luna_app::{
-    App, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError, ModuleManifest,
-    Plugin,
+    App, CapabilityDesc, Effects, Example, LinkedModule, Module, ModuleContext, ModuleError,
+    ModuleManifest, Plugin,
 };
 pub use luna_ecs::{
     Commands, Component, Entity, QueryState, Schedule, Stage, SystemDesc, World, component,
@@ -53,4 +53,15 @@ impl luna_platform::PlatformApp for Runner {
 pub fn run(app: App) -> Result<(), luna_platform::PlatformError> {
     luna_platform::init_logging();
     luna_platform::run(Runner { app, host: None })
+}
+
+/// Runs `app` like [`run`] after adding the module crates its web build links in, in order
+/// (dependencies first): the one list of an App's linked source modules. They are part of the
+/// build, so one that fails to add is a bug of the build and panics.
+pub fn run_web(mut app: App, linked: &[LinkedModule]) -> Result<(), luna_platform::PlatformError> {
+    luna_platform::init_logging();
+    if let Err(e) = app.add_linked_modules(linked) {
+        panic!("adding the linked modules: {e}");
+    }
+    run(app)
 }
