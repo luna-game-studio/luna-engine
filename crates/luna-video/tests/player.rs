@@ -1,0 +1,164 @@
+//! `luna.video` playing the sample file through the UI's video player: the stream's length and
+//! format, the exact frame at every position the player reaches (playing, seeking, looping, at
+//! double speed), the audio handed on, and cleanup.
+
+use luna_app::App;
+use luna_ecs::Entity;
+use luna_ui::draw::{PIXELS_BLOB, UiTexture};
+use luna_ui::testing::UiTestApp;
+use luna_ui::{UiModule, UiVideo, UiVideoStream};
+use luna_video::*;
+
+fn file() -> Vec<u8> {
+    std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/a420.ogv")).unwrap()
+}
+
+fn app() -> UiTestApp {
+    let mut ui = UiTestApp::new();
+    ui.app.add_module(VideoModule).unwrap();
+    ui
+}
+
+fn stream(ui: &mut UiTestApp, bytes: Vec<u8>) -> Entity {
+    let s = ui.world().spawn((UiVideoStream::default(),));
+    let blob = ui.world().register_blob(OGG_BLOB);
+    ui.world().set_blob(s, blob, bytes);
+    s
+}
+
+fn player(ui: &mut UiTestApp, s: Entity) -> Entity {
+    let screen = ui.root;
+    let p = ui.spawn("video_player", screen);
+    ui.get_mut::<UiVideo>(p).stream = Some(s);
+    p
+}
+
+/// The pixels the player's texture holds.
+fn shown(ui: &mut UiTestApp, p: Entity) -> Vec<u8> {
+    let t = ui.get::<UiVideo>(p).texture.expect("a texture");
+    let blob = ui.world().register_blob(PIXELS_BLOB);
+    ui.world().blob(t, blob).unwrap().to_vec()
+}
+
+/// Frame `f` of the sample, decoded on its own.
+fn frame(f: usize) -> Vec<u8> {
+    let track = Media::parse(&file()).unwrap().video.unwrap();
+    VideoCursor::new(track).unwrap().seek(f).unwrap().rgba()
+}
+
+#[test]
+fn a_stream_gets_its_length_rate_and_format() {
+    let mut ui = app();
+    let s = stream(&mut ui, file());
+    ui.step();
+    let st = ui.get::<UiVideoStream>(s);
+    assert_eq!((st.length, st.fps), (3.0, 12.0));
+    let info = ui.get::<VideoStream>(s);
+    assert_eq!((info.width, info.height, info.frames), (120, 68, 36));
+    assert_eq!(
+        (info.sample_rate, info.channels, info.failed),
+        (11025, 1, false)
+    );
+
+    let bad = stream(&mut ui, b"not a video".to_vec());
+    ui.step();
+    assert!(ui.get::<VideoStream>(bad).failed);
+}
+
+#[test]
+fn the_player_shows_the_exact_frame_at_its_position() {
+    let mut ui = app();
+    let s = stream(&mut ui, file());
+    let p = player(&mut ui, s);
+    ui.step();
+    let t = ui.get::<UiVideo>(p).texture.unwrap();
+    let tex = ui.get::<UiTexture>(t);
+    assert_eq!((tex.width, tex.height), (120, 68));
+    assert_eq!(shown(&mut ui, p), frame(0));
+    ui.step();
+    assert_eq!(ui.size(p), [120.0, 68.0], "the picture sizes the node");
+
+    ui.get_mut::<UiVideo>(p).playing = true;
+    ui.advance(0.25);
+    ui.advance(0.5);
+    assert_eq!(ui.get::<UiVideo>(p).position, 0.5);
+    assert_eq!(shown(&mut ui, p), frame(6));
+
+    // Seeking back while paused shows the frame there.
+    ui.get_mut::<UiVideo>(p).paused = true;
+    ui.get_mut::<UiVideo>(p).position = 0.1;
+    ui.step();
+    assert_eq!(shown(&mut ui, p), frame(1));
+
+    // Double speed skips frames; looping starts over at the first.
+    let v = ui.get_mut::<UiVideo>(p);
+    (v.paused, v.speed_scale, v.looping, v.position) = (false, 2.0, true, 2.0);
+    ui.advance(0.1);
+    ui.advance(0.4);
+    assert_eq!(ui.get::<UiVideo>(p).position, 2.8);
+    assert_eq!(shown(&mut ui, p), frame(33));
+    ui.advance(0.2);
+    assert_eq!(ui.get::<UiVideo>(p).position, 0.0, "looped");
+    assert_eq!(shown(&mut ui, p), frame(0));
+}
+
+#[test]
+fn a_player_playing_from_its_first_frame_hands_on_its_audio_in_order() {
+    let mut ui = app();
+    let s = stream(&mut ui, file());
+    let p = player(&mut ui, s);
+    ui.get_mut::<UiVideo>(p).playing = true;
+    ui.step();
+    let pcm = ui.world().register_blob(PCM_BLOB);
+    let mut heard: Vec<i16> = Vec::new();
+    for _ in 0..10 {
+        ui.advance(0.05);
+        let a = ui.get::<VideoAudio>(p);
+        assert_eq!((a.sample_rate, a.channels), (11025, 1));
+        assert_eq!(a.start, heard.len() as u64, "chunks follow one another");
+        let bytes = ui.world().blob(p, pcm).unwrap();
+        heard.extend(
+            bytes
+                .chunks_exact(2)
+                .map(|b| i16::from_le_bytes([b[0], b[1]])),
+        );
+    }
+    let to = (ui.get::<UiVideo>(p).position * 11025.0).floor() as u64;
+    assert_eq!(heard.len() as u64, to);
+    let audio = Media::parse(&file()).unwrap().audio.unwrap();
+    assert_eq!(heard, AudioCursor::new(audio).read(0, to));
+
+    ui.get_mut::<UiVideo>(p).paused = true;
+    ui.advance(0.05);
+    assert_eq!(
+        ui.world().blob(p, pcm),
+        Some(&[][..]),
+        "nothing while paused"
+    );
+}
+
+#[test]
+fn a_player_leaving_the_stream_loses_its_texture() {
+    let mut ui = app();
+    let s = stream(&mut ui, file());
+    let p = player(&mut ui, s);
+    ui.step();
+    let t = ui.get::<UiVideo>(p).texture.unwrap();
+    ui.get_mut::<UiVideo>(p).stream = None;
+    ui.step();
+    assert_eq!(ui.get::<UiVideo>(p).texture, None);
+    assert!(!ui.world().contains(t));
+}
+
+fn bare() -> App {
+    let mut app = App::new();
+    app.add_module(UiModule::default()).unwrap();
+    app.add_module(VideoModule).unwrap();
+    app
+}
+
+#[test]
+fn the_video_module_keeps_the_module_contract_and_documents_everything() {
+    luna_app::testing::check_module(bare, VIDEO).unwrap();
+    luna_app::testing::check_docs(bare, VIDEO).unwrap();
+}
