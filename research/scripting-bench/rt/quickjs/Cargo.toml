@@ -7,4 +7,5 @@ publish.workspace = true
 
 [dependencies]
 bench-core.workspace = true
-rquickjs = { version = "0.14.0" }
+# Release C flags: without this feature QuickJS-NG keeps its assert() checks (no NDEBUG).
+rquickjs = { version = "0.14.0", features = ["disable-assertions"] }
