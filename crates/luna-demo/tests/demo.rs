@@ -370,25 +370,17 @@ fn scrolling_the_wheel_moves_along_the_view() {
     assert!(moved.normalize().dot(forward(&before)) > 0.999);
 }
 
-/// Runs the steps of `scripts/advanced_scene.json`; returns the named entities.
+/// Builds `scripts/advanced_scene.ts` with one `script.eval`; returns the named entities.
 fn build_advanced_scene(app: &mut App) -> std::collections::BTreeMap<String, u64> {
-    let scene: serde_json::Value =
-        serde_json::from_str(include_str!("../scripts/advanced_scene.json")).unwrap();
-    let mut named = std::collections::BTreeMap::<String, u64>::new();
-    for step in scene["steps"].as_array().unwrap() {
-        let mut args = step["args"].to_string();
-        for (name, e) in &named {
-            args = args.replace(&format!("\"${name}\""), &e.to_string());
-        }
-        let call = step["call"].as_str().unwrap();
-        let result = app
-            .invoke(call, serde_json::from_str(&args).unwrap())
-            .unwrap_or_else(|e| panic!("{call}: {e}"));
-        if let Some(name) = step["as"].as_str() {
-            named.insert(name.to_string(), result["entity"].as_u64().unwrap());
-        }
-    }
-    named
+    let host = app.world.find_singleton(luna::luna_script::MODULE).unwrap();
+    let settings = app.world.get_mut::<luna::luna_script::ScriptSettings>(host);
+    settings.unwrap().eval = 1;
+    let code = include_str!("../scripts/advanced_scene.ts");
+    let grants = json!({ "world_write": ["*"], "invoke": ["physics"] });
+    let out = app
+        .invoke("script.eval", json!({ "code": code, "grants": grants }))
+        .unwrap();
+    serde_json::from_value(out["value"].clone()).unwrap()
 }
 
 #[test]

@@ -92,7 +92,8 @@ fn with_eval() -> App {
 fn demo() -> App {
     let mut app = with_eval();
     app.add_module(luna::AgentLink { port: 1 }).unwrap();
-    app.add_module(luna_docs_http::DocsHttp { port: 0 }).unwrap();
+    app.add_module(luna_docs_http::DocsHttp { port: 0 })
+        .unwrap();
     app
 }
 

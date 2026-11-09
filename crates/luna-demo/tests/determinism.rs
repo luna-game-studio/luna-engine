@@ -5,7 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use luna::App;
 use luna::luna_renderer::{Backend, RendererConfig, Target};
-use serde_json::Value;
+use serde_json::json;
 
 const STEPS: u64 = 600;
 
@@ -20,26 +20,16 @@ fn demo() -> App {
     })
 }
 
-/// Runs the capability calls of `scripts/advanced_scene.json`.
+//// Builds `scripts/advanced_scene.ts` with one `script.eval`.
 fn build_advanced_scene(app: &mut App) {
-    let scene: Value =
-        serde_json::from_str(include_str!("../scripts/advanced_scene.json")).unwrap();
-    let mut named = Vec::<(String, u64)>::new();
-    for step in scene["steps"].as_array().unwrap() {
-        let mut args = step["args"].to_string();
-        for (name, e) in &named {
-            args = args.replace(&format!("\"${name}\""), &e.to_string());
-        }
-        let call = step["call"].as_str().unwrap();
-        let result = app
-            .invoke(call, serde_json::from_str(&args).unwrap())
-            .unwrap_or_else(|e| panic!("{call}: {e}"));
-        if let Some(name) = step["as"].as_str() {
-            named.push((name.into(), result["entity"].as_u64().unwrap()));
-        }
-    }
+    let host = app.world.find_singleton(luna::luna_script::MODULE).unwrap();
+    let settings = app.world.get_mut::<luna::luna_script::ScriptSettings>(host);
+    settings.unwrap().eval = 1;
+    let code = include_str!("../scripts/advanced_scene.ts");
+    let grants = json!({ "world_write": ["*"], "invoke": ["physics"] });
+    app.invoke("script.eval", json!({ "code": code, "grants": grants }))
+        .unwrap();
 }
-
 /// The World's snapshot after `STEPS` fixed steps on a pool of `threads`.
 fn snapshot_after_steps(threads: usize) -> Vec<u8> {
     let pool = rayon::ThreadPoolBuilder::new()

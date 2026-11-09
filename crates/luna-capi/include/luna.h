@@ -232,7 +232,7 @@ typedef struct LunaPhysicsShapeCastHit {
   float penetration_depth;
 } LunaPhysicsShapeCastHit;
 
-// The live state of a body, as the `physics.body.get` capability reports it. Flags are 0 or 1;
+// The live state of a body, as `luna.physics.query.v1` `get_body` reports it. Flags are 0 or 1;
 // `mass` is 0 for static and kinematic bodies.
 typedef struct LunaPhysicsBodyInfo {
   // `LUNA_MOTION_*`
@@ -403,8 +403,9 @@ LunaStatus luna_app_update(struct LunaApp *app);
 
 // Adds and enables a module linked into the library by its name, or enables it again if it
 // was disabled: `luna.scene`, `luna.logic`, `luna.platform`, `luna.physics` (adding
-// `luna.scene` first), `luna.physics_hair`, `luna.ui` or `luna.agent_link` (default port), as
-// their `luna_*_add_module` functions do. `LUNA_ERR_NOT_FOUND` for another name.
+// `luna.scene` first), `luna.physics_hair`, `luna.ui`, `luna.script` (the script host, with
+// `script.eval` off until `luna-script::ScriptSettings.eval` is 1) or `luna.agent_link` (default
+// port), as their `luna_*_add_module` functions do. `LUNA_ERR_NOT_FOUND` for another name.
 //
 // # Safety
 // `app` must be a live App; `name` must point to `name_len` bytes.
@@ -955,16 +956,19 @@ LunaStatus luna_physics_get_body(struct LunaApp *app,
                                  uint64_t entity,
                                  struct LunaPhysicsBodyInfo *out);
 
-// Sets the world's gravity (m/s²; the default is 0, -9.81, 0).
+// Sets the world's gravity (m/s²; the default is 0, -9.81, 0): `gravity` of the
+// `luna-physics-module::PhysicsSettings` component on the `luna.physics` singleton.
 //
 // # Safety
 // `app` must be a live App.
 LunaStatus luna_physics_set_gravity(struct LunaApp *app, float x, float y, float z);
 
-// Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw.set`
-// settings (`{"enabled": true, "contacts": true}`; fields left out keep their value). It draws
-// into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values,
-// which change nothing.
+// Changes what physics debug drawing shows from a JSON object of the fields of the
+// `luna-physics-module::PhysicsDebugSettings` component on the `luna.physics` singleton
+// (`{"enabled": true, "contacts": true}`; flags as booleans, `shape_color` and
+// `soft_body_constraint_color` by name; fields left out keep their value). It draws into the
+// renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values, which change
+// nothing.
 //
 // # Safety
 // `app` must be a live App; `json` must point to `len` bytes.
@@ -1014,8 +1018,9 @@ LunaStatus luna_physics_remove(struct LunaApp *app, uint64_t entity);
 
 // Creates a constraint of `type` (`fixed`, `point`, `distance`, `hinge`, `slider`, `cone`,
 // `swing_twist`, `six_dof`, `path`, `pulley`, `gear`, `rack_and_pinion`) between `body1` (0
-// for the world) and `body2` with the settings of `physics.constraint.create` (a JSON object,
-// empty for the defaults) and writes the constraint's entity.
+// for the world) and `body2` with JSON settings (the fields of Jolt's `<Type>ConstraintSettings`
+// in snake case, `space` world or local; empty for the defaults) and writes the constraint's
+// entity: a joint entity with `PhysicsJoint` and its type's component.
 //
 // # Safety
 // `app` must be a live App; `type` and `settings` point to their lengths in bytes;
@@ -1037,8 +1042,9 @@ LunaStatus luna_physics_constraint_set_enabled(struct LunaApp *app,
                                                uint64_t entity,
                                                uint32_t enabled);
 
-// Sets a constraint's motor state and targets from the JSON object of
-// `physics.constraint_motor.set` (without `entity`).
+// Sets a constraint's motor state and targets from a JSON object: `state` (`off`, `velocity`,
+// `position`, `position_and_velocity`; swing twist also `swing_state`, `twist_state`, six DOF
+// `states` by axis) and the `target_*` fields of the joint's component.
 //
 // # Safety
 // `app` must be a live App; `motor` points to `motor_len` bytes.
@@ -1060,8 +1066,10 @@ LunaStatus luna_physics_constraint_get(struct LunaApp *app, uint64_t entity, str
 // `app` must be a live App and `out` a valid pointer.
 LunaStatus luna_physics_constraint_list(struct LunaApp *app, struct LunaBuf *out);
 
-// Spawns a character with the settings of `physics.character.create` (JSON, empty for a virtual
-// capsule character at the origin) and writes its entity.
+// Spawns a character from JSON settings (empty for a virtual capsule character at the origin):
+// `kind` (`virtual` or `rigid`), `shape`, `position`, `rotation`, `layer`, `max_slope_angle`,
+// `mass`, `max_strength`, `friction`, `inner_body`, `stick_to_floor`, `step_up`; writes its
+// entity.
 //
 // # Safety
 // `app` must be a live App; `settings` points to `settings_len` bytes; `out_entity` valid.
@@ -1190,8 +1198,10 @@ LunaStatus luna_physics_ragdoll_activate(struct LunaApp *app, uint64_t entity);
 // `app` must be a live App and `out` a valid pointer.
 LunaStatus luna_physics_ragdoll_get(struct LunaApp *app, uint64_t entity, struct LunaBuf *out);
 
-// Replaces the object layers and which layer pairs collide: the JSON of `physics.layer.set`
-// (`layers`, `collide`, `enable`, `disable`). The world is rebuilt with every body kept.
+// Replaces the object layers and which layer pairs collide from JSON: `layers`
+// (`[{broad_phase, static_only}]`, layer i is entry i), `collide` (every colliding
+// `[layer, layer]` pair), `enable` and `disable` (one pair each); absent fields keep their
+// value. The world is rebuilt with every body kept.
 //
 // # Safety
 // `app` must be a live App; `layers` points to `layers_len` bytes.
@@ -1225,8 +1235,8 @@ LunaStatus luna_physics_add_group_filter(struct LunaApp *app,
 // `app` must be a live App.
 LunaStatus luna_physics_hair_add_module(struct LunaApp *app);
 
-// Grows hair with the settings of `physics_hair.create` (JSON: `entity` to grow on, or
-// `position` of a new head; `strands`, `segments`, `length`, `radius`) and writes the entity.
+// Grows hair from JSON settings (`entity` to grow on, or `position` of a new head; `strands`,
+// `segments`, `length`, `radius`) and writes the entity, which holds `PhysicsHair`.
 //
 // # Safety
 // `app` must be a live App; `settings` points to `settings_len` bytes; `out_entity` valid.
@@ -1388,7 +1398,10 @@ LunaStatus luna_platform_virtual_keyboard_hide(struct LunaApp *app);
 // `app` must be a live App; `json` must point to `len` bytes.
 LunaStatus luna_platform_input_simulate(struct LunaApp *app, const char *json, size_t len);
 
-// Adds, replaces or removes input actions; `json` is the `platform.actions.set` argument object.
+// Adds, replaces or removes input actions. `json` is `{actions, set, reset}`: `actions` maps
+// names to `{bindings, deadzone}` (deadzone defaults to 0.2) or to null to remove the action;
+// new actions join the action set `set` (default `gameplay`); `reset: true` first restores the
+// built-in `ui` and `gameplay` sets.
 //
 // # Safety
 // `app` must be a live App; `json` must point to `len` bytes.
@@ -1567,8 +1580,8 @@ LunaStatus luna_singleton_get(struct LunaApp *app,
 LunaStatus luna_ui_add_module(struct LunaApp *app);
 
 // Spawns a widget of `kind` (`"control"`) last under `parent` (0 is the screen root) and
-// writes its entity to `out`. `props_json` (may be empty) sets initial component fields as
-// the `ui.spawn` capability's `props` do, e.g. `{"UiPlace": {"offsets": [0, 0, 100, 30]}}`.
+// writes its entity to `out`. `props_json` (may be empty) sets initial component fields by
+// component short name, e.g. `{"UiPlace": {"offsets": [0, 0, 100, 30]}}`.
 //
 // # Safety
 // `app` must be a live App; `kind` and `props_json` must point to `kind_len` and `len` bytes;
