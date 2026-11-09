@@ -375,19 +375,10 @@ fn base_scale(world: &World) -> f32 {
         .map_or(1.0, |s| s.theme_scale)
 }
 
-/// Spawns a part of `kind` under `parent` for `owner`.
-fn part(world: &mut World, owner: Entity, parent: Entity, kind: &str, name: &str) -> Entity {
-    let e = spawn(world, kind, Some(parent)).expect("a picker part's parent is a node");
-    world.get_mut::<UiNode>(e).unwrap().flags |= NODE_PART;
-    let part = world.intern(name).0;
-    world.insert(
-        e,
-        (UiPart {
-            owner: Some(owner),
-            part,
-        },),
-    );
-    e
+/// Spawns a control of `kind` last under `parent`. The picker's controls are plain children
+/// laid out by their containers; `UiColorPickerParts` names them.
+fn child(world: &mut World, parent: Entity, kind: &str) -> Entity {
+    spawn(world, kind, Some(parent)).expect("a picker control's parent is a node")
 }
 
 fn min_size(world: &mut World, e: Entity, size: [f32; 2]) {
@@ -419,8 +410,8 @@ fn set_label(world: &mut World, e: Option<Entity>, s: &str) {
     }
 }
 
-fn icon_button(world: &mut World, p: Entity, row: Entity, name: &str, icon_name: &str) -> Entity {
-    let b = part(world, p, row, "button", name);
+fn icon_button(world: &mut World, p: Entity, row: Entity, icon_name: &str) -> Entity {
+    let b = child(world, row, "button");
     let i = icon(world, p, icon_name, "ColorPicker");
     let bt = world.get_mut::<button::UiButton>(b).unwrap();
     bt.icon = i;
@@ -429,8 +420,8 @@ fn icon_button(world: &mut World, p: Entity, row: Entity, name: &str, icon_name:
     b
 }
 
-fn flat_toggle(world: &mut World, p: Entity, parent: Entity, name: &str, text: &str) -> Entity {
-    let b = part(world, p, parent, "button", name);
+fn flat_toggle(world: &mut World, parent: Entity, text: &str) -> Entity {
+    let b = child(world, parent, "button");
     text::set_text(world, b, text);
     world.get_mut::<button::UiButton>(b).unwrap().flat = true;
     world.get_mut::<button::UiPressable>(b).unwrap().toggle_mode = true;
@@ -439,10 +430,13 @@ fn flat_toggle(world: &mut World, p: Entity, parent: Entity, name: &str, text: &
 }
 
 /// A menu button of the picker (Godot's `FlatMenuButton` variation, toggle mode, focus all).
-fn menu_part(world: &mut World, p: Entity, row: Entity, name: &str) -> (Entity, Entity) {
-    let b = part(world, p, row, "menu_button", name);
-    world.get_mut::<UiStyle>(b).unwrap().variation = world.intern("FlatMenuButton").0;
-    world.get_mut::<button::UiButton>(b).unwrap().icon_align = text::ALIGN_H_CENTER;
+fn menu_part(world: &mut World, row: Entity) -> (Entity, Entity) {
+    let b = child(world, row, "menu_button");
+    let flat = world.intern("FlatMenuButton").0;
+    world.get_mut::<UiStyle>(b).unwrap().variation = flat;
+    let bt = world.get_mut::<button::UiButton>(b).unwrap();
+    bt.icon_align = text::ALIGN_H_CENTER;
+    bt.flat = false;
     world.get_mut::<UiFocus>(b).unwrap().mode = FOCUS_ALL;
     min_size(world, b, [28.0 * base_scale(world), 0.0]);
     let m = menu_button::button_popup(world, b).expect("a menu button");
@@ -455,22 +449,22 @@ fn ensure_parts(world: &mut World, p: Entity) {
         return;
     }
     let mut x = UiColorPickerParts::default();
-    let margin = part(world, p, p, "margin", "margin");
+    let margin = child(world, p, "margin");
     let m = constant(world, p, "margin") as i32;
     for side in ["margin_left", "margin_top", "margin_right", "margin_bottom"] {
         style::set_override(world, margin, side, ThemeValue::Constant(m)).unwrap();
     }
-    let column = part(world, p, margin, "vbox", "column");
-    let shape_box = part(world, p, column, "hbox", "shape_box");
+    let column = child(world, margin, "vbox");
+    let shape_box = child(world, column, "hbox");
     world.get_mut::<UiBox>(shape_box).unwrap().alignment = ALIGN_CENTER;
 
-    let row = part(world, p, column, "hbox", "sample_row");
-    x.pick = Some(icon_button(world, p, row, "pick", "screen_picker"));
-    let sample = part(world, p, row, "control", "sample");
+    let row = child(world, column, "hbox");
+    x.pick = Some(icon_button(world, p, row, "screen_picker"));
+    let sample = child(world, row, "control");
     expand(world, sample, 0);
     world.insert(sample, (UiInputLog {},));
     world.get_mut::<UiFocus>(sample).unwrap().mode = FOCUS_NONE;
-    let (shape_button, shape_menu) = menu_part(world, p, row, "shape_button");
+    let (shape_button, shape_menu) = menu_part(world, row);
     for (i, name) in SHAPE_NAMES.iter().enumerate() {
         let id = index_to_shape(i) as i64;
         menu::add_check_item(world, shape_menu, name, id, menu::CHECKABLE_RADIO).unwrap();
@@ -479,11 +473,11 @@ fn ensure_parts(world: &mut World, p: Entity) {
     x.sample = Some(sample);
     x.shape_button = Some(shape_button);
 
-    let row = part(world, p, column, "hbox", "mode_row");
+    let row = child(world, column, "hbox");
     let group = world.spawn((button::UiButtonGroup::default(),));
-    for i in 0..3 {
-        let b = part(world, p, row, "button", "mode");
-        text::set_text(world, b, MODE_NAMES[i]);
+    for (i, name) in MODE_NAMES.iter().enumerate().take(3) {
+        let b = child(world, row, "button");
+        text::set_text(world, b, name);
         expand(world, b, 0);
         let pr = world.get_mut::<button::UiPressable>(b).unwrap();
         pr.toggle_mode = true;
@@ -499,7 +493,7 @@ fn ensure_parts(world: &mut World, p: Entity) {
         }
         x.modes[i] = Some(b);
     }
-    let (mode_button, mode_menu) = menu_part(world, p, row, "mode_button");
+    let (mode_button, mode_menu) = menu_part(world, row);
     for (i, name) in MODE_NAMES.iter().enumerate() {
         menu::add_check_item(world, mode_menu, name, i as i64, menu::CHECKABLE_RADIO).unwrap();
     }
@@ -515,19 +509,19 @@ fn ensure_parts(world: &mut World, p: Entity) {
     x.mode_row = Some(row);
     x.mode_button = Some(mode_button);
 
-    let grid = part(world, p, column, "grid", "sliders");
+    let grid = child(world, column, "grid");
     world.get_mut::<UiGrid>(grid).unwrap().columns = 3;
     expand(world, grid, 0);
     let label_width = constant(world, p, "label_width");
     for i in 0..5 {
-        let l = part(world, p, grid, "label", "label");
+        let l = child(world, grid, "label");
         world.get_mut::<UiPlace>(l).unwrap().size_flags[1] = SIZE_SHRINK_CENTER;
         min_size(world, l, [label_width, 0.0]);
-        let s = part(world, p, grid, "hslider", "slider");
+        let s = child(world, grid, "hslider");
         world.get_mut::<UiPlace>(s).unwrap().size_flags =
             [SIZE_FILL | SIZE_EXPAND, SIZE_SHRINK_CENTER];
         world.get_mut::<UiFocus>(s).unwrap().mode = FOCUS_ACCESSIBILITY;
-        let v = part(world, p, grid, "spin_box", "spin");
+        let v = child(world, grid, "spin_box");
         let sb = world.get_mut::<spin_box::UiSpinBox>(v).unwrap();
         sb.select_all_on_focus = true;
         sb.alignment = text::ALIGN_RIGHT;
@@ -550,14 +544,14 @@ fn ensure_parts(world: &mut World, p: Entity) {
     sb.custom_arrow_round = true;
     x.sliders = Some(grid);
 
-    let row = part(world, p, column, "hbox", "hex_row");
-    let l = part(world, p, row, "label", "hex_label");
+    let row = child(world, column, "hbox");
+    let l = child(world, row, "label");
     min_size(world, l, [38.0 * base_scale(world), 0.0]);
-    let t = part(world, p, row, "button", "hex_type");
+    let t = child(world, row, "button");
     text::set_text(world, t, "#");
     world.get_mut::<button::UiButton>(t).unwrap().flat = true;
     min_size(world, t, [28.0 * base_scale(world), 0.0]);
-    let h = part(world, p, row, "line_edit", "hex");
+    let h = child(world, row, "line_edit");
     expand(world, h, 0);
     world
         .get_mut::<line_edit::UiTextEdit>(h)
@@ -565,24 +559,24 @@ fn ensure_parts(world: &mut World, p: Entity) {
         .select_all_on_focus = true;
     let ph = world.register_blob(line_edit::PLACEHOLDER_BLOB);
     world.set_blob(h, ph, b"Hex code or named color".to_vec());
-    x.hex_copy = Some(icon_button(world, p, row, "hex_copy", "color_copy"));
+    x.hex_copy = Some(icon_button(world, p, row, "color_copy"));
     x.hex_row = Some(row);
     x.hex_label = Some(l);
     x.hex_type = Some(t);
     x.hex = Some(h);
 
-    let sw = part(world, p, column, "vbox", "swatches");
-    let toggle = flat_toggle(world, p, sw, "presets_toggle", "Swatches");
+    let sw = child(world, column, "vbox");
+    let toggle = flat_toggle(world, sw, "Swatches");
     expand(world, toggle, 0);
-    let grid = part(world, p, sw, "grid", "presets");
+    let grid = child(world, sw, "grid");
     world.get_mut::<UiGrid>(grid).unwrap().columns = PRESET_COLUMNS as i32;
     expand(world, grid, 0);
     set_visible(world, Some(grid), false);
-    let add = part(world, p, grid, "button", "add_preset");
+    let add = child(world, grid, "button");
     world.get_mut::<button::UiButton>(add).unwrap().icon = icon(world, p, "add_preset", "");
     world.get_mut::<button::UiButton>(add).unwrap().icon_align = text::ALIGN_H_CENTER;
-    let recent = flat_toggle(world, p, sw, "recent_toggle", "Recent Colors");
-    let recents = part(world, p, sw, "hbox", "recents");
+    let recent = flat_toggle(world, sw, "Recent Colors");
+    let recents = child(world, sw, "hbox");
     world.get_mut::<UiPlace>(recents).unwrap().size_flags[1] = SIZE_SHRINK_BEGIN_FLAG;
     set_visible(world, Some(recents), false);
     x.swatches = Some(sw);
@@ -615,14 +609,6 @@ fn index_to_shape(i: usize) -> u8 {
     }
 }
 
-fn shape_to_index(s: u8) -> Option<usize> {
-    match s {
-        SHAPE_NONE => None,
-        s if s > SHAPE_NONE => Some(s as usize - 1),
-        s => Some(s as usize),
-    }
-}
-
 fn is_ok_shape(shape: u8) -> bool {
     matches!(
         shape,
@@ -649,7 +635,7 @@ fn build_shape(world: &mut World, p: Entity, shape: u8) {
             constant(world, p, "sv_width"),
             constant(world, p, "sv_height"),
         ];
-        let main = part(world, p, shape_box, "control", "shape");
+        let main = child(world, shape_box, "control");
         min_size(world, main, sv);
         if !matches!(
             shape,
@@ -659,7 +645,7 @@ fn build_shape(world: &mut World, p: Entity, shape: u8) {
         }
         x.main = Some(main);
         if has_bar(shape) {
-            let bar = part(world, p, shape_box, "control", "shape_bar");
+            let bar = child(world, shape_box, "control");
             min_size(world, bar, [constant(world, p, "h_width"), 0.0]);
             x.bar = Some(bar);
         }
@@ -760,11 +746,20 @@ fn take_color(world: &mut World, p: Entity, c: Rgba, sliders: bool) {
     update_text(world, p);
 }
 
+/// The picker emits `color_changed`; a colour picker button's picker passes it on to the
+/// button, which takes the colour and emits it too (Godot's `_color_changed`).
 fn color_changed(world: &mut World, p: Entity, cause: u32) {
     let c = picker(world, p).color;
     let mut ev = events::event(world, "color_changed", cause, p);
     ev.f = c.map(f64::from);
     events::emit(world, ev, &[]);
+    if let Some(b) = button_of_picker(world, p) {
+        let bt = world.get_mut::<UiColorPickerButton>(b).unwrap();
+        bt.color = c;
+        bt.shown = c;
+        ev.source = Some(b);
+        events::emit(world, ev, &[]);
+    }
 }
 
 /// The slider maximum, step, spin box arrow step and whether greater values are allowed in
@@ -912,9 +907,9 @@ fn parse_expression(s: &str, current: Rgba) -> Option<Rgba> {
             .split(',')
             .map(|a| spin_box::evaluate(a).map(|x| x as f32))
             .collect();
-        return match v?.as_slice() {
-            &[r, g, b] => Some([r, g, b, 1.0]),
-            &[r, g, b, a] => Some([r, g, b, a]),
+        return match *v?.as_slice() {
+            [r, g, b] => Some([r, g, b, 1.0]),
+            [r, g, b, a] => Some([r, g, b, a]),
             _ => None,
         };
     }
@@ -961,7 +956,9 @@ fn colors(world: &World, e: Entity, blob: &str) -> Vec<Rgba> {
         return vec![];
     };
     let b = world.blob(e, id).unwrap_or_default();
-    b.chunks_exact(16)
+    b.as_chunks::<16>()
+        .0
+        .iter()
         .map(|c| {
             std::array::from_fn(|i| f32::from_le_bytes(c[i * 4..i * 4 + 4].try_into().unwrap()))
         })
@@ -1058,7 +1055,7 @@ fn sync_swatches(world: &mut World, p: Entity, container: Entity, list: &[Rgba],
     }
     let group = world.spawn((button::UiButtonGroup::default(),));
     for c in want {
-        let s = part(world, p, container, "control", "swatch");
+        let s = child(world, container, "control");
         let toggle = button::UiPressable {
             toggle_mode: true,
             group: Some(group),
@@ -1128,8 +1125,8 @@ fn sync_picker(world: &mut World, p: Entity) {
         st.built_mode = cp.mode;
         st.built = true;
         set_state(world, p, st);
-        for i in 0..3 {
-            set_label(world, x.labels[i], LABELS[cp.mode as usize % 4][i]);
+        for (i, label) in LABELS[cp.mode as usize % 4].iter().enumerate() {
+            set_label(world, x.labels[i], label);
             if let Some(b) = x.modes[i] {
                 button::set_pressed_silent(world, b, i == cp.mode as usize);
             }
@@ -1297,17 +1294,24 @@ pub(crate) fn step(world: &mut World) {
         }
     }
     // What the pickers emitted while handling is theirs: skip it.
-    world.insert_resource(ColorEvents(events::cursor(world)));
+    let end = events::cursor(world);
+    world.insert_resource(ColorEvents(end));
 }
 
-/// The picker owning part `e`, and the part: a menu answers for its button.
+/// The picker holding control `e` (its nearest picker ancestor), and the control: a menu
+/// answers for its button.
 fn owner(world: &World, e: Entity) -> Option<(Entity, Entity)> {
     let e = match world.get::<UiWindow>(e).and_then(|w| w.owner) {
         Some(o) if world.get::<menu::UiMenu>(e).is_some() => o,
         _ => e,
     };
-    let o = world.get::<UiPart>(e)?.owner?;
-    world.get::<UiColorPicker>(o).is_some().then_some((o, e))
+    let mut x = tree::parent(world, e)?;
+    loop {
+        if world.get::<UiColorPicker>(x).is_some() {
+            return Some((x, e));
+        }
+        x = tree::parent(world, x)?;
+    }
 }
 
 fn handle(world: &mut World, (ev, payload): Received) {
@@ -1345,18 +1349,6 @@ fn handle(world: &mut World, (ev, payload): Received) {
                 end_eyedropper(world, p, None, ev.cause);
             }
         }
-        return;
-    }
-    if kind == "color_changed"
-        && let Some(b) = button_of_picker(world, src)
-    {
-        let c = ev.f.map(|x| x as f32);
-        let bt = world.get_mut::<UiColorPickerButton>(b).unwrap();
-        bt.color = c;
-        bt.shown = c;
-        let mut out = events::event(world, "color_changed", ev.cause, b);
-        out.f = ev.f;
-        events::emit(world, out, &[]);
         return;
     }
     let Some((p, part)) = owner(world, src) else {
@@ -2184,7 +2176,7 @@ fn place_popup(world: &mut World, b: Entity, bt: UiColorPickerButton) {
         below
     };
     let mut s = overlay::window_state(world, w);
-    s.request = [x, y, 0.0, 0.0];
+    s.request = [x, y, min[0].max(1.0), min[1].max(1.0)];
     overlay::set_window_state(world, w, s);
 }
 
