@@ -6,8 +6,9 @@
 //!   services, the nodes that changed since the last frame: the whole tree after each of its
 //!   requests, then only nodes whose description differs, found from change logs. A node's id is
 //!   its entity's bits; the window is [`WINDOW_NODE`], announcements are [`ANNOUNCER_NODE`].
-//!   A native window has a reader of its own (`ScreenReader` on its root) and a tree of its own
-//!   ([`window_tree`]); the main window's tree leaves it out.
+//!   A native window that may take the system focus has a reader of its own (`ScreenReader` on
+//!   its root) and a tree of its own ([`window_tree`]), which the main window's leaves out; one
+//!   that never takes it (a popup) is read in its owner's tree.
 //! - **Descriptions** come from the node's components ([`roles::WIDGETS`]), overridden by
 //!   `UiA11y` (role, live mode) and the `A11Y_*` blobs.
 //! - **Actions** arrive as `InputEvent` records and are routed in `luna.ui.route` (`actions`).
@@ -20,11 +21,11 @@ pub mod roles;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use luna_ecs::{ChangeCursor, Entity, Hierarchy, World};
-use luna_platform::Services;
 pub use luna_platform::accesskit;
 use luna_platform::accesskit::{
     Affine, Live, Node, NodeId, Rect, Role, TreeId, TreeInfo, TreeUpdate,
 };
+use luna_platform::{Services, takes_focus};
 use luna_platform_module::{NativeWindow, PLATFORM, ScreenReader};
 
 pub(crate) use actions::route;
@@ -127,8 +128,8 @@ pub(crate) fn describe(world: &World, e: Entity) -> Node {
     n.set_children(kids.map(node_id).collect::<Vec<_>>());
     if world.get::<UiRoot>(e).is_some() {
         let (size, mut xform) = overlay::root_frame(world, e);
-        // A native window's root sits at its OS window's corner.
-        let origin = overlay::draw_origin(world, e);
+        // Placed in the pixels of the OS window whose tree holds it.
+        let origin = host(world, e).map_or([0.0; 2], |t| overlay::draw_origin(world, t));
         xform[4] -= origin[0];
         xform[5] -= origin[1];
         n.set_transform(Affine::new(xform.map(f64::from)));
@@ -209,29 +210,49 @@ pub(crate) fn describe(world: &World, e: Entity) -> Node {
     n
 }
 
-/// The UI roots the main window's reader sees: screen roots by layer, then shown embedded
-/// windows, bottom first.
-fn roots(world: &mut World) -> Vec<Entity> {
+/// The native window whose tree holds root `r`'s nodes; none for the main window's. A native
+/// window that may take the system focus has a tree of its own; one that never does (a popup)
+/// is read in the tree of the window owning it, as an embedded window or the screen is in the
+/// main window's.
+fn host(world: &World, r: Entity) -> Option<Entity> {
+    let mut r = r;
+    loop {
+        if takes_focus(world.get::<NativeWindow>(r)?.flags) {
+            return Some(r);
+        }
+        let owner = world
+            .get::<UiWindow>(r)?
+            .owner
+            .filter(|&o| world.contains(o))?;
+        let next = roles::root_of(world, owner);
+        if next == r {
+            return None;
+        }
+        r = next;
+    }
+}
+
+/// The UI roots in the main window's tree (`native` none: screen roots by layer, then the
+/// shown windows it holds, bottom first) or in native window `native`'s (it and the shown
+/// windows it holds).
+fn roots(world: &mut World, native: Option<Entity>) -> Vec<Entity> {
     let mut screens: Vec<(i32, Entity)> = all::<UiRoot>(world)
         .into_iter()
         .filter(|(e, r)| r.kind == ROOT_SCREEN && tree::parent(world, *e).is_none())
+        .filter(|_| native.is_none())
         .map(|(e, r)| (r.layer, e))
         .collect();
     screens.sort_by_key(|&(layer, e)| (layer, e.to_bits()));
     let mut out: Vec<Entity> = screens.into_iter().map(|s| s.1).collect();
     let windows = overlay::stack(world);
-    out.extend(
-        windows
-            .into_iter()
-            .filter(|&w| !overlay::is_native(world, w)),
-    );
+    out.extend(windows.into_iter().filter(|&w| host(world, w) == native));
     out
 }
 
-/// The top node of the main window's tree (`native` none: its roots and the announcer) or of
-/// native window `native`'s (its root).
+/// The top node of the main window's tree (`native` none, with the announcer) or of native
+/// window `native`'s.
 fn window_node(world: &mut World, native: Option<Entity>) -> Node {
-    let roots = native.map_or_else(|| roots(world), |w| vec![w]);
+    let roots = roots(world, native);
     let scale = roots
         .first()
         .and_then(|&r| world.get::<UiRoot>(r))
@@ -266,15 +287,15 @@ fn announcer_node(world: &World) -> Node {
     n
 }
 
-/// The node a reader's focus is on: in native window `native`, its keyboard focus owner (the
-/// window itself without one); in the main window, that of the focused embedded window (the
-/// window itself without one) or of the screen; or the item the owner has current.
+/// The node a reader's focus is on in the main window's tree (`native` none) or native window
+/// `native`'s: the keyboard focus owner of the focused window when that tree holds it (the
+/// window itself without one), else of native window `native` (itself without one) or of the
+/// screen; or the item the owner has current.
 fn focus_target(world: &mut World, native: Option<Entity>) -> Option<Entity> {
-    let window = native
-        .or_else(|| overlay::focused_window(world).filter(|&w| !overlay::is_native(world, w)));
-    let owner = match window {
+    let focused = overlay::focused_window(world).filter(|&w| host(world, w) == native);
+    let owner = match focused.or(native) {
         Some(w) => Some(focus_owner(world, w).unwrap_or(w)),
-        None => roots(world)
+        None => roots(world, None)
             .into_iter()
             .filter(|&r| {
                 world
@@ -365,8 +386,9 @@ pub fn tree(world: &mut World) -> A11yTree {
     build(world, None)
 }
 
-/// Native window `w`'s whole tree as its reader would get it now: a window node in its pixels
-/// holding its root.
+/// Native window `w`'s whole tree as its reader would get it now (`w` one that may take the
+/// system focus): a window node in its pixels holding its root and the shown windows read in
+/// it.
 pub fn window_tree(world: &mut World, w: Entity) -> A11yTree {
     build(world, Some(w))
 }
@@ -451,8 +473,8 @@ impl A11y {
         let mut read = Vec::new();
         world
             .query::<(Entity, &NativeWindow, &ScreenReader)>()
-            .for_each(world, |(e, _, r)| {
-                if r.active != 0 {
+            .for_each(world, |(e, w, r)| {
+                if r.active != 0 && takes_focus(w.flags) {
                     read.push((e, r.requests));
                 }
             });

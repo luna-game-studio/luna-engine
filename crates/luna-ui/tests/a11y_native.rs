@@ -1,9 +1,12 @@
-//! Accessibility of native windows: each OS window's reader gets a tree of its own, in that
-//! window's pixels, with its own focus; the main window's tree leaves its content out.
+//! Accessibility of native windows: each OS window that may take the system focus gets a tree
+//! of its own for its reader, in that window's pixels, with its own focus, and the main
+//! window's tree leaves its content out; a window that never takes the focus (a popup) is read
+//! in its owner's tree.
 
 use luna_ecs::Entity;
-use luna_platform::Services;
 use luna_platform::accesskit::Role;
+use luna_platform::{Services, takes_focus};
+use luna_platform_module::NativeWindow;
 use luna_ui::a11y::{self, A11yTree, WINDOW_NODE, node_id};
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
@@ -202,4 +205,62 @@ fn a_window_turning_embedded_rejoins_the_main_readers_tree() {
     assert_eq!(mirror.node(inside).label(), Some("Inside"));
     assert!(updates(&mut ui, window.to_bits()).is_empty());
     assert!(!services(&mut ui).a11y_active_in(window.to_bits()));
+}
+
+/// Shows a forced-native popup owned by `owner` at `rect`, holding a button `Item`.
+fn native_popup(ui: &mut UiTestApp, owner: Entity, rect: [f32; 4]) -> (Entity, Entity) {
+    let p = luna_ui::spawn(ui.world(), "popup", None).unwrap();
+    ui.get_mut::<UiWindow>(p).force_native = true;
+    ui.get_mut::<UiWindow>(p).owner = Some(owner);
+    let item = button(ui, p, "Item");
+    popup(ui.world(), p, rect).unwrap();
+    ui.input(vec![]);
+    ui.step();
+    (p, item)
+}
+
+fn translation(tree: &A11yTree, e: Entity) -> [f64; 2] {
+    let c = tree.node(e).transform().unwrap().as_coeffs();
+    [c[4], c[5]]
+}
+
+#[test]
+fn a_native_popup_that_never_takes_the_focus_is_read_in_its_owners_tree() {
+    let Scene {
+        mut ui,
+        main,
+        window,
+        inside,
+    } = scene();
+    let (p, item) = native_popup(&mut ui, main, [300.0, 200.0, 80.0, 60.0]);
+    let flags = ui.world().get::<NativeWindow>(p).unwrap().flags;
+    assert!(!takes_focus(flags), "an OS popup");
+    let flags = ui.world().get::<NativeWindow>(window).unwrap().flags;
+    assert!(takes_focus(flags), "an OS window");
+    let tree = ui.a11y_tree();
+    assert!(
+        tree.nodes[&WINDOW_NODE].children().contains(&node_id(p)),
+        "read through the main window"
+    );
+    assert_eq!(translation(&tree, p), [300.0, 200.0]);
+    assert_eq!(tree.node(item).label(), Some("Item"));
+    assert!(tree.get(window).is_none(), "a tree of its own");
+
+    let (q, inner) = native_popup(&mut ui, inside, [120.0, 130.0, 50.0, 40.0]);
+    let own = a11y::window_tree(ui.world(), window);
+    assert_eq!(
+        own.nodes[&WINDOW_NODE].children(),
+        [node_id(window), node_id(q)],
+        "read through the window owning it"
+    );
+    assert_eq!(
+        translation(&own, q),
+        [20.0, 30.0],
+        "in that window's pixels"
+    );
+    assert_eq!(own.node(inner).label(), Some("Item"));
+    assert!(ui.a11y_tree().get(q).is_none());
+    grab_focus(ui.world(), inner).unwrap();
+    ui.step();
+    assert_eq!(a11y::window_tree(ui.world(), window).focus, node_id(inner));
 }

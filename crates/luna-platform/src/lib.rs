@@ -36,6 +36,7 @@ pub use services::{
     Cursor, CursorImage, CursorShape, FileDialogRequest, ImeArea, ImeRequest, ImeState,
     ImeSurrounding, NATIVE_ALWAYS_ON_TOP, NATIVE_BORDERLESS, NATIVE_NO_FOCUS, NATIVE_POPUP,
     NATIVE_RESIZABLE, NATIVE_TRANSPARENT, RgbaImage, Services, TextPurpose, WindowRequest,
+    takes_focus,
 };
 pub use tasks::{spawn_task, thread_count};
 pub use time::Time;

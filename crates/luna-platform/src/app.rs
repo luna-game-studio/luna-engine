@@ -200,15 +200,17 @@ impl Platform {
                     let _ = n.2.request_inner_size(size);
                     n.1 = *r;
                 }
-                // The screen-reader adapter must exist before the window is first shown.
+                // The screen-reader adapter (only of a window that may take the system focus;
+                // the others' content stays in their owner's tree) must exist before the
+                // window is first shown.
                 None => {
                     match event_loop.create_window(self.native_attributes(r).with_visible(false)) {
                         Ok(w) => {
                             #[cfg(not(target_arch = "wasm32"))]
-                            self.native_a11y.insert(
-                                w.id(),
-                                crate::a11y::adapter(event_loop, &w, &self.services, id),
-                            );
+                            if crate::takes_focus(r.flags) {
+                                let a = crate::a11y::adapter(event_loop, &w, &self.services, id);
+                                self.native_a11y.insert(w.id(), a);
+                            }
                             w.set_visible(true);
                             self.natives.insert(w.id(), (id, *r, Arc::new(w)));
                             changed = true;
@@ -419,9 +421,10 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
             None => return,
         };
         #[cfg(not(target_arch = "wasm32"))]
-        match platform.native_a11y.get_mut(&id) {
-            Some(adapter) => adapter.process_event(&platform.natives[&id].2, &event),
-            None => platform.a11y.process_event(&platform.window, &event),
+        if let Some(adapter) = platform.native_a11y.get_mut(&id) {
+            adapter.process_event(&platform.natives[&id].2, &event);
+        } else if source == 0 {
+            platform.a11y.process_event(&platform.window, &event);
         }
         platform.pump_input();
         match event {

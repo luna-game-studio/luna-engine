@@ -354,6 +354,13 @@ pub const NATIVE_NO_FOCUS: u32 = 16;
 /// A popup: a menu or tooltip-like window above its owner.
 pub const NATIVE_POPUP: u32 = 32;
 
+/// Whether an OS window asked with `flags` may take the system focus: not a popup (on X11 it
+/// leaves the focus with the main window) nor one opened without the focus. Only such a window
+/// gets a screen-reader tree of its own; a reader finds the others' content in their owner's.
+pub fn takes_focus(flags: u32) -> bool {
+    flags & (NATIVE_POPUP | NATIVE_NO_FOCUS) == 0
+}
+
 impl State {
     fn shown_cursor(&self) -> Cursor {
         match &self.cursor {
