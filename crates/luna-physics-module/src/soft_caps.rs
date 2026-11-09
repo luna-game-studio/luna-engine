@@ -10,7 +10,7 @@ use crate::soft::{
 };
 
 /// Entity 19 (generation 1) of the capability check fixture is a cloth.
-const FIXTURE_SOFT: u64 = (1 << 32) | 35;
+const FIXTURE_SOFT: u64 = (1 << 32) | 39;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let soft =
