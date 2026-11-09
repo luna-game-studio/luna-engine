@@ -263,6 +263,8 @@ enum Source {
 struct Tree {
     o: PreOrder,
     flags: Vec<u8>,
+    /// Per node, as of its last measure: whether its height follows its width.
+    hfw: Vec<bool>,
 }
 
 /// Where a node's rect stood when the frame's layout first touched it.
@@ -626,6 +628,7 @@ impl Cache {
                     reindex.push(t);
                     Tree {
                         flags: vec![0; o.entities.len()],
+                        hfw: vec![false; o.entities.len()],
                         o,
                     }
                 }
@@ -687,9 +690,13 @@ impl Cache {
                 let tree = &self.trees[t];
                 let w: &World = world;
                 let fns = &self.measures;
-                let out = par_map(&idx, |i| measure(w, tree.o.entities[i as usize], fns).1);
+                let out = par_map(&idx, |i| {
+                    let (_, m, hfw) = measure(w, tree.o.entities[i as usize], fns);
+                    (m, hfw)
+                });
                 stats.measured += idx.len() as u32;
-                for (i, m) in idx.into_iter().zip(out) {
+                for (i, (m, hfw)) in idx.into_iter().zip(out) {
+                    self.trees[t].hfw[i as usize] = hfw;
                     let (tu, e) = (t as u32, self.entity(t as u32, i));
                     let old = measure_of(world, e);
                     if m == old {
@@ -726,8 +733,8 @@ impl Cache {
                 let idx = self.dirty_at(t, d, PLACE | GLOBAL | SORT);
                 let tree = &self.trees[t];
                 let w: &World = world;
-                let (fns, index) = (&self.measures, &self.index);
-                let out = par_map(&idx, |i| arrange(w, tree, i, &slots, env, fns, index));
+                let index = &self.index;
+                let out = par_map(&idx, |i| arrange(w, tree, i, &slots, env, index));
                 stats.arranged += idx.len() as u32;
                 for (i, out) in idx.into_iter().zip(out) {
                     let tu = t as u32;
@@ -838,10 +845,6 @@ pub(crate) fn par_map<I: Copy + Sync, T: Send>(
     idx.iter().map(|&i| f(i)).collect()
 }
 
-fn height_for_width(world: &World, e: Entity, added: &Measures) -> bool {
-    measure_fn(world, e, added).is_some_and(|f| f.height_for_width)
-}
-
 fn is_top(world: &World, e: Entity) -> bool {
     world
         .get::<UiNode>(e)
@@ -852,14 +855,16 @@ fn measure_of(world: &World, e: Entity) -> UiMeasure {
     world.get::<UiMeasure>(e).copied().unwrap_or_default()
 }
 
-/// The content minimum and the new `UiMeasure` of `e` from its children's measures.
-fn measure(world: &World, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure) {
+/// The content minimum and the new `UiMeasure` of `e` from its children's measures, and whether
+/// its height follows its width.
+fn measure(world: &World, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure, bool) {
     let p = place_of(world, e);
     let old = measure_of(world, e);
     let mut content = [0.0f32; 2];
     let mut desired = [0.0f32; 2];
     let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    if let Some(f) = measure_fn(world, e, added) {
+    let f = measure_fn(world, e, added);
+    if let Some(f) = f {
         content = (f.min)(world, e, size[0]);
     }
     if let Some(d) = widgets::label::desired(world, e, size[0]) {
@@ -877,7 +882,8 @@ fn measure(world: &World, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure) 
         let d = desired[i].max(min[i]);
         if max[i] >= 0.0 { d.min(max[i]) } else { d }
     });
-    (content, UiMeasure { min, desired, max })
+    let hfw = f.is_some_and(|f| f.height_for_width);
+    (content, UiMeasure { min, desired, max }, hfw)
 }
 
 /// What arranging one node produced.
@@ -901,7 +907,6 @@ fn arrange(
     i: u32,
     slots: &[Option<UiRect>],
     env: &Env,
-    fns: &Measures,
     index: &HashMap<Entity, (u32, u32)>,
 ) -> Arranged {
     let o = &tree.o;
@@ -946,7 +951,7 @@ fn arrange(
     let mut remax = Vec::new();
     let arranger = env.arranger(world, e);
     let wraps = |a: usize| rect.size[a] != old.size[a];
-    let rewrap = wraps(0) && height_for_width(world, e, fns)
+    let rewrap = wraps(0) && tree.hfw[i as usize]
         || wraps(1) && widgets::visuals::width_for_height(world, e)
         || arranger
             .as_ref()
