@@ -270,7 +270,7 @@ The script host does the same on behalf of a script module (§6): it adds the sc
 
 ## 6. As a TypeScript script module
 
-Same data contract, same systems, as a script module that `luna.script` loads at runtime on every target, the web included ([scripting.md](scripting.md)). Its manifest, `scripts/combat/combat.toml`, is the hot module's with two differences: the docs are the Rust module's (`docs = "../../docs"`), since the contract is, and `luna.core` is a requirement, because the systems import `FixedTime` from its contract module:
+Same data contract, same systems, as a script module that `luna.script` loads at runtime on every target, the web included ([scripting.md](scripting.md)). Its manifest, `scripts/combat/combat.toml`, is the hot module's without `abi` (scripts do not speak the C ABI) and with two more differences: the docs are the Rust module's (`docs = "../../docs"`), since the contract is, and `luna.core` is a requirement, because the systems import `FixedTime` from its contract module:
 
 ```toml
 [[requires]]
