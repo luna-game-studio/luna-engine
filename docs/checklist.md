@@ -271,18 +271,18 @@
 
 - [x] 调研：脚本语言与运行时 — #167
 - [x] 设计：`docs/design/scripting.md`、ADR 0023、术语表、切片 S1–S12 — #175
-- [ ] S1 `luna.script` 基于 QuickJS-NG：JavaScript 脚本模块（沙箱：授权、fuel、内存与栈限额）
-- [ ] S2 用 oxc 支持 TypeScript、契约模块与生成的类型声明
-- [ ] S3 脚本在查询之外的数据访问；脚本提供与使用 API 表
-- [ ] S4 `script.eval` 与 `script.describe`
-- [ ] S5 浏览器 JS 后端（独立 realm）
-- [ ] S6 V8 后端（`v8` 特性，默认关闭）
-- [ ] S7 并行脚本系统（每个工作线程一个副本）
-- [ ] S8 确定性：`luna.math`，脚本模块测试覆盖所有后端
-- [ ] S9 MCP 能力目录迁移 I：API 表项、eval 示例、标记弃用
-- [ ] S10 MCP 能力目录迁移 II：删除已弃用能力
-- [ ] S11 TypeScript 写的 gameplay 示例、指南与范式文档
-- [ ] S12 网页：把源码模块静态链接进 wasm 构建
+- [ ] S1 `luna.script` 基于 QuickJS-NG：JavaScript 脚本模块（沙箱：授权、fuel、内存与栈限额） — #177
+- [ ] S2 用 oxc 支持 TypeScript、契约模块与生成的类型声明 — #178
+- [ ] S3 脚本在查询之外的数据访问；脚本提供与使用 API 表 — #179
+- [ ] S4 `script.eval` 与 `script.describe` — #180
+- [ ] S5 浏览器 JS 后端（独立 realm） — #181
+- [ ] S6 V8 后端（`v8` 特性，默认关闭） — #182
+- [ ] S7 并行脚本系统（每个工作线程一个副本） — #183
+- [ ] S8 确定性：`luna.math`，脚本模块测试覆盖所有后端 — #184
+- [ ] S9 MCP 能力目录迁移 I：API 表项、eval 示例、标记弃用 — #185
+- [ ] S10 MCP 能力目录迁移 II：删除已弃用能力 — #186
+- [ ] S11 TypeScript 写的 gameplay 示例、指南与范式文档 — #187
+- [ ] S12 网页：把源码模块静态链接进 wasm 构建 — #188
 
 ## D. 遗留缺口
 
