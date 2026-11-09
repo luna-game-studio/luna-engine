@@ -903,11 +903,10 @@ fn text_nodes(world: &mut World) -> BTreeSet<Entity> {
         .for_each(world, |(e, _, _)| {
             out.insert(e);
         });
-    out.extend(
-        all::<widgets::rich_text::UiRichText>(world)
-            .into_iter()
-            .map(|(e, _)| e),
-    );
+    let rich = all::<widgets::rich_text::UiRichText>(world)
+        .into_iter()
+        .map(|(e, _)| e);
+    out.extend(rich.filter(|&e| widgets::rich_text::draws(world, e)));
     out
 }
 

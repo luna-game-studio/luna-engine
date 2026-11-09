@@ -187,8 +187,9 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         })
 }
 
+/// Whether `e` is a rich text label node (kind definitions carry the component too).
 pub(crate) fn draws(world: &World, e: Entity) -> bool {
-    world.get::<UiRichText>(e).is_some()
+    world.get::<UiRichText>(e).is_some() && world.get::<UiNode>(e).is_some()
 }
 
 fn put<T: luna_ecs::Component + PartialEq>(world: &mut World, e: Entity, v: T) -> bool {
