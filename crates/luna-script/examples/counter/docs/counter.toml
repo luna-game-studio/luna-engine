@@ -16,7 +16,7 @@ fields = [
 [[entry]]
 id = "example.counter_js::Scaled"
 kind = "component"
-summary = "The counter times the gain, kept by the fixed-step `example.counter_js.scale` system; a row is marked changed only when its value changes, and a value past u32 faults the module."
+summary = "The counter times the gain, kept by the fixed-step `example.counter_js.scale` system, marked only when it changes; past u32 the module faults."
 fields = [
   { name = "value", type = "u32" },
 ]
