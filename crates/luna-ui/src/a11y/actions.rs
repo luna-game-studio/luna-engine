@@ -13,6 +13,7 @@ use crate::widgets::range::UiRange;
 use crate::widgets::tabs::UiTab;
 use crate::widgets::{
     button, foldable, graph_node, item_list, line_edit, menu, range, scroll, spin_box, split, tabs,
+    text_edit,
 };
 use crate::*;
 
@@ -111,6 +112,8 @@ fn act(world: &mut World, e: Entity, action: &str, value: &str, xy: [f32; 2], ca
                 if let Some(s) = parent {
                     let _ = split::set_split_offset(world, s, d.index as usize, v as i32);
                 }
+            } else if world.get::<text_edit::UiTextArea>(e).is_some() {
+                text_edit::a11y_action(world, e, action, value, xy, cause);
             } else if world.get::<line_edit::UiTextEdit>(e).is_some() {
                 line_edit::a11y_action(world, e, action, value, cause);
             } else if let (Some(_), Some(v)) = (world.get::<UiRange>(e), number) {
@@ -124,7 +127,9 @@ fn act(world: &mut World, e: Entity, action: &str, value: &str, xy: [f32; 2], ca
                 .and_then(|p| p.owner)
                 .filter(|&o| world.get::<line_edit::UiTextEdit>(o).is_some())
                 .unwrap_or(e);
-            if action == "set_text_selection" {
+            if world.get::<text_edit::UiTextArea>(field).is_some() {
+                text_edit::a11y_action(world, field, action, value, xy, cause);
+            } else if action == "set_text_selection" {
                 line_edit::select(world, field, xy[0] as i64, xy[1] as i64);
             } else {
                 line_edit::a11y_action(world, field, action, value, cause);

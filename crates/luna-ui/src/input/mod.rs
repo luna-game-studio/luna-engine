@@ -257,6 +257,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::scroll::pointer(world, n, ev.record, at) {
             return true;
         }
+        if f != MOUSE_IGNORE && widgets::text_edit::mouse::pointer(world, n, ev.record, at) {
+            return true;
+        }
         if f != MOUSE_IGNORE && widgets::item_list::pointer(world, n, ev.record, at) {
             return true;
         }

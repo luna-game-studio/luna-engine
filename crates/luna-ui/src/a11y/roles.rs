@@ -23,7 +23,7 @@ use crate::widgets::tabs::{UiTab, UiTabBar};
 use crate::widgets::visuals::{UiColorRect, UiNinePatch, UiPanel, UiTextureRect};
 use crate::widgets::{
     color, dialog, file_dialog, item_list, line_edit, rich_text, spin_box, split, subviewport,
-    tree_a11y, video,
+    text_edit, tree_a11y, video,
 };
 use crate::*;
 
@@ -100,6 +100,10 @@ type Describe = fn(&World, Entity, &mut Node) -> bool;
 /// components it reads, which a reader's tree watches for changes. One line per widget.
 pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     (&[UiPart::NAME, line_edit::UiTextEdit::NAME], text_run),
+    (
+        &[text_edit::UiTextArea::NAME, line_edit::UiTextEdit::NAME],
+        text_area,
+    ),
     (&[line_edit::UiTextEdit::NAME], text_field),
     (&[spin_box::UiSpinBox::NAME, UiRange::NAME], spin),
     (&[split::UiSplitDragger::NAME, UiSplit::NAME], dragger),
@@ -171,6 +175,7 @@ pub(crate) const BLOBS: &[&str] = &[
     TYPE_NAMES_BLOB,
     CELLS_BLOB,
     CELL_TEXT_BLOB,
+    text_edit::CARETS_BLOB,
 ];
 
 /// The nodes whose description reads `e`'s state beyond its parent and children: a colour
@@ -379,6 +384,48 @@ fn text_field(world: &World, e: Entity, n: &mut Node) -> bool {
             anchor: at(anchor),
             focus: at(te.caret),
         });
+    }
+    true
+}
+
+/// A text edit: a multi-line field whose text label part is its one text run, with the main
+/// caret's selection.
+fn text_area(world: &World, e: Entity, n: &mut Node) -> bool {
+    let (Some(_), Some(te)) = (
+        world.get::<text_edit::UiTextArea>(e),
+        world.get::<line_edit::UiTextEdit>(e),
+    ) else {
+        return false;
+    };
+    n.set_role(Role::MultilineTextInput);
+    n.set_value(text_of(world, e));
+    if !te.editable {
+        n.set_read_only();
+    }
+    actions(
+        n,
+        &[
+            Action::SetTextSelection,
+            Action::ReplaceSelectedText,
+            Action::SetValue,
+        ],
+    );
+    if te.context_menu {
+        n.add_action(Action::ShowContextMenu);
+    }
+    leaf(n);
+    if let Some(run) = run_of(world, e) {
+        n.push_child(node_id(run));
+        let at = |i: usize| TextPosition {
+            node: node_id(run),
+            character_index: i,
+        };
+        if let Some((anchor, focus)) = text_edit::a11y_selection(world, e) {
+            n.set_text_selection(TextSelection {
+                anchor: at(anchor),
+                focus: at(focus),
+            });
+        }
     }
     true
 }

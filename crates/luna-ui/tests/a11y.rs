@@ -893,3 +893,47 @@ fn a_sub_viewport_host_holds_the_root_it_shows() {
     assert_eq!(tree.node(root).children(), [node_id(b)]);
     assert_eq!(tree.node(b).label(), Some("Inside"));
 }
+
+#[test]
+fn text_edits_show_their_lines_and_main_caret_and_take_reader_edits() {
+    use luna_ui::widgets::text_edit::{text_edit, text_edit_buffer};
+    let mut ui = UiTestApp::new();
+    let area = spawn(&mut ui, "text_edit", "one\ntwo");
+    text_edit(ui.world(), area, |t| t.select((0, 1), (1, 2), 0)).unwrap();
+    ui.step();
+    let tree = ui.a11y_tree();
+    let n = tree.node(area);
+    assert_eq!(n.role(), Role::MultilineTextInput);
+    assert_eq!(n.value(), Some("one\ntwo"));
+    assert!(n.supports_action(Action::SetValue));
+    assert!(n.supports_action(Action::ReplaceSelectedText));
+    let run = &tree.nodes[&n.children()[0]];
+    assert_eq!((run.role(), run.value()), (Role::TextRun, Some("one\ntwo")));
+    let sel = n.text_selection().unwrap();
+    assert_eq!(
+        (sel.anchor.character_index, sel.focus.character_index),
+        (1, 6)
+    );
+
+    // A reader selects by char index across lines and types over the selection.
+    act(
+        &mut ui,
+        area,
+        "set_text_selection",
+        A11yData::Selection {
+            anchor: 2,
+            focus: 5,
+        },
+    );
+    let b = text_edit_buffer(ui.world(), area).unwrap();
+    assert_eq!(b.selected_text(None), "e\nt");
+    act(&mut ui, area, "replace_selected_text", value("-"));
+    assert_eq!(text::text(ui.world(), area), "on-wo");
+    act(&mut ui, area, "set_value", value("a\nb"));
+    assert_eq!(text::text(ui.world(), area), "a\nb");
+    ui.get_mut::<UiTextEdit>(area).editable = false;
+    ui.step();
+    assert!(node(&mut ui, area).is_read_only());
+    act(&mut ui, area, "set_value", value("no"));
+    assert_eq!(text::text(ui.world(), area), "a\nb");
+}

@@ -172,7 +172,9 @@ fn deliver(
     if widgets::tree_edit::key(world, owner, r, &mut is) {
         return true;
     }
-    if widgets::line_edit::key(world, owner, r, payload, ev, keys.apple) {
+    if widgets::line_edit::key(world, owner, r, payload, ev, keys.apple)
+        || widgets::text_edit::keys::key(world, owner, r, payload, ev, keys.apple)
+    {
         return true;
     }
     let Some(ev) = ev else {

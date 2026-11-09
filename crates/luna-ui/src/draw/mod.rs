@@ -327,6 +327,7 @@ impl Draw {
                 let stops = world.register_blob(text::TAB_STOPS_BLOB);
                 vec![
                     changed::<text::UiLabel>(world),
+                    changed::<widgets::text_edit::draw::UiTextEditPaint>(world),
                     changed::<widgets::rich_text::UiRichText>(world),
                     changed::<widgets::rich_text::UiRichTextState>(world),
                     world.track_blob_changes(text),
@@ -452,6 +453,7 @@ impl Draw {
                     || widgets::item_list::draws(world, *e)
                     || widgets::subviewport::draws(world, *e)
                     || widgets::video::draws(world, *e)
+                    || widgets::text_edit::draw::draws(world, *e)
                     || widgets::rich_text::draws(world, *e)
                     || widgets::graph::draws(world, *e)
             };
@@ -504,6 +506,7 @@ impl Draw {
                     || widgets::item_list::draws(world, e)
                     || widgets::subviewport::draws(world, e)
                     || widgets::video::draws(world, e)
+                    || widgets::text_edit::draw::draws(world, e)
                     || widgets::rich_text::draws(world, e)
                     || widgets::graph::draws(world, e)
             }));
@@ -615,6 +618,7 @@ impl Draw {
             widgets::item_list::drawing(world, e),
             widgets::subviewport::drawing(world, e),
             widgets::video::drawing(world, e),
+            widgets::text_edit::draw::drawing(world, e),
             widgets::rich_text::drawing(world, e),
             widgets::graph::drawing(world, e),
         ]
@@ -636,7 +640,11 @@ impl Draw {
         };
         let boxes = paint::paint(&behind, world, &mut place);
         // A foldable container's boxes may be drawn upside down, so they take transforms.
-        let own = widgets::foldable::drawing(world, e);
+        let own = [
+            widgets::foldable::drawing(world, e),
+            widgets::text_edit::draw::over(world, e),
+        ]
+        .concat();
         let bytes = [own, bitmaps.to_bytes(), blob.to_vec()].concat();
         let mut painted = paint::paint(&bytes, world, &mut place);
         // Boxes and visuals set no transforms, so their primitives keep the node's own entry.

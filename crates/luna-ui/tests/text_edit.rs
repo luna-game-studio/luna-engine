@@ -5,6 +5,7 @@
 use luna_ecs::Entity;
 use luna_ui::testing::UiTestApp;
 use luna_ui::widgets::line_edit::UiTextEdit;
+use luna_ui::widgets::range::UiRange;
 use luna_ui::widgets::text_edit::*;
 use luna_ui::*;
 
@@ -267,4 +268,77 @@ fn the_api_table_selects_adds_carets_removes_text_and_acts() {
         text_edit_api::action(&api, &mut *w, &missing).err(),
         Some(NOT_FOUND)
     );
+}
+
+#[test]
+fn positions_map_to_lines_and_columns_and_back() {
+    let mut ui = UiTestApp::new();
+    let e = text_edit_node(&mut ui);
+    ui.place(e).offsets = [0.0, 0.0, 200.0, 200.0];
+    text_edit(ui.world(), e, |t| t.set_text("this is\nsome text")).unwrap();
+    ui.step();
+    let w = ui.world();
+    let h = text_edit_line_height(w, e);
+    assert!(h > 20.0, "the font's height and the line spacing: {h}");
+    for (line, col) in [(0, 0), (0, 3), (1, 5), (1, 9)] {
+        // Godot's tests click 2 units right of the centre of the grapheme before the column.
+        let r = text_edit_rect_at(w, e, line, col);
+        assert!(r[0] >= 0.0 && r[3] == h, "{r:?}");
+        let past = if col > 0 { 2.0 } else { 0.0 };
+        let centre = [
+            r[0] + (r[2] / 2.0).floor() + past,
+            r[1] + (r[3] / 2.0).floor(),
+        ];
+        let at = text_edit_line_column_at(w, e, centre, false, false);
+        assert_eq!(at, Some((line, col)), "{line}:{col} at {centre:?}");
+    }
+    // Below the text: nothing, or the end with clamping.
+    assert_eq!(
+        text_edit_line_column_at(w, e, [10.0, 190.0], false, false),
+        None
+    );
+    assert_eq!(
+        text_edit_line_column_at(w, e, [10.0, 190.0], true, true),
+        Some((1, 9))
+    );
+    // Right of a line: nothing, or its end with clamping.
+    let y = text_edit_rect_at(w, e, 0, 0)[1] + 2.0;
+    assert_eq!(
+        text_edit_line_column_at(w, e, [190.0, y], false, false),
+        None
+    );
+    assert_eq!(
+        text_edit_line_column_at(w, e, [190.0, y], false, true),
+        Some((0, 7))
+    );
+    // Nothing scrolls while the text fits.
+    let [hb, vb] = text_edit_scroll_bars(w, e).unwrap();
+    assert!(!w.get::<UiCanvas>(hb).unwrap().visible);
+    assert!(!w.get::<UiCanvas>(vb).unwrap().visible);
+}
+
+#[test]
+fn long_text_shows_the_bars_and_scrolls_by_rows() {
+    let mut ui = UiTestApp::new();
+    let e = text_edit_node(&mut ui);
+    ui.place(e).offsets = [0.0, 0.0, 200.0, 200.0];
+    let lines: Vec<String> = (0..40).map(|i| format!("line {i} with words")).collect();
+    let text = lines.join("\n") + "\nand one line much wider than two hundred units of space";
+    text_edit(ui.world(), e, |t| t.set_text(&text)).unwrap();
+    ui.step();
+    let w = ui.world();
+    let [hb, vb] = text_edit_scroll_bars(w, e).unwrap();
+    assert!(w.get::<UiCanvas>(hb).unwrap().visible);
+    assert!(w.get::<UiCanvas>(vb).unwrap().visible);
+    assert_eq!(w.get::<UiRange>(vb).unwrap().max, 41.0);
+    let visible = text_edit_visible_line_count(w, e);
+    assert!(visible > 3 && visible < 10, "{visible}");
+    set_text_edit_v_scroll(w, e, 5.0);
+    ui.step();
+    let w = ui.world();
+    assert_eq!(text_edit_first_visible_line(w, e), (5, 0));
+    assert_eq!(text_edit_rect_at(w, e, 2, 0), [-1.0, -1.0, 0.0, 0.0]);
+    let r = text_edit_rect_at(w, e, 5, 0);
+    let at = text_edit_line_column_at(w, e, [r[0] + 1.0, r[1] + 1.0], false, false);
+    assert_eq!(at, Some((5, 0)));
 }
