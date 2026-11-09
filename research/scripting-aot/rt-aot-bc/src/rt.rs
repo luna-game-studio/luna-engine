@@ -121,6 +121,11 @@ impl<const FUEL: bool> Cx<FUEL> {
         }
     }
 
+    /// Checkpoints counted so far.
+    pub fn checkpoints(&self) -> u64 {
+        self.interrupts * 10_000 + (10_000 - self.counter) as u64
+    }
+
     /// One checkpoint: QuickJS-NG's interrupt counter, which calls the interrupt handler every
     /// 10,000. True when the fuel is gone.
     #[inline(always)]

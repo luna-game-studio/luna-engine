@@ -386,7 +386,7 @@ if !(v2_i < (c.len as i64)) { break; }
 'c0: {
 {
 let v3_e: f64 = ents.entity(v2_i, 0);
-if ((((v3_e % ((4294967296i64) as f64)) + ((v1_step) as f64)) % ((10i64) as f64)) == ((0i64) as f64)) {
+if (aot::rem((aot::rem(v3_e, ((4294967296i64) as f64)) + ((v1_step) as f64)), ((10i64) as f64)) == ((0i64) as f64)) {
 { let mut rec = [0u8; 16]; aot::put_entity(&mut rec, 0, v3_e); aot::put_f32(&mut rec, 8, t0.f32(v2_i, 0)); bench::host_send(m.ids[7], &rec); };
 }
 }

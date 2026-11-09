@@ -46,7 +46,7 @@ struct Layout {
 enum Global {
     Const(f64),
     Handle(usize),
-    F64Array(usize, usize),
+    F64Array(usize),
     Num(usize),
 }
 
@@ -230,7 +230,7 @@ impl<'a> Module<'a> {
                 && let Some(len) = n.arguments.first().and_then(|a| self.fold(a.to_expression()))
             {
                 self.state.push((name.clone(), State::F64Array(len as usize)));
-                self.globals.insert(name, Global::F64Array(self.state.len() - 1, len as usize));
+                self.globals.insert(name, Global::F64Array(self.state.len() - 1));
                 continue;
             }
             let Some(value) = self.fold(init) else { return self.err(v.span, "a top-level value must be a constant, a layout or a Float64Array") };
@@ -523,7 +523,7 @@ impl<'m, 'a> Fx<'m, 'a> {
             if !write {
                 return self.err(span, &format!("{} is a read term; write it through chunk.write", self.m.layouts[layout].name));
             }
-            let i = self.index(args, 0, span)?;
+            let (i, at) = self.row(args, span)?;
             let (v, vt) = self.arg(args, 1, span)?;
             let v = coerce(v, vt, Ty::Num).or_else(|w| self.err(span, &w))?;
             let set = match f.kind.as_str() {
@@ -531,17 +531,28 @@ impl<'m, 'a> Fx<'m, 'a> {
                 "u32" => "set_u32",
                 k => return self.err(span, &format!("setting a {k} field is not in the subset")),
             };
-            return Ok((format!("{col}.{set}({i}, {}, {v})", f.offset), Ty::Undef));
+            return Ok((format!("{col}.{set}{at}({i}, {}, {v})", f.offset), Ty::Undef));
         }
         let f = self.field(layout, method, span)?;
-        let i = self.index(args, 0, span)?;
-        let get = match f.kind.as_str() {
-            "f32" => "f32",
-            "u32" => "u32",
-            "entity" => "entity",
-            k => return self.err(span, &format!("reading a {k} field is not in the subset")),
+        let (i, at) = self.row(args, span)?;
+        let get = match (f.kind.as_str(), at) {
+            ("f32", _) => "f32",
+            ("u32", _) => "u32",
+            ("entity", "") => "entity",
+            (k, _) => return self.err(span, &format!("reading a {k} field with this row is not in the subset")),
         };
-        Ok((format!("{col}.{get}({i}, {})", f.offset), Ty::Num))
+        Ok((format!("{col}.{get}{at}({i}, {})", f.offset), Ty::Num))
+    }
+
+    /// A view accessor's row: an `i64`, or an `f64` read through the `_at` accessors, which
+    /// index elements as the typed array does for a row that is not an integer.
+    fn row(&mut self, args: &[Argument<'a>], span: Span) -> R<(String, &'static str)> {
+        let (c, t) = self.arg(args, 0, span)?;
+        Ok(match t {
+            Ty::Nat | Ty::Int => (c, ""),
+            Ty::Num => (c, "_at"),
+            _ => return self.err(span, "a row must be a number"),
+        })
     }
 
     fn expr(&mut self, e: &Expression<'a>) -> R<(String, Ty)> {
@@ -658,7 +669,7 @@ impl<'m, 'a> Fx<'m, 'a> {
     fn state_array(&self, e: &Expression, span: Span) -> R<usize> {
         match unwrap_ts(e) {
             Expression::Identifier(id) if self.lookup(id.name.as_str()).is_none() => match self.m.globals.get(id.name.as_str()) {
-                Some(Global::F64Array(s, _)) => Ok(*s),
+                Some(Global::F64Array(s)) => Ok(*s),
                 _ => self.err(span, "only the module's Float64Arrays can be indexed"),
             },
             _ => self.err(span, "only the module's Float64Arrays can be indexed"),
@@ -713,7 +724,8 @@ impl<'m, 'a> Fx<'m, 'a> {
                     B::Division => "/",
                     _ => "%",
                 };
-                (format!("({} {op} {})", num(self, l, lt)?, num(self, r, rt)?), Num)
+                let (x, y) = (num(self, l, lt)?, num(self, r, rt)?);
+                (if op == "%" { format!("aot::rem({x}, {y})") } else { format!("({x} {op} {y})") }, Num)
             }
             _ => return self.err(span, "this operator is not in the subset"),
         })

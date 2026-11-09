@@ -66,24 +66,20 @@ let mut s5f: f64 = Default::default();
 let mut s5i: i64 = Default::default();
 let mut s6i: i64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s0f = c.dt;
 l2 = s0f;
 s0i = 0i64;
 l3 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l3;
 s1i = (c.len as i64);
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 3; } else { bb = 2; } continue;
-}
-2 => {
+if !(s0b) {
+s0i = 0i64;
+return Ok((s0i as f64));
+
+} else {
 s2i = l3;
 s5i = l3;
 s3f = t1.f32(s5i, 0);
@@ -116,15 +112,13 @@ s0i = s0i;
 s1i = s0i + 1;
 l3 = s1i;
 fuel!(cx);
-bb = 1; continue;
-}
-3 => {
-s0i = 0i64;
-return Ok((s0i as f64));
-}
-_ => unreachable!(),
+continue 'l1;
+
+
 }
 }
+
+
 }
 
 /// `bench.steer`
@@ -160,26 +154,23 @@ let mut s4i: i64 = Default::default();
 let mut s5f: f64 = Default::default();
 let mut s5i: i64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s0i = 2i64;
 s1f = c.dt;
 s0f = (s0i as f64) * s1f;
 l3 = s0f;
 s0i = 0i64;
 l4 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l4;
 s1i = (c.len as i64);
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 5; } else { bb = 2; } continue;
-}
-2 => {
+if !(s0b) {
+s0i = 0i64;
+return Ok((s0i as f64));
+
+} else {
+'b4: {
 s4i = l4;
 s2f = t0.entity(s4i, 0);
 s0r = aot::get(s2f, id1);
@@ -187,9 +178,9 @@ l5 = s0r;
 s0r = l5;
 s0b = s0r.is_none();
 fuel!(cx);
-if s0b { bb = 4; } else { bb = 3; } continue;
-}
-3 => {
+if s0b {
+break 'b4;
+} else {
 s0r = l5;
 s0f = match s0r { Some(p) => aot::row_f32(p, 0), None => return Err(Exit::type_error("cannot read property 'x' of undefined")) };
 s3i = l4;
@@ -249,23 +240,23 @@ s5f = l9;
 s4f = s4f * s5f;
 s3f = s3f + s4f;
 t2.set_f32(s2i, 8, s3f);
-bb = 4; continue;
+break 'b4;
+
+
 }
-4 => {
+}
 s0i = l4;
 s0i = s0i;
 s1i = s0i + 1;
 l4 = s1i;
 fuel!(cx);
-bb = 1; continue;
-}
-5 => {
-s0i = 0i64;
-return Ok((s0i as f64));
-}
-_ => unreachable!(),
+continue 'l1;
+
+
 }
 }
+
+
 }
 
 /// `bench.flock`
@@ -308,115 +299,30 @@ let mut s5f: f64 = Default::default();
 let mut s5i: i64 = Default::default();
 let mut s6i: i64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s0i = 0i64;
 l0 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l0;
 s1i = 8i64;
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 9; } else { bb = 2; } continue;
-}
-2 => {
-s2i = l0;
-s3i = 4294967296i64;
-s2i = s2i + s3i;
-s0r = aot::get((s2i as f64), id2);
-l1 = s0r;
-s1i = 3i64;
-s2i = l0;
-s1i = s1i * s2i;
-{ s0i = s1i;  }
-s2b = false;
-fuel!(cx);
-if s2b { bb = 4; } else { bb = 3; } continue;
-}
-3 => {
-{ let ta = s0i; s1i = ta; }
-{ s0i = s1i;  }
-bb = 4; continue;
-}
-4 => {
-{ let ta = s0i; s1i = ta; }
-s2r = l1;
-s2f = match s2r { Some(p) => aot::row_f32(p, 0), None => return Err(Exit::type_error("cannot read property 'x' of undefined")) };
-{ let ta = s1i; s1f = s2f; s2i = ta; }
-{ let ta = s1f; s1i = s2i; s2f = ta; }
-aot::arr_set(a3, s1i, s2f);
-s1i = 3i64;
-s2i = l0;
-s1i = s1i * s2i;
-s2i = 1i64;
-s1i = s1i + s2i;
-{ s0i = s1i;  }
-s2b = false;
-fuel!(cx);
-if s2b { bb = 6; } else { bb = 5; } continue;
-}
-5 => {
-{ let ta = s0i; s1i = ta; }
-{ s0i = s1i;  }
-bb = 6; continue;
-}
-6 => {
-{ let ta = s0i; s1i = ta; }
-s2r = l1;
-s2f = match s2r { Some(p) => aot::row_f32(p, 4), None => return Err(Exit::type_error("cannot read property 'y' of undefined")) };
-{ let ta = s1i; s1f = s2f; s2i = ta; }
-{ let ta = s1f; s1i = s2i; s2f = ta; }
-aot::arr_set(a3, s1i, s2f);
-s1i = 3i64;
-s2i = l0;
-s1i = s1i * s2i;
-s2i = 2i64;
-s1i = s1i + s2i;
-{ s0i = s1i;  }
-s2b = false;
-fuel!(cx);
-if s2b { bb = 8; } else { bb = 7; } continue;
-}
-7 => {
-{ let ta = s0i; s1i = ta; }
-{ s0i = s1i;  }
-bb = 8; continue;
-}
-8 => {
-{ let ta = s0i; s1i = ta; }
-s2r = l1;
-s2f = match s2r { Some(p) => aot::row_f32(p, 8), None => return Err(Exit::type_error("cannot read property 'z' of undefined")) };
-{ let ta = s1i; s1f = s2f; s2i = ta; }
-{ let ta = s1f; s1i = s2i; s2f = ta; }
-aot::arr_set(a3, s1i, s2f);
-s0i = l0;
-s0i = s0i;
-s1i = s0i + 1;
-l0 = s1i;
-fuel!(cx);
-bb = 1; continue;
-}
-9 => {
+if !(s0b) {
 s0f = 0.5f64;
 s1f = c.dt;
 s0f = s0f * s1f;
 l4 = s0f;
 s0i = 0i64;
 l5 = s0i;
-bb = 10; continue;
-}
-10 => {
+'l10: loop {
 s0i = l5;
 s1i = (c.len as i64);
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 17; } else { bb = 11; } continue;
-}
-11 => {
+if !(s0b) {
+s0i = 0i64;
+return Ok((s0i as f64));
+
+} else {
 s2i = l5;
 s0f = t0.f32(s2i, 0);
 l6 = s0f;
@@ -432,77 +338,12 @@ s0i = 0i64;
 l10 = s0i;
 s0i = 0i64;
 l11 = s0i;
-bb = 12; continue;
-}
-12 => {
+'l12: loop {
 s0i = l11;
 s1i = 8i64;
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 16; } else { bb = 13; } continue;
-}
-13 => {
-s1i = 3i64;
-s2i = l11;
-s1i = s1i * s2i;
-s0f = aot::arr_get(a3, s1i);
-s1f = l6;
-s0f = s0f - s1f;
-l12 = s0f;
-s1i = 3i64;
-s2i = l11;
-s1i = s1i * s2i;
-s2i = 1i64;
-s1i = s1i + s2i;
-s0f = aot::arr_get(a3, s1i);
-s1f = l7;
-s0f = s0f - s1f;
-l13 = s0f;
-s1i = 3i64;
-s2i = l11;
-s1i = s1i * s2i;
-s2i = 2i64;
-s1i = s1i + s2i;
-s0f = aot::arr_get(a3, s1i);
-s1f = l8;
-s0f = s0f - s1f;
-l14 = s0f;
-s0f = l12;
-s1f = l12;
-s0f = s0f * s1f;
-s1f = l13;
-s2f = l13;
-s1f = s1f * s2f;
-s0f = s0f + s1f;
-s1f = l14;
-s2f = l14;
-s1f = s1f * s2f;
-s0f = s0f + s1f;
-l15 = s0f;
-s0f = l15;
-s1f = l9;
-s0b = s0f < s1f;
-fuel!(cx);
-if !(s0b) { bb = 15; } else { bb = 14; } continue;
-}
-14 => {
-s0f = l15;
-s1f = s0f;
-l9 = s1f;
-s0i = l11;
-s1i = s0i;
-l10 = s1i;
-bb = 15; continue;
-}
-15 => {
-s0i = l11;
-s0i = s0i;
-s1i = s0i + 1;
-l11 = s1i;
-fuel!(cx);
-bb = 12; continue;
-}
-16 => {
+if !(s0b) {
 s2i = l5;
 s5i = l5;
 s3f = t1.f32(s5i, 0);
@@ -551,15 +392,175 @@ s0i = s0i;
 s1i = s0i + 1;
 l5 = s1i;
 fuel!(cx);
-bb = 10; continue;
+continue 'l10;
+
+
+} else {
+'b15: {
+s1i = 3i64;
+s2i = l11;
+s1i = s1i * s2i;
+s0f = aot::arr_get(a3, s1i);
+s1f = l6;
+s0f = s0f - s1f;
+l12 = s0f;
+s1i = 3i64;
+s2i = l11;
+s1i = s1i * s2i;
+s2i = 1i64;
+s1i = s1i + s2i;
+s0f = aot::arr_get(a3, s1i);
+s1f = l7;
+s0f = s0f - s1f;
+l13 = s0f;
+s1i = 3i64;
+s2i = l11;
+s1i = s1i * s2i;
+s2i = 2i64;
+s1i = s1i + s2i;
+s0f = aot::arr_get(a3, s1i);
+s1f = l8;
+s0f = s0f - s1f;
+l14 = s0f;
+s0f = l12;
+s1f = l12;
+s0f = s0f * s1f;
+s1f = l13;
+s2f = l13;
+s1f = s1f * s2f;
+s0f = s0f + s1f;
+s1f = l14;
+s2f = l14;
+s1f = s1f * s2f;
+s0f = s0f + s1f;
+l15 = s0f;
+s0f = l15;
+s1f = l9;
+s0b = s0f < s1f;
+fuel!(cx);
+if !(s0b) {
+break 'b15;
+} else {
+s0f = l15;
+s1f = s0f;
+l9 = s1f;
+s0i = l11;
+s1i = s0i;
+l10 = s1i;
+break 'b15;
+
+
 }
-17 => {
-s0i = 0i64;
-return Ok((s0i as f64));
 }
-_ => unreachable!(),
+s0i = l11;
+s0i = s0i;
+s1i = s0i + 1;
+l11 = s1i;
+fuel!(cx);
+continue 'l12;
+
+
 }
 }
+
+
+
+}
+}
+
+
+
+} else {
+'b4: {
+s2i = l0;
+s3i = 4294967296i64;
+s2i = s2i + s3i;
+s0r = aot::get((s2i as f64), id2);
+l1 = s0r;
+s1i = 3i64;
+s2i = l0;
+s1i = s1i * s2i;
+{ s0i = s1i;  }
+s2b = false;
+fuel!(cx);
+if s2b {
+break 'b4;
+} else {
+{ let ta = s0i; s1i = ta; }
+{ s0i = s1i;  }
+break 'b4;
+
+
+}
+}
+'b6: {
+{ let ta = s0i; s1i = ta; }
+s2r = l1;
+s2f = match s2r { Some(p) => aot::row_f32(p, 0), None => return Err(Exit::type_error("cannot read property 'x' of undefined")) };
+{ let ta = s1i; s1f = s2f; s2i = ta; }
+{ let ta = s1f; s1i = s2i; s2f = ta; }
+aot::arr_set(a3, s1i, s2f);
+s1i = 3i64;
+s2i = l0;
+s1i = s1i * s2i;
+s2i = 1i64;
+s1i = s1i + s2i;
+{ s0i = s1i;  }
+s2b = false;
+fuel!(cx);
+if s2b {
+break 'b6;
+} else {
+{ let ta = s0i; s1i = ta; }
+{ s0i = s1i;  }
+break 'b6;
+
+
+}
+}
+'b8: {
+{ let ta = s0i; s1i = ta; }
+s2r = l1;
+s2f = match s2r { Some(p) => aot::row_f32(p, 4), None => return Err(Exit::type_error("cannot read property 'y' of undefined")) };
+{ let ta = s1i; s1f = s2f; s2i = ta; }
+{ let ta = s1f; s1i = s2i; s2f = ta; }
+aot::arr_set(a3, s1i, s2f);
+s1i = 3i64;
+s2i = l0;
+s1i = s1i * s2i;
+s2i = 2i64;
+s1i = s1i + s2i;
+{ s0i = s1i;  }
+s2b = false;
+fuel!(cx);
+if s2b {
+break 'b8;
+} else {
+{ let ta = s0i; s1i = ta; }
+{ s0i = s1i;  }
+break 'b8;
+
+
+}
+}
+{ let ta = s0i; s1i = ta; }
+s2r = l1;
+s2f = match s2r { Some(p) => aot::row_f32(p, 8), None => return Err(Exit::type_error("cannot read property 'z' of undefined")) };
+{ let ta = s1i; s1f = s2f; s2i = ta; }
+{ let ta = s1f; s1i = s2i; s2f = ta; }
+aot::arr_set(a3, s1i, s2f);
+s0i = l0;
+s0i = s0i;
+s1i = s0i + 1;
+l0 = s1i;
+fuel!(cx);
+continue 'l1;
+
+
+}
+}
+
+
 }
 
 /// `bench.bounds`
@@ -584,22 +585,19 @@ let mut s3f: f64 = Default::default();
 let mut s3i: i64 = Default::default();
 let mut s5i: i64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s0i = 0i64;
 l2 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l2;
 s1i = (c.len as i64);
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 15; } else { bb = 2; } continue;
-}
-2 => {
+if !(s0b) {
+s0i = 0i64;
+return Ok((s0i as f64));
+
+} else {
+'b6: {
 s2i = l2;
 s0f = t0.f32(s2i, 0);
 l3 = s0f;
@@ -613,29 +611,15 @@ s0f = l3;
 s1i = 120i64;
 s0b = s0f > (s1i as f64);
 fuel!(cx);
-if !(s0b) { bb = 4; } else { bb = 3; } continue;
-}
-3 => {
-s2i = l2;
-s3i = 120i64;
-t0.set_f32(s2i, 0, (s3i as f64));
-s2i = l2;
-s5i = l2;
-s3f = t1.f32(s5i, 0);
-s3f = -s3f;
-t1.set_f32(s2i, 0, s3f);
-fuel!(cx);
-bb = 6; continue;
-}
-4 => {
+if !(s0b) {
 s0f = l3;
 s1i = 120i64;
 s1f = -(s1i as f64);
 s0b = s0f < s1f;
 fuel!(cx);
-if !(s0b) { bb = 6; } else { bb = 5; } continue;
-}
-5 => {
+if !(s0b) {
+break 'b6;
+} else {
 s2i = l2;
 s3i = 120i64;
 s3f = -(s3i as f64);
@@ -645,36 +629,40 @@ s5i = l2;
 s3f = t1.f32(s5i, 0);
 s3f = -s3f;
 t1.set_f32(s2i, 0, s3f);
-bb = 6; continue;
+break 'b6;
+
+
 }
-6 => {
+
+} else {
+s2i = l2;
+s3i = 120i64;
+t0.set_f32(s2i, 0, (s3i as f64));
+s2i = l2;
+s5i = l2;
+s3f = t1.f32(s5i, 0);
+s3f = -s3f;
+t1.set_f32(s2i, 0, s3f);
+fuel!(cx);
+break 'b6;
+
+
+}
+}
+'b10: {
 s0f = l4;
 s1i = 120i64;
 s0b = s0f > (s1i as f64);
 fuel!(cx);
-if !(s0b) { bb = 8; } else { bb = 7; } continue;
-}
-7 => {
-s2i = l2;
-s3i = 120i64;
-t0.set_f32(s2i, 4, (s3i as f64));
-s2i = l2;
-s5i = l2;
-s3f = t1.f32(s5i, 4);
-s3f = -s3f;
-t1.set_f32(s2i, 4, s3f);
-fuel!(cx);
-bb = 10; continue;
-}
-8 => {
+if !(s0b) {
 s0f = l4;
 s1i = 120i64;
 s1f = -(s1i as f64);
 s0b = s0f < s1f;
 fuel!(cx);
-if !(s0b) { bb = 10; } else { bb = 9; } continue;
-}
-9 => {
+if !(s0b) {
+break 'b10;
+} else {
 s2i = l2;
 s3i = 120i64;
 s3f = -(s3i as f64);
@@ -684,36 +672,40 @@ s5i = l2;
 s3f = t1.f32(s5i, 4);
 s3f = -s3f;
 t1.set_f32(s2i, 4, s3f);
-bb = 10; continue;
+break 'b10;
+
+
 }
-10 => {
+
+} else {
+s2i = l2;
+s3i = 120i64;
+t0.set_f32(s2i, 4, (s3i as f64));
+s2i = l2;
+s5i = l2;
+s3f = t1.f32(s5i, 4);
+s3f = -s3f;
+t1.set_f32(s2i, 4, s3f);
+fuel!(cx);
+break 'b10;
+
+
+}
+}
+'b14: {
 s0f = l5;
 s1i = 120i64;
 s0b = s0f > (s1i as f64);
 fuel!(cx);
-if !(s0b) { bb = 12; } else { bb = 11; } continue;
-}
-11 => {
-s2i = l2;
-s3i = 120i64;
-t0.set_f32(s2i, 8, (s3i as f64));
-s2i = l2;
-s5i = l2;
-s3f = t1.f32(s5i, 8);
-s3f = -s3f;
-t1.set_f32(s2i, 8, s3f);
-fuel!(cx);
-bb = 14; continue;
-}
-12 => {
+if !(s0b) {
 s0f = l5;
 s1i = 120i64;
 s1f = -(s1i as f64);
 s0b = s0f < s1f;
 fuel!(cx);
-if !(s0b) { bb = 14; } else { bb = 13; } continue;
-}
-13 => {
+if !(s0b) {
+break 'b14;
+} else {
 s2i = l2;
 s3i = 120i64;
 s3f = -(s3i as f64);
@@ -723,23 +715,38 @@ s5i = l2;
 s3f = t1.f32(s5i, 8);
 s3f = -s3f;
 t1.set_f32(s2i, 8, s3f);
-bb = 14; continue;
+break 'b14;
+
+
 }
-14 => {
+
+} else {
+s2i = l2;
+s3i = 120i64;
+t0.set_f32(s2i, 8, (s3i as f64));
+s2i = l2;
+s5i = l2;
+s3f = t1.f32(s5i, 8);
+s3f = -s3f;
+t1.set_f32(s2i, 8, s3f);
+fuel!(cx);
+break 'b14;
+
+
+}
+}
 s0i = l2;
 s0i = s0i;
 s1i = s0i + 1;
 l2 = s1i;
 fuel!(cx);
-bb = 1; continue;
-}
-15 => {
-s0i = 0i64;
-return Ok((s0i as f64));
-}
-_ => unreachable!(),
+continue 'l1;
+
+
 }
 }
+
+
 }
 
 /// `bench.cull`
@@ -766,22 +773,19 @@ let mut s4f: f64 = Default::default();
 let mut s4i: i64 = Default::default();
 let mut s5f: f64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s0i = 0i64;
 l2 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l2;
 s1i = (c.len as i64);
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 6; } else { bb = 2; } continue;
-}
-2 => {
+if !(s0b) {
+s0i = 0i64;
+return Ok((s0i as f64));
+
+} else {
+'b5: {
 s2i = l2;
 s0f = t0.f32(s2i, 0);
 l3 = s0f;
@@ -806,33 +810,32 @@ s3f = s3f + s4f;
 s4i = 3600i64;
 s3b = s3f < (s4i as f64);
 fuel!(cx);
-if !(s3b) { bb = 4; } else { bb = 3; } continue;
-}
-3 => {
+if !(s3b) {
+s3i = 0i64;
+break 'b5;
+
+
+} else {
 s3i = 1i64;
 fuel!(cx);
-bb = 5; continue;
+break 'b5;
+
+
 }
-4 => {
-s3i = 0i64;
-bb = 5; continue;
 }
-5 => {
 t1.set_u32(s2i, 0, (s3i as f64));
 s0i = l2;
 s0i = s0i;
 s1i = s0i + 1;
 l2 = s1i;
 fuel!(cx);
-bb = 1; continue;
-}
-6 => {
-s0i = 0i64;
-return Ok((s0i as f64));
-}
-_ => unreachable!(),
+continue 'l1;
+
+
 }
 }
+
+
 }
 
 /// `bench.regen`
@@ -858,24 +861,21 @@ let mut s3i: i64 = Default::default();
 let mut s4f: f64 = Default::default();
 let mut s4i: i64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s0f = c.dt;
 l1 = s0f;
 s0i = 0i64;
 l2 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l2;
 s1i = (c.len as i64);
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 8; } else { bb = 2; } continue;
-}
-2 => {
+if !(s0b) {
+s0i = 0i64;
+return Ok((s0i as f64));
+
+} else {
+'b7: {
 s2i = l2;
 s0f = t0.f32(s2i, 0);
 s3i = l2;
@@ -892,45 +892,45 @@ s3f = l3;
 s4i = 0i64;
 s3b = s3f < (s4i as f64);
 fuel!(cx);
-if !(s3b) { bb = 4; } else { bb = 3; } continue;
-}
-3 => {
-s3i = 0i64;
-fuel!(cx);
-s3f = (s3i as f64); bb = 7; continue;
-}
-4 => {
+if !(s3b) {
 s3f = l3;
 s4f = l4;
 s3b = s3f > s4f;
 fuel!(cx);
-if !(s3b) { bb = 6; } else { bb = 5; } continue;
-}
-5 => {
+if !(s3b) {
+s3f = l3;
+break 'b7;
+
+
+} else {
 s3f = l4;
 fuel!(cx);
-bb = 7; continue;
+break 'b7;
+
+
 }
-6 => {
-s3f = l3;
-bb = 7; continue;
+
+} else {
+s3i = 0i64;
+fuel!(cx);
+s3f = (s3i as f64); break 'b7;
+
+
 }
-7 => {
+}
 t0.set_f32(s2i, 0, s3f);
 s0i = l2;
 s0i = s0i;
 s1i = s0i + 1;
 l2 = s1i;
 fuel!(cx);
-bb = 1; continue;
-}
-8 => {
-s0i = 0i64;
-return Ok((s0i as f64));
-}
-_ => unreachable!(),
+continue 'l1;
+
+
 }
 }
+
+
 }
 
 /// `bench.cooldown`
@@ -951,24 +951,21 @@ let mut s2i: i64 = Default::default();
 let mut s3f: f64 = Default::default();
 let mut s3i: i64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s0f = c.dt;
 l1 = s0f;
 s0i = 0i64;
 l2 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l2;
 s1i = (c.len as i64);
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 5; } else { bb = 2; } continue;
-}
-2 => {
+if !(s0b) {
+s0i = 0i64;
+return Ok((s0i as f64));
+
+} else {
+'b4: {
 s2i = l2;
 s0f = t0.f32(s2i, 0);
 s1f = l1;
@@ -978,18 +975,20 @@ s0f = l3;
 s1i = 0i64;
 s0b = s0f <= (s1i as f64);
 fuel!(cx);
-if !(s0b) { bb = 4; } else { bb = 3; } continue;
-}
-3 => {
+if !(s0b) {
+break 'b4;
+} else {
 s0f = l3;
 s3i = l2;
 s1f = t0.f32(s3i, 4);
 s0f = s0f + s1f;
 s1f = s0f;
 l3 = s1f;
-bb = 4; continue;
+break 'b4;
+
+
 }
-4 => {
+}
 s2i = l2;
 s3f = l3;
 t0.set_f32(s2i, 0, s3f);
@@ -998,15 +997,13 @@ s0i = s0i;
 s1i = s0i + 1;
 l2 = s1i;
 fuel!(cx);
-bb = 1; continue;
-}
-5 => {
-s0i = 0i64;
-return Ok((s0i as f64));
-}
-_ => unreachable!(),
+continue 'l1;
+
+
 }
 }
+
+
 }
 
 /// `bench.count`
@@ -1028,32 +1025,29 @@ let mut s2f: f64 = Default::default();
 let mut s2i: i64 = Default::default();
 let mut s4i: i64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s0i = 0i64;
 l2 = s0i;
 s0i = 0i64;
 l3 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l3;
 s1i = (c.len as i64);
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 6; } else { bb = 2; } continue;
-}
-2 => {
+if !(s0b) {
+s0i = l2;
+return Ok((s0i as f64));
+
+} else {
+'b5: {
 s2i = l3;
 s0f = t1.u32(s2i, 0);
 s1i = 0i64;
 s0b = s0f != (s1i as f64);
 fuel!(cx);
-if !(s0b) { bb = 5; } else { bb = 3; } continue;
-}
-3 => {
+if !(s0b) {
+break 'b5;
+} else {
 s2i = l3;
 s0f = t0.f32(s2i, 0);
 s1f = 0.5f64;
@@ -1062,30 +1056,32 @@ s2f = t0.f32(s4i, 4);
 s1f = s1f * s2f;
 s0b = s0f < s1f;
 fuel!(cx);
-if !(s0b) { bb = 5; } else { bb = 4; } continue;
-}
-4 => {
+if !(s0b) {
+break 'b5;
+} else {
 s0i = l2;
 s0i = s0i;
 s1i = s0i + 1;
 l2 = s1i;
-bb = 5; continue;
+break 'b5;
+
+
 }
-5 => {
+
+}
+}
 s0i = l3;
 s0i = s0i;
 s1i = s0i + 1;
 l3 = s1i;
 fuel!(cx);
-bb = 1; continue;
-}
-6 => {
-s0i = l2;
-return Ok((s0i as f64));
-}
-_ => unreachable!(),
+continue 'l1;
+
+
 }
 }
+
+
 }
 
 /// `bench.random`
@@ -1111,22 +1107,19 @@ let mut s4i: i64 = Default::default();
 let mut s4r: Option<*const u8> = Default::default();
 let mut s5i: i64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s0i = 0i64;
 l2 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l2;
 s1i = (c.len as i64);
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 5; } else { bb = 2; } continue;
-}
-2 => {
+if !(s0b) {
+s0i = 0i64;
+return Ok((s0i as f64));
+
+} else {
+'b4: {
 s4i = l2;
 s2f = t0.entity(s4i, 0);
 s0r = aot::get(s2f, id2);
@@ -1134,9 +1127,9 @@ l3 = s0r;
 s0r = l3;
 s0b = s0r.is_none();
 fuel!(cx);
-if s0b { bb = 4; } else { bb = 3; } continue;
-}
-3 => {
+if s0b {
+break 'b4;
+} else {
 s2i = l2;
 s5i = l2;
 s3f = t1.f32(s5i, 0);
@@ -1158,23 +1151,23 @@ s4r = l3;
 s4f = match s4r { Some(p) => aot::row_f32(p, 8), None => return Err(Exit::type_error("cannot read property 'z' of undefined")) };
 s3f = s3f + s4f;
 t1.set_f32(s2i, 8, s3f);
-bb = 4; continue;
+break 'b4;
+
+
 }
-4 => {
+}
 s0i = l2;
 s0i = s0i;
 s1i = s0i + 1;
 l2 = s1i;
 fuel!(cx);
-bb = 1; continue;
-}
-5 => {
-s0i = 0i64;
-return Ok((s0i as f64));
-}
-_ => unreachable!(),
+continue 'l1;
+
+
 }
 }
+
+
 }
 
 /// `bench.send`
@@ -1197,63 +1190,60 @@ let mut s6i: i64 = Default::default();
 let mut o87_amount: f64 = Default::default();
 let mut o87_e: f64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s0i = (c.step as i64);
 l1 = s0i;
 s0i = 0i64;
 l2 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l2;
 s1i = (c.len as i64);
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 5; } else { bb = 2; } continue;
-}
-2 => {
+if !(s0b) {
+s0i = 0i64;
+return Ok((s0i as f64));
+
+} else {
+'b4: {
 s2i = l2;
 s0f = ents.entity(s2i, 0);
 l3 = s0f;
 s0f = l3;
 s1i = 4294967296i64;
-s0f = s0f % (s1i as f64);
+s0f = aot::rem(s0f, (s1i as f64));
 s1i = l1;
 s0f = s0f + (s1i as f64);
 s1i = 10i64;
-s0f = s0f % (s1i as f64);
+s0f = aot::rem(s0f, (s1i as f64));
 s1i = 0i64;
 s0b = s0f == (s1i as f64);
 fuel!(cx);
-if !(s0b) { bb = 4; } else { bb = 3; } continue;
-}
-3 => {
+if !(s0b) {
+break 'b4;
+} else {
 s4f = l3;
 o87_e = s4f;
 s6i = l2;
 s4f = t0.f32(s6i, 0);
 o87_amount = s4f;
 { let mut rec = [0u8; 16]; aot::put_entity(&mut rec, 0, o87_e); aot::put_f32(&mut rec, 8, o87_amount); bench::host_send(id3, &rec); }
-bb = 4; continue;
+break 'b4;
+
+
 }
-4 => {
+}
 s0i = l2;
 s0i = s0i;
 s1i = s0i + 1;
 l2 = s1i;
 fuel!(cx);
-bb = 1; continue;
-}
-5 => {
-s0i = 0i64;
-return Ok((s0i as f64));
-}
-_ => unreachable!(),
+continue 'l1;
+
+
 }
 }
+
+
 }
 
 /// `bench.read`
@@ -1274,10 +1264,6 @@ let mut s1i: i64 = Default::default();
 let mut s3f: f64 = Default::default();
 let mut s3i: i64 = Default::default();
 fuel!(cx);
-let mut bb: u32 = 0;
-loop {
-match bb {
-0 => {
 s3f = cx.num(1);
 s0e = bench::host_events(id0, s3f);
 l0 = std::mem::take(&mut s0e);
@@ -1285,16 +1271,19 @@ s0i = 0i64;
 l1 = (s0i as f64);
 s0i = 0i64;
 l2 = s0i;
-bb = 1; continue;
-}
-1 => {
+'l1: loop {
 s0i = l2;
 s1i = (l0.records.len() / 16) as i64;
 s0b = s0i < s1i;
 fuel!(cx);
-if !(s0b) { bb = 3; } else { bb = 2; } continue;
-}
-2 => {
+if !(s0b) {
+s0f = l0.next;
+s1f = s0f;
+cx.set_num(1, s1f);
+s0f = l1;
+return Ok(s0f);
+
+} else {
 s0f = l1;
 s3i = l2;
 s1f = aot::rec_f32(&l0.records, 16, s3i, 8);
@@ -1306,17 +1295,12 @@ s0i = s0i;
 s1i = s0i + 1;
 l2 = s1i;
 fuel!(cx);
-bb = 1; continue;
-}
-3 => {
-s0f = l0.next;
-s1f = s0f;
-cx.set_num(1, s1f);
-s0f = l1;
-return Ok(s0f);
-}
-_ => unreachable!(),
+continue 'l1;
+
+
 }
 }
+
+
 }
 

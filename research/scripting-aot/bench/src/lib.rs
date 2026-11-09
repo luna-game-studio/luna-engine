@@ -350,6 +350,8 @@ struct ScriptSys {
     name: String,
     query: Option<QueryState<()>>,
     sizes: Vec<usize>,
+    /// Time spent in the system over every frame.
+    ms: f64,
 }
 
 /// How frames run.
@@ -407,7 +409,7 @@ impl Bench {
                 }
                 let query = (!terms.is_empty())
                     .then(|| self.world.query_dynamic(QueryDesc { terms, ..Default::default() }).unwrap());
-                ScriptSys { name: s.name.clone(), query, sizes }
+                ScriptSys { name: s.name.clone(), query, sizes, ms: 0.0 }
             })
             .collect();
     }
@@ -420,7 +422,9 @@ impl Bench {
             Mode::Script(rt) => {
                 for name in self.scen.systems() {
                     let k = self.sq.iter().position(|s| s.name == *name).expect("the script registers the system");
+                    let t = now_ms();
                     self.results += self.script_sys(k, &mut **rt);
+                    self.sq[k].ms += now_ms() - t;
                 }
             }
         }
@@ -647,6 +651,11 @@ pub fn measure(path: &str, scen_name: &str, n: usize, make: &mut dyn FnMut(&Worl
         samples.push(now_ms() - t);
     }
     let frames = b.frame;
+    if std::env::var("PROFILE").is_ok() {
+        for s in b.sq.iter().filter(|s| s.ms > 0.0) {
+            eprintln!("{path} {scen_name} {n}: {} {:.4} ms per frame", s.name, s.ms / frames as f64);
+        }
+    }
     let got = b.checksum();
     let hash = b.hash();
     drop(mode);

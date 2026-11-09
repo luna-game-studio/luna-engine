@@ -17,8 +17,8 @@
 //! (other opcodes, objects, strings, calls of JavaScript functions, try/catch, generators)
 //! rejects the function: it stays interpreted.
 //!
-//! The control flow is emitted as a `loop` over a `match` on the basic block, which LLVM turns
-//! back into direct branches.
+//! The basic blocks are put back into nested labeled blocks and loops ([`Cfg`]): a `loop` over
+//! a `match` on the block number ran `flock` 2.1 times slower, as LLVM did not thread it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
@@ -723,7 +723,7 @@ impl<'a> Tr<'a> {
                             "div" => "/",
                             _ => "%",
                         };
-                        (format!("{x} {sym} {y}"), T::Num)
+                        (if sym == "%" { format!("aot::rem({x}, {y})") } else { format!("{x} {sym} {y}") }, T::Num)
                     }
                 };
                 push!(t, code);
@@ -840,14 +840,16 @@ impl<'a> Tr<'a> {
             if fuel > 0 {
                 out.push_str("fuel!(cx);\n");
             }
+            // Transfers are placeholders the structuring pass fills in.
             match ended {
                 End::Fall(t) | End::Jump(t) => {
                     let e = self.edge(&st, t)?;
-                    writeln!(out, "{e}bb = {}; continue;", self.block_of(t)).unwrap();
+                    writeln!(out, "{e}{}", goto(self.block_of(t))).unwrap();
                 }
                 End::Branch { cond, taken, not } => {
                     let (et, en) = (self.edge(&st, taken)?, self.edge(&st, not)?);
-                    writeln!(out, "if {cond} {{ {et}bb = {}; }} else {{ {en}bb = {}; }} continue;", self.block_of(taken), self.block_of(not)).unwrap();
+                    let (bt, bn) = (self.block_of(taken), self.block_of(not));
+                    writeln!(out, "if {cond} {{\n{et}{}}} else {{\n{en}{}}}", goto(bt), goto(bn)).unwrap();
                 }
                 End::Return(v) => writeln!(out, "return Ok({v});").unwrap(),
             }
@@ -888,6 +890,150 @@ impl<'a> Tr<'a> {
     }
 }
 
+/// A transfer to block `b`, filled in by [`Cfg::tree`].
+fn goto(b: usize) -> String {
+    format!("\u{1}{b}\u{2}\n")
+}
+
+/// The blocks' control-flow graph turned back into nested Rust: a merge point (a block with two
+/// or more forward edges into it) becomes a labeled block that its predecessors `break` out of,
+/// right before the merge point's code; a loop header becomes a labeled `loop` its back edges
+/// `continue`; any other block is placed inside its only predecessor (Ramsey, "Beyond
+/// Relooper", 2022). QuickJS-NG's bytecode for code without `finally` is reducible.
+struct Cfg {
+    code: Vec<String>,
+    rpo: Vec<usize>,
+    children: Vec<Vec<usize>>,
+    header: Vec<bool>,
+    merge: Vec<bool>,
+}
+
+impl Cfg {
+    fn new(code: Vec<String>, succ: &[Vec<usize>]) -> R<Cfg> {
+        let n = code.len();
+        // Reverse postorder from block 0.
+        let mut order = vec![];
+        let mut seen = vec![false; n];
+        let mut stack = vec![(0usize, 0usize)];
+        seen[0] = true;
+        while let Some((b, k)) = stack.pop() {
+            if let Some(&s) = succ[b].get(k) {
+                stack.push((b, k + 1));
+                if !seen[s] {
+                    seen[s] = true;
+                    stack.push((s, 0));
+                }
+            } else {
+                order.push(b);
+            }
+        }
+        order.reverse();
+        let mut rpo = vec![usize::MAX; n];
+        for (i, &b) in order.iter().enumerate() {
+            rpo[b] = i;
+        }
+        let mut preds = vec![vec![]; n];
+        for (b, ss) in succ.iter().enumerate() {
+            for &s in ss {
+                preds[s].push(b);
+            }
+        }
+        // Dominators (Cooper, Harvey and Kennedy).
+        let mut idom = vec![usize::MAX; n];
+        idom[0] = 0;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &b in &order[1..] {
+                let mut new = usize::MAX;
+                for &p in &preds[b] {
+                    if idom[p] == usize::MAX {
+                        continue;
+                    }
+                    new = if new == usize::MAX {
+                        p
+                    } else {
+                        let (mut x, mut y) = (p, new);
+                        while x != y {
+                            while rpo[x] > rpo[y] {
+                                x = idom[x];
+                            }
+                            while rpo[y] > rpo[x] {
+                                y = idom[y];
+                            }
+                        }
+                        x
+                    };
+                }
+                if idom[b] != new {
+                    idom[b] = new;
+                    changed = true;
+                }
+            }
+        }
+        let mut children = vec![vec![]; n];
+        let (mut header, mut merge) = (vec![false; n], vec![false; n]);
+        for &b in &order[1..] {
+            children[idom[b]].push(b);
+        }
+        for (b, ss) in succ.iter().enumerate() {
+            for &s in ss {
+                if rpo[s] <= rpo[b] {
+                    // A back edge must go to a block that dominates its source.
+                    let mut d = b;
+                    while d != s && d != 0 {
+                        d = idom[d];
+                    }
+                    if d != s {
+                        return Err("irreducible control flow".into());
+                    }
+                    header[s] = true;
+                }
+            }
+        }
+        for b in 0..n {
+            merge[b] = preds[b].iter().filter(|&&p| rpo[p] < rpo[b]).count() >= 2;
+        }
+        Ok(Cfg { code, rpo, children, header, merge })
+    }
+
+    fn tree(&self, x: usize) -> String {
+        let mut ys: Vec<usize> = self.children[x].iter().copied().filter(|&c| self.merge[c]).collect();
+        ys.sort_by_key(|&y| std::cmp::Reverse(self.rpo[y]));
+        let inner = self.within(x, &ys);
+        if self.header[x] { format!("'l{x}: loop {{\n{inner}}}\n") } else { inner }
+    }
+
+    fn within(&self, x: usize, ys: &[usize]) -> String {
+        match ys {
+            [] => {
+                let mut out = String::new();
+                let mut rest = self.code[x].as_str();
+                while let Some(at) = rest.find('\u{1}') {
+                    out.push_str(&rest[..at]);
+                    let end = rest[at..].find('\u{2}').unwrap() + at;
+                    let t: usize = rest[at + 1..end].parse().unwrap();
+                    out.push_str(&self.branch(x, t));
+                    rest = &rest[end + 1..];
+                }
+                out.push_str(rest);
+                out
+            }
+            [y, rest @ ..] => format!("'b{y}: {{\n{}}}\n{}", self.within(x, rest), self.tree(*y)),
+        }
+    }
+
+    fn branch(&self, from: usize, to: usize) -> String {
+        if self.rpo[to] <= self.rpo[from] {
+            format!("continue 'l{to};")
+        } else if self.merge[to] {
+            format!("break 'b{to};")
+        } else {
+            self.tree(to)
+        }
+    }
+}
+
 /// The Rust function `sys_{index}` for one `run`, or why it is not translated.
 pub fn translate(i: &Input, index: usize) -> R<String> {
     let mut leaders: Vec<usize> = vec![0];
@@ -918,14 +1064,17 @@ pub fn translate(i: &Input, index: usize) -> R<String> {
         handles: Default::default(),
     };
     tr.analyze()?;
-    let mut blocks = String::new();
-    for b in 0..tr.leaders.len() {
+    let n = tr.leaders.len();
+    let (mut code, mut succ) = (vec![String::new(); n], vec![vec![]; n]);
+    for b in 0..n {
         if !tr.entry.contains_key(&tr.leaders[b]) {
             continue;
         }
-        let (code, _) = tr.run_block(b, true)?;
-        writeln!(blocks, "{b} => {{\n{code}}}").unwrap();
+        let (c, s) = tr.run_block(b, true)?;
+        code[b] = c;
+        succ[b] = s.iter().map(|(pc, _)| tr.block_of(*pc)).collect();
     }
+    let body = Cfg::new(code, &succ)?.tree(0);
     let mut out = String::new();
     writeln!(out, "/// `{}`", i.name).unwrap();
     writeln!(out, "#[allow(unused, unused_mut, unused_parens, unused_assignments, unreachable_code, clippy::all)]").unwrap();
@@ -963,8 +1112,8 @@ pub fn translate(i: &Input, index: usize) -> R<String> {
     for (name, k) in &tr.temps {
         writeln!(out, "let mut {name}: {} = Default::default();", rust_ty(*k)).unwrap();
     }
-    out.push_str("fuel!(cx);\nlet mut bb: u32 = 0;\nloop {\nmatch bb {\n");
-    out.push_str(&blocks);
-    out.push_str("_ => unreachable!(),\n}\n}\n}\n\n");
+    out.push_str("fuel!(cx);\n");
+    out.push_str(&body);
+    out.push_str("}\n\n");
     Ok(out)
 }

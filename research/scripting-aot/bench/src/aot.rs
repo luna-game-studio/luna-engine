@@ -146,6 +146,19 @@ pub fn js_min(a: f64, b: f64) -> f64 {
     }
 }
 
+/// `a % b` as JavaScript computes it (the sign of `a`, -0 kept), through an integer division
+/// when both are integers below 2^53: `f64 %` is a libm `fmod` call, about 8 ns.
+#[inline(always)]
+pub fn rem(a: f64, b: f64) -> f64 {
+    const M: f64 = 9007199254740992.0;
+    if a.fract() == 0.0 && b.fract() == 0.0 && a.abs() < M && b.abs() < M && b != 0.0 {
+        let r = (a as i64 % b as i64) as f64;
+        if r == 0.0 && a.is_sign_negative() { -0.0 } else { r }
+    } else {
+        a % b
+    }
+}
+
 /// JavaScript truthiness of a number.
 #[inline(always)]
 pub fn truthy(v: f64) -> bool {

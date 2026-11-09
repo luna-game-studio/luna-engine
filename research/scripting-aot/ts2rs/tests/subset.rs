@@ -16,7 +16,7 @@ fn the_bench_module_translates() {
 #[test]
 fn a_loop_counter_stays_an_integer() {
     let code = ts2rs::translate(&module("const p = chunk.write(P); for (let i = 0; i < chunk.len; i++) p.setX(i, 1);")).unwrap();
-    assert!(code.contains("let mut v0_i: i64 = 0i64;"), "{code}");
+    assert!(code.contains("let mut v1_i: i64 = 0i64;"), "{code}");
 }
 
 #[test]
