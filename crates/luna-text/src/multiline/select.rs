@@ -4,11 +4,6 @@
 use super::*;
 
 impl MultilineEdit<'_> {
-    /// Godot's `set_selection_mode`: how the pointer selects from now on.
-    pub fn set_selection_mode(&mut self, mode: SelectionMode) {
-        self.b.selection_mode = mode;
-    }
-
     /// Godot's `_update_selection_mode_pointer` with the pointer at (`line`, `column`): the
     /// first call (`initial`) starts the selection there, later ones select from it. Returns
     /// whether the last caret has a selection.

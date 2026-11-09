@@ -783,7 +783,6 @@ fn the_selection_drags_and_drops_inside_the_text() {
 }
 
 #[test]
-#[ignore = "needs typing"]
 fn keys_cancel_a_drag_of_the_selection() {
     let mut p = Pad::new("'drag' \ndr heretest\nop 'drag'");
 
