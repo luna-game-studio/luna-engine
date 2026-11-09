@@ -55,6 +55,13 @@ impl Default for Keys {
     }
 }
 
+/// A pressed key or gamepad button, not a repeat.
+fn is_press(r: &InputEvent) -> bool {
+    matches!(r.kind, INPUT_KEY | INPUT_GAMEPAD_BUTTON)
+        && r.flags & INPUT_PRESSED != 0
+        && r.flags & INPUT_REPEAT == 0
+}
+
 pub(crate) fn key_cause(r: &InputEvent) -> u32 {
     if r.cause == INPUT_CAUSE_AGENT {
         CAUSE_AGENT
@@ -171,6 +178,9 @@ fn deliver(
     }
     let mut matches = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
     widgets::range::key(world, owner, r, &mut matches);
+    if is_press(r) && widgets::split::key(world, owner, &mut matches) {
+        return true;
+    }
     if world.get::<widgets::button::UiPressable>(owner).is_some() {
         let accept = action_matches(world, "ui_accept", ev, true, keys.apple);
         if widgets::button::key(world, owner, r, accept) {
@@ -210,6 +220,12 @@ impl Keys {
         payload: &[u8],
     ) -> bool {
         let owner = key_owner(world);
+        if let Some(ev) = device_event(world, r).filter(|_| is_press(r)) {
+            let mut is = |w: &mut World, n: &str| action_matches(w, n, &ev, false, self.apple);
+            if super::dnd::key(world, owner.map(|o| o.1), key_cause(r), &mut is) {
+                return true;
+            }
+        }
         let root = owner.map_or(root, |o| o.0);
         self.route_in(world, root, owner.map(|o| o.1), seq, r, payload, true)
     }

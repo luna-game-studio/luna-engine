@@ -10,12 +10,15 @@
 //! - **overlay** (`PostUpdate`, after layout): hides closing popups, places and sizes windows
 //!   (laying out again when one changed) and paints their decorations.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
+//! - **a11y** (end of `PostUpdate`): sends an attached screen reader the nodes that changed
+//!   (`a11y`).
 //! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
 //!   primitives and publishes them on the roots as the renderer's `UiDrawList`.
 //!
 //! Disabling the module keeps every entity, component and symbol; enabling it
 //! rebuilds its caches, lays everything out and uploads everything again.
 
+pub mod a11y;
 pub mod api;
 mod caps;
 mod components;
@@ -195,6 +198,7 @@ pub fn init(world: &mut World) {
     input::register(world);
     overlay::register(world);
     draw::register(world);
+    a11y::register(world);
     style::register(world);
     text::register(world);
     // The screen root is a fresh App's entity 0, ahead of the kind definitions.
@@ -265,6 +269,8 @@ impl Module for UiModule {
         ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
             events::flush(w, &mut cache.lock().unwrap().events)
         });
+        let mut a11y = a11y::A11y::new(ctx.world());
+        ctx.add_system(Stage::PostUpdate, "luna.ui.a11y", move |w| a11y.run(w));
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
         api::provide(ctx)?;

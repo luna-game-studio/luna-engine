@@ -77,12 +77,22 @@ pub(crate) fn mode(world: &World, e: Entity) -> u8 {
     world.get::<UiFocus>(e).map_or(FOCUS_NONE, |f| f.mode)
 }
 
+/// Whether keyboard navigation stops at `e`: focus mode all, or accessibility while a screen
+/// reader is attached.
+pub(crate) fn navigable(world: &World, e: Entity) -> bool {
+    match mode(world, e) {
+        FOCUS_ALL => true,
+        FOCUS_ACCESSIBILITY => crate::a11y::reader_active(world),
+        _ => false,
+    }
+}
+
 /// Gives `e` the focus of its root (Godot: `Control::grab_focus`): the previous owner gets
 /// `focus_exited`, the root `focus_changed` (`item` the new owner), then `e` gets
 /// `focus_entered`. Fails when `e` is not in a root's tree or its focus mode (with
-/// `behavior_recursive` applied) is none, or accessibility (no screen reader runs).
+/// `behavior_recursive` applied) is none, or accessibility while no screen reader is attached.
 pub fn grab_focus(world: &mut World, e: Entity) -> Result<(), String> {
-    if !matches!(mode(world, e), FOCUS_CLICK | FOCUS_ALL) {
+    if !matches!(mode(world, e), FOCUS_CLICK | FOCUS_ALL) && !navigable(world, e) {
         return Err(format!("entity {} cannot take focus", e.to_bits()));
     }
     grab(world, e, false, CAUSE_API)

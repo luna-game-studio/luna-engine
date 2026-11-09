@@ -476,7 +476,11 @@ pub(crate) fn takes_shortcut(world: &World, e: Entity) -> bool {
 /// and emits `toggled`, then `pressed`; no `button_down` or `button_up`. Fails for a disabled
 /// button or a non-button.
 pub fn press(world: &mut World, e: Entity) -> Result<(), String> {
-    let cause = events::CAUSE_API;
+    press_with(world, e, events::CAUSE_API)
+}
+
+/// [`press`] with the events' cause.
+pub(crate) fn press_with(world: &mut World, e: Entity, cause: u32) -> Result<(), String> {
     match pressable(world, e) {
         Some(p) if !p.disabled => {
             if p.toggle_mode {
