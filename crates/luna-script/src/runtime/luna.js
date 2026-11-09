@@ -348,7 +348,8 @@ function makeChunk(sys) {
   };
 }
 
-// Entry points the host calls.
+// Entry points the host calls. `handle` makes the handles of contract modules.
+raw.handle = handle;
 raw.load = function (ns) {
   loading = true;
   try {

@@ -26,6 +26,12 @@ pub fn script(app: &mut App, name: &str, extra: &str, js: &str) -> Result<String
     luna_script::load_files(app, &manifest, "main.js", [("main.js", js)])
 }
 
+/// Adds script module `name` with the TypeScript `main.ts` as its entry.
+pub fn ts(app: &mut App, name: &str, extra: &str, code: &str) -> Result<String, ModuleError> {
+    let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n{extra}");
+    luna_script::load_files(app, &manifest, "main.ts", [("main.ts", code)])
+}
+
 pub fn id(app: &App, component: &str) -> ComponentId {
     app.world
         .component_id_by_name(component)

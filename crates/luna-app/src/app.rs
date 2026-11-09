@@ -11,7 +11,7 @@ use crate::hot::{HotModule, Source};
 use crate::module::{Foreign, names_match};
 use crate::{
     Api, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError,
-    ModuleInfo, ModuleManifest, ModuleState, Plugin,
+    ModuleExports, ModuleInfo, ModuleManifest, ModuleState, Plugin,
 };
 
 pub(crate) struct ModuleRecord {
@@ -21,13 +21,23 @@ pub(crate) struct ModuleRecord {
     /// `Enabled`, `Disabled`, `Faulted` or `Suspended`; the core is `Enabled`.
     state: ModuleState,
     /// Modules that must be enabled first: its `requires` and the providers of the APIs it uses.
-    deps: Vec<String>,
+    pub(crate) deps: Vec<String>,
     /// The components, channels and blobs its loads registered first.
     pub(crate) owned: Contract,
     /// The singletons its loads created first.
     pub(crate) singletons: Vec<String>,
     /// Systems registered by the module's last `load`.
     pub(crate) systems: Vec<(SystemId, String)>,
+}
+
+impl ModuleRecord {
+    pub(crate) fn exports(&self, apis: &ApiBroker) -> ModuleExports {
+        ModuleExports {
+            manifest: self.manifest.clone(),
+            owned: self.owned.clone(),
+            apis: apis.descriptions(&self.manifest.name),
+        }
+    }
 }
 
 /// A running game: the World, its Schedule, the modules and the capability catalog. Systems
@@ -464,7 +474,8 @@ impl App {
         let before = registered(&self.world);
         let singletons: Vec<String> = self.world.singletons().map(|(n, _)| n.into()).collect();
         let foreign = self.foreign(i);
-        let rec = &mut self.modules[i];
+        let (earlier, rest) = self.modules.split_at_mut(i);
+        let rec = &mut rest[0];
         let mut ctx = ModuleContext {
             world: &mut self.world,
             schedule: &mut self.schedule,
@@ -474,6 +485,8 @@ impl App {
             systems: Vec::new(),
             apis: &mut self.apis,
             foreign,
+            deps: &rec.deps,
+            earlier,
         };
         let loaded = rec.module.load(&mut ctx);
         rec.systems = ctx.systems;
@@ -536,7 +549,8 @@ impl App {
             )));
         }
         let foreign = self.foreign(i);
-        let rec = &mut self.modules[i];
+        let (earlier, rest) = self.modules.split_at_mut(i);
+        let rec = &mut rest[0];
         let mut ctx = ModuleContext {
             world: &mut self.world,
             schedule: &mut self.schedule,
@@ -546,6 +560,8 @@ impl App {
             systems: Vec::new(),
             apis: &mut self.apis,
             foreign,
+            deps: &rec.deps,
+            earlier,
         };
         let r = f(&mut ctx);
         rec.systems.extend(ctx.systems);
@@ -667,6 +683,12 @@ impl App {
                 .map(|d| d.id.clone())
                 .collect(),
         }
+    }
+
+    /// What module `name` offers the modules that depend on it.
+    pub fn exports(&self, name: &str) -> Option<ModuleExports> {
+        let rec = &self.modules[self.index(name).ok()?];
+        Some(rec.exports(&self.apis))
     }
 
     /// The enabled provider of API table `name`, for calls from outside any module (C).

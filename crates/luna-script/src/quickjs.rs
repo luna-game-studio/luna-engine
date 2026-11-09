@@ -19,7 +19,7 @@ use rquickjs::{
 use serde_json::Value as Json;
 
 use crate::raw::{Fail, Scope, Shared};
-use crate::source::Source;
+use crate::source::{CONTRACT_RUNTIME, Program};
 
 /// The `luna` module every script imports.
 const RUNTIME: &str = include_str!("runtime/luna.js");
@@ -43,6 +43,12 @@ const PRUNE: &str = r#"(() => {
   delete Math.random;
   Object.defineProperty(Math, "random", gone("Math.random", "the luna-logic::Rng generator"));
 })();"#;
+
+/// The module contract modules import their handle maker from: the runtime's, handed over once
+/// through a global it deletes before any script runs.
+const CONTRACT: &str = "const handle = globalThis.__luna_handle;
+delete globalThis.__luna_handle;
+export { handle };";
 
 /// How often QuickJS-NG calls the interrupt handler: every this many checkpoints.
 const CHECKPOINTS_PER_INTERRUPT: u64 = 10_000;
@@ -75,10 +81,12 @@ impl Fuel {
     }
 }
 
-/// Resolves `luna` and paths relative to the importing file, inside the module's directory.
-struct Resolve;
+/// Resolves imports and loads modules from the script module's program, whose imports were
+/// checked when it was built.
+#[derive(Clone)]
+struct Load(Arc<Program>);
 
-impl Resolver for Resolve {
+impl Resolver for Load {
     fn resolve<'js>(
         &mut self,
         _: &Ctx<'js>,
@@ -89,31 +97,14 @@ impl Resolver for Resolve {
         if name == "luna" {
             return Ok(name.into());
         }
-        let refuse = |why: &str| Error::new_resolving_message(base, name, why);
-        if !name.starts_with("./") && !name.starts_with("../") {
-            return Err(refuse(
-                "a script module imports only `luna` and its own files by relative paths",
-            ));
-        }
-        let mut parts: Vec<&str> = base.split('/').collect();
-        parts.pop();
-        for p in name.split('/') {
-            match p {
-                "." | "" => {}
-                ".." => {
-                    if parts.pop().is_none() {
-                        return Err(refuse("the import leaves the module's directory"));
-                    }
-                }
-                p => parts.push(p),
-            }
-        }
-        Ok(parts.join("/"))
+        let found = self.0.link(base, name).map(str::to_string);
+        found.ok_or_else(|| {
+            let why = "a script module imports only `luna`, its own files by relative paths \
+                       and the contract modules of the modules it requires, by literal names";
+            Error::new_resolving_message(base, name, why)
+        })
     }
 }
-
-/// Reads the module's files from its source.
-struct Load(Source);
 
 impl Loader for Load {
     fn load<'js>(
@@ -122,11 +113,10 @@ impl Loader for Load {
         name: &str,
         _: Option<rquickjs::loader::ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, rquickjs::module::Declared>> {
-        let text = self
-            .0
-            .read(name)
-            .map_err(|e| Error::new_loading_message(name, e))?;
-        Module::declare(ctx.clone(), name, text)
+        let code = self.0.code(name).ok_or_else(|| {
+            Error::new_loading_message(name, "not a file of the module or a contract module")
+        })?;
+        Module::declare(ctx.clone(), name, code)
     }
 }
 
@@ -163,6 +153,7 @@ impl Drop for Js {
 pub(crate) struct Host {
     pub(crate) name: String,
     js: Js,
+    program: Arc<Program>,
     shared: Arc<Shared>,
     sandboxed: bool,
     fuel: Arc<Fuel>,
@@ -245,7 +236,7 @@ impl Host {
     /// A fresh context with the globals pruned and the `luna` runtime evaluated.
     pub(crate) fn new(
         name: &str,
-        source: Source,
+        program: Arc<Program>,
         sandboxed: bool,
         limits: &Limits,
     ) -> Result<Host, String> {
@@ -263,7 +254,7 @@ impl Host {
             let f = fuel.clone();
             rt.set_interrupt_handler(Some(Box::new(move || f.burn())));
         }
-        rt.set_loader(Resolve, Load(source));
+        rt.set_loader(Load(program.clone()), Load(program.clone()));
         let ctx = Context::full(&rt).map_err(fail)?;
         let shared = Arc::new(Shared::new(name));
         let raw = ctx.with(|ctx| {
@@ -274,6 +265,10 @@ impl Host {
                 ctx.globals().set("__luna_raw", raw.clone())?;
                 let (_, done) = Module::declare(ctx.clone(), "luna", RUNTIME)?.eval()?;
                 done.finish::<()>()?;
+                let handle = raw.get::<_, Value>("handle")?;
+                ctx.globals().set("__luna_handle", handle)?;
+                let contract = Module::declare(ctx.clone(), CONTRACT_RUNTIME, CONTRACT)?;
+                contract.eval()?.1.finish::<()>()?;
                 Ok(Persistent::save(&ctx, raw))
             })();
             r.map_err(|e| caught(&ctx, e).1)
@@ -285,6 +280,7 @@ impl Host {
                 ctx,
                 _rt: rt,
             },
+            program,
             shared,
             sandboxed,
             fuel,
@@ -351,7 +347,7 @@ impl Host {
             Some(scope) => self.shared.enter(scope, call),
             None => call(),
         };
-        r.map_err(|(code, why)| self.limit(code, why))
+        r.map_err(|(code, why)| self.limit(code, self.program.remap(why)))
     }
 
     /// `LIMIT` for a sandboxed module out of fuel, memory or stack.

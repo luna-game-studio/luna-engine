@@ -1,9 +1,14 @@
-//! Where a script module's files come from: its directory, or files handed over in memory
-//! (the web build has no file system).
+//! Where a script module's files come from (its directory, or files handed over in memory: the
+//! web build has no file system), and the program they make: every file the entry reaches,
+//! transformed, with its imports checked and resolved.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+use oxc_sourcemap::SourceMap;
+
+use crate::transform::{remap, transform};
 
 #[derive(Clone)]
 pub(crate) enum Source {
@@ -25,5 +30,125 @@ impl Source {
                 .cloned()
                 .ok_or_else(|| format!("the module has no file `{path}`")),
         }
+    }
+
+    fn has(&self, path: &str) -> bool {
+        match self {
+            Source::Dir(dir) => dir.join(path).is_file(),
+            Source::Files(files) => files.contains_key(path),
+        }
+    }
+
+    /// The file a relative import of `name` from `base` names: the path itself, or with `.ts`
+    /// or `.js` added, or a `.js` path's `.ts` file, as TypeScript editors resolve them.
+    fn relative(&self, base: &str, name: &str) -> Result<String, String> {
+        let mut parts: Vec<&str> = base.split('/').collect();
+        parts.pop();
+        for p in name.split('/') {
+            match p {
+                "." | "" => {}
+                ".." => {
+                    parts
+                        .pop()
+                        .ok_or("the import leaves the module's directory")?;
+                }
+                p => parts.push(p),
+            }
+        }
+        let path = parts.join("/");
+        let ts = path.strip_suffix(".js").map(|p| format!("{p}.ts"));
+        let candidates = [
+            Some(path.clone()),
+            Some(format!("{path}.ts")),
+            Some(format!("{path}.js")),
+            ts,
+        ];
+        let found = candidates.into_iter().flatten().find(|p| self.has(p));
+        found.ok_or_else(|| format!("the module has no file `{path}`"))
+    }
+}
+
+/// The module only contract modules import: the runtime's handle maker.
+pub(crate) const CONTRACT_RUNTIME: &str = "luna:contract";
+
+/// A script module's JavaScript: its files and the contract modules they import.
+pub(crate) struct Program {
+    /// JavaScript by module name: files by their path, contract modules by their module's name.
+    code: HashMap<String, String>,
+    /// Where each import leads: (importing file, specifier) to module name.
+    links: HashMap<(String, String), String>,
+    /// The TypeScript files' source maps, by path.
+    maps: Vec<(String, SourceMap<'static>)>,
+}
+
+/// A failing import's text: the file, the specifier and why.
+fn refused(path: &str, name: &str, why: &str) -> String {
+    format!("{path} imports `{name}`: {why}")
+}
+
+impl Program {
+    /// Reads and transforms `entry` and every file it reaches. An import is `luna`, a relative
+    /// path inside the module's directory, or a module name, whose contract module `contract`
+    /// generates or refuses.
+    pub(crate) fn build(
+        source: &Source,
+        entry: &str,
+        mut contract: impl FnMut(&str) -> Result<String, String>,
+    ) -> Result<Program, String> {
+        let mut program = Program {
+            code: HashMap::new(),
+            links: HashMap::new(),
+            maps: Vec::new(),
+        };
+        let mut queue = vec![entry.to_string()];
+        while let Some(path) = queue.pop() {
+            if program.code.contains_key(&path) {
+                continue;
+            }
+            let t = transform(&path, &source.read(&path)?)?;
+            for name in t.imports {
+                let target = if name == "luna" {
+                    name.clone()
+                } else if name.starts_with("./") || name.starts_with("../") {
+                    let file = source.relative(&path, &name);
+                    let file = file.map_err(|why| refused(&path, &name, &why))?;
+                    queue.push(file.clone());
+                    file
+                } else {
+                    if !program.code.contains_key(&name) {
+                        let js = contract(&name).map_err(|why| refused(&path, &name, &why))?;
+                        program.code.insert(name.clone(), js);
+                        let runtime = (name.clone(), CONTRACT_RUNTIME.to_string());
+                        program.links.insert(runtime, CONTRACT_RUNTIME.into());
+                    }
+                    name.clone()
+                };
+                program.links.insert((path.clone(), name), target);
+            }
+            if let Some(map) = t.map {
+                program.maps.push((path.clone(), map));
+            }
+            program.code.insert(path, t.code);
+        }
+        Ok(program)
+    }
+
+    /// The JavaScript of module `name`.
+    pub(crate) fn code(&self, name: &str) -> Option<&str> {
+        self.code.get(name).map(String::as_str)
+    }
+
+    /// The module an import of `name` from `base` resolved to.
+    pub(crate) fn link(&self, base: &str, name: &str) -> Option<&str> {
+        let key = (base.to_string(), name.to_string());
+        self.links.get(&key).map(String::as_str)
+    }
+
+    /// `text` with positions in the JavaScript of TypeScript files mapped back to the TypeScript.
+    pub(crate) fn remap(&self, mut text: String) -> String {
+        for (path, map) in &self.maps {
+            text = remap(&text, path, map);
+        }
+        text
     }
 }

@@ -3,10 +3,12 @@
 //! `luna` runtime and runs on QuickJS-NG, trusted or sandboxed (fuel, memory and stack limits)
 //! as the App's policy in `ScriptSettings` says.
 
+mod contract;
 mod module;
 mod quickjs;
 mod raw;
 mod source;
+mod transform;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,6 +24,7 @@ use serde_json::json;
 
 pub use module::ScriptModule;
 use source::Source;
+pub use transform::{Transformed, transform};
 
 /// The script host's module name.
 pub const MODULE: &str = "luna.script";
@@ -145,7 +148,8 @@ pub fn settings(world: &World) -> ScriptSettings {
 }
 
 /// Adds the script module whose manifest is `path` (its entry file is the manifest's stem with
-/// `.js` beside it) and enables it; returns its name. `luna.script` must be enabled.
+/// `.ts`, or else `.js`, beside it) and enables it; returns its name. `luna.script` must be
+/// enabled.
 pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError> {
     let path = path.as_ref();
     let text = std::fs::read_to_string(path)
@@ -157,7 +161,13 @@ pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError
         manifest.docs = Some(dir.join(docs).display().to_string());
     }
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    add(app, manifest, Source::Dir(dir), format!("{stem}.js"))
+    let ts = format!("{stem}.ts");
+    let entry = if dir.join(&ts).is_file() {
+        ts
+    } else {
+        format!("{stem}.js")
+    };
+    add(app, manifest, Source::Dir(dir), entry)
 }
 
 /// Adds a script module from text: its manifest, its entry file's path and every file by path

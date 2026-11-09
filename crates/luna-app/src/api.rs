@@ -38,6 +38,8 @@ pub struct ApiDesc {
     pub name: String,
     pub minor: u32,
     entries: Vec<Entry>,
+    /// The description as the provider gave it.
+    description: Value,
 }
 
 impl ApiDesc {
@@ -69,6 +71,7 @@ impl ApiDesc {
             name: name.to_string(),
             minor,
             entries,
+            description: v.clone(),
         })
     }
 }
@@ -163,6 +166,11 @@ impl Api {
         &self.0.desc.name
     }
 
+    /// The table's JSON description, with each entry's input and output layouts and doc.
+    pub fn description(&self) -> &Value {
+        &self.0.desc.description
+    }
+
     /// Calls entry `entry`. `input` must be the entry's input size and `output` at least its
     /// output size (`INVALID`); an `exclusive` entry needs an exclusive World (`WRONG_PHASE`).
     /// A panicking provider returns `PANIC` and faults its module; until the App unloads it
@@ -250,6 +258,12 @@ impl ApiBroker {
         let panicked = self.providers.iter().map(|p| &p.0);
         let panicked = panicked.filter(|p| p.panicked.load(Ordering::Acquire));
         panicked.map(|p| p.module.clone()).collect()
+    }
+
+    /// The descriptions of the tables `module` provides.
+    pub(crate) fn descriptions(&self, module: &str) -> Vec<Value> {
+        let tables = self.providers.iter().filter(|p| p.0.module == module);
+        tables.map(|p| p.description().clone()).collect()
     }
 
     pub(crate) fn remove_module(&mut self, module: &str) {

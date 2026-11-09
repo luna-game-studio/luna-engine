@@ -323,6 +323,10 @@ pub struct ModuleContext<'a> {
     pub(crate) apis: &'a mut ApiBroker,
     /// What the module may not write or send to, as of this load.
     pub(crate) foreign: Foreign,
+    /// Its dependencies' names: its `requires` and the providers of the APIs it uses.
+    pub(crate) deps: &'a [String],
+    /// The modules before it in load order, its dependencies among them.
+    pub(crate) earlier: &'a [crate::app::ModuleRecord],
 }
 
 impl ModuleContext<'_> {
@@ -414,6 +418,17 @@ impl ModuleContext<'_> {
             )));
         }
         self.apis.insert(&m.name, desc, imp)
+    }
+
+    /// What dependency `name` (a module it requires, or the provider of an API it uses) offers
+    /// it: the data its loads registered and the API tables it provides. `None` for a module
+    /// that is not a dependency.
+    pub fn dependency(&self, name: &str) -> Option<ModuleExports> {
+        if !self.deps.iter().any(|d| d == name) {
+            return None;
+        }
+        let rec = self.earlier.iter().find(|r| r.manifest.name == name)?;
+        Some(rec.exports(self.apis))
     }
 
     /// A handle to an API table the manifest uses, served by its enabled provider.
@@ -590,6 +605,16 @@ pub enum ModuleState {
     Suspended,
     /// `luna.core`: the ECS, schedule and module host; never disabled.
     Core,
+}
+
+/// What a module offers the modules that depend on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModuleExports {
+    pub manifest: ModuleManifest,
+    /// The components, channels and blobs its loads registered, by full name.
+    pub owned: Contract,
+    /// The descriptions of the API tables it provides while enabled.
+    pub apis: Vec<Value>,
 }
 
 /// A snapshot of one registered module.

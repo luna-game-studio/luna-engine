@@ -6,12 +6,14 @@ use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{ComponentId, World};
 use serde_json::{Value, json};
 
+use crate::contract::ContractModule;
 use crate::quickjs::Host;
 use crate::raw::Scope;
-use crate::source::Source;
+use crate::source::{Program, Source};
 
-/// A script module: `load` reads its files, evaluates them in a fresh QuickJS-NG context and
-/// calls the entry module's `load()`; `unload` drops the context.
+/// A script module: `load` reads and transforms its files, generates the contract modules they
+/// import, evaluates them in a fresh QuickJS-NG context and calls the entry module's `load()`;
+/// `unload` drops the context.
 pub struct ScriptModule {
     /// From the sidecar, with `build = "script"` and a requirement on `luna.script`.
     manifest: ModuleManifest,
@@ -45,13 +47,19 @@ impl ScriptModule {
     fn start(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let name = &self.manifest.name;
         let failed = |why: String| ModuleError::Failed(format!("script module `{name}`: {why}"));
-        let text = self.source.read(&self.entry).map_err(failed)?;
-        let host = Host::new(
-            name,
-            self.source.clone(),
-            self.sandboxed,
-            &self.manifest.limits,
-        );
+        let program = Program::build(&self.source, &self.entry, |import| {
+            let exports = ctx.dependency(import).ok_or_else(|| {
+                format!(
+                    "a script module imports only `luna`, its own files by relative paths and \
+                     the contract modules of the modules it requires; `{name}` does not require \
+                     `{import}` (add it to [[requires]], or use one of its API tables in [uses])"
+                )
+            })?;
+            Ok(ContractModule::new(ctx.world(), &exports).js())
+        });
+        let program = Arc::new(program.map_err(failed)?);
+        let text = program.code(&self.entry).unwrap_or_default().to_string();
+        let host = Host::new(name, program, self.sandboxed, &self.manifest.limits);
         let host = Arc::new(host.map_err(failed)?);
         let mut scope = Scope::Load {
             ctx,
