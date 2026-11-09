@@ -364,6 +364,12 @@ impl Draw {
                 changed::<widgets::item_list::UiListItem>(world),
                 changed::<widgets::subviewport::UiSubViewportHost>(world),
                 changed::<widgets::video::UiVideo>(world),
+                changed::<widgets::graph::UiGraphEdit>(world),
+                changed::<widgets::graph::UiGraphElement>(world),
+                {
+                    let id = world.register_blob(widgets::graph_node::SLOTS_BLOB);
+                    world.track_blob_changes(id)
+                },
                 changed::<UiState>(world),
             ],
             text_logs: {
@@ -442,8 +448,15 @@ impl Draw {
                     || widgets::item_list::draws(world, *e)
                     || widgets::subviewport::draws(world, *e)
                     || widgets::video::draws(world, *e)
+                    || widgets::graph::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
+            // A graph node draws its ports where its children are.
+            drawn.extend(
+                moved
+                    .iter()
+                    .filter_map(|&e| widgets::graph_node::slot_owner(world, e)),
+            );
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
             let moved = moved.into_iter();
             labels.extend(moved.filter(|&e| label(e) && self.glyphs.reshaped(world, e)));
@@ -484,6 +497,7 @@ impl Draw {
                     || widgets::item_list::draws(world, e)
                     || widgets::subviewport::draws(world, e)
                     || widgets::video::draws(world, e)
+                    || widgets::graph::draws(world, e)
             }));
             textures.clear();
         }
@@ -593,6 +607,7 @@ impl Draw {
             widgets::item_list::drawing(world, e),
             widgets::subviewport::drawing(world, e),
             widgets::video::drawing(world, e),
+            widgets::graph::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;

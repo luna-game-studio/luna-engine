@@ -234,6 +234,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::panner::pointer(world, n, ev.record, at) {
             return true;
         }
+        if f != MOUSE_IGNORE && widgets::graph::pointer(world, n, ev.record, at) {
+            return true;
+        }
         if f != MOUSE_IGNORE && widgets::button::pointer(world, n, ev.record, at) {
             return true;
         }
@@ -385,6 +388,7 @@ impl Router {
         self.drag.seen = dnd::dragging(world);
         self.tooltip_tick(world);
         widgets::spin_box::tick(world);
+        widgets::color_picker::step(world);
     }
 
     /// Drops what the tree no longer holds: hovered, captured and focused nodes that were

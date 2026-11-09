@@ -293,6 +293,9 @@ fn notify(world: &mut World, e: Entity, kind: &str, cause: u32) {
             ev.f[0] = world.get::<UiRange>(x).map_or(0.0, |r| r.value);
         }
         events::emit(world, ev, &[]);
+        if kind == "value_changed" {
+            super::graph::value_changed(world, x, cause);
+        }
     }
 }
 
