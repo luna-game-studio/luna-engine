@@ -1332,7 +1332,8 @@ impl MultilineEdit<'_> {
 
     fn x_of(&mut self, line: usize, column: usize) -> f32 {
         let text = self.b.line(line).to_string();
-        self.m.caret_x(&text, column)
+        // Godot keeps whole pixels, cut toward zero.
+        self.m.caret_x(&text, column).trunc()
     }
 
     fn column_for_x(&mut self, line: usize, x: f32) -> usize {
