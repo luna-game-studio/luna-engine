@@ -1,0 +1,19 @@
+[package]
+name = "rt-lua54"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rt-lua54"
+path = "../lua/main.rs"
+
+[features]
+lua55 = []
+luajit = []
+luau = []
+
+[dependencies]
+bench-core.workspace = true
+mlua = { version = "0.12.2", features = ["lua54", "vendored"] }

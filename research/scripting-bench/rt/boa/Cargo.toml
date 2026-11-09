@@ -1,0 +1,10 @@
+[package]
+name = "rt-boa"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bench-core.workspace = true
+boa_engine = { version = "0.22.0", default-features = false }

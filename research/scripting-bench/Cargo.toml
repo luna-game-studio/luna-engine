@@ -1,0 +1,45 @@
+# Scripting runtime benchmarks: one binary per runtime, all running the same suite from `core`.
+# Standalone: not part of the engine workspace. Build output goes to the repo's `target/`
+# (`.cargo/config.toml`), so it never lands in the source tree.
+[workspace]
+resolver = "3"
+members = [
+    "core",
+    "rt/native",
+    "rt/lua54",
+    "rt/lua55",
+    "rt/luajit",
+    "rt/luau",
+    "rt/quickjs",
+    "rt/boa",
+    "rt/v8",
+    "rt/rhai",
+    "rt/rune",
+    "rt/koto",
+    "rt/wasmtime",
+    "rt/wasmer",
+    "rt/wasmi",
+    "guest",
+    # "web",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+bench-core = { path = "core" }
+
+# What the runtimes' authors recommend for interpreter speed (wasmi's README asks for both).
+[profile.release]
+debug = false
+codegen-units = 1
+lto = "fat"
+
+# The engine's own release profile (cargo's defaults), to show what the profile costs wasmi.
+[profile.engine]
+inherits = "release"
+codegen-units = 16
+lto = false

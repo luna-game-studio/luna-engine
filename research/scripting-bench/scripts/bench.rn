@@ -1,0 +1,60 @@
+// The suite in Rune. The host passes the chunk's columns as vectors of floats and reads the
+// positions back from its handle; the allocation ring is a vector the host keeps.
+
+pub fn integrate(pos, vel, n, dt) {
+    for i in 0..n {
+        let o = 3 * i;
+        pos[o] = pos[o] + vel[o] * dt;
+        pos[o + 1] = pos[o + 1] + vel[o + 1] * dt;
+        pos[o + 2] = pos[o + 2] + vel[o + 2] * dt;
+    }
+}
+
+pub fn mandel(w, h, maxit) {
+    let count = 0;
+    let wf = w as f64;
+    let hf = h as f64;
+    for py in 0..h {
+        let y0 = (py as f64) / hf * 3.0 - 1.5;
+        for px in 0..w {
+            let x0 = (px as f64) / wf * 3.5 - 2.5;
+            let x = 0.0;
+            let y = 0.0;
+            let i = 0;
+            while i < maxit && x * x + y * y <= 4.0 {
+                let xt = x * x - y * y + x0;
+                y = 2.0 * x * y + y0;
+                x = xt;
+                i += 1;
+            }
+            count += i;
+        }
+    }
+    count
+}
+
+pub fn host_loop(n) {
+    let s = 0;
+    for _ in 0..n {
+        s = host_add(s, 1);
+    }
+    s
+}
+
+pub fn cb(x) {
+    x + 1
+}
+
+pub fn gc_frame(live, f) {
+    let k = 20000;
+    let l = 50000;
+    for i in 0..k {
+        live[(f * k + i) % l] = #{ x: i as f64, y: f as f64, z: (i as f64) * 0.5 };
+    }
+    let sum = 0.0;
+    for j in 0..1000 {
+        let r = live[j * 50];
+        sum += r.x + r.y;
+    }
+    sum
+}

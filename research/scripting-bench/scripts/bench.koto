@@ -1,0 +1,46 @@
+#-
+The suite in Koto. The host passes the chunk's columns as lists of numbers and reads the
+positions back from its handle; the allocation ring is a list the host keeps, filled with zero
+records that add nothing to the checksum.
+-#
+
+export integrate = |pos, vel, n, dt|
+  for i in 0..n
+    o = 3 * i
+    pos[o] = pos[o] + vel[o] * dt
+    pos[o + 1] = pos[o + 1] + vel[o + 1] * dt
+    pos[o + 2] = pos[o + 2] + vel[o + 2] * dt
+  null
+
+export mandel = |w, h, maxit|
+  count = 0
+  for py in 0..h
+    y0 = py / h * 3.0 - 1.5
+    for px in 0..w
+      x0 = px / w * 3.5 - 2.5
+      x, y, i = 0.0, 0.0, 0
+      while i < maxit and x * x + y * y <= 4.0
+        xt = x * x - y * y + x0
+        y = 2.0 * x * y + y0
+        x = xt
+        i += 1
+      count += i
+  count
+
+export host_loop = |n|
+  s = 0
+  for _ in 0..n
+    s = host_add s, 1
+  s
+
+export cb = |x| x + 1
+
+export gc_frame = |live, f|
+  k, l = 20000, 50000
+  for i in 0..k
+    live[(f * k + i) % l] = {x: i, y: f, z: i * 0.5}
+  sum = 0.0
+  for j in 0..1000
+    r = live[j * 50]
+    sum += r.x + r.y
+  sum

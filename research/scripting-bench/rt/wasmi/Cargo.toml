@@ -1,0 +1,11 @@
+[package]
+name = "rt-wasmi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bench-core.workspace = true
+# The features luna-app uses.
+wasmi = { version = "2.0.0", default-features = false, features = ["std", "validate", "stable", "auto-dispatch"] }

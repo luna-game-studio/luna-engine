@@ -1,0 +1,16 @@
+# The wasm guest: the suite written in Rust and compiled to wasm32-unknown-unknown. It stands in
+# for every language that compiles to wasm, and has the shape of a luna hot module: the host
+# copies chunk columns into a scratch buffer the guest hands out (`alloc`), calls the guest, and
+# copies written columns back.
+[package]
+name = "bench-guest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bench-core.workspace = true
