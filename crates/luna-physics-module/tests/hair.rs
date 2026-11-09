@@ -213,7 +213,7 @@ fn hair_rests_on_a_box_floor() {
         "motion_type": "static",
         "position": [0.0, -0.5, 0.0],
     });
-    invoke(&mut app, "physics.create_body", floor);
+    invoke(&mut app, "physics.body.create", floor);
     // Without the floor the tips would hang 0.2 m below its top.
     let args = json!({"position": [0.0, 0.4, 0.0], "strands": 24, "length": 0.6});
     let head = invoke(&mut app, "physics.hair.create", args)["entity"].clone();
