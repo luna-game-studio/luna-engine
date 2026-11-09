@@ -176,7 +176,7 @@
 - [ ] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示 — #79
 - [x] U13 静态显示控件（Panel、ColorRect、ReferenceRect、分隔线、NinePatchRect、TextureRect） — #82
 - [x] U14 Label：段落、换行与裁剪、对齐与两端对齐、溢出省略、可见字符与比例、最大行数与跳过行、制表位、大写、样式框最小尺寸、裁剪绘制、叠加描边与阴影、BMFont 字形、期望尺寸 — #83
-- [ ] U16 数值控件（Range、Slider、ScrollBar、ProgressBar、TextureProgressBar） — #85
+- [x] U16 数值控件（Range 值模型：十进制吸附、取整、越界许可、指数比例、World 数据共享；Slider、ScrollBar、ProgressBar（不定进度）、TextureProgressBar（9 种填充）；`luna.ui.api.v1` `range_set`） — #85
 - [x] U17 基础容器（Margin、PanelContainer、AspectRatio、Grid、Flow） — #86
 - [x] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
 - [ ] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84

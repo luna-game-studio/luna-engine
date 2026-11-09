@@ -332,6 +332,13 @@ impl Draw {
                 changed::<widgets::visuals::UiTextureRect>(world),
                 changed::<widgets::joystick::UiJoystick>(world),
                 changed::<widgets::joystick::UiJoystickState>(world),
+                changed::<widgets::range::UiRange>(world),
+                changed::<widgets::range::UiSlider>(world),
+                changed::<widgets::range::UiScrollBar>(world),
+                changed::<widgets::range::UiProgress>(world),
+                changed::<widgets::range::UiTextureProgress>(world),
+                // Hover and focus light sliders and scroll bars.
+                changed::<UiState>(world),
             ],
             text_logs: {
                 let mut logs = vec![
@@ -398,6 +405,7 @@ impl Draw {
                 world.get::<UiPanelBox>(*e).is_some()
                     || widgets::visuals::draws(world, *e)
                     || widgets::joystick::draws(world, *e)
+                    || widgets::range::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
@@ -430,6 +438,7 @@ impl Draw {
                     || world.get::<UiPanelBox>(e).is_some()
                     || widgets::visuals::draws(world, e)
                     || widgets::joystick::draws(world, e)
+                    || widgets::range::draws(world, e)
             }));
             textures.clear();
         }
@@ -521,6 +530,7 @@ impl Draw {
             widgets::visuals::drawing(world, e),
             widgets::joystick::drawing(world, e),
             widgets::label::drawing(world, e),
+            widgets::range::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;

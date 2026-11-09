@@ -123,6 +123,7 @@ pub fn init(world: &mut World) {
     widgets::split::register(world);
     widgets::joystick::register(world);
     widgets::panner::register(world);
+    widgets::range::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -152,7 +153,7 @@ pub fn init(world: &mut World) {
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
-            .provides_api(api::ui_api::NAME, 0)
+            .provides_api(api::ui_api::NAME, 1)
             .provides_api(focus_api::NAME, 0)
     }
 

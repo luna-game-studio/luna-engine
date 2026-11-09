@@ -150,6 +150,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
             })
         })
         .or_else(|| widgets::visuals::measure_fn(world, e))
+        .or_else(|| widgets::range::measure_fn(world, e))
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
@@ -320,6 +321,10 @@ impl Cache {
             track::<widgets::visuals::UiSeparator>(world, Source::Kind),
             track::<widgets::visuals::UiNinePatch>(world, Source::Kind),
             track::<widgets::visuals::UiTextureRect>(world, Source::Kind),
+            track::<widgets::range::UiSlider>(world, Source::Kind),
+            track::<widgets::range::UiScrollBar>(world, Source::Kind),
+            track::<widgets::range::UiProgress>(world, Source::Kind),
+            track::<widgets::range::UiTextureProgress>(world, Source::Kind),
             // shortcut: a texture's size relayouts everything; dirty only its texture rects
             // when textures change often.
             track::<draw::UiTexture>(world, Source::Everything),
@@ -355,6 +360,7 @@ impl Cache {
     /// applies what changed since the last pass.
     pub fn frame(&mut self, world: &mut World) {
         kinds::complete_requested(world, &mut self.kinds);
+        widgets::range::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
         widgets::split::sync(world);
