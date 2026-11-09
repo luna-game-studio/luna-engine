@@ -1063,15 +1063,25 @@ fn sphere_with_debug(
         3.0,
         [0.0, 0.0, -1.0],
     );
-    draw(app.world.resource_mut::<DebugDraw>().unwrap());
+    overlay(&mut app, |_, d| draw(d));
     app.update();
     stats(&mut app);
     Some(frame(&mut app))
 }
 
+/// Writes what `draw` adds into new line sets.
+fn overlay(app: &mut App, draw: impl Fn(&mut luna_ecs::World, &mut DebugDraw)) {
+    let mut d = DebugDraw::default();
+    draw(&mut app.world, &mut d);
+    d.write(&mut app.world, &mut vec![]);
+}
+
 /// A camera at distance 3 on +Z seeing only sky (the scene's sphere is out of view), with
-/// `draw` adding debug geometry before the frame.
-fn sky_with_debug(backend: Backend, draw: impl Fn(&mut DebugDraw)) -> Option<Image> {
+/// `draw` adding debug geometry (and batches to the World) before the frame.
+fn sky_with(
+    backend: Backend,
+    draw: impl Fn(&mut luna_ecs::World, &mut DebugDraw),
+) -> Option<Image> {
     let mut app = scene_with(
         backend,
         SIZE,
@@ -1080,10 +1090,14 @@ fn sky_with_debug(backend: Backend, draw: impl Fn(&mut DebugDraw)) -> Option<Ima
         3.0,
         [0.0, 0.0, -1.0],
     )?;
-    draw(app.world.resource_mut::<DebugDraw>().unwrap());
+    overlay(&mut app, draw);
     app.update();
     stats(&mut app);
     Some(frame(&mut app))
+}
+
+fn sky_with_debug(backend: Backend, draw: impl Fn(&mut DebugDraw)) -> Option<Image> {
+    sky_with(backend, |_, d| draw(d))
 }
 
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -1152,18 +1166,19 @@ fn a_debug_batch_lands_where_its_transform_puts_it_and_wireframe_draws_its_edges
         };
         let sky = sky.pixel(0, 0);
         let draw = |wireframe: bool| {
-            move |d: &mut DebugDraw| {
+            move |world: &mut luna_ecs::World, d: &mut DebugDraw| {
                 let v = |x: f32, y: f32| DebugDrawVertex {
                     position: Vec3::new(x, y, 0.0),
                     color: [255; 4],
                 };
-                let batch = d.create_batch(&[v(-0.5, -0.5), v(0.5, -0.5), v(0.0, 0.5)], &[0, 1, 2]);
+                let vertices = [v(-0.5, -0.5), v(0.5, -0.5), v(0.0, 0.5)];
+                let batch = spawn_debug_batch(world, &vertices, &[0, 1, 2]);
                 let m = glam::Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0));
                 d.draw_batch(batch, m, GREEN, DebugCull::Back, wireframe, true);
             }
         };
-        let solid = sky_with_debug(backend, draw(false)).unwrap();
-        let wire = sky_with_debug(backend, draw(true)).unwrap();
+        let solid = sky_with(backend, draw(false)).unwrap();
+        let wire = sky_with(backend, draw(true)).unwrap();
         // The triangle's centroid (1, -1/6, 0) seen from (0, 0, 3).
         let scale = SIZE as f32 / 2.0 / (3.0 * (FOV / 2.0).tan());
         let (x, y) = (
@@ -1205,20 +1220,23 @@ fn debug_batches_made_and_destroyed_over_frames_keep_their_own_triangles() {
             continue;
         };
         // A triangle of one vertex color around the origin.
-        let make = |d: &mut DebugDraw, color: [u8; 4]| {
+        let make = |app: &mut App, color: [u8; 4]| {
             let v = |x: f32, y: f32| DebugDrawVertex {
                 position: Vec3::new(x, y, 0.0),
                 color,
             };
-            d.create_batch(&[v(-0.5, -0.5), v(0.5, -0.5), v(0.0, 0.5)], &[0, 1, 2])
+            let vertices = [v(-0.5, -0.5), v(0.5, -0.5), v(0.0, 0.5)];
+            spawn_debug_batch(&mut app.world, &vertices, &[0, 1, 2])
         };
+        let mut sets = vec![];
         let blue = [0, 0, 255, 255];
         let at = |x: f32| glam::Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
         // Draws `left` at x = -1 and `right` at x = 1 and returns the colors at their centroids.
-        let draw = |app: &mut App, left, right| {
-            let d = app.world.resource_mut::<DebugDraw>().unwrap();
+        let mut draw = |app: &mut App, left, right| {
+            let mut d = DebugDraw::default();
             d.draw_batch(left, at(-1.0), [255; 4], DebugCull::None, false, false);
             d.draw_batch(right, at(1.0), [255; 4], DebugCull::None, false, false);
+            d.write(&mut app.world, &mut sets);
             app.update();
             stats(app);
             let image = frame(app);
@@ -1234,18 +1252,15 @@ fn debug_batches_made_and_destroyed_over_frames_keep_their_own_triangles() {
             };
             (name(image.pixel(x(-1.0), y)), name(image.pixel(x(1.0), y)))
         };
-        let d = app.world.resource_mut::<DebugDraw>().unwrap();
-        let (a, b) = (make(d, RED), make(d, blue));
+        let (a, b) = (make(&mut app, RED), make(&mut app, blue));
         assert_eq!(draw(&mut app, a, b), (RED, blue), "{backend:?}");
         // Appended after the others.
-        let d = app.world.resource_mut::<DebugDraw>().unwrap();
-        let c = make(d, GREEN);
-        d.destroy_batch(a);
+        let c = make(&mut app, GREEN);
+        app.world.despawn(a);
         assert_eq!(draw(&mut app, b, c), (blue, GREEN), "{backend:?}");
-        // Most of the pool is destroyed batches now: written again without them.
-        let d = app.world.resource_mut::<DebugDraw>().unwrap();
-        d.destroy_batch(b);
-        let e = make(d, RED);
+        // Most of the pool is freed batches now: written again without them.
+        app.world.despawn(b);
+        let e = make(&mut app, RED);
         assert_eq!(draw(&mut app, c, e), (GREEN, RED), "{backend:?}");
     }
 }
@@ -1300,7 +1315,7 @@ fn sphere_lit_from_the_side(
         3.0,
         [-1.0, 0.0, 0.0],
     );
-    draw(app.world.resource_mut::<DebugDraw>().unwrap());
+    overlay(&mut app, |_, d| draw(d));
     app.update();
     stats(&mut app);
     let image = frame(&mut app);
@@ -1412,7 +1427,7 @@ fn a_half_transparent_debug_quad_blends_with_the_sky_in_srgb_encoded_values() {
 
 /// The lit sphere of `scene` (on the bindless path when the device has it) with a vertical
 /// strand of 8 segments from y = -2 to 2 through the view's center at depth `z`, 0.3 m wide,
-/// read from GPU buffers.
+/// read from `GpuBuffer` entities.
 fn sphere_with_strand(backend: Backend, z: Option<f32>) -> Option<Image> {
     let material = Material {
         base_color: [0.9, 0.2, 0.2, 1.0],
@@ -1429,30 +1444,25 @@ fn sphere_with_strand(backend: Backend, z: Option<f32>) -> Option<Image> {
         [0.0, 0.0, -1.0],
     );
     if let Some(z) = z {
-        let buffer = |data: &[u8]| {
-            let usage = luna_rhi::BufferUsage::STORAGE | luna_rhi::BufferUsage::COPY_DST;
-            let size = data.len() as u64;
-            renderer(&app, |r| {
-                let device = r.device().unwrap();
-                let b = device
-                    .create_buffer(&luna_rhi::BufferDesc { size, usage })
-                    .unwrap();
-                device.write_buffer(b, 0, data).unwrap();
-                b
-            })
+        let data = app.world.register_blob(DATA_BLOB);
+        let mut buffer = |bytes: &[u8]| {
+            let size = bytes.len() as u32;
+            let usage = GpuBuffer::STORAGE;
+            let e = app.world.spawn((GpuBuffer { size, usage },));
+            app.world.set_blob(e, data, bytes);
+            Some(e)
         };
         let points: Vec<[f32; 3]> = (0..9).map(|i| [0.0, -2.0 + 0.5 * i as f32, 0.0]).collect();
-        let draw = StrandDraw {
-            positions: buffer(bytemuck::cast_slice(&points)),
-            vertices: 9,
-            segments: buffer(bytemuck::cast_slice(&(0..8u32).collect::<Vec<_>>())),
-            segment_count: 8,
-            world_from_local: glam::Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
+        let positions = buffer(bytemuck::cast_slice(&points));
+        let segments = buffer(bytemuck::cast_slice(&(0..8u32).collect::<Vec<_>>()));
+        let at = glam::Mat4::from_translation(Vec3::new(0.0, 0.0, z));
+        app.world.spawn((StrandSet {
+            positions,
+            segments,
+            world_from_local: at.to_cols_array(),
             color: [0.6, 0.3, 0.1],
             width: 0.3,
-        };
-        let strands = app.world.resource_mut::<RenderStrands>().unwrap();
-        strands.0.insert(1, draw);
+        },));
         app.update();
         assert_eq!(stats(&mut app)["strand_segments"], 8);
     }
@@ -1553,20 +1563,19 @@ fn dynamic_scene(
     bindless: bool,
     sphere: bool,
     light: [f32; 3],
-    meshes: Vec<(DynamicMesh, Material)>,
+    meshes: Vec<(Dynamic, Material)>,
 ) -> Option<Image> {
     let mut app = new_app_with(backend, SIZE, bindless)?;
     app.invoke("render.set_lod_threshold", json!({ "pixels": 0.02 }))
         .unwrap();
     let mesh = Some(spawn_mesh(&mut app.world, &sphere_mesh()));
     let material = Some(app.world.spawn((RED_MATERIAL,)));
-    let meshes: Vec<DynamicMesh> = meshes
-        .into_iter()
-        .map(|(mesh, material)| DynamicMesh {
-            material: Some(app.world.spawn((material,))),
-            ..mesh
-        })
-        .collect();
+    let n = meshes.len();
+    for ((vertices, indices), m) in meshes {
+        let material = Some(app.world.spawn((m,)));
+        let e = app.world.spawn((DynamicMesh { material },));
+        set_dynamic_mesh(&mut app.world, e, &vertices, &indices);
+    }
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
         Camera {
@@ -1584,33 +1593,29 @@ fn dynamic_scene(
         color: [1.0; 3],
         illuminance: 3.0,
     },));
-    let n = meshes.len();
-    let dynamic = app.world.resource_mut::<RenderDynamicMeshes>().unwrap();
-    dynamic.0.extend((0..).zip(meshes));
     app.update();
     assert_eq!(stats(&mut app)["dynamic_meshes"], json!(n));
     Some(frame(&mut app))
 }
 
+/// A dynamic mesh's vertices and indices.
+type Dynamic = (Vec<DynamicVertex>, Vec<u32>);
+
 /// The source triangles of `sphere_mesh` as a red dynamic mesh.
-fn dynamic_sphere() -> (DynamicMesh, Material) {
+fn dynamic_sphere() -> (Dynamic, Material) {
     let source = builder::cube_sphere(32);
-    let mesh = DynamicMesh {
-        vertices: source
-            .positions
-            .iter()
-            .zip(&source.normals)
-            .map(|(&position, &normal)| DynamicVertex { position, normal })
-            .collect(),
-        indices: source.indices,
-        material: None,
-    };
-    (mesh, RED_MATERIAL)
+    let vertices = source
+        .positions
+        .iter()
+        .zip(&source.normals)
+        .map(|(&position, &normal)| DynamicVertex { position, normal })
+        .collect();
+    ((vertices, source.indices), RED_MATERIAL)
 }
 
 /// A square of `half` size at depth `z` facing +Z in green, its normals and winding facing -Z
 /// when `flipped`.
-fn dynamic_quad(z: f32, half: f32, flipped: bool) -> (DynamicMesh, Material) {
+fn dynamic_quad(z: f32, half: f32, flipped: bool) -> (Dynamic, Material) {
     let normal = [0.0, 0.0, if flipped { -1.0 } else { 1.0 }];
     let vertex = |x: f32, y: f32| DynamicVertex {
         position: [x * half, y * half, z],
@@ -1621,16 +1626,13 @@ fn dynamic_quad(z: f32, half: f32, flipped: bool) -> (DynamicMesh, Material) {
     } else {
         vec![0, 1, 2, 1, 3, 2]
     };
-    let mesh = DynamicMesh {
-        vertices: vec![
-            vertex(-1.0, -1.0),
-            vertex(1.0, -1.0),
-            vertex(-1.0, 1.0),
-            vertex(1.0, 1.0),
-        ],
-        indices,
-        material: None,
-    };
+    let vertices = vec![
+        vertex(-1.0, -1.0),
+        vertex(1.0, -1.0),
+        vertex(-1.0, 1.0),
+        vertex(1.0, 1.0),
+    ];
+    let mesh = (vertices, indices);
     let green = Material {
         base_color: [0.1, 0.8, 0.2, 1.0],
         ..RED_MATERIAL
