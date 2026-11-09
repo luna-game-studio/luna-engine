@@ -356,3 +356,20 @@ export interface EvalLuna {
   invoke(id: string, args?: object): any;
   readonly Status: typeof Status;
 }
+
+/** What each `test_*` export of a script module's `*.test.ts` file gets: the test's App, which
+ *  has the module. Writes to `world` apply at once. */
+export interface Test {
+  readonly world: EvalWorld;
+  api<E>(table: ApiTable<E>): E;
+  api(table: string): any;
+  invoke(id: string, args?: object): any;
+  /** Runs `n` (1) frames of the App. */
+  update(n?: number): void;
+  /** Runs `n` (1) fixed steps of the App. */
+  fixed(n?: number): void;
+  /** Throws `message` unless `ok`. */
+  assert(ok: unknown, message?: string): void;
+  /** Throws unless `actual` is `expected`: the same value, or the same JSON. */
+  equal<T>(actual: T, expected: T, message?: string): void;
+}

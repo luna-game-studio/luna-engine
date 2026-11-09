@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use luna_app::App;
-use luna_script::testing::{Backend, backends, with_backend};
+use luna_script::testing::{Backend, backends, check_script_module, with_backend};
 use serde_json::json;
 
 type Libm = fn(f64, f64) -> f64;
@@ -158,5 +158,63 @@ fn a_platform_module_sees_luna_math_for_math_sin() {
                 "on {on}: a module without `platform` keeps Math"
             );
         });
+    }
+}
+
+#[test]
+fn the_example_orbit_keeps_the_module_contract_and_passes_its_tests() {
+    let orbit_app = || {
+        let mut app = app();
+        luna_script::load(&mut app, "examples/orbit/orbit.toml").unwrap();
+        app
+    };
+    check_script_module(orbit_app, "examples/orbit").unwrap();
+}
+
+/// FNV-1a of `bytes`.
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for b in bytes {
+        h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+const ORBIT_TOML: &str = include_str!("../examples/orbit/orbit.toml");
+const ORBIT_TS: &str = include_str!("../examples/orbit/orbit.ts");
+
+/// The hash of the orbit singleton's tree after 200 fixed steps of 300 bodies on `backend`,
+/// with the manifest's `determinism` line kept or not.
+fn orbit_hash(backend: Backend, platform: bool) -> u64 {
+    with_backend(backend, || {
+        let mut app = app();
+        let plain = ORBIT_TOML.replace("determinism = \"platform\"", "");
+        let manifest = if platform { ORBIT_TOML } else { &plain };
+        let files = [("orbit.ts", ORBIT_TS)];
+        luna_script::load_files(&mut app, manifest, "orbit.ts", files).unwrap();
+        app.invoke("orbit.spawn", json!({ "count": 300 })).unwrap();
+        app.run_fixed(200);
+        let root = app.world.find_singleton("example.orbit").unwrap();
+        fnv(&app.world.snapshot_tree(root).unwrap())
+    })
+}
+
+#[test]
+fn a_platform_module_gives_the_same_snapshot_on_every_backend() {
+    let all = backends();
+    let hashes: Vec<u64> = all.iter().map(|b| orbit_hash(*b, true)).collect();
+    for (b, h) in all.iter().zip(&hashes) {
+        assert_eq!(*h, hashes[0], "{} against {}", b.name(), all[0].name());
+    }
+    // Without `platform` the engines' own `Math` functions make the backends drift apart.
+    if all.len() > 1 {
+        let plain: Vec<u64> = all.iter().map(|b| orbit_hash(*b, false)).collect();
+        assert_ne!(
+            plain[0],
+            plain[1],
+            "{} and {}",
+            all[0].name(),
+            all[1].name()
+        );
     }
 }

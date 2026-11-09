@@ -113,6 +113,8 @@ pub(crate) struct Eval {
     /// The capability areas its grants name, not through `*`: only these open mutating and
     /// destructive capabilities.
     pub(crate) named: Vec<String>,
+    /// A script module's test, run from Rust outside any frame: it may step the App.
+    pub(crate) test: bool,
 }
 
 /// The state the raw functions share with the host: the scope of the call in progress, why
@@ -528,6 +530,34 @@ impl Scope<'_, '_> {
         app.invoke(id, args).map(|v| v.to_string()).map_err(cap)
     }
 
+    /// Runs `n` frames of a test's App, or with `fixed` `n` fixed steps.
+    fn step(&mut self, fixed: bool, n: u32) -> Result<f64, Fail> {
+        let Scope::Invoke {
+            app,
+            cmds,
+            eval: Some(Eval { test: true, .. }),
+            ..
+        } = self
+        else {
+            return Err((
+                status::WRONG_PHASE,
+                "only a script module's test steps the App (t.update, t.fixed)".into(),
+            ));
+        };
+        // SAFETY: a test's App, which its call holds exclusively; the test's commands applied
+        // when they were made, so its buffer holds none.
+        let app = unsafe { &mut **app };
+        if fixed {
+            app.run_fixed(n.into());
+        } else {
+            for _ in 0..n {
+                app.update();
+            }
+        }
+        **cmds = app.world.commands();
+        Ok(0.0)
+    }
+
     /// Copies entity `e`'s component `id` into `out`, the runtime's record of its layout.
     fn read_component(&mut self, e: f64, id: u32, out: &mut [u8]) -> Result<f64, Fail> {
         let e = entity(e)?;
@@ -879,6 +909,7 @@ pub(crate) enum Raw {
     UseApi,
     ApiCall,
     InvokeCapability,
+    Step,
     Violation,
     ReadComponent,
     ReadEvents,
@@ -946,6 +977,7 @@ pub(crate) const RAW: &[RawFn] = &[
     f("use_api", Raw::UseApi, &[Text]),
     out("api_call", Raw::ApiCall, &[Num, Num, Bytes, Bytes]),
     out("invoke_capability", Raw::InvokeCapability, &[Text, Text]),
+    out("step", Raw::Step, &[Num, Num]),
     f("violation", Raw::Violation, &[Text]),
     f("read_component", Raw::ReadComponent, &[Num, Num, Bytes]),
     f("read_events", Raw::ReadEvents, &[Num, Num]),
@@ -1062,6 +1094,7 @@ impl Shared {
                 let r = |sc: &mut Scope| sc.invoke(&self.invoke, a[0].text(), a[1].text());
                 self.ret(r, Ret::Text)
             }
+            Raw::Step => num(&|sc| sc.step(a[0].u32() == 1, a[1].u32())),
             Raw::Violation => {
                 let why = a[0].text().to_string();
                 let _ = self.call(|sc| Err::<(), _>(sc.deny((status::DENIED, why))));

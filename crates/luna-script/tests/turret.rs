@@ -93,7 +93,7 @@ fn turret_state(app: &App, e: Entity) -> (f32, u64, u32) {
 
 #[test]
 fn the_turret_keeps_the_module_contract() {
-    check_script_module(turret_app, "game.turret").unwrap();
+    check_script_module(turret_app, "examples/turret").unwrap();
 }
 
 #[test]

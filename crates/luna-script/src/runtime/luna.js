@@ -745,12 +745,48 @@ raw.script_eval = async function (fn) {
   globalThis.console = Object.freeze({
     log: log(""), info: log(""), debug: log(""), warn: log("warn: "), error: log("error: "),
   });
+  const value = await fn(Object.freeze({ world: evalWorld, api: anyApi(), invoke, Status }));
+  return JSON.stringify({ value: value === undefined ? null : value, logs }, bigints);
+};
+
+/** `luna.api` of eval code and tests: a wrapper over any table, exclusive entries too. */
+function anyApi() {
   const tables = new Map();
-  const api = (table) => {
+  return (table) => {
     const name = tableName(table, "luna.api()");
     if (!tables.has(name)) tables.set(name, wrap(name));
     return tables.get(name);
   };
-  const value = await fn(Object.freeze({ world: evalWorld, api, invoke, Status }));
-  return JSON.stringify({ value: value === undefined ? null : value, logs }, bigints);
+}
+
+// ---- script module tests ----
+
+const shown = (v) => JSON.stringify(v, bigints) ?? String(v);
+
+/** Runs export `name` of test file `tests` with `t`; for "", lists its `test_*` exports.
+ *  Resolves to JSON. */
+raw.script_test = async function (tests, name) {
+  if (name === "") {
+    const names = Object.keys(tests).filter((k) => k.startsWith("test_") && typeof tests[k] === "function");
+    return JSON.stringify(names);
+  }
+  const t = Object.freeze({
+    world: evalWorld,
+    api: anyApi(),
+    invoke,
+    /** Runs `n` frames of the App. */
+    update(n = 1) { check(raw.step(0, n)); },
+    /** Runs `n` fixed steps of the App. */
+    fixed(n = 1) { check(raw.step(1, n)); },
+    assert(ok, message) {
+      if (!ok) throw new Error(message ?? "assertion failed");
+    },
+    /** `actual` is `expected`: the same value, or the same JSON. */
+    equal(actual, expected, message) {
+      if (Object.is(actual, expected) || shown(actual) === shown(expected)) return;
+      throw new Error(`${message ? message + ": " : ""}${shown(actual)}, expected ${shown(expected)}`);
+    },
+  });
+  await tests[name](t);
+  return "null";
 };
