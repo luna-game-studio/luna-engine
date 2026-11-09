@@ -84,7 +84,7 @@ pub use widgets::split::{
 };
 pub use widgets::tab_container::{
     MENU_BUTTON_PART, NAME_BLOB, PAGE_DRAG, POSITION_BOTTOM, POSITION_TOP, TAB_BAR_PART,
-    UiTabContainer, container_bar, current_tab_control, tab_control, tab_idx_from_control,
+    UiTabContainer, container_bar, current_tab_control, pages, tab_control, tab_idx_from_control,
 };
 pub use widgets::tabs::{
     ALIGNMENT_CENTER, ALIGNMENT_LEFT, ALIGNMENT_RIGHT, CLOSE_BUTTON_SHOW_ACTIVE_ONLY,

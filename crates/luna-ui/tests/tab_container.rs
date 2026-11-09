@@ -63,7 +63,10 @@ fn state(ui: &mut UiTestApp, c: Entity) -> (usize, i32, i32) {
 }
 
 fn shown(ui: &mut UiTestApp, pages: &[Entity]) -> Vec<bool> {
-    pages.iter().map(|&p| ui.get::<UiCanvas>(p).visible).collect()
+    pages
+        .iter()
+        .map(|&p| ui.get::<UiCanvas>(p).visible)
+        .collect()
 }
 
 fn show(ui: &mut UiTestApp, p: Entity, visible: bool) {
@@ -365,4 +368,347 @@ fn before_entering_a_tree_the_last_of_showing_a_page_and_setting_the_tab_wins() 
     assert_eq!(state(&mut ui, c), (3, 1, 0));
     assert_eq!(signals(&mut ui, c), (vec![1], vec![1]));
     assert_eq!(shown(&mut ui, &t), [false, true, false]);
+}
+
+/// A tab container under the screen root with the three named pages, laid out at its minimum
+/// size, tabs not clipped.
+fn three_tabs(ui: &mut UiTestApp) -> (Entity, Vec<Entity>) {
+    let c = container(ui);
+    let bar = container_bar(ui.world(), c);
+    ui.get_mut::<UiTabBar>(bar).clip_tabs = false;
+    let t = three_pages(ui);
+    for &p in &t {
+        add(ui, c, p);
+    }
+    ui.step();
+    ui.events();
+    (c, t)
+}
+
+fn side_margin(ui: &mut UiTestApp, c: Entity) -> f32 {
+    style::value(ui.world(), c, style::DATA_CONSTANT, "side_margin").int() as f32
+}
+
+fn margins(ui: &mut UiTestApp, c: Entity, name: &str) -> [f32; 4] {
+    let b = style::value(ui.world(), c, style::DATA_STYLEBOX, name).entity();
+    let sb = b.and_then(|b| style::StyleBox::get(ui.world(), b));
+    std::array::from_fn(|i| sb.map_or(0.0, |s| s.margin(i)))
+}
+
+/// Tab `i`'s rect in the screen.
+fn tab_screen_rect(ui: &mut UiTestApp, c: Entity, i: i32) -> [f32; 4] {
+    let bar = container_bar(ui.world(), c);
+    let r = tab_rect(ui.world(), c, i);
+    let g = ui.get::<UiGlobal>(bar).xform;
+    [g[4] + r[0], g[5] + r[1], r[2], r[3]]
+}
+
+#[test]
+fn tabs_sit_next_to_each_other_after_the_side_margin() {
+    let mut ui = UiTestApp::new();
+    let (c, _) = three_tabs(&mut ui);
+    let r: Vec<_> = (0..3).map(|i| tab_rect(ui.world(), c, i)).collect();
+    let side = side_margin(&mut ui, c);
+    assert!(side > 0.0);
+    assert_eq!(r[0][0], 0.0);
+    assert_eq!(r[1][0], r[0][2]);
+    assert_eq!(r[2][0], r[1][0] + r[1][2]);
+    let bg = margins(&mut ui, c, "tabbar_background");
+    assert_eq!(r[2][0] + r[2][2], ui.size(c)[0] - side - bg[0] - bg[2]);
+    assert!(
+        r.iter()
+            .all(|x| x[2] > 0.0 && x[1] == 0.0 && x[3] == r[0][3])
+    );
+}
+
+#[test]
+fn the_tab_bar_sits_above_or_below_the_page() {
+    let mut ui = UiTestApp::new();
+    let (c, t) = three_tabs(&mut ui);
+    set_size(ui.world(), c, [400.0, 300.0], false).unwrap();
+    ui.step();
+    let bar = container_bar(ui.world(), c);
+    let side = side_margin(&mut ui, c);
+    let bg = margins(&mut ui, c, "tabbar_background");
+    let panel = margins(&mut ui, c, "panel");
+    let tab_h = tab_rect(ui.world(), c, 0)[3];
+    let header = tab_h + bg[1] + bg[3];
+    assert_eq!(ui.position(bar), [side + bg[0], bg[1]]);
+    assert_eq!(ui.size(bar), [400.0 - side - bg[0] - bg[2], tab_h]);
+    assert_eq!(ui.position(t[0]), [panel[0], header + panel[1]]);
+    assert_eq!(
+        ui.size(t[0]),
+        [
+            400.0 - panel[0] - panel[2],
+            300.0 - header - panel[1] - panel[3]
+        ]
+    );
+
+    ui.get_mut::<UiTabContainer>(c).tabs_position = POSITION_BOTTOM;
+    ui.step();
+    assert_eq!(ui.position(bar), [side + bg[0], 300.0 - header + bg[1]]);
+    assert_eq!(ui.position(t[0]), [panel[0], panel[1]]);
+    assert_eq!(
+        ui.size(t[0]),
+        [
+            400.0 - panel[0] - panel[2],
+            300.0 - header - panel[1] - panel[3]
+        ]
+    );
+
+    ui.get_mut::<UiTabContainer>(c).tabs_position = POSITION_TOP;
+    ui.step();
+    assert_eq!(ui.position(bar), [side + bg[0], bg[1]]);
+    assert_eq!(ui.position(t[0]), [panel[0], header + panel[1]]);
+
+    // Without the bar the page fills the panel.
+    ui.get_mut::<UiTabContainer>(c).tabs_visible = false;
+    ui.step();
+    assert!(!ui.get::<UiCanvas>(bar).visible);
+    assert_eq!(ui.position(t[0]), [panel[0], panel[1]]);
+}
+
+#[test]
+fn the_minimum_size_holds_the_bar_and_the_largest_page() {
+    let mut ui = UiTestApp::new();
+    let (c, t) = three_tabs(&mut ui);
+    let bar = container_bar(ui.world(), c);
+    ui.place(t[0]).min_size = [500.0, 200.0];
+    ui.place(t[1]).min_size = [700.0, 400.0];
+    ui.step();
+    let side = side_margin(&mut ui, c);
+    let bg = margins(&mut ui, c, "tabbar_background");
+    let panel = margins(&mut ui, c, "panel");
+    let bar_min = ui.get::<UiMeasure>(bar).min;
+    let header = bar_min[1] + bg[1] + bg[3];
+    // Hidden pages do not count unless asked.
+    let width = (bar_min[0] + bg[0] + bg[2] + side).max(500.0 + panel[0] + panel[2]);
+    assert_eq!(
+        ui.get::<UiMeasure>(c).min,
+        [width, header + 200.0 + panel[1] + panel[3]]
+    );
+    ui.get_mut::<UiTabContainer>(c).use_hidden_tabs_for_min_size = true;
+    ui.step();
+    assert_eq!(
+        ui.get::<UiMeasure>(c).min,
+        [
+            700.0 + panel[0] + panel[2],
+            header + 400.0 + panel[1] + panel[3]
+        ]
+    );
+}
+
+#[test]
+fn the_container_forwards_its_tab_theme_items_to_its_bar() {
+    let mut ui = UiTestApp::new();
+    let (c, _) = three_tabs(&mut ui);
+    let bar = container_bar(ui.world(), c);
+    style::set_override(
+        ui.world(),
+        c,
+        "icon_separation",
+        style::ThemeValue::Constant(17),
+    )
+    .unwrap();
+    style::set_override(ui.world(), c, "font_size", style::ThemeValue::FontSize(30)).unwrap();
+    ui.step();
+    let v = |ui: &mut UiTestApp, dt, n| style::value(ui.world(), bar, dt, n);
+    assert_eq!(v(&mut ui, style::DATA_CONSTANT, "h_separation").int(), 17);
+    assert_eq!(v(&mut ui, style::DATA_FONT_SIZE, "font_size").int(), 30);
+}
+
+#[test]
+fn pressing_a_tab_selects_its_page_and_the_container_reports_it() {
+    let mut ui = UiTestApp::new();
+    let (c, t) = three_tabs(&mut ui);
+    let r = tab_screen_rect(&mut ui, c, 1);
+    ui.mouse_button([r[0], r[1]], MouseButton::Left, true);
+    assert_eq!(state(&mut ui, c), (3, 1, 0));
+    let evs = ui.events();
+    let from_c: Vec<_> = evs
+        .iter()
+        .filter(|e| e.0.source == Some(c))
+        .map(|e| (ui.kind_name(e.0.kind), e.0.i[0], e.0.item))
+        .filter(|(k, _, _)| k.starts_with("tab_") && k != "tab_hovered")
+        .collect();
+    let p = Some(t[1]);
+    assert_eq!(
+        from_c,
+        [
+            ("tab_selected".to_string(), 1, p),
+            ("tab_changed".to_string(), 1, p),
+            ("tab_clicked".to_string(), 1, p)
+        ]
+    );
+    ui.mouse_button([r[0], r[1]], MouseButton::Left, false);
+    ui.step();
+    assert_eq!(shown(&mut ui, &t), [false, true, false]);
+
+    // Outside the tabs: nothing.
+    ui.mouse_button([0.0, 0.0], MouseButton::Left, true);
+    ui.mouse_button([0.0, 0.0], MouseButton::Left, false);
+    assert_eq!(state(&mut ui, c), (3, 1, 0));
+    assert_eq!(signals(&mut ui, c), NONE);
+}
+
+fn drag(ui: &mut UiTestApp, from: [f32; 2], via: &[[f32; 2]], to: [f32; 2]) -> bool {
+    ui.mouse_button(from, MouseButton::Left, true);
+    for &v in via {
+        ui.mouse_motion(v);
+    }
+    ui.mouse_motion(to);
+    let dragging = dragging(ui.world());
+    ui.mouse_button(to, MouseButton::Left, false);
+    assert!(!luna_ui::dragging(ui.world()));
+    dragging
+}
+
+fn at(r: [f32; 4]) -> [f32; 2] {
+    [r[0], r[1]]
+}
+
+#[test]
+fn dragging_a_tab_moves_its_page_only_when_enabled() {
+    let mut ui = UiTestApp::new();
+    let (c, t) = three_tabs(&mut ui);
+    let r: Vec<_> = (0..3).map(|i| tab_screen_rect(&mut ui, c, i)).collect();
+    let order = |ui: &mut UiTestApp| t.iter().map(|&p| idx(ui, c, p)).collect::<Vec<_>>();
+
+    assert!(!drag(&mut ui, at(r[0]), &[], at(r[1])));
+    assert_eq!(order(&mut ui), [0, 1, 2]);
+
+    ui.get_mut::<UiTabContainer>(c).drag_to_rearrange = true;
+    assert!(drag(&mut ui, at(r[0]), &[at(r[1])], at(r[0])));
+    assert_eq!(order(&mut ui), [0, 1, 2]);
+    ui.events();
+
+    assert!(drag(
+        &mut ui,
+        at(r[0]),
+        &[],
+        [r[1][0] + r[1][2] / 2.0 + 1.0, r[1][1]]
+    ));
+    assert_eq!(order(&mut ui), [1, 0, 2]);
+    assert_eq!(current_tab(ui.world(), c), 1);
+    let evs = ui.events();
+    let names: Vec<_> = evs
+        .iter()
+        .filter(|e| e.0.source == Some(c))
+        .map(|e| (ui.kind_name(e.0.kind), e.0.i[0]))
+        .collect();
+    assert!(
+        names.contains(&("active_tab_rearranged".into(), 1)),
+        "{names:?}"
+    );
+    assert!(!names.iter().any(|(k, _)| k == "tab_changed"), "{names:?}");
+    ui.step();
+    assert_eq!(shown(&mut ui, &t), [true, false, false]);
+
+    let r: Vec<_> = (0..3).map(|i| tab_screen_rect(&mut ui, c, i)).collect();
+    assert!(drag(&mut ui, at(r[2]), &[], at(r[0])));
+    assert_eq!(order(&mut ui), [2, 1, 0]);
+    assert_eq!(current_tab(ui.world(), c), 0);
+}
+
+#[test]
+fn dragging_a_tab_to_another_container_moves_its_page_there() {
+    let mut ui = UiTestApp::new();
+    let (c, t) = three_tabs(&mut ui);
+    let target = container(&mut ui);
+    let dst_bar = container_bar(ui.world(), target);
+    ui.get_mut::<UiTabBar>(dst_bar).clip_tabs = false;
+    let other = page(&mut ui, "other_tab0");
+    add(&mut ui, target, other);
+    let size = ui.size(c);
+    set_position(ui.world(), target, size, false).unwrap();
+    ui.step();
+    let src_bar = container_bar(ui.world(), c);
+    ui.get_mut::<UiTabContainer>(c).drag_to_rearrange = true;
+    ui.get_mut::<UiTabBar>(src_bar).rearrange_group = 1;
+    let tr = tab_screen_rect(&mut ui, target, 0);
+    let after_first = [tr[0] + tr[2] / 2.0 + 1.0, tr[1]];
+    let first = |ui: &mut UiTestApp| at(tab_screen_rect(ui, c, 0));
+    let counts = |ui: &mut UiTestApp| {
+        (
+            tab_entities(ui.world(), c).len(),
+            tab_entities(ui.world(), target).len(),
+        )
+    };
+    let via = |p: [f32; 2]| [[p[0] + 20.0, p[1]]];
+
+    let f = first(&mut ui);
+    assert!(drag(&mut ui, f, &via(f), after_first));
+    assert_eq!(counts(&mut ui), (3, 1));
+    ui.get_mut::<UiTabContainer>(target).drag_to_rearrange = true;
+    ui.get_mut::<UiTabBar>(src_bar).rearrange_group = -1;
+    assert!(drag(&mut ui, f, &via(f), after_first));
+    assert_eq!(counts(&mut ui), (3, 1));
+    ui.get_mut::<UiTabBar>(src_bar).rearrange_group = 1;
+    ui.get_mut::<UiTabBar>(dst_bar).rearrange_group = 2;
+    assert!(drag(&mut ui, f, &via(f), after_first));
+    assert_eq!(counts(&mut ui), (3, 1));
+
+    ui.get_mut::<UiTabBar>(dst_bar).rearrange_group = 1;
+    ui.events();
+    assert!(drag(&mut ui, f, &via(f), after_first));
+    assert_eq!(counts(&mut ui), (2, 2));
+    assert_eq!(pages(ui.world(), c), [t[1], t[2]]);
+    assert_eq!(pages(ui.world(), target), [other, t[0]]);
+    assert_eq!(current_tab(ui.world(), c), 0);
+    assert_eq!(current_tab(ui.world(), target), 1);
+    assert_eq!(tab_title(ui.world(), target, 1), "tab0");
+    let (_, changed) = signals(&mut ui, c);
+    assert_eq!(changed, [0]);
+    ui.step();
+    assert_eq!(
+        shown(&mut ui, &[t[1], t[2], other, t[0]]),
+        [true, false, false, true]
+    );
+
+    let start = at(tab_screen_rect(&mut ui, target, 0));
+    let f = first(&mut ui);
+    assert!(drag(&mut ui, f, &via(f), start));
+    assert_eq!(counts(&mut ui), (1, 3));
+    assert_eq!(pages(ui.world(), c), [t[2]]);
+    assert_eq!(pages(ui.world(), target), [t[1], other, t[0]]);
+    assert_eq!(current_tab(ui.world(), c), 0);
+    assert_eq!(current_tab(ui.world(), target), 0);
+}
+
+#[test]
+fn the_menu_button_shows_with_a_popup_and_opens_it() {
+    let mut ui = UiTestApp::new();
+    let (c, _) = three_tabs(&mut ui);
+    set_size(ui.world(), c, [400.0, 300.0], false).unwrap();
+    ui.step();
+    let bar = container_bar(ui.world(), c);
+    let full = ui.size(bar)[0];
+    let popup = spawn(ui.world(), "popup", None).unwrap();
+    ui.get_mut::<UiTabContainer>(c).popup = Some(popup);
+    ui.step();
+    ui.step();
+    let w = ui.world();
+    let part = w.symbol(MENU_BUTTON_PART).unwrap().0;
+    let menu = tree::children(w, c)
+        .into_iter()
+        .find(|&k| w.get::<UiPart>(k).is_some_and(|p| p.part == part))
+        .expect("a menu button");
+    assert!(ui.get::<UiCanvas>(menu).visible);
+    let m = ui.size(menu);
+    assert!(m[0] > 0.0);
+    assert_eq!(ui.size(bar)[0], full - m[0]);
+    let g = ui.get::<UiGlobal>(menu).xform;
+    ui.events();
+    ui.click([g[4] + m[0] / 2.0, g[5] + m[1] / 2.0]);
+    let kinds: Vec<_> = ui
+        .events()
+        .iter()
+        .filter(|e| e.0.source == Some(c))
+        .map(|e| ui.kind_name(e.0.kind))
+        .collect();
+    assert!(
+        kinds.contains(&"pre_popup_pressed".to_string()),
+        "{kinds:?}"
+    );
+    assert!(overlay::is_shown(ui.world(), popup));
 }

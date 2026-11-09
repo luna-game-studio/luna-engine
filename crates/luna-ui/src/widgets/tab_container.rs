@@ -289,7 +289,9 @@ fn snapshot(world: &mut World, c: Entity, bar: Entity) {
     let tabs = tab_list(world, bar);
     let mut bytes = Vec::new();
     for (i, p) in pages(world, c).into_iter().enumerate() {
-        let hidden = tabs.get(i).is_some_and(|&t| world.get::<UiTab>(t).is_some_and(|t| t.hidden));
+        let hidden = tabs
+            .get(i)
+            .is_some_and(|&t| world.get::<UiTab>(t).is_some_and(|t| t.hidden));
         bytes.extend(p.to_bits().to_le_bytes());
         bytes.push(visible(world, p) as u8);
         bytes.push(hidden as u8);
@@ -567,8 +569,7 @@ fn follow_visibility(world: &mut World, c: Entity, bar: Entity) -> bool {
                 let _ = apply_current(world, c, -1);
             } else if count == 1 {
                 set_visible(world, p, true);
-            } else if !select_next_available(world, bar) && !select_previous_available(world, bar)
-            {
+            } else if !select_next_available(world, bar) && !select_previous_available(world, bar) {
                 let _ = apply_current(world, c, -1);
             }
         } else if shown && current != i {
