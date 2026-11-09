@@ -76,9 +76,16 @@ component! {
     /// gutters: breakpoints (also clickable), bookmarks (Shift-click) and executing lines in the
     /// main gutter, line numbers at least `line_numbers_min_digits` wide (padded with zeros
     /// while `zero_pad_line_numbers`), and the fold gutter.
+    ///
+    /// Assistance (`code_edit_assist`): completion on request (`code_completion`; `luna.ui`
+    /// writes the option selected in its popup to `completion_selected`, -1 while closed), the
+    /// code hint below the caret's line or above it (`code_hint_draw_below`), Ctrl over a
+    /// symbol asking to validate it (`symbol_lookup_on_click`), and resting the pointer on one
+    /// reporting it (`symbol_tooltip_on_hover`).
     pub struct UiCodeEdit {
         pub indent_size: u32,
         pub line_numbers_min_digits: i32,
+        pub completion_selected: i32,
         pub indent_use_spaces: bool,
         pub auto_indent: bool,
         pub auto_brace_completion: bool,
@@ -89,6 +96,10 @@ component! {
         pub draw_line_numbers: bool,
         pub zero_pad_line_numbers: bool,
         pub draw_fold_gutter: bool,
+        pub code_completion: bool,
+        pub code_hint_draw_below: bool,
+        pub symbol_lookup_on_click: bool,
+        pub symbol_tooltip_on_hover: bool,
     }
 }
 
@@ -97,6 +108,11 @@ impl Default for UiCodeEdit {
         UiCodeEdit {
             indent_size: 4,
             line_numbers_min_digits: 3,
+            completion_selected: -1,
+            code_completion: false,
+            code_hint_draw_below: true,
+            symbol_lookup_on_click: false,
+            symbol_tooltip_on_hover: false,
             indent_use_spaces: false,
             auto_indent: false,
             auto_brace_completion: false,
@@ -191,15 +207,38 @@ component! {
     pub struct CodeEditDone {}
 }
 
+/// `luna.ui.code_edit.v1` `lines` operations (a [`CodeEditOp`]'s `op`).
+pub const LINES_MOVE_UP: u32 = 0;
+pub const LINES_MOVE_DOWN: u32 = 1;
+pub const LINES_DELETE: u32 = 2;
+pub const LINES_DUPLICATE: u32 = 3;
+
+component! {
+    /// Input of `luna.ui.code_edit.v1` `completion`: `op` is a `COMPLETION_*` operation,
+    /// `index` the option `COMPLETION_SELECT` selects.
+    #[derive(Default)]
+    pub struct CodeEditCompletion { pub node: Option<Entity>, pub op: u32, pub index: i32 }
+}
+
+/// [`CodeEditCompletion`] operations.
+pub const COMPLETION_REQUEST: u32 = 0;
+pub const COMPLETION_REQUEST_FORCED: u32 = 1;
+pub const COMPLETION_CONFIRM: u32 = 2;
+pub const COMPLETION_REPLACE: u32 = 3;
+pub const COMPLETION_CANCEL: u32 = 4;
+pub const COMPLETION_SELECT: u32 = 5;
+
 luna_app::api_facade! {
     /// Typed calls into `luna.ui.code_edit.v1`: line markers, folding, the indent and region
-    /// edits, and the delimiters and folds around a position.
+    /// edits, the delimiters and folds around a position, the line commands and completion.
     pub mod code_edit_api = "luna.ui.code_edit.v1" {
         0 => fn set_marker(CodeEditMarker) -> CodeEditDone;
         1 => fn clear_markers(CodeEditMarkers) -> CodeEditDone;
         2 => fn fold(CodeEditFold) -> CodeEditDone;
         3 => fn edit(CodeEditOp) -> CodeEditDone;
         4 => fn query(CodeEditAt) -> CodeEditLineInfo;
+        5 => fn lines(CodeEditOp) -> CodeEditDone;
+        6 => fn completion(CodeEditCompletion) -> CodeEditDone;
     }
 }
 
@@ -213,6 +252,7 @@ pub(crate) struct CodeState {
     breakpoints: BTreeSet<usize>,
     made: bool,
     pub(crate) highlight: u64,
+    pub(crate) assist: super::code_edit_assist::Assist,
 }
 
 pub(crate) fn register(world: &mut World) {
@@ -221,6 +261,7 @@ pub(crate) fn register(world: &mut World) {
         world.register_blob(name);
     }
     super::highlighter::register(world);
+    super::code_edit_assist::register(world);
 }
 
 /// Defines the kind `code_edit` when it is missing.
@@ -349,6 +390,32 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 end_column,
                 flags: (flags.iter()).filter(|f| f.0).map(|f| f.1).sum(),
             });
+        }
+        5 => {
+            let (i, w, e) = input!(CodeEditOp);
+            if i.op > LINES_DUPLICATE {
+                return INVALID;
+            }
+            text_edit::text_edit(w, e, |t| match i.op {
+                LINES_MOVE_UP => t.move_lines_up(),
+                LINES_MOVE_DOWN => t.move_lines_down(),
+                LINES_DELETE => t.delete_lines(),
+                _ => t.duplicate_lines(),
+            });
+            text_edit::view::adjust_viewport_to_caret(w, e, 0);
+        }
+        6 => {
+            use super::code_edit_assist as assist;
+            let (i, w, e) = input!(CodeEditCompletion);
+            match i.op {
+                COMPLETION_REQUEST => assist::request(w, e, false, CAUSE_API),
+                COMPLETION_REQUEST_FORCED => assist::request(w, e, true, CAUSE_API),
+                COMPLETION_CONFIRM => assist::confirm(w, e, false, CAUSE_API),
+                COMPLETION_REPLACE => assist::confirm(w, e, true, CAUSE_API),
+                COMPLETION_CANCEL => assist::cancel(w, e),
+                COMPLETION_SELECT if i.index >= 0 && assist::select(w, e, i.index as usize) => {}
+                _ => return INVALID,
+            }
         }
         _ => return INVALID,
     }
@@ -591,6 +658,7 @@ pub(crate) fn tick(world: &mut World, e: Entity) {
             text_edit_set_gutter(world, e, i, |g| (g.flags, g.width) = (flags, width));
         }
     }
+    super::code_edit_assist::tick(world, e);
 }
 
 /// Godot's `set_line_as_breakpoint` and its bookmark and executing line twins: turns bits
@@ -737,8 +805,13 @@ pub(crate) fn key_edit(
 
 /// What code edit `e` draws that its text edit's digest does not cover.
 pub(crate) fn paint_key(world: &World, e: Entity) -> String {
+    use super::code_edit_assist::{GUIDELINES_BLOB, LOOKUP_WORD_BLOB};
     let hidden = blob(world, e, HIDDEN_LINES_BLOB);
-    format!("{:?}{hidden:?}", world.get::<UiCodeEdit>(e))
+    let assist = (
+        blob(world, e, GUIDELINES_BLOB),
+        blob(world, e, LOOKUP_WORD_BLOB),
+    );
+    format!("{:?}{hidden:?}{assist:?}", world.get::<UiCodeEdit>(e))
 }
 
 fn color(world: &World, e: Entity, name: &str) -> [f32; 4] {

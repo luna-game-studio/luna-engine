@@ -624,6 +624,7 @@ impl Draw {
             widgets::subviewport::drawing(world, e),
             widgets::video::drawing(world, e),
             widgets::text_edit::draw::drawing(world, e),
+            widgets::code_edit_assist::drawing(world, e),
             widgets::rich_text::drawing(world, e),
             widgets::graph::drawing(world, e),
         ]

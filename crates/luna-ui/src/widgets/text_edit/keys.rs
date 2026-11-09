@@ -116,6 +116,7 @@ pub(crate) fn key(
                 set_ime(world, e, String::new(), [0, 0], cause);
             }
             type_text(world, e, &text, ta.overtype, cause);
+            crate::widgets::code_edit_assist::typed(world, e, &text);
             return true;
         }
         INPUT_IME_PREEDIT => {
@@ -161,16 +162,21 @@ pub(crate) fn key(
     }
     let Some(ev) = ev else { return false };
     let Device::Key(k) = ev else { return false };
+    let pressed = r.flags & INPUT_PRESSED != 0;
+    let cause = key_cause(r, CAUSE_KEY);
+    use crate::widgets::code_edit_assist as assist;
+    if let Some(taken) = assist::key(world, e, ev, k, pressed, apple, cause) {
+        return taken;
+    }
     // Releases and modifiers alone do nothing.
     let bare_modifier = matches!(
         luna_platform::key_name(&k.key).as_str(),
         "Control" | "Alt" | "Shift" | "Meta" | "Super" | "CapsLock"
     );
-    if r.flags & INPUT_PRESSED == 0 || bare_modifier {
+    if !pressed || bare_modifier {
         return false;
     }
     mouse::cancel_text_drag(world, e);
-    let cause = key_cause(r, CAUSE_KEY);
     let is = |world: &mut World, name: &str| input::action_matches(world, name, ev, true, apple);
 
     if let Some(f) = crate::widgets::code_edit::key_edit(world, e, &is) {

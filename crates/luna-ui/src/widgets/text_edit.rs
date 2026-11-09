@@ -572,6 +572,16 @@ pub(crate) fn state<R>(world: &World, e: Entity, f: impl FnOnce(&AreaState) -> R
     areas.areas.get(&e).map(|a| f(&a.state))
 }
 
+/// Reads text edit `e`'s buffer and state as last stored; `None` if it has none yet.
+pub(crate) fn peek<R>(
+    world: &World,
+    e: Entity,
+    f: impl FnOnce(&MultilineBuffer, &AreaState) -> R,
+) -> Option<R> {
+    let areas = AREAS.read(world)?;
+    areas.areas.get(&e).map(|a| f(&a.buffer, &a.state))
+}
+
 /// Text edit `e`'s model as last stored, without syncing it; `None` if it has none yet.
 pub(crate) fn area_mut<R>(
     world: &mut World,

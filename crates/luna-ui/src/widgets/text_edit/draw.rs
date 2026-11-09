@@ -154,7 +154,7 @@ fn clip(mut rect: [f32; 4], beg: f32, end: f32) -> Option<[f32; 4]> {
 
 /// The columns where `key` occurs in `line` (Godot's `_get_column_pos_of_word`): as `flags`
 /// (`SEARCH_MATCH_CASE`, `SEARCH_WHOLE_WORDS`) say, without overlaps.
-fn occurrences(line: &str, key: &str, flags: u32) -> Vec<usize> {
+pub(crate) fn occurrences(line: &str, key: &str, flags: u32) -> Vec<usize> {
     let fold = |s: &str| -> Vec<char> {
         if flags & SEARCH_MATCH_CASE != 0 {
             s.chars().collect()
@@ -234,6 +234,7 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
     if ta.minimap_draw && f.minimap > 0.0 {
         minimap(world, e, &f, &s, &mut out);
     }
+    crate::widgets::code_edit_assist::draw_guidelines(world, e, &f, &mut out);
     let current = color(world, e, "current_line_color");
     let carets_rows: Vec<(usize, usize)> = (0..b.caret_count())
         .map(|c| (b.caret_line(c), caret_row(&s.rows, b, c)))
@@ -675,6 +676,7 @@ pub(crate) fn over(world: &World, e: Entity) -> Vec<u8> {
     if ta.draw_tabs || ta.draw_spaces {
         marks(world, te, &f, &s, ta, base, ime_w, &mut out);
     }
+    crate::widgets::code_edit_assist::draw_lookup(world, te, &f, &s.rows, b, &mut out);
     let caret_w = value(world, te, DATA_CONSTANT, "caret_width").int().max(1) as f32;
     let caret_color = color(world, te, "caret_color");
     let font_h = text::string_size(world, te, "").map_or(f.line_height, |s| s[1]);
@@ -883,5 +885,6 @@ pub(crate) fn after_layout(world: &mut World) {
         if world.get::<UiTextEditPaint>(part).map(|p| p.key) != Some(key) {
             world.insert(part, (UiTextEditPaint { key },));
         }
+        crate::widgets::code_edit_assist::after_layout(world, e);
     }
 }

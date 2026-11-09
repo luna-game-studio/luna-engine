@@ -1,7 +1,7 @@
 {
   "api": {
     "name": "luna.ui.code_edit.v1",
-    "minor": 0
+    "minor": 1
   },
   "functions": [
     {
@@ -125,6 +125,51 @@
       },
       "status": ["OK", "NOT_FOUND", "INVALID"],
       "doc": "Reads code edit `node` at (`line`, `column`): the index of the string and comment delimiter whose region it is in (-1 for none; Godot's `is_in_string`, `is_in_comment`), where that region starts and ends (Godot's `get_delimiter_start_position` and `_end_position`; -1 when it does not), and the line's `flags`: 1 can fold, 2 folded, 4 hidden, 8 starts a code region, 16 ends one. Emits nothing. `NOT_FOUND` if `node` is no code edit, `INVALID` for a position past the text."
+    },
+    {
+      "name": "lines",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::CodeEditOp",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "op", "offset": 8, "kind": "u32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::CodeEditDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND", "INVALID"],
+      "doc": "Runs a line command on the lines of code edit `node`'s carets and selections (a selection ending at column 0 leaves that line out), unfolding what it touches: `op` 0 swaps them with the line above (Godot's `move_lines_up`), 1 with the line below (`move_lines_down`), 2 removes them and deselects (`delete_lines`), 3 inserts a copy of them above themselves (`duplicate_lines`). Carets and selections go with their text. Emits what the edit does (`lines_edited_from` at once; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no code edit, `INVALID` for another operation."
+    },
+    {
+      "name": "completion",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::CodeEditCompletion",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "op", "offset": 8, "kind": "u32", "count": 1 },
+          { "name": "index", "offset": 12, "kind": "i32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::CodeEditDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND", "INVALID"],
+      "doc": "Drives code edit `node`'s completion: `op` 0 emits `code_completion_requested` when the caret is after a word char, inside a string or after a completion prefix (Godot's `request_code_completion`), 1 emits it always (unless the options shown are all paths or all signals), 2 inserts the selected option over the text typed (`confirm_code_completion`), 3 also replaces the rest of the word or string, 4 closes the popup (`cancel_code_completion`), 5 selects option `index` of the open popup (`set_code_completion_selected_index`; nothing while closed). Candidates come from the `luna-ui::completion_options` blob; the options shown are the `luna-ui::completion_shown` blob and the selected one `UiCodeEdit::completion_selected`. Confirming emits what the edit does, cause api. `NOT_FOUND` if `node` is no code edit, `INVALID` for another operation or an index outside the open popup's options."
     }
   ]
 }

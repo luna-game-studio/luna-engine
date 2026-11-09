@@ -3,6 +3,7 @@
 pub mod button;
 mod button_look;
 pub mod code_edit;
+pub mod code_edit_assist;
 pub mod color;
 pub mod color_picker;
 pub mod dialog;
