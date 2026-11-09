@@ -1,3 +1,6 @@
+#[path = "../../luna-app/tests/common/mod.rs"]
+mod common;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
@@ -185,6 +188,23 @@ fn pages_follow_modules_as_they_load_and_unload() {
     app.disable_module("game.spin").unwrap();
     assert_eq!(get(&mut app, port, "/entry/spin.get.html").0, 404);
     assert!(!page(&mut app, port, "/").contains("game.spin"));
+}
+
+#[test]
+fn hot_loading_a_module_adds_its_pages_and_unloading_removes_them() {
+    let path = common::install("docs_http", common::Target::Wasm, "");
+    let (mut app, port) = serving();
+    let counter = "/entry/counter%3A%3ACounter.html";
+    assert_eq!(get(&mut app, port, counter).0, 404);
+
+    app.load_hot_module(&path).unwrap();
+    assert!(page(&mut app, port, counter).contains("counter::Counter"));
+    assert!(page(&mut app, port, "/").contains("href=\"entry/counter%3A%3ACounter.html\""));
+
+    app.unload_module("counter").unwrap();
+    assert_eq!(get(&mut app, port, counter).0, 404);
+    app.reload_module("counter").unwrap();
+    page(&mut app, port, counter);
 }
 
 #[test]

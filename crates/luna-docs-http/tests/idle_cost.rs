@@ -34,7 +34,7 @@ fn an_idle_docs_server_costs_the_frame_next_to_nothing() {
     );
     if !cfg!(debug_assertions) {
         assert!(
-            with - base < 500.0,
+            with - base < 100.0,
             "an idle server costs {:.0} ns per frame",
             with - base
         );

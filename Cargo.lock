@@ -1948,6 +1948,7 @@ version = "0.1.0"
 dependencies = [
  "glam 0.34.2",
  "luna",
+ "luna-docs-http",
  "luna-physics-module",
  "luna-vgeo",
  "serde_json",
