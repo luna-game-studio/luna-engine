@@ -1,0 +1,17 @@
+[package]
+name = "tsjs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The versions luna-script uses.
+[dependencies]
+oxc_allocator = "0.158"
+oxc_ast = "0.158"
+oxc_codegen = "0.158"
+oxc_parser = "0.158"
+oxc_semantic = "0.158"
+oxc_span = "0.158"
+oxc_syntax = "0.158"
+oxc_transformer = "0.158"

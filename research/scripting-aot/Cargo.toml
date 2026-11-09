@@ -1,0 +1,27 @@
+# Ahead-of-time translation of luna script modules to Rust: QuickJS-NG bytecode to Rust
+# (prototype A) and typed TypeScript to Rust (prototype B), measured against Rust, V8 and
+# interpreted QuickJS-NG on luna's ECS. Standalone: not part of the engine workspace. Build
+# output goes to the repo's `target/` (`.cargo/config.toml`).
+[workspace]
+resolver = "3"
+members = ["bench", "tsjs", "rt-quickjs"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+bench = { path = "bench" }
+tsjs = { path = "tsjs" }
+rt-quickjs = { path = "rt-quickjs" }
+luna-ecs = { path = "../../crates/luna-ecs" }
+rquickjs = { version = "0.14.0", features = ["disable-assertions"] }
+serde_json = "1"
+
+# As the scripting benchmarks were built (wasmi's README asks for both).
+[profile.release]
+debug = false
+codegen-units = 1
+lto = "fat"
