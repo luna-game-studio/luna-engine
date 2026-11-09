@@ -319,11 +319,12 @@ pub(crate) fn register(world: &mut World) {
 
 /// `luna.physics.events`: sends the records of the fixed steps run since its last run.
 pub(crate) fn send(world: &mut World) {
-    let Some(physics) = world.resource_mut::<Physics>() else {
+    let Some(mut physics) = crate::physics_of_mut(world) else {
         return;
     };
     let contacts = std::mem::take(&mut physics.contact_events);
     let triggers = std::mem::take(&mut physics.trigger_events);
+    drop(physics);
     send_all(world, &contacts);
     send_all(world, &triggers);
 }

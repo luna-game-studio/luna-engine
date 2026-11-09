@@ -15,7 +15,7 @@ use luna_scene::Transform;
 fn app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     app
 }
 
@@ -76,7 +76,7 @@ fn a_dynamic_body_falls_onto_a_static_ground_and_comes_to_rest() {
 fn a_falling_body_global_transform_follows_its_transform_in_the_same_frame() {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     let ball = ball(&mut app, [0.0, 3.0, 0.0]);
     run(&mut app, 5);
     let global = app.world.get::<luna_scene::GlobalTransform>(ball).unwrap();
@@ -293,7 +293,7 @@ fn disabling_and_enabling_the_module_continues_the_simulation_exactly() {
     run(&mut paused, 30);
     paused.disable_module("luna.physics").unwrap();
     assert!(
-        paused.world.resource::<Physics>().is_none(),
+        luna_physics_module::physics_of(&paused.world).is_none(),
         "the cache goes"
     );
     let single = paused.world.find_singleton("luna.physics").unwrap();
@@ -353,9 +353,7 @@ fn body_id(app: &App, e: Entity) -> u64 {
 fn with_body<R>(app: &App, e: Entity, f: impl FnOnce(&Body) -> R) -> R {
     let bits = body_id(app, e);
     let id = luna_physics_module::luna_physics::body::BodyId::new(bits as u32, (bits >> 32) as u32);
-    f(app
-        .world
-        .resource::<Physics>()
+    f(luna_physics_module::physics_of(&app.world)
         .unwrap()
         .world
         .body(id)
@@ -366,9 +364,7 @@ fn with_body<R>(app: &App, e: Entity, f: impl FnOnce(&Body) -> R) -> R {
 fn editing_the_rigid_body_of_a_live_body_changes_that_body() {
     let mut app = app();
     let b = ball(&mut app, [0.0, 3.0, 0.0]);
-    let filter = app
-        .world
-        .resource_mut::<PhysicsGroupFilters>()
+    let filter = luna_physics_module::group_filters_of_mut(&app.world)
         .unwrap()
         .add(std::sync::Arc::new(GroupFilterTable::new(4)));
     app.update();
@@ -505,7 +501,7 @@ fn object_layers_from_the_layer_table_on_the_singleton_decide_what_collides() {
     let single = app.world.singleton(PHYSICS);
     app.world.insert(single, (table,));
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     ground(&mut app);
     let solid = ball(&mut app, [0.0, 2.0, 0.0]);
     let ghost = ball(&mut app, [3.0, 2.0, 0.0]);
@@ -530,7 +526,7 @@ fn a_bad_layer_table_is_replaced_by_the_default_layers() {
     };
     app.world.insert(single, (bad,));
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     ground(&mut app);
     let b = ball(&mut app, [0.0, 2.0, 0.0]);
     run(&mut app, 120);
@@ -623,9 +619,7 @@ fn a_body_despawned_while_disabled_is_gone_after_enabling_and_settings_survive()
 fn live_edits_keep_working_after_the_module_is_disabled_and_enabled() {
     let mut app = app();
     let b = ball(&mut app, [0.0, 3.0, 0.0]);
-    let filter = app
-        .world
-        .resource_mut::<PhysicsGroupFilters>()
+    let filter = luna_physics_module::group_filters_of_mut(&app.world)
         .unwrap()
         .add(std::sync::Arc::new(GroupFilterTable::new(4)));
     {
@@ -662,9 +656,9 @@ fn live_edits_keep_working_after_the_module_is_disabled_and_enabled() {
 fn a_world_built_with_room_for_two_bodies_gives_the_third_none() {
     let mut app = App::new();
     let physics = Physics::with_capacity(PhysicsLayerTable::default(), 2).unwrap();
-    app.world.insert_resource(physics);
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::with_physics(physics))
+        .unwrap();
     let balls: Vec<Entity> = (0..3)
         .map(|i| ball(&mut app, [3.0 * i as f32, 3.0, 0.0]))
         .collect();
@@ -677,18 +671,23 @@ fn a_world_built_with_room_for_two_bodies_gives_the_third_none() {
     assert_eq!(ids[2], 0);
     app.disable_module("luna.physics").unwrap();
     app.enable_module("luna.physics").unwrap();
-    let physics = app.world.resource::<Physics>().unwrap();
+    let physics = luna_physics_module::physics_of(&app.world).unwrap();
     assert_eq!(physics.world.max_bodies(), 2);
 }
 
 /// A write a game system makes during `Update`, once.
 type Write = Box<dyn FnOnce(&mut luna_ecs::World) + Send + Sync>;
-struct GameWrite(Option<Write>);
+
+thread_local! {
+    // Each test runs on its own thread, with its own App.
+    static GAME_WRITE: std::cell::Cell<Option<Write>> = const { std::cell::Cell::new(None) };
+}
 
 struct WritingGame;
 
 fn game_write(app: &mut App, f: impl FnOnce(&mut luna_ecs::World) + Send + Sync + 'static) {
-    app.world.resource_mut::<GameWrite>().unwrap().0 = Some(Box::new(f));
+    let _ = app;
+    GAME_WRITE.set(Some(Box::new(f)));
 }
 
 impl luna_app::Module for WritingGame {
@@ -697,9 +696,8 @@ impl luna_app::Module for WritingGame {
     }
 
     fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-        ctx.world().insert_resource(GameWrite(None));
         ctx.add_system(luna_ecs::Stage::Update, "write", |w| {
-            if let Some(f) = w.resource_mut::<GameWrite>().unwrap().0.take() {
+            if let Some(f) = GAME_WRITE.take() {
                 f(w);
             }
         });

@@ -80,20 +80,26 @@ pub struct SlotMut<T>(ArcRwLockWriteGuard<RawRwLock, Option<T>>);
 impl<T> std::ops::Deref for SlotRef<T> {
     type Target = T;
     fn deref(&self) -> &T {
-        self.0.as_ref().expect("a SlotRef is made only for a full slot")
+        self.0
+            .as_ref()
+            .expect("a SlotRef is made only for a full slot")
     }
 }
 
 impl<T> std::ops::Deref for SlotMut<T> {
     type Target = T;
     fn deref(&self) -> &T {
-        self.0.as_ref().expect("a SlotMut is made only for a full slot")
+        self.0
+            .as_ref()
+            .expect("a SlotMut is made only for a full slot")
     }
 }
 
 impl<T> std::ops::DerefMut for SlotMut<T> {
     fn deref_mut(&mut self) -> &mut T {
-        self.0.as_mut().expect("a SlotMut is made only for a full slot")
+        self.0
+            .as_mut()
+            .expect("a SlotMut is made only for a full slot")
     }
 }
 
@@ -105,32 +111,52 @@ impl<T> ModuleCache<RwLock<Option<T>>> {
         owner
     }
 
-    /// The value, unless the slot is empty, taken, or has no owner. Holding it while the same
-    /// thread writes or takes the slot deadlocks.
+    /// The value, unless the slot is empty, taken, or has no owner. Like a borrow of the
+    /// World, it excludes writers: reading a slot while a [`SlotMut`] of it is alive panics, as
+    /// do writing, taking and putting while a [`SlotRef`] or [`SlotMut`] is alive.
+    #[track_caller]
     pub fn read(&self, world: &World) -> Option<SlotRef<T>> {
-        let guard = self.get(world)?.read_arc();
+        let guard = (self.get(world)?.try_read_arc()).expect(BUSY);
         guard.is_some().then(|| SlotRef(guard))
     }
 
     /// The value for writing, unless the slot is empty, taken, or has no owner.
+    #[track_caller]
     pub fn write(&self, world: &World) -> Option<SlotMut<T>> {
-        let guard = self.get(world)?.write_arc();
+        let guard = (self.get(world)?.try_write_arc()).expect(BUSY);
         guard.is_some().then(|| SlotMut(guard))
     }
 
     /// Takes the value out, leaving the slot empty until [`Slot::put`].
+    #[track_caller]
     pub fn take(&self, world: &World) -> Option<T> {
-        self.get(world)?.write().take()
+        self.get(world)?.try_write().expect(BUSY).take()
     }
 
     /// Puts `value` in the slot; without an owner it is dropped and `false` returned.
+    #[track_caller]
     pub fn put(&self, world: &World, value: T) -> bool {
         match self.get(world) {
             Some(slot) => {
-                *slot.write() = Some(value);
+                *slot.try_write().expect(BUSY) = Some(value);
                 true
             }
             None => false,
         }
+    }
+}
+
+const BUSY: &str = "a module cache is used while a guard of it that excludes this use is alive";
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[should_panic(expected = "a module cache is used while")]
+    fn reading_a_slot_being_written_panics() {
+        static SLOT: super::Slot<u32> = super::Slot::new();
+        let world = luna_ecs::World::new();
+        let _owner = SLOT.own(&world, Some(1));
+        let _w = SLOT.write(&world);
+        SLOT.read(&world);
     }
 }

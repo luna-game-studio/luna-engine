@@ -249,10 +249,8 @@ pub(crate) fn read(data: &[u8]) -> Result<Saved, String> {
 /// contact cache, constraints, characters, the open contact pairs and gravity, with what loading
 /// needs to make the cache again) as bytes for [`restore_state`] and the blob [`STATE_BLOB`].
 pub fn save_state(world: &World) -> Result<Vec<u8>, String> {
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
-    Ok(save(physics))
+    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+    Ok(save(&physics))
 }
 
 /// Rolls the simulation back to a state from [`save_state`] and writes every body's pose and
@@ -260,7 +258,7 @@ pub fn save_state(world: &World) -> Result<Vec<u8>, String> {
 /// the bodies and characters cannot take or names a body that no longer exists; bodies created
 /// since keep their state.
 pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
-    if world.resource::<Physics>().is_none() {
+    if crate::physics_of(world).is_none() {
         return Err("luna.physics is not running".into());
     }
     let saved = read(data)?;
@@ -271,8 +269,8 @@ pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
 /// Restores the simulation state of `saved` (and the step count) into the bodies and objects
 /// there are.
 fn apply(world: &mut World, saved: &Saved) -> Result<(), String> {
-    let backup = save(world.resource::<Physics>().unwrap());
-    let mut physics = world.remove_resource::<Physics>().unwrap();
+    let backup = save(&crate::physics_of(world).unwrap());
+    let mut physics = crate::take_physics(world).unwrap();
     let mut recorder = StateRecorder::from_data(saved.sim.clone());
     let ok = physics.world.restore_state(&mut recorder, None)
         && character::restore_states(&mut physics, &mut recorder);
@@ -283,7 +281,7 @@ fn apply(world: &mut World, saved: &Saved) -> Result<(), String> {
         let restored = physics.world.restore_state(&mut recorder, None)
             && character::restore_states(&mut physics, &mut recorder);
         debug_assert!(restored, "the state saved before restoring restores");
-        world.insert_resource(physics);
+        crate::put_physics(world, physics);
         return Err(
             "the state does not match the bodies (cut off, corrupt, or a body was removed since)"
                 .into(),
@@ -304,7 +302,7 @@ fn apply(world: &mut World, saved: &Saved) -> Result<(), String> {
     objects::rewrite(&mut physics);
     objects::sync_out(world, &mut physics);
     physics.awake = physics.world.active_bodies().to_vec();
-    world.insert_resource(physics);
+    crate::put_physics(world, physics);
     Ok(())
 }
 
@@ -388,7 +386,7 @@ pub(crate) fn take(world: &mut World) -> Option<Vec<u8>> {
 /// settings, or with those of the state on the singleton, which is then taken off and restored
 /// so the simulation continues exactly. A state that cannot be restored leaves the cold cache.
 pub(crate) fn rebuild(world: &mut World) {
-    let old = world.remove_resource::<Physics>();
+    let old = crate::take_physics(world);
     let saved = take(world).and_then(|data| {
         read(&data)
             .inspect_err(|e| log::warn!("luna.physics: the saved state is not used: {e}"))
@@ -425,12 +423,12 @@ pub(crate) fn rebuild(world: &mut World) {
     if world.get::<PhysicsLayerTable>(single) != Some(&fresh.layers) {
         world.insert(single, (fresh.layers,));
     }
-    world.insert_resource(fresh);
+    crate::put_physics(world, fresh);
     mark(world);
     let Some(mut saved) = saved else {
         return;
     };
-    let physics = world.resource_mut::<Physics>().unwrap();
+    let mut physics = crate::physics_of_mut(world).unwrap();
     physics.plan = std::mem::take(&mut saved.ids);
     let top = physics
         .plan
@@ -440,12 +438,14 @@ pub(crate) fn rebuild(world: &mut World) {
         .max();
     physics.spare = top.unwrap_or(0);
     physics.made_at = std::mem::take(&mut saved.made_at);
+    drop(physics);
     sync_in(world);
-    let physics = world.resource_mut::<Physics>().unwrap();
+    let mut physics = crate::physics_of_mut(world).unwrap();
     physics.plan.clear();
     physics.made_at.clear();
     physics.world.plan_body_ids(&[]);
-    reorder(physics, &saved.constraints, &saved.vehicles);
+    reorder(&mut physics, &saved.constraints, &saved.vehicles);
+    drop(physics);
     if let Err(e) = apply(world, &saved) {
         log::warn!("luna.physics: continuing from the components alone: {e}");
     }
@@ -529,7 +529,7 @@ pub(crate) fn save_slot(world: &mut World, name: &str, data: Vec<u8>) -> Entity 
     let blob = world.register_blob(STATE_BLOB);
     world.set_blob(e, blob, data.clone());
     show(world, data);
-    if let Some(p) = world.resource_mut::<Physics>() {
+    if let Some(mut p) = crate::physics_of_mut(world) {
         p.shown = true;
     }
     e

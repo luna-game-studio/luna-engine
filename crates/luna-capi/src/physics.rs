@@ -140,7 +140,7 @@ pub struct LunaPhysicsStats {
 }
 
 fn physics(world: &mut World) -> Res<&mut Physics> {
-    world.resource_mut::<Physics>().map_or_else(
+    luna_physics_module::physics_of_mut(&world).map_or_else(
         || {
             err(
                 LUNA_ERR_FAILED,
@@ -218,7 +218,7 @@ pub unsafe extern "C" fn luna_physics_add_module(app: *mut LunaApp) -> LunaStatu
         if app.module(luna_scene::SCENE).is_none() {
             app.add_module(luna_scene::SceneModule)?;
         }
-        Ok(app.add_module(PhysicsModule)?)
+        Ok(app.add_module(PhysicsModule::default())?)
     })
 }
 
@@ -456,7 +456,7 @@ pub unsafe extern "C" fn luna_physics_set_debug_draw(
     guard(|| {
         let app = self::app(app)?;
         let args = json_arg(json, len, "json")?;
-        let Some(state) = app.world.resource_mut::<PhysicsDebugDraw>() else {
+        let Some(mut state) = luna_physics_module::debug_draw_of_mut(&app.world) else {
             return err(
                 LUNA_ERR_FAILED,
                 "luna.physics is not running; call luna_physics_add_module first",

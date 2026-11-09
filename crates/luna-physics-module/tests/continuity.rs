@@ -22,7 +22,7 @@ fn run(app: &mut App, frames: u32) {
 fn scene() -> (App, u64, Vec<Value>) {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     invoke(
         &mut app,
         "physics.body.create",
@@ -213,7 +213,7 @@ fn assert_same(a: &[String], b: &[String]) {
 fn empty_app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     app
 }
 

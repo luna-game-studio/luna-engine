@@ -243,7 +243,7 @@ fn set_character_traces(physics: &mut Physics, traces: CharacterVirtualTraceSett
 /// Despawns the line sets and batches debug drawing made and turns step drawing and traces off,
 /// once after it drew; the settings stay.
 pub(crate) fn release(world: &mut World) {
-    let Some(state) = world.resource_mut::<PhysicsDebugDraw>() else {
+    let Some(mut state) = crate::debug_draw_of_mut(world) else {
         return;
     };
     if !state.active {
@@ -254,11 +254,11 @@ pub(crate) fn release(world: &mut World) {
     state.cache = DebugGeometryCache::new();
     let mut gone: Vec<_> = state.released.lock().unwrap().drain(..).collect();
     gone.append(&mut state.sets);
-    if let Some(p) = world.resource_mut::<Physics>() {
+    if let Some(mut p) = crate::physics_of_mut(world) {
         if p.world.step_draw_settings().any() {
             p.world.set_step_draw_settings(StepDrawSettings::default());
         }
-        set_character_traces(p, CharacterVirtualTraceSettings::default());
+        set_character_traces(&mut p, CharacterVirtualTraceSettings::default());
     }
     for e in gone {
         world.despawn(e);
@@ -269,21 +269,21 @@ pub(crate) fn release(world: &mut World) {
 /// the renderer's components (no `LineSet`) or while disabled it does nothing; turning it off
 /// despawns its line sets and batches.
 pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Camera)>) {
-    let Some(state) = world.resource_mut::<PhysicsDebugDraw>() else {
+    let Some(enabled) = crate::debug_draw_of(world).map(|s| s.settings.enabled) else {
         return;
     };
-    if !state.settings.enabled {
+    if !enabled {
         release(world);
         return;
     }
-    if world.component_id::<LineSet>().is_none() || world.resource::<Physics>().is_none() {
+    if world.component_id::<LineSet>().is_none() || crate::physics_of(world).is_none() {
         return;
     }
     let camera = camera_position(world, cameras);
-    let mut state = world.remove_resource::<PhysicsDebugDraw>().unwrap();
+    let mut state = crate::take_debug_draw(world).unwrap();
     state.active = true;
-    let mut physics = world.remove_resource::<Physics>().unwrap();
-    let hairs = world.remove_resource::<crate::hair::PhysicsHairs>();
+    let mut physics = crate::take_physics(world).unwrap();
+    let hairs = crate::hair::take_hairs(world);
     let s = state.settings;
     if physics.world.step_draw_settings() != s.step {
         physics.world.set_step_draw_settings(s.step);
@@ -343,10 +343,10 @@ pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Came
     for e in state.released.lock().unwrap().drain(..) {
         world.despawn(e);
     }
-    world.insert_resource(physics);
-    world.insert_resource(state);
+    crate::put_physics(world, physics);
+    crate::put_debug_draw(world, state);
     if let Some(hairs) = hairs {
-        world.insert_resource(hairs);
+        crate::hair::put_hairs(world, hairs);
     }
 }
 
@@ -549,9 +549,7 @@ fn apply_settings(s: &PhysicsDebugSettings, args: &Value) -> Result<PhysicsDebug
 }
 
 fn set_debug_draw(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let state = app
-        .world
-        .resource_mut::<PhysicsDebugDraw>()
+    let mut state = crate::debug_draw_of_mut(&app.world)
         .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))?;
     state.settings = state
         .settings

@@ -39,10 +39,10 @@ mod state;
 pub mod vehicle;
 mod vehicle_caps;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest, SlotOwner};
 use luna_ecs::{
     CORE, ChangeCursor, ComponentId, Entity, FIXED_ANCHOR, FixedTime, QueryState, Stage,
     SystemDesc, World, component,
@@ -459,7 +459,7 @@ impl PhysicsLayerTable {
     }
 }
 
-/// The simulation state, a World resource while `luna.physics` is enabled.
+/// The simulation state: the cache of `luna.physics` while it is enabled ([`physics_of`]).
 pub struct Physics {
     /// The simulated world. Poses and velocities changed here directly are overwritten by the
     /// entity's `Transform` and `Velocity` unless [`Physics::write_back`] copies them over.
@@ -487,13 +487,13 @@ pub struct Physics {
     /// first sync-in.
     layer_cursor: Option<ChangeCursor>,
     /// The shapes of shape entities that bodies were made from, read from their blobs.
-    shapes: HashMap<Entity, ShapeRef>,
+    shapes: BTreeMap<Entity, ShapeRef>,
     /// Where sync-in stopped reading the change log of the shape blob; `None` until the first
     /// sync-in.
     shape_cursor: Option<ChangeCursor>,
     /// Shapes `spawn_body` made since the last sync-in with the bytes it wrote to their blobs;
     /// sync-in caches those whose blob still holds them, so it does not read them back.
-    primed: HashMap<Entity, (ShapeRef, Box<[u8]>)>,
+    primed: BTreeMap<Entity, (ShapeRef, Box<[u8]>)>,
     /// Bodies awake after the last sync-out.
     awake: Vec<BodyId>,
     /// Poses that moved kinematic bodies reach in the next fixed step.
@@ -515,7 +515,42 @@ pub struct Physics {
     made_at: BTreeMap<Entity, Vec<u8>>,
     /// The singleton holds the state `physics.state.save` wrote; the next step takes it off.
     shown: bool,
+    /// The rows sync-out writes, kept so each run reuses its buffers and table matches.
+    out_rows: Option<OutRows>,
 }
+
+/// Accessors of one of the module's caches, found from the World it serves.
+macro_rules! slot {
+    ($slot:ident: $t:ty, $vis:vis $of:ident, $of_mut:ident, $take:ident, $put:ident) => {
+        static $slot: luna_app::Slot<$t> = luna_app::Slot::new();
+
+        /// The cache while its module serves `world` and nobody took it out.
+        $vis fn $of(world: &World) -> Option<luna_app::SlotRef<$t>> {
+            $slot.read(world)
+        }
+
+        /// The cache for writing, while its module serves `world` and nobody took it out.
+        $vis fn $of_mut(world: &World) -> Option<luna_app::SlotMut<$t>> {
+            $slot.write(world)
+        }
+
+        /// Takes the cache out while code needs it and the World mutably; put it back after.
+        #[allow(dead_code)]
+        pub(crate) fn $take(world: &World) -> Option<$t> {
+            $slot.take(world)
+        }
+
+        #[allow(dead_code)]
+        pub(crate) fn $put(world: &World, value: $t) {
+            $slot.put(world, value);
+        }
+    };
+}
+pub(crate) use slot;
+
+slot!(PHYSICS_SLOT: Physics, pub physics_of, physics_of_mut, take_physics, put_physics);
+slot!(FILTERS_SLOT: PhysicsGroupFilters, pub group_filters_of, group_filters_of_mut, take_group_filters, put_group_filters);
+slot!(DEBUG_SLOT: PhysicsDebugDraw, pub debug_draw_of, debug_draw_of_mut, take_debug_draw, put_debug_draw);
 
 impl Default for Physics {
     fn default() -> Self {
@@ -536,7 +571,7 @@ impl Physics {
     }
 
     /// An empty world with `layers` and room for `max_bodies` bodies (65,536 by default). Insert
-    /// it as a resource before `luna.physics` loads to use it.
+    /// it to [`PhysicsModule::with_physics`] to use it.
     pub fn with_capacity(layers: PhysicsLayerTable, max_bodies: u32) -> Result<Self, String> {
         layers.check()?;
         let n = layers.count;
@@ -567,9 +602,9 @@ impl Physics {
             pending: Vec::new(),
             layers,
             layer_cursor: None,
-            shapes: HashMap::new(),
+            shapes: BTreeMap::new(),
             shape_cursor: None,
-            primed: HashMap::new(),
+            primed: BTreeMap::new(),
             awake: Vec::new(),
             kinematic_targets: Vec::new(),
             steps: 0,
@@ -582,6 +617,7 @@ impl Physics {
             spare: 0,
             made_at: BTreeMap::new(),
             shown: false,
+            out_rows: None,
         })
     }
 
@@ -779,6 +815,8 @@ impl Physics {
 
     /// Runs one simulation step of `dt` seconds; its contact and trigger records carry `step`.
     pub fn run_step(&mut self, dt: f32, step: u64) {
+        // The step's duration is a statistic, never an input of the simulation.
+        #[allow(clippy::disallowed_methods)]
         let start = Instant::now();
         for &(id, position, rotation) in &self.kinematic_targets {
             self.world.move_kinematic(id, position, rotation, dt);
@@ -905,11 +943,9 @@ fn write_rows(
     moved: &[Entity],
     spun: &[Entity],
 ) -> usize {
+    let mut rows = (physics.out_rows.take()).unwrap_or_else(|| OutRows(world.query()));
     let (sim, synced) = (&physics.world, &mut physics.synced);
     let mut done = 0;
-    let mut rows = world
-        .remove_resource::<OutRows>()
-        .unwrap_or_else(|| OutRows(world.query()));
     rows.0.for_each(world, |(e, pb, mut t, mut v)| {
         let id = body_id(pb.id);
         let (word, bit) = (id.index() as usize / 64, 1 << (id.index() % 64));
@@ -941,11 +977,11 @@ fn write_rows(
             );
         }
     });
-    world.insert_resource(rows);
+    physics.out_rows = Some(rows);
     done
 }
 
-/// The rows sync-out writes, kept in the World so each run reuses its buffers and table matches.
+/// The rows sync-out writes.
 struct OutRows(
     QueryState<(
         Entity,
@@ -1033,9 +1069,7 @@ component! {
 /// The body of `entity` as it is in the simulation now.
 pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
     let id = entity_body(world, entity)?;
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
+    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
     let b = physics
         .world
         .body(id)
@@ -1086,11 +1120,9 @@ pub fn spawn_body(
     transform: Transform,
     velocity: Velocity,
 ) -> Result<Entity, String> {
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
+    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
     let shape = shape.create()?;
-    if !valid(&body, &BodyInputs::new(world, physics)) {
+    if !valid(&body, &BodyInputs::new(world, &physics)) {
         return Err(format!(
             "no body for {body:?}: the motion type must be 0..=2, the motion quality 0..=1, the \
              layer an object layer that allows the motion type (by default {LAYER_NON_MOVING} \
@@ -1107,7 +1139,7 @@ pub fn spawn_body(
         .attach(s, e, None)
         .expect("a new entity attaches under a live one");
     world.get_mut::<RigidBody>(e).unwrap().shape = Some(s);
-    let physics = world.resource_mut::<Physics>().unwrap();
+    let mut physics = crate::physics_of_mut(world).unwrap();
     physics.primed.insert(s, (shape, bytes.into()));
     Ok(e)
 }
@@ -1270,14 +1302,14 @@ pub(crate) fn body_id(bits: u64) -> BodyId {
 
 /// What a `RigidBody` refers to in the World, besides its shape.
 struct BodyInputs<'a> {
-    filters: Option<&'a PhysicsGroupFilters>,
+    filters: Option<luna_app::SlotRef<PhysicsGroupFilters>>,
     layers: &'a PhysicsLayerTable,
 }
 
 impl<'a> BodyInputs<'a> {
     fn new(world: &'a World, physics: &'a Physics) -> Self {
         BodyInputs {
-            filters: world.resource::<PhysicsGroupFilters>(),
+            filters: crate::group_filters_of(world),
             layers: &physics.layers,
         }
     }
@@ -1295,6 +1327,7 @@ fn valid(rb: &RigidBody, inputs: &BodyInputs) -> bool {
         && (rb.group_filter == NO_GROUP_FILTER
             || inputs
                 .filters
+                .as_ref()
                 .is_some_and(|f| f.get(rb.group_filter).is_some()))
 }
 
@@ -1314,7 +1347,7 @@ fn creation_settings(
     }
     let group_filter = match rb.group_filter {
         NO_GROUP_FILTER => None,
-        handle => Some(inputs.filters?.get(handle)?.clone()),
+        handle => Some(inputs.filters.as_ref()?.get(handle)?.clone()),
     };
     let mut s = BodyCreationSettings::new(
         shape,
@@ -1443,11 +1476,11 @@ struct Change {
 /// log dropped entries it had not read. Runs in `PreUpdate`; capabilities call it to make their
 /// changes take effect at once.
 pub fn sync_in(world: &mut World) {
-    if world.resource::<Physics>().is_some() && !state::marked(world) {
+    if crate::physics_of(world).is_some() && !state::marked(world) {
         state::rebuild(world);
     }
     layers::sync(world);
-    let Some(mut physics) = world.remove_resource::<Physics>() else {
+    let Some(mut physics) = crate::take_physics(world) else {
         return;
     };
     let edited = edited_shapes(world, &mut physics);
@@ -1464,7 +1497,7 @@ pub fn sync_in(world: &mut World) {
     objects::sync_after_bodies(world, &mut physics, &edited);
     // Its own inserts and removals are not changes to look at again.
     skip_own_writes(world, &mut physics);
-    world.insert_resource(physics);
+    crate::put_physics(world, physics);
 }
 
 /// The shape entities bodies were made from whose shape blob was set or that were despawned
@@ -1852,14 +1885,11 @@ fn step(world: &mut World) {
         .and_then(|c| world.get::<FixedTime>(c))
         .copied()
         .unwrap_or_default();
-    if world
-        .resource::<Physics>()
-        .is_some_and(|p| p.shown && !p.paused)
-    {
-        world.resource_mut::<Physics>().unwrap().shown = false;
+    if crate::physics_of(world).is_some_and(|p| p.shown && !p.paused) {
+        crate::physics_of_mut(world).unwrap().shown = false;
         state::take(world);
     }
-    if let Some(physics) = world.resource_mut::<Physics>()
+    if let Some(mut physics) = crate::physics_of_mut(world)
         && !physics.paused
     {
         physics.run_step(ft.dt as f32, ft.step);
@@ -1871,7 +1901,7 @@ fn step(world: &mut World) {
 /// the game's value: the next sync-in applies it to the body. Entities changed since sync-in are
 /// kept for the next sync-in; this system's own writes are not.
 pub fn sync_out(world: &mut World) {
-    let Some(mut physics) = world.remove_resource::<Physics>() else {
+    let Some(mut physics) = crate::take_physics(world) else {
         return;
     };
     let (mut changed, mut moved, mut spun) = (Vec::new(), Vec::new(), Vec::new());
@@ -1958,7 +1988,7 @@ pub fn sync_out(world: &mut World) {
     physics.awake = ids;
     objects::sync_out(world, &mut physics);
     skip_own_writes(world, &mut physics);
-    world.insert_resource(physics);
+    crate::put_physics(world, physics);
 }
 
 /// The labels of `luna.physics`' systems in the `Fixed` stage, in run order.
@@ -1969,8 +1999,30 @@ pub const LABELS: [&str; 4] = [
     "luna.physics.events",
 ];
 
-/// The `luna.physics` static module.
-pub struct PhysicsModule;
+/// The `luna.physics` static module. The instance owns the module's caches, so they outlive a
+/// disable (the simulation itself is saved to the state blob and dropped then).
+#[derive(Default)]
+pub struct PhysicsModule {
+    owners: Option<Owners>,
+    preset: Option<Physics>,
+}
+
+struct Owners {
+    physics: SlotOwner<Physics>,
+    filters: SlotOwner<PhysicsGroupFilters>,
+    debug: SlotOwner<PhysicsDebugDraw>,
+}
+
+impl PhysicsModule {
+    /// The module, simulating in `physics` (for example one from [`Physics::with_capacity`])
+    /// when it first loads without a saved state.
+    pub fn with_physics(physics: Physics) -> Self {
+        PhysicsModule {
+            owners: None,
+            preset: Some(physics),
+        }
+    }
+}
 
 impl Module for PhysicsModule {
     fn manifest(&self) -> ModuleManifest {
@@ -2030,12 +2082,16 @@ impl Module for PhysicsModule {
         }
         events::register(world);
         world.register_blob(SHAPE_BLOB);
-        if world.resource::<PhysicsGroupFilters>().is_none() {
-            world.insert_resource(PhysicsGroupFilters::default());
-        }
-        if world.resource::<PhysicsDebugDraw>().is_none() {
-            world.insert_resource(PhysicsDebugDraw::default());
-        }
+        // Filters and debug drawing settings outlive a disable, as the module instance does.
+        let preset = self.preset.take();
+        let owners = self.owners.get_or_insert_with(|| Owners {
+            physics: SlotOwner::default(),
+            filters: SlotOwner::new(Some(PhysicsGroupFilters::default()).into()),
+            debug: SlotOwner::new(Some(PhysicsDebugDraw::default()).into()),
+        });
+        PHYSICS_SLOT.set(world, &owners.physics);
+        FILTERS_SLOT.set(world, &owners.filters);
+        DEBUG_SLOT.set(world, &owners.debug);
         world.register::<PhysicsLayerTable>();
         world.register::<PhysicsSavedState>();
         world.register::<PhysicsCacheMark>();
@@ -2044,7 +2100,7 @@ impl Module for PhysicsModule {
         let single = world.singleton(PHYSICS);
         let table = world.get::<PhysicsLayerTable>(single).copied();
         // An invalid table is replaced by the running layers at the first sync-in.
-        let physics = world.remove_resource::<Physics>().unwrap_or_else(|| {
+        let physics = preset.unwrap_or_else(|| {
             table
                 .and_then(|t| Physics::with_layers(t).ok())
                 .unwrap_or_default()
@@ -2052,7 +2108,7 @@ impl Module for PhysicsModule {
         if table.is_none() {
             world.insert(single, (physics.layers,));
         }
-        world.insert_resource(physics);
+        crate::put_physics(world, physics);
         state::mark(world);
         if state::on_singleton(world) {
             state::rebuild(world);
@@ -2089,7 +2145,7 @@ impl Module for PhysicsModule {
 
     fn unload(&mut self, world: &mut World) {
         debug_draw::release(world);
-        if let Some(physics) = world.remove_resource::<Physics>() {
+        if let Some(physics) = crate::take_physics(world) {
             state::show(world, state::save(&physics));
         }
     }

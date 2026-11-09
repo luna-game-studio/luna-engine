@@ -185,7 +185,11 @@ fn look_of(world: &World, looks: &Looks, e: Entity) -> Option<(Entity, Entity, [
         // A ragdoll part's shape is in its ragdoll's settings: take it from the body.
         world.get::<RagdollPart>(e)?;
         let id = entity_body(world, e).ok()?;
-        world.resource::<Physics>()?.world.body(id)?.shape().clone()
+        luna_physics_module::physics_of(&world)?
+            .world
+            .body(id)?
+            .shape()
+            .clone()
     };
     let (mesh, scale) = mesh_for(looks, &shape)?;
     let material = looks.materials[e.index() as usize % MATERIALS]?;

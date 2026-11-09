@@ -35,8 +35,8 @@ fn app(backend: Backend) -> Option<App> {
         println!("skipping: no renderer ({e})");
         return None;
     }
-    app.add_module(PhysicsModule).unwrap();
-    app.add_module(PhysicsHairModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
+    app.add_module(PhysicsHairModule::default()).unwrap();
     Some(app)
 }
 

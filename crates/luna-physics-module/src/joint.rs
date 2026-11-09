@@ -1448,8 +1448,7 @@ fn couple(
 }
 
 fn running(world: &World) -> Result<(), String> {
-    world
-        .resource::<Physics>()
+    crate::physics_of(world)
         .map(|_| ())
         .ok_or_else(|| "luna.physics is not running".into())
 }
@@ -1489,7 +1488,7 @@ pub fn create_joint(
         world.set_blob(e, blob, path_bytes(&path));
     }
     crate::sync_in(world);
-    let physics = world.resource::<Physics>().unwrap();
+    let physics = crate::physics_of(world).unwrap();
     match physics.objects.joints.get(&e) {
         Some(j) if j.status == JointState::LIVE => Ok(e),
         j => {
@@ -1545,7 +1544,7 @@ pub fn joint_info(world: &mut World, entity: Entity) -> Result<Value, String> {
     running(world)?;
     let (pj, desc) = joint_of(world, entity)?;
     let status = world.get::<JointState>(entity).map_or(0, |s| s.status);
-    let physics = world.resource_mut::<Physics>().unwrap();
+    let mut physics = crate::physics_of_mut(world).unwrap();
     let id = physics.objects.joints.get(&entity).and_then(|j| j.id);
     let w = &mut physics.world;
     let (mut lambdas, mut current, mut active) = (Value::Null, None, false);

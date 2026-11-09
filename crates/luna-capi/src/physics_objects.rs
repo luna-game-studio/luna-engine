@@ -46,7 +46,7 @@ pub struct LunaPhysicsVehicleState {
 }
 
 fn physics_running(app: &mut App) -> Res {
-    app.world.resource::<Physics>().map_or_else(
+    luna_physics_module::physics_of(&app.world).map_or_else(
         || {
             err(
                 LUNA_ERR_FAILED,
@@ -700,7 +700,7 @@ pub unsafe extern "C" fn luna_physics_hair_add_module(app: *mut LunaApp) -> Luna
             };
             app.add_module(RendererModule::new(config))?;
         }
-        Ok(app.add_module(PhysicsHairModule)?)
+        Ok(app.add_module(PhysicsHairModule::default())?)
     })
 }
 

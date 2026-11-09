@@ -17,7 +17,7 @@ use serde_json::json;
 fn app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     app
 }
 
@@ -31,9 +31,7 @@ fn body_at(app: &mut App, shape: Entity, x: f32) -> Entity {
 fn with_body<R>(app: &App, e: Entity, f: impl FnOnce(&Body) -> R) -> R {
     let bits = app.world.get::<PhysicsBody>(e).unwrap().id;
     let id = BodyId::new(bits as u32, (bits >> 32) as u32);
-    f(app
-        .world
-        .resource::<Physics>()
+    f(luna_physics_module::physics_of(&app.world)
         .unwrap()
         .world
         .body(id)

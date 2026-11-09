@@ -15,7 +15,6 @@ pub mod testing;
 pub use api::{Api, ApiCall, ApiDesc, ApiFn, ApiWorld, Thread};
 pub use app::App;
 pub use cache::{ModuleCache, Slot, SlotMut, SlotOwner, SlotRef};
-pub use parking_lot::RwLock;
 pub use capability::{
     CapError, CapabilityDesc, CapabilityFn, CapabilityRegistry, Effects, Example,
 };
@@ -31,3 +30,4 @@ pub use module::{
     ModuleInfo, ModuleManifest, ModuleState, Plugin, Provides, Requirement, Uses, set_state_blob,
     state_blob,
 };
+pub use parking_lot::RwLock;

@@ -188,7 +188,7 @@ fn supporting_volume(shape: &ShapeRef) -> Plane {
 
 /// Spawns a character from JSON (see `physics.character.create`) and makes it at once.
 pub fn create_character(world: &mut World, args: &Value) -> Result<Entity, String> {
-    let Some(physics) = world.resource::<Physics>() else {
+    let Some(physics) = crate::physics_of(world) else {
         return Err("luna.physics is not running".into());
     };
     let f = Fields::new(Some(args), "")?;
@@ -715,9 +715,7 @@ pub fn move_character(
 
 /// What `physics.character.get` reports.
 pub fn character_info(world: &World, entity: Entity) -> Result<Value, String> {
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
+    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
     let c = physics
         .objects
         .characters

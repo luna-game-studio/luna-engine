@@ -16,7 +16,7 @@ fn invoke(app: &mut App, id: &str, args: Value) -> Value {
 fn scene() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     invoke(
         &mut app,
         "physics.body.create",

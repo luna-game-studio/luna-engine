@@ -14,14 +14,13 @@ use crate::{
     sync_in,
 };
 
-pub(crate) fn physics(app: &mut App) -> Result<&mut Physics, CapError> {
-    app.world
-        .resource_mut::<Physics>()
+pub(crate) fn physics(app: &mut App) -> Result<luna_app::SlotMut<Physics>, CapError> {
+    crate::physics_of_mut(&app.world)
         .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))
 }
 
 /// The simulation after a sync-in, so it holds every body the components describe.
-pub(crate) fn synced(app: &mut App) -> Result<&mut Physics, CapError> {
+pub(crate) fn synced(app: &mut App) -> Result<luna_app::SlotMut<Physics>, CapError> {
     physics(app)?;
     sync_in(&mut app.world);
     physics(app)
@@ -448,10 +447,10 @@ fn set_settings(app: &mut App, args: Value) -> Result<Value, CapError> {
         .get::<FixedTime>(core)
         .copied()
         .unwrap_or_default();
-    let p = physics(app)?;
+    let mut p = physics(app)?;
     let empty = Map::new();
     let args_map = args.as_object().unwrap_or(&empty);
-    let known = settings_json(p, &ft);
+    let known = settings_json(&p, &ft);
     if let Some(k) = args_map
         .keys()
         .find(|k| *k == "gravity" || known.get(k.as_str()).is_none())
@@ -502,7 +501,8 @@ fn set_settings(app: &mut App, args: Value) -> Result<Value, CapError> {
     p.world.set_settings(s);
     p.collision_steps = collision_steps;
     (ft.dt, ft.max_steps_per_frame) = (fixed_dt, max_steps);
-    let out = settings_json(p, &ft);
+    let out = settings_json(&p, &ft);
+    drop(p);
     app.world.insert(core, (ft,));
     Ok(out)
 }
@@ -527,7 +527,7 @@ fn step(app: &mut App, args: Value) -> Result<Value, CapError> {
     let paused = std::mem::replace(&mut physics(app)?.paused, false);
     app.run_fixed(n);
     // Gone if a system faulted during the steps.
-    if let Ok(p) = physics(app) {
+    if let Ok(mut p) = physics(app) {
         p.paused = paused;
     }
     let total = physics(app)?.steps();

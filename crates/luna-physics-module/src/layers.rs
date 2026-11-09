@@ -20,12 +20,12 @@ use crate::{
 /// and writes it to the `luna.physics` singleton. Fails, changing nothing, when the table is
 /// invalid or a body is in a layer that would no longer exist or allow its motion type.
 pub fn set_layers(world: &mut World, layers: PhysicsLayerTable) -> Result<(), String> {
-    if world.resource::<Physics>().is_none() {
+    if crate::physics_of(world).is_none() {
         return Err("luna.physics is not running".into());
     }
     layers.check()?;
     sync_in(world);
-    let physics = world.resource::<Physics>().unwrap();
+    let physics = crate::physics_of(world).unwrap();
     if let Some(b) = physics
         .world
         .bodies()
@@ -38,7 +38,7 @@ pub fn set_layers(world: &mut World, layers: PhysicsLayerTable) -> Result<(), St
             b.object_layer()
         ));
     }
-    let mut physics = world.remove_resource::<Physics>().unwrap();
+    let mut physics = crate::take_physics(world).unwrap();
     physics.layers = layers;
     let mut rebuilt = WorldCopy::save(physics).restore()?;
     // What held a sleeping body up may no longer collide with it.
@@ -50,7 +50,7 @@ pub fn set_layers(world: &mut World, layers: PhysicsLayerTable) -> Result<(), St
         .map(|b| b.id())
         .collect();
     rebuilt.world.activate_bodies(&ids);
-    world.insert_resource(rebuilt);
+    crate::put_physics(world, rebuilt);
     let single = world.singleton(PHYSICS);
     if world.get::<PhysicsLayerTable>(single) != Some(&layers) {
         world.insert(single, (layers,));
@@ -63,10 +63,9 @@ pub fn set_layers(world: &mut World, layers: PhysicsLayerTable) -> Result<(), St
 /// on the first look). A table that cannot be applied is logged and overwritten with the running
 /// layers; a removed one is put back.
 pub(crate) fn sync(world: &mut World) {
-    let Some(physics) = world.resource_mut::<Physics>() else {
+    let Some(mut cursor) = crate::physics_of_mut(world).map(|mut p| p.layer_cursor.take()) else {
         return;
     };
-    let mut cursor = physics.layer_cursor.take();
     let look = match &mut cursor {
         Some(c) => world.read_changes(c).is_none_or(|log| !log.is_empty()),
         None => {
@@ -75,9 +74,11 @@ pub(crate) fn sync(world: &mut World) {
             true
         }
     };
-    let physics = world.resource_mut::<Physics>().unwrap();
-    physics.layer_cursor = cursor;
-    let running = physics.layers;
+    let running = {
+        let mut physics = crate::physics_of_mut(world).unwrap();
+        physics.layer_cursor = cursor;
+        physics.layers
+    };
     if !look {
         return;
     }
@@ -200,9 +201,7 @@ pub fn add_group_filter(
         }
         t.disable_collision(a, b);
     }
-    let filters = world
-        .resource_mut::<PhysicsGroupFilters>()
-        .ok_or("luna.physics is not running")?;
+    let mut filters = crate::group_filters_of_mut(world).ok_or("luna.physics is not running")?;
     Ok(filters.add(Arc::new(t)))
 }
 

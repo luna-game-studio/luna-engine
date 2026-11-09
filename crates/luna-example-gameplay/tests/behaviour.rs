@@ -89,7 +89,8 @@ fn engine() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_logic::LogicModule).unwrap();
-    app.add_module(luna_physics_module::PhysicsModule).unwrap();
+    app.add_module(luna_physics_module::PhysicsModule::default())
+        .unwrap();
     app
 }
 

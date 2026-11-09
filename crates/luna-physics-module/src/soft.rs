@@ -214,7 +214,7 @@ fn pin_list(f: &Fields, n: usize) -> Result<Option<Vec<u32>>, String> {
 
 /// Creates a soft body from JSON (see `physics.soft.create`) and spawns its entity.
 pub fn create_soft_body(world: &mut World, args: &Value) -> Result<Entity, String> {
-    if world.resource::<Physics>().is_none() {
+    if crate::physics_of(world).is_none() {
         return Err("luna.physics is not running".into());
     }
     let f = Fields::new(Some(args), "")?;
@@ -361,7 +361,7 @@ pub fn create_soft_body(world: &mut World, args: &Value) -> Result<Entity, Strin
     s.finish()?;
     f.get("entity");
     f.finish()?;
-    let physics = world.resource::<Physics>().unwrap();
+    let physics = crate::physics_of(world).unwrap();
     if !physics.layers().allows(body.layer, MotionType::Dynamic) {
         return Err("`layer` must be an object layer that allows moving bodies".into());
     }
@@ -731,10 +731,8 @@ pub fn pin_soft_body_vertices(
     vertices: &[u32],
     pinned: bool,
 ) -> Result<u32, String> {
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
-    let s = object(physics, entity)?;
+    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+    let s = object(&physics, entity)?;
     let n = s.inv_masses.len();
     if let Some(bad) = vertices.iter().find(|&&i| i as usize >= n) {
         return Err(format!("vertex {bad} does not exist (the body has {n})"));
@@ -758,10 +756,8 @@ pub fn pin_soft_body_vertices(
 
 /// Vertex positions of a soft body in world space.
 pub fn soft_body_vertices(world: &World, entity: Entity) -> Result<Vec<[f32; 3]>, String> {
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
-    let s = object(physics, entity)?;
+    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+    let s = object(&physics, entity)?;
     let body = physics.world.body(s.id).ok_or("the soft body is gone")?;
     let m = body.center_of_mass_transform();
     Ok(body
@@ -797,8 +793,8 @@ pub fn soft_body_mesh(
         .into_iter()
         .map(Vec3::from_array)
         .collect();
-    let physics = world.resource::<Physics>().unwrap();
-    let body = physics.world.body(object(physics, entity)?.id).unwrap();
+    let physics = crate::physics_of(world).unwrap();
+    let body = physics.world.body(object(&physics, entity)?.id).unwrap();
     let faces = body.soft_body().unwrap().faces();
     if faces.is_empty() {
         return Ok(tube(&points, rope_radius));
@@ -862,18 +858,14 @@ fn tube(points: &[Vec3], radius: f32) -> SoftBodyMesh {
 
 /// The vertex pairs drawn for a soft body (face edges, or the rods of a rope).
 pub fn soft_body_edges(world: &World, entity: Entity) -> Result<Vec<[u32; 2]>, String> {
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
-    Ok(object(physics, entity)?.edges.clone())
+    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+    Ok(object(&physics, entity)?.edges.clone())
 }
 
 /// What `physics.soft.get` reports.
 pub fn soft_body_info(world: &World, entity: Entity, vertices: bool) -> Result<Value, String> {
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
-    let s = object(physics, entity)?;
+    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+    let s = object(&physics, entity)?;
     let body = physics.world.body(s.id).ok_or("the soft body is gone")?;
     let soft = body.soft_body().unwrap();
     let points = soft_body_vertices(world, entity)?;
