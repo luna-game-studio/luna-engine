@@ -101,6 +101,7 @@ fn builtin(world: &mut World) {
     widgets::menu_button::define_kinds(world);
     widgets::scroll::define_kinds(world);
     widgets::item_list::define_kinds(world);
+    widgets::color_picker::define_kinds(world);
     overlay::define_kinds(world);
 }
 
