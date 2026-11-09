@@ -13,8 +13,8 @@ use winit::window::{CustomCursor, ImePurpose, Window, WindowAttributes, WindowId
 use crate::services::Snapshot;
 use crate::{
     Cursor, Input, InputEvent, NATIVE_ALWAYS_ON_TOP, NATIVE_BORDERLESS, NATIVE_NO_FOCUS,
-    NATIVE_POPUP, NATIVE_RESIZABLE, NATIVE_TRANSPARENT, Services, TextPurpose, Time,
-    WindowRequest, init_logging,
+    NATIVE_POPUP, NATIVE_RESIZABLE, NATIVE_TRANSPARENT, Services, TextPurpose, Time, WindowRequest,
+    init_logging,
 };
 
 /// Id of the page canvas the window binds to on the web; without it a canvas is appended to `<body>`.
@@ -69,6 +69,8 @@ pub struct Platform {
     /// The window that lost the focus while no other took it yet; reported at the next frame,
     /// so focus moving between the App's windows is no focus loss.
     unfocused: Option<u64>,
+    /// The window holding the keyboard focus, as last reported.
+    focused: Option<u64>,
 }
 
 impl Platform {
@@ -132,6 +134,9 @@ impl Platform {
             self.from_window(0);
         }
         for event in queued {
+            if let InputEvent::Window { window } = event {
+                self.source = window;
+            }
             self.input.apply(event);
         }
         #[cfg(any(target_arch = "wasm32", feature = "gamepad"))]
@@ -349,6 +354,7 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
             natives: HashMap::new(),
             source: 0,
             unfocused: None,
+            focused: None,
         };
         self.app.init(&mut platform);
         platform.window.request_redraw();
@@ -369,11 +375,21 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
         };
         platform.pump_input();
         match event {
-            // With native windows open, focus moving between the App's windows loses nothing.
+            // With native windows open, focus moving between the App's windows loses nothing,
+            // and a window that never had the focus (X11 reports one opening) loses none.
             WindowEvent::Focused(false) if !platform.natives.is_empty() => {
-                platform.unfocused = Some(source);
+                if platform.focused == Some(source) {
+                    (platform.focused, platform.unfocused) = (None, Some(source));
+                }
             }
-            WindowEvent::Focused(true) => platform.unfocused = None,
+            WindowEvent::Focused(true) => {
+                (platform.focused, platform.unfocused) = (Some(source), None);
+            }
+            WindowEvent::Focused(false) => {
+                platform.focused = None;
+                platform.from_window(source);
+                platform.input.handle_event(&event);
+            }
             WindowEvent::CloseRequested if source != 0 => {
                 platform.from_window(source);
                 platform.input.apply(InputEvent::CloseRequested);
