@@ -29,6 +29,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 | C API and scripting readiness | [design/c-api.md](design/c-api.md) | `luna-capi` |
 | Physics (Jolt-modeled rigid bodies, ECS module) | [design/physics.md](design/physics.md) | `luna-physics`, `luna-physics-hair`, `luna-physics-module` |
 | Self-rendered UI (Godot 4.7 feature set), text | [design/ui.md](design/ui.md) | `luna-ui`, `luna-text` |
+| Scripting: `luna.script`, TypeScript script modules, `script.eval` | [design/scripting.md](design/scripting.md) | `luna-script` |
 
 ## Decisions (ADRs)
 
@@ -54,6 +55,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0020](adr/0020-one-status-table-and-one-naming-scheme-for-c-hot-modules-and-agents.md) One status table and one naming scheme for C, hot modules and agents.
 - [0021](adr/0021-scenes-prefabs-and-assets-are-entities.md) Scenes, prefabs and assets are entities.
 - [0022](adr/0022-script-hosts-are-modules-whose-scripts-are-modules.md) Script hosts are modules, and each script they load is a module.
+- [0023](adr/0023-native-modules-are-shared-libraries-and-scripts-are-the-cross-platform-extension-path.md) Native modules are shared libraries, web modules are linked from source, and scripts are the cross-platform extension path.
 
 ## Research notes
 

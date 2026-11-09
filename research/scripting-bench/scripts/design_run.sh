@@ -1,10 +1,9 @@
 #!/bin/bash
 # The measurements behind the scripting design's open questions, one after another:
-# 1. fuel for wasm modules on an engine without fuel: the guest rewritten to meter itself, run
-#    by wasmtime natively (against wasmtime's own fuel) and by Chrome's WebAssembly engine;
-# 2. TypeScript stripping with oxc and swc: time natively and in the browser, size in the web
+# 1. TypeScript stripping with oxc and swc: time natively and in the browser, size in the web
 #    module;
-# 3. whether QuickJS-NG, V8 and Chrome's JS agree bit for bit on arithmetic and `Math`.
+# 2. whether QuickJS-NG, V8 and Chrome's JS agree bit for bit on arithmetic and `Math`;
+# 3. what a separate realm (a same-origin iframe) costs a script on the browser's JS engine.
 # Results go to target/scripting-bench/design/ (replaced). Usage: design_run.sh [step...]
 set -u
 cd "$(dirname "$0")/.."
@@ -13,18 +12,12 @@ d=../../target/scripting-bench/design
 rel=../../target/release
 mkdir -p "$d"
 steps=("$@")
-[ ${#steps[@]} = 0 ] && steps=(build fuel ts math web sizes)
+[ ${#steps[@]} = 0 ] && steps=(build ts math web sizes)
 want() { [[ " ${steps[*]} " == *" $1 "* ]]; }
 
 if want build; then
   cargo build --release -p bench-guest --target wasm32-unknown-unknown || exit 1
-  cargo build --release -p bench-fuel -p bench-ts -p rt-quickjs -p rt-v8 -p rt-wasmtime || exit 1
-fi
-if want fuel; then
-  "$rel/fuel-inject" ../../target/wasm32-unknown-unknown/release/bench_guest.wasm "$d/guest-metered.wasm" > "$d/fuel-inject.jsonl" || exit 1
-  rm -f "$d/native.jsonl"
-  python3 scripts/run_native.py --reps 3 --out "$d/native.jsonl" \
-    --only wasmtime-cranelift-none,wasmtime-cranelift-fuel,wasmtime-cranelift-epoch,wasmtime-cranelift-metered || exit 1
+  cargo build --release -p bench-ts -p rt-quickjs -p rt-v8 || exit 1
 fi
 if want ts; then
   rm -f "$d/ts-native.jsonl"
@@ -36,13 +29,13 @@ fi
 if want web; then
   bash scripts/build_web.sh > "$d/build_web.log" 2>&1 || { tail -30 "$d/build_web.log"; exit 1; }
   rm -f "$d/web.jsonl"
-  python3 scripts/run_web.py --reps 3 --rt wasm-jit,wasm-jit-fuel,ts,mathbits --out "$d/web.jsonl" || exit 1
+  python3 scripts/run_web.py --reps 3 --rt js,js-realm,ts,mathbits --out "$d/web.jsonl" || exit 1
 fi
 if want sizes; then
   export RUSTFLAGS='--cfg getrandom_backend="wasm_js" -C link-arg=--export-table'
   t=../../target/wasm32-unknown-unknown/release
   rm -f "$d/sizes.txt"
-  for f in none ts-oxc ts-swc fuel quickjs; do
+  for f in none ts-oxc ts-swc quickjs; do
     case $f in
       none) args=(--no-default-features) ;;
       *) args=(--no-default-features --features "$f") ;;
@@ -56,7 +49,7 @@ if want sizes; then
       echo "web-size-opt $f $(stat -c %s "$w.opt") $(gzip -9 -c "$w.opt" | wc -c)" >> "$d/sizes.txt"
     fi
   done
-  for b in fuel-inject ts-strip; do
+  for b in ts-strip; do
     strip -o "$d/$b.stripped" "$rel/$b" && echo "native-size $b $(stat -c %s "$d/$b.stripped")" >> "$d/sizes.txt"
   done
   cat "$d/sizes.txt"

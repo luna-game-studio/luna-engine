@@ -265,6 +265,25 @@
 - [x] R11-46 引擎自带 HTTP 文档浏览服务器（本机、只读、随模块实时更新；网页版走 agent link 与静态导出）— #169
 - [x] R11-44 范式检查与收尾（移除类型化资源、范式测试、文档复核） — #165
 
+### C18 脚本语言（R12，地图 #166）
+
+三条扩展路径（ADR 0023）：原生用共享库模块；网页把有源码的模块静态链接进引擎的 wasm 构建；各平台都用脚本做灵活扩展（网页上运行时加代码只能用脚本）。wasm 热模块移除（#176）。设计见 `docs/design/scripting.md`，切片草稿见 `docs/design/scripting-slices/`。
+
+- [x] 调研：脚本语言与运行时 — #167
+- [x] 设计：`docs/design/scripting.md`、ADR 0023、术语表、切片 S1–S12 — #175
+- [ ] S1 `luna.script` 基于 QuickJS-NG：JavaScript 脚本模块（沙箱：授权、fuel、内存与栈限额）
+- [ ] S2 用 oxc 支持 TypeScript、契约模块与生成的类型声明
+- [ ] S3 脚本在查询之外的数据访问；脚本提供与使用 API 表
+- [ ] S4 `script.eval` 与 `script.describe`
+- [ ] S5 浏览器 JS 后端（独立 realm）
+- [ ] S6 V8 后端（`v8` 特性，默认关闭）
+- [ ] S7 并行脚本系统（每个工作线程一个副本）
+- [ ] S8 确定性：`luna.math`，脚本模块测试覆盖所有后端
+- [ ] S9 MCP 能力目录迁移 I：API 表项、eval 示例、标记弃用
+- [ ] S10 MCP 能力目录迁移 II：删除已弃用能力
+- [ ] S11 TypeScript 写的 gameplay 示例、指南与范式文档
+- [ ] S12 网页：把源码模块静态链接进 wasm 构建
+
 ## D. 遗留缺口
 
 工单的 Resolution 中记录、尚未关闭的缺口。负责工单关闭时从这里删除。

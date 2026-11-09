@@ -29,7 +29,7 @@ pub fn oxc(src: &str) -> Result<String, String> {
 
     let allocator = Allocator::default();
     let ret = Parser::new(&allocator, src, SourceType::ts()).parse();
-    if let Some(e) = ret.errors.first() {
+    if let Some(e) = ret.diagnostics.first() {
         return Err(format!("{e:?}"));
     }
     let mut program = ret.program;
@@ -43,7 +43,7 @@ pub fn oxc(src: &str) -> Result<String, String> {
         &TransformOptions::default(),
     )
     .build_with_scoping(scoping, &mut program);
-    if let Some(e) = ret.errors.first() {
+    if let Some(e) = ret.diagnostics.first() {
         return Err(format!("{e:?}"));
     }
     Ok(Codegen::new().build(&program).code)

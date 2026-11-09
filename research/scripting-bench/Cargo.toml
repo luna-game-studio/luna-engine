@@ -23,7 +23,6 @@ members = [
     "guest",
     "web",
     "ts",
-    "fuel",
 ]
 
 [workspace.package]

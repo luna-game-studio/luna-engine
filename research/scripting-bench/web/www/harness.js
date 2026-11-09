@@ -45,6 +45,33 @@ async function main() {
     await yieldToBrowser();
   }
 
+  if (has("js-realm")) {
+    // The same script in a same-origin iframe: a realm of its own whose globals a host may
+    // prune, reading the engine's memory and calling its exports across the realm boundary.
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const w = frame.contentWindow;
+    w.host_add = wasm.host_add;
+    w.eval(await (await fetch("bench.js")).text());
+    let bound = null;
+    const ops = {
+      integrate: (n, dt, pp, vp) => {
+        if (bound !== wasm.memory.buffer) {
+          bound = wasm.memory.buffer;
+          w.set_cols(new w.Float32Array(bound), new w.Float32Array(bound));
+        }
+        w.integrate(n, dt, pp >>> 2, vp >>> 2);
+      },
+      mandel: w.mandel, host_loop: w.host_loop, cb: w.cb, gc_frame: w.gc_frame,
+    };
+    push(eng.run_js("web-js-realm", ops, false, only));
+    if (!only || only.split(",").includes("callback")) {
+      globalThis.__guest_cb = w.cb;
+      push(eng.run_js("web-js-realm-import", ops, true, "callback"));
+    }
+    await yieldToBrowser();
+  }
+
   // Glue that drives a guest instance: chunks are copied between the two memories.
   const guestOps = (g) => ({
     integrate: (n, dt, pp, vp) => {
@@ -76,36 +103,6 @@ async function main() {
     if (!only || only.split(",").includes("callback")) {
       push(eng.run_js("web-wasm-jit-import", guestOps(g), true, "callback"));
     }
-    await yieldToBrowser();
-  }
-
-  if (has("wasm-jit-fuel")) {
-    // The guest rewritten by the engine module to meter itself (`luna_fuel`), then compiled by
-    // the browser like the plain guest.
-    const metered = eng.instrument(guestBytes, 5);
-    out.push({ runtime: "web-fuel-inject", bench: "instrument", unit: "ms", ok: true,
-      note: `guest ${guestBytes.length} -> ${metered.length} bytes, best of 5`,
-      samples: [eng.last_instrument_ms()] });
-    const t0 = performance.now();
-    const { instance } = await WebAssembly.instantiate(metered, { env: { host_add: wasm.host_add } });
-    const startup = performance.now() - t0;
-    const g = instance.exports;
-    g.luna_fuel.value = 1000n;
-    let limited = false;
-    try { g.mandel(128, 128, 100); } catch (e) { limited = g.luna_fuel.value < 0n; }
-    out.push({ runtime: "web-wasm-jit-fuel", bench: "fuel_trap", unit: "", ok: limited,
-      note: "mandel with 1000 fuel traps with the counter below zero", samples: [limited ? 1 : 0] });
-    g.luna_fuel.value = 1n << 62n;
-    globalThis.__guest_cb = g.cb;
-    out.push({ runtime: "web-wasm-jit-fuel", bench: "startup", unit: "ms", ok: true,
-      note: "WebAssembly.instantiate of the metered guest bytes", samples: [startup] });
-    push(eng.run_js("web-wasm-jit-fuel", guestOps(g), false, only));
-    if (!only || only.split(",").includes("callback")) {
-      push(eng.run_js("web-wasm-jit-fuel-import", guestOps(g), true, "callback"));
-    }
-    const left = g.luna_fuel.value;
-    out.push({ runtime: "web-wasm-jit-fuel", bench: "fuel_spent", unit: "fuel", ok: true,
-      note: "fuel the whole suite spent", samples: [Number((1n << 62n) - left)] });
     await yieldToBrowser();
   }
 
