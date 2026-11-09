@@ -20,6 +20,7 @@ mod dts;
 mod esm;
 mod eval;
 mod host;
+mod inline;
 mod module;
 mod quickjs;
 mod raw;

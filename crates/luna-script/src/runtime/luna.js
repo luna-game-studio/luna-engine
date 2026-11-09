@@ -96,12 +96,23 @@ const over = (T, b) =>
  *  Returns `[view, bind]`; `bind(buffer, marks)` points it at a column, `bind(null)` makes
  *  every accessor throw. The accessors are closures over the bound arrays: an interpreter
  *  calls them faster than methods reading the arrays from `this`. The typed arrays over the
- *  last buffer are kept, so a backend that hands over the same buffer again (V8 reuses its
- *  buffers for small chunks) binds without making new ones. */
+ *  last buffer are kept, so binding the same buffer again makes no new ones. */
 function makeView(desc, mode, what) {
   const view = {};
   const binders = [];
-  let marks = null;
+  let marks = null, live = null, rebinds = [], fixed = false;
+  // The typed array of element slot `K` the transform's inlined accessors index: null while
+  // the view is not bound, and for writing unless the view is a plain write term (a read
+  // term's setters deny, a marked term's mark). `rebind(array)` gets the column again when
+  // the view is bound to other memory within the call, and null when it is unbound; a column
+  // taken without it cannot follow, so binding the view elsewhere within the call throws. Set
+  // first, so a field of that name wins.
+  view.__luna_column = (K, write, rebind) => {
+    if (live === null || (write && mode !== WRITE)) return null;
+    if (rebind) rebinds.push(K, rebind);
+    else fixed = true;
+    return live[K];
+  };
   const deny = () => {
     throw new Status("DENIED", `${what} is a read term; write it through chunk.write`);
   };
@@ -116,7 +127,8 @@ function makeView(desc, mode, what) {
       set = (i, k, v) => {
         if (v === undefined) { v = k; k = 0; }
         const j = i * s + o + 2 * k;
-        a[j] = v % HI; a[j + 1] = Math.floor(v / HI);
+        // The u32 store keeps the low 32 bits, as `v % HI` would, without a float modulo.
+        a[j] = v; a[j + 1] = Math.floor(v / HI);
         if (marks) marks[i] = 1;
       };
     } else if (f.kind === "bool") {
@@ -145,13 +157,20 @@ function makeView(desc, mode, what) {
   }
   let held = null, arrays = [];
   const bind = (buffer, m) => {
+    if (fixed && buffer && live !== null && buffer !== held) {
+      throw new Error(`a host call moved the columns of \`${what}\` under accessors inlined in a function the transform found could not reach the host`);
+    }
+    if (!buffer) fixed = false;
     if (buffer && buffer !== held) {
       held = buffer;
       arrays = [];
       for (const [K] of binders) arrays[K] ??= over(ARRAY[K], buffer);
     }
     for (const [K, to] of binders) to(buffer ? arrays[K] : null);
+    live = buffer ? arrays : null;
     marks = m || null;
+    for (let j = 0; j < rebinds.length; j += 2) rebinds[j + 1](buffer ? arrays[rebinds[j]] : null);
+    if (!buffer) rebinds = [];
   };
   return [Object.freeze(view), bind];
 }
@@ -169,34 +188,45 @@ function cached(f) {
  *  one-row records. */
 function handle(desc, id) {
   const h = { name: desc.name, id, desc, fields: desc.fields.map((f) => ({ ...f, set: setter(f.name) })) };
-  h.writer = makeView(desc, WRITE, desc.name);
   // The record `get` reads into: the host copies the row in, no buffer is made per call.
   h.scratch = record(desc);
-  // One-row records for sends, spawns and inserts start from the defaults.
-  h.template = new ArrayBuffer(desc.size);
-  if (desc.default) write(h, h.template, desc.default);
+  // The record sends, spawns and inserts write into, from the defaults on.
+  h.encode = encoder(desc, 1);
+  // A chunk's sends to it without payload, batched: `rows` records in `encode.buffer`.
+  h.sends = { rows: 0, encode: null };
   return Object.freeze(h);
 }
 
-function write(h, buffer, values) {
-  const [v, bind] = h.writer;
+/** `encode(values, row)`: row `row` (0 if not given) of `rows` records of layout `desc` set to
+ *  the defaults and the fields `values` has; returns the buffer, `encode.buffer`, which every
+ *  call reuses: the host copies the records before the call that hands them over returns. */
+function encoder(desc, rows) {
+  const n = desc.size;
+  const buffer = new ArrayBuffer(n * rows), template = new ArrayBuffer(n);
+  const [w, bind] = makeView(desc, WRITE, desc.name);
   bind(buffer);
-  try {
-    for (const f of h.fields) {
-      if (!(f.name in values)) continue;
-      const val = values[f.name], set = v[f.set];
-      if (f.count === 1) set(0, val);
-      else for (let k = 0; k < f.count; k++) set(0, k, val[k]);
-    }
-  } finally {
-    bind(null);
-  }
-}
-
-function encode(h, values) {
-  const buffer = h.template.slice(0);
-  if (values) write(h, buffer, values);
-  return buffer;
+  // Generated per layout, as `fresh` is: the defaults copied back word by word (a record has a
+  // few words; a typed array's `set` costs more), then the fields `values` has, in declaration
+  // order.
+  const words = n % 4 === 0 && n <= 256;
+  const reset = words
+    ? Array.from({ length: n / 4 }, (_, j) => `W[b + ${j}] = T[${j}];`).join(" ")
+    : "W.set(T, b);";
+  const field = (f, k) => {
+    const key = JSON.stringify(f.name);
+    const set = f.count === 1 ? `s${k}(i, v[${key}]);`
+      : `{ const a = v[${key}]; ` + Array.from({ length: f.count }, (_, j) => `s${k}(i, ${j}, a[${j}]);`).join(" ") + " }";
+    return `if (${key} in v) ${set}`;
+  };
+  const body = `return (v, r) => { const i = r | 0, b = i * ${words ? n / 4 : n}; ${reset} `
+    + `if (v) { ${desc.fields.map(field).join(" ")} } return B; };`;
+  const Words = words ? Uint32Array : Uint8Array;
+  const names = ["W", "T", "B", ...desc.fields.map((_, k) => "s" + k)];
+  const encode = compile(...names, body)(new Words(buffer), new Words(template), buffer,
+    ...desc.fields.map((f) => w[setter(f.name)]));
+  if (desc.default) new Uint8Array(template).set(new Uint8Array(encode(desc.default), 0, n));
+  encode.buffer = buffer;
+  return encode;
 }
 
 /** One record of layout `desc` in a buffer of its own, for API calls: `put(values)` zeroes it
@@ -310,7 +340,9 @@ export function system(d) {
   };
   const index = systems.length;
   check(raw.register_system(JSON.stringify(json), index));
-  const sys = { name: d.name, run: d.run, views, chunk: null };
+  const sends = new Set((d.sends || []).map((h) => h.id));
+  // `sending`: the channel the last send went to, checked against `sends` already.
+  const sys = { name: d.name, run: d.run, views, sends, sending: null, chunk: null };
   sys.chunk = makeChunk(sys);
   systems.push(sys);
 }
@@ -409,26 +441,35 @@ function invoke(id, args) {
 const commands = Object.freeze({
   /** Spawns an entity with `[[handle, values], ...]`; returns its id. */
   spawn(parts) {
-    const ids = [], bufs = [];
-    for (const [h, values] of parts || []) {
+    flushSends();
+    parts = parts || [];
+    const ids = [];
+    let size = 0;
+    for (const [h] of parts) {
       ids.push(isHandle(h, "spawn").id);
-      bufs.push(new Uint8Array(encode(h, values)));
+      size += h.desc.size;
     }
-    const all = new Uint8Array(bufs.reduce((n, b) => n + b.length, 0));
+    const all = new Uint8Array(size);
     let at = 0;
-    for (const b of bufs) { all.set(b, at); at += b.length; }
+    for (const [h, values] of parts) {
+      all.set(new Uint8Array(h.encode(values)), at);
+      at += h.desc.size;
+    }
     return check(raw.spawn(ids, all.buffer));
   },
-  insert(e, h, values) { check(raw.insert(e, isHandle(h, "insert").id, encode(h, values))); },
-  remove(e, h) { check(raw.remove(e, isHandle(h, "remove").id)); },
-  despawn(e) { check(raw.despawn(e)); },
-  attach(child, parent, before) { check(raw.attach(child, parent, before || 0)); },
-  detach(e) { check(raw.detach(e)); },
-  setBlob(e, b, bytes) { check(raw.set_blob(e, b.id, toBuffer(bytes))); },
+  insert(e, h, values) { flushSends(); check(raw.insert(e, isHandle(h, "insert").id, h.encode(values))); },
+  remove(e, h) { flushSends(); check(raw.remove(e, isHandle(h, "remove").id)); },
+  despawn(e) { flushSends(); check(raw.despawn(e)); },
+  attach(child, parent, before) { flushSends(); check(raw.attach(child, parent, before || 0)); },
+  detach(e) { flushSends(); check(raw.detach(e)); },
+  setBlob(e, b, bytes) { flushSends(); check(raw.set_blob(e, b.id, toBuffer(bytes))); },
 });
 
+// No bytes: one buffer for every call that passes none.
+const EMPTY = new ArrayBuffer(0);
+
 function toBuffer(bytes) {
-  if (bytes === undefined) return new ArrayBuffer(0);
+  if (bytes === undefined) return EMPTY;
   if (bytes instanceof ArrayBuffer) return bytes;
   if (ArrayBuffer.isView(bytes)) return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   throw new Status("INVALID", "bytes must be an ArrayBuffer or a typed array");
@@ -436,7 +477,57 @@ function toBuffer(bytes) {
 
 function send(ch, record, payload) {
   isHandle(ch, "send");
-  check(raw.events_send(ch.id, encode(ch, record), toBuffer(payload)));
+  check(raw.events_send(ch.id, ch.encode(record), payload === undefined ? EMPTY : toBuffer(payload)));
+}
+
+// A chunk's sends without payload are batched per channel and handed to the host in one call
+// per channel: when the call of `run` returns, when a channel's batch is full, and before any
+// other command or a send with payload, so the commands keep their order.
+const BATCH = 256;
+/** The channels with batched sends. */
+const pending = [];
+
+function flushSends() {
+  if (pending.length === 0) return;
+  let failed = 0;
+  for (const ch of pending) {
+    const s = ch.sends, rows = s.rows;
+    s.rows = 0;
+    const r = rows ? raw.send_events(ch.id, s.encode.buffer, rows) : 0;
+    if (r < 0 && failed === 0) failed = r;
+  }
+  pending.length = 0;
+  check(failed);
+}
+
+/** Drops the batched sends of a call that failed. */
+function dropSends() {
+  for (const ch of pending) ch.sends.rows = 0;
+  pending.length = 0;
+}
+
+/** A chunk's `send`: checked against the system's `sends`, then batched. */
+function chunkSend(sys, ch, record, payload) {
+  if (ch !== sys.sending) {
+    isHandle(ch, "send");
+    if (!sys.sends.has(ch.id)) {
+      const why = `system \`${sys.name}\` does not declare sending to \`${ch.name}\` in its sends`;
+      raw.violation(why);
+      throw new Status("DENIED", why);
+    }
+    sys.sending = ch;
+  }
+  if (payload !== undefined) {
+    flushSends();
+    return send(ch, record, payload);
+  }
+  const s = ch.sends;
+  if (s.rows === 0) {
+    s.encode ??= encoder(ch.desc, BATCH);
+    pending.push(ch);
+  }
+  s.encode(record, s.rows);
+  if (++s.rows === BATCH) flushSends();
 }
 
 /** Component `h` of entity `e` as an object of its fields, or undefined if it has none. */
@@ -500,7 +591,7 @@ function makeChunk(sys) {
     get,
     events,
     blob: blobOf,
-    send,
+    send(ch, record, payload) { chunkSend(sys, ch, record, payload); },
     commands,
     _bind(buffer) { ents = buffer ? entities(buffer) : null; },
   };
@@ -539,9 +630,18 @@ raw.run_chunk = function (index, len, entities, columns, marks, dt, step) {
   chunk.len = len; chunk.dt = dt; chunk.step = step;
   bindChunk(sys, entities, columns, marks);
   running = sys;
+  let done = false;
   try {
-    return sys.run(chunk);
+    const r = sys.run(chunk);
+    done = true;
+    // An async `run` sends until its promise settles, within the call.
+    if (r && typeof r.then === "function") {
+      return r.then((v) => { flushSends(); return v; }, (e) => { dropSends(); throw e; });
+    }
+    flushSends();
+    return r;
   } finally {
+    if (!done) dropSends();
     running = null;
     chunk._bind(null);
     for (const t of sys.views.values()) t.bind(null);

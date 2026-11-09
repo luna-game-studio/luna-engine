@@ -309,6 +309,7 @@ impl ScriptSystem {
             data: &mut self.batched,
             rows: 0,
             spans: Vec::new(),
+            columns: Vec::new(),
         };
         let feed: &mut Feed = &mut |run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>| {
             let mut failure = Ok(());
@@ -366,8 +367,10 @@ struct Batch<'b> {
     /// Entities, then each query term's rows; [`ROWS`] rows each.
     data: &'b mut [Vec<u8>],
     rows: usize,
-    /// Per chunk call batched: its first row in the batch, its rows and its columns.
-    spans: Vec<(usize, usize, Vec<Column>)>,
+    /// Per chunk call batched: its first row in the batch and its rows.
+    spans: Vec<(usize, usize)>,
+    /// Per chunk call batched, its columns, one per query term.
+    columns: Vec<Column>,
 }
 
 impl Batch<'_> {
@@ -383,7 +386,8 @@ impl Batch<'_> {
                 std::ptr::copy_nonoverlapping(p, to, c.rows * size);
             }
         }
-        self.spans.push((self.rows, c.rows, c.columns.to_vec()));
+        self.spans.push((self.rows, c.rows));
+        self.columns.extend_from_slice(c.columns);
         self.rows += c.rows;
     }
 
@@ -409,8 +413,9 @@ impl Batch<'_> {
             columns: &columns,
             marks: None,
         });
-        for (at, rows, to) in self.spans.drain(..) {
-            for ((buf, &(size, read_only)), &(p, ..)) in data.iter().zip(terms).zip(&to) {
+        let to = self.columns.chunks(terms.len().max(1));
+        for (&(at, rows), to) in self.spans.iter().zip(to) {
+            for ((buf, &(size, read_only)), &(p, ..)) in data.iter().zip(terms).zip(to) {
                 if !read_only {
                     let from = buf[at * size..].as_ptr();
                     // SAFETY: as in `push`; the chunk's rows are still where they were.
@@ -418,6 +423,8 @@ impl Batch<'_> {
                 }
             }
         }
+        self.spans.clear();
+        self.columns.clear();
         self.rows = 0;
         r
     }

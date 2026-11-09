@@ -3,15 +3,16 @@
 //! and with `--features v8` for the V8 gates.
 //!
 //! The system gate adds three f32 velocity fields times `dt` to three position fields per row:
-//! nine view accessor calls per row. QuickJS-NG interprets each call (about 25 ns), so the pass
-//! takes about 2.5 times a loop over bare typed arrays; V8 inlines them.
+//! nine view accessor calls per row in the source, which the transform turns into indexing of
+//! the columns, so QuickJS-NG interprets no call per row; V8 inlines the calls either way.
 //!
 //! The API call gate times a chunk whose every row calls a Rust module's `chunk` entry through
 //! the wrapper `api.use` made: the input record written, the host call and the output read.
 //!
 //! The V8 comparisons time a frame of a script system against the same system written in Rust
-//! over the same World: one where the rows are spread over 4,096 archetypes (chunks of about 24
-//! rows), and one that reads another entity's component per row with `chunk.get`.
+//! over the same World: one where 10k or 100k rows are spread over 4,096 archetypes (chunks of
+//! 2 to 24 rows), one that reads another entity's component per row with `chunk.get`, and one
+//! where a tenth of a million entities send an event that a second system reads.
 //!
 //! The eval gate times `script.eval` of `return 1` through `App::invoke`: a fresh context with
 //! the runtime, the code transformed, run and its result parsed.
@@ -83,12 +84,26 @@ fn integrate(w: &mut World, q: &mut QueryState) {
     });
 }
 
-/// A static module that registers components from their descriptors and one system declared
-/// as a script declares it, running `run`: the Rust side of a comparison.
+/// The Rust body of a system.
+type Run = fn(&mut World, &mut QueryState);
+
+/// A static module that registers components and channels from their descriptors and systems
+/// declared as a script declares them, each running its function: the Rust side of a
+/// comparison.
 struct Rust {
     components: Vec<String>,
-    system: serde_json::Value,
-    run: fn(&mut World, &mut QueryState),
+    channels: Vec<String>,
+    systems: Vec<(serde_json::Value, Run)>,
+}
+
+impl Rust {
+    fn new(components: &[&str], system: serde_json::Value, run: Run) -> Self {
+        Rust {
+            components: components.iter().map(|c| c.to_string()).collect(),
+            channels: Vec::new(),
+            systems: vec![(system, run)],
+        }
+    }
 }
 
 impl Module for Rust {
@@ -97,23 +112,32 @@ impl Module for Rust {
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let fail = |e: String| ModuleError::Failed(e);
+        let json =
+            |c: &str| serde_json::from_str::<serde_json::Value>(c).map_err(|e| fail(e.to_string()));
         for c in &self.components {
-            let v: serde_json::Value = serde_json::from_str(c).map_err(|e| fail(e.to_string()))?;
-            let d = luna_app::reflect::parse_descriptor(&v).map_err(|e| fail(e.0))?;
+            let d = luna_app::reflect::parse_descriptor(&json(c)?).map_err(|e| fail(e.0))?;
             ctx.world()
                 .register_dynamic(d)
                 .map_err(|e| fail(format!("{e:?}")))?;
         }
-        let desc = luna_app::parse_system(ctx.world(), &self.system).map_err(fail)?;
-        let run = self.run;
-        ctx.system(desc, move |w, q: &mut QueryState| run(w, q))?;
+        for c in &self.channels {
+            let d = luna_app::reflect::parse_channel(&json(c)?).map_err(|e| fail(e.0))?;
+            ctx.world()
+                .register_channel(d)
+                .map_err(|e| fail(format!("{e:?}")))?;
+        }
+        for (system, run) in &self.systems {
+            let desc = luna_app::parse_system(ctx.world(), system).map_err(fail)?;
+            let run = *run;
+            ctx.system(desc, move |w, q: &mut QueryState| run(w, q))?;
+        }
         Ok(())
     }
 }
 
-/// The integrate system's World: 100k rows, spread over `archetypes` archetypes by 1-byte tag
+/// The integrate system's World: `rows` rows, spread over `archetypes` archetypes by 1-byte tag
 /// components.
-fn integrate_world(app: &mut App, archetypes: usize) {
+fn integrate_world(app: &mut App, rows: usize, archetypes: usize) {
     let mut tags = Vec::with_capacity(archetypes);
     for k in 0..archetypes {
         let name = format!("t.gate::T{k}");
@@ -127,54 +151,51 @@ fn integrate_world(app: &mut App, archetypes: usize) {
         .iter()
         .flat_map(|v| v.to_ne_bytes())
         .collect();
-    for i in 0..100_000 {
+    for i in 0..rows {
         let tag = &tags[i % archetypes];
         let parts: [(&str, &[u8]); 3] = [("t.gate::P", &[0; 12]), ("t.gate::V", &vel), (tag, &[0])];
         spawn(app, &parts[..if archetypes > 1 { 3 } else { 2 }]);
     }
 }
 
-/// The integrate system's frame time on `backend` over `archetypes` archetypes.
-fn integrate_on(backend: Backend, archetypes: usize) -> f64 {
+/// The integrate system's frame time on `backend` over `rows` rows in `archetypes` archetypes.
+fn integrate_on(backend: Backend, rows: usize, archetypes: usize) -> f64 {
     let mut app = app();
     with_backend(backend, || {
         script(&mut app, "t.gate", "", INTEGRATE).unwrap()
     });
-    integrate_world(&mut app, archetypes);
+    integrate_world(&mut app, rows, archetypes);
     let ms = frame_ms(&mut app, 20);
     assert_eq!(state(&app, "t.gate"), Some(ModuleState::Enabled));
     ms
 }
 
 /// The same frame with the system in Rust.
-fn integrate_in_rust(archetypes: usize) -> f64 {
+fn integrate_in_rust(rows: usize, archetypes: usize) -> f64 {
     let mut app = App::new();
-    app.add_module(Rust {
-        components: vec![P.into(), V.into()],
-        system: json!({ "name": "t.rust.integrate", "terms": [
-            { "access": "read", "component": "t.gate::V" },
-            { "access": "write", "component": "t.gate::P" }] }),
-        run: integrate,
-    })
-    .unwrap();
-    integrate_world(&mut app, archetypes);
+    let system = json!({ "name": "t.rust.integrate", "terms": [
+        { "access": "read", "component": "t.gate::V" },
+        { "access": "write", "component": "t.gate::P" }] });
+    app.add_module(Rust::new(&[P, V], system, integrate))
+        .unwrap();
+    integrate_world(&mut app, rows, archetypes);
     frame_ms(&mut app, 20)
 }
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_100k_row_two_column_system_takes_at_most_50_ms_per_frame_on_quickjs() {
-    let median = integrate_on(Backend::QuickJs, 1);
+fn a_100k_row_two_column_system_takes_at_most_20_ms_per_frame_on_quickjs() {
+    let median = integrate_on(Backend::QuickJs, 100_000, 1);
     println!("100k rows, two columns, 4096-row chunks on QuickJS-NG: {median:.2} ms per frame");
-    assert!(median <= 50.0, "{median:.2} ms per frame");
+    assert!(median <= 20.0, "{median:.2} ms per frame");
 }
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
 #[cfg(feature = "v8")]
 fn a_100k_row_two_column_system_takes_at_most_0_5_ms_per_frame_on_v8() {
-    let median = integrate_on(Backend::V8, 1);
-    let rust = integrate_in_rust(1);
+    let median = integrate_on(Backend::V8, 100_000, 1);
+    let rust = integrate_in_rust(100_000, 1);
     println!(
         "100k rows, two columns, 4096-row chunks on V8: {median:.3} ms per frame \
          (Rust {rust:.3} ms, {:.2}x)",
@@ -186,15 +207,17 @@ fn a_100k_row_two_column_system_takes_at_most_0_5_ms_per_frame_on_v8() {
 #[test]
 #[ignore = "timing gate: release build, pinned"]
 #[cfg(feature = "v8")]
-fn tiny_chunks_on_v8_stay_within_4x_rust() {
-    let median = integrate_on(Backend::V8, 4096);
-    let rust = integrate_in_rust(4096);
-    let ratio = median / rust;
-    println!(
-        "100k rows over 4096 archetypes on V8: {median:.3} ms per frame \
-         (Rust {rust:.3} ms, {ratio:.2}x)"
-    );
-    assert!(ratio <= 4.0, "{ratio:.2}x Rust");
+fn tiny_chunks_on_v8_stay_within_3x_rust() {
+    for rows in [10_000, 100_000] {
+        let median = integrate_on(Backend::V8, rows, 4096);
+        let rust = integrate_in_rust(rows, 4096);
+        let ratio = median / rust;
+        println!(
+            "{rows} rows over 4096 archetypes on V8: {median:.3} ms per frame \
+             (Rust {rust:.3} ms, {ratio:.2}x)"
+        );
+        assert!(ratio <= 3.0, "{rows} rows: {ratio:.2}x Rust");
+    }
 }
 
 const GET: &str = r#"
@@ -263,13 +286,10 @@ fn a_chunk_get_on_v8_takes_at_most_40_ns() {
     let r = r#"{"name": "t.get::R", "size": 16, "align": 8, "fields": [
       {"name": "target", "offset": 0, "kind": "entity", "count": 1},
       {"name": "sum", "offset": 8, "kind": "f32", "count": 1}]}"#;
-    rust.add_module(Rust {
-        components: vec![t.into(), r.into()],
-        system: json!({ "name": "t.rust.sum", "reads": ["t.get::T"],
-            "terms": [{ "access": "write", "component": "t.get::R" }] }),
-        run: sum_targets,
-    })
-    .unwrap();
+    let system = json!({ "name": "t.rust.sum", "reads": ["t.get::T"],
+        "terms": [{ "access": "write", "component": "t.get::R" }] });
+    rust.add_module(Rust::new(&[t, r], system, sum_targets))
+        .unwrap();
     get_world(&mut rust);
     let rust = frame_ms(&mut rust, 20);
     let ratio = median / rust;
@@ -278,6 +298,139 @@ fn a_chunk_get_on_v8_takes_at_most_40_ns() {
         "100k chunk.get calls on V8: {median:.3} ms per frame, {ns:.1} ns each (Rust reading the World directly {rust:.3} ms, {ratio:.2}x)"
     );
     assert!(ns <= 40.0, "{ns:.1} ns per chunk.get");
+}
+
+const H: &str = r#"{"name": "t.ev::H", "size": 4, "align": 4,
+  "fields": [{"name": "hp", "offset": 0, "kind": "f32", "count": 1}]}"#;
+const S: &str = r#"{"name": "t.ev::S", "size": 16, "align": 8, "fields": [
+  {"name": "total", "offset": 0, "kind": "f64", "count": 1},
+  {"name": "since", "offset": 8, "kind": "f64", "count": 1}]}"#;
+const HIT: &str = r#"{"capacity": 262144, "payload_bytes": 0, "record": {
+  "name": "t.ev::Hit", "size": 16, "align": 8, "fields": [
+  {"name": "target", "offset": 0, "kind": "entity", "count": 1},
+  {"name": "amount", "offset": 8, "kind": "f32", "count": 1}]}}"#;
+
+const EVENTS: &str = r#"
+import { channel, component, entity, f32, f64, system } from "luna";
+const H = component("t.ev::H", { hp: f32 });
+const S = component("t.ev::S", { total: f64, since: f64 });
+const Hit = channel("t.ev::Hit", { target: entity, amount: f32 }, { capacity: 262144 });
+export function load() {
+  system({ name: "t.ev.send", query: { read: [H] }, sends: [Hit], run(chunk) {
+    const h = chunk.read(H);
+    for (let i = 0; i < chunk.len; i++) {
+      const hp = h.hp(i);
+      if (hp !== 0) chunk.send(Hit, { target: chunk.entity(i), amount: hp });
+    }
+  }});
+  system({ name: "t.ev.read", after: ["t.ev.send"], query: { write: [S] }, readsEvents: [Hit],
+    run(chunk) {
+      const s = chunk.write(S), ev = chunk.events(Hit, s.since(0));
+      let sum = 0;
+      for (let i = 0; i < ev.len; i++) sum += ev.amount(i);
+      s.setTotal(0, s.total(0) + sum);
+      s.setSince(0, ev.next);
+    }});
+}
+"#;
+
+/// The script's sender in Rust: a `Hit` with the row's `hp` for every entity whose `hp` is not
+/// 0.
+fn send_hits(w: &mut World, q: &mut QueryState) {
+    let hit = w.channel_id("t.ev::Hit").unwrap();
+    let mut cmds = w.commands();
+    q.for_each_chunk_raw(w, |c| {
+        // SAFETY: the query's one column, `len` rows of `H` (one f32).
+        let h = unsafe { std::slice::from_raw_parts(c.columns[0] as *const f32, c.len) };
+        for (e, hp) in c.entities[..c.len].iter().zip(h) {
+            if *hp != 0.0 {
+                let mut record = [0; 16];
+                record[..8].copy_from_slice(&e.to_bits().to_ne_bytes());
+                record[8..12].copy_from_slice(&hp.to_ne_bytes());
+                cmds.send_event(hit, &record, &[]);
+            }
+        }
+    });
+    cmds.apply(w);
+}
+
+/// The script's reader in Rust: adds every new `Hit`'s amount to `S.total`, its cursor in
+/// `S.since`.
+fn read_hits(w: &mut World, q: &mut QueryState) {
+    let hit = w.channel_id("t.ev::Hit").unwrap();
+    let reader: *const World = w;
+    q.for_each_chunk_raw(w, |c| {
+        // SAFETY: the query's one column, `len` rows of `S` (two f64s).
+        let s = unsafe { std::slice::from_raw_parts_mut(c.columns[0] as *mut [f64; 2], c.len) };
+        // SAFETY: the system declares reading `Hit`'s events, which no query term touches.
+        let world = unsafe { &*reader };
+        for s in s {
+            let mut cursor = luna_ecs::EventCursor {
+                channel: hit,
+                next: s[1] as u64,
+            };
+            let sum: f64 = world.read_events(&mut cursor).unwrap().fold(0.0, |sum, e| {
+                sum + f64::from(f32::from_ne_bytes(e.record[8..12].try_into().unwrap()))
+            });
+            s[0] += sum;
+            s[1] = cursor.next as f64;
+        }
+    });
+}
+
+/// A million entities with `H`, every tenth with hp 1 and the others 0, and one with `S`;
+/// returns the one with `S`.
+fn events_world(app: &mut App) -> luna_ecs::Entity {
+    for i in 0..1_000_000 {
+        let hp = if i % 10 == 0 { 1f32 } else { 0.0 };
+        spawn(app, &[("t.ev::H", &hp.to_ne_bytes())]);
+    }
+    spawn(app, &[("t.ev::S", &[0; 16])])
+}
+
+/// `S.total` of `e`.
+fn total(app: &App, e: luna_ecs::Entity) -> f64 {
+    let b = read(app, e, "t.ev::S").unwrap();
+    f64::from_ne_bytes(b[..8].try_into().unwrap())
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+#[cfg(feature = "v8")]
+fn events_from_a_tenth_of_a_million_entities_on_v8_stay_within_3x_rust() {
+    // 3 warm-up frames and 20 timed ones, each sending 100k hits of 1.
+    const SENT: f64 = 23.0 * 100_000.0;
+    let mut app = app();
+    with_backend(Backend::V8, || {
+        script(&mut app, "t.ev", "", EVENTS).unwrap()
+    });
+    let s = events_world(&mut app);
+    let median = frame_ms(&mut app, 20);
+    assert_eq!(state(&app, "t.ev"), Some(ModuleState::Enabled));
+    assert_eq!(total(&app, s), SENT);
+    let mut rust = App::new();
+    let mut module = Rust::new(
+        &[H, S],
+        json!({ "name": "t.rust.send", "sends": ["t.ev::Hit"],
+            "terms": [{ "access": "read", "component": "t.ev::H" }] }),
+        send_hits,
+    );
+    module.channels.push(HIT.into());
+    module.systems.push((
+        json!({ "name": "t.rust.read", "after": ["t.rust.send"], "reads_events": ["t.ev::Hit"],
+            "terms": [{ "access": "write", "component": "t.ev::S" }] }),
+        read_hits,
+    ));
+    rust.add_module(module).unwrap();
+    let rs = events_world(&mut rust);
+    let rust_ms = frame_ms(&mut rust, 20);
+    assert_eq!(total(&rust, rs), SENT);
+    let ratio = median / rust_ms;
+    println!(
+        "100k events from 1M entities on V8: {median:.3} ms per frame \
+         (Rust {rust_ms:.3} ms, {ratio:.2}x)"
+    );
+    assert!(ratio <= 3.0, "{ratio:.2}x Rust");
 }
 
 luna_ecs::component! {

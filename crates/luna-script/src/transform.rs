@@ -14,11 +14,12 @@ use oxc_transformer::{TransformOptions, Transformer};
 
 /// A file of a script module as the JS engine runs it.
 pub struct Transformed {
-    /// The JavaScript: ES2022 for a `.ts` file, the text itself for a `.js` file.
+    /// The JavaScript: ES2022 for a `.ts` file, the text itself for a `.js` file whose view
+    /// accessors were not inlined.
     pub code: String,
     /// The specifiers it imports at run time, in source order; `import type` is left out.
     pub imports: Vec<String>,
-    /// Positions in `code` back to the TypeScript; `None` for JavaScript, which runs as written.
+    /// Positions in `code` back to the source; `None` for JavaScript that runs as written.
     pub(crate) map: Option<SourceMap<'static>>,
 }
 
@@ -48,8 +49,9 @@ fn first_error<'a>(
 }
 
 /// Transforms the file at `path` (relative to its module's directory): a `.ts` file to
-/// ES2022 JavaScript with a source map, a `.js` file parsed for its imports only. A syntax
-/// error is `Err` with its position in the file.
+/// ES2022 JavaScript with a source map, a `.js` file as written; in both, view accessor calls
+/// whose layout the file declares become typed-array indexing (a `.js` file then gets a source
+/// map too). A syntax error is `Err` with its position in the file.
 pub fn transform(path: &str, text: &str) -> Result<Transformed, String> {
     let ts = path.ends_with(".ts");
     let source_type = if ts {
@@ -70,24 +72,33 @@ pub fn transform(path: &str, text: &str) -> Result<Transformed, String> {
         .collect();
     imports.sort();
     let imports = imports.into_iter().map(|(_, n)| n).collect();
-    if !ts {
-        return Ok(Transformed {
-            code: text.to_string(),
-            imports,
-            map: None,
-        });
-    }
+    let as_written = |imports| Transformed {
+        code: text.to_string(),
+        imports,
+        map: None,
+    };
     let mut program = parsed.program;
     let semantic = SemanticBuilder::new()
-        .with_check_syntax_error(true)
-        .with_enum_eval(true)
+        .with_check_syntax_error(ts)
+        .with_enum_eval(ts)
         .build(&program);
-    first_error(path, text, semantic.diagnostics.errors())?;
-    let scoping = semantic.semantic.into_scoping();
-    let options = TransformOptions::from_target("es2022").expect("es2022 is a target");
-    let done = Transformer::new(&allocator, Path::new(path), &options)
-        .build_with_scoping(scoping, &mut program);
-    first_error(path, text, done.diagnostics.errors())?;
+    let scoping = if ts {
+        first_error(path, text, semantic.diagnostics.errors())?;
+        let options = TransformOptions::from_target("es2022").expect("es2022 is a target");
+        let done = Transformer::new(&allocator, Path::new(path), &options)
+            .build_with_scoping(semantic.semantic.into_scoping(), &mut program);
+        first_error(path, text, done.diagnostics.errors())?;
+        done.scoping
+    } else if semantic.diagnostics.is_empty() {
+        semantic.semantic.into_scoping()
+    } else {
+        // The engine reports the error where the file has it.
+        return Ok(as_written(imports));
+    };
+    // JavaScript runs as written unless accessor calls were inlined.
+    if !crate::inline::views(&allocator, &mut program, &scoping, text) && !ts {
+        return Ok(as_written(imports));
+    }
     let out = Codegen::new()
         .with_options(CodegenOptions {
             source_map_path: Some(PathBuf::from(path)),
