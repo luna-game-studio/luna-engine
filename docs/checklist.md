@@ -181,6 +181,7 @@
 - [x] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
 - [x] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
 - [x] U18 ScrollContainer — #87
+- [x] U18 后续：`UiMouse.force_pass_scroll` 默认开启，平移与缩放手势穿过 STOP 节点（同 Godot） — #171
 - [x] U19 SplitContainer — #88
 - [x] U20 FoldableContainer 与 FoldableGroup — #89
 - [ ] U21 LineEdit 与 SpinBox — #90
