@@ -8,6 +8,7 @@ pub(crate) mod label;
 pub mod line_edit;
 pub mod panner;
 pub mod range;
+pub mod scroll;
 pub mod spin_box;
 pub mod split;
 mod texture_button;

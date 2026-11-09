@@ -104,6 +104,8 @@ fn the_core_capabilities_are_in_the_catalog() {
     assert_eq!(
         ids,
         [
+            "docs.get",
+            "docs.search",
             "ecs.attach",
             "ecs.child.list",
             "ecs.components",

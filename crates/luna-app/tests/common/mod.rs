@@ -52,8 +52,8 @@ pub fn build(target: Target, features: &str) -> PathBuf {
     }
 }
 
-/// Copies a build of the module to `<dir>/counter.<ext>`, the file the App loads, and its
-/// manifest to `<dir>/counter.toml`.
+/// Copies a build of the module to `<dir>/counter.<ext>`, the file the App loads, its manifest
+/// to `<dir>/counter.toml` and its docs to `<dir>/docs`.
 pub fn install(test: &str, target: Target, features: &str) -> PathBuf {
     let dir = workspace().join("target/hot-modules/tests").join(test);
     std::fs::create_dir_all(&dir).unwrap();
@@ -64,6 +64,12 @@ pub fn install(test: &str, target: Target, features: &str) -> PathBuf {
     let dst = dir.join(format!("counter.{ext}"));
     std::fs::copy(build(target, features), &dst).unwrap();
     manifest(&dst, "");
+    let docs = workspace().join("crates/luna-example-hot-counter/docs");
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    for f in std::fs::read_dir(docs).unwrap() {
+        let f = f.unwrap().path();
+        std::fs::copy(&f, dir.join("docs").join(f.file_name().unwrap())).unwrap();
+    }
     dst
 }
 

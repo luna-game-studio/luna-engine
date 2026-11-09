@@ -24,6 +24,7 @@ pub enum Thread {
 
 #[derive(Clone, Debug)]
 struct Entry {
+    name: String,
     thread: Thread,
     input: usize,
     output: usize,
@@ -58,6 +59,7 @@ impl ApiDesc {
                 t => return Err(format!("API `{name}`: unknown thread class {t:?}")),
             };
             entries.push(Entry {
+                name: f["name"].as_str().unwrap_or_default().to_string(),
                 thread,
                 input: size(f, "input")?,
                 output: size(f, "output")?,
@@ -252,6 +254,20 @@ impl ApiBroker {
 
     pub(crate) fn remove_module(&mut self, module: &str) {
         self.providers.retain(|p| p.0.module != module);
+    }
+
+    /// `<table>.<entry>` for every entry of the tables `module` provides.
+    pub(crate) fn entry_ids(&self, module: &str) -> Vec<String> {
+        let tables = self.providers.iter().map(|p| &p.0);
+        let tables = tables.filter(|p| p.module == module);
+        let ids = tables.flat_map(|p| {
+            let table = &p.desc.name;
+            p.desc
+                .entries
+                .iter()
+                .map(move |e| format!("{table}.{}", e.name))
+        });
+        ids.collect()
     }
 }
 

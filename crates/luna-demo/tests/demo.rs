@@ -324,3 +324,40 @@ fn the_advanced_scene_draws_chain_character_soft_bodies_car_ragdoll_and_hair() {
         .unwrap();
     assert_eq!(hair["strands"], 128);
 }
+
+#[test]
+fn the_demo_scene_module_documents_everything_it_registers() {
+    luna::luna_app::testing::check_docs(demo, "demo.scene").unwrap();
+}
+
+/// The ids `docs.search` ranks for `query`, best first.
+fn search(app: &mut App, query: &str, kind: Option<&str>) -> Vec<String> {
+    let mut args = json!({ "query": query, "limit": 5 });
+    if let Some(k) = kind {
+        args["kind"] = json!(k);
+    }
+    let found = app.invoke("docs.search", args).unwrap();
+    let hits = found["hits"].as_array().unwrap();
+    hits.iter()
+        .map(|h| h["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn the_golden_doc_queries_find_their_entries_in_the_engine_s_store() {
+    let mut app = demo();
+    assert_eq!(search(&mut app, "spawn entity", None)[0], "ecs.spawn");
+    assert_eq!(
+        search(&mut app, "debug view", Some("capability"))[0],
+        "render.set_debug_view"
+    );
+    let hot = search(&mut app, "hot reload module", None);
+    assert!(hot.contains(&"op.module.hot_reload".into()), "{hot:?}");
+    let deferred = search(&mut app, "延迟渲染", None);
+    assert_eq!(deferred[0], "op.render.deferred", "{deferred:?}");
+    let drop = search(&mut app, "drop a rigid body", Some("capability"));
+    assert!(
+        drop[..3].contains(&"physics.create_body".into()),
+        "{drop:?}"
+    );
+}

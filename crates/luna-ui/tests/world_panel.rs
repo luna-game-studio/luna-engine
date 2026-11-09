@@ -39,6 +39,7 @@ fn scene() -> Scene {
             fov_y: FOV,
             near: 0.1,
             active: 1,
+            target: None,
         },
     ));
     let (root, _) = spawn_offscreen_root(world, [200, 100], 1.0);

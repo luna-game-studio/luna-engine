@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use luna_app::App;
@@ -9,8 +10,15 @@ use luna_platform::{InputEvent, Instant, KeyCode, KeyInput, Time, parse_key};
 use luna_platform_module::{PlatformFrame, PlatformModule};
 use serde_json::json;
 
-/// Builds the example jump module natively and copies it to `jump.<ext>`, the file the App loads.
+/// Builds the example jump module natively and copies it to `jump.<ext>`, the file the App loads,
+/// with its manifest and docs. Runs once per test binary: tests run in parallel, and copying over
+/// the file while another test opens it makes that open fail.
 fn install() -> PathBuf {
+    static INSTALLED: OnceLock<PathBuf> = OnceLock::new();
+    INSTALLED.get_or_init(build_and_install).clone()
+}
+
+fn build_and_install() -> PathBuf {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let target_dir = workspace.join("target/hot-modules/jump");
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -29,6 +37,14 @@ fn install() -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let dst = dir.join(format!("jump.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &dst).unwrap();
+    let manifest = workspace.join("crates/luna-example-hot-jump/jump.toml");
+    std::fs::copy(manifest, dst.with_extension("toml")).unwrap();
+    let docs = dir.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    for f in std::fs::read_dir(workspace.join("crates/luna-example-hot-jump/docs")).unwrap() {
+        let f = f.unwrap().path();
+        std::fs::copy(&f, docs.join(f.file_name().unwrap())).unwrap();
+    }
     dst
 }
 
@@ -64,4 +80,16 @@ fn a_hot_module_counts_jump_presses_once_each_across_fixed_steps() {
     assert_eq!(count(&mut app)["presses"], 1, "no fixed step ran");
     frame(&mut app, vec![], 17);
     assert_eq!(count(&mut app), json!({ "presses": 2, "steps": 3 }));
+}
+
+#[test]
+fn the_jump_module_documents_everything_it_registers() {
+    let path = install();
+    let make_app = || {
+        let mut app = App::new();
+        app.add_module(PlatformModule).unwrap();
+        app.load_hot_module(&path).unwrap();
+        app
+    };
+    luna_app::testing::check_docs(make_app, "jump").unwrap();
 }

@@ -260,7 +260,7 @@ fn stop_scrolling(world: &mut World, e: Entity) {
 }
 
 /// Godot's `scroll_to`: sets the value and emits `scrolling` when it moved.
-fn scroll_to(world: &mut World, e: Entity, v: f64, cause: u32) {
+pub(crate) fn scroll_to(world: &mut World, e: Entity, v: f64, cause: u32) {
     let Ok(before) = model(world, e).map(|r| r.value) else {
         return;
     };
@@ -272,7 +272,8 @@ fn scroll_to(world: &mut World, e: Entity, v: f64, cause: u32) {
     }
 }
 
-fn scroll(world: &mut World, e: Entity, amount: f64, cause: u32) {
+/// Godot's `scroll`: `scroll_to` the value plus `amount`.
+pub(crate) fn scroll(world: &mut World, e: Entity, amount: f64, cause: u32) {
     if let Ok(r) = model(world, e) {
         scroll_to(world, e, r.value + amount, cause);
     }

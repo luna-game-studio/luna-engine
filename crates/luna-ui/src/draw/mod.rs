@@ -425,6 +425,7 @@ impl Draw {
                     || widgets::foldable::draws(world, *e)
                     || widgets::line_edit::draws(world, *e)
                     || widgets::spin_box::draws(world, *e)
+                    || widgets::scroll::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
@@ -462,6 +463,7 @@ impl Draw {
                     || widgets::foldable::draws(world, e)
                     || widgets::line_edit::draws(world, e)
                     || widgets::spin_box::draws(world, e)
+                    || widgets::scroll::draws(world, e)
             }));
             textures.clear();
         }
@@ -557,6 +559,7 @@ impl Draw {
             widgets::button::drawing(world, e),
             widgets::line_edit::drawing(world, e),
             widgets::spin_box::drawing(world, e),
+            widgets::scroll::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;

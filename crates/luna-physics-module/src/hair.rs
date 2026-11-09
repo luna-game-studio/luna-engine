@@ -751,9 +751,17 @@ pub struct PhysicsHairModule;
 impl Module for PhysicsHairModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(PHYSICS_HAIR, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-physics-module/docs")
             .requires(PHYSICS, "*")
             .requires(RENDERER, "*")
             .provides_label(STEP)
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![(
+            "crates/luna-physics-module/docs/hair.toml",
+            include_str!("../docs/hair.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

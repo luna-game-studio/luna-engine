@@ -204,3 +204,8 @@ fn source_bytes_can_be_given_instead_of_read() {
         .unwrap();
     assert_eq!(text(&app, entity(&out["asset"])), b"HI");
 }
+
+#[test]
+fn the_assets_module_documents_everything_it_registers() {
+    luna_app::testing::check_docs(|| app("contract").0, ASSETS).unwrap();
+}

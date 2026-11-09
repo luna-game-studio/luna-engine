@@ -5,7 +5,8 @@ Builds the wasm demo (`build_web.sh`) and `luna-mcp`, serves `crates/luna-demo/w
 localhost port, starts the bridge, opens the page in headless Chrome through `agent-browser`
 (hardware Vulkan, not SwiftShader), then speaks MCP over the bridge's stdio: waits for frames on
 the WebGPU backend, drops a box with `physics.create_body` and follows it down with
-`physics.raycast`, reads `physics.stats` and `render.stats`, renames the page with
+`physics.raycast`, reads `physics.stats` and `render.stats`, searches the page's own docs
+(`luna_search` through `docs.search`, `docs.get`), renames the page with
 `platform.set_title`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
 pasted picture, a copy event, `window.open`, a shape's picture as cursor), saves a browser screenshot (into `target/browser-smoke/`) and a second one
@@ -375,6 +376,19 @@ def main():
         report["physics"] = physics
         if err or physics.get("bodies", 0) != 57 or physics.get("steps", 0) == 0:
             raise RuntimeError(f"physics.stats: {physics}")
+
+        # The page's engine answers doc questions itself: luna_search runs its docs.search.
+        found = bridge.request(
+            "tools/call",
+            {"name": "luna_search", "arguments": {"query": "drop a rigid body", "kind": "capability"}},
+        )
+        hits = [h["id"] for h in found["structuredContent"]["hits"]]
+        report["docs_search"] = hits[:3]
+        if "physics.create_body" not in hits[:3]:
+            raise RuntimeError(f"docs.search in the page did not find physics.create_body: {hits}")
+        err, doc = bridge.invoke("docs.get", {"id": "op.render.deferred"})
+        if err or doc.get("module") != "luna.renderer":
+            raise RuntimeError(f"docs.get in the page: {doc}")
 
         err, stats = bridge.invoke("render.stats")
         report["render"] = {k: stats.get(k) for k in ("backend", "adapter", "bindless", "frames", "frame_ms", "width", "height", "instances", "error")}
