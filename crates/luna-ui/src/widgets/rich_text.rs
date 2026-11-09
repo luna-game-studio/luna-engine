@@ -186,8 +186,9 @@ struct Node {
     shaped: bool,
     /// Every paragraph is laid out.
     done: bool,
-    /// The frame a background layout last spent its budget in, and when it started (seconds).
-    budget_frame: u64,
+    /// Characters a background layout may still shape this frame, and when it started
+    /// (seconds).
+    budget: u32,
     loading_since: f64,
     /// The last paint's glyphs and front, until the paint takes them.
     painted: Option<draw::Painted>,
@@ -206,7 +207,7 @@ impl Node {
             defaults: Defaults::default(),
             shaped: false,
             done: true,
-            budget_frame: u64::MAX,
+            budget: 0,
             loading_since: 0.0,
             painted: None,
             click: input_::Click::default(),
@@ -240,13 +241,6 @@ fn now(world: &World) -> f64 {
         .find_singleton(luna_ecs::CORE)
         .and_then(|c| world.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.elapsed)
-}
-
-fn frame(world: &World) -> u64 {
-    world
-        .find_singleton(luna_ecs::CORE)
-        .and_then(|c| world.get::<luna_ecs::Time>(c))
-        .map_or(0, |t| t.frame)
 }
 
 /// How much of node `n`'s document is laid out, 0 to 1.
@@ -532,21 +526,17 @@ fn layout_env(world: &World, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDo
     }
 }
 
-/// Lays node `e`'s document out at `width`; in the background only the first call of a frame
-/// shapes new paragraphs, up to the budget.
+/// Lays node `e`'s document out at `width`; in the background new paragraphs are shaped only
+/// while the frame's budget lasts.
 fn lay_out(world: &World, e: Entity, r: &UiRichText, node: &mut Node, width: f32) {
     let Some(t) = world.resource::<UiText>() else {
         return;
     };
     let env = layout_env(world, t, e, r, &node.doc);
     let db = t.db();
-    let budget = match frame(world) {
-        _ if !r.threaded => u32::MAX,
-        f if f != node.budget_frame => {
-            node.budget_frame = f;
-            BACKGROUND_BUDGET
-        }
-        _ => 0,
+    let budget = match r.threaded {
+        true => std::mem::take(&mut node.budget),
+        false => u32::MAX,
     };
     let was_done = node.done;
     let (shaped, done) = node
@@ -643,6 +633,7 @@ pub(crate) fn sync(world: &mut World) {
             // follow the text blob's change log when texts get long.
             let reparsed = sync_node(world, e, &r, &mut nodes, &effects);
             let node = nodes.get_mut(&e).unwrap();
+            node.budget = BACKGROUND_BUDGET;
             let b = world.get::<UiRange>(bar).copied().unwrap_or_default();
             let mut st = state(world, e);
             // Godot's `_scroll_changed`: the reader follows while at the end.
