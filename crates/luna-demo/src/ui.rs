@@ -1,6 +1,5 @@
 //! `demo.ui`: a panel at the right of the screen showing the UI widgets in tabs (controls, static
-//! widgets, layout, lists, text, graph, views, colour), with a slot left for the code editor, and
-//! two hidden dialogs. It is World data an agent drives like any UI: the `demo.ui` singleton's
+//! widgets, layout, lists, text, graph, views, colour) and two hidden dialogs. It is World data an agent drives like any UI: the `demo.ui` singleton's
 //! `DemoUi` names the widgets and the sections that group them, `ui.input.click`, `ui.set` and
 //! `platform.input.simulate` drive them, `ui.event.read` reports what they did.
 
@@ -11,6 +10,7 @@ use luna::luna_scene::Transform;
 use luna::luna_ui::text::{self, UiLabel, UiLabelSettings};
 use luna::luna_ui::widgets::button::{UiButtonGroup, UiPressable, UiTextureButton, set_pressed};
 use luna::luna_ui::widgets::color_picker::{UiColorPicker, UiColorPickerButton};
+use luna::luna_ui::widgets::highlighter::{HIGHLIGHT_RULES_BLOB, UiCodeHighlighter};
 use luna::luna_ui::widgets::menu::{
     CHECKABLE_CHECK_BOX, CHECKABLE_RADIO, UiMenuItem, add_check_item, add_item, add_separator,
     add_submenu_item,
@@ -70,7 +70,7 @@ component! {
         pub rich_text: Option<Entity>,
         pub rich_table: Option<Entity>,
         pub text_edit: Option<Entity>,
-        pub code_slot: Option<Entity>,
+        pub code_edit: Option<Entity>,
         pub graph: Option<Entity>,
         pub color_picker: Option<Entity>,
         pub sub_viewport: Option<Entity>,
@@ -543,12 +543,31 @@ fn texts(world: &mut World, ui: &mut DemoUi, page: Entity) -> Result<(), String>
         .unwrap()
         .caret_force_displayed = true;
     ui.text_edit = Some(text_edit_e);
-    // The code editor is not built yet; this slot shows where it goes.
-    let code_slot = add(world, "panel_container", s)?;
-    min_size(world, code_slot, [0.0, 60.0]);
-    let note = add_text(world, "label", code_slot, "Code editor: coming")?;
-    world.get_mut::<UiLabel>(note).unwrap().h_align = text::ALIGN_H_CENTER;
-    ui.code_slot = Some(code_slot);
+
+    let s = section(world, page, "Code edit")?;
+    let code = add(world, "code_edit", s)?;
+    min_size(world, code, [0.0, 130.0]);
+    world.insert(
+        code,
+        (UiCodeHighlighter {
+            number_color: [0.63, 1.0, 0.88, 1.0],
+            symbol_color: [0.67, 0.79, 1.0, 1.0],
+            function_color: [0.34, 0.7, 1.0, 1.0],
+            member_variable_color: [0.74, 0.88, 1.0, 1.0],
+            uint_suffix: false,
+        },),
+    );
+    let rules = world.register_blob(HIGHLIGHT_RULES_BLOB);
+    let keywords = "keyword 1 0.44 0.52 1 fn let mut for in if else return\n\
+                    region 0.8 0.81 0.82 0.5 //";
+    world.set_blob(code, rules, keywords.as_bytes().to_vec());
+    text_edit(world, code, |t| {
+        t.set_text(
+            "// Spin every body a little.\nfn spin(bodies: &mut [Body]) {\n    \
+             for b in bodies {\n        b.turn(0.25);\n    }\n}",
+        )
+    });
+    ui.code_edit = Some(code);
     Ok(())
 }
 
