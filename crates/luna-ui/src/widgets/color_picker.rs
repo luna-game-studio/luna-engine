@@ -2405,12 +2405,22 @@ fn draw_picker(world: &mut World, p: Entity) {
                         let t = a * std::f32::consts::TAU;
                         [c[0] + t.cos() * d * c[0], c[1] + t.sin() * d * c[0]]
                     };
-                    main.polygon(
-                        &[pt(a0, d0), pt(a0, d1), pt(a1, d1), pt(a1, d0)],
-                        &[at(a0, d0), at(a0, d1), at(a1, d1), at(a1, d0)],
-                        &[],
-                        None,
-                    );
+                    // The innermost ring is a fan: a polygon with a repeated point draws nothing.
+                    if j == 0 {
+                        main.polygon(
+                            &[pt(a0, 0.0), pt(a0, d1), pt(a1, d1)],
+                            &[at(a0, 0.0), at(a0, d1), at(a1, d1)],
+                            &[],
+                            None,
+                        );
+                    } else {
+                        main.polygon(
+                            &[pt(a0, d0), pt(a0, d1), pt(a1, d1), pt(a1, d0)],
+                            &[at(a0, d0), at(a0, d1), at(a1, d1), at(a1, d0)],
+                            &[],
+                            None,
+                        );
+                    }
                 }
             }
             focus(world, p, x.main, &mut main, [0.0, 0.0, ms[0], ms[1]], true);
