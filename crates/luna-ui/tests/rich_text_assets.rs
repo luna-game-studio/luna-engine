@@ -112,7 +112,10 @@ fn an_image_path_draws_the_imported_texture_at_its_size() {
 fn image_options_size_colour_and_cut_the_imported_texture() {
     let (mut ui, root) = app("options");
     import(&mut ui, &root, "dot.png", &png(4, 2, [255, 255, 255]));
-    rich(&mut ui, "[img width=8 color=#00ff00 region=0,0,2,2]dot.png[/img]");
+    rich(
+        &mut ui,
+        "[img width=8 color=#00ff00 region=0,0,2,2]dot.png[/img]",
+    );
     let drawn = images(&mut ui);
     assert_eq!(drawn.len(), 1);
     assert_eq!(size(&drawn[0]), [8.0, 8.0]);
@@ -151,4 +154,85 @@ fn an_image_imported_again_draws_at_its_new_size() {
     let blob = ui.app.world.blob_id(draw::PIXELS_BLOB).unwrap();
     let pixels = ui.app.world.blob(asset, blob).unwrap();
     assert_eq!(&pixels[..4], [0, 255, 0, 255], "the new pixels");
+}
+
+#[test]
+fn appended_bbcode_finds_images_by_path_too() {
+    let (mut ui, root) = app("append");
+    import(&mut ui, &root, "dot.png", &png(4, 2, [255, 0, 0]));
+    let e = rich(&mut ui, "a");
+    rich_text_append(ui.world(), e, "[img]dot.png[/img]").unwrap();
+    ui.step();
+    let drawn = images(&mut ui);
+    assert_eq!(drawn.len(), 1);
+    assert_eq!(size(&drawn[0]), [4.0, 2.0]);
+}
+
+/// The content width of `text` in a label, in pixels.
+fn width(ui: &mut UiTestApp, text: &str) -> f32 {
+    let e = rich(ui, text);
+    ui.get::<UiRichTextState>(e).content[0]
+}
+
+const INTER: &[u8] = include_bytes!("../../luna-text/tests/fonts/Inter_Regular.woff2");
+const OPEN_SANS: &[u8] = include_bytes!("../assets/fonts/OpenSans_SemiBold.woff2");
+
+#[test]
+fn a_font_path_shapes_with_the_imported_font() {
+    let (mut ui, root) = app("font");
+    ui.app.add_module(UiImportModule).unwrap();
+    let plain = width(&mut ui, "Hamburgefonstiv");
+    import(&mut ui, &root, "fonts/inter.woff2", INTER);
+    let inter = width(&mut ui, "[font=fonts/inter.woff2]Hamburgefonstiv[/font]");
+    assert_ne!(inter, plain, "another face");
+    let named = width(&mut ui, "[font name=fonts/inter.woff2 s=16]Hamburgefonstiv[/font]");
+    assert_eq!(named, inter);
+    let missing = width(&mut ui, "[font=fonts/none.ttf]Hamburgefonstiv[/font]");
+    assert_eq!(missing, plain, "the current font");
+}
+
+#[test]
+fn a_font_imported_later_or_again_shapes_the_text_again() {
+    let (mut ui, root) = app("font-again");
+    ui.app.add_module(UiImportModule).unwrap();
+    let plain = width(&mut ui, "Hamburgefonstiv");
+    let e = rich(&mut ui, "[font=f.woff2]Hamburgefonstiv[/font]");
+    assert_eq!(ui.get::<UiRichTextState>(e).content[0], plain);
+
+    import(&mut ui, &root, "f.woff2", INTER);
+    ui.step();
+    let inter = ui.get::<UiRichTextState>(e).content[0];
+    assert_ne!(inter, plain, "imported");
+
+    import(&mut ui, &root, "f.woff2", OPEN_SANS);
+    ui.step();
+    ui.step();
+    assert_eq!(
+        ui.get::<UiRichTextState>(e).content[0],
+        plain,
+        "imported again"
+    );
+}
+
+#[test]
+fn a_file_that_is_no_font_fails_its_import() {
+    let (mut ui, root) = app("bad-font");
+    ui.app.add_module(UiImportModule).unwrap();
+    std::fs::write(root.join("bad.ttf"), "not a font").unwrap();
+    let err = ui.app.invoke("asset.import", json!({ "path": "bad.ttf" }));
+    assert!(
+        matches!(err, Err(luna_app::CapError::InvalidArgs(_))),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn the_import_module_keeps_the_module_contract_and_documents_its_importer() {
+    let make = || {
+        let (mut ui, _) = app("contract");
+        ui.app.add_module(UiImportModule).unwrap();
+        ui.app
+    };
+    luna_app::testing::check_module(make, UI_IMPORT).unwrap();
+    luna_app::testing::check_docs(make, UI_IMPORT).unwrap();
 }
