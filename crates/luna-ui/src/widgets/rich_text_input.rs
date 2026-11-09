@@ -322,8 +322,21 @@ fn drag_select(world: &mut World, e: Entity, p: [f32; 2]) {
     let Some((Some(anchor), mode)) = edit_node(world, e, |n| (n.click.anchor, n.click.mode)) else {
         return;
     };
+    // Dragging above or below the label scrolls it, faster the farther out (Godot's
+    // `_update_selection`, here per pointer move).
+    let h = world.get::<UiRect>(e).map_or(0.0, |r| r.size[1]);
+    let by = match p[1] {
+        y if y < 0.0 => -2.0 * (1.0 - y / 15.0),
+        y if y > h => 2.0 * (1.0 + (y - h) / 15.0),
+        _ => 0.0,
+    };
+    if let Some(bar) = find_bar(world, e).filter(|_| by != 0.0) {
+        range::scroll(world, bar, by as f64, events::CAUSE_POINTER);
+    }
     let Some(d) = shown(world, e) else { return };
-    let Some(c) = char_at(&d, p) else { return };
+    let Some(c) = char_at(&d, [p[0], p[1].clamp(0.0, h)]) else {
+        return;
+    };
     let (mut from, mut to) = (anchor.min(c), anchor.max(c));
     edit_node(world, e, |n| match mode {
         Mode::Double => {

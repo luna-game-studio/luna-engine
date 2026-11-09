@@ -659,6 +659,8 @@ pub(crate) fn sync(world: &mut World) {
                 node.click.tooltip = None;
                 changes.push((e, r.selection_enabled));
             }
+            // shortcut: each label's items are scanned for effects every frame (and for custom
+            // ones after layout); keep flags with the document when documents get long.
             let fx = node.doc.items().iter().any(|i| {
                 matches!(
                     i.kind,

@@ -2758,8 +2758,8 @@ returns = "luna-ui::GraphDone"
 [[entry]]
 id = "luna-ui::UiRichText"
 kind = "component"
-summary = "A rich text label's settings: BBCode parsing, paragraph defaults, line breaking, vertical alignment, fit content, scrolling and following the end."
-details = "A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with `bbcode`; `tab_stops` blob holds its default tab stops. `h_align`, `text_direction`, `justification`, `language` (a symbol; 0 is the locale), `st_parser` and the tab stops are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab stops; `v_align` places short content; `fit_content` makes the content the minimum; `scroll_active` shows the scroll bar when the content is taller; `scroll_following` keeps the end in view while the reader is at it. Writing the `text` blob replaces the document; `luna.ui.rich_text.v1` (or `rich_text_append`, `rich_text_edit` in Rust) appends to it and closes tags, and appended text comes from the `luna-ui::rich_append` blob. The scroll bar is the `v_scroll` part (a `vscroll_bar` whose step is 1); the wheel scrolls by a sixteenth of a page per notch, the focused label scrolls with `ui_page_up`, `ui_page_down`, `ui_up`, `ui_down`, `ui_home` and `ui_end`. Emits `finished` after paragraphs were laid out."
+summary = "A rich text label's settings: BBCode, paragraph defaults, line breaking, alignment, fit content, scrolling, selecting, links and background layout."
+details = "A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with `bbcode`; `tab_stops` blob holds its default tab stops. `h_align`, `text_direction`, `justification`, `language` (a symbol; 0 is the locale), `st_parser` and the tab stops are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab stops; `v_align` places short content; `fit_content` makes the content the minimum; `scroll_active` shows the scroll bar when the content is taller; `scroll_following` keeps the end in view while the reader is at it. Writing the `text` blob replaces the document; `luna.ui.rich_text.v1` (or `rich_text_append`, `rich_text_edit` in Rust) appends to it and closes tags, and appended text comes from the `luna-ui::rich_append` blob. The scroll bar is the `v_scroll` part (a `vscroll_bar` whose step is 1); the wheel scrolls by a sixteenth of a page per notch, the focused label scrolls with `ui_page_up`, `ui_page_down`, `ui_up`, `ui_down`, `ui_home` and `ui_end`. Emits `finished` after paragraphs were laid out. With `selection_enabled` (focus mode all) presses and drags select characters, a double click a word and a triple click a paragraph, and the primary selection takes the selected text; `shortcut_keys` let `ui_copy` copy and `ui_text_select_all` select all; `context_menu` opens a `popup_menu` (Copy, Select All) on the right button and `ui_menu`; `deselect_on_focus_loss` drops the selection when the focus leaves. Links (`[url]`) emit `meta_hover_started`, `meta_hover_ended` and `meta_clicked` with the link as text, and show a pointing hand; `meta_underlined` underlines them as their mode says, `hint_underlined` dashes under hints; a hint's description, an image's tooltip or a link's tooltip is the label's tooltip while the pointer is over it. `threaded` lays out 4096 characters per frame, drawing the paragraphs done, and shows the ProgressBar `background` and `fill` boxes along the bottom after `progress_bar_delay` milliseconds; `finished` follows the last paragraph."
 fields = [
   { name = "language", type = "u32" },
   { name = "tab_size", type = "i32" },
@@ -2774,13 +2774,21 @@ fields = [
   { name = "fit_content", type = "bool" },
   { name = "scroll_active", type = "bool" },
   { name = "scroll_following", type = "bool" },
+  { name = "selection_enabled", type = "bool" },
+  { name = "context_menu", type = "bool" },
+  { name = "shortcut_keys", type = "bool" },
+  { name = "deselect_on_focus_loss", type = "bool" },
+  { name = "meta_underlined", type = "bool" },
+  { name = "hint_underlined", type = "bool" },
+  { name = "threaded", type = "bool" },
+  { name = "progress_bar_delay", type = "i32" },
 ]
 
 [[entry]]
 id = "luna-ui::UiRichTextState"
 kind = "component"
-summary = "A rich text label's layout, written by `luna.ui`: content size, scroll position, wrap width and counts of lines, paragraphs and characters."
-details = "A rich text label's layout, written by `luna.ui`: the content's size, the scroll position, the width lines wrap at, wrapped lines, paragraphs, characters, whether it follows the end and whether the scroll bar shows."
+summary = "A rich text label's layout, written by `luna.ui`: content size, scroll, wrap width, counts, selection, hovered link, effect time, progress."
+details = "A rich text label's layout, written by `luna.ui`: the content's size, the scroll position, the width lines wrap at, wrapped lines, paragraphs, characters, whether it follows the end and whether the scroll bar shows; the `selection` (Godot's `get_selection_from` and `get_selection_to`: first and last character, -1 for none), the `hovered` link item (-1 for none), the effects' time `fx_time` in seconds (it runs while the label shows, has effects and is laid out), how much is laid out (`loaded`, 1 when finished) and the context `menu` once made."
 fields = [
   { name = "content", type = "f32[2]" },
   { name = "scroll", type = "f32" },
@@ -2790,6 +2798,11 @@ fields = [
   { name = "chars", type = "u32" },
   { name = "following", type = "bool" },
   { name = "bar", type = "bool" },
+  { name = "selection", type = "i32[2]" },
+  { name = "hovered", type = "i32" },
+  { name = "fx_time", type = "f32" },
+  { name = "loaded", type = "f32" },
+  { name = "menu", type = "entity" },
 ]
 
 [[entry]]
@@ -2832,5 +2845,55 @@ params = [
   { name = "node", type = "entity" },
   { name = "index", type = "i32" },
   { name = "paragraph", type = "u32" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna-ui::UiTextEffect"
+kind = "component"
+summary = "A custom rich text effect (Godot's `RichTextEffect`): `[name …]` tags of every rich text label become its effect items (`name` is a symbol)."
+details = "A custom rich text effect (Godot's `RichTextEffect`): `[name …]` tags of every rich text label become its effect items (`name` is a symbol); tags naming no effect stay literal text, and labels parse their text again only when it changes. After each layout `luna.ui` writes one 72-byte `RichFxGlyph` record per glyph under such an item (innermost item first) to the label's `luna-ui::fx` blob: `effect` (u64 entity bits), `item`, `glyph` (its place in the label's draw order), `range` (u32[2], document characters), `relative_index`, `glyph_index`, `glyph_flags`, `glyph_count` (u32 each), `elapsed` (f32, the label's effect seconds), `visible` (u32), `offset` (f32[2]), `color` (f32[4], its colour from its tags and fade). A module's system ordered after `luna.ui.layout` and before `luna.ui.draw` rewrites them: `offset` is added to the glyph's position, `color` replaces its colour, `visible` 0 hides it and `glyph_index` swaps the glyph; the built-in effects apply after. Each effect item's options are a line of the label's `luna-ui::fx_env` blob: the item, then tab-separated `key=value` pairs."
+fields = [
+  { name = "name", type = "u32" },
+]
+
+[[entry]]
+id = "luna.ui.rich_text.v1.select_all"
+kind = "api"
+summary = "Selects all the text of rich text label `node` while its `selection_enabled` is on (Godot's `select_all`); the selection shows in its `UiRichTextState`."
+details = "Selects all the text of rich text label `node` while its `selection_enabled` is on (Godot's `select_all`); the selection shows in its `UiRichTextState`. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.deselect"
+kind = "api"
+summary = "Clears the selection of rich text label `node` (Godot's `deselect`)."
+details = "Clears the selection of rich text label `node` (Godot's `deselect`). Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.selected_text"
+kind = "api"
+summary = "Writes the selected text of rich text label `node` (Godot's `get_selected_text`) to its `luna-ui::rich_selected` blob."
+details = "Writes the selected text of rich text label `node` (Godot's `get_selected_text`: text, a newline per paragraph end, a space per image) to its `luna-ui::rich_selected` blob; empty without a selection or with `selection_enabled` off. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.menu_option"
+kind = "api"
+summary = "Runs context menu option `option` of rich text label `node` as its menu item would (Godot's `menu_option`): 0 copies, 1 selects all."
+details = "Runs context menu option `option` of rich text label `node` as its menu item would (Godot's `menu_option`): 0 copies the selection to the clipboard, or all the text without tags when nothing is selected; 1 selects all. Other options do nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+  { name = "option", type = "u32" },
 ]
 returns = "luna-ui::RichTextDone"
