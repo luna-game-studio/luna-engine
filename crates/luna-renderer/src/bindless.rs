@@ -237,8 +237,12 @@ pub(crate) struct Bindless {
     placeholders: Option<Placeholders>,
     /// The slot tables, `PASS_STRIDE` apart.
     tables: BufferHandle,
-    /// Group 1: the view and a slot table, at a dynamic offset into `tables`.
-    pass_group: BindGroupHandle,
+    /// Group 1 per view uniform buffer: the view and a slot table, at a dynamic offset into
+    /// `tables`; with the last frame that bound it. The first is the main view's.
+    pass_groups: Vec<(BufferHandle, BindGroupHandle, u64)>,
+    pass_layout: BindGroupLayoutHandle,
+    /// What each slot table holds; a table is written only when it changes.
+    written: Vec<[u32; PASS_SLOTS]>,
     passes: u64,
     frame: u64,
     buffers: Slots,
@@ -265,23 +269,7 @@ impl Bindless {
             size: PASS_STRIDE * MAX_PASSES,
             usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
         })?;
-        let pass_group = device.create_bind_group(&BindGroupDesc {
-            layout: pass_layout,
-            entries: vec![
-                BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::whole(view),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::Buffer {
-                        buffer: tables,
-                        offset: 0,
-                        size: Some(4 * PASS_SLOTS as u64),
-                    },
-                },
-            ],
-        })?;
+        let pass_group = pass_group(device, pass_layout, view, tables)?;
         let (global, placeholders) = if device.capabilities().backend == BackendKind::Vulkan {
             let entries = entries
                 .iter()
@@ -306,7 +294,9 @@ impl Bindless {
             global,
             placeholders,
             tables,
-            pass_group,
+            pass_groups: vec![(view, pass_group, 0)],
+            pass_layout,
+            written: vec![],
             passes: 0,
             frame: 0,
             buffers: Slots::new(shaders::BUFFER_SLOTS),
@@ -362,10 +352,34 @@ impl Bindless {
         Ok(())
     }
 
-    /// Gives back the slots of resources this frame did not bind.
-    pub fn end_frame(&mut self) {
+    /// Gives back the slots of resources this frame did not bind, and drops the pass groups of
+    /// views it did not render (the main view's stays).
+    pub fn end_frame(&mut self, device: &mut Device) {
         self.buffers.sweep(self.frame);
         self.textures.sweep(self.frame);
+        let frame = self.frame;
+        let mut i = 0;
+        self.pass_groups.retain(|&(_, group, last)| {
+            i += 1;
+            let keep = i == 1 || last == frame;
+            if !keep {
+                // Destroying an object frames in flight use is deferred by the device.
+                device.destroy(group).ok();
+            }
+            keep
+        });
+    }
+
+    /// The pass group of the view whose uniform buffer is `view`, made on first use.
+    fn pass_group(&mut self, device: &mut Device, view: BufferHandle) -> Result<BindGroupHandle> {
+        let frame = self.frame;
+        if let Some(g) = self.pass_groups.iter_mut().find(|g| g.0 == view) {
+            g.2 = frame;
+            return Ok(g.1);
+        }
+        let group = pass_group(device, self.pass_layout, view, self.tables)?;
+        self.pass_groups.push((view, group, frame));
+        Ok(group)
     }
 
     fn bind(
@@ -412,10 +426,28 @@ impl Bindless {
             }
             None => self.pass_group_0(ctx, layout, resources, &mut table)?,
         };
+        // The view is the one binding outside the global arrays; passes without one use the
+        // main view's group.
+        let view = resources
+            .iter()
+            .zip(layout.arrays)
+            .find_map(|(r, array)| match r {
+                &BindingResource::Buffer { buffer, .. } if array == NO_ARRAY => Some(buffer),
+                _ => None,
+            })
+            .unwrap_or(self.pass_groups[0].0);
+        let pass_group = self.pass_group(ctx.device(), view)?;
+        let n = self.passes as usize;
         let offset = self.passes * PASS_STRIDE;
         self.passes += 1;
-        ctx.device()
-            .write_buffer(self.tables, offset, bytemuck::cast_slice(&table))?;
+        if self.written.get(n) != Some(&table) {
+            ctx.device()
+                .write_buffer(self.tables, offset, bytemuck::cast_slice(&table))?;
+            match self.written.get_mut(n) {
+                Some(w) => *w = table,
+                None => self.written.push(table),
+            }
+        }
         ctx.push(Command::SetBindGroup {
             index: 0,
             group,
@@ -423,7 +455,7 @@ impl Bindless {
         });
         ctx.push(Command::SetBindGroup {
             index: 1,
-            group: self.pass_group,
+            group: pass_group,
             dynamic_offsets: vec![offset as u32],
         });
         Ok(())
@@ -492,4 +524,30 @@ impl Bindless {
             entries,
         })
     }
+}
+
+/// Group 1 of the bindless layout: view uniform `view` and a slot table of `tables`.
+fn pass_group(
+    device: &mut Device,
+    layout: BindGroupLayoutHandle,
+    view: BufferHandle,
+    tables: BufferHandle,
+) -> Result<BindGroupHandle> {
+    device.create_bind_group(&BindGroupDesc {
+        layout,
+        entries: vec![
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::whole(view),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::Buffer {
+                    buffer: tables,
+                    offset: 0,
+                    size: Some(4 * PASS_SLOTS as u64),
+                },
+            },
+        ],
+    })
 }

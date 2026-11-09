@@ -520,3 +520,8 @@ fn simulated_input_is_tagged_as_agent_input_after_the_frames_device_input() {
         ]
     );
 }
+
+#[test]
+fn the_platform_module_documents_everything_it_registers() {
+    luna_app::testing::check_docs(app, "luna.platform").unwrap();
+}

@@ -226,6 +226,7 @@ fn a_world_panel_shows_its_offscreen_root_on_a_quad_in_the_scene() {
                 fov_y: 1.2,
                 near: 0.1,
                 active: 1,
+                target: None,
             },
         ));
         world.spawn((DirectionalLight {

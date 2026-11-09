@@ -27,6 +27,7 @@ mod slots;
 mod strands;
 mod textures;
 mod ui;
+mod views;
 
 use std::sync::{Arc, Mutex};
 
@@ -71,11 +72,15 @@ pub const RENDERER: &str = "luna.renderer";
 component! {
     /// A perspective camera looking down its local -Z with vertical field of view `fov_y`
     /// (radians); views wider than 16:9 keep the horizontal field of view of 16:9 instead.
-    /// Nonzero `active` marks the main camera.
+    /// Nonzero `active` marks a camera that renders: without `target` it is the main camera
+    /// (the first such one), drawn to the frame output; with `target`, a `GpuTexture` entity of
+    /// format `RGBA8` and usage `RENDER_TARGET`, it renders a view of its own into that texture
+    /// every frame, sized to it.
     pub struct Camera {
         pub fov_y: f32,
         pub near: f32,
         pub active: u32,
+        pub target: Option<Entity>,
     }
 }
 
@@ -85,6 +90,7 @@ impl Default for Camera {
             fov_y: 1.0,
             near: 0.1,
             active: 1,
+            target: None,
         }
     }
 }
@@ -645,6 +651,9 @@ impl Renderer {
             "compiled_slot_passes": s.compiled_slot_passes,
             "ui_uploaded_bytes": s.ui_uploaded_bytes,
             "ui_draws": s.ui_draws,
+            "uploaded_bytes": s.uploaded_bytes,
+            "graph_build_us": s.graph_build_us,
+            "views": s.views,
             "error": error,
         })
     }
@@ -709,6 +718,7 @@ impl RendererModule {
 impl Module for RendererModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RENDERER, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-renderer/docs")
             .contract_components(&[
                 "Camera",
                 "MeshInstance",
@@ -731,6 +741,13 @@ impl Module for RendererModule {
             ])
             .contract_blobs(&BLOBS)
             .contract_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![(
+            "crates/luna-renderer/docs/renderer.toml",
+            include_str!("../docs/renderer.toml"),
+        )]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

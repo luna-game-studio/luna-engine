@@ -3,14 +3,22 @@
 //! Passes declare the virtual resources they read and write. `compile` culls passes whose results
 //! nobody uses and derives every barrier from the declared accesses; `execute` takes transient
 //! resources from a `TransientPool`, records all live passes into one `CommandList` and submits it.
+//!
+//! A graph taken with `TransientPool::graph` reuses the storage of the last executed one: names
+//! are static strings with an optional number, recording closures share one reused buffer and
+//! compiling works in flat arrays, so building a frame like the last allocates nothing.
 
 mod describe;
 mod execute;
+mod record;
 
 pub use execute::{PassContext, TransientPool};
 
 use luna_rhi::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use record::Records;
+use std::fmt;
+use std::marker::PhantomData;
+use std::ops::Range;
 
 /// A buffer of one `RenderGraph`, transient or imported.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -19,6 +27,38 @@ pub struct BufferId(usize);
 /// A texture of one `RenderGraph`, transient or imported.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TextureId(usize);
+
+/// The name of a pass or resource: a static string, optionally followed by a number
+/// (`Name::indexed("bvh_", 2)` reads `bvh_2`), so naming allocates nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Name {
+    base: &'static str,
+    index: Option<u64>,
+}
+
+impl Name {
+    pub const fn indexed(base: &'static str, index: u64) -> Name {
+        Name {
+            base,
+            index: Some(index),
+        }
+    }
+}
+
+impl From<&'static str> for Name {
+    fn from(base: &'static str) -> Name {
+        Name { base, index: None }
+    }
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self.index {
+            Some(i) => write!(f, "{}{i}", self.base),
+            None => f.write_str(self.base),
+        }
+    }
+}
 
 /// What the graph wraps around a pass's recorded commands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,16 +117,20 @@ enum Desc {
     Texture(TextureDesc),
 }
 
+#[derive(Clone, Copy)]
 struct Import {
     handle: Handle,
     initial: ResourceState,
     final_state: ResourceState,
 }
 
+#[derive(Clone, Copy)]
 struct Resource {
-    name: String,
+    name: Name,
     desc: Desc,
     import: Option<Import>,
+    /// Index of its first subresource in the graph's flat subresource arrays.
+    first_sub: usize,
 }
 
 impl Resource {
@@ -106,6 +150,10 @@ impl Resource {
             .as_ref()
             .map_or(ResourceState::Undefined, |i| i.initial)
     }
+
+    fn sub(&self, mip: u32, layer: u32) -> usize {
+        self.first_sub + (mip * self.extent().1 + layer) as usize
+    }
 }
 
 /// One declared use of a resource by a pass.
@@ -119,54 +167,119 @@ struct Use {
     reads: bool,
 }
 
-type Record<'a> = Box<dyn FnOnce(&mut PassContext) -> Result<()> + 'a>;
-
-struct Pass<'a> {
-    name: String,
+#[derive(Clone)]
+struct Pass {
+    name: Name,
     kind: PassKind,
     side_effect: bool,
-    uses: Vec<Use>,
-    color: Vec<(TextureId, LoadOp<[f64; 4]>, StoreOp)>,
+    /// In `Storage::uses`.
+    uses: Range<usize>,
+    /// In `Storage::colors`.
+    color: Range<usize>,
     depth: Option<(TextureId, LoadOp<f32>, StoreOp)>,
-    record: Option<Record<'a>>,
+    /// In `Storage::records`.
+    record: Option<usize>,
+    /// Filled by `compile`: in `Storage::subs` and `Storage::barriers`.
+    subs: Range<usize>,
+    barriers: Range<usize>,
+    live: bool,
+}
+
+/// (resource, mip, layer).
+type Sub = (usize, u32, u32);
+
+/// Everything a graph keeps, as flat arrays reused from frame to frame.
+#[derive(Default)]
+struct Storage {
+    resources: Vec<Resource>,
+    passes: Vec<Pass>,
+    uses: Vec<Use>,
+    colors: Vec<(TextureId, LoadOp<[f64; 4]>, StoreOp)>,
+    records: Records,
+    /// Per pass, its uses merged per subresource, sorted.
+    subs: Vec<(Sub, Use)>,
+    /// Subresources still to be produced, while culling.
+    needed: Vec<bool>,
+    /// Per subresource: state, written by its last use, and whether any live pass used it.
+    track: Vec<(ResourceState, bool, bool)>,
+    raw: Vec<(Sub, ResourceState, ResourceState)>,
+    barriers: Vec<Barrier>,
+    final_barriers: Range<usize>,
+    /// Per resource, the first and last live pass using it.
+    lifetimes: Vec<Option<(usize, usize)>>,
+    handles: Vec<Option<Handle>>,
+    subresources: usize,
+}
+
+impl Storage {
+    /// Empties the arrays and drops closures not run; keeps the capacity.
+    fn clear(&mut self) {
+        self.resources.clear();
+        self.passes.clear();
+        self.uses.clear();
+        self.colors.clear();
+        self.records.clear();
+        self.subs.clear();
+        self.barriers.clear();
+        self.lifetimes.clear();
+        self.handles.clear();
+        self.subresources = 0;
+    }
 }
 
 /// One frame's passes and resources. Build it, `compile` it, `execute` it.
-#[derive(Default)]
 pub struct RenderGraph<'a> {
-    resources: Vec<Resource>,
-    passes: Vec<Pass<'a>>,
+    s: Storage,
+    /// Closures borrowing for `'a` live in `s`; they may not be `Send`.
+    _closures: PhantomData<(&'a (), *const ())>,
+}
+
+impl Default for RenderGraph<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<'a> RenderGraph<'a> {
     pub fn new() -> Self {
-        Self::default()
+        Self::with_storage(Storage::default())
     }
 
-    fn add(&mut self, name: &str, desc: Desc, import: Option<Import>) -> usize {
-        self.resources.push(Resource {
-            name: name.to_owned(),
+    fn with_storage(s: Storage) -> Self {
+        RenderGraph {
+            s,
+            _closures: PhantomData,
+        }
+    }
+
+    fn add(&mut self, name: Name, desc: Desc, import: Option<Import>) -> usize {
+        let r = Resource {
+            name,
             desc,
             import,
-        });
-        self.resources.len() - 1
+            first_sub: self.s.subresources,
+        };
+        let (mips, layers) = r.extent();
+        self.s.subresources += (mips * layers) as usize;
+        self.s.resources.push(r);
+        self.s.resources.len() - 1
     }
 
     /// A buffer the graph allocates for this frame; its contents start undefined.
-    pub fn create_buffer(&mut self, name: &str, desc: BufferDesc) -> BufferId {
-        BufferId(self.add(name, Desc::Buffer(desc), None))
+    pub fn create_buffer(&mut self, name: impl Into<Name>, desc: BufferDesc) -> BufferId {
+        BufferId(self.add(name.into(), Desc::Buffer(desc), None))
     }
 
     /// A texture the graph allocates for this frame; its contents start undefined.
-    pub fn create_texture(&mut self, name: &str, desc: TextureDesc) -> TextureId {
-        TextureId(self.add(name, Desc::Texture(desc), None))
+    pub fn create_texture(&mut self, name: impl Into<Name>, desc: TextureDesc) -> TextureId {
+        TextureId(self.add(name.into(), Desc::Texture(desc), None))
     }
 
     /// An existing buffer in state `initial`; the graph leaves it in `final_state`. Writing it
     /// keeps a pass alive.
     pub fn import_buffer(
         &mut self,
-        name: &str,
+        name: impl Into<Name>,
         handle: BufferHandle,
         desc: BufferDesc,
         initial: ResourceState,
@@ -177,14 +290,14 @@ impl<'a> RenderGraph<'a> {
             initial,
             final_state,
         };
-        BufferId(self.add(name, Desc::Buffer(desc), Some(import)))
+        BufferId(self.add(name.into(), Desc::Buffer(desc), Some(import)))
     }
 
     /// An existing texture (every subresource in state `initial`), such as the swapchain image;
     /// the graph leaves every subresource in `final_state`. Writing it keeps a pass alive.
     pub fn import_texture(
         &mut self,
-        name: &str,
+        name: impl Into<Name>,
         handle: TextureHandle,
         desc: TextureDesc,
         initial: ResourceState,
@@ -195,134 +308,176 @@ impl<'a> RenderGraph<'a> {
             initial,
             final_state,
         };
-        TextureId(self.add(name, Desc::Texture(desc), Some(import)))
+        TextureId(self.add(name.into(), Desc::Texture(desc), Some(import)))
     }
 
     /// Passes run in the order they are added.
-    pub fn add_pass(&mut self, name: &str, kind: PassKind) -> PassBuilder<'_, 'a> {
-        self.passes.push(Pass {
-            name: name.to_owned(),
+    pub fn add_pass(&mut self, name: impl Into<Name>, kind: PassKind) -> PassBuilder<'_, 'a> {
+        let (uses, colors) = (self.s.uses.len(), self.s.colors.len());
+        self.s.passes.push(Pass {
+            name: name.into(),
             kind,
             side_effect: false,
-            uses: vec![],
-            color: vec![],
+            uses: uses..uses,
+            color: colors..colors,
             depth: None,
             record: None,
+            subs: 0..0,
+            barriers: 0..0,
+            live: false,
         });
         PassBuilder {
-            pass: self.passes.last_mut().unwrap(),
+            s: &mut self.s,
+            _closures: PhantomData,
         }
     }
 
     /// Validates the declarations, culls unused passes and derives barriers.
     pub fn compile(self) -> Result<CompiledGraph<'a>> {
-        let RenderGraph { resources, passes } = self;
+        let mut s = self.s;
+        s.compile()?;
+        Ok(CompiledGraph {
+            s,
+            _closures: PhantomData,
+        })
+    }
+}
 
+impl Storage {
+    fn compile(&mut self) -> Result<()> {
         // Normalize ranges and merge each pass's uses per subresource.
-        let mut subs: Vec<BTreeMap<Sub, Use>> = Vec::with_capacity(passes.len());
-        let mut uses = Vec::with_capacity(passes.len());
-        for pass in &passes {
+        self.subs.clear();
+        for p in 0..self.passes.len() {
+            let pass = self.passes[p].clone();
             if pass.kind != PassKind::Render && (!pass.color.is_empty() || pass.depth.is_some()) {
                 return Err(RhiError::Validation(format!(
                     "pass '{}' has attachments but is not a render pass",
                     pass.name
                 )));
             }
-            let mut map = BTreeMap::new();
-            let mut normalized = vec![];
-            for u in &pass.uses {
-                let r = &resources[u.res];
-                let range = normalize(u.range, r.extent()).ok_or_else(|| {
+            let start = self.subs.len();
+            for u in &mut self.uses[pass.uses.clone()] {
+                let r = &self.resources[u.res];
+                u.range = normalize(u.range, r.extent()).ok_or_else(|| {
                     RhiError::Validation(format!(
                         "pass '{}' uses subresources {:?} outside '{}'",
                         pass.name, u.range, r.name
                     ))
                 })?;
-                let u = Use { range, ..*u };
-                normalized.push(u);
-                for (mip, layer) in subresources(range) {
-                    let merged = map.entry((u.res, mip, layer)).or_insert(u);
+                for (mip, layer) in subresources(u.range) {
+                    self.subs.push(((u.res, mip, layer), *u));
+                }
+            }
+            let subs = &mut self.subs[start..];
+            subs.sort_unstable_by_key(|(k, _)| *k);
+            // Merge runs of the same subresource in place.
+            let mut n = 0;
+            for i in 0..subs.len() {
+                if n > 0 && subs[n - 1].0 == subs[i].0 {
+                    let (merged, u) = (subs[n - 1].1, subs[i].1);
                     if merged.state != u.state {
                         return Err(RhiError::Validation(format!(
                             "pass '{}' uses '{}' as both {:?} and {:?}",
-                            pass.name, r.name, merged.state, u.state
+                            pass.name, self.resources[u.res].name, merged.state, u.state
                         )));
                     }
-                    merged.write |= u.write;
-                    merged.reads |= u.reads;
+                    subs[n - 1].1.write |= u.write;
+                    subs[n - 1].1.reads |= u.reads;
+                } else {
+                    subs[n] = subs[i];
+                    n += 1;
                 }
             }
-            subs.push(map);
-            uses.push(normalized);
+            self.subs.truncate(start + n);
+            self.passes[p].subs = start..start + n;
         }
 
         // Walk backwards: a pass lives if it has side effects, writes an imported resource, or
         // writes a subresource a later live pass reads.
-        let mut live = vec![false; passes.len()];
-        let mut needed: HashSet<Sub> = HashSet::new();
-        for p in (0..passes.len()).rev() {
-            live[p] = passes[p].side_effect
-                || subs[p].iter().any(|(k, u)| {
-                    u.write && (resources[k.0].import.is_some() || needed.contains(k))
-                });
-            if live[p] {
-                for (k, u) in &subs[p] {
+        let Storage {
+            resources,
+            passes,
+            subs,
+            needed,
+            track,
+            raw,
+            barriers,
+            final_barriers,
+            lifetimes,
+            subresources: total,
+            ..
+        } = self;
+        let flat = |(res, mip, layer): Sub| resources[res].sub(mip, layer);
+        needed.clear();
+        needed.resize(*total, false);
+        for pass in passes.iter_mut().rev() {
+            let subs = &subs[pass.subs.clone()];
+            pass.live = pass.side_effect
+                || subs
+                    .iter()
+                    .any(|(k, u)| u.write && (resources[k.0].import.is_some() || needed[flat(*k)]));
+            if pass.live {
+                for (k, u) in subs {
                     if u.write {
-                        needed.remove(k);
+                        needed[flat(*k)] = false;
                     }
                 }
-                for (k, u) in &subs[p] {
+                for (k, u) in subs {
                     if u.reads {
-                        needed.insert(*k);
+                        needed[flat(*k)] = true;
                     }
                 }
             }
         }
 
         // Walk forwards: transition on a state change, and after any write so the next use sees it.
-        let mut track: HashMap<Sub, (ResourceState, bool)> = HashMap::new();
-        let mut barriers = vec![vec![]; passes.len()];
-        let mut lifetimes = vec![None; resources.len()];
-        for p in (0..passes.len()).filter(|&p| live[p]) {
-            let mut raw = vec![];
-            for (k, u) in &subs[p] {
-                let t = track.entry(*k).or_insert((resources[k.0].initial(), false));
+        track.clear();
+        for r in resources.iter() {
+            let (mips, layers) = r.extent();
+            track.extend((0..mips * layers).map(|_| (r.initial(), false, false)));
+        }
+        barriers.clear();
+        lifetimes.clear();
+        lifetimes.resize(resources.len(), None);
+        for (p, pass) in passes.iter_mut().enumerate() {
+            if !pass.live {
+                continue;
+            }
+            raw.clear();
+            for (k, u) in &subs[pass.subs.clone()] {
+                let t = &mut track[flat(*k)];
                 if t.0 != u.state || t.1 {
                     raw.push((*k, t.0, u.state));
                 }
-                *t = (u.state, u.write);
-                let life: &mut Option<(usize, usize)> = &mut lifetimes[k.0];
+                *t = (u.state, u.write, true);
+                let life = &mut lifetimes[k.0];
                 *life = Some((life.map_or(p, |l| l.0), p));
             }
-            barriers[p] = merge(raw);
+            let start = barriers.len();
+            merge(raw, barriers);
+            pass.barriers = start..barriers.len();
         }
-        let mut raw = vec![];
+        raw.clear();
         for (res, r) in resources.iter().enumerate() {
             let Some(import) = &r.import else { continue };
             for (mip, layer) in subresources(normalize(TextureRange::ALL, r.extent()).unwrap()) {
-                let k = (res, mip, layer);
-                let t = track.get(&k).copied().unwrap_or((import.initial, false));
+                let t = track[r.sub(mip, layer)];
                 if t.0 != import.final_state || t.1 {
-                    raw.push((k, t.0, import.final_state));
+                    raw.push(((res, mip, layer), t.0, import.final_state));
                 }
             }
         }
-
-        Ok(CompiledGraph {
-            resources,
-            passes,
-            uses,
-            live,
-            barriers,
-            final_barriers: merge(raw),
-            lifetimes,
-        })
+        let start = barriers.len();
+        merge(raw, barriers);
+        *final_barriers = start..barriers.len();
+        Ok(())
     }
 }
 
 /// Declares one pass's resource uses and its recording function.
 pub struct PassBuilder<'g, 'a> {
-    pass: &'g mut Pass<'a>,
+    s: &'g mut Storage,
+    _closures: PhantomData<&'a ()>,
 }
 
 const FIRST: TextureRange = TextureRange {
@@ -333,21 +488,26 @@ const FIRST: TextureRange = TextureRange {
 };
 
 impl<'a> PassBuilder<'_, 'a> {
+    fn pass(&mut self) -> &mut Pass {
+        self.s.passes.last_mut().unwrap()
+    }
+
     fn push(
-        self,
+        mut self,
         res: usize,
         range: TextureRange,
         state: ResourceState,
         write: bool,
         reads: bool,
     ) -> Self {
-        self.pass.uses.push(Use {
+        self.s.uses.push(Use {
             res,
             range,
             state,
             write,
             reads,
         });
+        self.pass().uses.end += 1;
         self
     }
 
@@ -368,21 +528,27 @@ impl<'a> PassBuilder<'_, 'a> {
     }
 
     /// Renders into mip 0, layer 0 of `id`. Only render passes have attachments.
-    pub fn color_attachment(self, id: TextureId, load: LoadOp<[f64; 4]>, store: StoreOp) -> Self {
-        self.pass.color.push((id, load, store));
+    pub fn color_attachment(
+        mut self,
+        id: TextureId,
+        load: LoadOp<[f64; 4]>,
+        store: StoreOp,
+    ) -> Self {
+        self.s.colors.push((id, load, store));
+        self.pass().color.end += 1;
         let reads = matches!(load, LoadOp::Load);
         self.push(id.0, FIRST, ResourceState::ColorTarget, true, reads)
     }
 
     /// Depth-tests against mip 0, layer 0 of `id`; `write: false` makes it read-only.
     pub fn depth_attachment(
-        self,
+        mut self,
         id: TextureId,
         load: LoadOp<f32>,
         store: StoreOp,
         write: bool,
     ) -> Self {
-        self.pass.depth = Some((id, load, store));
+        self.pass().depth = Some((id, load, store));
         let state = if write {
             ResourceState::DepthWrite
         } else {
@@ -393,33 +559,22 @@ impl<'a> PassBuilder<'_, 'a> {
     }
 
     /// Keeps the pass even if nothing reads its outputs (debug readback, timestamps, ...).
-    pub fn side_effect(self) -> Self {
-        self.pass.side_effect = true;
+    pub fn side_effect(mut self) -> Self {
+        self.pass().side_effect = true;
         self
     }
 
     /// The function that records the pass's commands; it runs during `execute`.
-    pub fn record(self, f: impl FnOnce(&mut PassContext) -> Result<()> + 'a) {
-        self.pass.record = Some(Box::new(f));
+    pub fn record(mut self, f: impl FnOnce(&mut PassContext) -> Result<()> + 'a) {
+        let i = self.s.records.push(f);
+        self.pass().record = Some(i);
     }
 }
 
-/// (resource, mip, layer).
-type Sub = (usize, u32, u32);
-
 /// A graph with its passes ordered, culled and its barriers derived.
 pub struct CompiledGraph<'a> {
-    resources: Vec<Resource>,
-    passes: Vec<Pass<'a>>,
-    /// Per pass, with concrete ranges.
-    uses: Vec<Vec<Use>>,
-    live: Vec<bool>,
-    /// Per pass, recorded before it.
-    barriers: Vec<Vec<Barrier>>,
-    /// Recorded after the last pass, moving imported resources to their final states.
-    final_barriers: Vec<Barrier>,
-    /// Per resource, the first and last live pass using it.
-    lifetimes: Vec<Option<(usize, usize)>>,
+    s: Storage,
+    _closures: PhantomData<(&'a (), *const ())>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -452,12 +607,12 @@ fn subresources(r: TextureRange) -> impl Iterator<Item = (u32, u32)> {
         .flat_map(move |m| (r.base_layer..r.base_layer + r.layer_count).map(move |l| (m, l)))
 }
 
-/// Merges per-subresource transitions (sorted by resource, mip, layer) into ranges: first runs of
-/// layers, then runs of mips with identical layer runs.
-fn merge(raw: Vec<(Sub, ResourceState, ResourceState)>) -> Vec<Barrier> {
-    let mut out: Vec<Barrier> = vec![];
-    for ((res, mip, layer), before, after) in raw {
-        if let Some(b) = out.last_mut()
+/// Appends per-subresource transitions (sorted by resource, mip, layer) to `out` merged into
+/// ranges: first runs of layers, then runs of mips with identical layer runs.
+fn merge(raw: &[(Sub, ResourceState, ResourceState)], out: &mut Vec<Barrier>) {
+    let start = out.len();
+    for &((res, mip, layer), before, after) in raw {
+        if let Some(b) = out[start..].last_mut()
             && (b.res, b.before, b.after, b.range.base_mip) == (res, before, after, mip)
             && b.range.base_layer + b.range.layer_count == layer
         {
@@ -476,10 +631,12 @@ fn merge(raw: Vec<(Sub, ResourceState, ResourceState)>) -> Vec<Barrier> {
             after,
         });
     }
-    let mut merged: Vec<Barrier> = vec![];
-    for b in out {
-        if let Some(m) = merged.last_mut()
-            && (
+    let mut n = start;
+    for i in start..out.len() {
+        let b = out[i];
+        if n > start {
+            let m = &mut out[n - 1];
+            if (
                 m.res,
                 m.before,
                 m.after,
@@ -491,13 +648,14 @@ fn merge(raw: Vec<(Sub, ResourceState, ResourceState)>) -> Vec<Barrier> {
                 b.after,
                 b.range.base_layer,
                 b.range.layer_count,
-            )
-            && m.range.base_mip + m.range.mip_count == b.range.base_mip
-        {
-            m.range.mip_count += 1;
-            continue;
+            ) && m.range.base_mip + m.range.mip_count == b.range.base_mip
+            {
+                m.range.mip_count += 1;
+                continue;
+            }
         }
-        merged.push(b);
+        out[n] = b;
+        n += 1;
     }
-    merged
+    out.truncate(n);
 }

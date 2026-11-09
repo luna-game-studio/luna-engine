@@ -7,6 +7,7 @@ pub mod joystick;
 pub(crate) mod label;
 pub mod panner;
 pub mod range;
+pub mod scroll;
 pub mod split;
 mod texture_button;
 pub mod visuals;

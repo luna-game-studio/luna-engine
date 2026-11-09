@@ -10,7 +10,7 @@ use luna_ecs::{Entity, QueryState, World};
 use luna_platform::log;
 use luna_platform_module::MainWindow;
 use luna_render_graph::{
-    Access, BufferId, PassContext, PassKind, RenderGraph, TextureId, TransientPool,
+    Access, BufferId, Name, PassContext, PassKind, RenderGraph, TextureId, TransientPool,
 };
 use luna_rhi::*;
 use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
@@ -25,12 +25,13 @@ use crate::shaders::{self, Shader, Variant};
 use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
 use crate::strands::{StrandBuffer, StrandDraw, StrandFrame, StrandGpu, StrandSet};
 use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
-use crate::ui::{SlotTexture, UiFrame, UiGpu, UiUploadStats, draw_lists};
+use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
+use crate::views::{LightGpu, SceneLights};
 use crate::{
-    Camera, DirectionalLight, GpuTexture, MESH_BLOB, Material, Mesh, MeshInstance, PIXELS_BLOB,
-    PointLight, RENDERER, RenderSettings, RendererConfig, SLOTS_BLOB, Texture,
+    Camera, GpuTexture, MESH_BLOB, Material, Mesh, MeshInstance, PIXELS_BLOB, RENDERER,
+    RenderSettings, RendererConfig, SLOTS_BLOB, Texture,
 };
-use luna_scene::{GlobalTransform, InheritedVisibility, render_pose};
+use luna_scene::GlobalTransform;
 
 /// Linear HDR color of pixels no geometry covers.
 const SKY: [f32; 3] = [0.30, 0.50, 0.85];
@@ -48,7 +49,7 @@ pub(crate) const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const LAYER_SIZE: u32 = 1024;
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
 struct ViewGpu {
     clip_from_world: [f32; 16],
     world_from_clip: [f32; 16],
@@ -87,13 +88,6 @@ struct MaterialGpu {
     base_color_tex: u32,
     normal_tex: u32,
     metal_rough_tex: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct LightGpu {
-    position: [f32; 4],
-    color: [f32; 4],
 }
 
 /// What the cull pass counted, read back from the GPU.
@@ -243,13 +237,12 @@ impl GpuBuffer {
         device.destroy(self.handle)
     }
 
-    pub fn import(&self, graph: &mut RenderGraph, name: &str) -> BufferId {
+    pub fn import(&self, graph: &mut RenderGraph, name: &'static str) -> BufferId {
         graph.import_buffer(name, self.handle, self.desc, REST, REST)
     }
 }
 
 struct Buffers {
-    view: GpuBuffer,
     clusters: GpuBuffer,
     groups: GpuBuffer,
     nodes: GpuBuffer,
@@ -260,8 +253,212 @@ struct Buffers {
     instances: GpuBuffer,
     lights: GpuBuffer,
     materials: GpuBuffer,
+}
+
+/// What one camera renders with, kept across frames: its view uniform, cull counters and
+/// indirect arguments, and its depth pyramid.
+struct ViewState {
+    view: GpuBuffer,
     counters: GpuBuffer,
     args: GpuBuffer,
+    hzb: Option<Hzb>,
+    /// Views of the HZB: all mips, then each mip.
+    hzb_views: Vec<TextureViewHandle>,
+    /// What the HZB was rendered with: the last frame's camera and view.
+    camera: Option<Entity>,
+    prev_clip_from_world: Mat4,
+    /// What `view` holds; it is written only when it changes.
+    written: Option<ViewGpu>,
+}
+
+impl ViewState {
+    fn new(device: &mut Device) -> Result<Self> {
+        let storage = BufferUsage::STORAGE | BufferUsage::COPY_SRC;
+        Ok(ViewState {
+            view: GpuBuffer::new(device, size_of::<ViewGpu>() as u64, BufferUsage::UNIFORM)?,
+            counters: GpuBuffer::new(device, 128, storage)?,
+            args: GpuBuffer::new(device, 128, storage | BufferUsage::INDIRECT)?,
+            hzb: None,
+            hzb_views: vec![],
+            camera: None,
+            prev_clip_from_world: Mat4::IDENTITY,
+            written: None,
+        })
+    }
+
+    /// The depth pyramid for a `width` x `height` depth buffer; a new one, holding no depth
+    /// yet, when the size changed.
+    fn ensure_hzb(&mut self, device: &mut Device, width: u32, height: u32) -> Result<Hzb> {
+        let (w, h) = (width.div_ceil(2), height.div_ceil(2));
+        if let Some(hzb) = self.hzb
+            && (hzb.desc.width, hzb.desc.height) == (w, h)
+        {
+            return Ok(hzb);
+        }
+        self.drop_hzb(device)?;
+        let desc = TextureDesc {
+            mip_count: 32 - w.max(h).leading_zeros(),
+            ..TextureDesc::d2(
+                TextureFormat::R32Float,
+                w,
+                h,
+                TextureUsage::SAMPLED | TextureUsage::STORAGE,
+            )
+        };
+        let hzb = Hzb {
+            texture: device.create_texture(&desc)?,
+            desc,
+            written: false,
+            valid: false,
+        };
+        let ranges =
+            std::iter::once(TextureRange::ALL).chain((0..desc.mip_count).map(TextureRange::mip));
+        for range in ranges {
+            self.hzb_views
+                .push(device.create_texture_view(&TextureViewDesc {
+                    texture: hzb.texture,
+                    dimension: ViewDimension::D2,
+                    range,
+                })?);
+        }
+        self.hzb = Some(hzb);
+        Ok(hzb)
+    }
+
+    fn drop_hzb(&mut self, device: &mut Device) -> Result<()> {
+        if let Some(hzb) = self.hzb.take() {
+            for view in self.hzb_views.drain(..) {
+                device.destroy(view)?;
+            }
+            device.destroy(hzb.texture)?;
+        }
+        Ok(())
+    }
+
+    fn destroy(mut self, device: &mut Device) -> Result<()> {
+        self.drop_hzb(device)?;
+        for b in [self.view, self.counters, self.args] {
+            b.destroy(device)?;
+        }
+        Ok(())
+    }
+
+    /// Writes the view uniform of a camera at `pose` (`camera` its entity) looking into a
+    /// `width` x `height` image when it differs from what the buffer holds. Returns the HZB to
+    /// cull against and the camera's clip-from-world.
+    fn update(
+        &mut self,
+        device: &mut Device,
+        camera: Option<Entity>,
+        (pose, cam): (GlobalTransform, Camera),
+        (width, height): (u32, u32),
+        common: &ViewCommon,
+    ) -> Result<(Hzb, Mat4)> {
+        let settings = &common.settings;
+        let (_, rotation, eye) = pose.to_scale_rotation_translation();
+        let world_from_view = Mat4::from_rotation_translation(rotation, eye);
+        let near = cam.near.max(1e-4);
+        let (proj, fov_y) = perspective(cam.fov_y, width, height, near);
+        let clip_from_world = proj * world_from_view.inverse();
+        let planes = frustum_planes(&clip_from_world);
+        let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
+        let mut hzb = self.ensure_hzb(device, width, height)?;
+        // A camera cut leaves nothing for the previous depth to predict.
+        hzb.valid &= settings.occlusion && camera == self.camera;
+        let shadow = common.shadow.as_ref();
+        let view = ViewGpu {
+            clip_from_world: clip_from_world.to_cols_array(),
+            world_from_clip: clip_from_world.inverse().to_cols_array(),
+            prev_clip_from_world: if hzb.valid {
+                self.prev_clip_from_world
+            } else {
+                clip_from_world
+            }
+            .to_cols_array(),
+            planes: planes.map(|p| p.to_array()),
+            eye: eye.extend(near).to_array(),
+            viewport: [
+                width as f32,
+                height as f32,
+                lod.proj_scale,
+                settings.lod_threshold_px,
+            ],
+            sky: Vec3::from_array(SKY).extend(1.0).to_array(),
+            counts: [
+                common.instance_slots,
+                common.lights,
+                settings.debug_view,
+                common.max_clusters,
+            ],
+            budgets: [
+                common.max_triangles,
+                hzb.valid as u32,
+                common.node_capacity,
+                common.mesh_slots,
+            ],
+            extra: [common.materials, settings.backface_culling as u32, 0, 0],
+            shadow_from_world: shadow
+                .map_or(Mat4::IDENTITY, |s| s.shadow_from_world)
+                .to_cols_array(),
+            shadow: shadow.map_or([0.0; 4], |s| s.params),
+        };
+        if self.written != Some(view) {
+            self.view.write(device, bytemuck::bytes_of(&view))?;
+            self.written = Some(view);
+        }
+        Ok((hzb, clip_from_world))
+    }
+
+    /// After a frame rendered with `hzb`: it holds this frame's depth for the next one.
+    fn rendered(&mut self, hzb: Hzb, occlusion: bool, camera: Option<Entity>, clip: Mat4) {
+        self.hzb = Some(Hzb {
+            written: true,
+            valid: occlusion,
+            ..hzb
+        });
+        self.camera = camera;
+        self.prev_clip_from_world = clip;
+    }
+}
+
+/// What every view's uniform shares in a frame.
+struct ViewCommon {
+    settings: RenderSettings,
+    instance_slots: u32,
+    lights: u32,
+    max_clusters: u32,
+    max_triangles: u32,
+    node_capacity: u32,
+    mesh_slots: u32,
+    materials: u32,
+    /// The debug shadow map's view, for the main view.
+    shadow: Option<crate::debug_draw::ShadowView>,
+}
+
+/// Where a view's tonemapped image goes.
+#[derive(Clone, Copy)]
+enum ViewTarget {
+    /// The frame output (the main view).
+    Output(Output),
+    /// A `GpuTexture` entity's texture, in the state the frame finds it in.
+    Texture(SlotTexture),
+}
+
+/// Which view state a view of a frame uses.
+#[derive(Clone, Copy)]
+enum ViewOf {
+    Main,
+    /// A camera with a target texture.
+    Camera(Entity),
+}
+
+/// One view of a frame's graph.
+#[derive(Clone, Copy)]
+struct ViewPlan {
+    f: Frame,
+    of: ViewOf,
+    hzb: Hzb,
+    target: ViewTarget,
 }
 
 type Compute = (Layout, ComputePipelineHandle);
@@ -725,13 +922,16 @@ pub(crate) struct FrameStats {
     /// Bytes of UI draw lists and textures uploaded, and the `ui` pass's draws.
     pub ui_uploaded_bytes: u64,
     pub ui_draws: u32,
+    /// Bytes the frame wrote to GPU buffers and textures.
+    pub uploaded_bytes: u64,
+    /// Microseconds spent building and compiling the frame's render graph.
+    pub graph_build_us: f32,
+    /// Views rendered: the main one and one per camera with a target texture.
+    pub views: u32,
 }
 
-/// The queries `render` reads cameras and lights with, kept from frame to frame.
+/// The queries `render` reads per-frame drawables with, kept from frame to frame.
 struct SceneQueries {
-    cameras: QueryState<(Entity, &'static GlobalTransform, &'static Camera)>,
-    suns: QueryState<&'static DirectionalLight>,
-    lamps: QueryState<(Entity, &'static GlobalTransform, &'static PointLight)>,
     line_sets: QueryState<(Entity, &'static LineSet)>,
     dynamic_meshes: QueryState<(Entity, &'static DynamicMesh)>,
     strand_sets: QueryState<(Entity, &'static StrandSet)>,
@@ -740,9 +940,6 @@ struct SceneQueries {
 impl SceneQueries {
     fn new(world: &mut World) -> Self {
         SceneQueries {
-            cameras: world.query(),
-            suns: world.query(),
-            lamps: world.query(),
             line_sets: world.query(),
             dynamic_meshes: world.query(),
             strand_sets: world.query(),
@@ -783,6 +980,11 @@ pub(crate) struct Gpu {
     materials: Vec<MaterialGpu>,
     /// Index of each `Material` entity's slot 0 in the materials buffer.
     material_index: HashMap<Entity, u32>,
+    /// Ranges of the materials buffer: each material entity with its slot materials.
+    material_ranges: RangeAlloc,
+    /// Each material entity's slot list, and the material entities listing each entity.
+    material_slots: HashMap<Entity, Vec<Entity>>,
+    material_users: HashMap<Entity, Vec<Entity>>,
     material_logs: Logs,
     /// `Texture` entities by texture index.
     texture_slots: EntitySlots,
@@ -794,17 +996,18 @@ pub(crate) struct Gpu {
     /// Linear, repeating, mipmapped: how material textures are sampled.
     sampler: SamplerHandle,
     output: Option<Output>,
-    hzb: Option<Hzb>,
-    /// Views of the HZB: all mips, then each mip.
-    hzb_views: Vec<TextureViewHandle>,
+    /// The main view, into `output`.
+    main: ViewState,
+    /// Views of cameras with a target texture, by camera entity.
+    targets: Vec<(Entity, ViewState)>,
     /// The commands the last frame recorded.
     pub last_commands: Vec<Command>,
     surface: Option<Surface>,
-    last_frame: Option<Frame>,
+    /// The views of the last frame, the main one last.
+    last_views: Vec<ViewPlan>,
     instances: Instances,
-    /// What the HZB was rendered with: the last frame's camera and view.
-    prev_camera: Option<Entity>,
-    prev_clip_from_world: Mat4,
+    /// Cameras and lights, followed from change logs.
+    extract: SceneLights,
     pub stats: FrameStats,
     /// Cull counters on their way back from earlier frames, oldest first.
     counter_reads: std::collections::VecDeque<PendingRead>,
@@ -853,17 +1056,13 @@ impl Gpu {
             address_mode: AddressMode::Repeat,
             compare: None,
         })?;
-        let view = GpuBuffer::new(
-            &mut device,
-            size_of::<ViewGpu>() as u64,
-            BufferUsage::UNIFORM,
-        )?;
+        let main = ViewState::new(&mut device)?;
         let caps = device.capabilities();
         let bindless = config.bindless
             && caps.bindless
             && caps.limits.max_binding_array_elements >= shaders::MATERIAL_SLOTS;
         let (variants, binder) = if bindless {
-            let b = Bindless::new(&mut device, view.handle, sampler)?;
+            let b = Bindless::new(&mut device, main.view.handle, sampler)?;
             let variants = Variants {
                 variant: Variant::Bindless,
                 bindless: Some((b.layout, b.pipeline_layout)),
@@ -883,7 +1082,6 @@ impl Gpu {
         let pool = storage | BufferUsage::COPY_SRC;
         let mut buffer = |size, usage| GpuBuffer::new(&mut device, size, usage);
         let buffers = Buffers {
-            view,
             clusters: buffer(0, pool)?,
             groups: buffer(0, pool)?,
             nodes: buffer(0, pool)?,
@@ -894,8 +1092,6 @@ impl Gpu {
             instances: buffer(0, storage)?,
             lights: buffer(0, storage)?,
             materials: buffer(0, storage)?,
-            counters: buffer(128, storage | BufferUsage::COPY_SRC)?,
-            args: buffer(128, storage | BufferUsage::INDIRECT | BufferUsage::COPY_SRC)?,
         };
         Ok(Gpu {
             device,
@@ -912,6 +1108,9 @@ impl Gpu {
             mesh_uploads: (0, 0),
             materials: vec![],
             material_index: HashMap::new(),
+            material_ranges: RangeAlloc::default(),
+            material_slots: HashMap::new(),
+            material_users: HashMap::new(),
             material_logs: Logs::default(),
             texture_slots: EntitySlots::default(),
             texture_logs: Logs::default(),
@@ -919,14 +1118,13 @@ impl Gpu {
             material_array: None,
             sampler,
             output: None,
-            hzb: None,
-            hzb_views: vec![],
+            main,
+            targets: vec![],
             last_commands: vec![],
             surface: None,
-            last_frame: None,
+            last_views: vec![],
             instances: Instances::default(),
-            prev_camera: None,
-            prev_clip_from_world: Mat4::IDENTITY,
+            extract: SceneLights::default(),
             stats: FrameStats::default(),
             counter_reads: Default::default(),
             recent_counters: None,
@@ -1393,8 +1591,10 @@ impl Gpu {
         Ok(())
     }
 
-    /// Writes the materials buffer when a material, a slot list or the textures changed: the
-    /// default material at index 0, then each `Material` entity followed by its slot materials.
+    /// Follows the logs of `Material` and the slot lists: each changed material entity (and
+    /// each one listing it as a slot) gets its default-material-first range of the materials
+    /// buffer rewritten, and only entries that differ are uploaded. A material that changes its
+    /// slot count moves, and every instance is resolved again.
     fn sync_materials(&mut self, world: &mut World, textures_changed: bool) -> Result<()> {
         let (material, blob) = (
             world.register::<Material>(),
@@ -1403,16 +1603,34 @@ impl Gpu {
         let logged = self.material_logs.changed(world, |w| {
             vec![w.track_changes(material), w.track_blob_changes(blob)]
         });
-        let unchanged = logged.is_some_and(|c| c.is_empty());
-        if unchanged && !textures_changed && !self.materials.is_empty() {
-            return Ok(());
+        let first = self.materials.is_empty();
+        if first {
+            // Index 0 is the default material.
+            self.material_ranges.alloc(1);
+            self.materials.push(MaterialGpu::zeroed());
         }
-        // shortcut: every material is written again when one changes; follow single materials
-        // once scenes edit materials every frame.
-        let mut all = vec![];
-        world
-            .query::<(Entity, &Material)>()
-            .for_each(world, |(e, m)| all.push((e, *m)));
+        let mut changed = match logged {
+            // shortcut: a texture index change looks at every material; follow materials per
+            // texture once scenes swap textures often.
+            Some(changed) if !textures_changed && !first => changed,
+            _ => {
+                let mut all: Vec<Entity> = self.material_index.keys().copied().collect();
+                world
+                    .query::<(Entity, &Material)>()
+                    .for_each(world, |(e, _)| all.push(e));
+                all
+            }
+        };
+        let users: Vec<Entity> = changed
+            .iter()
+            .filter_map(|e| self.material_users.get(e))
+            .flatten()
+            .copied()
+            .collect();
+        changed.extend(users);
+        changed.sort_unstable();
+        changed.dedup();
+
         let slots = &self.texture_slots;
         let texture = |t: Option<Entity>| t.and_then(|t| slots.get(t)).unwrap_or(NO_TEXTURE);
         let gpu_of = |m: &Material| MaterialGpu {
@@ -1424,25 +1642,88 @@ impl Gpu {
             normal_tex: texture(m.normal_tex),
             metal_rough_tex: texture(m.metal_rough_tex),
         };
-        let mut gpu = vec![gpu_of(&Material::default())];
-        let mut index = HashMap::with_capacity(all.len());
-        for (e, m) in all {
-            index.insert(e, gpu.len() as u32);
-            gpu.push(gpu_of(&m));
-            for bits in world.blob(e, blob).unwrap_or_default().as_chunks::<8>().0 {
-                let s = Entity::from_bits(u64::from_le_bytes(*bits));
-                let m = s.and_then(|s| world.get::<Material>(s)).copied();
-                gpu.push(gpu_of(&m.unwrap_or_default()));
+        let mut dirty = vec![];
+        if first {
+            self.materials[0] = gpu_of(&Material::default());
+            dirty.push(0);
+        }
+        let mut moved = false;
+        for e in changed {
+            let m = world.get::<Material>(e).copied();
+            let list: Vec<Entity> = match m {
+                Some(_) => world
+                    .blob(e, blob)
+                    .unwrap_or_default()
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .filter_map(|b| Entity::from_bits(u64::from_le_bytes(*b)))
+                    .collect(),
+                None => vec![],
+            };
+            let old_list = self.material_slots.remove(&e).unwrap_or_default();
+            for s in &old_list {
+                if let Some(u) = self.material_users.get_mut(s) {
+                    u.retain(|&x| x != e);
+                }
+            }
+            for &s in &list {
+                self.material_users.entry(s).or_default().push(e);
+            }
+            let entries: Option<Vec<MaterialGpu>> = m.map(|m| {
+                let slot = |&s: &Entity| world.get::<Material>(s).copied().unwrap_or_default();
+                std::iter::once(gpu_of(&m))
+                    .chain(list.iter().map(|s| gpu_of(&slot(s))))
+                    .collect()
+            });
+            if !list.is_empty() {
+                self.material_slots.insert(e, list);
+            }
+            let old = self
+                .material_index
+                .get(&e)
+                .map(|&i| (i, old_list.len() as u32 + 1));
+            let start = match (old, &entries) {
+                (Some((i, n)), Some(new)) if n == new.len() as u32 => i,
+                _ => {
+                    if let Some((i, n)) = old {
+                        self.material_ranges.free(i, n);
+                        self.material_index.remove(&e);
+                    }
+                    moved = true;
+                    let Some(new) = &entries else { continue };
+                    let i = self.material_ranges.alloc(new.len() as u32);
+                    self.material_index.insert(e, i);
+                    i
+                }
+            };
+            let new = entries.unwrap();
+            let end = start as usize + new.len();
+            if self.materials.len() < end {
+                self.materials.resize(end, MaterialGpu::zeroed());
+            }
+            for (i, m) in new.into_iter().enumerate() {
+                let at = start as usize + i;
+                if self.materials[at] != m {
+                    self.materials[at] = m;
+                    dirty.push(at as u32);
+                }
             }
         }
-        if index != self.material_index {
+        self.material_users.retain(|_, u| !u.is_empty());
+        if moved {
             self.instances.invalidate();
-            self.material_index = index;
         }
-        if gpu != self.materials {
-            let b = &mut self.buffers.materials;
-            b.write(&mut self.device, bytemuck::cast_slice(&gpu))?;
-            self.materials = gpu;
+        let bytes = size_of::<MaterialGpu>() as u64;
+        let b = &mut self.buffers.materials;
+        if bytes * self.materials.len() as u64 > b.desc.size {
+            b.write(&mut self.device, bytemuck::cast_slice(&self.materials))?;
+        } else {
+            for r in crate::instances::ranges(dirty) {
+                let data = &self.materials[r.start as usize..r.end as usize];
+                let offset = bytes * u64::from(r.start);
+                b.write_at(&mut self.device, offset, bytemuck::cast_slice(data))?;
+            }
         }
         Ok(())
     }
@@ -1474,49 +1755,6 @@ impl Gpu {
         };
         self.output = Some(output);
         Ok(output)
-    }
-
-    /// The HZB for a `width` x `height` depth buffer; a new one (holding no depth yet) on resize.
-    fn ensure_hzb(&mut self, width: u32, height: u32) -> Result<Hzb> {
-        let (w, h) = (width.div_ceil(2), height.div_ceil(2));
-        if let Some(hzb) = self.hzb
-            && (hzb.desc.width, hzb.desc.height) == (w, h)
-        {
-            return Ok(hzb);
-        }
-        if let Some(hzb) = self.hzb.take() {
-            for view in self.hzb_views.drain(..) {
-                self.device.destroy(view)?;
-            }
-            self.device.destroy(hzb.texture)?;
-        }
-        let desc = TextureDesc {
-            mip_count: 32 - w.max(h).leading_zeros(),
-            ..TextureDesc::d2(
-                TextureFormat::R32Float,
-                w,
-                h,
-                TextureUsage::SAMPLED | TextureUsage::STORAGE,
-            )
-        };
-        let hzb = Hzb {
-            texture: self.device.create_texture(&desc)?,
-            desc,
-            written: false,
-            valid: false,
-        };
-        let ranges =
-            std::iter::once(TextureRange::ALL).chain((0..desc.mip_count).map(TextureRange::mip));
-        for range in ranges {
-            self.hzb_views
-                .push(self.device.create_texture_view(&TextureViewDesc {
-                    texture: hzb.texture,
-                    dimension: ViewDimension::D2,
-                    range,
-                })?);
-        }
-        self.hzb = Some(hzb);
-        Ok(hzb)
     }
 
     /// The window's surface, created on first use and reconfigured when the size changes.
@@ -1583,6 +1821,7 @@ impl Gpu {
         if let Some(window) = &window {
             self.ensure_surface(window, (width, height))?;
         }
+        let uploaded_before = self.device.uploaded_bytes();
         self.sync_assets(world)?;
         let mut slots = self.slots.prepare(&mut self.device, world)?;
         self.sync_render_targets(world, &mut slots)?;
@@ -1592,28 +1831,13 @@ impl Gpu {
             .copied()
             .unwrap_or_default();
 
-        // Camera.
-        let mut camera = (None, GlobalTransform::default(), Camera::default());
-        let scene = self.scene.get_or_insert_with(|| SceneQueries::new(world));
-        scene.cameras.for_each(world, |(e, t, c)| {
-            if camera.0.is_none() && c.active != 0 {
-                camera = (Some(e), *t, *c);
-            }
-        });
-        let (cam_entity, cam_t, cam) = camera;
-        let cam_t = cam_entity
-            .and_then(|e| render_pose(world, e))
-            .unwrap_or(cam_t);
-        let (_, cam_rotation, eye) = cam_t.to_scale_rotation_translation();
-        let world_from_view = Mat4::from_rotation_translation(cam_rotation, eye);
-        let near = cam.near.max(1e-4);
-        let (proj, fov_y) = perspective(cam.fov_y, width, height, near);
-        let clip_from_world = proj * world_from_view.inverse();
-        let planes = frustum_planes(&clip_from_world);
-        let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
-        let mut hzb = self.ensure_hzb(width, height)?;
-        // A camera cut leaves nothing for the previous depth to predict.
-        hzb.valid &= settings.occlusion && cam_entity == self.prev_camera;
+        // Cameras and lights: only those that changed are looked at.
+        self.extract.sync(world);
+        let (cam_entity, cam_t, cam) = match self.extract.cameras.main() {
+            Some((e, t, c)) => (Some(e), t, c),
+            None => (None, GlobalTransform::default(), Camera::default()),
+        };
+        let (_, cam_rotation, _) = cam_t.to_scale_rotation_translation();
 
         // Instance slots: only those that changed are written.
         let material_count = self.materials.len() as u32;
@@ -1645,39 +1869,26 @@ impl Gpu {
             cluster_capacity += n * mesh.cluster_count;
         }
 
-        // Lights.
-        let mut lights = vec![];
-        let scene = self.scene.as_mut().unwrap();
-        scene.suns.for_each(world, |l| {
-            let d = Vec3::from_array(l.direction).normalize_or(Vec3::NEG_Z);
-            lights.push(LightGpu {
-                position: d.extend(0.0).to_array(),
-                color: (Vec3::from_array(l.color) * l.illuminance)
-                    .extend(0.0)
-                    .to_array(),
-            });
-        });
-        let mut lamps = vec![];
-        scene
-            .lamps
-            .for_each(world, |(e, t, l)| lamps.push((e, *t, *l)));
-        for (e, t, l) in lamps {
-            if world
-                .get::<InheritedVisibility>(e)
-                .is_some_and(|v| !v.visible)
-            {
-                continue;
+        // Lights: only those that changed are written.
+        let dirty = self.extract.lights.take_dirty();
+        let lights = self.extract.lights.gpu();
+        let light_bytes = size_of::<LightGpu>() as u64;
+        let b = &mut self.buffers.lights;
+        if light_bytes * lights.len() as u64 > b.desc.size {
+            b.write(&mut self.device, bytemuck::cast_slice(lights))?;
+        } else {
+            let live = dirty.into_iter().filter(|&i| (i as usize) < lights.len());
+            for r in crate::instances::ranges(live.collect()) {
+                let bytes = bytemuck::cast_slice(&lights[r.start as usize..r.end as usize]);
+                b.write_at(&mut self.device, light_bytes * u64::from(r.start), bytes)?;
             }
-            let t = render_pose(world, e).unwrap_or(t);
-            lights.push(LightGpu {
-                position: Vec3::from_array(t.translation).extend(1.0).to_array(),
-                color: (Vec3::from_array(l.color) * l.intensity)
-                    .extend(l.range.max(1e-3))
-                    .to_array(),
-            });
         }
+        let light_count = lights.len() as u32;
+        let sun = lights.first().filter(|l| l.is_directional());
+        let sun = sun.map(|l| Vec3::from_slice(&l.position[..3]));
 
         // Without line sets the overlay adds no pass and uploads nothing.
+        let scene = self.scene.get_or_insert_with(|| SceneQueries::new(world));
         let sets = sorted(world, &mut scene.line_sets);
         let d = match sets.is_empty() {
             true => DebugDraw::default(),
@@ -1690,10 +1901,8 @@ impl Gpu {
                 }
                 let rotation = cam_rotation;
                 let gpu = self.debug.as_mut().unwrap();
-                let light = lights.first().filter(|l| l.position[3] == 0.0);
-                let light = light.map(|l| Vec3::from_slice(&l.position[..3]));
                 let (right, up) = (rotation * Vec3::X, rotation * Vec3::Y);
-                Some(gpu.prepare(&mut self.device, world, &d, right, up, light)?)
+                Some(gpu.prepare(&mut self.device, world, &d, right, up, sun)?)
             }
             true => None,
         };
@@ -1707,49 +1916,9 @@ impl Gpu {
         ]
         .map(|n| n as u32);
         let (debug, shadow) = debug.map_or((None, None), |(f, s)| (Some(f), s));
-        let view = ViewGpu {
-            clip_from_world: clip_from_world.to_cols_array(),
-            world_from_clip: clip_from_world.inverse().to_cols_array(),
-            prev_clip_from_world: if hzb.valid {
-                self.prev_clip_from_world
-            } else {
-                clip_from_world
-            }
-            .to_cols_array(),
-            planes: planes.map(|p| p.to_array()),
-            eye: eye.extend(near).to_array(),
-            viewport: [
-                width as f32,
-                height as f32,
-                lod.proj_scale,
-                settings.lod_threshold_px,
-            ],
-            sky: Vec3::from_array(SKY).extend(1.0).to_array(),
-            counts: [
-                self.instances.slot_count(),
-                lights.len() as u32,
-                settings.debug_view,
-                self.max_clusters,
-            ],
-            budgets: [
-                self.max_triangles,
-                hzb.valid as u32,
-                node_capacity,
-                self.mesh_slots.capacity(),
-            ],
-            extra: [material_count, settings.backface_culling as u32, 0, 0],
-            shadow_from_world: shadow
-                .as_ref()
-                .map_or(Mat4::IDENTITY, |s| s.shadow_from_world)
-                .to_cols_array(),
-            shadow: shadow.map_or([0.0; 4], |s| s.params),
-        };
-        let (d, b) = (&mut self.device, &mut self.buffers);
-        b.view.write(d, bytemuck::bytes_of(&view))?;
-        b.lights.write(d, bytemuck::cast_slice(&lights))?;
 
-        let output = self.ensure_output(width, height)?;
-        let frame = Frame {
+        // Views: one per camera with a target texture, then the main view.
+        let base = Frame {
             width,
             height,
             instance_slots: self.instances.slot_count(),
@@ -1759,6 +1928,75 @@ impl Gpu {
             occlusion: settings.occlusion,
             backface_culling: settings.backface_culling,
         };
+        let mut common = ViewCommon {
+            settings,
+            instance_slots: self.instances.slot_count(),
+            lights: light_count,
+            max_clusters: self.max_clusters,
+            max_triangles: self.max_triangles,
+            node_capacity,
+            mesh_slots: self.mesh_slots.capacity(),
+            materials: material_count,
+            shadow: None,
+        };
+        let wanted: Vec<_> = self
+            .extract
+            .cameras
+            .with_targets()
+            .filter_map(|(e, t, c)| Some((e, t, c, self.slots.render_target(c.target?)?)))
+            // Tonemapping writes the output format.
+            .filter(|(.., target)| target.1.format == OUTPUT_FORMAT)
+            .collect();
+        let mut kept = vec![];
+        for (e, state) in std::mem::take(&mut self.targets) {
+            match wanted.iter().any(|w| w.0 == e) {
+                true => kept.push((e, state)),
+                false => state.destroy(&mut self.device)?,
+            }
+        }
+        self.targets = kept;
+        let mut views = vec![];
+        let mut clips = vec![];
+        for (e, t, c, target) in wanted {
+            let desc = target.1;
+            let i = match self.targets.iter().position(|v| v.0 == e) {
+                Some(i) => i,
+                None => {
+                    self.targets.push((e, ViewState::new(&mut self.device)?));
+                    self.targets.len() - 1
+                }
+            };
+            let size = (desc.width, desc.height);
+            let view = &mut self.targets[i].1;
+            let (hzb, clip) = view.update(&mut self.device, Some(e), (t, c), size, &common)?;
+            views.push(ViewPlan {
+                f: Frame {
+                    width: desc.width,
+                    height: desc.height,
+                    ..base
+                },
+                of: ViewOf::Camera(e),
+                hzb,
+                target: ViewTarget::Texture(target),
+            });
+            clips.push(clip);
+            slots.use_texture(target.0);
+        }
+        common.shadow = shadow;
+        let size = (width, height);
+        let main = (cam_t, cam);
+        let (hzb, clip) = self
+            .main
+            .update(&mut self.device, cam_entity, main, size, &common)?;
+        let output = self.ensure_output(width, height)?;
+        views.push(ViewPlan {
+            f: base,
+            of: ViewOf::Main,
+            hzb,
+            target: ViewTarget::Output(output),
+        });
+        clips.push(clip);
+
         // No strands add no pass.
         let scene = self.scene.as_mut().unwrap();
         let slot_data = &self.slots;
@@ -1838,10 +2076,11 @@ impl Gpu {
         if let Binder::Bindless(b) = &self.binder {
             b.lock().unwrap().begin_frame(&mut self.device)?;
         }
+        let build = luna_platform::Instant::now();
+        let storage = self.pool.graph();
         let graph = self.graph(
-            frame,
-            output,
-            hzb,
+            storage,
+            &views,
             target.map(|(f, p, _)| (f, p)),
             debug.clone(),
             strands.clone(),
@@ -1849,15 +2088,15 @@ impl Gpu {
             ui.clone(),
             &slots,
         );
-        let result = graph
-            .compile()
-            .and_then(|g| g.execute(&mut self.device, &mut self.pool));
+        let compiled = graph.compile();
+        let graph_build_us = build.elapsed().as_secs_f32() * 1e6;
+        let result = compiled.and_then(|g| g.execute(&mut self.device, &mut self.pool));
         if let Some((_, _, surface)) = target {
             self.device.present(surface)?;
         }
         let list = result?;
         if let Binder::Bindless(b) = &self.binder {
-            b.lock().unwrap().end_frame();
+            b.lock().unwrap().end_frame(&mut self.device);
         }
         let commands = list.commands.len() as u32;
         self.last_commands = list.commands;
@@ -1866,14 +2105,17 @@ impl Gpu {
         if let Some(o) = &mut self.output {
             o.written = true;
         }
-        self.hzb = Some(Hzb {
-            written: true,
-            valid: settings.occlusion,
-            ..hzb
-        });
-        self.prev_camera = cam_entity;
-        self.prev_clip_from_world = clip_from_world;
-        self.last_frame = Some(frame);
+        for (plan, clip) in views.iter().zip(clips) {
+            let (state, camera) = match plan.of {
+                ViewOf::Main => (&mut self.main, cam_entity),
+                ViewOf::Camera(e) => {
+                    let i = self.targets.iter().position(|v| v.0 == e).unwrap();
+                    (&mut self.targets[i].1, Some(e))
+                }
+            };
+            state.rendered(plan.hzb, settings.occlusion, camera, clip);
+        }
+        self.last_views = views;
         self.last_debug = debug;
         self.last_strands = strands;
         self.last_dynamic = dynamic;
@@ -1889,7 +2131,7 @@ impl Gpu {
             uploaded_instances: uploaded,
             scanned_instances: self.instances.scanned,
             commands,
-            lights: lights.len() as u32,
+            lights: light_count,
             debug_lines: debug_counts[0],
             debug_triangles: debug_counts[1],
             debug_texts: debug_counts[2],
@@ -1913,22 +2155,23 @@ impl Gpu {
             compiled_slot_passes: self.slots.compiled,
             ui_uploaded_bytes: ui_stats.uploaded_bytes,
             ui_draws: ui_stats.draws,
+            uploaded_bytes: self.device.uploaded_bytes() - uploaded_before,
+            graph_build_us,
+            views: self.last_views.len() as u32,
         };
         Ok(())
     }
 
     /// The last frame's graph, compiled but not run, as `describe()` JSON.
     pub fn describe_frame(&self) -> Result<serde_json::Value> {
-        let (frame, (output, hzb)) =
-            self.last_frame
-                .zip(self.output.zip(self.hzb))
-                .ok_or(RhiError::Validation(
-                    "no frame has been rendered yet".into(),
-                ))?;
+        if self.last_views.is_empty() {
+            return Err(RhiError::Validation(
+                "no frame has been rendered yet".into(),
+            ));
+        }
         let graph = self.graph(
-            frame,
-            output,
-            hzb,
+            RenderGraph::new(),
+            &self.last_views,
             None,
             self.last_debug.clone(),
             self.last_strands.clone(),
@@ -1941,9 +2184,7 @@ impl Gpu {
 
     /// Reads the cull pass's counters of the last frame. Native only (blocking readback).
     pub fn counters(&mut self) -> Result<GpuCounters> {
-        let bytes = self
-            .device
-            .read_buffer(self.buffers.counters.handle, 0, 128)?;
+        let bytes = self.device.read_buffer(self.main.counters.handle, 0, 128)?;
         Ok(self.parse_counters(&bytes))
     }
 
@@ -1964,7 +2205,7 @@ impl Gpu {
         if self.counter_reads.len() < 3
             && let Ok(read) = self
                 .device
-                .read_buffer_async(self.buffers.counters.handle, 0, 128)
+                .read_buffer_async(self.main.counters.handle, 0, 128)
         {
             self.counter_reads.push_back(read);
         }
@@ -2051,12 +2292,13 @@ impl Gpu {
         Ok((width, height, pixels))
     }
 
+    /// One frame's graph: the scene buffers once, then each view's passes, the main view
+    /// (last in `views`) with the overlays, slot passes and presenting.
     #[allow(clippy::too_many_arguments)]
     fn graph(
         &self,
-        f: Frame,
-        output: Output,
-        hzb_state: Hzb,
+        mut g: RenderGraph<'static>,
+        views: &[ViewPlan],
         surface: Option<(SurfaceFrame, Render)>,
         debug: Option<DebugFrame>,
         strands: Option<StrandFrame>,
@@ -2064,97 +2306,22 @@ impl Gpu {
         ui: Option<UiFrame>,
         slots: &SlotFrame,
     ) -> RenderGraph<'static> {
-        let p = self.pipelines;
         let b = &self.buffers;
-        let binder = &self.binder;
-        let hzb_view = self.hzb_views[0];
-        let mip_views = self.hzb_views[1..].to_vec();
-        let output_view = output.view;
-        // The portable resolve binds the material array texture and its sampler.
-        let material_fetch = match (binder, self.material_array) {
-            (Binder::Portable, Some(a)) => vec![
-                BindingResource::TextureView(a.view),
-                BindingResource::Sampler(self.sampler),
-            ],
-            _ => vec![],
+        let scene = Scene {
+            clusters: b.clusters.import(&mut g, "clusters"),
+            groups: b.groups.import(&mut g, "groups"),
+            vertices: b.vertices.import(&mut g, "vertices"),
+            triangles: b.triangles.import(&mut g, "triangles"),
+            instances: b.instances.import(&mut g, "instances"),
+            nodes: b.nodes.import(&mut g, "nodes"),
+            node_bounds: b.node_bounds.import(&mut g, "node_bounds"),
+            meshes: b.meshes.import(&mut g, "meshes"),
+            lights: b.lights.import(&mut g, "lights"),
+            materials: b.materials.import(&mut g, "materials"),
         };
-        let indirect_count = self.device.capabilities().draw_indirect_count;
-        let mut g = RenderGraph::new();
-        let view = b.view.import(&mut g, "view");
-        let clusters = b.clusters.import(&mut g, "clusters");
-        let groups = b.groups.import(&mut g, "groups");
-        let vertices = b.vertices.import(&mut g, "vertices");
-        let triangles = b.triangles.import(&mut g, "triangles");
-        let instances = b.instances.import(&mut g, "instances");
-        let nodes = b.nodes.import(&mut g, "nodes");
-        let node_bounds = b.node_bounds.import(&mut g, "node_bounds");
-        let meshes = b.meshes.import(&mut g, "meshes");
-        // Pass 1 queues each node at most once from 0; from `f.nodes` pass 1 leaves (or pass 2
-        // seeds) each node at most once.
-        let node_queue = g.create_buffer(
-            "node_queue",
-            BufferDesc {
-                size: 16 * u64::from(f.nodes.max(1).next_power_of_two()),
-                usage: BufferUsage::STORAGE,
-            },
-        );
-        let instance_candidates = g.create_buffer(
-            "instance_candidates",
-            BufferDesc {
-                size: 4 * u64::from(f.instance_slots.max(1).next_power_of_two()),
-                usage: BufferUsage::STORAGE,
-            },
-        );
-        let lights = b.lights.import(&mut g, "lights");
-        let materials = b.materials.import(&mut g, "materials");
-        let counters = b.counters.import(&mut g, "counters");
-        let args = b.args.import(&mut g, "args");
-        let visible = g.create_buffer(
-            "visible_clusters",
-            BufferDesc {
-                size: 16 * u64::from(self.max_clusters),
-                usage: BufferUsage::STORAGE,
-            },
-        );
-        let work = g.create_buffer(
-            "cluster_work",
-            BufferDesc {
-                size: 16 * u64::from(f.clusters.max(1).next_power_of_two()),
-                usage: BufferUsage::STORAGE,
-            },
-        );
-        let visible_triangles = g.create_buffer(
-            "visible_triangles",
-            BufferDesc {
-                size: 4 * u64::from(self.max_triangles),
-                usage: BufferUsage::STORAGE,
-            },
-        );
-        // Frame images by `FrameTarget`, for the passes of render slots.
-        let mut targets: Targets = [None; 6];
-        let mut texture = |name: &str, format, usage| {
-            let desc = TextureDesc::d2(format, f.width, f.height, usage | TextureUsage::SAMPLED);
-            let id = g.create_texture(name, desc);
-            if let Some(t) = FrameTarget::ALL.iter().find(|t| t.name() == name) {
-                targets[*t as usize] = Some((id, desc));
-            }
-            id
-        };
-        let target = TextureUsage::RENDER_TARGET;
-        let storage = TextureUsage::STORAGE;
-        let vis = texture("vis", TextureFormat::R32Uint, target);
-        let depth = texture("depth", TextureFormat::Depth32Float, target);
-        // Dynamic meshes draw into the G-buffer after the material resolve.
-        let albedo = texture("albedo_metal", TextureFormat::Rgba8Unorm, storage | target);
-        let normal = texture("normal_rough", TextureFormat::Rgba16Float, storage | target);
-        let emissive = texture("emissive", TextureFormat::Rgba16Float, storage | target);
-        // Strands draw into it after lighting.
-        let hdr = texture("hdr", TextureFormat::Rgba16Float, storage | target);
-        let out = output.import(&mut g);
-        targets[FrameTarget::Output as usize] = Some((out, output.desc));
-        let hzb = hzb_state.import(&mut g);
         let mut imports = Imports::default();
-        // UI roots drawing into textures go first, so the scene samples them this frame.
+        // UI roots drawing into textures go first, so every view samples them this frame.
+        let binder = &self.binder;
         let ui = ui.map(|ui| {
             let imported = ui.import(&mut g);
             ui.add_offscreen_passes(&mut g, binder, &imported, |g, t| imports.texture(g, t));
@@ -2196,12 +2363,131 @@ impl Gpu {
             copy_layers(&mut g, copy, id, array.desc, &material_targets);
             sampled_targets.push(id);
         }
+        let (main, cameras) = views.split_last().expect("a frame has a main view");
+        let none = SlotFrame::default();
+        for plan in cameras {
+            let extras = (None, None, None, None, None);
+            let sampled = &sampled_targets;
+            self.view_passes(&mut g, &scene, plan, &mut imports, sampled, extras, &none);
+        }
+        let extras = (surface, debug, strands, dynamic, ui);
+        let sampled = &sampled_targets;
+        self.view_passes(&mut g, &scene, main, &mut imports, sampled, extras, slots);
+        g
+    }
+
+    /// The passes of one view: culling, raster, material resolve, lighting and tonemapping into
+    /// the view's target, with the `extras` (the main view's) and `slots` passes in between.
+    #[allow(clippy::too_many_arguments)]
+    fn view_passes(
+        &self,
+        g: &mut RenderGraph<'static>,
+        scene: &Scene,
+        plan: &ViewPlan,
+        imports: &mut Imports,
+        sampled_targets: &[TextureId],
+        (surface, debug, strands, dynamic, ui): Extras,
+        slots: &SlotFrame,
+    ) {
+        let p = self.pipelines;
+        let binder = &self.binder;
+        let (f, hzb_state) = (plan.f, plan.hzb);
+        let state = match plan.of {
+            ViewOf::Main => &self.main,
+            ViewOf::Camera(e) => &self.targets.iter().find(|v| v.0 == e).unwrap().1,
+        };
+        let hzb_view = state.hzb_views[0];
+        let mip_views = &state.hzb_views[1..];
+        // The portable resolve binds the material array texture and its sampler.
+        let material_fetch = match (binder, self.material_array) {
+            (Binder::Portable, Some(a)) => Some((a.view, self.sampler)),
+            _ => None,
+        };
+        let indirect_count = self.device.capabilities().draw_indirect_count;
+        let Scene {
+            clusters,
+            groups,
+            vertices,
+            triangles,
+            instances,
+            nodes,
+            node_bounds,
+            meshes,
+            lights,
+            materials,
+        } = *scene;
+        let view = state.view.import(g, "view");
+        // Pass 1 queues each node at most once from 0; from `f.nodes` pass 1 leaves (or pass 2
+        // seeds) each node at most once.
+        let node_queue = g.create_buffer(
+            "node_queue",
+            BufferDesc {
+                size: 16 * u64::from(f.nodes.max(1).next_power_of_two()),
+                usage: BufferUsage::STORAGE,
+            },
+        );
+        let instance_candidates = g.create_buffer(
+            "instance_candidates",
+            BufferDesc {
+                size: 4 * u64::from(f.instance_slots.max(1).next_power_of_two()),
+                usage: BufferUsage::STORAGE,
+            },
+        );
+        let counters = state.counters.import(g, "counters");
+        let args = state.args.import(g, "args");
+        let visible = g.create_buffer(
+            "visible_clusters",
+            BufferDesc {
+                size: 16 * u64::from(self.max_clusters),
+                usage: BufferUsage::STORAGE,
+            },
+        );
+        let work = g.create_buffer(
+            "cluster_work",
+            BufferDesc {
+                size: 16 * u64::from(f.clusters.max(1).next_power_of_two()),
+                usage: BufferUsage::STORAGE,
+            },
+        );
+        let visible_triangles = g.create_buffer(
+            "visible_triangles",
+            BufferDesc {
+                size: 4 * u64::from(self.max_triangles),
+                usage: BufferUsage::STORAGE,
+            },
+        );
+        // Frame images by `FrameTarget`, for the passes of render slots.
+        let mut targets: Targets = [None; 6];
+        let mut texture = |name: &'static str, format, usage| {
+            let desc = TextureDesc::d2(format, f.width, f.height, usage | TextureUsage::SAMPLED);
+            let id = g.create_texture(name, desc);
+            if let Some(t) = FrameTarget::ALL.iter().find(|t| t.name() == name) {
+                targets[*t as usize] = Some((id, desc));
+            }
+            id
+        };
+        let target = TextureUsage::RENDER_TARGET;
+        let storage = TextureUsage::STORAGE;
+        let vis = texture("vis", TextureFormat::R32Uint, target);
+        let depth = texture("depth", TextureFormat::Depth32Float, target);
+        // Dynamic meshes draw into the G-buffer after the material resolve.
+        let albedo = texture("albedo_metal", TextureFormat::Rgba8Unorm, storage | target);
+        let normal = texture("normal_rough", TextureFormat::Rgba16Float, storage | target);
+        let emissive = texture("emissive", TextureFormat::Rgba16Float, storage | target);
+        // Strands draw into it after lighting.
+        let hdr = texture("hdr", TextureFormat::Rgba16Float, storage | target);
+        let (out, out_desc, output_view) = match plan.target {
+            ViewTarget::Output(o) => (o.import(g), o.desc, Some(o.view)),
+            ViewTarget::Texture(t) => (imports.texture(g, t), t.1, None),
+        };
+        targets[FrameTarget::Output as usize] = Some((out, out_desc));
+        let hzb = hzb_state.import(g);
         // A slot's passes may replace frame images; later passes take the current ones.
         let slot = |g: &mut RenderGraph<'static>, s: Slot, t: &mut Targets, i: &mut Imports| {
             slots.add_passes(g, s, t, i);
             FrameTarget::ALL.map(|f| t[f as usize].unwrap().0)
         };
-        slot(&mut g, Slot::Simulate, &mut targets, &mut imports);
+        slot(g, Slot::Simulate, &mut targets, imports);
 
         g.add_pass("clear", PassKind::Transfer)
             .buffer(counters, Access::CopyDst)
@@ -2217,7 +2503,7 @@ impl Gpu {
 
         // Tests the clusters the traversal queued (pass 2: and those pass 1 left), dispatched
         // indirectly by the last traversal setup.
-        let cull = |g: &mut RenderGraph<'static>, name: &str, pipeline: Compute| {
+        let cull = |g: &mut RenderGraph<'static>, name: &'static str, pipeline: Compute| {
             g.add_pass(name, PassKind::Compute)
                 .buffer(args, Access::IndirectArgs)
                 .buffer(view, Access::Uniform(CS))
@@ -2243,7 +2529,7 @@ impl Gpu {
                 });
         };
 
-        let finalize = |g: &mut RenderGraph<'static>, name: &str, pipeline: Compute| {
+        let finalize = |g: &mut RenderGraph<'static>, name: Name, pipeline: Compute| {
             g.add_pass(name, PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
                 .buffer(counters, Access::StorageWrite(CS))
@@ -2262,54 +2548,55 @@ impl Gpu {
 
         // One indirect pass per BVH level, each after a setup pass that turns the queue counters
         // into its node range; the last setup also sizes the cluster cull.
-        let traverse = |g: &mut RenderGraph<'static>, prefix: &str, start: Compute, pipeline| {
-            for level in 0..=f.bvh_depth {
-                let setup = if level == 0 { start } else { p.traverse_next };
-                finalize(g, &format!("{prefix}_args_{level}"), setup);
-                if level == f.bvh_depth {
-                    break;
+        let traverse =
+            |g: &mut RenderGraph<'static>, prefix: [&'static str; 2], start, pipeline| {
+                for level in 0..=f.bvh_depth {
+                    let setup = if level == 0 { start } else { p.traverse_next };
+                    finalize(g, Name::indexed(prefix[0], level.into()), setup);
+                    if level == f.bvh_depth {
+                        break;
+                    }
+                    let pipeline: Compute = pipeline;
+                    g.add_pass(Name::indexed(prefix[1], level.into()), PassKind::Compute)
+                        .buffer(args, Access::IndirectArgs)
+                        .buffer(view, Access::Uniform(CS))
+                        .buffer(groups, Access::StorageRead(CS))
+                        .buffer(instances, Access::StorageRead(CS))
+                        .buffer(nodes, Access::StorageRead(CS))
+                        .buffer(node_bounds, Access::StorageRead(CS))
+                        .buffer(node_queue, Access::StorageWrite(CS))
+                        .buffer(work, Access::StorageWrite(CS))
+                        .buffer(counters, Access::StorageWrite(CS))
+                        .texture(hzb, Access::Sampled(CS))
+                        .record({
+                            let binder = binder.clone();
+                            move |ctx| {
+                                let ids = [
+                                    view,
+                                    groups,
+                                    instances,
+                                    nodes,
+                                    node_bounds,
+                                    node_queue,
+                                    work,
+                                    counters,
+                                ];
+                                let mut res = buffers(ctx, &ids);
+                                res.push(BindingResource::TextureView(hzb_view));
+                                let buffer = ctx.buffer(args);
+                                ctx.push(Command::SetComputePipeline(pipeline.1));
+                                binder.bind(ctx, pipeline.0, &res)?;
+                                ctx.push(Command::DispatchIndirect { buffer, offset: 80 });
+                                Ok(())
+                            }
+                        });
                 }
-                let pipeline: Compute = pipeline;
-                g.add_pass(&format!("{prefix}_{level}"), PassKind::Compute)
-                    .buffer(args, Access::IndirectArgs)
-                    .buffer(view, Access::Uniform(CS))
-                    .buffer(groups, Access::StorageRead(CS))
-                    .buffer(instances, Access::StorageRead(CS))
-                    .buffer(nodes, Access::StorageRead(CS))
-                    .buffer(node_bounds, Access::StorageRead(CS))
-                    .buffer(node_queue, Access::StorageWrite(CS))
-                    .buffer(work, Access::StorageWrite(CS))
-                    .buffer(counters, Access::StorageWrite(CS))
-                    .texture(hzb, Access::Sampled(CS))
-                    .record({
-                        let binder = binder.clone();
-                        move |ctx| {
-                            let ids = [
-                                view,
-                                groups,
-                                instances,
-                                nodes,
-                                node_bounds,
-                                node_queue,
-                                work,
-                                counters,
-                            ];
-                            let mut res = buffers(ctx, &ids);
-                            res.push(BindingResource::TextureView(hzb_view));
-                            let buffer = ctx.buffer(args);
-                            ctx.push(Command::SetComputePipeline(pipeline.1));
-                            binder.bind(ctx, pipeline.0, &res)?;
-                            ctx.push(Command::DispatchIndirect { buffer, offset: 80 });
-                            Ok(())
-                        }
-                    });
-            }
-        };
+            };
 
         // Pass 1 covers every instance slot; pass 2 the instances pass 1 left, dispatched
         // indirectly.
         let instance_cull =
-            |g: &mut RenderGraph<'static>, name: &str, pipeline: Compute, second| {
+            |g: &mut RenderGraph<'static>, name: &'static str, pipeline: Compute, second| {
                 let slots = f.instance_slots.div_ceil(64);
                 g.add_pass(name, PassKind::Compute)
                     .buffer(args, Access::IndirectArgs)
@@ -2350,25 +2637,26 @@ impl Gpu {
                     });
             };
 
-        let expand = |g: &mut RenderGraph<'static>, name: &str, pipeline: Compute, offset| {
-            g.add_pass(name, PassKind::Compute)
-                .buffer(args, Access::IndirectArgs)
-                .buffer(view, Access::Uniform(CS))
-                .buffer(counters, Access::StorageRead(CS))
-                .buffer(visible, Access::StorageRead(CS))
-                .buffer(visible_triangles, Access::StorageWrite(CS))
-                .record({
-                    let binder = binder.clone();
-                    move |ctx| {
-                        let res = buffers(ctx, &[view, counters, visible, visible_triangles]);
-                        let buffer = ctx.buffer(args);
-                        ctx.push(Command::SetComputePipeline(pipeline.1));
-                        binder.bind(ctx, pipeline.0, &res)?;
-                        ctx.push(Command::DispatchIndirect { buffer, offset });
-                        Ok(())
-                    }
-                });
-        };
+        let expand =
+            |g: &mut RenderGraph<'static>, name: &'static str, pipeline: Compute, offset| {
+                g.add_pass(name, PassKind::Compute)
+                    .buffer(args, Access::IndirectArgs)
+                    .buffer(view, Access::Uniform(CS))
+                    .buffer(counters, Access::StorageRead(CS))
+                    .buffer(visible, Access::StorageRead(CS))
+                    .buffer(visible_triangles, Access::StorageWrite(CS))
+                    .record({
+                        let binder = binder.clone();
+                        move |ctx| {
+                            let res = buffers(ctx, &[view, counters, visible, visible_triangles]);
+                            let buffer = ctx.buffer(args);
+                            ctx.push(Command::SetComputePipeline(pipeline.1));
+                            binder.bind(ctx, pipeline.0, &res)?;
+                            ctx.push(Command::DispatchIndirect { buffer, offset });
+                            Ok(())
+                        }
+                    });
+            };
 
         let raster = if f.backface_culling {
             p.raster
@@ -2376,7 +2664,7 @@ impl Gpu {
             p.raster_all
         };
         // Pass 2 draws on top of pass 1.
-        let raster = |g: &mut RenderGraph<'static>, name: &str, offset, second: bool| {
+        let raster = |g: &mut RenderGraph<'static>, name: &'static str, offset, second: bool| {
             let (vis_load, depth_load) = if second {
                 (LoadOp::Load, LoadOp::Load)
             } else {
@@ -2436,11 +2724,11 @@ impl Gpu {
         };
 
         // One pass per mip: mip 0 from the depth buffer, each further mip from the one before.
-        let build_hzb = |g: &mut RenderGraph<'static>, prefix: &str| {
+        let build_hzb = |g: &mut RenderGraph<'static>, prefix: &'static str| {
             for mip in 0..hzb_state.desc.mip_count {
                 let (w, h) = hzb_state.mip_size(mip);
                 let pass = g
-                    .add_pass(&format!("{prefix}_{mip}"), PassKind::Compute)
+                    .add_pass(Name::indexed(prefix, mip.into()), PassKind::Compute)
                     .subresource(hzb, TextureRange::mip(mip), Access::StorageWrite(CS));
                 let pass = if mip == 0 {
                     pass.texture(depth, Access::Sampled(CS))
@@ -2448,15 +2736,14 @@ impl Gpu {
                     pass.subresource(hzb, TextureRange::mip(mip - 1), Access::Sampled(CS))
                 };
                 let binder = binder.clone();
-                let views = mip_views.clone();
+                let src_view = mip.checked_sub(1).map(|m| mip_views[m as usize]);
+                let dst_view = mip_views[mip as usize];
                 pass.record(move |ctx| {
-                    let (src, pipeline) = if mip == 0 {
-                        (tex(ctx, depth)?, p.hzb_from_depth)
-                    } else {
-                        let src = BindingResource::TextureView(views[mip as usize - 1]);
-                        (src, p.hzb_from_mip)
+                    let (src, pipeline) = match src_view {
+                        None => (tex(ctx, depth)?, p.hzb_from_depth),
+                        Some(v) => (BindingResource::TextureView(v), p.hzb_from_mip),
                     };
-                    let dst = BindingResource::TextureView(views[mip as usize]);
+                    let dst = BindingResource::TextureView(dst_view);
                     ctx.push(Command::SetComputePipeline(pipeline.1));
                     binder.bind(ctx, pipeline.0, &[src, dst])?;
                     ctx.push(Command::Dispatch {
@@ -2469,28 +2756,33 @@ impl Gpu {
             }
         };
 
-        instance_cull(&mut g, "instance_cull", p.instance_cull_first, false);
-        traverse(&mut g, "bvh", p.traverse_seeds, p.traverse_first);
-        cull(&mut g, "cluster_cull", p.cull_first);
-        finalize(&mut g, "finalize_args", p.finalize_first);
-        expand(&mut g, "expand", p.expand_first, 16);
-        raster(&mut g, "raster", 0, false);
+        instance_cull(g, "instance_cull", p.instance_cull_first, false);
+        traverse(g, ["bvh_args_", "bvh_"], p.traverse_seeds, p.traverse_first);
+        cull(g, "cluster_cull", p.cull_first);
+        finalize(g, "finalize_args".into(), p.finalize_first);
+        expand(g, "expand", p.expand_first, 16);
+        raster(g, "raster", 0, false);
         if f.occlusion {
-            build_hzb(&mut g, "hzb");
-            finalize(&mut g, "instance_args_2", p.instance_args);
-            instance_cull(&mut g, "instance_cull_2", p.instance_cull_second, true);
-            traverse(&mut g, "bvh_2", p.traverse_candidates, p.traverse_second);
-            cull(&mut g, "cluster_cull_2", p.cull_second);
-            finalize(&mut g, "finalize_args_2", p.finalize_second);
-            expand(&mut g, "expand_2", p.expand_second, 48);
-            raster(&mut g, "raster_2", 64, true);
+            build_hzb(g, "hzb_");
+            finalize(g, "instance_args_2".into(), p.instance_args);
+            instance_cull(g, "instance_cull_2", p.instance_cull_second, true);
+            traverse(
+                g,
+                ["bvh_2_args_", "bvh_2_"],
+                p.traverse_candidates,
+                p.traverse_second,
+            );
+            cull(g, "cluster_cull_2", p.cull_second);
+            finalize(g, "finalize_args_2".into(), p.finalize_second);
+            expand(g, "expand_2", p.expand_second, 48);
+            raster(g, "raster_2", 64, true);
             // What the next frame's pass 1 tests against.
-            build_hzb(&mut g, "next_hzb");
+            build_hzb(g, "next_hzb_");
         }
 
         let (gx, gy) = (f.width.div_ceil(8), f.height.div_ceil(8));
         let mut resolve = g.add_pass("material_resolve", PassKind::Compute);
-        for id in sampled_targets {
+        for &id in sampled_targets {
             resolve = resolve.texture(id, Access::Sampled(CS));
         }
         resolve
@@ -2516,7 +2808,10 @@ impl Gpu {
                         res.push(tex(ctx, t)?);
                     }
                     res.push(BindingResource::whole(ctx.buffer(meshes)));
-                    res.extend(material_fetch);
+                    if let Some((view, sampler)) = material_fetch {
+                        res.push(BindingResource::TextureView(view));
+                        res.push(BindingResource::Sampler(sampler));
+                    }
                     ctx.push(Command::SetComputePipeline(p.resolve.1));
                     binder.bind(ctx, p.resolve.0, &res)?;
                     ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
@@ -2526,18 +2821,17 @@ impl Gpu {
 
         if let Some(dynamic) = dynamic {
             let gbuffer = [albedo, normal, emissive];
-            dynamic.add_pass(&mut g, binder, view, materials, gbuffer, vis, depth);
+            dynamic.add_pass(g, binder, view, materials, gbuffer, vis, depth);
         }
-        let [_, albedo, normal, emissive, ..] =
-            slot(&mut g, Slot::AfterGbuffer, &mut targets, &mut imports);
+        let [_, albedo, normal, emissive, ..] = slot(g, Slot::AfterGbuffer, &mut targets, imports);
 
         let debug = debug.map(|d| {
-            let buffers = d.import(&mut g);
+            let buffers = d.import(g);
             (d, buffers)
         });
         let shadow = debug
             .as_ref()
-            .and_then(|(d, buffers)| d.add_shadow_pass(&mut g, binder, view, *buffers));
+            .and_then(|(d, buffers)| d.add_shadow_pass(g, binder, view, *buffers));
         let lighting = shadow.map_or(p.lighting, |(_, pipeline)| pipeline);
         let shadow_map = shadow.map(|(map, _)| map);
         let mut lighting_pass = g
@@ -2571,11 +2865,11 @@ impl Gpu {
             }
         });
 
-        let [.., hdr, _] = slot(&mut g, Slot::AfterLighting, &mut targets, &mut imports);
+        let [.., hdr, _] = slot(g, Slot::AfterLighting, &mut targets, imports);
         if let Some(strands) = strands {
-            strands.add_pass(&mut g, binder, view, lights, hdr, depth, &mut imports);
+            strands.add_pass(g, binder, view, lights, hdr, depth, imports);
         }
-        let [.., hdr, _] = slot(&mut g, Slot::PostProcess, &mut targets, &mut imports);
+        let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
 
         g.add_pass("tonemap", PassKind::Render)
             .buffer(view, Access::Uniform(FS))
@@ -2603,16 +2897,16 @@ impl Gpu {
             });
 
         if let Some((debug, buffers)) = debug {
-            debug.add_pass(&mut g, binder, view, buffers, out, depth);
+            debug.add_pass(g, binder, view, buffers, out, depth);
         }
-        slot(&mut g, Slot::Overlay, &mut targets, &mut imports);
+        slot(g, Slot::Overlay, &mut targets, imports);
 
         if let Some((ui, imported)) = ui {
-            ui.add_passes(&mut g, binder, &imported, (out, output.desc));
+            ui.add_passes(g, binder, &imported, (out, out_desc));
         }
-        slot(&mut g, Slot::Ui, &mut targets, &mut imports);
+        slot(g, Slot::Ui, &mut targets, imports);
 
-        if let Some((frame, present)) = surface {
+        if let (Some((frame, present)), Some(output_view)) = (surface, output_view) {
             let desc = TextureDesc::d2(
                 OUTPUT_FORMAT,
                 f.width,
@@ -2640,9 +2934,32 @@ impl Gpu {
                     }
                 });
         }
-        g
     }
 }
+
+/// The scene buffers every view reads.
+#[derive(Clone, Copy)]
+struct Scene {
+    clusters: BufferId,
+    groups: BufferId,
+    vertices: BufferId,
+    triangles: BufferId,
+    instances: BufferId,
+    nodes: BufferId,
+    node_bounds: BufferId,
+    meshes: BufferId,
+    lights: BufferId,
+    materials: BufferId,
+}
+
+/// What only the main view draws: presenting, the debug overlay, strands, dynamic meshes, UI.
+type Extras = (
+    Option<(SurfaceFrame, Render)>,
+    Option<DebugFrame>,
+    Option<StrandFrame>,
+    Option<DynamicFrame>,
+    Option<(UiFrame, UiImports)>,
+);
 
 /// Copies each render target `(layer, texture)` into every mip of its layer of the portable
 /// material array `array`.

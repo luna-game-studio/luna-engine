@@ -307,3 +307,8 @@ fn async_readback() {
 fn async_readback_does_not_wait() {
     on_gpu(conformance::async_readback_does_not_wait_for_the_gpu);
 }
+
+#[test]
+fn rewrites_land_in_order_with_earlier_submits() {
+    on_gpu(conformance::rewrites_land_in_order_with_earlier_submits);
+}

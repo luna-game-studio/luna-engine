@@ -1,0 +1,234 @@
+# luna.core: modules, the schedule, generic ECS access, snapshots and docs.
+
+[[entry]]
+id = "op.docs.find"
+kind = "operation"
+summary = "Find how to do something: search the loaded modules' docs, then read an entry."
+keywords = ["help", "manual", "reference", "how to", "文档", "帮助"]
+goal = "Know which capability, component or function does what you need, and how to call it."
+steps = [
+  "Call `docs.search` with a few keywords; filter with `kind` (`capability`, `component`, `operation`, ...) or `module`.",
+  "Call `docs.get` with a hit's id. A capability's entry comes with its descriptor (input schema, examples); an operation's with the entries it uses.",
+  "Only enabled modules are documented: enable a module (`module.enable`) to see its entries.",
+]
+refs = ["docs.search", "docs.get", "module.list"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '[{"id": "docs.search", "args": {"query": "spawn entity"}}, {"id": "docs.get", "args": {"id": "ecs.spawn"}}]'
+
+[[entry]]
+id = "op.module.hot_reload"
+kind = "operation"
+summary = "Load a hot module from a native library or .wasm file, then reload it after rebuilding it."
+keywords = ["hot reload", "hot module", "plugin", "wasm", "dll", "热重载", "热插拔"]
+goal = "New module code runs in the engine without restarting it, and the World keeps its data."
+steps = [
+  "Put the module's manifest `<stem>.toml` (and its `docs/` directory) beside the built file.",
+  "Call `module.load_hot` with the file's path; the result names the module.",
+  "Rebuild the file, then call `module.reload` with the module's name. Its components keep their rows; a changed layout of its own components migrates by field name.",
+  "Check the module's state with `module.list`: `faulted` means its code failed and was unloaded.",
+]
+refs = ["module.load_hot", "module.reload", "module.list"]
+
+[[entry]]
+id = "op.module.disable_enable"
+kind = "operation"
+summary = "Turn a module off and on again; modules that depend on it are suspended meanwhile."
+keywords = ["module", "turn off", "pause feature", "unload"]
+goal = "A module's systems, capabilities and docs are gone until it is enabled again; its World data stays."
+steps = [
+  "Find the module's name with `module.list`.",
+  "Call `module.disable` with it. Enabled modules that depend on it become `suspended`.",
+  "Call `module.enable` to load it and the modules suspended for want of it again.",
+]
+refs = ["module.list", "module.disable", "module.enable"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '[{"id": "module.list", "args": {}}]'
+
+[[entry]]
+id = "op.ecs.edit_entities"
+kind = "operation"
+summary = "Create, read, change and remove entities and their components by name, without a dedicated capability."
+keywords = ["entity", "component", "edit", "data", "reflection"]
+goal = "Any reflected component of any module can be read and written by name."
+steps = [
+  "List the component types and their fields with `ecs.components`.",
+  "Spawn an entity with `ecs.spawn`, giving components by name with field values; missing fields take the component's defaults.",
+  "Find entities with `ecs.query`, read one with `ecs.get` and change fields with `ecs.set`.",
+  "Remove it with `ecs.despawn`; its children go with it.",
+]
+refs = ["ecs.components", "ecs.spawn", "ecs.query", "ecs.get", "ecs.set", "ecs.despawn"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '[{"id": "ecs.components", "args": {}}, {"id": "ecs.query", "args": {"components": ["luna-app::Catalog"]}}]'
+
+[[entry]]
+id = "op.ecs.save_restore"
+kind = "operation"
+summary = "Save the whole World as a snapshot and restore it later, or load its entities as new ones."
+keywords = ["save game", "snapshot", "rollback", "checkpoint", "存档"]
+goal = "The World returns exactly to a saved state, keeping entity ids."
+steps = [
+  "Call `ecs.snapshot.save` (with `channels` to keep events) and keep the returned bytes.",
+  "Call `ecs.snapshot.restore` with them to replace the World; with `remap` the entities are added as new ones instead.",
+]
+refs = ["ecs.snapshot.save", "ecs.snapshot.restore"]
+
+[[entry.examples]]
+lang = "invoke"
+code = '[{"id": "ecs.snapshot.save", "args": {}}]'
+
+[[entry]]
+id = "op.module.write"
+kind = "operation"
+summary = "Write a module: a manifest, registrations in load, and the docs, capability and contract checks."
+keywords = ["module authoring", "plugin", "extension", "new module", "模块"]
+goal = "A new feature that loads, unloads, reloads and is described to agents like every engine module."
+steps = [
+  "Write the manifest: `<owner>.<area>` name, semver version, `requires`, `provides`, `uses`, `contract` and `grants` (hot modules: `<stem>.toml` beside the file).",
+  "In `load`, register the contract's components, channels and blobs, the systems with their declared access, the capabilities and the API tables. Keep state in the World; caches rebuild in `load`.",
+  "Write the structured docs in the module's `docs/*.toml` and name the directory in the manifest's `docs`.",
+  "Test with `luna_app::testing::check_module`, `check_capabilities` and `check_docs` on a headless App.",
+]
+refs = ["module.list", "schedule.list", "docs.get"]
+
+[[entry]]
+id = "luna-app::Catalog"
+kind = "component"
+summary = "On the `luna.core` singleton: the capability catalog's version as of the frame's start."
+fields = [
+  { name = "version", type = "u64" },
+]
+
+[[entry]]
+id = "luna-app::InvokeRequest"
+kind = "channel"
+summary = "A queued invocation; `ticket` is its sequence number in the channel."
+details = "A queued invocation; `ticket` is its sequence number in the channel. The payload is the JSON `{\"id\": capability, \"args\": {..}}`, or `{\"catalog\": true}` for the catalog."
+fields = [
+  { name = "ticket", type = "u64" },
+]
+
+[[entry]]
+id = "luna-app::InvokeResult"
+kind = "channel"
+summary = "The result of the invocation with `ticket`: `status` from the status table."
+details = "The result of the invocation with `ticket`: `status` from the status table. The payload is the JSON output when `status` is 0, else `{\"message\"}` (`{\"unknown\", \"suggestions\"}` for an unknown capability)."
+fields = [
+  { name = "ticket", type = "u64" },
+  { name = "status", type = "i32" },
+]
+
+[[entry]]
+id = "docs.get"
+kind = "capability"
+summary = "Returns one doc entry; a capability's comes with its descriptor, an operation's with the entries it uses."
+
+[[entry]]
+id = "docs.search"
+kind = "capability"
+summary = "Finds doc entries of the loaded modules by keywords: capabilities, components, functions and operation guides."
+
+[[entry]]
+id = "ecs.attach"
+kind = "capability"
+summary = "Makes an entity a child of another, in front of a sibling or last."
+
+[[entry]]
+id = "ecs.child.list"
+kind = "capability"
+summary = "Lists an entity's children in order, and its parent."
+
+[[entry]]
+id = "ecs.components"
+kind = "capability"
+summary = "Lists registered component types with their size, alignment and fields."
+
+[[entry]]
+id = "ecs.despawn"
+kind = "capability"
+summary = "Despawns an entity and all its components, with its children."
+
+[[entry]]
+id = "ecs.detach"
+kind = "capability"
+summary = "Takes an entity, with its children, out of its parent."
+
+[[entry]]
+id = "ecs.events"
+kind = "capability"
+summary = "Reads the events of a channel after a sequence number, records decoded by field."
+
+[[entry]]
+id = "ecs.get"
+kind = "capability"
+summary = "Reads all components and blobs of an entity as JSON."
+
+[[entry]]
+id = "ecs.query"
+kind = "capability"
+summary = "Finds entities that have all the given components."
+
+[[entry]]
+id = "ecs.set"
+kind = "capability"
+summary = "Writes field values into components of an existing entity, adding components it lacks."
+
+[[entry]]
+id = "ecs.singleton.get"
+kind = "capability"
+summary = "Reads a singleton entity, found by name, with all its components and blobs."
+
+[[entry]]
+id = "ecs.snapshot.restore"
+kind = "capability"
+summary = "Replaces the World with a snapshot, or loads its entities as new ones."
+
+[[entry]]
+id = "ecs.snapshot.save"
+kind = "capability"
+summary = "Saves the whole World as snapshot bytes."
+
+[[entry]]
+id = "ecs.spawn"
+kind = "capability"
+summary = "Spawns an entity with components given by name and JSON field values, and optional blobs."
+
+[[entry]]
+id = "ecs.symbol.list"
+kind = "capability"
+summary = "Lists the World's interned symbols: names whose index is their id."
+
+[[entry]]
+id = "module.disable"
+kind = "capability"
+summary = "Disables a module: removes its systems and capabilities, keeps its World data."
+
+[[entry]]
+id = "module.enable"
+kind = "capability"
+summary = "Enables a disabled module, registering its systems and capabilities again."
+
+[[entry]]
+id = "module.list"
+kind = "capability"
+summary = "Lists every registered module with its manifest, plugin, state and what it owns."
+
+[[entry]]
+id = "module.load_hot"
+kind = "capability"
+summary = "Loads a hot module from a native library or .wasm file and enables it."
+
+[[entry]]
+id = "module.reload"
+kind = "capability"
+summary = "Disables and re-enables a module; a hot module picks up the new code from its file."
+
+[[entry]]
+id = "schedule.list"
+kind = "capability"
+summary = "Lists every stage's systems in run order with module, labels, constraints, declared access and parallel switch."

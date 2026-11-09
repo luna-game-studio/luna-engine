@@ -1,0 +1,12 @@
+# The jump example module: counts presses of the `jump` action from fixed steps.
+
+[[entry]]
+id = "jump.count"
+kind = "capability"
+summary = "Presses of the jump action seen by fixed steps, and how many steps saw it."
+details = """The module's fixed-step system reads each action's `luna-platform-module::StepInput` and \
+adds the presses of the `jump` action, so a press counts once whether its frame ran zero, one or \
+several fixed steps."""
+returns = "`{presses, steps}`"
+since = "0.1.0"
+see_also = ["luna-platform-module::StepInput"]

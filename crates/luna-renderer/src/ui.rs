@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use bytemuck::{Pod, Zeroable};
 use luna_ecs::{BlobId, Entity, World, component};
 use luna_platform::log;
-use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
+use luna_render_graph::{Access, BufferId, Name, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
 use crate::PIXELS_BLOB;
@@ -493,8 +493,9 @@ pub(crate) struct UiGpu {
 /// One root as a frame draws it.
 #[derive(Clone)]
 struct FrameRoot {
-    /// What its passes are called.
-    name: String,
+    /// What its passes are called, and its passes drawing into a layer.
+    name: Name,
+    layer_name: Name,
     buffers: [GpuBuffer; 5],
     /// The batches that draw, with their index in the root's list.
     batches: Vec<(u32, UiBatch)>,
@@ -704,8 +705,12 @@ impl UiGpu {
             }
             let frame_root = FrameRoot {
                 name: match target {
-                    Some(_) => format!("ui.{}", e.to_bits()),
+                    Some(_) => Name::indexed("ui.", e.to_bits()),
                     None => "ui".into(),
+                },
+                layer_name: match target {
+                    Some(_) => Name::indexed("ui.layer.", e.to_bits()),
+                    None => "ui.layer".into(),
                 },
                 buffers: root.buffers,
                 batches: root.batches(),
@@ -1165,7 +1170,7 @@ impl UiFrame {
                     continue;
                 }
                 if let Some(load) = clear.take() {
-                    clear_pass(g, &root.name, target, load);
+                    clear_pass(g, root.name, target, load);
                 }
                 let layer = g.create_texture("ui_layer", layer_desc);
                 copy_pass(g, last, layer, layer_desc);
@@ -1180,7 +1185,7 @@ impl UiFrame {
             last = into;
         }
         if let Some(load) = clear {
-            clear_pass(g, &root.name, target, load);
+            clear_pass(g, root.name, target, load);
         }
     }
 
@@ -1199,10 +1204,10 @@ impl UiFrame {
     ) {
         let ids = imports.buffers[i];
         let name = match run[0].1.layer {
-            0 => self.roots[i].name.clone(),
-            _ => format!("{}.layer", self.roots[i].name),
+            0 => self.roots[i].name,
+            _ => self.roots[i].layer_name,
         };
-        let mut pass = g.add_pass(&name, PassKind::Render);
+        let mut pass = g.add_pass(name, PassKind::Render);
         for id in ids {
             pass = pass.buffer(id, Access::StorageRead(VS_FS));
         }
@@ -1289,7 +1294,7 @@ fn layer_usage() -> TextureUsage {
 }
 
 /// A render pass that only clears `target`.
-fn clear_pass(g: &mut RenderGraph<'static>, name: &str, target: TextureId, load: LoadOp<[f64; 4]>) {
+fn clear_pass(g: &mut RenderGraph<'static>, name: Name, target: TextureId, load: LoadOp<[f64; 4]>) {
     g.add_pass(name, PassKind::Render)
         .color_attachment(target, load, StoreOp::Store)
         .record(|_| Ok(()));

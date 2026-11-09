@@ -2,19 +2,20 @@
 
 Resolves the map ticket "MCP capability layer". Evidence: `docs/research/mcp-progressive-disclosure.md` (§6). Requirements R6.1–R6.4. Decision record: `docs/adr/0003-agents-reach-the-engine-through-four-static-mcp-tools.md`.
 
-> **Paradigm (R11).** Built (R11-03): capability ids take their verb from a closed list, descriptors carry `module`, `since`, `deprecated` and `aliases`, and the bridge uses `luna-app`'s descriptor type (`docs/design/paradigm.md` §15.2). Errors carry the status name of the one status table (§15.3; R11-02), and the agent link is an ordinary module served through the invoke boundary (§10.5; R11-21).
+> **Paradigm (R11).** Built (R11-03): capability ids take their verb from a closed list, descriptors carry `module`, `since`, `deprecated` and `aliases`, and the bridge uses `luna-app`'s descriptor type (`docs/design/paradigm.md` §15.2). Errors carry the status name of the one status table (§15.3; R11-02), and the agent link is an ordinary module served through the invoke boundary (§10.5; R11-21). Built (R11-45): search and docs come from the engine's structured doc store through `docs.search` and `docs.get`; the bridge no longer reads `docs/`.
 
 ## Shape
 
 ```
 agent ──stdio, MCP (both eras, rmcp)──> luna-mcp ──ws://127.0.0.1:7710, JSON-RPC──> engine
-                                          │ doc index (docs/**/*.md + GLOSSARY.md)    (native process,
-                                          │ capability index (engine catalog)          or wasm in a tab)
+                                                                                     (native process,
+                                                                                      or wasm in a tab;
+                                                                                      doc store, catalog)
 ```
 
 - The agent only ever sees four static tools. Capabilities are data behind them.
 - The engine owns its Capability Catalog (`luna-app`) and never links MCP or tokio. It reaches the bridge as a WebSocket **client** (`luna-agent-link`), because a browser page cannot listen.
-- `luna-mcp` is a native binary and library. It speaks MCP over stdio with `rmcp` 3.8 (dual-era: `initialize` for 2025-11-25 clients, `server/discover` + per-request `_meta` for 2026-07-28 clients), and runs the engine link server and the doc index.
+- `luna-mcp` is a native binary and library. It speaks MCP over stdio with `rmcp` 3.8 (dual-era: `initialize` for 2025-11-25 clients, `server/discover` + per-request `_meta` for 2026-07-28 clients), and runs the engine link server. It keeps no docs of its own: `luna_search`, `luna_describe` and `luna_read_doc` run the engine's `docs.search` and `docs.get` capabilities through the link, so every tool needs a connected engine.
 
 ## Capability descriptor (engine side)
 
@@ -102,21 +103,20 @@ Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 {"type":"object","additionalProperties":false,"required":["query"],"properties":{
   "query":{"type":"string","description":"Keywords or a short phrase."},
   "kind":{"type":"string","enum":["any","capability","doc"],"default":"any"},
-  "module":{"type":"string","description":"Only capabilities of this module, by name or area, e.g. 'luna.renderer' or 'render'."},
+  "module":{"type":"string","description":"Only entries of this module, or capabilities of this area, e.g. 'luna.renderer' or 'render'."},
   "limit":{"type":"integer","minimum":1,"maximum":25,"default":8}}}
 ```
 
-- Output (`outputSchema` declared): `{hits: [{id, kind: "capability"|"doc", title, summary, score}], total, note?}`. `total` counts matches before `limit`. Hits never carry schemas. The text block has one line per hit: `<id> [<kind>] <title> — <summary>`.
-- `module` keeps capabilities whose `module` is that name or whose id's area (first segment) is that area.
-- A doc hit's `summary` is the first line of the section containing a query term, cut to 160 chars.
-- Without an engine: `kind: "any"` returns doc hits and sets `note` to the no-engine message; `kind: "capability"` or a `module` filter is an `isError` result.
+- Runs `docs.search` on the engine (`kind: "capability"` asks for capability entries, `"doc"` for every other kind).
+- Output (`outputSchema` declared): `{hits: [{id, kind: "capability"|"doc", title, summary, score}], total}`. A capability hit's id is the capability id; any other entry's id is `doc:<entry id>` (`doc:luna-scene::Transform`). `total` counts matches before `limit`. Hits never carry schemas. The text block has one line per hit: `<id> [<kind>] <title> — <summary>`.
+- Without an engine: an `isError` result with the no-engine message.
 
 ### `luna_describe`
 
 Annotations: `readOnlyHint: true`, `openWorldHint: false`. Input `{"id": string}` (required, no other fields).
 
-- Result: the CapabilityDesc as JSON in `structuredContent` (and as text).
-- Unknown id: `isError`, listing the three closest capability ids. A `doc:` id points to `luna_read_doc`. No engine: the no-engine message.
+- Runs `docs.get` on the engine and returns the capability descriptor it carries as JSON in `structuredContent` (and as text). A former id (alias) reaches the renamed capability.
+- Unknown id: `isError` with the engine's message naming the three closest entry ids. A `doc:` id, or an entry that is not a capability, points to `luna_read_doc`. No engine: the no-engine message.
 
 ### `luna_invoke`
 
@@ -137,14 +137,14 @@ Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
 ```json
 {"type":"object","additionalProperties":false,"required":["id"],"properties":{
-  "id":{"type":"string","description":"Doc id from luna_search, e.g. 'doc:design/modules.md#app'."},
+  "id":{"type":"string","description":"Doc id from luna_search, e.g. 'doc:luna-scene::Transform'."},
   "offset":{"type":"integer","minimum":0,"default":0},
   "max_chars":{"type":"integer","minimum":100,"maximum":50000,"default":8000}}}
 ```
 
-- `doc:<path>#<slug>` returns one section, `doc:<path>` the whole file; the `doc:` prefix may be omitted.
+- Runs `docs.get` with the id (the `doc:` prefix may be omitted) and renders the entry as markdown: `# <id> (<kind>, module <module>)`, the summary, details, goal, numbered steps, parameters, fields, returns, errors, examples, since, deprecation and see-also; an operation ends with `## Uses`, one line per entry it references.
 - Offsets count characters. A cut page ends with `[truncated: chars A..B of N; call luna_read_doc with offset=B to continue]`.
-- Unknown id: `isError` with the three closest doc ids.
+- Unknown id: `isError` with the engine's message naming the three closest ids.
 
 ### No engine connected
 
@@ -152,37 +152,18 @@ The message is: `no engine connected; open the game page or start the native eng
 
 ### Server instructions
 
-Under 1,000 characters: search first, describe before the first invoke of an id, read docs with `luna_read_doc`; search and read work without an engine.
+Under 1,000 characters: search first, describe before the first invoke of an id, read doc entries with `luna_read_doc`; every tool needs a connected engine.
 
-## Doc ids and the corpus
+## Docs
 
-- Corpus: every `*.md` under the docs root (`--docs <dir>`, default the workspace `docs/`), plus `GLOSSARY.md` next to that root. Docs are read once at bridge start.
-- Files split at H2 and H3 headings (not inside code fences). The text before the first H2 is the lead section, named after the H1.
-- Id: `doc:<path>#<slug>`. `<path>` is relative to the docs root with `/` separators (`GLOSSARY.md` for the glossary). The slug is the heading lowercased, spaces to `-`, characters other than letters, digits, `-` and `_` dropped; CJK stays (`doc:requirements.md#r5-渲染`). Repeated slugs in a file get `-1`, `-2`, ...
-- Title: the heading breadcrumb, `H1 > H2 > H3`.
+The engine serves the structured docs of its loaded modules (`docs/design/modules.md` "Structured docs"); the bridge only forwards. Search is BM25 in `luna-app` (k1 = 1.2, b = 0.75) over the entries of the enabled modules plus the capabilities that have no entry, rebuilt when a module's docs or the catalog change. Field boosts: id 3, capability title 3, keywords 2, summary 2, params and fields 1.5, details, goal, steps and the capability description 1. The tokenizer lowercases, splits on anything not a letter or digit and at camelCase and acronym boundaries, and turns CJK runs into overlapping bigrams; no stemming. An exact id or title match ranks first. An empty query lists every entry that passes the filters, in id order and without a limit. People browse the same store over HTTP through `luna.docs_http` (`docs/design/modules.md` "Structured docs").
 
-## Search index
-
-One hand-written BM25 index (k1 = 1.2, b = 0.75) over doc sections and catalog entries, rebuilt when the catalog changes.
-
-- Fields and boosts (summed into one weighted term frequency and length per entry):
-
-  | Field | Doc section | Capability | Boost |
-  |---|---|---|---|
-  | id | id | id | 3 |
-  | title | breadcrumb | title | 3 |
-  | keywords | — | keywords | 2 |
-  | summary | — | summary | 2 |
-  | parameters | — | property names and descriptions walked from `input_schema` | 1.5 |
-  | body | section text | description | 1 |
-
-- Tokenizer: lowercase; split on anything not a letter or digit (so `.`, `_`, `-`) and at camelCase and acronym boundaries (`HTTPServer` → `http server`). CJK runs (Han, kana, Hangul) become overlapping bigrams; a lone CJK character stays a unigram. No stemming.
-- An exact id or exact title match (case-insensitive) always ranks first.
-- Golden queries in the bridge tests: `延迟渲染` → `doc:requirements.md#r5-渲染`; `spawn entity` → `ecs.spawn`; `hot reload module` → a `doc:design/modules.md#...` section in the top five; `debug view` → `render.set_debug_view`.
+Golden queries (`crates/luna-demo/tests/demo.rs`, against the demo App's store): `spawn entity` → `ecs.spawn`; `debug view` (capabilities) → `render.set_debug_view`; `hot reload module` → `op.module.hot_reload` in the top five; `延迟渲染` → `op.render.deferred`; `drop a rigid body` (capabilities) → `physics.create_body` in the top three. `crates/luna-agent-link/tests/link.rs` runs search, read and describe through a real bridge and engine.
 
 ## Deferred
 
-- MCP resources (`luna://doc/{path}`, `luna://capability/{id}`): not served. Docs are reachable through `luna_read_doc`, which every client can call.
+- MCP resources (`luna://doc/{id}`, `luna://capability/{id}`): not served. Docs are reachable through `luna_read_doc`, which every client can call.
+- Docs without an engine: the human design docs stay markdown under `docs/` for people; agents read the structured docs of a running engine.
 - JSON Schema validation in the bridge: the engine validates by deserializing; the bridge adds the schema to the error.
 - Several engines at once: one current engine. An explicit `engine` argument can be added later.
 - An opt-in mode exposing every capability as a native MCP tool, for clients with tool search.
