@@ -1,8 +1,10 @@
 //! `abi.json` may only grow from `abi.lock.json`, the last released description: existing
 //! entries may gain `deprecated` and nothing else, new entries carry a new `since`, host
 //! functions are appended at the end of the table, and the status table only gains codes. Each
-//! API table description (`crates/<crate>/api/<name>.json`) grows from its `<name>.lock.json` by
-//! the same rules; all its entries are appended, since an entry's index is its id.
+//! API table description (`crates/<crate>/api/<name>.json`, and a script module's
+//! `api/<name>.json` under `crates/<crate>/examples/` or `scripts/`) grows from its
+//! `<name>.lock.json` by the same rules; all its entries are appended, since an entry's index is
+//! its id.
 
 use std::path::Path;
 
@@ -179,12 +181,36 @@ fn changing_a_status_code_fails() {
     assert!(check(&sample(), &current).unwrap_err().contains("status"));
 }
 
-/// Every `crates/*/api/<name>.json` next to its `<name>.lock.json`.
+/// The `api` directories under `dir`, at any depth.
+fn api_dirs(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries {
+        let path = e.unwrap().path();
+        if !path.is_dir() {
+            continue;
+        }
+        if path.file_name().is_some_and(|n| n == "api") {
+            out.push(path.clone());
+        }
+        api_dirs(&path, out);
+    }
+}
+
+/// Every `<name>.json` next to its `<name>.lock.json` in `crates/*/api/` and, for script
+/// modules, in the `api/` directories under `crates/*/examples/` and `crates/*/scripts/`.
 fn api_descriptions() -> Vec<(Value, Value)> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut found = Vec::new();
+    let mut dirs = Vec::new();
     for dir in std::fs::read_dir(&crates).unwrap() {
-        let api = dir.unwrap().path().join("api");
+        let dir = dir.unwrap().path();
+        dirs.push(dir.join("api"));
+        api_dirs(&dir.join("examples"), &mut dirs);
+        api_dirs(&dir.join("scripts"), &mut dirs);
+    }
+    let mut found = Vec::new();
+    for api in dirs {
         let Ok(files) = std::fs::read_dir(&api) else {
             continue;
         };
@@ -216,6 +242,19 @@ fn every_api_table_description_only_grows_from_its_lock() {
     for (lock, current) in found {
         check(&lock, &current).unwrap_or_else(|e| panic!("{}: {e}", current["api"]["name"]));
     }
+}
+
+#[test]
+fn a_script_api_description_is_checked_append_only() {
+    let found = api_descriptions();
+    let turret = found
+        .iter()
+        .find(|(_, d)| d["api"]["name"] == "game.turret.v1");
+    let (lock, current) = turret.expect("the turret script's table is found beside the script");
+    check(lock, current).unwrap();
+    let mut shrunk = current.clone();
+    shrunk["functions"].as_array_mut().unwrap().remove(1);
+    assert!(check(lock, &shrunk).unwrap_err().contains("removed"));
 }
 
 fn api_sample() -> Value {

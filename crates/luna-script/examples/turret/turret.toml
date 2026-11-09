@@ -1,0 +1,24 @@
+# The example turret script module's manifest, read before any of its code runs. Its entry
+# file is `turret.ts` beside it; the table it provides is described in `api/`.
+name = "game.turret"
+version = "0.1.0"
+docs = "docs"
+
+[[requires]]
+name = "luna.scene"
+version = "*"
+
+[provides]
+apis = [{ name = "game.turret.v1", minor = 0 }]
+
+[uses]
+apis = [{ name = "luna.physics.query.v1", minor = 0 }]
+
+[contract]
+components = ["game.turret::Turret"]
+channels = ["game.turret::Fired"]
+
+# Applied when luna.script sandboxes its script modules.
+[limits]
+fuel_per_frame = 10_000_000
+memory_mb = 16

@@ -28,5 +28,6 @@ rquickjs = { version = "0.14.0", features = ["disable-assertions", "loader", "pa
 serde_json = "1"
 
 [dev-dependencies]
+luna-physics-module = { path = "../luna-physics-module" }
 luna-scene = { path = "../luna-scene" }
 oxc_ast = "0.158"

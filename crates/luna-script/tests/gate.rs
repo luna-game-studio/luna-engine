@@ -4,6 +4,9 @@
 //! The system gate adds three f32 velocity fields times `dt` to three position fields per row:
 //! nine view accessor calls per row. QuickJS-NG interprets each call (about 25 ns), so the pass
 //! takes about 2.5 times a loop over bare typed arrays.
+//!
+//! The API call gate times a chunk whose every row calls a Rust module's `chunk` entry through
+//! the wrapper `api.use` made: the input record written, the host call and the output read.
 
 mod common;
 
@@ -58,6 +61,79 @@ fn a_100k_row_two_column_system_takes_at_most_50_ms_per_frame_on_quickjs() {
     println!("100k rows, two columns, 4096-row chunks on QuickJS-NG: {median:.2} ms per frame");
     assert_eq!(state(&app, "t.gate"), Some(luna_app::ModuleState::Enabled));
     assert!(median <= 50.0, "{median:.2} ms per frame");
+}
+
+luna_ecs::component! {
+    #[derive(Default)]
+    pub struct Number { pub value: f32 }
+}
+
+/// Provides `t.math.v1` with the one `chunk` entry `double`.
+struct Math;
+
+impl luna_app::Module for Math {
+    fn manifest(&self) -> luna_app::ModuleManifest {
+        luna_app::ModuleManifest::new("t.math", "1.0.0").provides_api("t.math.v1", 0)
+    }
+    fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
+        let layout = r#"{"name": "Number", "size": 4, "align": 4,
+            "fields": [{"name": "value", "offset": 0, "kind": "f32", "count": 1}]}"#;
+        let table = format!(
+            r#"{{"api": {{"name": "t.math.v1", "minor": 0}}, "functions": [
+                {{"name": "double", "since": 0, "thread": "chunk", "input": {layout}, "output": {layout}}}]}}"#
+        );
+        ctx.provide_api(&table, |call| {
+            let Ok(n) = call.input::<Number>() else {
+                return luna_abi::status::INVALID;
+            };
+            call.output(&Number {
+                value: n.value * 2.0,
+            })
+        })
+    }
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn a_script_api_call_from_a_chunk_takes_at_most_2_us_on_quickjs() {
+    const ROWS: usize = 10_000;
+    let mut app = app();
+    app.add_module(Math).unwrap();
+    script(
+        &mut app,
+        "t.calls",
+        "[uses]\napis = [{ name = \"t.math.v1\", minor = 0 }]\n",
+        r#"
+        import { api, component, f32, system } from "luna";
+        const N = component("t.calls::N", { value: f32 });
+        export function load() {
+          const math = api.use("t.math.v1");
+          system({ name: "t.calls.double", query: { write: [N] }, run(chunk) {
+            const n = chunk.write(N);
+            for (let i = 0; i < chunk.len; i++) n.setValue(i, math.double({ value: n.value(i) }).value);
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    for _ in 0..ROWS {
+        spawn(&mut app, &[("t.calls::N", &1f32.to_ne_bytes())]);
+    }
+    for _ in 0..3 {
+        app.update();
+    }
+    let mut times: Vec<f64> = (0..20)
+        .map(|_| {
+            let t = Instant::now();
+            app.update();
+            t.elapsed().as_secs_f64() * 1e6 / ROWS as f64
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    println!("one API call from a script chunk on QuickJS-NG: {median:.3} µs");
+    assert_eq!(state(&app, "t.calls"), Some(luna_app::ModuleState::Enabled));
+    assert!(median <= 2.0, "{median:.3} µs per call");
 }
 
 #[test]

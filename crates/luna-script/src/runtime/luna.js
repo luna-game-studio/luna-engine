@@ -125,6 +125,11 @@ function makeView(desc, mode, what) {
         ? (i, k, v) => { a[i * s + o + k] = v; marks[i] = 1; }
         : (i, k, v) => { a[i * s + o + k] = v; };
     }
+    if (f.kind === "u64" || f.kind === "i64") {
+      // 64-bit fields hold BigInts; a number (a JSON default, a record field) is converted.
+      const store = set, big = (v) => (typeof v === "bigint" ? v : BigInt(v));
+      set = f.count === 1 ? (i, v) => store(i, big(v)) : (i, k, v) => store(i, k, big(v));
+    }
     view[f.name] = get;
     view[setter(f.name)] = mode === READ ? deny : set;
   }
