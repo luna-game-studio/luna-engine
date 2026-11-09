@@ -321,7 +321,14 @@ pub(crate) fn key(
     }
     // A printable key types through its text record; the key itself stops here.
     let plain = r.flags & (MOD_CTRL | MOD_ALT | MOD_META) == 0;
-    plain && te.editable && text.chars().any(|c| !c.is_control())
+    // Without the key's text, a logical key of one char is that char.
+    let name = luna_platform::key_name(&k.key);
+    let typed = if text.is_empty() && name.chars().count() == 1 {
+        name
+    } else {
+        text
+    };
+    plain && te.editable && typed.chars().any(|c| !c.is_control())
 }
 
 /// Types `text` at every caret, char by char, as one typing undo step with the typing before.
