@@ -39,6 +39,7 @@ use luna_platform_module::{
 pub use dnd::{
     DRAG_DATA, PREVIEW_LAYER, UiDrag, UiDragSource, UiDropTarget, cancel_drag, dragging, force_drag,
 };
+pub(crate) use focus::grab as focus_grab;
 pub(crate) use focus::provide as provide_focus_api;
 pub use focus::{
     FOCUS_ACCESSIBILITY, FOCUS_ALL, FOCUS_BEHAVIOR_DISABLED, FOCUS_BEHAVIOR_ENABLED,
@@ -52,7 +53,7 @@ pub use hit::{
 };
 pub(crate) use hit::{has_point, shown_in};
 pub use keys::CONSUMES;
-pub(crate) use keys::key_cause;
+pub(crate) use keys::{action_matches, key_cause};
 pub use nav::{
     SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, find_focus_neighbor, find_next_valid_focus,
     find_prev_valid_focus,
@@ -225,6 +226,12 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::foldable::pointer(world, n, ev.record, ev.at) {
             return true;
         }
+        if f != MOUSE_IGNORE
+            && (widgets::line_edit::pointer(world, n, ev.record, ev.at)
+                || widgets::spin_box::pointer(world, n, ev.record, ev.at))
+        {
+            return true;
+        }
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
         if f == MOUSE_STOP && !force_pass {
             return true;
@@ -303,13 +310,14 @@ impl Router {
         events::dispatch(world, inputs, |world, commands, (seq, record, payload)| {
             if handled.contains(&seq) {
                 self.skip(world, root, &record);
-            } else if !self.route(world, commands, root, seq, &record) {
+            } else if !self.route(world, commands, root, seq, &record, &payload) {
                 let sent = world.send_event(self.unhandled, record_bytes(&record), &payload);
                 sent.expect("UnhandledInput records fit their channel");
             }
         });
         self.drag.seen = dnd::dragging(world);
         self.tooltip_tick(world);
+        widgets::spin_box::tick(world);
     }
 
     /// Drops what the tree no longer holds: hovered, captured and focused nodes that were
@@ -386,6 +394,7 @@ impl Router {
         root: Entity,
         seq: u64,
         r: &InputEvent,
+        payload: &[u8],
     ) -> bool {
         let cause = cause_of(r);
         if let Some(handled) = self.windows(world, root, r) {
@@ -441,7 +450,7 @@ impl Router {
             | INPUT_GAMEPAD_BUTTON
             | INPUT_GAMEPAD_AXIS => {
                 let root = overlay::focused_window(world).unwrap_or(root);
-                self.keys.route(world, root, seq, r)
+                self.keys.route(world, root, seq, r, payload)
             }
             _ => false,
         }

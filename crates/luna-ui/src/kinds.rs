@@ -94,6 +94,8 @@ fn builtin(world: &mut World) {
     widgets::range::define_kinds(world);
     widgets::button::define_kinds(world);
     widgets::foldable::define_kinds(world);
+    widgets::line_edit::define_kinds(world);
+    widgets::spin_box::define_kinds(world);
     overlay::define_kinds(world);
 }
 
@@ -167,6 +169,10 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> &'static [(u8, &'static s
     } else if let Some(items) = widgets::range::theme_items(world, e) {
         items
     } else if let Some(items) = widgets::foldable::theme_items(world, e) {
+        items
+    } else if let Some(items) = widgets::line_edit::theme_items(world, e) {
+        items
+    } else if let Some(items) = widgets::spin_box::theme_items(world, e) {
         items
     } else if world.get::<UiMargin>(e).is_some() {
         &[

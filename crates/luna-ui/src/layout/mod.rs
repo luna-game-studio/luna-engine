@@ -152,6 +152,8 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         })
         .or_else(|| widgets::visuals::measure_fn(world, e))
         .or_else(|| widgets::range::measure_fn(world, e))
+        .or_else(|| widgets::line_edit::measure_fn(world, e))
+        .or_else(|| widgets::spin_box::measure_fn(world, e))
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
@@ -310,6 +312,9 @@ impl Cache {
             track::<arrangers::UiFlow>(world, Source::Arranger),
             track::<arrangers::UiSplit>(world, Source::Arranger),
             track::<widgets::foldable::UiFoldable>(world, Source::Arranger),
+            track::<widgets::line_edit::UiLineEdit>(world, Source::Kind),
+            track::<widgets::line_edit::UiTextEdit>(world, Source::Kind),
+            track::<widgets::spin_box::UiSpinBox>(world, Source::Kind),
             track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
@@ -372,6 +377,8 @@ impl Cache {
         kinds::complete_requested(world, &mut self.kinds);
         widgets::range::sync(world);
         widgets::foldable::sync(world);
+        widgets::spin_box::sync(world);
+        widgets::line_edit::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
         widgets::split::sync(world);
