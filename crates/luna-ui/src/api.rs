@@ -79,8 +79,14 @@ fn entry(call: &mut ApiCall) -> i32 {
 }
 
 fn range_set(call: &mut ApiCall) -> i32 {
-    let (Ok(RangeSet { node, value, silent }), Some(w)) =
-        (call.input::<RangeSet>(), call.world.write())
+    let (
+        Ok(RangeSet {
+            node,
+            value,
+            silent,
+        }),
+        Some(w),
+    ) = (call.input::<RangeSet>(), call.world.write())
     else {
         return status::INVALID;
     };

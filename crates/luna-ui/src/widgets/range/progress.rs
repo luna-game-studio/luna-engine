@@ -536,7 +536,17 @@ fn draw_textures(world: &World, e: Entity, t: &UiTextureProgress, l: &mut DrawLi
         );
         let tex = texture_size(world, Some(p));
         if t.nine_patch_stretch && !radial_mode {
-            nine_patch(world, t, p, true, t.fill_mode, ratio, t.tint_progress, size, l);
+            nine_patch(
+                world,
+                t,
+                p,
+                true,
+                t.fill_mode,
+                ratio,
+                t.tint_progress,
+                size,
+                l,
+            );
         } else if radial_mode {
             let s = if t.nine_patch_stretch { size } else { tex };
             let val = (ratio * t.radial_fill_degrees as f64 / 360.0) as f32;

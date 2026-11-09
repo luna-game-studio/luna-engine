@@ -2,8 +2,12 @@
 //! sliders, scroll bars, progress bars and texture progress bars
 //! (`test_texture_progress_bar.cpp`).
 
-use luna_ecs::Entity;
+use luna_app::App;
+use luna_ecs::{Entity, World};
 use luna_platform::MouseButton::Left;
+use luna_renderer::{
+    Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData, UiPrim,
+};
 use luna_ui::testing::UiTestApp;
 use luna_ui::widgets::range::*;
 use luna_ui::*;
@@ -74,7 +78,11 @@ fn values_snap_to_steps_from_the_minimum_in_decimal() {
         step: 0.2,
         ..UiRange::default()
     };
-    assert_eq!(r.snapped(0.36), 0.2 + 0.1, "the step from the minimum, plus it");
+    assert_eq!(
+        r.snapped(0.36),
+        0.2 + 0.1,
+        "the step from the minimum, plus it"
+    );
     assert_eq!(r.snapped(0.5), 0.5);
     let r = UiRange {
         step: 0.1,
@@ -102,11 +110,12 @@ fn the_upper_clamp_leaves_room_for_the_page_after_snapping() {
         ..UiRange::default()
     };
     assert_eq!(r.clamped(10.0), 9.0, "snapped down, then inside");
-    assert_eq!(r.clamped(11.0), 10.0, "snapped to 12, clamped to the maximum");
-    let r = UiRange {
-        page: 4.0,
-        ..r
-    };
+    assert_eq!(
+        r.clamped(11.0),
+        10.0,
+        "snapped to 12, clamped to the maximum"
+    );
+    let r = UiRange { page: 4.0, ..r };
     assert_eq!(r.clamped(10.0), 6.0);
     let r = UiRange {
         rounded: true,
@@ -155,7 +164,8 @@ fn a_new_minimum_emits_value_changed_before_changed() {
     set_step(ui.world(), e, 0.5).unwrap();
     assert_eq!(
         value_events(&mut ui),
-        [ev("changed", e, 0.0), ev("changed", e, 0.0), ev("changed", e, 0.0)]
+        vec![ev("changed", e, 0.0); 4],
+        "maximum 10, maximum 20, page and step"
     );
 }
 
@@ -200,7 +210,11 @@ fn shared_ranges_hold_one_value_and_each_reports_its_change() {
         "only the joining range reports"
     );
     share(ui.world(), c, b).unwrap();
-    assert_eq!(ui.get::<UiRange>(c).share, Some(a), "sharing joins the group");
+    assert_eq!(
+        ui.get::<UiRange>(c).share,
+        Some(a),
+        "sharing joins the group"
+    );
     value_events(&mut ui);
     set_value(ui.world(), c, 40.0).unwrap();
     assert_eq!([value(&ui, a), value(&ui, b), value(&ui, c)], [40.0; 3]);
@@ -209,7 +223,10 @@ fn shared_ranges_hold_one_value_and_each_reports_its_change() {
     assert_eq!(got[0], ev("value_changed", c, 40.0), "the setter first");
     unshare(ui.world(), b).unwrap();
     set_value(ui.world(), a, 50.0).unwrap();
-    assert_eq!([value(&ui, a), value(&ui, b), value(&ui, c)], [50.0, 40.0, 50.0]);
+    assert_eq!(
+        [value(&ui, a), value(&ui, b), value(&ui, c)],
+        [50.0, 40.0, 50.0]
+    );
 }
 
 #[test]
@@ -314,7 +331,9 @@ fn right_to_left_and_vertical_sliders_grow_toward_the_start_and_the_top() {
     let (mut ui, s) = widget("hslider", [216.0, 16.0]);
     ui.place(s).layout_dir = DIR_RTL;
     ui.step();
-    ui.mouse_button([58.0, 8.0], Left, true);
+    // Placed from the right edge under RTL.
+    let x = ui.position(s)[0];
+    ui.mouse_button([x + 58.0, 8.0], Left, true);
     assert_eq!(value(&ui, s), 75.0);
     let (mut ui, v) = widget("vslider", [16.0, 216.0]);
     ui.mouse_button([8.0, 58.0], Left, true);
@@ -335,8 +354,11 @@ fn the_wheel_steps_a_scrollable_slider() {
 fn arrows_on_a_focused_slider_step_it_instead_of_moving_the_focus() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
-    let s = ui.spawn("hslider", root);
-    let next = ui.spawn("control", root);
+    // Directional focus stays within one top control.
+    let page = ui.spawn("control", root);
+    set_size(ui.world(), page, [600.0, 100.0], false).unwrap();
+    let s = ui.spawn("hslider", page);
+    let next = ui.spawn("control", page);
     for (e, x) in [(s, 0.0), (next, 300.0)] {
         set_position(ui.world(), e, [x, 0.0], false).unwrap();
         set_size(ui.world(), e, [216.0, 16.0], false).unwrap();
@@ -348,7 +370,11 @@ fn arrows_on_a_focused_slider_step_it_instead_of_moving_the_focus() {
     ui.action("ui_right");
     ui.action("ui_left");
     assert_eq!(value(&ui, s), 1.0);
-    assert_eq!(focus_owner(ui.world(), root), Some(s), "the slider kept the focus");
+    assert_eq!(
+        focus_owner(ui.world(), root),
+        Some(s),
+        "the slider kept the focus"
+    );
     ui.action("ui_end");
     assert_eq!(value(&ui, s), 100.0);
     ui.action("ui_home");
@@ -413,15 +439,14 @@ fn smooth_scroll_bars_page_toward_the_target_over_frames() {
     ui.get_mut::<UiScrollBar>(b).smooth_scroll = true;
     ui.step();
     ui.mouse_button([4.0, 200.0], Left, true);
-    assert_eq!(value(&ui, b), 40.0, "not at once");
     assert_eq!(ui.get::<UiScrollBar>(b).target, 60.0);
-    for _ in 0..1000 {
-        if !ui.get::<UiScrollBar>(b).scrolling {
-            break;
-        }
+    let mut frames = 0;
+    while ui.get::<UiScrollBar>(b).scrolling && frames < 1000 {
         std::thread::sleep(std::time::Duration::from_millis(2));
-        ui.step();
+        ui.input(vec![]);
+        frames += 1;
     }
+    assert!(frames > 0, "it takes frames");
     assert_eq!(value(&ui, b), 60.0);
     assert!(!ui.get::<UiScrollBar>(b).scrolling);
 }
@@ -468,7 +493,7 @@ fn an_indeterminate_progress_bar_sweeps_and_wraps_without_text() {
     ui.step();
     assert_eq!(ui.get::<UiProgress>(p).offset, 0.0);
     std::thread::sleep(std::time::Duration::from_millis(5));
-    ui.step();
+    ui.input(vec![]);
     assert!(ui.get::<UiProgress>(p).offset > 0.0, "it moves with time");
     ui.get_mut::<UiProgress>(p).indeterminate = false;
     ui.step();
@@ -488,7 +513,10 @@ fn the_radial_initial_angle_wraps_into_a_turn() {
     ] {
         set_radial_initial_angle(ui.world(), t, set).unwrap();
         let got = ui.get::<UiTextureProgress>(t).radial_initial_angle;
-        assert!((got - want).abs() < 1e-3, "{set} wraps to {got}, not {want}");
+        assert!(
+            (got - want).abs() < 1e-3,
+            "{set} wraps to {got}, not {want}"
+        );
     }
 }
 
@@ -545,7 +573,11 @@ fn a_radial_fill_follows_the_square_from_the_top_clockwise() {
         ..t
     };
     let (points, _) = radial(&ccw, 0.25, [64.0, 64.0], [64.0, 64.0]);
-    assert_eq!(round(points)[0], [0.0, 32.0], "from the left back to the top");
+    assert_eq!(
+        round(points)[0],
+        [0.0, 32.0],
+        "from the left back to the top"
+    );
     assert!(radial(&t, 0.0, [64.0; 2], [64.0; 2]).0.is_empty());
 }
 
@@ -579,4 +611,105 @@ fn modules_set_values_through_the_api_table() {
         ..set
     };
     assert!(ui_api::range_set(&api, &mut ui.app.world, &nothing).is_err());
+}
+
+/// The primitives node `kind`, `size` large, draws on the null backend after `setup`
+/// (style boxes and images only: a progress bar's text is its label's), back to front.
+fn drawn(kind: &str, size: [f32; 2], setup: impl FnOnce(&mut World, Entity)) -> Vec<UiPrim> {
+    let mut app = App::new();
+    let config = RendererConfig {
+        target: Target::Offscreen {
+            width: 64,
+            height: 64,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    };
+    app.add_module(RendererModule::new(config)).unwrap();
+    app.add_module(UiModule::default()).unwrap();
+    set_screen_size(&mut app.world, [512.0; 2], 1.0);
+    let root = screen_root(&mut app.world).unwrap();
+    let e = spawn(&mut app.world, kind, Some(root)).unwrap();
+    set_size(&mut app.world, e, size, false).unwrap();
+    setup(&mut app.world, e);
+    app.update();
+    let ui = UiDrawData::read(&app.world, root);
+    let shapes = [PrimKind::StyleBox as u32, PrimKind::Image as u32];
+    ui.order
+        .iter()
+        .map(|&i| ui.prims[i as usize])
+        .filter(|p| shapes.contains(&(p.kind_flags & 0xff)))
+        .collect()
+}
+
+fn rects(prims: &[UiPrim]) -> Vec<[f32; 4]> {
+    prims.iter().map(|p| p.rect).collect()
+}
+
+#[test]
+fn a_slider_draws_its_track_the_filled_part_and_the_grabber() {
+    let p = drawn("hslider", [216.0, 16.0], |w, e| {
+        set_value(w, e, 50.0).unwrap();
+    });
+    // Track 8 high, centred; filled to the grabber's centre; grabber 16 × 16.
+    assert_eq!(
+        rects(&p),
+        [
+            [0.0, 4.0, 216.0, 8.0],
+            [0.0, 4.0, 108.0, 8.0],
+            [100.0, 0.0, 16.0, 16.0]
+        ]
+    );
+    assert_eq!(p[2].kind_flags & 0xff, PrimKind::Image as u32);
+}
+
+#[test]
+fn a_scroll_bar_draws_its_track_and_a_grabber_as_long_as_the_page() {
+    let p = drawn("hscroll_bar", [208.0, 8.0], |w, e| {
+        *w.get_mut::<UiRange>(e).unwrap() = UiRange {
+            page: 20.0,
+            value: 40.0,
+            step: 0.0,
+            ..UiRange::default()
+        };
+    });
+    assert_eq!(rects(&p), [[0.0, 0.0, 208.0, 8.0], [80.0, 0.0, 48.0, 8.0]]);
+}
+
+#[test]
+fn a_progress_bar_fills_from_its_start_or_from_its_end() {
+    // The fill's minimum width of 4 is added to the rounded share of the rest.
+    let half = |w: &mut World, e: Entity| set_value(w, e, 50.0).unwrap();
+    let p = drawn("progress_bar", [104.0, 30.0], half);
+    assert_eq!(rects(&p), [[0.0, 0.0, 104.0, 30.0], [0.0, 0.0, 54.0, 30.0]]);
+    let p = drawn("progress_bar", [104.0, 30.0], |w, e| {
+        half(w, e);
+        w.get_mut::<UiProgress>(e).unwrap().fill_mode = FILL_END_TO_BEGIN;
+    });
+    assert_eq!(rects(&p)[1], [50.0, 0.0, 54.0, 30.0]);
+    let p = drawn("progress_bar", [104.0, 30.0], |_, _| {});
+    assert_eq!(p.len(), 1, "nothing filled at 0");
+}
+
+#[test]
+fn a_texture_progress_bar_shows_the_filled_share_of_its_texture() {
+    let p = drawn("texture_progress_bar", [64.0, 32.0], |w, e| {
+        let t = draw::spawn_texture(w, 64, 32, vec![255; 64 * 32 * 4]);
+        w.get_mut::<UiTextureProgress>(e).unwrap().progress = Some(t);
+        set_value(w, e, 50.0).unwrap();
+    });
+    assert_eq!(rects(&p), [[0.0, 0.0, 32.0, 32.0]]);
+    let p = drawn("texture_progress_bar", [64.0, 32.0], |w, e| {
+        let t = draw::spawn_texture(w, 64, 32, vec![255; 64 * 32 * 4]);
+        let tp = w.get_mut::<UiTextureProgress>(e).unwrap();
+        tp.progress = Some(t);
+        tp.fill_mode = FILL_BILINEAR_LEFT_AND_RIGHT;
+        set_value(w, e, 50.0).unwrap();
+    });
+    assert_eq!(rects(&p), [[16.0, 0.0, 32.0, 32.0]]);
+    assert_eq!(
+        p[0].p0,
+        [16.0, 0.0, 32.0, 32.0],
+        "the middle of the texture"
+    );
 }

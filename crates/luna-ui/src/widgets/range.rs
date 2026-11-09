@@ -21,7 +21,7 @@ pub use progress::{
     FILL_BEGIN_TO_END, FILL_BILINEAR_LEFT_AND_RIGHT, FILL_BILINEAR_TOP_AND_BOTTOM,
     FILL_BOTTOM_TO_TOP, FILL_CLOCKWISE, FILL_CLOCKWISE_AND_COUNTER_CLOCKWISE,
     FILL_COUNTER_CLOCKWISE, FILL_END_TO_BEGIN, FILL_LEFT_TO_RIGHT, FILL_RIGHT_TO_LEFT,
-    FILL_TOP_TO_BOTTOM, PERCENTAGE_PART, UiProgress, radial, UiTextureProgress, set_fill_degrees,
+    FILL_TOP_TO_BOTTOM, PERCENTAGE_PART, UiProgress, UiTextureProgress, radial, set_fill_degrees,
     set_radial_initial_angle,
 };
 pub use scroll_bar::UiScrollBar;
@@ -281,21 +281,28 @@ fn write(world: &mut World, e: Entity, m: UiRange) {
     }
 }
 
-/// Emits `kind` (`f0` the value) from every node of `e`'s group, `e` first.
+/// Emits `kind` (`value_changed` with `f0` the value) from every node of `e`'s group, `e` first.
 fn notify(world: &mut World, e: Entity, kind: &str, cause: u32) {
     for x in group(world, e) {
         if world.get::<UiNode>(x).is_none() {
             continue;
         }
         let mut ev = events::event(world, kind, cause, x);
-        ev.f[0] = world.get::<UiRange>(x).map_or(0.0, |r| r.value);
+        if kind == "value_changed" {
+            ev.f[0] = world.get::<UiRange>(x).map_or(0.0, |r| r.value);
+        }
         events::emit(world, ev, &[]);
     }
 }
 
 /// Sets `e`'s value; with a `cause`, a change emits `value_changed` from each range of its
 /// group. Returns whether the value changed.
-pub(crate) fn set(world: &mut World, e: Entity, v: f64, cause: Option<u32>) -> Result<bool, String> {
+pub(crate) fn set(
+    world: &mut World,
+    e: Entity,
+    v: f64,
+    cause: Option<u32>,
+) -> Result<bool, String> {
     let r = model(world, e)?;
     let new = r.clamped(v);
     if new.to_bits() != r.value.to_bits() {
@@ -385,7 +392,10 @@ fn leave(world: &mut World, e: Entity) {
         .filter(|(x, r)| *x != e && r.share == Some(e))
         .map(|(x, _)| x)
         .collect();
-    let next = own.share.filter(|_| head(world, e) != e).or(followers.first().copied());
+    let next = own
+        .share
+        .filter(|_| head(world, e) != e)
+        .or(followers.first().copied());
     for f in followers {
         world.get_mut::<UiRange>(f).unwrap().share = Some(next.unwrap()).filter(|&n| n != f);
     }

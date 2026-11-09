@@ -19,7 +19,9 @@ pub const TICK_POSITION_BOTH: u8 = 2;
 pub const TICK_POSITION_CENTER: u8 = 3;
 
 /// The key actions of a slider, in the order Godot tests them.
-const KEYS: [&str; 6] = ["ui_left", "ui_right", "ui_up", "ui_down", "ui_home", "ui_end"];
+const KEYS: [&str; 6] = [
+    "ui_left", "ui_right", "ui_up", "ui_down", "ui_home", "ui_end",
+];
 
 component! {
     /// A slider over the node's `UiRange` (Godot's Slider; the minimum is at the left, or at
@@ -356,7 +358,10 @@ pub(super) fn draw(world: &World, e: Entity, l: &mut DrawList) {
             s.ticks_position,
             TICK_POSITION_BOTTOM_RIGHT | TICK_POSITION_BOTH
         ),
-        matches!(s.ticks_position, TICK_POSITION_TOP_LEFT | TICK_POSITION_BOTH),
+        matches!(
+            s.ticks_position,
+            TICK_POSITION_TOP_LEFT | TICK_POSITION_BOTH
+        ),
     );
     if s.vertical {
         let ww = track_min[0];

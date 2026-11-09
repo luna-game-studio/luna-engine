@@ -18,7 +18,9 @@ const HIGHLIGHT_INCR: u8 = 2;
 const HIGHLIGHT_RANGE: u8 = 3;
 
 /// The key actions of a scroll bar, in the order Godot tests them.
-const KEYS: [&str; 6] = ["ui_left", "ui_right", "ui_up", "ui_down", "ui_home", "ui_end"];
+const KEYS: [&str; 6] = [
+    "ui_left", "ui_right", "ui_up", "ui_down", "ui_home", "ui_end",
+];
 
 /// Smooth scrolling speed, units per second.
 const SMOOTH_SPEED: f64 = 500.0;
@@ -325,7 +327,11 @@ pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
     match rec.kind {
         INPUT_PAN => {
             let d = [rec.dx as f64, rec.dy as f64];
-            let d = if !s.vertical && d[0] != 0.0 { d[0] } else { d[1] };
+            let d = if !s.vertical && d[0] != 0.0 {
+                d[0]
+            } else {
+                d[1]
+            };
             if d != 0.0 {
                 scroll(world, e, d.signum() * d.abs().max(r.step), cause);
             }
@@ -339,7 +345,12 @@ pub(super) fn pointer(world: &mut World, e: Entity, rec: &InputEvent, at: [f32; 
                     (r.max - r.min) / 16.0
                 } * rec.dy.abs() as f64;
                 // A wheel turned up scrolls back.
-                scroll(world, e, -rec.dy.signum() as f64 * change.max(r.step), cause);
+                scroll(
+                    world,
+                    e,
+                    -rec.dy.signum() as f64 * change.max(r.step),
+                    cause,
+                );
             }
             true
         }
