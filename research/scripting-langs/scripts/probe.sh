@@ -17,3 +17,5 @@ ls /usr/include/SDL2 2>&1 | head -2
 # A C library for wasm32 (Nim and V reach the web through C).
 ls -d /usr/share/wasi-sysroot /usr/lib/wasi-libc /opt/wasi-sdk 2>&1
 echo '#include <string.h>' | clang --target=wasm32-wasi -x c -c - -o /dev/null 2>&1 | head -2
+lscpu | grep "Model name"
+for c in $(find "$HOME/.cache" "$HOME/.agent-browser" -maxdepth 6 -name chrome -type f 2>/dev/null | head -3); do "$c" --version 2>/dev/null; done

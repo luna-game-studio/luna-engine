@@ -34,7 +34,7 @@ def load(path):
             runs[key].append(r)
             if not r["ok"]:
                 bad.add(key)
-        elif "bench" in r:
+        elif "bench" in r and "path" in r:
             probes[(r["path"], r["bench"])].append(r)
     return runs, probes, bad
 
@@ -48,17 +48,17 @@ def fmt(v):
     return f"{v:.3g}" if v < 100 else f"{v:.0f}"
 
 
-def table(runs, bad, paths, floor, ref, ref_name, ref_runs=None):
+def table(runs, bad, paths, floor, ref, ref_name, ref_runs=None, scales=SCALES):
     ref_runs = ref_runs if ref_runs is not None else runs
     out = []
     head = "| Path | " + " | ".join(f"{s} {n // 1000}k" if n < 10**6 else f"{s} {n // 10**6}M"
-                                    for s in SCEN for n in SCALES) + " |"
+                                    for s in SCEN for n in scales) + " |"
     out.append(head)
-    out.append("|" + "---|" * (1 + len(SCEN) * len(SCALES)))
+    out.append("|" + "---|" * (1 + len(SCEN) * len(scales)))
     for p in paths:
         cells = []
         for s in SCEN:
-            for n in SCALES:
+            for n in scales:
                 recs = runs.get((p, s, n))
                 if not recs:
                     cells.append("–")
@@ -67,10 +67,10 @@ def table(runs, bad, paths, floor, ref, ref_name, ref_runs=None):
                 cell = f"{fmt(m)} ({fmt(lo)}–{fmt(hi)})"
                 fr = runs.get((floor, s, n))
                 if fr and p != floor:
-                    cell += f"<br>{m / med(fr)[0]:.2f}× Rust"
+                    cell += f"<br>{m / med(fr)[0]:.2f}× R"
                 rr = ref_runs.get((ref, s, n))
                 if rr and p != ref:
-                    cell += f", {m / med(rr)[0]:.2f}× {ref_name}"
+                    cell += f"<br>{m / med(rr)[0]:.2f}× {ref_name}"
                 if (p, s, n) in bad:
                     cell += " **check failed**"
                 cells.append(cell)
@@ -105,8 +105,9 @@ def main():
     vruns, _, _ = load(args.v8)
     paths = [p for p in ["rust", "rust-so", "nim", "v", "haxe-hlc", "moonbit", "moonbit-lto"]
              if any(k[0] == p for k in runs)]
-    print("## Native, ms per frame\n")
-    print(table(runs, bad, paths, "rust", "v8", "V8", vruns))
+    for n in SCALES:
+        print(f"\n## Native, ms per frame, {n} entities\n")
+        print(table(runs, bad, paths, "rust", "v8", "V8", vruns, [n]))
     print("\nReference rows from the large-scale ECS run (same harness and scenarios):\n")
     print(table(vruns, set(), ["rust", "v8", "quickjs", "luau-codegen"], "rust", "v8", "V8"))
     print("\n## Native call cost and reload\n")
@@ -119,8 +120,9 @@ def main():
         wpaths = [p for p in ["web-rust", "web-js", "web-haxe-js", "web-rust-shared", "web-rust-copy",
                               "web-as-shared", "web-as-copy", "web-moonbit-shared", "web-moonbit-copy"]
                   if any(k[0] == p for k in wruns)]
-        print("\n## Web, ms per frame\n")
-        print(table(wruns, wbad, wpaths, "web-rust", "web-js", "JS"))
+        for n in SCALES:
+            print(f"\n## Web, ms per frame, {n} entities\n")
+            print(table(wruns, wbad, wpaths, "web-rust", "web-js", "JS", None, [n]))
         print("\n## Web bridge: copy time per frame (ms) and bytes copied per frame\n")
         out = ["| Path | " + " | ".join(f"{s} {n // 1000}k" for s in SCEN for n in SCALES) + " |",
                "|" + "---|" * (1 + len(SCEN) * len(SCALES))]
