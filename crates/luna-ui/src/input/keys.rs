@@ -63,8 +63,12 @@ pub(crate) fn key_cause(r: &InputEvent) -> u32 {
     }
 }
 
-/// The screen root holding the focus, and its owner.
+/// The root holding the focus (the focused window, else a screen root), and its owner.
 pub(crate) fn key_owner(world: &mut World) -> Option<(Entity, Entity)> {
+    // The focused window takes the keys.
+    if let Some(w) = overlay::focused_window(world) {
+        return focus_owner(world, w).map(|o| (w, o));
+    }
     hit::screens(world)
         .into_iter()
         .find_map(|r| focus_owner(world, r).map(|o| (r, o)))

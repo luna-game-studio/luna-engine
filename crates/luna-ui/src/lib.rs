@@ -3,9 +3,12 @@
 //! The tree is the World's hierarchy over UI nodes (`tree`); despawning a node despawns its
 //! subtree.
 //!
+//! - **windows** (`PreUpdate`): shows and hides window roots (`overlay`).
 //! - **route** (`PreUpdate`): routes the frame's pointer input to nodes (`input`).
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
+//! - **overlay** (`PostUpdate`, after layout): hides closing popups, places and sizes windows
+//!   (laying out again when one changed) and paints their decorations.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
 //! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
 //!   primitives and publishes them on the roots as the renderer's `UiDrawList`.
@@ -21,6 +24,7 @@ pub mod events;
 pub mod input;
 mod kinds;
 pub mod layout;
+pub mod overlay;
 pub mod style;
 pub mod testing;
 pub mod text;
@@ -73,6 +77,7 @@ pub use widgets::foldable::{
     foldable_group_expanded, remove_title_bar_control, set_allow_folding_all, set_foldable_group,
     set_folded, title_bar_controls, title_label,
 };
+pub use overlay::*;
 pub use widgets::split::{
     SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
     split_action, split_draggers, split_offsets, step_split_offset,
@@ -138,6 +143,7 @@ pub fn init(world: &mut World) {
     world.register::<UiFlow>();
     events::channel(world);
     input::register(world);
+    overlay::register(world);
     draw::register(world);
     style::register(world);
     text::register(world);
@@ -164,6 +170,7 @@ impl Module for UiModule {
             .provides_api(api::ui_api::NAME, 1)
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::foldable::foldable_api::NAME, 0)
+            .provides_api(window_api::NAME, 0)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -176,11 +183,20 @@ impl Module for UiModule {
             .collect();
         let cache = Arc::new(Mutex::new(layout::Cache::new(w, measures)));
         ctx.add_system(Stage::PreUpdate, "luna.ui.screen", screen_from_window);
+        ctx.add_system(Stage::PreUpdate, "luna.ui.windows", |w| {
+            overlay::sync_windows(w, events::CAUSE_API)
+        });
         let mut router = input::Router::new(ctx.world());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
         let c = cache.clone();
         ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| {
             c.lock().unwrap().frame(w)
+        });
+        let c = cache.clone();
+        ctx.add_system(Stage::PostUpdate, "luna.ui.overlay", move |w| {
+            if overlay::after_layout(w) {
+                c.lock().unwrap().frame(w)
+            }
         });
         ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
             events::flush(w, &mut cache.lock().unwrap().events)
@@ -190,6 +206,7 @@ impl Module for UiModule {
         api::provide(ctx)?;
         input::provide_focus_api(ctx)?;
         widgets::foldable::provide(ctx)?;
+        overlay::provide(ctx)?;
         caps::register(ctx)
     }
 
