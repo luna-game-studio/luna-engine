@@ -118,8 +118,8 @@ summary = "Shows the on-screen keyboard for a purpose (number, email, ...) or hi
 [[entry]]
 id = "luna-platform-module::Window"
 kind = "component"
-summary = "The main window on the `luna.platform` singleton: logical size and scale factor (physical pixels per logical one)."
-details = "The main window on the `luna.platform` singleton: logical size and scale factor (physical pixels per logical one). Absent while the App runs headless."
+summary = "The main window on the `luna.platform` singleton, and each open native window on its `NativeWindow` entity: logical size and scale factor."
+details = "The main window on the `luna.platform` singleton: logical size and scale factor (physical pixels per logical one). Absent while the App runs headless. `luna.platform` also writes it on each `NativeWindow` entity once its OS window is open (the size the OS gave it, updated when the user resizes it) and removes it when the window closed."
 fields = [
   { name = "width", type = "f32" },
   { name = "height", type = "f32" },
@@ -244,4 +244,32 @@ details = "On an action: code holds it pressed with `strength` (0 to 1) for `own
 fields = [
   { name = "owner", type = "entity" },
   { name = "strength", type = "f32" },
+]
+
+[[entry]]
+id = "luna-platform-module::NativeWindow"
+kind = "component"
+summary = "Asks `luna.platform` for an OS window besides the main one, open while the entity has this; the renderer shows the `present` texture in it."
+details = "Asks `luna.platform` for an OS window besides the main one, open while the entity has this: `position` from the main window's content top-left corner and `size` in the main window's logical units, `NATIVE_*` flags (`NATIVE_BORDERLESS` 1, `_RESIZABLE` 2, `_ALWAYS_ON_TOP` 4, `_TRANSPARENT` 8, `_NO_FOCUS` 16, `_POPUP` 32), and `present`, the `GpuTexture` the renderer shows in it. The request is handed over in `Last` and applied after the frame; once open the platform writes the window's `Window` on the entity. Input from the window follows an `INPUT_WINDOW` record whose `id` is the entity's bits; its close button sends `INPUT_CLOSE_REQUESTED`. Where the platform opens no OS windows (`NativeWindows` absent) nothing opens. `luna.ui` adds it to native window roots."
+fields = [
+  { name = "present", type = "entity" },
+  { name = "position", type = "f32[2]" },
+  { name = "size", type = "f32[2]" },
+  { name = "flags", type = "u32" },
+]
+
+[[entry]]
+id = "luna-platform-module::NativeWindows"
+kind = "component"
+summary = "Tag on the `luna.platform` singleton while `NativeWindow` entities open OS windows (a desktop with a window)."
+details = "Tag on the `luna.platform` singleton while `NativeWindow` entities open OS windows (a desktop with a window); absent in the browser and headless, where `luna.ui` keeps every window embedded. `Services::emulate_native_windows` makes the in-memory services open them, for tests."
+
+[[entry]]
+id = "luna-platform-module::ScreenReader"
+kind = "component"
+summary = "The screen reader on the `luna.platform` singleton: whether one is attached and how often it asked for the whole accessibility tree."
+details = "The screen reader on the `luna.platform` singleton: `active` 1 while one is attached and reads the accessibility tree; `requests` counts its requests for the whole tree. Written in `First` from the platform services; `luna.ui` builds the tree only while `active` is 1 and sends it whole after each new request. Agents act as a reader in headless tests through the services, and send a reader's actions with `platform.input.simulate` (`{\"type\": \"accessibility\", \"node\": <entity bits>, \"action\": \"click\"}`)."
+fields = [
+  { name = "active", type = "u32" },
+  { name = "requests", type = "u32" },
 ]

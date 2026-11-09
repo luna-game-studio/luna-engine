@@ -1,0 +1,899 @@
+{
+  "api": {
+    "name": "luna.ui.graph.v1",
+    "minor": 1
+  },
+  "functions": [
+    {
+      "name": "set_zoom",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphZoom",
+        "size": 24,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "center",
+            "offset": 8,
+            "kind": "f32",
+            "count": 2
+          },
+          {
+            "name": "zoom",
+            "offset": 16,
+            "kind": "f32",
+            "count": 1
+          },
+          {
+            "name": "custom",
+            "offset": 20,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "doc": "Zooms graph edit `node` to `zoom`, clamped to its `zoom_min`..`zoom_max`, keeping the graph point under `center` (its rect space; with `custom` 0 its centre) where it is while the graph edit shows (Godot's `set_zoom_custom` and `set_zoom`). A change emits `scroll_offset_changed` (`f0`, `f1` the scroll offset), cause api. `NOT_FOUND` if `node` is no graph edit."
+    },
+    {
+      "name": "set_scroll_offset",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphPoint",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "at",
+            "offset": 8,
+            "kind": "f32",
+            "count": 2
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "doc": "Scrolls graph edit `node` to `at`, clamped to its scroll range less its size as last laid out (Godot's `set_scroll_offset`). Emits nothing. `NOT_FOUND` if `node` is no graph edit."
+    },
+    {
+      "name": "set_position_offset",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphPoint",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "at",
+            "offset": 8,
+            "kind": "f32",
+            "count": 2
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "doc": "Moves graph element `node` to `at` in graph space (Godot's `set_position_offset`); a change emits `position_offset_changed`, cause api. `NOT_FOUND` if `node` is no graph element."
+    },
+    {
+      "name": "set_selected",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphSelect",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "selected",
+            "offset": 8,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "doc": "Selects (`selected` 1) or deselects graph element `node` when it is selectable (Godot's `GraphElement.set_selected`): a change emits `node_selected` or `node_deselected` from it, then the same from its graph edit with `item` the element, cause api. `NOT_FOUND` if `node` is no graph element."
+    },
+    {
+      "name": "select_only",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphSelectOnly",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "element",
+            "offset": 8,
+            "kind": "entity",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "Selects exactly graph element `element` among the elements of graph edit `node` (0: none), last child first, with the events of `set_selected` (Godot's `GraphEdit.set_selected`). `NOT_FOUND` if `node` is no graph edit, `INVALID` if `element` is no graph element."
+    },
+    {
+      "name": "set_slot",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphSetSlot",
+        "size": 80,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "icon_left",
+            "offset": 8,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "icon_right",
+            "offset": 16,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "color_left",
+            "offset": 24,
+            "kind": "f32",
+            "count": 4
+          },
+          {
+            "name": "color_right",
+            "offset": 40,
+            "kind": "f32",
+            "count": 4
+          },
+          {
+            "name": "index",
+            "offset": 56,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "type_left",
+            "offset": 60,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "type_right",
+            "offset": 64,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "enable_left",
+            "offset": 68,
+            "kind": "u32",
+            "count": 1
+          },
+          {
+            "name": "enable_right",
+            "offset": 72,
+            "kind": "u32",
+            "count": 1
+          },
+          {
+            "name": "draw_stylebox",
+            "offset": 76,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "Sets slot `index` of graph node `node` (Godot's `set_slot`): its left (input) and right (output) ports' enabling, type, colour and icon (0: the theme's `port`) and whether the `slot` box is drawn. It emits `slot_updated` (`i0` the index), cause api; a blank slot (both ports off, types 0, white, no icons) is erased instead, silently. `NOT_FOUND` if `node` is no graph node, `INVALID` for a negative index."
+    },
+    {
+      "name": "clear_slot",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphClearSlot",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "index",
+            "offset": 8,
+            "kind": "i32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "doc": "Erases slot `index` of graph node `node`, or with a negative `index` every slot (Godot's `clear_slot` and `clear_all_slots`). Emits nothing. `NOT_FOUND` if `node` is no graph node."
+    },
+    {
+      "name": "port",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphPortOf",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "index",
+            "offset": 8,
+            "kind": "u32",
+            "count": 1
+          },
+          {
+            "name": "output",
+            "offset": 12,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphPort",
+        "size": 32,
+        "align": 4,
+        "fields": [
+          {
+            "name": "color",
+            "offset": 0,
+            "kind": "f32",
+            "count": 4
+          },
+          {
+            "name": "position",
+            "offset": 16,
+            "kind": "f32",
+            "count": 2
+          },
+          {
+            "name": "slot",
+            "offset": 24,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "kind",
+            "offset": 28,
+            "kind": "i32",
+            "count": 1
+          }
+        ]
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "Port `index` of graph node `node` as last laid out: an input port (`output` 0) or an output port, numbered among the enabled ports of that side over its visible children (Godot's `get_input_port_*` and `get_output_port_*`). Returns its `position` in the node's space (unscaled, whole pixels), the `slot` it belongs to, its `kind` (the slot's type) and `color`. `NOT_FOUND` if `node` is no graph node, `INVALID` if it has no such port."
+    },
+    {
+      "name": "connect",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphLink",
+        "size": 40,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "from",
+            "offset": 8,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "to",
+            "offset": 16,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "from_port",
+            "offset": 24,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "to_port",
+            "offset": 28,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "activity",
+            "offset": 32,
+            "kind": "f32",
+            "count": 1
+          },
+          {
+            "name": "keep_alive",
+            "offset": 36,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "Connects output port `from_port` of graph node `from` to input port `to_port` of `to` in graph edit `node` unless they are connected already (Godot's `connect_node`); `keep_alive` 1 keeps the connection while a node is missing. Emits nothing and checks neither the nodes, the ports nor their types. `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+    },
+    {
+      "name": "disconnect",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphLink",
+        "size": 40,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "from",
+            "offset": 8,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "to",
+            "offset": 16,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "from_port",
+            "offset": 24,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "to_port",
+            "offset": 28,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "activity",
+            "offset": 32,
+            "kind": "f32",
+            "count": 1
+          },
+          {
+            "name": "keep_alive",
+            "offset": 36,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "Removes the connection from port `from_port` of `from` to port `to_port` of `to` from graph edit `node`, if there is one (Godot's `disconnect_node`). Emits nothing. `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+    },
+    {
+      "name": "set_connection_activity",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphLink",
+        "size": 40,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "from",
+            "offset": 8,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "to",
+            "offset": 16,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "from_port",
+            "offset": 24,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "to_port",
+            "offset": 28,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "activity",
+            "offset": 32,
+            "kind": "f32",
+            "count": 1
+          },
+          {
+            "name": "keep_alive",
+            "offset": 36,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "Sets the `activity` (0..1, how far the connection's colours go toward the theme's `activity`) of the connection from port `from_port` of `from` to port `to_port` of `to` in graph edit `node` (Godot's `set_connection_activity`). `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+    },
+    {
+      "name": "connection",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphIndex",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "index",
+            "offset": 8,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphLink",
+        "size": 40,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "from",
+            "offset": 8,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "to",
+            "offset": 16,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "from_port",
+            "offset": 24,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "to_port",
+            "offset": 28,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "activity",
+            "offset": 32,
+            "kind": "f32",
+            "count": 1
+          },
+          {
+            "name": "keep_alive",
+            "offset": 36,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "Connection `index` of graph edit `node`, in the order they were made (Godot's `connections`). `NOT_FOUND` if `node` is no graph edit, `INVALID` past the last one."
+    },
+    {
+      "name": "closest_connection",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphNear",
+        "size": 24,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "at",
+            "offset": 8,
+            "kind": "f32",
+            "count": 2
+          },
+          {
+            "name": "max_distance",
+            "offset": 16,
+            "kind": "f32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphLink",
+        "size": 40,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "from",
+            "offset": 8,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "to",
+            "offset": 16,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "from_port",
+            "offset": 24,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "to_port",
+            "offset": 28,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "activity",
+            "offset": 32,
+            "kind": "f32",
+            "count": 1
+          },
+          {
+            "name": "keep_alive",
+            "offset": 36,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "The connection of graph edit `node` whose line passes closest to `at` (its rect space) within `max_distance` (Godot's `get_closest_connection_at_point`). `NOT_FOUND` if `node` is no graph edit, `INVALID` when none is that close."
+    },
+    {
+      "name": "set_type_rule",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphTypeRule",
+        "size": 24,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "rule",
+            "offset": 8,
+            "kind": "u32",
+            "count": 1
+          },
+          {
+            "name": "a",
+            "offset": 12,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "b",
+            "offset": 16,
+            "kind": "i32",
+            "count": 1
+          },
+          {
+            "name": "on",
+            "offset": 20,
+            "kind": "u32",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "Adds (`on` 1) or removes a type rule of graph edit `node`: with `rule` 0 an output of type `a` may connect to an input of type `b` (Godot's `add_valid_connection_type`); with 1 or 2 a press on a connected output or input port of type `a` detaches its connection (`add_valid_left_disconnect_type`, `add_valid_right_disconnect_type`). `NOT_FOUND` if `node` is no graph edit, `INVALID` for another rule."
+    },
+    {
+      "name": "attach_to_frame",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphAttach",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          },
+          {
+            "name": "frame",
+            "offset": 8,
+            "kind": "entity",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "Attaches graph element `node` to graph frame `frame` of the same graph edit, which then fits around it with `frame_rect_changed` (Godot's `attach_graph_element_to_frame`), or with `frame` 0 detaches it (`detach_graph_element_from_frame`). `NOT_FOUND` if `node` is no graph element, `INVALID` if `frame` is no frame of its graph edit, is `node` or is attached to it."
+    },
+    {
+      "name": "arrange",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphOf",
+        "size": 8,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "doc": "Arranges the selected graph nodes of graph edit `node`, or all of them when none is selected, in layers along their connections, the same way each time (Godot's `arrange_nodes`): `begin_node_move`, per node `position_offset_changed` and `dragged`, then `end_node_move`, cause api. `NOT_FOUND` if `node` is no graph edit."
+    },
+    {
+      "name": "end_connection_drag",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::GraphOf",
+        "size": 8,
+        "align": 8,
+        "fields": [
+          {
+            "name": "node",
+            "offset": 0,
+            "kind": "entity",
+            "count": 1
+          }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::GraphDone",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "doc": "Ends the connection drag of graph edit `node` without a request and emits `connection_drag_ended`, cause api (Godot's `force_connection_drag_end`). `NOT_FOUND` if `node` is no graph edit, `INVALID` when no connection is being dragged."
+    }
+  ]
+}

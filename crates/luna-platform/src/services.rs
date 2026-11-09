@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
@@ -296,9 +296,56 @@ struct State {
     surrounding: Option<ImeSurrounding>,
     keyboard: Option<TextPurpose>,
     queue: Vec<InputEvent>,
+    windows: NativeWindows,
     file_dialog: Option<FileDialogRequest>,
     file_answer: Option<Option<Vec<String>>>,
+    a11y: A11y,
 }
+
+/// A screen reader's link to the UI: whether one is attached, how often it asked for the whole
+/// tree, the tree updates waiting for it, and announcements for the browser's live region.
+#[derive(Default)]
+struct A11y {
+    active: bool,
+    requests: u32,
+    updates: Vec<accesskit::TreeUpdate>,
+    announcements: std::collections::VecDeque<(String, bool)>,
+}
+
+/// Announcements kept until the platform takes them.
+const ANNOUNCEMENTS: usize = 64;
+
+/// OS windows besides the main one: whether they open, what is asked and what is open.
+#[derive(Default)]
+struct NativeWindows {
+    supported: bool,
+    /// The scale factor the in-memory services open windows at; 0 when they open none.
+    emulated: f32,
+    requests: BTreeMap<u64, WindowRequest>,
+    open: HashMap<u64, Arc<winit::window::Window>>,
+}
+
+/// An OS window besides the main one, as asked for: `position` from the main window's content
+/// top-left corner and `size`, in the main window's logical units, and `NATIVE_*` flags.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WindowRequest {
+    pub position: [f32; 2],
+    pub size: [f32; 2],
+    pub flags: u32,
+}
+
+/// `WindowRequest::flags`: no title bar or border.
+pub const NATIVE_BORDERLESS: u32 = 1;
+/// The user may resize it.
+pub const NATIVE_RESIZABLE: u32 = 2;
+/// Kept above other windows.
+pub const NATIVE_ALWAYS_ON_TOP: u32 = 4;
+/// Its clear colour may let the desktop through.
+pub const NATIVE_TRANSPARENT: u32 = 8;
+/// Opens without taking the keyboard focus.
+pub const NATIVE_NO_FOCUS: u32 = 16;
+/// A popup: a menu or tooltip-like window above its owner.
+pub const NATIVE_POPUP: u32 = 32;
 
 impl State {
     fn shown_cursor(&self) -> Cursor {
@@ -334,8 +381,10 @@ impl Default for State {
             surrounding: None,
             keyboard: None,
             queue: Vec::new(),
+            windows: NativeWindows::default(),
             file_dialog: None,
             file_answer: None,
+            a11y: A11y::default(),
         }
     }
 }
@@ -354,6 +403,7 @@ impl Services {
     pub(crate) fn for_os(#[allow(unused)] window: &winit::window::Window) -> Self {
         let services = Self::default();
         services.state().system = true;
+        services.state().windows.supported = cfg!(not(target_arch = "wasm32"));
         #[cfg(not(target_arch = "wasm32"))]
         {
             services.state().os = arboard::Clipboard::new()
@@ -751,6 +801,110 @@ impl Services {
     /// Takes every queued input event, oldest first.
     pub fn take_input(&self) -> Vec<InputEvent> {
         std::mem::take(&mut self.state().queue)
+    }
+
+    /// Whether a screen reader is attached and reads the accessibility tree.
+    pub fn a11y_active(&self) -> bool {
+        self.state().a11y.active
+    }
+
+    /// How many times a screen reader asked for the whole tree; the UI sends a full tree after
+    /// each new request.
+    pub fn a11y_requests(&self) -> u32 {
+        self.state().a11y.requests
+    }
+
+    /// A screen reader attached and asks for the whole tree (the platform adapter calls this;
+    /// tests call it to act as a reader).
+    pub fn activate_a11y(&self) {
+        let a11y = &mut self.state().a11y;
+        a11y.active = true;
+        a11y.requests = a11y.requests.wrapping_add(1);
+        a11y.updates.clear();
+    }
+
+    /// The screen reader went away; queued tree updates are dropped.
+    pub fn deactivate_a11y(&self) {
+        let a11y = &mut self.state().a11y;
+        a11y.active = false;
+        a11y.updates.clear();
+    }
+
+    /// Queues a tree update for the screen reader, built for request `request` (the
+    /// [`Self::a11y_requests`] it answers); dropped while none is attached or once a newer
+    /// request wants a whole tree again.
+    pub fn update_a11y(&self, request: u32, update: accesskit::TreeUpdate) {
+        let a11y = &mut self.state().a11y;
+        if a11y.active && a11y.requests == request {
+            a11y.updates.push(update);
+        }
+    }
+
+    /// Takes the queued tree updates, oldest first.
+    pub fn take_a11y_updates(&self) -> Vec<accesskit::TreeUpdate> {
+        std::mem::take(&mut self.state().a11y.updates)
+    }
+
+    /// Queues `text` for the browser's `aria-live` region (`assertive` interrupts, else polite).
+    /// Natively the platform drops them: there the accessibility tree carries announcements.
+    /// The newest 64 are kept.
+    pub fn announce(&self, text: &str, assertive: bool) {
+        let queue = &mut self.state().a11y.announcements;
+        if queue.len() == ANNOUNCEMENTS {
+            queue.pop_front();
+        }
+        queue.push_back((text.to_owned(), assertive));
+    }
+
+    /// Takes the queued announcements, oldest first.
+    pub fn take_announcements(&self) -> Vec<(String, bool)> {
+        self.state().a11y.announcements.drain(..).collect()
+    }
+
+    /// Whether [`Self::set_native_windows`] opens OS windows: natively with a window, and in the
+    /// in-memory services after [`Self::emulate_native_windows`]; never in the browser.
+    pub fn native_windows(&self) -> bool {
+        self.state().windows.supported
+    }
+
+    /// Makes the in-memory services open every asked window at once, at its asked size and
+    /// scale factor `scale` (tests and headless runs).
+    pub fn emulate_native_windows(&self, scale: f32) {
+        let mut state = self.state();
+        state.windows.supported = true;
+        state.windows.emulated = scale;
+    }
+
+    /// The OS windows to keep open by id: opened, moved, resized or closed after the frame.
+    pub fn set_native_windows(&self, requests: BTreeMap<u64, WindowRequest>) {
+        self.state().windows.requests = requests;
+    }
+
+    pub fn native_window_requests(&self) -> BTreeMap<u64, WindowRequest> {
+        self.state().windows.requests.clone()
+    }
+
+    /// Open window `id`: its size in physical pixels and its scale factor.
+    pub fn native_window_size(&self, id: u64) -> Option<([u32; 2], f32)> {
+        let state = self.state();
+        let w = &state.windows;
+        if let Some(window) = w.open.get(&id) {
+            let size = window.inner_size();
+            return Some(([size.width, size.height], window.scale_factor() as f32));
+        }
+        let r = w.requests.get(&id).filter(|_| w.emulated > 0.0)?;
+        let px = r.size.map(|v| (v * w.emulated).round() as u32);
+        Some((px, w.emulated))
+    }
+
+    /// OS window `id`, for drawing into it; none in the in-memory services.
+    pub fn native_window(&self, id: u64) -> Option<Arc<winit::window::Window>> {
+        self.state().windows.open.get(&id).cloned()
+    }
+
+    /// Records the OS windows the platform loop holds open.
+    pub(crate) fn set_open_windows(&self, open: HashMap<u64, Arc<winit::window::Window>>) {
+        self.state().windows.open = open;
     }
 
     pub(crate) fn snapshot(&self) -> Snapshot {

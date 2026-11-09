@@ -64,7 +64,8 @@ impl Glyphs {
         ui: &mut Images,
     ) -> (Vec<UiPrim>, DrawList) {
         let mut bitmaps = DrawList::new();
-        let (Some(t), Some(_)) = (world.resource::<UiText>(), world.get::<UiLabel>(e)) else {
+        let text = world.get::<UiLabel>(e).is_some() || crate::widgets::rich_text::draws(world, e);
+        let (Some(t), true) = (world.resource::<UiText>(), text) else {
             self.painted.remove(&e);
             return (vec![], bitmaps);
         };
@@ -74,6 +75,8 @@ impl Glyphs {
             crate::widgets::button::text_draws(world, e, size)
         } else if crate::widgets::text_edit::draw::is_text(world, e) {
             crate::widgets::text_edit::draw::text_draws(world, e, size)
+        } else if crate::widgets::rich_text::draws(world, e) {
+            crate::widgets::rich_text::text_draws(world, e, size)
         } else if crate::widgets::item_list::is_item(world, e) {
             crate::widgets::item_list::text_draws(world, e, size)
         } else {

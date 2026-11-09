@@ -48,6 +48,12 @@ fn arranger_json(a: &Arranger) -> Value {
         Arranger::ItemList(l) => {
             json!({"item_list": {"margins": l.margins, "scroll": l.scroll, "wrap": l.wrap}})
         }
+        Arranger::GraphEdit(g) => json!({"graph_edit": {"zoom": g.zoom, "scroll": g.scroll}}),
+        Arranger::GraphElement => json!({"graph_element": {}}),
+        Arranger::GraphNode(n) => {
+            json!({"graph_node": {"panel": n.panel, "title": n.title, "separation": n.sep}})
+        }
+        Arranger::GraphFrame(f) => json!({"graph_frame": {"panel": f.panel, "title": f.title}}),
     }
 }
 

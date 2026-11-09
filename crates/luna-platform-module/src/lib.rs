@@ -17,8 +17,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 mod input;
+mod windows;
 use input::Cache;
 pub use input::*;
+pub use windows::*;
 
 /// The module's name and the name of its singleton entity.
 pub const PLATFORM: &str = "luna.platform";
@@ -57,8 +59,10 @@ struct WindowTitle(String);
 
 type Shared = Arc<Mutex<Cache>>;
 
+type Natives = luna_ecs::QueryState<(Entity, &'static NativeWindow)>;
+
 /// Publishes the handed frame; without one it does nothing.
-fn ingest(world: &mut World, cache: &mut Cache) {
+fn ingest(world: &mut World, cache: &mut Cache, natives: &mut Natives) {
     let Some(frame) = world.remove_resource::<PlatformFrame>() else {
         return;
     };
@@ -84,6 +88,7 @@ fn ingest(world: &mut World, cache: &mut Cache) {
         }
     }
     cache.ingest(world, frame.events);
+    windows::answer(world, natives);
 }
 
 fn no_args() -> Value {
@@ -521,10 +526,13 @@ impl Module for PlatformModule {
                 PointerState::NAME,
                 GamepadState::NAME,
                 PointerCursor::NAME,
+                ScreenReader::NAME,
                 ActionSet::NAME,
                 Action::NAME,
                 StepInput::NAME,
                 ActionHold::NAME,
+                NativeWindow::NAME,
+                NativeWindows::NAME,
             ])
             .contract_channels(&[InputEvent::NAME])
             .contract_blobs(&[BINDINGS])
@@ -551,12 +559,17 @@ impl Module for PlatformModule {
         if w.query::<&ActionSet>().count(w) == 0 {
             input::spawn_default_sets(w, luna_platform::command_is_meta());
         }
+        windows::register(w);
         let cache: Shared = Arc::new(Mutex::new(Cache::new(w, channel)));
+        let (mut natives, mut asked): (Natives, Natives) = (w.query(), w.query());
         ctx.singleton();
 
         let ingesting = cache.clone();
         ctx.add_system(Stage::First, "luna.platform.ingest", move |w| {
-            ingest(w, &mut ingesting.lock().unwrap())
+            ingest(w, &mut ingesting.lock().unwrap(), &mut natives)
+        });
+        ctx.add_system(Stage::Last, "luna.platform.windows", move |w| {
+            windows::request(w, &mut asked)
         });
         let step = SystemDesc {
             labels: vec!["luna.platform.step_input".into()],
@@ -637,7 +650,12 @@ impl Module for PlatformModule {
                     `gamepad_button` (`gamepad`, `button` such as `south`, `pressed`), \
                     `gamepad_axis` (`gamepad`, `axis` such as `left_x`, `value`), \
                     `magnify_gesture` (`x`, `y`, `factor`, above 1 zooms in), `pan_gesture` \
-                    (`x`, `y`, `dx`, `dy`), `files_dropped` (`paths`), `focus_lost`; IME \
+                    (`x`, `y`, `dx`, `dy`), `files_dropped` (`paths`), `focus_lost`, \
+                    `accessibility` (a screen reader's action: `node` the accessibility node \
+                    id, which for UI nodes is the entity's bits, `action` such as `click`, \
+                    `focus`, `increment`, `set_value`, optional `data`: `{\"kind\": \"value\", \
+                    \"value\": \"3\"}`, `point` (`x`, `y`), `selection` (`anchor`, `focus`), \
+                    `custom` (`id`)); IME \
                     `delete_surrounding` has `before_bytes` and `after_bytes`. \
                     They are applied in order at the start of the next frame, after the frame's \
                     own input, as if the user made them; their `InputEvent` records have \

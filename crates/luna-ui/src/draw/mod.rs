@@ -328,6 +328,8 @@ impl Draw {
                 vec![
                     changed::<text::UiLabel>(world),
                     changed::<widgets::text_edit::draw::UiTextEditPaint>(world),
+                    changed::<widgets::rich_text::UiRichText>(world),
+                    changed::<widgets::rich_text::UiRichTextState>(world),
                     world.track_blob_changes(text),
                     world.track_blob_changes(stops),
                 ]
@@ -365,6 +367,14 @@ impl Draw {
                 changed::<widgets::item_list::UiListItem>(world),
                 changed::<widgets::subviewport::UiSubViewportHost>(world),
                 changed::<widgets::video::UiVideo>(world),
+                changed::<widgets::graph::UiGraphEdit>(world),
+                changed::<widgets::graph::UiGraphElement>(world),
+                changed::<widgets::graph_node::UiGraphNode>(world),
+                changed::<widgets::graph_frame::UiGraphFrame>(world),
+                {
+                    let id = world.register_blob(widgets::graph_node::SLOTS_BLOB);
+                    world.track_blob_changes(id)
+                },
                 changed::<UiState>(world),
             ],
             text_logs: {
@@ -444,9 +454,19 @@ impl Draw {
                     || widgets::subviewport::draws(world, *e)
                     || widgets::video::draws(world, *e)
                     || widgets::text_edit::draw::draws(world, *e)
+                    || widgets::rich_text::draws(world, *e)
+                    || widgets::graph::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
-            let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
+            // A graph node draws its ports where its children are.
+            drawn.extend(
+                moved
+                    .iter()
+                    .filter_map(|&e| widgets::graph_node::slot_owner(world, e)),
+            );
+            let label = |e: Entity| {
+                world.get::<text::UiLabel>(e).is_some() || widgets::rich_text::draws(world, e)
+            };
             let moved = moved.into_iter();
             labels.extend(moved.filter(|&e| label(e) && self.glyphs.reshaped(world, e)));
         }
@@ -459,11 +479,11 @@ impl Draw {
             labels = text_nodes(world);
         }
         // Former labels too: painting a node that is gone frees its primitives.
-        drawn.extend(
-            labels
-                .into_iter()
-                .filter(|&e| world.get::<text::UiLabel>(e).is_some() || self.glyphs.was_painted(e)),
-        );
+        drawn.extend(labels.into_iter().filter(|&e| {
+            world.get::<text::UiLabel>(e).is_some()
+                || widgets::rich_text::draws(world, e)
+                || self.glyphs.was_painted(e)
+        }));
         self.glyphs.next_frame();
         if full {
             self.reset(world);
@@ -487,6 +507,8 @@ impl Draw {
                     || widgets::subviewport::draws(world, e)
                     || widgets::video::draws(world, e)
                     || widgets::text_edit::draw::draws(world, e)
+                    || widgets::rich_text::draws(world, e)
+                    || widgets::graph::draws(world, e)
             }));
             textures.clear();
         }
@@ -597,6 +619,8 @@ impl Draw {
             widgets::subviewport::drawing(world, e),
             widgets::video::drawing(world, e),
             widgets::text_edit::draw::drawing(world, e),
+            widgets::rich_text::drawing(world, e),
+            widgets::graph::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;
@@ -848,6 +872,7 @@ impl Draw {
                 misplaced: &mut misplaced,
                 snap,
                 scale,
+                origin: overlay::draw_origin(world, root),
             };
             let inherit = Inherit {
                 nearest: false,
@@ -904,6 +929,10 @@ fn text_nodes(world: &mut World) -> BTreeSet<Entity> {
         .for_each(world, |(e, _, _)| {
             out.insert(e);
         });
+    let rich = all::<widgets::rich_text::UiRichText>(world)
+        .into_iter()
+        .map(|(e, _)| e);
+    out.extend(rich.filter(|&e| widgets::rich_text::draws(world, e)));
     out
 }
 
@@ -981,6 +1010,8 @@ struct Walk<'a> {
     misplaced: &'a mut Vec<Entity>,
     snap: bool,
     scale: f32,
+    /// Where the root's draw list starts in the screen's space.
+    origin: [f32; 2],
 }
 
 /// Godot's canvas item z range.
@@ -992,7 +1023,9 @@ impl Walk<'_> {
     fn visit(&mut self, e: Entity, inherit: Inherit) {
         let world = self.world;
         let canvas = world.get::<UiCanvas>(e).copied().unwrap_or_default();
-        let g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
+        let mut g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
+        g.xform[4] -= self.origin[0];
+        g.xform[5] -= self.origin[1];
         if !canvas.visible || g.modulate[3] < MIN_ALPHA {
             return;
         }

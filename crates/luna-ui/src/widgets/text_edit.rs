@@ -818,6 +818,89 @@ pub(crate) fn flush(world: &mut World, pending: &mut Pending) {
     }
 }
 
+/// The char index in the whole text (lines joined by `\n`) of (`line`, `column`).
+fn char_index(text: &str, line: usize, column: usize) -> usize {
+    let before: usize = text
+        .split('\n')
+        .take(line)
+        .map(|l| l.chars().count() + 1)
+        .sum();
+    before + column
+}
+
+/// The (line, column) of char index `i` in the whole text, clamped to its end.
+fn position_of(text: &str, mut i: usize) -> (i64, i64) {
+    let lines: Vec<usize> = text.split('\n').map(|l| l.chars().count()).collect();
+    for (l, &n) in lines.iter().enumerate() {
+        if i <= n {
+            return (l as i64, i as i64);
+        }
+        i -= n + 1;
+    }
+    let last = lines.len() - 1;
+    (last as i64, lines[last] as i64)
+}
+
+/// Text edit `e`'s main caret for a screen reader: its selection origin and its position, as
+/// char indices in the whole text.
+pub(crate) fn a11y_selection(world: &World, e: Entity) -> Option<(usize, usize)> {
+    let text = String::from_utf8_lossy(world.blob(e, world.blob_id(TEXT_BLOB)?)?).into_owned();
+    let carets = carets_from(world.blob(e, world.blob_id(CARETS_BLOB)?)?);
+    let &[line, column, origin_line, origin_column, selected] = carets.first()?;
+    let at = |l: i64, c: i64| char_index(&text, l as usize, c as usize);
+    let focus = at(line, column);
+    let anchor = if selected != 0 {
+        at(origin_line, origin_column)
+    } else {
+        focus
+    };
+    Some((anchor, focus))
+}
+
+/// A screen reader's action on text edit `e`: `set_value` replaces the text, `replace_selected_text`
+/// types `value` over the selections (both while editable), `set_text_selection` selects from
+/// char index `xy[0]` to `xy[1]` with the main caret alone, `show_context_menu` opens its menu.
+pub(crate) fn a11y_action(
+    world: &mut World,
+    e: Entity,
+    action: &str,
+    value: &str,
+    xy: [f32; 2],
+    cause: u32,
+) {
+    let Some(&te) = world.get::<UiTextEdit>(e) else {
+        return;
+    };
+    match action {
+        "set_value" if te.editable => {
+            edit_caused(world, e, cause, |t, _| {
+                t.begin_complex_operation();
+                t.select_all();
+                t.delete_selection(None);
+                t.insert_text_at_caret(value, None);
+                t.end_complex_operation();
+            });
+        }
+        "replace_selected_text" if te.editable => {
+            edit_caused(world, e, cause, |t, _| t.insert_text_at_caret(value, None));
+        }
+        "set_text_selection" => {
+            let text = text::text(world, e);
+            let (from, to) = (
+                position_of(&text, xy[0] as usize),
+                position_of(&text, xy[1] as usize),
+            );
+            edit_caused(world, e, cause, |t, _| {
+                t.remove_secondary_carets();
+                t.deselect(None);
+                t.select(from, to, 0);
+            });
+        }
+        "show_context_menu" => mouse::open_menu_at_caret(world, e),
+        _ => {}
+    }
+}
+
 /// Focus left text edit `e`: its selection goes unless `deselect_on_focus_loss` is off.
 pub(crate) fn focus_exited(world: &mut World, e: Entity) {
     if world

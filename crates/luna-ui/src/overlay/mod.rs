@@ -12,9 +12,12 @@
 //!   `popup_hidden` then `visibility_changed`.
 //! - **Placement**: the popup family resolves its rect after layout, from the content's
 //!   minimum (`wrap_controls`), so a popup is placed in the frame it opens.
+//! - **Native windows**: a window can be its own OS window where the platform opens them;
+//!   see `native`.
 
 mod api;
 mod decor;
+mod native;
 mod popup;
 mod stacking;
 mod window;
@@ -24,6 +27,8 @@ use luna_ecs::World;
 pub(crate) use api::provide;
 pub use api::{PopupCentered, PopupRect, WindowDone, WindowNode, window_api};
 pub(crate) use decor::decor_of;
+pub use native::is_native;
+pub(crate) use native::{OsSizes, draw_origin, to_screen};
 pub use popup::*;
 pub use stacking::*;
 pub use window::*;
@@ -43,6 +48,7 @@ pub(crate) fn register(world: &mut World) {
 pub(crate) fn after_layout(world: &mut World) -> bool {
     let changed = popup::place(world);
     crate::widgets::menu::track(world);
+    native::sync(world);
     decor::paint(world);
     changed
 }

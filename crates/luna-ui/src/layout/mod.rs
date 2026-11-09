@@ -146,6 +146,8 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         .or_else(|| widgets::button::measure_fn(world, e))
         .or_else(|| widgets::menu::measure_fn(world, e))
         .or_else(|| widgets::item_list::measure_fn(world, e))
+        .or_else(|| widgets::rich_text::measure_fn(world, e))
+        .or_else(|| widgets::tree_view::measure_fn(world, e))
         .or_else(|| {
             world.get::<text::UiLabel>(e).map(|_| MeasureFn {
                 min: widgets::label::measure,
@@ -331,6 +333,12 @@ impl Cache {
             track::<widgets::scroll::UiScroll>(world, Source::Arranger),
             track::<widgets::item_list::UiItemList>(world, Source::Arranger),
             track::<widgets::item_list::UiListItem>(world, Source::Kind),
+            track::<widgets::tree::UiTree>(world, Source::Kind),
+            track::<widgets::graph::UiGraphEdit>(world, Source::Arranger),
+            // An element's offset and size place it in its graph edit.
+            track::<widgets::graph::UiGraphElement>(world, Source::Place),
+            track::<widgets::graph_node::UiGraphNode>(world, Source::Arranger),
+            track_blob(world, widgets::graph_node::SLOTS_BLOB, Source::Arranger),
             track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
@@ -349,6 +357,7 @@ impl Cache {
             track::<widgets::range::UiSlider>(world, Source::Kind),
             track::<widgets::subviewport::UiSubViewportHost>(world, Source::Kind),
             track::<widgets::video::UiVideo>(world, Source::Kind),
+            track::<widgets::rich_text::UiRichText>(world, Source::Kind),
             track::<widgets::range::UiScrollBar>(world, Source::Kind),
             track::<widgets::range::UiProgress>(world, Source::Kind),
             track::<widgets::range::UiTextureProgress>(world, Source::Kind),
@@ -393,7 +402,9 @@ impl Cache {
     /// applies what changed since the last pass.
     pub fn frame(&mut self, world: &mut World) {
         kinds::complete_requested(world, &mut self.kinds);
+        widgets::color_picker::step(world);
         widgets::range::sync(world);
+        widgets::graph::sync(world);
         widgets::foldable::sync(world);
         widgets::dialog::sync(world);
         widgets::file_dialog::sync(world);
@@ -403,17 +414,22 @@ impl Cache {
         widgets::menu::sync(world);
         widgets::scroll::sync(world);
         widgets::item_list::sync(world);
+        widgets::tree_view::sync(world);
         widgets::subviewport::sync(world);
         widgets::video::sync(world);
         widgets::text_edit::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
+        widgets::rich_text::sync(world);
         widgets::split::sync(world);
         self.run(world);
         if widgets::scroll::after_layout(world)
             | widgets::item_list::after_layout(world)
+            | widgets::tree_view::after_layout(world)
             | widgets::subviewport::after_layout(world)
             | widgets::text_edit::view::after_layout(world)
+            | widgets::rich_text::after_layout(world)
+            | widgets::graph::after_layout(world)
         {
             self.run(world);
         }
@@ -422,7 +438,9 @@ impl Cache {
         }
         widgets::tabs::paint(world);
         widgets::text_edit::draw::after_layout(world);
+        widgets::tree_view::paint(world);
         widgets::split::paint(world);
+        widgets::color_picker::after_layout(world);
         widgets::joystick::sync(world);
     }
 
@@ -937,6 +955,12 @@ fn arrange(
             }
             if let Arranger::Foldable(fo) = &a {
                 out.extend(widgets::foldable::place_parts(world, e, fo, rect.size, rtl));
+            }
+            if let Arranger::GraphNode(gn) = &a {
+                out.extend(widgets::graph_node::place_parts(world, e, gn, rect.size));
+            }
+            if let Arranger::GraphFrame(gf) = &a {
+                out.extend(widgets::graph_frame::place_parts(world, e, gf, rect.size));
             }
             if let Arranger::Dialog(dl) = &a {
                 out.extend(widgets::dialog::place_parts(world, e, dl, rect.size));

@@ -184,7 +184,8 @@ component! {
 }
 
 component! {
-    /// Accessibility overrides; 0 role is the kind's default.
+    /// Accessibility overrides: `role` a role name symbol (`a11y::ROLES`; 0 keeps the one the
+    /// node's components give), `live` how changes are spoken (`a11y::LIVE_*`).
     #[derive(Default)]
     pub struct UiA11y { pub role: u32, pub live: u8 }
 }
@@ -219,6 +220,8 @@ component! {
 
 component! {
     /// UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name.
+    /// `embed_subwindows` off shows every window as its own OS window where the platform opens
+    /// them.
     pub struct UiSettings {
         pub project_theme: Option<Entity>,
         pub default_font: Option<Entity>,
@@ -233,6 +236,7 @@ component! {
         pub emulate_mouse_from_touch: bool,
         pub emulate_touch_from_mouse: bool,
         pub swap_cancel_ok: u8,
+        pub embed_subwindows: bool,
     }
 }
 
