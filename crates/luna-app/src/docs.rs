@@ -117,6 +117,8 @@ pub(crate) enum Text {
     /// Embedded, at this path under the docs root.
     Embedded(&'static str, &'static str),
     /// A hot module's file.
+    // A browser has no files to read.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     File(PathBuf),
 }
 
