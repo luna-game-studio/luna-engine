@@ -566,6 +566,7 @@ REALM_GLOBALS = """(() => {
 # 100k rows, two columns, in Chrome: 0.195 ms measured for the bench's pass, with a 2x margin.
 GATE_MS = 0.4
 GATE = "import('./pkg/luna_demo.js').then((m) => m.script_gate())"
+GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
 
 
 def page_json(text):
@@ -653,6 +654,12 @@ def check_script(bridge, browser):
     report["gate"] = gate
     if gate.get("backend") != "browser" or not gate.get("x", 0) > 0 or gate["ms"] > GATE_MS:
         raise RuntimeError(f"100k-row script system in Chrome (gate {GATE_MS} ms): {gate}")
+
+    # A host call that grows the engine's memory mid-chunk: the rows written after it land too.
+    grown = page_json(js(GROWTH))
+    report["memory_growth"] = grown
+    if grown != {"grew": True, "written": 1000}:
+        raise RuntimeError(f"a chunk's writes after the engine's memory grew: {grown}")
     return report
 
 

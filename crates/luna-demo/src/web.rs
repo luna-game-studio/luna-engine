@@ -41,6 +41,48 @@ extern "C" {
     fn now() -> f64;
 }
 
+/// A system that, halfway through its chunk, hands the host a 64 MiB blob: the engine module's
+/// memory grows during the call, which replaces its buffer under the chunk's views.
+const GROW: &str = r#"import { blob, component, f32, system } from "luna";
+const X = component("grow::X", { x: f32 });
+export function load() {
+  const big = blob("grow::big");
+  system({ name: "grow.write", query: { write: [X] }, blobWrites: [big], run(chunk) {
+    const x = chunk.write(X);
+    for (let i = 0; i < chunk.len; i++) {
+      if (i === chunk.len >> 1) chunk.commands.setBlob(chunk.entity(i), big, new Uint8Array(64 << 20));
+      x.setX(i, x.x(i) + 1);
+    }
+  }});
+}
+"#;
+
+/// Runs a script system whose host call grows the engine module's memory in the middle of a
+/// chunk: returns the JSON of `grew` (whether the memory grew) and `written`, the rows of the
+/// 1,000 whose write landed. The browser smoke calls it from the page.
+#[wasm_bindgen]
+pub fn script_memory_growth() -> String {
+    let mut app = luna::App::new();
+    app.add_module(luna::luna_script::ScriptHost)
+        .expect("luna.script module");
+    let manifest = "name = \"grow\"\nversion = \"0.1.0\"\n";
+    luna::luna_script::load_files(&mut app, manifest, "grow.js", [("grow.js", GROW)])
+        .expect("the growth script module");
+    let x = app.world.component_id_by_name("grow::X").expect("registered");
+    let rows: Vec<_> = (0..1000)
+        .map(|_| app.world.spawn_raw(&[(x, &[0; 4])]).expect("a row"))
+        .collect();
+    let pages = core::arch::wasm32::memory_size(0);
+    app.update();
+    let grew = core::arch::wasm32::memory_size(0) > pages;
+    let written = rows.iter().filter(|&&e| {
+        let p = app.world.get_raw(e, x).expect("a row") as *const f32;
+        // SAFETY: the row's `grow::X` is one f32.
+        unsafe { *p == 1.0 }
+    });
+    serde_json::json!({ "grew": grew, "written": written.count() }).to_string()
+}
+
 /// Times a 100k-row two-column script system on the browser backend, in an App of its own with
 /// only the script host. Returns the JSON of `ms`, the median over 20 batches of 10 frames in
 /// milliseconds per frame after three warm-up frames, the module's `backend`, and `x`, the
