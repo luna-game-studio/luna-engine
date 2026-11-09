@@ -13,6 +13,8 @@
 //! - **Keys**, text, IME and gamepad records go to the focus owner only, then move the focus
 //!   (`ui_focus_next`, `ui_up`, …), then trigger shortcuts; see `keys`.
 //! - Records the game marked handled first (`set_input_as_handled`) are not routed.
+//! - **Native windows**: records after an `INPUT_WINDOW` naming one reach only its nodes, with
+//!   the pointer moved into the screen's space; the main window's never reach it.
 
 mod dnd;
 mod focus;
@@ -33,7 +35,7 @@ use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_FOCUS_LOST, INPUT_GAMEPAD_AXIS, INPUT_GAMEPAD_BUTTON,
     INPUT_IME_DELETE_SURROUNDING, INPUT_IME_START, INPUT_KEY, INPUT_MAGNIFY, INPUT_MOUSE_BUTTON,
     INPUT_PAN, INPUT_POINTER_LEFT, INPUT_POINTER_MOVED, INPUT_PRESSED, INPUT_TEXT, INPUT_TOUCH,
-    INPUT_WHEEL, InputEvent, PLATFORM, PointerCursor,
+    INPUT_WHEEL, INPUT_WINDOW, InputEvent, PLATFORM, PointerCursor,
 };
 
 pub(crate) use dnd::state as drag_state;
@@ -142,6 +144,8 @@ pub(crate) struct Router {
     handled: EventCursor,
     wm: windows::Wm,
     tooltip: tooltip::Tooltip,
+    /// The OS window the records come from (`NativeWindow` entity bits; 0 the main window).
+    source: u64,
 }
 
 fn cause_of(r: &InputEvent) -> u32 {
@@ -230,6 +234,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::panner::pointer(world, n, ev.record, at) {
             return true;
         }
+        if f != MOUSE_IGNORE && widgets::graph::pointer(world, n, ev.record, at) {
+            return true;
+        }
         if f != MOUSE_IGNORE && widgets::button::pointer(world, n, ev.record, at) {
             return true;
         }
@@ -294,7 +301,31 @@ impl Router {
             },
             wm: windows::Wm::default(),
             tooltip: tooltip::Tooltip::default(),
+            source: 0,
         }
+    }
+
+    /// The native window the records come from; none for the main window.
+    fn native(&self, world: &World) -> Option<Entity> {
+        Entity::from_bits(self.source)
+            .filter(|&w| self.source != 0 && world.contains(w) && overlay::is_native(world, w))
+    }
+
+    /// The node under `at` (screen units): in the native window the records come from, else
+    /// as `find_control`.
+    fn find(&self, world: &mut World, at: [f32; 2]) -> Option<Entity> {
+        match self.native(world) {
+            Some(w) => hit::find_in(world, w, at),
+            None => find_control(world, at),
+        }
+    }
+
+    /// The node under the pointer on a world panel; none for a native window's records.
+    fn on_panel(&self, world: &mut World) -> Option<Entity> {
+        if self.source != 0 {
+            return None;
+        }
+        panel::find(world, self.pos)
     }
 
     /// Routes the input records sent since the last run.
@@ -334,10 +365,22 @@ impl Router {
             self.mask = 0;
         }
         let handled = handled::read(world, &mut self.handled);
+        // Each frame's records start in the main window.
+        self.source = 0;
         events::dispatch(world, inputs, |world, commands, (seq, record, payload)| {
-            if handled.contains(&seq) {
-                self.skip(world, root, &record);
-            } else if !self.route(world, commands, root, seq, &record, &payload) {
+            let mut routed = record;
+            if record.kind == INPUT_WINDOW {
+                self.source = record.id;
+            } else if let Some(w) = self.native(world) {
+                overlay::to_screen(world, w, &mut routed);
+            }
+            if self.source != 0 && self.native(world).is_none() {
+                // A window that closed since: its records reach no node.
+                let sent = world.send_event(self.unhandled, record_bytes(&record), &payload);
+                sent.expect("UnhandledInput records fit their channel");
+            } else if handled.contains(&seq) {
+                self.skip(world, root, &routed);
+            } else if !self.route(world, commands, root, seq, &routed, &payload) {
                 let sent = world.send_event(self.unhandled, record_bytes(&record), &payload);
                 sent.expect("UnhandledInput records fit their channel");
             }
@@ -345,6 +388,7 @@ impl Router {
         self.drag.seen = dnd::dragging(world);
         self.tooltip_tick(world);
         widgets::spin_box::tick(world);
+        widgets::color_picker::step(world);
     }
 
     /// Drops what the tree no longer holds: hovered, captured and focused nodes that were
@@ -403,6 +447,9 @@ impl Router {
     /// screen, else on the world panel the pointer's ray meets first.
     fn hit(&self, world: &mut World, root: Entity) -> Option<Entity> {
         let at = self.at(world, root);
+        if let Some(w) = self.native(world) {
+            return hit::find_in(world, w, at);
+        }
         windows::target(world, at).or_else(|| panel::find(world, self.pos))
     }
 
@@ -464,7 +511,7 @@ impl Router {
             }
             INPUT_MAGNIFY | INPUT_PAN => {
                 let at = to_root(world, root, [r.x, r.y]);
-                let target = find_control(world, at);
+                let target = self.find(world, at);
                 let at = target.map_or(at, |t| widgets::subviewport::into(world, t, at));
                 let ev = Routed {
                     seq,
@@ -484,8 +531,11 @@ impl Router {
             | INPUT_IME_START..=INPUT_IME_DELETE_SURROUNDING
             | INPUT_GAMEPAD_BUTTON
             | INPUT_GAMEPAD_AXIS => {
-                let root = overlay::focused_window(world).unwrap_or(root);
-                self.keys.route(world, root, seq, r, payload)
+                // An OS window's keys go to its own focus owner.
+                let to = self
+                    .native(world)
+                    .or_else(|| overlay::focused_window(world));
+                self.keys.route(world, to.unwrap_or(root), seq, r, payload)
             }
             _ => false,
         }
@@ -515,12 +565,13 @@ impl Router {
     /// Hovers the node under the pointer and returns it.
     fn update_hover(&mut self, world: &mut World, root: Entity, cause: u32) -> Option<Entity> {
         let at = self.at(world, root);
-        let window = self
-            .inside
-            .then(|| windows::window_under(world, at))
-            .flatten();
+        let window = match self.native(world) {
+            Some(w) => Some((w, windows::in_content(world, w, at))),
+            None => windows::window_under(world, at),
+        };
+        let window = window.filter(|_| self.inside);
         let over = if self.inside {
-            find_control(world, at).or_else(|| panel::find(world, self.pos))
+            self.find(world, at).or_else(|| self.on_panel(world))
         } else {
             None
         };
@@ -542,7 +593,10 @@ impl Router {
             self.hover.drop_from(world, 0, cause);
             self.track_window(world, None, cause);
             self.cancel_tooltip(world);
-            signal(world, "window_mouse_exited", root, cause);
+            // A native window's exit is its own, sent with the hover above.
+            if self.source == 0 {
+                signal(world, "window_mouse_exited", root, cause);
+            }
         }
     }
 
@@ -569,16 +623,24 @@ impl Router {
             self.mask = 0;
         }
         let size = world.get::<UiRoot>(root).map_or([0.0; 2], |s| s.size);
-        let inside = at[0] >= 0.0 && at[1] >= 0.0 && at[0] < size[0] && at[1] < size[1];
+        let inside = match self.native(world) {
+            Some(w) => windows::in_rect(world, w, at),
+            None => at[0] >= 0.0 && at[1] >= 0.0 && at[0] < size[0] && at[1] < size[1],
+        };
         if !inside {
             self.leave(world, root, cause);
         } else if !self.inside {
             self.inside = true;
-            signal(world, "window_mouse_entered", root, cause);
+            if self.source == 0 {
+                signal(world, "window_mouse_entered", root, cause);
+            }
         }
         let under = self.update_hover(world, root, cause);
         let over = self.capture.or_else(|| self.hit(world, root));
-        self.tooltip_motion(world, over, at);
+        // shortcut: tooltips are embedded, so none shows over a native window.
+        if self.source == 0 {
+            self.tooltip_motion(world, over, at);
+        }
         let mut shape = over.map_or(ARROW, |o| {
             let at = self.point(world, o);
             self.cursor_shape(world, o, at)
@@ -683,7 +745,7 @@ impl Router {
         if bit == LEFT && dnd::dragging(world) {
             let at = self.at(world, root);
             let on = if self.inside {
-                find_control(world, at)
+                self.find(world, at)
             } else {
                 None
             };
@@ -749,7 +811,7 @@ impl Router {
         }
         let at = to_root(world, root, [r.x, r.y]);
         let target = if down {
-            let t = find_control(world, at);
+            let t = self.find(world, at);
             if let Some(t) = t {
                 self.touches.insert(r.id, t);
             }
@@ -759,7 +821,7 @@ impl Router {
         } else {
             match self.touches.get(&r.id) {
                 Some(&t) => Some(t),
-                None => find_control(world, at),
+                None => self.find(world, at),
             }
         };
         let at = target.map_or(at, |t| widgets::subviewport::into(world, t, at));

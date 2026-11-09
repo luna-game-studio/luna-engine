@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -7,10 +8,14 @@ use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::error::{EventLoopError, OsError};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{CustomCursor, ImePurpose, Window, WindowAttributes, WindowId};
+use winit::window::{CustomCursor, ImePurpose, Window, WindowAttributes, WindowId, WindowLevel};
 
 use crate::services::Snapshot;
-use crate::{Cursor, Input, Services, TextPurpose, Time, init_logging};
+use crate::{
+    Cursor, Input, InputEvent, NATIVE_ALWAYS_ON_TOP, NATIVE_BORDERLESS, NATIVE_NO_FOCUS,
+    NATIVE_POPUP, NATIVE_RESIZABLE, NATIVE_TRANSPARENT, Services, TextPurpose, Time, WindowRequest,
+    init_logging,
+};
 
 /// Id of the page canvas the window binds to on the web; without it a canvas is appended to `<body>`.
 pub const CANVAS_ID: &str = "luna-canvas";
@@ -38,7 +43,8 @@ pub trait PlatformApp: 'static {
     /// Runs once, right after the window exists.
     fn init(&mut self, _platform: &mut Platform) {}
 
-    /// Sees every window event after `Input` has been updated from it.
+    /// Sees every event of the main window after `Input` has been updated from it (native
+    /// windows' events reach `Input` only).
     fn window_event(&mut self, _platform: &mut Platform, _event: &WindowEvent) {}
 
     /// Runs once per displayed frame, after `Time` has ticked.
@@ -57,6 +63,15 @@ pub struct Platform {
     gamepads: Option<gilrs::Gilrs>,
     #[cfg(target_arch = "wasm32")]
     text_bridge: Option<crate::web::TextBridge>,
+    /// Open native windows: their id and the request last applied.
+    natives: HashMap<WindowId, (u64, WindowRequest, Arc<Window>)>,
+    /// The window the events recorded last came from (0: the main one).
+    source: u64,
+    /// The window that lost the focus while no other took it yet; reported at the next frame,
+    /// so focus moving between the App's windows is no focus loss.
+    unfocused: Option<u64>,
+    /// The window holding the keyboard focus, as last reported.
+    focused: Option<u64>,
 }
 
 impl Platform {
@@ -115,7 +130,14 @@ impl Platform {
     /// Applies queued input (agents, the browser text bridge) and gamepad events, so they land
     /// in order with window events.
     fn pump_input(&mut self) {
-        for event in self.services.take_input() {
+        let queued = self.services.take_input();
+        if !queued.is_empty() {
+            self.switch_window(0);
+        }
+        for event in queued {
+            if let InputEvent::Window { window } = event {
+                self.source = window;
+            }
             self.input.apply(event);
         }
         #[cfg(any(target_arch = "wasm32", feature = "gamepad"))]
@@ -124,8 +146,98 @@ impl Platform {
         }
     }
 
+    /// Records that the next events come from window `source`.
+    fn switch_window(&mut self, source: u64) {
+        if self.source != source {
+            self.source = source;
+            self.input.apply(InputEvent::Window { window: source });
+        }
+    }
+
+    /// `r`'s position in physical screen pixels, when the main window knows its own.
+    fn screen_position(&self, r: &WindowRequest) -> Option<PhysicalPosition<i32>> {
+        let origin = self.window.inner_position().ok()?;
+        let scale = self.window.scale_factor();
+        let at = |o: i32, v: f32| o + (v as f64 * scale).round() as i32;
+        Some(PhysicalPosition::new(
+            at(origin.x, r.position[0]),
+            at(origin.y, r.position[1]),
+        ))
+    }
+
+    fn physical_size(&self, r: &WindowRequest) -> PhysicalSize<u32> {
+        let px = |v: f32| (v as f64 * self.window.scale_factor()).round().max(1.0) as u32;
+        PhysicalSize::new(px(r.size[0]), px(r.size[1]))
+    }
+
+    /// Opens, moves, resizes and closes native windows as the services ask.
+    fn sync_windows(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.services.native_windows() {
+            return;
+        }
+        let asked = self.services.native_window_requests();
+        let before = self.natives.len();
+        self.natives.retain(|_, n| asked.contains_key(&n.0));
+        let mut changed = self.natives.len() != before;
+        for (&id, r) in &asked {
+            let open = self.natives.values().find(|n| n.0 == id).map(|n| n.1);
+            match open {
+                Some(applied) if applied == *r => {}
+                Some(_) => {
+                    let (position, size) = (self.screen_position(r), self.physical_size(r));
+                    let n = self.natives.values_mut().find(|n| n.0 == id).unwrap();
+                    // shortcut: flag changes of an open window are not applied; hide and show it.
+                    if let Some(p) = position {
+                        n.2.set_outer_position(p);
+                    }
+                    let _ = n.2.request_inner_size(size);
+                    n.1 = *r;
+                }
+                None => match event_loop.create_window(self.native_attributes(r)) {
+                    Ok(w) => {
+                        self.natives.insert(w.id(), (id, *r, Arc::new(w)));
+                        changed = true;
+                    }
+                    Err(e) => log::error!("native window creation failed: {e}"),
+                },
+            }
+        }
+        if changed {
+            let open = self.natives.values().map(|n| (n.0, n.2.clone())).collect();
+            self.services.set_open_windows(open);
+        }
+    }
+
+    fn native_attributes(&self, r: &WindowRequest) -> WindowAttributes {
+        let has = |f: u32| r.flags & f != 0;
+        let mut a = Window::default_attributes()
+            .with_title(DEFAULT_TITLE)
+            .with_inner_size(self.physical_size(r))
+            .with_decorations(!has(NATIVE_BORDERLESS))
+            .with_resizable(has(NATIVE_RESIZABLE))
+            .with_transparent(has(NATIVE_TRANSPARENT))
+            .with_active(!has(NATIVE_NO_FOCUS));
+        if has(NATIVE_ALWAYS_ON_TOP | NATIVE_POPUP) {
+            a = a.with_window_level(WindowLevel::AlwaysOnTop);
+        }
+        if let Some(p) = self.screen_position(r) {
+            a = a.with_position(p);
+        }
+        // On X11 a popup is placed exactly and leaves the keyboard focus with the main window;
+        // Wayland ignores both, and its compositor places the window.
+        #[cfg(target_os = "linux")]
+        if has(NATIVE_POPUP) {
+            use winit::platform::x11::{WindowAttributesExtX11, WindowType};
+            a = a
+                .with_override_redirect(true)
+                .with_x11_window_type(vec![WindowType::PopupMenu]);
+        }
+        a
+    }
+
     /// Shows changed cursor, IME and keyboard requests on the window.
     fn apply_services(&mut self, event_loop: &ActiveEventLoop) {
+        self.sync_windows(event_loop);
         let next = self.services.snapshot();
         let prev = self.applied.take();
         let window = &self.window;
@@ -166,6 +278,7 @@ impl Platform {
 
 impl Drop for Platform {
     fn drop(&mut self) {
+        self.services.set_open_windows(HashMap::new());
         self.services.release_window();
     }
 }
@@ -239,6 +352,10 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
             gamepads: gilrs::Gilrs::new()
                 .inspect_err(|e| log::warn!("no gamepads: {e}"))
                 .ok(),
+            natives: HashMap::new(),
+            source: 0,
+            unfocused: None,
+            focused: None,
         };
         self.app.init(&mut platform);
         platform.window.request_redraw();
@@ -248,21 +365,58 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
         self.platform = Some(platform);
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(platform) = self.platform.as_mut() else {
             return;
         };
+        let source = match platform.natives.get(&id) {
+            Some(n) => n.0,
+            None if id == platform.window.id() => 0,
+            None => return,
+        };
         platform.pump_input();
-        platform.input.handle_event(&event);
-        self.app.window_event(platform, &event);
         match event {
-            WindowEvent::CloseRequested => platform.exit = true,
-            WindowEvent::RedrawRequested => {
+            // With native windows open, focus moving between the App's windows loses nothing,
+            // and a window that never had the focus (X11 reports one opening) loses none.
+            WindowEvent::Focused(false) if !platform.natives.is_empty() => {
+                if platform.focused == Some(source) {
+                    (platform.focused, platform.unfocused) = (None, Some(source));
+                }
+            }
+            WindowEvent::Focused(true) => {
+                (platform.focused, platform.unfocused) = (Some(source), None);
+            }
+            WindowEvent::Focused(false) => {
+                platform.focused = None;
+                platform.switch_window(source);
+                platform.input.handle_event(&event);
+            }
+            WindowEvent::CloseRequested if source != 0 => {
+                platform.switch_window(source);
+                platform.input.apply(InputEvent::CloseRequested);
+            }
+            WindowEvent::RedrawRequested if source != 0 => {}
+            _ => {
+                platform.switch_window(source);
+                platform.input.handle_event(&event);
+            }
+        }
+        if source == 0 {
+            self.app.window_event(platform, &event);
+        }
+        match event {
+            WindowEvent::CloseRequested if source == 0 => platform.exit = true,
+            WindowEvent::RedrawRequested if source == 0 => {
                 platform.pump_input();
+                if let Some(w) = platform.unfocused.take() {
+                    platform.switch_window(w);
+                    platform.input.apply(InputEvent::FocusLost);
+                }
                 platform.time.tick(Instant::now());
                 self.app.frame(platform);
                 platform.apply_services(event_loop);
                 platform.input.end_frame();
+                platform.source = 0;
                 platform.window.request_redraw();
             }
             _ => {}

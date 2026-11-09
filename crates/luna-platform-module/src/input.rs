@@ -55,6 +55,12 @@ pub const INPUT_PAN: u32 = 19;
 pub const INPUT_FILES_DROPPED: u32 = 20;
 /// The window lost focus; everything held was released.
 pub const INPUT_FOCUS_LOST: u32 = 21;
+/// The records after this come from native window `id` (entity bits of its `NativeWindow`; 0
+/// the main window), until the next `INPUT_WINDOW`; each frame's records start in the main
+/// window.
+pub const INPUT_WINDOW: u32 = 22;
+/// The user asked to close the native window the record came from.
+pub const INPUT_CLOSE_REQUESTED: u32 = 23;
 
 /// Modifier bits of `KeyboardState::modifiers` and `InputEvent::flags`.
 pub const MOD_SHIFT: u32 = 1;
@@ -528,9 +534,21 @@ impl Cache {
         set_if_changed(world, platform, pads);
     }
 
-    /// Sends the frame's events; those from index `agent` on were simulated.
+    /// Sends the frame's events; those from index `agent` on were simulated, and start in the
+    /// main window.
     fn send_events(&mut self, world: &mut World, agent: usize) {
+        let mut window = 0;
         for (i, e) in self.input.events.iter().enumerate() {
+            if i == agent && window != 0 {
+                let (mut main, _) = record(world, &PlatformEvent::Window { window: 0 });
+                (main.buttons, main.cause) = (self.buttons, INPUT_CAUSE_AGENT);
+                if let Err(err) = world.send_event(self.channel, main.bytes(), &[]) {
+                    log::warn!("input event not sent: {err}");
+                }
+            }
+            if let PlatformEvent::Window { window: w } = e {
+                window = *w;
+            }
             self.buttons = match e {
                 PlatformEvent::MouseButton { button, pressed } if *pressed => {
                     self.buttons | button_bit(*button)
@@ -797,6 +815,8 @@ fn record(world: &mut World, e: &PlatformEvent) -> (InputEvent, String) {
             payload = paths.join("\n");
         }
         PlatformEvent::FocusLost => r.kind = INPUT_FOCUS_LOST,
+        PlatformEvent::Window { window } => (r.kind, r.id) = (INPUT_WINDOW, *window),
+        PlatformEvent::CloseRequested => r.kind = INPUT_CLOSE_REQUESTED,
     }
     (r, payload)
 }

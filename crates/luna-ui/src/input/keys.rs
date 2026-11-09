@@ -209,7 +209,11 @@ impl Keys {
         r: &InputEvent,
         payload: &[u8],
     ) -> bool {
-        let owner = key_owner(world);
+        // A native window's keys go to its own focus owner.
+        let owner = match overlay::is_window(world, root) {
+            true => focus_owner(world, root).map(|o| (root, o)),
+            false => key_owner(world),
+        };
         let root = owner.map_or(root, |o| o.0);
         self.route_in(world, root, owner.map(|o| o.1), seq, r, payload, true)
     }
