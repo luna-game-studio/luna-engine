@@ -308,13 +308,6 @@ unsafe fn resolve<'x>(h: u64) -> Option<&'x mut Scope<'x, 'x>> {
     unsafe { (h as *mut Scope<'x, 'x>).as_mut() }
 }
 
-fn wrong_abi(abi: u32) -> String {
-    format!(
-        "built for hot module ABI {abi}, the engine speaks {}",
-        luna_abi::ABI_VERSION
-    )
-}
-
 /// A failing host call: its status and, during load, the reason reported if load fails.
 type Failure = (i32, String);
 

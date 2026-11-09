@@ -93,7 +93,10 @@ impl Library {
             let lib = libloading::Library::new(shadow).map_err(e)?;
             let abi = (*lib.get::<AbiFn>(export::ABI).map_err(e)?)();
             if abi != luna_abi::ABI_VERSION {
-                return Err(super::wrong_abi(abi));
+                return Err(format!(
+                    "built for hot module ABI {abi}, the engine speaks {}",
+                    luna_abi::ABI_VERSION
+                ));
             }
             Ok((
                 *lib.get::<LoadFn>(export::LOAD).map_err(e)?,

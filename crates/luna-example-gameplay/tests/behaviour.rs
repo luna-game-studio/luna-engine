@@ -308,7 +308,7 @@ fn the_static_module_documents_everything_it_registers() {
 
 #[test]
 fn the_hot_module_documents_everything_it_registers() {
-    let path = install_hot(Target::Native, "docs");
+    let path = install_hot("docs");
     let make = || {
         let mut app = engine();
         app.load_hot_module(&path).unwrap();
