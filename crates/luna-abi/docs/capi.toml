@@ -662,6 +662,7 @@ since = "2.0"
 id = "luna_physics_set_gravity"
 kind = "c_function"
 summary = "Sets the world's gravity (m/s²; the default is 0, -9.81, 0)."
+details = "Sets the world's gravity (m/s²; the default is 0, -9.81, 0): `gravity` of the `luna-physics-module::PhysicsSettings` component on the `luna.physics` singleton."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "x", type = "float", summary = "The `x` argument." },
@@ -674,8 +675,8 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_set_debug_draw"
 kind = "c_function"
-summary = "Changes what physics debug drawing shows from a JSON object of `physics.debug_draw.set` settings; fields left out keep their value."
-details = "Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw.set` settings (`{\"enabled\": true, \"contacts\": true}`; fields left out keep their value). It draws into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values, which change nothing."
+summary = "Changes what physics debug drawing shows from a JSON object of the fields of `PhysicsDebugSettings`; fields left out keep their value."
+details = "Changes what physics debug drawing shows from a JSON object of the fields of the `luna-physics-module::PhysicsDebugSettings` component on the `luna.physics` singleton (`{\"enabled\": true, \"contacts\": true}`; flags as booleans, `shape_color` and `soft_body_constraint_color` by name; fields left out keep their value). It draws into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values, which change nothing."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "json", type = "const char*", summary = "JSON text." },
@@ -751,14 +752,14 @@ since = "2.0"
 id = "luna_physics_constraint_create"
 kind = "c_function"
 summary = "Creates a constraint of `type` (`fixed`, `hinge`, `slider`, `six_dof`, ...) between two bodies."
-details = "Creates a constraint of `type` (`fixed`, `point`, `distance`, `hinge`, `slider`, `cone`, `swing_twist`, `six_dof`, `path`, `pulley`, `gear`, `rack_and_pinion`) between `body1` (0 for the world) and `body2` with the settings of `physics.constraint.create` (a JSON object, empty for the defaults) and writes the constraint's entity."
+details = "Creates a constraint of `type` (`fixed`, `point`, `distance`, `hinge`, `slider`, `cone`, `swing_twist`, `six_dof`, `path`, `pulley`, `gear`, `rack_and_pinion`) between `body1` (0 for the world) and `body2` with JSON settings (the fields of Jolt's `<Type>ConstraintSettings` in snake case, `space` world or local; empty for the defaults) and writes the constraint's entity: a joint entity with `PhysicsJoint` and its type's component."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "type", type = "const char*", summary = "The type name." },
   { name = "type_len", type = "size_t", summary = "Length of `type` in bytes." },
   { name = "body1", type = "uint64_t", summary = "The `body1` argument." },
   { name = "body2", type = "uint64_t", summary = "The `body2` argument." },
-  { name = "settings", type = "const char*", summary = "Settings JSON, the object of the matching capability." },
+  { name = "settings", type = "const char*", summary = "Settings JSON." },
   { name = "settings_len", type = "size_t", summary = "Length of `settings` in bytes." },
   { name = "out_entity", type = "uint64_t*", summary = "Receives the entity id." },
 ]
@@ -780,7 +781,8 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_constraint_set_motor"
 kind = "c_function"
-summary = "Sets a constraint's motor state and targets from the JSON object of `physics.constraint_motor.set` (without `entity`)."
+summary = "Sets a constraint's motor state and targets from a JSON object: `state` (`off`, `velocity`, `position`, `position_and_velocity`) and the `target_*` fields."
+details = "Sets a constraint's motor state and targets from a JSON object: `state` (`off`, `velocity`, `position`, `position_and_velocity`; swing twist also `swing_state`, `twist_state`, six DOF `states` by axis) and the `target_*` fields of the joint's component."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "entity", type = "uint64_t", summary = "The entity id." },
@@ -816,10 +818,11 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_character_create"
 kind = "c_function"
-summary = "Spawns a character with the settings of `physics.character.create` (JSON, empty for a virtual capsule character at the origin) and writes its entity."
+summary = "Spawns a character from JSON settings (empty for a virtual capsule character at the origin) and writes its entity."
+details = "Spawns a character from JSON settings (empty for a virtual capsule character at the origin): `kind` (`virtual` or `rigid`), `shape`, `position`, `rotation`, `layer`, `max_slope_angle`, `mass`, `max_strength`, `friction`, `inner_body`, `stick_to_floor`, `step_up`; writes its entity."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
-  { name = "settings", type = "const char*", summary = "Settings JSON, the object of the matching capability." },
+  { name = "settings", type = "const char*", summary = "Settings JSON." },
   { name = "settings_len", type = "size_t", summary = "Length of `settings` in bytes." },
   { name = "out_entity", type = "uint64_t*", summary = "Receives the entity id." },
 ]
@@ -999,8 +1002,8 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_set_layers"
 kind = "c_function"
-summary = "Replaces the object layers and which layer pairs collide: the JSON of `physics.layer.set` (`layers`, `collide`, `enable`, `disable`)."
-details = "Replaces the object layers and which layer pairs collide: the JSON of `physics.layer.set` (`layers`, `collide`, `enable`, `disable`). The world is rebuilt with every body kept."
+summary = "Replaces the object layers and which layer pairs collide from JSON: `layers`, `collide`, `enable` and `disable`; absent fields keep their value."
+details = "Replaces the object layers and which layer pairs collide from JSON: `layers` (`[{broad_phase, static_only}]`, layer i is entry i), `collide` (every colliding `[layer, layer]` pair), `enable` and `disable` (one pair each); absent fields keep their value. The world is rebuilt with every body kept."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "layers", type = "const char*", summary = "The `layers` argument." },
@@ -1049,11 +1052,11 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_hair_create"
 kind = "c_function"
-summary = "Grows hair with the settings of `physics_hair.create`, given as JSON."
-details = "Grows hair with the settings of `physics_hair.create` (JSON: `entity` to grow on, or `position` of a new head; `strands`, `segments`, `length`, `radius`) and writes the entity."
+summary = "Grows hair from JSON settings and writes the entity, which holds `PhysicsHair`."
+details = "Grows hair from JSON settings (`entity` to grow on, or `position` of a new head; `strands`, `segments`, `length`, `radius`) and writes the entity, which holds `PhysicsHair`."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
-  { name = "settings", type = "const char*", summary = "Settings JSON, the object of the matching capability." },
+  { name = "settings", type = "const char*", summary = "Settings JSON." },
   { name = "settings_len", type = "size_t", summary = "Length of `settings` in bytes." },
   { name = "out_entity", type = "uint64_t*", summary = "Receives the entity id." },
 ]
