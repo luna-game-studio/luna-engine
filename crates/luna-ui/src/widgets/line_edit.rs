@@ -357,7 +357,7 @@ impl Follow {
 
     /// The line edits to visit this frame; `None` for all of them.
     fn changed(&mut self, world: &World) -> Option<HashSet<Entity>> {
-        let mut out: HashSet<Entity> = self.live.drain().collect();
+        let mut out: HashSet<Entity> = std::mem::take(&mut self.live);
         let mut every = false;
         for c in &mut self.every {
             every |= world.read_changes(c).is_none_or(|l| !l.is_empty());
