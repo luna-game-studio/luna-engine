@@ -1,0 +1,22 @@
+# Compiled scripting languages on luna's ECS: each language builds the same systems as a shared
+# library with a C ABI (natively) or as a wasm module (in the browser), and the host runs them
+# chunk by chunk on real `luna-ecs`. Standalone: not part of the engine workspace. Build output
+# goes to the repo's `target/` (`.cargo/config.toml`).
+[workspace]
+resolver = "3"
+members = ["host", "native", "rust-script", "web"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+ecs-host = { path = "host" }
+
+# As the scripting benchmarks were built.
+[profile.release]
+debug = false
+codegen-units = 1
+lto = "fat"
