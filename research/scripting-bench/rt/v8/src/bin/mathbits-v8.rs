@@ -24,6 +24,10 @@ fn main() {
             .unwrap();
         v.to_rust_string_lossy(scope)
     };
-    let engine = if jitless { "v8-jitless-native" } else { "v8-native" };
+    let engine = if jitless {
+        "v8-jitless-native"
+    } else {
+        "v8-native"
+    };
     println!("{{\"engine\":\"{engine}\",\"bits\":{bits}}}");
 }

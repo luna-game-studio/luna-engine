@@ -76,10 +76,7 @@ fn swc(src: &str, mode: swc_ts_fast_strip::Mode) -> Result<String, String> {
             swc_ts_fast_strip::operate(&cm, &handler, src.to_string(), options)
         });
         if handler.has_errors() {
-            return Err(format!(
-                "{} diagnostics",
-                errors.load(Ordering::Relaxed)
-            ));
+            return Err(format!("{} diagnostics", errors.load(Ordering::Relaxed)));
         }
         out.map(|o| o.code).map_err(|e| e.to_string())
     })
@@ -124,7 +121,13 @@ pub fn record(runtime: &str, samples: &[f64], ok: bool, note: &str) -> String {
 
 /// Checks that the output kept the code and lost the types.
 pub fn check(out: &str) -> Result<(), String> {
-    for gone in ["interface ", "import type", ": number", "as const", "private "] {
+    for gone in [
+        "interface ",
+        "import type",
+        ": number",
+        "as const",
+        "private ",
+    ] {
         if out.contains(gone) {
             return Err(format!("output still contains `{gone}`"));
         }

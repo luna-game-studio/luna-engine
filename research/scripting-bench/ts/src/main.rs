@@ -6,7 +6,11 @@ const SRC: &str = include_str!("../../scripts/turret.ts");
 fn now() -> f64 {
     use std::sync::OnceLock;
     static START: OnceLock<std::time::Instant> = OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1e3
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+        * 1e3
 }
 
 fn main() {
@@ -31,7 +35,10 @@ fn main() {
                     std::fs::write(format!("{d}/{name}.js"), out).unwrap();
                 }
             }
-            Err(e) => println!("{}", bench_ts::record(&format!("{name}-native"), &[], false, &e)),
+            Err(e) => println!(
+                "{}",
+                bench_ts::record(&format!("{name}-native"), &[], false, &e)
+            ),
         }
     }
 }
