@@ -10,7 +10,8 @@ the WebGPU backend, drops a box with `physics.body.create` and follows it down w
 `physics.ray.cast`, reads `physics.stats` and `render.stats`, searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
 are listed with `build: linked` and run, checks the example counter script module runs on
-QuickJS-NG in the page, renames the page with
+QuickJS-NG in the page, performs one step through `script.eval` (spawns a body, lets the page
+step, reads the body's position), renames the page with
 `platform.title.set`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
 pasted picture, a copy event, `window.open`, a shape's picture as cursor), checks the demo's UI
@@ -577,6 +578,35 @@ def check_script(bridge):
     return value
 
 
+EVAL_SPAWN = """const { entity } = luna.invoke("physics.body.create",
+  { shape: { kind: "sphere", radius: 0.4 }, position: [-6, 10, -2] });
+console.log("spawned", entity);
+return entity;"""
+
+EVAL_READ = """import { Transform } from "luna.scene";
+return luna.world.get(%d, Transform).translation;"""
+
+
+def check_eval(bridge):
+    """One step through `script.eval` on QuickJS-NG in the engine module, as an agent scripts
+    the engine: spawn a body, let the page step, read its position back."""
+    err, out = bridge.invoke("script.eval", {"code": EVAL_SPAWN})
+    if err:
+        raise RuntimeError(f"script.eval: {out}")
+    body = out["value"]
+    if out["logs"] != [f"spawned {body}"]:
+        raise RuntimeError(f"script.eval logs: {out}")
+
+    def fallen():
+        err, out = bridge.invoke("script.eval", {"code": EVAL_READ % body})
+        if err:
+            raise RuntimeError(f"script.eval: {out}")
+        return out["value"][1] < 9.0, out["value"]
+
+    position = wait_for("the body script.eval spawned falling", 10, fallen)
+    return {"entity": body, "position": position}
+
+
 def counter_js(invoke, entity):
     components = invoke("ecs.get", {"entity": entity})["components"]
     return {
@@ -683,6 +713,7 @@ def main():
             raise RuntimeError(f"docs.get in the page: {doc}")
         report["linked"] = check_linked(bridge)
         report["script"] = check_script(bridge)
+        report["eval"] = check_eval(bridge)
 
         err, stats = bridge.invoke("render.stats")
         report["render"] = {k: stats.get(k) for k in ("backend", "adapter", "bindless", "frames", "frame_ms", "width", "height", "instances", "error")}

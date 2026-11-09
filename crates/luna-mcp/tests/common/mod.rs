@@ -37,6 +37,17 @@ pub fn docs_app() -> luna_app::App {
     app
 }
 
+/// The App whose `script.*` capabilities the fake engine serves: the script host, with
+/// `script.eval` on.
+pub fn script_app() -> luna_app::App {
+    let mut app = luna_app::App::new();
+    app.add_module(luna_script::ScriptHost).unwrap();
+    let e = app.world.find_singleton(luna_script::MODULE).unwrap();
+    let settings = app.world.get_mut::<luna_script::ScriptSettings>(e);
+    settings.unwrap().eval = 1;
+    app
+}
+
 pub fn catalog_json() -> Value {
     json!([
         {
@@ -109,7 +120,8 @@ pub fn catalog() -> Vec<CapabilityDesc> {
 /// An engine stand-in that speaks the engine-link protocol over a real WebSocket.
 /// `ecs.spawn` answers `{"entity": 42}`, `ecs.despawn` fails with invalid params,
 /// and `test.hang` never answers. `docs.*` run on a real App with the core and a
-/// `luna.renderer` stub registering `render.debug_view.set`.
+/// `luna.renderer` stub registering `render.debug_view.set`; `script.*` on a real App with the
+/// script host.
 pub struct FakeEngine {
     notify: mpsc::UnboundedSender<Value>,
     catalog: Arc<Mutex<Value>>,
@@ -140,6 +152,7 @@ impl FakeEngine {
         let served = catalog.clone();
         let on_close = closed.clone();
         let docs = std::sync::Mutex::new(docs_app());
+        let scripts = std::sync::Mutex::new(script_app());
         let writer = tokio::spawn(async move {
             while let Some(msg) = outbox.recv().await {
                 if sink.send(Message::text(msg.to_string())).await.is_err() {
@@ -159,9 +172,14 @@ impl FakeEngine {
                             json!({"jsonrpc": "2.0", "id": id, "result": {"value": {"entity": 42}}})
                         }
                         "test.hang" => continue,
-                        d if d.starts_with("docs.") => {
+                        d if d.starts_with("docs.") || d.starts_with("script.") => {
                             let args = req["params"]["args"].clone();
-                            match docs.lock().unwrap().invoke(d, args) {
+                            let app = if d.starts_with("docs.") {
+                                &docs
+                            } else {
+                                &scripts
+                            };
+                            match app.lock().unwrap().invoke(d, args) {
                                 Ok(v) => {
                                     json!({"jsonrpc": "2.0", "id": id, "result": {"value": v}})
                                 }
