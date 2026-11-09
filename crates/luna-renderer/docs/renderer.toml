@@ -91,6 +91,7 @@ summary = "Turns two-pass HZB occlusion culling on or off (default on)."
 id = "render.stats"
 kind = "capability"
 summary = "Backend, frame time, the last frame's counts and a recent frame's visible clusters and triangles."
+details = "Never waits for the GPU. Besides the instance, mesh, material, debug, strand, dynamic mesh, slot and UI counts it reports `uploaded_bytes` (bytes the last frame wrote to GPU buffers and textures: 0 for a frame where nothing changed), `graph_build_us` (microseconds spent building and compiling the frame's render graph) and `views` (the main view plus one per camera with a target texture). `visible_*` and the other cull counts are the main view's, from a recent frame."
 
 [[entry]]
 id = "luna-renderer::MeshInstance"
@@ -220,11 +221,12 @@ summary = "The `luna.renderer` singleton: holds `luna-renderer::RenderSettings`.
 id = "luna-renderer::Camera"
 kind = "component"
 summary = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians)."
-details = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians); views wider than 16:9 keep the horizontal field of view of 16:9 instead. Nonzero `active` marks the main camera."
+details = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians); views wider than 16:9 keep the horizontal field of view of 16:9 instead. Nonzero `active` marks a camera that renders: without `target` it is the main camera (the first such one in entity order), drawn to the frame output; with `target`, a `luna-renderer::GpuTexture` entity of format `RGBA8` and usage `RENDER_TARGET`, it renders a view of its own into that texture every frame, sized to it (the scene only: no overlay, UI or slot passes). Passes and UI drawing later in the frame sample the finished view. `render.stats` counts the views in `views`."
 fields = [
   { name = "fov_y", type = "f32" },
   { name = "near", type = "f32" },
   { name = "active", type = "u32" },
+  { name = "target", type = "entity" },
 ]
 
 [[entry]]
