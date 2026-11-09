@@ -509,6 +509,79 @@ fn texts(width: f32) -> (App, Entity) {
     (app, b)
 }
 
+/// A screen of `size` filled by an hbox of three columns, each a label, a button, a line edit
+/// (its text clipped), a slider and a panel holding a clipping control with a label in it.
+fn columns(size: [f32; 2]) -> App {
+    let mut app = app();
+    set_screen_size(&mut app.world, size, 1.0);
+    let root = screen_root(&mut app.world);
+    let w = &mut app.world;
+    let row = spawn(w, "hbox", root).unwrap();
+    set_anchors_and_offsets_preset(w, row, LayoutPreset::FullRect, PresetMode::MinSize, 0).unwrap();
+    for i in 0..3 {
+        let col = spawn(w, "vbox", Some(row)).unwrap();
+        set_size_flags(w, col, 0, SIZE_FILL | SIZE_EXPAND).unwrap();
+        for (kind, text) in [
+            ("label", "words"),
+            ("button", "press"),
+            ("line_edit", "typed"),
+        ] {
+            let e = spawn(w, kind, Some(col)).unwrap();
+            text::set_text(w, e, &format!("{text} {i}"));
+        }
+        spawn(w, "hslider", Some(col)).unwrap();
+        let panel = spawn(w, "panel_container", Some(col)).unwrap();
+        let clip = spawn(w, "control", Some(panel)).unwrap();
+        w.get_mut::<UiCanvas>(clip).unwrap().clip_contents = true;
+        w.get_mut::<UiPlace>(clip).unwrap().min_size = [0.0, 16.0];
+        let inner = spawn(w, "label", Some(clip)).unwrap();
+        text::set_text(w, inner, "a long line that the clip cuts");
+        set_size(w, inner, [300.0, 20.0], false).unwrap();
+    }
+    for _ in 0..3 {
+        app.update();
+    }
+    app
+}
+
+/// What the screen draws, back to front: each primitive (without where its glyph sits in the
+/// atlas) with its transform entry, then the clip entries and the batches.
+fn drawn(app: &mut App) -> (Vec<(luna_renderer::UiPrim, luna_renderer::UiXform)>, Value) {
+    let ui = ui(app);
+    let prim = |&i: &u32| {
+        let p = ui.prims[i as usize];
+        let textured = p.texture != luna_renderer::UI_NO_TEXTURE;
+        let x = ui.xforms[p.xform as usize];
+        let p = luna_renderer::UiPrim {
+            xform: 0,
+            p0: if textured { [0.0; 4] } else { p.p0 },
+            ..p
+        };
+        (p, x)
+    };
+    let rest = json!({
+        "clips": format!("{:?}", ui.clips),
+        "batches": ui.batches.len(),
+    });
+    (ui.order.iter().map(prim).collect(), rest)
+}
+
+#[test]
+fn a_resize_that_moves_every_node_draws_what_a_fresh_screen_draws() {
+    for (from, to) in [
+        ([480.0, 300.0], [400.0, 260.0]),
+        ([400.0, 260.0], [520.0, 320.0]),
+    ] {
+        let mut resized = columns(from);
+        set_screen_size(&mut resized.world, to, 1.0);
+        for _ in 0..3 {
+            resized.update();
+        }
+        let mut fresh = columns(to);
+        assert_eq!(drawn(&mut resized), drawn(&mut fresh), "{from:?} to {to:?}");
+    }
+}
+
 #[test]
 fn resizing_the_screen_paints_no_label_button_or_line_edit_whose_text_keeps_its_lines() {
     use luna_ui::text::*;

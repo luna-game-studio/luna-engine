@@ -177,7 +177,35 @@ struct Pool {
     batches: Vec<UiBatch>,
     /// What changed since the last publish.
     changes: Vec<UiRange>,
+    /// The nodes the last walk visited, in visiting order, the root-space bounds of its
+    /// axis-aligned clip entries and where the root's list started on the screen.
+    seen: Vec<Seen>,
+    aabbs: Vec<Option<[f32; 4]>>,
+    origin: [f32; 2],
+    /// Where each visited node is in `seen`, built when first needed after a walk.
+    at: Option<HashMap<Entity, u32>>,
 }
+
+/// A node as the last walk visited it.
+#[derive(Clone, Copy)]
+struct Seen {
+    e: Entity,
+    z: i32,
+    /// Its transform entries' flags and clip.
+    flags: u32,
+    clip: u32,
+    /// The clip it is inside and the one it made (`NO_CLIP`: none).
+    parent_clip: u32,
+    own_clip: u32,
+    /// Not drawn, nor its children: hidden or transparent (which only a walk changes), or
+    /// clipped away.
+    hidden: bool,
+    culled: bool,
+    /// One past the last node of its subtree in `seen`.
+    end: u32,
+}
+
+const NO_CLIP: u32 = u32::MAX;
 
 impl Pool {
     fn change(&mut self, buffer: u32, r: Range<u32>) {
@@ -271,6 +299,12 @@ pub(crate) struct Draw {
     /// Nodes whose drawing follows their size only through their rect: drawn again at a new
     /// size without being painted.
     relocs: HashMap<Entity, Reloc>,
+    /// The roots the last walk drew (root, layer, scale) and whether it snapped to pixels.
+    walked: Vec<(Entity, i32, f32)>,
+    snapped: bool,
+    /// Whether this frame's painting changed what a walk orders or batches: a node's runs or
+    /// count, or a primitive's texture or kind.
+    reshaped: bool,
 }
 
 /// The first geometry logs: a node's rect and global transform.
@@ -389,10 +423,7 @@ impl Draw {
                 changed::<UiNode>(world),
                 changed::<Hierarchy>(world),
                 changed::<UiCanvas>(world),
-                changed::<UiGlobal>(world),
                 changed::<UiModulate>(world),
-                changed::<UiRoot>(world),
-                changed::<UiRect>(world),
                 changed::<UiMaterial>(world),
                 changed::<UiSettings>(world),
                 world.track_blob_changes(wgsl),
@@ -411,6 +442,9 @@ impl Draw {
             relocs: HashMap::new(),
             root_log: changed::<UiRoot>(world),
             scales: HashMap::new(),
+            walked: vec![],
+            snapped: true,
+            reshaped: false,
             label_logs: {
                 let text = world.register_blob(text::TEXT_BLOB);
                 let stops = world.register_blob(text::TAB_STOPS_BLOB);
@@ -523,18 +557,23 @@ impl Draw {
         for c in &mut self.label_logs {
             labels.extend(read(world, c));
         }
-        let (mut sized, mut moved): (HashSet<Entity>, HashSet<Entity>) = Default::default();
+        let (mut sized, mut moved): (Vec<Entity>, HashSet<Entity>) = Default::default();
         for (i, c) in self.geometry_logs.iter_mut().enumerate() {
             match i < RECT_LOGS {
                 true => sized.extend(read(world, c)),
                 false => moved.extend(read(world, c)),
             }
         }
+        sized.sort_unstable();
+        sized.dedup();
+        let geometry = sized.clone();
         let mut all_labels = false;
         for c in &mut self.text_logs {
             all_labels |= !read(world, c).is_empty();
         }
-        for e in read(world, &mut self.root_log) {
+        let roots = read(world, &mut self.root_log);
+        let rooted = !roots.is_empty();
+        for e in roots {
             let scale = world.get::<UiRoot>(e).map(|r| r.scale);
             let was = match scale {
                 Some(s) => self.scales.insert(e, s),
@@ -543,6 +582,7 @@ impl Draw {
             all_labels |= was != scale;
         }
         let full = !self.ready || missed;
+        self.reshaped = false;
         let mut relocate = vec![];
         // A full repaint paints every node anyway.
         if !full {
@@ -650,7 +690,8 @@ impl Draw {
         }
         relocate.retain(|e| !drawn.contains(e));
         self.relocate(world, relocate, &mut drawn);
-        let mut before = patch::before(self, &drawn, full || walk);
+        let moving = rooted || !geometry.is_empty();
+        let mut before = patch::before(self, &drawn, full || walk || moving);
         self.paint_all(world, &drawn);
         if self.glyphs.upload(&mut self.images) {
             // A glyph page was cleared: labels drawn from it before draw again.
@@ -661,7 +702,18 @@ impl Draw {
             drawn.extend(labels);
         }
         let patched = patch::apply(self, world, before);
-        if !patched && (full || walk || !drawn.is_empty()) {
+        let mut entries: Vec<Entity> = drawn.iter().copied().collect();
+        entries.extend(geometry);
+        let moved = !patched
+            && !full
+            && !walk
+            && !self.reshaped
+            && (moving || !drawn.is_empty())
+            && self.moves(world, &entries);
+        if moved {
+            let roots: Vec<(Entity, i32)> = self.walked.iter().map(|r| (r.0, r.1)).collect();
+            self.publish(world, &roots, false);
+        } else if !patched && (full || walk || moving || !drawn.is_empty()) {
             let (mut roots, misplaced) = self.walk(world);
             if !misplaced.is_empty() {
                 // Nodes moved to another root: their primitives move to its pool.
@@ -704,6 +756,7 @@ impl Draw {
     fn free(&mut self, e: Entity) {
         self.relocs.remove(&e);
         if let Some(run) = self.runs.remove(&e) {
+            self.reshaped = true;
             if let Some(pool) = self.pools.get_mut(&run.root) {
                 pool.free_prims.0.push((run.prims, run.prim_cap));
                 pool.free_xforms.0.push((run.xforms, run.xform_cap));
@@ -747,7 +800,9 @@ impl Draw {
             }
             for (i, mut p) in prims.iter().copied().enumerate() {
                 p.xform += run.xforms;
-                pool.prims[run.prims as usize + i] = p;
+                let old = &mut pool.prims[run.prims as usize + i];
+                self.reshaped |= !batched_alike(old, &p);
+                *old = p;
             }
             pool.change(ui_buffer::PRIMS, run.prims..run.prims + prims.len() as u32);
             r.geometry = m.geometry;
@@ -864,9 +919,12 @@ impl Draw {
             );
         }
         let run = self.runs.get_mut(&e).unwrap();
+        self.reshaped |= !fits || run.count != n || run.customs.len() != painted.customs.len();
         for (i, mut p) in painted.prims.into_iter().enumerate() {
             p.xform += run.xforms;
-            pool.prims[run.prims as usize + i] = p;
+            let old = &mut pool.prims[run.prims as usize + i];
+            self.reshaped |= !batched_alike(old, &p);
+            *old = p;
         }
         run.count = n;
         run.customs = painted.customs;
@@ -1041,6 +1099,8 @@ impl Draw {
             })
             .collect();
         roots.sort_by_key(|r| (r.0, r.1));
+        self.walked = roots.iter().map(|r| (r.2, r.0, r.3)).collect();
+        self.snapped = snap;
         let world: &World = world;
         let mut misplaced = vec![];
         (self.drawn, self.primitives, self.batches) = (0, 0, 0);
@@ -1058,6 +1118,7 @@ impl Draw {
                 groups: vec![],
                 layers: 0,
                 misplaced: &mut misplaced,
+                seen: vec![],
                 snap,
                 scale,
                 origin: overlay::draw_origin(world, root),
@@ -1076,6 +1137,7 @@ impl Draw {
             self.primitives += order.len() as u32;
             self.batches += batches.len() as u32;
             let (clips, dirty, pool) = (w.clips, w.dirty, w.pool);
+            (pool.seen, pool.aabbs, pool.origin, pool.at) = (w.seen, w.aabbs, w.origin, None);
             if pool.clips != clips {
                 pool.change(ui_buffer::CLIPS, 0..clips.len() as u32);
                 pool.clips = clips;
@@ -1253,6 +1315,8 @@ struct Walk<'a> {
     layers: u32,
     /// Drawn nodes whose primitives are in another root's pool.
     misplaced: &'a mut Vec<Entity>,
+    /// The nodes visited, in order.
+    seen: Vec<Seen>,
     snap: bool,
     scale: f32,
     /// Where the root's draw list starts in the screen's space.
@@ -1266,12 +1330,30 @@ const MIN_ALPHA: f32 = 0.007;
 
 impl Walk<'_> {
     fn visit(&mut self, e: Entity, inherit: Inherit) {
+        let k = self.seen.len();
+        self.seen.push(Seen {
+            e,
+            z: 0,
+            flags: 0,
+            clip: inherit.clip,
+            parent_clip: inherit.clip,
+            own_clip: NO_CLIP,
+            hidden: false,
+            culled: true,
+            end: 0,
+        });
+        self.visit_node(e, inherit, k);
+        self.seen[k].end = self.seen.len() as u32;
+    }
+
+    fn visit_node(&mut self, e: Entity, inherit: Inherit, k: usize) {
         let world = self.world;
         let canvas = world.get::<UiCanvas>(e).copied().unwrap_or_default();
         let mut g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
         g.xform[4] -= self.origin[0];
         g.xform[5] -= self.origin[1];
         if !canvas.visible || g.modulate[3] < MIN_ALPHA {
+            self.seen[k].hidden = true;
             return;
         }
         let mut here = Inherit {
@@ -1291,7 +1373,10 @@ impl Walk<'_> {
         if canvas.clip_contents || clip_text {
             let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
             match self.clip(g.xform, size, inherit.clip) {
-                Some(c) => here.clip = c,
+                Some(c) => {
+                    here.clip = c;
+                    self.seen[k].own_clip = c;
+                }
                 None => return,
             }
         }
@@ -1315,8 +1400,27 @@ impl Walk<'_> {
             self.misplaced.push(e);
         }
         let drawn = run.is_some_and(|r| r.root == self.root);
+        let z = g.z.clamp(-Z_RANGE, Z_RANGE);
+        let flags = u32::from(here.nearest)
+            | here.repeat << xform_flags::REPEAT_SHIFT
+            | (blend as u32) << xform_flags::BLEND_SHIFT;
+        let seen = &mut self.seen[k];
+        (seen.z, seen.flags, seen.clip, seen.culled) = (z, flags, here.clip, false);
         if drawn {
-            self.entries(e, g, here, blend);
+            let at = Placing {
+                snap: self.snap,
+                scale: self.scale,
+            };
+            at.entries(
+                world,
+                self.pool,
+                &self.runs[&e],
+                e,
+                &g,
+                flags,
+                here.clip,
+                &mut self.dirty,
+            );
         }
         let behind = |c: &Entity| {
             world
@@ -1324,7 +1428,6 @@ impl Walk<'_> {
                 .is_some_and(|c| c.show_behind_parent)
         };
         let children = tree::children(world, e);
-        let z = g.z.clamp(-Z_RANGE, Z_RANGE);
         let item = |layer, shows| Item {
             z,
             node: e,
@@ -1371,21 +1474,104 @@ impl Walk<'_> {
         }
     }
 
-    /// Writes `e`'s transform entries: its own, then one per custom transform.
-    fn entries(&mut self, e: Entity, g: UiGlobal, here: Inherit, blend: UiBlend) {
-        let run = &self.runs[&e];
+    /// A clip entry for the rect (0, 0, `size`) under transform `x`, inside `parent`; `None`
+    /// when less than half a pixel of it is left (nothing in it is drawn). Nested axis-aligned
+    /// clips merge into one entry.
+    fn clip(&mut self, x: [f32; 6], size: [f32; 2], parent: u32) -> Option<u32> {
+        let (entry, aabb) = clip_entry(x, size, parent, self.scale, &self.clips, &self.aabbs)?;
+        self.aabbs.push(aabb);
+        self.clips.push(entry);
+        Some(self.clips.len() as u32 - 1)
+    }
+}
+
+/// The clip entry for the rect (0, 0, `size`) under transform `x` inside clip `parent` at
+/// `scale`, and its root-space bounds when it is axis-aligned; `None` when less than half a
+/// pixel of it is left. Nested axis-aligned clips merge into one entry.
+fn clip_entry(
+    x: [f32; 6],
+    size: [f32; 2],
+    parent: u32,
+    scale: f32,
+    clips: &[UiClip],
+    aabbs: &[Option<[f32; 4]>],
+) -> Option<(UiClip, Option<[f32; 4]>)> {
+    if x[1] == 0.0 && x[2] == 0.0 && x[0] > 0.0 && x[3] > 0.0 {
+        let mut r = [x[4], x[5], x[4] + size[0] * x[0], x[5] + size[1] * x[3]];
+        let mut up = parent;
+        if let Some(p) = aabbs[parent as usize] {
+            r = [
+                r[0].max(p[0]),
+                r[1].max(p[1]),
+                r[2].min(p[2]),
+                r[3].min(p[3]),
+            ];
+            up = clips[parent as usize].parent;
+        }
+        if (r[2] - r[0]) * scale < 0.5 || (r[3] - r[1]) * scale < 0.5 {
+            return None;
+        }
+        let entry = UiClip {
+            axes: [1.0, 0.0, 0.0, 1.0],
+            origin: [-r[0], -r[1]],
+            size: [r[2] - r[0], r[3] - r[1]],
+            parent: up,
+            px_per_unit: scale,
+            ..UiClip::default()
+        };
+        Some((entry, Some(r)))
+    } else {
+        let det = x[0] * x[3] - x[1] * x[2];
+        let ppu = scale * det.abs().sqrt();
+        if det == 0.0 || size[0] * ppu < 0.5 || size[1] * ppu < 0.5 {
+            return None;
+        }
+        let axes = [x[3] / det, -x[1] / det, -x[2] / det, x[0] / det];
+        let entry = UiClip {
+            axes,
+            origin: [
+                -(axes[0] * x[4] + axes[2] * x[5]),
+                -(axes[1] * x[4] + axes[3] * x[5]),
+            ],
+            size,
+            parent,
+            px_per_unit: ppu,
+            ..UiClip::default()
+        };
+        Some((entry, None))
+    }
+}
+
+/// How a root's transform entries are written: snapped to its pixels or not, at its scale.
+#[derive(Clone, Copy)]
+struct Placing {
+    snap: bool,
+    scale: f32,
+}
+
+impl Placing {
+    /// Writes node `e`'s transform entries for its global `g` (in the root's list space): its
+    /// own, then one per custom transform; the entries that changed go to `dirty`.
+    #[allow(clippy::too_many_arguments)]
+    fn entries(
+        &self,
+        world: &World,
+        pool: &mut Pool,
+        run: &Run,
+        e: Entity,
+        g: &UiGlobal,
+        flags: u32,
+        clip: u32,
+        dirty: &mut Vec<u32>,
+    ) {
         let mut x = g.xform;
         if self.snap && x[1] == 0.0 && x[2] == 0.0 {
             x[4] = (x[4] * self.scale).round() / self.scale;
             x[5] = (x[5] * self.scale).round() / self.scale;
         }
-        let own = self
-            .world
+        let own = world
             .get::<UiModulate>(e)
             .map_or([1.0; 4], |m| m.self_color);
-        let flags = u32::from(here.nearest)
-            | here.repeat << xform_flags::REPEAT_SHIFT
-            | (blend as u32) << xform_flags::BLEND_SHIFT;
         for k in 0..=run.customs.len() {
             let m = if k == 0 {
                 x
@@ -1396,68 +1582,165 @@ impl Walk<'_> {
                 axes: [m[0], m[1], m[2], m[3]],
                 origin: [m[4], m[5]],
                 flags,
-                clip: here.clip,
+                clip,
                 modulate: std::array::from_fn(|i| g.modulate[i] * own[i]),
             };
             let at = (run.xforms + k as u32) as usize;
-            if self.pool.xforms[at] != entry {
-                self.pool.xforms[at] = entry;
-                self.dirty.push(at as u32);
+            if pool.xforms[at] != entry {
+                pool.xforms[at] = entry;
+                dirty.push(at as u32);
             }
         }
     }
+}
 
-    /// A clip entry for the rect (0, 0, `size`) under transform `x`, inside `parent`; `None`
-    /// when less than half a pixel of it is left (nothing in it is drawn). Nested axis-aligned
-    /// clips merge into one entry.
-    fn clip(&mut self, x: [f32; 6], size: [f32; 2], parent: u32) -> Option<u32> {
-        let scale = self.scale;
-        let entry = if x[1] == 0.0 && x[2] == 0.0 && x[0] > 0.0 && x[3] > 0.0 {
-            let mut r = [x[4], x[5], x[4] + size[0] * x[0], x[5] + size[1] * x[3]];
-            let mut up = parent;
-            if let Some(p) = self.aabbs[parent as usize] {
-                r = [
-                    r[0].max(p[0]),
-                    r[1].max(p[1]),
-                    r[2].min(p[2]),
-                    r[3].min(p[3]),
-                ];
-                up = self.clips[parent as usize].parent;
+/// Whether the walk left `s` out because its clip left nothing of it.
+fn clipped_away(s: &Seen) -> bool {
+    s.culled && !s.hidden
+}
+
+/// Whether `a` and `b` batch the same way: the same texture and kind of glyph.
+fn batched_alike(a: &UiPrim, b: &UiPrim) -> bool {
+    let lcd = |p: &UiPrim| p.kind_flags & 0xff == PrimKind::GlyphLcd as u32;
+    a.texture == b.texture && lcd(a) == lcd(b)
+}
+
+impl Draw {
+    /// Moves the transform and clip entries of `nodes` (and of the clips inside a moved clip)
+    /// to where their globals and rects now put them, as the last walk wrote them. False when
+    /// a walk would order, batch or clip anything differently: a root added, removed or
+    /// rescaled, a moved node that was culled, changes its z or turns transparent, or a clip
+    /// that leaves nothing; the walk then rewrites the entries.
+    fn moves(&mut self, world: &mut World, nodes: &[Entity]) -> bool {
+        let snap = all::<UiSettings>(world)
+            .first()
+            .is_none_or(|(_, s)| s.snap_controls_to_pixels);
+        let mut roots: Vec<(i32, u64, Entity, f32)> = all::<UiRoot>(world)
+            .into_iter()
+            .filter(|(e, r)| {
+                target::drawn(r)
+                    && world.get::<UiNode>(*e).is_some()
+                    && tree::parent(world, *e).is_none()
+            })
+            .map(|(e, r)| {
+                let scale = if r.scale > 0.0 { r.scale } else { 1.0 };
+                (r.layer, e.to_bits(), e, scale)
+            })
+            .collect();
+        roots.sort_by_key(|r| (r.0, r.1));
+        let same = roots
+            .iter()
+            .map(|r| (r.2, r.0, r.3))
+            .eq(self.walked.iter().copied());
+        if snap != self.snapped || !same {
+            return false;
+        }
+        let world: &World = world;
+        for &(_, _, root, scale) in &roots {
+            let Some(pool) = self.pools.get_mut(&root) else {
+                return false;
+            };
+            let origin = overlay::draw_origin(world, root);
+            if origin != pool.origin {
+                return false;
             }
-            if (r[2] - r[0]) * scale < 0.5 || (r[3] - r[1]) * scale < 0.5 {
-                return None;
+            let global = |e: Entity| {
+                let mut g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
+                g.xform[4] -= origin[0];
+                g.xform[5] -= origin[1];
+                g
+            };
+            let seen = &pool.seen;
+            let at = pool.at.get_or_insert_with(|| {
+                let at = seen.iter().enumerate();
+                at.map(|(k, s)| (s.e, k as u32)).collect()
+            });
+            // Nodes no walk visited sit under a culled node: they stay undrawn.
+            let mut ks: Vec<u32> = nodes.iter().filter_map(|e| at.get(e).copied()).collect();
+            ks.sort_unstable();
+            ks.dedup();
+            let mut clipping = vec![];
+            for &k in &ks {
+                let s = pool.seen[k as usize];
+                if s.hidden {
+                    continue;
+                }
+                let g = global(s.e);
+                if s.culled {
+                    // Clipped away: it may only stay so.
+                    clipping.push(k);
+                    continue;
+                }
+                if g.z.clamp(-Z_RANGE, Z_RANGE) != s.z || g.modulate[3] < MIN_ALPHA {
+                    return false;
+                }
+                // A label that starts or stops clipping its text.
+                let clip_text = world.get::<text::UiLabel>(s.e).is_some_and(|l| l.clip_text);
+                let clip_contents = world.get::<UiCanvas>(s.e).is_some_and(|c| c.clip_contents);
+                if (clip_text || clip_contents) != (s.own_clip != NO_CLIP) {
+                    return false;
+                }
+                if s.own_clip != NO_CLIP {
+                    let clips = |j: &u32| {
+                        let s = pool.seen[*j as usize];
+                        s.own_clip != NO_CLIP || clipped_away(&s)
+                    };
+                    clipping.extend((k..s.end).filter(clips));
+                }
             }
-            self.aabbs.push(Some(r));
-            UiClip {
-                axes: [1.0, 0.0, 0.0, 1.0],
-                origin: [-r[0], -r[1]],
-                size: [r[2] - r[0], r[3] - r[1]],
-                parent: up,
-                px_per_unit: scale,
-                ..UiClip::default()
+            let culled: HashSet<u32> = (clipping.iter().copied())
+                .filter(|&k| clipped_away(&pool.seen[k as usize]))
+                .collect();
+            // Parents before children: a nested clip merges with the new bounds of its parent.
+            clipping.sort_unstable();
+            clipping.dedup();
+            let (mut clips, mut aabbs) = (pool.clips.clone(), pool.aabbs.clone());
+            for k in clipping {
+                let s = pool.seen[k as usize];
+                let size = world.get::<UiRect>(s.e).map_or([0.0; 2], |r| r.size);
+                let made = clip_entry(
+                    global(s.e).xform,
+                    size,
+                    s.parent_clip,
+                    scale,
+                    &clips,
+                    &aabbs,
+                );
+                match made {
+                    None if culled.contains(&k) => {}
+                    Some((entry, aabb)) if !culled.contains(&k) => {
+                        let c = s.own_clip as usize;
+                        (clips[c], aabbs[c]) = (entry, aabb);
+                    }
+                    _ => return false,
+                }
             }
-        } else {
-            let det = x[0] * x[3] - x[1] * x[2];
-            let ppu = scale * det.abs().sqrt();
-            if det == 0.0 || size[0] * ppu < 0.5 || size[1] * ppu < 0.5 {
-                return None;
+            if clips != pool.clips {
+                pool.change(ui_buffer::CLIPS, 0..clips.len() as u32);
+                (pool.clips, pool.aabbs) = (clips, aabbs);
             }
-            let axes = [x[3] / det, -x[1] / det, -x[2] / det, x[0] / det];
-            self.aabbs.push(None);
-            UiClip {
-                axes,
-                origin: [
-                    -(axes[0] * x[4] + axes[2] * x[5]),
-                    -(axes[1] * x[4] + axes[3] * x[5]),
-                ],
-                size,
-                parent,
-                px_per_unit: ppu,
-                ..UiClip::default()
+            let placing = Placing { snap, scale };
+            let mut dirty = vec![];
+            for k in ks {
+                let s = pool.seen[k as usize];
+                if s.hidden {
+                    continue;
+                }
+                let Some(run) = self
+                    .runs
+                    .get(&s.e)
+                    .filter(|r| r.count > 0 && r.root == root)
+                else {
+                    continue;
+                };
+                let g = global(s.e);
+                placing.entries(world, pool, run, s.e, &g, s.flags, s.clip, &mut dirty);
             }
-        };
-        self.clips.push(entry);
-        Some(self.clips.len() as u32 - 1)
+            for r in ranges(dirty) {
+                pool.change(ui_buffer::XFORMS, r);
+            }
+        }
+        true
     }
 }
 
