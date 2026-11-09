@@ -4,12 +4,8 @@
 //! V8's locker so that a caller on another thread (a parallel Rust system calling the module's
 //! `chunk` entry) waits its turn. Every raw function of `raw::RAW` is a function over one
 //! callback that dispatches through the table, and `read_component` (a chunk's `get`) and
-//! `events_send` (its `send`) are also fast API calls. A chunk call hands the script its columns as external backing stores,
-//! detached when the call returns. The rows of small chunk calls are instead copied, one call
-//! after another, into buffers the engine keeps, and run in one call into the script: making
-//! external buffers and entering the script per chunk would cost more than the rows' work when
-//! a query matches many small archetypes; the runtime reuses its typed arrays over a buffer it
-//! saw before.
+//! `events_send` (a send) are also fast API calls. A chunk call hands the script its columns
+//! as external backing stores, detached when the call returns.
 //! There is no fuel: a trusted module that loops hangs the frame, as a native module would. Its
 //! heap is limited: a module that reaches the limit is terminated and faults with `LIMIT`.
 
