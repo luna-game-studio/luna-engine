@@ -1,0 +1,659 @@
+//! Roles, and what each widget tells a screen reader: its role, name, value, state and actions
+//! (Godot's per-control accessibility updates). A widget adds itself with one line in
+//! [`WIDGETS`].
+
+use luna_ecs::{Entity, Symbol, World};
+use luna_platform::accesskit::{
+    Action, HasPopup, Node, Orientation, Role, TextPosition, TextSelection, Toggled,
+};
+
+use super::node_id;
+use crate::text::{TEXT_BLOB, UiLabel};
+use crate::widgets::button::{CHECK_SWITCH, URI_BLOB, UiCheck, UiLink, UiPressable};
+use crate::widgets::menu::{CHECKABLE_NONE, CHECKABLE_RADIO, UiMenu, UiMenuItem};
+use crate::widgets::menu_button::{UiMenuBar, UiMenuButton, UiOptionButton};
+use crate::widgets::range::{UiProgress, UiRange, UiScrollBar, UiSlider, UiTextureProgress};
+use crate::widgets::tab_container::UiTabContainer;
+use crate::widgets::tabs::{UiTab, UiTabBar};
+use crate::widgets::visuals::{UiColorRect, UiNinePatch, UiPanel, UiTextureRect};
+use crate::widgets::{dialog, item_list, line_edit, spin_box, split, subviewport, video};
+use crate::*;
+
+/// Role names (the symbols `UiA11y::role` holds; Godot's `AccessibilityRole` in snake case) and
+/// the AccessKit roles they stand for.
+pub const ROLES: &[(&str, Role)] = &[
+    ("unknown", Role::Unknown),
+    ("container", Role::GenericContainer),
+    ("static_text", Role::Label),
+    ("panel", Role::Pane),
+    ("button", Role::Button),
+    ("default_button", Role::DefaultButton),
+    ("link", Role::Link),
+    ("check_box", Role::CheckBox),
+    ("radio_button", Role::RadioButton),
+    ("check_button", Role::Switch),
+    ("scroll_bar", Role::ScrollBar),
+    ("scroll_view", Role::ScrollView),
+    ("splitter", Role::Splitter),
+    ("slider", Role::Slider),
+    ("spin_button", Role::SpinButton),
+    ("progress_indicator", Role::ProgressIndicator),
+    ("text_field", Role::TextInput),
+    ("multiline_text_field", Role::MultilineTextInput),
+    ("color_picker", Role::ColorWell),
+    ("table", Role::Table),
+    ("cell", Role::Cell),
+    ("row", Role::Row),
+    ("row_group", Role::RowGroup),
+    ("row_header", Role::RowHeader),
+    ("column_header", Role::ColumnHeader),
+    ("tree", Role::Tree),
+    ("tree_item", Role::TreeItem),
+    ("list", Role::List),
+    ("list_item", Role::ListItem),
+    ("list_box", Role::ListBox),
+    ("list_box_option", Role::ListBoxOption),
+    ("tab_bar", Role::TabList),
+    ("tab", Role::Tab),
+    ("tab_panel", Role::TabPanel),
+    ("menu_bar", Role::MenuBar),
+    ("menu", Role::Menu),
+    ("menu_item", Role::MenuItem),
+    ("menu_item_check_box", Role::MenuItemCheckBox),
+    ("menu_item_radio", Role::MenuItemRadio),
+    ("image", Role::Image),
+    ("window", Role::Window),
+    ("title_bar", Role::TitleBar),
+    ("dialog", Role::Dialog),
+    ("tooltip", Role::Tooltip),
+    ("region", Role::Region),
+    ("text_run", Role::TextRun),
+    ("audio", Role::Audio),
+    ("video", Role::Video),
+];
+
+/// The name of AccessKit role `role` (`container` for roles without one).
+pub fn role_name(role: Role) -> &'static str {
+    ROLES
+        .iter()
+        .find(|r| r.1 == role)
+        .map_or("container", |r| r.0)
+}
+
+/// The AccessKit role named `name`.
+pub(crate) fn role_named(name: &str) -> Option<Role> {
+    ROLES.iter().find(|r| r.0 == name).map(|r| r.1)
+}
+
+/// Fills in node `e`'s description when `e` is the widget; returns whether it was.
+type Describe = fn(&World, Entity, &mut Node) -> bool;
+
+/// Each widget's description, tried in order (the first that takes a node wins), with the
+/// components it reads, which a reader's tree watches for changes. One line per widget.
+pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
+    (&[UiPart::NAME, line_edit::UiTextEdit::NAME], text_run),
+    (&[line_edit::UiTextEdit::NAME], text_field),
+    (&[spin_box::UiSpinBox::NAME, UiRange::NAME], spin),
+    (&[split::UiSplitDragger::NAME, UiSplit::NAME], dragger),
+    (&[UiRange::NAME, UiSlider::NAME, UiScrollBar::NAME], range),
+    (&[UiPressable::NAME, UiCheck::NAME, UiLink::NAME], button),
+    (&[UiFoldable::NAME], foldable),
+    (&[UiTab::NAME, UiTabBar::NAME], tab),
+    (&[UiTabBar::NAME], tab_bar),
+    (&[UiTabContainer::NAME], tab_page),
+    (&[item_list::UiListItem::NAME], list_item),
+    (&[item_list::UiItemList::NAME], list),
+    (&[UiMenuItem::NAME], menu_item),
+    (&[UiMenu::NAME], |w, e, n| {
+        has::<UiMenu>(w, e) && set_role(n, Role::Menu)
+    }),
+    (&[UiMenuBar::NAME], |w, e, n| {
+        has::<UiMenuBar>(w, e) && set_role(n, Role::MenuBar)
+    }),
+    (&[UiScroll::NAME], scroll),
+    (&[dialog::UiDialog::NAME], |w, e, n| {
+        has::<dialog::UiDialog>(w, e) && window(w, e, n, Role::Dialog)
+    }),
+    (&[UiWindow::NAME], |w, e, n| window(w, e, n, Role::Window)),
+    (&[UiLabel::NAME], label),
+    (&[UiPanel::NAME], |w, e, n| {
+        has::<UiPanel>(w, e) && set_role(n, Role::Pane)
+    }),
+    (&[UiColorRect::NAME], color_rect),
+    (&[UiTextureRect::NAME, UiNinePatch::NAME], |w, e, n| {
+        (has::<UiTextureRect>(w, e) || has::<UiNinePatch>(w, e)) && set_role(n, Role::Image)
+    }),
+    (&[video::UiVideo::NAME], |w, e, n| {
+        has::<video::UiVideo>(w, e) && set_role(n, Role::Video)
+    }),
+    (&[subviewport::UiSubViewportHost::NAME], host),
+];
+
+/// Blobs the descriptions read.
+pub(crate) const BLOBS: &[&str] = &[TEXT_BLOB, URI_BLOB, line_edit::PLACEHOLDER_BLOB];
+
+/// Whether `e` is among its parent's children for a reader: shown nodes but menu separators,
+/// and the tabs that are not hidden (a tab bar hides tabs scrolled out of view).
+pub(crate) fn listed(world: &World, e: Entity) -> bool {
+    if let Some(t) = world.get::<UiTab>(e) {
+        return !t.hidden;
+    }
+    world.get::<UiCanvas>(e).is_none_or(|c| c.visible)
+        && world.get::<UiMenuItem>(e).is_none_or(|i| !i.separator)
+}
+
+/// The item a reader's focus goes to while `e` holds the keyboard focus: a list's current
+/// item, a tab bar's current tab, a menu's highlighted item.
+pub(crate) fn focused_item(world: &World, e: Entity) -> Option<Entity> {
+    if world.get::<item_list::UiItemList>(e).is_some() {
+        return world.get::<item_list::UiItemListState>(e)?.current;
+    }
+    if let Some(b) = world.get::<UiTabBar>(e) {
+        let tabs = widgets::tabs::tab_list(world, e);
+        return tabs.get(usize::try_from(b.current).ok()?).copied();
+    }
+    if world.get::<UiMenu>(e).is_some() {
+        let items = widgets::menu::menu_items(world, e);
+        return items.get(widgets::menu::focused_item(world, e)?).copied();
+    }
+    None
+}
+
+fn has<T: luna_ecs::Component>(world: &World, e: Entity) -> bool {
+    world.get::<T>(e).is_some()
+}
+
+fn set_role(n: &mut Node, role: Role) -> bool {
+    n.set_role(role);
+    true
+}
+
+pub(crate) fn blob_text(world: &World, e: Entity, name: &str) -> String {
+    let id = world.blob_id(name);
+    let bytes = id.and_then(|id| world.blob(e, id)).unwrap_or_default();
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn text_of(world: &World, e: Entity) -> String {
+    blob_text(world, e, TEXT_BLOB)
+}
+
+/// A node without children of its own: what it shows is its description.
+fn leaf(n: &mut Node) {
+    n.clear_children();
+}
+
+fn label_from_text(world: &World, e: Entity, n: &mut Node) {
+    let text = text_of(world, e);
+    if !text.is_empty() {
+        n.set_label(text);
+    }
+}
+
+fn actions(n: &mut Node, list: &[Action]) {
+    for &a in list {
+        n.add_action(a);
+    }
+}
+
+/// Item `e`'s place among its parent's children that `keep`, 1 based, and their count.
+fn place_in_set(world: &World, e: Entity, n: &mut Node, keep: impl Fn(Entity) -> bool) {
+    let Some(p) = tree::parent(world, e) else {
+        return;
+    };
+    let items: Vec<Entity> = tree::children(world, p)
+        .into_iter()
+        .filter(|&c| keep(c))
+        .collect();
+    if let Some(i) = items.iter().position(|&c| c == e) {
+        n.set_position_in_set(i + 1);
+        n.set_size_of_set(items.len());
+    }
+}
+
+/// The text a field shows a reader: its own, or secret characters.
+fn field_text(world: &World, e: Entity, te: &line_edit::UiTextEdit) -> String {
+    let text = text_of(world, e);
+    if !te.secret {
+        return text;
+    }
+    let c = char::from_u32(te.secret_char)
+        .filter(|&c| c != '\0')
+        .unwrap_or('•');
+    text.chars().map(|_| c).collect()
+}
+
+/// The label part showing a line edit's text: the field's one text run.
+fn text_run(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(part) = world.get::<UiPart>(e) else {
+        return false;
+    };
+    let Some(te) = part
+        .owner
+        .and_then(|o| world.get::<line_edit::UiTextEdit>(o))
+    else {
+        return false;
+    };
+    if world.symbol_name(Symbol(part.part)) != Some(line_edit::TEXT_PART) {
+        return false;
+    }
+    let text = field_text(world, part.owner.unwrap(), te);
+    n.set_role(Role::TextRun);
+    n.set_character_lengths(text.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>());
+    let mut starts = Vec::new();
+    let mut after_space = true;
+    for (i, c) in text.chars().enumerate() {
+        if !c.is_whitespace() && after_space {
+            starts.push(i.min(255) as u8);
+        }
+        after_space = c.is_whitespace();
+    }
+    n.set_word_starts(starts);
+    n.set_value(text);
+    leaf(n);
+    true
+}
+
+/// The text label part of line edit `e`.
+fn run_of(world: &World, e: Entity) -> Option<Entity> {
+    let want = world.symbol(line_edit::TEXT_PART)?.0;
+    world.descendants(e).find(|&d| {
+        world
+            .get::<UiPart>(d)
+            .is_some_and(|p| p.owner == Some(e) && p.part == want)
+    })
+}
+
+fn text_field(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(te) = world.get::<line_edit::UiTextEdit>(e) else {
+        return false;
+    };
+    n.set_role(Role::TextInput);
+    n.set_value(field_text(world, e, te));
+    let placeholder = blob_text(world, e, line_edit::PLACEHOLDER_BLOB);
+    if !placeholder.is_empty() {
+        n.set_placeholder(placeholder);
+    }
+    if !te.editable {
+        n.set_read_only();
+    }
+    actions(
+        n,
+        &[
+            Action::SetTextSelection,
+            Action::ReplaceSelectedText,
+            Action::SetValue,
+        ],
+    );
+    if te.context_menu {
+        n.add_action(Action::ShowContextMenu);
+    }
+    leaf(n);
+    if let Some(run) = run_of(world, e) {
+        n.push_child(node_id(run));
+        let at = |column: u32| TextPosition {
+            node: node_id(run),
+            character_index: column as usize,
+        };
+        let anchor = if te.selection[0] != te.selection[1] {
+            te.anchor
+        } else {
+            te.caret
+        };
+        n.set_text_selection(TextSelection {
+            anchor: at(anchor),
+            focus: at(te.caret),
+        });
+    }
+    true
+}
+
+fn numbers(n: &mut Node, r: &UiRange) {
+    n.set_numeric_value(r.value);
+    n.set_min_numeric_value(r.min);
+    n.set_max_numeric_value(r.max);
+    n.set_numeric_value_step(if r.step > 0.0 { r.step } else { 1.0 });
+}
+
+fn spin(world: &World, e: Entity, n: &mut Node) -> bool {
+    let (Some(_), Some(r)) = (world.get::<spin_box::UiSpinBox>(e), world.get::<UiRange>(e)) else {
+        return false;
+    };
+    n.set_role(Role::SpinButton);
+    numbers(n, r);
+    if r.page > 0.0 {
+        n.set_numeric_value_jump(r.page);
+    }
+    actions(n, &[Action::Increment, Action::Decrement]);
+    true
+}
+
+fn dragger(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(d) = world.get::<split::UiSplitDragger>(e) else {
+        return false;
+    };
+    n.set_role(Role::Splitter);
+    if let Some(p) = tree::parent(world, e) {
+        let offsets = split::split_offsets(world, p);
+        if let Some(&o) = offsets.get(d.index as usize) {
+            n.set_numeric_value(o as f64);
+        }
+        if let Some(s) = world.get::<UiSplit>(p) {
+            // The bar between side-by-side panes stands upright.
+            n.set_orientation(if s.vertical {
+                Orientation::Horizontal
+            } else {
+                Orientation::Vertical
+            });
+        }
+    }
+    actions(n, &[Action::Increment, Action::Decrement, Action::SetValue]);
+    true
+}
+
+fn range(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(r) = world.get::<UiRange>(e) else {
+        return false;
+    };
+    let vertical = if let Some(s) = world.get::<UiSlider>(e) {
+        n.set_role(Role::Slider);
+        Some(s.vertical)
+    } else if let Some(b) = world.get::<UiScrollBar>(e) {
+        n.set_role(Role::ScrollBar);
+        Some(b.vertical)
+    } else if world.get::<UiProgress>(e).is_some() || world.get::<UiTextureProgress>(e).is_some() {
+        n.set_role(Role::ProgressIndicator);
+        leaf(n);
+        None
+    } else {
+        n.set_role(Role::SpinButton);
+        None
+    };
+    if let Some(v) = vertical {
+        n.set_orientation(if v {
+            Orientation::Vertical
+        } else {
+            Orientation::Horizontal
+        });
+    }
+    numbers(n, r);
+    actions(n, &[Action::Increment, Action::Decrement, Action::SetValue]);
+    true
+}
+
+/// The root of `e`'s tree.
+fn root_of(world: &World, e: Entity) -> Entity {
+    std::iter::successors(Some(e), |&x| tree::parent(world, x))
+        .last()
+        .unwrap_or(e)
+}
+
+fn button(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(p) = world.get::<UiPressable>(e) else {
+        return false;
+    };
+    let role = if world.get::<UiLink>(e).is_some() {
+        let uri = blob_text(world, e, URI_BLOB);
+        if !uri.is_empty() {
+            n.set_url(uri);
+        }
+        Role::Link
+    } else if let Some(c) = world.get::<UiCheck>(e) {
+        match (c.style == CHECK_SWITCH, p.group.is_some()) {
+            (true, _) => Role::Switch,
+            (false, true) => Role::RadioButton,
+            (false, false) => Role::CheckBox,
+        }
+    } else if dialog::dialog_ok_button(world, root_of(world, e)) == Some(e) {
+        Role::DefaultButton
+    } else {
+        Role::Button
+    };
+    n.set_role(role);
+    if world.get::<UiMenuButton>(e).is_some() {
+        n.set_has_popup(HasPopup::Menu);
+    } else if world.get::<UiOptionButton>(e).is_some() {
+        n.set_has_popup(HasPopup::Listbox);
+    }
+    label_from_text(world, e, n);
+    if n.label().is_none()
+        && let Some(t) = n.tooltip().map(str::to_owned)
+    {
+        n.set_label(t);
+    }
+    if p.toggle_mode {
+        n.set_toggled(if p.pressed {
+            Toggled::True
+        } else {
+            Toggled::False
+        });
+    }
+    if p.disabled {
+        n.set_disabled();
+    }
+    n.add_action(Action::Click);
+    leaf(n);
+    true
+}
+
+fn foldable(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(f) = world.get::<UiFoldable>(e) else {
+        return false;
+    };
+    n.set_role(Role::Button);
+    label_from_text(world, e, n);
+    n.set_expanded(!f.folded);
+    actions(n, &[Action::Click, Action::Expand, Action::Collapse]);
+    true
+}
+
+fn tab(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(t) = world.get::<UiTab>(e) else {
+        return false;
+    };
+    n.set_role(Role::Tab);
+    label_from_text(world, e, n);
+    let Some(bar) = tree::parent(world, e) else {
+        return true;
+    };
+    let tabs = widgets::tabs::tab_list(world, bar);
+    let current = world.get::<UiTabBar>(bar).map_or(-1, |b| b.current);
+    n.set_selected(tabs.iter().position(|&x| x == e).map(|i| i as i32) == Some(current));
+    place_in_set(world, e, n, |c| world.get::<UiTab>(c).is_some());
+    if let Some(page) = t.page {
+        n.push_controlled(node_id(page));
+    }
+    if t.disabled {
+        n.set_disabled();
+    }
+    actions(n, &[Action::Click, Action::Focus, Action::ScrollIntoView]);
+    leaf(n);
+    true
+}
+
+fn tab_bar(world: &World, e: Entity, n: &mut Node) -> bool {
+    world.get::<UiTabBar>(e).is_some() && set_role(n, Role::TabList)
+}
+
+/// A page of a tab container.
+fn tab_page(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(c) = tree::parent(world, e) else {
+        return false;
+    };
+    if world.get::<UiTabContainer>(c).is_none()
+        || !widgets::tab_container::pages(world, c).contains(&e)
+    {
+        return false;
+    }
+    n.set_role(Role::TabPanel);
+    true
+}
+
+fn list(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(l) = world.get::<item_list::UiItemList>(e) else {
+        return false;
+    };
+    n.set_role(Role::ListBox);
+    if l.select_mode != item_list::LIST_SELECT_SINGLE {
+        n.set_multiselectable();
+    }
+    actions(
+        n,
+        &[
+            Action::ScrollUp,
+            Action::ScrollDown,
+            Action::ScrollLeft,
+            Action::ScrollRight,
+            Action::SetScrollOffset,
+        ],
+    );
+    true
+}
+
+fn list_item(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(it) = world.get::<item_list::UiListItem>(e) else {
+        return false;
+    };
+    n.set_role(Role::ListBoxOption);
+    label_from_text(world, e, n);
+    n.set_selected(it.selected);
+    if it.disabled {
+        n.set_disabled();
+    }
+    place_in_set(world, e, n, |c| {
+        world.get::<item_list::UiListItem>(c).is_some()
+            && world.get::<UiCanvas>(c).is_none_or(|v| v.visible)
+    });
+    actions(
+        n,
+        &[
+            Action::Click,
+            Action::Focus,
+            Action::Blur,
+            Action::ScrollIntoView,
+        ],
+    );
+    leaf(n);
+    true
+}
+
+fn menu_item(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(it) = world.get::<UiMenuItem>(e) else {
+        return false;
+    };
+    n.set_role(match it.checkable {
+        CHECKABLE_NONE => Role::MenuItem,
+        CHECKABLE_RADIO => Role::MenuItemRadio,
+        _ => Role::MenuItemCheckBox,
+    });
+    label_from_text(world, e, n);
+    if it.checkable != CHECKABLE_NONE {
+        n.set_toggled(if it.checked {
+            Toggled::True
+        } else {
+            Toggled::False
+        });
+    }
+    if it.submenu.is_some() {
+        n.set_has_popup(HasPopup::Menu);
+    }
+    if it.disabled {
+        n.set_disabled();
+    }
+    place_in_set(world, e, n, |c| {
+        world.get::<UiMenuItem>(c).is_some_and(|i| !i.separator)
+    });
+    n.add_action(Action::Click);
+    leaf(n);
+    true
+}
+
+fn scroll(world: &World, e: Entity, n: &mut Node) -> bool {
+    if world.get::<UiScroll>(e).is_none() {
+        return false;
+    }
+    n.set_role(Role::ScrollView);
+    for (name, horizontal) in [(H_SCROLL_PART, true), (V_SCROLL_PART, false)] {
+        let Some(r) = part(world, e, name).and_then(|b| world.get::<UiRange>(b)) else {
+            continue;
+        };
+        let top = (r.max - r.page).max(r.min);
+        if horizontal {
+            n.set_scroll_x(r.value);
+            n.set_scroll_x_min(r.min);
+            n.set_scroll_x_max(top);
+        } else {
+            n.set_scroll_y(r.value);
+            n.set_scroll_y_min(r.min);
+            n.set_scroll_y_max(top);
+        }
+    }
+    actions(
+        n,
+        &[
+            Action::ScrollUp,
+            Action::ScrollDown,
+            Action::ScrollLeft,
+            Action::ScrollRight,
+            Action::SetScrollOffset,
+        ],
+    );
+    true
+}
+
+/// The part `name` of `owner` among its children.
+pub(crate) fn part(world: &World, owner: Entity, name: &str) -> Option<Entity> {
+    let want = world.symbol(name)?.0;
+    tree::children(world, owner).into_iter().find(|&c| {
+        world
+            .get::<UiPart>(c)
+            .is_some_and(|p| p.owner == Some(owner) && p.part == want)
+    })
+}
+
+fn window(world: &World, e: Entity, n: &mut Node, role: Role) -> bool {
+    let Some(w) = world.get::<UiWindow>(e) else {
+        return false;
+    };
+    n.set_role(role);
+    label_from_text(world, e, n);
+    if w.exclusive {
+        n.set_modal();
+    }
+    true
+}
+
+fn label(world: &World, e: Entity, n: &mut Node) -> bool {
+    if world.get::<UiLabel>(e).is_none() {
+        return false;
+    }
+    n.set_role(Role::Label);
+    n.set_value(text_of(world, e));
+    leaf(n);
+    true
+}
+
+fn color_rect(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(c) = world.get::<UiColorRect>(e) else {
+        return false;
+    };
+    let [r, g, b, a] = c.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    n.set_color_value(luna_platform::accesskit::Color {
+        red: r,
+        green: g,
+        blue: b,
+        alpha: a,
+    });
+    true
+}
+
+/// A sub-viewport host shows a UI root: that root's nodes are the host's content.
+fn host(world: &World, e: Entity, n: &mut Node) -> bool {
+    let Some(h) = world.get::<subviewport::UiSubViewportHost>(e) else {
+        return false;
+    };
+    if let Some(r) = h.root.filter(|&r| world.get::<UiRoot>(r).is_some()) {
+        n.push_child(node_id(r));
+    }
+    true
+}

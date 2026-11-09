@@ -1,0 +1,566 @@
+//! Accessibility: the UI as an AccessKit tree for screen readers, their actions, and
+//! announcements.
+//!
+//! - **The tree** (`luna.ui.a11y`, end of `PostUpdate`): while a reader is attached
+//!   (`luna-platform-module::ScreenReader`), each frame sends the reader, through the platform
+//!   services, the nodes that changed since the last frame: the whole tree after each of its
+//!   requests, then only nodes whose description differs, found from change logs. A node's id is
+//!   its entity's bits; the window is [`WINDOW_NODE`], announcements are [`ANNOUNCER_NODE`].
+//! - **Descriptions** come from the node's components ([`roles::WIDGETS`]), overridden by
+//!   `UiA11y` (role, live mode) and the `A11Y_*` blobs.
+//! - **Actions** arrive as `InputEvent` records and are routed in `luna.ui.route` (`actions`).
+//! - **Without a reader** announcements and focus changes go to the platform's live region
+//!   (the browser's `aria-live`).
+
+mod actions;
+pub mod roles;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use luna_ecs::{ChangeCursor, Entity, Hierarchy, World};
+use luna_platform::Services;
+pub use luna_platform::accesskit;
+use luna_platform::accesskit::{
+    Affine, Live, Node, NodeId, Rect, Role, TreeId, TreeInfo, TreeUpdate,
+};
+use luna_platform_module::{PLATFORM, ScreenReader};
+
+pub(crate) use actions::route;
+pub use roles::{ROLES, role_name};
+
+use crate::text::TEXT_BLOB;
+use crate::*;
+
+/// Blob of a node: the name a reader speaks, instead of its text.
+pub const A11Y_NAME: &str = "luna-ui::a11y_name";
+/// Blob of a node: its longer description.
+pub const A11Y_DESCRIPTION: &str = "luna-ui::a11y_description";
+/// Blob of a node: its relations to other nodes, 16-byte records (`REL_*`, entity bits), both
+/// little-endian `u64`.
+pub const A11Y_RELATIONS: &str = "luna-ui::a11y_relations";
+/// Blob of the `luna.ui` singleton: the last announcement; its `UiA11y::live` says how.
+pub const ANNOUNCEMENT: &str = "luna-ui::announcement";
+
+/// `UiA11y::live` values: changes are not spoken, spoken when the reader is idle, at once.
+pub const LIVE_OFF: u8 = 0;
+pub const LIVE_POLITE: u8 = 1;
+pub const LIVE_ASSERTIVE: u8 = 2;
+
+/// Relations in `A11Y_RELATIONS`: the node is labelled by, described by, controls, flows to.
+pub const REL_LABELLED_BY: u64 = 0;
+pub const REL_DESCRIBED_BY: u64 = 1;
+pub const REL_CONTROLS: u64 = 2;
+pub const REL_FLOW_TO: u64 = 3;
+
+/// The window: the tree's root, holding the UI roots (ids below 2³² are never entities).
+pub const WINDOW_NODE: NodeId = NodeId(1);
+/// The node that speaks announcements while a reader is attached.
+pub const ANNOUNCER_NODE: NodeId = NodeId(2);
+
+/// The accessibility node of UI node `e`.
+pub fn node_id(e: Entity) -> NodeId {
+    NodeId(e.to_bits())
+}
+
+/// The UI node of accessibility node `id`.
+pub fn entity_of(id: NodeId) -> Option<Entity> {
+    Entity::from_bits(id.0)
+}
+
+pub(crate) fn register(world: &mut World) {
+    for name in [A11Y_NAME, A11Y_DESCRIPTION, A11Y_RELATIONS, ANNOUNCEMENT] {
+        world.register_blob(name);
+    }
+}
+
+/// Whether a screen reader is attached (nodes of focus mode accessibility take focus).
+pub fn reader_active(world: &World) -> bool {
+    let p = world.find_singleton(PLATFORM);
+    p.and_then(|p| world.get::<ScreenReader>(p))
+        .is_some_and(|r| r.active != 0)
+}
+
+/// Has `text` spoken: by the reader while one is attached (`assertive` interrupts it), else
+/// through the platform's live region. Any module does the same by setting [`ANNOUNCEMENT`] on
+/// the `luna.ui` singleton and its `UiA11y::live`.
+pub fn announce(world: &mut World, text: &str, assertive: bool) {
+    let s = world.singleton(UI);
+    let live = if assertive {
+        LIVE_ASSERTIVE
+    } else {
+        LIVE_POLITE
+    };
+    world.insert(s, (UiA11y { role: 0, live },));
+    let blob = world.register_blob(ANNOUNCEMENT);
+    world.set_blob(s, blob, text.as_bytes().to_vec());
+}
+
+/// Sets node `e`'s relations (`REL_*`, other node).
+pub fn set_relations(world: &mut World, e: Entity, relations: &[(u64, Entity)]) {
+    let mut bytes = Vec::with_capacity(relations.len() * 16);
+    for &(rel, other) in relations {
+        bytes.extend_from_slice(&rel.to_le_bytes());
+        bytes.extend_from_slice(&other.to_bits().to_le_bytes());
+    }
+    let blob = world.register_blob(A11Y_RELATIONS);
+    world.set_blob(e, blob, bytes);
+}
+
+/// The role name a reader is told for node `e` (`ROLES`).
+pub fn role_of(world: &World, e: Entity) -> &'static str {
+    role_name(describe(world, e).role())
+}
+
+/// What a reader is told about UI node `e`.
+pub(crate) fn describe(world: &World, e: Entity) -> Node {
+    let mut n = Node::new(Role::GenericContainer);
+    let kids = tree::children(world, e).into_iter();
+    let kids = kids.filter(|&c| roles::listed(world, c));
+    n.set_children(kids.map(node_id).collect::<Vec<_>>());
+    if world.get::<UiRoot>(e).is_some() {
+        let (size, xform) = overlay::root_frame(world, e);
+        n.set_transform(Affine::new(xform.map(f64::from)));
+        n.set_bounds(Rect::new(0.0, 0.0, size[0] as f64, size[1] as f64));
+    } else {
+        let [a, b, c, d, x, y] = world.get::<UiGlobal>(e).map_or(IDENTITY, |g| g.xform);
+        let [w, h] = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+        let corners = [[0.0, 0.0], [w, 0.0], [0.0, h], [w, h]];
+        let p = corners.map(|[u, v]| [a * u + c * v + x, b * u + d * v + y]);
+        let lo = |i: usize| p.iter().map(|q| q[i]).fold(f32::MAX, f32::min) as f64;
+        let hi = |i: usize| p.iter().map(|q| q[i]).fold(f32::MIN, f32::max) as f64;
+        n.set_bounds(Rect::new(lo(0), lo(1), hi(0), hi(1)));
+        n.add_action(accesskit::Action::ScrollIntoView);
+    }
+    let tooltip = roles::blob_text(world, e, input::TOOLTIP_BLOB);
+    if !tooltip.is_empty() {
+        n.set_tooltip(tooltip);
+        n.add_action(accesskit::Action::ShowTooltip);
+        n.add_action(accesskit::Action::HideTooltip);
+    }
+    if world.get::<UiCanvas>(e).is_some_and(|c| c.clip_contents) {
+        n.set_clips_children();
+    }
+    if world
+        .get::<UiMouse>(e)
+        .is_some_and(|m| m.filter == MOUSE_PASS)
+    {
+        n.set_touch_transparent();
+    }
+    if world
+        .get::<UiGlobal>(e)
+        .is_some_and(|g| g.flags & GLOBAL_DISABLED != 0)
+    {
+        n.set_disabled();
+    }
+    if input::focus_mode(world, e) != FOCUS_NONE {
+        n.add_action(accesskit::Action::Focus);
+        n.add_action(accesskit::Action::Blur);
+    }
+    for (_, describe) in roles::WIDGETS {
+        if describe(world, e, &mut n) {
+            break;
+        }
+    }
+    let a = world.get::<UiA11y>(e).copied().unwrap_or_default();
+    let role = world.symbol_name(luna_ecs::Symbol(a.role));
+    if let Some(role) = role.and_then(roles::role_named).filter(|_| a.role != 0) {
+        n.set_role(role);
+    }
+    match a.live {
+        LIVE_POLITE => n.set_live(Live::Polite),
+        LIVE_ASSERTIVE => n.set_live(Live::Assertive),
+        _ => {}
+    }
+    let name = roles::blob_text(world, e, A11Y_NAME);
+    if !name.is_empty() {
+        n.set_label(name);
+    }
+    let description = roles::blob_text(world, e, A11Y_DESCRIPTION);
+    if !description.is_empty() {
+        n.set_description(description);
+    }
+    let rels = world
+        .blob_id(A11Y_RELATIONS)
+        .and_then(|id| world.blob(e, id));
+    for r in rels.unwrap_or_default().as_chunks::<16>().0 {
+        let word = |i: usize| u64::from_le_bytes(r[i..i + 8].try_into().unwrap());
+        let other = NodeId(word(8));
+        match word(0) {
+            REL_LABELLED_BY => n.push_labelled_by(other),
+            REL_DESCRIBED_BY => n.push_described_by(other),
+            REL_CONTROLS => n.push_controlled(other),
+            REL_FLOW_TO => n.push_flow_to(other),
+            _ => {}
+        }
+    }
+    n
+}
+
+/// The UI roots a reader sees: screen roots by layer, then shown windows, bottom first.
+fn roots(world: &mut World) -> Vec<Entity> {
+    let mut screens: Vec<(i32, Entity)> = all::<UiRoot>(world)
+        .into_iter()
+        .filter(|(e, r)| r.kind == ROOT_SCREEN && tree::parent(world, *e).is_none())
+        .map(|(e, r)| (r.layer, e))
+        .collect();
+    screens.sort_by_key(|&(layer, e)| (layer, e.to_bits()));
+    let mut out: Vec<Entity> = screens.into_iter().map(|s| s.1).collect();
+    out.extend(overlay::stack(world));
+    out
+}
+
+fn window_node(world: &mut World) -> Node {
+    let roots = roots(world);
+    let scale = roots
+        .first()
+        .and_then(|&r| world.get::<UiRoot>(r))
+        .map_or(1.0, |r| if r.scale > 0.0 { r.scale } else { 1.0 }) as f64;
+    let mut n = Node::new(Role::Window);
+    n.set_transform(Affine::scale(scale));
+    let mut kids: Vec<NodeId> = roots.into_iter().map(node_id).collect();
+    kids.push(ANNOUNCER_NODE);
+    n.set_children(kids);
+    n
+}
+
+/// The last announcement and how it is spoken.
+fn announcement(world: &World) -> Option<(String, u8)> {
+    let s = world.find_singleton(UI)?;
+    let text = roles::blob_text(world, s, ANNOUNCEMENT);
+    let live = world.get::<UiA11y>(s).map_or(LIVE_POLITE, |a| a.live);
+    Some((text, live))
+}
+
+fn announcer_node(world: &World) -> Node {
+    let mut n = Node::new(Role::Label);
+    let (text, live) = announcement(world).unwrap_or_default();
+    n.set_value(text);
+    n.set_live(if live == LIVE_ASSERTIVE {
+        Live::Assertive
+    } else {
+        Live::Polite
+    });
+    n
+}
+
+/// The node a reader's focus is on: the keyboard focus owner of the focused window (the window
+/// itself without one) or of the screen, or the item it has current.
+fn focus_target(world: &mut World) -> Option<Entity> {
+    let owner = match overlay::focused_window(world) {
+        Some(w) => Some(focus_owner(world, w).unwrap_or(w)),
+        None => roots(world)
+            .into_iter()
+            .filter(|&r| {
+                world
+                    .get::<UiRoot>(r)
+                    .is_some_and(|r| r.kind == ROOT_SCREEN)
+            })
+            .find_map(|r| focus_owner(world, r)),
+    }?;
+    Some(roles::focused_item(world, owner).unwrap_or(owner))
+}
+
+/// The UI as a reader sees it: nodes by id, the root and the focused node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct A11yTree {
+    pub root: NodeId,
+    pub focus: NodeId,
+    pub nodes: BTreeMap<NodeId, Node>,
+}
+
+impl Default for A11yTree {
+    fn default() -> Self {
+        A11yTree {
+            root: WINDOW_NODE,
+            focus: WINDOW_NODE,
+            nodes: BTreeMap::new(),
+        }
+    }
+}
+
+impl A11yTree {
+    /// The node of UI node `e`, if the tree holds it.
+    pub fn get(&self, e: Entity) -> Option<&Node> {
+        self.nodes.get(&node_id(e))
+    }
+
+    /// The node of UI node `e`; panics when the tree does not hold it.
+    pub fn node(&self, e: Entity) -> &Node {
+        self.get(e)
+            .unwrap_or_else(|| panic!("entity {} is not in the tree", e.to_bits()))
+    }
+
+    /// Applies `update` as a reader does: its nodes replace those with their ids, and nodes no
+    /// longer reachable from the root are dropped.
+    pub fn apply(&mut self, update: TreeUpdate) {
+        if let Some(tree) = update.tree {
+            self.root = tree.root;
+        }
+        self.focus = update.focus;
+        self.nodes.extend(update.nodes);
+        let mut keep = HashSet::new();
+        let mut todo = vec![self.root];
+        while let Some(id) = todo.pop() {
+            if keep.insert(id)
+                && let Some(n) = self.nodes.get(&id)
+            {
+                todo.extend(n.children());
+            }
+        }
+        self.nodes.retain(|id, _| keep.contains(id));
+    }
+}
+
+/// Describes `id` and every node below it that `known` lacks, into `out` and `known`.
+fn add_subtree(
+    world: &World,
+    id: NodeId,
+    n: Node,
+    known: &mut HashMap<NodeId, Node>,
+    out: &mut Vec<(NodeId, Node)>,
+) {
+    let mut todo = vec![(id, n)];
+    while let Some((id, n)) = todo.pop() {
+        for &c in n.children() {
+            if known.contains_key(&c) || todo.iter().any(|t| t.0 == c) {
+                continue;
+            }
+            if let Some(e) = entity_of(c).filter(|&e| world.contains(e)) {
+                todo.push((c, describe(world, e)));
+            }
+        }
+        known.insert(id, n.clone());
+        out.push((id, n));
+    }
+}
+
+/// The whole tree as a reader would get it now.
+pub fn tree(world: &mut World) -> A11yTree {
+    let window = window_node(world);
+    let focus = focus_target(world);
+    let mut known = HashMap::new();
+    let mut out = Vec::new();
+    known.insert(ANNOUNCER_NODE, announcer_node(world));
+    out.push((ANNOUNCER_NODE, announcer_node(world)));
+    add_subtree(world, WINDOW_NODE, window, &mut known, &mut out);
+    let focus = focus.map(node_id).filter(|f| known.contains_key(f));
+    A11yTree {
+        root: WINDOW_NODE,
+        focus: focus.unwrap_or(WINDOW_NODE),
+        nodes: out.into_iter().collect(),
+    }
+}
+
+/// `luna.ui.a11y`'s state (part of the module cache): the reader's copy of the tree and where
+/// it stopped in the change logs.
+pub(crate) struct A11y {
+    /// The nodes the reader holds, as last sent.
+    sent: HashMap<NodeId, Node>,
+    /// The request the reader's copy answers; none while it holds no tree.
+    request: Option<u32>,
+    focus: NodeId,
+    /// Change logs of what descriptions read, from the reader's last whole tree on.
+    watch: Vec<ChangeCursor>,
+    announcement: ChangeCursor,
+    /// The focus last announced through the live region (outer none: nothing yet).
+    spoken: Option<Option<Entity>>,
+}
+
+impl A11y {
+    pub(crate) fn new(world: &mut World) -> Self {
+        let blob = world.register_blob(ANNOUNCEMENT);
+        A11y {
+            sent: HashMap::new(),
+            request: None,
+            focus: WINDOW_NODE,
+            watch: Vec::new(),
+            announcement: world.track_blob_changes(blob),
+            spoken: None,
+        }
+    }
+
+    pub(crate) fn run(&mut self, world: &mut World) {
+        let reader = world
+            .find_singleton(PLATFORM)
+            .and_then(|p| world.get::<ScreenReader>(p))
+            .copied();
+        let services = world.resource::<Services>().cloned();
+        let announced = world
+            .read_changes(&mut self.announcement)
+            .is_none_or(|c| !c.is_empty());
+        let (Some(reader), Some(services)) = (reader.filter(|r| r.active != 0), services) else {
+            self.sent.clear();
+            self.request = None;
+            if let Some(s) = world.resource::<Services>().cloned() {
+                self.speak(world, &s, announced);
+            }
+            return;
+        };
+        self.spoken = None;
+        let update = if self.request != Some(reader.requests) {
+            self.request = Some(reader.requests);
+            self.watch = watch(world);
+            self.whole(world)
+        } else {
+            self.changes(world, announced)
+        };
+        if let Some(update) = update {
+            services.update_a11y(reader.requests, update);
+        }
+    }
+
+    /// The whole tree, from scratch.
+    fn whole(&mut self, world: &mut World) -> Option<TreeUpdate> {
+        let t = tree(world);
+        self.sent = t.nodes.clone().into_iter().collect();
+        self.focus = t.focus;
+        Some(TreeUpdate {
+            nodes: t.nodes.into_iter().collect(),
+            tree: Some(TreeInfo::new(WINDOW_NODE)),
+            tree_id: TreeId::ROOT,
+            focus: t.focus,
+        })
+    }
+
+    /// The nodes whose description changed since the last frame, or none when nothing did.
+    fn changes(&mut self, world: &mut World, announced: bool) -> Option<TreeUpdate> {
+        let mut dirty: Vec<Entity> = Vec::new();
+        for c in &mut self.watch {
+            match world.read_changes(c) {
+                Some(list) => dirty.extend_from_slice(list),
+                None => return self.whole(world),
+            }
+        }
+        // A change can show in the node, its parent's children and its children's state.
+        let mut seen = HashSet::new();
+        let mut check = Vec::new();
+        for e in dirty {
+            if !world.contains(e) {
+                continue;
+            }
+            let near = std::iter::once(e)
+                .chain(world.parent(e))
+                .chain(world.children(e));
+            for x in near.collect::<Vec<_>>() {
+                if seen.insert(x) && self.sent.contains_key(&node_id(x)) {
+                    check.push(x);
+                }
+            }
+        }
+        check.sort_by_key(|e| e.to_bits());
+        let mut changed: Vec<(NodeId, Node)> = Vec::new();
+        let window = window_node(world);
+        if self.sent.get(&WINDOW_NODE) != Some(&window) {
+            changed.push((WINDOW_NODE, window));
+        }
+        if announced {
+            let n = announcer_node(world);
+            if self.sent.get(&ANNOUNCER_NODE) != Some(&n) {
+                changed.push((ANNOUNCER_NODE, n));
+            }
+        }
+        for e in check {
+            let n = describe(world, e);
+            if self.sent.get(&node_id(e)) != Some(&n) {
+                changed.push((node_id(e), n));
+            }
+        }
+        // Children a node lost leave with their subtrees; a reader drops them too.
+        for (id, n) in &changed {
+            let old: Vec<NodeId> = self.sent.get(id).map_or(vec![], |o| o.children().to_vec());
+            for c in old.into_iter().filter(|c| !n.children().contains(c)) {
+                self.forget(c);
+            }
+        }
+        // A changed node still held goes out, with the nodes that joined below it.
+        let mut out = Vec::new();
+        for (id, n) in changed {
+            if self.sent.contains_key(&id) && !out.iter().any(|o: &(NodeId, Node)| o.0 == id) {
+                add_subtree(world, id, n, &mut self.sent, &mut out);
+            }
+        }
+        let focus = focus_target(world)
+            .map(node_id)
+            .filter(|f| self.sent.contains_key(f))
+            .unwrap_or(WINDOW_NODE);
+        if out.is_empty() && focus == self.focus {
+            return None;
+        }
+        self.focus = focus;
+        Some(TreeUpdate {
+            nodes: out,
+            tree: None,
+            tree_id: TreeId::ROOT,
+            focus,
+        })
+    }
+
+    /// Drops node `id` and what it held from the reader's copy.
+    fn forget(&mut self, id: NodeId) {
+        let mut todo = vec![id];
+        while let Some(id) = todo.pop() {
+            if let Some(n) = self.sent.remove(&id) {
+                todo.extend(n.children());
+            }
+        }
+    }
+
+    /// Without a reader: a new announcement, and the role and name of a new focus, go to the
+    /// platform's live region.
+    fn speak(&mut self, world: &mut World, services: &Services, announced: bool) {
+        if announced && let Some((text, live)) = announcement(world).filter(|a| !a.0.is_empty()) {
+            services.announce(&text, live == LIVE_ASSERTIVE);
+        }
+        let focus = focus_target(world);
+        if self.spoken.is_some_and(|s| s != focus)
+            && let Some(f) = focus
+        {
+            let n = describe(world, f);
+            let role = role_name(n.role()).replace('_', " ");
+            let name = n.label().or(n.value()).unwrap_or_default();
+            let text = if name.is_empty() {
+                role
+            } else {
+                format!("{name}, {role}")
+            };
+            services.announce(&text, false);
+        }
+        self.spoken = Some(focus);
+    }
+}
+
+/// Cursors at the end of the change logs of everything descriptions read.
+fn watch(world: &mut World) -> Vec<ChangeCursor> {
+    let mut ids = vec![
+        world.register::<Hierarchy>(),
+        world.register::<UiNode>(),
+        world.register::<UiPart>(),
+        world.register::<UiRoot>(),
+        world.register::<UiCanvas>(),
+        world.register::<UiGlobal>(),
+        world.register::<UiRect>(),
+        world.register::<UiFocus>(),
+        world.register::<UiMouse>(),
+        world.register::<UiA11y>(),
+        world.register::<UiWindowFocus>(),
+    ];
+    for (names, _) in roles::WIDGETS {
+        ids.extend(names.iter().filter_map(|n| world.component_id_by_name(n)));
+    }
+    ids.sort();
+    ids.dedup();
+    let mut cursors: Vec<ChangeCursor> =
+        ids.into_iter().map(|id| world.track_changes(id)).collect();
+    let blobs = [
+        TEXT_BLOB,
+        input::TOOLTIP_BLOB,
+        A11Y_NAME,
+        A11Y_DESCRIPTION,
+        A11Y_RELATIONS,
+    ];
+    for name in blobs.iter().chain(roles::BLOBS) {
+        let id = world.register_blob(name);
+        cursors.push(world.track_blob_changes(id));
+    }
+    cursors
+}

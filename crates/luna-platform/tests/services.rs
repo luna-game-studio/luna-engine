@@ -368,6 +368,128 @@ fn the_text_a_copy_would_take_is_kept_for_the_browser_copy_event() {
     assert_eq!(services.copy_text(), None);
 }
 
+fn empty_tree() -> luna_platform::accesskit::TreeUpdate {
+    use luna_platform::accesskit::{Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
+    TreeUpdate {
+        nodes: vec![(NodeId(1), Node::new(Role::Window))],
+        tree: Some(TreeInfo::new(NodeId(1))),
+        tree_id: TreeId::ROOT,
+        focus: NodeId(1),
+    }
+}
+
+#[test]
+fn the_accessibility_tree_travels_only_while_a_reader_is_attached() {
+    let services = Services::default();
+    assert!(!services.a11y_active());
+    services.update_a11y(0, empty_tree());
+    assert!(
+        services.take_a11y_updates().is_empty(),
+        "no reader, no tree"
+    );
+    services.activate_a11y();
+    assert!(services.a11y_active());
+    assert_eq!(services.a11y_requests(), 1);
+    services.update_a11y(1, empty_tree());
+    assert_eq!(services.take_a11y_updates().len(), 1);
+    assert!(services.take_a11y_updates().is_empty());
+    services.activate_a11y();
+    assert_eq!(
+        services.a11y_requests(),
+        2,
+        "each request asks for a whole tree"
+    );
+    services.update_a11y(1, empty_tree());
+    assert!(
+        services.take_a11y_updates().is_empty(),
+        "an update for an older request is dropped"
+    );
+    services.update_a11y(2, empty_tree());
+    services.deactivate_a11y();
+    assert!(!services.a11y_active());
+    assert!(
+        services.take_a11y_updates().is_empty(),
+        "deactivation drops the queue"
+    );
+}
+
+#[test]
+fn announcements_queue_for_the_live_region_and_keep_the_newest() {
+    let services = Services::default();
+    services.announce("Saved", false);
+    services.announce("Error", true);
+    assert_eq!(
+        services.take_announcements(),
+        [("Saved".to_string(), false), ("Error".to_string(), true)]
+    );
+    assert!(services.take_announcements().is_empty());
+    for i in 0..100 {
+        services.announce(&i.to_string(), false);
+    }
+    let kept = services.take_announcements();
+    assert_eq!(kept.len(), 64);
+    assert_eq!(kept.last().unwrap().0, "99");
+}
+
+#[test]
+fn accessibility_actions_parse_from_json() {
+    use luna_platform::A11yData;
+    let e: InputEvent = serde_json::from_value(json!({
+        "type": "accessibility", "node": 7, "action": "set_value",
+        "data": { "kind": "value", "value": "42" }
+    }))
+    .unwrap();
+    assert_eq!(
+        e,
+        InputEvent::Accessibility {
+            node: 7,
+            action: "set_value".into(),
+            data: A11yData::Value { value: "42".into() },
+        }
+    );
+    let click: InputEvent =
+        serde_json::from_value(json!({ "type": "accessibility", "node": 3, "action": "click" }))
+            .unwrap();
+    assert!(matches!(
+        click,
+        InputEvent::Accessibility {
+            data: A11yData::None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn accesskit_action_requests_become_input_events() {
+    use luna_platform::accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId};
+    let request = ActionRequest {
+        action: Action::SetValue,
+        target_tree: TreeId::ROOT,
+        target_node: NodeId(9),
+        data: Some(ActionData::NumericValue(2.5)),
+    };
+    assert_eq!(
+        luna_platform::a11y_event(request),
+        InputEvent::Accessibility {
+            node: 9,
+            action: "set_value".into(),
+            data: luna_platform::A11yData::Value {
+                value: "2.5".into()
+            },
+        }
+    );
+    let request = ActionRequest {
+        action: Action::ScrollIntoView,
+        target_tree: TreeId::ROOT,
+        target_node: NodeId(1),
+        data: None,
+    };
+    let InputEvent::Accessibility { action, .. } = luna_platform::a11y_event(request) else {
+        panic!("an accessibility event")
+    };
+    assert_eq!(action, "scroll_into_view");
+}
+
 #[test]
 fn a_native_file_dialog_waits_for_its_answer_and_is_answered_once() {
     let services = Services::default();

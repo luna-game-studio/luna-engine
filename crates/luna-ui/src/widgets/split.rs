@@ -221,6 +221,23 @@ pub fn split_action(world: &mut World, dragger: Entity, action: &str) -> bool {
     step_split_offset(world, e, index as usize, steps).is_ok()
 }
 
+/// A pressed key on focused drag area `dragger`: the first of `ui_left`, `ui_right`, `ui_up`,
+/// `ui_down` it is an input of (`is`) steps the bar ([`split_action`]); returns whether it did.
+pub(crate) fn key(
+    world: &mut World,
+    dragger: Entity,
+    is: &mut impl FnMut(&mut World, &str) -> bool,
+) -> bool {
+    if world.get::<UiSplitDragger>(dragger).is_none() {
+        return false;
+    }
+    let names = ["ui_left", "ui_right", "ui_up", "ui_down"];
+    names
+        .into_iter()
+        .find(|n| is(world, n))
+        .is_some_and(|n| split_action(world, dragger, n))
+}
+
 fn is_rtl(world: &World, e: Entity) -> bool {
     world
         .get::<UiGlobal>(e)

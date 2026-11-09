@@ -66,7 +66,7 @@ summary = "Reports how much UI work the last frame did: nodes measured, arranged
 [[entry]]
 id = "ui.tree"
 kind = "capability"
-summary = "Lists UI nodes in tree order with kind, rect, visibility and child count."
+summary = "Lists UI nodes in tree order with kind, accessibility role, rect, visibility and child count."
 
 [[entry]]
 id = "luna-ui::UiNode"
@@ -211,7 +211,7 @@ fields = [
 [[entry]]
 id = "luna-ui::UiA11y"
 kind = "component"
-summary = "Accessibility overrides; 0 role is the kind's default."
+summary = "Accessibility overrides: `role` a role name symbol (`a11y::ROLES`; 0 keeps the one the node's components give), `live` how changes are spoken (`a11y::LIVE_*`)."
 fields = [
   { name = "role", type = "u32" },
   { name = "live", type = "u8" },

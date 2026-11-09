@@ -526,6 +526,7 @@ impl Module for PlatformModule {
                 PointerState::NAME,
                 GamepadState::NAME,
                 PointerCursor::NAME,
+                ScreenReader::NAME,
                 ActionSet::NAME,
                 Action::NAME,
                 StepInput::NAME,
@@ -649,7 +650,12 @@ impl Module for PlatformModule {
                     `gamepad_button` (`gamepad`, `button` such as `south`, `pressed`), \
                     `gamepad_axis` (`gamepad`, `axis` such as `left_x`, `value`), \
                     `magnify_gesture` (`x`, `y`, `factor`, above 1 zooms in), `pan_gesture` \
-                    (`x`, `y`, `dx`, `dy`), `files_dropped` (`paths`), `focus_lost`; IME \
+                    (`x`, `y`, `dx`, `dy`), `files_dropped` (`paths`), `focus_lost`, \
+                    `accessibility` (a screen reader's action: `node` the accessibility node \
+                    id, which for UI nodes is the entity's bits, `action` such as `click`, \
+                    `focus`, `increment`, `set_value`, optional `data`: `{\"kind\": \"value\", \
+                    \"value\": \"3\"}`, `point` (`x`, `y`), `selection` (`anchor`, `focus`), \
+                    `custom` (`id`)); IME \
                     `delete_surrounding` has `before_bytes` and `after_bytes`. \
                     They are applied in order at the start of the next frame, after the frame's \
                     own input, as if the user made them; their `InputEvent` records have \
