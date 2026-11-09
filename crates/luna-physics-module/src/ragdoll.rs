@@ -44,18 +44,10 @@ component! {
     /// follows the root part, as the placement of the rest pose that puts the root part where it
     /// is. Editing this component, the settings blob or the parts makes the ragdoll again in the
     /// pose it has; removing it or despawning the entity removes the ragdoll.
+    #[derive(Default)]
     pub struct Ragdoll {
         pub settings: Option<Entity>,
         pub sleeping: bool,
-    }
-}
-
-impl Default for Ragdoll {
-    fn default() -> Self {
-        Ragdoll {
-            settings: None,
-            sleeping: false,
-        }
     }
 }
 
