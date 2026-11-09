@@ -158,7 +158,7 @@ The tools stay four; scripting is two capabilities of `luna.script` that `luna_i
 
 ### The catalog moves to eval (S9)
 
-Capabilities whose work eval does through `luna.world` or an API table are deprecated: their `deprecated` text names the eval code and their doc entry holds it as a `lang = "eval"` example, which `crates/luna-demo/tests/catalog.rs` runs on the demo App. 56 of the demo App's capabilities are deprecated (the core's `ecs` data capabilities, the renderer's settings, material and builders, `scene.instantiate`, thirty `physics.*`, six `ui.*` and the two `platform.actions.*`); the rest stay, and eval reaches them through `luna.invoke` (the list and the reasons: `docs/design/scripting.md` §8.5). They still work; S10 removes the deprecated ones. The four tools are unchanged.
+Capabilities whose work eval does through `luna.world` or an API table are deprecated: their `deprecated` text names the eval code and their doc entry holds it as a `lang = "eval"` example, which `crates/luna-demo/tests/catalog.rs` runs on the demo App. 56 of the demo App's capabilities are deprecated (the core's `ecs` data capabilities, the renderer's settings, material and builders, `scene.instantiate`, thirty `physics.*`, six `ui.*` and the two `platform.actions.*`); the rest stay, and eval reaches them through `luna.invoke` (the list and the reasons: `docs/design/scripting.md` §8.5). S10 removed them (next section). The four tools are unchanged.
 
 ### The catalog after the move (S10)
 

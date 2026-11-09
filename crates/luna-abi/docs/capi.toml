@@ -1299,7 +1299,7 @@ since = "2.0"
 [[entry]]
 id = "luna_actions_set"
 kind = "c_function"
-summary = "Adds, replaces or removes input actions; `json` is the `platform.actions.set` argument object."
+summary = "Adds, replaces or removes input actions: `json` maps names to `{bindings, deadzone}` or null, with an optional action `set` and `reset`."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "json", type = "const char*", summary = "JSON text." },
@@ -1335,13 +1335,13 @@ since = "2.0"
 id = "luna_ui_spawn"
 kind = "c_function"
 summary = "Spawns a widget of `kind` (`\"control\"`) last under `parent` (0 is the screen root) and writes its entity to `out`."
-details = "Spawns a widget of `kind` (`\"control\"`) last under `parent` (0 is the screen root) and writes its entity to `out`. `props_json` (may be empty) sets initial component fields as the `ui.spawn` capability's `props` do, e.g. `{\"UiPlace\": {\"offsets\": [0, 0, 100, 30]}}`."
+details = "Spawns a widget of `kind` (`\"control\"`) last under `parent` (0 is the screen root) and writes its entity to `out`. `props_json` (may be empty) sets initial component fields by short component name, e.g. `{\"UiPlace\": {\"offsets\": [0, 0, 100, 30]}}`."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "kind", type = "const char*", summary = "The kind name." },
   { name = "kind_len", type = "size_t", summary = "Length of `kind` in bytes." },
   { name = "parent", type = "uint64_t", summary = "The parent entity." },
-  { name = "props_json", type = "const char*", summary = "Props JSON, as `ui.spawn` takes them." },
+  { name = "props_json", type = "const char*", summary = "Props JSON: component fields by short component name." },
   { name = "len", type = "size_t", summary = "Length in bytes of the preceding pointer's data." },
   { name = "out", type = "uint64_t*", summary = "Receives the result." },
 ]
@@ -1731,7 +1731,7 @@ since = "2.5"
 [[entry]]
 id = "luna_platform_actions_set"
 kind = "c_function"
-summary = "Adds, replaces or removes input actions; `json` is the `platform.actions.set` argument object."
+summary = "Adds, replaces or removes input actions: `json` maps names to `{bindings, deadzone}` or null, with an optional action `set` and `reset`."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
   { name = "json", type = "const char*", summary = "JSON text." },

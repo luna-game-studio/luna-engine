@@ -6,8 +6,9 @@ localhost port, starts the bridge, opens the page in Chrome through `agent-brows
 Vulkan, not SwiftShader; in a window when there is a display, since headless Chrome finds no
 hardware adapter; `--headless` forces it) and reports the page's WebGPU adapter, then speaks MCP
 over the bridge's stdio: waits for frames on
-the WebGPU backend, drops a box with `physics.body.create` and follows it down with
-`physics.ray.cast`, reads `physics.stats` and `render.stats`, searches the page's own docs
+the WebGPU backend, drops a box and follows it down with raycasts (`script.eval` spawning a
+`RigidBody` and calling `luna.physics.query.v1`), reads `physics.stats` and `render.stats`,
+searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
 are listed with `build: linked` and run, checks the example counter script module runs on
 the browser backend in its script realm (pruned globals, reload, a fault at its TypeScript line,
@@ -18,11 +19,11 @@ forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + w
 pasted picture, a copy event, `window.open`, a shape's picture as cursor), checks the demo's UI
 panel (its button's pixels, a `ui.input.click` press, real CDP keys, an `Input.imeSetComposition`
 composition and a Ctrl+V paste into its line edit), saves a browser screenshot (into `target/browser-smoke/`) and a second one
-with `physics.debug_draw.set` on, then opens the
+with physics debug drawing on, then opens the
 page again with a WebGPU adapter request that never finishes and waits for `render.stats` to report
 that the renderer gave up on the device while physics keeps stepping. Fails unless all of that
 worked and the screenshot shows more than sky. In between it builds the advanced physics scene
-(`advanced_scene.json`: chain, character, cloth, car, ragdoll, GPU hair), checks each object
+(`advanced_scene.ts`: chain, character, cloth, car, ragdoll, GPU hair), checks each object
 moves and screenshots it and the hair.
 
     python3 crates/luna-demo/scripts/browser_smoke.py [--skip-build] [--out target/browser-smoke]
@@ -56,7 +57,9 @@ from mcp_smoke import (
     look_at,
     non_sky_fraction,
     panel_widgets,
+    run_eval,
     show_panel,
+    spawn_body,
     sphere_roundness,
 )
 
@@ -448,9 +451,10 @@ def check_ui(bridge, browser, out):
     widgets = panel_widgets(bridge)
     report = {}
 
-    node = invoke("ui.get", {"entity": widgets["button"]})["components"]
-    x, y = node["UiGlobal"]["xform"][4:6]
-    w, h = node["UiRect"]["size"]
+    code = 'import { UiGlobal, UiRect } from "luna.ui";\nconst e = %d;\nreturn [luna.world.get(e, UiGlobal), luna.world.get(e, UiRect)];'
+    placed, rect = run_eval(bridge, code % widgets["button"])
+    x, y = placed["xform"][4:6]
+    w, h = rect["size"]
     shown = (out / "chrome-webgpu-ui.png").resolve()
     hidden = (out / "chrome-webgpu-ui-hidden.png").resolve()
     browser.screenshot(shown)
@@ -476,7 +480,8 @@ def check_ui(bridge, browser, out):
     field = widgets["line_edit"]
 
     def text():
-        return invoke("ecs.get", {"entity": field})["blobs"].get("luna-ui::text", "")
+        code = 'import { blob, fromUtf8 } from "luna";\nconst b = luna.world.blob(%d, blob("luna-ui::text"));\nreturn b ? fromUtf8(b) : "";'
+        return run_eval(bridge, code % field)
 
     def typed(want):
         return lambda: (lambda t: (t == want, t))(text())
@@ -613,7 +618,7 @@ def check_script(bridge, browser):
     report["value"] = wait_for(
         "the script module stepping and scaling its counter",
         10,
-        lambda: (lambda c: (c["scaled"] > 0 and c["scaled"] % 2 == 0, c))(counter_js(invoke, entity)),
+        lambda: (lambda c: (c["scaled"] > 0 and c["scaled"] % 2 == 0, c))(counter_js(bridge, entity)),
     )
     script = listed()
     if script.get("error") or script.get("backend") != "browser":
@@ -624,12 +629,12 @@ def check_script(bridge, browser):
     if globals_ != {"realm": {"random": True, "date": True}, "page": {"random": "function", "date": "function"}}:
         raise RuntimeError(f"the script realm's globals: {globals_}")
 
-    before = counter_js(invoke, entity)["counter"]
+    before = counter_js(bridge, entity)["counter"]
     invoke("module.reload", {"name": name})
     after = wait_for(
         "the reloaded module counting on from the World's counter",
         10,
-        lambda: (lambda c: (c > before, c))(counter_js(invoke, entity)["counter"]),
+        lambda: (lambda c: (c > before, c))(counter_js(bridge, entity)["counter"]),
     )
     report["reload"] = {"before": before, "after": after}
 
@@ -643,12 +648,12 @@ def check_script(bridge, browser):
     if "overflows u32" not in error or f"counter.ts:{line}:" not in error:
         raise RuntimeError(f"the fault does not name counter.ts:{line}: {error}")
 
-    invoke("ecs.set", {"entity": singleton, "components": {f"{name}::Gain": {"value": 1}}})
+    run_eval(bridge, f'import {{ Gain }} from "{name}";\nluna.world.set({singleton}, Gain, {{ value: 1 }});')
     invoke("module.enable", {"name": name})
     wait_for(
         "the module enabled again and counting",
         10,
-        lambda: (lambda c: (c > after, c))(counter_js(invoke, entity)["counter"]),
+        lambda: (lambda c: (c > after, c))(counter_js(bridge, entity)["counter"]),
     )
 
     gate = page_json(js(GATE))
@@ -671,11 +676,6 @@ def check_script(bridge, browser):
     return report
 
 
-EVAL_SPAWN = """const { entity } = luna.invoke("physics.body.create",
-  { shape: { kind: "sphere", radius: 0.4 }, position: [-6, 10, -2] });
-console.log("spawned", entity);
-return entity;"""
-
 EVAL_READ = """import { Transform } from "luna.scene";
 return luna.world.get(%d, Transform).translation;"""
 
@@ -683,13 +683,7 @@ return luna.world.get(%d, Transform).translation;"""
 def check_eval(bridge):
     """One step through `script.eval` on QuickJS-NG in the engine module, as an agent scripts
     the engine: spawn a body, let the page step, read its position back."""
-    # Creating a body changes the engine: the eval asks for the physics area by name.
-    err, out = bridge.invoke("script.eval", {"code": EVAL_SPAWN, "grants": {"invoke": ["physics"]}})
-    if err:
-        raise RuntimeError(f"script.eval: {out}")
-    body = out["value"]
-    if out["logs"] != [f"spawned {body}"]:
-        raise RuntimeError(f"script.eval logs: {out}")
+    body = spawn_body(bridge, {"kind": "sphere", "radius": 0.4}, [-6.0, 10.0, -2.0])
 
     def fallen():
         err, out = bridge.invoke("script.eval", {"code": EVAL_READ % body})
@@ -701,12 +695,9 @@ def check_eval(bridge):
     return {"entity": body, "position": position}
 
 
-def counter_js(invoke, entity):
-    components = invoke("ecs.get", {"entity": entity})["components"]
-    return {
-        "counter": components["example.counter_js::Counter"]["value"],
-        "scaled": components["example.counter_js::Scaled"]["value"],
-    }
+def counter_js(bridge, entity):
+    code = 'import { Counter, Scaled } from "example.counter_js";\nconst e = %d;\nreturn { counter: luna.world.get(e, Counter).value, scaled: luna.world.get(e, Scaled).value };'
+    return run_eval(bridge, code % entity)
 
 
 def main():
@@ -760,17 +751,14 @@ def main():
         report["webgpu_adapter"] = adapter_info(browser)
         report["headed"] = headed
 
-        drop = {"shape": {"kind": "box", "half_extents": [0.6, 0.6, 0.6]}, "position": [30.0, 12.0, 30.0]}
-        err, body = bridge.invoke("physics.body.create", drop)
-        if err:
-            raise RuntimeError(f"physics.body.create: {body}")
-        dropped = body["entity"]
-        ray = {"origin": [30.0, 40.0, 30.0], "direction": [0.0, -1.0, 0.0]}
+        box = {"kind": "box", "half_extents": [0.6, 0.6, 0.6]}
+        dropped = spawn_body(bridge, box, [30.0, 12.0, 30.0])
+        ray = 'import { query } from "luna.physics";\nreturn luna.api(query).raycast({ origin: [30, 40, 30], direction: [0, -1, 0], max_distance: 1000, layers: 0xffffffff });'
 
         def box_top():
             """Height of the dropped box's top under the ray, or None."""
-            err, hit = bridge.invoke("physics.ray.cast", ray)
-            if err or not hit.get("hit") or hit.get("entity") != dropped:
+            hit = run_eval(bridge, ray)
+            if hit.get("entity") != dropped:
                 return None
             return hit["point"][1]
 

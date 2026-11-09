@@ -253,7 +253,7 @@ PARAMS = {
     "uri": "The URI to open.",
     "kind": "The kind name.",
     "kind_len": "Length of `kind` in bytes.",
-    "props_json": "Props JSON, as `ui.spawn` takes them.",
+    "props_json": "Props JSON: component fields by short component name.",
     "type": "The type name.",
     "type_len": "Length of `type` in bytes.",
     "capacity": "Events the channel keeps.",

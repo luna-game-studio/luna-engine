@@ -71,8 +71,8 @@ const KEEP: &[&str] = &[
     "physics.ragdoll_pose.set",
 ];
 
-/// The demo App with eval on, as the demo runs it.
-fn demo() -> App {
+/// The demo App with eval on.
+fn with_eval() -> App {
     let mut app = luna_demo::app(RendererConfig {
         target: Target::Offscreen {
             width: 64,
@@ -87,10 +87,19 @@ fn demo() -> App {
     app
 }
 
+/// The demo App as the demo runs it: eval on, the agent link (to a port nothing listens on) and
+/// the docs server.
+fn demo() -> App {
+    let mut app = with_eval();
+    app.add_module(luna::AgentLink { port: 1 }).unwrap();
+    app.add_module(luna_docs_http::DocsHttp { port: 0 }).unwrap();
+    app
+}
+
 /// The demo after a frame and a fixed step, as agents find it: the UI laid out, the physics
 /// simulation holding the scene's bodies.
 fn running() -> App {
-    let mut app = demo();
+    let mut app = with_eval();
     app.update();
     app.run_fixed(1);
     app

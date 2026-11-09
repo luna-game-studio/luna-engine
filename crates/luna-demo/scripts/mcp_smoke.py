@@ -2,12 +2,13 @@
 """Runs the native demo in a window and drives it through the MCP bridge like an agent would.
 
 Starts `luna-mcp` on a free port, starts `luna-demo` pointed at it, then speaks MCP over the
-bridge's stdio: `luna_search` for the body-dropping guide, `luna_invoke` of
-`physics.body.create` (a box and a ball dropped into the scene), `render.stats`, `physics.stats`,
-one step through `script.eval` (it spawns a body, the engine steps, a second eval reads the
-body's position), `render.screenshot`, `physics.debug_draw.set` with a second screenshot, then builds the advanced
-physics scene (`advanced_scene.json`: a jointed chain, a walking character, a cloth, a car, a
-ragdoll and GPU hair), checks each object moves and screenshots it and the hair, round-trips the system clipboard
+bridge's stdio like an agent: `luna_search` for the body-dropping guide, then `script.eval` for
+everything that reads or writes the World (a box and a ball dropped into the scene, a body whose
+fall a second eval reads, the camera, debug drawing, the UI panel), `render.stats`,
+`physics.stats`, `render.screenshot` and a second screenshot with physics debug drawing on, then
+builds the advanced physics scene with one eval (`advanced_scene.ts`: a jointed chain, a walking
+character, a cloth, a car, a ragdoll and GPU hair), checks each object moves and screenshots it
+and the hair, round-trips the system clipboard
 (text and a picture) and primary selection, sets cursors, a shape's picture and the IME with surrounding text, sees
 simulated gestures and a file drop arrive, launches the URI opener and holds a simulated key,
 clicks the UI panel's button with `ui.input.click` and waits for its `pressed` event, then `platform.exit`. Fails unless the demo connects, renders frames without error, the dropped bodies
@@ -92,6 +93,46 @@ class Bridge:
         self.proc.wait()
 
 
+def run_eval(bridge, code, grants=None):
+    """Runs TypeScript through `script.eval`; returns its value."""
+    args = {"code": code}
+    if grants:
+        args["grants"] = grants
+    err, out = bridge.invoke("script.eval", args)
+    if err:
+        raise RuntimeError(f"script.eval: {out}\n{code}")
+    return out["value"]
+
+
+# Spawns a rigid body from a shape's JSON form, made into a shape entity by the codec scene files
+# use; `%s` is the JSON of `{shape, at, motion, angular}`.
+BODY = """import { blob, utf8 } from "luna";
+import { codec, RigidBody, Velocity } from "luna.physics";
+import { Transform } from "luna.scene";
+const { shape, at, motion, angular } = %s;
+const s = luna.world.spawn([]);
+luna.world.setBlob(s, blob("luna-scene::json"), utf8(JSON.stringify(shape)));
+luna.api(codec).decode({ entity: s, blob: blob("luna-physics-module::shape").id });
+const e = luna.world.spawn([
+  [Transform, { translation: at }],
+  // Static bodies go on the non-moving layer (0), the rest on the moving one (1).
+  [RigidBody, { shape: s, motion_type: motion, layer: motion === 0 ? 0 : 1 }],
+  [Velocity, { angular }],
+]);
+luna.world.attach(s, e);
+return e;"""
+
+
+def spawn_body(bridge, shape, at, motion=2, angular=(0.0, 0.0, 0.0)):
+    """Spawns a rigid body (motion 0 static, 2 dynamic) through `script.eval`; returns it."""
+    args = {"shape": shape, "at": list(at), "motion": motion, "angular": list(angular)}
+    return run_eval(bridge, BODY % json.dumps(args))
+
+
+def despawn(bridge, entity):
+    run_eval(bridge, f"luna.world.despawn({entity});")
+
+
 def non_sky_fraction(path):
     """Share of pixels that differ clearly from the image's top-left (sky) color."""
     from PIL import Image
@@ -110,12 +151,10 @@ def sphere_roundness(bridge, shot, screenshot=None):
     ball and leaves the camera looking at it."""
     from PIL import Image
 
-    ball = {"shape": {"kind": "sphere", "radius": 1.0}, "motion_type": "static", "position": [500.0, 44.0, 0.0]}
-    err, body = bridge.invoke("physics.body.create", ball)
-    if err:
-        raise RuntimeError(f"physics.body.create: {body}")
+    at = [500.0, 44.0, 0.0]
+    ball = spawn_body(bridge, {"kind": "sphere", "radius": 1.0}, at, motion=0)
     # Looking up at the ball keeps the far away ground out of the picture.
-    look_at(bridge, [500.0, 40.0, 8.0], ball["position"])
+    look_at(bridge, [500.0, 40.0, 8.0], at)
     # The UI panel would count as ball on a narrow window.
     show_panel(bridge, False)
     time.sleep(1)
@@ -127,7 +166,7 @@ def sphere_roundness(bridge, shot, screenshot=None):
         if err:
             raise RuntimeError(f"render.screenshot: {out}")
     show_panel(bridge, True)
-    bridge.invoke("physics.body.remove", {"entity": body["entity"]})
+    despawn(bridge, ball)
     img = Image.open(shot).convert("RGB")
     w, h = img.size
     sky = img.getpixel((0, 0))
@@ -145,54 +184,72 @@ def sphere_roundness(bridge, shot, screenshot=None):
     return {"image": [w, h], "ball": [width, height], "roundness": round(width / height, 3), "screenshot": str(shot)}
 
 
-SCENE = Path(__file__).resolve().parent / "advanced_scene.json"
+SCENE = Path(__file__).resolve().parent / "advanced_scene.ts"
 
 
 def build_advanced_scene(bridge):
-    """Runs the steps of advanced_scene.json through `luna_invoke`; returns the named entities."""
-    named = {}
-    for step in json.loads(SCENE.read_text())["steps"]:
-        args = json.dumps(step["args"])
-        for name, entity in named.items():
-            args = args.replace(f'"${name}"', str(entity))
-        err, body = bridge.invoke(step["call"], json.loads(args))
-        if err:
-            raise RuntimeError(f"{step['call']}: {body}")
-        if "as" in step:
-            named[step["as"]] = body["entity"]
-    return named
+    """Builds the scene of advanced_scene.ts with one `script.eval`; returns the named entities.
+    Its preset builders change the engine, so the eval asks for the physics area by name."""
+    return run_eval(bridge, SCENE.read_text(), {"invoke": ["physics"]})
+
+
+# Reads every object of the advanced scene; `%s` is the JSON of the named entities.
+ADVANCED = """import { blob } from "luna";
+import { CharacterState, HingeJoint, RagdollPart, VehicleState } from "luna.physics";
+import { GlobalTransform } from "luna.scene";
+import { Hierarchy } from "luna.core";
+const n = %s;
+const at = (e) => luna.world.get(e, GlobalTransform).translation;
+const vertices = blob("luna-physics-module::vertices");
+const lowest = (e) => {
+  const bytes = luna.world.blob(e, vertices);
+  const f = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
+  let low = Infinity;
+  for (let i = 1; i < f.length; i += 3) low = Math.min(low, f[i]);
+  return at(e)[1] + low;
+};
+let ragdollTop = -Infinity;
+for (let c = luna.world.get(n.ragdoll, Hierarchy).first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
+  if (luna.world.get(c, RagdollPart)) ragdollTop = Math.max(ragdollTop, at(c)[1]);
+}
+return {
+  chain_tip_y: at(n.link4)[1],
+  hinge: luna.world.get(n.pivot, HingeJoint) !== undefined,
+  walker: { ground_state: luna.world.get(n.walker, CharacterState).ground_state, z: at(n.walker)[2] },
+  cloth_lowest: lowest(n.cloth),
+  rope_lowest: lowest(n.rope),
+  car: luna.world.get(n.car, VehicleState),
+  ragdoll_top: ragdollTop,
+};"""
 
 
 def check_advanced_scene(bridge, named, gpu_hair=True):
     """Reads back every object of the advanced scene; fails unless each moves as it should."""
-    found = {}
-    err, link = bridge.invoke("physics.body.get", {"entity": named["link4"]})
-    found["chain_tip_y"] = round(link["position"][1], 2)
-    if err or link["position"][1] > 3.5:
-        raise RuntimeError(f"the chain did not swing down: {link}")
-    err, pivot = bridge.invoke("physics.constraint.get", {"entity": named["pivot"]})
-    if err or pivot.get("type") != "hinge":
-        raise RuntimeError(f"physics.constraint.get: {pivot}")
-    err, walker = bridge.invoke("physics.character.get", {"entity": named["walker"]})
-    found["walker"] = {"ground": walker.get("ground_state"), "z": round(walker["position"][2], 2)}
-    if err or walker["position"][2] > 9.3 or walker.get("ground_state") != "on_ground":
-        raise RuntimeError(f"the character did not walk: {walker}")
-    err, cloth = bridge.invoke("physics.soft.get", {"entity": named["cloth"]})
-    found["cloth_lowest"] = round(cloth["lowest"], 2)
-    if err or cloth["lowest"] > 2.95:
-        raise RuntimeError(f"the cloth does not sag: {cloth}")
-    err, rope = bridge.invoke("physics.soft.get", {"entity": named["rope"]})
-    found["rope_lowest"] = round(rope["lowest"], 2)
-    if err or rope["lowest"] > 3.0:
-        raise RuntimeError(f"the rope does not hang: {rope}")
-    err, car = bridge.invoke("physics.vehicle.get", {"entity": named["car"]})
-    found["car"] = {"speed": round(car["speed"], 2), "wheels": car["wheels_in_contact"]}
-    if err or car["wheels_in_contact"] < 3 or abs(car["speed"]) < 0.5:
-        raise RuntimeError(f"the car is not driving: {car}")
-    err, doll = bridge.invoke("physics.ragdoll.get", {"entity": named["ragdoll"]})
-    found["ragdoll_top"] = round(doll["bounds_max"][1], 2)
-    if err or doll["bounds_max"][1] > 1.2:
-        raise RuntimeError(f"the ragdoll is still standing: {doll}")
+    got = run_eval(bridge, ADVANCED % json.dumps(named))
+    found = {
+        "chain_tip_y": round(got["chain_tip_y"], 2),
+        "walker": {"ground": got["walker"]["ground_state"], "z": round(got["walker"]["z"], 2)},
+        "cloth_lowest": round(got["cloth_lowest"], 2),
+        "rope_lowest": round(got["rope_lowest"], 2),
+        "car": {"speed": round(got["car"]["speed"], 2), "wheels": got["car"]["wheels_in_contact"]},
+        "ragdoll_top": round(got["ragdoll_top"], 2),
+    }
+    if got["chain_tip_y"] > 3.5:
+        raise RuntimeError(f"the chain did not swing down: {got}")
+    if not got["hinge"]:
+        raise RuntimeError(f"the pivot is no hinge: {got}")
+    # Ground state 0 is on the ground.
+    if got["walker"]["z"] > 9.3 or got["walker"]["ground_state"] != 0:
+        raise RuntimeError(f"the character did not walk: {got}")
+    if got["cloth_lowest"] > 2.95:
+        raise RuntimeError(f"the cloth does not sag: {got}")
+    if got["rope_lowest"] > 3.0:
+        raise RuntimeError(f"the rope does not hang: {got}")
+    if got["car"]["wheels_in_contact"] < 3 or abs(got["car"]["speed"]) < 0.5:
+        raise RuntimeError(f"the car is not driving: {got}")
+    # The parts' centers; a standing ragdoll's chest is well above a meter.
+    if got["ragdoll_top"] > 1.0:
+        raise RuntimeError(f"the ragdoll is still standing: {got}")
     # The first ask starts reading the strands back from the GPU; they arrive frames later.
     bridge.invoke("physics_hair.get", {"entity": named["head"]})
     time.sleep(1)
@@ -216,26 +273,33 @@ def look_at(bridge, eye, target):
     """Replaces the active camera with one at `eye` looking at `target`."""
     import math
 
-    err, cams = bridge.invoke("ecs.query", {"components": ["luna-renderer::Camera"]})
-    for e in cams.get("entities", []):
-        bridge.invoke("ecs.despawn", {"entity": e})
     d = [t - e for t, e in zip(target, eye)]
     n = math.sqrt(sum(c * c for c in d))
     d = [c / n for c in d]
     yaw, pitch = math.atan2(-d[0], -d[2]), math.asin(d[1])
     sy, cy, sx, cx = math.sin(yaw / 2), math.cos(yaw / 2), math.sin(pitch / 2), math.cos(pitch / 2)
-    camera = {
-        "luna-scene::Transform": {"translation": eye, "rotation": [cy * sx, sy * cx, -sy * sx, cy * cx], "scale": [1, 1, 1]},
-        "luna-renderer::Camera": {"fov_y": 0.9, "near": 0.05, "active": 1},
-    }
-    err, body = bridge.invoke("ecs.spawn", {"components": camera})
-    if err:
-        raise RuntimeError(f"ecs.spawn camera: {body}")
+    pose = {"translation": eye, "rotation": [cy * sx, sy * cx, -sy * sx, cy * cx], "scale": [1, 1, 1]}
+    run_eval(bridge, LOOK % json.dumps(pose))
+
+
+# Replaces every camera with an active one; `%s` is the JSON of its Transform.
+LOOK = """import { Camera } from "luna.renderer";
+import { Transform } from "luna.scene";
+for (const e of luna.world.query(Camera)) luna.world.despawn(e);
+return luna.world.spawn([[Transform, %s], [Camera, { fov_y: 0.9, near: 0.05, active: 1 }]]);"""
 
 
 # Debug drawing for the hair close-up: body wireframes and the hair's rods and render strands,
 # without the contacts, velocities and vehicle meters that crowd a close view.
 HAIR_DEBUG = {"enabled": True, "contacts": False, "velocity": False, "constraints": False, "constraint_limits": False}
+
+
+# Sets the given fields of the physics debug drawing settings on the `luna.physics` singleton and
+# returns them all; `%s` is the JSON of the fields.
+DEBUG = """import { PhysicsDebugSettings } from "luna.physics";
+const physics = luna.world.singleton("luna.physics");
+luna.world.set(physics, PhysicsDebugSettings, %s);
+return luna.world.get(physics, PhysicsDebugSettings);"""
 
 
 def debug_draw(bridge, shot, screenshot=None, settings=None):
@@ -244,9 +308,9 @@ def debug_draw(bridge, shot, screenshot=None, settings=None):
     unless a `screenshot(path)` is given) and turns it off again. `settings` replaces what is
     turned on."""
     settings = settings or {"enabled": True, "contacts": True, "velocity": True}
-    err, body = bridge.invoke("physics.debug_draw.set", settings)
-    if err or not body.get("enabled"):
-        raise RuntimeError(f"physics.debug_draw.set: {body}")
+    body = run_eval(bridge, DEBUG % json.dumps(settings))
+    if not body.get("enabled"):
+        raise RuntimeError(f"PhysicsDebugSettings: {body}")
     deadline = time.time() + 20
     while True:
         err, stats = bridge.invoke("render.stats")
@@ -263,16 +327,9 @@ def debug_draw(bridge, shot, screenshot=None, settings=None):
         err, body = bridge.invoke("render.screenshot", {"path": str(shot)})
         if err:
             raise RuntimeError(f"render.screenshot: {body}")
-    err, body = bridge.invoke("physics.debug_draw.set", {"enabled": False})
-    if err:
-        raise RuntimeError(f"physics.debug_draw.set: {body}")
+    run_eval(bridge, DEBUG % json.dumps({"enabled": False}))
     return {**drawn, "screenshot": str(shot)}
 
-
-EVAL_SPAWN = """const { entity } = luna.invoke("physics.body.create",
-  { shape: { kind: "sphere", radius: 0.4 }, position: [-6, 10, -2] });
-console.log("spawned", entity);
-return entity;"""
 
 EVAL_READ = """import { Transform } from "luna.scene";
 return luna.world.get(%d, Transform).translation;"""
@@ -281,13 +338,7 @@ return luna.world.get(%d, Transform).translation;"""
 def check_eval(bridge):
     """One step through `script.eval`, as an agent scripts the engine: spawn a body, let the
     engine step, read its position back."""
-    # Creating a body changes the engine: the eval asks for the physics area by name.
-    err, out = bridge.invoke("script.eval", {"code": EVAL_SPAWN, "grants": {"invoke": ["physics"]}})
-    if err:
-        raise RuntimeError(f"script.eval: {out}")
-    body = out["value"]
-    if out["logs"] != [f"spawned {body}"]:
-        raise RuntimeError(f"script.eval logs: {out}")
+    body = spawn_body(bridge, {"kind": "sphere", "radius": 0.4}, [-6.0, 10.0, -2.0])
 
     def fallen():
         err, out = bridge.invoke("script.eval", {"code": EVAL_READ % body})
@@ -313,18 +364,15 @@ def wait_until(what, timeout, probe):
 
 def panel_widgets(bridge):
     """The UI panel's widgets by name, from the `demo.ui` singleton."""
-    err, body = bridge.invoke("ecs.singleton.get", {"name": "demo.ui"})
-    if err:
-        raise RuntimeError(f"ecs.singleton.get demo.ui: {body}")
-    return body["components"]["luna-demo::DemoUi"]
+    code = 'import { DemoUi } from "demo.ui";\nreturn luna.world.get(luna.world.singleton("demo.ui"), DemoUi);'
+    return run_eval(bridge, code)
 
 
 def show_panel(bridge, visible):
-    """Shows or hides the UI panel with `ui.set`."""
-    change = {"entity": panel_widgets(bridge)["panel"], "components": {"UiCanvas": {"visible": visible}}}
-    err, body = bridge.invoke("ui.set", change)
-    if err:
-        raise RuntimeError(f"ui.set: {body}")
+    """Shows or hides the UI panel through its `UiCanvas`."""
+    panel = panel_widgets(bridge)["panel"]
+    code = f'import {{ UiCanvas }} from "luna.ui";\nluna.world.set({panel}, UiCanvas, {{ visible: {str(visible).lower()} }});'
+    run_eval(bridge, code)
 
 
 def check_panel_click(bridge, widgets):
@@ -335,14 +383,26 @@ def check_panel_click(bridge, widgets):
         raise RuntimeError(f"ui.input.click: {body}")
 
     def pressed():
-        err, read = bridge.invoke("ui.event.read", {"kinds": ["pressed"], "source": button})
-        events = [] if err else read["events"]
+        events = run_eval(bridge, PRESSED % button)
         return bool(events), events
 
     events = wait_until("the button's pressed event", 10, pressed)
     if events[-1]["cause"] != "agent":
         raise RuntimeError(f"the press was not the agent's: {events}")
     return {"button": button, "pressed": len(events), "at": body["at"]}
+
+
+# The `pressed` events of node `%d`, with their cause's name.
+PRESSED = """import { UiEvent } from "luna.ui";
+const events = luna.world.events(UiEvent, 0);
+const causes = ["pointer", "key", "text", "api", "accessibility", "agent"];
+const out = [];
+for (let i = 0; i < events.len; i++) {
+  if (events.source(i) === %d && luna.world.symbolName(events.kind(i)) === "pressed") {
+    out.push({ frame: events.frame(i), cause: causes[events.cause(i)] });
+  }
+}
+return out;"""
 
 
 def check_platform_services(bridge):
@@ -497,9 +557,7 @@ def main():
             {"shape": {"kind": "sphere", "radius": 0.7}, "position": [3.0, 8.0, 0.2]},
         ]
         for drop in drops:
-            err, body = bridge.invoke("physics.body.create", drop)
-            if err:
-                raise RuntimeError(f"physics.body.create: {body}")
+            spawn_body(bridge, drop["shape"], drop["position"], angular=drop.get("angular_velocity", [0.0] * 3))
         time.sleep(args.seconds)
 
         err, physics = bridge.invoke("physics.stats")
