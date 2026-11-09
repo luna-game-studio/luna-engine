@@ -81,6 +81,8 @@ pub enum Arranger {
     Split(Split),
     Foldable(crate::widgets::foldable::Foldable),
     Dialog(crate::widgets::dialog::Dialog),
+    TabBar(crate::widgets::tabs::Bar),
+    TabContainer(crate::widgets::tab_container::Tc),
     Menu(crate::widgets::menu::Menu),
     Scroll(crate::widgets::scroll::Scroll),
     ItemList(crate::widgets::item_list::ItemList),
@@ -128,6 +130,13 @@ impl Arranger {
                 world, e,
             )));
         }
+        if world.get::<crate::widgets::tabs::UiTabBar>(e).is_some() {
+            return Some(Arranger::TabBar(crate::widgets::tabs::Bar::of(world, e)));
+        }
+        if let Some(t) = world.get::<crate::widgets::tab_container::UiTabContainer>(e) {
+            let t = crate::widgets::tab_container::Tc::of(world, e, t);
+            return Some(Arranger::TabContainer(t));
+        }
         if let Some(s) = world.get::<crate::widgets::scroll::UiScroll>(e) {
             return Some(Arranger::Scroll(crate::widgets::scroll::Scroll::of(
                 world, e, s,
@@ -169,6 +178,8 @@ impl Arranger {
             Arranger::Split(_) => "split",
             Arranger::Foldable(_) => "foldable",
             Arranger::Dialog(_) => "dialog",
+            Arranger::TabBar(_) => "tab_bar",
+            Arranger::TabContainer(_) => "tab_container",
             Arranger::Menu(_) => "menu",
             Arranger::Scroll(_) => "scroll",
             Arranger::ItemList(_) => "item_list",
@@ -230,6 +241,14 @@ impl Arranger {
                  button row's minimum height and buttons_separation, unrounded; the child is then \
                  fitted into that slot"
             }
+            Arranger::TabBar(_) => {
+                "tab_bar: tab widths are whole pixels from the tab styles, icons, buttons and \
+                 title widths; each tab's label gets its title rect"
+            }
+            Arranger::TabContainer(_) => {
+                "tab_container: every page gets the node's rect less the header and the panel \
+                 style box's content margins, unrounded; the child is then fitted into that slot"
+            }
             Arranger::Menu(_) => {
                 "menu: each shown item gets a row as wide as the inside of the panel style box \
                  and as tall as its height plus the separation, unrounded; the minimum height \
@@ -275,6 +294,8 @@ impl Arranger {
             Arranger::Split(s) => s.measure(kids),
             Arranger::Foldable(f) => f.measure(kids),
             Arranger::Dialog(d) => d.measure(kids),
+            Arranger::TabBar(b) => crate::widgets::tabs::measure(b, size),
+            Arranger::TabContainer(t) => t.measure(kids),
             Arranger::Menu(m) => m.measure(),
             Arranger::Scroll(s) => s.measure(size, kids),
             Arranger::ItemList(l) => l.measure(size, kids),
@@ -297,6 +318,8 @@ impl Arranger {
             Arranger::Split(s) => s.slots(size, me, kids),
             Arranger::Foldable(f) => f.slots(size, me, kids),
             Arranger::Dialog(d) => d.slots(size, me, kids),
+            Arranger::TabBar(_) => vec![UiRect::default(); kids.len()],
+            Arranger::TabContainer(t) => t.slots(size, kids),
             Arranger::Menu(m) => m.slots(size, me, kids),
             Arranger::Scroll(s) => s.slots(size, me, kids),
             Arranger::ItemList(l) => l.slots(size, me, kids),
@@ -332,6 +355,7 @@ impl Arranger {
             Arranger::Margin(m) => m.total(),
             Arranger::Panel(p) => p.min,
             Arranger::Foldable(f) => f.inner_less(),
+            Arranger::TabContainer(t) => t.inner_less(),
             Arranger::Scroll(s) => s.inner_less(),
             // A grid passes its maximum in whole pixels.
             Arranger::Grid(_) => return me.max.map(|v| (v as i32) as f32),

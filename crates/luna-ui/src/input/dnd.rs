@@ -300,7 +300,9 @@ fn accepting(
     let mut n = e;
     loop {
         let t = world.get::<UiDropTarget>(n).copied();
-        if let Some(t) = t.filter(|t| d.kind != 0 && t.kinds.contains(&d.kind)) {
+        if let Some(t) = t.filter(|t| {
+            d.kind != 0 && t.kinds.contains(&d.kind) && widgets::tabs::accepts(world, n, d)
+        }) {
             let p = match at {
                 Some(at) => hit::local(world, n, at),
                 None => Some([f32::INFINITY; 2]),
@@ -372,6 +374,7 @@ pub(crate) fn drop_on(world: &mut World, on: Option<Entity>, at: Option<[f32; 2]
         ev.other = d.source;
         ev.f = [x as f64, y as f64, 0.0, 0.0];
         emit(world, ev, &payload);
+        widgets::tabs::dropped(world, t, &d, &payload, [x, y], cause);
     }
     if let Some(t) = d.target {
         focus::set_state(world, t, STATE_DRAG_OVER, false);
