@@ -5,7 +5,7 @@
 use luna_app::App;
 use luna_ecs::{Entity, World};
 use luna_renderer::{
-    Backend, PrimKind, RenderUi, RendererConfig, RendererModule, Target, UiPrim, prim_flags,
+    Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData, UiPrim, prim_flags,
     unpack_color,
 };
 use luna_ui::style::{self, AXIS_STRETCH};
@@ -186,8 +186,9 @@ fn drawn(kind: &str, size: [f32; 2], setup: impl FnOnce(&mut World, Entity)) -> 
 }
 
 /// The drawn primitives, back to front.
-fn prims(app: &App) -> Vec<UiPrim> {
-    let ui = app.world.resource::<RenderUi>().unwrap();
+fn prims(app: &mut App) -> Vec<UiPrim> {
+    let root = screen_root(&mut app.world).unwrap();
+    let ui = UiDrawData::read(&app.world, root);
     ui.order.iter().map(|&i| ui.prims[i as usize]).collect()
 }
 
@@ -201,8 +202,8 @@ fn texture_64x32(world: &mut World) -> Entity {
 
 #[test]
 fn a_panel_draws_its_panel_style_box_over_the_node() {
-    let (app, _) = drawn("panel", [40.0, 30.0], |_, _| {});
-    let p = prims(&app);
+    let (mut app, _) = drawn("panel", [40.0, 30.0], |_, _| {});
+    let p = prims(&mut app);
     assert_eq!(p.len(), 1);
     assert_eq!(kind(&p[0]), PrimKind::StyleBox as u32);
     assert_eq!(p[0].rect, [0.0, 0.0, 40.0, 30.0]);
@@ -210,10 +211,10 @@ fn a_panel_draws_its_panel_style_box_over_the_node() {
 
 #[test]
 fn a_colour_rect_fills_the_node_white_by_default() {
-    let (app, e) = drawn("color_rect", [40.0, 30.0], |_, _| {});
+    let (mut app, e) = drawn("color_rect", [40.0, 30.0], |_, _| {});
     assert_eq!(app.world.get::<UiColorRect>(e).unwrap().color, [1.0; 4]);
     assert_eq!(app.world.get::<UiMouse>(e).unwrap().filter, MOUSE_STOP);
-    let p = prims(&app);
+    let p = prims(&mut app);
     assert_eq!(p.len(), 1);
     assert_eq!(p[0].rect, [0.0, 0.0, 40.0, 30.0]);
     assert_eq!(unpack_color(p[0].c0), [1.0; 4]);
@@ -221,12 +222,12 @@ fn a_colour_rect_fills_the_node_white_by_default() {
 
 #[test]
 fn a_reference_rect_outlines_the_node_only_when_not_editor_only() {
-    let (app, _) = drawn("reference_rect", [40.0, 30.0], |_, _| {});
-    assert!(prims(&app).is_empty());
-    let (app, _) = drawn("reference_rect", [40.0, 30.0], |w, e| {
+    let (mut app, _) = drawn("reference_rect", [40.0, 30.0], |_, _| {});
+    assert!(prims(&mut app).is_empty());
+    let (mut app, _) = drawn("reference_rect", [40.0, 30.0], |w, e| {
         w.get_mut::<UiReferenceRect>(e).unwrap().editor_only = false;
     });
-    let p = prims(&app);
+    let p = prims(&mut app);
     assert_eq!(p.len(), 1);
     // A 1-wide border straddling the node's edge.
     assert_eq!(p[0].rect, [-0.5, -0.5, 41.0, 31.0]);
@@ -236,31 +237,31 @@ fn a_reference_rect_outlines_the_node_only_when_not_editor_only() {
 
 #[test]
 fn a_negative_reference_rect_border_draws_as_none() {
-    let (app, _) = drawn("reference_rect", [40.0, 30.0], |w, e| {
+    let (mut app, _) = drawn("reference_rect", [40.0, 30.0], |w, e| {
         let r = w.get_mut::<UiReferenceRect>(e).unwrap();
         (r.editor_only, r.border_width) = (false, -2.0);
     });
-    let p = prims(&app);
+    let p = prims(&mut app);
     assert!(p.iter().all(|p| p.p1 == [0.0; 4]), "{p:?}");
 }
 
 #[test]
 fn separators_draw_their_line_centred_across_the_node_and_have_godot_s_minimum() {
-    let (app, h) = drawn("hseparator", [100.0, 11.0], |_, _| {});
+    let (mut app, h) = drawn("hseparator", [100.0, 11.0], |_, _| {});
     assert_eq!(app.world.get::<UiMeasure>(h).unwrap().min, [3.0, 4.0]);
-    let p = prims(&app);
+    let p = prims(&mut app);
     assert_eq!(p.len(), 1);
     // A zero-high strip at (11 - 0) / 2 = 5; the line grows 1 past each end.
     assert_eq!(p[0].rect, [-1.0, 5.0, 102.0, 1.0]);
     assert_eq!(unpack_color(p[0].c0), [0.5, 0.5, 0.5, 1.0]);
-    let (app, v) = drawn("vseparator", [11.0, 100.0], |_, _| {});
+    let (mut app, v) = drawn("vseparator", [11.0, 100.0], |_, _| {});
     assert_eq!(app.world.get::<UiMeasure>(v).unwrap().min, [4.0, 3.0]);
-    assert_eq!(prims(&app)[0].rect, [5.0, -1.0, 1.0, 102.0]);
+    assert_eq!(prims(&mut app)[0].rect, [5.0, -1.0, 1.0, 102.0]);
 }
 
 #[test]
 fn a_nine_patch_rect_draws_its_texture_with_its_margins_modes_and_centre() {
-    let (app, _) = drawn("nine_patch_rect", [40.0, 30.0], |w, e| {
+    let (mut app, _) = drawn("nine_patch_rect", [40.0, 30.0], |w, e| {
         let t = texture_64x32(w);
         *w.get_mut::<UiNinePatch>(e).unwrap() = UiNinePatch {
             texture: Some(t),
@@ -270,7 +271,7 @@ fn a_nine_patch_rect_draws_its_texture_with_its_margins_modes_and_centre() {
             ..UiNinePatch::default()
         };
     });
-    let p = prims(&app);
+    let p = prims(&mut app);
     assert_eq!(p.len(), 1);
     assert_eq!(kind(&p[0]), PrimKind::NinePatch as u32);
     assert_eq!(p[0].rect, [0.0, 0.0, 40.0, 30.0]);
@@ -284,7 +285,7 @@ fn a_nine_patch_rect_draws_its_texture_with_its_margins_modes_and_centre() {
 
 /// The one primitive a 50 × 40 texture rect showing a 64 × 32 texture draws in `stretch` mode.
 fn texture_rect_prim(stretch: u8, flip: [bool; 2]) -> UiPrim {
-    let (app, _) = drawn("texture_rect", [50.0, 40.0], |w, e| {
+    let (mut app, _) = drawn("texture_rect", [50.0, 40.0], |w, e| {
         let t = texture_64x32(w);
         *w.get_mut::<UiTextureRect>(e).unwrap() = UiTextureRect {
             texture: Some(t),
@@ -294,7 +295,7 @@ fn texture_rect_prim(stretch: u8, flip: [bool; 2]) -> UiPrim {
             flip_v: flip[1],
         };
     });
-    let p = prims(&app);
+    let p = prims(&mut app);
     assert_eq!(p.len(), 1, "stretch mode {stretch}");
     assert_eq!(kind(&p[0]), PrimKind::Image as u32);
     p[0]
@@ -332,10 +333,10 @@ fn flips_mirror_the_texture_in_place() {
 
 #[test]
 fn a_texture_rect_without_a_texture_draws_nothing() {
-    let (app, _) = drawn("texture_rect", [50.0, 40.0], |_, _| {});
-    assert!(prims(&app).is_empty());
-    let (app, _) = drawn("nine_patch_rect", [50.0, 40.0], |_, _| {});
-    assert!(prims(&app).is_empty());
+    let (mut app, _) = drawn("texture_rect", [50.0, 40.0], |_, _| {});
+    assert!(prims(&mut app).is_empty());
+    let (mut app, _) = drawn("nine_patch_rect", [50.0, 40.0], |_, _| {});
+    assert!(prims(&mut app).is_empty());
 }
 
 #[test]
@@ -343,8 +344,8 @@ fn changing_a_visual_repaints_it() {
     let (mut app, e) = drawn("color_rect", [40.0, 30.0], |_, _| {});
     app.world.get_mut::<UiColorRect>(e).unwrap().color = [0.0, 0.0, 1.0, 1.0];
     app.update();
-    assert_eq!(unpack_color(prims(&app)[0].c0), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(unpack_color(prims(&mut app)[0].c0), [0.0, 0.0, 1.0, 1.0]);
     set_size(&mut app.world, e, [20.0, 10.0], false).unwrap();
     app.update();
-    assert_eq!(prims(&app)[0].rect, [0.0, 0.0, 20.0, 10.0]);
+    assert_eq!(prims(&mut app)[0].rect, [0.0, 0.0, 20.0, 10.0]);
 }

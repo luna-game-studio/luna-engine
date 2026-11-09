@@ -28,6 +28,9 @@ fn arranger_json(a: &Arranger) -> Value {
         Arranger::Aspect(a) => json!({"aspect": reflected(a)}),
         Arranger::Flow(f) => json!({"flow": reflected(&f.flow), "separation": f.sep}),
         Arranger::Grid(g) => json!({"grid": {"columns": g.columns, "separation": g.sep}}),
+        Arranger::Split(s) => {
+            json!({"split": reflected(&s.split), "separation": s.sep, "offsets": s.offsets})
+        }
     }
 }
 

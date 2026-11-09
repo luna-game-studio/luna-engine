@@ -369,6 +369,9 @@ An Entity holding key chords that trigger a Widget wherever the Focus Owner allo
 **Drag Payload**:
 The typed data a drag carries from its source to a drop target.
 
+**Preview Layer**:
+The screen root above every other root that shows a drag's preview node and never takes input.
+
 **Theme**:
 An Entity holding styling items (colours, constants, fonts, font sizes, icons, Style Boxes) keyed by Theme Type and item name.
 _Avoid_: Skin, stylesheet

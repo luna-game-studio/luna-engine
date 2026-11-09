@@ -1,21 +1,26 @@
-//! The `ui` pass: draws the UI primitives another module (`luna.ui`) publishes in [`RenderUi`]
-//! onto the frame output after tonemapping and the debug overlay, blending in sRGB-encoded space.
+//! The `ui` pass: draws the UI draw lists another module (`luna.ui`) publishes on its root
+//! entities ([`UiDrawList`]) onto the frame output after tonemapping and the debug overlay,
+//! blending in sRGB-encoded space.
 //!
 //! Every primitive is one fixed 96-byte [`UiPrim`]; the vertex shader pulls it through the order
 //! list (6 vertices each) and the fragment shader evaluates its kind. One `Draw` per batch: the
-//! command count depends on the batches, never on the primitive count. Only what the publisher
-//! marked in [`UiChanges`] is uploaded, so an unchanged frame uploads nothing.
+//! command count depends on the batches, never on the primitive count. Only what a publish lists
+//! in [`UI_CHANGES_BLOB`] and [`UI_WRITTEN_BLOB`] is uploaded, so an unchanged frame uploads
+//! nothing.
 
 use std::collections::BTreeMap;
-use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
+use luna_ecs::{BlobId, Entity, World, component};
+use luna_platform::log;
 use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
+use crate::PIXELS_BLOB;
 use crate::bindless::{Binder, Layout};
 use crate::gpu::{GpuBuffer, OUTPUT_FORMAT, Variants, sampled};
 use crate::shaders::{self, Variant};
+use crate::slots::ERROR_BLOB;
 
 /// No texture: a `UiPrim::texture` or `UiBatch::textures` entry that names none.
 pub const UI_NO_TEXTURE: u32 = u32::MAX;
@@ -103,11 +108,11 @@ pub struct UiPrim {
     pub c2: [u32; 2],
     /// `PrimKind` | `prim_flags`.
     pub kind_flags: u32,
-    /// Texture id in [`RenderUi::textures`], or [`UI_NO_TEXTURE`].
+    /// Texture id ([`UiDrawTexture::id`]), or [`UI_NO_TEXTURE`].
     pub texture: u32,
     /// Clip entry; 0 uses the transform entry's clip.
     pub clip: u32,
-    /// Transform entry in [`RenderUi::xforms`].
+    /// Transform entry in the root's [`UI_XFORMS_BLOB`].
     pub xform: u32,
     pub extra: u32,
     pub extra2: u32,
@@ -151,7 +156,7 @@ impl Default for UiXform {
 
 /// A clip entry: everything outside the (rounded) rectangle `size` of a space is dropped. `axes`
 /// and `origin` map root space into that space; `parent` chains to the enclosing clip (0 =
-/// none). Entry 0 of [`RenderUi::clips`] is the empty clip.
+/// none). Entry 0 of a root's [`UI_CLIPS_BLOB`] is the empty clip.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct UiClip {
@@ -207,69 +212,135 @@ impl UiBlend {
 }
 
 /// One `Draw`: order list entries `first..first + count` with one blend mode, one material and
-/// up to [`UI_BATCH_TEXTURES`] textures.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// up to [`UI_BATCH_TEXTURES`] textures. A record of a root's [`UI_BATCHES_BLOB`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct UiBatch {
     pub first: u32,
     pub count: u32,
-    pub blend: UiBlend,
+    /// `UiBlend as u32`; an unknown value draws as `Mix`.
+    pub blend: u32,
+    /// Physical pixels per logical unit of the batch's root.
+    pub scale: f32,
     /// The blend constant of `UiBlend::Lcd`.
     pub constant: [f32; 4],
     /// Texture ids the batch's primitives use; unused entries are [`UI_NO_TEXTURE`].
     pub textures: [u32; UI_BATCH_TEXTURES],
-    /// Physical pixels per logical unit of the batch's root.
-    pub scale: f32,
-    /// The custom material (a key of [`RenderUi::materials`]); `None` is the default one.
-    pub material: Option<u64>,
+    /// The bits of the custom material's entity, whose [`UI_WGSL_BLOB`] holds its function; 0
+    /// is the default material.
+    pub material: u64,
 }
 
-/// An RGBA8 image (sRGB-encoded, straight alpha), rows top to bottom.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct UiImage {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
+const _: () = assert!(size_of::<UiBatch>() == 72);
+
+component! {
+    /// A UI root's draw list, published by the UI module and drawn by the `ui` pass (roots by
+    /// `layer`, then entity). Its blobs hold the primitives ([`UI_PRIMS_BLOB`]), the order list
+    /// ([`UI_ORDER_BLOB`]), transform and clip entries ([`UI_XFORMS_BLOB`], [`UI_CLIPS_BLOB`])
+    /// and the batches ([`UI_BATCHES_BLOB`]). Every publish adds one to `version` and lists in
+    /// [`UI_CHANGES_BLOB`] what it changed, so the renderer uploads only that.
+    pub struct UiDrawList { pub layer: i32, pub version: u32 }
 }
 
-/// What changed since the renderer last uploaded; the renderer takes it each frame.
+component! {
+    /// A texture UI primitives sample as texture `id`: `width * height` RGBA8 texels
+    /// (sRGB-encoded, straight alpha, rows top to bottom) in [`PIXELS_BLOB`]. Every publish adds
+    /// one to `version` and lists the rectangles it wrote in [`UI_WRITTEN_BLOB`].
+    pub struct UiDrawTexture { pub id: u32, pub width: u32, pub height: u32, pub version: u32 }
+}
+
+/// Blob of a [`UiDrawList`]: its [`UiPrim`]s.
+pub const UI_PRIMS_BLOB: &str = "luna-renderer::ui_prims";
+/// Blob of a [`UiDrawList`]: `u32` indices into its primitives, back to front.
+pub const UI_ORDER_BLOB: &str = "luna-renderer::ui_order";
+/// Blob of a [`UiDrawList`]: its [`UiXform`] entries.
+pub const UI_XFORMS_BLOB: &str = "luna-renderer::ui_xforms";
+/// Blob of a [`UiDrawList`]: its [`UiClip`] entries; entry 0 is no clip.
+pub const UI_CLIPS_BLOB: &str = "luna-renderer::ui_clips";
+/// Blob of a [`UiDrawList`]: its [`UiBatch`]es in draw order.
+pub const UI_BATCHES_BLOB: &str = "luna-renderer::ui_batches";
+/// Blob of a [`UiDrawList`]: the [`UiRange`]s its last publish changed.
+pub const UI_CHANGES_BLOB: &str = "luna-renderer::ui_changes";
+/// Blob of a [`UiDrawTexture`]: the rectangles (x, y, width, height as `u32`) its last publish
+/// wrote.
+pub const UI_WRITTEN_BLOB: &str = "luna-renderer::ui_written";
+/// Blob of a UI material entity: the UTF-8 WGSL body of `fn ui_material(f: UiFragment) ->
+/// vec4f`. A body that does not compile gets its error in the entity's [`ERROR_BLOB`] (empty
+/// once it compiles) and its batches draw with the default material.
+pub const UI_WGSL_BLOB: &str = "luna-ui::wgsl";
+
+/// Which blob of a [`UiDrawList`] a [`UiRange`] names; also the binding of its GPU copy.
+pub mod ui_buffer {
+    pub const PRIMS: u32 = 0;
+    pub const ORDER: u32 = 1;
+    pub const XFORMS: u32 = 2;
+    pub const CLIPS: u32 = 3;
+    pub const BATCHES: u32 = 4;
+}
+
+/// Records `start..end` of a draw list blob ([`ui_buffer`]) as changed, in elements. Ranges of
+/// primitives and transform entries are uploaded alone; any range of the others uploads the
+/// whole blob.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct UiRange {
+    pub buffer: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The blobs of a [`UiDrawList`] by [`ui_buffer`].
+pub const UI_LIST_BLOBS: [&str; 5] = [
+    UI_PRIMS_BLOB,
+    UI_ORDER_BLOB,
+    UI_XFORMS_BLOB,
+    UI_CLIPS_BLOB,
+    UI_BATCHES_BLOB,
+];
+
+/// Element sizes of the [`UI_LIST_BLOBS`].
+const STRIDES: [usize; 5] = [
+    size_of::<UiPrim>(),
+    4,
+    size_of::<UiXform>(),
+    size_of::<UiClip>(),
+    size_of::<UiBatch>(),
+];
+
+/// The records in `bytes`; a trailing partial record is dropped.
+pub(crate) fn pods<T: Pod>(bytes: Option<&[u8]>) -> Vec<T> {
+    let b = bytes.unwrap_or(&[]);
+    bytemuck::pod_collect_to_vec(&b[..b.len() / size_of::<T>() * size_of::<T>()])
+}
+
+/// A UI root's draw list decoded from its blobs (empty where it has none).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct UiChanges {
-    pub prims: Vec<Range<u32>>,
-    pub xforms: Vec<Range<u32>>,
-    pub clips: bool,
-    /// The order list or the batches.
-    pub order: bool,
-    /// Texture ids and the rectangles (x, y, width, height) written in them.
-    pub textures: Vec<(u32, [u32; 4])>,
-}
-
-/// What the renderer did with the last frame's UI.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct UiUploadStats {
-    pub uploaded_bytes: u64,
-    pub draws: u32,
-}
-
-/// The UI the frame draws over the scene, published by the UI module. World data.
-#[derive(Default)]
-pub struct RenderUi {
-    /// The primitive pool; slots no order entry names are not drawn.
+pub struct UiDrawData {
     pub prims: Vec<UiPrim>,
+    pub order: Vec<u32>,
     pub xforms: Vec<UiXform>,
     pub clips: Vec<UiClip>,
-    /// Indices into `prims`, back to front.
-    pub order: Vec<u32>,
     pub batches: Vec<UiBatch>,
-    pub textures: BTreeMap<u32, UiImage>,
-    /// Custom materials by id: the body of `fn ui_material(f: UiFragment) -> vec4f`, the WGSL
-    /// function that turns a fragment's colour into the colour drawn.
-    pub materials: BTreeMap<u64, String>,
-    pub changes: UiChanges,
-    /// Written by the renderer.
-    pub stats: UiUploadStats,
-    /// Written by the renderer: the materials that do not compile, and why. Their batches draw
-    /// with the default material.
-    pub material_errors: BTreeMap<u64, String>,
+}
+
+impl UiDrawData {
+    pub fn read(world: &World, root: Entity) -> Self {
+        let bytes = |name: &str| world.blob(root, world.blob_id(name)?);
+        UiDrawData {
+            prims: pods(bytes(UI_PRIMS_BLOB)),
+            order: pods(bytes(UI_ORDER_BLOB)),
+            xforms: pods(bytes(UI_XFORMS_BLOB)),
+            clips: pods(bytes(UI_CLIPS_BLOB)),
+            batches: pods(bytes(UI_BATCHES_BLOB)),
+        }
+    }
+}
+
+/// What the `ui` pass uploaded and drew in the last frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UiUploadStats {
+    pub uploaded_bytes: u64,
+    pub draws: u32,
 }
 
 /// RGBA as four halves (IEEE binary16, rounded to nearest even), two per word.
@@ -332,25 +403,49 @@ type Material = (
     std::result::Result<(ShaderHandle, Pipelines), String>,
 );
 
+/// The GPU copy of one root's draw list.
+struct RootGpu {
+    /// The [`UiDrawList::version`] uploaded; `None` before the first upload.
+    version: Option<u32>,
+    /// By [`ui_buffer`]; `BATCHES` holds [`batch_params`].
+    buffers: [GpuBuffer; 5],
+    batches: Vec<UiBatch>,
+    /// What `buffers[BATCHES]` holds.
+    params: Vec<u32>,
+    /// Entries in the order list.
+    order_len: u32,
+}
+
+/// The GPU copy of a [`UiDrawTexture`].
+struct TextureGpu {
+    entity: Entity,
+    version: u32,
+    texture: (TextureHandle, TextureViewHandle, TextureDesc),
+}
+
+/// Blob ids the `ui` pass reads.
+struct Blobs {
+    lists: [BlobId; 5],
+    changes: BlobId,
+    pixels: BlobId,
+    written: BlobId,
+    wgsl: BlobId,
+    error: BlobId,
+}
+
 /// The `ui` pass's pipelines (one per blend mode, for the default material and each custom one)
-/// and its GPU copies of [`RenderUi`].
+/// and its GPU copies of the published draw lists and textures.
 pub(crate) struct UiGpu {
     layout: Layout,
     variant: Variant,
     pipeline_layout: PipelineLayoutHandle,
     pipelines: Pipelines,
+    /// By material entity bits.
     materials: BTreeMap<u64, Material>,
-    prims: GpuBuffer,
-    xforms: GpuBuffer,
-    clips: GpuBuffer,
-    order: GpuBuffer,
-    batches: GpuBuffer,
-    /// What `batches` holds.
-    batch_params: Vec<u32>,
-    textures: BTreeMap<u32, (TextureHandle, TextureViewHandle, TextureDesc)>,
+    roots: BTreeMap<Entity, RootGpu>,
+    textures: BTreeMap<u32, TextureGpu>,
     placeholder: (TextureHandle, TextureViewHandle, TextureDesc),
-    /// Nothing uploaded yet: the next frame uploads everything.
-    fresh: bool,
+    blobs: Blobs,
 }
 
 /// What one frame's `ui` pass draws.
@@ -360,8 +455,8 @@ pub(crate) struct UiFrame {
     pipelines: Pipelines,
     /// The custom materials that compiled.
     materials: BTreeMap<u64, Pipelines>,
-    buffers: [GpuBuffer; 5],
-    batches: Vec<UiBatch>,
+    /// Per root, back to front: its buffers and batches.
+    roots: Vec<([GpuBuffer; 5], Vec<UiBatch>)>,
     /// Texture id → texture, view and description; `UI_NO_TEXTURE` is the placeholder.
     textures: BTreeMap<u32, (TextureHandle, TextureViewHandle, TextureDesc)>,
 }
@@ -369,8 +464,107 @@ pub(crate) struct UiFrame {
 /// The state UI textures rest in.
 const SAMPLED: ResourceState = ResourceState::ShaderRead(ShaderStages::FRAGMENT);
 
+/// The roots holding a draw list, back to front.
+pub(crate) fn draw_lists(world: &mut World) -> Vec<(Entity, UiDrawList)> {
+    let mut lists = vec![];
+    world
+        .query::<(Entity, &UiDrawList)>()
+        .for_each(world, |(e, l)| lists.push((e, *l)));
+    lists.sort_by_key(|(e, l)| (l.layer, e.to_bits()));
+    lists
+}
+
+impl RootGpu {
+    fn new(device: &mut Device) -> Result<Self> {
+        let buffer = |d: &mut Device| GpuBuffer::new(d, 0, BufferUsage::STORAGE);
+        Ok(RootGpu {
+            version: None,
+            buffers: [
+                buffer(device)?,
+                buffer(device)?,
+                buffer(device)?,
+                buffer(device)?,
+                buffer(device)?,
+            ],
+            batches: vec![],
+            params: vec![],
+            order_len: 0,
+        })
+    }
+
+    /// Uploads what changed in root `e`'s draw list since the version this copy holds. Returns
+    /// bytes uploaded.
+    fn sync(
+        &mut self,
+        device: &mut Device,
+        world: &World,
+        blobs: &Blobs,
+        e: Entity,
+        version: u32,
+    ) -> Result<u64> {
+        if self.version == Some(version) {
+            return Ok(0);
+        }
+        // Ranges hold only for the publish right after the one uploaded.
+        let step = self.version.map(|v| v.wrapping_add(1)) == Some(version);
+        let changes: Vec<UiRange> = if step {
+            pods(world.blob(e, blobs.changes))
+        } else {
+            vec![]
+        };
+        let mut bytes = 0;
+        for k in [
+            ui_buffer::PRIMS,
+            ui_buffer::ORDER,
+            ui_buffer::XFORMS,
+            ui_buffer::CLIPS,
+        ] {
+            let i = k as usize;
+            let data = world.blob(e, blobs.lists[i]).unwrap_or(&[]);
+            let mut ranges = changes.iter().filter(|r| r.buffer == k).peekable();
+            let ranged = matches!(k, ui_buffer::PRIMS | ui_buffer::XFORMS);
+            let fits = data.len() as u64 <= self.buffers[i].size();
+            if !step || (ranges.peek().is_some() && !(ranged && fits)) {
+                self.buffers[i].write(device, data)?;
+                bytes += data.len() as u64;
+                continue;
+            }
+            for r in ranges {
+                let (a, b) = (r.start as usize * STRIDES[i], r.end as usize * STRIDES[i]);
+                let (a, b) = (a.min(data.len()), b.min(data.len()));
+                if a < b {
+                    self.buffers[i].write_at(device, a as u64, &data[a..b])?;
+                    bytes += (b - a) as u64;
+                }
+            }
+        }
+        if !step || changes.iter().any(|r| r.buffer == ui_buffer::BATCHES) {
+            self.batches = pods(world.blob(e, blobs.lists[ui_buffer::BATCHES as usize]));
+        }
+        let order = world.blob(e, blobs.lists[ui_buffer::ORDER as usize]);
+        self.order_len = (order.map_or(0, <[u8]>::len) / 4) as u32;
+        self.version = Some(version);
+        Ok(bytes)
+    }
+
+    /// The batches that draw, cut to the order list.
+    fn batches(&self) -> Vec<UiBatch> {
+        self.batches
+            .iter()
+            .map(|&b| UiBatch {
+                count: b.count.min(self.order_len.saturating_sub(b.first)),
+                ..b
+            })
+            .collect()
+    }
+
+    fn destroy(self, device: &mut Device) -> Result<()> {
+        self.buffers.into_iter().try_for_each(|b| b.destroy(device))
+    }
+}
+
 impl UiGpu {
-    pub fn new(device: &mut Device, variants: Variants) -> Result<Self> {
+    pub fn new(device: &mut Device, variants: Variants, world: &mut World) -> Result<Self> {
         const READ: BindingKind = BindingKind::StorageBuffer {
             read_only: true,
             dynamic_offset: false,
@@ -384,70 +578,79 @@ impl UiGpu {
             &kinds,
         )?;
         let pipelines = pipelines(device, module, pipeline_layout)?;
-        let storage = BufferUsage::STORAGE;
-        let placeholder = texture(
-            device,
-            &UiImage {
-                width: 1,
-                height: 1,
-                rgba: vec![0; 4],
-            },
-        )?;
+        let placeholder = texture(device, 1, 1, &[0; 4])?;
+        let mut blob = |name| world.register_blob(name);
+        let blobs = Blobs {
+            lists: UI_LIST_BLOBS.map(&mut blob),
+            changes: blob(UI_CHANGES_BLOB),
+            pixels: blob(PIXELS_BLOB),
+            written: blob(UI_WRITTEN_BLOB),
+            wgsl: blob(UI_WGSL_BLOB),
+            error: blob(ERROR_BLOB),
+        };
         Ok(UiGpu {
             layout,
             variant: variants.variant,
             pipeline_layout,
             pipelines,
             materials: BTreeMap::new(),
-            prims: GpuBuffer::new(device, 0, storage)?,
-            xforms: GpuBuffer::new(device, 0, storage)?,
-            clips: GpuBuffer::new(device, 0, storage)?,
-            order: GpuBuffer::new(device, 0, storage)?,
-            batches: GpuBuffer::new(device, 0, storage)?,
-            batch_params: vec![],
+            roots: BTreeMap::new(),
             textures: BTreeMap::new(),
             placeholder,
-            fresh: true,
+            blobs,
         })
     }
 
-    /// Uploads what changed in `ui` (everything on the first frame) and takes its changes.
-    /// `None` when there is nothing to draw.
+    /// Uploads what changed in the draw `lists` ([`draw_lists`]) and the UI textures, and
+    /// compiles the materials they use. `None` when there is nothing to draw.
     pub fn prepare(
         &mut self,
         device: &mut Device,
-        ui: &mut RenderUi,
+        world: &mut World,
+        lists: &[(Entity, UiDrawList)],
         size: (u32, u32),
-    ) -> Result<Option<UiFrame>> {
-        let changes = std::mem::take(&mut ui.changes);
-        let fresh = std::mem::take(&mut self.fresh);
+    ) -> Result<(Option<UiFrame>, UiUploadStats)> {
         let mut bytes = 0u64;
-        bytes += upload(device, &mut self.prims, &ui.prims, &changes.prims, fresh)?;
-        bytes += upload(device, &mut self.xforms, &ui.xforms, &changes.xforms, fresh)?;
-        if fresh || changes.clips {
-            bytes += whole(device, &mut self.clips, &ui.clips)?;
+        let mut roots = BTreeMap::new();
+        let mut frame_roots = vec![];
+        for &(e, list) in lists {
+            let mut root = match self.roots.remove(&e) {
+                Some(r) => r,
+                None => RootGpu::new(device)?,
+            };
+            bytes += root.sync(device, world, &self.blobs, e, list.version)?;
+            let params = batch_params(&root.batches, size);
+            if params != root.params {
+                let data: &[u8] = bytemuck::cast_slice(&params);
+                root.buffers[ui_buffer::BATCHES as usize].write(device, data)?;
+                bytes += data.len() as u64;
+                root.params = params;
+            }
+            frame_roots.push((root.buffers, root.batches()));
+            roots.insert(e, root);
         }
-        if fresh || changes.order {
-            bytes += whole(device, &mut self.order, &ui.order)?;
+        for (_, gone) in std::mem::replace(&mut self.roots, roots) {
+            gone.destroy(device)?;
         }
-        let params = batch_params(&ui.batches, size);
-        if params != self.batch_params {
-            bytes += whole(device, &mut self.batches, &params)?;
-            self.batch_params = params;
-        }
-        bytes += self.sync_textures(device, ui, &changes.textures, fresh)?;
-        self.sync_materials(device, ui)?;
-        let draws = ui.batches.iter().filter(|b| b.count > 0).count() as u32;
-        ui.stats = UiUploadStats {
+        bytes += self.sync_textures(device, world)?;
+        self.sync_materials(device, world)?;
+        let draws = frame_roots
+            .iter()
+            .flat_map(|(_, b)| b)
+            .filter(|b| b.count > 0)
+            .count() as u32;
+        let stats = UiUploadStats {
             uploaded_bytes: bytes,
             draws,
         };
         if draws == 0 {
-            return Ok(None);
+            return Ok((None, stats));
         }
-        let mut textures = self.textures.clone();
+        let mut textures: BTreeMap<_, _> = (self.textures.iter())
+            .map(|(&id, t)| (id, t.texture))
+            .collect();
         textures.insert(UI_NO_TEXTURE, self.placeholder);
-        Ok(Some(UiFrame {
+        let frame = UiFrame {
             layout: self.layout,
             pipelines: self.pipelines,
             materials: self
@@ -455,46 +658,57 @@ impl UiGpu {
                 .iter()
                 .filter_map(|(&id, (_, m))| Some((id, m.as_ref().ok()?.1)))
                 .collect(),
-            buffers: [
-                self.prims,
-                self.order,
-                self.xforms,
-                self.clips,
-                self.batches,
-            ],
-            batches: ui.batches.clone(),
+            roots: frame_roots,
             textures,
-        }))
+        };
+        Ok((Some(frame), stats))
     }
 
-    /// Compiles the materials of `ui` that are new or changed, drops those gone, and reports
-    /// in `ui.material_errors` those that do not compile.
-    fn sync_materials(&mut self, device: &mut Device, ui: &mut RenderUi) -> Result<()> {
+    /// Compiles the materials the drawn batches use that are new or changed, drops those no
+    /// longer used, and keeps each material entity's error blob in step.
+    fn sync_materials(&mut self, device: &mut Device, world: &mut World) -> Result<()> {
+        let mut used = BTreeMap::new();
+        for b in self.roots.values().flat_map(|r| &r.batches) {
+            if let Some(m) = Entity::from_bits(b.material).filter(|_| b.material != 0) {
+                let body = world.blob(m, self.blobs.wgsl).unwrap_or(&[]);
+                used.insert(b.material, (m, String::from_utf8_lossy(body).into_owned()));
+            }
+        }
         let stale: Vec<u64> = self
             .materials
             .iter()
-            .filter(|(id, (body, _))| ui.materials.get(id) != Some(body))
+            .filter(|(id, (body, _))| used.get(id).is_none_or(|(_, b)| b != body))
             .map(|(&id, _)| id)
             .collect();
         for id in stale {
-            if let Some((_, Ok((module, pipelines)))) = self.materials.remove(&id) {
-                for p in pipelines {
-                    device.destroy(p)?;
+            match self.materials.remove(&id) {
+                Some((_, Ok((module, pipelines)))) => {
+                    for p in pipelines {
+                        device.destroy(p)?;
+                    }
+                    device.destroy(module)?;
                 }
-                device.destroy(module)?;
+                Some((_, Err(_))) => {
+                    if let Some(m) = Entity::from_bits(id) {
+                        world.set_blob(m, self.blobs.error, Vec::new());
+                    }
+                }
+                None => {}
             }
         }
-        for (&id, body) in &ui.materials {
-            if !self.materials.contains_key(&id) {
-                let compiled = self.compile(device, body);
-                self.materials.insert(id, (body.clone(), compiled));
+        for (id, (m, body)) in used {
+            if self.materials.contains_key(&id) {
+                continue;
             }
+            let compiled = self.compile(device, &body);
+            if let Err(error) = &compiled {
+                log::warn!(
+                    "UI material {id} does not compile; its nodes draw with the default material: {error}"
+                );
+                world.set_blob(m, self.blobs.error, error.as_bytes());
+            }
+            self.materials.insert(id, (body, compiled));
         }
-        ui.material_errors = self
-            .materials
-            .iter()
-            .filter_map(|(&id, (_, m))| Some((id, m.as_ref().err()?.clone())))
-            .collect();
         Ok(())
     }
 
@@ -525,70 +739,93 @@ impl UiGpu {
         }
     }
 
-    /// Creates, rewrites and destroys textures to match `ui.textures`. Returns bytes uploaded.
-    fn sync_textures(
-        &mut self,
-        device: &mut Device,
-        ui: &RenderUi,
-        written: &[(u32, [u32; 4])],
-        fresh: bool,
-    ) -> Result<u64> {
-        let gone: Vec<u32> = self
-            .textures
-            .keys()
-            .filter(|id| !ui.textures.contains_key(id))
-            .copied()
-            .collect();
-        for id in gone {
-            let (t, v, _) = self.textures.remove(&id).unwrap();
-            device.destroy(v)?;
-            device.destroy(t)?;
-        }
-        let mut bytes = 0;
-        let mut touched = vec![];
-        for (&id, image) in &ui.textures {
-            let stale = self
-                .textures
-                .get(&id)
-                .is_some_and(|t| (t.2.width, t.2.height) != (image.width, image.height));
-            if stale {
-                let (t, v, _) = self.textures.remove(&id).unwrap();
-                device.destroy(v)?;
-                device.destroy(t)?;
-            }
-            if fresh || !self.textures.contains_key(&id) {
-                let t = texture(device, image)?;
-                self.textures.insert(id, t);
-                bytes += image.rgba.len() as u64;
+    /// Creates, rewrites and destroys textures to match the [`UiDrawTexture`] entities. Returns
+    /// bytes uploaded.
+    fn sync_textures(&mut self, device: &mut Device, world: &mut World) -> Result<u64> {
+        let mut published = vec![];
+        world
+            .query::<(Entity, &UiDrawTexture)>()
+            .for_each(world, |(e, t)| published.push((e, *t)));
+        let mut kept = BTreeMap::new();
+        let (mut bytes, mut touched) = (0, vec![]);
+        for (e, t) in published {
+            let pixels = world.blob(e, self.blobs.pixels).unwrap_or(&[]);
+            let full = u64::from(t.width) * u64::from(t.height) * 4;
+            // Of two entities claiming one id, the first keeps it.
+            if pixels.len() as u64 != full || kept.contains_key(&t.id) {
                 continue;
             }
-            for &(_, [x, y, w, h]) in written.iter().filter(|(t, _)| *t == id) {
-                let (x, y) = (x.min(image.width), y.min(image.height));
-                let (w, h) = (w.min(image.width - x), h.min(image.height - y));
-                if w == 0 || h == 0 {
-                    continue;
+            match self.textures.remove(&t.id) {
+                Some(old) if old.entity != e => destroy_texture(device, old.texture)?,
+                None => {}
+                Some(old) => {
+                    let size = (old.texture.2.width, old.texture.2.height);
+                    if old.version == t.version {
+                        kept.insert(t.id, old);
+                        continue;
+                    }
+                    if old.version.wrapping_add(1) == t.version && size == (t.width, t.height) {
+                        let rects: Vec<[u32; 4]> = pods(world.blob(e, self.blobs.written));
+                        for [x, y, w, h] in rects {
+                            let (x, y) = (x.min(t.width), y.min(t.height));
+                            let (w, h) = (w.min(t.width - x), h.min(t.height - y));
+                            if w == 0 || h == 0 {
+                                continue;
+                            }
+                            let rows: Vec<u8> = (y..y + h)
+                                .flat_map(|r| {
+                                    let start = ((r * t.width + x) * 4) as usize;
+                                    &pixels[start..start + (w * 4) as usize]
+                                })
+                                .copied()
+                                .collect();
+                            let region = TextureRegion {
+                                texture: old.texture.0,
+                                mip: 0,
+                                origin: [x, y, 0],
+                                size: [w, h, 1],
+                            };
+                            device.write_texture(region, &rows, w * 4)?;
+                            bytes += rows.len() as u64;
+                            touched.push(old.texture.0);
+                        }
+                        kept.insert(
+                            t.id,
+                            TextureGpu {
+                                version: t.version,
+                                ..old
+                            },
+                        );
+                        continue;
+                    }
+                    destroy_texture(device, old.texture)?;
                 }
-                let rows: Vec<u8> = (y..y + h)
-                    .flat_map(|r| {
-                        let start = ((r * image.width + x) * 4) as usize;
-                        &image.rgba[start..start + (w * 4) as usize]
-                    })
-                    .copied()
-                    .collect();
-                let region = TextureRegion {
-                    texture: self.textures[&id].0,
-                    mip: 0,
-                    origin: [x, y, 0],
-                    size: [w, h, 1],
-                };
-                device.write_texture(region, &rows, w * 4)?;
-                bytes += rows.len() as u64;
-                touched.push(self.textures[&id].0);
             }
+            let texture = texture(device, t.width, t.height, pixels)?;
+            bytes += pixels.len() as u64;
+            kept.insert(
+                t.id,
+                TextureGpu {
+                    entity: e,
+                    version: t.version,
+                    texture,
+                },
+            );
+        }
+        for (_, gone) in std::mem::replace(&mut self.textures, kept) {
+            destroy_texture(device, gone.texture)?;
         }
         ready(device, &touched)?;
         Ok(bytes)
     }
+}
+
+fn destroy_texture(
+    device: &mut Device,
+    (t, v, _): (TextureHandle, TextureViewHandle, TextureDesc),
+) -> Result<()> {
+    device.destroy(v)?;
+    device.destroy(t)
 }
 
 /// One pipeline per blend mode of the UI shader `module`.
@@ -619,26 +856,28 @@ fn pipelines(
     Ok(out.map(Option::unwrap))
 }
 
-/// A sampled texture holding `image`, ready for the `ui` pass.
+/// A sampled texture holding `rgba` (`width * height` texels), ready for the `ui` pass.
 fn texture(
     device: &mut Device,
-    image: &UiImage,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
 ) -> Result<(TextureHandle, TextureViewHandle, TextureDesc)> {
     let desc = TextureDesc::d2(
         TextureFormat::Rgba8Unorm,
-        image.width.max(1),
-        image.height.max(1),
+        width.max(1),
+        height.max(1),
         TextureUsage::SAMPLED | TextureUsage::COPY_DST,
     );
     let texture = device.create_texture(&desc)?;
-    if !image.rgba.is_empty() {
+    if !rgba.is_empty() {
         let region = TextureRegion {
             texture,
             mip: 0,
             origin: [0; 3],
-            size: [image.width, image.height, 1],
+            size: [width, height, 1],
         };
-        device.write_texture(region, &image.rgba, image.width * 4)?;
+        device.write_texture(region, rgba, width * 4)?;
     }
     ready(device, &[texture])?;
     let view = device.create_texture_view(&TextureViewDesc::whole(texture))?;
@@ -667,34 +906,6 @@ fn ready(device: &mut Device, textures: &[TextureHandle]) -> Result<()> {
     })
 }
 
-/// Writes the `ranges` of `items` (all of them when `all` or the buffer grows). Returns bytes.
-fn upload<T: Pod>(
-    device: &mut Device,
-    buffer: &mut GpuBuffer,
-    items: &[T],
-    ranges: &[Range<u32>],
-    all: bool,
-) -> Result<u64> {
-    let stride = size_of::<T>() as u64;
-    if all || stride * items.len() as u64 > buffer.size() {
-        return whole(device, buffer, items);
-    }
-    let mut bytes = 0;
-    for r in ranges {
-        let r = r.start.min(items.len() as u32) as usize..r.end.min(items.len() as u32) as usize;
-        let data: &[u8] = bytemuck::cast_slice(&items[r.clone()]);
-        buffer.write_at(device, stride * r.start as u64, data)?;
-        bytes += data.len() as u64;
-    }
-    Ok(bytes)
-}
-
-fn whole<T: Pod>(device: &mut Device, buffer: &mut GpuBuffer, items: &[T]) -> Result<u64> {
-    let data: &[u8] = bytemuck::cast_slice(items);
-    buffer.write(device, data)?;
-    Ok(data.len() as u64)
-}
-
 /// Per batch, three `vec4u`: its texture ids, then (root scale bits, target width, height, 0).
 fn batch_params(batches: &[UiBatch], (width, height): (u32, u32)) -> Vec<u32> {
     batches
@@ -709,7 +920,7 @@ fn batch_params(batches: &[UiBatch], (width, height): (u32, u32)) -> Vec<u32> {
 }
 
 impl UiFrame {
-    /// Adds the `ui` pass: loads `out` and draws every batch over it.
+    /// Adds the `ui` pass: loads `out` and draws every root's batches over it, back to front.
     pub fn add_pass(self, g: &mut RenderGraph<'static>, binder: &Binder, out: TextureId) {
         const VS_FS: ShaderStages = ShaderStages::VERTEX.union(ShaderStages::FRAGMENT);
         let names = [
@@ -719,11 +930,10 @@ impl UiFrame {
             "ui_clips",
             "ui_batches",
         ];
-        let ids: Vec<BufferId> = self
-            .buffers
+        let ids: Vec<[BufferId; 5]> = self
+            .roots
             .iter()
-            .zip(names)
-            .map(|(b, name)| b.import(g, name))
+            .map(|(buffers, _)| std::array::from_fn(|i| buffers[i].import(g, names[i])))
             .collect();
         let textures: Vec<TextureId> = self
             .textures
@@ -731,7 +941,7 @@ impl UiFrame {
             .map(|&(t, _, desc)| g.import_texture("ui_texture", t, desc, SAMPLED, SAMPLED))
             .collect();
         let mut pass = g.add_pass("ui", PassKind::Render);
-        for &id in &ids {
+        for &id in ids.iter().flatten() {
             pass = pass.buffer(id, Access::StorageRead(VS_FS));
         }
         for id in textures {
@@ -740,46 +950,52 @@ impl UiFrame {
         let binder = binder.clone();
         pass.color_attachment(out, LoadOp::Load, StoreOp::Store)
             .record(move |ctx| {
-                let buffers: Vec<BindingResource> = ids
-                    .iter()
-                    .map(|&id| BindingResource::whole(ctx.buffer(id)))
-                    .collect();
-                let mut bound: Option<[u32; UI_BATCH_TEXTURES]> = None;
                 let mut pipeline = None;
-                for (i, b) in self.batches.iter().enumerate() {
-                    if b.count == 0 {
-                        continue;
-                    }
-                    // A material that did not compile draws with the default one.
-                    let material = b.material.filter(|m| self.materials.contains_key(m));
-                    if pipeline != Some((b.blend, material)) {
-                        let set = material.map_or(&self.pipelines, |m| &self.materials[&m]);
-                        ctx.push(Command::SetRenderPipeline(set[b.blend as usize]));
-                        pipeline = Some((b.blend, material));
-                        // A new pipeline starts without bind groups on some backends.
-                        bound = None;
-                    }
-                    if bound != Some(b.textures) {
-                        let mut res = buffers.clone();
-                        for id in b.textures {
-                            let t = self
-                                .textures
-                                .get(&id)
-                                .unwrap_or(&self.textures[&UI_NO_TEXTURE]);
-                            res.push(BindingResource::TextureView(t.1));
+                for (ids, (_, batches)) in ids.iter().zip(&self.roots) {
+                    let buffers: Vec<BindingResource> = ids
+                        .iter()
+                        .map(|&id| BindingResource::whole(ctx.buffer(id)))
+                        .collect();
+                    let mut bound: Option<[u32; UI_BATCH_TEXTURES]> = None;
+                    for (i, b) in batches.iter().enumerate() {
+                        if b.count == 0 {
+                            continue;
                         }
-                        binder.bind(ctx, self.layout, &res)?;
-                        bound = Some(b.textures);
+                        let blend = UiBlend::ALL
+                            .get(b.blend as usize)
+                            .copied()
+                            .unwrap_or_default();
+                        // A material that did not compile draws with the default one.
+                        let material = Some(b.material).filter(|m| self.materials.contains_key(m));
+                        if pipeline != Some((blend, material)) {
+                            let set = material.map_or(&self.pipelines, |m| &self.materials[&m]);
+                            ctx.push(Command::SetRenderPipeline(set[blend as usize]));
+                            pipeline = Some((blend, material));
+                            // A new pipeline starts without bind groups on some backends.
+                            bound = None;
+                        }
+                        if bound != Some(b.textures) {
+                            let mut res = buffers.clone();
+                            for id in b.textures {
+                                let t = self
+                                    .textures
+                                    .get(&id)
+                                    .unwrap_or(&self.textures[&UI_NO_TEXTURE]);
+                                res.push(BindingResource::TextureView(t.1));
+                            }
+                            binder.bind(ctx, self.layout, &res)?;
+                            bound = Some(b.textures);
+                        }
+                        if blend == UiBlend::Lcd {
+                            ctx.push(Command::SetBlendConstant(b.constant));
+                        }
+                        ctx.push(Command::Draw {
+                            vertex_count: 6 * b.count,
+                            instance_count: 1,
+                            first_vertex: 6 * b.first,
+                            first_instance: i as u32,
+                        });
                     }
-                    if b.blend == UiBlend::Lcd {
-                        ctx.push(Command::SetBlendConstant(b.constant));
-                    }
-                    ctx.push(Command::Draw {
-                        vertex_count: 6 * b.count,
-                        instance_count: 1,
-                        first_vertex: 6 * b.first,
-                        first_instance: i as u32,
-                    });
                 }
                 Ok(())
             });

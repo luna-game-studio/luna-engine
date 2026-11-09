@@ -169,15 +169,15 @@ fn an_icon_is_rasterised_from_its_svg_when_drawn() {
     l.texture(icon, [0.0, 0.0], [1.0; 4]);
     draw::set_draw(w, node, &l);
     app.update();
-    let ui = app.world.resource::<luna_renderer::RenderUi>().unwrap();
-    let covered: usize = (ui.textures.values())
-        .map(|t| {
-            t.rgba
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .filter(|p| p[3] > 0)
-                .count()
+    let pixels = app.world.blob_id(luna_renderer::PIXELS_BLOB).unwrap();
+    let mut textures = vec![];
+    app.world
+        .query::<(luna_ecs::Entity, &luna_renderer::UiDrawTexture)>()
+        .for_each(&mut app.world, |(e, _)| textures.push(e));
+    let covered: usize = (textures.iter())
+        .map(|&t| {
+            let rgba = app.world.blob(t, pixels).unwrap();
+            rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count()
         })
         .sum();
     // A 16 × 16 icon: a rounded 14 × 14 square and a check mark.

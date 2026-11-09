@@ -327,20 +327,27 @@ impl Actions {
     /// modifiers (exactly them when `exact`); releases match whatever is held. An axis event
     /// matches when it is past the deadzone in the binding's direction.
     pub fn matches(&self, name: &str, event: &InputEvent, exact: bool) -> bool {
-        let Some(action) = self.actions.get(name) else {
-            return false;
-        };
-        action.bindings.iter().any(|b| match (b, event) {
+        self.actions
+            .get(name)
+            .is_some_and(|a| a.matches(event, exact, self.apple))
+    }
+}
+
+impl Action {
+    /// Whether `event` is one of the action's inputs, as [`Actions::matches`] says; `apple`
+    /// makes `cmd` bindings need Meta instead of Ctrl.
+    pub fn matches(&self, event: &InputEvent, exact: bool, apple: bool) -> bool {
+        self.bindings.iter().any(|b| match (b, event) {
             (Binding::Key { key, mods }, InputEvent::Key(k)) => {
-                normalize_key(&k.key) == *key && mods_match(*mods, k, exact, self.apple)
+                normalize_key(&k.key) == *key && mods_match(*mods, k, exact, apple)
             }
             (Binding::Code { code, mods }, InputEvent::Key(k)) => {
-                k.code == Some(*code) && mods_match(*mods, k, exact, self.apple)
+                k.code == Some(*code) && mods_match(*mods, k, exact, apple)
             }
             (Binding::Mouse(m), InputEvent::MouseButton { button, .. }) => m == button,
             (Binding::Button(b), InputEvent::GamepadButton { button, .. }) => b == button,
             (Binding::Axis { axis, positive }, InputEvent::GamepadAxis { axis: a, value, .. }) => {
-                axis == a && axis_strength(*value, *positive, action.deadzone).is_some()
+                axis == a && axis_strength(*value, *positive, self.deadzone).is_some()
             }
             _ => false,
         })
