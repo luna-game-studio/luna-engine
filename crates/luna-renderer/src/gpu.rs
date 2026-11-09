@@ -2379,6 +2379,7 @@ impl Gpu {
 
     /// The passes of one view: culling, raster, material resolve, lighting and tonemapping into
     /// the view's target, with the `extras` (the main view's) and `slots` passes in between.
+    #[allow(clippy::too_many_arguments)]
     fn view_passes(
         &self,
         g: &mut RenderGraph<'static>,
