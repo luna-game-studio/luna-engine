@@ -1,6 +1,7 @@
 //! Native hot modules: the module's `luna_module_*` entry points and the host table. Only
 //! [`Library::open`] touches the file system: it opens a shadow copy of a `cdylib` with
-//! libloading; everything else calls the entry points.
+//! libloading; [`Library::linked`] takes the entry points of a module linked into the binary;
+//! everything else calls the entry points.
 
 use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
@@ -10,7 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(not(target_arch = "wasm32"))]
 use luna_abi::{AbiFn, export};
-use luna_abi::{ApiCallFn, InvokeFn, LoadFn, LunaHostV2, RunChunkFn, UnloadFn, status};
+use luna_abi::{
+    ApiCallFn, InvokeFn, LoadFn, LunaHostV2, ModuleEntries, RunChunkFn, UnloadFn, status,
+};
 use luna_ecs::{Entity, QueryState, RawChunk, World};
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
@@ -18,13 +21,10 @@ use rayon::prelude::*;
 use super::{Layouts, Op, Scope, Terms, handle, resolve};
 use crate::Api;
 
-// The web build opens no libraries.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct Library {
+    /// The opened shadow copy, removed on drop; `None` for a linked module.
     #[cfg(not(target_arch = "wasm32"))]
-    lib: Option<libloading::Library>,
-    #[cfg(not(target_arch = "wasm32"))]
-    shadow: PathBuf,
+    file: Option<(libloading::Library, PathBuf)>,
     load: LoadFn,
     unload: UnloadFn,
     run_chunk: RunChunkFn,
@@ -51,6 +51,18 @@ fn shadow_copy(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Library {
+    pub(crate) fn linked(e: &ModuleEntries) -> Library {
+        Library {
+            #[cfg(not(target_arch = "wasm32"))]
+            file: None,
+            load: e.load,
+            unload: e.unload,
+            run_chunk: e.run_chunk,
+            invoke: e.invoke,
+            api_call: e.api_call,
+        }
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn open(path: &Path) -> Result<Library, String> {
         Err(format!(
@@ -71,8 +83,7 @@ impl Library {
         // SAFETY: as in `open_shadow`.
         let api_call = unsafe { lib.get::<ApiCallFn>(export::API_CALL).ok().map(|f| *f) };
         Ok(Library {
-            lib: Some(lib),
-            shadow,
+            file: Some((lib, shadow)),
             load,
             unload,
             run_chunk,
@@ -165,8 +176,10 @@ impl Library {
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for Library {
     fn drop(&mut self) {
-        drop(self.lib.take());
-        let _ = std::fs::remove_file(&self.shadow);
+        if let Some((lib, shadow)) = self.file.take() {
+            drop(lib);
+            let _ = std::fs::remove_file(shadow);
+        }
     }
 }
 

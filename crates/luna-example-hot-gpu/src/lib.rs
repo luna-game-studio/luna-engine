@@ -152,4 +152,8 @@ impl HotModule for GpuCounter {
     }
 }
 
-luna_abi::luna_module!(GpuCounter);
+luna_abi::luna_module!(
+    GpuCounter,
+    manifest = "gpu_counter.toml",
+    docs = ["docs/gpu_counter.toml"]
+);

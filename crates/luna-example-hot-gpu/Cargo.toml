@@ -8,5 +8,9 @@ description = "An example hot module whose compute pass in the simulate slot cou
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Leaves the entry points unexported, for linking the module into a native binary with others.
+linked = []
+
 [dependencies]
 luna-abi = { path = "../luna-abi" }

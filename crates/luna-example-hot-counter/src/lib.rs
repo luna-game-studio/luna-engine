@@ -639,7 +639,11 @@ impl HotModule for CounterModule {
 }
 
 #[cfg(not(feature = "old_abi"))]
-luna_abi::luna_module!(CounterModule);
+luna_abi::luna_module!(
+    CounterModule,
+    manifest = "counter.toml",
+    docs = ["docs/counter.toml"]
+);
 
 #[cfg(feature = "old_abi")]
 #[unsafe(no_mangle)]

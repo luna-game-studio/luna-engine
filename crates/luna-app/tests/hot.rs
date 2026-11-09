@@ -2,7 +2,7 @@
 //! unloaded and reloaded against the same World.
 
 mod common;
-use common::{install, workspace};
+use common::{Form, add_counter, install, serial, workspace};
 
 use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
 use luna_ecs::{ComponentDesc, ComponentFlags, ComponentId, Entity, Stage};
@@ -185,6 +185,29 @@ fn a_wasm_file_is_rejected_because_hot_modules_are_native_shared_libraries() {
     assert!(err.contains("native shared libraries"), "{err}");
     assert!(err.contains("scripts"), "{err}");
     assert_eq!(app.module_state("counter"), None);
+}
+
+#[test]
+fn a_linked_module_registers_like_its_shared_library() {
+    let _serial = serial();
+    // `build` and `docs` say where the code and the docs come from; the rest is the same.
+    let listed = |form| {
+        let mut app = App::new();
+        assert_eq!(add_counter(&mut app, form).unwrap(), "counter");
+        let list = app.invoke("module.list", json!({})).unwrap();
+        let modules = list["modules"].as_array().unwrap();
+        let mut m = modules
+            .iter()
+            .find(|m| m["name"] == "counter")
+            .unwrap()
+            .clone();
+        m["docs"].take();
+        (m["build"].take(), m)
+    };
+    let (native, loaded) = listed(Form::Loaded("registers_like"));
+    let (linked, entry) = listed(Form::Linked);
+    assert_eq!((native, linked), (json!("native"), json!("linked")));
+    assert_eq!(entry, loaded);
 }
 
 #[test]

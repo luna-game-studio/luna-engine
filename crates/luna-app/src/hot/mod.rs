@@ -1,4 +1,5 @@
-//! Hot modules: native shared libraries that speak the `luna-abi` C ABI.
+//! Hot modules: native shared libraries that speak the `luna-abi` C ABI, and module crates of
+//! the same kind linked into the binary.
 //!
 //! Every host call carries a handle (`ctx` or `run`) that is the address of a [`Scope`]: what
 //! the call may touch (the module context during load, a command buffer during `run_chunk`,
@@ -6,7 +7,7 @@
 
 mod native;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -23,12 +24,19 @@ use crate::{
     ModuleError, ModuleManifest,
 };
 
-/// A hot module as the App's module list sees it. `load` opens a fresh shadow copy of the
-/// library and `unload` closes it.
+/// Where a hot module's code is.
+pub(crate) enum Source {
+    /// A shared library; every load opens a fresh shadow copy and unload closes it.
+    File(PathBuf),
+    /// Linked into the binary; a reload runs the same code's load again.
+    Linked(luna_abi::LinkedModule),
+}
+
+/// A hot module as the App's module list sees it.
 pub(crate) struct HotModule {
     /// From the sidecar, with `build` set by the host.
     manifest: ModuleManifest,
-    path: PathBuf,
+    source: Source,
     code: Option<Arc<Code>>,
     /// Components this module's registration created; its systems may write them even when
     /// they are output components. Kept across reloads.
@@ -36,10 +44,10 @@ pub(crate) struct HotModule {
 }
 
 impl HotModule {
-    pub(crate) fn new(manifest: ModuleManifest, path: PathBuf) -> Self {
+    pub(crate) fn new(manifest: ModuleManifest, source: Source) -> Self {
         HotModule {
             manifest,
-            path,
+            source,
             code: None,
             owned: Vec::new(),
         }
@@ -54,7 +62,7 @@ impl Module for HotModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let name = &self.manifest.name;
         let failed = |why: String| ModuleError::Failed(format!("hot module `{name}`: {why}"));
-        let code = Arc::new(Code::open(&self.manifest, &self.path).map_err(failed)?);
+        let code = Arc::new(Code::open(&self.manifest, &self.source).map_err(failed)?);
         let mut scope = Scope::Load {
             ctx,
             code: code.clone(),
@@ -106,6 +114,13 @@ impl Module for HotModule {
 
     fn faulted(&self) -> bool {
         self.code.as_ref().is_some_and(|c| c.faulted())
+    }
+
+    fn docs(&self) -> Vec<crate::DocFile> {
+        match &self.source {
+            Source::Linked(l) => l.docs.to_vec(),
+            Source::File(_) => Vec::new(),
+        }
     }
 }
 
@@ -163,11 +178,14 @@ pub(crate) struct Code {
 }
 
 impl Code {
-    fn open(manifest: &ModuleManifest, path: &Path) -> Result<Code, String> {
+    fn open(manifest: &ModuleManifest, source: &Source) -> Result<Code, String> {
         Ok(Code {
             name: manifest.name.clone(),
             faulted: AtomicBool::new(false),
-            lib: native::Library::open(path)?,
+            lib: match source {
+                Source::File(path) => native::Library::open(path)?,
+                Source::Linked(l) => native::Library::linked(&l.entries),
+            },
             loaded: OnceLock::new(),
         })
     }

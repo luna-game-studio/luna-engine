@@ -325,4 +325,8 @@ impl HotModule for CombatModule {
     }
 }
 
-luna_abi::luna_module!(CombatModule);
+luna_abi::luna_module!(
+    CombatModule,
+    manifest = "combat.toml",
+    docs = ["docs/combat.toml"]
+);

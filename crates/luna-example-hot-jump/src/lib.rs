@@ -93,4 +93,8 @@ impl HotModule for JumpModule {
     }
 }
 
-luna_abi::luna_module!(JumpModule);
+luna_abi::luna_module!(
+    JumpModule,
+    manifest = "jump.toml",
+    docs = ["docs/jump.toml"]
+);

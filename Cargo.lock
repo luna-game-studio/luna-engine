@@ -2301,6 +2301,7 @@ dependencies = [
  "libloading 0.9.0",
  "luna-abi",
  "luna-ecs",
+ "luna-example-hot-counter",
  "parking_lot",
  "rayon",
  "semver",
