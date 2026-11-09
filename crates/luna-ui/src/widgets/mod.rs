@@ -8,5 +8,7 @@ pub(crate) mod label;
 pub mod panner;
 pub mod range;
 pub mod split;
+pub mod tab_container;
+pub mod tabs;
 mod texture_button;
 pub mod visuals;

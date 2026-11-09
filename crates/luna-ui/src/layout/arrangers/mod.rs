@@ -80,6 +80,8 @@ pub enum Arranger {
     Flow(Flow),
     Split(Split),
     Foldable(crate::widgets::foldable::Foldable),
+    TabBar(crate::widgets::tabs::Bar),
+    TabContainer(crate::widgets::tab_container::Tc),
 }
 
 impl Arranger {
@@ -113,6 +115,13 @@ impl Arranger {
             let f = crate::widgets::foldable::Foldable::of(world, e, f);
             return Some(Arranger::Foldable(f));
         }
+        if world.get::<crate::widgets::tabs::UiTabBar>(e).is_some() {
+            return Some(Arranger::TabBar(crate::widgets::tabs::Bar::of(world, e)));
+        }
+        if let Some(t) = world.get::<crate::widgets::tab_container::UiTabContainer>(e) {
+            let t = crate::widgets::tab_container::Tc::of(world, e, t);
+            return Some(Arranger::TabContainer(t));
+        }
         world.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
 
@@ -127,6 +136,8 @@ impl Arranger {
             Arranger::Flow(_) => "flow",
             Arranger::Split(_) => "split",
             Arranger::Foldable(_) => "foldable",
+            Arranger::TabBar(_) => "tab_bar",
+            Arranger::TabContainer(_) => "tab_container",
         }
     }
 
@@ -177,6 +188,14 @@ impl Arranger {
                 "foldable: every child gets the node's rect less the title bar and the panel \
                  style box's content margins, unrounded; the child is then fitted into that slot"
             }
+            Arranger::TabBar(_) => {
+                "tab_bar: tab widths are whole pixels from the tab styles, icons, buttons and \
+                 title widths; each tab's label gets its title rect"
+            }
+            Arranger::TabContainer(_) => {
+                "tab_container: every page gets the node's rect less the header and the panel \
+                 style box's content margins, unrounded; the child is then fitted into that slot"
+            }
         }
     }
 
@@ -192,6 +211,8 @@ impl Arranger {
             Arranger::Flow(f) => f.measure(size, kids),
             Arranger::Split(s) => s.measure(kids),
             Arranger::Foldable(f) => f.measure(kids),
+            Arranger::TabBar(b) => crate::widgets::tabs::measure(b, size),
+            Arranger::TabContainer(t) => t.measure(kids),
         }
     }
 
@@ -207,6 +228,8 @@ impl Arranger {
             Arranger::Flow(f) => f.slots(size, me, kids),
             Arranger::Split(s) => s.slots(size, me, kids),
             Arranger::Foldable(f) => f.slots(size, me, kids),
+            Arranger::TabBar(_) => vec![UiRect::default(); kids.len()],
+            Arranger::TabContainer(t) => t.slots(size, kids),
         }
     }
 
@@ -229,6 +252,7 @@ impl Arranger {
             Arranger::Margin(m) => m.total(),
             Arranger::Panel(p) => p.min,
             Arranger::Foldable(f) => f.inner_less(),
+            Arranger::TabContainer(t) => t.inner_less(),
             // A grid passes its maximum in whole pixels.
             Arranger::Grid(_) => return me.max.map(|v| (v as i32) as f32),
             _ => [0.0; 2],

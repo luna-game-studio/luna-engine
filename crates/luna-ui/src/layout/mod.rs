@@ -310,6 +310,10 @@ impl Cache {
             track::<arrangers::UiFlow>(world, Source::Arranger),
             track::<arrangers::UiSplit>(world, Source::Arranger),
             track::<widgets::foldable::UiFoldable>(world, Source::Arranger),
+            track::<widgets::tabs::UiTabBar>(world, Source::Arranger),
+            track::<widgets::tabs::UiTabBarState>(world, Source::Arranger),
+            track::<widgets::tab_container::UiTabContainer>(world, Source::Arranger),
+            track::<widgets::tabs::UiTab>(world, Source::Canvas),
             track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
@@ -372,10 +376,15 @@ impl Cache {
         kinds::complete_requested(world, &mut self.kinds);
         widgets::range::sync(world);
         widgets::foldable::sync(world);
+        widgets::tabs::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
         widgets::split::sync(world);
         self.run(world);
+        if widgets::tabs::settle(world) {
+            self.run(world);
+        }
+        widgets::tabs::paint(world);
         widgets::split::paint(world);
         widgets::joystick::sync(world);
     }
@@ -891,6 +900,12 @@ fn arrange(
             }
             if let Arranger::Foldable(fo) = &a {
                 out.extend(widgets::foldable::place_parts(world, e, fo, rect.size, rtl));
+            }
+            if let Arranger::TabBar(b) = &a {
+                out.extend(widgets::tabs::place_parts(b, rect.size, rtl));
+            }
+            if let Arranger::TabContainer(t) = &a {
+                out.extend(t.place_parts(rect.size, rtl));
             }
             Some(out)
         }
