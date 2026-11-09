@@ -1,12 +1,14 @@
 //! Hair simulated on the GPU, modeled on Jolt Physics' hair: guide strands are Cosserat rods
-//! solved with XPBD in WGSL compute shaders on luna-rhi (Vulkan and WebGPU), with long range
-//! attachments, a velocity/density grid for hair-vs-hair interaction, skinned roots, a pull towards
-//! the modeled (global) pose and collision with the convex hulls of a `PhysicsWorld`. Rendered
-//! strands follow the guide strands.
+//! solved with XPBD in WGSL compute shaders (Vulkan and WebGPU), with long range attachments, a
+//! velocity/density grid for hair-vs-hair interaction, skinned roots, a pull towards the modeled
+//! (global) pose and collision with the bodies of a `PhysicsWorld` (convex shapes as polyhedra,
+//! the triangles of meshes and height fields). Rendered strands follow the guide strands.
 //!
-//! Usage: fill a [`HairSettings`], call `init_render_and_simulation_strands`, `init` and
-//! `init_compute`, share it in an `Arc`; create [`HairShaders`] once per device; per groom create a
-//! [`Hair`], `init` it and call `update` every frame.
+//! Usage: fill a [`HairSettings`], call `init_render_and_simulation_strands` and `init`, share it
+//! in an `Arc` and create a [`Hair`] per groom. Then either run it on a `luna-rhi` device
+//! (`init_compute` on the settings, [`HairShaders`] once per device, `init` and `update` every
+//! frame) or take each update as data with [`Hair::step`]: buffer contents and dispatches of the
+//! kernels' WGSL ([`Kernel::source`]) for the caller to run, such as render passes.
 
 mod draw;
 mod gpu;
@@ -19,7 +21,7 @@ mod state;
 mod validate;
 
 pub use draw::{HairDrawSettings, RenderStrandColor};
-pub use gpu::SettingsBuffers;
+pub use gpu::{HairBuffer, HairDispatch, HairStep, SettingsBuffers, buffer_size};
 pub use hair::{Hair, HairStateRead};
 
 pub use object_stream::register_object_stream_types;

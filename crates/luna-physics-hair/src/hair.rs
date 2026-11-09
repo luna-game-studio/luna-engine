@@ -1,4 +1,5 @@
-//! A hair instance: its GPU state and the per update pipeline of compute dispatches.
+//! A hair instance: its state, the buffers and compute dispatches of each update, and running
+//! them on a device.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,29 +12,52 @@ use luna_physics::layers::{DefaultBroadPhaseLayerFilter, DefaultObjectLayerFilte
 use luna_physics::math::{RVec3, Vec3A, to_vec3a};
 use luna_physics::shape::scale_helpers::is_inside_out;
 use luna_physics::shape::{
-    ConvexHullShape, OffsetCenterOfMassShape, RotatedTranslatedShape, ScaledShape, Shape, ShapeRef,
-    ShapeSubType,
+    ConvexHullShape, ConvexHullShapeSettings, OffsetCenterOfMassShape, PlaneShape,
+    RotatedTranslatedShape, ScaledShape, Shape, ShapeRef, ShapeSettings,
 };
 use luna_physics::world::PhysicsWorld;
 use luna_rhi::{
-    BindGroupDesc, BindGroupEntry, BindGroupHandle, BindingResource, BufferBarrier, BufferDesc,
-    BufferHandle, BufferUsage, Command, CommandList, ComputePassDesc, Device, PendingRead,
-    ResourceState, RhiError, ShaderStages,
+    BindGroupDesc, BindGroupEntry, BindGroupHandle, BindingResource, BufferBarrier, BufferHandle,
+    BufferUsage, Command, CommandList, ComputePassDesc, Device, PendingRead, ResourceState,
+    RhiError, ShaderStages,
 };
 
 use crate::gpu::*;
 use crate::math::quat_from_columns;
-use crate::settings::{DEFAULT_ITERATIONS_PER_SECOND, GradientSampler, GridSampler, HairSettings};
+use crate::settings::{
+    DEFAULT_ITERATIONS_PER_SECOND, GradientSampler, GridSampler, HairSettings,
+    NUM_SVERTEX_INFLUENCES,
+};
 use crate::shaders::*;
 
-/// A convex hull colliding with the hair, in hair space. Compound shapes are expanded to these.
+use HairBuffer as B;
+
+/// Points and faces (point index loops) of a convex polyhedron the hair collides with, in its
+/// own space.
+struct Polyhedron {
+    points: Vec<Vec3A>,
+    faces: Vec<Vec<u32>>,
+}
+
+impl Polyhedron {
+    fn of_hull(hull: &ConvexHullShape) -> Self {
+        Polyhedron {
+            points: (0..hull.num_points()).map(|p| hull.point(p)).collect(),
+            faces: (0..hull.num_faces())
+                .map(|f| hull.face_vertices(f).map(|v| v as u32).collect())
+                .collect(),
+        }
+    }
+}
+
+/// A polyhedron colliding with the hair, in hair space. Bodies are expanded to these.
 struct LeafShape {
     rotation: Quat,
     position: Vec3A,
     scale: Vec3A,
     linear_velocity: Vec3A,
     angular_velocity: Vec3A,
-    shape: ShapeRef,
+    polyhedron: Arc<Polyhedron>,
 }
 
 /// Values of one update.
@@ -55,28 +79,6 @@ struct UpdateContext {
     time_ratio: f32,
     sub_step_gravity: Vec3,
     shapes: Vec<LeafShape>,
-}
-
-/// GPU buffers of one hair.
-struct Buffers {
-    context: BufferHandle,
-    iteration: BufferHandle,
-    iteration_capacity: u32,
-    scalp_joint_matrices: Option<BufferHandle>,
-    target_positions: Option<BufferHandle>,
-    target_global_pose_transforms: Option<BufferHandle>,
-    global_pose_transforms: BufferHandle,
-    collision_planes: BufferHandle,
-    collision_shapes: Growing,
-    shape_planes: Growing,
-    shape_vertices: Growing,
-    shape_indices: Growing,
-    materials: BufferHandle,
-    previous_positions: BufferHandle,
-    positions: BufferHandle,
-    velocities: BufferHandle,
-    velocity_and_density: BufferHandle,
-    render_positions: BufferHandle,
 }
 
 /// What `read_back_gpu_state` copied from the GPU, in the settings' vertex order.
@@ -131,18 +133,21 @@ impl HairStateRead {
                 }
             }
         }
-        let mut out = std::mem::take(&mut self.header);
-        for (_, part) in self.parts.drain(..) {
-            let part = part.unwrap();
-            out.extend_from_slice(&(part.len() as u32).to_le_bytes());
-            out.extend_from_slice(&part);
-        }
-        Some(Ok(out))
+        let header = std::mem::take(&mut self.header);
+        let parts: Vec<Vec<u8>> = self.parts.drain(..).map(|(_, p)| p.unwrap()).collect();
+        Some(Ok(Hair::state_bytes(
+            header,
+            parts.iter().map(Vec::as_slice),
+        )))
     }
 }
 
 /// A simulated hair groom. Its settings are shared; positions are in hair space (the space of the
 /// settings' vertices), placed in the world by `position` and `rotation`.
+///
+/// The simulation runs on the GPU in two ways: `update` records and submits each update on a
+/// `luna-rhi` device, or `step` describes an update as buffer contents and dispatches for the
+/// caller to run elsewhere (as render passes, say).
 pub struct Hair {
     settings: Arc<HairSettings>,
     prev_position: RVec3,
@@ -152,11 +157,17 @@ pub struct Hair {
     teleported: bool,
     layer: ObjectLayer,
     scalp_to_head: Mat4,
-    scalp_vertices: Option<BufferHandle>,
-    scalp_triangles: Option<BufferHandle>,
-    external_render_positions: Option<BufferHandle>,
-    buffers: Option<Buffers>,
+    /// Skinned roots are moved towards targets over the iterations (once needed, always).
+    targets: bool,
+    /// Buffers of the application: skinned scalp vertices, scalp triangles, render positions.
+    external: HashMap<HairBuffer, BufferHandle>,
+    /// The hair's own buffers on its device, with their sizes, once `init` ran.
+    buffers: Option<HashMap<HairBuffer, (BufferHandle, u64)>>,
     bind_groups: HashMap<(Kernel, Vec<BufferHandle>), BindGroupHandle>,
+    /// Convex shapes as polyhedra, by the shape's address (the entry keeps the shape alive);
+    /// `None` for shapes that have no hull.
+    // shortcut: entries are never dropped; evict when many shapes come and go.
+    polyhedra: HashMap<usize, (ShapeRef, Option<Arc<Polyhedron>>)>,
     read_back: ReadBack,
 }
 
@@ -178,11 +189,11 @@ impl Hair {
             teleported: true,
             layer,
             scalp_to_head: Mat4::IDENTITY,
-            scalp_vertices: None,
-            scalp_triangles: None,
-            external_render_positions: None,
+            targets: false,
+            external: HashMap::new(),
             buffers: None,
             bind_groups: HashMap::new(),
+            polyhedra: HashMap::new(),
             read_back: ReadBack::default(),
         }
     }
@@ -220,12 +231,12 @@ impl Hair {
     /// Skinned scalp vertices provided by the application (packed `f32` xyz, hair space before
     /// `set_scalp_to_head`), so the hair skips skinning the scalp.
     pub fn set_scalp_vertices_buffer(&mut self, buffer: BufferHandle) {
-        self.scalp_vertices = Some(buffer);
+        self.external.insert(B::ScalpVertices, buffer);
     }
 
     /// Scalp triangle indices provided by the application (3 `u32` per triangle).
     pub fn set_scalp_triangles_buffer(&mut self, buffer: BufferHandle) {
-        self.scalp_triangles = Some(buffer);
+        self.external.insert(B::ScalpTriangles, buffer);
     }
 
     /// With externally provided scalp vertices: the transform from scalp space to hair space.
@@ -237,88 +248,188 @@ impl Hair {
     /// buffer of the hair's own. Call before `init`.
     pub fn set_render_positions_buffer(&mut self, buffer: BufferHandle) {
         assert!(self.buffers.is_none(), "must be called before init");
-        self.external_render_positions = Some(buffer);
+        self.external.insert(B::RenderPositions, buffer);
+    }
+
+    /// The hair skins its scalp itself: its own skinned scalp vertices and joint matrices.
+    fn own_scalp(&self) -> bool {
+        let s = &*self.settings;
+        !s.scalp_inverse_bind_pose.is_empty() && !s.scalp_vertices.is_empty()
+    }
+
+    fn has_scalp_vertices(&self) -> bool {
+        self.own_scalp() || self.external.contains_key(&B::ScalpVertices)
+    }
+
+    fn has_scalp_triangles(&self) -> bool {
+        if self.own_scalp() {
+            has_scalp(&self.settings)
+        } else {
+            self.external.contains_key(&B::ScalpTriangles)
+        }
+    }
+
+    /// The size in bytes of buffer `b` (at least 16 bytes, whole words). The collision buffers
+    /// start this small and take the size of what an update writes into them.
+    pub fn buffer_size(&self, b: HairBuffer) -> u64 {
+        let s = &*self.settings;
+        let num_vertices = s.num_vertices_padded() as usize;
+        let num_strands = s.sim_strands.len();
+        let pos = size_of::<GpuPosition>();
+        let len = match b {
+            B::StaticData => 4 * (static_offsets(s)[2][0] as usize + s.neutral_density.len()),
+            B::SVertexInfluences => {
+                s.render_vertices.len() * NUM_SVERTEX_INFLUENCES * size_of::<GpuSVertexInfluence>()
+            }
+            B::SkinPoints => size_of_val(&s.skin_points[..]),
+            B::ScalpTriangles => size_of_val(&s.scalp_triangles[..]),
+            B::BindScalpVertices | B::ScalpVertices => s.scalp_vertices.len() * 12,
+            B::ScalpSkinWeights => size_of_val(&s.scalp_skin_weights[..]),
+            B::Context => size_of::<GpuContext>(),
+            B::Iteration(_) => size_of::<GpuIterationContext>(),
+            B::Materials => s.materials.len() * size_of::<GpuMaterial>(),
+            B::ScalpJointMatrices => s.scalp_inverse_bind_pose.len() * 64,
+            B::CollisionShapes => size_of::<GpuCollisionShape>(),
+            B::ShapePlanes => 16,
+            B::ShapeVertices => 12,
+            B::ShapeIndices => 4,
+            B::TargetPositions | B::TargetGlobalPoseTransforms | B::GlobalPoseTransforms => {
+                num_strands * pos
+            }
+            B::CollisionPlanes => num_vertices * size_of::<GpuCollisionPlane>(),
+            B::PreviousPositions | B::Positions => num_vertices * pos,
+            B::Velocities => num_vertices * size_of::<GpuVelocity>(),
+            B::VelocityAndDensity => s.neutral_density.len() * 16,
+            B::RenderPositions => s.render_vertices.len() * 12,
+        };
+        buffer_size(len as u64)
+    }
+
+    /// What the buffers that do not start zeroed hold before the first update: the settings'
+    /// read-only data and, without a skinned scalp, identity global pose transforms.
+    pub fn initial_data(&self) -> Vec<(HairBuffer, Vec<u8>)> {
+        let mut out = settings_data(&self.settings);
+        if let Some(identity) = self.identity_global_pose() {
+            out.push((B::GlobalPoseTransforms, identity));
+        }
+        out
+    }
+
+    /// Identity transforms for the roots when nothing skins them.
+    fn identity_global_pose(&self) -> Option<Vec<u8>> {
+        if self.has_scalp_vertices() {
+            return None;
+        }
+        let identity = GpuPosition {
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            ..GpuPosition::default()
+        };
+        let data = vec![identity; self.settings.sim_strands.len()];
+        Some(bytemuck::cast_slice(&data).to_vec())
     }
 
     /// Creates the GPU buffers. The settings need `init_compute` first.
     pub fn init(&mut self, device: &mut Device) -> Result<(), RhiError> {
-        let s = &*self.settings;
-        let sb = s
-            .compute
-            .expect("HairSettings::init_compute must run before Hair::init");
-        assert!(!s.sim_strands.is_empty(), "hair needs at least one strand");
-        let num_vertices = s.num_vertices_padded() as u64;
-        let num_strands = s.sim_strands.len() as u64;
-        let pos_size = size_of::<GpuPosition>() as u64;
-
-        let mut scalp_joint_matrices = None;
-        if !s.scalp_inverse_bind_pose.is_empty() && !s.scalp_vertices.is_empty() {
-            scalp_joint_matrices = Some(create_buffer(
-                device,
-                &[],
-                s.scalp_inverse_bind_pose.len() as u64 * 64,
-            )?);
-            self.scalp_vertices = Some(create_buffer(
-                device,
-                &[],
-                s.scalp_vertices.len() as u64 * 12,
-            )?);
-            self.scalp_triangles = sb.scalp_triangles;
+        assert!(
+            self.settings.compute.is_some(),
+            "HairSettings::init_compute must run before Hair::init"
+        );
+        assert!(
+            !self.settings.sim_strands.is_empty(),
+            "hair needs at least one strand"
+        );
+        self.buffers = Some(HashMap::new());
+        let mut eager = vec![
+            B::Context,
+            B::GlobalPoseTransforms,
+            B::CollisionPlanes,
+            B::CollisionShapes,
+            B::ShapePlanes,
+            B::ShapeVertices,
+            B::ShapeIndices,
+            B::Materials,
+            B::PreviousPositions,
+            B::Positions,
+            B::Velocities,
+            B::VelocityAndDensity,
+            B::RenderPositions,
+        ];
+        if self.own_scalp() {
+            eager.extend([B::ScalpJointMatrices, B::ScalpVertices]);
         }
+        for b in eager {
+            self.device_buffer(b, 0, device)?;
+        }
+        Ok(())
+    }
 
-        let global_pose_transforms = if self.scalp_vertices.is_some() {
-            create_buffer(device, &[], num_strands * pos_size)?
+    /// The device buffer of `b`; one of the hair's own is created on first use, holding at least
+    /// `min_len` bytes (zeroed, or its initial data).
+    fn device_buffer(
+        &mut self,
+        b: HairBuffer,
+        min_len: u64,
+        device: &mut Device,
+    ) -> Result<BufferHandle, RhiError> {
+        let own_scalp = self.own_scalp();
+        let external = match b {
+            B::ScalpVertices | B::ScalpTriangles if !own_scalp => self.external.get(&b),
+            B::RenderPositions => self.external.get(&b),
+            _ => None,
+        };
+        if let Some(&e) = external {
+            return Ok(e);
+        }
+        if b.is_settings() {
+            let sb = self
+                .settings
+                .compute
+                .expect("settings lost their GPU buffers");
+            return Ok(sb.get(b).expect("the settings have no such buffer"));
+        }
+        let buffers = self.buffers.as_ref().expect("Hair::init must run first");
+        if let Some(&(handle, _)) = buffers.get(&b) {
+            return Ok(handle);
+        }
+        let usage = if b.is_uniform() {
+            BufferUsage::UNIFORM | BufferUsage::COPY_DST
         } else {
-            // Nothing skins the roots: identity transforms
-            let identity = GpuPosition {
-                rotation: [0.0, 0.0, 0.0, 1.0],
-                ..GpuPosition::default()
-            };
-            let data = vec![identity; num_strands as usize];
-            create_buffer(device, bytemuck::cast_slice(&data), 0)?
+            STORAGE
         };
-
-        let render_positions = match self.external_render_positions {
-            Some(b) => b,
-            None => create_buffer(device, &[], s.render_vertices.len() as u64 * 12)?,
+        let size = self.buffer_size(b).max(buffer_size(min_len));
+        let initial = match b {
+            B::GlobalPoseTransforms => self.identity_global_pose(),
+            _ => None,
         };
+        let handle = create_buffer(device, initial.as_deref().unwrap_or(&[]), size, usage)?;
+        self.buffers.as_mut().unwrap().insert(b, (handle, size));
+        Ok(handle)
+    }
 
-        self.buffers = Some(Buffers {
-            context: device.create_buffer(&BufferDesc {
-                size: size_of::<GpuContext>() as u64,
-                usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
-            })?,
-            iteration: create_iteration_buffer(device, 1)?,
-            iteration_capacity: 1,
-            scalp_joint_matrices,
-            target_positions: None,
-            target_global_pose_transforms: None,
-            global_pose_transforms,
-            collision_planes: create_buffer(
-                device,
-                &[],
-                num_vertices * size_of::<GpuCollisionPlane>() as u64,
-            )?,
-            collision_shapes: Growing::new(device, size_of::<GpuCollisionShape>() as u64)?,
-            shape_planes: Growing::new(device, 16)?,
-            shape_vertices: Growing::new(device, 12)?,
-            shape_indices: Growing::new(device, 4)?,
-            materials: create_buffer(
-                device,
-                &[],
-                s.materials.len() as u64 * size_of::<GpuMaterial>() as u64,
-            )?,
-            previous_positions: create_buffer(device, &[], num_vertices * pos_size)?,
-            positions: create_buffer(device, &[], num_vertices * pos_size)?,
-            velocities: create_buffer(device, &[], num_vertices * size_of::<GpuVelocity>() as u64)?,
-            velocity_and_density: create_buffer(device, &[], s.neutral_density.len() as u64 * 16)?,
-            render_positions,
-        });
+    /// Writes `data` into the device buffer of `b`; a buffer of the hair's own that is too small
+    /// is replaced by a bigger one.
+    fn upload(&mut self, b: HairBuffer, data: &[u8], device: &mut Device) -> Result<(), RhiError> {
+        let len = data.len() as u64;
+        let held = self.buffers.as_ref().and_then(|m| m.get(&b)).copied();
+        if let Some((handle, size)) = held
+            && size < len
+        {
+            device.destroy(handle)?;
+            self.buffers.as_mut().unwrap().remove(&b);
+            // Bind groups may hold the destroyed buffer
+            for (_, group) in self.bind_groups.drain() {
+                device.destroy(group)?;
+            }
+        }
+        let handle = self.device_buffer(b, len, device)?;
+        if !data.is_empty() {
+            device.write_buffer(handle, 0, data)?;
+        }
         Ok(())
     }
 
     fn initialize_context(&mut self, delta_time: f32, world: &PhysicsWorld) -> UpdateContext {
-        let s = &*self.settings;
+        let s = self.settings.clone();
         let clamped = delta_time.min(s.max_delta_time);
         let num_iterations = (clamped * s.num_iterations_per_second as f32).round() as u32;
         let dt = if num_iterations > 0 {
@@ -366,10 +477,10 @@ impl Hair {
         ctx
     }
 
-    /// Convex hulls of rigid, non sensor bodies overlapping the simulation bounds, in hair space.
-    fn collect_shapes(&self, world: &PhysicsWorld) -> Vec<LeafShape> {
-        let s = &*self.settings;
-        let world_bounds = s.simulation_bounds.transformed(&self.world_transform());
+    /// The shapes of rigid, non sensor bodies overlapping the simulation bounds, in hair space.
+    fn collect_shapes(&mut self, world: &PhysicsWorld) -> Vec<LeafShape> {
+        let bounds = self.settings.simulation_bounds;
+        let world_bounds = bounds.transformed(&self.world_transform());
         let mut bodies = AllHitCollector::<BodyId>::default();
         world.broad_phase_query().collide_aabox(
             &world_bounds,
@@ -392,15 +503,16 @@ impl Hair {
             let rotation = inv_rotation * body.rotation();
             let position = inv_rotation * to_vec3a(body.center_of_mass_position() - self.position);
             let mut leaves = Vec::new();
-            collect_leaf_hulls(
+            collect_leaves(
+                &mut self.polyhedra,
                 body.shape(),
-                &s.simulation_bounds,
+                &bounds,
                 position,
                 rotation,
                 Vec3A::ONE,
                 &mut leaves,
             );
-            for (shape, position, rotation, scale) in leaves {
+            for (polyhedron, position, rotation, scale) in leaves {
                 // Velocity of the shape at its center of mass
                 let world_point =
                     self.position + luna_physics::math::to_rvec3(self.rotation * position);
@@ -410,17 +522,270 @@ impl Hair {
                     scale,
                     linear_velocity: inv_rotation * body.point_velocity(world_point),
                     angular_velocity: inv_rotation * body.angular_velocity(),
-                    shape,
+                    polyhedron,
                 });
             }
         }
         shapes
     }
 
-    /// Steps the simulation by `delta_time` (clamped to the settings' `max_delta_time`) and
-    /// submits the work. `joint_to_hair` takes the model space `joint_matrices` (one per inverse
-    /// bind pose of the settings) to hair space; without joint matrices the scalp keeps its last
-    /// skinned pose. Bodies of `world` that the hair's layer collides with are collision shapes.
+    /// Describes one update by `delta_time` (clamped to the settings' `max_delta_time`) without
+    /// touching a device: the buffer contents to write, then the dispatches to run. Advances the
+    /// hair's transforms as `update` does. `joint_to_hair` takes the model space `joint_matrices`
+    /// (one per inverse bind pose of the settings) to hair space; without joint matrices the
+    /// scalp keeps its last skinned pose. Bodies of `world` that the hair's layer collides with
+    /// are collision shapes.
+    pub fn step(
+        &mut self,
+        delta_time: f32,
+        joint_to_hair: &Mat4,
+        joint_matrices: Option<&[Mat4]>,
+        world: &PhysicsWorld,
+    ) -> HairStep {
+        let ctx = self.initialize_context(delta_time, world);
+        let settings = self.settings.clone();
+        let s = &*settings;
+        let mut step = HairStep::default();
+
+        if let Some(joints) = joint_matrices
+            && self.own_scalp()
+        {
+            let m = s.prepare_for_scalp_skinning(joint_to_hair, joints);
+            step.uploads
+                .push((B::ScalpJointMatrices, bytemuck::cast_slice(&m).to_vec()));
+        }
+        if ctx.needs_collision {
+            step.uploads.extend(collision_shape_data(&ctx.shapes));
+        }
+        step.uploads.push((B::Materials, self.material_data(&ctx)));
+        step.uploads.push((B::Context, self.context_data(&ctx)));
+        for i in 0..ctx.num_iterations {
+            let it = GpuIterationContext {
+                accumulated_delta_time: ctx.delta_time * (i + 1) as f32,
+                iteration_fraction: 1.0 / (ctx.num_iterations - i) as f32,
+                pad: [0.0; 2],
+            };
+            step.uploads
+                .push((B::Iteration(i), bytemuck::bytes_of(&it).to_vec()));
+        }
+
+        let num_strands = s.sim_strands.len() as u32;
+        let num_vertices = s.num_vertices_padded();
+        let per_vertex = num_vertices.div_ceil(PER_VERTEX_BATCH);
+        let per_vertex_skip_root = (num_vertices - num_strands).div_ceil(PER_VERTEX_BATCH);
+        let per_grid_cell = (s.neutral_density.len() as u32).div_ceil(PER_GRID_CELL_BATCH);
+        let per_strand = num_strands.div_ceil(PER_STRAND_BATCH);
+        let per_render_vertex = (s.render_vertices.len() as u32).div_ceil(PER_RENDER_VERTEX_BATCH);
+        let mut run = |kernel: Kernel, storage: &[HairBuffer], groups: u32, it: Option<u32>| {
+            if groups == 0 {
+                return;
+            }
+            let mut bindings = vec![B::Context];
+            bindings.extend(it.map(B::Iteration));
+            bindings.extend_from_slice(storage);
+            step.dispatches.push(HairDispatch {
+                kernel,
+                bindings,
+                groups,
+            });
+        };
+
+        let was_teleported = self.teleported;
+        self.teleported = false;
+        if was_teleported {
+            // Modeled pose, zero velocity
+            run(
+                Kernel::Teleport,
+                &[B::StaticData, B::Positions, B::Velocities],
+                per_vertex,
+                None,
+            );
+        } else if !ctx.global_pose_only && ctx.has_transform_changed {
+            run(
+                Kernel::ApplyDeltaTransform,
+                &[B::StaticData, B::Materials, B::Positions, B::Velocities],
+                per_vertex_skip_root,
+                None,
+            );
+        }
+
+        if self.own_scalp() && skins_scalp(s) {
+            run(
+                Kernel::SkinVertices,
+                &[
+                    B::BindScalpVertices,
+                    B::ScalpSkinWeights,
+                    B::ScalpJointMatrices,
+                    B::ScalpVertices,
+                ],
+                (s.scalp_vertices.len() as u32).div_ceil(PER_VERTEX_BATCH),
+                None,
+            );
+        }
+
+        if self.has_scalp_vertices() && self.has_scalp_triangles() && has_scalp(s) {
+            // Skinned roots go straight to the positions, or are interpolated towards over the
+            // iterations
+            let needs_interpolate = !ctx.global_pose_only && !was_teleported;
+            self.targets |= needs_interpolate;
+            let (positions, transforms) = if needs_interpolate {
+                (B::TargetPositions, B::TargetGlobalPoseTransforms)
+            } else {
+                (B::Positions, B::GlobalPoseTransforms)
+            };
+            run(
+                Kernel::SkinRoots,
+                &[
+                    B::SkinPoints,
+                    B::ScalpVertices,
+                    B::ScalpTriangles,
+                    B::StaticData,
+                    positions,
+                    transforms,
+                ],
+                per_strand,
+                None,
+            );
+        }
+
+        if ctx.global_pose_only {
+            run(
+                Kernel::ApplyGlobalPose,
+                &[
+                    B::StaticData,
+                    B::Materials,
+                    B::GlobalPoseTransforms,
+                    B::Positions,
+                ],
+                per_vertex_skip_root,
+                None,
+            );
+        } else if ctx.num_iterations > 0 {
+            if ctx.needs_collision {
+                run(
+                    Kernel::CalculateCollisionPlanes,
+                    &[
+                        B::Positions,
+                        B::ShapePlanes,
+                        B::ShapeVertices,
+                        B::ShapeIndices,
+                        B::CollisionPlanes,
+                    ],
+                    per_vertex_skip_root,
+                    None,
+                );
+            }
+
+            if ctx.needs_grid {
+                run(
+                    Kernel::GridClear,
+                    &[B::VelocityAndDensity],
+                    per_grid_cell,
+                    None,
+                );
+                run(
+                    Kernel::GridAccumulate,
+                    &[
+                        B::StaticData,
+                        B::Positions,
+                        B::Velocities,
+                        B::VelocityAndDensity,
+                    ],
+                    per_vertex_skip_root,
+                    None,
+                );
+                run(
+                    Kernel::GridNormalize,
+                    &[B::VelocityAndDensity],
+                    per_grid_cell,
+                    None,
+                );
+            }
+
+            run(
+                Kernel::Integrate,
+                &[
+                    B::StaticData,
+                    B::VelocityAndDensity,
+                    B::Materials,
+                    B::Velocities,
+                    B::Positions,
+                    B::PreviousPositions,
+                ],
+                per_vertex_skip_root,
+                None,
+            );
+
+            for it in 0..ctx.num_iterations {
+                if self.targets && !was_teleported {
+                    // Skinned roots move part of the way to their targets
+                    run(
+                        Kernel::UpdateRoots,
+                        &[
+                            B::TargetPositions,
+                            B::TargetGlobalPoseTransforms,
+                            B::Positions,
+                            B::GlobalPoseTransforms,
+                        ],
+                        per_strand,
+                        Some(it),
+                    );
+                }
+
+                run(
+                    Kernel::UpdateStrands,
+                    &[B::StaticData, B::Materials, B::Positions],
+                    per_strand,
+                    None,
+                );
+
+                if it == ctx.num_iterations - 1 {
+                    run(
+                        Kernel::UpdateVelocity,
+                        &[
+                            B::StaticData,
+                            B::Materials,
+                            B::PreviousPositions,
+                            B::GlobalPoseTransforms,
+                            B::CollisionShapes,
+                            B::CollisionPlanes,
+                            B::Positions,
+                            B::Velocities,
+                        ],
+                        per_vertex_skip_root,
+                        Some(it),
+                    );
+                } else {
+                    run(
+                        Kernel::UpdateVelocityIntegrate,
+                        &[
+                            B::StaticData,
+                            B::VelocityAndDensity,
+                            B::Materials,
+                            B::GlobalPoseTransforms,
+                            B::CollisionShapes,
+                            B::CollisionPlanes,
+                            B::PreviousPositions,
+                            B::Positions,
+                        ],
+                        per_vertex_skip_root,
+                        Some(it),
+                    );
+                }
+            }
+        }
+
+        // Simulated positions to render positions
+        run(
+            Kernel::CalculateRenderPositions,
+            &[B::SVertexInfluences, B::Positions, B::RenderPositions],
+            per_render_vertex,
+            None,
+        );
+        step
+    }
+
+    /// Steps the simulation by `delta_time` (see `step`) on `device` and submits the work.
     pub fn update(
         &mut self,
         delta_time: f32,
@@ -431,358 +796,32 @@ impl Hair {
         device: &mut Device,
     ) -> Result<(), RhiError> {
         assert!(self.buffers.is_some(), "Hair::init must run before update");
-        let ctx = self.initialize_context(delta_time, world);
-        let settings = self.settings.clone();
-        let s = &*settings;
-        let sb = s.compute.expect("settings lost their GPU buffers");
-
-        if let (Some(joints), Some(buffer)) = (
-            joint_matrices,
-            self.buffers.as_ref().and_then(|b| b.scalp_joint_matrices),
-        ) {
-            let m = s.prepare_for_scalp_skinning(joint_to_hair, joints);
-            device.write_buffer(buffer, 0, bytemuck::cast_slice(&m))?;
+        let step = self.step(delta_time, joint_to_hair, joint_matrices, world);
+        for (b, data) in &step.uploads {
+            self.upload(*b, data, device)?;
         }
-
-        if ctx.needs_collision {
-            self.upload_collision_shapes(&ctx.shapes, device)?;
-        }
-        self.upload_materials(&ctx, device)?;
-        self.upload_context(&ctx, &sb, device)?;
-        self.upload_iterations(&ctx, device)?;
-
-        let b = self.buffers.as_ref().unwrap();
-        let num_strands = s.sim_strands.len() as u32;
-        let num_vertices = s.num_vertices_padded();
-        let per_vertex = num_vertices.div_ceil(PER_VERTEX_BATCH);
-        let per_vertex_skip_root = (num_vertices - num_strands).div_ceil(PER_VERTEX_BATCH);
-        let per_grid_cell = (s.neutral_density.len() as u32).div_ceil(PER_GRID_CELL_BATCH);
-        let per_strand = num_strands.div_ceil(PER_STRAND_BATCH);
-        let per_render_vertex = (s.render_vertices.len() as u32).div_ceil(PER_RENDER_VERTEX_BATCH);
-
         let mut list = CommandList::new();
-        let mut d = Dispatcher {
-            list: &mut list,
-            shaders,
-            context: b.context,
-            iteration: b.iteration,
-            groups: &mut self.bind_groups,
-        };
-
-        let was_teleported = self.teleported;
-        self.teleported = false;
-        if was_teleported {
-            // Modeled pose, zero velocity
-            d.run(
+        for d in &step.dispatches {
+            let handles = d
+                .bindings
+                .iter()
+                .map(|&b| self.device_buffer(b, 0, device))
+                .collect::<Result<Vec<_>, _>>()?;
+            record(
+                &mut list,
+                &mut self.bind_groups,
+                shaders,
                 device,
-                Kernel::Teleport,
-                &[sb.static_data, b.positions, b.velocities],
-                per_vertex,
-                None,
-            )?;
-        } else if !ctx.global_pose_only && ctx.has_transform_changed {
-            d.run(
-                device,
-                Kernel::ApplyDeltaTransform,
-                &[sb.static_data, b.materials, b.positions, b.velocities],
-                per_vertex_skip_root,
-                None,
+                d,
+                &handles,
             )?;
         }
-
-        if let (Some(joints), Some(scalp_vertices), Some(skin_weights), Some(out)) = (
-            b.scalp_joint_matrices,
-            sb.scalp_vertices,
-            sb.scalp_skin_weights,
-            self.scalp_vertices,
-        ) {
-            d.run(
-                device,
-                Kernel::SkinVertices,
-                &[scalp_vertices, skin_weights, joints, out],
-                (s.scalp_vertices.len() as u32).div_ceil(PER_VERTEX_BATCH),
-                None,
-            )?;
-        }
-
-        let mut target_positions = b.target_positions;
-        let mut target_global_pose_transforms = b.target_global_pose_transforms;
-        if let (Some(scalp_vertices), Some(scalp_triangles), Some(skin_points)) =
-            (self.scalp_vertices, self.scalp_triangles, sb.skin_points)
-        {
-            // Skinned roots go straight to the positions, or are interpolated towards over the
-            // iterations
-            let needs_interpolate = !ctx.global_pose_only && !was_teleported;
-            if target_positions.is_none() && needs_interpolate {
-                let size = num_strands as u64 * size_of::<GpuPosition>() as u64;
-                target_positions = Some(create_buffer(device, &[], size)?);
-                target_global_pose_transforms = Some(create_buffer(device, &[], size)?);
-            }
-            let (positions, transforms) = if needs_interpolate {
-                (
-                    target_positions.unwrap(),
-                    target_global_pose_transforms.unwrap(),
-                )
-            } else {
-                (b.positions, b.global_pose_transforms)
-            };
-            d.run(
-                device,
-                Kernel::SkinRoots,
-                &[
-                    skin_points,
-                    scalp_vertices,
-                    scalp_triangles,
-                    sb.static_data,
-                    positions,
-                    transforms,
-                ],
-                per_strand,
-                None,
-            )?;
-        }
-
-        if ctx.global_pose_only {
-            d.run(
-                device,
-                Kernel::ApplyGlobalPose,
-                &[
-                    sb.static_data,
-                    b.materials,
-                    b.global_pose_transforms,
-                    b.positions,
-                ],
-                per_vertex_skip_root,
-                None,
-            )?;
-        } else if ctx.num_iterations > 0 {
-            if ctx.needs_collision {
-                d.run(
-                    device,
-                    Kernel::CalculateCollisionPlanes,
-                    &[
-                        b.positions,
-                        b.shape_planes.buffer,
-                        b.shape_vertices.buffer,
-                        b.shape_indices.buffer,
-                        b.collision_planes,
-                    ],
-                    per_vertex_skip_root,
-                    None,
-                )?;
-            }
-
-            if ctx.needs_grid {
-                d.run(
-                    device,
-                    Kernel::GridClear,
-                    &[b.velocity_and_density],
-                    per_grid_cell,
-                    None,
-                )?;
-                d.run(
-                    device,
-                    Kernel::GridAccumulate,
-                    &[
-                        sb.static_data,
-                        b.positions,
-                        b.velocities,
-                        b.velocity_and_density,
-                    ],
-                    per_vertex_skip_root,
-                    None,
-                )?;
-                d.run(
-                    device,
-                    Kernel::GridNormalize,
-                    &[b.velocity_and_density],
-                    per_grid_cell,
-                    None,
-                )?;
-            }
-
-            d.run(
-                device,
-                Kernel::Integrate,
-                &[
-                    sb.static_data,
-                    b.velocity_and_density,
-                    b.materials,
-                    b.velocities,
-                    b.positions,
-                    b.previous_positions,
-                ],
-                per_vertex_skip_root,
-                None,
-            )?;
-
-            for it in 0..ctx.num_iterations {
-                if let (Some(tp), Some(tt)) = (target_positions, target_global_pose_transforms)
-                    && !was_teleported
-                {
-                    // Skinned roots move part of the way to their targets
-                    d.run(
-                        device,
-                        Kernel::UpdateRoots,
-                        &[tp, tt, b.positions, b.global_pose_transforms],
-                        per_strand,
-                        Some(it),
-                    )?;
-                }
-
-                d.run(
-                    device,
-                    Kernel::UpdateStrands,
-                    &[sb.static_data, b.materials, b.positions],
-                    per_strand,
-                    None,
-                )?;
-
-                if it == ctx.num_iterations - 1 {
-                    d.run(
-                        device,
-                        Kernel::UpdateVelocity,
-                        &[
-                            sb.static_data,
-                            b.materials,
-                            b.previous_positions,
-                            b.global_pose_transforms,
-                            b.collision_shapes.buffer,
-                            b.collision_planes,
-                            b.positions,
-                            b.velocities,
-                        ],
-                        per_vertex_skip_root,
-                        Some(it),
-                    )?;
-                } else {
-                    d.run(
-                        device,
-                        Kernel::UpdateVelocityIntegrate,
-                        &[
-                            sb.static_data,
-                            b.velocity_and_density,
-                            b.materials,
-                            b.global_pose_transforms,
-                            b.collision_shapes.buffer,
-                            b.collision_planes,
-                            b.previous_positions,
-                            b.positions,
-                        ],
-                        per_vertex_skip_root,
-                        Some(it),
-                    )?;
-                }
-            }
-        }
-
-        // Simulated positions to render positions
-        d.run(
-            device,
-            Kernel::CalculateRenderPositions,
-            &[sb.svertex_influences, b.positions, b.render_positions],
-            per_render_vertex,
-            None,
-        )?;
-
-        device.submit(&list)?;
-        let b = self.buffers.as_mut().unwrap();
-        b.target_positions = target_positions;
-        b.target_global_pose_transforms = target_global_pose_transforms;
-        Ok(())
+        device.submit(&list)
     }
 
-    /// Converts the hulls to the shader's shape lists, growing the buffers when needed.
-    fn upload_collision_shapes(
-        &mut self,
-        shapes: &[LeafShape],
-        device: &mut Device,
-    ) -> Result<(), RhiError> {
-        let mut collision_shapes = Vec::with_capacity(shapes.len());
-        let mut planes: Vec<[f32; 4]> = Vec::new();
-        let mut vertices: Vec<f32> = Vec::new();
-        // Header: per shape the face count, then (indices start, end) per face; 0 terminates
-        let mut header: Vec<u32> = Vec::new();
-        let mut indices: Vec<u32> = Vec::new();
-        for shape in shapes {
-            let ch = shape
-                .shape
-                .downcast_ref::<ConvexHullShape>()
-                .expect("only convex hulls are collected");
-            header.push(ch.num_faces() as u32);
-            header.extend(std::iter::repeat_n(0, 2 * ch.num_faces()));
-        }
-        header.push(0);
-
-        let mut header_pos = 0;
-        for shape in shapes {
-            let ch = shape.shape.downcast_ref::<ConvexHullShape>().unwrap();
-            collision_shapes.push(GpuCollisionShape {
-                center_of_mass: shape.position.to_array(),
-                linear_velocity: shape.linear_velocity.to_array(),
-                angular_velocity: shape.angular_velocity.to_array(),
-                ..GpuCollisionShape::default()
-            });
-
-            // Points in hair space
-            let first_vertex = (vertices.len() / 3) as u32;
-            let points: Vec<Vec3A> = (0..ch.num_points())
-                .map(|p| shape.rotation * (shape.scale * ch.point(p)) + shape.position)
-                .collect();
-            for p in &points {
-                vertices.extend_from_slice(&p.to_array());
-            }
-
-            header_pos += 1;
-            let inside_out = is_inside_out(shape.scale);
-            for f in 0..ch.num_faces() {
-                let mut face: Vec<usize> = ch.face_vertices(f).collect();
-                let [a, b, c] = [face[0], face[1], face[2]].map(|i| points[i]);
-                // Inside out hulls get the opposite winding
-                let plane = if inside_out {
-                    face.reverse();
-                    Plane::from_points_ccw(c, b, a)
-                } else {
-                    Plane::from_points_ccw(a, b, c)
-                };
-                planes.push(plane.normal().extend(plane.constant()).to_array());
-                let start = (header.len() + indices.len()) as u32;
-                header[header_pos] = start;
-                header[header_pos + 1] = start + face.len() as u32;
-                header_pos += 2;
-                indices.extend(face.iter().map(|&v| v as u32 + first_vertex));
-            }
-        }
-        header.extend_from_slice(&indices);
-
-        let b = self.buffers.as_mut().unwrap();
-        let mut grown = false;
-        for (buffer, data) in [
-            (
-                &mut b.collision_shapes,
-                bytemuck::cast_slice(&collision_shapes),
-            ),
-            (&mut b.shape_planes, bytemuck::cast_slice(&planes)),
-            (&mut b.shape_vertices, bytemuck::cast_slice(&vertices)),
-            (
-                &mut b.shape_indices,
-                bytemuck::cast_slice::<u32, u8>(&header),
-            ),
-        ] {
-            grown |= buffer.write(device, data)?;
-        }
-        if grown {
-            // Bind groups may hold a destroyed buffer
-            for (_, group) in self.bind_groups.drain() {
-                device.destroy(group)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn upload_materials(&self, ctx: &UpdateContext, device: &mut Device) -> Result<(), RhiError> {
-        let s = &*self.settings;
-        let materials: Vec<GpuMaterial> = s
+    fn material_data(&self, ctx: &UpdateContext) -> Vec<u8> {
+        let materials: Vec<GpuMaterial> = self
+            .settings
             .materials
             .iter()
             .map(|m| {
@@ -818,16 +857,10 @@ impl Hair {
                 }
             })
             .collect();
-        let b = self.buffers.as_ref().unwrap();
-        device.write_buffer(b.materials, 0, bytemuck::cast_slice(&materials))
+        bytemuck::cast_slice(&materials).to_vec()
     }
 
-    fn upload_context(
-        &self,
-        ctx: &UpdateContext,
-        sb: &SettingsBuffers,
-        device: &mut Device,
-    ) -> Result<(), RhiError> {
+    fn context_data(&self, ctx: &UpdateContext) -> Vec<u8> {
         let s = &*self.settings;
         let grid = GridSampler::new(s);
         let data = GpuContext {
@@ -850,66 +883,87 @@ impl Hair {
             delta_transform: Mat4::from(ctx.delta_transform).to_cols_array(),
             scalp_to_head: self.scalp_to_head.to_cols_array(),
             delta_transform_quat: ctx.delta_transform_quat.to_array(),
-            static_offsets: sb.static_offsets,
+            static_offsets: static_offsets(s),
         };
-        let b = self.buffers.as_ref().unwrap();
-        device.write_buffer(b.context, 0, bytemuck::bytes_of(&data))
+        bytemuck::bytes_of(&data).to_vec()
     }
 
-    fn upload_iterations(
-        &mut self,
-        ctx: &UpdateContext,
-        device: &mut Device,
-    ) -> Result<(), RhiError> {
-        let b = self.buffers.as_mut().unwrap();
-        if b.iteration_capacity < ctx.num_iterations {
-            device.destroy(b.iteration)?;
-            b.iteration = create_iteration_buffer(device, ctx.num_iterations)?;
-            b.iteration_capacity = ctx.num_iterations;
-            for (_, group) in self.bind_groups.drain() {
-                device.destroy(group)?;
+    /// The buffers a saved state holds, with their sizes: positions, velocities, global pose
+    /// transforms, render positions, the hair's own skinned scalp vertices (or none) and, with
+    /// `grid`, the velocity and density grid (or none).
+    pub fn state_buffers(&self, grid: bool) -> [Option<(HairBuffer, u64)>; 6] {
+        let s = &*self.settings;
+        let num_vertices = s.num_vertices_padded() as u64;
+        let pos_size = size_of::<GpuPosition>() as u64;
+        [
+            Some((B::Positions, num_vertices * pos_size)),
+            Some((
+                B::Velocities,
+                num_vertices * size_of::<GpuVelocity>() as u64,
+            )),
+            Some((
+                B::GlobalPoseTransforms,
+                s.sim_strands.len() as u64 * pos_size,
+            )),
+            Some((B::RenderPositions, s.render_vertices.len() as u64 * 12)),
+            self.own_scalp()
+                .then(|| (B::ScalpVertices, s.scalp_vertices.len() as u64 * 12)),
+            grid.then(|| (B::VelocityAndDensity, s.neutral_density.len() as u64 * 16)),
+        ]
+    }
+
+    /// The start of a saved state: the hair's transforms and whether it is teleported next.
+    pub fn state_header(&self) -> Vec<u8> {
+        let mut header = STATE_MAGIC.to_vec();
+        for p in [self.prev_position, self.position] {
+            for c in [p.x, p.y, p.z] {
+                header.extend_from_slice(&f64::from(c).to_le_bytes());
             }
         }
-        let mut data = vec![0u8; (ctx.num_iterations as u64 * ITERATION_STRIDE) as usize];
-        for i in 0..ctx.num_iterations {
-            let it = GpuIterationContext {
-                accumulated_delta_time: ctx.delta_time * (i + 1) as f32,
-                iteration_fraction: 1.0 / (ctx.num_iterations - i) as f32,
-                pad: [0.0; 2],
-            };
-            let at = (i as u64 * ITERATION_STRIDE) as usize;
-            data[at..at + size_of::<GpuIterationContext>()]
-                .copy_from_slice(bytemuck::bytes_of(&it));
+        for q in [self.prev_rotation, self.rotation] {
+            header.extend_from_slice(bytemuck::bytes_of(&q.to_array()));
         }
-        if !data.is_empty() {
-            device.write_buffer(b.iteration, 0, &data)?;
+        header.push(self.teleported as u8);
+        header
+    }
+
+    /// A saved state: `header` (from `state_header`), then the contents of the buffers of
+    /// `state_buffers` (empty for none), each after its length.
+    pub fn state_bytes<'a>(header: Vec<u8>, parts: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
+        let mut out = header;
+        for part in parts {
+            out.extend_from_slice(&(part.len() as u32).to_le_bytes());
+            out.extend_from_slice(part);
         }
-        Ok(())
+        out
     }
 
     /// Copies the simulation state back from the GPU (waiting for submitted work) so the
     /// accessors below return it. Slow; for inspection and tests. Unavailable on wasm32.
     pub fn read_back_gpu_state(&mut self, device: &mut Device) -> Result<(), RhiError> {
-        let s = &*self.settings;
-        let b = self.buffers.as_ref().expect("Hair::init must run first");
-        let read = |device: &mut Device, buffer: BufferHandle, size: usize| {
-            device.read_buffer(buffer, 0, size.next_multiple_of(4) as u64)
+        let s = self.settings.clone();
+        let scalp = self.has_scalp_vertices() && !s.scalp_vertices.is_empty();
+        let mut read = |b: HairBuffer, size: usize, device: &mut Device| {
+            let handle = self.device_buffer(b, 0, device)?;
+            device.read_buffer(handle, 0, size.next_multiple_of(4) as u64)
         };
-
         let num_vertices = s.num_vertices_padded() as usize;
-        let positions = read(device, b.positions, num_vertices * size_of::<GpuPosition>())?;
-        let velocities = read(
+        let positions = read(
+            B::Positions,
+            num_vertices * size_of::<GpuPosition>(),
             device,
-            b.velocities,
-            num_vertices * size_of::<GpuVelocity>(),
         )?;
-        let render_positions = read(device, b.render_positions, s.render_vertices.len() * 12)?;
-        let grid = read(device, b.velocity_and_density, s.neutral_density.len() * 16)?;
-        let scalp_vertices = match self.scalp_vertices {
-            Some(buffer) if !s.scalp_vertices.is_empty() => {
-                read(device, buffer, s.scalp_vertices.len() * 12)?
-            }
-            _ => Vec::new(),
+        let velocities = read(
+            B::Velocities,
+            num_vertices * size_of::<GpuVelocity>(),
+            device,
+        )?;
+        let render_positions = read(B::RenderPositions, s.render_vertices.len() * 12, device)?;
+        let grid = read(B::VelocityAndDensity, s.neutral_density.len() * 16, device)?;
+        let scalp_vertices = if scalp {
+            read(B::ScalpVertices, s.scalp_vertices.len() * 12, device)?
+        } else {
+            Vec::new()
         };
         self.fill_read_back(
             &positions,
@@ -966,53 +1020,19 @@ impl Hair {
     /// hair's transforms. The copy holds the state as of the work submitted so far; updates made
     /// while it travels do not change it.
     pub fn read_state_async(
-        &self,
+        &mut self,
         device: &mut Device,
         grid: bool,
     ) -> Result<HairStateRead, RhiError> {
-        let s = &*self.settings;
-        let b = self.buffers.as_ref().expect("Hair::init must run first");
-        let num_vertices = s.num_vertices_padded() as u64;
-        let pos_size = size_of::<GpuPosition>() as u64;
-        let none = (b.positions, 0);
-        let own_scalp = match self.scalp_vertices {
-            Some(buffer) if b.scalp_joint_matrices.is_some() => {
-                (buffer, s.scalp_vertices.len() as u64 * 12)
-            }
-            _ => none,
-        };
-        let grid = if grid {
-            (b.velocity_and_density, s.neutral_density.len() as u64 * 16)
-        } else {
-            none
-        };
-        let parts = [
-            (b.positions, num_vertices * pos_size),
-            (b.velocities, num_vertices * size_of::<GpuVelocity>() as u64),
-            (
-                b.global_pose_transforms,
-                s.sim_strands.len() as u64 * pos_size,
-            ),
-            (b.render_positions, s.render_vertices.len() as u64 * 12),
-            own_scalp,
-            grid,
-        ];
-        let mut header = STATE_MAGIC.to_vec();
-        for p in [self.prev_position, self.position] {
-            for c in [p.x, p.y, p.z] {
-                header.extend_from_slice(&f64::from(c).to_le_bytes());
-            }
+        let mut parts = Vec::new();
+        for part in self.state_buffers(grid) {
+            let (b, size) = part.unwrap_or((B::Positions, 0));
+            let handle = self.device_buffer(b, 0, device)?;
+            parts.push((device.read_buffer_async(handle, 0, size)?, None));
         }
-        for q in [self.prev_rotation, self.rotation] {
-            header.extend_from_slice(bytemuck::bytes_of(&q.to_array()));
-        }
-        header.push(self.teleported as u8);
         Ok(HairStateRead {
-            header,
-            parts: parts
-                .into_iter()
-                .map(|(buffer, size)| Ok((device.read_buffer_async(buffer, 0, size)?, None)))
-                .collect::<Result<_, RhiError>>()?,
+            header: self.state_header(),
+            parts,
         })
     }
 
@@ -1021,29 +1041,41 @@ impl Hair {
     /// run as they would have after the read. The accessors return the state too. Fails, changing
     /// nothing, for cut off or trailing bytes or a state of other settings.
     pub fn restore_state(&mut self, device: &mut Device, state: &[u8]) -> Result<(), RhiError> {
+        assert!(self.buffers.is_some(), "Hair::init must run first");
+        for (b, data) in self.restore_state_data(state)? {
+            self.upload(b, &data, device)?;
+        }
+        Ok(())
+    }
+
+    /// Like `restore_state` without a device: sets the transforms and the accessors and returns
+    /// what to write into which buffer before the next update.
+    pub fn restore_state_data(
+        &mut self,
+        state: &[u8],
+    ) -> Result<Vec<(HairBuffer, Vec<u8>)>, RhiError> {
         let st = self.parse_state(state)?;
-        let b = self.buffers.as_ref().expect("Hair::init must run first");
         let mut writes = vec![
-            (b.positions, st.parts[0]),
-            (b.velocities, st.parts[1]),
-            (b.global_pose_transforms, st.parts[2]),
-            (b.render_positions, st.parts[3]),
-            (b.velocity_and_density, st.parts[5]),
+            (B::Positions, st.parts[0]),
+            (B::Velocities, st.parts[1]),
+            (B::GlobalPoseTransforms, st.parts[2]),
+            (B::RenderPositions, st.parts[3]),
+            (B::VelocityAndDensity, st.parts[5]),
         ];
-        if let Some(scalp) = self.scalp_vertices {
-            writes.push((scalp, st.parts[4]));
+        if self.has_scalp_vertices() {
+            writes.push((B::ScalpVertices, st.parts[4]));
         }
-        for (buffer, data) in writes {
-            if !data.is_empty() {
-                device.write_buffer(buffer, 0, data)?;
-            }
-        }
+        let writes = writes
+            .into_iter()
+            .filter(|(_, data)| !data.is_empty())
+            .map(|(b, data)| (b, data.to_vec()))
+            .collect();
         (self.prev_position, self.position) = (st.prev_position, st.position);
         (self.prev_rotation, self.rotation) = (st.prev_rotation, st.rotation);
         self.teleported = st.teleported;
         let p = st.parts;
         self.fill_read_back(p[0], p[1], p[3], p[5], p[4]);
-        Ok(())
+        Ok(writes)
     }
 
     /// Makes the accessors (and `draw`) return a state of `read_state_async` without touching
@@ -1141,33 +1173,46 @@ impl Hair {
         &self.read_back.render_positions
     }
 
+    /// The device buffer of `b` once `init` made it (or the settings or application have it).
+    fn existing(&self, b: HairBuffer) -> Option<BufferHandle> {
+        let own = self.buffers.as_ref()?.get(&b).map(|&(h, _)| h);
+        match b {
+            B::ScalpVertices | B::ScalpTriangles if !self.own_scalp() => {
+                self.external.get(&b).copied()
+            }
+            B::ScalpTriangles => self.settings.compute.and_then(|c| c.get(b)),
+            B::RenderPositions => self.external.get(&b).copied().or(own),
+            _ => own,
+        }
+    }
+
     /// Skinned scalp vertices (packed `f32` xyz).
     pub fn scalp_vertices_buffer(&self) -> Option<BufferHandle> {
-        self.scalp_vertices
+        self.existing(B::ScalpVertices)
     }
 
     pub fn scalp_triangles_buffer(&self) -> Option<BufferHandle> {
-        self.scalp_triangles
+        self.existing(B::ScalpTriangles)
     }
 
     /// Simulated positions and rotations, transposed (vertex v of strand s at `s + v * strands`).
     pub fn positions_buffer(&self) -> Option<BufferHandle> {
-        self.buffers.as_ref().map(|b| b.positions)
+        self.existing(B::Positions)
     }
 
     /// Velocities, transposed like the positions.
     pub fn velocities_buffer(&self) -> Option<BufferHandle> {
-        self.buffers.as_ref().map(|b| b.velocities)
+        self.existing(B::Velocities)
     }
 
     /// The velocity and density grid.
     pub fn velocity_and_density_buffer(&self) -> Option<BufferHandle> {
-        self.buffers.as_ref().map(|b| b.velocity_and_density)
+        self.existing(B::VelocityAndDensity)
     }
 
     /// Render positions (packed `f32` xyz per render vertex), ready as a vertex buffer source.
     pub fn render_positions_buffer(&self) -> Option<BufferHandle> {
-        self.buffers.as_ref().map(|b| b.render_positions)
+        self.existing(B::RenderPositions)
     }
 
     /// Frees the GPU objects of this hair (not the settings' nor externally provided buffers).
@@ -1175,180 +1220,193 @@ impl Hair {
         for (_, group) in self.bind_groups.drain() {
             device.destroy(group)?;
         }
-        let Some(b) = self.buffers.take() else {
-            return Ok(());
-        };
-        let own_scalp = b.scalp_joint_matrices.is_some();
-        let mut owned = vec![
-            b.context,
-            b.iteration,
-            b.global_pose_transforms,
-            b.collision_planes,
-            b.collision_shapes.buffer,
-            b.shape_planes.buffer,
-            b.shape_vertices.buffer,
-            b.shape_indices.buffer,
-            b.materials,
-            b.previous_positions,
-            b.positions,
-            b.velocities,
-            b.velocity_and_density,
-        ];
-        owned.extend(b.scalp_joint_matrices);
-        owned.extend(b.target_positions);
-        owned.extend(b.target_global_pose_transforms);
-        if own_scalp {
-            owned.extend(self.scalp_vertices);
-        }
-        if self.external_render_positions.is_none() {
-            owned.push(b.render_positions);
-        }
-        for buffer in owned {
+        for (_, (buffer, _)) in self.buffers.take().into_iter().flatten() {
             device.destroy(buffer)?;
         }
         Ok(())
     }
 }
 
-/// Records dispatches, each in its own compute pass followed by a barrier on what it wrote.
-struct Dispatcher<'a> {
-    list: &'a mut CommandList,
-    shaders: &'a HairShaders,
-    context: BufferHandle,
-    iteration: BufferHandle,
-    groups: &'a mut HashMap<(Kernel, Vec<BufferHandle>), BindGroupHandle>,
-}
-
-impl Dispatcher<'_> {
-    /// Dispatches `kernel` on `buffers` (its storage bindings in order); `iteration` selects the
-    /// per iteration uniform.
-    fn run(
-        &mut self,
-        device: &mut Device,
-        kernel: Kernel,
-        buffers: &[BufferHandle],
-        workgroups: u32,
-        iteration: Option<u32>,
-    ) -> Result<(), RhiError> {
-        if workgroups == 0 {
-            return Ok(());
+/// Records `d` on `handles` (its bindings in order), in a compute pass of its own followed by a
+/// barrier on what it wrote.
+fn record(
+    list: &mut CommandList,
+    groups: &mut HashMap<(Kernel, Vec<BufferHandle>), BindGroupHandle>,
+    shaders: &HairShaders,
+    device: &mut Device,
+    d: &HairDispatch,
+    handles: &[BufferHandle],
+) -> Result<(), RhiError> {
+    let key = (d.kernel, handles.to_vec());
+    let group = match groups.get(&key) {
+        Some(&g) => g,
+        None => {
+            let entries = handles
+                .iter()
+                .enumerate()
+                .map(|(i, &buffer)| BindGroupEntry {
+                    binding: i as u32,
+                    resource: BindingResource::whole(buffer),
+                })
+                .collect();
+            let g = device.create_bind_group(&BindGroupDesc {
+                layout: shaders.layout(d.kernel),
+                entries,
+            })?;
+            groups.insert(key, g);
+            g
         }
-        let key = (kernel, buffers.to_vec());
-        let group = match self.groups.get(&key) {
-            Some(&g) => g,
-            None => {
-                let mut entries = vec![BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::whole(self.context),
-                }];
-                if kernel.uses_iteration() {
-                    entries.push(BindGroupEntry {
-                        binding: 1,
-                        resource: BindingResource::Buffer {
-                            buffer: self.iteration,
-                            offset: 0,
-                            size: Some(size_of::<GpuIterationContext>() as u64),
-                        },
-                    });
-                }
-                for (i, &buffer) in buffers.iter().enumerate() {
-                    entries.push(BindGroupEntry {
-                        binding: 2 + i as u32,
-                        resource: BindingResource::whole(buffer),
-                    });
-                }
-                let g = device.create_bind_group(&BindGroupDesc {
-                    layout: self.shaders.layout(kernel),
-                    entries,
-                })?;
-                self.groups.insert(key, g);
-                g
-            }
-        };
+    };
 
-        let rw = ResourceState::ShaderReadWrite(ShaderStages::COMPUTE);
-        let written = kernel
-            .storage()
-            .iter()
-            .zip(buffers)
-            .filter(|(w, _)| **w)
-            .map(|(_, &buffer)| BufferBarrier {
-                buffer,
-                before: rw,
-                after: rw,
-            })
-            .collect();
-        self.list
-            .push(Command::BeginComputePass(ComputePassDesc::default()))
-            .push(Command::SetComputePipeline(self.shaders.pipeline(kernel)))
-            .push(Command::SetBindGroup {
-                index: 0,
-                group,
-                dynamic_offsets: iteration
-                    .map(|i| vec![(i as u64 * ITERATION_STRIDE) as u32])
-                    .unwrap_or_default(),
-            })
-            .push(Command::Dispatch {
-                x: workgroups,
-                y: 1,
-                z: 1,
-            })
-            .push(Command::EndComputePass)
-            .push(Command::Barrier {
-                buffers: written,
-                textures: vec![],
-            });
-        Ok(())
-    }
-}
-
-fn create_iteration_buffer(device: &mut Device, count: u32) -> Result<BufferHandle, RhiError> {
-    device.create_buffer(&BufferDesc {
-        size: count.max(1) as u64 * ITERATION_STRIDE,
-        usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
-    })
-}
-
-/// A storage buffer that is replaced by a bigger one when its data outgrows it.
-struct Growing {
-    buffer: BufferHandle,
-    capacity: u64,
-}
-
-impl Growing {
-    fn new(device: &mut Device, capacity: u64) -> Result<Self, RhiError> {
-        Ok(Self {
-            buffer: create_buffer(device, &[], capacity)?,
-            capacity,
+    let uniforms = 1 + d.kernel.uses_iteration() as usize;
+    let rw = ResourceState::ShaderReadWrite(ShaderStages::COMPUTE);
+    let written = d
+        .kernel
+        .storage()
+        .iter()
+        .zip(&handles[uniforms..])
+        .filter(|(w, _)| **w)
+        .map(|(_, &buffer)| BufferBarrier {
+            buffer,
+            before: rw,
+            after: rw,
         })
-    }
-
-    /// Writes `data`; returns whether the buffer was replaced.
-    fn write(&mut self, device: &mut Device, data: &[u8]) -> Result<bool, RhiError> {
-        let grown = self.capacity < data.len() as u64;
-        if grown {
-            device.destroy(self.buffer)?;
-            *self = Self::new(device, data.len() as u64)?;
-        }
-        if !data.is_empty() {
-            device.write_buffer(self.buffer, 0, data)?;
-        }
-        Ok(grown)
-    }
+        .collect();
+    list.push(Command::BeginComputePass(ComputePassDesc::default()))
+        .push(Command::SetComputePipeline(shaders.pipeline(d.kernel)))
+        .push(Command::SetBindGroup {
+            index: 0,
+            group,
+            dynamic_offsets: vec![],
+        })
+        .push(Command::Dispatch {
+            x: d.groups,
+            y: 1,
+            z: 1,
+        })
+        .push(Command::EndComputePass)
+        .push(Command::Barrier {
+            buffers: written,
+            textures: vec![],
+        });
+    Ok(())
 }
 
-/// The convex hull leaves of `shape` placed at `position`/`rotation`/`scale`, descending into
-/// compound and decorated shapes; compound children outside `bounds` are skipped.
-// shortcut: children are culled by their bounds against `bounds` rather than by an oriented box
-// in compound space, and other leaf types are ignored (as the reference does); move this into
-// `Shape` when other users need leaf collection.
-fn collect_leaf_hulls(
+/// The shaders' shape lists for `shapes`: per shape its velocities, then the face planes, the
+/// vertices and a header of face index ranges followed by the faces' vertex indices.
+fn collision_shape_data(shapes: &[LeafShape]) -> Vec<(HairBuffer, Vec<u8>)> {
+    let mut collision_shapes = Vec::with_capacity(shapes.len());
+    let mut planes: Vec<[f32; 4]> = Vec::new();
+    let mut vertices: Vec<f32> = Vec::new();
+    // Header: per shape the face count, then (indices start, end) per face; 0 terminates
+    let mut header: Vec<u32> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    for shape in shapes {
+        let faces = shape.polyhedron.faces.len();
+        header.push(faces as u32);
+        header.extend(std::iter::repeat_n(0, 2 * faces));
+    }
+    header.push(0);
+
+    let mut header_pos = 0;
+    for shape in shapes {
+        let poly = &*shape.polyhedron;
+        collision_shapes.push(GpuCollisionShape {
+            center_of_mass: shape.position.to_array(),
+            linear_velocity: shape.linear_velocity.to_array(),
+            angular_velocity: shape.angular_velocity.to_array(),
+            ..GpuCollisionShape::default()
+        });
+
+        // Points in hair space
+        let first_vertex = (vertices.len() / 3) as u32;
+        let points: Vec<Vec3A> = poly
+            .points
+            .iter()
+            .map(|&p| shape.rotation * (shape.scale * p) + shape.position)
+            .collect();
+        for p in &points {
+            vertices.extend_from_slice(&p.to_array());
+        }
+
+        header_pos += 1;
+        let inside_out = is_inside_out(shape.scale);
+        for face in &poly.faces {
+            let mut face = face.clone();
+            let [a, b, c] = [face[0], face[1], face[2]].map(|i| points[i as usize]);
+            // Inside out shapes get the opposite winding
+            let plane = if inside_out {
+                face.reverse();
+                Plane::from_points_ccw(c, b, a)
+            } else {
+                Plane::from_points_ccw(a, b, c)
+            };
+            planes.push(plane.normal().extend(plane.constant()).to_array());
+            let start = (header.len() + indices.len()) as u32;
+            header[header_pos] = start;
+            header[header_pos + 1] = start + face.len() as u32;
+            header_pos += 2;
+            indices.extend(face.iter().map(|&v| v + first_vertex));
+        }
+    }
+    header.extend_from_slice(&indices);
+    vec![
+        (
+            B::CollisionShapes,
+            bytemuck::cast_slice(&collision_shapes).to_vec(),
+        ),
+        (B::ShapePlanes, bytemuck::cast_slice(&planes).to_vec()),
+        (B::ShapeVertices, bytemuck::cast_slice(&vertices).to_vec()),
+        (B::ShapeIndices, bytemuck::cast_slice(&header).to_vec()),
+    ]
+}
+
+/// The polyhedron of convex shape `shape`: a hull as it is, other convex shapes as the hull of
+/// their triangulation. `None` when that has no volume.
+fn polyhedron_of(
+    cache: &mut HashMap<usize, (ShapeRef, Option<Arc<Polyhedron>>)>,
+    shape: &ShapeRef,
+) -> Option<Arc<Polyhedron>> {
+    let key = Arc::as_ptr(shape) as *const () as usize;
+    let entry = cache.entry(key).or_insert_with(|| {
+        let poly = if let Some(hull) = shape.downcast_ref::<ConvexHullShape>() {
+            Some(Polyhedron::of_hull(hull))
+        } else {
+            let mut points = Vec::new();
+            shape.get_triangles(
+                &AABox::biggest(),
+                Vec3A::ZERO,
+                Quat::IDENTITY,
+                Vec3A::ONE,
+                &mut |t, _| {
+                    points.extend_from_slice(t);
+                    std::ops::ControlFlow::Continue(())
+                },
+            );
+            ConvexHullShapeSettings::with_convex_radius(points, 0.0)
+                .create()
+                .ok()
+                .and_then(|h| h.downcast_ref::<ConvexHullShape>().map(Polyhedron::of_hull))
+        };
+        (shape.clone(), poly.map(Arc::new))
+    });
+    entry.1.clone()
+}
+
+/// The polyhedra of `shape` placed at `position`/`rotation`/`scale`, descending into compound
+/// and decorated shapes; compound children outside `bounds` are skipped. Convex shapes are
+/// polyhedra; a plane is its quad, which collides on its front; the triangles of other shapes
+/// within `bounds` collide on both sides.
+// shortcut: compound children are culled by their bounds against `bounds` rather than by an
+// oriented box in compound space; move this into `Shape` when other users need it.
+fn collect_leaves(
+    cache: &mut HashMap<usize, (ShapeRef, Option<Arc<Polyhedron>>)>,
     shape: &ShapeRef,
     bounds: &AABox,
     position: Vec3A,
     rotation: Quat,
     scale: Vec3A,
-    out: &mut Vec<(ShapeRef, Vec3A, Quat, Vec3A)>,
+    out: &mut Vec<(Arc<Polyhedron>, Vec3A, Quat, Vec3A)>,
 ) {
     let any: &dyn Shape = &**shape;
     if let Some(compound) = any.as_compound() {
@@ -1360,40 +1418,54 @@ fn collect_leaf_hulls(
                 .shape
                 .world_space_bounds(&Affine3A::from_rotation_translation(r, p.into()), sc);
             if sub_bounds.overlaps(bounds) {
-                collect_leaf_hulls(&sub.shape, bounds, p, r, sc, out);
+                collect_leaves(cache, &sub.shape, bounds, p, r, sc, out);
             }
         }
-    } else if let Some(scaled) = any.downcast_ref::<ScaledShape>() {
+        return;
+    }
+    if let Some(scaled) = any.downcast_ref::<ScaledShape>() {
         let inner = any.as_decorated().unwrap().inner_shape();
-        collect_leaf_hulls(
-            inner,
-            bounds,
-            position,
-            rotation,
-            scale * scaled.scale(),
-            out,
-        );
-    } else if let Some(rt) = any.downcast_ref::<RotatedTranslatedShape>() {
+        let scale = scale * scaled.scale();
+        return collect_leaves(cache, inner, bounds, position, rotation, scale, out);
+    }
+    if let Some(rt) = any.downcast_ref::<RotatedTranslatedShape>() {
         let inner = any.as_decorated().unwrap().inner_shape();
-        collect_leaf_hulls(
-            inner,
-            bounds,
-            position,
-            rotation * rt.rotation(),
-            rt.transform_scale(scale),
-            out,
-        );
-    } else if let Some(oc) = any.downcast_ref::<OffsetCenterOfMassShape>() {
+        let (rotation, scale) = (rotation * rt.rotation(), rt.transform_scale(scale));
+        return collect_leaves(cache, inner, bounds, position, rotation, scale, out);
+    }
+    if let Some(oc) = any.downcast_ref::<OffsetCenterOfMassShape>() {
         let inner = any.as_decorated().unwrap().inner_shape();
-        collect_leaf_hulls(
-            inner,
-            bounds,
-            position - rotation * (scale * oc.offset()),
-            rotation,
-            scale,
-            out,
-        );
-    } else if any.sub_type() == ShapeSubType::ConvexHull {
-        out.push((shape.clone(), position, rotation, scale));
+        let position = position - rotation * (scale * oc.offset());
+        return collect_leaves(cache, inner, bounds, position, rotation, scale, out);
+    }
+    if any.as_convex().is_some()
+        && let Some(poly) = polyhedron_of(cache, shape)
+    {
+        out.push((poly, position, rotation, scale));
+        return;
+    }
+    // The rest in hair space relative to `position`
+    let mut local = *bounds;
+    local.translate(-position);
+    let mut triangles = Vec::new();
+    any.get_triangles(&local, Vec3A::ZERO, rotation, scale, &mut |t, _| {
+        triangles.push(*t);
+        std::ops::ControlFlow::Continue(())
+    });
+    let place = |points: Vec<Vec3A>, faces: Vec<Vec<u32>>| {
+        let poly = Arc::new(Polyhedron { points, faces });
+        (poly, position, Quat::IDENTITY, Vec3A::ONE)
+    };
+    if any.downcast_ref::<PlaneShape>().is_some() {
+        if let [t0, t1] = triangles[..] {
+            out.push(place(
+                vec![t0[0], t0[1], t0[2], t1[2]],
+                vec![vec![0, 1, 2, 3]],
+            ));
+        }
+        return;
+    }
+    for t in triangles {
+        out.push(place(t.to_vec(), vec![vec![0, 1, 2], vec![2, 1, 0]]));
     }
 }

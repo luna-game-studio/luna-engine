@@ -97,12 +97,13 @@ impl Kernel {
         }
     }
 
-    /// Whether binding 1 is the per iteration uniform (with a dynamic offset).
+    /// Whether binding 1 is the per iteration uniform.
     pub(crate) fn uses_iteration(self) -> bool {
         matches!(self, UpdateRoots | UpdateVelocity | UpdateVelocityIntegrate)
     }
 
-    /// Writability of the storage buffers at bindings 2, 3, ...
+    /// Writability of the storage buffers after the uniforms, at bindings 1, 2, ... (2, 3, ...
+    /// after the per iteration uniform).
     pub(crate) fn storage(self) -> &'static [bool] {
         const R: bool = false;
         const W: bool = true;
@@ -158,23 +159,14 @@ impl HairShaders {
                 kind,
                 count: None,
             };
-            let mut entries = vec![entry(
-                0,
-                BindingKind::UniformBuffer {
-                    dynamic_offset: false,
-                },
-            )];
-            if kernel.uses_iteration() {
-                entries.push(entry(
-                    1,
-                    BindingKind::UniformBuffer {
-                        dynamic_offset: true,
-                    },
-                ));
-            }
+            let uniform = BindingKind::UniformBuffer {
+                dynamic_offset: false,
+            };
+            let uniforms = 1 + kernel.uses_iteration() as u32;
+            let mut entries: Vec<_> = (0..uniforms).map(|b| entry(b, uniform)).collect();
             for (i, &writable) in kernel.storage().iter().enumerate() {
                 entries.push(entry(
-                    2 + i as u32,
+                    uniforms + i as u32,
                     BindingKind::StorageBuffer {
                         read_only: !writable,
                         dynamic_offset: false,
@@ -220,17 +212,16 @@ mod tests {
             .unwrap_or_else(|e| panic!("{kernel:?}: {e:?}"));
             // WebGPU's default maxStorageBuffersPerShaderStage
             assert!(kernel.storage().len() <= 8, "{kernel:?}");
-            // Every declared binding is in the layout
-            let bindings = module
+            // Every declared binding is in the layout, numbered without gaps as render passes
+            // need
+            let mut bindings: Vec<u32> = module
                 .global_variables
                 .iter()
-                .filter_map(|(_, v)| v.binding.as_ref())
-                .count();
-            assert_eq!(
-                bindings,
-                1 + kernel.uses_iteration() as usize + kernel.storage().len(),
-                "{kernel:?}"
-            );
+                .filter_map(|(_, v)| v.binding.as_ref().map(|b| b.binding))
+                .collect();
+            bindings.sort();
+            let count = 1 + kernel.uses_iteration() as u32 + kernel.storage().len() as u32;
+            assert_eq!(bindings, (0..count).collect::<Vec<_>>(), "{kernel:?}");
         }
     }
 }

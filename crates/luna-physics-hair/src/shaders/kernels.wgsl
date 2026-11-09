@@ -2,9 +2,9 @@
 // markers and builds one module per kernel from the shared snippets plus its section.
 
 //! kernel teleport
-@group(0) @binding(2) var<storage, read> static_data: array<u32>;
-@group(0) @binding(3) var<storage, read_write> positions: array<HairPosition>;
-@group(0) @binding(4) var<storage, read_write> velocities: array<HairVelocity>;
+@group(0) @binding(1) var<storage, read> static_data: array<u32>;
+@group(0) @binding(2) var<storage, read_write> positions: array<HairPosition>;
+@group(0) @binding(3) var<storage, read_write> velocities: array<HairVelocity>;
 
 // Puts every vertex in its modeled pose at rest
 @compute @workgroup_size(PER_VERTEX_BATCH)
@@ -18,10 +18,10 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel apply_delta_transform
-@group(0) @binding(2) var<storage, read> static_data: array<u32>;
-@group(0) @binding(3) var<storage, read> materials: array<HairMaterial>;
-@group(0) @binding(4) var<storage, read_write> positions: array<HairPosition>;
-@group(0) @binding(5) var<storage, read_write> velocities: array<HairVelocity>;
+@group(0) @binding(1) var<storage, read> static_data: array<u32>;
+@group(0) @binding(2) var<storage, read> materials: array<HairMaterial>;
+@group(0) @binding(3) var<storage, read_write> positions: array<HairPosition>;
+@group(0) @binding(4) var<storage, read_write> velocities: array<HairVelocity>;
 
 // Moves the vertices with the change of the hair transform, by the world transform influence
 @compute @workgroup_size(PER_VERTEX_BATCH)
@@ -52,10 +52,10 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel skin_vertices
-@group(0) @binding(2) var<storage, read> scalp_vertices: array<f32>;
-@group(0) @binding(3) var<storage, read> scalp_skin_weights: array<HairSkinWeight>;
-@group(0) @binding(4) var<storage, read> scalp_joint_matrices: array<mat4x4f>;
-@group(0) @binding(5) var<storage, read_write> scalp_vertices_out: array<f32>;
+@group(0) @binding(1) var<storage, read> scalp_vertices: array<f32>;
+@group(0) @binding(2) var<storage, read> scalp_skin_weights: array<HairSkinWeight>;
+@group(0) @binding(3) var<storage, read> scalp_joint_matrices: array<mat4x4f>;
+@group(0) @binding(4) var<storage, read_write> scalp_vertices_out: array<f32>;
 
 // Linear blend skinning of the scalp mesh
 @compute @workgroup_size(PER_VERTEX_BATCH)
@@ -79,12 +79,12 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel skin_roots
-@group(0) @binding(2) var<storage, read> skin_points: array<HairSkinPoint>;
-@group(0) @binding(3) var<storage, read> scalp_vertices: array<f32>;
-@group(0) @binding(4) var<storage, read> scalp_triangles: array<u32>;
-@group(0) @binding(5) var<storage, read> static_data: array<u32>;
-@group(0) @binding(6) var<storage, read_write> positions: array<HairPosition>;
-@group(0) @binding(7) var<storage, read_write> global_pose_transforms: array<HairGlobalPoseTransform>;
+@group(0) @binding(1) var<storage, read> skin_points: array<HairSkinPoint>;
+@group(0) @binding(2) var<storage, read> scalp_vertices: array<f32>;
+@group(0) @binding(3) var<storage, read> scalp_triangles: array<u32>;
+@group(0) @binding(4) var<storage, read> static_data: array<u32>;
+@group(0) @binding(5) var<storage, read_write> positions: array<HairPosition>;
+@group(0) @binding(6) var<storage, read_write> global_pose_transforms: array<HairGlobalPoseTransform>;
 
 fn scalp_vertex(i: u32) -> vec3f {
     return mat44_mul_3x3(ctx.scalp_to_head, vec3f(scalp_vertices[3u * i], scalp_vertices[3u * i + 1u], scalp_vertices[3u * i + 2u]));
@@ -125,10 +125,10 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel apply_global_pose
-@group(0) @binding(2) var<storage, read> static_data: array<u32>;
-@group(0) @binding(3) var<storage, read> materials: array<HairMaterial>;
-@group(0) @binding(4) var<storage, read> global_pose_transforms: array<HairGlobalPoseTransform>;
-@group(0) @binding(5) var<storage, read_write> positions: array<HairPosition>;
+@group(0) @binding(1) var<storage, read> static_data: array<u32>;
+@group(0) @binding(2) var<storage, read> materials: array<HairMaterial>;
+@group(0) @binding(3) var<storage, read> global_pose_transforms: array<HairGlobalPoseTransform>;
+@group(0) @binding(4) var<storage, read_write> positions: array<HairPosition>;
 
 // Hair that only follows its global pose: no simulation
 @compute @workgroup_size(PER_VERTEX_BATCH)
@@ -145,11 +145,11 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel calculate_collision_planes
-@group(0) @binding(2) var<storage, read> positions: array<HairPosition>;
-@group(0) @binding(3) var<storage, read> shape_planes: array<vec4f>;
-@group(0) @binding(4) var<storage, read> shape_vertices: array<f32>;
-@group(0) @binding(5) var<storage, read> shape_indices: array<u32>;
-@group(0) @binding(6) var<storage, read_write> collision_planes: array<HairCollisionPlane>;
+@group(0) @binding(1) var<storage, read> positions: array<HairPosition>;
+@group(0) @binding(2) var<storage, read> shape_planes: array<vec4f>;
+@group(0) @binding(3) var<storage, read> shape_vertices: array<f32>;
+@group(0) @binding(4) var<storage, read> shape_indices: array<u32>;
+@group(0) @binding(5) var<storage, read_write> collision_planes: array<HairCollisionPlane>;
 
 fn shape_vertex(i: u32) -> vec3f {
     return vec3f(shape_vertices[3u * i], shape_vertices[3u * i + 1u], shape_vertices[3u * i + 2u]);
@@ -250,7 +250,7 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel grid_clear
-@group(0) @binding(2) var<storage, read_write> grid: array<vec4i>;
+@group(0) @binding(1) var<storage, read_write> grid: array<vec4i>;
 
 @compute @workgroup_size(PER_GRID_CELL_BATCH)
 fn main(@builtin(global_invocation_id) tid: vec3u) {
@@ -262,10 +262,10 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel grid_accumulate
-@group(0) @binding(2) var<storage, read> static_data: array<u32>;
-@group(0) @binding(3) var<storage, read> positions: array<HairPosition>;
-@group(0) @binding(4) var<storage, read> velocities: array<HairVelocity>;
-@group(0) @binding(5) var<storage, read_write> grid: array<atomic<i32>>;
+@group(0) @binding(1) var<storage, read> static_data: array<u32>;
+@group(0) @binding(2) var<storage, read> positions: array<HairPosition>;
+@group(0) @binding(3) var<storage, read> velocities: array<HairVelocity>;
+@group(0) @binding(4) var<storage, read_write> grid: array<atomic<i32>>;
 
 fn atomic_add_velocity_and_density(cell: u32, value: vec4i) {
     atomicAdd(&grid[4u * cell], value.x);
@@ -303,7 +303,7 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel grid_normalize
-@group(0) @binding(2) var<storage, read_write> grid: array<vec4i>;
+@group(0) @binding(1) var<storage, read_write> grid: array<vec4i>;
 
 // Fixed point back to float; velocity sums become average velocities
 @compute @workgroup_size(PER_GRID_CELL_BATCH)
@@ -323,12 +323,12 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel integrate
-@group(0) @binding(2) var<storage, read> static_data: array<u32>;
-@group(0) @binding(3) var<storage, read> grid: array<vec4f>;
-@group(0) @binding(4) var<storage, read> materials: array<HairMaterial>;
-@group(0) @binding(5) var<storage, read> velocities: array<HairVelocity>;
-@group(0) @binding(6) var<storage, read_write> positions: array<HairPosition>;
-@group(0) @binding(7) var<storage, read_write> previous_positions: array<HairPosition>;
+@group(0) @binding(1) var<storage, read> static_data: array<u32>;
+@group(0) @binding(2) var<storage, read> grid: array<vec4f>;
+@group(0) @binding(3) var<storage, read> materials: array<HairMaterial>;
+@group(0) @binding(4) var<storage, read> velocities: array<HairVelocity>;
+@group(0) @binding(5) var<storage, read_write> positions: array<HairPosition>;
+@group(0) @binding(6) var<storage, read_write> previous_positions: array<HairPosition>;
 
 // The first integration of a step
 @compute @workgroup_size(PER_VERTEX_BATCH)
@@ -377,9 +377,9 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel update_strands
-@group(0) @binding(2) var<storage, read> static_data: array<u32>;
-@group(0) @binding(3) var<storage, read> materials: array<HairMaterial>;
-@group(0) @binding(4) var<storage, read_write> positions: array<HairPosition>;
+@group(0) @binding(1) var<storage, read> static_data: array<u32>;
+@group(0) @binding(2) var<storage, read> materials: array<HairMaterial>;
+@group(0) @binding(3) var<storage, read_write> positions: array<HairPosition>;
 
 // Keeps a vertex within the summed rest lengths of the root (long range attachment)
 fn apply_lra(x0: vec3f, max_dist: f32, v: ptr<function, HairPosition>) {
@@ -584,9 +584,9 @@ fn main(@builtin(global_invocation_id) tid: vec3u) {
 }
 
 //! kernel calculate_render_positions
-@group(0) @binding(2) var<storage, read> svertex_influences: array<HairSVertexInfluence>;
-@group(0) @binding(3) var<storage, read> positions: array<HairPosition>;
-@group(0) @binding(4) var<storage, read_write> render_positions: array<f32>;
+@group(0) @binding(1) var<storage, read> svertex_influences: array<HairSVertexInfluence>;
+@group(0) @binding(2) var<storage, read> positions: array<HairPosition>;
+@group(0) @binding(3) var<storage, read_write> render_positions: array<f32>;
 
 // Each render vertex follows its simulated vertices, weighted
 @compute @workgroup_size(PER_RENDER_VERTEX_BATCH)
