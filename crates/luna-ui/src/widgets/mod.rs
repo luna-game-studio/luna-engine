@@ -1,9 +1,9 @@
 //! Widget families: their components, kinds, measures and drawing.
 
-pub mod joystick;
 pub mod button;
 mod button_look;
 pub mod foldable;
+pub mod joystick;
 pub(crate) mod label;
 pub mod panner;
 pub mod range;

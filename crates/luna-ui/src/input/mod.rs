@@ -57,8 +57,8 @@ pub use nav::{
     SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, find_focus_neighbor, find_next_valid_focus,
     find_prev_valid_focus,
 };
-pub(crate) use shortcut::matches as matches_shortcut;
 pub use panel::UiWorldPanel;
+pub(crate) use shortcut::matches as matches_shortcut;
 pub use shortcut::{SHORTCUT_EVENTS, UiShortcut, UiShortcutDef};
 pub use tooltip::TOOLTIP_BLOB;
 

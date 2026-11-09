@@ -1965,12 +1965,16 @@ dependencies = [
 name = "luna-example-gameplay"
 version = "0.1.0"
 dependencies = [
+ "luna-agent-link",
  "luna-app",
+ "luna-capi",
  "luna-ecs",
  "luna-logic",
+ "luna-mcp",
  "luna-physics-module",
  "luna-scene",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
