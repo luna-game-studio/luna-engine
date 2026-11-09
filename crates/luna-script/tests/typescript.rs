@@ -4,7 +4,8 @@
 mod common;
 
 use common::*;
-use luna_app::CapError;
+use luna_app::reflect::{parse_channel, parse_descriptor};
+use luna_app::{CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
 use serde_json::json;
 
 #[test]
@@ -64,4 +65,156 @@ fn typescript_errors_report_source_positions() {
         why.contains("SyntaxError") && why.contains("main.ts:4:"),
         "{why}"
     );
+}
+
+/// The API table `t.prov` provides.
+const STATS: &str = r#"{
+  "api": {"name": "t.prov.stats.v1", "minor": 0},
+  "functions": [
+    {"name": "heal", "since": 0, "thread": "exclusive", "doc": "Heals `who` by `amount`.",
+     "input": {"name": "t-prov::Heal", "size": 16, "align": 8, "fields": [
+       {"name": "who", "offset": 0, "kind": "entity", "count": 1},
+       {"name": "amount", "offset": 8, "kind": "f32", "count": 1}]},
+     "output": {"name": "t-prov::Healed", "size": 4, "align": 4, "fields": [
+       {"name": "hp", "offset": 0, "kind": "f32", "count": 1}]}}
+  ]
+}"#;
+
+/// A Rust module with a component, a channel and an API table.
+struct Provider;
+
+impl Module for Provider {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("t.prov", "1.0.0").provides_api("t.prov.stats.v1", 0)
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let health = json!({ "name": "t-prov::Health", "size": 8, "align": 4, "fields": [
+            { "name": "hp", "offset": 0, "kind": "f32", "count": 1 },
+            { "name": "pos", "offset": 4, "kind": "u8", "count": 3 }] });
+        let hurt = json!({ "record": { "name": "t-prov::Hurt", "size": 4, "align": 4, "fields": [
+            { "name": "amount", "offset": 0, "kind": "f32", "count": 1 }] }, "capacity": 16, "payload_bytes": 0 });
+        let world = ctx.world();
+        world
+            .register_dynamic(parse_descriptor(&health).unwrap())
+            .unwrap();
+        world
+            .register_channel(parse_channel(&hurt).unwrap())
+            .unwrap();
+        ctx.provide_api(STATS, |_| luna_abi::status::OK)
+    }
+}
+
+/// Imports `t.prov` and lists what it got.
+const USER: &str = r#"
+import { capability } from "luna";
+import { Health, Hurt, stats } from "t.prov";
+export function load(): void {
+  capability({ id: "user.contract.get", effects: "read_only", summary: "Lists its imports." },
+    () => ({
+      health: Health.name, id: Health.id, fields: Health.fields.map((f) => f.name),
+      hurt: Hurt.name, api: stats.name, entries: stats.description.functions.map((f) => f.name),
+    }));
+}
+"#;
+
+#[test]
+fn a_script_imports_the_contract_of_a_module_it_requires() {
+    let mut app = app();
+    app.add_module(Provider).unwrap();
+    let requires = "[[requires]]\nname = \"t.prov\"\nversion = \"*\"\n";
+    ts(&mut app, "t.user", requires, USER).unwrap();
+
+    let got = app.invoke("user.contract.get", json!({})).unwrap();
+    let health = id(&app, "t-prov::Health").0;
+    assert_eq!(
+        got,
+        json!({
+            "health": "t-prov::Health", "id": health, "fields": ["hp", "pos"],
+            "hurt": "t-prov::Hurt", "api": "t.prov.stats.v1", "entries": ["heal"],
+        })
+    );
+
+    // Using one of its API tables makes it a dependency too.
+    let uses = "[uses]\napis = [{ name = \"t.prov.stats.v1\", minor = 0 }]\n";
+    let user = USER.replace("user.contract.get", "user2.contract.get");
+    ts(&mut app, "t.user2", uses, &user).unwrap();
+}
+
+#[test]
+fn importing_the_contract_of_an_unrequired_module_fails_naming_it() {
+    let mut app = app();
+    app.add_module(Provider).unwrap();
+    let why = ts(&mut app, "t.user", "", USER).unwrap_err().to_string();
+    assert!(
+        why.contains("main.ts imports `t.prov`") && why.contains("[[requires]]"),
+        "{why}"
+    );
+    assert_eq!(state(&app, "t.user"), Some(ModuleState::Disabled));
+}
+
+#[test]
+fn contract_views_read_another_modules_components() {
+    let mut app = app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    let requires = "[[requires]]\nname = \"luna.scene\"\nversion = \"*\"\n";
+    ts(
+        &mut app,
+        "t.seen",
+        requires,
+        r#"
+import { component, f32, system } from "luna";
+import { Transform } from "luna.scene";
+export const Seen = component("t.seen::Seen", { x: f32 });
+export function load(): void {
+  system({ name: "t.seen.read", query: { read: [Transform], write: [Seen] }, run(chunk) {
+    const t = chunk.read(Transform), s = chunk.write(Seen);
+    for (let i = 0; i < chunk.len; i++) s.setX(i, t.translation(i, 0) + t.scale(i, 1));
+  }});
+}
+"#,
+    )
+    .unwrap();
+    let t = luna_scene::Transform {
+        translation: [3.0, 0.0, 0.0],
+        scale: [1.0, 2.0, 1.0],
+        ..luna_scene::Transform::IDENTITY
+    };
+    let e = app.world.spawn((t,));
+    let seen = id(&app, "t.seen::Seen");
+    app.world.insert_raw(e, &[(seen, &[0; 4][..])]).unwrap();
+
+    app.update();
+
+    let x = read(&app, e, "t.seen::Seen").unwrap();
+    assert_eq!(f32::from_ne_bytes(x[..4].try_into().unwrap()), 5.0);
+}
+
+#[test]
+fn ts_and_js_files_import_each_other() {
+    let mut app = app();
+    let files = [
+        (
+            "main.ts",
+            r#"import { capability } from "luna";
+import { twice } from "./lib/math.js";
+import { label } from "./lib/label";
+export function load(): void {
+  capability({ id: "files.both.get", effects: "read_only", summary: "Both." },
+    () => ({ four: twice(2), label }));
+}"#,
+        ),
+        (
+            "lib/math.ts",
+            "export const twice = (x: number): number => 2 * x;",
+        ),
+        (
+            "lib/label.js",
+            "import { twice } from \"./math\"; export const label = `x${twice(3)}`;",
+        ),
+    ];
+    let manifest = "name = \"t.both\"\nversion = \"0.1.0\"\n";
+    luna_script::load_files(&mut app, manifest, "main.ts", files).unwrap();
+    let got = app.invoke("files.both.get", json!({})).unwrap();
+    assert_eq!(got, json!({ "four": 4, "label": "x6" }));
 }
