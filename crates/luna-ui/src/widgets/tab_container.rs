@@ -267,22 +267,50 @@ fn set_visible(world: &mut World, e: Entity, v: bool) {
     }
 }
 
-/// Shows the page the container shows (the current one, or out of a root's tree the one set to
-/// become current) and hides the others.
+/// Shows the current page and hides the others (Godot's `_repaint`); what it shows is no
+/// change made in the World.
 fn repaint(world: &mut World, c: Entity) {
     let bar = container_bar(world, c);
-    let mut t = tc(world, c);
     let current = get_bar(world, bar).current;
-    let shown = if !in_tree(world, c) && t.setup_current > SETUP_NONE {
-        t.setup_current
-    } else {
-        current
-    };
     for (i, p) in pages(world, c).into_iter().enumerate() {
-        set_visible(world, p, i as i32 == shown);
+        set_visible(world, p, i as i32 == current);
     }
+    let mut t = tc(world, c);
     t.last_current = current;
     put_tc(world, c, t);
+    snapshot(world, c, bar);
+}
+
+/// Blob on a tab container: each page (entity bits, `u64` little-endian) with whether it was
+/// visible and its tab hidden (a byte each) when `luna.ui` last looked.
+const PAGES_BLOB: &str = "luna-ui::tab_pages";
+
+fn snapshot(world: &mut World, c: Entity, bar: Entity) {
+    let tabs = tab_list(world, bar);
+    let mut bytes = Vec::new();
+    for (i, p) in pages(world, c).into_iter().enumerate() {
+        let hidden = tabs.get(i).is_some_and(|&t| world.get::<UiTab>(t).is_some_and(|t| t.hidden));
+        bytes.extend(p.to_bits().to_le_bytes());
+        bytes.push(visible(world, p) as u8);
+        bytes.push(hidden as u8);
+    }
+    let id = world.register_blob(PAGES_BLOB);
+    if world.blob(c, id) != Some(&bytes[..]) {
+        world.set_blob(c, id, bytes);
+    }
+}
+
+/// The pages' state at the last snapshot: (page, visible, tab hidden).
+fn snapshotted(world: &World, c: Entity) -> Vec<(Entity, bool, bool)> {
+    let id = world.blob_id(PAGES_BLOB);
+    let bytes = id.and_then(|id| world.blob(c, id)).unwrap_or_default();
+    bytes
+        .chunks_exact(10)
+        .filter_map(|ch| {
+            let e = Entity::from_bits(u64::from_le_bytes(ch[..8].try_into().unwrap()))?;
+            Some((e, ch[8] != 0, ch[9] != 0))
+        })
+        .collect()
 }
 
 fn get_bar(world: &World, bar: Entity) -> UiTabBar {
@@ -300,15 +328,18 @@ pub(crate) fn current_changed(world: &mut World, bar: Entity) {
 /// container to enter one.
 pub(crate) fn set_current(world: &mut World, c: Entity, i: i32) -> Result<(), String> {
     sync_container(world, c);
+    apply_current(world, c, i)
+}
+
+fn apply_current(world: &mut World, c: Entity, i: i32) -> Result<(), String> {
     if !in_tree(world, c) {
         let mut t = tc(world, c);
         t.setup_current = i;
         put_tc(world, c, t);
-        repaint(world, c);
         return Ok(());
     }
     let bar = container_bar(world, c);
-    set_current_tab(world, bar, i)
+    super::tabs::set_current(world, bar, i, events::CAUSE_API)
 }
 
 /// Moves page `from` of tab container `c` to index `to` among its pages; its tab follows.
@@ -404,6 +435,7 @@ pub(crate) fn sync_container(world: &mut World, c: Entity) {
     let t = tc(world, c);
     set_visible(world, bar, t.tabs_visible);
     let pages = pages(world, c);
+    let mut repaint = false;
     let mut list = super::tabs::recorded(world, bar);
     // Tabs whose page left (or that are no tabs of this bar any more).
     let mut i = 0;
@@ -443,6 +475,7 @@ pub(crate) fn sync_container(world: &mut World, c: Entity) {
             continue;
         }
         set_visible(world, p, false);
+        repaint |= !in_tree(world, c);
         let tab = spawn(world, "tab", Some(bar)).expect("a tab bar is a node");
         super::tabs::adopt(world, bar, tab);
         let title = world.blob(p, name).unwrap_or_default().to_vec();
@@ -476,69 +509,73 @@ pub(crate) fn sync_container(world: &mut World, c: Entity) {
     let mut t = tc(world, c);
     if inside != t.entered {
         t.entered = inside;
-        let setup = std::mem::replace(&mut t.setup_current, SETUP_NONE);
-        if !inside {
-            t.setup_current = setup;
+        let setup = t.setup_current;
+        if inside {
+            t.setup_current = SETUP_NONE;
         }
         put_tc(world, c, t);
-        if inside {
-            repaint(world, c);
-            if setup > SETUP_NONE {
-                let _ = super::tabs::set_current(world, bar, setup, events::CAUSE_API);
-            }
+        if inside && setup > SETUP_NONE {
+            let _ = super::tabs::set_current(world, bar, setup, events::CAUSE_API);
         }
     }
     // A current tab written to the bar directly.
     if get_bar(world, bar).current != tc(world, c).last_current {
-        repaint(world, c);
+        repaint = true;
     }
-    follow_visibility(world, c, bar);
-    repaint(world, c);
+    if follow_visibility(world, c, bar) {
+        repaint = true;
+    }
+    if repaint {
+        self::repaint(world, c);
+    }
+    snapshot(world, c, bar);
 }
 
-/// Pages shown or hidden in the World (Godot's `_on_tab_visibility_changed`); a hidden tab
-/// hides its page.
-fn follow_visibility(world: &mut World, c: Entity, bar: Entity) {
+/// Applies pages shown or hidden in the World since the last snapshot (Godot's
+/// `_on_tab_visibility_changed`): a page shown becomes current; the current page hidden hands
+/// over to the next available tab, else the previous, else none, but stays shown as the only tab
+/// when tabs cannot be deselected. A tab newly hidden or shown hides its page. Returns whether
+/// the pages must be shown again as the current tab says.
+fn follow_visibility(world: &mut World, c: Entity, bar: Entity) -> bool {
+    let snap = snapshotted(world, c);
     let pages = pages(world, c);
     let tabs = tab_list(world, bar);
+    let mut again = false;
     for (i, &p) in pages.iter().enumerate() {
-        if tabs
+        let hidden = tabs
             .get(i)
-            .is_some_and(|&tab| world.get::<UiTab>(tab).is_some_and(|t| t.hidden))
-        {
+            .is_some_and(|&t| world.get::<UiTab>(t).is_some_and(|t| t.hidden));
+        if snap.iter().any(|s| s.0 == p && s.2 != hidden) {
             set_visible(world, p, false);
+            again = true;
         }
     }
-    let t = tc(world, c);
-    let shown = if !in_tree(world, c) && t.setup_current > SETUP_NONE {
-        t.setup_current
-    } else {
-        t.last_current
-    };
-    let seen: Vec<bool> = pages.iter().map(|&p| visible(world, p)).collect();
-    for (i, &v) in seen.iter().enumerate() {
-        let i = i as i32;
-        let current = current_tab(world, c);
-        let expected = i == shown;
-        if v == expected {
-            continue;
-        }
-        if !v && i == current {
-            let b = get_bar(world, bar);
+    let changed: Vec<(i32, Entity, bool)> = pages
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &p)| {
+            let was = snap.iter().find(|s| s.0 == p)?.1;
+            let now = visible(world, p);
+            (now != was).then_some((i as i32, p, now))
+        })
+        .collect();
+    for (i, p, shown) in changed {
+        let current = get_bar(world, bar).current;
+        if !shown && current == i {
             let count = pages.len();
-            if b.deselect_enabled || count == 0 {
-                let _ = set_current(world, c, -1);
-            } else if count > 1
-                && !select_next_available(world, bar)
-                && !select_previous_available(world, bar)
+            if get_bar(world, bar).deselect_enabled || count == 0 {
+                let _ = apply_current(world, c, -1);
+            } else if count == 1 {
+                set_visible(world, p, true);
+            } else if !select_next_available(world, bar) && !select_previous_available(world, bar)
             {
-                let _ = set_current(world, c, -1);
+                let _ = apply_current(world, c, -1);
             }
-        } else if v && i != current {
-            let _ = set_current(world, c, i);
+        } else if shown && current != i {
+            let _ = apply_current(world, c, i);
         }
-        break;
     }
+    again
 }
 
 /// Hands the container's tab theme items to its bar as the bar's own.
