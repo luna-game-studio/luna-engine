@@ -51,7 +51,10 @@ fn every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut paths = Vec::new();
     files(&root.join("crates/luna-script/examples"), &mut paths);
-    files(&root.join("crates/luna-example-gameplay/scripts"), &mut paths);
+    files(
+        &root.join("crates/luna-example-gameplay/scripts"),
+        &mut paths,
+    );
     paths.push(root.join("crates/luna-script/tests/guide.rs"));
     let sources: Vec<String> = paths
         .iter()
@@ -59,9 +62,14 @@ fn every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples() {
         .collect();
     let guide = blocks(&root, "docs/guides/scripting.md", |lang| lang != "text");
     // The module-authoring guide's other blocks are sketches in Rust, C and TOML.
-    let authoring = blocks(&root, "docs/guides/module-authoring.md", |lang| lang == "ts");
+    let authoring = blocks(&root, "docs/guides/module-authoring.md", |lang| {
+        lang == "ts"
+    });
     assert!(guide.len() >= 10, "only {} code blocks found", guide.len());
-    assert!(!authoring.is_empty(), "the module-authoring guide shows no TypeScript");
+    assert!(
+        !authoring.is_empty(),
+        "the module-authoring guide shows no TypeScript"
+    );
     for (lang, code) in guide.iter().chain(&authoring) {
         assert!(
             sources.iter().any(|s| s.contains(code.as_str())),
