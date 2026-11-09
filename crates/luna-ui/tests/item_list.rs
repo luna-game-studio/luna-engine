@@ -471,10 +471,17 @@ fn toggle_mode_flips_the_pressed_item_and_makes_it_current() {
 #[test]
 fn arrows_move_and_select_in_single_mode_and_the_first_row_lets_focus_move_on() {
     let mut ui = UiTestApp::new();
-    let above = ui.spawn("button", ui.root);
+    // Focus moves between controls under one root control.
+    let top = ui.spawn("control", ui.root);
+    set_size(ui.world(), top, [300.0, 300.0], false).unwrap();
+    let above = ui.spawn("button", top);
     set_size(ui.world(), above, [50.0, 20.0], false).unwrap();
-    let l = list(&mut ui, [100.0, 200.0]);
-    set_position(ui.world(), l, [0.0, 40.0], false).unwrap();
+    let l = ui.spawn("item_list", top);
+    let rect = UiRect {
+        position: [0.0, 40.0],
+        size: [100.0, 200.0],
+    };
+    set_rect(ui.world(), l, rect).unwrap();
     let items: Vec<Entity> = ["a", "b", "c"].iter().map(|t| add(&mut ui, l, t)).collect();
     ui.step();
     grab_focus(ui.world(), l).unwrap();

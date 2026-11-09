@@ -1296,3 +1296,88 @@ params = [
   { name = "control", type = "entity" },
 ]
 returns = "luna-ui::ScrollDone"
+
+[[entry]]
+id = "luna-ui::UiItemList"
+kind = "component"
+summary = "An item list's configuration (select mode, icon mode, columns, text lines, icon sizes, auto size, wrapping, scroll hints) and the scroll position luna.ui writes."
+details = "An item list's configuration. `select_mode` (`LIST_SELECT_*`); `icon_mode` (`ICON_MODE_*`); `max_columns` (0: as many as fit); `max_text_lines` (at least 1) lines of text under a top icon; `fixed_column_width` (0: the item's own); `fixed_icon_size` (both axes above 0 to apply) and `icon_scale`; `same_column_width`; `auto_width` and `auto_height` make the content the list's minimum; `wraparound_items` wraps items into rows (else one row scrolls sideways); `text_overrun` (`text::OVERRUN_*`); `scroll_hint_mode` (`LIST_HINT_*`) tiled with `tile_scroll_hint`; `allow_reselect`, `allow_rmb_select`, `allow_search`. Written by `luna.ui`: `scroll`, the whole-pixel scroll position (the bars' values, truncated)."
+fields = [
+  { name = "fixed_icon_size", type = "i32[2]" },
+  { name = "scroll", type = "i32[2]" },
+  { name = "icon_scale", type = "f32" },
+  { name = "fixed_column_width", type = "i32" },
+  { name = "max_columns", type = "i32" },
+  { name = "max_text_lines", type = "i32" },
+  { name = "select_mode", type = "u8" },
+  { name = "icon_mode", type = "u8" },
+  { name = "text_overrun", type = "u8" },
+  { name = "scroll_hint_mode", type = "u8" },
+  { name = "allow_reselect", type = "bool" },
+  { name = "allow_rmb_select", type = "bool" },
+  { name = "allow_search", type = "bool" },
+  { name = "auto_width", type = "bool" },
+  { name = "auto_height", type = "bool" },
+  { name = "same_column_width", type = "bool" },
+  { name = "wraparound_items", type = "bool" },
+  { name = "tile_scroll_hint", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiItemListState"
+kind = "component"
+summary = "What an item list remembers between inputs: its current, hovered and Shift-anchor items, a press awaiting its release, the last click and the type-ahead time."
+details = "What an item list remembers between inputs, written by `luna.ui` (and `current` by the selection functions): the `current` item (the keyboard cursor), the `hovered` one, the anchor of a Shift range, a press whose single selection waits for its release (`deferred`), the last left press (`clicked` at `click_at`, `click_time`), when the type-ahead text was last typed (`search_time`), a pending `ensure_visible`, and `layout_key`, the item settings the items were last measured with."
+fields = [
+  { name = "current", type = "entity" },
+  { name = "hovered", type = "entity" },
+  { name = "shift_anchor", type = "entity" },
+  { name = "deferred", type = "entity" },
+  { name = "click_time", type = "f64" },
+  { name = "search_time", type = "f64" },
+  { name = "layout_key", type = "u64" },
+  { name = "click_at", type = "f32[2]" },
+  { name = "clicked", type = "bool" },
+  { name = "ensure_visible", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiListItem"
+kind = "component"
+summary = "An item of the item list it is a child of; its text is its `luna-ui::text` blob."
+details = "An item of the item list it is a child of; its text is its `luna-ui::text` blob. `icon` is a texture entity drawn with `icon_modulate`, cut to `icon_region` (x, y, width, height; a zero size takes the whole texture) and drawn sideways when `icon_transposed`. `custom_fg` replaces the text colour and `custom_bg` fills the item when their alpha is above 0. Only `selectable` items that are not `disabled` can be selected; a disabled item ignores clicks and draws at half alpha. `look` (`LOOK_*`) is written by `luna.ui`."
+fields = [
+  { name = "icon", type = "entity" },
+  { name = "icon_region", type = "f32[4]" },
+  { name = "icon_modulate", type = "f32[4]" },
+  { name = "custom_fg", type = "f32[4]" },
+  { name = "custom_bg", type = "f32[4]" },
+  { name = "selectable", type = "bool" },
+  { name = "selected", type = "bool" },
+  { name = "disabled", type = "bool" },
+  { name = "icon_transposed", type = "bool" },
+  { name = "look", type = "u8" },
+]
+
+[[entry]]
+id = "luna.ui.item_list.v1.select"
+kind = "api"
+summary = "Selects `item` of item list `node`, alone and as the current item with `single` 1 or in single select mode, else in addition."
+details = "Selects `item` of item list `node` (Godot's `select`): with `single` 1, or in single select mode, it becomes the only selected item and the list's current one; else it joins the selection. An item that is not selectable or is disabled stays as it is. Emits nothing. `NOT_FOUND` if `node` is no item list or `item` is not one of its items."
+params = [
+  { name = "node", type = "entity" },
+  { name = "item", type = "entity" },
+  { name = "single", type = "u32" },
+]
+returns = "luna-ui::ItemListDone"
+
+[[entry]]
+id = "luna.ui.item_list.v1.deselect"
+kind = "api"
+summary = "Deselects `item` of item list `node`, or with `item` 0 every item."
+details = "Deselects `item` of item list `node` (Godot's `deselect`; in single select mode the list then has no current item), or with `item` 0 every item, leaving no current item (Godot's `deselect_all`). Emits nothing. `NOT_FOUND` if `node` is no item list or `item` is not one of its items."
+params = [
+  { name = "node", type = "entity" },
+  { name = "item", type = "entity" },
+]
+returns = "luna-ui::ItemListDone"

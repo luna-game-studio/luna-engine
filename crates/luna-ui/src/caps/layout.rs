@@ -37,6 +37,9 @@ fn arranger_json(a: &Arranger) -> Value {
         Arranger::Scroll(s) => {
             json!({"scroll": {"modes": s.modes, "margins": s.margins, "scroll": s.scroll}})
         }
+        Arranger::ItemList(l) => {
+            json!({"item_list": {"margins": l.margins, "scroll": l.scroll, "wrap": l.wrap}})
+        }
     }
 }
 

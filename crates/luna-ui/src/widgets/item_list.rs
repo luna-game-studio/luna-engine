@@ -1508,8 +1508,9 @@ pub(crate) fn key(
     }
     let search = search_text(world, e);
     let searching = !search.is_empty() && now(world) - s.search_time < SEARCH_INTERVAL * 2.0;
-    let type_ahead = |world: &mut World, range: &mut dyn Iterator<Item = i64>| {
+    let type_ahead = |world: &mut World, range: Vec<i64>| {
         let hit = range
+            .into_iter()
             .find(|&i| ok(world, i) && item_text(world, items[i as usize]).starts_with(&search));
         if let Some(i) = hit {
             go(world, i);
@@ -1528,7 +1529,7 @@ pub(crate) fn key(
     }
     if is(world, "ui_up", true) {
         if searching {
-            type_ahead(world, &mut (0..current).rev());
+            type_ahead(world, (0..current).rev().collect());
             return true;
         }
         if current >= cols {
@@ -1550,7 +1551,7 @@ pub(crate) fn key(
     }
     if is(world, "ui_down", true) {
         if searching {
-            type_ahead(world, &mut (current + 1..n));
+            type_ahead(world, (current + 1..n).collect());
             return true;
         }
         if current < n - cols {

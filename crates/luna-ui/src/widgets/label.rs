@@ -531,7 +531,10 @@ pub(crate) fn draws_with(
 
 /// What a label draws behind its text: its `normal` style box over its rect.
 pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    if world.get::<UiLabel>(e).is_none() || super::button_look::is_text_button(world, e) {
+    if world.get::<UiLabel>(e).is_none()
+        || super::button_look::is_text_button(world, e)
+        || super::item_list::is_item(world, e)
+    {
         return vec![];
     }
     let Some(b) = inset(world, e).entity else {
