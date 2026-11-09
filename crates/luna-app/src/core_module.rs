@@ -792,13 +792,14 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 .into(),
             description: "BM25 over the structured docs every enabled module ships, plus capabilities that have no \
                           entry. Hits are `{id, kind, module, title, summary, score}`, best first; an exact id or \
-                          title match ranks first. `total` counts matches before `limit`. Read a hit with docs.get."
+                          title match ranks first. `total` counts matches before `limit`. An empty query lists every entry \
+                          that passes the filters, in id order and without a limit. Read a hit with docs.get."
                 .into(),
             keywords: strings(&["docs", "help", "search", "find", "reference", "guide", "manual", "api"]),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "Keywords or a short phrase" },
+                    "query": { "type": "string", "description": "Keywords or a short phrase; empty lists every entry" },
                     "module": { "type": "string", "description": "Only entries of this module, or capabilities of this area" },
                     "kind": {
                         "oneOf": [

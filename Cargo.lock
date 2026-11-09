@@ -1955,6 +1955,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-docs-http"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "luna-app",
+ "luna-ecs",
+ "serde_json",
+]
+
+[[package]]
 name = "luna-ecs"
 version = "0.1.0"
 dependencies = [
