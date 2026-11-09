@@ -25,7 +25,12 @@ fn the_demo_frame_graph_builds_in_at_most_30_microseconds() {
     times.sort_by(f64::total_cmp);
     let median = times[times.len() / 2];
     let passes = renderer
-        .with(|r| r.describe_frame().unwrap()["passes"].as_array().unwrap().len())
+        .with(|r| {
+            r.describe_frame().unwrap()["passes"]
+                .as_array()
+                .unwrap()
+                .len()
+        })
         .unwrap();
     println!(
         "graph build: median {median:.2} us, min {:.2} us, max {:.2} us over {} frames; {passes} passes",
@@ -33,5 +38,8 @@ fn the_demo_frame_graph_builds_in_at_most_30_microseconds() {
         times[times.len() - 1],
         times.len()
     );
-    assert!(median <= 30.0, "graph build took {median:.2} us (gate 30 us)");
+    assert!(
+        median <= 30.0,
+        "graph build took {median:.2} us (gate 30 us)"
+    );
 }

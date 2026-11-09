@@ -2023,9 +2023,7 @@ impl Gpu {
 
     /// Reads the cull pass's counters of the last frame. Native only (blocking readback).
     pub fn counters(&mut self) -> Result<GpuCounters> {
-        let bytes = self
-            .device
-            .read_buffer(self.main.counters.handle, 0, 128)?;
+        let bytes = self.device.read_buffer(self.main.counters.handle, 0, 128)?;
         Ok(self.parse_counters(&bytes))
     }
 
@@ -2265,9 +2263,11 @@ impl Gpu {
         let hdr = texture("hdr", TextureFormat::Rgba16Float, storage | target);
         let (out, out_desc, output_view) = match plan.target {
             ViewTarget::Output(o) => (o.import(g), o.desc, Some(o.view)),
-            ViewTarget::Texture(t, desc, rest) => {
-                (imports.texture(g, "camera_target", t, desc, rest), desc, None)
-            }
+            ViewTarget::Texture(t, desc, rest) => (
+                imports.texture(g, "camera_target", t, desc, rest),
+                desc,
+                None,
+            ),
         };
         targets[FrameTarget::Output as usize] = Some((out, out_desc));
         let hzb = hzb_state.import(g);
@@ -2337,49 +2337,50 @@ impl Gpu {
 
         // One indirect pass per BVH level, each after a setup pass that turns the queue counters
         // into its node range; the last setup also sizes the cluster cull.
-        let traverse = |g: &mut RenderGraph<'static>, prefix: [&'static str; 2], start, pipeline| {
-            for level in 0..=f.bvh_depth {
-                let setup = if level == 0 { start } else { p.traverse_next };
-                finalize(g, Name::indexed(prefix[0], level.into()), setup);
-                if level == f.bvh_depth {
-                    break;
+        let traverse =
+            |g: &mut RenderGraph<'static>, prefix: [&'static str; 2], start, pipeline| {
+                for level in 0..=f.bvh_depth {
+                    let setup = if level == 0 { start } else { p.traverse_next };
+                    finalize(g, Name::indexed(prefix[0], level.into()), setup);
+                    if level == f.bvh_depth {
+                        break;
+                    }
+                    let pipeline: Compute = pipeline;
+                    g.add_pass(Name::indexed(prefix[1], level.into()), PassKind::Compute)
+                        .buffer(args, Access::IndirectArgs)
+                        .buffer(view, Access::Uniform(CS))
+                        .buffer(groups, Access::StorageRead(CS))
+                        .buffer(instances, Access::StorageRead(CS))
+                        .buffer(nodes, Access::StorageRead(CS))
+                        .buffer(node_bounds, Access::StorageRead(CS))
+                        .buffer(node_queue, Access::StorageWrite(CS))
+                        .buffer(work, Access::StorageWrite(CS))
+                        .buffer(counters, Access::StorageWrite(CS))
+                        .texture(hzb, Access::Sampled(CS))
+                        .record({
+                            let binder = binder.clone();
+                            move |ctx| {
+                                let ids = [
+                                    view,
+                                    groups,
+                                    instances,
+                                    nodes,
+                                    node_bounds,
+                                    node_queue,
+                                    work,
+                                    counters,
+                                ];
+                                let mut res = buffers(ctx, &ids);
+                                res.push(BindingResource::TextureView(hzb_view));
+                                let buffer = ctx.buffer(args);
+                                ctx.push(Command::SetComputePipeline(pipeline.1));
+                                binder.bind(ctx, pipeline.0, &res)?;
+                                ctx.push(Command::DispatchIndirect { buffer, offset: 80 });
+                                Ok(())
+                            }
+                        });
                 }
-                let pipeline: Compute = pipeline;
-                g.add_pass(Name::indexed(prefix[1], level.into()), PassKind::Compute)
-                    .buffer(args, Access::IndirectArgs)
-                    .buffer(view, Access::Uniform(CS))
-                    .buffer(groups, Access::StorageRead(CS))
-                    .buffer(instances, Access::StorageRead(CS))
-                    .buffer(nodes, Access::StorageRead(CS))
-                    .buffer(node_bounds, Access::StorageRead(CS))
-                    .buffer(node_queue, Access::StorageWrite(CS))
-                    .buffer(work, Access::StorageWrite(CS))
-                    .buffer(counters, Access::StorageWrite(CS))
-                    .texture(hzb, Access::Sampled(CS))
-                    .record({
-                        let binder = binder.clone();
-                        move |ctx| {
-                            let ids = [
-                                view,
-                                groups,
-                                instances,
-                                nodes,
-                                node_bounds,
-                                node_queue,
-                                work,
-                                counters,
-                            ];
-                            let mut res = buffers(ctx, &ids);
-                            res.push(BindingResource::TextureView(hzb_view));
-                            let buffer = ctx.buffer(args);
-                            ctx.push(Command::SetComputePipeline(pipeline.1));
-                            binder.bind(ctx, pipeline.0, &res)?;
-                            ctx.push(Command::DispatchIndirect { buffer, offset: 80 });
-                            Ok(())
-                        }
-                    });
-            }
-        };
+            };
 
         // Pass 1 covers every instance slot; pass 2 the instances pass 1 left, dispatched
         // indirectly.
@@ -2425,25 +2426,26 @@ impl Gpu {
                     });
             };
 
-        let expand = |g: &mut RenderGraph<'static>, name: &'static str, pipeline: Compute, offset| {
-            g.add_pass(name, PassKind::Compute)
-                .buffer(args, Access::IndirectArgs)
-                .buffer(view, Access::Uniform(CS))
-                .buffer(counters, Access::StorageRead(CS))
-                .buffer(visible, Access::StorageRead(CS))
-                .buffer(visible_triangles, Access::StorageWrite(CS))
-                .record({
-                    let binder = binder.clone();
-                    move |ctx| {
-                        let res = buffers(ctx, &[view, counters, visible, visible_triangles]);
-                        let buffer = ctx.buffer(args);
-                        ctx.push(Command::SetComputePipeline(pipeline.1));
-                        binder.bind(ctx, pipeline.0, &res)?;
-                        ctx.push(Command::DispatchIndirect { buffer, offset });
-                        Ok(())
-                    }
-                });
-        };
+        let expand =
+            |g: &mut RenderGraph<'static>, name: &'static str, pipeline: Compute, offset| {
+                g.add_pass(name, PassKind::Compute)
+                    .buffer(args, Access::IndirectArgs)
+                    .buffer(view, Access::Uniform(CS))
+                    .buffer(counters, Access::StorageRead(CS))
+                    .buffer(visible, Access::StorageRead(CS))
+                    .buffer(visible_triangles, Access::StorageWrite(CS))
+                    .record({
+                        let binder = binder.clone();
+                        move |ctx| {
+                            let res = buffers(ctx, &[view, counters, visible, visible_triangles]);
+                            let buffer = ctx.buffer(args);
+                            ctx.push(Command::SetComputePipeline(pipeline.1));
+                            binder.bind(ctx, pipeline.0, &res)?;
+                            ctx.push(Command::DispatchIndirect { buffer, offset });
+                            Ok(())
+                        }
+                    });
+            };
 
         let raster = if f.backface_culling {
             p.raster
@@ -2553,7 +2555,12 @@ impl Gpu {
             build_hzb(g, "hzb_");
             finalize(g, "instance_args_2".into(), p.instance_args);
             instance_cull(g, "instance_cull_2", p.instance_cull_second, true);
-            traverse(g, ["bvh_2_args_", "bvh_2_"], p.traverse_candidates, p.traverse_second);
+            traverse(
+                g,
+                ["bvh_2_args_", "bvh_2_"],
+                p.traverse_candidates,
+                p.traverse_second,
+            );
             cull(g, "cluster_cull_2", p.cull_second);
             finalize(g, "finalize_args_2".into(), p.finalize_second);
             expand(g, "expand_2", p.expand_second, 48);
@@ -2601,8 +2608,7 @@ impl Gpu {
             let gbuffer = [albedo, normal, emissive];
             dynamic.add_pass(g, binder, view, materials, gbuffer, vis, depth);
         }
-        let [_, albedo, normal, emissive, ..] =
-            slot(g, Slot::AfterGbuffer, &mut targets, imports);
+        let [_, albedo, normal, emissive, ..] = slot(g, Slot::AfterGbuffer, &mut targets, imports);
 
         let debug = debug.map(|d| {
             let buffers = d.import(g);

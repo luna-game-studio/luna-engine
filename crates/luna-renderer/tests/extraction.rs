@@ -95,7 +95,10 @@ struct Scene {
 fn a_steady_frame_with_ten_thousand_static_instances_and_a_hundred_lights_uploads_nothing() {
     let (mut app, _) = scene(10_000, 100);
     let s = stats(&mut app);
-    assert_eq!((&s["instances"], &s["lights"]), (&json!(10_000), &json!(101)));
+    assert_eq!(
+        (&s["instances"], &s["lights"]),
+        (&json!(10_000), &json!(101))
+    );
     app.update();
     assert_eq!(uploaded(&mut app), 0);
 }
@@ -130,10 +133,8 @@ fn lights_that_come_and_go_are_counted_and_uploaded_by_change() {
     app.update();
     assert_eq!(stats(&mut app)["lights"], 21);
     // A hidden light is not drawn.
-    app.world.insert(
-        scene.lamps[4],
-        (luna_scene::Visibility { visible: false },),
-    );
+    app.world
+        .insert(scene.lamps[4], (luna_scene::Visibility { visible: false },));
     app.update();
     app.update();
     assert_eq!(stats(&mut app)["lights"], 20);
@@ -228,7 +229,11 @@ fn a_camera_whose_target_is_no_render_target_renders_nothing() {
         format: GpuTexture::RGBA16F,
         usage: GpuTexture::RENDER_TARGET,
     },));
-    for target in [Some(sampled_only), Some(float), Entity::from_bits(12345 << 32)] {
+    for target in [
+        Some(sampled_only),
+        Some(float),
+        Entity::from_bits(12345 << 32),
+    ] {
         app.world.spawn((
             Transform::IDENTITY,
             Camera {

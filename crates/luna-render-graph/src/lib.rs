@@ -413,9 +413,9 @@ impl Storage {
         for pass in passes.iter_mut().rev() {
             let subs = &subs[pass.subs.clone()];
             pass.live = pass.side_effect
-                || subs.iter().any(|(k, u)| {
-                    u.write && (resources[k.0].import.is_some() || needed[flat(*k)])
-                });
+                || subs
+                    .iter()
+                    .any(|(k, u)| u.write && (resources[k.0].import.is_some() || needed[flat(*k)]));
             if pass.live {
                 for (k, u) in subs {
                     if u.write {

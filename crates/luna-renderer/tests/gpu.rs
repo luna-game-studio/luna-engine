@@ -1934,7 +1934,13 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
             },
         ));
         let image = [Binding::Resource(target)];
-        slot_pass(&mut app, Slot::Overlay, RenderPass::FULLSCREEN, SHOW, &image);
+        slot_pass(
+            &mut app,
+            Slot::Overlay,
+            RenderPass::FULLSCREEN,
+            SHOW,
+            &image,
+        );
         app.update();
         app.update();
         assert_eq!(stats(&mut app)["views"], 2, "{backend:?}");

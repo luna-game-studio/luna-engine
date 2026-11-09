@@ -145,9 +145,9 @@ impl SceneLights {
             world.register::<RenderTransform>(),
             world.register::<InheritedVisibility>(),
         ];
-        let logged = self
-            .logs
-            .changed(world, |w| ids.iter().map(|&id| w.track_changes(id)).collect());
+        let logged = self.logs.changed(world, |w| {
+            ids.iter().map(|&id| w.track_changes(id)).collect()
+        });
         let changed = logged.unwrap_or_else(|| {
             let mut all: Vec<Entity> = self.cameras.by_entity.keys().copied().collect();
             all.extend(self.lights.owners.iter().map(|(e, _)| *e));

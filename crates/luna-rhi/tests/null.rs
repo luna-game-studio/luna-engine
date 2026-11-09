@@ -665,7 +665,11 @@ fn the_device_counts_the_bytes_written_to_buffers_and_textures() {
     device.write_texture(region, &[7; 16], 8).unwrap();
     assert_eq!(device.uploaded_bytes(), 24 + 16);
     assert!(device.write_buffer(b, 60, &[0; 8]).is_err());
-    assert_eq!(device.uploaded_bytes(), 40, "a failed write uploads nothing");
+    assert_eq!(
+        device.uploaded_bytes(),
+        40,
+        "a failed write uploads nothing"
+    );
 }
 
 #[test]

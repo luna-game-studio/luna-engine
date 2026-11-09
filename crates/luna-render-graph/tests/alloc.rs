@@ -124,7 +124,10 @@ fn rebuilding_a_frame_graph_from_the_pool_allocates_nothing() {
 #[test]
 fn indexed_names_read_as_base_and_index() {
     let mut graph = RenderGraph::new();
-    graph.add_pass(Name::indexed("post_process.", 4294967298), PassKind::Compute);
+    graph.add_pass(
+        Name::indexed("post_process.", 4294967298),
+        PassKind::Compute,
+    );
     graph
         .add_pass(Name::indexed("bvh_2_args_", 3), PassKind::Compute)
         .side_effect();

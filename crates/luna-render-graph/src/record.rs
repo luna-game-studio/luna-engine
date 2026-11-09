@@ -50,7 +50,12 @@ unsafe fn drop<F>(p: *mut u8) {
 impl Records {
     /// Stores `f`; returns its index for `run`.
     pub fn push<F: FnOnce(&mut PassContext) -> Result<()>>(&mut self, f: F) -> usize {
-        const { assert!(align_of::<F>() <= align_of::<Chunk>(), "closure over-aligned") };
+        const {
+            assert!(
+                align_of::<F>() <= align_of::<Chunk>(),
+                "closure over-aligned"
+            )
+        };
         let at = self.chunks.len();
         let n = size_of::<F>().div_ceil(size_of::<Chunk>());
         self.chunks.resize(at + n, Chunk(MaybeUninit::uninit()));

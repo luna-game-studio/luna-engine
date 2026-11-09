@@ -868,10 +868,8 @@ impl VulkanBackend {
             .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
             .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)];
         unsafe {
-            self.device.cmd_pipeline_barrier2(
-                cb,
-                &vk::DependencyInfo::default().memory_barriers(&barrier),
-            )
+            self.device
+                .cmd_pipeline_barrier2(cb, &vk::DependencyInfo::default().memory_barriers(&barrier))
         };
         self.upload = Some(cb);
         self.upload_writes.clear();
