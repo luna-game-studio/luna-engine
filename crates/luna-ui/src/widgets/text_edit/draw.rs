@@ -297,7 +297,7 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
         }
         let line = b.line(r.line);
         if !search.is_empty() {
-            for col in occurrences(&line, &search, ta.search_flags) {
+            for col in occurrences(line, &search, ta.search_flags) {
                 let n = search.chars().count();
                 for rect in spans(r, col, col + n, rh) {
                     if let Some(rect) = clip(rect, beg, end) {
@@ -309,7 +309,7 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
         }
         if occurrences_on {
             let flags = SEARCH_MATCH_CASE | SEARCH_WHOLE_WORDS;
-            for col in occurrences(&line, &highlighted, flags) {
+            for col in occurrences(line, &highlighted, flags) {
                 let n = highlighted.chars().count();
                 for rect in spans(r, col, col + n, rh) {
                     if let Some(rect) = clip(rect, beg, end) {

@@ -83,7 +83,7 @@ pub trait LineMetrics {
     fn column_at(&mut self, line: &str, row: usize, x: f32) -> usize;
     /// The char ranges of the rows `line` wraps into: the whole line while it does not wrap.
     fn rows(&mut self, line: &str) -> Vec<Range<usize>> {
-        vec![0..line.chars().count()]
+        std::iter::once(0..line.chars().count()).collect()
     }
 }
 
