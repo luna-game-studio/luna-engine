@@ -14,7 +14,7 @@ wasm hot modules are removed (#176): the research's compiled-module recommendati
 
 Where this document says "today", it describes the code at the commit of this design; "as built" sections are added by the slices.
 
-## 0. The design in eleven points
+## 0. The design in twelve points
 
 1. **A script module is a full module.** TypeScript source with a sidecar manifest; it has a data contract, systems over declared queries, API tables it provides and uses, capabilities, grants, limits, faults and reload, under paradigm §2.3, and Rust, C, hot and script modules can depend on it (§1, §5).
 2. **Three extension paths.** Native modules are shared libraries; on the web, source modules are linked into the engine's wasm build; scripts are the flexible path everywhere and, on the web, the only way to add code at runtime. wasm hot modules are removed; sandboxing is the script host's job (Scope, §2).
@@ -26,7 +26,8 @@ Where this document says "today", it describes the code at the commit of this de
 8. **Determinism.** Script globals that read time, randomness or the collector are removed. Arithmetic, `Math.sqrt`, `Math.fround` and typed-array rounding agree bit for bit across engines and targets; the transcendental `Math` functions do not, even between QuickJS-NG natively and QuickJS-NG in the web module (§11.3), so a `platform` script module gets `luna.math`, which computes them from basic arithmetic (§6.6).
 9. **Reload keeps state in the World.** Module-level variables are a cache rebuilt by `load`; reload drops the contexts, transforms and evaluates the new source, runs `load`, and migrates changed layouts by field name (§7).
 10. **Agents script the engine.** `script.eval` runs TypeScript in a fresh QuickJS-NG context at the invoke boundary with the eval's grants; `script.describe` returns the TypeScript declarations of a module, API table or component; per-feature capabilities become API entries with eval examples and leave the catalog (§8).
-11. **Every rule has a check.** Module tests run every script module on QuickJS-NG, on V8 when built, and in the browser smoke; `platform` modules compare snapshot hashes across backends; parallel systems compare 1 and 8 threads (§9).
+11. **The module's shape is statically analysable.** Contracts, system descriptors, API tables and capabilities are literal declarations, and callbacks touch data only through typed views and wrappers, so a later tool could translate a typed subset of a script module into a Rust source module (§5.10).
+12. **Every rule has a check.** Module tests run every script module on QuickJS-NG, on V8 when built, and in the browser smoke; `platform` modules compare snapshot hashes across backends; parallel systems compare 1 and 8 threads (§9).
 
 ## 1. Script concepts are paradigm concepts
 
@@ -251,6 +252,16 @@ Every module registered in the App has a generated JavaScript module named after
 ### 5.9 State
 
 Everything persistent is in the World: components, blobs, singletons. Module-level variables are a cache: `load` builds them, reload and replicas discard them (§7). Generators and `async` functions may be used inside one call; a callback that returns a promise is awaited within the same call (the backend drains its job queue before returning), and anything still pending when the call returns is a fault. Nothing suspended survives a call, so there are no coroutines in simulation state (paradigm §12.2): a long-running behaviour stores its step in a component.
+
+### 5.10 Rule: the module's shape is statically analysable
+
+A script module's contract and wiring must be readable from its source without running it, so that a later tool can translate a typed TypeScript subset of a script module into a Rust source module (a shared library natively, linked on the web; ADR 0023 "Future options"). The rule:
+
+1. **Declarations are literals.** Component layouts (`component(name, { field: type, … }, opts)`), channels, blob names, system descriptors (name, stage, labels, `before` / `after`, the query and every access list, `parallel`), the API tables provided (`api.provide` with a table name whose description is the file beside the script) and used (`api.use` of a contract-module constant or a literal name), and capability descriptors are written as literal values, at module top level or directly in `load`. Names are string literals; field types, stages and access lists are the runtime's constants and literal arrays of imported or top-level handles. No computed shapes: no layouts built in loops, no spread or conditional fields, no descriptors returned from functions, no registration that depends on World data or on another call's result.
+2. **Chunk callbacks touch data only through typed views and wrappers.** A `run`, API entry or capability handler reads and writes components through the views of `chunk.read` / `write` / `get` and `cx.world`, events and blobs through `chunk.events` / `blob`, structural changes through `chunk.commands` and `chunk.send`, and other modules through `api.use` wrappers. It does not reach the column buffers, views' internals or the raw functions, and does not pass views out of the call.
+3. **What follows.** Everything §1 lists is a set of literal declarations a tool can collect from the syntax tree (oxc already parses it, §5.1), and every data access in a callback is a typed accessor call with a Rust counterpart (a typed column slice, a `component!` field, an `api_facade!` call). Code outside the subset (dynamic objects, closures over module state, string handling) stays valid JavaScript; it only limits what a translator could take.
+
+The runtime enforces what is cheap to enforce: registration outside `load` is `WRONG_PHASE` (§5.2), views are detached after their call (§5.4), and raw functions are unreachable from script code (§6.1). The rest of the rule is in the scripting guide (S11) and kept by review.
 
 ## 6. JavaScript backends
 

@@ -18,3 +18,8 @@ luna adds modules three ways. Natively, a module is a shared library loaded thro
 - `luna.script` adds script modules as child modules that require it; it applies the hot host's declared-access, grant and ownership checks, which become public in `luna-app`.
 - `platform`-deterministic script modules use `luna.math` instead of the engine's `Math` transcendentals, which differ between JS engines and even between QuickJS-NG builds.
 - `script.eval` replaces most per-feature MCP capabilities.
+- The script API is statically analysable: contracts, system descriptors, API tables and capabilities are literal declarations, and callbacks reach data only through typed views and wrappers.
+
+## Future options
+
+- **Compile script modules to Rust source modules.** A tool could translate a typed TypeScript subset of a script module into a Rust module crate, built as a shared library natively and linked on the web, for script code that must run at compiled speed. No mature compile-to-Rust language or TypeScript-to-Rust translator exists today, so it is not built; the statically analysable script API (`docs/design/scripting.md` §5.10) keeps it possible.
