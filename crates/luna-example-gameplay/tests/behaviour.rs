@@ -1,6 +1,6 @@
-//! One behaviour, four implementations of module `game.combat`: the static Rust module, the hot
-//! module, a C program and an agent working through the MCP bridge all pass
-//! [`damage_zone_behaviour`], which only uses capabilities: it loads scenes, steps physics and
+//! One behaviour, five implementations of module `game.combat`: the static Rust module, the hot
+//! module, a C program, an agent working through the MCP bridge and the TypeScript script module
+//! all pass [`damage_zone_behaviour`], which only uses capabilities: it loads scenes, steps physics and
 //! reads and writes the World through `script.eval`.
 
 use std::path::{Path, PathBuf};
@@ -112,6 +112,27 @@ fn the_static_module_passes_the_damage_zone_behaviour() {
     let mut app = engine();
     app.add_module(luna_example_gameplay::CombatModule).unwrap();
     through_app(app);
+}
+
+/// The TypeScript script module's manifest.
+const SCRIPT: &str = "scripts/combat/combat.toml";
+
+fn script_app() -> App {
+    let mut app = engine();
+    luna_script::load(&mut app, SCRIPT).unwrap();
+    app
+}
+
+#[test]
+fn the_script_module_passes_the_damage_zone_behaviour_on_every_backend() {
+    for backend in luna_script::testing::backends() {
+        luna_script::testing::with_backend(backend, || through_app(script_app()));
+    }
+}
+
+#[test]
+fn the_script_module_keeps_the_module_contract_and_passes_its_tests() {
+    luna_script::testing::check_script_module(script_app, "scripts/combat").unwrap();
 }
 
 fn workspace() -> PathBuf {
