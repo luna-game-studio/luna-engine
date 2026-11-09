@@ -100,7 +100,10 @@ component! {
     /// replaces chars while `overtype` (Insert toggles it), a right click moves the caret first
     /// (`caret_move_on_right_click`), copying or cutting with nothing selected takes whole lines
     /// (`empty_selection_clipboard`); the `luna-ui::search_text` blob is highlighted as
-    /// `search_flags` (`luna_text::SEARCH_*`) say.
+    /// `search_flags` (`luna_text::SEARCH_*`) say, the text coloured as the
+    /// `luna-ui::highlights` blob says. Gutters are the `luna-ui::gutters` blob, what lines show
+    /// in them the `luna-ui::line_gutters` blob, line colours the `luna-ui::line_backgrounds`
+    /// blob.
     ///
     /// `luna.ui` writes the rest: the `version` of the last edit, the version tagged as saved,
     /// whether there is something to undo or redo, and the `selection_mode`

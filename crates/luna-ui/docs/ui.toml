@@ -1848,18 +1848,43 @@ returns = "luna-ui::ItemListDone"
 [[entry]]
 id = "luna-ui::UiTextArea"
 kind = "component"
-summary = "A text edit's own options (tab size, multiple carets, word separators) and the version and undo state luna.ui writes."
-keywords = ["text edit", "multi-line", "editor", "undo", "多行文本", "编辑器"]
-details = "A text edit's own options (Godot's TextEdit properties beyond the shared `UiTextEdit`): columns per tab (`tab_size`, 0 counts as 4), several carets (`caret_multiple`), and which chars end words besides whitespace (Godot's default separators with `use_default_word_separators`, the `luna-ui::word_separators` blob with `use_custom_word_separators`). The text is the `luna-ui::text` blob and the carets the `luna-ui::carets` blob (per caret five little-endian `u32`s: line, column, selection origin line, origin column, 1 while selected). `luna.ui` writes the rest: the `version` of the last edit, the version tagged as saved, and whether there is something to undo or redo."
+summary = "A text edit's own options (tab size, carets, wrapping, scrolling, minimap, highlights, caret look, input modes) and the version and undo state luna.ui writes."
+keywords = ["text edit", "multi-line", "editor", "undo", "gutter", "minimap", "多行文本", "编辑器"]
+details = "A text edit's own options (Godot's TextEdit properties beyond the shared `UiTextEdit`): columns per tab (`tab_size`, 0 counts as 4), several carets (`caret_multiple`), and which chars end words besides whitespace (Godot's default separators with `use_default_word_separators`, the `luna-ui::word_separators` blob with `use_custom_word_separators`). The view: `wrap_mode` (`WRAP_*`) breaking lines as `autowrap_mode` says, wrapped rows indented like their line (`indent_wrapped_lines`), scrolling past the last line (`scroll_past_end_of_file`), smoothly at `v_scroll_speed` rows a second (`scroll_smooth`), the minimum size growing with the text (`fit_content_width`, `fit_content_height`), the minimap (`minimap_draw`, `minimap_width`), highlights of the carets' lines and of the selected word's occurrences, tab and space marks, and the caret's look (`caret_type`: 0 line, 1 block; blinking every `caret_blink_interval` seconds while `caret_blink`; drawn while not editable with `caret_draw_when_editable_disabled`). Input: Tab types a tab while `tab_input_mode`, typing replaces chars while `overtype`, a right click moves the caret first (`caret_move_on_right_click`), copying or cutting with nothing selected takes whole lines (`empty_selection_clipboard`). The text is the `luna-ui::text` blob and the carets the `luna-ui::carets` blob (per caret five little-endian `u32`s: line, column, selection origin line, origin column, 1 while selected); the `luna-ui::search_text` blob is highlighted as `search_flags` say (1 match case, 2 whole words) and the `luna-ui::highlights` blob colours the text (records of line, column and RGBA, each colouring its line from its column). Gutters are the `luna-ui::gutters` blob (16 bytes each: name symbol, type 0 string 1 icon 2 custom, width, flags 1 drawn 2 clickable 4 overwritable), what lines show in them the `luna-ui::line_gutters` blob and line colours the `luna-ui::line_backgrounds` blob, both moved with their lines. `luna.ui` writes the rest: the `version` of the last edit, the version tagged as saved, whether there is something to undo or redo, and the `selection_mode` (0 none, 1 shift, 2 pointer, 3 word, 4 line)."
 fields = [
   { name = "version", type = "u32" },
   { name = "saved_version", type = "u32" },
   { name = "tab_size", type = "u32" },
+  { name = "search_flags", type = "u32" },
+  { name = "minimap_width", type = "i32" },
+  { name = "v_scroll_speed", type = "f32" },
+  { name = "caret_blink_interval", type = "f32" },
+  { name = "wrap_mode", type = "u8" },
+  { name = "autowrap_mode", type = "u8" },
+  { name = "caret_type", type = "u8" },
+  { name = "selection_mode", type = "u8" },
   { name = "caret_multiple", type = "bool" },
   { name = "use_default_word_separators", type = "bool" },
   { name = "use_custom_word_separators", type = "bool" },
   { name = "has_undo", type = "bool" },
   { name = "has_redo", type = "bool" },
+  { name = "indent_wrapped_lines", type = "bool" },
+  { name = "tab_input_mode", type = "bool" },
+  { name = "overtype", type = "bool" },
+  { name = "scroll_past_end_of_file", type = "bool" },
+  { name = "scroll_smooth", type = "bool" },
+  { name = "fit_content_width", type = "bool" },
+  { name = "fit_content_height", type = "bool" },
+  { name = "minimap_draw", type = "bool" },
+  { name = "highlight_current_line", type = "bool" },
+  { name = "highlight_all_occurrences", type = "bool" },
+  { name = "draw_tabs", type = "bool" },
+  { name = "draw_spaces", type = "bool" },
+  { name = "draw_control_chars", type = "bool" },
+  { name = "caret_blink", type = "bool" },
+  { name = "caret_move_on_right_click", type = "bool" },
+  { name = "caret_draw_when_editable_disabled", type = "bool" },
+  { name = "empty_selection_clipboard", type = "bool" },
 ]
 
 [[entry]]
@@ -2059,3 +2084,56 @@ params = [
   { name = "dialog", type = "entity" },
 ]
 returns = "luna-ui::FileDialogDone"
+
+[[entry]]
+id = "luna-ui::UiTextEditPaint"
+kind = "component"
+summary = "On a text edit's text part: a digest of what it draws, written when that changes so the part draws again."
+fields = [
+  { name = "key", type = "u64" },
+]
+
+[[entry]]
+id = "luna.ui.text_edit.v1.add_gutter"
+kind = "api"
+summary = "Adds a gutter to text edit `node` at index `at` (negative or past the end: last; Godot's `add_gutter`)."
+details = "Adds a gutter to text edit `node` at index `at` (negative or past the end: last; Godot's `add_gutter`): a drawn string gutter 24 units wide whose lines show nothing, the cells of later gutters moving right with theirs. Returns its `index` and emits `gutter_added`, cause api. Its name, type, width and flags are the `luna-ui::gutters` blob. `NOT_FOUND` if `node` is no text edit."
+params = [
+  { name = "node", type = "entity" },
+  { name = "at", type = "i32" },
+]
+returns = "luna-ui::TextEditGutterIndex"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.remove_gutter"
+kind = "api"
+summary = "Removes gutter `gutter` of text edit `node` with what its lines show in it (Godot's `remove_gutter`); the cells of later gutters move left with theirs."
+details = "Removes gutter `gutter` of text edit `node` with what its lines show in it (Godot's `remove_gutter`); the cells of later gutters move left with theirs. Emits `gutter_removed`, cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` if it has no gutter `gutter`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "gutter", type = "i32" },
+]
+returns = "luna-ui::TextEditDone"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.merge_gutters"
+kind = "api"
+summary = "Copies what line `from_line` shows in the overwritable gutters of text edit `node` to line `to_line` where it shows something (Godot's `merge_gutters`)."
+details = "Copies what line `from_line` shows in the overwritable gutters of text edit `node` to line `to_line` where it shows something (Godot's `merge_gutters`): text and colour, icon and colour, metadata, and clickable when set. Nothing when the lines are the same or one is past the end. `NOT_FOUND` if `node` is no text edit, `INVALID` for a negative line."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from_line", type = "i32" },
+  { name = "to_line", type = "i32" },
+]
+returns = "luna-ui::TextEditDone"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.clipboard"
+kind = "api"
+summary = "Runs clipboard operation `op` on text edit `node` with every caret, as its keys would."
+details = "Runs clipboard operation `op` on text edit `node` with every caret, as its keys would: 0 cut and 1 copy the selections (whole lines without one while `empty_selection_clipboard`), 2 paste the clipboard, 3 paste the primary selection at the pointer (one caret) or at every caret and take the focus. Cutting and pasting do nothing while not editable. Emits what the edit does (`lines_edited_from` at once; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for another operation."
+params = [
+  { name = "node", type = "entity" },
+  { name = "op", type = "u32" },
+]
+returns = "luna-ui::TextEditDone"
