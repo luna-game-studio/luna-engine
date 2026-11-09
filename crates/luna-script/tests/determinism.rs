@@ -75,7 +75,10 @@ fn luna_math_matches_the_rust_libm() {
         for &(op, libm) in OPS {
             let rows = results(&mut app, op);
             assert!(rows.len() > 100_000, "{op}: {} rows", rows.len());
-            let wrong: Vec<_> = rows.iter().filter(|[x, y, r]| !same(*r, libm(*x, *y))).collect();
+            let wrong: Vec<_> = rows
+                .iter()
+                .filter(|[x, y, r]| !same(*r, libm(*x, *y)))
+                .collect();
             if let Some([x, y, r]) = wrong.first() {
                 panic!(
                     "on {}: luna.math {op} differs from libm at {} of {} inputs; first ({x:e}, \
@@ -150,7 +153,10 @@ fn a_platform_module_sees_luna_math_for_math_sin() {
             let mut app = common::app();
             ts(&mut app, "t.plain", "", PLATFORM).unwrap();
             let r = app.invoke("plat.check", json!({})).unwrap();
-            assert_eq!(r["same"], false, "on {on}: a module without `platform` keeps Math");
+            assert_eq!(
+                r["same"], false,
+                "on {on}: a module without `platform` keeps Math"
+            );
         });
     }
 }

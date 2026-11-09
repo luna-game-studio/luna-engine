@@ -42,20 +42,21 @@ const PRUNE: &str = r#"(() => {
   Object.defineProperty(Math, "random", gone("Math.random", "the luna-logic::Rng generator"));
 })();"#;
 
-/// `luna.math` (`runtime/math.js`): global code that leaves its functions on `__luna_math`, where
-/// the runtime takes them.
-const MATH: &str = include_str!("runtime/math.js");
+/// `luna.math` (`runtime/math.js`): the body of a function that returns its functions. The
+/// runtime takes it from the raw function `math_source` and compiles it when a script first
+/// uses it (QuickJS-NG spends about a millisecond on it), or as it starts in a `platform`
+/// module, whose `Math` gets it.
+pub(crate) const MATH: &str = include_str!("runtime/math.js");
 
-/// In a `platform` module, `Math`'s transcendental functions are `luna.math`'s, fixed.
-const PLATFORM: &str = "for (const [k, f] of Object.entries(globalThis.__luna_math)) {
-  Object.defineProperty(Math, k, { value: f, writable: false, configurable: false });
-}";
-
-/// The global code every context runs before the runtime: the pruning, `luna.math`, and for a
-/// module whose manifest says `determinism = "platform"` the `Math` functions replaced by it.
+/// The global code every context runs before the runtime: the pruning, and in a module whose
+/// manifest says `determinism = "platform"` a global telling the runtime so.
 pub(crate) fn prelude(platform: bool) -> String {
-    let platform = if platform { PLATFORM } else { "" };
-    format!("{PRUNE}\n{MATH}\n{platform}")
+    let platform = if platform {
+        "Object.defineProperty(globalThis, \"__luna_platform\", { value: true, configurable: true });"
+    } else {
+        ""
+    };
+    format!("{PRUNE}\n{platform}")
 }
 
 /// The module contract modules import their handle maker from: the runtime's, handed over once

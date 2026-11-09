@@ -865,6 +865,7 @@ pub(crate) enum Ret {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Raw {
     Error,
+    MathSource,
     Log,
     RegisterComponent,
     RegisterChannel,
@@ -931,6 +932,7 @@ use Kind::{Bytes, Ids, Num, Text};
 /// Every raw function, in the one table each backend binds.
 pub(crate) const RAW: &[RawFn] = &[
     f("error", Raw::Error, &[]),
+    f("math_source", Raw::MathSource, &[]),
     f("log", Raw::Log, &[Num, Text]),
     f("register_component", Raw::RegisterComponent, &[Text]),
     f("register_channel", Raw::RegisterChannel, &[Text]),
@@ -1030,6 +1032,7 @@ impl Shared {
         let num = |f: &dyn Fn(&mut Scope) -> Result<f64, Fail>| Ret::Num(self.num(f));
         match raw {
             Raw::Error => Ret::Text(std::mem::take(&mut *self.error.lock().unwrap())),
+            Raw::MathSource => Ret::Text(crate::backend::MATH.into()),
             Raw::Log => {
                 let level = ["error", "warn", "info", "debug"]
                     .get(a[0].u32() as usize)
