@@ -641,3 +641,12 @@ fn a_snapshot_saved_through_a_capability_restores_exactly_or_loads_remapped() {
         .unwrap_err();
     assert!(matches!(err, CapError::InvalidArgs(_)), "{err:?}");
 }
+
+#[test]
+fn the_core_exports_what_every_world_registers() {
+    let app = App::new();
+    let core = app.exports("luna.core").unwrap();
+    for name in ["luna-ecs::Hierarchy", "luna-ecs::Prefab", "luna-ecs::Time"] {
+        assert!(core.owned.components.iter().any(|c| c == name), "{name}");
+    }
+}

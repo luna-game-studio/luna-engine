@@ -32,9 +32,26 @@ pub(crate) struct ModuleRecord {
 
 impl ModuleRecord {
     pub(crate) fn exports(&self, apis: &ApiBroker) -> ModuleExports {
+        let mut owned = self.owned.clone();
+        if self.manifest.name == CORE {
+            // What every World registers before any module loads belongs to the core.
+            let w = World::new();
+            let new = |have: &[String], n: &str| !have.iter().any(|h| h == n);
+            for (_, d) in w.components() {
+                if new(&owned.components, &d.name) {
+                    owned.components.push(d.name.clone());
+                }
+            }
+            let ids = (0..).map_while(|i| w.channel_desc(ChannelId(i)));
+            for d in ids {
+                if new(&owned.channels, &d.record.name) {
+                    owned.channels.push(d.record.name.clone());
+                }
+            }
+        }
         ModuleExports {
             manifest: self.manifest.clone(),
-            owned: self.owned.clone(),
+            owned,
             apis: apis.descriptions(&self.manifest.name),
         }
     }

@@ -580,7 +580,8 @@ impl Module for CoreModule {
                     "spawn an entity at (1, 2)",
                 )],
                 ..CapabilityDesc::new("ecs.spawn", Effects::Mutating)
-            },
+            }
+            .replaced_by_eval("luna.world.spawn([[Transform, { translation: [1, 2, 3] }]])"),
             ecs_spawn,
         )?;
         ctx.capability(
@@ -609,7 +610,8 @@ impl Module for CoreModule {
                     "move entity 0 (generation 1) to x = 3",
                 )],
                 ..CapabilityDesc::new("ecs.set", Effects::Mutating)
-            },
+            }
+            .replaced_by_eval("luna.world.set(entity, Transform, { translation: [0, 2, 0] })"),
             ecs_set,
         )?;
         ctx.capability(
@@ -625,7 +627,8 @@ impl Module for CoreModule {
                 idempotent: true,
                 examples: vec![Example::new(json!({ "entity": 4294967296u64 }), "despawn entity 0 (generation 1)")],
                 ..CapabilityDesc::new("ecs.despawn", Effects::Destructive)
-            },
+            }
+            .replaced_by_eval("luna.world.despawn(entity)"),
             |app, args| Ok(json!({ "despawned": app.world.despawn(entity_arg(&args)?) })),
         )?;
         ctx.capability(
@@ -642,7 +645,8 @@ impl Module for CoreModule {
                 idempotent: true,
                 examples: vec![Example::new(json!({ "entity": 4294967296u64 }), "inspect entity 0 (generation 1)")],
                 ..CapabilityDesc::new("ecs.get", Effects::ReadOnly)
-            },
+            }
+            .replaced_by_eval("luna.world.get(entity, Transform)"),
             ecs_get,
         )?;
         ctx.capability(
@@ -663,7 +667,8 @@ impl Module for CoreModule {
                 idempotent: true,
                 examples: vec![Example::new(json!({ "name": "game.rules" }), "read the game.rules singleton")],
                 ..CapabilityDesc::new("ecs.singleton.get", Effects::ReadOnly)
-            },
+            }
+            .replaced_by_eval("luna.world.get(luna.world.singleton(\"luna.renderer\"), RenderSettings)"),
             ecs_singleton_get,
         )?;
         ctx.capability(
@@ -708,7 +713,8 @@ impl Module for CoreModule {
                 idempotent: true,
                 examples: vec![Example::new(json!({ "components": ["game::Position"], "limit": 10 }), "first 10 entities with a position")],
                 ..CapabilityDesc::new("ecs.query", Effects::ReadOnly)
-            },
+            }
+            .replaced_by_eval("luna.world.query(Transform)"),
             ecs_query,
         )?;
         ctx.capability(
@@ -745,7 +751,8 @@ impl Module for CoreModule {
                     "the first 20 hit events still kept",
                 )],
                 ..CapabilityDesc::new("ecs.event.read", Effects::ReadOnly)
-            },
+            }
+            .replaced_by_eval("luna.world.events(Channel, since)"),
             ecs_events,
         )?;
         ctx.capability(
@@ -919,7 +926,8 @@ fn hierarchy_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "make entity 1 the last child of entity 0",
             )],
             ..CapabilityDesc::new("ecs.attach", Effects::Mutating)
-        },
+        }
+        .replaced_by_eval("luna.world.attach(child, parent)"),
         ecs_attach,
     )?;
     ctx.capability(
@@ -935,7 +943,8 @@ fn hierarchy_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             idempotent: true,
             examples: vec![Example::new(json!({ "entity": 4294967297u64 }), "make entity 1 a root")],
             ..CapabilityDesc::new("ecs.detach", Effects::Mutating)
-        },
+        }
+        .replaced_by_eval("luna.world.detach(entity)"),
         ecs_detach,
     )?;
     ctx.capability(
@@ -958,7 +967,8 @@ fn hierarchy_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             idempotent: true,
             examples: vec![Example::new(json!({ "entity": 4294967296u64 }), "the children of entity 0")],
             ..CapabilityDesc::new("ecs.child.list", Effects::ReadOnly)
-        },
+        }
+        .replaced_by_eval("luna.world.get(entity, Hierarchy)"),
         ecs_child_list,
     )?;
     Ok(())

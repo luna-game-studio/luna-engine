@@ -138,10 +138,35 @@ id = "ecs.attach"
 kind = "capability"
 summary = "Makes an entity a child of another, in front of a sibling or last."
 
+[[entry.examples]]
+title = "Make one entity the last child of another"
+lang = "eval"
+code = '''
+import { Hierarchy } from "luna.core";
+const parent = luna.world.spawn([]);
+const child = luna.world.spawn([]);
+luna.world.attach(child, parent);
+return luna.world.get(child, Hierarchy).parent === parent;
+'''
+
 [[entry]]
 id = "ecs.child.list"
 kind = "capability"
 summary = "Lists an entity's children in order, and its parent."
+
+[[entry.examples]]
+title = "List an entity's children in order by walking its Hierarchy"
+lang = "eval"
+code = '''
+import { Hierarchy } from "luna.core";
+const parent = luna.world.spawn([]);
+for (let i = 0; i < 3; i++) luna.world.attach(luna.world.spawn([]), parent);
+const children = [];
+for (let c = luna.world.get(parent, Hierarchy).first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
+  children.push(c);
+}
+return children;
+'''
 
 [[entry]]
 id = "ecs.component.list"
@@ -153,35 +178,105 @@ id = "ecs.despawn"
 kind = "capability"
 summary = "Despawns an entity and all its components, with its children."
 
+[[entry.examples]]
+title = "Despawn an entity with its children"
+lang = "eval"
+code = '''
+import { Transform } from "luna.scene";
+const e = luna.world.spawn([[Transform, {}]]);
+luna.world.despawn(e);
+return luna.world.get(e, Transform) === undefined;
+'''
+
 [[entry]]
 id = "ecs.detach"
 kind = "capability"
 summary = "Takes an entity, with its children, out of its parent."
+
+[[entry.examples]]
+title = "Take an entity out of its parent"
+lang = "eval"
+code = '''
+import { Hierarchy } from "luna.core";
+const parent = luna.world.spawn([]);
+const child = luna.world.spawn([]);
+luna.world.attach(child, parent);
+luna.world.detach(child);
+return luna.world.get(child, Hierarchy).parent;
+'''
 
 [[entry]]
 id = "ecs.event.read"
 kind = "capability"
 summary = "Reads the events of a channel after a sequence number, records decoded by field."
 
+[[entry.examples]]
+title = "Read a channel's events from a cursor; keep `next` for the next read"
+lang = "eval"
+code = '''
+import { InvokeResult } from "luna.core";
+const events = luna.world.events(InvokeResult, 0);
+const tickets = [];
+for (let i = 0; i < events.len; i++) tickets.push(events.ticket(i));
+return { tickets, next: events.next };
+'''
+
 [[entry]]
 id = "ecs.get"
 kind = "capability"
 summary = "Reads all components and blobs of an entity as JSON."
+
+[[entry.examples]]
+title = "Read components of an entity"
+lang = "eval"
+code = '''
+import { Transform, Visibility } from "luna.scene";
+const e = luna.world.query(Transform)[0];
+return { transform: luna.world.get(e, Transform), visibility: luna.world.get(e, Visibility) };
+'''
 
 [[entry]]
 id = "ecs.query"
 kind = "capability"
 summary = "Finds entities that have all the given components."
 
+[[entry.examples]]
+title = "Find the entities that have every given component"
+lang = "eval"
+code = '''
+import { Transform } from "luna.scene";
+import { RigidBody } from "luna.physics";
+const bodies = luna.world.query(Transform, RigidBody);
+return { total: bodies.length, first: bodies.slice(0, 10) };
+'''
+
 [[entry]]
 id = "ecs.set"
 kind = "capability"
 summary = "Writes field values into components of an existing entity, adding components it lacks."
 
+[[entry.examples]]
+title = "Move an entity: set some fields of a component it has"
+lang = "eval"
+code = '''
+import { Transform } from "luna.scene";
+const e = luna.world.spawn([[Transform, {}]]);
+luna.world.set(e, Transform, { translation: [0, 2, 0] });
+return luna.world.get(e, Transform).translation;
+'''
+
 [[entry]]
 id = "ecs.singleton.get"
 kind = "capability"
 summary = "Reads a singleton entity, found by name, with all its components and blobs."
+
+[[entry.examples]]
+title = "Read the renderer's settings from its singleton"
+lang = "eval"
+code = '''
+import { RenderSettings } from "luna.renderer";
+return luna.world.get(luna.world.singleton("luna.renderer"), RenderSettings);
+'''
 
 [[entry]]
 id = "ecs.snapshot.restore"
@@ -197,6 +292,15 @@ summary = "Saves the whole World as snapshot bytes."
 id = "ecs.spawn"
 kind = "capability"
 summary = "Spawns an entity with components given by name and JSON field values, and optional blobs."
+
+[[entry.examples]]
+title = "Spawn an entity with a Transform"
+lang = "eval"
+code = '''
+import { Transform } from "luna.scene";
+const e = luna.world.spawn([[Transform, { translation: [1, 2, 3] }]]);
+return { entity: e, transform: luna.world.get(e, Transform) };
+'''
 
 [[entry]]
 id = "ecs.symbol.list"

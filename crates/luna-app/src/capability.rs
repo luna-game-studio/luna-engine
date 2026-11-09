@@ -89,6 +89,15 @@ impl CapabilityDesc {
         }
     }
 
+    /// Marks it deprecated in favour of `script.eval` code whose gist is `snippet`; the doc
+    /// entry's `eval` example holds the whole call.
+    pub fn replaced_by_eval(mut self, snippet: &str) -> Self {
+        self.deprecated = Some(format!(
+            "Use script.eval: `{snippet}`; the doc entry's eval example shows the whole call."
+        ));
+        self
+    }
+
     /// Parses the shape [`CapabilityDesc::to_json`] produces. `id` and `effects` are required;
     /// missing text and lists are empty and a missing input schema is an empty object schema.
     pub fn from_json(v: &Value) -> Result<Self, String> {
