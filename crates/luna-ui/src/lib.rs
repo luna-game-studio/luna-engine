@@ -137,6 +137,8 @@ pub fn init(world: &mut World) {
     widgets::range::register(world);
     widgets::button::register(world);
     widgets::foldable::register(world);
+    widgets::menu::register(world);
+    widgets::menu_button::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -170,6 +172,7 @@ impl Module for UiModule {
             .provides_api(api::ui_api::NAME, 1)
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::foldable::foldable_api::NAME, 0)
+            .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
     }
 
@@ -206,6 +209,7 @@ impl Module for UiModule {
         api::provide(ctx)?;
         input::provide_focus_api(ctx)?;
         widgets::foldable::provide(ctx)?;
+        widgets::menu::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)
     }

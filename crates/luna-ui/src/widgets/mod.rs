@@ -5,6 +5,8 @@ mod button_look;
 pub mod foldable;
 pub mod joystick;
 pub(crate) mod label;
+pub mod menu;
+pub mod menu_button;
 pub mod panner;
 pub mod range;
 pub mod split;

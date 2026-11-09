@@ -344,6 +344,7 @@ fn act(world: &mut World, e: Entity, cause: u32) {
 /// `e` emits `pressed`; a link button opens its URI first.
 fn pressed(world: &mut World, e: Entity, cause: u32) {
     super::button_look::open_link(world, e);
+    super::menu_button::pressed(world, e, cause);
     signal(world, "pressed", cause, e);
 }
 
