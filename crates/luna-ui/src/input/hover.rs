@@ -28,6 +28,12 @@ fn up(world: &World, e: Entity) -> Option<Entity> {
     tree::parent(world, e).filter(|&p| !is_root(world, p))
 }
 
+/// The sub-viewport host of the root of `e`'s tree when it routes into it.
+fn host(world: &World, e: Entity) -> Option<Entity> {
+    let h = widgets::subviewport::tree_host(world, e)?;
+    widgets::subviewport::hosted(world, h).map(|_| h)
+}
+
 impl Hover {
     /// The hovered node leaves, and the chain from index `until` on, innermost first.
     pub fn drop_from(&mut self, world: &mut World, until: usize, cause: u32) {
@@ -64,10 +70,12 @@ impl Hover {
                 }
                 entering.push(a);
             }
-            if f == MOUSE_STOP || is_top(world, a) {
-                break;
-            }
-            x = up(world, a);
+            // The chain goes on from the host of a root a sub-viewport host shows.
+            let stop = f == MOUSE_STOP || is_top(world, a);
+            x = (!stop)
+                .then(|| up(world, a))
+                .flatten()
+                .or_else(|| host(world, a));
         }
         self.drop_from(world, common.map_or(0, |k| k + 1), cause);
         let Some(o) = over else { return };
@@ -116,7 +124,12 @@ impl Hover {
                 }
                 removing = true;
             }
-            x = up(world, a);
+            x = up(world, a).or_else(|| {
+                // The host's part of the chain does not depend on the root's.
+                let h = host(world, a);
+                removing &= h.is_none();
+                h
+            });
         }
         if leaving.is_empty() && entering.is_empty() {
             return;

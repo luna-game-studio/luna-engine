@@ -2323,7 +2323,7 @@ impl Gpu {
         // UI roots drawing into textures go first, so every view samples them this frame.
         let binder = &self.binder;
         let ui = ui.map(|ui| {
-            let imported = ui.import(&mut g);
+            let imported = ui.import(&mut g, |g, t| imports.texture(g, t));
             ui.add_offscreen_passes(&mut g, binder, &imported, |g, t| imports.texture(g, t));
             (ui, imported)
         });

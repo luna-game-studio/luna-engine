@@ -156,6 +156,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         .or_else(|| widgets::range::measure_fn(world, e))
         .or_else(|| widgets::line_edit::measure_fn(world, e))
         .or_else(|| widgets::spin_box::measure_fn(world, e))
+        .or_else(|| widgets::subviewport::measure_fn(world, e))
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a World
@@ -340,6 +341,7 @@ impl Cache {
             track::<widgets::visuals::UiNinePatch>(world, Source::Kind),
             track::<widgets::visuals::UiTextureRect>(world, Source::Kind),
             track::<widgets::range::UiSlider>(world, Source::Kind),
+            track::<widgets::subviewport::UiSubViewportHost>(world, Source::Kind),
             track::<widgets::range::UiScrollBar>(world, Source::Kind),
             track::<widgets::range::UiProgress>(world, Source::Kind),
             track::<widgets::range::UiTextureProgress>(world, Source::Kind),
@@ -392,11 +394,15 @@ impl Cache {
         widgets::menu::sync(world);
         widgets::scroll::sync(world);
         widgets::item_list::sync(world);
+        widgets::subviewport::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
         widgets::split::sync(world);
         self.run(world);
-        if widgets::scroll::after_layout(world) | widgets::item_list::after_layout(world) {
+        if widgets::scroll::after_layout(world)
+            | widgets::item_list::after_layout(world)
+            | widgets::subviewport::after_layout(world)
+        {
             self.run(world);
         }
         widgets::split::paint(world);

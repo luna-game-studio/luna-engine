@@ -21,9 +21,9 @@ use std::ops::Range;
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Hierarchy, World, component};
 use luna_renderer::{
-    PrimKind, RendererHandle, UI_BATCH_TEXTURES, UI_CHANGES_BLOB, UI_LAYER_TEXTURE, UI_LIST_BLOBS,
-    UI_NO_TEXTURE, UI_WRITTEN_BLOB, UiBatch, UiBlend, UiClip, UiDrawList, UiDrawTexture, UiPrim,
-    UiRange, UiXform, ui_buffer, unpack_color, xform_flags,
+    GpuTexture, PrimKind, RendererHandle, UI_BATCH_TEXTURES, UI_CHANGES_BLOB, UI_LAYER_TEXTURE,
+    UI_LIST_BLOBS, UI_NO_TEXTURE, UI_WRITTEN_BLOB, UiBatch, UiBlend, UiClip, UiDrawList,
+    UiDrawTarget, UiDrawTexture, UiPrim, UiRange, UiXform, ui_buffer, unpack_color, xform_flags,
 };
 
 pub use cmd::{AxisMode, DRAW_BLOB, DrawList, Gradient};
@@ -153,6 +153,8 @@ pub(crate) struct Images {
     pub textures: BTreeMap<u32, UiImage>,
     /// Texture ids and the rectangles (x, y, width, height) written in them.
     pub written: Vec<(u32, [u32; 4])>,
+    /// Render targets drawn as textures, by id: the `GpuTexture` entity and its size.
+    pub targets: BTreeMap<u32, (Entity, [u32; 2])>,
     /// The `UiDrawTexture` entity publishing each texture.
     entities: BTreeMap<u32, Entity>,
 }
@@ -234,6 +236,7 @@ pub(crate) struct Draw {
     style_log: ChangeCursor,
     pixels_log: ChangeCursor,
     texture_log: ChangeCursor,
+    target_log: ChangeCursor,
     /// Style box components: nodes drawing a changed box are painted again.
     box_logs: Vec<ChangeCursor>,
     /// Components the walk reads.
@@ -289,6 +292,7 @@ impl Draw {
             },
             pixels_log: world.track_blob_changes(pixels),
             texture_log: changed::<UiTexture>(world),
+            target_log: changed::<GpuTexture>(world),
             box_logs: vec![
                 changed::<crate::style::UiStyleBoxEmpty>(world),
                 changed::<crate::style::UiStyleBoxFlat>(world),
@@ -358,6 +362,7 @@ impl Draw {
                 changed::<widgets::menu_button::UiOptionButton>(world),
                 changed::<widgets::item_list::UiItemList>(world),
                 changed::<widgets::item_list::UiListItem>(world),
+                changed::<widgets::subviewport::UiSubViewportHost>(world),
                 changed::<UiState>(world),
             ],
             text_logs: {
@@ -405,6 +410,7 @@ impl Draw {
         let mut textures: BTreeSet<Entity> =
             read(world, &mut self.pixels_log).into_iter().collect();
         textures.extend(read(world, &mut self.texture_log));
+        textures.extend(read(world, &mut self.target_log));
         let mut boxes = vec![];
         for c in &mut self.box_logs {
             boxes.extend(read(world, c));
@@ -433,6 +439,7 @@ impl Draw {
                     || widgets::menu::draws(world, *e)
                     || widgets::scroll::draws(world, *e)
                     || widgets::item_list::draws(world, *e)
+                    || widgets::subviewport::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
@@ -473,6 +480,7 @@ impl Draw {
                     || widgets::menu::draws(world, e)
                     || widgets::scroll::draws(world, e)
                     || widgets::item_list::draws(world, e)
+                    || widgets::subviewport::draws(world, e)
             }));
             textures.clear();
         }
@@ -480,8 +488,17 @@ impl Draw {
             if self.textures.get(t).is_none() {
                 continue;
             }
-            let image = image(world, t, self.pixels);
-            if self.textures.place(t, image, &mut self.images).is_some() {
+            let moved = match target_size(world, t) {
+                Some(size) => self.textures.place_target(t, Some(size), &mut self.images),
+                None if self.images.targets.values().any(|v| v.0 == t) => {
+                    self.textures.place_target(t, None, &mut self.images)
+                }
+                None => {
+                    let image = image(world, t, self.pixels);
+                    self.textures.place(t, image, &mut self.images)
+                }
+            };
+            if moved.is_some() {
                 drawn.extend(self.users.get(&t).into_iter().flatten().copied());
             }
         }
@@ -571,6 +588,7 @@ impl Draw {
             widgets::menu::drawing(world, e),
             widgets::scroll::drawing(world, e),
             widgets::item_list::drawing(world, e),
+            widgets::subviewport::drawing(world, e),
         ]
         .concat();
         let ids = &mut self.textures;
@@ -581,7 +599,10 @@ impl Draw {
         let (textures, images) = (&mut self.textures, &mut self.images);
         let mut place = |t: Entity| {
             if textures.get(t).is_none() {
-                textures.place(t, image(world, t, pixels), images);
+                match target_size(world, t) {
+                    Some(size) => textures.place_target(t, Some(size), images),
+                    None => textures.place(t, image(world, t, pixels), images),
+                };
             }
             textures.get(t)
         };
@@ -716,12 +737,33 @@ impl Draw {
     fn publish_images(&mut self, world: &mut World) {
         let images = &mut self.images;
         images.entities.retain(|id, &mut e| {
-            let kept = images.textures.contains_key(id);
+            let kept = images.textures.contains_key(id) || images.targets.contains_key(id);
             if !kept {
                 world.despawn(e);
             }
             kept
         });
+        for (&id, &(texture, [width, height])) in &images.targets {
+            let e = *images
+                .entities
+                .entry(id)
+                .or_insert_with(|| world.spawn_empty());
+            let t = UiDrawTexture {
+                id,
+                width,
+                height,
+                version: 1,
+            };
+            let source = UiDrawTarget {
+                texture: Some(texture),
+            };
+            if world.get::<UiDrawTexture>(e) != Some(&t) {
+                world.insert(e, (t,));
+            }
+            if world.get::<UiDrawTarget>(e) != Some(&source) {
+                world.insert(e, (source,));
+            }
+        }
         let mut written: BTreeMap<u32, Vec<[u32; 4]>> = BTreeMap::new();
         for (id, rect) in images.written.drain(..) {
             written.entry(id).or_default().push(rect);
@@ -851,6 +893,14 @@ fn text_nodes(world: &mut World) -> BTreeSet<Entity> {
             out.insert(e);
         });
     out
+}
+
+/// The size of `t` when it is a render target UI primitives can sample (`RGBA8` or `RGBA16F`
+/// with `RENDER_TARGET` usage).
+fn target_size(world: &World, t: Entity) -> Option<[u32; 2]> {
+    let g = world.get::<GpuTexture>(t)?;
+    let format = matches!(g.format, GpuTexture::RGBA8 | GpuTexture::RGBA16F);
+    (format && g.usage & GpuTexture::RENDER_TARGET != 0).then_some([g.width, g.height])
 }
 
 /// The pixels of texture entity `t`, when it is one and its blob holds them all.

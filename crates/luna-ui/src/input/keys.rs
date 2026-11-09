@@ -207,8 +207,62 @@ impl Keys {
         payload: &[u8],
     ) -> bool {
         let owner = key_owner(world);
+        let root = owner.map_or(root, |o| o.0);
+        self.route_in(world, root, owner.map(|o| o.1), seq, r, payload, true)
+    }
+
+    /// Routes a record in `root` whose focus `owner` holds. A focused sub-viewport host hands
+    /// it to the root it shows first; the roots of the other hosts in `root` get it when
+    /// nothing handled it (Godot's `SubViewportContainer` input and unhandled-input stages).
+    /// Shortcuts fire from the outermost root only.
+    #[allow(clippy::too_many_arguments)]
+    fn route_in(
+        &mut self,
+        world: &mut World,
+        root: Entity,
+        owner: Option<Entity>,
+        seq: u64,
+        r: &InputEvent,
+        payload: &[u8],
+        outermost: bool,
+    ) -> bool {
+        let inner = |world: &mut World, h: Entity| {
+            let shown = widgets::subviewport::hosted(world, h)?;
+            Some((shown, focus_owner(world, shown)))
+        };
+        if let Some((shown, o)) = owner.and_then(|o| inner(world, o))
+            && self.route_in(world, shown, o, seq, r, payload, false)
+        {
+            return true;
+        }
+        if self.route_here(world, root, owner, seq, r, payload, outermost) {
+            return true;
+        }
+        for (h, shown) in widgets::subviewport::hosts_in(world, root) {
+            if Some(h) != owner {
+                let o = focus_owner(world, shown);
+                if self.route_in(world, shown, o, seq, r, payload, false) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The owner's delivery, navigation and (with `shortcuts`) shortcuts in `root`.
+    #[allow(clippy::too_many_arguments)]
+    fn route_here(
+        &mut self,
+        world: &mut World,
+        root: Entity,
+        owner: Option<Entity>,
+        seq: u64,
+        r: &InputEvent,
+        payload: &[u8],
+        shortcuts: bool,
+    ) -> bool {
         let ev = device_event(world, r);
-        if let Some((_, o)) = owner
+        if let Some(o) = owner
             && deliver(world, self, o, seq, r, payload, ev.as_ref())
         {
             return true;
@@ -216,10 +270,11 @@ impl Keys {
         let Some(ev) = ev else {
             return false;
         };
+        let owner = owner.map(|o| (root, o));
         if self.navigate(world, root, owner, r, &ev) {
             return true;
         }
-        let shortcut = matches!(r.kind, INPUT_KEY | INPUT_GAMEPAD_BUTTON);
+        let shortcut = shortcuts && matches!(r.kind, INPUT_KEY | INPUT_GAMEPAD_BUTTON);
         shortcut
             && (widgets::menu_button::shortcut(world, r, &ev, self.apple)
                 || shortcut::fire(world, owner.map(|o| o.1), r, &ev, self.apple))

@@ -279,6 +279,13 @@ component! {
     pub struct UiDrawTexture { pub id: u32, pub width: u32, pub height: u32, pub version: u32 }
 }
 
+component! {
+    /// On a [`UiDrawTexture`] entity: its texels are those of `GpuTexture` entity `texture`, an
+    /// `RGBA8` or `RGBA16F` render target (another root's target, a camera's), as drawn this
+    /// frame, not a pixels blob. A list drawing into that same texture samples nothing there.
+    pub struct UiDrawTarget { pub texture: Option<Entity> }
+}
+
 /// Blob of a [`UiDrawList`]: its [`UiPrim`]s.
 pub const UI_PRIMS_BLOB: &str = "luna-renderer::ui_prims";
 /// Blob of a [`UiDrawList`]: `u32` indices into its primitives, back to front.
@@ -517,6 +524,8 @@ pub(crate) struct UiFrame {
     roots: Vec<FrameRoot>,
     /// Texture id → texture, view and description; `UI_NO_TEXTURE` is the placeholder.
     textures: BTreeMap<u32, (TextureHandle, TextureViewHandle, TextureDesc)>,
+    /// Texture id → the render-slot texture a [`UiDrawTarget`] names.
+    sources: BTreeMap<u32, SlotTexture>,
 }
 
 /// The state UI textures rest in.
@@ -744,6 +753,13 @@ impl UiGpu {
             .map(|(&id, t)| (id, t.texture))
             .collect();
         textures.insert(UI_NO_TEXTURE, self.placeholder);
+        let mut named = vec![];
+        world
+            .query::<(&UiDrawTexture, &UiDrawTarget)>()
+            .for_each(world, |(t, s)| named.push((t.id, s.texture)));
+        let sources = (named.into_iter())
+            .filter_map(|(id, t)| Some((id, targets(t?)?)))
+            .collect();
         let frame = UiFrame {
             layout: self.layout,
             pipelines: self.pipelines,
@@ -755,6 +771,7 @@ impl UiGpu {
                 .collect(),
             roots: frame_roots,
             textures,
+            sources,
         };
         Ok((Some(frame), stats))
     }
@@ -844,6 +861,10 @@ impl UiGpu {
         let mut kept = BTreeMap::new();
         let (mut bytes, mut touched) = (0, vec![]);
         for (e, t) in published {
+            // A render target's texels stay on the GPU.
+            if world.get::<UiDrawTarget>(e).is_some() {
+                continue;
+            }
             let pixels = world.blob(e, self.blobs.pixels).unwrap_or(&[]);
             let full = u64::from(t.width) * u64::from(t.height) * 4;
             // Of two entities claiming one id, the first keeps it.
@@ -1037,15 +1058,22 @@ fn batch_params(batches: &[UiBatch], (width, height): (u32, u32), linear: bool) 
         .collect()
 }
 
-/// The graph's imports of one frame's UI data: per root its buffers, and the UI textures.
+/// The graph's imports of one frame's UI data: per root its buffers, the UI textures, and the
+/// render-slot textures shown by id.
 pub(crate) struct UiImports {
     buffers: Vec<[BufferId; 5]>,
     textures: Vec<TextureId>,
+    sources: BTreeMap<u32, TextureId>,
 }
 
 impl UiFrame {
-    /// Imports the buffers and textures every `ui` pass reads.
-    pub fn import(&self, g: &mut RenderGraph<'static>) -> UiImports {
+    /// Imports the buffers and textures every `ui` pass reads; `import` imports a render-slot
+    /// texture (once per graph).
+    pub fn import(
+        &self,
+        g: &mut RenderGraph<'static>,
+        mut import: impl FnMut(&mut RenderGraph<'static>, SlotTexture) -> TextureId,
+    ) -> UiImports {
         let names = [
             "ui_prims",
             "ui_order",
@@ -1059,6 +1087,9 @@ impl UiFrame {
                 .collect(),
             textures: (self.textures.values())
                 .map(|&(t, _, desc)| g.import_texture("ui_texture", t, desc, SAMPLED, SAMPLED))
+                .collect(),
+            sources: (self.sources.iter())
+                .map(|(&id, &t)| (id, import(g, t)))
                 .collect(),
         }
     }
@@ -1225,6 +1256,20 @@ impl UiFrame {
         for &id in shown.values() {
             pass = pass.texture(id, Access::Sampled(ShaderStages::FRAGMENT));
         }
+        // Render-slot textures the run shows, except the one it draws into.
+        let sources: BTreeMap<u32, TextureId> = run
+            .iter()
+            .flat_map(|(_, b)| b.textures)
+            .filter_map(|t| Some((t, *imports.sources.get(&t)?)))
+            .filter(|&(_, id)| id != into)
+            .collect();
+        let mut declared: Vec<TextureId> = vec![];
+        for &id in sources.values() {
+            if !declared.contains(&id) {
+                declared.push(id);
+                pass = pass.texture(id, Access::Sampled(ShaderStages::FRAGMENT));
+            }
+        }
         let pipelines = self.pipelines[format];
         let materials: BTreeMap<u64, Pipelines> = self
             .materials
@@ -1259,9 +1304,9 @@ impl UiFrame {
                     if bound != Some(b.textures) {
                         let mut res = buffers.clone();
                         for id in b.textures {
-                            let view = match shown.get(&id) {
-                                Some(&layer) => {
-                                    ctx.texture_view(layer, ViewDimension::D2, TextureRange::ALL)?
+                            let view = match shown.get(&id).or_else(|| sources.get(&id)) {
+                                Some(&image) => {
+                                    ctx.texture_view(image, ViewDimension::D2, TextureRange::ALL)?
                                 }
                                 None => *textures.get(&id).unwrap_or(&textures[&UI_NO_TEXTURE]),
                             };

@@ -302,7 +302,7 @@ fn accepting(
         let t = world.get::<UiDropTarget>(n).copied();
         if let Some(t) = t.filter(|t| d.kind != 0 && t.kinds.contains(&d.kind)) {
             let p = match at {
-                Some(at) => hit::local(world, n, at),
+                Some(at) => hit::local(world, n, widgets::subviewport::into(world, n, at)),
                 None => Some([f32::INFINITY; 2]),
             };
             if let (Some(cause), Some([x, y])) = (notify, p) {
@@ -337,6 +337,7 @@ pub(crate) fn over(
     if let Some(p) = d.preview.filter(|&p| world.contains(p)) {
         let _ = set_position(world, p, at, false);
     }
+    let under = under.map(|u| widgets::subviewport::drop_node(world, u));
     let found = under.and_then(|u| accepting(world, u, &d, Some(at), Some(cause)));
     let target = found.map(|(t, _)| t);
     if target != d.target {
@@ -363,6 +364,7 @@ pub(crate) fn drop_on(world: &mut World, on: Option<Entity>, at: Option<[f32; 2]
     let Some(d) = state(world).filter(|d| d.dragging) else {
         return;
     };
+    let on = on.map(|e| widgets::subviewport::drop_node(world, e));
     let found = on.and_then(|e| accepting(world, e, &d, at, None));
     let blob = world.register_blob(DRAG_DATA);
     let s = settings_entity(world).expect("a drag implies luna.ui");
