@@ -201,7 +201,7 @@
 - [x] U29 TextEdit II：输入、视口、绘制 — #98
 - [x] U35 Tree II：编辑与拖放 — #104
 - [x] U39 FileDialog — #108
-- [ ] U30 CodeEdit I — #99
+- [x] U30 CodeEdit I — #99
 - [ ] U31 CodeEdit II — #100
 - [x] U8c 文本补充：SVG-in-OpenType 彩色字形（resvg）、竖排文本方向 — #110
 - [x] U12b 原生操作系统子窗口（桌面，Window 的 embed_subwindows=false） — #111

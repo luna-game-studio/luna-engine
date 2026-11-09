@@ -919,3 +919,23 @@ fn text_edits_show_their_lines_and_main_caret_and_take_reader_edits() {
     act(&mut ui, area, "set_value", value("no"));
     assert_eq!(text::text(ui.world(), area), "a\nb");
 }
+
+#[test]
+fn code_edits_read_as_multi_line_text_with_their_folded_lines_kept() {
+    use luna_ui::widgets::code_edit::UiCodeEdit;
+    use luna_ui::widgets::text_edit::text_edit;
+    let mut ui = UiTestApp::new();
+    let e = spawn(&mut ui, "code_edit", "if x:\n\ty\nz");
+    ui.get_mut::<UiCodeEdit>(e).line_folding = true;
+    ui.step();
+    text_edit(ui.world(), e, |t| t.fold_line(0)).unwrap();
+    ui.step();
+    let n = node(&mut ui, e);
+    assert_eq!(n.role(), Role::MultilineTextInput);
+    // A reader gets the whole text, folded lines too.
+    assert_eq!(n.value(), Some("if x:\n\ty\nz"));
+    assert!(n.supports_action(Action::SetValue));
+    assert!(n.supports_action(Action::SetTextSelection));
+    act(&mut ui, e, "set_value", value("a"));
+    assert_eq!(text::text(ui.world(), e), "a");
+}
