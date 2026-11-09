@@ -11,6 +11,7 @@ use luna_ecs::{ChannelDesc, Component, Entity, World, component};
 use luna_physics::body::{Body, BodyId};
 use luna_physics::contact::{ContactListener, ContactManifold, ContactSettings, SubShapeIdPair};
 use luna_physics::math::{Vec3A, to_rvec3, to_vec3a};
+use luna_physics::stream::{StreamIn, StreamOut};
 
 use crate::{Physics, RigidBody};
 
@@ -65,7 +66,7 @@ pub(crate) fn reports(rb: &RigidBody) -> bool {
 
 /// A touching sub shape pair in entity order; `sensor` is 1 or 2 when that entity is a sensor.
 #[derive(Clone, Copy)]
-struct Pair {
+pub(crate) struct Pair {
     entity1: Entity,
     entity2: Entity,
     sub_shape1: u32,
@@ -87,11 +88,12 @@ pub(crate) struct Contacts {
     /// Whether the body in each slot reports, by body index.
     reports: Vec<AtomicBool>,
     buffers: Vec<Mutex<Vec<Record>>>,
-    /// The pairs that sent a began record and no ended one yet.
-    /// shortcut: not saved with the physics state, so a rollback can leave a pair without its
-    /// ended record; save it alongside the state when the state becomes a World blob.
-    open: Mutex<HashMap<SubShapeIdPair, Pair>>,
+    /// The pairs that sent a began record and no ended one yet; saved with the physics state.
+    open: Mutex<Open>,
 }
+
+/// Contact pairs that began and did not end, by the bodies' sub shapes.
+pub(crate) type Open = HashMap<SubShapeIdPair, Pair>;
 
 impl Contacts {
     pub(crate) fn new(max_bodies: u32) -> Self {
@@ -112,6 +114,55 @@ impl Contacts {
         self.reports
             .get(b.id().index() as usize)
             .is_some_and(|r| r.load(Relaxed))
+    }
+
+    /// Writes the open pairs, sorted by bodies and sub shapes.
+    pub(crate) fn save_open(&self, out: &mut dyn StreamOut) {
+        let open = self.open.lock().unwrap();
+        let mut pairs: Vec<_> = open.iter().collect();
+        pairs.sort_unstable_by_key(|(k, _)| **k);
+        out.write(&(pairs.len() as u32));
+        for (k, p) in pairs {
+            out.write(&k.body1);
+            out.write(&k.sub_shape_id1);
+            out.write(&k.body2);
+            out.write(&k.sub_shape_id2);
+            out.write(&p.entity1.to_bits());
+            out.write(&p.entity2.to_bits());
+            out.write(&p.sub_shape1);
+            out.write(&p.sub_shape2);
+            out.write(&p.sensor);
+        }
+    }
+
+    /// Reads what [`save_open`](Self::save_open) wrote; `None` when it is cut off or names no
+    /// entity.
+    pub(crate) fn read_open(inp: &mut dyn StreamIn) -> Option<Open> {
+        let mut open = Open::new();
+        for _ in 0..inp.read_value::<u32>() {
+            let key = SubShapeIdPair {
+                body1: inp.read_value(),
+                sub_shape_id1: inp.read_value(),
+                body2: inp.read_value(),
+                sub_shape_id2: inp.read_value(),
+            };
+            let pair = Pair {
+                entity1: Entity::from_bits(inp.read_value())?,
+                entity2: Entity::from_bits(inp.read_value())?,
+                sub_shape1: inp.read_value(),
+                sub_shape2: inp.read_value(),
+                sensor: inp.read_value(),
+            };
+            if inp.is_failed() || pair.sensor > 2 {
+                return None;
+            }
+            open.insert(key, pair);
+        }
+        (!inp.is_failed()).then_some(open)
+    }
+
+    pub(crate) fn set_open(&self, open: Open) {
+        *self.open.lock().unwrap() = open;
     }
 
     fn push(&self, r: Record) {

@@ -656,6 +656,7 @@ pub(crate) fn shown(world: &mut World, w: Entity) {
     if let Some(ok) = dialog_ok_button(world, w) {
         let _ = grab_focus(world, ok);
     }
+    super::file_dialog::shown(world, w);
 }
 
 /// Root `root` took the window focus: shown non-exclusive popup dialogs whose parent window it

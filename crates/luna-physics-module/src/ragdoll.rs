@@ -522,6 +522,7 @@ fn make(
             return Err(format!("two parts name joint {}", p.joint));
         }
     }
+    crate::state::plan(physics, root);
     let w = &mut physics.world;
     let mut ragdoll = settings
         .create_ragdoll(root.index(), root.to_bits(), w)

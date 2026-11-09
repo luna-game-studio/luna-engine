@@ -893,6 +893,16 @@ fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelSt
 /// The width of `s` and the font's height in node `e`'s theme `font` and `font_size` (Godot's
 /// `get_string_size` width and `get_height`); `None` before the text cache exists.
 pub(crate) fn string_size(world: &World, e: Entity, s: &str) -> Option<[f32; 2]> {
+    let (t, font, size) = theme_font(world, e)?;
+    let db = t.db();
+    let mut p = Paragraph::new();
+    p.add_text(s, TextStyle::new(font, size));
+    Some([p.shape(&db).width, db.metrics(font, size).height])
+}
+
+/// The text cache with the face and size of node `e`'s theme `font` and `font_size`; `None`
+/// before the cache exists.
+pub(crate) fn theme_font(world: &World, e: Entity) -> Option<(&UiText, FontId, f32)> {
     let t = world.resource::<UiText>()?;
     let loaded = |f: &Entity| t.fonts.contains_key(f);
     let entity = (style::value(world, e, style::DATA_FONT, "font").entity())
@@ -900,10 +910,7 @@ pub(crate) fn string_size(world: &World, e: Entity, s: &str) -> Option<[f32; 2]>
         .or(t.default_entity.filter(loaded));
     let font = entity.map_or(t.default_font, |f| t.fonts[&f]);
     let size = style::value(world, e, style::DATA_FONT_SIZE, "font_size").int() as f32;
-    let db = t.db();
-    let mut p = Paragraph::new();
-    p.add_text(s, TextStyle::new(font, size));
-    Some([p.shape(&db).width, db.metrics(font, size).height])
+    Some((t, font, size))
 }
 
 /// The text a label shows: its translation when it auto-translates.

@@ -300,6 +300,9 @@ pub fn sync_windows(world: &mut World, cause: u32) {
 }
 
 fn show(world: &mut World, w: Entity, cause: u32) {
+    if crate::widgets::file_dialog::popup_native(world, w) {
+        return;
+    }
     let popup = world.get::<UiPopup>(w).is_some();
     let s = UiWindowState {
         safe_rect: [0.0; 4],

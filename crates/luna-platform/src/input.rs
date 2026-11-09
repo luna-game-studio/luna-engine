@@ -270,6 +270,14 @@ pub enum InputEvent {
     },
     /// The window lost focus; everything held is released.
     FocusLost,
+    /// The events after this come from native window `window` (0: the main window), until the
+    /// next `Window`; each frame's events start in the main window.
+    Window {
+        window: u64,
+    },
+    /// The user asked to close the window (its title bar's close button); only native windows
+    /// report it, the main window closes the App.
+    CloseRequested,
 }
 
 /// Keyboard, mouse, touch and gamepad state for the current frame, plus the frame's events.
@@ -402,7 +410,9 @@ impl Input {
             },
             InputEvent::MagnifyGesture { .. }
             | InputEvent::PanGesture { .. }
-            | InputEvent::FilesDropped { .. } => {}
+            | InputEvent::FilesDropped { .. }
+            | InputEvent::Window { .. }
+            | InputEvent::CloseRequested => {}
             InputEvent::GamepadConnected { gamepad } => {
                 self.gamepads.entry(*gamepad).or_default();
             }

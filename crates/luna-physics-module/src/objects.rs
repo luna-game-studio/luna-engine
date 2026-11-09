@@ -40,6 +40,43 @@ impl Objects {
             r.remap(map);
         }
     }
+
+    /// The bodies of each character, ragdoll and soft body, in the order making it creates them.
+    pub(crate) fn body_ids(&self) -> BTreeMap<Entity, Vec<BodyId>> {
+        let characters = self.characters.iter().map(|(&e, c)| (e, vec![c.body()]));
+        let ragdolls = self
+            .ragdolls
+            .iter()
+            .map(|(&e, r)| (e, r.ragdoll.body_ids().to_vec()));
+        let soft = self.soft_bodies.iter().map(|(&e, s)| (e, vec![s.id]));
+        characters
+            .filter(|(_, ids)| ids[0].is_valid())
+            .chain(ragdolls)
+            .chain(soft)
+            .collect()
+    }
+
+    /// The states of each live joint's bodies when it was made.
+    pub(crate) fn joints_made_at(&self) -> impl Iterator<Item = (Entity, &Vec<u8>)> {
+        self.joints
+            .iter()
+            .filter(|(_, j)| j.id.is_some())
+            .map(|(&e, j)| (e, &j.made_at))
+    }
+
+    /// The object of each constraint and the constraint's index among the object's.
+    pub(crate) fn constraint_owners(&self) -> BTreeMap<ConstraintId, (Entity, u32)> {
+        let joints = self
+            .joints
+            .iter()
+            .filter_map(|(&e, j)| Some((j.id?, (e, 0))));
+        let vehicles = self.vehicles.iter().map(|(&e, v)| (v.id, (e, 0)));
+        let ragdolls = self.ragdolls.iter().flat_map(|(&e, r)| {
+            (0..r.ragdoll.constraint_count())
+                .filter_map(move |i| Some((r.ragdoll.constraint_id(i)?, (e, i as u32))))
+        });
+        joints.chain(vehicles).chain(ragdolls).collect()
+    }
 }
 
 /// Removes bodies from the world: first every constraint on them, then the bodies; forgets their

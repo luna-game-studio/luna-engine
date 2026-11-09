@@ -293,13 +293,21 @@ fn disabling_and_enabling_the_module_continues_the_simulation_exactly() {
     run(&mut paused, 30);
     paused.disable_module("luna.physics").unwrap();
     assert!(
-        paused
-            .world
-            .resource::<luna_physics_module::PhysicsSnapshot>()
-            .is_some()
+        paused.world.resource::<Physics>().is_none(),
+        "the cache goes"
     );
+    let single = paused.world.find_singleton("luna.physics").unwrap();
+    let blob = paused
+        .world
+        .blob_id(luna_physics_module::STATE_BLOB)
+        .unwrap();
+    assert!(paused.world.blob(single, blob).is_some());
     run(&mut paused, 10);
     paused.enable_module("luna.physics").unwrap();
+    assert!(
+        paused.world.blob(single, blob).is_none(),
+        "read back on enabling"
+    );
     run(&mut paused, 30);
     for (a, b) in balls.iter().zip(&same) {
         assert_eq!(
