@@ -1,6 +1,5 @@
-// The scripting guide's example module `game.spin`: every fixed step, entities with a `Spin`
-// turn about their Y axis. The module-authoring guide writes the same module in Rust and as a
-// hot module.
+// An example script module, `game.spin`: every fixed step, entities with a `Spin` turn about
+// their Y axis.
 //
 // The module keeps nothing between calls: speeds and rotations live in the World.
 

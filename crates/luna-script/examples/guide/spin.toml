@@ -1,4 +1,4 @@
-# The scripting guide's example module, read before any of its code runs. Its entry file is
+# The example spin script module's manifest, read before any of its code runs. Its entry file is
 # `spin.ts` beside it.
 name = "game.spin"
 version = "0.1.0"

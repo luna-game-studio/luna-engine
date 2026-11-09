@@ -32,7 +32,7 @@ crates/luna-script/examples/guide/
 The manifest is the module manifest in TOML, the same keys as a hot module's sidecar; the entry file is its stem with `.ts` (or `.js`). `[limits]` applies only when the module runs sandboxed (§10):
 
 ```toml
-# The scripting guide's example module, read before any of its code runs. Its entry file is
+# The example spin script module's manifest, read before any of its code runs. Its entry file is
 # `spin.ts` beside it.
 name = "game.spin"
 version = "0.1.0"

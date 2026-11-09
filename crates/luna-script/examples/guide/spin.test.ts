@@ -1,4 +1,4 @@
-// Tests of the guide's spin module, run on every backend by
+// Tests of the example spin script module, run on every backend by
 // `luna_script::testing::check_script_module`. Each `test_*` export gets a fresh App with the
 // module.
 
