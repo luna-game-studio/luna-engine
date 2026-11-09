@@ -387,6 +387,7 @@ impl Cache {
         widgets::range::sync(world);
         widgets::foldable::sync(world);
         widgets::dialog::sync(world);
+        widgets::file_dialog::sync(world);
         widgets::spin_box::sync(world);
         widgets::line_edit::sync(world);
         widgets::menu::sync(world);
