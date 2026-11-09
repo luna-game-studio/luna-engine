@@ -287,6 +287,43 @@ fn undeclared_access_is_denied_and_faults() {
 }
 
 #[test]
+fn a_send_to_an_undeclared_channel_is_denied_and_faults() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.sendsneak",
+        "",
+        r#"
+        import { channel, component, system, u32 } from "luna";
+        const A = component("t.sendsneak::A", { value: u32 });
+        const Mine = channel("t.sendsneak::Mine", { value: u32 });
+        const Other = channel("t.sendsneak::Other", { value: u32 });
+        export function load() {
+          system({ name: "t.sendsneak.run", query: { read: [A] }, sends: [Mine], run(chunk) {
+            chunk.send(Mine, { value: 1 });
+            try { chunk.send(Other, { value: 2 }); } catch (e) { /* caught, and still a fault */ }
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    spawn(&mut app, &[("t.sendsneak::A", &[0; 4])]);
+    let mine = app.world.channel_id("t.sendsneak::Mine").unwrap();
+
+    app.update();
+
+    assert_eq!(state(&app, "t.sendsneak"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.sendsneak");
+    assert!(error.starts_with("DENIED: "), "{error}");
+    assert!(error.contains("t.sendsneak::Other"), "{error}");
+    let mut cursor = luna_ecs::EventCursor {
+        channel: mine,
+        next: 0,
+    };
+    assert_eq!(app.world.read_events(&mut cursor).unwrap().len(), 0);
+}
+
+#[test]
 fn an_undeclared_command_is_denied_and_faults() {
     let mut app = app();
     script(

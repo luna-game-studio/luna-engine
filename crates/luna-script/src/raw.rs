@@ -577,20 +577,25 @@ impl Scope<'_, '_> {
                 .read_events(&mut cursor)
                 .expect("the cursor is at the oldest event"),
         };
+        let n = events.len();
         let mut out = Events {
             size,
+            headers: Vec::with_capacity(24 * n),
+            records: Vec::with_capacity(n * size as usize),
+            offsets: Vec::with_capacity(4 * (n + 1)),
             ..Events::default()
         };
-        out.offsets.push(0);
+        out.offsets.extend(0u32.to_ne_bytes());
         for e in events {
-            out.headers.extend([
-                e.seq as f64,
-                e.step as f64,
-                f64::from(u8::from(e.resimulating)),
-            ]);
+            let resimulating = f64::from(u8::from(e.resimulating));
+            for h in [e.seq as f64, e.step as f64, resimulating] {
+                out.headers.extend(h.to_ne_bytes());
+            }
             out.records.extend_from_slice(e.record);
-            out.payloads.extend_from_slice(e.payload);
-            out.offsets.push(out.payloads.len() as u32);
+            if !e.payload.is_empty() {
+                out.payloads.extend_from_slice(e.payload);
+            }
+            out.offsets.extend((out.payloads.len() as u32).to_ne_bytes());
         }
         out.next = cursor.next as f64;
         Ok(out)
@@ -726,6 +731,27 @@ impl Scope<'_, '_> {
         self.cmds("send")?.send_event(ch, record, payload);
         Ok(0.0)
     }
+
+    /// Sends the first `count` records of `records`, back to back, to `channel` without payload.
+    fn send_events(&mut self, channel: u32, records: &[u8], count: f64) -> Result<f64, Fail> {
+        let size = self.reader().channel_desc(ChannelId(channel));
+        let size = size.ok_or_else(|| (status::NOT_FOUND, format!("no channel {channel}")))?;
+        let size = size.record.size as usize;
+        let n = count as usize;
+        let records = records.get(..n * size).ok_or_else(|| {
+            invalid(format!("send: {count} records of {size} bytes in {} bytes", records.len()))
+        })?;
+        if n == 0 {
+            return Ok(0.0);
+        }
+        // The first send checks the declaration and the record's size for all of them.
+        self.events_send(channel, &records[..size], &[])?;
+        let cmds = self.cmds("send")?;
+        for r in 1..n {
+            cmds.send_event(ChannelId(channel), &records[r * size..(r + 1) * size], &[]);
+        }
+        Ok(0.0)
+    }
 }
 
 /// Events read for a script: per event `seq`, `step` and `resimulating` as three numbers, the
@@ -735,10 +761,12 @@ impl Scope<'_, '_> {
 pub(crate) struct Events {
     pub(crate) size: u32,
     pub(crate) next: f64,
-    pub(crate) headers: Vec<f64>,
+    /// Three `f64`s per event, as bytes.
+    pub(crate) headers: Vec<u8>,
     pub(crate) records: Vec<u8>,
     pub(crate) payloads: Vec<u8>,
-    pub(crate) offsets: Vec<u32>,
+    /// `u32`s, as bytes.
+    pub(crate) offsets: Vec<u8>,
 }
 
 /// How the runtime passes an argument of a raw function.
@@ -830,6 +858,7 @@ pub(crate) enum Raw {
     Detach,
     SetBlob,
     EventsSend,
+    SendEvents,
 }
 
 /// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
@@ -895,6 +924,7 @@ pub(crate) const RAW: &[RawFn] = &[
     f("detach", Raw::Detach, &[Num]),
     f("set_blob", Raw::SetBlob, &[Num, Num, Bytes]),
     f("events_send", Raw::EventsSend, &[Num, Bytes, Bytes]),
+    f("send_events", Raw::SendEvents, &[Num, Bytes, Num]),
 ];
 
 impl Shared {
@@ -1004,6 +1034,7 @@ impl Shared {
             }),
             Raw::SetBlob => num(&|sc| sc.set_blob(a[0].num(), a[1].u32(), a[2].bytes())),
             Raw::EventsSend => num(&|sc| sc.events_send(a[0].u32(), a[1].bytes(), a[2].bytes())),
+            Raw::SendEvents => num(&|sc| sc.send_events(a[0].u32(), a[1].bytes(), a[2].num())),
         }
     }
 }

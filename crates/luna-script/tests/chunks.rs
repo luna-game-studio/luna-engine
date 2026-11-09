@@ -4,6 +4,7 @@ mod common;
 
 use common::*;
 use luna_ecs::{ChannelId, EventCursor};
+use luna_script::testing::{backends, with_backend};
 
 #[test]
 fn a_chunk_callback_reads_and_writes_columns_in_place() {
@@ -139,6 +140,66 @@ fn sends_land_in_chunk_order() {
         .collect();
     assert_eq!(got, (0..5000).collect::<Vec<_>>());
     assert_ne!(ch, ChannelId(0));
+}
+
+#[test]
+fn every_send_and_insert_starts_from_the_defaults() {
+    let js = r#"
+        import { array, channel, component, entity, system, u32 } from "luna";
+        const A = component("t.fresh::A", { value: u32 });
+        const C = component("t.fresh::C", { a: u32, b: array(u32, 2) }, { default: { a: 1, b: [2, 3] } });
+        const Seen = channel("t.fresh::Seen", { a: u32, b: array(u32, 2), who: entity },
+          { capacity: 100, default: { a: 1, b: [2, 3] } });
+        export function load() {
+          system({ name: "t.fresh.each", query: { read: [A] }, sends: [Seen], writes: [C],
+            run(chunk) {
+              const v = chunk.read(A);
+              for (let i = 0; i < chunk.len; i++) {
+                const e = chunk.entity(i);
+                if (v.value(i) === 0) {
+                  chunk.send(Seen, { a: 7, b: [8, 9], who: e });
+                  chunk.commands.insert(e, C, { a: 7, b: [8, 9] });
+                } else {
+                  chunk.send(Seen, {});
+                  chunk.commands.insert(e, C, {});
+                }
+              }
+            }});
+        }
+        "#;
+    for backend in backends() {
+        let mut app = app();
+        with_backend(backend, || script(&mut app, "t.fresh", "", js).unwrap());
+        let first = spawn(&mut app, &[("t.fresh::A", &0u32.to_ne_bytes())]);
+        let second = spawn(&mut app, &[("t.fresh::A", &1u32.to_ne_bytes())]);
+        let ch = app.world.channel_id("t.fresh::Seen").unwrap();
+        let mut cursor = EventCursor {
+            channel: ch,
+            next: 0,
+        };
+
+        app.update();
+
+        let u32s = |b: &[u8]| -> Vec<u32> {
+            let words = b.chunks(4).map(|w| u32::from_ne_bytes(w.try_into().unwrap()));
+            words.collect()
+        };
+        let sent: Vec<Vec<u32>> = app
+            .world
+            .read_events(&mut cursor)
+            .unwrap()
+            .map(|e| u32s(e.record))
+            .collect();
+        let who = first.to_bits();
+        let (lo, hi) = (who as u32, (who >> 32) as u32);
+        assert_eq!(
+            sent,
+            [vec![7, 8, 9, 0, lo, hi], vec![1, 2, 3, 0, 0, 0]],
+            "{backend:?}"
+        );
+        assert_eq!(u32s(&read(&app, first, "t.fresh::C").unwrap()), [7, 8, 9]);
+        assert_eq!(u32s(&read(&app, second, "t.fresh::C").unwrap()), [1, 2, 3]);
+    }
 }
 
 #[test]

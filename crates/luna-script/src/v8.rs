@@ -3,8 +3,8 @@
 //! One platform per process and one isolate per script module, shared between threads through
 //! V8's locker so that a caller on another thread (a parallel Rust system calling the module's
 //! `chunk` entry) waits its turn. Every raw function of `raw::RAW` is a function over one
-//! callback that dispatches through the table, and `read_component` (a chunk's `get`) is also a
-//! fast API call. A chunk call hands the script its columns as external backing stores,
+//! callback that dispatches through the table, and `read_component` (a chunk's `get`) and
+//! `events_send` (its `send`) are also fast API calls. A chunk call hands the script its columns as external backing stores,
 //! detached when the call returns. The rows of small chunk calls are instead copied, one call
 //! after another, into buffers the engine keeps, and run in one call into the script: making
 //! external buffers and entering the script per chunk would cost more than the rows' work when
@@ -393,15 +393,13 @@ fn raw_call(
         },
         Ret::Bytes(b) => rv.set(buffer(scope, b).into()),
         Ret::Events(ev) => {
-            let headers = ev.headers.iter().flat_map(|h| h.to_ne_bytes()).collect();
-            let offsets = ev.offsets.iter().flat_map(|o| o.to_ne_bytes()).collect();
             let items: [Local<v8::Value>; 6] = [
                 v8::Number::new(scope, ev.next).into(),
                 v8::Number::new(scope, f64::from(ev.size)).into(),
-                buffer(scope, headers).into(),
+                buffer(scope, ev.headers).into(),
                 buffer(scope, ev.records).into(),
                 buffer(scope, ev.payloads).into(),
-                buffer(scope, offsets).into(),
+                buffer(scope, ev.offsets).into(),
             ];
             rv.set(v8::Array::new_with_elements(scope, &items).into());
         }
@@ -430,6 +428,47 @@ unsafe extern "C" fn fast_read_component(
         _ => f64::from(status::FAILED),
     }
 }
+
+/// `events_send` (a chunk's `send`, once per event) as a V8 fast API call.
+unsafe extern "C" fn fast_events_send(
+    _: Local<v8::Value>,
+    channel: u32,
+    record: Local<v8::Value>,
+    payload: Local<v8::Value>,
+    options: *mut v8::fast_api::FastApiCallbackOptions,
+) -> f64 {
+    // SAFETY: as in `fast_read_component`.
+    let data = unsafe { (*options).data };
+    let Ok(data) = Local::<v8::External>::try_from(data) else {
+        return f64::from(status::FAILED);
+    };
+    // SAFETY: as in `raw_call`.
+    let shared = unsafe { &*(*(data.value() as *const Bound)).shared };
+    let channel = Arg::Num(f64::from(channel));
+    let mut a = [channel, Arg::Bytes(bytes(record)), Arg::Bytes(bytes(payload))];
+    match shared.raw(Raw::EventsSend, &mut a) {
+        Ret::Num(n) => n,
+        _ => f64::from(status::FAILED),
+    }
+}
+
+const FAST_EVENTS_SEND: v8::fast_api::CFunction = {
+    use v8::fast_api::{CFunction, CFunctionInfo, Int64Representation, Type};
+    CFunction::new(
+        fast_events_send as *const c_void,
+        &CFunctionInfo::new(
+            Type::Float64.as_info(),
+            &[
+                Type::V8Value.as_info(),
+                Type::Uint32.as_info(),
+                Type::V8Value.as_info(),
+                Type::V8Value.as_info(),
+                Type::CallbackOptions.as_info(),
+            ],
+            Int64Representation::Number,
+        ),
+    )
+};
 
 const FAST_READ_COMPONENT: v8::fast_api::CFunction = {
     use v8::fast_api::{CFunction, CFunctionInfo, Int64Representation, Type};
@@ -605,14 +644,19 @@ impl V8 {
         for b in bound {
             let (f, data) = (b.f, b as *const Bound as *mut c_void);
             let data = v8::External::new(scope, data);
-            let func = if matches!(f.raw, Raw::ReadComponent) {
-                let t = v8::FunctionTemplate::builder(raw_call).data(data.into());
-                t.build_fast(scope, &[FAST_READ_COMPONENT])
-                    .get_function(scope)
-            } else {
-                v8::Function::builder(raw_call)
+            let fast: Option<&'static [v8::fast_api::CFunction]> = match f.raw {
+                Raw::ReadComponent => Some(&[FAST_READ_COMPONENT]),
+                Raw::EventsSend => Some(&[FAST_EVENTS_SEND]),
+                _ => None,
+            };
+            let func = match fast {
+                Some(fast) => {
+                    let t = v8::FunctionTemplate::builder(raw_call).data(data.into());
+                    t.build_fast(scope, fast).get_function(scope)
+                }
+                None => v8::Function::builder(raw_call)
                     .data(data.into())
-                    .build(scope)
+                    .build(scope),
             };
             let func = func.ok_or_else(|| (status::FAILED, format!("cannot bind `{}`", f.name)))?;
             set(scope, raw, f.name, func.into());

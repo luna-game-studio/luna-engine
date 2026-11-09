@@ -319,8 +319,8 @@ export function load() {
   system({ name: "t.ev.send", query: { read: [H] }, sends: [Hit], run(chunk) {
     const h = chunk.read(H);
     for (let i = 0; i < chunk.len; i++) {
-      const e = chunk.entity(i);
-      if (e % 10 === 0) chunk.send(Hit, { target: e, amount: h.hp(i) });
+      const hp = h.hp(i);
+      if (hp !== 0) chunk.send(Hit, { target: chunk.entity(i), amount: hp });
     }
   }});
   system({ name: "t.ev.read", after: ["t.ev.send"], query: { write: [S] }, readsEvents: [Hit],
@@ -334,8 +334,8 @@ export function load() {
 }
 "#;
 
-/// The script's sender in Rust: a `Hit` with the row's `hp` for every entity whose bits are a
-/// multiple of 10.
+/// The script's sender in Rust: a `Hit` with the row's `hp` for every entity whose `hp` is not
+/// 0.
 fn send_hits(w: &mut World, q: &mut QueryState) {
     let hit = w.channel_id("t.ev::Hit").unwrap();
     let mut cmds = w.commands();
@@ -343,10 +343,9 @@ fn send_hits(w: &mut World, q: &mut QueryState) {
         // SAFETY: the query's one column, `len` rows of `H` (one f32).
         let h = unsafe { std::slice::from_raw_parts(c.columns[0] as *const f32, c.len) };
         for (e, hp) in c.entities[..c.len].iter().zip(h) {
-            let bits = e.to_bits();
-            if bits % 10 == 0 {
+            if *hp != 0.0 {
                 let mut record = [0; 16];
-                record[..8].copy_from_slice(&bits.to_ne_bytes());
+                record[..8].copy_from_slice(&e.to_bits().to_ne_bytes());
                 record[8..12].copy_from_slice(&hp.to_ne_bytes());
                 cmds.send_event(hit, &record, &[]);
             }
@@ -379,10 +378,12 @@ fn read_hits(w: &mut World, q: &mut QueryState) {
     });
 }
 
-/// A million entities with `H` (hp 1) and one with `S`; returns the one with `S`.
+/// A million entities with `H`, every tenth with hp 1 and the others 0, and one with `S`;
+/// returns the one with `S`.
 fn events_world(app: &mut App) -> luna_ecs::Entity {
-    for _ in 0..1_000_000 {
-        spawn(app, &[("t.ev::H", &1f32.to_ne_bytes())]);
+    for i in 0..1_000_000 {
+        let hp = if i % 10 == 0 { 1f32 } else { 0.0 };
+        spawn(app, &[("t.ev::H", &hp.to_ne_bytes())]);
     }
     spawn(app, &[("t.ev::S", &[0; 16])])
 }
@@ -550,4 +551,98 @@ fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
     let median = times[times.len() / 2];
     println!("script.eval of `return 1`, invoke to result: {median:.3} ms");
     assert!(median <= 5.0, "{median:.3} ms");
+}
+
+#[test]
+#[ignore = "probe"]
+#[cfg(feature = "v8")]
+fn zz_probe_events() {
+    let variants = [
+        ("loop", "if (hp !== 0) n += hp;", false),
+        ("loop+entity", "if (hp !== 0) n += chunk.entity(i);", false),
+        ("send-empty", "if (hp !== 0) chunk.send(Hit, {});", false),
+        ("send-amount", "if (hp !== 0) chunk.send(Hit, { amount: hp });", false),
+        ("send-full", "if (hp !== 0) chunk.send(Hit, { target: chunk.entity(i), amount: hp });", false),
+        ("send-full+read", "if (hp !== 0) chunk.send(Hit, { target: chunk.entity(i), amount: hp });", true),
+        ("send-full+events-only", "if (hp !== 0) chunk.send(Hit, { target: chunk.entity(i), amount: hp });//EVONLY", true),
+    ];
+    for (name, body, reader) in variants {
+        let reader = if reader {
+            r#"system({ name: "t.ev.read", after: ["t.ev.send"], query: { write: [S] }, readsEvents: [Hit],
+    run(chunk) {
+      const s = chunk.write(S), ev = chunk.events(Hit, s.since(0));
+      let sum = 0;
+      for (let i = 0; i < ev.len; i++) sum += ev.amount(i);
+      s.setTotal(0, s.total(0) + sum);
+      s.setSince(0, ev.next);
+    }});"#
+        } else {
+            ""
+        };
+        let reader = if body.contains("EVONLY") {
+            reader.replace(
+                "for (let i = 0; i < ev.len; i++) sum += ev.amount(i);",
+                "sum = ev.len;",
+            )
+        } else {
+            reader.to_string()
+        };
+        let js = format!(
+            r#"
+import {{ channel, component, entity, f32, f64, system }} from "luna";
+const H = component("t.ev::H", {{ hp: f32 }});
+const S = component("t.ev::S", {{ total: f64, since: f64 }});
+const Hit = channel("t.ev::Hit", {{ target: entity, amount: f32 }}, {{ capacity: 262144 }});
+let n = 0;
+export function load() {{
+  system({{ name: "t.ev.send", query: {{ read: [H] }}, sends: [Hit], run(chunk) {{
+    const h = chunk.read(H);
+    for (let i = 0; i < chunk.len; i++) {{
+      const hp = h.hp(i);
+      {body}
+    }}
+  }}}});
+  {reader}
+}}
+"#
+        );
+        let mut app = app();
+        with_backend(Backend::V8, || script(&mut app, "t.ev", "", &js).unwrap());
+        events_world(&mut app);
+        let ms = frame_ms(&mut app, 20);
+        assert_eq!(state(&app, "t.ev"), Some(ModuleState::Enabled));
+        println!("probe {name}: {ms:.3} ms");
+    }
+    let mut rust = App::new();
+    let mut module = Rust::new(
+        &[H, S],
+        json!({ "name": "t.rust.send", "sends": ["t.ev::Hit"],
+            "terms": [{ "access": "read", "component": "t.ev::H" }] }),
+        send_hits,
+    );
+    module.channels.push(HIT.into());
+    rust.add_module(module).unwrap();
+    events_world(&mut rust);
+    println!("probe rust send only: {:.3} ms", frame_ms(&mut rust, 20));
+    let mut rust = App::new();
+    let module = Rust::new(
+        &[H, S],
+        json!({ "name": "t.rust.send", "terms": [{ "access": "read", "component": "t.ev::H" }] }),
+        |w, q| {
+            let mut n = 0.0;
+            q.for_each_chunk_raw(w, |c| {
+                // SAFETY: as in `send_hits`.
+                let h = unsafe { std::slice::from_raw_parts(c.columns[0] as *const f32, c.len) };
+                for hp in h {
+                    if *hp != 0.0 {
+                        n += f64::from(*hp);
+                    }
+                }
+            });
+            std::hint::black_box(n);
+        },
+    );
+    rust.add_module(module).unwrap();
+    events_world(&mut rust);
+    println!("probe rust loop only: {:.3} ms", frame_ms(&mut rust, 20));
 }
