@@ -155,6 +155,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         .or_else(|| widgets::visuals::measure_fn(world, e))
         .or_else(|| widgets::range::measure_fn(world, e))
         .or_else(|| widgets::line_edit::measure_fn(world, e))
+        .or_else(|| widgets::text_edit::view::measure_fn(world, e))
         .or_else(|| widgets::spin_box::measure_fn(world, e))
         .or_else(|| widgets::subviewport::measure_fn(world, e))
         .or_else(|| widgets::video::measure_fn(world, e))

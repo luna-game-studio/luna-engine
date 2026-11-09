@@ -4,14 +4,23 @@
 //! the gutters, the minimap and the vertical bar). The scroll position is the `UiRange::value`
 //! of the scroll bar parts `v_scroll` (rows; the fraction is a part of a row) and `h_scroll`
 //! (units). After each layout `luna.ui` shows the bars the text needs, places them and keeps
-//! the rows that show, which drawing and [`rect_at_line_column`] read (as Godot's draw cache).
+//! the rows that show, which drawing and [`text_edit_rect_at`] read (as Godot's draw cache).
+//! The wheel scrolls three rows (Alt fifteen, Shift sideways), smoothly while `scroll_smooth`;
+//! the minimap scrolls to the line clicked or drags the view.
 
 use std::ops::Range;
 
 use luna_ecs::{Entity, World};
-use luna_text::{BreakFlags, MultilineEdit, ShapedText, Wrap};
+use luna_platform_module::{
+    INPUT_CAUSE_AGENT, INPUT_PAN, INPUT_WHEEL, InputEvent, KeyboardState, MOD_ALT, MOD_CTRL,
+    MOD_META, MOD_SHIFT, PLATFORM,
+};
+use luna_text::{
+    BreakFlags, ColumnMetrics, GlyphFlags, LineMetrics, MultilineEdit, ShapedText, Wrap,
+};
 
-use super::{UiTextArea, WRAP_NONE, with_area};
+use super::{AreaState, UiTextArea, UiTextAreas, WRAP_NONE, edit_caused, with_area};
+use crate::events::{CAUSE_AGENT, CAUSE_API, CAUSE_POINTER};
 use crate::style::{DATA_CONSTANT, DATA_STYLEBOX, StyleBox, value};
 use crate::text::UiLabel;
 use crate::widgets::line_edit::UiTextEdit;
@@ -23,6 +32,11 @@ pub const TEXT_EDIT_TEXT_PART: &str = "text";
 /// Part names of a text edit's scroll bars.
 pub const TEXT_EDIT_V_SCROLL_PART: &str = "v_scroll";
 pub const TEXT_EDIT_H_SCROLL_PART: &str = "h_scroll";
+
+/// A minimap row: Godot's minimap chars are 2 units high with 1 unit between rows.
+const MINIMAP_ROW: f32 = 3.0;
+/// Rows a second a smooth scroll started on the minimap moves.
+const MINIMAP_SPEED: f64 = 3000.0;
 
 /// A row that shows: its line, which row of the line, where it is and its shaped text.
 #[derive(Clone, Debug)]
@@ -36,7 +50,8 @@ pub(crate) struct ShownRow {
     /// The row's chars in its line.
     pub chars: Range<usize>,
     pub text: ShapedText,
-    /// The first and last columns drawn within the text margins.
+    /// The first and last columns drawn within the text margins (the last before the first
+    /// when nothing is).
     pub visible: [usize; 2],
 }
 
@@ -47,6 +62,23 @@ pub(crate) struct ViewState {
     pub rows: Vec<ShownRow>,
     /// The widest line, from the last layout.
     pub max_width: f32,
+    /// The text's width and height (Godot's `content_size_cache`), from the last layout.
+    pub content: [f32; 2],
+    /// The minimum size the layout last got.
+    pub min: [f32; 2],
+    /// A smooth scroll moving toward `target` rows.
+    pub scrolling: bool,
+    pub target: f64,
+    /// The smooth scroll came from a minimap click.
+    pub minimap_clicked: bool,
+    /// A press on the minimap is held, and whether it drags the view (from `minimap_ratio` of
+    /// the bar at `minimap_click_y`).
+    pub dragging_minimap: bool,
+    pub can_drag_minimap: bool,
+    pub minimap_ratio: f64,
+    pub minimap_click_y: f32,
+    /// The pointer is over the minimap's lines that show in the view.
+    pub hovering_minimap: bool,
 }
 
 /// The view's geometry, read from the node, its theme and its parts.
@@ -64,18 +96,22 @@ pub(crate) struct Frame {
     /// The minimap's width while it is drawn.
     pub minimap: f32,
     pub rtl: bool,
+    /// Lines wrap into rows.
+    pub wrapping: bool,
     /// The bars' room while they show.
     pub h_bar: f32,
     pub v_bar: f32,
     pub v_scroll: f64,
     pub h_scroll: f64,
+    /// The vertical bar's range end.
+    pub v_max: f64,
     pub wrap_offset: f32,
 }
 
 impl Frame {
-    /// Godot's `_get_control_height`.
+    /// Godot's `_get_control_height` (whole units).
     pub fn control_height(&self) -> f32 {
-        self.size[1] - self.style_min[1] - self.h_bar
+        (self.size[1] - self.style_min[1] - self.h_bar).trunc()
     }
 
     /// Godot's `get_visible_line_count`: whole rows that fit.
@@ -106,6 +142,22 @@ impl Frame {
     /// The fraction of a row the view is scrolled past its first row.
     pub fn v_fraction(&self) -> f64 {
         (self.v_scroll - self.v_scroll.floor()).clamp(0.0, 1.0)
+    }
+
+    /// The row at the top.
+    fn first_row(&self) -> usize {
+        self.v_scroll.floor().max(0.0) as usize
+    }
+
+    /// Godot's `_get_visible_lines_offset`: the part of a row the last visible row lacks.
+    fn visible_lines_offset(&self) -> f64 {
+        let total = (self.control_height() / self.line_height) as f64;
+        1.0 - (total - total.floor()).clamp(0.001, 1.0)
+    }
+
+    /// The minimap's left edge.
+    fn minimap_x(&self) -> f32 {
+        self.size[0] - self.margins[2].floor()
     }
 }
 
@@ -156,9 +208,13 @@ pub(crate) fn frame(world: &World, e: Entity) -> Option<Frame> {
             .map_or(0.0, |b| layout::arrangers::kid(world, b).bound_min()[axis])
     };
     let bars = bars(world, e);
-    let value_of = |b: Option<Entity>| {
+    let range_of = |b: Option<Entity>| {
         b.and_then(|b| world.get::<UiRange>(b))
-            .map_or(0.0, |r| r.value)
+            .copied()
+            .unwrap_or(UiRange {
+                max: 0.0,
+                ..UiRange::default()
+            })
     };
     Some(Frame {
         size,
@@ -175,10 +231,12 @@ pub(crate) fn frame(world: &World, e: Entity) -> Option<Frame> {
         rtl: world
             .get::<UiGlobal>(e)
             .is_some_and(|g| g.flags & GLOBAL_RTL != 0),
+        wrapping: ta.wrap_mode != WRAP_NONE,
         h_bar: room(bars.map(|b| b[0]), 1),
         v_bar: room(bars.map(|b| b[1]), 0),
-        v_scroll: value_of(bars.map(|b| b[1])),
-        h_scroll: value_of(bars.map(|b| b[0])),
+        v_scroll: range_of(bars.map(|b| b[1])).value,
+        h_scroll: range_of(bars.map(|b| b[0])).value,
+        v_max: range_of(bars.map(|b| b[1])).max,
         wrap_offset: int("wrap_offset"),
     })
 }
@@ -202,6 +260,22 @@ pub(crate) fn wrap(world: &World, e: Entity) -> Option<Wrap> {
         width: f.wrap_width().trunc(),
         flags,
         indent: ta.indent_wrapped_lines,
+    })
+}
+
+/// Runs `f` on text edit `e`'s model, measured as its view wraps (one unit per char without
+/// the text cache), and its view state.
+fn model<R>(
+    world: &mut World,
+    e: Entity,
+    f: impl FnOnce(&mut MultilineEdit, &mut ViewState) -> R,
+) -> Option<R> {
+    with_area(world, e, |m, b, s| match m {
+        Some(m) => f(&mut b.edit(m), &mut s.view),
+        None => f(
+            &mut b.edit(&mut ColumnMetrics as &mut dyn LineMetrics),
+            &mut s.view,
+        ),
     })
 }
 
@@ -240,6 +314,73 @@ pub(crate) fn row_line(t: &mut MultilineEdit, row: usize) -> (usize, usize) {
     (last, rows_of(t, last) - 1)
 }
 
+/// Godot's `get_visible_line_count_in_range`: the rows of lines `a` to `b` (either order).
+fn rows_in(t: &mut MultilineEdit, a: usize, b: usize) -> usize {
+    (a.min(b)..=a.max(b)).map(|l| rows_of(t, l)).sum()
+}
+
+/// Godot's `get_next_visible_line_index_offset_from`: how many lines from row `wrap` of line
+/// `line` it takes to cover `amount` rows (back while negative), and the row of the line
+/// reached.
+pub(crate) fn next_offset(
+    t: &mut MultilineEdit,
+    line: usize,
+    wrap: usize,
+    amount: i64,
+    wrapping: bool,
+) -> (usize, usize) {
+    let n = t.line_count();
+    if line >= n || !wrapping {
+        return (amount.unsigned_abs() as usize, 0);
+    }
+    let wraps = |t: &mut MultilineEdit, l: usize| t.line_wrap_count(l) as i64;
+    let (total, w) = if amount == 0 {
+        (0, 0)
+    } else if amount > 0 {
+        let (mut seen, mut total, mut i) = (-(wrap as i64), 0, line);
+        while i < n {
+            total += 1;
+            seen += 1 + wraps(t, i);
+            if seen >= amount {
+                break;
+            }
+            i += 1;
+        }
+        (total, wraps(t, i.min(n - 1)) - (seen - amount).max(0))
+    } else {
+        let amount = -amount;
+        let (mut seen, mut total) = (-(wraps(t, line) - wrap as i64), 0);
+        for i in (0..=line).rev() {
+            total += 1;
+            seen += 1 + wraps(t, i);
+            if seen >= amount {
+                break;
+            }
+        }
+        (total, (seen - amount).max(0))
+    };
+    (total, w.max(0) as usize)
+}
+
+/// Godot's `get_scroll_pos_for_line`: the scroll position showing row `wrap` of `line` first;
+/// 0 for a row that is not there.
+fn scroll_pos(t: &mut MultilineEdit, line: usize, wrap: usize) -> f64 {
+    if line >= t.line_count() || wrap > t.line_wrap_count(line) {
+        return 0.0;
+    }
+    row_index(t, line, wrap) as f64
+}
+
+fn first_visible(t: &mut MultilineEdit, f: &Frame) -> (usize, usize) {
+    row_line(t, f.first_row())
+}
+
+fn last_full_visible(t: &mut MultilineEdit, f: &Frame) -> (usize, usize) {
+    let (line, wrap) = first_visible(t, f);
+    let (n, w) = next_offset(t, line, wrap, f.visible_rows() as i64, f.wrapping);
+    ((line + n).saturating_sub(1).min(t.line_count() - 1), w)
+}
+
 // Scrolling.
 
 /// The vertical scroll position of text edit `e`, in rows (Godot's `get_v_scroll`).
@@ -252,17 +393,131 @@ pub fn text_edit_h_scroll(world: &World, e: Entity) -> f64 {
     frame(world, e).map_or(0.0, |f| f.h_scroll.trunc())
 }
 
+fn set_v(world: &mut World, e: Entity, rows: f64, cause: u32) {
+    if let Some([_, v]) = bars(world, e) {
+        let _ = range::set(world, v, rows, Some(cause));
+    }
+}
+
+fn set_h(world: &mut World, e: Entity, x: f64, cause: u32) {
+    if let Some([h, _]) = bars(world, e) {
+        let _ = range::set(world, h, x.max(0.0), Some(cause));
+    }
+}
+
 /// Scrolls text edit `e` to `rows` (Godot's `set_v_scroll`), clamped to its bar.
 pub fn set_text_edit_v_scroll(world: &mut World, e: Entity, rows: f64) {
-    if let Some([_, v]) = bars(world, e) {
-        let _ = range::set(world, v, rows, Some(events::CAUSE_API));
-    }
+    set_v(world, e, rows, CAUSE_API);
 }
 
 /// Scrolls text edit `e` sideways to `x` (Godot's `set_h_scroll`), clamped to its bar.
 pub fn set_text_edit_h_scroll(world: &mut World, e: Entity, x: f64) {
-    if let Some([h, _]) = bars(world, e) {
-        let _ = range::set(world, h, x.max(0.0), Some(events::CAUSE_API));
+    set_h(world, e, x, CAUSE_API);
+}
+
+/// Sets how many rows a second text edit `e` scrolls smoothly (Godot's `set_v_scroll_speed`);
+/// a speed under 1 is refused.
+pub fn set_text_edit_v_scroll_speed(
+    world: &mut World,
+    e: Entity,
+    speed: f32,
+) -> Result<(), String> {
+    if speed < 1.0 {
+        return Err(format!(
+            "a scroll speed is at least 1 row a second, not {speed}"
+        ));
+    }
+    let ta = world
+        .get_mut::<UiTextArea>(e)
+        .ok_or("the node is no text edit")?;
+    ta.v_scroll_speed = speed;
+    Ok(())
+}
+
+/// The scroll position that shows row `wrap` of `line` of text edit `e` first (Godot's
+/// `get_scroll_pos_for_line`); 0 for a row that is not there.
+pub fn text_edit_scroll_pos_for_line(
+    world: &mut World,
+    e: Entity,
+    line: usize,
+    wrap: usize,
+) -> f64 {
+    model(world, e, |t, _| scroll_pos(t, line, wrap)).unwrap_or(0.0)
+}
+
+/// Stops a smooth scroll (and a minimap click's) of text edit `e`.
+fn stop_scrolling(s: &mut ViewState) {
+    s.scrolling = false;
+    s.minimap_clicked = false;
+}
+
+/// Shows row `wrap` of `line` first in text edit `e` (Godot's `set_line_as_first_visible`);
+/// a row that is not there changes nothing.
+pub fn set_text_edit_line_as_first_visible(world: &mut World, e: Entity, line: usize, wrap: usize) {
+    let to = model(world, e, |t, s| {
+        let valid = line < t.line_count() && wrap <= t.line_wrap_count(line);
+        valid.then(|| {
+            stop_scrolling(s);
+            scroll_pos(t, line, wrap)
+        })
+    });
+    if let Some(Some(v)) = to {
+        set_v(world, e, v, CAUSE_API);
+    }
+}
+
+/// Shows row `wrap` of `line` in the middle of text edit `e` (Godot's
+/// `set_line_as_center_visible`).
+pub fn set_text_edit_line_as_center_visible(
+    world: &mut World,
+    e: Entity,
+    line: usize,
+    wrap: usize,
+) {
+    let Some(f) = frame(world, e) else {
+        return;
+    };
+    let to = model(world, e, |t, s| {
+        if line >= t.line_count() || wrap > t.line_wrap_count(line) {
+            return None;
+        }
+        stop_scrolling(s);
+        let back = -(f.visible_rows() as i64) / 2 - 1;
+        let (n, w) = next_offset(t, line, wrap, back, f.wrapping);
+        let first = line as i64 - n as i64 + 1;
+        Some(if first < 0 {
+            0.0
+        } else {
+            scroll_pos(t, first as usize, w)
+        })
+    });
+    if let Some(Some(v)) = to {
+        set_v(world, e, v, CAUSE_API);
+    }
+}
+
+/// Shows row `wrap` of `line` last in text edit `e` (Godot's `set_line_as_last_visible`; the
+/// row below it shows in part).
+pub fn set_text_edit_line_as_last_visible(world: &mut World, e: Entity, line: usize, wrap: usize) {
+    let Some(f) = frame(world, e) else {
+        return;
+    };
+    let to = model(world, e, |t, s| {
+        if line >= t.line_count() || wrap > t.line_wrap_count(line) {
+            return None;
+        }
+        stop_scrolling(s);
+        let visible = f.visible_rows() as i64;
+        let (n, w) = next_offset(t, line, wrap, -visible - 1, f.wrapping);
+        let first = (line as i64 - n as i64 + 1).max(0) as usize;
+        Some(if (rows_in(t, 0, line) as i64) < visible + 1 {
+            0.0
+        } else {
+            scroll_pos(t, first, w) + f.visible_lines_offset()
+        })
+    });
+    if let Some(Some(v)) = to {
+        set_v(world, e, v, CAUSE_API);
     }
 }
 
@@ -272,12 +527,16 @@ pub fn text_edit_first_visible_line(world: &mut World, e: Entity) -> (usize, usi
     let Some(f) = frame(world, e) else {
         return (0, 0);
     };
-    let row = f.v_scroll.floor().max(0.0) as usize;
-    with_area(world, e, |m, b, _| match m {
-        Some(m) => row_line(&mut b.edit(m), row),
-        None => (row.min(b.line_count() - 1), 0),
-    })
-    .unwrap_or((0, 0))
+    model(world, e, |t, _| first_visible(t, &f)).unwrap_or((0, 0))
+}
+
+/// The last line that shows whole and its row (Godot's `get_last_full_visible_line` and
+/// `get_last_full_visible_line_wrap_index`).
+pub fn text_edit_last_full_visible_line(world: &mut World, e: Entity) -> (usize, usize) {
+    let Some(f) = frame(world, e) else {
+        return (0, 0);
+    };
+    model(world, e, |t, _| last_full_visible(t, &f)).unwrap_or((0, 0))
 }
 
 /// Godot's `get_visible_line_count`: the rows that fit in text edit `e`.
@@ -285,24 +544,420 @@ pub fn text_edit_visible_line_count(world: &World, e: Entity) -> usize {
     frame(world, e).map_or(0, |f| f.visible_rows())
 }
 
+/// Godot's `get_visible_line_count_in_range`: the rows of lines `a` to `b` of text edit `e`;
+/// 0 when either is not there.
+pub fn text_edit_visible_line_count_in_range(
+    world: &mut World,
+    e: Entity,
+    a: usize,
+    b: usize,
+) -> usize {
+    model(world, e, |t, _| {
+        let n = t.line_count();
+        if a < n && b < n { rows_in(t, a, b) } else { 0 }
+    })
+    .unwrap_or(0)
+}
+
+/// Godot's `get_next_visible_line_offset_from`: the lines `amount` lines away (no line is
+/// hidden yet).
+pub fn text_edit_next_visible_line_offset_from(amount: i64) -> usize {
+    amount.unsigned_abs() as usize
+}
+
+/// Godot's `get_next_visible_line_index_offset_from`: the lines from row `wrap` of `line` of
+/// text edit `e` that cover `amount` rows (back while negative) and the row reached.
+pub fn text_edit_next_visible_line_index_offset_from(
+    world: &mut World,
+    e: Entity,
+    line: usize,
+    wrap: usize,
+    amount: i64,
+) -> (usize, usize) {
+    let wrapping = frame(world, e).is_some_and(|f| f.wrapping);
+    model(world, e, |t, _| {
+        next_offset(t, line, wrap, amount, wrapping)
+    })
+    .unwrap_or((0, 0))
+}
+
+/// Godot's `is_line_in_viewport`: whether `line` of text edit `e` shows whole.
+pub fn text_edit_is_line_in_viewport(world: &mut World, e: Entity, line: usize) -> bool {
+    let Some(f) = frame(world, e) else {
+        return false;
+    };
+    model(world, e, |t, _| {
+        if line >= t.line_count() {
+            return false;
+        }
+        let ((fl, fw), (ll, _)) = (first_visible(t, &f), last_full_visible(t, &f));
+        // Godot's quirk: the line is compared with the first row's index.
+        !(line < fl || (line == fl && line < fw) || line > ll)
+    })
+    .unwrap_or(false)
+}
+
+/// Godot's `get_total_visible_line_count`: the rows of every line of text edit `e`.
+pub fn text_edit_total_rows(world: &mut World, e: Entity) -> usize {
+    model(world, e, |t, _| total_rows(t)).unwrap_or(0)
+}
+
 /// Godot's `get_line_height`.
 pub fn text_edit_line_height(world: &World, e: Entity) -> f32 {
     frame(world, e).map_or(1.0, |f| f.line_height)
 }
 
-/// Godot's `get_total_visible_line_count`: the rows of every line of text edit `e`.
-pub fn text_edit_total_rows(world: &mut World, e: Entity) -> usize {
-    with_area(world, e, |m, b, _| match m {
-        Some(m) => total_rows(&mut b.edit(m)),
-        None => b.line_count(),
-    })
-    .unwrap_or(0)
+// Following the caret.
+
+/// Godot's `adjust_viewport_to_caret`: scrolls text edit `e` the least that shows caret
+/// `caret` (vertically, and sideways while lines do not wrap).
+pub fn text_edit_adjust_viewport_to_caret(world: &mut World, e: Entity, caret: usize) {
+    let Some(f) = frame(world, e) else {
+        return;
+    };
+    let to = model(world, e, |t, _| {
+        if caret >= t.caret_count() {
+            return None;
+        }
+        let at = (t.caret_line(caret), t.caret_wrap_index(caret));
+        if at < first_visible(t, &f) {
+            Some((true, at))
+        } else if at > last_full_visible(t, &f) {
+            Some((false, at))
+        } else {
+            None
+        }
+    });
+    let Some(to) = to else {
+        return;
+    };
+    match to {
+        Some((true, (l, w))) => set_text_edit_line_as_first_visible(world, e, l, w),
+        Some((false, (l, w))) => set_text_edit_line_as_last_visible(world, e, l, w),
+        None => {}
+    }
+    adjust_horizontally(world, e, caret, false);
+}
+
+/// The key and pointer handlers' name for [`text_edit_adjust_viewport_to_caret`].
+pub(crate) fn adjust_viewport_to_caret(world: &mut World, e: Entity, caret: usize) {
+    text_edit_adjust_viewport_to_caret(world, e, caret);
+}
+
+/// Godot's `center_viewport_to_caret`: shows caret `caret` of text edit `e` in the middle,
+/// and sideways its selection when it is on one line.
+pub fn text_edit_center_viewport_to_caret(world: &mut World, e: Entity, caret: usize) {
+    let at = model(world, e, |t, s| {
+        stop_scrolling(s);
+        (caret < t.caret_count()).then(|| (t.caret_line(caret), t.caret_wrap_index(caret)))
+    });
+    if let Some(Some((l, w))) = at {
+        set_text_edit_line_as_center_visible(world, e, l, w);
+        adjust_horizontally(world, e, caret, true);
+    }
+}
+
+/// Godot's `_adjust_viewport_to_caret_horizontally`: scrolls sideways the least that shows the
+/// caret (or its one-line selection with `maximize`), with 20 units to spare; wrapped text
+/// does not scroll sideways.
+fn adjust_horizontally(world: &mut World, e: Entity, caret: usize, maximize: bool) {
+    let Some(f) = frame(world, e) else {
+        return;
+    };
+    if f.wrapping {
+        set_h(world, e, 0.0, CAUSE_API);
+        return;
+    }
+    let width = (f.size[0] - f.style_min[0]).trunc() - f.gutters - f.minimap - f.v_bar - 20.0;
+    if width <= 0.0 {
+        return;
+    }
+    let span = with_area(world, e, |m, b, _| {
+        if caret >= b.caret_count() {
+            return None;
+        }
+        let l = b.caret_line(caret);
+        let line = b.line(l).to_string();
+        let mut m = m;
+        let mut x = |c: usize| {
+            let x = match m.as_mut() {
+                Some(m) => m.caret_x(&line, c),
+                None => c as f32,
+            };
+            x.trunc()
+        };
+        let (from, to) = (b.selection_from(caret), b.selection_to(caret));
+        Some(
+            if maximize && b.has_selection(Some(caret)) && from.0 == to.0 {
+                let after = b.is_caret_after_selection_origin(caret);
+                (x(from.1), x(to.1), after)
+            } else {
+                let c = x(b.caret_column(caret));
+                (c, c, true)
+            },
+        )
+    });
+    let Some(Some((mut start, mut end, mut prefer_end))) = span else {
+        return;
+    };
+    if start > end {
+        // Right-to-left text.
+        std::mem::swap(&mut start, &mut end);
+        prefer_end = !prefer_end;
+    }
+    let mut first = f.h_scroll.trunc() as f32;
+    if !prefer_end && end > first + width {
+        first = end - width + 1.0;
+    }
+    if start < first {
+        first = start;
+    }
+    if prefer_end && end > first + width {
+        first = end - width + 1.0;
+    }
+    set_h(world, e, first as f64, CAUSE_API);
+}
+
+/// Whether caret `caret` of text edit `e` showed at the last layout (Godot's
+/// `is_caret_visible`).
+pub fn text_edit_is_caret_visible(world: &World, e: Entity, caret: usize) -> bool {
+    let Some(f) = frame(world, e) else {
+        return false;
+    };
+    let Some(a) = world
+        .resource::<UiTextAreas>()
+        .and_then(|a| a.areas.get(&e))
+    else {
+        return false;
+    };
+    let b = &a.buffer;
+    if caret >= b.caret_count() {
+        return false;
+    }
+    let (line, column) = (b.caret_line(caret), b.caret_column(caret));
+    let Some(r) = row_with(&a.state.view.rows, line, column) else {
+        return false;
+    };
+    let x = r.x + caret_x(&r.text, column);
+    r.y + f.line_height >= f.margins[1] && x >= f.text_x() && x <= f.text_end()
+}
+
+// Smooth scrolling, the wheel and the scroll keys.
+
+fn sign(x: f64) -> f64 {
+    if x > 0.0 {
+        1.0
+    } else if x < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+/// Godot's `_scroll_up` / `_scroll_down` by `delta` rows (down while positive): at once, or
+/// smoothly from tick to tick with `animate` while `scroll_smooth`.
+fn scroll_by(world: &mut World, e: Entity, delta: f64, animate: bool, cause: u32) {
+    let Some(&ta) = world.get::<UiTextArea>(e) else {
+        return;
+    };
+    let Some([_, vb]) = bars(world, e) else {
+        return;
+    };
+    let r = world.get::<UiRange>(vb).copied().unwrap_or_default();
+    let smooth = ta.scroll_smooth;
+    let set_now = with_area(world, e, |_, _, s| {
+        let s = &mut s.view;
+        if s.scrolling && smooth && sign(s.target - r.value) != sign(delta) {
+            stop_scrolling(s);
+        }
+        let from = if s.scrolling { s.target } else { r.value };
+        s.target = from + delta;
+        if !smooth {
+            return true;
+        }
+        if delta < 0.0 {
+            s.target = s.target.max(0.0);
+        } else {
+            s.target = s.target.min((r.max - r.page).round());
+        }
+        if !animate || (s.target - r.value).abs() < 1.0 {
+            true
+        } else {
+            s.scrolling = true;
+            false
+        }
+    });
+    let target = super::state(world, e, |s| s.view.target).unwrap_or(r.value);
+    if set_now == Some(true) {
+        set_v(world, e, target, cause);
+    }
+}
+
+fn delta(world: &World) -> f64 {
+    let core = world.find_singleton(luna_ecs::CORE);
+    core.and_then(|c| world.get::<luna_ecs::Time>(c))
+        .map_or(0.0, |t| t.delta)
+}
+
+/// Per frame before layout: a smooth scroll moves `v_scroll_speed` rows a second toward its
+/// target (3000 after a minimap click).
+pub(crate) fn tick(world: &mut World, e: Entity) {
+    let Some((true, target, fast)) = super::state(world, e, |s| {
+        (s.view.scrolling, s.view.target, s.view.minimap_clicked)
+    }) else {
+        return;
+    };
+    let speed = world.get::<UiTextArea>(e).map_or(1.0, |t| t.v_scroll_speed) as f64;
+    let v = text_edit_v_scroll(world, e);
+    let dist = (target - v).abs();
+    let vel = sign(target - v) * if fast { MINIMAP_SPEED } else { speed } * delta(world);
+    let done = dist == 0.0 || vel.abs() >= dist;
+    set_v(world, e, if done { target } else { v + vel }, CAUSE_API);
+    if done {
+        with_area(world, e, |_, _, s| stop_scrolling(&mut s.view));
+    }
+}
+
+fn modifiers(world: &World) -> u32 {
+    // shortcut: the modifiers at the end of the frame's input, as the view panner reads them.
+    world
+        .find_singleton(PLATFORM)
+        .and_then(|p| world.get::<KeyboardState>(p))
+        .map_or(0, |k| k.modifiers)
+}
+
+/// The wheel or a pan gesture over text edit `e` (Godot's `gui_input` scrolling): the wheel
+/// scrolls 3 rows a notch while the vertical bar shows, 15 with Alt, 100 units sideways with
+/// Shift or turned sideways; nothing with the command key. Returns whether it scrolled.
+pub(crate) fn wheel(world: &mut World, e: Entity, r: &InputEvent) -> bool {
+    if r.kind != INPUT_WHEEL && r.kind != INPUT_PAN {
+        return false;
+    }
+    let Some(f) = frame(world, e) else {
+        return false;
+    };
+    let Some([hb, vb]) = bars(world, e) else {
+        return false;
+    };
+    let cause = if r.cause == INPUT_CAUSE_AGENT {
+        CAUSE_AGENT
+    } else {
+        CAUSE_POINTER
+    };
+    let h = |world: &World| world.get::<UiRange>(hb).map_or(0.0, |r| r.value);
+    let before = [f.v_scroll, h(world)];
+    let (dx, dy) = (r.dx as f64, r.dy as f64);
+    if r.kind == INPUT_PAN {
+        scroll_by(world, e, dy, false, cause);
+        set_h(world, e, h(world) + dx * 100.0, cause);
+    } else {
+        let mods = modifiers(world);
+        let command = if luna_platform::command_is_meta() {
+            MOD_META
+        } else {
+            MOD_CTRL
+        };
+        // A wheel turned up (dy > 0) scrolls back.
+        if dy != 0.0 && mods & command == 0 {
+            if mods & MOD_SHIFT != 0 {
+                set_h(world, e, h(world) - dy * 100.0, cause);
+            } else if mods & MOD_ALT != 0 {
+                scroll_by(world, e, -dy * 15.0, true, cause);
+            } else if shown(world, vb) {
+                scroll_by(world, e, -dy * 3.0, true, cause);
+            }
+        }
+        if dx != 0.0 {
+            set_h(world, e, h(world) + dx * 100.0, cause);
+        }
+    }
+    [text_edit_v_scroll(world, e), h(world)] != before
+}
+
+/// The scrolling key actions on text edit `e` (`ui_text_scroll_up` / `_down`,
+/// `ui_text_caret_page_up` / `_down`; `shift` extends the selection); returns whether `name`
+/// is one of them.
+pub(crate) fn scroll_action(
+    world: &mut World,
+    e: Entity,
+    name: &str,
+    shift: bool,
+    cause: u32,
+) -> bool {
+    match name {
+        "ui_text_scroll_up" => scroll_lines(world, e, false, cause),
+        "ui_text_scroll_down" => scroll_lines(world, e, true, cause),
+        "ui_text_caret_page_up" => page(world, e, false, shift, cause),
+        "ui_text_caret_page_down" => page(world, e, true, shift, cause),
+        _ => return false,
+    }
+    true
+}
+
+/// Godot's `_scroll_lines_up` / `_down`: one row, carets without a selection kept in view.
+fn scroll_lines(world: &mut World, e: Entity, down: bool, cause: u32) {
+    let Some(f) = frame(world, e) else {
+        return;
+    };
+    set_v(world, e, f.v_scroll + if down { 1.0 } else { -1.0 }, cause);
+    let Some(f) = frame(world, e) else {
+        return;
+    };
+    edit_caused(world, e, cause, |t, s: &mut AreaState| {
+        stop_scrolling(&mut s.view);
+        let (first, last) = (first_visible(t, &f), last_full_visible(t, &f));
+        for i in 0..t.caret_count() {
+            if t.has_selection(Some(i)) {
+                continue;
+            }
+            let at = (t.caret_line(i), t.caret_wrap_index(i));
+            let to = if down && at < first {
+                first
+            } else if !down && at > last {
+                last
+            } else {
+                continue;
+            };
+            t.set_caret_line(to.0 as i64, to.1 as i64, i);
+        }
+        t.merge_overlapping_carets();
+    });
+}
+
+/// Godot's `_move_caret_page_up` / `_down`: every caret a page of rows, the view following the
+/// main caret.
+fn page(world: &mut World, e: Entity, down: bool, shift: bool, cause: u32) {
+    let Some(f) = frame(world, e) else {
+        return;
+    };
+    let rows = f.visible_rows() as i64;
+    edit_caused(world, e, cause, |t, _| {
+        t.push_current_op();
+        for i in 0..t.caret_count() {
+            if shift {
+                t.pre_shift_selection(i);
+            } else {
+                t.deselect(Some(i));
+            }
+            let (l, w) = (t.caret_line(i), t.caret_wrap_index(i));
+            let amount = if down { rows } else { -rows };
+            let (n, nw) = next_offset(t, l, w, amount, f.wrapping);
+            let to = if down {
+                l as i64 + n as i64 - 1
+            } else {
+                l as i64 - n as i64 + 1
+            };
+            t.set_caret_line(to, nw as i64, i);
+        }
+        t.merge_overlapping_carets();
+    });
+    text_edit_adjust_viewport_to_caret(world, e, 0);
 }
 
 // Positions.
 
 /// The line and column under `pos` (node units) in text edit `e` (Godot's
-/// `get_line_column_at_pos`): below the text the end of the last line with `clamp_line`, else
+/// `get_line_column_at_pos`): below the text the end of the line there with `clamp_line`, else
 /// `None`; left or right of a row its nearest column with `clamp_column`, else `None`.
 pub fn text_edit_line_column_at(
     world: &mut World,
@@ -320,34 +975,70 @@ pub fn text_edit_line_column_at(
         let m = m?;
         let mut t = b.edit(m);
         let rows = (pos[1] - f.margins[1]) / f.line_height + f.v_fraction() as f32;
-        let first = f.v_scroll.floor().max(0.0) as usize;
-        let at = first as i64 + rows.floor() as i64;
-        if at >= total_rows(&mut t) as i64 {
-            let last = t.line_count() - 1;
-            return clamp_line.then(|| (last, t.line_len(last)));
+        let (first, first_wrap) = first_visible(&mut t, &f);
+        let (row, wrap) = if f.wrapping {
+            let amount = (rows + sign(rows as f64) as f32) as i64;
+            let (n, w) = next_offset(&mut t, first, first_wrap, amount, true);
+            let n = n as i64 - 1;
+            let row = if rows < 0.0 {
+                first as i64 - n
+            } else {
+                first as i64 + n
+            };
+            (row, w)
+        } else {
+            (first as i64 + rows.floor() as i64, 0)
+        };
+        let row = row.clamp(0, t.line_count() as i64 - 1) as usize;
+        if rows > rows_in(&mut t, first, row) as f32 {
+            return clamp_line.then(|| (row, t.line_len(row)));
         }
-        let (line, wrap) = row_line(&mut t, at.max(0) as usize);
         drop(t);
-        let shaped = m.shaped_rows(b.line(line));
-        let (_, row, indent) = &shaped[wrap.min(shaped.len() - 1)];
+        let shaped = m.shaped_rows(b.line(row));
+        let (_, text, indent) = &shaped[wrap.min(shaped.len() - 1)];
         let mut colx = x - f.text_x() + f.h_scroll.trunc() as f32;
         colx = if f.rtl {
-            row.width - colx + indent
+            text.width - colx + indent
         } else {
             colx - indent
         };
-        if !clamp_column && (colx < 0.0 || colx > row.width) {
+        if !clamp_column && (colx < 0.0 || colx > text.width) {
             return None;
         }
-        let col = row.hit_test_position(colx)? as usize;
+        let col = text.hit_test_position(colx)? as usize;
         let col = if mid {
             col
         } else {
-            row.closest_character_pos(col as u32) as usize
+            text.closest_character_pos(col as u32) as usize
         };
-        Some((line, col))
+        Some((row, col))
     })
     .flatten()
+}
+
+/// The word under `pos` (node units) in text edit `e` (Godot's `get_word_at_pos`); empty when
+/// there is none.
+pub fn text_edit_word_at(world: &mut World, e: Entity, pos: [f32; 2]) -> String {
+    let Some((line, column)) = text_edit_line_column_at(world, e, pos, false, false) else {
+        return String::new();
+    };
+    with_area(world, e, |_, b, _| {
+        let word = (b.word_breaks(line).into_iter()).find(|w| w.start <= column && column <= w.end);
+        word.map(|w| b.line(line).chars().skip(w.start).take(w.len()).collect())
+    })
+    .flatten()
+    .unwrap_or_default()
+}
+
+/// The shown row holding (`line`, `column`); a row's end belongs to it when no row follows.
+fn row_with(rows: &[ShownRow], line: usize, column: usize) -> Option<&ShownRow> {
+    rows.iter().find(|r| {
+        r.line == line
+            && column >= r.chars.start
+            && (column < r.chars.end
+                || (column == r.chars.end
+                    && !rows.iter().any(|n| n.line == line && n.wrap == r.wrap + 1)))
+    })
 }
 
 /// Where the char at (`line`, `column`) of text edit `e` shows, as of the last layout
@@ -358,21 +1049,14 @@ pub fn text_edit_rect_at(world: &World, e: Entity, line: usize, column: usize) -
     let Some(f) = frame(world, e) else {
         return NONE;
     };
-    let empty = (world.resource::<super::UiTextAreas>())
+    let empty = (world.resource::<UiTextAreas>())
         .and_then(|a| a.areas.get(&e))
         .is_some_and(|a| a.buffer.line_count() == 1 && a.buffer.line_len(0) == 0);
     if empty {
         return [0.0; 4];
     }
     let found = super::state(world, e, |s| {
-        let rows = &s.view.rows;
-        let r = rows.iter().find(|r| {
-            r.line == line
-                && column >= r.chars.start
-                && (column < r.chars.end
-                    || (column == r.chars.end
-                        && !rows.iter().any(|n| n.line == line && n.wrap == r.wrap + 1)))
-        })?;
+        let r = row_with(&s.view.rows, line, column)?;
         if column < r.visible[0] || column > r.visible[1] {
             return None;
         }
@@ -409,6 +1093,161 @@ pub fn text_edit_pos_at(world: &World, e: Entity, line: usize, column: usize) ->
         return [-1.0, -1.0];
     }
     [r[0], r[1] + text_edit_line_height(world, e)]
+}
+
+// The minimap.
+
+/// Godot's `get_minimap_visible_lines`: the minimap rows that fit in text edit `e`.
+pub fn text_edit_minimap_visible_lines(world: &World, e: Entity) -> usize {
+    frame(world, e).map_or(0, |f| (f.control_height() / MINIMAP_ROW).max(0.0) as usize)
+}
+
+/// Godot's `get_minimap_line_at_pos`: the line of text edit `e`'s minimap at height `pos[1]`
+/// (node units).
+pub fn text_edit_minimap_line_at(world: &mut World, e: Entity, pos: [f32; 2]) -> usize {
+    let Some(f) = frame(world, e) else {
+        return 0;
+    };
+    let smooth = world.get::<UiTextArea>(e).is_some_and(|t| t.scroll_smooth);
+    model(world, e, |t, _| minimap_line(t, &f, smooth, pos[1])).unwrap_or(0)
+}
+
+fn minimap_line(t: &mut MultilineEdit, f: &Frame, smooth: bool, y: f32) -> usize {
+    let rows = (y - f.margins[1]) / MINIMAP_ROW + f.v_fraction() as f32;
+    let row_h = MINIMAP_ROW as i64;
+    let minimap_rows = (f.control_height() / MINIMAP_ROW) as i64;
+    let (first, first_wrap) = first_visible(t, f);
+    // Godot counts from the line above the first that shows.
+    let above = first as i64 - 1;
+    let draw = f.visible_rows() as i64 + 2 + t.line_wrap_count(first) as i64;
+    let height = f.control_height() as i64 - (draw - 1) * row_h;
+    let small = f.v_max <= minimap_rows as f64;
+    let span = if small {
+        (minimap_rows - draw) as f64
+    } else {
+        f.v_max - draw as f64
+    };
+    let offset_y = if span == 0.0 {
+        0
+    } else {
+        ((scroll_pos(t, first, 0) * height as f64).round() / span) as i64
+    };
+    let before = offset_y / row_h;
+    let mut line = if small { -1 } else { above };
+    if above > 0 && line >= 0 {
+        line -= next_offset(t, above as usize, 0, -before, f.wrapping).0 as i64;
+        line -= (line > 0 && smooth) as i64;
+    }
+    let line = line.max(0);
+    let row = if f.wrapping {
+        let amount = (rows + sign(rows as f64) as f32) as i64;
+        let n = next_offset(t, line as usize, first_wrap, amount, true).0 as i64 - 1;
+        if rows < 0.0 { line - n } else { line + n }
+    } else {
+        line + rows.floor() as i64
+    };
+    row.clamp(0, t.line_count() as i64 - 1) as usize
+}
+
+/// A left press at `p` (node units) on text edit `e`'s minimap (Godot's
+/// `_update_minimap_click`): on the lines that show it starts dragging the view, elsewhere it
+/// scrolls to centre the line pressed. Returns whether the minimap took it.
+pub(crate) fn minimap_press(world: &mut World, e: Entity, p: [f32; 2]) -> bool {
+    let Some(&ta) = world.get::<UiTextArea>(e) else {
+        return false;
+    };
+    let Some(f) = frame(world, e) else {
+        return false;
+    };
+    if !ta.minimap_draw {
+        return false;
+    }
+    let x = if f.rtl { f.size[0] - p[0] } else { p[0] };
+    let end = f.minimap_x();
+    let ratio = bars(world, e)
+        .and_then(|[_, v]| world.get::<UiRange>(v))
+        .map_or(0.0, |r| r.ratio());
+    let delta = model(world, e, |t, s| {
+        if !s.dragging_minimap && (x < end - ta.minimap_width as f32 || x > end) {
+            s.minimap_clicked = false;
+            return None;
+        }
+        s.minimap_clicked = true;
+        s.dragging_minimap = true;
+        let row = minimap_line(t, &f, ta.scroll_smooth, p[1]);
+        let (first, last) = (first_visible(t, &f).0, last_full_visible(t, &f).0);
+        if row >= first && (row < last || row + 1 >= t.line_count()) {
+            s.minimap_ratio = ratio;
+            s.minimap_click_y = p[1];
+            s.can_drag_minimap = true;
+            return Some(None);
+        }
+        let back = -(f.visible_rows() as i64) / 2;
+        let (n, w) = next_offset(t, row, 0, back, f.wrapping);
+        let first_line = (row as i64 - n as i64 + 1).max(0) as usize;
+        Some(Some(scroll_pos(t, first_line, w) - f.v_scroll))
+    })
+    .flatten();
+    match delta {
+        None => false,
+        Some(d) => {
+            if let Some(d) = d {
+                scroll_by(world, e, d, true, CAUSE_POINTER);
+            }
+            true
+        }
+    }
+}
+
+/// The pointer moved to `p` (left button held: `dragging`) over text edit `e` (Godot's
+/// `_update_minimap_drag` and `_update_minimap_hover`); returns whether a minimap drag took it.
+pub(crate) fn minimap_motion(world: &mut World, e: Entity, p: [f32; 2], dragging: bool) -> bool {
+    let Some(&ta) = world.get::<UiTextArea>(e) else {
+        return false;
+    };
+    let Some(f) = frame(world, e) else {
+        return false;
+    };
+    if !ta.minimap_draw {
+        return false;
+    }
+    let x = if f.rtl { f.size[0] - p[0] } else { p[0] };
+    let end = f.minimap_x();
+    let over = x > end - ta.minimap_width as f32 && x < end;
+    let Some((drag, ratio, click_y, held)) = model(world, e, |t, s| {
+        s.hovering_minimap = over && {
+            let row = minimap_line(t, &f, ta.scroll_smooth, p[1]);
+            row >= first_visible(t, &f).0 && row <= last_full_visible(t, &f).0
+        };
+        (
+            s.can_drag_minimap,
+            s.minimap_ratio,
+            s.minimap_click_y,
+            s.dragging_minimap,
+        )
+    }) else {
+        return false;
+    };
+    if dragging && drag {
+        let height = f
+            .control_height()
+            .min((f.v_max as f32 * MINIMAP_ROW).trunc());
+        let diff = ((p[1] - click_y) / height) as f64;
+        if let Some([_, v]) = bars(world, e)
+            && let Some(r) = world.get::<UiRange>(v).copied()
+        {
+            set_v(world, e, r.value_at_ratio(ratio + diff), CAUSE_POINTER);
+        }
+    }
+    dragging && held
+}
+
+/// The left button went up over text edit `e`: a minimap drag ends.
+pub(crate) fn minimap_release(world: &mut World, e: Entity) {
+    with_area(world, e, |_, _, s| {
+        s.view.dragging_minimap = false;
+        s.view.can_drag_minimap = false;
+    });
 }
 
 // Parts and layout.
@@ -476,8 +1315,29 @@ fn put<T: luna_ecs::Component + PartialEq>(world: &mut World, e: Entity, v: T) -
     differs
 }
 
+/// The measure function of text edits: the style box's minimum, plus the text's size along
+/// the axes that fit their content (Godot's `get_minimum_size`).
+pub(crate) fn measure_fn(world: &World, e: Entity) -> Option<layout::MeasureFn> {
+    world.get::<UiTextArea>(e)?;
+    Some(layout::MeasureFn {
+        min: minimum,
+        height_for_width: false,
+    })
+}
+
+fn minimum(world: &World, e: Entity, _: f32) -> [f32; 2] {
+    let Some(ta) = world.get::<UiTextArea>(e) else {
+        return [0.0; 2];
+    };
+    let min = style_box(world, e).map_or([0.0; 2], |b| b.min_size());
+    let content = super::state(world, e, |s| s.view.content).unwrap_or_default();
+    let fit = [ta.fit_content_width, ta.fit_content_height];
+    std::array::from_fn(|a| min[a] + if fit[a] { content[a] } else { 0.0 })
+}
+
 /// After layout: Godot's `_update_scrollbars` for every text edit (the bars' ranges, which
-/// show, where they are), then the rows that show. Returns whether a bar showed, hid or moved.
+/// show, where they are), then the rows that show. Returns whether a bar showed, hid or moved,
+/// or a size fitting the text changed.
 pub(crate) fn after_layout(world: &mut World) -> bool {
     let mut changed = false;
     for (e, ta) in all::<UiTextArea>(world) {
@@ -519,15 +1379,32 @@ fn update_bars(world: &mut World, e: Entity, ta: &UiTextArea, h: Entity, v: Enti
     };
     let room = |b: Entity| layout::arrangers::kid(world, b).bound_min();
     let (hmin, vmin) = (room(h), room(v));
-    let visible = f.visible_rows();
-    let mut rows = total;
+    let visible = f.visible_rows() as i64;
+    let mut rows = total as i64;
     if (ta.scroll_past_end_of_file && !ta.fit_content_height) || visible == 0 {
-        rows += visible.saturating_sub(1);
+        rows += visible - 1;
     }
-    let visible_width = f.size[0] - f.style_min[0];
-    let total_width = max_width.trunc() + f.gutters + f.minimap;
-    let mut changed = false;
-    let need_v = !ta.fit_content_height && rows > visible;
+    let visible_width = (f.size[0] - f.style_min[0]).trunc();
+    // Godot rounds shaped widths up.
+    let total_width = max_width.ceil() + f.gutters + f.minimap;
+    let content = [total_width + 10.0, rows.max(1) as f32 * f.line_height];
+    let fits = [ta.fit_content_width, ta.fit_content_height];
+    let min: [f32; 2] =
+        std::array::from_fn(|a| f.style_min[a] + if fits[a] { content[a] } else { 0.0 });
+    let mut changed = with_area(world, e, |_, _, s| {
+        s.view.content = content;
+        std::mem::replace(&mut s.view.min, min) != min
+    }) == Some(true);
+    if changed {
+        // A write the layout notices: it measures the node again.
+        let _ = world.get_mut::<UiTextEdit>(e);
+    }
+    // A text edit fitting its text shows a bar only when the text is larger than its maximum.
+    let max = world.get::<UiMeasure>(e).map_or([-1.0; 2], |m| m.max);
+    let scrolls: [bool; 2] = std::array::from_fn(|a| {
+        !fits[a] || (max[a] >= 0.0 && f.style_min[a] + content[a] > max[a])
+    });
+    let need_v = scrolls[1] && rows > visible;
     let exact = (f.control_height() / f.line_height) as f64;
     let page = visible as f64 + (exact - visible as f64).clamp(0.0, 1.0);
     let r = world.get::<UiRange>(v).copied().unwrap_or_default();
@@ -547,8 +1424,8 @@ fn update_bars(world: &mut World, e: Entity, ta: &UiTextArea, h: Entity, v: Enti
         },
     );
     let value = if need_v { r.value } else { 0.0 };
-    let _ = range::set(world, v, value, Some(events::CAUSE_API));
-    let need_h = !ta.fit_content_width && total_width > visible_width;
+    let _ = range::set(world, v, value, Some(CAUSE_API));
+    let need_h = scrolls[0] && total_width > visible_width;
     let r = world.get::<UiRange>(h).copied().unwrap_or_default();
     let (max, page) = if need_h {
         (total_width as f64, visible_width as f64)
@@ -566,7 +1443,7 @@ fn update_bars(world: &mut World, e: Entity, ta: &UiTextArea, h: Entity, v: Enti
         },
     );
     let value = if need_h { r.value } else { 0.0 };
-    let _ = range::set(world, h, value, Some(events::CAUSE_API));
+    let _ = range::set(world, h, value, Some(CAUSE_API));
     for (bar, need) in [(v, need_v), (h, need_h)] {
         let c = *world.get::<UiCanvas>(bar).unwrap();
         changed |= put(world, bar, UiCanvas { visible: need, ..c });
@@ -589,39 +1466,76 @@ fn update_bars(world: &mut World, e: Entity, ta: &UiTextArea, h: Entity, v: Enti
     changed
 }
 
+/// The first and last columns of `text` drawn whole between `beg` and `end` when it starts at
+/// `x` (Godot's draw loop); the last before the first when none is.
+fn drawn_columns(
+    text: &ShapedText,
+    chars: &Range<usize>,
+    x: f32,
+    beg: f32,
+    end: f32,
+) -> [usize; 2] {
+    let (mut first, mut last) = (chars.end, chars.start);
+    let mut ofs = 0.0;
+    for g in &text.glyphs {
+        let mut drawn = false;
+        for _ in 0..g.repeat {
+            let inside = ofs + x >= beg && ofs + g.advance + x <= end;
+            let real = g.font.is_some()
+                || !(g.flags.contains(GlyphFlags::VIRTUAL)
+                    || g.flags.contains(GlyphFlags::EMBEDDED_OBJECT));
+            drawn |= inside && real;
+            ofs += g.advance;
+        }
+        if drawn {
+            first = first.min(g.cluster.start as usize);
+            last = last.max(g.cluster.end as usize);
+        }
+        if ofs + x >= end {
+            break;
+        }
+    }
+    [first, last]
+}
+
 /// Keeps the rows that show from the scroll position (Godot's draw loop without drawing).
 fn keep_rows(world: &mut World, e: Entity) {
     let Some(f) = frame(world, e) else {
         return;
     };
-    let first = f.v_scroll.floor().max(0.0) as usize;
     with_area(world, e, |m, b, s| {
         s.view.rows.clear();
         let Some(m) = m else {
             return;
         };
-        let (line, wrap) = row_line(&mut b.edit(m), first);
+        let (line, wrap) = row_line(&mut b.edit(m), f.first_row());
         let rh = f.line_height;
         let top = f.margins[1] - wrap as f32 * rh - (f.v_fraction() as f32 * rh).round();
         let bottom = f.size[1] - f.margins[3];
         let (beg, end) = (f.text_x(), f.text_end());
+        // Godot draws the rows that fit, two more and the first line's rows above the view.
+        let mut left = f.visible_rows() + 2 + b.edit(m).line_wrap_count(line);
         let mut y = top;
         'lines: for l in line..b.line_count() {
             for (i, (chars, text, indent)) in m.shaped_rows(b.line(l)).into_iter().enumerate() {
-                if y > bottom {
+                if y > bottom || left == 0 {
                     break 'lines;
                 }
+                left -= 1;
                 let x = beg - f.h_scroll.trunc() as f32 + indent;
                 let x = if f.rtl { f.size[0] - x - text.width } else { x };
-                let (lo, hi) = (beg - x, end - x);
-                let first = text.hit_test_position(lo.max(0.0)).unwrap_or(0) as usize;
-                let last = text.hit_test_position(hi).unwrap_or(0) as usize;
+                let visible = if y + rh < f.margins[1] {
+                    // Above the view: nothing is drawn.
+                    [chars.end, chars.start]
+                } else {
+                    drawn_columns(&text, &chars, x, beg, end)
+                };
                 s.view.rows.push(ShownRow {
                     line: l,
                     wrap: i,
                     y,
                     x,
-                    visible: [first.max(chars.start), last.min(chars.end)],
+                    visible,
                     chars,
                     text,
                 });
@@ -629,57 +1543,4 @@ fn keep_rows(world: &mut World, e: Entity) {
             }
         }
     });
-}
-
-// Hooks the key and pointer handlers call.
-
-/// Godot's `adjust_viewport_to_caret`: scrolls text edit `e` the least that shows caret
-/// `caret`.
-pub(crate) fn adjust_viewport_to_caret(world: &mut World, e: Entity, caret: usize) {
-    let _ = (world, e, caret);
-}
-
-/// The scrolling key actions on text edit `e` (`ui_text_scroll_up` / `_down`,
-/// `ui_text_caret_page_up` / `_down`; `shift` extends the selection); returns whether `name`
-/// is one of them.
-pub(crate) fn scroll_action(
-    world: &mut World,
-    e: Entity,
-    name: &str,
-    shift: bool,
-    cause: u32,
-) -> bool {
-    let _ = (world, e, name, shift, cause);
-    false
-}
-
-/// The wheel or a pan gesture over text edit `e` (Godot's `gui_input` scrolling); returns
-/// whether it scrolled.
-pub(crate) fn wheel(world: &mut World, e: Entity, r: &luna_platform_module::InputEvent) -> bool {
-    let _ = (world, e, r);
-    false
-}
-
-/// A left press at `p` (node units) on text edit `e`'s minimap (Godot's
-/// `_update_minimap_click`); returns whether the minimap took it.
-pub(crate) fn minimap_press(world: &mut World, e: Entity, p: [f32; 2]) -> bool {
-    let _ = (world, e, p);
-    false
-}
-
-/// The pointer moved to `p` (left button held: `dragging`) over text edit `e` (Godot's
-/// `_update_minimap_drag` and `_update_minimap_hover`); returns whether a minimap drag took it.
-pub(crate) fn minimap_motion(world: &mut World, e: Entity, p: [f32; 2], dragging: bool) -> bool {
-    let _ = (world, e, p, dragging);
-    false
-}
-
-/// The left button went up over text edit `e`: a minimap drag ends.
-pub(crate) fn minimap_release(world: &mut World, e: Entity) {
-    let _ = (world, e);
-}
-
-/// Per frame before layout: smooth scrolling and other view timers.
-pub(crate) fn tick(world: &mut World, e: Entity) {
-    let _ = (world, e);
 }
