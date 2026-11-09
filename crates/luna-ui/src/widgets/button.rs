@@ -407,6 +407,30 @@ pub(crate) fn takes_shortcut(world: &World, e: Entity) -> bool {
     pressable(world, e).is_none_or(|p| !p.disabled)
 }
 
+/// Presses button `e` as an accessibility click does (Godot's `_accessibility_action_click`):
+/// a toggle button flips (turning on, it unpresses its group and the group emits `pressed`)
+/// and emits `toggled`, then `pressed`; no `button_down` or `button_up`. Fails for a disabled
+/// button or a non-button.
+pub fn press(world: &mut World, e: Entity) -> Result<(), String> {
+    let cause = events::CAUSE_API;
+    match pressable(world, e) {
+        Some(p) if !p.disabled => {
+            if p.toggle_mode {
+                edit(world, e, |p| p.pressed = !p.pressed);
+                if !p.pressed {
+                    unpress_group(world, e, cause);
+                    group_pressed(world, e, cause);
+                }
+                emit_toggled(world, e, !p.pressed, cause);
+            }
+            signal(world, "pressed", cause, e);
+            Ok(())
+        }
+        Some(_) => Err(format!("button {} is disabled", e.to_bits())),
+        None => Err(format!("entity {} is no button", e.to_bits())),
+    }
+}
+
 /// Shortcut of button `e` fired: it acts without `button_down` and `button_up` and, with
 /// `shortcut_feedback`, shows pressed for a moment (Godot's `shortcut_input`).
 pub(crate) fn shortcut(world: &mut World, e: Entity, cause: u32) {

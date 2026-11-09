@@ -453,3 +453,67 @@ fn a_finger_leaving_the_button_does_not_act() {
     ui.touch(3, TouchPhase::Ended, OUT);
     assert_eq!(signals(&mut ui), [s("button_down", b), s("button_up", b)]);
 }
+
+#[test]
+fn press_acts_like_an_accessibility_click() {
+    let (mut ui, [a, b, _], g) = group();
+    press(ui.world(), a);
+    assert_eq!(
+        signals(&mut ui),
+        [s("pressed", g), toggled(a, true), s("pressed", a)]
+    );
+    press(ui.world(), b);
+    assert_eq!(
+        signals(&mut ui),
+        [
+            toggled(a, false),
+            s("pressed", g),
+            toggled(b, true),
+            s("pressed", b)
+        ]
+    );
+    let (mut ui, c) = button("button");
+    press(ui.world(), c);
+    assert_eq!(signals(&mut ui), [s("pressed", c)]);
+}
+
+#[test]
+fn the_api_table_presses_and_sets_buttons() {
+    use luna_ui::api::*;
+    let (mut ui, [a, b, _], g) = group();
+    let api = ui.app.api(ui_api::NAME).unwrap();
+    let w = &mut ui.app.world;
+    ui_api::button_press(&api, &mut *w, &ButtonPress { node: Some(a) }).unwrap();
+    let set = ButtonSetPressed {
+        node: Some(b),
+        pressed: 1,
+        silent: 0,
+    };
+    ui_api::button_set_pressed(&api, &mut *w, &set).unwrap();
+    assert_eq!(
+        signals(&mut ui),
+        [
+            s("pressed", g),
+            toggled(a, true),
+            s("pressed", a),
+            toggled(a, false),
+            s("pressed", g),
+            toggled(b, true)
+        ]
+    );
+    let w = &mut ui.app.world;
+    let quiet = ButtonSetPressed {
+        node: Some(a),
+        pressed: 1,
+        silent: 1,
+    };
+    ui_api::button_set_pressed(&api, &mut *w, &quiet).unwrap();
+    assert!(w.get::<UiPressable>(a).unwrap().pressed);
+    let stray = w.spawn_empty();
+    let missing = ui_api::button_press(&api, &mut *w, &ButtonPress { node: Some(stray) });
+    assert_eq!(missing.err(), Some(luna_abi::status::NOT_FOUND));
+    set_disabled(w, a, true);
+    let off = ui_api::button_press(&api, &mut *w, &ButtonPress { node: Some(a) });
+    assert_eq!(off.err(), Some(luna_abi::status::FAILED));
+    assert_eq!(signals(&mut ui), []);
+}
