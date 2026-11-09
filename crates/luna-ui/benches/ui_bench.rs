@@ -242,13 +242,9 @@ fn the_ten_thousand_widget_scene_meets_the_ui_budgets() {
         return;
     }
     let m = &b;
-    // shortcut: the cold build (budget 50 ms, ~73 ms now) and the resize (budget 6 ms, 10 ms
-    // on one thread; ~11 / ~15 ms now) miss their budgets: a cold build measures every text and
-    // turns every drawing into primitives one node after another, and a resize arranges every
-    // node and publishes every transform again; they are gated at regression bounds.
     assert!(
-        m.cold <= 100.0,
-        "cold build took {:.2} ms (budget 50 ms, regression bound 100 ms)",
+        m.cold <= 50.0,
+        "cold build took {:.2} ms (budget 50 ms)",
         m.cold
     );
     assert!(
@@ -263,13 +259,13 @@ fn the_ten_thousand_widget_scene_meets_the_ui_budgets() {
         m.label
     );
     assert!(
-        m.resize <= 20.0,
-        "a resize took {:.2} ms (budget 6 ms, regression bound 20 ms)",
+        m.resize <= 6.0,
+        "a resize took {:.2} ms (budget 6 ms)",
         m.resize
     );
     assert!(
-        m.resize_one_thread <= 30.0,
-        "a resize on one thread took {:.2} ms (budget 10 ms, regression bound 30 ms)",
+        m.resize_one_thread <= 10.0,
+        "a resize on one thread took {:.2} ms (budget 10 ms)",
         m.resize_one_thread
     );
     assert!(
