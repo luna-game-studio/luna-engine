@@ -260,6 +260,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::item_list::pointer(world, n, ev.record, at) {
             return true;
         }
+        if f != MOUSE_IGNORE && widgets::rich_text::pointer(world, n, ev.record, at) {
+            return true;
+        }
         if f != MOUSE_IGNORE && widgets::tree_view::pointer(world, n, ev.record, at) {
             return true;
         }

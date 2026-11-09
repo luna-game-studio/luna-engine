@@ -204,6 +204,9 @@ fn deliver(
             return true;
         }
     }
+    if widgets::rich_text::key(world, owner, r, &mut matches) {
+        return true;
+    }
     if world.get::<widgets::tree::UiTree>(owner).is_some() {
         let mut is = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
         if widgets::tree_view::key(world, owner, r, &mut is) {
@@ -211,6 +214,11 @@ fn deliver(
         }
     }
     if widgets::tabs::key(world, owner, r, &mut matches) {
+        return true;
+    }
+    if widgets::graph::key(world, owner, r, &mut |w, n| {
+        action_matches(w, n, ev, true, keys.apple)
+    }) {
         return true;
     }
     let blob = world.register_blob(CONSUMES);
