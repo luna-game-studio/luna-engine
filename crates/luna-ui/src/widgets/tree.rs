@@ -104,9 +104,12 @@ component! {
     /// pressed cell button or title, the last left press (`clicked` at `click_at`,
     /// `click_time`), when the type-ahead text was last typed (`search_time`), and a pending
     /// scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with
-    /// `scroll_center`). Columns and buttons are -1 for none.
+    /// `scroll_center`), and its inline `editor` and `option_menu` windows once made. Columns
+    /// and buttons are -1 for none.
     pub struct UiTreeState {
         pub cursor: Option<Entity>,
+        pub editor: Option<Entity>,
+        pub option_menu: Option<Entity>,
         pub hovered: Option<Entity>,
         pub shift_anchor: Option<Entity>,
         pub deferred: Option<Entity>,
@@ -135,6 +138,8 @@ impl Default for UiTreeState {
     fn default() -> Self {
         UiTreeState {
             cursor: None,
+            editor: None,
+            option_menu: None,
             hovered: None,
             shift_anchor: None,
             deferred: None,
@@ -192,10 +197,10 @@ component! {
     /// `icon_max_width` wide when above 0); `text_alignment` (`text::ALIGN_*`), `overrun`
     /// (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of
     /// its text; a range cell's `value` within `min`, `max` by `step`; `checked` and
-    /// `indeterminate` of a check cell; `selectable`, `selected`, `editable`; `expand_right`
-    /// spills it into the empty cells after it; `color` replaces the text colour with
-    /// `custom_color`, `bg_color` fills it (or outlines it, with `bg_outline`) with
-    /// `custom_bg`.
+    /// `indeterminate` of a check cell; `selectable`, `selected`, `editable`; an editable
+    /// string cell with `edit_multiline` edits in a text edit; `expand_right` spills it into
+    /// the empty cells after it; `color` replaces the text colour with `custom_color`,
+    /// `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`.
     pub struct UiTreeCell {
         pub icon: Option<Entity>,
         pub value: f64,
@@ -220,6 +225,7 @@ component! {
         pub custom_color: bool,
         pub custom_bg: bool,
         pub bg_outline: bool,
+        pub edit_multiline: bool,
     }
 }
 
@@ -249,6 +255,7 @@ impl Default for UiTreeCell {
             custom_color: false,
             custom_bg: false,
             bg_outline: false,
+            edit_multiline: false,
         }
     }
 }
@@ -1549,6 +1556,7 @@ fn select_single(
     force: bool,
     cause: u32,
 ) {
+    super::tree_edit::hide(world, t);
     let mut switched = false;
     if let Some(r) = range.as_mut()
         && !*r
@@ -1921,8 +1929,10 @@ pub fn next_selected(world: &World, t: Entity, from: Option<Entity>) -> Option<E
     None
 }
 
-/// Godot's `edit_selected` for what a tree edits without an editor: toggles a check cell
-/// under the cursor and emits `item_edited`. Returns whether it edited.
+/// Edits the cursor cell of tree `t` (Godot's `edit_selected`): a check cell toggles, a string
+/// cell or a numeric range opens its inline editor, an option range its option menu, each
+/// only when the cell is editable; a check toggle emits `item_edited`, the editors when they
+/// commit. Returns whether the cell edits.
 pub fn edit_selected(world: &mut World, t: Entity) -> Result<bool, String> {
     edit(world, t, events::CAUSE_API)
 }
@@ -1932,19 +1942,29 @@ pub(crate) fn edit(world: &mut World, t: Entity, cause: u32) -> Result<bool, Str
     let (e, col) = tree_cursor(world, t).ok_or("no item is selected")?;
     let cell = item_cell(world, e, col)?;
     request_cursor_visible(world, t);
-    if !cell.editable || cell.mode != CELL_MODE_CHECK {
+    if !cell.editable {
         return Ok(false);
     }
-    set_item_checked(world, e, col, !cell.checked)?;
-    emit(
-        world,
-        t,
-        "item_edited",
-        cause,
-        Some(e),
-        [col as i64, 0],
-        [0.0; 2],
-    );
+    let c = col as usize;
+    match cell.mode {
+        CELL_MODE_CHECK => {
+            set_item_checked(world, e, col, !cell.checked)?;
+            emit(
+                world,
+                t,
+                "item_edited",
+                cause,
+                Some(e),
+                [col as i64, 0],
+                [0.0; 2],
+            );
+        }
+        CELL_MODE_RANGE if !item_text(world, e, col)?.is_empty() => {
+            super::tree_edit::open_menu(world, t, e, c)
+        }
+        CELL_MODE_STRING | CELL_MODE_RANGE => super::tree_edit::open(world, t, e, c, &cell),
+        _ => return Ok(false),
+    }
     Ok(true)
 }
 

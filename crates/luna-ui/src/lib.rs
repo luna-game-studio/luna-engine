@@ -157,6 +157,7 @@ pub use widgets::text_edit::{
     text_edit_buffer,
 };
 pub use widgets::tree::*;
+pub use widgets::tree_edit::{UiTreeEditor, tree_editor, tree_option_menu};
 pub use widgets::tree_view::{
     TREE_CELL_PART, TREE_CONTENT_PART, TREE_H_SCROLL_PART, TREE_TITLE_PART, TREE_V_SCROLL_PART,
     tree_button_id_at_position, tree_column_at_position, tree_content_part, tree_item_at_position,
@@ -230,6 +231,7 @@ pub fn init(world: &mut World) {
     widgets::scroll::register(world);
     widgets::item_list::register(world);
     widgets::tree::register(world);
+    widgets::tree_edit::register(world);
     widgets::text_edit::register(world);
     widgets::graph::register(world);
     widgets::color_picker::register(world);

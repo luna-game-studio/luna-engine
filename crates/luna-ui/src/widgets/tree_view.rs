@@ -635,6 +635,30 @@ pub(crate) fn cell_boxes(model: &Model, view: &View, r: &Row, y: f32) -> Vec<Cel
     out
 }
 
+/// The rect in tree `t`'s space (mirrored under RTL) an editor of cell `col` of item `e`
+/// covers: Godot's focus rect, the cell after its indentation, less its icon unless `whole`.
+pub(crate) fn cell_editor_rect(
+    world: &World,
+    t: Entity,
+    e: Entity,
+    col: usize,
+    whole: bool,
+) -> Option<[f32; 4]> {
+    let (model, view, _) = snapshot(world, t)?;
+    let r = model.row_of(e)?;
+    let y = row_y(&model, &view, r);
+    let cb = cell_boxes(&model, &view, r, y)
+        .into_iter()
+        .find(|b| b.col == col)?;
+    let mut rect = cb.cell_rect;
+    if !whole && has_icon(world, &r.cells[col]) {
+        let ofs = r.icons[col][0] + model.m.icon_hsep;
+        rect[0] += ofs;
+        rect[2] -= ofs;
+    }
+    Some(view.mirror(rect))
+}
+
 /// The tree-space y of row `r` in `view`.
 pub(crate) fn row_y(model: &Model, view: &View, r: &Row) -> f32 {
     r.y - view.offset[1] + view.draw_ofs(model)[1]
@@ -1283,8 +1307,10 @@ fn refresh(world: &mut World, t: Entity, settle: bool) -> bool {
     changed
 }
 
-/// Before layout: keeps every tree's parts and rows, forgets the hover once the pointer left.
+/// Before layout: applies what tree editors reported, keeps every tree's parts and rows,
+/// forgets the hover once the pointer left.
 pub(crate) fn sync(world: &mut World) {
+    super::tree_edit::react(world);
     // shortcut: every item of every tree is walked a few times a frame; follow the item change
     // logs when trees get long.
     for (t, _) in all::<UiTree>(world) {
@@ -1319,6 +1345,7 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
     for (t, _) in all::<UiTree>(world) {
         if world.get::<UiNode>(t).is_some() {
             changed |= refresh(world, t, true);
+            super::tree_edit::place(world, t);
         }
     }
     changed
