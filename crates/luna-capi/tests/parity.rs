@@ -504,3 +504,145 @@ fn a_declared_c_system_may_write_only_what_it_declares() {
     app.update();
     assert_eq!(app.module("c.game")["state"], json!("faulted"));
 }
+
+/// What `reach_out` reads and sends, and the statuses it saw.
+struct Reach {
+    source: u64,
+    bonus: u32,
+    score: u32,
+    ping: u32,
+    pong: u32,
+    cursor: u64,
+    statuses: [LunaStatus; 4],
+}
+
+/// Sets each score to the source's bonus plus the pings read, and sends one pong per row;
+/// records the status of reading the bonus, reading the score, reading pings and sending.
+unsafe extern "C" fn reach_out(
+    user: *mut c_void,
+    chunk: *const LunaChunk,
+    cmds: *mut LunaCommands,
+) -> LunaStatus {
+    let r = unsafe { &mut *(user as *mut Reach) };
+    let chunk = unsafe { &*chunk };
+    let (mut p, mut len) = (ptr::null(), 0);
+    r.statuses[0] = unsafe { luna_commands_get(cmds, r.source, r.bonus, &mut p, &mut len) };
+    let bonus = if r.statuses[0] == LUNA_OK {
+        unsafe { (p as *const u32).read_unaligned() }
+    } else {
+        0
+    };
+    let (mut q, mut qlen) = (ptr::null(), 0);
+    let first = unsafe { *chunk.entities };
+    r.statuses[1] = unsafe { luna_commands_get(cmds, first, r.score, &mut q, &mut qlen) };
+    let (mut buf, mut count) = (LunaBuf::default(), 0);
+    r.statuses[2] =
+        unsafe { luna_commands_read_events(cmds, r.ping, &mut r.cursor, &mut buf, &mut count) };
+    let mut pings = 0;
+    if r.statuses[2] == LUNA_OK {
+        let bytes = unsafe { std::slice::from_raw_parts(buf.ptr, buf.len) };
+        for i in 0..count {
+            // Each event: a 32-byte header and a 4-byte record padded to 40 bytes.
+            pings += u32::from_ne_bytes(bytes[40 * i + 32..40 * i + 36].try_into().unwrap());
+        }
+        unsafe { luna_buf_free(&mut buf) };
+    }
+    let col = unsafe { *chunk.columns.add(1) } as *mut u32;
+    for row in 0..chunk.len {
+        unsafe { *col.add(row) = bonus + pings };
+        let pong = 100u32.to_ne_bytes();
+        r.statuses[3] =
+            unsafe { luna_commands_send_event(cmds, r.pong, pong.as_ptr(), 4, ptr::null(), 0) };
+    }
+    LUNA_OK
+}
+
+/// A channel of `name` records `{v: u32}`.
+fn u32_channel(app: &App, name: &str) -> u32 {
+    let json = json!({"record": {"name": name, "size": 4, "align": 4,
+        "fields": [{"name": "v", "offset": 0, "kind": "u32"}]}, "capacity": 8, "payload_bytes": 0})
+    .to_string();
+    let mut ch = 0;
+    assert_eq!(
+        unsafe { luna_events_register(app.0, c(&json), json.len(), &mut ch) },
+        LUNA_OK
+    );
+    ch
+}
+
+/// Runs `reach_out` once in a system declared by `extra` over one score; returns what it saw,
+/// the score and the pongs sent.
+fn reach(extra: Value) -> (Box<Reach>, u32, usize) {
+    let app = App::new();
+    let score = app.score();
+    let bonus = app.register(json!({"name": "game::Bonus", "size": 4, "align": 4,
+        "fields": [{"name": "v", "offset": 0, "kind": "u32"}]}));
+    let e = app.spawn(score, 0);
+    let source = app.spawn(bonus, 5);
+    let (ping, pong) = (
+        u32_channel(&app, "game::Ping"),
+        u32_channel(&app, "game::Pong"),
+    );
+    let seven = 7u32.to_ne_bytes();
+    let sent = unsafe {
+        luna_events_send(
+            app.0,
+            ping,
+            seven.as_ptr(),
+            4,
+            ptr::null(),
+            0,
+            ptr::null_mut(),
+        )
+    };
+    assert_eq!(sent, LUNA_OK);
+    let mut r = Box::new(Reach {
+        source,
+        bonus,
+        score,
+        ping,
+        pong,
+        cursor: 0,
+        statuses: [i32::MIN; 4],
+    });
+    app.begin("c.game");
+    let mut desc = json!({"name": "reach",
+        "terms": [{"access": "entity"}, {"access": "write", "component": "game::Score"}]});
+    desc.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let json = desc.to_string();
+    let mut id = 0;
+    let user = (&mut *r as *mut Reach).cast();
+    let status = unsafe {
+        luna_system_register(app.0, c(&json), json.len(), Some(reach_out), user, &mut id)
+    };
+    assert_eq!(status, LUNA_OK, "{}", last_error());
+    app.end();
+    app.update();
+    let (mut cursor, mut buf, mut pongs) = (0, LunaBuf::default(), 0);
+    let read = unsafe { luna_events_read2(app.0, pong, &mut cursor, &mut buf, &mut pongs) };
+    assert_eq!(read, LUNA_OK);
+    unsafe { luna_buf_free(&mut buf) };
+    let got = app.get(e, score);
+    (r, got, pongs)
+}
+
+#[test]
+fn a_declared_c_system_reads_other_entities_and_events_and_sends_events_it_declares() {
+    let (r, score, pongs) = reach(json!({"reads": ["game::Bonus"],
+        "reads_events": ["game::Ping"], "sends": ["game::Pong"]}));
+    assert_eq!(r.statuses[0], LUNA_OK);
+    assert_eq!(r.statuses[1], LUNA_ERR_DENIED, "the query writes the score");
+    assert_eq!(&r.statuses[2..], &[LUNA_OK, LUNA_OK]);
+    assert_eq!(score, 12);
+    assert_eq!(pongs, 1);
+}
+
+#[test]
+fn a_declared_c_system_may_not_read_or_send_what_it_does_not_declare() {
+    let (r, score, pongs) = reach(json!({}));
+    assert_eq!(r.statuses, [LUNA_ERR_DENIED; 4]);
+    assert_eq!(score, 0);
+    assert_eq!(pongs, 0);
+}

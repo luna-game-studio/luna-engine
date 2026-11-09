@@ -689,6 +689,47 @@ LunaStatus luna_commands_insert(struct LunaCommands *commands,
 // `commands` must be the pointer passed to the running chunk callback.
 LunaStatus luna_commands_remove(struct LunaCommands *commands, uint64_t entity, uint32_t component);
 
+// Points `out_ptr` at a component of any entity (`out_len` is its size), from the chunk callback
+// of a system registered with `luna_system_register` that declares reading it (a read term,
+// `reads` or `writes`) and whose query does not write it. The pointer stays valid during the
+// callback. `LUNA_ERR_DENIED` for other components, `LUNA_ERR_NOT_FOUND` if the entity lacks it.
+//
+// # Safety
+// `commands` must be the pointer passed to the running chunk callback; `out_ptr` and `out_len`
+// must be valid.
+LunaStatus luna_commands_get(struct LunaCommands *commands,
+                             uint64_t entity,
+                             uint32_t component,
+                             const uint8_t **out_ptr,
+                             size_t *out_len);
+
+// As `luna_events_read2`, from the chunk callback of a system registered with
+// `luna_system_register` that declares the channel in `reads_events`; `LUNA_ERR_DENIED` for
+// other channels.
+//
+// # Safety
+// `commands` must be the pointer passed to the running chunk callback; `cursor`, `out` and
+// `out_count` must be valid.
+LunaStatus luna_commands_read_events(struct LunaCommands *commands,
+                                     uint32_t channel,
+                                     uint64_t *cursor,
+                                     struct LunaBuf *out,
+                                     size_t *out_count);
+
+// Records sending an event (as `luna_events_send`), from the chunk callback of a system
+// registered with `luna_system_register` that declares the channel in `sends`; events sent
+// by a chunk land in row order when the commands apply. `LUNA_ERR_DENIED` for other channels.
+//
+// # Safety
+// `commands` must be the pointer passed to the running chunk callback; `record` and `payload`
+// must point to their lengths in bytes.
+LunaStatus luna_commands_send_event(struct LunaCommands *commands,
+                                    uint32_t channel,
+                                    const uint8_t *record,
+                                    size_t record_len,
+                                    const uint8_t *payload,
+                                    size_t payload_len);
+
 // Registers an event channel from a JSON descriptor `{record: <component descriptor as in
 // luna_component_register>, capacity, payload_bytes}`: it keeps the newest `capacity` events
 // whose payloads total at most `payload_bytes`. The same record layout returns the existing id.
