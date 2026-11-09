@@ -5,6 +5,14 @@ edition.workspace = true
 license.workspace = true
 description = "The luna.platform module: frame input, time and window as World data, platform services as capabilities"
 
+[features]
+default = ["module"]
+# The data contract other module crates build against: components, records, blob and symbol
+# names, and the functions that read and write them.
+contract = []
+# The running module: its `Module` impl, which loads its systems and capabilities.
+module = ["contract"]
+
 [dependencies]
 luna-ecs = { path = "../luna-ecs" }
 luna-app = { path = "../luna-app" }

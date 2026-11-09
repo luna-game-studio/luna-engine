@@ -461,7 +461,7 @@ fn remap_entities(fields: &[FieldDesc], bytes: &mut [u8], map: &HashMap<Entity, 
 impl World {
     /// Saves the World as bytes: descriptors, symbols, singletons, the entity allocator, rows of
     /// components not flagged `TRANSIENT`, blobs and, with `channels`, the channels' kept events.
-    /// Typed resources, change ticks and change logs are not saved. Saving a World restored from
+    /// Change ticks and change logs are not saved. Saving a World restored from
     /// a snapshot gives the same bytes.
     pub fn snapshot(&self, channels: bool) -> Vec<u8> {
         let mut o = Out(MAGIC.to_vec());

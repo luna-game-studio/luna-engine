@@ -1,9 +1,9 @@
 use luna_app::App;
 use luna_app::testing::{check_capabilities, check_module};
 use luna_ecs::Component;
-use luna_platform::{Cursor, CursorShape, InputEvent, Instant, KeyCode, KeyInput, Services, Time};
+use luna_platform::{Cursor, CursorShape, InputEvent, Instant, KeyCode, KeyInput, Time};
 use luna_platform_module::{
-    Action, AppExit, INPUT_CAUSE_AGENT, INPUT_CAUSE_DEVICE, INPUT_KEY, INPUT_MOUSE_BUTTON,
+    Action, INPUT_CAUSE_AGENT, INPUT_CAUSE_DEVICE, INPUT_KEY, INPUT_MOUSE_BUTTON,
     INPUT_POINTER_MOVED, INPUT_TEXT, InputEvent as InputRecord, PlatformFrame, PlatformModule,
     PointerCursor, action,
 };
@@ -32,7 +32,7 @@ fn info_reports_frame_timing_and_no_window_when_headless() {
     let mut time = Time::new(start);
     time.tick(start + std::time::Duration::from_millis(20));
     hand(&mut app, vec![], time);
-    let info = app.invoke("platform.info", json!({})).unwrap();
+    let info = app.invoke("platform.get", json!({})).unwrap();
     assert_eq!(info["frame"], json!(1));
     assert!((info["delta_ms"].as_f64().unwrap() - 20.0).abs() < 1e-3);
     assert_eq!(info["window"], json!(null));
@@ -51,7 +51,7 @@ fn input_lists_held_keys() {
     });
     let moved = InputEvent::PointerMoved { x: 10.0, y: 20.0 };
     hand(&mut app, vec![w, moved], Time::new(Instant::now()));
-    let state = app.invoke("platform.input", json!({})).unwrap();
+    let state = app.invoke("platform.input.get", json!({})).unwrap();
     assert_eq!(state["keys"], json!(["KeyW"]));
     assert_eq!(state["cursor"], json!([10.0, 20.0]));
 }
@@ -60,35 +60,35 @@ fn input_lists_held_keys() {
 fn exit_capability_stops_the_loop() {
     let mut app = app();
     app.invoke("platform.exit", json!({})).unwrap();
-    assert!(app.world.resource::<AppExit>().is_some());
+    assert!(luna_platform_module::exit_requested(&app.world));
 }
 
 #[test]
 fn set_title_renames_the_window_and_info_reports_it() {
     let mut app = app();
     assert_eq!(
-        app.invoke("platform.info", json!({})).unwrap()["title"],
+        app.invoke("platform.get", json!({})).unwrap()["title"],
         "luna"
     );
     let set = app
         .invoke(
-            "platform.set_title",
+            "platform.title.set",
             json!({ "title": "luna demo: 58 bodies" }),
         )
         .unwrap();
     assert_eq!(set["title"], "luna demo: 58 bodies");
-    let info = app.invoke("platform.info", json!({})).unwrap();
+    let info = app.invoke("platform.get", json!({})).unwrap();
     assert_eq!(info["title"], "luna demo: 58 bodies");
-    assert!(app.invoke("platform.set_title", json!({})).is_err());
+    assert!(app.invoke("platform.title.set", json!({})).is_err());
     assert!(
-        app.invoke("platform.set_title", json!({ "title": 3 }))
+        app.invoke("platform.title.set", json!({ "title": 3 }))
             .is_err()
     );
 }
 
 /// Hands the module one frame, as the runner does, and runs it.
 fn hand(app: &mut App, events: Vec<InputEvent>, time: Time) {
-    app.world.insert_resource(PlatformFrame { events, time });
+    luna_platform_module::hand(&app.world, PlatformFrame { events, time });
     app.update();
 }
 
@@ -116,21 +116,21 @@ fn clipboard_capabilities_set_and_get_the_clipboard_and_primary_selection() {
 #[test]
 fn set_cursor_takes_a_shape_or_an_image_and_info_reports_it() {
     let mut app = app();
-    app.invoke("platform.set_cursor", json!({ "shape": "ibeam" }))
+    app.invoke("platform.cursor.set", json!({ "shape": "ibeam" }))
         .unwrap();
-    let info = app.invoke("platform.info", json!({})).unwrap();
+    let info = app.invoke("platform.get", json!({})).unwrap();
     assert_eq!(info["cursor"], json!({ "shape": "ibeam" }));
     let image =
         json!({ "image": { "width": 1, "height": 1, "rgba": [1, 2, 3, 4], "hotspot": [0, 0] } });
-    app.invoke("platform.set_cursor", image).unwrap();
-    let info = app.invoke("platform.info", json!({})).unwrap();
+    app.invoke("platform.cursor.set", image).unwrap();
+    let info = app.invoke("platform.get", json!({})).unwrap();
     assert_eq!(info["cursor"]["image"]["width"], 1);
     for bad in [
         json!({ "shape": "nope" }),
         json!({}),
         json!({ "image": { "width": 2, "height": 2, "rgba": [0], "hotspot": [0, 0] } }),
     ] {
-        assert!(app.invoke("platform.set_cursor", bad).is_err());
+        assert!(app.invoke("platform.cursor.set", bad).is_err());
     }
 }
 
@@ -237,7 +237,7 @@ fn simulated_input_lands_in_the_next_frame_and_presses_actions() {
     let accept = action(&mut app.world, "ui_accept").unwrap();
     let accept = *app.world.get::<Action>(accept).unwrap();
     assert_eq!((accept.just_pressed, accept.just_released), (1, 1));
-    let state = app.invoke("platform.input", json!({})).unwrap();
+    let state = app.invoke("platform.input.get", json!({})).unwrap();
     assert_eq!(state["text"], "hi");
     assert_eq!(state["cursor"], json!([5.0, 6.0]));
     assert_eq!(state["actions"], json!([]), "nothing is held after a tap");
@@ -247,7 +247,7 @@ fn simulated_input_lands_in_the_next_frame_and_presses_actions() {
     app.invoke("platform.input.simulate", hold).unwrap();
     frame(&mut app);
     frame(&mut app);
-    let state = app.invoke("platform.input", json!({})).unwrap();
+    let state = app.invoke("platform.input.get", json!({})).unwrap();
     assert_eq!(state["keys"], json!(["KeyZ"]));
     assert_eq!(state["modifiers"]["ctrl"], true);
     if !luna_platform::command_is_meta() {
@@ -269,7 +269,7 @@ fn simulated_input_reaches_the_input_event_channel() {
     app.invoke("platform.input.simulate", events).unwrap();
     frame(&mut app);
     let read = json!({ "channel": luna_platform_module::InputEvent::NAME });
-    let got = app.invoke("ecs.events", read).unwrap();
+    let got = app.invoke("ecs.event.read", read).unwrap();
     let kinds: Vec<_> = got["events"]
         .as_array()
         .unwrap()
@@ -300,7 +300,7 @@ fn a_simulated_composition_shows_as_preedit_until_it_commits() {
     frame(&mut app);
     let state = app.invoke("platform.ime.get", json!({})).unwrap();
     assert_eq!(state["preedit"], json!(null));
-    let state = app.invoke("platform.input", json!({})).unwrap();
+    let state = app.invoke("platform.input.get", json!({})).unwrap();
     assert_eq!(state["text"], "你");
 }
 
@@ -338,11 +338,11 @@ fn simulated_gestures_drops_and_deletions_show_in_the_frame() {
     ] });
     app.invoke("platform.input.simulate", events).unwrap();
     frame(&mut app);
-    let state = app.invoke("platform.input", json!({})).unwrap();
+    let state = app.invoke("platform.input.get", json!({})).unwrap();
     assert_eq!(state["magnify"], 3.0);
     assert_eq!(state["pan"], json!([3.0, -4.0]));
     let recent = app
-        .invoke("platform.input", json!({ "recent": true }))
+        .invoke("platform.input.get", json!({ "recent": true }))
         .unwrap();
     assert_eq!(recent["recent"].as_array().unwrap().len(), 4);
 }
@@ -360,7 +360,7 @@ fn input_lists_recent_events_across_frames_for_agents_that_poll_late() {
         frame(&mut app);
     }
     let state = app
-        .invoke("platform.input", json!({ "recent": true }))
+        .invoke("platform.input.get", json!({ "recent": true }))
         .unwrap();
     assert_eq!(state["text"], "", "this frame typed nothing");
     assert_eq!(
@@ -370,7 +370,7 @@ fn input_lists_recent_events_across_frames_for_agents_that_poll_late() {
             { "type": "text", "text": "hi" }
         ])
     );
-    let plain = app.invoke("platform.input", json!({})).unwrap();
+    let plain = app.invoke("platform.input.get", json!({})).unwrap();
     assert!(plain.get("recent").is_none());
 }
 
@@ -382,16 +382,16 @@ fn drop_files_drops_named_contents_and_input_lists_them() {
         { "name": "pixel.bin", "bytes": [1, 2, 3] }
     ] });
     assert_eq!(
-        app.invoke("platform.drop_files", drop).unwrap()["dropped"],
+        app.invoke("platform.drop.simulate", drop).unwrap()["dropped"],
         json!(["notes.txt", "pixel.bin"])
     );
     frame(&mut app);
-    let state = app.invoke("platform.input", json!({})).unwrap();
+    let state = app.invoke("platform.input.get", json!({})).unwrap();
     assert_eq!(state["files_dropped"], json!(["notes.txt", "pixel.bin"]));
-    let services = app.world.resource::<Services>().unwrap().clone();
+    let services = luna_platform_module::services(&app.world).unwrap();
     assert_eq!(services.dropped_file("pixel.bin").unwrap(), [1, 2, 3]);
     let bad = json!({ "files": [{ "name": "x" }] });
-    assert!(app.invoke("platform.drop_files", bad).is_err());
+    assert!(app.invoke("platform.drop.simulate", bad).is_err());
 }
 
 #[test]
@@ -420,20 +420,20 @@ fn a_shape_can_get_a_custom_picture_and_info_shows_what_is_shown() {
     let mut app = app();
     let image = json!({ "width": 1, "height": 1, "rgba": [1, 2, 3, 4], "hotspot": [0, 0] });
     let set = json!({ "shape": "pointing_hand", "image": image });
-    app.invoke("platform.set_cursor_image", set).unwrap();
-    app.invoke("platform.set_cursor", json!({ "shape": "pointing_hand" }))
+    app.invoke("platform.cursor_image.set", set).unwrap();
+    app.invoke("platform.cursor.set", json!({ "shape": "pointing_hand" }))
         .unwrap();
-    let info = app.invoke("platform.info", json!({})).unwrap();
+    let info = app.invoke("platform.get", json!({})).unwrap();
     assert_eq!(info["cursor"], json!({ "shape": "pointing_hand" }));
     assert_eq!(info["shown_cursor"]["image"]["width"], 1);
     assert_eq!(info["custom_cursors"], json!(["pointing_hand"]));
     let clear = json!({ "shape": "pointing_hand", "image": null });
-    app.invoke("platform.set_cursor_image", clear).unwrap();
-    let info = app.invoke("platform.info", json!({})).unwrap();
+    app.invoke("platform.cursor_image.set", clear).unwrap();
+    let info = app.invoke("platform.get", json!({})).unwrap();
     assert_eq!(info["shown_cursor"], json!({ "shape": "pointing_hand" }));
     assert!(
         app.invoke(
-            "platform.set_cursor_image",
+            "platform.cursor_image.set",
             json!({ "shape": "nope", "image": null })
         )
         .is_err()
@@ -448,7 +448,7 @@ fn copy_text_set_offers_the_selection_to_the_next_copy() {
         app.invoke("platform.copy_text.set", set).unwrap()["copy_text"],
         "selected"
     );
-    let services = app.world.resource::<Services>().unwrap().clone();
+    let services = luna_platform_module::services(&app.world).unwrap();
     assert_eq!(services.copy_text().as_deref(), Some("selected"));
     app.invoke("platform.copy_text.set", json!({ "text": null }))
         .unwrap();
@@ -461,15 +461,15 @@ fn open_uri_opens_links_and_rejects_non_uris() {
     let mut app = app();
     let opened = app
         .invoke(
-            "platform.open_uri",
+            "platform.uri.open",
             json!({ "uri": "https://godotengine.org" }),
         )
         .unwrap();
     assert_eq!(opened["opened"], "https://godotengine.org");
-    let services = app.world.resource::<Services>().unwrap().clone();
+    let services = luna_platform_module::services(&app.world).unwrap();
     assert_eq!(services.opened_uris(), ["https://godotengine.org"]);
     assert!(
-        app.invoke("platform.open_uri", json!({ "uri": "rm -rf" }))
+        app.invoke("platform.uri.open", json!({ "uri": "rm -rf" }))
             .is_err()
     );
 }
@@ -477,7 +477,7 @@ fn open_uri_opens_links_and_rejects_non_uris() {
 #[test]
 fn a_pointer_cursor_written_to_the_world_shows_on_the_window() {
     let mut app = app();
-    let services = app.world.resource::<Services>().unwrap().clone();
+    let services = luna_platform_module::services(&app.world).unwrap();
     let platform = app.world.find_singleton("luna.platform").unwrap();
     let forbidden = CursorShape::ALL
         .iter()

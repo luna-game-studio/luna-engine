@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 fn app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     invoke(
         &mut app,
-        "physics.create_body",
+        "physics.body.create",
         json!({"shape": {"kind": "box", "half_extents": [30.0, 0.5, 30.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}),
     );
     app
@@ -100,7 +100,7 @@ fn a_rigid_character_lands_and_walks_without_tipping_over() {
     let r = app.world.get::<Transform>(e).unwrap().rotation;
     assert!((r[3].abs() - 1.0).abs() < 1.0e-4, "tipped: {r:?}");
     // It is a body: get_body sees it.
-    let b = invoke(&mut app, "physics.get_body", json!({"entity": c}));
+    let b = invoke(&mut app, "physics.body.get", json!({"entity": c}));
     assert_eq!(b["motion_type"], "dynamic");
 }
 
@@ -109,7 +109,7 @@ fn a_character_walking_into_a_wall_stops_and_reports_the_contact() {
     let mut app = app();
     let wall = invoke(
         &mut app,
-        "physics.create_body",
+        "physics.body.create",
         json!({"shape": {"kind": "box", "half_extents": [0.5, 2.0, 5.0]}, "motion_type": "static", "position": [3.0, 2.0, 0.0]}),
     )["entity"]
         .as_u64()
@@ -141,7 +141,7 @@ fn a_ray_hits_a_virtual_character_and_moving_its_transform_teleports_it() {
     run(&mut app, 2);
     let hit = invoke(
         &mut app,
-        "physics.raycast",
+        "physics.ray.cast",
         json!({"origin": [-5.0, 0.8, 0.0], "direction": [1.0, 0.0, 0.0]}),
     );
     assert_eq!(hit["entity"], c, "{hit}");
@@ -287,7 +287,7 @@ fn editing_the_character_component_remakes_it_and_removing_it_frees_the_inner_bo
     assert_eq!(bodies(&mut app), with_inner - 1, "no inner body now");
     let hit = invoke(
         &mut app,
-        "physics.raycast",
+        "physics.ray.cast",
         json!({"origin": [-5.0, 0.8, 0.0], "direction": [1.0, 0.0, 0.0]}),
     );
     assert_ne!(hit["entity"], c, "{hit}");

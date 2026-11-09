@@ -56,7 +56,7 @@ kind = "capability"
 summary = "Sets the text the next Copy or Cut takes (the focused selection), or null for none."
 
 [[entry]]
-id = "platform.drop_files"
+id = "platform.drop.simulate"
 kind = "capability"
 summary = "Drops files with given contents onto the window, as a user dragging them in."
 
@@ -76,12 +76,12 @@ kind = "capability"
 summary = "Turns the IME on (with purpose, caret area and surrounding text) or off, as a text field does on focus."
 
 [[entry]]
-id = "platform.info"
+id = "platform.get"
 kind = "capability"
 summary = "Frame counter, last frame time, the main window's title, size and cursor."
 
 [[entry]]
-id = "platform.input"
+id = "platform.input.get"
 kind = "capability"
 summary = "Held keys, buttons and actions, modifiers, cursor, wheel, typed text, gestures, dropped files, touches, gamepads."
 
@@ -91,22 +91,22 @@ kind = "capability"
 summary = "Queues key, text, IME, pointer, touch and gamepad events for the next frame."
 
 [[entry]]
-id = "platform.open_uri"
+id = "platform.uri.open"
 kind = "capability"
 summary = "Opens a link with the system's handler (a new tab in the browser)."
 
 [[entry]]
-id = "platform.set_cursor"
+id = "platform.cursor.set"
 kind = "capability"
 summary = "Shows a cursor shape or an RGBA picture over the window."
 
 [[entry]]
-id = "platform.set_cursor_image"
+id = "platform.cursor_image.set"
 kind = "capability"
 summary = "Shows an RGBA picture wherever a cursor shape is asked for, or restores the system one."
 
 [[entry]]
-id = "platform.set_title"
+id = "platform.title.set"
 kind = "capability"
 summary = "Renames the main window (the page title in the browser)."
 
@@ -267,8 +267,8 @@ details = "Tag on the `luna.platform` singleton while `NativeWindow` entities op
 [[entry]]
 id = "luna-platform-module::ScreenReader"
 kind = "component"
-summary = "The screen reader on the `luna.platform` singleton: whether one is attached and how often it asked for the whole accessibility tree."
-details = "The screen reader on the `luna.platform` singleton: `active` 1 while one is attached and reads the accessibility tree; `requests` counts its requests for the whole tree. Written in `First` from the platform services; `luna.ui` builds the tree only while `active` is 1 and sends it whole after each new request. Agents act as a reader in headless tests through the services, and send a reader's actions with `platform.input.simulate` (`{\"type\": \"accessibility\", \"node\": <entity bits>, \"action\": \"click\"}`)."
+summary = "A window's screen reader: whether one is attached and how often it asked for the whole accessibility tree."
+details = "The main window's screen reader on the `luna.platform` singleton, a native window's on its `NativeWindow` entity (from its first request until the window closes): `active` 1 while one is attached and reads that window's accessibility tree; `requests` counts its requests for the whole tree. Written in `First` from the platform services; `luna.ui` builds the tree only while `active` is 1 and sends it whole after each new request. Agents act as a reader in headless tests through the services, and send a reader's actions with `platform.input.simulate` (`{\"type\": \"accessibility\", \"node\": <entity bits>, \"action\": \"click\"}`)."
 fields = [
   { name = "active", type = "u32" },
   { name = "requests", type = "u32" },

@@ -63,7 +63,7 @@ fn frame(app: &mut App, events: Vec<InputEvent>, ms: u64) {
     let start = Instant::now();
     let mut time = Time::new(start);
     time.tick(start + Duration::from_millis(ms));
-    app.world.insert_resource(PlatformFrame { events, time });
+    luna_platform_module::hand(&app.world, PlatformFrame { events, time });
     app.update();
 }
 

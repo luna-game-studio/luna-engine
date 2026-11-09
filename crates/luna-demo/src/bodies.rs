@@ -14,7 +14,7 @@ use luna_physics_module::luna_physics::shape::{ShapeRef, ShapeSubType};
 use luna_physics_module::ragdoll::RagdollPart;
 use luna_physics_module::soft::{SoftBody, VERTICES_BLOB, soft_body_mesh};
 use luna_physics_module::vehicle::VehicleWheel;
-use luna_physics_module::{Physics, RigidBody, ShapeDesc, entity_body, shape_of};
+use luna_physics_module::{RigidBody, ShapeDesc, entity_body, shape_of};
 
 /// Radius of the tube a rope is drawn as.
 const ROPE_RADIUS: f32 = 0.03;
@@ -185,7 +185,11 @@ fn look_of(world: &World, looks: &Looks, e: Entity) -> Option<(Entity, Entity, [
         // A ragdoll part's shape is in its ragdoll's settings: take it from the body.
         world.get::<RagdollPart>(e)?;
         let id = entity_body(world, e).ok()?;
-        world.resource::<Physics>()?.world.body(id)?.shape().clone()
+        luna_physics_module::physics_of(world)?
+            .world
+            .body(id)?
+            .shape()
+            .clone()
     };
     let (mesh, scale) = mesh_for(looks, &shape)?;
     let material = looks.materials[e.index() as usize % MATERIALS]?;

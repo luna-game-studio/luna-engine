@@ -5,6 +5,14 @@ edition.workspace = true
 license.workspace = true
 description = "luna.docs_http: the engine's own HTTP server for browsing the loaded modules' docs"
 
+[features]
+default = ["module"]
+# The data contract other module crates build against: components, records, blob and symbol
+# names, and the functions that read and write them.
+contract = []
+# The running module: its `Module` impl, which loads its systems and capabilities.
+module = ["contract"]
+
 [dependencies]
 luna-abi = { path = "../luna-abi" }
 luna-app = { path = "../luna-app" }

@@ -337,7 +337,7 @@ pub fn set_font_pages(world: &mut World, font: Entity, pages: &[Entity]) -> bool
 
 /// The texture of page `page` of the bitmap font loaded as `font`.
 pub(crate) fn font_page(world: &World, font: FontId, page: u32) -> Option<Entity> {
-    let t = world.resource::<UiText>()?;
+    let t = TEXT.read(world)?;
     let mut e = t
         .fonts
         .iter()
@@ -463,8 +463,10 @@ struct NodeText {
     paras: Vec<Para>,
 }
 
-/// The text module cache (a World resource): the font database, font and translation tables
+/// The text module cache ([`TEXT`]): the font database, font and translation tables
 /// built from the World, and each node's shaped paragraphs.
+pub(crate) static TEXT: luna_app::Slot<UiText> = luna_app::Slot::new();
+
 pub struct UiText {
     db: RwLock<FontDb>,
     default_font: FontId,
@@ -588,7 +590,7 @@ impl UiText {
 /// Brings the text cache up to date with the World's font and translation entities. Layout
 /// calls it first.
 pub fn sync(world: &mut World) {
-    let mut t = match world.remove_resource::<UiText>() {
+    let mut t = match TEXT.take(world) {
         Some(t) => t,
         None => UiText::new(world),
     };
@@ -636,7 +638,7 @@ pub fn sync(world: &mut World) {
         .unwrap_or("")
         .to_string();
     t.default_entity = s.default_font;
-    world.insert_resource(t);
+    TEXT.put(world, t);
 }
 
 fn sync_fonts(world: &mut World, t: &mut UiText, data: &[Entity], all: bool) {
@@ -938,8 +940,11 @@ pub(crate) fn string_size(world: &World, e: Entity, s: &str) -> Option<[f32; 2]>
 
 /// The text cache with the face and size of node `e`'s theme `font` and `font_size`; `None`
 /// before the cache exists.
-pub(crate) fn theme_font(world: &World, e: Entity) -> Option<(&UiText, FontId, f32)> {
-    let t = world.resource::<UiText>()?;
+pub(crate) fn theme_font(
+    world: &World,
+    e: Entity,
+) -> Option<(luna_app::SlotRef<UiText>, FontId, f32)> {
+    let t = TEXT.read(world)?;
     let loaded = |f: &Entity| t.fonts.contains_key(f);
     let entity = (style::value(world, e, style::DATA_FONT, "font").entity())
         .filter(loaded)
@@ -985,10 +990,10 @@ pub(crate) struct Shaped {
 
 /// Shapes `e`'s paragraphs, reusing those whose text and style did not change.
 pub(crate) fn shape(world: &World, e: Entity) -> Option<Shaped> {
-    let t = world.resource::<UiText>()?;
+    let t = TEXT.read(world)?;
     let label = world.get::<UiLabel>(e).copied()?;
-    let style = label_style(world, t, e, &label);
-    let shown = shown_text(world, t, e, &label);
+    let style = label_style(world, &t, e, &label);
+    let shown = shown_text(world, &t, e, &label);
     let chars = shown.chars().count() as u32;
     // Characters win over the ratio; a ratio below 1 picks whole characters.
     let (visible, ratio) = if label.visible_characters >= 0 {

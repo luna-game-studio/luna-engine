@@ -9,29 +9,32 @@ pub use luna_ecs::{
     Commands, Component, Entity, QueryState, Schedule, Stage, SystemDesc, World, component,
 };
 pub use luna_platform::{Actions, Input, InputEvent, KeyCode, MouseButton, Services, Time, Window};
-pub use luna_platform_module::{AppExit, MainWindow, PlatformFrame, PlatformModule};
+pub use luna_platform_module::{PlatformFrame, PlatformHost, PlatformModule};
 pub use {
     luna_agent_link, luna_app, luna_ecs, luna_logic, luna_platform, luna_platform_module,
     luna_renderer, luna_scene, luna_ui, luna_video,
 };
 
 /// Runs one frame: hands `frame` to `luna.platform` (which publishes it in `First`), runs the
-/// schedule and the invoke boundary. Returns false once a system requested exit.
+/// schedule and the invoke boundary. Returns false once something requested exit
+/// (`luna_platform_module::request_exit`).
 pub fn step(app: &mut App, frame: PlatformFrame) -> bool {
-    app.world.insert_resource(frame);
+    luna_platform_module::hand(&app.world, frame);
     app.update();
-    app.world.resource::<AppExit>().is_none()
+    !luna_platform_module::exit_requested(&app.world)
 }
 
 struct Runner {
     app: App,
+    host: Option<std::sync::Arc<PlatformHost>>,
 }
 
 impl luna_platform::PlatformApp for Runner {
     fn init(&mut self, platform: &mut luna_platform::Platform) {
         let window = platform.window().clone();
-        self.app.world.insert_resource(MainWindow(window));
-        self.app.world.insert_resource(platform.services().clone());
+        let host = PlatformHost::new(Some(window), platform.services().clone());
+        luna_platform_module::attach(&self.app.world, &host);
+        self.host = Some(host);
     }
 
     fn frame(&mut self, platform: &mut luna_platform::Platform) {
@@ -45,9 +48,9 @@ impl luna_platform::PlatformApp for Runner {
     }
 }
 
-/// Opens the main window and drives `app` once per frame until [`AppExit`] is inserted.
+/// Opens the main window and drives `app` once per frame until something requests exit.
 /// Natively this blocks; on wasm32 it returns and the browser drives the frames.
 pub fn run(app: App) -> Result<(), luna_platform::PlatformError> {
     luna_platform::init_logging();
-    luna_platform::run(Runner { app })
+    luna_platform::run(Runner { app, host: None })
 }

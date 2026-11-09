@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use luna_ecs::{ChangeCursor, Entity, World};
+use luna_ecs::{ChangeCursor, Disabled, Entity, Prefab, World};
 
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
@@ -40,9 +40,9 @@ pub(crate) struct Instances {
     /// Live instances per mesh slot.
     per_mesh: Vec<u32>,
     /// Where the last sync stopped reading the change logs of `GlobalTransform`,
-    /// `RenderTransform`, `InheritedVisibility` and `MeshInstance`; `None` makes the next sync
-    /// look at every instance.
-    cursors: Option<[ChangeCursor; 4]>,
+    /// `RenderTransform`, `InheritedVisibility`, `MeshInstance`, `Prefab` and `Disabled`; `None`
+    /// makes the next sync look at every instance.
+    cursors: Option<[ChangeCursor; 6]>,
     /// Entities the last sync looked at.
     pub scanned: u32,
 }
@@ -71,7 +71,7 @@ impl Instances {
         self.cursors = None;
     }
 
-    /// Entities whose pose, visibility or `MeshInstance` changed, was removed or despawned since
+    /// Entities whose pose, visibility, tags or `MeshInstance` changed, was removed or despawned since
     /// the last sync, each once; every instance and every slot's entity when the change logs
     /// cannot tell.
     fn changed(&mut self, world: &mut World) -> Vec<Entity> {
@@ -89,6 +89,8 @@ impl Instances {
                     world.register::<RenderTransform>(),
                     world.register::<InheritedVisibility>(),
                     world.register::<MeshInstance>(),
+                    world.register::<Prefab>(),
+                    world.register::<Disabled>(),
                 ]
                 .map(|id| world.track_changes(id)),
             );
@@ -122,9 +124,12 @@ impl Instances {
         let changed = self.changed(world);
         self.scanned = changed.len() as u32;
         for e in changed {
+            // Prefabs and disabled entities are data, not part of the scene.
             let visible = world
                 .get::<InheritedVisibility>(e)
-                .is_none_or(|v| v.visible);
+                .is_none_or(|v| v.visible)
+                && world.get::<Prefab>(e).is_none()
+                && world.get::<Disabled>(e).is_none();
             let resolved = world.get::<MeshInstance>(e).and_then(&resolve);
             let (Some(t), Some((mesh, material)), true) =
                 (render_pose(world, e), resolved, visible)

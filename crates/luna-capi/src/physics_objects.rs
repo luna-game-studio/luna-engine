@@ -6,7 +6,6 @@
 use std::ffi::c_char;
 
 use luna_ecs::Entity;
-use luna_physics_module::Physics;
 use luna_physics_module::character::{CharacterState, move_character};
 use luna_physics_module::hair::{PHYSICS_HAIR, PhysicsHairModule};
 use luna_physics_module::layers::add_group_filter;
@@ -46,7 +45,7 @@ pub struct LunaPhysicsVehicleState {
 }
 
 fn physics_running(app: &mut App) -> Res {
-    app.world.resource::<Physics>().map_or_else(
+    luna_physics_module::physics_of(&app.world).map_or_else(
         || {
             err(
                 LUNA_ERR_FAILED,
@@ -187,7 +186,7 @@ pub unsafe extern "C" fn luna_physics_constraint_set_enabled(
         let app = self::app(app)?;
         physics_running(app)?;
         app.invoke(
-            "physics.constraint.set_enabled",
+            "physics.constraint.set",
             json!({"entity": entity, "enabled": enabled != 0}),
         )?;
         Ok(())
@@ -195,7 +194,7 @@ pub unsafe extern "C" fn luna_physics_constraint_set_enabled(
 }
 
 /// Sets a constraint's motor state and targets from the JSON object of
-/// `physics.constraint.set_motor` (without `entity`).
+/// `physics.constraint_motor.set` (without `entity`).
 ///
 /// # Safety
 /// `app` must be a live App; `motor` points to `motor_len` bytes.
@@ -208,7 +207,7 @@ pub unsafe extern "C" fn luna_physics_constraint_set_motor(
 ) -> LunaStatus {
     on_entity(
         app,
-        "physics.constraint.set_motor",
+        "physics.constraint_motor.set",
         entity,
         motor,
         motor_len,
@@ -544,7 +543,7 @@ pub unsafe extern "C" fn luna_physics_ragdoll_create(
     )
 }
 
-/// Poses a ragdoll or drives it to a pose: the JSON of `physics.ragdoll.set_pose` without
+/// Poses a ragdoll or drives it to a pose: the JSON of `physics.ragdoll_pose.set` without
 /// `entity` (`mode` teleport, kinematic, motors or off; `turns`).
 ///
 /// # Safety
@@ -558,7 +557,7 @@ pub unsafe extern "C" fn luna_physics_ragdoll_set_pose(
 ) -> LunaStatus {
     on_entity(
         app,
-        "physics.ragdoll.set_pose",
+        "physics.ragdoll_pose.set",
         entity,
         pose,
         pose_len,
@@ -577,7 +576,7 @@ pub unsafe extern "C" fn luna_physics_ragdoll_activate(
 ) -> LunaStatus {
     on_entity(
         app,
-        "physics.ragdoll.activate",
+        "physics.ragdoll.enable",
         entity,
         std::ptr::null(),
         0,
@@ -700,11 +699,11 @@ pub unsafe extern "C" fn luna_physics_hair_add_module(app: *mut LunaApp) -> Luna
             };
             app.add_module(RendererModule::new(config))?;
         }
-        Ok(app.add_module(PhysicsHairModule)?)
+        Ok(app.add_module(PhysicsHairModule::default())?)
     })
 }
 
-/// Grows hair with the settings of `physics.hair.create` (JSON: `entity` to grow on, or
+/// Grows hair with the settings of `physics_hair.create` (JSON: `entity` to grow on, or
 /// `position` of a new head; `strands`, `segments`, `length`, `radius`) and writes the entity.
 ///
 /// # Safety
@@ -718,7 +717,7 @@ pub unsafe extern "C" fn luna_physics_hair_create(
 ) -> LunaStatus {
     create(
         app,
-        "physics.hair.create",
+        "physics_hair.create",
         settings,
         settings_len,
         out_entity,
@@ -739,7 +738,7 @@ pub unsafe extern "C" fn luna_physics_hair_get(
     if out.is_null() {
         return guard(|| err(LUNA_ERR_INVALID, "`out` is null"));
     }
-    on_entity(app, "physics.hair.get", entity, std::ptr::null(), 0, out)
+    on_entity(app, "physics_hair.get", entity, std::ptr::null(), 0, out)
 }
 
 fn floats3(p: *const f32, what: &str) -> Res<[f32; 3]> {

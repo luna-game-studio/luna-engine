@@ -1,7 +1,7 @@
-//! `physics.debug_draw`: physics drawn into the renderer's debug overlay as line sets.
+//! `physics.debug_draw.set`: physics drawn into the renderer's debug overlay as line sets.
 
 use luna_app::App;
-use luna_physics_module::{PhysicsDebugDraw, PhysicsModule};
+use luna_physics_module::PhysicsModule;
 use luna_renderer::{BATCH_DRAWS_BLOB, DebugBatch, LINES_BLOB, LineSet, TRIANGLES_BLOB};
 use serde_json::{Value, json};
 
@@ -11,7 +11,7 @@ fn app() -> App {
     app.world.register::<LineSet>();
     app.world.register::<DebugBatch>();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     for (shape, motion_type, y) in [
         (
             json!({"kind": "box", "half_extents": [5.0, 0.5, 5.0]}),
@@ -21,13 +21,13 @@ fn app() -> App {
         (json!({"kind": "sphere", "radius": 0.5}), "dynamic", 0.6),
     ] {
         let args = json!({"shape": shape, "motion_type": motion_type, "position": [0.0, y, 0.0]});
-        app.invoke("physics.create_body", args).unwrap();
+        app.invoke("physics.body.create", args).unwrap();
     }
     app
 }
 
 fn debug_draw(app: &mut App, args: Value) -> Value {
-    app.invoke("physics.debug_draw", args).unwrap()
+    app.invoke("physics.debug_draw.set", args).unwrap()
 }
 
 /// What the line sets hold: (lines, batch draws, shadow casters, sets).
@@ -123,7 +123,7 @@ fn disabling_the_physics_module_takes_its_drawing_away_and_enabling_brings_it_ba
 fn without_the_renderers_components_nothing_is_drawn() {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     debug_draw(&mut app, json!({"enabled": true}));
     app.update();
     assert!(app.world.component_id::<LineSet>().is_none());
@@ -151,7 +151,6 @@ fn settings_add_contacts_bounds_and_broadphase_lines() {
 
 #[test]
 fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
-    use luna_physics_module::Physics;
     let mut app = app();
     let s = debug_draw(
         &mut app,
@@ -163,8 +162,7 @@ fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
     let lines: usize = (0..20).map(|_| frame(&mut app).0).sum();
     assert!(lines > 0);
     let world = |app: &App| {
-        app.world
-            .resource::<Physics>()
+        luna_physics_module::physics_of(&app.world)
             .unwrap()
             .world
             .step_draw_settings()
@@ -177,7 +175,6 @@ fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
 
 #[test]
 fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_world_and_the_bodies() {
-    use luna_physics_module::Physics;
     let mut app = app();
     let names = [
         "mesh_triangle_groups",
@@ -191,14 +188,14 @@ fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_world_and_the_bodies
     let s = debug_draw(&mut app, Value::Object(on));
     assert!(names.iter().all(|n| s[n] == true));
     frame(&mut app);
-    let step = app
-        .world
-        .resource::<Physics>()
+    let step = luna_physics_module::physics_of(&app.world)
         .unwrap()
         .world
         .step_draw_settings();
     assert!(step.internal_edge_removal && step.height_field_walk && step.submerged_volumes);
-    let settings = app.world.resource::<PhysicsDebugDraw>().unwrap().settings;
+    let settings = luna_physics_module::debug_draw_of(&app.world)
+        .unwrap()
+        .settings;
     assert!(settings.bodies.draw_mesh_triangle_groups);
 }
 
@@ -211,11 +208,13 @@ fn bad_settings_are_rejected_and_change_nothing() {
         json!({"enabled": true, "shape_color": "rainbow"}),
     ] {
         assert!(
-            app.invoke("physics.debug_draw", args.clone()).is_err(),
+            app.invoke("physics.debug_draw.set", args.clone()).is_err(),
             "{args}"
         );
     }
-    let settings = &app.world.resource::<PhysicsDebugDraw>().unwrap().settings;
+    let settings = luna_physics_module::debug_draw_of(&app.world)
+        .unwrap()
+        .settings;
     assert!(!settings.enabled);
     let s = debug_draw(&mut app, json!({"shape_color": "sleep"}));
     assert_eq!(s["shape_color"], "sleep");

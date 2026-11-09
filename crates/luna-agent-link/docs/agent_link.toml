@@ -9,15 +9,15 @@ goal = "An agent's luna_search, luna_describe, luna_invoke and luna_read_doc rea
 steps = [
   "Start `luna-mcp` (it listens on ws://127.0.0.1:7710, or `--port <n>`).",
   "Add the `luna.agent_link` module (`AgentLink { port }` in Rust, `luna_agent_link_add_module` in C; a web build reads `?luna_mcp=<port>`); every `App::update` then serves the bridge.",
-  "Check the connection with `agent_link.status`.",
+  "Check the connection with `agent_link.get`.",
 ]
-refs = ["agent_link.status", "luna_agent_link_add_module", "docs.search"]
+refs = ["agent_link.get", "luna_agent_link_add_module", "docs.search"]
 
 [[entry.examples]]
 lang = "invoke"
-code = '[{"id": "agent_link.status", "args": {}}]'
+code = '[{"id": "agent_link.get", "args": {}}]'
 
 [[entry]]
-id = "agent_link.status"
+id = "agent_link.get"
 kind = "capability"
 summary = "Reports whether the engine is connected to the MCP bridge, and its URL."

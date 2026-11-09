@@ -401,7 +401,7 @@ fn settings_of(
 /// Creates a ragdoll from JSON (see `physics.ragdoll.create`): the root entity, one child entity
 /// per part and, last, the settings entity, made at once.
 pub fn create_ragdoll(world: &mut World, args: &Value) -> Result<Entity, String> {
-    if world.resource::<Physics>().is_none() {
+    if crate::physics_of(world).is_none() {
         return Err("luna.physics is not running".into());
     }
     let f = Fields::new(Some(args), "")?;
@@ -925,16 +925,13 @@ pub(crate) fn rewrite(physics: &mut Physics) {
     }
 }
 
-fn object(world: &World, root: Entity) -> Result<(&Physics, &RagdollObject), String> {
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
-    let r = physics
-        .objects
-        .ragdolls
-        .get(&root)
-        .ok_or_else(|| format!("entity {} is not a ragdoll", root.to_bits()))?;
-    Ok((physics, r))
+/// The simulation, holding the ragdoll of `root`.
+fn object(world: &World, root: Entity) -> Result<luna_app::SlotRef<Physics>, String> {
+    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+    if !physics.objects.ragdolls.contains_key(&root) {
+        return Err(format!("entity {} is not a ragdoll", root.to_bits()));
+    }
+    Ok(physics)
 }
 
 /// Per joint, the point (in the rest pose) it turns around: where the joint to its parent
@@ -999,7 +996,7 @@ fn posed(physics: &Physics, r: &RagdollObject, turns: &[(usize, Vec3A, f32)]) ->
     pose
 }
 
-/// Poses a ragdoll from JSON (see `physics.ragdoll.set_pose`) by writing its target pose blob and
+/// Poses a ragdoll from JSON (see `physics.ragdoll_pose.set`) by writing its target pose blob and
 /// `RagdollInput`. Returns the drive mode set.
 pub fn set_ragdoll_pose(
     world: &mut World,
@@ -1020,7 +1017,8 @@ pub fn set_ragdoll_pose(
         ],
     )?;
     let mut turns = Vec::new();
-    let (physics, r) = object(world, root)?;
+    let physics = object(world, root)?;
+    let r = &physics.objects.ragdolls[&root];
     let skeleton = &r.ragdoll.settings().skeleton;
     for (i, t) in f
         .get("turns")
@@ -1044,7 +1042,8 @@ pub fn set_ragdoll_pose(
     if drive == RagdollInput::MOTORS && !motorized(&physics.world, &r.ragdoll) {
         return Err("motors drive swing twist and hinge joints only".into());
     }
-    let bytes = pose_bytes(&posed(physics, r, &turns));
+    let bytes = pose_bytes(&posed(&physics, r, &turns));
+    drop(physics);
     let blob = world.register_blob(RAGDOLL_POSE_BLOB);
     world.set_blob(root, blob, bytes);
     match world.get_mut::<RagdollInput>(root) {
@@ -1061,17 +1060,18 @@ pub fn set_ragdoll_pose(
 /// Wakes every body of a ragdoll.
 pub fn activate_ragdoll(world: &mut World, root: Entity) -> Result<(), String> {
     object(world, root)?;
-    let mut physics = world.remove_resource::<Physics>().unwrap();
+    let mut physics = crate::take_physics(world).unwrap();
     physics.objects.ragdolls[&root]
         .ragdoll
         .activate(&mut physics.world);
-    world.insert_resource(physics);
+    crate::put_physics(world, physics);
     Ok(())
 }
 
 /// What `physics.ragdoll.get` reports.
 pub fn ragdoll_info(world: &World, root: Entity) -> Result<Value, String> {
-    let (physics, r) = object(world, root)?;
+    let physics = object(world, root)?;
+    let r = &physics.objects.ragdolls[&root];
     let skeleton = &r.ragdoll.settings().skeleton;
     let (p, q) = r.ragdoll.root_transform(&physics.world);
     let bounds = r.ragdoll.world_space_bounds(&physics.world);

@@ -7,6 +7,9 @@
 //! the doc store as it is, and an idle server costs the frame one empty queue check. A browser
 //! cannot listen on a socket: the web build reaches the same docs through the agent link, and
 //! [`export`] writes the pages as a static site.
+
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
 #![cfg(not(target_arch = "wasm32"))]
 
 mod pages;
@@ -60,6 +63,7 @@ struct Queue {
     results: EventCursor,
 }
 
+#[cfg(feature = "module")]
 impl Module for DocsHttp {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(MODULE, env!("CARGO_PKG_VERSION"))

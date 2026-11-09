@@ -72,7 +72,7 @@ async fn newest_engine_replaces_the_older_one() {
     wait_for_catalog(&link, |c| c.capabilities.len() == 3).await;
     let _new = FakeEngine::connect(link.local_addr(), json!([catalog_json()[2]])).await;
     let catalog = wait_for_catalog(&link, |c| c.capabilities.len() == 1).await;
-    assert_eq!(catalog.capabilities[0].id, "render.set_debug_view");
+    assert_eq!(catalog.capabilities[0].id, "render.debug_view.set");
     tokio::time::timeout(Duration::from_secs(5), old.closed.notified())
         .await
         .expect("older engine link was not closed");

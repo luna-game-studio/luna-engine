@@ -27,7 +27,7 @@ fn app() -> App {
 
 /// The live passes of the last frame, in order.
 fn passes(app: &mut App) -> Vec<Value> {
-    let frame = app.invoke("render.describe_frame", json!({})).unwrap();
+    let frame = app.invoke("render.frame.describe", json!({})).unwrap();
     let passes = frame["passes"].as_array().unwrap().clone();
     passes
         .into_iter()

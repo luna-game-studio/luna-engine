@@ -1,4 +1,4 @@
-use std::any::{Any, TypeId};
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{Arc, Mutex};
@@ -14,6 +14,8 @@ use crate::{
     EcsError, Entity, Event, EventCursor, Missed,
 };
 
+static NEXT_WORLD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub struct World {
     pub(crate) entities: Entities,
     pub(crate) components: Vec<ComponentDesc>,
@@ -21,7 +23,8 @@ pub struct World {
     by_type: HashMap<TypeId, ComponentId, BuildHasherDefault<TypeIdHasher>>,
     pub(crate) tables: Vec<Table>,
     table_by_ids: HashMap<Box<[ComponentId]>, u32>,
-    resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    /// Unique among the Worlds of the process.
+    id: u64,
     /// Ticks taken since the World was made; rows store the low 32 bits.
     ticks: u64,
     /// Inside a run every write takes the run's tick; outside, each write takes its own.
@@ -212,7 +215,7 @@ impl World {
             by_type: HashMap::default(),
             tables: Vec::new(),
             table_by_ids: HashMap::new(),
-            resources: HashMap::new(),
+            id: NEXT_WORLD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             ticks: 0,
             in_run: false,
             change_logs: Vec::new(),
@@ -1025,25 +1028,10 @@ impl World {
         self.channels[cursor.channel.0 as usize].read(cursor)
     }
 
-    // ---- resources ----
-
-    pub fn insert_resource<R: Send + Sync + 'static>(&mut self, r: R) {
-        self.resources.insert(TypeId::of::<R>(), Box::new(r));
-    }
-
-    pub fn resource<R: Send + Sync + 'static>(&self) -> Option<&R> {
-        self.resources.get(&TypeId::of::<R>())?.downcast_ref()
-    }
-
-    pub fn resource_mut<R: Send + Sync + 'static>(&mut self) -> Option<&mut R> {
-        self.resources.get_mut(&TypeId::of::<R>())?.downcast_mut()
-    }
-
-    pub fn remove_resource<R: Send + Sync + 'static>(&mut self) -> Option<R> {
-        self.resources
-            .remove(&TypeId::of::<R>())
-            .and_then(|b| b.downcast().ok())
-            .map(|b| *b)
+    /// A number no other World of this process has had, kept by [`World::restore`]. Module
+    /// caches are found by it (`luna_app::ModuleCache`).
+    pub fn id(&self) -> u64 {
+        self.id
     }
 }
 

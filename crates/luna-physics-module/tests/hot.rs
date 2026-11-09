@@ -46,7 +46,7 @@ fn build() -> PathBuf {
 fn app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     app
 }
 

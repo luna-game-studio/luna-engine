@@ -12,7 +12,7 @@ use luna_platform_module::{
 };
 use luna_text::{MultilineEdit, SelectionMode};
 
-use super::{UiTextArea, UiTextAreas, edit_caused, mouse, now, view, with_area};
+use super::{UiTextArea, edit_caused, mouse, now, view, with_area};
 use crate::events::{CAUSE_AGENT, CAUSE_API, CAUSE_KEY, CAUSE_TEXT, emit, event};
 use crate::widgets::line_edit::{KEYBOARD_TYPE_MULTILINE, UiTextEdit};
 use crate::*;
@@ -52,7 +52,7 @@ fn key_cause(r: &InputEvent, cause: u32) -> u32 {
 }
 
 fn services(world: &World) -> Option<Services> {
-    world.resource::<Services>().cloned()
+    luna_platform_module::services(world)
 }
 
 fn is_focused(world: &World, e: Entity) -> bool {
@@ -456,7 +456,8 @@ pub(crate) fn apply_ime(world: &mut World, e: Entity) {
 
 /// Where text edit `e`'s main caret shows, in physical pixels, for the IME window.
 fn ime_area(world: &World, e: Entity) -> Option<ImeArea> {
-    let b = &world.resource::<UiTextAreas>()?.areas.get(&e)?.buffer;
+    let areas = super::AREAS.read(world)?;
+    let b = &areas.areas.get(&e)?.buffer;
     let [x, y, _, h] = view::text_edit_rect_at(world, e, b.caret_line(0), b.caret_column(0));
     if x < 0.0 {
         return None;
@@ -484,7 +485,10 @@ fn offer(world: &mut World, e: Entity) {
     {
         s.request_ime(ImeRequest::Update { area });
     }
-    let Some(b) = (world.resource::<UiTextAreas>()).and_then(|a| a.areas.get(&e)) else {
+    let Some(areas) = super::AREAS.read(world) else {
+        return;
+    };
+    let Some(b) = areas.areas.get(&e) else {
         return;
     };
     let b = &b.buffer;

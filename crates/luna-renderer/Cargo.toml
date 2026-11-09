@@ -6,6 +6,12 @@ license.workspace = true
 description = "GPU-driven deferred renderer: cluster culling, visibility buffer, material resolve and lighting"
 
 [features]
+default = ["module"]
+# The data contract other module crates build against: components, records, blob and symbol
+# names, and the functions that read and write them.
+contract = []
+# The running module: its `Module` impl, which loads its systems and capabilities.
+module = ["contract"]
 # Native Vulkan backend; `Backend::Auto` prefers it when a device exists.
 vulkan = ["luna-rhi/vulkan"]
 
@@ -17,8 +23,8 @@ luna-rhi = { path = "../luna-rhi" }
 luna-render-graph = { path = "../luna-render-graph" }
 luna-vgeo = { path = "../luna-vgeo" }
 luna-platform = { path = "../luna-platform" }
-luna-platform-module = { path = "../luna-platform-module" }
-luna-scene = { path = "../luna-scene" }
+luna-platform-module = { path = "../luna-platform-module", default-features = false, features = ["contract"] }
+luna-scene = { path = "../luna-scene", default-features = false, features = ["contract"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 glam = "0.34"
 serde_json = "1"
@@ -32,3 +38,8 @@ pollster = "0.4"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
+
+[dev-dependencies]
+# Tests run the modules this crate only knows the contract of.
+luna-platform-module = { path = "../luna-platform-module" }
+luna-scene = { path = "../luna-scene" }

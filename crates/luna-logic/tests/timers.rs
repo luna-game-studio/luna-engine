@@ -84,7 +84,10 @@ fn agents_spawn_timers_and_read_their_records_through_the_generic_ecs_capabiliti
         app.update();
     }
     let read = app
-        .invoke("ecs.events", json!({"channel": "luna-logic::TimerFired"}))
+        .invoke(
+            "ecs.event.read",
+            json!({"channel": "luna-logic::TimerFired"}),
+        )
         .unwrap();
     let events = read["events"].as_array().unwrap();
     let steps: Vec<_> = events.iter().map(|e| e["step"].clone()).collect();

@@ -14,6 +14,9 @@
 //! Everything is POD components and channel records with descriptors, so C, hot modules and
 //! agents use it through the World.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 mod rng;
 mod state;
 mod tags;
@@ -38,6 +41,7 @@ const CHANNEL_CAPACITY: u32 = 1 << 16;
 
 pub struct LogicModule;
 
+#[cfg(feature = "module")]
 impl Module for LogicModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(LOGIC, env!("CARGO_PKG_VERSION")).docs_dir("crates/luna-logic/docs")
@@ -58,11 +62,13 @@ impl Module for LogicModule {
         w.register::<Transition>();
         w.register::<StateScoped>();
         w.register::<Tags>();
+        w.register_blob(TAGS_BLOB);
         w.register::<Rng>();
         let fixed_time = w.register::<FixedTime>();
         let fired = w.register_channel(channel::<TimerFired>())?;
         let changed = w.register_channel(channel::<StateChanged>())?;
-        let mut watch = Watch::new(w);
+        let mut watch = Watch::new(w, STATE_CURSORS_BLOB);
+        let mut machines = w.query::<(Entity, &StateMachine)>();
 
         let timers = SystemDesc {
             labels: vec!["luna.logic.timers".into()],
@@ -106,9 +112,19 @@ impl Module for LogicModule {
         ctx.system(
             states,
             move |w, q: &mut QueryState<(Entity, &mut StateMachine)>| {
-                let seen = watch.gather(w);
+                let mut seen = watch.gather(w);
                 let step = fixed_step(w);
                 let app = w.find_singleton(LOGIC);
+                if seen.reads_entities() {
+                    // Tag and field conditions read the World, which the row ranges cannot.
+                    let mut probe = Vec::new();
+                    machines.for_each(w, |(e, &m)| {
+                        if Some(e) != app && seen.wants_probe(&m) {
+                            probe.push((e, m));
+                        }
+                    });
+                    seen.probe(w, &probe);
+                }
                 q.for_each_sys_with_commands(w, |cmds, (entity, mut m)| {
                     if Some(entity) == app {
                         return;
@@ -130,7 +146,7 @@ impl Module for LogicModule {
         if w.get::<Rng>(logic).is_none() {
             w.insert(logic, (Rng::seeded(0),));
         }
-        let mut watch = Watch::new(w);
+        let mut watch = Watch::new(w, APP_STATE_CURSORS_BLOB);
         let mut scoped = w.query::<(Entity, &StateScoped)>();
         let app_state = SystemDesc {
             labels: vec!["luna.logic.app_state".into()],
@@ -138,13 +154,14 @@ impl Module for LogicModule {
             ..SystemDesc::new("luna.logic.app_state", Stage::PreUpdate)
         };
         ctx.system(app_state, move |w, _: &mut QueryState<()>| {
-            let seen = watch.gather(w);
+            let mut seen = watch.gather(w);
             let Some(logic) = w.find_singleton(LOGIC) else {
                 return;
             };
             let Some(&m) = w.get::<StateMachine>(logic) else {
                 return;
             };
+            seen.probe(w, &[(logic, m)]);
             let Some(to) = seen.choose(logic, &m) else {
                 return;
             };

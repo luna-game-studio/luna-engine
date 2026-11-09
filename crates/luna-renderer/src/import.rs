@@ -25,6 +25,7 @@ pub const LVGM_IMPORTER_VERSION: u32 = 1;
 /// The `luna.render_import` static module.
 pub struct RenderImportModule;
 
+#[cfg(feature = "module")]
 impl Module for RenderImportModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RENDER_IMPORT, env!("CARGO_PKG_VERSION"))

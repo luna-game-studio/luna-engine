@@ -53,7 +53,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  `Vehicle`, `VehicleEngine`, `VehicleTransmission`, `VehicleInput` and \
                  `VehicleState`; each wheel is a child entity with `VehicleWheel` and \
                  `WheelState`, its `Transform` the wheel's pose. Drive it with \
-                 physics.vehicle.drive; read it with physics.vehicle.get. Wheels find the ground \
+                 physics.vehicle_input.set; read it with physics.vehicle.get. Wheels find the ground \
                  in the moving layer's collision set.",
                 &["vehicle", "car", "drive", "wheels", "tank", "motorcycle", "bike"],
             )
@@ -85,7 +85,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             }),
             examples: vec![Example::new(json!({"entity": FIXTURE_VEHICLE, "forward": 1.0, "right": 0.3}), "drive vehicle 4 forward, turning right")],
             ..desc(
-                "physics.vehicle.drive",
+                "physics.vehicle_input.set",
                 Effects::Mutating,
                 "Drive vehicle",
                 "Set a vehicle's throttle, steering, brake and hand brake.",

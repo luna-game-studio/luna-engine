@@ -1,13 +1,15 @@
 //! Native windows: input records name the OS window they came from, `NativeWindow` entities
 //! become OS window requests, and the platform answers with each open window's `Window`.
 
+use std::sync::Arc;
+
 use luna_app::App;
 use luna_ecs::{Component, Entity};
 use luna_platform::{InputEvent, Instant, MouseButton, Services, Time};
 use luna_platform_module::{
     INPUT_CAUSE_AGENT, INPUT_CLOSE_REQUESTED, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED,
     INPUT_WINDOW, NATIVE_BORDERLESS, NATIVE_POPUP, NativeWindow, NativeWindows, PLATFORM,
-    PlatformFrame, PlatformModule, Window,
+    PlatformFrame, PlatformHost, PlatformModule, ScreenReader, Window,
 };
 use serde_json::json;
 
@@ -20,7 +22,7 @@ fn app() -> App {
 fn frame(app: &mut App, events: Vec<InputEvent>) {
     let mut time = Time::new(Instant::now());
     time.tick(Instant::now());
-    app.world.insert_resource(PlatformFrame { events, time });
+    luna_platform_module::hand(&app.world, PlatformFrame { events, time });
     app.update();
 }
 
@@ -91,22 +93,24 @@ fn simulated_input_starts_in_the_main_window() {
     );
 }
 
-/// An App whose in-memory services open native windows at a scale factor of 2.
-fn with_windows() -> App {
-    let mut app = app();
+/// An App whose in-memory services open native windows at a scale factor of 2, and the host
+/// that holds them (the App sees them while it lives).
+fn with_windows() -> (App, Arc<PlatformHost>) {
+    let app = app();
     let services = Services::default();
     services.emulate_native_windows(2.0);
-    app.world.insert_resource(services);
-    app
+    let host = PlatformHost::new(None, services);
+    luna_platform_module::attach(&app.world, &host);
+    (app, host)
 }
 
 fn services(app: &App) -> Services {
-    app.world.resource::<Services>().unwrap().clone()
+    luna_platform_module::services(&app.world).unwrap()
 }
 
 #[test]
 fn a_native_window_entity_opens_an_os_window_that_answers_with_its_size() {
-    let mut app = with_windows();
+    let (mut app, _host) = with_windows();
     frame(&mut app, vec![]);
     let platform = app.world.find_singleton(PLATFORM).unwrap();
     assert!(app.world.get::<NativeWindows>(platform).is_some());
@@ -138,4 +142,36 @@ fn without_native_windows_the_platform_says_so() {
     frame(&mut app, vec![]);
     let platform = app.world.find_singleton(PLATFORM).unwrap();
     assert!(app.world.get::<NativeWindows>(platform).is_none());
+}
+
+#[test]
+fn a_native_windows_screen_reader_shows_on_its_entity() {
+    let (mut app, _host) = with_windows();
+    let e: Entity = app.world.spawn((NativeWindow {
+        present: None,
+        position: [0.0; 2],
+        size: [100.0, 50.0],
+        flags: 0,
+    },));
+    frame(&mut app, vec![]);
+    assert!(app.world.get::<ScreenReader>(e).is_none(), "no reader yet");
+    services(&app).activate_a11y_in(e.to_bits());
+    frame(&mut app, vec![]);
+    let r = *app.world.get::<ScreenReader>(e).unwrap();
+    assert_eq!((r.active, r.requests), (1, 1));
+    let platform = app.world.find_singleton(PLATFORM).unwrap();
+    let main = *app.world.get::<ScreenReader>(platform).unwrap();
+    assert_eq!(main.active, 0, "the main window's reader is apart");
+
+    services(&app).deactivate_a11y_in(e.to_bits());
+    frame(&mut app, vec![]);
+    assert_eq!(app.world.get::<ScreenReader>(e).unwrap().active, 0);
+    services(&app).activate_a11y_in(e.to_bits());
+    app.world.remove::<NativeWindow>(e);
+    frame(&mut app, vec![]);
+    frame(&mut app, vec![]);
+    assert!(
+        app.world.get::<ScreenReader>(e).is_none(),
+        "a closed window has no reader"
+    );
 }

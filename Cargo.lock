@@ -2256,14 +2256,17 @@ version = "0.1.0"
 dependencies = [
  "luna-agent-link",
  "luna-app",
+ "luna-docs-http",
  "luna-ecs",
  "luna-logic",
+ "luna-physics-module",
  "luna-platform",
  "luna-platform-module",
  "luna-renderer",
  "luna-scene",
  "luna-ui",
  "luna-video",
+ "serde_json",
 ]
 
 [[package]]
@@ -2298,6 +2301,7 @@ dependencies = [
  "libloading 0.9.0",
  "luna-abi",
  "luna-ecs",
+ "parking_lot",
  "rayon",
  "semver",
  "serde",

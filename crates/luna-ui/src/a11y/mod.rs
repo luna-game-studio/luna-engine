@@ -6,6 +6,9 @@
 //!   services, the nodes that changed since the last frame: the whole tree after each of its
 //!   requests, then only nodes whose description differs, found from change logs. A node's id is
 //!   its entity's bits; the window is [`WINDOW_NODE`], announcements are [`ANNOUNCER_NODE`].
+//!   A native window that may take the system focus has a reader of its own (`ScreenReader` on
+//!   its root) and a tree of its own ([`window_tree`]), which the main window's leaves out; one
+//!   that never takes it (a popup) is read in its owner's tree.
 //! - **Descriptions** come from the node's components ([`roles::WIDGETS`]), overridden by
 //!   `UiA11y` (role, live mode) and the `A11Y_*` blobs.
 //! - **Actions** arrive as `InputEvent` records and are routed in `luna.ui.route` (`actions`).
@@ -18,12 +21,12 @@ pub mod roles;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use luna_ecs::{ChangeCursor, Entity, Hierarchy, World};
-use luna_platform::Services;
 pub use luna_platform::accesskit;
 use luna_platform::accesskit::{
     Affine, Live, Node, NodeId, Rect, Role, TreeId, TreeInfo, TreeUpdate,
 };
-use luna_platform_module::{PLATFORM, ScreenReader};
+use luna_platform::{Services, takes_focus};
+use luna_platform_module::{NativeWindow, PLATFORM, ScreenReader};
 
 pub(crate) use actions::route;
 pub use roles::{ROLES, role_name};
@@ -124,7 +127,11 @@ pub(crate) fn describe(world: &World, e: Entity) -> Node {
     let kids = kids.filter(|&c| roles::listed(world, c));
     n.set_children(kids.map(node_id).collect::<Vec<_>>());
     if world.get::<UiRoot>(e).is_some() {
-        let (size, xform) = overlay::root_frame(world, e);
+        let (size, mut xform) = overlay::root_frame(world, e);
+        // Placed in the pixels of the OS window whose tree holds it.
+        let origin = host(world, e).map_or([0.0; 2], |t| overlay::draw_origin(world, t));
+        xform[4] -= origin[0];
+        xform[5] -= origin[1];
         n.set_transform(Affine::new(xform.map(f64::from)));
         n.set_bounds(Rect::new(0.0, 0.0, size[0] as f64, size[1] as f64));
     } else {
@@ -203,21 +210,49 @@ pub(crate) fn describe(world: &World, e: Entity) -> Node {
     n
 }
 
-/// The UI roots a reader sees: screen roots by layer, then shown windows, bottom first.
-fn roots(world: &mut World) -> Vec<Entity> {
+/// The native window whose tree holds root `r`'s nodes; none for the main window's. A native
+/// window that may take the system focus has a tree of its own; one that never does (a popup)
+/// is read in the tree of the window owning it, as an embedded window or the screen is in the
+/// main window's.
+fn host(world: &World, r: Entity) -> Option<Entity> {
+    let mut r = r;
+    loop {
+        if takes_focus(world.get::<NativeWindow>(r)?.flags) {
+            return Some(r);
+        }
+        let owner = world
+            .get::<UiWindow>(r)?
+            .owner
+            .filter(|&o| world.contains(o))?;
+        let next = roles::root_of(world, owner);
+        if next == r {
+            return None;
+        }
+        r = next;
+    }
+}
+
+/// The UI roots in the main window's tree (`native` none: screen roots by layer, then the
+/// shown windows it holds, bottom first) or in native window `native`'s (it and the shown
+/// windows it holds).
+fn roots(world: &mut World, native: Option<Entity>) -> Vec<Entity> {
     let mut screens: Vec<(i32, Entity)> = all::<UiRoot>(world)
         .into_iter()
         .filter(|(e, r)| r.kind == ROOT_SCREEN && tree::parent(world, *e).is_none())
+        .filter(|_| native.is_none())
         .map(|(e, r)| (r.layer, e))
         .collect();
     screens.sort_by_key(|&(layer, e)| (layer, e.to_bits()));
     let mut out: Vec<Entity> = screens.into_iter().map(|s| s.1).collect();
-    out.extend(overlay::stack(world));
+    let windows = overlay::stack(world);
+    out.extend(windows.into_iter().filter(|&w| host(world, w) == native));
     out
 }
 
-fn window_node(world: &mut World) -> Node {
-    let roots = roots(world);
+/// The top node of the main window's tree (`native` none, with the announcer) or of native
+/// window `native`'s.
+fn window_node(world: &mut World, native: Option<Entity>) -> Node {
+    let roots = roots(world, native);
     let scale = roots
         .first()
         .and_then(|&r| world.get::<UiRoot>(r))
@@ -225,7 +260,9 @@ fn window_node(world: &mut World) -> Node {
     let mut n = Node::new(Role::Window);
     n.set_transform(Affine::scale(scale));
     let mut kids: Vec<NodeId> = roots.into_iter().map(node_id).collect();
-    kids.push(ANNOUNCER_NODE);
+    if native.is_none() {
+        kids.push(ANNOUNCER_NODE);
+    }
     n.set_children(kids);
     n
 }
@@ -250,12 +287,15 @@ fn announcer_node(world: &World) -> Node {
     n
 }
 
-/// The node a reader's focus is on: the keyboard focus owner of the focused window (the window
-/// itself without one) or of the screen, or the item it has current.
-fn focus_target(world: &mut World) -> Option<Entity> {
-    let owner = match overlay::focused_window(world) {
+/// The node a reader's focus is on in the main window's tree (`native` none) or native window
+/// `native`'s: the keyboard focus owner of the focused window when that tree holds it (the
+/// window itself without one), else of native window `native` (itself without one) or of the
+/// screen; or the item the owner has current.
+fn focus_target(world: &mut World, native: Option<Entity>) -> Option<Entity> {
+    let focused = overlay::focused_window(world).filter(|&w| host(world, w) == native);
+    let owner = match focused.or(native) {
         Some(w) => Some(focus_owner(world, w).unwrap_or(w)),
-        None => roots(world)
+        None => roots(world, None)
             .into_iter()
             .filter(|&r| {
                 world
@@ -341,14 +381,27 @@ fn add_subtree(
     }
 }
 
-/// The whole tree as a reader would get it now.
+/// The main window's whole tree as a reader would get it now.
 pub fn tree(world: &mut World) -> A11yTree {
-    let window = window_node(world);
-    let focus = focus_target(world);
+    build(world, None)
+}
+
+/// Native window `w`'s whole tree as its reader would get it now (`w` one that may take the
+/// system focus): a window node in its pixels holding its root and the shown windows read in
+/// it.
+pub fn window_tree(world: &mut World, w: Entity) -> A11yTree {
+    build(world, Some(w))
+}
+
+fn build(world: &mut World, native: Option<Entity>) -> A11yTree {
+    let window = window_node(world, native);
+    let focus = focus_target(world, native);
     let mut known = HashMap::new();
     let mut out = Vec::new();
-    known.insert(ANNOUNCER_NODE, announcer_node(world));
-    out.push((ANNOUNCER_NODE, announcer_node(world)));
+    if native.is_none() {
+        known.insert(ANNOUNCER_NODE, announcer_node(world));
+        out.push((ANNOUNCER_NODE, announcer_node(world)));
+    }
     add_subtree(world, WINDOW_NODE, window, &mut known, &mut out);
     let focus = focus.map(node_id).filter(|f| known.contains_key(f));
     A11yTree {
@@ -358,9 +411,20 @@ pub fn tree(world: &mut World) -> A11yTree {
     }
 }
 
-/// `luna.ui.a11y`'s state (part of the module cache): the reader's copy of the tree and where
-/// it stopped in the change logs.
+/// `luna.ui.a11y`'s state (part of the module cache): the main window's reader, each native
+/// window's, and the live region's.
 pub(crate) struct A11y {
+    main: Reader,
+    windows: HashMap<Entity, Reader>,
+    announcement: ChangeCursor,
+    /// The focus last announced through the live region (outer none: nothing yet).
+    spoken: Option<Option<Entity>>,
+}
+
+/// One reader's copy of its window's tree and where it stopped in the change logs.
+struct Reader {
+    /// The native window it reads; none for the main window.
+    native: Option<Entity>,
     /// The nodes the reader holds, as last sent.
     sent: HashMap<NodeId, Node>,
     /// The request the reader's copy answers; none while it holds no tree.
@@ -368,19 +432,14 @@ pub(crate) struct A11y {
     focus: NodeId,
     /// Change logs of what descriptions read, from the reader's last whole tree on.
     watch: Vec<ChangeCursor>,
-    announcement: ChangeCursor,
-    /// The focus last announced through the live region (outer none: nothing yet).
-    spoken: Option<Option<Entity>>,
 }
 
 impl A11y {
     pub(crate) fn new(world: &mut World) -> Self {
         let blob = world.register_blob(ANNOUNCEMENT);
         A11y {
-            sent: HashMap::new(),
-            request: None,
-            focus: WINDOW_NODE,
-            watch: Vec::new(),
+            main: Reader::new(None),
+            windows: HashMap::new(),
             announcement: world.track_blob_changes(blob),
             spoken: None,
         }
@@ -391,34 +450,99 @@ impl A11y {
             .find_singleton(PLATFORM)
             .and_then(|p| world.get::<ScreenReader>(p))
             .copied();
-        let services = world.resource::<Services>().cloned();
+        let services = luna_platform_module::services(world);
         let announced = world
             .read_changes(&mut self.announcement)
             .is_none_or(|c| !c.is_empty());
+        self.run_windows(world, services.as_ref());
         let (Some(reader), Some(services)) = (reader.filter(|r| r.active != 0), services) else {
-            self.sent.clear();
-            self.request = None;
-            if let Some(s) = world.resource::<Services>().cloned() {
+            self.main = Reader::new(None);
+            if let Some(s) = luna_platform_module::services(world) {
                 self.speak(world, &s, announced);
             }
             return;
         };
         self.spoken = None;
-        let update = if self.request != Some(reader.requests) {
-            self.request = Some(reader.requests);
+        if let Some(update) = self.main.step(world, reader.requests, announced) {
+            services.update_a11y(reader.requests, update);
+        }
+    }
+
+    /// Sends each native window's reader its window's changes.
+    fn run_windows(&mut self, world: &mut World, services: Option<&Services>) {
+        let mut read = Vec::new();
+        world
+            .query::<(Entity, &NativeWindow, &ScreenReader)>()
+            .for_each(world, |(e, w, r)| {
+                if r.active != 0 && takes_focus(w.flags) {
+                    read.push((e, r.requests));
+                }
+            });
+        self.windows.retain(|w, _| read.iter().any(|r| r.0 == *w));
+        let Some(services) = services else {
+            return;
+        };
+        for (w, requests) in read {
+            let reader = self
+                .windows
+                .entry(w)
+                .or_insert_with(|| Reader::new(Some(w)));
+            if let Some(update) = reader.step(world, requests, false) {
+                services.update_a11y_in(w.to_bits(), requests, update);
+            }
+        }
+    }
+
+    /// Without a reader: a new announcement, and the role and name of a new focus, go to the
+    /// platform's live region.
+    fn speak(&mut self, world: &mut World, services: &Services, announced: bool) {
+        if announced && let Some((text, live)) = announcement(world).filter(|a| !a.0.is_empty()) {
+            services.announce(&text, live == LIVE_ASSERTIVE);
+        }
+        let focus = focus_target(world, None);
+        if self.spoken.is_some_and(|s| s != focus)
+            && let Some(f) = focus
+        {
+            let n = describe(world, f);
+            let role = role_name(n.role()).replace('_', " ");
+            let name = n.label().or(n.value()).unwrap_or_default();
+            let text = if name.is_empty() {
+                role
+            } else {
+                format!("{name}, {role}")
+            };
+            services.announce(&text, false);
+        }
+        self.spoken = Some(focus);
+    }
+}
+
+impl Reader {
+    fn new(native: Option<Entity>) -> Self {
+        Reader {
+            native,
+            sent: HashMap::new(),
+            request: None,
+            focus: WINDOW_NODE,
+            watch: Vec::new(),
+        }
+    }
+
+    /// The update for a reader at request `requests`: the whole tree after a new request, else
+    /// what changed (`announced`: the announcement may have).
+    fn step(&mut self, world: &mut World, requests: u32, announced: bool) -> Option<TreeUpdate> {
+        if self.request != Some(requests) {
+            self.request = Some(requests);
             self.watch = watch(world);
             self.whole(world)
         } else {
             self.changes(world, announced)
-        };
-        if let Some(update) = update {
-            services.update_a11y(reader.requests, update);
         }
     }
 
     /// The whole tree, from scratch.
     fn whole(&mut self, world: &mut World) -> Option<TreeUpdate> {
-        let t = tree(world);
+        let t = build(world, self.native);
         self.sent = t.nodes.clone().into_iter().collect();
         self.focus = t.focus;
         Some(TreeUpdate {
@@ -457,11 +581,11 @@ impl A11y {
         }
         check.sort_by_key(|e| e.to_bits());
         let mut changed: Vec<(NodeId, Node)> = Vec::new();
-        let window = window_node(world);
+        let window = window_node(world, self.native);
         if self.sent.get(&WINDOW_NODE) != Some(&window) {
             changed.push((WINDOW_NODE, window));
         }
-        if announced {
+        if announced && self.native.is_none() {
             let n = announcer_node(world);
             if self.sent.get(&ANNOUNCER_NODE) != Some(&n) {
                 changed.push((ANNOUNCER_NODE, n));
@@ -487,7 +611,7 @@ impl A11y {
                 add_subtree(world, id, n, &mut self.sent, &mut out);
             }
         }
-        let focus = focus_target(world)
+        let focus = focus_target(world, self.native)
             .map(node_id)
             .filter(|f| self.sent.contains_key(f))
             .unwrap_or(WINDOW_NODE);
@@ -511,29 +635,6 @@ impl A11y {
                 todo.extend(n.children());
             }
         }
-    }
-
-    /// Without a reader: a new announcement, and the role and name of a new focus, go to the
-    /// platform's live region.
-    fn speak(&mut self, world: &mut World, services: &Services, announced: bool) {
-        if announced && let Some((text, live)) = announcement(world).filter(|a| !a.0.is_empty()) {
-            services.announce(&text, live == LIVE_ASSERTIVE);
-        }
-        let focus = focus_target(world);
-        if self.spoken.is_some_and(|s| s != focus)
-            && let Some(f) = focus
-        {
-            let n = describe(world, f);
-            let role = role_name(n.role()).replace('_', " ");
-            let name = n.label().or(n.value()).unwrap_or_default();
-            let text = if name.is_empty() {
-                role
-            } else {
-                format!("{name}, {role}")
-            };
-            services.announce(&text, false);
-        }
-        self.spoken = Some(focus);
     }
 }
 

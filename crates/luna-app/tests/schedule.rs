@@ -2,8 +2,10 @@ use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleSt
 use luna_ecs::{QueryState, Stage, SystemDesc, World, component};
 use serde_json::{Value, json};
 
-#[derive(Default)]
-struct Log(Vec<String>);
+thread_local! {
+    /// Systems that ran in the current frame (each test runs on its own thread).
+    static LOG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// A module whose systems log their names: `systems` are (name, before, labels) in `Update`.
 struct Logger {
@@ -37,10 +39,8 @@ impl Module for Logger {
                 labels: strings(labels),
                 ..SystemDesc::new(name, Stage::Update)
             };
-            ctx.system(desc, move |w, _: &mut QueryState| {
-                if let Some(log) = w.resource_mut::<Log>() {
-                    log.0.push(name.to_string());
-                }
+            ctx.system(desc, move |_, _: &mut QueryState| {
+                LOG.with_borrow_mut(|l| l.push(name.to_string()))
             })?;
         }
         Ok(())
@@ -48,9 +48,9 @@ impl Module for Logger {
 }
 
 fn frame(app: &mut App) -> Vec<String> {
-    app.world.insert_resource(Log::default());
+    LOG.take();
     app.update();
-    app.world.remove_resource::<Log>().unwrap().0
+    LOG.take()
 }
 
 fn two_modules() -> App {
@@ -236,7 +236,7 @@ fn the_fixed_stages_run_once_per_update_in_a_headless_app() {
     app.with_module("game.sim", |ctx| {
         ctx.system(
             SystemDesc::new("game.sim.tick", Stage::Fixed),
-            |w, _: &mut QueryState| w.resource_mut::<Log>().unwrap().0.push("tick".into()),
+            |_, _: &mut QueryState| LOG.with_borrow_mut(|l| l.push("tick".into())),
         )
         .unwrap();
     })

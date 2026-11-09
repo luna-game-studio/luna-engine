@@ -73,7 +73,7 @@ fn command_held(world: &World) -> bool {
 }
 
 fn services(world: &World) -> Option<Services> {
-    world.resource::<Services>().cloned()
+    luna_platform_module::services(world)
 }
 
 fn set_primary(world: &World, text: &str) {

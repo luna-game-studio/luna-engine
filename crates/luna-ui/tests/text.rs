@@ -3,7 +3,6 @@
 
 use luna_ui::testing::UiTestApp;
 use luna_ui::text::*;
-use luna_ui::*;
 
 fn label(ui: &mut UiTestApp, text: &str) -> luna_ecs::Entity {
     let root = ui.root;
@@ -50,9 +49,7 @@ fn a_label_grows_past_its_custom_minimum_only_when_nothing_cuts_or_wraps_its_tex
 }
 
 fn shaped(ui: &UiTestApp) -> u32 {
-    ui.app
-        .world
-        .resource::<UiLayoutStats>()
+    luna_ui::layout_stats(&ui.app.world)
         .unwrap()
         .shaped_paragraphs
 }

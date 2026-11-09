@@ -519,7 +519,7 @@ fn an_unchanged_graph_edit_lays_nothing_out() {
     ui.step();
     ui.step();
     ui.step();
-    let stats = *ui.app.world.resource::<UiLayoutStats>().unwrap();
+    let stats = luna_ui::layout_stats(&ui.app.world).unwrap();
     assert_eq!((stats.measured, stats.arranged), (0, 0));
 }
 

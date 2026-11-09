@@ -11,7 +11,7 @@ kind = "capability"
 summary = "Takes `entity`, with its children, out of its parent."
 
 [[entry]]
-id = "counter.events"
+id = "counter.event.read"
 kind = "capability"
 summary = "Lists the `counter::Stepped` events from sequence number `since` on."
 
@@ -21,7 +21,7 @@ kind = "capability"
 summary = "Sets the `counter::Gain` of the `counter.input` singleton, which the mirror system multiplies by."
 
 [[entry]]
-id = "counter.label"
+id = "counter.label.set"
 kind = "capability"
 summary = "Reads a counter's `counter::label` blob, or sets it when `label` is given."
 
@@ -41,7 +41,7 @@ kind = "capability"
 summary = "Interns `name` as a symbol and returns its id and the name read back by id."
 
 [[entry]]
-id = "counter.total"
+id = "counter.total.get"
 kind = "capability"
 summary = "Returns the sum of all counter values."
 

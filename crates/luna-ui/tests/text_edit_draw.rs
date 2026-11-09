@@ -101,7 +101,7 @@ fn the_selection_and_the_caret_draw_while_focused_and_the_caret_blinks() {
             events: vec![],
             time,
         };
-        app.world.insert_resource(frame);
+        luna_platform_module::hand(&app.world, frame);
         app.update();
     };
     // The clock runs from the platform frames from now on; the caret shows at first.
@@ -211,11 +211,11 @@ fn the_composition_draws_at_the_caret_underlined() {
         text: "xy".into(),
         cursor: Some((2, 2)),
     };
-    app.world
-        .insert_resource(luna_platform_module::PlatformFrame {
-            events: vec![InputEvent::Ime(Ime::Start), InputEvent::Ime(preedit)],
-            time: Time::new(Instant::now()),
-        });
+    let frame = luna_platform_module::PlatformFrame {
+        events: vec![InputEvent::Ime(Ime::Start), InputEvent::Ime(preedit)],
+        time: Time::new(Instant::now()),
+    };
+    luna_platform_module::hand(&app.world, frame);
     app.update();
     app.update();
     let after = glyphs(&mut app);

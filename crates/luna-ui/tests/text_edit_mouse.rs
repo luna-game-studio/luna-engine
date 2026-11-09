@@ -992,11 +992,7 @@ fn the_selection_drags_to_another_text_edit() {
 
 impl Pad {
     fn services(&mut self) -> luna_platform::Services {
-        self.ui
-            .world()
-            .resource::<luna_platform::Services>()
-            .unwrap()
-            .clone()
+        luna_platform_module::services(self.ui.world()).unwrap()
     }
 
     /// The kinds and `i` payloads of this text edit's unread events named in `kinds`.

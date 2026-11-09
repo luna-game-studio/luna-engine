@@ -508,7 +508,7 @@ fn range(world: &World, e: Entity, n: &mut Node) -> bool {
 }
 
 /// The root of `e`'s tree.
-fn root_of(world: &World, e: Entity) -> Entity {
+pub(crate) fn root_of(world: &World, e: Entity) -> Entity {
     std::iter::successors(Some(e), |&x| tree::parent(world, x))
         .last()
         .unwrap_or(e)

@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use luna_ecs::{ChannelDesc, ChannelId, Component, Entity, QueryState, World, component};
-use luna_platform::{ActionState, Actions, Ime, Input, MouseButton, key_name, log};
+use luna_platform::{ActionState, Actions, Ime, Input, MouseButton, Services, key_name, log};
 use serde::Serialize;
 
 use crate::PLATFORM;
@@ -95,7 +95,7 @@ pub const GAMEPADS: usize = 4;
 const CHANNEL_CAPACITY: u32 = 4096;
 /// Payload bytes the `InputEvent` channel keeps.
 const CHANNEL_PAYLOAD: u32 = 1 << 16;
-/// How many input events `platform.input` keeps for agents that poll after the frame passed.
+/// How many input events `platform.input.get` keeps for agents that poll after the frame passed.
 const RECENT_INPUT: usize = 64;
 
 component! {
@@ -165,8 +165,9 @@ component! {
 }
 
 component! {
-    /// The screen reader on the `luna.platform` singleton: `active` 1 while one is attached and
-    /// reads the accessibility tree; `requests` counts its requests for the whole tree.
+    /// The screen reader on the `luna.platform` singleton (the main window's) or on a
+    /// `NativeWindow` entity (that window's, once one asked): `active` 1 while one is attached and
+    /// reads the window's accessibility tree; `requests` counts its requests for the whole tree.
     pub struct ScreenReader {
         pub active: u32,
         pub requests: u32,
@@ -453,15 +454,13 @@ impl Cache {
     }
 
     /// Replays the frame's events, applies queued and simulated ones and publishes the result.
-    pub fn ingest(&mut self, world: &mut World, events: Vec<PlatformEvent>) {
+    pub fn ingest(&mut self, world: &mut World, events: Vec<PlatformEvent>, services: &Services) {
         self.input.end_frame();
         for e in events {
             self.input.record(e);
         }
-        if let Some(services) = world.resource::<luna_platform::Services>() {
-            for e in services.take_input() {
-                self.input.apply(e);
-            }
+        for e in services.take_input() {
+            self.input.apply(e);
         }
         let agent = self.input.events.len();
         for e in std::mem::take(&mut self.agent) {
@@ -470,28 +469,26 @@ impl Cache {
         self.recent.extend(self.input.events.iter().cloned());
         let excess = self.recent.len().saturating_sub(RECENT_INPUT);
         self.recent.drain(..excess);
-        self.publish_devices(world);
+        self.publish_devices(world, services);
         self.send_events(world, agent);
         self.update_actions(world);
-        self.show_cursor(world);
+        self.show_cursor(world, services);
     }
 
-    fn show_cursor(&mut self, world: &mut World) {
+    fn show_cursor(&mut self, world: &mut World, services: &Services) {
         let platform = world.singleton(PLATFORM);
         let shape = world.get::<PointerCursor>(platform).map_or(0, |c| c.shape);
         let Some(&s) = luna_platform::CursorShape::ALL.get(shape as usize) else {
             return;
         };
-        if shape != self.cursor
-            && let Some(services) = world.resource::<luna_platform::Services>()
-        {
+        if shape != self.cursor {
             self.cursor = shape;
             let shown = services.set_cursor(luna_platform::Cursor::Shape(s));
             shown.expect("a cursor shape is always valid");
         }
     }
 
-    fn publish_devices(&mut self, world: &mut World) {
+    fn publish_devices(&mut self, world: &mut World, services: &Services) {
         let input = &self.input;
         let mut keys: Vec<u32> = input
             .keys
@@ -542,16 +539,10 @@ impl Cache {
             pads.axes[i * 6..i * 6 + 6].copy_from_slice(&pad.axes);
         }
 
-        let reader = world.resource::<luna_platform::Services>().map_or(
-            ScreenReader {
-                active: 0,
-                requests: 0,
-            },
-            |s| ScreenReader {
-                active: s.a11y_active() as u32,
-                requests: s.a11y_requests(),
-            },
-        );
+        let reader = ScreenReader {
+            active: services.a11y_active() as u32,
+            requests: services.a11y_requests(),
+        };
         let platform = world.singleton(PLATFORM);
         set_if_changed(world, platform, reader);
         set_if_changed(world, platform, keyboard);

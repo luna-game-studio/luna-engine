@@ -68,7 +68,7 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     assert_eq!(health(&untagged), 100.0);
     assert_eq!(health(&outside), 100.0);
 
-    let events = invoke("ecs.events", json!({ "channel": HITS }));
+    let events = invoke("ecs.event.read", json!({ "channel": HITS }));
     let hits: Vec<&Value> = events["events"]
         .as_array()
         .unwrap()
@@ -89,7 +89,8 @@ fn engine() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_logic::LogicModule).unwrap();
-    app.add_module(luna_physics_module::PhysicsModule).unwrap();
+    app.add_module(luna_physics_module::PhysicsModule::default())
+        .unwrap();
     app
 }
 
@@ -205,6 +206,7 @@ impl Agent {
         self.bridge.link().local_addr().port()
     }
 
+    #[allow(clippy::disallowed_methods, reason = "a timeout on a socket wait")]
     fn wait_for_engine(&self, pump: &mut dyn FnMut()) {
         let start = Instant::now();
         while self.bridge.link().catalog().is_none() {
@@ -214,6 +216,7 @@ impl Agent {
     }
 
     /// Calls MCP tool `luna_invoke` and returns the capability's result.
+    #[allow(clippy::disallowed_methods, reason = "a timeout on a socket wait")]
     fn invoke(&self, id: &str, args: Value, pump: &mut dyn FnMut()) -> Value {
         let bridge = self.bridge.clone();
         let call = json!({ "id": id, "args": args });
@@ -305,7 +308,7 @@ fn an_agent_with_the_hot_module_passes_the_damage_zone_behaviour() {
     agent.wait_for_engine(&mut pump);
     let module = install_hot(Target::Wasm, "agent");
     let path = module.to_str().unwrap();
-    let loaded = agent.invoke("module.load_hot", json!({ "path": path }), &mut pump);
+    let loaded = agent.invoke("module.load", json!({ "path": path }), &mut pump);
     assert_eq!(loaded["state"], "enabled", "{loaded}");
     damage_zone_behaviour(&mut |id, args| agent.invoke(id, args, &mut pump));
 }

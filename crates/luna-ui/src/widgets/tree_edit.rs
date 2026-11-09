@@ -365,17 +365,20 @@ pub(crate) fn key(
     false
 }
 
+/// The events cursor of tree editors, while `luna.ui` runs.
+pub(crate) static TREE_EDIT_EVENTS: luna_app::Slot<TreeEditEvents> = luna_app::Slot::new();
+
 /// The events cursor of tree editors.
-struct TreeEditEvents(EventCursor);
+pub(crate) struct TreeEditEvents(EventCursor);
 
 /// Applies what the editors' parts reported since the last call.
 pub(crate) fn react(world: &mut World) {
-    let mut cursor = match world.remove_resource::<TreeEditEvents>() {
+    let mut cursor = match TREE_EDIT_EVENTS.take(world) {
         Some(TreeEditEvents(c)) => c,
         None => events::cursor(world),
     };
     let read = events::read(world, &mut cursor).unwrap_or_default();
-    world.insert_resource(TreeEditEvents(cursor));
+    TREE_EDIT_EVENTS.put(world, TreeEditEvents(cursor));
     let mut eds = all::<UiTreeEditor>(world);
     eds.retain(|&(w, ed)| {
         let live = ed.tree.is_some_and(|t| world.contains(t));

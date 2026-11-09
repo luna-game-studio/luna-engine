@@ -1283,12 +1283,14 @@ fn nodes<T: luna_ecs::Component>(world: &mut World) -> Vec<(Entity, T)> {
 }
 
 /// The events cursor of the colour widgets: events from their parts since the last step.
-struct ColorEvents(EventCursor);
+pub(crate) struct ColorEvents(EventCursor);
+
+pub(crate) static COLOR_EVENTS: luna_app::Slot<ColorEvents> = luna_app::Slot::new();
 
 /// After routing and before each layout: handles the events the pickers' parts and the colour
 /// picker buttons emitted, then keeps every picker's parts in step.
 pub(crate) fn step(world: &mut World) {
-    let mut cursor = match world.remove_resource::<ColorEvents>() {
+    let mut cursor = match COLOR_EVENTS.take(world) {
         Some(ColorEvents(c)) => c,
         None => events::cursor(world),
     };
@@ -1313,7 +1315,7 @@ pub(crate) fn step(world: &mut World) {
     }
     // What the pickers emitted while handling is theirs: skip it.
     let end = events::cursor(world);
-    world.insert_resource(ColorEvents(end));
+    COLOR_EVENTS.put(world, ColorEvents(end));
 }
 
 /// The picker holding control `e` (its nearest picker ancestor), and the control: a menu
@@ -1411,7 +1413,7 @@ fn handle(world: &mut World, (ev, payload): Received) {
         "pressed" if is(x.pick) => start_eyedropper(world, p),
         "pressed" if is(x.hex_copy) => {
             let t = text::text(world, x.hex.unwrap());
-            if let Some(svc) = world.resource::<luna_platform::Services>().cloned() {
+            if let Some(svc) = luna_platform_module::services(world) {
                 svc.set_clipboard(&t);
             }
         }
@@ -1917,8 +1919,7 @@ pub fn start_eyedropper(world: &mut World, p: Entity) {
     let e = spawn(world, "control", Some(w)).expect("a popup is a node");
     world.get_mut::<UiPlace>(e).unwrap().anchors = [0.0, 0.0, 1.0, 1.0];
     world.get_mut::<UiMouse>(e).unwrap().cursor = CURSOR_CROSS;
-    let frame = world
-        .resource::<luna_renderer::RendererHandle>()
+    let frame = luna_renderer::renderer_handle(world)
         .and_then(|h| h.with(|r| r.read_frame()))
         .and_then(Result::ok);
     let (size, pixels) = frame.map_or(([0, 0], vec![]), |f| ([f.width, f.height], f.rgba));

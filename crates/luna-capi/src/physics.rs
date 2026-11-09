@@ -8,8 +8,8 @@ use luna_physics_module::hair::{restore_hair_bytes, save_hair_bytes};
 use luna_physics_module::luna_physics::math::Quat;
 use luna_physics_module::query::{BodyPush, BodyRef, QUERY, RayQuery, ShapeQuery, query_api};
 use luna_physics_module::{
-    MotionType, Physics, PhysicsDebugDraw, PhysicsModule, RigidBody, ShapeDesc, Velocity,
-    remove_body, restore_state, save_state, spawn_body, sync_in,
+    MotionType, Physics, PhysicsModule, RigidBody, ShapeDesc, Velocity, remove_body, restore_state,
+    save_state, spawn_body, sync_in,
 };
 use luna_scene::Transform;
 
@@ -94,7 +94,7 @@ pub struct LunaPhysicsShapeCastHit {
     pub penetration_depth: f32,
 }
 
-/// The live state of a body, as the `physics.get_body` capability reports it. Flags are 0 or 1;
+/// The live state of a body, as the `physics.body.get` capability reports it. Flags are 0 or 1;
 /// `mass` is 0 for static and kinematic bodies.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -139,8 +139,8 @@ pub struct LunaPhysicsStats {
     pub steps: u64,
 }
 
-fn physics(world: &mut World) -> Res<&mut Physics> {
-    world.resource_mut::<Physics>().map_or_else(
+fn physics(world: &mut World) -> Res<luna_app::SlotMut<Physics>> {
+    luna_physics_module::physics_of_mut(world).map_or_else(
         || {
             err(
                 LUNA_ERR_FAILED,
@@ -218,7 +218,7 @@ pub unsafe extern "C" fn luna_physics_add_module(app: *mut LunaApp) -> LunaStatu
         if app.module(luna_scene::SCENE).is_none() {
             app.add_module(luna_scene::SceneModule)?;
         }
-        Ok(app.add_module(PhysicsModule)?)
+        Ok(app.add_module(PhysicsModule::default())?)
     })
 }
 
@@ -440,7 +440,7 @@ pub unsafe extern "C" fn luna_physics_set_gravity(
     })
 }
 
-/// Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw`
+/// Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw.set`
 /// settings (`{"enabled": true, "contacts": true}`; fields left out keep their value). It draws
 /// into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values,
 /// which change nothing.
@@ -456,7 +456,7 @@ pub unsafe extern "C" fn luna_physics_set_debug_draw(
     guard(|| {
         let app = self::app(app)?;
         let args = json_arg(json, len, "json")?;
-        let Some(state) = app.world.resource_mut::<PhysicsDebugDraw>() else {
+        let Some(mut state) = luna_physics_module::debug_draw_of_mut(&app.world) else {
             return err(
                 LUNA_ERR_FAILED,
                 "luna.physics is not running; call luna_physics_add_module first",

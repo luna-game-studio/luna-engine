@@ -4,7 +4,7 @@
 //! entities, each update's uploads their data blobs and its dispatches `simulate` render passes
 //! of the hair kernels, which the renderer runs before it draws the frame. The renderer draws
 //! the strands from the render positions buffer through a `StrandSet` entity. Nothing comes
-//! back from the GPU unless debug drawing (the whole state) or `physics.hair.get` (the render
+//! back from the GPU unless debug drawing (the whole state) or `physics_hair.get` (the render
 //! positions, for a while) asks for it, through `GpuReadback` entities, frames later. Saving
 //! the running state reads the buffers back and waits (native only); disabling the module keeps
 //! the buffers, so enabling it continues.
@@ -32,7 +32,7 @@ use luna_scene::Transform;
 use serde_json::{Value, json};
 
 use crate::args::Fields;
-use crate::{LAYER_MOVING, MotionType, PHYSICS, Physics, PhysicsDebugDraw, RigidBody};
+use crate::{LAYER_MOVING, MotionType, PHYSICS, RigidBody};
 
 /// Linear color and width (meters) the renderer draws strands with.
 const HAIR_COLOR: [f32; 3] = [0.16, 0.08, 0.035];
@@ -57,7 +57,7 @@ component! {
     }
 }
 
-/// How many frames a groom's render positions keep coming back after `physics.hair.get`.
+/// How many frames a groom's render positions keep coming back after `physics_hair.get`.
 const READ_FOR: u64 = 120;
 
 /// Fixed steps that wait for the next frame's passes at most; a groom skips steps beyond them.
@@ -82,7 +82,7 @@ pub(crate) struct Groom {
     segments: Entity,
     /// `GpuReadback` entities by buffer.
     readbacks: BTreeMap<HairBuffer, Entity>,
-    /// The frame `physics.hair.get` last asked for positions.
+    /// The frame `physics_hair.get` last asked for positions.
     asked: Option<u64>,
     /// The hair's whole state came back for debug drawing.
     drawable: bool,
@@ -152,7 +152,7 @@ pub struct PhysicsHairSnapshot {
 /// saved with it, as [`save_hair_bytes`] gives them.
 pub const HAIR_STATE_BLOB: &str = "luna-physics-module::hair_state";
 
-/// The hair module's state, a World resource while `luna.physics_hair` is enabled.
+/// The hair module's cache while `luna.physics_hair` is enabled ([`hairs_of`]).
 #[derive(Default)]
 pub struct PhysicsHairs {
     /// The shader entity of each kernel.
@@ -230,7 +230,7 @@ pub fn spawn_head(
         ConvexHullShapeSettings::new(unit_sphere().iter().map(|&v| v * spec.radius).collect())
             .create()
             .map_err(|e| e.0)?;
-    if world.resource::<Physics>().is_none() {
+    if crate::physics_of(world).is_none() {
         return Err("luna.physics is not running".into());
     }
     let head = world.spawn((Transform::from_translation(position), spec));
@@ -257,7 +257,7 @@ fn spec_from(args: &Value) -> Result<PhysicsHair, String> {
     Ok(spec)
 }
 
-/// `physics.hair.create`: a groom on `entity`, or on a new sphere head at `position`.
+/// `physics_hair.create`: a groom on `entity`, or on a new sphere head at `position`.
 pub fn create_hair(world: &mut World, args: &Value) -> Result<Entity, String> {
     let mut rest = args.clone();
     let obj = rest.as_object_mut().ok_or("arguments must be an object")?;
@@ -295,7 +295,7 @@ fn transform_of(world: &World, e: Entity) -> (Vec3, Quat) {
     )
 }
 
-/// `physics.hair.get`: counts, whether it runs, and where its strands are. Asks for the
+/// `physics_hair.get`: counts, whether it runs, and where its strands are. Asks for the
 /// groom's render positions, which come back from the GPU frames later; until then and while
 /// they keep coming, it reports the latest that arrived.
 pub fn hair_info(world: &mut World, e: Entity, positions: bool) -> Result<Value, String> {
@@ -304,9 +304,7 @@ pub fn hair_info(world: &mut World, e: Entity, positions: bool) -> Result<Value,
         .copied()
         .ok_or_else(|| format!("entity {} has no hair", e.to_bits()))?;
     let readback = world.register_blob(READBACK_BLOB);
-    let hairs = world
-        .resource_mut::<PhysicsHairs>()
-        .ok_or("luna.physics_hair is not running")?;
+    let mut hairs = hairs_of_mut(world).ok_or("luna.physics_hair is not running")?;
     let mut out = json!({
         "entity": e.to_bits(),
         "strands": spec.strands,
@@ -423,9 +421,7 @@ fn groom_state(world: &World, g: &Groom) -> Result<Vec<u8>, String> {
 /// The running simulation state of `entity`'s groom as bytes (what saving it stores), read back
 /// from the GPU and waited for; native only.
 pub fn hair_state(world: &mut World, entity: Entity) -> Result<Vec<u8>, String> {
-    let hairs = world
-        .resource::<PhysicsHairs>()
-        .ok_or("luna.physics_hair is not running")?;
+    let hairs = hairs_of(world).ok_or("luna.physics_hair is not running")?;
     let g = hairs
         .grooms
         .get(&entity)
@@ -435,7 +431,7 @@ pub fn hair_state(world: &mut World, entity: Entity) -> Result<Vec<u8>, String> 
 
 /// Every groom's saved state: its running state, or the state it waits to continue from.
 fn save_all(world: &World) -> Result<Vec<(Entity, Arc<SavedGroom>)>, String> {
-    let Some(hairs) = world.resource::<PhysicsHairs>() else {
+    let Some(hairs) = hairs_of(world) else {
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
@@ -453,7 +449,7 @@ fn save_all(world: &World) -> Result<Vec<(Entity, Arc<SavedGroom>)>, String> {
     Ok(out)
 }
 
-/// `physics.save_state`: saves every groom's state into the named state `slot` (states saved
+/// `physics.state.save`: saves every groom's state into the named state `slot` (states saved
 /// without the module running hold no hair). Native only: elsewhere the state holds no hair.
 pub(crate) fn save_states(world: &mut World, slot: Entity) {
     let blob = world.register_blob(HAIR_STATE_BLOB);
@@ -468,7 +464,7 @@ pub(crate) fn save_states(world: &mut World, slot: Entity) {
     }
 }
 
-/// `physics.restore_state`: grooms saved in the named state `slot` continue from their saved
+/// `physics.state.restore`: grooms saved in the named state `slot` continue from their saved
 /// state at their next step; others keep running.
 pub(crate) fn restore_states(world: &mut World, slot: Entity) {
     let Some(bytes) = world
@@ -483,7 +479,7 @@ pub(crate) fn restore_states(world: &mut World, slot: Entity) {
     }
 }
 
-/// Every groom's running state as bytes for [`restore_hair_bytes`]: what `physics.save_state`
+/// Every groom's running state as bytes for [`restore_hair_bytes`]: what `physics.state.save`
 /// keeps under a name, read back from the GPU and waited for (native only). Empty of grooms
 /// while `luna.physics_hair` is not running.
 pub fn save_hair_bytes(world: &mut World) -> Result<Vec<u8>, String> {
@@ -508,7 +504,7 @@ pub fn save_hair_bytes(world: &mut World) -> Result<Vec<u8>, String> {
 }
 
 /// Hands each groom in `bytes` (from [`save_hair_bytes`]) its saved state, like
-/// `physics.restore_state`: the groom of the same entity and `PhysicsHair` continues from it,
+/// `physics.state.restore`: the groom of the same entity and `PhysicsHair` continues from it,
 /// a groom that no longer exists does once its entity has the same hair again, others keep
 /// running. Fails, changing nothing, on cut off or trailing bytes.
 pub fn restore_hair_bytes(world: &mut World, bytes: &[u8]) -> Result<(), String> {
@@ -554,7 +550,7 @@ pub fn restore_hair_bytes(world: &mut World, bytes: &[u8]) -> Result<(), String>
 }
 
 fn restore_saved(world: &mut World, saved: BTreeMap<Entity, Arc<SavedGroom>>) {
-    let Some(hairs) = world.resource_mut::<PhysicsHairs>() else {
+    let Some(mut hairs) = hairs_of_mut(world) else {
         return;
     };
     for (e, s) in saved {
@@ -570,11 +566,11 @@ fn restore_saved(world: &mut World, saved: BTreeMap<Entity, Arc<SavedGroom>>) {
 /// Steps every groom once per fixed step after physics' sync-out: its next update as buffer
 /// data and dispatches, turned into render passes by [`passes`] before the frame renders.
 fn update(world: &mut World, hair_entities: &mut QueryState<(Entity, &PhysicsHair)>) {
-    let Some(mut hairs) = world.remove_resource::<PhysicsHairs>() else {
+    let Some(mut hairs) = take_hairs(world) else {
         return;
     };
     step(world, hair_entities, &mut hairs);
-    world.insert_resource(hairs);
+    put_hairs(world, hairs);
 }
 
 fn step(
@@ -593,7 +589,7 @@ fn step(
         }
         Some(_) => {}
     }
-    if world.resource::<Physics>().is_none() {
+    if crate::physics_of(world).is_none() {
         hairs.error = Some("luna.physics is not running".into());
         return;
     }
@@ -621,7 +617,7 @@ fn step(
         .find_singleton(CORE)
         .and_then(|c| world.get::<FixedTime>(c))
         .map_or(FixedTime::default().dt, |f| f.dt) as f32;
-    let physics = world.remove_resource::<Physics>().unwrap();
+    let physics = crate::take_physics(world).unwrap();
     hairs.error = None;
     for (&e, g) in &mut hairs.grooms {
         if let Some(saved) = g.restore.take() {
@@ -663,14 +659,14 @@ fn step(
             },),
         );
     }
-    world.insert_resource(physics);
+    crate::put_physics(world, physics);
 }
 
 /// Once per frame before it renders: turns the steps of every groom into `simulate` passes
-/// (one per dispatch, in order) and keeps the read backs debug drawing and `physics.hair.get`
+/// (one per dispatch, in order) and keeps the read backs debug drawing and `physics_hair.get`
 /// asked for.
 fn passes(world: &mut World) {
-    let Some(mut hairs) = world.remove_resource::<PhysicsHairs>() else {
+    let Some(mut hairs) = take_hairs(world) else {
         return;
     };
     hairs.frame += 1;
@@ -680,8 +676,7 @@ fn passes(world: &mut World) {
             .map(|k| spawn_shader(world, &k.source()))
             .collect();
     }
-    let debug = world
-        .resource::<PhysicsDebugDraw>()
+    let debug = crate::debug_draw_of(world)
         .map(|d| d.settings)
         .filter(|s| s.enabled && s.hair);
     let blobs = [DATA_BLOB, BINDINGS_BLOB, READBACK_BLOB].map(|b| world.register_blob(b));
@@ -774,7 +769,7 @@ fn passes(world: &mut World) {
             g.drawable = g.hair.set_read_back(&state).is_ok();
         }
     }
-    world.insert_resource(hairs);
+    put_hairs(world, hairs);
 }
 
 /// Writes `pass` on `e` unless it holds that already.
@@ -798,8 +793,16 @@ fn vec3s(b: &[u8]) -> Vec<Vec3> {
 
 /// The `luna.physics_hair` static module. Needs `luna.physics` and `luna.renderer`; without a
 /// GPU device (the null backend) grooms exist but are not simulated.
-pub struct PhysicsHairModule;
+#[derive(Default)]
+pub struct PhysicsHairModule {
+    hairs: luna_app::SlotOwner<PhysicsHairs>,
+    /// The grooms kept while the module is disabled.
+    snapshot: Option<PhysicsHairSnapshot>,
+}
 
+crate::slot!(HAIRS: PhysicsHairs, pub hairs_of, hairs_of_mut, take_hairs, put_hairs);
+
+#[cfg(feature = "module")]
 impl Module for PhysicsHairModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(PHYSICS_HAIR, env!("CARGO_PKG_VERSION"))
@@ -819,14 +822,18 @@ impl Module for PhysicsHairModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let world = ctx.world();
         world.register::<PhysicsHair>();
-        let snapshot = world.remove_resource::<PhysicsHairSnapshot>();
+        let snapshot = self.snapshot.take();
+        HAIRS.set(world, &self.hairs);
         let (grooms, restoring) =
             snapshot.map_or_else(Default::default, |s| (s.grooms, s.restoring));
-        world.insert_resource(PhysicsHairs {
-            grooms,
-            restoring,
-            ..PhysicsHairs::default()
-        });
+        put_hairs(
+            world,
+            PhysicsHairs {
+                grooms,
+                restoring,
+                ..PhysicsHairs::default()
+            },
+        );
         let desc = SystemDesc {
             exclusive: true,
             labels: vec![STEP.into()],
@@ -840,7 +847,7 @@ impl Module for PhysicsHairModule {
 
     /// Keeps every groom's GPU data for the next enable; its passes, read backs and strands go.
     fn unload(&mut self, world: &mut World) {
-        let Some(hairs) = world.remove_resource::<PhysicsHairs>() else {
+        let Some(hairs) = take_hairs(world) else {
             return;
         };
         let mut grooms = hairs.grooms;
@@ -857,7 +864,7 @@ impl Module for PhysicsHairModule {
         for e in hairs.shaders {
             world.despawn(e);
         }
-        world.insert_resource(PhysicsHairSnapshot {
+        self.snapshot = Some(PhysicsHairSnapshot {
             grooms,
             restoring: hairs.restoring,
         });

@@ -200,6 +200,10 @@ pub const VERBS: &[&str] = &[
     "simulate",
     "screenshot",
     "search",
+    // Handing a link to the system's handler is neither a set nor a send.
+    "open",
+    // Stopping the whole program is not a pause or a disable: nothing resumes it.
+    "exit",
     "stats",
 ];
 
@@ -213,50 +217,10 @@ const AREA_OWNERS: &[(&str, &str)] = &[
     ("asset", "luna.assets"),
 ];
 
-/// Ids registered before the verb rule. They are renamed, keeping the old id as an alias, by
-/// the tickets that rework their modules; the list only shrinks.
-pub const LEGACY_IDS: &[&str] = &[
-    "agent_link.status",
-    "counter.events",
-    "counter.label",
-    "counter.total",
-    "ecs.components",
-    "ecs.events",
-    "module.load_hot",
-    "physics.constraint.set_enabled",
-    "physics.constraint.set_motor",
-    "physics.hair.create",
-    "physics.hair.get",
-    "physics.hair.remove",
-    "physics.ragdoll.activate",
-    "physics.ragdoll.set_pose",
-    "physics.soft.pin",
-    "physics.vehicle.drive",
-    "platform.drop_files",
-    "platform.exit",
-    "platform.info",
-    "platform.input",
-    "platform.open_uri",
-    "platform.set_cursor",
-    "platform.set_cursor_image",
-    "platform.set_title",
-    "render.add_checker_texture",
-    "render.add_mesh_sphere",
-    "render.describe_frame",
-    "render.set_backface_culling",
-    "render.set_debug_view",
-    "render.set_lod_threshold",
-    "render.set_material",
-    "render.set_occlusion",
-    "ui.events",
-    "ui.reparent",
-    "ui.tree",
-];
-
 /// Checks that ids `module` registers are `<area>.<verb>` or `<area>.<group>.<verb>` using only
 /// `a-z`, `0-9` and `_`, that the verb is in [`VERBS`], and that the area is the module's: its
 /// short name (`physics` for `luna.physics`) or an area it owns by name (`render` for
-/// `luna.renderer`). Ids in [`LEGACY_IDS`] skip the verb and area rules.
+/// `luna.renderer`).
 ///
 /// Returns one problem per broken rule.
 pub fn check_capability_ids<'a>(
@@ -270,9 +234,6 @@ pub fn check_capability_ids<'a>(
             problems.push(format!(
                 "`{id}`: id must be `<area>.<verb>` or `<area>.<group>.<verb>` using only a-z, 0-9 and _"
             ));
-            continue;
-        }
-        if LEGACY_IDS.contains(&id) {
             continue;
         }
         let (area, verb) = (

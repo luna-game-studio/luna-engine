@@ -10,7 +10,7 @@ use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
 fn services(ui: &mut UiTestApp) -> Services {
-    ui.world().resource::<Services>().unwrap().clone()
+    luna_platform_module::services(ui.world()).unwrap()
 }
 
 /// A node of `kind` placed at (10, 10), 100 × 30, under the screen root, laid out.
@@ -859,24 +859,6 @@ fn a_video_player_tells_whether_it_plays() {
     ui.get_mut::<UiVideo>(p).paused = true;
     ui.step();
     assert_eq!(node(&mut ui, p).value(), Some("paused"));
-}
-
-#[test]
-fn a_native_windows_nodes_are_read_through_the_main_window() {
-    use luna_platform_module::NativeWindow;
-    let mut ui = UiTestApp::new();
-    services(&mut ui).emulate_native_windows(1.0);
-    ui.input(vec![]);
-    let p = luna_ui::spawn(ui.world(), "popup", None).unwrap();
-    ui.get_mut::<UiWindow>(p).force_native = true;
-    let b = ui.spawn("button", p);
-    text::set_text(ui.world(), b, "Inside");
-    popup(ui.world(), p, [100.0, 100.0, 80.0, 60.0]).unwrap();
-    ui.input(vec![]);
-    assert!(ui.world().get::<NativeWindow>(p).is_some(), "an OS window");
-    let tree = ui.a11y_tree();
-    assert!(tree.nodes[&WINDOW_NODE].children().contains(&node_id(p)));
-    assert_eq!(tree.node(b).label(), Some("Inside"));
 }
 
 #[test]

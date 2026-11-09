@@ -232,7 +232,7 @@ typedef struct LunaPhysicsShapeCastHit {
   float penetration_depth;
 } LunaPhysicsShapeCastHit;
 
-// The live state of a body, as the `physics.get_body` capability reports it. Flags are 0 or 1;
+// The live state of a body, as the `physics.body.get` capability reports it. Flags are 0 or 1;
 // `mass` is 0 for static and kinematic bodies.
 typedef struct LunaPhysicsBodyInfo {
   // `LUNA_MOTION_*`
@@ -961,7 +961,7 @@ LunaStatus luna_physics_get_body(struct LunaApp *app,
 // `app` must be a live App.
 LunaStatus luna_physics_set_gravity(struct LunaApp *app, float x, float y, float z);
 
-// Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw`
+// Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw.set`
 // settings (`{"enabled": true, "contacts": true}`; fields left out keep their value). It draws
 // into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values,
 // which change nothing.
@@ -1038,7 +1038,7 @@ LunaStatus luna_physics_constraint_set_enabled(struct LunaApp *app,
                                                uint32_t enabled);
 
 // Sets a constraint's motor state and targets from the JSON object of
-// `physics.constraint.set_motor` (without `entity`).
+// `physics.constraint_motor.set` (without `entity`).
 //
 // # Safety
 // `app` must be a live App; `motor` points to `motor_len` bytes.
@@ -1168,7 +1168,7 @@ LunaStatus luna_physics_ragdoll_create(struct LunaApp *app,
                                        size_t settings_len,
                                        uint64_t *out_entity);
 
-// Poses a ragdoll or drives it to a pose: the JSON of `physics.ragdoll.set_pose` without
+// Poses a ragdoll or drives it to a pose: the JSON of `physics.ragdoll_pose.set` without
 // `entity` (`mode` teleport, kinematic, motors or off; `turns`).
 //
 // # Safety
@@ -1225,7 +1225,7 @@ LunaStatus luna_physics_add_group_filter(struct LunaApp *app,
 // `app` must be a live App.
 LunaStatus luna_physics_hair_add_module(struct LunaApp *app);
 
-// Grows hair with the settings of `physics.hair.create` (JSON: `entity` to grow on, or
+// Grows hair with the settings of `physics_hair.create` (JSON: `entity` to grow on, or
 // `position` of a new head; `strands`, `segments`, `length`, `radius`) and writes the entity.
 //
 // # Safety

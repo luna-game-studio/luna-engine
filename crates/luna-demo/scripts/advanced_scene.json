@@ -18,8 +18,8 @@
   {"call": "physics.soft.create", "as": "balloon", "args": {"preset": "sphere", "position": [0.4, 1.0, 10.0], "radius": 0.35}},
   {"call": "physics.soft.create", "as": "jelly", "args": {"preset": "cube", "position": [-1.6, 1.0, 10.0], "grid": 5, "spacing": 0.1}},
   {"call": "physics.vehicle.create", "as": "car", "args": {"kind": "car", "position": [3.5, 1.0, 10.0]}},
-  {"call": "physics.vehicle.drive", "args": {"entity": "$car", "forward": 0.3, "right": 1.0}},
+  {"call": "physics.vehicle_input.set", "args": {"entity": "$car", "forward": 0.3, "right": 1.0}},
   {"call": "physics.ragdoll.create", "as": "ragdoll", "args": {"position": [6.5, 0.0, 8.0], "rotation": [0.149438, 0.0, 0.0, 0.988771]}},
-  {"call": "physics.hair.create", "as": "head", "args": {"position": [1.5, 1.6, 10.5], "strands": 128, "length": 0.25}}
+  {"call": "physics_hair.create", "as": "head", "args": {"position": [1.5, 1.6, 10.5], "strands": 128, "length": 0.25}}
  ]
 }
