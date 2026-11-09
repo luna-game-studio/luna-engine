@@ -14,13 +14,14 @@ members = [
     "rt/boa",
     "rt/v8",
     "rt/rhai",
+    "rt/rhai-grain",
     "rt/rune",
     "rt/koto",
     "rt/wasmtime",
     "rt/wasmer",
     "rt/wasmi",
     "guest",
-    # "web",
+    "web",
 ]
 
 [workspace.package]

@@ -1,0 +1,26 @@
+[package]
+name = "bench-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# Each embedded runtime is a feature, so its share of the module's size can be measured alone.
+[features]
+default = ["wasmi", "quickjs", "rhai", "boa"]
+wasmi = ["dep:rt-wasmi"]
+quickjs = ["dep:rt-quickjs"]
+rhai = ["dep:rt-rhai"]
+boa = ["dep:rt-boa"]
+
+[dependencies]
+bench-core = { workspace = true, features = ["web-clock"] }
+rt-wasmi = { path = "../rt/wasmi", optional = true }
+rt-rhai = { path = "../rt/rhai", features = ["web"], optional = true }
+rt-boa = { path = "../rt/boa", features = ["web"], optional = true }
+rt-quickjs = { path = "../rt/quickjs", optional = true }
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3.107"

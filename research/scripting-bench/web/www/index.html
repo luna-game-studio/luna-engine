@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>running</title>
+  <!-- QuickJS compiled into the engine imports its clock from the module `env`. -->
+  <script type="importmap">{ "imports": { "env": "./env.js" } }</script>
+  <!-- The JS path's script: its functions become globals the harness hands to the engine. -->
+  <script src="bench.js"></script>
+</head>
+<body>
+  <pre id="log"></pre>
+  <script type="module" src="harness.js"></script>
+</body>
+</html>

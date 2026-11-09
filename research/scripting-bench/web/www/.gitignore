@@ -1,0 +1,8 @@
+# Built or copied by scripts/build_web.sh; vendor/ holds the downloaded Luau.Web.js (0.746).
+/pkg/
+/pkg-tc/
+/vendor/
+/guest.wasm
+/bench.js
+/bench.luau
+/web_driver.luau

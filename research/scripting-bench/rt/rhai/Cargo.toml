@@ -8,6 +8,8 @@ publish.workspace = true
 [features]
 # Rhai's random hashing on wasm32 needs getrandom's JS backend.
 web = ["rhai/wasm-bindgen"]
+# Rhai Grain, the bytecode compiler and VM.
+grain = ["rhai/grain"]
 
 [dependencies]
 bench-core.workspace = true

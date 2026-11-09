@@ -36,7 +36,7 @@ fn mandel(w, h, maxit) {
 
 fn host_loop(n) {
     let s = 0;
-    for _ in 0..n {
+    for i in 0..n {
         s = host_add(s, 1);
     }
     s

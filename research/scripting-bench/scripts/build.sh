@@ -9,7 +9,7 @@ mode=build
 if [ "${1:-}" = check ]; then mode=check; shift; fi
 pkgs=("$@")
 if [ ${#pkgs[@]} = 0 ]; then
-  pkgs=(rt-native rt-lua54 rt-lua55 rt-luajit rt-luau rt-quickjs rt-boa rt-v8 rt-rhai rt-rune rt-koto rt-wasmtime rt-wasmer rt-wasmi)
+  pkgs=(rt-native rt-lua54 rt-lua55 rt-luajit rt-luau rt-quickjs rt-boa rt-v8 rt-rhai rt-rhai-grain rt-rune rt-koto rt-wasmtime rt-wasmer rt-wasmi)
 fi
 fail=()
 cargo $mode --release -p bench-guest --target wasm32-unknown-unknown || fail+=(bench-guest)

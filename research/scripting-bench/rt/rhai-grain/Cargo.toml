@@ -1,0 +1,10 @@
+[package]
+name = "rt-rhai-grain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bench-core.workspace = true
+rt-rhai = { path = "../rhai", features = ["grain"] }

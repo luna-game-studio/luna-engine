@@ -43,6 +43,9 @@ impl LuaRt {
         let lua = unsafe { Lua::unsafe_new() };
         #[cfg(not(feature = "luajit"))]
         let lua = Lua::new();
+        // Optimization level 2 (inlining, loop unrolling), as for release builds.
+        #[cfg(feature = "luau")]
+        lua.set_compiler(mlua::chunk::Compiler::new().set_optimization_level(2));
         #[cfg(feature = "luau")]
         lua.enable_jit(std::env::var("LUAU_JIT").as_deref() != Ok("0"));
         let g = lua.globals();
@@ -50,6 +53,11 @@ impl LuaRt {
             "host_add",
             lua.create_function(|_, (a, b): (i64, i64)| Ok(a + b))?,
         )?;
+        // Sandbox mode makes the globals read-only, which turns on Luau's safe environment: only
+        // then do library calls such as `buffer.readf32` compile to fast calls (about 10x).
+        #[cfg(feature = "luau")]
+        lua.sandbox(true)?;
+        let g = lua.globals();
         lua.load(SCRIPT).set_name("bench").exec()?;
         let n = 3 * bench_core::CHUNK;
         #[cfg(feature = "luau")]
