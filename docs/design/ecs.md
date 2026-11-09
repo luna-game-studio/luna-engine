@@ -127,6 +127,8 @@ Entity ids are `Entity::to_bits()` (see Entities).
 
 **As built (S9), the move to `script.eval`.** `ecs.get`, `ecs.set`, `ecs.query`, `ecs.spawn`, `ecs.despawn`, `ecs.attach`, `ecs.detach`, `ecs.child.list`, `ecs.event.read` and `ecs.singleton.get` are deprecated for the `luna.world` calls of `script.eval` (`ecs.child.list` walks `Hierarchy`, which the core's contract module now exports with the other components every World registers). `ecs.component.list`, `ecs.symbol.list`, `ecs.snapshot.save` and `ecs.snapshot.restore` stay (`docs/design/scripting.md` §8.5).
 
+**As built (S10).** The ten deprecated `ecs.*` capabilities are gone; agents use `luna.world` in `script.eval`, and the table above is history. Tests that wrote World data through them do it in Rust (`World::spawn`, `get_mut`, `set_blob`, `read_events`).
+
 ## Out of v1
 
 Sparse-set storage, relationships, observers, per-row added ticks, freeing empty tables.

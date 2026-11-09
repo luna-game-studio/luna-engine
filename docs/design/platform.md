@@ -170,6 +170,8 @@ The C API (`docs/design/c-api.md`) has the same services as functions: `luna_pla
 
 **As built (S9), the move to `script.eval`.** `platform.actions.list` and `platform.actions.set` are deprecated for reading and writing the `Action` entities under their `ActionSet` and the bindings blob with `luna.world`. The other `platform.*` capabilities stay: they act on the window and the operating system, or simulate input (`docs/design/scripting.md` §8.5).
 
+**As built (S10).** `platform.actions.list` and `platform.actions.set` are gone, with their doc entries; their eval examples are on `luna-platform-module::Action`, and `op.platform.simulate_input` lists actions in eval. C `luna_platform_actions_set` keeps its JSON (`{actions, set, reset}`) and calls `luna_platform_module::set_actions(world, args)`, the old handler made a Rust function. Tests: `the_default_sets_hold_ui_and_gameplay_actions_and_set_actions_overrides_adds_removes_and_resets` (`tests/caps.rs`, through `set_actions` and World reads).
+
 ## Asset IO
 
 Reading on web is asynchronous (`fetch`), so the API is asynchronous on both targets, but poll-based so a game loop needs no executor:
