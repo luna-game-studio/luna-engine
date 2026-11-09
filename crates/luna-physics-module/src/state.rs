@@ -268,7 +268,8 @@ pub fn restore_state(world: &mut World, data: &[u8]) -> Result<(), String> {
     apply(world, &saved)
 }
 
-/// Restores the simulation state of `saved` into the bodies and objects there are.
+/// Restores the simulation state of `saved` (and the step count) into the bodies and objects
+/// there are.
 fn apply(world: &mut World, saved: &Saved) -> Result<(), String> {
     let backup = save(world.resource::<Physics>().unwrap());
     let mut physics = world.remove_resource::<Physics>().unwrap();
@@ -289,6 +290,7 @@ fn apply(world: &mut World, saved: &Saved) -> Result<(), String> {
         );
     }
     physics.contacts.set_open(saved.open.clone());
+    physics.steps = saved.steps;
     physics.kinematic_targets.clear();
     let entities: Vec<Entity> = physics
         .world

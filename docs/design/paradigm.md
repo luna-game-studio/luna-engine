@@ -516,6 +516,8 @@ Behaviour is systems over data: state machines (§12.2) for most entity logic. B
 
 A save game is a snapshot of persistent components (`transient` excluded), module state blobs included. Restoring it and loading the modules gives cold caches (rebuilt) or exact ones (from state blobs), per module (PHYS §5.8).
 
+**As built (R11-43).** `luna.physics` is the first module with a state blob: `luna-physics-module::state` on its singleton while it is unloaded and after `physics.save_state` until the next step, and on each named state (a child entity with `PhysicsSavedState`). Loading the module, or a World restore under the running module (seen by the transient `PhysicsCacheMark` on the singleton going missing), makes the cache from the World and, with the blob, restores it exactly; details in `docs/design/physics.md` "Save, restore and determinism".
+
 ### 13.3 Determinism
 
 - Each module declares its **determinism class**: `none`, `threads` (same results for any thread count in one binary) or `platform` (also bit-identical between native and wasm32, behind a feature, as physics already is).
