@@ -1,42 +1,70 @@
-//! Strands (hair) drawn as camera-facing ribbons straight from GPU buffers other modules write
-//! on the renderer's device, lit with the Kajiya-Kay hair model into the HDR image before
-//! tonemapping and depth tested against the scene.
+//! Strands (hair) drawn as camera-facing ribbons straight from GPU buffers, lit with the
+//! Kajiya-Kay hair model into the HDR image before tonemapping and depth tested against the
+//! scene.
 //!
-//! [`RenderStrands`] is a World resource. Its draws stay until their owner changes or removes
-//! them. Without draws the frame has no strand pass.
+//! A [`StrandSet`] entity draws every frame until changed or despawned. Without strand sets the
+//! frame has no strand pass.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use glam::Mat4;
+use luna_ecs::{Entity, component};
 use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
 use luna_rhi::*;
 
 use crate::bindless::{Binder, Layout};
 use crate::gpu::{GpuBuffer, Variants};
 use crate::shaders;
+use crate::slots::Imports;
 
-/// Strands whose vertex positions live in a GPU buffer on the renderer's device.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StrandDraw {
-    /// Packed `f32` xyz per vertex, local space, with `STORAGE` usage. Compute work submitted
-    /// before the frame may write it (it is read in the state compute shaders leave it in).
-    pub positions: BufferHandle,
-    pub vertices: u32,
-    /// One `u32` per segment, `STORAGE` usage: the first of the two consecutive vertices it
-    /// joins.
-    pub segments: BufferHandle,
-    pub segment_count: u32,
-    pub world_from_local: Mat4,
-    /// Linear RGB.
-    pub color: [f32; 3],
-    /// Ribbon width in meters; ribbons are never drawn thinner than 1.5 pixels.
-    pub width: f32,
+component! {
+    /// Strands drawn from two `GpuBuffer` entities with `STORAGE` usage: `positions` holds
+    /// packed little-endian `f32` x, y, z per vertex in local space, `segments` one `u32` per
+    /// segment, the first of the two consecutive vertices it joins (its size sets the segment
+    /// count). `world_from_local` is column major; `color` linear RGB; `width` the ribbon width
+    /// in meters (never drawn thinner than 1.5 pixels).
+    pub struct StrandSet {
+        pub positions: Option<Entity>,
+        pub segments: Option<Entity>,
+        pub world_from_local: [f32; 16],
+        pub color: [f32; 3],
+        pub width: f32,
+    }
 }
 
-/// The strands every frame draws, by an id their owner picks (such as the bits of the entity
-/// they belong to). Owners remove their draws before freeing the buffers. World data.
-#[derive(Default)]
-pub struct RenderStrands(pub BTreeMap<u64, StrandDraw>);
+impl Default for StrandSet {
+    fn default() -> Self {
+        StrandSet {
+            positions: None,
+            segments: None,
+            world_from_local: Mat4::IDENTITY.to_cols_array(),
+            color: [0.5; 3],
+            width: 0.005,
+        }
+    }
+}
+
+/// A GPU buffer a strand set reads, with the state it rests in between frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StrandBuffer {
+    pub handle: BufferHandle,
+    pub size: u64,
+    pub state: ResourceState,
+}
+
+/// A strand set with its buffers found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StrandDraw {
+    pub positions: StrandBuffer,
+    pub segments: StrandBuffer,
+    pub set: StrandSet,
+}
+
+impl StrandDraw {
+    fn segment_count(&self) -> u32 {
+        (self.segments.size / 4) as u32
+    }
+}
 
 /// The strand pass's pipeline (made on the first frame with strands) and its per-draw items.
 pub(crate) struct StrandGpu {
@@ -97,17 +125,12 @@ impl StrandGpu {
     }
 
     /// Uploads each draw's transform, color and width (five `vec4f` per draw).
-    pub fn prepare(&mut self, device: &mut Device, strands: &RenderStrands) -> Result<StrandFrame> {
-        let draws: Vec<StrandDraw> = strands
-            .0
-            .values()
-            .filter(|d| d.segment_count > 0)
-            .copied()
-            .collect();
+    pub fn prepare(&mut self, device: &mut Device, draws: Vec<StrandDraw>) -> Result<StrandFrame> {
         let mut items: Vec<[f32; 4]> = vec![];
         for d in &draws {
-            items.extend(d.world_from_local.to_cols_array_2d());
-            items.push([d.color[0], d.color[1], d.color[2], d.width]);
+            items.extend(Mat4::from_cols_array(&d.set.world_from_local).to_cols_array_2d());
+            let [r, g, b] = d.set.color;
+            items.push([r, g, b, d.set.width]);
         }
         self.items.write(device, bytemuck::cast_slice(&items))?;
         Ok(StrandFrame {
@@ -122,12 +145,14 @@ impl StrandGpu {
 impl StrandFrame {
     /// Draws and segments.
     pub fn counts(&self) -> (u32, u32) {
-        let segments = self.draws.iter().map(|d| d.segment_count).sum();
+        let segments = self.draws.iter().map(StrandDraw::segment_count).sum();
         (self.draws.len() as u32, segments)
     }
 
     /// Adds the strand pass: into `hdr`, depth tested against and writing `depth`. One draw per
-    /// strand set, whatever its strand count.
+    /// strand set, whatever its strand count. Strand buffers come in and leave in the state
+    /// they rest in, imported once per frame through `imports`.
+    #[allow(clippy::too_many_arguments)]
     pub fn add_pass(
         self,
         g: &mut RenderGraph<'static>,
@@ -136,39 +161,28 @@ impl StrandFrame {
         lights: BufferId,
         hdr: TextureId,
         depth: TextureId,
+        imports: &mut Imports,
     ) {
         const VS: ShaderStages = ShaderStages::VERTEX;
         const FS: ShaderStages = ShaderStages::FRAGMENT;
-        // Compute shaders write the strand buffers between frames and leave them there.
-        let written = ResourceState::ShaderReadWrite(ShaderStages::COMPUTE);
         let items = self.items.import(g, "strand_items");
         let mut imported: HashMap<BufferHandle, BufferId> = HashMap::new();
-        let mut import = |g: &mut RenderGraph<'static>, name: &str, handle: BufferHandle, size| {
-            *imported.entry(handle).or_insert_with(|| {
-                let desc = BufferDesc {
-                    size,
-                    usage: BufferUsage::STORAGE,
-                };
-                g.import_buffer(name, handle, desc, written, written)
-            })
+        let mut import = |g: &mut RenderGraph<'static>, name: &str, b: StrandBuffer| {
+            let desc = BufferDesc {
+                size: b.size,
+                usage: BufferUsage::STORAGE,
+            };
+            let id = imports.buffer(g, name, b.handle, desc, b.state);
+            imported.insert(b.handle, id);
+            id
         };
         let buffers: Vec<(BufferId, BufferId)> = self
             .draws
             .iter()
             .map(|d| {
                 (
-                    import(
-                        g,
-                        "strand_positions",
-                        d.positions,
-                        12 * u64::from(d.vertices),
-                    ),
-                    import(
-                        g,
-                        "strand_segments",
-                        d.segments,
-                        4 * u64::from(d.segment_count),
-                    ),
+                    import(g, "strand_positions", d.positions),
+                    import(g, "strand_segments", d.segments),
                 )
             })
             .collect();
@@ -193,7 +207,7 @@ impl StrandFrame {
                         .collect();
                     binder.bind(ctx, self.layout, &res)?;
                     ctx.push(Command::Draw {
-                        vertex_count: 6 * d.segment_count,
+                        vertex_count: 6 * d.segment_count(),
                         instance_count: 1,
                         first_vertex: 0,
                         first_instance: i as u32,
