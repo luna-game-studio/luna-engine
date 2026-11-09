@@ -146,13 +146,23 @@ Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 - Offsets count characters. A cut page ends with `[truncated: chars A..B of N; call luna_read_doc with offset=B to continue]`.
 - Unknown id: `isError` with the engine's message naming the three closest ids.
 
+### The agent loop: scripting the engine
+
+The tools stay four; scripting is two capabilities of `luna.script` that `luna_invoke` runs (`docs/design/scripting.md` §8). An agent that needs more than one call's worth of work:
+
+1. `luna_search` for the module, component, channel or API table (or the guide `op.script.agent`).
+2. `luna_invoke` of `script.describe` with `module`, `component`, `channel` or `api`: the TypeScript declarations of that contract module or item, headed by its import line, with each item's doc summary and `eval` examples; with no argument, `luna.d.ts`, whose `EvalLuna` is what the code gets as `luna`.
+3. `luna_invoke` of `script.eval` with `code`, the body of an async function: it imports contract modules (`import { Transform } from "luna.scene"`), reads and writes through `luna.world` (writes apply at once), calls API tables through `luna.api(name)` and capabilities through `luna.invoke(id, args)`, and returns `{ value, logs }`. Frames run between evals, so "do, step, look" is two evals with time between them.
+
+`script.eval` is refused until the App sets `luna-script::ScriptSettings.eval` to 1; the demo does. The server instructions point agents at this loop. `crates/luna-mcp/tests/tools.rs` runs `script.eval` through the bridge; `mcp_smoke.py` and `browser_smoke.py` spawn a body with one eval and read its position with another.
+
 ### No engine connected
 
 The message is: `no engine connected; open the game page or start the native engine (bridge listening on ws://127.0.0.1:<port>)`.
 
 ### Server instructions
 
-Under 1,000 characters: search first, describe before the first invoke of an id, read doc entries with `luna_read_doc`; every tool needs a connected engine.
+Under 1,000 characters: search first, describe before the first invoke of an id, read doc entries with `luna_read_doc`, script the engine with `script.describe` and `script.eval` for work of many steps; every tool needs a connected engine.
 
 ## Docs
 

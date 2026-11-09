@@ -275,7 +275,7 @@
 - [x] S1 `luna.script` 基于 QuickJS-NG：JavaScript 脚本模块（沙箱：授权、fuel、内存与栈限额） — #177
 - [x] S2 用 oxc 支持 TypeScript、契约模块与生成的类型声明 — #178
 - [x] S3 脚本在查询之外的数据访问；脚本提供与使用 API 表 — #179
-- [ ] S4 `script.eval` 与 `script.describe` — #180
+- [x] S4 `script.eval` 与 `script.describe` — #180
 - [ ] S5 浏览器 JS 后端（独立 realm） — #181
 - [ ] S6 V8 后端（`v8` 特性，默认关闭） — #182
 - [ ] S7 并行脚本系统（每个工作线程一个副本） — #183
