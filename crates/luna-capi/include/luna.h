@@ -955,7 +955,7 @@ LunaStatus luna_physics_save_state(struct LunaApp *app, struct LunaBuf *out);
 LunaStatus luna_physics_restore_state(struct LunaApp *app, const uint8_t *data, size_t len);
 
 // Removes a physics object and despawns its entity: a body, constraint, character, vehicle,
-// soft body or ragdoll (its root or any part). `LUNA_ERR_NOT_FOUND` for an entity that is not
+// soft body or ragdoll (its root). `LUNA_ERR_NOT_FOUND` for an entity that is not
 // live.
 //
 // # Safety

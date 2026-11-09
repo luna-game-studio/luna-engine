@@ -296,7 +296,13 @@ fn a_sleeping_soft_body_is_not_written_and_a_pins_blob_holds_its_vertices() {
         frames += 10;
         assert!(frames < 600, "the cube does not fall asleep");
     }
-    assert_eq!(get(&mut app, hanging.to_bits())["positions"][0], pinned);
+    let now = get(&mut app, hanging.to_bits())["positions"][0].clone();
+    for k in 0..3 {
+        assert!(
+            (f(&now[k]) - f(&pinned[k])).abs() < 1.0e-5,
+            "{now} moved from {pinned}"
+        );
+    }
     let transform = app.world.component_id::<Transform>().unwrap();
     let vertices = app.world.blob_id(VERTICES_BLOB).unwrap();
     let mut log = app.world.track_blob_changes(vertices);

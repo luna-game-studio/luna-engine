@@ -241,7 +241,9 @@ fn status(app: &App, e: Entity) -> Option<u32> {
 fn spawn_ragdoll(app: &mut App, ragdoll: Ragdoll, at: Transform, joints: u32) -> Entity {
     let root = app.world.spawn((at, ragdoll));
     for joint in 0..joints {
-        let part = app.world.spawn((Transform::IDENTITY, RagdollPart { joint }));
+        let part = app
+            .world
+            .spawn((Transform::IDENTITY, RagdollPart { joint }));
         app.world.attach(part, root, None).unwrap();
     }
     root
@@ -339,10 +341,18 @@ fn a_resting_ragdoll_is_not_written_and_losing_parts_or_its_component_keeps_enti
     app.world.despawn(parts[11]);
     run(&mut app, 1);
     assert_eq!(bodies(&mut app), all);
-    assert_eq!(get(&mut app, root.to_bits())["parts"][11]["entity"], Value::Null);
+    assert_eq!(
+        get(&mut app, root.to_bits())["parts"][11]["entity"],
+        Value::Null
+    );
 
     // Without `Ragdoll` the bodies go; the entities and their inputs stay.
-    app.world.insert(root, (RagdollInput { drive: RagdollInput::OFF },));
+    app.world.insert(
+        root,
+        (RagdollInput {
+            drive: RagdollInput::OFF,
+        },),
+    );
     app.world.remove::<Ragdoll>(root);
     run(&mut app, 1);
     assert_eq!(bodies(&mut app), all - 12.0);
@@ -369,7 +379,9 @@ fn a_ragdoll_without_valid_settings_or_with_a_joint_twice_is_invalid() {
         .unwrap();
     let settings = app.world.get::<Ragdoll>(entity(made)).unwrap().settings;
     app.world.get_mut::<Ragdoll>(root).unwrap().settings = settings;
-    let twice = app.world.spawn((Transform::IDENTITY, RagdollPart { joint: 3 }));
+    let twice = app
+        .world
+        .spawn((Transform::IDENTITY, RagdollPart { joint: 3 }));
     app.world.attach(twice, root, None).unwrap();
     run(&mut app, 1);
     assert_eq!(status(&app, root), Some(RagdollState::INVALID));

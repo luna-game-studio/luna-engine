@@ -426,10 +426,7 @@ fn shared_settings(
 /// The inverse mass of every vertex of soft body `e`: `created` (the settings') with the pins of
 /// its [`SOFT_PINS_BLOB`], if it has one.
 fn vertex_masses(world: &World, e: Entity, created: &[f32]) -> Vec<f32> {
-    let Some(pins) = world
-        .blob_id(SOFT_PINS_BLOB)
-        .and_then(|b| world.blob(e, b))
-    else {
+    let Some(pins) = world.blob_id(SOFT_PINS_BLOB).and_then(|b| world.blob(e, b)) else {
         return created.to_vec();
     };
     let mut masses: Vec<f32> = created

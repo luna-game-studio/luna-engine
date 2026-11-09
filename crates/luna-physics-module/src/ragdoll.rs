@@ -438,7 +438,11 @@ pub fn create_ragdoll(world: &mut World, args: &Value) -> Result<Entity, String>
         scale: [1.0; 3],
     },));
     for joint in 0..n as u32 {
-        let part = world.spawn((Transform::IDENTITY, Velocity::default(), RagdollPart { joint }));
+        let part = world.spawn((
+            Transform::IDENTITY,
+            Velocity::default(),
+            RagdollPart { joint },
+        ));
         world
             .attach(part, root, None)
             .expect("a new entity attaches under a live one");
@@ -487,10 +491,9 @@ fn carry(w: &PhysicsWorld, r: &PhysicsRagdoll) -> Carried {
         .body_ids()
         .iter()
         .map(|&id| {
-            w.body(id)
-                .map_or((Vec3A::ZERO, Vec3A::ZERO), |b| {
-                    (b.linear_velocity(), b.angular_velocity())
-                })
+            w.body(id).map_or((Vec3A::ZERO, Vec3A::ZERO), |b| {
+                (b.linear_velocity(), b.angular_velocity())
+            })
         })
         .collect();
     Carried {
@@ -509,19 +512,20 @@ fn make(
     r: &Ragdoll,
     carried: Option<Carried>,
 ) -> Result<RagdollObject, String> {
-    let settings = settings_of(world, &mut physics.objects.ragdoll_sync.settings, r.settings)?;
+    let settings = settings_of(
+        world,
+        &mut physics.objects.ragdoll_sync.settings,
+        r.settings,
+    )?;
     let n = settings.parts.len();
     let mut parts = vec![None; n];
     for c in world.children(root) {
         let Some(p) = world.get::<RagdollPart>(c) else {
             continue;
         };
-        let slot = parts.get_mut(p.joint as usize).ok_or_else(|| {
-            format!(
-                "part {c:?} names joint {}; the skeleton has {n}",
-                p.joint
-            )
-        })?;
+        let slot = parts
+            .get_mut(p.joint as usize)
+            .ok_or_else(|| format!("part {c:?} names joint {}; the skeleton has {n}", p.joint))?;
         if slot.replace(c).is_some() {
             return Err(format!("two parts name joint {}", p.joint));
         }
@@ -592,8 +596,9 @@ fn release_parts(world: &mut World, old: &RagdollObject, new: Option<&RagdollObj
     }
 }
 
-/// Brings the ragdoll of `root` in line with its components, keeping the pose it has.
-fn sync_ragdoll(world: &mut World, physics: &mut Physics, root: Entity) {
+/// Brings the ragdoll of `root` in line with its components, keeping the pose it has; `written`:
+/// its input was written since the last sync-in.
+fn sync_ragdoll(world: &mut World, physics: &mut Physics, root: Entity, written: bool) {
     let old = physics.objects.ragdolls.remove(&root);
     let carried = old.as_ref().map(|o| carry(&physics.world, &o.ragdoll));
     if let Some(o) = &old {
@@ -617,7 +622,7 @@ fn sync_ragdoll(world: &mut World, physics: &mut Physics, root: Entity) {
         }
         Some(Ok(made)) => {
             physics.objects.ragdolls.insert(root, made);
-            apply_input(world, physics, root, old.is_none());
+            apply_input(world, physics, root, written || old.is_none());
             RagdollState::LIVE
         }
         Some(Err(error)) => {
@@ -655,10 +660,7 @@ fn target_pose(world: &World, root: Entity, skeleton: &Arc<Skeleton>) -> Option<
         if rotation.length() < 1.0e-6 {
             return None;
         }
-        *m = Affine3A::from_rotation_translation(
-            rotation.normalize(),
-            Vec3::new(f[0], f[1], f[2]),
-        );
+        *m = Affine3A::from_rotation_translation(rotation.normalize(), Vec3::new(f[0], f[1], f[2]));
     }
     pose.calculate_joint_states();
     Some(pose)
@@ -740,7 +742,9 @@ fn apply_input(world: &World, physics: &mut Physics, root: Entity, written: bool
             r.ragdoll.activate(w);
         }
         _ if !motorized(w, &r.ragdoll) => {
-            log::warn!("luna.physics: ragdoll {root:?}: motors drive swing twist and hinge joints only");
+            log::warn!(
+                "luna.physics: ragdoll {root:?}: motors drive swing twist and hinge joints only"
+            );
         }
         _ => {
             r.ragdoll.drive_to_pose_using_motors(w, &pose);
@@ -827,7 +831,7 @@ pub(crate) fn sync_in(world: &mut World, physics: &mut Physics) {
         }
     };
     for &e in &dirty {
-        sync_ragdoll(world, physics, e);
+        sync_ragdoll(world, physics, e, inputs.binary_search(&e).is_ok());
     }
     for e in inputs {
         if dirty.binary_search(&e).is_err() {
@@ -885,7 +889,10 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
         let poses = std::iter::once((root, origin)).chain(ids.iter().zip(&r.parts).filter_map(
             |(&id, part)| {
                 let b = w.body(id)?;
-                Some((part.as_ref().copied()?, to_root * affine(b.position(), b.rotation())))
+                Some((
+                    part.as_ref().copied()?,
+                    to_root * affine(b.position(), b.rotation()),
+                ))
             },
         ));
         for (e, pose) in poses {

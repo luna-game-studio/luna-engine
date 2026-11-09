@@ -39,9 +39,11 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::Mutating,
                 "Create ragdoll",
                 "Spawn a ragdoll (Jolt's human or your parts and joints) and return its entity and part entities.",
-                "Every part is an entity with `RagdollPart`, `Transform` and `PhysicsBody`; the \
-                 ragdoll entity's `Transform` follows the root. Parts are stabilized, adjacent \
-                 parts do not collide. Pose it with physics.ragdoll.set_pose.",
+                "The ragdoll entity holds `Ragdoll`, which names its last child holding the \
+                 settings blob; every part is a child entity with `RagdollPart`, `Transform` \
+                 (relative to the ragdoll) and `PhysicsBody`. The ragdoll entity's `Transform` \
+                 follows the root part. Parts are stabilized, adjacent parts do not collide. \
+                 Pose it with physics.ragdoll.set_pose.",
                 &["ragdoll", "skeleton", "human", "character", "limp"],
             )
         },
@@ -72,7 +74,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::Mutating,
                 "Set ragdoll pose",
                 "Pose a ragdoll at once, drive it to a pose by kinematics or by its motors, or stop driving.",
-                "The pose is placed where the ragdoll's root is now. Motors need the human's \
+                "Writes the `ragdoll_pose` blob and `RagdollInput`. The pose is placed where the \
+                 ragdoll's root is now. Motors need the human's \
                  `motors` (or motor settings in custom joints) and swing twist or hinge joints.",
                 &["ragdoll", "pose", "animate", "motor", "kinematic"],
             )
@@ -131,7 +134,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Effects::Destructive,
                 "Remove ragdoll",
                 "Remove a ragdoll, its bodies and joints, and despawn its entities.",
-                "Despawning the ragdoll entity or any part does the same.",
+                "Despawning the ragdoll entity does the same; removing `Ragdoll` removes the bodies and keeps the entities.",
                 &["ragdoll", "despawn"],
             )
         },
