@@ -2,7 +2,7 @@
 
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::World;
-use luna_renderer::{RenderUi, RendererHandle};
+use luna_renderer::RendererHandle;
 use serde_json::{Value, json};
 
 use super::{ROOT, desc, entity_at, entity_schema, invalid};
@@ -75,18 +75,18 @@ fn screenshot(app: &mut App, args: Value) -> Result<Value, CapError> {
 /// The `draw` group of `ui.stats`.
 pub(super) fn stats(world: &World) -> Value {
     let d = world.resource::<UiDrawStats>().copied().unwrap_or_default();
-    let upload = world
-        .resource::<RenderUi>()
-        .map(|ui| ui.stats)
-        .unwrap_or_default();
+    let render = world
+        .resource::<RendererHandle>()
+        .and_then(|h| h.with(|r| r.stats()));
+    let upload = |key: &str| render.as_ref().map_or(json!(0), |s| s[key].clone());
     json!({
-        "renderer": world.resource::<RendererHandle>().is_some(),
+        "renderer": render.is_some(),
         "painted_nodes": d.painted_nodes,
         "drawn_nodes": d.drawn_nodes,
         "primitives": d.primitives,
         "batches": d.batches,
-        "draws": upload.draws,
-        "uploaded_bytes": upload.uploaded_bytes,
+        "draws": upload("ui_draws"),
+        "uploaded_bytes": upload("ui_uploaded_bytes"),
         "atlas_pages": d.atlas_pages,
         "loose_textures": d.loose_textures,
     })

@@ -1,0 +1,50 @@
+{
+  "api": {
+    "name": "luna.ui.api.v1",
+    "minor": 0
+  },
+  "functions": [
+    {
+      "name": "drag_force",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::ForceDrag",
+        "size": 24,
+        "align": 8,
+        "fields": [
+          { "name": "source", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "preview", "offset": 8, "kind": "entity", "count": 1 },
+          { "name": "kind", "offset": 16, "kind": "u32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK", "NOT_FOUND", "CONFLICT", "INVALID"],
+      "doc": "Starts a drag from UI node `source` without a press: its blob `luna-ui::drag_data` is the payload, of kind symbol `kind`, shown under the pointer by `preview` unless it is 0; the next left press drops it on the pressed node. `NOT_FOUND` if `source` is not a UI node, `CONFLICT` while another drag is in progress, `INVALID` if `preview` cannot be shown (it holds `source`)."
+    },
+    {
+      "name": "drag_cancel",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "output": {
+        "name": "luna-ui::Empty",
+        "size": 0,
+        "align": 1,
+        "fields": []
+      },
+      "status": ["OK"],
+      "doc": "Ends the drag in progress, if any, without a drop: `luna-ui::UiDrag` on the `luna.ui` singleton reads not dragging and not successful, and the source emits `drag_end` with `i0` 0."
+    }
+  ]
+}

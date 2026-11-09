@@ -3,7 +3,7 @@
 
 use luna_app::App;
 use luna_ecs::Entity;
-use luna_renderer::{Backend, RenderUi, RendererConfig, RendererModule, Target, UiPrim};
+use luna_renderer::{Backend, RendererConfig, RendererModule, Target, UiDrawData, UiPrim};
 use luna_ui::text::*;
 use luna_ui::*;
 
@@ -38,9 +38,15 @@ fn edit(app: &mut App, e: Entity, f: impl FnOnce(&mut UiLabel)) {
     f(app.world.get_mut::<UiLabel>(e).unwrap());
 }
 
+/// The screen root's published draw list.
+fn ui(app: &mut App) -> UiDrawData {
+    let root = screen_root(&mut app.world).unwrap();
+    UiDrawData::read(&app.world, root)
+}
+
 /// The drawn primitives, back to front.
-fn prims(app: &App) -> Vec<UiPrim> {
-    let ui = app.world.resource::<RenderUi>().unwrap();
+fn prims(app: &mut App) -> Vec<UiPrim> {
+    let ui = ui(app);
     ui.order.iter().map(|&i| ui.prims[i as usize]).collect()
 }
 
@@ -49,7 +55,7 @@ fn color(p: &UiPrim) -> [f32; 4] {
 }
 
 /// Top and bottom of the drawn glyphs.
-fn extent_y(app: &App) -> (f32, f32) {
+fn extent_y(app: &mut App) -> (f32, f32) {
     let ps = prims(app);
     let top = ps.iter().map(|p| p.rect[1]).fold(f32::MAX, f32::min);
     let bottom = ps.iter().map(|p| p.rect[1] + p.rect[3]).fold(0.0, f32::max);
@@ -61,24 +67,24 @@ fn vertical_alignment_puts_the_lines_at_the_top_centre_or_bottom_or_spreads_them
     let mut app = app();
     let (e, _) = label(&mut app, "Ag", [200.0, 100.0]);
     app.update();
-    let (top, bottom) = extent_y(&app);
+    let (top, bottom) = extent_y(&mut app);
     assert!(top < 10.0, "{top}");
 
     edit(&mut app, e, |l| l.v_align = VALIGN_BOTTOM);
     app.update();
-    let (t, b) = extent_y(&app);
+    let (t, b) = extent_y(&mut app);
     assert!(b > 90.0 && b <= 100.0, "{b}");
     assert_eq!(b - t, bottom - top);
 
     edit(&mut app, e, |l| l.v_align = VALIGN_CENTER);
     app.update();
-    let (t, b) = extent_y(&app);
+    let (t, b) = extent_y(&mut app);
     assert!((t + b - 100.0).abs() < 8.0, "{t} {b}");
 
     set_text(&mut app.world, e, "A\nA");
     edit(&mut app, e, |l| l.v_align = VALIGN_FILL);
     app.update();
-    let (t, b) = extent_y(&app);
+    let (t, b) = extent_y(&mut app);
     assert!(t < 10.0 && b > 90.0, "{t} {b}");
 }
 
@@ -92,14 +98,14 @@ fn lines_that_do_not_fit_the_height_are_not_drawn_and_the_last_shown_ends_in_an_
         l.clip_text = true;
     });
     app.update();
-    assert_eq!(prims(&app).len(), 3, "the first line");
+    assert_eq!(prims(&mut app).len(), 3, "the first line");
 
     edit(&mut app, e, |l| {
         l.clip_text = false;
         l.overrun = OVERRUN_TRIM_ELLIPSIS;
     });
     app.update();
-    assert_eq!(prims(&app).len(), 4, "aaa and an ellipsis");
+    assert_eq!(prims(&mut app).len(), 4, "aaa and an ellipsis");
 }
 
 #[test]
@@ -108,10 +114,10 @@ fn skipped_lines_are_not_drawn() {
     let (e, _) = label(&mut app, "a\nbb\nccc", [200.0, 200.0]);
     edit(&mut app, e, |l| l.lines_skipped = 1);
     app.update();
-    assert_eq!(prims(&app).len(), 5);
+    assert_eq!(prims(&mut app).len(), 5);
     edit(&mut app, e, |l| l.max_lines_visible = 1);
     app.update();
-    assert_eq!(prims(&app).len(), 2);
+    assert_eq!(prims(&mut app).len(), 2);
 }
 
 #[test]
@@ -119,13 +125,13 @@ fn visible_characters_after_shaping_draw_the_first_glyphs_and_glyph_modes_a_frac
     let mut app = app();
     let (e, _) = label(&mut app, "abcd", [200.0, 40.0]);
     app.update();
-    let all: Vec<f32> = prims(&app).iter().map(|p| p.rect[0]).collect();
+    let all: Vec<f32> = prims(&mut app).iter().map(|p| p.rect[0]).collect();
     edit(&mut app, e, |l| {
         l.visible_characters = 1;
         l.visible_behavior = VC_CHARS_AFTER_SHAPING;
     });
     app.update();
-    let xs: Vec<f32> = prims(&app).iter().map(|p| p.rect[0]).collect();
+    let xs: Vec<f32> = prims(&mut app).iter().map(|p| p.rect[0]).collect();
     assert_eq!(xs, all[..1]);
 
     edit(&mut app, e, |l| {
@@ -133,7 +139,7 @@ fn visible_characters_after_shaping_draw_the_first_glyphs_and_glyph_modes_a_frac
         l.visible_behavior = VC_GLYPHS_RTL;
     });
     app.update();
-    let xs: Vec<f32> = prims(&app).iter().map(|p| p.rect[0]).collect();
+    let xs: Vec<f32> = prims(&mut app).iter().map(|p| p.rect[0]).collect();
     assert_eq!(xs, all[2..], "the right half");
 
     edit(&mut app, e, |l| {
@@ -142,7 +148,7 @@ fn visible_characters_after_shaping_draw_the_first_glyphs_and_glyph_modes_a_frac
         l.visible_behavior = VC_GLYPHS_LTR;
     });
     app.update();
-    let xs: Vec<f32> = prims(&app).iter().map(|p| p.rect[0]).collect();
+    let xs: Vec<f32> = prims(&mut app).iter().map(|p| p.rect[0]).collect();
     assert_eq!(xs, all[..3]);
 }
 
@@ -194,7 +200,7 @@ fn shadows_then_stacked_shadows_then_stacked_outlines_then_the_outline_then_the_
         ],
     );
     app.update();
-    let ps = prims(&app);
+    let ps = prims(&mut app);
     let colors: Vec<[f32; 4]> = ps.iter().map(color).collect();
     assert_eq!(
         colors,
@@ -220,19 +226,19 @@ fn changing_stacked_effects_or_tab_stops_repaints_the_label() {
     let mut app = app();
     let (e, s) = label(&mut app, "a\tb", [200.0, 40.0]);
     app.update();
-    assert_eq!(prims(&app).len(), 2);
+    assert_eq!(prims(&mut app).len(), 2);
     let outline = StackedOutline {
         size: 2.0,
         color: RED,
     };
     set_stacked_outlines(&mut app.world, s, &[outline]);
     app.update();
-    assert_eq!(prims(&app).len(), 4);
+    assert_eq!(prims(&mut app).len(), 4);
 
-    let b = prims(&app)[3].rect[0];
+    let b = prims(&mut app)[3].rect[0];
     set_tab_stops(&mut app.world, e, &[150.0]);
     app.update();
-    assert!(prims(&app)[3].rect[0] > b, "b moved to the stop");
+    assert!(prims(&mut app)[3].rect[0] > b, "b moved to the stop");
 }
 
 #[test]
@@ -252,7 +258,7 @@ fn bitmap_font_glyphs_draw_from_their_page_textures() {
         s.font_color = RED;
     }
     app.update();
-    let ps = prims(&app);
+    let ps = prims(&mut app);
     assert_eq!(ps.len(), 2, "A and B; the space has no image");
     // Twice the font's 16 pixels: A is 9 x 12 texels, drawn 3 px below the line top.
     assert_eq!(ps[0].rect[2..], [18.0, 24.0]);
@@ -269,7 +275,7 @@ fn fill_alignment_justifies_wrapped_lines_but_not_the_last() {
         l.h_align = ALIGN_FILL;
     });
     app.update();
-    let ps = prims(&app);
+    let ps = prims(&mut app);
     let first_line_y = ps[0].rect[1];
     let first: Vec<&UiPrim> = ps.iter().filter(|p| p.rect[1] == first_line_y).collect();
     let right = first
@@ -287,7 +293,7 @@ fn right_alignment_keeps_clear_of_the_style_box_margin() {
     let (e, _) = label(&mut app, "a", [100.0, 40.0]);
     edit(&mut app, e, |l| l.h_align = ALIGN_RIGHT);
     app.update();
-    let flush = prims(&app)[0].rect[0];
+    let flush = prims(&mut app)[0].rect[0];
     let b = app.world.spawn((style::UiStyleBoxEmpty {
         content_margins: [0.0, 0.0, 10.0, 0.0],
     },));
@@ -299,7 +305,7 @@ fn right_alignment_keeps_clear_of_the_style_box_margin() {
     )
     .unwrap();
     app.update();
-    assert_eq!(prims(&app)[0].rect[0], flush - 10.0);
+    assert_eq!(prims(&mut app)[0].rect[0], flush - 10.0);
 }
 
 #[test]
@@ -307,10 +313,10 @@ fn clipped_text_gets_a_clip_entry() {
     let mut app = app();
     let (e, _) = label(&mut app, "clipped", [20.0, 20.0]);
     app.update();
-    let clips = app.world.resource::<RenderUi>().unwrap().clips.len();
+    let clips = ui(&mut app).clips.len();
     edit(&mut app, e, |l| l.clip_text = true);
     app.update();
-    let ui = app.world.resource::<RenderUi>().unwrap();
+    let ui = ui(&mut app);
     assert_eq!(ui.clips.len(), clips + 1);
     let x = ui.prims[ui.order[0] as usize].xform;
     assert_ne!(ui.xforms[x as usize].clip, 0);

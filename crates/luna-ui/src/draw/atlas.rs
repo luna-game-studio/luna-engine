@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
+use super::{Images, UiImage};
 use luna_ecs::Entity;
-use luna_renderer::{RenderUi, UiImage};
 
 use super::paint::TexRef;
 
@@ -52,7 +52,7 @@ impl Textures {
         &mut self,
         e: Entity,
         image: Option<UiImage>,
-        ui: &mut RenderUi,
+        ui: &mut Images,
     ) -> Option<Option<TexRef>> {
         let old = self.placed.get(&e).copied();
         let Some(image) = image else {
@@ -98,7 +98,7 @@ impl Textures {
         } else {
             ui.textures.insert(t.id, image);
         }
-        ui.changes.textures.push((t.id, [x, y, w, h]));
+        ui.written.push((t.id, [x, y, w, h]));
         self.placed.insert(e, t);
         (old != Some(t)).then_some(Some(t))
     }
@@ -109,7 +109,7 @@ impl Textures {
     }
 
     /// A free `w` x `h` spot on a shelf of a page, opening shelves and pages as needed.
-    fn allocate(&mut self, w: u32, h: u32, ui: &mut RenderUi) -> TexRef {
+    fn allocate(&mut self, w: u32, h: u32, ui: &mut Images) -> TexRef {
         let spot = |page: &mut Page| {
             let fits = page
                 .shelves
@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn small_images_share_a_page_without_overlapping_and_large_ones_are_loose() {
-        let mut ui = RenderUi::default();
+        let mut ui = Images::default();
         let mut t = Textures::default();
         let mut world = luna_ecs::World::new();
         let e: Vec<Entity> = (0..4).map(|_| world.spawn_empty()).collect();

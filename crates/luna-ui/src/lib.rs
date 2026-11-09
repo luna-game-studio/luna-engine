@@ -8,11 +8,12 @@
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
 //! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
-//!   primitives and publishes them in the renderer's `RenderUi`.
+//!   primitives and publishes them on the roots as the renderer's `UiDrawList`.
 //!
 //! Disabling the module keeps every entity, component and symbol; enabling it
 //! rebuilds its caches, lays everything out and uploads everything again.
 
+pub mod api;
 mod caps;
 mod components;
 pub mod draw;
@@ -42,6 +43,9 @@ pub use layout::arrangers::{
     ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
 };
 pub use layout::arrangers::{
+    DRAGGER_HIDDEN, DRAGGER_HIDDEN_COLLAPSED, DRAGGER_VISIBLE, SPLIT_OFFSETS_BLOB, UiSplit,
+};
+pub use layout::arrangers::{
     LAST_WRAP_BEGIN, LAST_WRAP_CENTER, LAST_WRAP_END, LAST_WRAP_INHERIT, UiFlow, flow_lines,
 };
 pub use layout::arrangers::{
@@ -54,6 +58,10 @@ pub use layout::place::{
     set_size, set_size_flags, set_stretch_ratio,
 };
 pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
+pub use widgets::split::{
+    SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
+    split_action, split_draggers, split_offsets, step_split_offset,
+};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
     set_nine_patch_texture,
@@ -103,6 +111,7 @@ pub fn init(world: &mut World) {
     world.register::<UiCenter>();
     world.register::<UiPanelBox>();
     widgets::visuals::register(world);
+    widgets::split::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -132,6 +141,8 @@ pub fn init(world: &mut World) {
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
+            .provides_api(api::ui_api::NAME, 0)
+            .provides_api(focus_api::NAME, 0)
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -155,11 +166,13 @@ impl Module for UiModule {
         });
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
+        api::provide(ctx)?;
+        input::provide_focus_api(ctx)?;
         caps::register(ctx)
     }
 
     fn unload(&mut self, world: &mut World) {
-        world.remove_resource::<luna_renderer::RenderUi>();
+        draw::unpublish(world);
         world.remove_resource::<draw::UiDrawStats>();
         world.remove_resource::<text::UiText>();
     }
@@ -210,12 +223,13 @@ pub fn settings_entity(world: &mut World) -> Option<Entity> {
     world.get::<UiSettings>(e).is_some().then_some(e)
 }
 
-/// The first screen root.
+/// The screen root of the lowest layer (the lowest entity index among equals).
 pub fn screen_root(world: &mut World) -> Option<Entity> {
     let roots = all::<UiRoot>(world);
     roots
         .into_iter()
-        .find(|(_, r)| r.kind == ROOT_SCREEN)
+        .filter(|(_, r)| r.kind == ROOT_SCREEN)
+        .min_by_key(|(e, r)| (r.layer, e.index()))
         .map(|(e, _)| e)
 }
 
