@@ -2017,6 +2017,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-example-hot-raycast"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+]
+
+[[package]]
 name = "luna-example-hot-ui"
 version = "0.1.0"
 dependencies = [
@@ -2073,6 +2080,7 @@ name = "luna-physics-module"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.2",
+ "luna-abi",
  "luna-app",
  "luna-ecs",
  "luna-physics",
