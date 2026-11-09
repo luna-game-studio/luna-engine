@@ -34,6 +34,7 @@ fn engine() -> App {
     app.add_module(PhysicsModule::default()).unwrap();
     app.add_module(PhysicsHairModule::default()).unwrap();
     app.add_module(AgentLink { port: 0 }).unwrap();
+    app.add_module(luna::luna_script::ScriptHost).unwrap();
     #[cfg(not(target_arch = "wasm32"))]
     app.add_module(luna_docs_http::DocsHttp { port: 0 })
         .unwrap();
@@ -125,6 +126,7 @@ fn module_crates_depend_on_each_other_only_through_their_contract() {
         "luna-agent-link",
         "luna-docs-http",
         "luna-video",
+        "luna-script",
     ] {
         assert!(
             modules.contains(&name),

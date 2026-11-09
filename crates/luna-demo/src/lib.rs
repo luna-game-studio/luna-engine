@@ -66,6 +66,8 @@ pub fn app(renderer: RendererConfig) -> App {
         .expect("luna.ui_import module");
     app.add_module(luna::luna_video::VideoModule)
         .expect("luna.video module");
+    app.add_module(luna::luna_script::ScriptHost)
+        .expect("luna.script module");
     let demo = Plugin::new("demo").with(CameraModule).with(BodiesModule);
     app.add_plugin(demo.with(UiPanelModule))
         .expect("demo plugin");
@@ -100,6 +102,7 @@ pub fn run() -> Result<(), luna_platform::PlatformError> {
     luna_platform::init_logging();
     let mut app = app(RendererConfig::default());
     app.add_module(agent_link()).expect("agent link module");
+    load_example_script(&mut app);
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(docs) = luna_docs_http::DocsHttp::from_env() {
         app.add_module(docs).expect("docs server module");
@@ -108,6 +111,15 @@ pub fn run() -> Result<(), luna_platform::PlatformError> {
     return luna::run_web(app, &web::linked());
     #[cfg(not(target_arch = "wasm32"))]
     luna::run(app)
+}
+
+/// Adds the example counter script module from its text, which works the same in the browser,
+/// where there are no files to read.
+fn load_example_script(app: &mut App) {
+    let manifest = include_str!("../../luna-script/examples/counter/counter.toml");
+    let js = include_str!("../../luna-script/examples/counter/counter.js");
+    luna::luna_script::load_files(app, manifest, "counter.js", [("counter.js", js)])
+        .expect("the example counter script module");
 }
 
 /// Natively the port comes from `LUNA_MCP_PORT`; in the browser from the page's `?luna_mcp=`.

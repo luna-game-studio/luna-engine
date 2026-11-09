@@ -197,10 +197,14 @@ fn caught(ctx: &Ctx, e: Error) -> Fail {
             .unwrap_or_default()
     };
     let (name, message, stack) = (text("name"), text("message"), text("stack"));
-    let code = match o.get::<_, Option<i32>>("status") {
-        Ok(Some(s)) if name == "Status" && s < 0 => s,
-        _ => status::PANIC,
-    };
+    // A thrown status is a call's error: its message is what the caller sees.
+    if let Ok(Some(s)) = o.get::<_, Option<i32>>("status")
+        && name == "Status"
+        && s < 0
+    {
+        return (s, message);
+    }
+    let code = status::PANIC;
     let mut why = format!("{name}: {message}");
     if !stack.trim().is_empty() {
         why = format!("{why}\n{}", stack.trim_end());
@@ -248,9 +252,10 @@ impl Host {
         let fail = |e: Error| e.to_string();
         let rt = Runtime::new().map_err(fail)?;
         rt.set_max_stack_size(STACK);
+        let per_frame = (limits.fuel_per_frame / CHECKPOINTS_PER_INTERRUPT).max(1);
         let fuel = Arc::new(Fuel {
-            left: AtomicU64::new(0),
-            per_frame: (limits.fuel_per_frame / CHECKPOINTS_PER_INTERRUPT).max(1),
+            left: AtomicU64::new(per_frame),
+            per_frame,
             out: AtomicBool::new(false),
         });
         if sandboxed {

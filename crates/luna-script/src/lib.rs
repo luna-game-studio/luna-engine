@@ -55,6 +55,7 @@ impl Default for ScriptSettings {
 /// The static module `luna.script`.
 pub struct ScriptHost;
 
+#[cfg(feature = "module")]
 impl Module for ScriptHost {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(MODULE, env!("CARGO_PKG_VERSION"))

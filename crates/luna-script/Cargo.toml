@@ -5,6 +5,13 @@ edition.workspace = true
 license.workspace = true
 description = "luna.script: the script host that runs JavaScript script modules on QuickJS-NG"
 
+[features]
+default = ["module"]
+# The data contract other module crates build against: `ScriptSettings` and the blob name.
+contract = []
+# The running module: the script host's `Module` impl.
+module = ["contract"]
+
 [dependencies]
 luna-abi = { path = "../luna-abi" }
 luna-app = { path = "../luna-app" }

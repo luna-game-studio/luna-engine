@@ -9,7 +9,8 @@ over the bridge's stdio: waits for frames on
 the WebGPU backend, drops a box with `physics.body.create` and follows it down with
 `physics.ray.cast`, reads `physics.stats` and `render.stats`, searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
-are listed with `build: linked` and run, renames the page with
+are listed with `build: linked` and run, checks the example counter script module runs on
+QuickJS-NG in the page, renames the page with
 `platform.title.set`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
 pasted picture, a copy event, `window.open`, a shape's picture as cursor), checks the demo's UI
@@ -547,6 +548,42 @@ def check_linked(bridge):
     return {"counter_total": total, "jump": jumps}
 
 
+def check_script(bridge):
+    """The example counter script module, which the page's App loads from its text, runs on
+    QuickJS-NG in the engine module: it spawns a counter, steps it and scales it by the gain."""
+
+    def invoke(capability, args=None):
+        err, body = bridge.invoke(capability, args)
+        if err:
+            raise RuntimeError(f"{capability}: {body}")
+        return body
+
+    name = "example.counter_js"
+    listed = {m["name"]: m for m in invoke("module.list")["modules"]}
+    m = listed.get(name) or {}
+    if m.get("build") != "script" or m.get("state") != "enabled":
+        raise RuntimeError(f"script module {name} in module.list: {m}")
+    entity = invoke("counter_js.spawn", {"count": 1})["entities"][0]
+    invoke("counter_js.gain.set", {"gain": 2})
+    value = wait_for(
+        "the script module stepping and scaling its counter",
+        10,
+        lambda: (lambda c: (c["scaled"] > 0 and c["scaled"] % 2 == 0, c))(counter_js(invoke, entity)),
+    )
+    script = [s for s in invoke("script.list")["scripts"] if s["name"] == name]
+    if not script or script[0].get("error") or script[0].get("backend") != "quickjs":
+        raise RuntimeError(f"script.list: {script}")
+    return value
+
+
+def counter_js(invoke, entity):
+    components = invoke("ecs.get", {"entity": entity})["components"]
+    return {
+        "counter": components["example.counter_js::Counter"]["value"],
+        "scaled": components["example.counter_js::Scaled"]["value"],
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "target" / "browser-smoke"))
@@ -644,6 +681,7 @@ def main():
         if err or doc.get("module") != "luna.renderer":
             raise RuntimeError(f"docs.get in the page: {doc}")
         report["linked"] = check_linked(bridge)
+        report["script"] = check_script(bridge)
 
         err, stats = bridge.invoke("render.stats")
         report["render"] = {k: stats.get(k) for k in ("backend", "adapter", "bindless", "frames", "frame_ms", "width", "height", "instances", "error")}

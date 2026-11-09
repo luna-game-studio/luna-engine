@@ -22,40 +22,46 @@ fn the_script_host_keeps_the_module_contract() {
 
 #[test]
 fn a_script_module_registers_its_contract_and_systems() {
-    check_module(counter_app, "example.counter").unwrap();
-    check_docs(counter_app, "example.counter").unwrap();
-    check_capabilities(counter_app, "example.counter").unwrap();
+    check_module(counter_app, "example.counter_js").unwrap();
+    check_docs(counter_app, "example.counter_js").unwrap();
+    check_capabilities(counter_app, "example.counter_js").unwrap();
     let app = counter_app();
-    let m = app.module("example.counter").unwrap();
+    let m = app.module("example.counter_js").unwrap();
     assert_eq!(m.manifest.build, luna_app::Build::Script);
     assert_eq!(m.manifest.requires[0].name, luna_script::MODULE);
     assert_eq!(
         m.systems,
-        ["example.counter.increment", "example.counter.scale"]
+        ["example.counter_js.increment", "example.counter_js.scale"]
     );
 }
 
 #[test]
 fn the_example_counter_counts_scales_and_sends() {
     let mut app = counter_app();
-    let spawned = app.invoke("counter.spawn", json!({ "count": 2 })).unwrap();
+    let spawned = app
+        .invoke("counter_js.spawn", json!({ "count": 2 }))
+        .unwrap();
     let e = luna_ecs::Entity::from_bits(spawned["entities"][0].as_u64().unwrap()).unwrap();
-    app.invoke("counter.gain.set", json!({ "gain": 3 }))
+    app.invoke("counter_js.gain.set", json!({ "gain": 3 }))
         .unwrap();
     for _ in 0..4 {
         app.update();
     }
-    assert_eq!(u32_of(&app, e, "example.counter::Counter"), Some(4));
-    assert_eq!(u32_of(&app, e, "example.counter::Scaled"), Some(12));
-    let gain = app.invoke("counter.gain.get", json!({})).unwrap();
+    assert_eq!(u32_of(&app, e, "example.counter_js::Counter"), Some(4));
+    // The fixed stage runs before the update stage: the last scale saw the counter at 3.
+    assert_eq!(u32_of(&app, e, "example.counter_js::Scaled"), Some(9));
+    let gain = app.invoke("counter_js.gain.get", json!({})).unwrap();
     assert_eq!(gain, json!({ "gain": 3 }));
-    let ch = app.world.channel_id("example.counter::Stepped").unwrap();
+    let ch = app.world.channel_id("example.counter_js::Stepped").unwrap();
     let mut cursor = luna_ecs::EventCursor {
         channel: ch,
         next: 0,
     };
     assert_eq!(app.world.read_events(&mut cursor).unwrap().count(), 8);
-    assert_eq!(listed(&mut app, "example.counter")["entry"], "counter.js");
+    assert_eq!(
+        listed(&mut app, "example.counter_js")["entry"],
+        "counter.js"
+    );
 }
 
 #[test]
@@ -129,13 +135,20 @@ fn a_changed_layout_migrates_on_reload() {
 fn disabling_luna_script_suspends_its_script_modules() {
     let mut app = counter_app();
     app.disable_module(luna_script::MODULE).unwrap();
-    assert_eq!(state(&app, "example.counter"), Some(ModuleState::Suspended));
-    assert!(app.capabilities().get("counter.spawn").is_none());
+    assert_eq!(
+        state(&app, "example.counter_js"),
+        Some(ModuleState::Suspended)
+    );
+    assert!(app.capabilities().get("counter_js.spawn").is_none());
 
     app.enable_module(luna_script::MODULE).unwrap();
 
-    assert_eq!(state(&app, "example.counter"), Some(ModuleState::Enabled));
-    app.invoke("counter.spawn", json!({ "count": 1 })).unwrap();
+    assert_eq!(
+        state(&app, "example.counter_js"),
+        Some(ModuleState::Enabled)
+    );
+    app.invoke("counter_js.spawn", json!({ "count": 1 }))
+        .unwrap();
 }
 
 #[test]

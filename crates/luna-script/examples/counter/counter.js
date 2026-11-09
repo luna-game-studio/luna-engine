@@ -1,5 +1,5 @@
 // An example script module: counters that an update system increments, sending a
-// `example.counter::Stepped` event per counter, and a fixed-step system that keeps each
+// `example.counter_js::Stepped` event per counter, and a fixed-step system that keeps each
 // counter's `Scaled` value at the counter times the gain on the module's singleton, marking
 // only the rows whose value changed. Capabilities spawn counters and read and set the gain.
 //
@@ -8,16 +8,16 @@
 
 import { capability, channel, component, entity, singleton, system, u32, Status } from "luna";
 
-export const Counter = component("example.counter::Counter", { value: u32 });
-export const Scaled = component("example.counter::Scaled", { value: u32 });
-export const Gain = component("example.counter::Gain", { value: u32 }, { default: { value: 1 } });
-export const Stepped = channel("example.counter::Stepped", { counter: entity, value: u32 }, { capacity: 1024 });
+export const Counter = component("example.counter_js::Counter", { value: u32 });
+export const Scaled = component("example.counter_js::Scaled", { value: u32 });
+export const Gain = component("example.counter_js::Gain", { value: u32 }, { default: { value: 1 } });
+export const Stepped = channel("example.counter_js::Stepped", { counter: entity, value: u32 }, { capacity: 1024 });
 
 export function load() {
-  const input = singleton("example.counter");
+  const input = singleton("example.counter_js");
 
   system({
-    name: "example.counter.increment",
+    name: "example.counter_js.increment",
     query: { write: [Counter] },
     sends: [Stepped],
     run(chunk) {
@@ -31,7 +31,7 @@ export function load() {
   });
 
   system({
-    name: "example.counter.scale",
+    name: "example.counter_js.scale",
     stage: "fixed",
     query: { read: [Counter], writeMarked: [Scaled] },
     reads: [Gain],
@@ -46,7 +46,7 @@ export function load() {
   });
 
   capability({
-    id: "counter.spawn", effects: "mutating",
+    id: "counter_js.spawn", effects: "mutating",
     summary: "Spawns `count` counters starting at 0; returns their entities.",
     args: { count: "integer" },
     examples: [{ args: { count: 2 }, note: "spawn two counters" }],
@@ -60,8 +60,8 @@ export function load() {
   });
 
   capability({
-    id: "counter.gain.set", effects: "mutating",
-    summary: "Sets the gain on the `example.counter` singleton that the scale system multiplies by.",
+    id: "counter_js.gain.set", effects: "mutating",
+    summary: "Sets the gain on the `example.counter_js` singleton that the scale system multiplies by.",
     args: { gain: "integer" },
     examples: [{ args: { gain: 3 }, note: "triple the scaled values" }],
   }, (cx, { gain }) => {
@@ -70,8 +70,8 @@ export function load() {
   });
 
   capability({
-    id: "counter.gain.get", effects: "read_only",
-    summary: "Reads the gain on the `example.counter` singleton (1 until it is set).",
+    id: "counter_js.gain.get", effects: "read_only",
+    summary: "Reads the gain on the `example.counter_js` singleton (1 until it is set).",
     examples: [{ args: {}, note: "read the gain" }],
   }, (cx) => ({ gain: cx.world.get(input, Gain)?.value ?? 1 }));
 }
