@@ -142,10 +142,13 @@ pub use widgets::panner::{
     ZOOM_HORIZONTAL, ZOOM_VERTICAL,
 };
 pub use widgets::rich_text::{
-    RICH_APPEND_BLOB, RICH_V_SCROLL_PART, RichTextDone, RichTextNode, RichTextPop,
-    RichTextScrollTo, UiRichDocs, UiRichText, UiRichTextState, rich_text_api, rich_text_append,
-    rich_text_edit, rich_text_parsed_text, rich_text_read, rich_text_scroll_bar,
-    rich_text_scroll_to_line, rich_text_scroll_to_paragraph,
+    RICH_APPEND_BLOB, RICH_FX_BLOB, RICH_FX_ENV_BLOB, RICH_MENU_COPY, RICH_MENU_SELECT_ALL,
+    RICH_SELECTED_BLOB, RICH_V_SCROLL_PART, RichFxGlyph, RichTextDone, RichTextMenu, RichTextNode,
+    RichTextPop, RichTextScrollTo, UiRichDocs, UiRichText, UiRichTextState, UiTextEffect,
+    rich_text_api, rich_text_append, rich_text_deselect, rich_text_edit, rich_text_is_menu_visible,
+    rich_text_menu_option, rich_text_parsed_text, rich_text_read, rich_text_scroll_bar,
+    rich_text_scroll_to_line, rich_text_scroll_to_paragraph, rich_text_select_all,
+    rich_text_selected_text,
 };
 pub use widgets::scroll::{
     FOCUS_PART, H_SCROLL_PART, HINT_BOTTOM_RIGHT_PART, HINT_TOP_LEFT_PART, SCROLL_HINT_MODE_ALL,
@@ -304,7 +307,7 @@ impl Module for UiModule {
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
-            .provides_api(widgets::rich_text::rich_text_api::NAME, 0)
+            .provides_api(widgets::rich_text::rich_text_api::NAME, 1)
             .provides_api(widgets::tree::tree_api::NAME, 0)
             .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
             .provides_api(widgets::graph::graph_api::NAME, 1)

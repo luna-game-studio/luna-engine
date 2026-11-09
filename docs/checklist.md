@@ -193,7 +193,7 @@
 - [x] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
 - [x] U24 TabBar 与 TabContainer — #93
 - [x] U28 TextEdit I：缓冲、撤销、多光标 — #97
-- [ ] U33 RichTextLabel II：图片、表格、特效、交互 — #102
+- [x] U33 RichTextLabel II：图片、表格、特效、交互 — #102
 - [x] U34 Tree I：模型、视图、选择 — #103
 - [x] U37 GraphEdit II：连线、选择、框架 — #106
 - [x] U38 ColorPicker 与 ColorPickerButton — #107
@@ -208,6 +208,7 @@
 - [x] U27b 视频解码：VideoStreamPlayer 的 Ogg Theora（Godot 内置格式），原生与 wasm；音轨解码为 PCM 供将来的音频模块使用 — #112
 - [x] U27c 渲染器多视图：把任意相机渲染到纹理，供 SubViewport 显示 3D 场景 — #113
 - [x] U40b 原生子窗口各自的无障碍树（每窗口一个 AccessKit 适配器） — #172
+- [ ] U33b 富文本按资产路径加载 [img] 与 [font] — #173
 
 ### C17 开发范式与架构改造（R11，地图 #115）
 - [x] 调研：各引擎的引擎层架构范式 — #116

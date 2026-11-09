@@ -90,6 +90,12 @@ pub fn from_ok_hsl(h: f32, s: f32, l: f32, a: f32) -> Rgba {
     [r, g, b, a].map(|x| x.clamp(0.0, 1.0))
 }
 
+/// Godot's `Color::from_ok_hsv`, clamped to 0..1.
+pub fn from_ok_hsv(h: f32, s: f32, v: f32, a: f32) -> Rgba {
+    let [r, g, b] = ok::okhsv_to_srgb(h, s, v);
+    [r, g, b, a].map(|x| x.clamp(0.0, 1.0))
+}
+
 /// Godot's `get_ok_hsl_h`, `_s` and `_l`: NaN reads 0, the rest is clamped to 0..1.
 pub fn ok_hsl(c: Rgba) -> [f32; 3] {
     let hsl = ok::srgb_to_okhsl([c[0], c[1], c[2]]);
@@ -398,6 +404,29 @@ mod ok {
             cmid + t * k1 / (1.0 - k2 * t)
         };
         oklab_to_linear_srgb([ll, c * a, c * b]).map(srgb_transfer)
+    }
+
+    pub fn okhsv_to_srgb(h: f32, s: f32, v: f32) -> [f32; 3] {
+        if v == 0.0 {
+            return [0.0; 3];
+        }
+        let (a, b) = ((2.0 * PI * h).cos(), (2.0 * PI * h).sin());
+        let cusp = find_cusp(a, b);
+        let (s_max, t_max) = (cusp[1] / cusp[0], cusp[1] / (1.0 - cusp[0]));
+        let s0 = 0.5;
+        let k = 1.0 - s0 / s_max;
+        let l_v = 1.0 - s * s0 / (s0 + t_max - t_max * k * s);
+        let c_v = s * t_max * s0 / (s0 + t_max - t_max * k * s);
+        let (mut l, mut c) = (v * l_v, v * c_v);
+        let l_vt = toe_inv(l_v);
+        let c_vt = c_v * l_vt / l_v;
+        let l_new = toe_inv(l);
+        c = c * l_new / l;
+        l = l_new;
+        let scale = oklab_to_linear_srgb([l_vt, a * c_vt, b * c_vt]);
+        let scale_l = (1.0 / scale[0].max(scale[1]).max(scale[2].max(0.0))).cbrt();
+        let (l, c) = (l * scale_l, c * scale_l);
+        oklab_to_linear_srgb([l, c * a, c * b]).map(srgb_transfer)
     }
 
     pub fn srgb_to_okhsl(rgb: [f32; 3]) -> [f32; 3] {

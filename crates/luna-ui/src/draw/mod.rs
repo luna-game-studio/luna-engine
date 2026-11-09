@@ -639,9 +639,11 @@ impl Draw {
             textures.get(t)
         };
         let boxes = paint::paint(&behind, world, &mut place);
-        // A foldable container's boxes may be drawn upside down, so they take transforms.
+        // A foldable container's boxes may be drawn upside down, so they take transforms; a rich
+        // text label's underlines and `[fgcolor]` boxes go over its glyphs.
         let own = [
             widgets::foldable::drawing(world, e),
+            widgets::rich_text::front(world, e),
             widgets::text_edit::draw::over(world, e),
         ]
         .concat();
