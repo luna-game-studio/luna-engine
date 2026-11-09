@@ -1,9 +1,11 @@
-//! Cross-platform API: window and event loop, input state, time, asset IO, logging and tasks.
+//! Cross-platform API: window and event loop, input state, time, asset IO, the file system,
+//! logging and tasks.
 //! The same API works natively and on wasm32 in the browser.
 
 mod actions;
 mod app;
 mod assets;
+pub mod fs;
 #[cfg(any(target_arch = "wasm32", feature = "gamepad"))]
 mod gamepad;
 mod input;
