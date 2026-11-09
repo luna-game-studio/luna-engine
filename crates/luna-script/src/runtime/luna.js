@@ -307,6 +307,32 @@ export function symbolName(id) {
   return check(raw.symbol_name(id));
 }
 
+/** The UTF-8 bytes of `text`, for a blob (the engine has no `TextEncoder`). */
+export function utf8(text) {
+  const out = [];
+  for (const ch of String(text)) {
+    const c = ch.codePointAt(0);
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  return Uint8Array.from(out);
+}
+
+/** The text of UTF-8 `bytes`, from a blob (the engine has no `TextDecoder`). */
+export function fromUtf8(bytes) {
+  let text = "";
+  for (let i = 0; i < bytes.length; ) {
+    const b = bytes[i++];
+    const more = b < 0x80 ? 0 : b < 0xe0 ? 1 : b < 0xf0 ? 2 : 3;
+    let c = more === 0 ? b : b & (0x3f >> more);
+    for (let k = 0; k < more; k++) c = (c << 6) | (bytes[i++] & 63);
+    text += String.fromCodePoint(c);
+  }
+  return text;
+}
+
 const systems = [];
 const capabilities = [];
 

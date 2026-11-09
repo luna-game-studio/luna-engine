@@ -164,6 +164,12 @@ export declare function symbol(name: string): number;
 /** The name of symbol `id`. */
 export declare function symbolName(id: number): string;
 
+/** The UTF-8 bytes of `text`, for a blob (the engine has no `TextEncoder`). */
+export declare function utf8(text: string): Uint8Array;
+
+/** The text of UTF-8 `bytes`, from a blob (the engine has no `TextDecoder`). */
+export declare function fromUtf8(bytes: Uint8Array): string;
+
 /** Deferred structural changes, within the declaration; applied after the system's last
  *  chunk or when the capability returns. */
 export interface Commands {

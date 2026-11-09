@@ -154,6 +154,23 @@ fn eval_calls_an_api_table_and_a_capability() {
 }
 
 #[test]
+fn eval_turns_text_into_utf8_bytes_and_back() {
+    let mut app = eval_app();
+
+    let out = eval(
+        &mut app,
+        r#"
+        import { utf8, fromUtf8 } from "luna";
+        const bytes = utf8("añ月🌙");
+        return { bytes: Array.from(bytes), text: fromUtf8(bytes) };
+        "#,
+    );
+
+    let bytes = [0x61, 0xc3, 0xb1, 0xe6, 0x9c, 0x88, 0xf0, 0x9f, 0x8c, 0x99];
+    assert_eq!(out.unwrap()["value"], json!({ "bytes": bytes, "text": "añ月🌙" }));
+}
+
+#[test]
 fn eval_cannot_call_eval() {
     let mut app = eval_app();
 
