@@ -702,12 +702,23 @@ impl Hover {
 }
 
 /// What a cell shows besides its boxes: its text (a label rect, alignment and colour), its
-/// icon's rect, its check box or range arrow (texture and position), all in tree space.
+/// icon's rect, its check box or range arrow (texture and position), a custom cell's content
+/// rect (where its drawing goes) and button box, all in tree space.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Content {
     pub label: Option<([f32; 4], u8, [f32; 4])>,
     pub icon: Option<[f32; 4]>,
     pub mark: Option<(Entity, [f32; 2])>,
+    pub custom: Option<[f32; 4]>,
+    pub button: Option<(&'static str, [f32; 4])>,
+}
+
+/// Whether the pointer's left button is held.
+fn left_held(world: &World) -> bool {
+    world
+        .find_singleton(luna_platform_module::PLATFORM)
+        .and_then(|p| world.get::<luna_platform_module::PointerState>(p))
+        .is_some_and(|p| p.buttons & 1 != 0)
 }
 
 fn color(world: &World, t: Entity, name: &str) -> [f32; 4] {
@@ -767,8 +778,45 @@ fn content(
         h - m.inner[1] - m.inner[3],
     ];
     let text_y = rect[1] + ((rect[3] - m.text_h) * 0.5).floor();
-    let col = cell_color(world, t, model, r, c, hover);
+    let mut col = cell_color(world, t, model, r, c, hover);
     let mut out = Content::default();
+    // Godot's custom cell: the game's drawing over the cell; editable, an arrow at its end and
+    // as a button a box before it, the text inside.
+    if cell.mode == CELL_MODE_CUSTOM {
+        out.custom = Some(view.mirror(rect));
+        if cell.editable {
+            let s = m.select_arrow;
+            if let Some(i) = icon(world, t, "select_arrow") {
+                let at = [
+                    rect[0] + rect[2] - s[0],
+                    rect[1] + ((rect[3] - s[1]) / 2.0).floor(),
+                ];
+                let at = view.mirror([at[0], at[1], s[0], s[1]]);
+                out.mark = Some((i, [at[0], at[1]]));
+            }
+            rect[2] -= s[0];
+            if cell.custom_button {
+                let name = match (hover.cell(r.item, c), left_held(world)) {
+                    (true, true) => "custom_button_pressed",
+                    (true, false) => "custom_button_hover",
+                    _ => "custom_button",
+                };
+                if name == "custom_button_hover" {
+                    col = color(world, t, "custom_button_font_highlight");
+                }
+                out.button = Some((name, view.mirror(rect)));
+                if let Some(b) = sb(world, t, "custom_button") {
+                    let (min, o) = (b.min_size(), b.offset());
+                    rect = [
+                        rect[0] + o[0],
+                        rect[1] + o[1],
+                        rect[2] - min[0],
+                        rect[3] - min[1],
+                    ];
+                }
+            }
+        }
+    }
     let label = |x: f32, w: f32, align: u8| {
         let r = view.mirror([x, text_y, w.max(0.0), m.text_h]);
         Some((r, align, col))
@@ -2963,6 +3011,18 @@ fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> Draw
                 }
             }
             let ct = content(world, t, model, view, r, &cb, &hover);
+            if let (Some(art), Some(cr)) = (cell.custom_draw, ct.custom) {
+                let blob = world.blob_id(DRAW_BLOB).and_then(|id| world.blob(art, id));
+                if let Some(bytes) = blob {
+                    let at = to_part(cr);
+                    d.append_moved(bytes, [at[0], at[1]]);
+                }
+            }
+            if let Some((name, br)) = ct.button
+                && let Some(b) = boxes(name)
+            {
+                d.style_box(b, to_part(br));
+            }
             if let Some((tex, at)) = ct.mark {
                 let s = texture_size(world, Some(tex)).map(|v| v as f32);
                 let mr = to_part([at[0], at[1], s[0], s[1]]);

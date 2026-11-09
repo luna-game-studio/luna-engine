@@ -452,3 +452,87 @@ fn scrolling_or_hiding_the_tree_closes_the_editor_without_a_commit() {
     assert!(!shown(&mut ui, w));
     assert_eq!(item_text(ui.world(), root, 0).unwrap(), "root");
 }
+
+// ---- custom cells drawn ----
+
+fn drawing_app() -> luna_app::App {
+    use luna_renderer::{Backend, RendererConfig, RendererModule, Target};
+    let mut app = luna_app::App::new();
+    let config = RendererConfig {
+        target: Target::Offscreen {
+            width: 200,
+            height: 200,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    };
+    app.add_module(RendererModule::new(config)).unwrap();
+    app.add_module(UiModule::default()).unwrap();
+    set_screen_size(&mut app.world, [200.0; 2], 1.0);
+    app
+}
+
+/// The drawn primitives of `kind`: their rects moved to the screen (no rotation or scale),
+/// back to front.
+fn prims(app: &mut luna_app::App, kind: luna_renderer::PrimKind) -> Vec<[f32; 4]> {
+    let root = screen_root(&mut app.world).unwrap();
+    let ui = luna_renderer::UiDrawData::read(&app.world, root);
+    let all = ui.order.iter().map(|&i| ui.prims[i as usize]);
+    all.filter(|p| p.kind_flags & 0xff == kind as u32)
+        .map(|p| {
+            let o = ui
+                .xforms
+                .get(p.xform as usize)
+                .map_or([0.0; 2], |x| x.origin);
+            [p.rect[0] + o[0], p.rect[1] + o[1], p.rect[2], p.rect[3]]
+        })
+        .collect()
+}
+
+#[test]
+fn a_custom_cell_draws_its_list_in_the_cell_and_as_a_button_a_box_and_an_arrow() {
+    use luna_renderer::PrimKind;
+    let mut app = drawing_app();
+    let root = screen_root(&mut app.world).unwrap();
+    let w = &mut app.world;
+    let t = spawn(w, "tree", Some(root)).unwrap();
+    set_size(w, t, [200.0, 200.0], false).unwrap();
+    let e = create_tree_item(w, t, None, -1).unwrap();
+    set_cell_mode(w, e, 0, CELL_MODE_CUSTOM).unwrap();
+    set_item_text(w, e, 0, "pick").unwrap();
+    // The game's drawing, in the cell's space.
+    let art = w.spawn_empty();
+    let mut list = draw::DrawList::new();
+    list.rect(
+        [2.0, 3.0, 5.0, 5.0],
+        [1.0, 0.0, 0.0, 1.0],
+        true,
+        -1.0,
+        false,
+    );
+    draw::set_draw(w, art, &list);
+    let mut c = item_cell(w, e, 0).unwrap();
+    c.custom_draw = Some(art);
+    set_item_cell(w, e, 0, c).unwrap();
+    app.update();
+    let cell = tree_item_rect(&app.world, e, 0, -1).unwrap();
+    let (x, y) = (cell[0] + 16.0, cell[1]);
+    let boxes = prims(&mut app, PrimKind::Box);
+    assert!(
+        boxes.contains(&[x + 2.0, y + 3.0, 5.0, 5.0]),
+        "{boxes:?} at {x}, {y}"
+    );
+    // Editable as a button: the `custom_button` box over the cell less the arrow.
+    let mut c = item_cell(&app.world, e, 0).unwrap();
+    c.editable = true;
+    c.custom_button = true;
+    c.custom_draw = None;
+    set_item_cell(&mut app.world, e, 0, c).unwrap();
+    app.update();
+    let images_before = prims(&mut app, PrimKind::Image).len();
+    let styles = prims(&mut app, PrimKind::StyleBox);
+    let last = *styles.last().unwrap();
+    assert_eq!((last[0], last[1], last[3]), (x, y, cell[3]));
+    assert!(last[2] < cell[2] - 16.0, "the arrow keeps its room");
+    assert!(images_before >= 1, "the arrow is drawn");
+}

@@ -225,7 +225,9 @@ component! {
     /// its text; a range cell's `value` within `min`, `max` by `step`; `checked` and
     /// `indeterminate` of a check cell; `selectable`, `selected`, `editable`; an editable
     /// string cell with `edit_multiline` edits in a text edit; an editable custom cell with
-    /// `custom_button` draws as a button and pops up only from its arrow; `expand_right` spills it into
+    /// `custom_button` draws as a button and pops up only from its arrow; a custom cell draws
+    /// the `luna-ui::draw` blob of its `custom_draw` entity in its space (Godot's custom draw
+    /// callback); `expand_right` spills it into
     /// the empty cells after it; `color` replaces the text colour with `custom_color`,
     /// `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`.
     pub struct UiTreeCell {
@@ -254,6 +256,7 @@ component! {
         pub bg_outline: bool,
         pub edit_multiline: bool,
         pub custom_button: bool,
+        pub custom_draw: Option<Entity>,
     }
 }
 
@@ -285,6 +288,7 @@ impl Default for UiTreeCell {
             bg_outline: false,
             edit_multiline: false,
             custom_button: false,
+            custom_draw: None,
         }
     }
 }
@@ -409,6 +413,9 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         (SB, "title_button_normal"),
         (SB, "title_button_hover"),
         (SB, "title_button_pressed"),
+        (SB, "custom_button"),
+        (SB, "custom_button_hover"),
+        (SB, "custom_button_pressed"),
         (DATA_CONSTANT, "h_separation"),
         (DATA_CONSTANT, "v_separation"),
         (DATA_CONSTANT, "item_margin"),
@@ -440,6 +447,14 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         (DATA_COLOR, "guide_color"),
         (DATA_COLOR, "title_button_color"),
         (DATA_COLOR, "scroll_hint_color"),
+        (DATA_COLOR, "custom_button_font_highlight"),
+        (DATA_COLOR, "drop_on_item_color"),
+        (DATA_COLOR, "drop_position_color"),
+        (DATA_CONSTANT, "children_hl_line_width"),
+        (DATA_CONSTANT, "parent_hl_line_width"),
+        (DATA_CONSTANT, "dragging_unfold_wait_msec"),
+        (DATA_CONSTANT, "scroll_border"),
+        (DATA_CONSTANT, "scroll_speed"),
         (DATA_ICON, "checked"),
         (DATA_ICON, "checked_disabled"),
         (DATA_ICON, "unchecked"),
