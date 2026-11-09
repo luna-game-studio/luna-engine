@@ -36,6 +36,7 @@ use luna_platform_module::{
     INPUT_WHEEL, InputEvent, PLATFORM, PointerCursor,
 };
 
+pub(crate) use dnd::state as drag_state;
 pub use dnd::{
     DRAG_DATA, PREVIEW_LAYER, UiDrag, UiDragSource, UiDropTarget, cancel_drag, dragging, force_drag,
 };
@@ -239,6 +240,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
             && (widgets::line_edit::pointer(world, n, ev.record, at)
                 || widgets::spin_box::pointer(world, n, ev.record, at))
         {
+            return true;
+        }
+        if f != MOUSE_IGNORE && widgets::tabs::pointer(world, n, ev.record, at) {
             return true;
         }
         if f != MOUSE_IGNORE && widgets::scroll::pointer(world, n, ev.record, at) {

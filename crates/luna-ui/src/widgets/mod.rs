@@ -16,6 +16,8 @@ pub mod scroll;
 pub mod spin_box;
 pub mod split;
 pub mod subviewport;
+pub mod tab_container;
+pub mod tabs;
 mod texture_button;
 pub mod video;
 pub mod visuals;
