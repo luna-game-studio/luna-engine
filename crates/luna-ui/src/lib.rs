@@ -78,6 +78,13 @@ pub use widgets::panner::{
     PAN_DRAG_ZOOM, PanContext, PanInput, PanOut, SCROLL_PANS, SCROLL_ZOOMS, UiViewPanner,
     ZOOM_HORIZONTAL, ZOOM_VERTICAL,
 };
+pub use widgets::scroll::{
+    FOCUS_PART, H_SCROLL_PART, HINT_BOTTOM_RIGHT_PART, HINT_TOP_LEFT_PART, SCROLL_HINT_MODE_ALL,
+    SCROLL_HINT_MODE_BOTTOM_AND_RIGHT, SCROLL_HINT_MODE_DISABLED, SCROLL_HINT_MODE_TOP_AND_LEFT,
+    SCROLL_MODE_AUTO, SCROLL_MODE_DISABLED, SCROLL_MODE_MAXIMIZE_FIRST, SCROLL_MODE_RESERVE,
+    SCROLL_MODE_SHOW_ALWAYS, SCROLL_MODE_SHOW_NEVER, Scroll, UiScroll, V_SCROLL_PART,
+    ensure_control_visible, scroll_api, scroll_bars, scroll_offset, set_scroll,
+};
 pub use widgets::split::{
     SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
     split_action, split_draggers, split_offsets, step_split_offset,
@@ -150,6 +157,9 @@ pub fn init(world: &mut World) {
     widgets::button::register(world);
     widgets::foldable::register(world);
     widgets::tabs::register(world);
+    widgets::menu::register(world);
+    widgets::menu_button::register(world);
+    widgets::scroll::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -184,6 +194,8 @@ impl Module for UiModule {
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::foldable::foldable_api::NAME, 0)
             .provides_api(widgets::tabs::tabs_api::NAME, 0)
+            .provides_api(widgets::menu::menu_api::NAME, 0)
+            .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
@@ -229,6 +241,8 @@ impl Module for UiModule {
         input::provide_focus_api(ctx)?;
         widgets::foldable::provide(ctx)?;
         widgets::tabs::provide(ctx)?;
+        widgets::menu::provide(ctx)?;
+        widgets::scroll::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)
     }

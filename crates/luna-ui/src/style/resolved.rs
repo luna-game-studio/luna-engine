@@ -75,6 +75,7 @@ impl Styles {
             track::<crate::widgets::foldable::UiFoldable>(world, Scope::Node),
             track::<crate::widgets::tabs::UiTabBar>(world, Scope::Node),
             track::<crate::widgets::tab_container::UiTabContainer>(world, Scope::Node),
+            track::<crate::widgets::scroll::UiScroll>(world, Scope::Node),
             track::<UiNode>(world, Scope::Subtree),
             track::<Hierarchy>(world, Scope::Moved),
             track::<UiTheme>(world, Scope::Theme),

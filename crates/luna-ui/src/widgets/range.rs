@@ -25,6 +25,7 @@ pub use progress::{
     set_radial_initial_angle,
 };
 pub use scroll_bar::UiScrollBar;
+pub(crate) use scroll_bar::{scroll, scroll_to};
 pub use slider::{
     TICK_POSITION_BOTH, TICK_POSITION_BOTTOM_RIGHT, TICK_POSITION_CENTER, TICK_POSITION_TOP_LEFT,
     UiSlider,

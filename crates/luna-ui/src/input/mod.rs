@@ -53,7 +53,7 @@ pub use hit::{
 };
 pub(crate) use hit::{has_point, shown_in};
 pub use keys::CONSUMES;
-pub(crate) use keys::key_cause;
+pub(crate) use keys::{action_matches, device_event, key_cause};
 pub use nav::{
     SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, find_focus_neighbor, find_next_valid_focus,
     find_prev_valid_focus,
@@ -229,6 +229,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
         if f != MOUSE_IGNORE && widgets::tabs::pointer(world, n, ev.record, ev.at) {
             return true;
         }
+        if f != MOUSE_IGNORE && widgets::scroll::pointer(world, n, ev.record, ev.at) {
+            return true;
+        }
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
         if f == MOUSE_STOP && !force_pass {
             return true;
@@ -394,6 +397,13 @@ impl Router {
         let cause = cause_of(r);
         if let Some(handled) = self.windows(world, root, r) {
             return handled;
+        }
+        let at = match r.kind {
+            INPUT_POINTER_MOVED => to_root(world, root, [r.x, r.y]),
+            _ => self.at(world, root),
+        };
+        if widgets::menu::route(world, r, at, self.keys.apple) {
+            return true;
         }
         match r.kind {
             INPUT_POINTER_MOVED => {

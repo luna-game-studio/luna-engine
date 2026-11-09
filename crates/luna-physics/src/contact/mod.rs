@@ -7,6 +7,7 @@ mod estimate;
 pub(crate) mod manager;
 
 pub use estimate::{CollisionEstimationResult, estimate_collision_response};
+pub use manager::ContactInfo;
 pub(crate) use manager::{ContactBatch, ContactConstraintManager, ContactWriter, StepInfo};
 
 use crate::body::{Body, BodyId};

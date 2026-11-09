@@ -38,6 +38,10 @@ fn arranger_json(a: &Arranger) -> Value {
         Arranger::TabContainer(t) => {
             json!({"tab_container": {"tabs": t.tabs, "header": t.header()}})
         }
+        Arranger::Menu(m) => json!({"menu": {"panel": m.panel, "min": m.min}}),
+        Arranger::Scroll(s) => {
+            json!({"scroll": {"modes": s.modes, "margins": s.margins, "scroll": s.scroll}})
+        }
     }
 }
 

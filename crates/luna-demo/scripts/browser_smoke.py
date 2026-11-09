@@ -4,13 +4,13 @@
 Builds the wasm demo (`build_web.sh`) and `luna-mcp`, serves `crates/luna-demo/web` on a free
 localhost port, starts the bridge, opens the page in headless Chrome through `agent-browser`
 (hardware Vulkan, not SwiftShader), then speaks MCP over the bridge's stdio: waits for frames on
-the WebGPU backend, drops a box with `physics.create_body` and follows it down with
-`physics.raycast`, reads `physics.stats` and `render.stats`, searches the page's own docs
+the WebGPU backend, drops a box with `physics.body.create` and follows it down with
+`physics.ray.cast`, reads `physics.stats` and `render.stats`, searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), renames the page with
 `platform.set_title`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
 pasted picture, a copy event, `window.open`, a shape's picture as cursor), saves a browser screenshot (into `target/browser-smoke/`) and a second one
-with `physics.debug_draw` on, then opens the
+with `physics.debug_draw.set` on, then opens the
 page again with a WebGPU adapter request that never finishes and waits for `render.stats` to report
 that the renderer gave up on the device while physics keeps stepping. Fails unless all of that
 worked and the screenshot shows more than sky. In between it builds the advanced physics scene
@@ -345,15 +345,15 @@ def main():
         report["adapter"] = stats.get("adapter")
 
         drop = {"shape": {"kind": "box", "half_extents": [0.6, 0.6, 0.6]}, "position": [30.0, 12.0, 30.0]}
-        err, body = bridge.invoke("physics.create_body", drop)
+        err, body = bridge.invoke("physics.body.create", drop)
         if err:
-            raise RuntimeError(f"physics.create_body: {body}")
+            raise RuntimeError(f"physics.body.create: {body}")
         dropped = body["entity"]
         ray = {"origin": [30.0, 40.0, 30.0], "direction": [0.0, -1.0, 0.0]}
 
         def box_top():
             """Height of the dropped box's top under the ray, or None."""
-            err, hit = bridge.invoke("physics.raycast", ray)
+            err, hit = bridge.invoke("physics.ray.cast", ray)
             if err or not hit.get("hit") or hit.get("entity") != dropped:
                 return None
             return hit["point"][1]
@@ -384,8 +384,8 @@ def main():
         )
         hits = [h["id"] for h in found["structuredContent"]["hits"]]
         report["docs_search"] = hits[:3]
-        if "physics.create_body" not in hits[:3]:
-            raise RuntimeError(f"docs.search in the page did not find physics.create_body: {hits}")
+        if "physics.body.create" not in hits[:3]:
+            raise RuntimeError(f"docs.search in the page did not find physics.body.create: {hits}")
         err, doc = bridge.invoke("docs.get", {"id": "op.render.deferred"})
         if err or doc.get("module") != "luna.renderer":
             raise RuntimeError(f"docs.get in the page: {doc}")

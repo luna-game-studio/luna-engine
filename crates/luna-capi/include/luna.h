@@ -911,8 +911,9 @@ LunaStatus luna_result_set(struct LunaResult *result, const char *json, size_t l
 // `app` must be a live App.
 LunaStatus luna_physics_add_module(struct LunaApp *app);
 
-// Spawns an entity with a rigid body and writes its id to `out_entity`. The body exists when
-// the call returns.
+// Spawns an entity with a rigid body and writes its id to `out_entity`. The next sync-in (the
+// next fixed step, or a `luna_physics_*` call that reads the simulation) makes the body, so
+// creating many bodies one call at a time costs one batch.
 //
 // # Safety
 // `app` must be a live App, `desc` and `out_entity` valid pointers.
