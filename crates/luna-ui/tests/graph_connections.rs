@@ -527,3 +527,304 @@ fn following_a_slots_connection_focuses_the_node_at_its_other_end() {
         "lost with the focus"
     );
 }
+
+/// The `draw` blob of graph edit `g`'s part `name`.
+fn part_drawing(ui: &mut UiTestApp, g: Entity, name: &str) -> Vec<u8> {
+    let p = graph_part(ui.world(), g, name).unwrap();
+    let id = ui.world().register_blob(draw::DRAW_BLOB);
+    ui.world().blob(p, id).unwrap_or_default().to_vec()
+}
+
+#[test]
+fn connections_draw_on_their_layer_behind_the_nodes_and_above_the_frames() {
+    let mut ui = UiTestApp::new();
+    let (g, a, b) = pair(&mut ui, 0);
+    let f = ui.spawn("graph_frame", g);
+    assert!(part_drawing(&mut ui, g, CONNECTIONS_PART).is_empty());
+    connect_graph_nodes(ui.world(), g, a, 0, b, 0, false).unwrap();
+    ui.step();
+    assert!(!part_drawing(&mut ui, g, CONNECTIONS_PART).is_empty());
+    let layer = graph_part(ui.world(), g, CONNECTIONS_PART).unwrap();
+    let kids = tree::children(ui.world(), g);
+    assert_eq!(&kids[..4], &[f, layer, a, b]);
+    // A connection whose node is gone goes with it, unless kept alive.
+    connect_graph_nodes(ui.world(), g, b, 0, a, 0, true).unwrap();
+    ui.world().despawn(b);
+    ui.step();
+    let left = graph_connections(ui.world(), g);
+    assert_eq!(left.len(), 1);
+    assert!(left[0].keep_alive);
+}
+
+/// A frame under `g` and a node attached to it at `offset`.
+fn framed(ui: &mut UiTestApp, g: Entity, offset: [f32; 2]) -> (Entity, Entity) {
+    let f = ui.spawn("graph_frame", g);
+    let n = node(ui, g, offset, 0);
+    ui.step();
+    attach_graph_element_to_frame(ui.world(), n, f).unwrap();
+    (f, n)
+}
+
+fn title_height(ui: &UiTestApp, f: Entity) -> f32 {
+    let row = graph_node_titlebar(&ui.app.world, f).unwrap();
+    // The default theme's frame title bar box has margins of 4.
+    ui.get::<UiMeasure>(row).min[1].trunc() + 8.0
+}
+
+#[test]
+fn a_frame_fits_around_its_elements_and_reports_its_rect() {
+    let mut ui = UiTestApp::new();
+    let g = graph(&mut ui);
+    ui.step();
+    ui.events();
+    let (f, n) = framed(&mut ui, g, [100.0, 200.0]);
+    assert_eq!(graph_frame_elements(ui.world(), f), vec![n]);
+    assert_eq!(graph_element_frame(ui.world(), n), Some(f));
+    let size = ui.size(n);
+    let top = 40f32.max(title_height(&ui, f));
+    let want = [60.0, 200.0 - top, size[0] + 80.0, size[1] + top + 40.0];
+    let evs = seen(&mut ui, &["frame_rect_changed"]);
+    assert_eq!(evs.len(), 1);
+    assert_eq!((evs[0].1, evs[0].2), (g, Some(f)));
+    assert_eq!(evs[0].5, want.map(|v| v as f64));
+    let el = ui.get::<UiGraphElement>(f);
+    assert_eq!(
+        (el.position_offset, el.size),
+        ([want[0], want[1]], [want[2], want[3]])
+    );
+
+    // It follows the element, and shrinks with it.
+    ui.get_mut::<UiGraphElement>(n).position_offset = [40.0, 200.0];
+    ui.step();
+    assert_eq!(seen(&mut ui, &["frame_rect_changed"]).len(), 1);
+    assert_eq!(ui.get::<UiGraphElement>(f).position_offset[0], 0.0);
+    ui.step();
+    assert!(
+        seen(&mut ui, &["frame_rect_changed"]).is_empty(),
+        "no change, no event"
+    );
+
+    // Without autoshrink it only grows.
+    ui.get_mut::<UiGraphFrame>(f).autoshrink_enabled = false;
+    ui.get_mut::<UiGraphElement>(n).position_offset = [140.0, 200.0];
+    ui.step();
+    assert_eq!(ui.get::<UiGraphElement>(f).position_offset[0], 0.0);
+
+    detach_graph_element_from_frame(ui.world(), n).unwrap();
+    assert_eq!(graph_element_frame(ui.world(), n), None);
+    assert!(attach_graph_element_to_frame(ui.world(), f, f).is_err());
+    assert!(
+        attach_graph_element_to_frame(ui.world(), f, n).is_err(),
+        "no frame"
+    );
+}
+
+#[test]
+fn dragging_a_frame_by_its_title_bar_moves_its_elements() {
+    let mut ui = UiTestApp::new();
+    let g = graph(&mut ui);
+    let (f, n) = framed(&mut ui, g, [100.0, 200.0]);
+    ui.get_mut::<UiGraphEdit>(g).snapping_enabled = false;
+    ui.step();
+    ui.events();
+    let at = ui.position(f);
+    let grab = [at[0] + 50.0, at[1] + 5.0];
+    ui.mouse_button(grab, MouseButton::Left, true);
+    assert!(selected(&ui, f) && !selected(&ui, n));
+    ui.mouse_motion([grab[0] + 30.0, grab[1] + 10.0]);
+    ui.mouse_button([grab[0] + 30.0, grab[1] + 10.0], MouseButton::Left, false);
+    assert_eq!(ui.get::<UiGraphElement>(n).position_offset, [130.0, 210.0]);
+    let evs = seen(&mut ui, &["dragged"]);
+    let dragged: Vec<Entity> = evs.iter().map(|e| e.1).collect();
+    assert_eq!(dragged, vec![f, n]);
+    assert_eq!(evs[1].5, [100.0, 200.0, 130.0, 210.0]);
+}
+
+#[test]
+fn the_inside_of_a_frame_belongs_to_the_canvas() {
+    let mut ui = UiTestApp::new();
+    let g = graph(&mut ui);
+    let (f, _) = framed(&mut ui, g, [100.0, 200.0]);
+    ui.step();
+    let at = ui.position(f);
+    let size = ui.size(f);
+    // Inside the frame, off the node and the frame's grab band.
+    let inside = [at[0] + 20.0, at[1] + size[1] - 20.0];
+    ui.mouse_button(inside, MouseButton::Left, true);
+    assert!(!selected(&ui, f));
+    assert!(ui.get::<UiGraphGesture>(g).box_selecting);
+    ui.mouse_button(inside, MouseButton::Left, false);
+}
+
+#[test]
+fn elements_dropped_on_a_frame_request_to_be_linked_to_it() {
+    let mut ui = UiTestApp::new();
+    let g = graph(&mut ui);
+    let (f, _) = framed(&mut ui, g, [100.0, 200.0]);
+    let free = node(&mut ui, g, [500.0, 100.0], 0);
+    ui.step();
+    ui.events();
+    let from = [ui.position(free)[0] + 20.0, ui.position(free)[1] + 10.0];
+    let to = [ui.position(f)[0] + 30.0, ui.position(f)[1] + 30.0];
+    drag(&mut ui, from, to);
+    let evs = ui.events();
+    let linked: Vec<_> = evs
+        .into_iter()
+        .filter(|(ev, _)| ui.kind_name(ev.kind) == "graph_elements_linked_to_frame_request")
+        .collect();
+    assert_eq!(linked.len(), 1);
+    assert_eq!((linked[0].0.source, linked[0].0.item), (Some(g), Some(f)));
+    assert_eq!(listed(&linked[0].1), vec![free.to_bits()]);
+}
+
+#[test]
+fn the_minimap_sits_at_the_bottom_right_and_a_press_on_it_centres_the_view_there() {
+    let mut ui = UiTestApp::new();
+    let g = graph(&mut ui);
+    ui.step();
+    let m = graph_part(ui.world(), g, MINIMAP_PART).unwrap();
+    assert_eq!(ui.position(m), [548.0, 428.0]);
+    assert_eq!(ui.size(m), [240.0, 160.0]);
+    assert!(!part_drawing(&mut ui, g, MINIMAP_PART).is_empty());
+    // The scroll range is (-800, -600)..(800, 600): the minimap's centre is the graph origin.
+    ui.click([668.0, 508.0]);
+    assert_eq!(ui.get::<UiGraphEdit>(g).scroll_offset, [-400.0, -300.0]);
+    // Its resizer at the top-left grows it toward the top-left.
+    ui.mouse_button([550.0, 430.0], MouseButton::Left, true);
+    ui.mouse_motion([540.0, 420.0]);
+    ui.mouse_button([540.0, 420.0], MouseButton::Left, false);
+    assert_eq!(ui.get::<UiGraphEdit>(g).minimap_size, [250.0, 170.0]);
+    ui.get_mut::<UiGraphEdit>(g).minimap_enabled = false;
+    ui.step();
+    assert!(!ui.get::<UiCanvas>(m).visible);
+}
+
+#[test]
+fn arranging_lays_connected_nodes_out_in_layers_the_same_way_each_time() {
+    let mut ui = UiTestApp::new();
+    let g = graph(&mut ui);
+    ui.get_mut::<UiGraphEdit>(g).snapping_enabled = false;
+    let c = node(&mut ui, g, [37.0, 410.0], 0);
+    let a = node(&mut ui, g, [10.0, 20.0], 0);
+    let b = node(&mut ui, g, [500.0, 300.0], 0);
+    let w = ui.world();
+    connect_graph_nodes(w, g, a, 0, b, 0, false).unwrap();
+    connect_graph_nodes(w, g, a, 0, c, 0, false).unwrap();
+    ui.step();
+    ui.events();
+    let arrange = graph_part(ui.world(), g, ARRANGE_PART).unwrap();
+    widgets::button::press(ui.world(), arrange).unwrap();
+    let evs = seen(&mut ui, &["begin_node_move", "dragged", "end_node_move"]);
+    assert_eq!(
+        names(&evs),
+        vec![
+            "begin_node_move",
+            "dragged",
+            "dragged",
+            "dragged",
+            "end_node_move"
+        ]
+    );
+    let wa = ui.size(a)[0];
+    let hc = ui.size(c)[1];
+    let at = |ui: &UiTestApp, e| ui.get::<UiGraphElement>(e).position_offset;
+    // a feeds the others: it is the first layer and keeps its place; b and c follow in child
+    // order, level with a and stacked 100 apart.
+    assert_eq!(at(&ui, a), [10.0, 20.0]);
+    assert_eq!(at(&ui, c), [10.0 + wa + 100.0, 20.0]);
+    assert_eq!(at(&ui, b), [10.0 + wa + 100.0, 20.0 + hc + 100.0]);
+    let before = [at(&ui, a), at(&ui, b), at(&ui, c)];
+    arrange_graph_nodes(ui.world(), g).unwrap();
+    assert_eq!([at(&ui, a), at(&ui, b), at(&ui, c)], before);
+}
+
+#[test]
+fn the_api_table_connects_lists_rules_frames_and_arranges() {
+    use luna_abi::status::{INVALID, NOT_FOUND};
+    use luna_ui::widgets::graph::*;
+    let mut ui = UiTestApp::new();
+    let (g, a, b) = pair(&mut ui, 1);
+    let f = ui.spawn("graph_frame", g);
+    ui.step();
+    let api = ui.app.api(graph_api::NAME).unwrap();
+    let w = &mut ui.app.world;
+    let link = GraphLink {
+        node: Some(g),
+        from: Some(a),
+        to: Some(b),
+        keep_alive: 1,
+        ..GraphLink::default()
+    };
+    graph_api::connect(&api, &mut *w, &link).unwrap();
+    let activity = GraphLink {
+        activity: 0.25,
+        ..link
+    };
+    graph_api::set_connection_activity(&api, &mut *w, &activity).unwrap();
+    let first = GraphIndex {
+        node: Some(g),
+        index: 0,
+    };
+    let got = graph_api::connection(&api, &mut *w, &first).unwrap();
+    assert_eq!(
+        (got.from, got.to, got.activity, got.keep_alive),
+        (Some(a), Some(b), 0.25, 1)
+    );
+    let second = GraphIndex { index: 1, ..first };
+    assert_eq!(
+        graph_api::connection(&api, &mut *w, &second).unwrap_err(),
+        INVALID
+    );
+    graph_api::disconnect(&api, &mut *w, &link).unwrap();
+    assert!(graph_connections(w, g).is_empty());
+
+    let rule = GraphTypeRule {
+        node: Some(g),
+        rule: 0,
+        a: 0,
+        b: 1,
+        on: 1,
+    };
+    graph_api::set_type_rule(&api, &mut *w, &rule).unwrap();
+    assert!(is_valid_graph_connection_type(w, g, 0, 1));
+    let bad = GraphTypeRule { rule: 7, ..rule };
+    assert_eq!(
+        graph_api::set_type_rule(&api, &mut *w, &bad).unwrap_err(),
+        INVALID
+    );
+
+    let attach = GraphAttach {
+        node: Some(a),
+        frame: Some(f),
+    };
+    graph_api::attach_to_frame(&api, &mut *w, &attach).unwrap();
+    assert_eq!(graph_element_frame(w, a), Some(f));
+    let detach = GraphAttach {
+        frame: None,
+        ..attach
+    };
+    graph_api::attach_to_frame(&api, &mut *w, &detach).unwrap();
+    assert_eq!(graph_element_frame(w, a), None);
+
+    let of = GraphOf { node: Some(g) };
+    graph_api::arrange(&api, &mut *w, &of).unwrap();
+    assert_eq!(
+        graph_api::end_connection_drag(&api, &mut *w, &of).unwrap_err(),
+        INVALID,
+        "no drag"
+    );
+    let not = GraphOf { node: Some(a) };
+    assert_eq!(
+        graph_api::arrange(&api, &mut *w, &not).unwrap_err(),
+        NOT_FOUND
+    );
+    let near = GraphNear {
+        node: Some(g),
+        at: [0.0; 2],
+        max_distance: 4.0,
+    };
+    assert_eq!(
+        graph_api::closest_connection(&api, &mut *w, &near).unwrap_err(),
+        INVALID
+    );
+}

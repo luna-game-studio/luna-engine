@@ -248,9 +248,69 @@ component! {
     pub struct GraphDone {}
 }
 
+component! {
+    /// A connection of graph edit `node` in `luna.ui.graph.v1`: output port `from_port` of
+    /// `from` to input port `to_port` of `to`, its `activity` and `keep_alive` (1 kept).
+    #[derive(Default)]
+    pub struct GraphLink {
+        pub node: Option<Entity>,
+        pub from: Option<Entity>,
+        pub to: Option<Entity>,
+        pub from_port: i32,
+        pub to_port: i32,
+        pub activity: f32,
+        pub keep_alive: u32,
+    }
+}
+
+impl GraphLink {
+    fn of(g: Entity, c: &super::graph_connect::GraphConnection) -> GraphLink {
+        GraphLink {
+            node: Some(g),
+            from: Some(c.from),
+            to: Some(c.to),
+            from_port: c.from_port,
+            to_port: c.to_port,
+            activity: c.activity,
+            keep_alive: c.keep_alive as u32,
+        }
+    }
+}
+
+component! {
+    /// Input of `luna.ui.graph.v1` `set_type_rule`.
+    #[derive(Default)]
+    pub struct GraphTypeRule { pub node: Option<Entity>, pub rule: u32, pub a: i32, pub b: i32, pub on: u32 }
+}
+
+component! {
+    /// Input of `luna.ui.graph.v1` `attach_to_frame`.
+    #[derive(Default)]
+    pub struct GraphAttach { pub node: Option<Entity>, pub frame: Option<Entity> }
+}
+
+component! {
+    /// Input of the `luna.ui.graph.v1` entries that act on one graph edit.
+    #[derive(Default)]
+    pub struct GraphOf { pub node: Option<Entity> }
+}
+
+component! {
+    /// Input of `luna.ui.graph.v1` `connection`.
+    #[derive(Default)]
+    pub struct GraphIndex { pub node: Option<Entity>, pub index: u32 }
+}
+
+component! {
+    /// Input of `luna.ui.graph.v1` `closest_connection`.
+    #[derive(Default)]
+    pub struct GraphNear { pub node: Option<Entity>, pub at: [f32; 2], pub max_distance: f32 }
+}
+
 luna_app::api_facade! {
     /// Typed calls into `luna.ui.graph.v1`: zoom, scrolling, element placement and selection,
-    /// slots and ports of graph edits from any module.
+    /// slots and ports, connections, type rules, frames and arranging of graph edits from any
+    /// module.
     pub mod graph_api = "luna.ui.graph.v1" {
         0 => fn set_zoom(GraphZoom) -> GraphDone;
         1 => fn set_scroll_offset(GraphPoint) -> GraphDone;
@@ -260,6 +320,15 @@ luna_app::api_facade! {
         5 => fn set_slot(crate::widgets::graph_node::GraphSetSlot) -> GraphDone;
         6 => fn clear_slot(crate::widgets::graph_node::GraphClearSlot) -> GraphDone;
         7 => fn port(crate::widgets::graph_node::GraphPortOf) -> crate::widgets::graph_node::GraphPort;
+        8 => fn connect(GraphLink) -> GraphDone;
+        9 => fn disconnect(GraphLink) -> GraphDone;
+        10 => fn set_connection_activity(GraphLink) -> GraphDone;
+        11 => fn connection(GraphIndex) -> GraphLink;
+        12 => fn closest_connection(GraphNear) -> GraphLink;
+        13 => fn set_type_rule(GraphTypeRule) -> GraphDone;
+        14 => fn attach_to_frame(GraphAttach) -> GraphDone;
+        15 => fn arrange(GraphOf) -> GraphDone;
+        16 => fn end_connection_drag(GraphOf) -> GraphDone;
     }
 }
 
@@ -269,6 +338,7 @@ pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app:
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {
+    use super::graph_connect as gc;
     use super::graph_node as gn;
     use luna_abi::status::{INVALID, NOT_FOUND, WRONG_PHASE};
     let cause = events::CAUSE_API;
@@ -355,7 +425,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 gn::clear_graph_slot(w, n, i.index);
             }
         }
-        _ => {
+        7 => {
             let (i, w) = input!(gn::GraphPortOf);
             let Some(n) = node(w, i.node) else {
                 return NOT_FOUND;
@@ -365,6 +435,77 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 Some(p) => call.output(p),
                 None => INVALID,
             };
+        }
+        8..=10 => {
+            let (i, w) = input!(GraphLink);
+            let Some(g) = edit(w, i.node) else {
+                return NOT_FOUND;
+            };
+            let (Some(from), Some(to)) = (i.from, i.to) else {
+                return INVALID;
+            };
+            let (fp, tp) = (i.from_port, i.to_port);
+            match call.entry {
+                8 => {
+                    let _ = gc::connect_graph_nodes(w, g, from, fp, to, tp, i.keep_alive != 0);
+                }
+                9 => gc::disconnect_graph_nodes(w, g, from, fp, to, tp),
+                _ => gc::set_graph_connection_activity(w, g, from, fp, to, tp, i.activity),
+            }
+        }
+        11 => {
+            let (i, w) = input!(GraphIndex);
+            let Some(g) = edit(w, i.node) else {
+                return NOT_FOUND;
+            };
+            let all = gc::graph_connections(w, g);
+            return match all.get(i.index as usize) {
+                Some(c) => call.output(&GraphLink::of(g, c)),
+                None => INVALID,
+            };
+        }
+        12 => {
+            let (i, w) = input!(GraphNear);
+            let Some(g) = edit(w, i.node) else {
+                return NOT_FOUND;
+            };
+            return match gc::closest_graph_connection(w, g, i.at, i.max_distance) {
+                Some(c) => call.output(&GraphLink::of(g, &c)),
+                None => INVALID,
+            };
+        }
+        13 => {
+            let (i, w) = input!(GraphTypeRule);
+            let Some(g) = edit(w, i.node) else {
+                return NOT_FOUND;
+            };
+            if gc::set_graph_type_rule(w, g, i.rule, i.a, i.b, i.on != 0).is_err() {
+                return INVALID;
+            }
+        }
+        14 => {
+            let (i, w) = input!(GraphAttach);
+            let Some(e) = element(w, i.node) else {
+                return NOT_FOUND;
+            };
+            let r = match i.frame {
+                Some(f) => super::graph_frame::attach_graph_element_to_frame(w, e, f),
+                None => super::graph_frame::detach_graph_element_from_frame(w, e),
+            };
+            if r.is_err() {
+                return INVALID;
+            }
+        }
+        _ => {
+            let (i, w) = input!(GraphOf);
+            let Some(g) = edit(w, i.node) else {
+                return NOT_FOUND;
+            };
+            if call.entry == 15 {
+                super::graph_arrange::arrange(w, g, cause);
+            } else if gc::force_graph_connection_drag_end(w, g).is_err() {
+                return INVALID;
+            }
         }
     }
     call.output(&GraphDone {})
