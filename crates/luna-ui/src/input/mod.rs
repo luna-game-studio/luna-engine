@@ -48,7 +48,9 @@ pub(crate) use hit::shown_in;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
 };
+pub(crate) use hit::{has_point, shown_in};
 pub use keys::CONSUMES;
+pub(crate) use keys::key_cause;
 pub use nav::{
     SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, find_focus_neighbor, find_next_valid_focus,
     find_prev_valid_focus,
@@ -145,7 +147,7 @@ fn signal(world: &mut World, kind: &str, e: Entity, cause: u32) {
     emit(world, ev, &[]);
 }
 
-fn button_bit(world: &World, code: u32) -> u32 {
+pub(crate) fn button_bit(world: &World, code: u32) -> u32 {
     match world.symbol_name(Symbol(code)) {
         Some("Left") => 1,
         Some("Right") => 2,
@@ -157,7 +159,7 @@ fn button_bit(world: &World, code: u32) -> u32 {
 }
 
 /// Whether a touch record starts (`.0`) or ends (`.1`) its finger's touch.
-fn touch_phase(world: &World, r: &InputEvent) -> (bool, bool) {
+pub(crate) fn touch_phase(world: &World, r: &InputEvent) -> (bool, bool) {
     let phase = world.symbol_name(Symbol(r.code));
     let down = phase == Some("Started");
     (down, matches!(phase, Some("Ended" | "Cancelled")))
@@ -207,6 +209,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
             return true;
         }
         if f != MOUSE_IGNORE && widgets::panner::pointer(world, n, ev.record, ev.at) {
+            return true;
+        }
+        if f != MOUSE_IGNORE && widgets::button::pointer(world, n, ev.record, ev.at) {
             return true;
         }
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
@@ -275,6 +280,9 @@ impl Router {
         dnd::keys(world, root);
         if dnd::dragging(world) && !self.drag.seen {
             // A drag forced since the last pass takes the pointer from its capture.
+            if let Some(c) = self.capture {
+                widgets::button::end_press(world, c, events::CAUSE_API);
+            }
             self.capture = None;
             self.mask = 0;
         }
@@ -306,6 +314,7 @@ impl Router {
         for root in hit::screens(world) {
             focus::validate(world, root, cause);
         }
+        widgets::button::sync(world);
     }
 
     /// A record the game handled: the hover and the held buttons follow it, nothing else.
@@ -462,6 +471,7 @@ impl Router {
                 .motion(world, c, [at[0] - from[0], at[1] - from[1]], cause)
         {
             // The source loses the pointer and never sees the release.
+            widgets::button::end_press(world, c, cause);
             self.capture = None;
             self.mask = 0;
         }

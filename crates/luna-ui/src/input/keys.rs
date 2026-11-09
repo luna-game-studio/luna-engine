@@ -163,6 +163,10 @@ fn deliver(
     }
     let mut matches = |w: &mut World, n: &str| action_matches(w, n, ev, false, keys.apple);
     widgets::range::key(world, owner, r, &mut matches);
+    if world.get::<widgets::button::UiPressable>(owner).is_some() {
+        let accept = action_matches(world, "ui_accept", ev, true, keys.apple);
+        widgets::button::key(world, owner, r, accept);
+    }
     let blob = world.register_blob(CONSUMES);
     let names = String::from_utf8_lossy(world.blob(owner, blob).unwrap_or_default()).into_owned();
     names

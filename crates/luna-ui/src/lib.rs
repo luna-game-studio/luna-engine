@@ -124,6 +124,7 @@ pub fn init(world: &mut World) {
     widgets::joystick::register(world);
     widgets::panner::register(world);
     widgets::range::register(world);
+    widgets::button::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
