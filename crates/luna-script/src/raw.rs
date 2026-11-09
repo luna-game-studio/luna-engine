@@ -386,9 +386,8 @@ impl Scope<'_, '_> {
         Ok(text)
     }
 
-    /// A handle to table `name`, which the manifest's `uses` lists, and its description, as
-    /// `{handle, description}`.
-    /// An eval takes any table an enabled module provides.
+    /// A handle to table `name`, which the manifest's `uses` lists (an eval takes any table an
+    /// enabled module provides), and its description, as `{handle, description}`.
     fn use_api(&mut self, name: &str) -> Result<String, Fail> {
         let (api, apis) = match self {
             Scope::Load { ctx, apis, .. } => {
