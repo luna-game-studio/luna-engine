@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use luna_app::{App, ModuleError};
 use luna_ecs::Entity;
 use luna_renderer::{
-    Backend, Camera, DirectionalLight, Image, Material, MeshInstance, RendererConfig,
+    Backend, Camera, DirectionalLight, GpuTexture, Image, Material, MeshInstance, RendererConfig,
     RendererModule, Target, spawn_mesh,
 };
 use luna_scene::{SceneModule, Transform};
@@ -323,5 +323,96 @@ fn a_linear_root_blends_in_linear_space() {
         let what = format!("{backend:?}");
         near(image.pixel(16, 32), [128, 128, 0], 2, &what);
         near(image.pixel(48, 32), [188, 188, 0], 2, &what);
+    }
+}
+
+/// A sub-viewport host at (16, 16, 32 × 32) on the screen, stretching `root` over itself.
+fn host(app: &mut App, root: Entity) -> Entity {
+    let screen = screen_root(&mut app.world).unwrap();
+    let h = spawn(&mut app.world, "subviewport_container", Some(screen)).unwrap();
+    set_position(&mut app.world, h, [16.0, 16.0], false).unwrap();
+    let s = app.world.get_mut::<UiSubViewportHost>(h).unwrap();
+    (s.root, s.stretch) = (Some(root), true);
+    set_size(&mut app.world, h, [32.0, 32.0], false).unwrap();
+    h
+}
+
+#[test]
+fn a_sub_viewport_host_shows_its_root_on_the_screen() {
+    for (backend, image) in scene("subviewport", |app| {
+        let (root, _) = spawn_offscreen_root(&mut app.world, [8, 8], 1.0);
+        host(app, root);
+        // Stretched to 32 × 32 by the host.
+        node(
+            app,
+            root,
+            Some([0.0, 0.0, 16.0, 32.0]),
+            &rect([0.0, 0.0, 16.0, 32.0], RED),
+        );
+        node(
+            app,
+            root,
+            Some([16.0, 0.0, 16.0, 32.0]),
+            &rect([0.0, 0.0, 16.0, 32.0], BLUE),
+        );
+    }) {
+        let what = format!("{backend:?}");
+        near(image.pixel(24, 32), [255, 0, 0], 0, &what);
+        near(image.pixel(40, 32), [0, 0, 255], 0, &what);
+        assert_ne!(
+            image.pixel(8, 8),
+            image.pixel(24, 32),
+            "{what}: outside the host"
+        );
+    }
+}
+
+#[test]
+fn a_sub_viewport_host_shows_what_a_camera_renders_into_its_texture() {
+    for (backend, image) in scene("subviewport_3d", |app| {
+        let world = &mut app.world;
+        // The main camera looks away from the quad, at the sky.
+        let away = glam::Quat::from_rotation_y(std::f32::consts::PI).to_array();
+        let turned = Transform {
+            rotation: away,
+            ..Transform::IDENTITY
+        };
+        world.spawn((turned, Camera::default()));
+        world.spawn((DirectionalLight {
+            direction: [0.0, 0.0, -1.0],
+            color: [1.0; 3],
+            illuminance: 3.0,
+        },));
+        let texture = world.spawn((GpuTexture {
+            width: 32,
+            height: 32,
+            format: GpuTexture::RGBA8,
+            usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+        },));
+        let view = Camera {
+            target: Some(texture),
+            ..Camera::default()
+        };
+        world.spawn((Transform::IDENTITY, view));
+        let mesh = Some(spawn_mesh(world, &quad()));
+        let material = Some(world.spawn((Material {
+            base_color: [1.0, 0.0, 0.0, 1.0],
+            roughness: 1.0,
+            ..Material::default()
+        },)));
+        world.spawn((
+            Transform::from_translation([0.0, 0.0, -4.0]),
+            MeshInstance { mesh, material },
+        ));
+        host(app, texture);
+        app.update();
+    }) {
+        let (center, sky) = (image.pixel(32, 32), image.pixel(2, 2));
+        let what = format!("{backend:?}: {center:?} {sky:?}");
+        assert!(
+            center[0] > 100 && center[1] < 30 && center[2] < 30,
+            "{what}"
+        );
+        assert_ne!(sky, center, "{what}");
     }
 }
