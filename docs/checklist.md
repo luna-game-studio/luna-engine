@@ -207,7 +207,8 @@
 - [x] U12b 原生操作系统子窗口（桌面，Window 的 embed_subwindows=false） — #111
 - [x] U27b 视频解码：VideoStreamPlayer 的 Ogg Theora（Godot 内置格式），原生与 wasm；音轨解码为 PCM 供将来的音频模块使用 — #112
 - [x] U27c 渲染器多视图：把任意相机渲染到纹理，供 SubViewport 显示 3D 场景 — #113
-- [ ] U40b 原生子窗口各自的无障碍树（每窗口一个 AccessKit 适配器） — #172
+- [x] U40b 原生子窗口各自的无障碍树（每窗口一个 AccessKit 适配器） — #172
+- [ ] U33b 富文本按资产路径加载 [img] 与 [font] — #173
 
 ### C17 开发范式与架构改造（R11，地图 #115）
 - [x] 调研：各引擎的引擎层架构范式 — #116

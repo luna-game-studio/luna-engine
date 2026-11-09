@@ -165,8 +165,9 @@ component! {
 }
 
 component! {
-    /// The screen reader on the `luna.platform` singleton: `active` 1 while one is attached and
-    /// reads the accessibility tree; `requests` counts its requests for the whole tree.
+    /// The screen reader on the `luna.platform` singleton (the main window's) or on a
+    /// `NativeWindow` entity (that window's, once one asked): `active` 1 while one is attached and
+    /// reads the window's accessibility tree; `requests` counts its requests for the whole tree.
     pub struct ScreenReader {
         pub active: u32,
         pub requests: u32,
