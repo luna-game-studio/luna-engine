@@ -330,6 +330,8 @@ impl Draw {
                 changed::<widgets::visuals::UiSeparator>(world),
                 changed::<widgets::visuals::UiNinePatch>(world),
                 changed::<widgets::visuals::UiTextureRect>(world),
+                changed::<widgets::foldable::UiFoldable>(world),
+                changed::<UiState>(world),
             ],
             text_logs: {
                 let mut logs = vec![
@@ -393,7 +395,9 @@ impl Draw {
             // shortcut: a panel paints again when it only moves too; compare its painted size
             // when panels are many.
             let panel = |e: &Entity| {
-                world.get::<UiPanelBox>(*e).is_some() || widgets::visuals::draws(world, *e)
+                world.get::<UiPanelBox>(*e).is_some()
+                    || widgets::visuals::draws(world, *e)
+                    || widgets::foldable::draws(world, *e)
             };
             drawn.extend(moved.iter().copied().filter(panel));
             let label = |e: Entity| world.get::<text::UiLabel>(e).is_some();
@@ -425,6 +429,7 @@ impl Draw {
                 world.blob(e, self.draw).is_some()
                     || world.get::<UiPanelBox>(e).is_some()
                     || widgets::visuals::draws(world, e)
+                    || widgets::foldable::draws(world, e)
             }));
             textures.clear();
         }
@@ -530,7 +535,9 @@ impl Draw {
             textures.get(t)
         };
         let boxes = paint::paint(&behind, world, &mut place);
-        let bytes = [bitmaps.to_bytes(), blob.to_vec()].concat();
+        // A foldable container's boxes may be drawn upside down, so they take transforms.
+        let own = widgets::foldable::drawing(world, e);
+        let bytes = [own, bitmaps.to_bytes(), blob.to_vec()].concat();
         let mut painted = paint::paint(&bytes, world, &mut place);
         // Boxes and visuals set no transforms, so their primitives keep the node's own entry.
         painted

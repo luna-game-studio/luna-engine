@@ -90,6 +90,7 @@ fn builtin(world: &mut World) {
     }
     widgets::visuals::define_kinds(world);
     widgets::split::define_kinds(world);
+    widgets::foldable::define_kinds(world);
 }
 
 /// Spawns the definition of kind `name` with theme type `class`, unless the kind is defined.
@@ -154,6 +155,8 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> &'static [(u8, &'static s
     } else if let Some(items) = widgets::visuals::theme_items(world, e) {
         items
     } else if let Some(items) = widgets::split::theme_items(world, e) {
+        items
+    } else if let Some(items) = widgets::foldable::theme_items(world, e) {
         items
     } else if world.get::<UiMargin>(e).is_some() {
         &[

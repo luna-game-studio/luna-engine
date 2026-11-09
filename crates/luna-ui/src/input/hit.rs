@@ -103,7 +103,10 @@ pub(crate) fn local(world: &World, e: Entity, p: [f32; 2]) -> Option<[f32; 2]> {
 /// Whether `p` (root units) lies in the rect of `e`.
 pub(crate) fn has_point(world: &World, e: Entity, p: [f32; 2]) -> bool {
     let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    local(world, e, p).is_some_and(|[x, y]| x >= 0.0 && y >= 0.0 && x < size[0] && y < size[1])
+    local(world, e, p).is_some_and(|q| {
+        widgets::foldable::has_point(world, e, q)
+            .unwrap_or(q[0] >= 0.0 && q[1] >= 0.0 && q[0] < size[0] && q[1] < size[1])
+    })
 }
 
 /// The topmost node of `e`'s subtree (top-level descendants aside) under `p`.

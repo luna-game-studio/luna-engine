@@ -158,6 +158,12 @@ fn deliver(
     let Some(ev) = ev else {
         return false;
     };
+    if world.get::<widgets::foldable::UiFoldable>(owner).is_some() {
+        let accept = action_matches(world, "ui_accept", ev, true, keys.apple);
+        if widgets::foldable::key(world, owner, r, accept) {
+            return true;
+        }
+    }
     let blob = world.register_blob(CONSUMES);
     let names = String::from_utf8_lossy(world.blob(owner, blob).unwrap_or_default()).into_owned();
     names

@@ -305,6 +305,7 @@ impl Cache {
             track::<arrangers::UiGrid>(world, Source::Arranger),
             track::<arrangers::UiFlow>(world, Source::Arranger),
             track::<arrangers::UiSplit>(world, Source::Arranger),
+            track::<widgets::foldable::UiFoldable>(world, Source::Arranger),
             track_blob(world, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(world, style::RESOLVED_BLOB, Source::Arranger),
@@ -355,6 +356,7 @@ impl Cache {
     /// applies what changed since the last pass.
     pub fn frame(&mut self, world: &mut World) {
         kinds::complete_requested(world, &mut self.kinds);
+        widgets::foldable::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);
         text::sync(world);
         widgets::split::sync(world);
@@ -870,6 +872,9 @@ fn arrange(
             }
             if let Arranger::Split(s) = &a {
                 out.extend(widgets::split::drag_areas(world, e, s, rect.size, rtl, &ks));
+            }
+            if let Arranger::Foldable(fo) = &a {
+                out.extend(widgets::foldable::place_parts(world, e, fo, rect.size, rtl));
             }
             Some(out)
         }
