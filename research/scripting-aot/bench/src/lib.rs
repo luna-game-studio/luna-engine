@@ -13,6 +13,8 @@
 //!   number of frames on a fresh World, and its exact state hash is printed so paths that run
 //!   the same JavaScript can be compared bit for bit.
 
+pub mod aot;
+
 use std::cell::Cell;
 use std::time::Instant;
 

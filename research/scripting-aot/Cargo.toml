@@ -4,7 +4,7 @@
 # output goes to the repo's `target/` (`.cargo/config.toml`).
 [workspace]
 resolver = "3"
-members = ["bench", "tsjs", "rt-quickjs"]
+members = ["bench", "tsjs", "rt-quickjs", "rt-v8", "ts2rs", "rt-aot-ts"]
 
 [workspace.package]
 version = "0.1.0"
