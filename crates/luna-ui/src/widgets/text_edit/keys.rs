@@ -109,6 +109,8 @@ pub(crate) fn key(
             if !te.editable {
                 return false;
             }
+            // Typed text is a key press in Godot, which ends a drag of the selection.
+            mouse::cancel_text_drag(world, e);
             let cause = key_cause(r, CAUSE_TEXT);
             if r.kind == INPUT_IME_COMMIT {
                 set_ime(world, e, String::new(), [0, 0], cause);

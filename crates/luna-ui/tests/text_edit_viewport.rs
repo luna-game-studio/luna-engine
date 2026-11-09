@@ -392,7 +392,6 @@ fn the_wheel_turned_sideways_scrolls_a_hundred_units() {
 }
 
 #[test]
-#[ignore = "needs the scroll keys"]
 fn scroll_and_page_keys_move_the_view_and_the_caret() {
     let mut ui = UiTestApp::new();
     let (e, vis) = lorem(&mut ui);
@@ -438,7 +437,6 @@ fn scroll_and_page_keys_move_the_view_and_the_caret() {
 }
 
 #[test]
-#[ignore = "needs typing"]
 fn typing_undo_and_redo_bring_the_caret_into_view() {
     let mut ui = UiTestApp::new();
     let (e, _) = lorem(&mut ui);
@@ -640,7 +638,6 @@ fn the_minimap_maps_heights_to_lines() {
 }
 
 #[test]
-#[ignore = "needs the pointer"]
 fn a_minimap_click_scrolls_to_centre_the_line() {
     let mut ui = UiTestApp::new();
     let (e, vis) = lorem(&mut ui);

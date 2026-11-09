@@ -296,6 +296,10 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 return INVALID;
             }
             text_edit(w, e, |t| act(t, i.action));
+            if matches!(i.action, ACTION_UNDO | ACTION_REDO) {
+                // Godot's `undo` and `redo` bring the caret into view.
+                view::adjust_viewport_to_caret(w, e, 0);
+            }
         }
     }
     call.output(&TextEditDone {})
