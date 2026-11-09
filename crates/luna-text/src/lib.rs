@@ -29,9 +29,9 @@ pub use line::{
     BreakFlags, JustifyFlags, LineLayout, OverrunFlags, VisibleCharacters, visible_glyphs,
 };
 pub use multiline::{
-    Caret, ColumnMetrics, EditAction, LineCache, LineMetrics, MultilineBuffer, MultilineEdit,
-    SEARCH_BACKWARDS, SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, SelectionMode, ShapedMetrics,
-    TextEvent, Wrap, row_of,
+    Caret, CodeOptions, ColumnMetrics, Delimiter, DelimiterKind, EditAction, LineCache,
+    LineMetrics, MultilineBuffer, MultilineEdit, NEW_CODE_REGION, SEARCH_BACKWARDS,
+    SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, SelectionMode, ShapedMetrics, TextEvent, Wrap, row_of,
 };
 pub use raster::{
     GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, SubpixelPositioning,

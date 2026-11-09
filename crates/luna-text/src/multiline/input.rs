@@ -48,7 +48,7 @@ impl MultilineEdit<'_> {
         self.b.selection_mode = mode;
     }
 
-    fn each_caret(&self, caret: Option<usize>, i: usize) -> bool {
+    pub(super) fn each_caret(&self, caret: Option<usize>, i: usize) -> bool {
         match caret {
             None => !self.b.ignored.contains(&i),
             Some(c) => c == i,
@@ -60,6 +60,9 @@ impl MultilineEdit<'_> {
     pub fn new_line(&mut self, split: bool, above: bool) {
         if !self.b.editable {
             return;
+        }
+        if self.b.code.is_some() {
+            return self.code_new_line(split, above);
         }
         self.begin_complex_operation();
         self.begin_multicaret_edit();
@@ -202,6 +205,9 @@ impl MultilineEdit<'_> {
         if caret.is_some_and(|c| c >= self.b.carets.len()) || !self.b.editable {
             return;
         }
+        if self.b.code.is_some() {
+            return self.code_unicode_input(c, caret, overtype);
+        }
         self.start_action(EditAction::Typing);
         self.begin_multicaret_edit();
         let mut i = 0;
@@ -243,8 +249,9 @@ impl MultilineEdit<'_> {
                 if line == 0 {
                     continue;
                 }
-                self.set_caret_line(line as i64 - 1, -1, i);
-                self.set_caret_column(self.b.line_len(line - 1) as i64, i);
+                let to = line - self.b.next_visible_line_offset_from(line - 1, -1);
+                self.set_caret_line(to as i64, -1, i);
+                self.set_caret_column(self.b.line_len(to) as i64, i);
             } else if by_word {
                 let words = self.b.word_breaks(line);
                 let to = match words.first() {
@@ -284,10 +291,11 @@ impl MultilineEdit<'_> {
             let (line, column) = (self.b.carets[i].line, self.b.carets[i].column);
             let len = self.b.line_len(line);
             if column == len {
-                if line + 1 >= self.b.lines.len() {
+                if line + 1 >= self.b.lines.len() || line == self.b.last_unhidden_line() {
                     continue;
                 }
-                self.set_caret_line(line as i64 + 1, -1, i);
+                let to = line + self.b.next_visible_line_offset_from(line + 1, 1);
+                self.set_caret_line(to as i64, -1, i);
                 self.set_caret_column(0, i);
             } else if by_word {
                 let words = self.b.word_breaks(line);
@@ -325,8 +333,9 @@ impl MultilineEdit<'_> {
             } else if line == 0 {
                 self.set_caret_column(0, i);
             } else {
-                let last_row = self.line_wrap_count(line - 1);
-                self.set_caret_line(line as i64 - 1, last_row as i64, i);
+                let to = line - self.b.next_visible_line_offset_from(line - 1, -1);
+                let last_row = self.line_wrap_count(to);
+                self.set_caret_line(to as i64, last_row as i64, i);
             }
         }
         self.merge_overlapping_carets();
@@ -346,10 +355,12 @@ impl MultilineEdit<'_> {
             let line = self.b.carets[i].line;
             if wrap < self.line_wrap_count(line) {
                 self.set_caret_line(line as i64, wrap as i64 + 1, i);
-            } else if line + 1 == self.b.lines.len() {
+            } else if line == self.b.last_unhidden_line() {
                 self.set_caret_column(self.b.line_len(line) as i64, i);
             } else {
-                self.set_caret_line(line as i64 + 1, 0, i);
+                let next = (line + 1).min(self.b.lines.len() - 1);
+                let to = line + self.b.next_visible_line_offset_from(next, 1);
+                self.set_caret_line(to as i64, 0, i);
             }
         }
         self.merge_overlapping_carets();
