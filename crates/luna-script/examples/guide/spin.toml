@@ -1,0 +1,24 @@
+# The scripting guide's example module, read before any of its code runs. Its entry file is
+# `spin.ts` beside it.
+name = "game.spin"
+version = "0.1.0"
+docs = "docs"
+
+[[requires]]
+name = "luna.scene"
+version = "^0.1"
+
+[provides]
+labels = ["game.spin.rotate"]
+
+[contract]
+components = ["game.spin::Spin"]
+
+# Transform is an input of luna.scene.
+[grants]
+world_write = ["luna.scene"]
+
+# Applied when luna.script sandboxes its script modules.
+[limits]
+fuel_per_frame = 10_000_000
+memory_mb = 16
