@@ -843,35 +843,42 @@ fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelSt
     let f = entity.and_then(|e| world.get::<UiFont>(e).copied());
     let int = |name| theme(style::DATA_CONSTANT, name).int() as f32;
     let color = |name| theme(style::DATA_COLOR, name).color();
+    let state_color = crate::widgets::button::text_color(world, e)
+        .or_else(|| crate::widgets::item_list::text_color(world, e))
+        .or_else(|| crate::widgets::tree_view::text_color(world, e));
+    // A button's text has no shadows and its colour follows its state.
+    let plain = state_color.is_none();
     let base = LabelStyle {
         font: entity.map_or(t.default_font, |e| t.fonts[&e]),
         size: theme(style::DATA_FONT_SIZE, "font_size").int() as f32,
-        color: color("font_color"),
+        color: state_color.unwrap_or_else(|| color("font_color")),
         line_spacing: int("line_spacing"),
-        paragraph_spacing: int("paragraph_spacing"),
+        paragraph_spacing: if plain { int("paragraph_spacing") } else { 0.0 },
         oversampling: f.map_or(0.0, |f| f.oversampling),
         antialiasing: f.map_or(AA_GRAY, |f| f.antialiasing),
         msdf: f.is_some_and(|f| f.msdf),
         outline_size: int("outline_size"),
         outline_color: color("font_outline_color"),
-        shadow_color: color("font_shadow_color"),
-        shadow_offset: [int("shadow_offset_x"), int("shadow_offset_y")],
-        shadow_outline_size: int("shadow_outline_size"),
+        shadow_color: if plain {
+            color("font_shadow_color")
+        } else {
+            [0.0; 4]
+        },
+        shadow_offset: if plain {
+            [int("shadow_offset_x"), int("shadow_offset_y")]
+        } else {
+            [0.0; 2]
+        },
+        shadow_outline_size: if plain {
+            int("shadow_outline_size")
+        } else {
+            0.0
+        },
         stacked_outlines: vec![],
         stacked_shadows: vec![],
     };
-    let state_color = crate::widgets::button::text_color(world, e)
-        .or_else(|| crate::widgets::item_list::text_color(world, e))
-        .or_else(|| crate::widgets::tree_view::text_color(world, e));
-    if let Some(color) = state_color {
-        // A button's text has no shadows and its colour follows its state.
-        return LabelStyle {
-            color,
-            paragraph_spacing: 0.0,
-            shadow_color: [0.0; 4],
-            shadow_outline_size: 0.0,
-            ..base
-        };
+    if !plain {
+        return base;
     }
     let Some((se, s)) = settings else {
         return base;

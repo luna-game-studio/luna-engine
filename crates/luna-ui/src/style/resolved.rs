@@ -102,6 +102,16 @@ impl Styles {
     }
 }
 
+/// What a node's resolved values depend on when it has no overrides: its item list, its type
+/// and the themes it looks in.
+#[derive(PartialEq, Eq, Hash)]
+struct Shared {
+    items: (usize, usize),
+    type_name: u32,
+    variation: u32,
+    themes: Vec<Entity>,
+}
+
 /// Whether the default theme is missing or was built for another scale or default font.
 fn stale_default_theme(world: &World, s: &UiSettings) -> bool {
     let Some(theme) = default_theme(world) else {
@@ -177,6 +187,9 @@ pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pen
     }
     st.ready = true;
     let blob = world.register_blob(RESOLVED_BLOB);
+    // Nodes without overrides that read the same items of the same type under the same themes
+    // resolve the same values.
+    let mut shared: HashMap<Shared, Vec<u8>> = HashMap::new();
     for e in nodes {
         if world.get::<UiNode>(e).is_none() {
             continue;
@@ -185,10 +198,24 @@ pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pen
         if items.is_empty() {
             continue;
         }
-        let values = items
-            .iter()
-            .flat_map(|&(dt, name)| cascade::resolve(world, e, dt, name, "").to_bytes());
-        let values: Vec<u8> = values.collect();
+        let resolve = |world: &World| -> Vec<u8> {
+            let values = items
+                .iter()
+                .flat_map(|&(dt, name)| cascade::resolve(world, e, dt, name, "").to_bytes());
+            values.collect()
+        };
+        let values = if blob_bytes(world, e, OVERRIDES_BLOB).is_empty() {
+            let s = world.get::<UiStyle>(e).copied().unwrap_or_default();
+            let key = Shared {
+                items: (items.as_ptr() as usize, items.len()),
+                type_name: s.type_name,
+                variation: s.variation,
+                themes: cascade::themes(world, e),
+            };
+            shared.entry(key).or_insert_with(|| resolve(world)).clone()
+        } else {
+            resolve(world)
+        };
         let old = world.blob(e, blob);
         if old != Some(&values[..]) {
             // A node's first style is not a change.

@@ -54,7 +54,10 @@ impl Panel {
 
 /// What a panel container draws behind its own drawing: its style box over its rect.
 pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    let (Some(_), Some((b, _))) = (world.get::<UiPanelBox>(e), style_box(world, e)) else {
+    if world.get::<UiPanelBox>(e).is_none() {
+        return vec![];
+    }
+    let Some((b, _)) = style_box(world, e) else {
         return vec![];
     };
     let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);

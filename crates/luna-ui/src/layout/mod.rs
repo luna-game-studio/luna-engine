@@ -403,28 +403,77 @@ impl Cache {
     /// Lays out every root: turns requested kinds into nodes, resolves styles, syncs text and
     /// applies what changed since the last pass.
     pub fn frame(&mut self, world: &mut World) {
+        let __t = web_time::Instant::now(); // PROF-TEMP
         kinds::complete_requested(world, &mut self.kinds);
+        crate::prof("kinds::complete_requested", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::color_picker::step(world);
+        crate::prof("widgets::color_picker::step", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::range::sync(world);
+        crate::prof("widgets::range::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::graph::sync(world);
+        crate::prof("widgets::graph::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::foldable::sync(world);
+        crate::prof("widgets::foldable::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::dialog::sync(world);
+        crate::prof("widgets::dialog::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::file_dialog::sync(world);
+        crate::prof("widgets::file_dialog::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::spin_box::sync(world);
+        crate::prof("widgets::spin_box::sync", __t); // PROF-TEMP
+        if crate::PROF.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("-- acc before line_edit"); crate::acc_dump(); } // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::line_edit::sync(world);
+        crate::prof("widgets::line_edit::sync", __t); // PROF-TEMP
+        if crate::PROF.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("-- acc in line_edit"); crate::acc_dump(); } // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::tabs::sync(world);
+        crate::prof("widgets::tabs::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::menu::sync(world);
+        crate::prof("widgets::menu::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::scroll::sync(world);
+        crate::prof("widgets::scroll::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::item_list::sync(world);
+        crate::prof("widgets::item_list::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::tree_view::sync(world);
+        crate::prof("widgets::tree_view::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::subviewport::sync(world);
+        crate::prof("widgets::subviewport::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::video::sync(world);
+        crate::prof("widgets::video::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::text_edit::sync(world);
+        crate::prof("widgets::text_edit::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         style::sync(world, &mut self.styles, &mut self.events);
+        crate::prof("style::sync", __t); // PROF-TEMP
+        if crate::PROF.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("-- acc up to style"); crate::acc_dump(); } // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         text::sync(world);
+        crate::prof("text::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::rich_text::sync(world);
+        crate::prof("widgets::rich_text::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         widgets::split::sync(world);
+        crate::prof("widgets::split::sync", __t); // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         self.run(world);
+        crate::prof("layout.run", __t); // PROF-TEMP
+        if crate::PROF.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("-- acc in layout.run"); crate::acc_dump(); } // PROF-TEMP
+        let __t = web_time::Instant::now(); // PROF-TEMP
         if widgets::scroll::after_layout(world)
             | widgets::item_list::after_layout(world)
             | widgets::tree_view::after_layout(world)
@@ -444,10 +493,13 @@ impl Cache {
         widgets::split::paint(world);
         widgets::color_picker::after_layout(world);
         widgets::joystick::sync(world);
+        crate::prof("layout.after", __t); // PROF-TEMP
     }
 
     fn run(&mut self, world: &mut World) {
+        let __t = web_time::Instant::now(); // PROF-TEMP
         let rebuilt = self.collect(world);
+        crate::prof("collect", __t); // PROF-TEMP
         let mut stats = UiLayoutStats {
             nodes: self.index.len() as u32,
             rebuilt,
@@ -463,9 +515,12 @@ impl Cache {
             stats.rounds = round;
             let t0 = web_time::Instant::now();
             self.max_pass(world);
+            crate::prof("max_pass", t0); // PROF-TEMP
             self.measure_pass(world, &mut stats);
+            crate::prof("max+measure", t0); // PROF-TEMP
             let t1 = web_time::Instant::now();
             let rewrap = self.arrange_pass(world, &env, &mut stats, &mut touched);
+            crate::prof("arrange_pass", t1); // PROF-TEMP
             stats.measure_ms += (t1 - t0).as_secs_f32() * 1000.0;
             stats.arrange_ms += t1.elapsed().as_secs_f32() * 1000.0;
             for t in &mut self.trees {
@@ -487,7 +542,9 @@ impl Cache {
                 self.mark(t, i, f);
             }
         }
+        let __t = web_time::Instant::now(); // PROF-TEMP
         self.emit_layout_events(world, touched);
+        crate::prof("emit_layout_events", __t); // PROF-TEMP
         stats.shaped_paragraphs = crate::text::TEXT.read(world).map_or(0, |t| t.take_shaped());
         LAYOUT_STATS.put(world, stats);
     }
@@ -818,7 +875,7 @@ fn approx(a: &[f32; 2], b: &[f32; 2]) -> bool {
 }
 
 /// Runs `f` over `idx`, in parallel when there are at least 64 (never on wasm32).
-fn par_map<T: Send>(idx: &[u32], f: impl Fn(u32) -> T + Sync + Send) -> Vec<T> {
+pub(crate) fn par_map<I: Copy + Sync, T: Send>(idx: &[I], f: impl Fn(I) -> T + Sync + Send) -> Vec<T> {
     #[cfg(not(target_arch = "wasm32"))]
     if idx.len() >= 64 {
         use rayon::prelude::*;

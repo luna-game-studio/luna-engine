@@ -118,8 +118,12 @@ fn measure(bindless: bool) -> Measured {
     ui.step();
     let mut parts = (vec![], vec![]);
     let cold = ms(|| {
+        let t = Instant::now();
         parts = scene(&mut ui);
+        eprintln!("prof SCENE spawn {:.2}", t.elapsed().as_secs_f64() * 1e3);
+        prof_on(true);
         ui.step();
+        prof_on(false);
     });
     let (labels, buttons) = parts;
     // The screen root, the grid, the widgets and the parts line edits and sliders own.
@@ -152,7 +156,10 @@ fn measure(bindless: bool) -> Measured {
             .map(|i| {
                 ms(|| {
                     resize_window(&mut ui, sizes[i % 2]);
+                    prof_on(i == 10);
+                    if i == 10 { eprintln!("prof ---- resize"); }
                     ui.step();
+                    prof_on(false);
                 })
             })
             .collect(),
@@ -277,4 +284,16 @@ fn the_ten_thousand_widget_scene_meets_the_ui_budgets() {
         "{} draws on the portable path (budget 8)",
         p.draws
     );
+}
+
+fn prof_on(on: bool) {
+    luna_ui::PROF.store(on, std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: the bench is single-threaded here.
+    unsafe {
+        if on {
+            std::env::set_var("LUNA_PROF", "1");
+        } else {
+            std::env::remove_var("LUNA_PROF");
+        }
+    }
 }

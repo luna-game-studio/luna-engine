@@ -54,43 +54,24 @@ impl Glyphs {
         self.atlas.next_frame();
     }
 
-    /// The primitives of label `e` in its node space, and the drawing of its bitmap font
-    /// glyphs; `id` hands out texture ids for new pages.
+    /// The primitives of label `e`'s `text` in its node space, and the drawing of its bitmap
+    /// font glyphs; `id` hands out texture ids for new pages.
     pub fn paint(
         &mut self,
         world: &World,
         e: Entity,
+        text: Option<Text>,
         id: &mut dyn FnMut() -> u32,
         ui: &mut Images,
     ) -> (Vec<UiPrim>, DrawList) {
         let mut bitmaps = DrawList::new();
-        let text = world.get::<UiLabel>(e).is_some() || crate::widgets::rich_text::draws(world, e);
-        let (Some(t), true) = (crate::text::TEXT.read(world), text) else {
+        let (Some(t), Some(text)) = (crate::text::TEXT.read(world), text) else {
             self.painted.remove(&e);
             return (vec![], bitmaps);
         };
-        let (size, rtl) = geometry(world, e);
-        self.painted.insert(e, (size, rtl));
-        let drawn = if crate::widgets::button::is_text_button(world, e) {
-            crate::widgets::button::text_draws(world, e, size)
-        } else if crate::widgets::text_edit::draw::is_text(world, e) {
-            crate::widgets::text_edit::draw::text_draws(world, e, size)
-        } else if crate::widgets::code_edit_assist::is_popup(world, e) {
-            crate::widgets::code_edit_assist::text_draws(world, e, size)
-        } else if crate::widgets::rich_text::draws(world, e) {
-            crate::widgets::rich_text::text_draws(world, e, size)
-        } else if crate::widgets::item_list::is_item(world, e) {
-            crate::widgets::item_list::text_draws(world, e, size)
-        } else {
-            label::draws(world, e, size)
-        };
-        let Some((style, draws)) = drawn else {
+        self.painted.insert(e, text.geometry);
+        let Some((style, draws, os)) = text.drawn else {
             return (vec![], bitmaps);
-        };
-        let os = if style.oversampling > 0.0 {
-            style.oversampling
-        } else {
-            root_scale(world, e)
         };
         let db = t.db();
         let mode = match (style.msdf, style.antialiasing) {
@@ -218,6 +199,46 @@ impl Glyphs {
         }
         evicted
     }
+}
+
+/// A text node's glyphs as laid out, before they are placed in the atlas.
+pub(crate) struct Text {
+    /// The size and direction they were laid out at.
+    geometry: ([f32; 2], bool),
+    /// Its text style, glyphs back to front and oversampling; none when nothing shows.
+    drawn: Option<(text::LabelStyle, Vec<label::GlyphDraw>, f32)>,
+}
+
+/// Node `e`'s glyphs when it shows text.
+pub(crate) fn text(world: &World, e: Entity) -> Option<Text> {
+    let text = world.get::<UiLabel>(e).is_some() || crate::widgets::rich_text::draws(world, e);
+    if !text || crate::text::TEXT.read(world).is_none() {
+        return None;
+    }
+    let geometry = geometry(world, e);
+    let size = geometry.0;
+    let drawn = if crate::widgets::button::is_text_button(world, e) {
+        crate::widgets::button::text_draws(world, e, size)
+    } else if crate::widgets::text_edit::draw::is_text(world, e) {
+        crate::widgets::text_edit::draw::text_draws(world, e, size)
+    } else if crate::widgets::code_edit_assist::is_popup(world, e) {
+        crate::widgets::code_edit_assist::text_draws(world, e, size)
+    } else if crate::widgets::rich_text::draws(world, e) {
+        crate::widgets::rich_text::text_draws(world, e, size)
+    } else if crate::widgets::item_list::is_item(world, e) {
+        crate::widgets::item_list::text_draws(world, e, size)
+    } else {
+        label::draws(world, e, size)
+    };
+    let drawn = drawn.map(|(style, draws)| {
+        let os = if style.oversampling > 0.0 {
+            style.oversampling
+        } else {
+            root_scale(world, e)
+        };
+        (style, draws, os)
+    });
+    Some(Text { geometry, drawn })
 }
 
 fn geometry(world: &World, e: Entity) -> ([f32; 2], bool) {

@@ -489,7 +489,9 @@ fn run_system(s: &mut System, world: &mut World, faults: &mut Vec<(SystemId, u32
     if cfg!(debug_assertions) {
         world.guard = s.guard.take();
     }
+    let t0 = std::time::Instant::now(); // PROF-TEMP
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (s.run)(world)));
+    if std::env::var_os("LUNA_PROF").is_some() { let ms = t0.elapsed().as_secs_f64() * 1e3; if ms > 0.05 { eprintln!("prof sys {} {ms:.2}", s.desc.name); } } // PROF-TEMP
     let mut violation = None;
     if let Some(mut g) = world.guard.take() {
         violation = g.violation.take();

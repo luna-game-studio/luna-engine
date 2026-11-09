@@ -537,16 +537,14 @@ impl Draw {
             drawn.extend(self.users.get(&b).into_iter().flatten().copied());
         }
         let mut before = patch::before(self, &drawn, full || walk);
-        for &e in &drawn {
-            self.paint(world, e);
-        }
+        let __t = web_time::Instant::now(); // PROF-TEMP
+        self.paint_all(world, &drawn);
+        crate::prof("draw.paint", __t); // PROF-TEMP
         if self.glyphs.upload(&mut self.images) {
             // A glyph page was cleared: labels drawn from it before draw again.
             before = None;
             let labels = text_nodes(world);
-            for &e in &labels {
-                self.paint(world, e);
-            }
+            self.paint_all(world, &labels);
             self.glyphs.upload(&mut self.images);
             drawn.extend(labels);
         }
@@ -607,36 +605,32 @@ impl Draw {
 
     /// Rebuilds `e`'s primitives from its `draw` blob into its root's pool.
     fn paint(&mut self, world: &World, e: Entity) {
-        let blob = world
-            .get::<UiNode>(e)
-            .and_then(|_| world.blob(e, self.draw))
-            .unwrap_or(&[]);
-        // A panel's or label's box and a static visual draw first, then the label's text,
-        // then the node's own drawing.
-        let behind = [
-            layout::arrangers::panel::drawing(world, e),
-            widgets::visuals::drawing(world, e),
-            widgets::joystick::drawing(world, e),
-            widgets::label::drawing(world, e),
-            widgets::range::drawing(world, e),
-            widgets::button::drawing(world, e),
-            widgets::line_edit::drawing(world, e),
-            widgets::spin_box::drawing(world, e),
-            widgets::menu::drawing(world, e),
-            widgets::scroll::drawing(world, e),
-            widgets::item_list::drawing(world, e),
-            widgets::subviewport::drawing(world, e),
-            widgets::video::drawing(world, e),
-            widgets::text_edit::draw::drawing(world, e),
-            widgets::code_edit_assist::drawing(world, e),
-            widgets::rich_text::drawing(world, e),
-            widgets::graph::drawing(world, e),
-        ]
-        .concat();
+        let drawing = drawing(world, e, self.draw);
+        self.place(world, e, drawing);
+    }
+
+    /// Paints `nodes`, working out their drawings in parallel when there are many.
+    fn paint_all(&mut self, world: &World, nodes: &BTreeSet<Entity>) {
+        let nodes: Vec<Entity> = nodes.iter().copied().collect();
+        let draw = self.draw;
+        let drawings = layout::par_map(&nodes, |e| drawing(world, e, draw));
+        for (e, d) in nodes.into_iter().zip(drawings) {
+            self.place(world, e, d);
+        }
+    }
+
+    /// Turns `e`'s drawing into primitives in its root's pool.
+    fn place(&mut self, world: &World, e: Entity, d: Drawing) {
+        let Drawing {
+            behind,
+            text,
+            own,
+            root,
+        } = d;
         let ids = &mut self.textures;
         let (text, bitmaps) = self
             .glyphs
-            .paint(world, e, &mut || ids.id(), &mut self.images);
+            .paint(world, e, text, &mut || ids.id(), &mut self.images);
         let pixels = self.pixels;
         let (textures, images) = (&mut self.textures, &mut self.images);
         let mut place = |t: Entity| {
@@ -649,22 +643,13 @@ impl Draw {
             textures.get(t)
         };
         let boxes = paint::paint(&behind, world, &mut place);
-        // A foldable container's boxes may be drawn upside down, so they take transforms; a rich
-        // text label's underlines and `[fgcolor]` boxes go over its glyphs.
-        let own = [
-            widgets::foldable::drawing(world, e),
-            widgets::rich_text::front(world, e),
-            widgets::text_edit::draw::over(world, e),
-        ]
-        .concat();
-        let bytes = [own, bitmaps.to_bytes(), blob.to_vec()].concat();
+        let bytes = [own.0, bitmaps.to_bytes(), own.1].concat();
         let mut painted = paint::paint(&bytes, world, &mut place);
         // Boxes and visuals set no transforms, so their primitives keep the node's own entry.
         painted
             .prims
             .splice(0..0, boxes.prims.into_iter().chain(text));
         painted.textures.extend(boxes.textures);
-        let root = top(world, e);
         let old = self.runs.get(&e).filter(|r| r.root == root);
         let n = painted.prims.len() as u32;
         let x = painted.customs.len() as u32 + 1;
@@ -932,6 +917,59 @@ impl Draw {
         }
         let roots = roots.into_iter().map(|(layer, _, e, _)| (e, layer));
         (roots.collect(), misplaced)
+    }
+}
+
+/// What node `e` draws, worked out from the World alone: its boxes and visuals, its text's
+/// glyphs, and its own drawing (`own.0` before its bitmap glyphs, its `draw` blob after).
+struct Drawing {
+    behind: Vec<u8>,
+    text: Option<glyphs::Text>,
+    own: (Vec<u8>, Vec<u8>),
+    /// The top of its tree.
+    root: Entity,
+}
+
+fn drawing(world: &World, e: Entity, draw: BlobId) -> Drawing {
+    let blob = world
+        .get::<UiNode>(e)
+        .and_then(|_| world.blob(e, draw))
+        .unwrap_or(&[]);
+    // A panel's or label's box and a static visual draw first, then the label's text, then the
+    // node's own drawing.
+    let behind = [
+        layout::arrangers::panel::drawing(world, e),
+        widgets::visuals::drawing(world, e),
+        widgets::joystick::drawing(world, e),
+        widgets::label::drawing(world, e),
+        widgets::range::drawing(world, e),
+        widgets::button::drawing(world, e),
+        widgets::line_edit::drawing(world, e),
+        widgets::spin_box::drawing(world, e),
+        widgets::menu::drawing(world, e),
+        widgets::scroll::drawing(world, e),
+        widgets::item_list::drawing(world, e),
+        widgets::subviewport::drawing(world, e),
+        widgets::video::drawing(world, e),
+        widgets::text_edit::draw::drawing(world, e),
+        widgets::code_edit_assist::drawing(world, e),
+        widgets::rich_text::drawing(world, e),
+        widgets::graph::drawing(world, e),
+    ]
+    .concat();
+    // A foldable container's boxes may be drawn upside down, so they take transforms; a rich
+    // text label's underlines and `[fgcolor]` boxes go over its glyphs.
+    let own = [
+        widgets::foldable::drawing(world, e),
+        widgets::rich_text::front(world, e),
+        widgets::text_edit::draw::over(world, e),
+    ]
+    .concat();
+    Drawing {
+        behind,
+        text: glyphs::text(world, e),
+        own: (own, blob.to_vec()),
+        root: top(world, e),
     }
 }
 
