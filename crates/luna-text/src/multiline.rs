@@ -14,6 +14,9 @@ use crate::fonts::FontDb;
 use crate::shape::{Paragraph, ShapedText, TextStyle};
 use crate::unicode::{character_breaks, is_whitespace};
 
+mod input;
+mod select;
+
 /// [`MultilineBuffer::search`] flags (Godot's `SearchFlags`).
 pub const SEARCH_MATCH_CASE: u32 = 1;
 pub const SEARCH_WHOLE_WORDS: u32 = 2;
@@ -32,6 +35,17 @@ pub enum TextEvent {
     CaretChanged,
 }
 
+/// What the user is doing; consecutive edits of one kind undo as one step (Godot's
+/// `EditAction`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum EditAction {
+    #[default]
+    None,
+    Typing,
+    Backspace,
+    Delete,
+}
+
 /// A caret and its selection: from the origin to the caret while `selected`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Caret {
@@ -45,15 +59,20 @@ pub struct Caret {
     pub origin_last_fit_x: f32,
 }
 
-/// Turns columns of a line into caret x positions and back.
+/// Turns columns of a line into caret x positions and back, and breaks lines into wrap rows.
 pub trait LineMetrics {
-    /// The x of the caret before char `column` of `line`.
+    /// The x of the caret before char `column` of `line`, from the start of the wrap row
+    /// holding it (the last row also holds the line's end).
     fn caret_x(&mut self, line: &str, column: usize) -> f32;
-    /// The column whose caret is nearest `x` in `line`.
-    fn column_at(&mut self, line: &str, x: f32) -> usize;
+    /// The column of wrap row `row` of `line` whose caret is nearest `x` (from the row's start).
+    fn column_at(&mut self, line: &str, row: usize, x: f32) -> usize;
+    /// The char ranges of the rows `line` wraps into: the whole line while it does not wrap.
+    fn rows(&mut self, line: &str) -> Vec<Range<usize>> {
+        vec![0..line.chars().count()]
+    }
 }
 
-/// Every char one unit wide: x is the column.
+/// Every char one unit wide: x is the column; lines never wrap.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct ColumnMetrics;
 
@@ -62,23 +81,48 @@ impl LineMetrics for ColumnMetrics {
         column as f32
     }
 
-    fn column_at(&mut self, line: &str, x: f32) -> usize {
+    fn column_at(&mut self, line: &str, _: usize, x: f32) -> usize {
         (x.max(0.0).round() as usize).min(line.chars().count())
     }
 }
 
-/// Shaped lines of one font and size, kept by text so unchanged lines are not shaped again.
-#[derive(Default)]
-pub struct LineCache {
-    key: Option<(crate::FontId, u32, usize)>,
-    lines: HashMap<String, ShapedText>,
+/// How [`ShapedMetrics`] wraps lines (Godot's TextEdit `wrap_at_column` and break flags).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wrap {
+    /// Rows are at most this wide.
+    pub width: f32,
+    pub flags: crate::BreakFlags,
+    /// Rows after the first are indented like the line (`indent_wrapped_lines`).
+    pub indent: bool,
 }
 
-/// Lines shaped with a font, tabs on stops `tab_size` spaces apart (Godot's TextEdit).
+/// A line shaped whole and broken into rows, each tab aligned again.
+struct ShapedLine {
+    whole: ShapedText,
+    rows: Vec<(Range<usize>, ShapedText)>,
+    /// Rows up to this one are not indented.
+    first_indent_row: usize,
+    indent: f32,
+}
+
+type CacheKey = (crate::FontId, u32, usize, Option<(u32, u16, bool)>);
+
+/// Shaped lines of one font, size and wrap, kept by text so unchanged lines are not shaped
+/// again.
+#[derive(Default)]
+pub struct LineCache {
+    key: Option<CacheKey>,
+    lines: HashMap<String, ShapedLine>,
+}
+
+/// Lines shaped with a font, tabs on stops `tab_size` spaces apart (Godot's TextEdit),
+/// wrapped as [`Self::wrapped`] says.
 pub struct ShapedMetrics<'a> {
     db: &'a FontDb,
     style: TextStyle,
     stop: f32,
+    tab_size: usize,
+    wrap: Option<Wrap>,
     cache: &'a mut LineCache,
 }
 
@@ -89,48 +133,161 @@ impl<'a> ShapedMetrics<'a> {
         tab_size: usize,
         cache: &'a mut LineCache,
     ) -> Self {
-        let key = Some((style.font, style.size.to_bits(), tab_size));
-        if cache.key != key {
-            cache.key = key;
-            cache.lines.clear();
-        }
         let mut space = Paragraph::new();
         space.add_text(" ", style.clone());
         let stop = (space.shape(db).width * tab_size as f32).max(1.0);
-        ShapedMetrics {
+        let mut m = ShapedMetrics {
             db,
             style,
             stop,
+            tab_size,
+            wrap: None,
             cache,
+        };
+        m.rekey();
+        m
+    }
+
+    /// These metrics with lines wrapped as `wrap` says (`None`, or a width of 0 or less:
+    /// never).
+    pub fn wrapped(mut self, wrap: Option<Wrap>) -> Self {
+        self.wrap = wrap.filter(|w| w.width > 0.0);
+        self.rekey();
+        self
+    }
+
+    fn rekey(&mut self) {
+        let wrap = (self.wrap).map(|w| (w.width.to_bits(), w.flags.0, w.indent));
+        let key = (
+            self.style.font,
+            self.style.size.to_bits(),
+            self.tab_size,
+            wrap,
+        );
+        if self.cache.key != Some(key) {
+            self.cache.key = Some(key);
+            self.cache.lines.clear();
         }
     }
 
-    fn shaped(&mut self, line: &str) -> &ShapedText {
+    fn shaped(&mut self, line: &str) -> &ShapedLine {
         // shortcut: the cache is dropped whole when it grows past 4096 lines.
         if self.cache.lines.len() > 4096 {
             self.cache.lines.clear();
         }
         if !self.cache.lines.contains_key(line) {
-            let mut p = Paragraph::new();
-            p.add_text(line, self.style.clone());
-            let mut shaped = p.shape(self.db).clone();
-            shaped.tab_align(&[self.stop]);
+            let shaped = self.shape(line);
             self.cache.lines.insert(line.to_string(), shaped);
         }
         &self.cache.lines[line]
     }
+
+    fn shape(&self, line: &str) -> ShapedLine {
+        let mut p = Paragraph::new();
+        p.add_text(line, self.style.clone());
+        let mut whole = p.shape(self.db).clone();
+        whole.tab_align(&[self.stop]);
+        let len = line.chars().count();
+        let Some(w) = self.wrap else {
+            return ShapedLine {
+                rows: vec![(0..len, whole.clone())],
+                whole,
+                first_indent_row: 0,
+                indent: 0.0,
+            };
+        };
+        let mut flags = w.flags;
+        if w.indent {
+            flags = flags | crate::BreakFlags::TRIM_INDENT;
+        }
+        let mut ranges: Vec<Range<usize>> = (whole.line_breaks(self.db, &[w.width], flags))
+            .into_iter()
+            .map(|r| r.start as usize..r.end as usize)
+            .collect();
+        if ranges.is_empty() {
+            ranges.push(0..len);
+        }
+        let rows: Vec<(Range<usize>, ShapedText)> = (ranges.into_iter())
+            .map(|r| {
+                let mut row = whole.substr(self.db, r.start as u32..r.end as u32);
+                row.tab_align(&[self.stop]);
+                (r, row)
+            })
+            .collect();
+        // Godot's `_get_wrapped_indent_level`: rows of nothing but the leading whitespace keep
+        // no indent.
+        let lead = line.chars().take_while(|&c| c == '\t' || c == ' ').count();
+        let first_indent_row = rows.iter().take_while(|(r, _)| r.end <= lead).count();
+        let indent = if w.indent {
+            let c = whole.carets(lead as u32);
+            let x = (c.leading.or(c.trailing)).map_or(0.0, |c| c.x);
+            x.min(w.width * 0.6)
+        } else {
+            0.0
+        };
+        ShapedLine {
+            whole,
+            rows,
+            first_indent_row,
+            indent,
+        }
+    }
+
+    /// The shaped rows of `line` and the x each starts at, for drawing.
+    pub fn shaped_rows(&mut self, line: &str) -> Vec<(Range<usize>, ShapedText, f32)> {
+        let l = self.shaped(line);
+        (l.rows.iter().enumerate())
+            .map(|(i, (r, t))| (r.clone(), t.clone(), row_indent(l, i)))
+            .collect()
+    }
+
+    /// `line` shaped whole, tabs aligned.
+    pub fn shaped_line(&mut self, line: &str) -> ShapedText {
+        self.shaped(line).whole.clone()
+    }
+}
+
+/// The x row `row` of `l` starts at.
+fn row_indent(l: &ShapedLine, row: usize) -> f32 {
+    if row > l.first_indent_row {
+        l.indent
+    } else {
+        0.0
+    }
+}
+
+/// The row of `rows` holding `column`; the last row also holds the line's end.
+pub fn row_of(rows: &[Range<usize>], column: usize) -> usize {
+    let n = rows.len();
+    (rows.iter().enumerate())
+        .position(|(i, r)| column >= r.start && (column < r.end || (i + 1 == n && column == r.end)))
+        .unwrap_or(0)
 }
 
 impl LineMetrics for ShapedMetrics<'_> {
     fn caret_x(&mut self, line: &str, column: usize) -> f32 {
-        let c = self.shaped(line).carets(column as u32);
+        let l = self.shaped(line);
+        let ranges: Vec<Range<usize>> = l.rows.iter().map(|(r, _)| r.clone()).collect();
+        let row = row_of(&ranges, column);
+        let c = l.rows[row].1.carets(column as u32);
         // Godot's `_get_column_x_offset_for_line` with a left-to-right input direction.
         let caret = (c.leading.filter(|l| !l.rtl)).or(c.trailing).or(c.leading);
-        caret.map_or(0.0, |c| c.x)
+        caret.map_or(0.0, |c| c.x) + row_indent(l, row)
     }
 
-    fn column_at(&mut self, line: &str, x: f32) -> usize {
-        self.shaped(line).hit_test_position(x).unwrap_or(0) as usize
+    fn column_at(&mut self, line: &str, row: usize, x: f32) -> usize {
+        let l = self.shaped(line);
+        let row = row.min(l.rows.len() - 1);
+        let x = x - row_indent(l, row);
+        l.rows[row].1.hit_test_position(x).unwrap_or(0) as usize
+    }
+
+    fn rows(&mut self, line: &str) -> Vec<Range<usize>> {
+        self.shaped(line)
+            .rows
+            .iter()
+            .map(|(r, _)| r.clone())
+            .collect()
     }
 }
 
@@ -240,6 +397,8 @@ pub struct MultilineBuffer {
     merge_queued: bool,
     setting_text: bool,
     setting_caret_line: bool,
+    action: EditAction,
+    pending_action_end: bool,
     events: Vec<TextEvent>,
 }
 
@@ -276,6 +435,8 @@ impl MultilineBuffer {
             merge_queued: false,
             setting_text: false,
             setting_caret_line: false,
+            action: EditAction::None,
+            pending_action_end: false,
             events: Vec::new(),
         }
     }
@@ -637,6 +798,11 @@ impl MultilineBuffer {
 
     // Undo.
 
+    /// What the user is doing (Godot's `get_current_action`).
+    pub fn current_action(&self) -> EditAction {
+        self.action
+    }
+
     pub fn has_undo(&self) -> bool {
         match self.undo_pos {
             None => !self.undo.is_empty() || self.current.kind != OpKind::None,
@@ -824,7 +990,13 @@ impl MultilineEdit<'_> {
 
     // Undo.
 
-    fn push_current_op(&mut self) {
+    /// Closes the pending undo step, and a finished typing action with it (Godot's
+    /// `_push_current_op`: caret moves, clicks and the idle timer do this).
+    pub fn push_current_op(&mut self) {
+        if self.b.pending_action_end {
+            self.start_action(EditAction::None);
+            return;
+        }
         let b = &mut *self.b;
         if b.current.kind == OpKind::None {
             return;
@@ -848,6 +1020,32 @@ impl MultilineEdit<'_> {
         self.push_current_op();
         self.b.undo.truncate(p);
         self.b.undo_pos = None;
+    }
+
+    /// Starts action `action`: edits until a different action (or a caret move, click, undo or
+    /// the idle timer after [`Self::end_action`]) undo as one step.
+    pub fn start_action(&mut self, action: EditAction) {
+        if self.b.action != action {
+            if self.b.action != EditAction::None {
+                self.b.pending_action_end = false;
+                // Ends the group before the action changes, so the inner push runs plainly.
+                self.b.action = EditAction::None;
+                self.end_complex_operation();
+            }
+            if action != EditAction::None {
+                self.begin_complex_operation();
+            }
+        } else if action != EditAction::None {
+            self.b.pending_action_end = false;
+        }
+        self.b.action = action;
+    }
+
+    /// The current action may end: the next undo step that is not of its kind closes it.
+    pub fn end_action(&mut self) {
+        if self.b.action != EditAction::None {
+            self.b.pending_action_end = true;
+        }
     }
 
     /// Starts a group of edits that undo and redo as one; groups nest.
@@ -904,6 +1102,7 @@ impl MultilineEdit<'_> {
         if !self.b.editable {
             return;
         }
+        self.end_action();
         self.push_current_op();
         let pos = match self.b.undo_pos {
             None if self.b.undo.is_empty() => return,
@@ -938,6 +1137,7 @@ impl MultilineEdit<'_> {
         if !self.b.editable {
             return;
         }
+        self.end_action();
         self.push_current_op();
         let Some(mut pos) = self.b.undo_pos else {
             return;
@@ -1338,18 +1538,70 @@ impl MultilineEdit<'_> {
         self.m.caret_x(&text, column).trunc()
     }
 
-    fn column_for_x(&mut self, line: usize, x: f32) -> usize {
+    /// Godot's `_get_char_pos_for_line` for wrap row `row`, kept off the next row's start (the
+    /// offset by one of `set_caret_line`).
+    fn column_for_x(&mut self, line: usize, row: usize, x: f32) -> usize {
         let text = self.b.line(line).to_string();
-        let column = self.m.column_at(&text, x).min(self.b.line_len(line));
-        if self.b.mid_grapheme {
+        let column = self.m.column_at(&text, row, x).min(self.b.line_len(line));
+        let mut column = if self.b.mid_grapheme {
             column
         } else {
             self.b.closest_character_column(line, column)
+        };
+        let rows = self.m.rows(&text);
+        if column != 0 && row + 1 < rows.len() && column >= rows[row].end {
+            column -= 1;
         }
+        column
+    }
+
+    // Wrapping.
+
+    /// The char ranges of the rows line `l` wraps into (Godot's `get_line_wrap_ranges`); none
+    /// out of range.
+    pub fn line_rows(&mut self, l: usize) -> Vec<Range<usize>> {
+        if l >= self.b.lines.len() {
+            return vec![];
+        }
+        let text = self.b.line(l).to_string();
+        self.m.rows(&text)
+    }
+
+    pub fn is_line_wrapped(&mut self, l: usize) -> bool {
+        self.line_rows(l).len() > 1
+    }
+
+    /// The rows line `l` wraps into past its first (0 out of range).
+    pub fn line_wrap_count(&mut self, l: usize) -> usize {
+        self.line_rows(l).len().saturating_sub(1)
+    }
+
+    /// The row of line `l` holding `column` (0 for a position outside the text).
+    pub fn line_wrap_index_at_column(&mut self, l: usize, column: usize) -> usize {
+        if column > self.b.line_len(l) {
+            return 0;
+        }
+        let rows = self.line_rows(l);
+        (rows.iter().position(|r| r.end > column)).unwrap_or(rows.len().saturating_sub(1))
+    }
+
+    /// The text of each row of line `l` (none out of range).
+    pub fn line_wrapped_text(&mut self, l: usize) -> Vec<String> {
+        let rows = self.line_rows(l);
+        let text = self.b.line(l);
+        rows.into_iter()
+            .map(|r| chars(text, r).to_string())
+            .collect()
+    }
+
+    /// The row of its line caret `caret` is on.
+    pub fn caret_wrap_index(&mut self, caret: usize) -> usize {
+        let (l, c) = (self.b.caret_line(caret), self.b.caret_column(caret));
+        self.line_wrap_index_at_column(l, c)
     }
 
     /// Moves caret `caret` to line `line` (clamped). With `wrap_index` 0 or more the column
-    /// keeps the caret's visual x; below 0 it is only clamped.
+    /// keeps the caret's visual x on that row of the line; below 0 it is only clamped.
     pub fn set_caret_line(&mut self, line: i64, wrap_index: i64, caret: usize) {
         if caret >= self.b.carets.len() || self.b.setting_caret_line {
             return;
@@ -1360,7 +1612,7 @@ impl MultilineEdit<'_> {
         self.b.carets[caret].line = line;
         let column = if wrap_index >= 0 {
             let x = self.b.carets[caret].last_fit_x;
-            self.column_for_x(line, x)
+            self.column_for_x(line, wrap_index as usize, x)
         } else {
             self.b.carets[caret].column.min(self.b.line_len(line))
         };
@@ -1408,7 +1660,7 @@ impl MultilineEdit<'_> {
         self.b.carets[caret].origin_line = line;
         let column = if wrap_index >= 0 {
             let x = self.b.carets[caret].origin_last_fit_x;
-            self.column_for_x(line, x)
+            self.column_for_x(line, wrap_index as usize, x)
         } else {
             self.b.carets[caret]
                 .origin_column
