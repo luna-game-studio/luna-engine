@@ -30,3 +30,19 @@ pub(crate) fn key(
 pub(crate) fn tick(world: &mut World, e: Entity) {
     let _ = (world, e);
 }
+
+/// Commits text edit `e`'s composition, if any.
+pub(crate) fn apply_ime(world: &mut World, e: Entity) {
+    let _ = (world, e);
+}
+
+/// Whether text edit `e` is composing text.
+pub(crate) fn has_ime(world: &World, e: Entity) -> bool {
+    let _ = (world, e);
+    false
+}
+
+/// Cut, copy or paste (`MENU_*`) on text edit `e` through the platform clipboard.
+pub(crate) fn clipboard_option(world: &mut World, e: Entity, option: u32, cause: u32) {
+    let _ = (world, e, option, cause);
+}

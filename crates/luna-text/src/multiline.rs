@@ -69,6 +69,9 @@ pub struct Caret {
     /// The visual x the caret keeps when it moves to another line.
     pub last_fit_x: f32,
     pub origin_last_fit_x: f32,
+    /// The word (or line) a word or line selection started on, kept while it grows.
+    pub word_begin_column: usize,
+    pub word_end_column: usize,
 }
 
 /// Turns columns of a line into caret x positions and back, and breaks lines into wrap rows.

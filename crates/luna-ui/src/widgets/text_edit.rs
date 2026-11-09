@@ -30,6 +30,7 @@ pub(crate) mod mouse;
 pub mod view;
 
 pub use gutters::*;
+pub use mouse::{text_edit_hovered_gutter, text_edit_menu_option};
 pub use view::*;
 
 /// Blob of a text edit's carets: per caret five little-endian `u32`s (line, column, selection
@@ -346,6 +347,7 @@ pub(crate) struct AreaState {
 pub struct UiTextAreas {
     areas: HashMap<Entity, Area>,
     pending: Vec<(Entity, &'static str)>,
+    events: Option<luna_ecs::EventCursor>,
 }
 
 pub(crate) fn register(world: &mut World) {
@@ -648,12 +650,25 @@ fn report(world: &mut World, e: Entity, happened: Vec<TextEvent>, cause: u32) {
 /// Before layout: applies text and carets written from outside, and forgets text edits that
 /// are gone.
 pub(crate) fn sync(world: &mut World) {
+    let mut cursor = world
+        .resource_mut::<UiTextAreas>()
+        .and_then(|a| a.events.take());
+    mouse::react(world, &mut cursor);
+    if let Some(a) = world.resource_mut::<UiTextAreas>() {
+        a.events = cursor;
+    } else {
+        world.insert_resource(UiTextAreas {
+            events: cursor,
+            ..Default::default()
+        });
+    }
     // shortcut: every text edit is visited each frame; follow change logs when they are many.
     for (e, _) in all::<UiTextArea>(world) {
         if world.get::<UiNode>(e).is_some() {
             view::parts(world, e);
             keys::tick(world, e);
             view::tick(world, e);
+            mouse::tick(world, e);
         }
         if let Some(area) = load(world, e) {
             store(world, e, area);
@@ -689,6 +704,7 @@ pub(crate) fn focus_exited(world: &mut World, e: Entity) {
         .get::<UiTextEdit>(e)
         .is_some_and(|t| t.deselect_on_focus_loss)
         && world.get::<UiTextArea>(e).is_some()
+        && state(world, e, |s| s.mouse.drag_attempt.is_none()).unwrap_or(true)
     {
         text_edit(world, e, |t| t.deselect(None));
     }
