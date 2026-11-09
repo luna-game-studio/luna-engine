@@ -21,3 +21,17 @@ path = "fuzz_targets/paragraph_layout.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "text_buffer_ops"
+path = "fuzz_targets/text_buffer_ops.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ime_sequences"
+path = "fuzz_targets/ime_sequences.rs"
+test = false
+doc = false
+bench = false
