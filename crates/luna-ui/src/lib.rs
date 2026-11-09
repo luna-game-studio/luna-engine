@@ -71,6 +71,18 @@ pub use widgets::dialog::{
     UiDialogButton, add_dialog_button, add_dialog_cancel_button, dialog_api, dialog_background,
     dialog_buttons, dialog_cancel_button, dialog_label, dialog_ok_button, remove_dialog_button,
 };
+pub use widgets::file_dialog::{
+    CUSTOMIZE_ALL, CUSTOMIZE_CREATE_FOLDER, CUSTOMIZE_FAVORITES, CUSTOMIZE_FILE_FILTER,
+    CUSTOMIZE_FILE_SORT, CUSTOMIZE_HIDDEN_FILES, CUSTOMIZE_LAYOUT, CUSTOMIZE_OVERWRITE_WARNING,
+    CUSTOMIZE_RECENT, DISPLAY_LIST, DISPLAY_THUMBNAILS, FILE_MODE_OPEN_ANY, FILE_MODE_OPEN_DIR,
+    FILE_MODE_OPEN_FILE, FILE_MODE_OPEN_FILES, FILE_MODE_SAVE_FILE, FileDialogDone, FileDialogNode,
+    SORT_MODIFIED, SORT_MODIFIED_REVERSE, SORT_NAME, SORT_NAME_REVERSE, SORT_TYPE,
+    SORT_TYPE_REVERSE, UiFileDialog, UiFileDialogParts, UiFileDialogState, UiFileEntry,
+    add_file_option, add_filter, clear_filters, current_dir, current_file, current_path,
+    favorite_dirs, file_dialog_api, recent_dirs, selected_file_options, set_current_dir,
+    set_current_file, set_current_path, set_favorite_dirs, set_filename_filter, set_recent_dirs,
+    set_root,
+};
 pub use widgets::foldable::{
     Foldable, TITLE_BAR_PART, TITLE_BOTTOM, TITLE_PART, TITLE_TOP, UiFoldable, UiFoldableGroup,
     add_title_bar_control, expand_foldable, fold_foldable, foldable_group_containers,
@@ -109,6 +121,7 @@ pub use widgets::split::{
     SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
     split_action, split_draggers, split_offsets, step_split_offset,
 };
+pub use widgets::subviewport::UiSubViewportHost;
 pub use widgets::tab_container::{
     MENU_BUTTON_PART, NAME_BLOB, PAGE_DRAG, POSITION_BOTTOM, POSITION_TOP, TAB_BAR_PART,
     UiTabContainer, container_bar, current_tab_control, pages, tab_control, tab_idx_from_control,
@@ -121,6 +134,12 @@ pub use widgets::tabs::{
     select_previous_available, set_current_tab, set_deselect_enabled, set_tab_count,
     set_tab_offset, set_tab_title, tab_at, tab_entities, tab_idx_at_point, tab_rect, tab_title,
 };
+pub use widgets::text_edit::{
+    CARETS_BLOB, TextEditAction, TextEditAddCaret, TextEditCaretIndex, TextEditDone, TextEditRange,
+    TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB, text_edit, text_edit_api,
+    text_edit_buffer,
+};
+pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
     set_nine_patch_texture,
@@ -172,11 +191,14 @@ pub fn init(world: &mut World) {
     widgets::visuals::register(world);
     widgets::split::register(world);
     widgets::joystick::register(world);
+    widgets::subviewport::register(world);
+    widgets::video::register(world);
     widgets::panner::register(world);
     widgets::range::register(world);
     widgets::button::register(world);
     widgets::foldable::register(world);
     widgets::dialog::register(world);
+    widgets::file_dialog::register(world);
     widgets::line_edit::register(world);
     widgets::spin_box::register(world);
     widgets::tabs::register(world);
@@ -184,6 +206,7 @@ pub fn init(world: &mut World) {
     widgets::menu_button::register(world);
     widgets::scroll::register(world);
     widgets::item_list::register(world);
+    widgets::text_edit::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();
@@ -218,11 +241,13 @@ impl Module for UiModule {
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::foldable::foldable_api::NAME, 0)
             .provides_api(widgets::dialog::dialog_api::NAME, 0)
+            .provides_api(widgets::file_dialog::file_dialog_api::NAME, 0)
             .provides_api(widgets::line_edit::line_edit_api::NAME, 0)
             .provides_api(widgets::tabs::tabs_api::NAME, 0)
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
+            .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
@@ -262,7 +287,9 @@ impl Module for UiModule {
             }
         });
         ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
-            events::flush(w, &mut cache.lock().unwrap().events)
+            let mut c = cache.lock().unwrap();
+            widgets::text_edit::flush(w, &mut c.events);
+            events::flush(w, &mut c.events)
         });
         let mut draw = draw::Draw::new(ctx.world());
         ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
@@ -270,11 +297,13 @@ impl Module for UiModule {
         input::provide_focus_api(ctx)?;
         widgets::foldable::provide(ctx)?;
         widgets::dialog::provide(ctx)?;
+        widgets::file_dialog::provide(ctx)?;
         widgets::line_edit::provide(ctx)?;
         widgets::tabs::provide(ctx)?;
         widgets::menu::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
         widgets::item_list::provide(ctx)?;
+        widgets::text_edit::provide(ctx)?;
         overlay::provide(ctx)?;
         caps::register(ctx)
     }

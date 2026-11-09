@@ -45,9 +45,10 @@ goal = "The simulation continues exactly from a saved state."
 steps = [
   "Call `physics.state.save` with a name to keep the current state.",
   "Run the simulation, then call `physics.state.restore` with the same name to go back.",
+  "For a save game, call `physics.state.save` and then `ecs.snapshot.save` before the next step: the snapshot holds the state on the `luna.physics` singleton, and `ecs.snapshot.restore` continues it bit for bit. A snapshot without it restores cold (deterministic, warm starting lost).",
   "Pause and step precisely with `physics.pause` and `physics.step`.",
 ]
-refs = ["physics.state.save", "physics.state.restore", "physics.pause", "physics.step"]
+refs = ["physics.state.save", "physics.state.restore", "ecs.snapshot.save", "luna-physics-module::PhysicsSavedState", "physics.pause", "physics.step"]
 
 [[entry]]
 id = "op.physics.objects"
@@ -956,3 +957,18 @@ params = [
   { name = "keep_asleep", type = "u32" },
 ]
 returns = "luna-physics-module::Velocity"
+
+[[entry]]
+id = "luna-physics-module::PhysicsSavedState"
+kind = "component"
+summary = "A state saved by `physics.save_state` under a name: a child entity of the `luna.physics` singleton holding the state as the blob `STATE_BLOB`."
+details = "A state saved by `physics.save_state` under a name: a child entity of the `luna.physics` singleton holding the state as the blob `luna-physics-module::state` (and, with grooms, their states as `luna-physics-module::hair_state`). `name` is the name's symbol. Saving again under a name replaces its blob; `physics.restore_state` rolls the simulation back to it. Being World data, named states survive disabling the module and travel in World snapshots; the same blob sits on the singleton while the module is disabled, and after `physics.save_state` until the next step, so a World snapshot taken then continues bit for bit once restored."
+fields = [
+  { name = "name", type = "u32" },
+]
+
+[[entry]]
+id = "luna-physics-module::PhysicsCacheMark"
+kind = "component"
+summary = "On the `luna.physics` singleton while the module's cache was made from this World."
+details = "On the `luna.physics` singleton while the module's cache (the physics world and its objects) was made from this World. It is transient, so a World restore drops it, and the next sync-in makes the cache again from the restored components: exactly when the singleton holds the blob `luna-physics-module::state`, otherwise cold (deterministic, with the contact cache and warm starting empty)."

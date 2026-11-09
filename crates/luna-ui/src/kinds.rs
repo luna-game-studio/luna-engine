@@ -91,10 +91,13 @@ fn builtin(world: &mut World) {
     widgets::visuals::define_kinds(world);
     widgets::split::define_kinds(world);
     widgets::joystick::define_kinds(world);
+    widgets::subviewport::define_kinds(world);
+    widgets::video::define_kinds(world);
     widgets::range::define_kinds(world);
     widgets::button::define_kinds(world);
     widgets::foldable::define_kinds(world);
     widgets::dialog::define_kinds(world);
+    widgets::file_dialog::define_kinds(world);
     widgets::line_edit::define_kinds(world);
     widgets::spin_box::define_kinds(world);
     widgets::tabs::define_kinds(world);
@@ -102,6 +105,7 @@ fn builtin(world: &mut World) {
     widgets::menu_button::define_kinds(world);
     widgets::scroll::define_kinds(world);
     widgets::item_list::define_kinds(world);
+    widgets::text_edit::define_kinds(world);
     overlay::define_kinds(world);
 }
 

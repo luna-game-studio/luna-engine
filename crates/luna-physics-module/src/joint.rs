@@ -1132,6 +1132,8 @@ pub(crate) fn path_json(path: &PathConstraintPathHermite) -> Value {
 pub(crate) struct Joint {
     /// `None` while detached or invalid.
     pub id: Option<ConstraintId>,
+    /// Its bodies' states when the constraint was made.
+    pub made_at: Vec<u8>,
     joint: PhysicsJoint,
     desc: Option<JointDesc>,
     status: u32,
@@ -1322,9 +1324,9 @@ fn sync_joint(world: &mut World, physics: &mut Physics, e: Entity, remake: bool)
         Ok(d) => make(world, physics, e, &pj, d),
         Err(msg) => Err((JointState::INVALID, msg.clone())),
     };
-    let (id, status, error) = match made {
-        Ok(id) => (Some(id), JointState::LIVE, String::new()),
-        Err((status, error)) => (None, status, error),
+    let (id, made_at, status, error) = match made {
+        Ok((id, made_at)) => (Some(id), made_at, JointState::LIVE, String::new()),
+        Err((status, error)) => (None, Vec::new(), status, error),
     };
     let was = old.as_ref().map_or(0, |j| j.status);
     if status != JointState::LIVE
@@ -1339,6 +1341,7 @@ fn sync_joint(world: &mut World, physics: &mut Physics, e: Entity, remake: bool)
         e,
         Joint {
             id,
+            made_at,
             joint: pj,
             desc: desc.ok(),
             status,
@@ -1368,7 +1371,7 @@ fn make(
     e: Entity,
     pj: &PhysicsJoint,
     desc: &JointDesc,
-) -> Result<ConstraintId, (u32, String)> {
+) -> Result<(ConstraintId, Vec<u8>), (u32, String)> {
     let invalid = |m: String| (JointState::INVALID, m);
     let detached = |m: String| (JointState::DETACHED, m);
     let body2 = pj
@@ -1410,6 +1413,7 @@ fn make(
             )));
         }
     };
+    let made_at = crate::state::joint_bodies(physics, e, [b1, b2]);
     let w = &mut physics.world;
     let mut c = match (w.body_or_world(b1), w.body_or_world(b2)) {
         (Some(x), Some(y)) if !x.is_soft_body() && !y.is_soft_body() => s.create(x, y),
@@ -1419,7 +1423,7 @@ fn make(
     desc.apply_inputs(&mut *c).map_err(invalid)?;
     let id = w.add_constraint(c);
     w.activate_constraint(id);
-    Ok(id)
+    Ok((id, made_at))
 }
 
 /// Hands a gear or rack its coupled hinges and slider.

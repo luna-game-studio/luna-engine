@@ -30,6 +30,8 @@ pub struct BodyManager {
     active: Vec<BodyId>,
     /// Awake soft bodies; their active index is their position in this list.
     active_soft: Vec<BodyId>,
+    /// Ids the next bodies given an id by `add_body` take, the last one first.
+    planned: Vec<BodyId>,
     pub(crate) activation_listener: Option<Arc<dyn BodyActivationListener>>,
 }
 
@@ -44,6 +46,7 @@ impl BodyManager {
             num_bodies: 0,
             active: Vec::with_capacity(max_bodies as usize),
             active_soft: Vec::new(),
+            planned: Vec::new(),
             activation_listener: None,
         }
     }
@@ -105,6 +108,12 @@ impl BodyManager {
         if body.id.is_valid() {
             return Err(body);
         }
+        if let Some(id) = self.planned.pop() {
+            match self.add_body_with_id(body, id) {
+                Ok(id) => return Ok(id),
+                Err(b) => body = b,
+            }
+        }
         let index = match self.free.pop() {
             Some(i) => i,
             None if self.bodies.len() < self.max_bodies as usize => {
@@ -121,6 +130,13 @@ impl BodyManager {
         self.bodies[index as usize] = Some(body);
         self.num_bodies += 1;
         Ok(id)
+    }
+
+    /// Makes the next bodies `add_body` gives an id take `ids`, in order (replacing ids planned
+    /// before); a planned id whose slot is taken or out of range is skipped for the next free
+    /// one. Code that creates bodies inside (characters, ragdolls) gets chosen ids this way.
+    pub fn plan_ids(&mut self, ids: &[BodyId]) {
+        self.planned = ids.iter().rev().copied().collect();
     }
 
     /// Gives `body` exactly `id`; fails when the slot is taken or beyond `max_bodies`. Later

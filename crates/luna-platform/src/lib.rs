@@ -1,14 +1,18 @@
-//! Cross-platform API: window and event loop, input state, time, asset IO, logging and tasks.
+//! Cross-platform API: window and event loop, input state, time, asset IO, the file system,
+//! logging and tasks.
 //! The same API works natively and on wasm32 in the browser.
 
 mod actions;
 mod app;
 mod assets;
+pub mod fs;
 #[cfg(any(target_arch = "wasm32", feature = "gamepad"))]
 mod gamepad;
 mod input;
 mod keys;
 mod logging;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_dialog;
 mod open;
 mod services;
 mod tasks;
@@ -27,9 +31,9 @@ pub use input::{
 pub use keys::{key_name, parse_key, parse_key_code};
 pub use logging::init_logging;
 pub use services::{
-    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeState, ImeSurrounding,
-    NATIVE_ALWAYS_ON_TOP, NATIVE_BORDERLESS, NATIVE_NO_FOCUS, NATIVE_POPUP, NATIVE_RESIZABLE,
-    NATIVE_TRANSPARENT, RgbaImage, Services, TextPurpose, WindowRequest,
+    Cursor, CursorImage, CursorShape, FileDialogRequest, ImeArea, ImeRequest, ImeState,
+    ImeSurrounding, NATIVE_ALWAYS_ON_TOP, NATIVE_BORDERLESS, NATIVE_NO_FOCUS, NATIVE_POPUP,
+    NATIVE_RESIZABLE, NATIVE_TRANSPARENT, RgbaImage, Services, TextPurpose, WindowRequest,
 };
 pub use tasks::{spawn_task, thread_count};
 pub use time::Time;

@@ -1846,3 +1846,218 @@ params = [
   { name = "item", type = "entity" },
 ]
 returns = "luna-ui::ItemListDone"
+
+[[entry]]
+id = "luna-ui::UiTextArea"
+kind = "component"
+summary = "A text edit's own options (tab size, multiple carets, word separators) and the version and undo state luna.ui writes."
+keywords = ["text edit", "multi-line", "editor", "undo", "多行文本", "编辑器"]
+details = "A text edit's own options (Godot's TextEdit properties beyond the shared `UiTextEdit`): columns per tab (`tab_size`, 0 counts as 4), several carets (`caret_multiple`), and which chars end words besides whitespace (Godot's default separators with `use_default_word_separators`, the `luna-ui::word_separators` blob with `use_custom_word_separators`). The text is the `luna-ui::text` blob and the carets the `luna-ui::carets` blob (per caret five little-endian `u32`s: line, column, selection origin line, origin column, 1 while selected). `luna.ui` writes the rest: the `version` of the last edit, the version tagged as saved, and whether there is something to undo or redo."
+fields = [
+  { name = "version", type = "u32" },
+  { name = "saved_version", type = "u32" },
+  { name = "tab_size", type = "u32" },
+  { name = "caret_multiple", type = "bool" },
+  { name = "use_default_word_separators", type = "bool" },
+  { name = "use_custom_word_separators", type = "bool" },
+  { name = "has_undo", type = "bool" },
+  { name = "has_redo", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.text_edit.v1.select"
+kind = "api"
+summary = "Selects from an origin to a caret position with one caret of a text edit (clamped to the text; nothing when they meet)."
+details = "Selects from (`origin_line`, `origin_column`) to (`caret_line`, `caret_column`) with caret `caret` of text edit `node` (Godot's `select`; lines and columns in characters, clamped to the text), moving the caret there; nothing is selected when the two meet or selecting is off. Emits `caret_changed` at the end of the frame when the caret moved, cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` if it has no caret `caret`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "origin_line", type = "i32" },
+  { name = "origin_column", type = "i32" },
+  { name = "caret_line", type = "i32" },
+  { name = "caret_column", type = "i32" },
+  { name = "caret", type = "i32" },
+]
+returns = "luna-ui::TextEditDone"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.add_caret"
+kind = "api"
+summary = "Adds a caret to a text edit at a line and column and returns its index (-1 where a caret or selection already is)."
+details = "Adds a caret to text edit `node` at (`line`, `column`), clamped to the text, and returns its `index`; -1 while multiple carets are off or where a caret or selection already is. Emits `caret_changed` at the end of the frame, cause api. `NOT_FOUND` if `node` is no text edit."
+params = [
+  { name = "node", type = "entity" },
+  { name = "line", type = "i32" },
+  { name = "column", type = "i32" },
+]
+returns = "luna-ui::TextEditCaretIndex"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.remove_text"
+kind = "api"
+summary = "Removes a range of a text edit's text as one undoable step; carets inside go to its start, carets after it move back."
+details = "Removes the text of text edit `node` from (`from_line`, `from_column`) to (`to_line`, `to_column`) as one undoable step, also while not editable (Godot's `remove_text`): carets inside go to its start, carets after it move back. Emits `lines_edited_from` (`i0` `to_line`, `i1` `from_line`) at once and `text_changed` at the end of the frame, cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for a position outside the text or an end before the start."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from_line", type = "i32" },
+  { name = "from_column", type = "i32" },
+  { name = "to_line", type = "i32" },
+  { name = "to_column", type = "i32" },
+]
+returns = "luna-ui::TextEditDone"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.action"
+kind = "api"
+summary = "Runs an editing action on a text edit: undo, redo, history, selection, next occurrence, carets above or below, clear."
+details = "Runs editing action `action` on text edit `node` with every caret, as Godot's method of that name: 0 undo, 1 redo (both nothing while not editable), 2 clear the undo history, 3 tag the saved version, 4 select all, 5 deselect, 6 delete the selections, 7 select the word under each caret, 8 add a selection for the next occurrence, 9 skip to the next occurrence, 10 add a caret below each caret, 11 above, 12 remove the secondary carets, 13 clear the text. Emits what the action does (`lines_edited_from`, `text_set`; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for another action."
+params = [
+  { name = "node", type = "entity" },
+  { name = "action", type = "u32" },
+]
+returns = "luna-ui::TextEditDone"
+
+[[entry]]
+id = "luna-ui::UiSubViewportHost"
+kind = "component"
+summary = "Shows `root` in the node (an offscreen UI root, or a `GpuTexture` render target) and routes input into it."
+details = "Shows `root` in the node (an offscreen UI root, or a `GpuTexture` render target) and routes input into it. With `stretch` the root is sized to the node's size divided by `shrink` (truncated, at least 1; a UI root's target texture follows at its scale) and drawn over the whole node, and pointer positions reach it divided by `shrink`; without it the root keeps its size, is drawn at that size from the node's top-left and gives the node its minimum size. With `mouse_target` drops during a drag land on the host instead of on the root's nodes."
+fields = [
+  { name = "root", type = "entity" },
+  { name = "shrink", type = "i32" },
+  { name = "stretch", type = "bool" },
+  { name = "mouse_target", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiVideo"
+kind = "component"
+summary = "A video player (Godot's `VideoStreamPlayer`): plays `stream` and shows its frame `texture` at playback `position` (seconds)."
+details = "A video player (Godot's `VideoStreamPlayer`): plays `stream` and shows its frame `texture` at `position` (seconds), at its texture's size or, with `expand`, over the whole node; without `expand` the texture's size is the node's minimum. `speed_scale` scales the advance. `volume_db`, `audio_track`, `buffering_msec` and `bus` (a symbol) are stored for an audio module. `luna.ui` writes `texture` for image sequences and `in_tree`, `ran` and `at` (its playback state). Playback is data: `playing` true plays from `position` (the first frame does not advance), false stops there; writing `position` seeks. At the end the player stops at the length and emits `finished`, or with `looping` starts over at 0. Leaving its tree stops and rewinds it; entering one with `autoplay` and a stream plays it."
+fields = [
+  { name = "stream", type = "entity" },
+  { name = "texture", type = "entity" },
+  { name = "position", type = "f64" },
+  { name = "at", type = "f64" },
+  { name = "speed_scale", type = "f32" },
+  { name = "volume_db", type = "f32" },
+  { name = "buffering_msec", type = "i32" },
+  { name = "audio_track", type = "i32" },
+  { name = "bus", type = "u32" },
+  { name = "playing", type = "bool" },
+  { name = "paused", type = "bool" },
+  { name = "autoplay", type = "bool" },
+  { name = "expand", type = "bool" },
+  { name = "looping", type = "bool" },
+  { name = "in_tree", type = "bool" },
+  { name = "ran", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiVideoStream"
+kind = "component"
+summary = "A video stream `length` seconds long; with the blob `luna-ui::frames` an image sequence of `fps` frames a second."
+details = "A video stream `length` seconds long. With the blob `luna-ui::frames` (texture entities as little-endian `u64` entity bits) it is an image sequence of `fps` frames a second: `luna.ui` writes its `length` and the frame each player shows. A decoder module writes `length` and the player's `texture` itself."
+fields = [
+  { name = "length", type = "f64" },
+  { name = "fps", type = "f32" },
+]
+
+[[entry]]
+id = "luna-ui::UiFileDialog"
+kind = "component"
+summary = "A file dialog (a window root of kind `file_dialog`) that browses the file system and picks a file, files or a folder, or hands the choice to the OS's dialog."
+details = "A file dialog (a window root of kind `file_dialog`, a confirmation dialog that stays shown on OK). `file_mode` is `FILE_MODE_OPEN_FILE` 0, `_OPEN_FILES` 1, `_OPEN_DIR` 2, `_OPEN_ANY` 3 or `_SAVE_FILE` 4 (the default); `display_mode` `DISPLAY_THUMBNAILS` 0 or `DISPLAY_LIST` 1; `sort` `SORT_NAME` 0, `_NAME_REVERSE`, `_TYPE`, `_TYPE_REVERSE`, `_MODIFIED` (newest first), `_MODIFIED_REVERSE`; `customization` holds the `CUSTOMIZE_*` bits of the tools it shows (hidden files, create folder, file name filter, sort, favourites, recent, layout, overwrite warning; all by default). `show_hidden` lists hidden files, `show_filename_filter` shows the file name filter row (hiding it clears the filter). With `use_native`, showing it opens the OS's file dialog instead when the platform has one and the dialog has no options. Its folder is the blob `luna-ui::current_dir`, its filters the blob `luna-ui::filters` (one `patterns ; description` per line), its file name filter `luna-ui::filename_filter`, the folder it cannot leave `luna-ui::root`; favourite and recent folders are the blobs `luna-ui::file_favorites` and `luna-ui::file_recents` on the `luna.ui` singleton. Results are its events after it hides: `file_selected`, `files_selected` (one path per line), `dir_selected`; `filename_filter_changed` carries the filter."
+fields = [
+  { name = "customization", type = "u32" },
+  { name = "file_mode", type = "u8" },
+  { name = "display_mode", type = "u8" },
+  { name = "sort", type = "u8" },
+  { name = "show_hidden", type = "bool" },
+  { name = "show_filename_filter", type = "bool" },
+  { name = "use_native", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiFileDialogState"
+kind = "component"
+summary = "What a file dialog remembers, written by `luna.ui`: keys of what its lists show, its place in the history and whether a native dialog is open for it."
+details = "What a file dialog remembers, written by `luna.ui`: keys of what its file list (`listed`), favourite and recent lists (`places`), filter button (`filters`) and path field (`dir`) show (a changed key lists again; 0 asks for it), its place in the history held by the blob `luna-ui::history` (`history_pos`, -1 empty), whether a native dialog is open for it (`native`) and whether the file name filter asked to select the first item (`select_first`)."
+fields = [
+  { name = "listed", type = "u64" },
+  { name = "places", type = "u64" },
+  { name = "filters", type = "u64" },
+  { name = "dir", type = "u64" },
+  { name = "history_pos", type = "i32" },
+  { name = "native", type = "bool" },
+  { name = "select_first", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiFileDialogParts"
+kind = "component"
+summary = "The widgets a file dialog is made of, written by `luna.ui` when it first syncs; agents click and read them."
+details = "The widgets a file dialog is made of, written by `luna.ui` when it first syncs: the `main` vbox (its content), the toolbar's `back`, `forward`, `up`, `path` field, `refresh`, `favorite` toggle and `new_folder` buttons, the `places` split with the `favorites` list (in `favorites_box`, with `favorite_up` and `favorite_down`) and the `recents` list (in `recents_box`), the `hidden`, `thumbnails`, `list` and `find` toggles and the `sort` menu button, the `files` item list with its `message` label, the `filename_filter` field in `filename_filter_row`, the `filename` field and `filter` option button in `file_row`, the option containers `checks` and `selects`, and four window roots it owns: `confirm_save` (overwrite), `invalid` (bad name), `make_dir` with its `make_dir_name` field, and `make_dir_error`."
+fields = [
+  { name = "main", type = "entity" },
+  { name = "back", type = "entity" },
+  { name = "forward", type = "entity" },
+  { name = "up", type = "entity" },
+  { name = "path", type = "entity" },
+  { name = "refresh", type = "entity" },
+  { name = "favorite", type = "entity" },
+  { name = "new_folder", type = "entity" },
+  { name = "places", type = "entity" },
+  { name = "favorites_box", type = "entity" },
+  { name = "favorites", type = "entity" },
+  { name = "favorite_up", type = "entity" },
+  { name = "favorite_down", type = "entity" },
+  { name = "recents_box", type = "entity" },
+  { name = "recents", type = "entity" },
+  { name = "hidden", type = "entity" },
+  { name = "thumbnails", type = "entity" },
+  { name = "list", type = "entity" },
+  { name = "find", type = "entity" },
+  { name = "sort", type = "entity" },
+  { name = "files", type = "entity" },
+  { name = "message", type = "entity" },
+  { name = "filename_filter_row", type = "entity" },
+  { name = "filename_filter", type = "entity" },
+  { name = "file_row", type = "entity" },
+  { name = "filename", type = "entity" },
+  { name = "filter", type = "entity" },
+  { name = "checks", type = "entity" },
+  { name = "selects", type = "entity" },
+  { name = "confirm_save", type = "entity" },
+  { name = "invalid", type = "entity" },
+  { name = "make_dir", type = "entity" },
+  { name = "make_dir_name", type = "entity" },
+  { name = "make_dir_error", type = "entity" },
+]
+
+[[entry]]
+id = "luna-ui::UiFileEntry"
+kind = "component"
+summary = "An item of a file dialog's file list: a folder when `dir`, else a file; its text is the name."
+fields = [
+  { name = "dir", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.file_dialog.v1.invalidate"
+kind = "api"
+summary = "Lists the folder of file dialog `dialog` again before the next layout, with its favourite and recent folders."
+details = "Lists the folder of file dialog `dialog` again before the next layout, with its favourite and recent folders (Godot's `invalidate`); this is how a dialog notices files that changed on disk. `NOT_FOUND` if `dialog` is no file dialog."
+params = [
+  { name = "dialog", type = "entity" },
+]
+returns = "luna-ui::FileDialogDone"
+
+[[entry]]
+id = "luna.ui.file_dialog.v1.deselect_all"
+kind = "api"
+summary = "Deselects every item of file dialog `dialog`'s file list; OK then shows the mode's own text again."
+details = "Deselects every item of file dialog `dialog`'s file list (Godot's `deselect_all`); OK then shows the mode's own text again. Emits nothing. `NOT_FOUND` if `dialog` is no file dialog."
+params = [
+  { name = "dialog", type = "entity" },
+]
+returns = "luna-ui::FileDialogDone"

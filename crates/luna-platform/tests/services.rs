@@ -1,6 +1,6 @@
 use luna_platform::{
-    Cursor, CursorImage, CursorShape, ImeArea, ImeRequest, ImeState, ImeSurrounding, InputEvent,
-    RgbaImage, Services, TextPurpose,
+    Cursor, CursorImage, CursorShape, FileDialogRequest, ImeArea, ImeRequest, ImeState,
+    ImeSurrounding, InputEvent, RgbaImage, Services, TextPurpose,
 };
 use serde_json::json;
 
@@ -366,4 +366,30 @@ fn the_text_a_copy_would_take_is_kept_for_the_browser_copy_event() {
     assert_eq!(services.copy_text().as_deref(), Some("selected words"));
     services.set_copy_text(None);
     assert_eq!(services.copy_text(), None);
+}
+
+#[test]
+fn a_native_file_dialog_waits_for_its_answer_and_is_answered_once() {
+    let services = Services::default();
+    assert_eq!(services.file_dialog(), None);
+    let request = FileDialogRequest {
+        title: "Open a File".into(),
+        dir: "/tmp".into(),
+        mode: 0,
+        filters: vec![("Images".into(), vec!["png".into()])],
+        ..FileDialogRequest::default()
+    };
+    assert!(services.show_file_dialog(request.clone()));
+    assert_eq!(services.file_dialog(), Some(request));
+    assert_eq!(services.take_file_dialog_answer(), None, "no answer yet");
+    services.answer_file_dialog(Some(vec!["/tmp/a.png".into()]));
+    assert_eq!(services.file_dialog(), None, "answered dialogs close");
+    assert_eq!(
+        services.take_file_dialog_answer(),
+        Some(Some(vec!["/tmp/a.png".to_string()]))
+    );
+    assert_eq!(services.take_file_dialog_answer(), None);
+    services.show_file_dialog(FileDialogRequest::default());
+    services.answer_file_dialog(None);
+    assert_eq!(services.take_file_dialog_answer(), Some(None), "canceled");
 }

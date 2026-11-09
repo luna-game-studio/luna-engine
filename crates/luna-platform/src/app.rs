@@ -131,7 +131,7 @@ impl Platform {
     fn pump_input(&mut self) {
         let queued = self.services.take_input();
         if !queued.is_empty() {
-            self.from_window(0);
+            self.switch_window(0);
         }
         for event in queued {
             if let InputEvent::Window { window } = event {
@@ -146,7 +146,7 @@ impl Platform {
     }
 
     /// Records that the next events come from window `source`.
-    fn from_window(&mut self, source: u64) {
+    fn switch_window(&mut self, source: u64) {
         if self.source != source {
             self.source = source;
             self.input.apply(InputEvent::Window { window: source });
@@ -387,16 +387,16 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
             }
             WindowEvent::Focused(false) => {
                 platform.focused = None;
-                platform.from_window(source);
+                platform.switch_window(source);
                 platform.input.handle_event(&event);
             }
             WindowEvent::CloseRequested if source != 0 => {
-                platform.from_window(source);
+                platform.switch_window(source);
                 platform.input.apply(InputEvent::CloseRequested);
             }
             WindowEvent::RedrawRequested if source != 0 => {}
             _ => {
-                platform.from_window(source);
+                platform.switch_window(source);
                 platform.input.handle_event(&event);
             }
         }
@@ -408,7 +408,7 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
             WindowEvent::RedrawRequested if source == 0 => {
                 platform.pump_input();
                 if let Some(w) = platform.unfocused.take() {
-                    platform.from_window(w);
+                    platform.switch_window(w);
                     platform.input.apply(InputEvent::FocusLost);
                 }
                 platform.time.tick(Instant::now());

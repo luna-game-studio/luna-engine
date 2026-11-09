@@ -1,5 +1,5 @@
 //! The layer table on the `luna.physics` singleton, changed while the module runs: a new table
-//! rebuilds the world (through the same byte snapshot as disabling the module) so every body
+//! rebuilds the world (through a byte copy of its bodies and state) so every body
 //! keeps its id and state. Collision group filters are registered here too.
 
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::args::{desc, invalid};
 use crate::{
-    MAX_LAYERS, PHYSICS, Physics, PhysicsGroupFilters, PhysicsLayerTable, PhysicsSnapshot, sync_in,
+    MAX_LAYERS, PHYSICS, Physics, PhysicsGroupFilters, PhysicsLayerTable, WorldCopy, sync_in,
     sync_out,
 };
 
@@ -40,7 +40,7 @@ pub fn set_layers(world: &mut World, layers: PhysicsLayerTable) -> Result<(), St
     }
     let mut physics = world.remove_resource::<Physics>().unwrap();
     physics.layers = layers;
-    let mut rebuilt = PhysicsSnapshot::save(physics).restore()?;
+    let mut rebuilt = WorldCopy::save(physics).restore()?;
     // What held a sleeping body up may no longer collide with it.
     let ids: Vec<_> = rebuilt
         .world
