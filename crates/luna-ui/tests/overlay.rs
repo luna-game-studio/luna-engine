@@ -411,3 +411,293 @@ fn a_window_reports_the_pointer_entering_and_leaving_its_content() {
     assert_events!(ui, "window_mouse_entered", []);
     assert_events!(ui, "window_mouse_exited", [w]);
 }
+
+/// Godot's drag scene with an embedded window: a source `a` (0, 0, 30 × 30) and a target `d`
+/// (20, 20, 30 × 30) on the screen; a window at (50, 200), 100 × 100, holding a source at
+/// (10, 10, 10 × 10) and a target at (30, 30, 20 × 20). Sources carry `item` payloads.
+struct Embedded {
+    ui: UiTestApp,
+    a: Entity,
+    d: Entity,
+    window_source: Entity,
+    window_target: Entity,
+}
+
+const ON_A: [f32; 2] = [5.0, 5.0];
+const ON_D: [f32; 2] = [35.0, 35.0];
+const ON_WINDOW_SOURCE: [f32; 2] = [65.0, 215.0];
+const ON_WINDOW_TARGET: [f32; 2] = [85.0, 235.0];
+const CAN_DROP: u32 = 7;
+
+fn embedded() -> Embedded {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let item = ui.world().intern("item").0;
+    let source = |ui: &mut UiTestApp, e: Entity| {
+        let preview = None;
+        ui.world().insert(e, (UiDragSource { kind: item, preview },));
+        let blob = ui.world().register_blob(DRAG_DATA);
+        ui.world().set_blob(e, blob, b"Drag Data".to_vec());
+    };
+    let target = |ui: &mut UiTestApp, e: Entity| {
+        let kinds = [item, 0, 0, 0];
+        let area = [0.0; 4];
+        ui.world().insert(e, (UiDropTarget { kinds, area },));
+    };
+    let a = add(&mut ui, root, [0.0, 0.0], [30.0, 30.0]);
+    source(&mut ui, a);
+    let d = add(&mut ui, root, [20.0, 20.0], [30.0, 30.0]);
+    target(&mut ui, d);
+    let w = window(&mut ui, "window", [50.0, 200.0], [100.0, 100.0]);
+    let window_source = add(&mut ui, w, [10.0, 10.0], [10.0, 10.0]);
+    source(&mut ui, window_source);
+    let window_target = add(&mut ui, w, [30.0, 30.0], [20.0, 20.0]);
+    target(&mut ui, window_target);
+    ui.step();
+    ui.events();
+    Embedded {
+        ui,
+        a,
+        d,
+        window_source,
+        window_target,
+    }
+}
+
+impl Embedded {
+    fn cursor(&mut self) -> u32 {
+        let platform = self.ui.world().find_singleton(PLATFORM).unwrap();
+        self.ui.get::<PointerCursor>(platform).shape
+    }
+
+    /// Drags from `from` to `to` and drops there; returns the drops (target, source).
+    fn drag(&mut self, from: [f32; 2], to: [f32; 2]) -> Vec<(Entity, Option<Entity>)> {
+        self.ui.mouse_button(from, Left, true);
+        self.ui.mouse_motion([from[0] + 11.0, from[1]]);
+        assert!(dragging(self.ui.world()));
+        self.ui.mouse_motion(to);
+        assert_eq!(self.cursor(), CAN_DROP);
+        self.ui.mouse_button(to, Left, false);
+        let evs = self.ui.events();
+        let dropped = evs
+            .into_iter()
+            .filter(|(ev, _)| self.ui.kind_name(ev.kind) == "dropped");
+        dropped.map(|(ev, _)| (ev.source.unwrap(), ev.other)).collect()
+    }
+}
+
+#[test]
+fn a_drag_drops_on_a_target_in_an_embedded_window() {
+    let mut s = embedded();
+    let (a, t) = (s.a, s.window_target);
+    assert_eq!(s.drag(ON_A, ON_WINDOW_TARGET), [(t, Some(a))]);
+}
+
+#[test]
+fn a_drag_from_an_embedded_window_drops_on_the_screen() {
+    let mut s = embedded();
+    let (from, d) = (s.window_source, s.d);
+    assert_eq!(s.drag(ON_WINDOW_SOURCE, ON_D), [(d, Some(from))]);
+}
+
+#[test]
+fn keys_go_to_the_focus_owner_of_the_focused_window() {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let on_screen = add(&mut ui, root, [0.0, 0.0], [50.0, 50.0]);
+    let w = window(&mut ui, "window", [300.0, 300.0], [100.0, 100.0]);
+    let in_window = add(&mut ui, w, [0.0, 0.0], [50.0, 50.0]);
+    for e in [on_screen, in_window] {
+        ui.get_mut::<UiFocus>(e).mode = FOCUS_ALL;
+        ui.world().insert(e, (UiInputLog {},));
+    }
+    ui.step();
+    grab_focus(ui.world(), on_screen).unwrap();
+    grab_focus(ui.world(), in_window).unwrap();
+    let owner = focus_owner(ui.world(), root);
+    assert_eq!(owner, Some(on_screen), "windows keep their own owner");
+    ui.events();
+    ui.key("a", true);
+    assert_events!(ui, "input", [in_window]);
+    ui.click([500.0, 10.0]);
+    ui.events();
+    ui.key("a", true);
+    assert_events!(ui, "input", [on_screen]);
+}
+
+/// A screen node at `at`, 50 × 50, with the tooltip `Hello`; tooltips show at once.
+fn tooltip_scene(at: [f32; 2]) -> (UiTestApp, Entity) {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let s = settings_entity(ui.world()).unwrap();
+    ui.get_mut::<UiSettings>(s).tooltip_delay = 0.0;
+    let node = add(&mut ui, root, at, [50.0, 50.0]);
+    let blob = ui.world().register_blob(TOOLTIP_BLOB);
+    ui.world().set_blob(node, blob, b"  Hello ".to_vec());
+    ui.step();
+    (ui, node)
+}
+
+/// The shown tooltip window and its label's text.
+fn tooltip(ui: &mut UiTestApp) -> Option<(Entity, String)> {
+    let w = windows(ui.world())
+        .into_iter()
+        .find(|&w| ui.get::<UiWindow>(w).flags & WINDOW_MOUSE_PASSTHROUGH != 0)?;
+    let label = tree::children(ui.world(), w)[0];
+    let blob = ui.world().register_blob(text::TEXT_BLOB);
+    let text = ui.world().blob(label, blob).unwrap().to_vec();
+    Some((w, String::from_utf8(text).unwrap()))
+}
+
+#[test]
+fn resting_on_a_node_shows_its_tooltip_at_the_pointer() {
+    let (mut ui, _) = tooltip_scene([100.0, 100.0]);
+    ui.mouse_motion([110.0, 110.0]);
+    let (w, text) = tooltip(&mut ui).expect("a tooltip");
+    assert_eq!(text, "Hello");
+    let win = ui.get::<UiWindow>(w);
+    assert_eq!(win.position, [120.0, 120.0]);
+    assert!(win.size[0] > 1.0 && win.size[1] > 1.0, "sized to its label");
+    assert_eq!(focused_window(ui.world()), None, "a tooltip takes no focus");
+    let panel = ui.world().intern("TooltipPanel").0;
+    assert_eq!(ui.get::<UiStyle>(w).variation, panel);
+}
+
+#[test]
+fn a_tooltip_at_the_right_edge_opens_left_of_the_pointer() {
+    let (mut ui, _) = tooltip_scene([1880.0, 100.0]);
+    ui.mouse_motion([1910.0, 110.0]);
+    let (w, _) = tooltip(&mut ui).expect("a tooltip");
+    let win = ui.get::<UiWindow>(w);
+    assert_eq!(win.position[0], 1910.0 - win.size[0] - 10.0);
+}
+
+#[test]
+fn a_press_closes_a_tooltip_and_a_node_without_text_shows_none() {
+    let (mut ui, _) = tooltip_scene([100.0, 100.0]);
+    ui.mouse_motion([110.0, 110.0]);
+    assert!(tooltip(&mut ui).is_some());
+    ui.mouse_button([110.0, 110.0], Left, true);
+    assert!(tooltip(&mut ui).is_none());
+    ui.mouse_button([110.0, 110.0], Left, false);
+    ui.mouse_motion([500.0, 500.0]);
+    assert!(tooltip(&mut ui).is_none());
+}
+
+#[test]
+fn escape_closes_a_tooltip_and_goes_no_further() {
+    let (mut ui, node) = tooltip_scene([100.0, 100.0]);
+    ui.get_mut::<UiFocus>(node).mode = FOCUS_ALL;
+    ui.world().insert(node, (UiInputLog {},));
+    grab_focus(ui.world(), node).unwrap();
+    ui.mouse_motion([110.0, 110.0]);
+    assert!(tooltip(&mut ui).is_some());
+    ui.events();
+    ui.action("ui_cancel");
+    assert!(tooltip(&mut ui).is_none());
+    assert_events!(ui, "input", []);
+}
+
+#[test]
+fn any_module_opens_and_hides_windows_through_the_window_table() {
+    let mut ui = UiTestApp::new();
+    ui.step();
+    let p = spawn(ui.world(), "popup", None).unwrap();
+    let api = ui.app.api(window_api::NAME).unwrap();
+    let w = &mut ui.app.world;
+    let rect = PopupRect {
+        window: Some(p),
+        rect: [10.0, 20.0, 30.0, 40.0],
+    };
+    window_api::popup(&api, &mut *w, &rect).unwrap();
+    assert_eq!(focused_window(w), Some(p));
+    let bad = PopupCentered {
+        window: Some(p),
+        size: [0.0; 2],
+        ratio: 2.0,
+    };
+    let err = window_api::popup_centered_ratio(&api, &mut *w, &bad).err();
+    assert_eq!(err, Some(luna_abi::status::INVALID));
+    ui.step();
+    let win = ui.get::<UiWindow>(p);
+    assert_eq!((win.position, win.size), ([10.0, 20.0], [30.0, 40.0]));
+    let w = &mut ui.app.world;
+    let node = WindowNode { window: Some(p) };
+    window_api::hide(&api, &mut *w, &node).unwrap();
+    assert!(!w.get::<UiCanvas>(p).unwrap().visible);
+    let stray = WindowNode {
+        window: Some(w.spawn_empty()),
+    };
+    let missing = window_api::grab_focus(&api, &mut *w, &stray).err();
+    assert_eq!(missing, Some(luna_abi::status::NOT_FOUND));
+}
+
+#[test]
+fn a_decorated_window_draws_its_border_and_close_button() {
+    let (mut ui, w) = decorated();
+    let p = spawn(ui.world(), "popup", None).unwrap();
+    popup(ui.world(), p, [400.0, 400.0, 50.0, 50.0]).unwrap();
+    ui.step();
+    let blob = ui.world().register_blob(draw::DRAW_BLOB);
+    let decor = ui.world().blob(w, blob).map(<[u8]>::to_vec);
+    assert!(decor.is_some_and(|b| !b.is_empty()));
+    assert!(ui.world().blob(p, blob).is_none(), "popups are borderless");
+}
+
+#[test]
+fn content_scale_follows_godots_stretch_modes() {
+    let keep = UiContentScale {
+        size: [200.0, 200.0],
+        mode: CONTENT_SCALE_VIEWPORT,
+        aspect: CONTENT_SCALE_ASPECT_KEEP,
+        ..UiContentScale::default()
+    };
+    // A wide surface letterboxes the content in the middle.
+    let scaled = content_scale(&keep, [400.0, 200.0]);
+    assert_eq!(scaled, ([200.0, 200.0], [1.0, 0.0, 0.0, 1.0, 100.0, 0.0]));
+    // Expand widens the content instead.
+    let expand = UiContentScale {
+        aspect: CONTENT_SCALE_ASPECT_EXPAND,
+        mode: CONTENT_SCALE_CANVAS_ITEMS,
+        ..keep
+    };
+    let scaled = content_scale(&expand, [800.0, 400.0]);
+    assert_eq!(scaled, ([400.0, 200.0], [2.0, 0.0, 0.0, 2.0, 0.0, 0.0]));
+    // Integer stretch scales by whole steps and centres the rest.
+    let integer = UiContentScale {
+        stretch: CONTENT_SCALE_STRETCH_INTEGER,
+        ..keep
+    };
+    let scaled = content_scale(&integer, [500.0, 500.0]);
+    assert_eq!(scaled, ([200.0, 200.0], [2.0, 0.0, 0.0, 2.0, 50.0, 50.0]));
+    // Without a content size the factor alone scales.
+    let factor = UiContentScale {
+        factor: 2.0,
+        ..UiContentScale::default()
+    };
+    let scaled = content_scale(&factor, [400.0, 200.0]);
+    assert_eq!(scaled, ([200.0, 100.0], [2.0, 0.0, 0.0, 2.0, 0.0, 0.0]));
+}
+
+#[test]
+fn a_letterboxed_screen_maps_the_pointer_into_its_content() {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    ui.world().insert(
+        root,
+        (UiContentScale {
+            size: [960.0, 960.0],
+            mode: CONTENT_SCALE_CANVAS_ITEMS,
+            aspect: CONTENT_SCALE_ASPECT_KEEP,
+            ..UiContentScale::default()
+        },),
+    );
+    let c = add(&mut ui, root, [0.0, 0.0], [100.0, 100.0]);
+    ui.step();
+    assert_eq!(ui.size(root), [960.0, 960.0]);
+    // The content is 1080 wide from x 420, at 1080 / 960 = 1.125 per unit.
+    ui.mouse_motion([420.0 + 112.0, 10.0]);
+    assert!(ui.hovered(c).0);
+    ui.mouse_motion([410.0, 10.0]);
+    assert!(!ui.hovered(c).0, "the bar holds no node");
+}
