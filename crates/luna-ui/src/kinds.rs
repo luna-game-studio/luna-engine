@@ -97,6 +97,7 @@ fn builtin(world: &mut World) {
     widgets::button::define_kinds(world);
     widgets::foldable::define_kinds(world);
     widgets::dialog::define_kinds(world);
+    widgets::file_dialog::define_kinds(world);
     widgets::line_edit::define_kinds(world);
     widgets::spin_box::define_kinds(world);
     widgets::tabs::define_kinds(world);

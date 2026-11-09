@@ -178,6 +178,21 @@ impl TextPurpose {
     }
 }
 
+/// A native file dialog to show ([`Services::show_file_dialog`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileDialogRequest {
+    pub title: String,
+    /// The folder it opens in.
+    pub dir: String,
+    /// The file name it proposes.
+    pub file: String,
+    /// What it picks: 0 a file, 1 files, 2 a folder, 3 a file or a folder, 4 a file to save
+    /// (the UI file dialog's `FILE_MODE_*`).
+    pub mode: u8,
+    /// Each filter's name and its extensions without the dot.
+    pub filters: Vec<(String, Vec<String>)>,
+}
+
 /// Where the text caret is, in physical pixels from the window's top-left corner; the IME puts
 /// its candidate window next to it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -245,7 +260,8 @@ pub struct ImeState {
 }
 
 /// The services the OS or browser gives a UI: clipboard (text and pictures), cursor, IME and
-/// virtual keyboard, opening URIs and dropped files, plus a queue of input to inject. `Services::default()` keeps everything in memory (the
+/// virtual keyboard, opening URIs and dropped files, native file dialogs, plus a queue of input
+/// to inject. `Services::default()` keeps everything in memory (the
 /// headless mock); the platform loop hands out one backed by the OS. Clones share state.
 #[derive(Clone, Default)]
 pub struct Services(Arc<Mutex<State>>);
@@ -280,6 +296,8 @@ struct State {
     surrounding: Option<ImeSurrounding>,
     keyboard: Option<TextPurpose>,
     queue: Vec<InputEvent>,
+    file_dialog: Option<FileDialogRequest>,
+    file_answer: Option<Option<Vec<String>>>,
 }
 
 impl State {
@@ -316,6 +334,8 @@ impl Default for State {
             surrounding: None,
             keyboard: None,
             queue: Vec::new(),
+            file_dialog: None,
+            file_answer: None,
         }
     }
 }
@@ -686,6 +706,41 @@ impl Services {
     /// The requested on-screen keyboard; `None` when hidden.
     pub fn virtual_keyboard(&self) -> Option<TextPurpose> {
         self.state().keyboard
+    }
+
+    /// Shows a native file dialog for `request`, replacing an open one, and returns whether it
+    /// could: the browser has none. Natively the OS dialog runs on its own thread; in memory
+    /// it waits for [`Self::answer_file_dialog`]. Poll [`Self::take_file_dialog_answer`].
+    pub fn show_file_dialog(&self, request: FileDialogRequest) -> bool {
+        let mut state = self.state();
+        if cfg!(target_arch = "wasm32") && state.system {
+            return false;
+        }
+        state.file_dialog = Some(request.clone());
+        state.file_answer = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        if state.system {
+            crate::native_dialog::show(self.clone(), request);
+        }
+        true
+    }
+
+    /// The native file dialog waiting for its answer.
+    pub fn file_dialog(&self) -> Option<FileDialogRequest> {
+        self.state().file_dialog.clone()
+    }
+
+    /// Closes the open native file dialog with the paths picked; `None` when it was canceled.
+    pub fn answer_file_dialog(&self, paths: Option<Vec<String>>) {
+        let mut state = self.state();
+        state.file_dialog = None;
+        state.file_answer = Some(paths);
+    }
+
+    /// Takes the answer of the last native file dialog once: `Some(None)` when it was
+    /// canceled, `None` while it is open and after the answer was taken.
+    pub fn take_file_dialog_answer(&self) -> Option<Option<Vec<String>>> {
+        self.state().file_answer.take()
     }
 
     /// Queues an input event for the next frame, as if the user had made it.

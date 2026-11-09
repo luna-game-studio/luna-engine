@@ -3,6 +3,7 @@
 pub mod button;
 mod button_look;
 pub mod dialog;
+pub mod file_dialog;
 pub mod foldable;
 pub mod item_list;
 pub mod joystick;
