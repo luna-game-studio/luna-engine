@@ -304,8 +304,8 @@ pub struct UiTextFields {
     events: Option<EventCursor>,
     /// Per spin box: the number, prefix and suffix last shown.
     pub(crate) spin: HashMap<Entity, [String; 3]>,
-    /// Per field: the width its scroll was fitted to.
-    widths: HashMap<Entity, f32>,
+    /// Per field: the size its scroll was fitted to.
+    sizes: HashMap<Entity, [f32; 2]>,
     follow: Option<Follow>,
 }
 
@@ -962,6 +962,8 @@ struct Geometry {
     min: [f32; 2],
     x_ofs: f32,
     ofs_max: f32,
+    /// How far the text band ends before the right edge.
+    right: f32,
     y_ofs: f32,
     text_w: f32,
     text_h: f32,
@@ -1015,6 +1017,7 @@ fn geometry_of(
         _ => ml,
     };
     let mut ofs_max = size[0] - mr;
+    let mut right = mr;
     let has_text = !blob_text_ref(world, e).is_empty();
     let clear = (le.clear_button && te.editable && has_text).then(|| {
         let icon = value(world, e, DATA_ICON, "clear").entity();
@@ -1037,6 +1040,7 @@ fn geometry_of(
         }
         if !rtl {
             ofs_max -= isz[0];
+            right += isz[0];
         }
     }
     let y_area = int(size[1] - min[1]);
@@ -1048,6 +1052,7 @@ fn geometry_of(
         min,
         x_ofs,
         ofs_max,
+        right,
         y_ofs,
         text_w,
         text_h,
@@ -1365,7 +1370,9 @@ pub(crate) fn sync(world: &mut World) {
         let world = &*world;
         crate::layout::par_map(&placed, |e| {
             let f = kept.as_ref()?;
-            placement(world, e, f.buffers.get(&e)?, f.widths.get(&e).copied())
+            let was = f.sizes.get(&e).copied();
+            kept_placement(world, e, was?)
+                .or_else(|| placement(world, e, f.buffers.get(&e)?, was.map(|s| s[0])))
         })
     };
     for (&e, p) in placed.iter().zip(placements) {
@@ -1394,7 +1401,9 @@ pub(crate) fn sync(world: &mut World) {
         }
         store(world, e, b);
         let b = load(world, e).unwrap();
-        let width = FIELDS.read(world).and_then(|f| f.widths.get(&e).copied());
+        let width = FIELDS
+            .read(world)
+            .and_then(|f| f.sizes.get(&e).map(|s| s[0]));
         if let Some(p) = placement(world, e, &b, width) {
             place(world, e, p);
         }
@@ -1418,7 +1427,7 @@ pub(crate) fn sync(world: &mut World) {
 /// and text parts with their places.
 struct Placement {
     le: UiLineEdit,
-    width: f32,
+    size: [f32; 2],
     parts: [(Entity, UiPlace); 2],
 }
 
@@ -1428,8 +1437,8 @@ fn placement(world: &World, e: Entity, b: &TextBuffer, fitted: Option<f32>) -> O
     world.get::<UiNode>(e)?;
     let mut le = *world.get::<UiLineEdit>(e)?;
     let (clip, label) = (part(world, e, CLIP_PART)?, part(world, e, TEXT_PART)?);
-    let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
-    if fitted != Some(width) {
+    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+    if fitted != Some(size[0]) {
         le.scroll = 0.0;
     }
     let l = line(world, e);
@@ -1437,7 +1446,7 @@ fn placement(world: &World, e: Entity, b: &TextBuffer, fitted: Option<f32>) -> O
     let g = geometry_of(world, e, &le, l.as_ref(), true);
     let clip_place = UiPlace {
         anchors: [0.0, 0.0, 1.0, 1.0],
-        offsets: [g.x_ofs, 0.0, g.ofs_max - g.size[0], 0.0],
+        offsets: [g.x_ofs, 0.0, -g.right, 0.0],
         ..*world.get::<UiPlace>(clip)?
     };
     let scroll = le.scroll;
@@ -1447,7 +1456,35 @@ fn placement(world: &World, e: Entity, b: &TextBuffer, fitted: Option<f32>) -> O
         ..*world.get::<UiPlace>(label)?
     };
     let parts = [(clip, clip_place), (label, label_place)];
-    Some(Placement { le, width, parts })
+    Some(Placement { le, size, parts })
+}
+
+/// Field `e`'s placement when it was fitted at size `was` and only its width changed, while
+/// its text sits unscrolled at the left, fits the new width and has no clear button beside it:
+/// the scroll starts over at 0 and stays there, and its parts keep their places.
+fn kept_placement(world: &World, e: Entity, was: [f32; 2]) -> Option<Placement> {
+    let size = world.get::<UiRect>(e)?.size;
+    let le = *world.get::<UiLineEdit>(e)?;
+    let te = world.get::<UiTextEdit>(e)?;
+    let clear = le.clear_button && te.editable && !blob_text_ref(world, e).is_empty();
+    let left = le.alignment == text::ALIGN_LEFT && !is_rtl(world, e);
+    if size[1] != was[1] || le.scroll != 0.0 || !left || clear {
+        return None;
+    }
+    let (clip, label) = (part(world, e, CLIP_PART)?, part(world, e, TEXT_PART)?);
+    let (at, text) = (*world.get::<UiPlace>(clip)?, *world.get::<UiPlace>(label)?);
+    let name = if te.editable { "normal" } else { "read_only" };
+    let sb = value(world, e, DATA_STYLEBOX, name).entity();
+    let sb = sb.and_then(|b| StyleBox::get(world, b));
+    let [ml, mr] = [0, 2].map(|s| sb.map_or(0.0, |b| b.margin(s)));
+    let text_w = text.offsets[2];
+    let fits = text.offsets[0] == 0.0 && ml + text_w < size[0] - mr;
+    let placed = at.offsets == [ml, 0.0, -mr, 0.0];
+    (fits && placed).then_some(Placement {
+        le,
+        size,
+        parts: [(clip, at), (label, text)],
+    })
 }
 
 fn place(world: &mut World, e: Entity, p: Placement) {
@@ -1456,7 +1493,7 @@ fn place(world: &mut World, e: Entity, p: Placement) {
         put(world, part, at);
     }
     if let Some(mut f) = FIELDS.write(world) {
-        f.widths.insert(e, p.width);
+        f.sizes.insert(e, p.size);
     }
 }
 
