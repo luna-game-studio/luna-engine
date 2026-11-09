@@ -144,6 +144,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         .get(&kind)
         .copied()
         .or_else(|| widgets::button::measure_fn(world, e))
+        .or_else(|| widgets::menu::measure_fn(world, e))
         .or_else(|| widgets::item_list::measure_fn(world, e))
         .or_else(|| {
             world.get::<text::UiLabel>(e).map(|_| MeasureFn {
@@ -311,6 +312,9 @@ impl Cache {
             track::<arrangers::UiFlow>(world, Source::Arranger),
             track::<arrangers::UiSplit>(world, Source::Arranger),
             track::<widgets::foldable::UiFoldable>(world, Source::Arranger),
+            track::<widgets::menu::UiMenu>(world, Source::Arranger),
+            track::<widgets::menu::UiMenuItem>(world, Source::Kind),
+            track::<widgets::menu_button::UiOptionButton>(world, Source::Kind),
             track::<widgets::scroll::UiScroll>(world, Source::Arranger),
             track::<widgets::item_list::UiItemList>(world, Source::Arranger),
             track::<widgets::item_list::UiListItem>(world, Source::Kind),
@@ -376,6 +380,7 @@ impl Cache {
         kinds::complete_requested(world, &mut self.kinds);
         widgets::range::sync(world);
         widgets::foldable::sync(world);
+        widgets::menu::sync(world);
         widgets::scroll::sync(world);
         widgets::item_list::sync(world);
         style::sync(world, &mut self.styles, &mut self.events);

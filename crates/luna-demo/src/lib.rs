@@ -376,7 +376,7 @@ fn mesh_for(meshes: &BodyMeshes, shape: &ShapeRef) -> (Entity, [f32; 3]) {
     }
 }
 
-/// Gives rigid bodies added without a mesh (by an agent's `physics.create_body`, say), ragdoll
+/// Gives rigid bodies added without a mesh (by an agent's `physics.body.create`, say), ragdoll
 /// parts and characters a sphere or cube mesh scaled to their shape.
 type BareQueries = (
     QueryState<(Entity, &'static RigidBody)>,

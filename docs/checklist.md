@@ -188,7 +188,7 @@
 - [ ] U27 SubViewportContainer 与 VideoStreamPlayer（解码见 U27b，3D 内容见 U27c） — #96
 - [ ] U32 RichTextLabel I：文档、BBCode、排版 — #101
 - [ ] U36 GraphEdit I：画布、节点、端口 — #105
-- [ ] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91
+- [x] U22 菜单与下拉（PopupMenu、MenuButton、OptionButton、MenuBar） — #91
 - [ ] U23 对话框（AcceptDialog、ConfirmationDialog） — #92
 - [ ] U24 TabBar 与 TabContainer — #93
 - [ ] U28 TextEdit I：缓冲、撤销、多光标 — #97
@@ -252,7 +252,7 @@
 - [x] R11-36 物理：声明式约束 — #157
 - [x] R11-37 物理：角色与载具声明式 — #158
 - [x] R11-38 物理：软体与布娃娃声明式 — #159
-- [ ] R11-39 物理查询 API 表，C 接口与能力改为写组件 — #160
+- [x] R11-39 物理查询 API 表，C 接口与能力改为写组件 — #160
 - [ ] R11-40 物理：头发声明式并走渲染槽位 — #161
 - [ ] R11-41 演示改为范式（模块、场景文件、资源） — #162
 - [x] R11-42 gameplay 示例（Rust 模块、热模块、C、Agent） — #163

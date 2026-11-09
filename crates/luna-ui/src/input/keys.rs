@@ -213,7 +213,9 @@ impl Keys {
             return true;
         }
         let shortcut = matches!(r.kind, INPUT_KEY | INPUT_GAMEPAD_BUTTON);
-        shortcut && shortcut::fire(world, owner.map(|o| o.1), r, &ev, self.apple)
+        shortcut
+            && (widgets::menu_button::shortcut(world, r, &ev, self.apple)
+                || shortcut::fire(world, owner.map(|o| o.1), r, &ev, self.apple))
     }
 
     /// A pressed navigation action moves the focus from its owner (or the root's first child)

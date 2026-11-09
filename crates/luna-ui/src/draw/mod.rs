@@ -350,6 +350,9 @@ impl Draw {
                 changed::<widgets::button::UiLink>(world),
                 changed::<widgets::button::UiTextureButton>(world),
                 changed::<widgets::foldable::UiFoldable>(world),
+                changed::<widgets::menu::UiMenuItem>(world),
+                changed::<widgets::menu::UiMenuRow>(world),
+                changed::<widgets::menu_button::UiOptionButton>(world),
                 changed::<widgets::item_list::UiItemList>(world),
                 changed::<widgets::item_list::UiListItem>(world),
                 changed::<UiState>(world),
@@ -422,6 +425,7 @@ impl Draw {
                     || widgets::range::draws(world, *e)
                     || widgets::button::draws(world, *e)
                     || widgets::foldable::draws(world, *e)
+                    || widgets::menu::draws(world, *e)
                     || widgets::scroll::draws(world, *e)
                     || widgets::item_list::draws(world, *e)
             };
@@ -459,6 +463,7 @@ impl Draw {
                     || widgets::range::draws(world, e)
                     || widgets::button::draws(world, e)
                     || widgets::foldable::draws(world, e)
+                    || widgets::menu::draws(world, e)
                     || widgets::scroll::draws(world, e)
                     || widgets::item_list::draws(world, e)
             }));
@@ -554,6 +559,7 @@ impl Draw {
             widgets::label::drawing(world, e),
             widgets::range::drawing(world, e),
             widgets::button::drawing(world, e),
+            widgets::menu::drawing(world, e),
             widgets::scroll::drawing(world, e),
             widgets::item_list::drawing(world, e),
         ]
