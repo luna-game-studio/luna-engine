@@ -567,6 +567,7 @@ REALM_GLOBALS = """(() => {
 GATE_MS = 0.4
 GATE = "import('./pkg/luna_demo.js').then((m) => m.script_gate())"
 GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
+PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
 
 
 def page_json(text):
@@ -660,6 +661,13 @@ def check_script(bridge, browser):
     report["memory_growth"] = grown
     if grown != {"grew": True, "written": 1000}:
         raise RuntimeError(f"a chunk's writes after the engine's memory grew: {grown}")
+
+    # Another script module's API entry from a chunk, events, a blob and a symbol's name.
+    paths = page_json(js(PATHS))
+    report["paths"] = paths
+    want = {"doubled": 42, "blob": 5, "named": 1}
+    if any(paths.get(k) != v for k, v in want.items()) or not paths.get("events", 0) > 0 or paths["events"] % 7:
+        raise RuntimeError(f"the browser backend's host calls: {paths}")
     return report
 
 

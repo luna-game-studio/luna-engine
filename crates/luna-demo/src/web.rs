@@ -57,6 +57,82 @@ export function load() {
 }
 "#;
 
+const DOUBLE: &str = r#"{
+  "api": {"name": "check.p.v1", "minor": 0},
+  "functions": [
+    {"name": "double", "since": 0, "thread": "chunk",
+     "input": {"name": "Number", "size": 4, "align": 4,
+               "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]},
+     "output": {"name": "Number", "size": 4, "align": 4,
+                "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]}}
+  ]
+}"#;
+
+/// Provides `check.p.v1`.
+const PROVIDER: &str = r#"import { api } from "luna";
+export function load() {
+  api.provide("check.p.v1", { double(cx, { value }) { return { value: value * 2 }; } });
+}
+"#;
+
+/// Uses `check.p.v1` from a chunk, sends and reads events, reads a blob and a symbol's name.
+const USER: &str = r#"import { api, blob, capability, channel, component, symbol, symbolName, system, u32 } from "luna";
+const R = component("check.u::R", { doubled: u32, events: u32, cursor: u32, blob: u32, named: u32 });
+const Ping = channel("check.u::Ping", { value: u32 });
+export function load() {
+  const p = api.use("check.p.v1");
+  const b = blob("check.u::b");
+  const id = symbol("check.u.sym");
+  system({ name: "check.u.run", query: { write: [R] }, sends: [Ping], readsEvents: [Ping],
+    blobReads: [b], run(chunk) {
+      const r = chunk.write(R);
+      for (let i = 0; i < chunk.len; i++) {
+        r.setDoubled(i, p.double({ value: 21 }).value);
+        chunk.send(Ping, { value: 7 });
+        const ev = chunk.events(Ping, r.cursor(i));
+        for (let k = 0; k < ev.len; k++) r.setEvents(i, r.events(i) + ev.value(k));
+        r.setCursor(i, ev.next);
+        r.setBlob(i, chunk.blob(chunk.entity(i), b)?.length ?? 0);
+        r.setNamed(i, symbolName(id) === "check.u.sym" ? 1 : 0);
+      }
+    } });
+  capability({ id: "check_u.blob.set", effects: "mutating", summary: "Gives an entity a 5-byte blob.",
+    args: { entity: "entity" } }, (cx, { entity }) => { cx.commands.setBlob(entity, b, new Uint8Array(5)); return {}; });
+}
+"#;
+
+/// Runs a script system on the browser backend that calls another script module's API table
+/// from its chunk, sends and reads events, reads a blob a capability set and a symbol's name:
+/// returns the JSON of its row's fields after three frames. The browser smoke calls it.
+#[wasm_bindgen]
+pub fn script_paths() -> String {
+    let mut app = luna::App::new();
+    app.add_module(luna::luna_script::ScriptHost)
+        .expect("luna.script module");
+    let manifest = "name = \"check.p\"\nversion = \"0.1.0\"\n\
+                    [provides]\napis = [{ name = \"check.p.v1\", minor = 0 }]\n";
+    let files = [("p.js", PROVIDER), ("api/check.p.v1.json", DOUBLE)];
+    luna::luna_script::load_files(&mut app, manifest, "p.js", files).expect("the provider");
+    let manifest = "name = \"check.u\"\nversion = \"0.1.0\"\n\
+                    [uses]\napis = [{ name = \"check.p.v1\", minor = 0 }]\n";
+    luna::luna_script::load_files(&mut app, manifest, "u.js", [("u.js", USER)]).expect("the user");
+    let r = app
+        .world
+        .component_id_by_name("check.u::R")
+        .expect("registered");
+    let e = app.world.spawn_raw(&[(r, &[0; 20])]).expect("a row");
+    let args = serde_json::json!({ "entity": e.to_bits() });
+    app.invoke("check_u.blob.set", args).expect("the blob set");
+    for _ in 0..3 {
+        app.update();
+    }
+    let p = app.world.get_raw(e, r).expect("the row") as *const [u32; 5];
+    // SAFETY: `check.u::R` is five u32s.
+    let [doubled, events, _, blob, named] = unsafe { *p };
+    serde_json::json!({ "doubled": doubled, "events": events, "blob": blob, "named": named })
+        .to_string()
+}
+
 /// Runs a script system whose host call grows the engine module's memory in the middle of a
 /// chunk: returns the JSON of `grew` (whether the memory grew) and `written`, the rows of the
 /// 1,000 whose write landed. The browser smoke calls it from the page.
@@ -68,7 +144,10 @@ pub fn script_memory_growth() -> String {
     let manifest = "name = \"grow\"\nversion = \"0.1.0\"\n";
     luna::luna_script::load_files(&mut app, manifest, "grow.js", [("grow.js", GROW)])
         .expect("the growth script module");
-    let x = app.world.component_id_by_name("grow::X").expect("registered");
+    let x = app
+        .world
+        .component_id_by_name("grow::X")
+        .expect("registered");
     let rows: Vec<_> = (0..1000)
         .map(|_| app.world.spawn_raw(&[(x, &[0; 4])]).expect("a row"))
         .collect();
