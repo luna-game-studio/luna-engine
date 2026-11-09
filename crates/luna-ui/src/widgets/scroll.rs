@@ -979,8 +979,8 @@ fn touch(
     }
     let motion = [at[0] - s.drag_at[0], at[1] - s.drag_at[1]];
     s.drag_at = at;
-    for i in 0..2 {
-        s.drag_accum[i] -= motion[i];
+    for (acc, m) in s.drag_accum.iter_mut().zip(motion) {
+        *acc -= m;
     }
     let dead = s.deadzone as f32;
     let past = (0..2).any(|i| enabled[i] && s.drag_accum[i].abs() > dead);
