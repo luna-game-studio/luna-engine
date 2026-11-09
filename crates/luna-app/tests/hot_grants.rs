@@ -144,6 +144,37 @@ fn a_hot_system_writing_another_modules_component_needs_a_world_write_grant() {
 }
 
 #[test]
+fn a_linked_module_with_an_ungranted_write_is_denied() {
+    let owner = || Owner {
+        name: "counter.data",
+        component: "counter::Counter",
+        flags: ComponentFlags::NONE,
+    };
+    let _serial = common::serial();
+    let mut app = App::new();
+    app.add_module(owner()).unwrap();
+    let err = app
+        .add_linked_module(luna_example_hot_counter::linked())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("counter.increment") && err.contains("counter.data"),
+        "{err}"
+    );
+    assert_eq!(app.module_state("counter"), None);
+
+    let granted = common::manifest_text("\n[grants]\nworld_write = [\"counter.data\"]\n");
+    let linked = luna_app::LinkedModule {
+        manifest: granted.leak(),
+        ..luna_example_hot_counter::linked()
+    };
+    let mut app = App::new();
+    app.add_module(owner()).unwrap();
+    app.add_linked_module(linked).unwrap();
+    assert_eq!(app.module("counter").unwrap().manifest.build, Build::Linked);
+}
+
+#[test]
 fn an_invoke_writing_another_modules_component_needs_a_grant_and_never_writes_an_output() {
     let gain = |flags| Owner {
         name: "counter.input",

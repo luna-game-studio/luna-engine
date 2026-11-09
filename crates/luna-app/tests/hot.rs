@@ -83,15 +83,31 @@ impl Module for Ticker {
     }
 }
 
+/// A static module requiring the counter module.
+struct Dependent;
+
+impl Module for Dependent {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("counter.dependent", "0.1.0").requires("counter", "*")
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+}
+
 /// A counter at `u32::MAX` makes the module's system panic on overflow.
-fn panic_in_run_chunk(test: &str) {
-    let path = install(test, "");
+fn panic_in_run_chunk(form: Form) {
     let mut app = App::new();
     app.add_module(Ticker).unwrap();
-    app.load_hot_module(&path).unwrap();
+    add_counter(&mut app, form).unwrap();
+    app.add_module(Dependent).unwrap();
     let e = spawn_counter(&mut app, u32::MAX);
     app.update();
     assert_eq!(app.module_state("counter"), Some(ModuleState::Faulted));
+    assert_eq!(
+        app.module_state("counter.dependent"),
+        Some(ModuleState::Suspended)
+    );
     assert!(app.invoke("counter.total.get", json!({})).is_err());
     app.update();
     assert_eq!(TICKS.get(), 2);
@@ -100,7 +116,7 @@ fn panic_in_run_chunk(test: &str) {
 
 #[test]
 fn a_native_hot_module_that_panics_in_run_chunk_is_faulted_and_the_engine_keeps_running() {
-    panic_in_run_chunk("native_panic");
+    panic_in_run_chunk(Form::Loaded("native_panic"));
 }
 
 #[test]
@@ -225,10 +241,9 @@ fn a_native_hot_module_registers_a_system_that_runs_on_update() {
 
 /// The counter system sends one `counter::Stepped` event per counter it steps; the module reads
 /// them back, plus `counter::label` blobs, through its capabilities.
-fn events_and_blobs(test: &str) {
-    let path = install(test, "");
+fn events_and_blobs(form: Form) {
     let mut app = App::new();
-    app.load_hot_module(&path).unwrap();
+    add_counter(&mut app, form).unwrap();
     let spawned = app
         .invoke(
             "ecs.spawn",
@@ -280,15 +295,14 @@ fn events_and_blobs(test: &str) {
 
 #[test]
 fn a_native_hot_module_sends_and_reads_events_and_reads_and_sets_blobs() {
-    events_and_blobs("native_events");
+    events_and_blobs(Form::Loaded("native_events"));
 }
 
 /// The module reads a `counter::Counter` off a singleton found by name, and interns a symbol
 /// and reads its name back.
-fn singletons_and_symbols(test: &str) {
-    let path = install(test, "");
+fn singletons_and_symbols(form: Form) {
     let mut app = App::new();
-    app.load_hot_module(&path).unwrap();
+    add_counter(&mut app, form).unwrap();
     let rules = app.world.singleton("game.rules");
     app.world
         .insert_raw(rules, &[(counter_id(&app), &42u32.to_ne_bytes())])
@@ -332,10 +346,9 @@ fn singletons_and_symbols(test: &str) {
 }
 
 /// The module attaches and detaches counters through deferred host calls.
-fn hierarchy(test: &str) {
-    let path = install(test, "");
+fn hierarchy(form: Form) {
     let mut app = App::new();
-    app.load_hot_module(&path).unwrap();
+    add_counter(&mut app, form).unwrap();
     let [root, a, b] = [0; 3].map(|v| spawn_counter(&mut app, v));
     let bits = |e: Entity| e.to_bits();
     app.invoke(
@@ -365,12 +378,12 @@ fn hierarchy(test: &str) {
 
 #[test]
 fn a_native_hot_module_attaches_and_detaches_entities() {
-    hierarchy("native_hierarchy");
+    hierarchy(Form::Loaded("native_hierarchy"));
 }
 
 #[test]
 fn a_native_hot_module_reads_a_singleton_by_name_and_interns_symbols() {
-    singletons_and_symbols("native_singletons");
+    singletons_and_symbols(Form::Loaded("native_singletons"));
 }
 
 #[test]
@@ -443,10 +456,9 @@ fn set_gain(app: &mut App, factor: u32) {
 /// entity's counter, `Stepped` events with their step, and the source's label, inside its
 /// chunks, and marks a row only when its value changes; the changes system counts the marked
 /// rows through a `changed` filter.
-fn chunk_reads(test: &str) {
-    let path = install(test, "");
+fn chunk_reads(form: Form) {
     let mut app = App::new();
-    app.load_hot_module(&path).unwrap();
+    add_counter(&mut app, form).unwrap();
     set_gain(&mut app, 3);
     let source = spawn_counter(&mut app, 5);
     let label = app.world.blob_id("counter::label").unwrap();
@@ -506,7 +518,7 @@ fn chunk_reads(test: &str) {
 
 #[test]
 fn a_native_system_reads_declared_singletons_entities_events_and_blobs_in_its_chunks() {
-    chunk_reads("native_chunk_reads");
+    chunk_reads(Form::Loaded("native_chunk_reads"));
 }
 
 /// 40,000 mirrors, above the row threshold, so the native mirror system runs its chunks on the
@@ -614,4 +626,77 @@ fn the_counter_module_documents_everything_it_registers() {
         app
     };
     luna_app::testing::check_docs(make_app, "counter").unwrap();
+}
+
+/// The counter's World data left in another layout: `counter::Counter` as a u64, as a build
+/// with the `wide` feature registers it. The module, in either form, migrates it to its u32
+/// layout by field name when it loads.
+fn migrates_from_wide(form: Form) {
+    let mut wide = App::new();
+    wide.load_hot_module(install("migrate_wide", "wide"))
+        .unwrap();
+    let desc = wide
+        .world
+        .component_desc(counter_id(&wide))
+        .unwrap()
+        .clone();
+    let mut app = App::new();
+    let id = app.world.register_dynamic(desc).unwrap();
+    let e = app.world.spawn_raw(&[(id, &7u64.to_ne_bytes())]).unwrap();
+    add_counter(&mut app, form).unwrap();
+    let desc = app.world.component_desc(counter_id(&app)).unwrap();
+    assert_eq!(desc.size, 4);
+    app.update();
+    assert_eq!(counter(&app, e), 8);
+}
+
+#[test]
+fn a_counter_left_in_another_layout_migrates_when_the_module_loads() {
+    migrates_from_wide(Form::Loaded("migrate_loaded"));
+}
+
+/// The linked counter runs the behaviour the tests above check on the loaded one.
+#[test]
+fn the_hot_counter_behaves_the_same_linked_and_loaded() {
+    let _serial = serial();
+    events_and_blobs(Form::Linked);
+    singletons_and_symbols(Form::Linked);
+    hierarchy(Form::Linked);
+    chunk_reads(Form::Linked);
+    migrates_from_wide(Form::Linked);
+    let make_app = || {
+        let mut app = App::new();
+        add_counter(&mut app, Form::Linked).unwrap();
+        app
+    };
+    luna_app::testing::check_capabilities(make_app, "counter").unwrap();
+    luna_app::testing::check_docs(make_app, "counter").unwrap();
+}
+
+#[test]
+fn a_panicking_linked_module_faults_and_suspends_its_dependents() {
+    let _serial = serial();
+    panic_in_run_chunk(Form::Linked);
+}
+
+#[test]
+fn a_linked_module_disables_enables_and_reloads_live_keeping_world_data() {
+    let _serial = serial();
+    let mut app = App::new();
+    add_counter(&mut app, Form::Linked).unwrap();
+    let e = spawn_counter(&mut app, 0);
+    app.update();
+    app.disable_module("counter").unwrap();
+    assert!(app.invoke("counter.total.get", json!({})).is_err());
+    app.update();
+    assert_eq!(counter(&app, e), 1);
+    app.enable_module("counter").unwrap();
+    app.update();
+    assert_eq!(counter(&app, e), 2);
+    app.reload_module("counter").unwrap();
+    assert_eq!(app.module_state("counter"), Some(ModuleState::Enabled));
+    app.update();
+    assert_eq!(counter(&app, e), 3);
+    let docs = app.invoke("docs.get", json!({ "id": "counter::Counter" }));
+    assert_eq!(docs.unwrap()["module"], "counter");
 }

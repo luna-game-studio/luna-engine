@@ -3,7 +3,7 @@
 //! `counter.step.v1` inside its chunks.
 
 mod common;
-use common::{install, manifest};
+use common::{Form, add_counter, install, manifest};
 
 use luna_abi::status;
 use luna_app::{ApiCall, App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
@@ -76,10 +76,9 @@ impl Module for Reader {
     }
 }
 
-fn provides(test: &str) {
-    let path = install(test, "");
+fn provides(form: Form) {
     let mut app = App::new();
-    app.load_hot_module(&path).unwrap();
+    add_counter(&mut app, form).unwrap();
     let e = spawn_counter(&mut app, 1);
     app.add_module(Reader(e)).unwrap();
     app.update();
@@ -103,7 +102,13 @@ fn provides(test: &str) {
 
 #[test]
 fn a_static_module_calls_the_api_a_native_hot_module_provides() {
-    provides("api_native_provider");
+    provides(Form::Loaded("api_native_provider"));
+}
+
+#[test]
+fn a_static_module_calls_the_api_a_linked_module_provides() {
+    let _serial = common::serial();
+    provides(Form::Linked);
 }
 
 const STEP: &str = r#"{
