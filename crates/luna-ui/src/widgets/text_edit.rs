@@ -30,6 +30,7 @@ pub(crate) mod mouse;
 pub mod view;
 
 pub use gutters::*;
+pub use keys::{text_edit_copy, text_edit_cut, text_edit_paste};
 pub use view::*;
 
 /// Blob of a text edit's carets: per caret five little-endian `u32`s (line, column, selection

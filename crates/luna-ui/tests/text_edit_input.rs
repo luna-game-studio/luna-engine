@@ -226,7 +226,7 @@ fn backspace_removes_the_char_or_selection_before_the_caret() {
     t.ed(|t| t.undo());
     assert_eq!(t.signals(), changed(&[[1, 1]]));
     assert_eq!(t.text(), "this is\nsom");
-    assert_eq!(t.carets(), [(1, 3, None)]);
+    assert_eq!(t.carets(), [(1, 3, Some((1, 0)))]);
 
     t.ed(|t| t.redo());
     assert_eq!(t.signals(), changed(&[[1, 1]]));
