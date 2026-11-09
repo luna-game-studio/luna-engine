@@ -1128,8 +1128,9 @@ pub fn remove_body(world: &mut World, entity: Entity) -> Result<(), String> {
     Ok(())
 }
 
-/// A copy of the running world to make it again with other layers. The world is kept as bytes: every body's id and creation settings (shapes
-/// and materials written once; soft bodies with their shared settings), then its saved state.
+/// A copy of the running world to make it again with other layers. The world is kept as bytes:
+/// every body's id and creation settings (shapes and materials written once; soft bodies with
+/// their shared settings), then its saved state.
 /// Constraints are taken out of the world as values (vehicle and path settings cannot be written
 /// as bytes) and put back in their order; their state is in the bytes too. The module's own
 /// bookkeeping, characters and ragdolls included, stays as is.
