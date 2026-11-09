@@ -706,23 +706,24 @@ pub fn set_text_with_selection(world: &mut World, e: Entity, text: &str) {
 
 /// The selected text of field `e`.
 pub fn selected_text(world: &mut World, e: Entity) -> String {
-    load(world, e).map_or(String::new(), |b| b.selected_text().to_string())
+    with(world, e, |_, b| b.selected_text().to_string()).unwrap_or_default()
 }
 
 pub fn has_undo(world: &mut World, e: Entity) -> bool {
-    load(world, e).is_some_and(|b| b.has_undo())
+    with(world, e, |_, b| b.has_undo()).unwrap_or(false)
 }
 
 pub fn has_redo(world: &mut World, e: Entity) -> bool {
-    load(world, e).is_some_and(|b| b.has_redo())
+    with(world, e, |_, b| b.has_redo()).unwrap_or(false)
 }
 
 /// The composition shown at field `e`'s caret and its caret and selected length.
 pub fn ime_text(world: &mut World, e: Entity) -> (String, [u32; 2]) {
-    load(world, e).map_or((String::new(), [0; 2]), |b| {
+    with(world, e, |_, b| {
         let (t, s) = b.ime();
         (t.to_string(), s)
     })
+    .unwrap_or_default()
 }
 
 /// Runs a context menu action on field `e` (Godot's `menu_option`, `MENU_*`), as its menu item
@@ -818,11 +819,17 @@ pub fn clear(world: &mut World, e: Entity, cause: u32) {
 
 fn part(world: &World, e: Entity, name: &str) -> Option<Entity> {
     let sym = world.symbol(name)?;
-    tree::children(world, e).into_iter().find(|&k| {
+    let is = |k: &Entity| {
         world
-            .get::<UiPart>(k)
+            .get::<UiPart>(*k)
             .is_some_and(|p| p.owner == Some(e) && p.part == sym.0)
-    })
+    };
+    // The text part sits inside the clip part.
+    let kids = tree::children(world, e);
+    kids.iter()
+        .copied()
+        .find(is)
+        .or_else(|| kids.iter().flat_map(|&k| tree::children(world, k)).find(is))
 }
 
 fn is_rtl(world: &World, e: Entity) -> bool {
