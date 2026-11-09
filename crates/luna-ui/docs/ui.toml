@@ -2239,11 +2239,15 @@ returns = "luna-ui::FileDialogDone"
 id = "luna-ui::UiGraphEdit"
 kind = "component"
 summary = "A graph edit: a pannable, zoomable canvas whose elements sit at `position_offset × zoom − scroll_offset`, scaled by `zoom`, over a grid they snap to."
-details = "A graph edit: elements are placed at `position_offset × zoom − scroll_offset` and scaled by `zoom` (within `zoom_min`..`zoom_max`; the toolbar steps by `zoom_step`). The grid (`show_grid`, `grid_pattern` `GRID_PATTERN_*`) has `snapping_distance` spacing (2..100), to which dragged elements snap while `snapping_enabled` (Ctrl inverts it). `minimap_enabled` is the minimap toggle's state; `show_menu` shows the toolbar and the other `show_*` its controls. Written by `luna.ui` while elements are dragged: `drag_accum` (the pointer's movement since the press), `drag_last` (the pointer as last seen), `dragging`, `moving` (`begin_node_move` was sent) and `just_selected`."
+details = "A graph edit: elements are placed at `position_offset × zoom − scroll_offset` and scaled by `zoom` (within `zoom_min`..`zoom_max`; the toolbar steps by `zoom_step`). The grid (`show_grid`, `grid_pattern` `GRID_PATTERN_*`) has `snapping_distance` spacing (2..100), to which dragged elements snap while `snapping_enabled` (Ctrl inverts it). `minimap_enabled` is the minimap toggle's state; `show_menu` shows the toolbar and the other `show_*` its controls. Written by `luna.ui` while elements are dragged: `drag_accum` (the pointer's movement since the press), `drag_last` (the pointer as last seen), `dragging`, `moving` (`begin_node_move` was sent) and `just_selected`. Connections are curves (`connection_lines_curvature`, 0 straight) `thickness` wide; `right_disconnects` lets a press on any connected input port detach its connection. The minimap is `minimap_size` big at `minimap_opacity`."
 fields = [
   { name = "scroll_offset", type = "f32[2]" },
   { name = "drag_accum", type = "f32[2]" },
   { name = "drag_last", type = "f32[2]" },
+  { name = "minimap_size", type = "f32[2]" },
+  { name = "connection_lines_curvature", type = "f32" },
+  { name = "connection_lines_thickness", type = "f32" },
+  { name = "minimap_opacity", type = "f32" },
   { name = "zoom", type = "f32" },
   { name = "zoom_min", type = "f32" },
   { name = "zoom_max", type = "f32" },
@@ -2262,14 +2266,17 @@ fields = [
   { name = "dragging", type = "bool" },
   { name = "moving", type = "bool" },
   { name = "just_selected", type = "bool" },
+  { name = "connection_lines_antialiased", type = "bool" },
+  { name = "right_disconnects", type = "bool" },
 ]
 
 [[entry]]
 id = "luna-ui::UiGraphElement"
 kind = "component"
 summary = "A graph element, a child of a graph edit: at `position_offset` in graph space, `size` big (at least its minimum; 0 is the minimum)."
-details = "A graph element, a child of a graph edit: at `position_offset` in graph space, `size` big (at least its minimum; 0 is the minimum). Only `selectable` elements are `selected`; selected `draggable` ones move with the pointer; a `resizable` one resizes from its `resizer` icon at the bottom-right. Written by `luna.ui`: `drag_from` (the offset when a drag began), `resizing`, `resize_from` (the pointer at the resize's start, in the element's space) and `resize_size` (its size then)."
+details = "A graph element, a child of a graph edit: at `position_offset` in graph space, `size` big (at least its minimum; 0 is the minimum). Only `selectable` elements are `selected`; selected `draggable` ones move with the pointer; a `resizable` one resizes from its `resizer` icon at the bottom-right. Written by `luna.ui`: `drag_from` (the offset when a drag began), `resizing`, `resize_from` (the pointer at the resize's start, in the element's space) and `resize_size` (its size then), `box_was` (selected when a box selection began). `frame` is the graph frame it is attached to."
 fields = [
+  { name = "frame", type = "entity" },
   { name = "position_offset", type = "f32[2]" },
   { name = "size", type = "f32[2]" },
   { name = "drag_from", type = "f32[2]" },
@@ -2280,12 +2287,19 @@ fields = [
   { name = "draggable", type = "bool" },
   { name = "resizable", type = "bool" },
   { name = "resizing", type = "bool" },
+  { name = "box_was", type = "bool" },
 ]
 
 [[entry]]
 id = "luna-ui::UiGraphNode"
 kind = "component"
-summary = "Tag: a graph element that is a graph node (its slots, ports, title bar and drawing)."
+summary = "A graph element that is a graph node (its slots, ports, title bar and drawing)."
+details = "A graph element that is a graph node (its slots, ports, title bar and drawing). Its slots take the keyboard (`ui_up`, `ui_down` move `selected_slot`, -1 none; `ui_left`, `ui_right` connect its ports) while `slots_focus_mode` is `FOCUS_ALL`; with `ignore_invalid_connection_type` a dragged connection of any type may end at it."
+fields = [
+  { name = "selected_slot", type = "i32" },
+  { name = "slots_focus_mode", type = "u8" },
+  { name = "ignore_invalid_connection_type", type = "bool" },
+]
 
 [[entry]]
 id = "luna.ui.graph.v1.set_zoom"
@@ -2386,3 +2400,163 @@ params = [
   { name = "output", type = "u32" },
 ]
 returns = "luna-ui::GraphPort"
+
+[[entry]]
+id = "luna-ui::UiGraphGesture"
+kind = "component"
+summary = "What `luna.ui` keeps of a graph edit's gestures."
+details = "What `luna.ui` keeps of a graph edit's gestures. A connection drag (`connecting`, from the keyboard while `keyboard_connecting`) starts at port `connecting_port` of `connecting_from` (an output port when `from_output`) of type `connecting_type` and colour `connecting_color`; its line ends at `connecting_to` (the graph edit's rect space), at the port of `connecting_target` and `target_port` while `target_valid`. `connecting_valid` once the pointer left the port by 20 graph units from `click_pos` (or the drag detached a connection, `just_disconnected`); `port_pressed` while the left button held since a press on a port. Box selection (`box_selecting`) spans `box_from` to `box_to`, selecting (`box_additive`) or deselecting. `hovered` is the index of the connection under the pointer (-1 none). The minimap is `minimap_pressing` (moving the view) or `minimap_resizing` from `minimap_last`."
+fields = [
+  { name = "connecting_from", type = "entity" },
+  { name = "connecting_target", type = "entity" },
+  { name = "connecting_color", type = "f32[4]" },
+  { name = "connecting_to", type = "f32[2]" },
+  { name = "click_pos", type = "f32[2]" },
+  { name = "box_from", type = "f32[2]" },
+  { name = "box_to", type = "f32[2]" },
+  { name = "minimap_last", type = "f32[2]" },
+  { name = "connecting_port", type = "i32" },
+  { name = "connecting_type", type = "i32" },
+  { name = "target_port", type = "i32" },
+  { name = "hovered", type = "i32" },
+  { name = "connecting", type = "bool" },
+  { name = "keyboard_connecting", type = "bool" },
+  { name = "connecting_valid", type = "bool" },
+  { name = "target_valid", type = "bool" },
+  { name = "just_disconnected", type = "bool" },
+  { name = "from_output", type = "bool" },
+  { name = "port_pressed", type = "bool" },
+  { name = "box_selecting", type = "bool" },
+  { name = "box_additive", type = "bool" },
+  { name = "minimap_pressing", type = "bool" },
+  { name = "minimap_resizing", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiGraphFrame"
+kind = "component"
+summary = "A graph frame: fits around its attached elements with `autoshrink_margin` around them (with `autoshrink_enabled` exactly, else only growing)."
+details = "A graph frame: fits around its attached elements with `autoshrink_margin` around them (with `autoshrink_enabled` exactly, else only growing); the pointer takes it by its title bar, its resizer or a `drag_margin` band along its edges. With `tint_color_enabled` its body is `tint_color`."
+fields = [
+  { name = "tint_color", type = "f32[4]" },
+  { name = "autoshrink_margin", type = "i32" },
+  { name = "drag_margin", type = "i32" },
+  { name = "autoshrink_enabled", type = "bool" },
+  { name = "tint_color_enabled", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.graph.v1.connect"
+kind = "api"
+summary = "Connects output port `from_port` of graph node `from` to input port `to_port` of `to` in graph edit `node` unless they are connected already."
+details = "Connects output port `from_port` of graph node `from` to input port `to_port` of `to` in graph edit `node` unless they are connected already (Godot's `connect_node`); `keep_alive` 1 keeps the connection while a node is missing. Emits nothing and checks neither the nodes, the ports nor their types. `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from", type = "entity" },
+  { name = "to", type = "entity" },
+  { name = "from_port", type = "i32" },
+  { name = "to_port", type = "i32" },
+  { name = "activity", type = "f32" },
+  { name = "keep_alive", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.disconnect"
+kind = "api"
+summary = "Removes the connection from port `from_port` of `from` to port `to_port` of `to` from graph edit `node`, if there is one (Godot's `disconnect_node`)."
+details = "Removes the connection from port `from_port` of `from` to port `to_port` of `to` from graph edit `node`, if there is one (Godot's `disconnect_node`). Emits nothing. `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from", type = "entity" },
+  { name = "to", type = "entity" },
+  { name = "from_port", type = "i32" },
+  { name = "to_port", type = "i32" },
+  { name = "activity", type = "f32" },
+  { name = "keep_alive", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.set_connection_activity"
+kind = "api"
+summary = "Sets the `activity` (0..1) of a connection of graph edit `node` (Godot's `set_connection_activity`)."
+details = "Sets the `activity` (0..1, how far the connection's colours go toward the theme's `activity`) of the connection from port `from_port` of `from` to port `to_port` of `to` in graph edit `node` (Godot's `set_connection_activity`). `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from", type = "entity" },
+  { name = "to", type = "entity" },
+  { name = "from_port", type = "i32" },
+  { name = "to_port", type = "i32" },
+  { name = "activity", type = "f32" },
+  { name = "keep_alive", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.connection"
+kind = "api"
+summary = "Connection `index` of graph edit `node`, in the order they were made (Godot's `connections`)."
+details = "Connection `index` of graph edit `node`, in the order they were made (Godot's `connections`). `NOT_FOUND` if `node` is no graph edit, `INVALID` past the last one."
+params = [
+  { name = "node", type = "entity" },
+  { name = "index", type = "u32" },
+]
+returns = "luna-ui::GraphLink"
+
+[[entry]]
+id = "luna.ui.graph.v1.closest_connection"
+kind = "api"
+summary = "The connection of graph edit `node` whose line passes closest to `at` (its rect space) within `max_distance` (Godot's `get_closest_connection_at_point`)."
+details = "The connection of graph edit `node` whose line passes closest to `at` (its rect space) within `max_distance` (Godot's `get_closest_connection_at_point`). `NOT_FOUND` if `node` is no graph edit, `INVALID` when none is that close."
+params = [
+  { name = "node", type = "entity" },
+  { name = "at", type = "f32[2]" },
+  { name = "max_distance", type = "f32" },
+]
+returns = "luna-ui::GraphLink"
+
+[[entry]]
+id = "luna.ui.graph.v1.set_type_rule"
+kind = "api"
+summary = "Adds (`on` 1) or removes a type rule of graph edit `node`."
+details = "Adds (`on` 1) or removes a type rule of graph edit `node`: with `rule` 0 an output of type `a` may connect to an input of type `b` (Godot's `add_valid_connection_type`); with 1 or 2 a press on a connected output or input port of type `a` detaches its connection (`add_valid_left_disconnect_type`, `add_valid_right_disconnect_type`). `NOT_FOUND` if `node` is no graph edit, `INVALID` for another rule."
+params = [
+  { name = "node", type = "entity" },
+  { name = "rule", type = "u32" },
+  { name = "a", type = "i32" },
+  { name = "b", type = "i32" },
+  { name = "on", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.attach_to_frame"
+kind = "api"
+summary = "Attaches graph element `node` to graph frame `frame` of the same graph edit."
+details = "Attaches graph element `node` to graph frame `frame` of the same graph edit, which then fits around it with `frame_rect_changed` (Godot's `attach_graph_element_to_frame`), or with `frame` 0 detaches it (`detach_graph_element_from_frame`). `NOT_FOUND` if `node` is no graph element, `INVALID` if `frame` is no frame of its graph edit, is `node` or is attached to it."
+params = [
+  { name = "node", type = "entity" },
+  { name = "frame", type = "entity" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.arrange"
+kind = "api"
+summary = "Arranges the selected graph nodes of graph edit `node`, or all of them when none is selected, in layers along their connections."
+details = "Arranges the selected graph nodes of graph edit `node`, or all of them when none is selected, in layers along their connections, the same way each time (Godot's `arrange_nodes`): `begin_node_move`, per node `position_offset_changed` and `dragged`, then `end_node_move`, cause api. `NOT_FOUND` if `node` is no graph edit."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.end_connection_drag"
+kind = "api"
+summary = "Ends the connection drag of graph edit `node` without a request and emits `connection_drag_ended`, cause api (Godot's `force_connection_drag_end`)."
+details = "Ends the connection drag of graph edit `node` without a request and emits `connection_drag_ended`, cause api (Godot's `force_connection_drag_end`). `NOT_FOUND` if `node` is no graph edit, `INVALID` when no connection is being dragged."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::GraphDone"
