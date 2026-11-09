@@ -2266,6 +2266,7 @@ dependencies = [
  "luna-platform-module",
  "luna-renderer",
  "luna-scene",
+ "luna-script",
  "luna-ui",
  "luna-video",
  "serde_json",
