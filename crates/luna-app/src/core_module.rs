@@ -495,8 +495,8 @@ impl Module for CoreModule {
                 summary: "Loads a hot module from a native shared library and enables it.".into(),
                 description: "The module name is the file name without extension and `lib` prefix. Its systems \
                               and capabilities appear right away; its components join the World by name. \
-                              Hot modules are native only: a `.wasm` file is refused, and the web build \
-                              links source modules statically and extends further through scripts."
+                              Hot modules are native shared libraries; the web build links source modules \
+                              statically and extends further through scripts."
                     .into(),
                 keywords: strings(&["module", "hot", "load", "plugin", "dll", "shared library", "dynamic"]),
                 input_schema: json!({

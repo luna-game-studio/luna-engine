@@ -9,7 +9,7 @@ Resolves the map ticket "Module and plugin contract with hot-plug". Evidence: `d
 - **Module**: a unit of functionality with a manifest (`ModuleManifest`: `name`, semver `version`, `abi`, `build`, `determinism`, `requires` with semver ranges, `provides`, `uses`, `contract`, `grants`, `docs`) and two lifecycle hooks, `load` and `unload`. In `load` it registers components, systems and capabilities through a `ModuleContext`. The context records everything as owned by the module. Every system belongs to a module: the App's schedule is reached only through `ModuleContext`.
 - **Plugin**: a named list of modules, added and enabled/disabled as a unit.
 - **Static Module**: a Rust type implementing `luna_app::Module`, compiled into the binary.
-- **Hot Module**: a native shared library (`cdylib`) loaded at runtime with libloading. It speaks the C ABI from `luna-abi`. There are no wasm hot modules (ADR 0024): a `.wasm` file is refused, the web build refuses every file, and scripts are the flexible, cross-platform extension.
+- **Hot Module**: a native shared library (`cdylib`) loaded at runtime with libloading. It speaks the C ABI from `luna-abi`. There are no wasm hot modules (ADR 0024): the web build refuses every hot load, and scripts are the flexible, cross-platform extension.
 - **Linked Module**: a hot module's crate compiled into the binary as an `rlib` and added with `app.add_linked_module`: the same manifest, host and checks, no library to load. It is how the web build runs modules whose source it has ("Linked modules" below).
 
 ## App
@@ -34,7 +34,7 @@ Every App has `luna.core`, the core (listed with state `core`), which cannot be 
 | `module.list` | read-only | — | `modules`, in dependency order: the manifest as JSON, plugin, state (`enabled`, `disabled`, `faulted`, `suspended`; `core` for `luna.core`, listed without a manifest), and the systems and capabilities each owns (none while unloaded) |
 | `module.disable` | mutating | `name` | `name`, `state`; suspends enabled modules that depend on it; disabling a disabled module does nothing |
 | `module.enable` | mutating | `name` | `name`, `state`; fails if a dependency is not enabled; resumes the modules suspended for want of it |
-| `module.load` | mutating | `path` (`.so`/`.dll`/`.dylib`, with its sidecar manifest `<stem>.toml`; `.wasm` is refused) | `name` (the manifest's name), `state` |
+| `module.load` | mutating | `path` (`.so`/`.dll`/`.dylib`, with its sidecar manifest `<stem>.toml`) | `name` (the manifest's name), `state` |
 | `module.reload` | mutating | `name` | `name`, `state`; disables and re-enables, a hot module picks up the new code from its file and keeps its World data |
 | `docs.search` | read-only | `query`, `module`?, `kind`? (a kind or a list), `since`?, `limit`? (8, at most 50) | `hits`: `{id, kind, module, title, summary, score}` best first; `total` |
 | `docs.get` | read-only | `id` | `entry`, `module`; `capability` (the descriptor) for a capability, `refs` (the referenced entries) for an operation; `NOT_FOUND` names the three closest ids |

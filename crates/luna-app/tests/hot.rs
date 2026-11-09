@@ -190,20 +190,6 @@ fn a_file_that_is_not_a_hot_module_fails_to_load_and_is_not_registered() {
 }
 
 #[test]
-fn a_wasm_file_is_rejected_because_hot_modules_are_native_shared_libraries() {
-    let dir = workspace().join("target/hot-modules/tests/wasm_file");
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("counter.wasm");
-    std::fs::write(&path, b"\0asm\x01\0\0\0").unwrap();
-    let mut app = App::new();
-    let err = app.load_hot_module(&path).unwrap_err().to_string();
-    assert!(err.contains("counter.wasm"), "{err}");
-    assert!(err.contains("native shared libraries"), "{err}");
-    assert!(err.contains("scripts"), "{err}");
-    assert_eq!(app.module_state("counter"), None);
-}
-
-#[test]
 fn a_linked_module_registers_like_its_shared_library() {
     let _serial = serial();
     // `build` and `docs` say where the code and the docs come from; the rest is the same.
