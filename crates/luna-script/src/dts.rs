@@ -122,7 +122,8 @@ pub fn contract_declarations(app: &mut App, module: &str) -> Option<String> {
         s += "\n";
         s += &doc(&summary(app, full), "");
         s += &interface(name, desc);
-        s += &format!("export declare const {name}: ChannelHandle<{name}>;\n");
+        s += &view(name, desc);
+        s += &format!("export declare const {name}: ChannelHandle<{name}, {name}View>;\n");
     }
     for (name, d) in &c.apis {
         let table = d["api"]["name"].as_str().unwrap_or_default();

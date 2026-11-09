@@ -181,6 +181,37 @@ function decode(h, buffer) {
   return out;
 }
 
+/** One record of layout `desc` in a buffer of its own, for API calls: `put(values)` zeroes it
+ *  and writes the given fields, `take(into)` reads every field into `into` (array fields into
+ *  the arrays already there). */
+function record(desc) {
+  const buffer = new ArrayBuffer(desc.size), bytes = new Uint8Array(buffer);
+  const [w, bindW] = makeView(desc, WRITE, desc.name);
+  const [r, bindR] = makeView(desc, READ, desc.name);
+  bindW(buffer);
+  bindR(buffer);
+  const fields = desc.fields.map((f) => ({ name: f.name, count: f.count, get: r[f.name], set: w[setter(f.name)] }));
+  const put = (values) => {
+    bytes.fill(0);
+    if (!values) return;
+    for (const f of fields) {
+      const v = values[f.name];
+      if (v === undefined) continue;
+      if (f.count === 1) f.set(0, v);
+      else for (let k = 0; k < f.count; k++) f.set(0, k, v[k]);
+    }
+  };
+  const take = (into) => {
+    for (const f of fields) {
+      if (f.count === 1) { into[f.name] = f.get(0); continue; }
+      const a = (into[f.name] ??= new Array(f.count));
+      for (let k = 0; k < f.count; k++) a[k] = f.get(0, k);
+    }
+    return into;
+  };
+  return { buffer, bytes, put, take };
+}
+
 function isHandle(h, what) {
   if (!h || typeof h.id !== "number" || !h.desc) throw new Status("INVALID", `${what} needs a component or channel handle`);
   return h;
@@ -281,6 +312,70 @@ export function capability(desc, handler) {
   capabilities.push(handler);
 }
 
+// ---- API tables ----
+
+const used = new Map();
+const provided = [];
+
+function tableName(table, what) {
+  const name = typeof table === "string" ? table : table && table.name;
+  if (typeof name !== "string") throw new Status("INVALID", `${what} takes an API table of a contract module or its name`);
+  return name;
+}
+
+/** API tables: `use` the tables the manifest's `[uses]` lists, `provide` those its
+ *  `[provides]` lists. */
+export const api = Object.freeze({
+  /** A wrapper over `table` (a contract module's constant, or the table's name): one function
+   *  per entry taking the input record and returning the output record, which the next call of
+   *  the same entry overwrites. A negative status throws `Status`. Valid only while the module
+   *  loads; the wrapper works in its chunks, capabilities and API entries. */
+  use(table) {
+    registering("api.use()");
+    const name = tableName(table, "api.use()");
+    if (used.has(name)) return used.get(name);
+    const { handle: h, description } = JSON.parse(check(raw.use_api(name)));
+    const wrapper = {};
+    description.functions.forEach((f, entry) => {
+      const input = record(f.input), output = record(f.output), out = {};
+      wrapper[f.name] = (values) => {
+        input.put(values);
+        check(raw.api_call(h, entry, input.buffer, output.buffer));
+        return output.take(out);
+      };
+    });
+    Object.freeze(wrapper);
+    used.set(name, wrapper);
+    return wrapper;
+  },
+  /** Provides table `name`, described by `api/<name>.json` beside the manifest, with one
+   *  function per entry in `impl`: `entry(cx, input)` returns the output record or fills
+   *  `cx.out`. A thrown `Status` is the caller's status. Valid only while the module loads. */
+  provide(name, impl) {
+    registering("api.provide()");
+    name = tableName(name, "api.provide()");
+    if (!impl || typeof impl !== "object") throw new Status("INVALID", `api.provide(\`${name}\`) needs an object of entry functions`);
+    const index = provided.length;
+    const description = JSON.parse(check(raw.provide_api(name, index)));
+    provided.push(description.functions.map((f) => {
+      const fn = impl[f.name];
+      if (typeof fn !== "function") throw new Status("INVALID", `api.provide(\`${name}\`) has no function for entry \`${f.name}\``);
+      return { fn, input: record(f.input), output: record(f.output) };
+    }));
+  },
+});
+
+function usedTable(table) {
+  const name = tableName(table, "cx.api()");
+  const w = used.get(name);
+  if (!w) throw new Status("NOT_FOUND", `\`${name}\` is not used; call api.use() on it in load`);
+  return w;
+}
+
+function invoke(id, args) {
+  return JSON.parse(check(raw.invoke(id, JSON.stringify(args ?? {}))));
+}
+
 // ---- chunks, commands and calls ----
 
 const commands = Object.freeze({
@@ -323,6 +418,36 @@ function get(e, h) {
   return decode(h, check(r));
 }
 
+/** The events of channel `ch` from cursor `since` on: `len`, `next` (the cursor to read from
+ *  next), per event `seq(i)`, `step(i)`, `resimulating(i)`, `payload(i)` and the record's field
+ *  accessors. */
+function events(ch, since) {
+  isHandle(ch, "events");
+  const r = raw.read_events(ch.id, since ?? 0);
+  check(r);
+  const [next, size, headers, records, payloads, offsets] = r;
+  const head = new Float64Array(headers), at = new Uint32Array(offsets);
+  const [view, bind] = makeView(ch.desc, READ, ch.name);
+  bind(records);
+  return Object.freeze({
+    ...view,
+    len: size ? records.byteLength / size : at.length - 1,
+    next,
+    seq: (i) => head[3 * i],
+    step: (i) => head[3 * i + 1],
+    resimulating: (i) => head[3 * i + 2] !== 0,
+    payload: (i) => new Uint8Array(payloads, at[i], at[i + 1] - at[i]),
+  });
+}
+
+/** Entity `e`'s blob `b` as bytes, or undefined if it has none. */
+function blobOf(e, b) {
+  if (!b || typeof b.id !== "number") throw new Status("INVALID", "blob needs a blob handle");
+  const r = raw.read_blob(e, b.id);
+  if (r === CODES.NOT_FOUND) return undefined;
+  return new Uint8Array(check(r));
+}
+
 function chunkTerm(sys, h, write) {
   const t = sys.views.get(h);
   if (!t || (write && t.mode === READ)) {
@@ -342,6 +467,8 @@ function makeChunk(sys) {
     read(h) { return chunkTerm(sys, h, false); },
     write(h) { return chunkTerm(sys, h, true); },
     get,
+    events,
+    blob: blobOf,
     send,
     commands,
     _bind(entities) { ents = entities && new Uint32Array(entities); },
@@ -379,9 +506,24 @@ raw.run_chunk = function (index, len, entities, columns, marks, dt, step) {
   }
 };
 
-const cx = Object.freeze({ world: Object.freeze({ get }), commands, send });
+const world = Object.freeze({ get });
+const cx = Object.freeze({ world, commands, send, api: usedTable, invoke });
 raw.invoke = function (index, args) {
   return capabilities[index](cx, JSON.parse(args));
+};
+
+raw.serve = function (index, entry, input, output, exclusive) {
+  const e = provided[index][entry];
+  e.input.bytes.set(new Uint8Array(input));
+  const out = {};
+  const cx = exclusive ? { world, commands, send, api: usedTable, out } : { world, out };
+  const done = (ret) => {
+    e.output.put(ret !== null && typeof ret === "object" ? ret : out);
+    new Uint8Array(output).set(e.output.bytes);
+  };
+  const ret = e.fn(Object.freeze(cx), e.input.take({}));
+  if (ret && typeof ret.then === "function") return ret.then(done);
+  done(ret);
 };
 
 const console = {};

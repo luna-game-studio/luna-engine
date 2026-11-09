@@ -94,8 +94,24 @@ export interface ComponentHandle<V = any, W = any> {
   readonly __view?: W;
 }
 
-/** A registered event channel; `V` is its record. */
-export interface ChannelHandle<V = any> extends ComponentHandle<V> {}
+/** A registered event channel; `V` is its record, `W` its view. */
+export interface ChannelHandle<V = any, W = any> extends ComponentHandle<V, W> {}
+
+/** Events read from a channel: the record's accessors by event index (`value(i)`), and each
+ *  event's header. */
+export type Events<W> = W & {
+  /** Events read. */
+  readonly len: number;
+  /** The cursor after the last event read. */
+  readonly next: number;
+  /** The event's sequence number in its channel; a gap means the reader fell behind. */
+  seq(i: number): number;
+  /** The fixed step it was sent in. */
+  step(i: number): number;
+  /** Whether it was sent while a rollback re-ran steps. */
+  resimulating(i: number): boolean;
+  payload(i: number): Uint8Array;
+};
 
 /** An API table of a contract module: its name, minor version and description. `E` is its
  *  entries' signatures. */
@@ -128,7 +144,7 @@ export declare function channel<F extends Record<string, FieldType>>(
   name: string,
   fields: F,
   opts?: { capacity?: number; payloadBytes?: number },
-): ChannelHandle<Values<F>>;
+): ChannelHandle<Values<F>, View<F>>;
 
 /** A blob name. */
 export interface BlobHandle {
@@ -177,6 +193,11 @@ export interface Chunk {
   write<W>(h: ComponentHandle<any, W>): W;
   /** Component `h` of entity `e` from the system's `reads`, or undefined if it has none. */
   get<V>(e: Entity, h: ComponentHandle<V>): V | undefined;
+  /** The events of a channel in `readsEvents` from cursor `since` on; keep `next` for the
+   *  next read. */
+  events<W>(ch: ChannelHandle<any, W>, since: number): Events<W>;
+  /** Entity `e`'s blob `b` from `blobReads`, or undefined if it has none. */
+  blob(e: Entity, b: BlobHandle): Uint8Array | undefined;
   /** Sends a record to a channel in `sends`, merged in chunk order. */
   send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
   readonly commands: Commands;
@@ -214,12 +235,43 @@ export interface SystemDesc {
 /** Registers a system. Valid only while the module loads. */
 export declare function system(desc: SystemDesc): void;
 
-/** What a capability's handler may do: read the World, queue commands, send. */
+/** What a capability's handler may do: read the World, queue commands, send, call the API
+ *  tables the module uses (exclusive entries too) and invoke capabilities its grants open. */
 export interface CapabilityContext {
   readonly world: { get<V>(e: Entity, h: ComponentHandle<V>): V | undefined };
   readonly commands: Commands;
   send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
+  /** The wrapper `api.use` made for `table` during load. */
+  api<E>(table: ApiTable<E> | string): E;
+  /** Runs capability `id` now and returns its result; its area must be in the manifest's
+   *  `grants.invoke`. */
+  invoke(id: string, args?: object): any;
 }
+
+/** What an entry of a provided table may do: read the module's own components (`chunk`), and
+ *  in an `exclusive` entry also queue commands, send and call used tables. `out` is the output
+ *  record the entry fills when it returns nothing. */
+export interface ApiContext {
+  readonly world: { get<V>(e: Entity, h: ComponentHandle<V>): V | undefined };
+  readonly commands?: Commands;
+  send?<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
+  api?<E>(table: ApiTable<E> | string): E;
+  readonly out: any;
+}
+
+/** API tables. */
+export declare const api: {
+  /** A wrapper over `table` (a contract module's constant, or the table's name) whose entries
+   *  take the input record and return the output record, which the next call of the same
+   *  entry overwrites; a negative status throws `Status`. The table must be in `[uses]`.
+   *  Valid only while the module loads. */
+  use<E>(table: ApiTable<E>): E;
+  use(table: string): any;
+  /** Provides table `name`, described by `api/<name>.json` beside the manifest and listed in
+   *  `[provides]`: `impl[entry](cx, input)` returns the output record or fills `cx.out`; a
+   *  thrown `Status` is the caller's status. Valid only while the module loads. */
+  provide(name: string, impl: Record<string, (cx: ApiContext, input: any) => object | void | Promise<object | void>>): void;
+};
 
 /** A capability's descriptor. `args` is a JSON schema or the short form `{name: type}`, every
  *  key required. */

@@ -1,19 +1,24 @@
 //! The raw functions: one per operation a script may ask of the host, with the host ABI's
 //! names and statuses. They act on the scope of the call in progress (a load, a chunk, an
-//! invoke) and refuse everything outside one. Only the `luna` runtime calls them.
+//! API entry, an invoke) and refuse everything outside one. Only the `luna` runtime calls them.
 
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use luna_abi::status;
-use luna_app::{Boundary, CapabilityDesc, ModuleContext, READ, SystemAccess, WRITE};
-use luna_ecs::{
-    BlobId, ChannelId, Commands, ComponentId, EcsError, Entity, FixedTime, Symbol, Time, World,
+use luna_app::{
+    Api, ApiWorld, App, Boundary, CapError, CapabilityDesc, ModuleContext, READ, SystemAccess,
+    WRITE,
 };
-use rquickjs::{ArrayBuffer, Ctx, Function, Object, Value};
-use serde_json::Value as Json;
+use luna_ecs::{
+    BlobId, ChannelId, Commands, ComponentId, EcsError, Entity, EventCursor, FixedTime, Symbol,
+    Time, World,
+};
+use rquickjs::{Array, ArrayBuffer, Ctx, Function, Object, Value};
+use serde_json::{Value as Json, json};
 
 use crate::quickjs::Host;
+use crate::source::Source;
 
 /// A failing raw call: its status and why.
 pub(crate) type Fail = (i32, String);
@@ -23,7 +28,10 @@ fn invalid(why: impl Into<String>) -> Fail {
 }
 
 fn ecs(e: EcsError) -> Fail {
-    let e = luna_app::CapError::from(e);
+    cap(luna_app::CapError::from(e))
+}
+
+fn cap(e: CapError) -> Fail {
     (e.status(), e.message())
 }
 
@@ -53,6 +61,10 @@ pub(crate) enum Scope<'a, 'c> {
         /// The components the module's registrations created, kept across reloads.
         owned: &'a mut Vec<ComponentId>,
         host: Arc<Host>,
+        /// Where `api/<name>.json` of a table the module provides is read from.
+        source: &'a Source,
+        /// The tables `api.use` took, by handle.
+        apis: Vec<Api>,
     },
     Chunk {
         access: &'a SystemAccess,
@@ -63,26 +75,39 @@ pub(crate) enum Scope<'a, 'c> {
         /// The first access the declaration does not cover; the module faults for it.
         violation: Option<String>,
     },
+    /// A `chunk` entry of a table the module provides: it reads only the components its module
+    /// created, since the caller's chunks may be writing any other column.
+    Read {
+        world: *const World,
+        owned: &'a [ComponentId],
+    },
+    /// A capability, with its App for `cx.invoke`, or an exclusive API entry, whose App is null.
     Invoke {
         world: *mut World,
+        app: *mut App,
         boundary: &'a Boundary,
         cmds: &'a mut Commands,
     },
 }
 
-/// The state the raw functions share with the host: the scope of the call in progress and why
-/// the last raw call failed.
+/// The state the raw functions share with the host: the scope of the call in progress, why
+/// the last raw call failed, and what the module's load left for its later calls.
 #[derive(Default)]
 pub(crate) struct Shared {
     scope: AtomicPtr<()>,
     error: Mutex<String>,
     pub(crate) module: String,
+    /// The capability areas its manifest's `grants.invoke` lists.
+    invoke: Vec<String>,
+    /// The tables `api.use` took, by handle; set when its load succeeded.
+    pub(crate) apis: OnceLock<Vec<Api>>,
 }
 
 impl Shared {
-    pub(crate) fn new(module: &str) -> Shared {
+    pub(crate) fn new(module: &str, invoke: Vec<String>) -> Shared {
         Shared {
             module: module.to_string(),
+            invoke,
             ..Shared::default()
         }
     }
@@ -123,8 +148,9 @@ impl Scope<'_, '_> {
     fn reader(&mut self) -> &World {
         match self {
             Scope::Load { ctx, .. } => ctx.world(),
-            // SAFETY: see `Scope::Chunk::world`; an invoke owns the World.
-            Scope::Chunk { world, .. } => unsafe { &**world },
+            // SAFETY: see `Scope::Chunk::world`; an API entry's World is shared the same way,
+            // and an invoke owns the World.
+            Scope::Chunk { world, .. } | Scope::Read { world, .. } => unsafe { &**world },
             Scope::Invoke { world, .. } => unsafe { &**world },
         }
     }
@@ -135,14 +161,14 @@ impl Scope<'_, '_> {
             Scope::Load { ctx, .. } => Ok(ctx.world()),
             // SAFETY: the invoke owns the World while the script runs.
             Scope::Invoke { world, .. } => Ok(unsafe { &mut **world }),
-            Scope::Chunk { .. } => Err(phase(what)),
+            Scope::Chunk { .. } | Scope::Read { .. } => Err(phase(what)),
         }
     }
 
     fn cmds(&mut self, what: &str) -> Result<&mut Commands, Fail> {
         match self {
             Scope::Chunk { cmds, .. } | Scope::Invoke { cmds, .. } => Ok(cmds),
-            Scope::Load { .. } => Err(phase(what)),
+            Scope::Load { .. } | Scope::Read { .. } => Err(phase(what)),
         }
     }
 
@@ -174,7 +200,7 @@ impl Scope<'_, '_> {
                     None => Ok(d.size as usize),
                 }
             }
-            Scope::Load { .. } => Err(phase("a command")),
+            Scope::Load { .. } | Scope::Read { .. } => Err(phase("a command")),
         }
     }
 
@@ -218,7 +244,7 @@ impl Scope<'_, '_> {
     }
 
     fn blob_id(&mut self, name: &str) -> Result<f64, Fail> {
-        if let Scope::Chunk { .. } = self {
+        if let Scope::Chunk { .. } | Scope::Read { .. } = self {
             let id = self.reader().blob_id(name);
             let id = id.ok_or((status::NOT_FOUND, format!("no blob named `{name}`")))?;
             return Ok(f64::from(id.0));
@@ -228,7 +254,7 @@ impl Scope<'_, '_> {
 
     fn singleton(&mut self, name: &str) -> Result<f64, Fail> {
         let e = match self {
-            Scope::Chunk { .. } => self
+            Scope::Chunk { .. } | Scope::Read { .. } => self
                 .reader()
                 .find_singleton(name)
                 .ok_or((status::NOT_FOUND, format!("no singleton named `{name}`")))?,
@@ -248,7 +274,10 @@ impl Scope<'_, '_> {
     }
 
     fn register_system(&mut self, json: &str, index: u32) -> Result<f64, Fail> {
-        let Scope::Load { ctx, owned, host } = self else {
+        let Scope::Load {
+            ctx, owned, host, ..
+        } = self
+        else {
             return Err(phase("system()"));
         };
         let v = parse(json)?;
@@ -266,10 +295,7 @@ impl Scope<'_, '_> {
         ctx.system(desc, move |w, q: &mut luna_ecs::QueryState| {
             system.run(w, q)
         })
-        .map_err(|e| {
-            let e = luna_app::CapError::from(e);
-            (e.status(), e.message())
-        })?;
+        .map_err(|e| cap(e.into()))?;
         Ok(0.0)
     }
 
@@ -280,23 +306,138 @@ impl Scope<'_, '_> {
         let desc = CapabilityDesc::from_json(&parse(json)?).map_err(invalid)?;
         let host = host.clone();
         ctx.capability(desc, move |app, args| host.invoke(index, app, args))
-            .map_err(|e| {
-                let e = luna_app::CapError::from(e);
-                (e.status(), e.message())
-            })?;
+            .map_err(|e| cap(e.into()))?;
         Ok(0.0)
+    }
+
+    /// Provides the table described by `api/<name>.json`; calls of its entries go to the
+    /// runtime's table `index`. Returns the description.
+    fn provide_api(&mut self, name: &str, index: u32) -> Result<String, Fail> {
+        let Scope::Load {
+            ctx, host, source, ..
+        } = self
+        else {
+            return Err(phase("api.provide()"));
+        };
+        if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+            return Err(invalid(format!("`{name}` is not an API table name")));
+        }
+        let path = format!("api/{name}.json");
+        let text = source.read(&path).map_err(|why| {
+            let why = format!("api.provide(`{name}`): {why}; a provided table is described in {path} beside the module's manifest");
+            (status::NOT_FOUND, why)
+        })?;
+        let described = parse(&text)?;
+        if described["api"]["name"] != name {
+            let other = &described["api"]["name"];
+            return Err(invalid(format!("{path} describes the table {other}")));
+        }
+        let host = host.clone();
+        ctx.provide_api(&text, move |call| host.serve(index, call))
+            .map_err(|e| cap(e.into()))?;
+        Ok(text)
+    }
+
+    /// A handle to table `name`, which the manifest's `uses` lists, and its description, as
+    /// `{handle, description}`.
+    fn use_api(&mut self, name: &str) -> Result<String, Fail> {
+        let Scope::Load { ctx, apis, .. } = self else {
+            return Err(phase("api.use()"));
+        };
+        let api = ctx.api(name).map_err(|e| match e {
+            luna_app::ModuleError::MissingApi { .. } => (status::NOT_FOUND, e.to_string()),
+            e => cap(e.into()),
+        })?;
+        let r = json!({ "handle": apis.len(), "description": api.description() });
+        apis.push(api);
+        Ok(r.to_string())
+    }
+
+    /// Calls entry `entry` of used table `api`: with the chunk's shared World from a chunk or a
+    /// `chunk` entry, with the exclusive World from a capability or an exclusive entry.
+    fn api_call(
+        &mut self,
+        apis: &[Api],
+        api: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<f64, Fail> {
+        let api = apis
+            .get(api as usize)
+            .ok_or((status::NOT_FOUND, format!("no API handle {api}")))?;
+        let world = match self {
+            // SAFETY: see `Scope::Chunk::world`.
+            Scope::Chunk { world, .. } | Scope::Read { world, .. } => {
+                ApiWorld::Chunk(unsafe { &**world })
+            }
+            // SAFETY: the invoke owns the World while the script runs.
+            Scope::Invoke { world, .. } => ApiWorld::Exclusive(unsafe { &mut **world }),
+            Scope::Load { .. } => return Err(phase("an API call during load")),
+        };
+        let s = api.call_raw(entry, world, input, output);
+        if s >= 0 {
+            return Ok(0.0);
+        }
+        let name = &api.description()["functions"][entry as usize]["name"];
+        let name = format!("`{}.{}`", api.name(), name.as_str().unwrap_or("?"));
+        let why = match s {
+            status::WRONG_PHASE => format!(
+                "{name} is an exclusive entry: call it from a capability or an exclusive API \
+                 entry, not from a chunk"
+            ),
+            s => {
+                let code = status::ALL.iter().find(|(c, _)| *c == s);
+                format!("{name} returned {}", code.map_or("FAILED", |(_, n)| n))
+            }
+        };
+        Err((s, why))
+    }
+
+    /// Runs capability `id` with `args` now, if the manifest's `grants.invoke` lists its area;
+    /// returns its JSON result.
+    fn invoke(&mut self, areas: &[String], id: &str, args: &str) -> Result<String, Fail> {
+        let Scope::Invoke { app, .. } = self else {
+            return Err(phase("cx.invoke()"));
+        };
+        // SAFETY: a capability's App, which the script's call holds exclusively; the World
+        // pointer of this scope stays valid through the nested invocation.
+        let app = unsafe { app.as_mut() }.ok_or_else(|| phase("cx.invoke() in an API entry"))?;
+        let area = id.split('.').next().unwrap_or(id);
+        if !areas.iter().any(|a| a == area) {
+            return Err((
+                status::DENIED,
+                format!(
+                    "invokes `{id}`, whose area `{area}` its manifest's grants.invoke does not list"
+                ),
+            ));
+        }
+        let args = parse(args)?;
+        app.invoke(id, args).map(|v| v.to_string()).map_err(cap)
     }
 
     fn read_component(&mut self, e: f64, id: u32) -> Result<Vec<u8>, Fail> {
         let e = entity(e)?;
-        if let Scope::Chunk { access, .. } = self {
-            access.component(id, READ).map_err(|s| {
-                let fail = (
-                    s,
-                    format!("the system does not declare reading component {id}"),
-                );
-                self.deny(fail)
-            })?;
+        match self {
+            Scope::Chunk { access, .. } => {
+                access.component(id, READ).map_err(|s| {
+                    let fail = (
+                        s,
+                        format!("the system does not declare reading component {id}"),
+                    );
+                    self.deny(fail)
+                })?;
+            }
+            Scope::Read { owned, .. } if !owned.contains(&ComponentId(id)) => {
+                return Err((
+                    status::DENIED,
+                    format!(
+                        "a chunk API entry reads only components its module created, not \
+                         component {id}"
+                    ),
+                ));
+            }
+            _ => {}
         }
         let world = self.reader();
         let id = ComponentId(id);
@@ -310,6 +451,78 @@ impl Scope<'_, '_> {
         ))?;
         // SAFETY: the entity has the component, whose row holds `size` bytes.
         Ok(unsafe { std::slice::from_raw_parts(p, size) }.to_vec())
+    }
+
+    /// The events of `channel` from `since` on, if the call may read them.
+    fn read_events(&mut self, channel: u32, since: f64) -> Result<Events, Fail> {
+        if let Scope::Chunk { access, .. } = self {
+            let r = access.channel(channel, READ).map_err(|s| {
+                (
+                    s,
+                    format!("the system does not declare reading events of channel {channel}"),
+                )
+            });
+            self.checked(r)?;
+        }
+        if !(since >= 0.0 && since.fract() == 0.0) {
+            return Err(invalid(format!("{since} is not an event cursor")));
+        }
+        let world = self.reader();
+        let ch = ChannelId(channel);
+        let size = world
+            .channel_desc(ch)
+            .ok_or((status::NOT_FOUND, format!("no channel {channel}")))?
+            .record
+            .size;
+        let mut cursor = EventCursor {
+            channel: ch,
+            next: since as u64,
+        };
+        let events = match world.read_events(&mut cursor) {
+            Ok(events) => events,
+            // The cursor moved to the oldest event kept; the script sees the gap in `seq`.
+            Err(_) => world
+                .read_events(&mut cursor)
+                .expect("the cursor is at the oldest event"),
+        };
+        let mut out = Events {
+            size,
+            ..Events::default()
+        };
+        out.offsets.push(0);
+        for e in events {
+            out.headers.extend([
+                e.seq as f64,
+                e.step as f64,
+                f64::from(u8::from(e.resimulating)),
+            ]);
+            out.records.extend_from_slice(e.record);
+            out.payloads.extend_from_slice(e.payload);
+            out.offsets.push(out.payloads.len() as u32);
+        }
+        out.next = cursor.next as f64;
+        Ok(out)
+    }
+
+    /// A copy of entity `e`'s blob, if the call may read it.
+    fn read_blob(&mut self, e: f64, blob: u32) -> Result<Vec<u8>, Fail> {
+        let e = entity(e)?;
+        if let Scope::Chunk { access, .. } = self {
+            let r = access.blob(blob, READ).map_err(|s| {
+                (
+                    s,
+                    format!("the system does not declare reading blob {blob}"),
+                )
+            });
+            self.checked(r)?;
+        }
+        let world = self.reader();
+        world
+            .blob_name(BlobId(blob))
+            .ok_or((status::NOT_FOUND, format!("no blob {blob}")))?;
+        let b = world.blob(e, BlobId(blob));
+        let b = b.ok_or((status::NOT_FOUND, format!("entity has no blob {blob}")))?;
+        Ok(b.to_vec())
     }
 
     fn checked<T>(&mut self, r: Result<T, Fail>) -> Result<T, Fail> {
@@ -394,7 +607,7 @@ impl Scope<'_, '_> {
                     None => Ok((d.record.size, d.payload_bytes)),
                 }
             }
-            Scope::Load { .. } => Err(phase("send")),
+            Scope::Load { .. } | Scope::Read { .. } => Err(phase("send")),
         };
         let (size, max) = self.checked(bounds)?;
         if size as usize != record.len() || payload.len() > max as usize {
@@ -407,10 +620,43 @@ impl Scope<'_, '_> {
     }
 }
 
+/// Events read for a script: per event `seq`, `step` and `resimulating` as three numbers, the
+/// records back to back, and the payloads back to back with their start offsets (one more than
+/// events).
+#[derive(Default)]
+struct Events {
+    size: u32,
+    next: f64,
+    headers: Vec<f64>,
+    records: Vec<u8>,
+    payloads: Vec<u8>,
+    offsets: Vec<u32>,
+}
+
 /// The bytes of a buffer the runtime passed, copied out before any script runs again.
 fn bytes(b: &ArrayBuffer) -> Vec<u8> {
     // SAFETY: no JavaScript runs while the bytes are copied.
     unsafe { b.as_bytes() }.unwrap_or(&[]).to_vec()
+}
+
+/// A new `ArrayBuffer` holding `items`.
+fn buffer<'js, T: Copy>(ctx: &Ctx<'js>, items: &[T]) -> rquickjs::Result<ArrayBuffer<'js>> {
+    ArrayBuffer::new(ctx.clone(), items.to_vec())
+}
+
+/// A raw call's value for the runtime, or its status as a number.
+fn value_or_status<'js>(
+    ctx: Ctx<'js>,
+    r: Result<impl FnOnce(&Ctx<'js>) -> rquickjs::Result<Value<'js>>, i32>,
+) -> rquickjs::Result<Value<'js>> {
+    match r {
+        Ok(make) => make(&ctx),
+        Err(st) => Ok(Value::new_number(ctx, f64::from(st))),
+    }
+}
+
+fn text<'js>(ctx: &Ctx<'js>, s: &str) -> rquickjs::Result<Value<'js>> {
+    rquickjs::String::from_str(ctx.clone(), s).map(|s| s.into_value())
 }
 
 /// Puts the raw functions and the status table on `raw`.
@@ -454,9 +700,9 @@ pub(crate) fn install<'js>(
         s.num(|sc| sc.symbol_intern(&name))
     });
     raw_fn!("symbol_name", |s: Arc<Shared>| {
-        move |ctx: Ctx<'js>, id: u32| match s.call(|sc| sc.symbol_name(id)) {
-            Ok(name) => rquickjs::String::from_str(ctx, &name).map(|n| n.into_value()),
-            Err(st) => Ok(Value::new_number(ctx, f64::from(st))),
+        move |ctx: Ctx<'js>, id: u32| {
+            let r = s.call(|sc| sc.symbol_name(id));
+            value_or_status(ctx, r.map(|n| move |c: &Ctx<'js>| text(c, &n)))
         }
     });
     raw_fn!("register_system", |s: Arc<Shared>| {
@@ -465,13 +711,79 @@ pub(crate) fn install<'js>(
     raw_fn!("register_capability", |s: Arc<Shared>| {
         move |json: String, index: u32| s.num(|sc| sc.register_capability(&json, index))
     });
+    raw_fn!("provide_api", |s: Arc<Shared>| {
+        move |ctx: Ctx<'js>, name: String, index: u32| {
+            let r = s.call(|sc| sc.provide_api(&name, index));
+            value_or_status(ctx, r.map(|t| move |c: &Ctx<'js>| text(c, &t)))
+        }
+    });
+    raw_fn!("use_api", |s: Arc<Shared>| {
+        move |ctx: Ctx<'js>, name: String| {
+            let r = s.call(|sc| sc.use_api(&name));
+            value_or_status(ctx, r.map(|t| move |c: &Ctx<'js>| text(c, &t)))
+        }
+    });
+    raw_fn!("api_call", |s: Arc<Shared>| {
+        move |api: u32, entry: u32, input: ArrayBuffer<'js>, output: ArrayBuffer<'js>| {
+            let (i, o) = (input.as_raw(), output.as_raw());
+            let apis = s.apis.get().map_or(&[][..], Vec::as_slice);
+            s.num(|sc| {
+                let (Some(i), Some(o)) = (i, o) else {
+                    return Err(invalid("an API call's buffers were detached"));
+                };
+                // SAFETY: the runtime's scratch buffers of this entry, distinct from each
+                // other; no JavaScript of this context runs during the call (a call back into
+                // the module is refused), so nothing else touches them.
+                let (i, o) = unsafe { (i.as_ref(), &mut *o.as_ptr()) };
+                sc.api_call(apis, api, entry, i, o)
+            })
+        }
+    });
+    raw_fn!("invoke", |s: Arc<Shared>| {
+        move |ctx: Ctx<'js>, id: String, args: String| {
+            let r = s.call(|sc| sc.invoke(&s.invoke, &id, &args));
+            value_or_status(ctx, r.map(|t| move |c: &Ctx<'js>| text(c, &t)))
+        }
+    });
     raw_fn!("violation", |s: Arc<Shared>| move |why: String| {
         let _ = s.call(|sc| Err::<(), _>(sc.deny((status::DENIED, why))));
     });
     raw_fn!("read_component", |s: Arc<Shared>| {
-        move |ctx: Ctx<'js>, e: f64, id: u32| match s.call(|sc| sc.read_component(e, id)) {
-            Ok(b) => ArrayBuffer::new(ctx, b).map(|b| b.into_value()),
-            Err(st) => Ok(Value::new_number(ctx, f64::from(st))),
+        move |ctx: Ctx<'js>, e: f64, id: u32| {
+            let r = s.call(|sc| sc.read_component(e, id));
+            value_or_status(
+                ctx,
+                r.map(|b| move |c: &Ctx<'js>| buffer(c, &b).map(|b| b.into_value())),
+            )
+        }
+    });
+    raw_fn!("read_events", |s: Arc<Shared>| {
+        move |ctx: Ctx<'js>, ch: u32, since: f64| {
+            let r = s.call(|sc| sc.read_events(ch, since));
+            value_or_status(
+                ctx,
+                r.map(|ev| {
+                    move |c: &Ctx<'js>| {
+                        let a = Array::new(c.clone())?;
+                        a.set(0, ev.next)?;
+                        a.set(1, ev.size)?;
+                        a.set(2, buffer(c, &ev.headers)?)?;
+                        a.set(3, buffer(c, &ev.records)?)?;
+                        a.set(4, buffer(c, &ev.payloads)?)?;
+                        a.set(5, buffer(c, &ev.offsets)?)?;
+                        Ok(a.into_value())
+                    }
+                }),
+            )
+        }
+    });
+    raw_fn!("read_blob", |s: Arc<Shared>| {
+        move |ctx: Ctx<'js>, e: f64, blob: u32| {
+            let r = s.call(|sc| sc.read_blob(e, blob));
+            value_or_status(
+                ctx,
+                r.map(|b| move |c: &Ctx<'js>| buffer(c, &b).map(|b| b.into_value())),
+            )
         }
     });
     raw_fn!("spawn", |s: Arc<Shared>| {

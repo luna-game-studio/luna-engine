@@ -5,9 +5,10 @@
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::ThreadId;
 
 use luna_abi::status;
-use luna_app::{App, Boundary, CapError, Limits, SystemAccess};
+use luna_app::{Api, ApiCall, ApiWorld, App, Boundary, CapError, Limits, SystemAccess};
 use luna_ecs::{
     Access, CORE, ComponentId, Entity, FixedTime, QueryState, RawChunk, Stage, SystemDesc, Time,
     World,
@@ -161,6 +162,10 @@ pub(crate) struct Host {
     pub(crate) fault: Mutex<Option<String>>,
     /// Set when its load succeeded.
     pub(crate) boundary: OnceLock<Boundary>,
+    /// The thread inside a call into the module, if any. A call back into the module from that
+    /// thread (a capability it invokes that calls it again) would wait on itself, so it is
+    /// refused; another thread waits its turn.
+    running: Mutex<Option<ThreadId>>,
 }
 
 /// The text of a caught exception (name, message and stack) and its status.
@@ -238,6 +243,7 @@ impl Host {
         program: Arc<Program>,
         sandboxed: bool,
         limits: &Limits,
+        invoke: Vec<String>,
     ) -> Result<Host, String> {
         let fail = |e: Error| e.to_string();
         let rt = Runtime::new().map_err(fail)?;
@@ -255,7 +261,7 @@ impl Host {
         }
         rt.set_loader(Load(program.clone()), Load(program.clone()));
         let ctx = Context::full(&rt).map_err(fail)?;
-        let shared = Arc::new(Shared::new(name));
+        let shared = Arc::new(Shared::new(name, invoke));
         let raw = ctx.with(|ctx| {
             let r = (|| {
                 ctx.eval::<(), _>(PRUNE)?;
@@ -286,7 +292,13 @@ impl Host {
             faulted: AtomicBool::new(false),
             fault: Mutex::new(None),
             boundary: OnceLock::new(),
+            running: Mutex::new(None),
         })
+    }
+
+    /// Keeps the tables its load took with `api.use` for its later calls.
+    pub(crate) fn set_apis(&self, apis: Vec<Api>) {
+        let _ = self.shared.apis.set(apis);
     }
 
     pub(crate) fn faulted(&self) -> bool {
@@ -322,8 +334,20 @@ impl Host {
         f: impl for<'js> FnOnce(&Ctx<'js>, &Object<'js>) -> rquickjs::Result<Value<'js>>,
         done: impl for<'js> FnOnce(&Ctx<'js>, Value<'js>) -> R,
     ) -> Result<R, Fail> {
-        let call = || {
-            self.js.ctx.with(|ctx| {
+        let me = std::thread::current().id();
+        if *self.running.lock().unwrap() == Some(me) {
+            return Err((
+                status::WRONG_PHASE,
+                format!(
+                    "script module `{}` is in a call already; a call back into it from that \
+                     call is refused",
+                    self.name
+                ),
+            ));
+        }
+        let r = self.js.ctx.with(|ctx| {
+            *self.running.lock().unwrap() = Some(me);
+            let call = || {
                 let raw = self.js.kept.lock().unwrap().raw.clone();
                 let r = raw
                     .restore(&ctx)
@@ -340,12 +364,15 @@ impl Host {
                     )),
                     Err(e) => Err(caught(&ctx, e)),
                 }
-            })
-        };
-        let r = match scope {
-            Some(scope) => self.shared.enter(scope, call),
-            None => call(),
-        };
+            };
+            // The scope is set under the runtime's lock: calls from other threads wait.
+            let r = match scope {
+                Some(scope) => self.shared.enter(scope, call),
+                None => call(),
+            };
+            *self.running.lock().unwrap() = None;
+            r
+        });
         r.map_err(|(code, why)| self.limit(code, self.program.remap(why)))
     }
 
@@ -477,11 +504,17 @@ impl Host {
         self.refuel();
         let boundary = self.boundary.get().expect("capabilities run after load");
         let mut cmds = app.world.commands();
+        let app: *mut App = app;
         let mut scope = Scope::Invoke {
-            world: &mut app.world,
+            // SAFETY: `app` is the handler's exclusive App; the scope's pointers are its only
+            // users until the call returns.
+            world: unsafe { &mut (*app).world },
+            app,
             boundary,
             cmds: &mut cmds,
         };
+        // SAFETY: as above; the scope is done with the App once the call returned.
+        let app = unsafe { &mut *app };
         let args = args.to_string();
         let r = self.enter(
             Some(&mut scope),
@@ -506,6 +539,66 @@ impl Host {
                 self.fault((code, why.clone()));
                 Err(CapError::from_status(code, why))
             }
+        }
+    }
+
+    /// Serves a call of an entry of the table the module provided as the runtime's table
+    /// `index`. A `chunk` call reads the shared World, only components the module created; an
+    /// exclusive call's commands apply when the entry returns. A thrown `luna.Status` is the
+    /// call's status; any other exception faults the module, and its entries then return
+    /// `FAILED` until the App unloads it.
+    pub(crate) fn serve(&self, index: u32, call: &mut ApiCall) -> i32 {
+        let Some(boundary) = self.boundary.get().filter(|_| !self.faulted()) else {
+            return status::FAILED;
+        };
+        let exclusive = matches!(call.world, ApiWorld::Exclusive(_));
+        let mut cmds = call.world.read().commands();
+        let mut scope = match &mut call.world {
+            ApiWorld::Chunk(w) => Scope::Read {
+                world: *w,
+                owned: boundary.owned(),
+            },
+            ApiWorld::Exclusive(w) => Scope::Invoke {
+                world: &mut **w,
+                app: std::ptr::null_mut(),
+                boundary,
+                cmds: &mut cmds,
+            },
+        };
+        let (entry, input, output) = (call.entry, call.input, &mut *call.output);
+        let r = self.enter(
+            Some(&mut scope),
+            |ctx, raw| {
+                // SAFETY: the call's buffers outlive it, and are detached before it returns.
+                let i = unsafe { external(ctx, input.as_ptr(), input.len(), true)? };
+                let o = unsafe { external(ctx, output.as_mut_ptr(), output.len(), false)? };
+                let serve = raw.get::<_, Function>("serve")?;
+                let r = serve.call::<_, Value>((index, entry, i.clone(), o.clone(), exclusive));
+                // A promise settles after this returns; it writes the output then.
+                let r = r.and_then(|v| match v.as_promise() {
+                    Some(p) => p.finish::<Value>(),
+                    None => Ok(v),
+                });
+                for mut b in [i, o] {
+                    b.detach();
+                }
+                r
+            },
+            |_, _| (),
+        );
+        drop(scope);
+        match r {
+            Ok(()) => {
+                if let ApiWorld::Exclusive(w) = &mut call.world {
+                    cmds.apply(w);
+                }
+                status::OK
+            }
+            Err((code, why)) if code == status::PANIC || code == status::LIMIT => {
+                self.fault((code, why));
+                code
+            }
+            Err((code, _)) => code,
         }
     }
 }

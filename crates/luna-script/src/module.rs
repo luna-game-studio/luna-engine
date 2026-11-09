@@ -59,18 +59,25 @@ impl ScriptModule {
         });
         let program = Arc::new(program.map_err(failed)?);
         let text = program.code(&self.entry).unwrap_or_default().to_string();
-        let host = Host::new(name, program, self.sandboxed, &self.manifest.limits);
+        let invoke = self.manifest.grants.invoke.clone();
+        let host = Host::new(name, program, self.sandboxed, &self.manifest.limits, invoke);
         let host = Arc::new(host.map_err(failed)?);
         let mut scope = Scope::Load {
             ctx,
             owned: &mut self.owned,
             host: host.clone(),
+            source: &self.source,
+            apis: Vec::new(),
         };
         let r = host.load(&mut scope, &self.entry, text);
-        let Scope::Load { ctx, owned, .. } = scope else {
+        let Scope::Load {
+            ctx, owned, apis, ..
+        } = scope
+        else {
             unreachable!()
         };
         r.map_err(|(_, why)| failed(why))?;
+        host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
         self.host = Some(host);
         Ok(())
