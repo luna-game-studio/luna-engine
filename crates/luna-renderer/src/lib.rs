@@ -24,6 +24,7 @@ mod gpu;
 mod import;
 mod instances;
 mod lod;
+mod procedural;
 mod shaders;
 mod slots;
 mod strands;
@@ -53,6 +54,9 @@ pub use import::{
     MESH_IMPORTER_VERSION, RENDER_IMPORT, RenderImportModule,
 };
 pub use lod::{LodProjection, camera_ray};
+pub use procedural::{
+    CheckerTexture, MadeMesh, MadeTexture, PROCEDURAL, SphereMesh, procedural_api,
+};
 pub use slots::{
     BINDINGS_BLOB, Binding, DATA_BLOB, ERROR_BLOB, FRAME_TARGET, FrameTarget, GpuBuffer,
     GpuReadback, GpuTexture, READBACK_BLOB, RenderPass, Slot, WGSL_BLOB, set_pass_bindings,
@@ -750,6 +754,7 @@ impl Module for RendererModule {
             ])
             .contract_blobs(&BLOBS)
             .contract_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
+            .provides_api(PROCEDURAL, 0)
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
@@ -798,6 +803,10 @@ impl Module for RendererModule {
         ctx.add_system(Stage::Render, "luna.renderer.render", move |world| {
             handle.with(|r| r.frame(world));
         });
+        ctx.provide_api(
+            include_str!("../api/luna.renderer.procedural.v1.json"),
+            procedural::serve,
+        )?;
         caps::register(ctx, &self.handle)
     }
 

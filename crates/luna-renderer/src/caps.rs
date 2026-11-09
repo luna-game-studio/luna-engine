@@ -5,10 +5,8 @@ use serde_json::{Value, json};
 
 use luna_ecs::Entity;
 
-use crate::{
-    DebugView, Material, RENDERER, RenderSettings, Renderer, RendererHandle, Texture, spawn_mesh,
-    spawn_texture,
-};
+use crate::procedural::{GREYS, make_checker, make_sphere};
+use crate::{DebugView, Material, RENDERER, RenderSettings, Renderer, RendererHandle, Texture};
 
 fn renderer<R>(handle: &RendererHandle, f: impl FnOnce(&mut Renderer) -> R) -> Result<R, CapError> {
     handle
@@ -108,29 +106,13 @@ fn add_mesh_sphere(app: &mut App, args: Value) -> Result<Value, CapError> {
             .ok_or_else(|| CapError::InvalidArgs("`subdivisions` must be 1..=128".into()))?
             as u32,
     };
-    let mesh = sphere(n)?;
-    let (clusters, levels) = (mesh.clusters.len(), mesh.level_count);
-    let triangles = 2 * 6 * n * n;
-    let e = spawn_mesh(&mut app.world, &mesh);
+    let m = make_sphere(&mut app.world, n).map_err(CapError::Failed)?;
+    let mesh = m.mesh.map(Entity::to_bits);
     Ok(
-        json!({ "mesh": e.to_bits(), "triangles": triangles, "clusters": clusters, "levels": levels }),
+        json!({ "mesh": mesh, "triangles": m.triangles, "clusters": m.clusters, "levels": m.levels }),
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn sphere(n: u32) -> Result<luna_vgeo::VgMesh, CapError> {
-    use luna_vgeo::builder;
-    Ok(builder::build(&builder::cube_sphere(n)))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn sphere(_: u32) -> Result<luna_vgeo::VgMesh, CapError> {
-    Err(CapError::Failed(
-        "building meshes needs the native mesh builder".into(),
-    ))
-}
-
-/// `args[key]` as `N` numbers in 0..=1 (`N - 1` allowed when `alpha` fills the last), if present.
 fn color<const N: usize>(
     args: &Value,
     key: &str,
@@ -169,7 +151,7 @@ fn add_checker_texture(app: &mut App, args: Value) -> Result<Value, CapError> {
     let size = int("size", 256, 4096)? as u32;
     let cells = int("cells", 8, size as u64)? as u32;
     let colors = match args.get("colors") {
-        None => [[0.9, 0.9, 0.9, 1.0], [0.2, 0.2, 0.2, 1.0]],
+        None => GREYS,
         Some(Value::Array(c)) if c.len() == 2 => {
             let two = json!({ "a": c[0], "b": c[1] });
             [
@@ -183,13 +165,11 @@ fn add_checker_texture(app: &mut App, args: Value) -> Result<Value, CapError> {
             ));
         }
     };
-    let to_u8 = |c: [f32; 4]| c.map(|x| (x * 255.0).round() as u8);
-    let rgba = crate::checker(size, cells, colors.map(to_u8));
-    let texture = spawn_texture(&mut app.world, size, size, rgba);
+    let texture =
+        make_checker(&mut app.world, size, cells, colors).map_err(CapError::InvalidArgs)?;
     Ok(json!({ "texture": texture.to_bits(), "size": size, "cells": cells }))
 }
 
-/// `args[key]` as a live entity, if present.
 fn entity(app: &App, args: &Value, key: &str) -> Result<Option<Entity>, CapError> {
     let Some(v) = args.get(key).filter(|v| !v.is_null()) else {
         return Ok(None);
@@ -305,7 +285,8 @@ pub(crate) fn register(
                 "`lod` colors pixels by the DAG depth of their cluster; together with \
                  `render.lod_threshold.set` it shows the cut changing.",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.set(luna.world.singleton(\"luna.renderer\"), RenderSettings, { debug_view: 3 })"),
         set_debug_view,
     )?;
     ctx.capability(
@@ -324,7 +305,8 @@ pub(crate) fn register(
                 "Sets the screen-space error, in pixels, below which a coarser cluster is drawn.",
                 "Default 1. Larger values draw fewer triangles; watch `render.stats`.",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.set(luna.world.singleton(\"luna.renderer\"), RenderSettings, { lod_threshold_px: 4 })"),
         set_lod_threshold,
     )?;
     ctx.capability(
@@ -353,7 +335,8 @@ pub(crate) fn register(
                 "Occlusion culling never changes the image, only how many clusters are drawn; \
                  compare `visible_clusters` and `occluded_clusters` in `render.stats`.",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.set(luna.world.singleton(\"luna.renderer\"), RenderSettings, { occlusion: false })"),
         set_occlusion,
     )?;
     ctx.capability(
@@ -377,7 +360,8 @@ pub(crate) fn register(
                  back-facing triangles are not rasterized. Closed meshes look the same either \
                  way; compare `visible_clusters` and `backfacing_clusters` in `render.stats`.",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.set(luna.world.singleton(\"luna.renderer\"), RenderSettings, { backface_culling: false })"),
         set_backface_culling,
     )?;
     ctx.capability(
@@ -433,7 +417,8 @@ pub(crate) fn register(
                  with `ecs.spawn`; despawning it frees the mesh. Native only (needs the mesh \
                  builder).",
             )
-        },
+        }
+        .replaced_by_eval("luna.api(procedural).sphere({ subdivisions: 8 })"),
         add_mesh_sphere,
     )?;
     let color = |n: usize| json!({ "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": n, "maxItems": 4 });
@@ -461,7 +446,8 @@ pub(crate) fn register(
                  Textures are mipmapped on upload. On a mesh from `render.mesh_sphere.create` each \
                  cube face spans the texture once.",
             )
-        },
+        }
+        .replaced_by_eval("luna.api(procedural).checker({ size: 256, cells: 8, color_a: [0.9, 0.1, 0.1, 1], color_b: [1, 1, 1, 1] })"),
         add_checker_texture,
     )?;
     ctx.capability(
@@ -494,7 +480,8 @@ pub(crate) fn register(
                  normal map. Use the entity as `MeshInstance.material`; it is the component \
                  `luna-renderer::Material`, which `ecs.set` edits too.",
             )
-        },
+        }
+        .replaced_by_eval("luna.world.spawn([[Material, { base_color: [0.9, 0.9, 0.9, 1], roughness: 0.4 }]])"),
         set_material,
     )
 }

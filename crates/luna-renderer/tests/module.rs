@@ -915,3 +915,58 @@ fn shadow_casting_debug_triangles_without_a_directional_light_add_no_shadow_pass
 fn the_renderer_module_documents_everything_it_registers() {
     luna_app::testing::check_docs(scene, RENDERER).unwrap();
 }
+
+#[test]
+fn the_procedural_table_makes_a_sphere_mesh_and_a_checker_texture() {
+    let mut app = scene();
+    let api = app.api(PROCEDURAL).unwrap();
+    let made = procedural_api::sphere(&api, &mut app.world, &SphereMesh { subdivisions: 2 });
+    let made = made.unwrap();
+    assert_eq!((made.triangles, made.levels > 0), (48, true));
+    assert!(app.world.get::<Mesh>(made.mesh.unwrap()).is_some());
+    let too_fine = SphereMesh { subdivisions: 129 };
+    let refused = procedural_api::sphere(&api, &mut app.world, &too_fine);
+    assert_eq!(refused.unwrap_err(), luna_abi::status::INVALID);
+
+    let red = [1.0, 0.0, 0.0, 1.0];
+    let input = CheckerTexture {
+        size: 4,
+        cells: 2,
+        color_a: red,
+        color_b: [1.0; 4],
+    };
+    let t = procedural_api::checker(&api, &mut app.world, &input).unwrap();
+    let t = t.texture.unwrap();
+    assert_eq!(
+        app.world.get::<Texture>(t),
+        Some(&Texture {
+            width: 4,
+            height: 4
+        })
+    );
+    let pixels = app.world.blob_id(PIXELS_BLOB).unwrap();
+    assert_eq!(&app.world.blob(t, pixels).unwrap()[..4], [255, 0, 0, 255]);
+    let grey = procedural_api::checker(&api, &mut app.world, &CheckerTexture::default());
+    let grey = grey.unwrap().texture.unwrap();
+    assert_eq!(app.world.get::<Texture>(grey).unwrap().width, 256);
+}
+
+#[test]
+fn the_procedural_table_describes_the_entries_rust_calls() {
+    use luna_app::reflect::describe;
+    use luna_ecs::Component;
+    fn layout<T: Component>() -> serde_json::Value {
+        let mut v = describe(&T::descriptor());
+        let o = v.as_object_mut().unwrap();
+        o.remove("default");
+        o.remove("flags");
+        v
+    }
+    let text = include_str!("../api/luna.renderer.procedural.v1.json");
+    let table: serde_json::Value = serde_json::from_str(text).unwrap();
+    let f = &table["functions"];
+    assert_eq!(f[0]["input"], layout::<SphereMesh>());
+    assert_eq!(f[0]["output"], layout::<MadeMesh>());
+    assert_eq!(f[1]["input"], layout::<CheckerTexture>());
+    assert_eq!(f[1]["output"], layout::<MadeTexture>());
+}

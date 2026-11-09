@@ -47,10 +47,31 @@ id = "render.checker_texture.create"
 kind = "capability"
 summary = "Spawns a texture entity holding a procedural checkerboard; returns the entity."
 
+[[entry.examples]]
+title = "A red and white checkerboard on a new material"
+lang = "eval"
+code = '''
+import { procedural, Material } from "luna.renderer";
+const made = luna.api(procedural).checker({ size: 256, cells: 8, color_a: [0.9, 0.1, 0.1, 1], color_b: [0.95, 0.95, 0.95, 1] });
+const material = luna.world.spawn([[Material, { base_color: [1, 1, 1, 1], base_color_tex: made.texture }]]);
+return { texture: made.texture, material };
+'''
+
 [[entry]]
 id = "render.mesh_sphere.create"
 kind = "capability"
 summary = "Spawns a mesh entity holding a unit sphere with cluster LODs; returns the entity."
+
+[[entry.examples]]
+title = "Build a 768-triangle sphere and draw it with a mesh instance"
+lang = "eval"
+code = '''
+import { procedural, MeshInstance } from "luna.renderer";
+import { Transform } from "luna.scene";
+const made = luna.api(procedural).sphere({ subdivisions: 8 });
+const ball = luna.world.spawn([[Transform, { translation: [0, 3, 0] }], [MeshInstance, { mesh: made.mesh }]]);
+return { ball, mesh: made.mesh, triangles: made.triangles };
+'''
 
 [[entry]]
 id = "render.frame.describe"
@@ -67,25 +88,75 @@ id = "render.backface_culling.set"
 kind = "capability"
 summary = "Turns culling of back-facing clusters and triangles on or off (default on)."
 
+[[entry.examples]]
+title = "Draw back faces too"
+lang = "eval"
+code = '''
+import { RenderSettings } from "luna.renderer";
+const renderer = luna.world.singleton("luna.renderer");
+luna.world.set(renderer, RenderSettings, { backface_culling: false });
+return luna.world.get(renderer, RenderSettings).backface_culling;
+'''
+
 [[entry]]
 id = "render.debug_view.set"
 kind = "capability"
 summary = "Shows the lit image, albedo, normals, cluster ids or LOD level."
+
+[[entry.examples]]
+title = "Color pixels by cluster (0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod)"
+lang = "eval"
+code = '''
+import { RenderSettings } from "luna.renderer";
+const renderer = luna.world.singleton("luna.renderer");
+luna.world.set(renderer, RenderSettings, { debug_view: 3 });
+return luna.world.get(renderer, RenderSettings);
+'''
 
 [[entry]]
 id = "render.lod_threshold.set"
 kind = "capability"
 summary = "Sets the screen-space error, in pixels, below which a coarser cluster is drawn."
 
+[[entry.examples]]
+title = "Draw coarser LODs: a larger screen-space error in pixels"
+lang = "eval"
+code = '''
+import { RenderSettings } from "luna.renderer";
+const renderer = luna.world.singleton("luna.renderer");
+luna.world.set(renderer, RenderSettings, { lod_threshold_px: 4 });
+return luna.world.get(renderer, RenderSettings).lod_threshold_px;
+'''
+
 [[entry]]
 id = "render.material.set"
 kind = "capability"
 summary = "Changes fields of a material entity, or spawns one; returns the entity."
 
+[[entry.examples]]
+title = "Spawn a light grey material, then make it shinier"
+lang = "eval"
+code = '''
+import { Material } from "luna.renderer";
+const m = luna.world.spawn([[Material, { base_color: [0.9, 0.9, 0.9, 1], roughness: 0.4 }]]);
+luna.world.set(m, Material, { metallic: 1, roughness: 0.1 });
+return { material: m, fields: luna.world.get(m, Material) };
+'''
+
 [[entry]]
 id = "render.occlusion.set"
 kind = "capability"
 summary = "Turns two-pass HZB occlusion culling on or off (default on)."
+
+[[entry.examples]]
+title = "Turn occlusion culling off"
+lang = "eval"
+code = '''
+import { RenderSettings } from "luna.renderer";
+const renderer = luna.world.singleton("luna.renderer");
+luna.world.set(renderer, RenderSettings, { occlusion: false });
+return luna.world.get(renderer, RenderSettings).occlusion;
+'''
 
 [[entry]]
 id = "render.stats"
@@ -297,3 +368,28 @@ details = "On a `UiDrawTexture` entity: its texels are those of `GpuTexture` ent
 fields = [
   { name = "texture", type = "entity" },
 ]
+
+[[entry]]
+id = "luna.renderer.procedural.v1.sphere"
+kind = "api"
+summary = "Spawns a mesh entity holding a unit sphere with cluster LODs; returns the entity and its triangle, cluster and level counts."
+details = "`subdivisions` grid cells per cube face edge, 1..=128 (0 for 16): 12 * n^2 triangles. Draw it with a `luna-renderer::MeshInstance` whose `mesh` is the entity; despawning the entity frees the mesh. `INVALID` for more than 128 subdivisions, `FAILED` in the web build, which has no mesh builder."
+params = [
+  { name = "subdivisions", type = "u32" },
+]
+returns = "luna-renderer::MadeMesh"
+see_also = ["luna-renderer::MeshInstance"]
+
+[[entry]]
+id = "luna.renderer.procedural.v1.checker"
+kind = "api"
+summary = "Spawns a texture entity holding a procedural checkerboard in two colors; returns the entity."
+details = "`size` texels per edge (0 for 256, at most 4096), `cells` squares per edge (0 for 8, at most `size`), sRGB colors `color_a` (top-left) and `color_b` as RGBA in 0..=1 (both all zero: light and dark grey). Put the entity in a `luna-renderer::Material`'s `base_color_tex`; textures are mipmapped on upload. `INVALID` for sizes or colors out of range."
+params = [
+  { name = "size", type = "u32", unit = "px" },
+  { name = "cells", type = "u32" },
+  { name = "color_a", type = "f32[4]" },
+  { name = "color_b", type = "f32[4]" },
+]
+returns = "luna-renderer::MadeTexture"
+see_also = ["luna-renderer::Material"]

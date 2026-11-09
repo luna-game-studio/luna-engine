@@ -1,0 +1,60 @@
+{
+  "api": {
+    "name": "luna.renderer.procedural.v1",
+    "minor": 0
+  },
+  "functions": [
+    {
+      "name": "sphere",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-renderer::SphereMesh",
+        "size": 4,
+        "align": 4,
+        "fields": [
+          { "name": "subdivisions", "offset": 0, "kind": "u32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-renderer::MadeMesh",
+        "size": 24,
+        "align": 8,
+        "fields": [
+          { "name": "mesh", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "triangles", "offset": 8, "kind": "u32", "count": 1 },
+          { "name": "clusters", "offset": 12, "kind": "u32", "count": 1 },
+          { "name": "levels", "offset": 16, "kind": "u32", "count": 1 }
+        ]
+      },
+      "status": ["OK", "INVALID", "FAILED"],
+      "doc": "Spawns a mesh entity holding a unit sphere with cluster LODs, `subdivisions` grid cells per cube face edge (1..=128, 0 for 16; 12 * n^2 triangles). `FAILED` in the web build, which has no mesh builder."
+    },
+    {
+      "name": "checker",
+      "since": 0,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-renderer::CheckerTexture",
+        "size": 40,
+        "align": 4,
+        "fields": [
+          { "name": "size", "offset": 0, "kind": "u32", "count": 1 },
+          { "name": "cells", "offset": 4, "kind": "u32", "count": 1 },
+          { "name": "color_a", "offset": 8, "kind": "f32", "count": 4 },
+          { "name": "color_b", "offset": 24, "kind": "f32", "count": 4 }
+        ]
+      },
+      "output": {
+        "name": "luna-renderer::MadeTexture",
+        "size": 8,
+        "align": 8,
+        "fields": [
+          { "name": "texture", "offset": 0, "kind": "entity", "count": 1 }
+        ]
+      },
+      "status": ["OK", "INVALID"],
+      "doc": "Spawns a texture entity holding a `size` x `size` checkerboard (0 for 256, at most 4096) of `cells` squares per edge (0 for 8, at most `size`) in the sRGB colors `color_a` (top-left) and `color_b`, each RGBA in 0..=1; both all zero give light and dark grey."
+    }
+  ]
+}
