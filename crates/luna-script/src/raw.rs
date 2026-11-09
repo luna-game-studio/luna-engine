@@ -739,7 +739,7 @@ pub(crate) fn install<'js>(
             })
         }
     });
-    raw_fn!("invoke", |s: Arc<Shared>| {
+    raw_fn!("invoke_capability", |s: Arc<Shared>| {
         move |ctx: Ctx<'js>, id: String, args: String| {
             let r = s.call(|sc| sc.invoke(&s.invoke, &id, &args));
             value_or_status(ctx, r.map(|t| move |c: &Ctx<'js>| text(c, &t)))

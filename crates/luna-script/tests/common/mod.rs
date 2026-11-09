@@ -26,6 +26,55 @@ pub fn script(app: &mut App, name: &str, extra: &str, js: &str) -> Result<String
     luna_script::load_files(app, &manifest, "main.js", [("main.js", js)])
 }
 
+/// Adds script module `name` with `main.js` as its entry, `extra` appended to its manifest, and
+/// the other files `files` by path.
+pub fn script_with(
+    app: &mut App,
+    name: &str,
+    extra: &str,
+    js: &str,
+    files: &[(&str, &str)],
+) -> Result<String, ModuleError> {
+    let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n{extra}");
+    let all = files.iter().copied().chain([("main.js", js)]);
+    luna_script::load_files(app, &manifest, "main.js", all)
+}
+
+/// Builds the hot counter example as a shared library and copies it with its manifest and
+/// docs to `target/hot-modules/tests/<test>/`; returns the library's path there.
+pub fn counter_library(test: &str) -> std::path::PathBuf {
+    use std::path::Path;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = root.join("target/hot-modules/default");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = std::process::Command::new(cargo)
+        .current_dir(&root)
+        .args([
+            "build",
+            "-q",
+            "-p",
+            "luna-example-hot-counter",
+            "--target-dir",
+        ])
+        .arg(&target)
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "building the counter module failed");
+    let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+    let built = target.join(format!("debug/{prefix}luna_example_hot_counter{suffix}"));
+    let dir = root.join("target/hot-modules/tests").join(test);
+    let crate_dir = root.join("crates/luna-example-hot-counter");
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
+    std::fs::copy(built, &lib).unwrap();
+    std::fs::copy(crate_dir.join("counter.toml"), dir.join("counter.toml")).unwrap();
+    for f in std::fs::read_dir(crate_dir.join("docs")).unwrap() {
+        let f = f.unwrap().path();
+        std::fs::copy(&f, dir.join("docs").join(f.file_name().unwrap())).unwrap();
+    }
+    lib
+}
+
 /// Adds script module `name` with the TypeScript `main.ts` as its entry.
 pub fn ts(app: &mut App, name: &str, extra: &str, code: &str) -> Result<String, ModuleError> {
     let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n{extra}");

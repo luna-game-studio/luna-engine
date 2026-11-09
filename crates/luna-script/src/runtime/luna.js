@@ -373,7 +373,7 @@ function usedTable(table) {
 }
 
 function invoke(id, args) {
-  return JSON.parse(check(raw.invoke(id, JSON.stringify(args ?? {}))));
+  return JSON.parse(check(raw.invoke_capability(id, JSON.stringify(args ?? {}))));
 }
 
 // ---- chunks, commands and calls ----
