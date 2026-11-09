@@ -192,7 +192,16 @@ impl Default for UiMenuItem {
     }
 }
 
+component! {
+    /// What a menu item's row shows, written by `luna.ui` so the row repaints when it changes:
+    /// whether it is lit and its menu's gutters (widest icon, check box width, whether any item
+    /// has a check box, compact).
+    #[derive(Default)]
+    pub struct UiMenuRow { pub gutters: [f32; 4], pub lit: bool }
+}
+
 pub(crate) fn register(world: &mut World) {
+    world.register::<UiMenuRow>();
     world.register::<UiMenu>();
     world.register::<UiMenuState>();
     world.register::<UiMenuItem>();
@@ -718,7 +727,20 @@ impl Menu {
             accel = accel.max(accel_width(world, i, &g));
             height += item_height(world, m, i) + g.v_sep as f32;
         }
-        let width = g.start + body + accel + g.end + g.width();
+        // Godot reserves the check gutter's width in compact mode even without check items.
+        let check = tex_size(world, icon(world, m, "checked"))[0]
+            .max(tex_size(world, icon(world, m, "radio_checked"))[0]);
+        let gutter = if g.compact {
+            g.icon_max.max(check) + g.h_sep
+        } else {
+            let icon = if g.icon_max > 0.0 {
+                g.icon_max + g.h_sep
+            } else {
+                0.0
+            };
+            icon + if g.has_check { check + g.h_sep } else { 0.0 }
+        };
+        let width = g.start + body + accel + g.end + gutter;
         let min = [
             panel[0] + panel[2] + width,
             (panel[1] + panel[3] + height).ceil(),
@@ -891,6 +913,18 @@ fn sync_item(world: &mut World, m: Entity, i: Entity, x: usize, g: &Gutters, s: 
         }
     }
     let lit = highlighted(s, x);
+    let row = UiMenuRow {
+        gutters: [
+            g.icon_max,
+            g.check_w,
+            g.has_check as u8 as f32,
+            g.compact as u8 as f32,
+        ],
+        lit,
+    };
+    if world.get::<UiMenuRow>(i) != Some(&row) {
+        world.insert(i, (row,));
+    }
     let own = |dt, name| style::resolve(world, i, dt, name, "");
     let (font, size, outline, outline_color) = if it.separator {
         (

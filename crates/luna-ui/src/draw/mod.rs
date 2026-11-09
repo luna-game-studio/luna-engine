@@ -351,7 +351,7 @@ impl Draw {
                 changed::<widgets::button::UiTextureButton>(world),
                 changed::<widgets::foldable::UiFoldable>(world),
                 changed::<widgets::menu::UiMenuItem>(world),
-                changed::<widgets::menu::UiMenuState>(world),
+                changed::<widgets::menu::UiMenuRow>(world),
                 changed::<widgets::menu_button::UiOptionButton>(world),
                 changed::<UiState>(world),
             ],
