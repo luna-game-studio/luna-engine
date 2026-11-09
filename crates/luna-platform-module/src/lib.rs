@@ -523,6 +523,7 @@ impl Module for PlatformModule {
                 ActionSet::NAME,
                 Action::NAME,
                 StepInput::NAME,
+                ActionHold::NAME,
             ])
             .contract_channels(&[InputEvent::NAME])
             .contract_blobs(&[BINDINGS])
