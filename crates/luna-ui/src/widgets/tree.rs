@@ -466,7 +466,7 @@ pub(crate) fn read_records<T: Record>(bytes: &[u8]) -> Vec<T> {
 pub(crate) fn write_records<T: Record>(records: &[T]) -> Vec<u8> {
     let n = size_of::<T>();
     let d = T::desc();
-    let mut out = vec![0u8; n * records.len()];
+    let mut out = vec![0u8; size_of_val(records)];
     for (r, chunk) in records.iter().zip(out.chunks_exact_mut(n)) {
         for f in &d.fields {
             let (at, len) = (f.offset as usize, (f.kind.size() * f.count) as usize);
@@ -1172,7 +1172,7 @@ pub(crate) fn options(text: &str) -> Vec<(String, i32)> {
             let id = parts
                 .next()
                 .filter(|s| !s.is_empty())
-                .map_or(i as i32, |s| int_prefix(s));
+                .map_or(i as i32, int_prefix);
             (label, id)
         })
         .collect()

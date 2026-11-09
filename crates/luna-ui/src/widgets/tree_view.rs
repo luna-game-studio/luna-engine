@@ -2085,7 +2085,7 @@ pub(crate) fn key(
     let cursor = tree_cursor(world, e);
     let accepted = if matches(world, right) {
         match cursor {
-            Some((it, col)) if col <= n - 1 => {
+            Some((it, col)) if col < n => {
                 let kids = !item_children(world, it).is_empty();
                 if shift {
                     let _ = collapse_recursive(world, it, false, cause);
