@@ -12,6 +12,12 @@ pub const FOCUS_CLICK: u8 = 1;
 pub const FOCUS_ALL: u8 = 2;
 pub const FOCUS_ACCESSIBILITY: u8 = 3;
 
+/// `UiFocus::behavior_recursive` values: the parent's (a root's children: enabled), focus off
+/// for the subtree (its nodes act as focus mode none), on for the subtree.
+pub const FOCUS_BEHAVIOR_INHERITED: u8 = 0;
+pub const FOCUS_BEHAVIOR_DISABLED: u8 = 1;
+pub const FOCUS_BEHAVIOR_ENABLED: u8 = 2;
+
 component! {
     /// On a root: the node holding its keyboard focus, and whether its focus style is hidden
     /// (focus taken by a click hides it unless `UiSettings::show_focus_on_pointer` is always).
@@ -28,6 +34,18 @@ pub(crate) fn root_of(world: &World, e: Entity) -> Option<Entity> {
     world.get::<UiRoot>(x).is_some().then_some(x)
 }
 
+/// Whether `a` is a UI ancestor of `b`.
+pub(crate) fn is_ancestor(world: &World, a: Entity, b: Entity) -> bool {
+    let mut x = b;
+    while let Some(p) = tree::parent(world, x) {
+        if p == a {
+            return true;
+        }
+        x = p;
+    }
+    false
+}
+
 /// The node holding the focus of `root`.
 pub fn focus_owner(world: &World, root: Entity) -> Option<Entity> {
     world.get::<UiWindowFocus>(root).and_then(|f| f.owner)
@@ -42,15 +60,42 @@ pub(crate) fn set_state(world: &mut World, e: Entity, bits: u32, on: bool) {
     }
 }
 
+/// The focus mode of `e` with `behavior_recursive` applied: none where the behavior is
+/// disabled for its subtree (Godot: `get_focus_mode_with_override`).
+pub(crate) fn mode(world: &World, e: Entity) -> u8 {
+    let mut x = e;
+    loop {
+        match world.get::<UiFocus>(x).map_or(0, |f| f.behavior_recursive) {
+            FOCUS_BEHAVIOR_DISABLED => return FOCUS_NONE,
+            FOCUS_BEHAVIOR_ENABLED => break,
+            _ => match tree::parent(world, x) {
+                Some(p) if !hit::is_root(world, p) => x = p,
+                _ => break,
+            },
+        }
+    }
+    world.get::<UiFocus>(e).map_or(FOCUS_NONE, |f| f.mode)
+}
+
 /// Gives `e` the focus of its root (Godot: `Control::grab_focus`): the previous owner gets
 /// `focus_exited`, the root `focus_changed` (`item` the new owner), then `e` gets
-/// `focus_entered`. Fails when `e` is not in a root's tree or its focus mode is none.
+/// `focus_entered`. Fails when `e` is not in a root's tree or its focus mode (with
+/// `behavior_recursive` applied) is none, or accessibility (no screen reader runs).
 pub fn grab_focus(world: &mut World, e: Entity) -> Result<(), String> {
-    let mode = world.get::<UiFocus>(e).map_or(FOCUS_NONE, |f| f.mode);
-    if mode == FOCUS_NONE {
+    if !matches!(mode(world, e), FOCUS_CLICK | FOCUS_ALL) {
         return Err(format!("entity {} cannot take focus", e.to_bits()));
     }
     grab(world, e, false, CAUSE_API)
+}
+
+/// Takes the focus from `e` if it holds it; `e` gets `focus_exited` (Godot:
+/// `Control::release_focus`).
+pub fn release_focus(world: &mut World, e: Entity) {
+    if let Some(root) = root_of(world, e)
+        && focus_owner(world, root) == Some(e)
+    {
+        release(world, root, e, CAUSE_API);
+    }
 }
 
 /// Takes the focus of `e`'s root for `e`; `hide` asks for a hidden focus style (a click).
@@ -68,6 +113,17 @@ pub(crate) fn grab(world: &mut World, e: Entity, hide: bool, cause: u32) -> Resu
     }
     if let Some(prev) = old.owner {
         release(world, root, prev, cause);
+    }
+    // Screen roots share the window's one focus owner.
+    if world
+        .get::<UiRoot>(root)
+        .is_some_and(|r| r.kind == ROOT_SCREEN)
+    {
+        for other in hit::screens(world) {
+            if let Some(o) = focus_owner(world, other).filter(|_| other != root) {
+                release(world, other, o, cause);
+            }
+        }
     }
     world.insert(
         root,
@@ -94,7 +150,7 @@ fn can_hide(world: &mut World) -> bool {
     s.unwrap_or(1) < 2
 }
 
-fn set_hidden(world: &mut World, root: Entity, owner: Entity, hidden: bool) {
+pub(crate) fn set_hidden(world: &mut World, root: Entity, owner: Entity, hidden: bool) {
     if let Some(f) = world.get_mut::<UiWindowFocus>(root)
         && f.hidden != hidden
     {
@@ -118,8 +174,7 @@ fn release(world: &mut World, root: Entity, owner: Entity, cause: u32) {
 pub(crate) fn click(world: &mut World, pressed: Entity, hovered: &[Entity], cause: u32) {
     let mut x = pressed;
     loop {
-        let mode = world.get::<UiFocus>(x).map_or(FOCUS_NONE, |f| f.mode);
-        if matches!(mode, FOCUS_CLICK | FOCUS_ALL) && hit::visible_in_tree(world, x) {
+        if matches!(mode(world, x), FOCUS_CLICK | FOCUS_ALL) && hit::visible_in_tree(world, x) {
             if hovered.contains(&x) {
                 let _ = grab(world, x, true, cause);
             }
@@ -144,11 +199,61 @@ pub(crate) fn click_away(world: &mut World, root: Entity) {
     }
 }
 
-/// Releases the focus of each root whose owner left its tree or is hidden.
+/// Releases the focus of `root` when its owner left its tree, is hidden or can no longer take
+/// focus.
 pub(crate) fn validate(world: &mut World, root: Entity, cause: u32) {
     if let Some(owner) = focus_owner(world, root)
-        && hit::shown_in(world, owner) != Some(root)
+        && (hit::shown_in(world, owner) != Some(root) || mode(world, owner) == FOCUS_NONE)
     {
         release(world, root, owner, cause);
     }
+}
+
+component! {
+    /// Input of the `luna.ui.focus.v1` entries.
+    #[derive(Default)]
+    pub struct FocusNode { pub node: Option<Entity> }
+}
+
+component! {
+    /// Output of the `luna.ui.focus.v1` entries.
+    #[derive(Default)]
+    pub struct FocusDone {}
+}
+
+luna_app::api_facade! {
+    /// Typed calls into `luna.ui.focus.v1`: grabbing and releasing the keyboard focus from any
+    /// module.
+    pub mod focus_api = "luna.ui.focus.v1" {
+        0 => fn grab(FocusNode) -> FocusDone;
+        1 => fn release(FocusNode) -> FocusDone;
+    }
+}
+
+/// Provides `luna.ui.focus.v1`.
+pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
+    ctx.provide_api(include_str!("../../api/luna.ui.focus.v1.json"), |call| {
+        use luna_abi::status;
+        let (Ok(FocusNode { node }), Some(w)) = (call.input::<FocusNode>(), call.world.write())
+        else {
+            return status::INVALID;
+        };
+        let Some(node) = node.filter(|&n| w.contains(n)) else {
+            return status::NOT_FOUND;
+        };
+        let done = if call.entry == 0 {
+            if root_of(w, node).is_none() {
+                return status::NOT_FOUND;
+            }
+            grab_focus(w, node).is_ok()
+        } else {
+            release_focus(w, node);
+            true
+        };
+        if done {
+            call.output(&FocusDone {})
+        } else {
+            status::FAILED
+        }
+    })
 }

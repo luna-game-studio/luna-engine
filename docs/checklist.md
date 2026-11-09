@@ -169,8 +169,8 @@
 - [x] U3c UI 材质（自定义 WGSL 片段程序） — #81
 - [x] U5 主题级联与默认主题（全部取值、98 个图标、Open Sans） — #74
 - [x] U9 指针路由与悬停（命中测试、捕获、STOP/PASS/IGNORE、光标形状） — #75
-- [ ] U10 焦点、键盘/手柄导航、输入阶段顺序、快捷键 — #76
-- [ ] U11 拖放服务 — #77
+- [x] U10 焦点、键盘/手柄导航、输入阶段顺序、快捷键 — #76
+- [x] U11 拖放服务（阈值状态机、类型化载荷、源与目标组件、预览层、取消、键盘拖放、跨根拖放、`luna.ui.api.v1`） — #77
 - [ ] U3b 离屏 UI：clip_children、渲染目标、世界空间面板、线性 HDR 根 — #80
 - [ ] U40 无障碍基础（原生 AccessKit，网页 aria-live），各控件工单交付各自角色 — #78
 - [ ] U12 叠加层：嵌入式窗口、弹出窗口、模态、内容缩放、工具提示 — #79
@@ -181,7 +181,7 @@
 - [ ] U26 输入解释器（VirtualJoystick、ViewPanner） — #95
 - [ ] U15 按钮（Button、CheckBox、CheckButton、LinkButton、TextureButton、ButtonGroup） — #84
 - [ ] U18 ScrollContainer — #87
-- [ ] U19 SplitContainer — #88
+- [x] U19 SplitContainer — #88
 - [ ] U20 FoldableContainer 与 FoldableGroup — #89
 - [ ] U21 LineEdit 与 SpinBox — #90
 - [ ] U25 ItemList — #94
@@ -243,7 +243,7 @@
 - [x] R11-27 输入与输入动作成为 World 数据 — #148
 - [x] R11-28 渲染槽位与 GPU 数据实体 — #149
 - [x] R11-29 UI 名称、控件种类与设置成为 World 数据 — #150
-- [ ] R11-30 UI 绘制数据经由 World 交给渲染器 — #151
+- [x] R11-30 UI 绘制数据经由 World 交给渲染器 — #151
 - [x] R11-31 物理：形状实体 — #152
 - [x] R11-32 场景与预制体 — #153
 - [ ] R11-33 渲染器按变更提取、RenderGraph 低开销构建 — #154

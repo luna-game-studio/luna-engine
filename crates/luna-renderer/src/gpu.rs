@@ -25,7 +25,7 @@ use crate::shaders::{self, Shader, Variant};
 use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
 use crate::strands::{StrandBuffer, StrandDraw, StrandFrame, StrandGpu, StrandSet};
 use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
-use crate::ui::{RenderUi, UiFrame, UiGpu};
+use crate::ui::{UiFrame, UiGpu, UiUploadStats, draw_lists};
 use crate::{
     Camera, DirectionalLight, MESH_BLOB, Material, Mesh, MeshInstance, PIXELS_BLOB, PointLight,
     RENDERER, RenderSettings, RendererConfig, SLOTS_BLOB, Texture,
@@ -237,6 +237,10 @@ impl GpuBuffer {
 
     pub fn size(&self) -> u64 {
         self.desc.size
+    }
+
+    pub fn destroy(self, device: &mut Device) -> Result<()> {
+        device.destroy(self.handle)
     }
 
     pub fn import(&self, graph: &mut RenderGraph, name: &str) -> BufferId {
@@ -683,6 +687,9 @@ pub(crate) struct FrameStats {
     /// Render-slot passes the frame recorded, and pass shaders it compiled.
     pub slot_passes: u32,
     pub compiled_slot_passes: u32,
+    /// Bytes of UI draw lists and textures uploaded, and the `ui` pass's draws.
+    pub ui_uploaded_bytes: u64,
+    pub ui_draws: u32,
 }
 
 /// The queries `render` reads cameras and lights with, kept from frame to frame.
@@ -784,7 +791,7 @@ pub(crate) struct Gpu {
     last_dynamic: Option<DynamicFrame>,
     /// Buffers code recording on this device shares under an entity, with their size.
     pub shared: HashMap<Entity, (BufferHandle, u64)>,
-    /// The `ui` pass, made on the first frame with a `RenderUi`.
+    /// The `ui` pass, made on the first frame with a `UiDrawList`.
     ui: Option<UiGpu>,
     /// What the last frame's `ui` pass drew; `None` when it drew nothing.
     last_ui: Option<UiFrame>,
@@ -1653,15 +1660,13 @@ impl Gpu {
             true => None,
         };
         let dynamic_counts = dynamic.as_ref().map_or((0, 0), DynamicFrame::counts);
-        let ui = match world.resource_mut::<RenderUi>() {
-            Some(ui) => {
-                if self.ui.is_none() {
-                    self.ui = Some(UiGpu::new(&mut self.device, self.variants)?);
-                }
-                let gpu = self.ui.as_mut().unwrap();
-                gpu.prepare(&mut self.device, ui, (width, height))?
-            }
-            None => None,
+        let lists = draw_lists(world);
+        if self.ui.is_none() && !lists.is_empty() {
+            self.ui = Some(UiGpu::new(&mut self.device, self.variants, world)?);
+        }
+        let (ui, ui_stats) = match &mut self.ui {
+            Some(gpu) => gpu.prepare(&mut self.device, world, &lists, (width, height))?,
+            None => (None, UiUploadStats::default()),
         };
         let target = match &self.surface {
             Some(s) if window.is_some() => {
@@ -1748,6 +1753,8 @@ impl Gpu {
             textures: self.texture_slots.len(),
             slot_passes,
             compiled_slot_passes: self.slots.compiled,
+            ui_uploaded_bytes: ui_stats.uploaded_bytes,
+            ui_draws: ui_stats.draws,
         };
         Ok(())
     }

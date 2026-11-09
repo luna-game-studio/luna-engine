@@ -10,6 +10,9 @@
 //! On devices with binding arrays (`Capabilities::bindless`) every pass reads its resources by
 //! slot from global binding arrays; elsewhere each pass gets its own bind group.
 
+// `render.stats` builds one large `json!` object.
+#![recursion_limit = "256"]
+
 mod assets;
 mod bindless;
 mod caps;
@@ -55,9 +58,10 @@ pub use slots::{
 pub use strands::StrandSet;
 pub use textures::checker;
 pub use ui::{
-    PrimKind, RenderUi, UI_BATCH_TEXTURES, UI_NO_TEXTURE, UiBatch, UiBlend, UiChanges, UiClip,
-    UiImage, UiPrim, UiUploadStats, UiXform, half, pack_color, prim_flags, unhalf, unpack_color,
-    xform_flags,
+    PrimKind, UI_BATCH_TEXTURES, UI_BATCHES_BLOB, UI_CHANGES_BLOB, UI_CLIPS_BLOB, UI_LIST_BLOBS,
+    UI_NO_TEXTURE, UI_ORDER_BLOB, UI_PRIMS_BLOB, UI_WGSL_BLOB, UI_WRITTEN_BLOB, UI_XFORMS_BLOB,
+    UiBatch, UiBlend, UiClip, UiDrawData, UiDrawList, UiDrawTexture, UiPrim, UiRange, UiXform,
+    half, pack_color, prim_flags, ui_buffer, unhalf, unpack_color, xform_flags,
 };
 
 /// Name of the renderer module.
@@ -121,7 +125,7 @@ pub const PIXELS_BLOB: &str = "luna-renderer::pixels";
 pub const SLOTS_BLOB: &str = "luna-renderer::slots";
 
 /// Every blob name the renderer owns.
-const BLOBS: [&str; 16] = [
+const BLOBS: [&str; 23] = [
     LINES_BLOB,
     TRIANGLES_BLOB,
     TEXT_BLOB,
@@ -138,6 +142,13 @@ const BLOBS: [&str; 16] = [
     BINDINGS_BLOB,
     READBACK_BLOB,
     ERROR_BLOB,
+    UI_PRIMS_BLOB,
+    UI_ORDER_BLOB,
+    UI_XFORMS_BLOB,
+    UI_CLIPS_BLOB,
+    UI_BATCHES_BLOB,
+    UI_CHANGES_BLOB,
+    UI_WRITTEN_BLOB,
 ];
 
 component! {
@@ -632,6 +643,8 @@ impl Renderer {
             "textures": s.textures,
             "slot_passes": s.slot_passes,
             "compiled_slot_passes": s.compiled_slot_passes,
+            "ui_uploaded_bytes": s.ui_uploaded_bytes,
+            "ui_draws": s.ui_draws,
             "error": error,
         })
     }
@@ -696,6 +709,8 @@ impl Module for RendererModule {
                 "DebugBatch",
                 "DynamicMesh",
                 "StrandSet",
+                "UiDrawList",
+                "UiDrawTexture",
             ])
             .contract_blobs(&BLOBS)
             .contract_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
@@ -720,6 +735,8 @@ impl Module for RendererModule {
         world.register::<DebugBatch>();
         world.register::<DynamicMesh>();
         world.register::<StrandSet>();
+        world.register::<UiDrawList>();
+        world.register::<UiDrawTexture>();
         for blob in BLOBS {
             world.register_blob(blob);
         }
