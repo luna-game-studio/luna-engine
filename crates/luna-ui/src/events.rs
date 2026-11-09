@@ -118,6 +118,25 @@ pub fn emit(world: &mut World, mut ev: UiEvent, payload: &[u8]) -> u64 {
         .expect("UiEvent records fit their channel")
 }
 
+/// [`emit`] of each of `evs` without payloads, in order.
+pub(crate) fn emit_all(world: &mut World, evs: Vec<UiEvent>) {
+    if evs.is_empty() {
+        return;
+    }
+    let ch = channel(world);
+    let core = world.find_singleton(luna_ecs::CORE);
+    let frame = core
+        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .map_or(0, |t| t.frame);
+    for mut ev in evs {
+        ev.frame = frame;
+        ev.seq = world.channel_cursor(ch).next;
+        world
+            .send_event(ch, ev.bytes(), &[])
+            .expect("UiEvent records fit their channel");
+    }
+}
+
 /// Appends the coalesced events in tree order (roots, then parents before children). Nodes
 /// outside any root come last.
 pub(crate) fn flush(world: &mut World, pending: &mut Pending) {

@@ -18,7 +18,7 @@ pub mod arrangers;
 pub mod fit;
 pub mod place;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use arrangers::{Arranger, Me, arranged, kid, min_max};
 use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, World};
@@ -456,7 +456,7 @@ impl Cache {
             ..UiLayoutStats::default()
         };
         let env = Env::new(world);
-        let mut touched = BTreeMap::new();
+        let mut touched = HashMap::new();
         for round in 1..=4 {
             if !std::mem::take(&mut self.dirty) {
                 break;
@@ -511,8 +511,7 @@ impl Cache {
 
     fn mark_children(&mut self, t: u32, i: u32, f: u8) {
         let tree = &mut self.trees[t as usize];
-        let kids: Vec<u32> = tree.o.children(i).collect();
-        for c in kids {
+        for c in tree.o.children(i) {
             tree.flags[c as usize] |= f;
             self.dirty = true;
         }
@@ -717,7 +716,7 @@ impl Cache {
         world: &mut World,
         env: &Env,
         stats: &mut UiLayoutStats,
-        touched: &mut BTreeMap<(u32, u32), Touch>,
+        touched: &mut HashMap<(u32, u32), Touch>,
     ) -> Vec<(u32, u32, u8)> {
         let mut rewrap = Vec::new();
         let mut slots: HashMap<Entity, UiRect> = HashMap::new();
@@ -726,13 +725,13 @@ impl Cache {
                 let idx = self.dirty_at(t, d, PLACE | GLOBAL | SORT);
                 let tree = &self.trees[t];
                 let w: &World = world;
-                let out = par_map(&idx, |i| arrange(w, tree, i, &slots, env));
+                let fns = &self.measures;
+                let out = par_map(&idx, |i| arrange(w, tree, i, &slots, env, fns));
                 stats.arranged += idx.len() as u32;
                 for (i, out) in idx.into_iter().zip(out) {
                     let tu = t as u32;
                     let e = self.entity(tu, i);
-                    let old = world.get::<UiRect>(e).copied().unwrap_or_default();
-                    let old_g = world.get::<UiGlobal>(e).copied().unwrap_or_default();
+                    let (old, old_g) = (out.old, out.old_g);
                     if out.rect != old || out.sorted.is_some() {
                         let touch = touched.entry((tu, i)).or_insert(Touch {
                             start: old,
@@ -750,13 +749,7 @@ impl Cache {
                                 }
                             }
                         }
-                        let wraps = |a: usize| out.rect.size[a] != old.size[a];
-                        if wraps(0) && height_for_width(world, e, &self.measures)
-                            || wraps(1) && widgets::visuals::width_for_height(world, e)
-                            || Arranger::of(world, e)
-                                .and_then(|a| a.wraps_along())
-                                .is_some_and(wraps)
-                        {
+                        if out.rewrap {
                             rewrap.push((tu, i, MEASURE));
                         }
                     }
@@ -783,7 +776,18 @@ impl Cache {
     }
 
     /// `rect_changed`, `resized`, `pre_sort_children` and `sort_children`, in pre-order.
-    fn emit_layout_events(&self, world: &mut World, touched: BTreeMap<(u32, u32), Touch>) {
+    fn emit_layout_events(&self, world: &mut World, touched: HashMap<(u32, u32), Touch>) {
+        let mut touched: Vec<_> = touched.into_iter().collect();
+        touched.sort_unstable_by_key(|t| t.0);
+        let kind = |name| world.intern(name).0;
+        let [rect_changed, resized, pre_sort, sort] = [
+            "rect_changed",
+            "resized",
+            "pre_sort_children",
+            "sort_children",
+        ]
+        .map(kind);
+        let mut out = Vec::new();
         for ((t, i), touch) in touched {
             let e = self.entity(t, i);
             let Some(&r) = world.get::<UiRect>(e) else {
@@ -792,22 +796,23 @@ impl Cache {
             let (p, s) = (r.position, r.size);
             let s0 = touch.start.size;
             let moved = !approx(&p, &touch.start.position) || !approx(&s, &s0);
-            let send = |world: &mut World, kind, f: [f32; 4]| {
-                let mut ev = events::event(world, kind, events::CAUSE_API, e);
+            let mut send = |kind, f: [f32; 4]| {
+                let mut ev = UiEvent::new(kind, events::CAUSE_API, e);
                 ev.f = f.map(f64::from);
-                events::emit(world, ev, &[]);
+                out.push(ev);
             };
             if moved {
-                send(world, "rect_changed", [p[0], p[1], s[0], s[1]]);
+                send(rect_changed, [p[0], p[1], s[0], s[1]]);
             }
             if !approx(&s, &s0) {
-                send(world, "resized", [s[0], s[1], 0.0, 0.0]);
+                send(resized, [s[0], s[1], 0.0, 0.0]);
             }
             if touch.sorted {
-                send(world, "pre_sort_children", [0.0; 4]);
-                send(world, "sort_children", [0.0; 4]);
+                send(pre_sort, [0.0; 4]);
+                send(sort, [0.0; 4]);
             }
         }
+        events::emit_all(world, out);
     }
 }
 
@@ -875,8 +880,13 @@ fn measure(world: &World, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure) 
 
 /// What arranging one node produced.
 struct Arranged {
+    /// The rect and global it had.
+    old: UiRect,
+    old_g: UiGlobal,
     rect: UiRect,
     global: UiGlobal,
+    /// Whether its new size has it measured again.
+    rewrap: bool,
     /// The rects of the children its arranger placed.
     sorted: Option<Vec<(Entity, UiRect)>>,
     /// Children whose maximum from the arranger is not the one they were measured with.
@@ -889,6 +899,7 @@ fn arrange(
     i: u32,
     slots: &HashMap<Entity, UiRect>,
     env: &Env,
+    fns: &Measures,
 ) -> Arranged {
     let o = &tree.o;
     let f = tree.flags[i as usize];
@@ -929,7 +940,15 @@ fn arrange(
     let resort =
         f & SORT != 0 || rect.size != old.size || (global.flags ^ old_g.flags) & GLOBAL_RTL != 0;
     let mut remax = Vec::new();
-    let sorted = match Arranger::of(world, e) {
+    let arranger = Arranger::of(world, e);
+    let wraps = |a: usize| rect.size[a] != old.size[a];
+    let rewrap = wraps(0) && height_for_width(world, e, fns)
+        || wraps(1) && widgets::visuals::width_for_height(world, e)
+        || arranger
+            .as_ref()
+            .and_then(|a| a.wraps_along())
+            .is_some_and(wraps);
+    let sorted = match arranger {
         Some(a) if resort => {
             let kids = arranged(world, e);
             let ks: Vec<_> = kids.iter().map(|&k| kid(world, k)).collect();
@@ -983,8 +1002,11 @@ fn arrange(
         _ => None,
     };
     Arranged {
+        old,
+        old_g,
         rect,
         global,
+        rewrap,
         sorted,
         remax,
     }
