@@ -168,6 +168,11 @@ const CHECK_SWITCH_ITEMS: &[(u8, &str)] = button_items!(
     (DATA_ICON, "checked_disabled_mirrored"),
     (DATA_ICON, "unchecked_disabled_mirrored"),
 );
+const OPTION_ITEMS: &[(u8, &str)] = button_items!(
+    (DATA_ICON, "arrow"),
+    (DATA_CONSTANT, "arrow_margin"),
+    (DATA_CONSTANT, "modulate_arrow"),
+);
 const LINK_ITEMS: &[(u8, &str)] = &[
     (DATA_FONT, "font"),
     (DATA_FONT_SIZE, "font_size"),
@@ -189,6 +194,9 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         return Some(LINK_ITEMS);
     }
     world.get::<UiButton>(e)?;
+    if world.get::<super::menu_button::UiOptionButton>(e).is_some() {
+        return Some(OPTION_ITEMS);
+    }
     Some(match world.get::<UiCheck>(e).map(|c| c.style) {
         Some(CHECK_BOX) => CHECK_BOX_ITEMS,
         Some(_) => CHECK_SWITCH_ITEMS,
@@ -351,6 +359,9 @@ fn indicator(world: &World, e: Entity) -> Option<Indicator> {
 
 /// The room a check indicator takes before (`.0`) and after (`.1`) the text.
 fn internal(world: &World, e: Entity) -> [f32; 2] {
+    if let Some((_, [w, _])) = super::menu_button::option_arrow(world, e) {
+        return if rtl(world, e) { [w, 0.0] } else { [0.0, w] };
+    }
     let Some(ind) = indicator(world, e) else {
         return [0.0; 2];
     };
@@ -538,6 +549,31 @@ pub(crate) fn measure(world: &World, e: Entity, width: f32) -> [f32; 2] {
         c[1] = c[1].max(ind.size[1]);
         min = [c[0] + pad[0], c[1] + pad[1]];
     }
+    option_min(world, e, min)
+}
+
+/// An option button's minimum (Godot's OptionButton `get_minimum_size`): with
+/// `fit_to_longest_item` at least its widest item's, then room for the arrow, then at least as
+/// wide as its menu.
+fn option_min(world: &World, e: Entity, mut min: [f32; 2]) -> [f32; 2] {
+    let Some(&o) = world.get::<super::menu_button::UiOptionButton>(e) else {
+        return min;
+    };
+    let (_, pad) = largest(world, e);
+    if o.fit_to_longest_item {
+        min = [
+            min[0].max(o.longest[0] + pad[0]),
+            min[1].max(o.longest[1] + pad[1]),
+        ];
+    }
+    if let Some((_, a)) = super::menu_button::option_arrow(world, e) {
+        let sep = value(world, e, DATA_CONSTANT, "h_separation").int().max(0) as f32;
+        let c = [min[0] - pad[0] + a[0] + sep, (min[1] - pad[1]).max(a[1])];
+        min = [c[0] + pad[0], c[1] + pad[1]];
+    }
+    if o.fit_to_longest_item {
+        min[0] = min[0].max(o.popup_width);
+    }
     min
 }
 
@@ -633,6 +669,21 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     }
     if let Some(ind) = indicator(world, e) {
         check(world, e, size, &ind, &mut l);
+    }
+    if let Some((t, a)) = super::menu_button::option_arrow(world, e) {
+        let margin = value(world, e, DATA_CONSTANT, "arrow_margin").int() as f32;
+        let x = if rtl(world, e) {
+            margin
+        } else {
+            size[0] - margin - a[0]
+        };
+        let y = ((size[1] - a[1]) / 2.0).abs().trunc();
+        let modulate = value(world, e, DATA_CONSTANT, "modulate_arrow").int() != 0;
+        let colour = match modulate {
+            true => text_color(world, e).unwrap_or([1.0; 4]),
+            false => [1.0; 4],
+        };
+        l.texture(t, [x, y], colour);
     }
     l.to_bytes()
 }
