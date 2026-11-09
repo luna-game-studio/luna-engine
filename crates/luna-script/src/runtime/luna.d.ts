@@ -320,7 +320,8 @@ export interface EvalLuna {
   /** A wrapper over any API table an enabled module provides, exclusive entries included. */
   api<E>(table: ApiTable<E>): E;
   api(table: string): any;
-  /** Runs capability `id` now and returns its result, within the eval's grants. */
+  /** Runs capability `id` now and returns its result: a read-only one of any area the eval's
+   *  grants open, a mutating or destructive one only when `grants.invoke` names its area. */
   invoke(id: string, args?: object): any;
   readonly Status: typeof Status;
 }

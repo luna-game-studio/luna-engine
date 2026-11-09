@@ -7,7 +7,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use luna_app::{App, CapError, Grants, Limits, ModuleState};
+use luna_abi::status;
+use luna_app::{App, Boundary, CapError, Effects, Grants, Limits, ModuleState};
 use luna_ecs::{ChannelId, World};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Statement;
@@ -18,7 +19,7 @@ use serde_json::Value;
 
 use crate::contract::ContractModule;
 use crate::quickjs::Host;
-use crate::raw::{Eval, Scope};
+use crate::raw::{Eval, Fail, Scope};
 use crate::source::{Program, Source};
 use crate::{EVAL_GRANTS, MODULE};
 
@@ -32,9 +33,75 @@ fn invalid(why: impl Into<String>) -> CapError {
     CapError::InvalidArgs(why.into())
 }
 
+/// Refuses a capability call an eval's own grants do not cover, before it runs with the
+/// capability's rights: `script.eval` itself; a mutating or destructive capability whose area
+/// the grants do not name (`*` opens only read-only capabilities); and a core World
+/// capability that would write a component the eval's `Boundary` refuses or change the script
+/// host's singleton.
+pub(crate) fn check_invoke(
+    app: &App,
+    boundary: &Boundary,
+    eval: &Eval,
+    id: &str,
+    args: &Value,
+) -> Result<(), Fail> {
+    let denied = |why: String| Err((status::DENIED, why));
+    // An unknown id fails in `App::invoke` with the closest ids.
+    let Some(desc) = app.capabilities().get(id) else {
+        return Ok(());
+    };
+    let id = desc.id.as_str();
+    if id == ID {
+        return denied(format!("script.eval does not invoke `{id}`"));
+    }
+    if desc.effects == Effects::ReadOnly {
+        return Ok(());
+    }
+    let area = id.split('.').next().unwrap_or(id);
+    if !eval.named.iter().any(|a| a == area) {
+        return denied(format!(
+            "invokes `{id}`, which is {}; script.eval invokes a capability that changes the \
+             engine only when its grants name the area in `invoke` (`\"invoke\": [\"{area}\"]`), \
+             while `*` opens read-only capabilities only",
+            desc.effects.as_str()
+        ));
+    }
+    if area != "ecs" {
+        return Ok(());
+    }
+    // The core's World capabilities write any data they are given: they get the eval's checks.
+    let world = &app.world;
+    let host = eval.host.map(|e| e.to_bits());
+    let targets = ["entity", "parent"].map(|k| args.get(k).and_then(Value::as_u64));
+    if host.is_some() && targets.contains(&host) {
+        return denied(format!(
+            "invokes `{id}` on the `luna.script` singleton, which holds the eval policy"
+        ));
+    }
+    match id {
+        "ecs.spawn" | "ecs.set" => {
+            let names = args.get("components").and_then(Value::as_object);
+            let mut ids = names.into_iter().flatten();
+            let denial = ids.find_map(|(n, _)| {
+                let c = world.component_id_by_name(n)?;
+                boundary.write_denied(world, c)
+            });
+            match denial {
+                Some(why) => denied(format!("invokes `{id}`, which writes {why}")),
+                None => Ok(()),
+            }
+        }
+        "ecs.despawn" | "ecs.attach" | "ecs.detach" => Ok(()),
+        _ => denied(format!(
+            "script.eval does not invoke `{id}`, which changes World data its grants cannot \
+             check"
+        )),
+    }
+}
+
 /// The policy's eval grants: the JSON grants in the `luna.script` singleton's blob
 /// [`EVAL_GRANTS`], else writes to every module's inputs, sends to every channel and invokes of
-/// every area but `module`.
+/// every area but `module` (read-only capabilities only, since `*` names no area).
 fn policy(world: &World) -> Result<Grants, CapError> {
     let host = world.find_singleton(MODULE).zip(world.blob_id(EVAL_GRANTS));
     let Some(text) = host.and_then(|(e, b)| world.blob(e, b)) else {
@@ -181,6 +248,12 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
             intersect(&policy, &asked)
         }
     };
+    let named = grants
+        .invoke
+        .iter()
+        .filter(|a| *a != "*")
+        .cloned()
+        .collect();
     let grants = concrete(app, grants);
     let boundary = app.boundary(&grants);
 
@@ -205,6 +278,7 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
         eval: Some(Eval {
             apis: Vec::new(),
             host: host_singleton,
+            named,
         }),
     };
     let r = host.enter(

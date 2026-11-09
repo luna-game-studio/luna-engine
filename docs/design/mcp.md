@@ -152,7 +152,7 @@ The tools stay four; scripting is two capabilities of `luna.script` that `luna_i
 
 1. `luna_search` for the module, component, channel or API table (or the guide `op.script.agent`).
 2. `luna_invoke` of `script.describe` with `module`, `component`, `channel` or `api`: the TypeScript declarations of that contract module or item, headed by its import line, with each item's doc summary and `eval` examples; with no argument, `luna.d.ts`, whose `EvalLuna` is what the code gets as `luna`.
-3. `luna_invoke` of `script.eval` with `code`, the body of an async function: it imports contract modules (`import { Transform } from "luna.scene"`), reads and writes through `luna.world` (writes apply at once), calls API tables through `luna.api(name)` and capabilities through `luna.invoke(id, args)`, and returns `{ value, logs }`. Frames run between evals, so "do, step, look" is two evals with time between them.
+3. `luna_invoke` of `script.eval` with `code`, the body of an async function: it imports contract modules (`import { Transform } from "luna.scene"`), reads and writes through `luna.world` (writes apply at once), calls API tables through `luna.api(name)` and capabilities through `luna.invoke(id, args)` (read-only ones freely; one that changes the engine only when the eval's `grants.invoke` names its area), and returns `{ value, logs }`. Frames run between evals, so "do, step, look" is two evals with time between them.
 
 `script.eval` is refused until the App sets `luna-script::ScriptSettings.eval` to 1; the demo does. The server instructions point agents at this loop. `crates/luna-mcp/tests/tools.rs` runs `script.eval` through the bridge; `mcp_smoke.py` and `browser_smoke.py` spawn a body with one eval and read its position with another.
 

@@ -93,12 +93,16 @@ pub(crate) enum Scope<'a, 'c> {
 }
 
 /// What sets `script.eval`'s code apart from a capability: its commands apply at once, since
-/// nothing else runs at the invoke boundary; it takes any table the App has; it never invokes
-/// `script.eval`; and it never changes the script host's singleton, which holds the policy.
+/// nothing else runs at the invoke boundary; it takes any table the App has; what it may
+/// invoke is checked against its own grants; and it never changes the script host's
+/// singleton, which holds the policy.
 pub(crate) struct Eval {
     /// The tables `luna.api` took, by handle.
     pub(crate) apis: Vec<Api>,
     pub(crate) host: Option<Entity>,
+    /// The capability areas its grants name, not through `*`: only these open mutating and
+    /// destructive capabilities.
+    pub(crate) named: Vec<String>,
 }
 
 /// The state the raw functions share with the host: the scope of the call in progress, why
@@ -466,18 +470,18 @@ impl Scope<'_, '_> {
         Err((s, why))
     }
 
-    /// Runs capability `id` with `args` now, if the manifest's `grants.invoke` lists its area;
-    /// returns its JSON result.
+    /// Runs capability `id` with `args` now, if the manifest's `grants.invoke` lists its area
+    /// (and, for an eval, its own grants allow the call); returns its JSON result.
     fn invoke(&mut self, areas: &[String], id: &str, args: &str) -> Result<String, Fail> {
-        let Scope::Invoke { app, eval, .. } = self else {
+        let Scope::Invoke {
+            app,
+            eval,
+            boundary,
+            ..
+        } = self
+        else {
             return Err(phase("cx.invoke()"));
         };
-        if eval.is_some() && id == crate::eval::ID {
-            return Err((
-                status::DENIED,
-                format!("script.eval does not invoke `{id}`"),
-            ));
-        }
         // SAFETY: a capability's App, which the script's call holds exclusively; the World
         // pointer of this scope stays valid through the nested invocation.
         let app = unsafe { app.as_mut() }.ok_or_else(|| phase("cx.invoke() in an API entry"))?;
@@ -491,6 +495,9 @@ impl Scope<'_, '_> {
             ));
         }
         let args = parse(args)?;
+        if let Some(eval) = eval {
+            crate::eval::check_invoke(app, *boundary, eval, id, &args)?;
+        }
         app.invoke(id, args).map(|v| v.to_string()).map_err(cap)
     }
 

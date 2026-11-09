@@ -590,7 +590,8 @@ return luna.world.get(%d, Transform).translation;"""
 def check_eval(bridge):
     """One step through `script.eval` on QuickJS-NG in the engine module, as an agent scripts
     the engine: spawn a body, let the page step, read its position back."""
-    err, out = bridge.invoke("script.eval", {"code": EVAL_SPAWN})
+    # Creating a body changes the engine: the eval asks for the physics area by name.
+    err, out = bridge.invoke("script.eval", {"code": EVAL_SPAWN, "grants": {"invoke": ["physics"]}})
     if err:
         raise RuntimeError(f"script.eval: {out}")
     body = out["value"]

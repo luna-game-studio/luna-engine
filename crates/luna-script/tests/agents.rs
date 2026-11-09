@@ -149,14 +149,69 @@ fn eval_calls_an_api_table_and_a_capability() {
 fn eval_cannot_call_eval() {
     let mut app = eval_app();
 
-    let r = eval(
+    // Even with the area named.
+    let r = eval_with(
         &mut app,
         r#"return luna.invoke("script.eval", { code: "return 1" });"#,
+        json!({ "grants": { "invoke": ["script"] } }),
     );
 
     let e = r.unwrap_err();
     assert_eq!(e.status(), status::DENIED, "{e}");
-    assert!(e.message().contains("script.eval"), "{e}");
+    assert!(e.message().contains("does not invoke `script.eval`"), "{e}");
+}
+
+#[test]
+fn eval_invokes_capabilities_that_change_the_engine_only_when_its_grants_name_the_area() {
+    let mut app = eval_app();
+    let spawn = r#"return luna.invoke("ecs.spawn", { components: {} }).entity > 0;"#;
+
+    assert!(eval(&mut app, r#"luna.invoke("ecs.symbol.list", {})"#).is_ok());
+    let r = eval(&mut app, spawn).unwrap_err();
+    assert_eq!(r.status(), status::DENIED, "{r}");
+    assert!(r.message().contains("\"invoke\": [\"ecs\"]"), "{r}");
+    let star = json!({ "grants": { "invoke": ["*"] } });
+    let r = eval_with(&mut app, spawn, star).unwrap_err();
+    assert_eq!(r.status(), status::DENIED, "{r}");
+
+    let named = json!({ "grants": { "invoke": ["ecs"] } });
+    assert_eq!(eval_with(&mut app, spawn, named).unwrap()["value"], true);
+}
+
+#[test]
+fn an_eval_denied_a_component_cannot_write_it_through_ecs_set() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.a");
+    data_module(&mut app, "t.b");
+    let e = spawn(&mut app, &[("t.a::N", &[0; 4]), ("t.b::N", &[0; 4])]);
+    let bits = e.to_bits();
+    let grants = json!({ "grants": { "world_write": ["t.a"], "invoke": ["ecs"] } });
+    let set = |c: &str| {
+        format!(
+            r#"luna.invoke("ecs.set", {{ entity: {bits}, components: {{ "{c}": {{ value: 5 }} }} }});"#
+        )
+    };
+
+    let r = eval_with(&mut app, &set("t.b::N"), grants.clone()).unwrap_err();
+    assert_eq!(r.status(), status::DENIED, "{r}");
+    assert!(r.message().contains("`t.b::N` of module `t.b`"), "{r}");
+    let r = eval_with(
+        &mut app,
+        r#"luna.invoke("ecs.spawn", { components: { "t.b::N": { value: 5 } } });"#,
+        grants.clone(),
+    );
+    assert_eq!(r.unwrap_err().status(), status::DENIED);
+    assert!(eval_with(&mut app, &set("t.a::N"), grants.clone()).is_ok());
+    assert_eq!(u32_of(&app, e, "t.a::N"), Some(5));
+    assert_eq!(u32_of(&app, e, "t.b::N"), Some(0));
+
+    for code in [
+        r#"luna.invoke("ecs.despawn", { entity: luna.world.singleton("luna.script") });"#,
+        r#"luna.invoke("ecs.snapshot.restore", { snapshot: {} });"#,
+    ] {
+        let r = eval_with(&mut app, code, grants.clone()).unwrap_err();
+        assert_eq!(r.status(), status::DENIED, "{code}: {r}");
+    }
 }
 
 #[test]

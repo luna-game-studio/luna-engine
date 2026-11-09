@@ -41,7 +41,8 @@ pub const SCRIPTS: &str = "luna-script::scripts";
 /// The blob on the `luna.script` singleton that holds the policy's eval grants as JSON in the
 /// shape of a manifest's `[grants]`, where `*` in a list names everything: the most any
 /// `script.eval` gets. Without it, an eval may write every module's inputs, send to every
-/// channel and invoke every capability area but `module`.
+/// channel and invoke the read-only capabilities of every area but `module`; a capability
+/// that changes the engine is invoked only when the eval's grants name its area.
 pub const EVAL_GRANTS: &str = "luna-script::eval_grants";
 
 /// Script modules are trusted, as a game's own scripts are: no limits.
@@ -169,7 +170,9 @@ impl Module for ScriptHost {
                               events, blob, singleton, symbol, spawn, insert, set, remove, \
                               despawn, attach, detach, setBlob, send), `luna.api(table)` \
                               calls any API table, exclusive entries too, and \
-                              `luna.invoke(id, args)` runs a capability. Its grants are \
+                              `luna.invoke(id, args)` runs a capability: read-only ones of \
+                              any area its grants open, a mutating or destructive one only \
+                              when `grants.invoke` names its area. Its grants are \
                               `grants` (a manifest's `[grants]`; `*` names everything) \
                               within the policy's, the blob `luna-script::eval_grants`. The \
                               value is JSON (BigInts as strings); `logs` holds up to 1,000 \
