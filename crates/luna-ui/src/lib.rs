@@ -112,6 +112,7 @@ pub fn init(world: &mut World) {
     world.register::<UiPanelBox>();
     widgets::visuals::register(world);
     widgets::split::register(world);
+    widgets::button::register(world);
     world.register::<UiMargin>();
     world.register::<UiAspect>();
     world.register::<UiGrid>();

@@ -43,6 +43,7 @@ pub use focus::{
     focus_api, focus_owner, grab_focus, release_focus,
 };
 pub use handled::{UiHandledInput, handled_channel, set_input_as_handled};
+pub(crate) use hit::has_point;
 pub(crate) use hit::local as local_point;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
@@ -143,7 +144,7 @@ fn signal(world: &mut World, kind: &str, e: Entity, cause: u32) {
     emit(world, ev, &[]);
 }
 
-fn button_bit(world: &World, code: u32) -> u32 {
+pub(crate) fn button_bit(world: &World, code: u32) -> u32 {
     match world.symbol_name(Symbol(code)) {
         Some("Left") => 1,
         Some("Right") => 2,
@@ -155,7 +156,7 @@ fn button_bit(world: &World, code: u32) -> u32 {
 }
 
 /// Whether a touch record starts (`.0`) or ends (`.1`) its finger's touch.
-fn touch_phase(world: &World, r: &InputEvent) -> (bool, bool) {
+pub(crate) fn touch_phase(world: &World, r: &InputEvent) -> (bool, bool) {
     let phase = world.symbol_name(Symbol(r.code));
     let down = phase == Some("Started");
     (down, matches!(phase, Some("Ended" | "Cancelled")))
@@ -196,6 +197,9 @@ fn deliver(world: &mut World, _commands: &mut Commands, target: Entity, ev: &Rou
             emit(world, log, record_bytes(ev.record));
         }
         if f != MOUSE_IGNORE && widgets::split::pointer(world, n, ev.record, ev.at) {
+            return true;
+        }
+        if f != MOUSE_IGNORE && widgets::button::pointer(world, n, ev.record, ev.at) {
             return true;
         }
         let force_pass = scroll && world.get::<UiMouse>(n).is_some_and(|m| m.force_pass_scroll);
