@@ -20,6 +20,26 @@ pub fn sandboxed_app() -> App {
     app
 }
 
+/// Lets agents run `script.eval` on `app`.
+pub fn enable_eval(app: &mut App) {
+    let e = app.world.find_singleton(luna_script::MODULE).unwrap();
+    app.world.get_mut::<ScriptSettings>(e).unwrap().eval = 1;
+}
+
+/// An App with the script host that runs `script.eval`.
+pub fn eval_app() -> App {
+    let mut app = app();
+    enable_eval(&mut app);
+    app
+}
+
+/// Sets the policy's eval grants, the most any `script.eval` gets.
+pub fn set_eval_grants(app: &mut App, grants: Value) {
+    let e = app.world.find_singleton(luna_script::MODULE).unwrap();
+    let b = app.world.blob_id(luna_script::EVAL_GRANTS).unwrap();
+    app.world.set_blob(e, b, grants.to_string().into_bytes());
+}
+
 /// Adds script module `name` with `main.js` as its entry and `extra` appended to its manifest.
 pub fn script(app: &mut App, name: &str, extra: &str, js: &str) -> Result<String, ModuleError> {
     let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n{extra}");

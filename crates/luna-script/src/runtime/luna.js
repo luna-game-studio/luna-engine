@@ -328,6 +328,22 @@ function tableName(table, what) {
   return name;
 }
 
+/** A wrapper over table `name`, which the host hands out: one function per entry taking the
+ *  input record and returning the output record, which the next call of that entry overwrites. */
+function wrap(name) {
+  const { handle: h, description } = JSON.parse(check(raw.use_api(name)));
+  const wrapper = {};
+  description.functions.forEach((f, entry) => {
+    const input = record(f.input), output = record(f.output), out = {};
+    wrapper[f.name] = (values) => {
+      input.put(values);
+      check(raw.api_call(h, entry, input.buffer, output.buffer));
+      return output.take(out);
+    };
+  });
+  return Object.freeze(wrapper);
+}
+
 /** API tables: `use` the tables the manifest's `[uses]` lists, `provide` those its
  *  `[provides]` lists. */
 export const api = Object.freeze({
@@ -338,20 +354,8 @@ export const api = Object.freeze({
   use(table) {
     registering("api.use()");
     const name = tableName(table, "api.use()");
-    if (used.has(name)) return used.get(name);
-    const { handle: h, description } = JSON.parse(check(raw.use_api(name)));
-    const wrapper = {};
-    description.functions.forEach((f, entry) => {
-      const input = record(f.input), output = record(f.output), out = {};
-      wrapper[f.name] = (values) => {
-        input.put(values);
-        check(raw.api_call(h, entry, input.buffer, output.buffer));
-        return output.take(out);
-      };
-    });
-    Object.freeze(wrapper);
-    used.set(name, wrapper);
-    return wrapper;
+    if (!used.has(name)) used.set(name, wrap(name));
+    return used.get(name);
   },
   /** Provides table `name`, described by `api/<name>.json` beside the manifest, with one
    *  function per entry in `impl`: `entry(cx, input)` returns the output record or fills
@@ -531,8 +535,56 @@ raw.serve = function (index, entry, input, output, exclusive) {
   done(ret);
 };
 
+// JSON with BigInts as strings.
+const bigints = (_, v) => (typeof v === "bigint" ? String(v) : v);
+const line = (a) => a.map((x) => (typeof x === "string" ? x : JSON.stringify(x, bigints))).join(" ");
+
 const console = {};
 for (const [level, name] of [[0, "error"], [1, "warn"], [2, "log"], [2, "info"], [3, "debug"]]) {
-  console[name] = (...a) => raw.log(level, a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" "));
+  console[name] = (...a) => raw.log(level, line(a));
 }
 globalThis.console = Object.freeze(console);
+
+// ---- script.eval ----
+
+/** The World as `script.eval` code sees it: reads, and writes applied at once. */
+const evalWorld = Object.freeze({
+  get,
+  /** The entities that have every component of `handles`. */
+  query(...handles) {
+    const r = raw.query(handles.map((h) => isHandle(h, "query").id));
+    return Array.from(new Float64Array(check(r)));
+  },
+  events,
+  blob: blobOf,
+  singleton,
+  symbol,
+  symbolName,
+  ...commands,
+  /** Sets fields of component `h` of entity `e`, which must have it. */
+  set(e, h, values) {
+    const now = get(e, h);
+    if (now === undefined) throw new Status("NOT_FOUND", `entity ${e} has no \`${h.name}\``);
+    commands.insert(e, h, { ...now, ...values });
+  },
+  send,
+});
+
+const MAX_LOGS = 1000;
+
+/** Runs `fn`, the eval's code, with `luna`; resolves to the JSON of `{ value, logs }`. */
+raw.script_eval = async function (fn) {
+  const logs = [];
+  const log = (prefix) => (...a) => { if (logs.length < MAX_LOGS) logs.push(prefix + line(a)); };
+  globalThis.console = Object.freeze({
+    log: log(""), info: log(""), debug: log(""), warn: log("warn: "), error: log("error: "),
+  });
+  const tables = new Map();
+  const api = (table) => {
+    const name = tableName(table, "luna.api()");
+    if (!tables.has(name)) tables.set(name, wrap(name));
+    return tables.get(name);
+  };
+  const value = await fn(Object.freeze({ world: evalWorld, api, invoke, Status }));
+  return JSON.stringify({ value: value === undefined ? null : value, logs }, bigints);
+};

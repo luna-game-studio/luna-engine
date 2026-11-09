@@ -16,8 +16,8 @@ fn counter_app() -> App {
 #[test]
 fn the_script_host_keeps_the_module_contract() {
     check_module(app, luna_script::MODULE).unwrap();
-    check_docs(app, luna_script::MODULE).unwrap();
-    check_capabilities(app, luna_script::MODULE).unwrap();
+    check_docs(eval_app, luna_script::MODULE).unwrap();
+    check_capabilities(eval_app, luna_script::MODULE).unwrap();
 }
 
 #[test]

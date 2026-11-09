@@ -328,7 +328,7 @@ impl Host {
 
     /// Runs `f` in the context with `scope` as the call's scope; settles a returned promise and
     /// turns exceptions into statuses (`LIMIT` when a sandboxed module ran out of something).
-    fn enter<R>(
+    pub(crate) fn enter<R>(
         &self,
         scope: Option<&mut Scope>,
         f: impl for<'js> FnOnce(&Ctx<'js>, &Object<'js>) -> rquickjs::Result<Value<'js>>,
@@ -512,6 +512,7 @@ impl Host {
             app,
             boundary,
             cmds: &mut cmds,
+            eval: None,
         };
         // SAFETY: as above; the scope is done with the App once the call returned.
         let app = unsafe { &mut *app };
@@ -563,6 +564,7 @@ impl Host {
                 app: std::ptr::null_mut(),
                 boundary,
                 cmds: &mut cmds,
+                eval: None,
             },
         };
         let (entry, input, output) = (call.entry, call.input, &mut *call.output);

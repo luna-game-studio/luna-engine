@@ -1,0 +1,296 @@
+//! `script.eval`: an agent's TypeScript runs at the invoke boundary in a fresh sandboxed
+//! context, with the World, every API table and the capabilities its grants open.
+
+mod common;
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use common::*;
+use luna_abi::status;
+use luna_app::{ApiCall, App, CapError, Module, ModuleContext, ModuleError, ModuleManifest};
+use serde_json::{Value, json};
+
+luna_ecs::component! {
+    #[derive(Default)]
+    pub struct Number { pub value: u32 }
+}
+
+const MATH: &str = r#"{
+  "api": {"name": "t.math.v1", "minor": 0},
+  "functions": [
+    {"name": "add", "since": 0, "thread": "exclusive",
+     "input": {"name": "Number", "size": 4, "align": 4,
+               "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]},
+     "output": {"name": "Number", "size": 4, "align": 4,
+                "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]}}
+  ]
+}"#;
+
+/// Provides `t.math.v1`, whose exclusive `add` adds to a running total.
+struct Math;
+
+impl Module for Math {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("t.math", "1.0.0").provides_api("t.math.v1", 0)
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let total = AtomicU32::new(0);
+        ctx.provide_api(MATH, move |call: &mut ApiCall| {
+            let Ok(n) = call.input::<Number>() else {
+                return status::INVALID;
+            };
+            let value = total.fetch_add(n.value, Ordering::Relaxed) + n.value;
+            call.output(&Number { value })
+        })
+    }
+}
+
+/// Runs `code` through `script.eval` with the other arguments `more`.
+fn eval_with(app: &mut App, code: &str, more: Value) -> Result<Value, CapError> {
+    let mut args = json!({ "code": code });
+    args.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    app.invoke("script.eval", args)
+}
+
+fn eval(app: &mut App, code: &str) -> Result<Value, CapError> {
+    eval_with(app, code, json!({}))
+}
+
+/// Script module `t.data` with an input `N`, an output `Out` and a managed `Man`.
+fn data_module(app: &mut App, name: &str) {
+    script(
+        app,
+        name,
+        "",
+        &format!(
+            r#"
+            import {{ component, u32 }} from "luna";
+            export const N = component("{name}::N", {{ value: u32 }});
+            export const Out = component("{name}::Out", {{ value: u32 }}, {{ flags: ["output"] }});
+            export const Man = component("{name}::Man", {{ value: u32 }}, {{ flags: ["managed"] }});
+            "#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn eval_is_denied_until_the_policy_allows_it() {
+    let mut app = app();
+
+    let denied = eval(&mut app, "return 1").unwrap_err();
+    assert_eq!(denied.status(), status::DENIED, "{denied}");
+    assert!(denied.message().contains("eval"), "{denied}");
+
+    enable_eval(&mut app);
+    assert_eq!(
+        eval(&mut app, "return 1"),
+        Ok(json!({ "value": 1, "logs": [] }))
+    );
+}
+
+#[test]
+fn eval_spawns_reads_back_and_returns_json() {
+    let mut app = eval_app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+
+    let out = eval(
+        &mut app,
+        r#"
+        import { Transform } from "luna.scene";
+        const e: number = luna.world.spawn([[Transform, { translation: [1, 2, 3] }]]);
+        luna.world.set(e, Transform, { scale: [2, 2, 2] });
+        console.log("spawned", e);
+        console.warn({ big: 5n > 4n });
+        await Promise.resolve();
+        return { e, t: luna.world.get(e, Transform), found: luna.world.query(Transform).includes(e), big: 5n };
+        "#,
+    )
+    .unwrap();
+
+    let value = &out["value"];
+    let e = luna_ecs::Entity::from_bits(value["e"].as_u64().unwrap()).unwrap();
+    assert_eq!(value["t"]["translation"], json!([1, 2, 3]));
+    assert_eq!(value["t"]["scale"], json!([2, 2, 2]));
+    assert_eq!(value["found"], true);
+    assert_eq!(value["big"], "5");
+    assert_eq!(
+        out["logs"],
+        json!([format!("spawned {}", value["e"]), "warn: {\"big\":true}"])
+    );
+    let t = app.world.get::<luna_scene::Transform>(e).unwrap();
+    assert_eq!((t.translation, t.scale), ([1.0, 2.0, 3.0], [2.0; 3]));
+}
+
+#[test]
+fn eval_calls_an_api_table_and_a_capability() {
+    let mut app = eval_app();
+    app.add_module(Math).unwrap();
+
+    let out = eval(
+        &mut app,
+        r#"
+        const math = luna.api("t.math.v1");
+        const first = math.add({ value: 5 }).value;
+        const second = math.add({ value: 2 }).value;
+        const settings = luna.invoke("script.list", {});
+        return [first, second, settings.scripts.length];
+        "#,
+    );
+
+    assert_eq!(out, Ok(json!({ "value": [5, 7, 0], "logs": [] })));
+    let missing = eval(&mut app, r#"luna.api("t.nothing.v1")"#).unwrap_err();
+    assert_eq!(missing.status(), status::NOT_FOUND, "{missing}");
+}
+
+#[test]
+fn eval_cannot_call_eval() {
+    let mut app = eval_app();
+
+    let r = eval(
+        &mut app,
+        r#"return luna.invoke("script.eval", { code: "return 1" });"#,
+    );
+
+    let e = r.unwrap_err();
+    assert_eq!(e.status(), status::DENIED, "{e}");
+    assert!(e.message().contains("script.eval"), "{e}");
+}
+
+#[test]
+fn eval_cannot_write_outputs_or_managed_components() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.data");
+    let e = spawn(&mut app, &[("t.data::N", &1u32.to_ne_bytes())]);
+    let bits = e.to_bits();
+
+    for code in [
+        format!(
+            r#"import {{ Out }} from "t.data"; luna.world.insert({bits}, Out, {{ value: 1 }});"#
+        ),
+        format!(
+            r#"import {{ Man }} from "t.data"; luna.world.insert({bits}, Man, {{ value: 1 }});"#
+        ),
+        r#"import { Out } from "t.data"; luna.world.spawn([[Out, { value: 1 }]]);"#.into(),
+    ] {
+        let r = eval(&mut app, &code).unwrap_err();
+        assert_eq!(r.status(), status::DENIED, "{code}: {r}");
+        assert!(r.message().contains("written by its owner only"), "{r}");
+    }
+    let wrote = eval(
+        &mut app,
+        &format!(r#"import {{ N }} from "t.data"; luna.world.set({bits}, N, {{ value: 9 }});"#),
+    );
+    assert!(wrote.is_ok(), "{wrote:?}");
+    assert_eq!(u32_of(&app, e, "t.data::N"), Some(9));
+}
+
+#[test]
+fn eval_grants_are_intersected_with_the_policy() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.a");
+    data_module(&mut app, "t.b");
+    set_eval_grants(
+        &mut app,
+        json!({ "world_write": ["t.a", "t.b"], "invoke": ["script"] }),
+    );
+    let e = spawn(&mut app, &[("t.a::N", &[0; 4]), ("t.b::N", &[0; 4])]);
+    let bits = e.to_bits();
+    let write = |m: &str| {
+        format!(r#"import {{ N }} from "{m}"; luna.world.set({bits}, N, {{ value: 3 }});"#)
+    };
+    let granted = |w: &[&str]| json!({ "grants": { "world_write": w, "invoke": ["*"] } });
+
+    // The policy alone: what it opens.
+    assert!(eval(&mut app, &write("t.a")).is_ok());
+    assert!(eval(&mut app, r#"luna.invoke("script.list", {})"#).is_ok());
+    let r = eval(&mut app, r#"luna.invoke("ecs.symbol.list", {})"#).unwrap_err();
+    assert_eq!(r.status(), status::DENIED, "{r}");
+
+    // Asking for less narrows it; asking for more gets no more than the policy.
+    let r = eval_with(&mut app, &write("t.b"), granted(&["t.a"])).unwrap_err();
+    assert_eq!(r.status(), status::DENIED, "{r}");
+    assert!(eval_with(&mut app, &write("t.b"), granted(&["*"])).is_ok());
+    set_eval_grants(&mut app, json!({ "world_write": ["t.a"] }));
+    let r = eval_with(&mut app, &write("t.b"), granted(&["*"])).unwrap_err();
+    assert_eq!(r.status(), status::DENIED, "{r}");
+    let r = eval_with(
+        &mut app,
+        r#"luna.invoke("script.list", {})"#,
+        granted(&["*"]),
+    )
+    .unwrap_err();
+    assert_eq!(r.status(), status::DENIED, "{r}");
+    assert_eq!(u32_of(&app, e, "t.a::N"), Some(3));
+    assert_eq!(u32_of(&app, e, "t.b::N"), Some(3));
+}
+
+#[test]
+fn eval_cannot_change_the_script_hosts_singleton() {
+    let mut app = eval_app();
+
+    for code in [
+        r#"luna.world.despawn(luna.world.singleton("luna.script"));"#,
+        r#"import { blob } from "luna";
+           luna.world.setBlob(luna.world.singleton("luna.script"), blob("luna-script::eval_grants"),
+             new Uint8Array([123, 125]));"#,
+    ] {
+        let r = eval(&mut app, code).unwrap_err();
+        assert_eq!(r.status(), status::DENIED, "{code}: {r}");
+    }
+    assert_eq!(eval(&mut app, "return 2").unwrap()["value"], 2);
+}
+
+#[test]
+fn a_looping_eval_ends_with_limit_and_keeps_earlier_writes() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.data");
+    let e = spawn(&mut app, &[("t.data::N", &[0; 4])]);
+    let bits = e.to_bits();
+
+    let r = eval_with(
+        &mut app,
+        &format!(
+            r#"import {{ N }} from "t.data";
+               luna.world.set({bits}, N, {{ value: 7 }});
+               for (;;) {{}}"#
+        ),
+        json!({ "fuel": 1_000_000 }),
+    );
+
+    let r = r.unwrap_err();
+    assert_eq!(r.status(), status::LIMIT, "{r}");
+    assert_eq!(u32_of(&app, e, "t.data::N"), Some(7));
+    assert_eq!(eval(&mut app, "return 3").unwrap()["value"], 3);
+}
+
+#[test]
+fn an_eval_error_names_its_line() {
+    let mut app = eval_app();
+
+    let r = eval(&mut app, "const a = 1;\nthrow new Error(\"no \" + a);").unwrap_err();
+
+    assert_eq!(r.status(), status::PANIC, "{r}");
+    assert!(r.message().contains("Error: no 1"), "{r}");
+    assert!(r.message().contains("eval.ts:2:"), "{r}");
+    let r = eval(&mut app, "return luna.world.get(1, 2)").unwrap_err();
+    assert_eq!(r.status(), status::INVALID, "{r}");
+}
+
+#[test]
+fn javascript_evals_keep_the_first_1000_log_lines() {
+    let mut app = eval_app();
+
+    let out = eval_with(
+        &mut app,
+        "for (let i = 0; i < 1500; i++) console.log(i); return 'done';",
+        json!({ "lang": "js" }),
+    )
+    .unwrap();
+
+    let logs = out["logs"].as_array().unwrap();
+    assert_eq!((logs.len(), &logs[999]), (1000, &json!("999")));
+    assert_eq!(out["value"], "done");
+}

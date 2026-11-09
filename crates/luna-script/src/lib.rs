@@ -3,10 +3,13 @@
 //! through the `luna` runtime and runs on QuickJS-NG, trusted or sandboxed (fuel, memory and
 //! stack limits) as the App's policy in `ScriptSettings` says. TypeScript is transformed by oxc;
 //! scripts import other modules' data and API tables through generated contract modules, and
-//! [`declarations`] gives editors the TypeScript declarations of both.
+//! [`declarations`] gives editors the TypeScript declarations of both. Agents run code against
+//! the engine with `script.eval` and read the declarations with `script.describe`.
 
 mod contract;
+mod describe;
 mod dts;
+mod eval;
 mod module;
 mod quickjs;
 mod raw;
@@ -35,6 +38,11 @@ pub const MODULE: &str = "luna.script";
 /// The blob on the `luna.script` singleton that holds each script module's entry, backend,
 /// trust and last error, as a JSON object by module name.
 pub const SCRIPTS: &str = "luna-script::scripts";
+/// The blob on the `luna.script` singleton that holds the policy's eval grants as JSON in the
+/// shape of a manifest's `[grants]`, where `*` in a list names everything: the most any
+/// `script.eval` gets. Without it, an eval may write every module's inputs, send to every
+/// channel and invoke every capability area but `module`.
+pub const EVAL_GRANTS: &str = "luna-script::eval_grants";
 
 /// Script modules are trusted, as a game's own scripts are: no limits.
 pub const TRUST_OWN: u32 = 0;
@@ -77,7 +85,7 @@ impl Module for ScriptHost {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(MODULE, env!("CARGO_PKG_VERSION"))
             .contract_components(&["ScriptSettings"])
-            .contract_blobs(&[SCRIPTS])
+            .contract_blobs(&[SCRIPTS, EVAL_GRANTS])
             .docs_dir("crates/luna-script/docs")
     }
 
@@ -93,6 +101,7 @@ impl Module for ScriptHost {
         let world = ctx.world();
         world.register::<ScriptSettings>();
         world.register_blob(SCRIPTS);
+        world.register_blob(EVAL_GRANTS);
         if world.get::<ScriptSettings>(e).is_none() {
             world.insert(e, (ScriptSettings::default(),));
         }
@@ -144,6 +153,110 @@ impl Module for ScriptHost {
                 ..CapabilityDesc::new("script.list", Effects::ReadOnly)
             },
             |app, _| Ok(json!({ "scripts": list(app) })),
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Run script".into(),
+                summary: "Runs TypeScript against the engine now, sandboxed, and returns its \
+                          value and console lines."
+                    .into(),
+                description: "Off until `eval` of `luna-script::ScriptSettings` is 1. `code` \
+                              is the body of an async function (`return` gives the value, \
+                              `await` works) run on QuickJS-NG in a fresh context. It imports \
+                              `luna` and the contract module of any enabled module \
+                              (`import { Transform } from \"luna.scene\"`) and gets `luna`: \
+                              `luna.world` reads and writes the World at once (get, query, \
+                              events, blob, singleton, symbol, spawn, insert, set, remove, \
+                              despawn, attach, detach, setBlob, send), `luna.api(table)` \
+                              calls any API table, exclusive entries too, and \
+                              `luna.invoke(id, args)` runs a capability. Its grants are \
+                              `grants` (a manifest's `[grants]`; `*` names everything) \
+                              within the policy's, the blob `luna-script::eval_grants`. The \
+                              value is JSON (BigInts as strings); `logs` holds up to 1,000 \
+                              console lines. Out of `fuel` checkpoints (default 50,000,000) or \
+                              `memory_mb` (64) it ends with LIMIT; writes made before stay. \
+                              `script.describe` gives the TypeScript declarations."
+                    .into(),
+                keywords: vec![
+                    "script".into(),
+                    "eval".into(),
+                    "typescript".into(),
+                    "run".into(),
+                    "code".into(),
+                    "agent".into(),
+                ],
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "code": { "type": "string", "description": "The body of an async function" },
+                        "lang": { "type": "string", "enum": ["ts", "js"], "default": "ts" },
+                        "fuel": { "type": "integer", "minimum": 1, "default": 50_000_000 },
+                        "memory_mb": { "type": "integer", "minimum": 1, "default": 64 },
+                        "grants": { "type": "object", "description": "world_write, send and invoke lists, as in a manifest" },
+                    },
+                    "required": ["code"],
+                }),
+                output_schema: Some(json!({
+                    "type": "object",
+                    "properties": { "value": {}, "logs": { "type": "array", "items": { "type": "string" } } },
+                })),
+                examples: vec![
+                    Example::new(
+                        json!({ "code": "return luna.world.query().length;" }),
+                        "count the entities",
+                    ),
+                    Example::new(
+                        json!({ "code": "import { ScriptSettings } from \"luna.script\";\nreturn luna.world.get(luna.world.singleton(\"luna.script\"), ScriptSettings);" }),
+                        "read a component through a contract module",
+                    ),
+                ],
+                ..CapabilityDesc::new(eval::ID, Effects::Destructive)
+            },
+            eval::run,
+        )?;
+        ctx.capability(
+            CapabilityDesc {
+                title: "Describe script API".into(),
+                summary: "Returns the TypeScript declarations of a module, API table, component \
+                          or channel for script.eval, or of `luna` itself."
+                    .into(),
+                description: "Give one of `module` (its contract module), `api` (a table's \
+                              name), `component` or `channel` (full names); with none, the \
+                              declarations of the `luna` runtime, `luna.d.ts`, whose `EvalLuna` \
+                              is what `script.eval` code gets as `luna`. `docs` lists each \
+                              declared item's doc summary and its `eval` examples."
+                    .into(),
+                keywords: vec![
+                    "script".into(),
+                    "typescript".into(),
+                    "declarations".into(),
+                    "types".into(),
+                    "api".into(),
+                ],
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "module": { "type": "string" },
+                        "api": { "type": "string" },
+                        "component": { "type": "string" },
+                        "channel": { "type": "string" },
+                    },
+                }),
+                idempotent: true,
+                examples: vec![
+                    Example::new(json!({}), "the luna runtime"),
+                    Example::new(
+                        json!({ "module": MODULE }),
+                        "the script host's contract module",
+                    ),
+                    Example::new(
+                        json!({ "component": "luna-script::ScriptSettings" }),
+                        "one component",
+                    ),
+                ],
+                ..CapabilityDesc::new("script.describe", Effects::ReadOnly)
+            },
+            describe::describe,
         )?;
         Ok(())
     }
