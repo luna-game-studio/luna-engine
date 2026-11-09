@@ -69,7 +69,8 @@ MB=$T/moonbit-0.10.20+65efd5b93
 if want moonbit; then
   # moon builds the C (and a static archive); the shared library is linked here from moon's C
   # output, the stubs and the runtime: once as moon compiles it (stubs in their own object, so
-  # every column access is a call) and once with link-time optimisation (stubs inlined).
+  # every column access is a call through the PLT) and once with link-time optimisation and no
+  # semantic interposition, so the stubs can be inlined.
   step moonbit
   if ( cd langs/moonbit && PATH=$MB/bin:$PATH MOON_HOME=$MB moon build --target native --release --target-dir "$GEN/moon" ); then
     C=$GEN/moon/native/release/build/systems/systems.c
@@ -79,7 +80,7 @@ if want moonbit; then
     else
       echo "moonbit failed"; fail=1
     fi
-    if gcc -O3 -flto -fPIC -shared -I"$MB/include" "$C" langs/moonbit/systems/stub.c $RT -lm -Wl,--no-undefined -o "$OUT/libmoonbit-lto.so"; then
+    if gcc -O3 -flto -fno-semantic-interposition -fPIC -shared -I"$MB/include" "$C" langs/moonbit/systems/stub.c $RT -lm -Wl,--no-undefined -o "$OUT/libmoonbit-lto.so"; then
       ok moonbit-lto "$OUT/libmoonbit-lto.so"
     else
       echo "moonbit-lto failed"; fail=1

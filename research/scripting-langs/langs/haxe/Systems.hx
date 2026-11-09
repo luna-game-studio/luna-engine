@@ -1,34 +1,97 @@
-// The large-scale ECS systems in Haxe for HashLink (HL/C natively): `chunk(sys, n, c0, c1, c2)`
-// runs system `sys` over `n` rows of raw POD columns, read and written through `hl.Bytes` (a raw
-// pointer in HashLink). Host functions are HashLink natives that the C glue provides.
-import hl.Bytes;
+// The large-scale ECS systems in Haxe: `chunk(sys, n, c0, c1, c2)` runs system `sys` over `n`
+// rows of raw POD columns. One source, two targets:
+// - HashLink (HL/C natively): a column is an `hl.Bytes` (a raw pointer); host functions are
+//   HashLink natives that the C glue provides.
+// - JavaScript (the browser): a column is a byte address in the engine module's memory, read and
+//   written in place through typed-array views; host functions are the engine's exports.
+#if hl
+typedef Ptr = hl.Bytes;
+typedef F32 = Single;
+#else
+typedef Ptr = Int;
+// JavaScript computes in doubles; the typed-array stores round to f32.
+typedef F32 = Float;
+#end
+
+class M {
+	#if hl
+	public static inline function f(p:Ptr, i:Int):F32
+		return p.getF32(i << 2);
+
+	public static inline function sf(p:Ptr, i:Int, v:F32):Void
+		p.setF32(i << 2, v);
+
+	public static inline function u(p:Ptr, i:Int):Int
+		return p.getI32(i << 2);
+
+	public static inline function su(p:Ptr, i:Int, v:Int):Void
+		p.setI32(i << 2, v);
+
+	public static inline function isNull(p:Ptr):Bool
+		return p == null;
+	#else
+	public static var F32:js.lib.Float32Array;
+	public static var U32:js.lib.Uint32Array;
+
+	public static inline function f(p:Ptr, i:Int):F32
+		return F32[(p >> 2) + i];
+
+	public static inline function sf(p:Ptr, i:Int, v:F32):Void
+		F32[(p >> 2) + i] = v;
+
+	public static inline function u(p:Ptr, i:Int):Int
+		return U32[(p >> 2) + i];
+
+	public static inline function su(p:Ptr, i:Int, v:Int):Void
+		U32[(p >> 2) + i] = v;
+
+	public static inline function isNull(p:Ptr):Bool
+		return p == 0;
+	#end
+}
 
 @:keep
+#if js @:expose #end
 class Systems {
-	static inline var DT:Single = 1.0 / 60.0;
-	static inline var STEER_GAIN:Single = 2.0;
-	static inline var COHESION:Single = 0.5;
-	static inline var BOUND:Single = 120.0;
-	static inline var VIEW_R2:Single = 3600.0;
+	static inline var DT:F32 = 1.0 / 60.0;
+	static inline var STEER_GAIN:F32 = 2.0;
+	static inline var COHESION:F32 = 0.5;
+	static inline var BOUND:F32 = 120.0;
+	static inline var VIEW_R2:F32 = 3600.0;
 	static inline var ANCHORS = 8;
 
 	static var frame = 0;
 	static var every = 100;
-	static var anchors:Bytes;
+	static var anchors:Array<F32> = [for (_ in 0...3 * ANCHORS) 0.0];
 
-	@:hlNative("lhost", "get") static function get(lo:Int, hi:Int):Bytes {
+	#if hl
+	@:hlNative("lhost", "get") static function get(lo:Int, hi:Int):Ptr {
 		return null;
 	}
 
-	@:hlNative("lhost", "send") static function send(lo:Int, hi:Int, amount:Single):Void {}
+	@:hlNative("lhost", "send") static function send(lo:Int, hi:Int, amount:F32):Void {}
 
 	@:hlNative("lhost", "add") static function add(a:Float, b:Float):Float {
 		return 0;
 	}
+	#else
+	static inline function get(lo:Int, hi:Int):Ptr
+		return js.Syntax.code("luna_host_get({0}, {1})", lo, hi);
 
-	public static function main() {
-		anchors = new Bytes(4 * 3 * ANCHORS);
+	static inline function send(lo:Int, hi:Int, amount:F32):Void
+		js.Syntax.code("luna_host_send({0}, {1}, {2})", lo, hi, amount);
+
+	static inline function add(a:Float, b:Float):Float
+		return js.Syntax.code("luna_host_add({0}, {1})", a, b);
+
+	/** Points the column views at the engine module's memory (again after it grows). */
+	public static function setMemory(buffer:js.lib.ArrayBuffer):Void {
+		M.F32 = new js.lib.Float32Array(buffer);
+		M.U32 = new js.lib.Uint32Array(buffer);
 	}
+	#end
+
+	public static function main() {}
 
 	public static function setFrame(f:Int, e:Int):Void {
 		frame = f;
@@ -46,7 +109,7 @@ class Systems {
 		return acc;
 	}
 
-	public static function chunk(sys:Int, n:Int, c0:Bytes, c1:Bytes, c2:Bytes):Float {
+	public static function chunk(sys:Int, n:Int, c0:Ptr, c1:Ptr, c2:Ptr):Float {
 		switch (sys) {
 			case 0:
 				integrate(n, c0, c1);
@@ -76,138 +139,129 @@ class Systems {
 		return 0.0;
 	}
 
-	static function integrate(n:Int, p:Bytes, v:Bytes) {
-		for (i in 0...3 * n) {
-			var o = i << 2;
-			p.setF32(o, p.getF32(o) + v.getF32(o) * DT);
-		}
+	static function integrate(n:Int, p:Ptr, v:Ptr) {
+		for (i in 0...3 * n)
+			M.sf(p, i, M.f(p, i) + M.f(v, i) * DT);
 	}
 
-	static function steer(n:Int, t:Bytes, p:Bytes, v:Bytes) {
+	static function steer(n:Int, t:Ptr, p:Ptr, v:Ptr) {
 		for (i in 0...n) {
-			var o = get(t.getI32(i << 3), t.getI32((i << 3) + 4));
-			if (o == null)
+			var o = get(M.u(t, 2 * i), M.u(t, 2 * i + 1));
+			if (M.isNull(o))
 				continue;
-			var a = i * 12;
-			var dx:Single = o.getF32(0) - p.getF32(a);
-			var dy:Single = o.getF32(4) - p.getF32(a + 4);
-			var dz:Single = o.getF32(8) - p.getF32(a + 8);
-			var s:Single = STEER_GAIN * DT / Math.sqrt(dx * dx + dy * dy + dz * dz + 1.0);
-			v.setF32(a, v.getF32(a) + dx * s);
-			v.setF32(a + 4, v.getF32(a + 4) + dy * s);
-			v.setF32(a + 8, v.getF32(a + 8) + dz * s);
+			var dx:F32 = M.f(o, 0) - M.f(p, 3 * i);
+			var dy:F32 = M.f(o, 1) - M.f(p, 3 * i + 1);
+			var dz:F32 = M.f(o, 2) - M.f(p, 3 * i + 2);
+			var s:F32 = STEER_GAIN * DT / Math.sqrt(dx * dx + dy * dy + dz * dz + 1.0);
+			M.sf(v, 3 * i, M.f(v, 3 * i) + dx * s);
+			M.sf(v, 3 * i + 1, M.f(v, 3 * i + 1) + dy * s);
+			M.sf(v, 3 * i + 2, M.f(v, 3 * i + 2) + dz * s);
 		}
 	}
 
-	static function flock(n:Int, p:Bytes, v:Bytes) {
-		var an = anchors;
+	static function flock(n:Int, p:Ptr, v:Ptr) {
+		var a = anchors;
 		for (k in 0...ANCHORS) {
 			var o = get(k, 1);
-			an.setF32(k * 12, o.getF32(0));
-			an.setF32(k * 12 + 4, o.getF32(4));
-			an.setF32(k * 12 + 8, o.getF32(8));
+			a[3 * k] = M.f(o, 0);
+			a[3 * k + 1] = M.f(o, 1);
+			a[3 * k + 2] = M.f(o, 2);
 		}
-		var c:Single = COHESION * DT;
+		var c:F32 = COHESION * DT;
 		for (i in 0...n) {
-			var a = i * 12;
-			var x = p.getF32(a), y = p.getF32(a + 4), z = p.getF32(a + 8);
-			var best:Single = Math.POSITIVE_INFINITY;
+			var x = M.f(p, 3 * i), y = M.f(p, 3 * i + 1), z = M.f(p, 3 * i + 2);
+			var best:F32 = Math.POSITIVE_INFINITY;
 			var bi = 0;
 			for (k in 0...ANCHORS) {
-				var dx:Single = an.getF32(k * 12) - x;
-				var dy:Single = an.getF32(k * 12 + 4) - y;
-				var dz:Single = an.getF32(k * 12 + 8) - z;
-				var d2:Single = dx * dx + dy * dy + dz * dz;
+				var dx:F32 = a[3 * k] - x;
+				var dy:F32 = a[3 * k + 1] - y;
+				var dz:F32 = a[3 * k + 2] - z;
+				var d2:F32 = dx * dx + dy * dy + dz * dz;
 				if (d2 < best) {
 					best = d2;
 					bi = k;
 				}
 			}
-			v.setF32(a, v.getF32(a) + (an.getF32(bi * 12) - x) * c);
-			v.setF32(a + 4, v.getF32(a + 4) + (an.getF32(bi * 12 + 4) - y) * c);
-			v.setF32(a + 8, v.getF32(a + 8) + (an.getF32(bi * 12 + 8) - z) * c);
+			M.sf(v, 3 * i, M.f(v, 3 * i) + (a[3 * bi] - x) * c);
+			M.sf(v, 3 * i + 1, M.f(v, 3 * i + 1) + (a[3 * bi + 1] - y) * c);
+			M.sf(v, 3 * i + 2, M.f(v, 3 * i + 2) + (a[3 * bi + 2] - z) * c);
 		}
 	}
 
-	static function bounds(n:Int, p:Bytes, v:Bytes) {
+	static function bounds(n:Int, p:Ptr, v:Ptr) {
 		for (i in 0...3 * n) {
-			var o = i << 2;
-			var x = p.getF32(o);
+			var x = M.f(p, i);
 			if (x > BOUND) {
-				p.setF32(o, BOUND);
-				v.setF32(o, -v.getF32(o));
+				M.sf(p, i, BOUND);
+				M.sf(v, i, -M.f(v, i));
 			} else if (x < -BOUND) {
-				p.setF32(o, -BOUND);
-				v.setF32(o, -v.getF32(o));
+				M.sf(p, i, -BOUND);
+				M.sf(v, i, -M.f(v, i));
 			}
 		}
 	}
 
-	static function cull(n:Int, p:Bytes, f:Bytes) {
+	static function cull(n:Int, p:Ptr, f:Ptr) {
 		for (i in 0...n) {
-			var a = i * 12;
-			var x = p.getF32(a), y = p.getF32(a + 4), z = p.getF32(a + 8);
-			f.setI32(i << 3, x * x + y * y + z * z < VIEW_R2 ? 1 : 0);
+			var x = M.f(p, 3 * i), y = M.f(p, 3 * i + 1), z = M.f(p, 3 * i + 2);
+			M.su(f, 2 * i, x * x + y * y + z * z < VIEW_R2 ? 1 : 0);
 		}
 	}
 
-	static function regen(n:Int, h:Bytes) {
+	static function regen(n:Int, h:Ptr) {
 		for (i in 0...n) {
-			var a = i * 12;
-			var hp:Single = h.getF32(a) + h.getF32(a + 8) * DT;
+			var hp:F32 = M.f(h, 3 * i) + M.f(h, 3 * i + 2) * DT;
 			if (hp < 0)
 				hp = 0;
-			var max = h.getF32(a + 4);
+			var max = M.f(h, 3 * i + 1);
 			if (hp > max)
 				hp = max;
-			h.setF32(a, hp);
+			M.sf(h, 3 * i, hp);
 		}
 	}
 
-	static function cooldown(n:Int, c:Bytes) {
+	static function cooldown(n:Int, c:Ptr) {
 		for (i in 0...n) {
-			var a = i << 3;
-			var t:Single = c.getF32(a) - DT;
+			var t:F32 = M.f(c, 2 * i) - DT;
 			if (t <= 0)
-				t += c.getF32(a + 4);
-			c.setF32(a, t);
+				t += M.f(c, 2 * i + 1);
+			M.sf(c, 2 * i, t);
 		}
 	}
 
-	static function count(n:Int, h:Bytes, f:Bytes):Float {
+	static function count(n:Int, h:Ptr, f:Ptr):Float {
 		var k = 0;
 		for (i in 0...n) {
-			if (f.getI32(i << 3) != 0 && h.getF32(i * 12) < 0.5 * h.getF32(i * 12 + 4))
+			if (M.u(f, 2 * i) != 0 && M.f(h, 3 * i) < 0.5 * M.f(h, 3 * i + 1))
 				k++;
 		}
 		return k;
 	}
 
-	static function random(n:Int, t:Bytes, a:Bytes) {
+	static function random(n:Int, t:Ptr, a:Ptr) {
 		for (i in 0...n) {
-			var o = get(t.getI32(i << 3), t.getI32((i << 3) + 4));
-			if (o == null)
+			var o = get(M.u(t, 2 * i), M.u(t, 2 * i + 1));
+			if (M.isNull(o))
 				continue;
-			var b = i * 12;
-			a.setF32(b, a.getF32(b) + o.getF32(0));
-			a.setF32(b + 4, a.getF32(b + 4) + o.getF32(4));
-			a.setF32(b + 8, a.getF32(b + 8) + o.getF32(8));
+			M.sf(a, 3 * i, M.f(a, 3 * i) + M.f(o, 0));
+			M.sf(a, 3 * i + 1, M.f(a, 3 * i + 1) + M.f(o, 1));
+			M.sf(a, 3 * i + 2, M.f(a, 3 * i + 2) + M.f(o, 2));
 		}
 	}
 
-	static function sendSys(n:Int, e:Bytes, h:Bytes) {
+	static function sendSys(n:Int, e:Ptr, h:Ptr) {
 		for (i in 0...n) {
-			var lo = e.getI32(i << 3);
+			var lo = M.u(e, 2 * i);
 			if ((lo + frame) % every == 0)
-				send(lo, e.getI32((i << 3) + 4), h.getF32(i * 12));
+				send(lo, M.u(e, 2 * i + 1), M.f(h, 3 * i));
 		}
 	}
 
 	// Event records: entity (two u32s), amount (f32), padding.
-	static function read(n:Int, r:Bytes):Float {
+	static function read(n:Int, r:Ptr):Float {
 		var sum = 0.0;
 		for (i in 0...n)
-			sum += r.getF32((i << 4) + 8);
+			sum += M.f(r, 4 * i + 2);
 		return sum;
 	}
 }

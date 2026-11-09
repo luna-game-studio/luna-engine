@@ -39,6 +39,8 @@ def run(cmd, out, rep=None, timeout=3600):
         r = json.loads(line)
         r["rep"] = rep
         out.write(json.dumps(r) + "\n")
+        # Also on stdout, so the caller's log keeps every record.
+        print(json.dumps(r), flush=True)
         s = sorted(r.get("samples") or [0])
         print("  ", {k: v for k, v in r.items() if k != "samples"} | {"median": s[len(s) // 2]},
               file=sys.stderr, flush=True)

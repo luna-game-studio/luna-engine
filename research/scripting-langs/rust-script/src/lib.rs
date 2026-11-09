@@ -31,6 +31,7 @@ static mut FRAME: u32 = 0;
 static mut EVERY: u32 = 100;
 
 #[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "env")]
 unsafe extern "C" {
     fn luna_host_get(lo: u32, hi: u32) -> *const f32;
     fn luna_host_send(lo: u32, hi: u32, amount: f32);

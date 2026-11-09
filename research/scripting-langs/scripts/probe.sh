@@ -12,5 +12,8 @@ clang -print-targets 2>/dev/null | grep -i wasm
 ls "$HOME"; ls "$HOME/tools" 2>/dev/null
 df -h /var/tmp | tail -1
 nproc
-ldconfig -p | grep -E "libgc\.|libSDL2|libGL\.|libpng|libvorbis|libuv|libmbedtls|libopenal|libturbojpeg|libsqlite3|libatomic" | head -20
+ldconfig -p | grep -E "libgc\.|libSDL2|libGL\.|libpng|libvorbis|libuv|libmbedtls|libopenal|libturbojpeg|libsqlite3|libatomic|libneko" | head -20
 ls /usr/include/SDL2 2>&1 | head -2
+# A C library for wasm32 (Nim and V reach the web through C).
+ls -d /usr/share/wasi-sysroot /usr/lib/wasi-libc /opt/wasi-sdk 2>&1
+echo '#include <string.h>' | clang --target=wasm32-wasi -x c -c - -o /dev/null 2>&1 | head -2
