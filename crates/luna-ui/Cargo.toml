@@ -17,7 +17,9 @@ luna-renderer = { path = "../luna-renderer" }
 luna-platform-module = { path = "../luna-platform-module" }
 luna-platform = { path = "../luna-platform" }
 luna-text = { path = "../luna-text" }
+luna-scene = { path = "../luna-scene" }
 bytemuck = "1.25"
+glam = "0.34"
 resvg = { version = "0.49.0", default-features = false }
 serde_json = "1"
 log = "0.4"

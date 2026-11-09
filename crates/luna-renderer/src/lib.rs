@@ -44,7 +44,7 @@ pub use import::{
     IMAGE_IMPORTER, IMAGE_IMPORTER_VERSION, MESH_IMPORTER, MESH_IMPORTER_VERSION, RENDER_IMPORT,
     RenderImportModule,
 };
-pub use lod::LodProjection;
+pub use lod::{LodProjection, camera_ray};
 pub use slots::{
     BINDINGS_BLOB, Binding, DATA_BLOB, ERROR_BLOB, FRAME_TARGET, FrameTarget, GpuBuffer,
     GpuReadback, GpuTexture, READBACK_BLOB, RenderPass, Slot, WGSL_BLOB, set_pass_bindings,
