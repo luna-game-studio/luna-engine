@@ -778,3 +778,32 @@ fn a_move_the_change_log_dropped_is_still_applied() {
         "{t:?}"
     );
 }
+
+#[test]
+fn prefab_and_disabled_entities_have_no_body_until_the_tag_goes() {
+    let mut app = app();
+    run(&mut app, 1);
+    let off = ball(&mut app, [0.0, 3.0, 0.0]);
+    app.world.insert(off, (luna_ecs::Disabled {},));
+    let prefab = ball(&mut app, [2.0, 3.0, 0.0]);
+    app.world.insert(prefab, (luna_ecs::Prefab {},));
+    run(&mut app, 10);
+    assert!(app.world.get::<PhysicsBody>(off).is_none());
+    assert!(app.world.get::<PhysicsBody>(prefab).is_none());
+    assert_eq!((y(&app, off), y(&app, prefab)), (3.0, 3.0));
+
+    app.world.remove::<luna_ecs::Disabled>(off);
+    run(&mut app, 10);
+    assert!(
+        y(&app, off) < 2.9,
+        "falls once enabled: y = {}",
+        y(&app, off)
+    );
+
+    app.world.insert(off, (luna_ecs::Disabled {},));
+    run(&mut app, 1);
+    assert!(app.world.get::<PhysicsBody>(off).is_none());
+    let held = y(&app, off);
+    run(&mut app, 10);
+    assert_eq!(y(&app, off), held, "a disabled entity's body is gone");
+}

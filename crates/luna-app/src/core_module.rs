@@ -985,6 +985,11 @@ fn ecs_snapshot_restore(app: &mut App, args: Value) -> Result<Value, CapError> {
         return Ok(json!({ "entities": w.entity_count(), "remapped": pairs }));
     }
     w.restore(&bytes)?;
+    // Invocations in the restored queue belong to the past; the next boundary runs those queued
+    // from now on.
+    let requests = w.channel_id(<crate::InvokeRequest as luna_ecs::Component>::NAME);
+    let requests = requests.unwrap();
+    app.requests = w.channel_cursor(requests);
     Ok(json!({ "entities": w.entity_count() }))
 }
 

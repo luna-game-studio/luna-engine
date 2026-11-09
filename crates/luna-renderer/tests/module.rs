@@ -183,6 +183,28 @@ fn a_hidden_instance_is_not_drawn_until_it_is_shown_again() {
     assert_eq!(instances(&mut app), 1);
 }
 
+#[test]
+fn prefab_and_disabled_instances_are_not_drawn_until_the_tag_goes() {
+    let mut app = scene();
+    let mut instance = None;
+    app.world
+        .query::<(luna_ecs::Entity, &MeshInstance)>()
+        .for_each(&mut app.world, |(e, _)| instance = Some(e));
+    let e = instance.unwrap();
+    let instances =
+        |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["instances"].clone();
+    app.world.insert(e, (luna_ecs::Disabled {},));
+    app.update();
+    assert_eq!(instances(&mut app), 0);
+    app.world.remove::<luna_ecs::Disabled>(e);
+    app.world.insert(e, (luna_ecs::Prefab {},));
+    app.update();
+    assert_eq!(instances(&mut app), 0);
+    app.world.remove::<luna_ecs::Prefab>(e);
+    app.update();
+    assert_eq!(instances(&mut app), 1);
+}
+
 /// `scene()` with `n - 1` more instances of its sphere, behind and beside the camera too.
 #[test]
 fn gpu_counts_are_unknown_on_the_null_backend_which_runs_no_shaders() {

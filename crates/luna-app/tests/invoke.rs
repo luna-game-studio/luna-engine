@@ -96,6 +96,44 @@ fn an_invocation_queued_in_a_frame_runs_after_it_and_its_result_is_read_the_next
 }
 
 #[test]
+fn invocations_queued_after_a_restore_that_rewound_the_queue_still_run() {
+    let mut app = app();
+    let saved = app.invoke("ecs.snapshot.save", json!({ "channels": true }));
+    let snapshot = saved.unwrap()["snapshot"].clone();
+    for _ in 0..3 {
+        invoke_async(&mut app.world, "ecs.spawn", json!({ "components": {} })).unwrap();
+    }
+    app.update();
+    app.invoke("ecs.snapshot.restore", json!({ "snapshot": snapshot }))
+        .unwrap();
+    let ticket = invoke_async(&mut app.world, "ecs.spawn", json!({ "components": {} })).unwrap();
+    assert_eq!(results_of_next_frame(&mut app), vec![ticket]);
+}
+
+/// The tickets the invoke boundary answers in the next frame.
+fn results_of_next_frame(app: &mut App) -> Vec<u64> {
+    let results = app.world.channel_id(InvokeResult::NAME).unwrap();
+    let mut cursor = app.world.channel_cursor(results);
+    app.update();
+    let events = app.world.read_events(&mut cursor).unwrap();
+    events.map(|e| invoke_result(&e).0).collect()
+}
+
+#[test]
+fn invocations_queued_in_a_restored_snapshot_do_not_run() {
+    let mut saved = app();
+    invoke_async(&mut saved.world, "ecs.spawn", json!({ "components": {} })).unwrap();
+    let snapshot = saved.invoke("ecs.snapshot.save", json!({ "channels": true }));
+    let mut app = app();
+    app.invoke(
+        "ecs.snapshot.restore",
+        json!({ "snapshot": snapshot.unwrap()["snapshot"] }),
+    )
+    .unwrap();
+    assert_eq!(results_of_next_frame(&mut app), Vec::<u64>::new());
+}
+
+#[test]
 fn invocations_run_in_queue_order_and_each_gets_its_own_ticket() {
     let mut app = app();
     ask(&mut app, "ecs.spawn", json!({ "components": {} }));

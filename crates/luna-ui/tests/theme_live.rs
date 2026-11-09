@@ -4,7 +4,6 @@
 use luna_app::App;
 use luna_renderer::{Backend, RendererConfig, RendererModule, Target};
 use luna_ui::assert_events;
-use luna_ui::draw::UiDrawStats;
 use luna_ui::style::*;
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;

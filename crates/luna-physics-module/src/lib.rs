@@ -47,7 +47,7 @@ use std::sync::{Arc, Mutex};
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest, SlotOwner};
 use luna_ecs::{
-    CORE, ChangeCursor, ComponentId, Entity, FIXED_ANCHOR, FixedTime, QueryState, Stage,
+    CORE, ChangeCursor, Disabled, Entity, FIXED_ANCHOR, FixedTime, Prefab, QueryState, Stage,
     SystemDesc, World, component,
 };
 use luna_physics::body::{
@@ -480,9 +480,10 @@ pub struct Physics {
     /// The `Transform` pose and `Velocity` each body in `applied` and its entity last agreed on,
     /// by body index; sync-out writes the entries of other slots too, and they are never read.
     synced: Vec<(Pose, Motion)>,
-    /// Where sync-in stopped reading the change logs of `Transform`, `RigidBody`, `Velocity` and
-    /// `PhysicsBody` (in that order); `None` until the first sync-in and after a log overflowed.
-    cursors: Option<[ChangeCursor; 4]>,
+    /// Where sync-in stopped reading the change logs of `Transform`, `RigidBody`, `Velocity`,
+    /// `PhysicsBody`, `Prefab` and `Disabled` (in that order); `None` until the first sync-in and
+    /// after a log overflowed.
+    cursors: Option<[ChangeCursor; 6]>,
     /// Entities changed between sync-in and sync-out, for the next sync-in.
     pending: Vec<Entity>,
     layers: PhysicsLayerTable,
@@ -849,72 +850,45 @@ impl Physics {
             return;
         }
         if let Some(id) = world.get::<PhysicsBody>(entity).map(|pb| body_id(pb.id)) {
-            OutColumns::new(world).write(world, self, id, &[], &[]);
+            write_out(world, self, id, &[], &[]);
         }
     }
 }
 
-/// The component ids sync-out writes through, resolved once per run.
-#[derive(Clone, Copy)]
-struct OutColumns {
-    body: ComponentId,
-    transform: ComponentId,
-    velocity: ComponentId,
-}
-
-impl OutColumns {
-    fn new(world: &mut World) -> Self {
-        OutColumns {
-            body: world.register::<PhysicsBody>(),
-            transform: world.register::<Transform>(),
-            velocity: world.register::<Velocity>(),
+/// Copies body `id`'s pose and velocity into its entity, if that entity still holds the body.
+/// Entities in `moved` keep their `Transform`, those in `spun` their `Velocity` (both sorted).
+fn write_out(
+    world: &mut World,
+    physics: &mut Physics,
+    id: BodyId,
+    moved: &[Entity],
+    spun: &[Entity],
+) {
+    let Some(body) = physics.world.body(id) else {
+        return;
+    };
+    let Some(e) = Entity::from_bits(body.user_data()) else {
+        return;
+    };
+    if world.get::<PhysicsBody>(e).map(|b| b.id) != Some(id.to_bits()) {
+        return;
+    }
+    let (pose, motion) = state_of(body);
+    let mut synced = physics.synced.get_mut(id.index() as usize);
+    if !listed(moved, e)
+        && let Some(t) = world.get_mut::<Transform>(e)
+    {
+        (t.translation, t.rotation) = pose;
+        if let Some(s) = synced.as_deref_mut() {
+            s.0 = pose;
         }
     }
-
-    /// Copies body `id`'s pose and velocity into its entity, if that entity still holds the body.
-    /// Entities in `moved` keep their `Transform`, those in `spun` their `Velocity` (both sorted).
-    fn write(
-        self,
-        world: &mut World,
-        physics: &mut Physics,
-        id: BodyId,
-        moved: &[Entity],
-        spun: &[Entity],
-    ) {
-        let Some(body) = physics.world.body(id) else {
-            return;
-        };
-        let Some(e) = Entity::from_bits(body.user_data()) else {
-            return;
-        };
-        // SAFETY: each id was registered for the type it is cast to, and columns are aligned.
-        let owner = world
-            .get_raw(e, self.body)
-            .map(|p| unsafe { (*(p as *const PhysicsBody)).id });
-        if owner != Some(id.to_bits()) {
-            return;
-        }
-        let (pose, motion) = state_of(body);
-        let mut synced = physics.synced.get_mut(id.index() as usize);
-        if !listed(moved, e)
-            && let Some(p) = world.get_raw_mut(e, self.transform)
-        {
-            // SAFETY: as above; `&mut World` makes the write exclusive.
-            let t = unsafe { &mut *(p as *mut Transform) };
-            (t.translation, t.rotation) = pose;
-            if let Some(s) = synced.as_deref_mut() {
-                s.0 = pose;
-            }
-        }
-        if !listed(spun, e)
-            && let Some(p) = world.get_raw_mut(e, self.velocity)
-        {
-            // SAFETY: as above.
-            let v = unsafe { &mut *(p as *mut Velocity) };
-            (v.linear, v.angular) = motion;
-            if let Some(s) = synced {
-                s.1 = motion;
-            }
+    if !listed(spun, e)
+        && let Some(v) = world.get_mut::<Velocity>(e)
+    {
+        (v.linear, v.angular) = motion;
+        if let Some(s) = synced {
+            s.1 = motion;
         }
     }
 }
@@ -941,7 +915,7 @@ fn state_of(body: &Body) -> (Pose, Motion) {
 }
 
 /// Writes the bodies marked in `todo` (a bit per body slot) into the rows that hold them, in row
-/// order, as [`OutColumns::write`] would, and unmarks them. Returns how many it wrote; a body
+/// order, as [`write_out`] would, and unmarks them. Returns how many it wrote; a body
 /// whose entity lacks `Transform` or `Velocity` stays marked.
 fn write_rows(
     world: &mut World,
@@ -1563,18 +1537,20 @@ fn reshape_bodies(world: &World, physics: &mut Physics, edited: &[Entity]) {
     }
 }
 
-fn track_logs(world: &mut World) -> [ChangeCursor; 4] {
+fn track_logs(world: &mut World) -> [ChangeCursor; 6] {
     let ids = [
         world.register::<Transform>(),
         world.register::<RigidBody>(),
         world.register::<Velocity>(),
         world.register::<PhysicsBody>(),
+        world.register::<Prefab>(),
+        world.register::<Disabled>(),
     ];
     ids.map(|id| world.track_changes(id))
 }
 
 /// Hands each log's entities since its cursor to `read` with the log's index (`Transform`,
-/// `RigidBody`, `Velocity`, `PhysicsBody`), moving the cursors to the logs' ends. False when there
+/// `RigidBody`, `Velocity`, `PhysicsBody`, `Prefab`, `Disabled`), moving the cursors to the logs' ends. False when there
 /// are no cursors or a log dropped entries they had not read.
 fn read_logs(world: &World, physics: &mut Physics, mut read: impl FnMut(usize, &[Entity])) -> bool {
     let Some(cursors) = &mut physics.cursors else {
@@ -1597,10 +1573,17 @@ fn skip_own_writes(world: &World, physics: &mut Physics) {
     }
 }
 
-/// Whether `e` still holds the `RigidBody` and the id of body `id`.
+/// Whether `e` still holds the `RigidBody` and the id of body `id`, and is neither a prefab nor
+/// disabled.
 fn owns(world: &World, e: Entity, id: BodyId) -> bool {
     world.get::<PhysicsBody>(e).map(|p| p.id) == Some(id.to_bits())
         && world.get::<RigidBody>(e).is_some()
+        && !tagged(world, e)
+}
+
+/// Prefabs and disabled entities are data, not part of the simulation.
+fn tagged(world: &World, e: Entity) -> bool {
+    world.get::<Prefab>(e).is_some() || world.get::<Disabled>(e).is_some()
 }
 
 /// Whether `e` needs a body made: it has no `PhysicsBody`, or one naming a body this cache did not
@@ -1626,6 +1609,7 @@ fn sync_entities(world: &mut World, physics: &mut Physics, changed: &[Entity]) {
         .copied()
         .filter(|&e| {
             unmade(world, physics, e)
+                && !tagged(world, e)
                 && world.get::<RigidBody>(e).is_some()
                 && world.get::<Transform>(e).is_some()
         })
@@ -1986,10 +1970,9 @@ pub fn sync_out(world: &mut World) {
         left -= write_rows(world, &mut physics, &mut todo, &moved, &spun);
     }
     if left > 0 {
-        let columns = OutColumns::new(world);
         for &id in asleep.iter().chain(&ids) {
             if marked(&todo, id) {
-                columns.write(world, &mut physics, id, &moved, &spun);
+                write_out(world, &mut physics, id, &moved, &spun);
             }
         }
     }

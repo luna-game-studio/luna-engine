@@ -3,7 +3,6 @@
 
 use luna_ui::testing::UiTestApp;
 use luna_ui::text::*;
-use luna_ui::*;
 
 fn label(ui: &mut UiTestApp, text: &str) -> luna_ecs::Entity {
     let root = ui.root;

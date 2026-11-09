@@ -8,8 +8,8 @@ use luna_physics_module::hair::{restore_hair_bytes, save_hair_bytes};
 use luna_physics_module::luna_physics::math::Quat;
 use luna_physics_module::query::{BodyPush, BodyRef, QUERY, RayQuery, ShapeQuery, query_api};
 use luna_physics_module::{
-    MotionType, Physics, PhysicsDebugDraw, PhysicsModule, RigidBody, ShapeDesc, Velocity,
-    remove_body, restore_state, save_state, spawn_body, sync_in,
+    MotionType, Physics, PhysicsModule, RigidBody, ShapeDesc, Velocity, remove_body, restore_state,
+    save_state, spawn_body, sync_in,
 };
 use luna_scene::Transform;
 

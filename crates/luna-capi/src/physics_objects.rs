@@ -6,7 +6,6 @@
 use std::ffi::c_char;
 
 use luna_ecs::Entity;
-use luna_physics_module::Physics;
 use luna_physics_module::character::{CharacterState, move_character};
 use luna_physics_module::hair::{PHYSICS_HAIR, PhysicsHairModule};
 use luna_physics_module::layers::add_group_filter;
