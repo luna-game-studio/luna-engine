@@ -112,11 +112,47 @@ _Avoid_: Schema (for a module's data), public types
 A Module whose build is static: compiled into the engine binary, disabled and re-enabled while running, new code only after a restart.
 
 **Hot Module**:
-A Module whose build is native or wasm: loaded from a file at runtime through the Host API, and loaded, unloaded and reloaded while running.
+A Module whose build is native, wasm or script: loaded from a file at runtime through the Host API, and loaded, unloaded and reloaded while running.
 _Avoid_: DLL plugin, mod
 
+**Script Module**:
+A Hot Module written in TypeScript (or JavaScript): an entry file exporting `load`, a sidecar Manifest, and the files beside them, loaded by the Script Host.
+_Avoid_: Script (for a whole module), behaviour, mod
+
+**Script Host**:
+The Module `luna.script`, which registers the Module Loader for script files and runs Script Modules and `script.eval` on a JavaScript engine.
+_Avoid_: Script engine (for the Module), VM (for the Module)
+
+**Executor**:
+The part of the module host that runs one Hot Module's code (a native library, a WebAssembly engine or a JavaScript engine) behind the module ABI, while the host keeps every check.
+_Avoid_: Runtime (for this), backend (except for the JS engine choice), VM
+
+**Module Loader**:
+A registration through which a Module teaches the host to load Hot Modules from a new file type; the loaded Modules require the Module that registered it.
+_Avoid_: Importer (reserved for assets), plugin loader
+
+**Contract Module**:
+The generated JavaScript module, named after a Module, through which a Script Module imports that Module's Components, Event Channels and API Tables.
+_Avoid_: Bindings module, typings
+
+**Trusted Module**:
+A Module the App's policy runs without a sandbox (static and native Modules, and Script Modules while the policy trusts them); its Grants are still checked at every boundary.
+_Avoid_: Privileged module, unsafe module
+
+**Fuel**:
+The per-frame work budget of a sandboxed Module, counted by its Executor; running out is `LIMIT` and faults the Module. A safety net, not a gameplay budget: its units differ between Executors.
+_Avoid_: Gas, instruction budget
+
+**Script Realm**:
+The separate JavaScript global object Script Modules run in on the web, from which non-deterministic globals are removed.
+_Avoid_: Sandbox (it is not one), iframe (for the concept)
+
+**Replica**:
+A second instance of a Hot Module's loaded code on another worker thread, for the chunks of its parallel Systems; it repeats the Module's registrations without registering anything.
+_Avoid_: Worker module, clone
+
 **Host API**:
-The versioned, append-only function table (native) or import module (wasm) through which a Hot Module, a script host or C reaches the Core.
+The versioned, append-only function table (native) or import module (wasm) through which a Hot Module, the Script Host or C reaches the Core.
 _Avoid_: Engine API (for the host table)
 
 **API Table**:

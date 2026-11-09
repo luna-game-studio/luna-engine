@@ -11,3 +11,7 @@ A scripting language enters luna as a module that embeds a VM and speaks the sam
 
 - `module_begin` / `module_end` with a manifest is part of the host ABI, not only the C API.
 - A wasm script host's sandbox applies each script's grants intersected with its own.
+
+## Status
+
+The rule stands. The consequence that `module_begin` / `module_end` join the host ABI is superseded by ADR 0023: the script host is a static module that registers a module loader, so no host function is needed.
