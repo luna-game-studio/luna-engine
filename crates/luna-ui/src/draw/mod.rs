@@ -635,8 +635,13 @@ impl Draw {
             textures.get(t)
         };
         let boxes = paint::paint(&behind, world, &mut place);
-        // A foldable container's boxes may be drawn upside down, so they take transforms.
-        let own = widgets::foldable::drawing(world, e);
+        // A foldable container's boxes may be drawn upside down, so they take transforms; a rich
+        // text label's underlines and `[fgcolor]` boxes go over its glyphs.
+        let own = [
+            widgets::foldable::drawing(world, e),
+            widgets::rich_text::front(world, e),
+        ]
+        .concat();
         let bytes = [own, bitmaps.to_bytes(), blob.to_vec()].concat();
         let mut painted = paint::paint(&bytes, world, &mut place);
         // Boxes and visuals set no transforms, so their primitives keep the node's own entry.
