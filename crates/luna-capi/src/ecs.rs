@@ -103,9 +103,10 @@ impl Reach {
         let readable = world
             .components()
             .map(|(id, _)| {
-                let query_writes = desc.query.terms.iter().any(|t| {
-                    matches!(*t, Access::Write(w) | Access::WriteMarked(w) if w == id)
-                });
+                let query_writes =
+                    desc.query.terms.iter().any(
+                        |t| matches!(*t, Access::Write(w) | Access::WriteMarked(w) if w == id),
+                    );
                 (declared.contains(&id) || written.contains(&id)) && !query_writes
             })
             .collect();
@@ -1014,10 +1015,14 @@ pub unsafe extern "C" fn luna_commands_send_event(
     guard(|| {
         let c = non_null(commands, "commands")?;
         let reach = c.reach()?;
-        let desc = crate::events::channel(reach.world(&reach.sends, channel, "event channel")?, channel)?;
+        let desc = crate::events::channel(
+            reach.world(&reach.sends, channel, "event channel")?,
+            channel,
+        )?;
         let record = bytes(record, record_len, "record")?;
         let payload = bytes(payload, payload_len, "payload")?;
-        if record.len() != desc.record.size as usize || payload.len() > desc.payload_bytes as usize {
+        if record.len() != desc.record.size as usize || payload.len() > desc.payload_bytes as usize
+        {
             return err(
                 LUNA_ERR_INVALID,
                 format!(
@@ -1026,7 +1031,8 @@ pub unsafe extern "C" fn luna_commands_send_event(
                 ),
             );
         }
-        c.cmds.send_event(luna_ecs::ChannelId(channel), record, payload);
+        c.cmds
+            .send_event(luna_ecs::ChannelId(channel), record, payload);
         Ok(())
     })
 }

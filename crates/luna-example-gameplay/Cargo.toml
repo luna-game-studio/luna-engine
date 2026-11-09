@@ -12,5 +12,10 @@ luna-logic = { path = "../luna-logic" }
 luna-physics-module = { path = "../luna-physics-module" }
 
 [dev-dependencies]
+luna-agent-link = { path = "../luna-agent-link" }
+# Built for its cdylib and header, which the C program links against.
+luna-capi = { path = "../luna-capi" }
+luna-mcp = { path = "../luna-mcp" }
 luna-scene = { path = "../luna-scene" }
 serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }

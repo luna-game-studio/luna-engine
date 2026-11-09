@@ -132,7 +132,12 @@ fn get<T: Copy>(host: Host, e: u64, c: u32) -> Result<Option<T>, i32> {
 }
 
 /// The records of `channel` sent in fixed step `step`, from `cursor` on.
-fn records<T: Copy>(host: Host, channel: u32, cursor: &AtomicU64, step: u64) -> Result<Vec<T>, i32> {
+fn records<T: Copy>(
+    host: Host,
+    channel: u32,
+    cursor: &AtomicU64,
+    step: u64,
+) -> Result<Vec<T>, i32> {
     let mut at = cursor.load(Ordering::Relaxed);
     let events = host.read_events(channel, &mut at)?;
     cursor.store(at, Ordering::Relaxed);

@@ -551,9 +551,8 @@ unsafe extern "C" fn reach_out(
     for row in 0..chunk.len {
         unsafe { *col.add(row) = bonus + pings };
         let pong = 100u32.to_ne_bytes();
-        r.statuses[3] = unsafe {
-            luna_commands_send_event(cmds, r.pong, pong.as_ptr(), 4, ptr::null(), 0)
-        };
+        r.statuses[3] =
+            unsafe { luna_commands_send_event(cmds, r.pong, pong.as_ptr(), 4, ptr::null(), 0) };
     }
     LUNA_OK
 }
@@ -580,9 +579,22 @@ fn reach(extra: Value) -> (Box<Reach>, u32, usize) {
         "fields": [{"name": "v", "offset": 0, "kind": "u32"}]}));
     let e = app.spawn(score, 0);
     let source = app.spawn(bonus, 5);
-    let (ping, pong) = (u32_channel(&app, "game::Ping"), u32_channel(&app, "game::Pong"));
+    let (ping, pong) = (
+        u32_channel(&app, "game::Ping"),
+        u32_channel(&app, "game::Pong"),
+    );
     let seven = 7u32.to_ne_bytes();
-    let sent = unsafe { luna_events_send(app.0, ping, seven.as_ptr(), 4, ptr::null(), 0, ptr::null_mut()) };
+    let sent = unsafe {
+        luna_events_send(
+            app.0,
+            ping,
+            seven.as_ptr(),
+            4,
+            ptr::null(),
+            0,
+            ptr::null_mut(),
+        )
+    };
     assert_eq!(sent, LUNA_OK);
     let mut r = Box::new(Reach {
         source,

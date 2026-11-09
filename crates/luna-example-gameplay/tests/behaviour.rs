@@ -3,10 +3,16 @@
 //! [`damage_zone_behaviour`], which only uses capabilities.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use luna_agent_link::AgentLink;
 use luna_app::App;
+use luna_mcp::link::{EngineLink, LinkConfig};
+use luna_mcp::server::Bridge;
 use serde_json::{Value, json};
+use tokio::runtime::Runtime;
 
 const ZONE: &str = include_str!("../damage_zone.json");
 const HEALTH: &str = "luna-example-gameplay::Health";
@@ -113,13 +119,19 @@ fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Builds the hot combat module and installs it with its manifest as `combat.<ext>` in a
-/// directory of its own; returns the installed file.
-fn install_hot(target: Target) -> PathBuf {
+/// Builds the hot combat module and installs it with its manifest as `combat.<ext>` in
+/// directory `dir`; returns the installed file.
+fn install_hot(target: Target, dir: &str) -> PathBuf {
     let target_dir = workspace().join("target/hot-modules/gameplay");
     let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cmd.current_dir(workspace())
-        .args(["build", "-q", "-p", "luna-example-hot-gameplay", "--target-dir"])
+        .args([
+            "build",
+            "-q",
+            "-p",
+            "luna-example-hot-gameplay",
+            "--target-dir",
+        ])
         .arg(&target_dir);
     if target == Target::Wasm {
         cmd.args(["--target", "wasm32-unknown-unknown"]);
@@ -140,7 +152,7 @@ fn install_hot(target: Target) -> PathBuf {
             "wasm",
         ),
     };
-    let dir = target_dir.join(format!("installed-{ext}"));
+    let dir = target_dir.join("installed").join(dir);
     std::fs::create_dir_all(&dir).unwrap();
     let module = dir.join(format!("combat.{ext}"));
     std::fs::copy(built, &module).unwrap();
@@ -152,13 +164,142 @@ fn install_hot(target: Target) -> PathBuf {
 #[test]
 fn the_native_hot_module_passes_the_damage_zone_behaviour() {
     let mut app = engine();
-    app.load_hot_module(install_hot(Target::Native)).unwrap();
+    app.load_hot_module(install_hot(Target::Native, "native"))
+        .unwrap();
     through_app(app);
 }
 
 #[test]
 fn the_wasm_hot_module_passes_the_damage_zone_behaviour() {
     let mut app = engine();
-    app.load_hot_module(install_hot(Target::Wasm)).unwrap();
+    app.load_hot_module(install_hot(Target::Wasm, "wasm"))
+        .unwrap();
     through_app(app);
+}
+
+/// An agent's side of the MCP bridge: tool calls go out while `pump` lets the engine serve them.
+struct Agent {
+    rt: Runtime,
+    bridge: Arc<Bridge>,
+}
+
+impl Agent {
+    fn new() -> Agent {
+        let rt = Runtime::new().unwrap();
+        let config = LinkConfig {
+            port: 0,
+            ..LinkConfig::default()
+        };
+        let link = rt.block_on(EngineLink::bind(config)).unwrap();
+        let bridge = Arc::new(Bridge::new(Vec::new(), link));
+        Agent { rt, bridge }
+    }
+
+    fn port(&self) -> u16 {
+        self.bridge.link().local_addr().port()
+    }
+
+    fn wait_for_engine(&self, pump: &mut dyn FnMut()) {
+        let start = Instant::now();
+        while self.bridge.link().catalog().is_none() {
+            assert!(start.elapsed() < LONG, "no engine connected to the bridge");
+            pump();
+        }
+    }
+
+    /// Calls MCP tool `luna_invoke` and returns the capability's result.
+    fn invoke(&self, id: &str, args: Value, pump: &mut dyn FnMut()) -> Value {
+        let bridge = self.bridge.clone();
+        let call = json!({ "id": id, "args": args });
+        let task = self
+            .rt
+            .spawn(async move { bridge.call("luna_invoke", call).await });
+        let start = Instant::now();
+        while !task.is_finished() {
+            assert!(start.elapsed() < LONG, "{id}: no answer");
+            pump();
+        }
+        let result = self.rt.block_on(task).unwrap().unwrap();
+        assert_ne!(
+            result.is_error,
+            Some(true),
+            "{id} {args}: {:?}",
+            result.content
+        );
+        result.structured_content.unwrap_or(Value::Null)
+    }
+}
+
+const LONG: Duration = Duration::from_secs(30);
+
+fn nap() {
+    std::thread::sleep(Duration::from_millis(1));
+}
+
+/// Kills the engine process when the test ends, passed or not.
+struct Engine(Child);
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn the_c_program_passes_the_damage_zone_behaviour() {
+    if Command::new("cc").arg("--version").output().is_err() {
+        eprintln!("skipping: no C compiler (`cc`) found");
+        return;
+    }
+    let capi = workspace().join("crates/luna-capi");
+    // Integration tests run from target/<profile>/deps, next to the luna-capi cdylib.
+    let lib_dir = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let exe = Path::new(env!("CARGO_TARGET_TMPDIR")).join("luna_gameplay");
+    let built = Command::new("cc")
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-o"])
+        .arg(&exe)
+        .arg(capi.join("tests/c/gameplay.c"))
+        .arg("-I")
+        .arg(capi.join("include"))
+        .arg("-L")
+        .arg(&lib_dir)
+        .arg(format!("-Wl,-rpath,{}", lib_dir.display()))
+        .arg("-lluna_capi")
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "cc failed:\n{errors}");
+
+    let agent = Agent::new();
+    let _engine = Engine(
+        Command::new(&exe)
+            .arg(agent.port().to_string())
+            .env("LD_LIBRARY_PATH", &lib_dir)
+            .spawn()
+            .unwrap(),
+    );
+    agent.wait_for_engine(&mut nap);
+    damage_zone_behaviour(&mut |id, args| agent.invoke(id, args, &mut nap));
+}
+
+#[test]
+fn an_agent_with_the_hot_module_passes_the_damage_zone_behaviour() {
+    let agent = Agent::new();
+    let mut app = engine();
+    app.add_module(AgentLink { port: agent.port() }).unwrap();
+    let mut pump = || {
+        app.update();
+        nap();
+    };
+    agent.wait_for_engine(&mut pump);
+    let module = install_hot(Target::Wasm, "agent");
+    let path = module.to_str().unwrap();
+    let loaded = agent.invoke("module.load_hot", json!({ "path": path }), &mut pump);
+    assert_eq!(loaded["state"], "enabled", "{loaded}");
+    damage_zone_behaviour(&mut |id, args| agent.invoke(id, args, &mut pump));
 }

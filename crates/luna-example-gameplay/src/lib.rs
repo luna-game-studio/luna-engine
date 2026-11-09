@@ -51,7 +51,10 @@ component! {
 
 impl Inside {
     pub fn iter(&self) -> impl Iterator<Item = Entity> + '_ {
-        self.entities[..self.count as usize].iter().flatten().copied()
+        self.entities[..self.count as usize]
+            .iter()
+            .flatten()
+            .copied()
     }
 
     pub fn insert(&mut self, e: Entity) {
@@ -136,16 +139,25 @@ impl Module for CombatModule {
         };
         ctx.system(apply, move |w, _: &mut QueryState<()>| {
             for ev in records::<TimerFired>(w, &mut fired_cursor) {
-                let (Some(z), Some(&set)) = (w.get::<DamageZone>(ev.entity), w.get::<Inside>(ev.entity))
+                let (Some(z), Some(&set)) =
+                    (w.get::<DamageZone>(ev.entity), w.get::<Inside>(ev.entity))
                 else {
                     continue;
                 };
                 let amount = z.damage * ev.count as f32;
                 for target in set.iter() {
-                    let Some(h) = w.get_mut::<Health>(target) else { continue };
+                    let Some(h) = w.get_mut::<Health>(target) else {
+                        continue;
+                    };
                     h.current = (h.current - amount).max(0.0);
-                    let hit = HitEvent { target, source: ev.entity, amount, health: h.current };
-                    w.send_event(hits, bytes_of(&hit), &[]).expect("a hit fits its channel");
+                    let hit = HitEvent {
+                        target,
+                        source: ev.entity,
+                        amount,
+                        health: h.current,
+                    };
+                    w.send_event(hits, bytes_of(&hit), &[])
+                        .expect("a hit fits its channel");
                 }
             }
         })?;
@@ -162,7 +174,9 @@ fn channel(w: &World, name: &str) -> luna_ecs::ChannelId {
 fn records<T: Component>(w: &World, cursor: &mut EventCursor) -> Vec<T> {
     let events = match w.read_events(cursor) {
         Ok(events) => events,
-        Err(_) => w.read_events(cursor).expect("the cursor is at the oldest event"),
+        Err(_) => w
+            .read_events(cursor)
+            .expect("the cursor is at the oldest event"),
     };
     // SAFETY: a channel's records are its record type's bytes.
     events
