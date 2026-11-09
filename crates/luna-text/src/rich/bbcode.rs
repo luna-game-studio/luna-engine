@@ -5,9 +5,9 @@ use super::doc::*;
 use super::names::NAMED;
 
 /// An image by path: its texture and size.
-pub type ImageResolver = dyn Fn(&str) -> Option<(u64, [f32; 2])>;
+pub type ImageResolver<'a> = dyn Fn(&str) -> Option<(u64, [f32; 2])> + 'a;
 /// A font by path.
-pub type FontResolver = dyn Fn(&str) -> Option<u64>;
+pub type FontResolver<'a> = dyn Fn(&str) -> Option<u64> + 'a;
 
 /// What BBCode reads from its owner: the theme values tags fall back to, the owner's paragraph
 /// defaults, and how paths name the owner's images, fonts and custom effects.
@@ -27,9 +27,9 @@ pub struct BbcodeEnv<'a> {
     /// The theme's `horizontal_rule` texture and its size.
     pub rule: (u64, [f32; 2]),
     /// An image by path and its size; none skips the image.
-    pub image: Option<&'a ImageResolver>,
+    pub image: Option<&'a ImageResolver<'a>>,
     /// A font by path; none keeps the current font.
-    pub font: Option<&'a FontResolver>,
+    pub font: Option<&'a FontResolver<'a>>,
     /// Whether a custom effect answers the tag name.
     pub effect: Option<&'a dyn Fn(&str) -> bool>,
 }

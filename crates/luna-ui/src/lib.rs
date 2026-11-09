@@ -28,6 +28,7 @@ mod caps;
 mod components;
 pub mod draw;
 pub mod events;
+mod import;
 pub mod input;
 mod kinds;
 pub mod layout;
@@ -49,6 +50,7 @@ use luna_platform_module::Window;
 
 pub use components::*;
 pub use events::UiEvent;
+pub use import::{FONT_IMPORTER, FONT_IMPORTER_VERSION, UI_IMPORT, UiImportModule};
 pub use input::*;
 pub use kinds::{UiKindDef, spawn, spawn_root};
 pub use layout::arrangers::{

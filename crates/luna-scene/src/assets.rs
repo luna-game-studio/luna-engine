@@ -257,7 +257,7 @@ fn import(
     bytes: Vec<u8>,
     version: u32,
 ) -> Result<(Entity, bool), CapError> {
-    let guid = Guid::from_u128(fnv1a_128(path.as_bytes()));
+    let guid = asset_guid(path).expect("a resolved path");
     let mut asset = Asset {
         importer: world.intern(api.name()).0,
         version,
@@ -298,6 +298,13 @@ fn import(
             format!("the importer `{}` failed on `{path}`", api.name()),
         )),
     }
+}
+
+/// The GUID of the asset imported from `path` (relative to the asset root, so `./a.png` and
+/// `a.png` name one asset); none for a path that is not a relative asset path.
+pub fn asset_guid(path: &str) -> Option<Guid> {
+    let path = Assets::new("").resolve(path).ok()?;
+    Some(Guid::from_u128(fnv1a_128(path.as_bytes())))
 }
 
 /// FNV-1a with 128 bits.

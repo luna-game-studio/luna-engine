@@ -291,3 +291,36 @@ fn images_count_one_character_and_parse_only_when_found() {
     assert_eq!(d.parsed_text(), "a bc");
     assert_eq!(d.total_character_count(), 4);
 }
+
+#[wasm_bindgen_test(unsupported = test)]
+fn a_changed_texture_resizes_its_images_and_lays_everything_out_again() {
+    let found = |path: &str| (path == "ok.png").then_some((7, [16.0, 8.0]));
+    let env = BbcodeEnv {
+        image: Some(&found),
+        ..BbcodeEnv::default()
+    };
+    let mut d = RichDoc::new();
+    d.append_text("a\n[img]ok.png[/img] [img width=8]ok.png[/img]", &env);
+    d.mark_valid();
+    let sizes = |d: &RichDoc| -> Vec<([f32; 2], [f32; 2])> {
+        (d.items().iter())
+            .filter_map(|i| match &i.kind {
+                ItemKind::Image(img) => Some((img.texture_size, img.size)),
+                _ => None,
+            })
+            .collect()
+    };
+    let before = [([16.0, 8.0], [16.0, 8.0]), ([16.0, 8.0], [8.0, 4.0])];
+    assert_eq!(sizes(&d), before);
+
+    assert!(!d.texture_changed(8, [32.0, 32.0]), "another texture");
+    assert_eq!(d.first_invalid_line(), 2);
+    assert!(d.texture_changed(7, [32.0, 32.0]));
+    let after = [([32.0, 32.0], [32.0, 32.0]), ([32.0, 32.0], [8.0, 8.0])];
+    assert_eq!(sizes(&d), after);
+    assert_eq!(d.first_invalid_line(), 0);
+
+    d.mark_valid();
+    assert!(!d.texture_changed(7, [32.0, 32.0]), "the same size");
+    assert_eq!(d.first_invalid_line(), 2);
+}

@@ -18,7 +18,9 @@ mod assets;
 mod scene;
 
 pub use api::{CodecName, Empty, Instantiate, Load, Root, SCENE_BLOB, Save, codec_api, scene_api};
-pub use assets::{ASSETS, Asset, AssetsModule, Import, ImporterName, SOURCE_BLOB, importer_api};
+pub use assets::{
+    ASSETS, Asset, AssetsModule, Import, ImporterName, SOURCE_BLOB, asset_guid, importer_api,
+};
 pub use scene::{
     BlobRef, Codecs, DECODE, ENCODE, GUID_REFS_BLOB, Guid, JSON_BLOB, PrefabInstance, from_json,
     instantiate, load, save, to_json,

@@ -29,6 +29,7 @@ fn engine() -> App {
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(RenderImportModule).unwrap();
     app.add_module(UiModule::default()).unwrap();
+    app.add_module(luna::luna_ui::UiImportModule).unwrap();
     app.add_module(luna::luna_video::VideoModule).unwrap();
     app.add_module(PhysicsModule::default()).unwrap();
     app.add_module(PhysicsHairModule::default()).unwrap();
