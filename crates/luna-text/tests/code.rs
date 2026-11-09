@@ -1164,6 +1164,21 @@ fn a_line_break_at_a_line_start_moves_its_fold_down() {
     assert!(!c.b.is_line_hidden(0));
 }
 
+#[test]
+fn hidden_lines_are_read_and_written_as_a_list() {
+    let mut c = folding();
+    c.set_text("a\n\tb\n\tc\nd");
+    c.fold(0);
+    assert_eq!(c.b.hidden_lines(), [1, 2]);
+    c.run(|t| t.set_hidden_lines(&[2, 9]));
+    assert_eq!(c.b.hidden_lines(), [2]);
+    assert!(c.b.is_line_folded(1));
+    // Without folding nothing hides.
+    c.run(|t| t.set_line_folding(false));
+    c.run(|t| t.set_hidden_lines(&[1]));
+    assert!(c.b.hidden_lines().is_empty());
+}
+
 // Code regions.
 
 #[test]

@@ -307,6 +307,7 @@ impl Module for UiModule {
             .provides_api(widgets::rich_text::rich_text_api::NAME, 0)
             .provides_api(widgets::tree::tree_api::NAME, 0)
             .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
+            .provides_api(widgets::code_edit::code_edit_api::NAME, 0)
             .provides_api(widgets::graph::graph_api::NAME, 1)
             .provides_api(widgets::color_picker::color_picker_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
@@ -371,6 +372,7 @@ impl Module for UiModule {
         widgets::rich_text::provide(ctx)?;
         widgets::tree::provide(ctx)?;
         widgets::text_edit::provide(ctx)?;
+        widgets::code_edit::provide(ctx)?;
         widgets::graph::provide(ctx)?;
         widgets::color_picker::provide(ctx)?;
         overlay::provide(ctx)?;

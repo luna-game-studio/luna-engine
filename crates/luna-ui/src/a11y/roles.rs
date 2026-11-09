@@ -22,8 +22,8 @@ use crate::widgets::tab_container::UiTabContainer;
 use crate::widgets::tabs::{UiTab, UiTabBar};
 use crate::widgets::visuals::{UiColorRect, UiNinePatch, UiPanel, UiTextureRect};
 use crate::widgets::{
-    color, dialog, file_dialog, item_list, line_edit, rich_text, spin_box, split, subviewport,
-    text_edit, tree_a11y, video,
+    code_edit, color, dialog, file_dialog, item_list, line_edit, rich_text, spin_box, split,
+    subviewport, text_edit, tree_a11y, video,
 };
 use crate::*;
 
@@ -100,6 +100,10 @@ type Describe = fn(&World, Entity, &mut Node) -> bool;
 /// components it reads, which a reader's tree watches for changes. One line per widget.
 pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     (&[UiPart::NAME, line_edit::UiTextEdit::NAME], text_run),
+    (
+        &[code_edit::UiCodeEdit::NAME, text_edit::UiTextArea::NAME],
+        |w, e, n| has::<code_edit::UiCodeEdit>(w, e) && text_area(w, e, n),
+    ),
     (
         &[text_edit::UiTextArea::NAME, line_edit::UiTextEdit::NAME],
         text_area,

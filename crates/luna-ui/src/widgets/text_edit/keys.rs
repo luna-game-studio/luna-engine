@@ -173,6 +173,10 @@ pub(crate) fn key(
     let cause = key_cause(r, CAUSE_KEY);
     let is = |world: &mut World, name: &str| input::action_matches(world, name, ev, true, apple);
 
+    if let Some(f) = crate::widgets::code_edit::key_edit(world, e, &is) {
+        act(world, e, cause, f);
+        return true;
+    }
     let edits: [(&str, Edit); 9] = [
         ("ui_text_newline_above", |t| t.new_line(false, true)),
         ("ui_text_newline_blank", |t| t.new_line(false, false)),

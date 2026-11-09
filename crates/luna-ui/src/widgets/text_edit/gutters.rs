@@ -89,11 +89,28 @@ pub(crate) struct GutterState {
 }
 
 /// Inserts or removes per-line data as the lines were (`LinesEdited(from, to)`: lines after
-/// `from` up to `to` were inserted; with `to` before `from`, lines after `to` up to `from` went).
+/// `from` up to `to` were inserted; with `to` before `from`, lines after `to` up to `from` went),
+/// moves a line's data down with it and drops it all on a clear.
 pub(crate) fn follow_lines(s: &mut GutterState, happened: &[TextEvent]) {
     for ev in happened {
-        let &TextEvent::LinesEdited(a, b) = ev else {
-            continue;
+        let (a, b) = match *ev {
+            TextEvent::LinesEdited(a, b) => (a, b),
+            // The line's data went to the empty line its `LinesEdited` inserted below it.
+            TextEvent::LineMovedDown(l) => {
+                if l + 1 < s.cells.len() {
+                    s.cells.swap(l, l + 1);
+                }
+                if l + 1 < s.backgrounds.len() {
+                    s.backgrounds.swap(l, l + 1);
+                }
+                continue;
+            }
+            TextEvent::LinesCleared => {
+                s.cells.clear();
+                s.backgrounds.clear();
+                continue;
+            }
+            _ => continue,
         };
         if b > a {
             let at = a + 1;

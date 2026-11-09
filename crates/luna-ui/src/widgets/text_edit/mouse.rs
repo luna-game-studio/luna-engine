@@ -180,6 +180,8 @@ fn left_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
         let mut ev = event(world, "gutter_clicked", cause, e);
         ev.i = [line as i64, gutter as i64];
         emit(world, ev, &[]);
+        let shift = mods(world) & MOD_SHIFT != 0;
+        crate::widgets::code_edit::gutter_clicked(world, e, line, gutter, shift, cause);
         return;
     }
     if p[0] < f.margins[0].ceil() + f.gutters {

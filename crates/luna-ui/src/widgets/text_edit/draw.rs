@@ -14,7 +14,9 @@ use luna_text::{
     MultilineBuffer, Paragraph, SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, ShapedText, TextStyle,
 };
 
-use super::gutters::{GUTTER_DRAW, GUTTER_TYPE_ICON, GUTTER_TYPE_STRING, gutters};
+use super::gutters::{
+    GUTTER_DRAW, GUTTER_TYPE_CUSTOM, GUTTER_TYPE_ICON, GUTTER_TYPE_STRING, gutters,
+};
 use super::view::{self, Frame, ShownRow};
 use super::{
     CARET_TYPE_BLOCK, CARETS_BLOB, HIGHLIGHTS_BLOB, SEARCH_TEXT_BLOB, UiTextArea, UiTextAreas, now,
@@ -22,6 +24,7 @@ use super::{
 use crate::draw::DrawList;
 use crate::style::{DATA_COLOR, DATA_CONSTANT, DATA_ICON, DATA_STYLEBOX, value};
 use crate::text::{LabelStyle, TEXT_BLOB};
+use crate::widgets::code_edit;
 use crate::widgets::label::GlyphDraw;
 use crate::widgets::line_edit::UiTextEdit;
 use crate::*;
@@ -89,11 +92,11 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
 }
 
 /// What drawing reads of text edit `e`'s state.
-struct Shown {
+pub(crate) struct Shown {
     rows: Vec<ShownRow>,
-    b: MultilineBuffer,
+    pub(crate) b: MultilineBuffer,
     backgrounds: Vec<[f32; 4]>,
-    cells: Vec<Vec<super::GutterCell>>,
+    pub(crate) cells: Vec<Vec<super::GutterCell>>,
     ime: (String, [u32; 2]),
     blink_reset: f64,
     minimap_first: usize,
@@ -190,7 +193,7 @@ fn spans(r: &ShownRow, a: usize, z: usize, height: f32) -> Vec<[f32; 4]> {
 }
 
 /// `text` shaped in node `e`'s theme font.
-fn shape_str(world: &World, e: Entity, s: &str) -> Option<ShapedText> {
+pub(crate) fn shape_str(world: &World, e: Entity, s: &str) -> Option<ShapedText> {
     let (t, font, size) = text::theme_font(world, e)?;
     let db = t.db();
     let mut p = Paragraph::new();
@@ -256,11 +259,16 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
         if line_bg[3] > 0.0 {
             out.rect([beg, r.y, end - beg, rh], line_bg, true, -1.0, false);
         }
+        code_edit::draw_line_background(world, e, b, r.line, [beg, r.y, end - beg, rh], &mut out);
         if ta.highlight_current_line && carets_rows.contains(&(r.line, r.wrap)) {
             out.rect([0.0, r.y, end, rh], current, true, -1.0, false);
         }
         if r.wrap == 0 {
             for &(g, x, gutter) in &drawn_gutters {
+                let region = [x, r.y, gutter.width as f32, rh];
+                if gutter.kind == GUTTER_TYPE_CUSTOM {
+                    code_edit::draw_gutter(world, e, &s, gutter, g, r.line, region, &mut out);
+                }
                 if gutter.kind != GUTTER_TYPE_ICON {
                     continue;
                 }
@@ -278,6 +286,9 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
             .iter()
             .any(|n| n.line == r.line && n.wrap == r.wrap + 1)
             && r.chars.end == b.line_len(r.line);
+        if last_row {
+            code_edit::draw_folded_end(world, e, b, r, [beg, end, rh], &mut out);
+        }
         for c in 0..b.caret_count() {
             let Some((a, z)) = selected(b, c, r) else {
                 continue;
@@ -323,7 +334,7 @@ fn under_text(world: &World, e: Entity) -> Vec<u8> {
 }
 
 /// The size of texture `t` in texels; `None` for none or an empty one.
-fn texture_size(world: &World, t: Entity) -> Option<[f32; 2]> {
+pub(crate) fn texture_size(world: &World, t: Entity) -> Option<[f32; 2]> {
     let t = world.get::<crate::draw::UiTexture>(t)?;
     (t.width > 0 && t.height > 0).then_some([t.width as f32, t.height as f32])
 }
@@ -491,7 +502,7 @@ fn baseline(r: &ShownRow, row_height: f32) -> f32 {
     r.y + (row_height - h) / 2.0 + r.text.ascent
 }
 
-fn push_glyphs(
+pub(crate) fn push_glyphs(
     out: &mut Vec<GlyphDraw>,
     t: &ShapedText,
     at: [f32; 2],
@@ -595,6 +606,10 @@ pub(crate) fn text_draws(
         }
         if r.wrap == 0 {
             for &(g, x, gutter) in &drawn_gutters {
+                if gutter.kind == GUTTER_TYPE_CUSTOM {
+                    let region = [x, r.y, gutter.width as f32, f.line_height];
+                    code_edit::gutter_glyphs(world, te, &s, gutter, g, r.line, region, &mut out);
+                }
                 if gutter.kind != GUTTER_TYPE_STRING {
                     continue;
                 }
@@ -831,6 +846,7 @@ fn paint_key(world: &mut World, e: Entity) -> u64 {
     format!("{:?}", w.get::<UiTextArea>(e)).hash(&mut h);
     format!("{:?}", w.get::<UiTextEdit>(e)).hash(&mut h);
     w.get::<UiState>(e).map(|s| s.flags).hash(&mut h);
+    code_edit::paint_key(w, e).hash(&mut h);
     w.get::<UiRect>(e)
         .map(|r| r.size.map(f32::to_bits))
         .hash(&mut h);

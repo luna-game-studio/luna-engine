@@ -604,6 +604,13 @@ impl MultilineBuffer {
         total
     }
 
+    /// The hidden lines, top to bottom.
+    pub fn hidden_lines(&self) -> Vec<usize> {
+        (0..self.lines.len())
+            .filter(|&l| self.lines[l].hidden)
+            .collect()
+    }
+
     /// Whether line `l` is folded: shown, with the line after it hidden.
     pub fn is_line_folded(&self, l: usize) -> bool {
         l + 1 < self.lines.len() && !self.lines[l].hidden && self.lines[l + 1].hidden
@@ -1286,6 +1293,14 @@ impl MultilineEdit<'_> {
     fn set_line_hidden(&mut self, l: usize, hidden: bool) {
         if self.b.hiding || !hidden {
             self.b.lines[l].hidden = hidden;
+        }
+    }
+
+    /// Hides exactly lines `lines` (past the end ignored), while lines may fold.
+    pub fn set_hidden_lines(&mut self, lines: &[usize]) {
+        self.unhide_all_lines();
+        for &l in lines.iter().filter(|&&l| l < self.b.lines.len()) {
+            self.set_line_hidden(l, true);
         }
     }
 
