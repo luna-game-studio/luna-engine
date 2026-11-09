@@ -616,7 +616,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 ),
                 Example::new(json!({"enabled": false}), "turn it off"),
             ],
-            ..CapabilityDesc::new("physics.debug_draw", Effects::Mutating)
+            aliases: vec!["physics.debug_draw".into()],
+            ..CapabilityDesc::new("physics.debug_draw.set", Effects::Mutating)
         },
         set_debug_draw,
     )

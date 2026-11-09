@@ -2,6 +2,8 @@
 //! step and sync-out, timed one by one, next to the dense column passes the same data needs.
 //! Gates: with 100k bodies asleep and nothing changed, sync-in takes under 0.5 ms; with 100k
 //! bodies awake, sync-out takes at most 1.5 times the "3 lookups/body" floor of the same run.
+//! Creating 10k bodies one `physics.body.create` call at a time, then the sync-in that makes
+//! them, takes at most 20 ms.
 //!
 //! Run with `cargo test --release -p luna-physics-module --test sync_cost -- --ignored --nocapture`.
 
@@ -16,6 +18,7 @@ use luna_physics_module::{
     Velocity, sync_in, sync_out,
 };
 use luna_scene::Transform;
+use serde_json::json;
 
 const FRAMES: usize = 20;
 
@@ -177,4 +180,38 @@ fn sync_cost_at_10k_and_100k_bodies() {
             }
         });
     }
+}
+
+#[test]
+#[ignore = "benchmark: run with --release --ignored --nocapture"]
+fn creating_10k_bodies_one_call_at_a_time_is_linear() {
+    let n = 10_000;
+    let mut app = App::new();
+    let physics = Physics::with_capacity(PhysicsLayerTable::default(), n).unwrap();
+    app.world.insert_resource(physics);
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(PhysicsModule).unwrap();
+    let side = (n as f32).sqrt().ceil() as u32;
+    let args: Vec<_> = (0..n)
+        .map(|i| {
+            let at = [2.0 * (i % side) as f32, 1000.0, 2.0 * (i / side) as f32];
+            json!({"shape": {"kind": "sphere", "radius": 0.5}, "position": at})
+        })
+        .collect();
+    let mut calls = 0.0;
+    let total = ms(|| {
+        calls = ms(|| {
+            for a in args {
+                app.invoke("physics.body.create", a).unwrap();
+            }
+        });
+        sync_in(&mut app.world);
+    });
+    let bodies = app.world.resource::<Physics>().unwrap().stats().bodies;
+    assert_eq!(bodies, n);
+    println!("{n} bodies: {calls:.2} ms of calls, {total:.2} ms with the sync-in");
+    assert!(
+        total <= 20.0,
+        "creating {n} bodies one call at a time took {total:.2} ms (gate 20 ms)"
+    );
 }
