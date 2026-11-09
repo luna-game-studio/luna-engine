@@ -17,6 +17,7 @@ mod module;
 mod physics;
 mod physics_objects;
 mod platform;
+mod platform_legacy;
 mod symbol;
 mod ui;
 mod world;
@@ -30,6 +31,7 @@ pub use module::*;
 pub use physics::*;
 pub use physics_objects::*;
 pub use platform::*;
+pub use platform_legacy::*;
 pub use symbol::*;
 pub use ui::*;
 pub use world::*;
@@ -258,4 +260,83 @@ pub unsafe extern "C" fn luna_app_update(app: *mut LunaApp) -> LunaStatus {
         self::app(app)?.update();
         Ok(())
     })
+}
+
+type AddModule = unsafe extern "C" fn(*mut LunaApp) -> LunaStatus;
+
+unsafe extern "C" fn add_scene(app: *mut LunaApp) -> LunaStatus {
+    guard(|| {
+        add_or_enable(self::app(app)?, luna_scene::SCENE, || {
+            luna_scene::SceneModule
+        })
+    })
+}
+
+unsafe extern "C" fn add_logic(app: *mut LunaApp) -> LunaStatus {
+    guard(|| {
+        add_or_enable(self::app(app)?, luna::luna_logic::LOGIC, || {
+            luna::luna_logic::LogicModule
+        })
+    })
+}
+
+unsafe extern "C" fn add_agent_link(app: *mut LunaApp) -> LunaStatus {
+    unsafe { luna_agent_link_add_module(app, 0) }
+}
+
+/// The static modules `luna_app_add_module` adds by name.
+const MODULES: [(&str, AddModule); 7] = [
+    ("luna.scene", add_scene),
+    ("luna.logic", add_logic),
+    ("luna.platform", luna_platform_add_module),
+    ("luna.physics", luna_physics_add_module),
+    ("luna.physics_hair", luna_physics_hair_add_module),
+    ("luna.ui", luna_ui_add_module),
+    ("luna.agent_link", add_agent_link),
+];
+
+fn add_or_enable<M: luna_app::Module>(app: &mut App, name: &str, make: impl FnOnce() -> M) -> Res {
+    if app.module(name).is_some() {
+        return Ok(app.enable_module(name)?);
+    }
+    Ok(app.add_module(make())?)
+}
+
+/// Adds and enables a module linked into the library by its name, or enables it again if it
+/// was disabled: `luna.scene`, `luna.logic`, `luna.platform`, `luna.physics` (adding
+/// `luna.scene` first), `luna.physics_hair`, `luna.ui` or `luna.agent_link` (default port), as
+/// their `luna_*_add_module` functions do. `LUNA_ERR_NOT_FOUND` for another name.
+///
+/// # Safety
+/// `app` must be a live App; `name` must point to `name_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn luna_app_add_module(
+    app: *mut LunaApp,
+    name: *const c_char,
+    name_len: usize,
+) -> LunaStatus {
+    let mut add = None;
+    let status = guard(|| {
+        let name = text(name, name_len, "name")?;
+        match MODULES.iter().find(|(n, _)| *n == name) {
+            Some((_, f)) => {
+                add = Some(*f);
+                Ok(())
+            }
+            None => {
+                let names: Vec<_> = MODULES.iter().map(|(n, _)| *n).collect();
+                err(
+                    LUNA_ERR_NOT_FOUND,
+                    format!(
+                        "no module `{name}` is linked; these are: {}",
+                        names.join(", ")
+                    ),
+                )
+            }
+        }
+    });
+    match add {
+        Some(f) => unsafe { f(app) },
+        None => status,
+    }
 }

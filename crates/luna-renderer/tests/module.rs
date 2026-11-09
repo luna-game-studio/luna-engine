@@ -533,47 +533,76 @@ fn invalid_textures_and_materials_are_rejected() {
     assert_eq!((materials, textures), (0, 0));
 }
 
-fn debug(app: &mut App) -> &mut DebugDraw {
-    app.world.resource_mut::<DebugDraw>().unwrap()
+/// Writes `d` into new line sets.
+fn draw(app: &mut App, d: &DebugDraw) -> Vec<luna_ecs::Entity> {
+    let mut sets = vec![];
+    d.write(&mut app.world, &mut sets);
+    sets
 }
 
 #[test]
-fn an_empty_debug_overlay_adds_no_pass_and_no_commands() {
+fn an_agent_draws_a_line_set_spawned_with_ecs_spawn_until_it_despawns_it() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut app = scene();
+    let plain = stats(&mut app)["commands"].clone();
+    // One white line from the origin to x = 1: per vertex f32 x, y, z and RGBA8.
+    let vertex = |x: f32| -> Vec<u8> {
+        [x, 0.0, 0.0]
+            .iter()
+            .flat_map(|f| f.to_le_bytes())
+            .chain([255; 4])
+            .collect()
+    };
+    let lines: Vec<u8> = [vertex(0.0), vertex(1.0)].concat();
+    let spawned = app.invoke(
+        "ecs.spawn",
+        json!({
+            "components": {"luna-renderer::LineSet": {"depth_test": true}},
+            "blobs": {LINES_BLOB: lines},
+        }),
+    );
+    let set = spawned.unwrap()["entity"].clone();
+    app.update();
+    assert!(live_passes(&mut app).contains(&"debug_draw".to_owned()));
+    assert_eq!(stats(&mut app)["debug_lines"], 1);
+    // The set stays drawn until it is despawned.
+    app.update();
+    assert_eq!(stats(&mut app)["debug_lines"], 1);
+    app.invoke("ecs.despawn", json!({"entity": set})).unwrap();
+    app.update();
+    assert!(!live_passes(&mut app).contains(&"debug_draw".to_owned()));
+    assert_eq!(stats(&mut app)["commands"], plain);
+}
+
+#[test]
+fn an_empty_line_set_adds_no_pass_and_no_commands() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut plain = scene();
-    let mut cleared = scene();
-    // Drawn into and cleared before the frame: nothing to draw.
-    let d = debug(&mut cleared);
-    d.line(glam::Vec3::ZERO, glam::Vec3::X, [255; 4], true);
-    d.clear();
+    let mut empty = scene();
+    empty.world.spawn((LineSet {
+        depth_test: true,
+        cast_shadow: false,
+    },));
     plain.update();
-    cleared.update();
-    assert!(!live_passes(&mut cleared).contains(&"debug_draw".to_owned()));
-    assert_eq!(
-        stats(&mut plain)["commands"],
-        stats(&mut cleared)["commands"]
-    );
-    assert_eq!(stats(&mut cleared)["debug_lines"], 0);
+    empty.update();
+    assert!(!live_passes(&mut empty).contains(&"debug_draw".to_owned()));
+    assert_eq!(stats(&mut plain)["commands"], stats(&mut empty)["commands"]);
+    assert_eq!(stats(&mut empty)["debug_lines"], 0);
 }
 
 #[test]
-fn debug_geometry_draws_in_a_pass_after_tonemap_for_one_frame_while_batches_stay() {
+fn debug_geometry_draws_in_a_pass_after_tonemap_until_its_sets_are_despawned() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut app = scene();
     let before = stats(&mut app)["commands"].as_u64().unwrap();
-    let d = debug(&mut app);
     let v = [DebugDrawVertex::default(); 3];
-    let batch = d.create_batch(&v, &[0, 1, 2]);
-    d.draw_batch(
-        batch,
-        glam::Mat4::IDENTITY,
-        [255; 4],
-        DebugCull::Back,
-        false,
-        true,
-    );
+    let batch = spawn_debug_batch(&mut app.world, &v, &[0, 1, 2]);
+    let mut d = DebugDraw::default();
+    let m = glam::Mat4::IDENTITY;
+    d.draw_batch(batch, m, [255; 4], DebugCull::Back, false, true);
     d.line(glam::Vec3::ZERO, glam::Vec3::X, [255; 4], false);
     d.text(glam::Vec3::ZERO, "luna", [255; 4], 0.2);
+    let sets = draw(&mut app, &d);
     app.update();
     let passes = live_passes(&mut app);
     assert_eq!(&passes[passes.len() - 2..], ["tonemap", "debug_draw"]);
@@ -588,40 +617,37 @@ fn debug_geometry_draws_in_a_pass_after_tonemap_for_one_frame_while_batches_stay
     );
     // Lines, text and the batch: one pipeline and draw each.
     assert!(s["commands"].as_u64().unwrap() > before);
-    // The render system cleared the immediate items; the batch is kept.
-    assert!(debug(&mut app).is_empty());
-    assert_eq!(debug(&mut app).batch_count(), 1);
+    // Drawn again the next frame, until the sets go; the batch is kept.
+    app.update();
+    assert_eq!(stats(&mut app)["commands"], s["commands"]);
+    for e in sets {
+        app.world.despawn(e);
+    }
     app.update();
     assert!(!live_passes(&mut app).contains(&"debug_draw".to_owned()));
     assert_eq!(stats(&mut app)["commands"].as_u64().unwrap(), before);
-    assert_eq!(stats(&mut app)["debug_batches"], 1);
+    assert!(app.world.contains(batch));
 }
 
-/// Draws `segments` strand segments from buffers on the renderer's device.
-fn add_strands(app: &mut App, segments: u32) {
-    let handle = app.world.resource::<RendererHandle>().unwrap().clone();
-    let buffer = |size| {
-        let usage = luna_rhi::BufferUsage::STORAGE | luna_rhi::BufferUsage::COPY_DST;
-        handle
-            .with(|r| {
-                r.device()
-                    .unwrap()
-                    .create_buffer(&luna_rhi::BufferDesc { size, usage })
-            })
-            .unwrap()
-            .unwrap()
-    };
-    let draw = StrandDraw {
-        positions: buffer(12 * u64::from(segments + 1)),
-        vertices: segments + 1,
-        segments: buffer(4 * u64::from(segments)),
-        segment_count: segments,
-        world_from_local: glam::Mat4::IDENTITY,
+/// Spawns a `GpuBuffer` entity of `size` bytes for strands.
+fn storage(app: &mut App, size: u32) -> luna_ecs::Entity {
+    app.world.spawn((GpuBuffer {
+        size,
+        usage: GpuBuffer::STORAGE,
+    },))
+}
+
+/// Spawns a strand set of `segments` segments from `GpuBuffer` entities.
+fn add_strands(app: &mut App, segments: u32) -> luna_ecs::Entity {
+    let positions = storage(app, 12 * (segments + 1));
+    let segments = storage(app, 4 * segments);
+    app.world.spawn((StrandSet {
+        positions: Some(positions),
+        segments: Some(segments),
         color: [0.3, 0.2, 0.1],
         width: 0.01,
-    };
-    let strands = app.world.resource_mut::<RenderStrands>().unwrap();
-    strands.0.insert(7, draw);
+        ..StrandSet::default()
+    },))
 }
 
 #[test]
@@ -634,7 +660,7 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
     let mut few = scene();
     let mut many = scene();
     add_strands(&mut few, 10);
-    add_strands(&mut many, 100_000);
+    let set = add_strands(&mut many, 100_000);
     few.update();
     many.update();
     let passes = live_passes(&mut few);
@@ -648,35 +674,63 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
         (&s["strand_draws"], &s["strand_segments"]),
         (&json!(1), &json!(100_000))
     );
-    // Draws stay until their owner removes them.
+    // Sets stay until their owner despawns them.
     many.update();
     assert_eq!(stats(&mut many)["strand_segments"], 100_000);
-    many.world
-        .resource_mut::<RenderStrands>()
-        .unwrap()
-        .0
-        .clear();
+    many.world.despawn(set);
     many.update();
     assert_eq!(commands(&mut many), commands(&mut plain));
 }
 
+#[test]
+fn a_strand_set_reads_a_buffer_shared_under_an_entity_and_skips_buffers_it_cannot_find() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut app = scene();
+    let shared = app.world.spawn_empty();
+    let segments = storage(&mut app, 4 * 8);
+    app.world.spawn((StrandSet {
+        positions: Some(shared),
+        segments: Some(segments),
+        ..StrandSet::default()
+    },));
+    app.update();
+    assert_eq!(stats(&mut app)["strand_draws"], 0, "nothing shared yet");
+    let handle = app.world.resource::<RendererHandle>().unwrap().clone();
+    handle.with(|r| {
+        let desc = luna_rhi::BufferDesc {
+            size: 12 * 9,
+            usage: luna_rhi::BufferUsage::STORAGE,
+        };
+        let buffer = r.device().unwrap().create_buffer(&desc).unwrap();
+        r.share_buffer(shared, Some((buffer, desc.size)));
+    });
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(
+        (&s["strand_draws"], &s["strand_segments"]),
+        (&json!(1), &json!(8))
+    );
+    handle.with(|r| r.share_buffer(shared, None));
+    app.update();
+    assert_eq!(stats(&mut app)["strand_draws"], 0);
+}
+
 /// A dynamic mesh of `n` triangles in a row, each with its own three vertices.
-fn dynamic_mesh(n: u32) -> DynamicMesh {
+fn dynamic_mesh(app: &mut App, n: u32) -> luna_ecs::Entity {
     let vertex = |x: f32, y: f32| DynamicVertex {
         position: [x, y, 0.0],
         normal: [0.0, 0.0, 1.0],
     };
-    let vertices = (0..n)
+    let vertices: Vec<DynamicVertex> = (0..n)
         .flat_map(|i| {
             let x = i as f32 * 1e-4;
             [vertex(x, 0.0), vertex(x + 1e-4, 0.0), vertex(x, 1e-4)]
         })
         .collect();
-    DynamicMesh {
-        vertices,
-        indices: (0..3 * n).collect(),
-        material: None,
-    }
+    let indices: Vec<u32> = (0..3 * n).collect();
+    let e = app.world.spawn((DynamicMesh { material: None },));
+    set_dynamic_mesh(&mut app.world, e, &vertices, &indices);
+    e
 }
 
 #[test]
@@ -688,12 +742,8 @@ fn dynamic_meshes_draw_into_the_g_buffer_with_commands_independent_of_their_size
     assert!(!live_passes(&mut plain).contains(&"dynamic_meshes".to_owned()));
     let mut few = scene();
     let mut many = scene();
-    let insert = |app: &mut App, id: u64, n: u32| {
-        let meshes = app.world.resource_mut::<RenderDynamicMeshes>().unwrap();
-        meshes.0.insert(id, dynamic_mesh(n));
-    };
-    insert(&mut few, 1, 1);
-    insert(&mut many, 1, 100_000);
+    dynamic_mesh(&mut few, 1);
+    let first = dynamic_mesh(&mut many, 100_000);
     few.update();
     many.update();
     let passes = live_passes(&mut few);
@@ -708,20 +758,30 @@ fn dynamic_meshes_draw_into_the_g_buffer_with_commands_independent_of_their_size
         (&json!(1), &json!(100_000))
     );
     // A second mesh adds one draw's worth of commands, whatever its size.
-    insert(&mut few, 2, 1);
-    insert(&mut many, 2, 50_000);
+    dynamic_mesh(&mut few, 1);
+    let second = dynamic_mesh(&mut many, 50_000);
     few.update();
     many.update();
     assert_eq!(commands(&mut few), commands(&mut many));
-    // Meshes stay until their owner removes them; without any the frame is the plain one.
-    many.world
-        .resource_mut::<RenderDynamicMeshes>()
-        .unwrap()
-        .0
-        .clear();
+    // Meshes stay until their owner despawns them; without any the frame is the plain one.
+    many.world.despawn(first);
+    many.world.despawn(second);
     many.update();
     assert_eq!(commands(&mut many), commands(&mut plain));
     assert!(!live_passes(&mut many).contains(&"dynamic_meshes".to_owned()));
+}
+
+#[test]
+fn a_dynamic_mesh_with_an_index_past_its_vertices_is_not_drawn() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let mut app = scene();
+    let e = dynamic_mesh(&mut app, 2);
+    let blob = app.world.register_blob(DYNAMIC_INDICES_BLOB);
+    let bad: Vec<u8> = [0u32, 1, 6].iter().flat_map(|i| i.to_le_bytes()).collect();
+    app.world.set_blob(e, blob, bad);
+    app.update();
+    assert_eq!(stats(&mut app)["dynamic_meshes"], 0);
+    assert!(!live_passes(&mut app).contains(&"dynamic_meshes".to_owned()));
 }
 
 #[test]
@@ -735,32 +795,31 @@ fn creating_or_destroying_a_debug_batch_uploads_only_what_changed() {
     let v = [DebugDrawVertex::default(); 3];
     // 3 vertices of 16 bytes, 3 triangle and 6 edge indices of 4 bytes.
     const BATCH: u64 = 3 * 16 + 9 * 4;
-    let draw = |d: &mut DebugDraw, id| {
+    let mut sets = vec![];
+    let mut ids = vec![];
+    for n in 0..4 {
+        ids.push(spawn_debug_batch(&mut app.world, &v, &[0, 1, 2]));
+        let mut d = DebugDraw::default();
         d.draw_batch(
-            id,
+            ids[0],
             glam::Mat4::IDENTITY,
             [255; 4],
             DebugCull::None,
             false,
             true,
-        )
-    };
-    let mut ids = vec![];
-    for n in 0..4 {
-        let d = debug(&mut app);
-        ids.push(d.create_batch(&v, &[0, 1, 2]));
-        draw(d, ids[0]);
+        );
+        d.write(&mut app.world, &mut sets);
         app.update();
         assert_eq!(uploaded(&mut app), BATCH, "batch {n}");
     }
-    // Unchanged batches upload nothing; a destroyed one uploads nothing either.
-    draw(debug(&mut app), ids[0]);
+    // Unchanged batches upload nothing; a despawned one uploads nothing either.
     app.update();
     assert_eq!(uploaded(&mut app), 0);
-    debug(&mut app).destroy_batch(ids[1]);
-    draw(debug(&mut app), ids[0]);
+    app.world.despawn(ids[1]);
     app.update();
     assert_eq!(uploaded(&mut app), 0);
+    let s = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(s["debug_batches"], 3);
 }
 
 #[test]
@@ -769,29 +828,30 @@ fn debug_triangles_casting_shadows_add_a_shadow_pass_before_lighting() {
     let mut app = scene();
     let plain = stats(&mut app)["commands"].as_u64().unwrap();
     let (a, b, c) = (glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Y);
+    let mut sets = vec![];
     // Without shadow casters there is no shadow pass.
-    debug(&mut app).triangle(a, b, c, [255; 4], true);
+    let mut d = DebugDraw::default();
+    d.triangle(a, b, c, [255; 4], true);
+    d.write(&mut app.world, &mut sets);
     app.update();
     let passes = live_passes(&mut app);
     assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
-    debug(&mut app).triangle_casting_shadow(a, b, c, [255; 4], true);
+    let mut d = DebugDraw::default();
+    d.triangle_casting_shadow(a, b, c, [255; 4], true);
+    d.write(&mut app.world, &mut sets);
     app.update();
     let passes = live_passes(&mut app);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
     assert_eq!(at("debug_shadow") + 1, at("lighting"), "{passes:?}");
-    // A batch draw casts too; the frame after is the plain frame again.
-    let d = debug(&mut app);
-    let batch = d.create_batch(&[DebugDrawVertex::default(); 3], &[0, 1, 2]);
-    d.draw_batch_casting_shadow(
-        batch,
-        glam::Mat4::IDENTITY,
-        [255; 4],
-        DebugCull::None,
-        true,
-        true,
-    );
+    // A batch draw casts too; without sets the frame is the plain frame again.
+    let batch = spawn_debug_batch(&mut app.world, &[DebugDrawVertex::default(); 3], &[0, 1, 2]);
+    let mut d = DebugDraw::default();
+    let m = glam::Mat4::IDENTITY;
+    d.draw_batch_casting_shadow(batch, m, [255; 4], DebugCull::None, true, true);
+    d.write(&mut app.world, &mut sets);
     app.update();
     assert!(live_passes(&mut app).contains(&"debug_shadow".to_owned()));
+    DebugDraw::default().write(&mut app.world, &mut sets);
     app.update();
     assert!(!live_passes(&mut app).contains(&"debug_shadow".to_owned()));
     assert_eq!(stats(&mut app)["commands"].as_u64().unwrap(), plain);
@@ -807,7 +867,9 @@ fn shadow_casting_debug_triangles_without_a_directional_light_add_no_shadow_pass
         Camera::default(),
     ));
     let (a, b, c) = (glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Y);
-    debug(&mut app).triangle_casting_shadow(a, b, c, [255; 4], true);
+    let mut d = DebugDraw::default();
+    d.triangle_casting_shadow(a, b, c, [255; 4], true);
+    draw(&mut app, &d);
     app.update();
     let passes = live_passes(&mut app);
     assert!(passes.contains(&"debug_draw".to_owned()), "{passes:?}");

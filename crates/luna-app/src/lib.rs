@@ -18,6 +18,7 @@ pub use capability::{
 };
 pub use core_module::CORE;
 pub use docs::{DocEntry, DocError, DocExample, DocField, DocFile, parse_doc_file, tokenize};
+pub use hot::parse_system;
 pub use invoke::{
     Catalog, InvokeRequest, InvokeResult, catalog_async, catalog_version, invoke_async,
     invoke_result,

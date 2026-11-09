@@ -29,6 +29,25 @@ fn tree(world: &mut World) -> [Entity; 6] {
 }
 
 #[test]
+fn raw_writes_cannot_change_the_hierarchy() {
+    let mut world = World::new();
+    let [root, a, ..] = tree(&mut world);
+    let id = world.component_id::<Hierarchy>().unwrap();
+    let zeros = [0u8; 40];
+    assert!(matches!(
+        world.insert_raw(a, &[(id, &zeros)]),
+        Err(EcsError::ManagedWrite(_))
+    ));
+    assert!(matches!(
+        world.spawn_raw(&[(id, &zeros)]),
+        Err(EcsError::ManagedWrite(_))
+    ));
+    assert!(!world.remove_raw(a, id));
+    assert!(!world.remove::<Hierarchy>(a));
+    assert_eq!(world.parent(a), Some(root));
+}
+
+#[test]
 fn descendants_walk_the_subtree_in_pre_order_and_ancestors_walk_up_to_the_root() {
     let mut world = World::new();
     let [root, a, a1, a2, a21, b] = tree(&mut world);

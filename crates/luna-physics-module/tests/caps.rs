@@ -57,8 +57,8 @@ fn run(app: &mut App, frames: u32) {
 #[test]
 fn physics_capabilities_pass_the_capability_check() {
     // Examples name entities (generation 1): 0 the luna.physics singleton, 1 and 3 balls (their
-    // shapes 2 and 4), 5 a hinge, 6 a character, 8 a car, 10 a human ragdoll (parts and their
-    // shapes 11 to 34), 35 a cloth.
+    // shapes 2 and 4), 5 a hinge, 6 a character, 8 a car (its wheels 10 to 13), 14 a human
+    // ragdoll (parts and their shapes 15 to 38), 39 a cloth.
     let fixture = || {
         let mut app = app();
         ball(&mut app, [0.0, 2.0, 0.0]);
@@ -84,10 +84,10 @@ fn physics_capabilities_pass_the_capability_check() {
                 "physics.ragdoll.create",
                 json!({"position": [6.0, 0.0, 0.0]})
             ),
-            10
+            14
         );
         let cloth = json!({"preset": "cloth", "position": [0.0, 4.0, -4.0]});
-        assert_eq!(id(&mut app, "physics.soft.create", cloth), 35);
+        assert_eq!(id(&mut app, "physics.soft.create", cloth), 39);
         // The state the restore example rolls back to.
         invoke(
             &mut app,

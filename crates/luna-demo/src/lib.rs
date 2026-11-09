@@ -8,8 +8,8 @@ use glam::{EulerRot, Quat, Vec3};
 use luna::luna_platform;
 use luna::luna_platform_module::{PLATFORM, PointerState, key_held};
 use luna::luna_renderer::{
-    Camera, DirectionalLight, Material, MeshInstance, PointLight, RenderDynamicMeshes,
-    RendererConfig, RendererModule, checker, spawn_mesh, spawn_texture,
+    Camera, DirectionalLight, DynamicMesh, Material, MeshInstance, PointLight, RendererConfig,
+    RendererModule, checker, set_dynamic_mesh, spawn_mesh, spawn_texture,
 };
 use luna::luna_scene::{PROPAGATE, Transform};
 use luna::{
@@ -402,19 +402,18 @@ fn draw_bodies(world: &mut World, (bodies, parts, characters): &mut BareQueries)
     }
 }
 
-/// What draws objects without a mesh of their own: entities for vehicle wheels, and the ids of
-/// the soft body meshes handed to the renderer.
+/// What draws vehicle wheels: a pool of entities.
 #[derive(Default)]
 struct Extras {
     wheels: Vec<Entity>,
-    soft: Vec<u64>,
 }
 
 /// Radius of the tube a rope is drawn as.
 const ROPE_RADIUS: f32 = 0.03;
 
-/// Draws soft bodies as lit dynamic meshes from their faces (ropes as tubes) and vehicle wheels
-/// as flattened spheres from a pool of entities. (The renderer draws hair from its GPU buffers.)
+/// Draws soft bodies as lit dynamic meshes from their faces (ropes as tubes): each soft body
+/// entity gets a `DynamicMesh`, rewritten every frame. Vehicle wheels are flattened spheres from
+/// a pool of entities. (The renderer draws hair from its GPU buffers.)
 type ExtraQueries = (
     QueryState<(Entity, &'static SoftBody)>,
     QueryState<(Entity, &'static Vehicle)>,
@@ -430,19 +429,15 @@ fn draw_extras(world: &mut World, (soft_bodies, vehicle_bodies): &mut ExtraQueri
     let mut vehicles = Vec::new();
     vehicle_bodies.for_each(world, |(e, _)| vehicles.push(e));
     let mut extras = world.remove_resource::<Extras>().unwrap_or_default();
-    let soft_meshes: Vec<_> = soft
-        .into_iter()
-        .filter_map(|e| Some((e.to_bits(), soft_body_mesh(world, e, ROPE_RADIUS).ok()?)))
-        .collect();
-    if let Some(dynamic) = world.resource_mut::<RenderDynamicMeshes>() {
-        for id in extras.soft.drain(..) {
-            dynamic.0.remove(&id);
+    for e in soft {
+        let Ok(mesh) = soft_body_mesh(world, e, ROPE_RADIUS) else {
+            continue;
+        };
+        if world.get::<DynamicMesh>(e).is_none() {
+            let material = Some(cloth);
+            world.insert(e, (DynamicMesh { material },));
         }
-        for (id, mut mesh) in soft_meshes {
-            mesh.material = Some(cloth);
-            dynamic.0.insert(id, mesh);
-            extras.soft.push(id);
-        }
+        set_dynamic_mesh(world, e, &mesh.vertices, &mesh.indices);
     }
     let mut items: Vec<(MeshInstance, Transform)> = Vec::new();
     for e in vehicles {

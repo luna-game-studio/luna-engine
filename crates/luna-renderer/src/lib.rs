@@ -37,8 +37,13 @@ use luna_rhi::{BackendKind, Device};
 use luna_vgeo::VgMesh;
 use serde_json::{Value, json};
 
-pub use debug_draw::{DebugBatchId, DebugCull, DebugDraw, DebugDrawVertex};
-pub use dynamic_meshes::{DynamicMesh, DynamicVertex, RenderDynamicMeshes};
+pub use debug_draw::{
+    BATCH_DRAWS_BLOB, BATCH_INDICES_BLOB, BATCH_VERTICES_BLOB, DebugBatch, DebugCull, DebugDraw,
+    DebugDrawVertex, LINES_BLOB, LineSet, TEXT_BLOB, TRIANGLES_BLOB, spawn_debug_batch,
+};
+pub use dynamic_meshes::{
+    DYNAMIC_INDICES_BLOB, DYNAMIC_VERTICES_BLOB, DynamicMesh, DynamicVertex, set_dynamic_mesh,
+};
 pub use gpu::GpuCounters;
 pub use import::{
     IMAGE_IMPORTER, IMAGE_IMPORTER_VERSION, MESH_IMPORTER, MESH_IMPORTER_VERSION, RENDER_IMPORT,
@@ -50,7 +55,7 @@ pub use slots::{
     GpuReadback, GpuTexture, READBACK_BLOB, RenderPass, Slot, WGSL_BLOB, set_pass_bindings,
     spawn_shader,
 };
-pub use strands::{RenderStrands, StrandDraw};
+pub use strands::StrandSet;
 pub use textures::checker;
 pub use ui::{
     PrimKind, UI_BATCH_TEXTURES, UI_BATCHES_BLOB, UI_CHANGES_BLOB, UI_CLIPS_BLOB, UI_LIST_BLOBS,
@@ -120,7 +125,15 @@ pub const PIXELS_BLOB: &str = "luna-renderer::pixels";
 pub const SLOTS_BLOB: &str = "luna-renderer::slots";
 
 /// Every blob name the renderer owns.
-const BLOBS: [&str; 15] = [
+const BLOBS: [&str; 23] = [
+    LINES_BLOB,
+    TRIANGLES_BLOB,
+    TEXT_BLOB,
+    BATCH_DRAWS_BLOB,
+    BATCH_VERTICES_BLOB,
+    BATCH_INDICES_BLOB,
+    DYNAMIC_VERTICES_BLOB,
+    DYNAMIC_INDICES_BLOB,
     MESH_BLOB,
     PIXELS_BLOB,
     SLOTS_BLOB,
@@ -555,6 +568,18 @@ impl Renderer {
         })
     }
 
+    /// Lets `StrandSet` fields name `entity` for `buffer` (`size` bytes), a buffer made on this
+    /// renderer's device by code that records on it (GPU hair); `None` stops it. A `GpuBuffer`
+    /// of the same entity takes precedence. The buffer must rest in the state compute shaders
+    /// leave it in.
+    pub fn share_buffer(&mut self, entity: Entity, buffer: Option<(luna_rhi::BufferHandle, u64)>) {
+        let Some(gpu) = &mut self.gpu else { return };
+        match buffer {
+            Some(b) => gpu.shared.insert(entity, b),
+            None => gpu.shared.remove(&entity),
+        };
+    }
+
     /// The commands the last frame recorded.
     pub fn last_commands(&self) -> &[luna_rhi::Command] {
         self.gpu.as_ref().map_or(&[], |g| &g.last_commands[..])
@@ -681,6 +706,10 @@ impl Module for RendererModule {
                 "GpuTexture",
                 "GpuReadback",
                 "RenderPass",
+                "LineSet",
+                "DebugBatch",
+                "DynamicMesh",
+                "StrandSet",
                 "UiDrawList",
                 "UiDrawTexture",
             ])
@@ -710,6 +739,10 @@ impl Module for RendererModule {
         world.register::<GpuTexture>();
         world.register::<GpuReadback>();
         world.register::<RenderPass>();
+        world.register::<LineSet>();
+        world.register::<DebugBatch>();
+        world.register::<DynamicMesh>();
+        world.register::<StrandSet>();
         world.register::<UiDrawList>();
         world.register::<UiDrawTexture>();
         for blob in BLOBS {
@@ -722,25 +755,12 @@ impl Module for RendererModule {
         if world.get::<RenderSettings>(singleton).is_none() {
             world.insert(singleton, (RenderSettings::default(),));
         }
-        if world.resource::<DebugDraw>().is_none() {
-            world.insert_resource(DebugDraw::default());
-        }
-        if world.resource::<RenderStrands>().is_none() {
-            world.insert_resource(RenderStrands::default());
-        }
-        if world.resource::<RenderDynamicMeshes>().is_none() {
-            world.insert_resource(RenderDynamicMeshes::default());
-        }
         let renderer = Renderer::new(self.config).map_err(ModuleError::Failed)?;
         self.handle.set(Some(renderer));
         world.insert_resource(self.handle.clone());
         let handle = self.handle.clone();
         ctx.add_system(Stage::Render, "luna.renderer.render", move |world| {
             handle.with(|r| r.frame(world));
-            // Immediate debug geometry lasts one frame, drawn or not.
-            if let Some(debug) = world.resource_mut::<DebugDraw>() {
-                debug.clear();
-            }
         });
         caps::register(ctx, &self.handle)
     }

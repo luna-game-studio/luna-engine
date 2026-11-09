@@ -17,13 +17,13 @@ use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 
 use crate::assets::{EntitySlots, Logs, RangeAlloc};
 use crate::bindless::{Binder, Bindless, Layout};
-use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu};
-use crate::dynamic_meshes::{DynamicFrame, DynamicGpu, RenderDynamicMeshes, any_drawable};
+use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu, LineSet};
+use crate::dynamic_meshes::{DynamicFrame, DynamicGpu, DynamicMesh, Packed};
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes, perspective};
 use crate::shaders::{self, Shader, Variant};
 use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
-use crate::strands::{RenderStrands, StrandFrame, StrandGpu};
+use crate::strands::{StrandBuffer, StrandDraw, StrandFrame, StrandGpu, StrandSet};
 use crate::textures::{mip_chain, ready_for_sampling, resize, write_levels};
 use crate::ui::{UiFrame, UiGpu, UiUploadStats, draw_lists};
 use crate::{
@@ -697,6 +697,9 @@ struct SceneQueries {
     cameras: QueryState<(Entity, &'static GlobalTransform, &'static Camera)>,
     suns: QueryState<&'static DirectionalLight>,
     lamps: QueryState<(Entity, &'static GlobalTransform, &'static PointLight)>,
+    line_sets: QueryState<(Entity, &'static LineSet)>,
+    dynamic_meshes: QueryState<(Entity, &'static DynamicMesh)>,
+    strand_sets: QueryState<(Entity, &'static StrandSet)>,
 }
 
 impl SceneQueries {
@@ -705,8 +708,22 @@ impl SceneQueries {
             cameras: world.query(),
             suns: world.query(),
             lamps: world.query(),
+            line_sets: world.query(),
+            dynamic_meshes: world.query(),
+            strand_sets: world.query(),
         }
     }
+}
+
+/// The components of each entity `q` matches, by entity.
+fn sorted<C: luna_ecs::Component>(
+    world: &mut World,
+    q: &mut QueryState<(Entity, &'static C)>,
+) -> Vec<(Entity, C)> {
+    let mut all = vec![];
+    q.for_each(world, |(e, c)| all.push((e, *c)));
+    all.sort_unstable_by_key(|(e, _)| *e);
+    all
 }
 
 /// Everything the renderer owns on the GPU. Dropping it releases the device and all objects.
@@ -772,6 +789,8 @@ pub(crate) struct Gpu {
     dynamic: Option<DynamicGpu>,
     /// What the last frame's dynamic mesh pass drew; `None` when it drew nothing.
     last_dynamic: Option<DynamicFrame>,
+    /// Buffers code recording on this device shares under an entity, with their size.
+    pub shared: HashMap<Entity, (BufferHandle, u64)>,
     /// The `ui` pass, made on the first frame with a `UiDrawList`.
     ui: Option<UiGpu>,
     /// What the last frame's `ui` pass drew; `None` when it drew nothing.
@@ -880,6 +899,7 @@ impl Gpu {
             last_strands: None,
             dynamic: None,
             last_dynamic: None,
+            shared: HashMap::new(),
             ui: None,
             last_ui: None,
             slots,
@@ -1500,19 +1520,14 @@ impl Gpu {
             });
         }
 
-        // An empty overlay adds no pass and uploads nothing.
-        let debug_counts = world.resource::<DebugDraw>().map_or([0; 5], |d| {
-            [
-                d.lines(),
-                d.triangles(),
-                d.texts(),
-                d.batch_count(),
-                d.batch_draws(),
-            ]
-            .map(|n| n as u32)
-        });
-        let debug = match world.resource::<DebugDraw>() {
-            Some(d) if !d.is_empty() => {
+        // Without line sets the overlay adds no pass and uploads nothing.
+        let sets = sorted(world, &mut scene.line_sets);
+        let d = match sets.is_empty() {
+            true => DebugDraw::default(),
+            false => DebugDraw::read(world, &sets),
+        };
+        let debug = match d.is_empty() {
+            false => {
                 if self.debug.is_none() {
                     self.debug = Some(DebugGpu::new(&mut self.device, self.variants)?);
                 }
@@ -1520,11 +1535,20 @@ impl Gpu {
                 let gpu = self.debug.as_mut().unwrap();
                 let light = lights.first().filter(|l| l.position[3] == 0.0);
                 let light = light.map(|l| Vec3::from_slice(&l.position[..3]));
-                let up = rotation * Vec3::Y;
-                Some(gpu.prepare(&mut self.device, d, rotation * Vec3::X, up, light)?)
+                let (right, up) = (rotation * Vec3::X, rotation * Vec3::Y);
+                Some(gpu.prepare(&mut self.device, world, &d, right, up, light)?)
             }
-            _ => None,
+            true => None,
         };
+        let batches = self.debug.as_ref().map_or(0, DebugGpu::batches);
+        let debug_counts = [
+            d.lines(),
+            d.triangles(),
+            d.texts(),
+            batches,
+            d.batch_draws(),
+        ]
+        .map(|n| n as u32);
         let (debug, shadow) = debug.map_or((None, None), |(f, s)| (Some(f), s));
         let view = ViewGpu {
             clip_from_world: clip_from_world.to_cols_array(),
@@ -1579,33 +1603,61 @@ impl Gpu {
             backface_culling: settings.backface_culling,
         };
         // No strands add no pass.
-        let strands = match world.resource::<RenderStrands>() {
-            Some(s) if s.0.values().any(|d| d.segment_count > 0) => {
+        let scene = self.scene.as_mut().unwrap();
+        let (slot_data, shared) = (&self.slots, &self.shared);
+        let buffer = |e: Option<Entity>| match slot_data.storage_buffer(e?) {
+            Some((handle, size)) => Some(StrandBuffer {
+                handle,
+                size,
+                state: REST,
+            }),
+            // Compute shaders write shared strand buffers between frames and leave them there.
+            None => shared.get(&e?).map(|&(handle, size)| StrandBuffer {
+                handle,
+                size,
+                state: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+            }),
+        };
+        let draws: Vec<StrandDraw> = sorted(world, &mut scene.strand_sets)
+            .into_iter()
+            .filter_map(|(_, set)| {
+                let (positions, segments) = (buffer(set.positions)?, buffer(set.segments)?);
+                let draw = StrandDraw {
+                    positions,
+                    segments,
+                    set,
+                };
+                (segments.size >= 4).then_some(draw)
+            })
+            .collect();
+        let strands = match draws.is_empty() {
+            false => {
                 if self.strands.is_none() {
                     self.strands = Some(StrandGpu::new(&mut self.device, self.variants)?);
                 }
-                Some(
-                    self.strands
-                        .as_mut()
-                        .unwrap()
-                        .prepare(&mut self.device, s)?,
-                )
+                let gpu = self.strands.as_mut().unwrap();
+                Some(gpu.prepare(&mut self.device, draws)?)
             }
-            _ => None,
+            true => None,
         };
         let strand_counts = strands.as_ref().map_or((0, 0), StrandFrame::counts);
         // No dynamic meshes add no pass.
-        let dynamic = match world.resource::<RenderDynamicMeshes>() {
-            Some(m) if any_drawable(m) => {
+        let meshes = sorted(world, &mut self.scene.as_mut().unwrap().dynamic_meshes);
+        let packed = match meshes.is_empty() {
+            true => Packed::default(),
+            false => Packed::new(world, &meshes),
+        };
+        let dynamic = match packed.is_empty() {
+            false => {
                 if self.dynamic.is_none() {
                     self.dynamic = Some(DynamicGpu::new(&mut self.device, self.variants)?);
                 }
                 let gpu = self.dynamic.as_mut().unwrap();
                 let materials = &self.material_index;
                 let material = |e: Option<Entity>| e.and_then(|e| materials.get(&e).copied());
-                Some(gpu.prepare(&mut self.device, m, |e| material(e).unwrap_or(0))?)
+                Some(gpu.prepare(&mut self.device, packed, |e| material(e).unwrap_or(0))?)
             }
-            _ => None,
+            true => None,
         };
         let dynamic_counts = dynamic.as_ref().map_or((0, 0), DynamicFrame::counts);
         let lists = draw_lists(world);
@@ -1938,11 +1990,11 @@ impl Gpu {
         let hzb = hzb_state.import(&mut g);
         let mut imports = Imports::default();
         // A slot's passes may replace frame images; later passes take the current ones.
-        let mut slot = |g: &mut RenderGraph<'static>, s: Slot, t: &mut Targets| {
-            slots.add_passes(g, s, t, &mut imports);
+        let slot = |g: &mut RenderGraph<'static>, s: Slot, t: &mut Targets, i: &mut Imports| {
+            slots.add_passes(g, s, t, i);
             FrameTarget::ALL.map(|f| t[f as usize].unwrap().0)
         };
-        slot(&mut g, Slot::Simulate, &mut targets);
+        slot(&mut g, Slot::Simulate, &mut targets, &mut imports);
 
         g.add_pass("clear", PassKind::Transfer)
             .buffer(counters, Access::CopyDst)
@@ -2265,7 +2317,8 @@ impl Gpu {
             let gbuffer = [albedo, normal, emissive];
             dynamic.add_pass(&mut g, binder, view, materials, gbuffer, vis, depth);
         }
-        let [_, albedo, normal, emissive, ..] = slot(&mut g, Slot::AfterGbuffer, &mut targets);
+        let [_, albedo, normal, emissive, ..] =
+            slot(&mut g, Slot::AfterGbuffer, &mut targets, &mut imports);
 
         let debug = debug.map(|d| {
             let buffers = d.import(&mut g);
@@ -2307,11 +2360,11 @@ impl Gpu {
             }
         });
 
-        let [.., hdr, _] = slot(&mut g, Slot::AfterLighting, &mut targets);
+        let [.., hdr, _] = slot(&mut g, Slot::AfterLighting, &mut targets, &mut imports);
         if let Some(strands) = strands {
-            strands.add_pass(&mut g, binder, view, lights, hdr, depth);
+            strands.add_pass(&mut g, binder, view, lights, hdr, depth, &mut imports);
         }
-        let [.., hdr, _] = slot(&mut g, Slot::PostProcess, &mut targets);
+        let [.., hdr, _] = slot(&mut g, Slot::PostProcess, &mut targets, &mut imports);
 
         g.add_pass("tonemap", PassKind::Render)
             .buffer(view, Access::Uniform(FS))
@@ -2341,12 +2394,12 @@ impl Gpu {
         if let Some((debug, buffers)) = debug {
             debug.add_pass(&mut g, binder, view, buffers, out, depth);
         }
-        slot(&mut g, Slot::Overlay, &mut targets);
+        slot(&mut g, Slot::Overlay, &mut targets, &mut imports);
 
         if let Some(ui) = ui {
             ui.add_pass(&mut g, binder, out);
         }
-        slot(&mut g, Slot::Ui, &mut targets);
+        slot(&mut g, Slot::Ui, &mut targets, &mut imports);
 
         if let Some((frame, present)) = surface {
             let desc = TextureDesc::d2(

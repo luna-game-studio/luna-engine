@@ -244,7 +244,7 @@ A set of adjacent Clusters simplified together to produce the next coarser LOD l
 A screen-sized 32-bit target holding the visible cluster and triangle per pixel, resolved into material data later.
 
 **Dynamic Mesh**:
-A triangle mesh whose vertices change every frame (a soft body), handed to the renderer through `RenderDynamicMeshes` and drawn into the G-buffer with the cluster geometry.
+A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry.
 
 ## Physics
 
@@ -261,7 +261,7 @@ The hair of one entity: guide strands simulated on the GPU by `luna.physics_hair
 _Avoid_: Hair system, hair asset
 
 **Strand**:
-One hair: a chain of vertices from a root on the scalp. The renderer draws strands as camera-facing ribbons straight from GPU buffers (`RenderStrands`).
+One hair: a chain of vertices from a root on the scalp. The renderer draws strands as camera-facing ribbons straight from GPU buffers named by a `StrandSet` entity.
 
 **Fixed Step**:
 One run of the `Fixed` stage, advancing gameplay simulation and physics by a constant duration (default 1/60 s); a frame runs as many as its time adds up to.

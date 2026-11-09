@@ -867,7 +867,7 @@ impl World {
 
     fn insert_parts(&mut self, e: Entity, parts: &[(ComponentId, Vec<u8>)]) {
         let parts: Vec<_> = parts.iter().map(|(id, b)| (*id, &b[..])).collect();
-        self.insert_raw(e, &parts)
+        self.write_raw(e, &parts)
             .expect("bytes are in this World's layouts");
     }
 

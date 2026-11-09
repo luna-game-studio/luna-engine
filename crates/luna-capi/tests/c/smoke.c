@@ -72,6 +72,13 @@ static LunaStatus sum_x(void *user, LunaApp *app, const char *args, size_t args_
     return luna_result_set(result, json, (size_t)n);
 }
 
+static LunaStatus fail(void *user, const LunaChunk *chunk, LunaCommands *cmds) {
+    (void)user;
+    (void)chunk;
+    (void)cmds;
+    return LUNA_ERR_FAILED;
+}
+
 /* A record of the `luna-physics-module::ContactEvent` channel; kind 0 began, 1 ended. */
 typedef struct {
     uint64_t step, entity1, entity2;
@@ -110,14 +117,15 @@ static int physics(void) {
     uint64_t cursor = 0;
     LunaBuf events = {0};
     size_t count = 0;
-    CHECK(luna_events_read(app, contacts, &cursor, &events, &count) == LUNA_OK && count >= 1);
-    LunaEventHeader header;
+    CHECK(luna_events_read2(app, contacts, &cursor, &events, &count) == LUNA_OK && count >= 1);
+    LunaEventHeader2 header;
     ContactEvent contact;
     memcpy(&header, events.ptr, sizeof header);
     CHECK(header.record_len == sizeof contact);
     memcpy(&contact, events.ptr + sizeof header, sizeof contact);
     CHECK(contact.kind == 0 && contact.entity1 == floor_e && contact.entity2 == ball_e);
-    CHECK(contact.normal[1] > 0.9f && contact.step > 0);
+    CHECK(contact.normal[1] > 0.9f && contact.step > 0 && header.step > 0);
+    CHECK((header.flags & LUNA_EVENT_RESIMULATING) == 0);
     CHECK(luna_buf_free(&events) == LUNA_OK);
 
     float origin[3] = {0, 10, 0}, down[3] = {0, -1, 0};
@@ -196,31 +204,31 @@ static int physics(void) {
     /* Platform services: clipboard round trip, an IME caret, a simulated Enter tap. */
     CHECK(luna_platform_add_module(app) == LUNA_OK);
     const char *copied = "copied";
-    CHECK(luna_clipboard_set(app, 0, copied, strlen(copied)) == LUNA_OK);
+    CHECK(luna_platform_clipboard_set(app, 0, copied, strlen(copied)) == LUNA_OK);
     LunaBuf clip = {0};
-    CHECK(luna_clipboard_get(app, 0, &clip) == LUNA_OK);
+    CHECK(luna_platform_clipboard_get(app, 0, &clip) == LUNA_OK);
     CHECK(strcmp((const char *)clip.ptr, "copied") == 0);
     CHECK(luna_buf_free(&clip) == LUNA_OK);
-    CHECK(luna_cursor_set_shape(app, LUNA_CURSOR_IBEAM) == LUNA_OK);
+    CHECK(luna_platform_cursor_set_shape(app, LUNA_CURSOR_IBEAM) == LUNA_OK);
     LunaRect caret = {10, 20, 2, 16};
-    CHECK(luna_ime_enable(app, LUNA_TEXT_PURPOSE_TEXT, &caret) == LUNA_OK);
+    CHECK(luna_platform_ime_enable(app, LUNA_TEXT_PURPOSE_TEXT, &caret) == LUNA_OK);
     const char *around = "I tihnk";
-    CHECK(luna_ime_set_surrounding(app, around, strlen(around), 7, 7) == LUNA_OK);
+    CHECK(luna_platform_ime_set_surrounding(app, around, strlen(around), 7, 7) == LUNA_OK);
     const uint8_t pixel[4] = {255, 0, 0, 255};
-    CHECK(luna_cursor_set_shape_image(app, LUNA_CURSOR_IBEAM, pixel, 1, 1, 0, 0) == LUNA_OK);
-    CHECK(luna_clipboard_set_image(app, pixel, 1, 1) == LUNA_OK);
+    CHECK(luna_platform_cursor_set_shape_image(app, LUNA_CURSOR_IBEAM, pixel, 1, 1, 0, 0) == LUNA_OK);
+    CHECK(luna_platform_clipboard_set_image(app, pixel, 1, 1) == LUNA_OK);
     LunaBuf picture = {0};
     uint32_t pw = 0, ph = 0;
-    CHECK(luna_clipboard_get_image(app, &picture, &pw, &ph) == LUNA_OK);
+    CHECK(luna_platform_clipboard_get_image(app, &picture, &pw, &ph) == LUNA_OK);
     CHECK(pw == 1 && ph == 1 && picture.len == 4 && picture.ptr[0] == 255);
     CHECK(luna_buf_free(&picture) == LUNA_OK);
     const char *link = "https://example.com";
-    CHECK(luna_open_uri(app, link, strlen(link)) == LUNA_OK);
+    CHECK(luna_platform_open_uri(app, link, strlen(link)) == LUNA_OK);
     const char *tap = "{\"events\":[{\"type\":\"key\",\"key\":\"Enter\"}]}";
-    CHECK(luna_input_simulate(app, tap, strlen(tap)) == LUNA_OK);
+    CHECK(luna_platform_input_simulate(app, tap, strlen(tap)) == LUNA_OK);
     CHECK(luna_platform_step(app, 1.0f / 60.0f) == LUNA_OK);
     LunaActionState accept;
-    CHECK(luna_action_state(app, "ui_accept", 9, &accept) == LUNA_OK);
+    CHECK(luna_platform_action_state(app, "ui_accept", 9, &accept) == LUNA_OK);
     CHECK(accept.just_pressed == 1 && accept.pressed == 0);
     CHECK(luna_app_destroy(app) == LUNA_OK);
     return 0;
@@ -347,10 +355,10 @@ static int blobs_and_events(void) {
     CHECK(seq == 2);
     LunaBuf out = {0};
     size_t count = 0;
-    CHECK(luna_events_read(app, ch, &cursor, &out, &count) == LUNA_OK);
+    CHECK(luna_events_read2(app, ch, &cursor, &out, &count) == LUNA_OK);
     CHECK(count == 2 && cursor == 3);
     const uint8_t *at = out.ptr;
-    LunaEventHeader h;
+    LunaEventHeader2 h;
     uint32_t damage;
     memcpy(&h, at, sizeof h);
     memcpy(&damage, at + sizeof h, sizeof damage);
@@ -395,12 +403,17 @@ int main(void) {
         if (i == 0) first = e;
     }
 
-    CHECK(luna_module_begin(app, STR("c.smoke")) == LUNA_OK);
-    LunaTerm terms[] = {{LUNA_ACCESS_WRITE, pos_id}, {LUNA_ACCESS_READ, vel_id}};
-    LunaQueryDesc desc = {terms, 2, NULL, 0, NULL, 0, NULL, 0};
+    CHECK(luna_app_add_module(app, STR("luna.nope")) == LUNA_ERR_NOT_FOUND);
+    CHECK(luna_app_add_module(app, STR("luna.logic")) == LUNA_OK);
+    const char *manifest = "{\"name\":\"c.smoke\",\"version\":\"1.2.0\","
+                           "\"requires\":[{\"name\":\"luna.logic\",\"version\":\"*\"}]}";
+    CHECK(luna_module_begin_manifest(app, STR(manifest)) == LUNA_OK);
+    const char *system = "{\"name\":\"integrate\",\"stage\":\"update\",\"parallel\":true,"
+                         "\"labels\":[\"smoke.integrate\"],\"terms\":["
+                         "{\"access\":\"write\",\"component\":\"smoke::Pos\"},"
+                         "{\"access\":\"read\",\"component\":\"smoke::Vel\"}]}";
     uint64_t sys;
-    CHECK(luna_system_add(app, STR("integrate"), LUNA_STAGE_UPDATE, &desc, integrate, NULL, true,
-                          &sys) == LUNA_OK);
+    CHECK(luna_system_register(app, STR(system), integrate, NULL, &sys) == LUNA_OK);
     const char *cap = "{\"id\":\"smoke.sum_x\",\"effects\":\"read_only\","
                       "\"summary\":\"Sums the x of every position.\"}";
     CHECK(luna_capability_register(app, STR(cap), sum_x, NULL) == LUNA_OK);
@@ -422,6 +435,17 @@ int main(void) {
     CHECK(luna_capability_invoke(app, STR("smoke.sum_x"), NULL, 0, &out) == LUNA_OK);
     /* sum of 0..999 plus 2 per entity */
     CHECK(strcmp((const char *)out.ptr, "{\"sum_x\":501500}") == 0);
+    luna_buf_free(&out);
+
+    /* A system that returns an error faults its module; the others keep running. */
+    CHECK(luna_module_begin(app, STR("c.failing")) == LUNA_OK);
+    const char *failing = "{\"name\":\"fail\",\"terms\":[{\"access\":\"entity\"}]}";
+    CHECK(luna_system_register(app, STR(failing), fail, NULL, &sys) == LUNA_OK);
+    CHECK(luna_module_end(app) == LUNA_OK);
+    CHECK(luna_app_update(app) == LUNA_OK);
+    CHECK(luna_module_list(app, &out) == LUNA_OK);
+    const char *failed = strstr((const char *)out.ptr, "\"name\":\"c.failing\"");
+    CHECK(failed && strstr(failed, "\"faulted\""));
     luna_buf_free(&out);
 
     CHECK(luna_capability_invoke(app, STR("no.such"), NULL, 0, &out) == LUNA_ERR_NOT_FOUND);
