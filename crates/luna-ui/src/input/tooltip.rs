@@ -40,9 +40,9 @@ fn text_at(world: &mut World, e: Entity) -> (String, Entity) {
     let id = world.register_blob(TOOLTIP_BLOB);
     let mut x = e;
     loop {
-        let text = String::from_utf8_lossy(world.blob(x, id).unwrap_or_default())
-            .trim()
-            .to_string();
+        let own = String::from_utf8_lossy(world.blob(x, id).unwrap_or_default());
+        // What the pointer is over in a rich text label goes before its own tooltip.
+        let text = crate::widgets::rich_text::tooltip(world, x).unwrap_or(own.trim().to_string());
         if !text.is_empty() || filter(world, x) == MOUSE_STOP || is_top(world, x) {
             return (text, x);
         }

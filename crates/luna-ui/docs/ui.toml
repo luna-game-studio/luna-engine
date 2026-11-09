@@ -1850,18 +1850,43 @@ returns = "luna-ui::ItemListDone"
 [[entry]]
 id = "luna-ui::UiTextArea"
 kind = "component"
-summary = "A text edit's own options (tab size, multiple carets, word separators) and the version and undo state luna.ui writes."
-keywords = ["text edit", "multi-line", "editor", "undo", "多行文本", "编辑器"]
-details = "A text edit's own options (Godot's TextEdit properties beyond the shared `UiTextEdit`): columns per tab (`tab_size`, 0 counts as 4), several carets (`caret_multiple`), and which chars end words besides whitespace (Godot's default separators with `use_default_word_separators`, the `luna-ui::word_separators` blob with `use_custom_word_separators`). The text is the `luna-ui::text` blob and the carets the `luna-ui::carets` blob (per caret five little-endian `u32`s: line, column, selection origin line, origin column, 1 while selected). `luna.ui` writes the rest: the `version` of the last edit, the version tagged as saved, and whether there is something to undo or redo."
+summary = "A text edit's own options (tab size, carets, wrapping, scrolling, minimap, highlights, caret look, input modes) and the version and undo state luna.ui writes."
+keywords = ["text edit", "multi-line", "editor", "undo", "gutter", "minimap", "多行文本", "编辑器"]
+details = "A text edit's own options (Godot's TextEdit properties beyond the shared `UiTextEdit`): columns per tab (`tab_size`, 0 counts as 4), several carets (`caret_multiple`), and which chars end words besides whitespace (Godot's default separators with `use_default_word_separators`, the `luna-ui::word_separators` blob with `use_custom_word_separators`). The view: `wrap_mode` (`WRAP_*`) breaking lines as `autowrap_mode` says, wrapped rows indented like their line (`indent_wrapped_lines`), scrolling past the last line (`scroll_past_end_of_file`), smoothly at `v_scroll_speed` rows a second (`scroll_smooth`), the minimum size growing with the text (`fit_content_width`, `fit_content_height`), the minimap (`minimap_draw`, `minimap_width`), highlights of the carets' lines and of the selected word's occurrences, tab and space marks, and the caret's look (`caret_type`: 0 line, 1 block; blinking every `caret_blink_interval` seconds while `caret_blink`; drawn while not editable with `caret_draw_when_editable_disabled`). Input: Tab types a tab while `tab_input_mode`, typing replaces chars while `overtype`, a right click moves the caret first (`caret_move_on_right_click`), copying or cutting with nothing selected takes whole lines (`empty_selection_clipboard`). The text is the `luna-ui::text` blob and the carets the `luna-ui::carets` blob (per caret five little-endian `u32`s: line, column, selection origin line, origin column, 1 while selected); the `luna-ui::search_text` blob is highlighted as `search_flags` say (1 match case, 2 whole words) and the `luna-ui::highlights` blob colours the text (records of line, column and RGBA, each colouring its line from its column). Gutters are the `luna-ui::gutters` blob (16 bytes each: name symbol, type 0 string 1 icon 2 custom, width, flags 1 drawn 2 clickable 4 overwritable), what lines show in them the `luna-ui::line_gutters` blob and line colours the `luna-ui::line_backgrounds` blob, both moved with their lines. `luna.ui` writes the rest: the `version` of the last edit, the version tagged as saved, whether there is something to undo or redo, and the `selection_mode` (0 none, 1 shift, 2 pointer, 3 word, 4 line)."
 fields = [
   { name = "version", type = "u32" },
   { name = "saved_version", type = "u32" },
   { name = "tab_size", type = "u32" },
+  { name = "search_flags", type = "u32" },
+  { name = "minimap_width", type = "i32" },
+  { name = "v_scroll_speed", type = "f32" },
+  { name = "caret_blink_interval", type = "f32" },
+  { name = "wrap_mode", type = "u8" },
+  { name = "autowrap_mode", type = "u8" },
+  { name = "caret_type", type = "u8" },
+  { name = "selection_mode", type = "u8" },
   { name = "caret_multiple", type = "bool" },
   { name = "use_default_word_separators", type = "bool" },
   { name = "use_custom_word_separators", type = "bool" },
   { name = "has_undo", type = "bool" },
   { name = "has_redo", type = "bool" },
+  { name = "indent_wrapped_lines", type = "bool" },
+  { name = "tab_input_mode", type = "bool" },
+  { name = "overtype", type = "bool" },
+  { name = "scroll_past_end_of_file", type = "bool" },
+  { name = "scroll_smooth", type = "bool" },
+  { name = "fit_content_width", type = "bool" },
+  { name = "fit_content_height", type = "bool" },
+  { name = "minimap_draw", type = "bool" },
+  { name = "highlight_current_line", type = "bool" },
+  { name = "highlight_all_occurrences", type = "bool" },
+  { name = "draw_tabs", type = "bool" },
+  { name = "draw_spaces", type = "bool" },
+  { name = "draw_control_chars", type = "bool" },
+  { name = "caret_blink", type = "bool" },
+  { name = "caret_move_on_right_click", type = "bool" },
+  { name = "caret_draw_when_editable_disabled", type = "bool" },
+  { name = "empty_selection_clipboard", type = "bool" },
 ]
 
 [[entry]]
@@ -2141,7 +2166,7 @@ fields = [
 id = "luna-ui::UiTree"
 kind = "component"
 summary = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows)."
-details = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows), `enable_recursive_folding` (Shift folds a whole branch), `allow_reselect`, `allow_rmb_select`, `allow_search` (type-ahead), `scroll_horizontal_enabled` and `scroll_vertical_enabled` (an axis that does not scroll makes the content the tree's minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`. Written by `luna.ui`: `content`, the size of all rows (Godot's internal minimum size), `title_height`, and `scroll`, the whole-pixel scroll position."
+details = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows), `enable_recursive_folding` (Shift folds a whole branch), `allow_reselect`, `allow_rmb_select`, `allow_search` (type-ahead), `scroll_horizontal_enabled` and `scroll_vertical_enabled` (an axis that does not scroll makes the content the tree's minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`, `drop_mode_flags` (`TREE_DROP_*`: where a drag over it would drop, shown while one is in progress) and `enable_drag_unfolding` (a drag resting on a folded row unfolds it). Written by `luna.ui`: `content`, the size of all rows (Godot's internal minimum size), `title_height`, and `scroll`, the whole-pixel scroll position."
 fields = [
   { name = "content", type = "f32[2]" },
   { name = "scroll", type = "i32[2]" },
@@ -2149,6 +2174,7 @@ fields = [
   { name = "columns", type = "i32" },
   { name = "select_mode", type = "u8" },
   { name = "scroll_hint_mode", type = "u8" },
+  { name = "drop_mode_flags", type = "u8" },
   { name = "column_titles_visible", type = "bool" },
   { name = "hide_root", type = "bool" },
   { name = "hide_folding", type = "bool" },
@@ -2159,15 +2185,32 @@ fields = [
   { name = "scroll_horizontal_enabled", type = "bool" },
   { name = "scroll_vertical_enabled", type = "bool" },
   { name = "tile_scroll_hint", type = "bool" },
+  { name = "enable_drag_unfolding", type = "bool" },
 ]
 
 [[entry]]
 id = "luna-ui::UiTreeState"
 kind = "component"
 summary = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions)."
-details = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions): the `cursor` cell (Godot's selected item and column), the hovered item, column, button and column title, the anchor of a Shift range, a press whose single selection waits for its release (`deferred`), the pressed cell button or title, the last left press (`clicked` at `click_at`, `click_time`), when the type-ahead text was last typed (`search_time`), and a pending scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with `scroll_center`). Columns and buttons are -1 for none."
+details = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions): the `cursor` cell (Godot's selected item and column), the hovered item, column, button and column title, the anchor of a Shift range, a press whose single selection waits for its release (`deferred`), the pressed cell button or title, the last left press (`clicked` at `click_at`, `click_time`), when the type-ahead text was last typed (`search_time`), and a pending scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with `scroll_center`), its inline `editor` and `option_menu` windows once made, a press on an editable cell waiting for its release to edit it (`edit_press` on `edit_item`, `edit_column`, last at `edit_at`) or dragging a range's value (`range_drag` from `range_value`), a held range spinner (`range_item`, `range_column`, `range_up`, next step at `range_time`), whether the tree had the focus before this frame's input (`focus_seen`), and during a drag where it would drop (`drop_item`, `drop_section`, the item under the pointer since `drop_since`). Columns and buttons are -1 for none."
 fields = [
   { name = "cursor", type = "entity" },
+  { name = "drop_item", type = "entity" },
+  { name = "drop_since", type = "f64" },
+  { name = "drop_section", type = "i32" },
+  { name = "editor", type = "entity" },
+  { name = "option_menu", type = "entity" },
+  { name = "edit_item", type = "entity" },
+  { name = "range_item", type = "entity" },
+  { name = "range_value", type = "f64" },
+  { name = "range_time", type = "f64" },
+  { name = "edit_at", type = "f32[2]" },
+  { name = "edit_column", type = "i32" },
+  { name = "range_column", type = "i32" },
+  { name = "edit_press", type = "bool" },
+  { name = "range_drag", type = "bool" },
+  { name = "range_up", type = "bool" },
+  { name = "focus_seen", type = "bool" },
   { name = "hovered", type = "entity" },
   { name = "shift_anchor", type = "entity" },
   { name = "deferred", type = "entity" },
@@ -2207,7 +2250,7 @@ fields = [
 id = "luna-ui::UiTreeCell"
 kind = "component"
 summary = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults)."
-details = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults). `mode` (`CELL_MODE_*`); `icon` (a texture cut to `icon_region` when its size is not zero, drawn with `icon_modulate`, at most `icon_max_width` wide when above 0); `text_alignment` (`text::ALIGN_*`), `overrun` (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of its text; a range cell's `value` within `min`, `max` by `step`; `checked` and `indeterminate` of a check cell; `selectable`, `selected`, `editable`; `expand_right` spills it into the empty cells after it; `color` replaces the text colour with `custom_color`, `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`."
+details = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults). `mode` (`CELL_MODE_*`); `icon` (a texture cut to `icon_region` when its size is not zero, drawn with `icon_modulate`, at most `icon_max_width` wide when above 0); `text_alignment` (`text::ALIGN_*`), `overrun` (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of its text; a range cell's `value` within `min`, `max` by `step`; `checked` and `indeterminate` of a check cell; `selectable`, `selected`, `editable`; an editable string cell with `edit_multiline` edits in a text edit; an editable custom cell with `custom_button` draws as a button and pops up only from its arrow; a custom cell draws the `luna-ui::draw` blob of its `custom_draw` entity in its space (Godot's custom draw callback); `expand_right` spills it into the empty cells after it; `color` replaces the text colour with `custom_color`, `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`."
 fields = [
   { name = "icon", type = "entity" },
   { name = "value", type = "f64" },
@@ -2232,6 +2275,9 @@ fields = [
   { name = "custom_color", type = "bool" },
   { name = "custom_bg", type = "bool" },
   { name = "bg_outline", type = "bool" },
+  { name = "edit_multiline", type = "bool" },
+  { name = "custom_button", type = "bool" },
+  { name = "custom_draw", type = "entity" },
 ]
 
 [[entry]]
@@ -2430,6 +2476,59 @@ params = [
 returns = "luna-ui::FileDialogDone"
 
 [[entry]]
+id = "luna-ui::UiTextEditPaint"
+kind = "component"
+summary = "On a text edit's text part: a digest of what it draws, written when that changes so the part draws again."
+fields = [
+  { name = "key", type = "u64" },
+]
+
+[[entry]]
+id = "luna.ui.text_edit.v1.add_gutter"
+kind = "api"
+summary = "Adds a gutter to text edit `node` at index `at` (negative or past the end: last; Godot's `add_gutter`)."
+details = "Adds a gutter to text edit `node` at index `at` (negative or past the end: last; Godot's `add_gutter`): a drawn string gutter 24 units wide whose lines show nothing, the cells of later gutters moving right with theirs. Returns its `index` and emits `gutter_added`, cause api. Its name, type, width and flags are the `luna-ui::gutters` blob. `NOT_FOUND` if `node` is no text edit."
+params = [
+  { name = "node", type = "entity" },
+  { name = "at", type = "i32" },
+]
+returns = "luna-ui::TextEditGutterIndex"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.remove_gutter"
+kind = "api"
+summary = "Removes gutter `gutter` of text edit `node` with what its lines show in it (Godot's `remove_gutter`); the cells of later gutters move left with theirs."
+details = "Removes gutter `gutter` of text edit `node` with what its lines show in it (Godot's `remove_gutter`); the cells of later gutters move left with theirs. Emits `gutter_removed`, cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` if it has no gutter `gutter`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "gutter", type = "i32" },
+]
+returns = "luna-ui::TextEditDone"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.merge_gutters"
+kind = "api"
+summary = "Copies what line `from_line` shows in the overwritable gutters of text edit `node` to line `to_line` where it shows something (Godot's `merge_gutters`)."
+details = "Copies what line `from_line` shows in the overwritable gutters of text edit `node` to line `to_line` where it shows something (Godot's `merge_gutters`): text and colour, icon and colour, metadata, and clickable when set. Nothing when the lines are the same or one is past the end. `NOT_FOUND` if `node` is no text edit, `INVALID` for a negative line."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from_line", type = "i32" },
+  { name = "to_line", type = "i32" },
+]
+returns = "luna-ui::TextEditDone"
+
+[[entry]]
+id = "luna.ui.text_edit.v1.clipboard"
+kind = "api"
+summary = "Runs clipboard operation `op` on text edit `node` with every caret, as its keys would."
+details = "Runs clipboard operation `op` on text edit `node` with every caret, as its keys would: 0 cut and 1 copy the selections (whole lines without one while `empty_selection_clipboard`), 2 paste the clipboard, 3 paste the primary selection at the pointer (one caret) or at every caret and take the focus. Cutting and pasting do nothing while not editable. Emits what the edit does (`lines_edited_from` at once; `text_changed`, `caret_changed` at the end of the frame), cause api. `NOT_FOUND` if `node` is no text edit, `INVALID` for another operation."
+params = [
+  { name = "node", type = "entity" },
+  { name = "op", type = "u32" },
+]
+returns = "luna-ui::TextEditDone"
+
+[[entry]]
 id = "luna-ui::UiGraphEdit"
 kind = "component"
 summary = "A graph edit: a pannable, zoomable canvas whose elements sit at `position_offset × zoom − scroll_offset`, scaled by `zoom`, over a grid they snap to."
@@ -2488,7 +2587,7 @@ fields = [
 id = "luna-ui::UiGraphNode"
 kind = "component"
 summary = "A graph element that is a graph node (its slots, ports, title bar and drawing)."
-details = "A graph element that is a graph node (its slots, ports, title bar and drawing). Its slots take the keyboard (`ui_up`, `ui_down` move `selected_slot`, -1 none; `ui_left`, `ui_right` connect its ports) while `slots_focus_mode` is `FOCUS_ALL`; with `ignore_invalid_connection_type` a dragged connection of any type may end at it."
+details = "A graph element that is a graph node (its slots, ports, title bar and drawing). Its slots take the keyboard (`ui_up`, `ui_down` move `selected_slot`, -1 none; `ui_left`, `ui_right` connect its ports) while `slots_focus_mode` is `FOCUS_ALL`, or `FOCUS_ACCESSIBILITY` while a screen reader is attached; with `ignore_invalid_connection_type` a dragged connection of any type may end at it."
 fields = [
   { name = "selected_slot", type = "i32" },
   { name = "slots_focus_mode", type = "u8" },
@@ -2594,6 +2693,44 @@ params = [
   { name = "output", type = "u32" },
 ]
 returns = "luna-ui::GraphPort"
+
+[[entry]]
+id = "luna-ui::UiTreeEditor"
+kind = "component"
+summary = "An inline editor of a tree, on its window (a `popup`, or a `popup_menu` for options), written by `luna.ui`: its `tree`, the cell it edits (`item`, `column`)."
+details = "An inline editor of a tree, on its window (a `popup`, or a `popup_menu` for options), written by `luna.ui`: its `tree`, the cell it edits (`item`, `column`), its parts (the `line` edit, the multi-line `text` edit, the `slider` of a numeric range; none for a menu), whether this edit was `committed`, and whether it was `placed` over the cell after its parts were measured."
+fields = [
+  { name = "tree", type = "entity" },
+  { name = "item", type = "entity" },
+  { name = "line", type = "entity" },
+  { name = "text", type = "entity" },
+  { name = "slider", type = "entity" },
+  { name = "column", type = "i32" },
+  { name = "committed", type = "bool" },
+  { name = "placed", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.tree.v1.edit_selected"
+kind = "api"
+summary = "Edits the cursor cell of tree `node` (Godot's `edit_selected`): an editable check cell toggles and the tree emits `item_edited`."
+details = "Edits the cursor cell of tree `node` (Godot's `edit_selected`): an editable check cell toggles and the tree emits `item_edited`; an editable string cell or numeric range opens its inline editor over the cell, an option range its option menu below it, a custom cell emits `custom_popup_edited` then `item_edited`. Returns `edited` 1 when the cell edits. `NOT_FOUND` if `node` is no tree or nothing is selected."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::TreeEdited"
+
+[[entry]]
+id = "luna.ui.tree.v1.drop_target"
+kind = "api"
+summary = "Where a drag at point (`x`, `y`) of tree `node` would drop: the item and its drop section (Godot's `get_drop_section_at_position`)."
+details = "Where a drag at point (`x`, `y`) of tree `node`'s rect space would drop with the tree's `drop_mode_flags` (Godot's `get_drop_section_at_position` with the item there): the `item` and its `section`, -1 before it, 0 on it, 1 after it, 2 as its first child; no item and `section` -100 where it would not drop or without a drop mode. `NOT_FOUND` if `node` is no tree."
+params = [
+  { name = "node", type = "entity" },
+  { name = "x", type = "f32" },
+  { name = "y", type = "f32" },
+]
+returns = "luna-ui::TreeDropTarget"
 
 [[entry]]
 id = "luna-ui::UiGraphGesture"
@@ -2758,8 +2895,8 @@ returns = "luna-ui::GraphDone"
 [[entry]]
 id = "luna-ui::UiRichText"
 kind = "component"
-summary = "A rich text label's settings: BBCode parsing, paragraph defaults, line breaking, vertical alignment, fit content, scrolling and following the end."
-details = "A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with `bbcode`; `tab_stops` blob holds its default tab stops. `h_align`, `text_direction`, `justification`, `language` (a symbol; 0 is the locale), `st_parser` and the tab stops are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab stops; `v_align` places short content; `fit_content` makes the content the minimum; `scroll_active` shows the scroll bar when the content is taller; `scroll_following` keeps the end in view while the reader is at it. Writing the `text` blob replaces the document; `luna.ui.rich_text.v1` (or `rich_text_append`, `rich_text_edit` in Rust) appends to it and closes tags, and appended text comes from the `luna-ui::rich_append` blob. The scroll bar is the `v_scroll` part (a `vscroll_bar` whose step is 1); the wheel scrolls by a sixteenth of a page per notch, the focused label scrolls with `ui_page_up`, `ui_page_down`, `ui_up`, `ui_down`, `ui_home` and `ui_end`. Emits `finished` after paragraphs were laid out."
+summary = "A rich text label's settings: BBCode, paragraph defaults, line breaking, alignment, fit content, scrolling, selecting, links and background layout."
+details = "A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with `bbcode`; `tab_stops` blob holds its default tab stops. `h_align`, `text_direction`, `justification`, `language` (a symbol; 0 is the locale), `st_parser` and the tab stops are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab stops; `v_align` places short content; `fit_content` makes the content the minimum; `scroll_active` shows the scroll bar when the content is taller; `scroll_following` keeps the end in view while the reader is at it. Writing the `text` blob replaces the document; `luna.ui.rich_text.v1` (or `rich_text_append`, `rich_text_edit` in Rust) appends to it and closes tags, and appended text comes from the `luna-ui::rich_append` blob. The scroll bar is the `v_scroll` part (a `vscroll_bar` whose step is 1); the wheel scrolls by a sixteenth of a page per notch, the focused label scrolls with `ui_page_up`, `ui_page_down`, `ui_up`, `ui_down`, `ui_home` and `ui_end`. Emits `finished` after paragraphs were laid out. With `selection_enabled` (focus mode all) presses and drags select characters, a double click a word and a triple click a paragraph, and the primary selection takes the selected text; `shortcut_keys` let `ui_copy` copy and `ui_text_select_all` select all; `context_menu` opens a `popup_menu` (Copy, Select All) on the right button and `ui_menu`; `deselect_on_focus_loss` drops the selection when the focus leaves. Links (`[url]`) emit `meta_hover_started`, `meta_hover_ended` and `meta_clicked` with the link as text, and show a pointing hand; `meta_underlined` underlines them as their mode says, `hint_underlined` dashes under hints; a hint's description, an image's tooltip or a link's tooltip is the label's tooltip while the pointer is over it. `threaded` lays out 4096 characters per frame, drawing the paragraphs done, and shows the ProgressBar `background` and `fill` boxes along the bottom after `progress_bar_delay` milliseconds; `finished` follows the last paragraph."
 fields = [
   { name = "language", type = "u32" },
   { name = "tab_size", type = "i32" },
@@ -2774,13 +2911,21 @@ fields = [
   { name = "fit_content", type = "bool" },
   { name = "scroll_active", type = "bool" },
   { name = "scroll_following", type = "bool" },
+  { name = "selection_enabled", type = "bool" },
+  { name = "context_menu", type = "bool" },
+  { name = "shortcut_keys", type = "bool" },
+  { name = "deselect_on_focus_loss", type = "bool" },
+  { name = "meta_underlined", type = "bool" },
+  { name = "hint_underlined", type = "bool" },
+  { name = "threaded", type = "bool" },
+  { name = "progress_bar_delay", type = "i32" },
 ]
 
 [[entry]]
 id = "luna-ui::UiRichTextState"
 kind = "component"
-summary = "A rich text label's layout, written by `luna.ui`: content size, scroll position, wrap width and counts of lines, paragraphs and characters."
-details = "A rich text label's layout, written by `luna.ui`: the content's size, the scroll position, the width lines wrap at, wrapped lines, paragraphs, characters, whether it follows the end and whether the scroll bar shows."
+summary = "A rich text label's layout, written by `luna.ui`: content size, scroll, wrap width, counts, selection, hovered link, effect time, progress."
+details = "A rich text label's layout, written by `luna.ui`: the content's size, the scroll position, the width lines wrap at, wrapped lines, paragraphs, characters, whether it follows the end and whether the scroll bar shows; the `selection` (Godot's `get_selection_from` and `get_selection_to`: first and last character, -1 for none), the `hovered` link item (-1 for none), the effects' time `fx_time` in seconds (it runs while the label shows, has effects and is laid out), how much is laid out (`loaded`, 1 when finished) and the context `menu` once made."
 fields = [
   { name = "content", type = "f32[2]" },
   { name = "scroll", type = "f32" },
@@ -2790,6 +2935,11 @@ fields = [
   { name = "chars", type = "u32" },
   { name = "following", type = "bool" },
   { name = "bar", type = "bool" },
+  { name = "selection", type = "i32[2]" },
+  { name = "hovered", type = "i32" },
+  { name = "fx_time", type = "f32" },
+  { name = "loaded", type = "f32" },
+  { name = "menu", type = "entity" },
 ]
 
 [[entry]]
@@ -2832,5 +2982,55 @@ params = [
   { name = "node", type = "entity" },
   { name = "index", type = "i32" },
   { name = "paragraph", type = "u32" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna-ui::UiTextEffect"
+kind = "component"
+summary = "A custom rich text effect (Godot's `RichTextEffect`): `[name …]` tags of every rich text label become its effect items (`name` is a symbol)."
+details = "A custom rich text effect (Godot's `RichTextEffect`): `[name …]` tags of every rich text label become its effect items (`name` is a symbol); tags naming no effect stay literal text, and labels parse their text again only when it changes. After each layout `luna.ui` writes one 72-byte `RichFxGlyph` record per glyph under such an item (innermost item first) to the label's `luna-ui::fx` blob: `effect` (u64 entity bits), `item`, `glyph` (its place in the label's draw order), `range` (u32[2], document characters), `relative_index`, `glyph_index`, `glyph_flags`, `glyph_count` (u32 each), `elapsed` (f32, the label's effect seconds), `visible` (u32), `offset` (f32[2]), `color` (f32[4], its colour from its tags and fade). A module's system ordered after `luna.ui.layout` and before `luna.ui.draw` rewrites them: `offset` is added to the glyph's position, `color` replaces its colour, `visible` 0 hides it and `glyph_index` swaps the glyph; the built-in effects apply after. Each effect item's options are a line of the label's `luna-ui::fx_env` blob: the item, then tab-separated `key=value` pairs."
+fields = [
+  { name = "name", type = "u32" },
+]
+
+[[entry]]
+id = "luna.ui.rich_text.v1.select_all"
+kind = "api"
+summary = "Selects all the text of rich text label `node` while its `selection_enabled` is on (Godot's `select_all`); the selection shows in its `UiRichTextState`."
+details = "Selects all the text of rich text label `node` while its `selection_enabled` is on (Godot's `select_all`); the selection shows in its `UiRichTextState`. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.deselect"
+kind = "api"
+summary = "Clears the selection of rich text label `node` (Godot's `deselect`)."
+details = "Clears the selection of rich text label `node` (Godot's `deselect`). Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.selected_text"
+kind = "api"
+summary = "Writes the selected text of rich text label `node` (Godot's `get_selected_text`) to its `luna-ui::rich_selected` blob."
+details = "Writes the selected text of rich text label `node` (Godot's `get_selected_text`: text, a newline per paragraph end, a space per image) to its `luna-ui::rich_selected` blob; empty without a selection or with `selection_enabled` off. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.menu_option"
+kind = "api"
+summary = "Runs context menu option `option` of rich text label `node` as its menu item would (Godot's `menu_option`): 0 copies, 1 selects all."
+details = "Runs context menu option `option` of rich text label `node` as its menu item would (Godot's `menu_option`): 0 copies the selection to the clipboard, or all the text without tags when nothing is selected; 1 selects all. Other options do nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+  { name = "option", type = "u32" },
 ]
 returns = "luna-ui::RichTextDone"

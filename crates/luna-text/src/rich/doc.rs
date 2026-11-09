@@ -430,6 +430,11 @@ impl RichDoc {
         self.first_invalid_line = self.lines().len() as u32;
     }
 
+    /// Root paragraphs before `paragraph` are laid out, the rest are not.
+    pub fn mark_valid_to(&mut self, paragraph: usize) {
+        self.first_invalid_line = paragraph.min(self.lines().len()) as u32;
+    }
+
     /// Every paragraph needs shaping again.
     pub fn invalidate_all(&mut self) {
         self.first_invalid_line = 0;
@@ -1152,12 +1157,22 @@ impl RichDoc {
 
     /// The items of root paragraph `p` in order, without the insides of tables.
     pub fn paragraph_items(&self, p: usize) -> Vec<u32> {
-        let lines = self.lines();
+        self.frame_paragraph_items(0, p)
+    }
+
+    /// The first item of each paragraph of frame `f` (the root frame or a table cell).
+    pub fn frame_lines(&self, f: u32) -> &[Option<u32>] {
+        &self.frame(f).lines
+    }
+
+    /// The items of paragraph `p` of frame `f` in order, without the insides of tables.
+    pub fn frame_paragraph_items(&self, f: u32, p: usize) -> Vec<u32> {
+        let lines = self.frame_lines(f);
         let Some(Some(from)) = lines.get(p).copied() else {
             return vec![];
         };
         let to =
-            (lines[p + 1..].iter().flatten().next().copied()).unwrap_or(self.items.len() as u32);
+            (lines[p + 1..].iter().flatten().next().copied()).unwrap_or(self.items[f as usize].end);
         let mut out = vec![];
         let mut i = from;
         while i < to {
@@ -1218,6 +1233,42 @@ impl RichDoc {
         .unwrap_or(base)
     }
 
+    /// The nearest enclosing item for which `f` holds, `i` itself included.
+    pub fn find_item(&self, i: u32, f: impl Fn(&ItemKind) -> bool) -> Option<u32> {
+        self.chain(i).find(|&c| f(&self.items[c as usize].kind))
+    }
+
+    /// The cells of table `t` in order (row by row).
+    pub fn table_cells(&self, t: u32) -> Vec<u32> {
+        let end = self.items[t as usize].end;
+        (t + 1..end)
+            .filter(|&i| self.items[i as usize].parent == Some(t))
+            .collect()
+    }
+
+    /// The text of document characters `from..to` (Godot's selected text): text, a newline per
+    /// paragraph end, a space per image, and drop caps whose paragraph starts in the range.
+    pub fn text_range(&self, from: u32, to: u32) -> String {
+        let mut s = String::new();
+        for it in &self.items {
+            let at = it.char_ofs;
+            match &it.kind {
+                ItemKind::Text(t) => {
+                    let n = t.chars().count() as u32;
+                    let (a, b) = (from.max(at), to.min(at + n));
+                    if a < b {
+                        s.extend(t.chars().skip((a - at) as usize).take((b - a) as usize));
+                    }
+                }
+                ItemKind::Newline if from <= at && at < to => s.push('\n'),
+                ItemKind::Image(_) if from <= at && at < to => s.push(' '),
+                ItemKind::Dropcap(d) if from <= at && at < to => s.push_str(&d.text),
+                _ => {}
+            }
+        }
+        s
+    }
+
     /// The nearest enclosing item `f` picks, `i` itself included.
     pub fn find<'a, T>(&'a self, i: u32, f: impl Fn(&'a ItemKind) -> Option<T>) -> Option<T> {
         self.chain(i).find_map(|c| f(&self.items[c as usize].kind))
@@ -1226,7 +1277,12 @@ impl RichDoc {
     /// The paragraph item that sets root paragraph `p`'s properties: the nearest one enclosing
     /// its first item.
     pub fn paragraph_of(&self, p: usize) -> Option<&ParagraphItem> {
-        let from = (*self.lines().get(p)?)?;
+        self.frame_paragraph_of(0, p)
+    }
+
+    /// [`Self::paragraph_of`] for paragraph `p` of frame `f`.
+    pub fn frame_paragraph_of(&self, f: u32, p: usize) -> Option<&ParagraphItem> {
+        let from = (*self.frame_lines(f).get(p)?)?;
         self.find(from, |k| match k {
             ItemKind::Paragraph(p) => Some(p),
             _ => None,
@@ -1235,7 +1291,12 @@ impl RichDoc {
 
     /// The innermost list of root paragraph `p`.
     pub fn list_of(&self, p: usize) -> Option<u32> {
-        let from = (*self.lines().get(p)?)?;
+        self.frame_list_of(0, p)
+    }
+
+    /// The innermost list of paragraph `p` of frame `f`.
+    pub fn frame_list_of(&self, f: u32, p: usize) -> Option<u32> {
+        let from = (*self.frame_lines(f).get(p)?)?;
         self.list_item(from)
     }
 
@@ -1247,10 +1308,15 @@ impl RichDoc {
     /// The row number of root paragraph `p` in each list enclosing it, innermost first
     /// (Godot's `_find_list`).
     pub fn list_indices(&self, p: usize) -> Vec<(u32, usize)> {
-        let Some(Some(from)) = self.lines().get(p).copied() else {
+        self.frame_list_indices(0, p)
+    }
+
+    /// [`Self::list_indices`] for paragraph `p` of frame `f`.
+    pub fn frame_list_indices(&self, f: u32, p: usize) -> Vec<(u32, usize)> {
+        let lines = self.frame_lines(f);
+        let Some(Some(from)) = lines.get(p).copied() else {
             return vec![];
         };
-        let lines = self.lines();
         let mut prev = from;
         let mut out = vec![];
         for c in self.chain(from) {
@@ -1275,7 +1341,12 @@ impl RichDoc {
     /// Root paragraph `p`'s list prefix (Godot's `_get_prefix`): its bullet, or its row
     /// numbers from the outermost numbered list in, each followed by a dot; none outside lists.
     pub fn list_prefix(&self, p: usize) -> Option<String> {
-        let lists = self.list_indices(p);
+        self.frame_list_prefix(0, p)
+    }
+
+    /// [`Self::list_prefix`] for paragraph `p` of frame `f`.
+    pub fn frame_list_prefix(&self, f: u32, p: usize) -> Option<String> {
+        let lists = self.frame_list_indices(f, p);
         if lists.is_empty() {
             return None;
         }

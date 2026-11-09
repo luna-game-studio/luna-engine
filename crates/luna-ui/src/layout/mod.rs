@@ -157,6 +157,7 @@ fn measure_fn(world: &World, e: Entity, added: &Measures) -> Option<MeasureFn> {
         .or_else(|| widgets::visuals::measure_fn(world, e))
         .or_else(|| widgets::range::measure_fn(world, e))
         .or_else(|| widgets::line_edit::measure_fn(world, e))
+        .or_else(|| widgets::text_edit::view::measure_fn(world, e))
         .or_else(|| widgets::spin_box::measure_fn(world, e))
         .or_else(|| widgets::subviewport::measure_fn(world, e))
         .or_else(|| widgets::video::measure_fn(world, e))
@@ -428,6 +429,7 @@ impl Cache {
             | widgets::item_list::after_layout(world)
             | widgets::tree_view::after_layout(world)
             | widgets::subviewport::after_layout(world)
+            | widgets::text_edit::view::after_layout(world)
             | widgets::rich_text::after_layout(world)
             | widgets::graph::after_layout(world)
         {
@@ -437,6 +439,7 @@ impl Cache {
             self.run(world);
         }
         widgets::tabs::paint(world);
+        widgets::text_edit::draw::after_layout(world);
         widgets::tree_view::paint(world);
         widgets::split::paint(world);
         widgets::color_picker::after_layout(world);

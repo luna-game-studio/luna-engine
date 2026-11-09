@@ -95,6 +95,12 @@ pub fn announce(world: &mut World, text: &str, assertive: bool) {
     world.set_blob(s, blob, text.as_bytes().to_vec());
 }
 
+/// Sets node `e`'s name for a reader ([`A11Y_NAME`]).
+pub fn set_name(world: &mut World, e: Entity, name: &str) {
+    let blob = world.register_blob(A11Y_NAME);
+    world.set_blob(e, blob, name.as_bytes().to_vec());
+}
+
 /// Sets node `e`'s relations (`REL_*`, other node).
 pub fn set_relations(world: &mut World, e: Entity, relations: &[(u64, Entity)]) {
     let mut bytes = Vec::with_capacity(relations.len() * 16);
@@ -161,6 +167,7 @@ pub(crate) fn describe(world: &World, e: Entity) -> Node {
             break;
         }
     }
+    roles::in_container(world, e, &mut n);
     let a = world.get::<UiA11y>(e).copied().unwrap_or_default();
     let role = world.symbol_name(luna_ecs::Symbol(a.role));
     if let Some(role) = role.and_then(roles::role_named).filter(|_| a.role != 0) {
@@ -440,7 +447,8 @@ impl A11y {
             }
             let near = std::iter::once(e)
                 .chain(world.parent(e))
-                .chain(world.children(e));
+                .chain(world.children(e))
+                .chain(roles::dependents(world, e));
             for x in near.collect::<Vec<_>>() {
                 if seen.insert(x) && self.sent.contains_key(&node_id(x)) {
                     check.push(x);

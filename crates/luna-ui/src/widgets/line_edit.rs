@@ -66,7 +66,7 @@ pub const KEYBOARD_TYPE_PASSWORD: u8 = 6;
 pub const KEYBOARD_TYPE_URL: u8 = 7;
 
 /// The context menu: option (the item's id) and text; `None` separates groups.
-const MENU: [Option<(u32, &str)>; 9] = [
+pub(crate) const MENU: [Option<(u32, &str)>; 9] = [
     Some((MENU_CUT, "Cut")),
     Some((MENU_COPY, "Copy")),
     Some((MENU_PASTE, "Paste")),
@@ -1327,9 +1327,10 @@ fn react(world: &mut World) {
             "id_pressed" => {
                 let owner = world.get::<UiWindow>(src).and_then(|w| w.owner);
                 let field = owner.filter(|&o| {
-                    world
-                        .get::<UiTextEdit>(o)
-                        .is_some_and(|t| t.menu == Some(src))
+                    world.get::<UiLineEdit>(o).is_some()
+                        && world
+                            .get::<UiTextEdit>(o)
+                            .is_some_and(|t| t.menu == Some(src))
                 });
                 if let Some(field) = field {
                     menu_action(world, field, ev.i[0] as u32, ev.cause);

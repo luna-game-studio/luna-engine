@@ -1,7 +1,10 @@
 //! Rich-text paragraph layout: line and paragraph heights, wrapping, indents and list
-//! prefixes, alignment, tab stops, invalidation, queries and the glyphs drawn when scrolled.
+//! prefixes, drop caps, tables, images, alignment, tab stops, invalidation, budgets, queries and
+//! what is drawn when scrolled.
 
-use luna_text::rich::{Align, BbcodeEnv, LayoutEnv, RichDoc, RichLayout, View};
+use luna_text::rich::{
+    Align, BbcodeEnv, ImageItem, ItemKind, LayoutEnv, RichDoc, RichLayout, View,
+};
 use luna_text::{BreakFlags, FontDb, FontId, Paragraph, TextStyle};
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -175,4 +178,106 @@ fn vertical_alignment_centres_short_content() {
     let centred = l.draws(&d, &v).glyphs[0].at[1];
     let free = 200.0 - l.content_height();
     assert_eq!(centred - top, free / 2.0);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn lines_beside_a_drop_cap_start_after_it() {
+    let text = "[dropcap font_size=48]O[/dropcap]nce upon a time there was a long paragraph \
+                that wraps over many lines beside and below its drop cap.";
+    let (_, _, d, l) = laid(text, 200.0);
+    let p = &l.paras[0];
+    let dc = p.dropcap.as_ref().expect("the paragraph has a drop cap");
+    let [w, h] = dc.size();
+    assert!(w > 20.0 && h > 40.0, "{w} x {h}");
+    let line = p.lines[0].ascent + p.lines[0].descent;
+    assert_eq!(dc.lines, (h / line) as usize, "lines that fit beside it");
+    let drawn = l.draws(&d, &View::new([200.0, 400.0]));
+    let x = |i: usize| drawn.lines[i].rect[0];
+    assert_eq!(x(0), w);
+    assert_eq!(
+        x(dc.lines),
+        w,
+        "the line reaching below it still starts after it"
+    );
+    assert_eq!(x(dc.lines + 1), 0.0);
+    // The drop cap draws first, at the paragraph's corner, styled by its own item.
+    let first = &drawn.glyphs[0];
+    let item = d.items()[first.item as usize].kind.clone();
+    assert!(matches!(item, ItemKind::Dropcap(_)), "{item:?}");
+    assert_eq!(first.at[0], 0.0);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn table_cells_fill_their_columns_row_by_row() {
+    let text = "[table=2][cell]a[/cell][cell]bb[/cell][cell]ccc[/cell][cell]d[/cell][/table]";
+    let (db, f, d, l) = laid(text, 400.0);
+    let t = &l.paras[0].tables[0];
+    assert_eq!((t.columns.len(), t.rows.len()), (2, 2));
+    let line = db.metrics(f, 16.0);
+    let line = line.ascent + line.descent;
+    assert_eq!(t.rows[0], line + 3.0, "a line and the row separation");
+    assert_eq!(t.size[1], t.rows[0] + t.rows[1]);
+    // Words that cannot wrap keep each column at its widest cell.
+    let w = |s: &str| width_of(&db, f, s).ceil();
+    assert_eq!(t.columns, vec![w("ccc"), w("bb")]);
+    assert_eq!(t.size[0], 6.0 + w("ccc") + w("bb"));
+    let drawn = l.draws(&d, &View::new([400.0, 200.0]));
+    assert_eq!(drawn.cells.len(), 4);
+    let x = |c: usize| drawn.cells[c].rect[0];
+    assert_eq!(x(0), x(2));
+    assert_eq!(x(1) - x(0), t.columns[0] + 3.0);
+    assert!(drawn.cells[2].rect[1] > drawn.cells[0].rect[1]);
+    // Characters run through the cells in order.
+    let chars: Vec<u32> = (drawn.glyphs.iter())
+        .filter(|g| g.glyph.font.is_some() && g.glyph.advance > 0.0)
+        .map(|g| g.char)
+        .collect();
+    assert_eq!(chars, vec![0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(l.paras[0].char_count, 7);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn images_draw_in_their_laid_out_rect() {
+    let (db, f) = font();
+    let mut d = RichDoc::new();
+    d.add_text("a");
+    let img = ImageItem {
+        image: 7,
+        texture_size: [10.0, 20.0],
+        width: 30.0,
+        ..ImageItem::default()
+    };
+    assert!(d.add_image(img));
+    let mut l = RichLayout::default();
+    l.update(&mut d, &db, &LayoutEnv::new(f, 16.0), 300.0);
+    let drawn = l.draws(&d, &View::new([300.0, 200.0]));
+    let o = &drawn.objects[0];
+    assert_eq!(o.item, 2);
+    assert_eq!((o.rect[2], o.rect[3]), (30.0, 60.0));
+    assert_eq!(o.rect[0], width_of(&db, f, "a"));
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn a_budget_lays_out_some_paragraphs_per_call() {
+    let (db, f) = font();
+    let mut d = RichDoc::new();
+    let rows: Vec<&str> = (0..10).map(|_| "0123456789").collect();
+    d.add_text(&rows.join("\n"));
+    let mut l = RichLayout::default();
+    let env = LayoutEnv::new(f, 16.0);
+    assert_eq!(l.update_some(&mut d, &db, &env, 300.0, 25), (3, false));
+    assert_eq!(l.paras.len(), 3);
+    assert_eq!(l.update_some(&mut d, &db, &env, 300.0, 25), (3, false));
+    assert_eq!(l.paras.len(), 6);
+    assert_eq!(l.update_some(&mut d, &db, &env, 300.0, 1000), (4, true));
+    assert_eq!(l.paras[9].char_offset, 99);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn words_paragraphs_and_the_text_of_a_range() {
+    let (_, _, d, l) = laid("hello brave world\n[b]second[/b] line", 300.0);
+    assert_eq!(l.word_at(7), Some(6..11));
+    assert_eq!(l.paragraph_range(3), Some(0..18));
+    assert_eq!(l.paragraph_range(20), Some(18..29));
+    assert_eq!(d.text_range(6, 24), "brave world\nsecond");
 }

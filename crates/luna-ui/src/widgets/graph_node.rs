@@ -30,7 +30,8 @@ const RECORD: usize = 64;
 component! {
     /// A graph element that is a graph node (its slots, ports, title bar and drawing). Its
     /// slots take the keyboard (`ui_up`, `ui_down` move `selected_slot`, -1 none; `ui_left`,
-    /// `ui_right` connect its ports) while `slots_focus_mode` is `FOCUS_ALL`; with
+    /// `ui_right` connect its ports) while `slots_focus_mode` is `FOCUS_ALL`, or
+    /// `FOCUS_ACCESSIBILITY` while a screen reader is attached; with
     /// `ignore_invalid_connection_type` a dragged connection of any type may end at it.
     pub struct UiGraphNode {
         pub selected_slot: i32,
@@ -363,7 +364,7 @@ pub fn set_graph_slot_field(
 }
 
 /// The children of graph node `n` that are no parts: the slot children, by slot index.
-fn slot_children(world: &World, n: Entity) -> Vec<Entity> {
+pub(crate) fn slot_children(world: &World, n: Entity) -> Vec<Entity> {
     let kids = tree::children(world, n);
     kids.into_iter()
         .filter(|&k| {
@@ -387,7 +388,7 @@ pub(crate) fn port_child(world: &World, n: Entity, slot: i32) -> Option<Entity> 
 }
 
 /// Key input of graph node `o` of graph edit `g` (Godot's `GraphNode::gui_input`): with
-/// `slots_focus_mode` `FOCUS_ALL`, `ui_up` and `ui_down` move the selected slot (leaving the
+/// `slots_focus_mode` `FOCUS_ALL` (or `FOCUS_ACCESSIBILITY` and a reader), `ui_up` and `ui_down` move the selected slot (leaving the
 /// slots lets focus navigation go on); `ui_left` and `ui_right` start a keyboard connection
 /// from the selected slot's input or output port, or end one there; `ui_accept` focuses the
 /// slot's child; `ui_cancel` and `ui_graph_delete` end a keyboard connection without and
@@ -413,7 +414,9 @@ pub(crate) fn key(
     }
     let mut took = false;
     let mut sel = node.selected_slot;
-    if node.slots_focus_mode == FOCUS_ALL {
+    let slots_take_keys = node.slots_focus_mode == FOCUS_ALL
+        || (node.slots_focus_mode == FOCUS_ACCESSIBILITY && crate::a11y::reader_active(world));
+    if slots_take_keys {
         if is(world, "ui_up") {
             sel -= 1;
             took = sel >= 0;
@@ -482,6 +485,24 @@ pub(crate) fn key(
         took = true;
     }
     took
+}
+
+/// A screen reader's custom action `id` on graph node `n` (`a11y::roles::SLOT_ACTIONS`): the
+/// key of the same effect on its selected slot (`ui_left`, `ui_right`, `ui_graph_follow_left`,
+/// `ui_graph_follow_right`).
+pub(crate) fn a11y_action(world: &mut World, n: Entity, id: i32, cause: u32) {
+    const KEYS: [&str; 4] = [
+        "ui_left",
+        "ui_right",
+        "ui_graph_follow_left",
+        "ui_graph_follow_right",
+    ];
+    let (Some(g), Some(&key_name)) = (tree::parent(world, n), KEYS.get(id as usize)) else {
+        return;
+    };
+    if world.get::<super::graph::UiGraphEdit>(g).is_some() {
+        key(world, g, n, cause, &mut |_, a| a == key_name);
+    }
 }
 
 /// The input (`output` false) or output ports of graph node `n` as last laid out (Godot's

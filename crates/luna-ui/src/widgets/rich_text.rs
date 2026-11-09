@@ -4,32 +4,54 @@
 //!
 //! The document lives in the module cache [`UiRichDocs`] (with its layout cache). Writing
 //! the `text` blob replaces it, as Godot's `set_text`; while the API edited it, a change of the
-//! paragraph defaults only lays it out again instead of parsing the text again.
+//! paragraph defaults only lays it out again instead of parsing the text again. With
+//! `threaded`, layout runs in the background: a budget of characters per frame, the finished
+//! paragraphs drawn meanwhile, `finished` once all are laid out.
+//!
+//! Drawing is in `rich_text_draw.rs`, links, selection and the context menu in
+//! `rich_text_input.rs`.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use luna_ecs::{Entity, Symbol, World, component};
+use luna_ecs::{Entity, EventCursor, Symbol, World, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, INPUT_PAN, INPUT_PRESSED, INPUT_WHEEL, InputEvent};
 use luna_text::rich::{
-    Align, BbcodeEnv, LayoutEnv, ParagraphItem, RichDoc, RichLayout, StParser, TextDir, View,
+    Align, BbcodeEnv, ItemKind, LayoutEnv, ParagraphItem, RichDoc, RichLayout, StParser, TextDir,
 };
 use luna_text::{BreakFlags, FontId};
 
-use crate::draw::{DrawList, UiTexture};
+use crate::draw::UiTexture;
 use crate::style::{
     DATA_COLOR, DATA_CONSTANT, DATA_FONT, DATA_FONT_SIZE, DATA_ICON, DATA_STYLEBOX, SIDE_BOTTOM,
     StyleBox, value,
 };
-use crate::text::{self, LabelStyle, TAB_STOPS_BLOB, TEXT_BLOB, UiText};
-use crate::widgets::label::GlyphDraw;
+use crate::text::{self, TAB_STOPS_BLOB, TEXT_BLOB, UiText};
 use crate::widgets::range::{self, UiRange};
 use crate::*;
+
+#[path = "rich_text_draw.rs"]
+mod draw;
+#[path = "rich_text_input.rs"]
+mod input_;
+
+pub use draw::{RICH_FX_BLOB, RICH_FX_ENV_BLOB, RichFxGlyph, UiTextEffect};
+pub(crate) use draw::{drawing, front, text_draws};
+pub(crate) use input_::tooltip;
+pub use input_::{
+    RICH_MENU_COPY, RICH_MENU_SELECT_ALL, rich_text_deselect, rich_text_is_menu_visible,
+    rich_text_menu_option, rich_text_select_all, rich_text_selected_text,
+};
+
+/// Characters a label lays out per frame while it lays out in the background.
+const BACKGROUND_BUDGET: u32 = 4096;
 
 /// The vertical scroll bar part of a rich text label.
 pub const RICH_V_SCROLL_PART: &str = "v_scroll";
 /// Text `luna.ui.rich_text.v1` `append_text` appends (BBCode with `bbcode`), UTF-8.
 pub const RICH_APPEND_BLOB: &str = "luna-ui::rich_append";
+/// Text `luna.ui.rich_text.v1` `selected_text` writes (UTF-8).
+pub const RICH_SELECTED_BLOB: &str = "luna-ui::rich_selected";
 
 component! {
     /// A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with
@@ -39,7 +61,12 @@ component! {
     /// `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab
     /// stops; `v_align` places short content; `fit_content` makes the content the minimum;
     /// `scroll_active` shows the scroll bar when the content is taller; `scroll_following`
-    /// keeps the end in view while the reader is at it.
+    /// keeps the end in view while the reader is at it. `selection_enabled` lets the pointer
+    /// select (and takes focus by clicks and keys), `context_menu` opens the Copy / Select All
+    /// menu, `shortcut_keys` copy and select all with keys, `deselect_on_focus_loss` drops the
+    /// selection when the focus leaves; `meta_underlined` and `hint_underlined` underline links
+    /// and hints; `threaded` lays out in the background, showing a loading bar after
+    /// `progress_bar_delay` milliseconds (0 or less: never).
     pub struct UiRichText {
         pub language: u32,
         pub tab_size: i32,
@@ -54,6 +81,14 @@ component! {
         pub fit_content: bool,
         pub scroll_active: bool,
         pub scroll_following: bool,
+        pub selection_enabled: bool,
+        pub context_menu: bool,
+        pub shortcut_keys: bool,
+        pub deselect_on_focus_loss: bool,
+        pub meta_underlined: bool,
+        pub hint_underlined: bool,
+        pub threaded: bool,
+        pub progress_bar_delay: i32,
     }
 }
 
@@ -73,6 +108,14 @@ impl Default for UiRichText {
             fit_content: false,
             scroll_active: true,
             scroll_following: false,
+            selection_enabled: false,
+            context_menu: false,
+            shortcut_keys: true,
+            deselect_on_focus_loss: true,
+            meta_underlined: true,
+            hint_underlined: true,
+            threaded: false,
+            progress_bar_delay: 1000,
         }
     }
 }
@@ -80,8 +123,10 @@ impl Default for UiRichText {
 component! {
     /// A rich text label's layout, written by `luna.ui`: the content's size, the scroll
     /// position, the width lines wrap at, wrapped lines, paragraphs, characters, whether it
-    /// follows the end and whether the scroll bar shows.
-    #[derive(Default)]
+    /// follows the end and whether the scroll bar shows; the `selection` (Godot's
+    /// `get_selection_from` and `get_selection_to`: first and last character, -1 for none),
+    /// the `hovered` link item (-1 for none), the effects' time `fx_time` (seconds), how much
+    /// is laid out (`loaded`, 1 when finished) and the context `menu` once made.
     pub struct UiRichTextState {
         pub content: [f32; 2],
         pub scroll: f32,
@@ -91,6 +136,31 @@ component! {
         pub chars: u32,
         pub following: bool,
         pub bar: bool,
+        pub selection: [i32; 2],
+        pub hovered: i32,
+        pub fx_time: f32,
+        pub loaded: f32,
+        pub menu: Option<Entity>,
+    }
+}
+
+impl Default for UiRichTextState {
+    fn default() -> Self {
+        Self {
+            content: [0.0; 2],
+            scroll: 0.0,
+            wrap: 0.0,
+            lines: 0,
+            paragraphs: 0,
+            chars: 0,
+            following: false,
+            bar: false,
+            selection: [-1; 2],
+            hovered: -1,
+            fx_time: 0.0,
+            loaded: 1.0,
+            menu: None,
+        }
     }
 }
 
@@ -114,6 +184,37 @@ struct Node {
     defaults: Defaults,
     /// Paragraphs were shaped since `finished` was last emitted.
     shaped: bool,
+    /// Every paragraph is laid out.
+    done: bool,
+    /// Characters a background layout may still shape this frame, and when it started
+    /// (seconds).
+    budget: u32,
+    loading_since: f64,
+    /// The last paint's glyphs and front, until the paint takes them.
+    painted: Option<draw::Painted>,
+    click: input_::Click,
+    /// The focus as of the last frame, and whether selecting was on.
+    focused: bool,
+    selectable: bool,
+}
+
+impl Node {
+    fn new() -> Self {
+        Node {
+            doc: RichDoc::new(),
+            layout: RichLayout::default(),
+            text: None,
+            defaults: Defaults::default(),
+            shaped: false,
+            done: true,
+            budget: 0,
+            loading_since: 0.0,
+            painted: None,
+            click: input_::Click::default(),
+            focused: false,
+            selectable: false,
+        }
+    }
 }
 
 /// Rich text documents and their layouts, by node, while `luna.ui` runs.
@@ -123,12 +224,35 @@ pub(crate) static RICH_DOCS: luna_app::ModuleCache<UiRichDocs> = luna_app::Modul
 #[derive(Default)]
 pub struct UiRichDocs {
     nodes: Mutex<HashMap<Entity, Node>>,
+    /// Where reading the frame's events for context menu items left off.
+    events: Mutex<Option<EventCursor>>,
 }
 
 pub(crate) fn register(world: &mut World) {
     world.register::<UiRichText>();
     world.register::<UiRichTextState>();
+    world.register::<UiTextEffect>();
     world.register_blob(RICH_APPEND_BLOB);
+    world.register_blob(RICH_SELECTED_BLOB);
+    world.register_blob(RICH_FX_BLOB);
+    world.register_blob(RICH_FX_ENV_BLOB);
+}
+
+/// Seconds of the frame clock.
+fn now(world: &World) -> f64 {
+    world
+        .find_singleton(luna_ecs::CORE)
+        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .map_or(0.0, |t| t.elapsed)
+}
+
+/// How much of node `n`'s document is laid out, 0 to 1.
+fn loaded(n: &Node) -> f32 {
+    match n.doc.paragraph_count() {
+        _ if n.done => 1.0,
+        0 => 1.0,
+        c => n.layout.paras.len() as f32 / c as f32,
+    }
 }
 
 /// Defines the kind `rich_text_label` when it is missing, with Godot's defaults.
@@ -186,6 +310,21 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
                 (DATA_CONSTANT, "paragraph_separation"),
                 (DATA_CONSTANT, "outline_size"),
                 (DATA_ICON, "horizontal_rule"),
+                (DATA_COLOR, "font_selected_color"),
+                (DATA_COLOR, "selection_color"),
+                (DATA_COLOR, "font_shadow_color"),
+                (DATA_COLOR, "table_odd_row_bg"),
+                (DATA_COLOR, "table_even_row_bg"),
+                (DATA_COLOR, "table_border"),
+                (DATA_CONSTANT, "shadow_offset_x"),
+                (DATA_CONSTANT, "shadow_offset_y"),
+                (DATA_CONSTANT, "shadow_outline_size"),
+                (DATA_CONSTANT, "table_h_separation"),
+                (DATA_CONSTANT, "table_v_separation"),
+                (DATA_CONSTANT, "text_highlight_h_padding"),
+                (DATA_CONSTANT, "text_highlight_v_padding"),
+                (DATA_CONSTANT, "underline_alpha"),
+                (DATA_CONSTANT, "strikethrough_alpha"),
             ]
         })
 }
@@ -287,8 +426,13 @@ fn defaults(world: &World, e: Entity, r: &UiRichText) -> Defaults {
     }
 }
 
-/// What BBCode of node `e` falls back to.
-fn bbcode_env<'a>(world: &World, e: Entity, r: &UiRichText) -> BbcodeEnv<'a> {
+/// What BBCode of node `e` falls back to; `effect` says whether a custom effect is named so.
+fn bbcode_env<'a>(
+    world: &World,
+    e: Entity,
+    r: &UiRichText,
+    effect: &'a dyn Fn(&str) -> bool,
+) -> BbcodeEnv<'a> {
     let rule = value(world, e, DATA_ICON, "horizontal_rule").entity();
     let size = rule.and_then(|t| world.get::<UiTexture>(t));
     let size = size.map_or([0.0; 2], |t| [t.width as f32, t.height as f32]);
@@ -310,8 +454,21 @@ fn bbcode_env<'a>(world: &World, e: Entity, r: &UiRichText) -> BbcodeEnv<'a> {
         // exist; `[img]` is skipped and `[font=…]` varies the current font.
         image: None,
         font: None,
-        effect: None,
+        effect: Some(effect),
     }
+}
+
+/// The custom effects by name (symbol).
+fn effects(world: &mut World) -> Vec<(u32, Entity)> {
+    let all = all::<UiTextEffect>(world);
+    all.into_iter().map(|(e, fx)| (fx.name, e)).collect()
+}
+
+/// The names of the custom effects.
+fn effect_names(world: &mut World) -> Vec<String> {
+    let all = effects(world);
+    let name = |n: u32| world.symbol_name(Symbol(n)).map(str::to_string);
+    all.into_iter().filter_map(|(n, _)| name(n)).collect()
 }
 
 fn is_rtl(world: &World, e: Entity) -> bool {
@@ -338,8 +495,12 @@ fn layout_env(world: &World, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDo
         | BreakFlags(r.trim_flags & 0xE0);
     let mut custom: Vec<(u64, FontId)> = vec![];
     for it in doc.items() {
-        if let luna_text::rich::ItemKind::Font(f) = &it.kind
-            && let Some(bits) = f.font
+        let font = match &it.kind {
+            ItemKind::Font(f) => f.font,
+            ItemKind::Dropcap(d) => d.font,
+            _ => None,
+        };
+        if let Some(bits) = font
             && !custom.iter().any(|(b, _)| *b == bits)
         {
             custom.push((bits, t.face(Entity::from_bits(bits))));
@@ -350,6 +511,10 @@ fn layout_env(world: &World, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDo
         sizes,
         line_separation: int(world, e, "line_separation") as f32,
         paragraph_separation: int(world, e, "paragraph_separation") as f32,
+        table_separation: [
+            int(world, e, "table_h_separation") as f32,
+            int(world, e, "table_v_separation") as f32,
+        ],
         breaks,
         tab_size: r.tab_size,
         alignment: align(r.h_align),
@@ -364,14 +529,27 @@ fn layout_env(world: &World, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDo
     }
 }
 
-/// Lays node `e`'s document out at `width`.
+/// Lays node `e`'s document out at `width`; in the background new paragraphs are shaped only
+/// while the frame's budget lasts.
 fn lay_out(world: &World, e: Entity, r: &UiRichText, node: &mut Node, width: f32) {
     let Some(t) = crate::text::TEXT.read(world) else {
         return;
     };
     let env = layout_env(world, &t, e, r, &node.doc);
     let db = t.db();
-    node.shaped |= node.layout.update(&mut node.doc, &db, &env, width) > 0;
+    let budget = match r.threaded {
+        true => std::mem::take(&mut node.budget),
+        false => u32::MAX,
+    };
+    let was_done = node.done;
+    let (shaped, done) = node
+        .layout
+        .update_some(&mut node.doc, &db, &env, width, budget);
+    node.shaped |= shaped > 0;
+    node.done = done;
+    if was_done && !done {
+        node.loading_since = now(world);
+    }
 }
 
 /// Godot's `_get_wrap_width`: the text rect's width, within the maximum while wrapping.
@@ -386,35 +564,64 @@ fn wrap_width(world: &World, e: Entity, r: &UiRichText, text_w: f32, inset_w: f3
 }
 
 /// The node's document, parsed from its text unless it is up to date (Godot's `set_text`).
-fn sync_node(world: &World, e: Entity, r: &UiRichText, nodes: &mut HashMap<Entity, Node>) -> bool {
+fn sync_node(
+    world: &World,
+    e: Entity,
+    r: &UiRichText,
+    nodes: &mut HashMap<Entity, Node>,
+    effects: &[String],
+) -> bool {
     let text = (world.blob_id(TEXT_BLOB))
         .and_then(|id| world.blob(e, id))
         .map(|b| String::from_utf8_lossy(b).into_owned())
         .unwrap_or_default();
     let d = defaults(world, e, r);
-    let node = nodes.entry(e).or_insert_with(|| Node {
-        doc: RichDoc::new(),
-        layout: RichLayout::default(),
-        text: None,
-        defaults: Defaults::default(),
-        shaped: false,
-    });
+    let node = nodes.entry(e).or_insert_with(Node::new);
     let reparse = node.text.as_ref() != Some(&text)
         || node.defaults.bbcode != d.bbcode
         || (node.defaults != d && !node.doc.modified());
     if reparse {
-        node.doc.set_text(&text, r.bbcode, &bbcode_env(world, e, r));
+        let effect = |name: &str| effects.iter().any(|n| n == name);
+        node.doc
+            .set_text(&text, r.bbcode, &bbcode_env(world, e, r, &effect));
         node.text = Some(text);
     }
     node.defaults = d;
     reparse
 }
 
-/// Before layout: parses changed texts, spawns the scroll bar part and follows the reader's
-/// scrolling.
+/// Applies the context menu items pressed since the last frame.
+fn react(world: &mut World) {
+    let docs = RICH_DOCS.get(world);
+    let kept = docs.as_ref().and_then(|d| d.events.lock().unwrap().take());
+    let mut cursor = kept.unwrap_or_else(|| events::cursor(world));
+    let read = events::read(world, &mut cursor).unwrap_or_default();
+    if let Some(d) = docs {
+        *d.events.lock().unwrap() = Some(cursor);
+    }
+    let pressed = world.symbol("id_pressed").map(|s| s.0);
+    for (ev, _) in read {
+        if Some(ev.kind) == pressed
+            && let Some(src) = ev.source.filter(|&s| world.contains(s))
+        {
+            input_::menu_pressed(world, src, ev.i[0] as u32);
+        }
+    }
+}
+
+/// Before layout: applies context menu choices, parses changed texts, spawns the scroll bar
+/// part, follows the reader's scrolling, keeps the focus mode with selecting, drops the
+/// selection when the focus leaves, ends the hover of a link the pointer left and advances the
+/// effects of laid out labels.
 pub(crate) fn sync(world: &mut World) {
+    react(world);
     let rich = all::<UiRichText>(world);
     let docs = RICH_DOCS.get(world).unwrap_or_default();
+    let effects = effect_names(world);
+    let delta = (world.find_singleton(luna_ecs::CORE))
+        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .map_or(0.0, |t| t.delta as f32);
+    let mut changes = vec![];
     {
         let mut nodes = docs.nodes.lock().unwrap();
         nodes.retain(|&e, _| world.get::<UiRichText>(e).is_some());
@@ -425,14 +632,72 @@ pub(crate) fn sync(world: &mut World) {
             let bar = ensure_bar(world, e);
             // shortcut: every rich text's blob is compared with its parsed text each frame;
             // follow the text blob's change log when texts get long.
-            let reparsed = sync_node(world, e, &r, &mut nodes);
+            let reparsed = sync_node(world, e, &r, &mut nodes, &effects);
+            let node = nodes.get_mut(&e).unwrap();
+            node.budget = BACKGROUND_BUDGET;
             let b = world.get::<UiRange>(bar).copied().unwrap_or_default();
             let mut st = state(world, e);
             // Godot's `_scroll_changed`: the reader follows while at the end.
             let at_end = !st.bar || b.value > b.max - b.page - 1.0;
             st.following = r.scroll_following && (reparsed || at_end);
             st.scroll = b.value as f32;
+            if reparsed {
+                st.selection = [-1; 2];
+            }
+            let flags = world.get::<UiState>(e).map_or(0, |s| s.flags);
+            let focused = flags & STATE_FOCUSED != 0;
+            let left = std::mem::replace(&mut node.focused, focused) && !focused;
+            let unselectable = node.selectable && !r.selection_enabled;
+            if (left && r.deselect_on_focus_loss) || unselectable {
+                st.selection = [-1; 2];
+            }
+            if node.selectable != r.selection_enabled {
+                node.selectable = r.selection_enabled;
+                changes.push((e, r.selection_enabled));
+            }
+            if flags & STATE_HOVERED == 0 && st.hovered >= 0 {
+                node.click.pointer = None;
+                node.click.tooltip = None;
+                changes.push((e, r.selection_enabled));
+            }
+            // shortcut: each label's items are scanned for effects every frame (and for custom
+            // ones after layout); keep flags with the document when documents get long.
+            let fx = node.doc.items().iter().any(|i| {
+                matches!(
+                    i.kind,
+                    ItemKind::Shake { .. }
+                        | ItemKind::Wave { .. }
+                        | ItemKind::Tornado { .. }
+                        | ItemKind::Rainbow { .. }
+                        | ItemKind::Pulse { .. }
+                        | ItemKind::CustomFx { .. }
+                )
+            });
+            let visible = world.get::<UiCanvas>(e).is_some_and(|c| c.visible);
+            if fx && visible && node.done {
+                st.fx_time += delta;
+            }
             put(world, e, st);
+        }
+    }
+    drop(docs);
+    for (e, selectable) in changes {
+        // Godot's `set_selection_enabled`: selecting takes the focus by clicks and keys.
+        if let Some(f) = world.get_mut::<UiFocus>(e) {
+            let mode = if selectable {
+                crate::input::FOCUS_ALL
+            } else {
+                crate::input::FOCUS_ACCESSIBILITY
+            };
+            if f.mode != mode {
+                f.mode = mode;
+            }
+        }
+        if world
+            .get::<UiState>(e)
+            .is_some_and(|s| s.flags & STATE_HOVERED == 0)
+        {
+            input_::hover(world, e, -1, events::CAUSE_POINTER);
         }
     }
 }
@@ -524,6 +789,7 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
     let Some(docs) = RICH_DOCS.get(world) else {
         return false;
     };
+    let effects = effects(world);
     let mut changed = false;
     let mut finished = vec![];
     {
@@ -578,10 +844,12 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
             st.paragraphs = node.doc.paragraph_count() as u32;
             st.chars = node.doc.total_character_count();
             st.bar = exceeds;
+            st.loaded = loaded(node);
             put(world, e, st);
-            if std::mem::take(&mut node.shaped) {
+            if node.done && std::mem::take(&mut node.shaped) {
                 finished.push(e);
             }
+            draw::write_fx(world, e, node, &r, &effects);
         }
     }
     drop(docs);
@@ -601,9 +869,10 @@ pub fn rich_text_edit<R>(
 ) -> Result<R, String> {
     let r = rich_of(world, e)?;
     let docs = RICH_DOCS.get(world).unwrap_or_default();
+    let effects = effect_names(world);
     let out = {
         let mut nodes = docs.nodes.lock().unwrap();
-        sync_node(world, e, &r, &mut nodes);
+        sync_node(world, e, &r, &mut nodes, &effects);
         f(&mut nodes.get_mut(&e).unwrap().doc)
     };
     // Measured and laid out again.
@@ -615,7 +884,9 @@ pub fn rich_text_edit<R>(
 /// `add_text`); open tags stay open for the next append.
 pub fn rich_text_append(world: &mut World, e: Entity, text: &str) -> Result<(), String> {
     let r = rich_of(world, e)?;
-    let env = bbcode_env(world, e, &r);
+    let effects = effect_names(world);
+    let effect = move |name: &str| effects.iter().any(|n| n == name);
+    let env = bbcode_env(world, e, &r, &effect);
     rich_text_edit(world, e, |d| match r.bbcode {
         true => d.append_text(text, &env),
         false => d.add_text(text),
@@ -688,11 +959,15 @@ fn cause(r: &InputEvent) -> u32 {
 }
 
 /// The wheel and pan gestures on rich text label `e` scroll it while scrolling is active; the
-/// wheel is taken only when the position moved.
-pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, _at: [f32; 2]) -> bool {
+/// wheel is taken only when the position moved. Other pointer input goes to links, selecting
+/// and the context menu.
+pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]) -> bool {
     let Some(&rt) = world.get::<UiRichText>(e) else {
         return false;
     };
+    if !matches!(r.kind, INPUT_WHEEL | INPUT_PAN) {
+        return input_::pointer(world, e, r, at);
+    }
     let Some(bar) = find_bar(world, e).filter(|_| rt.scroll_active) else {
         return false;
     };
@@ -717,14 +992,18 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, _at: [f32; 2
     }
 }
 
-/// Keys on the focused rich text label while its scroll bar shows: page up and down, up and
-/// down by a line of the normal font, home and end.
+/// Keys on the focused rich text label: select all, copy and the menu (see `rich_text_input`),
+/// and while its scroll bar shows page up and down, up and down by a line of the normal font,
+/// home and end.
 pub(crate) fn key(
     world: &mut World,
     e: Entity,
     r: &InputEvent,
     matches: &mut dyn FnMut(&mut World, &str) -> bool,
 ) -> bool {
+    if input_::key(world, e, r, matches) {
+        return true;
+    }
     if r.flags & INPUT_PRESSED == 0 || !state(world, e).bar {
         return false;
     }
@@ -761,69 +1040,6 @@ pub(crate) fn key(
         }
     }
     false
-}
-
-// ---- drawing ----
-
-/// The `normal` box over the node, and the `focus` box while the focus shows.
-pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
-    if world.get::<UiRichText>(e).is_none() {
-        return vec![];
-    }
-    let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let rect = [0.0, 0.0, size[0], size[1]];
-    let mut l = DrawList::new();
-    if let Some(b) = value(world, e, DATA_STYLEBOX, "normal").entity() {
-        l.style_box(b, rect);
-    }
-    let focused = (world.get::<UiState>(e)).is_some_and(|s| s.flags & STATE_FOCUS_VISIBLE != 0);
-    if focused && let Some(b) = value(world, e, DATA_STYLEBOX, "focus").entity() {
-        l.style_box(b, rect);
-    }
-    l.to_bytes()
-}
-
-/// The glyphs rich text label `e` draws at `size`: each in the colour of its nearest colour
-/// tag, else the theme's `default_color`; list prefixes in their row's colour.
-pub(crate) fn text_draws(
-    world: &World,
-    e: Entity,
-    size: [f32; 2],
-) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let r = *world.get::<UiRichText>(e)?;
-    let st = state(world, e);
-    let t = crate::text::TEXT.read(world)?;
-    let docs = RICH_DOCS.get(world)?;
-    let mut nodes = docs.nodes.lock().unwrap();
-    let node = nodes.get_mut(&e)?;
-    lay_out(world, e, &r, node, st.wrap);
-    let (inset, offset, bottom) = inset(world, e);
-    let bar_w = find_bar(world, e).map_or(0.0, |b| layout::arrangers::kid(world, b).bound_min()[0]);
-    let view = View {
-        size,
-        offset,
-        inset,
-        margin_bottom: bottom,
-        scroll: st.scroll,
-        v_align: r.v_align,
-        layout_rtl: is_rtl(world, e),
-        scroll_w: if st.bar { bar_w } else { 0.0 },
-    };
-    let base = color(world, e, "default_color");
-    let drawn = node.layout.draws(&node.doc, &view);
-    let glyphs = (drawn.glyphs.into_iter())
-        .map(|g| GlyphDraw {
-            font: g.glyph.font,
-            id: g.glyph.id,
-            size: g.glyph.size,
-            flags: g.glyph.flags,
-            at: g.at,
-            color: node.doc.find_color(g.item, base),
-            outline: 0.0,
-        })
-        .collect();
-    let font = value(world, e, DATA_FONT, "normal_font").entity();
-    Some((text::raster_style(world, &t, font), glyphs))
 }
 
 // ---- accessibility ----
@@ -879,6 +1095,12 @@ component! {
     pub struct RichTextDone {}
 }
 
+component! {
+    /// Input of `luna.ui.rich_text.v1` `menu_option`: a `RICH_MENU_*` option.
+    #[derive(Default)]
+    pub struct RichTextMenu { pub node: Option<Entity>, pub option: u32 }
+}
+
 luna_app::api_facade! {
     /// Typed calls into `luna.ui.rich_text.v1`: building and scrolling rich text labels from
     /// any module.
@@ -887,6 +1109,10 @@ luna_app::api_facade! {
         1 => fn clear(RichTextNode) -> RichTextDone;
         2 => fn pop(RichTextPop) -> RichTextDone;
         3 => fn scroll_to(RichTextScrollTo) -> RichTextDone;
+        4 => fn select_all(RichTextNode) -> RichTextDone;
+        5 => fn deselect(RichTextNode) -> RichTextDone;
+        6 => fn selected_text(RichTextNode) -> RichTextDone;
+        7 => fn menu_option(RichTextMenu) -> RichTextDone;
     }
 }
 
@@ -899,7 +1125,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     use luna_abi::status::{INVALID, NOT_FOUND, OK, WRONG_PHASE};
     let node = |n: Option<Entity>, w: &World| n.filter(|&n| w.contains(n));
     let done = match call.entry {
-        0 | 1 => {
+        0 | 1 | 4 | 5 | 6 => {
             let Ok(i) = call.input::<RichTextNode>() else {
                 return INVALID;
             };
@@ -909,13 +1135,33 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             let Some(e) = node(i.node, w) else {
                 return NOT_FOUND;
             };
-            let res = if call.entry == 0 {
-                let id = w.register_blob(RICH_APPEND_BLOB);
-                let text = String::from_utf8_lossy(w.blob(e, id).unwrap_or(&[])).into_owned();
-                rich_text_append(w, e, &text)
-            } else {
-                rich_text_edit(w, e, |d| d.clear())
+            let res = match call.entry {
+                0 => {
+                    let id = w.register_blob(RICH_APPEND_BLOB);
+                    let text = String::from_utf8_lossy(w.blob(e, id).unwrap_or(&[])).into_owned();
+                    rich_text_append(w, e, &text)
+                }
+                1 => rich_text_edit(w, e, |d| d.clear()),
+                4 => rich_of(w, e).map(|_| rich_text_select_all(w, e)),
+                5 => rich_of(w, e).map(|_| rich_text_deselect(w, e)),
+                _ => rich_text_selected_text(w, e).map(|text| {
+                    let id = w.register_blob(RICH_SELECTED_BLOB);
+                    w.set_blob(e, id, text.into_bytes());
+                }),
             };
+            res.map_or(NOT_FOUND, |_| OK)
+        }
+        7 => {
+            let Ok(i) = call.input::<RichTextMenu>() else {
+                return INVALID;
+            };
+            let Some(w) = call.world.write() else {
+                return WRONG_PHASE;
+            };
+            let Some(e) = node(i.node, w) else {
+                return NOT_FOUND;
+            };
+            let res = rich_text_menu_option(w, e, i.option);
             res.map_or(NOT_FOUND, |_| OK)
         }
         2 => {

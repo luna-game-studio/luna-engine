@@ -73,6 +73,8 @@ impl Glyphs {
         self.painted.insert(e, (size, rtl));
         let drawn = if crate::widgets::button::is_text_button(world, e) {
             crate::widgets::button::text_draws(world, e, size)
+        } else if crate::widgets::text_edit::draw::is_text(world, e) {
+            crate::widgets::text_edit::draw::text_draws(world, e, size)
         } else if crate::widgets::rich_text::draws(world, e) {
             crate::widgets::rich_text::text_draws(world, e, size)
         } else if crate::widgets::item_list::is_item(world, e) {
