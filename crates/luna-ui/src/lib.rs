@@ -140,6 +140,12 @@ pub use widgets::panner::{
     PAN_DRAG_ZOOM, PanContext, PanInput, PanOut, SCROLL_PANS, SCROLL_ZOOMS, UiViewPanner,
     ZOOM_HORIZONTAL, ZOOM_VERTICAL,
 };
+pub use widgets::rich_text::{
+    RICH_APPEND_BLOB, RICH_V_SCROLL_PART, RichTextDone, RichTextNode, RichTextPop,
+    RichTextScrollTo, UiRichDocs, UiRichText, UiRichTextState, rich_text_api, rich_text_append,
+    rich_text_edit, rich_text_parsed_text, rich_text_read, rich_text_scroll_bar,
+    rich_text_scroll_to_line, rich_text_scroll_to_paragraph,
+};
 pub use widgets::scroll::{
     FOCUS_PART, H_SCROLL_PART, HINT_BOTTOM_RIGHT_PART, HINT_TOP_LEFT_PART, SCROLL_HINT_MODE_ALL,
     SCROLL_HINT_MODE_BOTTOM_AND_RIGHT, SCROLL_HINT_MODE_DISABLED, SCROLL_HINT_MODE_TOP_AND_LEFT,
@@ -247,6 +253,7 @@ pub fn init(world: &mut World) {
     widgets::menu_button::register(world);
     widgets::scroll::register(world);
     widgets::item_list::register(world);
+    widgets::rich_text::register(world);
     widgets::tree::register(world);
     widgets::text_edit::register(world);
     widgets::graph::register(world);
@@ -292,6 +299,7 @@ impl Module for UiModule {
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
+            .provides_api(widgets::rich_text::rich_text_api::NAME, 0)
             .provides_api(widgets::tree::tree_api::NAME, 0)
             .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
             .provides_api(widgets::graph::graph_api::NAME, 1)
@@ -355,6 +363,7 @@ impl Module for UiModule {
         widgets::menu::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
         widgets::item_list::provide(ctx)?;
+        widgets::rich_text::provide(ctx)?;
         widgets::tree::provide(ctx)?;
         widgets::text_edit::provide(ctx)?;
         widgets::graph::provide(ctx)?;
@@ -367,6 +376,7 @@ impl Module for UiModule {
         draw::unpublish(world);
         world.remove_resource::<draw::UiDrawStats>();
         world.remove_resource::<text::UiText>();
+        world.remove_resource::<widgets::rich_text::UiRichDocs>();
     }
 }
 
