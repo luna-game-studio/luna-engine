@@ -4,8 +4,8 @@
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_renderer::{
-    Backend, GpuTexture, RendererConfig, RendererModule, Target, UI_LIST_LINEAR, UiDrawData,
-    UiDrawList,
+    Backend, GpuTexture, RendererConfig, RendererModule, Target, UI_LAYER_TEXTURE, UI_LIST_LINEAR,
+    UI_NO_TEXTURE, UiDrawData, UiDrawList, unpack_color,
 };
 use luna_ui::draw::*;
 use luna_ui::*;
@@ -83,4 +83,77 @@ fn an_offscreen_root_draws_into_its_texture_before_the_scene() {
     let list = *app.world.get::<UiDrawList>(root).unwrap();
     assert_eq!(list.clear, [0.0; 4]);
     assert_eq!(list.flags & UI_LIST_LINEAR, UI_LIST_LINEAR);
+}
+
+/// Per batch of `root`'s list: the layer it draws into, the layer it shows (0: none) and the red
+/// channel of its primitives' fill.
+fn batches(app: &App, root: Entity) -> Vec<(u32, u32, Vec<f32>)> {
+    let ui = UiDrawData::read(&app.world, root);
+    ui.batches
+        .iter()
+        .map(|b| {
+            let shows = b
+                .textures
+                .iter()
+                .find(|&&t| t & UI_LAYER_TEXTURE != 0 && t != UI_NO_TEXTURE)
+                .map_or(0, |t| t & !UI_LAYER_TEXTURE);
+            let order = &ui.order[b.first as usize..(b.first + b.count) as usize];
+            let reds = order
+                .iter()
+                .map(|&i| unpack_color(ui.prims[i as usize].c0)[0])
+                .collect();
+            (b.layer, shows, reds)
+        })
+        .collect()
+}
+
+#[test]
+fn clip_children_draws_the_children_into_a_layer_shown_through_the_parent() {
+    for (mode, layer) in [
+        (CLIP_CHILDREN_ONLY, vec![0.25]),
+        (CLIP_CHILDREN_AND_DRAW, vec![0.125, 0.25]),
+    ] {
+        let mut app = app();
+        let root = screen_root(&mut app.world).unwrap();
+        let parent = node(&mut app, root, [0.125, 0.0, 0.0, 1.0]);
+        node(&mut app, parent, [0.25, 0.0, 0.0, 1.0]);
+        node(&mut app, root, [0.375, 0.0, 0.0, 1.0]);
+        app.world.get_mut::<UiCanvas>(parent).unwrap().clip_children = mode;
+        app.update();
+        assert_eq!(
+            batches(&app, root),
+            [(1, 0, layer), (0, 1, vec![0.125]), (0, 0, vec![0.375])],
+            "mode {mode}"
+        );
+        let passes = passes(&mut app);
+        let copy = position(&passes, "ui.layer_copy");
+        assert!(copy < position(&passes, "ui.layer"), "{passes:?}");
+        assert!(position(&passes, "ui.layer") < position(&passes, "ui"));
+    }
+}
+
+#[test]
+fn a_child_with_another_z_index_escapes_the_layer_and_a_parent_drawing_nothing_clips_nothing() {
+    let mut app = app();
+    let root = screen_root(&mut app.world).unwrap();
+    let parent = node(&mut app, root, [0.125, 0.0, 0.0, 1.0]);
+    node(&mut app, parent, [0.25, 0.0, 0.0, 1.0]);
+    let above = node(&mut app, parent, [0.375, 0.0, 0.0, 1.0]);
+    app.world.get_mut::<UiCanvas>(parent).unwrap().clip_children = CLIP_CHILDREN_ONLY;
+    app.world.get_mut::<UiCanvas>(above).unwrap().z_index = 1;
+    app.update();
+    assert_eq!(
+        batches(&app, root),
+        [(1, 0, vec![0.25]), (0, 1, vec![0.125]), (0, 0, vec![0.375])]
+    );
+
+    // Godot makes no canvas group for an item without drawing.
+    let empty = spawn(&mut app.world, "control", Some(root)).unwrap();
+    node(&mut app, empty, [0.5, 0.0, 0.0, 1.0]);
+    app.world.get_mut::<UiCanvas>(empty).unwrap().clip_children = CLIP_CHILDREN_ONLY;
+    app.update();
+    assert_eq!(
+        batches(&app, root),
+        [(1, 0, vec![0.25]), (0, 1, vec![0.125]), (0, 0, vec![0.5, 0.375])]
+    );
 }

@@ -6,6 +6,14 @@ use luna_renderer::{GpuTexture, UI_LIST_LINEAR, UiDrawList};
 
 use crate::*;
 
+/// `UiCanvas::clip_children` values (Godot's `ClipChildrenMode`). With `ONLY` or `AND_DRAW` a
+/// node that draws something draws its children into a layer (a copy of what is under it) and
+/// shows the layer through its own alpha; `ONLY` does not draw the node itself. Children with
+/// another z index are not in the layer.
+pub const CLIP_CHILDREN_DISABLED: u8 = 0;
+pub const CLIP_CHILDREN_ONLY: u8 = 1;
+pub const CLIP_CHILDREN_AND_DRAW: u8 = 2;
+
 /// What an offscreen root without `ROOT_TRANSPARENT` is cleared to (Godot's default clear
 /// colour).
 pub const DEFAULT_CLEAR: [f32; 4] = [0.3, 0.3, 0.3, 1.0];
