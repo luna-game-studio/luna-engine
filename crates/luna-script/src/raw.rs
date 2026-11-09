@@ -191,6 +191,7 @@ impl Scope<'_, '_> {
             // SAFETY: see `Scope::Chunk::world`; an API entry's World is shared the same way,
             // and an invoke owns the World.
             Scope::Chunk { world, .. } | Scope::Read { world, .. } => unsafe { &**world },
+            // SAFETY: a replica is made while its system holds the World, before any chunk runs.
             Scope::Replay { world, .. } => unsafe { &**world },
             Scope::Invoke { world, .. } => unsafe { &**world },
         }

@@ -410,7 +410,6 @@ impl ScriptSystem {
         if self.parallel && query.wants_threads(world) && self.run_parallel(world, query) {
             return;
         }
-        let host = &self.host;
         let (dt, step) = self.clock(world);
         let reader: *const World = world;
         let mut cmds = world.commands();
