@@ -148,7 +148,7 @@ fn a_node_given_a_box_later_resolves_the_box_theme_items() {
     ui.step();
     assert_eq!(
         ui.world().blob(c, blob).map(<[u8]>::len),
-        Some(16),
-        "`separation`"
+        Some(32),
+        "the item list, then `separation`"
     );
 }

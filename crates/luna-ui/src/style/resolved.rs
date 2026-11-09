@@ -4,6 +4,8 @@
 //! the nodes whose values changed, and those nodes get `theme_changed`.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use luna_ecs::{ChangeCursor, Component, Entity, Hierarchy, World};
 
@@ -11,21 +13,92 @@ use super::cascade;
 use super::theme::*;
 use crate::*;
 
-/// A node's resolved style: 16 bytes per item its components read, in their order.
+/// A node's resolved style: 16 bytes naming the item list its components read, then 16 bytes
+/// per item of that list, in its order.
 pub const RESOLVED_BLOB: &str = "luna-ui::style";
+
+/// The item lists nodes read (`kinds::theme_items`), by id.
+type Items = &'static [(u8, &'static str)];
+const MAX_LISTS: usize = 256;
+static LISTS: [OnceLock<Items>; MAX_LISTS] = [const { OnceLock::new() }; MAX_LISTS];
+
+/// The id of item list `items`, given on its first use.
+fn list_id(items: Items) -> u16 {
+    static IDS: Mutex<Vec<(usize, usize)>> = Mutex::new(vec![]);
+    let key = (items.as_ptr() as usize, items.len());
+    let mut ids = IDS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = ids.iter().position(|k| *k == key) {
+        return i as u16;
+    }
+    let i = ids.len();
+    assert!(i < MAX_LISTS, "more than {MAX_LISTS} theme item lists");
+    let _ = LISTS[i].set(items);
+    ids.push(key);
+    i as u16
+}
+
+/// A theme item read by index: where it sits in each item list is found once.
+pub(crate) struct Item {
+    dt: u8,
+    name: &'static str,
+    /// Per list id: 0 not looked up yet, `u16::MAX` absent, else its index + 1.
+    at: [AtomicU16; MAX_LISTS],
+}
+
+impl Item {
+    pub(crate) const fn new(dt: u8, name: &'static str) -> Self {
+        Item {
+            dt,
+            name,
+            at: [const { AtomicU16::new(0) }; MAX_LISTS],
+        }
+    }
+
+    fn index(&self, list: usize) -> Option<usize> {
+        match self.at[list].load(Ordering::Relaxed) {
+            0 => {
+                let items = LISTS[list].get()?;
+                let at = position(items, self.dt, self.name);
+                let n = at.map_or(u16::MAX, |i| i as u16 + 1);
+                self.at[list].store(n, Ordering::Relaxed);
+                at
+            }
+            u16::MAX => None,
+            n => Some(n as usize - 1),
+        }
+    }
+}
+
+fn position(items: Items, dt: u8, name: &str) -> Option<usize> {
+    items.iter().position(|&(d, n)| d == dt && n == name)
+}
+
+/// Node `e`'s resolved values: its list id and the values' bytes.
+fn resolved(world: &World, e: Entity) -> Option<(usize, &[u8])> {
+    let bytes = blob_bytes(world, e, RESOLVED_BLOB);
+    let (head, values) = bytes.split_at_checked(16)?;
+    Some((u16::from_le_bytes([head[0], head[1]]) as usize, values))
+}
+
+fn at(values: &[u8], dt: u8, i: usize) -> Option<ThemeValue> {
+    let b = values.get(i * 16..(i + 1) * 16)?;
+    Some(ThemeValue::from_bytes(dt, b))
+}
 
 /// Node `e`'s value of item `name` of its own type: as last resolved when its components read
 /// the item, else looked up now.
 pub fn value(world: &World, e: Entity, dt: u8, name: &str) -> ThemeValue {
-    let items = kinds::theme_items(world, e);
-    let at = items.iter().position(|&(d, n)| d == dt && n == name);
-    let bytes = blob_bytes(world, e, RESOLVED_BLOB);
-    match at {
-        Some(i) if bytes.len() >= (i + 1) * 16 => {
-            ThemeValue::from_bytes(dt, &bytes[i * 16..(i + 1) * 16])
-        }
-        _ => cascade::resolve(world, e, dt, name, ""),
-    }
+    let kept = resolved(world, e).and_then(|(list, values)| {
+        let i = position(LISTS[list].get()?, dt, name)?;
+        at(values, dt, i)
+    });
+    kept.unwrap_or_else(|| cascade::resolve(world, e, dt, name, ""))
+}
+
+/// [`value`] of `item`, found by index.
+pub(crate) fn item_value(world: &World, e: Entity, item: &Item) -> ThemeValue {
+    let kept = resolved(world, e).and_then(|(list, values)| at(values, item.dt, item.index(list)?));
+    kept.unwrap_or_else(|| cascade::resolve(world, e, item.dt, item.name, ""))
 }
 
 /// Which nodes a logged change can restyle.
@@ -199,10 +272,12 @@ pub(crate) fn sync(world: &mut World, st: &mut Styles, pending: &mut events::Pen
             continue;
         }
         let resolve = |world: &World| -> Vec<u8> {
+            let mut head = [0; 16];
+            head[..2].copy_from_slice(&list_id(items).to_le_bytes());
             let values = items
                 .iter()
                 .flat_map(|&(dt, name)| cascade::resolve(world, e, dt, name, "").to_bytes());
-            values.collect()
+            head.into_iter().chain(values).collect()
         };
         let values = if blob_bytes(world, e, OVERRIDES_BLOB).is_empty() {
             let s = world.get::<UiStyle>(e).copied().unwrap_or_default();

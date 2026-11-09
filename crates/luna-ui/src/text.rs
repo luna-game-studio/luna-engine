@@ -886,6 +886,22 @@ pub(crate) struct LabelStyle {
     pub stacked_shadows: Vec<StackedShadow>,
 }
 
+/// The theme items a label's text reads.
+mod items {
+    use crate::style::{DATA_COLOR as C, DATA_CONSTANT as K, DATA_FONT, DATA_FONT_SIZE, Item};
+    pub(super) static FONT: Item = Item::new(DATA_FONT, "font");
+    pub(super) static FONT_SIZE: Item = Item::new(DATA_FONT_SIZE, "font_size");
+    pub(super) static FONT_COLOR: Item = Item::new(C, "font_color");
+    pub(super) static OUTLINE_COLOR: Item = Item::new(C, "font_outline_color");
+    pub(super) static SHADOW_COLOR: Item = Item::new(C, "font_shadow_color");
+    pub(super) static LINE_SPACING: Item = Item::new(K, "line_spacing");
+    pub(super) static PARAGRAPH_SPACING: Item = Item::new(K, "paragraph_spacing");
+    pub(super) static OUTLINE_SIZE: Item = Item::new(K, "outline_size");
+    pub(super) static SHADOW_X: Item = Item::new(K, "shadow_offset_x");
+    pub(super) static SHADOW_Y: Item = Item::new(K, "shadow_offset_y");
+    pub(super) static SHADOW_OUTLINE: Item = Item::new(K, "shadow_outline_size");
+}
+
 fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelStyle {
     let settings = (label.settings).and_then(|s| Some((s, *world.get::<UiLabelSettings>(s)?)));
     // A list item's text takes its list's theme.
@@ -893,14 +909,14 @@ fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelSt
         .or_else(|| crate::widgets::tree_view::style_source(world, e))
         .or_else(|| crate::widgets::text_edit::draw::style_source(world, e))
         .unwrap_or(e);
-    let theme = |dt, name| style::value(world, src, dt, name);
+    let theme = |item| style::item_value(world, src, item);
     let loaded = |f: &Entity| t.fonts.contains_key(f);
     let entity = (settings.and_then(|(_, s)| s.font).filter(loaded))
-        .or(theme(style::DATA_FONT, "font").entity().filter(loaded))
+        .or(theme(&items::FONT).entity().filter(loaded))
         .or(t.default_entity.filter(loaded));
     let f = entity.and_then(|e| world.get::<UiFont>(e).copied());
-    let int = |name| theme(style::DATA_CONSTANT, name).int() as f32;
-    let color = |name| theme(style::DATA_COLOR, name).color();
+    let int = |item| theme(item).int() as f32;
+    let color = |item| theme(item).color();
     let state_color = crate::widgets::button::text_color(world, e)
         .or_else(|| crate::widgets::item_list::text_color(world, e))
         .or_else(|| crate::widgets::tree_view::text_color(world, e));
@@ -908,27 +924,31 @@ fn label_style(world: &World, t: &UiText, e: Entity, label: &UiLabel) -> LabelSt
     let plain = state_color.is_none();
     let base = LabelStyle {
         font: entity.map_or(t.default_font, |e| t.fonts[&e]),
-        size: theme(style::DATA_FONT_SIZE, "font_size").int() as f32,
-        color: state_color.unwrap_or_else(|| color("font_color")),
-        line_spacing: int("line_spacing"),
-        paragraph_spacing: if plain { int("paragraph_spacing") } else { 0.0 },
+        size: int(&items::FONT_SIZE),
+        color: state_color.unwrap_or_else(|| color(&items::FONT_COLOR)),
+        line_spacing: int(&items::LINE_SPACING),
+        paragraph_spacing: if plain {
+            int(&items::PARAGRAPH_SPACING)
+        } else {
+            0.0
+        },
         oversampling: f.map_or(0.0, |f| f.oversampling),
         antialiasing: f.map_or(AA_GRAY, |f| f.antialiasing),
         msdf: f.is_some_and(|f| f.msdf),
-        outline_size: int("outline_size"),
-        outline_color: color("font_outline_color"),
+        outline_size: int(&items::OUTLINE_SIZE),
+        outline_color: color(&items::OUTLINE_COLOR),
         shadow_color: if plain {
-            color("font_shadow_color")
+            color(&items::SHADOW_COLOR)
         } else {
             [0.0; 4]
         },
         shadow_offset: if plain {
-            [int("shadow_offset_x"), int("shadow_offset_y")]
+            [int(&items::SHADOW_X), int(&items::SHADOW_Y)]
         } else {
             [0.0; 2]
         },
         shadow_outline_size: if plain {
-            int("shadow_outline_size")
+            int(&items::SHADOW_OUTLINE)
         } else {
             0.0
         },
@@ -1015,11 +1035,11 @@ pub(crate) fn theme_font(
 ) -> Option<(luna_app::SlotRef<UiText>, FontId, f32)> {
     let t = TEXT.read(world)?;
     let loaded = |f: &Entity| t.fonts.contains_key(f);
-    let entity = (style::value(world, e, style::DATA_FONT, "font").entity())
+    let entity = (style::item_value(world, e, &items::FONT).entity())
         .filter(loaded)
         .or(t.default_entity.filter(loaded));
     let font = entity.map_or(t.default_font, |f| t.fonts[&f]);
-    let size = style::value(world, e, style::DATA_FONT_SIZE, "font_size").int() as f32;
+    let size = style::item_value(world, e, &items::FONT_SIZE).int() as f32;
     Some((t, font, size))
 }
 
