@@ -509,6 +509,50 @@ fn texts(width: f32) -> (App, Entity) {
     (app, b)
 }
 
+#[test]
+fn resizing_the_screen_paints_no_label_button_or_line_edit_whose_text_keeps_its_lines() {
+    use luna_ui::text::*;
+    let mut app = app();
+    set_screen_size(&mut app.world, [400.0, 300.0], 1.0);
+    let root = screen_root(&mut app.world);
+    let w = &mut app.world;
+    let b = spawn(w, "vbox", root).unwrap();
+    set_anchors_and_offsets_preset(w, b, LayoutPreset::FullRect, PresetMode::MinSize, 0).unwrap();
+    for (kind, text) in [
+        ("label", "left words"),
+        ("label", "centred words"),
+        ("button", "press"),
+        ("line_edit", "typed"),
+    ] {
+        let e = spawn(w, kind, Some(b)).unwrap();
+        set_text(w, e, text);
+    }
+    let kids = tree::children(w, b);
+    w.get_mut::<UiLabel>(kids[1]).unwrap().h_align = ALIGN_H_CENTER;
+    for _ in 0..3 {
+        app.update();
+    }
+    let sizes = |app: &App| -> Vec<[f32; 2]> {
+        let rect = |&e: &Entity| app.world.get::<UiRect>(e).unwrap().size;
+        kids.iter().map(rect).collect()
+    };
+    let before = sizes(&app);
+    set_screen_size(&mut app.world, [360.0, 280.0], 1.0);
+    for frame in 0..3 {
+        app.update();
+        assert_eq!(stats(&app).painted_nodes, 0, "frame {frame}");
+    }
+    assert!(sizes(&app).iter().zip(&before).all(|(a, b)| a[0] < b[0]));
+}
+
+#[test]
+fn a_new_screen_scale_paints_every_text_again() {
+    let (mut app, _) = texts(220.0);
+    set_screen_size(&mut app.world, [400.0, 300.0], 2.0);
+    app.update();
+    assert!(stats(&app).painted_nodes >= 4, "the labels and the button");
+}
+
 /// The drawn primitives back to front, without their transform entries and where their glyphs
 /// sit in the atlas.
 fn drawn_prims(app: &mut App) -> Vec<luna_renderer::UiPrim> {

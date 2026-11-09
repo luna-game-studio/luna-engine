@@ -149,14 +149,13 @@ component! {
     /// A line edit: the text's `alignment` (`text::ALIGN_*`), a `clear_button` while it has
     /// text, a minimum as wide as the text (`expand_to_text_length`), no box (`flat`), and
     /// whether submitting keeps edit mode. `luna.ui` writes the rest: the `scroll` offset (≤ 0)
-    /// fitted to `width`, and the press state (a selection being made, the last clicks, a drag
+    /// fitted to the field's width, and the press state (a selection being made, the last clicks, a drag
     /// attempt, the clear button held).
     #[derive(Default)]
     pub struct UiLineEdit {
         pub last_click: f64,
         pub last_double: f64,
         pub scroll: f32,
-        pub width: f32,
         pub click_at: [f32; 2],
         pub double_at: [f32; 2],
         pub alignment: u8,
@@ -305,13 +304,17 @@ pub struct UiTextFields {
     events: Option<EventCursor>,
     /// Per spin box: the number, prefix and suffix last shown.
     pub(crate) spin: HashMap<Entity, [String; 3]>,
+    /// Per field: the width its scroll was fitted to.
+    widths: HashMap<Entity, f32>,
     follow: Option<Follow>,
 }
 
 /// What `sync` follows to visit only the line edits whose parts may need updating.
 struct Follow {
-    /// Changes of a field's own data: its components, rect, text and resolved style.
+    /// Changes of a field's own data: its components, text and resolved style.
     own: Vec<ChangeCursor>,
+    /// Changes of a field's rect or transform: they only place its text again.
+    placed: Vec<ChangeCursor>,
     /// Changes that reach every field: fonts, style boxes, textures, settings.
     every: Vec<ChangeCursor>,
     /// Fields being edited or dragged, visited every frame.
@@ -332,8 +335,6 @@ impl Follow {
             comp::<UiLineEdit>(world),
             comp::<UiTextEdit>(world),
             comp::<UiNode>(world),
-            comp::<UiRect>(world),
-            comp::<UiGlobal>(world),
             blob(world, TEXT_BLOB),
             blob(world, PLACEHOLDER_BLOB),
             blob(world, crate::style::RESOLVED_BLOB),
@@ -350,25 +351,31 @@ impl Follow {
         ];
         Follow {
             own,
+            placed: vec![comp::<UiRect>(world), comp::<UiGlobal>(world)],
             every,
             live: HashSet::new(),
         }
     }
 
-    /// The line edits to visit this frame; `None` for all of them.
-    fn changed(&mut self, world: &World) -> Option<HashSet<Entity>> {
+    /// The line edits to visit this frame and those only to place again; `None` for all of
+    /// them.
+    fn changed(&mut self, world: &World) -> Option<(HashSet<Entity>, HashSet<Entity>)> {
         let mut out: HashSet<Entity> = std::mem::take(&mut self.live);
+        let mut placed = HashSet::new();
         let mut every = false;
         for c in &mut self.every {
             every |= world.read_changes(c).is_none_or(|l| !l.is_empty());
         }
-        for c in &mut self.own {
-            match world.read_changes(c) {
-                Some(l) => out.extend(l),
-                None => every = true,
+        for (logs, to) in [(&mut self.own, &mut out), (&mut self.placed, &mut placed)] {
+            for c in logs {
+                match world.read_changes(c) {
+                    Some(l) => to.extend(l),
+                    None => every = true,
+                }
             }
         }
-        (!every).then_some(out)
+        placed.retain(|e| !out.contains(e));
+        (!every).then_some((out, placed))
     }
 }
 
@@ -958,8 +965,19 @@ struct Geometry {
 }
 
 fn geometry(world: &World, e: Entity, line: Option<&ShapedText>, draw: bool) -> Geometry {
-    let te = world.get::<UiTextEdit>(e).copied().unwrap_or_default();
     let le = world.get::<UiLineEdit>(e).copied().unwrap_or_default();
+    geometry_of(world, e, &le, line, draw)
+}
+
+/// [`geometry`] for field `e` as `le` sets it.
+fn geometry_of(
+    world: &World,
+    e: Entity,
+    le: &UiLineEdit,
+    line: Option<&ShapedText>,
+    draw: bool,
+) -> Geometry {
+    let te = world.get::<UiTextEdit>(e).copied().unwrap_or_default();
     let size = world.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     let name = if te.editable { "normal" } else { "read_only" };
     let sb = value(world, e, DATA_STYLEBOX, name)
@@ -1075,10 +1093,15 @@ fn over_clear(world: &World, e: Entity, p: [f32; 2]) -> bool {
 
 /// The scroll offset that keeps the caret (and the composition) in view, as Godot's
 /// `set_caret_column` fits it.
-fn fitted_scroll(world: &World, e: Entity, b: &TextBuffer, line: Option<&ShapedText>) -> f32 {
-    let le = world.get::<UiLineEdit>(e).copied().unwrap_or_default();
+fn fitted_scroll(
+    world: &World,
+    e: Entity,
+    le: &UiLineEdit,
+    b: &TextBuffer,
+    line: Option<&ShapedText>,
+) -> f32 {
     let mut scroll = le.scroll;
-    let g = geometry(world, e, line, false);
+    let g = geometry_of(world, e, le, line, false);
     let (ime, [at, sel]) = b.ime();
     let start = b.caret() + if ime.is_empty() { 0 } else { at };
     let end = match (ime.is_empty(), sel) {
@@ -1229,22 +1252,38 @@ pub(crate) fn sync(world: &mut World) {
         }
         None => (Follow::new(world), None),
     };
-    let fields: Vec<Entity> = match changed {
-        Some(c) => {
-            let mut c: Vec<Entity> = c.into_iter().collect();
-            c.sort_unstable();
-            c
-        }
-        None => all::<UiLineEdit>(world)
-            .into_iter()
-            .map(|(e, _)| e)
-            .collect(),
+    let sorted = |c: HashSet<Entity>| {
+        let mut c: Vec<Entity> = c.into_iter().collect();
+        c.sort_unstable();
+        c
     };
+    let (mut fields, placed) = match changed {
+        Some((c, p)) => (sorted(c), sorted(p)),
+        None => {
+            let all = all::<UiLineEdit>(world).into_iter().map(|(e, _)| e);
+            (all.collect(), vec![])
+        }
+    };
+    let placements = {
+        let kept = FIELDS.read(world);
+        let world = &*world;
+        crate::layout::par_map(&placed, |e| {
+            let f = kept.as_ref()?;
+            placement(world, e, f.buffers.get(&e)?, f.widths.get(&e).copied())
+        })
+    };
+    for (&e, p) in placed.iter().zip(placements) {
+        match p {
+            Some(p) => place(world, e, p),
+            // Never synced: visited in full.
+            None => fields.push(e),
+        }
+    }
     for e in fields {
         if world.get::<UiNode>(e).is_none() || world.get::<UiLineEdit>(e).is_none() {
             continue;
         }
-        let (clip, label) = parts(world, e);
+        let (_, label) = parts(world, e);
         let te = *world.get::<UiTextEdit>(e).unwrap();
         if te.editing && !te.editable {
             unedit(world, e);
@@ -1276,29 +1315,12 @@ pub(crate) fn sync(world: &mut World) {
         for (name, v) in items {
             style::set_override(world, label, name, v).expect("the text label is a node");
         }
-        let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
-        if world.get::<UiLineEdit>(e).unwrap().width != width {
-            // Resized: Godot starts the scroll over.
-            edit_le(world, e, |l| (l.scroll, l.width) = (0.0, width));
-        }
         store(world, e, b);
         let b = load(world, e).unwrap();
-        let l = line(world, e);
-        let scroll = fitted_scroll(world, e, &b, l.as_ref());
-        edit_le(world, e, |le| le.scroll = scroll);
-        let g = geometry(world, e, l.as_ref(), true);
-        let clip_place = UiPlace {
-            anchors: [0.0, 0.0, 1.0, 1.0],
-            offsets: [g.x_ofs, 0.0, g.ofs_max - g.size[0], 0.0],
-            ..*world.get::<UiPlace>(clip).unwrap()
-        };
-        put(world, clip, clip_place);
-        let label_place = UiPlace {
-            anchors: [0.0; 4],
-            offsets: [scroll, g.y_ofs, scroll + g.text_w, g.y_ofs + g.text_h],
-            ..*world.get::<UiPlace>(label).unwrap()
-        };
-        put(world, label, label_place);
+        let width = FIELDS.read(world).and_then(|f| f.widths.get(&e).copied());
+        if let Some(p) = placement(world, e, &b, width) {
+            place(world, e, p);
+        }
         drag_and_drop(world, e, &te, &b);
         if te.editing && is_focused(world, e) {
             offer(world, e, &te, &b);
@@ -1313,6 +1335,52 @@ pub(crate) fn sync(world: &mut World) {
     let mut fields = FIELDS.take(world).unwrap_or_default();
     fields.follow = Some(follow);
     FIELDS.put(world, fields);
+}
+
+/// Where a field's parts sit for its rect: the field with its scroll, its width, and its clip
+/// and text parts with their places.
+struct Placement {
+    le: UiLineEdit,
+    width: f32,
+    parts: [(Entity, UiPlace); 2],
+}
+
+/// Field `e` placed for its rect: its scroll (started over when its width is not `fitted`, as
+/// Godot does on a resize, then fitted to its caret) and where its parts sit.
+fn placement(world: &World, e: Entity, b: &TextBuffer, fitted: Option<f32>) -> Option<Placement> {
+    world.get::<UiNode>(e)?;
+    let mut le = *world.get::<UiLineEdit>(e)?;
+    let (clip, label) = (part(world, e, CLIP_PART)?, part(world, e, TEXT_PART)?);
+    let width = world.get::<UiRect>(e).map_or(0.0, |r| r.size[0]);
+    if fitted != Some(width) {
+        le.scroll = 0.0;
+    }
+    let l = line(world, e);
+    le.scroll = fitted_scroll(world, e, &le, b, l.as_ref());
+    let g = geometry_of(world, e, &le, l.as_ref(), true);
+    let clip_place = UiPlace {
+        anchors: [0.0, 0.0, 1.0, 1.0],
+        offsets: [g.x_ofs, 0.0, g.ofs_max - g.size[0], 0.0],
+        ..*world.get::<UiPlace>(clip)?
+    };
+    let scroll = le.scroll;
+    let label_place = UiPlace {
+        anchors: [0.0; 4],
+        offsets: [scroll, g.y_ofs, scroll + g.text_w, g.y_ofs + g.text_h],
+        ..*world.get::<UiPlace>(label)?
+    };
+    let parts = [(clip, clip_place), (label, label_place)];
+    Some(Placement { le, width, parts })
+}
+
+fn place(world: &mut World, e: Entity, p: Placement) {
+    put(world, e, p.le);
+    for (part, at) in p.parts {
+        put(world, part, at);
+    }
+    if let Some(mut f) = FIELDS.write(world) {
+        f.widths.insert(e, p.width);
+    }
 }
 
 /// Keeps line edit `e` a drop target for text while editable, and a drag source of its

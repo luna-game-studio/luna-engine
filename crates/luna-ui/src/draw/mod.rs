@@ -265,6 +265,9 @@ pub(crate) struct Draw {
     geometry_logs: Vec<ChangeCursor>,
     /// … and every label (fonts, translations, locale, root scale).
     text_logs: Vec<ChangeCursor>,
+    root_log: ChangeCursor,
+    /// The scale each root's text was drawn at: resizing a root keeps its text.
+    scales: HashMap<Entity, f32>,
     /// Nodes whose drawing follows their size only through their rect: drawn again at a new
     /// size without being painted.
     relocs: HashMap<Entity, Reloc>,
@@ -406,6 +409,8 @@ impl Draw {
             ready: false,
             glyphs: glyphs::Glyphs::new(),
             relocs: HashMap::new(),
+            root_log: changed::<UiRoot>(world),
+            scales: HashMap::new(),
             label_logs: {
                 let text = world.register_blob(text::TEXT_BLOB);
                 let stops = world.register_blob(text::TAB_STOPS_BLOB);
@@ -467,7 +472,6 @@ impl Draw {
                     changed::<text::UiFont>(world),
                     changed::<text::UiTranslation>(world),
                     changed::<UiSettings>(world),
-                    changed::<UiRoot>(world),
                 ];
                 for name in [
                     text::FONT_DATA_BLOB,
@@ -529,6 +533,14 @@ impl Draw {
         let mut all_labels = false;
         for c in &mut self.text_logs {
             all_labels |= !read(world, c).is_empty();
+        }
+        for e in read(world, &mut self.root_log) {
+            let scale = world.get::<UiRoot>(e).map(|r| r.scale);
+            let was = match scale {
+                Some(s) => self.scales.insert(e, s),
+                None => self.scales.remove(&e),
+            };
+            all_labels |= was != scale;
         }
         let full = !self.ready || missed;
         let mut relocate = vec![];

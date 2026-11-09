@@ -143,6 +143,39 @@ fn focus_loss_ends_edit_mode() {
 }
 
 #[test]
+fn a_resized_field_starts_its_scroll_over_and_keeps_the_caret_in_view() {
+    let (mut ui, e) = editing(&"w".repeat(40));
+    let root = ui.root;
+    let other = ui.spawn("button", root);
+    grab_focus(ui.world(), other).unwrap();
+    ui.step();
+    assert!(!te(&ui, e).editing);
+    let scroll = |ui: &UiTestApp| ui.get::<UiLineEdit>(e).scroll;
+    let text_left = |ui: &mut UiTestApp| {
+        let label = tree::children(ui.world(), e)
+            .into_iter()
+            .flat_map(|c| tree::children(ui.world(), c))
+            .next()
+            .expect("the text part");
+        ui.get::<UiPlace>(label).offsets[0]
+    };
+    let narrow = scroll(&ui);
+    assert!(narrow < 0.0, "the caret at the end scrolls the text");
+    assert_eq!(text_left(&mut ui), narrow);
+    // The field places its text from the rect of the last layout.
+    set_size(ui.world(), e, [2000.0, 30.0], false).unwrap();
+    ui.step();
+    ui.step();
+    assert_eq!(scroll(&ui), 0.0);
+    assert_eq!(text_left(&mut ui), 0.0);
+    set_size(ui.world(), e, [200.0, 30.0], false).unwrap();
+    ui.step();
+    ui.step();
+    assert_eq!(scroll(&ui), narrow);
+    assert_eq!(text_left(&mut ui), narrow);
+}
+
+#[test]
 fn text_past_the_max_length_is_rejected_and_reported() {
     let (mut ui, e) = editing("");
     ui.get_mut::<UiTextEdit>(e).max_length = 3;
