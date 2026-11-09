@@ -240,6 +240,31 @@ fn set_character_traces(physics: &mut Physics, traces: CharacterVirtualTraceSett
     }
 }
 
+/// Despawns the line sets and batches debug drawing made and turns step drawing and traces off,
+/// once after it drew; the settings stay.
+pub(crate) fn release(world: &mut World) {
+    let Some(state) = world.resource_mut::<PhysicsDebugDraw>() else {
+        return;
+    };
+    if !state.active {
+        return;
+    }
+    state.active = false;
+    // Dropping the cached geometry releases its batches.
+    state.cache = DebugGeometryCache::new();
+    let mut gone: Vec<_> = state.released.lock().unwrap().drain(..).collect();
+    gone.append(&mut state.sets);
+    if let Some(p) = world.resource_mut::<Physics>() {
+        if p.world.step_draw_settings().any() {
+            p.world.set_step_draw_settings(StepDrawSettings::default());
+        }
+        set_character_traces(p, CharacterVirtualTraceSettings::default());
+    }
+    for e in gone {
+        world.despawn(e);
+    }
+}
+
 /// `PostUpdate`, after sync-out: writes what the settings ask for into its line sets. Without
 /// the renderer's components (no `LineSet`) or while disabled it does nothing; turning it off
 /// despawns its line sets and batches.
@@ -248,23 +273,7 @@ pub fn debug_draw(world: &mut World, cameras: &mut QueryState<(&Transform, &Came
         return;
     };
     if !state.settings.enabled {
-        if !state.active {
-            return;
-        }
-        state.active = false;
-        // Dropping the cached geometry releases its batches.
-        state.cache = DebugGeometryCache::new();
-        let mut gone: Vec<_> = state.released.lock().unwrap().drain(..).collect();
-        gone.append(&mut state.sets);
-        if let Some(p) = world.resource_mut::<Physics>() {
-            if p.world.step_draw_settings().any() {
-                p.world.set_step_draw_settings(StepDrawSettings::default());
-            }
-            set_character_traces(p, CharacterVirtualTraceSettings::default());
-        }
-        for e in gone {
-            world.despawn(e);
-        }
+        release(world);
         return;
     }
     if world.component_id::<LineSet>().is_none() || world.resource::<Physics>().is_none() {

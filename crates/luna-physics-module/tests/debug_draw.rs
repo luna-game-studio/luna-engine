@@ -106,6 +106,20 @@ fn turning_debug_drawing_off_despawns_its_line_sets_and_batches() {
 }
 
 #[test]
+fn disabling_the_physics_module_takes_its_drawing_away_and_enabling_brings_it_back() {
+    let mut app = app();
+    debug_draw(&mut app, json!({"enabled": true}));
+    let drawn = frame(&mut app);
+    assert!(drawn.1 > 0);
+    app.disable_module(luna_physics_module::PHYSICS).unwrap();
+    assert_eq!(frame(&mut app), (0, 0, 0));
+    assert_eq!(overlay(&mut app).3, 0);
+    app.enable_module(luna_physics_module::PHYSICS).unwrap();
+    frame(&mut app);
+    assert_eq!(frame(&mut app).1, drawn.1);
+}
+
+#[test]
 fn without_the_renderers_components_nothing_is_drawn() {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();

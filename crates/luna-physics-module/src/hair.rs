@@ -635,6 +635,11 @@ fn run(
             Err(err) => hairs.error = Some(format!("hair of entity {}: {err}", e.to_bits())),
         }
     }
+    for (e, shared) in shares {
+        renderer.share_buffer(e, shared);
+    }
+    // The device was there above.
+    let device = renderer.device().unwrap();
     let debug = world
         .resource::<PhysicsDebugDraw>()
         .map(|d| d.settings)
@@ -724,9 +729,6 @@ fn run(
         if let Some(set) = world.get_mut::<StrandSet>(e) {
             set.world_from_local = at.to_cols_array();
         }
-    }
-    for (e, shared) in shares {
-        renderer.share_buffer(e, shared);
     }
 }
 
