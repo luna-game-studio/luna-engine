@@ -9,8 +9,8 @@ use serde_json::{Map, Value, json};
 
 use crate::query::{self, BodyPush, Push, QueryFilter};
 use crate::{
-    LAYER_MOVING, LAYER_NON_MOVING, MotionType, NO_GROUP_FILTER, Physics, PhysicsSavedStates,
-    RigidBody, ShapeDesc, Velocity, body_info, remove_body, restore_state, save_state, spawn_body,
+    LAYER_MOVING, LAYER_NON_MOVING, MotionType, NO_GROUP_FILTER, Physics, RigidBody, STATE_BLOB,
+    ShapeDesc, Velocity, body_info, remove_body, restore_state, save_state, spawn_body, state,
     sync_in,
 };
 
@@ -550,28 +550,27 @@ fn save(app: &mut App, args: Value) -> Result<Value, CapError> {
     synced(app)?;
     let data = save_state(&app.world).map_err(CapError::Failed)?;
     let (bytes, steps) = (data.len(), physics(app)?.steps());
-    let saved = &mut app
-        .world
-        .resource_mut::<PhysicsSavedStates>()
-        .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))?
-        .0;
-    saved.insert(name.clone(), data);
-    let names: Vec<String> = saved.keys().cloned().collect();
-    crate::hair::save_states(&mut app.world, &name);
+    let slot = state::save_slot(&mut app.world, &name, data);
+    crate::hair::save_states(&mut app.world, slot);
+    let names: Vec<String> = state::slots(&app.world)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
     Ok(json!({ "name": name, "bytes": bytes, "steps": steps, "saved": names }))
 }
 
 fn restore(app: &mut App, args: Value) -> Result<Value, CapError> {
     let name = state_name(&args)?;
     synced(app)?;
-    let data = app
-        .world
-        .resource::<PhysicsSavedStates>()
-        .and_then(|s| s.0.get(&name))
-        .cloned()
+    let w = &app.world;
+    let slot = state::slot(w, &name);
+    let data = slot
+        .zip(w.blob_id(STATE_BLOB))
+        .and_then(|(e, b)| w.blob(e, b))
+        .map(<[u8]>::to_vec)
         .ok_or_else(|| invalid(format!("no state saved as `{name}`")))?;
     restore_state(&mut app.world, &data).map_err(CapError::Failed)?;
-    crate::hair::restore_states(&mut app.world, &name);
+    crate::hair::restore_states(&mut app.world, slot.unwrap());
     Ok(json!({ "name": name, "bytes": data.len() }))
 }
 
@@ -968,8 +967,11 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Save physics state",
                 "Save the simulation state under a name, for physics.restore_state.",
                 "Saves every body's pose, velocity and sleep state, the contact cache (so warm \
-                 starting resumes exactly) and the gravity, but not settings or the set of \
-                 bodies. Slots live in the World while the app runs; `saved` lists them.",
+                 starting resumes exactly), constraints, characters and the gravity, but not the \
+                 set of bodies. Each slot is a child entity of the `luna.physics` singleton with \
+                 `PhysicsSavedState` and the state as the blob `luna-physics-module::state`, so \
+                 World snapshots keep it; `saved` lists them. Until the next step the singleton \
+                 holds the state too, so a World snapshot taken now restores exactly.",
             )
         },
         save,

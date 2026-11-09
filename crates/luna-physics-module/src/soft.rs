@@ -482,6 +482,7 @@ fn make(
     c.vertex_radius = sb.vertex_radius;
     c.allow_sleeping = sb.allow_sleeping;
     c.faces_double_sided = sb.faces_double_sided;
+    crate::state::plan(physics, e);
     let id = physics
         .world
         .create_soft_body(&c)

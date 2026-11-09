@@ -115,14 +115,14 @@ fn scene() -> (App, u64, Vec<Value>) {
     (app, cloth, vec![c, r])
 }
 
-/// Every entity's pose, the cloth's vertices and every character's state.
+/// Every entity's pose (in entity order), the cloth's vertices and every character's state.
 fn observe(app: &mut App, cloth: u64, chars: &[Value]) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut poses = Vec::new();
     app.world
         .query::<(Entity, &Transform)>()
-        .for_each(&mut app.world, |(e, t)| {
-            out.push(format!("{} {t:?}", e.to_bits()))
-        });
+        .for_each(&mut app.world, |(e, t)| poses.push((e.to_bits(), *t)));
+    poses.sort_by_key(|&(e, _)| e);
+    let mut out: Vec<String> = poses.iter().map(|(e, t)| format!("{e} {t:?}")).collect();
     out.push(
         invoke(
             app,
@@ -170,4 +170,104 @@ fn restore_state_rewinds_characters_vehicles_and_ragdolls_too() {
     for (a, b) in before.iter().zip(&after) {
         assert_eq!(a, b);
     }
+}
+
+fn assert_same(a: &[String], b: &[String]) {
+    assert_eq!(a.len(), b.len());
+    for (a, b) in a.iter().zip(b) {
+        assert_eq!(a, b);
+    }
+}
+
+fn empty_app() -> App {
+    let mut app = App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(PhysicsModule).unwrap();
+    app
+}
+
+#[test]
+fn a_world_snapshot_taken_right_after_save_state_restores_exactly() {
+    let (mut straight, cloth, chars) = scene();
+    run(&mut straight, 60);
+    let (mut app, _, _) = scene();
+    run(&mut app, 30);
+    invoke(&mut app, "physics.save_state", json!({}));
+    let snapshot = app.world.snapshot(false);
+    run(&mut app, 20);
+    app.world.restore(&snapshot).unwrap();
+    run(&mut app, 30);
+    assert_same(
+        &observe(&mut straight, cloth, &chars),
+        &observe(&mut app, cloth, &chars),
+    );
+}
+
+#[test]
+fn a_world_snapshot_taken_while_disabled_restores_exactly_in_another_app() {
+    let (mut straight, cloth, chars) = scene();
+    run(&mut straight, 60);
+    let (mut paused, _, _) = scene();
+    run(&mut paused, 30);
+    paused.disable_module("luna.physics").unwrap();
+    let snapshot = paused.world.snapshot(false);
+    let mut app = empty_app();
+    app.world.restore(&snapshot).unwrap();
+    run(&mut app, 30);
+    assert_same(
+        &observe(&mut straight, cloth, &chars),
+        &observe(&mut app, cloth, &chars),
+    );
+}
+
+/// The bodies `physics.stats` counts.
+fn bodies(app: &mut App) -> Value {
+    invoke(app, "physics.stats", json!({}))["bodies"].clone()
+}
+
+#[test]
+fn a_world_snapshot_without_a_state_blob_restores_the_same_way_every_time() {
+    let (mut app, cloth, chars) = scene();
+    run(&mut app, 30);
+    let snapshot = app.world.snapshot(false);
+    let count = bodies(&mut app);
+    let restored = || {
+        let mut app = empty_app();
+        app.world.restore(&snapshot).unwrap();
+        app.update();
+        let n = bodies(&mut app);
+        run(&mut app, 30);
+        (n, observe(&mut app, cloth, &chars))
+    };
+    let (n, a) = restored();
+    assert_eq!(n, count, "every body is made again");
+    let (_, b) = restored();
+    assert_same(&a, &b);
+}
+
+#[test]
+fn named_states_are_children_of_the_singleton_and_restore_after_reenabling() {
+    let (mut app, cloth, chars) = scene();
+    run(&mut app, 20);
+    invoke(&mut app, "physics.save_state", json!({"name": "mid"}));
+    let before = observe(&mut app, cloth, &chars);
+    let single = app.world.find_singleton("luna.physics").unwrap();
+    let blob = app.world.blob_id(luna_physics_module::STATE_BLOB).unwrap();
+    let slots: Vec<Entity> = app
+        .world
+        .children(single)
+        .filter(|&c| {
+            app.world
+                .get::<luna_physics_module::PhysicsSavedState>(c)
+                .is_some()
+        })
+        .collect();
+    assert_eq!(slots.len(), 1);
+    assert!(app.world.blob(slots[0], blob).is_some());
+    run(&mut app, 10);
+    app.disable_module("luna.physics").unwrap();
+    app.enable_module("luna.physics").unwrap();
+    run(&mut app, 10);
+    invoke(&mut app, "physics.restore_state", json!({"name": "mid"}));
+    assert_same(&before, &observe(&mut app, cloth, &chars));
 }
