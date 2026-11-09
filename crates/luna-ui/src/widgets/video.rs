@@ -91,11 +91,9 @@ pub(crate) fn define_kinds(world: &mut World) {
 /// The frames of image-sequence stream `s`.
 fn frames(world: &World, s: Entity) -> Option<Vec<Entity>> {
     let blob = world.blob(s, world.blob_id(FRAMES_BLOB)?)?;
-    let bits = blob.chunks_exact(8);
-    Some(
-        bits.filter_map(|b| Entity::from_bits(u64::from_le_bytes(b.try_into().unwrap())))
-            .collect(),
-    )
+    let (bits, _) = blob.as_chunks::<8>();
+    let bits = bits.iter().map(|&b| u64::from_le_bytes(b));
+    Some(bits.filter_map(Entity::from_bits).collect())
 }
 
 fn delta(world: &World) -> f64 {
