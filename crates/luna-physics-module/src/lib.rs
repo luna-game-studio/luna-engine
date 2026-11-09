@@ -30,6 +30,7 @@ pub mod joint;
 mod joint_caps;
 pub mod layers;
 pub mod objects;
+pub mod query;
 pub mod ragdoll;
 mod ragdoll_caps;
 pub mod soft;
@@ -79,6 +80,7 @@ pub use debug_draw::{PhysicsDebugDraw, PhysicsDebugSettings};
 pub use events::{ContactEvent, TriggerEvent};
 pub use luna_physics;
 pub use luna_physics::body::MotionType;
+pub use query::QueryFilter;
 
 /// Name of the physics module.
 pub const PHYSICS: &str = "luna.physics";
@@ -487,6 +489,9 @@ pub struct Physics {
     /// Where sync-in stopped reading the change log of the shape blob; `None` until the first
     /// sync-in.
     shape_cursor: Option<ChangeCursor>,
+    /// Shapes `spawn_body` made since the last sync-in with the bytes it wrote to their blobs;
+    /// sync-in caches those whose blob still holds them, so it does not read them back.
+    primed: HashMap<Entity, (ShapeRef, Box<[u8]>)>,
     /// Bodies awake after the last sync-out.
     awake: Vec<BodyId>,
     /// Poses that moved kinematic bodies reach in the next fixed step.
@@ -554,6 +559,7 @@ impl Physics {
             layer_cursor: None,
             shapes: HashMap::new(),
             shape_cursor: None,
+            primed: HashMap::new(),
             awake: Vec::new(),
             kinematic_targets: Vec::new(),
             steps: 0,
@@ -642,13 +648,20 @@ impl Physics {
         }
     }
 
-    /// The first body the ray from `origin` along `direction` hits within `max_distance`.
-    pub fn raycast(&self, origin: Vec3A, direction: Vec3A, max_distance: f32) -> Option<RayHit> {
+    /// The first body `filter` lets through that the ray from `origin` along `direction` hits
+    /// within `max_distance`.
+    pub fn raycast(
+        &self,
+        origin: Vec3A,
+        direction: Vec3A,
+        max_distance: f32,
+        filter: QueryFilter,
+    ) -> Option<RayHit> {
         let dir = direction.try_normalize()? * max_distance;
         let ray = RRayCast::new(to_rvec3(origin), dir);
         let mut hit = RayCastResult::default();
         let query = self.world.narrow_phase_query();
-        if !query.cast_ray(&ray, &mut hit, &NoFilter, &NoFilter, &NoFilter) {
+        if !query.cast_ray(&ray, &mut hit, &NoFilter, &filter, &filter) {
             return None;
         }
         let point = ray.point_on_ray(hit.fraction);
@@ -660,25 +673,33 @@ impl Physics {
             normal: body
                 .world_space_surface_normal(hit.sub_shape_id2, point)
                 .to_array(),
+            sub_shape: hit.sub_shape_id2.value(),
         })
     }
 
-    /// Entities whose shapes contain `point`, in id order.
-    pub fn overlap_point(&self, point: Vec3A) -> Vec<Entity> {
+    /// Entities `filter` lets through whose shapes contain `point`, in id order.
+    pub fn overlap_point(&self, point: Vec3A, filter: QueryFilter) -> Vec<Entity> {
         let mut hits = AllHitCollector::<CollidePointResult>::new();
         self.world.narrow_phase_query().collide_point(
             to_rvec3(point),
             &mut hits,
             &NoFilter,
-            &NoFilter,
-            &NoFilter,
+            &filter,
+            &filter,
             &DefaultShapeFilter,
         );
         self.entities_of(hits.hits.iter().map(|h| h.body_id))
     }
 
-    /// Entities whose shapes touch `shape` placed at `position` with `rotation`, in id order.
-    pub fn overlap_shape(&self, shape: &ShapeRef, position: Vec3A, rotation: Quat) -> Vec<Entity> {
+    /// Entities `filter` lets through whose shapes touch `shape` placed at `position` with
+    /// `rotation`, in id order.
+    pub fn overlap_shape(
+        &self,
+        shape: &ShapeRef,
+        position: Vec3A,
+        rotation: Quat,
+        filter: QueryFilter,
+    ) -> Vec<Entity> {
         let mut hits = AllHitCollector::<CollideShapeResult>::new();
         self.world.narrow_phase_query().collide_shape(
             &**shape,
@@ -688,22 +709,23 @@ impl Physics {
             to_rvec3(Vec3A::ZERO),
             &mut hits,
             &NoFilter,
-            &NoFilter,
-            &NoFilter,
+            &filter,
+            &filter,
             &DefaultShapeFilter,
         );
         self.entities_of(hits.hits.iter().map(|h| h.body_id2))
     }
 
-    /// The first body that `shape`, swept from `position`/`rotation` along `direction` (its
-    /// length is the distance), touches. A shape that starts in a body hits it at fraction 0
-    /// with the deepest penetration.
+    /// The first body `filter` lets through that `shape`, swept from `position`/`rotation`
+    /// along `direction` (its length is the distance), touches. A shape that starts in a body
+    /// hits it at fraction 0 with the deepest penetration.
     pub fn shape_cast(
         &self,
         shape: &ShapeRef,
         position: Vec3A,
         rotation: Quat,
         direction: Vec3A,
+        filter: QueryFilter,
     ) -> Option<ShapeCastHit> {
         let start = Affine3A::from_rotation_translation(rotation, position.into());
         let cast = ShapeCast::from_world_transform(&**shape, Vec3A::ONE, &start, direction);
@@ -718,8 +740,8 @@ impl Physics {
             RVec3::ZERO,
             &mut hit,
             &NoFilter,
-            &NoFilter,
-            &NoFilter,
+            &filter,
+            &filter,
             &DefaultShapeFilter,
         );
         let hit = hit.hit?;
@@ -730,6 +752,7 @@ impl Physics {
             point: hit.contact_point_on2.to_array(),
             normal: (-hit.penetration_axis.normalize_or_zero()).to_array(),
             penetration_depth: hit.penetration_depth,
+            sub_shape: hit.sub_shape_id2.value(),
         })
     }
 
@@ -936,6 +959,8 @@ pub struct RayHit {
     pub distance: f32,
     pub point: [f32; 3],
     pub normal: [f32; 3],
+    /// The sub shape id hit.
+    pub sub_shape: u32,
 }
 
 /// The first hit of a shape cast.
@@ -951,41 +976,44 @@ pub struct ShapeCastHit {
     pub normal: [f32; 3],
     /// How deep the shape started inside the body (fraction 0), else 0.
     pub penetration_depth: f32,
+    /// The sub shape id hit.
+    pub sub_shape: u32,
 }
 
-/// What `physics.get_body` reports: the live state of a body and the settings it was made with.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BodyInfo {
-    /// The `BodyId` bits.
-    pub body: u64,
-    /// The `RigidBody::shape` entity.
-    pub shape: Option<Entity>,
-    pub motion_type: MotionType,
-    pub motion_quality: u32,
-    pub layer: u32,
-    /// Awake (simulated this step).
-    pub active: bool,
-    pub sensor: bool,
-    pub position: [f32; 3],
-    pub rotation: [f32; 4],
-    pub linear_velocity: [f32; 3],
-    pub angular_velocity: [f32; 3],
-    /// kg; 0 for static and kinematic bodies (infinite mass).
-    pub mass: f32,
-    pub friction: f32,
-    pub restitution: f32,
-    pub gravity_factor: f32,
-    pub linear_damping: f32,
-    pub angular_damping: f32,
-    pub allow_sleeping: bool,
-    pub allowed_dofs: u32,
-    pub group_id: u32,
-    pub sub_group_id: u32,
-    pub num_velocity_steps_override: u32,
-    pub num_position_steps_override: u32,
-    /// World bounds.
-    pub bounds_min: [f32; 3],
-    pub bounds_max: [f32; 3],
+component! {
+    /// The live state of a body and the settings it was made with, as `luna.physics.query.v1`
+    /// `get_body` and `physics.body.get` report it. `motion_type` is a `MotionType` index
+    /// (static, kinematic, dynamic); `active` (awake), `sensor` and `allow_sleeping` are 0 or 1;
+    /// `mass` (kg) is 0 for static and kinematic bodies. `body` holds the `BodyId` bits, `shape`
+    /// the `RigidBody::shape` entity, and `bounds_min` and `bounds_max` the world bounds.
+    #[derive(Default)]
+    pub struct BodyInfo {
+        pub body: u64,
+        pub shape: Option<Entity>,
+        pub motion_type: u32,
+        pub motion_quality: u32,
+        pub layer: u32,
+        pub active: u32,
+        pub sensor: u32,
+        pub allow_sleeping: u32,
+        pub position: [f32; 3],
+        pub rotation: [f32; 4],
+        pub linear_velocity: [f32; 3],
+        pub angular_velocity: [f32; 3],
+        pub mass: f32,
+        pub friction: f32,
+        pub restitution: f32,
+        pub gravity_factor: f32,
+        pub linear_damping: f32,
+        pub angular_damping: f32,
+        pub allowed_dofs: u32,
+        pub group_id: u32,
+        pub sub_group_id: u32,
+        pub num_velocity_steps_override: u32,
+        pub num_position_steps_override: u32,
+        pub bounds_min: [f32; 3],
+        pub bounds_max: [f32; 3],
+    }
 }
 
 /// The body of `entity` as it is in the simulation now.
@@ -1004,13 +1032,13 @@ pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
     Ok(BodyInfo {
         body: id.to_bits(),
         shape: world.get::<RigidBody>(entity).and_then(|rb| rb.shape),
-        motion_type: b.motion_type(),
+        motion_type: b.motion_type() as u32,
         motion_quality: mp.map_or(0, |m| {
             (m.motion_quality() == MotionQuality::LinearCast) as u32
         }),
         layer: b.object_layer() as u32,
-        active: b.is_active(),
-        sensor: b.is_sensor(),
+        active: b.is_active() as u32,
+        sensor: b.is_sensor() as u32,
         position: to_vec3a(b.position()).to_array(),
         rotation: b.rotation().to_array(),
         linear_velocity: b.linear_velocity().to_array(),
@@ -1023,7 +1051,7 @@ pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
         gravity_factor: mp.map_or(1.0, |m| m.gravity_factor()),
         linear_damping: mp.map_or(0.0, |m| m.linear_damping()),
         angular_damping: mp.map_or(0.0, |m| m.angular_damping()),
-        allow_sleeping: b.allow_sleeping(),
+        allow_sleeping: b.allow_sleeping() as u32,
         allowed_dofs: mp.map_or(AllowedDofs::ALL, |m| m.allowed_dofs()).0 as u32,
         group_id: group.group_id,
         sub_group_id: group.sub_group_id,
@@ -1035,33 +1063,39 @@ pub fn body_info(world: &World, entity: Entity) -> Result<BodyInfo, String> {
 }
 
 /// Spawns an entity with `transform`, `velocity` and `body` using a new shape entity built from
-/// `shape` (a child of the body's entity), and creates its body at once. Fails, spawning nothing,
-/// when the body cannot be made.
+/// `shape` (a child of the body's entity); the next sync-in creates its body. Fails, spawning
+/// nothing, when the description cannot make a body.
 pub fn spawn_body(
     world: &mut World,
     shape: ShapeDesc,
-    mut body: RigidBody,
+    body: RigidBody,
     transform: Transform,
     velocity: Velocity,
 ) -> Result<Entity, String> {
-    if world.resource::<Physics>().is_none() {
-        return Err("luna.physics is not running".into());
-    }
+    let physics = world
+        .resource::<Physics>()
+        .ok_or("luna.physics is not running")?;
     let shape = shape.create()?;
-    let e = world.spawn((transform, velocity));
-    body.shape = Some(spawn_owned_shape(world, &shape, e));
-    world.insert(e, (body,));
-    sync_in(world);
-    if world.get::<PhysicsBody>(e).is_some_and(|p| p.id != 0) {
-        return Ok(e);
+    if !valid(&body, &BodyInputs::new(world, physics)) {
+        return Err(format!(
+            "no body for {body:?}: the motion type must be 0..=2, the motion quality 0..=1, the \
+             layer an object layer that allows the motion type (by default {LAYER_NON_MOVING} \
+             for static bodies or {LAYER_MOVING}), allowed_dofs 1..=63, group_filter a known \
+             handle or {NO_GROUP_FILTER} and the step overrides 0..=255"
+        ));
     }
-    world.despawn(e);
-    Err(format!(
-        "no body for {body:?}: the motion type must be 0..=2, the motion quality 0..=1, the \
-         layer an object layer that allows the motion type (by default {LAYER_NON_MOVING} for \
-         static bodies or {LAYER_MOVING}), allowed_dofs 1..=63, group_filter a known handle or \
-         {NO_GROUP_FILTER} and the step overrides 0..=255"
-    ))
+    let e = world.spawn((transform, velocity, body));
+    let s = world.spawn_empty();
+    let blob = world.register_blob(SHAPE_BLOB);
+    let bytes = shape_bytes(&shape);
+    world.set_blob(s, blob, bytes.clone());
+    world
+        .attach(s, e, None)
+        .expect("a new entity attaches under a live one");
+    world.get_mut::<RigidBody>(e).unwrap().shape = Some(s);
+    let physics = world.resource_mut::<Physics>().unwrap();
+    physics.primed.insert(s, (shape, bytes.into()));
+    Ok(e)
 }
 
 /// The body of a live entity.
@@ -1078,34 +1112,6 @@ pub fn remove_body(world: &mut World, entity: Entity) -> Result<(), String> {
     world.despawn(entity);
     sync_in(world);
     Ok(())
-}
-
-/// Applies an impulse (N·s) to a dynamic body, at `point` or at its center of mass, waking it.
-/// Returns the new linear and angular velocity.
-pub fn apply_impulse(
-    world: &mut World,
-    entity: Entity,
-    impulse: Vec3A,
-    point: Option<Vec3A>,
-) -> Result<Velocity, String> {
-    let id = entity_body(world, entity)?;
-    let mut physics = world
-        .remove_resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
-    let dynamic = physics.world.body(id).is_some_and(|b| b.is_dynamic());
-    if dynamic {
-        match point {
-            Some(p) => physics.world.add_impulse_at(id, impulse, to_rvec3(p)),
-            None => physics.world.add_impulse(id, impulse),
-        }
-        physics.write_back(world, entity);
-    }
-    let (_, (linear, angular)) = state_of(physics.world.body(id).unwrap());
-    world.insert_resource(physics);
-    if !dynamic {
-        return Err(format!("entity {} is not a dynamic body", entity.to_bits()));
-    }
-    Ok(Velocity { linear, angular })
 }
 
 /// States saved by `physics.save_state`, by name. World data: it survives the module being
@@ -1325,8 +1331,22 @@ impl<'a> BodyInputs<'a> {
     }
 }
 
-/// The settings `rb` makes with `shape`, or `None` when it has no shape, names a missing filter
-/// or layer or holds an out-of-range value.
+/// Whether `rb` names a motion type its layer allows, a known motion quality and group filter,
+/// and holds in-range degrees of freedom and step overrides.
+fn valid(rb: &RigidBody, inputs: &BodyInputs) -> bool {
+    rb.motion()
+        .is_some_and(|m| inputs.layers.allows(rb.layer, m))
+        && rb.motion_quality <= 1
+        && (1..=AllowedDofs::ALL.0 as u32).contains(&rb.allowed_dofs)
+        && rb.num_velocity_steps_override <= 255
+        && rb.num_position_steps_override <= 255
+        && (rb.group_filter == NO_GROUP_FILTER
+            || inputs
+                .filters
+                .is_some_and(|f| f.get(rb.group_filter).is_some()))
+}
+
+/// The settings `rb` makes with `shape`, or `None` when it has no shape or is not [`valid`].
 fn creation_settings(
     rb: &RigidBody,
     shape: Option<ShapeRef>,
@@ -1337,11 +1357,7 @@ fn creation_settings(
 ) -> Option<BodyCreationSettings> {
     let motion = rb.motion()?;
     let shape = shape?;
-    if !inputs.layers.allows(rb.layer, motion)
-        || !(1..=AllowedDofs::ALL.0 as u32).contains(&rb.allowed_dofs)
-        || rb.num_velocity_steps_override > 255
-        || rb.num_position_steps_override > 255
-    {
+    if !valid(rb, inputs) {
         return None;
     }
     let group_filter = match rb.group_filter {
@@ -1516,6 +1532,11 @@ fn edited_shapes(world: &mut World, physics: &mut Physics) -> Vec<Entity> {
     edited.dedup();
     for e in &edited {
         physics.shapes.remove(e);
+    }
+    for (e, (shape, bytes)) in std::mem::take(&mut physics.primed) {
+        if world.blob(e, blob) == Some(&bytes[..]) {
+            physics.shapes.insert(e, shape);
+        }
     }
     edited
 }
@@ -1980,6 +2001,7 @@ impl Module for PhysicsModule {
         let m = ModuleManifest::new(PHYSICS, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-physics-module/docs")
             .provides_api(codec::CODEC, 0)
+            .provides_api(query::QUERY, 0)
             .uses_api(luna_scene::codec_api::NAME, 0);
         LABELS.into_iter().fold(m, |m, l| m.provides_label(l))
     }
@@ -2007,6 +2029,10 @@ impl Module for PhysicsModule {
         world.register::<vehicle::Vehicle>();
         world.register::<vehicle::VehicleInput>();
         world.register::<vehicle::VehicleState>();
+        world.register::<vehicle::VehicleEngine>();
+        world.register::<vehicle::VehicleTransmission>();
+        world.register::<vehicle::VehicleWheel>();
+        world.register::<vehicle::WheelState>();
         world.register::<soft::SoftBody>();
         world.register::<soft::SoftBodyState>();
         world.register::<ragdoll::Ragdoll>();
@@ -2019,6 +2045,7 @@ impl Module for PhysicsModule {
             soft::VERTICES_BLOB,
             ragdoll::RAGDOLL_SETTINGS_BLOB,
             ragdoll::RAGDOLL_POSE_BLOB,
+            vehicle::CURVES_BLOB,
         ] {
             world.register_blob(blob);
         }
@@ -2070,6 +2097,7 @@ impl Module for PhysicsModule {
         };
         ctx.system(debug, debug_draw::debug_draw)?;
         codec::provide(ctx)?;
+        query::provide(ctx)?;
         caps::register(ctx)?;
         joint_caps::register(ctx)?;
         character_caps::register(ctx)?;

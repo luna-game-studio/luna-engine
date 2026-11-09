@@ -3,8 +3,8 @@
 
 Starts `luna-mcp` on a free port, starts `luna-demo` pointed at it, then speaks MCP over the
 bridge's stdio: `luna_search` for the body-dropping capability, `luna_invoke` of
-`physics.create_body` (a box and a ball dropped into the scene), `render.stats`, `physics.stats`,
-`render.screenshot`, `physics.debug_draw` with a second screenshot, then builds the advanced
+`physics.body.create` (a box and a ball dropped into the scene), `render.stats`, `physics.stats`,
+`render.screenshot`, `physics.debug_draw.set` with a second screenshot, then builds the advanced
 physics scene (`advanced_scene.json`: a jointed chain, a walking character, a cloth, a car, a
 ragdoll and GPU hair), checks each object moves and screenshots it and the hair, round-trips the system clipboard
 (text and a picture) and primary selection, sets cursors, a shape's picture and the IME with surrounding text, sees
@@ -109,9 +109,9 @@ def sphere_roundness(bridge, shot, screenshot=None):
     from PIL import Image
 
     ball = {"shape": {"kind": "sphere", "radius": 1.0}, "motion_type": "static", "position": [500.0, 44.0, 0.0]}
-    err, body = bridge.invoke("physics.create_body", ball)
+    err, body = bridge.invoke("physics.body.create", ball)
     if err:
-        raise RuntimeError(f"physics.create_body: {body}")
+        raise RuntimeError(f"physics.body.create: {body}")
     # Looking up at the ball keeps the far away ground out of the picture.
     look_at(bridge, [500.0, 40.0, 8.0], ball["position"])
     time.sleep(1)
@@ -122,7 +122,7 @@ def sphere_roundness(bridge, shot, screenshot=None):
         err, out = bridge.invoke("render.screenshot", {"path": str(shot)})
         if err:
             raise RuntimeError(f"render.screenshot: {out}")
-    bridge.invoke("physics.remove_body", {"entity": body["entity"]})
+    bridge.invoke("physics.body.remove", {"entity": body["entity"]})
     img = Image.open(shot).convert("RGB")
     w, h = img.size
     sky = img.getpixel((0, 0))
@@ -161,7 +161,7 @@ def build_advanced_scene(bridge):
 def check_advanced_scene(bridge, named, gpu_hair=True):
     """Reads back every object of the advanced scene; fails unless each moves as it should."""
     found = {}
-    err, link = bridge.invoke("physics.get_body", {"entity": named["link4"]})
+    err, link = bridge.invoke("physics.body.get", {"entity": named["link4"]})
     found["chain_tip_y"] = round(link["position"][1], 2)
     if err or link["position"][1] > 3.5:
         raise RuntimeError(f"the chain did not swing down: {link}")
@@ -236,9 +236,9 @@ def debug_draw(bridge, shot, screenshot=None, settings=None):
     unless a `screenshot(path)` is given) and turns it off again. `settings` replaces what is
     turned on."""
     settings = settings or {"enabled": True, "contacts": True, "velocity": True}
-    err, body = bridge.invoke("physics.debug_draw", settings)
+    err, body = bridge.invoke("physics.debug_draw.set", settings)
     if err or not body.get("enabled"):
-        raise RuntimeError(f"physics.debug_draw: {body}")
+        raise RuntimeError(f"physics.debug_draw.set: {body}")
     deadline = time.time() + 20
     while True:
         err, stats = bridge.invoke("render.stats")
@@ -255,9 +255,9 @@ def debug_draw(bridge, shot, screenshot=None, settings=None):
         err, body = bridge.invoke("render.screenshot", {"path": str(shot)})
         if err:
             raise RuntimeError(f"render.screenshot: {body}")
-    err, body = bridge.invoke("physics.debug_draw", {"enabled": False})
+    err, body = bridge.invoke("physics.debug_draw.set", {"enabled": False})
     if err:
-        raise RuntimeError(f"physics.debug_draw: {body}")
+        raise RuntimeError(f"physics.debug_draw.set: {body}")
     return {**drawn, "screenshot": str(shot)}
 
 
@@ -417,17 +417,17 @@ def main():
         )
         hits = [h["id"] for h in found["structuredContent"]["hits"]]
         report["search"] = hits[:3]
-        if "physics.create_body" not in hits[:3]:
-            raise RuntimeError(f"luna_search did not find physics.create_body: {hits}")
+        if "physics.body.create" not in hits[:3]:
+            raise RuntimeError(f"luna_search did not find physics.body.create: {hits}")
         drops = [
             {"shape": {"kind": "box", "half_extents": [0.6, 0.6, 0.6]}, "position": [0.0, 6.0, 0.0],
              "angular_velocity": [1.0, 2.0, 0.5]},
             {"shape": {"kind": "sphere", "radius": 0.7}, "position": [3.0, 8.0, 0.2]},
         ]
         for drop in drops:
-            err, body = bridge.invoke("physics.create_body", drop)
+            err, body = bridge.invoke("physics.body.create", drop)
             if err:
-                raise RuntimeError(f"physics.create_body: {body}")
+                raise RuntimeError(f"physics.body.create: {body}")
         time.sleep(args.seconds)
 
         err, physics = bridge.invoke("physics.stats")

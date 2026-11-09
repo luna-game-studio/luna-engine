@@ -3,19 +3,66 @@
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::{CORE, Entity, FixedTime};
 use luna_physics::math::{Quat, Vec3A};
+use luna_physics::shape::ShapeRef;
 use luna_scene::Transform;
 use serde_json::{Map, Value, json};
 
+use crate::query::{self, BodyPush, Push, QueryFilter};
 use crate::{
     LAYER_MOVING, LAYER_NON_MOVING, MotionType, NO_GROUP_FILTER, Physics, PhysicsSavedStates,
-    RigidBody, ShapeDesc, Velocity, apply_impulse, body_info, remove_body, restore_state,
-    save_state, spawn_body, sync_in,
+    RigidBody, ShapeDesc, Velocity, body_info, remove_body, restore_state, save_state, spawn_body,
+    sync_in,
 };
 
 pub(crate) fn physics(app: &mut App) -> Result<&mut Physics, CapError> {
     app.world
         .resource_mut::<Physics>()
         .ok_or_else(|| CapError::Failed("luna.physics is not running".into()))
+}
+
+/// The simulation after a sync-in, so it holds every body the components describe.
+pub(crate) fn synced(app: &mut App) -> Result<&mut Physics, CapError> {
+    physics(app)?;
+    sync_in(&mut app.world);
+    physics(app)
+}
+
+/// `args.layers` (object layer numbers) and `args.ignore_sensors` as a query filter.
+fn filter_arg(args: &Value) -> Result<QueryFilter, CapError> {
+    let mut layers = 0;
+    if let Some(v) = args.get("layers") {
+        let bad = || invalid("`layers` must be an array of object layers 0..=31");
+        for l in v.as_array().ok_or_else(bad)? {
+            let l = l.as_u64().filter(|&l| l < 32).ok_or_else(bad)?;
+            layers |= 1 << l;
+        }
+    }
+    Ok(QueryFilter {
+        layers,
+        ignore_sensors: boolean(args, "ignore_sensors", false)?,
+    })
+}
+
+fn filter_schema() -> [(&'static str, Value); 2] {
+    [
+        (
+            "layers",
+            json!({"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 31}, "description": "Object layers to report (default every layer)."}),
+        ),
+        (
+            "ignore_sensors",
+            json!({"type": "boolean", "default": false, "description": "Leave sensor bodies out."}),
+        ),
+    ]
+}
+
+/// `schema` with the query filter's properties added.
+fn with_filter(mut schema: Value) -> Value {
+    let props = schema["properties"].as_object_mut().unwrap();
+    for (k, v) in filter_schema() {
+        props.insert(k.into(), v);
+    }
+    schema
 }
 
 pub(crate) fn invalid(msg: impl Into<String>) -> CapError {
@@ -95,6 +142,16 @@ pub(crate) fn entity_arg(args: &Value) -> Result<Entity, CapError> {
         .ok_or_else(|| invalid("`entity` must be an entity id (from physics.create_body)"))
 }
 
+/// `args.shape` as a shape entity id or a primitive description.
+fn shape_ref_arg(world: &luna_ecs::World, args: &Value) -> Result<ShapeRef, CapError> {
+    match args.get("shape").and_then(Value::as_u64) {
+        Some(bits) => Entity::from_bits(bits)
+            .and_then(|e| crate::shape_of(world, e))
+            .ok_or_else(|| invalid("`shape` names no entity holding a valid shape")),
+        None => shape_arg(args.get("shape"))?.create().map_err(invalid),
+    }
+}
+
 pub(crate) fn shape_arg(v: Option<&Value>) -> Result<ShapeDesc, CapError> {
     let v = v.ok_or_else(|| invalid("`shape` is required"))?;
     let size = |key: &str| {
@@ -142,6 +199,11 @@ pub(crate) fn shape_schema() -> Value {
     })
 }
 
+/// A shape for a query: a primitive or a shape entity.
+fn query_shape_schema() -> Value {
+    json!({"anyOf": [shape_schema(), {"type": "integer", "description": "A shape entity (holding a `luna-physics-module::shape` blob)."}]})
+}
+
 pub(crate) fn vec3_schema(description: &str) -> Value {
     json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": description})
 }
@@ -151,7 +213,7 @@ fn velocity_json(v: &Velocity) -> Value {
 }
 
 fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
-    let p = physics(app)?;
+    let p = synced(app)?;
     let s = p.stats();
     Ok(json!({
         "bodies": s.bodies,
@@ -223,7 +285,8 @@ fn raycast(app: &mut App, args: Value) -> Result<Value, CapError> {
     if direction.length_squared() == 0.0 {
         return Err(invalid("`direction` must not be zero"));
     }
-    Ok(match physics(app)?.raycast(origin, direction, max) {
+    let filter = filter_arg(&args)?;
+    Ok(match synced(app)?.raycast(origin, direction, max, filter) {
         None => json!({ "hit": false }),
         Some(h) => json!({
             "hit": true,
@@ -236,7 +299,7 @@ fn raycast(app: &mut App, args: Value) -> Result<Value, CapError> {
 }
 
 fn shape_cast(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let shape = shape_arg(args.get("shape"))?.create().map_err(invalid)?;
+    let shape = shape_ref_arg(&app.world, &args)?;
     let position = Vec3A::from_array(floats(&args, "position", [0.0; 3])?);
     let rotation = rotation_arg(&args)?;
     let direction = vec3(&args, "direction")?;
@@ -244,7 +307,7 @@ fn shape_cast(app: &mut App, args: Value) -> Result<Value, CapError> {
         return Err(invalid("`direction` must not be zero"));
     }
     Ok(
-        match physics(app)?.shape_cast(&shape, position, rotation, direction) {
+        match synced(app)?.shape_cast(&shape, position, rotation, direction, filter_arg(&args)?) {
             None => json!({ "hit": false }),
             Some(h) => json!({
                 "hit": true,
@@ -261,7 +324,7 @@ fn shape_cast(app: &mut App, args: Value) -> Result<Value, CapError> {
 
 fn get_body(app: &mut App, args: Value) -> Result<Value, CapError> {
     let e = entity_arg(&args)?;
-    physics(app)?;
+    synced(app)?;
     let b = body_info(&app.world, e).map_err(invalid)?;
     let motion = ["static", "kinematic", "dynamic"][b.motion_type as usize];
     let quality = ["discrete", "linear_cast"][b.motion_quality as usize];
@@ -272,8 +335,8 @@ fn get_body(app: &mut App, args: Value) -> Result<Value, CapError> {
         "motion_type": motion,
         "motion_quality": quality,
         "layer": b.layer,
-        "active": b.active,
-        "sensor": b.sensor,
+        "active": b.active != 0,
+        "sensor": b.sensor != 0,
         "position": b.position,
         "rotation": b.rotation,
         "linear_velocity": b.linear_velocity,
@@ -284,7 +347,7 @@ fn get_body(app: &mut App, args: Value) -> Result<Value, CapError> {
         "gravity_factor": b.gravity_factor,
         "linear_damping": b.linear_damping,
         "angular_damping": b.angular_damping,
-        "allow_sleeping": b.allow_sleeping,
+        "allow_sleeping": b.allow_sleeping != 0,
         "allowed_dofs": b.allowed_dofs,
         "group_id": b.group_id,
         "sub_group_id": b.sub_group_id,
@@ -296,17 +359,16 @@ fn get_body(app: &mut App, args: Value) -> Result<Value, CapError> {
 }
 
 fn overlap(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let filter = filter_arg(&args)?;
     let entities = if args.get("point").is_some() {
         let point = vec3(&args, "point")?;
-        physics(app)?.overlap_point(point)
+        synced(app)?.overlap_point(point, filter)
     } else {
-        let shape = shape_arg(args.get("shape"))
-            .map_err(|e| invalid(format!("give `point` or `shape`: {e}")))?
-            .create()
-            .map_err(invalid)?;
+        let shape = shape_ref_arg(&app.world, &args)
+            .map_err(|e| invalid(format!("give `point` or `shape`: {e}")))?;
         let position = Vec3A::from_array(floats(&args, "position", [0.0; 3])?);
         let rotation = rotation_arg(&args)?;
-        physics(app)?.overlap_shape(&shape, position, rotation)
+        synced(app)?.overlap_shape(&shape, position, rotation, filter)
     };
     let ids: Vec<u64> = entities.iter().map(|e| e.to_bits()).collect();
     Ok(json!({ "entities": ids }))
@@ -314,6 +376,7 @@ fn overlap(app: &mut App, args: Value) -> Result<Value, CapError> {
 
 fn remove(app: &mut App, args: Value) -> Result<Value, CapError> {
     let e = entity_arg(&args)?;
+    synced(app)?;
     remove_body(&mut app.world, e).map_err(invalid)?;
     Ok(json!({ "removed": e.to_bits() }))
 }
@@ -331,12 +394,23 @@ fn impulse(app: &mut App, args: Value) -> Result<Value, CapError> {
         None => None,
         Some(_) => Some(vec3(&args, "point")?),
     };
-    let v = apply_impulse(&mut app.world, e, impulse, point).map_err(invalid)?;
+    synced(app)?;
+    crate::entity_body(&app.world, e).map_err(invalid)?;
+    let push = BodyPush {
+        entity: Some(e),
+        vector: impulse.to_array(),
+        point: point.unwrap_or_default().to_array(),
+        at_point: point.is_some() as u32,
+        keep_asleep: 0,
+    };
+    let v = query::push_body(&mut app.world, &push, Push::Impulse)
+        .map_err(|_| invalid(format!("entity {} is not a dynamic body", e.to_bits())))?;
     Ok(velocity_json(&v))
 }
 
 fn set_velocity(app: &mut App, args: Value) -> Result<Value, CapError> {
     let e = entity_arg(&args)?;
+    synced(app)?;
     crate::entity_body(&app.world, e).map_err(invalid)?;
     let old = *app.world.get::<Velocity>(e).unwrap();
     let new = Velocity {
@@ -344,7 +418,6 @@ fn set_velocity(app: &mut App, args: Value) -> Result<Value, CapError> {
         angular: floats(&args, "angular", old.angular)?,
     };
     *app.world.get_mut::<Velocity>(e).unwrap() = new;
-    sync_in(&mut app.world);
     Ok(velocity_json(&new))
 }
 
@@ -474,8 +547,7 @@ fn state_name(args: &Value) -> Result<String, CapError> {
 
 fn save(app: &mut App, args: Value) -> Result<Value, CapError> {
     let name = state_name(&args)?;
-    physics(app)?;
-    sync_in(&mut app.world);
+    synced(app)?;
     let data = save_state(&app.world).map_err(CapError::Failed)?;
     let (bytes, steps) = (data.len(), physics(app)?.steps());
     let saved = &mut app
@@ -491,7 +563,7 @@ fn save(app: &mut App, args: Value) -> Result<Value, CapError> {
 
 fn restore(app: &mut App, args: Value) -> Result<Value, CapError> {
     let name = state_name(&args)?;
-    physics(app)?;
+    synced(app)?;
     let data = app
         .world
         .resource::<PhysicsSavedStates>()
@@ -582,16 +654,18 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Example::new(json!({"shape": {"kind": "sphere", "radius": 0.3}, "position": [0.0, 1.0, 8.0], "linear_velocity": [0.0, 2.0, -15.0], "motion_quality": "linear_cast"}), "throw a fast ball"),
                 Example::new(json!({"shape": {"kind": "box", "half_extents": [10.0, 0.5, 10.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}), "a static floor"),
             ],
+            aliases: vec!["physics.create_body".into()],
             ..desc(
-                "physics.create_body",
+                "physics.body.create",
                 Effects::Mutating,
                 "Create body",
                 "Spawn an entity with a rigid body (box, sphere, capsule, cylinder) and return its id.",
-                "The entity gets `Transform`, `RigidBody`, `PhysicsBody` and `Velocity`; the body \
-                 exists when the call returns. With the default layers moving bodies collide with \
-                 everything, static bodies only with moving ones. Editing the entity's \
-                 `RigidBody` later changes the body. In the demo the new entity is drawn as a \
-                 box or sphere.",
+                "The entity gets `Transform`, `RigidBody` and `Velocity`, and its shape entity as \
+                 its last child; the next sync-in (the next fixed step, or any physics capability \
+                 that reads the simulation) makes the body, so creating many bodies costs one \
+                 batch. With the default layers moving bodies collide with everything, static \
+                 bodies only with moving ones. Editing the entity's `RigidBody` later changes the \
+                 body. In the demo the new entity is drawn as a box or sphere.",
             )
         },
         create_body,
@@ -599,7 +673,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             keywords: vec!["physics".into(), "ray".into(), "pick".into(), "line of sight".into(), "hit".into()],
-            input_schema: json!({
+            input_schema: with_filter(json!({
                 "type": "object",
                 "required": ["origin", "direction"],
                 "properties": {
@@ -607,17 +681,20 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     "direction": vec3_schema("Direction; its length does not matter."),
                     "max_distance": {"type": "number", "minimum": 0, "default": 1000},
                 },
-            }),
+            })),
             output_schema: Some(json!({"type": "object", "properties": {"hit": {"type": "boolean"}, "entity": {"type": "integer"}, "distance": {"type": "number"}, "point": {"type": "array"}, "normal": {"type": "array"}}})),
             idempotent: true,
             examples: vec![Example::new(json!({"origin": [0.0, 10.0, 0.0], "direction": [0.0, -1.0, 0.0]}), "what is below this point")],
+            aliases: vec!["physics.raycast".into()],
             ..desc(
-                "physics.raycast",
+                "physics.ray.cast",
                 Effects::ReadOnly,
                 "Ray cast",
                 "First body hit by a ray: entity, distance, hit point and surface normal.",
                 "Solid convex shapes: a ray starting inside one hits it at distance 0. Returns \
-                 `{hit: false}` when nothing is within `max_distance`.",
+                 `{hit: false}` when nothing is within `max_distance`. `layers` limits the hits to \
+                 bodies on those object layers; `ignore_sensors` skips sensors. Wraps \
+                 `luna.physics.query.v1` `raycast`.",
             )
         },
         raycast,
@@ -625,24 +702,25 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             keywords: vec!["physics".into(), "sweep".into(), "shape cast".into(), "will it fit".into(), "move".into(), "hit".into()],
-            input_schema: json!({
+            input_schema: with_filter(json!({
                 "type": "object",
                 "required": ["shape", "direction"],
                 "properties": {
-                    "shape": shape_schema(),
+                    "shape": query_shape_schema(),
                     "position": vec3_schema("Start position of the shape (default origin)."),
                     "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "Rotation of `shape`, quaternion [x, y, z, w]."},
                     "direction": vec3_schema("Sweep, meters: its length is how far the shape moves."),
                 },
-            }),
+            })),
             output_schema: Some(json!({"type": "object", "properties": {"hit": {"type": "boolean"}, "entity": {"type": "integer"}, "fraction": {"type": "number"}, "distance": {"type": "number"}, "point": {"type": "array"}, "normal": {"type": "array"}, "penetration_depth": {"type": "number"}}})),
             idempotent: true,
             examples: vec![Example::new(
                 json!({"shape": {"kind": "sphere", "radius": 0.25}, "position": [0.0, 10.0, 0.0], "direction": [0.0, -20.0, 0.0]}),
                 "sweep a ball shape down and see what it lands on",
             )],
+            aliases: vec!["physics.shape_cast".into()],
             ..desc(
-                "physics.shape_cast",
+                "physics.shape.cast",
                 Effects::ReadOnly,
                 "Shape cast",
                 "Sweep a shape along a direction and report the first body it touches.",
@@ -650,7 +728,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  there is position + fraction * direction), `point` and `normal` are on the body \
                  that was hit. A shape that starts inside a body hits it at fraction 0 with \
                  its deepest `penetration_depth`. Returns `{hit: false}` when nothing is in the \
-                 way.",
+                 way. `shape` is a primitive or a shape entity; `layers` and `ignore_sensors` \
+                 filter as in physics.ray.cast. Wraps `luna.physics.query.v1` `shape_cast`.",
             )
         },
         shape_cast,
@@ -673,8 +752,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "bounds_min": {"type": "array"}, "bounds_max": {"type": "array"}}})),
             idempotent: true,
             examples: vec![Example::new(json!({"entity": 4294967297u64}), "inspect the body of entity 1 (generation 1)")],
+            aliases: vec!["physics.get_body".into()],
             ..desc(
-                "physics.get_body",
+                "physics.body.get",
                 Effects::ReadOnly,
                 "Get body",
                 "The live state of an entity's body: pose, velocities, mass, material, layer, sleep state.",
@@ -688,28 +768,30 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             keywords: vec!["physics".into(), "overlap".into(), "collide".into(), "inside".into(), "area".into()],
-            input_schema: json!({
+            input_schema: with_filter(json!({
                 "type": "object",
                 "properties": {
                     "point": vec3_schema("Entities whose shapes contain this point."),
-                    "shape": shape_schema(),
+                    "shape": query_shape_schema(),
                     "position": vec3_schema("Where `shape` is placed (default origin)."),
                     "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "Rotation of `shape`, quaternion [x, y, z, w]."},
                 },
-            }),
+            })),
             output_schema: Some(json!({"type": "object", "properties": {"entities": {"type": "array", "items": {"type": "integer"}}}})),
             idempotent: true,
             examples: vec![
                 Example::new(json!({"point": [0.0, 0.5, 0.0]}), "what is at this point"),
                 Example::new(json!({"shape": {"kind": "sphere", "radius": 2.0}, "position": [0.0, 1.0, 0.0]}), "everything within 2 m"),
             ],
+            aliases: vec!["physics.overlap".into()],
             ..desc(
-                "physics.overlap",
+                "physics.overlap.query",
                 Effects::ReadOnly,
                 "Overlap query",
                 "Entities whose bodies contain a point or touch a shape placed in the world.",
-                "Give `point`, or `shape` with an optional `position` and `rotation`. Entities \
-                 come back in id order, each once.",
+                "Give `point`, or `shape` (a primitive or a shape entity) with an optional \
+                 `position` and `rotation`. Entities come back in id order, each once; `layers` \
+                 and `ignore_sensors` filter as in physics.ray.cast.",
             )
         },
         overlap,
@@ -718,8 +800,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": entity_schema()}}),
             examples: vec![Example::new(json!({"entity": 4294967297u64}), "remove entity 1 (generation 1) and its body")],
+            aliases: vec!["physics.remove_body".into()],
             ..desc(
-                "physics.remove_body",
+                "physics.body.remove",
                 Effects::Destructive,
                 "Remove body",
                 "Remove an entity's rigid body and despawn the entity.",
@@ -736,8 +819,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Example::new(json!({"gravity": [0.0, -1.62, 0.0]}), "moon gravity"),
                 Example::new(json!({"gravity": [0.0, 0.0, 0.0]}), "zero g"),
             ],
+            aliases: vec!["physics.set_gravity".into()],
             ..desc(
-                "physics.set_gravity",
+                "physics.gravity.set",
                 Effects::Mutating,
                 "Set gravity",
                 "Set the world's gravity vector.",
@@ -772,8 +856,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Example::new(json!({}), "read the current settings"),
                 Example::new(json!({"num_velocity_steps": 20, "collision_steps": 2}), "a stiffer, more accurate solver"),
             ],
+            aliases: vec!["physics.set_settings".into()],
             ..desc(
-                "physics.set_settings",
+                "physics.settings.set",
                 Effects::Mutating,
                 "Physics settings",
                 "Read or change the fixed timestep, sub-steps, solver iterations and sleep settings.",
@@ -796,8 +881,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 },
             }),
             examples: vec![Example::new(json!({"entity": 4294967297u64, "impulse": [0.0, 500.0, 0.0]}), "kick entity 1 (generation 1) up")],
+            aliases: vec!["physics.apply_impulse".into()],
             ..desc(
-                "physics.apply_impulse",
+                "physics.impulse.apply",
                 Effects::Mutating,
                 "Apply impulse",
                 "Push a dynamic body with an impulse, waking it; returns its new velocity.",
@@ -822,12 +908,13 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 json!({"entity": 4294967297u64, "linear": [0.0, 5.0, 0.0]}),
                 "launch entity 1 (generation 1) upwards",
             )],
+            aliases: vec!["physics.set_velocity".into()],
             ..desc(
-                "physics.set_velocity",
+                "physics.velocity.set",
                 Effects::Mutating,
                 "Set velocity",
                 "Set the linear and/or angular velocity of a kinematic or dynamic body.",
-                "Writes the entity's `Velocity`, which the body takes over at once. Static bodies \
+                "Writes the entity's `Velocity`, which the body takes over at the next sync-in. Static bodies \
                  ignore it.",
             )
         },
@@ -874,8 +961,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             input_schema: json!({"type": "object", "properties": {"name": {"type": "string", "default": "default", "description": "Slot to save into; an existing slot is replaced."}}}),
             output_schema: Some(json!({"type": "object", "properties": {"name": {"type": "string"}, "bytes": {"type": "integer"}, "steps": {"type": "integer"}, "saved": {"type": "array", "items": {"type": "string"}}}})),
             examples: vec![Example::new(json!({"name": "before_throw"}), "checkpoint the simulation")],
+            aliases: vec!["physics.save_state".into()],
             ..desc(
-                "physics.save_state",
+                "physics.state.save",
                 Effects::Mutating,
                 "Save physics state",
                 "Save the simulation state under a name, for physics.restore_state.",
@@ -892,8 +980,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             input_schema: json!({"type": "object", "properties": {"name": {"type": "string", "default": "default"}}}),
             output_schema: Some(json!({"type": "object", "properties": {"name": {"type": "string"}, "bytes": {"type": "integer"}}})),
             examples: vec![Example::new(json!({"name": "before_throw"}), "roll back to the checkpoint")],
+            aliases: vec!["physics.restore_state".into()],
             ..desc(
-                "physics.restore_state",
+                "physics.state.restore",
                 Effects::Mutating,
                 "Restore physics state",
                 "Roll the simulation back to a state saved by physics.save_state.",

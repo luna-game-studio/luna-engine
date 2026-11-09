@@ -8,6 +8,7 @@ description = "The luna.physics module: rigid bodies as ECS components, transfor
 [dependencies]
 luna-physics = { path = "../luna-physics" }
 luna-ecs = { path = "../luna-ecs" }
+luna-abi = { path = "../luna-abi" }
 luna-app = { path = "../luna-app" }
 luna-platform = { path = "../luna-platform" }
 luna-renderer = { path = "../luna-renderer" }

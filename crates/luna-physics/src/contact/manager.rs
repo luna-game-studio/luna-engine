@@ -2,7 +2,10 @@
 //! constraints with sequential impulses.
 
 mod draw;
+mod read;
 mod state;
+
+pub use read::ContactInfo;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
