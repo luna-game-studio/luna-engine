@@ -12,7 +12,7 @@ use crate::widgets::menu::UiMenuItem;
 use crate::widgets::range::UiRange;
 use crate::widgets::tabs::UiTab;
 use crate::widgets::{
-    button, foldable, item_list, line_edit, menu, range, scroll, spin_box, split, tabs,
+    button, foldable, graph_node, item_list, line_edit, menu, range, scroll, spin_box, split, tabs,
 };
 use crate::*;
 
@@ -116,6 +116,9 @@ fn act(world: &mut World, e: Entity, action: &str, value: &str, xy: [f32; 2], ca
             } else {
                 line_edit::a11y_action(world, field, action, value, cause);
             }
+        }
+        "custom_action" if world.get::<UiGraphNode>(e).is_some() => {
+            graph_node::a11y_action(world, e, xy[0] as i32, cause);
         }
         "scroll_up" | "scroll_down" | "scroll_left" | "scroll_right" => {
             let bars = if world.get::<UiScroll>(e).is_some() {

@@ -552,3 +552,318 @@ fn the_keyboard_drag_key_is_used_up() {
     let left = ui.world().read_events(&mut cursor).unwrap().count();
     assert_eq!(left, 0, "the press is handled");
 }
+
+// Later widgets.
+
+#[test]
+fn a_file_dialog_names_its_fields_lists_and_entries() {
+    let dir = std::env::temp_dir().join(format!("luna-a11y-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("a.txt"), b"a").unwrap();
+    let mut ui = UiTestApp::new();
+    ui.step();
+    let d = luna_ui::spawn(ui.world(), "file_dialog", None).unwrap();
+    set_current_dir(ui.world(), d, dir.to_str().unwrap()).unwrap();
+    popup_centered(ui.world(), d, [0.0; 2]).unwrap();
+    ui.step();
+    let p = ui.get::<UiFileDialogParts>(d);
+    let tree = ui.a11y_tree();
+    let n = tree.node(d);
+    assert_eq!((n.role(), n.label()), (Role::Dialog, Some("Save a File")));
+    let labels = |e: Option<Entity>| -> Vec<String> {
+        let ids = tree.node(e.unwrap()).labelled_by();
+        ids.iter()
+            .map(|id| tree.nodes[id].value().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(labels(p.path), ["Path:"]);
+    assert_eq!(labels(p.filename), ["File:"]);
+    assert_eq!(labels(p.files), ["Directories & Files:"]);
+    assert_eq!(labels(p.favorites), ["Favorites:"]);
+    assert_eq!(labels(p.recents), ["Recent:"]);
+    let up = tree.node(p.favorite_up.unwrap());
+    assert_eq!(
+        (up.role(), up.label()),
+        (Role::Button, Some("Move the favorite up"))
+    );
+    let entries: Vec<(Role, Option<&str>, Option<&str>)> = tree
+        .node(p.files.unwrap())
+        .children()
+        .iter()
+        .map(|id| {
+            let n = &tree.nodes[id];
+            (n.role(), n.label(), n.description())
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            (Role::ListBoxOption, Some("sub"), Some("folder")),
+            (Role::ListBoxOption, Some("a.txt"), Some("file")),
+        ]
+    );
+    ui.get_mut::<UiFileDialog>(d).file_mode = FILE_MODE_OPEN_DIR;
+    ui.step();
+    assert_eq!(node(&mut ui, d).label(), Some("Open a Directory"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_color_picker_shows_its_color_its_shape_and_named_controls() {
+    use luna_platform::accesskit::Color;
+    use luna_ui::widgets::color_picker::*;
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let p = ui.spawn("color_picker", root);
+    ui.step();
+    ui.step();
+    let x = ui.get::<UiColorPickerParts>(p);
+    let tree = ui.a11y_tree();
+    let white = Color {
+        red: 255,
+        green: 255,
+        blue: 255,
+        alpha: 255,
+    };
+    let n = tree.node(p);
+    assert_eq!((n.role(), n.color_value()), (Role::ColorWell, Some(white)));
+    let main = tree.node(x.main.unwrap());
+    assert_eq!(
+        (main.role(), main.label(), main.value()),
+        (
+            Role::Group,
+            Some("Saturation and value"),
+            Some("saturation 0%, value 100%")
+        )
+    );
+    let bar = tree.node(x.bar.unwrap());
+    assert_eq!(
+        (bar.role(), bar.label(), bar.numeric_value()),
+        (Role::Slider, Some("Hue"), Some(0.0))
+    );
+    assert_eq!(bar.max_numeric_value(), Some(360.0));
+    for i in 0..5 {
+        let l = node_id(x.labels[i].unwrap());
+        assert_eq!(tree.node(x.slider[i].unwrap()).labelled_by(), [l]);
+        assert_eq!(tree.node(x.spin[i].unwrap()).labelled_by(), [l]);
+    }
+    let hex = tree.node(x.hex.unwrap());
+    assert_eq!(hex.labelled_by(), [node_id(x.hex_label.unwrap())]);
+    for b in [x.pick, x.shape_button, x.mode_button, x.hex_copy] {
+        assert!(
+            tree.node(b.unwrap()).label().is_some(),
+            "every button is named"
+        );
+    }
+
+    add_preset(ui.world(), p, [1.0, 0.0, 0.0, 1.0]).unwrap();
+    act(&mut ui, x.presets_toggle.unwrap(), "click", A11yData::None);
+    ui.step();
+    let w = &ui.app.world;
+    let swatch = w
+        .descendants(p)
+        .find(|&e| w.get::<UiColorSwatch>(e).is_some())
+        .unwrap();
+    let red = Color {
+        red: 255,
+        green: 0,
+        blue: 0,
+        alpha: 255,
+    };
+    let s = node(&mut ui, swatch);
+    assert_eq!(
+        (s.role(), s.label(), s.color_value()),
+        (Role::Button, Some("Color #ff0000"), Some(red))
+    );
+
+    // A reader hears the shape follow a new colour.
+    let mut mirror = attach(&mut ui);
+    ui.get_mut::<UiColorPicker>(p).color = [0.0, 0.0, 1.0, 1.0];
+    ui.step();
+    ui.step();
+    for u in services(&mut ui).take_a11y_updates() {
+        mirror.apply(u);
+    }
+    assert_eq!(
+        mirror.node(x.main.unwrap()).value(),
+        Some("saturation 100%, value 100%")
+    );
+    assert_eq!(mirror.node(x.bar.unwrap()).numeric_value(), Some(240.0));
+}
+
+#[test]
+fn a_color_picker_button_opens_a_dialog_and_shows_its_color() {
+    use luna_platform::accesskit::Color;
+    use luna_ui::widgets::color_picker::UiColorPickerButton;
+    let mut ui = UiTestApp::new();
+    let b = spawn(&mut ui, "color_picker_button", "");
+    ui.get_mut::<UiColorPickerButton>(b).color = [0.0, 1.0, 0.0, 1.0];
+    ui.step();
+    let n = node(&mut ui, b);
+    assert_eq!(n.role(), Role::Button);
+    assert_eq!(n.has_popup(), Some(HasPopup::Dialog));
+    let green = Color {
+        red: 0,
+        green: 255,
+        blue: 0,
+        alpha: 255,
+    };
+    assert_eq!(n.color_value(), Some(green));
+    assert_eq!(n.label(), Some("Color #00ff00"));
+}
+
+/// A graph node `title` at `x` with one label child whose slot has a port of type 1 on each
+/// side; returns the node and the child.
+fn graph_node(ui: &mut UiTestApp, g: Entity, title: &str, x: f32) -> (Entity, Entity) {
+    let n = ui.spawn("graph_node", g);
+    text::set_text(ui.world(), n, title);
+    ui.get_mut::<UiGraphElement>(n).position_offset = [x, 0.0];
+    let c = ui.spawn("label", n);
+    text::set_text(ui.world(), c, "value");
+    let slot = GraphSlot {
+        enable_left: true,
+        type_left: 1,
+        enable_right: true,
+        type_right: 1,
+        ..GraphSlot::default()
+    };
+    set_graph_slot(ui.world(), n, 0, slot).unwrap();
+    (n, c)
+}
+
+/// A graph edit of 800 × 600 without its toolbar, whose port type 1 is named `Float`.
+fn graph(ui: &mut UiTestApp) -> Entity {
+    let g = ui.spawn("graph_edit", ui.root);
+    set_size(ui.world(), g, [800.0, 600.0], false).unwrap();
+    ui.get_mut::<UiGraphEdit>(g).show_menu = false;
+    set_graph_type_name(ui.world(), g, 1, "Float").unwrap();
+    g
+}
+
+#[test]
+fn graph_nodes_tell_their_title_slots_ports_and_connections() {
+    let mut ui = UiTestApp::new();
+    let g = graph(&mut ui);
+    let (a, a_child) = graph_node(&mut ui, g, "Add", 0.0);
+    let (b, _) = graph_node(&mut ui, g, "Mul", 300.0);
+    let f = ui.spawn("graph_frame", g);
+    text::set_text(ui.world(), f, "Math");
+    connect_graph_nodes(ui.world(), g, a, 0, b, 0, false).unwrap();
+    set_graph_element_selected(ui.world(), b, true).unwrap();
+    ui.step();
+    ui.step();
+    let tree = ui.a11y_tree();
+    assert_eq!(tree.node(g).role(), Role::Group);
+    let n = tree.node(a);
+    assert_eq!((n.role(), n.label()), (Role::Group, Some("Add")));
+    assert_eq!(n.flow_to(), [node_id(b)], "a feeds b");
+    assert!(n.supports_action(Action::CustomAction));
+    let actions: Vec<(i32, &str)> = n
+        .custom_actions()
+        .iter()
+        .map(|c| (c.id, &*c.description))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            (0, "Edit Input Port Connection"),
+            (1, "Edit Output Port Connection"),
+            (2, "Follow Input Port Connection"),
+            (3, "Follow Output Port Connection"),
+        ]
+    );
+    assert_eq!(tree.node(b).is_selected(), Some(true));
+    assert_eq!(tree.node(a).is_selected(), Some(false));
+    assert_eq!(
+        tree.node(a_child).description(),
+        Some("slot 1 of 1, input port Float, output port Float")
+    );
+    let frame = tree.node(f);
+    assert_eq!((frame.role(), frame.label()), (Role::Group, Some("Math")));
+}
+
+#[test]
+fn a_reader_walks_graph_slots_and_connects_them_with_custom_actions() {
+    let mut ui = UiTestApp::new();
+    let g = graph(&mut ui);
+    let (a, _) = graph_node(&mut ui, g, "Add", 0.0);
+    let (b, _) = graph_node(&mut ui, g, "Mul", 300.0);
+    ui.step();
+    attach(&mut ui);
+    grab_focus(ui.world(), a).unwrap();
+    ui.step();
+    ui.action("ui_down");
+    assert_eq!(
+        ui.get::<UiGraphNode>(a).selected_slot,
+        0,
+        "slots take the arrows"
+    );
+    assert_eq!(
+        node(&mut ui, a).description(),
+        Some("slot 1 of 1, input port Float, output port Float")
+    );
+    ui.events();
+    act(&mut ui, a, "custom_action", A11yData::Custom { id: 1 });
+    assert!(ui.get::<UiGraphGesture>(g).keyboard_connecting);
+    ui.get_mut::<UiGraphNode>(b).selected_slot = 0;
+    act(&mut ui, b, "custom_action", A11yData::Custom { id: 0 });
+    let asked = ui.take(&["connection_request"]);
+    assert_eq!(asked, [("connection_request".to_string(), g)]);
+
+    connect_graph_nodes(ui.world(), g, a, 0, b, 0, false).unwrap();
+    ui.step();
+    assert_eq!(
+        node(&mut ui, a).description(),
+        Some("slot 1 of 1, input port Float, output port Float connected to Mul")
+    );
+    act(&mut ui, a, "custom_action", A11yData::Custom { id: 3 });
+    assert_eq!(focus_owner(&ui.app.world, ui.root), Some(b));
+}
+
+#[test]
+fn a_video_player_tells_whether_it_plays() {
+    let mut ui = UiTestApp::new();
+    let p = spawn(&mut ui, "video_player", "");
+    let n = node(&mut ui, p);
+    assert_eq!((n.role(), n.value()), (Role::Video, Some("stopped")));
+    ui.get_mut::<UiVideo>(p).playing = true;
+    ui.step();
+    assert_eq!(node(&mut ui, p).value(), Some("playing"));
+    ui.get_mut::<UiVideo>(p).paused = true;
+    ui.step();
+    assert_eq!(node(&mut ui, p).value(), Some("paused"));
+}
+
+#[test]
+fn a_native_windows_nodes_are_read_through_the_main_window() {
+    use luna_platform_module::NativeWindow;
+    let mut ui = UiTestApp::new();
+    services(&mut ui).emulate_native_windows(1.0);
+    ui.input(vec![]);
+    let p = luna_ui::spawn(ui.world(), "popup", None).unwrap();
+    ui.get_mut::<UiWindow>(p).force_native = true;
+    let b = ui.spawn("button", p);
+    text::set_text(ui.world(), b, "Inside");
+    popup(ui.world(), p, [100.0, 100.0, 80.0, 60.0]).unwrap();
+    ui.input(vec![]);
+    assert!(ui.world().get::<NativeWindow>(p).is_some(), "an OS window");
+    let tree = ui.a11y_tree();
+    assert!(tree.nodes[&WINDOW_NODE].children().contains(&node_id(p)));
+    assert_eq!(tree.node(b).label(), Some("Inside"));
+}
+
+#[test]
+fn a_sub_viewport_host_holds_the_root_it_shows() {
+    let mut ui = UiTestApp::new();
+    let h = spawn(&mut ui, "sub_viewport_container", "");
+    let (root, _) = luna_ui::draw::spawn_offscreen_root(ui.world(), [64, 64], 1.0);
+    let b = ui.spawn("button", root);
+    text::set_text(ui.world(), b, "Inside");
+    ui.get_mut::<UiSubViewportHost>(h).root = Some(root);
+    ui.step();
+    let tree = ui.a11y_tree();
+    assert_eq!(tree.node(h).children(), [node_id(root)]);
+    assert_eq!(tree.node(root).children(), [node_id(b)]);
+    assert_eq!(tree.node(b).label(), Some("Inside"));
+}

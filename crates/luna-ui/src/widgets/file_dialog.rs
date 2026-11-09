@@ -86,7 +86,7 @@ const SORT_TEXTS: [&str; 6] = [
 ];
 
 /// Godot's titles per mode; luna draws no window titles yet, the native dialog shows them.
-const TITLES: [&str; 5] = [
+pub(crate) const TITLES: [&str; 5] = [
     "Open a File",
     "Open File(s)",
     "Open a Directory",
@@ -633,6 +633,11 @@ fn label(world: &mut World, parent: Entity, s: &str, header: bool) -> Entity {
     l
 }
 
+/// A screen reader names `field` by `label`.
+fn labelled(world: &mut World, field: Entity, label: Entity) {
+    a11y::set_relations(world, field, &[(a11y::REL_LABELLED_BY, label)]);
+}
+
 /// A flat icon button with `tooltip`; a toggle one with `toggle`.
 fn tool(world: &mut World, parent: Entity, tooltip: &str, toggle: bool) -> Entity {
     let b = node(world, "button", parent);
@@ -687,8 +692,9 @@ fn ensure_parts(world: &mut World, d: Entity) -> Option<UiFileDialogParts> {
     let back = tool(world, top, "Go to previous folder.", false);
     let forward = tool(world, top, "Go to next folder.", false);
     let up = tool(world, top, "Go to parent folder.", false);
-    label(world, top, "Path:", false);
+    let path_label = label(world, top, "Path:", false);
     let path = node(world, "line_edit", top);
+    labelled(world, path, path_label);
     expand(world, path, 0);
     let refresh = tool(world, top, "Refresh files.", false);
     let favorite = tool(world, top, "(Un)favorite current folder.", true);
@@ -705,17 +711,21 @@ fn ensure_parts(world: &mut World, d: Entity) -> Option<UiFileDialogParts> {
     expand(world, l, 0);
     let favorite_up = tool(world, head, "", false);
     let favorite_down = tool(world, head, "", false);
+    a11y::set_name(world, favorite_up, "Move the favorite up");
+    a11y::set_name(world, favorite_down, "Move the favorite down");
     let favorites = list(world, favorites_box);
+    labelled(world, favorites, l);
     let recents_box = node(world, "vbox", places);
     expand(world, recents_box, 1);
-    label(world, recents_box, "Recent:", true);
+    let recents_label = label(world, recents_box, "Recent:", true);
     let recents = list(world, recents_box);
+    labelled(world, recents, recents_label);
 
     let files_box = node(world, "vbox", split);
     expand(world, files_box, 0);
     let lower = node(world, "hbox", files_box);
-    let l = label(world, lower, "Directories & Files:", true);
-    expand(world, l, 0);
+    let files_label = label(world, lower, "Directories & Files:", true);
+    expand(world, files_label, 0);
     let hidden = tool(world, lower, "Toggle the visibility of hidden files.", true);
     node(world, "vseparator", lower);
     let group = world.spawn((UiButtonGroup::default(),));
@@ -742,6 +752,7 @@ fn ensure_parts(world: &mut World, d: Entity) -> Option<UiFileDialogParts> {
     }
 
     let files = list(world, files_box);
+    labelled(world, files, files_label);
     world.get_mut::<UiItemList>(files).unwrap().allow_rmb_select = true;
     let message = node(world, "label", files);
     world.get_mut::<UiNode>(message).unwrap().flags |= NODE_PART;
@@ -770,12 +781,14 @@ fn ensure_parts(world: &mut World, d: Entity) -> Option<UiFileDialogParts> {
         .get_mut::<UiCanvas>(filename_filter_row)
         .unwrap()
         .visible = false;
-    label(world, filename_filter_row, "Filter:", false);
+    let filter_label = label(world, filename_filter_row, "Filter:", false);
     let filename_filter = node(world, "line_edit", filename_filter_row);
+    labelled(world, filename_filter, filter_label);
     expand(world, filename_filter, 0);
     let file_row = node(world, "hbox", files_box);
-    label(world, file_row, "File:", false);
+    let file_label = label(world, file_row, "File:", false);
     let filename = node(world, "line_edit", file_row);
+    labelled(world, filename, file_label);
     expand(world, filename, 0);
     let _ = set_stretch_ratio(world, filename, 4.0);
     let filter = node(world, "option_button", file_row);
@@ -801,8 +814,9 @@ fn ensure_parts(world: &mut World, d: Entity) -> Option<UiFileDialogParts> {
     );
     let make_dir = child_dialog(world, d, "confirmation_dialog", "");
     let vb = node(world, "vbox", make_dir);
-    label(world, vb, "Name:", false);
+    let name_label = label(world, vb, "Name:", false);
     let make_dir_name = node(world, "line_edit", vb);
+    labelled(world, make_dir_name, name_label);
     let make_dir_error = child_dialog(world, d, "accept_dialog", "Could not create folder.");
 
     let p = UiFileDialogParts {

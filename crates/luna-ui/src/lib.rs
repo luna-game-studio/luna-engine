@@ -111,6 +111,7 @@ pub use widgets::graph_connect::{
     is_graph_node_connected, is_valid_graph_connection_type, set_graph_connection_activity,
     set_graph_type_rule,
 };
+pub use widgets::graph_connect::{TYPE_NAMES_BLOB, graph_type_name, set_graph_type_name};
 pub use widgets::graph_frame::{
     GraphFrame, UiGraphFrame, attach_graph_element_to_frame, detach_graph_element_from_frame,
     graph_element_frame, graph_frame_elements,

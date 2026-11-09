@@ -27,6 +27,9 @@ use crate::*;
 pub const CONNECTIONS_BLOB: &str = "luna-ui::graph_connections";
 /// The blob holding a graph edit's valid connection types and detachable port types.
 pub const TYPES_BLOB: &str = "luna-ui::graph_types";
+/// The blob naming a graph edit's port types for a screen reader (Godot's `type_names`): one
+/// `type name` line per type.
+pub const TYPE_NAMES_BLOB: &str = "luna-ui::graph_type_names";
 
 /// `luna-ui::graph_types` rules: an output type `a` may connect to an input type `b`; a
 /// connected output (`LEFT_DISCONNECT`) or input (`RIGHT_DISCONNECT`) port of type `a` is
@@ -155,6 +158,7 @@ pub(crate) fn register(world: &mut World) {
     world.register::<UiGraphGesture>();
     world.register_blob(CONNECTIONS_BLOB);
     world.register_blob(TYPES_BLOB);
+    world.register_blob(TYPE_NAMES_BLOB);
 }
 
 pub(crate) fn gesture(world: &World, g: Entity) -> UiGraphGesture {
@@ -336,6 +340,41 @@ pub fn set_graph_type_rule(
     let id = world.register_blob(TYPES_BLOB);
     world.set_blob(g, id, bytes);
     Ok(())
+}
+
+/// Names port type `kind` of graph edit `g` for a screen reader (an empty `name` removes it).
+/// An error when `g` is no graph edit.
+pub fn set_graph_type_name(
+    world: &mut World,
+    g: Entity,
+    kind: i32,
+    name: &str,
+) -> Result<(), String> {
+    edit_of(world, g)?;
+    let id = world.register_blob(TYPE_NAMES_BLOB);
+    let old = String::from_utf8_lossy(world.blob(g, id).unwrap_or_default()).into_owned();
+    let key = kind.to_string();
+    let mut lines: Vec<&str> = old
+        .lines()
+        .filter(|l| l.split_once(' ').map(|(k, _)| k) != Some(key.as_str()))
+        .collect();
+    let line = format!("{kind} {}", name.replace('\n', " "));
+    if !name.is_empty() {
+        lines.push(&line);
+    }
+    world.set_blob(g, id, lines.join("\n").into_bytes());
+    Ok(())
+}
+
+/// The name of port type `kind` of graph edit `g`, if it has one.
+pub fn graph_type_name(world: &World, g: Entity, kind: i32) -> Option<String> {
+    let bytes = world.blob(g, world.blob_id(TYPE_NAMES_BLOB)?)?;
+    let text = String::from_utf8_lossy(bytes);
+    let kind = kind.to_string();
+    text.lines()
+        .filter_map(|l| l.split_once(' '))
+        .find(|(k, _)| *k == kind)
+        .map(|(_, n)| n.to_string())
 }
 
 fn has_rule(world: &World, g: Entity, rule: u32, a: i32, b: i32) -> bool {
