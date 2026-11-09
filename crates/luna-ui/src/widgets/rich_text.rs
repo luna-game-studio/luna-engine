@@ -9,7 +9,7 @@
 //! paragraphs drawn meanwhile, `finished` once all are laid out.
 //!
 //! Drawing is in `rich_text_draw.rs`, links, selection and the context menu in
-//! `rich_text_input.rs`.
+//! `rich_text_input.rs`, images and fonts by asset path in `rich_text_assets.rs`.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -17,7 +17,8 @@ use std::sync::Mutex;
 use luna_ecs::{Entity, EventCursor, Symbol, World, component};
 use luna_platform_module::{INPUT_CAUSE_AGENT, INPUT_PAN, INPUT_PRESSED, INPUT_WHEEL, InputEvent};
 use luna_text::rich::{
-    Align, BbcodeEnv, ItemKind, LayoutEnv, ParagraphItem, RichDoc, RichLayout, StParser, TextDir,
+    Align, BbcodeEnv, FontResolver, ImageResolver, ItemKind, LayoutEnv, ParagraphItem, RichDoc,
+    RichLayout, StParser, TextDir,
 };
 use luna_text::{BreakFlags, FontId};
 
@@ -30,6 +31,8 @@ use crate::text::{self, TAB_STOPS_BLOB, TEXT_BLOB, UiText};
 use crate::widgets::range::{self, UiRange};
 use crate::*;
 
+#[path = "rich_text_assets.rs"]
+mod assets;
 #[path = "rich_text_draw.rs"]
 mod draw;
 #[path = "rich_text_input.rs"]
@@ -196,6 +199,8 @@ struct Node {
     /// The focus as of the last frame, and whether selecting was on.
     focused: bool,
     selectable: bool,
+    /// The GUIDs of asset paths the last parse found no imported asset for.
+    missed: Vec<[u32; 4]>,
 }
 
 impl Node {
@@ -213,6 +218,7 @@ impl Node {
             click: input_::Click::default(),
             focused: false,
             selectable: false,
+            missed: vec![],
         }
     }
 }
@@ -223,6 +229,8 @@ pub struct UiRichDocs {
     nodes: Mutex<HashMap<Entity, Node>>,
     /// Where reading the frame's events for context menu items left off.
     events: Mutex<Option<EventCursor>>,
+    /// The imported assets image and font paths name.
+    assets: Mutex<assets::Assets>,
 }
 
 pub(crate) fn register(world: &mut World) {
@@ -423,12 +431,15 @@ fn defaults(world: &World, e: Entity, r: &UiRichText) -> Defaults {
     }
 }
 
-/// What BBCode of node `e` falls back to; `effect` says whether a custom effect is named so.
+/// What BBCode of node `e` falls back to; `effect` says whether a custom effect is named so,
+/// `image` and `font` find images and fonts by path.
 fn bbcode_env<'a>(
     world: &World,
     e: Entity,
     r: &UiRichText,
     effect: &'a dyn Fn(&str) -> bool,
+    image: &'a ImageResolver<'a>,
+    font: &'a FontResolver<'a>,
 ) -> BbcodeEnv<'a> {
     let rule = value(world, e, DATA_ICON, "horizontal_rule").entity();
     let size = rule.and_then(|t| world.get::<UiTexture>(t));
@@ -447,10 +458,8 @@ fn bbcode_env<'a>(
             tab_stops: tab_stops(world, e),
         },
         rule: (rule.map_or(0, Entity::to_bits), size),
-        // shortcut: image and font paths load nothing until the asset paths of images and fonts
-        // exist; `[img]` is skipped and `[font=…]` varies the current font.
-        image: None,
-        font: None,
+        image: Some(image),
+        font: Some(font),
         effect: Some(effect),
     }
 }
@@ -561,13 +570,15 @@ fn wrap_width(world: &World, e: Entity, r: &UiRichText, text_w: f32, inset_w: f3
 }
 
 /// The node's document, parsed from its text unless it is up to date (Godot's `set_text`).
+/// Returns whether it was parsed, and the images its paths found.
 fn sync_node(
     world: &World,
     e: Entity,
     r: &UiRichText,
     nodes: &mut HashMap<Entity, Node>,
     effects: &[String],
-) -> bool {
+    assets: &assets::Assets,
+) -> (bool, Vec<Entity>) {
     let text = (world.blob_id(TEXT_BLOB))
         .and_then(|id| world.blob(e, id))
         .map(|b| String::from_utf8_lossy(b).into_owned())
@@ -577,14 +588,19 @@ fn sync_node(
     let reparse = node.text.as_ref() != Some(&text)
         || node.defaults.bbcode != d.bbcode
         || (node.defaults != d && !node.doc.modified());
+    let mut found = vec![];
     if reparse {
         let effect = |name: &str| effects.iter().any(|n| n == name);
-        node.doc
-            .set_text(&text, r.bbcode, &bbcode_env(world, e, r, &effect));
+        let lookup = assets::Lookup::new(world, assets);
+        let (image, font) = (|p: &str| lookup.image(p), |p: &str| lookup.font(p));
+        let env = bbcode_env(world, e, r, &effect, &image, &font);
+        node.doc.set_text(&text, r.bbcode, &env);
         node.text = Some(text);
+        node.missed = lookup.missed.take();
+        found = lookup.found.take();
     }
     node.defaults = d;
-    reparse
+    (reparse, found)
 }
 
 /// Applies the context menu items pressed since the last frame.
@@ -621,17 +637,34 @@ pub(crate) fn sync(world: &mut World) {
         .and_then(|c| world.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.delta as f32);
     let mut changes = vec![];
+    let mut followed = vec![];
     {
+        let mut assets = docs.assets.lock().unwrap();
+        assets.refresh(world);
+        let imported = assets.take_changed(world);
         let mut nodes = docs.nodes.lock().unwrap();
         nodes.retain(|&e, _| world.get::<UiRichText>(e).is_some());
         for (e, r) in rich {
             if world.get::<UiNode>(e).is_none() {
                 continue;
             }
+            if let Some(node) = nodes.get_mut(&e) {
+                let (resized, found) = assets::follow(&mut node.doc, &node.missed, &imported);
+                let reparse = found && !node.doc.modified();
+                if reparse {
+                    node.text = None;
+                }
+                if resized || reparse {
+                    followed.push(e);
+                }
+            }
             let bar = ensure_bar(world, e);
             // shortcut: every rich text's blob is compared with its parsed text each frame;
             // follow the text blob's change log when texts get long.
-            let reparsed = sync_node(world, e, &r, &mut nodes, &effects);
+            let (reparsed, found) = sync_node(world, e, &r, &mut nodes, &effects, &assets);
+            for t in found {
+                assets::mirror(world, t);
+            }
             let node = nodes.get_mut(&e).unwrap();
             node.budget = BACKGROUND_BUDGET;
             let b = world.get::<UiRange>(bar).copied().unwrap_or_default();
@@ -680,6 +713,10 @@ pub(crate) fn sync(world: &mut World) {
         }
     }
     world.insert_resource(docs);
+    for e in followed {
+        // Measured, laid out and drawn again.
+        world.get_mut::<UiRichText>(e);
+    }
     for (e, selectable) in changes {
         // Godot's `set_selection_enabled`: selecting takes the focus by clicks and keys.
         if let Some(f) = world.get_mut::<UiFocus>(e) {
@@ -866,15 +903,32 @@ pub fn rich_text_edit<R>(
     e: Entity,
     f: impl FnOnce(&mut RichDoc) -> R,
 ) -> Result<R, String> {
+    edit(world, e, |_, d| f(d))
+}
+
+/// [`rich_text_edit`] with path lookups; the images they find get their `UiTexture`.
+fn edit<R>(
+    world: &mut World,
+    e: Entity,
+    f: impl FnOnce(&assets::Lookup, &mut RichDoc) -> R,
+) -> Result<R, String> {
     let r = rich_of(world, e)?;
     let docs = world.remove_resource::<UiRichDocs>().unwrap_or_default();
     let effects = effect_names(world);
-    let out = {
+    let (out, found) = {
+        let mut assets = docs.assets.lock().unwrap();
+        assets.refresh(world);
         let mut nodes = docs.nodes.lock().unwrap();
-        sync_node(world, e, &r, &mut nodes, &effects);
-        f(&mut nodes.get_mut(&e).unwrap().doc)
+        let (_, mut found) = sync_node(world, e, &r, &mut nodes, &effects, &assets);
+        let lookup = assets::Lookup::new(world, &assets);
+        let out = f(&lookup, &mut nodes.get_mut(&e).unwrap().doc);
+        found.extend(lookup.found.take());
+        (out, found)
     };
     world.insert_resource(docs);
+    for t in found {
+        assets::mirror(world, t);
+    }
     // Measured and laid out again.
     world.get_mut::<UiRichText>(e);
     Ok(out)
@@ -886,9 +940,14 @@ pub fn rich_text_append(world: &mut World, e: Entity, text: &str) -> Result<(), 
     let r = rich_of(world, e)?;
     let effects = effect_names(world);
     let effect = move |name: &str| effects.iter().any(|n| n == name);
-    let env = bbcode_env(world, e, &r, &effect);
-    rich_text_edit(world, e, |d| match r.bbcode {
-        true => d.append_text(text, &env),
+    edit(world, e, |lookup, d| match r.bbcode {
+        true => {
+            let (image, font) = (|p: &str| lookup.image(p), |p: &str| lookup.font(p));
+            d.append_text(
+                text,
+                &bbcode_env(lookup.world(), e, &r, &effect, &image, &font),
+            )
+        }
         false => d.add_text(text),
     })
 }
