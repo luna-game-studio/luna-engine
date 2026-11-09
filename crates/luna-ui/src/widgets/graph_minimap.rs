@@ -107,22 +107,22 @@ impl Map {
             camera_pos: [s.scroll_offset[0] - lo[0], s.scroll_offset[1] - lo[1]],
             camera_size: size_of(world, g),
         };
-        let p = map.from_graph(padding);
+        let p = map.scale_in(padding);
         map.offset = [MINIMAP_PADDING + p[0], MINIMAP_PADDING + p[1]];
         Some(map)
     }
 
-    fn from_graph(&self, p: V2) -> V2 {
+    fn scale_in(&self, p: V2) -> V2 {
         std::array::from_fn(|a| p[a] * self.render[a] / self.proportions[a])
     }
 
-    fn to_graph(&self, p: V2) -> V2 {
+    fn scale_out(&self, p: V2) -> V2 {
         std::array::from_fn(|a| p[a] * self.proportions[a] / self.render[a])
     }
 
     /// Graph point `p` (scaled by the zoom) in the minimap.
     fn at(&self, p: V2) -> V2 {
-        let q = self.from_graph([p[0] - self.graph_offset[0], p[1] - self.graph_offset[1]]);
+        let q = self.scale_in([p[0] - self.graph_offset[0], p[1] - self.graph_offset[1]]);
         [q[0] + self.offset[0], q[1] + self.offset[1]]
     }
 }
@@ -192,7 +192,7 @@ pub(crate) fn draw(world: &mut World, g: Entity) -> DrawList {
                 bg = Some(f.tint_color);
             }
             let at = map.at(el.position_offset.map(|v| v * s.zoom));
-            let sz = map.from_graph(size_of(world, e).map(|v| v * s.zoom));
+            let sz = map.scale_in(size_of(world, e).map(|v| v * s.zoom));
             recoloured(world, &mut l, b, bg, [at[0], at[1], sz[0], sz[1]]);
         }
     }
@@ -236,11 +236,11 @@ pub(crate) fn draw(world: &mut World, g: Entity) -> DrawList {
         l.polyline(&points, &colors, 0.5, s.connection_lines_antialiased);
     }
     if let Some(b) = theme(world, DATA_STYLEBOX, "camera").entity() {
-        let centre = map.from_graph([
+        let centre = map.scale_in([
             map.camera_pos[0] + map.camera_size[0] / 2.0,
             map.camera_pos[1] + map.camera_size[1] / 2.0,
         ]);
-        let view = map.from_graph(map.camera_size);
+        let view = map.scale_in(map.camera_size);
         let at = [
             centre[0] + map.offset[0] - view[0] / 2.0,
             centre[1] + map.offset[1] - view[1] / 2.0,
@@ -267,7 +267,7 @@ fn adjust(world: &mut World, g: Entity, m: Entity, p: V2) {
     let Some(map) = Map::of(world, g, m) else {
         return;
     };
-    let q = map.to_graph([p[0] - MINIMAP_PADDING, p[1] - MINIMAP_PADDING]);
+    let q = map.scale_out([p[0] - MINIMAP_PADDING, p[1] - MINIMAP_PADDING]);
     let to = std::array::from_fn(|a| {
         q[a] - map.padding[a] + map.graph_offset[a] - map.camera_size[a] / 2.0
     });
