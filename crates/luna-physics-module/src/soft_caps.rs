@@ -9,8 +9,8 @@ use crate::soft::{
     SOFT_PRESETS, SoftBody, create_soft_body, pin_soft_body_vertices, soft_body_info,
 };
 
-/// Entity 19 (generation 1) of the capability check fixture is a cloth.
-const FIXTURE_SOFT: u64 = (1 << 32) | 39;
+/// Entity 28 (generation 1) of the capability check fixture is a cloth.
+const FIXTURE_SOFT: u64 = (1 << 32) | 28;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let soft =
@@ -55,9 +55,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "Create soft body",
                 "Spawn a cloth, rope, pressurized sphere, soft cube or custom triangle mesh soft body.",
                 "Soft bodies collide with rigid bodies (not with each other) and are bodies: \
-                 physics.raycast hits their faces. The entity's `Transform` follows the body's \
-                 center; `SoftBody` counts vertices, faces and pinned vertices. In the demo it is \
-                 drawn as its edges.",
+                 physics.raycast hits their faces. The entity holds `SoftBody`, which names a \
+                 child entity holding the settings blob; its `Transform` follows the body's \
+                 center and the `vertices` blob holds the vertices relative to it.",
                 &["soft body", "cloth", "rope", "deformable", "xpbd", "balloon"],
             )
         },
@@ -79,7 +79,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             }),
             examples: vec![Example::new(
                 json!({"entity": FIXTURE_SOFT, "vertices": [0], "pinned": false}),
-                "let one corner of cloth 18 go",
+                "let one corner of cloth 28 go",
             )],
             ..desc(
                 "physics.soft.pin",
@@ -111,7 +111,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": soft(), "vertices": {"type": "boolean", "default": false, "description": "Also return every vertex position."}}}),
             idempotent: true,
-            examples: vec![Example::new(json!({"entity": FIXTURE_SOFT}), "how far cloth 18 sags")],
+            examples: vec![Example::new(json!({"entity": FIXTURE_SOFT}), "how far cloth 28 sags")],
             ..desc(
                 "physics.soft.get",
                 Effects::ReadOnly,
@@ -131,7 +131,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             input_schema: json!({"type": "object", "required": ["entity"], "properties": {"entity": soft()}}),
-            examples: vec![Example::new(json!({"entity": FIXTURE_SOFT}), "remove cloth 18")],
+            examples: vec![Example::new(json!({"entity": FIXTURE_SOFT}), "remove cloth 28")],
             ..desc(
                 "physics.soft.remove",
                 Effects::Destructive,

@@ -122,7 +122,7 @@ fn on_entity(
 }
 
 /// Removes a physics object and despawns its entity: a body, constraint, character, vehicle,
-/// soft body or ragdoll (its root or any part). `LUNA_ERR_NOT_FOUND` for an entity that is not
+/// soft body or ragdoll (its root). `LUNA_ERR_NOT_FOUND` for an entity that is not
 /// live.
 ///
 /// # Safety
