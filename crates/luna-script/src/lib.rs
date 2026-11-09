@@ -1,8 +1,9 @@
 //! `luna.script`: the script host. It adds TypeScript and JavaScript script modules as child
 //! modules that require it; each registers its components, channels, systems and capabilities
 //! through the `luna` runtime, trusted or sandboxed (fuel, memory and stack limits) as the App's
-//! policy in `ScriptSettings` says: sandboxed ones on QuickJS-NG, trusted ones on V8 when the
-//! feature `v8` is on, else on QuickJS-NG. TypeScript is transformed by oxc;
+//! policy in `ScriptSettings` says: sandboxed ones on QuickJS-NG, trusted ones on the browser's JS
+//! engine in the web build, on V8 natively when the feature `v8` is on, else on QuickJS-NG.
+//! TypeScript is transformed by oxc;
 //! scripts import other modules' data and API tables through generated contract modules, and
 //! [`declarations`] gives editors the TypeScript declarations of both. Agents run code against
 //! the engine with `script.eval` and read the declarations with `script.describe`.
@@ -14,6 +15,9 @@ mod backend;
 mod contract;
 mod describe;
 mod dts;
+// Only the browser backend runs modules as functions.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod esm;
 mod eval;
 mod host;
 mod module;
@@ -24,6 +28,8 @@ pub mod testing;
 mod transform;
 #[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
 mod v8;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 use std::collections::BTreeMap;
 use std::path::Path;

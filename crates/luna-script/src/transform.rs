@@ -105,6 +105,19 @@ pub fn transform(path: &str, text: &str) -> Result<Transformed, String> {
 /// in the TypeScript that `map` gives.
 pub(crate) fn remap(text: &str, path: &str, map: &SourceMap) -> String {
     let table = map.generate_lookup_table();
+    remap_with(text, path, |line, col| {
+        let token = map.lookup_token_approx(&table, line.checked_sub(1)?, col.saturating_sub(1))?;
+        Some((token.get_src_line() + 1, token.get_src_col() + 1))
+    })
+}
+
+/// `text` with every `<path>:<line>:<col>` replaced by the position `to` gives for it (both
+/// from 1); positions `to` has none for stay.
+pub(crate) fn remap_with(
+    text: &str,
+    path: &str,
+    to: impl Fn(u32, u32) -> Option<(u32, u32)>,
+) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let pattern = format!("{path}:");
@@ -116,10 +129,7 @@ pub(crate) fn remap(text: &str, path: &str, map: &SourceMap) -> String {
         let (n, tail) = after.split_at(digits(after));
         let pos = tail.strip_prefix(':').and_then(|t| {
             let (c, tail) = t.split_at(digits(t));
-            let (line, col) = (n.parse::<u32>().ok()?, c.parse::<u32>().ok()?);
-            let token =
-                map.lookup_token_approx(&table, line.checked_sub(1)?, col.saturating_sub(1))?;
-            let (l, c) = (token.get_src_line() + 1, token.get_src_col() + 1);
+            let (l, c) = to(n.parse::<u32>().ok()?, c.parse::<u32>().ok()?)?;
             Some((format!("{pattern}{l}:{c}"), tail))
         });
         match pos {
