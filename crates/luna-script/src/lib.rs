@@ -16,6 +16,7 @@ mod describe;
 mod dts;
 mod eval;
 mod host;
+mod inline;
 mod module;
 mod quickjs;
 mod raw;

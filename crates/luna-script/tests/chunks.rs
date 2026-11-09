@@ -181,7 +181,9 @@ fn every_send_and_insert_starts_from_the_defaults() {
         app.update();
 
         let u32s = |b: &[u8]| -> Vec<u32> {
-            let words = b.chunks(4).map(|w| u32::from_ne_bytes(w.try_into().unwrap()));
+            let words = b
+                .chunks(4)
+                .map(|w| u32::from_ne_bytes(w.try_into().unwrap()));
             words.collect()
         };
         let sent: Vec<Vec<u32>> = app

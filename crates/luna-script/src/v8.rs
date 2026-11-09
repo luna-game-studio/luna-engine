@@ -445,7 +445,11 @@ unsafe extern "C" fn fast_events_send(
     // SAFETY: as in `raw_call`.
     let shared = unsafe { &*(*(data.value() as *const Bound)).shared };
     let channel = Arg::Num(f64::from(channel));
-    let mut a = [channel, Arg::Bytes(bytes(record)), Arg::Bytes(bytes(payload))];
+    let mut a = [
+        channel,
+        Arg::Bytes(bytes(record)),
+        Arg::Bytes(bytes(payload)),
+    ];
     match shared.raw(Raw::EventsSend, &mut a) {
         Ret::Num(n) => n,
         _ => f64::from(status::FAILED),

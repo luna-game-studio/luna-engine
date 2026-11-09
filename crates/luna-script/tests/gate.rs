@@ -3,15 +3,16 @@
 //! and with `--features v8` for the V8 gates.
 //!
 //! The system gate adds three f32 velocity fields times `dt` to three position fields per row:
-//! nine view accessor calls per row. QuickJS-NG interprets each call (about 25 ns), so the pass
-//! takes about 2.5 times a loop over bare typed arrays; V8 inlines them.
+//! nine view accessor calls per row in the source, which the transform turns into indexing of
+//! the columns, so QuickJS-NG interprets no call per row; V8 inlines the calls either way.
 //!
 //! The API call gate times a chunk whose every row calls a Rust module's `chunk` entry through
 //! the wrapper `api.use` made: the input record written, the host call and the output read.
 //!
 //! The V8 comparisons time a frame of a script system against the same system written in Rust
-//! over the same World: one where the rows are spread over 4,096 archetypes (chunks of about 24
-//! rows), and one that reads another entity's component per row with `chunk.get`.
+//! over the same World: one where 10k or 100k rows are spread over 4,096 archetypes (chunks of
+//! 2 to 24 rows), one that reads another entity's component per row with `chunk.get`, and one
+//! where a tenth of a million entities send an event that a second system reads.
 //!
 //! The eval gate times `script.eval` of `return 1` through `App::invoke`: a fresh context with
 //! the runtime, the code transformed, run and its result parsed.
@@ -551,98 +552,4 @@ fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
     let median = times[times.len() / 2];
     println!("script.eval of `return 1`, invoke to result: {median:.3} ms");
     assert!(median <= 5.0, "{median:.3} ms");
-}
-
-#[test]
-#[ignore = "probe"]
-#[cfg(feature = "v8")]
-fn zz_probe_events() {
-    let variants = [
-        ("loop", "if (hp !== 0) n += hp;", false),
-        ("loop+entity", "if (hp !== 0) n += chunk.entity(i);", false),
-        ("send-empty", "if (hp !== 0) chunk.send(Hit, {});", false),
-        ("send-amount", "if (hp !== 0) chunk.send(Hit, { amount: hp });", false),
-        ("send-full", "if (hp !== 0) chunk.send(Hit, { target: chunk.entity(i), amount: hp });", false),
-        ("send-full+read", "if (hp !== 0) chunk.send(Hit, { target: chunk.entity(i), amount: hp });", true),
-        ("send-full+events-only", "if (hp !== 0) chunk.send(Hit, { target: chunk.entity(i), amount: hp });//EVONLY", true),
-    ];
-    for (name, body, reader) in variants {
-        let reader = if reader {
-            r#"system({ name: "t.ev.read", after: ["t.ev.send"], query: { write: [S] }, readsEvents: [Hit],
-    run(chunk) {
-      const s = chunk.write(S), ev = chunk.events(Hit, s.since(0));
-      let sum = 0;
-      for (let i = 0; i < ev.len; i++) sum += ev.amount(i);
-      s.setTotal(0, s.total(0) + sum);
-      s.setSince(0, ev.next);
-    }});"#
-        } else {
-            ""
-        };
-        let reader = if body.contains("EVONLY") {
-            reader.replace(
-                "for (let i = 0; i < ev.len; i++) sum += ev.amount(i);",
-                "sum = ev.len;",
-            )
-        } else {
-            reader.to_string()
-        };
-        let js = format!(
-            r#"
-import {{ channel, component, entity, f32, f64, system }} from "luna";
-const H = component("t.ev::H", {{ hp: f32 }});
-const S = component("t.ev::S", {{ total: f64, since: f64 }});
-const Hit = channel("t.ev::Hit", {{ target: entity, amount: f32 }}, {{ capacity: 262144 }});
-let n = 0;
-export function load() {{
-  system({{ name: "t.ev.send", query: {{ read: [H] }}, sends: [Hit], run(chunk) {{
-    const h = chunk.read(H);
-    for (let i = 0; i < chunk.len; i++) {{
-      const hp = h.hp(i);
-      {body}
-    }}
-  }}}});
-  {reader}
-}}
-"#
-        );
-        let mut app = app();
-        with_backend(Backend::V8, || script(&mut app, "t.ev", "", &js).unwrap());
-        events_world(&mut app);
-        let ms = frame_ms(&mut app, 20);
-        assert_eq!(state(&app, "t.ev"), Some(ModuleState::Enabled));
-        println!("probe {name}: {ms:.3} ms");
-    }
-    let mut rust = App::new();
-    let mut module = Rust::new(
-        &[H, S],
-        json!({ "name": "t.rust.send", "sends": ["t.ev::Hit"],
-            "terms": [{ "access": "read", "component": "t.ev::H" }] }),
-        send_hits,
-    );
-    module.channels.push(HIT.into());
-    rust.add_module(module).unwrap();
-    events_world(&mut rust);
-    println!("probe rust send only: {:.3} ms", frame_ms(&mut rust, 20));
-    let mut rust = App::new();
-    let module = Rust::new(
-        &[H, S],
-        json!({ "name": "t.rust.send", "terms": [{ "access": "read", "component": "t.ev::H" }] }),
-        |w, q| {
-            let mut n = 0.0;
-            q.for_each_chunk_raw(w, |c| {
-                // SAFETY: as in `send_hits`.
-                let h = unsafe { std::slice::from_raw_parts(c.columns[0] as *const f32, c.len) };
-                for hp in h {
-                    if *hp != 0.0 {
-                        n += f64::from(*hp);
-                    }
-                }
-            });
-            std::hint::black_box(n);
-        },
-    );
-    rust.add_module(module).unwrap();
-    events_world(&mut rust);
-    println!("probe rust loop only: {:.3} ms", frame_ms(&mut rust, 20));
 }

@@ -595,7 +595,8 @@ impl Scope<'_, '_> {
             if !e.payload.is_empty() {
                 out.payloads.extend_from_slice(e.payload);
             }
-            out.offsets.extend((out.payloads.len() as u32).to_ne_bytes());
+            out.offsets
+                .extend((out.payloads.len() as u32).to_ne_bytes());
         }
         out.next = cursor.next as f64;
         Ok(out)
@@ -739,7 +740,10 @@ impl Scope<'_, '_> {
         let size = size.record.size as usize;
         let n = count as usize;
         let records = records.get(..n * size).ok_or_else(|| {
-            invalid(format!("send: {count} records of {size} bytes in {} bytes", records.len()))
+            invalid(format!(
+                "send: {count} records of {size} bytes in {} bytes",
+                records.len()
+            ))
         })?;
         if n == 0 {
             return Ok(0.0);

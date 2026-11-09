@@ -91,12 +91,15 @@ const setter = (name) => "set" + name[0].toUpperCase() + name.slice(1);
  *  Returns `[view, bind]`; `bind(buffer, marks)` points it at a column, `bind(null)` makes
  *  every accessor throw. The accessors are closures over the bound arrays: an interpreter
  *  calls them faster than methods reading the arrays from `this`. The typed arrays over the
- *  last buffer are kept, so a backend that hands over the same buffer again (V8 reuses its
- *  buffers for small chunks) binds without making new ones. */
+ *  last buffer are kept, so binding the same buffer again makes no new ones. */
 function makeView(desc, mode, what) {
   const view = {};
   const binders = [];
-  let marks = null;
+  let marks = null, live = null;
+  // The typed array of element slot `K` the transform's inlined accessors index: null while
+  // the view is not bound, and for writing unless the view is a plain write term (a read
+  // term's setters deny, a marked term's mark). Set first, so a field of that name wins.
+  view.__luna_column = (K, write) => (live === null || (write && mode !== WRITE) ? null : live[K]);
   const deny = () => {
     throw new Status("DENIED", `${what} is a read term; write it through chunk.write`);
   };
@@ -147,6 +150,7 @@ function makeView(desc, mode, what) {
       for (const [K] of binders) arrays[K] ??= new ARRAY[K](buffer);
     }
     for (const [K, to] of binders) to(buffer ? arrays[K] : null);
+    live = buffer ? arrays : null;
     marks = m || null;
   };
   return [Object.freeze(view), bind];
