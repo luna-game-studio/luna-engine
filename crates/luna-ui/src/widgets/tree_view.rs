@@ -39,6 +39,9 @@ const DOUBLE_CLICK_TIME: f64 = 0.4;
 const DOUBLE_CLICK_DISTANCE: f32 = 5.0;
 /// Rows a page key moves.
 const PAGE_ROWS: usize = 10;
+/// Seconds a numeric range's spinner is held before it repeats, and between repeats.
+const RANGE_REPEAT_DELAY: f64 = 0.6;
+const RANGE_REPEAT: f64 = 0.05;
 
 // ---- theme metrics ----
 
@@ -635,6 +638,30 @@ pub(crate) fn cell_boxes(model: &Model, view: &View, r: &Row, y: f32) -> Vec<Cel
     out
 }
 
+/// The rect in tree `t`'s space (mirrored under RTL) an editor of cell `col` of item `e`
+/// covers: Godot's focus rect, the cell after its indentation, less its icon unless `whole`.
+pub(crate) fn cell_editor_rect(
+    world: &World,
+    t: Entity,
+    e: Entity,
+    col: usize,
+    whole: bool,
+) -> Option<[f32; 4]> {
+    let (model, view, _) = snapshot(world, t)?;
+    let r = model.row_of(e)?;
+    let y = row_y(&model, &view, r);
+    let cb = cell_boxes(&model, &view, r, y)
+        .into_iter()
+        .find(|b| b.col == col)?;
+    let mut rect = cb.cell_rect;
+    if !whole && has_icon(world, &r.cells[col]) {
+        let ofs = r.icons[col][0] + model.m.icon_hsep;
+        rect[0] += ofs;
+        rect[2] -= ofs;
+    }
+    Some(view.mirror(rect))
+}
+
 /// The tree-space y of row `r` in `view`.
 pub(crate) fn row_y(model: &Model, view: &View, r: &Row) -> f32 {
     r.y - view.offset[1] + view.draw_ofs(model)[1]
@@ -656,6 +683,15 @@ struct Hover {
 }
 
 impl Hover {
+    /// The hover tree `t` shows: none while a drag may drop on it (Godot hides hover
+    /// highlights while a drop mode is set).
+    fn shown(world: &World, model: &Model, s: &UiTreeState) -> Hover {
+        if dropping(world, model) {
+            return Hover::of(&UiTreeState::default());
+        }
+        Hover::of(s)
+    }
+
     fn of(s: &UiTreeState) -> Hover {
         Hover {
             item: s.hovered,
@@ -675,12 +711,23 @@ impl Hover {
 }
 
 /// What a cell shows besides its boxes: its text (a label rect, alignment and colour), its
-/// icon's rect, its check box or range arrow (texture and position), all in tree space.
+/// icon's rect, its check box or range arrow (texture and position), a custom cell's content
+/// rect (where its drawing goes) and button box, all in tree space.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Content {
     pub label: Option<([f32; 4], u8, [f32; 4])>,
     pub icon: Option<[f32; 4]>,
     pub mark: Option<(Entity, [f32; 2])>,
+    pub custom: Option<[f32; 4]>,
+    pub button: Option<(&'static str, [f32; 4])>,
+}
+
+/// Whether the pointer's left button is held.
+fn left_held(world: &World) -> bool {
+    world
+        .find_singleton(luna_platform_module::PLATFORM)
+        .and_then(|p| world.get::<luna_platform_module::PointerState>(p))
+        .is_some_and(|p| p.buttons & 1 != 0)
 }
 
 fn color(world: &World, t: Entity, name: &str) -> [f32; 4] {
@@ -740,8 +787,45 @@ fn content(
         h - m.inner[1] - m.inner[3],
     ];
     let text_y = rect[1] + ((rect[3] - m.text_h) * 0.5).floor();
-    let col = cell_color(world, t, model, r, c, hover);
+    let mut col = cell_color(world, t, model, r, c, hover);
     let mut out = Content::default();
+    // Godot's custom cell: the game's drawing over the cell; editable, an arrow at its end and
+    // as a button a box before it, the text inside.
+    if cell.mode == CELL_MODE_CUSTOM {
+        out.custom = Some(view.mirror(rect));
+        if cell.editable {
+            let s = m.select_arrow;
+            if let Some(i) = icon(world, t, "select_arrow") {
+                let at = [
+                    rect[0] + rect[2] - s[0],
+                    rect[1] + ((rect[3] - s[1]) / 2.0).floor(),
+                ];
+                let at = view.mirror([at[0], at[1], s[0], s[1]]);
+                out.mark = Some((i, [at[0], at[1]]));
+            }
+            rect[2] -= s[0];
+            if cell.custom_button {
+                let name = match (hover.cell(r.item, c), left_held(world)) {
+                    (true, true) => "custom_button_pressed",
+                    (true, false) => "custom_button_hover",
+                    _ => "custom_button",
+                };
+                if name == "custom_button_hover" {
+                    col = color(world, t, "custom_button_font_highlight");
+                }
+                out.button = Some((name, view.mirror(rect)));
+                if let Some(b) = sb(world, t, "custom_button") {
+                    let (min, o) = (b.min_size(), b.offset());
+                    rect = [
+                        rect[0] + o[0],
+                        rect[1] + o[1],
+                        rect[2] - min[0],
+                        rect[3] - min[1],
+                    ];
+                }
+            }
+        }
+    }
     let label = |x: f32, w: f32, align: u8| {
         let r = view.mirror([x, text_y, w.max(0.0), m.text_h]);
         Some((r, align, col))
@@ -1194,7 +1278,7 @@ fn place_labels(
     content_part: Entity,
 ) -> bool {
     let s = state(world, t);
-    let hover = Hover::of(&s);
+    let hover = Hover::shown(world, model, &s);
     let clip = view.clip(model);
     let mut changed = place(world, content_part, clip);
     let mut cells = vec![];
@@ -1271,6 +1355,14 @@ fn refresh(world: &mut World, t: Entity, settle: bool) -> bool {
         },
     );
     changed |= update_bars(world, t, &model, [v, h]);
+    // A scroll since the last pass (not one the tree applies below) closes the editor.
+    let moved = View::of(world, t, &model, [v, h]).offset.map(|o| o as i32) != c.scroll;
+    let hidden = world
+        .get::<UiGlobal>(t)
+        .is_some_and(|g| g.flags & GLOBAL_VISIBLE_IN_TREE == 0);
+    if moved || hidden {
+        super::tree_edit::hide(world, t);
+    }
     if settle {
         let view = View::of(world, t, &model, [v, h]);
         apply_scroll(world, t, &model, &view, [v, h]);
@@ -1283,8 +1375,10 @@ fn refresh(world: &mut World, t: Entity, settle: bool) -> bool {
     changed
 }
 
-/// Before layout: keeps every tree's parts and rows, forgets the hover once the pointer left.
+/// Before layout: applies what tree editors reported, keeps every tree's parts and rows,
+/// forgets the hover once the pointer left.
 pub(crate) fn sync(world: &mut World) {
+    super::tree_edit::react(world);
     // shortcut: every item of every tree is walked a few times a frame; follow the item change
     // logs when trees get long.
     for (t, _) in all::<UiTree>(world) {
@@ -1308,6 +1402,13 @@ pub(crate) fn sync(world: &mut World) {
                 },
             );
         }
+        let focus_seen = world
+            .get::<UiState>(t)
+            .is_some_and(|st| st.flags & STATE_FOCUSED != 0);
+        let s = state(world, t);
+        put(world, t, UiTreeState { focus_seen, ..s });
+        repeat_spinner(world, t);
+        drop_tick(world, t);
         refresh(world, t, false);
     }
 }
@@ -1319,6 +1420,7 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
     for (t, _) in all::<UiTree>(world) {
         if world.get::<UiNode>(t).is_some() {
             changed |= refresh(world, t, true);
+            super::tree_edit::place(world, t);
         }
     }
     changed
@@ -1327,7 +1429,8 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
 // ---- hit testing ----
 
 /// Godot's `_find_column_and_button_at_pos`: the column at content-space `x` in row `r`
-/// indented by `x_ofs`, and the button under it (-1 none).
+/// indented by `x_ofs`, the button under it (-1 none), and off a button `x` in the column's
+/// content and the content's width left of its buttons.
 fn column_and_button(
     model: &Model,
     view: &View,
@@ -1335,7 +1438,7 @@ fn column_and_button(
     r: &Row,
     x_ofs: f32,
     x_limit: f32,
-) -> (i32, i32) {
+) -> (i32, i32, f32, f32) {
     let m = &model.m;
     let n = model.cols.len();
     let (mut x, mut col, mut col_width, mut limit) = (x, -1i32, 0.0f32, x_limit);
@@ -1361,7 +1464,7 @@ fn column_and_button(
         limit -= col_width;
     }
     if col < 0 {
-        return (-1, -1);
+        return (-1, -1, x, col_width);
     }
     let c = col as usize;
     if c == 0 {
@@ -1386,11 +1489,11 @@ fn column_and_button(
     for j in (0..sizes.len()).rev() {
         let w = button_w(m, sizes[j]);
         if x >= col_width - w - half - 1.0 {
-            return (col, j as i32);
+            return (col, j as i32, x, col_width);
         }
         col_width -= w + m.button_margin;
     }
-    (col, -1)
+    (col, -1, x, col_width)
 }
 
 /// The content-space point under tree-space `p` (mirrored under RTL, less the panel offset
@@ -1455,7 +1558,7 @@ fn button_at(model: &Model, view: &View, p: [f32; 2]) -> Option<(Entity, i32, i3
     if r.buttons[col as usize].is_empty() {
         return Some((r.item, col, -1));
     }
-    let (_, b) = column_and_button(model, view, pos[0], r, 0.0, x_limit);
+    let (_, b, _, _) = column_and_button(model, view, pos[0], r, 0.0, x_limit);
     Some((r.item, col, b))
 }
 
@@ -1565,6 +1668,269 @@ pub fn tree_item_rect(world: &World, e: Entity, col: i32, button: i32) -> Result
     Err(format!("cell {col} has no button {button}"))
 }
 
+// ---- drag and drop ----
+
+/// The drag in progress, if any.
+fn drag(world: &World) -> UiDrag {
+    let s = world.find_singleton(UI);
+    s.and_then(|s| world.get::<UiDrag>(s))
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Whether a drag is in progress and the tree shows where it would drop.
+fn dropping(world: &World, model: &Model) -> bool {
+    model.cfg.drop_mode_flags != 0 && drag(world).dragging
+}
+
+/// How deep item `e` is: its ancestors, without a hidden root.
+fn depth(world: &World, model: &Model, e: Entity) -> i32 {
+    let mut d = 0;
+    let mut at = item_parent(world, e);
+    while let Some(p) = at {
+        if Some(p) == model.root && model.cfg.hide_root {
+            break;
+        }
+        d += 1;
+        at = item_parent(world, p);
+    }
+    d
+}
+
+/// Godot's `_find_item_at_pos` with a drop mode: the item a drag at tree-space `p` would drop
+/// on and its section (-1 before it, 0 on it, 1 after it, 2 as its first child). Pointing into
+/// the indentation of an item's ancestors targets the ancestor at that depth, after it.
+fn drop_at(
+    world: &World,
+    t: Entity,
+    model: &Model,
+    view: &View,
+    p: [f32; 2],
+) -> Option<(Entity, i32)> {
+    let flags = model.cfg.drop_mode_flags;
+    if flags == 0 || model.root.is_none() || !inside(view, p) {
+        return None;
+    }
+    let m = &model.m;
+    let pos = content_point(model, view, p)?;
+    let r = model
+        .rows
+        .iter()
+        .find(|r| pos[1] >= r.y && pos[1] < r.y + r.h)?;
+    let d = depth(world, model, r.item);
+    let target = if flags == TREE_DROP_ON_ITEM {
+        d
+    } else {
+        ((pos[0] / m.item_margin.max(1.0) + 1.0).max(0.0) as i32).min(d)
+    };
+    let found = if target < d {
+        let mut x = r.item;
+        while depth(world, model, x) > target {
+            x = item_parent(world, x)?;
+        }
+        item_parent(world, x)?;
+        (x, 1)
+    } else {
+        let (y, h) = (pos[1] - r.y, r.h);
+        let mut start = d as f32 * m.item_margin;
+        if !r.kids {
+            start += if r.no_folding { m.hsep } else { m.item_margin };
+        }
+        let has_parent = item_parent(world, r.item).is_some();
+        let side = |below: bool| has_parent.then_some(if below { 1 } else { -1 });
+        let section = match flags {
+            TREE_DROP_ON_ITEM => Some(0),
+            TREE_DROP_INBETWEEN => side(y >= h / 2.0),
+            _ if pos[0] < start => side(!(y < h / 2.0 && d > 0)),
+            _ if y < h / 4.0 => {
+                let siblings = Some(r.item) != model.root && (d > 0 || model.cfg.hide_root);
+                if siblings { side(false) } else { Some(0) }
+            }
+            _ if y >= h * 3.0 / 4.0 => {
+                if r.kids {
+                    Some(2)
+                } else {
+                    side(true)
+                }
+            }
+            _ => Some(0),
+        }?;
+        (r.item, section)
+    };
+    // A drag of the tree's own selection drops nowhere inside a selected item.
+    let d = drag(world);
+    if d.dragging && d.source == Some(t) {
+        let mut at = item_parent(world, found.0);
+        while let Some(a) = at {
+            if item_cells(world, a)
+                .iter()
+                .any(|c| c.selectable && c.selected)
+            {
+                return None;
+            }
+            at = item_parent(world, a);
+        }
+    }
+    Some(found)
+}
+
+/// The item and section a drag at point `p` of tree `t` (its rect space) would drop on, with
+/// the tree's drop mode; none without one.
+pub fn tree_drop_target_at_position(
+    world: &World,
+    t: Entity,
+    p: [f32; 2],
+) -> Option<(Entity, i32)> {
+    let (model, view, _) = snapshot(world, t)?;
+    drop_at(world, t, &model, &view, p)
+}
+
+/// The drop section at point `p` of tree `t` (Godot's `get_drop_section_at_position`): -1
+/// before the item there, 0 on it, 1 after it, 2 as its first child, `TREE_DROP_NONE` where a
+/// drag would not drop or without a drop mode.
+pub fn tree_drop_section_at_position(world: &World, t: Entity, p: [f32; 2]) -> i32 {
+    tree_drop_target_at_position(world, t, p).map_or(TREE_DROP_NONE, |x| x.1)
+}
+
+/// Each frame before layout, during a drag: where it would drop on tree `t`, unfolding a folded
+/// row it rests on for `dragging_unfold_wait_msec`, and scrolling while the pointer is within
+/// `scroll_border` of an edge (`scroll_speed` units a second per unit in the border).
+fn drop_tick(world: &mut World, t: Entity) {
+    let d = drag(world);
+    let mut s = state(world, t);
+    if !d.dragging && s.drop_item.is_none() && s.drop_section == TREE_DROP_NONE {
+        return;
+    }
+    let cfg = tree_config(world, t).unwrap();
+    let at = input::drag_pointer(world);
+    let p = if d.dragging {
+        input::local_point(world, t, at)
+    } else {
+        None
+    };
+    if d.dragging && d.source == Some(t) {
+        s.deferred = None;
+    }
+    let found = p.and_then(|p| tree_drop_target_at_position(world, t, p));
+    let item = found.map(|x| x.0);
+    let tm = now(world);
+    if item != s.drop_item {
+        s.drop_item = item;
+        s.drop_since = tm;
+    }
+    s.drop_section = found.map_or(TREE_DROP_NONE, |x| x.1);
+    let wait = int(world, t, "dragging_unfold_wait_msec") as f64 / 1000.0;
+    let unfold = item.filter(|_| {
+        cfg.enable_drag_unfolding && matches!(s.drop_section, 0 | 2) && tm - s.drop_since >= wait
+    });
+    if unfold.is_some() {
+        s.drop_since = f64::INFINITY;
+    }
+    put(world, t, s);
+    if let Some(e) = unfold {
+        let _ = collapse(world, e, false, events::CAUSE_POINTER);
+    }
+    let speed = int(world, t, "scroll_speed");
+    let (Some(p), Some([v, h, _])) = (p.filter(|_| speed > 0.0), find_parts(world, t)) else {
+        return;
+    };
+    let size = size_of(world, t);
+    let b = int(world, t, "scroll_border");
+    if p[0] < -b || p[1] < -b || p[0] >= size[0] + b || p[1] >= size[1] + b {
+        return;
+    }
+    let edge = |x: f32, w: f32| {
+        if x.abs() < (x - w).abs() && x.abs() < b {
+            x - b
+        } else if (x - w).abs() < b {
+            x - (w - b)
+        } else {
+            0.0
+        }
+    };
+    let core = world.find_singleton(luna_ecs::CORE);
+    let delta = core
+        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .map_or(0.0, |t| t.delta) as f32;
+    let scroll = tree_scroll(world, t);
+    let by = [edge(p[0], size[0]), edge(p[1], size[1])].map(|o| o * speed * delta);
+    for (bar, i) in [(h, 0), (v, 1)] {
+        if by[i] != 0.0 {
+            let to = (scroll[i] + by[i]) as f64;
+            let _ = range::set(world, bar, to, Some(events::CAUSE_POINTER));
+        }
+    }
+}
+
+/// Where a drag would drop on the content part of tree `t` (its own space): on items only an
+/// outline of the row's first cell, else a line before or after the row (after its shown
+/// children), or below it from its fold arrow for a drop into it.
+fn drop_indicator(world: &World, t: Entity, model: &Model, view: &View, d: &mut DrawList) {
+    let s = state(world, t);
+    let Some(r) = s
+        .drop_item
+        .and_then(|e| model.row_of(e))
+        .filter(|_| dropping(world, model))
+    else {
+        return;
+    };
+    let m = &model.m;
+    let clip = view.clip(model);
+    let draw_x = view.draw_ofs(model)[0];
+    let y = row_y(model, view, r);
+    let fold = |no_folding: bool, arrow: f32| {
+        if no_folding {
+            m.hsep
+        } else {
+            m.item_margin - arrow * 0.5
+        }
+    };
+    let mirror_x = |x: f32| if view.rtl { view.size[0] - x } else { x };
+    let line = |d: &mut DrawList, x0: f32, x1: f32, y: f32, color: [f32; 4], w: f32| {
+        let (a, b) = (mirror_x(x0) - clip[0], mirror_x(x1) - clip[0]);
+        d.line([a, y - clip[1]], [b, y - clip[1]], color, w, false);
+    };
+    if model.cfg.drop_mode_flags == TREE_DROP_ON_ITEM {
+        let c = color(world, t, "drop_on_item_color");
+        let w = int(world, t, "children_hl_line_width");
+        let x0 = r.x + fold(r.no_folding, 0.0) - view.offset[0] + draw_x;
+        let x1 = x0 + view.width(0) - (r.x + fold(r.no_folding, 0.0));
+        line(d, x0, x1, y, c, w);
+        line(d, x0, x1, y + r.h, c, w);
+        for x in [x0, x1] {
+            let x = mirror_x(x) - clip[0];
+            d.line([x, y - clip[1]], [x, y + r.h - clip[1]], c, w, false);
+        }
+        return;
+    }
+    let c = color(world, t, "drop_position_color");
+    let w = int(world, t, "parent_hl_line_width");
+    let arrow = icon_size(world, t, "arrow")[0];
+    let at = model.rows.iter().position(|x| x.item == r.item).unwrap();
+    let below: f32 = model.rows[at + 1..]
+        .iter()
+        .take_while(|x| x.x > r.x)
+        .map(|x| x.h)
+        .sum();
+    let end = (0..model.cols.len()).map(|i| view.width(i)).sum::<f32>() - view.offset[0] + draw_x;
+    match s.drop_section {
+        0 | 2 => {
+            let x = r.x + fold(r.no_folding, arrow) - view.offset[0] + draw_x;
+            let extra = if s.drop_section == 0 { below } else { 0.0 };
+            line(d, x, end, y + r.h + extra, c, w);
+        }
+        section => {
+            let Some(parent) = item_parent(world, r.item) else {
+                return;
+            };
+            let no_folding = model.cfg.hide_folding || row(world, parent).disable_folding;
+            let x = r.x - m.item_margin + fold(no_folding, arrow) - view.offset[0] + draw_x;
+            let ly = if section == 1 { y + r.h + below } else { y };
+            line(d, x, end, ly, c, w);
+        }
+    }
+}
+
 // ---- input ----
 
 fn pointer_cause(r: &InputEvent) -> u32 {
@@ -1633,6 +1999,7 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
     match r.kind {
         INPUT_POINTER_MOVED => {
             hover(world, e, &model, &view, p);
+            range_drag(world, e, p, cause);
             false
         }
         INPUT_MOUSE_BUTTON => {
@@ -1834,7 +2201,7 @@ fn row_press(
         return (false, false);
     }
     let x_limit = view.content[2] + view.offset[0];
-    let (col, b) = column_and_button(model, view, pp[0], r, r.x, x_limit);
+    let (col, b, cx, col_width) = column_and_button(model, view, pp[0], r, r.x, x_limit);
     if col < 0 {
         return (false, false);
     }
@@ -1865,6 +2232,7 @@ fn row_press(
         return (false, false);
     }
     let already = cell.selected;
+    let already_cursor = tree_cursor(world, t) == Some((r.item, col));
     if button == 1 || button == 2 && cfg.allow_rmb_select {
         if double
             && (!cell.editable || cell.mode == CELL_MODE_CUSTOM || cell.mode == CELL_MODE_ICON)
@@ -1923,17 +2291,19 @@ fn row_press(
     if !cell.editable {
         return (false, false);
     }
-    if cell.mode == CELL_MODE_CHECK {
-        let _ = set_item_checked(world, r.item, col, !cell.checked);
-        emit(
-            world,
-            t,
-            "item_edited",
-            cause,
-            Some(r.item),
-            [col as i64, 0],
-            [0.0; 2],
-        );
+    // Godot's editing by mode: what the press edits now, and whether its release opens the
+    // editor.
+    let selected = item_cell(world, r.item, col).map_or(cell.selected, |c| c.selected);
+    let mut bring = if cfg.allow_reselect {
+        selected && already
+    } else {
+        selected
+    };
+    let multi = cfg.select_mode == TREE_SELECT_MULTI;
+    let focusing = !state(world, t).focus_seen;
+    let edited = |world: &mut World| {
+        let i = [col as i64, 0];
+        emit(world, t, "item_edited", cause, Some(r.item), i, [0.0; 2]);
         let i = [col as i64, button];
         emit(
             world,
@@ -1944,9 +2314,198 @@ fn row_press(
             i,
             [0.0; 2],
         );
-        return (true, false);
+    };
+    match cell.mode {
+        CELL_MODE_STRING => bring &= !(multi && (focusing || !already_cursor)),
+        CELL_MODE_CHECK => {
+            let _ = set_item_checked(world, r.item, col, !cell.checked);
+            edited(world);
+            return (true, false);
+        }
+        CELL_MODE_RANGE if !r.texts[c].is_empty() => {
+            super::tree_edit::open_menu(world, t, r.item, c);
+            return (true, false);
+        }
+        CELL_MODE_RANGE => {
+            if cx >= col_width - r.h / 2.0 {
+                let up = pp[1] - r.y < r.h / 2.0;
+                let value = match button {
+                    1 => {
+                        let s = state(world, t);
+                        if s.range_item.is_some() && s.range_up != up {
+                            return (true, false);
+                        }
+                        put(
+                            world,
+                            t,
+                            UiTreeState {
+                                range_item: Some(r.item),
+                                range_column: col,
+                                range_up: up,
+                                range_time: now(world) + RANGE_REPEAT_DELAY,
+                                ..s
+                            },
+                        );
+                        cell.value + if up { cell.step } else { -cell.step }
+                    }
+                    _ if up => cell.max,
+                    _ => cell.min,
+                };
+                let _ = set_item_range(world, r.item, col, value);
+                edited(world);
+                return (true, false);
+            }
+            bring &= !(multi && focusing);
+        }
+        CELL_MODE_ICON => bring = false,
+        _ => {
+            let arrow_w = icon_size(world, t, "select_arrow")[0];
+            let on_arrow = cx > col_width - arrow_w;
+            if on_arrow || !cell.custom_button {
+                let arrow = cx >= col_width - r.h / 2.0;
+                super::tree_edit::custom_popup(world, t, r.item, c, arrow, cause);
+            }
+            if !cell.custom_button || !on_arrow {
+                edited(world);
+            }
+            return (true, false);
+        }
     }
-    (false, false)
+    if !bring || button != 1 {
+        return (false, false);
+    }
+    let s = state(world, t);
+    put(
+        world,
+        t,
+        UiTreeState {
+            edit_press: true,
+            edit_item: Some(r.item),
+            edit_column: col,
+            edit_at: p,
+            ..s
+        },
+    );
+    (true, false)
+}
+
+/// Steps a held spinner of a numeric range cell again once its repeat time came (Godot's
+/// range click timer: first after 0.6 s, then every 0.05 s).
+fn repeat_spinner(world: &mut World, t: Entity) {
+    let s = state(world, t);
+    let Some(e) = s.range_item.filter(|_| now(world) >= s.range_time) else {
+        return;
+    };
+    put(
+        world,
+        t,
+        UiTreeState {
+            range_time: s.range_time + RANGE_REPEAT,
+            ..s
+        },
+    );
+    let Ok(cell) = item_cell(world, e, s.range_column) else {
+        return;
+    };
+    let step = if s.range_up { cell.step } else { -cell.step };
+    let _ = set_item_range(world, e, s.range_column, cell.value + step);
+    let i = [s.range_column as i64, 0];
+    emit(
+        world,
+        t,
+        "item_edited",
+        events::CAUSE_POINTER,
+        Some(e),
+        i,
+        [0.0; 2],
+    );
+    let i = [s.range_column as i64, 1];
+    emit(
+        world,
+        t,
+        "custom_item_clicked",
+        events::CAUSE_POINTER,
+        Some(e),
+        i,
+        [0.0; 2],
+    );
+}
+
+/// Pointer motion at tree-space `p` while a press on a numeric range cell waits for its
+/// release: past 2 units it drags the value, `step · |dy|^1.8 · 0.1` per motion (up raises).
+fn range_drag(world: &mut World, t: Entity, p: [f32; 2], cause: u32) {
+    let s = state(world, t);
+    let Some(e) = s.edit_item.filter(|_| s.edit_press) else {
+        return;
+    };
+    let Ok(cell) = item_cell(world, e, s.edit_column) else {
+        return;
+    };
+    if cell.mode != CELL_MODE_RANGE {
+        return;
+    }
+    let mut n = s;
+    if !s.range_drag {
+        if (p[0] - s.edit_at[0]).hypot(p[1] - s.edit_at[1]) <= 2.0 {
+            return;
+        }
+        n.range_drag = true;
+        n.range_value = cell.value;
+    } else {
+        let dy = -(p[1] - s.edit_at[1]) as f64;
+        let diff = dy.abs().powf(1.8) * dy.signum() * 0.1;
+        n.range_value = (n.range_value + cell.step * diff).clamp(cell.min, cell.max);
+        let _ = set_item_range(world, e, s.edit_column, n.range_value);
+        let i = [s.edit_column as i64, 0];
+        emit(world, t, "item_edited", cause, Some(e), i, [0.0; 2]);
+    }
+    n.edit_at = p;
+    put(world, t, n);
+}
+
+/// A left release ends a press waiting to edit: a range drag ends, else the editor opens when
+/// the release is on the cursor cell past its icon (Godot's `pressing_for_editor`); a release
+/// on the icon, or on a cell that does not edit, reports `item_icon_double_clicked`.
+fn release_editing(world: &mut World, t: Entity, view: &View, p: [f32; 2], cause: u32) {
+    let s = state(world, t);
+    put(
+        world,
+        t,
+        UiTreeState {
+            range_item: None,
+            edit_press: false,
+            range_drag: false,
+            ..s
+        },
+    );
+    if !s.edit_press || s.range_drag {
+        return;
+    }
+    let Some((e, col)) = tree_cursor(world, t) else {
+        return;
+    };
+    let c = col.max(0) as usize;
+    let mut on_cell = false;
+    if let Some(mut rect) = cell_editor_rect(world, t, e, c, true) {
+        let cell = item_cell(world, e, col).unwrap_or_default();
+        let icon_w = if has_icon(world, &cell) {
+            Metrics::of(world, t).cell_icon(world, &cell)[0]
+        } else {
+            0.0
+        };
+        let mut x = p[0];
+        if view.rtl {
+            rect[0] = view.size[0] - rect[0] - rect[2];
+            x = view.size[0] - (x + icon_w);
+        } else {
+            x -= icon_w;
+        }
+        on_cell =
+            x >= rect[0] && x < rect[0] + rect[2] && p[1] >= rect[1] && p[1] < rect[1] + rect[3];
+    }
+    if !on_cell || !edit(world, t, cause).unwrap_or(false) {
+        cursor_event(world, t, "item_icon_double_clicked", cause);
+    }
 }
 
 /// A left or right release at tree-space `p`: a title click, the deferred single selection, a
@@ -1987,6 +2546,10 @@ fn release(
         put(world, t, s);
         let col = s.deferred_column.max(0) as usize;
         select_alone(world, t, &model.cfg, d, col, cause);
+        s = state(world, t);
+    }
+    if button == 1 {
+        release_editing(world, t, view, p, cause);
         s = state(world, t);
     }
     if let Some(item) = s.pressed_item {
@@ -2630,7 +3193,7 @@ fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> Draw
     let mut d = DrawList::new();
     let m = &model.m;
     let s = state(world, t);
-    let hover = Hover::of(&s);
+    let hover = Hover::shown(world, model, &s);
     let focus = focused(world, t);
     let clip = view.clip(model);
     let to_part = |r: [f32; 4]| [r[0] - clip[0], r[1] - clip[1], r[2], r[3]];
@@ -2721,6 +3284,18 @@ fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> Draw
                 }
             }
             let ct = content(world, t, model, view, r, &cb, &hover);
+            if let (Some(art), Some(cr)) = (cell.custom_draw, ct.custom) {
+                let blob = world.blob_id(DRAW_BLOB).and_then(|id| world.blob(art, id));
+                if let Some(bytes) = blob {
+                    let at = to_part(cr);
+                    d.append_moved(bytes, [at[0], at[1]]);
+                }
+            }
+            if let Some((name, br)) = ct.button
+                && let Some(b) = boxes(name)
+            {
+                d.style_box(b, to_part(br));
+            }
             if let Some((tex, at)) = ct.mark {
                 let s = texture_size(world, Some(tex)).map(|v| v as f32);
                 let mr = to_part([at[0], at[1], s[0], s[1]]);
@@ -2812,6 +3387,7 @@ fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> Draw
             }
         }
     }
+    drop_indicator(world, t, model, view, &mut d);
     d
 }
 

@@ -2141,7 +2141,7 @@ fields = [
 id = "luna-ui::UiTree"
 kind = "component"
 summary = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows)."
-details = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows), `enable_recursive_folding` (Shift folds a whole branch), `allow_reselect`, `allow_rmb_select`, `allow_search` (type-ahead), `scroll_horizontal_enabled` and `scroll_vertical_enabled` (an axis that does not scroll makes the content the tree's minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`. Written by `luna.ui`: `content`, the size of all rows (Godot's internal minimum size), `title_height`, and `scroll`, the whole-pixel scroll position."
+details = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows), `enable_recursive_folding` (Shift folds a whole branch), `allow_reselect`, `allow_rmb_select`, `allow_search` (type-ahead), `scroll_horizontal_enabled` and `scroll_vertical_enabled` (an axis that does not scroll makes the content the tree's minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`, `drop_mode_flags` (`TREE_DROP_*`: where a drag over it would drop, shown while one is in progress) and `enable_drag_unfolding` (a drag resting on a folded row unfolds it). Written by `luna.ui`: `content`, the size of all rows (Godot's internal minimum size), `title_height`, and `scroll`, the whole-pixel scroll position."
 fields = [
   { name = "content", type = "f32[2]" },
   { name = "scroll", type = "i32[2]" },
@@ -2149,6 +2149,7 @@ fields = [
   { name = "columns", type = "i32" },
   { name = "select_mode", type = "u8" },
   { name = "scroll_hint_mode", type = "u8" },
+  { name = "drop_mode_flags", type = "u8" },
   { name = "column_titles_visible", type = "bool" },
   { name = "hide_root", type = "bool" },
   { name = "hide_folding", type = "bool" },
@@ -2159,15 +2160,32 @@ fields = [
   { name = "scroll_horizontal_enabled", type = "bool" },
   { name = "scroll_vertical_enabled", type = "bool" },
   { name = "tile_scroll_hint", type = "bool" },
+  { name = "enable_drag_unfolding", type = "bool" },
 ]
 
 [[entry]]
 id = "luna-ui::UiTreeState"
 kind = "component"
 summary = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions)."
-details = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions): the `cursor` cell (Godot's selected item and column), the hovered item, column, button and column title, the anchor of a Shift range, a press whose single selection waits for its release (`deferred`), the pressed cell button or title, the last left press (`clicked` at `click_at`, `click_time`), when the type-ahead text was last typed (`search_time`), and a pending scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with `scroll_center`). Columns and buttons are -1 for none."
+details = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions): the `cursor` cell (Godot's selected item and column), the hovered item, column, button and column title, the anchor of a Shift range, a press whose single selection waits for its release (`deferred`), the pressed cell button or title, the last left press (`clicked` at `click_at`, `click_time`), when the type-ahead text was last typed (`search_time`), and a pending scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with `scroll_center`), its inline `editor` and `option_menu` windows once made, a press on an editable cell waiting for its release to edit it (`edit_press` on `edit_item`, `edit_column`, last at `edit_at`) or dragging a range's value (`range_drag` from `range_value`), a held range spinner (`range_item`, `range_column`, `range_up`, next step at `range_time`), whether the tree had the focus before this frame's input (`focus_seen`), and during a drag where it would drop (`drop_item`, `drop_section`, the item under the pointer since `drop_since`). Columns and buttons are -1 for none."
 fields = [
   { name = "cursor", type = "entity" },
+  { name = "drop_item", type = "entity" },
+  { name = "drop_since", type = "f64" },
+  { name = "drop_section", type = "i32" },
+  { name = "editor", type = "entity" },
+  { name = "option_menu", type = "entity" },
+  { name = "edit_item", type = "entity" },
+  { name = "range_item", type = "entity" },
+  { name = "range_value", type = "f64" },
+  { name = "range_time", type = "f64" },
+  { name = "edit_at", type = "f32[2]" },
+  { name = "edit_column", type = "i32" },
+  { name = "range_column", type = "i32" },
+  { name = "edit_press", type = "bool" },
+  { name = "range_drag", type = "bool" },
+  { name = "range_up", type = "bool" },
+  { name = "focus_seen", type = "bool" },
   { name = "hovered", type = "entity" },
   { name = "shift_anchor", type = "entity" },
   { name = "deferred", type = "entity" },
@@ -2207,7 +2225,7 @@ fields = [
 id = "luna-ui::UiTreeCell"
 kind = "component"
 summary = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults)."
-details = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults). `mode` (`CELL_MODE_*`); `icon` (a texture cut to `icon_region` when its size is not zero, drawn with `icon_modulate`, at most `icon_max_width` wide when above 0); `text_alignment` (`text::ALIGN_*`), `overrun` (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of its text; a range cell's `value` within `min`, `max` by `step`; `checked` and `indeterminate` of a check cell; `selectable`, `selected`, `editable`; `expand_right` spills it into the empty cells after it; `color` replaces the text colour with `custom_color`, `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`."
+details = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults). `mode` (`CELL_MODE_*`); `icon` (a texture cut to `icon_region` when its size is not zero, drawn with `icon_modulate`, at most `icon_max_width` wide when above 0); `text_alignment` (`text::ALIGN_*`), `overrun` (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of its text; a range cell's `value` within `min`, `max` by `step`; `checked` and `indeterminate` of a check cell; `selectable`, `selected`, `editable`; an editable string cell with `edit_multiline` edits in a text edit; an editable custom cell with `custom_button` draws as a button and pops up only from its arrow; a custom cell draws the `luna-ui::draw` blob of its `custom_draw` entity in its space (Godot's custom draw callback); `expand_right` spills it into the empty cells after it; `color` replaces the text colour with `custom_color`, `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`."
 fields = [
   { name = "icon", type = "entity" },
   { name = "value", type = "f64" },
@@ -2232,6 +2250,9 @@ fields = [
   { name = "custom_color", type = "bool" },
   { name = "custom_bg", type = "bool" },
   { name = "bg_outline", type = "bool" },
+  { name = "edit_multiline", type = "bool" },
+  { name = "custom_button", type = "bool" },
+  { name = "custom_draw", type = "entity" },
 ]
 
 [[entry]]
@@ -2594,6 +2615,44 @@ params = [
   { name = "output", type = "u32" },
 ]
 returns = "luna-ui::GraphPort"
+
+[[entry]]
+id = "luna-ui::UiTreeEditor"
+kind = "component"
+summary = "An inline editor of a tree, on its window (a `popup`, or a `popup_menu` for options), written by `luna.ui`: its `tree`, the cell it edits (`item`, `column`)."
+details = "An inline editor of a tree, on its window (a `popup`, or a `popup_menu` for options), written by `luna.ui`: its `tree`, the cell it edits (`item`, `column`), its parts (the `line` edit, the multi-line `text` edit, the `slider` of a numeric range; none for a menu), whether this edit was `committed`, and whether it was `placed` over the cell after its parts were measured."
+fields = [
+  { name = "tree", type = "entity" },
+  { name = "item", type = "entity" },
+  { name = "line", type = "entity" },
+  { name = "text", type = "entity" },
+  { name = "slider", type = "entity" },
+  { name = "column", type = "i32" },
+  { name = "committed", type = "bool" },
+  { name = "placed", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.tree.v1.edit_selected"
+kind = "api"
+summary = "Edits the cursor cell of tree `node` (Godot's `edit_selected`): an editable check cell toggles and the tree emits `item_edited`."
+details = "Edits the cursor cell of tree `node` (Godot's `edit_selected`): an editable check cell toggles and the tree emits `item_edited`; an editable string cell or numeric range opens its inline editor over the cell, an option range its option menu below it, a custom cell emits `custom_popup_edited` then `item_edited`. Returns `edited` 1 when the cell edits. `NOT_FOUND` if `node` is no tree or nothing is selected."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::TreeEdited"
+
+[[entry]]
+id = "luna.ui.tree.v1.drop_target"
+kind = "api"
+summary = "Where a drag at point (`x`, `y`) of tree `node` would drop: the item and its drop section (Godot's `get_drop_section_at_position`)."
+details = "Where a drag at point (`x`, `y`) of tree `node`'s rect space would drop with the tree's `drop_mode_flags` (Godot's `get_drop_section_at_position` with the item there): the `item` and its `section`, -1 before it, 0 on it, 1 after it, 2 as its first child; no item and `section` -100 where it would not drop or without a drop mode. `NOT_FOUND` if `node` is no tree."
+params = [
+  { name = "node", type = "entity" },
+  { name = "x", type = "f32" },
+  { name = "y", type = "f32" },
+]
+returns = "luna-ui::TreeDropTarget"
 
 [[entry]]
 id = "luna-ui::UiGraphGesture"

@@ -167,6 +167,11 @@ fn deliver(
         log.i = [r.kind as i64, seq as i64];
         emit(world, log, record_bytes(r));
     }
+    let mut is =
+        |w: &mut World, n: &str| ev.is_some_and(|d| action_matches(w, n, d, false, keys.apple));
+    if widgets::tree_edit::key(world, owner, r, &mut is) {
+        return true;
+    }
     if widgets::line_edit::key(world, owner, r, payload, ev, keys.apple) {
         return true;
     }

@@ -23,7 +23,7 @@ use crate::widgets::tabs::{UiTab, UiTabBar};
 use crate::widgets::visuals::{UiColorRect, UiNinePatch, UiPanel, UiTextureRect};
 use crate::widgets::{
     color, dialog, file_dialog, item_list, line_edit, rich_text, spin_box, split, subviewport,
-    video,
+    tree_a11y, video,
 };
 use crate::*;
 
@@ -121,6 +121,8 @@ pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     (&[item_list::UiListItem::NAME], list_item),
     (&[item_list::UiItemList::NAME], list),
     (&[UiMenuItem::NAME], menu_item),
+    (&[UiTree::NAME], tree_a11y::describe_tree),
+    (&[UiTreeItem::NAME], tree_a11y::describe_item),
     (&[UiMenu::NAME], |w, e, n| {
         has::<UiMenu>(w, e) && set_role(n, Role::Menu)
     }),
@@ -167,6 +169,8 @@ pub(crate) const BLOBS: &[&str] = &[
     SLOTS_BLOB,
     CONNECTIONS_BLOB,
     TYPE_NAMES_BLOB,
+    CELLS_BLOB,
+    CELL_TEXT_BLOB,
 ];
 
 /// The nodes whose description reads `e`'s state beyond its parent and children: a colour
@@ -219,6 +223,9 @@ pub(crate) fn focused_item(world: &World, e: Entity) -> Option<Entity> {
     if let Some(b) = world.get::<UiTabBar>(e) {
         let tabs = widgets::tabs::tab_list(world, e);
         return tabs.get(usize::try_from(b.current).ok()?).copied();
+    }
+    if let Some(row) = tree_a11y::focused_row(world, e) {
+        return Some(row);
     }
     if world.get::<UiMenu>(e).is_some() {
         let items = widgets::menu::menu_items(world, e);

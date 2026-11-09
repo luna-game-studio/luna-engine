@@ -30,6 +30,12 @@ pub const CELL_MODE_RANGE: u8 = 2;
 pub const CELL_MODE_ICON: u8 = 3;
 pub const CELL_MODE_CUSTOM: u8 = 4;
 
+/// `UiTree::drop_mode_flags` bits: drops on items, drops between them.
+pub const TREE_DROP_ON_ITEM: u8 = 1;
+pub const TREE_DROP_INBETWEEN: u8 = 2;
+/// The drop section where a drag would not drop (Godot's `-100`).
+pub const TREE_DROP_NONE: i32 = -100;
+
 /// `UiTree::scroll_hint_mode` values.
 pub const TREE_HINT_DISABLED: u8 = 0;
 pub const TREE_HINT_BOTH: u8 = 1;
@@ -50,7 +56,9 @@ component! {
     /// `enable_recursive_folding` (Shift folds a whole branch), `allow_reselect`,
     /// `allow_rmb_select`, `allow_search` (type-ahead), `scroll_horizontal_enabled` and
     /// `scroll_vertical_enabled` (an axis that does not scroll makes the content the tree's
-    /// minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`. Written by
+    /// minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`,
+    /// `drop_mode_flags` (`TREE_DROP_*`: where a drag over it would drop, shown while one is in
+    /// progress) and `enable_drag_unfolding` (a drag resting on a folded row unfolds it). Written by
     /// `luna.ui`: `content`, the size of all rows (Godot's internal minimum size),
     /// `title_height`, and `scroll`, the whole-pixel scroll position.
     pub struct UiTree {
@@ -60,6 +68,7 @@ component! {
         pub columns: i32,
         pub select_mode: u8,
         pub scroll_hint_mode: u8,
+        pub drop_mode_flags: u8,
         pub column_titles_visible: bool,
         pub hide_root: bool,
         pub hide_folding: bool,
@@ -70,6 +79,7 @@ component! {
         pub scroll_horizontal_enabled: bool,
         pub scroll_vertical_enabled: bool,
         pub tile_scroll_hint: bool,
+        pub enable_drag_unfolding: bool,
     }
 }
 
@@ -82,6 +92,7 @@ impl Default for UiTree {
             columns: 1,
             select_mode: TREE_SELECT_SINGLE,
             scroll_hint_mode: TREE_HINT_DISABLED,
+            drop_mode_flags: 0,
             column_titles_visible: false,
             hide_root: false,
             hide_folding: false,
@@ -92,6 +103,7 @@ impl Default for UiTree {
             scroll_horizontal_enabled: true,
             scroll_vertical_enabled: true,
             tile_scroll_hint: false,
+            enable_drag_unfolding: true,
         }
     }
 }
@@ -104,9 +116,31 @@ component! {
     /// pressed cell button or title, the last left press (`clicked` at `click_at`,
     /// `click_time`), when the type-ahead text was last typed (`search_time`), and a pending
     /// scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with
-    /// `scroll_center`). Columns and buttons are -1 for none.
+    /// `scroll_center`), its inline `editor` and `option_menu` windows once made, a press on
+    /// an editable cell waiting for its release to edit it (`edit_press` on `edit_item`,
+    /// `edit_column`, last at `edit_at`) or dragging a range's value (`range_drag` from
+    /// `range_value`), a held range spinner (`range_item`, `range_column`, `range_up`, next
+    /// step at `range_time`), whether the tree had the focus before this frame's input
+    /// (`focus_seen`), and during a drag where it would drop (`drop_item`, `drop_section`, the
+    /// item under the pointer since `drop_since`). Columns and buttons are -1 for none.
     pub struct UiTreeState {
         pub cursor: Option<Entity>,
+        pub drop_item: Option<Entity>,
+        pub drop_since: f64,
+        pub drop_section: i32,
+        pub editor: Option<Entity>,
+        pub option_menu: Option<Entity>,
+        pub edit_item: Option<Entity>,
+        pub range_item: Option<Entity>,
+        pub range_value: f64,
+        pub range_time: f64,
+        pub edit_at: [f32; 2],
+        pub edit_column: i32,
+        pub range_column: i32,
+        pub edit_press: bool,
+        pub range_drag: bool,
+        pub range_up: bool,
+        pub focus_seen: bool,
         pub hovered: Option<Entity>,
         pub shift_anchor: Option<Entity>,
         pub deferred: Option<Entity>,
@@ -135,6 +169,22 @@ impl Default for UiTreeState {
     fn default() -> Self {
         UiTreeState {
             cursor: None,
+            drop_item: None,
+            drop_since: 0.0,
+            drop_section: TREE_DROP_NONE,
+            editor: None,
+            option_menu: None,
+            edit_item: None,
+            range_item: None,
+            range_value: 0.0,
+            range_time: 0.0,
+            edit_at: [0.0; 2],
+            edit_column: -1,
+            range_column: -1,
+            edit_press: false,
+            range_drag: false,
+            range_up: false,
+            focus_seen: false,
             hovered: None,
             shift_anchor: None,
             deferred: None,
@@ -192,10 +242,13 @@ component! {
     /// `icon_max_width` wide when above 0); `text_alignment` (`text::ALIGN_*`), `overrun`
     /// (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of
     /// its text; a range cell's `value` within `min`, `max` by `step`; `checked` and
-    /// `indeterminate` of a check cell; `selectable`, `selected`, `editable`; `expand_right`
-    /// spills it into the empty cells after it; `color` replaces the text colour with
-    /// `custom_color`, `bg_color` fills it (or outlines it, with `bg_outline`) with
-    /// `custom_bg`.
+    /// `indeterminate` of a check cell; `selectable`, `selected`, `editable`; an editable
+    /// string cell with `edit_multiline` edits in a text edit; an editable custom cell with
+    /// `custom_button` draws as a button and pops up only from its arrow; a custom cell draws
+    /// the `luna-ui::draw` blob of its `custom_draw` entity in its space (Godot's custom draw
+    /// callback); `expand_right` spills it into
+    /// the empty cells after it; `color` replaces the text colour with `custom_color`,
+    /// `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`.
     pub struct UiTreeCell {
         pub icon: Option<Entity>,
         pub value: f64,
@@ -220,6 +273,9 @@ component! {
         pub custom_color: bool,
         pub custom_bg: bool,
         pub bg_outline: bool,
+        pub edit_multiline: bool,
+        pub custom_button: bool,
+        pub custom_draw: Option<Entity>,
     }
 }
 
@@ -249,6 +305,9 @@ impl Default for UiTreeCell {
             custom_color: false,
             custom_bg: false,
             bg_outline: false,
+            edit_multiline: false,
+            custom_button: false,
+            custom_draw: None,
         }
     }
 }
@@ -373,6 +432,9 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         (SB, "title_button_normal"),
         (SB, "title_button_hover"),
         (SB, "title_button_pressed"),
+        (SB, "custom_button"),
+        (SB, "custom_button_hover"),
+        (SB, "custom_button_pressed"),
         (DATA_CONSTANT, "h_separation"),
         (DATA_CONSTANT, "v_separation"),
         (DATA_CONSTANT, "item_margin"),
@@ -404,6 +466,14 @@ pub(crate) fn theme_items(world: &World, e: Entity) -> Option<&'static [(u8, &'s
         (DATA_COLOR, "guide_color"),
         (DATA_COLOR, "title_button_color"),
         (DATA_COLOR, "scroll_hint_color"),
+        (DATA_COLOR, "custom_button_font_highlight"),
+        (DATA_COLOR, "drop_on_item_color"),
+        (DATA_COLOR, "drop_position_color"),
+        (DATA_CONSTANT, "children_hl_line_width"),
+        (DATA_CONSTANT, "parent_hl_line_width"),
+        (DATA_CONSTANT, "dragging_unfold_wait_msec"),
+        (DATA_CONSTANT, "scroll_border"),
+        (DATA_CONSTANT, "scroll_speed"),
         (DATA_ICON, "checked"),
         (DATA_ICON, "checked_disabled"),
         (DATA_ICON, "unchecked"),
@@ -702,6 +772,9 @@ pub(crate) fn forget(world: &mut World, t: Entity) {
     s.shift_anchor = mine(world, s.shift_anchor);
     s.deferred = mine(world, s.deferred);
     s.pressed_item = mine(world, s.pressed_item);
+    s.edit_item = mine(world, s.edit_item);
+    s.range_item = mine(world, s.range_item);
+    s.drop_item = mine(world, s.drop_item);
     s.scroll_to = mine(world, s.scroll_to);
     put(world, t, s);
 }
@@ -1549,6 +1622,7 @@ fn select_single(
     force: bool,
     cause: u32,
 ) {
+    super::tree_edit::hide(world, t);
     let mut switched = false;
     if let Some(r) = range.as_mut()
         && !*r
@@ -1921,8 +1995,10 @@ pub fn next_selected(world: &World, t: Entity, from: Option<Entity>) -> Option<E
     None
 }
 
-/// Godot's `edit_selected` for what a tree edits without an editor: toggles a check cell
-/// under the cursor and emits `item_edited`. Returns whether it edited.
+/// Edits the cursor cell of tree `t` (Godot's `edit_selected`): a check cell toggles, a string
+/// cell or a numeric range opens its inline editor, an option range its option menu, each
+/// only when the cell is editable; a check toggle emits `item_edited`, the editors when they
+/// commit. Returns whether the cell edits.
 pub fn edit_selected(world: &mut World, t: Entity) -> Result<bool, String> {
     edit(world, t, events::CAUSE_API)
 }
@@ -1932,19 +2008,41 @@ pub(crate) fn edit(world: &mut World, t: Entity, cause: u32) -> Result<bool, Str
     let (e, col) = tree_cursor(world, t).ok_or("no item is selected")?;
     let cell = item_cell(world, e, col)?;
     request_cursor_visible(world, t);
-    if !cell.editable || cell.mode != CELL_MODE_CHECK {
+    if !cell.editable {
         return Ok(false);
     }
-    set_item_checked(world, e, col, !cell.checked)?;
-    emit(
-        world,
-        t,
-        "item_edited",
-        cause,
-        Some(e),
-        [col as i64, 0],
-        [0.0; 2],
-    );
+    let c = col as usize;
+    match cell.mode {
+        CELL_MODE_CHECK => {
+            set_item_checked(world, e, col, !cell.checked)?;
+            emit(
+                world,
+                t,
+                "item_edited",
+                cause,
+                Some(e),
+                [col as i64, 0],
+                [0.0; 2],
+            );
+        }
+        CELL_MODE_RANGE if !item_text(world, e, col)?.is_empty() => {
+            super::tree_edit::open_menu(world, t, e, c)
+        }
+        CELL_MODE_STRING | CELL_MODE_RANGE => super::tree_edit::open(world, t, e, c, &cell),
+        CELL_MODE_CUSTOM => {
+            super::tree_edit::custom_popup(world, t, e, c, false, cause);
+            emit(
+                world,
+                t,
+                "item_edited",
+                cause,
+                Some(e),
+                [col as i64, 0],
+                [0.0; 2],
+            );
+        }
+        _ => return Ok(false),
+    }
     Ok(true)
 }
 
@@ -2025,20 +2123,47 @@ component! {
 }
 
 component! {
+    /// Input of `luna.ui.tree.v1` `edit_selected`.
+    #[derive(Default)]
+    pub struct TreeNode { pub node: Option<Entity> }
+}
+
+component! {
+    /// Output of `luna.ui.tree.v1` `edit_selected`: 1 when the cursor cell edits.
+    #[derive(Default)]
+    pub struct TreeEdited { pub edited: u32 }
+}
+
+component! {
+    /// Input of `luna.ui.tree.v1` `drop_target`: a point of tree `node`'s rect space.
+    #[derive(Default)]
+    pub struct TreeDropAt { pub node: Option<Entity>, pub x: f32, pub y: f32 }
+}
+
+component! {
+    /// Output of `luna.ui.tree.v1` `drop_target`: the item a drag would drop on and its section
+    /// (`TREE_DROP_NONE` and no item where it would not).
+    #[derive(Default)]
+    pub struct TreeDropTarget { pub item: Option<Entity>, pub section: i32 }
+}
+
+component! {
     /// Output of the `luna.ui.tree.v1` entries that return nothing.
     #[derive(Default)]
     pub struct TreeDone {}
 }
 
 luna_app::api_facade! {
-    /// Typed calls into `luna.ui.tree.v1`: creating, selecting, folding and scrolling tree items
-    /// from any module.
+    /// Typed calls into `luna.ui.tree.v1`: creating, selecting, folding, scrolling and editing
+    /// tree items, and finding where a drag would drop, from any module.
     pub mod tree_api = "luna.ui.tree.v1" {
         0 => fn create_item(TreeCreateItem) -> TreeItemOut;
         1 => fn select(TreeSelect) -> TreeDone;
         2 => fn set_collapsed(TreeCollapse) -> TreeDone;
         3 => fn propagate_check(TreeCheck) -> TreeDone;
         4 => fn scroll_to_item(TreeScrollTo) -> TreeDone;
+        5 => fn edit_selected(TreeNode) -> TreeEdited;
+        6 => fn drop_target(TreeDropAt) -> TreeDropTarget;
     }
 }
 
@@ -2052,6 +2177,37 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     let live = |w: &World, e: Option<Entity>| e.filter(|&e| w.contains(e));
     let found = |r: Result<(), String>| r.map_or(NOT_FOUND, |_| OK);
     match call.entry {
+        5 => {
+            let Ok(i) = call.input::<TreeNode>() else {
+                return INVALID;
+            };
+            let Some(w) = call.world.write() else {
+                return WRONG_PHASE;
+            };
+            let Some(t) = live(w, i.node) else {
+                return NOT_FOUND;
+            };
+            match edit(w, t, events::CAUSE_API) {
+                Ok(e) => call.output(&TreeEdited { edited: e as u32 }),
+                Err(_) => NOT_FOUND,
+            }
+        }
+        6 => {
+            let Ok(i) = call.input::<TreeDropAt>() else {
+                return INVALID;
+            };
+            let Some(w) = call.world.write() else {
+                return WRONG_PHASE;
+            };
+            let Some(t) = live(w, i.node).filter(|&t| tree_config(w, t).is_ok()) else {
+                return NOT_FOUND;
+            };
+            let found = super::tree_view::tree_drop_target_at_position(w, t, [i.x, i.y]);
+            call.output(&TreeDropTarget {
+                item: found.map(|x| x.0),
+                section: found.map_or(TREE_DROP_NONE, |x| x.1),
+            })
+        }
         0 => {
             let Ok(i) = call.input::<TreeCreateItem>() else {
                 return INVALID;

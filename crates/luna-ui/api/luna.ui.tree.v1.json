@@ -1,7 +1,7 @@
 {
   "api": {
     "name": "luna.ui.tree.v1",
-    "minor": 0
+    "minor": 1
   },
   "functions": [
     {
@@ -120,6 +120,55 @@
       },
       "status": ["OK", "NOT_FOUND"],
       "doc": "Scrolls the tree of `item` vertically at its next layout so the item shows, centred with `center` 1 (Godot's `scroll_to_item`). `NOT_FOUND` if `item` is no item of a tree."
+    },
+    {
+      "name": "edit_selected",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::TreeNode",
+        "size": 8,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::TreeEdited",
+        "size": 4,
+        "align": 4,
+        "fields": [
+          { "name": "edited", "offset": 0, "kind": "u32", "count": 1 }
+        ]
+      },
+      "status": ["OK", "NOT_FOUND"],
+      "doc": "Edits the cursor cell of tree `node` (Godot's `edit_selected`): an editable check cell toggles and the tree emits `item_edited`; an editable string cell or numeric range opens its inline editor over the cell, an option range its option menu below it, a custom cell emits `custom_popup_edited` then `item_edited`. Returns `edited` 1 when the cell edits. `NOT_FOUND` if `node` is no tree or nothing is selected."
+    },
+    {
+      "name": "drop_target",
+      "since": 1,
+      "thread": "exclusive",
+      "input": {
+        "name": "luna-ui::TreeDropAt",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "node", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "x", "offset": 8, "kind": "f32", "count": 1 },
+          { "name": "y", "offset": 12, "kind": "f32", "count": 1 }
+        ]
+      },
+      "output": {
+        "name": "luna-ui::TreeDropTarget",
+        "size": 16,
+        "align": 8,
+        "fields": [
+          { "name": "item", "offset": 0, "kind": "entity", "count": 1 },
+          { "name": "section", "offset": 8, "kind": "i32", "count": 1 }
+        ]
+      },
+      "status": ["OK", "NOT_FOUND"],
+      "doc": "Where a drag at point (`x`, `y`) of tree `node`'s rect space would drop with the tree's `drop_mode_flags` (Godot's `get_drop_section_at_position` with the item there): the `item` and its `section`, -1 before it, 0 on it, 1 after it, 2 as its first child; no item and `section` -100 where it would not drop or without a drop mode. `NOT_FOUND` if `node` is no tree."
     }
   ]
 }
