@@ -13,6 +13,33 @@ fields = [
   { name = "prev_sibling", type = "entity" },
 ]
 
+[[entry.examples]]
+title = "Make one entity the last child of another, then take it out again"
+lang = "eval"
+code = '''
+import { Hierarchy } from "luna.core";
+const parent = luna.world.spawn([]);
+const child = luna.world.spawn([]);
+luna.world.attach(child, parent);
+const attached = luna.world.get(child, Hierarchy).parent === parent;
+luna.world.detach(child);
+return { attached, parent: luna.world.get(child, Hierarchy).parent };
+'''
+
+[[entry.examples]]
+title = "List an entity's children in order by walking its Hierarchy"
+lang = "eval"
+code = '''
+import { Hierarchy } from "luna.core";
+const parent = luna.world.spawn([]);
+for (let i = 0; i < 3; i++) luna.world.attach(luna.world.spawn([]), parent);
+const children = [];
+for (let c = luna.world.get(parent, Hierarchy).first_child; c; c = luna.world.get(c, Hierarchy).next_sibling) {
+  children.push(c);
+}
+return children;
+'''
+
 [[entry]]
 id = "luna-ecs::Prefab"
 kind = "component"

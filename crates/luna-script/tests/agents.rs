@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use common::*;
 use luna_abi::status;
-use luna_app::{ApiCall, App, CapError, Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_app::{
+    ApiCall, App, CapError, CapabilityDesc, Effects, Module, ModuleContext, ModuleError,
+    ModuleManifest,
+};
 use serde_json::{Value, json};
 
 luna_ecs::component! {
@@ -26,7 +29,8 @@ const MATH: &str = r#"{
   ]
 }"#;
 
-/// Provides `t.math.v1`, whose exclusive `add` adds to a running total.
+/// Provides `t.math.v1`, whose exclusive `add` adds to a running total, and the mutating
+/// capability `math.set`.
 struct Math;
 
 impl Module for Math {
@@ -34,6 +38,10 @@ impl Module for Math {
         ModuleManifest::new("t.math", "1.0.0").provides_api("t.math.v1", 0)
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.capability(
+            CapabilityDesc::new("math.set", Effects::Mutating),
+            |_, _| Ok(json!(true)),
+        )?;
         let total = AtomicU32::new(0);
         ctx.provide_api(MATH, move |call: &mut ApiCall| {
             let Ok(n) = call.input::<Number>() else {
@@ -164,54 +172,35 @@ fn eval_cannot_call_eval() {
 #[test]
 fn eval_invokes_capabilities_that_change_the_engine_only_when_its_grants_name_the_area() {
     let mut app = eval_app();
-    let spawn = r#"return luna.invoke("ecs.spawn", { components: {} }).entity > 0;"#;
+    app.add_module(Math).unwrap();
+    let set = r#"return luna.invoke("math.set", {});"#;
 
     assert!(eval(&mut app, r#"luna.invoke("ecs.symbol.list", {})"#).is_ok());
-    let r = eval(&mut app, spawn).unwrap_err();
+    let r = eval(&mut app, set).unwrap_err();
     assert_eq!(r.status(), status::DENIED, "{r}");
-    assert!(r.message().contains("\"invoke\": [\"ecs\"]"), "{r}");
+    assert!(r.message().contains("\"invoke\": [\"math\"]"), "{r}");
     let star = json!({ "grants": { "invoke": ["*"] } });
-    let r = eval_with(&mut app, spawn, star).unwrap_err();
+    let r = eval_with(&mut app, set, star).unwrap_err();
     assert_eq!(r.status(), status::DENIED, "{r}");
 
-    let named = json!({ "grants": { "invoke": ["ecs"] } });
-    assert_eq!(eval_with(&mut app, spawn, named).unwrap()["value"], true);
+    let named = json!({ "grants": { "invoke": ["math"] } });
+    assert_eq!(eval_with(&mut app, set, named).unwrap()["value"], true);
 }
 
 #[test]
-fn an_eval_denied_a_component_cannot_write_it_through_ecs_set() {
+fn eval_cannot_restore_a_world_snapshot_even_with_the_ecs_area_named() {
     let mut app = eval_app();
-    data_module(&mut app, "t.a");
-    data_module(&mut app, "t.b");
-    let e = spawn(&mut app, &[("t.a::N", &[0; 4]), ("t.b::N", &[0; 4])]);
-    let bits = e.to_bits();
-    let grants = json!({ "grants": { "world_write": ["t.a"], "invoke": ["ecs"] } });
-    let set = |c: &str| {
-        format!(
-            r#"luna.invoke("ecs.set", {{ entity: {bits}, components: {{ "{c}": {{ value: 5 }} }} }});"#
-        )
-    };
+    let grants = json!({ "grants": { "invoke": ["ecs"] } });
 
-    let r = eval_with(&mut app, &set("t.b::N"), grants.clone()).unwrap_err();
+    let code = r#"luna.invoke("ecs.snapshot.restore", { snapshot: [] });"#;
+    let r = eval_with(&mut app, code, grants).unwrap_err();
+
     assert_eq!(r.status(), status::DENIED, "{r}");
-    assert!(r.message().contains("`t.b::N` of module `t.b`"), "{r}");
-    let r = eval_with(
-        &mut app,
-        r#"luna.invoke("ecs.spawn", { components: { "t.b::N": { value: 5 } } });"#,
-        grants.clone(),
+    assert!(
+        r.message()
+            .contains("does not invoke `ecs.snapshot.restore`"),
+        "{r}"
     );
-    assert_eq!(r.unwrap_err().status(), status::DENIED);
-    assert!(eval_with(&mut app, &set("t.a::N"), grants.clone()).is_ok());
-    assert_eq!(u32_of(&app, e, "t.a::N"), Some(5));
-    assert_eq!(u32_of(&app, e, "t.b::N"), Some(0));
-
-    for code in [
-        r#"luna.invoke("ecs.despawn", { entity: luna.world.singleton("luna.script") });"#,
-        r#"luna.invoke("ecs.snapshot.restore", { snapshot: {} });"#,
-    ] {
-        let r = eval_with(&mut app, code, grants.clone()).unwrap_err();
-        assert_eq!(r.status(), status::DENIED, "{code}: {r}");
-    }
 }
 
 #[test]

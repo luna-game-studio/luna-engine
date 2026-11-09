@@ -30,10 +30,15 @@ fn lifecycle(test: &str) {
     app.load_hot_module(&path).unwrap();
     assert_eq!(app.module_state("counter"), Some(ModuleState::Enabled));
     assert_eq!(app.invoke("counter.spawn", json!({})).unwrap(), json!({}));
-    let found = app
-        .invoke("ecs.query", json!({ "components": ["counter::Counter"] }))
-        .unwrap();
-    let a = Entity::from_bits(found["entities"][0].as_u64().unwrap()).unwrap();
+    let with = vec![counter_id(&app)];
+    let desc = luna_ecs::QueryDesc {
+        with,
+        ..Default::default()
+    };
+    let mut q = app.world.query_dynamic(desc).unwrap();
+    let mut found = Vec::new();
+    q.for_each_chunk_raw(&mut app.world, |c| found.extend_from_slice(c.entities));
+    let a = found[0];
     let b = spawn_counter(&mut app, 10);
     for _ in 0..3 {
         app.update();
@@ -230,14 +235,10 @@ fn a_native_hot_module_registers_a_system_that_runs_on_update() {
 fn events_and_blobs(form: Form) {
     let mut app = App::new();
     add_counter(&mut app, form).unwrap();
-    let spawned = app
-        .invoke(
-            "ecs.spawn",
-            json!({ "components": { "counter::Counter": { "value": 0 } },
-                    "blobs": { "counter::label": "first" } }),
-        )
-        .unwrap();
-    let a = spawned["entity"].as_u64().unwrap();
+    let a = spawn_counter(&mut app, 0);
+    let label = app.world.blob_id("counter::label").unwrap();
+    app.world.set_blob(a, label, b"first".to_vec());
+    let a = a.to_bits();
     let b = spawn_counter(&mut app, 10).to_bits();
     app.update();
     app.update();

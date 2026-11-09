@@ -1,5 +1,5 @@
-//! The demo App's capability catalog while agents move to `script.eval`: every capability either
-//! stays, being on the keep list, or is deprecated in favour of eval code its doc entry shows.
+//! The demo App's capability catalog: agents work through `script.eval`, and the catalog holds
+//! only what eval reaches through `luna.invoke`.
 
 use luna::App;
 use luna::luna_renderer::{Backend, RendererConfig, Target};
@@ -69,12 +69,6 @@ const KEEP: &[&str] = &[
     "physics.vehicle.create",
     "physics.ragdoll.enable",
     "physics.ragdoll_pose.set",
-    // Settings the physics module keeps outside the World.
-    "physics.gravity.set",
-    "physics.settings.set",
-    "physics.pause",
-    "physics.debug_draw.set",
-    "physics.group_filter.create",
 ];
 
 /// The demo App with eval on, as the demo runs it.
@@ -103,49 +97,35 @@ fn running() -> App {
 }
 
 #[test]
-fn every_kept_capability_is_on_the_keep_list() {
+fn the_catalog_holds_only_the_keep_list() {
     let app = demo();
-    let caps = app.capabilities().iter().map(|(_, d)| d);
-    let kept: Vec<&str> = caps
-        .filter(|d| d.deprecated.is_none() && !KEEP.contains(&d.id.as_str()))
-        .map(|d| d.id.as_str())
-        .collect();
-    assert!(kept.is_empty(), "neither kept nor deprecated: {kept:?}");
+    let mut ids: Vec<&str> = app.capabilities().iter().map(|(_, d)| d.id.as_str()).collect();
+    ids.sort_unstable();
+    let mut keep = KEEP.to_vec();
+    keep.sort_unstable();
+    assert_eq!(ids, keep);
 }
 
 #[test]
-fn every_deprecated_capability_has_a_running_eval_example() {
+fn every_eval_example_runs_on_the_demo() {
     let mut app = demo();
-    let deprecated: Vec<(String, String)> = app
-        .capabilities()
-        .iter()
-        .filter_map(|(_, d)| Some((d.id.clone(), d.deprecated.clone()?)))
+    let listed = app.invoke("docs.search", json!({ "query": "" })).unwrap();
+    let ids: Vec<String> = (listed["hits"].as_array().unwrap().iter())
+        .map(|h| h["id"].as_str().unwrap().to_string())
         .collect();
-    assert!(!deprecated.is_empty());
     let mut problems = Vec::new();
-    for (id, why) in &deprecated {
-        if KEEP.contains(&id.as_str()) {
-            problems.push(format!("{id} is on the keep list"));
-        }
-        if !why.contains("script.eval") {
-            problems.push(format!(
-                "{id}: `deprecated` names no script.eval code: {why}"
-            ));
-        }
+    let mut ran = 0;
+    for id in &ids {
         let got = app.invoke("docs.get", json!({ "id": id })).unwrap();
         let examples = got["entry"]["examples"].as_array().cloned();
-        let evals: Vec<String> = (examples.into_iter().flatten())
-            .filter(|x| x["lang"] == "eval")
-            .map(|x| x["code"].as_str().unwrap().to_string())
-            .collect();
-        if evals.is_empty() {
-            problems.push(format!("{id} has no eval example"));
-        }
-        for code in evals {
+        for x in examples.into_iter().flatten().filter(|x| x["lang"] == "eval") {
+            ran += 1;
+            let code = x["code"].as_str().unwrap();
             if let Err(e) = running().invoke("script.eval", json!({ "code": code })) {
                 problems.push(format!("{id}: the eval example fails: {e}"));
             }
         }
     }
+    assert!(ran > 50, "only {ran} eval examples");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

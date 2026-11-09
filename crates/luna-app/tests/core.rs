@@ -1,5 +1,8 @@
-use luna_app::{App, CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
-use luna_ecs::{ChannelDesc, Component, Entity, component};
+use luna_app::{
+    App, CapError, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleManifest,
+    ModuleState,
+};
+use luna_ecs::{Entity, component};
 use serde_json::{Value, json};
 
 struct Named(&'static str, &'static [&'static str]);
@@ -106,19 +109,9 @@ fn the_core_capabilities_are_in_the_catalog() {
         [
             "docs.get",
             "docs.search",
-            "ecs.attach",
-            "ecs.child.list",
             "ecs.component.list",
-            "ecs.despawn",
-            "ecs.detach",
-            "ecs.event.read",
-            "ecs.get",
-            "ecs.query",
-            "ecs.set",
-            "ecs.singleton.get",
             "ecs.snapshot.restore",
             "ecs.snapshot.save",
-            "ecs.spawn",
             "ecs.symbol.list",
             "module.disable",
             "module.enable",
@@ -163,66 +156,23 @@ fn ecs_components_lists_registered_component_descriptors() {
     assert_eq!(got["components"].as_array().unwrap().len(), 7);
 }
 
-#[test]
-fn entities_are_spawned_read_queried_and_despawned_by_component_name() {
-    let mut app = App::new();
-    app.world.register::<Position>();
-    app.world.register::<Frozen>();
+/// Its capability `spawner.spawn` spawns an entity and adds a second component to it.
+struct Spawner;
 
-    let spawned = app
-        .invoke(
-            "ecs.spawn",
-            json!({ "components": { "luna-app::Position": { "x": 1.5 }, "luna-app::Frozen": {} } }),
+impl Module for Spawner {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("t.spawner", "1.0.0")
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.capability(
+            CapabilityDesc::new("spawner.spawn", Effects::Mutating),
+            |app, _| {
+                let e = app.world.spawn((Position { x: 1.0, y: 0.0 },));
+                app.world.insert(e, (Frozen {},));
+                Ok(json!(e.to_bits()))
+            },
         )
-        .unwrap();
-    let bits = spawned["entity"].as_u64().unwrap();
-    let e = Entity::from_bits(bits).unwrap();
-    assert_eq!(
-        app.world.get::<Position>(e),
-        Some(&Position { x: 1.5, y: 0.0 })
-    );
-    app.world.spawn((Position { x: 9.0, y: 9.0 },));
-
-    let got = app.invoke("ecs.get", json!({ "entity": bits })).unwrap();
-    assert_eq!(
-        got,
-        json!({ "entity": bits, "components": { "luna-app::Position": { "x": 1.5, "y": 0.0 }, "luna-app::Frozen": {} },
-                "blobs": {} })
-    );
-
-    let q = app
-        .invoke("ecs.query", json!({ "components": ["luna-app::Position"] }))
-        .unwrap();
-    assert_eq!(q["total"], json!(2));
-    let q = app
-        .invoke(
-            "ecs.query",
-            json!({ "components": ["luna-app::Position", "luna-app::Frozen"] }),
-        )
-        .unwrap();
-    assert_eq!(q, json!({ "entities": [bits], "total": 1 }));
-    let q = app
-        .invoke(
-            "ecs.query",
-            json!({ "components": ["luna-app::Position"], "limit": 1 }),
-        )
-        .unwrap();
-    assert_eq!(
-        (q["entities"].as_array().unwrap().len(), &q["total"]),
-        (1, &json!(2))
-    );
-
-    assert_eq!(
-        app.invoke("ecs.despawn", json!({ "entity": bits }))
-            .unwrap(),
-        json!({ "despawned": true })
-    );
-    assert!(!app.world.contains(e));
-    assert_eq!(
-        app.invoke("ecs.despawn", json!({ "entity": bits }))
-            .unwrap(),
-        json!({ "despawned": false })
-    );
+    }
 }
 
 #[test]
@@ -230,55 +180,11 @@ fn a_capability_invocation_takes_one_tick_for_all_its_writes() {
     let mut app = App::new();
     app.world.register::<Position>();
     app.world.register::<Frozen>();
+    app.add_module(Spawner).unwrap();
     let before = app.world.change_tick();
-    app.invoke(
-        "ecs.spawn",
-        json!({ "components": { "luna-app::Position": { "x": 1.0 }, "luna-app::Frozen": {} } }),
-    )
-    .unwrap();
+    app.invoke("spawner.spawn", json!({})).unwrap();
     assert_eq!(app.world.change_tick().wrapping_sub(before), 1);
     assert!(!app.world.in_run(), "the run ends with the invocation");
-}
-
-#[test]
-fn ecs_capabilities_report_bad_arguments() {
-    let mut app = App::new();
-    app.world.register::<Position>();
-    let invalid = |app: &mut App, id: &str, args: serde_json::Value| match app.invoke(id, args) {
-        Err(CapError::InvalidArgs(m)) => m,
-        other => panic!("expected invalid args, got {other:?}"),
-    };
-    assert!(
-        invalid(
-            &mut app,
-            "ecs.spawn",
-            json!({ "components": { "nope::Thing": {} } })
-        )
-        .contains("nope::Thing")
-    );
-    assert!(
-        invalid(
-            &mut app,
-            "ecs.spawn",
-            json!({ "components": { "luna-app::Position": { "z": 1 } } })
-        )
-        .contains("z")
-    );
-    assert!(
-        invalid(
-            &mut app,
-            "ecs.query",
-            json!({ "components": ["nope::Thing"] })
-        )
-        .contains("nope::Thing")
-    );
-    assert!(invalid(&mut app, "ecs.get", json!({ "entity": "x" })).contains("entity"));
-    let dead = app.world.spawn_empty();
-    app.world.despawn(dead);
-    assert!(matches!(
-        app.invoke("ecs.get", json!({ "entity": dead.to_bits() })),
-        Err(CapError::Failed(_))
-    ));
 }
 
 mod common;
@@ -302,90 +208,6 @@ fn hot_modules_can_be_loaded_and_reloaded_through_capabilities() {
     assert!(err.to_string().contains("no/such/libmodule.so"), "{err}");
 }
 
-#[test]
-fn blobs_are_spawned_and_read_by_name_as_text_or_bytes() {
-    let mut app = App::new();
-    app.world.register::<Position>();
-    let text = app.world.register_blob("luna-app::text");
-    app.world.register_blob("luna-app::raw");
-    let spawned = app
-        .invoke(
-            "ecs.spawn",
-            json!({ "components": { "luna-app::Position": {} },
-                    "blobs": { "luna-app::text": "hi", "luna-app::raw": [0, 255] } }),
-        )
-        .unwrap();
-    let bits = spawned["entity"].as_u64().unwrap();
-    let e = Entity::from_bits(bits).unwrap();
-    assert_eq!(app.world.blob(e, text), Some(&b"hi"[..]));
-    let got = app.invoke("ecs.get", json!({ "entity": bits })).unwrap();
-    assert_eq!(
-        got["blobs"],
-        json!({ "luna-app::text": "hi", "luna-app::raw": [0, 255] })
-    );
-
-    let bad = app.invoke(
-        "ecs.spawn",
-        json!({ "components": {}, "blobs": { "nope::blob": "x" } }),
-    );
-    assert!(
-        matches!(&bad, Err(CapError::InvalidArgs(m)) if m.contains("nope::blob")),
-        "{bad:?}"
-    );
-}
-
-component! {
-    pub struct Note { pub from: Entity, pub value: i32, pub pad: u32 }
-}
-
-#[test]
-fn ecs_events_reads_a_channel_with_records_decoded_by_field() {
-    let mut app = App::new();
-    let ch = app
-        .world
-        .register_channel(ChannelDesc {
-            record: Note::descriptor(),
-            capacity: 2,
-            payload_bytes: 64,
-        })
-        .unwrap();
-    let from = app.world.spawn((Frozen {},));
-    for (value, payload) in [(0i32, &b""[..]), (1, &[0, 255][..]), (2, &b"two"[..])] {
-        let record = [
-            &from.to_bits().to_ne_bytes()[..],
-            &value.to_ne_bytes(),
-            &[0; 4],
-        ]
-        .concat();
-        app.world.send_event(ch, &record, payload).unwrap();
-    }
-    let note = |value: i32| json!({ "from": from.to_bits(), "value": value, "pad": 0 });
-
-    let got = app
-        .invoke("ecs.event.read", json!({ "channel": "luna-app::Note" }))
-        .unwrap();
-    assert_eq!(
-        got,
-        json!({ "events": [{ "seq": 1, "step": 0, "resimulating": false, "record": note(1), "payload": [0, 255] },
-                           { "seq": 2, "step": 0, "resimulating": false, "record": note(2), "payload": "two" }],
-                "next": 3, "missed": 1 })
-    );
-    let got = app
-        .invoke(
-            "ecs.event.read",
-            json!({ "channel": "luna-app::Note", "since": 1, "limit": 1 }),
-        )
-        .unwrap();
-    assert_eq!(
-        got,
-        json!({ "events": [{ "seq": 1, "step": 0, "resimulating": false, "record": note(1), "payload": [0, 255] }], "next": 2, "missed": 0 })
-    );
-    assert!(matches!(
-        app.invoke("ecs.event.read", json!({ "channel": "nope::Event" })),
-        Err(CapError::InvalidArgs(m)) if m.contains("nope::Event")
-    ));
-}
-
 component! {
     pub struct Mass { pub kg: f32, pub fixed: bool }
 }
@@ -402,110 +224,6 @@ impl Default for Mass {
 component! {
     pub struct Rect { pub w: f32 }
     flags: OUTPUT
-}
-
-component! {
-    pub struct Link { pub to: u32 }
-    flags: MANAGED
-}
-
-#[test]
-fn spawn_without_fields_gets_the_component_defaults() {
-    let mut app = App::new();
-    app.world.register::<Mass>();
-    let spawned = app
-        .invoke(
-            "ecs.spawn",
-            json!({ "components": { "luna-app::Mass": {} } }),
-        )
-        .unwrap();
-    let e = Entity::from_bits(spawned["entity"].as_u64().unwrap()).unwrap();
-    assert_eq!(
-        app.world.get::<Mass>(e),
-        Some(&Mass {
-            kg: 1.0,
-            fixed: true
-        })
-    );
-    let spawned = app
-        .invoke(
-            "ecs.spawn",
-            json!({ "components": { "luna-app::Mass": { "kg": 3.0 } } }),
-        )
-        .unwrap();
-    let e = Entity::from_bits(spawned["entity"].as_u64().unwrap()).unwrap();
-    assert_eq!(
-        app.world.get::<Mass>(e),
-        Some(&Mass {
-            kg: 3.0,
-            fixed: true
-        })
-    );
-}
-
-#[test]
-fn ecs_set_writes_the_given_fields_and_adds_missing_components_from_defaults() {
-    let mut app = App::new();
-    app.world.register::<Mass>();
-    let e = app.world.spawn((Position { x: 1.0, y: 2.0 },));
-    let got = app
-        .invoke(
-            "ecs.set",
-            json!({ "entity": e.to_bits(), "components": {
-                "luna-app::Position": { "y": 5.0 }, "luna-app::Mass": { "kg": 2.0 } } }),
-        )
-        .unwrap();
-    assert_eq!(got, json!({ "entity": e.to_bits() }));
-    assert_eq!(
-        app.world.get::<Position>(e),
-        Some(&Position { x: 1.0, y: 5.0 })
-    );
-    assert_eq!(
-        app.world.get::<Mass>(e),
-        Some(&Mass {
-            kg: 2.0,
-            fixed: true
-        })
-    );
-}
-
-#[test]
-fn ecs_set_on_an_output_or_managed_component_is_denied_and_writes_nothing() {
-    let mut app = App::new();
-    app.world.register::<Rect>();
-    app.world.register::<Link>();
-    let e = app
-        .world
-        .spawn((Position { x: 1.0, y: 2.0 }, Rect { w: 4.0 }));
-    for name in ["luna-app::Rect", "luna-app::Link"] {
-        let r = app.invoke(
-            "ecs.set",
-            json!({ "entity": e.to_bits(), "components": {
-                "luna-app::Position": { "x": 9.0 }, name: { } } }),
-        );
-        assert!(
-            matches!(&r, Err(CapError::Denied(m)) if m.contains(name)),
-            "{r:?}"
-        );
-        assert_eq!(r.unwrap_err().status(), luna_abi::status::DENIED);
-    }
-    assert_eq!(
-        app.world.get::<Position>(e),
-        Some(&Position { x: 1.0, y: 2.0 })
-    );
-    assert_eq!(app.world.get::<Rect>(e), Some(&Rect { w: 4.0 }));
-}
-
-#[test]
-fn ecs_set_on_a_missing_entity_is_not_found() {
-    let mut app = App::new();
-    let dead = app.world.spawn_empty();
-    app.world.despawn(dead);
-    let r = app.invoke(
-        "ecs.set",
-        json!({ "entity": dead.to_bits(), "components": {} }),
-    );
-    assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");
 }
 
 #[test]
@@ -533,82 +251,6 @@ fn ecs_symbol_list_lists_interned_names_in_id_order() {
         app.invoke("ecs.symbol.list", json!({})).unwrap(),
         json!({ "symbols": ["", "status", "status.burning", "jump"] })
     );
-}
-
-#[test]
-fn ecs_singleton_get_reads_a_singleton_by_name() {
-    let mut app = App::new();
-    let s = app.world.singleton("game.rules");
-    app.world.insert(s, (Position { x: 3.0, y: 4.0 },));
-    let got = app
-        .invoke("ecs.singleton.get", json!({ "name": "game.rules" }))
-        .unwrap();
-    assert_eq!(
-        got,
-        json!({ "name": "game.rules", "entity": s.to_bits(),
-                "components": { "luna-app::Position": { "x": 3.0, "y": 4.0 } }, "blobs": {} })
-    );
-    let r = app.invoke("ecs.singleton.get", json!({ "name": "nope" }));
-    assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");
-}
-
-#[test]
-fn entities_are_attached_listed_and_detached_through_capabilities() {
-    let mut app = App::new();
-    let [root, a, b] = [(); 3].map(|_| app.world.spawn_empty().to_bits());
-    let attach = |app: &mut App, args| app.invoke("ecs.attach", args).unwrap();
-    attach(&mut app, json!({ "entity": b, "parent": root }));
-    assert_eq!(
-        attach(
-            &mut app,
-            json!({ "entity": a, "parent": root, "before": b })
-        ),
-        json!({ "entity": a, "parent": root })
-    );
-    let list = |app: &mut App, e| {
-        app.invoke("ecs.child.list", json!({ "entity": e }))
-            .unwrap()
-    };
-    assert_eq!(
-        list(&mut app, root),
-        json!({ "entity": root, "parent": null, "children": [a, b] })
-    );
-    assert_eq!(list(&mut app, b)["parent"], json!(root));
-
-    assert_eq!(
-        app.invoke("ecs.detach", json!({ "entity": a })).unwrap(),
-        json!({ "entity": a })
-    );
-    assert_eq!(list(&mut app, root)["children"], json!([b]));
-
-    app.invoke("ecs.despawn", json!({ "entity": root }))
-        .unwrap();
-    assert!(!app.world.contains(Entity::from_bits(b).unwrap()));
-    assert!(app.world.contains(Entity::from_bits(a).unwrap()));
-}
-
-#[test]
-fn hierarchy_capabilities_refuse_cycles_dead_entities_and_generic_writes() {
-    let mut app = App::new();
-    let [root, a] = [(); 2].map(|_| app.world.spawn_empty().to_bits());
-    app.invoke("ecs.attach", json!({ "entity": a, "parent": root }))
-        .unwrap();
-    let r = app.invoke("ecs.attach", json!({ "entity": root, "parent": a }));
-    assert!(matches!(r, Err(CapError::InvalidArgs(_))), "{r:?}");
-    let dead = app.world.spawn_empty();
-    app.world.despawn(dead);
-    let r = app.invoke(
-        "ecs.attach",
-        json!({ "entity": dead.to_bits(), "parent": root }),
-    );
-    assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");
-    let r = app.invoke("ecs.child.list", json!({ "entity": dead.to_bits() }));
-    assert!(matches!(r, Err(CapError::NotFound(_))), "{r:?}");
-    let r = app.invoke(
-        "ecs.set",
-        json!({ "entity": a, "components": { "luna-ecs::Hierarchy": {} } }),
-    );
-    assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
 }
 
 #[test]

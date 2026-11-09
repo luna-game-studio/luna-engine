@@ -148,11 +148,11 @@ fn an_empty_query_lists_every_entry_that_passes_the_filters_in_id_order() {
 #[test]
 fn the_core_s_entries_load_with_the_app() {
     let mut app = App::new();
-    let got = get(&mut app, "ecs.spawn").unwrap();
+    let got = get(&mut app, "ecs.snapshot.save").unwrap();
     assert_eq!(got["module"], "luna.core");
     assert_eq!(got["entry"]["kind"], "capability");
-    let found = search(&mut app, json!({ "query": "spawn entity" }));
-    assert_eq!(found[0], "ecs.spawn");
+    let guides = json!({ "query": "spawn entity", "kind": "operation" });
+    assert_eq!(search(&mut app, guides)[0], "op.ecs.edit_entities");
 }
 
 #[test]

@@ -48,7 +48,7 @@ impl Module for Caller {
     }
 }
 
-/// Counts the runs of its `Last` system.
+/// Counts the runs of its `Last` system; `victim.spawn` spawns an empty entity.
 struct Victim;
 
 impl Module for Victim {
@@ -60,6 +60,10 @@ impl Module for Victim {
         ctx.add_system(Stage::Last, "test.victim.count", |_: &mut World| {
             LAST_RUNS.set(LAST_RUNS.get() + 1)
         });
+        ctx.capability(
+            CapabilityDesc::new("victim.spawn", Effects::Mutating),
+            |app, _| Ok(json!({ "entity": app.world.spawn_empty().to_bits() })),
+        )?;
         ctx.capability(
             CapabilityDesc::new("victim.get", Effects::ReadOnly),
             |_, _| Ok(json!(LAST_RUNS.get())),
@@ -101,12 +105,12 @@ fn invocations_queued_after_a_restore_that_rewound_the_queue_still_run() {
     let saved = app.invoke("ecs.snapshot.save", json!({ "channels": true }));
     let snapshot = saved.unwrap()["snapshot"].clone();
     for _ in 0..3 {
-        invoke_async(&mut app.world, "ecs.spawn", json!({ "components": {} })).unwrap();
+        invoke_async(&mut app.world, "victim.spawn", json!({})).unwrap();
     }
     app.update();
     app.invoke("ecs.snapshot.restore", json!({ "snapshot": snapshot }))
         .unwrap();
-    let ticket = invoke_async(&mut app.world, "ecs.spawn", json!({ "components": {} })).unwrap();
+    let ticket = invoke_async(&mut app.world, "victim.spawn", json!({})).unwrap();
     assert_eq!(results_of_next_frame(&mut app), vec![ticket]);
 }
 
@@ -122,7 +126,7 @@ fn results_of_next_frame(app: &mut App) -> Vec<u64> {
 #[test]
 fn invocations_queued_in_a_restored_snapshot_do_not_run() {
     let mut saved = app();
-    invoke_async(&mut saved.world, "ecs.spawn", json!({ "components": {} })).unwrap();
+    invoke_async(&mut saved.world, "victim.spawn", json!({})).unwrap();
     let snapshot = saved.invoke("ecs.snapshot.save", json!({ "channels": true }));
     let mut app = app();
     app.invoke(
@@ -136,7 +140,7 @@ fn invocations_queued_in_a_restored_snapshot_do_not_run() {
 #[test]
 fn invocations_run_in_queue_order_and_each_gets_its_own_ticket() {
     let mut app = app();
-    ask(&mut app, "ecs.spawn", json!({ "components": {} }));
+    ask(&mut app, "victim.spawn", json!({}));
     ask(&mut app, "victim.get", json!({}));
     app.update();
     app.update();
@@ -150,17 +154,17 @@ fn invocations_run_in_queue_order_and_each_gets_its_own_ticket() {
 #[test]
 fn a_failing_invocation_posts_its_error() {
     let mut app = app();
-    ask(&mut app, "ecs.spawm", json!({}));
-    ask(&mut app, "ecs.get", json!({}));
+    ask(&mut app, "victim.gte", json!({}));
+    ask(&mut app, "ecs.snapshot.restore", json!({}));
     app.update();
     app.update();
     let got = answers(&mut app);
     let Err(CapError::Unknown { id, suggestions }) = &got[0].1 else {
         panic!("{:?}", got[0]);
     };
-    assert_eq!(id, "ecs.spawm");
-    assert!(suggestions.contains(&"ecs.spawn".to_string()));
-    assert!(matches!(&got[1].1, Err(CapError::InvalidArgs(m)) if m.contains("entity")));
+    assert_eq!(id, "victim.gte");
+    assert!(suggestions.contains(&"victim.get".to_string()));
+    assert!(matches!(&got[1].1, Err(CapError::InvalidArgs(m)) if m.contains("snapshot")));
 }
 
 #[test]

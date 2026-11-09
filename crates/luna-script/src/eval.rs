@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use luna_abi::status;
-use luna_app::{App, Boundary, CapError, Effects, Grants, Limits, ModuleState};
+use luna_app::{App, CapError, Effects, Grants, Limits, ModuleState};
 use luna_ecs::{ChannelId, World};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Statement;
@@ -35,16 +35,9 @@ fn invalid(why: impl Into<String>) -> CapError {
 
 /// Refuses a capability call an eval's own grants do not cover, before it runs with the
 /// capability's rights: `script.eval` itself; a mutating or destructive capability whose area
-/// the grants do not name (`*` opens only read-only capabilities); and a core World
-/// capability that would write a component the eval's `Boundary` refuses or change the script
-/// host's singleton.
-pub(crate) fn check_invoke(
-    app: &App,
-    boundary: &Boundary,
-    eval: &Eval,
-    id: &str,
-    args: &Value,
-) -> Result<(), Fail> {
+/// the grants do not name (`*` opens only read-only capabilities); and a changing core World
+/// capability (`ecs.snapshot.restore`), which replaces data the eval's grants cannot check.
+pub(crate) fn check_invoke(app: &App, eval: &Eval, id: &str) -> Result<(), Fail> {
     let denied = |why: String| Err((status::DENIED, why));
     // An unknown id fails in `App::invoke` with the closest ids.
     let Some(desc) = app.capabilities().get(id) else {
@@ -66,37 +59,13 @@ pub(crate) fn check_invoke(
             desc.effects.as_str()
         ));
     }
-    if area != "ecs" {
-        return Ok(());
-    }
-    // The core's World capabilities write any data they are given: they get the eval's checks.
-    let world = &app.world;
-    let host = eval.host.map(|e| e.to_bits());
-    let targets = ["entity", "parent"].map(|k| args.get(k).and_then(Value::as_u64));
-    if host.is_some() && targets.contains(&host) {
+    if area == "ecs" {
         return denied(format!(
-            "invokes `{id}` on the `luna.script` singleton, which holds the eval policy"
-        ));
-    }
-    match id {
-        "ecs.spawn" | "ecs.set" => {
-            let names = args.get("components").and_then(Value::as_object);
-            let mut ids = names.into_iter().flatten();
-            let denial = ids.find_map(|(n, _)| {
-                let c = world.component_id_by_name(n)?;
-                boundary.write_denied(world, c)
-            });
-            match denial {
-                Some(why) => denied(format!("invokes `{id}`, which writes {why}")),
-                None => Ok(()),
-            }
-        }
-        "ecs.despawn" | "ecs.attach" | "ecs.detach" => Ok(()),
-        _ => denied(format!(
             "script.eval does not invoke `{id}`, which changes World data its grants cannot \
              check"
-        )),
+        ));
     }
+    Ok(())
 }
 
 /// The policy's eval grants: the JSON grants in the `luna.script` singleton's blob

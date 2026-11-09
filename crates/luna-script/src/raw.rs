@@ -472,13 +472,7 @@ impl Scope<'_, '_> {
     /// Runs capability `id` with `args` now, if the manifest's `grants.invoke` lists its area
     /// (and, for an eval, its own grants allow the call); returns its JSON result.
     fn invoke(&mut self, areas: &[String], id: &str, args: &str) -> Result<String, Fail> {
-        let Scope::Invoke {
-            app,
-            eval,
-            boundary,
-            ..
-        } = self
-        else {
+        let Scope::Invoke { app, eval, .. } = self else {
             return Err(phase("cx.invoke()"));
         };
         // SAFETY: a capability's App, which the script's call holds exclusively; the World
@@ -495,7 +489,7 @@ impl Scope<'_, '_> {
         }
         let args = parse(args)?;
         if let Some(eval) = eval {
-            crate::eval::check_invoke(app, boundary, eval, id, &args)?;
+            crate::eval::check_invoke(app, eval, id)?;
         }
         app.invoke(id, args).map(|v| v.to_string()).map_err(cap)
     }

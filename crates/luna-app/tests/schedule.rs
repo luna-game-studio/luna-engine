@@ -243,8 +243,6 @@ fn the_fixed_stages_run_once_per_update_in_a_headless_app() {
     .unwrap();
     assert_eq!(frame(&mut app), ["tick"]);
     assert_eq!(frame(&mut app), ["tick"]);
-    let core = app
-        .invoke("ecs.singleton.get", json!({ "name": "luna.core" }))
-        .unwrap();
-    assert_eq!(core["components"]["luna-ecs::FixedTime"]["step"], 2);
+    let core = app.world.find_singleton("luna.core").unwrap();
+    assert_eq!(app.world.get::<luna_ecs::FixedTime>(core).unwrap().step, 2);
 }
