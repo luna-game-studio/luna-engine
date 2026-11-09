@@ -570,6 +570,7 @@ impl App {
                 "module `{name}` is not enabled"
             )));
         }
+        let before = registered(&self.world);
         let foreign = self.foreign(i);
         let (earlier, rest) = self.modules.split_at_mut(i);
         let rec = &mut rest[0];
@@ -587,6 +588,10 @@ impl App {
         };
         let r = f(&mut ctx);
         rec.systems.extend(ctx.systems);
+        let new = registered_since(&self.world, before);
+        rec.owned.components.extend(new.components);
+        rec.owned.channels.extend(new.channels);
+        rec.owned.blobs.extend(new.blobs);
         Ok(r)
     }
 

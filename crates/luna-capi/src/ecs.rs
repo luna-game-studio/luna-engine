@@ -10,8 +10,8 @@ use luna_ecs::{
 };
 
 use crate::module::{
-    Reg, SystemReg, UserData, add_registration, created_by_c, next_system_id, note_created,
-    remove_system,
+    Reg, SystemReg, UserData, add_registration, created_by_c, in_open_module, next_system_id,
+    note_created, remove_system,
 };
 use crate::*;
 
@@ -394,7 +394,7 @@ pub unsafe extern "C" fn luna_component_register(
         let desc = reflect::parse_descriptor(&json_arg(json, len, "json")?)
             .or_else(|e| err(LUNA_ERR_INVALID, e.0))?;
         let new = app.world.component_id_by_name(&desc.name).is_none();
-        let id = app.world.register_dynamic(desc)?;
+        let id = in_open_module(app, |w| w.register_dynamic(desc))?;
         if new {
             note_created(app, id);
         }

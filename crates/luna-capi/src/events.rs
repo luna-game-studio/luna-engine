@@ -5,6 +5,7 @@ use std::ffi::c_char;
 use luna_app::reflect;
 use luna_ecs::{ChannelDesc, ChannelId, Event, EventCursor, World};
 
+use crate::module::in_open_module;
 use crate::*;
 
 /// Precedes each event in the buffer `luna_events_read` fills: the record (`record_len` bytes)
@@ -63,7 +64,8 @@ pub unsafe extern "C" fn luna_events_register(
         let app = self::app(app)?;
         let desc = reflect::parse_channel(&json_arg(json, len, "json")?)
             .or_else(|e| err(LUNA_ERR_INVALID, e.0))?;
-        put(out_id, app.world.register_channel(desc)?.0, "out_id")
+        let id = in_open_module(app, |w| w.register_channel(desc))?;
+        put(out_id, id.0, "out_id")
     })
 }
 

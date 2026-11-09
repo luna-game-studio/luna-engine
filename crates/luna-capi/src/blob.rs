@@ -4,6 +4,7 @@ use std::ffi::c_char;
 
 use luna_ecs::{BlobId, Entity, World};
 
+use crate::module::in_open_module;
 use crate::*;
 
 fn live(world: &World, bits: u64) -> Res<Entity> {
@@ -27,7 +28,11 @@ pub unsafe extern "C" fn luna_blob_register(
     guard(|| {
         let app = self::app(app)?;
         let name = text(name, len, "name")?;
-        put(out_id, app.world.register_blob(name).0, "out_id")
+        put(
+            out_id,
+            in_open_module(app, |w| w.register_blob(name)).0,
+            "out_id",
+        )
     })
 }
 

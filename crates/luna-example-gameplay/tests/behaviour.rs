@@ -18,7 +18,7 @@ use tokio::runtime::Runtime;
 const ZONE: &str = include_str!("../damage_zone.json");
 const HEALTH: &str = "luna-example-gameplay::Health";
 
-/// A body at `x` on the ground plane with 100 health, tagged with `tags`.
+/// A body floating at `x` on the ground plane with 100 health, tagged with `tags`.
 fn creature(x: f32, tags: &[u32]) -> Value {
     let mut ids = [0u32; 15];
     ids[..tags.len()].copy_from_slice(tags);
@@ -26,7 +26,8 @@ fn creature(x: f32, tags: &[u32]) -> Value {
         { "id": 1, "components": {
             "luna-scene::Transform": { "translation": [x, 0.0, 0.0] },
             "luna-physics-module::RigidBody": { "shape": 2, "motion_type": 2, "layer": 1,
-                "allow_sleeping": false, "allowed_dofs": 63, "group_filter": 4294967295u64 },
+                "allow_sleeping": false, "allowed_dofs": 63, "group_filter": 4294967295u64,
+                "gravity_factor": 0.0 },
             HEALTH: { "current": 100.0, "max": 100.0 },
             "luna-logic::Tags": { "count": tags.len(), "ids": ids } } },
         { "id": 2, "parent": 1,

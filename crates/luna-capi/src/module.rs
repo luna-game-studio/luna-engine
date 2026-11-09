@@ -102,6 +102,17 @@ pub(crate) fn note_created(app: &mut App, id: ComponentId) {
     state(app).created.push(id);
 }
 
+/// Runs `f` inside the open C module when there is one, so what it registers belongs to that
+/// module's contract; otherwise on the bare App.
+pub(crate) fn in_open_module<R>(app: &mut App, f: impl FnOnce(&mut World) -> R) -> R {
+    let open = state(app).current.clone();
+    match open.filter(|name| app.module_state(name) == Some(ModuleState::Enabled)) {
+        Some(name) => (app.with_module(&name, |ctx| f(ctx.world())))
+            .expect("an enabled module takes registrations"),
+        None => f(&mut app.world),
+    }
+}
+
 /// Every App's `CState`, by World id. Held only for one statement or a short block.
 static STATES: Mutex<Vec<(u64, CState)>> = Mutex::new(Vec::new());
 
