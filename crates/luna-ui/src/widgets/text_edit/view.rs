@@ -90,7 +90,6 @@ pub(crate) struct Frame {
     pub style_min: [f32; 2],
     /// Godot's `get_line_height`: the font's height plus `line_spacing`.
     pub line_height: f32,
-    pub line_spacing: f32,
     /// The drawn gutters' widths plus their padding.
     pub gutters: f32,
     /// The minimap's width while it is drawn.
@@ -221,7 +220,6 @@ pub(crate) fn frame(world: &World, e: Entity) -> Option<Frame> {
         margins,
         style_min,
         line_height: (font_h + line_spacing).max(1.0),
-        line_spacing,
         gutters: super::gutters::total_width(world, e),
         minimap: if ta.minimap_draw {
             ta.minimap_width as f32

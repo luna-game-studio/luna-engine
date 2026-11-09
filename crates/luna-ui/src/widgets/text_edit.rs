@@ -39,6 +39,14 @@ pub use view::*;
 pub const CARETS_BLOB: &str = "luna-ui::carets";
 /// Blob of a text edit's own word separators (UTF-8), used with `use_custom_word_separators`.
 pub const WORD_SEPARATORS_BLOB: &str = "luna-ui::word_separators";
+/// Blob of the text a text edit highlights as search results (UTF-8), matched as
+/// `UiTextArea::search_flags` say.
+pub const SEARCH_TEXT_BLOB: &str = "luna-ui::search_text";
+/// Blob of a text edit's highlighter colours (Godot's syntax highlighter output): records of
+/// line and column (little-endian `u32`s) and an RGBA colour (four `f32`s), sorted by line and
+/// column; each colours its line from its column to the next record. A highlighter system
+/// writes it again when `lines_edited_from` reports changed lines.
+pub const HIGHLIGHTS_BLOB: &str = "luna-ui::highlights";
 
 /// [`TextEditAction`] actions.
 pub const ACTION_UNDO: u32 = 0;
@@ -344,6 +352,10 @@ pub(crate) struct AreaState {
     pub(crate) keys: keys::KeyState,
     pub(crate) mouse: mouse::MouseState,
     pub(crate) gutters: gutters::GutterState,
+    /// When the caret blink last restarted (seconds).
+    pub(crate) blink_reset: f64,
+    /// The first line the minimap shows, kept after layout for drawing.
+    pub(crate) minimap_first: usize,
 }
 
 /// The text edits' buffers and undo histories (module memory kept in the World, rebuilt from
@@ -360,6 +372,8 @@ pub(crate) fn register(world: &mut World) {
     world.register_blob(CARETS_BLOB);
     world.register_blob(WORD_SEPARATORS_BLOB);
     world.register_blob(gutters::GUTTERS_BLOB);
+    world.register_blob(SEARCH_TEXT_BLOB);
+    world.register_blob(HIGHLIGHTS_BLOB);
     world.register::<draw::UiTextEditPaint>();
 }
 
@@ -601,6 +615,10 @@ pub(crate) fn edit_caused<R>(
     let happened = area.buffer.take_events();
     if (happened.iter()).any(|ev| matches!(ev, TextEvent::LinesEdited(..))) {
         area.state.keys.last_edit = Some(now(world));
+    }
+    if cause != CAUSE_API {
+        // Input shows the caret again (Godot's `_reset_caret_blink_timer`).
+        area.state.blink_reset = now(world);
     }
     gutters::follow_lines(&mut area.state.gutters, &happened);
     store(world, e, area);

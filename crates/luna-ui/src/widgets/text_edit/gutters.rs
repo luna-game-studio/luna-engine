@@ -46,14 +46,27 @@ impl Default for Gutter {
     }
 }
 
-/// What a line shows in one gutter.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// What a line shows in one gutter: text or an icon drawn in `color`, and data for the game.
+#[derive(Clone, Debug, PartialEq)]
 pub struct GutterCell {
     pub text: String,
     pub icon: Option<Entity>,
     pub color: [f32; 4],
     pub metadata: i64,
     pub clickable: bool,
+}
+
+impl Default for GutterCell {
+    /// Godot's empty cell: drawn white.
+    fn default() -> Self {
+        GutterCell {
+            text: String::new(),
+            icon: None,
+            color: [1.0; 4],
+            metadata: 0,
+            clickable: false,
+        }
+    }
 }
 
 /// Data kept per line: gutter cells and background colours (each line's vector may be short:
