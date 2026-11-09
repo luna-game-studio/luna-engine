@@ -683,6 +683,15 @@ struct Hover {
 }
 
 impl Hover {
+    /// The hover tree `t` shows: none while a drag may drop on it (Godot hides hover
+    /// highlights while a drop mode is set).
+    fn shown(world: &World, model: &Model, s: &UiTreeState) -> Hover {
+        if dropping(world, model) {
+            return Hover::of(&UiTreeState::default());
+        }
+        Hover::of(s)
+    }
+
     fn of(s: &UiTreeState) -> Hover {
         Hover {
             item: s.hovered,
@@ -1269,7 +1278,7 @@ fn place_labels(
     content_part: Entity,
 ) -> bool {
     let s = state(world, t);
-    let hover = Hover::of(&s);
+    let hover = Hover::shown(world, model, &s);
     let clip = view.clip(model);
     let mut changed = place(world, content_part, clip);
     let mut cells = vec![];
@@ -1399,6 +1408,7 @@ pub(crate) fn sync(world: &mut World) {
         let s = state(world, t);
         put(world, t, UiTreeState { focus_seen, ..s });
         repeat_spinner(world, t);
+        drop_tick(world, t);
         refresh(world, t, false);
     }
 }
@@ -1656,6 +1666,266 @@ pub fn tree_item_rect(world: &World, e: Entity, col: i32, button: i32) -> Result
         }
     }
     Err(format!("cell {col} has no button {button}"))
+}
+
+// ---- drag and drop ----
+
+/// The drag in progress, if any.
+fn drag(world: &World) -> UiDrag {
+    let s = world.find_singleton(UI);
+    s.and_then(|s| world.get::<UiDrag>(s))
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Whether a drag is in progress and the tree shows where it would drop.
+fn dropping(world: &World, model: &Model) -> bool {
+    model.cfg.drop_mode_flags != 0 && drag(world).dragging
+}
+
+/// How deep item `e` is: its ancestors, without a hidden root.
+fn depth(world: &World, model: &Model, e: Entity) -> i32 {
+    let mut d = 0;
+    let mut at = item_parent(world, e);
+    while let Some(p) = at {
+        if Some(p) == model.root && model.cfg.hide_root {
+            break;
+        }
+        d += 1;
+        at = item_parent(world, p);
+    }
+    d
+}
+
+/// Godot's `_find_item_at_pos` with a drop mode: the item a drag at tree-space `p` would drop
+/// on and its section (-1 before it, 0 on it, 1 after it, 2 as its first child). Pointing into
+/// the indentation of an item's ancestors targets the ancestor at that depth, after it.
+fn drop_at(
+    world: &World,
+    t: Entity,
+    model: &Model,
+    view: &View,
+    p: [f32; 2],
+) -> Option<(Entity, i32)> {
+    let flags = model.cfg.drop_mode_flags;
+    if flags == 0 || model.root.is_none() || !inside(view, p) {
+        return None;
+    }
+    let m = &model.m;
+    let pos = content_point(model, view, p)?;
+    let r = model
+        .rows
+        .iter()
+        .find(|r| pos[1] >= r.y && pos[1] < r.y + r.h)?;
+    let d = depth(world, model, r.item);
+    let target = if flags == TREE_DROP_ON_ITEM {
+        d
+    } else {
+        ((pos[0] / m.item_margin.max(1.0) + 1.0).max(0.0) as i32).min(d)
+    };
+    let found = if target < d {
+        let mut x = r.item;
+        while depth(world, model, x) > target {
+            x = item_parent(world, x)?;
+        }
+        item_parent(world, x)?;
+        (x, 1)
+    } else {
+        let (y, h) = (pos[1] - r.y, r.h);
+        let mut start = d as f32 * m.item_margin;
+        if !r.kids {
+            start += if r.no_folding { m.hsep } else { m.item_margin };
+        }
+        let has_parent = item_parent(world, r.item).is_some();
+        let side = |below: bool| has_parent.then_some(if below { 1 } else { -1 });
+        let section = match flags {
+            TREE_DROP_ON_ITEM => Some(0),
+            TREE_DROP_INBETWEEN => side(y >= h / 2.0),
+            _ if pos[0] < start => side(!(y < h / 2.0 && d > 0)),
+            _ if y < h / 4.0 => {
+                let siblings = Some(r.item) != model.root && (d > 0 || model.cfg.hide_root);
+                if siblings { side(false) } else { Some(0) }
+            }
+            _ if y >= h * 3.0 / 4.0 => {
+                if r.kids {
+                    Some(2)
+                } else {
+                    side(true)
+                }
+            }
+            _ => Some(0),
+        }?;
+        (r.item, section)
+    };
+    // A drag of the tree's own selection drops nowhere inside a selected item.
+    let d = drag(world);
+    if d.dragging && d.source == Some(t) {
+        let mut at = item_parent(world, found.0);
+        while let Some(a) = at {
+            if item_cells(world, a)
+                .iter()
+                .any(|c| c.selectable && c.selected)
+            {
+                return None;
+            }
+            at = item_parent(world, a);
+        }
+    }
+    Some(found)
+}
+
+/// The item and section a drag at point `p` of tree `t` (its rect space) would drop on, with
+/// the tree's drop mode; none without one.
+pub fn tree_drop_target_at_position(
+    world: &World,
+    t: Entity,
+    p: [f32; 2],
+) -> Option<(Entity, i32)> {
+    let (model, view, _) = snapshot(world, t)?;
+    drop_at(world, t, &model, &view, p)
+}
+
+/// The drop section at point `p` of tree `t` (Godot's `get_drop_section_at_position`): -1
+/// before the item there, 0 on it, 1 after it, 2 as its first child, `TREE_DROP_NONE` where a
+/// drag would not drop or without a drop mode.
+pub fn tree_drop_section_at_position(world: &World, t: Entity, p: [f32; 2]) -> i32 {
+    tree_drop_target_at_position(world, t, p).map_or(TREE_DROP_NONE, |x| x.1)
+}
+
+/// Each frame before layout, during a drag: where it would drop on tree `t`, unfolding a folded
+/// row it rests on for `dragging_unfold_wait_msec`, and scrolling while the pointer is within
+/// `scroll_border` of an edge (`scroll_speed` units a second per unit in the border).
+fn drop_tick(world: &mut World, t: Entity) {
+    let d = drag(world);
+    let mut s = state(world, t);
+    let cfg = tree_config(world, t).unwrap();
+    let at = input::drag_pointer(world);
+    let p = if d.dragging {
+        input::local_point(world, t, at)
+    } else {
+        None
+    };
+    if d.dragging && d.source == Some(t) {
+        s.deferred = None;
+    }
+    let found = p.and_then(|p| tree_drop_target_at_position(world, t, p));
+    let item = found.map(|x| x.0);
+    let tm = now(world);
+    if item != s.drop_item {
+        s.drop_item = item;
+        s.drop_since = tm;
+    }
+    s.drop_section = found.map_or(TREE_DROP_NONE, |x| x.1);
+    let wait = int(world, t, "dragging_unfold_wait_msec") as f64 / 1000.0;
+    let unfold = item.filter(|_| {
+        cfg.enable_drag_unfolding && matches!(s.drop_section, 0 | 2) && tm - s.drop_since >= wait
+    });
+    if unfold.is_some() {
+        s.drop_since = f64::INFINITY;
+    }
+    put(world, t, s);
+    if let Some(e) = unfold {
+        let _ = collapse(world, e, false, events::CAUSE_POINTER);
+    }
+    let speed = int(world, t, "scroll_speed");
+    let (Some(p), Some([v, h, _])) = (p.filter(|_| speed > 0.0), find_parts(world, t)) else {
+        return;
+    };
+    let size = size_of(world, t);
+    let b = int(world, t, "scroll_border");
+    if p[0] < -b || p[1] < -b || p[0] >= size[0] + b || p[1] >= size[1] + b {
+        return;
+    }
+    let edge = |x: f32, w: f32| {
+        if x.abs() < (x - w).abs() && x.abs() < b {
+            x - b
+        } else if (x - w).abs() < b {
+            x - (w - b)
+        } else {
+            0.0
+        }
+    };
+    let core = world.find_singleton(luna_ecs::CORE);
+    let delta = core
+        .and_then(|c| world.get::<luna_ecs::Time>(c))
+        .map_or(0.0, |t| t.delta) as f32;
+    let scroll = tree_scroll(world, t);
+    let by = [edge(p[0], size[0]), edge(p[1], size[1])].map(|o| o * speed * delta);
+    for (bar, i) in [(h, 0), (v, 1)] {
+        if by[i] != 0.0 {
+            let to = (scroll[i] + by[i]) as f64;
+            let _ = range::set(world, bar, to, Some(events::CAUSE_POINTER));
+        }
+    }
+}
+
+/// Where a drag would drop on the content part of tree `t` (its own space): on items only an
+/// outline of the row's first cell, else a line before or after the row (after its shown
+/// children), or below it from its fold arrow for a drop into it.
+fn drop_indicator(world: &World, t: Entity, model: &Model, view: &View, d: &mut DrawList) {
+    let s = state(world, t);
+    let Some(r) = s
+        .drop_item
+        .and_then(|e| model.row_of(e))
+        .filter(|_| dropping(world, model))
+    else {
+        return;
+    };
+    let m = &model.m;
+    let clip = view.clip(model);
+    let draw_x = view.draw_ofs(model)[0];
+    let y = row_y(model, view, r);
+    let fold = |no_folding: bool, arrow: f32| {
+        if no_folding {
+            m.hsep
+        } else {
+            m.item_margin - arrow * 0.5
+        }
+    };
+    let mirror_x = |x: f32| if view.rtl { view.size[0] - x } else { x };
+    let line = |d: &mut DrawList, x0: f32, x1: f32, y: f32, color: [f32; 4], w: f32| {
+        let (a, b) = (mirror_x(x0) - clip[0], mirror_x(x1) - clip[0]);
+        d.line([a, y - clip[1]], [b, y - clip[1]], color, w, false);
+    };
+    if model.cfg.drop_mode_flags == TREE_DROP_ON_ITEM {
+        let c = color(world, t, "drop_on_item_color");
+        let w = int(world, t, "children_hl_line_width");
+        let x0 = r.x + fold(r.no_folding, 0.0) - view.offset[0] + draw_x;
+        let x1 = x0 + view.width(0) - (r.x + fold(r.no_folding, 0.0));
+        line(d, x0, x1, y, c, w);
+        line(d, x0, x1, y + r.h, c, w);
+        for x in [x0, x1] {
+            let x = mirror_x(x) - clip[0];
+            d.line([x, y - clip[1]], [x, y + r.h - clip[1]], c, w, false);
+        }
+        return;
+    }
+    let c = color(world, t, "drop_position_color");
+    let w = int(world, t, "parent_hl_line_width");
+    let arrow = icon_size(world, t, "arrow")[0];
+    let at = model.rows.iter().position(|x| x.item == r.item).unwrap();
+    let below: f32 = model.rows[at + 1..]
+        .iter()
+        .take_while(|x| x.x > r.x)
+        .map(|x| x.h)
+        .sum();
+    let end = (0..model.cols.len()).map(|i| view.width(i)).sum::<f32>() - view.offset[0] + draw_x;
+    match s.drop_section {
+        0 | 2 => {
+            let x = r.x + fold(r.no_folding, arrow) - view.offset[0] + draw_x;
+            let extra = if s.drop_section == 0 { below } else { 0.0 };
+            line(d, x, end, y + r.h + extra, c, w);
+        }
+        section => {
+            let Some(parent) = item_parent(world, r.item) else {
+                return;
+            };
+            let no_folding = model.cfg.hide_folding || row(world, parent).disable_folding;
+            let x = r.x - m.item_margin + fold(no_folding, arrow) - view.offset[0] + draw_x;
+            let ly = if section == 1 { y + r.h + below } else { y };
+            line(d, x, end, ly, c, w);
+        }
+    }
 }
 
 // ---- input ----
@@ -2920,7 +3190,7 @@ fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> Draw
     let mut d = DrawList::new();
     let m = &model.m;
     let s = state(world, t);
-    let hover = Hover::of(&s);
+    let hover = Hover::shown(world, model, &s);
     let focus = focused(world, t);
     let clip = view.clip(model);
     let to_part = |r: [f32; 4]| [r[0] - clip[0], r[1] - clip[1], r[2], r[3]];
@@ -3114,6 +3384,7 @@ fn content_drawing(world: &World, t: Entity, model: &Model, view: &View) -> Draw
             }
         }
     }
+    drop_indicator(world, t, model, view, &mut d);
     d
 }
 

@@ -260,7 +260,7 @@ fn preview_layer(world: &mut World) -> Entity {
 }
 
 /// The pointer in the screen's logical units.
-fn pointer(world: &mut World) -> [f32; 2] {
+pub(crate) fn pointer(world: &mut World) -> [f32; 2] {
     let p = world
         .find_singleton(luna_platform_module::PLATFORM)
         .and_then(|e| world.get::<luna_platform_module::PointerState>(e));

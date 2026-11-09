@@ -160,7 +160,8 @@ pub use widgets::tree::*;
 pub use widgets::tree_edit::{UiTreeEditor, tree_editor, tree_option_menu};
 pub use widgets::tree_view::{
     TREE_CELL_PART, TREE_CONTENT_PART, TREE_H_SCROLL_PART, TREE_TITLE_PART, TREE_V_SCROLL_PART,
-    tree_button_id_at_position, tree_column_at_position, tree_content_part, tree_item_at_position,
+    tree_button_id_at_position, tree_column_at_position, tree_content_part,
+    tree_drop_section_at_position, tree_drop_target_at_position, tree_item_at_position,
     tree_item_rect, tree_scroll, tree_scroll_bars,
 };
 pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};

@@ -38,6 +38,7 @@ use luna_platform_module::{
     INPUT_TEXT, INPUT_TOUCH, INPUT_WHEEL, INPUT_WINDOW, InputEvent, PLATFORM, PointerCursor,
 };
 
+pub(crate) use dnd::pointer as drag_pointer;
 pub(crate) use dnd::state as drag_state;
 pub use dnd::{
     DRAG_DATA, PREVIEW_LAYER, UiDrag, UiDragSource, UiDropTarget, cancel_drag, dragging, force_drag,

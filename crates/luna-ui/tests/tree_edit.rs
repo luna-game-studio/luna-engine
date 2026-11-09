@@ -536,3 +536,192 @@ fn a_custom_cell_draws_its_list_in_the_cell_and_as_a_button_a_box_and_an_arrow()
     assert!(last[2] < cell[2] - 16.0, "the arrow keeps its room");
     assert!(images_before >= 1, "the arrow is drawn");
 }
+
+// ---- drag and drop ----
+
+/// root > a > a1, root > b, laid out in a 200 × 300 tree.
+fn drop_tree(ui: &mut UiTestApp) -> (Entity, [Entity; 4]) {
+    let t = tree(ui, [200.0, 300.0]);
+    let root = add(ui, t, None, "root");
+    let a = add(ui, t, None, "a");
+    let a1 = add(ui, t, Some(a), "a1");
+    let b = add(ui, t, None, "b");
+    ui.step();
+    (t, [root, a, a1, b])
+}
+
+/// The point at `fx`, `fy` (fractions) of item `e`'s cell 0.
+fn at(ui: &mut UiTestApp, e: Entity, fx: f32, fy: f32) -> [f32; 2] {
+    let r = tree_item_rect(ui.world(), e, 0, -1).unwrap();
+    [r[0] + r[2] * fx, r[1] + r[3] * fy]
+}
+
+#[test]
+fn drop_sections_follow_the_drop_mode_and_the_pointer_in_the_row() {
+    let mut ui = UiTestApp::new();
+    let (t, [root, a, a1, b]) = drop_tree(&mut ui);
+    let section = |ui: &mut UiTestApp, p: [f32; 2]| tree_drop_section_at_position(ui.world(), t, p);
+    let mid = at(&mut ui, a, 0.5, 0.5);
+    assert_eq!(section(&mut ui, mid), -100, "no drop mode, no section");
+    ui.get_mut::<UiTree>(t).drop_mode_flags = TREE_DROP_ON_ITEM;
+    assert_eq!(section(&mut ui, mid), 0);
+    let p = at(&mut ui, root, 0.5, 0.1);
+    assert_eq!(section(&mut ui, p), 0);
+    ui.get_mut::<UiTree>(t).drop_mode_flags = TREE_DROP_INBETWEEN;
+    let p = at(&mut ui, a, 0.5, 0.3);
+    assert_eq!(section(&mut ui, p), -1);
+    let p = at(&mut ui, a, 0.5, 0.7);
+    assert_eq!(section(&mut ui, p), 1);
+    let p = at(&mut ui, root, 0.5, 0.5);
+    assert_eq!(section(&mut ui, p), -100, "the root has no siblings");
+    ui.get_mut::<UiTree>(t).drop_mode_flags = TREE_DROP_ON_ITEM | TREE_DROP_INBETWEEN;
+    let cases = [
+        (a, 0.1, -1),
+        (a, 0.5, 0),
+        (a, 0.9, 2),
+        (b, 0.9, 1),
+        (root, 0.1, 0),
+    ];
+    for (e, fy, want) in cases {
+        let p = at(&mut ui, e, 0.5, fy);
+        assert_eq!(section(&mut ui, p), want, "{fy} of {e:?}");
+        assert_eq!(
+            tree_drop_target_at_position(ui.world(), t, p),
+            Some((e, want))
+        );
+    }
+    // Left of a nested row, in its parent's indentation: below the parent.
+    let r = tree_item_rect(ui.world(), a1, -1, -1).unwrap();
+    let p = [4.0 + 8.0, r[1] + r[3] / 2.0];
+    assert_eq!(tree_drop_target_at_position(ui.world(), t, p), Some((a, 1)));
+    // Dragging the tree's own selection: no target inside a selected item.
+    select_cell(ui.world(), a, 0).unwrap();
+    let kind = ui.world().intern("tree_items").0;
+    force_drag(ui.world(), t, kind, None).unwrap();
+    let p = at(&mut ui, a1, 0.5, 0.5);
+    assert_eq!(section(&mut ui, p), -100);
+    let p = at(&mut ui, b, 0.5, 0.5);
+    assert_eq!(section(&mut ui, p), 0);
+    cancel_drag(ui.world());
+}
+
+/// The drawn lines of colour `c`: from x, y to x, y.
+fn lines(app: &mut luna_app::App, c: [f32; 4]) -> Vec<[f32; 4]> {
+    let root = screen_root(&mut app.world).unwrap();
+    let ui = luna_renderer::UiDrawData::read(&app.world, root);
+    let all = ui.order.iter().map(|&i| ui.prims[i as usize]);
+    all.filter(|p| p.kind_flags & 0xff == luna_renderer::PrimKind::Line as u32)
+        .filter(|p| luna_renderer::unpack_color(p.c0) == c)
+        .map(|p| {
+            let o = ui
+                .xforms
+                .get(p.xform as usize)
+                .map_or([0.0; 2], |x| x.origin);
+            [
+                p.rect[0] + o[0],
+                p.rect[1] + o[1],
+                p.rect[2] + o[0],
+                p.rect[3] + o[1],
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn a_drag_over_a_row_draws_where_it_would_drop() {
+    use luna_renderer::{Backend, RendererConfig, RendererModule, Target};
+    let mut ui = UiTestApp::new();
+    let config = RendererConfig {
+        target: Target::Offscreen {
+            width: 200,
+            height: 200,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    };
+    ui.app.add_module(RendererModule::new(config)).unwrap();
+    let t = tree(&mut ui, [200.0, 200.0]);
+    add(&mut ui, t, None, "r");
+    let a = add(&mut ui, t, None, "a");
+    let src = ui.spawn("button", ui.root);
+    ui.step();
+    let white = [1.0; 4];
+    let flags = TREE_DROP_ON_ITEM | TREE_DROP_INBETWEEN;
+    ui.get_mut::<UiTree>(t).drop_mode_flags = flags;
+    let row = tree_item_rect(ui.world(), a, -1, -1).unwrap();
+    let kind = ui.world().intern("tree_items").0;
+    force_drag(ui.world(), src, kind, None).unwrap();
+    // The upper quarter of `a`: a line along its top.
+    ui.mouse_motion([100.0, row[1] + 2.0]);
+    ui.step();
+    assert_eq!(ui.get::<UiTreeState>(t).drop_item, Some(a));
+    assert_eq!(ui.get::<UiTreeState>(t).drop_section, -1);
+    let l = lines(&mut ui.app, white);
+    assert_eq!(l.len(), 1, "{l:?}");
+    assert_eq!((l[0][1], l[0][3]), (row[1], row[1]));
+    // Only on items: the row's first cell is outlined.
+    ui.get_mut::<UiTree>(t).drop_mode_flags = TREE_DROP_ON_ITEM;
+    ui.mouse_motion([100.0, row[1] + row[3] / 2.0]);
+    ui.step();
+    assert_eq!(lines(&mut ui.app, white).len(), 4);
+    // No drag, no indicator.
+    cancel_drag(ui.world());
+    ui.step();
+    assert!(lines(&mut ui.app, white).is_empty());
+    assert_eq!(ui.get::<UiTreeState>(t).drop_item, None);
+}
+
+#[test]
+fn a_drag_resting_on_a_folded_row_unfolds_it() {
+    let mut ui = UiTestApp::new();
+    let (t, [_, a, _, _]) = drop_tree(&mut ui);
+    set_item_collapsed(ui.world(), a, true).unwrap();
+    ui.get_mut::<UiTree>(t).drop_mode_flags = TREE_DROP_ON_ITEM | TREE_DROP_INBETWEEN;
+    let src = ui.spawn("button", ui.root);
+    ui.step();
+    let kind = ui.world().intern("tree_items").0;
+    force_drag(ui.world(), src, kind, None).unwrap();
+    let p = at(&mut ui, a, 0.5, 0.5);
+    ui.mouse_motion(p);
+    ui.advance(0.3);
+    assert!(ui.get::<UiTreeItem>(a).collapsed);
+    ui.advance(0.25);
+    assert!(
+        !ui.get::<UiTreeItem>(a).collapsed,
+        "after 500 ms it unfolds"
+    );
+    // Without drag unfolding it stays folded.
+    set_item_collapsed(ui.world(), a, true).unwrap();
+    ui.get_mut::<UiTree>(t).enable_drag_unfolding = false;
+    ui.mouse_motion([p[0], p[1] + 1.0]);
+    ui.advance(1.0);
+    assert!(ui.get::<UiTreeItem>(a).collapsed);
+    cancel_drag(ui.world());
+}
+
+#[test]
+fn a_drag_near_an_edge_scrolls_the_tree() {
+    let mut ui = UiTestApp::new();
+    let t = tree(&mut ui, [200.0, 100.0]);
+    add(&mut ui, t, None, "root");
+    for i in 0..30 {
+        add(&mut ui, t, None, &format!("row {i}"));
+    }
+    let src = ui.spawn("button", ui.root);
+    ui.step();
+    let kind = ui.world().intern("tree_items").0;
+    force_drag(ui.world(), src, kind, None).unwrap();
+    // 2 units from the bottom edge, 2 inside the scroll border: 2 · 12 units a second.
+    ui.mouse_motion([100.0, 98.0]);
+    ui.advance(0.5);
+    let y = tree_scroll(ui.world(), t)[1];
+    assert!(y >= 11.0 && y <= 13.0, "{y}");
+    // Off the edges nothing scrolls.
+    ui.mouse_motion([100.0, 50.0]);
+    ui.advance(0.5);
+    assert_eq!(tree_scroll(ui.world(), t)[1], y);
+    cancel_drag(ui.world());
+    ui.mouse_motion([100.0, 98.0]);
+    ui.advance(0.5);
+    assert_eq!(tree_scroll(ui.world(), t)[1], y, "only while dragging");
+}

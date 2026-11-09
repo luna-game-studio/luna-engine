@@ -30,6 +30,12 @@ pub const CELL_MODE_RANGE: u8 = 2;
 pub const CELL_MODE_ICON: u8 = 3;
 pub const CELL_MODE_CUSTOM: u8 = 4;
 
+/// `UiTree::drop_mode_flags` bits: drops on items, drops between them.
+pub const TREE_DROP_ON_ITEM: u8 = 1;
+pub const TREE_DROP_INBETWEEN: u8 = 2;
+/// The drop section where a drag would not drop (Godot's `-100`).
+pub const TREE_DROP_NONE: i32 = -100;
+
 /// `UiTree::scroll_hint_mode` values.
 pub const TREE_HINT_DISABLED: u8 = 0;
 pub const TREE_HINT_BOTH: u8 = 1;
@@ -50,7 +56,9 @@ component! {
     /// `enable_recursive_folding` (Shift folds a whole branch), `allow_reselect`,
     /// `allow_rmb_select`, `allow_search` (type-ahead), `scroll_horizontal_enabled` and
     /// `scroll_vertical_enabled` (an axis that does not scroll makes the content the tree's
-    /// minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`. Written by
+    /// minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`,
+    /// `drop_mode_flags` (`TREE_DROP_*`: where a drag over it would drop, shown while one is in
+    /// progress) and `enable_drag_unfolding` (a drag resting on a folded row unfolds it). Written by
     /// `luna.ui`: `content`, the size of all rows (Godot's internal minimum size),
     /// `title_height`, and `scroll`, the whole-pixel scroll position.
     pub struct UiTree {
@@ -60,6 +68,7 @@ component! {
         pub columns: i32,
         pub select_mode: u8,
         pub scroll_hint_mode: u8,
+        pub drop_mode_flags: u8,
         pub column_titles_visible: bool,
         pub hide_root: bool,
         pub hide_folding: bool,
@@ -70,6 +79,7 @@ component! {
         pub scroll_horizontal_enabled: bool,
         pub scroll_vertical_enabled: bool,
         pub tile_scroll_hint: bool,
+        pub enable_drag_unfolding: bool,
     }
 }
 
@@ -82,6 +92,7 @@ impl Default for UiTree {
             columns: 1,
             select_mode: TREE_SELECT_SINGLE,
             scroll_hint_mode: TREE_HINT_DISABLED,
+            drop_mode_flags: 0,
             column_titles_visible: false,
             hide_root: false,
             hide_folding: false,
@@ -92,6 +103,7 @@ impl Default for UiTree {
             scroll_horizontal_enabled: true,
             scroll_vertical_enabled: true,
             tile_scroll_hint: false,
+            enable_drag_unfolding: true,
         }
     }
 }
@@ -108,10 +120,14 @@ component! {
     /// an editable cell waiting for its release to edit it (`edit_press` on `edit_item`,
     /// `edit_column`, last at `edit_at`) or dragging a range's value (`range_drag` from
     /// `range_value`), a held range spinner (`range_item`, `range_column`, `range_up`, next
-    /// step at `range_time`), and whether the tree had the focus before this frame's input
-    /// (`focus_seen`). Columns and buttons are -1 for none.
+    /// step at `range_time`), whether the tree had the focus before this frame's input
+    /// (`focus_seen`), and during a drag where it would drop (`drop_item`, `drop_section`, the
+    /// item under the pointer since `drop_since`). Columns and buttons are -1 for none.
     pub struct UiTreeState {
         pub cursor: Option<Entity>,
+        pub drop_item: Option<Entity>,
+        pub drop_since: f64,
+        pub drop_section: i32,
         pub editor: Option<Entity>,
         pub option_menu: Option<Entity>,
         pub edit_item: Option<Entity>,
@@ -153,6 +169,9 @@ impl Default for UiTreeState {
     fn default() -> Self {
         UiTreeState {
             cursor: None,
+            drop_item: None,
+            drop_since: 0.0,
+            drop_section: TREE_DROP_NONE,
             editor: None,
             option_menu: None,
             edit_item: None,
@@ -755,6 +774,7 @@ pub(crate) fn forget(world: &mut World, t: Entity) {
     s.pressed_item = mine(world, s.pressed_item);
     s.edit_item = mine(world, s.edit_item);
     s.range_item = mine(world, s.range_item);
+    s.drop_item = mine(world, s.drop_item);
     s.scroll_to = mine(world, s.scroll_to);
     put(world, t, s);
 }
