@@ -756,3 +756,63 @@ params = [
   { name = "node", type = "entity" },
 ]
 returns = "luna-ui::FocusDone"
+
+[[entry]]
+id = "luna-ui::UiJoystick"
+kind = "component"
+summary = "A virtual joystick's configuration (Godot's `VirtualJoystick`)."
+details = "A virtual joystick's configuration (Godot's `VirtualJoystick`). The actions are symbols naming `luna.platform` actions (`ui_left`, `ui_right`, `ui_up`, `ui_down` by default). `joystick_size` and `tip_size` are the base's and the tip's diameters; the clamp zone's radius is `joystick_size / 2 × clampzone_ratio`, the dead zone's `deadzone_ratio` of it."
+fields = [
+  { name = "action_left", type = "u32" },
+  { name = "action_right", type = "u32" },
+  { name = "action_up", type = "u32" },
+  { name = "action_down", type = "u32" },
+  { name = "initial_offset_ratio", type = "f32[2]" },
+  { name = "joystick_size", type = "f32" },
+  { name = "tip_size", type = "f32" },
+  { name = "deadzone_ratio", type = "f32" },
+  { name = "clampzone_ratio", type = "f32" },
+  { name = "mode", type = "u8" },
+  { name = "visibility", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiJoystickState"
+kind = "component"
+summary = "A virtual joystick's state, written by `luna.ui`: the finger driving it, the base's and the tip's centres and the resting centre (in the node's rect space)."
+details = "A virtual joystick's state, written by `luna.ui`: the finger driving it, the base's and the tip's centres and the resting centre (in the node's rect space), the input vector (scaled past the dead zone, length up to 1) and the raw one (the tip's offset over the clamp radius), and whether it is pressed, gives input, has moved since the press and went back into the dead zone after giving input."
+fields = [
+  { name = "touch", type = "u64" },
+  { name = "base", type = "f32[2]" },
+  { name = "tip", type = "f32[2]" },
+  { name = "rest", type = "f32[2]" },
+  { name = "input", type = "f32[2]" },
+  { name = "raw", type = "f32[2]" },
+  { name = "pressed", type = "bool" },
+  { name = "has_input", type = "bool" },
+  { name = "has_moved", type = "bool" },
+  { name = "flick_canceled", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiViewPanner"
+kind = "component"
+summary = "A view panner's configuration and state."
+details = "A view panner's configuration and state. `shortcut` is the `UiShortcutDef` entity of the hold-to-pan key (none: Space). `scroll_speed` is the pan per wheel line, below 1 counting as 1; `scroll_zoom_factor` the zoom per wheel step, at most 1 counting as 1.1. `enable_rmb` lets the right button drag, `force_drag` the left one; with `simple_panning` the pan key alone pans. Written by the interpreter: `drag` (`PAN_DRAG_*`), `pan_key` (held), `zoom_origin` (a drag zoom's fixed point), `last` (the pointer as last seen), `finger` (the touch driving a pan, its id + 1; 0 none) and `finger_at` (where it was)."
+fields = [
+  { name = "shortcut", type = "entity" },
+  { name = "finger", type = "u64" },
+  { name = "zoom_origin", type = "f32[2]" },
+  { name = "last", type = "f32[2]" },
+  { name = "finger_at", type = "f32[2]" },
+  { name = "scroll_speed", type = "i32" },
+  { name = "scroll_zoom_factor", type = "f32" },
+  { name = "scheme", type = "u8" },
+  { name = "pan_axis", type = "u8" },
+  { name = "zoom_style", type = "u8" },
+  { name = "enable_rmb", type = "bool" },
+  { name = "simple_panning", type = "bool" },
+  { name = "force_drag", type = "bool" },
+  { name = "drag", type = "u8" },
+  { name = "pan_key", type = "bool" },
+]
