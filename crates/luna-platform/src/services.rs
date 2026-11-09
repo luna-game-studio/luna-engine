@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
@@ -280,7 +280,40 @@ struct State {
     surrounding: Option<ImeSurrounding>,
     keyboard: Option<TextPurpose>,
     queue: Vec<InputEvent>,
+    windows: NativeWindows,
 }
+
+/// OS windows besides the main one: whether they open, what is asked and what is open.
+#[derive(Default)]
+struct NativeWindows {
+    supported: bool,
+    /// The scale factor the in-memory services open windows at; 0 when they open none.
+    emulated: f32,
+    requests: BTreeMap<u64, WindowRequest>,
+    open: HashMap<u64, Arc<winit::window::Window>>,
+}
+
+/// An OS window besides the main one, as asked for: `position` from the main window's content
+/// top-left corner and `size`, in the main window's logical units, and `NATIVE_*` flags.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WindowRequest {
+    pub position: [f32; 2],
+    pub size: [f32; 2],
+    pub flags: u32,
+}
+
+/// `WindowRequest::flags`: no title bar or border.
+pub const NATIVE_BORDERLESS: u32 = 1;
+/// The user may resize it.
+pub const NATIVE_RESIZABLE: u32 = 2;
+/// Kept above other windows.
+pub const NATIVE_ALWAYS_ON_TOP: u32 = 4;
+/// Its clear colour may let the desktop through.
+pub const NATIVE_TRANSPARENT: u32 = 8;
+/// Opens without taking the keyboard focus.
+pub const NATIVE_NO_FOCUS: u32 = 16;
+/// A popup: a menu or tooltip-like window above its owner.
+pub const NATIVE_POPUP: u32 = 32;
 
 impl State {
     fn shown_cursor(&self) -> Cursor {
@@ -316,6 +349,7 @@ impl Default for State {
             surrounding: None,
             keyboard: None,
             queue: Vec::new(),
+            windows: NativeWindows::default(),
         }
     }
 }
@@ -334,6 +368,7 @@ impl Services {
     pub(crate) fn for_os(#[allow(unused)] window: &winit::window::Window) -> Self {
         let services = Self::default();
         services.state().system = true;
+        services.state().windows.supported = cfg!(not(target_arch = "wasm32"));
         #[cfg(not(target_arch = "wasm32"))]
         {
             services.state().os = arboard::Clipboard::new()
@@ -696,6 +731,52 @@ impl Services {
     /// Takes every queued input event, oldest first.
     pub fn take_input(&self) -> Vec<InputEvent> {
         std::mem::take(&mut self.state().queue)
+    }
+
+    /// Whether [`Self::set_native_windows`] opens OS windows: natively with a window, and in the
+    /// in-memory services after [`Self::emulate_native_windows`]; never in the browser.
+    pub fn native_windows(&self) -> bool {
+        self.state().windows.supported
+    }
+
+    /// Makes the in-memory services open every asked window at once, at its asked size and
+    /// scale factor `scale` (tests and headless runs).
+    pub fn emulate_native_windows(&self, scale: f32) {
+        let mut state = self.state();
+        state.windows.supported = true;
+        state.windows.emulated = scale;
+    }
+
+    /// The OS windows to keep open by id: opened, moved, resized or closed after the frame.
+    pub fn set_native_windows(&self, requests: BTreeMap<u64, WindowRequest>) {
+        self.state().windows.requests = requests;
+    }
+
+    pub fn native_window_requests(&self) -> BTreeMap<u64, WindowRequest> {
+        self.state().windows.requests.clone()
+    }
+
+    /// Open window `id`: its size in physical pixels and its scale factor.
+    pub fn native_window_size(&self, id: u64) -> Option<([u32; 2], f32)> {
+        let state = self.state();
+        let w = &state.windows;
+        if let Some(window) = w.open.get(&id) {
+            let size = window.inner_size();
+            return Some(([size.width, size.height], window.scale_factor() as f32));
+        }
+        let r = w.requests.get(&id).filter(|_| w.emulated > 0.0)?;
+        let px = r.size.map(|v| (v * w.emulated).round() as u32);
+        Some((px, w.emulated))
+    }
+
+    /// OS window `id`, for drawing into it; none in the in-memory services.
+    pub fn native_window(&self, id: u64) -> Option<Arc<winit::window::Window>> {
+        self.state().windows.open.get(&id).cloned()
+    }
+
+    /// Records the OS windows the platform loop holds open.
+    pub(crate) fn set_open_windows(&self, open: HashMap<u64, Arc<winit::window::Window>>) {
+        self.state().windows.open = open;
     }
 
     pub(crate) fn snapshot(&self) -> Snapshot {
