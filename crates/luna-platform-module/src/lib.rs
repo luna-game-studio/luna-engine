@@ -1,12 +1,16 @@
 //! The `luna.platform` module: publishes the frame the runner hands over (input, time, window)
 //! as World data in `First`, and exposes the platform layer as capabilities.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
-    App, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
-    ModuleManifest,
+    App, CapError, CapabilityDesc, Effects, Example, Module, ModuleCache, ModuleContext,
+    ModuleError, ModuleManifest,
 };
 use luna_ecs::{Component, Entity, FIXED_ANCHOR, Stage, SystemDesc, World};
 use luna_platform::{
@@ -30,11 +34,71 @@ pub const PLATFORM: &str = "luna.platform";
 /// capabilities, and publishes each frame the runner hands over.
 pub struct PlatformModule;
 
-/// Insert this resource to stop the platform loop after the current frame.
-pub struct AppExit;
+/// What the runner gives the App: the main window and the platform services, plus the frame it
+/// hands over and the exit request. The runner owns it and [`attach`]es it to the World; until
+/// then `luna.platform` serves a headless one (no window, in-memory services) it owns itself.
+pub struct PlatformHost {
+    window: Option<Arc<luna_platform::Window>>,
+    services: Services,
+    frame: Mutex<Option<PlatformFrame>>,
+    exit: AtomicBool,
+    /// The main window's title as last set, kept while headless too.
+    title: Mutex<String>,
+}
 
-/// The window the App renders to, published as a World resource.
-pub struct MainWindow(pub Arc<luna_platform::Window>);
+impl PlatformHost {
+    pub fn new(window: Option<Arc<luna_platform::Window>>, services: Services) -> Arc<Self> {
+        Arc::new(PlatformHost {
+            window,
+            services,
+            frame: Mutex::new(None),
+            exit: AtomicBool::new(false),
+            title: Mutex::new(luna_platform::DEFAULT_TITLE.into()),
+        })
+    }
+}
+
+static HOST: ModuleCache<PlatformHost> = ModuleCache::new();
+
+/// Makes `host` the one `world`'s modules see; the caller keeps it alive.
+pub fn attach(world: &World, host: &Arc<PlatformHost>) {
+    HOST.set(world, host);
+}
+
+fn host(world: &World) -> Option<Arc<PlatformHost>> {
+    HOST.get(world)
+}
+
+/// Hands `frame` to `luna.platform`, which publishes it in `First`. Without a host (the module
+/// was never loaded) the frame is dropped.
+pub fn hand(world: &World, frame: PlatformFrame) {
+    if let Some(h) = host(world) {
+        *h.frame.lock().unwrap() = Some(frame);
+    }
+}
+
+/// Asks the runner to stop the platform loop after the current frame.
+pub fn request_exit(world: &World) {
+    if let Some(h) = host(world) {
+        h.exit.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Whether something asked to stop the platform loop.
+pub fn exit_requested(world: &World) -> bool {
+    host(world).is_some_and(|h| h.exit.load(Ordering::Relaxed))
+}
+
+/// The platform services (clipboard, cursor, IME, file dialogs, simulated input), while
+/// `luna.platform` or the runner provides them.
+pub fn services(world: &World) -> Option<Services> {
+    host(world).map(|h| h.services.clone())
+}
+
+/// The window the App renders to; `None` while headless.
+pub fn main_window(world: &World) -> Option<Arc<luna_platform::Window>> {
+    host(world)?.window.clone()
+}
 
 /// What the runner hands to `luna.platform` before each update. The module's `First` system
 /// takes it, applies the events and simulated input and publishes input, actions and time.
@@ -54,20 +118,17 @@ luna_ecs::component! {
     }
 }
 
-/// The main window's title as last set, kept while headless too.
-struct WindowTitle(String);
-
 type Shared = Arc<Mutex<Cache>>;
 
 type Natives = luna_ecs::QueryState<(Entity, &'static NativeWindow)>;
 
 /// Publishes the handed frame; without one it does nothing.
 fn ingest(world: &mut World, cache: &mut Cache, natives: &mut Natives) {
-    let Some(frame) = world.remove_resource::<PlatformFrame>() else {
+    let Some(host) = host(world) else { return };
+    let Some(frame) = host.frame.lock().unwrap().take() else {
         return;
     };
     let time = frame.time;
-    world.insert_resource(time);
     let core = world.singleton(luna_app::CORE);
     let clock = luna_ecs::Time {
         delta: time.delta.as_secs_f64(),
@@ -75,7 +136,7 @@ fn ingest(world: &mut World, cache: &mut Cache, natives: &mut Natives) {
         frame: time.frame,
     };
     world.insert(core, (clock,));
-    if let Some(MainWindow(win)) = world.resource::<MainWindow>() {
+    if let Some(win) = &host.window {
         let (size, scale) = (win.inner_size(), win.scale_factor() as f32);
         let window = Window {
             width: size.width as f32 / scale,
@@ -87,7 +148,7 @@ fn ingest(world: &mut World, cache: &mut Cache, natives: &mut Natives) {
             world.insert(platform, (window,));
         }
     }
-    cache.ingest(world, frame.events);
+    cache.ingest(world, frame.events, &host.services);
     windows::answer(world, natives);
 }
 
@@ -104,11 +165,8 @@ fn parse<T: DeserializeOwned>(v: Value) -> Result<T, CapError> {
 }
 
 /// The services of the window, or the in-memory ones when headless.
-fn services(app: &mut App) -> Services {
-    if app.world.resource::<Services>().is_none() {
-        app.world.insert_resource(Services::default());
-    }
-    app.world.resource::<Services>().unwrap().clone()
+fn app_services(app: &mut App) -> Services {
+    services(&app.world).expect("luna.platform's capabilities run while it serves a host")
 }
 
 /// Every action with its entity, name and component, in name order.
@@ -129,7 +187,7 @@ fn all_actions(world: &mut World) -> Vec<(Entity, String, Action)> {
 }
 
 fn info(app: &mut App, _: Value) -> Result<Value, CapError> {
-    let services = services(app);
+    let services = app_services(app);
     let cursor = serde_json::to_value(services.cursor()).unwrap_or_default();
     let shown_cursor = serde_json::to_value(services.shown_cursor()).unwrap_or_default();
     let custom_cursors: Vec<_> = CursorShape::ALL
@@ -137,17 +195,20 @@ fn info(app: &mut App, _: Value) -> Result<Value, CapError> {
         .filter(|s| services.cursor_image(*s).is_some())
         .collect();
     let w = &app.world;
-    let time = w.resource::<Time>();
-    let window = w.resource::<MainWindow>().map(|MainWindow(win)| {
+    let time = w
+        .find_singleton(luna_app::CORE)
+        .and_then(|core| w.get::<luna_ecs::Time>(core).copied())
+        .unwrap_or_default();
+    let window = main_window(w).map(|win| {
         let size = win.inner_size();
         json!({ "width": size.width, "height": size.height, "scale_factor": win.scale_factor() })
     });
-    let title = w.resource::<WindowTitle>().map(|t| t.0.clone());
+    let title = host(w).map(|h| h.title.lock().unwrap().clone());
     Ok(json!({
         "title": title,
-        "frame": time.map_or(0, |t| t.frame),
-        "delta_ms": time.map_or(0.0, |t| t.delta.as_secs_f64() * 1000.0),
-        "elapsed_s": time.map_or(0.0, |t| t.elapsed.as_secs_f64()),
+        "frame": time.frame,
+        "delta_ms": time.delta * 1000.0,
+        "elapsed_s": time.elapsed,
         "window": window,
         "cursor": cursor,
         "shown_cursor": shown_cursor,
@@ -160,10 +221,12 @@ fn set_title(app: &mut App, args: Value) -> Result<Value, CapError> {
         .get("title")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("`title` must be a string"))?;
-    if let Some(MainWindow(window)) = app.world.resource::<MainWindow>() {
-        luna_platform::set_title(window, title);
+    if let Some(window) = main_window(&app.world) {
+        luna_platform::set_title(&window, title);
     }
-    app.world.insert_resource(WindowTitle(title.into()));
+    if let Some(h) = host(&app.world) {
+        *h.title.lock().unwrap() = title.into();
+    }
     Ok(json!({ "title": title }))
 }
 
@@ -231,7 +294,7 @@ fn input(app: &mut App, args: Value, cache: &Cache) -> Result<Value, CapError> {
 }
 
 fn clipboard_get(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let services = services(app);
+    let services = app_services(app);
     let primary = args.get("primary").and_then(Value::as_bool) == Some(true);
     let text = if primary {
         services.primary()
@@ -248,14 +311,16 @@ fn clipboard_set(app: &mut App, args: Value) -> Result<Value, CapError> {
     if let Some(image) = args.get("image") {
         let image: RgbaImage = parse(image.clone())?;
         let size = json!({ "width": image.width, "height": image.height });
-        services(app).set_clipboard_image(image).map_err(invalid)?;
+        app_services(app)
+            .set_clipboard_image(image)
+            .map_err(invalid)?;
         return Ok(json!({ "image": size }));
     }
     let text = args
         .get("text")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("`text` must be a string"))?;
-    let services = services(app);
+    let services = app_services(app);
     if args.get("primary").and_then(Value::as_bool) == Some(true) {
         services.set_primary(text);
     } else {
@@ -266,7 +331,9 @@ fn clipboard_set(app: &mut App, args: Value) -> Result<Value, CapError> {
 
 fn set_cursor(app: &mut App, args: Value) -> Result<Value, CapError> {
     let cursor: Cursor = parse(args)?;
-    services(app).set_cursor(cursor.clone()).map_err(invalid)?;
+    app_services(app)
+        .set_cursor(cursor.clone())
+        .map_err(invalid)?;
     Ok(json!({ "cursor": cursor }))
 }
 
@@ -276,7 +343,7 @@ fn set_cursor_image(app: &mut App, args: Value) -> Result<Value, CapError> {
         return Err(invalid("`image` must be a picture or null"));
     };
     let image: Option<CursorImage> = parse(image.clone())?;
-    let services = services(app);
+    let services = app_services(app);
     services.set_cursor_image(shape, image).map_err(invalid)?;
     Ok(json!({ "shape": shape, "shown_cursor": services.shown_cursor() }))
 }
@@ -287,7 +354,7 @@ fn copy_text_set(app: &mut App, args: Value) -> Result<Value, CapError> {
         Some(Value::String(t)) => Some(t.clone()),
         _ => return Err(invalid("`text` must be a string or null")),
     };
-    services(app).set_copy_text(text.clone());
+    app_services(app).set_copy_text(text.clone());
     Ok(json!({ "copy_text": text }))
 }
 
@@ -296,7 +363,7 @@ fn open_uri(app: &mut App, args: Value) -> Result<Value, CapError> {
         .get("uri")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("`uri` must be a string"))?;
-    services(app).open_uri(uri).map_err(invalid)?;
+    app_services(app).open_uri(uri).map_err(invalid)?;
     Ok(json!({ "opened": uri }))
 }
 
@@ -320,7 +387,7 @@ fn drop_files(app: &mut App, args: Value) -> Result<Value, CapError> {
         files.push((name.to_owned(), bytes));
     }
     let names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
-    services(app).drop_files(files);
+    app_services(app).drop_files(files);
     Ok(json!({ "dropped": names }))
 }
 
@@ -329,7 +396,7 @@ fn area_json(a: ImeArea) -> Value {
 }
 
 fn ime_get(app: &mut App, cache: &Cache) -> Result<Value, CapError> {
-    let services = services(app);
+    let services = app_services(app);
     let ime = services.ime();
     let preedit = cache
         .input
@@ -351,7 +418,7 @@ fn ime_set(app: &mut App, args: Value, cache: &Cache) -> Result<Value, CapError>
         .get("enabled")
         .and_then(Value::as_bool)
         .ok_or_else(|| invalid("`enabled` must be a boolean"))?;
-    let services = services(app);
+    let services = app_services(app);
     let surrounding = match args.get("surrounding") {
         Some(s) => parse::<Option<ImeSurrounding>>(s.clone())?,
         None => services.ime_surrounding(),
@@ -390,7 +457,7 @@ fn virtual_keyboard_set(app: &mut App, args: Value) -> Result<Value, CapError> {
         .get("visible")
         .and_then(Value::as_bool)
         .ok_or_else(|| invalid("`visible` must be a boolean"))?;
-    let services = services(app);
+    let services = app_services(app);
     if visible {
         let purpose = match args.get("purpose") {
             Some(p) => parse(p.clone())?,
@@ -515,6 +582,7 @@ fn purpose_names() -> Vec<Value> {
     TextPurpose::ALL.iter().map(|p| json!(p)).collect()
 }
 
+#[cfg(feature = "module")]
 impl Module for PlatformModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(PLATFORM, env!("CARGO_PKG_VERSION"))
@@ -546,14 +614,13 @@ impl Module for PlatformModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        if ctx.world().resource::<WindowTitle>().is_none() {
-            let title = WindowTitle(luna_platform::DEFAULT_TITLE.into());
-            ctx.world().insert_resource(title);
-        }
-        if ctx.world().resource::<Services>().is_none() {
-            ctx.world().insert_resource(Services::default());
-        }
         let w = ctx.world();
+        // A headless App gets a host of its own, which lives as long as the module's systems.
+        let own = host(w).is_none().then(|| {
+            let h = PlatformHost::new(None, Services::default());
+            attach(w, &h);
+            h
+        });
         w.register::<Window>();
         let channel = input::register(w);
         if w.query::<&ActionSet>().count(w) == 0 {
@@ -566,6 +633,7 @@ impl Module for PlatformModule {
 
         let ingesting = cache.clone();
         ctx.add_system(Stage::First, "luna.platform.ingest", move |w| {
+            let _owner = &own;
             ingest(w, &mut ingesting.lock().unwrap(), &mut natives)
         });
         ctx.add_system(Stage::Last, "luna.platform.windows", move |w| {
@@ -594,7 +662,7 @@ impl Module for PlatformModule {
                 input_schema: no_args(),
                 idempotent: true,
                 examples: vec![Example::new(json!({}), "read frame timing")],
-                ..CapabilityDesc::new("platform.info", Effects::ReadOnly)
+                ..CapabilityDesc::new("platform.get", Effects::ReadOnly)
             },
             info,
         )?;
@@ -626,7 +694,7 @@ impl Module for PlatformModule {
                     Example::new(json!({}), "see what the player is pressing"),
                     Example::new(json!({ "recent": true }), "check simulated events arrived"),
                 ],
-                ..CapabilityDesc::new("platform.input", Effects::ReadOnly)
+                ..CapabilityDesc::new("platform.input.get", Effects::ReadOnly)
             },
             {
                 let cache = cache.clone();
@@ -819,7 +887,7 @@ impl Module for PlatformModule {
                         "a one-pixel red cursor",
                     ),
                 ],
-                ..CapabilityDesc::new("platform.set_cursor", Effects::Mutating)
+                ..CapabilityDesc::new("platform.cursor.set", Effects::Mutating)
             },
             set_cursor,
         )?;
@@ -910,7 +978,7 @@ impl Module for PlatformModule {
                 summary: "Shows an RGBA picture wherever a cursor shape is asked for, or restores the system one."
                     .into(),
                 description: "`image` is {width, height, rgba: [bytes], hotspot: [x, y]} or null \
-                    to restore the system cursor of `shape`. `platform.info` lists the shapes \
+                    to restore the system cursor of `shape`. `platform.get` lists the shapes \
                     with pictures and the cursor shown."
                     .into(),
                 keywords: vec!["custom cursor".into(), "mouse cursor".into(), "theme".into()],
@@ -927,7 +995,7 @@ impl Module for PlatformModule {
                     json!({ "shape": "arrow", "image": { "width": 1, "height": 1, "rgba": [255, 255, 255, 255], "hotspot": [0, 0] } }),
                     "a one-pixel white arrow",
                 )],
-                ..CapabilityDesc::new("platform.set_cursor_image", Effects::Mutating)
+                ..CapabilityDesc::new("platform.cursor_image.set", Effects::Mutating)
             },
             set_cursor_image,
         )?;
@@ -975,7 +1043,7 @@ impl Module for PlatformModule {
                     json!({ "uri": "https://godotengine.org" }),
                     "open a web page",
                 )],
-                ..CapabilityDesc::new("platform.open_uri", Effects::Mutating)
+                ..CapabilityDesc::new("platform.uri.open", Effects::Mutating)
             },
             open_uri,
         )?;
@@ -999,7 +1067,7 @@ impl Module for PlatformModule {
                     json!({ "files": [{ "name": "level.json", "text": "{}" }] }),
                     "drop a level file",
                 )],
-                ..CapabilityDesc::new("platform.drop_files", Effects::Mutating)
+                ..CapabilityDesc::new("platform.drop.simulate", Effects::Mutating)
             },
             drop_files,
         )?;
@@ -1018,7 +1086,7 @@ impl Module for PlatformModule {
                     json!({ "title": "luna demo" }),
                     "show the scene name in the title bar",
                 )],
-                ..CapabilityDesc::new("platform.set_title", Effects::Mutating)
+                ..CapabilityDesc::new("platform.title.set", Effects::Mutating)
             },
             set_title,
         )?;
@@ -1033,7 +1101,7 @@ impl Module for PlatformModule {
                 ..CapabilityDesc::new("platform.exit", Effects::Destructive)
             },
             |app, _| {
-                app.world.insert_resource(AppExit);
+                request_exit(&app.world);
                 Ok(json!({ "exiting": true }))
             },
         )?;

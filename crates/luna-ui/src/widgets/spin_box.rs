@@ -17,7 +17,7 @@ use luna_platform_module::{
     InputEvent, PLATFORM, PointerState,
 };
 
-use super::line_edit::{self, UiLineEdit, UiTextEdit, UiTextFields};
+use super::line_edit::{self, UiLineEdit, UiTextEdit};
 use super::range::{UiRange, set as set_range};
 use crate::draw::DrawList;
 use crate::layout::MeasureFn;
@@ -451,9 +451,11 @@ fn update_text(world: &mut World, e: Entity, only_if_changed: bool) {
         blob(world, e, PREFIX_BLOB),
         blob(world, e, SUFFIX_BLOB),
     ];
-    let mut fields = world.remove_resource::<UiTextFields>().unwrap_or_default();
+    let mut fields = crate::widgets::line_edit::FIELDS
+        .take(world)
+        .unwrap_or_default();
     let last = fields.spin.insert(e, shown.clone());
-    world.insert_resource(fields);
+    crate::widgets::line_edit::FIELDS.put(world, fields);
     if only_if_changed && last.as_ref() == Some(&shown) {
         return;
     }

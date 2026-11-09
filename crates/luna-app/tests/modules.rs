@@ -2,28 +2,36 @@ use luna_app::{
     App, CapError, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleInfo,
     ModuleManifest, ModuleState, Plugin,
 };
-use luna_ecs::Stage;
+use std::cell::{Cell, RefCell};
+
+use luna_ecs::{Stage, component};
 use serde_json::json;
 
-struct Count(u32);
+component! { struct Count { n: u32 } }
 
-/// Counts updates in a resource and exposes the count as `counter.get`.
+/// Counts updates in a component on its singleton and exposes the count as `counter.get`.
 struct Counter;
+
+fn count(app: &App) -> u32 {
+    let e = app.world.find_singleton("game.counter").unwrap();
+    app.world.get::<Count>(e).unwrap().n
+}
 
 impl Module for Counter {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new("game.counter", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        if ctx.world().resource::<Count>().is_none() {
-            ctx.world().insert_resource(Count(0));
+        let e = ctx.singleton();
+        if ctx.world().get::<Count>(e).is_none() {
+            ctx.world().insert(e, (Count { n: 0 },));
         }
-        ctx.add_system(Stage::Update, "count", |w| {
-            w.resource_mut::<Count>().unwrap().0 += 1
+        ctx.add_system(Stage::Update, "count", move |w| {
+            w.get_mut::<Count>(e).unwrap().n += 1
         });
         ctx.capability(
             CapabilityDesc::new("counter.get", Effects::ReadOnly),
-            |app, _| Ok(json!(app.world.resource::<Count>().unwrap().0)),
+            move |app, _| Ok(json!(app.world.get::<Count>(e).unwrap().n)),
         )
     }
 }
@@ -52,7 +60,7 @@ fn disabling_a_module_removes_its_systems_and_capabilities_but_keeps_world_data(
     assert!(app.catalog_version() > v0);
     assert!(app.invoke("counter.get", json!({})).is_err());
     app.update();
-    assert_eq!(app.world.resource::<Count>().unwrap().0, 1);
+    assert_eq!(count(&app), 1);
 
     let v1 = app.catalog_version();
     app.enable_module("game.counter").unwrap();
@@ -62,10 +70,12 @@ fn disabling_a_module_removes_its_systems_and_capabilities_but_keeps_world_data(
     assert_eq!(app.invoke("counter.get", json!({})).unwrap(), json!(2));
 }
 
-#[derive(Default)]
-struct Log(Vec<String>);
+thread_local! {
+    /// What the test's modules did, in order (each test runs on its own thread).
+    static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 
-/// Logs its load and unload into a `Log` resource and registers `<name>.ping`.
+/// Logs its load and unload into `LOG` and registers `<name>.ping`.
 struct Probe {
     name: &'static str,
     deps: &'static [&'static str],
@@ -75,8 +85,8 @@ fn probe(name: &'static str, deps: &'static [&'static str]) -> Probe {
     Probe { name, deps }
 }
 
-fn log(app: &mut App) -> Vec<String> {
-    std::mem::take(&mut app.world.resource_mut::<Log>().unwrap().0)
+fn log(_: &mut App) -> Vec<String> {
+    LOG.take()
 }
 
 impl Module for Probe {
@@ -85,25 +95,14 @@ impl Module for Probe {
         self.deps.iter().fold(m, |m, d| m.requires(*d, "^1"))
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        if ctx.world().resource::<Log>().is_none() {
-            ctx.world().insert_resource(Log::default());
-        }
-        ctx.world()
-            .resource_mut::<Log>()
-            .unwrap()
-            .0
-            .push(format!("load {}", self.name));
+        LOG.with_borrow_mut(|l| l.push(format!("load {}", self.name)));
         ctx.capability(
             CapabilityDesc::new(format!("{}.ping", self.name), Effects::ReadOnly),
             |_, _| Ok(json!("pong")),
         )
     }
-    fn unload(&mut self, world: &mut luna_ecs::World) {
-        world
-            .resource_mut::<Log>()
-            .unwrap()
-            .0
-            .push(format!("unload {}", self.name));
+    fn unload(&mut self, _: &mut luna_ecs::World) {
+        LOG.with_borrow_mut(|l| l.push(format!("unload {}", self.name)));
     }
 }
 
@@ -323,16 +322,16 @@ impl Module for Manifested {
     }
 }
 
-/// `game.base` panics in its `Update` system once `Boom` is in the World; `game.top` requires it.
+/// `game.base` panics in its `Update` system once `BOOM` is set; `game.top` requires it.
 struct Fragile {
     name: &'static str,
     deps: &'static [&'static str],
 }
 
-struct Boom;
-
-#[derive(Default)]
-struct Ran(Vec<String>);
+thread_local! {
+    static BOOM: Cell<bool> = const { Cell::new(false) };
+    static RAN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 
 impl Module for Fragile {
     fn manifest(&self) -> ModuleManifest {
@@ -342,19 +341,17 @@ impl Module for Fragile {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let name = self.name;
         for (stage, step) in [(Stage::Update, "update"), (Stage::PostUpdate, "post")] {
-            ctx.add_system(stage, format!("{name}.{step}"), move |w| {
-                if name == "game.base" && stage == Stage::Update && w.resource::<Boom>().is_some() {
+            ctx.add_system(stage, format!("{name}.{step}"), move |_| {
+                if name == "game.base" && stage == Stage::Update && BOOM.get() {
                     panic!("boom");
                 }
-                if let Some(ran) = w.resource_mut::<Ran>() {
-                    ran.0.push(format!("{name}.{step}"));
-                }
+                RAN.with_borrow_mut(|r| r.push(format!("{name}.{step}")));
             });
         }
         ctx.capability(
             CapabilityDesc::new(format!("{name}.ping"), Effects::ReadOnly),
-            move |app, _| {
-                if app.world.resource::<Boom>().is_some() {
+            move |_, _| {
+                if BOOM.get() {
                     panic!("boom");
                 }
                 Ok(json!("pong"))
@@ -365,7 +362,6 @@ impl Module for Fragile {
 
 fn fragile_pair() -> App {
     let mut app = App::new();
-    app.world.insert_resource(Ran::default());
     app.add_module(Fragile {
         name: "game.base",
         deps: &[],
@@ -384,14 +380,14 @@ fn fragile_pair() -> App {
     app
 }
 
-fn ran(app: &mut App) -> Vec<String> {
-    std::mem::take(&mut app.world.resource_mut::<Ran>().unwrap().0)
+fn ran(_: &mut App) -> Vec<String> {
+    RAN.take()
 }
 
 #[test]
 fn a_panicking_static_system_faults_its_module_and_the_frame_finishes() {
     let mut app = fragile_pair();
-    app.world.insert_resource(Boom);
+    BOOM.set(true);
     app.update();
     assert_eq!(
         ran(&mut app),
@@ -412,13 +408,13 @@ fn a_panicking_static_system_faults_its_module_and_the_frame_finishes() {
 #[test]
 fn faulted_dependency_suspends_dependents() {
     let mut app = fragile_pair();
-    app.world.insert_resource(Boom);
+    BOOM.set(true);
     app.update();
     assert_eq!(app.module_state("game.top"), Some(ModuleState::Suspended));
     assert!(app.invoke("game.top.ping", json!({})).is_err());
     assert_eq!(app.module_state("game.other"), Some(ModuleState::Enabled));
 
-    app.world.remove_resource::<Boom>();
+    BOOM.set(false);
     app.enable_module("game.base").unwrap();
     assert_eq!(app.module_state("game.top"), Some(ModuleState::Enabled));
     ran(&mut app);
@@ -429,7 +425,7 @@ fn faulted_dependency_suspends_dependents() {
 #[test]
 fn a_panicking_capability_faults_its_module_and_suspends_dependents() {
     let mut app = fragile_pair();
-    app.world.insert_resource(Boom);
+    BOOM.set(true);
     let err = app.invoke("game.base.ping", json!({})).unwrap_err();
     assert!(
         matches!(&err, CapError::Panic(m) if m.contains("boom")),
@@ -597,13 +593,14 @@ fn registrations_added_to_an_enabled_module_after_load_are_owned_by_it() {
     app.add_module(Counter).unwrap();
     let sys = app
         .with_module("game.counter", |ctx| {
+            let e = ctx.singleton();
             ctx.capability(
                 CapabilityDesc::new("counter.twice", Effects::ReadOnly),
-                |app, _| Ok(json!(2 * app.world.resource::<Count>().unwrap().0)),
+                move |app, _| Ok(json!(2 * app.world.get::<Count>(e).unwrap().n)),
             )
             .unwrap();
-            ctx.add_system(Stage::Update, "count_again", |w| {
-                w.resource_mut::<Count>().unwrap().0 += 1
+            ctx.add_system(Stage::Update, "count_again", move |w| {
+                w.get_mut::<Count>(e).unwrap().n += 1
             })
         })
         .unwrap();

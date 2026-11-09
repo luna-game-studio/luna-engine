@@ -21,7 +21,7 @@ const WRONG_PHASE: i32 = luna_abi::status::WRONG_PHASE;
 fn app() -> (App, Api) {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     let api = app.api(QUERY).unwrap();
     (app, api)
 }
@@ -292,8 +292,7 @@ fn get_body_reports_the_live_body() {
 #[test]
 fn forces_torques_and_impulses_push_dynamic_bodies() {
     let (mut app, api) = app();
-    app.world
-        .resource_mut::<luna_physics_module::Physics>()
+    luna_physics_module::physics_of_mut(&app.world)
         .unwrap()
         .world
         .set_gravity(Default::default());
@@ -312,8 +311,7 @@ fn forces_torques_and_impulses_push_dynamic_bodies() {
     // 60 N on 1 kg for one 1/60 s step adds 1 m/s.
     query_api::add_force(&api, &mut app.world, &push([0.0, 60.0, 0.0])).unwrap();
     query_api::add_torque(&api, &mut app.world, &push([0.0, 0.0, 6.0])).unwrap();
-    app.world
-        .resource_mut::<luna_physics_module::Physics>()
+    luna_physics_module::physics_of_mut(&app.world)
         .unwrap()
         .run_step(1.0 / 60.0, 1);
     let info = query_api::get_body(&api, &app.world, &BodyRef { entity: Some(a) }).unwrap();

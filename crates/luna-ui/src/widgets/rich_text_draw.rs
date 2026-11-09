@@ -136,7 +136,10 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     if focused && let Some(b) = value(world, e, DATA_STYLEBOX, "focus").entity() {
         behind.style_box(b, rect);
     }
-    let (Some(t), Some(docs)) = (world.resource::<UiText>(), world.resource::<UiRichDocs>()) else {
+    let (Some(t), Some(docs)) = (
+        crate::text::TEXT.read(world),
+        crate::widgets::rich_text::RICH_DOCS.get(world),
+    ) else {
         return behind.to_bytes();
     };
     let mut nodes = docs.nodes.lock().unwrap();
@@ -161,7 +164,7 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     node.painted = Some(Painted {
         glyphs,
         front: front.to_bytes(),
-        style: text::raster_style(world, t, font),
+        style: text::raster_style(world, &t, font),
     });
     behind.to_bytes()
 }
@@ -172,7 +175,7 @@ pub(crate) fn text_draws(
     e: Entity,
     _size: [f32; 2],
 ) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let docs = world.resource::<UiRichDocs>()?;
+    let docs = crate::widgets::rich_text::RICH_DOCS.get(world)?;
     let mut nodes = docs.nodes.lock().unwrap();
     let p = nodes.get_mut(&e)?.painted.as_mut()?;
     Some((p.style.clone(), std::mem::take(&mut p.glyphs)))
@@ -180,7 +183,10 @@ pub(crate) fn text_draws(
 
 /// In front of node `e`'s text: underlines, hint dashes, strikethroughs and `[fgcolor]` boxes.
 pub(crate) fn front(world: &World, e: Entity) -> Vec<u8> {
-    let Some(docs) = world.resource::<UiRichDocs>().filter(|_| draws(world, e)) else {
+    let Some(docs) = crate::widgets::rich_text::RICH_DOCS
+        .get(world)
+        .filter(|_| draws(world, e))
+    else {
         return vec![];
     };
     let mut nodes = docs.nodes.lock().unwrap();

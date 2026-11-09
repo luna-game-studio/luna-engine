@@ -1,6 +1,6 @@
 //! What building the demo frame's render graph costs on the CPU (null backend, 1280 x 720).
 
-use luna::luna_renderer::{Backend, RendererConfig, RendererHandle, Target};
+use luna::luna_renderer::{self, Backend, RendererConfig, Target};
 
 #[test]
 #[ignore = "benchmark: run with --release --ignored --nocapture"]
@@ -13,7 +13,7 @@ fn the_demo_frame_graph_builds_in_at_most_30_microseconds() {
         backend: Backend::Null,
         ..RendererConfig::default()
     });
-    let renderer = app.world.resource::<RendererHandle>().unwrap().clone();
+    let renderer = luna_renderer::renderer_handle(&app.world).unwrap();
     let mut times = vec![];
     for frame in 0..300 {
         app.update();

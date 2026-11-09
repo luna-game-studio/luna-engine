@@ -37,7 +37,7 @@ fn node(app: &mut App, parent: Entity, color: [f32; 4]) -> Entity {
 
 /// The live passes of the last frame, in order.
 fn passes(app: &mut App) -> Vec<String> {
-    let frame = app.invoke("render.describe_frame", json!({})).unwrap();
+    let frame = app.invoke("render.frame.describe", json!({})).unwrap();
     frame["passes"]
         .as_array()
         .unwrap()

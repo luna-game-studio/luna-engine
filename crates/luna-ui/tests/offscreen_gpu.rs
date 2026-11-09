@@ -111,10 +111,7 @@ fn node(app: &mut App, parent: Entity, rect: Option<[f32; 4]>, list: &DrawList) 
 
 fn frame(app: &mut App) -> Image {
     app.update();
-    let r = app
-        .world
-        .resource::<luna_renderer::RendererHandle>()
-        .unwrap();
+    let r = luna_renderer::renderer_handle(&app.world).unwrap();
     r.with(|r| r.read_frame()).unwrap().unwrap()
 }
 

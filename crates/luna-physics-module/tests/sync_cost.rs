@@ -8,6 +8,8 @@
 //!
 //! Run with `cargo test --release -p luna-physics-module --test sync_cost -- --ignored --nocapture`.
 
+#![allow(clippy::disallowed_methods, reason = "a timing gate reads the clock")]
+
 use std::time::Instant;
 
 use luna_app::App;
@@ -28,9 +30,9 @@ const FRAMES: usize = 20;
 fn scene(n: u32) -> App {
     let mut app = App::new();
     let physics = Physics::with_capacity(PhysicsLayerTable::default(), n).unwrap();
-    app.world.insert_resource(physics);
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::with_physics(physics))
+        .unwrap();
     let shape = ShapeDesc::Sphere { radius: 0.5 }
         .spawn(&mut app.world)
         .unwrap();
@@ -71,7 +73,7 @@ fn dense_read(world: &mut World) -> usize {
 /// Writes every body's pose and velocity into its row, reaching the body through the id in
 /// `PhysicsBody` (no entity lookups).
 fn dense_write(world: &mut World) {
-    let physics = world.remove_resource::<Physics>().unwrap();
+    let physics = luna_physics_module::physics_of(world).unwrap();
     world
         .query::<(&PhysicsBody, &mut Transform, &mut Velocity)>()
         .for_each(world, |(pb, mut t, mut v)| {
@@ -84,7 +86,6 @@ fn dense_write(world: &mut World) {
             v.linear = body.linear_velocity().to_array();
             v.angular = body.angular_velocity().to_array();
         });
-    world.insert_resource(physics);
 }
 
 /// The entity lookups sync-out makes per body (`PhysicsBody`, then `Transform` and `Velocity`
@@ -103,18 +104,18 @@ fn measure(n: u32, asleep: bool) -> (f64, f64, f64) {
     let mut app = scene(n);
     let world = &mut app.world;
     let create = ms(|| sync_in(world));
-    let physics = world.resource_mut::<Physics>().unwrap();
+    let mut physics = luna_physics_module::physics_of_mut(world).unwrap();
     assert_eq!(physics.stats().bodies, n);
     if asleep {
         let ids = physics.world.active_bodies().to_vec();
         physics.world.deactivate_bodies(&ids);
     }
+    drop(physics);
     let (mut sin, mut step, mut sout) = (Vec::new(), Vec::new(), Vec::new());
     for frame in 0..FRAMES + 3 {
         let t_in = ms(|| sync_in(world));
         let t_step = ms(|| {
-            world
-                .resource_mut::<Physics>()
+            luna_physics_module::physics_of_mut(world)
                 .unwrap()
                 .run_step(1.0 / 60.0, 1)
         });
@@ -125,7 +126,10 @@ fn measure(n: u32, asleep: bool) -> (f64, f64, f64) {
             sout.push(t_out);
         }
     }
-    let awake = world.resource::<Physics>().unwrap().stats().active_bodies;
+    let awake = luna_physics_module::physics_of(world)
+        .unwrap()
+        .stats()
+        .active_bodies;
     assert_eq!(awake, if asleep { 0 } else { n });
     // The reference passes write every row, so they run after the frames: their writes would be
     // changes for sync-in to look at.
@@ -187,9 +191,9 @@ fn sync_cost_at_10k_and_100k_bodies() {
 fn empty(n: u32) -> App {
     let mut app = App::new();
     let physics = Physics::with_capacity(PhysicsLayerTable::default(), n).unwrap();
-    app.world.insert_resource(physics);
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::with_physics(physics))
+        .unwrap();
     sync_in(&mut app.world);
     app
 }
@@ -210,7 +214,13 @@ fn creation(n: u32, create: impl Fn(&mut App, [f32; 3])) -> f64 {
                 }
                 sync_in(&mut app.world);
             });
-            assert_eq!(app.world.resource::<Physics>().unwrap().stats().bodies, n);
+            assert_eq!(
+                luna_physics_module::physics_of(&app.world)
+                    .unwrap()
+                    .stats()
+                    .bodies,
+                n
+            );
             t
         })
         .collect();

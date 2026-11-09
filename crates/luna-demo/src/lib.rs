@@ -50,8 +50,9 @@ pub fn app(renderer: RendererConfig) -> App {
         .expect("renderer module");
     app.add_module(RenderImportModule)
         .expect("render import module");
-    app.add_module(PhysicsModule).expect("physics module");
-    app.add_module(PhysicsHairModule)
+    app.add_module(PhysicsModule::default())
+        .expect("physics module");
+    app.add_module(PhysicsHairModule::default())
         .expect("physics hair module");
     app.add_plugin(Plugin::new("demo").with(CameraModule).with(BodiesModule))
         .expect("demo plugin");

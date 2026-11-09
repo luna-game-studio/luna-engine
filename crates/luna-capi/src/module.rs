@@ -84,7 +84,7 @@ struct Shared {
     faulted: Arc<AtomicBool>,
 }
 
-/// C-side bookkeeping, kept as a World resource so it lives and dies with the App.
+/// C-side bookkeeping per App: from its first use until `luna_app_destroy`.
 #[derive(Default)]
 struct CState {
     modules: HashMap<String, Shared>,
@@ -95,20 +95,51 @@ struct CState {
 }
 
 pub(crate) fn created_by_c(world: &World, id: ComponentId) -> bool {
-    world
-        .resource::<CState>()
-        .is_some_and(|s| s.created.contains(&id))
+    state_of(world).created.contains(&id)
 }
 
 pub(crate) fn note_created(app: &mut App, id: ComponentId) {
     state(app).created.push(id);
 }
 
-fn state(app: &mut App) -> &mut CState {
-    if app.world.resource::<CState>().is_none() {
-        app.world.insert_resource(CState::default());
+/// Every App's `CState`, by World id. Held only for one statement or a short block.
+static STATES: Mutex<Vec<(u64, CState)>> = Mutex::new(Vec::new());
+
+struct StateGuard(std::sync::MutexGuard<'static, Vec<(u64, CState)>>, usize);
+
+impl std::ops::Deref for StateGuard {
+    type Target = CState;
+    fn deref(&self) -> &CState {
+        &self.0[self.1].1
     }
-    app.world.resource_mut::<CState>().unwrap()
+}
+
+impl std::ops::DerefMut for StateGuard {
+    fn deref_mut(&mut self) -> &mut CState {
+        &mut self.0[self.1].1
+    }
+}
+
+fn state_of(world: &World) -> StateGuard {
+    let mut all = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    let i = match all.iter().position(|(id, _)| *id == world.id()) {
+        Some(i) => i,
+        None => {
+            all.push((world.id(), CState::default()));
+            all.len() - 1
+        }
+    };
+    StateGuard(all, i)
+}
+
+fn state(app: &App) -> StateGuard {
+    state_of(&app.world)
+}
+
+/// Forgets `app`'s C-side bookkeeping; `luna_app_destroy` calls it.
+pub(crate) fn drop_state(app: &App) {
+    let mut all = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(id, _)| *id != app.world.id());
 }
 
 /// A module whose systems and capabilities come from C; `load` registers them again.
@@ -195,14 +226,17 @@ fn call_capability(
 /// Records a registration under the current C module and registers it now if the module is
 /// enabled.
 pub(crate) fn add_registration(app: &mut App, mut reg: Reg) -> Res {
-    let st = state(app);
-    let Some(name) = st.current.clone() else {
+    let (current, shared) = {
+        let st = state(app);
+        let shared = st.current.as_ref().map(|name| st.modules[name].clone());
+        (st.current.clone(), shared)
+    };
+    let (Some(name), Some(shared)) = (current, shared) else {
         return err(
             LUNA_ERR_FAILED,
             "no module is open; call luna_module_begin first",
         );
     };
-    let shared = st.modules[&name].clone();
     // A disabled module registers it when it is enabled again.
     if app.module_state(&name) == Some(ModuleState::Enabled) {
         app.with_module(&name, |ctx| register(ctx, &mut reg, &shared.faulted))??;
@@ -212,7 +246,7 @@ pub(crate) fn add_registration(app: &mut App, mut reg: Reg) -> Res {
 }
 
 pub(crate) fn next_system_id(app: &mut App) -> u64 {
-    let st = state(app);
+    let mut st = state(app);
     st.next_system += 1;
     st.next_system
 }
@@ -374,7 +408,7 @@ pub unsafe extern "C" fn luna_module_begin_manifest(
 
 fn begin(app: &mut App, manifest: ModuleManifest) -> Res {
     let name = manifest.name.clone();
-    if let Some(open) = &state(app).current {
+    if let Some(open) = state(app).current.clone() {
         return err(
             LUNA_ERR_FAILED,
             format!("module `{open}` is still open; call luna_module_end first"),

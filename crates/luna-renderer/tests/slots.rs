@@ -41,7 +41,7 @@ fn scene() -> App {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(config())).unwrap();
-    let added = app.invoke("render.add_mesh_sphere", json!({ "subdivisions": 4 }));
+    let added = app.invoke("render.mesh_sphere.create", json!({ "subdivisions": 4 }));
     let mesh = Entity::from_bits(added.unwrap()["mesh"].as_u64().unwrap()).unwrap();
     app.world.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
@@ -81,7 +81,7 @@ fn pass(world: &mut World, slot: Slot, kind: u32, wgsl: &str, bindings: &[Bindin
 }
 
 fn live_passes(app: &mut App) -> Vec<String> {
-    let frame = app.invoke("render.describe_frame", json!({})).unwrap();
+    let frame = app.invoke("render.frame.describe", json!({})).unwrap();
     frame["passes"]
         .as_array()
         .unwrap()

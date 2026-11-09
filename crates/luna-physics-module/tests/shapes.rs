@@ -8,8 +8,7 @@ use luna_ecs::Entity;
 use luna_physics_module::luna_physics::body::{Body, BodyId};
 use luna_physics_module::luna_physics::shape::{BoxShape, SphereShape};
 use luna_physics_module::{
-    MotionType, Physics, PhysicsBody, PhysicsModule, RigidBody, SHAPE_BLOB, ShapeDesc, shape_bytes,
-    shape_of,
+    MotionType, PhysicsBody, PhysicsModule, RigidBody, SHAPE_BLOB, ShapeDesc, shape_bytes, shape_of,
 };
 use luna_scene::Transform;
 use serde_json::json;
@@ -17,7 +16,7 @@ use serde_json::json;
 fn app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     app
 }
 
@@ -31,9 +30,7 @@ fn body_at(app: &mut App, shape: Entity, x: f32) -> Entity {
 fn with_body<R>(app: &App, e: Entity, f: impl FnOnce(&Body) -> R) -> R {
     let bits = app.world.get::<PhysicsBody>(e).unwrap().id;
     let id = BodyId::new(bits as u32, (bits >> 32) as u32);
-    f(app
-        .world
-        .resource::<Physics>()
+    f(luna_physics_module::physics_of(&app.world)
         .unwrap()
         .world
         .body(id)
@@ -111,7 +108,7 @@ fn create_body_spawns_a_shape_entity_that_goes_with_the_body() {
     let mut app = app();
     let out = app
         .invoke(
-            "physics.create_body",
+            "physics.body.create",
             json!({"shape": {"kind": "sphere", "radius": 0.5}}),
         )
         .unwrap();
@@ -120,7 +117,7 @@ fn create_body_spawns_a_shape_entity_that_goes_with_the_body() {
     assert_eq!(app.world.get::<RigidBody>(body).unwrap().shape, Some(shape));
     let s = shape_of(&app.world, shape).unwrap();
     assert_eq!(s.downcast_ref::<SphereShape>().unwrap().radius(), 0.5);
-    app.invoke("physics.remove_body", json!({"entity": body.to_bits()}))
+    app.invoke("physics.body.remove", json!({"entity": body.to_bits()}))
         .unwrap();
     assert!(!app.world.contains(shape));
 }

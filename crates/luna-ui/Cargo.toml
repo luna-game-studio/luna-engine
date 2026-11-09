@@ -6,6 +6,14 @@ license.workspace = true
 description = "The luna.ui module: self-rendered UI as POD component bundles"
 
 [features]
+default = ["module", "testing"]
+# The data contract other module crates build against: components, records, blob and symbol
+# names, and the functions that read and write them.
+contract = []
+# The running module: its `Module` impl, which loads its systems and capabilities.
+module = ["contract"]
+# `luna_ui::testing`, which runs `luna.platform` too.
+testing = ["module", "luna-platform-module/module"]
 # Runs the GPU tests on the native Vulkan backend too.
 vulkan = ["luna-renderer/vulkan"]
 
@@ -13,11 +21,11 @@ vulkan = ["luna-renderer/vulkan"]
 luna-abi = { path = "../luna-abi" }
 luna-ecs = { path = "../luna-ecs" }
 luna-app = { path = "../luna-app" }
-luna-renderer = { path = "../luna-renderer" }
-luna-platform-module = { path = "../luna-platform-module" }
+luna-renderer = { path = "../luna-renderer", default-features = false, features = ["contract"] }
+luna-platform-module = { path = "../luna-platform-module", default-features = false, features = ["contract"] }
 luna-platform = { path = "../luna-platform" }
 luna-text = { path = "../luna-text" }
-luna-scene = { path = "../luna-scene" }
+luna-scene = { path = "../luna-scene", default-features = false, features = ["contract"] }
 bytemuck = "1.25"
 glam = "0.34"
 resvg = { version = "0.49.0", default-features = false }
@@ -29,6 +37,10 @@ web-time = "1.1"
 rayon.workspace = true
 
 [dev-dependencies]
+# Tests run the modules this crate only knows the contract of.
+luna-renderer = { path = "../luna-renderer" }
+luna-platform-module = { path = "../luna-platform-module" }
+luna-scene = { path = "../luna-scene" }
 rayon.workspace = true
 luna-rhi = { path = "../luna-rhi" }
 

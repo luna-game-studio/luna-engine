@@ -20,7 +20,7 @@ use std::cmp::Ordering;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use luna_ecs::{Entity, EventCursor, Symbol, World, component};
-use luna_platform::{FileDialogRequest, Services, fs};
+use luna_platform::{FileDialogRequest, fs};
 use luna_platform_module::{INPUT_PRESSED, INPUT_REPEAT, InputEvent};
 
 use super::button::{self, UiButton, UiButtonGroup, UiPressable};
@@ -233,8 +233,10 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
 }
 
 /// The `luna.ui` reader of the event log the parts report through.
+pub(crate) static DIALOG_EVENTS: luna_app::Slot<FileDialogEvents> = luna_app::Slot::new();
+
 #[derive(Default)]
-struct FileDialogEvents(Option<EventCursor>);
+pub(crate) struct FileDialogEvents(Option<EventCursor>);
 
 pub(crate) fn register(world: &mut World) {
     world.register::<UiFileDialog>();
@@ -1515,13 +1517,11 @@ fn make_dir_confirm(world: &mut World, d: Entity) {
 
 /// Applies the events dialogs' parts emitted since the last frame.
 fn react(world: &mut World) {
-    let mut kept = world
-        .remove_resource::<FileDialogEvents>()
-        .unwrap_or_default();
+    let mut kept = DIALOG_EVENTS.take(world).unwrap_or_default();
     let mut cursor = kept.0.take().unwrap_or_else(|| events::cursor(world));
     let read = events::read(world, &mut cursor).unwrap_or_default();
     kept.0 = Some(cursor);
-    world.insert_resource(kept);
+    DIALOG_EVENTS.put(world, kept);
     let dialogs: Vec<(Entity, UiFileDialogParts)> = all::<UiFileDialogParts>(world);
     if dialogs.is_empty() {
         return;
@@ -1926,7 +1926,7 @@ pub(crate) fn popup_native(world: &mut World, w: Entity) -> bool {
     let Some(p) = ensure_parts(world, w) else {
         return false;
     };
-    let Some(services) = world.resource::<Services>().cloned() else {
+    let Some(services) = luna_platform_module::services(world) else {
         return false;
     };
     if has_options(world, &p) {
@@ -1978,7 +1978,7 @@ fn native_answer(world: &mut World, d: Entity) {
     if !state(world, d).native {
         return;
     }
-    let Some(services) = world.resource::<Services>().cloned() else {
+    let Some(services) = luna_platform_module::services(world) else {
         return;
     };
     let Some(answer) = services.take_file_dialog_answer() else {

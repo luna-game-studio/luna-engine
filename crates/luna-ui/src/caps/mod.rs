@@ -25,7 +25,7 @@ fn entity_at(args: &Value, key: &str) -> Result<Option<Entity>, CapError> {
             .map(Some)
             .ok_or_else(|| {
                 invalid(format!(
-                    "`{key}` must be an entity id (from ui.tree or ui.spawn)"
+                    "`{key}` must be an entity id (from ui.tree.get or ui.spawn)"
                 ))
             }),
     }
@@ -263,7 +263,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             }}),
             examples: vec![Example::new(json!({}), "every UI node")],
             ..desc(
-                "ui.tree",
+                "ui.tree.get",
                 Effects::ReadOnly,
                 "UI tree",
                 "Lists UI nodes in tree order with kind, accessibility role, rect, visibility and child count.",
@@ -317,7 +317,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  `UiModulate` and `UiA11y` are added with defaults when missing. `UiPlace` holds \
                  anchors and offsets (left, top, right, bottom), grow, min / max size. Outputs \
                  (`UiRect`, `UiGlobal`, `UiMeasure`, `UiState`) are refused; tree links are edited by \
-                 ui.reparent. \
+                 ui.parent.set. \
                  Returns the node as ui.get does.",
             )
         },
@@ -355,7 +355,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             }}),
             examples: vec![Example::new(json!({"entity": ROOT, "parent": null}), "detach a node (a root stays as it is)")],
             ..desc(
-                "ui.reparent",
+                "ui.parent.set",
                 Effects::Mutating,
                 "Reparent UI node",
                 "Moves a UI node with its subtree under another parent or to another position.",

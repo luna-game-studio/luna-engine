@@ -10,6 +10,8 @@
 //! On devices with binding arrays (`Capabilities::bindless`) every pass reads its resources by
 //! slot from global binding arrays; elsewhere each pass gets its own bind group.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
 // `render.stats` builds one large `json!` object.
 #![recursion_limit = "256"]
 
@@ -312,7 +314,7 @@ impl Default for RenderSettings {
 pub enum Target {
     /// An offscreen image only (headless runs, tests, screenshots).
     Offscreen { width: u32, height: u32 },
-    /// The platform's main window (`luna-platform-module::MainWindow`); frames are skipped while
+    /// The platform's main window (`luna_platform_module::main_window`); frames are skipped while
     /// there is none.
     Window,
 }
@@ -662,25 +664,30 @@ impl Renderer {
 /// The backend of the running renderer's device; `None` while `luna.renderer` is disabled or its
 /// device is not there yet.
 pub fn gpu_backend(world: &World) -> Option<BackendKind> {
-    world.resource::<RendererHandle>()?.with(|r| r.backend())?
+    renderer_handle(world)?.with(|r| r.backend())?
 }
 
 /// What `GpuBuffer` entity `e` (with `STORAGE` usage) holds on the GPU after the frames
 /// rendered so far. Native only (blocking readback).
 pub fn read_gpu_buffer(world: &World, e: Entity) -> Result<Vec<u8>, String> {
-    let handle = world
-        .resource::<RendererHandle>()
-        .ok_or("luna.renderer is not running")?;
+    let handle = renderer_handle(world).ok_or("luna.renderer is not running")?;
     handle
         .with(|r| r.read_buffer(e))
         .unwrap_or_else(|| Err("luna.renderer is not running".into()))
 }
 
 /// Shared access to the renderer's cache. The module's system and capabilities hold one; while
-/// the module is enabled the World holds one as a resource for Rust code that reads frames or
-/// buffers back (tests, UI screenshots, [`read_gpu_buffer`]).
+/// the module is enabled [`renderer_handle`] finds it from the World for Rust code that reads
+/// frames or buffers back (tests, UI screenshots, [`read_gpu_buffer`]).
 #[derive(Clone, Default)]
 pub struct RendererHandle(Arc<Mutex<Option<Renderer>>>);
+
+static HANDLES: luna_app::ModuleCache<Mutex<Option<Renderer>>> = luna_app::ModuleCache::new();
+
+/// The renderer serving `world`, while `luna.renderer` is enabled there.
+pub fn renderer_handle(world: &World) -> Option<RendererHandle> {
+    HANDLES.get(world).map(RendererHandle)
+}
 
 impl RendererHandle {
     /// Runs `f` on the renderer; `None` while the module is disabled.
@@ -715,6 +722,7 @@ impl RendererModule {
     }
 }
 
+#[cfg(feature = "module")]
 impl Module for RendererModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RENDERER, env!("CARGO_PKG_VERSION"))
@@ -785,7 +793,7 @@ impl Module for RendererModule {
         }
         let renderer = Renderer::new(self.config).map_err(ModuleError::Failed)?;
         self.handle.set(Some(renderer));
-        world.insert_resource(self.handle.clone());
+        HANDLES.set(world, &self.handle.0);
         let handle = self.handle.clone();
         ctx.add_system(Stage::Render, "luna.renderer.render", move |world| {
             handle.with(|r| r.frame(world));
@@ -794,7 +802,7 @@ impl Module for RendererModule {
     }
 
     fn unload(&mut self, world: &mut World) {
-        world.remove_resource::<RendererHandle>();
+        HANDLES.clear(world);
         self.handle.set(None);
     }
 }

@@ -13,9 +13,7 @@ use luna::luna_platform::{InputEvent, MouseButton, Services};
 use luna::luna_platform_module::{NativeWindow, PLATFORM, Window};
 use luna::luna_renderer::{RendererConfig, RendererModule};
 use luna::luna_ui::{self as ui, UiModule, UiWindow, events};
-use luna::{
-    App, AppExit, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Stage, World,
-};
+use luna::{App, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Stage, World};
 
 /// 0 running, 1 passed, 2 failed.
 static RESULT: AtomicU8 = AtomicU8::new(0);
@@ -42,7 +40,7 @@ fn click(services: &Services, window: u64, x: f32, y: f32) {
 impl Check {
     fn run(&mut self, world: &mut World) {
         self.frame += 1;
-        let services = world.resource::<Services>().unwrap().clone();
+        let services = luna::luna_platform_module::services(world).unwrap();
         let cursor = self.cursor.get_or_insert_with(|| events::cursor(world));
         for (ev, _) in events::read(world, cursor).unwrap_or_default() {
             let kind = world.symbol_name(luna::luna_ecs::Symbol(ev.kind));
@@ -131,7 +129,7 @@ impl Check {
 
     fn finish(&mut self, world: &mut World, ok: bool) {
         RESULT.store(if ok { 1 } else { 2 }, Ordering::SeqCst);
-        world.insert_resource(AppExit);
+        luna::luna_platform_module::request_exit(world);
         self.step = u8::MAX;
     }
 }

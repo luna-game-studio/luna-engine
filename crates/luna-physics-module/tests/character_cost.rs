@@ -5,10 +5,12 @@
 //!
 //! Run with `cargo test --release -p luna-physics-module --test character_cost -- --ignored --nocapture`.
 
+#![allow(clippy::disallowed_methods, reason = "a timing gate reads the clock")]
+
 use std::time::Instant;
 
 use luna_app::App;
-use luna_physics_module::{Physics, PhysicsModule};
+use luna_physics_module::PhysicsModule;
 use serde_json::json;
 
 const FRAMES: usize = 20;
@@ -18,7 +20,7 @@ const FRAMES: usize = 20;
 fn scene(n: u32) -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     let side = (n as f32).sqrt().ceil() as u32;
     for i in 0..n {
         let at = [3.0 * (i % side) as f32, 1000.0, 3.0 * (i / side) as f32];
@@ -35,10 +37,10 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 /// Median microseconds per character of one fixed step with `n` characters.
 fn per_character_us(n: u32) -> f64 {
-    let mut app = scene(n);
+    let app = scene(n);
     let mut steps = Vec::new();
     for frame in 0..FRAMES + 3 {
-        let physics = app.world.resource_mut::<Physics>().unwrap();
+        let mut physics = luna_physics_module::physics_of_mut(&app.world).unwrap();
         let start = Instant::now();
         physics.run_step(1.0 / 60.0, frame as u64);
         if frame >= 3 {

@@ -37,10 +37,13 @@ fn key(code: KeyCode, name: &str, pressed: bool) -> InputEvent {
 
 /// Hands one frame of `ms` milliseconds with `events` and runs it.
 fn frame(app: &mut App, events: Vec<InputEvent>, ms: u64) {
-    app.world.insert_resource(PlatformFrame {
-        events,
-        time: ticked(ms),
-    });
+    luna_platform_module::hand(
+        &app.world,
+        PlatformFrame {
+            events,
+            time: ticked(ms),
+        },
+    );
     app.update();
 }
 
@@ -364,7 +367,8 @@ fn a_disabled_platform_module_publishes_no_input() {
     frame(&mut app, vec![key(KeyCode::KeyW, "w", true)], 16);
     let platform = app.world.find_singleton(PLATFORM).unwrap();
     assert!(app.world.get::<KeyboardState>(platform).is_none());
-    assert!(app.world.resource::<Time>().is_none());
+    let core = app.world.find_singleton(luna_app::CORE).unwrap();
+    assert!(app.world.get::<luna_ecs::Time>(core).is_none());
 }
 
 #[test]
@@ -417,11 +421,7 @@ fn accessibility_actions_arrive_as_records_naming_the_node_and_action() {
 fn the_screen_reader_state_follows_the_services() {
     use luna_platform_module::ScreenReader;
     let mut app = app();
-    let services = app
-        .world
-        .resource::<luna_platform::Services>()
-        .unwrap()
-        .clone();
+    let services = luna_platform_module::services(&app.world).unwrap();
     frame(&mut app, vec![], 16);
     let reader = |app: &App| single::<ScreenReader>(app);
     assert_eq!((reader(&app).active, reader(&app).requests), (0, 0));

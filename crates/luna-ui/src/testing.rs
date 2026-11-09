@@ -64,7 +64,7 @@ impl UiTestApp {
             events,
             time: self.time,
         };
-        self.app.world.insert_resource(frame);
+        luna_platform_module::hand(&self.app.world, frame);
         self.app.update();
     }
 
@@ -205,7 +205,7 @@ impl UiTestApp {
             events: vec![],
             time: self.time,
         };
-        self.app.world.insert_resource(frame);
+        luna_platform_module::hand(&self.app.world, frame);
         self.app.update();
     }
 

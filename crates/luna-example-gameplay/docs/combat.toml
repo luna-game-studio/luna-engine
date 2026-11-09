@@ -9,7 +9,7 @@ goal = "Entities tagged `combat.damageable` with a `Health` lose health while th
 steps = [
   "Load a scene whose root is a sensor `RigidBody` with a `DamageZone` (damage per hit), an empty `Inside` and a repeating `luna-logic::Timer` (its period is the hit interval), and a child with the zone's shape blob.",
   "Give each target a `Health`, a body and the `combat.damageable` tag in its `luna-logic::Tags` (the symbol from `ecs.symbol.list`).",
-  "Step the simulation: targets inside lose `damage` health each time the timer fires, and `luna-example-gameplay::HitEvent` records each hit (read it with `ecs.events`).",
+  "Step the simulation: targets inside lose `damage` health each time the timer fires, and `luna-example-gameplay::HitEvent` records each hit (read it with `ecs.event.read`).",
 ]
 refs = ["luna-example-gameplay::DamageZone", "luna-example-gameplay::Inside", "luna-example-gameplay::Health", "luna-example-gameplay::HitEvent", "luna-logic::Timer", "luna-logic::Tags", "scene.load", "physics.step"]
 

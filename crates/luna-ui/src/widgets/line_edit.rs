@@ -297,6 +297,8 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
 
 /// The text fields' buffers (undo history and composition) and what the spin boxes last
 /// showed: module memory kept in the World, rebuilt from the text blobs when missing.
+pub(crate) static FIELDS: luna_app::Slot<UiTextFields> = luna_app::Slot::new();
+
 #[derive(Default)]
 pub struct UiTextFields {
     buffers: HashMap<Entity, TextBuffer>,
@@ -372,9 +374,9 @@ fn blob_text(world: &mut World, e: Entity, name: &str) -> String {
 fn load(world: &mut World, e: Entity) -> Option<TextBuffer> {
     let te = *world.get::<UiTextEdit>(e)?;
     let text = blob_text(world, e, TEXT_BLOB);
-    let mut fields = world.remove_resource::<UiTextFields>().unwrap_or_default();
+    let mut fields = FIELDS.take(world).unwrap_or_default();
     let mut b = fields.buffers.remove(&e).unwrap_or_default();
-    world.insert_resource(fields);
+    FIELDS.put(world, fields);
     b.max_length = te.max_length;
     b.mid_grapheme = te.caret_mid_grapheme;
     b.backspace_composite = te.backspace_composite;
@@ -417,9 +419,9 @@ fn store(world: &mut World, e: Entity, b: TextBuffer) {
             world.set_blob(l, id, shown.into_bytes());
         }
     }
-    let mut fields = world.remove_resource::<UiTextFields>().unwrap_or_default();
+    let mut fields = FIELDS.take(world).unwrap_or_default();
     fields.buffers.insert(e, b);
-    world.insert_resource(fields);
+    FIELDS.put(world, fields);
 }
 
 /// Runs `f` on field `e`'s buffer and writes it back.
@@ -526,7 +528,7 @@ fn is_focused(world: &World, e: Entity) -> bool {
 }
 
 fn services(world: &World) -> Option<Services> {
-    world.resource::<Services>().cloned()
+    luna_platform_module::services(world)
 }
 
 fn purpose(te: &UiTextEdit) -> TextPurpose {
@@ -1308,14 +1310,14 @@ fn offer(world: &mut World, e: Entity, te: &UiTextEdit, b: &TextBuffer) {
 /// Applies the events the frame's routing left for line edits: context menu items pressed,
 /// text dropped on a line edit, and drags from one ending.
 fn react(world: &mut World) {
-    let mut fields = world.remove_resource::<UiTextFields>().unwrap_or_default();
+    let mut fields = FIELDS.take(world).unwrap_or_default();
     let mut cursor = fields
         .events
         .take()
         .unwrap_or_else(|| events::cursor(world));
     let read = events::read(world, &mut cursor).unwrap_or_default();
     fields.events = Some(cursor);
-    world.insert_resource(fields);
+    FIELDS.put(world, fields);
     let name = |world: &World, k: u32| world.symbol_name(Symbol(k)).unwrap_or("").to_string();
     for (ev, payload) in read {
         let Some(src) = ev.source.filter(|&s| world.contains(s)) else {
@@ -2086,9 +2088,10 @@ pub(crate) fn drawing(world: &World, e: Entity) -> Vec<u8> {
     }
     let caret_w = value(world, e, DATA_CONSTANT, "caret_width").int().max(1) as f32;
     let colour = value(world, e, DATA_COLOR, "caret_color").color();
-    let fields = world.resource::<UiTextFields>();
+    let fields = FIELDS.read(world);
     let (ime, [at, sel]) =
         fields
+            .as_ref()
             .and_then(|f| f.buffers.get(&e))
             .map_or((String::new(), [0; 2]), |b| {
                 let (t, s) = b.ime();

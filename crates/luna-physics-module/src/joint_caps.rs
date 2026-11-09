@@ -26,7 +26,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "properties": {
                     "type": {"type": "string", "enum": JOINT_TYPES},
                     "body1": {"type": ["integer", "null"], "description": "Entity of body 1; absent or null attaches body 2 to the world."},
-                    "body2": entity_schema("Entity of body 2 (from physics.create_body)."),
+                    "body2": entity_schema("Entity of body 2 (from physics.body.create)."),
                     "settings": {"type": "object", "description": "Fields of Jolt's <Type>ConstraintSettings in snake case. Common: space (world|local, default world), enabled, priority, num_velocity_steps_override, num_position_steps_override. point/distance/fixed/hinge/slider/cone: point1, point2 (default point1). hinge: hinge_axis1/2, normal_axis1/2, limits_min, limits_max, limits_spring, max_friction_torque, motor. slider: slider_axis1/2, normal_axis1/2, limits_min, limits_max, max_friction_force, motor. distance: min_distance, max_distance, limits_spring. fixed: auto_detect_point, axis_x1/2, axis_y1/2. cone: twist_axis1/2, half_cone_angle. swing_twist: position1/2, twist_axis1/2, plane_axis1/2, swing_type (cone|pyramid), normal_half_cone_angle, plane_half_cone_angle, twist_min_angle, twist_max_angle, max_friction_torque, swing_motor, twist_motor. six_dof: position1/2, axis_x1/2, axis_y1/2, limit_min[6], limit_max[6], max_friction[6], fixed/free (axis names translation_x..rotation_z), motors {axis: motor}. path: path {points: [{position, tangent, normal}], looping}, path_position, path_rotation, path_fraction, max_friction_force, position_motor, rotation_constraint_type. gear: hinge_axis1/2, ratio, hinge1/hinge2 (joint entities). rack_and_pinion: hinge_axis, slider_axis, ratio, hinge/slider (joint entities). pulley: body_point1/2, fixed_point1/2, ratio, min_length, max_length. A spring is {mode, frequency_or_stiffness, damping}; a motor {spring, min/max_force_limit, min/max_torque_limit}. Angles in radians."},
                 },
             }),
@@ -89,7 +89,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             idempotent: true,
             examples: vec![Example::new(json!({"entity": FIXTURE_JOINT, "enabled": false}), "let go of what joint 2 holds")],
             ..desc(
-                "physics.constraint.set_enabled",
+                "physics.constraint.set",
                 Effects::Mutating,
                 "Enable constraint",
                 "Turn a joint on or off without removing it; wakes its bodies.",
@@ -128,7 +128,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             }),
             examples: vec![Example::new(json!({"entity": FIXTURE_JOINT, "state": "velocity", "target_angular_velocity": 3.0}), "spin hinge 2 at 3 rad/s")],
             ..desc(
-                "physics.constraint.set_motor",
+                "physics.constraint_motor.set",
                 Effects::Mutating,
                 "Set constraint motor",
                 "Set motor states and targets of a hinge, slider, swing twist, six DOF or path joint.",

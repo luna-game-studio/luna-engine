@@ -50,6 +50,7 @@ component! {
 /// The `luna.video` static module.
 pub struct VideoModule;
 
+#[cfg(feature = "module")]
 impl Module for VideoModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(VIDEO, env!("CARGO_PKG_VERSION"))

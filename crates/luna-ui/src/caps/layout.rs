@@ -97,10 +97,9 @@ fn explain(app: &mut App, args: Value) -> Result<Value, CapError> {
 }
 
 fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
-    let s = app
-        .world
-        .resource::<UiLayoutStats>()
-        .copied()
+    let s = crate::layout::LAYOUT_STATS
+        .read(&app.world)
+        .map(|s| *s)
         .unwrap_or_default();
     Ok(json!({"layout": {
         "nodes": s.nodes,

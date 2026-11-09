@@ -118,7 +118,7 @@ impl T {
     }
 
     fn services(&mut self) -> Services {
-        self.ui.world().resource::<Services>().unwrap().clone()
+        luna_platform_module::services(self.ui.world()).unwrap()
     }
 
     fn clipboard(&mut self) -> String {

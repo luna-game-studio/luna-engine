@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 
 use luna_ecs::{Entity, QueryState, World, component};
+use luna_platform::WindowRequest;
 pub use luna_platform::{
     NATIVE_ALWAYS_ON_TOP, NATIVE_BORDERLESS, NATIVE_NO_FOCUS, NATIVE_POPUP, NATIVE_RESIZABLE,
     NATIVE_TRANSPARENT,
 };
-use luna_platform::{Services, WindowRequest};
 
 use crate::{PLATFORM, ScreenReader, Window};
 
@@ -49,7 +49,7 @@ pub(crate) fn request(world: &mut World, q: &mut QueryState<(Entity, &'static Na
         };
         asked.insert(e.to_bits(), r);
     });
-    if let Some(services) = world.resource::<Services>()
+    if let Some(services) = crate::services(world)
         && services.native_window_requests() != asked
     {
         services.set_native_windows(asked);
@@ -60,7 +60,7 @@ pub(crate) fn request(world: &mut World, q: &mut QueryState<(Entity, &'static Na
 /// entity (removed once it closed), with its `ScreenReader` once a reader asked for its tree
 /// (removed once it closed). Runs in `First`.
 pub(crate) fn answer(world: &mut World, q: &mut QueryState<(Entity, &'static NativeWindow)>) {
-    let Some(services) = world.resource::<Services>().cloned() else {
+    let Some(services) = crate::services(world) else {
         return;
     };
     let platform = world.singleton(PLATFORM);

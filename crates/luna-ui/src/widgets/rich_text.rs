@@ -2,7 +2,7 @@
 //! built from the `text` blob (BBCode with `bbcode`) or through the push / pop API, laid out in
 //! paragraphs, sized to its content with `fit_content`, scrolled by its `v_scroll` part.
 //!
-//! The document lives in the World resource [`UiRichDocs`] (with its layout cache). Writing
+//! The document lives in the module cache [`UiRichDocs`] (with its layout cache). Writing
 //! the `text` blob replaces it, as Godot's `set_text`; while the API edited it, a change of the
 //! paragraph defaults only lays it out again instead of parsing the text again. With
 //! `threaded`, layout runs in the background: a budget of characters per frame, the finished
@@ -223,7 +223,10 @@ impl Node {
     }
 }
 
-/// Rich text documents and their layouts, by node (a World resource).
+/// Rich text documents and their layouts, by node, while `luna.ui` runs.
+pub(crate) static RICH_DOCS: luna_app::ModuleCache<UiRichDocs> = luna_app::ModuleCache::new();
+
+/// Rich text documents and their layouts, by node (the module cache [`RICH_DOCS`]).
 #[derive(Default)]
 pub struct UiRichDocs {
     nodes: Mutex<HashMap<Entity, Node>>,
@@ -538,10 +541,10 @@ fn layout_env(world: &World, t: &UiText, e: Entity, r: &UiRichText, doc: &RichDo
 /// Lays node `e`'s document out at `width`; in the background new paragraphs are shaped only
 /// while the frame's budget lasts.
 fn lay_out(world: &World, e: Entity, r: &UiRichText, node: &mut Node, width: f32) {
-    let Some(t) = world.resource::<UiText>() else {
+    let Some(t) = crate::text::TEXT.read(world) else {
         return;
     };
-    let env = layout_env(world, t, e, r, &node.doc);
+    let env = layout_env(world, &t, e, r, &node.doc);
     let db = t.db();
     let budget = match r.threaded {
         true => std::mem::take(&mut node.budget),
@@ -605,13 +608,11 @@ fn sync_node(
 
 /// Applies the context menu items pressed since the last frame.
 fn react(world: &mut World) {
-    if world.resource::<UiRichDocs>().is_none() {
-        world.insert_resource(UiRichDocs::default());
-    }
-    let kept = (world.resource::<UiRichDocs>()).and_then(|d| d.events.lock().unwrap().take());
+    let docs = RICH_DOCS.get(world);
+    let kept = docs.as_ref().and_then(|d| d.events.lock().unwrap().take());
     let mut cursor = kept.unwrap_or_else(|| events::cursor(world));
     let read = events::read(world, &mut cursor).unwrap_or_default();
-    if let Some(d) = world.resource::<UiRichDocs>() {
+    if let Some(d) = docs {
         *d.events.lock().unwrap() = Some(cursor);
     }
     let pressed = world.symbol("id_pressed").map(|s| s.0);
@@ -631,7 +632,7 @@ fn react(world: &mut World) {
 pub(crate) fn sync(world: &mut World) {
     react(world);
     let rich = all::<UiRichText>(world);
-    let docs = world.remove_resource::<UiRichDocs>().unwrap_or_default();
+    let docs = RICH_DOCS.get(world).unwrap_or_default();
     let effects = effect_names(world);
     let delta = (world.find_singleton(luna_ecs::CORE))
         .and_then(|c| world.get::<luna_ecs::Time>(c))
@@ -712,7 +713,7 @@ pub(crate) fn sync(world: &mut World) {
             put(world, e, st);
         }
     }
-    world.insert_resource(docs);
+    drop(docs);
     for e in followed {
         // Measured, laid out and drawn again.
         world.get_mut::<UiRichText>(e);
@@ -791,7 +792,7 @@ fn measure(world: &World, e: Entity, width: f32) -> [f32; 2] {
     let wrap_max = wraps && max > 0.0;
     let mut min = [0.0f32; 2];
     if r.fit_content || wrap_max {
-        let Some(docs) = world.resource::<UiRichDocs>() else {
+        let Some(docs) = RICH_DOCS.get(world) else {
             return [iw, ih];
         };
         let mut nodes = docs.nodes.lock().unwrap();
@@ -822,7 +823,7 @@ fn measure(world: &World, e: Entity, width: f32) -> [f32; 2] {
 /// the state and emits `finished` after shaping. Returns whether the bars changed.
 pub(crate) fn after_layout(world: &mut World) -> bool {
     let rich = all::<UiRichText>(world);
-    let Some(docs) = world.remove_resource::<UiRichDocs>() else {
+    let Some(docs) = RICH_DOCS.get(world) else {
         return false;
     };
     let effects = effects(world);
@@ -888,7 +889,7 @@ pub(crate) fn after_layout(world: &mut World) -> bool {
             draw::write_fx(world, e, node, &r, &effects);
         }
     }
-    world.insert_resource(docs);
+    drop(docs);
     for e in finished {
         let ev = events::event(world, "finished", events::CAUSE_API, e);
         events::emit(world, ev, &[]);
@@ -913,7 +914,7 @@ fn edit<R>(
     f: impl FnOnce(&assets::Lookup, &mut RichDoc) -> R,
 ) -> Result<R, String> {
     let r = rich_of(world, e)?;
-    let docs = world.remove_resource::<UiRichDocs>().unwrap_or_default();
+    let docs = RICH_DOCS.get(world).unwrap_or_default();
     let effects = effect_names(world);
     let (out, found) = {
         let mut assets = docs.assets.lock().unwrap();
@@ -925,7 +926,7 @@ fn edit<R>(
         found.extend(lookup.found.take());
         (out, found)
     };
-    world.insert_resource(docs);
+    drop(docs);
     for t in found {
         assets::mirror(world, t);
     }
@@ -959,7 +960,7 @@ pub fn rich_text_read<R>(
     f: impl FnOnce(&RichDoc, &RichLayout) -> R,
 ) -> Result<R, String> {
     rich_text_edit(world, e, |_| ())?;
-    let docs = world.resource::<UiRichDocs>().unwrap();
+    let docs = RICH_DOCS.get(world).unwrap();
     let nodes = docs.nodes.lock().unwrap();
     let node = &nodes[&e];
     Ok(f(&node.doc, &node.layout))
@@ -1070,7 +1071,7 @@ pub(crate) fn key(
         return false;
     };
     let b = world.get::<UiRange>(bar).copied().unwrap_or_default();
-    let line = world.resource::<UiText>().map_or(0.0, |t| {
+    let line = crate::text::TEXT.read(world).map_or(0.0, |t| {
         let font = t.face(value(world, e, DATA_FONT, "normal_font").entity());
         let size = value(world, e, DATA_FONT_SIZE, "normal_font_size").int() as f32;
         t.db().metrics(font, size).height as f64
@@ -1110,8 +1111,8 @@ pub(crate) fn describe(world: &World, e: Entity, n: &mut luna_platform::accesski
         return false;
     }
     n.set_role(luna_platform::accesskit::Role::Label);
-    let docs = world.resource::<UiRichDocs>();
-    let nodes = docs.map(|d| d.nodes.lock().unwrap());
+    let docs = RICH_DOCS.get(world);
+    let nodes = docs.as_ref().map(|d| d.nodes.lock().unwrap());
     if let Some(node) = nodes.as_ref().and_then(|n| n.get(&e)) {
         n.set_value(node.doc.parsed_text());
     }

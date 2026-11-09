@@ -9,7 +9,7 @@ use super::button::{self, *};
 use super::label::{GlyphDraw, Inset, Lines, draws_with};
 use crate::draw::{DrawList, UiTexture};
 use crate::style::{self, *};
-use crate::text::{self, LabelStyle, UiLabel, UiText};
+use crate::text::{self, LabelStyle, UiLabel};
 use crate::*;
 
 /// `UiCheck::style` values: Godot's CheckBox (a box, a radio in a group) and CheckButton (a
@@ -89,7 +89,7 @@ pub(crate) fn open_link(world: &World, e: Entity) {
     if uri.is_empty() {
         return;
     }
-    if let Some(s) = world.resource::<luna_platform::Services>()
+    if let Some(s) = luna_platform_module::services(world)
         && let Err(err) = s.open_uri(&uri)
     {
         log::warn!("link button {}: {err}", e.to_bits());
@@ -735,7 +735,7 @@ fn underline(world: &World, e: Entity, size: [f32; 2], l: &mut DrawList) {
     let Some(line) = lines.paras.first().and_then(|p| p.lines.first()) else {
         return;
     };
-    let Some(t) = world.resource::<UiText>() else {
+    let Some(t) = crate::text::TEXT.read(world) else {
         return;
     };
     let st = &lines.s.style;

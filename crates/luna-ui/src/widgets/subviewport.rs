@@ -98,8 +98,10 @@ pub(crate) fn hosted(world: &World, h: Entity) -> Option<Entity> {
 
 /// Shown root → the host showing it (the first found), a World resource rebuilt before routing
 /// and layout.
+pub(crate) static HOSTS: luna_app::Slot<Hosts> = luna_app::Slot::new();
+
 #[derive(Default)]
-struct Hosts(HashMap<Entity, Entity>);
+pub(crate) struct Hosts(HashMap<Entity, Entity>);
 
 /// Rebuilds the index of which host shows which root.
 pub(crate) fn index(world: &mut World) {
@@ -111,13 +113,13 @@ pub(crate) fn index(world: &mut World) {
             map.entry(r).or_insert(e);
         }
     }
-    world.insert_resource(Hosts(map));
+    HOSTS.put(world, Hosts(map));
 }
 
 /// The host routing into UI root `root`.
 pub(crate) fn host_of(world: &World, root: Entity) -> Option<Entity> {
     world.get::<UiRoot>(root)?;
-    let h = *world.resource::<Hosts>()?.0.get(&root)?;
+    let h = *HOSTS.read(world)?.0.get(&root)?;
     (world.get::<UiSubViewportHost>(h)?.root == Some(root)).then_some(h)
 }
 

@@ -273,16 +273,16 @@ A script host does the same on behalf of a script: the script becomes the child 
 An agent sees four MCP tools and calls capabilities through `luna_invoke`. It installs the module, builds the scene from data and reads the results with the generic `ecs.*` capabilities; no combat-specific capability is needed:
 
 ```text
-luna_invoke {"id": "module.load_hot", "args": {"path": "modules/combat.wasm"}}
+luna_invoke {"id": "module.load", "args": {"path": "modules/combat.wasm"}}
 luna_invoke {"id": "ecs.symbol.list", "args": {}}                 -> index of "combat.damageable"
 luna_invoke {"id": "scene.load", "args": {"scene": <damage_zone.json>}}   -> {"root": zone}
 luna_invoke {"id": "scene.load", "args": {"scene": <a body with Health and Tags>}}
 luna_invoke {"id": "physics.step", "args": {"steps": 61}}
 luna_invoke {"id": "ecs.get", "args": {"entity": <victim>}}
-luna_invoke {"id": "ecs.events", "args": {"channel": "luna-example-gameplay::HitEvent"}}
+luna_invoke {"id": "ecs.event.read", "args": {"channel": "luna-example-gameplay::HitEvent"}}
 ```
 
-`ecs.get`, `ecs.query` and `ecs.events` reach every reflected item. To step deterministically, the agent pauses `luna-ecs::FixedTime` on the `luna.core` singleton (`ecs.set`) and advances with `physics.step`, which runs whole fixed steps of every module.
+`ecs.get`, `ecs.query` and `ecs.event.read` reach every reflected item. To step deterministically, the agent pauses `luna-ecs::FixedTime` on the `luna.core` singleton (`ecs.set`) and advances with `physics.step`, which runs whole fixed steps of every module.
 
 ## 7. The zone as data
 
@@ -363,7 +363,7 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     assert_eq!(health(&untagged), 100.0);
     assert_eq!(health(&outside), 100.0);
 
-    let events = invoke("ecs.events", json!({ "channel": HITS }));
+    let events = invoke("ecs.event.read", json!({ "channel": HITS }));
     let hits: Vec<&Value> = events["events"]
         .as_array()
         .unwrap()

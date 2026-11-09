@@ -5,13 +5,24 @@ edition.workspace = true
 license.workspace = true
 description = "An example gameplay module, game.combat: damage zones built from a physics sensor, a timer and tags"
 
+[features]
+default = ["module"]
+# The data contract other module crates build against: components, records, blob and symbol
+# names, and the functions that read and write them.
+contract = []
+# The running module: its `Module` impl, which loads its systems and capabilities.
+module = ["contract"]
+
 [dependencies]
 luna-app = { path = "../luna-app" }
 luna-ecs = { path = "../luna-ecs" }
-luna-logic = { path = "../luna-logic" }
-luna-physics-module = { path = "../luna-physics-module" }
+luna-logic = { path = "../luna-logic", default-features = false, features = ["contract"] }
+luna-physics-module = { path = "../luna-physics-module", default-features = false, features = ["contract"] }
 
 [dev-dependencies]
+# Tests run the modules this crate only knows the contract of.
+luna-logic = { path = "../luna-logic" }
+luna-physics-module = { path = "../luna-physics-module" }
 luna-agent-link = { path = "../luna-agent-link" }
 # Built for its cdylib and header, which the C program links against.
 luna-capi = { path = "../luna-capi" }

@@ -43,7 +43,7 @@ fn pair(kind: &str, text: &str) -> (String, String) {
 }
 
 fn services(ui: &mut UiTestApp) -> Services {
-    ui.world().resource::<Services>().unwrap().clone()
+    luna_platform_module::services(ui.world()).unwrap()
 }
 
 fn selection(ui: &UiTestApp, e: Entity) -> [i32; 2] {
@@ -200,7 +200,9 @@ fn the_context_menu_copies_and_selects_all() {
     let items = widgets::menu::menu_items(ui.world(), menu);
     assert_eq!(items.len(), 2);
     // Copy without a selection copies all the text.
-    ui.world().resource::<Services>().unwrap().set_clipboard("");
+    luna_platform_module::services(ui.world())
+        .unwrap()
+        .set_clipboard("");
     widgets::menu::activate_item(ui.world(), menu, 0, events::CAUSE_POINTER).unwrap();
     ui.step();
     assert_eq!(services(&mut ui).clipboard(), "all of it");
@@ -225,5 +227,8 @@ fn the_api_table_selects_reads_and_runs_menu_options() {
         option: RICH_MENU_COPY,
     };
     rich_text_api::menu_option(&api, &mut *w, &copy).unwrap();
-    assert_eq!(w.resource::<Services>().unwrap().clipboard(), "table text");
+    assert_eq!(
+        luna_platform_module::services(w).unwrap().clipboard(),
+        "table text"
+    );
 }

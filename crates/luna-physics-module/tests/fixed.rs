@@ -8,9 +8,10 @@ use luna_physics_module::{MotionType, PhysicsModule, RigidBody, ShapeDesc};
 use luna_scene::{SceneModule, Transform};
 use serde_json::{Value, json};
 
-/// The ball's height each time the gameplay system ran.
-#[derive(Default)]
-struct Seen(Vec<f32>);
+thread_local! {
+    /// The ball's height each time the gameplay system ran (each test runs on its own thread).
+    static SEEN: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// A gameplay module with one unconstrained `Fixed` system that records the ball's height.
 struct Gameplay(Entity);
@@ -27,7 +28,7 @@ impl Module for Gameplay {
         };
         ctx.system(desc, move |w, _: &mut QueryState| {
             let y = w.get::<Transform>(ball).unwrap().translation[1];
-            w.resource_mut::<Seen>().unwrap().0.push(y);
+            SEEN.with_borrow_mut(|s| s.push(y));
         })?;
         Ok(())
     }
@@ -37,7 +38,7 @@ impl Module for Gameplay {
 fn app() -> (App, Entity) {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     let s = ShapeDesc::Sphere { radius: 0.5 }
         .spawn(&mut app.world)
         .unwrap();
@@ -45,7 +46,7 @@ fn app() -> (App, Entity) {
         Transform::from_translation([0.0, 3.0, 0.0]),
         RigidBody::new(s, MotionType::Dynamic),
     ));
-    app.world.insert_resource(Seen::default());
+    SEEN.take();
     app.add_module(Gameplay(ball)).unwrap();
     (app, ball)
 }
@@ -56,7 +57,8 @@ fn invoke(app: &mut App, id: &str, args: Value) -> Value {
 }
 
 fn seen(app: &mut App) -> Vec<f32> {
-    std::mem::take(&mut app.world.resource_mut::<Seen>().unwrap().0)
+    let _ = app;
+    SEEN.take()
 }
 
 fn fixed_step(app: &mut App) -> u64 {
@@ -159,7 +161,7 @@ fn set_settings_reads_and_writes_the_fixed_clock() {
     let (mut app, _) = app();
     let out = invoke(
         &mut app,
-        "physics.set_settings",
+        "physics.settings.set",
         json!({"fixed_dt": 0.01, "max_steps_per_frame": 2}),
     );
     assert_eq!(out["fixed_dt"], 0.01);

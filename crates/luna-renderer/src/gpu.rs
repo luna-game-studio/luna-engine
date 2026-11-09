@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
 use luna_ecs::{Entity, QueryState, World};
 use luna_platform::log;
-use luna_platform_module::{MainWindow, NativeWindow};
+use luna_platform_module::NativeWindow;
 use luna_render_graph::{
     Access, BufferId, Name, PassContext, PassKind, RenderGraph, TextureId, TransientPool,
 };
@@ -1761,9 +1761,13 @@ impl Gpu {
     }
 
     /// The window's surface, created on first use and reconfigured when the size changes.
-    fn ensure_surface(&mut self, window: &MainWindow, size: (u32, u32)) -> Result<()> {
+    fn ensure_surface(
+        &mut self,
+        window: &Arc<luna_platform::Window>,
+        size: (u32, u32),
+    ) -> Result<()> {
         if self.surface.is_none() {
-            let handle = self.device.create_surface(Box::new(window.0.clone()))?;
+            let handle = self.device.create_surface(Box::new(window.clone()))?;
             self.surface = Some(Surface {
                 handle,
                 size: (0, 0),
@@ -1777,7 +1781,7 @@ impl Gpu {
     /// The native windows that show a texture this frame, each with its surface (made on first
     /// use, reconfigured on resize) and that texture; surfaces of closed windows are destroyed.
     fn native_surfaces(&mut self, world: &mut World) -> Result<Vec<NativeTarget>> {
-        let services = world.resource::<luna_platform::Services>().cloned();
+        let services = luna_platform_module::services(world);
         let mut shown = vec![];
         world
             .query::<(Entity, &NativeWindow)>()
@@ -1894,10 +1898,9 @@ impl Gpu {
         let start = luna_platform::Instant::now();
         let window = match config.target {
             crate::Target::Offscreen { width, height } => Some((width.max(1), height.max(1), None)),
-            crate::Target::Window => world.resource::<MainWindow>().and_then(|w| {
-                let size = w.0.inner_size();
-                (size.width > 0 && size.height > 0)
-                    .then(|| (size.width, size.height, Some(MainWindow(w.0.clone()))))
+            crate::Target::Window => luna_platform_module::main_window(world).and_then(|w| {
+                let size = w.inner_size();
+                (size.width > 0 && size.height > 0).then(|| (size.width, size.height, Some(w)))
             }),
         };
         let Some((width, height, window)) = window else {

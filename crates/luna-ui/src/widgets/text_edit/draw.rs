@@ -16,9 +16,7 @@ use luna_text::{
 
 use super::gutters::{GUTTER_DRAW, GUTTER_TYPE_ICON, GUTTER_TYPE_STRING, gutters};
 use super::view::{self, Frame, ShownRow};
-use super::{
-    CARET_TYPE_BLOCK, CARETS_BLOB, HIGHLIGHTS_BLOB, SEARCH_TEXT_BLOB, UiTextArea, UiTextAreas, now,
-};
+use super::{CARET_TYPE_BLOCK, CARETS_BLOB, HIGHLIGHTS_BLOB, SEARCH_TEXT_BLOB, UiTextArea, now};
 use crate::draw::DrawList;
 use crate::style::{DATA_COLOR, DATA_CONSTANT, DATA_ICON, DATA_STYLEBOX, value};
 use crate::text::{LabelStyle, TEXT_BLOB};
@@ -102,7 +100,8 @@ struct Shown {
 }
 
 fn shown(world: &World, e: Entity) -> Option<Shown> {
-    let a = world.resource::<UiTextAreas>()?.areas.get(&e)?;
+    let areas = super::AREAS.read(world)?;
+    let a = areas.areas.get(&e)?;
     let s = &a.state;
     let (ime, sel) = s.keys.ime();
     Some(Shown {

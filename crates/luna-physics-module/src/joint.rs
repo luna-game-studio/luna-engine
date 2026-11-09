@@ -983,7 +983,7 @@ impl JointDesc {
         Ok(())
     }
 
-    /// Writes the motor fields of `f` (see `physics.constraint.set_motor`) into this joint.
+    /// Writes the motor fields of `f` (see `physics.constraint_motor.set`) into this joint.
     fn set_motor(&mut self, f: &Fields) -> Result<(), String> {
         let state = |key: &str, i: u32| -> Result<u32, String> {
             Ok(index(&MOTOR_STATES, state_of(f, key, motor_state(i)?)?))
@@ -1042,7 +1042,7 @@ impl JointDesc {
         Ok(())
     }
 
-    /// The motor states and targets, as `physics.constraint.set_motor` takes them.
+    /// The motor states and targets, as `physics.constraint_motor.set` takes them.
     fn motor_json(&self) -> Value {
         let name = |i: u32| MOTOR_STATES.get(i as usize).map_or("off", |s| s.0);
         match self {
@@ -1448,8 +1448,7 @@ fn couple(
 }
 
 fn running(world: &World) -> Result<(), String> {
-    world
-        .resource::<Physics>()
+    crate::physics_of(world)
         .map(|_| ())
         .ok_or_else(|| "luna.physics is not running".into())
 }
@@ -1489,11 +1488,16 @@ pub fn create_joint(
         world.set_blob(e, blob, path_bytes(&path));
     }
     crate::sync_in(world);
-    let physics = world.resource::<Physics>().unwrap();
-    match physics.objects.joints.get(&e) {
-        Some(j) if j.status == JointState::LIVE => Ok(e),
+    let made = crate::physics_of(world)
+        .unwrap()
+        .objects
+        .joints
+        .get(&e)
+        .map(|j| (j.status, j.error.clone()));
+    match made {
+        Some((status, _)) if status == JointState::LIVE => Ok(e),
         j => {
-            let error = j.map_or_else(String::new, |j| j.error.clone());
+            let error = j.map_or_else(String::new, |j| j.1);
             world.despawn(e);
             crate::sync_in(world);
             Err(error)
@@ -1524,7 +1528,7 @@ fn state_of(f: &Fields, key: &str, default: MotorState) -> Result<MotorState, St
 }
 
 /// Writes motor states and targets of a hinge, slider, swing twist, six DOF or path joint from
-/// JSON (see `physics.constraint.set_motor`) into its component and applies them. Returns the
+/// JSON (see `physics.constraint_motor.set`) into its component and applies them. Returns the
 /// motor as it is now.
 pub fn set_joint_motor(world: &mut World, entity: Entity, args: &Value) -> Result<Value, String> {
     running(world)?;
@@ -1545,7 +1549,7 @@ pub fn joint_info(world: &mut World, entity: Entity) -> Result<Value, String> {
     running(world)?;
     let (pj, desc) = joint_of(world, entity)?;
     let status = world.get::<JointState>(entity).map_or(0, |s| s.status);
-    let physics = world.resource_mut::<Physics>().unwrap();
+    let mut physics = crate::physics_of_mut(world).unwrap();
     let id = physics.objects.joints.get(&entity).and_then(|j| j.id);
     let w = &mut physics.world;
     let (mut lambdas, mut current, mut active) = (Value::Null, None, false);

@@ -244,8 +244,8 @@ fn answer<T: luna_ecs::Component>(
     }
 }
 
-fn physics(world: &World) -> Result<&Physics, i32> {
-    world.resource::<Physics>().ok_or(status::FAILED)
+fn physics(world: &World) -> Result<luna_app::SlotRef<Physics>, i32> {
+    crate::physics_of(world).ok_or(status::FAILED)
 }
 
 fn finite(v: &[f32]) -> Result<(), i32> {
@@ -418,7 +418,7 @@ pub fn push_body(world: &mut World, q: &BodyPush, kind: Push) -> Result<Velocity
     let id = entity_body(world, e).map_err(|_| status::NOT_FOUND)?;
     finite(&q.vector)?;
     finite(&q.point)?;
-    let mut physics = world.remove_resource::<Physics>().ok_or(status::FAILED)?;
+    let mut physics = crate::take_physics(world).ok_or(status::FAILED)?;
     let dynamic = physics.world.body(id).is_some_and(|b| b.is_dynamic());
     if dynamic {
         let (v, p) = (
@@ -444,7 +444,7 @@ pub fn push_body(world: &mut World, q: &BodyPush, kind: Push) -> Result<Velocity
         }
     }
     let (_, (linear, angular)) = state_of(physics.world.body(id).unwrap());
-    world.insert_resource(physics);
+    crate::put_physics(world, physics);
     if !dynamic {
         return Err(status::INVALID);
     }

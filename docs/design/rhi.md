@@ -29,7 +29,7 @@ Resolves the map ticket "RHI abstraction and backend strategy". Evidence: `docs/
 
 ## Backend trait
 
-Object-safe, `Send + Sync` (the `Device` lives in the World as a resource). All methods take `&mut self`.
+Object-safe, `Send + Sync` (the `Device` lives in the renderer's module cache, which its systems and capabilities share). All methods take `&mut self`.
 
 | Group | Methods |
 |---|---|

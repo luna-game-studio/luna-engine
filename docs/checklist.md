@@ -30,7 +30,7 @@
 - [x] Jolt 的全部能力都要实现（R9.0）— 见 C 节
 - [x] 全程自主决策（R8.3）
 - [ ] 自渲染 UI，Godot 里有的 UI 组件都要有（R10）— 地图 #59，见 C16
-- [ ] 调研各引擎的引擎层、gameplay、扩展开发约束与范式，设计本引擎的开发范式，并据此对引擎整体做架构改造；物理也按本引擎架构重审（R11）— 地图 #115，见 C17
+- [x] 调研各引擎的引擎层、gameplay、扩展开发约束与范式，设计本引擎的开发范式，并据此对引擎整体做架构改造；物理也按本引擎架构重审（R11）— 地图 #115，见 C17
 - [ ] 以上完成后，研究并实现适合嵌入的脚本语言（作为模块实现），原生与浏览器都高性能，适配架构与范式，脚本本身就能编写模块（R12）— 地图 #166
 
 ## B. 需求编号
@@ -262,7 +262,7 @@
 - [x] R11-43 物理：通过状态 blob 存档与恢复 — #164
 - [x] R11-45 结构化 API 与操作说明文档（按模块分开、随模块存放），引擎启动时读取并经接口提供（docs.search / docs.get，C，覆盖率测试）— #168
 - [x] R11-46 引擎自带 HTTP 文档浏览服务器（本机、只读、随模块实时更新；网页版走 agent link 与静态导出）— #169
-- [ ] R11-44 范式检查与收尾（移除类型化资源、范式测试、文档复核） — #165
+- [x] R11-44 范式检查与收尾（移除类型化资源、范式测试、文档复核） — #165
 
 ## D. 遗留缺口
 
@@ -295,10 +295,10 @@
 
 ## E. 最终验收
 
-- [x] `cargo test --workspace` 全绿（release：1124 个测试通过，0 失败）
+- [x] `cargo test --workspace` 全绿（release：1124 个测试通过，0 失败；R11-44 复跑 debug：2993 个通过，0 失败，24 个忽略）
 - [x] luna-physics 五种特性配置全绿（default、double-precision、cross-platform-deterministic、object-layer-u32、全部；各 663 个，确定性配置另含原生对 wasm32 的逐帧对照）
 - [x] `cargo clippy --workspace --all-targets -D warnings`（默认、开 Vulkan 特性、luna-physics 全特性）、`cargo fmt --check`
-- [x] wasm32 构建：luna-demo、luna-physics、luna-physics-module、luna-physics-hair、luna-renderer、luna-ecs、luna-vgeo、hot-counter
+- [x] wasm32 构建：luna-demo、luna-physics、luna-physics-module、luna-physics-hair、luna-renderer、luna-ecs、luna-vgeo、hot-counter（R11-44 另含 luna、luna-app、luna-ui、luna-logic、luna-scene、luna-video、luna-example-gameplay）
 - [x] luna-ecs 在 Miri（Tree Borrows）下通过
 - [x] Vulkan 在 Khronos 校验层下无报错（B580 与 lavapipe，加载器日志确认层已加载）；bindless 与 portable 图像一致（测试容差：最多 4 个像素差 1 级）
 - [x] 原生 demo（wgpu、Vulkan）和 Chrome WebGPU demo 实跑，全程通过 MCP 驱动，有截图，包括物理（`mcp_smoke.py`、`browser_smoke.py` 均 ok；刚体、关节链、角色、布料、绳子、汽车、布娃娃、头发、软体网格、调试绘制、无 GPU 超时）

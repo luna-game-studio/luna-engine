@@ -450,14 +450,14 @@ impl A11y {
             .find_singleton(PLATFORM)
             .and_then(|p| world.get::<ScreenReader>(p))
             .copied();
-        let services = world.resource::<Services>().cloned();
+        let services = luna_platform_module::services(world);
         let announced = world
             .read_changes(&mut self.announcement)
             .is_none_or(|c| !c.is_empty());
         self.run_windows(world, services.as_ref());
         let (Some(reader), Some(services)) = (reader.filter(|r| r.active != 0), services) else {
             self.main = Reader::new(None);
-            if let Some(s) = world.resource::<Services>().cloned() {
+            if let Some(s) = luna_platform_module::services(world) {
                 self.speak(world, &s, announced);
             }
             return;

@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 fn app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     invoke(
         &mut app,
-        "physics.create_body",
+        "physics.body.create",
         json!({"shape": {"kind": "box", "half_extents": [20.0, 0.5, 20.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}),
     );
     app
@@ -78,7 +78,7 @@ fn a_human_ragdoll_falls_and_comes_to_rest_on_the_ground_in_one_piece() {
     // A part is an ordinary body entity.
     let p = info["parts"][0]["entity"].as_u64().unwrap();
     assert_eq!(
-        invoke(&mut app, "physics.get_body", json!({"entity": p}))["motion_type"],
+        invoke(&mut app, "physics.body.get", json!({"entity": p}))["motion_type"],
         "dynamic"
     );
 }
@@ -96,7 +96,7 @@ fn a_kinematic_drive_holds_the_human_standing_and_off_lets_it_fall() {
         .unwrap();
     invoke(
         &mut app,
-        "physics.ragdoll.set_pose",
+        "physics.ragdoll_pose.set",
         json!({"entity": e, "mode": "kinematic"}),
     );
     run(&mut app, 120);
@@ -108,7 +108,7 @@ fn a_kinematic_drive_holds_the_human_standing_and_off_lets_it_fall() {
     );
     invoke(
         &mut app,
-        "physics.ragdoll.set_pose",
+        "physics.ragdoll_pose.set",
         json!({"entity": e, "mode": "off"}),
     );
     run(&mut app, 180);
@@ -120,7 +120,7 @@ fn motors_drive_the_arms_down_and_teleport_poses_at_once() {
     let mut app = app();
     invoke(
         &mut app,
-        "physics.set_gravity",
+        "physics.gravity.set",
         json!({"gravity": [0.0, 0.0, 0.0]}),
     );
     let e = invoke(
@@ -136,7 +136,7 @@ fn motors_drive_the_arms_down_and_teleport_poses_at_once() {
     ]);
     invoke(
         &mut app,
-        "physics.ragdoll.set_pose",
+        "physics.ragdoll_pose.set",
         json!({"entity": e, "mode": "motors", "turns": down}),
     );
     run(&mut app, 90);
@@ -155,7 +155,7 @@ fn motors_drive_the_arms_down_and_teleport_poses_at_once() {
         .unwrap();
     invoke(
         &mut app,
-        "physics.ragdoll.set_pose",
+        "physics.ragdoll_pose.set",
         json!({"entity": e2, "turns": down}),
     );
     let hand = part(&get(&mut app, e2), "LowerArmL");
@@ -166,7 +166,7 @@ fn motors_drive_the_arms_down_and_teleport_poses_at_once() {
     );
     let err = app
         .invoke(
-            "physics.ragdoll.set_pose",
+            "physics.ragdoll_pose.set",
             json!({"entity": e2, "turns": [{"joint": "Tail", "angle": 1.0}]}),
         )
         .unwrap_err()
@@ -299,7 +299,7 @@ fn a_ragdoll_spawned_from_components_shares_settings_and_poses_its_part_entities
                 p["position"]
             );
         }
-        let body = invoke(&mut app, "physics.get_body", json!({"entity": p["entity"]}));
+        let body = invoke(&mut app, "physics.body.get", json!({"entity": p["entity"]}));
         assert_eq!(
             app.world.get::<PhysicsBody>(parts[j]).unwrap().id,
             body["body"].as_u64().unwrap()
@@ -392,7 +392,7 @@ fn a_ragdoll_without_valid_settings_or_with_a_joint_twice_is_invalid() {
     // Kinematic, then motors: the module reads the input and never writes it.
     invoke(
         &mut app,
-        "physics.ragdoll.set_pose",
+        "physics.ragdoll_pose.set",
         json!({"entity": root.to_bits(), "mode": "kinematic"}),
     );
     run(&mut app, 2);

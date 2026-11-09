@@ -53,11 +53,11 @@ pub(super) struct Click {
 }
 
 fn services(world: &World) -> Option<Services> {
-    world.resource::<Services>().cloned()
+    luna_platform_module::services(world)
 }
 
 fn edit_node<R>(world: &World, e: Entity, f: impl FnOnce(&mut Node) -> R) -> Option<R> {
-    let docs = world.resource::<UiRichDocs>()?;
+    let docs = crate::widgets::rich_text::RICH_DOCS.get(world)?;
     let mut nodes = docs.nodes.lock().unwrap();
     nodes.get_mut(&e).map(f)
 }

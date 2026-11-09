@@ -13,6 +13,9 @@
 //! The hot module `luna-example-hot-gameplay` and the C program `gameplay.c` of `luna-capi`
 //! register the same names and systems.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 use luna_app::{DocFile, Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{
     ChannelDesc, Component, Entity, EventCursor, QueryState, Stage, SystemDesc, World, component,
@@ -82,6 +85,7 @@ impl Inside {
 
 pub struct CombatModule;
 
+#[cfg(feature = "module")]
 impl Module for CombatModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new("game.combat", env!("CARGO_PKG_VERSION"))

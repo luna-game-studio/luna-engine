@@ -22,16 +22,16 @@ fn run(app: &mut App, frames: u32) {
 fn scene() -> (App, u64, Vec<Value>) {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     invoke(
         &mut app,
-        "physics.create_body",
+        "physics.body.create",
         json!({"shape": {"kind": "box", "half_extents": [30.0, 0.5, 30.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}),
     );
     let link = |app: &mut App, x: f32| {
         invoke(
             app,
-            "physics.create_body",
+            "physics.body.create",
             json!({"shape": {"kind": "box", "half_extents": [0.25, 0.05, 0.05]}, "position": [x, 4.0, 0.0]}),
         )["entity"]
             .clone()
@@ -51,7 +51,7 @@ fn scene() -> (App, u64, Vec<Value>) {
     );
     invoke(
         &mut app,
-        "physics.constraint.set_motor",
+        "physics.constraint_motor.set",
         json!({"entity": hinge, "state": "velocity", "target_angular_velocity": 2.0}),
     );
     let c = invoke(
@@ -84,7 +84,7 @@ fn scene() -> (App, u64, Vec<Value>) {
         .clone();
     invoke(
         &mut app,
-        "physics.vehicle.drive",
+        "physics.vehicle_input.set",
         json!({"entity": car, "forward": 1.0, "right": 0.2}),
     );
     let doll = invoke(
@@ -95,7 +95,7 @@ fn scene() -> (App, u64, Vec<Value>) {
         .clone();
     invoke(
         &mut app,
-        "physics.ragdoll.set_pose",
+        "physics.ragdoll_pose.set",
         json!({"entity": doll, "mode": "motors", "turns": [{"joint": "UpperArmL", "axis": [0.0, 0.0, 1.0], "angle": 1.0}]}),
     );
     let cloth = invoke(
@@ -109,7 +109,7 @@ fn scene() -> (App, u64, Vec<Value>) {
     // A pin changed at runtime is not part of the creation settings.
     invoke(
         &mut app,
-        "physics.soft.pin",
+        "physics.soft_pin.set",
         json!({"entity": cloth, "vertices": [0], "pinned": false}),
     );
     (app, cloth, vec![c, r])
@@ -192,10 +192,10 @@ fn a_body_spawned_while_disabled_leaves_the_others_exact() {
 fn restore_state_rewinds_characters_vehicles_and_ragdolls_too() {
     let (mut app, cloth, chars) = scene();
     run(&mut app, 20);
-    invoke(&mut app, "physics.save_state", json!({"name": "mid"}));
+    invoke(&mut app, "physics.state.save", json!({"name": "mid"}));
     let before = observe(&mut app, cloth, &chars);
     run(&mut app, 30);
-    invoke(&mut app, "physics.restore_state", json!({"name": "mid"}));
+    invoke(&mut app, "physics.state.restore", json!({"name": "mid"}));
     let after = observe(&mut app, cloth, &chars);
     assert_eq!(before.len(), after.len());
     for (a, b) in before.iter().zip(&after) {
@@ -213,7 +213,7 @@ fn assert_same(a: &[String], b: &[String]) {
 fn empty_app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     app
 }
 
@@ -223,7 +223,7 @@ fn a_world_snapshot_taken_right_after_save_state_restores_exactly() {
     run(&mut straight, 60);
     let (mut app, _, _) = scene();
     run(&mut app, 30);
-    invoke(&mut app, "physics.save_state", json!({}));
+    invoke(&mut app, "physics.state.save", json!({}));
     let snapshot = app.world.snapshot(false);
     run(&mut app, 20);
     app.world.restore(&snapshot).unwrap();
@@ -280,7 +280,7 @@ fn a_world_snapshot_without_a_state_blob_restores_the_same_way_every_time() {
 fn named_states_are_children_of_the_singleton_and_restore_after_reenabling() {
     let (mut app, cloth, chars) = scene();
     run(&mut app, 20);
-    invoke(&mut app, "physics.save_state", json!({"name": "mid"}));
+    invoke(&mut app, "physics.state.save", json!({"name": "mid"}));
     let before = observe(&mut app, cloth, &chars);
     let single = app.world.find_singleton("luna.physics").unwrap();
     let blob = app.world.blob_id(luna_physics_module::STATE_BLOB).unwrap();
@@ -299,6 +299,6 @@ fn named_states_are_children_of_the_singleton_and_restore_after_reenabling() {
     app.disable_module("luna.physics").unwrap();
     app.enable_module("luna.physics").unwrap();
     run(&mut app, 10);
-    invoke(&mut app, "physics.restore_state", json!({"name": "mid"}));
+    invoke(&mut app, "physics.state.restore", json!({"name": "mid"}));
     assert_same(&before, &observe(&mut app, cloth, &chars));
 }

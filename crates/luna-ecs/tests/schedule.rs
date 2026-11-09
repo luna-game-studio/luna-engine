@@ -1,13 +1,15 @@
+use std::sync::{Arc, Mutex};
+
 use luna_ecs::{
     CORE, ChannelDesc, Component, EcsError, Entity, EventCursor, FIXED_ANCHOR, FixedTime,
     QueryState, Schedule, Stage, SystemDesc, Time, World, component,
 };
 
-#[derive(Default)]
-struct Log(Vec<&'static str>);
+type Log = Arc<Mutex<Vec<&'static str>>>;
 
-fn logger(name: &'static str) -> impl FnMut(&mut World) + Send + 'static {
-    move |w: &mut World| w.resource_mut::<Log>().unwrap().0.push(name)
+fn logger(log: &Log, name: &'static str) -> impl FnMut(&mut World) + Send + 'static {
+    let log = log.clone();
+    move |_: &mut World| log.lock().unwrap().push(name)
 }
 
 fn noop(_: &mut World, _: &mut QueryState) {}
@@ -22,17 +24,17 @@ component! { pub struct Vel { pub x: f32 } }
 #[test]
 fn systems_run_by_stage_then_insertion_order_and_startup_runs_once() {
     let mut world = World::new();
-    world.insert_resource(Log::default());
+    let log = Log::default();
     let mut s = Schedule::new();
-    s.add_system(Stage::Update, "update-a", logger("update-a"));
-    s.add_system(Stage::First, "first", logger("first"));
-    s.add_system(Stage::Update, "update-b", logger("update-b"));
-    s.add_system(Stage::Startup, "startup", logger("startup"));
-    s.add_system(Stage::Last, "last", logger("last"));
+    s.add_system(Stage::Update, "update-a", logger(&log, "update-a"));
+    s.add_system(Stage::First, "first", logger(&log, "first"));
+    s.add_system(Stage::Update, "update-b", logger(&log, "update-b"));
+    s.add_system(Stage::Startup, "startup", logger(&log, "startup"));
+    s.add_system(Stage::Last, "last", logger(&log, "last"));
     s.run(&mut world);
     s.run(&mut world);
     assert_eq!(
-        world.resource::<Log>().unwrap().0,
+        *log.lock().unwrap(),
         vec![
             "startup", "first", "update-a", "update-b", "last", "first", "update-a", "update-b",
             "last"
@@ -43,15 +45,15 @@ fn systems_run_by_stage_then_insertion_order_and_startup_runs_once() {
 #[test]
 fn removed_systems_stop_running() {
     let mut world = World::new();
-    world.insert_resource(Log::default());
+    let log = Log::default();
     let mut s = Schedule::new();
-    let a = s.add_system(Stage::Update, "a", logger("a"));
-    s.add_system(Stage::Update, "b", logger("b"));
+    let a = s.add_system(Stage::Update, "a", logger(&log, "a"));
+    s.add_system(Stage::Update, "b", logger(&log, "b"));
     s.run(&mut world);
     assert!(s.remove_system(a));
     assert!(!s.remove_system(a));
     s.run(&mut world);
-    assert_eq!(world.resource::<Log>().unwrap().0, vec!["a", "b", "b"]);
+    assert_eq!(*log.lock().unwrap(), vec!["a", "b", "b"]);
     assert_eq!(
         s.system_names().collect::<Vec<_>>(),
         vec![(Stage::Update, "b")]
@@ -61,13 +63,13 @@ fn removed_systems_stop_running() {
 #[test]
 fn startup_systems_added_later_run_on_the_next_run() {
     let mut world = World::new();
-    world.insert_resource(Log::default());
+    let log = Log::default();
     let mut s = Schedule::new();
     s.run(&mut world);
-    s.add_system(Stage::Startup, "late-startup", logger("late-startup"));
+    s.add_system(Stage::Startup, "late-startup", logger(&log, "late-startup"));
     s.run(&mut world);
     s.run(&mut world);
-    assert_eq!(world.resource::<Log>().unwrap().0, vec!["late-startup"]);
+    assert_eq!(*log.lock().unwrap(), vec!["late-startup"]);
 }
 
 #[test]
@@ -194,15 +196,19 @@ fn an_ordering_cycle_is_an_error_naming_the_cycle_and_adds_nothing() {
     assert_eq!(names(&s), ["a"]);
 }
 
-fn fixed_counter(world: &mut World, s: &mut Schedule) {
-    world.insert_resource(Log::default());
-    s.add_system(Stage::Fixed, "fixed", logger("fixed"));
-    s.add_system(Stage::Update, "update", logger("update"));
+fn fixed_counter(s: &mut Schedule) -> Log {
+    let log = Log::default();
+    s.add_system(Stage::Fixed, "fixed", logger(&log, "fixed"));
+    s.add_system(Stage::Update, "update", logger(&log, "update"));
+    log
 }
 
-fn fixed_runs(world: &World) -> usize {
-    let log = &world.resource::<Log>().unwrap().0;
-    log.iter().filter(|n| **n == "fixed").count()
+fn fixed_runs(log: &Log) -> usize {
+    log.lock()
+        .unwrap()
+        .iter()
+        .filter(|n| **n == "fixed")
+        .count()
 }
 
 fn fixed_time(world: &World) -> FixedTime {
@@ -215,7 +221,7 @@ fn fixed_time(world: &World) -> FixedTime {
 fn fixed_group_runs_floor_acc_over_dt_capped() {
     let mut world = World::new();
     let mut s = Schedule::new();
-    fixed_counter(&mut world, &mut s);
+    let log = fixed_counter(&mut s);
     let core = world.singleton(CORE);
     let fixed = FixedTime {
         dt: 0.25,
@@ -230,7 +236,7 @@ fn fixed_group_runs_floor_acc_over_dt_capped() {
 
     s.run(&mut world);
     let ft = fixed_time(&world);
-    assert_eq!(fixed_runs(&world), 2);
+    assert_eq!(fixed_runs(&log), 2);
     assert_eq!(
         (ft.step, ft.accumulator, ft.alpha, ft.dropped),
         (2, 0.125, 0.5, 0)
@@ -239,12 +245,12 @@ fn fixed_group_runs_floor_acc_over_dt_capped() {
     world.get_mut::<Time>(core).unwrap().delta = 2.0;
     s.run(&mut world);
     let ft = fixed_time(&world);
-    assert_eq!(fixed_runs(&world), 5);
+    assert_eq!(fixed_runs(&log), 5);
     assert_eq!((ft.step, ft.accumulator, ft.dropped), (5, 0.125, 5));
 
     world.get_mut::<FixedTime>(core).unwrap().paused = true;
     s.run(&mut world);
-    assert_eq!(fixed_runs(&world), 5);
+    assert_eq!(fixed_runs(&log), 5);
     assert_eq!(fixed_time(&world).step, 5);
 }
 
@@ -252,7 +258,7 @@ fn fixed_group_runs_floor_acc_over_dt_capped() {
 fn run_fixed_runs_only_the_fixed_stage_the_given_times_even_when_paused() {
     let mut world = World::new();
     let mut s = Schedule::new();
-    fixed_counter(&mut world, &mut s);
+    let log = fixed_counter(&mut s);
     let core = world.singleton(CORE);
     let paused = FixedTime {
         paused: true,
@@ -260,7 +266,7 @@ fn run_fixed_runs_only_the_fixed_stage_the_given_times_even_when_paused() {
     };
     world.insert(core, (paused,));
     s.run_fixed(&mut world, 3);
-    assert_eq!(world.resource::<Log>().unwrap().0, ["fixed"; 3]);
+    assert_eq!(*log.lock().unwrap(), ["fixed"; 3]);
     assert_eq!(fixed_time(&world).step, 3);
 }
 
@@ -268,15 +274,15 @@ fn run_fixed_runs_only_the_fixed_stage_the_given_times_even_when_paused() {
 fn without_a_time_component_the_fixed_group_runs_once_per_run() {
     let mut world = World::new();
     let mut s = Schedule::new();
-    fixed_counter(&mut world, &mut s);
+    let log = fixed_counter(&mut s);
     for _ in 0..3 {
         s.run(&mut world);
     }
-    assert_eq!(fixed_runs(&world), 3);
+    assert_eq!(fixed_runs(&log), 3);
     let ft = fixed_time(&world);
     assert_eq!((ft.step, ft.dt), (3, 1.0 / 60.0));
     assert_eq!(
-        world.resource::<Log>().unwrap().0,
+        *log.lock().unwrap(),
         ["fixed", "update", "fixed", "update", "fixed", "update"]
     );
 }

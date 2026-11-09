@@ -7,6 +7,9 @@
 //! capabilities never run concurrently with the schedule, and any host that calls
 //! `App::update` (the platform runner, `luna_app_update` from C) serves agents.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 pub mod protocol;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -72,6 +75,7 @@ struct Conn {
     results: EventCursor,
 }
 
+#[cfg(feature = "module")]
 impl Module for AgentLink {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(MODULE, env!("CARGO_PKG_VERSION"))
@@ -112,7 +116,7 @@ impl Module for AgentLink {
                     "connected": { "type": "boolean" }, "url": { "type": "string" } } })),
                 idempotent: true,
                 examples: vec![Example::new(json!({}), "is the engine connected?")],
-                ..CapabilityDesc::new("agent_link.status", Effects::ReadOnly)
+                ..CapabilityDesc::new("agent_link.get", Effects::ReadOnly)
             },
             move |_, _| {
                 let connected = l.conn.lock().unwrap().current.is_some();

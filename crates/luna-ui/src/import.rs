@@ -19,6 +19,7 @@ pub const FONT_IMPORTER_VERSION: u32 = 1;
 /// The `luna.ui_import` static module.
 pub struct UiImportModule;
 
+#[cfg(feature = "module")]
 impl Module for UiImportModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI_IMPORT, env!("CARGO_PKG_VERSION"))

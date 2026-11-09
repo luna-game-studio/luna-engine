@@ -947,7 +947,7 @@ pub fn create_vehicle(
     rotation: Quat,
     settings: Option<&Value>,
 ) -> Result<Entity, String> {
-    if world.resource::<Physics>().is_none() {
+    if crate::physics_of(world).is_none() {
         return Err("luna.physics is not running".into());
     }
     let f = Fields::new(settings, "settings")?;
@@ -1342,16 +1342,13 @@ pub(crate) fn sync_out(world: &mut World, physics: &mut Physics) {
     }
 }
 
-fn object(world: &World, entity: Entity) -> Result<(&Physics, &VehicleObject), String> {
-    let physics = world
-        .resource::<Physics>()
-        .ok_or("luna.physics is not running")?;
-    let v = physics
-        .objects
-        .vehicles
-        .get(&entity)
-        .ok_or_else(|| format!("entity {} is not a vehicle", entity.to_bits()))?;
-    Ok((physics, v))
+/// The simulation, holding the vehicle of `entity`.
+fn object(world: &World, entity: Entity) -> Result<luna_app::SlotRef<Physics>, String> {
+    let physics = crate::physics_of(world).ok_or("luna.physics is not running")?;
+    if !physics.objects.vehicles.contains_key(&entity) {
+        return Err(format!("entity {} is not a vehicle", entity.to_bits()));
+    }
+    Ok(physics)
 }
 
 /// Sets the driver input (see `VehicleInput`); takes effect at once.
@@ -1383,7 +1380,8 @@ pub struct WheelPose {
 
 /// The wheels of a vehicle in world space.
 pub fn vehicle_wheels(world: &World, entity: Entity) -> Result<Vec<WheelPose>, String> {
-    let (physics, o) = object(world, entity)?;
+    let physics = object(world, entity)?;
+    let o = &physics.objects.vehicles[&entity];
     let v = physics
         .world
         .constraint_as::<VehicleConstraint>(o.id)
@@ -1410,7 +1408,8 @@ pub fn vehicle_wheels(world: &World, entity: Entity) -> Result<Vec<WheelPose>, S
 
 /// What `physics.vehicle.get` reports.
 pub fn vehicle_info(world: &World, entity: Entity) -> Result<Value, String> {
-    let (physics, o) = object(world, entity)?;
+    let physics = object(world, entity)?;
+    let o = &physics.objects.vehicles[&entity];
     let s = state(&physics.world, o.id);
     let v = physics
         .world

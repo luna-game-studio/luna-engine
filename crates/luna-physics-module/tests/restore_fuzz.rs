@@ -16,10 +16,10 @@ fn invoke(app: &mut App, id: &str, args: Value) -> Value {
 fn scene() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     invoke(
         &mut app,
-        "physics.create_body",
+        "physics.body.create",
         json!({"shape": {"kind": "box", "half_extents": [30.0, 0.5, 30.0]}, "motion_type": "static", "position": [0.0, -0.5, 0.0]}),
     );
     let boxes: Vec<Value> = [0.25, 0.75]
@@ -27,7 +27,7 @@ fn scene() -> App {
         .map(|x| {
             invoke(
                 &mut app,
-                "physics.create_body",
+                "physics.body.create",
                 json!({"shape": {"kind": "box", "half_extents": [0.25, 0.05, 0.05]}, "position": [x, 2.0, 0.0]}),
             )["entity"]
                 .clone()
@@ -59,7 +59,7 @@ fn scene() -> App {
         .clone();
     invoke(
         &mut app,
-        "physics.vehicle.drive",
+        "physics.vehicle_input.set",
         json!({"entity": car, "forward": 1.0}),
     );
     for _ in 0..20 {

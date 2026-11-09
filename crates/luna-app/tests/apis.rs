@@ -38,7 +38,10 @@ const MATH: &str = r#"{
   ]
 }"#;
 
-struct Total(u32);
+thread_local! {
+    static TOTAL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static DOUBLED: std::cell::RefCell<Vec<Result<Number, i32>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// Provides `game.math.v1` under the name `name`.
 struct Math(&'static str);
@@ -53,9 +56,9 @@ fn math(call: &mut ApiCall) -> i32 {
             let Some(world) = call.world.write() else {
                 return status::WRONG_PHASE;
             };
-            let total = &mut world.resource_mut::<Total>().unwrap().0;
-            *total += n.value;
-            *total
+            let _ = world;
+            TOTAL.set(TOTAL.get() + n.value);
+            TOTAL.get()
         }
     };
     call.output(&Number { value })
@@ -66,12 +69,10 @@ impl Module for Math {
         ModuleManifest::new(self.0, "1.0.0").provides_api("game.math.v1", 0)
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.world().insert_resource(Total(0));
+        TOTAL.set(0);
         ctx.provide_api(MATH, math)
     }
 }
-
-struct Doubled(Vec<Result<Number, i32>>);
 
 /// Calls `double` from a system each update and keeps the results.
 struct User;
@@ -82,10 +83,9 @@ impl Module for User {
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let api = ctx.api("game.math.v1")?;
-        ctx.world().insert_resource(Doubled(Vec::new()));
         ctx.add_system(Stage::Update, "user.double", move |w: &mut World| {
             let r = math::double(&api, &*w, &Number { value: 21 });
-            w.resource_mut::<Doubled>().unwrap().0.push(r);
+            DOUBLED.with_borrow_mut(|d| d.push(r));
         });
         Ok(())
     }
@@ -97,8 +97,7 @@ fn a_module_calls_another_modules_api_through_its_typed_facade() {
     app.add_module(Math("game.math")).unwrap();
     app.add_module(User).unwrap();
     app.update();
-    let got = &app.world.resource::<Doubled>().unwrap().0;
-    assert_eq!(got, &[Ok(Number { value: 42 })]);
+    assert_eq!(DOUBLED.take(), [Ok(Number { value: 42 })]);
 }
 
 #[test]

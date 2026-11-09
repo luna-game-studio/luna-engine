@@ -32,7 +32,7 @@ Every App has `luna.core`, the core (listed with state `core`), which cannot be 
 | `module.list` | read-only | — | `modules`, in dependency order: the manifest as JSON, plugin, state (`enabled`, `disabled`, `faulted`, `suspended`; `core` for `luna.core`, listed without a manifest), and the systems and capabilities each owns (none while unloaded) |
 | `module.disable` | mutating | `name` | `name`, `state`; suspends enabled modules that depend on it; disabling a disabled module does nothing |
 | `module.enable` | mutating | `name` | `name`, `state`; fails if a dependency is not enabled; resumes the modules suspended for want of it |
-| `module.load_hot` | mutating | `path` (`.so`/`.dll`/`.dylib` or `.wasm`) | `name` (file stem without `lib`), `state` |
+| `module.load` | mutating | `path` (`.so`/`.dll`/`.dylib` or `.wasm`, with its sidecar manifest `<stem>.toml`) | `name` (the manifest's name), `state` |
 | `module.reload` | mutating | `name` | `name`, `state`; disables and re-enables, a hot module picks up the new code from its file and keeps its World data |
 | `docs.search` | read-only | `query`, `module`?, `kind`? (a kind or a list), `since`?, `limit`? (8, at most 50) | `hits`: `{id, kind, module, title, summary, score}` best first; `total` |
 | `docs.get` | read-only | `id` | `entry`, `module`; `capability` (the descriptor) for a capability, `refs` (the referenced entries) for an operation; `NOT_FOUND` names the three closest ids |

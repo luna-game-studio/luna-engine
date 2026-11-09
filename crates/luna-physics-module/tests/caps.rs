@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 fn app() -> App {
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule).unwrap();
+    app.add_module(PhysicsModule::default()).unwrap();
     app
 }
 
@@ -22,7 +22,7 @@ fn invoke(app: &mut App, id: &str, args: Value) -> Value {
 fn ground(app: &mut App) -> u64 {
     invoke(
         app,
-        "physics.create_body",
+        "physics.body.create",
         json!({
             "shape": {"kind": "box", "half_extents": [20.0, 0.5, 20.0]},
             "motion_type": "static",
@@ -36,7 +36,7 @@ fn ground(app: &mut App) -> u64 {
 fn ball(app: &mut App, at: [f32; 3]) -> u64 {
     invoke(
         app,
-        "physics.create_body",
+        "physics.body.create",
         json!({"shape": {"kind": "sphere", "radius": 0.5}, "position": at}),
     )["entity"]
         .as_u64()
@@ -91,7 +91,7 @@ fn physics_capabilities_pass_the_capability_check() {
         // The state the restore example rolls back to.
         invoke(
             &mut app,
-            "physics.save_state",
+            "physics.state.save",
             json!({"name": "before_throw"}),
         );
         app
@@ -148,7 +148,7 @@ fn create_body_rejects_bad_shapes_and_motion_types() {
         json!({"shape": {"kind": "sphere", "radius": 1}, "motion_type": "floating"}),
         json!({"shape": {"kind": "sphere", "radius": 1}, "layer": 7}),
     ] {
-        let err = app.invoke("physics.create_body", args.clone()).unwrap_err();
+        let err = app.invoke("physics.body.create", args.clone()).unwrap_err();
         assert!(
             matches!(err, luna_app::CapError::InvalidArgs(_)),
             "{args} gave {err}"
@@ -164,7 +164,7 @@ fn raycast_reports_the_entity_distance_point_and_normal_of_the_first_hit() {
     let g = ground(&mut app);
     let hit = invoke(
         &mut app,
-        "physics.raycast",
+        "physics.ray.cast",
         json!({"origin": [1.0, 10.0, 2.0], "direction": [0.0, -1.0, 0.0]}),
     );
     assert_eq!(hit["hit"], true);
@@ -174,13 +174,13 @@ fn raycast_reports_the_entity_distance_point_and_normal_of_the_first_hit() {
     assert!((hit["normal"][1].as_f64().unwrap() - 1.0).abs() < 1e-3);
     let miss = invoke(
         &mut app,
-        "physics.raycast",
+        "physics.ray.cast",
         json!({"origin": [0.0, 10.0, 0.0], "direction": [0.0, 1.0, 0.0]}),
     );
     assert_eq!(miss, json!({"hit": false}));
     let short = invoke(
         &mut app,
-        "physics.raycast",
+        "physics.ray.cast",
         json!({"origin": [0.0, 10.0, 0.0], "direction": [0.0, -1.0, 0.0], "max_distance": 5.0}),
     );
     assert_eq!(short["hit"], false);
@@ -193,13 +193,13 @@ fn overlap_lists_the_entities_at_a_point_or_inside_a_shape() {
     let b = ball(&mut app, [3.0, 2.0, 0.0]);
     let at_point = invoke(
         &mut app,
-        "physics.overlap",
+        "physics.overlap.query",
         json!({"point": [3.0, 2.2, 0.0]}),
     );
     assert_eq!(at_point["entities"], json!([b]));
     let in_box = invoke(
         &mut app,
-        "physics.overlap",
+        "physics.overlap.query",
         json!({"shape": {"kind": "box", "half_extents": [4.0, 3.0, 1.0]}, "position": [0.0, 1.0, 0.0]}),
     );
     let mut expected = vec![g, b];
@@ -207,7 +207,7 @@ fn overlap_lists_the_entities_at_a_point_or_inside_a_shape() {
     assert_eq!(in_box["entities"], json!(expected));
     let empty = invoke(
         &mut app,
-        "physics.overlap",
+        "physics.overlap.query",
         json!({"point": [0.0, 5.0, 0.0]}),
     );
     assert_eq!(empty["entities"], json!([]));
@@ -217,11 +217,11 @@ fn overlap_lists_the_entities_at_a_point_or_inside_a_shape() {
 fn remove_body_removes_the_body_and_despawns_the_entity() {
     let mut app = app();
     let b = ball(&mut app, [0.0, 2.0, 0.0]);
-    invoke(&mut app, "physics.remove_body", json!({"entity": b}));
+    invoke(&mut app, "physics.body.remove", json!({"entity": b}));
     assert!(!app.world.contains(luna_ecs::Entity::from_bits(b).unwrap()));
     assert_eq!(invoke(&mut app, "physics.stats", json!({}))["bodies"], 0);
     assert!(
-        app.invoke("physics.remove_body", json!({"entity": b}))
+        app.invoke("physics.body.remove", json!({"entity": b}))
             .is_err()
     );
 }
@@ -232,7 +232,7 @@ fn set_gravity_changes_how_bodies_fall() {
     let b = ball(&mut app, [0.0, 0.0, 0.0]);
     invoke(
         &mut app,
-        "physics.set_gravity",
+        "physics.gravity.set",
         json!({"gravity": [0.0, 4.0, 0.0]}),
     );
     run(&mut app, 30);
@@ -242,23 +242,23 @@ fn set_gravity_changes_how_bodies_fall() {
 #[test]
 fn set_settings_changes_and_reports_the_settings() {
     let mut app = app();
-    let all = invoke(&mut app, "physics.set_settings", json!({}));
+    let all = invoke(&mut app, "physics.settings.set", json!({}));
     assert_eq!(all["num_velocity_steps"], 10);
     assert!((all["fixed_dt"].as_f64().unwrap() - 1.0 / 60.0).abs() < 1e-6);
     let changed = invoke(
         &mut app,
-        "physics.set_settings",
+        "physics.settings.set",
         json!({"num_velocity_steps": 4, "collision_steps": 2, "allow_sleeping": false}),
     );
     assert_eq!(changed["num_velocity_steps"], 4);
     assert_eq!(changed["collision_steps"], 2);
     assert_eq!(changed["allow_sleeping"], false);
     assert!(
-        app.invoke("physics.set_settings", json!({"fixed_dt": 0}))
+        app.invoke("physics.settings.set", json!({"fixed_dt": 0}))
             .is_err()
     );
     assert!(
-        app.invoke("physics.set_settings", json!({"warp_drive": true}))
+        app.invoke("physics.settings.set", json!({"warp_drive": true}))
             .is_err()
     );
 }
@@ -268,7 +268,7 @@ fn apply_impulse_and_set_velocity_push_a_body() {
     let mut app = app();
     invoke(
         &mut app,
-        "physics.set_gravity",
+        "physics.gravity.set",
         json!({"gravity": [0.0, 0.0, 0.0]}),
     );
     let a = ball(&mut app, [0.0, 0.0, 0.0]);
@@ -276,13 +276,13 @@ fn apply_impulse_and_set_velocity_push_a_body() {
     // A 0.5 m ball of density 1000 weighs about 523.6 kg.
     let pushed = invoke(
         &mut app,
-        "physics.apply_impulse",
+        "physics.impulse.apply",
         json!({"entity": a, "impulse": [523.6, 0.0, 0.0]}),
     );
     assert!((pushed["linear_velocity"][0].as_f64().unwrap() - 1.0).abs() < 1e-3);
     invoke(
         &mut app,
-        "physics.set_velocity",
+        "physics.velocity.set",
         json!({"entity": b, "linear": [0.0, 2.0, 0.0]}),
     );
     run(&mut app, 60);
@@ -321,7 +321,7 @@ fn shape_cast_reports_where_a_swept_shape_first_touches_a_body() {
     let sphere = json!({"kind": "sphere", "radius": 0.5});
     let hit = invoke(
         &mut app,
-        "physics.shape_cast",
+        "physics.shape.cast",
         json!({"shape": sphere, "position": [1.0, 5.0, 0.0], "direction": [0.0, -10.0, 0.0]}),
     );
     assert_eq!(hit["hit"], true);
@@ -332,14 +332,14 @@ fn shape_cast_reports_where_a_swept_shape_first_touches_a_body() {
     assert!(close(&hit["normal"][1], 1.0, 1e-3), "{hit}");
     let miss = invoke(
         &mut app,
-        "physics.shape_cast",
+        "physics.shape.cast",
         json!({"shape": sphere, "position": [1.0, 5.0, 0.0], "direction": [0.0, 10.0, 0.0]}),
     );
     assert_eq!(miss, json!({"hit": false}));
     // Starting half way into the ground.
     let inside = invoke(
         &mut app,
-        "physics.shape_cast",
+        "physics.shape.cast",
         json!({"shape": sphere, "position": [1.0, 0.0, 0.0], "direction": [0.0, -1.0, 0.0]}),
     );
     assert_eq!(inside["fraction"], 0.0);
@@ -350,7 +350,7 @@ fn shape_cast_reports_where_a_swept_shape_first_touches_a_body() {
         json!({"direction": [0.0, -1.0, 0.0]}),
     ] {
         assert!(
-            app.invoke("physics.shape_cast", bad.clone()).is_err(),
+            app.invoke("physics.shape.cast", bad.clone()).is_err(),
             "{bad}"
         );
     }
@@ -362,7 +362,7 @@ fn get_body_reports_the_live_body_of_an_entity() {
     let g = ground(&mut app);
     let b = invoke(
         &mut app,
-        "physics.create_body",
+        "physics.body.create",
         json!({
             "shape": {"kind": "sphere", "radius": 0.5},
             "position": [0.0, 3.0, 0.0],
@@ -378,7 +378,7 @@ fn get_body_reports_the_live_body_of_an_entity() {
     )["entity"]
         .as_u64()
         .unwrap();
-    let info = invoke(&mut app, "physics.get_body", json!({"entity": b}));
+    let info = invoke(&mut app, "physics.body.get", json!({"entity": b}));
     assert_eq!(info["entity"], b);
     assert_eq!(info["motion_type"], "dynamic");
     assert_eq!(info["motion_quality"], "discrete");
@@ -397,13 +397,13 @@ fn get_body_reports_the_live_body_of_an_entity() {
     assert_eq!(info["num_position_steps_override"], 3);
     assert_eq!(info["allow_sleeping"], false);
     run(&mut app, 10);
-    let falling = invoke(&mut app, "physics.get_body", json!({"entity": b}));
+    let falling = invoke(&mut app, "physics.body.get", json!({"entity": b}));
     assert!(
         falling["linear_velocity"][1].as_f64().unwrap() < -1.0,
         "{falling}"
     );
 
-    let ground = invoke(&mut app, "physics.get_body", json!({"entity": g}));
+    let ground = invoke(&mut app, "physics.body.get", json!({"entity": g}));
     assert_eq!(ground["motion_type"], "static");
     assert_eq!(
         (&ground["mass"], &ground["active"]),
@@ -411,9 +411,9 @@ fn get_body_reports_the_live_body_of_an_entity() {
     );
     assert!(close(&ground["bounds_max"][1], 0.0, 1e-3), "{ground}");
 
-    invoke(&mut app, "physics.remove_body", json!({"entity": b}));
+    invoke(&mut app, "physics.body.remove", json!({"entity": b}));
     assert!(
-        app.invoke("physics.get_body", json!({"entity": b}))
+        app.invoke("physics.body.get", json!({"entity": b}))
             .is_err()
     );
 }
@@ -424,20 +424,20 @@ fn save_state_and_restore_state_roll_the_simulation_back_by_name() {
     ground(&mut app);
     let b = ball(&mut app, [0.0, 5.0, 0.0]);
     run(&mut app, 5);
-    let saved = invoke(&mut app, "physics.save_state", json!({"name": "before"}));
+    let saved = invoke(&mut app, "physics.state.save", json!({"name": "before"}));
     assert_eq!(saved["name"], "before");
     assert!(saved["bytes"].as_u64().unwrap() > 0);
     let at_save = translation(&app, b);
     run(&mut app, 30);
     assert_ne!(translation(&app, b), at_save);
-    let restored = invoke(&mut app, "physics.restore_state", json!({"name": "before"}));
+    let restored = invoke(&mut app, "physics.state.restore", json!({"name": "before"}));
     assert_eq!(restored["name"], "before");
     assert_eq!(translation(&app, b), at_save);
     // The default name.
-    invoke(&mut app, "physics.save_state", json!({}));
-    invoke(&mut app, "physics.restore_state", json!({}));
+    invoke(&mut app, "physics.state.save", json!({}));
+    invoke(&mut app, "physics.state.restore", json!({}));
     assert!(
-        app.invoke("physics.restore_state", json!({"name": "nope"}))
+        app.invoke("physics.state.restore", json!({"name": "nope"}))
             .is_err()
     );
 }

@@ -14,7 +14,7 @@ use luna_text::{
 };
 
 use crate::draw::DrawList;
-use crate::text::{self, AA_LCD, AA_NONE, UiLabel, UiText};
+use crate::text::{self, AA_LCD, AA_NONE, UiLabel};
 use crate::widgets::label;
 use crate::*;
 
@@ -65,7 +65,7 @@ impl Glyphs {
     ) -> (Vec<UiPrim>, DrawList) {
         let mut bitmaps = DrawList::new();
         let text = world.get::<UiLabel>(e).is_some() || crate::widgets::rich_text::draws(world, e);
-        let (Some(t), true) = (world.resource::<UiText>(), text) else {
+        let (Some(t), true) = (crate::text::TEXT.read(world), text) else {
             self.painted.remove(&e);
             return (vec![], bitmaps);
         };

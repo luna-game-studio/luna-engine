@@ -19,6 +19,9 @@
 //! Disabling the module keeps every entity, component and symbol; enabling it
 //! rebuilds its caches, lays everything out and uploads everything again.
 
+// Without `module`, code only the module runs is unused.
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
 pub mod a11y;
 pub mod api;
 mod caps;
@@ -31,6 +34,7 @@ mod kinds;
 pub mod layout;
 pub mod overlay;
 pub mod style;
+#[cfg(feature = "testing")]
 pub mod testing;
 pub mod text;
 pub mod tree;
@@ -209,6 +213,8 @@ pub const DRAW: &str = "luna.ui.draw";
 #[derive(Default)]
 pub struct UiModule {
     measures: Vec<(String, MeasureFn)>,
+    /// Caches reached from the World, while the module is loaded.
+    caches: Vec<Arc<dyn Any + Send + Sync>>,
 }
 
 impl UiModule {
@@ -296,6 +302,7 @@ pub fn init(world: &mut World) {
     }
 }
 
+#[cfg(feature = "module")]
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
@@ -328,6 +335,7 @@ impl Module for UiModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        self.caches = own_caches(ctx.world());
         init(ctx.world());
         let w = ctx.world();
         let measures = self
@@ -384,9 +392,7 @@ impl Module for UiModule {
 
     fn unload(&mut self, world: &mut World) {
         draw::unpublish(world);
-        world.remove_resource::<draw::UiDrawStats>();
-        world.remove_resource::<text::UiText>();
-        world.remove_resource::<widgets::rich_text::UiRichDocs>();
+        self.caches.clear();
     }
 }
 
@@ -397,6 +403,38 @@ fn labelled(name: &str) -> luna_ecs::SystemDesc {
         labels: vec![name.into()],
         ..luna_ecs::SystemDesc::new(name, Stage::PostUpdate)
     }
+}
+
+/// Gives `world` the module's caches that code holding only the World reaches, empty; the
+/// module instance keeps them until it unloads.
+fn own_caches(world: &World) -> Vec<Arc<dyn Any + Send + Sync>> {
+    vec![
+        text::TEXT.own(world, None),
+        layout::LAYOUT_STATS.own(world, None),
+        draw::DRAW_STATS.own(world, None),
+        ALL_QUERIES.own(world, None),
+        widgets::line_edit::FIELDS.own(world, None),
+        widgets::text_edit::AREAS.own(world, None),
+        widgets::file_dialog::DIALOG_EVENTS.own(world, None),
+        widgets::color_picker::COLOR_EVENTS.own(world, None),
+        widgets::subviewport::HOSTS.own(world, None),
+        widgets::tree_edit::TREE_EDIT_EVENTS.own(world, None),
+        {
+            let docs = Arc::new(widgets::rich_text::UiRichDocs::default());
+            widgets::rich_text::RICH_DOCS.set(world, &docs);
+            docs
+        },
+    ]
+}
+
+/// What the last layout did, while `luna.ui` runs.
+pub fn layout_stats(world: &World) -> Option<UiLayoutStats> {
+    layout::LAYOUT_STATS.read(world).map(|s| *s)
+}
+
+/// What the draw system did in the last frame, while `luna.ui` runs.
+pub fn draw_stats(world: &World) -> Option<draw::UiDrawStats> {
+    draw::DRAW_STATS.read(world).map(|s| *s)
 }
 
 impl UiSettings {
@@ -422,12 +460,14 @@ impl UiSettings {
 }
 
 /// The queries of [`all`], kept from call to call by component type.
+pub(crate) static ALL_QUERIES: luna_app::Slot<AllQueries> = luna_app::Slot::new();
+
 #[derive(Default)]
-struct AllQueries(HashMap<TypeId, Box<dyn Any + Send + Sync>>);
+pub(crate) struct AllQueries(HashMap<TypeId, Box<dyn Any + Send + Sync>>);
 
 /// Every entity with a `T` and its value.
 pub(crate) fn all<T: Component>(world: &mut World) -> Vec<(Entity, T)> {
-    let mut kept = world.remove_resource::<AllQueries>().unwrap_or_default();
+    let mut kept = ALL_QUERIES.take(world).unwrap_or_default();
     let q = kept
         .0
         .entry(TypeId::of::<T>())
@@ -436,7 +476,7 @@ pub(crate) fn all<T: Component>(world: &mut World) -> Vec<(Entity, T)> {
         .unwrap();
     let mut out = Vec::new();
     q.for_each(world, |(e, v)| out.push((e, *v)));
-    world.insert_resource(kept);
+    ALL_QUERIES.put(world, kept);
     out
 }
 

@@ -2,7 +2,7 @@
 //! binary form) or written as JSON; a prefab is a scene whose entities carry the core tag
 //! [`Prefab`], so queries skip them, and [`instantiate`] copies it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use luna_abi::status;
 use luna_app::{Api, ApiWorld, reflect};
@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 /// The blob codec of each blob name that has one: an API table whose entry 0 decodes the JSON
 /// text in an entity's [`JSON_BLOB`] into the named blob and entry 1 encodes the other way, both
 /// taking a [`BlobRef`].
-pub type Codecs = HashMap<String, Api>;
+pub type Codecs = BTreeMap<String, Api>;
 
 /// The blob through which codecs exchange JSON text.
 pub const JSON_BLOB: &str = "luna-scene::json";
@@ -209,7 +209,7 @@ fn resolve_guids(world: &mut World, loaded: &[Entity]) -> Result<(), EcsError> {
         return Ok(());
     };
     let bad = EcsError::InvalidSnapshot;
-    let mut by_guid: Option<HashMap<u128, Entity>> = None;
+    let mut by_guid: Option<BTreeMap<u128, Entity>> = None;
     for &e in loaded {
         let Some(text) = world.blob(e, blob) else {
             continue;
@@ -218,7 +218,7 @@ fn resolve_guids(world: &mut World, loaded: &[Entity]) -> Result<(), EcsError> {
             serde_json::from_slice(text).map_err(|e| bad(format!("bad GUID references: {e}")))?;
         world.remove_blob(e, blob);
         let by_guid = by_guid.get_or_insert_with(|| {
-            let mut all = HashMap::new();
+            let mut all = BTreeMap::new();
             world.query::<(Entity, &Guid)>().for_each(world, |(e, g)| {
                 all.insert(g.to_u128(), e);
             });
@@ -372,7 +372,7 @@ pub fn from_json(world: &World, scene: &Value, codecs: &Codecs) -> Result<Vec<u8
         .as_array()
         .ok_or("a scene needs an `entities` array")?;
     let mut w = World::new();
-    let mut ids = HashMap::new();
+    let mut ids = BTreeMap::new();
     for item in items {
         let id = item["id"]
             .as_u64()

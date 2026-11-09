@@ -10,7 +10,7 @@ use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
 fn services(ui: &mut UiTestApp) -> Services {
-    ui.world().resource::<Services>().unwrap().clone()
+    luna_platform_module::services(ui.world()).unwrap()
 }
 
 /// A node of `kind` placed at (10, 10), 100 × 30, under the screen root, laid out.

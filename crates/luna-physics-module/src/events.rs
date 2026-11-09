@@ -13,7 +13,7 @@ use luna_physics::contact::{ContactListener, ContactManifold, ContactSettings, S
 use luna_physics::math::{Vec3A, to_rvec3, to_vec3a};
 use luna_physics::stream::{StreamIn, StreamOut};
 
-use crate::{Physics, RigidBody};
+use crate::RigidBody;
 
 component! {
     /// Two bodies' sub shapes began or ended touching in fixed step `step`. `entity1 < entity2`;
@@ -138,6 +138,10 @@ impl Contacts {
     /// Reads what [`save_open`](Self::save_open) wrote; `None` when it is cut off or names no
     /// entity.
     pub(crate) fn read_open(inp: &mut dyn StreamIn) -> Option<Open> {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "only looked up by key; saving sorts the pairs"
+        )]
         let mut open = Open::new();
         for _ in 0..inp.read_value::<u32>() {
             let key = SubShapeIdPair {
@@ -319,11 +323,12 @@ pub(crate) fn register(world: &mut World) {
 
 /// `luna.physics.events`: sends the records of the fixed steps run since its last run.
 pub(crate) fn send(world: &mut World) {
-    let Some(physics) = world.resource_mut::<Physics>() else {
+    let Some(mut physics) = crate::physics_of_mut(world) else {
         return;
     };
     let contacts = std::mem::take(&mut physics.contact_events);
     let triggers = std::mem::take(&mut physics.trigger_events);
+    drop(physics);
     send_all(world, &contacts);
     send_all(world, &triggers);
 }

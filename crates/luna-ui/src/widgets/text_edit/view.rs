@@ -19,7 +19,7 @@ use luna_text::{
     BreakFlags, ColumnMetrics, GlyphFlags, LineMetrics, MultilineEdit, ShapedText, Wrap,
 };
 
-use super::{AreaState, UiTextArea, UiTextAreas, WRAP_NONE, edit_caused, with_area};
+use super::{AreaState, UiTextArea, WRAP_NONE, edit_caused, with_area};
 use crate::events::{CAUSE_AGENT, CAUSE_API, CAUSE_POINTER};
 use crate::style::{DATA_CONSTANT, DATA_STYLEBOX, StyleBox, value};
 use crate::text::UiLabel;
@@ -722,10 +722,10 @@ pub fn text_edit_is_caret_visible(world: &World, e: Entity, caret: usize) -> boo
     let Some(f) = frame(world, e) else {
         return false;
     };
-    let Some(a) = world
-        .resource::<UiTextAreas>()
-        .and_then(|a| a.areas.get(&e))
-    else {
+    let Some(areas) = super::AREAS.read(world) else {
+        return false;
+    };
+    let Some(a) = areas.areas.get(&e) else {
         return false;
     };
     let b = &a.buffer;
@@ -1046,9 +1046,9 @@ pub fn text_edit_rect_at(world: &World, e: Entity, line: usize, column: usize) -
     let Some(f) = frame(world, e) else {
         return NONE;
     };
-    let empty = (world.resource::<UiTextAreas>())
-        .and_then(|a| a.areas.get(&e))
-        .is_some_and(|a| a.buffer.line_count() == 1 && a.buffer.line_len(0) == 0);
+    let empty = (super::AREAS.read(world)).is_some_and(|a| {
+        (a.areas.get(&e)).is_some_and(|a| a.buffer.line_count() == 1 && a.buffer.line_len(0) == 0)
+    });
     if empty {
         return [0.0; 4];
     }

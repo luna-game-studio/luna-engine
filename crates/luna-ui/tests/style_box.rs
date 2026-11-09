@@ -235,7 +235,7 @@ use luna_renderer::{
     Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData, UiPrim, prim_flags,
     unpack_color,
 };
-use luna_ui::draw::{DrawList, UiDrawStats, set_draw, spawn_texture};
+use luna_ui::draw::{DrawList, set_draw, spawn_texture};
 
 fn app() -> App {
     let mut app = App::new();
@@ -275,7 +275,7 @@ fn kind(p: &UiPrim) -> u32 {
 }
 
 fn painted(app: &App) -> u32 {
-    app.world.resource::<UiDrawStats>().unwrap().painted_nodes
+    luna_ui::draw_stats(&app.world).unwrap().painted_nodes
 }
 
 #[test]
