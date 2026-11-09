@@ -246,6 +246,8 @@ impl Module for UiModule {
         ctx.add_system(Stage::PreUpdate, "luna.ui.windows", |w| {
             overlay::sync_windows(w, events::CAUSE_API)
         });
+        let mut os_sizes = overlay::OsSizes::new(ctx.world());
+        ctx.add_system(Stage::PreUpdate, "luna.ui.native", move |w| os_sizes.run(w));
         let mut router = input::Router::new(ctx.world());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
         let c = cache.clone();
@@ -300,6 +302,7 @@ impl UiSettings {
             emulate_mouse_from_touch: true,
             emulate_touch_from_mouse: false,
             swap_cancel_ok: widgets::dialog::SWAP_CANCEL_OK_AUTO,
+            embed_subwindows: true,
         }
     }
 }

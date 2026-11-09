@@ -209,7 +209,10 @@ impl Keys {
         r: &InputEvent,
         payload: &[u8],
     ) -> bool {
-        let owner = key_owner(world);
+        let owner = match overlay::is_window(world, root) {
+            true => focus_owner(world, root).map(|o| (root, o)),
+            false => key_owner(world),
+        };
         let ev = device_event(world, r);
         if let Some((_, o)) = owner
             && deliver(world, self, o, seq, r, payload, ev.as_ref())

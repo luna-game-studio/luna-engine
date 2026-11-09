@@ -233,6 +233,7 @@ component! {
         pub emulate_mouse_from_touch: bool,
         pub emulate_touch_from_mouse: bool,
         pub swap_cancel_ok: u8,
+        pub embed_subwindows: bool,
     }
 }
 
