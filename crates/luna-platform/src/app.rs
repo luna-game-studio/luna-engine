@@ -67,6 +67,9 @@ pub struct Platform {
     a11y: accesskit_winit::Adapter,
     /// Open native windows: their id and the request last applied.
     natives: HashMap<WindowId, (u64, WindowRequest, Arc<Window>)>,
+    /// The screen-reader adapter of each open native window.
+    #[cfg(not(target_arch = "wasm32"))]
+    native_a11y: HashMap<WindowId, accesskit_winit::Adapter>,
     /// The window the events recorded last came from (0: the main one).
     source: u64,
     /// The window that lost the focus while no other took it yet; reported at the next frame,
@@ -180,6 +183,8 @@ impl Platform {
         let asked = self.services.native_window_requests();
         let before = self.natives.len();
         self.natives.retain(|_, n| asked.contains_key(&n.0));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.native_a11y.retain(|w, _| self.natives.contains_key(w));
         let mut changed = self.natives.len() != before;
         for (&id, r) in &asked {
             let open = self.natives.values().find(|n| n.0 == id).map(|n| n.1);
@@ -195,13 +200,22 @@ impl Platform {
                     let _ = n.2.request_inner_size(size);
                     n.1 = *r;
                 }
-                None => match event_loop.create_window(self.native_attributes(r)) {
-                    Ok(w) => {
-                        self.natives.insert(w.id(), (id, *r, Arc::new(w)));
-                        changed = true;
+                // The screen-reader adapter must exist before the window is first shown.
+                None => {
+                    match event_loop.create_window(self.native_attributes(r).with_visible(false)) {
+                        Ok(w) => {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            self.native_a11y.insert(
+                                w.id(),
+                                crate::a11y::adapter(event_loop, &w, &self.services, id),
+                            );
+                            w.set_visible(true);
+                            self.natives.insert(w.id(), (id, *r, Arc::new(w)));
+                            changed = true;
+                        }
+                        Err(e) => log::error!("native window creation failed: {e}"),
                     }
-                    Err(e) => log::error!("native window creation failed: {e}"),
-                },
+                }
             }
         }
         if changed {
@@ -287,6 +301,12 @@ impl Platform {
             for update in updates {
                 self.a11y.update_if_active(|| update);
             }
+            for (w, adapter) in &mut self.native_a11y {
+                let id = self.natives[w].0;
+                for update in self.services.take_a11y_updates_in(id) {
+                    adapter.update_if_active(|| update);
+                }
+            }
         }
     }
 }
@@ -357,7 +377,7 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
         };
         let services = Services::for_os(&window);
         #[cfg(not(target_arch = "wasm32"))]
-        let a11y = crate::a11y::adapter(event_loop, &window, &services);
+        let a11y = crate::a11y::adapter(event_loop, &window, &services, 0);
         window.set_visible(visible);
         let mut platform = Platform {
             window: window.clone(),
@@ -375,6 +395,8 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
                 .inspect_err(|e| log::warn!("no gamepads: {e}"))
                 .ok(),
             natives: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            native_a11y: HashMap::new(),
             source: 0,
             unfocused: None,
             focused: None,
@@ -397,8 +419,9 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
             None => return,
         };
         #[cfg(not(target_arch = "wasm32"))]
-        if source == 0 {
-            platform.a11y.process_event(&platform.window, &event);
+        match platform.native_a11y.get_mut(&id) {
+            Some(adapter) => adapter.process_event(&platform.natives[&id].2, &event),
+            None => platform.a11y.process_event(&platform.window, &event),
         }
         platform.pump_input();
         match event {

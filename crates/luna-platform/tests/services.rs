@@ -414,6 +414,29 @@ fn the_accessibility_tree_travels_only_while_a_reader_is_attached() {
 }
 
 #[test]
+fn each_native_window_has_a_screen_reader_of_its_own() {
+    let services = Services::default();
+    let asked = [(7, luna_platform::WindowRequest::default())].into();
+    services.set_native_windows(asked);
+    services.activate_a11y_in(7);
+    assert!(services.a11y_active_in(7));
+    assert_eq!(services.a11y_requests_in(7), 1);
+    assert!(!services.a11y_active(), "the main window's reader is apart");
+    services.update_a11y_in(7, 1, empty_tree());
+    services.update_a11y(1, empty_tree());
+    assert!(services.take_a11y_updates().is_empty());
+    assert_eq!(services.take_a11y_updates_in(7).len(), 1);
+    services.update_a11y_in(7, 1, empty_tree());
+    services.set_native_windows(Default::default());
+    assert!(
+        !services.a11y_active_in(7),
+        "a closed window's reader is gone"
+    );
+    assert_eq!(services.a11y_requests_in(7), 0);
+    assert!(services.take_a11y_updates_in(7).is_empty());
+}
+
+#[test]
 fn announcements_queue_for_the_live_region_and_keep_the_newest() {
     let services = Services::default();
     services.announce("Saved", false);

@@ -302,14 +302,21 @@ struct State {
     a11y: A11y,
 }
 
-/// A screen reader's link to the UI: whether one is attached, how often it asked for the whole
-/// tree, the tree updates waiting for it, and announcements for the browser's live region.
+/// Screen readers by OS window (0 the main one, else a native window's id), and
+/// announcements for the browser's live region.
 #[derive(Default)]
 struct A11y {
+    readers: HashMap<u64, Reader>,
+    announcements: std::collections::VecDeque<(String, bool)>,
+}
+
+/// A screen reader's link to one window's tree: whether one is attached, how often it asked for
+/// the whole tree, and the tree updates waiting for it.
+#[derive(Default)]
+struct Reader {
     active: bool,
     requests: u32,
     updates: Vec<accesskit::TreeUpdate>,
-    announcements: std::collections::VecDeque<(String, bool)>,
 }
 
 /// Announcements kept until the platform takes them.
@@ -803,46 +810,91 @@ impl Services {
         std::mem::take(&mut self.state().queue)
     }
 
-    /// Whether a screen reader is attached and reads the accessibility tree.
+    /// Whether a screen reader is attached and reads the main window's accessibility tree.
     pub fn a11y_active(&self) -> bool {
-        self.state().a11y.active
+        self.a11y_active_in(0)
     }
 
-    /// How many times a screen reader asked for the whole tree; the UI sends a full tree after
-    /// each new request.
+    /// How many times a screen reader asked for the main window's whole tree; the UI sends a
+    /// full tree after each new request.
     pub fn a11y_requests(&self) -> u32 {
-        self.state().a11y.requests
+        self.a11y_requests_in(0)
     }
 
-    /// A screen reader attached and asks for the whole tree (the platform adapter calls this;
-    /// tests call it to act as a reader).
+    /// A screen reader attached to the main window and asks for the whole tree (the platform
+    /// adapter calls this; tests call it to act as a reader).
     pub fn activate_a11y(&self) {
-        let a11y = &mut self.state().a11y;
-        a11y.active = true;
-        a11y.requests = a11y.requests.wrapping_add(1);
-        a11y.updates.clear();
+        self.activate_a11y_in(0);
     }
 
-    /// The screen reader went away; queued tree updates are dropped.
+    /// The main window's screen reader went away; queued tree updates are dropped.
     pub fn deactivate_a11y(&self) {
-        let a11y = &mut self.state().a11y;
-        a11y.active = false;
-        a11y.updates.clear();
+        self.deactivate_a11y_in(0);
     }
 
-    /// Queues a tree update for the screen reader, built for request `request` (the
-    /// [`Self::a11y_requests`] it answers); dropped while none is attached or once a newer
+    /// Queues a tree update for the main window's screen reader, built for request `request`
+    /// (the [`Self::a11y_requests`] it answers); dropped while none is attached or once a newer
     /// request wants a whole tree again.
     pub fn update_a11y(&self, request: u32, update: accesskit::TreeUpdate) {
-        let a11y = &mut self.state().a11y;
-        if a11y.active && a11y.requests == request {
-            a11y.updates.push(update);
+        self.update_a11y_in(0, request, update);
+    }
+
+    /// Takes the main window's queued tree updates, oldest first.
+    pub fn take_a11y_updates(&self) -> Vec<accesskit::TreeUpdate> {
+        self.take_a11y_updates_in(0)
+    }
+
+    /// Whether a screen reader reads the tree of window `window` (0 the main window, else a
+    /// native window's id).
+    pub fn a11y_active_in(&self, window: u64) -> bool {
+        self.state()
+            .a11y
+            .readers
+            .get(&window)
+            .is_some_and(|r| r.active)
+    }
+
+    /// How many times window `window`'s reader asked for its whole tree.
+    pub fn a11y_requests_in(&self, window: u64) -> u32 {
+        self.state()
+            .a11y
+            .readers
+            .get(&window)
+            .map_or(0, |r| r.requests)
+    }
+
+    /// A screen reader attached to window `window` and asks for its whole tree.
+    pub fn activate_a11y_in(&self, window: u64) {
+        let mut state = self.state();
+        let r = state.a11y.readers.entry(window).or_default();
+        r.active = true;
+        r.requests = r.requests.wrapping_add(1);
+        r.updates.clear();
+    }
+
+    /// Window `window`'s screen reader went away; its queued tree updates are dropped.
+    pub fn deactivate_a11y_in(&self, window: u64) {
+        if let Some(r) = self.state().a11y.readers.get_mut(&window) {
+            r.active = false;
+            r.updates.clear();
         }
     }
 
-    /// Takes the queued tree updates, oldest first.
-    pub fn take_a11y_updates(&self) -> Vec<accesskit::TreeUpdate> {
-        std::mem::take(&mut self.state().a11y.updates)
+    /// Queues a tree update for window `window`'s reader (see [`Self::update_a11y`]).
+    pub fn update_a11y_in(&self, window: u64, request: u32, update: accesskit::TreeUpdate) {
+        if let Some(r) = self.state().a11y.readers.get_mut(&window)
+            && r.active
+            && r.requests == request
+        {
+            r.updates.push(update);
+        }
+    }
+
+    /// Takes window `window`'s queued tree updates, oldest first.
+    pub fn take_a11y_updates_in(&self, window: u64) -> Vec<accesskit::TreeUpdate> {
+        let mut state = self.state();
+        let r = state.a11y.readers.get_mut(&window);
+        r.map_or(vec![], |r| std::mem::take(&mut r.updates))
     }
 
     /// Queues `text` for the browser's `aria-live` region (`assertive` interrupts, else polite).
@@ -875,9 +927,13 @@ impl Services {
         state.windows.emulated = scale;
     }
 
-    /// The OS windows to keep open by id: opened, moved, resized or closed after the frame.
+    /// The OS windows to keep open by id: opened, moved, resized or closed after the frame. The
+    /// screen readers of windows no longer asked for go with them.
     pub fn set_native_windows(&self, requests: BTreeMap<u64, WindowRequest>) {
-        self.state().windows.requests = requests;
+        let mut state = self.state();
+        let readers = &mut state.a11y.readers;
+        readers.retain(|&w, _| w == 0 || requests.contains_key(&w));
+        state.windows.requests = requests;
     }
 
     pub fn native_window_requests(&self) -> BTreeMap<u64, WindowRequest> {

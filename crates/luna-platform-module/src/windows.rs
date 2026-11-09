@@ -10,7 +10,7 @@ pub use luna_platform::{
 };
 use luna_platform::{Services, WindowRequest};
 
-use crate::{PLATFORM, Window};
+use crate::{PLATFORM, ScreenReader, Window};
 
 component! {
     /// Asks `luna.platform` for an OS window besides the main one, open while the entity has
@@ -57,7 +57,8 @@ pub(crate) fn request(world: &mut World, q: &mut QueryState<(Entity, &'static Na
 }
 
 /// Publishes whether native windows open, and each open one's logical size and scale on its
-/// entity (removed once it closed). Runs in `First`.
+/// entity (removed once it closed), with its `ScreenReader` once a reader asked for its tree
+/// (removed once it closed). Runs in `First`.
 pub(crate) fn answer(world: &mut World, q: &mut QueryState<(Entity, &'static NativeWindow)>) {
     let Some(services) = world.resource::<Services>().cloned() else {
         return;
@@ -80,7 +81,23 @@ pub(crate) fn answer(world: &mut World, q: &mut QueryState<(Entity, &'static Nat
             world.remove::<Window>(e);
         }
     }
+    let mut read = vec![];
+    world
+        .query::<(Entity, &ScreenReader)>()
+        .for_each(world, |(e, _)| read.push(e));
+    for e in read.into_iter().filter(|&e| e != platform) {
+        if !asked.contains(&e) {
+            world.remove::<ScreenReader>(e);
+        }
+    }
     for e in asked {
+        let reader = ScreenReader {
+            active: services.a11y_active_in(e.to_bits()) as u32,
+            requests: services.a11y_requests_in(e.to_bits()),
+        };
+        if reader.requests > 0 && world.get::<ScreenReader>(e) != Some(&reader) {
+            world.insert(e, (reader,));
+        }
         let window = services
             .native_window_size(e.to_bits())
             .map(|(px, scale)| Window {
