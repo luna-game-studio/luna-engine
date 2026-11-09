@@ -8,7 +8,7 @@
 use std::time::Instant;
 
 use luna_app::App;
-use luna_physics_module::{Physics, PhysicsModule};
+use luna_physics_module::PhysicsModule;
 use serde_json::json;
 
 const FRAMES: usize = 20;

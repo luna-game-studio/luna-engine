@@ -29,7 +29,8 @@ fn scene(n: u32) -> App {
     let mut app = App::new();
     let physics = Physics::with_capacity(PhysicsLayerTable::default(), n).unwrap();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule::with_physics(physics)).unwrap();
+    app.add_module(PhysicsModule::with_physics(physics))
+        .unwrap();
     let shape = ShapeDesc::Sphere { radius: 0.5 }
         .spawn(&mut app.world)
         .unwrap();
@@ -189,7 +190,8 @@ fn empty(n: u32) -> App {
     let mut app = App::new();
     let physics = Physics::with_capacity(PhysicsLayerTable::default(), n).unwrap();
     app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(PhysicsModule::with_physics(physics)).unwrap();
+    app.add_module(PhysicsModule::with_physics(physics))
+        .unwrap();
     sync_in(&mut app.world);
     app
 }

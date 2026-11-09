@@ -8,8 +8,7 @@ use luna_ecs::Entity;
 use luna_physics_module::luna_physics::body::{Body, BodyId};
 use luna_physics_module::luna_physics::shape::{BoxShape, SphereShape};
 use luna_physics_module::{
-    MotionType, Physics, PhysicsBody, PhysicsModule, RigidBody, SHAPE_BLOB, ShapeDesc, shape_bytes,
-    shape_of,
+    MotionType, PhysicsBody, PhysicsModule, RigidBody, SHAPE_BLOB, ShapeDesc, shape_bytes, shape_of,
 };
 use luna_scene::Transform;
 use serde_json::json;

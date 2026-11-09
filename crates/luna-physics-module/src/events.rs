@@ -13,7 +13,7 @@ use luna_physics::contact::{ContactListener, ContactManifold, ContactSettings, S
 use luna_physics::math::{Vec3A, to_rvec3, to_vec3a};
 use luna_physics::stream::{StreamIn, StreamOut};
 
-use crate::{Physics, RigidBody};
+use crate::RigidBody;
 
 component! {
     /// Two bodies' sub shapes began or ended touching in fixed step `step`. `entity1 < entity2`;

@@ -32,7 +32,7 @@ use luna_scene::Transform;
 use serde_json::{Value, json};
 
 use crate::args::Fields;
-use crate::{LAYER_MOVING, MotionType, PHYSICS, Physics, PhysicsDebugDraw, RigidBody};
+use crate::{LAYER_MOVING, MotionType, PHYSICS, RigidBody};
 
 /// Linear color and width (meters) the renderer draws strands with.
 const HAIR_COLOR: [f32; 3] = [0.16, 0.08, 0.035];

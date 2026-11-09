@@ -1,7 +1,7 @@
 //! `physics.debug_draw.set`: physics drawn into the renderer's debug overlay as line sets.
 
 use luna_app::App;
-use luna_physics_module::{PhysicsDebugDraw, PhysicsModule};
+use luna_physics_module::PhysicsModule;
 use luna_renderer::{BATCH_DRAWS_BLOB, DebugBatch, LINES_BLOB, LineSet, TRIANGLES_BLOB};
 use serde_json::{Value, json};
 
@@ -151,7 +151,6 @@ fn settings_add_contacts_bounds_and_broadphase_lines() {
 
 #[test]
 fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
-    use luna_physics_module::Physics;
     let mut app = app();
     let s = debug_draw(
         &mut app,
@@ -176,7 +175,6 @@ fn step_drawing_shows_what_the_step_did_and_stops_when_disabled() {
 
 #[test]
 fn query_drawing_and_mesh_triangle_groups_are_handed_to_the_world_and_the_bodies() {
-    use luna_physics_module::Physics;
     let mut app = app();
     let names = [
         "mesh_triangle_groups",

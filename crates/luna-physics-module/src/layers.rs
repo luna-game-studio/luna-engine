@@ -11,10 +11,7 @@ use luna_platform::log;
 use serde_json::{Value, json};
 
 use crate::args::{desc, invalid};
-use crate::{
-    MAX_LAYERS, PHYSICS, Physics, PhysicsGroupFilters, PhysicsLayerTable, WorldCopy, sync_in,
-    sync_out,
-};
+use crate::{MAX_LAYERS, PHYSICS, PhysicsLayerTable, WorldCopy, sync_in, sync_out};
 
 /// Replaces the layer table, rebuilding the world with every body, constraint and object kept,
 /// and writes it to the `luna.physics` singleton. Fails, changing nothing, when the table is

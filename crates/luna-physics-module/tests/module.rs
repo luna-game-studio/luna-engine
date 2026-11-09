@@ -7,8 +7,8 @@ use luna_physics_module::luna_physics::body::{AllowedDofs, Body, MotionQuality};
 use luna_physics_module::luna_physics::layers::GroupFilterTable;
 use luna_physics_module::luna_physics::shape::SphereShape;
 use luna_physics_module::{
-    MotionType, PHYSICS, Physics, PhysicsBody, PhysicsGroupFilters, PhysicsLayerTable,
-    PhysicsModule, RigidBody, ShapeDesc, Velocity,
+    MotionType, PHYSICS, Physics, PhysicsBody, PhysicsLayerTable, PhysicsModule, RigidBody,
+    ShapeDesc, Velocity,
 };
 use luna_scene::Transform;
 
