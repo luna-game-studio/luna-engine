@@ -197,7 +197,7 @@
 - [x] U34 Tree I：模型、视图、选择 — #103
 - [x] U37 GraphEdit II：连线、选择、框架 — #106
 - [x] U38 ColorPicker 与 ColorPickerButton — #107
-- [ ] U41 UI 演示、性能基准与浏览器冒烟测试 — #109
+- [x] U41 UI 演示、性能基准与浏览器冒烟测试 — #109
 - [x] U29 TextEdit II：输入、视口、绘制 — #98
 - [x] U35 Tree II：编辑与拖放 — #104
 - [x] U39 FileDialog — #108
