@@ -82,7 +82,8 @@ pub struct DocError {
 }
 
 /// `lang = "invoke"` examples are a JSON list of `{id, args}` capability calls, run in order by
-/// `testing::check_docs`; other languages are shown as they are.
+/// `testing::check_docs`; `lang = "eval"` examples are `script.eval` code, which it runs when the
+/// App has the script host; other languages are shown as they are.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocExample {
@@ -362,7 +363,7 @@ pub(crate) fn get(
 ) -> Result<Value, CapError> {
     let a: GetArgs =
         serde_json::from_value(args).map_err(|e| CapError::InvalidArgs(e.to_string()))?;
-    let Some((module, entry)) = store.find(caps, &a.id) else {
+    let Some((module, mut entry)) = store.find(caps, &a.id) else {
         let near = store.index(caps).closest(&a.id, 3);
         return Err(CapError::NotFound(format!(
             "no doc entry `{}`; closest: {}",
@@ -370,8 +371,12 @@ pub(crate) fn get(
             near.join(", ")
         )));
     };
+    let cap = caps.get(&entry.id);
+    if entry.deprecated.is_none() {
+        entry.deprecated = cap.and_then(|d| d.deprecated.clone());
+    }
     let mut out = json!({ "entry": entry, "module": module });
-    if let Some(d) = caps.get(&entry.id) {
+    if let Some(d) = cap {
         out["capability"] = d.to_json();
     }
     if !entry.refs.is_empty() {
@@ -456,6 +461,8 @@ pub(crate) struct Indexed {
     title: String,
     summary: String,
     since: String,
+    /// The entry or its capability is deprecated; it ranks after every other hit.
+    deprecated: bool,
     /// Field-boosted term frequencies.
     tf: HashMap<String, f64>,
     len: f64,
@@ -514,7 +521,8 @@ impl Index {
     }
 
     /// Matching entries that pass `keep`, best first, as hit JSON. An exact id or title match
-    /// (case-insensitive) always ranks first. An empty query matches every entry, in id order.
+    /// (case-insensitive) always ranks first, deprecated entries after every other hit. An empty
+    /// query matches every entry, in id order.
     fn search(&self, query: &str, keep: impl Fn(&Indexed) -> bool) -> Vec<Value> {
         let listing = query.trim().is_empty();
         let mut terms = tokenize(query);
@@ -539,7 +547,14 @@ impl Index {
         if listing {
             scored.sort_by(|a, b| a.2.id.cmp(&b.2.id));
         }
-        scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
+        // What replaces a deprecated capability (an API entry, a component, an eval example)
+        // comes before it; a listing keeps id order.
+        let demoted = |e: &Indexed| e.deprecated && !listing;
+        scored.sort_by(|a, b| {
+            (b.0.cmp(&a.0))
+                .then(demoted(a.2).cmp(&demoted(b.2)))
+                .then(b.1.total_cmp(&a.1))
+        });
         let hit = |(_, score, e): (bool, f64, &Indexed)| {
             json!({ "id": e.id, "kind": e.kind, "module": e.module, "title": e.title,
                     "summary": e.summary, "score": (score * 1000.0).round() / 1000.0 })
@@ -570,6 +585,7 @@ fn indexed(module: &str, e: &DocEntry, cap: Option<&CapabilityDesc>) -> Indexed 
         title: cap.map_or(e.id.clone(), |c| c.title.clone()),
         summary: e.summary.clone(),
         since: e.since.clone(),
+        deprecated: e.deprecated.is_some() || cap.is_some_and(|c| c.deprecated.is_some()),
         tf: HashMap::new(),
         len: 0.0,
     };

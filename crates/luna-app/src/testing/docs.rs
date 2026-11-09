@@ -60,7 +60,8 @@ fn descriptor(app: &App, kind: &str, id: &str) -> Value {
 /// every doc file parses; every capability, component, channel, singleton and API table entry
 /// the module registers has an entry, and every entry of those kinds names one; `see_also` and
 /// `refs` name loaded entries; `errors` use status names of the status table; operations have a
-/// goal and steps; `invoke` examples run on a fresh App from `make_app`. For a static module,
+/// goal and steps; `invoke` examples run on a fresh App from `make_app`, and so do `eval`
+/// examples, through `script.eval`, when that App has it (with eval on). For a static module,
 /// the `*.toml` files in its doc directories are exactly the files it embeds.
 ///
 /// With `LUNA_DOCS_DRAFT` set to a file path, each missing entry is appended to that file as one
@@ -117,6 +118,7 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
             );
         }
     }
+    let evals = app.capabilities.get("script.eval").is_some();
     let mut seen = BTreeSet::new();
     for e in &entries {
         let mut bad = |p: String| problem(format!("entry `{}`: {p}", e.id));
@@ -154,13 +156,13 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
         if e.kind == "operation" && (e.goal.is_empty() || e.steps.is_empty()) {
             bad("an operation needs a goal and steps".into());
         }
-        for (n, ex) in e
-            .examples
-            .iter()
-            .enumerate()
-            .filter(|(_, x)| x.lang == "invoke")
-        {
-            if let Err(p) = run_invoke(&make_app, &ex.code) {
+        for (n, ex) in e.examples.iter().enumerate() {
+            let ran = match ex.lang.as_str() {
+                "invoke" => run_invoke(&make_app, &ex.code),
+                "eval" if evals => run_eval(&make_app, &ex.code),
+                _ => continue,
+            };
+            if let Err(p) = ran {
                 bad(format!("example {}: {p}", n + 1));
             }
         }
@@ -194,6 +196,14 @@ fn run_invoke(make_app: &impl Fn() -> App, code: &str) -> Result<(), String> {
             .map_err(|e| format!("`{id}` failed: {e}"))?;
     }
     Ok(())
+}
+
+/// Runs an `eval` example: its code through `script.eval` on a fresh App.
+fn run_eval(make_app: &impl Fn() -> App, code: &str) -> Result<(), String> {
+    let mut app = make_app();
+    app.invoke("script.eval", json!({ "code": code }))
+        .map(drop)
+        .map_err(|e| format!("`script.eval` failed: {e}"))
 }
 
 /// The embedded doc files must be the files at their paths under the workspace, so a docs root

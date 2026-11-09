@@ -174,6 +174,62 @@ fn a_capability_without_an_entry_is_still_found_by_its_descriptor() {
     assert_eq!(got["entry"]["summary"], "Teleports the player.");
 }
 
+const DIAL_DOCS: &str = r#"
+[[entry]]
+id = "dial.turn.set"
+kind = "capability"
+summary = "Turns the dial: sets the dial's turn."
+
+[[entry]]
+id = "game-dial::Dial"
+kind = "component"
+summary = "Where a dial points; set it to turn the dial."
+
+[[entry.examples]]
+lang = "eval"
+code = "return 1;"
+"#;
+
+struct Dial;
+
+impl Module for Dial {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.dial", "0.1.0")
+    }
+    fn docs(&self) -> Vec<DocFile> {
+        vec![("crates/game-dial/docs/dial.toml", DIAL_DOCS)]
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.capability(
+            CapabilityDesc {
+                title: "Turn dial".into(),
+                summary: "Turns the dial.".into(),
+                deprecated: Some("Use script.eval: set `game-dial::Dial`.".into()),
+                ..CapabilityDesc::new("dial.turn.set", Effects::Mutating)
+            },
+            |_, _| Ok(json!({})),
+        )
+    }
+}
+
+#[test]
+fn search_ranks_eval_examples_above_deprecated_capabilities() {
+    let mut app = App::new();
+    app.add_module(Dial).unwrap();
+    let found = search(
+        &mut app,
+        json!({ "query": "turn the dial", "module": "game.dial" }),
+    );
+    assert_eq!(found, ["game-dial::Dial", "dial.turn.set"]);
+    let exact = search(&mut app, json!({ "query": "dial.turn.set" }));
+    assert_eq!(exact[0], "dial.turn.set", "an exact id still comes first");
+    let got = get(&mut app, "dial.turn.set").unwrap();
+    assert_eq!(
+        got["entry"]["deprecated"],
+        "Use script.eval: set `game-dial::Dial`."
+    );
+}
+
 struct Undocumented;
 
 impl Module for Undocumented {
