@@ -110,6 +110,67 @@ pub fn run_quickjs(only: Option<String>) -> String {
     with_startup("web-quickjs", ms, bench_core::run("web-quickjs", &mut rt, only.as_deref()))
 }
 
+/// Times each TypeScript stripper compiled into the module on `src`, `reps` times after 5
+/// warm-up runs.
+#[cfg(any(feature = "ts-oxc", feature = "ts-swc"))]
+#[wasm_bindgen]
+pub fn run_ts(src: String, reps: u32) -> String {
+    let mut out = Vec::new();
+    for (name, f) in bench_ts::strippers() {
+        let _ = bench_ts::time(f, &src, 5, bench_core::now_ms);
+        let line = match bench_ts::time(f, &src, reps as usize, bench_core::now_ms) {
+            Ok((samples, js)) => {
+                let ok = bench_ts::check(&js);
+                let note = format!(
+                    "{} bytes -> {} bytes; {}",
+                    src.len(),
+                    js.len(),
+                    ok.as_ref().err().map_or("checked", |e| e.as_str())
+                );
+                bench_ts::record(&format!("web-{name}"), &samples, ok.is_ok(), &note)
+            }
+            Err(e) => bench_ts::record(&format!("web-{name}"), &[], false, &e),
+        };
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+/// The guest rewritten to meter itself (an exported `luna_fuel` global), as the engine module
+/// would rewrite a wasm module before handing it to the browser. Returns the bytes; the time the
+/// rewrite took (best of `reps`) is in `last_instrument_ms`.
+#[cfg(feature = "fuel")]
+#[wasm_bindgen]
+pub fn instrument(guest: &[u8], reps: u32) -> Result<Vec<u8>, String> {
+    let mut best = f64::MAX;
+    let mut out = Vec::new();
+    for _ in 0..reps.max(1) {
+        let t = bench_core::now_ms();
+        out = bench_fuel::instrument(guest)?;
+        best = best.min(bench_core::now_ms() - t);
+    }
+    LAST_INSTRUMENT_MS.with(|c| c.set(best));
+    Ok(out)
+}
+
+#[cfg(feature = "fuel")]
+thread_local! {
+    static LAST_INSTRUMENT_MS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+#[cfg(feature = "fuel")]
+#[wasm_bindgen]
+pub fn last_instrument_ms() -> f64 {
+    LAST_INSTRUMENT_MS.with(|c| c.get())
+}
+
+/// `scripts/mathbits.js` run by QuickJS-NG compiled into the engine module.
+#[cfg(feature = "quickjs")]
+#[wasm_bindgen]
+pub fn quickjs_mathbits() -> String {
+    rt_quickjs::mathbits()
+}
+
 fn with_startup(name: &str, ms: f64, mut records: Vec<bench_core::Record>) -> String {
     records.insert(
         0,

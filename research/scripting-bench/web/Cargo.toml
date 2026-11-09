@@ -10,11 +10,15 @@ crate-type = ["cdylib"]
 
 # Each embedded runtime is a feature, so its share of the module's size can be measured alone.
 [features]
-default = ["wasmi", "quickjs", "rhai", "boa"]
+default = ["wasmi", "quickjs", "rhai", "boa", "ts-oxc", "ts-swc", "fuel"]
 wasmi = ["dep:rt-wasmi"]
 quickjs = ["dep:rt-quickjs"]
 rhai = ["dep:rt-rhai"]
 boa = ["dep:rt-boa"]
+# TypeScript strippers and the fuel injector, as the engine module would carry them.
+ts-oxc = ["dep:bench-ts", "bench-ts/oxc"]
+ts-swc = ["dep:bench-ts", "bench-ts/swc"]
+fuel = ["dep:bench-fuel"]
 
 [dependencies]
 bench-core = { workspace = true, features = ["web-clock"] }
@@ -22,5 +26,7 @@ rt-wasmi = { path = "../rt/wasmi", optional = true }
 rt-rhai = { path = "../rt/rhai", features = ["web"], optional = true }
 rt-boa = { path = "../rt/boa", features = ["web"], optional = true }
 rt-quickjs = { path = "../rt/quickjs", optional = true }
+bench-ts = { path = "../ts", default-features = false, optional = true }
+bench-fuel = { path = "../fuel", optional = true }
 wasm-bindgen = "=0.2.130"
 js-sys = "0.3.107"

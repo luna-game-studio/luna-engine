@@ -17,7 +17,7 @@ RUSTFLAGS='--cfg getrandom_backend="wasm_js" -C target-feature=+tail-call' \
 wasm-bindgen --target web --out-dir web/www/pkg-tc \
   ../../target/tc-unknown-build/wasm32-unknown-unknown/release/bench_web.wasm
 cp "$t/bench_guest.wasm" web/www/guest.wasm
-cp scripts/bench.js scripts/bench.luau scripts/web_driver.luau web/www/
+cp scripts/bench.js scripts/bench.luau scripts/web_driver.luau scripts/mathbits.js scripts/turret.ts web/www/
 # The official Luau web build, downloaded once into web/www/vendor (not committed).
 [ -f web/www/vendor/Luau.Web.js ] || { mkdir -p web/www/vendor && curl -sfL -o web/www/vendor/Luau.Web.js https://github.com/luau-lang/luau/releases/download/0.746/Luau.Web.js; }
 ls -l web/www web/www/pkg "$t/bench_guest.wasm" "$t/bench_web.wasm"

@@ -45,35 +45,82 @@ async function main() {
     await yieldToBrowser();
   }
 
+  // Glue that drives a guest instance: chunks are copied between the two memories.
+  const guestOps = (g) => ({
+    integrate: (n, dt, pp, vp) => {
+      const len = 12 * n;
+      const base = g.alloc(2 * len);
+      const gm = new Uint8Array(g.memory.buffer);
+      const em = new Uint8Array(wasm.memory.buffer);
+      gm.set(em.subarray(pp, pp + len), base);
+      gm.set(em.subarray(vp, vp + len), base + len);
+      g.integrate(n, base, base + len, dt);
+      new Uint8Array(wasm.memory.buffer).set(new Uint8Array(g.memory.buffer, base, len), pp);
+    },
+    mandel: (w, h, m) => Number(g.mandel(w, h, m)),
+    host_loop: (n) => Number(g.host_loop(n)),
+    cb: (x) => g.cb(x),
+    gc_frame: (f) => g.gc_frame(f),
+  });
+
   if (has("wasm-jit")) {
     // The guest as its own instance: the browser compiles it; its import is the engine's export.
     const t0 = performance.now();
     const { instance } = await WebAssembly.instantiate(guestBytes, { env: { host_add: wasm.host_add } });
     const startup = performance.now() - t0;
     const g = instance.exports;
-    const ops = {
-      integrate: (n, dt, pp, vp) => {
-        const len = 12 * n;
-        const base = g.alloc(2 * len);
-        const gm = new Uint8Array(g.memory.buffer);
-        const em = new Uint8Array(wasm.memory.buffer);
-        gm.set(em.subarray(pp, pp + len), base);
-        gm.set(em.subarray(vp, vp + len), base + len);
-        g.integrate(n, base, base + len, dt);
-        new Uint8Array(wasm.memory.buffer).set(new Uint8Array(g.memory.buffer, base, len), pp);
-      },
-      mandel: (w, h, m) => Number(g.mandel(w, h, m)),
-      host_loop: (n) => Number(g.host_loop(n)),
-      cb: (x) => g.cb(x),
-      gc_frame: (f) => g.gc_frame(f),
-    };
     globalThis.__guest_cb = g.cb;
     out.push({ runtime: "web-wasm-jit", bench: "startup", unit: "ms", ok: true,
       note: "WebAssembly.instantiate of the guest bytes", samples: [startup] });
-    push(eng.run_js("web-wasm-jit", ops, false, only));
+    push(eng.run_js("web-wasm-jit", guestOps(g), false, only));
     if (!only || only.split(",").includes("callback")) {
-      push(eng.run_js("web-wasm-jit-import", ops, true, "callback"));
+      push(eng.run_js("web-wasm-jit-import", guestOps(g), true, "callback"));
     }
+    await yieldToBrowser();
+  }
+
+  if (has("wasm-jit-fuel")) {
+    // The guest rewritten by the engine module to meter itself (`luna_fuel`), then compiled by
+    // the browser like the plain guest.
+    const metered = eng.instrument(guestBytes, 5);
+    out.push({ runtime: "web-fuel-inject", bench: "instrument", unit: "ms", ok: true,
+      note: `guest ${guestBytes.length} -> ${metered.length} bytes, best of 5`,
+      samples: [eng.last_instrument_ms()] });
+    const t0 = performance.now();
+    const { instance } = await WebAssembly.instantiate(metered, { env: { host_add: wasm.host_add } });
+    const startup = performance.now() - t0;
+    const g = instance.exports;
+    g.luna_fuel.value = 1000n;
+    let limited = false;
+    try { g.mandel(128, 128, 100); } catch (e) { limited = g.luna_fuel.value < 0n; }
+    out.push({ runtime: "web-wasm-jit-fuel", bench: "fuel_trap", unit: "", ok: limited,
+      note: "mandel with 1000 fuel traps with the counter below zero", samples: [limited ? 1 : 0] });
+    g.luna_fuel.value = 1n << 62n;
+    globalThis.__guest_cb = g.cb;
+    out.push({ runtime: "web-wasm-jit-fuel", bench: "startup", unit: "ms", ok: true,
+      note: "WebAssembly.instantiate of the metered guest bytes", samples: [startup] });
+    push(eng.run_js("web-wasm-jit-fuel", guestOps(g), false, only));
+    if (!only || only.split(",").includes("callback")) {
+      push(eng.run_js("web-wasm-jit-fuel-import", guestOps(g), true, "callback"));
+    }
+    const left = g.luna_fuel.value;
+    out.push({ runtime: "web-wasm-jit-fuel", bench: "fuel_spent", unit: "fuel", ok: true,
+      note: "fuel the whole suite spent", samples: [Number((1n << 62n) - left)] });
+    await yieldToBrowser();
+  }
+
+  if (has("ts")) {
+    const src = await (await fetch("turret.ts")).text();
+    push(eng.run_ts(src, 100));
+    await yieldToBrowser();
+  }
+
+  if (has("mathbits")) {
+    // The page's JS engine and QuickJS-NG in the engine module run the same check.
+    out.push({ runtime: "web-js", bench: "mathbits", unit: "", ok: true, samples: [0],
+      note: mathbits() });
+    out.push({ runtime: "web-quickjs", bench: "mathbits", unit: "", ok: true, samples: [0],
+      note: eng.quickjs_mathbits() });
     await yieldToBrowser();
   }
 

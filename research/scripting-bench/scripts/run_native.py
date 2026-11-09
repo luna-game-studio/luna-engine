@@ -18,6 +18,8 @@ BENCH = Path(__file__).resolve().parent.parent
 ROOT = BENCH.parent.parent
 REL = ROOT / "target" / "release"
 ENGINE = ROOT / "target" / "x86_64-unknown-linux-gnu" / "engine"
+# The guest rewritten by `fuel-inject` to meter itself (`scripts/design_run.sh` writes it).
+METERED = ROOT / "target" / "scripting-bench" / "design" / "guest-metered.wasm"
 
 # (configuration name, binary, extra environment)
 CONFIGS = [
@@ -39,6 +41,8 @@ CONFIGS = [
     ("wasmtime-cranelift-fuel", REL / "rt-wasmtime", {"WASMTIME": "cranelift", "WASM_LIMIT": "fuel"}),
     ("wasmtime-cranelift-epoch", REL / "rt-wasmtime", {"WASMTIME": "cranelift", "WASM_LIMIT": "epoch"}),
     ("wasmtime-cranelift-none", REL / "rt-wasmtime", {"WASMTIME": "cranelift", "WASM_LIMIT": "none"}),
+    ("wasmtime-cranelift-metered", REL / "rt-wasmtime",
+     {"WASMTIME": "cranelift", "WASM_LIMIT": "none", "GUEST_WASM": str(METERED)}),
     ("wasmtime-winch-fuel", REL / "rt-wasmtime", {"WASMTIME": "winch", "WASM_LIMIT": "fuel"}),
     ("wasmtime-pulley-fuel", REL / "rt-wasmtime", {"WASMTIME": "pulley", "WASM_LIMIT": "fuel"}),
     ("wasmer-cranelift", REL / "rt-wasmer", {"WASMER": "cranelift"}),

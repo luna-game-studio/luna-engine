@@ -22,6 +22,8 @@ members = [
     "rt/wasmi",
     "guest",
     "web",
+    "ts",
+    "fuel",
 ]
 
 [workspace.package]

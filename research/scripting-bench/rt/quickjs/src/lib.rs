@@ -7,6 +7,20 @@ use rquickjs::{ArrayBuffer, Context, Function, Object, Runtime as JsRuntime};
 
 const SCRIPT: &str = include_str!("../../../scripts/bench.js");
 
+/// The bit-agreement check (`scripts/mathbits.js`).
+pub const MATHBITS: &str = include_str!("../../../scripts/mathbits.js");
+
+/// Runs `scripts/mathbits.js` in a fresh context and returns its JSON text.
+pub fn mathbits() -> String {
+    let rt = JsRuntime::new().unwrap();
+    rt.set_max_stack_size(512 * 1024);
+    let ctx = Context::full(&rt).unwrap();
+    ctx.with(|ctx| {
+        ctx.eval::<(), _>(MATHBITS).unwrap();
+        ctx.eval::<String, _>("mathbits()").unwrap()
+    })
+}
+
 pub struct Qjs {
     _rt: JsRuntime,
     ctx: Context,

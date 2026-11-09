@@ -25,7 +25,8 @@ BENCH = Path(__file__).resolve().parent.parent
 ROOT = BENCH.parent.parent
 WWW = BENCH / "web" / "www"
 # A path may name the engine package after `@` (pkg-tc: built with wasm tail calls).
-PATHS = ["engine-rust", "js", "wasm-jit", "wasmi", "luau-web", "quickjs", "rhai", "boa"]
+PATHS = ["engine-rust", "js", "wasm-jit", "wasm-jit-fuel", "wasmi", "luau-web", "quickjs", "rhai", "boa",
+         "ts", "mathbits"]
 CHROME_ARGS = ",".join([
     "--no-sandbox",
     "--disable-background-timer-throttling",
