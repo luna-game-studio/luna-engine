@@ -434,6 +434,7 @@ pub(crate) struct AreaState {
     pub(crate) blink_reset: f64,
     /// The first line the minimap shows, kept after layout for drawing.
     pub(crate) minimap_first: usize,
+    pub(crate) code: super::code_edit::CodeState,
 }
 
 /// The text edits' buffers and undo histories (module memory kept in the World, rebuilt from
@@ -457,6 +458,7 @@ pub(crate) fn register(world: &mut World) {
     world.register_blob(SEARCH_TEXT_BLOB);
     world.register_blob(HIGHLIGHTS_BLOB);
     world.register::<draw::UiTextEditPaint>();
+    super::code_edit::register(world);
 }
 
 /// Defines the kind `text_edit` when it is missing.
@@ -476,6 +478,7 @@ pub(crate) fn define_kinds(world: &mut World) {
             (UiTextEdit::default(), UiTextArea::default(), mouse, focus),
         );
     }
+    super::code_edit::define_kinds(world);
 }
 
 fn carets_bytes(carets: &[Caret]) -> Vec<u8> {
@@ -508,7 +511,12 @@ fn blob(world: &mut World, e: Entity, name: &str) -> Vec<u8> {
 
 /// Runs `f` on `area` with `e`'s theme font measuring its lines, wrapped as its view says (one
 /// unit per char, never wrapped, without the text cache).
-fn run<R>(world: &World, e: Entity, area: &mut Area, f: impl FnOnce(&mut MultilineEdit) -> R) -> R {
+pub(crate) fn run<R>(
+    world: &World,
+    e: Entity,
+    area: &mut Area,
+    f: impl FnOnce(&mut MultilineEdit) -> R,
+) -> R {
     measured(world, e, area, |m, b, _| match m {
         Some(m) => f(&mut b.edit(m)),
         None => f(&mut b.edit(&mut ColumnMetrics as &mut dyn LineMetrics)),
@@ -564,6 +572,26 @@ pub(crate) fn state<R>(world: &World, e: Entity, f: impl FnOnce(&AreaState) -> R
     areas.areas.get(&e).map(|a| f(&a.state))
 }
 
+/// Reads text edit `e`'s buffer and state as last stored; `None` if it has none yet.
+pub(crate) fn peek<R>(
+    world: &World,
+    e: Entity,
+    f: impl FnOnce(&MultilineBuffer, &AreaState) -> R,
+) -> Option<R> {
+    let areas = AREAS.read(world)?;
+    areas.areas.get(&e).map(|a| f(&a.buffer, &a.state))
+}
+
+/// Text edit `e`'s model as last stored, without syncing it; `None` if it has none yet.
+pub(crate) fn area_mut<R>(
+    world: &mut World,
+    e: Entity,
+    f: impl FnOnce(&mut Area) -> R,
+) -> Option<R> {
+    let mut areas = AREAS.write(world)?;
+    areas.areas.get_mut(&e).map(f)
+}
+
 /// Text edit `e`'s model, in step with its components and blobs (applied silently).
 fn load(world: &mut World, e: Entity) -> Option<Area> {
     let (&te, &ta) = (world.get::<UiTextEdit>(e)?, world.get::<UiTextArea>(e)?);
@@ -596,11 +624,8 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
         SELECTION_MODE_LINE => SelectionMode::Line,
         _ => SelectionMode::None,
     };
-    let _ = b.set_tab_size(if ta.tab_size == 0 {
-        4
-    } else {
-        ta.tab_size as usize
-    });
+    let tab = super::code_edit::tab_size(world, e).unwrap_or(ta.tab_size);
+    let _ = b.set_tab_size(if tab == 0 { 4 } else { tab as usize });
     let custom = String::from_utf8_lossy(&separators);
     let custom = ta.use_custom_word_separators.then_some(custom.as_ref());
     b.set_word_separators(ta.use_default_word_separators, custom);
@@ -646,6 +671,7 @@ fn load(world: &mut World, e: Entity) -> Option<Area> {
             t.merge_overlapping_carets();
         });
     }
+    super::code_edit::load(world, e, &mut area);
     // Raw writes emit nothing.
     let raw = area.buffer.take_events();
     gutters::follow_lines(&mut area.state.gutters, &raw);
@@ -683,6 +709,7 @@ fn store(world: &mut World, e: Entity, mut area: Area) {
             world.insert(e, (new,));
         }
     }
+    super::code_edit::store(world, e, &mut area);
     let mut areas = AREAS.take(world).unwrap_or_default();
     areas.areas.insert(e, area);
     AREAS.put(world, areas);
@@ -742,6 +769,7 @@ pub fn text_edit_buffer(world: &mut World, e: Entity) -> Option<MultilineBuffer>
 }
 
 fn report(world: &mut World, e: Entity, happened: Vec<TextEvent>, cause: u32) {
+    super::code_edit::follow(world, e, &happened, cause);
     for ev in happened {
         match ev {
             TextEvent::LinesEdited(from, to) => {
@@ -765,6 +793,7 @@ fn report(world: &mut World, e: Entity, happened: Vec<TextEvent>, cause: u32) {
                 }
                 AREAS.put(world, areas);
             }
+            TextEvent::LineMovedDown(_) | TextEvent::LinesCleared => {}
         }
     }
 }
@@ -793,6 +822,8 @@ pub(crate) fn sync(world: &mut World) {
             keys::tick(world, e);
             view::tick(world, e);
             mouse::tick(world, e);
+            super::code_edit::tick(world, e);
+            super::highlighter::tick(world, e);
         }
         if let Some(area) = load(world, e) {
             store(world, e, area);

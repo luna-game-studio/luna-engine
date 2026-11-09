@@ -279,9 +279,13 @@ fn model<R>(
 
 // Rows.
 
-/// The rows line `l` takes (at least one).
+/// The rows line `l` takes: at least one, none while it is hidden.
 pub(crate) fn rows_of(t: &mut MultilineEdit, l: usize) -> usize {
-    t.line_wrap_count(l) + 1
+    if t.is_line_hidden(l) {
+        0
+    } else {
+        t.line_wrap_count(l) + 1
+    }
 }
 
 /// Godot's `get_total_visible_line_count`: every row of every line.
@@ -298,7 +302,7 @@ pub(crate) fn row_index(t: &mut MultilineEdit, line: usize, wrap: usize) -> usiz
 }
 
 /// The line and row of the row `row` rows from the top (Godot's `_scroll_moved`): past the
-/// end, the last row.
+/// end, the last row shown.
 pub(crate) fn row_line(t: &mut MultilineEdit, row: usize) -> (usize, usize) {
     let mut seen = 0;
     for l in 0..t.line_count() {
@@ -308,7 +312,7 @@ pub(crate) fn row_line(t: &mut MultilineEdit, row: usize) -> (usize, usize) {
         }
         seen += n;
     }
-    let last = t.line_count() - 1;
+    let last = t.last_unhidden_line();
     (last, rows_of(t, last) - 1)
 }
 
@@ -318,8 +322,8 @@ fn rows_in(t: &mut MultilineEdit, a: usize, b: usize) -> usize {
 }
 
 /// Godot's `get_next_visible_line_index_offset_from`: how many lines from row `wrap` of line
-/// `line` it takes to cover `amount` rows (back while negative), and the row of the line
-/// reached.
+/// `line` it takes to cover `amount` rows (back while negative; hidden lines take none), and
+/// the row of the line reached.
 pub(crate) fn next_offset(
     t: &mut MultilineEdit,
     line: usize,
@@ -328,7 +332,7 @@ pub(crate) fn next_offset(
     wrapping: bool,
 ) -> (usize, usize) {
     let n = t.line_count();
-    if line >= n || !wrapping {
+    if line >= n || !(wrapping || t.is_line_folding_enabled()) {
         return (amount.unsigned_abs() as usize, 0);
     }
     let wraps = |t: &mut MultilineEdit, l: usize| t.line_wrap_count(l) as i64;
@@ -338,19 +342,27 @@ pub(crate) fn next_offset(
         let (mut seen, mut total, mut i) = (-(wrap as i64), 0, line);
         while i < n {
             total += 1;
-            seen += 1 + wraps(t, i);
+            seen += rows_of(t, i) as i64;
             if seen >= amount {
                 break;
             }
             i += 1;
         }
-        (total, wraps(t, i.min(n - 1)) - (seen - amount).max(0))
+        let w = wraps(t, i.min(n - 1)) - (seen - amount).max(0);
+        // Ending on a hidden line, the last line shown before it is the one reached.
+        let last = line + total - 1;
+        if t.is_line_hidden(last) {
+            let (back, w) = next_offset(t, last, 0, -1, wrapping);
+            (total - (back - 1), w as i64)
+        } else {
+            (total, w)
+        }
     } else {
         let amount = -amount;
         let (mut seen, mut total) = (-(wraps(t, line) - wrap as i64), 0);
         for i in (0..=line).rev() {
             total += 1;
-            seen += 1 + wraps(t, i);
+            seen += rows_of(t, i) as i64;
             if seen >= amount {
                 break;
             }
@@ -557,10 +569,18 @@ pub fn text_edit_visible_line_count_in_range(
     .unwrap_or(0)
 }
 
-/// Godot's `get_next_visible_line_offset_from`: the lines `amount` lines away (no line is
-/// hidden yet).
-pub fn text_edit_next_visible_line_offset_from(amount: i64) -> usize {
-    amount.unsigned_abs() as usize
+/// Godot's `get_next_visible_line_offset_from`: how many lines from `line` of text edit `e` it
+/// takes to pass `amount` lines that are not hidden (back while negative).
+pub fn text_edit_next_visible_line_offset_from(
+    world: &mut World,
+    e: Entity,
+    line: usize,
+    amount: i64,
+) -> usize {
+    model(world, e, |t, _| {
+        t.next_visible_line_offset_from(line, amount)
+    })
+    .unwrap_or(amount.unsigned_abs() as usize)
 }
 
 /// Godot's `get_next_visible_line_index_offset_from`: the lines from row `wrap` of `line` of
@@ -974,7 +994,7 @@ pub fn text_edit_line_column_at(
         let mut t = b.edit(m);
         let rows = (pos[1] - f.margins[1]) / f.line_height + f.v_fraction() as f32;
         let (first, first_wrap) = first_visible(&mut t, &f);
-        let (row, wrap) = if f.wrapping {
+        let (row, wrap) = if f.wrapping || t.is_line_folding_enabled() {
             let amount = (rows + sign(rows as f64) as f32) as i64;
             let (n, w) = next_offset(&mut t, first, first_wrap, amount, true);
             let n = n as i64 - 1;
@@ -1514,6 +1534,9 @@ fn keep_rows(world: &mut World, e: Entity) {
         let mut left = f.visible_rows() + 2 + b.edit(m).line_wrap_count(line);
         let mut y = top;
         'lines: for l in line..b.line_count() {
+            if b.is_line_hidden(l) {
+                continue;
+            }
             for (i, (chars, text, indent)) in m.shaped_rows(b.line(l)).into_iter().enumerate() {
                 if y > bottom || left == 0 {
                     break 'lines;

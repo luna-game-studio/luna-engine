@@ -2,6 +2,8 @@
 
 pub mod button;
 mod button_look;
+pub mod code_edit;
+pub mod code_edit_assist;
 pub mod color;
 pub mod color_picker;
 pub mod dialog;
@@ -13,6 +15,7 @@ pub mod graph_connect;
 pub mod graph_frame;
 pub mod graph_minimap;
 pub mod graph_node;
+pub mod highlighter;
 pub mod item_list;
 pub mod joystick;
 pub(crate) mod label;

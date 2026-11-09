@@ -29,9 +29,15 @@ pub use line::{
     BreakFlags, JustifyFlags, LineLayout, OverrunFlags, VisibleCharacters, visible_glyphs,
 };
 pub use multiline::{
-    Caret, ColumnMetrics, EditAction, LineCache, LineMetrics, MultilineBuffer, MultilineEdit,
-    SEARCH_BACKWARDS, SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, SelectionMode, ShapedMetrics,
-    TextEvent, Wrap, row_of,
+    COMPLETION_KIND_CLASS, COMPLETION_KIND_CONSTANT, COMPLETION_KIND_ENUM,
+    COMPLETION_KIND_FILE_PATH, COMPLETION_KIND_FUNCTION, COMPLETION_KIND_KEYWORD,
+    COMPLETION_KIND_MEMBER, COMPLETION_KIND_NODE_PATH, COMPLETION_KIND_PLAIN_TEXT,
+    COMPLETION_KIND_SIGNAL, COMPLETION_KIND_VARIABLE, COMPLETION_LOCATION_LOCAL,
+    COMPLETION_LOCATION_OTHER, COMPLETION_LOCATION_OTHER_USER_CODE,
+    COMPLETION_LOCATION_PARENT_MASK, Caret, CodeOptions, ColumnMetrics, Completion,
+    CompletionOption, Delimiter, DelimiterKind, EditAction, LineCache, LineMetrics,
+    MultilineBuffer, MultilineEdit, NEW_CODE_REGION, SEARCH_BACKWARDS, SEARCH_MATCH_CASE,
+    SEARCH_WHOLE_WORDS, SelectionMode, ShapedMetrics, TextEvent, Wrap, row_of,
 };
 pub use raster::{
     GlyphImage, GlyphKey, Hinting, ImageFormat, LcdLayout, RasterMode, SubpixelPositioning,

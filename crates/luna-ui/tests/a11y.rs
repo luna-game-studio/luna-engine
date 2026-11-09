@@ -919,3 +919,148 @@ fn text_edits_show_their_lines_and_main_caret_and_take_reader_edits() {
     act(&mut ui, area, "set_value", value("no"));
     assert_eq!(text::text(ui.world(), area), "a\nb");
 }
+
+#[test]
+fn code_edits_read_as_multi_line_text_with_their_folded_lines_kept() {
+    use luna_ui::widgets::code_edit::UiCodeEdit;
+    use luna_ui::widgets::text_edit::text_edit;
+    let mut ui = UiTestApp::new();
+    let e = spawn(&mut ui, "code_edit", "if x:\n\ty\nz");
+    ui.get_mut::<UiCodeEdit>(e).line_folding = true;
+    ui.step();
+    text_edit(ui.world(), e, |t| t.fold_line(0)).unwrap();
+    ui.step();
+    let n = node(&mut ui, e);
+    assert_eq!(n.role(), Role::MultilineTextInput);
+    // A reader gets the whole text, folded lines too.
+    assert_eq!(n.value(), Some("if x:\n\ty\nz"));
+    assert!(n.supports_action(Action::SetValue));
+    assert!(n.supports_action(Action::SetTextSelection));
+    act(&mut ui, e, "set_value", value("a"));
+    assert_eq!(text::text(ui.world(), e), "a");
+}
+
+/// Writes blob `name` of `e`.
+fn put(ui: &mut UiTestApp, e: Entity, name: &str, bytes: &[u8]) {
+    let id = ui.world().register_blob(name);
+    ui.world().set_blob(e, id, bytes.to_vec());
+}
+
+/// The entity of each of `n`'s children.
+fn kids(n: &Node) -> Vec<Entity> {
+    n.children()
+        .iter()
+        .filter_map(|&c| a11y::entity_of(c))
+        .collect()
+}
+
+/// The completion options a reader gets under code edit `e`.
+fn items_of(ui: &mut UiTestApp, e: Entity) -> Vec<Entity> {
+    let n = node(ui, e);
+    let list = a11y::entity_of(n.controls()[0]).unwrap();
+    kids(&node(ui, list))
+}
+
+#[test]
+fn a_code_edits_completion_is_a_list_box_its_options_selected_and_accepted_by_a_reader() {
+    use luna_ui::widgets::code_edit::UiCodeEdit;
+    use luna_ui::widgets::code_edit_assist::COMPLETION_OPTIONS_BLOB;
+    use luna_ui::widgets::text_edit::text_edit;
+    let mut ui = UiTestApp::new();
+    let e = spawn(&mut ui, "code_edit", "");
+    ui.get_mut::<UiCodeEdit>(e).code_completion = true;
+    text_edit(ui.world(), e, |t| t.insert_text_at_caret("i", None)).unwrap();
+    input::grab_focus(ui.world(), e).unwrap();
+    ui.step();
+    let mut mirror = attach(&mut ui);
+    let closed = node(&mut ui, e);
+    assert_eq!(closed.active_descendant(), None);
+    assert!(closed.controls().is_empty());
+
+    let options = "0\t1024\titem_0.\titem_0\n3\t1024\titem_1.\titem_1\n";
+    let three = format!("{options}3\t1024\titem_2.\titem_2\n");
+    put(&mut ui, e, COMPLETION_OPTIONS_BLOB, three.as_bytes());
+    ui.step();
+    let last = items_of(&mut ui, e)[2];
+    assert_eq!(node(&mut ui, last).size_of_set(), Some(3));
+    for u in services(&mut ui).take_a11y_updates() {
+        mirror.apply(u);
+    }
+    assert_eq!(mirror, ui.a11y_tree());
+    // A new answer with fewer options: the reader's copy loses the last one.
+    put(&mut ui, e, COMPLETION_OPTIONS_BLOB, options.as_bytes());
+    ui.step();
+    let n = node(&mut ui, e);
+    assert_eq!(n.controls().len(), 1, "the editor controls its popup");
+    let list = a11y::entity_of(n.controls()[0]).unwrap();
+    assert!(
+        kids(&n).contains(&list),
+        "the popup is read inside the editor"
+    );
+    let l = node(&mut ui, list);
+    assert_eq!(l.role(), Role::ListBox);
+    let items = kids(&l);
+    assert_eq!(items.len(), 2);
+    let first = node(&mut ui, items[0]);
+    assert_eq!(first.role(), Role::ListBoxOption);
+    assert_eq!(first.label(), Some("item_0."));
+    assert_eq!(first.is_selected(), Some(true));
+    assert_eq!(
+        (first.position_in_set(), first.size_of_set()),
+        (Some(1), Some(2))
+    );
+    assert!(first.supports_action(Action::Click));
+    assert!(first.supports_action(Action::Focus));
+    assert_eq!(node(&mut ui, items[1]).is_selected(), Some(false));
+    assert_eq!(n.active_descendant(), Some(node_id(items[0])));
+    for u in services(&mut ui).take_a11y_updates() {
+        mirror.apply(u);
+    }
+    assert_eq!(mirror, ui.a11y_tree());
+
+    // The code hint is the editor's description, without its parameter marks.
+    put(
+        &mut ui,
+        e,
+        widgets::code_edit_assist::CODE_HINT_BLOB,
+        "f(\u{ffff}a\u{ffff}, b)".as_bytes(),
+    );
+    ui.step();
+    assert_eq!(node(&mut ui, e).description(), Some("f(a, b)"));
+
+    // Focus selects an option, click accepts it.
+    act(&mut ui, items[1], "focus", A11yData::None);
+    assert_eq!(ui.get::<UiCodeEdit>(e).completion_selected, 1);
+    assert_eq!(node(&mut ui, items[1]).is_selected(), Some(true));
+    assert_eq!(
+        node(&mut ui, e).active_descendant(),
+        Some(node_id(items[1]))
+    );
+    for u in services(&mut ui).take_a11y_updates() {
+        mirror.apply(u);
+    }
+    assert_eq!(mirror, ui.a11y_tree());
+    ui.events();
+    act(&mut ui, items[0], "click", A11yData::None);
+    assert_eq!(text::text(ui.world(), e), "item_0");
+    let action = ui
+        .events()
+        .into_iter()
+        .find(|(ev, _)| ui.kind_name(ev.kind) == "action")
+        .map(|(ev, _)| (ev.source, ev.item, ev.cause));
+    assert_eq!(
+        action,
+        Some((Some(e), Some(items[0]), events::CAUSE_ACCESSIBILITY))
+    );
+    let n = node(&mut ui, e);
+    assert_eq!(n.active_descendant(), None);
+    assert!(n.controls().is_empty());
+    for u in services(&mut ui).take_a11y_updates() {
+        mirror.apply(u);
+    }
+    assert_eq!(mirror, ui.a11y_tree());
+    assert!(
+        mirror.get(list).is_none(),
+        "the closed popup leaves the tree"
+    );
+}

@@ -104,6 +104,9 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
     if world.get::<UiTextArea>(e).is_none() {
         return false;
     }
+    if let Some(taken) = crate::widgets::code_edit_assist::pointer(world, e, r, at) {
+        return taken;
+    }
     if view::wheel(world, e, r) {
         return true;
     }
@@ -180,6 +183,8 @@ fn left_press(world: &mut World, e: Entity, p: [f32; 2], cause: u32) {
         let mut ev = event(world, "gutter_clicked", cause, e);
         ev.i = [line as i64, gutter as i64];
         emit(world, ev, &[]);
+        let shift = mods(world) & MOD_SHIFT != 0;
+        crate::widgets::code_edit::gutter_clicked(world, e, line, gutter, shift, cause);
         return;
     }
     if p[0] < f.margins[0].ceil() + f.gutters {
@@ -388,7 +393,10 @@ fn cursor(world: &mut World, e: Entity, p: [f32; 2], hovered: Option<(usize, usi
         return;
     };
     let dragging = mouse_state(world, e, |m| m.dragging_selection).unwrap_or(false);
-    let shape = if dragging {
+    let assisted = crate::widgets::code_edit_assist::cursor(world, e, p);
+    let shape = if let Some(shape) = assisted.filter(|_| !dragging) {
+        shape
+    } else if dragging {
         CURSOR_IBEAM
     } else if let Some((line, g)) = hovered {
         let clickable = gutters(world, e)

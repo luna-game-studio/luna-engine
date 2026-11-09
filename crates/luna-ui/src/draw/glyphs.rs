@@ -75,6 +75,8 @@ impl Glyphs {
             crate::widgets::button::text_draws(world, e, size)
         } else if crate::widgets::text_edit::draw::is_text(world, e) {
             crate::widgets::text_edit::draw::text_draws(world, e, size)
+        } else if crate::widgets::code_edit_assist::is_popup(world, e) {
+            crate::widgets::code_edit_assist::text_draws(world, e, size)
         } else if crate::widgets::rich_text::draws(world, e) {
             crate::widgets::rich_text::text_draws(world, e, size)
         } else if crate::widgets::item_list::is_item(world, e) {
