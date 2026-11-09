@@ -10,6 +10,7 @@ mod hyphenation;
 mod line;
 mod multiline;
 mod raster;
+pub mod rich;
 mod shape;
 mod strings;
 mod structured;

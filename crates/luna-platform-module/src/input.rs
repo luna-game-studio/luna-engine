@@ -61,6 +61,10 @@ pub const INPUT_FOCUS_LOST: u32 = 21;
 pub const INPUT_WINDOW: u32 = 22;
 /// The user asked to close the native window the record came from.
 pub const INPUT_CLOSE_REQUESTED: u32 = 23;
+/// A screen reader (or an agent) asks accessibility node `id` for action `code` (a symbol:
+/// `click`, `set_value`, ...). `key` names what it carries (`NONE`, `value`: the payload,
+/// `point`: `x`, `y`, `selection`: anchor `x` and focus `y` characters, `custom`: id `x`).
+pub const INPUT_ACCESSIBILITY: u32 = 24;
 
 /// Modifier bits of `KeyboardState::modifiers` and `InputEvent::flags`.
 pub const MOD_SHIFT: u32 = 1;
@@ -157,6 +161,15 @@ component! {
         pub y: f32,
         pub dx: f32,
         pub dy: f32,
+    }
+}
+
+component! {
+    /// The screen reader on the `luna.platform` singleton: `active` 1 while one is attached and
+    /// reads the accessibility tree; `requests` counts its requests for the whole tree.
+    pub struct ScreenReader {
+        pub active: u32,
+        pub requests: u32,
     }
 }
 
@@ -389,6 +402,7 @@ pub(crate) fn register(world: &mut World) -> ChannelId {
     world.register::<PointerState>();
     world.register::<GamepadState>();
     world.register::<PointerCursor>();
+    world.register::<ScreenReader>();
     world.register::<ActionSet>();
     world.register::<Action>();
     world.register::<StepInput>();
@@ -454,7 +468,7 @@ impl Cache {
         self.recent.extend(self.input.events.iter().cloned());
         let excess = self.recent.len().saturating_sub(RECENT_INPUT);
         self.recent.drain(..excess);
-        self.publish_devices(world);
+        self.publish_devices(world, services);
         self.send_events(world, agent);
         self.update_actions(world);
         self.show_cursor(world, services);
@@ -473,7 +487,7 @@ impl Cache {
         }
     }
 
-    fn publish_devices(&mut self, world: &mut World) {
+    fn publish_devices(&mut self, world: &mut World, services: &Services) {
         let input = &self.input;
         let mut keys: Vec<u32> = input
             .keys
@@ -524,7 +538,12 @@ impl Cache {
             pads.axes[i * 6..i * 6 + 6].copy_from_slice(&pad.axes);
         }
 
+        let reader = ScreenReader {
+            active: services.a11y_active() as u32,
+            requests: services.a11y_requests(),
+        };
         let platform = world.singleton(PLATFORM);
+        set_if_changed(world, platform, reader);
         set_if_changed(world, platform, keyboard);
         set_if_changed(world, platform, pointer);
         set_if_changed(world, platform, pads);
@@ -811,6 +830,31 @@ fn record(world: &mut World, e: &PlatformEvent) -> (InputEvent, String) {
             payload = paths.join("\n");
         }
         PlatformEvent::FocusLost => r.kind = INPUT_FOCUS_LOST,
+        PlatformEvent::Accessibility { node, action, data } => {
+            use luna_platform::A11yData as D;
+            (r.kind, r.id) = (INPUT_ACCESSIBILITY, *node);
+            r.code = world.intern(action).0;
+            let kind = match data {
+                D::None => None,
+                D::Value { value } => {
+                    payload = value.clone();
+                    Some("value")
+                }
+                D::Point { x, y } => {
+                    (r.x, r.y) = (*x as f32, *y as f32);
+                    Some("point")
+                }
+                D::Selection { anchor, focus } => {
+                    (r.x, r.y) = (*anchor as f32, *focus as f32);
+                    Some("selection")
+                }
+                D::Custom { id } => {
+                    r.x = *id as f32;
+                    Some("custom")
+                }
+            };
+            r.key = kind.map_or(NONE, |k| world.intern(k).0);
+        }
         PlatformEvent::Window { window } => (r.kind, r.id) = (INPUT_WINDOW, *window),
         PlatformEvent::CloseRequested => r.kind = INPUT_CLOSE_REQUESTED,
     }

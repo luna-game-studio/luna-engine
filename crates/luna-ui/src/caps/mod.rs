@@ -214,6 +214,7 @@ fn ui_tree(app: &mut App, args: Value) -> Result<Value, CapError> {
             nodes.push(json!({
                 "entity": e.to_bits(),
                 "kind": w.symbol_name(Symbol(kind)).unwrap_or(""),
+                "role": crate::a11y::role_of(w, e),
                 "depth": o.depth[i],
                 "parent": parent,
                 "rect": { "position": rect.position, "size": rect.size },
@@ -265,8 +266,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "ui.tree.get",
                 Effects::ReadOnly,
                 "UI tree",
-                "Lists UI nodes in tree order with kind, rect, visibility and child count.",
+                "Lists UI nodes in tree order with kind, accessibility role, rect, visibility and child count.",
                 "Nodes come parents first, siblings in order, each with `depth` and `parent`. \
+                 `role` is what a screen reader is told (`button`, `slider`, `text_field`, ...). \
                  `rect` is in the parent's space as laid out last frame. Page with `offset` and \
                  `limit`; `total` counts every node of the listed trees (Godot: the scene tree \
                  of Control nodes).",

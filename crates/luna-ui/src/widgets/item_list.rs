@@ -1120,13 +1120,13 @@ fn write_looks(world: &mut World, e: Entity, l: &UiItemList, g: &Grid) {
 
 // ---- input ----
 
-fn now(world: &World) -> f64 {
+pub(crate) fn now(world: &World) -> f64 {
     let core = world.find_singleton(luna_ecs::CORE);
     core.and_then(|c| world.get::<luna_ecs::Time>(c))
         .map_or(0.0, |t| t.elapsed)
 }
 
-fn modifiers(world: &World) -> u32 {
+pub(crate) fn modifiers(world: &World) -> u32 {
     // shortcut: the modifiers at the end of the frame's input, as the view panner reads them.
     world
         .find_singleton(PLATFORM)
@@ -1134,7 +1134,7 @@ fn modifiers(world: &World) -> u32 {
         .map_or(0, |k| k.modifiers)
 }
 
-fn command_held(world: &World) -> bool {
+pub(crate) fn command_held(world: &World) -> bool {
     let bit = if luna_platform::command_is_meta() {
         MOD_META
     } else {
@@ -1145,7 +1145,7 @@ fn command_held(world: &World) -> bool {
 
 /// Godot's mouse button index of a button symbol (left 1, right 2, middle 3, back 8,
 /// forward 9).
-fn button_index(world: &World, code: u32) -> i64 {
+pub(crate) fn button_index(world: &World, code: u32) -> i64 {
     match world.symbol_name(Symbol(code)) {
         Some("Left") => 1,
         Some("Right") => 2,

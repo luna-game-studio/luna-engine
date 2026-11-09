@@ -29,6 +29,7 @@ fn engine() -> App {
     app.add_module(RendererModule::new(config)).unwrap();
     app.add_module(RenderImportModule).unwrap();
     app.add_module(UiModule::default()).unwrap();
+    app.add_module(luna::luna_video::VideoModule).unwrap();
     app.add_module(PhysicsModule::default()).unwrap();
     app.add_module(PhysicsHairModule::default()).unwrap();
     app.add_module(AgentLink { port: 0 }).unwrap();
@@ -122,6 +123,7 @@ fn module_crates_depend_on_each_other_only_through_their_contract() {
         "luna-physics-module",
         "luna-agent-link",
         "luna-docs-http",
+        "luna-video",
     ] {
         assert!(
             modules.contains(&name),

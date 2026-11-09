@@ -11,6 +11,8 @@
 //! - **overlay** (`PostUpdate`, after layout): hides closing popups, places and sizes windows
 //!   (laying out again when one changed) and paints their decorations.
 //! - **flush_events** (end of `PostUpdate`): appends the frame's coalesced events.
+//! - **a11y** (end of `PostUpdate`): sends an attached screen reader the nodes that changed
+//!   (`a11y`).
 //! - **draw** (`PostUpdate`, after layout, while a renderer runs): paints changed nodes into
 //!   primitives and publishes them on the roots as the renderer's `UiDrawList`.
 //!
@@ -20,6 +22,7 @@
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
 
+pub mod a11y;
 pub mod api;
 mod caps;
 mod components;
@@ -102,6 +105,20 @@ pub use widgets::graph::{
     set_graph_position_offset, set_graph_scroll_offset, set_graph_zoom, set_graph_zoom_custom,
     set_graph_zoom_limits, set_graph_zoom_step, set_snapping_distance,
 };
+pub use widgets::graph::{CONNECTIONS_PART, MINIMAP_PART, TOP_LAYER_PART};
+pub use widgets::graph_arrange::arrange_graph_nodes;
+pub use widgets::graph_connect::{
+    CONNECTIONS_BLOB, GraphConnection, TYPE_RULE_LEFT_DISCONNECT, TYPE_RULE_RIGHT_DISCONNECT,
+    TYPE_RULE_VALID, TYPES_BLOB, UiGraphGesture, clear_graph_connections, closest_graph_connection,
+    connect_graph_nodes, disconnect_graph_nodes, force_graph_connection_drag_end,
+    graph_connection_count, graph_connection_line, graph_connections, graph_connections_in_rect,
+    is_graph_node_connected, is_valid_graph_connection_type, set_graph_connection_activity,
+    set_graph_type_rule,
+};
+pub use widgets::graph_frame::{
+    GraphFrame, UiGraphFrame, attach_graph_element_to_frame, detach_graph_element_from_frame,
+    graph_element_frame, graph_frame_elements,
+};
 pub use widgets::graph_node::{
     GRAPH_TITLE_PART, GraphNode, GraphPort, GraphSlot, GraphSlotField, SLOTS_BLOB, TITLEBAR_PART,
     UiGraphNode, clear_graph_slot, clear_graph_slots, graph_node_title_label, graph_node_titlebar,
@@ -126,6 +143,12 @@ pub use widgets::panner::{
     PAN_AXIS_BOTH, PAN_AXIS_HORIZONTAL, PAN_AXIS_VERTICAL, PAN_DRAG_NONE, PAN_DRAG_PAN,
     PAN_DRAG_ZOOM, PanContext, PanInput, PanOut, SCROLL_PANS, SCROLL_ZOOMS, UiViewPanner,
     ZOOM_HORIZONTAL, ZOOM_VERTICAL,
+};
+pub use widgets::rich_text::{
+    RICH_APPEND_BLOB, RICH_V_SCROLL_PART, RichTextDone, RichTextNode, RichTextPop,
+    RichTextScrollTo, UiRichDocs, UiRichText, UiRichTextState, rich_text_api, rich_text_append,
+    rich_text_edit, rich_text_parsed_text, rich_text_read, rich_text_scroll_bar,
+    rich_text_scroll_to_line, rich_text_scroll_to_paragraph,
 };
 pub use widgets::scroll::{
     FOCUS_PART, H_SCROLL_PART, HINT_BOTTOM_RIGHT_PART, HINT_TOP_LEFT_PART, SCROLL_HINT_MODE_ALL,
@@ -157,6 +180,12 @@ pub use widgets::text_edit::{
     TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB, text_edit, text_edit_api,
     text_edit_buffer,
 };
+pub use widgets::tree::*;
+pub use widgets::tree_view::{
+    TREE_CELL_PART, TREE_CONTENT_PART, TREE_H_SCROLL_PART, TREE_TITLE_PART, TREE_V_SCROLL_PART,
+    tree_button_id_at_position, tree_column_at_position, tree_content_part, tree_item_at_position,
+    tree_item_rect, tree_scroll, tree_scroll_bars,
+};
 pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
@@ -165,6 +194,10 @@ pub use widgets::visuals::{
 
 /// Name of the UI module.
 pub const UI: &str = "luna.ui";
+/// Labels of the systems that lay out and draw the UI; modules that feed them this frame run
+/// before them.
+pub const LAYOUT: &str = "luna.ui.layout";
+pub const DRAW: &str = "luna.ui.draw";
 
 /// The `luna.ui` module. Its cache (layout, resolved styles, the frame's coalesced events) lives
 /// in its systems and is rebuilt from the World when it loads.
@@ -226,6 +259,8 @@ pub fn init(world: &mut World) {
     widgets::menu_button::register(world);
     widgets::scroll::register(world);
     widgets::item_list::register(world);
+    widgets::rich_text::register(world);
+    widgets::tree::register(world);
     widgets::text_edit::register(world);
     widgets::graph::register(world);
     widgets::color_picker::register(world);
@@ -237,6 +272,7 @@ pub fn init(world: &mut World) {
     input::register(world);
     overlay::register(world);
     draw::register(world);
+    a11y::register(world);
     style::register(world);
     text::register(world);
     // The screen root is a fresh App's entity 0, ahead of the kind definitions.
@@ -270,10 +306,14 @@ impl Module for UiModule {
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::item_list::item_list_api::NAME, 0)
+            .provides_api(widgets::rich_text::rich_text_api::NAME, 0)
+            .provides_api(widgets::tree::tree_api::NAME, 0)
             .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
-            .provides_api(widgets::graph::graph_api::NAME, 0)
+            .provides_api(widgets::graph::graph_api::NAME, 1)
             .provides_api(widgets::color_picker::color_picker_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
+            .provides_label(LAYOUT)
+            .provides_label(DRAW)
             .docs_dir("crates/luna-ui/docs")
     }
 
@@ -303,9 +343,9 @@ impl Module for UiModule {
         let mut router = input::Router::new(ctx.world());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
         let c = cache.clone();
-        ctx.add_system(Stage::PostUpdate, "luna.ui.layout", move |w| {
+        ctx.system(labelled(LAYOUT), move |w, _: &mut QueryState<()>| {
             c.lock().unwrap().frame(w)
-        });
+        })?;
         let c = cache.clone();
         ctx.add_system(Stage::PostUpdate, "luna.ui.overlay", move |w| {
             if overlay::after_layout(w) {
@@ -317,8 +357,10 @@ impl Module for UiModule {
             widgets::text_edit::flush(w, &mut c.events);
             events::flush(w, &mut c.events)
         });
+        let mut a11y = a11y::A11y::new(ctx.world());
+        ctx.add_system(Stage::PostUpdate, "luna.ui.a11y", move |w| a11y.run(w));
         let mut draw = draw::Draw::new(ctx.world());
-        ctx.add_system(Stage::PostUpdate, "luna.ui.draw", move |w| draw.run(w));
+        ctx.system(labelled(DRAW), move |w, _: &mut QueryState<()>| draw.run(w))?;
         api::provide(ctx)?;
         input::provide_focus_api(ctx)?;
         widgets::foldable::provide(ctx)?;
@@ -329,6 +371,8 @@ impl Module for UiModule {
         widgets::menu::provide(ctx)?;
         widgets::scroll::provide(ctx)?;
         widgets::item_list::provide(ctx)?;
+        widgets::rich_text::provide(ctx)?;
+        widgets::tree::provide(ctx)?;
         widgets::text_edit::provide(ctx)?;
         widgets::graph::provide(ctx)?;
         widgets::color_picker::provide(ctx)?;
@@ -339,6 +383,15 @@ impl Module for UiModule {
     fn unload(&mut self, world: &mut World) {
         draw::unpublish(world);
         self.caches.clear();
+    }
+}
+
+/// An exclusive `PostUpdate` system named and labelled `name`.
+fn labelled(name: &str) -> luna_ecs::SystemDesc {
+    luna_ecs::SystemDesc {
+        exclusive: true,
+        labels: vec![name.into()],
+        ..luna_ecs::SystemDesc::new(name, Stage::PostUpdate)
     }
 }
 
@@ -355,6 +408,11 @@ fn own_caches(world: &World) -> Vec<Arc<dyn Any + Send + Sync>> {
         widgets::file_dialog::DIALOG_EVENTS.own(world, None),
         widgets::color_picker::COLOR_EVENTS.own(world, None),
         widgets::subviewport::HOSTS.own(world, None),
+        {
+            let docs = Arc::new(widgets::rich_text::UiRichDocs::default());
+            widgets::rich_text::RICH_DOCS.set(world, &docs);
+            docs
+        },
     ]
 }
 

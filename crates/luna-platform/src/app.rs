@@ -63,6 +63,8 @@ pub struct Platform {
     gamepads: Option<gilrs::Gilrs>,
     #[cfg(target_arch = "wasm32")]
     text_bridge: Option<crate::web::TextBridge>,
+    #[cfg(not(target_arch = "wasm32"))]
+    a11y: accesskit_winit::Adapter,
     /// Open native windows: their id and the request last applied.
     natives: HashMap<WindowId, (u64, WindowRequest, Arc<Window>)>,
     /// The window the events recorded last came from (0: the main one).
@@ -273,6 +275,19 @@ impl Platform {
             bridge.apply(&next);
         }
         self.applied = Some(next);
+        let announcements = self.services.take_announcements();
+        #[cfg(target_arch = "wasm32")]
+        crate::web::announce(announcements);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // Natively announcements travel in the tree; the queue only has to drain.
+            drop(announcements);
+            // Taken before the adapter runs, which may call back into the services.
+            let updates = self.services.take_a11y_updates();
+            for update in updates {
+                self.a11y.update_if_active(|| update);
+            }
+        }
     }
 }
 
@@ -328,8 +343,10 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
         if self.platform.is_some() {
             return;
         }
-        let window = match event_loop.create_window(with_page_canvas(self.app.window_attributes()))
-        {
+        let mut attributes = with_page_canvas(self.app.window_attributes());
+        // The screen-reader adapter must exist before the window is first shown.
+        let visible = std::mem::replace(&mut attributes.visible, cfg!(target_arch = "wasm32"));
+        let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(e) => {
                 log::error!("window creation failed: {e}");
@@ -339,6 +356,9 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
             }
         };
         let services = Services::for_os(&window);
+        #[cfg(not(target_arch = "wasm32"))]
+        let a11y = crate::a11y::adapter(event_loop, &window, &services);
+        window.set_visible(visible);
         let mut platform = Platform {
             window: window.clone(),
             input: Input::default(),
@@ -348,6 +368,8 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
             text_bridge: crate::web::TextBridge::new(window.clone(), services.clone()),
             services,
             applied: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            a11y,
             #[cfg(any(target_arch = "wasm32", feature = "gamepad"))]
             gamepads: gilrs::Gilrs::new()
                 .inspect_err(|e| log::warn!("no gamepads: {e}"))
@@ -374,6 +396,10 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
             None if id == platform.window.id() => 0,
             None => return,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if source == 0 {
+            platform.a11y.process_event(&platform.window, &event);
+        }
         platform.pump_input();
         match event {
             // With native windows open, focus moving between the App's windows loses nothing,

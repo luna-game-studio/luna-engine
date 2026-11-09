@@ -113,6 +113,39 @@ fn cache_pasted_image(services: &Services, data: &DataTransfer) {
 
 /// Reads the system clipboard (text and a PNG picture) into the cache in the background.
 /// Without `ask`, it reads only if the page already has permission, so no prompt appears.
+/// Ids of the `aria-live` regions announcements go to (polite, assertive).
+pub(crate) const LIVE_IDS: [&str; 2] = ["luna-live-polite", "luna-live-assertive"];
+
+/// Reads `announcements` out through the page's live regions, made on first use: visually
+/// hidden elements whose text screen readers speak when it changes.
+pub(crate) fn announce(announcements: Vec<(String, bool)>) {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    for (text, assertive) in announcements {
+        let id = LIVE_IDS[assertive as usize];
+        let region = document.get_element_by_id(id).or_else(|| {
+            let e = document.create_element("div").ok()?;
+            e.set_id(id);
+            e.set_attribute("aria-live", ["polite", "assertive"][assertive as usize])
+                .ok()?;
+            e.set_attribute("aria-atomic", "true").ok()?;
+            e.set_attribute(
+                "style",
+                "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);",
+            )
+            .ok()?;
+            document.body()?.append_child(&e).ok()?;
+            Some(e)
+        });
+        // The same text again is a new announcement only after the region changed.
+        if let Some(region) = region {
+            region.set_text_content(None);
+            region.set_text_content(Some(&text));
+        }
+    }
+}
+
 pub(crate) fn refresh_clipboard(services: Services, ask: bool) {
     spawn_local(async move {
         let Some(window) = web_sys::window() else {

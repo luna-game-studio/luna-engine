@@ -270,6 +270,14 @@ pub enum InputEvent {
     },
     /// The window lost focus; everything held is released.
     FocusLost,
+    /// A screen reader (or an agent) asks accessibility node `node` to perform `action`:
+    /// AccessKit's action in snake case (`click`, `focus`, `set_value`, `scroll_into_view`, ...).
+    Accessibility {
+        node: u64,
+        action: String,
+        #[serde(default)]
+        data: A11yData,
+    },
     /// The events after this come from native window `window` (0: the main window), until the
     /// next `Window`; each frame's events start in the main window.
     Window {
@@ -278,6 +286,54 @@ pub enum InputEvent {
     /// The user asked to close the window (its title bar's close button); only native windows
     /// report it, the main window closes the App.
     CloseRequested,
+}
+
+/// What an accessibility action carries.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum A11yData {
+    #[default]
+    None,
+    /// A value to set (numbers as text), or `item` / `page` for a scroll.
+    Value { value: String },
+    /// A point to scroll to or a scroll offset.
+    Point { x: f64, y: f64 },
+    /// A text selection, as character indices in the node's text.
+    Selection { anchor: usize, focus: usize },
+    /// The id of a custom action.
+    Custom { id: i32 },
+}
+
+/// The input event an AccessKit action request becomes.
+pub fn a11y_event(request: accesskit::ActionRequest) -> InputEvent {
+    use accesskit::{ActionData as D, ScrollUnit};
+    // `ScrollIntoView` → `scroll_into_view`.
+    let mut action = String::new();
+    for c in format!("{:?}", request.action).chars() {
+        if c.is_uppercase() && !action.is_empty() {
+            action.push('_');
+        }
+        action.push(c.to_ascii_lowercase());
+    }
+    let value = |v: String| A11yData::Value { value: v };
+    let data = match request.data {
+        None | Some(D::ScrollHint(_)) => A11yData::None,
+        Some(D::CustomAction(id)) => A11yData::Custom { id },
+        Some(D::Value(v)) => value(v.into()),
+        Some(D::NumericValue(n)) => value(n.to_string()),
+        Some(D::ScrollUnit(ScrollUnit::Item)) => value("item".into()),
+        Some(D::ScrollUnit(ScrollUnit::Page)) => value("page".into()),
+        Some(D::ScrollToPoint(p) | D::SetScrollOffset(p)) => A11yData::Point { x: p.x, y: p.y },
+        Some(D::SetTextSelection(s)) => A11yData::Selection {
+            anchor: s.anchor.character_index,
+            focus: s.focus.character_index,
+        },
+    };
+    InputEvent::Accessibility {
+        node: request.target_node.0,
+        action,
+        data,
+    }
 }
 
 /// Keyboard, mouse, touch and gamepad state for the current frame, plus the frame's events.
@@ -411,6 +467,7 @@ impl Input {
             InputEvent::MagnifyGesture { .. }
             | InputEvent::PanGesture { .. }
             | InputEvent::FilesDropped { .. }
+            | InputEvent::Accessibility { .. }
             | InputEvent::Window { .. }
             | InputEvent::CloseRequested => {}
             InputEvent::GamepadConnected { gamepad } => {

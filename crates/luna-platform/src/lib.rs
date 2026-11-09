@@ -2,6 +2,8 @@
 //! logging and tasks.
 //! The same API works natively and on wasm32 in the browser.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod a11y;
 mod actions;
 mod app;
 mod assets;
@@ -25,8 +27,8 @@ pub use actions::{Action, ActionState, Actions, Binding, DEFAULT_DEADZONE, KeyMo
 pub use app::{CANVAS_ID, DEFAULT_TITLE, Platform, PlatformApp, PlatformError, run, set_title};
 pub use assets::{AssetError, AssetRequest, AssetResult, Assets};
 pub use input::{
-    Buttons, Gamepad, GamepadAxis, GamepadButton, Ime, Input, InputEvent, KeyInput, Modifiers,
-    Preedit,
+    A11yData, Buttons, Gamepad, GamepadAxis, GamepadButton, Ime, Input, InputEvent, KeyInput,
+    Modifiers, Preedit, a11y_event,
 };
 pub use keys::{key_name, parse_key, parse_key_code};
 pub use logging::init_logging;
@@ -38,6 +40,7 @@ pub use services::{
 pub use tasks::{spawn_task, thread_count};
 pub use time::Time;
 
+pub use accesskit;
 pub use log;
 /// `std::time::Instant` natively; a `performance.now()` clock on wasm32, where std's panics.
 pub use web_time::Instant;

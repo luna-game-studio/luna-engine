@@ -66,7 +66,7 @@ summary = "Reports how much UI work the last frame did: nodes measured, arranged
 [[entry]]
 id = "ui.tree.get"
 kind = "capability"
-summary = "Lists UI nodes in tree order with kind, rect, visibility and child count."
+summary = "Lists UI nodes in tree order with kind, accessibility role, rect, visibility and child count."
 
 [[entry]]
 id = "luna-ui::UiNode"
@@ -211,7 +211,7 @@ fields = [
 [[entry]]
 id = "luna-ui::UiA11y"
 kind = "component"
-summary = "Accessibility overrides; 0 role is the kind's default."
+summary = "Accessibility overrides: `role` a role name symbol (`a11y::ROLES`; 0 keeps the one the node's components give), `live` how changes are spoken (`a11y::LIVE_*`)."
 fields = [
   { name = "role", type = "u32" },
   { name = "live", type = "u8" },
@@ -2138,6 +2138,198 @@ fields = [
 ]
 
 [[entry]]
+id = "luna-ui::UiTree"
+kind = "component"
+summary = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows)."
+details = "A tree's configuration: `columns` (at least 1), `select_mode` (`TREE_SELECT_*`), `column_titles_visible`, `hide_root`, `hide_folding` (no fold arrows), `enable_recursive_folding` (Shift folds a whole branch), `allow_reselect`, `allow_rmb_select`, `allow_search` (type-ahead), `scroll_horizontal_enabled` and `scroll_vertical_enabled` (an axis that does not scroll makes the content the tree's minimum), `scroll_hint_mode` (`TREE_HINT_*`) tiled with `tile_scroll_hint`. Written by `luna.ui`: `content`, the size of all rows (Godot's internal minimum size), `title_height`, and `scroll`, the whole-pixel scroll position."
+fields = [
+  { name = "content", type = "f32[2]" },
+  { name = "scroll", type = "i32[2]" },
+  { name = "title_height", type = "f32" },
+  { name = "columns", type = "i32" },
+  { name = "select_mode", type = "u8" },
+  { name = "scroll_hint_mode", type = "u8" },
+  { name = "column_titles_visible", type = "bool" },
+  { name = "hide_root", type = "bool" },
+  { name = "hide_folding", type = "bool" },
+  { name = "enable_recursive_folding", type = "bool" },
+  { name = "allow_reselect", type = "bool" },
+  { name = "allow_rmb_select", type = "bool" },
+  { name = "allow_search", type = "bool" },
+  { name = "scroll_horizontal_enabled", type = "bool" },
+  { name = "scroll_vertical_enabled", type = "bool" },
+  { name = "tile_scroll_hint", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeState"
+kind = "component"
+summary = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions)."
+details = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions): the `cursor` cell (Godot's selected item and column), the hovered item, column, button and column title, the anchor of a Shift range, a press whose single selection waits for its release (`deferred`), the pressed cell button or title, the last left press (`clicked` at `click_at`, `click_time`), when the type-ahead text was last typed (`search_time`), and a pending scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with `scroll_center`). Columns and buttons are -1 for none."
+fields = [
+  { name = "cursor", type = "entity" },
+  { name = "hovered", type = "entity" },
+  { name = "shift_anchor", type = "entity" },
+  { name = "deferred", type = "entity" },
+  { name = "pressed_item", type = "entity" },
+  { name = "scroll_to", type = "entity" },
+  { name = "click_time", type = "f64" },
+  { name = "search_time", type = "f64" },
+  { name = "click_at", type = "f32[2]" },
+  { name = "pressed_at", type = "f32[2]" },
+  { name = "cursor_column", type = "i32" },
+  { name = "hovered_column", type = "i32" },
+  { name = "hovered_button", type = "i32" },
+  { name = "hovered_title", type = "i32" },
+  { name = "deferred_column", type = "i32" },
+  { name = "pressed_column", type = "i32" },
+  { name = "pressed_button", type = "i32" },
+  { name = "pressed_id", type = "i32" },
+  { name = "pressed_title", type = "i32" },
+  { name = "clicked", type = "bool" },
+  { name = "ensure_visible", type = "bool" },
+  { name = "scroll_center", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeItem"
+kind = "component"
+summary = "A row of a tree (Godot's TreeItem): the root item hangs under the tree node, the others under their parent item."
+details = "A row of a tree (Godot's TreeItem): the root item hangs under the tree node, the others under their parent item. A `collapsed` item hides its children; a hidden one (`visible` false) hides its subtree; `disable_folding` removes its fold arrow; its row is at least `custom_min_height` tall. Its cells are its `luna-ui::cells`, `luna-ui::cell_text` and `luna-ui::cell_buttons` blobs."
+fields = [
+  { name = "custom_min_height", type = "i32" },
+  { name = "collapsed", type = "bool" },
+  { name = "visible", type = "bool" },
+  { name = "disable_folding", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeCell"
+kind = "component"
+summary = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults)."
+details = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults). `mode` (`CELL_MODE_*`); `icon` (a texture cut to `icon_region` when its size is not zero, drawn with `icon_modulate`, at most `icon_max_width` wide when above 0); `text_alignment` (`text::ALIGN_*`), `overrun` (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of its text; a range cell's `value` within `min`, `max` by `step`; `checked` and `indeterminate` of a check cell; `selectable`, `selected`, `editable`; `expand_right` spills it into the empty cells after it; `color` replaces the text colour with `custom_color`, `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`."
+fields = [
+  { name = "icon", type = "entity" },
+  { name = "value", type = "f64" },
+  { name = "min", type = "f64" },
+  { name = "max", type = "f64" },
+  { name = "step", type = "f64" },
+  { name = "icon_region", type = "f32[4]" },
+  { name = "icon_modulate", type = "f32[4]" },
+  { name = "color", type = "f32[4]" },
+  { name = "bg_color", type = "f32[4]" },
+  { name = "icon_max_width", type = "i32" },
+  { name = "mode", type = "u8" },
+  { name = "text_alignment", type = "u8" },
+  { name = "overrun", type = "u8" },
+  { name = "text_direction", type = "u8" },
+  { name = "selectable", type = "bool" },
+  { name = "selected", type = "bool" },
+  { name = "editable", type = "bool" },
+  { name = "checked", type = "bool" },
+  { name = "indeterminate", type = "bool" },
+  { name = "expand_right", type = "bool" },
+  { name = "custom_color", type = "bool" },
+  { name = "custom_bg", type = "bool" },
+  { name = "bg_outline", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeButton"
+kind = "component"
+summary = "A button of a tree item's cell, a record of its `luna-ui::cell_buttons` blob: the cell's buttons are the records of its `column`, in blob order."
+details = "A button of a tree item's cell, a record of its `luna-ui::cell_buttons` blob: the cell's buttons are the records of its `column`, in blob order, drawn from the cell's end. `texture` drawn with `color` (half alpha while `disabled`), `id` reported by `button_clicked`."
+fields = [
+  { name = "texture", type = "entity" },
+  { name = "color", type = "f32[4]" },
+  { name = "column", type = "i32" },
+  { name = "id", type = "i32" },
+  { name = "disabled", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeColumn"
+kind = "component"
+summary = "A tree column, a record of the tree's `luna-ui::columns` blob (missing records are defaults): at least `custom_min_width` wide."
+details = "A tree column, a record of the tree's `luna-ui::columns` blob (missing records are defaults): at least `custom_min_width` wide; with `expand` it shares the room left by `expand_ratio`; with `clip_content` its cells do not widen it; its title (in `luna-ui::column_titles`) is aligned by `title_alignment` (`text::ALIGN_*`, not fill) in direction `title_direction` (`text::TEXT_DIR_*`)."
+fields = [
+  { name = "custom_min_width", type = "i32" },
+  { name = "expand_ratio", type = "i32" },
+  { name = "expand", type = "bool" },
+  { name = "clip_content", type = "bool" },
+  { name = "title_alignment", type = "u8" },
+  { name = "title_direction", type = "u8" },
+]
+
+[[entry]]
+id = "luna-ui::UiTreeText"
+kind = "component"
+summary = "A label part of a tree showing a cell's or a column title's text, written by `luna.ui`: the text colour for the cell's state."
+fields = [
+  { name = "color", type = "f32[4]" },
+]
+
+[[entry]]
+id = "luna.ui.tree.v1.create_item"
+kind = "api"
+summary = "Creates an item in tree `node` (Godot's `create_item`): under item `parent` at `index` (-1 or past the end: last)."
+details = "Creates an item in tree `node` (Godot's `create_item`): under item `parent` at `index` (-1 or past the end: last); with `parent` 0 the root when the tree has none, else a child of the root. Returns the new item. `NOT_FOUND` if `node` is no tree or `parent` is no item of it."
+params = [
+  { name = "node", type = "entity" },
+  { name = "parent", type = "entity" },
+  { name = "index", type = "i32" },
+]
+returns = "luna-ui::TreeItemOut"
+
+[[entry]]
+id = "luna.ui.tree.v1.select"
+kind = "api"
+summary = "Selects cell `column` of `item` in tree `node`: with `add` 0 as the tree's only selection in every mode (Godot's `set_selected`)."
+details = "Selects cell `column` of `item` in tree `node`: with `add` 0 as the tree's only selection in every mode (Godot's `set_selected`), with `add` 1 as Godot's `TreeItem.select` (in multi select mode the cell joins the selection and takes the cursor silently). Outside multi mode, and for `set_selected` in it, the tree emits its selection events. With `item` 0 every cell is deselected and the cursor forgotten (Godot's `deselect_all`, silent). `NOT_FOUND` if `node` is no tree, `item` is no item of it or `column` is out of range."
+params = [
+  { name = "node", type = "entity" },
+  { name = "item", type = "entity" },
+  { name = "column", type = "i32" },
+  { name = "add", type = "u32" },
+]
+returns = "luna-ui::TreeDone"
+
+[[entry]]
+id = "luna.ui.tree.v1.set_collapsed"
+kind = "api"
+summary = "Collapses (`collapsed` 1) or expands `item`, with `recursive` 1 also every item below it (Godot's `set_collapsed` and `set_collapsed_recursive`)."
+details = "Collapses (`collapsed` 1) or expands `item`, with `recursive` 1 also every item below it (Godot's `set_collapsed` and `set_collapsed_recursive`): a cursor inside the folded subtree moves to the item, and each change emits `item_collapsed`. `NOT_FOUND` if `item` is no item of a tree."
+params = [
+  { name = "item", type = "entity" },
+  { name = "collapsed", type = "u32" },
+  { name = "recursive", type = "u32" },
+]
+returns = "luna-ui::TreeDone"
+
+[[entry]]
+id = "luna.ui.tree.v1.propagate_check"
+kind = "api"
+summary = "Godot's `propagate_check`: spreads the check state of `item` in `column` down its subtree and settles the items above it."
+details = "Godot's `propagate_check`: the items below `item` take its check state in `column`, the items above it become checked, unchecked or indeterminate from their children. With `report` 1 the tree emits `check_propagated_to_item` for `item`, each item below it in pre-order, then each item above it. `NOT_FOUND` if `item` is no item of a tree or `column` is out of range."
+params = [
+  { name = "item", type = "entity" },
+  { name = "column", type = "i32" },
+  { name = "report", type = "u32" },
+]
+returns = "luna-ui::TreeDone"
+
+[[entry]]
+id = "luna.ui.tree.v1.scroll_to_item"
+kind = "api"
+summary = "Scrolls the tree of `item` vertically at its next layout so the item shows, centred with `center` 1 (Godot's `scroll_to_item`)."
+details = "Scrolls the tree of `item` vertically at its next layout so the item shows, centred with `center` 1 (Godot's `scroll_to_item`). `NOT_FOUND` if `item` is no item of a tree."
+params = [
+  { name = "item", type = "entity" },
+  { name = "center", type = "u32" },
+]
+returns = "luna-ui::TreeDone"
+
+[[entry]]
 id = "luna-ui::UiFileDialog"
 kind = "component"
 summary = "A file dialog (a window root of kind `file_dialog`) that browses the file system and picks a file, files or a folder, or hands the choice to the OS's dialog."
@@ -2241,11 +2433,15 @@ returns = "luna-ui::FileDialogDone"
 id = "luna-ui::UiGraphEdit"
 kind = "component"
 summary = "A graph edit: a pannable, zoomable canvas whose elements sit at `position_offset × zoom − scroll_offset`, scaled by `zoom`, over a grid they snap to."
-details = "A graph edit: elements are placed at `position_offset × zoom − scroll_offset` and scaled by `zoom` (within `zoom_min`..`zoom_max`; the toolbar steps by `zoom_step`). The grid (`show_grid`, `grid_pattern` `GRID_PATTERN_*`) has `snapping_distance` spacing (2..100), to which dragged elements snap while `snapping_enabled` (Ctrl inverts it). `minimap_enabled` is the minimap toggle's state; `show_menu` shows the toolbar and the other `show_*` its controls. Written by `luna.ui` while elements are dragged: `drag_accum` (the pointer's movement since the press), `drag_last` (the pointer as last seen), `dragging`, `moving` (`begin_node_move` was sent) and `just_selected`."
+details = "A graph edit: elements are placed at `position_offset × zoom − scroll_offset` and scaled by `zoom` (within `zoom_min`..`zoom_max`; the toolbar steps by `zoom_step`). The grid (`show_grid`, `grid_pattern` `GRID_PATTERN_*`) has `snapping_distance` spacing (2..100), to which dragged elements snap while `snapping_enabled` (Ctrl inverts it). `minimap_enabled` is the minimap toggle's state; `show_menu` shows the toolbar and the other `show_*` its controls. Written by `luna.ui` while elements are dragged: `drag_accum` (the pointer's movement since the press), `drag_last` (the pointer as last seen), `dragging`, `moving` (`begin_node_move` was sent) and `just_selected`. Connections are curves (`connection_lines_curvature`, 0 straight) `thickness` wide; `right_disconnects` lets a press on any connected input port detach its connection. The minimap is `minimap_size` big at `minimap_opacity`."
 fields = [
   { name = "scroll_offset", type = "f32[2]" },
   { name = "drag_accum", type = "f32[2]" },
   { name = "drag_last", type = "f32[2]" },
+  { name = "minimap_size", type = "f32[2]" },
+  { name = "connection_lines_curvature", type = "f32" },
+  { name = "connection_lines_thickness", type = "f32" },
+  { name = "minimap_opacity", type = "f32" },
   { name = "zoom", type = "f32" },
   { name = "zoom_min", type = "f32" },
   { name = "zoom_max", type = "f32" },
@@ -2264,14 +2460,17 @@ fields = [
   { name = "dragging", type = "bool" },
   { name = "moving", type = "bool" },
   { name = "just_selected", type = "bool" },
+  { name = "connection_lines_antialiased", type = "bool" },
+  { name = "right_disconnects", type = "bool" },
 ]
 
 [[entry]]
 id = "luna-ui::UiGraphElement"
 kind = "component"
 summary = "A graph element, a child of a graph edit: at `position_offset` in graph space, `size` big (at least its minimum; 0 is the minimum)."
-details = "A graph element, a child of a graph edit: at `position_offset` in graph space, `size` big (at least its minimum; 0 is the minimum). Only `selectable` elements are `selected`; selected `draggable` ones move with the pointer; a `resizable` one resizes from its `resizer` icon at the bottom-right. Written by `luna.ui`: `drag_from` (the offset when a drag began), `resizing`, `resize_from` (the pointer at the resize's start, in the element's space) and `resize_size` (its size then)."
+details = "A graph element, a child of a graph edit: at `position_offset` in graph space, `size` big (at least its minimum; 0 is the minimum). Only `selectable` elements are `selected`; selected `draggable` ones move with the pointer; a `resizable` one resizes from its `resizer` icon at the bottom-right. Written by `luna.ui`: `drag_from` (the offset when a drag began), `resizing`, `resize_from` (the pointer at the resize's start, in the element's space) and `resize_size` (its size then), `box_was` (selected when a box selection began). `frame` is the graph frame it is attached to."
 fields = [
+  { name = "frame", type = "entity" },
   { name = "position_offset", type = "f32[2]" },
   { name = "size", type = "f32[2]" },
   { name = "drag_from", type = "f32[2]" },
@@ -2282,12 +2481,19 @@ fields = [
   { name = "draggable", type = "bool" },
   { name = "resizable", type = "bool" },
   { name = "resizing", type = "bool" },
+  { name = "box_was", type = "bool" },
 ]
 
 [[entry]]
 id = "luna-ui::UiGraphNode"
 kind = "component"
-summary = "Tag: a graph element that is a graph node (its slots, ports, title bar and drawing)."
+summary = "A graph element that is a graph node (its slots, ports, title bar and drawing)."
+details = "A graph element that is a graph node (its slots, ports, title bar and drawing). Its slots take the keyboard (`ui_up`, `ui_down` move `selected_slot`, -1 none; `ui_left`, `ui_right` connect its ports) while `slots_focus_mode` is `FOCUS_ALL`; with `ignore_invalid_connection_type` a dragged connection of any type may end at it."
+fields = [
+  { name = "selected_slot", type = "i32" },
+  { name = "slots_focus_mode", type = "u8" },
+  { name = "ignore_invalid_connection_type", type = "bool" },
+]
 
 [[entry]]
 id = "luna.ui.graph.v1.set_zoom"
@@ -2388,3 +2594,243 @@ params = [
   { name = "output", type = "u32" },
 ]
 returns = "luna-ui::GraphPort"
+
+[[entry]]
+id = "luna-ui::UiGraphGesture"
+kind = "component"
+summary = "What `luna.ui` keeps of a graph edit's gestures."
+details = "What `luna.ui` keeps of a graph edit's gestures. A connection drag (`connecting`, from the keyboard while `keyboard_connecting`) starts at port `connecting_port` of `connecting_from` (an output port when `from_output`) of type `connecting_type` and colour `connecting_color`; its line ends at `connecting_to` (the graph edit's rect space), at the port of `connecting_target` and `target_port` while `target_valid`. `connecting_valid` once the pointer left the port by 20 graph units from `click_pos` (or the drag detached a connection, `just_disconnected`); `port_pressed` while the left button held since a press on a port. Box selection (`box_selecting`) spans `box_from` to `box_to`, selecting (`box_additive`) or deselecting. `hovered` is the index of the connection under the pointer (-1 none). The minimap is `minimap_pressing` (moving the view) or `minimap_resizing` from `minimap_last`."
+fields = [
+  { name = "connecting_from", type = "entity" },
+  { name = "connecting_target", type = "entity" },
+  { name = "connecting_color", type = "f32[4]" },
+  { name = "connecting_to", type = "f32[2]" },
+  { name = "click_pos", type = "f32[2]" },
+  { name = "box_from", type = "f32[2]" },
+  { name = "box_to", type = "f32[2]" },
+  { name = "minimap_last", type = "f32[2]" },
+  { name = "connecting_port", type = "i32" },
+  { name = "connecting_type", type = "i32" },
+  { name = "target_port", type = "i32" },
+  { name = "hovered", type = "i32" },
+  { name = "connecting", type = "bool" },
+  { name = "keyboard_connecting", type = "bool" },
+  { name = "connecting_valid", type = "bool" },
+  { name = "target_valid", type = "bool" },
+  { name = "just_disconnected", type = "bool" },
+  { name = "from_output", type = "bool" },
+  { name = "port_pressed", type = "bool" },
+  { name = "box_selecting", type = "bool" },
+  { name = "box_additive", type = "bool" },
+  { name = "minimap_pressing", type = "bool" },
+  { name = "minimap_resizing", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiGraphFrame"
+kind = "component"
+summary = "A graph frame: fits around its attached elements with `autoshrink_margin` around them (with `autoshrink_enabled` exactly, else only growing)."
+details = "A graph frame: fits around its attached elements with `autoshrink_margin` around them (with `autoshrink_enabled` exactly, else only growing); the pointer takes it by its title bar, its resizer or a `drag_margin` band along its edges. With `tint_color_enabled` its body is `tint_color`."
+fields = [
+  { name = "tint_color", type = "f32[4]" },
+  { name = "autoshrink_margin", type = "i32" },
+  { name = "drag_margin", type = "i32" },
+  { name = "autoshrink_enabled", type = "bool" },
+  { name = "tint_color_enabled", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.graph.v1.connect"
+kind = "api"
+summary = "Connects output port `from_port` of graph node `from` to input port `to_port` of `to` in graph edit `node` unless they are connected already."
+details = "Connects output port `from_port` of graph node `from` to input port `to_port` of `to` in graph edit `node` unless they are connected already (Godot's `connect_node`); `keep_alive` 1 keeps the connection while a node is missing. Emits nothing and checks neither the nodes, the ports nor their types. `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from", type = "entity" },
+  { name = "to", type = "entity" },
+  { name = "from_port", type = "i32" },
+  { name = "to_port", type = "i32" },
+  { name = "activity", type = "f32" },
+  { name = "keep_alive", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.disconnect"
+kind = "api"
+summary = "Removes the connection from port `from_port` of `from` to port `to_port` of `to` from graph edit `node`, if there is one (Godot's `disconnect_node`)."
+details = "Removes the connection from port `from_port` of `from` to port `to_port` of `to` from graph edit `node`, if there is one (Godot's `disconnect_node`). Emits nothing. `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from", type = "entity" },
+  { name = "to", type = "entity" },
+  { name = "from_port", type = "i32" },
+  { name = "to_port", type = "i32" },
+  { name = "activity", type = "f32" },
+  { name = "keep_alive", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.set_connection_activity"
+kind = "api"
+summary = "Sets the `activity` (0..1) of a connection of graph edit `node` (Godot's `set_connection_activity`)."
+details = "Sets the `activity` (0..1, how far the connection's colours go toward the theme's `activity`) of the connection from port `from_port` of `from` to port `to_port` of `to` in graph edit `node` (Godot's `set_connection_activity`). `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
+params = [
+  { name = "node", type = "entity" },
+  { name = "from", type = "entity" },
+  { name = "to", type = "entity" },
+  { name = "from_port", type = "i32" },
+  { name = "to_port", type = "i32" },
+  { name = "activity", type = "f32" },
+  { name = "keep_alive", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.connection"
+kind = "api"
+summary = "Connection `index` of graph edit `node`, in the order they were made (Godot's `connections`)."
+details = "Connection `index` of graph edit `node`, in the order they were made (Godot's `connections`). `NOT_FOUND` if `node` is no graph edit, `INVALID` past the last one."
+params = [
+  { name = "node", type = "entity" },
+  { name = "index", type = "u32" },
+]
+returns = "luna-ui::GraphLink"
+
+[[entry]]
+id = "luna.ui.graph.v1.closest_connection"
+kind = "api"
+summary = "The connection of graph edit `node` whose line passes closest to `at` (its rect space) within `max_distance` (Godot's `get_closest_connection_at_point`)."
+details = "The connection of graph edit `node` whose line passes closest to `at` (its rect space) within `max_distance` (Godot's `get_closest_connection_at_point`). `NOT_FOUND` if `node` is no graph edit, `INVALID` when none is that close."
+params = [
+  { name = "node", type = "entity" },
+  { name = "at", type = "f32[2]" },
+  { name = "max_distance", type = "f32" },
+]
+returns = "luna-ui::GraphLink"
+
+[[entry]]
+id = "luna.ui.graph.v1.set_type_rule"
+kind = "api"
+summary = "Adds (`on` 1) or removes a type rule of graph edit `node`."
+details = "Adds (`on` 1) or removes a type rule of graph edit `node`: with `rule` 0 an output of type `a` may connect to an input of type `b` (Godot's `add_valid_connection_type`); with 1 or 2 a press on a connected output or input port of type `a` detaches its connection (`add_valid_left_disconnect_type`, `add_valid_right_disconnect_type`). `NOT_FOUND` if `node` is no graph edit, `INVALID` for another rule."
+params = [
+  { name = "node", type = "entity" },
+  { name = "rule", type = "u32" },
+  { name = "a", type = "i32" },
+  { name = "b", type = "i32" },
+  { name = "on", type = "u32" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.attach_to_frame"
+kind = "api"
+summary = "Attaches graph element `node` to graph frame `frame` of the same graph edit."
+details = "Attaches graph element `node` to graph frame `frame` of the same graph edit, which then fits around it with `frame_rect_changed` (Godot's `attach_graph_element_to_frame`), or with `frame` 0 detaches it (`detach_graph_element_from_frame`). `NOT_FOUND` if `node` is no graph element, `INVALID` if `frame` is no frame of its graph edit, is `node` or is attached to it."
+params = [
+  { name = "node", type = "entity" },
+  { name = "frame", type = "entity" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.arrange"
+kind = "api"
+summary = "Arranges the selected graph nodes of graph edit `node`, or all of them when none is selected, in layers along their connections."
+details = "Arranges the selected graph nodes of graph edit `node`, or all of them when none is selected, in layers along their connections, the same way each time (Godot's `arrange_nodes`): `begin_node_move`, per node `position_offset_changed` and `dragged`, then `end_node_move`, cause api. `NOT_FOUND` if `node` is no graph edit."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna.ui.graph.v1.end_connection_drag"
+kind = "api"
+summary = "Ends the connection drag of graph edit `node` without a request and emits `connection_drag_ended`, cause api (Godot's `force_connection_drag_end`)."
+details = "Ends the connection drag of graph edit `node` without a request and emits `connection_drag_ended`, cause api (Godot's `force_connection_drag_end`). `NOT_FOUND` if `node` is no graph edit, `INVALID` when no connection is being dragged."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::GraphDone"
+
+[[entry]]
+id = "luna-ui::UiRichText"
+kind = "component"
+summary = "A rich text label's settings: BBCode parsing, paragraph defaults, line breaking, vertical alignment, fit content, scrolling and following the end."
+details = "A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with `bbcode`; `tab_stops` blob holds its default tab stops. `h_align`, `text_direction`, `justification`, `language` (a symbol; 0 is the locale), `st_parser` and the tab stops are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab stops; `v_align` places short content; `fit_content` makes the content the minimum; `scroll_active` shows the scroll bar when the content is taller; `scroll_following` keeps the end in view while the reader is at it. Writing the `text` blob replaces the document; `luna.ui.rich_text.v1` (or `rich_text_append`, `rich_text_edit` in Rust) appends to it and closes tags, and appended text comes from the `luna-ui::rich_append` blob. The scroll bar is the `v_scroll` part (a `vscroll_bar` whose step is 1); the wheel scrolls by a sixteenth of a page per notch, the focused label scrolls with `ui_page_up`, `ui_page_down`, `ui_up`, `ui_down`, `ui_home` and `ui_end`. Emits `finished` after paragraphs were laid out."
+fields = [
+  { name = "language", type = "u32" },
+  { name = "tab_size", type = "i32" },
+  { name = "justification", type = "u16" },
+  { name = "trim_flags", type = "u16" },
+  { name = "autowrap", type = "u8" },
+  { name = "h_align", type = "u8" },
+  { name = "v_align", type = "u8" },
+  { name = "text_direction", type = "u8" },
+  { name = "st_parser", type = "u8" },
+  { name = "bbcode", type = "bool" },
+  { name = "fit_content", type = "bool" },
+  { name = "scroll_active", type = "bool" },
+  { name = "scroll_following", type = "bool" },
+]
+
+[[entry]]
+id = "luna-ui::UiRichTextState"
+kind = "component"
+summary = "A rich text label's layout, written by `luna.ui`: content size, scroll position, wrap width and counts of lines, paragraphs and characters."
+details = "A rich text label's layout, written by `luna.ui`: the content's size, the scroll position, the width lines wrap at, wrapped lines, paragraphs, characters, whether it follows the end and whether the scroll bar shows."
+fields = [
+  { name = "content", type = "f32[2]" },
+  { name = "scroll", type = "f32" },
+  { name = "wrap", type = "f32" },
+  { name = "lines", type = "u32" },
+  { name = "paragraphs", type = "u32" },
+  { name = "chars", type = "u32" },
+  { name = "following", type = "bool" },
+  { name = "bar", type = "bool" },
+]
+
+[[entry]]
+id = "luna.ui.rich_text.v1.append_text"
+kind = "api"
+summary = "Appends the `luna-ui::rich_append` blob of rich text label `node` to its document (Godot's `append_text` with `bbcode`, else `add_text`)."
+details = "Appends the `luna-ui::rich_append` blob of rich text label `node` to its document (Godot's `append_text` with `bbcode`, else `add_text`); tags left open stay open for the next append. The `text` blob is left as it is. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.clear"
+kind = "api"
+summary = "Empties the document of rich text label `node` and closes its tags (Godot's `clear`); the `text` blob is left as it is."
+details = "Empties the document of rich text label `node` and closes its tags (Godot's `clear`); the `text` blob is left as it is. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.pop"
+kind = "api"
+summary = "Closes the innermost tag of rich text label `node`'s document, those up to its innermost context, or all of them."
+details = "Closes tags of rich text label `node`'s document: with `mode` 0 the innermost one (Godot's `pop`), 1 those up to and including the innermost context (`pop_context`), 2 all of them (`pop_all`). Emits nothing. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+  { name = "mode", type = "u32" },
+]
+returns = "luna-ui::RichTextDone"
+
+[[entry]]
+id = "luna.ui.rich_text.v1.scroll_to"
+kind = "api"
+summary = "Scrolls rich text label `node` to wrapped line `index` (Godot's `scroll_to_line`), or with `paragraph` 1 to paragraph `index` (`scroll_to_paragraph`)."
+details = "Scrolls rich text label `node` to wrapped line `index` (Godot's `scroll_to_line`), or with `paragraph` 1 to paragraph `index` (`scroll_to_paragraph`): 0 and below to the top, past the last to the end. Emits `value_changed` of its scroll bar when it moves. `NOT_FOUND` if `node` is no rich text label."
+params = [
+  { name = "node", type = "entity" },
+  { name = "index", type = "i32" },
+  { name = "paragraph", type = "u32" },
+]
+returns = "luna-ui::RichTextDone"
