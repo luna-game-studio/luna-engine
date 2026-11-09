@@ -113,14 +113,18 @@ pub(crate) fn choose(sandboxed: bool) -> Result<Backend, ModuleError> {
     Ok(backend)
 }
 
+/// A query term's rows in a chunk call: where they start, their size in bytes, and whether the
+/// call only reads them.
+pub(crate) type Column = (*mut u8, usize, bool);
+
 /// One call of a system's `run` over rows of a chunk: pointers into the chunk's columns, valid
 /// until the call returns.
 pub(crate) struct ChunkCall<'a> {
     pub(crate) rows: usize,
     /// `rows` entities, 8 bytes each.
     pub(crate) entities: *const u8,
-    /// Per query term: its rows, their size in bytes, and whether the call only reads them.
-    pub(crate) columns: &'a [(*mut u8, usize, bool)],
+    /// Per query term.
+    pub(crate) columns: &'a [Column],
     /// One byte per row for `writeMarked` terms.
     pub(crate) marks: Option<*mut u8>,
 }

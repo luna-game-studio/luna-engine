@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, Once};
 use luna_abi::status;
 use v8::Local;
 
-use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, PRUNE, RUNTIME, thrown};
+use crate::backend::{CONTRACT, ChunkCall, Column, Engine, Feed, PRUNE, RUNTIME, thrown};
 use crate::raw::{Arg, Fail, Kind, RAW, Raw, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
@@ -521,7 +521,7 @@ fn pooled<'p>(
 struct Batch {
     rows: usize,
     /// Per chunk call: its first row in the batch, its rows and its columns.
-    spans: Vec<(usize, usize, Vec<(*mut u8, usize, bool)>)>,
+    spans: Vec<(usize, usize, Vec<Column>)>,
     marks: Option<*mut u8>,
 }
 
