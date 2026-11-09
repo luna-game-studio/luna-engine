@@ -64,7 +64,7 @@ fields = [
 [[entry]]
 id = "luna-logic::Transition"
 kind = "component"
-summary = "One transition of a definition, on a child of the definition entity: from `from` (or any state for `NONE`) to `to` when the condition `on` holds (`ON_TIMER`,…"
+summary = "One transition of a definition, on a child of the definition entity."
 fields = [
   { name = "from", type = "u32" },
   { name = "to", type = "u32" },

@@ -138,7 +138,7 @@ fields = [
 [[entry]]
 id = "luna-platform-module::PointerState"
 kind = "component"
-summary = "The pointer on the `luna.platform` singleton, in physical pixels: position, movement and scroll (lines) this frame, held mouse buttons (bit 0 left, 1 right, 2…"
+summary = "The pointer on the `luna.platform` singleton, in physical pixels."
 fields = [
   { name = "x", type = "f32" },
   { name = "y", type = "f32" },
@@ -153,7 +153,7 @@ fields = [
 [[entry]]
 id = "luna-platform-module::GamepadState"
 kind = "component"
-summary = "Gamepads 0 to 3 on the `luna.platform` singleton: `connected` bit per pad, held buttons per pad (bit `GamepadButton as u32`), and six axes per pad at `pad * 6…"
+summary = "Gamepads 0 to 3 on the `luna.platform` singleton: `connected` bit per pad, held buttons per pad (bit `GamepadButton as u32`)."
 fields = [
   { name = "connected", type = "u32" },
   { name = "buttons", type = "u32[4]" },
@@ -163,7 +163,7 @@ fields = [
 [[entry]]
 id = "luna-platform-module::PointerCursor"
 kind = "component"
-summary = "The cursor shape to show over the window, on the `luna.platform` singleton: an index into `CursorShape::ALL` (0 arrow, 8 forbidden; Godot's `CursorShape`…"
+summary = "The cursor shape to show over the window, on the `luna.platform` singleton: an index into `CursorShape::ALL`."
 fields = [
   { name = "shape", type = "u32" },
 ]
@@ -195,7 +195,7 @@ fields = [
 [[entry]]
 id = "luna-platform-module::StepInput"
 kind = "component"
-summary = "An action's input for the current fixed step, written in `Fixed` before `fixed.gameplay`: held state, and the presses and releases since the last step, so…"
+summary = "An action's input for the current fixed step, written in `Fixed` before `fixed.gameplay`."
 fields = [
   { name = "pressed", type = "u32" },
   { name = "strength", type = "f32" },

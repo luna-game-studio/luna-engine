@@ -98,7 +98,7 @@ since = "2.0"
 [[entry]]
 id = "luna_component_register"
 kind = "c_function"
-summary = "Registers a component from a JSON descriptor `{name, size, align, fields: [{name, offset, kind, count}]}` (`kind`: u8, u16, u32, u64, i8, i16, i32, i64, f32,…"
+summary = "Registers a component from a JSON descriptor `{name, size, align, fields: [{name, offset, kind, count}]}`."
 details = "Registers a component from a JSON descriptor `{name, size, align, fields: [{name, offset, kind, count}]}` (`kind`: u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, entity; `count` defaults to 1). Registering the same name and layout again returns the existing id."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -282,7 +282,7 @@ since = "2.0"
 [[entry]]
 id = "luna_system_add"
 kind = "c_function"
-summary = "Adds a system to the open C module: each update it runs `callback` over the chunks `desc` matches (on worker threads if `parallel`), then applies the recorded…"
+summary = "Adds a system to the open C module: each update it runs `callback` over the chunks `desc` matches (on worker threads if `parallel`)."
 details = "Adds a system to the open C module: each update it runs `callback` over the chunks `desc` matches (on worker threads if `parallel`), then applies the recorded commands. `stage` is a `LUNA_STAGE_*` constant. Writes an id for `luna_system_remove` to `out_id`."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -366,7 +366,7 @@ since = "2.0"
 [[entry]]
 id = "luna_events_register"
 kind = "c_function"
-summary = "Registers an event channel from a JSON descriptor `{record: <component descriptor as in luna_component_register>, capacity, payload_bytes}`: it keeps the…"
+summary = "Registers an event channel from a JSON descriptor `{record: <component descriptor as in luna_component_register>, capacity, payload_bytes}`."
 details = "Registers an event channel from a JSON descriptor `{record: <component descriptor as in luna_component_register>, capacity, payload_bytes}`: it keeps the newest `capacity` events whose payloads total at most `payload_bytes`. The same record layout returns the existing id."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -422,7 +422,7 @@ since = "2.0"
 [[entry]]
 id = "luna_events_read"
 kind = "c_function"
-summary = "Reads the events from sequence number `*cursor` on into `out`, each a `LunaEventHeader` followed by its record and payload, and their number into `out_count`;…"
+summary = "Reads the events from sequence number `*cursor` on into `out`, each a `LunaEventHeader` followed by its record and payload."
 details = "Reads the events from sequence number `*cursor` on into `out`, each a `LunaEventHeader` followed by its record and payload, and their number into `out_count`; moves `*cursor` past them. If the channel dropped events the cursor had not read, reading starts at the oldest event kept: the first event's `seq` minus the old cursor is the number lost."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -674,7 +674,7 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_set_debug_draw"
 kind = "c_function"
-summary = "Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw` settings (`{\"enabled\": true, \"contacts\": true}`; fields left out keep…"
+summary = "Changes what physics debug drawing shows from a JSON object of `physics.debug_draw` settings; fields left out keep their value."
 details = "Changes what physics debug drawing shows from a JSON object of the `physics.debug_draw` settings (`{\"enabled\": true, \"contacts\": true}`; fields left out keep their value). It draws into the renderer's debug overlay. `LUNA_ERR_INVALID` for unknown fields or wrong values, which change nothing."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -713,7 +713,7 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_save_state"
 kind = "c_function"
-summary = "Saves the simulation state (every body's pose, velocity and sleep state, the contact cache, the gravity and the running state of every hair, read back from…"
+summary = "Saves the simulation state (bodies, contact cache, gravity and hair) into `out`."
 details = "Saves the simulation state (every body's pose, velocity and sleep state, the contact cache, the gravity and the running state of every hair, read back from the GPU and waited for) into `out`; free it with `luna_buf_free`."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -725,7 +725,7 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_restore_state"
 kind = "c_function"
-summary = "Rolls the simulation back to a state from `luna_physics_save_state` and moves the entities with it; each saved hair continues from its state (hair saved for…"
+summary = "Rolls the simulation back to a state from `luna_physics_save_state` and moves the entities with it."
 details = "Rolls the simulation back to a state from `luna_physics_save_state` and moves the entities with it; each saved hair continues from its state (hair saved for an entity that has no such hair now does once it has again; other hair keeps running). `LUNA_ERR_INVALID` when the data is cut off or a saved body was removed since."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -750,7 +750,7 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_constraint_create"
 kind = "c_function"
-summary = "Creates a constraint of `type` (`fixed`, `point`, `distance`, `hinge`, `slider`, `cone`, `swing_twist`, `six_dof`, `path`, `pulley`, `gear`,…"
+summary = "Creates a constraint of `type` (`fixed`, `hinge`, `slider`, `six_dof`, ...) between two bodies."
 details = "Creates a constraint of `type` (`fixed`, `point`, `distance`, `hinge`, `slider`, `cone`, `swing_twist`, `six_dof`, `path`, `pulley`, `gear`, `rack_and_pinion`) between `body1` (0 for the world) and `body2` with the settings of `physics.constraint.create` (a JSON object, empty for the defaults) and writes the constraint's entity."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -829,7 +829,7 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_character_move"
 kind = "c_function"
-summary = "Sets the character's desired horizontal `velocity` (3 floats, m/s) and a `jump` speed (m/s, 0 for none, applied once when on the ground), used from the next…"
+summary = "Sets the character's desired horizontal `velocity` (3 floats, m/s) and a `jump` speed (m/s, 0 for none, applied once when on the ground)."
 details = "Sets the character's desired horizontal `velocity` (3 floats, m/s) and a `jump` speed (m/s, 0 for none, applied once when on the ground), used from the next update on."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -895,7 +895,7 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_soft_vertices"
 kind = "c_function"
-summary = "Copies up to `capacity` world space vertex positions (3 floats each) of a soft body into `out_xyz` and writes the vertex count to `out_count`; call with…"
+summary = "Copies up to `capacity` world space vertex positions (3 floats each) of a soft body into `out_xyz` and writes the vertex count to `out_count`."
 details = "Copies up to `capacity` world space vertex positions (3 floats each) of a soft body into `out_xyz` and writes the vertex count to `out_count`; call with `capacity` 0 to size the array."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -1023,7 +1023,7 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_add_group_filter"
 kind = "c_function"
-summary = "Registers a collision group filter of `sub_groups` sub groups that all collide except the `pair_count` pairs at `disabled_pairs` (2 indices each) and writes…"
+summary = "Registers a collision group filter of `sub_groups` sub groups that all collide except the `pair_count` pairs at `disabled_pairs`."
 details = "Registers a collision group filter of `sub_groups` sub groups that all collide except the `pair_count` pairs at `disabled_pairs` (2 indices each) and writes its handle; pass the handle plus one as `LunaPhysicsBodyDesc::group_filter`."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -1049,7 +1049,7 @@ since = "2.0"
 [[entry]]
 id = "luna_physics_hair_create"
 kind = "c_function"
-summary = "Grows hair with the settings of `physics.hair.create` (JSON: `entity` to grow on, or `position` of a new head; `strands`, `segments`, `length`, `radius`) and…"
+summary = "Grows hair with the settings of `physics.hair.create`, given as JSON."
 details = "Grows hair with the settings of `physics.hair.create` (JSON: `entity` to grow on, or `position` of a new head; `strands`, `segments`, `length`, `radius`) and writes the entity."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -1085,7 +1085,7 @@ since = "2.0"
 [[entry]]
 id = "luna_platform_step"
 kind = "c_function"
-summary = "Runs one frame `dt` seconds after the last without a window: hands the advanced frame clock to `luna.platform`, which applies simulated input and updates the…"
+summary = "Runs one frame `dt` seconds after the last without a window."
 details = "Runs one frame `dt` seconds after the last without a window: hands the advanced frame clock to `luna.platform`, which applies simulated input and updates the input actions, and runs the schedule."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -1148,7 +1148,7 @@ since = "2.0"
 [[entry]]
 id = "luna_cursor_set_shape_image"
 kind = "c_function"
-summary = "Shows a `width` x `height` RGBA8 picture wherever the `LUNA_CURSOR_*` `shape` is asked for, pointing with pixel (`hotspot_x`, `hotspot_y`); a null `rgba`…"
+summary = "Shows a `width` x `height` RGBA8 picture wherever the `LUNA_CURSOR_*` `shape` is asked for, pointing with pixel (`hotspot_x`, `hotspot_y`)."
 details = "Shows a `width` x `height` RGBA8 picture wherever the `LUNA_CURSOR_*` `shape` is asked for, pointing with pixel (`hotspot_x`, `hotspot_y`); a null `rgba` restores the system cursor."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -1203,7 +1203,7 @@ since = "2.0"
 [[entry]]
 id = "luna_dropped_file_read"
 kind = "c_function"
-summary = "Writes the bytes of a file dropped onto the window (a name from a `files_dropped` event) to `out`; `LUNA_ERR_NOT_FOUND` for files that were not dropped or…"
+summary = "Writes the bytes of a file dropped onto the window (a name from a `files_dropped` event) to `out`."
 details = "Writes the bytes of a file dropped onto the window (a name from a `files_dropped` event) to `out`; `LUNA_ERR_NOT_FOUND` for files that were not dropped or cannot be read."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -1456,7 +1456,7 @@ since = "2.2"
 [[entry]]
 id = "luna_world_snapshot"
 kind = "c_function"
-summary = "Saves the World into `out` (release it with `luna_buf_free`): descriptors, symbols, singletons, entity ids, components not flagged transient, blobs and, with…"
+summary = "Saves the World into `out` (release it with `luna_buf_free`)."
 details = "Saves the World into `out` (release it with `luna_buf_free`): descriptors, symbols, singletons, entity ids, components not flagged transient, blobs and, with `channels`, the events channels keep."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },
@@ -1501,7 +1501,7 @@ since = "2.4"
 [[entry]]
 id = "luna_agent_link_add_module"
 kind = "c_function"
-summary = "Adds and enables the `luna.agent_link` module, which connects to the MCP bridge at `ws://127.0.0.1:<port>` (`port` 0: the default, 7710) and reconnects…"
+summary = "Adds and enables the `luna.agent_link` module, which connects to the MCP bridge at `ws://127.0.0.1:<port>`."
 details = "Adds and enables the `luna.agent_link` module, which connects to the MCP bridge at `ws://127.0.0.1:<port>` (`port` 0: the default, 7710) and reconnects whenever it is not there; enables it again if it was disabled. Every `luna_app_update` then answers the bridge's requests: they run after the frame, and their replies are sent the frame after."
 params = [
   { name = "app", type = "LunaApp*", summary = "The App." },

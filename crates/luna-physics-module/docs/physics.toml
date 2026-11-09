@@ -333,7 +333,7 @@ fields = [
 [[entry]]
 id = "luna-physics-module::JointState"
 kind = "component"
-summary = "Written by the module on a joint entity: whether its constraint exists (`Self::LIVE`), waits for a body or a coupled joint (`Self::DETACHED`) or cannot be…"
+summary = "Written by the module on a joint entity: whether its constraint exists (`Self::LIVE`)."
 fields = [
   { name = "status", type = "u32" },
 ]
@@ -556,7 +556,7 @@ fields = [
 [[entry]]
 id = "luna-physics-module::Character"
 kind = "component"
-summary = "A character of `luna.physics`: `kind` is `CHARACTER_VIRTUAL` or `CHARACTER_RIGID`, `shape` its shape entity (a child of the character's), `layer` the object…"
+summary = "A character of `luna.physics`: `kind` is `CHARACTER_VIRTUAL` or `CHARACTER_RIGID`, `shape` its shape entity (a child of the character's)."
 fields = [
   { name = "kind", type = "u32" },
   { name = "shape", type = "entity" },
@@ -566,7 +566,7 @@ fields = [
 [[entry]]
 id = "luna-physics-module::CharacterInput"
 kind = "component"
-summary = "What the character should do: `velocity` is the desired horizontal velocity (m/s, the component along up is ignored), `jump` a jump speed (m/s) used up at the…"
+summary = "What the character should do: `velocity` is the desired horizontal velocity (m/s, the component along up is ignored)."
 fields = [
   { name = "velocity", type = "f32[3]" },
   { name = "jump", type = "f32" },
@@ -657,16 +657,6 @@ fields = [
 ]
 
 [[entry]]
-id = "luna-renderer::Camera"
-kind = "component"
-summary = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians); views wider than 16:9 keep the horizontal field of view of 16:9…"
-fields = [
-  { name = "fov_y", type = "f32" },
-  { name = "near", type = "f32" },
-  { name = "active", type = "u32" },
-]
-
-[[entry]]
 id = "luna-physics-module::ContactEvent"
 kind = "channel"
 summary = "Two bodies' sub shapes began or ended touching in fixed step `step`."
@@ -713,7 +703,7 @@ returns = "luna-scene::Empty"
 [[entry]]
 id = "luna.physics.codec.v1.encode"
 kind = "api"
-summary = "Writes blob `blob` of `entity` as JSON text into its blob `luna-scene::json`, in the form `decode` reads; a shape that is not a primitive is written as its…"
+summary = "Writes blob `blob` of `entity` as JSON text into its blob `luna-scene::json`, in the form `decode` reads."
 details = "Writes blob `blob` of `entity` as JSON text into its blob `luna-scene::json`, in the form `decode` reads; a shape that is not a primitive is written as its bytes (a JSON array, which scene files read without the codec). `INVALID` for bytes the blob cannot hold, `NOT_FOUND` for another blob."
 params = [
   { name = "entity", type = "entity" },

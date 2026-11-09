@@ -95,7 +95,16 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
         .modules()
         .flat_map(|(_, e)| e.iter().map(|e| e.id.clone()))
         .collect();
-    let needed = registered(&app, module);
+    let mut needed = registered(&app, module);
+    // A static module may register another crate's component or channel first (a query of its
+    // systems); that crate's module documents it.
+    let crates: BTreeSet<&str> = files.iter().filter_map(|f| f.split('/').nth(1)).collect();
+    if rec.manifest.build == crate::Build::Static {
+        needed.retain(|(k, id)| {
+            !matches!(*k, "component" | "channel")
+                || id.split_once("::").is_none_or(|(c, _)| crates.contains(c))
+        });
+    }
 
     let mut drafts = Vec::new();
     for (kind, id) in &needed {
@@ -128,7 +137,13 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
             }
         }
         let checked = ["capability", "component", "channel", "singleton", "api"];
+        let elsewhere = match e.kind.as_str() {
+            "component" => app.world.component_id_by_name(&e.id).is_some(),
+            "channel" => app.world.channel_id(&e.id).is_some(),
+            _ => false,
+        };
         if checked.contains(&e.kind.as_str())
+            && !elsewhere
             && !needed.iter().any(|(k, id)| *k == e.kind && *id == e.id)
         {
             bad(format!(

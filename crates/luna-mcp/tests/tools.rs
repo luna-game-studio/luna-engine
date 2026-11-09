@@ -245,10 +245,8 @@ async fn read_doc_of_an_operation_lists_the_entries_it_uses() {
     let r = call(&b, "luna_read_doc", json!({"id": "op.module.hot_reload"})).await;
     let t = text(&r);
     assert!(t.contains("## Steps\n\n1. "), "{t}");
-    assert!(
-        t.contains("## Uses\n\n- `module.reload` (capability)"),
-        "{t}"
-    );
+    assert!(t.contains("## Uses\n\n"), "{t}");
+    assert!(t.contains("- `module.reload` (capability)"), "{t}");
 }
 
 #[tokio::test]

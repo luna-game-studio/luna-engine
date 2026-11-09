@@ -95,7 +95,7 @@ summary = "Backend, frame time, the last frame's counts and a recent frame's vis
 [[entry]]
 id = "luna-renderer::MeshInstance"
 kind = "component"
-summary = "Draws mesh entity `mesh` with material entity `material` (none: the default material) at the entity's `luna-scene` pose (`RenderTransform`, else…"
+summary = "Draws mesh entity `mesh` with material entity `material` at the entity's pose."
 fields = [
   { name = "mesh", type = "entity" },
   { name = "material", type = "entity" },
@@ -172,7 +172,7 @@ fields = [
 [[entry]]
 id = "luna-renderer::GpuTexture"
 kind = "component"
-summary = "A `width` x `height` GPU texture of `format` (`GpuTexture::RGBA8`, ...) that passes use as `usage`: `GpuTexture::SAMPLED`, `GpuTexture::STORAGE` and…"
+summary = "A `width` x `height` GPU texture of `format` (`GpuTexture::RGBA8`, ...) that passes use as `usage`."
 fields = [
   { name = "width", type = "u32" },
   { name = "height", type = "u32" },
@@ -209,3 +209,13 @@ fields = [
 id = "luna.renderer"
 kind = "singleton"
 summary = "The `luna.renderer` singleton: holds `luna-renderer::RenderSettings`."
+
+[[entry]]
+id = "luna-renderer::Camera"
+kind = "component"
+summary = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians)."
+fields = [
+  { name = "fov_y", type = "f32" },
+  { name = "near", type = "f32" },
+  { name = "active", type = "u32" },
+]

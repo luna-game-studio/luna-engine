@@ -4,14 +4,20 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use luna_app::{App, ModuleError};
 use luna_renderer::*;
 use serde_json::{Value, json};
 
 /// Builds the example GPU counter natively and installs it with its manifest as
-/// `gpu_counter.<ext>`, the file the App loads.
+/// `gpu_counter.<ext>`, the file the App loads, once per test run: tests run in parallel.
 fn install() -> PathBuf {
+    static INSTALLED: OnceLock<PathBuf> = OnceLock::new();
+    INSTALLED.get_or_init(build_and_install).clone()
+}
+
+fn build_and_install() -> PathBuf {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let target_dir = workspace.join("target/hot-modules/gpu_counter");
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))

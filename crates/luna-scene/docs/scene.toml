@@ -100,7 +100,7 @@ fields = [
 [[entry]]
 id = "luna.scene.v1.instantiate"
 kind = "api"
-summary = "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies; the copies lose the `luna-ecs::Prefab` tag, the copy's root…"
+summary = "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies."
 details = "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies; the copies lose the `luna-ecs::Prefab` tag, the copy's root gets `luna-scene::PrefabInstance` and is attached under `parent` unless it is 0. `NOT_FOUND` if `prefab` or `parent` is dead."
 params = [
   { name = "prefab", type = "entity" },
@@ -111,7 +111,7 @@ returns = "luna-scene::Root"
 [[entry]]
 id = "luna.scene.v1.load"
 kind = "api"
-summary = "Spawns the binary scene held in blob `luna-scene::scene` of `source` and attaches its root under `parent` unless it is 0; a prefab scene's entities are all…"
+summary = "Spawns the binary scene held in blob `luna-scene::scene` of `source` and attaches its root under `parent` unless it is 0."
 details = "Spawns the binary scene held in blob `luna-scene::scene` of `source` and attaches its root under `parent` unless it is 0; a prefab scene's entities are all tagged `luna-ecs::Prefab`. `NOT_FOUND` if `source` holds no scene, `INVALID` if the bytes are not one."
 params = [
   { name = "source", type = "entity" },

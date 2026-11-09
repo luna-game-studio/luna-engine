@@ -351,7 +351,7 @@ since = "2.3"
 [[entry]]
 id = "read_events"
 kind = "host_function"
-summary = "Like `events_read`, with a 32-byte header per event: `seq: u64`, `step: u64` (the fixed step it was sent in), `record_len: u32`, `payload_len: u32`, `flags:…"
+summary = "Like `events_read`, with a 32-byte header per event: sequence number, fixed step, record and payload lengths, flags."
 details = "Like `events_read`, with a 32-byte header per event: `seq: u64`, `step: u64` (the fixed step it was sent in), `record_len: u32`, `payload_len: u32`, `flags: u32` (bit 0: sent while resimulating), 4 zero bytes. Inside `run_chunk` only a channel the system declares in `reads_events`, else `DENIED`."
 params = [
   { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
@@ -380,7 +380,7 @@ since = "2.3"
 [[entry]]
 id = "mark_changed"
 kind = "host_function"
-summary = "Inside `run_chunk`: marks `row` of the chunk written in every `write_marked` term of the system's query; only marked rows get a new changed tick and a…"
+summary = "Inside `run_chunk`: marks `row` of the chunk written in every `write_marked` term of the system's query."
 details = "Inside `run_chunk`: marks `row` of the chunk written in every `write_marked` term of the system's query; only marked rows get a new changed tick and a change-log entry. `INVALID` for a row outside the chunk; does nothing for a query without `write_marked` terms."
 params = [
   { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },
@@ -392,7 +392,7 @@ since = "2.3"
 [[entry]]
 id = "provide_api"
 kind = "host_function"
-summary = "Provides the API table described by `json` (`{api: {name, minor}, functions: [{name, since, thread, input, output}]}`, `input` and `output` layout…"
+summary = "Provides the API table described by `json` (`{api: {name, minor}, functions: [...]}`)."
 details = "Provides the API table described by `json` (`{api: {name, minor}, functions: [{name, since, thread, input, output}]}`, `input` and `output` layout descriptors; an entry's index is its id); the host calls `luna_module_api_call(api, entry, ..)` for its entries. `INVALID` for a bad description, `CONFLICT` if an enabled module already provides the name."
 params = [
   { name = "ctx", type = "uint64_t", summary = "The load context handle passed to `luna_module_load`." },
@@ -406,7 +406,7 @@ since = "2.4"
 [[entry]]
 id = "use_api"
 kind = "host_function"
-summary = "A handle to the enabled provider of API table `name` at `minor` or later, for `api_call`; the provider becomes a dependency, so the module is suspended while…"
+summary = "A handle to the enabled provider of API table `name` at `minor` or later, for `api_call`."
 details = "A handle to the enabled provider of API table `name` at `minor` or later, for `api_call`; the provider becomes a dependency, so the module is suspended while it is disabled. `NOT_FOUND` if no enabled module provides it."
 params = [
   { name = "ctx", type = "uint64_t", summary = "The load context handle passed to `luna_module_load`." },
@@ -421,7 +421,7 @@ since = "2.4"
 [[entry]]
 id = "api_call"
 kind = "host_function"
-summary = "Calls entry `entry` of the API table behind handle `api`: `input_len` must be the entry's input size and `output_cap` at least its output size, else…"
+summary = "Calls entry `entry` of the API table behind handle `api`."
 details = "Calls entry `entry` of the API table behind handle `api`: `input_len` must be the entry's input size and `output_cap` at least its output size, else `INVALID`; the output is written to the first bytes of `output`. Inside `run_chunk` only `chunk` and `any` entries (an `exclusive` entry is `WRONG_PHASE`); in `invoke` any entry. Returns the provider's status; `NOT_FOUND` for an unknown handle or entry."
 params = [
   { name = "run", type = "uint64_t", summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)." },

@@ -101,7 +101,7 @@ fields = [
 [[entry]]
 id = "luna-ui::UiPlace"
 kind = "component"
-summary = "Placement inside the parent rect: anchors and offsets per side (left, top, right, bottom), grow direction per axis, size flags, custom minimum and maximum (-1…"
+summary = "Placement inside the parent rect: anchors and offsets per side (left, top, right, bottom), grow direction per axis, size flags."
 fields = [
   { name = "anchors", type = "f32[4]" },
   { name = "offsets", type = "f32[4]" },
@@ -322,7 +322,7 @@ fields = [
 [[entry]]
 id = "luna-ui::UiSeparator"
 kind = "component"
-summary = "A line across the node (down it when `vertical`): the theme's `separator` style box in a centred strip as thick as the box's minimum size; `separation` is the…"
+summary = "A line across the node (down it when `vertical`): the theme's `separator` style box in a centred strip as thick as the box's minimum size."
 fields = [
   { name = "vertical", type = "bool" },
 ]
@@ -330,7 +330,7 @@ fields = [
 [[entry]]
 id = "luna-ui::UiNinePatch"
 kind = "component"
-summary = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `patch_margins` (left, top, right, bottom) drawn unscaled and…"
+summary = "A nine-patch of texture entity `texture`: `region` in texels, `patch_margins` drawn unscaled, the centre stretched or tiled."
 fields = [
   { name = "texture", type = "entity" },
   { name = "region", type = "f32[4]" },
@@ -354,13 +354,13 @@ fields = [
 [[entry]]
 id = "luna-ui::UiMargin"
 kind = "component"
-summary = "Lays every child over the node inset by the theme constants `margin_left`, `margin_top`, `margin_right` and `margin_bottom` (not mirrored under RTL; negative…"
+summary = "Lays every child over the node inset by the theme constants `margin_left`, `margin_top`, `margin_right` and `margin_bottom`."
 details = "Lays every child over the node inset by the theme constants `margin_left`, `margin_top`, `margin_right` and `margin_bottom` (not mirrored under RTL; negative values enlarge)."
 
 [[entry]]
 id = "luna-ui::UiAspect"
 kind = "component"
-summary = "Gives each child a `ratio` (width / height) box sized by `stretch` (`STRETCH_*`), at least the child's minimum, aligned in the node by `align_h` and `align_v`…"
+summary = "Gives each child a `ratio` (width / height) box sized by `stretch` (`STRETCH_*`), at least the child's minimum."
 fields = [
   { name = "ratio", type = "f32" },
   { name = "stretch", type = "u8" },
@@ -390,13 +390,13 @@ fields = [
 [[entry]]
 id = "luna-ui::UiInputLog"
 kind = "component"
-summary = "Tag: the node's routed input is appended to the event log as `input` events (`i0` the `INPUT_*` kind, `i1` the record's sequence number in the `InputEvent`…"
+summary = "Tag: the node's routed input is appended to the event log as `input` events."
 details = "Tag: the node's routed input is appended to the event log as `input` events (`i0` the `INPUT_*` kind, `i1` the record's sequence number in the `InputEvent` channel, `f0`, `f1` the pointer in the node's rect space, payload the `InputEvent` record bytes)."
 
 [[entry]]
 id = "luna-ui::UiWindowFocus"
 kind = "component"
-summary = "On a root: the node holding its keyboard focus, and whether its focus style is hidden (focus taken by a click hides it unless…"
+summary = "On a root: the node holding its keyboard focus, and whether its focus style is hidden."
 fields = [
   { name = "owner", type = "entity" },
   { name = "hidden", type = "bool" },
@@ -452,7 +452,7 @@ fields = [
 [[entry]]
 id = "luna-ui::UiStyleBoxTexture"
 kind = "component"
-summary = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `texture_margins` drawn unscaled, the centre bands stretched or…"
+summary = "A nine-patch of texture entity `texture`: `region` in texels (all zero = the whole texture), `texture_margins` drawn unscaled."
 fields = [
   { name = "texture", type = "entity" },
   { name = "modulate", type = "f32[4]" },
