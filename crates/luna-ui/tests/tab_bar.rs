@@ -884,3 +884,49 @@ fn clipped_tabs_scroll_with_the_wheel_and_the_offset_arrows() {
     // Arrows never select.
     assert_eq!(current_tab(ui.world(), b), 0);
 }
+
+#[test]
+fn the_api_table_selects_steps_moves_and_scrolls_tabs() {
+    use luna_abi::status::{FAILED, INVALID, NOT_FOUND};
+    use luna_ui::widgets::tabs::*;
+    let mut ui = UiTestApp::new();
+    let b = bar(&mut ui);
+    titled(&mut ui, b, &["a", "b", "c"]);
+    let api = ui.app.api(tabs_api::NAME).unwrap();
+    let w = &mut ui.app.world;
+    let sel = |tab| TabSelect { node: Some(b), tab };
+    tabs_api::select(&api, &mut *w, &sel(2)).unwrap();
+    assert_eq!(current_tab(w, b), 2);
+    assert_eq!(
+        tabs_api::select(&api, &mut *w, &sel(7)).unwrap_err(),
+        INVALID
+    );
+    let step = |forward| TabStep {
+        node: Some(b),
+        forward,
+    };
+    tabs_api::select_available(&api, &mut *w, &step(0)).unwrap();
+    assert_eq!(current_tab(w, b), 1);
+    tabs_api::select_available(&api, &mut *w, &step(1)).unwrap();
+    assert_eq!(
+        tabs_api::select_available(&api, &mut *w, &step(1)).unwrap_err(),
+        FAILED
+    );
+    let mv = TabMove {
+        node: Some(b),
+        from: 2,
+        to: 0,
+    };
+    tabs_api::move_tab(&api, &mut *w, &mv).unwrap();
+    assert_eq!(tab_title(w, b, 0), "c");
+    assert_eq!(current_tab(w, b), 0);
+    tabs_api::ensure_visible(&api, &mut *w, &sel(1)).unwrap();
+    let nobody = TabSelect {
+        node: Some(w.spawn((UiTab::default(),))),
+        tab: 0,
+    };
+    assert_eq!(
+        tabs_api::select(&api, &mut *w, &nobody).unwrap_err(),
+        NOT_FOUND
+    );
+}

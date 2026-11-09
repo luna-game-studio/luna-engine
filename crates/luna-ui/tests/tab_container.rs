@@ -712,3 +712,58 @@ fn the_menu_button_shows_with_a_popup_and_opens_it() {
     );
     assert!(overlay::is_shown(ui.world(), popup));
 }
+
+/// The renderer on the null backend and the UI module, 400² logical pixels.
+fn drawing_app() -> luna_app::App {
+    use luna_renderer::{Backend, RendererConfig, RendererModule, Target};
+    let mut app = luna_app::App::new();
+    let config = RendererConfig {
+        target: Target::Offscreen {
+            width: 400,
+            height: 400,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    };
+    app.add_module(RendererModule::new(config)).unwrap();
+    app.add_module(UiModule::default()).unwrap();
+    set_screen_size(&mut app.world, [400.0; 2], 1.0);
+    app
+}
+
+/// The rects of the drawn style boxes, back to front.
+fn boxes(app: &mut luna_app::App) -> Vec<[f32; 4]> {
+    use luna_renderer::{PrimKind, UiDrawData};
+    let root = screen_root(&mut app.world).unwrap();
+    let ui = UiDrawData::read(&app.world, root);
+    let prims = ui.order.iter().map(|&i| ui.prims[i as usize]);
+    let boxes = prims.filter(|p| p.kind_flags & 0xff == PrimKind::StyleBox as u32);
+    boxes.map(|p| p.rect).collect()
+}
+
+#[test]
+fn the_panel_and_the_tabs_are_drawn_with_the_current_tab_last() {
+    let mut app = drawing_app();
+    let root = screen_root(&mut app.world).unwrap();
+    let c = spawn(&mut app.world, "tab_container", Some(root)).unwrap();
+    for name in ["first", "second"] {
+        let p = spawn(&mut app.world, "control", Some(c)).unwrap();
+        set_name(&mut app.world, p, name);
+    }
+    set_size(&mut app.world, c, [300.0, 200.0], false).unwrap();
+    app.update();
+    set_current_tab(&mut app.world, c, 1).unwrap();
+    app.update();
+    let bar = container_bar(&mut app.world, c);
+    // Drawn rects are in each node's own space.
+    let t0 = tab_rect(&mut app.world, c, 0);
+    let t1 = tab_rect(&mut app.world, c, 1);
+    let header = app.world.get::<UiRect>(bar).unwrap().size[1];
+    let drawn = boxes(&mut app);
+    let at = |r: [f32; 4]| drawn.iter().position(|&d| d == r);
+    let panel = at([0.0, header, 300.0, 200.0 - header]);
+    assert!(panel.is_some(), "{drawn:?}");
+    let (a, b) = (at(t0).expect("tab 0 drawn"), at(t1).expect("tab 1 drawn"));
+    assert!(a < b, "the current tab is drawn last: {drawn:?}");
+    assert!(panel < Some(a), "{drawn:?}");
+}
