@@ -108,6 +108,7 @@ pub use widgets::split::{
     SPLIT_PANES_BLOB, UiSplitDragger, clamp_split_offset, set_split_offset, set_split_offsets,
     split_action, split_draggers, split_offsets, step_split_offset,
 };
+pub use widgets::subviewport::UiSubViewportHost;
 pub use widgets::tab_container::{
     MENU_BUTTON_PART, NAME_BLOB, PAGE_DRAG, POSITION_BOTTOM, POSITION_TOP, TAB_BAR_PART,
     UiTabContainer, container_bar, current_tab_control, pages, tab_control, tab_idx_from_control,
@@ -120,6 +121,7 @@ pub use widgets::tabs::{
     select_previous_available, set_current_tab, set_deselect_enabled, set_tab_count,
     set_tab_offset, set_tab_title, tab_at, tab_entities, tab_idx_at_point, tab_rect, tab_title,
 };
+pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiReferenceRect, UiSeparator, UiTextureRect,
     set_nine_patch_texture,
@@ -171,6 +173,8 @@ pub fn init(world: &mut World) {
     widgets::visuals::register(world);
     widgets::split::register(world);
     widgets::joystick::register(world);
+    widgets::subviewport::register(world);
+    widgets::video::register(world);
     widgets::panner::register(world);
     widgets::range::register(world);
     widgets::button::register(world);

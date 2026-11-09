@@ -174,7 +174,8 @@ fn release(world: &mut World, root: Entity, owner: Entity, cause: u32) {
 }
 
 /// A left press on `pressed` focuses the first node from it up that takes focus on click, if
-/// that node is hovered, stopping at a node that stops the mouse and at a top-level node.
+/// that node is hovered, stopping at a node that stops the mouse and at a top-level node. In a
+/// root a sub-viewport host shows, the host's tree is clicked too, from the host.
 pub(crate) fn click(world: &mut World, pressed: Entity, hovered: &[Entity], cause: u32) {
     let mut x = pressed;
     loop {
@@ -182,15 +183,18 @@ pub(crate) fn click(world: &mut World, pressed: Entity, hovered: &[Entity], caus
             if hovered.contains(&x) {
                 let _ = grab(world, x, true, cause);
             }
-            return;
+            break;
         }
         if hit::filter(world, x) == MOUSE_STOP || hit::is_top(world, x) {
-            return;
+            break;
         }
         match tree::parent(world, x) {
             Some(p) if !hit::is_root(world, p) => x = p,
-            _ => return,
+            _ => break,
         }
+    }
+    if let Some(h) = widgets::subviewport::tree_host(world, pressed) {
+        click(world, h, hovered, cause);
     }
 }
 

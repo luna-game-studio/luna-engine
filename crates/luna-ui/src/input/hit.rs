@@ -127,7 +127,9 @@ fn find_at(world: &World, e: Entity, p: [f32; 2], parent_enabled: bool) -> Optio
             }
         }
     }
-    (filter_with(world, e, on) != MOUSE_IGNORE && has_point(world, e, p)).then_some(e)
+    let hit = filter_with(world, e, on) != MOUSE_IGNORE && has_point(world, e, p);
+    // A sub-viewport host is hit through the nodes of the root it shows.
+    hit.then(|| widgets::subviewport::find(world, e, p).unwrap_or(e))
 }
 
 /// The nodes searched one after another under `root`: its children and its visible
