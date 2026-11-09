@@ -295,7 +295,7 @@
 
 ## E. 最终验收
 
-- [x] `cargo test --workspace` 全绿（release：1124 个测试通过，0 失败；R11-44 复跑 debug：2987 个通过，0 失败，24 个忽略）
+- [x] `cargo test --workspace` 全绿（release：1124 个测试通过，0 失败；R11-44 复跑 debug：2993 个通过，0 失败，24 个忽略）
 - [x] luna-physics 五种特性配置全绿（default、double-precision、cross-platform-deterministic、object-layer-u32、全部；各 663 个，确定性配置另含原生对 wasm32 的逐帧对照）
 - [x] `cargo clippy --workspace --all-targets -D warnings`（默认、开 Vulkan 特性、luna-physics 全特性）、`cargo fmt --check`
 - [x] wasm32 构建：luna-demo、luna-physics、luna-physics-module、luna-physics-hair、luna-renderer、luna-ecs、luna-vgeo、hot-counter（R11-44 另含 luna、luna-app、luna-ui、luna-logic、luna-scene、luna-video、luna-example-gameplay）

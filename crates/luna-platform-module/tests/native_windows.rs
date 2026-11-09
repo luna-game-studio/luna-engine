@@ -146,7 +146,7 @@ fn without_native_windows_the_platform_says_so() {
 
 #[test]
 fn a_native_windows_screen_reader_shows_on_its_entity() {
-    let mut app = with_windows();
+    let (mut app, _host) = with_windows();
     let e: Entity = app.world.spawn((NativeWindow {
         present: None,
         position: [0.0; 2],
