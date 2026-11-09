@@ -1,0 +1,601 @@
+//! The pointer on a text edit: drag, word, line and Shift-click selection, Alt-click carets,
+//! dragging text, the middle button and the context menu (Godot's TextEdit mouse oracles).
+
+use luna_ecs::Entity;
+use luna_platform::{InputEvent, Modifiers, MouseButton};
+use luna_text::{MultilineBuffer, SelectionMode};
+use luna_ui::testing::UiTestApp;
+use luna_ui::widgets::line_edit::UiTextEdit;
+use luna_ui::widgets::text_edit::*;
+use luna_ui::*;
+
+const NONE: Modifiers = Modifiers {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    meta: false,
+};
+const SHIFT: Modifiers = Modifiers {
+    shift: true,
+    ..NONE
+};
+const ALT: Modifiers = Modifiers { alt: true, ..NONE };
+
+/// A focused 200 × 200 text edit and the pointer.
+struct Pad {
+    ui: UiTestApp,
+    e: Entity,
+    held: bool,
+    last: [f32; 2],
+}
+
+impl Pad {
+    fn new(text: &str) -> Pad {
+        let mut ui = UiTestApp::new();
+        let e = ui.spawn("text_edit", ui.root);
+        ui.place(e).offsets = [0.0, 0.0, 200.0, 200.0];
+        text_edit(ui.world(), e, |t| t.set_text(text)).unwrap();
+        input::grab_focus(ui.world(), e).unwrap();
+        ui.step();
+        ui.events();
+        Pad {
+            ui,
+            e,
+            held: false,
+            last: [0.0; 2],
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        text_edit(self.ui.world(), self.e, |t| t.set_text(text)).unwrap();
+        self.ui.step();
+    }
+
+    /// The centre of the grapheme at (`line`, `col`), like Godot's `get_center` of an integer
+    /// rect.
+    fn at(&mut self, line: usize, col: usize) -> [f32; 2] {
+        let r = text_edit_rect_at(self.ui.world(), self.e, line, col);
+        [r[0] + (r[2] / 2.0).floor(), r[1] + (r[3] / 2.0).floor()]
+    }
+
+    /// 2 units right of the centre, past the middle of the grapheme.
+    fn past(&mut self, line: usize, col: usize) -> [f32; 2] {
+        let [x, y] = self.at(line, col);
+        [x + 2.0, y]
+    }
+
+    fn press(&mut self, p: [f32; 2], m: Modifiers) {
+        if self.held {
+            // Godot's tests press again without releasing; release where the pointer is.
+            self.release(self.last);
+        }
+        self.ui.input(vec![InputEvent::Modifiers(m)]);
+        self.ui.mouse_button(p, MouseButton::Left, true);
+        self.ui.input(vec![InputEvent::Modifiers(NONE)]);
+        (self.held, self.last) = (true, p);
+    }
+
+    fn release(&mut self, p: [f32; 2]) {
+        self.ui.mouse_button(p, MouseButton::Left, false);
+        self.last = p;
+        self.held = false;
+    }
+
+    fn motion(&mut self, p: [f32; 2]) {
+        self.ui.mouse_motion(p);
+        self.last = p;
+    }
+
+    /// Godot's `SEND_GUI_DOUBLE_CLICK`: a click, then the second press.
+    fn double(&mut self, p: [f32; 2], m: Modifiers) {
+        // Far from any earlier press in time, so the first press is a single click.
+        self.ui.advance(1.0);
+        self.press(p, m);
+        self.release(p);
+        self.press(p, m);
+    }
+
+    fn b(&mut self) -> MultilineBuffer {
+        text_edit_buffer(self.ui.world(), self.e).unwrap()
+    }
+
+    fn edit<R>(&mut self, f: impl FnOnce(&mut luna_text::MultilineEdit) -> R) -> R {
+        text_edit(self.ui.world(), self.e, f).unwrap()
+    }
+
+    /// `UiTextEdit::selecting`.
+    fn selecting(&mut self, on: bool) {
+        self.ui.get_mut::<UiTextEdit>(self.e).selecting = on;
+        self.ui.step();
+    }
+
+    fn dragging(&mut self) -> bool {
+        text_edit_is_dragging_cursor(self.ui.world(), self.e)
+    }
+}
+
+/// Selection of caret `c`: (origin line, origin column, caret line, caret column).
+fn sel(b: &MultilineBuffer, c: usize) -> (usize, usize, usize, usize) {
+    (
+        b.selection_origin_line(c),
+        b.selection_origin_column(c),
+        b.caret_line(c),
+        b.caret_column(c),
+    )
+}
+
+fn caret(b: &MultilineBuffer, c: usize) -> (usize, usize) {
+    (b.caret_line(c), b.caret_column(c))
+}
+
+#[test]
+fn dragging_the_pointer_selects_from_the_press() {
+    let mut p = Pad::new("this is some text\nfor selection");
+
+    // Click and drag to make a selection.
+    let a = p.at(1, 0);
+    p.press(a, NONE);
+    let z = p.past(1, 5);
+    p.motion(z);
+    let b = p.b();
+    assert!(b.has_selection(None));
+    assert_eq!(b.selected_text(None), "for s");
+    assert_eq!(b.selection_mode, SelectionMode::Pointer);
+    assert_eq!(sel(&b, 0), (1, 0, 1, 5));
+    assert!(b.is_caret_after_selection_origin(0));
+    assert!(p.dragging());
+
+    // Releasing finishes.
+    p.release(z);
+    assert_eq!(p.b().selected_text(None), "for s");
+    let m = p.past(1, 9);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "for s");
+    assert_eq!(sel(&b, 0), (1, 0, 1, 5));
+    assert!(b.is_caret_after_selection_origin(0));
+
+    // Clicking clears selection.
+    let c = p.past(0, 7);
+    p.press(c, NONE);
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 7));
+
+    // Cannot select when disabled, but caret still moves.
+    p.selecting(false);
+    let c = p.at(1, 0);
+    p.press(c, NONE);
+    assert_eq!(caret(&p.b(), 0), (1, 0));
+    let m = p.past(1, 5);
+    p.motion(m);
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (1, 5));
+    p.selecting(true);
+
+    // Only the last caret moves when adding a selection.
+    p.edit(|t| {
+        t.set_caret_line(0, -1, 0);
+        t.set_caret_column(4, 0);
+        t.add_caret(0, 15);
+        t.select((0, 11), (0, 15), 1);
+    });
+    let c = p.past(1, 5);
+    p.press(c, ALT);
+    let m = p.at(1, 0);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.caret_count(), 3);
+    assert_eq!(b.selection_mode, SelectionMode::Pointer);
+    assert!(!b.has_selection(Some(0)));
+    assert_eq!(caret(&b, 0), (0, 4));
+    assert!(b.has_selection(Some(1)));
+    assert_eq!(sel(&b, 1), (0, 11, 0, 15));
+    assert!(b.has_selection(Some(2)));
+    assert_eq!(b.selected_text(Some(2)), "for s");
+    assert_eq!(sel(&b, 2), (1, 5, 1, 0));
+    assert!(!b.is_caret_after_selection_origin(2));
+
+    // Overlapping carets and selections merge.
+    let m = p.past(0, 3);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.caret_count(), 1);
+    assert_eq!(b.selected_text(None), "s is some text\nfor s");
+    assert_eq!(b.selection_mode, SelectionMode::Pointer);
+    assert_eq!(sel(&b, 0), (1, 5, 0, 3));
+    assert!(!b.is_caret_after_selection_origin(0));
+
+    // Entering text stops selecting.
+    p.edit(|t| t.insert_text_at_caret("a", None));
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(b.text(), "thiaelection");
+    assert_eq!(caret(&b, 0), (0, 4));
+    p.release(m);
+    let m = p.past(0, 10);
+    p.motion(m);
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 4));
+
+    // Wrapped lines: line 0 wraps 'this is ', 'some text'; line 1 'for ', 'selection'.
+    p.ui.get_mut::<UiTextArea>(p.e).wrap_mode = WRAP_BOUNDARY;
+    p.text("this is some text\nfor selection");
+    p.ui.place(p.e).offsets = [0.0, 0.0, 110.0, 100.0];
+    p.ui.step();
+    assert!(p.edit(|t| t.is_line_wrapped(0)));
+
+    // Select to the first character of a wrapped row.
+    let a = p.at(0, 11);
+    p.press(a, NONE);
+    let m = p.at(0, 8);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "so");
+    assert_eq!(b.selection_mode, SelectionMode::Pointer);
+    assert_eq!(sel(&b, 0), (0, 10, 0, 8));
+    assert!(p.dragging());
+}
+
+#[test]
+fn a_double_click_selects_words_and_dragging_grows_by_words() {
+    let mut p = Pad::new("this is some text\nfor selection\n");
+
+    // Double click to select a word.
+    let c = p.past(1, 2);
+    p.double(c, NONE);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "for");
+    assert_eq!(b.selection_mode, SelectionMode::Word);
+    assert_eq!(sel(&b, 0), (1, 0, 1, 3));
+    assert!(b.is_caret_after_selection_origin(0));
+
+    // Moving the pointer selects whole words.
+    let m = p.past(1, 6);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "for selection");
+    assert_eq!(b.selection_mode, SelectionMode::Word);
+    assert_eq!(sel(&b, 0), (1, 0, 1, 13));
+    assert!(p.dragging());
+
+    // A word before the first one reverses the direction and keeps the first word.
+    let m = p.at(0, 10);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "some text\nfor");
+    assert_eq!(sel(&b, 0), (1, 3, 0, 8));
+    assert!(!b.is_caret_after_selection_origin(0));
+
+    // Releasing finishes.
+    p.release(m);
+    assert_eq!(p.b().selected_text(None), "some text\nfor");
+    let m = p.at(1, 2);
+    p.motion(m);
+    assert_eq!(p.b().selected_text(None), "some text\nfor");
+    p.edit(|t| t.deselect(None));
+
+    // Word mode starts on an empty line too.
+    let c = p.past(2, 0);
+    p.double(c, NONE);
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(b.selection_mode, SelectionMode::Word);
+    assert_eq!(caret(&b, 0), (2, 0));
+    let m = p.at(1, 9);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "selection\n");
+    assert_eq!(sel(&b, 0), (2, 0, 1, 4));
+
+    // Clicking clears selection.
+    let c = p.at(0, 0);
+    p.press(c, NONE);
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 0));
+    p.release(c);
+
+    // A word is selected from its left and its right end.
+    let c = p.past(0, 8);
+    p.double(c, NONE);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "some");
+    assert_eq!(sel(&b, 0), (0, 8, 0, 12));
+    let c = p.past(0, 12);
+    p.double(c, NONE);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "some");
+    assert_eq!(b.selection_mode, SelectionMode::Word);
+    assert_eq!(sel(&b, 0), (0, 8, 0, 12));
+
+    let m = p.at(1, 9);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "some text\nfor selection");
+    assert_eq!(sel(&b, 0), (0, 8, 1, 13));
+    let m = p.at(0, 10);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "some");
+    assert_eq!(sel(&b, 0), (0, 8, 0, 12));
+    // Godot releases at (0, 15) without moving the pointer there.
+    p.release(m);
+
+    // Alt adds a selection without touching the old one.
+    let c = p.past(1, 5);
+    p.press(c, ALT);
+    let m = p.past(1, 8);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selection_mode, SelectionMode::Pointer);
+    assert_eq!(b.caret_count(), 2);
+    assert_eq!(b.selected_text(Some(0)), "some");
+    assert_eq!(sel(&b, 0), (0, 8, 0, 12));
+    assert_eq!(b.selected_text(Some(1)), "ele");
+    assert_eq!(sel(&b, 1), (1, 5, 1, 8));
+
+    // Shift and a double click extend the selection in word mode.
+    let r = p.at(1, 8);
+    p.release(r);
+    p.edit(|t| t.remove_secondary_carets());
+    let c = p.past(1, 7);
+    p.double(c, SHIFT);
+    let b = p.b();
+    assert_eq!(b.selection_mode, SelectionMode::Word);
+    assert_eq!(b.selected_text(None), "some text\nfor selection");
+    assert_eq!(sel(&b, 0), (0, 8, 1, 13));
+
+    // Cannot select when disabled, but the caret still moves to the end of the word.
+    p.selecting(false);
+    let c = p.past(1, 1);
+    p.double(c, NONE);
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (1, 3));
+    p.selecting(true);
+
+    // Word mode starts off a word too.
+    p.text("this is  some text\nwith an extra space\n");
+    let c = p.past(0, 8);
+    p.double(c, NONE);
+    let b = p.b();
+    assert_eq!(b.selection_mode, SelectionMode::Word);
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 8));
+    let m = p.at(1, 13);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), " some text\nwith an extra");
+    assert_eq!(sel(&b, 0), (0, 8, 1, 13));
+
+    // The direction reverses without keeping the earlier selection.
+    let m = p.at(0, 0);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "this is ");
+    assert_eq!(sel(&b, 0), (0, 8, 0, 0));
+
+    // Back at the first point, nothing is selected.
+    let m = p.past(0, 8);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selection_mode, SelectionMode::Word);
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 8));
+}
+
+#[test]
+fn a_triple_click_selects_lines_and_dragging_grows_by_lines() {
+    let mut p = Pad::new("this is some text\nfor selection\nwith 3 lines");
+    let triple = |p: &mut Pad, line: usize, col: usize, past: bool, m: Modifiers| {
+        let c = if past {
+            p.past(line, col)
+        } else {
+            p.at(line, col)
+        };
+        p.double(c, m);
+        let c = p.at(line, col);
+        p.release(c);
+        p.press(c, m);
+    };
+
+    triple(&mut p, 1, 2, false, NONE);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "for selection\n");
+    assert_eq!(b.selection_mode, SelectionMode::Line);
+    assert_eq!(sel(&b, 0), (1, 0, 2, 0));
+    assert!(b.is_caret_after_selection_origin(0));
+
+    // Moving selects whole lines; above reverses the direction.
+    let m = p.at(0, 10);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "this is some text\nfor selection");
+    assert_eq!(b.selection_mode, SelectionMode::Line);
+    assert_eq!(sel(&b, 0), (1, 13, 0, 0));
+    assert!(!b.is_caret_after_selection_origin(0));
+    assert!(p.dragging());
+
+    // Down to the last line the caret goes to its end.
+    let m = p.at(2, 10);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "for selection\nwith 3 lines");
+    assert_eq!(sel(&b, 0), (1, 0, 2, 12));
+
+    // Releasing finishes.
+    p.release(m);
+    let m = p.at(1, 2);
+    p.motion(m);
+    assert_eq!(p.b().selected_text(None), "for selection\nwith 3 lines");
+
+    // Clicking clears selection.
+    let c = p.at(0, 0);
+    p.press(c, NONE);
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (0, 0));
+    p.release(c);
+
+    // Line mode starts on an empty line.
+    p.text("this is some text\n\nfor selection\nwith 4 lines");
+    triple(&mut p, 1, 0, true, NONE);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "\n");
+    assert_eq!(b.selection_mode, SelectionMode::Line);
+    assert_eq!(sel(&b, 0), (1, 0, 2, 0));
+    let m = p.at(2, 9);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "\nfor selection\n");
+    assert_eq!(sel(&b, 0), (1, 0, 3, 0));
+
+    // Alt adds a selection without touching the old one.
+    let c = p.at(0, 3);
+    p.press(c, ALT);
+    let m = p.past(0, 4);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selection_mode, SelectionMode::Pointer);
+    assert_eq!(b.caret_count(), 2);
+    assert_eq!(b.selected_text(Some(0)), "\nfor selection\n");
+    assert_eq!(sel(&b, 0), (1, 0, 3, 0));
+    assert_eq!(b.selected_text(Some(1)), "is");
+    assert_eq!(sel(&b, 1), (0, 2, 0, 4));
+    p.release(m);
+    p.edit(|t| {
+        t.remove_secondary_carets();
+        t.deselect(None);
+    });
+
+    // The last line selected puts the caret at its end.
+    triple(&mut p, 3, 3, false, NONE);
+    let b = p.b();
+    assert_eq!(b.selection_mode, SelectionMode::Line);
+    assert_eq!(b.selected_text(None), "with 4 lines");
+    assert_eq!(sel(&b, 0), (3, 0, 3, 12));
+
+    // Above reverses the direction.
+    let m = p.at(2, 10);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "for selection\nwith 4 lines");
+    assert_eq!(sel(&b, 0), (3, 12, 2, 0));
+    p.release(m);
+
+    // Shift and a triple click extend the selection and restart line mode.
+    triple(&mut p, 0, 9, true, SHIFT);
+    let b = p.b();
+    assert_eq!(b.selection_mode, SelectionMode::Line);
+    assert_eq!(
+        b.selected_text(None),
+        "this is some text\n\nfor selection\nwith 4 lines"
+    );
+    assert_eq!(sel(&b, 0), (3, 12, 0, 0));
+
+    // Cannot select when disabled, but the caret moves to the start of the next line.
+    p.selecting(false);
+    triple(&mut p, 0, 2, false, NONE);
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (1, 0));
+}
+
+#[test]
+fn shift_click_selects_from_the_caret() {
+    let mut p = Pad::new("this is some text\nfor selection");
+    let click = |p: &mut Pad, at: [f32; 2], m: Modifiers| {
+        p.ui.advance(1.0);
+        p.press(at, m);
+    };
+
+    // Shift click selects from the previous caret position.
+    let c = p.past(1, 1);
+    click(&mut p, c, NONE);
+    p.release(c);
+    let c = p.past(1, 5);
+    click(&mut p, c, SHIFT);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "or s");
+    assert_eq!(b.selection_mode, SelectionMode::Pointer);
+    assert_eq!(sel(&b, 0), (1, 1, 1, 5));
+    assert!(b.is_caret_after_selection_origin(0));
+    p.release(c);
+
+    // Above switches the direction from the first position.
+    let c = p.past(0, 6);
+    click(&mut p, c, SHIFT);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "s some text\nf");
+    assert_eq!(sel(&b, 0), (1, 1, 0, 6));
+    assert!(!b.is_caret_after_selection_origin(0));
+    p.release(c);
+
+    // Clicking clears selection.
+    let c = p.past(1, 7);
+    click(&mut p, c, NONE);
+    p.release(c);
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (1, 7));
+
+    // Cannot select when disabled, but the caret moves.
+    p.selecting(false);
+    let c = p.at(1, 0);
+    click(&mut p, c, NONE);
+    p.release(c);
+    assert_eq!(caret(&p.b(), 0), (1, 0));
+    let c = p.past(1, 5);
+    click(&mut p, c, SHIFT);
+    let b = p.b();
+    assert!(!b.has_selection(None));
+    assert_eq!(caret(&b, 0), (1, 5));
+    p.release(c);
+    p.selecting(true);
+
+    // Shift click selects from a caret moved by code.
+    let c = p.past(0, 1);
+    click(&mut p, c, NONE);
+    p.release(c);
+    p.edit(|t| t.set_caret_column(5, 0));
+    let c = p.past(0, 13);
+    click(&mut p, c, SHIFT);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "is some ");
+    assert_eq!(sel(&b, 0), (0, 5, 0, 13));
+    p.release(c);
+    p.edit(|t| t.deselect(None));
+
+    // Shift click with a selection moves its caret end.
+    p.edit(|t| t.select((1, 2), (1, 5), 0));
+    let c = p.past(1, 8);
+    click(&mut p, c, SHIFT);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "r sele");
+    assert_eq!(sel(&b, 0), (1, 2, 1, 8));
+    p.release(c);
+    p.edit(|t| t.deselect(None));
+
+    // Shift selecting after word mode keeps the word selected.
+    let c = p.past(0, 6);
+    p.double(c, NONE);
+    p.release(c);
+    let b = p.b();
+    assert_eq!(b.selected_text(None), "is");
+    assert_eq!(sel(&b, 0), (0, 5, 0, 7));
+    let c = p.past(0, 10);
+    click(&mut p, c, SHIFT);
+    let b = p.b();
+    assert_eq!(b.selection_mode, SelectionMode::Pointer);
+    assert_eq!(b.selected_text(None), "is so");
+    assert_eq!(sel(&b, 0), (0, 5, 0, 10));
+    let m = p.at(0, 3);
+    p.motion(m);
+    let b = p.b();
+    assert_eq!(b.selection_mode, SelectionMode::Pointer);
+    assert_eq!(b.selected_text(None), "is is");
+    assert_eq!(sel(&b, 0), (0, 7, 0, 2));
+}

@@ -139,6 +139,11 @@ pub(crate) fn pointer(world: &mut World, e: Entity, r: &InputEvent, at: [f32; 2]
     }
 }
 
+/// Whether the selection follows the pointer (Godot's `is_dragging_cursor`).
+pub fn text_edit_is_dragging_cursor(world: &World, e: Entity) -> bool {
+    super::state(world, e, |s| s.mouse.dragging_selection).unwrap_or(false)
+}
+
 /// The line and gutter under the pointer on text edit `e` (Godot's `get_hovered_gutter`).
 pub fn text_edit_hovered_gutter(world: &mut World, e: Entity) -> Option<(usize, usize)> {
     let (inside, p) = super::state(world, e, |s| (s.mouse.inside, s.mouse.at))?;

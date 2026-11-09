@@ -1702,6 +1702,12 @@ impl MultilineEdit<'_> {
         let x = self.x_of(line, column);
         let c = &mut self.b.carets[caret];
         c.origin_last_fit_x = x;
+        if matches!(
+            self.b.selection_mode,
+            SelectionMode::None | SelectionMode::Shift
+        ) {
+            (c.word_begin_column, c.word_end_column) = (column, column);
+        }
         if c.selected && (c.line, c.column) == (c.origin_line, c.origin_column) {
             self.deselect(Some(caret));
         }

@@ -30,7 +30,7 @@ pub(crate) mod mouse;
 pub mod view;
 
 pub use gutters::*;
-pub use mouse::{text_edit_hovered_gutter, text_edit_menu_option};
+pub use mouse::{text_edit_hovered_gutter, text_edit_is_dragging_cursor, text_edit_menu_option};
 pub use view::*;
 
 /// Blob of a text edit's carets: per caret five little-endian `u32`s (line, column, selection
