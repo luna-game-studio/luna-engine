@@ -2123,20 +2123,47 @@ component! {
 }
 
 component! {
+    /// Input of `luna.ui.tree.v1` `edit_selected`.
+    #[derive(Default)]
+    pub struct TreeNode { pub node: Option<Entity> }
+}
+
+component! {
+    /// Output of `luna.ui.tree.v1` `edit_selected`: 1 when the cursor cell edits.
+    #[derive(Default)]
+    pub struct TreeEdited { pub edited: u32 }
+}
+
+component! {
+    /// Input of `luna.ui.tree.v1` `drop_target`: a point of tree `node`'s rect space.
+    #[derive(Default)]
+    pub struct TreeDropAt { pub node: Option<Entity>, pub x: f32, pub y: f32 }
+}
+
+component! {
+    /// Output of `luna.ui.tree.v1` `drop_target`: the item a drag would drop on and its section
+    /// (`TREE_DROP_NONE` and no item where it would not).
+    #[derive(Default)]
+    pub struct TreeDropTarget { pub item: Option<Entity>, pub section: i32 }
+}
+
+component! {
     /// Output of the `luna.ui.tree.v1` entries that return nothing.
     #[derive(Default)]
     pub struct TreeDone {}
 }
 
 luna_app::api_facade! {
-    /// Typed calls into `luna.ui.tree.v1`: creating, selecting, folding and scrolling tree items
-    /// from any module.
+    /// Typed calls into `luna.ui.tree.v1`: creating, selecting, folding, scrolling and editing
+    /// tree items, and finding where a drag would drop, from any module.
     pub mod tree_api = "luna.ui.tree.v1" {
         0 => fn create_item(TreeCreateItem) -> TreeItemOut;
         1 => fn select(TreeSelect) -> TreeDone;
         2 => fn set_collapsed(TreeCollapse) -> TreeDone;
         3 => fn propagate_check(TreeCheck) -> TreeDone;
         4 => fn scroll_to_item(TreeScrollTo) -> TreeDone;
+        5 => fn edit_selected(TreeNode) -> TreeEdited;
+        6 => fn drop_target(TreeDropAt) -> TreeDropTarget;
     }
 }
 
@@ -2150,6 +2177,37 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     let live = |w: &World, e: Option<Entity>| e.filter(|&e| w.contains(e));
     let found = |r: Result<(), String>| r.map_or(NOT_FOUND, |_| OK);
     match call.entry {
+        5 => {
+            let Ok(i) = call.input::<TreeNode>() else {
+                return INVALID;
+            };
+            let Some(w) = call.world.write() else {
+                return WRONG_PHASE;
+            };
+            let Some(t) = live(w, i.node) else {
+                return NOT_FOUND;
+            };
+            match edit(w, t, events::CAUSE_API) {
+                Ok(e) => call.output(&TreeEdited { edited: e as u32 }),
+                Err(_) => NOT_FOUND,
+            }
+        }
+        6 => {
+            let Ok(i) = call.input::<TreeDropAt>() else {
+                return INVALID;
+            };
+            let Some(w) = call.world.write() else {
+                return WRONG_PHASE;
+            };
+            let Some(t) = live(w, i.node).filter(|&t| tree_config(w, t).is_ok()) else {
+                return NOT_FOUND;
+            };
+            let found = super::tree_view::tree_drop_target_at_position(w, t, [i.x, i.y]);
+            call.output(&TreeDropTarget {
+                item: found.map(|x| x.0),
+                section: found.map_or(TREE_DROP_NONE, |x| x.1),
+            })
+        }
         0 => {
             let Ok(i) = call.input::<TreeCreateItem>() else {
                 return INVALID;

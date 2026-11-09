@@ -725,3 +725,41 @@ fn a_drag_near_an_edge_scrolls_the_tree() {
     ui.advance(0.5);
     assert_eq!(tree_scroll(ui.world(), t)[1], y, "only while dragging");
 }
+
+// ---- the API table ----
+
+#[test]
+fn the_api_table_edits_the_cursor_cell_and_finds_drop_targets() {
+    use luna_abi::status::NOT_FOUND;
+    let mut ui = UiTestApp::new();
+    let (t, [_, a, _, b]) = drop_tree(&mut ui);
+    let api = ui.app.api(tree_api::NAME).unwrap();
+    let node = TreeNode { node: Some(t) };
+    // Nothing selected: nothing edits.
+    assert_eq!(
+        tree_api::edit_selected(&api, &mut ui.app.world, &node).err(),
+        Some(NOT_FOUND)
+    );
+    editable(&mut ui, a, 0, CELL_MODE_STRING);
+    select_cell(ui.world(), a, 0).unwrap();
+    let out = tree_api::edit_selected(&api, &mut ui.app.world, &node).unwrap();
+    assert_eq!(out.edited, 1);
+    ui.step();
+    let w = tree_editor(ui.world(), t).unwrap();
+    assert!(shown(&mut ui, w));
+    select_cell(ui.world(), b, 0).unwrap();
+    let out = tree_api::edit_selected(&api, &mut ui.app.world, &node).unwrap();
+    assert_eq!(out.edited, 0, "b does not edit");
+    ui.get_mut::<UiTree>(t).drop_mode_flags = TREE_DROP_ON_ITEM;
+    let p = at(&mut ui, b, 0.5, 0.5);
+    let q = TreeDropAt {
+        node: Some(t),
+        x: p[0],
+        y: p[1],
+    };
+    let out = tree_api::drop_target(&api, &mut ui.app.world, &q).unwrap();
+    assert_eq!((out.item, out.section), (Some(b), 0));
+    let off = TreeDropAt { y: 290.0, ..q };
+    let out = tree_api::drop_target(&api, &mut ui.app.world, &off).unwrap();
+    assert_eq!((out.item, out.section), (None, TREE_DROP_NONE));
+}
