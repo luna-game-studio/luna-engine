@@ -262,8 +262,7 @@ impl Scope<'_, '_> {
             world.component_id::<FixedTime>(),
         ];
         desc.reads.extend(clocks.into_iter().flatten());
-        let system = crate::quickjs::ScriptSystem::new(host.clone(), index, world, &desc);
-        let mut system = system;
+        let mut system = crate::quickjs::ScriptSystem::new(host.clone(), index, world, &desc);
         ctx.system(desc, move |w, q: &mut luna_ecs::QueryState| {
             system.run(w, q)
         })
