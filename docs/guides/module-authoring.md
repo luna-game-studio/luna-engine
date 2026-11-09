@@ -13,7 +13,7 @@ Every module, whatever language or build, has:
 | Manifest | name, semver version, host ABI, `requires`, `provides` (labels, APIs), `uses` (APIs), `contract`, `grants`, `determinism`; read before any code runs | §10.1 |
 | Data contract | the components, channels, blob names, symbols and singleton entity it owns; they stay in the World when the code goes | §3.2 |
 | Systems | registered with a `SystemDesc`: stage, labels, `before`/`after`, declared reads and writes | §9 |
-| Cache | private derived state (GPU objects, a side world, lookup tables) kept in the module instance and rebuilt from the World on load | §3.3 |
+| Cache | private derived state (GPU objects, a side world, lookup tables) kept in the module instance and rebuilt from the World on load; code that holds only the World reaches it through a `luna_app::Slot` or `ModuleCache` static keyed by the World | §3.3 |
 | State blobs | optional bytes the module writes to its singleton on unload to continue exactly on load | §3.3 |
 | API tables | versioned function tables it provides or uses for per-frame calls | §10.3 |
 | Capabilities | JSON operations for agents and tools; at least one, plus one per mutating API entry | §15 |
@@ -46,51 +46,74 @@ A **Plugin** is only a named bundle of modules enabled together (a game, a game 
 
 ## 3. A static module (Rust)
 
-A crate exposes its data contract and API facades behind feature `contract`, and its systems behind the default feature `module` (R11-44). Other modules depend on it with `default-features = false, features = ["contract"]`.
+A crate exposes its data contract and API facades behind feature `contract`, and its systems behind the default feature `module`. Other modules depend on it with `default-features = false, features = ["contract"]`.
 
 ```rust
 // crates/game-spin/src/lib.rs
-pub mod contract {
-    use luna::component;
-    component! { pub struct Spin { pub speed: f32 } }       // default from Default: speed 0
-    pub const LABEL_SPIN: &str = "game.spin.rotate";
+use luna_ecs::component;
+
+component! {
+    /// Radians per second about the entity's Y axis.
+    #[derive(Default)]
+    pub struct Spin { pub speed: f32 }
+}
+pub const LABEL_SPIN: &str = "game.spin.rotate";
+
+/// `q` (xyzw) turned by `a` radians about Y.
+pub fn rotate_y(q: [f32; 4], a: f32) -> [f32; 4] {
+    let (s, c) = (a * 0.5).sin_cos();
+    let [x, y, z, w] = q;
+    [x * c - z * s, y * c + w * s, z * c + x * s, w * c - y * s]
 }
 
 #[cfg(feature = "module")]
 mod module {
-    use super::contract::*;
-    use luna::prelude::*;                                  // Module, ModuleContext, SystemDesc, Mut, Single, ...
-    use luna_scene::contract::Transform;
+    use super::*;
+    use luna_app::{App, CapabilityDesc, Effects, Example, Grants, Module, ModuleContext, ModuleError, ModuleManifest};
+    use luna_ecs::{CORE, Component, FixedTime, QueryState, Stage, SystemDesc};
+    use luna_scene::Transform;                             // luna-scene's `contract` feature
+    use serde_json::{Value, json};
 
     pub struct SpinModule;
 
     impl Module for SpinModule {
         fn manifest(&self) -> ModuleManifest {
             let m = ModuleManifest::new("game.spin", "0.1.0")
-                .requires("luna.scene", "^1")
+                .requires("luna.scene", "^0.1")
                 .provides_label(LABEL_SPIN)
-                .contract_components(&["Spin"]);           // load may register nothing else
+                .contract_components(&[Spin::NAME]);       // load may register nothing else
             let grants = Grants { world_write: vec!["luna.scene".into()], ..Grants::default() };
             ModuleManifest { grants, ..m }                 // Transform is an input of luna.scene
         }
 
         fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-            ctx.register::<Spin>()?;
-            ctx.system(
-                SystemDesc::new("game.spin.rotate", Stage::Fixed)  // (R11-10)
-                    .label(LABEL_SPIN)
-                    .before("luna.physics.sync_in"),
-                |q: Query<(Mut<Transform>, &Spin)>, time: Single<FixedTime>| {
-                    q.for_each_auto(|(mut t, s)| t.rotate_y(s.speed * time.dt));
-                },
-            )?;
+            let w = ctx.world();
+            w.register::<Spin>();
+            let fixed_time = w.register::<FixedTime>();
+            let rotate = SystemDesc {
+                labels: vec![LABEL_SPIN.into()],
+                before: vec!["luna.physics.sync_in".into()],
+                reads: vec![fixed_time],                   // the singleton, read beyond the query
+                parallel: true,
+                ..SystemDesc::new("game.spin.rotate", Stage::Fixed)
+            };
+            ctx.system(rotate, |w, q: &mut QueryState<(&mut Transform, &Spin)>| {
+                let dt = w.find_singleton(CORE).and_then(|c| w.get::<FixedTime>(c)).map_or(0.0, |f| f.dt);
+                q.for_each_sys(w, |(mut t, s)| {
+                    if s.speed != 0.0 {
+                        t.rotation = rotate_y(t.rotation, s.speed * dt as f32);
+                    }
+                });
+            })?;
             ctx.capability(
-                CapabilityDesc::new("spin.set", Effects::Mutating)
-                    .summary("Sets the spin speed of one entity.")
-                    .input_schema(json!({"type": "object", "required": ["entity", "speed"],
-                        "properties": {"entity": {"type": "integer"}, "speed": {"type": "number"}}}))
-                    .example(json!({"entity": 1, "speed": 2.0}), "spin faster"),
-                |ctx: &mut CapCtx, args| { /* write Spin on args.entity */ Ok(json!({})) },
+                CapabilityDesc {
+                    summary: "Sets the spin speed of one entity.".into(),
+                    input_schema: json!({"type": "object", "required": ["entity", "speed"],
+                        "properties": {"entity": {"type": "integer"}, "speed": {"type": "number"}}}),
+                    examples: vec![Example::new(json!({"entity": 1, "speed": 2.0}), "spin faster")],
+                    ..CapabilityDesc::new("spin.set", Effects::Mutating)
+                },
+                |app: &mut App, args: Value| { /* write Spin on args["entity"] in app.world */ Ok(json!({})) },
             )?;
             Ok(())
         }
@@ -98,8 +121,10 @@ mod module {
 }
 ```
 
-- `Mut<Transform>` marks a row only when it is written, so a spin of 0 does not wake the renderer's change log (R11-01).
-- `Single<FixedTime>` reads a singleton component; singletons are entities, so C, hot modules and agents see the same value (R11-06).
+- A `&mut Transform` term hands out `Mut<Transform>`, which marks a row only when it is written, so a spin of 0 does not wake the renderer's change log.
+- `FixedTime` is a component on the `luna.core` singleton (`luna_ecs::CORE`); singletons are entities, so C, hot modules and agents see the same value. The system declares it in `reads` because it reads it beyond its query.
+- `ctx.add_system(stage, name, |world| ..)` adds an exclusive system instead: the whole World, no declared access, no labels; `check_module` allows at most two.
+- A cache that code holding only the World must reach (capability handlers, API entries, helper functions) is a `static CACHE: luna_app::Slot<T>`: `load` calls `CACHE.own(world, value)` and keeps the returned `SlotOwner` in the module instance; `CACHE.read(world)`, `write`, `take` and `put` reach it while the owner lives, and dropping the owner on unload drops the cache. `luna_app::ModuleCache<T>` does the same for an `Arc<T>` the module already holds. The World has no typed resource map.
 - The system is in `Fixed` because it changes simulated state; a camera follow would go in `Update`.
 
 ## 4. The same module as a hot module
@@ -113,62 +138,91 @@ version = "0.1.0"
 abi = "2.0"
 [[requires]]
 name = "luna.scene"
-version = "^1"
+version = "^0.1"
+[[requires]]
+name = "luna.logic"                 # registers luna-ecs::FixedTime, which the system reads
+version = "^0.1"
 [provides]
 labels = ["game.spin.rotate"]
 [contract]
-components = ["Spin"]
+components = ["spin::Spin"]
 [grants]
 world_write = ["luna.scene"]
 ```
 
 ```rust
-use luna_abi::sdk::*;
+use std::sync::atomic::{AtomicU32, Ordering};
+use luna_abi::{Chunk, Field, Host, HotModule, Query, System, Term, status};
 
-#[repr(C)] #[derive(Clone, Copy)] struct SpinRow { speed: f32 }   // layout of the Spin component
+#[repr(C)] #[derive(Clone, Copy)] struct SpinRow { speed: f32 }   // layout of spin::Spin
+#[repr(C)] #[derive(Clone, Copy)]                                   // layout of luna-scene::Transform
+struct TransformRow { translation: [f32; 3], rotation: [f32; 4], scale: [f32; 3] }
+#[repr(C)] #[derive(Clone, Copy, Default)]                          // layout of luna-ecs::FixedTime
+struct FixedTimeRow { dt: f64, step: u64, accumulator: f64, alpha: f64, max_steps_per_frame: u32,
+                      dropped: u64, resimulating: bool, paused: bool }
 struct Spin;                                                        // no fields: no state outside the World
+static FIXED_TIME: AtomicU32 = AtomicU32::new(0);                  // a component id, not state
 
 impl HotModule for Spin {
-    fn load(host: &Host) -> Status {
-        host.register_component(component_json!("Spin", { speed: f32 }))?;
-        host.register_system(
-            SystemDesc::new("game.spin.rotate", "fixed")
-                .label("game.spin.rotate")
-                .before("luna.physics.sync_in")
-                .write_marked("luna-scene::Transform")
-                .read("Spin")
-                .read_singleton("luna-ecs::FixedTime"),
-            0,
-        )
+    fn load(host: Host) -> Result<(), i32> {
+        let speed = Field { name: "speed", offset: 0, kind: "f32", count: 1 };
+        host.register_component(&luna_abi::component_json("spin::Spin", 4, 4, &[speed]))?;
+        FIXED_TIME.store(host.component_id("luna-ecs::FixedTime")?, Ordering::Relaxed);
+        let system = System {
+            name: "game.spin.rotate",
+            stage: "fixed",
+            labels: &["game.spin.rotate"],
+            before: &["luna.physics.sync_in"],
+            query: Query {
+                terms: &[Term::WriteMarked("luna-scene::Transform"), Term::Read("spin::Spin")],
+                ..Default::default()
+            },
+            reads: &["luna-ecs::FixedTime"],
+            ..Default::default()
+        };
+        host.register_system(&system.to_json(), 0)
     }
-    fn run_chunk(_system: u32, chunk: &mut Chunk) -> Status {
-        let dt = chunk.singleton::<FixedTime>()?.dt;
-        let (t, s) = (chunk.column_mut::<Transform>(0), chunk.column::<SpinRow>(1));
+
+    fn run_chunk(_system: u32, chunk: Chunk<'_>) -> Result<(), i32> {
+        let host = chunk.host;
+        let mut time = FixedTimeRow::default();
+        // SAFETY: FixedTimeRow is plain data of the component's size.
+        let bytes = unsafe { std::slice::from_raw_parts_mut(&mut time as *mut _ as *mut u8, size_of::<FixedTimeRow>()) };
+        host.get(host.find_singleton("luna.core")?, FIXED_TIME.load(Ordering::Relaxed), bytes)?;
+        // SAFETY: the query is (Transform, Spin), laid out as these rows.
+        let (t, s) = unsafe { (chunk.column_mut::<TransformRow>(0), chunk.column::<SpinRow>(1)) };
         for row in 0..chunk.len() {
-            if s[row].speed != 0.0 { t[row].rotate_y(s[row].speed * dt); chunk.mark_changed(row); }
+            if s[row].speed != 0.0 {
+                t[row].rotation = rotate_y(t[row].rotation, s[row].speed * time.dt as f32); // as in §3
+                chunk.mark_changed(row)?;
+            }
         }
-        Status::OK
+        Ok(())
+    }
+
+    fn invoke(_capability: u32, _host: Host, _args: &str) -> Result<(), i32> {
+        Err(status::NOT_FOUND)                                      // no capabilities in this sketch
     }
 }
-luna_module!(Spin);
+luna_abi::luna_module!(Spin);
 ```
 
-- Load with `app.load_hot_module("spin.wasm")` or `module.load`; reload with `module.reload`. The `Spin` rows stay in the World across reloads; if the new build changes the `Spin` layout, rows migrate by field name (R11-19).
-- Reading another entity, a declared singleton, a channel or a blob is allowed inside `run_chunk` for declared data (R11-15). Writes beyond the query go through deferred commands.
-- A panic, trap, negative status or exhausted fuel faults the module; the engine keeps running and its dependents are suspended (R11-26).
+- Load with `app.load_hot_module("spin.wasm")` or `module.load`; reload with `module.reload`. The `Spin` rows stay in the World across reloads; if the new build changes the `Spin` layout, rows migrate by field name.
+- Reading another entity, a declared singleton, a channel or a blob is allowed inside `run_chunk` for declared data. Writes beyond the query go through deferred commands.
+- A panic, trap, negative status or exhausted fuel faults the module; the engine keeps running and its dependents are suspended.
 
 ## 5. From C and script hosts
 
 ```c
-luna_module_begin(app, "{\"name\":\"game.spin\",\"version\":\"0.1.0\",\"abi\":\"2.0\","
+luna_module_begin_manifest(app, "{\"name\":\"game.spin\",\"version\":\"0.1.0\",\"abi\":\"2.0\","
                        "\"contract\":{\"components\":[\"Spin\"]},\"grants\":{\"world_write\":[\"luna.scene\"]}}", len);
 luna_component_register(app, spin_desc_json, len, &spin_id);
-luna_system_add(app, system_desc_json, len, spin_chunk, NULL);   /* same SystemDesc JSON as hot modules */
+luna_system_register(app, system_desc_json, len, spin_chunk, NULL, &spin_sys);   /* same system JSON as hot modules */
 luna_capability_register(app, cap_json, len, spin_set, NULL);
 luna_module_end(app);
 ```
 
-- A C system's chunk callback gets the same `LunaChunk` as a hot module; a non-zero status faults the module (R11-22).
+- A C system's chunk callback gets the same `LunaChunk` as a hot module; a non-zero status faults the module.
 - A script host is a module whose scripts are child modules registered the same way, each with its own manifest and grants (paradigm §14).
 
 ## 6. API tables
@@ -180,10 +234,13 @@ Use capabilities for agents and tools (JSON, between frames). Use API tables for
 ```rust
 ctx.provide_api(include_str!("../api/game.nav.v1.json"), |call: &mut ApiCall| match call.entry {
     0 => match call.input::<PathQuery>() {
-        Ok(q) => call.output(&find_path(call.world.read(), &q)),
+        Ok(q) => {
+            let found = find_path(call.world.read(), &q);
+            call.output(&found)
+        }
         Err(s) => s,
     },
-    _ => status::NOT_FOUND,
+    _ => luna_abi::status::NOT_FOUND,
 })?;
 ```
 
@@ -212,11 +269,11 @@ A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one on
 
 | Subsystem | How a module extends it | Grant |
 |---|---|---|
-| Renderer | spawn `GpuBuffer` / `GpuTexture` entities and `RenderPass` entities (WGSL blob) in a named slot: `simulate`, `after_gbuffer`, `after_lighting`, `post_process`, `overlay`, `ui` (R11-28) | `gpu` |
+| Renderer | spawn `GpuBuffer` / `GpuTexture` entities and `RenderPass` entities (WGSL blob) in a named slot: `simulate`, `after_gbuffer`, `after_lighting`, `post_process`, `overlay`, `ui` | `gpu` |
 | Physics | read `ContactEvent` / `TriggerEvent` channels (opt-in flag on `RigidBody`); pair and material rules on the `luna.physics` singleton; queries through `luna.physics.query.v1` | `world_write = ["luna.physics"]` to configure |
-| UI | spawn a `UiKindDef` entity for a new widget kind; draw through the `draw` blob; `UiMaterial` WGSL; react to `luna-ui::UiEvent` (R11-29) | `send = ["luna-ui::UiEvent"]` to emit UI events |
-| Assets | provide `luna.assets.importer.v1` entries for file extensions with a version (R11-35) | `io_read` |
-| Input | spawn `ActionSet` and `Action` entities (R11-27) | — |
+| UI | spawn a `UiKindDef` entity for a new widget kind; draw through the `draw` blob; `UiMaterial` WGSL; react to `luna-ui::UiEvent` | `send = ["luna-ui::UiEvent"]` to emit UI events |
+| Assets | provide `luna.assets.importer.v1` entries for file extensions with a version | `io_read` |
+| Input | spawn `ActionSet` and `Action` entities | — |
 
 ## 9. Lifecycle, reload and faults
 
@@ -236,13 +293,16 @@ Requests to enable, disable or reload modules are applied after the frame, at th
 - `check_capabilities(|| make_app(), "game.spin")`: ids, schemas and every example run against a fresh App.
 - Run tests in debug: the access guard faults a system that touches undeclared data.
 - Reload: `reload_keeps_system_order`-style tests that disable and enable your module and compare `schedule.list`.
-- Determinism, if your module declares `threads`: run N fixed steps with a 1-thread and an 8-thread pool and compare `ecs.snapshot.save` hashes:
+- Determinism, if your module declares `threads`: run N fixed steps with a 1-thread and an 8-thread pool and compare World snapshots (`World::snapshot`, the bytes `ecs.snapshot.save` saves):
 
 ```rust
 #[test]
 fn spin_is_identical_for_any_thread_count() {
-    let hash = |threads| run_in_pool(threads, || { let mut app = make_app(); app.run_fixed_steps(600); app.snapshot_hash() });
-    assert_eq!(hash(1), hash(8));
+    let snapshot = |threads| {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+        pool.install(|| { let mut app = make_app(); app.run_fixed(600); app.world.snapshot(false) })
+    };
+    assert!(snapshot(1) == snapshot(8));
 }
 ```
 

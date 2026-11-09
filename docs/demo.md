@@ -48,7 +48,7 @@ Open `http://localhost:8080/` in a browser with WebGPU. The page has `<canvas id
 
 A page cannot listen on a socket, so the browser build has no docs server; `tools/docs_export.sh` writes the same pages for the demo's modules to `crates/luna-demo/web/docs` (gitignored), served at `http://localhost:8080/docs/`, and agents read the docs through the agent link.
 
-In the browser `render.stats` returns `null` for `visible_clusters` and `visible_triangles` (no blocking GPU readback), and `render.screenshot` fails; everything else works as natively.
+`render.stats` reads the GPU cull counts (`visible_clusters`, `visible_triangles`, ...) back without waiting on every target, so the browser reports them as natively, `null` until the first read arrives. In the browser `render.screenshot` fails (native only) and so does `render.mesh_sphere.create` (it needs the native mesh builder); everything else works as natively.
 
 Headless Chrome gets the hardware GPU (Intel Arc, Vulkan) with `agent-browser --args "--no-sandbox,--enable-unsafe-webgpu,--enable-features=Vulkan,--use-vulkan=native,--use-angle=vulkan,--use-webgpu-adapter=default,--ignore-gpu-blocklist" open <url>`. With agent-browser's SwiftShader preset (`--webgpu`) the device exists and frames render, but headless Chrome composites a blank page, so screenshots show nothing.
 
