@@ -99,7 +99,7 @@ impl GraphSlot {
         let f32_at = |at: usize| f32::from_le_bytes(b[at..at + 4].try_into().unwrap());
         let entity_at = |at: usize| {
             let bits = u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
-            (bits != 0).then(|| Entity::from_bits(bits))
+            (bits != 0).then(|| Entity::from_bits(bits)).flatten()
         };
         Some(GraphSlot {
             enable_left: b[1] != 0,

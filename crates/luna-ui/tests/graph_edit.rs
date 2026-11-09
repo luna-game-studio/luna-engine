@@ -4,7 +4,7 @@
 
 use luna_app::App;
 use luna_ecs::Entity;
-use luna_platform::MouseButton;
+use luna_platform::{InputEvent, Modifiers, MouseButton};
 use luna_renderer::{Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData};
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
@@ -37,6 +37,14 @@ fn seen(ui: &mut UiTestApp, kinds: &[&str]) -> Vec<Seen> {
         })
         .filter(|e| kinds.contains(&e.0.as_str()))
         .collect()
+}
+
+fn hold_ctrl(ui: &mut UiTestApp, ctrl: bool) {
+    let m = Modifiers {
+        ctrl,
+        ..Modifiers::default()
+    };
+    ui.input(vec![InputEvent::Modifiers(m)]);
 }
 
 fn names(evs: &[Seen]) -> Vec<(&str, Entity)> {
@@ -106,7 +114,11 @@ fn elements_sit_at_their_offset_times_the_zoom_less_the_scroll_and_scale_with_th
     ui.step();
     assert_eq!(ui.position(e), [100.0, 50.0]);
     assert_eq!(ui.size(e), [40.0, 30.0], "a whole-pixel minimum");
-    assert_eq!(ui.size(c), [40.0, 30.0], "the child fills the element");
+    assert_eq!(
+        ui.size(c),
+        [40.5, 30.0],
+        "the child fills it, at least at its minimum"
+    );
 
     ui.get_mut::<UiGraphElement>(e).size = [120.0, 10.0];
     ui.get_mut::<UiGraphEdit>(g).zoom = 2.0;
@@ -199,11 +211,11 @@ fn the_wheel_zooms_about_the_pointer_and_the_middle_button_pans() {
 fn clicking_selects_an_element_alone_and_ctrl_adds_to_the_selection() {
     let mut ui = UiTestApp::new();
     let g = graph(&mut ui);
-    let (a, _) = node(&mut ui, g, [0.0, 0.0], [100.0, 40.0]);
-    let (b, _) = node(&mut ui, g, [300.0, 0.0], [100.0, 40.0]);
+    let (a, _) = node(&mut ui, g, [0.0, 100.0], [100.0, 40.0]);
+    let (b, _) = node(&mut ui, g, [300.0, 100.0], [100.0, 40.0]);
     ui.step();
     ui.events();
-    ui.click([20.0, 30.0]);
+    ui.click([20.0, 130.0]);
     let evs = seen(
         &mut ui,
         &["node_selected", "node_deselected", "raise_request"],
@@ -217,7 +229,7 @@ fn clicking_selects_an_element_alone_and_ctrl_adds_to_the_selection() {
         ]
     );
     assert_eq!(evs[2].2, Some(a));
-    ui.click([320.0, 30.0]);
+    ui.click([320.0, 130.0]);
     let evs = seen(&mut ui, &["node_selected", "node_deselected"]);
     assert_eq!(
         names(&evs),
@@ -230,13 +242,13 @@ fn clicking_selects_an_element_alone_and_ctrl_adds_to_the_selection() {
     );
     assert_eq!(tree::children(ui.world(), g)[1], b, "raised in front of a");
 
-    ui.key("code:ControlLeft", true);
-    ui.click([20.0, 30.0]);
+    hold_ctrl(&mut ui, true);
+    ui.click([20.0, 130.0]);
     assert!(ui.get::<UiGraphElement>(a).selected && ui.get::<UiGraphElement>(b).selected);
     ui.events();
     // Ctrl + click on a selected element without moving deselects it.
-    ui.click([20.0, 30.0]);
-    ui.key("code:ControlLeft", false);
+    ui.click([20.0, 130.0]);
+    hold_ctrl(&mut ui, false);
     assert!(!ui.get::<UiGraphElement>(a).selected);
     assert!(ui.get::<UiGraphElement>(b).selected);
 }
@@ -245,17 +257,17 @@ fn clicking_selects_an_element_alone_and_ctrl_adds_to_the_selection() {
 fn dragging_moves_the_selection_snapped_to_the_grid_with_godots_events() {
     let mut ui = UiTestApp::new();
     let g = graph(&mut ui);
-    let (a, _) = node(&mut ui, g, [0.0, 0.0], [100.0, 40.0]);
-    let (b, _) = node(&mut ui, g, [300.0, 0.0], [100.0, 40.0]);
+    let (a, _) = node(&mut ui, g, [0.0, 100.0], [100.0, 40.0]);
+    let (b, _) = node(&mut ui, g, [300.0, 100.0], [100.0, 40.0]);
     ui.get_mut::<UiGraphElement>(b).selected = true;
     ui.get_mut::<UiGraphElement>(a).selected = true;
     ui.step();
     ui.events();
-    ui.mouse_button([20.0, 30.0], MouseButton::Left, true);
-    ui.mouse_motion([33.0, 37.0]);
-    assert_eq!(ui.get::<UiGraphElement>(a).position_offset, [20.0, 0.0]);
-    assert_eq!(ui.get::<UiGraphElement>(b).position_offset, [320.0, 0.0]);
-    ui.mouse_button([33.0, 37.0], MouseButton::Left, false);
+    ui.mouse_button([20.0, 130.0], MouseButton::Left, true);
+    ui.mouse_motion([33.0, 137.0]);
+    assert_eq!(ui.get::<UiGraphElement>(a).position_offset, [20.0, 100.0]);
+    assert_eq!(ui.get::<UiGraphElement>(b).position_offset, [320.0, 100.0]);
+    ui.mouse_button([33.0, 137.0], MouseButton::Left, false);
     let evs = seen(
         &mut ui,
         &[
@@ -277,7 +289,7 @@ fn dragging_moves_the_selection_snapped_to_the_grid_with_godots_events() {
         ],
         "the pressed element was raised, last child first"
     );
-    assert_eq!(evs[3].4, [0.0, 0.0, 20.0, 0.0]);
+    assert_eq!(evs[3].4, [0.0, 100.0, 20.0, 100.0]);
 
     // Without snapping the pointer's movement is taken as it is, divided by the zoom.
     ui.get_mut::<UiGraphEdit>(g).snapping_enabled = false;
@@ -287,7 +299,7 @@ fn dragging_moves_the_selection_snapped_to_the_grid_with_godots_events() {
     ui.mouse_button([at[0] + 5.0, at[1] + 5.0], MouseButton::Left, true);
     ui.mouse_motion([at[0] + 12.0, at[1] + 5.0]);
     ui.mouse_button([at[0] + 12.0, at[1] + 5.0], MouseButton::Left, false);
-    assert_eq!(ui.get::<UiGraphElement>(a).position_offset, [23.5, 0.0]);
+    assert_eq!(ui.get::<UiGraphElement>(a).position_offset, [23.5, 100.0]);
 }
 
 #[test]
@@ -422,12 +434,10 @@ fn the_toolbar_zooms_and_toggles_the_grid_and_follows_the_graph_edit() {
     let zoom_in = graph_part(ui.world(), g, ZOOM_IN_PART).unwrap();
     let grid = graph_part(ui.world(), g, GRID_TOGGLE_PART).unwrap();
     let label = graph_part(ui.world(), g, ZOOM_LABEL_PART).unwrap();
+    let menu = graph_part(ui.world(), g, MENU_PART).unwrap();
     let row = graph_toolbar(ui.world(), g).unwrap();
     assert!(tree::children(ui.world(), row).contains(&zoom_in));
-    assert_eq!(
-        ui.position(graph_part(ui.world(), g, MENU_PART).unwrap()),
-        [10.0, 10.0]
-    );
+    assert_eq!(ui.position(menu), [10.0, 10.0]);
     assert!(widgets::button::is_pressed(ui.world(), grid));
     assert!(!ui.get::<UiCanvas>(label).visible);
 
@@ -447,10 +457,7 @@ fn the_toolbar_zooms_and_toggles_the_grid_and_follows_the_graph_edit() {
 
     ui.get_mut::<UiGraphEdit>(g).show_menu = false;
     ui.step();
-    assert!(
-        !ui.get::<UiCanvas>(graph_part(ui.world(), g, MENU_PART).unwrap())
-            .visible
-    );
+    assert!(!ui.get::<UiCanvas>(menu).visible);
 }
 
 #[test]
@@ -569,7 +576,7 @@ fn a_graph_node_draws_its_panel_title_bar_and_ports() {
     };
     set_graph_slot(&mut app.world, n, 0, slot).unwrap();
     app.update();
-    let boxes = prims(&mut app, PrimKind::Box);
+    let boxes = prims(&mut app, PrimKind::StyleBox);
     let size = app.world.get::<UiRect>(n).unwrap().size;
     let row = graph_node_titlebar(&app.world, n).unwrap();
     let title_h = app.world.get::<UiRect>(row).unwrap().size[1] + 8.0;

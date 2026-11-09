@@ -237,9 +237,9 @@ luna_app::api_facade! {
         2 => fn set_position_offset(GraphPoint) -> GraphDone;
         3 => fn set_selected(GraphSelect) -> GraphDone;
         4 => fn select_only(GraphSelectOnly) -> GraphDone;
-        5 => fn set_slot(super::graph_node::GraphSetSlot) -> GraphDone;
-        6 => fn clear_slot(super::graph_node::GraphClearSlot) -> GraphDone;
-        7 => fn port(super::graph_node::GraphPortOf) -> super::graph_node::GraphPort;
+        5 => fn set_slot(crate::widgets::graph_node::GraphSetSlot) -> GraphDone;
+        6 => fn clear_slot(crate::widgets::graph_node::GraphClearSlot) -> GraphDone;
+        7 => fn port(crate::widgets::graph_node::GraphPortOf) -> crate::widgets::graph_node::GraphPort;
     }
 }
 
