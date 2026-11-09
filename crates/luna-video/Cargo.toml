@@ -1,0 +1,9 @@
+[package]
+name = "luna-video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The luna.video module: Ogg Theora video and Vorbis audio decoded for the UI's video player"
+
+[dependencies]
+lewton = { version = "0.10", default-features = false }

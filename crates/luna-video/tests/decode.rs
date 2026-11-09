@@ -1,0 +1,160 @@
+//! Decoding the sample files frame-exact against reference decodes. `data/gen.sh` encoded them
+//! with libtheora and libvorbis and wrote libavcodec's decode as per-frame Adler-32 checksums of
+//! the Y', Cb and Cr planes (`*.framecrc`) and 16-bit PCM (`a420.pcm`).
+
+use luna_video::{AudioCursor, Media, VideoCursor};
+
+fn sample(name: &str) -> Media {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/{name}.ogv",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    Media::parse(&bytes).unwrap()
+}
+
+fn reference(name: &str) -> Vec<u32> {
+    let text = std::fs::read_to_string(format!(
+        "{}/tests/data/{name}.framecrc",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| u32::from_str_radix(l.rsplit("0x").next().unwrap(), 16).unwrap())
+        .collect()
+}
+
+/// Adler-32 seeded with 0, as libavformat's framecrc writes it.
+fn adler32(planes: &[Vec<u8>; 3]) -> u32 {
+    let (mut a, mut b) = (0u32, 0u32);
+    for &byte in planes.iter().flatten() {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn decodes_every_frame_exactly(name: &str) {
+    let media = sample(name);
+    let track = media.video.unwrap();
+    let want = reference(name);
+    assert_eq!(track.frames(), want.len());
+    let mut cursor = VideoCursor::new(track).unwrap();
+    for (f, &crc) in want.iter().enumerate() {
+        let got = adler32(&cursor.seek(f).unwrap().planes());
+        assert_eq!(got, crc, "{name} frame {f}");
+    }
+}
+
+#[test]
+fn a_420_stream_decodes_every_frame_exactly() {
+    decodes_every_frame_exactly("a420");
+}
+
+#[test]
+fn a_422_stream_decodes_every_frame_exactly() {
+    decodes_every_frame_exactly("a422");
+}
+
+#[test]
+fn a_444_stream_decodes_every_frame_exactly() {
+    decodes_every_frame_exactly("a444");
+}
+
+#[test]
+fn seeking_backward_and_across_key_frames_shows_the_exact_frame() {
+    let track = sample("a420").video.unwrap();
+    assert_eq!((track.info.pic_width, track.info.pic_height), (120, 68));
+    assert_eq!(track.fps(), 12.0);
+    let want = reference("a420");
+    let mut cursor = VideoCursor::new(track).unwrap();
+    for f in [30, 5, 5, 6, 35, 11, 12, 0, 23, 13, 99] {
+        let got = adler32(&cursor.seek(f).unwrap().planes());
+        assert_eq!(got, want[f.min(35)], "frame {f}");
+    }
+}
+
+#[test]
+fn rgba_is_the_picture_region_in_video_range_bt601() {
+    let track = sample("a420").video.unwrap();
+    let mut cursor = VideoCursor::new(track).unwrap();
+    let d = cursor.seek(0).unwrap();
+    let rgba = d.rgba();
+    assert_eq!(rgba.len(), 120 * 68 * 4);
+    let [y, cb, cr] = d.planes();
+    // Pixel (0, 0) from its samples: R = 1.164 (Y - 16) + 1.596 (Cr - 128), and so on.
+    let (l, u, v) = (
+        y[0] as f64 - 16.0,
+        cb[0] as f64 - 128.0,
+        cr[0] as f64 - 128.0,
+    );
+    let want = [
+        1.164 * l + 1.596 * v,
+        1.164 * l - 0.392 * u - 0.813 * v,
+        1.164 * l + 2.017 * u,
+    ];
+    for c in 0..3 {
+        assert!(
+            (rgba[c] as f64 - want[c].clamp(0.0, 255.0)).abs() <= 1.0,
+            "{rgba:?} {want:?}"
+        );
+    }
+    assert_eq!(rgba[3], 255);
+}
+
+#[test]
+fn vorbis_decodes_to_the_reference_pcm() {
+    let audio = sample("a420").audio.unwrap();
+    assert_eq!(
+        (audio.rate, audio.channels, audio.length),
+        (11025, 1, 33075)
+    );
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/a420.pcm",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let want: Vec<i16> = bytes
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .collect();
+    let mut cursor = AudioCursor::new(audio);
+    let mut got = Vec::new();
+    // In uneven slices, as a player reads it frame by frame.
+    let mut at = 0;
+    while at < 33075 {
+        let to = at + 917;
+        got.extend(cursor.read(at, to));
+        at = to;
+    }
+    assert_eq!(got.len(), want.len());
+    let worst = got
+        .iter()
+        .zip(&want)
+        .map(|(a, b)| (*a as i32 - *b as i32).abs())
+        .max();
+    assert!(worst <= Some(2), "largest difference {worst:?}");
+}
+
+#[test]
+fn audio_read_after_a_seek_matches_the_straight_decode() {
+    let audio = sample("a420").audio.unwrap();
+    let mut straight = AudioCursor::new(audio.clone());
+    let all = straight.read(0, audio.length);
+    let mut cursor = AudioCursor::new(audio);
+    for (from, to) in [
+        (20000, 20500),
+        (1000, 1100),
+        (1100, 4000),
+        (0, 10),
+        (33000, 40000),
+    ] {
+        let to_clamped = to.min(33075);
+        assert_eq!(
+            cursor.read(from, to),
+            all[from as usize..to_clamped as usize],
+            "{from}..{to}"
+        );
+    }
+}
